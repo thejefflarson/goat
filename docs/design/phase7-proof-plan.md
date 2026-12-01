@@ -2664,6 +2664,18 @@ body's derivation moves to `ctypingQ`'s empty `gen` by `atyping_al` (`sch_alA_ge
 files against 997 before (+470), against the note's estimate of 700 for Ren and 300 for the swap and instance lemmas that
 part A shares; `Dsupp2`, the paired swaps and the `let` case (parts B and C) are untouched.
 
+*As built (stage 7.9k part B; `GoatCompleteQAny.v`, `GoatCompleteQAnyConv.v`, `GoatCompleteQAnyHead.v`).* The conversion's
+invariant `denv_eq D d_any` is now `Dsupp2 D N`: sort and row kind `Any` outside a finite set `N` of even atoms. The induction
+`CV` quantifies over `N`, so a sub-derivation can be converted under a larger set. Every swap is a pair `(gt, gr)`: `swap_set`
+runs `mk_rename_even` once per namespace, `swap_ev` renames the type atoms of a type by `gt` and its row atoms by `gr`, and
+`swap_node` also fixes the context's atoms, `N` and the node's own type (`FixP gt gr (gats G ∪ N)`). `dperm_eq` shows a pair
+that fixes `N` leaves a `Dsupp2` environment pointwise equal, and `move_node`, `move_anc`, `move_bind` and `move_arms` take the
+pair. Prepared for part C: `Dsupp2_LEnv` gives `Dsupp2 (LEnv ...) (N ∪ LVt ∪ LVr)` from even `LVt` and `LVr`, `Dsupp2_mono`
+and `Dsupp2_eq` move between supports and equal environments, and the `let` case that generalizes nothing already converts
+its bound term at `Dsupp2_eq` of the empty `LEnv`. Variable nodes need no swap (part A). The let case then converts the
+bound term at `N ∪ LVt ∪ LVr` with the let's own pair `(gt_B, gr_B)` moving the derivation. Size: the five
+7.9j/7.9k files went from 1,465 to 1,565 lines (+100). No change to the headline or the 34 entries.
+
 **What is left of statement A**, in order, with rough sizes (lines of Coq; the 7.9d to 7.9i stages ran 100 to 450 lines
 a file):
 

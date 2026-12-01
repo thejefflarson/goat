@@ -94,9 +94,9 @@ Qed.
 Theorem atyping_typing : forall D G e T, atyping D G e T -> typing D G e T.
 Proof. exact (proj1 atyping_typing_mut). Qed.
 
-Lemma rkres_any_rx : forall g, rkres d_any d_any (rr g).
+Lemma rkres_any_rx : forall gr, rkres d_any d_any (rr gr).
 Proof.
-  intros g r. unfold rkok. simpl. split; [ apply finer_refl | intros l Hl; discriminate Hl ].
+  intros gr r. unfold rkok. simpl. split; [ apply finer_refl | intros l Hl; discriminate Hl ].
 Qed.
 
 (* A closed derivation of [atyping], at any type: the closed run succeeds from
@@ -108,22 +108,23 @@ Theorem infer_complete_typing_records_any : forall e T, atyping d_any nil e T ->
     kres D d_any (sT S) /\ rkres D d_any (sR S) /\ teqD d_any (apT S T') T /\ pf T'.
 Proof.
   intros e T H.
-  destruct (swap_node nil typ_Unit T GEv_nil EvT_Unit) as (g & Hg & Hfix & _ & HE).
-  pose proof (move_node d_any nil e T g H Hg Hfix (denv_eq_refl _)) as H'.
-  destruct (infer_complete_records_poly e (rx g T) (atyping_ctypingQ_ev e _ H' HE))
-    as (D & T' & e' & S & Hs & He & Hk & Hr & Ht & Hp).
-  pose proof (dperm_eq g d_any (denv_eq_refl _)) as Hde.
-  exists D, T', e', (Sub (fun a => rx g (sT S a)) (fun r => rxr g (sR S r))).
+  destruct (swap_node nil {} typ_Unit T GEv_nil (proj2 (proj2 Dsupp2_any)) EvT_Unit) as (gt & gr & Ht & Hr & Hfix & _ & HE).
+  pose proof (move_node d_any nil e T gt gr {} H Ht Hr Dsupp2_any Hfix) as H'.
+  destruct (infer_complete_records_poly e (rxp gt gr T) (atyping_ctypingQ_ev e _ H' HE))
+    as (D & T' & e' & S & Hs & He & Hk & Hr' & Ht' & Hp).
+  pose proof (dperm_eqG gt gr d_any nil {} Dsupp2_any Ht Hr Hfix) as Hde.
+  exists D, T', e', (Sub (fun a => rxp gt gr (sT S a)) (fun r => rxpr gt gr (sR S r))).
   refine (conj Hs (conj He (conj _ (conj _ (conj _ Hp))))).
-  - intros a. exact (sat_rx g d_any d_any _ _ Hg Hde (Hk a)).
+  - intros a. exact (sat_rxp gt gr d_any d_any _ _ Ht Hr Hde (Hk a)).
   - intros r. cbn [sR].
-    exact (rkok_pw _ _ _ _ Hde (rkok_ap d_any (dperm g g d_any) (rt g) (rr g) _ _
-             (kres_ren g g d_any Hg) (rkres_ren g g d_any Hg) (Hr r))).
-  - assert (HS : apT (Sub (fun a => rx g (sT S a)) (fun r => rxr g (sR S r))) T' = rx g (apT S T')).
-    { unfold apT, rx, rxp, ren_typ. cbn [sT sR]. rewrite ap_typ_comp. reflexivity. }
+    exact (rkok_pw _ _ _ _ Hde (rkok_ap d_any (dperm gt gr d_any) (rt gt) (rr gr) _ _
+             (kres_ren gt gr d_any Ht) (rkres_ren gt gr d_any Hr) (Hr' r))).
+  - assert (HS : apT (Sub (fun a => rxp gt gr (sT S a)) (fun r => rxpr gt gr (sR S r))) T' = rxp gt gr (apT S T')).
+    { unfold apT, rxp, ren_typ. cbn [sT sR]. rewrite ap_typ_comp. reflexivity. }
     rewrite HS.
-    assert (Hq : teqD d_any (rx g (apT S T')) (rx g (rx g T))) by exact (teqD_ap d_any d_any (rt g) (rr g) _ _ (rkres_any_rx g) Ht).
-    rewrite (rx_invol g T Hg) in Hq. exact Hq.
+    assert (Hq : teqD d_any (rxp gt gr (apT S T')) (rxp gt gr (rxp gt gr T)))
+      by exact (teqD_ap d_any d_any (rt gt) (rr gr) _ _ (rkres_any_rx gr) Ht').
+    rewrite (rxp_invol gt gr T Ht Hr) in Hq. exact Hq.
 Qed.
 
 (* ---- a [qtyping] derivation is a derivation of [atyping] ---- *)
