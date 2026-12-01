@@ -141,6 +141,13 @@ impl Store {
         id.0 < self.nodes@.len()
     }
 
+    spec fn fields_ok(&self, fields: Seq<Field>) -> bool {
+        forall|k: int|
+            0 <= k < fields.len() ==> self.id_ok(#[trigger] fields[k].ty) && self.id_ok(
+                fields[k].pres,
+            )
+    }
+
     pub closed spec fn var_ok(&self, var: VarId) -> bool {
         var.0 < self.binding@.len()
     }
@@ -493,12 +500,49 @@ fn check_room(len: usize)
     room.unwrap()
 }
 
-fn sort_fields(mut fields: Vec<Field>) -> Vec<Field> {
+spec fn came_from(source: Seq<Field>, f: Field) -> bool {
+    exists|j: int| 0 <= j < source.len() && source[j] == f
+}
+
+proof fn lemma_came_from_index(source: Seq<Field>, j: int)
+    requires
+        0 <= j < source.len(),
+    ensures
+        came_from(source, source[j]),
+{
+}
+
+/// An insertion sort by label. Every field it returns was in its input.
+fn sort_fields(input: Vec<Field>) -> (sorted: Vec<Field>)
+    ensures
+        sorted@.len() == input@.len(),
+        forall|k: int| 0 <= k < sorted@.len() ==> came_from(input@, #[trigger] sorted@[k]),
+{
+    let ghost orig = input@;
+    let mut fields = input;
+    proof {
+        assert forall|k: int| 0 <= k < fields@.len() implies came_from(orig, #[trigger] fields@[k]) by {
+            lemma_came_from_index(orig, k);
+        }
+    }
     let mut i = 1;
-    while i < fields.len() {
+    while i < fields.len()
+        invariant
+            fields@.len() == orig.len(),
+            1 <= i <= fields@.len() || fields@.len() == 0,
+            forall|k: int| 0 <= k < fields@.len() ==> came_from(orig, #[trigger] fields@[k]),
+        decreases fields@.len() - i,
+    {
         let f = fields[i];
         let mut j = i;
-        while j > 0 && fields[j - 1].label.0 > f.label.0 {
+        while j > 0 && fields[j - 1].label.0 > f.label.0
+            invariant
+                fields@.len() == orig.len(),
+                0 <= j <= i < fields@.len(),
+                came_from(orig, f),
+                forall|k: int| 0 <= k < fields@.len() ==> came_from(orig, #[trigger] fields@[k]),
+            decreases j,
+        {
             fields[j] = fields[j - 1];
             j -= 1;
         }
@@ -1186,10 +1230,20 @@ impl Store {
 
     /// Rows whose first labels differ. Both are cut into their fields, sorted by label and
     /// merged: shared labels unify, and each row's tail takes the fields only the other row has.
-    fn unify_unordered_rows(&mut self, a: NodeId, b: NodeId, fuel: u32) -> Result<(), UnifyError> {
+    fn unify_unordered_rows(&mut self, a: NodeId, b: NodeId, fuel: u32) -> (r: Result<(), UnifyError>)
+        requires
+            old(self).wf(),
+            old(self).contains(a),
+            old(self).contains(b),
+        ensures
+            final(self).wf(),
+            final(self).extends(*old(self)),
+        decreases fuel,
+    {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
+        let ghost s0 = *self;
         let (fields_a, tail_a) = match self.row_fields(a, fuel - 1) {
             Ok(split) => split,
             Err(e) => return Err(e),
@@ -1200,27 +1254,67 @@ impl Store {
         };
         let fields_a = sort_fields(fields_a);
         let fields_b = sort_fields(fields_b);
-        let mut only_a = Vec::new();
-        let mut only_b = Vec::new();
+        proof {
+            assert(self.fields_ok(fields_a@));
+            assert(self.fields_ok(fields_b@));
+        }
+        let mut only_a: Vec<Field> = Vec::new();
+        let mut only_b: Vec<Field> = Vec::new();
         let mut failure = None;
         let mut i = 0;
         let mut j = 0;
-        while matches!(failure, None) && i < fields_a.len() && j < fields_b.len() {
+        while matches!(failure, None) && i < fields_a.len() && j < fields_b.len()
+            invariant
+                self.wf(),
+                fuel > 0,
+                self.extends(s0),
+                self.contains(tail_a),
+                self.contains(tail_b),
+                self.fields_ok(fields_a@),
+                self.fields_ok(fields_b@),
+                self.fields_ok(only_a@),
+                self.fields_ok(only_b@),
+                i <= fields_a@.len(),
+                j <= fields_b@.len(),
+            decreases fields_a@.len() - i + fields_b@.len() - j,
+        {
             let (x, y) = (fields_a[i], fields_b[j]);
             if x.label.0 == y.label.0 {
-                failure = match self.unify_ty(x.ty, y.ty, fuel - 1) {
-                    Ok(()) => match self.unify_ty(x.pres, y.pres, fuel - 1) {
-                        Ok(()) => None,
-                        Err(e) => Some(e),
+                let ghost s1 = *self;
+                let first = self.unify_ty(x.ty, y.ty, fuel - 1);
+                proof {
+                    s0.lemma_extends_trans(&s1, self);
+                    s1.lemma_ids_mono(self, tail_a, tail_b, fields_a@, fields_b@, only_a@, only_b@);
+                }
+                failure = match first {
+                    Ok(()) => {
+                        let ghost s2 = *self;
+                        let second = self.unify_ty(x.pres, y.pres, fuel - 1);
+                        proof {
+                            s0.lemma_extends_trans(&s2, self);
+                            s2.lemma_ids_mono(self, tail_a, tail_b, fields_a@, fields_b@, only_a@, only_b@);
+                        }
+                        match second {
+                            Ok(()) => None,
+                            Err(e) => Some(e),
+                        }
                     },
                     Err(e) => Some(e),
                 };
                 i += 1;
                 j += 1;
             } else if x.label.0 < y.label.0 {
+                proof {
+                    assert(self.id_ok(fields_a@[i as int].ty));
+                    self.lemma_fields_ok_push(only_a@, x);
+                }
                 only_a.push(x);
                 i += 1;
             } else {
+                proof {
+                    assert(self.id_ok(fields_b@[j as int].ty));
+                    self.lemma_fields_ok_push(only_b@, y);
+                }
                 only_b.push(y);
                 j += 1;
             }
@@ -1228,16 +1322,43 @@ impl Store {
         if let Some(e) = failure {
             return Err(e);
         }
-        while i < fields_a.len() {
+        while i < fields_a.len()
+            invariant
+                self.wf(),
+                self.fields_ok(fields_a@),
+                self.fields_ok(only_a@),
+                i <= fields_a@.len(),
+            decreases fields_a@.len() - i,
+        {
+            proof {
+                assert(self.id_ok(fields_a@[i as int].ty));
+                self.lemma_fields_ok_push(only_a@, fields_a@[i as int]);
+            }
             only_a.push(fields_a[i]);
             i += 1;
         }
-        while j < fields_b.len() {
+        while j < fields_b.len()
+            invariant
+                self.wf(),
+                self.fields_ok(fields_b@),
+                self.fields_ok(only_b@),
+                j <= fields_b@.len(),
+            decreases fields_b@.len() - j,
+        {
+            proof {
+                assert(self.id_ok(fields_b@[j as int].ty));
+                self.lemma_fields_ok_push(only_b@, fields_b@[j as int]);
+            }
             only_b.push(fields_b[j]);
             j += 1;
         }
         if only_a.len() == 0 && only_b.len() == 0 {
-            return self.unify_row(tail_a, tail_b, fuel - 1);
+            let ghost s2 = *self;
+            let r = self.unify_row(tail_a, tail_b, fuel - 1);
+            proof {
+                s0.lemma_extends_trans(&s2, self);
+            }
+            return r;
         }
         // Rows that share an open tail would each have to extend themselves.
         if tail_a.0 == tail_b.0
@@ -1247,21 +1368,61 @@ impl Store {
         {
             return Err(UnifyError::Mismatch { left: a, right: b });
         }
+        let ghost s2 = *self;
         let tail = self.fresh_var(Sort::Any);
+        proof {
+            s0.lemma_extends_trans(&s2, self);
+            s2.lemma_ids_mono(self, tail_a, tail_b, fields_a@, fields_b@, only_a@, only_b@);
+        }
+        let ghost s3 = *self;
         let extra_b = self.row_of_fields(&only_b, tail);
+        proof {
+            s0.lemma_extends_trans(&s3, self);
+            s3.lemma_ids_mono(self, tail_a, tail_b, fields_a@, fields_b@, only_a@, only_b@);
+        }
+        let ghost s4 = *self;
         let extra_a = self.row_of_fields(&only_a, tail);
+        proof {
+            s0.lemma_extends_trans(&s4, self);
+            s4.lemma_ids_mono(self, tail_a, tail_b, only_a@, only_b@, fields_a@, fields_b@);
+            assert(self.contains(extra_b));
+        }
+        let ghost s5 = *self;
         if let Err(e) = self.unify_row(tail_a, extra_b, fuel - 1) {
+            proof {
+                s0.lemma_extends_trans(&s5, self);
+            }
             return Err(e);
         }
-        self.unify_row(tail_b, extra_a, fuel - 1)
+        let ghost s6 = *self;
+        proof {
+            s0.lemma_extends_trans(&s5, self);
+        }
+        let r = self.unify_row(tail_b, extra_a, fuel - 1);
+        proof {
+            s0.lemma_extends_trans(&s6, self);
+        }
+        r
     }
 
     /// The fields along a row spine, and the unbound variable or `RowEmpty` that ends it.
-    fn row_fields(&self, row: NodeId, fuel: u32) -> Result<(Vec<Field>, NodeId), UnifyError> {
+    fn row_fields(&self, row: NodeId, fuel: u32) -> (r: Result<(Vec<Field>, NodeId), UnifyError>)
+        requires
+            self.wf(),
+            self.contains(row),
+        ensures
+            r matches Ok((fields, tail)) ==> self.fields_ok(fields@) && self.contains(tail),
+    {
         let mut fields = Vec::new();
         let mut cur = row;
         let mut left = fuel;
-        loop {
+        loop
+            invariant
+                self.wf(),
+                self.contains(cur),
+                self.fields_ok(fields@),
+            decreases left,
+        {
             if left == 0 {
                 return Err(UnifyError::OutOfFuel);
             }
@@ -1278,13 +1439,35 @@ impl Store {
     }
 
     /// The row holding `fields`, in order, in front of `tail`.
-    fn row_of_fields(&mut self, fields: &Vec<Field>, tail: NodeId) -> NodeId {
+    fn row_of_fields(&mut self, fields: &Vec<Field>, tail: NodeId) -> (row: NodeId)
+        requires
+            old(self).wf(),
+            old(self).fields_ok(fields@),
+            old(self).contains(tail),
+        ensures
+            final(self).wf(),
+            final(self).extends(*old(self)),
+            final(self).contains(row),
+    {
         let mut row = tail;
         let mut i = fields.len();
-        while i > 0 {
+        while i > 0
+            invariant
+                self.wf(),
+                self.extends(*old(self)),
+                self.fields_ok(fields@),
+                self.contains(row),
+                0 <= i <= fields@.len(),
+            decreases i,
+        {
             i -= 1;
             let f = fields[i];
+            let ghost s1 = *self;
             row = self.row_cons(f.label, f.ty, f.pres, row);
+            proof {
+                old(self).lemma_extends_trans(&s1, self);
+                s1.lemma_fields_ok_mono(self, fields@);
+            }
         }
         row
     }
@@ -1922,6 +2105,60 @@ impl Store {
             Mark(self.trail@.len() as u32),
             self.binding@.len() + 1,
         );
+    }
+
+    proof fn lemma_fields_ok_mono(&self, newer: &Store, fields: Seq<Field>)
+        requires
+            self.fields_ok(fields),
+            newer.extends(*self),
+        ensures
+            newer.fields_ok(fields),
+    {
+    }
+
+    proof fn lemma_fields_ok_push(&self, fields: Seq<Field>, f: Field)
+        requires
+            self.fields_ok(fields),
+            self.id_ok(f.ty),
+            self.id_ok(f.pres),
+        ensures
+            self.fields_ok(fields.push(f)),
+    {
+        assert forall|k: int| 0 <= k < fields.push(f).len() implies self.id_ok(
+            #[trigger] fields.push(f)[k].ty,
+        ) && self.id_ok(fields.push(f)[k].pres) by {
+            if k < fields.len() {
+                assert(fields.push(f)[k] == fields[k]);
+            }
+        }
+    }
+
+    proof fn lemma_ids_mono(
+        &self,
+        newer: &Store,
+        t1: NodeId,
+        t2: NodeId,
+        f1: Seq<Field>,
+        f2: Seq<Field>,
+        f3: Seq<Field>,
+        f4: Seq<Field>,
+    )
+        requires
+            self.contains(t1),
+            self.contains(t2),
+            self.fields_ok(f1),
+            self.fields_ok(f2),
+            self.fields_ok(f3),
+            self.fields_ok(f4),
+            newer.extends(*self),
+        ensures
+            newer.contains(t1),
+            newer.contains(t2),
+            newer.fields_ok(f1),
+            newer.fields_ok(f2),
+            newer.fields_ok(f3),
+            newer.fields_ok(f4),
+    {
     }
 
     proof fn lemma_extends_trans(&self, mid: &Store, newest: &Store)
