@@ -2622,6 +2622,33 @@ the 7.9i headline its corollary. Discharged: evenness of every invented type, `T
 renamed. Size: about 1,000 lines in four files against the 2,000 estimate for the whole of (a); the generalizing `let`
 is the other half.
 
+*Design of stage 7.9k, the generalizing `let` (no Coq yet; found by reading the 7.9j files against `ptyping`'s).*
+Four facts shape it, and the first changes the plan's estimate.
+
+1. **Two involutions, not one.** `rx g` renames type atoms and row atoms by the same `g`. `CQ_Let` asks that every atom of
+   `LVt` and of `LVr` avoid `B`, while the context's free type atoms and free row atoms stay fixed. Nothing in a `typing`
+   derivation keeps the two namespaces apart, so an atom can be a free row variable of the context and a generalized type
+   variable of the binding. One `g` must then fix it (as a row) and move it (as a type). The renaming has to be a pair
+   `(gt, gr)` (`ren_typ`, `dperm`, `sat_ren` and `kres_ren` already take two functions), and `swap_ev` is run once per
+   namespace. Every `rx g` lemma of `GoatCompleteQAnyRen.v` is restated for the pair.
+2. **Contexts bind schemes.** A generalizing `let` binds `gen (pin_ctx Tm G) T1 k rk`, so `atyping` needs a variable rule
+   over `instA` (an `instQ` whose images are `pf`/`prf` instead of even), contexts of `scheme`, renaming of a scheme
+   (`rsch`: quantifiers, body and the `k`, `rk` functions), and `atyping_al`, the move between contexts whose schemes are
+   alpha-variants (`ptyping_al` over rows). `CtxOf` goes away; `atyping_typing` and `qtyping_atyping` get shorter.
+3. **The kinding environment is no longer `d_any`.** A `let`'s bound term is typed under `LEnv`, which has sorts and row
+   kinds on the generalized atoms, so `denv_eq D d_any` becomes `Dsupp2 D N` (sort and row kind `Any` outside a finite even
+   set `N`) and every swap fixes `N`. `LEnv` renames to `LEnv` of the renamed data (`ext_dren` with `extr`).
+4. **Every variable node converts its instance.** The instance's images are swapped to even atoms (the swap covers the
+   images too, as the quantified atoms that the body omits are free in the instance), giving `instQ PQ`; `NNI` and `PresI`
+   are premises of `instA`, `RowSorts` of the scheme.
+
+The `let` case then builds `T1f B = rx (gt_B, gr_B) T1`, `kf B = k . gt_B`, `rkf B = rk . gr_B`, `Tmf B` the renamed `Tm`,
+moves the bound term's derivation along the pair (fixing `ftv_ctx G`, `frv_ctx G` and `N`), and moves the body's along the
+same pair, through `atyping_al`, to the renamed scheme. `qtyping` then loses `NoGenLet`, its conversion goes through
+`atyping`, and `infer_complete_typing_records` becomes the corollary of the `_any` headline. Estimate: about 2,000 lines
+(Ren 700, Conv 700, swap and instance lemmas 300, Head 250), more than the 7.9j table's 2,000 for the whole of (a) had
+left for this half.
+
 **What is left of statement A**, in order, with rough sizes (lines of Coq; the 7.9d to 7.9i stages ran 100 to 450 lines
 a file):
 
