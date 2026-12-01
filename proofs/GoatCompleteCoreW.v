@@ -784,7 +784,7 @@ Proof.
                   (proj1 (rf_facts Ta (proj1 HTa))) (ps_rf _ _ (proj1 HTa)) Hteq Hlit' Hk') as Hfzp.
     assert (HfrvTa : forall q, q `notin` frv_typ Ta) by exact (proj1 (proj2 (proj2 (rf_facts Ta (proj1 HTa))))).
     assert (Hsch : sch_leT PEv Dd (gen (pin_ctx Tm Gd) T1 k rk) (apS (sfix (s_tq sc) Sa) sc)).
-    { refine (gen_mono_letT PEv PEv_lct (fun X H => proj1 H) PEv_er PEv_var
+    { refine (gen_mono_letT PEv (fun X H => proj1 er_lc X 0 (PEv_lct X H)) (fun X H => proj1 H) PEv_er PEv_var
         (fun st sr X _ H1 H2 H3 => PEv_ap st sr X H1 H2 H3)
         Dd D1 (sfix (s_tq sc) Sa) G1 Gd Tm Ta T1 e1' k rk (frozen_E _ _ _ HfzG1)
         (proj1 (rf_facts Ta (proj1 HTa))) (ps_rf _ _ (proj1 HTa)) Hteq

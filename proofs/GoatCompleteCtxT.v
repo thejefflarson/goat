@@ -93,7 +93,7 @@ Qed.
 Section LetT.
 Variables (Pt : typ -> Prop).
 Hypotheses
-  (HPlc : forall X, Pt X -> lct 0 X)
+  (HPlc : forall X, Pt X -> lct 0 (erT X))
   (HPev : forall X, Pt X -> EvT X)
   (HPer : forall X, Pt X -> Pt (erT X))
   (HPvar : forall c, ev c -> Pt (typ_Var c))
@@ -111,7 +111,7 @@ Theorem gen_mono_letT : forall (D Dal : denv) (S2 : sub) (Ga Gd : ctx) (Tm T' T1
   (forall a, a `in` ftv_ctx (pin_ctx (let_pin Dal e T') Ga) -> EvT (sT S2 a)) ->
   (forall r, r `in` frv_ctx (pin_ctx (let_pin Dal e T') Ga) -> EvR (sR S2 r)) ->
   (forall a, a `in` ftv_typ T' -> Pt (sT S2 a)) ->
-  (forall r, r `in` frv_typ T' -> EvR (sR S2 r) /\ lcr 0 (sR S2 r)) ->
+  (forall r, r `in` frv_typ T' -> EvR (sR S2 r) /\ lcr 0 (erR (sR S2 r))) ->
   lit_pinned e (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm Gd))) k ->
   (forall b, b `in` ftv_typ T' ->
      sat (extr (ext D (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm Gd))) k)
