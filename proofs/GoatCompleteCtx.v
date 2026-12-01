@@ -1,7 +1,7 @@
 (* Completeness of algorithm W, stage 7.7: what the induction over the core
    carries (docs/design/phase7-proof-plan.md).
 
-   The induction ([infer_complete_core], GoatCompleteCoreW.v) carries a set [L] of
+   The induction over the core (GoatCompleteCoreW.v) carries a set [L] of
    live atoms (the ones the context and the pending types mention) and a
    substitution [Sg] that respects the sorts on [L] ([Live P L D D1 Sg]); [P] is
    the allowed set of images.  Nothing is asked of [Sg] off the live atoms.

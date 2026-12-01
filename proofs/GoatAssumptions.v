@@ -28,6 +28,7 @@ Require Import Goat.GoatLexEdit.
 Require Import Goat.GoatPegExec.
 Require Import Goat.GoatCompletePlain.
 Require Import Goat.GoatCompleteQPoly.
+Require Import Goat.GoatCompleteQPlain.
 
 Print Assumptions peg_deterministic.
 Print Assumptions parse_denotes_lc.

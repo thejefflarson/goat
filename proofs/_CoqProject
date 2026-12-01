@@ -168,3 +168,4 @@ GoatCompleteQ.v
 GoatCompleteBindA.v
 GoatCompleteArmA.v
 GoatCompleteQPoly.v
+GoatCompleteQPlain.v
