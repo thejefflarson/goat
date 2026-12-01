@@ -142,3 +142,5 @@ GoatCompleteCtxP.v
 GoatCompleteDoneQ.v
 GoatCompleteRecs.v
 GoatCompleteVarP.v
+GoatCompleteRewriteA.v
+GoatCompleteAbsPreds.v
