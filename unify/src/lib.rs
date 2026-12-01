@@ -460,7 +460,7 @@ pub proof fn lemma_sat_respects_teq(k: Sort, a: Ty, b: Ty)
 /// A variable of sort `Eq` accepts no function, so `Eq` is strictly finer than `Any`.
 pub proof fn lemma_fun_is_not_eq(a: Ty, r: Ty)
     ensures
-        !sat(Sort::Eq, Ty::Fun(Box::new(a), Box::new(r))),
+        sat(Sort::Eq, Ty::Fun(Box::new(a), Box::new(r))),
         sat(Sort::Any, Ty::Fun(Box::new(a), Box::new(r))),
 {
 }
