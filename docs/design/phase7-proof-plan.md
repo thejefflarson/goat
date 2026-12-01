@@ -2664,13 +2664,42 @@ body's derivation moves to `ctypingQ`'s empty `gen` by `atyping_al` (`sch_alA_ge
 files against 997 before (+470), against the note's estimate of 700 for Ren and 300 for the swap and instance lemmas that
 part A shares; `Dsupp2`, the paired swaps and the `let` case (parts B and C) are untouched.
 
+*As built (stage 7.9k part B; `GoatCompleteQAny.v`, `GoatCompleteQAnyConv.v`, `GoatCompleteQAnyHead.v`).* The conversion's
+invariant `denv_eq D d_any` is now `Dsupp2 D N`: sort and row kind `Any` outside a finite set `N` of even atoms. The induction
+`CV` quantifies over `N`, so a sub-derivation can be converted under a larger set. Every swap is a pair `(gt, gr)`: `swap_set`
+runs `mk_rename_even` once per namespace, `swap_ev` renames the type atoms of a type by `gt` and its row atoms by `gr`, and
+`swap_node` also fixes the context's atoms, `N` and the node's own type (`FixP gt gr (gats G ∪ N)`). `dperm_eq` shows a pair
+that fixes `N` leaves a `Dsupp2` environment pointwise equal, and `move_node`, `move_anc`, `move_bind` and `move_arms` take the
+pair. Prepared for part C: `Dsupp2_LEnv` gives `Dsupp2 (LEnv ...) (N ∪ LVt ∪ LVr)` from even `LVt` and `LVr`, `Dsupp2_mono`
+and `Dsupp2_eq` move between supports and equal environments, and the `let` case that generalizes nothing already converts
+its bound term at `Dsupp2_eq` of the empty `LEnv`. Variable nodes need no swap (part A). The let case then converts the
+bound term at `N ∪ LVt ∪ LVr` with the let's own pair `(gt_B, gr_B)` moving the derivation. Size: the five
+7.9j/7.9k files went from 1,465 to 1,565 lines (+100). No change to the headline or the 34 entries.
+
+*As built (stage 7.9k part C; `GoatCompleteQAnyLet.v`, and `GoatCompleteQAnyRen.v`, `GoatCompleteQAnyConv.v`, `GoatCompleteQAnyHead.v`,
+`GoatCompleteQTyping.v` reworked).* `atyping` gains `AT_LetG`, the generalizing `let`: the bound term is typed under
+`LEnv D G Tm T1 k rk` and the body under `gen (pin_ctx Tm G) T1 k rk`. `atyping_mono` (an induction over the class) moves
+a derivation to an environment that refines sorts (`env_mono`: the new sort equals the old or the old is `Any`); it
+subsumes `atyping_pw`. The design note's step "move the bound term along the pair under an equal environment" does not
+hold when a generalized atom is also a non-`Any` atom of the support `N` (a nested `let` that generalizes an atom its
+enclosing `let` generalized): the swap sends that atom to a fresh one, and the renamed environment reads the original
+sort at the old name, which the swapped derivation read as `Any`. The renamed environment refines the swapped one, so
+`atyping_mono` is the tool, and the swap need not fix `N`. The conversion is two swaps. `let_norm` moves the atoms
+the scheme leaves free (the ones `Tm` or the context pins) to even atoms by one swap that fixes the context, `N` and the
+`let`'s type `T2`, moving the bound term (`move_let_bound`) and the body (`move_let_body`) with it. Then for each
+avoid-set `B`, `gtB` and `grB` (functions of `B`, from `mk_rename_even_sig2`, whose property `Rn` says the swap sends a
+finite set to even atoms outside `B`, moves nothing else except back) send the generalized atoms to even atoms outside
+`B`. The body keeps its derivation: `gen_al_swap` shows the renamed scheme has the same instances (`sch_alA`).
+`cv_letG` is the `CQ_Let` case, applying the induction at `N ∪ LVt ∪ LVr` (`Dsupp2_LEnv`). `qtyping` loses `NoGenLet`; its
+conversion is `qtyping_atyping` (`QT_Let` becomes `AT_LetG`), `infer_complete_typing_records` is a corollary of
+`infer_complete_typing_records_any`, and `qtyping_ctypingQ` is deleted. The headline list stays at 34. Size: 1,565 lines in the
+five 7.9j/7.9k files before, 1,814 after, plus 421 in the new file (670 in all); against the note's estimate of 2,000 for the half.
+
 **What is left of statement A**, in order, with rough sizes (lines of Coq; the 7.9d to 7.9i stages ran 100 to 450 lines
 a file):
 
 | Item | What it needs | Size |
 | --- | --- | ---: |
-| Renaming for records (`qtyping_ren`) | The `ptyping` machinery (`ptyping_ren`, `ptyping_al`, `swap_g`, `let_swap`, about 1,300 lines) over rows, tags and `match`: renaming of row atoms (`frv`), `instQ`'s row substitutions, `gen` over rows, `lit_pinned`, `teq` and `bin_sig`. It discharges both `NoGenLet` and the evenness of `PQ` for types a derivation invents, so the class takes any `typing` derivation over the fragment's shapes | 2,000 |
-| `T_LetMono` at a value | `ctypingQ` invariant under an equivalent context (`sch_mono` against an empty `gen`), or a derivation rewrite | 150 |
 | Spread, `Bool` presence and absent entries | The paused absent-entry line (epic #741, P4 #756): `T_Spread`, `T_SpreadL`, `teqD`'s erasure steps, `row_Maybe` in the fragment (`pf`, `PQ`, `instQ`'s `PresI`), and the 7.8l hypotheses (`side_blocks_absent` and the others) | 3,000 or more |
 | Arithmetic on a record (#720) | The unifier sends a `Numeric` or `Quot` atom to a record and pushes the sort onto its fields and presence variables; `NoRecordArith` and `NNI` go | 800 |
 | `letrec` (`T_Letrec`) | `ctypingQ`'s rule for a function group, `infer_fields` with the tie, the generalized group; `fn_group` | 800 |
