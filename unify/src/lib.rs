@@ -7,20 +7,25 @@
 // accept in verified code.
 #![allow(clippy::question_mark)]
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 pub struct NodeId(pub u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 pub struct VarId(pub u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq, PartialOrd, Ord))]
 pub struct Label(pub u32);
 
 /// A position in the trail: the number of entries recorded so far.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 pub struct Mark(pub u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 pub enum Base {
     Int,
     Float,
@@ -28,14 +33,26 @@ pub enum Base {
     Str,
 }
 
+fn same_base(x: Base, y: Base) -> bool {
+    matches!(
+        (x, y),
+        (Base::Int, Base::Int)
+            | (Base::Float, Base::Float)
+            | (Base::Bool, Base::Bool)
+            | (Base::Str, Base::Str)
+    )
+}
+
 /// `Eq` variables may only be bound to types without function arrows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 pub enum Sort {
     Any,
     Eq,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 pub enum Node {
     Base(Base),
     Fun(NodeId, NodeId),
@@ -49,7 +66,8 @@ pub enum Node {
     PresNo,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 pub enum UnifyError {
     Mismatch { left: NodeId, right: NodeId },
     Occurs { var: VarId, ty: NodeId },
@@ -60,13 +78,15 @@ pub enum UnifyError {
 
 /// An error plus the trail mark from before the failing call, so a caller can
 /// resolve types as they stood then, or roll back the partial bindings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 pub struct Failure {
     pub error: UnifyError,
     pub mark: Mark,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 enum TrailEntry {
     Bound(VarId),
     MadeEq(VarId),
@@ -225,7 +245,7 @@ impl Store {
         }
         match (self.node(a), self.node(b)) {
             (Node::Var(v), Node::Var(w)) => {
-                if self.sort(v) == Sort::Eq && self.sort(w) == Sort::Any {
+                if matches!(self.sort(v), Sort::Eq) && matches!(self.sort(w), Sort::Any) {
                     self.bind(w, a, fuel - 1)
                 } else {
                     self.bind(v, b, fuel - 1)
@@ -233,7 +253,7 @@ impl Store {
             }
             (Node::Var(v), _) => self.bind(v, b, fuel - 1),
             (_, Node::Var(w)) => self.bind(w, a, fuel - 1),
-            (Node::Base(x), Node::Base(y)) if x == y => Ok(()),
+            (Node::Base(x), Node::Base(y)) if same_base(x, y) => Ok(()),
             (Node::Fun(a1, r1), Node::Fun(a2, r2)) => {
                 if let Err(e) = self.unify_ty(a1, a2, fuel - 1) {
                     return Err(e);
@@ -341,7 +361,7 @@ impl Store {
             Ok(true) => return Err(UnifyError::Occurs { var, ty }),
             Err(e) => return Err(e),
         }
-        if self.sort(var) == Sort::Eq {
+        if matches!(self.sort(var), Sort::Eq) {
             match self.require_eq(ty, fuel - 1) {
                 Ok(()) => {}
                 Err(e) => return Err(e),
@@ -394,7 +414,7 @@ impl Store {
         let ty = self.resolve(ty);
         match self.node(ty) {
             Node::Var(w) => {
-                if self.sort(w) == Sort::Any {
+                if matches!(self.sort(w), Sort::Any) {
                     self.sorts[w.0 as usize] = Sort::Eq;
                     self.trail.push(TrailEntry::MadeEq(w));
                 }
