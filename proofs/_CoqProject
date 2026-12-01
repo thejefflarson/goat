@@ -143,3 +143,4 @@ GoatCompleteDoneQ.v
 GoatCompleteVarP.v
 GoatCompleteRewriteA.v
 GoatCompleteAbsPreds.v
+GoatCompleteBindA.v
