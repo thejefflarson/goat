@@ -291,3 +291,16 @@ under the global context) for the polymorphic `let`.
   collapsing, and the monomorphic theorem keeps its collapse.
 - **Still not proved.** Pinned generalization (`Tm` other than the unit type),
   `letrec`, records, tags and `match`, recursive types and methods.
+
+## Amendment (2026-11-30): records without spread, first part
+
+Stage 7.9c has not produced a closed theorem and adds no entry to
+`proofs/GoatAssumptions.v`. `proofs/GoatCompleteRecs.v` proves the induction's
+cases for a projection and a restriction over the fragment (`DoneQ_proj`,
+`DoneQ_restrict`) and the reading of a record-free core run as a premise
+(`DoneQ_of_DoneW`), each from the already-proved unifier at the fragment. The
+statement of completeness is unchanged: the proved fragment is the one of the
+polymorphic-`let` amendment above, and records, tags, `match`, `letrec`, spread,
+recursive types and methods remain covered by the differential check and the
+fuzzer. The plan note (`docs/design/phase7-proof-plan.md`, "stage 7.9c") lists
+what a closed record theorem still needs.

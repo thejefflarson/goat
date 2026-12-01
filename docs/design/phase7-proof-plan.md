@@ -2281,6 +2281,26 @@ which atoms are free in the context, hence which a `let` generalizes, so the
 class keeps record-freeness as a premise. Pinned generalization (`Tm` other than
 `Unit`) is also out; both are stated in ADR 0037's amendment of 2026-11-30.
 
+*As built (stage 7.9c, first part, `GoatCompleteRecs.v`).* The closed statement for records
+without spread is not reached; the stage landed the cases that need no new unifier
+argument, and measured what is left. `DoneQ_of_DoneW` reads a record-free core run as a
+`DoneQ` with no equation. `DoneQ_proj` and `DoneQ_restrict` take a premise `DoneQ` whose type
+is convertible to `{l : A | R}` and conclude the `DoneQ` of the projection (restriction): the
+run unifies the premise's type with `{l : a | r}` over a fresh atom and row variable, the
+extension sends them to `A` and `R`, and `unify_stepG` supplies the unifier's step at the
+fragment. What a closed `infer_complete_records` still needs, in order: (1) the `ctyping`
+rebuild over the fragment (`ctypingQ`), whose core cases (variable, constants, `program`,
+call, `if`, the operators, `let`) are the `DoneW` cases of `GoatCompleteCoreW.v` restated on
+`DoneQ`/`next_factsP`/`seq_Q`; (2) the record literal (an induction over `infer_fields`
+that threads `seq_Q` through the fields), `con`, and `match` (`infer_arms`, `spn_declared`);
+(3) the conversion from `typing`, which has to rename a derivation's record types to even
+atoms and cannot use `psi` (a record under a quantifier changes which atoms a `let`
+generalizes, as the 7.9b note records), so the class needs record types of the fragment as a
+premise, as `ptyping` needs record-freeness; (4) the headline and the amendment. The two
+cases here share most of their text; a factored "fresh atom and row, then unify" lemma is the
+first cleanup once `con` and `match` (which also unify against a template over fresh atoms)
+are written.
+
 ## 5. Staged PR plan
 
 Sizes are estimates in lines of Coq (Rust or YAML where stated), counting churn in
