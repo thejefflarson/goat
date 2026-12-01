@@ -470,3 +470,5 @@ moves by `atyping_mono` (the renamed environment only refines the original's sor
 drops `NoGenLet`, and `infer_complete_typing_records` becomes a corollary of `infer_complete_typing_records_any`
 (`qtyping_atyping`); `qtyping_ctypingQ` is deleted. The list stays at 34. No axiom and no admit. The plan's 7.9j note
 lists what remains of statement A.
+
+Stage 7.10a covers the recursive group. `ctypingQ`, `atyping` and `qtyping` each gain a `letrec` rule shaped like the generalizing `let` (members under `LEnv` with the group name at the monotype of its row, body at `gen` over the context), and the conversion renames it twice (`cv_letrec`). The run gives each member a fresh variable, `unify_grp_cpl` shows the plain unifier meets every member with its variable on the fragment (so the lambda-coercion fallback in `unify_mem` is never taken), and the body runs from the generalized group. No premise was added: W accepts every function group the rules type in the fragment. `infer_complete_typing_records_any` now covers `letrec`; the list stays at 34. No axiom and no admit.

@@ -79,6 +79,14 @@ with anc : denv -> ctx -> exp -> typ -> Prop :=
       (forall x, x `notin` dom G `union` fv_exp e2 ->
          atyping D ((x ~ gen (pin_ctx Tm G) T1 k rk) ++ G) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
       anc D G (e_let e1 e2) T2
+  | AT_Letrec : forall D G fs e2 R T (k : sort_fn) (rk : rkind_fn),
+      is_fn_group fs = true -> pf (typ_Record R) ->
+      (forall p, p `notin` dom G `union` fv_fields fs ->
+         aftyping (LEnv D G typ_Unit (typ_Record R) k rk) ((p ~ sch_mono (typ_Record R)) ++ G)
+                  (open_fields_wrt_exp fs (e_fvar_f p)) R) ->
+      (forall x, x `notin` dom G `union` fv_exp e2 ->
+         atyping D ((x ~ gen (pin_ctx typ_Unit G) (typ_Record R) k rk) ++ G) (open_exp_wrt_exp e2 (e_fvar_f x)) T) ->
+      anc D G (e_letrec fs e2) T
   | AT_Proj : forall D G e l T R, pf T -> prf R ->
       atyping D G e (typ_Record (row_Ext l T R)) -> anc D G (e_proj e l) T
   | AT_Restrict : forall D G e l T R, pf T -> prf R -> rlacksD D l R = true ->
@@ -160,6 +168,9 @@ Proof.
   - intros D G e1 e2 T1 T2 Hv _ IH1 _ IH2 D' Hm. exact (AT_Let D' G e1 e2 T1 T2 Hv (IH1 D' Hm) (fun x Hx => IH2 x Hx D' Hm)).
   - intros D G e1 e2 T1 T2 k rk Tm Hg Hp Hl _ IH1 _ IH2 D' Hm.
     exact (AT_LetG D' G e1 e2 T1 T2 k rk Tm Hg Hp Hl (IH1 _ (LEnv_mono D D' G Tm T1 k rk Hm)) (fun x Hx => IH2 x Hx D' Hm)).
+  - intros D G fs e2 R T k rk Hfg Hp _ IHf _ IHb D' Hm.
+    exact (AT_Letrec D' G fs e2 R T k rk Hfg Hp
+             (fun p Hp0 => IHf p Hp0 _ (LEnv_mono D D' G typ_Unit (typ_Record R) k rk Hm)) (fun x Hx => IHb x Hx D' Hm)).
   - intros D G e l T R Hp Hr _ IH D' Hm. exact (AT_Proj D' G e l T R Hp Hr (IH D' Hm)).
   - intros D G e l T R Hp Hr Hl _ IH D' Hm.
     exact (AT_Restrict D' G e l T R Hp Hr (rlacksD_mono _ _ _ _ Hm Hl) (IH D' Hm)).
@@ -227,6 +238,17 @@ Proof.
     + intros x Hx. pose proof (ctx_alA_dom _ _ HG) as Hd.
       assert (Hx' : x `notin` dom G `union` fv_exp e2) by fsetdec.
       exact (IH2 x Hx' _ (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ (gen_ctx_equiv G G' Tm T1 k rk Hf Hfr)) HG)).
+  - intros D G fs e2 R T k rk Hfg Hp _ IHf _ IHb G' HG.
+    pose proof (ctx_alA_ftv _ _ HG) as Hf. pose proof (ctx_alA_frv _ _ HG) as Hfr.
+    refine (AT_Letrec D G' fs e2 R T k rk Hfg Hp _ _).
+    + intros p Hp0. pose proof (ctx_alA_dom _ _ HG) as Hd.
+      assert (Hp1 : p `notin` dom G `union` fv_fields fs) by fsetdec.
+      exact (proj1 (proj2 (proj2 atyping_mono_mut)) _ _ _ _
+               (IHf p Hp1 _ (ctx_alA_cons p _ _ _ _ (sch_alA_refl _) HG)) _
+               (env_mono_of_eq _ _ (LEnv_ctx_eq D G G' typ_Unit (typ_Record R) k rk Hf Hfr))).
+    + intros x Hx. pose proof (ctx_alA_dom _ _ HG) as Hd.
+      assert (Hx' : x `notin` dom G `union` fv_exp e2) by fsetdec.
+      exact (IHb x Hx' _ (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ (gen_ctx_equiv G G' typ_Unit (typ_Record R) k rk Hf Hfr)) HG)).
   - intros D G e l T R Hp Hr _ IH G' HG. exact (AT_Proj D G' e l T R Hp Hr (IH G' HG)).
   - intros D G e l T R Hp Hr Hl _ IH G' HG. exact (AT_Restrict D G' e l T R Hp Hr Hl (IH G' HG)).
   - intros D G fs R Hn _ IH G' HG. exact (AT_Rec D G' fs R Hn (IH G' HG)).
@@ -308,6 +330,18 @@ Proof.
     + intros x Hx. rewrite dom_rctx in Hx.
       exact (atyping_al _ _ _ _ (IH2 x Hx D' HD) _
                (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ (gen_rsch_equiv gt gr Tm G T1 k rk Ht Hr)) (ctx_alA_refl _))).
+  - intros D G fs e2 R T k rk Hfg Hp _ IHf _ IHb D' HD.
+    refine (AT_Letrec D' _ fs e2 (rxpr gt gr R) (rxp gt gr T) (fun a => k (gt a)) (fun r => rk (gr r)) Hfg _ _ _).
+    + rewrite <- rxp_record. exact (pf_rxp gt gr _ Hp).
+    + intros p Hp0. rewrite dom_rctx in Hp0.
+      pose proof (IHf p Hp0 _ (LEnv_dperm gt gr D D' G typ_Unit (typ_Record R) k rk Ht Hr HD)) as H1.
+      change (rxp gt gr (typ_Record R)) with (typ_Record (rxpr gt gr R)) in H1.
+      exact (proj1 (proj2 (proj2 atyping_al_mut)) _ _ _ _ H1 _
+               (ctx_alA_cons p _ _ _ _ (sch_alA_rsch_mono gt gr (typ_Record R)) (ctx_alA_refl _))).
+    + intros x Hx. rewrite dom_rctx in Hx.
+      change (rxp gt gr (typ_Record R)) with (typ_Record (rxpr gt gr R)) in IHb.
+      exact (atyping_al _ _ _ _ (IHb x Hx D' HD) _
+               (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ (gen_rsch_equiv gt gr typ_Unit G (typ_Record R) k rk Ht Hr)) (ctx_alA_refl _))).
   - intros D G e l T R Hp Hpr _ IH D' HD.
     exact (AT_Proj D' _ e l (rxp gt gr T) (rxpr gt gr R) (pf_rxp gt gr _ Hp) (prf_rxpr gt gr _ Hpr) (IH D' HD)).
   - intros D G e l T R Hp Hpr Hl _ IH D' HD. rewrite rxp_record.
