@@ -94,6 +94,14 @@ pub struct Failure {
     pub mark: Mark,
 }
 
+/// One field of a row spine.
+#[derive(Clone, Copy)]
+struct Field {
+    label: Label,
+    ty: NodeId,
+    pres: NodeId,
+}
+
 #[derive(Clone, Copy)]
 #[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 enum TrailEntry {
@@ -475,6 +483,20 @@ fn check_room(len: usize)
 {
     let room = if len < u32::MAX as usize { Some(()) } else { None };
     room.unwrap()
+}
+
+fn sort_fields(fields: &mut [Field]) {
+    let mut i = 1;
+    while i < fields.len() {
+        let f = fields[i];
+        let mut j = i;
+        while j > 0 && fields[j - 1].label.0 > f.label.0 {
+            fields[j] = fields[j - 1];
+            j -= 1;
+        }
+        fields[j] = f;
+        i += 1;
+    }
 }
 
 impl Default for Store {
@@ -1116,26 +1138,7 @@ impl Store {
                     }
                     return self.unify_row(r1, r2, fuel - 1);
                 }
-                // Each row continues past the label the other lacks. Rows that
-                // share an open tail would each have to extend themselves.
-                let tail1 = match self.row_tail(r1, fuel - 1) {
-                    Ok(t) => t,
-                    Err(e) => return Err(e),
-                };
-                let tail2 = match self.row_tail(r2, fuel - 1) {
-                    Ok(t) => t,
-                    Err(e) => return Err(e),
-                };
-                if tail1.0 == tail2.0 && matches!(self.node(tail1), Node::Var(_)) {
-                    return Err(UnifyError::Mismatch { left: a, right: b });
-                }
-                let tail = self.fresh_var(Sort::Any);
-                let ext2 = self.row_cons(l2, t2, p2, tail);
-                let ext1 = self.row_cons(l1, t1, p1, tail);
-                if let Err(e) = self.unify_row(r1, ext2, fuel - 1) {
-                    return Err(e);
-                }
-                self.unify_row(r2, ext1, fuel - 1)
+                self.unify_unordered_rows(a, b, fuel - 1)
             }
             _ => Err(UnifyError::Mismatch { left: a, right: b }),
         }
@@ -1172,23 +1175,104 @@ impl Store {
         self.unify_row(rest, empty, fuel - 1)
     }
 
-    /// The unbound variable or `RowEmpty` that ends a row.
-    fn row_tail(&self, row: NodeId, fuel: u32) -> (r: Result<NodeId, UnifyError>)
-        requires
-            self.wf(),
-            self.contains(row),
-        ensures
-            r matches Ok(t) ==> self.contains(t),
-        decreases fuel,
-    {
+    /// Rows whose first labels differ. Both are cut into their fields, sorted by label and
+    /// merged: shared labels unify, and each row's tail takes the fields only the other row has.
+    fn unify_unordered_rows(&mut self, a: NodeId, b: NodeId, fuel: u32) -> Result<(), UnifyError> {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
-        let row = self.resolve(row);
-        match self.node(row) {
-            Node::RowCons(_, _, _, rest) => self.row_tail(rest, fuel - 1),
-            _ => Ok(row),
+        let (mut fields_a, tail_a) = match self.row_fields(a, fuel - 1) {
+            Ok(split) => split,
+            Err(e) => return Err(e),
+        };
+        let (mut fields_b, tail_b) = match self.row_fields(b, fuel - 1) {
+            Ok(split) => split,
+            Err(e) => return Err(e),
+        };
+        sort_fields(&mut fields_a);
+        sort_fields(&mut fields_b);
+        let mut only_a = Vec::new();
+        let mut only_b = Vec::new();
+        let mut i = 0;
+        let mut j = 0;
+        while i < fields_a.len() && j < fields_b.len() {
+            let (x, y) = (fields_a[i], fields_b[j]);
+            if x.label.0 == y.label.0 {
+                if let Err(e) = self.unify_ty(x.ty, y.ty, fuel - 1) {
+                    return Err(e);
+                }
+                if let Err(e) = self.unify_ty(x.pres, y.pres, fuel - 1) {
+                    return Err(e);
+                }
+                i += 1;
+                j += 1;
+            } else if x.label.0 < y.label.0 {
+                only_a.push(x);
+                i += 1;
+            } else {
+                only_b.push(y);
+                j += 1;
+            }
         }
+        while i < fields_a.len() {
+            only_a.push(fields_a[i]);
+            i += 1;
+        }
+        while j < fields_b.len() {
+            only_b.push(fields_b[j]);
+            j += 1;
+        }
+        if only_a.is_empty() && only_b.is_empty() {
+            return self.unify_row(tail_a, tail_b, fuel - 1);
+        }
+        // Rows that share an open tail would each have to extend themselves.
+        if tail_a.0 == tail_b.0
+            && matches!(self.node(tail_a), Node::Var(_))
+            && !only_a.is_empty()
+            && !only_b.is_empty()
+        {
+            return Err(UnifyError::Mismatch { left: a, right: b });
+        }
+        let tail = self.fresh_var(Sort::Any);
+        let extra_b = self.row_of_fields(&only_b, tail);
+        let extra_a = self.row_of_fields(&only_a, tail);
+        if let Err(e) = self.unify_row(tail_a, extra_b, fuel - 1) {
+            return Err(e);
+        }
+        self.unify_row(tail_b, extra_a, fuel - 1)
+    }
+
+    /// The fields along a row spine, and the unbound variable or `RowEmpty` that ends it.
+    fn row_fields(&self, row: NodeId, fuel: u32) -> Result<(Vec<Field>, NodeId), UnifyError> {
+        let mut fields = Vec::new();
+        let mut cur = row;
+        let mut left = fuel;
+        loop {
+            if left == 0 {
+                return Err(UnifyError::OutOfFuel);
+            }
+            let cur_row = self.resolve(cur);
+            match self.node(cur_row) {
+                Node::RowCons(label, ty, pres, rest) => {
+                    fields.push(Field { label, ty, pres });
+                    cur = rest;
+                    left -= 1;
+                }
+                _ => return Ok((fields, cur_row)),
+            }
+        }
+    }
+
+    /// The row holding `fields`, in order, in front of `tail`.
+    fn row_of_fields(&mut self, fields: &[Field], tail: NodeId) -> NodeId {
+        let mut row = tail;
+        let mut i = fields.len();
+        while i > 0 {
+            i -= 1;
+            let f = fields[i];
+            row = self.row_cons(f.label, f.ty, f.pres, row);
+        }
+        row
     }
 
     fn bind(&mut self, var: VarId, ty: NodeId, fuel: u32) -> (r: Result<(), UnifyError>)
