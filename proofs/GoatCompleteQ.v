@@ -6,8 +6,9 @@
    premise or result type, and nothing in a rule mentions an absent entry or a
    spread.  A variable is read at an instance of the scheme its context binds
    ([instQ], GoatCompleteSchQ.v), whose quantified presence atoms are sent to
-   [Unit].  The generalizing [let], and with it [Av], the bound it reads, is
-   not in the class: the stage 7.9f note of the plan says what it needs.
+   [Unit].  The generalizing [let] ([CQ_Let]) takes its premises as functions of a finite set
+   [B] of atoms that the generalized atoms avoid (GoatCompleteQLet.v), in place of [ctyping]'s
+   bound [Av].
    Arithmetic asks that the operand type not be a record when the operator's
    sort is Numeric or Quot, as the fragment sends no such atom to a record
    (GoatCompleteRfRows.v, [NN]).

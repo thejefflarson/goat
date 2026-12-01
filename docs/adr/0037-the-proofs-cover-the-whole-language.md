@@ -390,3 +390,27 @@ builds sends a generalized atom to `ap_typ st' sr' (erT (sT S2 b))`, and `instQ 
 image to be `pf`. Nothing gives it: `instAt` requires only `EvR` of the derivation instance's
 row images, and `LiveG` says nothing about whether the images of live atoms and rows are `pf`.
 The statement of completeness is unchanged.
+
+## Amendment (2026-12-06): stage 7.9g4, the generalizing `let` is in `ctypingQ`
+
+`ctypingQ` gains `CQ_Let`, and `infer_complete_Q` its case; `infer_complete_Q` and `infer_complete_Q_closed` stay
+closed under the global context. No entry joins `proofs/GoatAssumptions.v` and the statement of completeness is
+unchanged.
+
+`CQ_Let` carries the ratified avoid-set quantifier: the bound type `T1`, the sorts `k`, the kinds `rk` and the pin
+type `Tm` are functions of a finite set `B` of atoms, and every premise (the pin and sort facts, the avoidance of `B`
+by the generalized atoms and rows, the bound term's derivation in the extended environment, the body's derivation at
+the scheme) is stated for every `B`. The induction picks `B` as the atoms of the images of the live set under the
+current extension, so the extended environment agrees with the state's on everything live, and no other case changes.
+
+The comparison `gen_mono_letQ` is `gen_monoT` run at `EvT` with a closed representative, then upgraded to `sch_leQ`:
+the comparison instance's images are in the fragment (`pf_img`), its row sorts come from `Drow`, `NNI` from the
+`NNL` clause of `LiveG`, and `PresI` from `nv` (`qpr_ap_mut`). The state moves between the two environments by
+`QS_env`, `SemW_av` and `AvF` (the avoid-set on atoms and row variables, preserved by `AvF_limg`); the body runs from
+`QS_bind_sch`; the run's step is the bound term's followed by the identity step `dis` returns for no equations
+(`SemW_sid_after`).
+
+Not done: embedding `ptyping` and `ctyping` into `ctypingQ`, so that `infer_complete_core_closed` and
+`infer_complete_core_poly` become corollaries. `ctyping` has one derivation per `let`, not one per `B`, so only
+`ptyping` embeds, by renaming each `let`'s generalized atoms away from `B` as `ptyping_ctyping` does, plus the
+equivalence of derivations under pointwise-equal environments and contexts for `ctypingQ`.
