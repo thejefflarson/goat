@@ -142,3 +142,4 @@ GoatCompleteCtxP.v
 GoatCompleteDoneQ.v
 GoatCompleteRecs.v
 GoatCompleteVarP.v
+GoatCompleteQKit.v
