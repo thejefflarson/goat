@@ -393,42 +393,79 @@ struct Resolved {
     rows: IdMap<TypeVar, Row>,
 }
 
+/// A position on a store's trail: the number of bindings made so far.
+type Trail = u32;
+
+/// Where both substitutions stood at one moment.
+#[derive(Clone, Copy)]
+struct Mark {
+    tys: Trail,
+    rows: Trail,
+}
+
 /// A substitution that remembers which variables were bound since
-/// [`Inferer::sync_env_vars`] last looked.
+/// [`Inferer::sync_env_vars`] last looked. Each binding records its trail
+/// position and none is deleted, so the store can be read as it stood at an
+/// earlier [`Mark`].
 struct Bindings<T> {
-    map: IdMap<TypeVar, Rc<T>>,
+    map: IdMap<TypeVar, (Trail, Rc<T>)>,
+    /// The bindings a later one replaced, oldest first. A bound variable is
+    /// rebound only where a presence already tied to another variable is
+    /// settled.
+    superseded: IdMap<TypeVar, Vec<(Trail, Rc<T>)>>,
     newly_bound: Vec<TypeVar>,
     epoch: u64,
+    trail: Trail,
+    /// Bindings at this trail position or later read as absent.
+    horizon: Trail,
 }
 
 impl<T> Default for Bindings<T> {
     fn default() -> Self {
         Bindings {
             map: IdMap::default(),
+            superseded: IdMap::default(),
             newly_bound: Vec::new(),
             epoch: 0,
+            trail: 0,
+            horizon: Trail::MAX,
         }
     }
 }
 
 impl<T> Bindings<T> {
     fn get(&self, var: &TypeVar) -> Option<&Rc<T>> {
-        self.map.get(var)
+        let (at, bound) = self.map.get(var)?;
+        if *at < self.horizon {
+            return Some(bound);
+        }
+        self.superseded
+            .get(var)?
+            .iter()
+            .rev()
+            .find(|(at, _)| *at < self.horizon)
+            .map(|(_, bound)| bound)
     }
 
     fn contains_key(&self, var: &TypeVar) -> bool {
-        self.map.contains_key(var)
+        self.get(var).is_some()
     }
 
     fn insert(&mut self, var: TypeVar, bound: Rc<T>) {
         self.epoch += 1;
         self.newly_bound.push(var);
-        self.map.insert(var, bound);
+        if let Some(old) = self.map.insert(var, (self.trail, bound)) {
+            self.superseded.entry(var).or_default().push(old);
+        }
+        self.trail += 1;
     }
 
-    fn remove(&mut self, var: &TypeVar) {
+    /// Read the store as it stood at trail position `at`, or as it is now for
+    /// [`Trail::MAX`]. The epoch moves so resolutions cached under another
+    /// view are dropped.
+    fn view(&mut self, at: Trail) {
         self.epoch += 1;
-        self.map.remove(var);
+        self.horizon = at;
     }
 }
 
@@ -488,6 +525,61 @@ impl Deferred {
         let moved = std::mem::take(&mut self.members[small]);
         self.members[big].extend(moved);
     }
+}
+
+/// A unification failure as data. The message is written after unifying has
+/// gone on, by reading the substitutions as they stood at `mark`.
+struct UnifyError {
+    span: Span,
+    mark: Mark,
+    /// The variables of the shown types that are numbers at the mark.
+    numbers: BTreeSet<TypeVar>,
+    failure: UnifyFailure,
+}
+
+enum UnifyFailure {
+    TooComplex,
+    Cycle {
+        var: TypeVar,
+        ty: Ty,
+    },
+    RowCycle(RowKind),
+    /// A number met a type that is not one. `found_is_number` says which side
+    /// of the message the number is on.
+    NotNumber {
+        ty: Ty,
+        found_is_number: bool,
+    },
+    Violation {
+        violation: Violation,
+        whole: Ty,
+    },
+    Arity {
+        a: Ty,
+        b: Ty,
+    },
+    Mismatch {
+        a: Ty,
+        b: Ty,
+    },
+    HiddenLabel {
+        label: String,
+        forced: Option<usize>,
+    },
+    Unexpected {
+        kind: RowKind,
+        label: String,
+        rows: [Row; 2],
+    },
+    Missing {
+        kind: RowKind,
+        label: String,
+        rows: [Row; 2],
+    },
+    Presence,
+    MethodFlag {
+        label: String,
+    },
 }
 
 /// A scalar `producer` that a `slot` must accept, `Int` widening to `Float`.
@@ -640,6 +732,11 @@ struct Inferer {
     /// The same for row variables: every field a row gains must satisfy them.
     row_kinds: IdMap<TypeVar, Kinds>,
     errors: Vec<GoatError>,
+    /// Unification failures raised and not yet written as `errors`.
+    unify_errors: Vec<UnifyError>,
+    /// Whether a top-level unify is running, which writes its own failures
+    /// when it is done.
+    unifying: bool,
     /// The span of the expression being inferred, which a variable created now
     /// takes as its origin.
     cursor: Option<Span>,
@@ -1465,11 +1562,15 @@ impl Inferer {
     /// [`Self::finish`] for a message: a literal whose type is still open
     /// reads as `Number`, not as a bare variable.
     fn shown(&self, ty: &Ty) -> Ty {
+        self.shown_where(ty, |var| self.is_scalar(var))
+    }
+
+    fn shown_where(&self, ty: &Ty, is_number: impl Fn(TypeVar) -> bool) -> Ty {
         let resolved = self.finish(ty);
         let mut vars = BTreeSet::new();
         resolved.free_vars(&mut vars);
         vars.into_iter()
-            .filter(|var| self.is_scalar(*var))
+            .filter(|var| is_number(*var))
             .fold(resolved, |ty, var| ty.substitute(var, &Ty::Int))
     }
 
@@ -1726,7 +1827,10 @@ impl Inferer {
     }
 
     fn unify(&mut self, a: &Ty, b: &Ty, span: Span) {
+        self.unifying = true;
         self.unify_ty(a, b, span);
+        self.unifying = false;
+        self.flush_unify_errors();
         self.assumed.clear();
         self.knots_tied = 0;
         self.too_complex = false;
@@ -1735,10 +1839,153 @@ impl Inferer {
     fn report_too_complex(&mut self, span: Span) {
         if !self.too_complex {
             self.too_complex = true;
-            self.errors.push(GoatError::too_complex(
+            self.raise(span, UnifyFailure::TooComplex, &[]);
+        }
+    }
+
+    fn mark(&self) -> Mark {
+        Mark {
+            tys: self.subst.trail,
+            rows: self.row_subst.trail,
+        }
+    }
+
+    /// Record a unification failure as data. Unifying goes on past it, so its
+    /// message is written later, from the substitutions as they stand at the
+    /// mark taken here. The variables of `shown` that are numbers are noted
+    /// now: the constraint table is not on the trail.
+    fn raise(&mut self, span: Span, failure: UnifyFailure, shown: &[&Ty]) {
+        let numbers = shown
+            .iter()
+            .flat_map(|ty| {
+                let mut vars = BTreeSet::new();
+                self.finish(ty).free_vars(&mut vars);
+                vars
+            })
+            .filter(|var| self.is_scalar(*var))
+            .collect();
+        self.unify_errors.push(UnifyError {
+            span,
+            mark: self.mark(),
+            numbers,
+            failure,
+        });
+        if !self.unifying {
+            self.flush_unify_errors();
+        }
+    }
+
+    /// Turn the failures raised so far into diagnostics, in the order raised.
+    fn flush_unify_errors(&mut self) {
+        for raised in std::mem::take(&mut self.unify_errors) {
+            self.subst.view(raised.mark.tys);
+            self.row_subst.view(raised.mark.rows);
+            let error = self.render(&raised);
+            self.subst.view(Trail::MAX);
+            self.row_subst.view(Trail::MAX);
+            self.errors.push(error);
+        }
+    }
+
+    fn render(&self, raised: &UnifyError) -> GoatError {
+        let span = raised.span;
+        let shown = |ty: &Ty| self.shown_where(ty, |var| raised.numbers.contains(&var));
+        match &raised.failure {
+            UnifyFailure::TooComplex => GoatError::too_complex(
                 span,
                 "program too complex: these types grow too large to unify",
-            ));
+            ),
+            UnifyFailure::Cycle { var, ty } => {
+                let route = cycle_route(*var, &self.resolve(ty)).join(", then ");
+                let through = if route.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (through {route})")
+                };
+                GoatError::new(
+                    span,
+                    format!("this value would have to contain itself{through}, which can't be built"),
+                )
+            }
+            UnifyFailure::RowCycle(kind) => GoatError::new(
+                span,
+                format!(
+                    "this {} would have to contain itself, which can't be built",
+                    kind.noun()
+                ),
+            ),
+            UnifyFailure::NotNumber {
+                ty,
+                found_is_number,
+            } => {
+                let shown = shown(ty).to_string();
+                let (found, expected) = if *found_is_number {
+                    ("Number".to_string(), shown)
+                } else {
+                    (shown, "Number".to_string())
+                };
+                let message = format!("type mismatch: expected `{expected}`, found `{found}`");
+                self.error_with_origin(span, message, [ty])
+            }
+            UnifyFailure::Violation { violation, whole } => {
+                GoatError::new(span, violation.message(&shown(whole), None))
+            }
+            UnifyFailure::Arity { a, b } => {
+                let (Ty::Func(a_args, _), Ty::Func(b_args, _)) = (a, b) else {
+                    unreachable!("an arity clash is between two functions")
+                };
+                let message = format!(
+                    "function expects {} argument(s) but got {}",
+                    a_args.len(),
+                    b_args.len()
+                );
+                self.error_with_origin(span, message, [a, b])
+            }
+            UnifyFailure::Mismatch { a, b } => {
+                // Both numeric types read `Number`, so a clash between `Int`
+                // and `Float` has to name them.
+                let (a, b) = (shown(a), shown(b));
+                let (found, expected) = match (a.to_string(), b.to_string()) {
+                    (found, expected) if found == expected => {
+                        (a.exact().to_string(), b.exact().to_string())
+                    }
+                    shown => shown,
+                };
+                let message = format!("type mismatch: expected `{expected}`, found `{found}`");
+                self.error_with_origin(span, message, [&a, &b])
+            }
+            UnifyFailure::HiddenLabel { label, forced } => {
+                self.hidden_label_error(span, label, *forced)
+            }
+            UnifyFailure::Unexpected { kind, label, rows } => {
+                let message = match kind {
+                    RowKind::Record => format!("record has an unexpected field `{label}`"),
+                    RowKind::Variant => format!(
+                        "the tag `{label}` is not allowed here; the other side never has it"
+                    ),
+                };
+                self.error_with_row_origin(span, message, rows)
+            }
+            UnifyFailure::Missing { kind, label, rows } => {
+                let message = match kind {
+                    RowKind::Record => format!("record is missing field `{label}`"),
+                    RowKind::Variant => format!(
+                        "the tag `{label}` is expected here, but this value is never `{label}`"
+                    ),
+                };
+                self.error_with_row_origin(span, message, rows)
+            }
+            UnifyFailure::Presence => {
+                GoatError::new(span, "a field is here on one side and missing on the other")
+            }
+            UnifyFailure::MethodFlag { label } => GoatError::new(
+                span,
+                format!(
+                    "`{label}` is a method in one record and a plain function in the other, so they don't have the same shape. \
+                     Start both with `self`, or neither."
+                ),
+            )
+            .of_kind(ErrorKind::MethodFlag),
         }
     }
 
@@ -1771,40 +2018,38 @@ impl Inferer {
                     }
                     rec
                 } else {
-                    let route = cycle_route(*x, &self.resolve(t)).join(", then ");
-                    let through = if route.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" (through {route})")
+                    let failure = UnifyFailure::Cycle {
+                        var: *x,
+                        ty: t.clone(),
                     };
-                    self.errors.push(GoatError::new(
-                        span,
-                        format!(
-                            "this value would have to contain itself{through}, which can't be built"
-                        ),
-                    ));
+                    self.raise(span, failure, &[]);
                     return;
                 };
                 let bound = Rc::new(bound);
-                self.bind_var(*x, bound.clone());
-                if let Some(kinds) = self.kinds.remove(x)
-                    && let Err(violation) = self.constrain(&bound, kinds)
-                {
-                    if kinds.is_scalar() && violation.offender != Offender::Both {
+                let kinds = self.kinds.remove(x);
+                let verdict = kinds.map_or(Ok(()), |kinds| self.constrain(&bound, kinds));
+                match (verdict, kinds) {
+                    (Err(violation), Some(kinds))
+                        if kinds.is_scalar() && violation.offender != Offender::Both =>
+                    {
                         // The number stays a number, so one mismatch is not
                         // followed by others about the type it would have taken.
-                        self.subst.remove(x);
                         self.kinds.insert(*x, kinds);
-                        let shown = self.shown(&bound).to_string();
-                        let (found, expected) = match a {
-                            Ty::Var(v) if v == x => ("Number".to_string(), shown),
-                            _ => (shown, "Number".to_string()),
+                        let failure = UnifyFailure::NotNumber {
+                            ty: (*bound).clone(),
+                            found_is_number: matches!(a, Ty::Var(v) if v == x),
                         };
-                        let message =
-                            format!("type mismatch: expected `{expected}`, found `{found}`");
-                        self.report_with_origin(span, message, [&bound]);
-                    } else {
-                        self.report_violation(span, &violation, &bound, None);
+                        self.raise(span, failure, &[&bound]);
+                    }
+                    (verdict, _) => {
+                        self.bind_var(*x, bound.clone());
+                        if let Err(violation) = verdict {
+                            let failure = UnifyFailure::Violation {
+                                violation,
+                                whole: (*bound).clone(),
+                            };
+                            self.raise(span, failure, &[&bound]);
+                        }
                     }
                 }
             }
@@ -1846,12 +2091,11 @@ impl Inferer {
             | (Ty::Unit, Ty::Unit) => {}
             (Ty::Func(a_args, a_ret), Ty::Func(b_args, b_ret)) => {
                 if a_args.len() != b_args.len() {
-                    let message = format!(
-                        "function expects {} argument(s) but got {}",
-                        a_args.len(),
-                        b_args.len()
-                    );
-                    self.report_with_origin(span, message, [a, b]);
+                    let failure = UnifyFailure::Arity {
+                        a: a.clone(),
+                        b: b.clone(),
+                    };
+                    self.raise(span, failure, &[]);
                     return;
                 }
                 for (x, y) in a_args.iter().zip(b_args) {
@@ -1866,44 +2110,38 @@ impl Inferer {
                 self.unify_row(a_row, b_row, span, RowKind::Variant);
             }
             _ => {
-                // Both numeric types read `Number`, so a clash between `Int`
-                // and `Float` has to name them.
-                let (a, b) = (self.shown(a), self.shown(b));
-                let (found, expected) = match (a.to_string(), b.to_string()) {
-                    (found, expected) if found == expected => {
-                        (a.exact().to_string(), b.exact().to_string())
-                    }
-                    shown => shown,
+                let failure = UnifyFailure::Mismatch {
+                    a: a.clone(),
+                    b: b.clone(),
                 };
-                let message = format!("type mismatch: expected `{expected}`, found `{found}`");
-                self.report_with_origin(span, message, [&a, &b]);
+                self.raise(span, failure, &[a, b]);
             }
         }
     }
 
-    /// Report a clash between two shapes. In a call, the error also points at
+    /// An error for a clash between two shapes. In a call, it also points at
     /// where the helper's side of the clash was required, unless that is
     /// inside the call itself or in the prelude.
-    fn report_with_origin<const N: usize>(
-        &mut self,
+    fn error_with_origin<const N: usize>(
+        &self,
         span: Span,
         message: String,
         shapes: [&Ty; N],
-    ) {
+    ) -> GoatError {
         let origin = shapes
             .into_iter()
             .find_map(|ty| self.origin_of(ty).filter(|o| !self.inside_call(*o)));
-        self.report_at_origin(span, message, origin);
+        self.error_at_origin(span, message, origin)
     }
 
-    fn report_at_origin(&mut self, span: Span, message: String, origin: Option<Span>) {
-        let mut error = GoatError::new(span, message);
-        if self.call.is_some()
-            && let Some(origin) = origin
-        {
-            error = error.with_label(origin, "this is the use the call has to satisfy");
+    fn error_at_origin(&self, span: Span, message: String, origin: Option<Span>) -> GoatError {
+        let error = GoatError::new(span, message);
+        match origin {
+            Some(origin) if self.call.is_some() => {
+                error.with_label(origin, "this is the use the call has to satisfy")
+            }
+            _ => error,
         }
-        self.errors.push(error);
     }
 
     fn inside_call(&self, span: Span) -> bool {
@@ -1970,6 +2208,7 @@ impl Inferer {
     fn unify_element(&mut self, a: &Ty, b: &Ty, origin: Option<Span>, span: Span) {
         let before = self.errors.len();
         self.unify_ty(a, b, span);
+        self.flush_unify_errors();
         let Some(element) = origin.filter(|o| *o != span && !o.in_prelude()) else {
             return;
         };
@@ -2004,7 +2243,11 @@ impl Inferer {
                 if let Some(banned) = self.lacks.get(x).cloned()
                     && let Some(label) = self.lack(other, &banned)
                 {
-                    self.report_hidden_label(span, &label);
+                    let failure = UnifyFailure::HiddenLabel {
+                        forced: self.forced_absent.iter().position(|f| f.label == label),
+                        label,
+                    };
+                    self.raise(span, failure, &[]);
                 }
                 if self.spend_on_row(other, &Budget::for_unfolding()).is_none() {
                     self.report_too_complex(span);
@@ -2019,11 +2262,7 @@ impl Inferer {
                     }
                     rec
                 } else {
-                    let message = format!(
-                        "this {} would have to contain itself, which can't be built",
-                        kind.noun()
-                    );
-                    self.errors.push(GoatError::new(span, message));
+                    self.raise(span, UnifyFailure::RowCycle(kind), &[]);
                     return;
                 };
                 let bound = Rc::new(bound);
@@ -2040,12 +2279,12 @@ impl Inferer {
                         );
                         self.sort_site = None;
                         if let Err(violation) = verdict {
-                            self.report_violation(
-                                span,
-                                &violation,
-                                &kind.wrap(Row::clone(&bound)),
-                                None,
-                            );
+                            let whole = kind.wrap(Row::clone(&bound));
+                            let failure = UnifyFailure::Violation {
+                                violation,
+                                whole: whole.clone(),
+                            };
+                            self.raise(span, failure, &[&whole]);
                             break;
                         }
                     }
@@ -2119,13 +2358,12 @@ impl Inferer {
                         self.unify_row(rest, &b_rest, span, kind);
                     }
                     Ok(None) => {
-                        let message = match kind {
-                            RowKind::Record => format!("record has an unexpected field `{label}`"),
-                            RowKind::Variant => format!(
-                                "the tag `{label}` is not allowed here; the other side never has it"
-                            ),
+                        let failure = UnifyFailure::Unexpected {
+                            kind,
+                            label: label.clone(),
+                            rows: [a.clone(), b.clone()],
                         };
-                        self.report_with_row_origin(span, message, [a, b]);
+                        self.raise(span, failure, &[]);
                     }
                 },
             },
@@ -2134,23 +2372,22 @@ impl Inferer {
                 self.unify_row(&Row::Empty, rest, span, kind);
             }
             (Row::Empty, Row::Extend { label, .. }) => {
-                let message = match kind {
-                    RowKind::Record => format!("record is missing field `{label}`"),
-                    RowKind::Variant => format!(
-                        "the tag `{label}` is expected here, but this value is never `{label}`"
-                    ),
+                let failure = UnifyFailure::Missing {
+                    kind,
+                    label: label.clone(),
+                    rows: [a.clone(), b.clone()],
                 };
-                self.report_with_row_origin(span, message, [a, b]);
+                self.raise(span, failure, &[]);
             }
         }
     }
 
-    fn report_with_row_origin(&mut self, span: Span, message: String, rows: [&Row; 2]) {
-        let origin = rows.into_iter().find_map(|row| {
+    fn error_with_row_origin(&self, span: Span, message: String, rows: &[Row; 2]) -> GoatError {
+        let origin = rows.iter().find_map(|row| {
             let origin = self.origins.get(&row_shape(row).1?).copied()?;
             Some(origin).filter(|o| !self.inside_call(*o))
         });
-        self.report_at_origin(span, message, origin);
+        self.error_at_origin(span, message, origin)
     }
 
     /// [`Self::surface`] on a row that is within [`MAX_UNFOLDED_TERMS`], for
@@ -2450,16 +2687,12 @@ impl Inferer {
             (Ty::Var(v), other) | (other, Ty::Var(v)) => {
                 self.subst.insert(*v, Rc::new(other.clone()));
             }
-            _ => self.errors.push(
-                GoatError::new(
-                    span,
-                    format!(
-                        "`{label}` is a method in one record and a plain function in the other, so they don't have the same shape. \
-                         Start both with `self`, or neither."
-                    ),
-                )
-                .of_kind(ErrorKind::MethodFlag),
-            ),
+            _ => {
+                let failure = UnifyFailure::MethodFlag {
+                    label: label.to_string(),
+                };
+                self.raise(span, failure, &[]);
+            }
         }
     }
 
@@ -2557,10 +2790,7 @@ impl Inferer {
             (Ty::Var(v), other) | (other, Ty::Var(v)) => {
                 self.subst.insert(*v, Rc::new(other.clone()));
             }
-            _ => self.errors.push(GoatError::new(
-                span,
-                "a field is here on one side and missing on the other",
-            )),
+            _ => self.raise(span, UnifyFailure::Presence, &[]),
         }
     }
 
@@ -2605,18 +2835,22 @@ impl Inferer {
 
     #[cold]
     fn report_hidden_label(&mut self, span: Span, label: &str) {
-        if let Some(forced) = self.forced_absent.iter().find(|f| f.label == label) {
-            let error = GoatError::new(forced.span, forced.message.clone())
-                .with_label(span, format!("`{label}` is needed here"));
-            self.errors.push(error);
-            return;
-        }
-        self.errors.push(GoatError::new(
-            span,
-            format!(
-                "`{label}` was taken out of this record with `...`, so a record that has `{label}` can't be put back in its place"
+        let forced = self.forced_absent.iter().position(|f| f.label == label);
+        let error = self.hidden_label_error(span, label, forced);
+        self.errors.push(error);
+    }
+
+    fn hidden_label_error(&self, span: Span, label: &str, forced: Option<usize>) -> GoatError {
+        match forced.map(|at| &self.forced_absent[at]) {
+            Some(forced) => GoatError::new(forced.span, forced.message.clone())
+                .with_label(span, format!("`{label}` is needed here")),
+            None => GoatError::new(
+                span,
+                format!(
+                    "`{label}` was taken out of this record with `...`, so a record that has `{label}` can't be put back in its place"
+                ),
             ),
-        ));
+        }
     }
 
     /// Require `ty` to satisfy every constraint in `kinds`. A variable inside
@@ -5983,6 +6217,37 @@ mod tests {
         assert!(inf.errors.is_empty());
         let resolved = inf.finish(&Ty::Variant(Row::Var(1)));
         assert!(matches!(resolved, Ty::Rec(..)), "{resolved}");
+    }
+
+    #[test]
+    fn an_error_reads_the_types_as_they_were_when_it_failed() {
+        let record = Ty::Record(extend("x", Ty::Var(2), Row::Empty));
+        let found = Ty::Func(vec![record, Ty::Var(2)], Arc::new(Ty::Unit));
+        let expected = Ty::Func(vec![Ty::Int, Ty::Str], Arc::new(Ty::Unit));
+        let mut inf = inferer();
+        inf.unify(&found, &expected, SPAN);
+        assert_eq!(inf.errors.len(), 1, "{:?}", inf.errors);
+        assert!(inf.subst.contains_key(&2));
+        assert!(
+            !inf.errors[0].message.contains("Str"),
+            "{}",
+            inf.errors[0].message
+        );
+    }
+
+    #[test]
+    fn a_store_read_at_a_mark_ignores_later_and_replaced_bindings() {
+        let mut inf = inferer();
+        inf.subst.insert(1, Rc::new(Ty::Int));
+        let mark = inf.mark();
+        inf.subst.insert(2, Rc::new(Ty::Bool));
+        inf.subst.insert(1, Rc::new(Ty::Str));
+        inf.subst.view(mark.tys);
+        assert_eq!(inf.resolve(&Ty::Var(1)), Ty::Int);
+        assert_eq!(inf.resolve(&Ty::Var(2)), Ty::Var(2));
+        inf.subst.view(Trail::MAX);
+        assert_eq!(inf.resolve(&Ty::Var(1)), Ty::Str);
+        assert_eq!(inf.resolve(&Ty::Var(2)), Ty::Bool);
     }
 
     #[test]
