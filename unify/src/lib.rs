@@ -2,9 +2,11 @@
 //! and Verus: plain structs and enums, index loops, `Copy` ids, no borrows
 //! returned from the store, and recursion bounded by an explicit fuel count.
 //! Labels arrive already interned as `u32`.
+//!
+//! The specifications and proofs sit in the same `verus!` block as the code. A normal build
+//! erases them; `proofs/verus/run.sh` verifies them (see `proofs/verus/README.md`).
 #![forbid(unsafe_code)]
-// Errors propagate with explicit matches rather than `?`, which Verus does not
-// accept in verified code.
+// Errors propagate with explicit matches rather than `?`.
 #![allow(clippy::question_mark)]
 
 use vstd::prelude::*;
@@ -140,7 +142,8 @@ impl Store {
     }
 
     /// Every id and variable stored in the arena points inside it, the parallel
-    /// vectors have one length, and no vector outgrows `u32` indexing.
+    /// vectors have one length, no vector outgrows `u32` indexing, and the bindings
+    /// agree with the trail (`recorded`, `binds_forward`).
     pub closed spec fn wf(&self) -> bool {
         &&& self.binding@.len() == self.bound_at@.len()
         &&& self.binding@.len() == self.sorts@.len()
@@ -194,6 +197,15 @@ impl Store {
     /// What `resolve` returns.
     pub closed spec fn res(&self, id: NodeId) -> NodeId {
         self.resolve_spec(id, Mark(self.trail@.len() as u32), self.binding@.len() + 1)
+    }
+
+    /// The two nodes read, `n` levels deep, as `teq` types, or as the same non-type.
+    pub closed spec fn teq_at(&self, a: NodeId, b: NodeId, n: nat) -> bool {
+        match (self.den(a, n), self.den(b, n)) {
+            (Some(x), Some(y)) => teq(x, y),
+            (None, None) => true,
+            _ => false,
+        }
     }
 
     /// The type `id` stands for, read `n` levels deep, on the base-and-function fragment:
@@ -293,6 +305,7 @@ impl Store {
 // ---------------------------------------------------------------------------
 // The calculus on the base-and-function fragment (Rocq: GoatDefs `teq`, `sat`).
 
+#[cfg(verus_keep_ghost)]
 pub enum Ty {
     Base(Base),
     Fun(Box<Ty>, Box<Ty>),
@@ -334,6 +347,15 @@ pub proof fn lemma_teq_refl(a: Ty)
             lemma_teq_refl(*a1);
             lemma_teq_refl(*r1);
         },
+    }
+}
+
+proof fn lemma_teq_refl_option(t: Option<Ty>)
+    ensures
+        t is Some ==> teq(t.unwrap(), t.unwrap()),
+{
+    if let Some(x) = t {
+        lemma_teq_refl(x);
     }
 }
 
@@ -706,6 +728,7 @@ impl Store {
         ensures
             final(self).wf(),
             final(self).extends(*old(self)),
+            r is Ok ==> final(self).teq_at(a, b, DEFAULT_FUEL as nat),
     {
         self.unify_with_fuel(a, b, DEFAULT_FUEL)
     }
@@ -718,10 +741,16 @@ impl Store {
         ensures
             final(self).wf(),
             final(self).extends(*old(self)),
+            r is Ok ==> final(self).teq_at(a, b, fuel as nat),
     {
         let mark = self.mark();
         match self.unify_ty(a, b, fuel) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                proof {
+                    lemma_teq_refl_option(self.den(a, fuel as nat));
+                }
+                Ok(())
+            },
             Err(error) => Err(Failure { error, mark }),
         }
     }
@@ -734,34 +763,101 @@ impl Store {
         ensures
             final(self).wf(),
             final(self).extends(*old(self)),
+            r is Ok ==> final(self).den(a, fuel as nat) == final(self).den(b, fuel as nat),
         decreases fuel,
     {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
+        let ghost s0 = *self;
+        let ghost a_in = a;
+        let ghost b_in = b;
         let a = self.resolve(a);
         let b = self.resolve(b);
         if a.0 == b.0 {
+            proof {
+                s0.lemma_den_res(self, a_in, fuel as nat);
+                s0.lemma_den_res(self, b_in, fuel as nat);
+            }
             return Ok(());
         }
         match (self.node(a), self.node(b)) {
             (Node::Var(v), Node::Var(w)) => {
                 if matches!(self.sort(v), Sort::Eq) && matches!(self.sort(w), Sort::Any) {
-                    self.bind(w, a, fuel - 1)
+                    let r = self.bind(w, a, fuel - 1);
+                    proof {
+                        if r is Ok {
+                            s0.lemma_bind_sound(self, b_in, a_in, w, fuel as nat);
+                        }
+                    }
+                    r
                 } else {
-                    self.bind(v, b, fuel - 1)
+                    let r = self.bind(v, b, fuel - 1);
+                    proof {
+                        if r is Ok {
+                            s0.lemma_bind_sound(self, a_in, b_in, v, fuel as nat);
+                        }
+                    }
+                    r
                 }
             }
-            (Node::Var(v), _) => self.bind(v, b, fuel - 1),
-            (_, Node::Var(w)) => self.bind(w, a, fuel - 1),
-            (Node::Base(x), Node::Base(y)) if same_base(x, y) => Ok(()),
+            (Node::Var(v), _) => {
+                let r = self.bind(v, b, fuel - 1);
+                proof {
+                    if r is Ok {
+                        s0.lemma_bind_sound(self, a_in, b_in, v, fuel as nat);
+                    }
+                }
+                r
+            }
+            (_, Node::Var(w)) => {
+                let r = self.bind(w, a, fuel - 1);
+                proof {
+                    if r is Ok {
+                        s0.lemma_bind_sound(self, b_in, a_in, w, fuel as nat);
+                    }
+                }
+                r
+            }
+            (Node::Base(x), Node::Base(y)) if same_base(x, y) => {
+                proof {
+                    s0.lemma_den_res(self, a_in, fuel as nat);
+                    s0.lemma_den_res(self, b_in, fuel as nat);
+                    s0.lemma_resolve_id(a, s0.now(), s0.binding@.len() + 1);
+                    s0.lemma_resolve_id(b, s0.now(), s0.binding@.len() + 1);
+                }
+                Ok(())
+            }
             (Node::Fun(a1, r1), Node::Fun(a2, r2)) => {
                 if let Err(e) = self.unify_ty(a1, a2, fuel - 1) {
                     return Err(e);
                 }
-                self.unify_ty(r1, r2, fuel - 1)
+                let ghost s1 = *self;
+                let r = self.unify_ty(r1, r2, fuel - 1);
+                proof {
+                    if r is Ok {
+                        s0.lemma_extends_trans(&s1, self);
+                        s1.lemma_den_eq_mono(self, a1, a2, (fuel - 1) as nat);
+                        s0.lemma_den_res(self, a_in, fuel as nat);
+                        s0.lemma_den_res(self, b_in, fuel as nat);
+                        self.lemma_resolve_id(a, self.now(), self.binding@.len() + 1);
+                        self.lemma_resolve_id(b, self.now(), self.binding@.len() + 1);
+                    }
+                }
+                r
             }
-            (Node::Record(r1), Node::Record(r2)) => self.unify_row(r1, r2, fuel - 1),
+            (Node::Record(r1), Node::Record(r2)) => {
+                let r = self.unify_row(r1, r2, fuel - 1);
+                proof {
+                    if r is Ok {
+                        s0.lemma_den_res(self, a_in, fuel as nat);
+                        s0.lemma_den_res(self, b_in, fuel as nat);
+                        self.lemma_resolve_id(a, self.now(), self.binding@.len() + 1);
+                        self.lemma_resolve_id(b, self.now(), self.binding@.len() + 1);
+                    }
+                }
+                r
+            }
             _ => Err(UnifyError::Mismatch { left: a, right: b }),
         }
     }
@@ -1207,6 +1303,15 @@ impl Store {
         self.lemma_resolve_stable(id, self.var_count(), self.var_count() + 1);
     }
 
+    proof fn lemma_extends_trans(&self, mid: &Store, newest: &Store)
+        requires
+            mid.extends(*self),
+            newest.extends(*mid),
+        ensures
+            newest.extends(*self),
+    {
+    }
+
     /// Resolution does not move a stuck node.
     proof fn lemma_resolve_id(&self, id: NodeId, mark: Mark, s: nat)
         requires
@@ -1292,23 +1397,6 @@ impl Store {
         self.lemma_bound_before_now(var);
         self.lemma_resolve_id(ty, self.now(), self.binding@.len());
         self.lemma_resolve_id(ty, self.now(), self.binding@.len() + 1);
-    }
-
-    /// Two nodes of one variable read alike.
-    proof fn lemma_den_same_var(&self, a: NodeId, b: NodeId, n: nat)
-        requires
-            self.wf(),
-            self.contains(a),
-            self.contains(b),
-            self.stuck(a),
-            self.stuck(b),
-            self.node_at(a) is Var,
-            self.node_at(a) == self.node_at(b),
-        ensures
-            self.den(a, n) == self.den(b, n),
-    {
-        self.lemma_resolve_id(a, self.now(), self.binding@.len() + 1);
-        self.lemma_resolve_id(b, self.now(), self.binding@.len() + 1);
     }
 
     /// What reads as `None` stays `None` when bindings are added.
@@ -1448,6 +1536,18 @@ impl Store {
         newer.lemma_bound_den(self.res(x), var, self.res(y), n);
     }
 
+    proof fn lemma_den_base(&self, id: NodeId, b: Base, n: nat)
+        requires
+            self.wf(),
+            self.contains(id),
+            self.node_at(id) == Node::Base(b),
+            n > 0,
+        ensures
+            self.den(id, n) == Some(Ty::Base(b)),
+    {
+        self.lemma_resolve_id(id, self.now(), self.binding@.len() + 1);
+    }
+
     /// A read after a write returns what was written, and earlier nodes are untouched.
     proof fn lemma_read_after_push(older: Store, newer: Store, node: Node)
         requires
@@ -1503,6 +1603,29 @@ pub fn read_after_write_example(store: &mut Store, b: Base)
     assert(n2 == Node::Fun(id, v));
     let again = store.node(id);
     assert(again == n);
+}
+
+/// Unifying a fresh variable with `Int` succeeds, and then the variable reads as `Int`.
+#[cfg(verus_keep_ghost)]
+pub fn unify_var_with_int_example(store: &mut Store)
+    requires
+        old(store).wf(),
+    ensures
+        final(store).wf(),
+{
+    let var = store.fresh_var(Sort::Any);
+    let ity = store.base(Base::Int);
+    match store.unify(var, ity) {
+        Ok(()) => {
+            proof {
+                store.lemma_den_base(ity, Base::Int, DEFAULT_FUEL as nat);
+                let x = store.den(var, DEFAULT_FUEL as nat).unwrap();
+                lemma_teq_is_structural_equality(x, Ty::Base(Base::Int));
+                assert(store.den(var, DEFAULT_FUEL as nat) == Some(Ty::Base(Base::Int)));
+            }
+        },
+        Err(_) => {},
+    }
 }
 
 } // verus!

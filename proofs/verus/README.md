@@ -1,71 +1,85 @@
-# Verus verification copy of `goat_unify`
+# Verus proofs for `goat_unify`
 
-`unify.rs` is `unify/src/lib.rs` inside `verus! { }` with specifications and
-proofs added. It is not a crate: stable cargo never sees it, so `goat_unify`
-keeps no dependencies and still builds for `wasm32-unknown-unknown`.
+The specifications and proofs live **inline** in `unify/src/lib.rs`, inside the same `verus!`
+block as the code they are about. There is no second copy to keep in step: on stable cargo the
+`verus!` macro erases every `spec`, `proof`, `requires`, `ensures`, `invariant` and `decreases`,
+and what is left is the plain Rust the crate always had.
 
     proofs/verus/install.sh   # once: Verus + its rustc, pinned in PINS
-    proofs/verus/run.sh       # verify (add --time for a breakdown)
+    proofs/verus/run.sh       # verify unify/src/lib.rs (add --time for a breakdown)
 
-## Why a copy
+## What inline costs
 
-Inline `verus!` in the crate works on stable cargo (the macro erases ghost code
-when Verus is not driving rustc) but costs a `vstd` dependency and about twenty
-proc-macro crates in the workspace lockfile, and puts the whole crate body
-inside a macro that rustfmt and clippy cannot see into. The copy keeps both
-out. The price is drift: the executable lines of `unify.rs` must match
-`lib.rs`. Compare them with
+| | Without Verus | Inline |
+| --- | --- | --- |
+| dependencies of `goat_unify` | none | `vstd` (8 more crates in `Cargo.lock`: vstd, its macros and their parser) |
+| clean `cargo build -p goat_unify` (dev, `-j 2`, no sccache) | 0.3 s | 10 s; a rebuild of the crate alone is 0.4 s |
+| `cargo build --target wasm32-unknown-unknown` | works | works, unchanged |
+| `cargo clippy --all-targets -D warnings` | clean | clean |
+| `cargo fmt --check` | formats the crate | passes, but rustfmt does not look inside `verus!`: the body is formatted by hand |
+| Charon and Aeneas (`scripts/aeneas-unify.sh`) | translates | translates; the ghost code leaves no trace in `Unify.v` |
 
-    grep -vxFf proofs/verus/unify.rs unify/src/lib.rs
+Two source edits came from the tools:
 
-which prints only the lines of `lib.rs` that `unify.rs` changed (signatures that
-name their result, the two loop headers, the crate attributes, the test module).
+- Ghost-only client code (`read_after_write_example`, `unify_var_with_int_example`) is behind
+  `#[cfg(verus_keep_ghost)]`, so a normal build does not compile it. The crate declares that cfg.
+- The capacity checks call `check_room`, which unwraps an `Option` instead of calling `panic!`.
+  Aeneas models `Option::unwrap` but has no model of `panic_fmt`, so a `panic!` makes
+  `aeneas-unify.sh` stop at its axiom check.
 
-## What Verus forced
-
-Everything below is an edit to the executable code; nothing else in the bodies
-changed.
+## What Verus forced in the executable code
 
 | Construct | Result |
 | --- | --- |
-| `?` | Accepted by this release. The crate's `#![allow(clippy::question_mark)]` is only for Aeneas's sake. |
-| `Vec::pop` in `match` | Accepted (vstd spec). |
-| `vec![a, b]` | Accepted. |
-| `matches!` | Accepted. |
-| derived `PartialEq`, `==` on enums | Accepted, including as a match guard. |
-| `as u32` / `as usize` casts | Accepted; the proof needs the vector lengths bounded (below). |
-| `v[i]` and `v[i] = x` | Accepted; each becomes a precondition, which the `wf` invariant discharges. |
+| `?` | Accepted by this release. The crate still avoids it. |
+| `Vec::pop` in `match`, `vec![a, b]`, `matches!`, derived `PartialEq` | Accepted (vstd specs). |
+| `as u32` / `as usize` casts | Accepted; the proof needs the vector lengths bounded. |
+| `v[i]` and `v[i] = x` | Accepted; each becomes a precondition that `wf` discharges. |
 | unbounded `while` | Needs `invariant` and `decreases`. |
 | recursion | Needs `decreases fuel` (and `fuel, 0` / `fuel, 1` for the `occurs` / `occurs_either` pair). |
-| `u32` ids from `len() as u32` | Proof needs `len < u32::MAX`; `push`, `fresh_var`, `bind` and `require_eq` now call `capacity_exhausted()` (a trusted, diverging `external_body` panic) first. The crate silently wrapped at 2^32 before. |
-| `&mut self` in `ensures` | Must be written `final(self)` (the new mutable-reference model). |
+| `u32` ids from `len() as u32` | The proof needs `len < u32::MAX`; `push`, `fresh_var`, `bind` and `require_eq` call `check_room` first, which panics at the limit. The crate silently wrapped at 2^32 before. |
+| `&mut self` in `ensures` | Written `final(self)`. |
 | private fields in a public contract | Not allowed; `closed spec fn` accessors stand in. |
 
 ## What is proved
 
-- `wf`: every id and variable stored in the arena points inside it, the parallel
-  vectors have one length, and no vector outgrows `u32`. Every constructor,
-  `rollback` and all of `unify_*`, `bind`, `require_eq` preserve it, which also
+- `wf`: every id and variable stored in the arena points inside it, the parallel vectors have one
+  length, no vector outgrows `u32`, and the bindings are consistent with the trail. Every
+  constructor, `rollback` and all of `unify_*`, `bind`, `require_eq` preserve it, which also
   proves the absence of out-of-bounds indexing, overflow and non-termination.
-- `unify*` only grow the arena and keep every old node unchanged (`grows`, `keeps`).
-- `resolve_at` equals a recursive spec, `resolve_spec`.
-- Read after write: `lemma_read_after_push`, and `read_after_write_example`
-  (client code that writes a node, writes more, and reads the first back).
-- Resolve of a bound variable: `lemma_resolve_bound_var`,
-  `lemma_resolve_unbound_var`; a fresh variable resolves to itself (in the example).
-- The calculus on the base-and-function fragment: `teq`, `sat`, with
-  `lemma_teq_refl/sym/trans`, `lemma_teq_is_structural_equality`,
-  `lemma_sat_respects_teq`, `lemma_fun_is_not_eq`.
+- `wf` includes two facts about bindings that the soundness proof needs. A bound variable has its
+  `Bound` entry in the trail at position `bound_at`. A variable is bound to a node whose own
+  variable, if still bound, was bound later. Together they make chains of bound variables repeat
+  no variable, so `resolve_at`'s `len + 1` step cap is never hit (`lemma_resolve_short`).
+- `extends`: every call grows the arena without changing a node or rebinding a bound variable.
+- `resolve_at` equals a recursive spec, `resolve_spec`, and `resolve` returns a stuck node
+  (not a variable, or an unbound one).
+- The calculus on the base-and-function fragment, with unbound variables: `teq`, `sat`, with
+  `lemma_teq_refl/sym/trans`, `lemma_teq_is_structural_equality`, `lemma_sat_respects_teq`,
+  `lemma_fun_is_not_eq`.
+- **Soundness** on that fragment. `Store::den(id, n)` reads a node as a `Ty`, `n` levels deep
+  (`None` for a record, a row, or a type deeper than `n`). `unify` and `unify_with_fuel`
+  ensure that on `Ok`, `final.teq_at(a, b, fuel)`: the two inputs read, in the final store, as
+  `teq` types (or as the same non-type). The proof has no assumption about the inputs. The core
+  is `lemma_den_eq_mono`: readings that agree stay equal when bindings are added, which is what
+  lets the second recursive call of `unify_ty` not undo the first.
+- `unify_var_with_int_example` shows the statement is not vacuous: after `unify(var, int)` succeeds,
+  the variable reads as `Int`.
 
-Not proved: that `unify` success implies `teq` of the denoted types. That is the
-real soundness theorem; the specs here do not yet connect the arena to `Ty`.
+Not proved:
+
+- That a successful unify leaves finite types. `den` is cut off at depth `fuel`, so a cyclic
+  binding would read as `None` on both sides. The occurs check is only used for what the
+  proof needs: a variable is never bound to itself.
+- `Eq`-sort soundness (an `Eq` variable never reads as a function), rows and records, and that
+  the final store is the most general one.
 
 ## Relation to the Rocq calculus
 
-`teq` restates the syntax-directed rules of `proofs/goat.ott` (`teq_int`,
-`teq_float`, `teq_bool`, `teq_string`, `teq_arrow` with one argument). Rocq
-states `teq_sym` and `teq_trans` as rules; here they are lemmas, because the
-fragment's `teq` is already an equivalence. `sat` restates `GoatDefs.v`'s `sat`
-for sorts Any and Eq: a base type satisfies both, a function only Any. Missing
-from the fragment: Unit, `mu`, bound variables, multi-argument arrows, rows
-and `teq_swap`. The restatement is by hand; nothing checks it against Rocq.
+`teq` restates the syntax-directed rules of `proofs/goat.ott` (`teq_int`, `teq_float`,
+`teq_bool`, `teq_string`, `teq_arrow` with one argument), plus reflexivity on variables. Rocq
+states `teq_sym` and `teq_trans` as rules; here they are lemmas, because the fragment's `teq` is
+already an equivalence. `sat` restates `GoatDefs.v`'s `sat` for sorts Any and Eq; a variable
+satisfies only Any because `Ty::Var` does not record its sort. Missing from the fragment: Unit,
+`mu`, bound variables, multi-argument arrows, rows and `teq_swap`. The restatement is by hand;
+nothing checks it against Rocq.
