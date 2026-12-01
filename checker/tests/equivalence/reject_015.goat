@@ -1,0 +1,2 @@
+r = {f: program(x) do x done}
+r.f(true)

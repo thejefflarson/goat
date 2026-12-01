@@ -1,0 +1,1 @@
+f = program(s) do f({a: {...s, b: 1}}) done 1

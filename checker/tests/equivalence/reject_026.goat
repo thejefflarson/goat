@@ -1,0 +1,1 @@
+(program(f) do {a: f(1), b: f(true)} done)(program(x) do x done)

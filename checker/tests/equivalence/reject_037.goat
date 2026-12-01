@@ -1,0 +1,1 @@
+go = program(s) do go({...s, stop: true}) done 1
