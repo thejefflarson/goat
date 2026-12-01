@@ -158,18 +158,75 @@ impl Store {
             None => true,
         }
         &&& forall|i: int| 0 <= i < self.trail@.len() ==> self.trail_entry_ok(#[trigger] self.trail@[i])
+        &&& forall|i: int|
+            0 <= i < self.binding@.len() && #[trigger] self.binding@[i] is Some ==> self.recorded(i)
+        &&& forall|i: int|
+            0 <= i < self.binding@.len() ==> match #[trigger] self.binding@[i] {
+                Some(t) => self.binds_forward(i, t),
+                None => true,
+            }
     }
 
-    /// `self` has only gained nodes and variables since `older`.
-    pub closed spec fn grows(&self, older: Store) -> bool {
-        &&& older.nodes@.len() <= self.nodes@.len()
-        &&& older.binding@.len() <= self.binding@.len()
+    /// A bound variable has its trail entry, at the position `bound_at` names.
+    spec fn recorded(&self, i: int) -> bool {
+        &&& self.bound_at@[i] < self.trail@.len()
+        &&& self.trail@[self.bound_at@[i] as int] == TrailEntry::Bound(VarId(i as u32))
     }
 
-    /// Every node of `older` is still there, unchanged.
-    pub closed spec fn keeps(&self, older: Store) -> bool {
+    /// Variable `i`, bound to `t`, was bound before any variable at the end of its chain.
+    /// Chains of bound variables therefore never repeat a variable.
+    spec fn binds_forward(&self, i: int, t: NodeId) -> bool {
+        match self.nodes@[t.0 as int] {
+            Node::Var(w) => self.binding@[w.0 as int] is None
+                || self.bound_at@[w.0 as int] > self.bound_at@[i],
+            _ => true,
+        }
+    }
+
+    /// A node that resolution cannot move past: not a variable, or an unbound one.
+    pub closed spec fn stuck(&self, id: NodeId) -> bool {
+        match self.node_at(id) {
+            Node::Var(v) => self.binding_at(v) is None,
+            _ => true,
+        }
+    }
+
+    /// What `resolve` returns.
+    pub closed spec fn res(&self, id: NodeId) -> NodeId {
+        self.resolve_spec(id, Mark(self.trail@.len() as u32), self.binding@.len() + 1)
+    }
+
+    /// The type `id` stands for, read `n` levels deep, on the base-and-function fragment:
+    /// bindings are followed, unbound variables are kept as `Ty::Var`, and `None` means
+    /// a record or row, or a type deeper than `n`.
+    pub closed spec fn den(&self, id: NodeId, n: nat) -> Option<Ty>
+        decreases n,
+    {
+        if n == 0 {
+            None
+        } else {
+            match self.node_at(self.res(id)) {
+                Node::Base(b) => Some(Ty::Base(b)),
+                Node::Var(v) => Some(Ty::Var(v.0)),
+                Node::Fun(a, r) => match (self.den(a, (n - 1) as nat), self.den(r, (n - 1) as nat)) {
+                    (Some(x), Some(y)) => Some(Ty::Fun(Box::new(x), Box::new(y))),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+    }
+
+    /// `self` is `older` plus new nodes, new variables, new trail entries and new bindings:
+    /// no node changed and no bound variable was rebound.
+    pub closed spec fn extends(&self, older: Store) -> bool {
         &&& older.nodes@.len() <= self.nodes@.len()
         &&& forall|i: int| 0 <= i < older.nodes@.len() ==> self.nodes@[i] == older.nodes@[i]
+        &&& older.binding@.len() <= self.binding@.len()
+        &&& older.trail@.len() <= self.trail@.len()
+        &&& forall|i: int|
+            0 <= i < older.binding@.len() && older.binding@[i] is Some ==> self.binding@[i]
+                == older.binding@[i] && self.bound_at@[i] == older.bound_at@[i]
     }
 
     pub closed spec fn node_count(&self) -> nat {
@@ -239,6 +296,8 @@ impl Store {
 pub enum Ty {
     Base(Base),
     Fun(Box<Ty>, Box<Ty>),
+    /// An unbound unification variable, named by its index.
+    Var(u32),
 }
 
 /// Rocq's `teq` restricted to the fragment: the syntax-directed rules
@@ -250,6 +309,7 @@ pub open spec fn teq(a: Ty, b: Ty) -> bool
     match (a, b) {
         (Ty::Base(x), Ty::Base(y)) => x == y,
         (Ty::Fun(a1, r1), Ty::Fun(a2, r2)) => teq(*a1, *a2) && teq(*r1, *r2),
+        (Ty::Var(x), Ty::Var(y)) => x == y,
         _ => false,
     }
 }
@@ -259,7 +319,7 @@ pub open spec fn teq(a: Ty, b: Ty) -> bool
 pub open spec fn sat(k: Sort, t: Ty) -> bool {
     match t {
         Ty::Base(_) => true,
-        Ty::Fun(_, _) => k == Sort::Any,
+        Ty::Fun(_, _) | Ty::Var(_) => k == Sort::Any,
     }
 }
 
@@ -269,7 +329,7 @@ pub proof fn lemma_teq_refl(a: Ty)
     decreases a,
 {
     match a {
-        Ty::Base(_) => {},
+        Ty::Base(_) | Ty::Var(_) => {},
         Ty::Fun(a1, r1) => {
             lemma_teq_refl(*a1);
             lemma_teq_refl(*r1);
@@ -382,8 +442,7 @@ impl Store {
             old(self).node_ok(node),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
             id.0 == old(self).nodes@.len(),
             final(self).nodes@ == old(self).nodes@.push(node),
             final(self).binding@ == old(self).binding@,
@@ -425,8 +484,7 @@ impl Store {
             old(self).wf(),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
             final(self).contains(id),
             final(self).node_at(id) == Node::Var(old(self).next_var()),
             final(self).binding_at(old(self).next_var()) == None::<NodeId>,
@@ -447,8 +505,7 @@ impl Store {
             old(self).wf(),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
             final(self).contains(id),
             final(self).node_at(id) == Node::Base(base),
     {
@@ -462,8 +519,7 @@ impl Store {
             old(self).contains(ret),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
             final(self).contains(id),
             final(self).node_at(id) == Node::Fun(arg, ret),
     {
@@ -476,8 +532,7 @@ impl Store {
             old(self).contains(row),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
             final(self).contains(id),
             final(self).node_at(id) == Node::Record(row),
     {
@@ -489,8 +544,7 @@ impl Store {
             old(self).wf(),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
             final(self).contains(id),
             final(self).node_at(id) == Node::RowEmpty,
     {
@@ -525,8 +579,7 @@ impl Store {
             old(self).contains(rest),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
             final(self).contains(id),
             final(self).node_at(id) == Node::RowCons(label, ty, pres, rest),
     {
@@ -541,8 +594,7 @@ impl Store {
             old(self).contains(rest),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
             final(self).contains(id),
             final(self).node_at(id) == Node::RowCons(label, ty, old(self).yes_id(), rest),
     {
@@ -558,8 +610,7 @@ impl Store {
             old(self).contains(rest),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
             final(self).contains(id),
     {
         let pres = self.fresh_var(Sort::Any);
@@ -581,8 +632,6 @@ impl Store {
             old(self).wf(),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
             final(self).node_count() == old(self).node_count(),
             final(self).var_count() == old(self).var_count(),
     {
@@ -640,7 +689,12 @@ impl Store {
             self.contains(id),
         ensures
             self.contains(r),
+            r == self.res(id),
+            self.stuck(r),
     {
+        proof {
+            self.lemma_resolve_stuck(id);
+        }
         self.resolve_at(id, self.mark())
     }
 
@@ -651,8 +705,7 @@ impl Store {
             old(self).contains(b),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
     {
         self.unify_with_fuel(a, b, DEFAULT_FUEL)
     }
@@ -664,8 +717,7 @@ impl Store {
             old(self).contains(b),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
     {
         let mark = self.mark();
         match self.unify_ty(a, b, fuel) {
@@ -681,8 +733,7 @@ impl Store {
             old(self).contains(b),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
         decreases fuel,
     {
         if fuel == 0 {
@@ -722,8 +773,7 @@ impl Store {
             old(self).contains(b),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
         decreases fuel,
     {
         if fuel == 0 {
@@ -793,8 +843,7 @@ impl Store {
             old(self).contains(rest),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
         decreases fuel,
     {
         if fuel == 0 {
@@ -834,10 +883,12 @@ impl Store {
             old(self).wf(),
             old(self).var_ok(var),
             old(self).contains(ty),
+            old(self).stuck(ty),
+            old(self).binding_at(var) is None,
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
+            r is Ok ==> final(self).binding_at(var) == Some(ty) && final(self).stuck(ty),
     {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
@@ -864,6 +915,8 @@ impl Store {
         requires
             self.wf(),
             self.contains(ty),
+        ensures
+            r == Ok::<bool, UnifyError>(false) ==> self.node_at(self.res(ty)) != Node::Var(var),
         decreases fuel, 0int,
     {
         if fuel == 0 {
@@ -908,8 +961,10 @@ impl Store {
             old(self).contains(ty),
         ensures
             final(self).wf(),
-            final(self).grows(*old(self)),
-            final(self).keeps(*old(self)),
+            final(self).extends(*old(self)),
+            final(self).nodes@ == old(self).nodes@,
+            final(self).binding@ == old(self).binding@,
+            final(self).bound_at@ == old(self).bound_at@,
         decreases fuel,
     {
         if fuel == 0 {
@@ -942,6 +997,457 @@ impl Store {
 // Lemmas about the arena.
 
 impl Store {
+    /// The mark every resolution inside the crate uses: the whole trail.
+    spec fn now(&self) -> Mark {
+        Mark(self.trail@.len() as u32)
+    }
+
+    /// `s` resolution steps from `id`, each through a variable bound before `now`.
+    spec fn all_steps(&self, id: NodeId, s: nat) -> bool
+        decreases s,
+    {
+        if s == 0 {
+            true
+        } else {
+            match self.node_at(id) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) if self.bound_at_pos(v) < self.now().0 as int => {
+                        self.all_steps(next, (s - 1) as nat)
+                    },
+                    _ => false,
+                },
+                _ => false,
+            }
+        }
+    }
+
+    /// The variables passed through by `s` resolution steps from `id`.
+    spec fn chain_vars(&self, id: NodeId, s: nat) -> Set<int>
+        decreases s,
+    {
+        if s == 0 {
+            Set::empty()
+        } else {
+            match self.node_at(id) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) => self.chain_vars(next, (s - 1) as nat).insert(v.0 as int),
+                    None => Set::empty(),
+                },
+                _ => Set::empty(),
+            }
+        }
+    }
+
+    /// Bound variables are bound before `now`, so resolution follows every binding.
+    proof fn lemma_bound_before_now(&self, v: VarId)
+        requires
+            self.wf(),
+            self.var_ok(v),
+            self.binding_at(v) is Some,
+        ensures
+            self.bound_at_pos(v) < self.now().0 as int,
+    {
+    }
+
+    /// `s` real steps from `id` pass through `s` distinct variables.
+    proof fn lemma_chain_vars(&self, id: NodeId, s: nat)
+        requires
+            self.wf(),
+            self.contains(id),
+            self.all_steps(id, s),
+        ensures
+            self.chain_vars(id, s).len() == s,
+            forall|u: int| #[trigger] self.chain_vars(id, s).contains(u) ==> 0 <= u < self.var_count(),
+            s > 0 ==> forall|u: int|
+                #[trigger] self.chain_vars(id, s).contains(u) ==> match self.node_at(id) {
+                    Node::Var(v) => self.bound_at@[u] >= self.bound_at_pos(v),
+                    _ => false,
+                },
+        decreases s,
+    {
+        if s > 0 {
+            match self.node_at(id) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) => {
+                        self.lemma_chain_vars(next, (s - 1) as nat);
+                        let rest = self.chain_vars(next, (s - 1) as nat);
+                        if s > 1 {
+                            match self.node_at(next) {
+                                Node::Var(w) => {
+                                    assert(self.binds_forward(v.0 as int, next));
+                                    assert(self.binding_at(w) is Some);
+                                    assert(self.bound_at_pos(w) > self.bound_at_pos(v));
+                                },
+                                _ => {},
+                            }
+                            assert(!rest.contains(v.0 as int));
+                        }
+                    },
+                    None => {},
+                },
+                _ => {},
+            }
+        }
+    }
+
+    /// Resolution that has not stopped after `s` steps has taken `s + 1` real steps available.
+    proof fn lemma_unstuck_steps(&self, id: NodeId, s: nat)
+        requires
+            self.wf(),
+            self.contains(id),
+            !self.stuck(self.resolve_spec(id, self.now(), s)),
+        ensures
+            self.all_steps(id, s + 1),
+        decreases s,
+    {
+        assert(self.node_ok(self.node_at(id)));
+        match self.node_at(id) {
+            Node::Var(v) => match self.binding_at(v) {
+                Some(next) => {
+                    self.lemma_bound_before_now(v);
+                    assert(self.bound_at_pos(v) < self.now().0 as int);
+                    if s > 0 {
+                        assert(self.resolve_spec(id, self.now(), s) == self.resolve_spec(
+                            next,
+                            self.now(),
+                            (s - 1) as nat,
+                        ));
+                        self.lemma_unstuck_steps(next, (s - 1) as nat);
+                        assert(self.all_steps(next, s));
+                    }
+                    reveal_with_fuel(Store::all_steps, 2);
+                    assert(self.all_steps(id, s + 1));
+                },
+                None => {
+                    assert(self.resolve_spec(id, self.now(), s) == id);
+                },
+            },
+            _ => {},
+        }
+    }
+
+    /// Chains of bound variables are shorter than the number of variables.
+    proof fn lemma_resolve_short(&self, id: NodeId)
+        requires
+            self.wf(),
+            self.contains(id),
+        ensures
+            self.stuck(self.resolve_spec(id, self.now(), self.var_count())),
+    {
+        if !self.stuck(self.resolve_spec(id, self.now(), self.var_count())) {
+            self.lemma_unstuck_steps(id, self.var_count());
+            self.lemma_chain_vars(id, self.var_count() + 1);
+            let vars = self.chain_vars(id, self.var_count() + 1);
+            let range = Set::<int>::range(0, self.var_count() as int);
+            vstd::set_lib::lemma_int_range(0, self.var_count() as int);
+            assert(vars.subset_of(range));
+            vstd::set_lib::lemma_len_subset(vars, range);
+        }
+    }
+
+    /// Once resolution has stopped, more steps change nothing.
+    proof fn lemma_resolve_stable(&self, id: NodeId, s: nat, t: nat)
+        requires
+            self.wf(),
+            self.contains(id),
+            s <= t,
+            self.stuck(self.resolve_spec(id, self.now(), s)),
+        ensures
+            self.resolve_spec(id, self.now(), t) == self.resolve_spec(id, self.now(), s),
+        decreases s,
+    {
+        if s > 0 {
+            assert(self.node_ok(self.node_at(id)));
+            match self.node_at(id) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) => {
+                        self.lemma_bound_before_now(v);
+                        self.lemma_resolve_stable(next, (s - 1) as nat, (t - 1) as nat);
+                    },
+                    None => {},
+                },
+                _ => {},
+            }
+        }
+    }
+
+    proof fn lemma_resolve_contains(&self, id: NodeId, s: nat)
+        requires
+            self.wf(),
+            self.contains(id),
+        ensures
+            self.contains(self.resolve_spec(id, self.now(), s)),
+        decreases s,
+    {
+        if s > 0 {
+            match self.node_at(id) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) if self.bound_at_pos(v) < self.now().0 as int => {
+                        assert(self.node_ok(self.node_at(id)));
+                        self.lemma_resolve_contains(next, (s - 1) as nat);
+                    },
+                    _ => {},
+                },
+                _ => {},
+            }
+        }
+    }
+
+    proof fn lemma_resolve_stuck(&self, id: NodeId)
+        requires
+            self.wf(),
+            self.contains(id),
+        ensures
+            self.stuck(self.res(id)),
+            self.contains(self.res(id)),
+            self.res(id) == self.resolve_spec(id, self.now(), self.var_count()),
+    {
+        self.lemma_resolve_contains(id, self.var_count() + 1);
+        self.lemma_resolve_short(id);
+        self.lemma_resolve_stable(id, self.var_count(), self.var_count() + 1);
+    }
+
+    /// Resolution does not move a stuck node.
+    proof fn lemma_resolve_id(&self, id: NodeId, mark: Mark, s: nat)
+        requires
+            self.stuck(id),
+        ensures
+            self.resolve_spec(id, mark, s) == id,
+    {
+    }
+
+    /// Resolution in a store that only gained bindings ends where resolving the older
+    /// store's result ends.
+    proof fn lemma_res_ext(&self, newer: &Store, id: NodeId)
+        requires
+            self.wf(),
+            newer.wf(),
+            newer.extends(*self),
+            self.contains(id),
+        ensures
+            newer.res(id) == newer.res(self.res(id)),
+    {
+        self.lemma_res_ext_steps(newer, id, self.binding@.len() + 1);
+    }
+
+    proof fn lemma_res_ext_steps(&self, newer: &Store, id: NodeId, s: nat)
+        requires
+            self.wf(),
+            newer.wf(),
+            newer.extends(*self),
+            self.contains(id),
+        ensures
+            newer.res(id) == newer.res(self.resolve_spec(id, self.now(), s)),
+        decreases s,
+    {
+        if s > 0 {
+            assert(self.node_ok(self.node_at(id)));
+            match self.node_at(id) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) if self.bound_at_pos(v) < self.now().0 as int => {
+                        self.lemma_res_ext_steps(newer, next, (s - 1) as nat);
+                        assert(newer.node_at(id) == self.node_at(id));
+                        assert(newer.binding_at(v) == Some(next));
+                        newer.lemma_bound_before_now(v);
+                        newer.lemma_resolve_short(next);
+                        newer.lemma_resolve_stable(
+                            next,
+                            newer.var_count(),
+                            newer.var_count() + 1,
+                        );
+                    },
+                    _ => {},
+                },
+                _ => {},
+            }
+        }
+    }
+
+    /// A node and what it resolves to in an older store have the same reading.
+    proof fn lemma_den_res(&self, newer: &Store, id: NodeId, n: nat)
+        requires
+            self.wf(),
+            newer.wf(),
+            newer.extends(*self),
+            self.contains(id),
+        ensures
+            newer.den(id, n) == newer.den(self.res(id), n),
+    {
+        self.lemma_res_ext(newer, id);
+    }
+
+    /// A variable bound to a stuck node reads as that node.
+    proof fn lemma_bound_den(&self, node: NodeId, var: VarId, ty: NodeId, n: nat)
+        requires
+            self.wf(),
+            self.contains(node),
+            self.node_at(node) == Node::Var(var),
+            self.binding_at(var) == Some(ty),
+            self.contains(ty),
+            self.stuck(ty),
+        ensures
+            self.den(node, n) == self.den(ty, n),
+    {
+        assert(self.node_ok(self.node_at(node)));
+        self.lemma_bound_before_now(var);
+        self.lemma_resolve_id(ty, self.now(), self.binding@.len());
+        self.lemma_resolve_id(ty, self.now(), self.binding@.len() + 1);
+    }
+
+    /// Two nodes of one variable read alike.
+    proof fn lemma_den_same_var(&self, a: NodeId, b: NodeId, n: nat)
+        requires
+            self.wf(),
+            self.contains(a),
+            self.contains(b),
+            self.stuck(a),
+            self.stuck(b),
+            self.node_at(a) is Var,
+            self.node_at(a) == self.node_at(b),
+        ensures
+            self.den(a, n) == self.den(b, n),
+    {
+        self.lemma_resolve_id(a, self.now(), self.binding@.len() + 1);
+        self.lemma_resolve_id(b, self.now(), self.binding@.len() + 1);
+    }
+
+    /// What reads as `None` stays `None` when bindings are added.
+    proof fn lemma_den_none_mono(&self, newer: &Store, id: NodeId, n: nat)
+        requires
+            self.wf(),
+            newer.wf(),
+            newer.extends(*self),
+            self.contains(id),
+            self.den(id, n) is None,
+        ensures
+            newer.den(id, n) is None,
+        decreases n,
+    {
+        if n > 0 {
+            self.lemma_den_res(newer, id, n);
+            let r = self.res(id);
+            self.lemma_resolve_stuck(id);
+            assert(self.node_ok(self.node_at(r)));
+            match self.node_at(r) {
+                Node::Fun(a, c) => {
+                    self.lemma_resolve_id(r, self.now(), self.binding@.len() + 1);
+                    newer.lemma_resolve_id(r, newer.now(), newer.binding@.len() + 1);
+                    if self.den(a, (n - 1) as nat) is None {
+                        self.lemma_den_none_mono(newer, a, (n - 1) as nat);
+                    } else {
+                        self.lemma_den_none_mono(newer, c, (n - 1) as nat);
+                    }
+                },
+                Node::Base(_) | Node::Var(_) => {},
+                _ => {
+                    newer.lemma_resolve_id(r, newer.now(), newer.binding@.len() + 1);
+                },
+            }
+        }
+    }
+
+    /// Equal readings stay equal when bindings are added.
+    proof fn lemma_den_eq_mono(&self, newer: &Store, a: NodeId, b: NodeId, n: nat)
+        requires
+            self.wf(),
+            newer.wf(),
+            newer.extends(*self),
+            self.contains(a),
+            self.contains(b),
+            self.den(a, n) == self.den(b, n),
+        ensures
+            newer.den(a, n) == newer.den(b, n),
+        decreases n,
+    {
+        if n > 0 {
+            self.lemma_den_res(newer, a, n);
+            self.lemma_den_res(newer, b, n);
+            let ra = self.res(a);
+            let rb = self.res(b);
+            self.lemma_resolve_stuck(a);
+            self.lemma_resolve_stuck(b);
+            assert(self.node_ok(self.node_at(ra)));
+            assert(self.node_ok(self.node_at(rb)));
+            if self.den(a, n) is None {
+                self.lemma_den_none_mono(newer, a, n);
+                self.lemma_den_none_mono(newer, b, n);
+            } else {
+                match (self.node_at(ra), self.node_at(rb)) {
+                    (Node::Var(u), Node::Var(w)) => {
+                        newer.lemma_den_same_var_res(ra, rb, n);
+                    },
+                    (Node::Fun(a1, c1), Node::Fun(a2, c2)) => {
+                        self.lemma_resolve_id(ra, self.now(), self.binding@.len() + 1);
+                        self.lemma_resolve_id(rb, self.now(), self.binding@.len() + 1);
+                        newer.lemma_resolve_id(ra, newer.now(), newer.binding@.len() + 1);
+                        newer.lemma_resolve_id(rb, newer.now(), newer.binding@.len() + 1);
+                        self.lemma_den_eq_mono(newer, a1, a2, (n - 1) as nat);
+                        self.lemma_den_eq_mono(newer, c1, c2, (n - 1) as nat);
+                    },
+                    _ => {
+                        newer.lemma_resolve_id(ra, newer.now(), newer.binding@.len() + 1);
+                        newer.lemma_resolve_id(rb, newer.now(), newer.binding@.len() + 1);
+                    },
+                }
+            }
+        }
+    }
+
+    /// Two nodes of one variable read alike, whatever the variable is bound to.
+    proof fn lemma_den_same_var_res(&self, a: NodeId, b: NodeId, n: nat)
+        requires
+            self.wf(),
+            self.contains(a),
+            self.contains(b),
+            self.node_at(a) is Var,
+            self.node_at(a) == self.node_at(b),
+        ensures
+            self.den(a, n) == self.den(b, n),
+    {
+        assert(self.node_ok(self.node_at(a)));
+        match self.node_at(a) {
+            Node::Var(v) => match self.binding_at(v) {
+                Some(next) => {
+                    self.lemma_bound_before_now(v);
+                },
+                None => {
+                    self.lemma_resolve_id(a, self.now(), self.binding@.len() + 1);
+                    self.lemma_resolve_id(b, self.now(), self.binding@.len() + 1);
+                },
+            },
+            _ => {},
+        }
+    }
+
+    /// Binding a variable makes its node read as what it is bound to; the readings of the
+    /// two inputs then agree.
+    proof fn lemma_bind_sound(
+        &self,
+        newer: &Store,
+        x: NodeId,
+        y: NodeId,
+        var: VarId,
+        n: nat,
+    )
+        requires
+            self.wf(),
+            newer.wf(),
+            newer.extends(*self),
+            self.contains(x),
+            self.contains(y),
+            self.node_at(self.res(x)) == Node::Var(var),
+            newer.binding_at(var) == Some(self.res(y)),
+            newer.stuck(self.res(y)),
+        ensures
+            newer.den(x, n) == newer.den(y, n),
+    {
+        self.lemma_resolve_stuck(x);
+        self.lemma_resolve_stuck(y);
+        self.lemma_den_res(newer, x, n);
+        self.lemma_den_res(newer, y, n);
+        newer.lemma_bound_den(self.res(x), var, self.res(y), n);
+    }
+
     /// A read after a write returns what was written, and earlier nodes are untouched.
     proof fn lemma_read_after_push(older: Store, newer: Store, node: Node)
         requires
