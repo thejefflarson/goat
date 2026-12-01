@@ -1,4 +1,4 @@
-(* Completeness of algorithm W, stage 7.9j: every invented type moves to even
+(* Completeness of algorithm W, stage 7.9j (contexts of schemes, stage 7.9k part A): every invented type moves to even
    atoms (docs/design/phase7-proof-plan.md).
 
    [atyping] (GoatCompleteQAnyRen.v) asks nothing of the atoms its derivation
@@ -8,6 +8,11 @@
    own type, to fresh even atoms; the sub-derivations move with it
    ([atyping_ren]) before the induction hypothesis applies.  A conversion step
    keeps a type's atoms ([teq_ats]), so it needs no renaming.
+
+   The context binds schemes.  A swap fixes the context's free atoms ([gats])
+   and renames the quantifiers of its schemes with the derivation ([rctx]); the
+   renamed context is an alpha-variant of the original ([ctx_alA_swap]), so
+   [atyping_al] brings the derivation back to the original context.
 
    The kinding environment stays pointwise equal to [d_any]: a [let] reads its
    bound variable at the binding's own type, which generalizes no atom, so
@@ -43,95 +48,37 @@ Require Import Goat.GoatCompleteQ.
 Require Import Goat.GoatCompleteQCases6.
 Require Import Goat.GoatCompletePoly.
 Require Import Goat.GoatCompleteQTyping.
+Require Import Goat.GoatCompleteQAnySch.
 Require Import Goat.GoatCompleteQAnyRen.
 Require Import Stdlib.Lists.List.
 Require Import Stdlib.micromega.Lia.
 Import ListNotations.
 
-(* ---- the contexts of a derivation and of its image ---- *)
+(* ---- the free atoms of a context ---- *)
 
-Definition MonoSch (s : scheme) : Prop := s_tq s [=] {} /\ s_rq s [=] {}.
+Definition gats (G : ctx) : atoms := ftv_ctx G `union` frv_ctx G.
 
-Definition CtxOf (G : list (atom * typ)) (Gd : ctx) : Prop :=
-  Forall2 (fun p q => fst p = fst q /\ MonoSch (snd q) /\ s_body (snd q) = snd p) G Gd.
+Definition GEv (G : ctx) : Prop := EvS (gats G).
 
-Fixpoint gats (G : list (atom * typ)) : atoms :=
-  match G with
-  | nil => {}
-  | p :: G' => ats (snd p) `union` gats G'
-  end.
-
-Definition GEv (G : list (atom * typ)) : Prop := EvS (gats G).
-
-Lemma CtxOf_dom : forall G Gd, CtxOf G Gd -> dom Gd = dom G.
+Lemma GEv_cons : forall x s G, EvT (s_body s) -> GEv G -> GEv ((x ~ s) ++ G).
 Proof.
-  intros G Gd H. induction H as [|[x t] [y s] G Gd (Hk & _) _ IH]; simpl in *; [ reflexivity | ].
-  rewrite IH, Hk. reflexivity.
-Qed.
-
-Lemma CtxOf_uniq : forall G Gd, CtxOf G Gd -> uniq G -> uniq Gd.
-Proof.
-  intros G Gd H Hu. induction H as [|[x t] [y s] G Gd (Hk & _) HF IH]; simpl in *; [ constructor | ].
-  cbn in Hk. inversion Hu; subst. constructor; [ apply IH; assumption | ].
-  rewrite (CtxOf_dom _ _ HF). assumption.
-Qed.
-
-Lemma CtxOf_binds : forall G Gd x T, CtxOf G Gd -> binds x T G ->
-  exists s, binds x s Gd /\ MonoSch s /\ s_body s = T.
-Proof.
-  intros G Gd x T H. induction H as [|[y t] [z s] G Gd (Hk & Hm & Hb) _ IH]; intros Hbd.
-  - inversion Hbd.
-  - simpl in Hk. subst z. destruct Hbd as [Heq|Hbd].
-    + injection Heq as <- <-. exists s. refine (conj (or_introl eq_refl) (conj Hm Hb)).
-    + destruct (IH Hbd) as (s' & H1 & H2 & H3). exists s'. exact (conj (or_intror H1) (conj H2 H3)).
-Qed.
-
-Lemma CtxOf_cons : forall G Gd x s T, MonoSch s -> s_body s = T -> CtxOf G Gd ->
-  CtxOf ((x, T) :: G) ((x, s) :: Gd).
-Proof. intros G Gd x s T Hm Hb H. constructor; [ exact (conj eq_refl (conj Hm Hb)) | exact H ]. Qed.
-
-Lemma MonoSch_mono : forall T, MonoSch (sch_mono T).
-Proof. intros T. split; simpl; reflexivity. Qed.
-
-Lemma gats_binds : forall G x t, binds x t G -> ats t [<=] gats G.
-Proof.
-  induction G as [|[y s] G IH]; intros x t Hb; [ inversion Hb | ].
-  destruct Hb as [Heq|Hb].
-  - injection Heq as <- <-. simpl. fsetdec.
-  - pose proof (IH x t Hb). simpl. fsetdec.
-Qed.
-
-Lemma GEv_cons : forall x T G, EvT T -> GEv G -> GEv ((x, T) :: G).
-Proof.
-  intros x T G [H1 H2] HG a Ha. simpl in Ha. apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ | exact (HG a Ha) ].
-  unfold ats in Ha. apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (H1 a Ha) | exact (H2 a Ha) ].
+  intros x s G [H1 H2] HG a Ha. unfold gats in Ha. simpl in Ha.
+  apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha].
+  - apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha].
+    + unfold ftv_sch in Ha. apply AtomSetFacts.diff_iff in Ha. exact (H1 a (proj1 Ha)).
+    + apply HG. unfold gats. fsetdec.
+  - apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha].
+    + unfold frv_sch in Ha. apply AtomSetFacts.diff_iff in Ha. exact (H2 a (proj1 Ha)).
+    + apply HG. unfold gats. fsetdec.
 Qed.
 
 Lemma GEv_nil : GEv nil.
-Proof. intros a Ha. exfalso. simpl in Ha. revert Ha. fsetdec. Qed.
+Proof. intros a Ha. exfalso. unfold gats in Ha. simpl in Ha. revert Ha. fsetdec. Qed.
 
 Lemma EvT_ats : forall T, EvT T -> EvS (ats T).
 Proof.
   intros T [H1 H2] a Ha. unfold ats in Ha. apply AtomSetFacts.union_iff in Ha.
   destruct Ha as [Ha|Ha]; [ exact (H1 a Ha) | exact (H2 a Ha) ].
-Qed.
-
-(* A variable bound to a scheme that quantifies nothing is read at its body. *)
-Lemma instQ_monosch : forall Pt D s, MonoSch s -> instQ Pt D (s_body s) s.
-Proof.
-  intros Pt D s (Htq & Hrq). exists idt, idr.
-  refine (conj (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _))))))) (conj _ (conj _ _))).
-  - intros a _. reflexivity.
-  - intros r _. reflexivity.
-  - symmetry. apply ap_typ_pointwise_id; reflexivity.
-  - intros a Ha. exfalso. apply Htq in Ha. revert Ha. fsetdec.
-  - intros r Hr. exfalso. apply Hrq in Hr. revert Hr. fsetdec.
-  - apply lc_sub_id.
-  - intros a Ha. exfalso. apply Htq in Ha. revert Ha. fsetdec.
-  - intros r Hr. exfalso. apply Hrq in Hr. revert Hr. fsetdec.
-  - intros r Hr. exfalso. apply Hrq in Hr. revert Hr. fsetdec.
-  - intros a Ha. exfalso. apply Htq in Ha. revert Ha. fsetdec.
-  - intros a Ha. exfalso. apply Htq in Ha. revert Ha. fsetdec.
 Qed.
 
 (* ---- inversions on even types ---- *)
@@ -203,23 +150,27 @@ Proof.
   - rewrite (H2 (g a)), (H2 a). reflexivity.
 Qed.
 
+Lemma ctx_alA_swap : forall g G, inv g -> (forall a, a `in` gats G -> g a = a) -> ctx_alA (rctx g g G) G.
+Proof.
+  intros g G Hg Hfix. apply ctx_alA_rctx; [ exact Hg | exact Hg | | ];
+    intros a Ha; apply Hfix; unfold gats; fsetdec.
+Qed.
+
 Lemma move_node : forall D G e T g, atyping D G e T -> inv g -> (forall a, a `in` gats G -> g a = a) ->
   denv_eq D d_any -> atyping D G e (rx g T).
 Proof.
   intros D G e T g H Hg Hfix HD.
-  pose proof (atyping_ren g D G e T Hg H D (dperm_eq g D HD)) as H'.
-  rewrite (rmap_fix g G) in H'; [ exact H' | ].
-  intros x t Hb a Ha. apply Hfix. exact (gats_binds G x t Hb a Ha).
+  exact (atyping_al _ _ _ _ (atyping_ren g g D G e T Hg Hg H D (dperm_eq g D HD)) G (ctx_alA_swap g G Hg Hfix)).
 Qed.
 
-Lemma move_bind : forall D G x T1 e T g, atyping D ((x, T1) :: G) e T -> inv g ->
+Lemma move_bind : forall D G x T1 e T g, atyping D ((x ~ sch_mono T1) ++ G) e T -> inv g ->
   (forall a, a `in` gats G -> g a = a) -> rx g T = T -> denv_eq D d_any ->
-  atyping D ((x, rx g T1) :: G) e T.
+  atyping D ((x ~ sch_mono (rx g T1)) ++ G) e T.
 Proof.
   intros D G x T1 e T g H Hg Hfix HT HD.
-  pose proof (atyping_ren g D _ e T Hg H D (dperm_eq g D HD)) as H'.
-  simpl in H'. rewrite HT in H'. rewrite (rmap_fix g G) in H'; [ exact H' | ].
-  intros y t Hb a Ha. apply Hfix. exact (gats_binds G y t Hb a Ha).
+  pose proof (atyping_ren g g D _ e T Hg Hg H D (dperm_eq g D HD)) as H'.
+  change (rxp g g T) with (rx g T) in H'. rewrite HT in H'.
+  exact (atyping_al _ _ _ _ H' _ (ctx_alA_cons x _ _ _ _ (sch_alA_rsch_mono g g T1) (ctx_alA_swap g G Hg Hfix))).
 Qed.
 
 Lemma move_arms : forall D G w Ts T ars g, aarms D G w Ts T ars -> inv g ->
@@ -227,7 +178,7 @@ Lemma move_arms : forall D G w Ts T ars g, aarms D G w Ts T ars -> inv g ->
   aarms D G w (map (rx g) Ts) T ars.
 Proof.
   intros D G w Ts T ars g H Hg Hfix HT HD.
-  pose proof (proj2 (proj2 (proj2 (atyping_ren_mut g Hg))) D G w Ts T ars H D (dperm_eq g D HD)) as H'.
-  rewrite HT in H'. rewrite (rmap_fix g G) in H'; [ exact H' | ].
-  intros y t Hb a Ha. apply Hfix. exact (gats_binds G y t Hb a Ha).
+  pose proof (proj2 (proj2 (proj2 (atyping_ren_mut g g Hg Hg))) D G w Ts T ars H D (dperm_eq g D HD)) as H'.
+  change (rxp g g T) with (rx g T) in H'. rewrite HT in H'.
+  exact (proj2 (proj2 (proj2 atyping_al_mut)) D _ w _ T ars H' G (ctx_alA_swap g G Hg Hfix)).
 Qed.

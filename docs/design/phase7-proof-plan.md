@@ -2649,6 +2649,21 @@ same pair, through `atyping_al`, to the renamed scheme. `qtyping` then loses `No
 (Ren 700, Conv 700, swap and instance lemmas 300, Head 250), more than the 7.9j table's 2,000 for the whole of (a) had
 left for this half.
 
+*As built (stage 7.9k part A; `GoatCompleteQAnySch.v`, and `GoatCompleteQAnyRen.v`, `GoatCompleteQAny.v`, `GoatCompleteQAnyConv.v`,
+`GoatCompleteQAnyHead.v` reworked).* The first half of the three-part split ratified on the 7.9k design: no generalizing `let`
+yet, so the headline and the 34 entries are unchanged. `atyping` now ranges over contexts of schemes. A variable is read at an
+`instA` instance: `instQ` with the images `pf`/`prf`, `RowSorts`, `NNI` and `PresI` kept, and no condition on the images'
+atoms. `instA_instQ` moves an instance of an even type to the even instance `instQ` reads, by sending the images of the
+quantified atoms the body omits to `Float` and the empty row. `rsch` renames a scheme (quantifiers, body, `k`, `rk`);
+`sch_alA` and `ctx_alA` relate schemes with the same free atoms and the same instances; `atyping_al` moves a derivation between
+contexts so related, and `ctx_alA_rctx` says the renamed context of an involution that fixes the context's free atoms is an
+alpha-variant of it. The renaming is a pair `(gt, gr)` throughout (`rxp`, `instA_rsch`, `atyping_ren_mut`, `qpr_rxp` for
+`PresI`); `rx g` is the diagonal and the single-involution lemmas the swap uses are its specializations. `CtxOf` is gone:
+`atyping_typing` and `qtyping_atyping` read one context. A `let` that generalizes nothing keeps its `sch_mono` rule; the
+body's derivation moves to `ctypingQ`'s empty `gen` by `atyping_al` (`sch_alA_gen_mono`). Size: 1,465 lines in the five
+files against 997 before (+470), against the note's estimate of 700 for Ren and 300 for the swap and instance lemmas that
+part A shares; `Dsupp2`, the paired swaps and the `let` case (parts B and C) are untouched.
+
 **What is left of statement A**, in order, with rough sizes (lines of Coq; the 7.9d to 7.9i stages ran 100 to 450 lines
 a file):
 
