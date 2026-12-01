@@ -7,6 +7,10 @@
 // accept in verified code.
 #![allow(clippy::question_mark)]
 
+use vstd::prelude::*;
+
+verus! {
+
 #[derive(Clone, Copy)]
 #[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 pub struct NodeId(pub u32);
@@ -33,7 +37,10 @@ pub enum Base {
     Str,
 }
 
-fn same_base(x: Base, y: Base) -> bool {
+fn same_base(x: Base, y: Base) -> (r: bool)
+    ensures
+        r == (x == y),
+{
     matches!(
         (x, y),
         (Base::Int, Base::Int)
@@ -104,6 +111,249 @@ pub struct Store {
     no: NodeId,
 }
 
+// ---------------------------------------------------------------------------
+// Specification: well-formedness of the arena.
+
+impl Store {
+    spec fn id_ok(&self, id: NodeId) -> bool {
+        id.0 < self.nodes@.len()
+    }
+
+    pub closed spec fn var_ok(&self, var: VarId) -> bool {
+        var.0 < self.binding@.len()
+    }
+
+    pub closed spec fn node_ok(&self, node: Node) -> bool {
+        match node {
+            Node::Base(_) | Node::RowEmpty | Node::PresYes | Node::PresNo => true,
+            Node::Fun(a, r) => self.id_ok(a) && self.id_ok(r),
+            Node::Var(v) => self.var_ok(v),
+            Node::Record(r) => self.id_ok(r),
+            Node::RowCons(_, t, p, r) => self.id_ok(t) && self.id_ok(p) && self.id_ok(r),
+        }
+    }
+
+    spec fn trail_entry_ok(&self, entry: TrailEntry) -> bool {
+        match entry {
+            TrailEntry::Bound(v) | TrailEntry::MadeEq(v) => self.var_ok(v),
+        }
+    }
+
+    /// Every id and variable stored in the arena points inside it, the parallel
+    /// vectors have one length, and no vector outgrows `u32` indexing.
+    pub closed spec fn wf(&self) -> bool {
+        &&& self.binding@.len() == self.bound_at@.len()
+        &&& self.binding@.len() == self.sorts@.len()
+        &&& self.nodes@.len() <= u32::MAX
+        &&& self.binding@.len() < u32::MAX
+        &&& self.trail@.len() <= u32::MAX
+        &&& self.nodes@.len() >= 2
+        &&& self.yes == NodeId(0u32)
+        &&& self.no == NodeId(1u32)
+        &&& self.nodes@[0] == Node::PresYes
+        &&& self.nodes@[1] == Node::PresNo
+        &&& forall|i: int| 0 <= i < self.nodes@.len() ==> self.node_ok(#[trigger] self.nodes@[i])
+        &&& forall|i: int| 0 <= i < self.binding@.len() ==> match #[trigger] self.binding@[i] {
+            Some(t) => self.id_ok(t),
+            None => true,
+        }
+        &&& forall|i: int| 0 <= i < self.trail@.len() ==> self.trail_entry_ok(#[trigger] self.trail@[i])
+    }
+
+    /// `self` has only gained nodes and variables since `older`.
+    pub closed spec fn grows(&self, older: Store) -> bool {
+        &&& older.nodes@.len() <= self.nodes@.len()
+        &&& older.binding@.len() <= self.binding@.len()
+    }
+
+    /// Every node of `older` is still there, unchanged.
+    pub closed spec fn keeps(&self, older: Store) -> bool {
+        &&& older.nodes@.len() <= self.nodes@.len()
+        &&& forall|i: int| 0 <= i < older.nodes@.len() ==> self.nodes@[i] == older.nodes@[i]
+    }
+
+    pub closed spec fn node_count(&self) -> nat {
+        self.nodes@.len()
+    }
+
+    pub closed spec fn contains(&self, id: NodeId) -> bool {
+        self.id_ok(id)
+    }
+
+    pub closed spec fn node_at(&self, id: NodeId) -> Node {
+        self.nodes@[id.0 as int]
+    }
+
+    pub closed spec fn sort_at(&self, var: VarId) -> Sort {
+        self.sorts@[var.0 as int]
+    }
+
+    pub closed spec fn binding_at(&self, var: VarId) -> Option<NodeId> {
+        self.binding@[var.0 as int]
+    }
+
+    pub closed spec fn bound_at_pos(&self, var: VarId) -> int {
+        self.bound_at@[var.0 as int] as int
+    }
+
+    pub closed spec fn next_var(&self) -> VarId {
+        VarId(self.binding@.len() as u32)
+    }
+
+    pub closed spec fn yes_id(&self) -> NodeId {
+        self.yes
+    }
+
+    pub closed spec fn var_count(&self) -> nat {
+        self.binding@.len()
+    }
+
+    pub closed spec fn trail_len(&self) -> nat {
+        self.trail@.len()
+    }
+
+    /// `resolve_at` as a recursive function: follow bindings made before `mark`,
+    /// taking at most `steps` of them.
+    pub closed spec fn resolve_spec(&self, id: NodeId, mark: Mark, steps: nat) -> NodeId
+        decreases steps,
+    {
+        if steps == 0 {
+            id
+        } else {
+            match self.node_at(id) {
+                Node::Var(var) => match self.binding_at(var) {
+                    Some(next) if self.bound_at_pos(var) < mark.0 as int => {
+                        self.resolve_spec(next, mark, (steps - 1) as nat)
+                    },
+                    _ => id,
+                },
+                _ => id,
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The calculus on the base-and-function fragment (Rocq: GoatDefs `teq`, `sat`).
+
+pub enum Ty {
+    Base(Base),
+    Fun(Box<Ty>, Box<Ty>),
+}
+
+/// Rocq's `teq` restricted to the fragment: the syntax-directed rules
+/// (`teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow` with one
+/// argument). `teq_sym` and `teq_trans` are lemmas below.
+pub open spec fn teq(a: Ty, b: Ty) -> bool
+    decreases a,
+{
+    match (a, b) {
+        (Ty::Base(x), Ty::Base(y)) => x == y,
+        (Ty::Fun(a1, r1), Ty::Fun(a2, r2)) => teq(*a1, *a2) && teq(*r1, *r2),
+        _ => false,
+    }
+}
+
+/// Rocq's `sat D k T` on the fragment: every base type satisfies both sorts,
+/// a function only `Any`.
+pub open spec fn sat(k: Sort, t: Ty) -> bool {
+    match t {
+        Ty::Base(_) => true,
+        Ty::Fun(_, _) => k == Sort::Any,
+    }
+}
+
+pub proof fn lemma_teq_refl(a: Ty)
+    ensures
+        teq(a, a),
+    decreases a,
+{
+    match a {
+        Ty::Base(_) => {},
+        Ty::Fun(a1, r1) => {
+            lemma_teq_refl(*a1);
+            lemma_teq_refl(*r1);
+        },
+    }
+}
+
+pub proof fn lemma_teq_sym(a: Ty, b: Ty)
+    requires
+        teq(a, b),
+    ensures
+        teq(b, a),
+    decreases a,
+{
+    match (a, b) {
+        (Ty::Fun(a1, r1), Ty::Fun(a2, r2)) => {
+            lemma_teq_sym(*a1, *a2);
+            lemma_teq_sym(*r1, *r2);
+        },
+        _ => {},
+    }
+}
+
+pub proof fn lemma_teq_trans(a: Ty, b: Ty, c: Ty)
+    requires
+        teq(a, b),
+        teq(b, c),
+    ensures
+        teq(a, c),
+    decreases a,
+{
+    match (a, b, c) {
+        (Ty::Fun(a1, r1), Ty::Fun(a2, r2), Ty::Fun(a3, r3)) => {
+            lemma_teq_trans(*a1, *a2, *a3);
+            lemma_teq_trans(*r1, *r2, *r3);
+        },
+        _ => {},
+    }
+}
+
+pub proof fn lemma_teq_is_structural_equality(a: Ty, b: Ty)
+    ensures
+        teq(a, b) <==> a == b,
+    decreases a,
+{
+    match (a, b) {
+        (Ty::Fun(a1, r1), Ty::Fun(a2, r2)) => {
+            lemma_teq_is_structural_equality(*a1, *a2);
+            lemma_teq_is_structural_equality(*r1, *r2);
+        },
+        _ => {},
+    }
+}
+
+pub proof fn lemma_sat_respects_teq(k: Sort, a: Ty, b: Ty)
+    requires
+        teq(a, b),
+    ensures
+        sat(k, a) <==> sat(k, b),
+{
+}
+
+/// A variable of sort `Eq` accepts no function, so `Eq` is strictly finer than `Any`.
+pub proof fn lemma_fun_is_not_eq(a: Ty, r: Ty)
+    ensures
+        !sat(Sort::Eq, Ty::Fun(Box::new(a), Box::new(r))),
+        sat(Sort::Any, Ty::Fun(Box::new(a), Box::new(r))),
+{
+}
+
+// ---------------------------------------------------------------------------
+// Arena operations.
+
+/// Panics unless `len` fits a `u32` id with room to spare. It unwraps an `Option` rather than
+/// calling `panic!` because Aeneas models `Option::unwrap` and has no model of `panic_fmt`.
+#[verifier::external_body]
+fn check_room(len: usize)
+    ensures
+        len < u32::MAX,
+{
+    let room = if len < u32::MAX as usize { Some(()) } else { None };
+    room.unwrap()
+}
+
 impl Default for Store {
     fn default() -> Self {
         Self::new()
@@ -111,7 +361,10 @@ impl Default for Store {
 }
 
 impl Store {
-    pub fn new() -> Store {
+    pub fn new() -> (s: Store)
+        ensures
+            s.wf(),
+    {
         Store {
             nodes: vec![Node::PresYes, Node::PresNo],
             binding: Vec::new(),
@@ -123,21 +376,65 @@ impl Store {
         }
     }
 
-    fn push(&mut self, node: Node) -> NodeId {
+    fn push(&mut self, node: Node) -> (id: NodeId)
+        requires
+            old(self).wf(),
+            old(self).node_ok(node),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+            id.0 == old(self).nodes@.len(),
+            final(self).nodes@ == old(self).nodes@.push(node),
+            final(self).binding@ == old(self).binding@,
+            final(self).sorts@ == old(self).sorts@,
+            final(self).bound_at@ == old(self).bound_at@,
+            final(self).trail@ == old(self).trail@,
+            final(self).yes == old(self).yes,
+            final(self).no == old(self).no,
+    {
+        check_room(self.nodes.len());
         let id = NodeId(self.nodes.len() as u32);
         self.nodes.push(node);
         id
     }
 
-    pub fn node(&self, id: NodeId) -> Node {
+    pub fn node(&self, id: NodeId) -> (n: Node)
+        requires
+            self.wf(),
+            self.contains(id),
+        ensures
+            n == self.node_at(id),
+            self.node_ok(n),
+    {
         self.nodes[id.0 as usize]
     }
 
-    pub fn sort(&self, var: VarId) -> Sort {
+    pub fn sort(&self, var: VarId) -> (s: Sort)
+        requires
+            self.wf(),
+            self.var_ok(var),
+        ensures
+            s == self.sort_at(var),
+    {
         self.sorts[var.0 as usize]
     }
 
-    pub fn fresh_var(&mut self, sort: Sort) -> NodeId {
+    pub fn fresh_var(&mut self, sort: Sort) -> (id: NodeId)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+            final(self).contains(id),
+            final(self).node_at(id) == Node::Var(old(self).next_var()),
+            final(self).binding_at(old(self).next_var()) == None::<NodeId>,
+            final(self).sort_at(old(self).next_var()) == sort,
+            final(self).node_count() == old(self).node_count() + 1,
+            final(self).var_count() == old(self).var_count() + 1,
+    {
+        check_room(self.binding.len() + 1);
         let var = VarId(self.binding.len() as u32);
         self.binding.push(None);
         self.bound_at.push(0);
@@ -145,53 +442,157 @@ impl Store {
         self.push(Node::Var(var))
     }
 
-    pub fn base(&mut self, base: Base) -> NodeId {
+    pub fn base(&mut self, base: Base) -> (id: NodeId)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+            final(self).contains(id),
+            final(self).node_at(id) == Node::Base(base),
+    {
         self.push(Node::Base(base))
     }
 
-    pub fn fun(&mut self, arg: NodeId, ret: NodeId) -> NodeId {
+    pub fn fun(&mut self, arg: NodeId, ret: NodeId) -> (id: NodeId)
+        requires
+            old(self).wf(),
+            old(self).contains(arg),
+            old(self).contains(ret),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+            final(self).contains(id),
+            final(self).node_at(id) == Node::Fun(arg, ret),
+    {
         self.push(Node::Fun(arg, ret))
     }
 
-    pub fn record(&mut self, row: NodeId) -> NodeId {
+    pub fn record(&mut self, row: NodeId) -> (id: NodeId)
+        requires
+            old(self).wf(),
+            old(self).contains(row),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+            final(self).contains(id),
+            final(self).node_at(id) == Node::Record(row),
+    {
         self.push(Node::Record(row))
     }
 
-    pub fn row_empty(&mut self) -> NodeId {
+    pub fn row_empty(&mut self) -> (id: NodeId)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+            final(self).contains(id),
+            final(self).node_at(id) == Node::RowEmpty,
+    {
         self.push(Node::RowEmpty)
     }
 
-    pub fn pres_yes(&self) -> NodeId {
+    pub fn pres_yes(&self) -> (id: NodeId)
+        requires
+            self.wf(),
+        ensures
+            self.contains(id),
+            self.node_at(id) == Node::PresYes,
+    {
         self.yes
     }
 
-    pub fn pres_no(&self) -> NodeId {
+    pub fn pres_no(&self) -> (id: NodeId)
+        requires
+            self.wf(),
+        ensures
+            self.contains(id),
+            self.node_at(id) == Node::PresNo,
+    {
         self.no
     }
 
-    pub fn row_cons(&mut self, label: Label, ty: NodeId, pres: NodeId, rest: NodeId) -> NodeId {
+    pub fn row_cons(&mut self, label: Label, ty: NodeId, pres: NodeId, rest: NodeId) -> (id: NodeId)
+        requires
+            old(self).wf(),
+            old(self).contains(ty),
+            old(self).contains(pres),
+            old(self).contains(rest),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+            final(self).contains(id),
+            final(self).node_at(id) == Node::RowCons(label, ty, pres, rest),
+    {
         self.push(Node::RowCons(label, ty, pres, rest))
     }
 
     /// A field that is certainly present.
-    pub fn row_field(&mut self, label: Label, ty: NodeId, rest: NodeId) -> NodeId {
+    pub fn row_field(&mut self, label: Label, ty: NodeId, rest: NodeId) -> (id: NodeId)
+        requires
+            old(self).wf(),
+            old(self).contains(ty),
+            old(self).contains(rest),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+            final(self).contains(id),
+            final(self).node_at(id) == Node::RowCons(label, ty, old(self).yes_id(), rest),
+    {
         let yes = self.yes;
         self.row_cons(label, ty, yes, rest)
     }
 
     /// A field whose presence is a fresh variable.
-    pub fn row_maybe(&mut self, label: Label, ty: NodeId, rest: NodeId) -> NodeId {
+    pub fn row_maybe(&mut self, label: Label, ty: NodeId, rest: NodeId) -> (id: NodeId)
+        requires
+            old(self).wf(),
+            old(self).contains(ty),
+            old(self).contains(rest),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+            final(self).contains(id),
+    {
         let pres = self.fresh_var(Sort::Any);
         self.row_cons(label, ty, pres, rest)
     }
 
-    pub fn mark(&self) -> Mark {
+    pub fn mark(&self) -> (m: Mark)
+        requires
+            self.wf(),
+        ensures
+            m.0 == self.trail_len(),
+    {
         Mark(self.trail.len() as u32)
     }
 
     /// Undoes every binding and sort change made since `mark`.
-    pub fn rollback(&mut self, mark: Mark) {
-        while self.trail.len() > mark.0 as usize {
+    pub fn rollback(&mut self, mark: Mark)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+            final(self).node_count() == old(self).node_count(),
+            final(self).var_count() == old(self).var_count(),
+    {
+        while self.trail.len() > mark.0 as usize
+            invariant
+                self.wf(),
+                self.nodes@ == old(self).nodes@,
+                self.binding@.len() == old(self).binding@.len(),
+            decreases self.trail@.len(),
+        {
             match self.trail.pop() {
                 Some(TrailEntry::Bound(var)) => self.binding[var.0 as usize] = None,
                 Some(TrailEntry::MadeEq(var)) => self.sorts[var.0 as usize] = Sort::Any,
@@ -202,10 +603,25 @@ impl Store {
 
     /// Follows variable bindings made before `mark` to the first unbound
     /// variable or non-variable node.
-    pub fn resolve_at(&self, id: NodeId, mark: Mark) -> NodeId {
+    pub fn resolve_at(&self, id: NodeId, mark: Mark) -> (r: NodeId)
+        requires
+            self.wf(),
+            self.contains(id),
+        ensures
+            self.contains(r),
+            r == self.resolve_spec(id, mark, self.var_count() + 1),
+    {
         let mut cur = id;
         let mut steps = 0;
-        while steps <= self.binding.len() {
+        while steps <= self.binding.len()
+            invariant
+                self.wf(),
+                self.contains(cur),
+                steps <= self.binding@.len() + 1,
+                self.resolve_spec(id, mark, self.binding@.len() + 1)
+                    == self.resolve_spec(cur, mark, (self.binding@.len() + 1 - steps) as nat),
+            decreases self.binding@.len() + 1 - steps,
+        {
             match self.nodes[cur.0 as usize] {
                 Node::Var(var) => match self.binding[var.0 as usize] {
                     Some(next) if self.bound_at[var.0 as usize] < mark.0 => cur = next,
@@ -218,15 +634,39 @@ impl Store {
         cur
     }
 
-    pub fn resolve(&self, id: NodeId) -> NodeId {
+    pub fn resolve(&self, id: NodeId) -> (r: NodeId)
+        requires
+            self.wf(),
+            self.contains(id),
+        ensures
+            self.contains(r),
+    {
         self.resolve_at(id, self.mark())
     }
 
-    pub fn unify(&mut self, a: NodeId, b: NodeId) -> Result<(), Failure> {
+    pub fn unify(&mut self, a: NodeId, b: NodeId) -> (r: Result<(), Failure>)
+        requires
+            old(self).wf(),
+            old(self).contains(a),
+            old(self).contains(b),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+    {
         self.unify_with_fuel(a, b, DEFAULT_FUEL)
     }
 
-    pub fn unify_with_fuel(&mut self, a: NodeId, b: NodeId, fuel: u32) -> Result<(), Failure> {
+    pub fn unify_with_fuel(&mut self, a: NodeId, b: NodeId, fuel: u32) -> (r: Result<(), Failure>)
+        requires
+            old(self).wf(),
+            old(self).contains(a),
+            old(self).contains(b),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+    {
         let mark = self.mark();
         match self.unify_ty(a, b, fuel) {
             Ok(()) => Ok(()),
@@ -234,7 +674,17 @@ impl Store {
         }
     }
 
-    fn unify_ty(&mut self, a: NodeId, b: NodeId, fuel: u32) -> Result<(), UnifyError> {
+    fn unify_ty(&mut self, a: NodeId, b: NodeId, fuel: u32) -> (r: Result<(), UnifyError>)
+        requires
+            old(self).wf(),
+            old(self).contains(a),
+            old(self).contains(b),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+        decreases fuel,
+    {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
@@ -265,7 +715,17 @@ impl Store {
         }
     }
 
-    fn unify_row(&mut self, a: NodeId, b: NodeId, fuel: u32) -> Result<(), UnifyError> {
+    fn unify_row(&mut self, a: NodeId, b: NodeId, fuel: u32) -> (r: Result<(), UnifyError>)
+        requires
+            old(self).wf(),
+            old(self).contains(a),
+            old(self).contains(b),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+        decreases fuel,
+    {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
@@ -326,7 +786,17 @@ impl Store {
         rest: NodeId,
         row: NodeId,
         fuel: u32,
-    ) -> Result<(), UnifyError> {
+    ) -> (r: Result<(), UnifyError>)
+        requires
+            old(self).wf(),
+            old(self).contains(pres),
+            old(self).contains(rest),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+        decreases fuel,
+    {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
@@ -341,7 +811,14 @@ impl Store {
     }
 
     /// The unbound variable or `RowEmpty` that ends a row.
-    fn row_tail(&self, row: NodeId, fuel: u32) -> Result<NodeId, UnifyError> {
+    fn row_tail(&self, row: NodeId, fuel: u32) -> (r: Result<NodeId, UnifyError>)
+        requires
+            self.wf(),
+            self.contains(row),
+        ensures
+            r matches Ok(t) ==> self.contains(t),
+        decreases fuel,
+    {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
@@ -352,7 +829,16 @@ impl Store {
         }
     }
 
-    fn bind(&mut self, var: VarId, ty: NodeId, fuel: u32) -> Result<(), UnifyError> {
+    fn bind(&mut self, var: VarId, ty: NodeId, fuel: u32) -> (r: Result<(), UnifyError>)
+        requires
+            old(self).wf(),
+            old(self).var_ok(var),
+            old(self).contains(ty),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+    {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
@@ -367,13 +853,19 @@ impl Store {
                 Err(e) => return Err(e),
             }
         }
+        check_room(self.trail.len());
         self.bound_at[var.0 as usize] = self.trail.len() as u32;
         self.binding[var.0 as usize] = Some(ty);
         self.trail.push(TrailEntry::Bound(var));
         Ok(())
     }
 
-    fn occurs(&self, var: VarId, ty: NodeId, fuel: u32) -> Result<bool, UnifyError> {
+    fn occurs(&self, var: VarId, ty: NodeId, fuel: u32) -> (r: Result<bool, UnifyError>)
+        requires
+            self.wf(),
+            self.contains(ty),
+        decreases fuel, 0int,
+    {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
@@ -393,13 +885,16 @@ impl Store {
         }
     }
 
-    fn occurs_either(
-        &self,
-        var: VarId,
-        a: NodeId,
-        b: NodeId,
-        fuel: u32,
-    ) -> Result<bool, UnifyError> {
+    fn occurs_either(&self, var: VarId, a: NodeId, b: NodeId, fuel: u32) -> (r: Result<
+        bool,
+        UnifyError,
+    >)
+        requires
+            self.wf(),
+            self.contains(a),
+            self.contains(b),
+        decreases fuel, 1int,
+    {
         match self.occurs(var, a, fuel) {
             Ok(false) => self.occurs(var, b, fuel),
             other => other,
@@ -407,7 +902,16 @@ impl Store {
     }
 
     /// Checks that `ty` holds no function and marks its variables `Eq`.
-    fn require_eq(&mut self, ty: NodeId, fuel: u32) -> Result<(), UnifyError> {
+    fn require_eq(&mut self, ty: NodeId, fuel: u32) -> (r: Result<(), UnifyError>)
+        requires
+            old(self).wf(),
+            old(self).contains(ty),
+        ensures
+            final(self).wf(),
+            final(self).grows(*old(self)),
+            final(self).keeps(*old(self)),
+        decreases fuel,
+    {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
@@ -415,6 +919,7 @@ impl Store {
         match self.node(ty) {
             Node::Var(w) => {
                 if matches!(self.sort(w), Sort::Any) {
+                    check_room(self.trail.len());
                     self.sorts[w.0 as usize] = Sort::Eq;
                     self.trail.push(TrailEntry::MadeEq(w));
                 }
@@ -432,6 +937,69 @@ impl Store {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Lemmas about the arena.
+
+impl Store {
+    /// A read after a write returns what was written, and earlier nodes are untouched.
+    proof fn lemma_read_after_push(older: Store, newer: Store, node: Node)
+        requires
+            newer.nodes@ == older.nodes@.push(node),
+        ensures
+            newer.nodes@[older.nodes@.len() as int] == node,
+            forall|i: int| 0 <= i < older.nodes@.len() ==> newer.nodes@[i] == older.nodes@[i],
+    {
+    }
+
+    /// Resolving a variable bound before `mark` resolves what it is bound to,
+    /// one step later.
+    pub proof fn lemma_resolve_bound_var(&self, id: NodeId, mark: Mark, var: VarId, next: NodeId, steps: nat)
+        requires
+            steps > 0,
+            self.node_at(id) == Node::Var(var),
+            self.binding_at(var) == Some(next),
+            self.bound_at_pos(var) < mark.0 as int,
+        ensures
+            self.resolve_spec(id, mark, steps) == self.resolve_spec(next, mark, (steps - 1) as nat),
+    {
+    }
+
+    /// An unbound variable, or a variable bound at or after `mark`, resolves to itself.
+    pub proof fn lemma_resolve_unbound_var(&self, id: NodeId, mark: Mark, var: VarId, steps: nat)
+        requires
+            self.node_at(id) == Node::Var(var),
+            self.binding_at(var) is None || self.bound_at_pos(var) >= mark.0 as int,
+        ensures
+            self.resolve_spec(id, mark, steps) == id,
+    {
+    }
+}
+
+/// Client code, verified against the contracts above: a node read back after
+/// it was written, and a fresh variable resolving to itself.
+#[cfg(verus_keep_ghost)]
+pub fn read_after_write_example(store: &mut Store, b: Base)
+    requires
+        old(store).wf(),
+    ensures
+        final(store).wf(),
+{
+    let id = store.base(b);
+    let n = store.node(id);
+    assert(n == Node::Base(b));
+    let v = store.fresh_var(Sort::Eq);
+    let m = store.mark();
+    let r = store.resolve_at(v, m);
+    assert(r == v);
+    let k = store.fun(id, v);
+    let n2 = store.node(k);
+    assert(n2 == Node::Fun(id, v));
+    let again = store.node(id);
+    assert(again == n);
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests;

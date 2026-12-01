@@ -1,5 +1,5 @@
 #!/bin/bash
-# Verifies proofs/verus/unify.rs with the pinned Verus (see PINS, install.sh).
+# Verifies unify/src/lib.rs with the pinned Verus (see PINS, install.sh).
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/PINS"
@@ -10,4 +10,4 @@ Linux-aarch64 | Linux-arm64) platform=arm64-linux ;;
 *) platform=x86-linux ;;
 esac
 verus=${VERUS_HOME:-$here/../../verus-toolchain}/verus-$platform/verus
-RUSTUP_TOOLCHAIN=$VERUS_RUSTC exec "$verus" --crate-type=lib "$here/unify.rs" "$@"
+RUSTUP_TOOLCHAIN=$VERUS_RUSTC exec "$verus" --crate-type=lib "$here/../../unify/src/lib.rs" "$@"
