@@ -2545,6 +2545,36 @@ the 400 estimated. Open: item (c), the embedding of `ptyping` into `ctypingQ`. I
 re-done for the `B`-indexed `let`, with `ctypingQ` invariant under pointwise-equal environments
 (`denv_eq`) and equivalent contexts (`sch_mono` against an empty `gen`).
 
+*As built (stage 7.9h; `GoatCompleteQPoly.v`).* Item (c) is in for `ptyping`: it embeds in `ctypingQ`.
+
+`ptyping_ctypingQ` is `ptyping_ctyping_n` with `ctypingQ`'s rules. Two things differ. The `let` that generalizes is read
+at every avoid-set `B`, so the swap that renames its generalized atoms to fresh even atoms must be a function of `B`.
+`swap_poly` produced it by `exists`, which cannot define a function, so `swap_poly_f` takes the renamer as a
+hypothesis (`swap_props`) and `swap_g` supplies one: `fresh_even_sig` picks the least even atom outside a set by
+`constructive_indefinite_ground_description_nat`, `mk_rename_even_sig` is `mk_rename_even` with a witness in `Type`,
+and the opaque proof still defines a function, so no axiom is needed. `let_swap` collects the facts the premises use
+at a `B`. The variable case reads the instance as `instQ`: `pinst_instQ` shows `RowSorts` vacuous (no quantified
+row), `NNI` from the instance's images being record-free, and `PresI` from `rf_no_qpr`.
+
+Not needed, contrary to the 7.9g4 note: `ctypingQ` invariant under pointwise-equal environments and under equivalent
+contexts. Each premise is moved on the `ptyping` side (`ptyping_pw` to the `LEnv` environment, `Dsupp_eq` for the
+support, `ptyping_al` for the alpha-variant scheme) before the induction hypothesis applies, so the induction
+hypothesis is always used at the environment the rule names. A `let` of a value whose type generalizes nothing
+(`P_LetMono` at a generalizable value) is a `CQ_Let` with constant functions, its scheme equivalent to the monotype
+by `sch_al_mono_gen`.
+
+Corollaries. `closed_unpack` reads a closed `DoneQ` as the closed entry point's run (`Stable infer_closed_elab`,
+`erase e' = e`, the live atoms' sort facts). `infer_complete_core_poly` is rederived from `infer_complete_Q_closed`
+with an unchanged statement, and its old proof is deleted; `rf T'` comes from `pf T'` and `rf (apT S2 T')`
+(`rf_of_pf_ap`). `infer_complete_records_poly` states the same for `ctypingQ d_any nil e T` with `pf T'` in place of
+`rf T'`; it joins `GoatAssumptions.v` (32 entries, `parse_text_denotes_xid` last). `infer_complete_core_closed` stays:
+`ctyping`'s `let` has one derivation at a fixed `Av`, so it does not embed, and `infer_complete_core_plain` rests on it.
+Removing it would first need `rtyping` to embed in `ptyping`, which is a separate, smaller stage.
+
+Size: 440 lines in `GoatCompleteQPoly.v` (the estimate was open), and a net 14 lines removed from `GoatCompletePolyConv.v`
+(the old headline, 33 lines, removed; `swap_props` and `swap_poly_f`, 19 lines, added).
+
+
 ## 5. Staged PR plan
 
 Sizes are estimates in lines of Coq (Rust or YAML where stated), counting churn in

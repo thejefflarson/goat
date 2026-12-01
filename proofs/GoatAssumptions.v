@@ -27,7 +27,7 @@ Require Import Goat.GoatLexText.
 Require Import Goat.GoatLexEdit.
 Require Import Goat.GoatPegExec.
 Require Import Goat.GoatCompletePlain.
-Require Import Goat.GoatCompletePolyConv.
+Require Import Goat.GoatCompleteQPoly.
 
 Print Assumptions peg_deterministic.
 Print Assumptions parse_denotes_lc.
@@ -60,4 +60,5 @@ Print Assumptions pf_sound.
 Print Assumptions parse_fuel_denotes_lc.
 Print Assumptions infer_complete_core_plain.
 Print Assumptions infer_complete_core_poly.
+Print Assumptions infer_complete_records_poly.
 Print Assumptions parse_text_denotes_xid.
