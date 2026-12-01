@@ -262,3 +262,32 @@ context).
   kept in lockstep with the `.ott` files by the gate.
 - Making `coq` a required check makes the Coq Docker job's time and flakiness
   part of every merge.
+
+## Amendment (2026-11-30): the polymorphic `let`
+
+Stage 7.9b added `infer_complete_core_poly` (`proofs/GoatAssumptions.v`, closed
+under the global context) for the polymorphic `let`.
+
+- **Proved.** A closed program built from the same constructs, with a derivation
+  in `ptyping` (`GoatCompletePoly.v`): the record-free core over contexts of
+  schemes and an arbitrary kinding environment, where a `let` of a value
+  generalizes every atom of its binding's type that the context lacks, at any
+  sorts the binding's derivation is checked under (`Numeric`- and
+  `Eq`-polymorphic bindings included), and each use instantiates the scheme at
+  record-free types. Then the algorithm succeeds from some fuel on, its
+  elaborated term erases to the program, and the derivation's type is an
+  instance of the result under a substitution that respects the result's sorts.
+- **Hypotheses, named.** Every type in the derivation is record-free (the
+  class's own premise); a generalized atom is unsorted (`Any`) in the enclosing
+  environment, and the generalization pins nothing (the unit type, `Tm = Unit`,
+  in `T_Let`), so every atom of the binding's type the context lacks is
+  generalized.
+- **Why the collapse of `GoatCompletePlain.v` does not extend.** Under a
+  quantifier, sending a record to `Float` changes which atoms occur, hence which
+  atoms a `let` generalizes: an atom held only under a record in the context
+  is pinned in the original derivation and free (so generalized) after the
+  collapse, and its sort in the enclosing environment need not be generalizable.
+  The polymorphic class therefore keeps record-freeness as a premise instead of
+  collapsing, and the monomorphic theorem keeps its collapse.
+- **Still not proved.** Pinned generalization (`Tm` other than the unit type),
+  `letrec`, records, tags and `match`, recursive types and methods.
