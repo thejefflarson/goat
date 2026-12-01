@@ -362,3 +362,24 @@ carries one pending atom and discharges it at the presence unification. The inva
 threaded through `QS` (as `GNvP` on the run's context), through every unifier-calling case,
 and through `DoneQ`, which now concludes with the held equations `nil`. The generalizing
 `let` is stage 7.9g2. The statement of completeness is unchanged.
+
+## Amendment (2026-12-04): the generalizing `let`, what blocks it
+
+Stage 7.9g2 is partial. It adds no entry to `proofs/GoatAssumptions.v` and no rule to
+`ctypingQ`. `GoatCompleteLetQ.v` proves the environment moves the `let` case needs
+(`LiveG_dd`, `CIP_env`, read on the atoms of canonical representatives), and
+`GoatCompleteMonoT.v` exposes the instance `gen_monoT` builds (`gmT_inst_w`).
+
+Two things the earlier notes expected to need decisions turned out not to. The class premise
+that no scheme quantifies a presence atom is a theorem: the bound term's run type is `nv`
+(stage 7.9g1), so its generalization has no presence atom and `ps` holds under every
+substitution. The avoid-set quantifier needs no bound clause in `SemW`: the images of the old
+live atoms under the premise's extension avoid the generalized atoms, because `SIg` gives `pf`
+and `ps` of each `s1 x`, so `er_ap_sub` puts the atoms of the representative of an image
+inside those of the representative of `Sg x`, which the avoid-set bounds.
+
+What blocks the case is `PQ` of the comparison scheme's instance. The instance `gen_monoT`
+builds sends a generalized atom to `ap_typ st' sr' (erT (sT S2 b))`, and `instQ PQ` asks that
+image to be `pf`. Nothing gives it: `instAt` requires only `EvR` of the derivation instance's
+row images, and `LiveG` says nothing about whether the images of live atoms and rows are `pf`.
+The statement of completeness is unchanged.

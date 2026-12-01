@@ -123,12 +123,29 @@ Proof.
 Qed.
 
 (* Every instance of the derivation's scheme is convertible to an instance of the algorithm's. *)
-Lemma gmT_inst : forall (D' : denv) T,
+Lemma gmT_inst_w : forall (D' : denv) T (st' : tsub) (sr' : rsub),
   (forall a, a `in` ftv_schE sd -> D' a = D a) ->
   (forall r, r `in` frv_schE sd -> drk D' r = drk D r) ->
-  instT Pt D' T sd -> exists T', instT Pt D' T' sa /\ teq T T'.
+  (forall a, a `notin` s_tq sd -> st' a = typ_Var a) ->
+  (forall r, r `notin` s_rq sd -> sr' r = row_Var r) ->
+  T = ap_typ st' sr' (s_body sd) ->
+  (forall a, a `in` s_tq sd -> sat D' (s_sk sd a) (st' a)) ->
+  (forall r, r `in` s_rq sd -> rkok D' (s_rk sd r) (sr' r)) ->
+  lc_sub st' sr' ->
+  (forall a, a `in` s_tq sd -> Pt (st' a)) ->
+  (forall r, r `in` s_rq sd -> EvR (sr' r)) ->
+  exists (st : tsub) (sr : rsub),
+    ((forall a, a `notin` s_tq sa -> st a = typ_Var a) /\
+     (forall r, r `notin` s_rq sa -> sr r = row_Var r) /\
+     (forall a, a `in` s_tq sa -> sat D' (s_sk sa a) (st a)) /\
+     (forall r, r `in` s_rq sa -> rkok D' (s_rk sa r) (sr r)) /\
+     lc_sub st sr /\
+     (forall a, a `in` s_tq sa -> Pt (st a)) /\
+     (forall r, r `in` s_rq sa -> EvR (sr r))) /\
+    teq T (ap_typ st sr (s_body sa)) /\
+    (forall b, In b la -> st (oa (idx b la)) = ap_typ st' sr' (erT (sT S2 b))).
 Proof.
-  intros D' T Hda Hdr (st' & sr' & t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8).
+  intros D' T st' sr' Hda Hdr t1 t2 t3 t4 t5 t6 t7 t8.
   cbn [gen s_tq s_rq s_body s_sk s_rk] in t1, t2, t3, t4, t5.
   destruct gmT_vis as [HvT HvR].
   set (ft := fun a => ap_typ st' sr' (erT (sT S2 a))).
@@ -142,9 +159,8 @@ Proof.
   assert (Hq2 : forall c, c `in` frv_ctx Gq -> sr' c = row_Var c).
   { intros c Hc. apply t2. intro Hd. apply AtomSetFacts.diff_iff in Hd. tauto. }
   destruct (gmT_id (sel_t la ft) (sel_r lr fr) st' sr' Hst Hsr Hq1 Hq2) as [Gid Rid].
-  exists (ap_typ (sel_t la ft) (sel_r lr fr) (s_body sa)). split.
-  - exists (sel_t la ft), (sel_r lr fr).
-    refine (conj _ (conj _ (conj eq_refl (conj _ (conj _ (conj _ (conj _ _))))))).
+  exists (sel_t la ft), (sel_r lr fr). split.
+  - refine (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _)))))).
     + intros a Ha. apply sel_t_out. intros a' Ha' Heq. apply Ha. cbn [apS s_tq].
       apply gen_ren_tq. exists a'. split; assumption.
     + intros a Ha. apply sel_r_out. intros a' Ha' Heq. apply Ha. cbn [apS s_rq].
@@ -201,7 +217,7 @@ Proof.
         -- exact (t8 p Hq).
         -- rewrite (t2 p Hq). split; intros x Hx; simpl in Hx;
              [ fsetdec | apply AtomSetFacts.singleton_iff in Hx; subst x; exact (proj2 (EvR_er _ Hpb) p Hp) ].
-  - (* the conversion *)
+  - split; [ | intros b Hb; rewrite (sel_t_at la ft b Hb); reflexivity ].
     assert (Hmid : teq (ap_typ (sel_t la ft) (sel_r lr fr) (s_body sa)) (ap_typ st' sr' (apT S2 T'))).
     { cbn [apS s_body]. rewrite gen_body.
       change (ap_typ (rename_t la) (rename_r lr) T') with (apT (Sub (rename_t la) (rename_r lr)) T').
@@ -242,6 +258,17 @@ Proof.
           rewrite (Rid q Hap). exact (proj2 teq_ap_mut _ _ (proj2 er_teq _) st' sr'). }
     rewrite t3. eapply teq_trans; [ | apply teq_sym; exact Hmid ].
     exact (teq_ap _ _ st' sr' Hteq).
+Qed.
+
+Lemma gmT_inst : forall (D' : denv) T,
+  (forall a, a `in` ftv_schE sd -> D' a = D a) ->
+  (forall r, r `in` frv_schE sd -> drk D' r = drk D r) ->
+  instT Pt D' T sd -> exists T', instT Pt D' T' sa /\ teq T T'.
+Proof.
+  intros D' T Hda Hdr (st' & sr' & t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8).
+  destruct (gmT_inst_w D' T st' sr' Hda Hdr t1 t2 t3 t4 t5 t6 t7 t8) as (st & sr & (a1 & a2 & a3 & a4 & a5 & a6 & a7) & Ht & _).
+  exists (ap_typ st sr (s_body sa)). split; [ | exact Ht ].
+  exists st, sr. exact (conj a1 (conj a2 (conj eq_refl (conj a3 (conj a4 (conj a5 (conj a6 a7))))))).
 Qed.
 
 (* The derivation's generalization is convertible to an instance of the algorithm's. *)
