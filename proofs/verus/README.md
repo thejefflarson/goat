@@ -8,6 +8,25 @@ and what is left is the plain Rust the crate always had.
     proofs/verus/install.sh   # once: Verus + its rustc, pinned in PINS
     proofs/verus/run.sh       # verify unify/src/lib.rs (add --time for a breakdown)
 
+## CI
+
+`.github/workflows/verus.yml` (job `verus`, self-hosted `goat-runners`) runs `run.sh` on a PR or
+push to main that changes `unify/**`, `proofs/verus/**`, `Cargo.lock` or the workflow, and on
+manual dispatch. Any other PR skips the work and reports success, so the check can be required.
+There is no schedule. The Verus release is cached on the hash of `PINS`; the rustc comes from
+rustup on the pod.
+
+Measured on the runner (2026-12-01, 121 verified, 0 errors):
+
+| | |
+| --- | --- |
+| verification (`run.sh`) | 4.6 s |
+| peak resident size, largest single process (`getrusage` over children; the image has no `/usr/bin/time`) | 466 MiB, against the pod's 6 GiB limit |
+| whole job, cold cache (download, sha256 check, rustc and its `rustc-dev`) | 5 min |
+
+A deliberate false `ensures` in `lemma_fun_is_not_eq` failed the job (`postcondition not
+satisfied`, 120 verified, 1 error).
+
 ## What inline costs
 
 | | Without Verus | Inline |

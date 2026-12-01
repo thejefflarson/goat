@@ -1,0 +1,107 @@
+name: Verus
+
+# Verifies the inline Verus proofs in unify/src/lib.rs with the pinned release
+# in proofs/verus/PINS (ADR 0044, 2026-12-01 amendment, D6 and D7).
+#
+# Trigger: every PR and push to main, so the `verus` check always reports and
+# can be required in branch protection. The job diffs the changed files itself
+# and skips the verification, still succeeding, when nothing it depends on
+# changed (unify/, proofs/verus/, Cargo.lock, this workflow). Manual dispatch
+# verifies regardless. There is no schedule on purpose.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verus:
+    runs-on: goat-runners
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      VERUS_HOME: ${{ github.workspace }}/verus-toolchain
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Detect Verus-relevant changes
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          relevant='^(unify/|proofs/verus/|Cargo\.lock$|\.github/workflows/verus\.yml$)'
+          if [ "$EVENT" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "verify=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BASE...$HEAD" | grep -Eq "$relevant"; then
+            echo "verify=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No Verus-relevant changes; skipping verification."
+            echo "verify=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enable rust
+        if: steps.changes.outputs.verify == 'true'
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      # An image that bakes Verus in sets VERUS_HOME_BAKED to the install dir
+      # and writes PINS-sha256 there; the job then uses it and skips the
+      # download. Until the image has it, this is a no-op and the cache below
+      # supplies the toolchain.
+      - name: Use the baked-in Verus, if any
+        id: baked
+        if: steps.changes.outputs.verify == 'true'
+        run: |
+          baked=${VERUS_HOME_BAKED:-}
+          if [ -n "$baked" ] && [ "$(cat "$baked/PINS-sha256" 2>/dev/null)" = "$(sha256sum proofs/verus/PINS | cut -d' ' -f1)" ]; then
+            echo "VERUS_HOME=$baked" >> "$GITHUB_ENV"
+            echo "baked=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "baked=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache Verus
+        id: cache
+        if: steps.changes.outputs.verify == 'true' && steps.baked.outputs.baked != 'true'
+        uses: actions/cache@v6
+        with:
+          path: verus-toolchain
+          key: verus-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('proofs/verus/PINS') }}
+
+      # install.sh verifies the release's sha256 against PINS before unpacking.
+      - name: Install Verus
+        if: steps.changes.outputs.verify == 'true' && steps.baked.outputs.baked != 'true' && steps.cache.outputs.cache-hit != 'true'
+        run: proofs/verus/install.sh "$VERUS_HOME"
+
+      # The rustc lives in ~/.rustup, outside the cache; this is a no-op when
+      # the pod already has it.
+      - name: Install Verus's rustc
+        if: steps.changes.outputs.verify == 'true' && steps.baked.outputs.baked != 'true' && steps.cache.outputs.cache-hit == 'true'
+        run: |
+          . proofs/verus/PINS
+          rustup toolchain install "$VERUS_RUSTC" --profile minimal -c rustc-dev -c llvm-tools
+
+      # The pod has a 6Gi limit and the kernel kills the whole pod when it is
+      # exceeded, so the peak resident size over verus and its children (Z3) is
+      # printed. The image has no /usr/bin/time.
+      - name: Verify unify/src/lib.rs
+        if: steps.changes.outputs.verify == 'true'
+        run: |
+          python3 - <<'PY'
+          import resource, subprocess, sys, time
+          t = time.time()
+          rc = subprocess.call(["proofs/verus/run.sh", "--time"])
+          peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+          print(f"verus: elapsed {time.time() - t:.1f} s, peak resident {peak / 1024:.0f} MiB (largest process)")
+          sys.exit(rc)
+          PY
