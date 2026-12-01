@@ -147,7 +147,7 @@ impl Violation {
             }
             Kind::Numeric | Kind::Quot => {
                 let op = op.map_or_else(|| "arithmetic".to_string(), |op| format!("`{op}`"));
-                format!("{op} needs numbers or records of numbers, but this is `{whole}`")
+                format!("{op} wants numbers or records of numbers, but this is `{whole}`")
             }
             Kind::Ordered | Kind::Literal => match op {
                 Some("/") => {
