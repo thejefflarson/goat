@@ -49,8 +49,8 @@ wrong state unrepresentable *before* you reach for a comment.
   carries a source span.
 - **Tests.** Every feature gets a checker test and, where it runs, an
   end-to-end run test. Examples go in `examples/`.
-- **Portability.** The compiler crates (`parser`, `checker`, and the future
-  `mir`/`wasm`) must build for `wasm32-unknown-unknown` — keep native-only deps
+- **Portability.** The compiler crates (`parser`, `checker`, `unify`, and the
+  future `mir`/`wasm`) must build for `wasm32-unknown-unknown` — keep native-only deps
   (wasmtime, filesystem, `cc`) out of them.
 - **Worktrees.** All work MUST live inside this repo. Create every git worktree
   under `.claude/worktrees/` (gitignored, so it never shows in `git status`) —
@@ -80,3 +80,11 @@ wrong state unrepresentable *before* you reach for a comment.
   `rustc-dev`, so it is selected per command through `RUSTUP_TOOLCHAIN` (`source
   /aeneas-toolchain/env.sh`). The repo has no `rust-toolchain.toml`: goat stays on
   stable, and only the standalone crates under `proofs/aeneas/` see the nightly.
+- **Local Verus toolchain.** A prebuilt Verus release (with its bundled Z3) and
+  the rustc it links against are pinned, with per-platform sha256, in
+  `proofs/verus/PINS`. `proofs/verus/install.sh` installs them into
+  `/verus-toolchain/` at the repo root (gitignored) and installs that rustc
+  through rustup. Goat itself stays on stable: there is no repo-root
+  `rust-toolchain.toml`, and Verus selects its rustc with `RUSTUP_TOOLCHAIN`.
+  `proofs/verus/run.sh` verifies `proofs/verus/unify.rs`, the verification copy
+  of `goat_unify` (see `proofs/verus/README.md`). Nothing runs it in CI yet.
