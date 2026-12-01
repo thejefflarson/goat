@@ -49,8 +49,8 @@ wrong state unrepresentable *before* you reach for a comment.
   carries a source span.
 - **Tests.** Every feature gets a checker test and, where it runs, an
   end-to-end run test. Examples go in `examples/`.
-- **Portability.** The compiler crates (`parser`, `checker`, and the future
-  `mir`/`wasm`) must build for `wasm32-unknown-unknown` — keep native-only deps
+- **Portability.** The compiler crates (`parser`, `checker`, `unify`, and the
+  future `mir`/`wasm`) must build for `wasm32-unknown-unknown` — keep native-only deps
   (wasmtime, filesystem, `cc`) out of them.
 - **Worktrees.** All work MUST live inside this repo. Create every git worktree
   under `.claude/worktrees/` (gitignored, so it never shows in `git status`) —
