@@ -31,6 +31,9 @@ pub struct Table<V> {
     cells: Vec<Cell<V>>,
     far: BTreeMap<u32, Cell<V>>,
     newly_bound: Vec<u32>,
+    tracks_newly_bound: bool,
+    /// Variables whose latest write is a value, not an absence.
+    live: usize,
     epoch: u64,
     trail: Trail,
     /// Writes at this position or later read as absent.
@@ -56,6 +59,8 @@ impl<V> Default for Table<V> {
             cells: Vec::new(),
             far: BTreeMap::new(),
             newly_bound: Vec::new(),
+            tracks_newly_bound: true,
+            live: 0,
             epoch: 0,
             trail: 0,
             horizon: Trail::MAX,
@@ -64,6 +69,20 @@ impl<V> Default for Table<V> {
 }
 
 impl<V> Table<V> {
+    /// A table that does not list its writes for [`Table::take_newly_bound`], for a caller
+    /// that never asks and would otherwise see the list grow without end.
+    pub fn untracked() -> Self {
+        Table {
+            tracks_newly_bound: false,
+            ..Table::default()
+        }
+    }
+
+    /// Whether no variable holds a value now, whatever view is set.
+    pub fn is_empty(&self) -> bool {
+        self.live == 0
+    }
+
     pub fn trail(&self) -> Trail {
         self.trail
     }
@@ -126,7 +145,9 @@ impl<V> Table<V> {
 
     fn write(&mut self, var: u32, value: Option<V>) {
         self.epoch += 1;
-        self.newly_bound.push(var);
+        if self.tracks_newly_bound {
+            self.newly_bound.push(var);
+        }
         if self.cells.is_empty() && self.far.is_empty() {
             self.base = var;
         }
@@ -144,9 +165,16 @@ impl<V> Table<V> {
             at: self.trail,
             value,
         };
-        if let Some(replaced) = cell.latest.replace(slot) {
-            cell.older.push(replaced);
-        }
+        let now_live = slot.value.is_some();
+        let was_live = match cell.latest.replace(slot) {
+            Some(replaced) => {
+                let was_live = replaced.value.is_some();
+                cell.older.push(replaced);
+                was_live
+            }
+            None => false,
+        };
+        self.live = self.live + usize::from(now_live) - usize::from(was_live);
         self.trail += 1;
     }
 }
@@ -223,6 +251,25 @@ mod tests {
         table.insert(7, ());
         assert_eq!(table.take_newly_bound(), [2, 7]);
         assert!(table.take_newly_bound().is_empty());
+    }
+
+    #[test]
+    fn is_empty_follows_values_not_writes() {
+        let mut table = Table::default();
+        assert!(table.is_empty());
+        table.insert(1, 'a');
+        table.insert(1, 'b');
+        assert!(!table.is_empty());
+        table.remove(&1);
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn an_untracked_table_lists_no_writes() {
+        let mut table = Table::untracked();
+        table.insert(2, ());
+        assert!(table.take_newly_bound().is_empty());
+        assert!(table.contains_key(&2));
     }
 
     #[test]
