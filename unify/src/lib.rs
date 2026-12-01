@@ -6,8 +6,16 @@
 //! The specifications and proofs sit in the same `verus!` block as the code. A normal build
 //! erases them; `proofs/verus/run.sh` verifies them (see `proofs/verus/README.md`).
 #![forbid(unsafe_code)]
-// Errors propagate with explicit matches rather than `?`.
-#![allow(clippy::question_mark)]
+// Errors propagate with explicit matches rather than `?`, and emptiness is `len() == 0`:
+// Aeneas models neither `?`, `Option::is_none`, `Result::err`, `Vec::is_empty` nor
+// the deref from `&Vec<T>` to `&[T]`.
+#![allow(
+    clippy::question_mark,
+    clippy::len_zero,
+    clippy::redundant_pattern_matching,
+    clippy::manual_ok_err,
+    clippy::ptr_arg
+)]
 
 use vstd::prelude::*;
 
@@ -94,6 +102,14 @@ pub struct Failure {
     pub mark: Mark,
 }
 
+/// One field of a row spine.
+#[derive(Clone, Copy)]
+struct Field {
+    label: Label,
+    ty: NodeId,
+    pres: NodeId,
+}
+
 #[derive(Clone, Copy)]
 #[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 enum TrailEntry {
@@ -108,6 +124,10 @@ pub struct Store {
     binding: Vec<Option<NodeId>>,
     bound_at: Vec<u32>,
     sorts: Vec<Sort>,
+    /// A variable's cached resolution: the node its chain of bindings ends at. `rollback`
+    /// clears every shortcut, since undoing a binding can cut a chain.
+    shortcut: Vec<Option<NodeId>>,
+    shortcuts_made: bool,
     trail: Vec<TrailEntry>,
     yes: NodeId,
     no: NodeId,
@@ -119,6 +139,13 @@ pub struct Store {
 impl Store {
     spec fn id_ok(&self, id: NodeId) -> bool {
         id.0 < self.nodes@.len()
+    }
+
+    spec fn fields_ok(&self, fields: Seq<Field>) -> bool {
+        forall|k: int|
+            0 <= k < fields.len() ==> self.id_ok(#[trigger] fields[k].ty) && self.id_ok(
+                fields[k].pres,
+            )
     }
 
     pub closed spec fn var_ok(&self, var: VarId) -> bool {
@@ -168,6 +195,43 @@ impl Store {
                 Some(t) => self.binds_forward(i, t),
                 None => true,
             }
+        &&& self.sc_wf()
+    }
+
+    /// A shortcut belongs to a bound variable and names a node its chain of bindings reaches.
+    /// Until a shortcut is made, none exists.
+    spec fn sc_wf(&self) -> bool {
+        &&& self.shortcut@.len() == self.binding@.len()
+        &&& forall|i: int| 0 <= i < self.shortcut@.len() ==> match #[trigger] self.shortcut@[i] {
+            Some(r) => self.id_ok(r) && match self.binding@[i] {
+                Some(next) => self.reaches(next, r),
+                None => false,
+            },
+            None => true,
+        }
+        &&& !self.shortcuts_made ==> forall|i: int|
+            0 <= i < self.shortcut@.len() ==> #[trigger] self.shortcut@[i] is None
+    }
+
+    /// `s` bindings lead from `x` to `r`.
+    spec fn walk(&self, x: NodeId, r: NodeId, s: nat) -> bool
+        decreases s,
+    {
+        if s == 0 {
+            x == r
+        } else {
+            match self.node_at(x) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) => self.walk(next, r, (s - 1) as nat),
+                    None => false,
+                },
+                _ => false,
+            }
+        }
+    }
+
+    spec fn reaches(&self, x: NodeId, r: NodeId) -> bool {
+        exists|s: nat| self.walk(x, r, s)
     }
 
     /// A bound variable has its trail entry, at the position `bound_at` names.
@@ -436,6 +500,58 @@ fn check_room(len: usize)
     room.unwrap()
 }
 
+spec fn came_from(source: Seq<Field>, f: Field) -> bool {
+    exists|j: int| 0 <= j < source.len() && source[j] == f
+}
+
+proof fn lemma_came_from_index(source: Seq<Field>, j: int)
+    requires
+        0 <= j < source.len(),
+    ensures
+        came_from(source, source[j]),
+{
+}
+
+/// An insertion sort by label. Every field it returns was in its input.
+fn sort_fields(input: Vec<Field>) -> (sorted: Vec<Field>)
+    ensures
+        sorted@.len() == input@.len(),
+        forall|k: int| 0 <= k < sorted@.len() ==> came_from(input@, #[trigger] sorted@[k]),
+{
+    let ghost orig = input@;
+    let mut fields = input;
+    proof {
+        assert forall|k: int| 0 <= k < fields@.len() implies came_from(orig, #[trigger] fields@[k]) by {
+            lemma_came_from_index(orig, k);
+        }
+    }
+    let mut i = 1;
+    while i < fields.len()
+        invariant
+            fields@.len() == orig.len(),
+            1 <= i <= fields@.len() || fields@.len() == 0,
+            forall|k: int| 0 <= k < fields@.len() ==> came_from(orig, #[trigger] fields@[k]),
+        decreases fields@.len() - i,
+    {
+        let f = fields[i];
+        let mut j = i;
+        while j > 0 && fields[j - 1].label.0 > f.label.0
+            invariant
+                fields@.len() == orig.len(),
+                0 <= j <= i < fields@.len(),
+                came_from(orig, f),
+                forall|k: int| 0 <= k < fields@.len() ==> came_from(orig, #[trigger] fields@[k]),
+            decreases j,
+        {
+            fields[j] = fields[j - 1];
+            j -= 1;
+        }
+        fields[j] = f;
+        i += 1;
+    }
+    fields
+}
+
 impl Default for Store {
     fn default() -> Self {
         Self::new()
@@ -452,6 +568,8 @@ impl Store {
             binding: Vec::new(),
             bound_at: Vec::new(),
             sorts: Vec::new(),
+            shortcut: Vec::new(),
+            shortcuts_made: false,
             trail: Vec::new(),
             yes: NodeId(0),
             no: NodeId(1),
@@ -476,7 +594,12 @@ impl Store {
     {
         check_room(self.nodes.len());
         let id = NodeId(self.nodes.len() as u32);
+        let ghost s0 = *self;
         self.nodes.push(node);
+        proof {
+            assert(self.extends(s0));
+            s0.lemma_shortcuts_extend(self);
+        }
         id
     }
 
@@ -515,10 +638,16 @@ impl Store {
             final(self).var_count() == old(self).var_count() + 1,
     {
         check_room(self.binding.len() + 1);
+        let ghost s0 = *self;
         let var = VarId(self.binding.len() as u32);
         self.binding.push(None);
         self.bound_at.push(0);
         self.sorts.push(sort);
+        self.shortcut.push(None);
+        proof {
+            assert(self.extends(s0));
+            s0.lemma_shortcuts_extend(self);
+        }
         self.push(Node::Var(var))
     }
 
@@ -657,9 +786,35 @@ impl Store {
             final(self).node_count() == old(self).node_count(),
             final(self).var_count() == old(self).var_count(),
     {
+        if self.shortcuts_made {
+            let mut i = 0;
+            while i < self.shortcut.len()
+                invariant
+                    self.wf(),
+                    self.nodes@ == old(self).nodes@,
+                    self.binding@ == old(self).binding@,
+                    self.trail@ == old(self).trail@,
+                    self.sorts@ == old(self).sorts@,
+                    self.bound_at@ == old(self).bound_at@,
+                    self.shortcuts_made,
+                    0 <= i <= self.shortcut@.len(),
+                    forall|j: int| 0 <= j < i ==> #[trigger] self.shortcut@[j] is None,
+                decreases self.shortcut@.len() - i,
+            {
+                let ghost s0 = *self;
+                self.shortcut[i] = None;
+                proof {
+                    assert(self.extends(s0));
+                    s0.lemma_shortcut_clear(self, i as int);
+                }
+                i += 1;
+            }
+            self.shortcuts_made = false;
+        }
         while self.trail.len() > mark.0 as usize
             invariant
                 self.wf(),
+                !self.shortcuts_made,
                 self.nodes@ == old(self).nodes@,
                 self.binding@.len() == old(self).binding@.len(),
             decreases self.trail@.len(),
@@ -717,7 +872,140 @@ impl Store {
         proof {
             self.lemma_resolve_stuck(id);
         }
-        self.resolve_at(id, self.mark())
+        let ghost root = self.res(id);
+        let ghost mut k = self.lemma_res_walk(id);
+        let mut cur = id;
+        loop
+            invariant
+                self.wf(),
+                self.contains(cur),
+                self.stuck(root),
+                root == self.res(id),
+                self.walk(cur, root, k),
+            decreases k,
+        {
+            match self.nodes[cur.0 as usize] {
+                Node::Var(var) => match self.binding[var.0 as usize] {
+                    Some(next) => {
+                        let nxt = match self.shortcut[var.0 as usize] {
+                            Some(root) => root,
+                            None => next,
+                        };
+                        proof {
+                            k = self.lemma_advance(cur, var, next, nxt, root, k);
+                        }
+                        cur = nxt;
+                    }
+                    None => {
+                        proof {
+                            self.lemma_walk_end(cur, root, k);
+                        }
+                        return cur;
+                    }
+                },
+                _ => {
+                    proof {
+                        self.lemma_walk_end(cur, root, k);
+                    }
+                    return cur;
+                },
+            }
+        }
+    }
+
+    /// Records a shortcut to `root`, the end of the chain that starts at `id`, on every
+    /// variable along it.
+    fn compress(&mut self, id: NodeId, root: NodeId)
+        requires
+            old(self).wf(),
+            old(self).contains(id),
+            old(self).contains(root),
+            old(self).stuck(root),
+            old(self).res(id) == root,
+        ensures
+            final(self).wf(),
+            final(self).extends(*old(self)),
+            final(self).nodes@ == old(self).nodes@,
+            final(self).binding@ == old(self).binding@,
+            final(self).bound_at@ == old(self).bound_at@,
+            final(self).trail@ == old(self).trail@,
+    {
+        let ghost mut k = self.lemma_res_walk(id);
+        let mut cur = id;
+        while cur.0 != root.0
+            invariant
+                self.wf(),
+                self.contains(cur),
+                self.contains(root),
+                self.stuck(root),
+                self.walk(cur, root, k),
+                self.extends(*old(self)),
+                self.nodes@ == old(self).nodes@,
+                self.binding@ == old(self).binding@,
+                self.bound_at@ == old(self).bound_at@,
+                self.trail@ == old(self).trail@,
+            decreases k,
+        {
+            match self.nodes[cur.0 as usize] {
+                Node::Var(var) => match self.binding[var.0 as usize] {
+                    Some(next) => {
+                        let nxt = match self.shortcut[var.0 as usize] {
+                            Some(far) => far,
+                            None => next,
+                        };
+                        let ghost s0 = *self;
+                        proof {
+                            self.lemma_walk_step(cur, var, next, root, k);
+                        }
+                        self.shortcut[var.0 as usize] = Some(root);
+                        self.shortcuts_made = true;
+                        proof {
+                            s0.lemma_shortcut_set(self, var, next, root);
+                            k = s0.lemma_advance(cur, var, next, nxt, root, k);
+                            s0.lemma_walk_mono(self, nxt, root, k);
+                        }
+                        cur = nxt;
+                    }
+                    None => {
+                        proof {
+                            self.lemma_walk_end(cur, root, k);
+                        }
+                        return ;
+                    }
+                },
+                _ => {
+                    proof {
+                        self.lemma_walk_end(cur, root, k);
+                    }
+                    return ;
+                },
+            }
+        }
+    }
+
+    fn resolve_compress(&mut self, id: NodeId) -> (r: NodeId)
+        requires
+            old(self).wf(),
+            old(self).contains(id),
+        ensures
+            final(self).wf(),
+            final(self).extends(*old(self)),
+            final(self).contains(r),
+            r == old(self).res(id),
+            r == final(self).res(id),
+            final(self).stuck(r),
+            final(self).nodes@ == old(self).nodes@,
+            final(self).binding@ == old(self).binding@,
+            final(self).bound_at@ == old(self).bound_at@,
+            final(self).trail@ == old(self).trail@,
+    {
+        let root = self.resolve(id);
+        let ghost s0 = *self;
+        self.compress(id, root);
+        proof {
+            s0.lemma_res_frame(self, id);
+        }
+        root
     }
 
     pub fn unify(&mut self, a: NodeId, b: NodeId) -> (r: Result<(), Failure>)
@@ -772,8 +1060,12 @@ impl Store {
         let ghost s0 = *self;
         let ghost a_in = a;
         let ghost b_in = b;
-        let a = self.resolve(a);
-        let b = self.resolve(b);
+        let a = self.resolve_compress(a);
+        let ghost s1 = *self;
+        let b = self.resolve_compress(b);
+        proof {
+            s0.lemma_res_frame(&s1, b_in);
+        }
         if a.0 == b.0 {
             proof {
                 s0.lemma_den_res(self, a_in, fuel as nat);
@@ -875,8 +1167,8 @@ impl Store {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
-        let a = self.resolve(a);
-        let b = self.resolve(b);
+        let a = self.resolve_compress(a);
+        let b = self.resolve_compress(b);
         if a.0 == b.0 {
             return Ok(());
         }
@@ -899,26 +1191,7 @@ impl Store {
                     }
                     return self.unify_row(r1, r2, fuel - 1);
                 }
-                // Each row continues past the label the other lacks. Rows that
-                // share an open tail would each have to extend themselves.
-                let tail1 = match self.row_tail(r1, fuel - 1) {
-                    Ok(t) => t,
-                    Err(e) => return Err(e),
-                };
-                let tail2 = match self.row_tail(r2, fuel - 1) {
-                    Ok(t) => t,
-                    Err(e) => return Err(e),
-                };
-                if tail1.0 == tail2.0 && matches!(self.node(tail1), Node::Var(_)) {
-                    return Err(UnifyError::Mismatch { left: a, right: b });
-                }
-                let tail = self.fresh_var(Sort::Any);
-                let ext2 = self.row_cons(l2, t2, p2, tail);
-                let ext1 = self.row_cons(l1, t1, p1, tail);
-                if let Err(e) = self.unify_row(r1, ext2, fuel - 1) {
-                    return Err(e);
-                }
-                self.unify_row(r2, ext1, fuel - 1)
+                self.unify_unordered_rows(a, b, fuel - 1)
             }
             _ => Err(UnifyError::Mismatch { left: a, right: b }),
         }
@@ -955,23 +1228,248 @@ impl Store {
         self.unify_row(rest, empty, fuel - 1)
     }
 
-    /// The unbound variable or `RowEmpty` that ends a row.
-    fn row_tail(&self, row: NodeId, fuel: u32) -> (r: Result<NodeId, UnifyError>)
+    /// Rows whose first labels differ. Both are cut into their fields, sorted by label and
+    /// merged: shared labels unify, and each row's tail takes the fields only the other row has.
+    fn unify_unordered_rows(&mut self, a: NodeId, b: NodeId, fuel: u32) -> (r: Result<(), UnifyError>)
         requires
-            self.wf(),
-            self.contains(row),
+            old(self).wf(),
+            old(self).contains(a),
+            old(self).contains(b),
         ensures
-            r matches Ok(t) ==> self.contains(t),
+            final(self).wf(),
+            final(self).extends(*old(self)),
         decreases fuel,
     {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
-        let row = self.resolve(row);
-        match self.node(row) {
-            Node::RowCons(_, _, _, rest) => self.row_tail(rest, fuel - 1),
-            _ => Ok(row),
+        let ghost s0 = *self;
+        let (fields_a, tail_a) = match self.row_fields(a, fuel - 1) {
+            Ok(split) => split,
+            Err(e) => return Err(e),
+        };
+        let (fields_b, tail_b) = match self.row_fields(b, fuel - 1) {
+            Ok(split) => split,
+            Err(e) => return Err(e),
+        };
+        let fields_a = sort_fields(fields_a);
+        let fields_b = sort_fields(fields_b);
+        proof {
+            assert(self.fields_ok(fields_a@));
+            assert(self.fields_ok(fields_b@));
         }
+        let mut only_a: Vec<Field> = Vec::new();
+        let mut only_b: Vec<Field> = Vec::new();
+        let mut failure = None;
+        let mut i = 0;
+        let mut j = 0;
+        while matches!(failure, None) && i < fields_a.len() && j < fields_b.len()
+            invariant
+                self.wf(),
+                fuel > 0,
+                self.extends(s0),
+                self.contains(tail_a),
+                self.contains(tail_b),
+                self.fields_ok(fields_a@),
+                self.fields_ok(fields_b@),
+                self.fields_ok(only_a@),
+                self.fields_ok(only_b@),
+                i <= fields_a@.len(),
+                j <= fields_b@.len(),
+            decreases fields_a@.len() - i + fields_b@.len() - j,
+        {
+            let (x, y) = (fields_a[i], fields_b[j]);
+            if x.label.0 == y.label.0 {
+                let ghost s1 = *self;
+                let first = self.unify_ty(x.ty, y.ty, fuel - 1);
+                proof {
+                    s0.lemma_extends_trans(&s1, self);
+                    s1.lemma_ids_mono(self, tail_a, tail_b, fields_a@, fields_b@, only_a@, only_b@);
+                }
+                failure = match first {
+                    Ok(()) => {
+                        let ghost s2 = *self;
+                        let second = self.unify_ty(x.pres, y.pres, fuel - 1);
+                        proof {
+                            s0.lemma_extends_trans(&s2, self);
+                            s2.lemma_ids_mono(self, tail_a, tail_b, fields_a@, fields_b@, only_a@, only_b@);
+                        }
+                        match second {
+                            Ok(()) => None,
+                            Err(e) => Some(e),
+                        }
+                    },
+                    Err(e) => Some(e),
+                };
+                i += 1;
+                j += 1;
+            } else if x.label.0 < y.label.0 {
+                proof {
+                    assert(self.id_ok(fields_a@[i as int].ty));
+                    self.lemma_fields_ok_push(only_a@, x);
+                }
+                only_a.push(x);
+                i += 1;
+            } else {
+                proof {
+                    assert(self.id_ok(fields_b@[j as int].ty));
+                    self.lemma_fields_ok_push(only_b@, y);
+                }
+                only_b.push(y);
+                j += 1;
+            }
+        }
+        if let Some(e) = failure {
+            return Err(e);
+        }
+        while i < fields_a.len()
+            invariant
+                self.wf(),
+                self.fields_ok(fields_a@),
+                self.fields_ok(only_a@),
+                i <= fields_a@.len(),
+            decreases fields_a@.len() - i,
+        {
+            proof {
+                assert(self.id_ok(fields_a@[i as int].ty));
+                self.lemma_fields_ok_push(only_a@, fields_a@[i as int]);
+            }
+            only_a.push(fields_a[i]);
+            i += 1;
+        }
+        while j < fields_b.len()
+            invariant
+                self.wf(),
+                self.fields_ok(fields_b@),
+                self.fields_ok(only_b@),
+                j <= fields_b@.len(),
+            decreases fields_b@.len() - j,
+        {
+            proof {
+                assert(self.id_ok(fields_b@[j as int].ty));
+                self.lemma_fields_ok_push(only_b@, fields_b@[j as int]);
+            }
+            only_b.push(fields_b[j]);
+            j += 1;
+        }
+        if only_a.len() == 0 && only_b.len() == 0 {
+            let ghost s2 = *self;
+            let r = self.unify_row(tail_a, tail_b, fuel - 1);
+            proof {
+                s0.lemma_extends_trans(&s2, self);
+            }
+            return r;
+        }
+        // Rows that share an open tail would each have to extend themselves.
+        if tail_a.0 == tail_b.0
+            && matches!(self.node(tail_a), Node::Var(_))
+            && only_a.len() != 0
+            && only_b.len() != 0
+        {
+            return Err(UnifyError::Mismatch { left: a, right: b });
+        }
+        let ghost s2 = *self;
+        let tail = self.fresh_var(Sort::Any);
+        proof {
+            s0.lemma_extends_trans(&s2, self);
+            s2.lemma_ids_mono(self, tail_a, tail_b, fields_a@, fields_b@, only_a@, only_b@);
+        }
+        let ghost s3 = *self;
+        let extra_b = self.row_of_fields(&only_b, tail);
+        proof {
+            s0.lemma_extends_trans(&s3, self);
+            s3.lemma_ids_mono(self, tail_a, tail_b, fields_a@, fields_b@, only_a@, only_b@);
+        }
+        let ghost s4 = *self;
+        let extra_a = self.row_of_fields(&only_a, tail);
+        proof {
+            s0.lemma_extends_trans(&s4, self);
+            s4.lemma_ids_mono(self, tail_a, tail_b, only_a@, only_b@, fields_a@, fields_b@);
+            assert(self.contains(extra_b));
+        }
+        let ghost s5 = *self;
+        if let Err(e) = self.unify_row(tail_a, extra_b, fuel - 1) {
+            proof {
+                s0.lemma_extends_trans(&s5, self);
+            }
+            return Err(e);
+        }
+        let ghost s6 = *self;
+        proof {
+            s0.lemma_extends_trans(&s5, self);
+        }
+        let r = self.unify_row(tail_b, extra_a, fuel - 1);
+        proof {
+            s0.lemma_extends_trans(&s6, self);
+        }
+        r
+    }
+
+    /// The fields along a row spine, and the unbound variable or `RowEmpty` that ends it.
+    fn row_fields(&self, row: NodeId, fuel: u32) -> (r: Result<(Vec<Field>, NodeId), UnifyError>)
+        requires
+            self.wf(),
+            self.contains(row),
+        ensures
+            r matches Ok((fields, tail)) ==> self.fields_ok(fields@) && self.contains(tail),
+    {
+        let mut fields = Vec::new();
+        let mut cur = row;
+        let mut left = fuel;
+        loop
+            invariant
+                self.wf(),
+                self.contains(cur),
+                self.fields_ok(fields@),
+            decreases left,
+        {
+            if left == 0 {
+                return Err(UnifyError::OutOfFuel);
+            }
+            let cur_row = self.resolve(cur);
+            match self.node(cur_row) {
+                Node::RowCons(label, ty, pres, rest) => {
+                    fields.push(Field { label, ty, pres });
+                    cur = rest;
+                    left -= 1;
+                }
+                _ => return Ok((fields, cur_row)),
+            }
+        }
+    }
+
+    /// The row holding `fields`, in order, in front of `tail`.
+    fn row_of_fields(&mut self, fields: &Vec<Field>, tail: NodeId) -> (row: NodeId)
+        requires
+            old(self).wf(),
+            old(self).fields_ok(fields@),
+            old(self).contains(tail),
+        ensures
+            final(self).wf(),
+            final(self).extends(*old(self)),
+            final(self).contains(row),
+    {
+        let mut row = tail;
+        let mut i = fields.len();
+        while i > 0
+            invariant
+                self.wf(),
+                self.extends(*old(self)),
+                self.fields_ok(fields@),
+                self.contains(row),
+                0 <= i <= fields@.len(),
+            decreases i,
+        {
+            i -= 1;
+            let f = fields[i];
+            let ghost s1 = *self;
+            row = self.row_cons(f.label, f.ty, f.pres, row);
+            proof {
+                old(self).lemma_extends_trans(&s1, self);
+                s1.lemma_fields_ok_mono(self, fields@);
+            }
+        }
+        row
     }
 
     fn bind(&mut self, var: VarId, ty: NodeId, fuel: u32) -> (r: Result<(), UnifyError>)
@@ -1001,9 +1499,14 @@ impl Store {
             }
         }
         check_room(self.trail.len());
+        let ghost s0 = *self;
         self.bound_at[var.0 as usize] = self.trail.len() as u32;
         self.binding[var.0 as usize] = Some(ty);
         self.trail.push(TrailEntry::Bound(var));
+        proof {
+            assert(self.extends(s0));
+            s0.lemma_shortcuts_extend(self);
+        }
         Ok(())
     }
 
@@ -1071,8 +1574,13 @@ impl Store {
             Node::Var(w) => {
                 if matches!(self.sort(w), Sort::Any) {
                     check_room(self.trail.len());
+                    let ghost s0 = *self;
                     self.sorts[w.0 as usize] = Sort::Eq;
                     self.trail.push(TrailEntry::MadeEq(w));
+                    proof {
+                        assert(self.extends(s0));
+                        s0.lemma_shortcuts_extend(self);
+                    }
                 }
                 Ok(())
             }
@@ -1301,6 +1809,356 @@ impl Store {
         self.lemma_resolve_contains(id, self.var_count() + 1);
         self.lemma_resolve_short(id);
         self.lemma_resolve_stable(id, self.var_count(), self.var_count() + 1);
+    }
+
+    /// A stuck node has no bindings to follow.
+    proof fn lemma_walk_end(&self, x: NodeId, r: NodeId, s: nat)
+        requires
+            self.stuck(x),
+            self.walk(x, r, s),
+        ensures
+            s == 0,
+            x == r,
+    {
+    }
+
+    /// A walk from a bound variable towards a stuck node takes at least one binding.
+    proof fn lemma_walk_step(&self, cur: NodeId, var: VarId, next: NodeId, root: NodeId, k: nat)
+        requires
+            self.walk(cur, root, k),
+            self.stuck(root),
+            self.node_at(cur) == Node::Var(var),
+            self.binding_at(var) == Some(next),
+        ensures
+            k > 0,
+            self.walk(next, root, (k - 1) as nat),
+            self.reaches(next, root),
+    {
+        assert(self.walk(next, root, (k - 1) as nat));
+    }
+
+    /// Two walks from one node: the shorter one ends on the longer one's path.
+    proof fn lemma_walk_split(&self, x: NodeId, a: NodeId, s: nat, b: NodeId, t: nat)
+        requires
+            self.walk(x, a, s),
+            self.walk(x, b, t),
+            s <= t,
+        ensures
+            self.walk(a, b, (t - s) as nat),
+        decreases s,
+    {
+        if s > 0 {
+            match self.node_at(x) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) => self.lemma_walk_split(next, a, (s - 1) as nat, b, (t - 1) as nat),
+                    None => {},
+                },
+                _ => {},
+            }
+        }
+    }
+
+    proof fn lemma_walk_mono(&self, newer: &Store, x: NodeId, r: NodeId, s: nat)
+        requires
+            self.wf(),
+            newer.extends(*self),
+            self.contains(x),
+            self.walk(x, r, s),
+        ensures
+            newer.walk(x, r, s),
+        decreases s,
+    {
+        if s > 0 {
+            assert(self.node_ok(self.node_at(x)));
+            match self.node_at(x) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) => {
+                        assert(newer.node_at(x) == self.node_at(x));
+                        assert(newer.binding_at(v) == Some(next));
+                        self.lemma_walk_mono(newer, next, r, (s - 1) as nat);
+                    },
+                    None => {},
+                },
+                _ => {},
+            }
+        }
+    }
+
+    /// `newer` has the shortcuts of `self`, or none, on top of bindings that only grew.
+    proof fn lemma_shortcuts_extend(&self, newer: &Store)
+        requires
+            self.wf(),
+            newer.extends(*self),
+            newer.shortcut@.len() == newer.binding@.len(),
+            forall|i: int|
+                0 <= i < self.shortcut@.len() ==> #[trigger] newer.shortcut@[i] == self.shortcut@[i],
+            forall|i: int|
+                self.shortcut@.len() <= i < newer.shortcut@.len() ==> #[trigger] newer.shortcut@[i] is None,
+            newer.shortcuts_made == self.shortcuts_made,
+        ensures
+            newer.sc_wf(),
+    {
+        assert forall|i: int| 0 <= i < newer.shortcut@.len() implies match #[trigger] newer.shortcut@[i] {
+            Some(r) => newer.id_ok(r) && match newer.binding@[i] {
+                Some(next) => newer.reaches(next, r),
+                None => false,
+            },
+            None => true,
+        } by {
+            if i < self.shortcut@.len() {
+                if let Some(r) = self.shortcut@[i] {
+                    let next = self.binding@[i].unwrap();
+                    let s = choose|s: nat| self.walk(next, r, s);
+                    assert(self.id_ok(next));
+                    self.lemma_walk_mono(newer, next, r, s);
+                    assert(newer.walk(next, r, s));
+                }
+            }
+        }
+    }
+
+    /// Setting one shortcut, to a node its variable's chain reaches, keeps the shortcuts well formed.
+    proof fn lemma_shortcut_set(&self, newer: &Store, var: VarId, next: NodeId, root: NodeId)
+        requires
+            self.wf(),
+            newer.extends(*self),
+            self.var_ok(var),
+            self.binding_at(var) == Some(next),
+            self.id_ok(root),
+            self.reaches(next, root),
+            newer.binding@ == self.binding@,
+            newer.shortcut@ == self.shortcut@.update(var.0 as int, Some(root)),
+            newer.shortcuts_made,
+        ensures
+            newer.sc_wf(),
+    {
+        assert forall|i: int| 0 <= i < newer.shortcut@.len() implies match #[trigger] newer.shortcut@[i] {
+            Some(r) => newer.id_ok(r) && match newer.binding@[i] {
+                Some(nx) => newer.reaches(nx, r),
+                None => false,
+            },
+            None => true,
+        } by {
+            if let Some(r) = newer.shortcut@[i] {
+                if i == var.0 as int {
+                    let s = choose|s: nat| self.walk(next, root, s);
+                    assert(self.id_ok(next));
+                    self.lemma_walk_mono(newer, next, root, s);
+                    assert(newer.walk(next, root, s));
+                } else {
+                    let nx = self.binding@[i].unwrap();
+                    let s = choose|s: nat| self.walk(nx, r, s);
+                    assert(self.id_ok(nx));
+                    self.lemma_walk_mono(newer, nx, r, s);
+                    assert(newer.walk(nx, r, s));
+                }
+            }
+        }
+    }
+
+    /// Dropping one shortcut keeps the shortcuts well formed.
+    proof fn lemma_shortcut_clear(&self, newer: &Store, i: int)
+        requires
+            self.wf(),
+            newer.extends(*self),
+            newer.binding@ == self.binding@,
+            newer.shortcut@ == self.shortcut@.update(i, None),
+            newer.shortcuts_made == self.shortcuts_made,
+        ensures
+            newer.sc_wf(),
+    {
+        assert forall|j: int| 0 <= j < newer.shortcut@.len() implies match #[trigger] newer.shortcut@[j] {
+            Some(r) => newer.id_ok(r) && match newer.binding@[j] {
+                Some(nx) => newer.reaches(nx, r),
+                None => false,
+            },
+            None => true,
+        } by {
+            if let Some(r) = newer.shortcut@[j] {
+                let nx = self.binding@[j].unwrap();
+                let s = choose|s: nat| self.walk(nx, r, s);
+                assert(self.id_ok(nx));
+                self.lemma_walk_mono(newer, nx, r, s);
+                assert(newer.walk(nx, r, s));
+            }
+        }
+    }
+
+    /// One step of `resolve` or `compress`: through a shortcut when there is one, else
+    /// through the binding. Either way the walk to `root` gets shorter.
+    proof fn lemma_advance(
+        &self,
+        cur: NodeId,
+        var: VarId,
+        next: NodeId,
+        nxt: NodeId,
+        root: NodeId,
+        k: nat,
+    ) -> (k2: nat)
+        requires
+            self.wf(),
+            self.contains(cur),
+            self.walk(cur, root, k),
+            self.stuck(root),
+            self.node_at(cur) == Node::Var(var),
+            self.binding_at(var) == Some(next),
+            nxt == match self.shortcut@[var.0 as int] {
+                Some(far) => far,
+                None => next,
+            },
+        ensures
+            self.contains(nxt),
+            self.walk(nxt, root, k2),
+            k2 < k,
+    {
+        self.lemma_walk_step(cur, var, next, root, k);
+        assert(self.node_ok(self.node_at(cur)));
+        assert(self.id_ok(next));
+        match self.shortcut@[var.0 as int] {
+            Some(far) => {
+                let s = choose|s: nat| self.walk(next, far, s);
+                if s <= (k - 1) as nat {
+                    self.lemma_walk_split(next, far, s, root, (k - 1) as nat);
+                    ((k - 1) as nat - s) as nat
+                } else {
+                    self.lemma_walk_split(next, root, (k - 1) as nat, far, s);
+                    self.lemma_walk_end(root, far, (s - (k - 1)) as nat);
+                    0
+                }
+            },
+            None => (k - 1) as nat,
+        }
+    }
+
+    /// `steps` resolution steps from `id` follow `steps` or fewer bindings.
+    proof fn lemma_resolve_spec_walk(&self, id: NodeId, steps: nat) -> (k: nat)
+        requires
+            self.wf(),
+            self.contains(id),
+        ensures
+            self.walk(id, self.resolve_spec(id, self.now(), steps), k),
+        decreases steps,
+    {
+        if steps == 0 {
+            0
+        } else {
+            assert(self.node_ok(self.node_at(id)));
+            match self.node_at(id) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) if self.bound_at_pos(v) < self.now().0 as int => {
+                        assert(self.id_ok(next));
+                        let k1 = self.lemma_resolve_spec_walk(next, (steps - 1) as nat);
+                        k1 + 1
+                    },
+                    _ => 0,
+                },
+                _ => 0,
+            }
+        }
+    }
+
+    proof fn lemma_res_walk(&self, id: NodeId) -> (k: nat)
+        requires
+            self.wf(),
+            self.contains(id),
+        ensures
+            self.walk(id, self.res(id), k),
+    {
+        self.lemma_resolve_spec_walk(id, self.binding@.len() + 1)
+    }
+
+    proof fn lemma_resolve_spec_frame(&self, other: &Store, id: NodeId, mark: Mark, s: nat)
+        requires
+            self.nodes@ == other.nodes@,
+            self.binding@ == other.binding@,
+            self.bound_at@ == other.bound_at@,
+        ensures
+            self.resolve_spec(id, mark, s) == other.resolve_spec(id, mark, s),
+        decreases s,
+    {
+        if s > 0 {
+            match self.node_at(id) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) if self.bound_at_pos(v) < mark.0 as int => {
+                        self.lemma_resolve_spec_frame(other, next, mark, (s - 1) as nat);
+                    },
+                    _ => {},
+                },
+                _ => {},
+            }
+        }
+    }
+
+    /// Resolution reads only the nodes, the bindings, their times and the trail length.
+    proof fn lemma_res_frame(&self, other: &Store, id: NodeId)
+        requires
+            self.nodes@ == other.nodes@,
+            self.binding@ == other.binding@,
+            self.bound_at@ == other.bound_at@,
+            self.trail@ == other.trail@,
+        ensures
+            self.res(id) == other.res(id),
+    {
+        self.lemma_resolve_spec_frame(
+            other,
+            id,
+            Mark(self.trail@.len() as u32),
+            self.binding@.len() + 1,
+        );
+    }
+
+    proof fn lemma_fields_ok_mono(&self, newer: &Store, fields: Seq<Field>)
+        requires
+            self.fields_ok(fields),
+            newer.extends(*self),
+        ensures
+            newer.fields_ok(fields),
+    {
+    }
+
+    proof fn lemma_fields_ok_push(&self, fields: Seq<Field>, f: Field)
+        requires
+            self.fields_ok(fields),
+            self.id_ok(f.ty),
+            self.id_ok(f.pres),
+        ensures
+            self.fields_ok(fields.push(f)),
+    {
+        assert forall|k: int| 0 <= k < fields.push(f).len() implies self.id_ok(
+            #[trigger] fields.push(f)[k].ty,
+        ) && self.id_ok(fields.push(f)[k].pres) by {
+            if k < fields.len() {
+                assert(fields.push(f)[k] == fields[k]);
+            }
+        }
+    }
+
+    proof fn lemma_ids_mono(
+        &self,
+        newer: &Store,
+        t1: NodeId,
+        t2: NodeId,
+        f1: Seq<Field>,
+        f2: Seq<Field>,
+        f3: Seq<Field>,
+        f4: Seq<Field>,
+    )
+        requires
+            self.contains(t1),
+            self.contains(t2),
+            self.fields_ok(f1),
+            self.fields_ok(f2),
+            self.fields_ok(f3),
+            self.fields_ok(f4),
+            newer.extends(*self),
+        ensures
+            newer.contains(t1),
+            newer.contains(t2),
+            newer.fields_ok(f1),
+            newer.fields_ok(f2),
+            newer.fields_ok(f3),
+            newer.fields_ok(f4),
+    {
     }
 
     proof fn lemma_extends_trans(&self, mid: &Store, newest: &Store)

@@ -63,7 +63,11 @@ sed -i.bak 's/^\(  core_clone_Clone_clone := .*;\)$/\1\
 # is bound as `fun ((a, b) : T)`, which Rocq does not parse (it wants `fun '(a, b)`). The patched Primitives.v's `loop`
 # spends one unit of `n` per iteration.
 sed -i.bak 's/^  loop$/  loop n/' "$build/Unify.v"
-perl -0pi -e 's/(=>\s*\w+_loop_body)(\s)/$1 n$2/g; s/\(fun \(\x27?\(([^()]*)\) : \([^()]*\)\) =>/(fun \x27($1) =>/g' "$build/Unify.v"
+perl -0pi -e 's/(=>\s*\w+_loop\d*_body)(\s)/$1 n$2/g; s/\(fun \(\x27?\(([^()]*)\) : [^=]*?\)\s*=>/(fun \x27($1) =>/g' "$build/Unify.v"
+# A loop that calls a function of the mutual recursion sits inside it as `with` members, and
+# Rocq needs every recursive call to pass a smaller `n`. The loop and its body take `n0` and
+# match it, so the `n` in their text is the predecessor.
+perl -0pi -e 's/(\nwith store_\w+_loop\d+(?:_body)?\n  \()n( : nat\)(?:(?!\n\n\(\*\*).)*?:=\n)((?:(?!\n\n\(\*\*).)*)/$1n0$2  match n0 with\n  | O => Fail_ OutOfFuel\n  | S n =>\n$3\n  end/sg' "$build/Unify.v"
 rm -f "$build/Unify.v.bak"
 if grep -q '^Axiom' "$build/Unify.v"; then
   echo "Unify.v declares axioms" >&2

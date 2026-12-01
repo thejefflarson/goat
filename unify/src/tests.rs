@@ -341,6 +341,129 @@ fn resolve_at_sees_the_past() {
     assert_eq!(s.resolve_at(w, before), b);
 }
 
+#[test]
+fn rollback_cuts_shortcuts_through_undone_bindings() {
+    let mut s = Store::new();
+    let vars: Vec<NodeId> = (0..4).map(|_| s.fresh_var(Sort::Any)).collect();
+    s.unify(vars[0], vars[1]).unwrap();
+    s.unify(vars[1], vars[2]).unwrap();
+    let mark = s.mark();
+    s.unify(vars[2], vars[3]).unwrap();
+    let i = int(&mut s);
+    s.unify(vars[0], i).unwrap();
+    assert_eq!(s.resolve(vars[0]), i);
+
+    s.rollback(mark);
+    assert_eq!(s.resolve(vars[0]), vars[2]);
+    assert_eq!(s.resolve(vars[1]), vars[2]);
+    assert_eq!(s.resolve(vars[3]), vars[3]);
+}
+
+#[test]
+fn long_chains_resolve_after_compression() {
+    let mut s = Store::new();
+    let vars: Vec<NodeId> = (0..2000).map(|_| s.fresh_var(Sort::Any)).collect();
+    for pair in vars.windows(2) {
+        s.unify(pair[0], pair[1]).unwrap();
+    }
+    let i = int(&mut s);
+    s.unify(vars[0], i).unwrap();
+    for v in &vars {
+        s.unify(*v, i).unwrap();
+        assert_eq!(s.resolve(*v), i);
+        assert_eq!(s.resolve_at(*v, Mark(0)), *v);
+    }
+}
+
+fn shuffled(labels: &[u32], rng: &mut Rng) -> Vec<u32> {
+    let mut out = labels.to_vec();
+    for i in (1..out.len()).rev() {
+        out.swap(i, rng.below(i as u64 + 1) as usize);
+    }
+    out
+}
+
+fn typed_row(s: &mut Store, labels: &[u32], tail: NodeId, int: NodeId, boolean: NodeId) -> NodeId {
+    let mut row = tail;
+    for l in labels.iter().rev() {
+        let ty = if l % 2 == 0 { int } else { boolean };
+        row = s.row_field(Label(*l), ty, row);
+    }
+    s.record(row)
+}
+
+#[test]
+fn closed_rows_unify_in_any_field_order() {
+    for seed in 1..40u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut s = Store::new();
+        let (i, b) = (int(&mut s), boolean(&mut s));
+        let labels: Vec<u32> = (0..30).collect();
+        let (e1, e2) = (s.row_empty(), s.row_empty());
+        let r1 = typed_row(&mut s, &shuffled(&labels, &mut rng), e1, i, b);
+        let r2 = typed_row(&mut s, &shuffled(&labels, &mut rng), e2, i, b);
+        s.unify(r1, r2).unwrap();
+        assert_eq!(tree(&s, r1, 0), tree(&s, r2, 0));
+    }
+}
+
+#[test]
+fn open_rows_in_different_orders_exchange_their_fields() {
+    for seed in 1..40u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut s = Store::new();
+        let (i, b) = (int(&mut s), boolean(&mut s));
+        let both: Vec<u32> = (0..10).collect();
+        let only1: Vec<u32> = (10..16).collect();
+        let only2: Vec<u32> = (16..24).collect();
+        let (rho, sigma) = (s.fresh_var(Sort::Any), s.fresh_var(Sort::Any));
+        let first = [shuffled(&both, &mut rng), only1.clone()].concat();
+        let second = [only2.clone(), shuffled(&both, &mut rng)].concat();
+        let r1 = typed_row(&mut s, &shuffled(&first, &mut rng), rho, i, b);
+        let r2 = typed_row(&mut s, &shuffled(&second, &mut rng), sigma, i, b);
+        s.unify(r1, r2).unwrap();
+        let (t1, t2) = (tree(&s, r1, 0), tree(&s, r2, 0));
+        assert_eq!(t1, t2);
+        let Tree::Record(row) = t1 else { panic!() };
+        let Tree::Row { fields, .. } = *row else {
+            panic!()
+        };
+        assert_eq!(fields.len(), 24);
+    }
+}
+
+#[test]
+fn reordered_rows_still_check_field_types() {
+    let mut s = Store::new();
+    let (i, b) = (int(&mut s), boolean(&mut s));
+    let (e1, e2) = (s.row_empty(), s.row_empty());
+    let r1 = typed_row(&mut s, &[0, 2, 4, 6], e1, i, b);
+    let r2 = typed_row(&mut s, &[6, 4, 3, 0], e2, i, b);
+    assert!(s.unify(r1, r2).is_err());
+}
+
+#[test]
+fn reordered_rows_sharing_an_open_tail_fail() {
+    let mut s = Store::new();
+    let (i, b) = (int(&mut s), boolean(&mut s));
+    let rho = s.fresh_var(Sort::Any);
+    let r1 = typed_row(&mut s, &[0, 2, 4], rho, i, b);
+    let r2 = typed_row(&mut s, &[6, 2, 0], rho, i, b);
+    assert!(s.unify(r1, r2).is_err());
+}
+
+#[test]
+fn wide_reversed_rows_unify() {
+    let mut s = Store::new();
+    let (i, b) = (int(&mut s), boolean(&mut s));
+    let labels: Vec<u32> = (0..3000).collect();
+    let reversed: Vec<u32> = labels.iter().rev().copied().collect();
+    let (e1, e2) = (s.row_empty(), s.row_empty());
+    let r1 = typed_row(&mut s, &labels, e1, i, b);
+    let r2 = typed_row(&mut s, &reversed, e2, i, b);
+    s.unify(r1, r2).unwrap();
+}
+
 struct Rng(u64);
 
 impl Rng {
