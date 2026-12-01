@@ -14,7 +14,10 @@
    [infer_complete_Q] is the theorem: from any state [QS] (GoatCompleteQKit.v)
    the run of the term is a [DoneQ] whose type is convertible to the
    derivation's.  Each case is a lemma of GoatCompleteQCases*.v.  The
-   projection and restriction cases are GoatCompleteRecs.v's.
+   projection and restriction cases are GoatCompleteRecs.v's; the record
+   literal (a method-free [e_rec], whose fields are [ftypingQ]) is
+   GoatCompleteQRec.v's, tag construction GoatCompleteQCon.v's, and [match]
+   (its arms are [armsQ]) GoatCompleteQArms.v's and GoatCompleteQMatch.v's.
 
    Axiom- and admit-free. *)
 
@@ -167,4 +170,12 @@ Proof.
   pose proof (GLiveP_nil {} {}) as h9. pose proof (GPsP_nil sid) as h10.
   pose proof (CIP_nil PQ d_any sid) as h11. pose proof (Forall_nil (fun b : atom * scheme => exists T, snd b = sch_mono T)) as h12.
   exact (conj h1 (conj h2 (conj h3 (conj h3 (conj h5 (conj h5 (conj h7 (conj h8 (conj h9 (conj h10 (conj h11 h12))))))))))).
+Qed.
+
+(* A record literal is a derivation of the fragment, and its run is a [DoneQ]. *)
+Example rec_literal_done : DoneQ {} {} d_any nil (e_rec (fs_cons 0 e_true fs_nil)) d_any 0 sid
+  (typ_Record (row_Ext 0 typ_Bool row_Empty)).
+Proof.
+  apply infer_complete_Q_closed. apply CQ_Rec; [ reflexivity | ].
+  apply FQ_cons; [ apply CQ_True | apply FQ_nil ].
 Qed.

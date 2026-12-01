@@ -2326,6 +2326,31 @@ induction over `infer_fields` threading `Acc_step` through the fields), `con` an
 (a lemma that their types are `PQ`) so the closed core and poly theorems become corollaries, then the
 conversion from `typing` (records as a class premise); (d) the headline and the amendment.
 
+*As built (stage 7.9e, `GoatCompleteQRec.v`, `GoatCompleteQTagLib.v`, `GoatCompleteQCon.v`,
+`GoatCompleteQArms.v`, `GoatCompleteQMatch.v`).* Item (b) is done. `ctypingQ` gains `CQ_Rec`
+(a method-free literal, its fields a mutual judgment `ftypingQ`), `CQ_Con` and `CQ_Match`
+(its arms a mutual judgment `armsQ`), and `infer_complete_Q` becomes a mutual induction over
+the three. The record case is an induction over `infer_fields` threading `Acc_step`, with
+`DoneF` the field list's conclusion (`req` of the run's row, in place of `teq`). `con` and
+`match` unify against a template over `nparams w` fresh atoms, which the single-atom
+`QS_unify_fresh` cannot state; `QS_unify_fresh_list` is its form for a run of atoms
+(`supds` sets them to the derivation's types, `Lx` adds them to the live set, `QS_fresh_list` and
+`SemW_unfresh_list` extend and undo the state). A tag's payload is in the fragment, present and
+live when the group's spine is (`pf_tag_payload`, `ps_tag_payload`, `ftv_tag_payload`), and the
+spine's `spn` carries from the derivation's to the fresh atoms' because it depends only on the
+spine's length (`spn_len`); no `gwf` premise is needed. `match` takes one more fresh atom for the
+result type and runs `infer_arms`; the induction over the arms carries `ArmsCtx` (the parameters
+and result type, in the fragment, live, convertible to the derivation's) and uses `Q_run0`,
+`Q_unify_step`, `Acc_step` per arm, binding each arm's payload by `QS_bind`.
+
+Not done in 7.9e, and why. The embedding of `ctyping` and `ptyping` into `ctypingQ` does not
+exist as a plain lemma: those classes contain the generalizing `let` and variables at schemes,
+which `ctypingQ` does not, so `infer_complete_core_closed` is not a corollary; only its
+let-free part embeds, and that needs a syntactic "no `let` of a value" hypothesis on the term
+and a bridge from `teqD` (the core's conversion) to `teq` for record-free types, neither
+written. The conversion from `typing` and the closed record headline wait on the generalizing
+`let` (item (a)) and these.
+
 ## 5. Staged PR plan
 
 Sizes are estimates in lines of Coq (Rust or YAML where stated), counting churn in
