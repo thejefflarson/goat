@@ -118,6 +118,7 @@ Definition bnd (s : Store_t) : list (option NodeId_t) := proj1_sig s.(store_bind
 Definition bat (s : Store_t) : list u32 := proj1_sig s.(store_bound_at).
 Definition srt (s : Store_t) : list Sort_t := proj1_sig s.(store_sorts).
 Definition trl (s : Store_t) : list TrailEntry_t := proj1_sig s.(store_trail).
+Definition shr (s : Store_t) : list (option NodeId_t) := proj1_sig s.(store_shortcut).
 
 Lemma node_get : forall s id nd,
   store_node s id = Ok nd -> nth_error (nodes s) (nid id) = Some nd.
@@ -183,49 +184,14 @@ Inductive Chain (s : Store_t) : nat -> nat -> list nat -> Prop :=
 
 (** * [resolve] *)
 
-Lemma body_done : forall n s mark cur steps cf,
-  Nb s (nid cur) ->
-  store_resolve_at_loop_body n s mark cur steps = Ok cf -> cf = Done cur.
-Proof.
-  intros n s mark cur steps cf [nd [Hnd Hb]] H. unfold store_resolve_at_loop_body in H.
-  destruct (steps s<= alloc_vec_Vec_len s.(store_binding)); [|injection H as <-; reflexivity].
-  ib H -> i1 Hi1. ib H -> n1 Hn1.
-  pose proof (ix_nodes _ _ _ _ Hi1 Hn1) as E. rewrite Hnd in E. injection E as <-.
-  destruct nd as [b|a r|v|r| |l a b c| | ]; try (injection H as <-; reflexivity).
-  ib H -> i2 Hi2. ib H -> o Ho.
-  pose proof (ix32 _ _ _ _ Hi2 Ho) as E. unfold bnd in Hb. rewrite Hb in E. injection E as <-.
-  injection H as <-. reflexivity.
-Qed.
-
-Lemma body_cont : forall n s mark cur steps cf v x,
-  nth_error (nodes s) (nid cur) = Some (Node_Var v) ->
-  nth_error (bnd s) (nid v) = Some (Some x) ->
-  (exists t, nth_error (bat s) (nid v) = Some t /\ (to_Z t < to_Z mark)%Z) ->
-  (to_Z steps <= Z.of_nat (length (bnd s)))%Z ->
-  store_resolve_at_loop_body n s mark cur steps = Ok cf ->
-  exists steps', cf = Cont (mark, x, steps') /\ to_Z steps' = (to_Z steps + 1)%Z.
-Proof.
-  intros n s mark cur steps cf v x Hn Hb [t [Ht Htm]] Hs H. unfold store_resolve_at_loop_body in H.
-  destruct (steps s<= alloc_vec_Vec_len s.(store_binding)) eqn:E.
-  2:{ apply leb_false in E. rewrite len_Z in E. unfold bnd in Hs. lia. }
-  ib H -> i1 Hi1. ib H -> n1 Hn1.
-  pose proof (ix_nodes _ _ _ _ Hi1 Hn1) as E1. rewrite Hn in E1. injection E1 as <-.
-  ib H -> i2 Hi2. ib H -> o Ho.
-  pose proof (ix32 _ _ _ _ Hi2 Ho) as E2. unfold bnd in Hb. rewrite Hb in E2. injection E2 as <-.
-  cbv iota in H. ib H -> i3 Hi3.
-  pose proof (ix32 _ _ _ _ Hi2 Hi3) as E3. unfold bat in Ht. rewrite Ht in E3. injection E3 as <-.
-  destruct (t s< mark) eqn:E4.
-  2:{ apply ltb_false in E4. lia. }
-  ib H -> steps1 Hs1. injection H as <-.
-  exists steps1. split; [reflexivity|].
-  unfold usize_add, scalar_add in Hs1. rewrite (mk_scalar_ok _ _ _ Hs1). reflexivity.
-Qed.
 Record Inv (s : Store_t) : Prop := {
   inv_var_inj : forall i j v w,
     nth_error (nodes s) i = Some (Node_Var v) ->
     nth_error (nodes s) j = Some (Node_Var w) -> nid v = nid w -> i = j;
   inv_bound_at : forall v x, nth_error (bnd s) v = Some (Some x) ->
-    exists t, nth_error (bat s) v = Some t /\ (to_Z t < Z.of_nat (length (trl s)))%Z
+    exists t, nth_error (bat s) v = Some t /\ (to_Z t < Z.of_nat (length (trl s)))%Z;
+  inv_short : forall v r, nth_error (shr s) v = Some (Some r) ->
+    exists x vs, nth_error (bnd s) v = Some (Some x) /\ Chain s (nid x) (nid r) vs
 }.
 
 Lemma chain_app : forall s i j vs, Chain s i j vs ->
@@ -241,26 +207,6 @@ Lemma chain_one : forall s i v x,
   nth_error (bnd s) (nid v) = Some (Some x) -> Chain s i (nid x) [nid v].
 Proof. intros. eapply CStep; eauto. constructor. Qed.
 
-Lemma chain_in : forall s i j vs, Chain s i j vs -> forall w, In w vs ->
-  exists k vs1 v x, Chain s i k vs1 /\ nth_error (nodes s) k = Some (Node_Var v) /\
-    nid v = w /\ nth_error (bnd s) (nid v) = Some (Some x).
-Proof.
-  intros s i j vs H. induction H as [i | i v x j vs Hn Hb Hc IH]; intros w Hw.
-  - destruct Hw.
-  - destruct Hw as [<-|Hw].
-    + exists i, [], v, x. repeat split; auto. constructor.
-    + destruct (IH w Hw) as (k & vs1 & v' & x' & Hk & Hn' & Hw' & Hb').
-      exists k, (nid v :: vs1), v', x'. repeat split; auto. eapply CStep; eauto.
-Qed.
-
-Lemma chain_lt : forall s i j vs, Chain s i j vs -> forall w, In w vs -> (w < length (bnd s))%nat.
-Proof.
-  intros s i j vs H. induction H as [i | i v x j vs Hn Hb Hc IH]; intros w Hw.
-  - destruct Hw.
-  - destruct Hw as [<-|Hw]; [|exact (IH w Hw)].
-    apply nth_error_Some. rewrite Hb. discriminate.
-Qed.
-
 Lemma rep_bound_inv : forall s i T v x,
   Rep s i T -> nth_error (nodes s) i = Some (Node_Var v) ->
   nth_error (bnd s) (nid v) = Some (Some x) -> Rep s (nid x) T.
@@ -270,42 +216,6 @@ Proof.
   - discriminate.
   - injection H0 as <-. rewrite Hb in H1. discriminate.
   - injection H0 as <-. rewrite Hb in H1. injection H1 as <-. assumption.
-Qed.
-
-Lemma rep_acyclic : forall s i T, Rep s i T -> forall vs, vs <> [] -> ~ Chain s i i vs.
-Proof.
-  intros s i T H. induction H as [i b Hn | i a r A R Hn _ _ _ _ | i v Hn Hb | i v x T Hn Hb Hr IH];
-    intros vs Hne Hc.
-  1-3: inversion Hc as [|i0 v0 x0 j0 vs0 Hn0 Hb0 Hc0 E]; subst;
-       [apply Hne; reflexivity | congruence].
-  inversion Hc as [|i0 v0 x0 j0 vs0 Hn0 Hb0 Hc0 E]; subst; [apply Hne; reflexivity|].
-  rewrite Hn in Hn0. injection Hn0 as <-. rewrite Hb in Hb0. injection Hb0 as <-.
-  apply (IH (vs0 ++ [nid v])).
-  - destruct vs0; discriminate.
-  - eapply chain_app; [exact Hc0|]. eapply chain_one; eauto.
-Qed.
-
-Lemma chain_nodup : forall s, Inv s -> forall i T, Rep s i T -> forall j vs, Chain s i j vs -> NoDup vs.
-Proof.
-  intros s HI i T HR j vs Hc. revert T HR.
-  induction Hc as [i | i v x j vs Hn Hb Hc IH]; intros T HR.
-  - constructor.
-  - constructor.
-    + intro Hin. destruct (chain_in _ _ _ _ Hc _ Hin) as (k & vs1 & v' & x' & Hk & Hn' & Hw & Hb').
-      assert (k = i) as ->.
-      { exact (inv_var_inj _ HI _ _ _ _ Hn' Hn Hw). }
-      apply (rep_acyclic _ _ _ HR (nid v :: vs1)); [discriminate|]. eapply CStep; eauto.
-    + eapply IH. exact (rep_bound_inv _ _ _ _ _ HR Hn Hb).
-Qed.
-
-Lemma chain_len : forall s, Inv s -> forall i T, Rep s i T -> forall j vs, Chain s i j vs ->
-  (length vs <= length (bnd s))%nat.
-Proof.
-  intros s HI i T HR j vs Hc.
-  pose proof (chain_nodup _ HI _ _ HR _ _ Hc) as Hnd.
-  rewrite <- (length_seq (length (bnd s)) 0).
-  apply NoDup_incl_length; [exact Hnd|]. intros w Hw. apply in_seq.
-  split; [lia|]. pose proof (chain_lt _ _ _ _ Hc _ Hw). lia.
 Qed.
 
 Lemma rep_chain : forall s i T, Rep s i T ->
@@ -319,36 +229,68 @@ Proof.
     eapply CStep; eauto.
 Qed.
 
-Lemma resolve_loop : forall s mark,
-  (forall v x, nth_error (bnd s) v = Some (Some x) ->
-     exists t, nth_error (bat s) v = Some t /\ (to_Z t < to_Z mark)%Z) ->
-  forall i j vs, Chain s i j vs -> Nb s j ->
-  forall m n cur steps r, nid cur = i ->
-  (Z.of_nat (length vs) + to_Z steps <= Z.of_nat (length (bnd s)))%Z ->
-  loop n (fun '(mark1, cur1, steps1) => store_resolve_at_loop_body m s mark1 cur1 steps1)
-    (mark, cur, steps) = Ok r -> nid r = j.
+Lemma chain_stuck : forall s i r ws, Chain s i r ws -> forall j vs, Chain s i j vs -> Nb s j ->
+  exists us, Chain s r j us /\ (length us + length ws = length vs)%nat.
 Proof.
-  intros s mark Hbat i j vs Hc Hnb.
-  induction Hc as [i | i v x j vs Hn Hb Hc IH]; intros m n cur steps r Hcur Hlen H;
-    destruct n as [|n]; try discriminate; cbn [loop] in H.
-  - destruct (store_resolve_at_loop_body m s mark cur steps) as [cf|e] eqn:Eb; [|discriminate].
-    assert (Nb s (nid cur)) as Hnb' by (rewrite Hcur; exact Hnb).
-    rewrite (body_done _ _ _ _ _ _ Hnb' Eb) in H. injection H as <-. exact Hcur.
-  - destruct (store_resolve_at_loop_body m s mark cur steps) as [cf|e] eqn:Eb; [|discriminate].
-    destruct (Hbat _ _ Hb) as (t & Ht & Htm).
-    assert (Hn' : nth_error (nodes s) (nid cur) = Some (Node_Var v)) by (rewrite Hcur; exact Hn).
-    cbn [length] in Hlen.
-    assert (Hst : (to_Z steps <= Z.of_nat (length (bnd s)))%Z) by lia.
-    destruct (body_cont _ _ _ _ _ _ _ _ Hn' Hb (ex_intro _ t (conj Ht Htm)) Hst Eb)
-      as (steps' & -> & Hs').
-    assert (Hst' : (Z.of_nat (length vs) + to_Z steps' <= Z.of_nat (length (bnd s)))%Z) by lia.
-    exact (IH Hnb m n x steps' r eq_refl Hst' H).
+  intros s i r ws H. induction H as [i | i v x r ws Hn Hb Hc IH]; intros j vs Hc2 Hnb.
+  - exists vs. split; [exact Hc2 | simpl; lia].
+  - inversion Hc2 as [|i0 v0 x0 j0 vs0 Hn0 Hb0 Hc0 E]; subst.
+    + destruct Hnb as [nd [Hnd Hvb]]. rewrite Hn in Hnd. injection Hnd as <-.
+      simpl in Hvb. rewrite Hb in Hvb. discriminate.
+    + rewrite Hn in Hn0. injection Hn0 as <-. rewrite Hb in Hb0. injection Hb0 as <-.
+      destruct (IH _ _ Hc0 Hnb) as (us & Hus & Hl). exists us. split; [exact Hus|]. simpl. lia.
 Qed.
 
-Lemma store_mark_val : forall s m, store_mark s = Ok m -> to_Z m = Z.of_nat (length (trl s)).
+Lemma body_done : forall n s cur cf,
+  Nb s (nid cur) -> store_resolve_loop_body n s cur = Ok cf -> cf = Done cur.
 Proof.
-  intros s m H. unfold store_mark in H. cbv zeta in H. ib H -> m' Hm'.
-  injection H as <-. rewrite (cast_back _ _ Hm'). reflexivity.
+  intros n s cur cf [nd [Hnd Hb]] H. unfold store_resolve_loop_body in H.
+  ib H -> i1 Hi1. ib H -> n1 Hn1.
+  pose proof (ix_nodes _ _ _ _ Hi1 Hn1) as E. rewrite Hnd in E. injection E as <-.
+  destruct nd as [b|a r|v|r| |l a b c| | ]; try (injection H as <-; reflexivity).
+  ib H -> i2 Hi2. ib H -> o Ho.
+  pose proof (ix32 _ _ _ _ Hi2 Ho) as E. unfold bnd in Hb. rewrite Hb in E. injection E as <-.
+  injection H as <-. reflexivity.
+Qed.
+
+Lemma body_cont : forall n s cur cf v x,
+  nth_error (nodes s) (nid cur) = Some (Node_Var v) ->
+  nth_error (bnd s) (nid v) = Some (Some x) ->
+  store_resolve_loop_body n s cur = Ok cf ->
+  (nth_error (shr s) (nid v) = Some None /\ cf = Cont x) \/
+  (exists r, nth_error (shr s) (nid v) = Some (Some r) /\ cf = Cont r).
+Proof.
+  intros n s cur cf v x Hn Hb H. unfold store_resolve_loop_body in H.
+  ib H -> i1 Hi1. ib H -> n1 Hn1.
+  pose proof (ix_nodes _ _ _ _ Hi1 Hn1) as E1. rewrite Hn in E1. injection E1 as <-.
+  ib H -> i2 Hi2. ib H -> o Ho.
+  pose proof (ix32 _ _ _ _ Hi2 Ho) as E2. unfold bnd in Hb. rewrite Hb in E2. injection E2 as <-.
+  cbv iota in H. ib H -> o1 Ho1.
+  pose proof (ix32 _ _ _ _ Hi2 Ho1) as E3.
+  destruct o1 as [r|]; cbv iota in H; injection H as <-.
+  - right. exists r. split; [exact E3 | reflexivity].
+  - left. split; [exact E3 | reflexivity].
+Qed.
+
+Lemma resolve_loop : forall s, Inv s -> forall k i j vs, (length vs <= k)%nat -> Chain s i j vs -> Nb s j ->
+  forall m n cur r, nid cur = i ->
+  loop n (fun cur1 => store_resolve_loop_body m s cur1) cur = Ok r -> nid r = j.
+Proof.
+  intros s HI. induction k as [|k IH]; intros i j vs Hlen Hc Hnb m n cur r Hcur H;
+    destruct n as [|n]; try discriminate; cbn [loop] in H;
+    destruct (store_resolve_loop_body m s cur) as [cf|e] eqn:Eb; try discriminate;
+    inversion Hc as [|i0 v x j0 vs0 Hn Hb Hc0 E]; subst.
+  - assert (Nb s (nid cur)) as Hnb' by exact Hnb.
+    rewrite (body_done _ _ _ _ Hnb' Eb) in H. injection H as <-. reflexivity.
+  - simpl in Hlen. lia.
+  - assert (Nb s (nid cur)) as Hnb' by exact Hnb.
+    rewrite (body_done _ _ _ _ Hnb' Eb) in H. injection H as <-. reflexivity.
+  - destruct (body_cont _ _ _ _ _ _ Hn Hb Eb) as [(_ & ->) | (r0 & Hr0 & ->)].
+    + exact (IH _ _ vs0 ltac:(simpl in Hlen; lia) Hc0 Hnb m n x r eq_refl H).
+    + destruct (inv_short _ HI _ _ Hr0) as (x1 & vs1 & Hb1 & Hc1).
+      rewrite Hb in Hb1. injection Hb1 as <-.
+      destruct (chain_stuck _ _ _ _ Hc1 _ _ Hc0 Hnb) as (us & Hus & Hl).
+      exact (IH _ _ us ltac:(simpl in Hlen; lia) Hus Hnb m n r0 r eq_refl H).
 Qed.
 
 Lemma resolve_spec : forall n s id r T, Inv s -> Rep s (nid id) T ->
@@ -356,14 +298,9 @@ Lemma resolve_spec : forall n s id r T, Inv s -> Rep s (nid id) T ->
   exists vs, Chain s (nid id) (nid r) vs /\ Nb s (nid r) /\ Rep s (nid r) T.
 Proof.
   intros n s id r T HI HR H. unfold store_resolve in H. ib H -> m Hm.
-  unfold store_resolve_at in H.
-  pose proof (store_mark_val _ _ Hm) as Hmv.
   destruct (rep_chain _ _ _ HR) as (j & vs & Hc & Hnb & Hj).
-  pose proof (chain_len _ HI _ _ HR _ _ Hc) as Hl.
   assert (Hr : nid r = j).
-  { refine (resolve_loop s m _ _ _ _ Hc Hnb n n id _ r eq_refl _ H).
-    - intros v x Hb. destruct (inv_bound_at _ HI _ _ Hb) as (t & Ht & Htm). exists t. split; [exact Ht|]. rewrite Hmv. exact Htm.
-    - change (to_Z 0%usize) with 0%Z. lia. }
+  { injection H as Hmr. subst m. exact (resolve_loop s HI _ _ _ _ (le_n _) Hc Hnb n n id r eq_refl Hm). }
   rewrite Hr. exists vs. auto.
 Qed.
 
@@ -489,14 +426,24 @@ Proof.
   rewrite E. exact (rep_same _ _ Hn Hb _ _ H).
 Qed.
 
+Lemma bnd_pres : forall s s', bnd s' = bnd s -> forall v x,
+  nth_error (bnd s) v = Some (Some x) -> nth_error (bnd s') v = Some (Some x).
+Proof. intros s s' Hb v x H. rewrite Hb. exact H. Qed.
+
 Lemma inv_same : forall s s', nodes s' = nodes s -> bnd s' = bnd s -> bat s' = bat s ->
-  (length (trl s) <= length (trl s'))%nat -> Inv s -> Inv s'.
+  shr s' = shr s -> (length (trl s) <= length (trl s'))%nat -> Inv s -> Inv s'.
 Proof.
-  intros s s' Hn Hb Ha Ht HI. split.
+  intros s s' Hn Hb Ha Hs Ht HI. split.
   - intros i j v w H1 H2 E. rewrite Hn in H1, H2. exact (inv_var_inj _ HI _ _ _ _ H1 H2 E).
   - intros v x H. rewrite Hb in H. destruct (inv_bound_at _ HI _ _ H) as (t & Ht' & Hlt).
     exists t. split; [rewrite Ha; exact Ht'|]. lia.
+  - intros v r H. rewrite Hs in H. destruct (inv_short _ HI _ _ H) as (x & vs & Hx & Hc).
+    exists x, vs. split; [rewrite Hb; exact Hx|].
+    exact (chain_ext _ _ _ _ _ Hc Hn (bnd_pres _ _ Hb)).
 Qed.
+
+Lemma nb_same : forall s s' j, nodes s' = nodes s -> bnd s' = bnd s -> Nb s j -> Nb s' j.
+Proof. intros s s' j Hn Hb [nd [H1 H2]]. exists nd. rewrite Hn, Hb. auto. Qed.
 
 Lemma lu_eq : forall {A} (l : list A) k x a, nth_error l k = Some x -> nth_error (list_update l k a) k = Some a.
 Proof.
@@ -560,10 +507,99 @@ Proof.
     + exact (IHo _ _ _ _ _ HI HB H Hin).
 Qed.
 
+(** * [compress] *)
+
+Lemma inv_short_set : forall s s' (var x : u32) vs (root : u32), Inv s ->
+  nodes s' = nodes s -> bnd s' = bnd s -> bat s' = bat s -> trl s' = trl s ->
+  shr s' = list_update (shr s) (nid var) (Some root) ->
+  (exists o, nth_error (shr s) (nid var) = Some o) ->
+  nth_error (bnd s) (nid var) = Some (Some x) -> Chain s (nid x) (nid root) vs -> Inv s'.
+Proof.
+  intros s s' var x vs root HI Hn Hb Ha Ht Hs [o Ho] Hv Hc. split.
+  - intros i j v w H1 H2 E. rewrite Hn in H1, H2. exact (inv_var_inj _ HI _ _ _ _ H1 H2 E).
+  - intros v y H. rewrite Hb in H. destruct (inv_bound_at _ HI _ _ H) as (t & Ht' & Hlt).
+    exists t. split; [rewrite Ha; exact Ht'|]. rewrite Ht. exact Hlt.
+  - intros k r Hk. rewrite Hs in Hk.
+    assert (Hch : forall y z ws, Chain s y z ws -> Chain s' y z ws).
+    { intros y z ws Hc'.
+      exact (chain_ext _ _ _ _ _ Hc' Hn (bnd_pres _ _ Hb)). }
+    destruct (Nat.eq_dec k (nid var)) as [->|Hne].
+    + rewrite (lu_eq _ _ _ _ Ho) in Hk. injection Hk as <-.
+      exists x, vs. split; [rewrite Hb; exact Hv | exact (Hch _ _ _ Hc)].
+    + rewrite (lu_ne _ _ _ _ Hne) in Hk. destruct (inv_short _ HI _ _ Hk) as (x1 & vs1 & Hx1 & Hc1).
+      exists x1, vs1. split; [rewrite Hb; exact Hx1 | exact (Hch _ _ _ Hc1)].
+Qed.
+
+Lemma compress_loop : forall k s root, Inv s -> Nb s (nid root) ->
+  forall cur vs, (length vs <= k)%nat -> Chain s (nid cur) (nid root) vs ->
+  forall m n s', loop n (fun '(self1, root1, cur1) => store_compress_loop_body m self1 root1 cur1)
+                   (s, root, cur) = Ok s' ->
+  Inv s' /\ nodes s' = nodes s /\ bnd s' = bnd s /\ bat s' = bat s /\ trl s' = trl s.
+Proof.
+  induction k as [|k IH]; intros s root HI Hnb cur vs Hlen Hc m n s' H;
+    destruct n as [|n]; try discriminate; cbn [loop] in H;
+    destruct (store_compress_loop_body m s root cur) as [cf|e] eqn:Eb; try discriminate;
+    unfold store_compress_loop_body in Eb;
+    destruct (cur s<> root) eqn:Ene; cbv iota in Eb.
+  - inversion Hc as [|i0 v x j0 vs0 Hn Hb Hc0 E]; subst.
+    + match goal with Hq : nid cur = nid root |- _ => unfold scalar_neqb in Ene;
+        rewrite (nid_inj _ _ Hq), Z.eqb_refl in Ene; discriminate end.
+    + simpl in Hlen. lia.
+  - injection Eb as <-. cbv iota in H. injection H as <-. refine (conj HI _). repeat split; reflexivity.
+  - inversion Hc as [|i0 v x j0 vs0 Hn Hb Hc0 E]; subst.
+    + match goal with Hq : nid cur = nid root |- _ => unfold scalar_neqb in Ene;
+        rewrite (nid_inj _ _ Hq), Z.eqb_refl in Ene; discriminate end.
+    + ib Eb -> i Hi. ib Eb -> n1 Hn1.
+      pose proof (ix_nodes _ _ _ _ Hi Hn1) as E1. rewrite Hn in E1. injection E1 as <-. cbv iota in Eb.
+      ib Eb -> i1 Hi1. ib Eb -> o Ho.
+      pose proof (ix32 _ _ _ _ Hi1 Ho) as E2. unfold bnd in Hb. rewrite Hb in E2. injection E2 as <-.
+      cbv iota in Eb. ib Eb -> o1 Ho1. pose proof (ix32 _ _ _ _ Hi1 Ho1) as E3.
+      ib Eb -> cur1 Hcur1. ib Eb -> p Hp. destruct p as [y f]. cbv iota in Eb. cbv zeta in Eb.
+      injection Eb as <-. cbv iota in H.
+      destruct (index_mut_ok _ _ _ _ Hp) as [Hy Hf].
+      rewrite (cast_nat _ _ Hi1) in Hy, Hf.
+      assert (Hchain : exists us, Chain s (nid cur1) (nid root) us /\ (length us <= length vs0)%nat).
+      { destruct o1 as [far|]; cbv iota in Hcur1; injection Hcur1 as <-.
+        - destruct (inv_short _ HI _ _ E3) as (x1 & vs1 & Hb1 & Hc1).
+          unfold bnd in Hb1. rewrite Hb in Hb1. injection Hb1 as <-.
+          destruct (chain_stuck _ _ _ _ Hc1 _ _ Hc0 Hnb) as (us & Hus & Hl).
+          exists us. split; [exact Hus | lia].
+        - exists vs0. split; [exact Hc0 | lia]. }
+      destruct Hchain as (us & Hus & Hlus).
+      lazymatch type of H with loop _ _ (?s1, _, _) = _ => remember s1 as s1' eqn:Es1 end.
+      assert (Hn1' : nodes s1' = nodes s) by (rewrite Es1; reflexivity).
+      assert (Hb1' : bnd s1' = bnd s) by (rewrite Es1; reflexivity).
+      assert (Ha1' : bat s1' = bat s) by (rewrite Es1; reflexivity).
+      assert (Ht1' : trl s1' = trl s) by (rewrite Es1; reflexivity).
+      assert (Hs1' : shr s1' = list_update (shr s) (nid v) (Some root)) by (rewrite Es1; apply Hf).
+      assert (HI1 : Inv s1').
+      { refine (inv_short_set _ _ _ _ _ _ HI Hn1' Hb1' Ha1' Ht1' Hs1' _ Hb Hc0).
+        exists o1. exact E3. }
+      assert (Hnb1 : Nb s1' (nid root)) by exact (nb_same _ _ _ Hn1' Hb1' Hnb).
+      assert (Hus1 : Chain s1' (nid cur1) (nid root) us).
+      { exact (chain_ext _ _ _ _ _ Hus Hn1' (bnd_pres _ _ Hb1')). }
+      destruct (IH _ _ HI1 Hnb1 _ us ltac:(simpl in Hlen; lia) Hus1 m n s' H) as (HI' & Hn' & Hb' & Ha' & Ht').
+      refine (conj HI' _). repeat split; congruence.
+  - injection Eb as <-. cbv iota in H. injection H as <-. refine (conj HI _). repeat split; reflexivity.
+Qed.
+
+Lemma resolve_compress_spec : forall n s id r s1 T, Inv s -> Rep s (nid id) T ->
+  store_resolve_compress n s id = Ok (r, s1) ->
+  Inv s1 /\ nodes s1 = nodes s /\ bnd s1 = bnd s /\ bat s1 = bat s /\ trl s1 = trl s /\
+  exists vs, Chain s (nid id) (nid r) vs /\ Nb s (nid r) /\ Rep s (nid r) T.
+Proof.
+  intros n s id r s1 T HI HR H. unfold store_resolve_compress in H.
+  ib H -> root Hroot. ib H -> s2 Hs2. injection H as <- <-.
+  destruct (resolve_spec _ _ _ _ _ HI HR Hroot) as (vs & Hc & Hnb & HR1).
+  destruct (compress_loop (length vs) s root HI Hnb id vs (le_n _) Hc n n s2 Hs2)
+    as (HI' & Hn & Hb & Ha & Ht).
+  refine (conj HI' (conj Hn (conj Hb (conj Ha (conj Ht _))))). exists vs. auto.
+Qed.
+
 (** * [require_eq] *)
 
 Definition Frame (s s' : Store_t) : Prop :=
-  nodes s' = nodes s /\ bnd s' = bnd s /\ bat s' = bat s /\
+  nodes s' = nodes s /\ bnd s' = bnd s /\ bat s' = bat s /\ shr s' = shr s /\
   (length (trl s) <= length (trl s'))%nat.
 
 Lemma frame_refl : forall s, Frame s s.
@@ -571,7 +607,7 @@ Proof. intros. repeat split; auto. Qed.
 
 Lemma frame_trans : forall s s' s'', Frame s s' -> Frame s' s'' -> Frame s s''.
 Proof.
-  intros s s' s'' (a & b & c & d) (a' & b' & c' & d').
+  intros s s' s'' (a & b & c & e & d) (a' & b' & c' & e' & d').
   repeat split; try congruence; lia.
 Qed.
 
@@ -621,17 +657,19 @@ Definition bind_commit (self : Store_t) (var : VarId_t) (ty : NodeId_t) :
       store_binding := v1;
       store_bound_at := v2;
       store_sorts := self.(store_sorts);
+      store_shortcut := self.(store_shortcut);
+      store_shortcuts_made := self.(store_shortcuts_made);
       store_trail := v;
       store_yes := self.(store_yes);
       store_no := self.(store_no)
     |}).
 
-Lemma bind_commit_spec : forall s var ty s', Inv s ->
+Lemma bind_commit_spec : forall s var ty s', Inv s -> nth_error (bnd s) (nid var) = Some None ->
   bind_commit s var ty = Ok (Core_result_Result_Ok tt, s') ->
   nodes s' = nodes s /\ bnd s' = list_update (bnd s) (nid var) (Some ty) /\
   (exists o, nth_error (bnd s) (nid var) = Some o) /\ Inv s'.
 Proof.
-  intros s var ty s' HI H. unfold bind_commit in H. cbv zeta in H.
+  intros s var ty s' HI Hnone H. unfold bind_commit in H. cbv zeta in H.
   ib H -> u Hu. ib H -> i2 Hi2. ib H -> p Hp. destruct p as [x f]. cbv iota in H.
   ib H -> i3 Hi3. ib H -> p1 Hp1. destruct p1 as [x1 f1]. cbv iota in H.
   ib H -> v Hv. cbv zeta in H. injection H as <-.
@@ -641,15 +679,18 @@ Proof.
   pose proof (push_ok _ _ _ Hv) as Ht.
   pose proof (cast_back _ _ Hi3) as Hi3v.
   assert (Hbat' : bat {| store_nodes := s.(store_nodes); store_binding := f1 (Some ty);
-     store_bound_at := f i3; store_sorts := s.(store_sorts); store_trail := v;
+     store_bound_at := f i3; store_sorts := s.(store_sorts);
+     store_shortcut := s.(store_shortcut); store_shortcuts_made := s.(store_shortcuts_made); store_trail := v;
      store_yes := s.(store_yes); store_no := s.(store_no) |} = list_update (bat s) (nid var) i3)
     by (unfold bat; simpl; apply Hf).
   assert (Hbnd' : bnd {| store_nodes := s.(store_nodes); store_binding := f1 (Some ty);
-     store_bound_at := f i3; store_sorts := s.(store_sorts); store_trail := v;
+     store_bound_at := f i3; store_sorts := s.(store_sorts);
+     store_shortcut := s.(store_shortcut); store_shortcuts_made := s.(store_shortcuts_made); store_trail := v;
      store_yes := s.(store_yes); store_no := s.(store_no) |} = list_update (bnd s) (nid var) (Some ty))
     by (unfold bnd; simpl; apply Hf1).
   assert (Htrl' : trl {| store_nodes := s.(store_nodes); store_binding := f1 (Some ty);
-     store_bound_at := f i3; store_sorts := s.(store_sorts); store_trail := v;
+     store_bound_at := f i3; store_sorts := s.(store_sorts);
+     store_shortcut := s.(store_shortcut); store_shortcuts_made := s.(store_shortcuts_made); store_trail := v;
      store_yes := s.(store_yes); store_no := s.(store_no) |} = trl s ++ [TrailEntry_Bound var])
     by (unfold trl; simpl; exact Ht).
   refine (conj eq_refl (conj Hbnd' (conj _ _))); [eauto|].
@@ -661,14 +702,22 @@ Proof.
       rewrite Hi3v. rewrite len_Z. unfold trl. lia.
     + rewrite (lu_ne _ _ _ _ Hne) in Hk. destruct (inv_bound_at _ HI _ _ Hk) as (t & Ht0 & Hlt).
       exists t. split; [rewrite (lu_ne _ _ _ _ Hne); exact Ht0 | lia].
+  - intros k r Hk. unfold shr in Hk. simpl in Hk.
+    destruct (inv_short _ HI _ _ Hk) as (xs & vss & Hxs & Hcs).
+    assert (Hne : k <> nid var) by (intro E; rewrite E in Hxs; rewrite Hnone in Hxs; discriminate).
+    exists xs, vss. split; [rewrite Hbnd', (lu_ne _ _ _ _ Hne); exact Hxs|].
+    eapply chain_ext; [exact Hcs | reflexivity |]. intros v0 y0 Hv0. rewrite Hbnd'.
+    assert (Hne' : v0 <> nid var) by (intro E; rewrite E in Hv0; rewrite Hnone in Hv0; discriminate).
+    rewrite (lu_ne _ _ _ _ Hne'). exact Hv0.
 Qed.
 
-Lemma bind_spec : forall n s var ty fuel s' T, Inv s -> Rep s (nid ty) T ->
+Lemma bind_spec : forall n s var ty fuel s' T, Inv s -> nth_error (bnd s) (nid var) = Some None ->
+  Rep s (nid ty) T ->
   store_bind n s var ty fuel = Ok (Core_result_Result_Ok tt, s') ->
   Inv s' /\ nodes s' = nodes s /\ bnd s' = list_update (bnd s) (nid var) (Some ty) /\
   ~ In (nm (nid var)) (vars T).
 Proof.
-  intros n s var ty fuel s' T HI HR H. unfold store_bind in H.
+  intros n s var ty fuel s' T HI Hnone HR H. unfold store_bind in H.
   destruct (fuel s= 0%u32) eqn:Ef; [discriminate|].
   ib H -> i Hi. ib H -> r Hr. destruct r as [b|e]; cbv iota in H; [|discriminate].
   destruct b; [discriminate|].
@@ -676,13 +725,13 @@ Proof.
   ib H -> so Hso. ib H -> bb Hbb. destruct bb.
   - ib H -> p Hp. destruct p as [r1 s1]. cbv iota in H. destruct r1; [|discriminate].
     destruct u. cbv iota in H.
-    pose proof (require_eq_spec _ _ _ _ _ _ HI HR Hp) as (Hn1 & Hb1 & Ha1 & Ht1).
-    pose proof (inv_same _ _ Hn1 Hb1 Ha1 Ht1 HI) as HI1.
+    pose proof (require_eq_spec _ _ _ _ _ _ HI HR Hp) as (Hn1 & Hb1 & Ha1 & Hs1 & Ht1).
+    pose proof (inv_same _ _ Hn1 Hb1 Ha1 Hs1 Ht1 HI) as HI1.
     assert (Hc : bind_commit s1 var ty = Ok (Core_result_Result_Ok tt, s')) by exact H.
-    destruct (bind_commit_spec _ _ _ _ HI1 Hc) as (Hn & Hb & _ & HI').
+    destruct (bind_commit_spec _ _ _ _ HI1 (eq_trans (f_equal (fun l => nth_error l (nid var)) Hb1) Hnone) Hc) as (Hn & Hb & _ & HI').
     rewrite Hn1 in Hn. rewrite Hb1 in Hb. auto.
   - assert (Hc : bind_commit s var ty = Ok (Core_result_Result_Ok tt, s')) by exact H.
-    destruct (bind_commit_spec _ _ _ _ HI Hc) as (Hn & Hb & _ & HI'). auto.
+    destruct (bind_commit_spec _ _ _ _ HI Hnone Hc) as (Hn & Hb & _ & HI'). auto.
 Qed.
 
 Definition gbind (k : nat) (T0 : typ) : atom -> typ :=
@@ -748,7 +797,7 @@ Lemma bind_step : forall n s var ty fuel s' T0 xi, Inv s ->
   Inv s' /\ Ext s s' /\ Rep s' xi T0 /\ Rep s' (nid ty) T0.
 Proof.
   intros n s var ty fuel s' T0 xi HI Hxi Hk HR H.
-  destruct (bind_spec _ _ _ _ _ _ _ HI HR H) as (HI' & Hn & Hb & Hnin).
+  destruct (bind_spec _ _ _ _ _ _ _ HI Hk HR H) as (HI' & Hn & Hb & Hnin).
   destruct (ext_bind _ _ _ _ _ Hn Hb Hk HR Hnin) as (HE & HY & Hhit).
   exact (conj HI' (conj HE (conj (Hhit xi var Hxi eq_refl) HY))).
 Qed.
@@ -776,9 +825,28 @@ Proof.
   induction n as [|n IH]; [intros; discriminate|].
   intros s a b fuel s' A B HI HA HB H. cbn [store_unify_ty] in H.
   destruct (fuel s= 0%u32) eqn:Ef; [discriminate|].
-  ib H -> a1 Ha1. ib H -> b1 Hb1.
-  destruct (resolve_spec _ _ _ _ _ HI HA Ha1) as (va & Hca & Hnba & HA1).
-  destruct (resolve_spec _ _ _ _ _ HI HB Hb1) as (vb & Hcb & Hnbb & HB1).
+  ib H -> p Hp. destruct p as [a1 s1]. cbv iota in H.
+  ib H -> p1 Hp1. destruct p1 as [b1 s2]. cbv iota in H.
+  destruct (resolve_compress_spec _ _ _ _ _ _ HI HA Hp)
+    as (HI1 & Hn1 & Hb1 & Ha1 & Ht1 & va & Hca & Hnba & HA1).
+  destruct (resolve_compress_spec _ _ _ _ _ _ HI1 (rep_same _ _ Hn1 Hb1 _ _ HB) Hp1)
+    as (HI2 & Hn2 & Hb2 & Ha2 & Ht2 & vb & Hcb & Hnbb & HB1).
+  assert (Hn : nodes s2 = nodes s) by congruence.
+  assert (Hb : bnd s2 = bnd s) by congruence.
+  assert (Hmain : Inv s' /\ Ext s2 s' /\ exists C, Rep s' (nid a) C /\ Rep s' (nid b) C).
+  {
+  pose proof (rep_same _ _ Hn Hb _ _ HA1) as HA1'.
+  pose proof (rep_same _ _ Hn2 Hb2 _ _ HB1) as HB1'.
+  pose proof (chain_ext _ _ _ _ _ Hca Hn (bnd_pres _ _ Hb)) as Hca'.
+  pose proof (chain_ext _ _ _ _ _ Hcb Hn2 (bnd_pres _ _ Hb2)) as Hcb'.
+  pose proof (nb_same _ _ _ Hn Hb Hnba) as Hnba'.
+  pose proof (nb_same _ _ _ Hn2 Hb2 Hnbb) as Hnbb'.
+  pose proof (rep_same _ _ Hn Hb _ _ HA) as HA'.
+  pose proof (rep_same _ _ Hn Hb _ _ HB) as HB'.
+  clear Hp Hp1 HI HI1 HA HB Hca Hcb HA1 HB1 Hnba Hnbb Hn1 Hb1 Ha1 Ht1 Hn2 Hb2 Ha2 Ht2.
+  rename HI2 into HI. rename Hca' into Hca. rename Hcb' into Hcb. rename HA1' into HA1.
+  rename HB1' into HB1. rename Hnba' into Hnba. rename Hnbb' into Hnbb.
+  rename HA' into HA. rename HB' into HB.
   destruct (a1 s= b1) eqn:Eq; cbv iota in H.
   - injection H as <-. apply eqb_true in Eq.
     assert (E : nid a1 = nid b1) by (unfold nid; rewrite Eq; reflexivity).
@@ -803,7 +871,7 @@ Proof.
       exact (finish _ _ _ _ _ _ _ _ _ Hca Hcb HE HI' Hy Hx).
     + discriminate.
     + (* Fun, Fun *)
-      ib H -> i Hi. ib H -> p Hp. destruct p as [r0 s1]. cbv iota in H.
+      ib H -> i Hi. ib H -> p Hp. destruct p as [r0 sx]. cbv iota in H.
       destruct r0 as [u|e]; [|discriminate]. destruct u. cbv iota in H.
       destruct (IH _ _ _ _ _ _ _ HI HA' HA'' Hp) as (HI1 & HE1 & C1 & Hc1 & Hc1').
       destruct (ext_rep _ _ _ _ HE1 HR') as (R1' & HR1').
@@ -828,10 +896,10 @@ Proof.
       destruct (bind_step _ _ _ _ _ _ _ _ HI Hna Hv HB1 H) as (HI' & HE & Hx & Hy).
       exact (finish _ _ _ _ _ _ _ _ _ Hca Hcb HE HI' Hx Hy).
     + (* Var, Var *)
-      assert (Hdisj : (exists i, store_bind n s w a1 i = Ok (Core_result_Result_Ok tt, s')) \/
-                      (exists i, store_bind n s v b1 i = Ok (Core_result_Result_Ok tt, s'))).
+      assert (Hdisj : (exists i, store_bind n s2 w a1 i = Ok (Core_result_Result_Ok tt, s')) \/
+                      (exists i, store_bind n s2 v b1 i = Ok (Core_result_Result_Ok tt, s'))).
       { ib H -> so Hso. ib H -> b2 Hb2. destruct b2.
-        - ib H -> s1 Hs1. ib H -> b3 Hb3. destruct b3.
+        - ib H -> sz Hsz. ib H -> b3 Hb3. destruct b3.
           + ib H -> i Hi. left. exists i. exact H.
           + ib H -> i Hi. right. exists i. exact H.
         - ib H -> i Hi. right. exists i. exact H. }
@@ -840,6 +908,9 @@ Proof.
         exact (finish _ _ _ _ _ _ _ _ _ Hca Hcb HE HI' Hy Hx).
       * destruct (bind_step _ _ _ _ _ _ _ _ HI Hna Hv HB1 Hbd) as (HI' & HE & Hx & Hy).
         exact (finish _ _ _ _ _ _ _ _ _ Hca Hcb HE HI' Hx Hy).
+  }
+  destruct Hmain as (M1 & M2 & M3).
+  exact (conj M1 (conj (ext_trans _ _ _ (ext_same _ _ Hn Hb) M2) M3)).
 Qed.
 
 (** * Soundness of [unify] on the base-and-function fragment *)
