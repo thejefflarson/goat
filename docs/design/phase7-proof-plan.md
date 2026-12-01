@@ -2512,6 +2512,22 @@ Findings for the next stage.
   representatives of the run context's images mention, over `sfixU`/`GPsP`) is still to write.
 - Item (c), the embedding of `ctyping` and `ptyping`, waits on the `let` case.
 
+*As built (stage 7.9g3, partial; `GoatCompleteLetP.v`, `GoatCompleteLetM.v`).* `CQ_Let` and its case are not in.
+Proved: `pf_img` and `teq_pf_er` (`teq` relates a `mu` only to a `mu` and reorders or erases only rows, so
+conversion preserves whether a representative is in the fragment), which give `pf (erT (sT S b))` for the atoms
+of a type in the fragment whose image is convertible to a `PQ` type; `CIP_frozen` (the `CIT_frozen` analogue, using
+`GNvP` for the presence premise); `er_ap_lct`; `instAt` states `prf` of its row images; `gmT_inst_w` also names the
+row images, and its closedness hypotheses are stated on representatives.
+
+DECISION NEEDED (the ratified `pf`-of-live-images state clause is replaced by a derivation). `QS` and `SemW` need no
+new clause, so the unifier's extension needs no new lemma (`Pkg` bounds atoms only, so such a lemma would mean
+strengthening the 1,800-line unifier induction). The comparison reads `erT (sT S2 b)` only for `b` in the bound
+term's type `Ta`; `pf_img` gets those from `ps S2 Ta` and `pf (erT (apT S2 Ta))`, which `teq_pf_er` gives from the
+derivation's `PQ` type. Remaining for the case: `gen_monoQ` (`sch_leQ` from `gen_monoT` at
+`Pt := EvT and lct 0 (erT _)`, `HPap` by `er_ap_lct`, then `PQ`, `prf`, `RowSorts`, `NNI`, `PresI` of the
+instance by explicit formulas), `SemW_env` and `SemW_sid_after`, an avoid-set on `frv` as well as `ftv`,
+`CQ_Let` with its case, then item (c).
+
 ## 5. Staged PR plan
 
 Sizes are estimates in lines of Coq (Rust or YAML where stated), counting churn in
