@@ -13,6 +13,7 @@ members = [
     "web",
     "native",
     "detect",
+    "unify",
     "hosts/apple/engine",
 ]
 

@@ -11,3 +11,4 @@ fuzz/out
 /aeneas-toolchain/
 /proofs/aeneas/toy/target/
 /proofs/aeneas/toy/*.llbc
+/verus-toolchain/
