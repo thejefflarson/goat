@@ -536,3 +536,21 @@ fn small_fuel_never_panics() {
         let _ = s.unify_with_fuel(a, b, (seed % 12) as u32);
     }
 }
+
+#[test]
+fn check_room_accepts_lengths_below_the_id_limit() {
+    check_room(0);
+    check_room(u32::MAX as usize - 1);
+}
+
+#[test]
+#[should_panic]
+fn check_room_rejects_the_last_id() {
+    check_room(u32::MAX as usize);
+}
+
+#[test]
+#[should_panic]
+fn check_room_rejects_lengths_beyond_the_id_limit() {
+    check_room(u32::MAX as usize + 1);
+}
