@@ -463,4 +463,5 @@ also covers `T_LetMono` at a value. `infer_complete_typing_records_any` is the h
 `infer_complete_typing_records`, which it subsumes (`qtyping_atyping`); the list grows to 34. No axiom and no admit.
 
 One gap in the proof remains: a generalizing `let` over records needs the derivation renamed over `instQ`'s row
-substitutions and `gen`. The plan's 7.9j note lists what remains of statement A.
+substitutions and `gen`. The plan's 7.9j note lists what remains of statement A; its 7.9k design note records why the renaming must be a pair of
+involutions (type atoms and row atoms share a namespace that a `let` must split).
