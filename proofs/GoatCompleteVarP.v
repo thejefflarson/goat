@@ -249,7 +249,7 @@ Lemma var_sch_doneQ : forall (Pt : typ -> Prop) L LR Dd D G n Sg x sc (st : tsub
   (forall a, a `in` s_tq sc -> Pt (st a)) ->
   (forall r, r `in` s_rq sc -> EvR (sr r)) ->
   teq T (ap_typ st sr (apT (sfixS sc Sg) (s_body sc))) ->
-  DoneQ L LR Dd G (e_fvar_f x) D n Sg T.
+  DoneQH L LR Dd G (e_fvar_f x) D n Sg T.
 Proof.
   intros Pt L LR Dd D G n Sg x sc st sr T HPt Hd Hrow HLo HLRo HLv HG HGL Hlk HPS HRK HNN HPU Ht1 Ht2 Ht4 Ht5 Ht7 Ht8 Heq.
   pose proof (GOkP_lookup n G x sc HG Hlk) as Hso.

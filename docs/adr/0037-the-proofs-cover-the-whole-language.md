@@ -340,3 +340,25 @@ equations an inner derivation holds, and a `let` whose bound term holds an
 equation on a presence the context owns takes the algorithm's absent
 speculation, which the fragment has no `Bool` presence to describe. The
 statement of completeness is unchanged.
+
+## Amendment (2026-12-03): the presence-free `let` is staged
+
+Stage 7.9g adds no entry to `proofs/GoatAssumptions.v` and no rule to `ctypingQ`.
+It proves `rh_t_nil` (a use of a scheme with no quantified presence atom holds no
+equation) and records, in the plan's stage 7.9g note, why the ratified invariant
+(run types hold no presence variable) is a unifier lemma over `rewrite_row`'s
+pending presence variables, not a fact the existing steps carry. The statement
+of completeness is unchanged.
+
+## Amendment (2026-12-03): run types hold no presence variable
+
+Stage 7.9g1 adds no entry to `proofs/GoatAssumptions.v` and no rule to `ctypingQ`. It proves
+the invariant the previous amendment named: the unifier's composed substitution leaves no
+presence variable in a type whose presences are all `Unit` (`GoatCompleteNvU.v`). The proof
+is the pending-presence measure through `rewrite_row`'s step: an intermediate substitution may
+bind a row variable to `l ^ p : a ; r'`, and any substitution that sends the entry's presence
+to `Unit` composes with it to one without presence variables, so the induction over the fuel
+carries one pending atom and discharges it at the presence unification. The invariant is
+threaded through `QS` (as `GNvP` on the run's context), through every unifier-calling case,
+and through `DoneQ`, which now concludes with the held equations `nil`. The generalizing
+`let` is stage 7.9g2. The statement of completeness is unchanged.

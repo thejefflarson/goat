@@ -2434,6 +2434,59 @@ record-free types for the `teqD`-to-`teq` bridge, and `instP` on a record-free s
 `instQ`: `RowSorts` is vacuous at `s_rq = {}`, `NNI` because a record-free image is not a
 record, `PresI` because a record-free body has no presence atom).
 
+*As built (stage 7.9g, partial; `GoatCompleteNv.v`).*
+The ratified terms (avoid-set quantifier in `CQ_Let`, no scheme quantifies a presence atom,
+`DoneQ` with `H = nil`) are not yet in the induction. What is proved: `rh_t_nil`, a use of a
+scheme none of whose fresh presence atoms is the presence of an entry of the body re-holds
+no equation. That is the step from "no scheme quantifies a presence atom" to "the run's
+equations are `nil`" at a variable.
+
+Why the rest did not fit, so the next stage starts from it. The invariant "run types hold no
+presence variable" is what keeps a `let`-generalized scheme from quantifying one (the
+generalized atoms are the free atoms of the bound term's type, and a presence atom among
+them would make the body's uses hold equations again). It is true, but its proof is a
+statement about the unifier, not a fact `SemW` or `Pkg` carries, and the obvious induction
+fails: `rewrite_row` binds a row variable to `l ^ p : a ; r'` with a fresh presence variable
+`p`, so the unifier's intermediate substitutions hold presence variables, and only the
+composition is free of them, because the other row's entry for `l` is present (`Unit`) and
+`unify_t` then binds `p` to `Unit`. Proving it needs a measure on the pending presence
+variables through `unify_r`'s rewrite step (the shape `rw_arm` and `unify_pres_aux`
+already follow), not an induction on the final substitution. The same invariant must then
+be in `FrQ` (each result type), in `QS` (the run's context) and in each case that calls
+the unifier (call, `if`, operators, projection, restriction, `match`, tag construction),
+and `DoneQ` loses its equation list (`H` becomes the literal `nil`, which removes `H1`, `H2`
+from every case's patterns). I estimate the nv invariant at 400 to 600 lines and the
+`DoneQ` change at 150 lines of churn before the `let` case itself (about 400 lines on the
+old `GoatCompleteCoreW.v` model, with `gen_monoT` read at `instQ` and the avoid-set
+quantifier). Item (c), the embedding of `ctyping`, waits on the `let` case.
+
+*As built (stage 7.9g1; `GoatCompleteNvU.v`, `GoatCompleteDoneQ.v`, `GoatCompleteQKit.v`, the cases).*
+The presence-free invariant is proved and threaded; the `let` case is stage 7.9g2.
+
+What is proved. `nv T` says every presence of an entry of `T` is `Unit`; `NvS s` says `s`
+sends every atom and row variable to an `nv` image. `rewrite_row_nv`: if the second row is
+`nv` and `rewrite_row` returns the presence `P'`, the entry type `T'`, the rest `R'` and the
+binding `s0`, then `T'` is `nv`, and every `NvS` substitution `sp` with `sp P' = Unit` makes
+`sp . s0` an `NvS` substitution and `sp R'` `nv`. `unify_pres_unit` supplies `sp P' = Unit`
+(the presence is `Bool`, which fails, `Unit`, or a variable the unifier binds to `Unit`). With
+the binders of `bind_prop` and `bind_row` (all `NvS` on `nv` inputs, since `bool_sub` binds to
+`Bool`, itself `nv`), the induction over the fuel gives: a success of `unify_t`, `unify_r`,
+`unify_tD` or `unify_rD` on `nv` inputs has an `NvS` result. No derivation substitution is
+needed, which is why it is shorter than `unify_pres_aux`.
+
+Threading. `DoneQ` concludes `NvS s`, `nv T` and the held equations `nil`; `QS` carries
+`GNvP`; `QS_next` and `Acc_step` take `NvS s`; `unify_stepQ` takes `nv` of both types and
+returns `NvS s` (from the `unify_tD` success `unify_stepG` already returns). A variable at a
+scheme reads the older `DoneQH` through `DoneQ_of_H`, with the run shown to hold no
+equation by `rh_t_nil` at `nv_NoPres` of the instantiated body (`infer_var_nv`). No premise
+stands in for a lemma: every case was cheaper to prove than to assume.
+
+Size. The estimate was 400 to 600 lines for the invariant and 150 for the `DoneQ` change.
+Measured: `GoatCompleteNvU.v` is about 550 lines (the unifier lemma itself about 300, the
+rest context and presence bridges); the threading is a net change of -14 lines over 17 files
+(472 insertions, 486 deletions), because dropping the equations removes more than the
+invariant adds.
+
 ## 5. Staged PR plan
 
 Sizes are estimates in lines of Coq (Rust or YAML where stated), counting churn in

@@ -44,6 +44,7 @@ Require Import Goat.GoatCompleteSchQ.
 Require Import Goat.GoatCompleteCtxP.
 Require Import Goat.GoatCompleteDoneQ.
 Require Import Goat.GoatCompleteRecs.
+Require Import Goat.GoatCompleteNvU.
 Require Import Goat.GoatCompleteQKit.
 Require Import Goat.GoatCompleteQCases.
 Require Import Goat.GoatCompleteQCases2.
@@ -115,12 +116,11 @@ Lemma Q_match : forall Dd Gd w Ts0 e ars T, length Ts0 = nparams w ->
 Proof.
   intros Dd Gd w Ts0 e ars T Hlen HPQ HPQT Hwb IH IHa L LR D n Sg G HQ.
   destruct (DoneQ_inv _ _ _ _ _ _ _ _ _ (IH L LR D n Sg G HQ))
-    as (s1 & D1 & n1 & S1 & T1 & e' & H1 & St1 & Sem1 & Fr1 & Ok1 & Heq1 & Hg1 & Hl1).
-  destruct (FrQ_pack_inv _ _ _ _ _ _ Fr1) as [FT1 FH1].
-  pose proof (Acc_run Dd L LR Sg n s1 D1 n1 S1 T1 H1 Sem1 Ok1 Fr1) as Acc1.
-  pose proof (QS_next Dd Gd L LR D n Sg G s1 D1 n1 S1 (pack T1 H1) HQ Sem1 Fr1) as HQ1.
-  pose proof (lnT_pack_l s1 L LR T1 H1) as (HsT & HsT').
-  set (Lm := lnT s1 L LR (pack T1 H1)) in *. set (LRm := lnR s1 L LR (pack T1 H1)) in *.
+    as (s1 & D1 & n1 & S1 & T1 & e' & St1 & Sem1 & HN1 & Hnv1 & FT1 & Heq1 & Hg1 & Hl1).
+  pose proof (Acc_run Dd L LR Sg n s1 D1 n1 S1 T1 Sem1 HN1) as Acc1.
+  pose proof (QS_next Dd Gd L LR D n Sg G s1 D1 n1 S1 T1 HQ Sem1 HN1 FT1) as HQ1.
+  pose proof (lnT_self s1 L LR T1) as (HsT & HsT').
+  set (Lm := lnT s1 L LR T1) in *. set (LRm := lnR s1 L LR T1) in *.
   pose proof (PQ_spine w Ts0 HPQ) as HUs.
   assert (Hspn : spn w 0 (spine (fresh_tys n1 (length Ts0)))).
   { exact (spn_len w Ts0 _ 0 (eq_sym (fresh_tys_length (length Ts0) n1)) (proj2 (proj2 HPQ))). }
@@ -135,8 +135,9 @@ Proof.
               (ftv_spine_fresh Ts0 n1 Lm)
               (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) (frv_spine_fresh _ _ y Hy)))
               psT (ps_spine_fresh _ _ _)
-              (eq_ind_r (fun Z => teq _ Z) Heq1 HV0e))
-    as (s2 & D2 & n2 & S3 & Stu & Sem & Semx).
+              (eq_ind_r (fun Z => teq _ Z) Heq1 HV0e) Hnv1
+              (nv_spine _ (Forall_fresh_tys nv (fun _ => I) _ _)))
+    as (s2 & D2 & n2 & S3 & Stu & Sem & Semx & HN2).
   pose proof (QS_fresh_list Dd Gd LRm D1 (apC s1 G) Ts0 n1 Lm S1 HQ1 HUs) as QSx.
   assert (FSp : FrQ D2 Dd S3 n2 (apT s2 (spine (fresh_tys n1 (length Ts0))))).
   { exact (FrQ_ap _ _ Dd _ _ s2 D2 n2 S3 _ Semx (ftv_spine_fresh Ts0 n1 Lm)
@@ -146,12 +147,11 @@ Proof.
   { exact (FrQ_ap _ _ Dd _ _ s2 D2 n2 S3 V0 Semx (ftv_spine_fresh Ts0 n1 Lm)
              (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) (frv_spine_fresh _ _ y Hy)))
              (conj (pf_spine_fresh _ _) Hspn) (ps_spine_fresh _ _ _) (EvT_spine _ (EvT_fresh_tys _ _))). }
-  pose proof (QS_next Dd Gd _ _ D1 _ _ (apC s1 G) s2 D2 n2 S3 (apT s2 V0) QSx Semx FV) as QS2.
+  pose proof (QS_next Dd Gd _ _ D1 _ _ (apC s1 G) s2 D2 n2 S3 (apT s2 V0) QSx Semx HN2 FV) as QS2.
   set (LA := lnT s2 (Lx n1 Ts0 Lm) LRm (apT s2 V0)) in *.
   set (LRA := lnR s2 (Lx n1 Ts0 Lm) LRm (apT s2 V0)) in *.
-  pose proof (Acc_step Dd L LR Sg n s1 D1 n1 S1 H1 Lm LRm s2 D2 n2 S3 typ_Unit nil Acc1 Sem (Forall_nil _)
-                (FrQ_heqs_nil _ _ _ _) (proj1 (sub_nil_heqs _)) (proj2 (sub_nil_heqs _))) as Acc2.
-  pose proof (Acc_mono _ _ _ _ _ _ _ _ _ _ _ _ _ _ Acc2
+  pose proof (Acc_step Dd L LR Sg n s1 D1 n1 S1 Lm LRm s2 D2 n2 S3 typ_Unit Acc1 Sem HN2) as Acc2.
+  pose proof (Acc_mono _ _ _ _ _ _ _ _ _ _ _ _ _ Acc2
                 (lnT_unit_mono s2 Lm (Lx n1 Ts0 Lm) LRm (apT s2 V0) (Lx_sub Ts0 n1 Lm))
                 (lnR_unit_mono s2 Lm (Lx n1 Ts0 Lm) LRm (apT s2 V0) (Lx_sub Ts0 n1 Lm))) as Acc2'.
   pose proof QS2 as (Hd2 & Hrow2 & Hlo2 & _).
@@ -173,7 +173,7 @@ Proof.
   assert (HC3 : ArmsCtx Dd w Ts0 T D2 (Datatypes.S n2) Sx' (map (apT s2) (fresh_tys n1 (length Ts0)))
                   (typ_Var (ea n2)) (LA `union` {{ ea n2 }}) LRA).
   { unfold ArmsCtx. rewrite <- apT_spine.
-    refine (conj (FrQ_ext D2 Dd S3 n2 T LA LRA _ Hlo2 fp fa fs fe HspA HspR HLv3) (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _)))))))).
+    refine (conj (FrQ_ext D2 Dd S3 n2 T LA LRA _ Hlo2 fp fa fs fe HspA HspR HLv3) (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _)))))))))).
     - exact (FrQ_var_fresh D2 Dd Sx' n2 LA LRA HLv3).
     - exact (spn_ap (sT s2) (sR s2) _ w 0 Hspn).
     - intros y Hy. apply AtomSetFacts.union_iff. left. first [ exact (HspA y Hy) | exact (HspAm y Hy) ].
@@ -184,22 +184,19 @@ Proof.
       apply (F2_factor (supds S1 n1 Ts0) S3 s2 (Lx n1 Ts0 Lm) LRm Dd _ D2 n2 _ Ts0 (supds_fresh_tys Ts0 n1 S1)
                (ftv_spine_fresh Ts0 n1 Lm) (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) (frv_spine_fresh _ _ y Hy)))
                Semx).
-    - unfold Sx'. rewrite apT_Var, supd_same. apply teq_refl. }
+    - unfold Sx'. rewrite apT_Var, supd_same. apply teq_refl.
+    - exact (nv_apT s2 _ HN2 (nv_spine _ (Forall_fresh_tys nv (fun _ => I) _ _))).
+    - exact I. }
   assert (Hx : fresh_var G (e_match w e ars) `notin` dom (apC s2 (apC s1 G)))
     by (rewrite !dom_apC; exact (fresh_var_notin_dom G (e_match w e ars))).
   assert (Hxf : fresh_var G (e_match w e ars) `notin` fv_arms ars).
   { pose proof (fresh_var_notin_fv G (e_match w e ars)) as H. simpl in H. fsetdec. }
   destruct (IHa _ _ D2 (Datatypes.S n2) Sx' _ _ _ _ QS3 HC3 Hx Hxf)
-    as (s3 & D3 & n3 & S4 & T3 & ars' & H3 & St3 & Sem3 & Fr3 & Ok3 & Heq3).
+    as (s3 & D3 & n3 & S4 & T3 & ars' & St3 & Sem3 & HN3 & Hnv3 & FT3 & Heq3).
   pose proof (SemW_unfresh evA evA LA LRA Dd S3 n2 T s3 D3 n3 S4 Hlo2 Sem3) as Sem3'.
-  destruct (FrQ_pack_inv _ _ _ _ _ _ Fr3) as [FT3 FH3].
-  destruct (EqLive_pack s3 LA LRA T3 H3) as (HE1 & HE2).
-  pose proof (Acc_step Dd L LR Sg n (scomp s2 s1) D2 n2 S3 (apH s2 H1 ++ nil) LA LRA s3 D3 n3 S4 (pack T3 H3) H3
-                Acc2' Sem3' Ok3 FH3 HE1 HE2) as (Hsem3 & _ & _ & Hok4 & _ & Fr4).
-  assert (HH : apH s3 (apH s2 H1 ++ nil) ++ H3 = apH s3 (apH s2 H1) ++ H3) by (rewrite app_nil_r; reflexivity).
-  rewrite HH in Hok4, Fr4.
+  pose proof (Acc_step Dd L LR Sg n (scomp s2 s1) D2 n2 S3 LA LRA s3 D3 n3 S4 T3 Acc2' Sem3' HN3) as (Hsem3 & _).
   refine (DoneQ_mk L LR Dd G (e_match w e ars) D n Sg T (scomp s3 (scomp s2 s1)) D3 n3 S4 T3
-            (e_match w (coerce nil e') ars') (apH s3 (apH s2 H1) ++ H3) _ Hsem3 (FrQ_pack _ _ _ _ _ _ FT3 Fr4) Hok4 Heq3
+            (e_match w (coerce nil e') ars') _ Hsem3 (NvS_scomp _ _ HN3 (NvS_scomp _ _ HN2 HN1)) Hnv3 FT3 Heq3
             eq_refl eq_refl).
   pose proof (Stable_below _ (Stable_and _ _ St1 (Stable_and _ _ Stu St3))) as HSt. stable_run HSt.
   destruct Hf as (E1 & E2 & E3). cbn [infer]. rewrite Hwb, E1. cbn zeta.

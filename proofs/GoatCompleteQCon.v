@@ -42,6 +42,7 @@ Require Import Goat.GoatCompleteSchQ.
 Require Import Goat.GoatCompleteCtxP.
 Require Import Goat.GoatCompleteDoneQ.
 Require Import Goat.GoatCompleteRecs.
+Require Import Goat.GoatCompleteNvU.
 Require Import Goat.GoatCompleteQKit.
 Require Import Goat.GoatCompleteQCases.
 Require Import Goat.GoatCompleteQCases2.
@@ -68,12 +69,11 @@ Lemma Q_con : forall Dd Gd w tg e Ts, tg < length (gtags w) -> length Ts = npara
 Proof.
   intros Dd Gd w tg e Ts Htg Hlen HPQ IH L LR D n Sg G HQ.
   destruct (DoneQ_inv _ _ _ _ _ _ _ _ _ (IH L LR D n Sg G HQ))
-    as (s1 & D1 & n1 & S1 & T1 & e' & H1 & St1 & Sem1 & Fr1 & Ok1 & Heq1 & Hg1 & Hl1).
-  destruct (FrQ_pack_inv _ _ _ _ _ _ Fr1) as [FT1 FH1].
-  pose proof (Acc_run Dd L LR Sg n s1 D1 n1 S1 T1 H1 Sem1 Ok1 Fr1) as Acc1.
-  pose proof (QS_next Dd Gd L LR D n Sg G s1 D1 n1 S1 (pack T1 H1) HQ Sem1 Fr1) as HQ1.
-  pose proof (lnT_pack_l s1 L LR T1 H1) as (HsT & HsT').
-  set (Lm := lnT s1 L LR (pack T1 H1)) in *. set (LRm := lnR s1 L LR (pack T1 H1)) in *.
+    as (s1 & D1 & n1 & S1 & T1 & e' & St1 & Sem1 & HN1 & Hnv1 & FT1 & Heq1 & Hg1 & Hl1).
+  pose proof (Acc_run Dd L LR Sg n s1 D1 n1 S1 T1 Sem1 HN1) as Acc1.
+  pose proof (QS_next Dd Gd L LR D n Sg G s1 D1 n1 S1 T1 HQ Sem1 HN1 FT1) as HQ1.
+  pose proof (lnT_self s1 L LR T1) as (HsT & HsT').
+  set (Lm := lnT s1 L LR T1) in *. set (LRm := lnR s1 L LR T1) in *.
   pose proof HQ1 as (Hd1 & Hrow1 & Hlo1 & _).
   pose proof (PQ_spine w Ts HPQ) as HUs.
   assert (Hspn : spn w 0 (spine (fresh_tys n1 (length Ts)))).
@@ -90,19 +90,18 @@ Proof.
               (fun y Hy => ftv_spine_fresh Ts n1 Lm y (ftv_tag_payload w _ tg y Hy))
               (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) (frv_spine_fresh _ _ y (frv_tag_payload w _ tg y Hy))))
               sT (ps_tag_payload _ w _ tg HFs)
-              (eq_ind_r (fun Z => teq _ Z) Heq1 HX2e))
-    as (s2 & D2 & n2 & S3 & Stu & Sem & Semx).
-  pose proof (Acc_step Dd L LR Sg n s1 D1 n1 S1 H1 Lm LRm s2 D2 n2 S3 typ_Unit nil Acc1 Sem (Forall_nil _)
-                (FrQ_heqs_nil _ _ _ _) (proj1 (sub_nil_heqs _)) (proj2 (sub_nil_heqs _)))
-    as (Hsem3 & _ & _ & Hok3 & _ & Fr3).
-  rewrite app_nil_r in Hok3, Fr3.
+              (eq_ind_r (fun Z => teq _ Z) Heq1 HX2e) Hnv1
+              (nv_tag_payload w _ tg (Forall_fresh_tys nv (fun _ => I) _ _)))
+    as (s2 & D2 & n2 & S3 & Stu & Sem & Semx & HN2).
+  pose proof (Acc_step Dd L LR Sg n s1 D1 n1 S1 Lm LRm s2 D2 n2 S3 typ_Unit Acc1 Sem HN2) as (Hsem3 & _).
   set (V0 := typ_Grp w (spine (fresh_tys n1 (length Ts)))).
   assert (FV : FrQ D2 Dd S3 n2 (apT s2 V0)).
   { refine (FrQ_ap _ _ Dd _ _ s2 D2 n2 S3 V0 Semx (ftv_spine_fresh Ts n1 Lm)
               (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) (frv_spine_fresh _ _ y Hy)))
               (conj (pf_spine_fresh _ _) Hspn) (ps_spine_fresh _ _ _) (EvT_spine _ (EvT_fresh_tys _ _))). }
   refine (DoneQ_mk L LR Dd G (e_con w tg e) D n Sg (typ_Grp w (spine Ts)) (scomp s2 s1) D2 n2 S3
-            (apT s2 V0) (e_con w tg e') (apH s2 H1) _ Hsem3 (FrQ_pack _ _ _ _ _ _ FV Fr3) Hok3 _ _ eq_refl).
+            (apT s2 V0) (e_con w tg e') _ Hsem3 (NvS_scomp _ _ HN2 HN1)
+            (nv_apT s2 V0 HN2 (nv_spine _ (Forall_fresh_tys nv (fun _ => I) _ _))) FV _ _ eq_refl).
   - pose proof (Stable_below _ (Stable_and _ _ St1 Stu)) as HSt. stable_run HSt.
     destruct Hf as (E1 & E2). cbn [infer]. rewrite (proj2 (Nat.ltb_lt _ _) Htg), E1. cbn zeta.
     unfold X2 in E2. rewrite <- Hlen. rewrite E2. reflexivity.
