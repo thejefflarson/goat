@@ -590,7 +590,7 @@ Proof.
   - injection H as <-. apply frame_refl.
   - discriminate.
   - ib H -> so Hso. ib H -> bb Hbb. destruct bb; [|injection H as <-; apply frame_refl].
-    ib H -> i Hi. ib H -> p Hp. destruct p as [x f]. cbv iota in H.
+    cbv zeta in H. ib H -> u Hu. ib H -> i Hi. ib H -> p Hp. destruct p as [x f]. cbv iota in H.
     ib H -> v Hv. cbv zeta in H. injection H as <-.
     pose proof (push_ok _ _ _ Hv) as Ht.
     repeat split; try reflexivity.
@@ -601,6 +601,8 @@ Qed.
 
 Definition bind_commit (self : Store_t) (var : VarId_t) (ty : NodeId_t) :
   result ((core_result_Result_t unit UnifyError_t) * Store_t) :=
+  let i1 := alloc_vec_Vec_len self.(store_trail) in
+  _ <- check_room i1;
   let i1 := alloc_vec_Vec_len self.(store_trail) in
   i2 <- scalar_cast U32 Usize var;
   p <- alloc_vec_Vec_index_mut (core_slice_index_SliceIndexUsizeSliceInst u32)
@@ -630,7 +632,7 @@ Lemma bind_commit_spec : forall s var ty s', Inv s ->
   (exists o, nth_error (bnd s) (nid var) = Some o) /\ Inv s'.
 Proof.
   intros s var ty s' HI H. unfold bind_commit in H. cbv zeta in H.
-  ib H -> i2 Hi2. ib H -> p Hp. destruct p as [x f]. cbv iota in H.
+  ib H -> u Hu. ib H -> i2 Hi2. ib H -> p Hp. destruct p as [x f]. cbv iota in H.
   ib H -> i3 Hi3. ib H -> p1 Hp1. destruct p1 as [x1 f1]. cbv iota in H.
   ib H -> v Hv. cbv zeta in H. injection H as <-.
   destruct (index_mut_ok _ _ _ _ Hp) as [Hx Hf].
