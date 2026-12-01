@@ -1,5 +1,9 @@
 # Verify the real checker with Aeneas
 
+> **Amended 2026-12-01.** The owner chose Verus over Aeneas. This brief is the
+> record of the original plan; see the
+> [amendment to ADR 0044](../adr/0044-verify-the-real-unifier-with-aeneas.md#amendment-2026-12-01-verus).
+
 Owner, 2026-11-30: "Aeneas testing the actual inference engine is a huge plus."
 The owner asked to plan the whole epic. Decisions are in
 [ADR 0044](../adr/0044-verify-the-real-unifier-with-aeneas.md).

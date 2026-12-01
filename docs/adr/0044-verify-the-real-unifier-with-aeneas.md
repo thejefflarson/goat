@@ -60,3 +60,93 @@ about. The owner wants the theorems to be about the code that ships.
   step is decided.
 - Aeneas is research software, so its version is pinned and updated
   deliberately.
+
+## Amendment 2026-12-01: Verus
+
+Status: accepted by the owner, 2026-12-01. This amendment supersedes decisions 1, 5, 7 and the
+Aeneas clauses of 2 above. The text above is the record of the original decision and is kept
+as written.
+
+### Decision
+
+**Verus verifies goat's real unifier. The Aeneas to Rocq path is retired.** The spike ran both
+tools on one crate (`goat_unify`, issues #743, #745, #746) and the owner chose Verus after the
+head-to-head below. The fallback in the spike's go criteria (mirror W in Rust and fuzz it,
+issue #761) is closed unneeded.
+
+The cost the owner accepted: the calculus stays in Rocq, but the rules the Rust proofs target
+are restated in Verus, and nothing machine-checks that restatement against Rocq. Decision D5
+below says how a human audits it.
+
+### Head-to-head
+
+| Measure | Verus (inline in `unify/src/lib.rs`) | Aeneas to Rocq |
+| --- | --- | --- |
+| S3 soundness of the base-and-function fragment (#776, #777) | about 630 added lines, about 1 session | about 570 proof lines plus about 175 lines of plumbing, about 1 session |
+| What the proof covers beyond soundness | memory safety, overflow, termination and `wf` for the whole crate | the fragment's soundness only; rows lie outside the proof |
+| Churn E1, path compression (#784) | +477 / -11 spec and proof lines, about 3 min | +220 / -149 hand-proof lines, about 12 min, about 25 compile iterations |
+| Churn E2, label-ordered rows (#784) | +256 / -19 lines proving bounds, termination and `wf` of the new code | 0 proof lines, but 6 constructs rejected, so the Rust was bent (no early `return` in loops, no `is_none`, `err`, `is_empty`, `&mut [T]`) |
+| Tool friction | none beyond writing the proofs | 8 or more scripted fixups, 4 Aeneas-only clippy allows, a patched `Primitives.v` with axioms left over |
+| Speed (#784 benchmark, Apple M1 Pro) | 1000 reversed fields: 0.44 ms against the checker's 78 ms | same code |
+| Inline cost | `vstd` plus 7 crates; clean dev build 0.3 s to 10 s; wasm32 build unchanged | a pinned nightly, Charon built from source, generated `.v` committed |
+
+Both tools proved the fragment in about one session, so the choice turned on churn and
+friction, where Verus proved more code with fewer workarounds.
+
+### Decisions restated for Verus
+
+- **D1. Separate crate.** `unify/` (`goat_unify`) holds the unifier, with specs and proofs
+  inline in `verus!` in `unify/src/lib.rs`. A normal stable build erases them, so the crate
+  still builds for `wasm32-unknown-unknown`.
+- **D2. Proofs claim error-free calls.** A theorem says what holds on `Ok`. Error values carry
+  no soundness claim beyond `wf` and `extends`.
+- **D3. Trail store.** Bindings live in a store with a trail that `rollback` rewinds. The
+  `wf` invariant ties each binding to its trail entry, which makes `resolve` terminate.
+- **D4. Outside the first theorems.** Knots (`mu`), receivers and methods are in the code and
+  keep `wf`, but the first soundness theorems cover the base-and-function fragment only.
+  Rows are verified for bounds, termination and `wf`, not yet for soundness.
+- **D5. Targets and the audit.** The targets are soundness against `teq`/`req` and
+  `sat`/`kres`, and most-general results. The Verus spec functions restate those rules, so
+  each one MUST be audited against the Rocq calculus. The audit is a correspondence table in
+  `proofs/verus/README.md` (section "Relation to the Rocq calculus") that maps each Verus spec
+  function to the Ott rule or `GoatDefs.v` definition it restates. A PR that changes a spec
+  function in `unify/src/lib.rs`, or the matching rule in `proofs/goat.ott` or
+  `proofs/GoatDefs.v`, MUST update the table in the same PR, and the reviewer checks the two
+  sides against each other:
+
+  | Verus spec fn (`unify/src/lib.rs`) | Rocq source | Notes |
+  | --- | --- | --- |
+  | `teq` | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow` in `proofs/goat.ott` | one-argument arrows; reflexivity on variables; `teq_sym` and `teq_trans` are lemmas here |
+  | `sat` | `sat` in `proofs/GoatDefs.v` | sorts Any and Eq; a variable satisfies only Any |
+  | `den`, `teq_at` | none (a reading of the arena as a `Ty`) | the bridge from nodes to the calculus; audit by reading |
+  | `resolve_spec` | none (store semantics) | specifies the code, not the calculus |
+
+  Rules for rows, `req`, `kres` and `mu` join the table as their theorems land.
+- **D6. One pins file.** `proofs/verus/PINS` holds the Verus release, its sha256 per platform
+  and its rustc. Only a PR bumps it.
+- **D7. Gate.** A PR that touches `unify/**` requires Verus to pass. The `no-semantics-change`
+  waiver does not apply to `unify/**`, because a performance edit there still needs a proof
+  repair (E1 and E2 above measured it). Wiring this check into CI is a follow-up; until then
+  the PR author runs `proofs/verus/run.sh` and reports the count.
+- **D8. Phase 7.** The pause on the completeness work for the Rocq W's absent-field unifier
+  (decision 8 above) is superseded by priority P4 of the verified-unifier plan: Phase 7's
+  `psA` line is not the target for the real unifier, and Verus proofs against the real code
+  replace it.
+
+### Revised estimates
+
+The brief estimated step 2 (B) at 25 to 40 sessions. The spike measured the first fragment at
+about 1 session in each tool, against the brief's "2 sessions or fewer". With that ratio the
+estimate for B drops, and the P phases (sorts, rows with soundness, `drop_abs`, the shell) are
+about 1 session for the first fragment each, with row and sort soundness expected to cost
+more per phase than the base fragment. These are estimates, to be replaced by measurement as
+each phase lands.
+
+### Removed
+
+`scripts/aeneas-*.sh`, `proofs/aeneas/`, the `/aeneas-toolchain/` gitignore entries and the
+Aeneas paragraph of `CLAUDE.md`. In `unify/`, the `cfg(charon)` derives, the crate-level
+clippy allows for Aeneas's missing models (`len_zero`, `redundant_pattern_matching`,
+`manual_ok_err`, `ptr_arg`, `question_mark`) and the `charon` check-cfg are gone; the code now
+uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style assertion in
+`check_room`, all of which Verus accepts. Git history holds the Aeneas artifacts.
