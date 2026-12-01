@@ -3,8 +3,9 @@
 
    [qtyping] is the fragment of [typing] that [ctypingQ] (GoatCompleteQ.v)
    covers, written in [typing]'s own premises.  [qtyping_typing] shows each of its
-   derivations is one of [typing]; [qtyping_ctypingQ] converts it to [ctypingQ];
-   [infer_complete_typing_records] is the closed headline.  Every limit of the
+   derivations is one of [typing].  GoatCompleteQAnyHead.v converts it, through
+   [atyping], to [ctypingQ] and proves [infer_complete_typing_records], the
+   closed headline.  Every limit of the
    fragment is a named premise of one rule of the class, so a derivation that
    steps outside it is not in the class:
 
@@ -19,15 +20,10 @@
      sort is [Numeric] or [Quot] only at a type that is not a record;
    - the conversion rule is [teq]: [QT_Conv] does not move a type by the
      sort-aware [teqD], whose steps erase an absent entry;
-   - a [let] of a value that generalizes nothing ([NoGenLet]): the atoms of the
-     binding's type that the context lacks are none, in types and in rows.
-     [ctypingQ] reads a generalizing [let] at every avoid-set, which asks for the
-     derivation renamed to fresh even atoms; the class does not rename, so it
-     stops there.  A [let] of a value whose type is polymorphic is in
-     [ptyping]'s class when it is record-free (GoatCompleteQPoly.v);
    - a [let] of a value is a [QT_Let], never a [QT_LetMono] ([LetMono] holds the
      non-values), so that the bound variable's scheme is the one [ctypingQ]
-     reads;
+     reads; a [QT_Let] may generalize (GoatCompleteQAnyLet.v renames it to the
+     avoid-sets [ctypingQ] reads);
    - no spread, no [letrec], no object literal (a method), no [fold] or
      [unfold]: the class has no rule for them;
    - a restriction reads the entry at the head of the row ([QT_Restrict]), and
@@ -64,9 +60,6 @@ Import ListNotations.
 Definition NoRecordArith (o : bop) (A : typ) : Prop :=
   NQ (generic_sort o) -> forall R, A <> typ_Record R.
 
-Definition NoGenLet (G : ctx) (Tm T1 : typ) : Prop :=
-  LVt G Tm T1 [=] {} /\ LVr G Tm T1 [=] {}.
-
 (* ---- the class ---- *)
 
 Inductive qtyping : denv -> ctx -> exp -> typ -> Prop :=
@@ -95,7 +88,7 @@ Inductive qtyping : denv -> ctx -> exp -> typ -> Prop :=
          qtyping D ((x ~ sch_mono T1) ++ G) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
       qtyping D G (e_let e1 e2) T2
   | QT_Let : forall D G e1 e2 T1 T2 (k : sort_fn) (rk : rkind_fn) (Tm : typ),
-      is_gen_value e1 = true -> PQ T1 -> NoGenLet G Tm T1 ->
+      is_gen_value e1 = true -> PQ T1 ->
       lit_pinned e1 (LVt G Tm T1) k ->
       qtyping (LEnv D G Tm T1 k rk) G e1 T1 ->
       (forall x, x `notin` dom G `union` fv_exp e2 ->
@@ -159,7 +152,7 @@ Proof.
   - intros D G e A Hs _ _ IH. exact (T_ToFloat D G e A IH Hs).
   - intros D G e1 o e2 A B R Hs _ _ _ IH1 _ IH2. exact (T_Bin D G e1 o e2 A B R IH1 IH2 Hs).
   - intros D G e1 e2 T1 T2 _ _ IH1 _ IH2. exact (T_LetMono (dom G `union` fv_exp e2) D G e1 e2 T1 T2 IH1 IH2).
-  - intros D G e1 e2 T1 T2 k rk Tm Hg _ _ Hl _ IH1 _ IH2.
+  - intros D G e1 e2 T1 T2 k rk Tm Hg _ Hl _ IH1 _ IH2.
     exact (T_Let (dom G `union` fv_exp e2) D G e1 e2 T1 T2 k rk Tm Hg Hl IH1 IH2).
   - intros D G e l T R _ _ _ _ IH. exact (T_Proj D G e l T R IH).
   - intros D G e l T R _ _ _ _ _ IH.
@@ -222,71 +215,4 @@ Proof.
     + rewrite H0. intro Hc. discriminate Hc.
     + unfold generic_sort. rewrite H0. assumption.
   - right. exact (conj H0 (conj eq_refl (conj eq_refl H1))).
-Qed.
-
-Theorem qtyping_ctypingQ_mut :
-  (forall D G e T, qtyping D G e T -> ctypingQ D G e T) /\
-  (forall D G fs R, qftyping D G fs R -> ftypingQ D G fs R) /\
-  (forall D G w Ts T ars, qarms D G w Ts T ars -> armsQ D G w Ts T ars).
-Proof.
-  apply (qtyping_mutind (fun D G e T _ => ctypingQ D G e T) (fun D G fs R _ => ftypingQ D G fs R)
-           (fun D G w Ts T ars _ => armsQ D G w Ts T ars)).
-  - intros D G x s T Hu Hb Hi. exact (CQ_Var D G x s T Hu Hb Hi).
-  - intros D G n T _ Hs HP. exact (CQ_Num D G n T Hs HP).
-  - intros D G d _. exact (CQ_Dec D G d).
-  - intros D G _. exact (CQ_True D G).
-  - intros D G _. exact (CQ_False D G).
-  - intros D G _. exact (CQ_Unit D G).
-  - intros D G q _. exact (CQ_Str D G q).
-  - intros D G e T1 T2 HP _ IH. exact (CQ_Abs D G e T1 T2 HP IH).
-  - intros D G e1 e2 T1 T2 HP _ IH1 _ IH2. exact (CQ_App D G e1 e2 T1 T2 HP IH1 IH2).
-  - intros D G e1 e2 e3 T _ IH1 _ IH2 _ IH3. exact (CQ_If D G e1 e2 e3 T IH1 IH2 IH3).
-  - intros D G e A Hs HP _ IH. exact (CQ_ToFloat D G e A IH Hs HP).
-  - intros D G e1 o e2 A B R Hs HP HN _ IH1 _ IH2.
-    destruct (bin_sig_cases _ _ _ _ _ Hs) as [(Hk & -> & -> & Hsat) | (Hk & -> & -> & Hsat)].
-    + exact (CQ_Arith D G e1 o e2 A Hk Hsat HP HN IH1 IH2).
-    + exact (CQ_Cmp D G e1 o e2 A Hk Hsat HP IH1 IH2).
-  - intros D G e1 e2 T1 T2 Hv _ IH1 _ IH2. exact (CQ_LetMono D G e1 e2 T1 T2 Hv IH1 IH2).
-  - intros D G e1 e2 T1 T2 k rk Tm Hg HP Hng Hl _ IH1 _ IH2.
-    refine (CQ_Let D G e1 e2 T2 (fun _ => T1) (fun _ => k) (fun _ => rk) (fun _ => Tm) Hg
-              (fun _ => HP) (fun _ => Hl) _ _ (fun _ => IH1) (fun _ x Hx => IH2 x Hx)).
-    + intros B a Ha. exfalso. assert (Hn : a `in` {}) by (rewrite <- (proj1 Hng); exact Ha). revert Hn. fsetdec.
-    + intros B r Hr. exfalso. assert (Hn : r `in` {}) by (rewrite <- (proj2 Hng); exact Hr). revert Hn. fsetdec.
-  - intros D G e l T R HP Hp HE _ IH. exact (CQ_Proj D G e l T R HP Hp HE IH).
-  - intros D G e l T R HP Hp HE Hl _ IH. exact (CQ_Restrict D G e l T R HP Hp HE Hl IH).
-  - intros D G fs R Hn _ IH. exact (CQ_Rec D G fs R Hn IH).
-  - intros D G w tg e Ts Htg Hlen HP _ IH. exact (CQ_Con D G w tg e Ts Htg Hlen HP IH).
-  - intros D G w Ts e ars T Hlen HP HPT Hwf _ IH _ IHA.
-    exact (CQ_Match D G w Ts e ars T Hlen HP HPT (arms_wf_b_complete _ _ Hwf) IH IHA).
-  - intros D G e T T' _ IH Ht. exact (CQ_Conv D G e T T' IH Ht).
-  - intros D G _. exact (FQ_nil D G).
-  - intros D G l e T fs R _ IH1 _ IH2. exact (FQ_cons D G l e T fs R IH1 IH2).
-  - intros D G w Ts T. exact (AQ_nil D G w Ts T).
-  - intros D G w Ts T e _ IH. exact (AQ_else D G w Ts T e IH).
-  - intros D G w Ts T tg e rest _ IHb _ IHr. exact (AQ_cons D G w Ts T tg e rest IHb IHr).
-Qed.
-
-Theorem qtyping_ctypingQ : forall D G e T, qtyping D G e T -> ctypingQ D G e T.
-Proof. exact (proj1 qtyping_ctypingQ_mut). Qed.
-
-(* A closed derivation of the fragment of [typing]: the closed entry point
-   succeeds from some fuel on, the result erases to the program, and its type has
-   an instance, under a substitution that respects the environment's sorts and
-   row kinds, convertible to the derivation's type. *)
-Theorem infer_complete_typing_records : forall e T, qtyping d_any nil e T ->
-  exists D T' e' S, Stable (fun f => infer_closed_elab f e = Some (D, T', e')) /\ erase e' = e /\
-    kres D d_any (sT S) /\ rkres D d_any (sR S) /\ teqD d_any (apT S T') T /\ pf T'.
-Proof.
-  intros e T H. exact (infer_complete_records_poly e T (qtyping_ctypingQ _ _ _ _ H)).
-Qed.
-
-(* A record literal with one field, typed by [typing]'s own rules. *)
-Example typing_record_literal : exists D T' e' S,
-  Stable (fun f => infer_closed_elab f (e_rec (fs_cons 0 e_true fs_nil)) = Some (D, T', e')) /\
-  erase e' = e_rec (fs_cons 0 e_true fs_nil) /\
-  kres D d_any (sT S) /\ rkres D d_any (sR S) /\
-  teqD d_any (apT S T') (typ_Record (row_Ext 0 typ_Bool row_Empty)) /\ pf T'.
-Proof.
-  apply infer_complete_typing_records. apply QT_Rec; [ reflexivity | ].
-  apply QF_cons; [ apply QT_True; constructor | apply QF_nil; constructor ].
 Qed.

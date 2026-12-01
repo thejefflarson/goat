@@ -10,6 +10,8 @@
    smaller.  Fields and arms are the inner inductions [cv_fields] and
    [cv_arms].
 
+   A [let] that generalizes ([AT_LetG]) is [cv_letG]'s (GoatCompleteQAnyLet.v).
+
    The derivation and its image share one context of schemes.  A [let] that
    generalizes nothing binds its variable at the monotype in the derivation and
    at an empty [gen] in [ctypingQ]; [atyping_al] moves the body's derivation
@@ -42,6 +44,7 @@ Require Import Goat.GoatCompleteQTyping.
 Require Import Goat.GoatCompleteQAnySch.
 Require Import Goat.GoatCompleteQAnyRen.
 Require Import Goat.GoatCompleteQAny.
+Require Import Goat.GoatCompleteQAnyLet.
 Require Import Stdlib.Lists.List.
 Require Import Stdlib.micromega.Lia.
 Import ListNotations.
@@ -119,7 +122,8 @@ Proof.
   destruct Hp as [ D0 G0 x s0 T0 Hu Hb Hi | D0 G0 i T0 Hu Hs0 Hp0 | D0 G0 d Hu | D0 G0 Hu | D0 G0 Hu | D0 G0 Hu | D0 G0 q Hu
                  | D0 G0 e0 T1 T2 Hp1 Hb | D0 G0 e1 e2 T1 T2 Hp2 H1 H2 | D0 G0 e1 e2 e3 T0 H1 H2 H3
                  | D0 G0 e0 A Hs0 Hpa H1 | D0 G0 e1 o e2 A B R Hs0 Hpa Hn H1 H2
-                 | D0 G0 e1 e2 T1 T2 Hv H1 Hb | D0 G0 e0 l T0 R Hpt Hpr H1 | D0 G0 e0 l T0 R Hpt Hpr Hl H1
+                 | D0 G0 e1 e2 T1 T2 Hv H1 Hb | D0 G0 e1 e2 T1 T2 k rk Tm Hg Hp Hl H1 Hb
+                | D0 G0 e0 l T0 R Hpt Hpr H1 | D0 G0 e0 l T0 R Hpt Hpr Hl H1
                  | D0 G0 fs R Hnm Hf | D0 G0 w tg e0 Ts Htg Hlen Hpg H1 | D0 G0 w Ts e0 ars T0 Hlen Hpg HpT Hwf H1 HA ];
     intros Hs HG HT N HD; simpl in Hs; pose proof (proj2 (proj2 HD)) as HN.
   - exact (CQ_Var D0 G0 x s0 T0 Hu Hb (instA_instQ _ _ _ Hi HT)).
@@ -181,6 +185,10 @@ Proof.
       intros x Hx.
       refine (I1 _ _ D0 ((x ~ sch_mono (rxp gt gr T1)) ++ G0) T2 (Hb' x Hx) (GEv_cons x (sch_mono (rxp gt gr T1)) G0 HE HG) HT N HD).
       rewrite esz_open. lia.
+  - refine (cv_letG D0 G0 e1 e2 T1 T2 k rk Tm N Hg Hp Hl H1 Hb HG HT HD _ _).
+    + intros D' T' N' Hd HT' HN'. exact (I1 e1 ltac:(lia) D' G0 T' Hd HG HT' N' HN').
+    + intros x s Hx Hsg Hd.
+      refine (I1 _ _ D0 ((x ~ s) ++ G0) T2 Hd Hsg HT N HD). rewrite esz_open. lia.
   - destruct (swap_node G0 N T0 (typ_Record (row_Ext l T0 R)) HG HN HT) as (gt & gr & Ht & Hr & Hfix & HT0 & HE).
     pose proof (move_node _ _ _ _ gt gr N H1 Ht Hr HD Hfix) as H1'.
     rewrite rxp_record, rxp_ext, HT0 in H1', HE.

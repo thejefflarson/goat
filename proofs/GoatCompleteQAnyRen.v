@@ -9,7 +9,9 @@
    contexts bind schemes, and a variable is read at an instance of its scheme
    ([instA], GoatCompleteQAnySch.v).  A [let] reads its bound variable at the
    binding's own type, so it covers a [T_LetMono] at a value as well as at a
-   non-value.
+   non-value; [AT_LetG] is the [let] that generalizes, reading its variable at
+   [gen (pin_ctx Tm G) T1 k rk].  [atyping_mono] moves a derivation to an
+   environment that refines its sorts.
 
    [atyping_al] moves a derivation between contexts whose schemes are
    alpha-variants ([ctx_alA]).  [atyping_ren_mut] renames a derivation along a
@@ -35,6 +37,7 @@ Require Import Goat.GoatCompleteNf.
 Require Import Goat.GoatCompleteFresh.
 Require Import Goat.GoatCompleteSchQ.
 Require Import Goat.GoatCompletePoly.
+Require Import Goat.GoatCompleteLetH.
 Require Import Goat.GoatCompleteQTyping.
 Require Import Goat.GoatCompleteQAnySch.
 Require Import Stdlib.Lists.List.
@@ -70,6 +73,12 @@ with anc : denv -> ctx -> exp -> typ -> Prop :=
       (forall x, x `notin` dom G `union` fv_exp e2 ->
          atyping D ((x ~ sch_mono T1) ++ G) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
       anc D G (e_let e1 e2) T2
+  | AT_LetG : forall D G e1 e2 T1 T2 (k : sort_fn) (rk : rkind_fn) (Tm : typ),
+      is_gen_value e1 = true -> pf T1 -> lit_pinned e1 (LVt G Tm T1) k ->
+      atyping (LEnv D G Tm T1 k rk) G e1 T1 ->
+      (forall x, x `notin` dom G `union` fv_exp e2 ->
+         atyping D ((x ~ gen (pin_ctx Tm G) T1 k rk) ++ G) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
+      anc D G (e_let e1 e2) T2
   | AT_Proj : forall D G e l T R, pf T -> prf R ->
       atyping D G e (typ_Record (row_Ext l T R)) -> anc D G (e_proj e l) T
   | AT_Restrict : forall D G e l T R, pf T -> prf R -> rlacksD D l R = true ->
@@ -98,6 +107,79 @@ Scheme atyping_ind' := Induction for atyping Sort Prop
   with aftyping_ind' := Induction for aftyping Sort Prop
   with aarms_ind' := Induction for aarms Sort Prop.
 Combined Scheme atyping_mutind from atyping_ind', anc_ind', aftyping_ind', aarms_ind'.
+
+(* ---- a derivation moves to an environment that refines its sorts ---- *)
+
+Lemma instA_mono : forall D D' T s, env_mono D D' -> instA D T s -> instA D' T s.
+Proof.
+  intros D D' T s Hm (st & sr & H1 & H2 & H3 & H4 & H5 & H6).
+  exists st, sr. refine (conj H1 (conj H2 (conj H3 (conj _ (conj _ H6))))).
+  - intros a Ha. destruct (H4 a Ha) as [A B]. exact (conj (sat_mono _ _ _ _ Hm A) B).
+  - intros r Hr. destruct (H5 r Hr) as [A B]. exact (conj (rkok_mono _ _ _ _ Hm A) B).
+Qed.
+
+Lemma bin_sig_mono : forall D D' o A B R, env_mono D D' -> bin_sig D o A B R -> bin_sig D' o A B R.
+Proof.
+  intros D D' o A B R Hm H. inversion H; subst.
+  - apply sig_ring; [ assumption | exact (sat_mono _ _ _ _ Hm H1) ].
+  - apply sig_quot. exact (sat_mono _ _ _ _ Hm H0).
+  - apply sig_whole; [ assumption | exact (sat_mono _ _ _ _ Hm H1) ].
+  - apply sig_cmp; [ assumption | exact (sat_mono _ _ _ _ Hm H1) ].
+Qed.
+
+Lemma env_mono_of_eq : forall D D2, denv_eq D D2 -> env_mono D D2.
+Proof.
+  intros D D2 [H1 H2]. split; intro a; left; [ symmetry; apply H1 | symmetry; apply H2 ].
+Qed.
+
+Theorem atyping_mono_mut :
+  (forall D G e T, atyping D G e T -> forall D', env_mono D D' -> atyping D' G e T) /\
+  (forall D G e T, anc D G e T -> forall D', env_mono D D' -> anc D' G e T) /\
+  (forall D G fs R, aftyping D G fs R -> forall D', env_mono D D' -> aftyping D' G fs R) /\
+  (forall D G w Ts T ars, aarms D G w Ts T ars -> forall D', env_mono D D' -> aarms D' G w Ts T ars).
+Proof.
+  apply (atyping_mutind (fun D G e T _ => forall D', env_mono D D' -> atyping D' G e T)
+           (fun D G e T _ => forall D', env_mono D D' -> anc D' G e T)
+           (fun D G fs R _ => forall D', env_mono D D' -> aftyping D' G fs R)
+           (fun D G w Ts T ars _ => forall D', env_mono D D' -> aarms D' G w Ts T ars)).
+  - intros D G e T _ IH D' Hm. exact (AT_Nc D' G e T (IH D' Hm)).
+  - intros D G e T T' _ IH Ht D' Hm. exact (AT_Conv D' G e T T' (IH D' Hm) Ht).
+  - intros D G x s T Hu Hb Hi D' Hm. exact (AT_Var D' G x s T Hu Hb (instA_mono _ _ _ _ Hm Hi)).
+  - intros D G n T Hu Hs Hp D' Hm. exact (AT_Num D' G n T Hu (sat_mono _ _ _ _ Hm Hs) Hp).
+  - intros D G d Hu D' Hm. exact (AT_Dec D' G d Hu).
+  - intros D G Hu D' Hm. exact (AT_True D' G Hu).
+  - intros D G Hu D' Hm. exact (AT_False D' G Hu).
+  - intros D G Hu D' Hm. exact (AT_Unit D' G Hu).
+  - intros D G q Hu D' Hm. exact (AT_Str D' G q Hu).
+  - intros D G e T1 T2 Hp _ IH D' Hm. exact (AT_Abs D' G e T1 T2 Hp (fun x Hx => IH x Hx D' Hm)).
+  - intros D G e1 e2 T1 T2 Hp _ IH1 _ IH2 D' Hm. exact (AT_App D' G e1 e2 T1 T2 Hp (IH1 D' Hm) (IH2 D' Hm)).
+  - intros D G e1 e2 e3 T _ IH1 _ IH2 _ IH3 D' Hm. exact (AT_If D' G e1 e2 e3 T (IH1 D' Hm) (IH2 D' Hm) (IH3 D' Hm)).
+  - intros D G e A Hs Hp _ IH D' Hm. exact (AT_ToFloat D' G e A (sat_mono _ _ _ _ Hm Hs) Hp (IH D' Hm)).
+  - intros D G e1 o e2 A B R Hs Hp Hn _ IH1 _ IH2 D' Hm.
+    exact (AT_Bin D' G e1 o e2 A B R (bin_sig_mono _ _ _ _ _ _ Hm Hs) Hp Hn (IH1 D' Hm) (IH2 D' Hm)).
+  - intros D G e1 e2 T1 T2 Hv _ IH1 _ IH2 D' Hm. exact (AT_Let D' G e1 e2 T1 T2 Hv (IH1 D' Hm) (fun x Hx => IH2 x Hx D' Hm)).
+  - intros D G e1 e2 T1 T2 k rk Tm Hg Hp Hl _ IH1 _ IH2 D' Hm.
+    exact (AT_LetG D' G e1 e2 T1 T2 k rk Tm Hg Hp Hl (IH1 _ (LEnv_mono D D' G Tm T1 k rk Hm)) (fun x Hx => IH2 x Hx D' Hm)).
+  - intros D G e l T R Hp Hr _ IH D' Hm. exact (AT_Proj D' G e l T R Hp Hr (IH D' Hm)).
+  - intros D G e l T R Hp Hr Hl _ IH D' Hm.
+    exact (AT_Restrict D' G e l T R Hp Hr (rlacksD_mono _ _ _ _ Hm Hl) (IH D' Hm)).
+  - intros D G fs R Hn _ IH D' Hm. exact (AT_Rec D' G fs R Hn (IH D' Hm)).
+  - intros D G w tg e Ts Htg Hlen Hp _ IH D' Hm. exact (AT_Con D' G w tg e Ts Htg Hlen Hp (IH D' Hm)).
+  - intros D G w Ts e ars T Hlen Hp HpT Hwf _ IH _ IHA D' Hm.
+    exact (AT_Match D' G w Ts e ars T Hlen Hp HpT Hwf (IH D' Hm) (IHA D' Hm)).
+  - intros D G Hu D' Hm. exact (AF_nil D' G Hu).
+  - intros D G l e T fs R _ IH1 _ IH2 D' Hm. exact (AF_cons D' G l e T fs R (IH1 D' Hm) (IH2 D' Hm)).
+  - intros D G w Ts T D' Hm. exact (AA_nil D' G w Ts T).
+  - intros D G w Ts T e _ IH D' Hm. exact (AA_else D' G w Ts T e (IH D' Hm)).
+  - intros D G w Ts T tg e rest Hb IHb _ IHr D' Hm.
+    exact (AA_cons D' G w Ts T tg e rest (fun x Hx => IHb x Hx D' Hm) (IHr D' Hm)).
+Qed.
+
+Theorem atyping_mono : forall D G e T, atyping D G e T -> forall D', env_mono D D' -> atyping D' G e T.
+Proof. intros D G e T. exact (proj1 atyping_mono_mut D G e T). Qed.
+
+Theorem atyping_pw : forall D G e T, atyping D G e T -> forall D2, denv_eq D D2 -> atyping D2 G e T.
+Proof. intros D G e T H D2 HD. exact (atyping_mono _ _ _ _ H _ (env_mono_of_eq _ _ HD)). Qed.
 
 (* ---- a derivation moves between contexts whose schemes are alike ---- *)
 
@@ -137,6 +219,14 @@ Proof.
     intros x Hx. pose proof (ctx_alA_dom _ _ HG) as Hd.
     assert (Hx' : x `notin` dom G `union` fv_exp e2) by fsetdec.
     exact (IH2 x Hx' _ (ctx_alA_cons x _ _ _ _ (sch_alA_refl _) HG)).
+  - intros D G e1 e2 T1 T2 k rk Tm Hg Hp Hl _ IH1 _ IH2 G' HG.
+    pose proof (ctx_alA_ftv _ _ HG) as Hf. pose proof (ctx_alA_frv _ _ HG) as Hfr.
+    refine (AT_LetG D G' e1 e2 T1 T2 k rk Tm Hg Hp _ _ _).
+    + intros Hc a Ha. exact (Hl Hc a (proj2 (LVt_ctx_eq G G' Tm T1 Hf a) Ha)).
+    + exact (atyping_pw _ _ _ _ (IH1 G' HG) _ (LEnv_ctx_eq D G G' Tm T1 k rk Hf Hfr)).
+    + intros x Hx. pose proof (ctx_alA_dom _ _ HG) as Hd.
+      assert (Hx' : x `notin` dom G `union` fv_exp e2) by fsetdec.
+      exact (IH2 x Hx' _ (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ (gen_ctx_equiv G G' Tm T1 k rk Hf Hfr)) HG)).
   - intros D G e l T R Hp Hr _ IH G' HG. exact (AT_Proj D G' e l T R Hp Hr (IH G' HG)).
   - intros D G e l T R Hp Hr Hl _ IH G' HG. exact (AT_Restrict D G' e l T R Hp Hr Hl (IH G' HG)).
   - intros D G fs R Hn _ IH G' HG. exact (AT_Rec D G' fs R Hn (IH G' HG)).
@@ -210,6 +300,14 @@ Proof.
   - intros D G e1 e2 T1 T2 Hv _ IH1 _ IH2 D' HD.
     refine (AT_Let D' _ e1 e2 (rxp gt gr T1) (rxp gt gr T2) (fun Hg1 => pf_rxp gt gr _ (Hv Hg1)) (IH1 D' HD) _).
     intros x Hx. rewrite dom_rctx in Hx. exact (atyping_al_mono gt gr D' G x T1 _ _ (IH2 x Hx D' HD)).
+  - intros D G e1 e2 T1 T2 k rk Tm Hg Hp Hl _ IH1 _ IH2 D' HD.
+    refine (AT_LetG D' _ e1 e2 (rxp gt gr T1) (rxp gt gr T2) (fun a => k (gt a)) (fun r => rk (gr r)) (rxp gt gr Tm)
+              Hg (pf_rxp gt gr _ Hp) _ _ _).
+    + intros Hc a Ha. exact (Hl Hc _ (proj1 (LVt_rctx gt gr G Tm T1 a Ht) Ha)).
+    + exact (IH1 _ (LEnv_dperm gt gr D D' G Tm T1 k rk Ht Hr HD)).
+    + intros x Hx. rewrite dom_rctx in Hx.
+      exact (atyping_al _ _ _ _ (IH2 x Hx D' HD) _
+               (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ (gen_rsch_equiv gt gr Tm G T1 k rk Ht Hr)) (ctx_alA_refl _))).
   - intros D G e l T R Hp Hpr _ IH D' HD.
     exact (AT_Proj D' _ e l (rxp gt gr T) (rxpr gt gr R) (pf_rxp gt gr _ Hp) (prf_rxpr gt gr _ Hpr) (IH D' HD)).
   - intros D G e l T R Hp Hpr Hl _ IH D' HD. rewrite rxp_record.
@@ -244,13 +342,3 @@ Proof. intros gt gr D G e T Ht Hr H. exact (proj1 (atyping_ren_mut gt gr Ht Hr) 
 Lemma rxp_id : forall T, rxp (fun a => a) (fun a => a) T = T.
 Proof. intros T. apply rxp_fix; intros a _; reflexivity. Qed.
 
-(* A derivation moves to a pointwise equal environment. *)
-Theorem atyping_pw : forall D G e T, atyping D G e T -> forall D2, denv_eq D D2 -> atyping D2 G e T.
-Proof.
-  intros D G e T H D2 HD.
-  pose proof (atyping_ren (fun a => a) (fun a => a) D G e T (fun _ => eq_refl) (fun _ => eq_refl) H D2) as H'.
-  rewrite rxp_id in H'.
-  refine (atyping_al _ _ _ _ (H' _) _ (ctx_alA_rctx _ _ G (fun _ => eq_refl) (fun _ => eq_refl)
-                                          (fun _ _ => eq_refl) (fun _ _ => eq_refl))).
-  eapply denv_eq_trans; [ | exact HD ]. split; intros; reflexivity.
-Qed.
