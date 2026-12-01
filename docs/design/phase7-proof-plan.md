@@ -2487,6 +2487,31 @@ rest context and presence bridges); the threading is a net change of -14 lines o
 (472 insertions, 486 deletions), because dropping the equations removes more than the
 invariant adds.
 
+*As built (stage 7.9g2, partial; `GoatCompleteLetQ.v`, `GoatCompleteMonoT.v`).*
+`CQ_Let` and its case are not in. Proved: `sat_er_loc`, `rkok_er_loc`, `LiveG_dd` and `CIP_env`
+(the derivation's environment moves from `Dd` to `Dg = extr (ext Dd Vt k) Vr rk` and back when
+the generalized atoms avoid what the state's images' representatives mention), `nv_noqpr` and
+`PresI_nv`; and `gmT_inst_w`, the instance `gen_monoT` builds with its images named.
+
+Findings for the next stage.
+- No class premise on presences is needed: `nv Ta` makes `ps` hold under every substitution and
+  the generalized body has no presence atom.
+- The avoid-set `B` is the atoms of the images of the live set under `Sg`, rows included. After
+  the premise's run the images of the old live atoms avoid `Vt` through `SIg` (`pf`, `ps` of
+  `s1 x`), `er_ap_sub` and `SemW_F`; the context's atoms avoid it through `frozenE` and
+  `pin_ctx`. `sat` and `rkok` read representatives, so `sat_er_loc` is the move.
+- Blocker (DECISION NEEDED). `sch_leQ PQ` needs the comparison scheme's instance to be `PQ`.
+  The instance `gen_monoT` builds has images `ap_typ st' sr' (erT (sT S2 b))`, and `pf` of that
+  needs (i) `prf` of the derivation instance's row images, which `instAt` does not state
+  (`EvR` only), and (ii) `pf` of `erT (sT S2 b)` for live `b`, which `LiveG` does not carry.
+  Option A: `instAt` states `prf` of row images, and a `pf`-of-images clause joins `QS`/`SemW`
+  (fresh images are `PQ` already; the unifier's extension needs a lemma). Option B: weaken the
+  class to `EvT` and `lct 0` for scheme instances and prove `pf` of the run's instantiation
+  from its scheme's body. I would take A.
+- The `CIP` analogue of `CIT_frozen` (the derivation's context holds every atom the
+  representatives of the run context's images mention, over `sfixU`/`GPsP`) is still to write.
+- Item (c), the embedding of `ctyping` and `ptyping`, waits on the `let` case.
+
 ## 5. Staged PR plan
 
 Sizes are estimates in lines of Coq (Rust or YAML where stated), counting churn in
