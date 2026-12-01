@@ -142,3 +142,4 @@ GoatCompleteVarP.v
 GoatCompleteRewriteA.v
 GoatCompleteAbsPreds.v
 GoatCompleteBindA.v
+GoatCompleteArmA.v
