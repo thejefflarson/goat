@@ -1,0 +1,10 @@
+# Verus toolchain pins (sourced by install.sh; plain KEY=VALUE).
+# Release page: verus-lang/verus, tag release/0.2026.11.29.f823b28
+VERUS_TAG=release/0.2026.11.29.f823b28
+VERUS_VERSION=0.2026.11.29.f823b28
+# The rustc this Verus build links against (recorded in its version.json).
+VERUS_RUSTC=1.100.0
+VERUS_SHA256_arm64_macos=ba1f2414ad310b244e5ce69d92346cce69f63d03a3ebb74e452f5e064335e45d
+VERUS_SHA256_x86_macos=41e7fc6f9b479404c2b62eaaa3ba3ea818e0b5aa7841afb51cafc5419f2d989c
+VERUS_SHA256_arm64_linux=04d4734090552428266cf1b15435f0b604603c4b9ec02dbb1dd1120e62bc3e09
+VERUS_SHA256_x86_linux=1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16
