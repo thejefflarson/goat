@@ -38,6 +38,7 @@ Require Import Goat.GoatCompleteSchT.
 Require Import Goat.GoatCompleteSchQ.
 Require Import Goat.GoatCompleteCtxP.
 Require Import Goat.GoatCompleteNvU.
+Require Import Goat.GoatCompleteCtxW.
 Require Import Goat.GoatCompleteLetP.
 Require Import Goat.GoatCompleteLetM.
 Require Import Goat.GoatCompleteLetG.
@@ -269,4 +270,37 @@ Proof.
   - intros a Hin. exact (proj1 (Hfr a Hin)).
   - intros a Hin. exact (proj2 (Hfs a Hin)).
   - intros a Hin. exact (proj2 (Hfr a Hin)).
+Qed.
+
+(* ---- the derivation's environment of a generalizing [let]'s bound term ---- *)
+
+Definition LVt (Gd : ctx) (Tm T1 : typ) : atoms := AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm Gd)).
+Definition LVr (Gd : ctx) (Tm T1 : typ) : atoms := AtomSetImpl.diff (frv_typ T1) (frv_ctx (pin_ctx Tm Gd)).
+Definition LEnv (Dd : denv) (Gd : ctx) (Tm T1 : typ) (k : sort_fn) (rk : rkind_fn) : denv :=
+  extr (ext Dd (LVt Gd Tm T1) k) (LVr Gd Tm T1) rk.
+
+Lemma LiveG_EvT : forall L LR D Dd S, LiveG evA evA L LR D Dd S -> forall a, a `in` L -> EvT (sT S a).
+Proof. intros L LR D Dd S H a Ha. exact (proj1 (proj1 (proj2 (proj2 H))) a Ha). Qed.
+
+Lemma LiveG_EvR : forall L LR D Dd S, LiveG evA evA L LR D Dd S -> forall q, q `in` LR -> EvR (sR S q).
+Proof. intros L LR D Dd S H q Hq. exact (proj2 (proj1 (proj2 (proj2 H))) q Hq). Qed.
+
+Lemma GLiveP_ctx : forall L LR G, GLiveP L LR G -> ftv_ctx G [<=] L /\ frv_ctx G [<=] LR.
+Proof.
+  intros L LR G H. induction H as [|[x sc] G (H1 & H2) _ (IH1 & IH2)]; simpl.
+  - split; intros y Hy; exfalso; revert Hy; fsetdec.
+  - split; intros y Hy; apply AtomSetFacts.union_iff in Hy; destruct Hy as [Hy|Hy];
+      [ exact (H1 y Hy) | exact (IH1 y Hy) | exact (H2 y Hy) | exact (IH2 y Hy) ].
+Qed.
+
+Lemma apS_sfixS_fixed : forall sc S, (forall q, q `in` s_tq sc -> sT S q = typ_Var q) ->
+  (forall r, r `in` s_rq sc -> sR S r = row_Var r) -> apS (sfixS sc S) sc = apS S sc.
+Proof.
+  intros sc S Ht Hr. unfold apS. cbn [s_tq s_rq s_sk s_rk s_body]. f_equal. unfold apT. apply ap_typ_ext.
+  - intros a _. change (sT (sfixS sc S) a = sT S a). destruct (in_dec_set a (s_tq sc)) as [Hq|Hq].
+    + rewrite sfixS_tin by exact Hq. symmetry. exact (Ht a Hq).
+    + rewrite sfixS_tout by exact Hq. reflexivity.
+  - intros r _. change (sR (sfixS sc S) r = sR S r). destruct (in_dec_set r (s_rq sc)) as [Hq|Hq].
+    + rewrite sfixS_rin by exact Hq. symmetry. exact (Hr r Hq).
+    + rewrite sfixS_rout by exact Hq. reflexivity.
 Qed.
