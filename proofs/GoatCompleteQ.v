@@ -4,9 +4,10 @@
    [ctypingQ] is [ctyping] (GoatCompleteCore.v) over the fragment: the types a
    rule names are even and in the fragment ([PQ]), so a record is a legitimate
    premise or result type, and nothing in a rule mentions an absent entry or a
-   spread.  Contexts bind monotypes: a variable bound to a scheme belongs with
-   the generalizing [let], which this induction does not have.  [Av], the bound
-   the generalizing [let] reads, is not a parameter yet for the same reason.
+   spread.  A variable is read at an instance of the scheme its context binds
+   ([instQ], GoatCompleteSchQ.v), whose quantified presence atoms are sent to
+   [Unit].  The generalizing [let], and with it [Av], the bound it reads, is
+   not in the class: the stage 7.9f note of the plan says what it needs.
    Arithmetic asks that the operand type not be a record when the operator's
    sort is Numeric or Quot, as the fragment sends no such atom to a record
    (GoatCompleteRfRows.v, [NN]).
@@ -62,7 +63,7 @@ Require Import Stdlib.Lists.List.
 Import ListNotations.
 
 Inductive ctypingQ : denv -> ctx -> exp -> typ -> Prop :=
-  | CQ_Var : forall Dd Gd x T, uniq Gd -> binds x (sch_mono T) Gd -> ctypingQ Dd Gd (e_fvar_f x) T
+  | CQ_Var : forall Dd Gd x s T, uniq Gd -> binds x s Gd -> instQ PQ Dd T s -> ctypingQ Dd Gd (e_fvar_f x) T
   | CQ_Num : forall Dd Gd i T, sat Dd k_Literal T -> PQ T -> ctypingQ Dd Gd (e_num i) T
   | CQ_Dec : forall Dd Gd d, ctypingQ Dd Gd (e_dec d) typ_Float
   | CQ_True : forall Dd Gd, ctypingQ Dd Gd e_true typ_Bool
@@ -127,7 +128,7 @@ Theorem infer_complete_Q_mut :
 Proof.
   apply (ctypingQ_mutind (fun Dd Gd e T _ => QStmt Dd Gd e T) (fun Dd Gd fs R _ => QFields Dd Gd fs R)
            (fun Dd Gd w Ts T ars _ => ArmsStmt Dd Gd w Ts T ars)).
-  - intros Dd Gd x T Hu Hb. exact (Q_var Dd Gd x T Hu Hb).
+  - intros Dd Gd x s T Hu Hb Hi. exact (Q_var Dd Gd x s T Hu Hb Hi).
   - intros Dd Gd i T Hs HP. exact (Q_num Dd Gd i T Hs HP).
   - intros Dd Gd d. apply (Q_const Dd Gd (e_dec d) typ_Float typ_Float); [ intros D G n f; reflexivity | right; left; reflexivity | apply teq_refl ].
   - intros Dd Gd. apply (Q_const Dd Gd e_true typ_Bool typ_Bool); [ intros D G n f; reflexivity | right; right; left; reflexivity | apply teq_refl ].
@@ -168,8 +169,8 @@ Proof.
   pose proof (LOld_nil 0) as h3. pose proof LEv_empty as h5.
   pose proof (LiveG_empty evA evA d_any d_any sid) as h7. pose proof (GOkP_nil 0) as h8.
   pose proof (GLiveP_nil {} {}) as h9. pose proof (GPsP_nil sid) as h10.
-  pose proof (CIP_nil PQ d_any sid) as h11. pose proof (Forall_nil (fun b : atom * scheme => exists T, snd b = sch_mono T)) as h12.
-  exact (conj h1 (conj h2 (conj h3 (conj h3 (conj h5 (conj h5 (conj h7 (conj h8 (conj h9 (conj h10 (conj h11 h12))))))))))).
+  pose proof (CIP_nil PQ d_any sid) as h11.
+  exact (conj h1 (conj h2 (conj h3 (conj h3 (conj h5 (conj h5 (conj h7 (conj h8 (conj h9 (conj h10 h11)))))))))).
 Qed.
 
 (* A record literal is a derivation of the fragment, and its run is a [DoneQ]. *)
@@ -178,4 +179,15 @@ Example rec_literal_done : DoneQ {} {} d_any nil (e_rec (fs_cons 0 e_true fs_nil
 Proof.
   apply infer_complete_Q_closed. apply CQ_Rec; [ reflexivity | ].
   apply FQ_cons; [ apply CQ_True | apply FQ_nil ].
+Qed.
+
+(* A variable bound to a monotype is read at that type: [instQ_mono] is the
+   instance [CQ_Var] asks for. *)
+Example var_at_mono_deriv : forall x,
+  ctypingQ d_any ((x ~ sch_mono typ_Int) ++ nil) (e_fvar_f x) typ_Int.
+Proof.
+  intros x. apply (CQ_Var d_any _ x (sch_mono typ_Int) typ_Int).
+  - solve_uniq.
+  - apply binds_one; reflexivity.
+  - apply instQ_mono.
 Qed.

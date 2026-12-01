@@ -116,15 +116,13 @@ Lemma QS_bind : forall Dd Gd L LR D n Sg G x Ta T1,
   ps Sg Ta -> teq (apT Sg Ta) T1 ->
   QS Dd ((x ~ sch_mono T1) ++ Gd) L LR D n Sg ((x ~ sch_mono Ta) ++ G).
 Proof.
-  intros Dd Gd L LR D n Sg G x Ta T1 (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HM)
+  intros Dd Gd L LR D n Sg G x Ta T1 (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC)
     Hp Ha He Hl Hr Hps Ht.
   exact (conj Hd (conj Hrow (conj Hlo (conj Hlro (conj HLE (conj HRE (conj HLv
     (conj (GOkP_cons n x _ G (SOkP_mono n Ta Hp Ha He) HG)
     (conj (GLiveP_cons L LR x Ta G Hl Hr HGL)
     (conj (GPsP_cons_mono Sg x Ta G Hp Hps HPS)
-      (conj (CIP_cons PQ Dd Sg Gd G x T1 Ta HC Ht)
-            (@Forall_cons _ (fun b : atom * scheme => exists T, snd b = sch_mono T) (x, sch_mono Ta) G
-               (ex_intro _ Ta eq_refl) HM)))))))))))).
+      (CIP_cons PQ Dd Sg Gd G x T1 Ta HC Ht))))))))))).
 Qed.
 
 (* The unifier on two types over the state's live sets. *)

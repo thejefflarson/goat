@@ -8,9 +8,11 @@
    [instQ] adds them:
 
    - [PresI]: a quantified atom that stands for the presence of an entry of the
-     body is sent to [Unit] or [Bool].  The run's use of the scheme re-holds an
-     equation for each such entry ([rh_t], GoatHeld.v), and discharging it
-     reads the presence as one of the two.
+     body is sent to [Unit].  The run's use of the scheme re-holds an equation
+     for each such entry ([rh_t], GoatHeld.v), and the fragment states [ps] of
+     the run's type, so the entry must be present.  An instance that makes it
+     [Bool] is outside the class (it is the absent-entry line, paused); the
+     class does not infer that from conversion, it asks for it.
    - [NNI]: a quantified atom of sort [Numeric] or [Quot] is not sent to a
      record, which is the [NNL] clause of [LiveG] (GoatCompleteLive.v) for the
      fresh atom the run gives it.
@@ -149,7 +151,7 @@ Definition NNI (s : scheme) (st : tsub) : Prop :=
   forall a, a `in` s_tq s -> NQ (s_sk s a) -> forall R, st a <> typ_Record R.
 
 Definition PresI (s : scheme) (st : tsub) : Prop :=
-  forall a, a `in` s_tq s -> qprT a (s_body s) -> st a = typ_Unit \/ st a = typ_Bool.
+  forall a, a `in` s_tq s -> qprT a (s_body s) -> st a = typ_Unit.
 
 (* The images of an instance of [s], as [instT] states them. *)
 Definition instAt (Pt : typ -> Prop) (D : denv) (T : typ) (s : scheme) (st : tsub) (sr : rsub) : Prop :=

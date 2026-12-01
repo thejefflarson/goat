@@ -205,7 +205,7 @@ Lemma Q_arms_cons : forall Dd Gd w Ts0 T tg e rest,
 Proof.
   intros Dd Gd w Ts0 T tg e rest IH IHr L LR D n Sg G Tsr x res HQ HC Hx Hxf.
   assert (Hxe : x `notin` dom Gd `union` fv_exp e).
-  { pose proof HQ as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & HCIP & _).
+  { pose proof HQ as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & HCIP).
     rewrite (CIP_dom _ _ _ _ _ HCIP). simpl in Hxf. fsetdec. }
   pose proof (ArmsCtx_bind Dd Gd w Ts0 T L LR D n Sg G Tsr res tg x HQ HC) as HQb.
   destruct (DoneQ_inv _ _ _ _ _ _ _ _ _ (IH x Hxe L LR D n Sg _ HQb))

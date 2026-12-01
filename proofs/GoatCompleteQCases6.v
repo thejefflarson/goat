@@ -1,7 +1,9 @@
-(* Completeness of algorithm W, stage 7.9d: variables bound to monotypes,
-   conversion, projection and restriction (GoatCompleteQCases.v has the
-   machinery).  A variable bound to a scheme belongs with the generalizing
-   [let], which the induction does not yet have.  Axiom- and admit-free. *)
+(* Completeness of algorithm W, stages 7.9d and 7.9f: variables, conversion,
+   projection and restriction (GoatCompleteQCases.v has the machinery).  A
+   variable is read at an instance of the scheme the derivation's context binds
+   ([instQ], GoatCompleteSchQ.v): the run finds either a monotype there, whose
+   instance is the type itself, or a scheme, which [var_sch_doneQ]
+   (GoatCompleteVarP.v) instantiates.  Axiom- and admit-free. *)
 
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
@@ -38,20 +40,14 @@ Require Import Goat.GoatCompleteSchQ.
 Require Import Goat.GoatCompleteCtxP.
 Require Import Goat.GoatCompleteDoneQ.
 Require Import Goat.GoatCompleteRecs.
+Require Import Goat.GoatCompleteRehold.
+Require Import Goat.GoatCompleteVarP.
 Require Import Goat.GoatCompleteQKit.
 Require Import Goat.GoatCompleteQCases.
 Require Import Stdlib.Arith.Arith.
 Require Import Stdlib.micromega.Lia.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
-
-Lemma GMono_lookup : forall G x sc, GMono G -> lookup x G = Some sc -> exists T, sc = sch_mono T.
-Proof.
-  intros G x sc H. induction H as [|[y s0] G (T & HT) _ IH]; intros Hl; [ discriminate Hl | ].
-  cbn [lookup] in Hl. destruct (Atom.eq_dec x y) as [_|_].
-  - injection Hl as Hl. subst s0. exists T. exact HT.
-  - exact (IH Hl).
-Qed.
 
 Lemma GPsP_lookup : forall Sg G x sc, GPsP Sg G -> lookup x G = Some sc -> ps (sfixU sc Sg) (s_body sc).
 Proof.
@@ -85,26 +81,13 @@ Proof.
   - intros a Ha. simpl in Ha. fsetdec.
 Qed.
 
-Lemma Q_var : forall Dd Gd x T, uniq Gd -> binds x (sch_mono T) Gd -> QStmt Dd Gd (e_fvar_f x) T.
+(* The run's context binds the variable to a monotype. *)
+Lemma Q_var_monorun : forall Dd Gd L LR D n Sg G x T' T,
+  QS Dd Gd L LR D n Sg G -> lookup x G = Some (sch_mono T') -> teq (apT Sg T') T ->
+  DoneQ L LR Dd G (e_fvar_f x) D n Sg T.
 Proof.
-  intros Dd Gd x T Hu Hb L LR D n Sg G HQ.
-  pose proof HQ as (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HM).
-  destruct (CIP_lookup PQ Dd Sg Gd G x (sch_mono T) HC Hu Hb) as (sc & Hlk & Hrel).
-  destruct (GMono_lookup G x sc HM Hlk) as (T' & ->).
-  assert (Ht : teq (apT Sg T') T).
-  { destruct Hrel as [(T1 & T2 & E1 & E2 & Ht)|Hs].
-    - pose proof (f_equal s_body E1) as F1. pose proof (f_equal s_body E2) as F2. cbn [s_body sch_mono] in F1, F2.
-      subst T1 T2. exact Ht.
-    - unfold SchIP in Hs.
-      destruct (sch_leQ_inst PQ Dd _ _ T Hs (instQ_mono PQ Dd T)) as (T'' & Hi & Hte).
-      destruct Hi as (st & sr & (t1 & t2 & t3 & t4 & t5 & t6 & _) & _).
-      assert (HE : T'' = apT (sfixS (sch_mono T') Sg) T').
-      { apply (inst_mono_eq Dd). exists st, sr. exact (conj t1 (conj t2 (conj t3 (conj t4 (conj t5 t6))))). }
-      assert (Hap : apT (sfixS (sch_mono T') Sg) T' = apT Sg T').
-      { unfold apT. apply ap_typ_ext.
-        - intros a _. change (sT (sfixS (sch_mono T') Sg) a = sT Sg a). apply sfixS_tout. simpl. fsetdec.
-        - intros r _. change (sR (sfixS (sch_mono T') Sg) r = sR Sg r). apply sfixS_rout. simpl. fsetdec. }
-      rewrite HE, Hap in Hte. apply teq_sym. exact Hte. }
+  intros Dd Gd L LR D n Sg G x T' T HQ Hlk Ht.
+  pose proof HQ as (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC).
   pose proof (GOkP_lookup n G x _ HG Hlk) as Hso.
   destruct (SOkP_mono_inv n T' Hso) as (Hp & Ha).
   pose proof (SOkP_mono_ev n T' Hso) as He.
@@ -121,6 +104,36 @@ Proof.
   - exact (SemW_id evA evA L LR Dd Sg D n Hd Hrow Hlo Hlro HLv).
   - exact (FrQ_pack _ _ _ _ _ _ (conj Hp (conj Ha (conj Hps (conj He (LiveG_mono _ _ _ _ _ _ _ _ _ Hf' Hr' HLv)))))
              (FrQ_heqs_nil _ _ _ _)).
+Qed.
+
+(* The run's context binds the variable to a scheme the derivation's compares
+   with: the instance the derivation reads is convertible to an instance of the
+   comparison scheme, which [var_sch_doneQ] reads off the run. *)
+Lemma Q_var_sch : forall Dd Gd L LR D n Sg G x s sc T,
+  QS Dd Gd L LR D n Sg G -> lookup x G = Some sc -> SchIP PQ Dd Sg s sc -> instQ PQ Dd T s ->
+  DoneQ L LR Dd G (e_fvar_f x) D n Sg T.
+Proof.
+  intros Dd Gd L LR D n Sg G x s sc T HQ Hlk Hs Hi.
+  pose proof HQ as (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC).
+  destruct (sch_leQ_inst PQ Dd _ _ T Hs Hi) as (T'' & Hi2 & Hte).
+  destruct (instQ_cls PQ Dd T'' sc Sg Hi2) as (st & sr & (t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8) & HRK & HNN & HPI).
+  cbn [apS s_tq s_rq s_sk s_rk s_body] in t1, t2, t3, t4, t5, t7, t8.
+  refine (var_sch_doneQ PQ L LR Dd D G n Sg x sc st sr T (fun X H => proj1 H) Hd Hrow Hlo Hlro HLv HG HGL Hlk
+            (GPsP_lookup Sg G x _ HPS Hlk) HRK HNN HPI t1 t2 t4 t5 t7 t8 _).
+  rewrite t3 in Hte. exact Hte.
+Qed.
+
+Lemma Q_var : forall Dd Gd x s T, uniq Gd -> binds x s Gd -> instQ PQ Dd T s -> QStmt Dd Gd (e_fvar_f x) T.
+Proof.
+  intros Dd Gd x s T Hu Hb Hi L LR D n Sg G HQ.
+  pose proof HQ as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & HC).
+  destruct (CIP_lookup PQ Dd Sg Gd G x s HC Hu Hb) as (sc & Hlk & [(T1 & T0 & E1 & E2 & Ht)|Hs]).
+  - subst s sc.
+    assert (HT : T = T1).
+    { destruct (instQ_instT PQ Dd T _ Hi) as (st & sr & t1 & t2 & t3 & t4 & t5 & t6 & _).
+      exact (inst_mono_eq Dd T T1 (ex_intro _ st (ex_intro _ sr (conj t1 (conj t2 (conj t3 (conj t4 (conj t5 t6)))))))). }
+    subst T. exact (Q_var_monorun Dd Gd L LR D n Sg G x T0 T1 HQ Hlk Ht).
+  - exact (Q_var_sch Dd Gd L LR D n Sg G x s sc T HQ Hlk Hs Hi).
 Qed.
 
 Lemma Q_conv : forall Dd Gd e T T', QStmt Dd Gd e T -> teq T T' -> QStmt Dd Gd e T'.
