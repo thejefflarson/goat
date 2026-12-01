@@ -32,12 +32,12 @@ Arguments Core_result_Result_Ok { _ } { _ }.
 Arguments Core_result_Result_Err { _ } { _ }.
 
 (** [goat_unify::NodeId]
-    Source: 'unify/src/lib.rs', lines 18:0-18:27
+    Source: 'unify/src/lib.rs', lines 26:0-26:27
     Visibility: public *)
 Definition NodeId_t : Type := u32.
 
 (** [goat_unify::{impl core::clone::Clone for goat_unify::NodeId}::clone]:
-    Source: 'unify/src/lib.rs', lines 16:9-16:14
+    Source: 'unify/src/lib.rs', lines 24:9-24:14
     Visibility: public *)
 Definition NodeId_Insts_CoreCloneClone_clone
   (self : NodeId_t) : result NodeId_t :=
@@ -45,25 +45,25 @@ Definition NodeId_Insts_CoreCloneClone_clone
 .
 
 (** Trait implementation: [goat_unify::{impl core::clone::Clone for goat_unify::NodeId}]
-    Source: 'unify/src/lib.rs', lines 16:9-16:14 *)
+    Source: 'unify/src/lib.rs', lines 24:9-24:14 *)
 Definition NodeId_Insts_CoreCloneClone : core_clone_Clone NodeId_t := {|
   core_clone_Clone_clone := NodeId_Insts_CoreCloneClone_clone;
   core_clone_Clone_clone_from := fun _ y => Ok y;
 |}.
 
 (** Trait implementation: [goat_unify::{impl core::marker::Copy for goat_unify::NodeId}]
-    Source: 'unify/src/lib.rs', lines 16:16-16:20 *)
+    Source: 'unify/src/lib.rs', lines 24:16-24:20 *)
 Definition NodeId_Insts_CoreMarkerCopy : core_marker_Copy NodeId_t := {|
   cloneInst := NodeId_Insts_CoreCloneClone;
 |}.
 
 (** [goat_unify::VarId]
-    Source: 'unify/src/lib.rs', lines 22:0-22:26
+    Source: 'unify/src/lib.rs', lines 30:0-30:26
     Visibility: public *)
 Definition VarId_t : Type := u32.
 
 (** [goat_unify::{impl core::clone::Clone for goat_unify::VarId}::clone]:
-    Source: 'unify/src/lib.rs', lines 20:9-20:14
+    Source: 'unify/src/lib.rs', lines 28:9-28:14
     Visibility: public *)
 Definition VarId_Insts_CoreCloneClone_clone
   (self : VarId_t) : result VarId_t :=
@@ -71,25 +71,25 @@ Definition VarId_Insts_CoreCloneClone_clone
 .
 
 (** Trait implementation: [goat_unify::{impl core::clone::Clone for goat_unify::VarId}]
-    Source: 'unify/src/lib.rs', lines 20:9-20:14 *)
+    Source: 'unify/src/lib.rs', lines 28:9-28:14 *)
 Definition VarId_Insts_CoreCloneClone : core_clone_Clone VarId_t := {|
   core_clone_Clone_clone := VarId_Insts_CoreCloneClone_clone;
   core_clone_Clone_clone_from := fun _ y => Ok y;
 |}.
 
 (** Trait implementation: [goat_unify::{impl core::marker::Copy for goat_unify::VarId}]
-    Source: 'unify/src/lib.rs', lines 20:16-20:20 *)
+    Source: 'unify/src/lib.rs', lines 28:16-28:20 *)
 Definition VarId_Insts_CoreMarkerCopy : core_marker_Copy VarId_t := {|
   cloneInst := VarId_Insts_CoreCloneClone;
 |}.
 
 (** [goat_unify::Label]
-    Source: 'unify/src/lib.rs', lines 26:0-26:26
+    Source: 'unify/src/lib.rs', lines 34:0-34:26
     Visibility: public *)
 Definition Label_t : Type := u32.
 
 (** [goat_unify::{impl core::clone::Clone for goat_unify::Label}::clone]:
-    Source: 'unify/src/lib.rs', lines 24:9-24:14
+    Source: 'unify/src/lib.rs', lines 32:9-32:14
     Visibility: public *)
 Definition Label_Insts_CoreCloneClone_clone
   (self : Label_t) : result Label_t :=
@@ -97,45 +97,45 @@ Definition Label_Insts_CoreCloneClone_clone
 .
 
 (** Trait implementation: [goat_unify::{impl core::clone::Clone for goat_unify::Label}]
-    Source: 'unify/src/lib.rs', lines 24:9-24:14 *)
+    Source: 'unify/src/lib.rs', lines 32:9-32:14 *)
 Definition Label_Insts_CoreCloneClone : core_clone_Clone Label_t := {|
   core_clone_Clone_clone := Label_Insts_CoreCloneClone_clone;
   core_clone_Clone_clone_from := fun _ y => Ok y;
 |}.
 
 (** Trait implementation: [goat_unify::{impl core::marker::Copy for goat_unify::Label}]
-    Source: 'unify/src/lib.rs', lines 24:16-24:20 *)
+    Source: 'unify/src/lib.rs', lines 32:16-32:20 *)
 Definition Label_Insts_CoreMarkerCopy : core_marker_Copy Label_t := {|
   cloneInst := Label_Insts_CoreCloneClone;
 |}.
 
 (** [goat_unify::Mark]
-    Source: 'unify/src/lib.rs', lines 31:0-31:25
+    Source: 'unify/src/lib.rs', lines 39:0-39:25
     Visibility: public *)
 Definition Mark_t : Type := u32.
 
 (** [goat_unify::{impl core::clone::Clone for goat_unify::Mark}::clone]:
-    Source: 'unify/src/lib.rs', lines 29:9-29:14
+    Source: 'unify/src/lib.rs', lines 37:9-37:14
     Visibility: public *)
 Definition Mark_Insts_CoreCloneClone_clone (self : Mark_t) : result Mark_t :=
   Ok self
 .
 
 (** Trait implementation: [goat_unify::{impl core::clone::Clone for goat_unify::Mark}]
-    Source: 'unify/src/lib.rs', lines 29:9-29:14 *)
+    Source: 'unify/src/lib.rs', lines 37:9-37:14 *)
 Definition Mark_Insts_CoreCloneClone : core_clone_Clone Mark_t := {|
   core_clone_Clone_clone := Mark_Insts_CoreCloneClone_clone;
   core_clone_Clone_clone_from := fun _ y => Ok y;
 |}.
 
 (** Trait implementation: [goat_unify::{impl core::marker::Copy for goat_unify::Mark}]
-    Source: 'unify/src/lib.rs', lines 29:16-29:20 *)
+    Source: 'unify/src/lib.rs', lines 37:16-37:20 *)
 Definition Mark_Insts_CoreMarkerCopy : core_marker_Copy Mark_t := {|
   cloneInst := Mark_Insts_CoreCloneClone;
 |}.
 
 (** [goat_unify::Base]
-    Source: 'unify/src/lib.rs', lines 35:0-40:1
+    Source: 'unify/src/lib.rs', lines 43:0-48:1
     Visibility: public *)
 Inductive Base_t :=
 | Base_Int : Base_t
@@ -145,27 +145,27 @@ Inductive Base_t :=
 .
 
 (** [goat_unify::{impl core::clone::Clone for goat_unify::Base}::clone]:
-    Source: 'unify/src/lib.rs', lines 33:9-33:14
+    Source: 'unify/src/lib.rs', lines 41:9-41:14
     Visibility: public *)
 Definition Base_Insts_CoreCloneClone_clone (self : Base_t) : result Base_t :=
   Ok self
 .
 
 (** Trait implementation: [goat_unify::{impl core::clone::Clone for goat_unify::Base}]
-    Source: 'unify/src/lib.rs', lines 33:9-33:14 *)
+    Source: 'unify/src/lib.rs', lines 41:9-41:14 *)
 Definition Base_Insts_CoreCloneClone : core_clone_Clone Base_t := {|
   core_clone_Clone_clone := Base_Insts_CoreCloneClone_clone;
   core_clone_Clone_clone_from := fun _ y => Ok y;
 |}.
 
 (** Trait implementation: [goat_unify::{impl core::marker::Copy for goat_unify::Base}]
-    Source: 'unify/src/lib.rs', lines 33:16-33:20 *)
+    Source: 'unify/src/lib.rs', lines 41:16-41:20 *)
 Definition Base_Insts_CoreMarkerCopy : core_marker_Copy Base_t := {|
   cloneInst := Base_Insts_CoreCloneClone;
 |}.
 
 (** [goat_unify::same_base]:
-    Source: 'unify/src/lib.rs', lines 42:0-53:1 *)
+    Source: 'unify/src/lib.rs', lines 50:0-61:1 *)
 Definition same_base (x : Base_t) (y : Base_t) : result bool :=
   match x with
   | Base_Int =>
@@ -200,32 +200,32 @@ Definition same_base (x : Base_t) (y : Base_t) : result bool :=
 .
 
 (** [goat_unify::Sort]
-    Source: 'unify/src/lib.rs', lines 58:0-61:1
+    Source: 'unify/src/lib.rs', lines 66:0-69:1
     Visibility: public *)
 Inductive Sort_t := | Sort_Any : Sort_t | Sort_Eq : Sort_t.
 
 (** [goat_unify::{impl core::clone::Clone for goat_unify::Sort}::clone]:
-    Source: 'unify/src/lib.rs', lines 56:9-56:14
+    Source: 'unify/src/lib.rs', lines 64:9-64:14
     Visibility: public *)
 Definition Sort_Insts_CoreCloneClone_clone (self : Sort_t) : result Sort_t :=
   Ok self
 .
 
 (** Trait implementation: [goat_unify::{impl core::clone::Clone for goat_unify::Sort}]
-    Source: 'unify/src/lib.rs', lines 56:9-56:14 *)
+    Source: 'unify/src/lib.rs', lines 64:9-64:14 *)
 Definition Sort_Insts_CoreCloneClone : core_clone_Clone Sort_t := {|
   core_clone_Clone_clone := Sort_Insts_CoreCloneClone_clone;
   core_clone_Clone_clone_from := fun _ y => Ok y;
 |}.
 
 (** Trait implementation: [goat_unify::{impl core::marker::Copy for goat_unify::Sort}]
-    Source: 'unify/src/lib.rs', lines 56:16-56:20 *)
+    Source: 'unify/src/lib.rs', lines 64:16-64:20 *)
 Definition Sort_Insts_CoreMarkerCopy : core_marker_Copy Sort_t := {|
   cloneInst := Sort_Insts_CoreCloneClone;
 |}.
 
 (** [goat_unify::Node]
-    Source: 'unify/src/lib.rs', lines 65:0-76:1
+    Source: 'unify/src/lib.rs', lines 73:0-84:1
     Visibility: public *)
 Inductive Node_t :=
 | Node_Base : Base_t -> Node_t
@@ -239,27 +239,27 @@ Inductive Node_t :=
 .
 
 (** [goat_unify::{impl core::clone::Clone for goat_unify::Node}::clone]:
-    Source: 'unify/src/lib.rs', lines 63:9-63:14
+    Source: 'unify/src/lib.rs', lines 71:9-71:14
     Visibility: public *)
 Definition Node_Insts_CoreCloneClone_clone (self : Node_t) : result Node_t :=
   Ok self
 .
 
 (** Trait implementation: [goat_unify::{impl core::clone::Clone for goat_unify::Node}]
-    Source: 'unify/src/lib.rs', lines 63:9-63:14 *)
+    Source: 'unify/src/lib.rs', lines 71:9-71:14 *)
 Definition Node_Insts_CoreCloneClone : core_clone_Clone Node_t := {|
   core_clone_Clone_clone := Node_Insts_CoreCloneClone_clone;
   core_clone_Clone_clone_from := fun _ y => Ok y;
 |}.
 
 (** Trait implementation: [goat_unify::{impl core::marker::Copy for goat_unify::Node}]
-    Source: 'unify/src/lib.rs', lines 63:16-63:20 *)
+    Source: 'unify/src/lib.rs', lines 71:16-71:20 *)
 Definition Node_Insts_CoreMarkerCopy : core_marker_Copy Node_t := {|
   cloneInst := Node_Insts_CoreCloneClone;
 |}.
 
 (** [goat_unify::UnifyError]
-    Source: 'unify/src/lib.rs', lines 80:0-86:1
+    Source: 'unify/src/lib.rs', lines 88:0-94:1
     Visibility: public *)
 Inductive UnifyError_t :=
 | UnifyError_Mismatch : NodeId_t -> NodeId_t -> UnifyError_t
@@ -270,7 +270,7 @@ Inductive UnifyError_t :=
 .
 
 (** [goat_unify::{impl core::clone::Clone for goat_unify::UnifyError}::clone]:
-    Source: 'unify/src/lib.rs', lines 78:9-78:14
+    Source: 'unify/src/lib.rs', lines 86:9-86:14
     Visibility: public *)
 Definition UnifyError_Insts_CoreCloneClone_clone
   (self : UnifyError_t) : result UnifyError_t :=
@@ -278,7 +278,7 @@ Definition UnifyError_Insts_CoreCloneClone_clone
 .
 
 (** Trait implementation: [goat_unify::{impl core::clone::Clone for goat_unify::UnifyError}]
-    Source: 'unify/src/lib.rs', lines 78:9-78:14 *)
+    Source: 'unify/src/lib.rs', lines 86:9-86:14 *)
 Definition UnifyError_Insts_CoreCloneClone : core_clone_Clone UnifyError_t
   := {|
   core_clone_Clone_clone := UnifyError_Insts_CoreCloneClone_clone;
@@ -286,14 +286,14 @@ Definition UnifyError_Insts_CoreCloneClone : core_clone_Clone UnifyError_t
 |}.
 
 (** Trait implementation: [goat_unify::{impl core::marker::Copy for goat_unify::UnifyError}]
-    Source: 'unify/src/lib.rs', lines 78:16-78:20 *)
+    Source: 'unify/src/lib.rs', lines 86:16-86:20 *)
 Definition UnifyError_Insts_CoreMarkerCopy : core_marker_Copy UnifyError_t
   := {|
   cloneInst := UnifyError_Insts_CoreCloneClone;
 |}.
 
 (** [goat_unify::Failure]
-    Source: 'unify/src/lib.rs', lines 92:0-95:1
+    Source: 'unify/src/lib.rs', lines 100:0-103:1
     Visibility: public *)
 Record Failure_t :=
 mkFailure_t {
@@ -302,7 +302,7 @@ mkFailure_t {
 .
 
 (** [goat_unify::{impl core::clone::Clone for goat_unify::Failure}::clone]:
-    Source: 'unify/src/lib.rs', lines 90:9-90:14
+    Source: 'unify/src/lib.rs', lines 98:9-98:14
     Visibility: public *)
 Definition Failure_Insts_CoreCloneClone_clone
   (self : Failure_t) : result Failure_t :=
@@ -310,27 +310,56 @@ Definition Failure_Insts_CoreCloneClone_clone
 .
 
 (** Trait implementation: [goat_unify::{impl core::clone::Clone for goat_unify::Failure}]
-    Source: 'unify/src/lib.rs', lines 90:9-90:14 *)
+    Source: 'unify/src/lib.rs', lines 98:9-98:14 *)
 Definition Failure_Insts_CoreCloneClone : core_clone_Clone Failure_t := {|
   core_clone_Clone_clone := Failure_Insts_CoreCloneClone_clone;
   core_clone_Clone_clone_from := fun _ y => Ok y;
 |}.
 
 (** Trait implementation: [goat_unify::{impl core::marker::Copy for goat_unify::Failure}]
-    Source: 'unify/src/lib.rs', lines 90:16-90:20 *)
+    Source: 'unify/src/lib.rs', lines 98:16-98:20 *)
 Definition Failure_Insts_CoreMarkerCopy : core_marker_Copy Failure_t := {|
   cloneInst := Failure_Insts_CoreCloneClone;
 |}.
 
+(** [goat_unify::Field]
+    Source: 'unify/src/lib.rs', lines 107:0-111:1 *)
+Record Field_t :=
+mkField_t {
+  field_label : Label_t; field_ty : NodeId_t; field_pres : NodeId_t;
+}
+.
+
+(** [goat_unify::{impl core::clone::Clone for goat_unify::Field}::clone]:
+    Source: 'unify/src/lib.rs', lines 106:9-106:14
+    Visibility: public *)
+Definition Field_Insts_CoreCloneClone_clone
+  (self : Field_t) : result Field_t :=
+  Ok self
+.
+
+(** Trait implementation: [goat_unify::{impl core::clone::Clone for goat_unify::Field}]
+    Source: 'unify/src/lib.rs', lines 106:9-106:14 *)
+Definition Field_Insts_CoreCloneClone : core_clone_Clone Field_t := {|
+  core_clone_Clone_clone := Field_Insts_CoreCloneClone_clone;
+  core_clone_Clone_clone_from := fun _ y => Ok y;
+|}.
+
+(** Trait implementation: [goat_unify::{impl core::marker::Copy for goat_unify::Field}]
+    Source: 'unify/src/lib.rs', lines 106:16-106:20 *)
+Definition Field_Insts_CoreMarkerCopy : core_marker_Copy Field_t := {|
+  cloneInst := Field_Insts_CoreCloneClone;
+|}.
+
 (** [goat_unify::TrailEntry]
-    Source: 'unify/src/lib.rs', lines 99:0-102:1 *)
+    Source: 'unify/src/lib.rs', lines 115:0-118:1 *)
 Inductive TrailEntry_t :=
 | TrailEntry_Bound : VarId_t -> TrailEntry_t
 | TrailEntry_MadeEq : VarId_t -> TrailEntry_t
 .
 
 (** [goat_unify::{impl core::clone::Clone for goat_unify::TrailEntry}::clone]:
-    Source: 'unify/src/lib.rs', lines 97:9-97:14
+    Source: 'unify/src/lib.rs', lines 113:9-113:14
     Visibility: public *)
 Definition TrailEntry_Insts_CoreCloneClone_clone
   (self : TrailEntry_t) : result TrailEntry_t :=
@@ -338,7 +367,7 @@ Definition TrailEntry_Insts_CoreCloneClone_clone
 .
 
 (** Trait implementation: [goat_unify::{impl core::clone::Clone for goat_unify::TrailEntry}]
-    Source: 'unify/src/lib.rs', lines 97:9-97:14 *)
+    Source: 'unify/src/lib.rs', lines 113:9-113:14 *)
 Definition TrailEntry_Insts_CoreCloneClone : core_clone_Clone TrailEntry_t
   := {|
   core_clone_Clone_clone := TrailEntry_Insts_CoreCloneClone_clone;
@@ -346,19 +375,19 @@ Definition TrailEntry_Insts_CoreCloneClone : core_clone_Clone TrailEntry_t
 |}.
 
 (** Trait implementation: [goat_unify::{impl core::marker::Copy for goat_unify::TrailEntry}]
-    Source: 'unify/src/lib.rs', lines 97:16-97:20 *)
+    Source: 'unify/src/lib.rs', lines 113:16-113:20 *)
 Definition TrailEntry_Insts_CoreMarkerCopy : core_marker_Copy TrailEntry_t
   := {|
   cloneInst := TrailEntry_Insts_CoreCloneClone;
 |}.
 
 (** [goat_unify::DEFAULT_FUEL]
-    Source: 'unify/src/lib.rs', lines 104:0-104:37
+    Source: 'unify/src/lib.rs', lines 120:0-120:37
     Visibility: public *)
 Definition dEFAULT_FUEL : u32 := 10000%u32.
 
 (** [goat_unify::Store]
-    Source: 'unify/src/lib.rs', lines 106:0-118:1
+    Source: 'unify/src/lib.rs', lines 122:0-134:1
     Visibility: public *)
 Record Store_t :=
 mkStore_t {
@@ -375,15 +404,114 @@ mkStore_t {
 .
 
 (** [goat_unify::check_room]:
-    Source: 'unify/src/lib.rs', lines 435:0-441:1 *)
+    Source: 'unify/src/lib.rs', lines 488:0-494:1 *)
 Definition check_room (len : usize) : result unit :=
   i <- scalar_cast U32 Usize core_num_U32_MAX;
   room <- if len s< i then Ok (Some tt) else Ok None;
   core_option_Option_unwrap room
 .
 
+(** [goat_unify::sort_fields]: loop body 1:
+    Source: 'unify/src/lib.rs', lines 1:0-504:9 *)
+Definition sort_fields_loop0_loop0_body
+  (n : nat) (fields : alloc_vec_Vec Field_t) (f : Field_t) (j : usize) :
+  result (control_flow ((alloc_vec_Vec Field_t) * Field_t * usize)
+    ((alloc_vec_Vec Field_t) * Field_t * usize))
+  :=
+  if j s> 0%usize
+  then (
+    i <- usize_sub j 1%usize;
+    f1 <-
+      alloc_vec_Vec_index (core_slice_index_SliceIndexUsizeSliceInst Field_t)
+        fields i;
+    let i1 := f1.(field_label) in
+    let i2 := f.(field_label) in
+    if i1 s> i2
+    then (
+      f2 <-
+        alloc_vec_Vec_index (core_slice_index_SliceIndexUsizeSliceInst Field_t)
+          fields i;
+      p <-
+        alloc_vec_Vec_index_mut (core_slice_index_SliceIndexUsizeSliceInst
+          Field_t) fields j;
+      let (_, index_mut_back) := p in
+      let fields1 := index_mut_back f2 in
+      Ok (Cont (fields1,
+        {|
+          field_label := f.(field_label);
+          field_ty := f.(field_ty);
+          field_pres := f.(field_pres)
+        |}, i)))
+    else
+      Ok (Done (fields,
+        {|
+          field_label := f.(field_label);
+          field_ty := f.(field_ty);
+          field_pres := f.(field_pres)
+        |}, j)))
+  else Ok (Done (fields, f, j))
+.
+
+(** [goat_unify::sort_fields]: loop 1:
+    Source: 'unify/src/lib.rs', lines 1:0-504:9 *)
+Definition sort_fields_loop0_loop0
+  (n : nat) (fields : alloc_vec_Vec Field_t) (f : Field_t) (j : usize) :
+  result ((alloc_vec_Vec Field_t) * Field_t * usize)
+  :=
+  loop n
+    (fun '(fields1, f1, j1) =>
+      sort_fields_loop0_loop0_body n fields1 f1 j1)
+    (fields, f, j)
+.
+
+(** [goat_unify::sort_fields]: loop body 0:
+    Source: 'unify/src/lib.rs', lines 1:0-507:5 *)
+Definition sort_fields_loop0_body
+  (n : nat) (fields : alloc_vec_Vec Field_t) (i : usize) :
+  result (control_flow ((alloc_vec_Vec Field_t) * usize) (alloc_vec_Vec
+    Field_t))
+  :=
+  let i1 := alloc_vec_Vec_len fields in
+  if i s< i1
+  then (
+    f <-
+      alloc_vec_Vec_index (core_slice_index_SliceIndexUsizeSliceInst Field_t)
+        fields i;
+    t <- sort_fields_loop0_loop0 n fields f i;
+    let '(fields1, f1, j) := t in
+    p <-
+      alloc_vec_Vec_index_mut (core_slice_index_SliceIndexUsizeSliceInst
+        Field_t) fields1 j;
+    let (_, index_mut_back) := p in
+    i2 <- usize_add i 1%usize;
+    let fields2 := index_mut_back f1 in
+    Ok (Cont (fields2, i2)))
+  else Ok (Done fields)
+.
+
+(** [goat_unify::sort_fields]: loop 0:
+    Source: 'unify/src/lib.rs', lines 1:0-507:5 *)
+Definition sort_fields_loop0
+  (n : nat) (fields : alloc_vec_Vec Field_t) (i : usize) :
+  result (alloc_vec_Vec Field_t)
+  :=
+  loop n
+    (fun '(fields1, i1) =>
+      sort_fields_loop0_body n fields1 i1)
+    (fields, i)
+.
+
+(** [goat_unify::sort_fields]:
+    Source: 'unify/src/lib.rs', lines 496:0-509:1 *)
+Definition sort_fields
+  (n : nat) (fields : alloc_vec_Vec Field_t) :
+  result (alloc_vec_Vec Field_t)
+  :=
+  sort_fields_loop0 n fields 1%usize
+.
+
 (** [goat_unify::{goat_unify::Store}::new]:
-    Source: 'unify/src/lib.rs', lines 450:4-465:5
+    Source: 'unify/src/lib.rs', lines 518:4-533:5
     Visibility: public *)
 Definition store_new : result Store_t :=
   let y := array_to_slice (mk_array 2%usize [ Node_PresYes; Node_PresNo ]) in
@@ -403,21 +531,21 @@ Definition store_new : result Store_t :=
 .
 
 (** [goat_unify::{impl core::default::Default for goat_unify::Store}::default]:
-    Source: 'unify/src/lib.rs', lines 444:4-446:5
+    Source: 'unify/src/lib.rs', lines 512:4-514:5
     Visibility: public *)
 Definition Store_Insts_CoreDefaultDefault_default : result Store_t :=
   store_new
 .
 
 (** Trait implementation: [goat_unify::{impl core::default::Default for goat_unify::Store}]
-    Source: 'unify/src/lib.rs', lines 443:0-447:1 *)
+    Source: 'unify/src/lib.rs', lines 511:0-515:1 *)
 Definition Store_Insts_CoreDefaultDefault : core_default_Default_t Store_t
   := {|
   core_default_Default_t_default := Store_Insts_CoreDefaultDefault_default;
 |}.
 
 (** [goat_unify::{goat_unify::Store}::push]:
-    Source: 'unify/src/lib.rs', lines 467:4-487:5 *)
+    Source: 'unify/src/lib.rs', lines 535:4-560:5 *)
 Definition store_push
   (self : Store_t) (node : Node_t) : result (NodeId_t * Store_t) :=
   let i := alloc_vec_Vec_len self.(store_nodes) in
@@ -440,7 +568,7 @@ Definition store_push
 .
 
 (** [goat_unify::{goat_unify::Store}::node]:
-    Source: 'unify/src/lib.rs', lines 489:4-498:5
+    Source: 'unify/src/lib.rs', lines 562:4-571:5
     Visibility: public *)
 Definition store_node (self : Store_t) (id : NodeId_t) : result Node_t :=
   i <- scalar_cast U32 Usize id;
@@ -449,7 +577,7 @@ Definition store_node (self : Store_t) (id : NodeId_t) : result Node_t :=
 .
 
 (** [goat_unify::{goat_unify::Store}::sort]:
-    Source: 'unify/src/lib.rs', lines 500:4-508:5
+    Source: 'unify/src/lib.rs', lines 573:4-581:5
     Visibility: public *)
 Definition store_sort (self : Store_t) (var : VarId_t) : result Sort_t :=
   i <- scalar_cast U32 Usize var;
@@ -458,7 +586,7 @@ Definition store_sort (self : Store_t) (var : VarId_t) : result Sort_t :=
 .
 
 (** [goat_unify::{goat_unify::Store}::fresh_var]:
-    Source: 'unify/src/lib.rs', lines 510:4-530:5
+    Source: 'unify/src/lib.rs', lines 583:4-608:5
     Visibility: public *)
 Definition store_fresh_var
   (self : Store_t) (sort : Sort_t) : result (NodeId_t * Store_t) :=
@@ -486,7 +614,7 @@ Definition store_fresh_var
 .
 
 (** [goat_unify::{goat_unify::Store}::base]:
-    Source: 'unify/src/lib.rs', lines 532:4-542:5
+    Source: 'unify/src/lib.rs', lines 610:4-620:5
     Visibility: public *)
 Definition store_base
   (self : Store_t) (base : Base_t) : result (NodeId_t * Store_t) :=
@@ -494,7 +622,7 @@ Definition store_base
 .
 
 (** [goat_unify::{goat_unify::Store}::fun]:
-    Source: 'unify/src/lib.rs', lines 544:4-556:5
+    Source: 'unify/src/lib.rs', lines 622:4-634:5
     Visibility: public *)
 Definition store_fun
   (self : Store_t) (arg : NodeId_t) (ret : NodeId_t) :
@@ -504,7 +632,7 @@ Definition store_fun
 .
 
 (** [goat_unify::{goat_unify::Store}::record]:
-    Source: 'unify/src/lib.rs', lines 558:4-569:5
+    Source: 'unify/src/lib.rs', lines 636:4-647:5
     Visibility: public *)
 Definition store_record
   (self : Store_t) (row : NodeId_t) : result (NodeId_t * Store_t) :=
@@ -512,28 +640,28 @@ Definition store_record
 .
 
 (** [goat_unify::{goat_unify::Store}::row_empty]:
-    Source: 'unify/src/lib.rs', lines 571:4-581:5
+    Source: 'unify/src/lib.rs', lines 649:4-659:5
     Visibility: public *)
 Definition store_row_empty (self : Store_t) : result (NodeId_t * Store_t) :=
   store_push self Node_RowEmpty
 .
 
 (** [goat_unify::{goat_unify::Store}::pres_yes]:
-    Source: 'unify/src/lib.rs', lines 583:4-591:5
+    Source: 'unify/src/lib.rs', lines 661:4-669:5
     Visibility: public *)
 Definition store_pres_yes (self : Store_t) : result NodeId_t :=
   Ok self.(store_yes)
 .
 
 (** [goat_unify::{goat_unify::Store}::pres_no]:
-    Source: 'unify/src/lib.rs', lines 593:4-601:5
+    Source: 'unify/src/lib.rs', lines 671:4-679:5
     Visibility: public *)
 Definition store_pres_no (self : Store_t) : result NodeId_t :=
   Ok self.(store_no)
 .
 
 (** [goat_unify::{goat_unify::Store}::row_cons]:
-    Source: 'unify/src/lib.rs', lines 603:4-616:5
+    Source: 'unify/src/lib.rs', lines 681:4-694:5
     Visibility: public *)
 Definition store_row_cons
   (self : Store_t) (label : Label_t) (ty : NodeId_t) (pres : NodeId_t)
@@ -544,7 +672,7 @@ Definition store_row_cons
 .
 
 (** [goat_unify::{goat_unify::Store}::row_field]:
-    Source: 'unify/src/lib.rs', lines 619:4-632:5
+    Source: 'unify/src/lib.rs', lines 697:4-710:5
     Visibility: public *)
 Definition store_row_field
   (self : Store_t) (label : Label_t) (ty : NodeId_t) (rest : NodeId_t) :
@@ -554,7 +682,7 @@ Definition store_row_field
 .
 
 (** [goat_unify::{goat_unify::Store}::row_maybe]:
-    Source: 'unify/src/lib.rs', lines 635:4-647:5
+    Source: 'unify/src/lib.rs', lines 713:4-725:5
     Visibility: public *)
 Definition store_row_maybe
   (self : Store_t) (label : Label_t) (ty : NodeId_t) (rest : NodeId_t) :
@@ -566,7 +694,7 @@ Definition store_row_maybe
 .
 
 (** [goat_unify::{goat_unify::Store}::mark]:
-    Source: 'unify/src/lib.rs', lines 649:4-656:5
+    Source: 'unify/src/lib.rs', lines 727:4-734:5
     Visibility: public *)
 Definition store_mark (self : Store_t) : result Mark_t :=
   let i := alloc_vec_Vec_len self.(store_trail) in
@@ -575,7 +703,7 @@ Definition store_mark (self : Store_t) : result Mark_t :=
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]: loop body 0:
-    Source: 'unify/src/lib.rs', lines 669:12-672:13
+    Source: 'unify/src/lib.rs', lines 747:12-767:13
     Visibility: public *)
 Definition store_rollback_loop0_body
   (n : nat) (v : alloc_vec_Vec (option NodeId_t)) (i : usize) :
@@ -596,7 +724,7 @@ Definition store_rollback_loop0_body
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]: loop 0:
-    Source: 'unify/src/lib.rs', lines 669:12-672:13
+    Source: 'unify/src/lib.rs', lines 747:12-767:13
     Visibility: public *)
 Definition store_rollback_loop0
   (n : nat) (v : alloc_vec_Vec (option NodeId_t)) (i : usize) :
@@ -609,7 +737,7 @@ Definition store_rollback_loop0
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]: loop body 1:
-    Source: 'unify/src/lib.rs', lines 675:8-687:9
+    Source: 'unify/src/lib.rs', lines 770:8-783:9
     Visibility: public *)
 Definition store_rollback_loop1_body
   (n : nat) (v : alloc_vec_Vec (option NodeId_t)) (v1 : alloc_vec_Vec Sort_t)
@@ -650,7 +778,7 @@ Definition store_rollback_loop1_body
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]: loop 1:
-    Source: 'unify/src/lib.rs', lines 675:8-687:9
+    Source: 'unify/src/lib.rs', lines 770:8-783:9
     Visibility: public *)
 Definition store_rollback_loop1
   (n : nat) (v : alloc_vec_Vec (option NodeId_t)) (v1 : alloc_vec_Vec Sort_t)
@@ -665,7 +793,7 @@ Definition store_rollback_loop1
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]: loop body 2:
-    Source: 'unify/src/lib.rs', lines 675:8-687:9
+    Source: 'unify/src/lib.rs', lines 770:8-783:9
     Visibility: public *)
 Definition store_rollback_loop2_body
   (n : nat) (v : alloc_vec_Vec (option NodeId_t)) (v1 : alloc_vec_Vec Sort_t)
@@ -706,7 +834,7 @@ Definition store_rollback_loop2_body
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]: loop 2:
-    Source: 'unify/src/lib.rs', lines 675:8-687:9
+    Source: 'unify/src/lib.rs', lines 770:8-783:9
     Visibility: public *)
 Definition store_rollback_loop2
   (n : nat) (v : alloc_vec_Vec (option NodeId_t)) (v1 : alloc_vec_Vec Sort_t)
@@ -721,7 +849,7 @@ Definition store_rollback_loop2
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]:
-    Source: 'unify/src/lib.rs', lines 659:4-688:5
+    Source: 'unify/src/lib.rs', lines 737:4-784:5
     Visibility: public *)
 Definition store_rollback
   (n : nat) (self : Store_t) (mark : Mark_t) : result Store_t :=
@@ -764,7 +892,7 @@ Definition store_rollback
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve_at]: loop body 0:
-    Source: 'unify/src/lib.rs', lines 1:0-721:5
+    Source: 'unify/src/lib.rs', lines 1:0-817:5
     Visibility: public *)
 Definition store_resolve_at_loop_body
   (n : nat) (self : Store_t) (mark : Mark_t) (cur : NodeId_t) (steps : usize) :
@@ -806,7 +934,7 @@ Definition store_resolve_at_loop_body
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve_at]: loop 0:
-    Source: 'unify/src/lib.rs', lines 1:0-721:5
+    Source: 'unify/src/lib.rs', lines 1:0-817:5
     Visibility: public *)
 Definition store_resolve_at_loop
   (n : nat) (self : Store_t) (mark : Mark_t) (cur : NodeId_t) (steps : usize) :
@@ -819,7 +947,7 @@ Definition store_resolve_at_loop
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve_at]:
-    Source: 'unify/src/lib.rs', lines 692:4-721:5
+    Source: 'unify/src/lib.rs', lines 788:4-817:5
     Visibility: public *)
 Definition store_resolve_at
   (n : nat) (self : Store_t) (id : NodeId_t) (mark : Mark_t) :
@@ -829,7 +957,7 @@ Definition store_resolve_at
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve]: loop body 0:
-    Source: 'unify/src/lib.rs', lines 736:8-750:5
+    Source: 'unify/src/lib.rs', lines 834:8-870:5
     Visibility: public *)
 Definition store_resolve_loop_body
   (n : nat) (self : Store_t) (cur : NodeId_t) :
@@ -864,7 +992,7 @@ Definition store_resolve_loop_body
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve]: loop 0:
-    Source: 'unify/src/lib.rs', lines 736:8-750:5
+    Source: 'unify/src/lib.rs', lines 834:8-870:5
     Visibility: public *)
 Definition store_resolve_loop
   (n : nat) (self : Store_t) (cur : NodeId_t) : result u32 :=
@@ -874,7 +1002,7 @@ Definition store_resolve_loop
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve]:
-    Source: 'unify/src/lib.rs', lines 723:4-750:5
+    Source: 'unify/src/lib.rs', lines 819:4-870:5
     Visibility: public *)
 Definition store_resolve
   (n : nat) (self : Store_t) (id : NodeId_t) : result NodeId_t :=
@@ -882,7 +1010,7 @@ Definition store_resolve
 .
 
 (** [goat_unify::{goat_unify::Store}::compress]: loop body 0:
-    Source: 'unify/src/lib.rs', lines 1:0-772:5 *)
+    Source: 'unify/src/lib.rs', lines 1:0-940:5 *)
 Definition store_compress_loop_body
   (n : nat) (self : Store_t) (root : NodeId_t) (cur : NodeId_t) :
   result (control_flow (Store_t * NodeId_t * NodeId_t) Store_t)
@@ -907,7 +1035,7 @@ Definition store_compress_loop_body
         o1 <-
           alloc_vec_Vec_index (core_slice_index_SliceIndexUsizeSliceInst
             (option NodeId_t)) self.(store_shortcut) i1;
-        cur1 <- match o1 with | None => Ok next | Some far => Ok far end;
+        nxt <- match o1 with | None => Ok next | Some far => Ok far end;
         p <-
           alloc_vec_Vec_index_mut (core_slice_index_SliceIndexUsizeSliceInst
             (option NodeId_t)) self.(store_shortcut) i1;
@@ -924,7 +1052,7 @@ Definition store_compress_loop_body
              store_trail := self.(store_trail);
              store_yes := self.(store_yes);
              store_no := self.(store_no)
-           |}, root, cur1))
+           |}, root, nxt))
       end
     | Node_Record _ => Ok (Done self)
     | Node_RowEmpty => Ok (Done self)
@@ -936,7 +1064,7 @@ Definition store_compress_loop_body
 .
 
 (** [goat_unify::{goat_unify::Store}::compress]: loop 0:
-    Source: 'unify/src/lib.rs', lines 1:0-772:5 *)
+    Source: 'unify/src/lib.rs', lines 1:0-940:5 *)
 Definition store_compress_loop
   (n : nat) (self : Store_t) (root : NodeId_t) (cur : NodeId_t) :
   result Store_t
@@ -948,7 +1076,7 @@ Definition store_compress_loop
 .
 
 (** [goat_unify::{goat_unify::Store}::compress]:
-    Source: 'unify/src/lib.rs', lines 754:4-772:5 *)
+    Source: 'unify/src/lib.rs', lines 874:4-940:5 *)
 Definition store_compress
   (n : nat) (self : Store_t) (id : NodeId_t) (root : NodeId_t) :
   result Store_t
@@ -957,7 +1085,7 @@ Definition store_compress
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve_compress]:
-    Source: 'unify/src/lib.rs', lines 774:4-778:5 *)
+    Source: 'unify/src/lib.rs', lines 942:4-965:5 *)
 Definition store_resolve_compress
   (n : nat) (self : Store_t) (id : NodeId_t) : result (NodeId_t * Store_t) :=
   root <- store_resolve n self id;
@@ -966,7 +1094,7 @@ Definition store_resolve_compress
 .
 
 (** [goat_unify::{goat_unify::Store}::require_eq]:
-    Source: 'unify/src/lib.rs', lines 1111:4-1146:5 *)
+    Source: 'unify/src/lib.rs', lines 1374:4-1414:5 *)
 Fixpoint store_require_eq
   (n : nat) (self : Store_t) (ty : NodeId_t) (fuel : u32) :
   result ((core_result_Result_t unit UnifyError_t) * Store_t)
@@ -1028,7 +1156,7 @@ Fixpoint store_require_eq
 .
 
 (** [goat_unify::{goat_unify::Store}::occurs]:
-    Source: 'unify/src/lib.rs', lines 1067:4-1092:5 *)
+    Source: 'unify/src/lib.rs', lines 1330:4-1355:5 *)
 Fixpoint store_occurs
   (n : nat) (self : Store_t) (var : VarId_t) (ty : NodeId_t) (fuel : u32) :
   result (core_result_Result_t bool UnifyError_t)
@@ -1063,7 +1191,7 @@ Fixpoint store_occurs
   end
 
 (** [goat_unify::{goat_unify::Store}::occurs_either]:
-    Source: 'unify/src/lib.rs', lines 1094:4-1108:5 *)
+    Source: 'unify/src/lib.rs', lines 1357:4-1371:5 *)
 with store_occurs_either
   (n : nat) (self : Store_t) (var : VarId_t) (a : NodeId_t) (b : NodeId_t)
   (fuel : u32) :
@@ -1082,7 +1210,7 @@ with store_occurs_either
 .
 
 (** [goat_unify::{goat_unify::Store}::bind]:
-    Source: 'unify/src/lib.rs', lines 1034:4-1065:5 *)
+    Source: 'unify/src/lib.rs', lines 1292:4-1328:5 *)
 Definition store_bind
   (n : nat) (self : Store_t) (var : VarId_t) (ty : NodeId_t) (fuel : u32) :
   result ((core_result_Result_t unit UnifyError_t) * Store_t)
@@ -1170,36 +1298,170 @@ Definition store_bind
     end)
 .
 
-(** [goat_unify::{goat_unify::Store}::row_tail]:
-    Source: 'unify/src/lib.rs', lines 1016:4-1032:5 *)
-Fixpoint store_row_tail
-  (n : nat) (self : Store_t) (row : NodeId_t) (fuel : u32) :
-  result (core_result_Result_t NodeId_t UnifyError_t)
+(** [goat_unify::{goat_unify::Store}::row_of_fields]: loop body 0:
+    Source: 'unify/src/lib.rs', lines 1284:8-1288:9 *)
+Definition store_row_of_fields_loop_body
+  (n : nat) (fields : alloc_vec_Vec Field_t) (self : Store_t) (row : NodeId_t)
+  (i : usize) :
+  result (control_flow (Store_t * NodeId_t * usize) (NodeId_t * Store_t))
   :=
-  match n with
-  | O => Fail_ OutOfFuel
-  | S n1 =>
-    if fuel s= 0%u32
-    then Ok (Core_result_Result_Err UnifyError_OutOfFuel)
-    else (
-      row1 <- store_resolve n1 self row;
-      n2 <- store_node self row1;
-      match n2 with
-      | Node_Base _ => Ok (Core_result_Result_Ok row1)
-      | Node_Fun _ _ => Ok (Core_result_Result_Ok row1)
-      | Node_Var _ => Ok (Core_result_Result_Ok row1)
-      | Node_Record _ => Ok (Core_result_Result_Ok row1)
-      | Node_RowEmpty => Ok (Core_result_Result_Ok row1)
-      | Node_RowCons _ _ _ rest =>
-        i <- u32_sub fuel 1%u32; store_row_tail n1 self rest i
-      | Node_PresYes => Ok (Core_result_Result_Ok row1)
-      | Node_PresNo => Ok (Core_result_Result_Ok row1)
-      end)
-  end
+  if i s> 0%usize
+  then (
+    i1 <- usize_sub i 1%usize;
+    f <-
+      alloc_vec_Vec_index (core_slice_index_SliceIndexUsizeSliceInst Field_t)
+        fields i1;
+    p <- store_row_cons self f.(field_label) f.(field_ty) f.(field_pres) row;
+    let (row1, self1) := p in
+    Ok (Cont (self1, row1, i1)))
+  else Ok (Done (row, self))
+.
+
+(** [goat_unify::{goat_unify::Store}::row_of_fields]: loop 0:
+    Source: 'unify/src/lib.rs', lines 1284:8-1288:9 *)
+Definition store_row_of_fields_loop
+  (n : nat) (self : Store_t) (fields : alloc_vec_Vec Field_t) (row : NodeId_t)
+  (i : usize) :
+  result (NodeId_t * Store_t)
+  :=
+  loop n
+    (fun '(self1, row1, i1) =>
+      store_row_of_fields_loop_body n fields self1 row1 i1)
+    (self, row, i)
+.
+
+(** [goat_unify::{goat_unify::Store}::row_of_fields]:
+    Source: 'unify/src/lib.rs', lines 1281:4-1290:5 *)
+Definition store_row_of_fields
+  (n : nat) (self : Store_t) (fields : alloc_vec_Vec Field_t) (tail : NodeId_t)
+  :
+  result (NodeId_t * Store_t)
+  :=
+  let i := alloc_vec_Vec_len fields in
+  store_row_of_fields_loop n self fields tail i
+.
+
+(** [goat_unify::{goat_unify::Store}::row_fields]: loop body 0:
+    Source: 'unify/src/lib.rs', lines 1:0-1277:9 *)
+Definition store_row_fields_loop_body
+  (n : nat) (self : Store_t) (fields : alloc_vec_Vec Field_t) (cur : NodeId_t)
+  (left : u32) :
+  result (control_flow ((alloc_vec_Vec Field_t) * NodeId_t * u32)
+    (core_result_Result_t ((alloc_vec_Vec Field_t) * NodeId_t) UnifyError_t))
+  :=
+  if left s= 0%u32
+  then Ok (Done (Core_result_Result_Err UnifyError_OutOfFuel))
+  else (
+    cur_row <- store_resolve n self cur;
+    n1 <- store_node self cur_row;
+    match n1 with
+    | Node_Base _ => Ok (Done (Core_result_Result_Ok (fields, cur_row)))
+    | Node_Fun _ _ => Ok (Done (Core_result_Result_Ok (fields, cur_row)))
+    | Node_Var _ => Ok (Done (Core_result_Result_Ok (fields, cur_row)))
+    | Node_Record _ => Ok (Done (Core_result_Result_Ok (fields, cur_row)))
+    | Node_RowEmpty => Ok (Done (Core_result_Result_Ok (fields, cur_row)))
+    | Node_RowCons label ty pres rest =>
+      fields1 <-
+        alloc_vec_Vec_push fields
+          {| field_label := label; field_ty := ty; field_pres := pres |};
+      left1 <- u32_sub left 1%u32;
+      Ok (Cont (fields1, rest, left1))
+    | Node_PresYes => Ok (Done (Core_result_Result_Ok (fields, cur_row)))
+    | Node_PresNo => Ok (Done (Core_result_Result_Ok (fields, cur_row)))
+    end)
+.
+
+(** [goat_unify::{goat_unify::Store}::row_fields]: loop 0:
+    Source: 'unify/src/lib.rs', lines 1:0-1277:9 *)
+Definition store_row_fields_loop
+  (n : nat) (self : Store_t) (fields : alloc_vec_Vec Field_t) (cur : NodeId_t)
+  (left : u32) :
+  result (core_result_Result_t ((alloc_vec_Vec Field_t) * NodeId_t)
+    UnifyError_t)
+  :=
+  loop n
+    (fun '(fields1, cur1, left1) => store_row_fields_loop_body n self fields1 cur1 left1)
+    (fields, cur, left)
+.
+
+(** [goat_unify::{goat_unify::Store}::row_fields]:
+    Source: 'unify/src/lib.rs', lines 1260:4-1278:5 *)
+Definition store_row_fields
+  (n : nat) (self : Store_t) (row : NodeId_t) (fuel : u32) :
+  result (core_result_Result_t ((alloc_vec_Vec Field_t) * NodeId_t)
+    UnifyError_t)
+  :=
+  store_row_fields_loop n self (alloc_vec_Vec_new Field_t) row fuel
+.
+
+(** [goat_unify::{goat_unify::Store}::unify_unordered_rows]: loop body 1:
+    Source: 'unify/src/lib.rs', lines 1231:8-1234:9 *)
+Definition store_unify_unordered_rows_loop1_body
+  (n : nat) (fields_a : alloc_vec_Vec Field_t) (only_a : alloc_vec_Vec Field_t)
+  (i : usize) :
+  result (control_flow ((alloc_vec_Vec Field_t) * usize) (alloc_vec_Vec
+    Field_t))
+  :=
+  let i1 := alloc_vec_Vec_len fields_a in
+  if i s< i1
+  then (
+    f <-
+      alloc_vec_Vec_index (core_slice_index_SliceIndexUsizeSliceInst Field_t)
+        fields_a i;
+    only_a1 <- alloc_vec_Vec_push only_a f;
+    i2 <- usize_add i 1%usize;
+    Ok (Cont (only_a1, i2)))
+  else Ok (Done only_a)
+.
+
+(** [goat_unify::{goat_unify::Store}::unify_unordered_rows]: loop 1:
+    Source: 'unify/src/lib.rs', lines 1231:8-1234:9 *)
+Definition store_unify_unordered_rows_loop1
+  (n : nat) (fields_a : alloc_vec_Vec Field_t) (only_a : alloc_vec_Vec Field_t)
+  (i : usize) :
+  result (alloc_vec_Vec Field_t)
+  :=
+  loop n
+    (fun '(only_a1, i1) =>
+      store_unify_unordered_rows_loop1_body n fields_a only_a1 i1)
+    (only_a, i)
+.
+
+(** [goat_unify::{goat_unify::Store}::unify_unordered_rows]: loop body 2:
+    Source: 'unify/src/lib.rs', lines 1235:8-1238:9 *)
+Definition store_unify_unordered_rows_loop2_body
+  (n : nat) (fields_b : alloc_vec_Vec Field_t) (only_b : alloc_vec_Vec Field_t)
+  (j : usize) :
+  result (control_flow ((alloc_vec_Vec Field_t) * usize) (alloc_vec_Vec
+    Field_t))
+  :=
+  let i := alloc_vec_Vec_len fields_b in
+  if j s< i
+  then (
+    f <-
+      alloc_vec_Vec_index (core_slice_index_SliceIndexUsizeSliceInst Field_t)
+        fields_b j;
+    only_b1 <- alloc_vec_Vec_push only_b f;
+    j1 <- usize_add j 1%usize;
+    Ok (Cont (only_b1, j1)))
+  else Ok (Done only_b)
+.
+
+(** [goat_unify::{goat_unify::Store}::unify_unordered_rows]: loop 2:
+    Source: 'unify/src/lib.rs', lines 1235:8-1238:9 *)
+Definition store_unify_unordered_rows_loop2
+  (n : nat) (fields_b : alloc_vec_Vec Field_t) (only_b : alloc_vec_Vec Field_t)
+  (j : usize) :
+  result (alloc_vec_Vec Field_t)
+  :=
+  loop n
+    (fun '(only_b1, j1) =>
+      store_unify_unordered_rows_loop2_body n fields_b only_b1 j1)
+    (only_b, j)
 .
 
 (** [goat_unify::{goat_unify::Store}::unify_ty]:
-    Source: 'unify/src/lib.rs', lines 815:4-920:5 *)
+    Source: 'unify/src/lib.rs', lines 1002:4-1111:5 *)
 Fixpoint store_unify_ty
   (n : nat) (self : Store_t) (a : NodeId_t) (b : NodeId_t) (fuel : u32) :
   result ((core_result_Result_t unit UnifyError_t) * Store_t)
@@ -1384,7 +1646,7 @@ Fixpoint store_unify_ty
   end
 
 (** [goat_unify::{goat_unify::Store}::unify_row]:
-    Source: 'unify/src/lib.rs', lines 922:4-982:5 *)
+    Source: 'unify/src/lib.rs', lines 1113:4-1154:5 *)
 with store_unify_row
   (n : nat) (self : Store_t) (a : NodeId_t) (b : NodeId_t) (fuel : u32) :
   result ((core_result_Result_t unit UnifyError_t) * Store_t)
@@ -1514,64 +1776,7 @@ with store_unify_row
               end)
             else (
               i <- u32_sub fuel 1%u32;
-              r <- store_row_tail n1 self2 rest i;
-              match r with
-              | Core_result_Result_Ok t =>
-                r1 <- store_row_tail n1 self2 r2 i;
-                match r1 with
-                | Core_result_Result_Ok t3 =>
-                  if t s= t3
-                  then (
-                    n4 <- store_node self2 t;
-                    b2 <-
-                      match n4 with
-                      | Node_Base _ => Ok false
-                      | Node_Fun _ _ => Ok false
-                      | Node_Var _ => Ok true
-                      | Node_Record _ => Ok false
-                      | Node_RowEmpty => Ok false
-                      | Node_RowCons _ _ _ _ => Ok false
-                      | Node_PresYes => Ok false
-                      | Node_PresNo => Ok false
-                      end;
-                    if b2
-                    then
-                      Ok (Core_result_Result_Err (UnifyError_Mismatch a1 b1),
-                        self2)
-                    else (
-                      p3 <- store_fresh_var self2 Sort_Any;
-                      let (tail, self3) := p3 in
-                      p4 <- store_row_cons self3 l2 t2 p2 tail;
-                      let (ext2, self4) := p4 in
-                      p5 <- store_row_cons self4 label t1 pres tail;
-                      let (ext1, self5) := p5 in
-                      p6 <- store_unify_row n1 self5 rest ext2 i;
-                      let (r3, self6) := p6 in
-                      match r3 with
-                      | Core_result_Result_Ok _ =>
-                        store_unify_row n1 self6 r2 ext1 i
-                      | Core_result_Result_Err _ => Ok (r3, self6)
-                      end))
-                  else (
-                    p3 <- store_fresh_var self2 Sort_Any;
-                    let (tail, self3) := p3 in
-                    p4 <- store_row_cons self3 l2 t2 p2 tail;
-                    let (ext2, self4) := p4 in
-                    p5 <- store_row_cons self4 label t1 pres tail;
-                    let (ext1, self5) := p5 in
-                    p6 <- store_unify_row n1 self5 rest ext2 i;
-                    let (r3, self6) := p6 in
-                    match r3 with
-                    | Core_result_Result_Ok _ =>
-                      store_unify_row n1 self6 r2 ext1 i
-                    | Core_result_Result_Err _ => Ok (r3, self6)
-                    end)
-                | Core_result_Result_Err e =>
-                  Ok (Core_result_Result_Err e, self2)
-                end
-              | Core_result_Result_Err e =>
-                Ok (Core_result_Result_Err e, self2)
-              end)
+              store_unify_unordered_rows n1 self2 a1 b1 i)
           | Node_PresYes =>
             Ok (Core_result_Result_Err (UnifyError_Mismatch a1 b1), self2)
           | Node_PresNo =>
@@ -1619,7 +1824,7 @@ with store_unify_row
   end
 
 (** [goat_unify::{goat_unify::Store}::unify_absent]:
-    Source: 'unify/src/lib.rs', lines 985:4-1013:5 *)
+    Source: 'unify/src/lib.rs', lines 1157:4-1185:5 *)
 with store_unify_absent
   (n : nat) (self : Store_t) (label : Label_t) (pres : NodeId_t)
   (rest : NodeId_t) (row : NodeId_t) (fuel : u32) :
@@ -1657,10 +1862,328 @@ with store_unify_absent
         end
       end)
   end
+
+(** [goat_unify::{goat_unify::Store}::unify_unordered_rows]: loop 0:
+    Source: 'unify/src/lib.rs', lines 1:0-1227:9 *)
+with store_unify_unordered_rows_loop0
+  (n0 : nat) (failure : option UnifyError_t) (self : Store_t) (fuel : u32)
+  (fields_a : alloc_vec_Vec Field_t) (fields_b : alloc_vec_Vec Field_t)
+  (only_a : alloc_vec_Vec Field_t) (only_b : alloc_vec_Vec Field_t) (i : usize)
+  (j : usize) :
+  result (Store_t * (alloc_vec_Vec Field_t) * (alloc_vec_Vec Field_t) * (option
+    UnifyError_t) * usize * usize)
+  :=
+  match n0 with
+  | O => Fail_ OutOfFuel
+  | S n =>
+  loop n
+    (fun '(failure1, self1, only_a1, only_b1, i1, j1) => store_unify_unordered_rows_loop0_body n fuel fields_a fields_b
+      failure1 self1 only_a1 only_b1 i1 j1)
+    (failure, self, only_a, only_b, i, j)
+  end
+
+(** [goat_unify::{goat_unify::Store}::unify_unordered_rows]: loop body 0:
+    Source: 'unify/src/lib.rs', lines 1:0-1227:9 *)
+with store_unify_unordered_rows_loop0_body
+  (n0 : nat) (fuel : u32) (fields_a : alloc_vec_Vec Field_t)
+  (fields_b : alloc_vec_Vec Field_t) (failure : option UnifyError_t)
+  (self : Store_t) (only_a : alloc_vec_Vec Field_t)
+  (only_b : alloc_vec_Vec Field_t) (i : usize) (j : usize) :
+  result (control_flow ((option UnifyError_t) * Store_t * (alloc_vec_Vec
+    Field_t) * (alloc_vec_Vec Field_t) * usize * usize) (Store_t *
+    (alloc_vec_Vec Field_t) * (alloc_vec_Vec Field_t) * (option UnifyError_t) *
+    usize * usize))
+  :=
+  match n0 with
+  | O => Fail_ OutOfFuel
+  | S n =>
+  match failure with
+  | None =>
+    let i1 := alloc_vec_Vec_len fields_a in
+    if i s< i1
+    then
+      let i2 := alloc_vec_Vec_len fields_b in
+      if j s< i2
+      then (
+        x <-
+          alloc_vec_Vec_index (core_slice_index_SliceIndexUsizeSliceInst
+            Field_t) fields_a i;
+        y <-
+          alloc_vec_Vec_index (core_slice_index_SliceIndexUsizeSliceInst
+            Field_t) fields_b j;
+        let i3 := x.(field_label) in
+        let i4 := y.(field_label) in
+        if i3 s= i4
+        then (
+          i5 <- u32_sub fuel 1%u32;
+          p <- store_unify_ty n self x.(field_ty) y.(field_ty) i5;
+          let (r, self1) := p in
+          p1 <-
+            match r with
+            | Core_result_Result_Ok _ =>
+              p2 <- store_unify_ty n self1 x.(field_pres) y.(field_pres) i5;
+              let (r1, self2) := p2 in
+              o <-
+                match r1 with
+                | Core_result_Result_Ok _ => Ok None
+                | Core_result_Result_Err e => Ok (Some e)
+                end;
+              Ok (self2, o)
+            | Core_result_Result_Err e => Ok (self1, Some e)
+            end;
+          let (self2, failure1) := p1 in
+          i6 <- usize_add i 1%usize;
+          j1 <- usize_add j 1%usize;
+          Ok (Cont (failure1, self2, only_a, only_b, i6, j1)))
+        else
+          if i3 s< i4
+          then (
+            only_a1 <-
+              alloc_vec_Vec_push only_a
+                {|
+                  field_label := x.(field_label);
+                  field_ty := x.(field_ty);
+                  field_pres := x.(field_pres)
+                |};
+            i5 <- usize_add i 1%usize;
+            Ok (Cont (None, self, only_a1, only_b, i5, j)))
+          else (
+            only_b1 <-
+              alloc_vec_Vec_push only_b
+                {|
+                  field_label := y.(field_label);
+                  field_ty := y.(field_ty);
+                  field_pres := y.(field_pres)
+                |};
+            j1 <- usize_add j 1%usize;
+            Ok (Cont (None, self, only_a, only_b1, i, j1))))
+      else Ok (Done (self, only_a, only_b, None, i, j))
+    else Ok (Done (self, only_a, only_b, None, i, j))
+  | Some _ => Ok (Done (self, only_a, only_b, failure, i, j))
+  end
+  end
+
+(** [goat_unify::{goat_unify::Store}::unify_unordered_rows]:
+    Source: 'unify/src/lib.rs', lines 1189:4-1257:5 *)
+with store_unify_unordered_rows
+  (n : nat) (self : Store_t) (a : NodeId_t) (b : NodeId_t) (fuel : u32) :
+  result ((core_result_Result_t unit UnifyError_t) * Store_t)
+  :=
+  match n with
+  | O => Fail_ OutOfFuel
+  | S n1 =>
+    if fuel s= 0%u32
+    then Ok (Core_result_Result_Err UnifyError_OutOfFuel, self)
+    else (
+      i <- u32_sub fuel 1%u32;
+      r <- store_row_fields n1 self a i;
+      match r with
+      | Core_result_Result_Ok split =>
+        let (fields_a, tail_a) := split in
+        r1 <- store_row_fields n1 self b i;
+        match r1 with
+        | Core_result_Result_Ok split1 =>
+          let (fields_b, tail_b) := split1 in
+          fields_a1 <- sort_fields n1 fields_a;
+          fields_b1 <- sort_fields n1 fields_b;
+          t <-
+            store_unify_unordered_rows_loop0 n1 None self fuel fields_a1
+              fields_b1 (alloc_vec_Vec_new Field_t) (alloc_vec_Vec_new Field_t)
+              0%usize 0%usize;
+          let '(self1, only_a, only_b, failure, i1, j) := t in
+          match failure with
+          | None =>
+            only_a1 <- store_unify_unordered_rows_loop1 n1 fields_a1 only_a i1;
+            only_b1 <- store_unify_unordered_rows_loop2 n1 fields_b1 only_b j;
+            let i2 := alloc_vec_Vec_len only_a1 in
+            if i2 s= 0%usize
+            then
+              let i3 := alloc_vec_Vec_len only_b1 in
+              if i3 s= 0%usize
+              then (
+                i4 <- u32_sub fuel 1%u32;
+                store_unify_row n1 self1 tail_a tail_b i4)
+              else
+                if tail_a s= tail_b
+                then (
+                  n2 <- store_node self1 tail_a;
+                  b1 <-
+                    match n2 with
+                    | Node_Base _ => Ok false
+                    | Node_Fun _ _ => Ok false
+                    | Node_Var _ => Ok true
+                    | Node_Record _ => Ok false
+                    | Node_RowEmpty => Ok false
+                    | Node_RowCons _ _ _ _ => Ok false
+                    | Node_PresYes => Ok false
+                    | Node_PresNo => Ok false
+                    end;
+                  if b1
+                  then
+                    let i4 := alloc_vec_Vec_len only_a1 in
+                    if i4 s<> 0%usize
+                    then
+                      let i5 := alloc_vec_Vec_len only_b1 in
+                      if i5 s<> 0%usize
+                      then
+                        Ok (Core_result_Result_Err (UnifyError_Mismatch a b),
+                          self1)
+                      else (
+                        p <- store_fresh_var self1 Sort_Any;
+                        let (tail, self2) := p in
+                        p1 <- store_row_of_fields n1 self2 only_b1 tail;
+                        let (extra_b, self3) := p1 in
+                        p2 <- store_row_of_fields n1 self3 only_a1 tail;
+                        let (extra_a, self4) := p2 in
+                        i6 <- u32_sub fuel 1%u32;
+                        p3 <- store_unify_row n1 self4 tail_a extra_b i6;
+                        let (r2, self5) := p3 in
+                        match r2 with
+                        | Core_result_Result_Ok _ =>
+                          store_unify_row n1 self5 tail_b extra_a i6
+                        | Core_result_Result_Err _ => Ok (r2, self5)
+                        end)
+                    else (
+                      p <- store_fresh_var self1 Sort_Any;
+                      let (tail, self2) := p in
+                      p1 <- store_row_of_fields n1 self2 only_b1 tail;
+                      let (extra_b, self3) := p1 in
+                      p2 <- store_row_of_fields n1 self3 only_a1 tail;
+                      let (extra_a, self4) := p2 in
+                      i5 <- u32_sub fuel 1%u32;
+                      p3 <- store_unify_row n1 self4 tail_a extra_b i5;
+                      let (r2, self5) := p3 in
+                      match r2 with
+                      | Core_result_Result_Ok _ =>
+                        store_unify_row n1 self5 tail_b extra_a i5
+                      | Core_result_Result_Err _ => Ok (r2, self5)
+                      end)
+                  else (
+                    p <- store_fresh_var self1 Sort_Any;
+                    let (tail, self2) := p in
+                    p1 <- store_row_of_fields n1 self2 only_b1 tail;
+                    let (extra_b, self3) := p1 in
+                    p2 <- store_row_of_fields n1 self3 only_a1 tail;
+                    let (extra_a, self4) := p2 in
+                    i4 <- u32_sub fuel 1%u32;
+                    p3 <- store_unify_row n1 self4 tail_a extra_b i4;
+                    let (r2, self5) := p3 in
+                    match r2 with
+                    | Core_result_Result_Ok _ =>
+                      store_unify_row n1 self5 tail_b extra_a i4
+                    | Core_result_Result_Err _ => Ok (r2, self5)
+                    end))
+                else (
+                  p <- store_fresh_var self1 Sort_Any;
+                  let (tail, self2) := p in
+                  p1 <- store_row_of_fields n1 self2 only_b1 tail;
+                  let (extra_b, self3) := p1 in
+                  p2 <- store_row_of_fields n1 self3 only_a1 tail;
+                  let (extra_a, self4) := p2 in
+                  i4 <- u32_sub fuel 1%u32;
+                  p3 <- store_unify_row n1 self4 tail_a extra_b i4;
+                  let (r2, self5) := p3 in
+                  match r2 with
+                  | Core_result_Result_Ok _ =>
+                    store_unify_row n1 self5 tail_b extra_a i4
+                  | Core_result_Result_Err _ => Ok (r2, self5)
+                  end)
+            else
+              if tail_a s= tail_b
+              then (
+                n2 <- store_node self1 tail_a;
+                b1 <-
+                  match n2 with
+                  | Node_Base _ => Ok false
+                  | Node_Fun _ _ => Ok false
+                  | Node_Var _ => Ok true
+                  | Node_Record _ => Ok false
+                  | Node_RowEmpty => Ok false
+                  | Node_RowCons _ _ _ _ => Ok false
+                  | Node_PresYes => Ok false
+                  | Node_PresNo => Ok false
+                  end;
+                if b1
+                then
+                  let i3 := alloc_vec_Vec_len only_a1 in
+                  if i3 s<> 0%usize
+                  then
+                    let i4 := alloc_vec_Vec_len only_b1 in
+                    if i4 s<> 0%usize
+                    then
+                      Ok (Core_result_Result_Err (UnifyError_Mismatch a b),
+                        self1)
+                    else (
+                      p <- store_fresh_var self1 Sort_Any;
+                      let (tail, self2) := p in
+                      p1 <- store_row_of_fields n1 self2 only_b1 tail;
+                      let (extra_b, self3) := p1 in
+                      p2 <- store_row_of_fields n1 self3 only_a1 tail;
+                      let (extra_a, self4) := p2 in
+                      i5 <- u32_sub fuel 1%u32;
+                      p3 <- store_unify_row n1 self4 tail_a extra_b i5;
+                      let (r2, self5) := p3 in
+                      match r2 with
+                      | Core_result_Result_Ok _ =>
+                        store_unify_row n1 self5 tail_b extra_a i5
+                      | Core_result_Result_Err _ => Ok (r2, self5)
+                      end)
+                  else (
+                    p <- store_fresh_var self1 Sort_Any;
+                    let (tail, self2) := p in
+                    p1 <- store_row_of_fields n1 self2 only_b1 tail;
+                    let (extra_b, self3) := p1 in
+                    p2 <- store_row_of_fields n1 self3 only_a1 tail;
+                    let (extra_a, self4) := p2 in
+                    i4 <- u32_sub fuel 1%u32;
+                    p3 <- store_unify_row n1 self4 tail_a extra_b i4;
+                    let (r2, self5) := p3 in
+                    match r2 with
+                    | Core_result_Result_Ok _ =>
+                      store_unify_row n1 self5 tail_b extra_a i4
+                    | Core_result_Result_Err _ => Ok (r2, self5)
+                    end)
+                else (
+                  p <- store_fresh_var self1 Sort_Any;
+                  let (tail, self2) := p in
+                  p1 <- store_row_of_fields n1 self2 only_b1 tail;
+                  let (extra_b, self3) := p1 in
+                  p2 <- store_row_of_fields n1 self3 only_a1 tail;
+                  let (extra_a, self4) := p2 in
+                  i3 <- u32_sub fuel 1%u32;
+                  p3 <- store_unify_row n1 self4 tail_a extra_b i3;
+                  let (r2, self5) := p3 in
+                  match r2 with
+                  | Core_result_Result_Ok _ =>
+                    store_unify_row n1 self5 tail_b extra_a i3
+                  | Core_result_Result_Err _ => Ok (r2, self5)
+                  end))
+              else (
+                p <- store_fresh_var self1 Sort_Any;
+                let (tail, self2) := p in
+                p1 <- store_row_of_fields n1 self2 only_b1 tail;
+                let (extra_b, self3) := p1 in
+                p2 <- store_row_of_fields n1 self3 only_a1 tail;
+                let (extra_a, self4) := p2 in
+                i3 <- u32_sub fuel 1%u32;
+                p3 <- store_unify_row n1 self4 tail_a extra_b i3;
+                let (r2, self5) := p3 in
+                match r2 with
+                | Core_result_Result_Ok _ =>
+                  store_unify_row n1 self5 tail_b extra_a i3
+                | Core_result_Result_Err _ => Ok (r2, self5)
+                end)
+          | Some e => Ok (Core_result_Result_Err e, self1)
+          end
+        | Core_result_Result_Err e => Ok (Core_result_Result_Err e, self)
+        end
+      | Core_result_Result_Err e => Ok (Core_result_Result_Err e, self)
+      end)
+  end
 .
 
 (** [goat_unify::{goat_unify::Store}::unify_with_fuel]:
-    Source: 'unify/src/lib.rs', lines 793:4-813:5
+    Source: 'unify/src/lib.rs', lines 980:4-1000:5
     Visibility: public *)
 Definition store_unify_with_fuel
   (n : nat) (self : Store_t) (a : NodeId_t) (b : NodeId_t) (fuel : u32) :
@@ -1678,7 +2201,7 @@ Definition store_unify_with_fuel
 .
 
 (** [goat_unify::{goat_unify::Store}::unify]:
-    Source: 'unify/src/lib.rs', lines 780:4-791:5
+    Source: 'unify/src/lib.rs', lines 967:4-978:5
     Visibility: public *)
 Definition store_unify
   (n : nat) (self : Store_t) (a : NodeId_t) (b : NodeId_t) :

@@ -6,8 +6,16 @@
 //! The specifications and proofs sit in the same `verus!` block as the code. A normal build
 //! erases them; `proofs/verus/run.sh` verifies them (see `proofs/verus/README.md`).
 #![forbid(unsafe_code)]
-// Errors propagate with explicit matches rather than `?`.
-#![allow(clippy::question_mark)]
+// Errors propagate with explicit matches rather than `?`, and emptiness is `len() == 0`:
+// Aeneas models neither `?`, `Option::is_none`, `Result::err`, `Vec::is_empty` nor
+// the deref from `&Vec<T>` to `&[T]`.
+#![allow(
+    clippy::question_mark,
+    clippy::len_zero,
+    clippy::redundant_pattern_matching,
+    clippy::manual_ok_err,
+    clippy::ptr_arg
+)]
 
 use vstd::prelude::*;
 
@@ -485,7 +493,7 @@ fn check_room(len: usize)
     room.unwrap()
 }
 
-fn sort_fields(fields: &mut [Field]) {
+fn sort_fields(mut fields: Vec<Field>) -> Vec<Field> {
     let mut i = 1;
     while i < fields.len() {
         let f = fields[i];
@@ -497,6 +505,7 @@ fn sort_fields(fields: &mut [Field]) {
         fields[j] = f;
         i += 1;
     }
+    fields
 }
 
 impl Default for Store {
@@ -1181,29 +1190,31 @@ impl Store {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
-        let (mut fields_a, tail_a) = match self.row_fields(a, fuel - 1) {
+        let (fields_a, tail_a) = match self.row_fields(a, fuel - 1) {
             Ok(split) => split,
             Err(e) => return Err(e),
         };
-        let (mut fields_b, tail_b) = match self.row_fields(b, fuel - 1) {
+        let (fields_b, tail_b) = match self.row_fields(b, fuel - 1) {
             Ok(split) => split,
             Err(e) => return Err(e),
         };
-        sort_fields(&mut fields_a);
-        sort_fields(&mut fields_b);
+        let fields_a = sort_fields(fields_a);
+        let fields_b = sort_fields(fields_b);
         let mut only_a = Vec::new();
         let mut only_b = Vec::new();
+        let mut failure = None;
         let mut i = 0;
         let mut j = 0;
-        while i < fields_a.len() && j < fields_b.len() {
+        while matches!(failure, None) && i < fields_a.len() && j < fields_b.len() {
             let (x, y) = (fields_a[i], fields_b[j]);
             if x.label.0 == y.label.0 {
-                if let Err(e) = self.unify_ty(x.ty, y.ty, fuel - 1) {
-                    return Err(e);
-                }
-                if let Err(e) = self.unify_ty(x.pres, y.pres, fuel - 1) {
-                    return Err(e);
-                }
+                failure = match self.unify_ty(x.ty, y.ty, fuel - 1) {
+                    Ok(()) => match self.unify_ty(x.pres, y.pres, fuel - 1) {
+                        Ok(()) => None,
+                        Err(e) => Some(e),
+                    },
+                    Err(e) => Some(e),
+                };
                 i += 1;
                 j += 1;
             } else if x.label.0 < y.label.0 {
@@ -1214,6 +1225,9 @@ impl Store {
                 j += 1;
             }
         }
+        if let Some(e) = failure {
+            return Err(e);
+        }
         while i < fields_a.len() {
             only_a.push(fields_a[i]);
             i += 1;
@@ -1222,14 +1236,14 @@ impl Store {
             only_b.push(fields_b[j]);
             j += 1;
         }
-        if only_a.is_empty() && only_b.is_empty() {
+        if only_a.len() == 0 && only_b.len() == 0 {
             return self.unify_row(tail_a, tail_b, fuel - 1);
         }
         // Rows that share an open tail would each have to extend themselves.
         if tail_a.0 == tail_b.0
             && matches!(self.node(tail_a), Node::Var(_))
-            && !only_a.is_empty()
-            && !only_b.is_empty()
+            && only_a.len() != 0
+            && only_b.len() != 0
         {
             return Err(UnifyError::Mismatch { left: a, right: b });
         }
@@ -1264,7 +1278,7 @@ impl Store {
     }
 
     /// The row holding `fields`, in order, in front of `tail`.
-    fn row_of_fields(&mut self, fields: &[Field], tail: NodeId) -> NodeId {
+    fn row_of_fields(&mut self, fields: &Vec<Field>, tail: NodeId) -> NodeId {
         let mut row = tail;
         let mut i = fields.len();
         while i > 0 {
