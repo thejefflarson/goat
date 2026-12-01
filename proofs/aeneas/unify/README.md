@@ -5,7 +5,7 @@
 in `make -C proofs ci`.
 
     scripts/aeneas-toolchain.sh     # once
-    scripts/aeneas-unify.sh         # translate, post-process, compile Primitives, Unify, UnifyProofs
+    scripts/aeneas-unify.sh         # translate, post-process, compile Primitives, Goat_ott, Unify, UnifyProofs, UnifySound
 
 The generated file is committed and `aeneas-unify.sh` rewrites it, so `git diff` after a
 run shows drift between the crate and the model.
@@ -37,3 +37,24 @@ itself lists only `usize_max`, `isize_min`, `isize_max` and the three bounds tha
 `loop` is a fuel-bounded fixpoint: it returns `Fail_ OutOfFuel` after `n` iterations, so a
 program that loops longer than `n` has no `Ok` result in the model. `Vec::pop` removes the last
 element, and `into_vec` is the identity on the shared subset type.
+
+## Soundness of the base-and-function fragment
+
+`UnifySound.v` proves, against the generated `Unify.v`, that an error-free `store_unify`
+on two nodes of a store satisfying `Inv` returns a store satisfying `Inv` in which both nodes
+represent `sbs g A` and `sbs g B` for one substitution `g`, and those types are `teq` (Ott's
+`teq` from `Goat_ott.v`). `Rep s i T` says node `i` stands for the calculus type `T`: base
+types and arrows, with an unbound variable `v` named `nm v` for an injective `nm`
+(`nm_exists` shows one exists). `Inv` holds the facts the code relies on: a variable has one
+node, and a bound variable's `bound_at` stamp is below the trail length, so `resolve` follows
+every binding. The statement holds for every nat fuel, because running out is an error.
+
+What the proof covers: `resolve` (including that its step cap is never hit, a pigeonhole
+over the variables on a binding chain, which needs the occurs check to keep bindings
+acyclic), `occurs`, `require_eq`, `bind` and `unify_ty` on nodes that represent base types
+and arrows. Nodes that represent records or rows are outside it, and so are `fresh_var`,
+`rollback` and the constructors: `store_new` builds its arena with `mk_array` and
+`array_to_slice`, which `Primitives.v` leaves as axioms, so `Inv` of a fresh store cannot
+be derived from the model.
+
+`Print Assumptions unify_sound` lists only the platform-width constants and their bounds.
