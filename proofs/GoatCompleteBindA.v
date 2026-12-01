@@ -19,6 +19,11 @@
    as its atoms) and, for a row variable, no entry of a label its kind lacks is left
    to make absent ([abs_vars] is [nil]).
 
+   [pkg_rewriteA] is the rewrite of the second row at an absent front.  It returns
+   [PkgA] and not [PkgB]: the image of a row variable whose kind lacks the label is an
+   entry [S2] makes absent with a fresh field variable behind it, which breaks the
+   occurrence predicate ([occR_fresh_absent]).
+
    Axiom- and admit-free. *)
 
 Require Import Metalib.Metatheory.
@@ -37,6 +42,9 @@ Require Import Goat.GoatCompleteBindRow.
 Require Import Goat.GoatCompleteOcc.
 Require Import Goat.GoatCompleteRf.
 Require Import Goat.GoatInferSub.
+Require Import Goat.GoatCompleteSide.
+Require Import Goat.GoatCompleteRewriteA.
+Require Import Goat.GoatSound.
 Require Import Goat.GoatCompleteUnify.
 Require Import Goat.GoatCompleteRewrite.
 Require Import Goat.GoatCompleteRfRows.
@@ -123,6 +131,18 @@ Lemma OccR_var : forall S y, OccR S (row_Var y).
 Proof.
   intros S y. refine (conj _ (conj _ _)); [ intros a H; exact H | intros a H; exact H | ].
   intros a _ Hnv. exfalso. exact (Hnv y eq_refl).
+Qed.
+
+(* The occurrence predicate does not hold of the entry [rewrite_row] gives a row
+   variable whose kind lacks the label: the fresh field variable occurs only behind an
+   entry [S] makes absent.  So [PkgB]'s occurrence half cannot be promised for the
+   image of that row variable; [pkg_rewriteA] returns [PkgA]. *)
+Lemma occR_fresh_absent : forall S l a b c, apT S (typ_Var a) = typ_Bool ->
+  ~ OccR S (row_Maybe l (typ_Var a) (typ_Var b) (row_Var c)).
+Proof.
+  intros S l a b c Ha [O1 _]. pose proof (O1 b (or_introl eq_refl)) as H. simpl in H.
+  destruct H as [[Hf _]|H]; [ | exact H ].
+  rewrite Ha in Hf. discriminate Hf.
 Qed.
 
 (* ---- renamings carry the fragment with absent entries ---- *)
@@ -516,4 +536,212 @@ Proof.
   exact (conj (conj Hl (conj Hd' (conj (conj Hae' HNN) (conj Hk' (conj Ct (conj Cr Cv)))))) (conj Ot Or)).
 Qed.
 
+
+(* The pieces [rewrite_row] returns are in the fragment, over the new supply, with every
+   entry present under the extension [S2]. *)
+Lemma rw_factsA : forall l av Sg S2 s0 D0 n n1, PkgA DT Sg n s0 D0 n1 S2 ->
+  forall R D P' T' R', Drow D -> rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) ->
+    prf R -> atR n R -> psAr Sg R ->
+    pf P' /\ atT n1 P' /\ pf T' /\ atT n1 T' /\ psA S2 T' /\ prf R' /\ atR n1 R' /\ psAr S2 R'.
+Proof.
+  intros l av Sg S2 s0 D0 n n1 Hk.
+  induction R as [ | r | l' T R IH | l' P T R IH ]; intros D P' T' R' HD E HR AR PR;
+    cbn [rewrite_row] in E.
+  - inversion E; subst. refine (conj I (conj _ (conj I (conj _ (conj I (conj I (conj _ I))))))).
+    + apply atT_scalar; intros; simpl; fsetdec.
+    + exact (atT_var DT _ _ (Nat.lt_succ_diag_r n)).
+    + split; simpl; intros; fsetdec.
+  - destruct (AtomSetImpl.mem r av); [ discriminate | ]. cbn zeta in E.
+    destruct (rk_lacks (drk D r) l) eqn:Hl; inversion E; subst.
+    + refine (conj I (conj _ (conj I (conj _ (conj I (conj I (conj _ I))))))).
+      * apply atT_scalar; intros; simpl; fsetdec.
+      * exact (atT_var DT (n + 2) n ltac:(lia)).
+      * exact (atR_var DT (n + 2) (S n) ltac:(lia)).
+    + refine (conj I (conj _ (conj I (conj _ (conj I (conj I (conj _ I))))))).
+      * exact (atT_var DT (n + 3) n ltac:(lia)).
+      * exact (atT_var DT (n + 3) (S n) ltac:(lia)).
+      * exact (atR_var DT (n + 3) (n + 2) ltac:(lia)).
+  - destruct (Nat.eqb l l') eqn:Ell.
+    + inversion E; subst. destruct HR as [HT HR']. destruct (atR_ext_inv DT _ _ _ _ AR) as [AT AR'].
+      destruct PR as [PT PR'].
+      destruct (pkg_apA_T DT _ _ _ _ _ _ _ Hk HT AT PT) as (A1 & A2 & A3). rewrite apT_id in A1, A2, A3.
+      destruct (pkg_apA_R DT _ _ _ _ _ _ _ Hk HR' AR' PR') as (B1 & B2 & B3). rewrite apR_id in B1, B2, B3.
+      refine (conj I (conj _ (conj A1 (conj A2 (conj A3 (conj B1 (conj B2 B3))))))).
+      apply atT_scalar; intros; simpl; fsetdec.
+    + destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate ].
+      inversion E; subst. destruct HR as [HT HR']. destruct (atR_ext_inv DT _ _ _ _ AR) as [AT AR'].
+      destruct PR as [PT PR'].
+      destruct (IH D _ _ _ HD E1 HR' AR' PR') as (I1 & I2 & I3 & I4 & I5 & I6 & I7 & I8).
+      destruct (pkg_apA_T DT _ _ _ _ _ _ _ Hk HT AT PT) as (A1 & A2 & A3).
+      refine (conj I1 (conj I2 (conj I3 (conj I4 (conj I5 (conj (conj A1 I6) (conj (atR_ext_mk _ _ _ _ A2 I7) (conj A3 I8)))))))).
+  - destruct (Nat.eqb l l') eqn:Ell.
+    + inversion E; subst. destruct HR as [HP [HT HR']]. destruct (atR_maybe_inv DT _ _ _ _ _ AR) as [AP [AT AR']].
+      destruct PR as [PP [PT PR']].
+      destruct (pkg_apA_T DT _ _ _ _ _ _ _ Hk HT AT PT) as (A1 & A2 & A3). rewrite apT_id in A1, A2, A3.
+      destruct (pkg_apA_R DT _ _ _ _ _ _ _ Hk HR' AR' PR') as (B1 & B2 & B3). rewrite apR_id in B1, B2, B3.
+      refine (conj HP (conj (atT_mono _ _ _ (proj1 Hk) AP) (conj A1 (conj A2 (conj A3 (conj B1 (conj B2 B3))))))).
+    + destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate ].
+      inversion E; subst. destruct HR as [HP [HT HR']]. destruct (atR_maybe_inv DT _ _ _ _ _ AR) as [AP [AT AR']].
+      destruct PR as [PP [PT PR']].
+      destruct (IH D _ _ _ HD E1 HR' AR' PR') as (I1 & I2 & I3 & I4 & I5 & I6 & I7 & I8).
+      destruct (pkg_apA_R DT _ _ _ _ _ _ (row_Maybe l' P T R) Hk (conj HP (conj HT HR')) AR (conj PP (conj PT PR')))
+        as (A1 & A2 & A3).
+      destruct A1 as (A1P & A1T & _). destruct A3 as (A3P & A3T & _).
+      destruct (atR_maybe_inv DT _ _ _ _ _ A2) as (A2P & A2T & _).
+      refine (conj I1 (conj I2 (conj I3 (conj I4 (conj I5 (conj (conj A1P (conj A1T I6)) (conj (atR_maybe_mk _ _ _ _ _ A2P A2T I7) (conj A3P (conj A3T I8))))))))).
+Qed.
+
+(* What [rewrite_row] does to the substitution: nothing; or the row variable of the
+   tail is bound to an entry for the label, absent from the start when the kind of the
+   variable lacks the label, and with a presence variable otherwise.  The supply moves
+   by 2 or 3. *)
+Lemma rw_shapeA : forall l av R D n P' T' R' s0 D0 n1, Drow D ->
+  rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) ->
+  n <= n1 /\ Drow D0 /\ (forall y, NQ (D0 y) -> NQ (D y)) /\
+  (s0 = sid \/
+   (exists r, r `in` frv_row R /\ P' = typ_Bool /\ T' = typ_Var (ea n) /\
+      n1 = n + 2 /\ s0 = sbR r (row_Maybe l typ_Bool (typ_Var (ea n)) (row_Var (ea (S n))))) \/
+   (exists r, r `in` frv_row R /\ P' = typ_Var (ea n) /\ T' = typ_Var (ea (S n)) /\
+      n1 = n + 3 /\
+      s0 = sbR r (row_Maybe l (typ_Var (ea n)) (typ_Var (ea (S n))) (row_Var (ea (n + 2)))))).
+Proof.
+  intros l av R. induction R as [ | r | l' T R IH | l' P T R IH ]; intros D n P' T' R' s0 D0 n1 HD E;
+    cbn [rewrite_row] in E.
+  - inversion E; subst. refine (conj _ (conj HD (conj (fun y H => H) (or_introl eq_refl)))). lia.
+  - destruct (AtomSetImpl.mem r av); [ discriminate | ]. cbn zeta in E.
+    pose proof (HD r) as Hrs.
+    destruct (rk_lacks (drk D r) l) eqn:Hl; inversion E; subst.
+    + refine (conj _ (conj _ (conj _ (or_intror (or_introl (ex_intro _ r (conj _ (conj eq_refl (conj eq_refl (conj eq_refl eq_refl)))))))))).
+      * lia.
+      * apply Drow_rupd; [ exact HD | exact Hrs ].
+      * intros y H. exact H.
+      * simpl. fsetdec.
+    + refine (conj _ (conj _ (conj _ (or_intror (or_intror (ex_intro _ r (conj _ (conj eq_refl (conj eq_refl (conj eq_refl eq_refl)))))))))).
+      * lia.
+      * apply Drow_rupd; [ intros q; cbn [upd drk]; apply HD | exact Hrs ].
+      * intros y H. cbn [rupd upd dsort] in H. destruct (Atom.eq_dec y (ea (S n))) as [->|Hne].
+        -- destruct Hrs as [E1|E1]; rewrite E1 in H; destruct H as [Ez|Ez]; discriminate Ez.
+        -- exact H.
+      * simpl. fsetdec.
+  - destruct (Nat.eqb l l'); [ inversion E; subst; exact (conj (le_n _) (conj HD (conj (fun y H => H) (or_introl eq_refl)))) | ].
+    destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate ].
+    inversion E; subst. destruct (IH _ _ _ _ _ _ _ _ HD E1) as (H1 & H2 & H2' & H3).
+    refine (conj H1 (conj H2 (conj H2' _))).
+    destruct H3 as [H3|[(r & Hr & H3)|(r & Hr & H3)]]; [ left; exact H3 | right; left | right; right ];
+      exists r; (split; [ simpl; fsetdec | exact H3 ]).
+  - destruct (Nat.eqb l l'); [ inversion E; subst; exact (conj (le_n _) (conj HD (conj (fun y H => H) (or_introl eq_refl)))) | ].
+    destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate ].
+    inversion E; subst. destruct (IH _ _ _ _ _ _ _ _ HD E1) as (H1 & H2 & H2' & H3).
+    refine (conj H1 (conj H2 (conj H2' _))).
+    destruct H3 as [H3|[(r & Hr & H3)|(r & Hr & H3)]]; [ left; exact H3 | right; left | right; right ];
+      exists r; (split; [ simpl; fsetdec | exact H3 ]).
+Qed.
+
+(* ---- rewriting the second row to present an absent front ---- *)
+
+(* The field of an absent front entry has the sort [Eq]. *)
+Lemma afr_head : forall Sg R l P T R1', row_head R = Some (l, P, T, R1') -> afr DT Sg R ->
+  apT Sg P = typ_Bool -> sat DT k_Eq (apT Sg T).
+Proof.
+  intros Sg R l P T R1' Hh FR HP. destruct R as [ | | l0 T0 R0 | l0 P0 T0 R0 ]; simpl in Hh;
+    try discriminate; inversion Hh; subst.
+  - unfold apT in HP. cbn [ap_typ] in HP. discriminate HP.
+  - destruct FR as [FP _]. apply FP. rewrite HP. reflexivity.
+Qed.
+
+Lemma Bnd_apT : forall E F S T, Bnd E F S ->
+  (forall x, x `in` ftv_typ (apT S T) -> E x) /\ (forall q, q `in` frv_typ (apT S T) -> F q).
+Proof.
+  intros E F S T (B1 & B2 & B3 & B4). split.
+  - intros x Hx. destruct (ftv_ap_typ _ _ _ _ Hx) as [[b [_ H]]|[p [_ H]]]; [ exact (B1 b x H) | exact (B3 p x H) ].
+  - intros q Hq. destruct (frv_ap_typ _ _ _ _ Hq) as [[b [_ H]]|[p [_ H]]]; [ exact (B2 b q H) | exact (B4 p q H) ].
+Qed.
+
+(* The step that rewrites the second row to present the label of an absent front: the
+   rewrite succeeds when the pair is not the one the guard blocks ([SideOk]); [S2]
+   reads the rewritten entry as the front's, or both are absent; the rests are equal. *)
+Lemma pkg_rewriteA : forall (D : denv) Sg R1 R2 l P T R1' n,
+  DOk D n -> Dsrt D Sg -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Bool ->
+  req (apR Sg R1) (apR Sg R2) -> prf R2 -> atR n R2 -> psAr Sg R2 -> SideOk Sg R1 R2 ->
+  sat DT k_Eq (apT Sg T) ->
+  exists P' T' R2' s0 D0 n1 S2,
+    rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) /\ PkgA DT Sg n s0 D0 n1 S2 /\
+    ((teq (apT S2 P') typ_Bool /\ teq (apT S2 T') (apT Sg T)) \/ is_abs (apT S2 P') = true) /\
+    pf P' /\ atT n1 P' /\ pf T' /\ atT n1 T' /\ psA S2 T' /\
+    prf R2' /\ atR n1 R2' /\ psAr S2 R2' /\ req (apR S2 R2') (apR Sg R1').
+Proof.
+  intros D Sg R1 R2 l P T R1' n Hd Ht Hk Hh HP Hreq HR AR PR HS HsatT.
+  assert (Hnn : rewrite_row l (side_av R1) D R2 n <> None).
+  { apply rewrite_row_total. intros Hnil r Hr. unfold side_av.
+    destruct (row_tail R1) as [q|] eqn:Hq.
+    - destruct (Atom.eq_dec q r) as [->|Hne].
+      + exfalso. exact (HS l P T R1' Hh HP Hnil r Hq Hr).
+      + apply AtomSetFacts.not_mem_iff. intros Hin. apply Hne. fsetdec.
+    - apply AtomSetFacts.not_mem_iff. intros Hin. fsetdec. }
+  destruct (rewrite_row l (side_av R1) D R2 n) as [[[[[[P' T'] R2'] s0] D0] n1] | ] eqn:E;
+    [ | contradiction ].
+  assert (Hfront : req (apR Sg R2) (row_Maybe l typ_Bool (apT Sg T) (apR Sg R1'))).
+  { apply req_sym in Hreq. eapply req_trans; [ exact Hreq | ].
+    destruct R1 as [ | | l0 T0 R0 | l0 P0 T0 R0 ]; simpl in Hh; try discriminate;
+      inversion Hh; subst.
+    - unfold apT in HP. cbn [ap_typ] in HP. discriminate HP.
+    - cbn [apR ap_row]. change (ap_typ (sT Sg) (sR Sg) P) with (apT Sg P). rewrite HP. apply req_refl. }
+  assert (HF : forall r, r `in` frv_row R2 -> rk_lacks (drk D r) l = false ->
+                 sat DT (rk_sort (drk D r)) (apT Sg T)).
+  { intros r _ _. destruct (proj1 Ht r) as [E1|E1]; rewrite E1; [ apply sat_any | exact HsatT ]. }
+  assert (HT0 : forall E F, Bnd E F Sg ->
+                  (forall x, x `in` ftv_typ (apT Sg T) -> E x) /\ (forall q, q `in` frv_typ (apT Sg T) -> F q))
+    by (intros E0 F0 HB; exact (Bnd_apT E0 F0 Sg T HB)).
+  destruct (rewrite_row_frontA l (side_av R1) R2 D n DT Sg (apT Sg T) (apR Sg R1') Hd Hk (proj1 AR) (proj2 AR)
+              Hfront HF HT0 P' T' R2' s0 D0 n1 E)
+    as (S2 & HK2 & Hn & Hd2 & Hf1 & Hf2 & Hr & Hc & HCov).
+  destruct (rw_shapeA l (side_av R1) R2 D n P' T' R2' s0 D0 n1 (proj1 Ht) E) as (_ & Hrow0 & Hnum & Hsh).
+  assert (Hsx : forall x, sT s0 x = typ_Var x).
+  { intros x. destruct Hsh as [-> | [(r & _ & _ & _ & _ & ->) | (r & _ & _ & _ & _ & ->)]]; reflexivity. }
+  assert (Ht0 : Dsrt D0 S2).
+  { refine (conj Hrow0 _). intros y Hy. pose proof (nq_old D n y Hd (Hnum y Hy)) as Hold.
+    pose proof (Hf1 y Hold) as F. rewrite (Hsx y) in F.
+    exact (teq_not_record _ _ F (proj2 Ht y (Hnum y Hy))). }
+  assert (Hpk : PkgA DT Sg n s0 D0 n1 S2).
+  { refine (conj Hn (conj Hd2 (conj Ht0 (conj HK2 (conj _ (conj _ HCov)))))).
+    - intros x Hx. rewrite (Hsx x). refine (conj I (conj _ (conj I _))).
+      + split; simpl; intros y Hy; [ | fsetdec ]. apply AtomSetFacts.singleton_iff in Hy. subst.
+        exact (old_le n n1 _ Hn Hx).
+      + rewrite <- (Hsx x). exact (Hf1 x Hx).
+    - intros q Hq. destruct Hsh as [Hs | [(r & Hr' & HP' & HT' & Hn1 & Hs) | (r & Hr' & HP' & HT' & Hn1 & Hs)]].
+      + subst s0. cbn [sR sid idr]. refine (conj I (conj _ (conj I _))).
+        * split; simpl; intros y Hy; [ fsetdec | ]. apply AtomSetFacts.singleton_iff in Hy. subst.
+          exact (old_le n n1 _ Hn Hq).
+        * exact (Hf2 q Hq).
+      + subst s0. cbn [sR sbR]. destruct (Atom.eq_dec q r) as [->|Hne].
+        * refine (conj _ (conj _ (conj _ _))).
+          -- exact (conj I (conj I I)).
+          -- rewrite Hn1. apply atR_maybe_mk; [ apply atT_scalar; intros; simpl; fsetdec
+                                            | exact (atT_var DT (n + 2) n ltac:(lia))
+                                            | exact (atR_var DT (n + 2) (S n) ltac:(lia)) ].
+          -- refine (conj (or_intror _) (conj I I)). reflexivity.
+          -- pose proof (Hf2 r Hq) as Hf. cbn [sR sbR] in Hf. rewrite dec_same in Hf. exact Hf.
+        * refine (conj I (conj _ (conj I _))).
+          -- split; simpl; intros y Hy; [ fsetdec | ]. apply AtomSetFacts.singleton_iff in Hy. destruct Hy.
+             exact (old_le n n1 _ Hn Hq).
+          -- pose proof (Hf2 q Hq) as Hf. cbn [sR sbR] in Hf. rewrite (dec_diff _ _ _ _ _ Hne) in Hf. exact Hf.
+      + subst s0 P'. cbn [sR sbR]. destruct (Atom.eq_dec q r) as [->|Hne].
+        * assert (HPb : apT S2 (typ_Var (ea n)) = typ_Bool).
+          { destruct Hc as [[H1 _]|H1]; [ exact (teq_Bool_inv _ (teq_sym _ _ H1)) | exact (is_abs_Bool _ H1) ]. }
+          refine (conj _ (conj _ (conj _ _))).
+          -- exact (conj I (conj I I)).
+          -- rewrite Hn1. apply atR_maybe_mk; [ exact (atT_var DT (n + 3) n ltac:(lia))
+                                            | exact (atT_var DT (n + 3) (S n) ltac:(lia))
+                                            | exact (atR_var DT (n + 3) (n + 2) ltac:(lia)) ].
+          -- exact (conj (or_intror HPb) (conj I I)).
+          -- pose proof (Hf2 r Hq) as Hf. cbn [sR sbR] in Hf. rewrite dec_same in Hf. exact Hf.
+        * refine (conj I (conj _ (conj I _))).
+          -- split; simpl; intros y Hy; [ fsetdec | ]. apply AtomSetFacts.singleton_iff in Hy. destruct Hy.
+             exact (old_le n n1 _ Hn Hq).
+          -- pose proof (Hf2 q Hq) as Hf. cbn [sR sbR] in Hf. rewrite (dec_diff _ _ _ _ _ Hne) in Hf. exact Hf. }
+  destruct (rw_factsA l (side_av R1) Sg S2 s0 D0 n n1 Hpk R2 D P' T' R2' (proj1 Ht) E HR AR PR)
+    as (F1 & F2 & F3 & F4 & F5 & F6 & F7 & F8).
+  exists P', T', R2', s0, D0, n1, S2.
+  exact (conj eq_refl (conj Hpk (conj Hc (conj F1 (conj F2 (conj F3 (conj F4 (conj F5 (conj F6 (conj F7 (conj F8 Hr))))))))))).
+Qed.
 End Sorted.
