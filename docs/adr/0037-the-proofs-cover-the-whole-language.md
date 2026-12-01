@@ -462,6 +462,11 @@ atoms and renames a derivation over rows, tags and `match` (`atyping_ren_mut`); 
 also covers `T_LetMono` at a value. `infer_complete_typing_records_any` is the headline beside
 `infer_complete_typing_records`, which it subsumes (`qtyping_atyping`); the list grows to 34. No axiom and no admit.
 
-One gap in the proof remains: a generalizing `let` over records needs the derivation renamed over `instQ`'s row
-substitutions and `gen`. The plan's 7.9j note lists what remains of statement A; its 7.9k design note records why the renaming must be a pair of
-involutions (type atoms and row atoms share a namespace that a `let` must split).
+Stage 7.9k closes the other gap, the generalizing `let`. `atyping` gains `AT_LetG` and contexts of schemes, renaming is
+by a pair of involutions (type atoms and row atoms share a namespace that a `let` must split), and the `let` case
+(`GoatCompleteQAnyLet.v`) builds `CQ_Let`'s avoid-set family from the `let`'s own swap: one swap makes the atoms its
+scheme leaves free even, then for each avoid-set a swap sends the generalized atoms to fresh even ones. The bound term
+moves by `atyping_mono` (the renamed environment only refines the original's sorts), the body by `atyping_al`. `qtyping`
+drops `NoGenLet`, and `infer_complete_typing_records` becomes a corollary of `infer_complete_typing_records_any`
+(`qtyping_atyping`); `qtyping_ctypingQ` is deleted. The list stays at 34. No axiom and no admit. The plan's 7.9j note
+lists what remains of statement A.

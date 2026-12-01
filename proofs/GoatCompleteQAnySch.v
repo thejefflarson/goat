@@ -37,6 +37,7 @@ Require Import Goat.GoatCompleteFresh.
 Require Import Goat.GoatCompleteRfRows.
 Require Import Goat.GoatCompleteSchQ.
 Require Import Goat.GoatCompleteQKit.
+Require Import Goat.GoatCompleteLetH.
 Require Import Goat.GoatCompletePoly.
 Require Import Goat.GoatCompleteQTyping.
 Require Import Stdlib.Lists.List.
@@ -611,4 +612,153 @@ Proof.
   - apply IH; [ exact Ht | exact Hr | | ].
     + intros a Ha. apply Hft. simpl. apply AtomSetFacts.union_iff. right. exact Ha.
     + intros r Ha. apply Hfr. simpl. apply AtomSetFacts.union_iff. right. exact Ha.
+Qed.
+
+(* ---- schemes with the same instances, continued ---- *)
+
+Lemma sch_alA_trans : forall s1 s2 s3, sch_alA s1 s2 -> sch_alA s2 s3 -> sch_alA s1 s3.
+Proof.
+  intros s1 s2 s3 (A1 & B1 & C1) (A2 & B2 & C2). refine (conj _ (conj _ _)).
+  - rewrite A1. exact A2.
+  - rewrite B1. exact B2.
+  - intros D T H. exact (C2 D T (C1 D T H)).
+Qed.
+
+Lemma rsch_invol_equiv : forall gt gr s, inv gt -> inv gr -> sch_equiv (rsch gt gr (rsch gt gr s)) s.
+Proof.
+  intros gt gr s Ht Hr. unfold sch_equiv, rsch. cbn [s_tq s_rq s_body s_sk s_rk].
+  refine (conj _ (conj _ (conj _ (conj _ _)))).
+  - intro b. rewrite (in_amap_inv gt _ b Ht), (in_amap_inv gt _ (gt b) Ht), Ht. tauto.
+  - intro b. rewrite (in_amap_inv gr _ b Hr), (in_amap_inv gr _ (gr b) Hr), Hr. tauto.
+  - exact (rxp_invol gt gr _ Ht Hr).
+  - intros a _. rewrite Ht. reflexivity.
+  - intros r _. rewrite Hr. reflexivity.
+Qed.
+
+(* A scheme whose free atoms the renaming fixes has the same instances as its renaming. *)
+Lemma sch_alA_rsch_sym : forall gt gr s, inv gt -> inv gr ->
+  (forall a, a `in` ftv_sch s -> gt a = a) -> (forall r, r `in` frv_sch s -> gr r = r) ->
+  sch_alA s (rsch gt gr s).
+Proof.
+  intros gt gr s Ht Hr Hft Hfr.
+  destruct (sch_alA_rsch gt gr s Ht Hr Hft Hfr) as (A & B & _).
+  refine (conj (symmetry A) (conj (symmetry B) _)).
+  intros D T H.
+  assert (Hq : sch_equiv s (rsch gt gr (rsch gt gr s)))
+    by exact (sch_equiv_sym _ _ (rsch_invol_equiv gt gr s Ht Hr)).
+  apply (instA_rsch_back gt gr D T (rsch gt gr s) Ht Hr).
+  - intros a Ha. apply Hft. apply A. exact Ha.
+  - intros r Hr0. apply Hfr. apply B. exact Hr0.
+  - exact (instA_equiv D T s _ Hq H).
+Qed.
+
+(* ---- the free atoms of alpha-variant contexts ---- *)
+
+Lemma ctx_alA_ftv : forall G G', ctx_alA G G' -> ftv_ctx G [=] ftv_ctx G'.
+Proof.
+  induction 1 as [|[x s] [y s'] G G' [Hk (Hf & _)] HF IH]; simpl in *.
+  - reflexivity.
+  - rewrite Hf, IH. reflexivity.
+Qed.
+
+Lemma ctx_alA_frv : forall G G', ctx_alA G G' -> frv_ctx G [=] frv_ctx G'.
+Proof.
+  induction 1 as [|[x s] [y s'] G G' [Hk (_ & Hf & _)] HF IH]; simpl in *.
+  - reflexivity.
+  - rewrite Hf, IH. reflexivity.
+Qed.
+
+(* ---- the environment and the scheme of a generalizing [let] ---- *)
+
+Lemma mem_congr : forall (a b : atom) (S S' : atoms), (a `in` S <-> b `in` S') ->
+  AtomSetImpl.mem a S = AtomSetImpl.mem b S'.
+Proof.
+  intros a b S S' H. destruct (AtomSetImpl.mem a S) eqn:E1, (AtomSetImpl.mem b S') eqn:E2; try reflexivity; exfalso.
+  - apply AtomSetFacts.mem_iff in E1. apply AtomSetFacts.not_mem_iff in E2. exact (E2 (proj1 H E1)).
+  - apply AtomSetFacts.mem_iff in E2. apply AtomSetFacts.not_mem_iff in E1. exact (E1 (proj2 H E2)).
+Qed.
+
+Lemma LVt_ctx_eq : forall G G' Tm T, ftv_ctx G [=] ftv_ctx G' -> LVt G Tm T [=] LVt G' Tm T.
+Proof.
+  intros G G' Tm T H a. unfold LVt. rewrite !AtomSetFacts.diff_iff, !ftv_pin_ctx, !AtomSetFacts.union_iff, (H a). tauto.
+Qed.
+
+Lemma LVr_ctx_eq : forall G G' Tm T, frv_ctx G [=] frv_ctx G' -> LVr G Tm T [=] LVr G' Tm T.
+Proof.
+  intros G G' Tm T H a. unfold LVr. rewrite !AtomSetFacts.diff_iff, !frv_pin_ctx, !AtomSetFacts.union_iff, (H a). tauto.
+Qed.
+
+Lemma LEnv_ctx_eq : forall D G G' Tm T k rk, ftv_ctx G [=] ftv_ctx G' -> frv_ctx G [=] frv_ctx G' ->
+  denv_eq (LEnv D G Tm T k rk) (LEnv D G' Tm T k rk).
+Proof.
+  intros D G G' Tm T k rk Hf Hr. split; intro a; unfold LEnv, ext, extr; cbn [dsort drk].
+  - rewrite (mem_congr a a _ _ (LVt_ctx_eq G G' Tm T Hf a)). reflexivity.
+  - rewrite (mem_congr a a _ _ (LVr_ctx_eq G G' Tm T Hr a)). reflexivity.
+Qed.
+
+Lemma LEnv_k : forall D G Tm T k k' rk rk', (forall a, a `in` LVt G Tm T -> k a = k' a) ->
+  (forall r, r `in` LVr G Tm T -> rk r = rk' r) -> denv_eq (LEnv D G Tm T k rk) (LEnv D G Tm T k' rk').
+Proof.
+  intros D G Tm T k k' rk rk' Hk Hr. split; intro a; unfold LEnv, ext, extr; cbn [dsort drk].
+  - destruct (AtomSetImpl.mem a (LVt G Tm T)) eqn:E; [ | reflexivity ].
+    apply AtomSetFacts.mem_iff in E. exact (Hk a E).
+  - destruct (AtomSetImpl.mem a (LVr G Tm T)) eqn:E; [ | reflexivity ].
+    apply AtomSetFacts.mem_iff in E. exact (Hr a E).
+Qed.
+
+Lemma LEnv_mono : forall D D' G Tm T k rk, env_mono D D' -> env_mono (LEnv D G Tm T k rk) (LEnv D' G Tm T k rk).
+Proof.
+  intros D D' G Tm T k rk [H1 H2]. split; intro a; unfold LEnv, ext, extr; cbn [dsort drk].
+  - destruct (AtomSetImpl.mem a (LVt G Tm T)); [ left; reflexivity | exact (H1 a) ].
+  - destruct (AtomSetImpl.mem a (LVr G Tm T)); [ left; reflexivity | exact (H2 a) ].
+Qed.
+
+Lemma LVt_rctx : forall gt gr G Tm T a, inv gt ->
+  a `in` LVt (rctx gt gr G) (rxp gt gr Tm) (rxp gt gr T) <-> gt a `in` LVt G Tm T.
+Proof.
+  intros gt gr G Tm T a Ht. unfold LVt. rewrite !AtomSetFacts.diff_iff, !ftv_pin_ctx, !AtomSetFacts.union_iff,
+    (in_ftv_rxp gt gr T a Ht), (in_ftv_rxp gt gr Tm a Ht), (ftv_ctx_rctx gt gr G a Ht). tauto.
+Qed.
+
+Lemma LVr_rctx : forall gt gr G Tm T a, inv gr ->
+  a `in` LVr (rctx gt gr G) (rxp gt gr Tm) (rxp gt gr T) <-> gr a `in` LVr G Tm T.
+Proof.
+  intros gt gr G Tm T a Hr. unfold LVr. rewrite !AtomSetFacts.diff_iff, !frv_pin_ctx, !AtomSetFacts.union_iff,
+    (in_frv_rxp gt gr T a Hr), (in_frv_rxp gt gr Tm a Hr), (frv_ctx_rctx gt gr G a Hr). tauto.
+Qed.
+
+Lemma LEnv_dperm : forall gt gr D D' G Tm T k rk, inv gt -> inv gr -> denv_eq (dperm gt gr D) D' ->
+  denv_eq (dperm gt gr (LEnv D G Tm T k rk))
+          (LEnv D' (rctx gt gr G) (rxp gt gr Tm) (rxp gt gr T) (fun a => k (gt a)) (fun r => rk (gr r))).
+Proof.
+  intros gt gr D D' G Tm T k rk Ht Hr [H1 H2]. split; intro a; unfold dperm, LEnv, ext, extr; cbn [dsort drk].
+  - rewrite (mem_congr a (gt a) _ _ (LVt_rctx gt gr G Tm T a Ht)).
+    destruct (AtomSetImpl.mem (gt a) (LVt G Tm T)); [ reflexivity | exact (H1 a) ].
+  - rewrite (mem_congr a (gr a) _ _ (LVr_rctx gt gr G Tm T a Hr)).
+    destruct (AtomSetImpl.mem (gr a) (LVr G Tm T)); [ reflexivity | exact (H2 a) ].
+Qed.
+
+Lemma gen_rsch_equiv : forall gt gr Tm G T k rk, inv gt -> inv gr ->
+  sch_equiv (rsch gt gr (gen (pin_ctx Tm G) T k rk))
+            (gen (pin_ctx (rxp gt gr Tm) (rctx gt gr G)) (rxp gt gr T) (fun a => k (gt a)) (fun r => rk (gr r))).
+Proof.
+  intros gt gr Tm G T k rk Ht Hr. unfold sch_equiv, rsch, gen. cbn [s_tq s_rq s_body s_sk s_rk].
+  refine (conj _ (conj _ (conj eq_refl (conj _ _)))).
+  - intro b. rewrite (in_amap_inv gt _ b Ht). pose proof (LVt_rctx gt gr G Tm T b Ht) as H. unfold LVt in H.
+    symmetry. exact H.
+  - intro b. rewrite (in_amap_inv gr _ b Hr). pose proof (LVr_rctx gt gr G Tm T b Hr) as H. unfold LVr in H.
+    symmetry. exact H.
+  - intros a _. reflexivity.
+  - intros r _. reflexivity.
+Qed.
+
+Lemma gen_ctx_equiv : forall G G' Tm T k rk, ftv_ctx G [=] ftv_ctx G' -> frv_ctx G [=] frv_ctx G' ->
+  sch_equiv (gen (pin_ctx Tm G) T k rk) (gen (pin_ctx Tm G') T k rk).
+Proof.
+  intros G G' Tm T k rk Hf Hr. unfold sch_equiv, gen. cbn [s_tq s_rq s_body s_sk s_rk].
+  refine (conj _ (conj _ (conj eq_refl (conj _ _)))).
+  - exact (LVt_ctx_eq G G' Tm T Hf).
+  - exact (LVr_ctx_eq G G' Tm T Hr).
+  - intros a _. reflexivity.
+  - intros r _. reflexivity.
 Qed.
