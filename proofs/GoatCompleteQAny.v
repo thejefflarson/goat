@@ -14,9 +14,10 @@
    renamed context is an alpha-variant of the original ([ctx_alA_swap]), so
    [atyping_al] brings the derivation back to the original context.
 
-   The kinding environment stays pointwise equal to [d_any]: a [let] reads its
-   bound variable at the binding's own type, which generalizes no atom, so
-   [LEnv] adds nothing and sorts never constrain the renaming.
+   The kinding environment satisfies [Dsupp2 D N]: sort [Any] and kind [Any]
+   outside a finite even set [N], and every swap fixes [N].  A [let]'s bound
+   term is typed under [LEnv], which adds the generalized atoms to [N]
+   ([Dsupp2_LEnv]).  A swap is a pair of involutions, one per namespace.
 
    [infer_complete_typing_records_any] is the closed headline; it takes any
    derivation of [atyping], whose types need not be even.
@@ -107,78 +108,162 @@ Proof.
   - destruct IH as (T0 & Ha & Ht0). exists T0. split; [ exact Ha | exact (teq_trans _ _ _ Ht0 Ht) ].
 Qed.
 
+(* ---- the kinding environment ---- *)
+
+(* Outside the even set [N] every type variable has sort [Any] and every row
+   variable the kind [Any]: a [let]'s bound term is typed under sorts and
+   kinds on the atoms it generalizes, and [N] holds them. *)
+Definition Dsupp2 (D : denv) (N : atoms) : Prop :=
+  (forall a, a `notin` N -> dsort D a = k_Any) /\ (forall r, r `notin` N -> drk D r = rk_any) /\ EvS N.
+
+Lemma Dsupp2_any : Dsupp2 d_any {}.
+Proof.
+  refine (conj _ (conj _ _)); [ intros a _; reflexivity | intros r _; reflexivity | intros a Ha; exfalso; revert Ha; fsetdec ].
+Qed.
+
+Lemma Dsupp2_eq : forall D D2 N, denv_eq D D2 -> Dsupp2 D N -> Dsupp2 D2 N.
+Proof.
+  intros D D2 N [H1 H2] (H3 & H4 & H5). refine (conj _ (conj _ H5)).
+  - intros a Ha. rewrite <- (H1 a). exact (H3 a Ha).
+  - intros r Hr. rewrite <- (H2 r). exact (H4 r Hr).
+Qed.
+
+Lemma Dsupp2_mono : forall D N N', Dsupp2 D N -> N [<=] N' -> EvS N' -> Dsupp2 D N'.
+Proof.
+  intros D N N' (H1 & H2 & H3) Hs Hev. refine (conj _ (conj _ Hev)).
+  - intros a Ha. apply H1. intro Hn. apply Ha. exact (Hs a Hn).
+  - intros r Hr. apply H2. intro Hn. apply Hr. exact (Hs r Hn).
+Qed.
+
+(* The environment of a [let]'s bound term adds the generalized atoms to the
+   even set. *)
+Lemma Dsupp2_LEnv : forall D N G Tm T1 k rk, Dsupp2 D N -> EvS (LVt G Tm T1) -> EvS (LVr G Tm T1) ->
+  Dsupp2 (LEnv D G Tm T1 k rk) (N `union` LVt G Tm T1 `union` LVr G Tm T1).
+Proof.
+  intros D N G Tm T1 k rk (H1 & H2 & H3) Hv Hr. refine (conj _ (conj _ _)).
+  - intros a Ha. unfold LEnv, ext, extr. cbn [dsort].
+    destruct (AtomSetImpl.mem a (LVt G Tm T1)) eqn:E.
+    + apply AtomSetFacts.mem_iff in E. exfalso. revert Ha E. fsetdec.
+    + apply H1. revert Ha. fsetdec.
+  - intros r Hr'. unfold LEnv, ext, extr. cbn [drk].
+    destruct (AtomSetImpl.mem r (LVr G Tm T1)) eqn:E.
+    + apply AtomSetFacts.mem_iff in E. exfalso. revert Hr' E. fsetdec.
+    + apply H2. revert Hr'. fsetdec.
+  - intros a Ha. apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (H3 a Ha) | ].
+    apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (Hv a Ha) | exact (Hr a Ha) ].
+Qed.
+
 (* ---- the swap at a node ---- *)
 
-Lemma swap_ev : forall (Tn : typ) (Fx : atoms), EvS Fx ->
-  exists g, inv g /\ (forall a, a `in` Fx -> g a = a) /\ EvT (rx g Tn).
+(* A pair of involutions, one on type atoms and one on row atoms, that fix the
+   atoms of [F]. *)
+Definition FixP (gt gr : atom -> atom) (F : atoms) : Prop :=
+  (forall a, a `in` F -> gt a = a) /\ (forall a, a `in` F -> gr a = a).
+
+Lemma FixP_sub : forall gt gr F F', FixP gt gr F -> F' [<=] F -> FixP gt gr F'.
+Proof. intros gt gr F F' [H1 H2] Hs. split; intros a Ha; [ apply H1 | apply H2 ]; exact (Hs a Ha). Qed.
+
+Lemma swap_set : forall (Sx Fx : atoms), EvS Fx ->
+  exists f, inv f /\ (forall a, a `in` Fx -> f a = a) /\ (forall b, f b `in` Sx -> ev b).
 Proof.
-  intros Tn Fx HFx.
-  destruct (mk_rename_even (AtomSetImpl.diff (ats Tn) Fx) (Fx `union` ats Tn))
+  intros Sx Fx HFx.
+  destruct (mk_rename_even (AtomSetImpl.diff Sx Fx) (Fx `union` Sx))
     as (f & N & Hinv & HNB & HNV & HVN & Hfix & HNev).
   assert (HfFx : forall a, a `in` Fx -> f a = a).
   { intros a Ha. apply Hfix.
     - intro Hd. apply AtomSetFacts.diff_iff in Hd. exact (proj2 Hd Ha).
     - intro Hn. apply (HNB a Hn). fsetdec. }
-  assert (Hev : forall b, f b `in` ats Tn -> ev b).
-  { intros b Hb. destruct (mem_cases (f b) Fx) as [Hf|Hf].
-    - pose proof (HfFx _ Hf) as E. rewrite Hinv in E.
-      pose proof (HFx _ Hf) as Hv. rewrite <- E in Hv. exact Hv.
-    - assert (Hd : f b `in` AtomSetImpl.diff (ats Tn) Fx) by (apply AtomSetFacts.diff_iff; split; assumption).
-      pose proof (HVN _ Hd) as Hn. rewrite Hinv in Hn. exact (HNev _ Hn). }
-  exists f. refine (conj Hinv (conj HfFx _)). split.
-  - intros a Ha. apply (in_ftv_rx f Tn a Hinv) in Ha. apply Hev. unfold ats. fsetdec.
-  - intros a Ha. apply (in_frv_rx f Tn a Hinv) in Ha. apply Hev. unfold ats. fsetdec.
+  refine (ex_intro _ f (conj Hinv (conj HfFx _))).
+  intros b Hb. destruct (mem_cases (f b) Fx) as [Hf|Hf].
+  - pose proof (HfFx _ Hf) as E. rewrite Hinv in E.
+    pose proof (HFx _ Hf) as Hv. rewrite <- E in Hv. exact Hv.
+  - assert (Hd : f b `in` AtomSetImpl.diff Sx Fx) by (apply AtomSetFacts.diff_iff; split; assumption).
+    pose proof (HVN _ Hd) as Hn. rewrite Hinv in Hn. exact (HNev _ Hn).
 Qed.
 
-Lemma swap_node : forall G Tc Tn, GEv G -> EvT Tc ->
-  exists g, inv g /\ (forall a, a `in` gats G -> g a = a) /\ rx g Tc = Tc /\ EvT (rx g Tn).
+(* One involution per namespace sends the atoms of [Tn] to even atoms and
+   fixes [Fx]. *)
+Lemma swap_ev : forall (Tn : typ) (Fx : atoms), EvS Fx ->
+  exists gt gr, inv gt /\ inv gr /\ FixP gt gr Fx /\ EvT (rxp gt gr Tn).
 Proof.
-  intros G Tc Tn HG HTc.
-  destruct (swap_ev Tn (gats G `union` ats Tc)) as (g & Hg & Hfix & HE).
-  - intros a Ha. apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (HG a Ha) | exact (EvT_ats _ HTc a Ha) ].
-  - exists g. refine (conj Hg (conj _ (conj _ HE))).
-    + intros a Ha. apply Hfix. fsetdec.
-    + apply rx_fix. intros a Ha. apply Hfix. fsetdec.
+  intros Tn Fx HFx.
+  destruct (swap_set (ftv_typ Tn) Fx HFx) as (gt & Ht & Hft & Het).
+  destruct (swap_set (frv_typ Tn) Fx HFx) as (gr & Hr & Hfr & Her).
+  exists gt, gr. refine (conj Ht (conj Hr (conj (conj Hft Hfr) (conj _ _)))).
+  - intros a Ha. apply (in_ftv_rxp gt gr Tn a Ht) in Ha. exact (Het a Ha).
+  - intros a Ha. apply (in_frv_rxp gt gr Tn a Hr) in Ha. exact (Her a Ha).
+Qed.
+
+(* A swap that fixes the context's atoms, the kinding support [N] and the
+   node's own type [Tc], and makes [Tn] even. *)
+Lemma swap_node : forall G N Tc Tn, GEv G -> EvS N -> EvT Tc ->
+  exists gt gr, inv gt /\ inv gr /\ FixP gt gr (gats G `union` N) /\ rxp gt gr Tc = Tc /\ EvT (rxp gt gr Tn).
+Proof.
+  intros G N Tc Tn HG HN HTc.
+  destruct (swap_ev Tn (gats G `union` N `union` ats Tc)) as (gt & gr & Ht & Hr & Hfix & HE).
+  - intros a Ha. apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (HG a Ha) | ].
+    apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (HN a Ha) | exact (EvT_ats _ HTc a Ha) ].
+  - exists gt, gr. refine (conj Ht (conj Hr (conj (FixP_sub _ _ _ _ Hfix _) (conj _ HE)))); [ fsetdec | ].
+    destruct Hfix as [H1 H2]. apply rxp_fix; intros a Ha; [ apply H1 | apply H2 ]; unfold ats; fsetdec.
 Qed.
 
 (* ---- moving a derivation along a swap ---- *)
 
-Lemma dperm_eq : forall g D, denv_eq D d_any -> denv_eq (dperm g g D) D.
+Lemma dperm_eq : forall gt gr D N, Dsupp2 D N -> inv gt -> inv gr -> FixP gt gr N -> denv_eq (dperm gt gr D) D.
 Proof.
-  intros g D [H1 H2]. split; intros a; simpl; unfold dperm; simpl.
-  - rewrite (H1 (g a)), (H1 a). reflexivity.
-  - rewrite (H2 (g a)), (H2 a). reflexivity.
+  intros gt gr D N (H1 & H2 & _) Ht Hr [Hft Hfr]. split; intros a; unfold dperm; simpl.
+  - destruct (mem_cases a N) as [Ha|Ha]; [ rewrite (Hft a Ha); reflexivity | ].
+    assert (Hga : gt a `notin` N).
+    { intro Hn. apply Ha. pose proof (Hft _ Hn) as E. rewrite Ht in E. rewrite E. exact Hn. }
+    rewrite (H1 _ Hga), (H1 _ Ha). reflexivity.
+  - destruct (mem_cases a N) as [Ha|Ha]; [ rewrite (Hfr a Ha); reflexivity | ].
+    assert (Hga : gr a `notin` N).
+    { intro Hn. apply Ha. pose proof (Hfr _ Hn) as E. rewrite Hr in E. rewrite E. exact Hn. }
+    rewrite (H2 _ Hga), (H2 _ Ha). reflexivity.
 Qed.
 
-Lemma ctx_alA_swap : forall g G, inv g -> (forall a, a `in` gats G -> g a = a) -> ctx_alA (rctx g g G) G.
+Lemma ctx_alA_swap : forall gt gr G, inv gt -> inv gr -> FixP gt gr (gats G) -> ctx_alA (rctx gt gr G) G.
 Proof.
-  intros g G Hg Hfix. apply ctx_alA_rctx; [ exact Hg | exact Hg | | ];
-    intros a Ha; apply Hfix; unfold gats; fsetdec.
+  intros gt gr G Ht Hr [Hft Hfr]. apply ctx_alA_rctx; [ exact Ht | exact Hr | | ];
+    intros a Ha; [ apply Hft | apply Hfr ]; unfold gats; fsetdec.
 Qed.
 
-Lemma move_node : forall D G e T g, atyping D G e T -> inv g -> (forall a, a `in` gats G -> g a = a) ->
-  denv_eq D d_any -> atyping D G e (rx g T).
+Lemma FixP_G : forall gt gr G N, FixP gt gr (gats G `union` N) -> FixP gt gr (gats G).
+Proof. intros gt gr G N H. refine (FixP_sub _ _ _ _ H _). intros a Ha. apply AtomSetFacts.union_iff. left. exact Ha. Qed.
+
+Lemma FixP_N : forall gt gr G N, FixP gt gr (gats G `union` N) -> FixP gt gr N.
+Proof. intros gt gr G N H. refine (FixP_sub _ _ _ _ H _). intros a Ha. apply AtomSetFacts.union_iff. right. exact Ha. Qed.
+
+Lemma dperm_eqG : forall gt gr D G N, Dsupp2 D N -> inv gt -> inv gr -> FixP gt gr (gats G `union` N) ->
+  denv_eq (dperm gt gr D) D.
+Proof. intros gt gr D G N HD Ht Hr Hfix. exact (dperm_eq gt gr D N HD Ht Hr (FixP_N _ _ _ _ Hfix)). Qed.
+
+Lemma move_node : forall D G e T gt gr N, atyping D G e T -> inv gt -> inv gr -> Dsupp2 D N ->
+  FixP gt gr (gats G `union` N) -> atyping D G e (rxp gt gr T).
 Proof.
-  intros D G e T g H Hg Hfix HD.
-  exact (atyping_al _ _ _ _ (atyping_ren g g D G e T Hg Hg H D (dperm_eq g D HD)) G (ctx_alA_swap g G Hg Hfix)).
+  intros D G e T gt gr N H Ht Hr HD Hfix.
+  exact (atyping_al _ _ _ _ (atyping_ren gt gr D G e T Ht Hr H D (dperm_eq gt gr D N HD Ht Hr (FixP_N _ _ _ _ Hfix)))
+           G (ctx_alA_swap gt gr G Ht Hr (FixP_G _ _ _ _ Hfix))).
 Qed.
 
-Lemma move_bind : forall D G x T1 e T g, atyping D ((x ~ sch_mono T1) ++ G) e T -> inv g ->
-  (forall a, a `in` gats G -> g a = a) -> rx g T = T -> denv_eq D d_any ->
-  atyping D ((x ~ sch_mono (rx g T1)) ++ G) e T.
+Lemma move_bind : forall D G x T1 e T gt gr N, atyping D ((x ~ sch_mono T1) ++ G) e T -> inv gt -> inv gr ->
+  FixP gt gr (gats G `union` N) -> rxp gt gr T = T -> Dsupp2 D N ->
+  atyping D ((x ~ sch_mono (rxp gt gr T1)) ++ G) e T.
 Proof.
-  intros D G x T1 e T g H Hg Hfix HT HD.
-  pose proof (atyping_ren g g D _ e T Hg Hg H D (dperm_eq g D HD)) as H'.
-  change (rxp g g T) with (rx g T) in H'. rewrite HT in H'.
-  exact (atyping_al _ _ _ _ H' _ (ctx_alA_cons x _ _ _ _ (sch_alA_rsch_mono g g T1) (ctx_alA_swap g G Hg Hfix))).
+  intros D G x T1 e T gt gr N H Ht Hr Hfix HT HD.
+  pose proof (atyping_ren gt gr D _ e T Ht Hr H D (dperm_eq gt gr D N HD Ht Hr (FixP_N _ _ _ _ Hfix))) as H'.
+  rewrite HT in H'.
+  exact (atyping_al _ _ _ _ H' _ (ctx_alA_cons x _ _ _ _ (sch_alA_rsch_mono gt gr T1)
+           (ctx_alA_swap gt gr G Ht Hr (FixP_G _ _ _ _ Hfix)))).
 Qed.
 
-Lemma move_arms : forall D G w Ts T ars g, aarms D G w Ts T ars -> inv g ->
-  (forall a, a `in` gats G -> g a = a) -> rx g T = T -> denv_eq D d_any ->
-  aarms D G w (map (rx g) Ts) T ars.
+Lemma move_arms : forall D G w Ts T ars gt gr N, aarms D G w Ts T ars -> inv gt -> inv gr ->
+  FixP gt gr (gats G `union` N) -> rxp gt gr T = T -> Dsupp2 D N ->
+  aarms D G w (map (rxp gt gr) Ts) T ars.
 Proof.
-  intros D G w Ts T ars g H Hg Hfix HT HD.
-  pose proof (proj2 (proj2 (proj2 (atyping_ren_mut g g Hg Hg))) D G w Ts T ars H D (dperm_eq g D HD)) as H'.
-  change (rxp g g T) with (rx g T) in H'. rewrite HT in H'.
-  exact (proj2 (proj2 (proj2 atyping_al_mut)) D _ w _ T ars H' G (ctx_alA_swap g G Hg Hfix)).
+  intros D G w Ts T ars gt gr N H Ht Hr Hfix HT HD.
+  pose proof (proj2 (proj2 (proj2 (atyping_ren_mut gt gr Ht Hr))) D G w Ts T ars H D
+                (dperm_eq gt gr D N HD Ht Hr (FixP_N _ _ _ _ Hfix))) as H'.
+  rewrite HT in H'.
+  exact (proj2 (proj2 (proj2 atyping_al_mut)) D _ w _ T ars H' G (ctx_alA_swap gt gr G Ht Hr (FixP_G _ _ _ _ Hfix))).
 Qed.
