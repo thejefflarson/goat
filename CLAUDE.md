@@ -71,3 +71,11 @@ wrong state unrepresentable *before* you reach for a comment.
   them. CI runs the same switch on the self-hosted runner image
   (`.github/workflows/coq.yml`), so nothing in the repo depends on this local
   toolchain; it is a convenience for running `make -C proofs ci` locally.
+- **Local Verus toolchain.** A prebuilt Verus release (with its bundled Z3) and
+  the rustc it links against are pinned, with per-platform sha256, in
+  `proofs/verus/PINS`. `proofs/verus/install.sh` installs them into
+  `/verus-toolchain/` at the repo root (gitignored) and installs that rustc
+  through rustup. Goat itself stays on stable: there is no repo-root
+  `rust-toolchain.toml`, and Verus selects its rustc with `RUSTUP_TOOLCHAIN`.
+  `proofs/verus/run.sh` verifies `proofs/verus/unify.rs`, the verification copy
+  of `goat_unify` (see `proofs/verus/README.md`). Nothing runs it in CI yet.
