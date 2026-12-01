@@ -1,45 +1,29 @@
-//! A unifier over an arena of type nodes, written to be read by both Aeneas
-//! and Verus: plain structs and enums, index loops, `Copy` ids, no borrows
-//! returned from the store, and recursion bounded by an explicit fuel count.
+//! A unifier over an arena of type nodes, written to be verified by Verus: plain structs and
+//! enums, index loops, `Copy` ids, no borrows returned from the store, and recursion bounded by
+//! an explicit fuel count.
 //! Labels arrive already interned as `u32`.
 //!
 //! The specifications and proofs sit in the same `verus!` block as the code. A normal build
 //! erases them; `proofs/verus/run.sh` verifies them (see `proofs/verus/README.md`).
 #![forbid(unsafe_code)]
-// Errors propagate with explicit matches rather than `?`, and emptiness is `len() == 0`:
-// Aeneas models neither `?`, `Option::is_none`, `Result::err`, `Vec::is_empty` nor
-// the deref from `&Vec<T>` to `&[T]`.
-#![allow(
-    clippy::question_mark,
-    clippy::len_zero,
-    clippy::redundant_pattern_matching,
-    clippy::manual_ok_err,
-    clippy::ptr_arg
-)]
-
 use vstd::prelude::*;
 
 verus! {
 
-#[derive(Clone, Copy)]
-#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeId(pub u32);
 
-#[derive(Clone, Copy)]
-#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VarId(pub u32);
 
-#[derive(Clone, Copy)]
-#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq, PartialOrd, Ord))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Label(pub u32);
 
 /// A position in the trail: the number of entries recorded so far.
-#[derive(Clone, Copy)]
-#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mark(pub u32);
 
-#[derive(Clone, Copy)]
-#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Base {
     Int,
     Float,
@@ -61,15 +45,13 @@ fn same_base(x: Base, y: Base) -> (r: bool)
 }
 
 /// `Eq` variables may only be bound to types without function arrows.
-#[derive(Clone, Copy)]
-#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
     Any,
     Eq,
 }
 
-#[derive(Clone, Copy)]
-#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Node {
     Base(Base),
     Fun(NodeId, NodeId),
@@ -83,8 +65,7 @@ pub enum Node {
     PresNo,
 }
 
-#[derive(Clone, Copy)]
-#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnifyError {
     Mismatch { left: NodeId, right: NodeId },
     Occurs { var: VarId, ty: NodeId },
@@ -95,8 +76,7 @@ pub enum UnifyError {
 
 /// An error plus the trail mark from before the failing call, so a caller can
 /// resolve types as they stood then, or roll back the partial bindings.
-#[derive(Clone, Copy)]
-#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Failure {
     pub error: UnifyError,
     pub mark: Mark,
@@ -110,8 +90,7 @@ struct Field {
     pres: NodeId,
 }
 
-#[derive(Clone, Copy)]
-#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TrailEntry {
     Bound(VarId),
     MadeEq(VarId),
@@ -489,15 +468,13 @@ pub proof fn lemma_fun_is_not_eq(a: Ty, r: Ty)
 // ---------------------------------------------------------------------------
 // Arena operations.
 
-/// Panics unless `len` fits a `u32` id with room to spare. It unwraps an `Option` rather than
-/// calling `panic!` because Aeneas models `Option::unwrap` and has no model of `panic_fmt`.
+/// Panics unless `len` fits a `u32` id with room to spare.
 #[verifier::external_body]
 fn check_room(len: usize)
     ensures
         len < u32::MAX,
 {
-    let room = if len < u32::MAX as usize { Some(()) } else { None };
-    room.unwrap()
+    assert!(len < u32::MAX as usize, "unifier arena is full");
 }
 
 spec fn came_from(source: Seq<Field>, f: Field) -> bool {
@@ -1121,9 +1098,7 @@ impl Store {
                 Ok(())
             }
             (Node::Fun(a1, r1), Node::Fun(a2, r2)) => {
-                if let Err(e) = self.unify_ty(a1, a2, fuel - 1) {
-                    return Err(e);
-                }
+                self.unify_ty(a1, a2, fuel - 1)?;
                 let ghost s1 = *self;
                 let r = self.unify_ty(r1, r2, fuel - 1);
                 proof {
@@ -1183,12 +1158,8 @@ impl Store {
             }
             (Node::RowCons(l1, t1, p1, r1), Node::RowCons(l2, t2, p2, r2)) => {
                 if l1.0 == l2.0 {
-                    if let Err(e) = self.unify_ty(t1, t2, fuel - 1) {
-                        return Err(e);
-                    }
-                    if let Err(e) = self.unify_ty(p1, p2, fuel - 1) {
-                        return Err(e);
-                    }
+                    self.unify_ty(t1, t2, fuel - 1)?;
+                    self.unify_ty(p1, p2, fuel - 1)?;
                     return self.unify_row(r1, r2, fuel - 1);
                 }
                 self.unify_unordered_rows(a, b, fuel - 1)
@@ -1244,14 +1215,8 @@ impl Store {
             return Err(UnifyError::OutOfFuel);
         }
         let ghost s0 = *self;
-        let (fields_a, tail_a) = match self.row_fields(a, fuel - 1) {
-            Ok(split) => split,
-            Err(e) => return Err(e),
-        };
-        let (fields_b, tail_b) = match self.row_fields(b, fuel - 1) {
-            Ok(split) => split,
-            Err(e) => return Err(e),
-        };
+        let (fields_a, tail_a) = self.row_fields(a, fuel - 1)?;
+        let (fields_b, tail_b) = self.row_fields(b, fuel - 1)?;
         let fields_a = sort_fields(fields_a);
         let fields_b = sort_fields(fields_b);
         proof {
@@ -1263,7 +1228,7 @@ impl Store {
         let mut failure = None;
         let mut i = 0;
         let mut j = 0;
-        while matches!(failure, None) && i < fields_a.len() && j < fields_b.len()
+        while failure.is_none() && i < fields_a.len() && j < fields_b.len()
             invariant
                 self.wf(),
                 fuel > 0,
@@ -1294,10 +1259,7 @@ impl Store {
                             s0.lemma_extends_trans(&s2, self);
                             s2.lemma_ids_mono(self, tail_a, tail_b, fields_a@, fields_b@, only_a@, only_b@);
                         }
-                        match second {
-                            Ok(()) => None,
-                            Err(e) => Some(e),
-                        }
+                        second.err()
                     },
                     Err(e) => Some(e),
                 };
@@ -1352,7 +1314,7 @@ impl Store {
             only_b.push(fields_b[j]);
             j += 1;
         }
-        if only_a.len() == 0 && only_b.len() == 0 {
+        if only_a.is_empty() && only_b.is_empty() {
             let ghost s2 = *self;
             let r = self.unify_row(tail_a, tail_b, fuel - 1);
             proof {
@@ -1363,8 +1325,8 @@ impl Store {
         // Rows that share an open tail would each have to extend themselves.
         if tail_a.0 == tail_b.0
             && matches!(self.node(tail_a), Node::Var(_))
-            && only_a.len() != 0
-            && only_b.len() != 0
+            && !only_a.is_empty()
+            && !only_b.is_empty()
         {
             return Err(UnifyError::Mismatch { left: a, right: b });
         }
@@ -1439,7 +1401,7 @@ impl Store {
     }
 
     /// The row holding `fields`, in order, in front of `tail`.
-    fn row_of_fields(&mut self, fields: &Vec<Field>, tail: NodeId) -> (row: NodeId)
+    fn row_of_fields(&mut self, fields: &[Field], tail: NodeId) -> (row: NodeId)
         requires
             old(self).wf(),
             old(self).fields_ok(fields@),
@@ -1587,9 +1549,7 @@ impl Store {
             Node::Fun(_, _) => Err(UnifyError::NotEq { ty }),
             Node::Record(row) => self.require_eq(row, fuel - 1),
             Node::RowCons(_, t, _, rest) => {
-                if let Err(e) = self.require_eq(t, fuel - 1) {
-                    return Err(e);
-                }
+                self.require_eq(t, fuel - 1)?;
                 self.require_eq(rest, fuel - 1)
             }
             _ => Ok(()),

@@ -17,21 +17,17 @@ and what is left is the plain Rust the crate always had.
 | `cargo build --target wasm32-unknown-unknown` | works | works, unchanged |
 | `cargo clippy --all-targets -D warnings` | clean | clean |
 | `cargo fmt --check` | formats the crate | passes, but rustfmt does not look inside `verus!`: the body is formatted by hand |
-| Charon and Aeneas (`scripts/aeneas-unify.sh`) | translates | translates; the ghost code leaves no trace in `Unify.v` |
 
-Two source edits came from the tools:
-
-- Ghost-only client code (`read_after_write_example`, `unify_var_with_int_example`) is behind
-  `#[cfg(verus_keep_ghost)]`, so a normal build does not compile it. The crate declares that cfg.
-- The capacity checks call `check_room`, which unwraps an `Option` instead of calling `panic!`.
-  Aeneas models `Option::unwrap` but has no model of `panic_fmt`, so a `panic!` makes
-  `aeneas-unify.sh` stop at its axiom check.
+Ghost-only client code (`read_after_write_example`, `unify_var_with_int_example`) is behind
+`#[cfg(verus_keep_ghost)]`, so a normal build does not compile it. The crate declares that cfg.
+The capacity checks call `check_room`, which panics at the limit; the crate silently wrapped at
+2^32 before.
 
 ## What Verus forced in the executable code
 
 | Construct | Result |
 | --- | --- |
-| `?` | Accepted by this release. The crate still avoids it. |
+| `?`, `is_none`, `is_empty`, `Result::err`, `&[T]` parameters | Accepted by this release; the crate uses them. |
 | `Vec::pop` in `match`, `vec![a, b]`, `matches!`, derived `PartialEq` | Accepted (vstd specs). |
 | `as u32` / `as usize` casts | Accepted; the proof needs the vector lengths bounded. |
 | `v[i]` and `v[i] = x` | Accepted; each becomes a precondition that `wf` discharges. |
@@ -82,4 +78,12 @@ states `teq_sym` and `teq_trans` as rules; here they are lemmas, because the fra
 already an equivalence. `sat` restates `GoatDefs.v`'s `sat` for sorts Any and Eq; a variable
 satisfies only Any because `Ty::Var` does not record its sort. Missing from the fragment: Unit,
 `mu`, bound variables, multi-argument arrows, rows and `teq_swap`. The restatement is by hand;
-nothing checks it against Rocq.
+nothing checks it against Rocq. ADR 0044's amendment requires that the audit be redone, by
+reading both sides, on every change to a Verus spec function or to the Ott or `GoatDefs.v` rule
+it restates; the table below is what the reviewer checks.
+
+| Verus spec fn | Rocq source |
+| --- | --- |
+| `teq` | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow` (`goat.ott`) |
+| `sat` | `sat` (`GoatDefs.v`) |
+| `den`, `teq_at` | none: the reading of an arena node as a `Ty` |

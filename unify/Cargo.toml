@@ -11,4 +11,4 @@ vstd = "0.0.0-2026-11-29-0413"
 goat_checker = { path = "../checker" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(charon)", "cfg(verus_keep_ghost)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)"] }

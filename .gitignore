@@ -8,7 +8,4 @@ fuzz/out
 /web/dist/
 /web/site/
 /proofs/_differential/
-/aeneas-toolchain/
-/proofs/aeneas/toy/target/
-/proofs/aeneas/toy/*.llbc
 /verus-toolchain/
