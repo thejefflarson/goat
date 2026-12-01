@@ -2217,6 +2217,17 @@ Pairs 2 and 3 are stated by `po`/`pos` of `GoatCompleteOcc.v` (an occurrence und
 
 **Statement A's hypotheses after 7.8n.** Unchanged from 7.8l: `side_blocks_absent`, `bind_row_blocks_absent_tail`, `bind_prop_blocks_absent`, `field_blocks_absent` (as `SideOk`/`FieldAgree` and `OccT`/`OccR`), `fld`'s first half (as `af`); plus the leaf hypotheses `na` and `abs_vars = nil` above.
 
+*Stage 7.8o (partial; `GoatCompleteArmA.v`).* The induction is not assembled. Assembling it under the ratified decisions hit a fourth obstruction that the decisions do not cover, and no theorem was shipped on a hypothesis that is false in general. Nothing that already compiled changed.
+
+- *Proved.* `pkg_rewriteU`: the rewrite of the second row for a **present** front at `psA` (`pkg_rewrite` with `rw_shapeA`/`rw_factsA` and `PkgA`; `rewrite_row_complete` already needed no `ps` of the second row). `nf_at` and `nf_pf_psA`: `nfR D`/`nfT D` keep a row in the fragment over the same atoms with presences `Unit` or `Bool` under `S`.
+- *Obstruction 4: the recursive rows are normalized at a kind environment, and the invariant is plain `req`.* `unify_rD` recurses on `nfR D2` of the substituted rests, and `nfR D2` drops an entry whose presence is the **syntactic** `Bool` when `D2` says its rest lacks the label (`rlacksD`, by a row variable's kind). Under `ps` no presence is syntactically `Bool`, so `ps_nf` made `nfR` the identity and the plain invariant `req (apR Sg R1) (apR Sg R2)` survived the recursion. At `psA` it does not. Counterexample: `D r` lacks `l`; `Sg r = q` with `q` a variable; `Sg r'' = l^Bool: c; q`; `X1 = l^Bool: a; r`, `X2 = r''`, `Sg a = c`. Then `req (apR Sg X1) (apR Sg X2)` holds (both are `l^Bool: c; q`), every fragment, sort and kind hypothesis holds, and the call is on `nfR D X1 = r` and `nfR D X2 = r''`, where `req q (l^Bool: c; q)` is not derivable, because `req_abs` drops an absent entry only when its rest lacks the label syntactically (`rlacks`, which is `false` for a row variable). The pair is unifiable and W succeeds (it binds `r''` to `r`); what fails is the plain-`req` precondition of the induction hypothesis, and of `pkg_rewriteA`, `pkg_bind_propA` and `pkg_bind_rowA`, which take plain `req`/`teq`. So a global hypothesis "normalizing preserves plain `req` of the images" is false, and a theorem taking it would be vacuous. The syntactic `Bool` presences it needs are not exotic: the absent arm itself creates them (the presence unifier binds a presence variable to `Bool`), and a row variable whose kind lacks the label is rewritten to `l^Bool: a; r'`.
+- *What the decisions need in addition.* Decision 3 ("not maintaining `na`") is not enough: with `na` lost, `nfR` is not the identity, and the invariant has to be `reqD` (the kind-aware conversion, `req` of the two `nfR DT` forms), which is what `nfR_ap_nfR` and `GoatCompleteRewrite.v`'s comment on it anticipated. DECISION NEEDED, three options: (A) carry `reqD DT (apR Sg R1) (apR Sg R2)` and `teqD` in `UT`/`UR` and restate `rewrite_row_spec`/`_front`/`_specA`/`_frontA`, `pkg_rewriteU`/`pkg_rewriteA` and the two binding leaves at it (the `row_cancel` step then has to cancel `nfR DT`-normal forms, which drop the front entry exactly when the rest lacks its label); this is the faithful route and is a foundation rewrite of 7.8n and 7.8m; (B) restrict statement A by a named hypothesis `NoLacks` (no row variable's kind lacks a label), under which `rlacksD` is `rlacks` on the rows that matter and `nfR` is plain-`req`-neutral (needs `NoLacks` through `bind_row`/`rewrite_row`'s `rupd`, and removes `x.l` on a polymorphic row from statement A, which is a cut to statement A and not a proof detail); (C) change W so that `nfR` drops by syntax only. I chose none: A is the owner's "foundation rewrite", B changes what statement A says, C changes the checker. I recommend A.
+- *Smaller findings for the assembly, not yet built.* (i) `pkg_rewriteA`'s output (`teq (apT S2 P') Bool /\ teq (apT S2 T') (apT Sg T)` or `is_abs (apT S2 P')`) does not say the fields agree in the second case; `FieldAgree` supplies it only for an entry the rewrite *found* in the second row (`s0 = sid` and `P'`, `T'` are that entry), so the output has to be strengthened with a shape fact (found / fresh at `Empty` / fresh at a row variable) before the field unification can be called. (ii) The measure: `rw_arm`'s `rsz (apR Sg R1') < m` does not hold at an absent front; the named hypothesis of decision 2 is best stated as a function `cb : sub -> row -> row -> nat` with `cb S4 R1c R2c < cb Sg R1 R2` at an absent front, over `PkgA Sg n (scomp s1 (scomp sp s0)) D2 n3 S4` and `R1c = apR (scomp s1 (scomp sp s0)) R1'`, and a lexicographic `(rsz, cb)` measure; a present front still decreases `rsz`. (iii) `OccT`/`af` of the recursive rows: the rows of the next call contain the rewrite's fresh atoms (through `s0` applied to the rests when the rewritten row variable also occurs in a field of the first row), and `PkgA` does not carry `OccT` for them (`occR_fresh_absent`), so decision 1 leaves the recursive call's `OccT`/`OccR` hypotheses without a source; they are the same global predicate as pairs 2 and 3, and need either the global named hypothesis `forall S T, pf T -> psA S T -> OccT S T` (false whenever a variable sits only behind an absent entry, so it too is vacuous as a global statement) or the pull-back at a package that records fresh atoms' occurrences. Both (i) and (iii) are inside the work option A rebuilds.
+
+**Statement A's hypotheses after 7.8o.** Unchanged from 7.8n; no theorem was closed, so none is added.
+
+**What remains of 7.8, after 7.8o.** The decision above (A, B or C) first; then the induction (`unify_tD_complete_fullA`/`unify_rD_complete_fullA`) with the three decisions above and the strengthened rewrite output of (i); `bool_sub` threaded through `RenN` for `bind_row` when `abs_vars` is not `nil`; `ps_lacks` at `psA`; `Pkg`/`SemG` to `psA`, the 7.8k migration replay, the `ctyping` rebuild, constructs, the conversion from `typing` (items 2 to 4 of 7.8l unchanged).
+
 **What remains of 7.8, after 7.8n.** Items 1 of 7.8l's list, less the leaves and the rewrite: the induction (`unify_tD_complete_fullA`/`unify_rD_complete_fullA`) with the three decisions above; `bool_sub` threaded through `RenN` for `bind_row` when `abs_vars` is not `nil`; `ps_lacks` at `psA`; then items 2 to 4 of 7.8l unchanged.
 
 **What remains of 7.8, after 7.8m.** The list below stands, with these changes: the rewrite for an absent entry is done (`rewrite_row_specA`/`_frontA`); `bind_row`/`bind_prop` at `psA` take their occurrence hypotheses from `OccT`/`OccR` (with the consumer-side presence-only lemma); `fld`'s first half comes from `af` through `psA_fld`; the unifier's induction has to return `PkgB` and needs the two decisions above (pairs 1 and 4, the measure).
@@ -2300,6 +2311,128 @@ premise, as `ptyping` needs record-freeness; (4) the headline and the amendment.
 cases here share most of their text; a factored "fresh atom and row, then unify" lemma is the
 first cleanup once `con` and `match` (which also unify against a template over fresh atoms)
 are written.
+
+*As built (stage 7.9d, `GoatCompleteQKit.v`, `GoatCompleteQCases*.v`, `GoatCompleteQ.v`).* Item (1)
+is done for the monomorphic core. `ctypingQ` is `ctyping` with `PQ` (even and in the fragment) in
+place of `PEv`, so a record is an admissible premise or result type, no `Av` parameter (only the
+generalizing `let` reads it), contexts that bind monotypes, plain conversion `teq` in place of
+`teqD`, and an arithmetic premise that the operand is not a record when the operator's sort is
+Numeric or Quot. `infer_complete_Q` states that from any state `QS` the run of the term is a
+`DoneQ` whose type is convertible to the derivation's, for: variable at a monotype, constants,
+numeral, `program` (function), call, `if`, `float(e)`, arithmetic, comparison, `let` of a
+non-value, conversion, and the projection and restriction cases of 7.9c. `infer_complete_Q_closed`
+runs it from the empty context. The cases share three bundles: `FrQ` (the result type's facts, with
+`pack` splitting over its arrow), `QS` (a premise's start state, with `QS_next` as `next_factsP` and
+`QS_fresh` for a fresh atom), and `Acc` (the accumulated step, equations and live sets, advanced by
+`Acc_step` for a premise's run or a unifier call); `Q_unify_fresh_step` is the factored "fresh
+atom, then unify" lemma. Closed under the global context; `GoatAssumptions.v` is unchanged.
+
+What is left of statement A, in order: (a) the generalizing `let` (`C_Let`) and variables bound to
+schemes: `var_sch_doneQ` needs presence images `Unit`, while `sch_leQ`'s instances allow `Unit` or
+`Bool`, so the scheme case needs either that the class excludes `Bool` presence (the absent-entry
+line, paused) or a lemma that conversion forces `Unit`; and `Av` returns with the generalization
+bound, which must also bound the atoms of the held equations' types; (b) the record literal (an
+induction over `infer_fields` threading `Acc_step` through the fields), `con` and `match`
+(`infer_arms`, `spn_declared`); (c) the embedding of `ctyping` and `ptyping` into `ctypingQ`
+(a lemma that their types are `PQ`) so the closed core and poly theorems become corollaries, then the
+conversion from `typing` (records as a class premise); (d) the headline and the amendment.
+
+*As built (stage 7.9e, `GoatCompleteQRec.v`, `GoatCompleteQTagLib.v`, `GoatCompleteQCon.v`,
+`GoatCompleteQArms.v`, `GoatCompleteQMatch.v`).* Item (b) is done. `ctypingQ` gains `CQ_Rec`
+(a method-free literal, its fields a mutual judgment `ftypingQ`), `CQ_Con` and `CQ_Match`
+(its arms a mutual judgment `armsQ`), and `infer_complete_Q` becomes a mutual induction over
+the three. The record case is an induction over `infer_fields` threading `Acc_step`, with
+`DoneF` the field list's conclusion (`req` of the run's row, in place of `teq`). `con` and
+`match` unify against a template over `nparams w` fresh atoms, which the single-atom
+`QS_unify_fresh` cannot state; `QS_unify_fresh_list` is its form for a run of atoms
+(`supds` sets them to the derivation's types, `Lx` adds them to the live set, `QS_fresh_list` and
+`SemW_unfresh_list` extend and undo the state). A tag's payload is in the fragment, present and
+live when the group's spine is (`pf_tag_payload`, `ps_tag_payload`, `ftv_tag_payload`), and the
+spine's `spn` carries from the derivation's to the fresh atoms' because it depends only on the
+spine's length (`spn_len`); no `gwf` premise is needed. `match` takes one more fresh atom for the
+result type and runs `infer_arms`; the induction over the arms carries `ArmsCtx` (the parameters
+and result type, in the fragment, live, convertible to the derivation's) and uses `Q_run0`,
+`Q_unify_step`, `Acc_step` per arm, binding each arm's payload by `QS_bind`.
+
+Not done in 7.9e, and why. The embedding of `ctyping` and `ptyping` into `ctypingQ` does not
+exist as a plain lemma: those classes contain the generalizing `let` and variables at schemes,
+which `ctypingQ` does not, so `infer_complete_core_closed` is not a corollary; only its
+let-free part embeds, and that needs a syntactic "no `let` of a value" hypothesis on the term
+and a bridge from `teqD` (the core's conversion) to `teq` for record-free types, neither
+written. The conversion from `typing` and the closed record headline wait on the generalizing
+`let` (item (a)) and these.
+
+*As built (stage 7.9f, partial; `GoatCompleteSchQ.v`, `GoatCompleteQKit.v`, `GoatCompleteQCases6.v`, `GoatCompleteQ.v`).*
+Item (a) is half done: variables at schemes are in, the generalizing `let` is not.
+
+Done. `ctypingQ`'s `CQ_Var` reads a variable at an `instQ PQ` instance of any scheme the
+derivation's context binds, and `Q_var` runs it. The run's entry is a monotype
+(`Q_var_monorun`, the old proof) or a scheme (`Q_var_sch`: `sch_leQ_inst` turns the
+derivation's instance into one of the comparison scheme, `instQ_cls` reads it on the run's
+scheme, `var_sch_doneQ` instantiates). `QS` drops its `GMono` conjunct, since the run's
+context may now bind schemes (`QS_bind`, `QS_next`, `QS_fresh` lose a line each).
+
+The `Unit`/`Bool` gap is resolved by a class premise, not a lemma. `PresI` now says an instance
+sends each quantified presence atom to `Unit`. A lemma that conversion forces `Unit` is false
+as stated: `sch_leQ` compares schemes by instances, and a scheme `forall a. {l?a : F | r}` has
+an instance at `Bool` that is a legitimate instance of any scheme above it; nothing in the
+instance's type fixes the choice until `ps` is asked of the run's type, and `ps` is the
+fragment. Nothing existing constructs a non-monotype `instQ` (`instQ_mono` is vacuous in
+`PresI`), so the premise cost no proof; the generalizing `let`'s comparison
+(`gen_monoT` read at `instQ`) has to produce `Unit`, which `ps S2 T'` gives.
+
+Not done, with what it needs. The two blockers below are not proof effort; each changes the
+class, so they are decisions.
+
+- DECISION NEEDED (the bound `Av`). In `ctyping` the bound `Av` grows by the sibling types
+  (`bg`), and the induction keeps `AvoidE (bg Av Gd T) L {} Sg`: the images of the live
+  atoms stay inside it, so a generalizing `let`, which re-sorts its generalized atoms in the
+  premise's environment, sees the same sorts on everything live. With equations that bound
+  cannot be written from the rules. A premise that holds an equation (a variable at a
+  scheme, `rh_t`) leaves the equation's field atoms live until a `let` or the top discharges
+  it, and those atoms are the images of fields of an instance the sibling's inner
+  derivation chose, which no enclosing rule's `bg` mentions (`(\y -> 1) x; let ..`: the
+  instance of `x` is a premise of the call, not of the sequence). So "Av must also bound the
+  atoms of the held equations' types" cannot be met by bounding judgment types. Options:
+  (i) make avoidance a quantifier in the rule: `CQ_Let` takes, for every finite set `B` of
+  atoms, a version of the premise (`T1`, `k`, `rk`, `Tm` as functions of `B`) whose
+  generalized atoms avoid `B`; the induction picks `B` as the atoms of the images of the live
+  set at the `let`, which includes the equations, and no other case changes. The cost moves
+  to the conversion from `typing`, which must rename a derivation's bound atoms
+  (`ptyping_ren` does this for `ptyping`), and `ctyping` stops embedding as it stands (it
+  has one derivation, not one per `B`); (ii) keep a global `Av` that every rule bounds its
+  types by (`ats T [<=] Av`) and extend it by the generalized atoms at each premise,
+  which keeps `ctyping` embeddable up to those side conditions but threads `AvoidE`
+  through every case of 7.9d and 7.9e. I would take (i); the owner decides.
+- DECISION NEEDED (owned equations). `infer`'s `let` of a value splits the bound term's
+  equations by `owned_h (apC s1 G)`: those on a presence atom free in the context are not
+  discharged. With `gm` set (as `DoneQ` states) the run generalizes the bound term's type
+  with each such presence made `Bool` (`own_sub`) and holds `absent_req`, which `dis`
+  accepts only if the presence ends `Bool`. Under a derivation whose presence is `Unit` that
+  equation is `Bool = Unit` and `HOkC` fails, so completeness of the `gm` run is false for a
+  `let` that holds an owned equation. A `let` whose bound term holds an equation on a
+  presence of a context variable arises in the fragment whenever a scheme with a quantified
+  presence atom is used inside it and its instance reaches a context variable's type. The
+  README's "spread-free programs hold no equations" is the intended exclusion, but it is a
+  fact about programs from the empty context, and `QStmt` runs from any state. Options:
+  (i) a class premise that no scheme (in the context or generalized by a `let`) quantifies a
+  presence atom, plus the invariant that the run's types and contexts hold no presence
+  variable (needs a lemma that the unifier's step introduces none, which `SemW` does not
+  state), so the equations are `nil` and `dis_complete` is not needed at the `let`; (ii) the
+  absent-entry line (`psA`, paused). I would take (i), and strengthen `DoneQ` with `H = nil`
+  so the `let` reads it directly.
+
+What the `let` case itself needs once those are decided: `gen_monoT` read at `instQ`
+(`RowSorts` from `Drow` of the run's environment, `NNI` from `LiveG`'s `NL` and the sort
+order, `PresI` from `ps`), `gen_mono_letT`'s frozen facts over the fragment (`rf` becomes
+`pf`), the environment change `Dg = extr (ext Dd Vt k) Vr rk` on `LiveG`, `CIP` and the
+state (`LiveG_env`, `CIT_env` have `PQ`-class analogues to write), `SemW_sid_after` for the
+premise's step, and `QS_bind_sch` (`GOkP_cons`, `GLiveP_cons_sch`, `GPsP_cons_sch`,
+`CIP_cons_sch`, all present). Items (c) and (d) wait on it: the embedding of `ctyping` has a
+generalizing `let` in it, and only its let-free part embeds (it needs `nfT D T = T` on
+record-free types for the `teqD`-to-`teq` bridge, and `instP` on a record-free scheme gives
+`instQ`: `RowSorts` is vacuous at `s_rq = {}`, `NNI` because a record-free image is not a
+record, `PresI` because a record-free body has no presence atom).
 
 ## 5. Staged PR plan
 

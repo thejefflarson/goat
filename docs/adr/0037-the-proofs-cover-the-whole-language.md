@@ -304,3 +304,39 @@ polymorphic-`let` amendment above, and records, tags, `match`, `letrec`, spread,
 recursive types and methods remain covered by the differential check and the
 fuzzer. The plan note (`docs/design/phase7-proof-plan.md`, "stage 7.9c") lists
 what a closed record theorem still needs.
+
+## Amendment (2026-12-01): records, tags and `match` in the induction
+
+Stages 7.9d and 7.9e add no entry to `proofs/GoatAssumptions.v`. The induction
+over the fragment (`infer_complete_Q`, `proofs/GoatCompleteQ.v`) now covers,
+besides the 7.9d cases, a record literal without methods or spread
+(`GoatCompleteQRec.v`), tag construction (`GoatCompleteQCon.v`) and `match`
+(`GoatCompleteQArms.v`, `GoatCompleteQMatch.v`), each from the already-proved
+unifier at the fragment. The named hypotheses of the class `ctypingQ` are: types
+are even and in the fragment (`PQ`), contexts bind monotypes, no generalizing
+`let`, a method-free literal, a group whose parameter list has the declared
+length (`length Ts = nparams w`) with the group's spine in the fragment, a match
+the algorithm's well-formedness check accepts (`arms_wf_b`), and the arithmetic
+premise that the operand is not a record when the operator's sort is Numeric or
+Quot (the record-arithmetic gap). Not proved: the generalizing `let` and
+variables at schemes, `letrec`, spread, absent entries, methods, recursive
+types, the embedding of `ctyping` and `ptyping` into `ctypingQ`, and the
+conversion from `typing`, so the closed headline for records waits. The
+statement of completeness is unchanged.
+
+## Amendment (2026-12-02): variables at schemes in the induction
+
+Stage 7.9f adds no entry to `proofs/GoatAssumptions.v`. `ctypingQ` now reads a
+variable at an instance (`instQ`) of any scheme its context binds, and
+`infer_complete_Q` covers it (`Q_var`). Two named class premises are new. First,
+an instance sends every quantified presence atom to `Unit` (`PresI`): the
+algorithm's run states `ps` of its type, so an instance that makes an entry
+absent is outside the class, and conversion does not force the choice (a scheme
+may have an instance with `Bool` there), so the class asks for it. Second, the
+run's context is no longer required to bind monotypes. Not proved: the
+generalizing `let`. Two things block it, and the plan's stage 7.9f note states
+both as decisions for the owner: the bound `Av` cannot name the atoms of the
+equations an inner derivation holds, and a `let` whose bound term holds an
+equation on a presence the context owns takes the algorithm's absent
+speculation, which the fragment has no `Bool` presence to describe. The
+statement of completeness is unchanged.
