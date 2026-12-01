@@ -172,6 +172,7 @@ GoatCompleteBindA.v
 GoatCompleteArmA.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
+GoatCompleteQObj.v
 GoatCompleteQTyping.v
 GoatCompleteQAnySch.v
 GoatCompleteQAnyRen.v

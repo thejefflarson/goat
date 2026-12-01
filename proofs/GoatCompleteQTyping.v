@@ -24,8 +24,11 @@
      non-values), so that the bound variable's scheme is the one [ctypingQ]
      reads; a [QT_Let] may generalize (GoatCompleteQAnyLet.v renames it to the
      avoid-sets [ctypingQ] reads);
-   - no spread, no [letrec], no object literal (a method), no [fold] or
-     [unfold]: the class has no rule for them;
+   - no spread, no [fold] or [unfold]: the class has no rule for them;
+   - an object literal (a method field) is [QT_Obj], with each method's type [teq] to a function
+     from the shared receiver, not [unroll_eq] ([meths_flat], GoatCompleteQObj.v).  The receiver
+     holds the method's own entry, so that equality has no solution without a recursive type
+     (the class asks for none): [meths_flat_no_meth] shows such a literal has no method field;
    - a restriction reads the entry at the head of the row ([QT_Restrict]), and
      the rest of the row is in the fragment and lacks the label.
 
@@ -52,6 +55,7 @@ Require Import Goat.GoatCompleteQKit.
 Require Import Goat.GoatCompleteLetH.
 Require Import Goat.GoatCompleteQ.
 Require Import Goat.GoatCompleteQPoly.
+Require Import Goat.GoatCompleteQObj.
 Require Import Stdlib.Lists.List.
 Require Import Stdlib.micromega.Lia.
 Import ListNotations.
@@ -108,6 +112,8 @@ Inductive qtyping : denv -> ctx -> exp -> typ -> Prop :=
   | QT_Restrict : forall D G e l T R, PQ T -> prf R -> EvR R -> rlacksD D l R = true ->
       qtyping D G e (typ_Record (row_Ext l T R)) -> qtyping D G (e_restrict e l) (typ_Record R)
   | QT_Rec : forall D G fs R, no_meth fs = true -> qftyping D G fs R -> qtyping D G (e_rec fs) (typ_Record R)
+  | QT_Obj : forall D G fs R Rt, meths_flat (row_tail_with R Rt) fs R -> qftyping D G (fs_plain fs) R ->
+      qtyping D G (e_rec fs) (typ_Record R)
   | QT_Con : forall D G w tg e Ts, tg < length (gtags w) -> length Ts = nparams w ->
       PQ (typ_Grp w (spine Ts)) -> qtyping D G e (tag_payload w Ts tg) ->
       qtyping D G (e_con w tg e) (typ_Grp w (spine Ts))
@@ -197,6 +203,8 @@ Proof.
     refine (T_Restrict D G e l (row_Ext l T R) T R IH _).
     unfold rm. simpl. rewrite Nat.eqb_refl. reflexivity.
   - intros D G fs R Hn _ IH. exact (T_Record D G fs R IH Hn).
+  - intros D G fs R Rt Hm _ IH.
+    exact (T_Obj D G fs R Rt (field_typing_unplain D G fs R IH) (meths_flat_shared _ _ _ Hm)).
   - intros D G w tg e Ts Htg _ _ _ IH. exact (T_Con D G w tg e Ts Htg IH).
   - intros D G w Ts e ars T _ _ _ Hwf _ IH _ IHA.
     destruct IHA as [Hf Hd].
