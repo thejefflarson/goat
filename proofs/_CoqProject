@@ -142,7 +142,15 @@ GoatCompleteCtxP.v
 GoatCompleteDoneQ.v
 GoatCompleteRecs.v
 GoatCompleteVarP.v
+GoatCompleteQKit.v
 GoatCompleteRewriteA.v
 GoatCompleteAbsPreds.v
+GoatCompleteQCases.v
+GoatCompleteQCases2.v
+GoatCompleteQCases3.v
+GoatCompleteQCases4.v
+GoatCompleteQCases5.v
+GoatCompleteQCases6.v
+GoatCompleteQ.v
 GoatCompleteBindA.v
 GoatCompleteArmA.v
