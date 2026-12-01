@@ -2607,6 +2607,21 @@ carries no renaming, so both limits stay premises. Options: (a) build `qtyping_r
 good. I chose to ship the class without renaming, because a premise that is false of some derivation (non-even
 atoms) cannot be discharged by anything but (a).
 
+*As built (stage 7.9j; `GoatCompleteQAnyRen.v`, `GoatCompleteQAny.v`, `GoatCompleteQAnyConv.v`, `GoatCompleteQAnyHead.v`).*
+Option (a) of the 7.9i decision, in part. `atyping` is `qtyping` with `pf` in place of `PQ` (no evenness), monotype
+contexts, and one `let` rule that reads its variable at the binding's type: a `T_LetMono` at a value, and a `T_Let`
+that generalizes nothing, are both in it. `atyping_ren_mut` (about 150 lines, mutual over expressions, fields and arms)
+renames along an involution of type and row atoms and moves to a pointwise equal environment, which also gives
+`atyping_pw`. `atyping_ctypingQ_ev` is a size induction: a conversion chain collapses to one step (`atyping_anc`), each
+rule swaps its invented type to even atoms (`swap_node`, one swap per node because a term's `forall x` premises may
+name different atoms per `x`, so no global swap exists), and the sub-derivations move along it. Because the kinding
+environment stays pointwise `d_any`, the swap never meets a sort. `infer_complete_typing_records_any` takes any closed
+`atyping` derivation at any type (the root type is swapped and the substitution renamed back); `qtyping_atyping` makes
+the 7.9i headline its corollary. Discharged: evenness of every invented type, `T_LetMono` at a value. Not discharged: a
+`let` that generalizes (`NoGenLet`), which needs `instQ`'s row substitutions, `gen` and `ctypingQ`'s avoid-set functions
+renamed. Size: about 1,000 lines in four files against the 2,000 estimate for the whole of (a); the generalizing `let`
+is the other half.
+
 **What is left of statement A**, in order, with rough sizes (lines of Coq; the 7.9d to 7.9i stages ran 100 to 450 lines
 a file):
 

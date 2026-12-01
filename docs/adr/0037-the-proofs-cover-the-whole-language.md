@@ -456,6 +456,11 @@ conversion by `teq`, a `let` of a value that generalizes nothing (`NoGenLet`), a
 `infer_complete_typing_records` is the headline over a closed derivation. It joins `proofs/GoatAssumptions.v`, so the
 list grows from 32 to 33 closed theorems (the lexer's `parse_text_denotes_xid` stays last). No axiom and no admit.
 
-Two limits are not language limits but gaps in the proof: a generalizing `let` over records and a derivation over atoms
-that are not even both need the derivation renamed, and the class carries no renaming. The plan's 7.9i note lists what
-remains of statement A, with sizes.
+Stage 7.9j closes one of the two gaps. `atyping` (`GoatCompleteQAnyRen.v`) drops the premises that fix a derivation's
+atoms and renames a derivation over rows, tags and `match` (`atyping_ren_mut`); `GoatCompleteQAnyConv.v` converts it to
+`ctypingQ` by swapping each node's invented type to fresh even atoms. A `let` is read at the binding's own type, which
+also covers `T_LetMono` at a value. `infer_complete_typing_records_any` is the headline beside
+`infer_complete_typing_records`, which it subsumes (`qtyping_atyping`); the list grows to 34. No axiom and no admit.
+
+One gap in the proof remains: a generalizing `let` over records needs the derivation renamed over `instQ`'s row
+substitutions and `gen`. The plan's 7.9j note lists what remains of statement A.

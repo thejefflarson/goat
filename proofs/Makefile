@@ -72,8 +72,8 @@ check-grammar: ../grammar/goat.peg
 check-assumptions: coq
 	@out=$$(rocq compile -R . Goat GoatAssumptions.v) || { echo "$$out"; exit 1; }; \
 	n=$$(echo "$$out" | grep -c '^Closed under the global context'); \
-	if [ "$$n" != "33" ]; then \
-	  echo "ERROR: expected peg_deterministic, parse_denotes_lc, print_parse_roundtrip, progress, preservation, soundness, infer_closed_sound, erase_step, erase_traps, coerce_typing, infer_elab_sound, unroll_eqb_sound, erase_converse, erase_converse_multistep, knot_unrolls, unify_k_sound, coerce_dec_sound, unify_co_sound, infer_guarded, cmp_total, cmp_unerase, lex_concat, step_longest, word_boundary, parse_text_denotes, edits_preserve_tokens, edits_preserve_parse, pf_sound, parse_fuel_denotes_lc, infer_complete_core_plain, infer_complete_core_poly, infer_complete_records_poly and infer_complete_typing_records closed under the global context:"; \
+	if [ "$$n" != "34" ]; then \
+	  echo "ERROR: expected peg_deterministic, parse_denotes_lc, print_parse_roundtrip, progress, preservation, soundness, infer_closed_sound, erase_step, erase_traps, coerce_typing, infer_elab_sound, unroll_eqb_sound, erase_converse, erase_converse_multistep, knot_unrolls, unify_k_sound, coerce_dec_sound, unify_co_sound, infer_guarded, cmp_total, cmp_unerase, lex_concat, step_longest, word_boundary, parse_text_denotes, edits_preserve_tokens, edits_preserve_parse, pf_sound, parse_fuel_denotes_lc, infer_complete_core_plain, infer_complete_core_poly, infer_complete_records_poly, infer_complete_typing_records and infer_complete_typing_records_any closed under the global context:"; \
 	  echo "$$out"; exit 1; \
 	fi; \
 	axioms=$$(echo "$$out" | sed -n '/^Axioms:/,$$p' | grep -v '^Axioms:' | sed 's/ :.*//' | sort | tr '\n' ' '); \
@@ -81,7 +81,7 @@ check-assumptions: coq
 	  echo "ERROR: parse_text_denotes_xid must rest on exactly xid_start_hi and xid_cont_hi, found: $$axioms"; \
 	  echo "$$out"; exit 1; \
 	fi; \
-	echo "check-assumptions: T1, T2, T3, progress, preservation, soundness, infer_closed_sound, erase_step, erase_traps, coerce_typing, infer_elab_sound, unroll_eqb_sound, erase_converse, erase_converse_multistep, knot_unrolls, unify_k_sound, coerce_dec_sound, unify_co_sound, infer_guarded, cmp_total, cmp_unerase, lex_concat, step_longest, word_boundary, parse_text_denotes, edits_preserve_tokens, edits_preserve_parse, pf_sound, parse_fuel_denotes_lc, infer_complete_core_plain, infer_complete_core_poly, infer_complete_records_poly and infer_complete_typing_records are closed, and the lexer's T1 at the Unicode tables rests on xid_start_hi and xid_cont_hi alone -- ok."
+	echo "check-assumptions: T1, T2, T3, progress, preservation, soundness, infer_closed_sound, erase_step, erase_traps, coerce_typing, infer_elab_sound, unroll_eqb_sound, erase_converse, erase_converse_multistep, knot_unrolls, unify_k_sound, coerce_dec_sound, unify_co_sound, infer_guarded, cmp_total, cmp_unerase, lex_concat, step_longest, word_boundary, parse_text_denotes, edits_preserve_tokens, edits_preserve_parse, pf_sound, parse_fuel_denotes_lc, infer_complete_core_plain, infer_complete_core_poly, infer_complete_records_poly, infer_complete_typing_records and infer_complete_typing_records_any are closed, and the lexer's T1 at the Unicode tables rests on xid_start_hi and xid_cont_hi alone -- ok."
 
 # Frozen-admit guard: fail if the `Admitted.` count in the sources drifts from
 # EXPECTED_ADMITS, so a green proof build never hides an open lemma.
