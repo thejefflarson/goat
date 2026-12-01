@@ -51,6 +51,10 @@ Require Import Goat.GoatCompleteQCases4.
 Require Import Goat.GoatCompleteQCases5.
 Require Import Goat.GoatCompleteQCases6.
 Require Import Goat.GoatCompleteQRec.
+Require Import Goat.GoatCompleteQTagLib.
+Require Import Goat.GoatCompleteQCon.
+Require Import Goat.GoatCompleteQArms.
+Require Import Goat.GoatCompleteQMatch.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
@@ -89,21 +93,37 @@ Inductive ctypingQ : denv -> ctx -> exp -> typ -> Prop :=
       ctypingQ Dd Gd e1 (typ_Record (row_Ext l A R)) -> ctypingQ Dd Gd (e_restrict e1 l) (typ_Record R)
   | CQ_Rec : forall Dd Gd fs R, no_meth fs = true -> ftypingQ Dd Gd fs R ->
       ctypingQ Dd Gd (e_rec fs) (typ_Record R)
+  | CQ_Con : forall Dd Gd w tg e Ts, tg < length (gtags w) -> length Ts = nparams w ->
+      PQ (typ_Grp w (spine Ts)) -> ctypingQ Dd Gd e (tag_payload w Ts tg) ->
+      ctypingQ Dd Gd (e_con w tg e) (typ_Grp w (spine Ts))
+  | CQ_Match : forall Dd Gd w Ts e ars T, length Ts = nparams w -> PQ (typ_Grp w (spine Ts)) -> PQ T ->
+      arms_wf_b w ars = true -> ctypingQ Dd Gd e (typ_Grp w (spine Ts)) -> armsQ Dd Gd w Ts T ars ->
+      ctypingQ Dd Gd (e_match w e ars) T
   | CQ_Conv : forall Dd Gd e T T', ctypingQ Dd Gd e T -> teq T T' -> ctypingQ Dd Gd e T'
 with ftypingQ : denv -> ctx -> fields -> row -> Prop :=
   | FQ_nil : forall Dd Gd, ftypingQ Dd Gd fs_nil row_Empty
   | FQ_cons : forall Dd Gd l e T fs R,
-      ctypingQ Dd Gd e T -> ftypingQ Dd Gd fs R -> ftypingQ Dd Gd (fs_cons l e fs) (row_Ext l T R).
+      ctypingQ Dd Gd e T -> ftypingQ Dd Gd fs R -> ftypingQ Dd Gd (fs_cons l e fs) (row_Ext l T R)
+with armsQ : denv -> ctx -> gdecl -> list typ -> typ -> arms -> Prop :=
+  | AQ_nil : forall Dd Gd w Ts T, armsQ Dd Gd w Ts T arms_nil
+  | AQ_else : forall Dd Gd w Ts T e, ctypingQ Dd Gd e T -> armsQ Dd Gd w Ts T (arms_else e)
+  | AQ_cons : forall Dd Gd w Ts T tg e rest,
+      (forall x, x `notin` dom Gd `union` fv_exp e ->
+         ctypingQ Dd ((x ~ sch_mono (tag_payload w Ts tg)) ++ Gd) (open_exp_wrt_exp e (e_fvar_f x)) T) ->
+      armsQ Dd Gd w Ts T rest -> armsQ Dd Gd w Ts T (arms_cons tg e rest).
 
 Scheme ctypingQ_ind' := Induction for ctypingQ Sort Prop
-  with ftypingQ_ind' := Induction for ftypingQ Sort Prop.
-Combined Scheme ctypingQ_mutind from ctypingQ_ind', ftypingQ_ind'.
+  with ftypingQ_ind' := Induction for ftypingQ Sort Prop
+  with armsQ_ind' := Induction for armsQ Sort Prop.
+Combined Scheme ctypingQ_mutind from ctypingQ_ind', ftypingQ_ind', armsQ_ind'.
 
 Theorem infer_complete_Q_mut :
   (forall Dd Gd e T, ctypingQ Dd Gd e T -> QStmt Dd Gd e T) /\
-  (forall Dd Gd fs R, ftypingQ Dd Gd fs R -> QFields Dd Gd fs R).
+  (forall Dd Gd fs R, ftypingQ Dd Gd fs R -> QFields Dd Gd fs R) /\
+  (forall Dd Gd w Ts T ars, armsQ Dd Gd w Ts T ars -> ArmsStmt Dd Gd w Ts T ars).
 Proof.
-  apply (ctypingQ_mutind (fun Dd Gd e T _ => QStmt Dd Gd e T) (fun Dd Gd fs R _ => QFields Dd Gd fs R)).
+  apply (ctypingQ_mutind (fun Dd Gd e T _ => QStmt Dd Gd e T) (fun Dd Gd fs R _ => QFields Dd Gd fs R)
+           (fun Dd Gd w Ts T ars _ => ArmsStmt Dd Gd w Ts T ars)).
   - intros Dd Gd x T Hu Hb. exact (Q_var Dd Gd x T Hu Hb).
   - intros Dd Gd i T Hs HP. exact (Q_num Dd Gd i T Hs HP).
   - intros Dd Gd d. apply (Q_const Dd Gd (e_dec d) typ_Float typ_Float); [ intros D G n f; reflexivity | right; left; reflexivity | apply teq_refl ].
@@ -121,9 +141,14 @@ Proof.
   - intros Dd Gd e1 l A R HP HpR HER H IH. exact (Q_proj Dd Gd e1 l A R HP HpR HER IH).
   - intros Dd Gd e1 l A R HP HpR HER Hl H IH. exact (Q_restrict Dd Gd e1 l A R HP HpR HER Hl IH).
   - intros Dd Gd fs R Hno H IH. exact (Q_rec Dd Gd fs R Hno IH).
+  - intros Dd Gd w tg e Ts Htg Hlen HPQ H IH. exact (Q_con Dd Gd w tg e Ts Htg Hlen HPQ IH).
+  - intros Dd Gd w Ts e ars T Hlen HPQ HPQT Hwb H IH HA IHA. exact (Q_match Dd Gd w Ts e ars T Hlen HPQ HPQT Hwb IH IHA).
   - intros Dd Gd e T T' H IH Ht. exact (Q_conv Dd Gd e T T' IH Ht).
   - intros Dd Gd. exact (Q_fields_nil Dd Gd).
   - intros Dd Gd l e T fs R H1 IH1 H2 IH2. exact (Q_fields_cons Dd Gd l e T fs R IH1 IH2).
+  - intros Dd Gd w Ts T. exact (Q_arms_nil Dd Gd w Ts T).
+  - intros Dd Gd w Ts T e H IH. exact (Q_arms_else Dd Gd w Ts T e IH).
+  - intros Dd Gd w Ts T tg e rest H IH H2 IH2. exact (Q_arms_cons Dd Gd w Ts T tg e rest IH IH2).
 Qed.
 
 Theorem infer_complete_Q : forall Dd Gd e T, ctypingQ Dd Gd e T -> QStmt Dd Gd e T.
