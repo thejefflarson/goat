@@ -1,0 +1,2 @@
+k = program(s) do {...s, next: s} done
+k({a: 1})

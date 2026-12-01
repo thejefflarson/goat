@@ -1,0 +1,517 @@
+== canvas/src/canvas_keys.goat
+error user:193..198 Other: unknown name `Space`
+error user:360..364 Other: unknown name `Char`
+
+== checker/tests/equivalence/reject_000.goat
+error user:5..9 Other: type mismatch: expected `Number`, found `Bool`
+
+== checker/tests/equivalence/reject_001.goat
+error user:10..16 Other: record has an unexpected field `y`
+
+== checker/tests/equivalence/reject_002.goat
+error user:0..4 Other: `+` needs numbers or records of numbers, but this is `Bool`
+
+== checker/tests/equivalence/reject_003.goat
+error user:0..3 Other: `*` needs numbers or records of numbers, but this is `String`
+
+== checker/tests/equivalence/reject_004.goat
+error user:12..19 Other: `-` needs numbers or records of numbers, but this is `[Ring: Number]`
+
+== checker/tests/equivalence/reject_005.goat
+error user:0..15 Other: `+` needs numbers or records of numbers, but this is `{x: Number, y: Bool}`
+
+== checker/tests/equivalence/reject_006.goat
+error user:0..13 Other: `/` needs numbers or records of numbers, but this is `{n: {s: String}}`
+
+== checker/tests/equivalence/reject_007.goat
+error user:9..10 Other: type mismatch: expected `{x: Number}`, found `Number`
+
+== checker/tests/equivalence/reject_008.goat
+error user:4..8 Other: type mismatch: expected `Number`, found `Bool`
+
+== checker/tests/equivalence/reject_009.goat
+error user:9..15 Other: record has an unexpected field `y`
+
+== checker/tests/equivalence/reject_010.goat
+error user:6..7 Other: type mismatch: expected `String`, found `Number`
+
+== checker/tests/equivalence/reject_011.goat
+error user:9..10 Other: type mismatch: expected `{x: Number}`, found `Number`
+
+== checker/tests/equivalence/reject_012.goat
+error user:41..46 Other: can't compare `{x: Number, f: (Number) -> Number}` with `<`: it has a function inside
+
+== checker/tests/equivalence/reject_013.goat
+error user:0..11 Other: function expects 1 argument(s) but got 2
+
+== checker/tests/equivalence/reject_014.goat
+error user:4..43 Other: this value would have to contain itself (through its `a` field), which can't be built
+
+== checker/tests/equivalence/reject_015.goat
+error user:30..39 MethodFlag: `f` has no `self`, so `r.f(true)` can't hand it `r`. Call it with `r::f(true)`. If `f` is meant to work on `r`, make it a method by writing `self` first: `program(self, x)`.
+
+== checker/tests/equivalence/reject_016.goat
+error user:24..30 Other: `Red` has no value: write `Red`, or declare it `Red(_)`
+
+== checker/tests/equivalence/reject_017.goat
+error user:27..37 Other: type mismatch: expected `Number`, found `String`
+
+== checker/tests/equivalence/reject_018.goat
+error user:9..16 Other: `Done` has no value: write `Done`, or declare it `Done(_)`
+
+== checker/tests/equivalence/reject_019.goat
+error user:42..46 Other: the tag `Pong` is not allowed here; the other side never has it
+
+== checker/tests/equivalence/reject_020.goat
+error user:35..39 Other: the tag `Stop` is not allowed here; the other side never has it
+
+== checker/tests/equivalence/reject_021.goat
+error user:11..65 Other: can't compare `[Box: (a) -> a]` with `==`: it has a function inside
+
+== checker/tests/equivalence/reject_022.goat
+error user:33..40 Other: type mismatch: expected `Number`, found `{0: Number, 1: Number}`
+
+== checker/tests/equivalence/reject_023.goat
+error user:40..55 Other: `g` gets `{x: Number}` here and `{x: Number, y: Number}` there, but a function you pass in can only take one kind of thing.
+Pass a separate function for each kind, or give the function a name with `=` where you use it.
+    note user:25..34: `g` gets `{x: Number}` here
+    note user:40..55: `g` gets `{x: Number, y: Number}` here
+error user:64..71 Other: type mismatch: expected `({x: Number}) -> a`, found `Number`
+    note user:25..34: this is the use the call has to satisfy
+
+== checker/tests/equivalence/reject_024.goat
+error user:37..41 Other: `m.id` gets a Number here and a Bool there, but a value you pass in can only be one kind of thing.
+Pass a separate value for each kind, or give it a name with `=` where you use it.
+    note user:24..28: `m.id` gets a Number here
+    note user:37..41: `m.id` gets a Bool here
+error user:66..72 Other: type mismatch: expected `{id: Number, …}`, found `Number`
+    note user:37..41: this is the use the call has to satisfy
+
+== checker/tests/equivalence/reject_025.goat
+error user:34..35 Other: `x` gets a Number here and a Bool there, but a value you pass in can only be one kind of thing.
+Pass a separate value for each kind, or give it a name with `=` where you use it.
+    note user:24..25: `x` gets a Number here
+    note user:34..35: `x` gets a Bool here
+
+== checker/tests/equivalence/reject_026.goat
+error user:28..35 Other: `f` gets a Number here and a Bool there, but a function you pass in can only take one kind of thing.
+Give the function a name first, then use it both ways:
+```
+f = program(x) do x done
+{a: f(1), b: f(true)}
+```
+    note user:19..23: `f` gets a Number here
+    note user:28..35: `f` gets a Bool here
+
+== checker/tests/equivalence/reject_027.goat
+error user:5..6 Other: type mismatch: expected `Number`, found `List(Number)`
+
+== checker/tests/equivalence/reject_028.goat
+error user:5..8 Other: type mismatch: expected `Number`, found `List(String)`
+
+== checker/tests/equivalence/reject_029.goat
+error user:0..5 Other: `+` needs numbers or records of numbers, but this is `List(a)`
+
+== checker/tests/equivalence/reject_030.goat
+error user:29..32 Other: `+` needs numbers or records of numbers, but this is `Shape`
+
+== checker/tests/equivalence/reject_031.goat
+error user:27..31 Other: `x` is a `Number` in `ball`, and `{...ball, x: …}` keeps each field's type, so `x` can't become a `String`. To keep the text too, give it its own field, like `x_text`.
+
+== checker/tests/equivalence/reject_032.goat
+error user:15..19 Other: `x` is a `Number` in the record being copied, and `{...record, x: …}` keeps each field's type, so `x` can't become a `Bool`. To keep the text too, give it its own field, like `x_text`.
+
+== checker/tests/equivalence/reject_033.goat
+error user:40..45 Other: type mismatch: expected `Number`, found `String`
+
+== checker/tests/equivalence/reject_034.goat
+error user:31..32 Other: this record would have to contain itself, which can't be built
+
+== checker/tests/equivalence/reject_035.goat
+let step: ({moved: …}) -> a
+type Number
+
+== checker/tests/equivalence/reject_036.goat
+error user:18..22 Other: this value would have to contain itself (through its argument), which can't be built
+
+== checker/tests/equivalence/reject_037.goat
+let go: ({stop: Bool, …}) -> a
+type Number
+
+== editor/format.goat
+error user:9122..9126 Other: unknown name `Edit`
+error user:23372..23376 Other: unknown name `Edit`
+error user:24087..24093 Other: unknown tag `Edited`
+
+== editor/highlight.goat
+error user:12463..12467 Other: unknown name `Span`
+error user:12988..12994 Other: unknown tag `Edited`
+error user:13091..13099 Other: unknown tag `HostTags`
+
+== editor/theme.goat
+error user:657..663 Other: unknown tag `Opened`
+error user:721..727 Other: unknown name `Swatch`
+error user:787..793 Other: unknown name `Swatch`
+error user:853..859 Other: unknown name `Swatch`
+error user:918..924 Other: unknown name `Swatch`
+error user:983..989 Other: unknown name `Swatch`
+error user:1049..1055 Other: unknown name `Swatch`
+
+== examples/arrow_draw.goat
+let init: {x: Number, y: Number, path: List({x: Number, y: Number})}
+let step: ({x: a, y: b, path: List({x: a, y: b}), …}, a, b) -> {x: a, y: b, path: List({x: a, y: b}), …}
+let update: ({x: a, y: b, path: List({x: a, y: b}), …}, [KeyDown: Key, …]) -> {x: a, y: b, path: List({x: a, y: b}), …}
+let draw: ({path: a, …}) -> List([Polyline: {points: a, color: String}, …])
+type {init: {x: Number, y: Number, path: List({x: Number, y: Number})}, update: ({x: Number, y: Number, path: List({x: Number, y: Number})}, [KeyDown: Key]) -> {x: Number, y: Number, path: List({x: Number, y: Number})}, draw: ({path: List({x: Number, y: Number}), x: Number, y: Number}) -> List([Polyline: {points: List({x: Number, y: Number}), color: String}]), @key_of: (String) -> Key}
+warning user:682..729 Other: tag `Polyline` is constructed but never matched anywhere
+
+== examples/bench/particles.goat
+error user:960..965 Other: unknown tag `Frame`
+error user:1059..1062 Other: unknown name `Dot`
+
+== examples/bench/particles_flat.goat
+error user:912..917 Other: unknown tag `Frame`
+error user:1011..1014 Other: unknown name `Dot`
+
+== examples/blink.goat
+let led: (Number, Bool) -> Unit
+let delay: (Number) -> Unit
+let say: (String) -> Unit
+let _: Unit
+let start: a
+let stop: a
+let loop: (a) -> Unit
+type Unit
+
+== examples/canvas/bounce.goat
+error user:757..762 Other: unknown tag `Frame`
+error user:851..854 Other: unknown name `Box`
+error user:906..913 Other: unknown name `Segment`
+error user:983..986 Other: unknown name `Dot`
+
+== examples/canvas/catch.goat
+error user:1051..1056 Other: unknown tag `Frame`
+error user:1086..1095 Other: unknown tag `MouseMove`
+error user:1132..1140 Other: unknown tag `KeyPress`
+error user:1360..1363 Other: unknown name `Box`
+error user:1442..1445 Other: unknown name `Dot`
+error user:1508..1511 Other: unknown name `Box`
+error user:1576..1581 Other: unknown name `Label`
+
+== examples/canvas/sky.goat
+error user:341..344 Other: unknown name `Dot`
+error user:517..520 Other: unknown name `Dot`
+error user:693..696 Other: unknown name `Dot`
+error user:1011..1016 Other: unknown tag `Frame`
+error user:1120..1123 Other: unknown name `Box`
+
+== examples/circle.goat
+let sides: a
+let radius: a
+let side: Number
+let turn: Number
+let start: a
+let stop: Number
+let loop: (Number) -> Unit
+type Unit
+
+== examples/closure_shapes.goat
+let add: (a) -> (a) -> a
+let repeat_add: (a) -> a
+let apply: ((a) -> b, a) -> b
+let offset: a
+let flag: Bool
+let addn: (a) -> a
+let pick: (Bool) -> Bool
+let r: {f: (Number) -> Number, g: (Number) -> Number}
+type Number
+warning user:116..119 Other: `add` replaces the built-in `add`
+
+== examples/closures.goat
+let add: (a) -> (a) -> a
+let add_ten: (Number) -> Number
+type Number
+warning user:61..64 Other: `add` replaces the built-in `add`
+
+== examples/constraints.goat
+let start: {x: Number, y: Number}
+let step: {x: Number, y: Number}
+let moved: {x: Number, y: Number}
+let shown: Unit
+let same: (a, a) -> Bool
+let checks: Unit
+type Unit
+
+== examples/dict.goat
+let scores: {tree: …, less: …, set: …, remove: …, get: …, has: …, keys: …, values: …, size: …, each: …}
+let points: Number
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let countdown: {tree: …, less: …, set: …, remove: …, get: …, has: …, keys: …, values: …, size: …, each: …}
+let _: Unit
+type Number
+
+== examples/fib.goat
+let fib: (a) -> a
+type Number
+
+== examples/fn_keyword.goat
+let double: (a) -> a
+let add: (a, a) -> a
+let inc: (a) -> a
+type Number
+warning user:106..109 Other: `add` replaces the built-in `add`
+
+== examples/function_groups.goat
+let relay: (a) -> a
+let echo: (a) -> a
+let ping: (a, b) -> a
+let pong: (a, b) -> a
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+type Unit
+
+== examples/groups.goat
+let seconds: (Light) -> a
+let size: (Tree) -> a
+let _: Unit
+let _: Unit
+type Unit
+
+== examples/hello.goat
+type String
+
+== examples/higher_order.goat
+let apply: ((a) -> b, a) -> b
+let double: (a) -> a
+type Number
+
+== examples/interactive.goat
+let init: {ticks: Number, x: Number, y: Number}
+let update: ({ticks: a, x: b, y: c, …}, [Tick, KeyDown: Key]) -> {ticks: a, x: b, y: c, …}
+let draw: ({x: a, y: b, …}) -> List([Line: {x1: c, y1: d, x2: a, y2: b, color: String}, Polyline: {points: List({x: a, y: b}), color: String}, …])
+type {init: {ticks: Number, x: Number, y: Number}, update: ({ticks: Number, x: Number, y: Number}, [Tick: Number, KeyDown: Key]) -> {ticks: Number, x: Number, y: Number}, draw: ({x: Number, y: Number, ticks: Number}) -> List([Line: {x1: Number, y1: Number, x2: Number, y2: Number, color: String}, Polyline: {points: List({x: Number, y: Number}), color: String}]), @key_of: (String) -> Key}
+warning user:840..900 Other: tag `Line` is constructed but never matched anywhere
+warning user:906..1019 Other: tag `Polyline` is constructed but never matched anywhere
+
+== examples/letters.goat
+let show_letters: (String, Number) -> a
+let _: Number
+type Unit
+
+== examples/list_literals.goat
+let sum: (List(a)) -> a
+let pairs: (List(a)) -> a
+type Number
+warning user:124..127 Other: `sum` replaces the built-in `sum`
+
+== examples/lists.goat
+let length: (List(a)) -> b
+let total: (List(a)) -> a
+let map: ((a) -> b, List(a)) -> List(b)
+let double: (a) -> a
+let numbers: List(Number)
+type Number
+warning user:112..118 Other: `length` replaces the built-in `length`
+
+== examples/literals.goat
+let command: (String) -> a
+let score: (a) -> b
+let _: Unit
+let _: Unit
+let _: Unit
+type Unit
+
+== examples/loops.goat
+let _: Unit
+let _: Unit
+let _: Unit
+let table: (a) -> Unit
+let _: Unit
+type Unit
+
+== examples/methods.goat
+let ball: {x: …, moved: …, at: …}
+let chained: {x: …, moved: …, at: …}
+let step: ({moved: …}) -> a
+let twin: {x: …, moved: …, at: …}
+let tools: {double: (Number) -> Number}
+type Number
+
+== examples/my_list.goat
+let size: (Pile(a)) -> b
+let total: (Pile(a)) -> a
+let numbers: Pile(Number)
+let words: Pile(String)
+let _: Unit
+let _: Unit
+type Number
+
+== examples/ordering.goat
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+type Unit
+warning user:812..815 Other: tag `Low` is constructed but never matched anywhere
+warning user:818..824 Other: tag `Medium` is constructed but never matched anywhere
+warning user:844..848 Other: tag `High` is constructed but never matched anywhere
+warning user:928..932 Other: tag `Miss` is constructed but never matched anywhere
+warning user:935..941 Other: tag `Hit` is constructed but never matched anywhere
+
+== examples/pair.goat
+let swap: (List(a)) -> List(a)
+let [first, second]: List(Number)
+type Number
+
+== examples/records.goat
+let origin: {x: Number, y: Number}
+let spot: {x: Number, y: Number, z: Number}
+let sum: ({x: a, y: a, …}) -> a
+type Number
+warning user:207..210 Other: `sum` replaces the built-in `sum`
+
+== examples/shapes.goat
+let init: {x: Number}
+let update: ({x: a, …}, [Tick]) -> {x: a}
+let draw: ({x: a, …}) -> List([Rect: {x: b, y: c, w: d, h: e, color: String}, Circle: {x: a, y: f, r: g, color: String}, Text: {x: h, y: i, text: String, color: String}, …])
+type {init: {x: Number}, update: ({x: Number}, [Tick: Number]) -> {x: Number}, draw: ({x: Number}) -> List([Rect: {x: Number, y: Number, w: Number, h: Number, color: String}, Circle: {x: Number, y: Number, r: Number, color: String}, Text: {x: Number, y: Number, text: String, color: String}]), @key_of: (String) -> Key}
+warning user:541..591 Other: tag `Rect` is constructed but never matched anywhere
+warning user:597..646 Other: tag `Circle` is constructed but never matched anywhere
+warning user:652..702 Other: tag `Text` is constructed but never matched anywhere
+
+== examples/spiral.goat
+let _: Unit
+let start: a
+let stop: a
+let loop: (Number) -> Unit
+type Unit
+
+== examples/spread.goat
+let origin: {x: Number, y: Number, label: String}
+let moved: {x: Number, y: Number, label: String}
+let distance_squared: ({x: a, y: a, …}) -> a
+let {label, ...position}: {x: Number, y: Number, label: String}
+let label: String
+let position: {x: Number, y: Number}
+type Number
+
+== examples/spread_update.goat
+let ball: {x: Number, y: Number}
+let moved: {x: Number, y: Number, color: String}
+let set_x: ({x: a, …}) -> {x: a, …}
+let counter: {n: …, bump: …}
+let twice: {n: …, bump: …}
+type Number
+
+== examples/stdlib.goat
+let scores: List(Number)
+let ordered: List(Number)
+let shown: Unit
+let big: (a) -> Bool
+let double: (a) -> a
+let doubled_big: Unit
+let best: Unit
+let second: Unit
+let longer: Unit
+let backwards: Unit
+let walked: Unit
+let found: Unit
+let missing: Unit
+let total: Unit
+type Unit
+
+== examples/tags.goat
+let area: (Shape(a, a)) -> a
+let _: Unit
+let _: Unit
+type Number
+
+== examples/toolbox.goat
+let math: {double: (Number) -> Number, half: (a) -> Number, clamp: (b, b, b) -> b}
+type Number
+
+== examples/vowels.goat
+let is_vowel: (a) -> Bool
+let count_vowels: (String, Number, a) -> a
+let _: Unit
+type Unit
+
+== examples/whole_numbers.goat
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+type Unit
+
+== examples/widening.goat
+let plus: (a, a) -> a
+let whole: Number
+let flag: Bool
+let _: Unit
+let _: Unit
+let _: Unit
+type Unit
+
+== prelude/prelude.goat
+error user:480..485 Other: duplicate tag `Empty`; a tag belongs to exactly one declaration
+error user:488..492 Other: duplicate tag `Link`; a tag belongs to exactly one declaration
+error user:585..593 Other: duplicate tag `DictLeaf`; a tag belongs to exactly one declaration
+error user:596..604 Other: duplicate tag `DictNode`; a tag belongs to exactly one declaration
+error user:641..648 Other: duplicate tag `Missing`; a tag belongs to exactly one declaration
+error user:651..656 Other: duplicate tag `Found`; a tag belongs to exactly one declaration
+
+== prelude/turtle.goat
+let forward: (Number) -> Unit
+let back: (Number) -> Unit
+let left: (Number) -> Unit
+let right: (Number) -> Unit
+let pen_up: () -> Unit
+let pen_down: () -> Unit
+let color: (String) -> Unit
+type (String) -> Unit
+warning user:290..297 Other: `forward` replaces the built-in `forward`
+warning user:345..349 Other: `back` replaces the built-in `back`
+warning user:394..398 Other: `left` replaces the built-in `left`
+warning user:443..448 Other: `right` replaces the built-in `right`
+warning user:494..500 Other: `pen_up` replaces the built-in `pen_up`
+warning user:541..549 Other: `pen_down` replaces the built-in `pen_down`
+warning user:592..597 Other: `color` replaces the built-in `color`
+
+== prelude/turtle_keys.goat
+let key_of: (String) -> Key
+type (String) -> Key
+warning user:145..151 Other: `key_of` replaces the built-in `key_of`
+warning user:197..199 Other: tag `Up` is constructed but never matched anywhere
+warning user:234..238 Other: tag `Down` is constructed but never matched anywhere
+warning user:273..277 Other: tag `Left` is constructed but never matched anywhere
+warning user:313..318 Other: tag `Right` is constructed but never matched anywhere
+warning user:326..336 Other: tag `Other` is constructed but never matched anywhere
+

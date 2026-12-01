@@ -1,0 +1,2 @@
+tag Shape = Dot | Sq(Number)
+Dot + 1

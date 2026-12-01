@@ -1,0 +1,1 @@
+tag P(_) if 1 < 2 then P(1) else P(1, 2) done

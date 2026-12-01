@@ -1,0 +1,1 @@
+tag Box(_) Box(program(x) do x done) == Box(program(x) do x done)
