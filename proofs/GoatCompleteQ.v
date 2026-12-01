@@ -6,8 +6,9 @@
    premise or result type, and nothing in a rule mentions an absent entry or a
    spread.  A variable is read at an instance of the scheme its context binds
    ([instQ], GoatCompleteSchQ.v), whose quantified presence atoms are sent to
-   [Unit].  The generalizing [let], and with it [Av], the bound it reads, is
-   not in the class: the stage 7.9f note of the plan says what it needs.
+   [Unit].  The generalizing [let] ([CQ_Let]) takes its premises as functions of a finite set
+   [B] of atoms that the generalized atoms avoid (GoatCompleteQLet.v), in place of [ctyping]'s
+   bound [Av].
    Arithmetic asks that the operand type not be a record when the operator's
    sort is Numeric or Quot, as the fragment sends no such atom to a record
    (GoatCompleteRfRows.v, [NN]).
@@ -60,6 +61,8 @@ Require Import Goat.GoatCompleteQTagLib.
 Require Import Goat.GoatCompleteQCon.
 Require Import Goat.GoatCompleteQArms.
 Require Import Goat.GoatCompleteQMatch.
+Require Import Goat.GoatCompleteLetH.
+Require Import Goat.GoatCompleteQLet.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
@@ -91,6 +94,17 @@ Inductive ctypingQ : denv -> ctx -> exp -> typ -> Prop :=
       ctypingQ Dd Gd e1 T1 ->
       (forall x, x `notin` dom Gd `union` fv_exp e2 ->
          ctypingQ Dd ((x ~ sch_mono T1) ++ Gd) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
+      ctypingQ Dd Gd (e_let e1 e2) T2
+  | CQ_Let : forall Dd Gd e1 e2 T2 (T1f : atoms -> typ) (kf : atoms -> sort_fn) (rkf : atoms -> rkind_fn)
+      (Tmf : atoms -> typ), is_gen_value e1 = true ->
+      (forall B, PQ (T1f B)) ->
+      (forall B, lit_pinned e1 (LVt Gd (Tmf B) (T1f B)) (kf B)) ->
+      (forall B a, a `in` LVt Gd (Tmf B) (T1f B) -> a `notin` B) ->
+      (forall B r, r `in` LVr Gd (Tmf B) (T1f B) -> r `notin` B) ->
+      (forall B, ctypingQ (LEnv Dd Gd (Tmf B) (T1f B) (kf B) (rkf B)) Gd e1 (T1f B)) ->
+      (forall B x, x `notin` dom Gd `union` fv_exp e2 ->
+         ctypingQ Dd ((x ~ gen (pin_ctx (Tmf B) Gd) (T1f B) (kf B) (rkf B)) ++ Gd)
+                  (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
       ctypingQ Dd Gd (e_let e1 e2) T2
   | CQ_Proj : forall Dd Gd e1 l A R, PQ A -> prf R -> EvR R ->
       ctypingQ Dd Gd e1 (typ_Record (row_Ext l A R)) -> ctypingQ Dd Gd (e_proj e1 l) A
@@ -143,6 +157,8 @@ Proof.
   - intros Dd Gd e1 o e2 A Hk Hs HP HN H1 IH1 H2 IH2. exact (Q_arith Dd Gd e1 o e2 A Hk Hs HP HN IH1 IH2).
   - intros Dd Gd e1 o e2 A Hk Hs HP H1 IH1 H2 IH2. exact (Q_cmp Dd Gd e1 o e2 A Hk Hs HP IH1 IH2).
   - intros Dd Gd e1 e2 T1 T2 Hv H1 IH1 H2 IH2. exact (Q_letmono Dd Gd e1 e2 T1 T2 Hv IH1 IH2).
+  - intros Dd Gd e1 e2 T2 T1f kf rkf Tmf Hg HP Hl Hv Hr H1 IH1 H2 IH2.
+    exact (Q_let Dd Gd e1 e2 T2 T1f kf rkf Tmf Hg HP Hl Hv Hr IH1 IH2).
   - intros Dd Gd e1 l A R HP HpR HER H IH. exact (Q_proj Dd Gd e1 l A R HP HpR HER IH).
   - intros Dd Gd e1 l A R HP HpR HER Hl H IH. exact (Q_restrict Dd Gd e1 l A R HP HpR HER Hl IH).
   - intros Dd Gd fs R Hno H IH. exact (Q_rec Dd Gd fs R Hno IH).
