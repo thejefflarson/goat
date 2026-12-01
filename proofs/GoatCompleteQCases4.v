@@ -117,9 +117,11 @@ Proof.
             (apH s2 H1) _ Hsem2
             (FrQ_pack _ _ _ _ _ _ (FrQ_empty _ _ _ _ typ_Float I I (proj1 (sub_empty_ftv typ_Float {} (or_intror (or_introl eq_refl))))
                 (proj2 (sub_empty_ftv typ_Float {} (or_intror (or_introl eq_refl))))) Fr2)
-            Hok2 (teq_refl _) eq_refl eq_refl).
+            Hok2 (teq_refl _) _ _).
   - pose proof (Stable_below _ (Stable_and _ _ St1 Stu)) as HSt. stable_run HSt.
     destruct Hf as (E1 & E2). cbn [infer]. rewrite E1, E2. reflexivity.
+  - cbn [is_gen_value]; try reflexivity; try assumption.
+  - cbn [let_open]; reflexivity.
 Qed.
 
 Lemma Q_letmono : forall Dd Gd e1 e2 T1 T2,
@@ -145,7 +147,7 @@ Proof.
   refine (DoneQ_mk L LR Dd G (e_let e1 e2) D n Sg T2 (scomp s2 s1) D2 n2 Sb T (e_let e1' (cl 0 x e2'))
             (apH s2 H1 ++ H2) _ Hsem2 (FrQ_pack _ _ _ _ _ _ Fb Fr2) Hok2 Heq2 _ _).
   - pose proof (Stable_below _ (Stable_and _ _ St1 St2)) as HSt. stable_run HSt.
-    destruct Hf as (E1 & E2). cbn [infer]. rewrite E1, Hg1, Hv. cbn [andb]. cbv beta iota zeta. rewrite E2.
+    destruct Hf as (E1 & E2). cbn [infer]. rewrite E1, Hg1, Hv. cbn [andb]. cbv beta iota zeta. change (fresh_var (apC s1 G) e2) with x. rewrite E2.
     reflexivity.
   - reflexivity.
   - reflexivity.
