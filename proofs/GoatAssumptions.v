@@ -29,6 +29,7 @@ Require Import Goat.GoatPegExec.
 Require Import Goat.GoatCompletePlain.
 Require Import Goat.GoatCompleteQPoly.
 Require Import Goat.GoatCompleteQPlain.
+Require Import Goat.GoatCompleteQTyping.
 
 Print Assumptions peg_deterministic.
 Print Assumptions parse_denotes_lc.
@@ -62,4 +63,5 @@ Print Assumptions parse_fuel_denotes_lc.
 Print Assumptions infer_complete_core_plain.
 Print Assumptions infer_complete_core_poly.
 Print Assumptions infer_complete_records_poly.
+Print Assumptions infer_complete_typing_records.
 Print Assumptions parse_text_denotes_xid.

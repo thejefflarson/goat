@@ -440,3 +440,22 @@ rather than a hypothesis of the theorem: no spread, no `Bool` presence (`PresI`)
 `infer_complete_core_closed` stays, with its dependents `infer_complete_core_plain` and the monomorphic
 `rtyping` conversion. It is stated for `ctyping`, whose `let` carries one derivation fixed at a bound `Av`, not one per
 avoid-set, so `ctyping` does not embed in `ctypingQ`; deleting it would also delete the plain headline's proof.
+
+## Amendment (2026-12-08): stage 7.9i, the monomorphic core and `typing` convert to the fragment
+
+`rtyping` (the monomorphic core) embeds in `ptyping` (`GoatCompleteQPlain.v`), so `infer_complete_core_plain` is a
+corollary of `infer_complete_core_poly` and of `infer_complete_Q_closed`, with its statement unchanged. The old
+induction over `ctyping` is deleted: `infer_complete_core`, `infer_complete_core_closed`, `infer_complete_core_mono`,
+`rtyping_ctyping`, `ptyping_ctyping`, and the lemmas only they used. This supersedes the 7.9h line that
+`infer_complete_core_closed` stays.
+
+`qtyping` (`GoatCompleteQTyping.v`) is the fragment of `typing` that `ctypingQ` covers, in `typing`'s own premises, with
+each limit a named premise of one rule: types in `PQ`, no `Bool` presence (`PresI`), `NoRecordArith` (issue #720),
+conversion by `teq`, a `let` of a value that generalizes nothing (`NoGenLet`), and no rule for spread, `letrec`, methods,
+`fold` or `unfold`. `qtyping_typing` shows it is a restriction of `typing`; `qtyping_ctypingQ` converts it;
+`infer_complete_typing_records` is the headline over a closed derivation. It joins `proofs/GoatAssumptions.v`, so the
+list grows from 32 to 33 closed theorems (the lexer's `parse_text_denotes_xid` stays last). No axiom and no admit.
+
+Two limits are not language limits but gaps in the proof: a generalizing `let` over records and a derivation over atoms
+that are not even both need the derivation renamed, and the class carries no renaming. The plan's 7.9i note lists what
+remains of statement A, with sizes.
