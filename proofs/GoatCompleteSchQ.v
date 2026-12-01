@@ -153,7 +153,10 @@ Definition NNI (s : scheme) (st : tsub) : Prop :=
 Definition PresI (s : scheme) (st : tsub) : Prop :=
   forall a, a `in` s_tq s -> qprT a (s_body s) -> st a = typ_Unit.
 
-(* The images of an instance of [s], as [instT] states them. *)
+(* The images of an instance of [s], as [instT] states them, with the row
+   images also in the fragment: a generalizing [let]'s comparison builds the
+   run's instance from them, and its row images are in the fragment only if
+   these are. *)
 Definition instAt (Pt : typ -> Prop) (D : denv) (T : typ) (s : scheme) (st : tsub) (sr : rsub) : Prop :=
   (forall a, a `notin` s_tq s -> st a = typ_Var a) /\
   (forall r, r `notin` s_rq s -> sr r = row_Var r) /\
@@ -162,13 +165,16 @@ Definition instAt (Pt : typ -> Prop) (D : denv) (T : typ) (s : scheme) (st : tsu
   (forall r, r `in` s_rq s -> rkok D (s_rk s r) (sr r)) /\
   lc_sub st sr /\
   (forall a, a `in` s_tq s -> Pt (st a)) /\
-  (forall r, r `in` s_rq s -> EvR (sr r)).
+  (forall r, r `in` s_rq s -> EvR (sr r) /\ prf (sr r)).
 
 Definition instQ (Pt : typ -> Prop) (D : denv) (T : typ) (s : scheme) : Prop :=
   exists st sr, instAt Pt D T s st sr /\ RowSorts s /\ NNI s st /\ PresI s st.
 
 Lemma instQ_instT : forall Pt D T s, instQ Pt D T s -> instT Pt D T s.
-Proof. intros Pt D T s (st & sr & H & _). exists st, sr. exact H. Qed.
+Proof.
+  intros Pt D T s (st & sr & (t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8) & _). exists st, sr.
+  exact (conj t1 (conj t2 (conj t3 (conj t4 (conj t5 (conj t6 (conj t7 (fun r Hr => proj1 (t8 r Hr))))))))).
+Qed.
 
 Definition sch_leQ (Pt : typ -> Prop) (D : denv) (sd sa : scheme) : Prop :=
   ftv_schE sa [<=] ftv_schE sd /\ frv_schE sa [<=] frv_schE sd /\

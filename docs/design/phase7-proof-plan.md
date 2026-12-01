@@ -2512,6 +2512,69 @@ Findings for the next stage.
   representatives of the run context's images mention, over `sfixU`/`GPsP`) is still to write.
 - Item (c), the embedding of `ctyping` and `ptyping`, waits on the `let` case.
 
+*As built (stage 7.9g3, partial; `GoatCompleteLetP.v`, `GoatCompleteLetM.v`).* `CQ_Let` and its case are not in.
+Proved: `pf_img` and `teq_pf_er` (`teq` relates a `mu` only to a `mu` and reorders or erases only rows, so
+conversion preserves whether a representative is in the fragment), which give `pf (erT (sT S b))` for the atoms
+of a type in the fragment whose image is convertible to a `PQ` type; `CIP_frozen` (the `CIT_frozen` analogue, using
+`GNvP` for the presence premise); `er_ap_lct`; `instAt` states `prf` of its row images; `gmT_inst_w` also names the
+row images, and its closedness hypotheses are stated on representatives.
+
+DECISION NEEDED (the ratified `pf`-of-live-images state clause is replaced by a derivation). `QS` and `SemW` need no
+new clause, so the unifier's extension needs no new lemma (`Pkg` bounds atoms only, so such a lemma would mean
+strengthening the 1,800-line unifier induction). The comparison reads `erT (sT S2 b)` only for `b` in the bound
+term's type `Ta`; `pf_img` gets those from `ps S2 Ta` and `pf (erT (apT S2 Ta))`, which `teq_pf_er` gives from the
+derivation's `PQ` type. Remaining for the case: `gen_monoQ` (`sch_leQ` from `gen_monoT` at
+`Pt := EvT and lct 0 (erT _)`, `HPap` by `er_ap_lct`, then `PQ`, `prf`, `RowSorts`, `NNI`, `PresI` of the
+instance by explicit formulas), `SemW_env` and `SemW_sid_after`, an avoid-set on `frv` as well as `ftv`,
+`CQ_Let` with its case, then item (c).
+
+*As built (stage 7.9g4; `GoatCompleteLetG.v`, `GoatCompleteLetH.v`, `GoatCompleteQLet.v`).* The generalizing `let` is in.
+
+`CQ_Let` takes `T1`, `k`, `rk` and `Tm` as functions of a finite set `B` and states every premise for every `B`
+(decision (i) of the 7.9f note). The induction reads it at `B = limgT Sg L LR ∪ limgR Sg L LR`. The premise's
+derivation is in `LEnv`, the environment extended at `LVt` and `LVr`, and `QS_env` moves the state there because the
+generalized atoms avoid `B`. `AvF` is the avoid-set on atoms and row variables (the `AvoidE` of the core, plus its
+`frv` twin), `AvF_limg` keeps it across a step, and `SemW_av` moves the step back. `gen_mono_letQ` compares the
+derivation's scheme with the run's as `sch_leQ PQ`: `gen_monoT` at `PL` (`EvT` with a closed representative; `HPap`
+by `er_ap_lct`) gives the instance and its named images, which are `pf` by `pf_img`; `RowSorts` is `Drow`; `NNI`
+comes from `NNL` and `finer_NQ`; `PresI` from `nv_noqpr` and `qpr_ap_mut`. The body runs from `QS_bind_sch` with the
+extension `sfixS sc Sa`, and the result's step is `scomp s2 (scomp sid s1)` (`SemW_sid_after`).
+
+Size: 217 lines in `GoatCompleteLetG.v`, 306 in `GoatCompleteLetH.v`, 254 in `GoatCompleteQLet.v`, against
+the 400 estimated. Open: item (c), the embedding of `ptyping` into `ctypingQ`. It needs `ptyping_ctyping_n`
+re-done for the `B`-indexed `let`, with `ctypingQ` invariant under pointwise-equal environments
+(`denv_eq`) and equivalent contexts (`sch_mono` against an empty `gen`).
+
+*As built (stage 7.9h; `GoatCompleteQPoly.v`).* Item (c) is in for `ptyping`: it embeds in `ctypingQ`.
+
+`ptyping_ctypingQ` is `ptyping_ctyping_n` with `ctypingQ`'s rules. Two things differ. The `let` that generalizes is read
+at every avoid-set `B`, so the swap that renames its generalized atoms to fresh even atoms must be a function of `B`.
+`swap_poly` produced it by `exists`, which cannot define a function, so `swap_poly_f` takes the renamer as a
+hypothesis (`swap_props`) and `swap_g` supplies one: `fresh_even_sig` picks the least even atom outside a set by
+`constructive_indefinite_ground_description_nat`, `mk_rename_even_sig` is `mk_rename_even` with a witness in `Type`,
+and the opaque proof still defines a function, so no axiom is needed. `let_swap` collects the facts the premises use
+at a `B`. The variable case reads the instance as `instQ`: `pinst_instQ` shows `RowSorts` vacuous (no quantified
+row), `NNI` from the instance's images being record-free, and `PresI` from `rf_no_qpr`.
+
+Not needed, contrary to the 7.9g4 note: `ctypingQ` invariant under pointwise-equal environments and under equivalent
+contexts. Each premise is moved on the `ptyping` side (`ptyping_pw` to the `LEnv` environment, `Dsupp_eq` for the
+support, `ptyping_al` for the alpha-variant scheme) before the induction hypothesis applies, so the induction
+hypothesis is always used at the environment the rule names. A `let` of a value whose type generalizes nothing
+(`P_LetMono` at a generalizable value) is a `CQ_Let` with constant functions, its scheme equivalent to the monotype
+by `sch_al_mono_gen`.
+
+Corollaries. `closed_unpack` reads a closed `DoneQ` as the closed entry point's run (`Stable infer_closed_elab`,
+`erase e' = e`, the live atoms' sort facts). `infer_complete_core_poly` is rederived from `infer_complete_Q_closed`
+with an unchanged statement, and its old proof is deleted; `rf T'` comes from `pf T'` and `rf (apT S2 T')`
+(`rf_of_pf_ap`). `infer_complete_records_poly` states the same for `ctypingQ d_any nil e T` with `pf T'` in place of
+`rf T'`; it joins `GoatAssumptions.v` (32 entries, `parse_text_denotes_xid` last). `infer_complete_core_closed` stays:
+`ctyping`'s `let` has one derivation at a fixed `Av`, so it does not embed, and `infer_complete_core_plain` rests on it.
+Removing it would first need `rtyping` to embed in `ptyping`, which is a separate, smaller stage.
+
+Size: 440 lines in `GoatCompleteQPoly.v` (the estimate was open), and a net 14 lines removed from `GoatCompletePolyConv.v`
+(the old headline, 33 lines, removed; `swap_props` and `swap_poly_f`, 19 lines, added).
+
+
 ## 5. Staged PR plan
 
 Sizes are estimates in lines of Coq (Rust or YAML where stated), counting churn in

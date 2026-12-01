@@ -5761,6 +5761,30 @@ fn subst_row(row: &Row, mapping: &HashMap<TypeVar, TypeVar>) -> Row {
     }
 }
 
+/// A bare unifier for timing harnesses: the checker's own `unify_ty`, with no
+/// program around it.
+#[doc(hidden)]
+pub struct UnifyHarness(Inferer);
+
+#[doc(hidden)]
+impl UnifyHarness {
+    /// `first_free` must exceed every type variable id the caller will use.
+    pub fn new(first_free: TypeVar) -> UnifyHarness {
+        UnifyHarness(Inferer {
+            next: first_free,
+            ..Inferer::default()
+        })
+    }
+
+    pub fn unify(&mut self, a: &Ty, b: &Ty) {
+        self.0.unify(a, b, Span::new(0, 0));
+    }
+
+    pub fn error_count(&self) -> usize {
+        self.0.errors.len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
