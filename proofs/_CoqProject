@@ -170,6 +170,7 @@ GoatCompleteArmA.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
 GoatCompleteQTyping.v
+GoatCompleteQAnySch.v
 GoatCompleteQAnyRen.v
 GoatCompleteQAny.v
 GoatCompleteQAnyConv.v
