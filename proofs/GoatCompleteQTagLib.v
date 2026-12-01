@@ -45,6 +45,7 @@ Require Import Goat.GoatCompleteSchQ.
 Require Import Goat.GoatCompleteCtxP.
 Require Import Goat.GoatCompleteDoneQ.
 Require Import Goat.GoatCompleteRecs.
+Require Import Goat.GoatCompleteNvU.
 Require Import Goat.GoatCompleteQKit.
 Require Import Goat.GoatCompleteQCases.
 Require Import Goat.GoatCompleteQCases3.
@@ -170,13 +171,13 @@ Lemma QS_unify_fresh_list : forall Dd Gd L LR D n Sx G Us X1 X2,
   QS Dd Gd L LR D n Sx G -> Forall PQ Us ->
   pf X1 -> pf X2 -> ftv_typ X1 [<=] L -> frv_typ X1 [<=] LR ->
   ftv_typ X2 [<=] Lx n Us L -> frv_typ X2 [<=] LR ->
-  ps Sx X1 -> ps (supds Sx n Us) X2 -> teq (apT Sx X1) (apT (supds Sx n Us) X2) ->
+  ps Sx X1 -> ps (supds Sx n Us) X2 -> teq (apT Sx X1) (apT (supds Sx n Us) X2) -> nv X1 -> nv X2 ->
   exists s D3 n3 S3,
     Stable (fun f => unify_coD f D X1 X2 (n + length Us) = Some (s, D3, nil, n3)) /\
     SemW evA evA L LR Dd Sx n s D3 n3 S3 /\
-    SemW evA evA (Lx n Us L) LR Dd (supds Sx n Us) (n + length Us) s D3 n3 S3.
+    SemW evA evA (Lx n Us L) LR Dd (supds Sx n Us) (n + length Us) s D3 n3 S3 /\ NvS s.
 Proof.
-  intros Dd Gd L LR D n Sx G Us X1 X2 HQ HF P1 P2 A1 B1 A2 B2 S1 S2 Heq.
+  intros Dd Gd L LR D n Sx G Us X1 X2 HQ HF P1 P2 A1 B1 A2 B2 S1 S2 Heq N1 N2.
   pose proof HQ as (Hd & Hrow & Hlo & Hlro & HLE & HRE & _).
   pose proof (QS_fresh_list Dd Gd LR D G Us n L Sx HQ HF) as HQ1.
   pose proof HQ1 as (_ & _ & _ & _ & _ & _ & HLv1 & _).
@@ -185,9 +186,9 @@ Proof.
               (LOld_mono n _ LR (Nat.le_add_r n _) Hlro) (LEv_Lx Us n L HLE) HRE HLv1 P1 P2
               (fun y Hy => Lx_sub Us n L y (A1 y Hy)) B1 A2 B2
               (ps_supds Us n L Sx X1 Hlo P1 A1 S1) S2
-              (eq_ind_r (fun Z => teq Z _) Heq (apT_supds Us n L Sx X1 Hlo A1)))
-    as (s & D3 & n3 & S3 & St & Sem).
-  exists s, D3, n3, S3. exact (conj St (conj (SemW_unfresh_list Us LR Dd n L Sx s D3 n3 S3 Hlo Sem) Sem)).
+              (eq_ind_r (fun Z => teq Z _) Heq (apT_supds Us n L Sx X1 Hlo A1)) N1 N2)
+    as (s & D3 & n3 & S3 & St & Sem & HN).
+  exists s, D3, n3, S3. exact (conj St (conj (SemW_unfresh_list Us LR Dd n L Sx s D3 n3 S3 Hlo Sem) (conj Sem HN))).
 Qed.
 
 (* ---- the payload of a tag ---- *)
@@ -310,3 +311,26 @@ Qed.
 
 Lemma PQ_spine : forall w Ts, PQ (typ_Grp w (spine Ts)) -> Forall PQ Ts.
 Proof. intros w Ts [Hv (Hp & _)]. exact (PQ_spine_ev Ts Hv Hp). Qed.
+
+(* ---- the payload of a tag has no presence variable ---- *)
+
+Lemma nv_spine : forall Ts, Forall nv Ts -> nv (spine Ts).
+Proof.
+  induction Ts as [|T Ts IH]; intros HF; simpl; [ exact I | ].
+  inversion HF as [|T' Ts' HT HF']; subst. exact (conj HT (IH HF')).
+Qed.
+
+Lemma nv_slots_row : forall w Ts cs i, Forall nv Ts -> nvr (slots_row w Ts i cs).
+Proof.
+  intros w Ts cs. induction cs as [|c cs IH]; intros i HF; simpl; [ exact I | ].
+  refine (conj _ (IH _ HF)).
+  destruct (slot_ty_cases w Ts c) as [E|[E|[E|[E|[E|[E|E]]]]]]; rewrite E; simpl; try exact I.
+  - exact (nv_spine Ts HF).
+  - exact (nth_P nv Ts (c - 6) HF I).
+Qed.
+
+Lemma nv_tag_payload : forall w Ts tg, Forall nv Ts -> nv (tag_payload w Ts tg).
+Proof.
+  intros w Ts tg HF. unfold tag_payload. destruct (nth_error (gtags w) tg) as [cs|]; [ | exact I ].
+  unfold payload_ty. destruct cs as [|c cs]; [ exact I | ]. simpl. exact (nv_slots_row w Ts (c :: cs) 0 HF).
+Qed.

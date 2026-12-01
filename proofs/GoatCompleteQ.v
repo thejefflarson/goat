@@ -47,6 +47,7 @@ Require Import Goat.GoatCompleteCtxW.
 Require Import Goat.GoatCompleteSchQ.
 Require Import Goat.GoatCompleteCtxP.
 Require Import Goat.GoatCompleteDoneQ.
+Require Import Goat.GoatCompleteNvU.
 Require Import Goat.GoatCompleteQKit.
 Require Import Goat.GoatCompleteQCases.
 Require Import Goat.GoatCompleteQCases2.
@@ -170,7 +171,7 @@ Proof.
   pose proof (LiveG_empty evA evA d_any d_any sid) as h7. pose proof (GOkP_nil 0) as h8.
   pose proof (GLiveP_nil {} {}) as h9. pose proof (GPsP_nil sid) as h10.
   pose proof (CIP_nil PQ d_any sid) as h11.
-  exact (conj h1 (conj h2 (conj h3 (conj h3 (conj h5 (conj h5 (conj h7 (conj h8 (conj h9 (conj h10 h11)))))))))).
+  exact (conj h1 (conj h2 (conj h3 (conj h3 (conj h5 (conj h5 (conj h7 (conj h8 (conj h9 (conj h10 (conj h11 GNvP_nil))))))))))).
 Qed.
 
 (* A record literal is a derivation of the fragment, and its run is a [DoneQ]. *)
