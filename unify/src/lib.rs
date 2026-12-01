@@ -108,6 +108,10 @@ pub struct Store {
     binding: Vec<Option<NodeId>>,
     bound_at: Vec<u32>,
     sorts: Vec<Sort>,
+    /// A variable's cached resolution: the node its chain of bindings ends at. `rollback`
+    /// clears every shortcut, since undoing a binding can cut a chain.
+    shortcut: Vec<Option<NodeId>>,
+    shortcuts_made: bool,
     trail: Vec<TrailEntry>,
     yes: NodeId,
     no: NodeId,
@@ -452,6 +456,8 @@ impl Store {
             binding: Vec::new(),
             bound_at: Vec::new(),
             sorts: Vec::new(),
+            shortcut: Vec::new(),
+            shortcuts_made: false,
             trail: Vec::new(),
             yes: NodeId(0),
             no: NodeId(1),
@@ -519,6 +525,7 @@ impl Store {
         self.binding.push(None);
         self.bound_at.push(0);
         self.sorts.push(sort);
+        self.shortcut.push(None);
         self.push(Node::Var(var))
     }
 
@@ -657,6 +664,14 @@ impl Store {
             final(self).node_count() == old(self).node_count(),
             final(self).var_count() == old(self).var_count(),
     {
+        if self.shortcuts_made {
+            let mut i = 0;
+            while i < self.shortcut.len() {
+                self.shortcut[i] = None;
+                i += 1;
+            }
+            self.shortcuts_made = false;
+        }
         while self.trail.len() > mark.0 as usize
             invariant
                 self.wf(),
@@ -717,7 +732,49 @@ impl Store {
         proof {
             self.lemma_resolve_stuck(id);
         }
-        self.resolve_at(id, self.mark())
+        let mut cur = id;
+        loop {
+            match self.nodes[cur.0 as usize] {
+                Node::Var(var) => match self.binding[var.0 as usize] {
+                    Some(next) => {
+                        cur = match self.shortcut[var.0 as usize] {
+                            Some(root) => root,
+                            None => next,
+                        }
+                    }
+                    None => return cur,
+                },
+                _ => return cur,
+            }
+        }
+    }
+
+    /// Records a shortcut to `root`, the end of the chain that starts at `id`, on every
+    /// variable along it.
+    fn compress(&mut self, id: NodeId, root: NodeId) {
+        let mut cur = id;
+        while cur.0 != root.0 {
+            match self.nodes[cur.0 as usize] {
+                Node::Var(var) => match self.binding[var.0 as usize] {
+                    Some(next) => {
+                        cur = match self.shortcut[var.0 as usize] {
+                            Some(far) => far,
+                            None => next,
+                        };
+                        self.shortcut[var.0 as usize] = Some(root);
+                        self.shortcuts_made = true;
+                    }
+                    None => return,
+                },
+                _ => return,
+            }
+        }
+    }
+
+    fn resolve_compress(&mut self, id: NodeId) -> NodeId {
+        let root = self.resolve(id);
+        self.compress(id, root);
+        root
     }
 
     pub fn unify(&mut self, a: NodeId, b: NodeId) -> (r: Result<(), Failure>)
@@ -772,8 +829,8 @@ impl Store {
         let ghost s0 = *self;
         let ghost a_in = a;
         let ghost b_in = b;
-        let a = self.resolve(a);
-        let b = self.resolve(b);
+        let a = self.resolve_compress(a);
+        let b = self.resolve_compress(b);
         if a.0 == b.0 {
             proof {
                 s0.lemma_den_res(self, a_in, fuel as nat);
@@ -875,8 +932,8 @@ impl Store {
         if fuel == 0 {
             return Err(UnifyError::OutOfFuel);
         }
-        let a = self.resolve(a);
-        let b = self.resolve(b);
+        let a = self.resolve_compress(a);
+        let b = self.resolve_compress(b);
         if a.0 == b.0 {
             return Ok(());
         }

@@ -341,6 +341,40 @@ fn resolve_at_sees_the_past() {
     assert_eq!(s.resolve_at(w, before), b);
 }
 
+#[test]
+fn rollback_cuts_shortcuts_through_undone_bindings() {
+    let mut s = Store::new();
+    let vars: Vec<NodeId> = (0..4).map(|_| s.fresh_var(Sort::Any)).collect();
+    s.unify(vars[0], vars[1]).unwrap();
+    s.unify(vars[1], vars[2]).unwrap();
+    let mark = s.mark();
+    s.unify(vars[2], vars[3]).unwrap();
+    let i = int(&mut s);
+    s.unify(vars[0], i).unwrap();
+    assert_eq!(s.resolve(vars[0]), i);
+
+    s.rollback(mark);
+    assert_eq!(s.resolve(vars[0]), vars[2]);
+    assert_eq!(s.resolve(vars[1]), vars[2]);
+    assert_eq!(s.resolve(vars[3]), vars[3]);
+}
+
+#[test]
+fn long_chains_resolve_after_compression() {
+    let mut s = Store::new();
+    let vars: Vec<NodeId> = (0..2000).map(|_| s.fresh_var(Sort::Any)).collect();
+    for pair in vars.windows(2) {
+        s.unify(pair[0], pair[1]).unwrap();
+    }
+    let i = int(&mut s);
+    s.unify(vars[0], i).unwrap();
+    for v in &vars {
+        s.unify(*v, i).unwrap();
+        assert_eq!(s.resolve(*v), i);
+        assert_eq!(s.resolve_at(*v, Mark(0)), *v);
+    }
+}
+
 struct Rng(u64);
 
 impl Rng {
