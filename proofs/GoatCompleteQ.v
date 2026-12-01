@@ -62,7 +62,7 @@ Require Import Stdlib.Lists.List.
 Import ListNotations.
 
 Inductive ctypingQ : denv -> ctx -> exp -> typ -> Prop :=
-  | CQ_Var : forall Dd Gd x T, uniq Gd -> binds x (sch_mono T) Gd -> ctypingQ Dd Gd (e_fvar_f x) T
+  | CQ_Var : forall Dd Gd x s T, uniq Gd -> binds x s Gd -> instQ PQ Dd T s -> ctypingQ Dd Gd (e_fvar_f x) T
   | CQ_Num : forall Dd Gd i T, sat Dd k_Literal T -> PQ T -> ctypingQ Dd Gd (e_num i) T
   | CQ_Dec : forall Dd Gd d, ctypingQ Dd Gd (e_dec d) typ_Float
   | CQ_True : forall Dd Gd, ctypingQ Dd Gd e_true typ_Bool
@@ -127,7 +127,7 @@ Theorem infer_complete_Q_mut :
 Proof.
   apply (ctypingQ_mutind (fun Dd Gd e T _ => QStmt Dd Gd e T) (fun Dd Gd fs R _ => QFields Dd Gd fs R)
            (fun Dd Gd w Ts T ars _ => ArmsStmt Dd Gd w Ts T ars)).
-  - intros Dd Gd x T Hu Hb. exact (Q_var Dd Gd x T Hu Hb).
+  - intros Dd Gd x s T Hu Hb Hi. exact (Q_var Dd Gd x s T Hu Hb Hi).
   - intros Dd Gd i T Hs HP. exact (Q_num Dd Gd i T Hs HP).
   - intros Dd Gd d. apply (Q_const Dd Gd (e_dec d) typ_Float typ_Float); [ intros D G n f; reflexivity | right; left; reflexivity | apply teq_refl ].
   - intros Dd Gd. apply (Q_const Dd Gd e_true typ_Bool typ_Bool); [ intros D G n f; reflexivity | right; right; left; reflexivity | apply teq_refl ].
@@ -168,8 +168,8 @@ Proof.
   pose proof (LOld_nil 0) as h3. pose proof LEv_empty as h5.
   pose proof (LiveG_empty evA evA d_any d_any sid) as h7. pose proof (GOkP_nil 0) as h8.
   pose proof (GLiveP_nil {} {}) as h9. pose proof (GPsP_nil sid) as h10.
-  pose proof (CIP_nil PQ d_any sid) as h11. pose proof (Forall_nil (fun b : atom * scheme => exists T, snd b = sch_mono T)) as h12.
-  exact (conj h1 (conj h2 (conj h3 (conj h3 (conj h5 (conj h5 (conj h7 (conj h8 (conj h9 (conj h10 (conj h11 h12))))))))))).
+  pose proof (CIP_nil PQ d_any sid) as h11.
+  exact (conj h1 (conj h2 (conj h3 (conj h3 (conj h5 (conj h5 (conj h7 (conj h8 (conj h9 (conj h10 h11)))))))))).
 Qed.
 
 (* A record literal is a derivation of the fragment, and its run is a [DoneQ]. *)
