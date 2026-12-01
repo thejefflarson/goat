@@ -146,7 +146,8 @@ Lemma QS_unify_fresh : forall Dd Gd L LR D D' n Sx G k U X1 X2,
   ps Sx X1 -> ps (supd Sx (ea n) U) X2 -> teq (apT Sx X1) (apT (supd Sx (ea n) U) X2) ->
   exists s D3 n3 S3, Stable (fun f => unify_coD f D' X1 X2 (S n) = Some (s, D3, nil, n3)) /\
     SemW evA evA L LR Dd Sx n s D3 n3 S3 /\ FrQ D3 Dd S3 n3 (apT s (typ_Var (ea n))) /\
-    teq U (apT S3 (apT s (typ_Var (ea n)))).
+    teq U (apT S3 (apT s (typ_Var (ea n)))) /\
+    SemW evA evA (L `union` {{ ea n }}) LR Dd (supd Sx (ea n) U) (S n) s D3 n3 S3.
 Proof.
   intros Dd Gd L LR D D' n Sx G k U X1 X2 HQ Hd' Hrow' Hk Hag Hdr Hsat HPQ HNQ P1 P2 A1 B1 A2 B2 S1 S2 Heq.
   pose proof HQ as (_ & _ & Hlo & _).
@@ -161,7 +162,7 @@ Proof.
               (eq_ind_r (fun Z => teq Z _) Heq (apT_fresh Sx n U L X1 Hlo A1)))
     as (s & D3 & n3 & S3 & St & Sem).
   pose proof (SemW_unfresh evA evA L LR Dd Sx n U s D3 n3 S3 Hlo Sem) as Sem'.
-  exists s, D3, n3, S3. refine (conj St (conj Sem' (conj _ _))).
+  exists s, D3, n3, S3. refine (conj St (conj Sem' (conj _ (conj _ Sem)))).
   - exact (FrQ_ap _ _ _ _ _ _ _ _ _ (typ_Var (ea n)) Sem (ftv_var_fresh n L)
              (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) Hy)) I I (EvT_var_ea n)).
   - pose proof (SemW_F _ _ _ _ _ _ _ _ _ _ _ Sem (ea n) (in_fresh n L)) as F.

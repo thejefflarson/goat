@@ -131,7 +131,7 @@ Proof.
               (fun y Hy => limgR_lnR s2 _ _ (pack Tb H2) y (HX1' y Hy))
               Hx2 Hr2 (proj1 (proj2 (proj2 FX1)))
               (conj (ps_fresh Sb n2 T2 Ln Tb Hlo2 pTb HsTb sTb) I) Heq)
-    as (s3 & D3 & n3 & S3 & Stu & Sem3 & Fbeta & Hbeta).
+    as (s3 & D3 & n3 & S3 & Stu & Sem3 & Fbeta & Hbeta & _).
   pose proof (Acc_step Dd L LR Sg n (scomp s2 s1) D2 n2 Sb (apH s2 H1 ++ H2) Ln LRn s3 D3 n3 S3 typ_Unit nil
                 Acc2 Sem3 (Forall_nil _) (FrQ_heqs_nil _ _ _ _) (proj1 (sub_nil_heqs _)) (proj2 (sub_nil_heqs _)))
     as (Hsem3 & _ & _ & Hok3 & _ & Fr3).
