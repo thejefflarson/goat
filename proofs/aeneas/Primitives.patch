@@ -1,6 +1,61 @@
 --- a/Primitives.v
 +++ b/Primitives.v
-@@ -861,13 +861,32 @@
+@@ -31,6 +31,25 @@
+   | Ok x => f x
+   end.
+ 
++Inductive control_flow (C B : Type) :=
++  | Cont : C -> control_flow C B
++  | Done : B -> control_flow C B.
++
++Arguments Cont {_ _} _.
++Arguments Done {_ _} _.
++
++Fixpoint loop {A B : Type} (fuel : nat) (body : A -> result (control_flow A B)) (x : A) :
++  result B :=
++  match fuel with
++  | O => Fail_ OutOfFuel
++  | S fuel' =>
++    match body x with
++    | Ok (Cont x') => loop fuel' body x'
++    | Ok (Done y) => Ok y
++    | Fail_ e => Fail_ e
++    end
++  end.
++
+ Definition return_ {A: Type} (x: A) : result A := Ok x.
+ Definition fail_ {A: Type} (e: error) : result A := Fail_ e.
+ 
+@@ -854,6 +873,28 @@
+ 
+ Definition alloc_vec_Vec_push {T: Type} (v: alloc_vec_Vec T) (x: T) : result (alloc_vec_Vec T) :=
+   alloc_vec_Vec_bind v (fun l => Ok (l ++ [x])).
++
++Lemma length_removelast_le {A} (l : list A) : (length (removelast l) <= length l)%nat.
++Proof.
++  induction l as [|x t IH]; simpl; [lia|].
++  destruct t; simpl in *; lia.
++Qed.
++
++Definition alloc_slice_Slice_into_vec {T : Type} (A : Type) (s : slice T) :
++  result (alloc_vec_Vec T) :=
++  Ok s.
++
++Definition alloc_alloc_Global : Type := unit.
++
++Definition alloc_vec_Vec_pop {T : Type} (A : Type) (v : alloc_vec_Vec T) :
++  result (option T * alloc_vec_Vec T) :=
++  match rev (proj1_sig v) with
++  | [] => Ok (None, v)
++  | x :: _ =>
++    Ok (Some x,
++        exist _ (removelast (proj1_sig v))
++          (Z.le_trans _ _ _ (proj1 (Nat2Z.inj_le _ _) (length_removelast_le (proj1_sig v))) (proj2_sig v)))
++  end.
+ 
+ Definition alloc_vec_Vec_insert {T: Type} (v: alloc_vec_Vec T) (i: usize) (x: T) : result (alloc_vec_Vec T) :=
+   alloc_vec_Vec_bind v (fun l =>
+@@ -861,13 +902,32 @@
      then Ok (list_update l (usize_to_nat i) x)
      else Fail_ Failure).
  
@@ -28,17 +83,17 @@
 +
 +Definition alloc_vec_Vec_index_usize {T : Type} (v : alloc_vec_Vec T) (i : usize) : result T :=
 +  list_index_usize (proj1_sig v) i.
- 
++
 +Definition alloc_vec_Vec_update_usize {T : Type} (v : alloc_vec_Vec T) (i : usize) (x : T) : result (alloc_vec_Vec T) :=
 +  alloc_vec_Vec_insert v i x.
-+
+ 
 +Definition alloc_vec_Vec_update {T : Type} (v : alloc_vec_Vec T) (i : usize) (x : T) : alloc_vec_Vec T :=
 +  slice_set v i x.
 +
  Definition alloc_vec_Vec_index_mut_usize {T : Type} (v: alloc_vec_Vec T) (i: usize) :
    result (T * (T -> alloc_vec_Vec T)) :=
    match alloc_vec_Vec_index_usize v i with
-@@ -996,26 +1015,38 @@
+@@ -996,26 +1056,38 @@
  |}.
  
  (* [core::slice::index::usize::get]: forward function *)
@@ -87,7 +142,7 @@
  
  (* Trait implementation: [core::slice::index::usize] *)
  Definition core_slice_index_SliceIndexUsizeSliceInst (T : Type) :
-@@ -1029,15 +1060,17 @@
+@@ -1029,15 +1101,17 @@
  |}.
  
  (* [alloc::vec::Vec::index]: forward function *)
@@ -110,7 +165,7 @@
  
  (* Trait implementation: [alloc::vec::Vec] *)
  Definition alloc_vec_Vec_IndexInst {T Idx Output : Type}
-@@ -1056,12 +1089,14 @@
+@@ -1056,12 +1130,14 @@
  
  (*** Theorems *)
  
