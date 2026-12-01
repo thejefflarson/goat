@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Translate the goat_unify crate with Charon and Aeneas into proofs/aeneas/unify/Unify.v
-# and compile it, plus UnifyProofs.v, on Rocq next to the patched Primitives.v, printing
+# and compile it, plus Goat_ott.v, UnifyProofs.v and UnifySound.v, on Rocq next to the patched Primitives.v, printing
 # wall time and peak RSS per step.
 #   scripts/aeneas-unify.sh                  translate and compile
 #   NO_COMPILE=1 scripts/aeneas-unify.sh     translate only
@@ -73,11 +73,11 @@ cp "$build/Unify.v" "$out/Unify.v"
 
 [ "${NO_COMPILE:-0}" = 1 ] && exit 0
 
-cp "$dir/backends/coq/Primitives.v" "$out/UnifyProofs.v" "$build/"
+cp "$dir/backends/coq/Primitives.v" "$out/UnifyProofs.v" "$out/UnifySound.v" "$root/proofs/Goat_ott.v" "$build/"
 (cd "$build" && patch -s Primitives.v < "$root/proofs/aeneas/Primitives.patch")
 
 cd "$build"
-for f in Primitives Unify UnifyProofs; do
+for f in Primitives Goat_ott Unify UnifyProofs UnifySound; do
   echo "== rocq compile $f.v"
   rocq "$f.v" > "$f.log" 2>&1 || { cat "$f.log"; exit 1; }
   grep -v -E '^\[|^Warning|^File|^Use |^for compat|^at level|^at next' "$f.log" || true
