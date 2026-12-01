@@ -2280,6 +2280,18 @@ collapse is `psi`, which sends every record, recursive type and tag group to
 that respects `teq`. It does not extend under a quantifier, so the polymorphic
 `let`, `letrec` and everything with records stay with the differential and the fuzz.
 
+*As built (stage 7.9b, `GoatCompletePoly.v`, `GoatCompletePolyConv.v`).* The
+polymorphic `let` is `P_Let` in `ptyping`, a class over schemes and an arbitrary
+kinding environment; the closed statement is `infer_complete_core_poly`. The
+conversion renames a generalizing `let`'s binding derivation along an involution
+that fixes the atoms the environment sorts above `Any` (so the sorts of the
+environment never move), and moves the body's derivation to the renamed scheme
+through `ptyping_al`, which compares schemes by free atoms and instances. The
+collapse under a quantifier was not built: sending a record to `Float` changes
+which atoms are free in the context, hence which a `let` generalizes, so the
+class keeps record-freeness as a premise. Pinned generalization (`Tm` other than
+`Unit`) is also out; both are stated in ADR 0037's amendment of 2026-11-30.
+
 ## 5. Staged PR plan
 
 Sizes are estimates in lines of Coq (Rust or YAML where stated), counting churn in

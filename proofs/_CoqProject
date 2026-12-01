@@ -80,6 +80,8 @@ GoatCompleteSpn.v
 GoatCompleteConv.v
 GoatCompleteCEq.v
 GoatCompletePlain.v
+GoatCompletePoly.v
+GoatCompletePolyConv.v
 GoatCompleteHeld.v
 GoatElabConverse.v
 GoatMethods.v
