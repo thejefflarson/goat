@@ -5,3 +5,6 @@ authors = ["Jeff Larson <thejefflarson@gmail.com>"]
 edition = "2024"
 
 [dependencies]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(charon)"] }
