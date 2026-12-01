@@ -5,3 +5,6 @@ authors = ["Jeff Larson <thejefflarson@gmail.com>"]
 edition = "2024"
 
 [dependencies]
+
+[dev-dependencies]
+goat_checker = { path = "../checker" }

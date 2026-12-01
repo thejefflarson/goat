@@ -757,6 +757,9 @@ dependencies = [
 [[package]]
 name = "goat_unify"
 version = "0.1.0"
+dependencies = [
+ "goat_checker",
+]
 
 [[package]]
 name = "goat_wamr"
