@@ -5,6 +5,10 @@ block as the code they are about. There is no second copy to keep in step: on st
 `verus!` macro erases every `spec`, `proof`, `requires`, `ensures`, `invariant` and `decreases`,
 and what is left is the plain Rust the crate always had.
 
+`unify/src/table.rs` (the trail-stamped table the checker's substitutions and constraint
+tables use) sits outside `verus!` and is not verified yet; it has unit tests only. Verus reads
+it as external code.
+
     proofs/verus/install.sh   # once: Verus + its rustc, pinned in PINS
     proofs/verus/run.sh       # verify unify/src/lib.rs (add --time for a breakdown)
 

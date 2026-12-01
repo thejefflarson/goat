@@ -692,6 +692,7 @@ version = "0.1.0"
 dependencies = [
  "bolero",
  "goat_parser",
+ "goat_unify",
 ]
 
 [[package]]

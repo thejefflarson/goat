@@ -37,6 +37,7 @@ use crate::kinds::{Kind, Kinds, Offender, Violation, is_list_tag};
 use crate::lower::{DotCall, SELF_NAME, Take};
 use crate::ty::{self, ABSENT, Group, METHOD, PLAIN, PRESENT, Row, Scheme, Ty, TypeVar};
 use crate::vocab::{Vocab, list};
+use goat_unify::table::Table;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -361,7 +362,7 @@ fn infer_with_variable_markers(
         .kinds
         .iter()
         .filter(|(_, kinds)| kinds.is_scalar())
-        .map(|(var, _)| *var)
+        .map(|(var, _)| var)
         .collect();
     let typed = Typed {
         root_ty,
@@ -393,81 +394,24 @@ struct Resolved {
     rows: IdMap<TypeVar, Row>,
 }
 
-/// A position on a store's trail: the number of bindings made so far.
-type Trail = u32;
+/// A position on a store's trail: the number of writes made so far.
+type Trail = goat_unify::table::Trail;
 
-/// Where both substitutions stood at one moment.
+/// Where the stores stood at one moment.
 #[derive(Clone, Copy)]
 struct Mark {
     tys: Trail,
     rows: Trail,
+    kinds: Trail,
+    row_kinds: Trail,
 }
 
 /// A substitution that remembers which variables were bound since
 /// [`Inferer::sync_env_vars`] last looked. Each binding records its trail
 /// position and none is deleted, so the store can be read as it stood at an
-/// earlier [`Mark`].
-struct Bindings<T> {
-    map: IdMap<TypeVar, (Trail, Rc<T>)>,
-    /// The bindings a later one replaced, oldest first. A bound variable is
-    /// rebound only where a presence already tied to another variable is
-    /// settled.
-    superseded: IdMap<TypeVar, Vec<(Trail, Rc<T>)>>,
-    newly_bound: Vec<TypeVar>,
-    epoch: u64,
-    trail: Trail,
-    /// Bindings at this trail position or later read as absent.
-    horizon: Trail,
-}
-
-impl<T> Default for Bindings<T> {
-    fn default() -> Self {
-        Bindings {
-            map: IdMap::default(),
-            superseded: IdMap::default(),
-            newly_bound: Vec::new(),
-            epoch: 0,
-            trail: 0,
-            horizon: Trail::MAX,
-        }
-    }
-}
-
-impl<T> Bindings<T> {
-    fn get(&self, var: &TypeVar) -> Option<&Rc<T>> {
-        let (at, bound) = self.map.get(var)?;
-        if *at < self.horizon {
-            return Some(bound);
-        }
-        self.superseded
-            .get(var)?
-            .iter()
-            .rev()
-            .find(|(at, _)| *at < self.horizon)
-            .map(|(_, bound)| bound)
-    }
-
-    fn contains_key(&self, var: &TypeVar) -> bool {
-        self.get(var).is_some()
-    }
-
-    fn insert(&mut self, var: TypeVar, bound: Rc<T>) {
-        self.epoch += 1;
-        self.newly_bound.push(var);
-        if let Some(old) = self.map.insert(var, (self.trail, bound)) {
-            self.superseded.entry(var).or_default().push(old);
-        }
-        self.trail += 1;
-    }
-
-    /// Read the store as it stood at trail position `at`, or as it is now for
-    /// [`Trail::MAX`]. The epoch moves so resolutions cached under another
-    /// view are dropped.
-    fn view(&mut self, at: Trail) {
-        self.epoch += 1;
-        self.horizon = at;
-    }
-}
+/// earlier [`Mark`]. A variable is rebound only where a presence already tied
+/// to another variable is settled.
+type Bindings<T> = Table<Rc<T>>;
 
 /// A function binding being inferred, and the pending members of its block
 /// its body mentions so far.
@@ -532,8 +476,6 @@ impl Deferred {
 struct UnifyError {
     span: Span,
     mark: Mark,
-    /// The variables of the shown types that are numbers at the mark.
-    numbers: BTreeSet<TypeVar>,
     failure: UnifyFailure,
 }
 
@@ -728,9 +670,9 @@ struct Inferer {
     /// The constraints each unbound type variable must satisfy once it is
     /// bound. Binding a variable checks them against its type and hands them
     /// on to the variables inside it.
-    kinds: IdMap<TypeVar, Kinds>,
+    kinds: Table<Kinds>,
     /// The same for row variables: every field a row gains must satisfy them.
-    row_kinds: IdMap<TypeVar, Kinds>,
+    row_kinds: Table<Kinds>,
     errors: Vec<GoatError>,
     /// Unification failures raised and not yet written as `errors`.
     unify_errors: Vec<UnifyError>,
@@ -1424,7 +1366,7 @@ impl Inferer {
 
     /// Forget resolutions the substitution has since changed.
     fn refresh_resolved(&self) {
-        let epoch = self.subst.epoch + self.row_subst.epoch;
+        let epoch = self.subst.epoch() + self.row_subst.epoch();
         let mut resolved = self.resolved.borrow_mut();
         if resolved.epoch != epoch {
             resolved.epoch = epoch;
@@ -1839,35 +1781,26 @@ impl Inferer {
     fn report_too_complex(&mut self, span: Span) {
         if !self.too_complex {
             self.too_complex = true;
-            self.raise(span, UnifyFailure::TooComplex, &[]);
+            self.raise(span, UnifyFailure::TooComplex);
         }
     }
 
     fn mark(&self) -> Mark {
         Mark {
-            tys: self.subst.trail,
-            rows: self.row_subst.trail,
+            tys: self.subst.trail(),
+            rows: self.row_subst.trail(),
+            kinds: self.kinds.trail(),
+            row_kinds: self.row_kinds.trail(),
         }
     }
 
     /// Record a unification failure as data. Unifying goes on past it, so its
     /// message is written later, from the substitutions as they stand at the
-    /// mark taken here. The variables of `shown` that are numbers are noted
-    /// now: the constraint table is not on the trail.
-    fn raise(&mut self, span: Span, failure: UnifyFailure, shown: &[&Ty]) {
-        let numbers = shown
-            .iter()
-            .flat_map(|ty| {
-                let mut vars = BTreeSet::new();
-                self.finish(ty).free_vars(&mut vars);
-                vars
-            })
-            .filter(|var| self.is_scalar(*var))
-            .collect();
+    /// mark taken here.
+    fn raise(&mut self, span: Span, failure: UnifyFailure) {
         self.unify_errors.push(UnifyError {
             span,
             mark: self.mark(),
-            numbers,
             failure,
         });
         if !self.unifying {
@@ -1880,16 +1813,20 @@ impl Inferer {
         for raised in std::mem::take(&mut self.unify_errors) {
             self.subst.view(raised.mark.tys);
             self.row_subst.view(raised.mark.rows);
+            self.kinds.view(raised.mark.kinds);
+            self.row_kinds.view(raised.mark.row_kinds);
             let error = self.render(&raised);
             self.subst.view(Trail::MAX);
             self.row_subst.view(Trail::MAX);
+            self.kinds.view(Trail::MAX);
+            self.row_kinds.view(Trail::MAX);
             self.errors.push(error);
         }
     }
 
     fn render(&self, raised: &UnifyError) -> GoatError {
         let span = raised.span;
-        let shown = |ty: &Ty| self.shown_where(ty, |var| raised.numbers.contains(&var));
+        let shown = |ty: &Ty| self.shown_where(ty, |var| self.is_scalar(var));
         match &raised.failure {
             UnifyFailure::TooComplex => GoatError::too_complex(
                 span,
@@ -2022,7 +1959,7 @@ impl Inferer {
                         var: *x,
                         ty: t.clone(),
                     };
-                    self.raise(span, failure, &[]);
+                    self.raise(span, failure);
                     return;
                 };
                 let bound = Rc::new(bound);
@@ -2039,7 +1976,7 @@ impl Inferer {
                             ty: (*bound).clone(),
                             found_is_number: matches!(a, Ty::Var(v) if v == x),
                         };
-                        self.raise(span, failure, &[&bound]);
+                        self.raise(span, failure);
                     }
                     (verdict, _) => {
                         self.bind_var(*x, bound.clone());
@@ -2048,7 +1985,7 @@ impl Inferer {
                                 violation,
                                 whole: (*bound).clone(),
                             };
-                            self.raise(span, failure, &[&bound]);
+                            self.raise(span, failure);
                         }
                     }
                 }
@@ -2095,7 +2032,7 @@ impl Inferer {
                         a: a.clone(),
                         b: b.clone(),
                     };
-                    self.raise(span, failure, &[]);
+                    self.raise(span, failure);
                     return;
                 }
                 for (x, y) in a_args.iter().zip(b_args) {
@@ -2114,7 +2051,7 @@ impl Inferer {
                     a: a.clone(),
                     b: b.clone(),
                 };
-                self.raise(span, failure, &[a, b]);
+                self.raise(span, failure);
             }
         }
     }
@@ -2247,7 +2184,7 @@ impl Inferer {
                         forced: self.forced_absent.iter().position(|f| f.label == label),
                         label,
                     };
-                    self.raise(span, failure, &[]);
+                    self.raise(span, failure);
                 }
                 if self.spend_on_row(other, &Budget::for_unfolding()).is_none() {
                     self.report_too_complex(span);
@@ -2262,7 +2199,7 @@ impl Inferer {
                     }
                     rec
                 } else {
-                    self.raise(span, UnifyFailure::RowCycle(kind), &[]);
+                    self.raise(span, UnifyFailure::RowCycle(kind));
                     return;
                 };
                 let bound = Rc::new(bound);
@@ -2284,7 +2221,7 @@ impl Inferer {
                                 violation,
                                 whole: whole.clone(),
                             };
-                            self.raise(span, failure, &[&whole]);
+                            self.raise(span, failure);
                             break;
                         }
                     }
@@ -2363,7 +2300,7 @@ impl Inferer {
                             label: label.clone(),
                             rows: [a.clone(), b.clone()],
                         };
-                        self.raise(span, failure, &[]);
+                        self.raise(span, failure);
                     }
                 },
             },
@@ -2377,7 +2314,7 @@ impl Inferer {
                     label: label.clone(),
                     rows: [a.clone(), b.clone()],
                 };
-                self.raise(span, failure, &[]);
+                self.raise(span, failure);
             }
         }
     }
@@ -2691,7 +2628,7 @@ impl Inferer {
                 let failure = UnifyFailure::MethodFlag {
                     label: label.to_string(),
                 };
-                self.raise(span, failure, &[]);
+                self.raise(span, failure);
             }
         }
     }
@@ -2790,7 +2727,7 @@ impl Inferer {
             (Ty::Var(v), other) | (other, Ty::Var(v)) => {
                 self.subst.insert(*v, Rc::new(other.clone()));
             }
-            _ => self.raise(span, UnifyFailure::Presence, &[]),
+            _ => self.raise(span, UnifyFailure::Presence),
         }
     }
 
@@ -3040,7 +2977,7 @@ impl Inferer {
             KindMap::Ty => &mut self.kinds,
             KindMap::Row => &mut self.row_kinds,
         };
-        let kinds = table.entry(var).or_default().with(kind);
+        let kinds = table.get(&var).copied().unwrap_or_default().with(kind);
         if kinds.conflicts() {
             return Err(Violation {
                 kind,
@@ -3321,9 +3258,15 @@ impl Inferer {
     /// work follows the bindings made, not the size of the environment.
     fn sync_env_vars(&mut self) {
         let mut stale: HashSet<Symbol> = std::mem::take(&mut self.open_env);
-        let newly_bound = std::mem::take(&mut self.subst.newly_bound)
+        let newly_bound = self
+            .subst
+            .take_newly_bound()
             .into_iter()
-            .chain(std::mem::take(&mut self.row_subst.newly_bound));
+            .chain(self.row_subst.take_newly_bound());
+        drop((
+            self.kinds.take_newly_bound(),
+            self.row_kinds.take_newly_bound(),
+        ));
         for var in newly_bound {
             if let Some(users) = self.var_users.get(&var) {
                 stale.extend(users.iter().copied());
@@ -4762,7 +4705,7 @@ impl Inferer {
             .kinds
             .iter()
             .filter(|(var, kinds)| kinds.is_scalar() && !generalized.contains(var))
-            .map(|(var, _)| *var)
+            .map(|(var, _)| var)
             .collect();
         for var in undecided {
             let floor = self.kinds.get(&var).is_some_and(|kinds| kinds.is_quot());
