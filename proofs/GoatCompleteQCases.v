@@ -42,6 +42,7 @@ Require Import Goat.GoatCompleteSchQ.
 Require Import Goat.GoatCompleteCtxP.
 Require Import Goat.GoatCompleteDoneQ.
 Require Import Goat.GoatCompleteRecs.
+Require Import Goat.GoatCompleteNvU.
 Require Import Goat.GoatCompleteQKit.
 Require Import Stdlib.Arith.Arith.
 Require Import Stdlib.micromega.Lia.
@@ -64,9 +65,6 @@ Proof.
   - exact (LiveG_mono _ _ _ _ _ _ _ _ _ Hf Hr (LiveG_empty evA evA D' Dd S)).
 Qed.
 
-Lemma FrQ_heqs_nil : forall D' Dd S0 n, FrQ D' Dd S0 n (heqs_ty nil).
-Proof. intros. exact (FrQ_unit D' Dd S0 n). Qed.
-
 Lemma FrQ_var_fresh : forall D' Dd Sx n L LR,
   LiveG evA evA (L `union` {{ ea n }}) LR D' Dd Sx -> FrQ D' Dd Sx (S n) (typ_Var (ea n)).
 Proof.
@@ -79,13 +77,8 @@ Proof.
     + intros y Hy. simpl in Hy. exfalso. revert Hy. fsetdec.
 Qed.
 
-Lemma lnT_pack_l : forall s L LR T H,
-  ftv_typ T [<=] lnT s L LR (pack T H) /\ frv_typ T [<=] lnR s L LR (pack T H).
-Proof.
-  intros s L LR T H. split; intros y Hy.
-  - apply (ftv_lnT s L LR (pack T H)). unfold pack. simpl. apply AtomSetFacts.union_iff. left. exact Hy.
-  - apply (frv_lnR s L LR (pack T H)). unfold pack. simpl. apply AtomSetFacts.union_iff. left. exact Hy.
-Qed.
+Lemma lnT_self : forall s L LR T, ftv_typ T [<=] lnT s L LR T /\ frv_typ T [<=] lnR s L LR T.
+Proof. intros s L LR T. exact (conj (ftv_lnT s L LR T) (frv_lnR s L LR T)). Qed.
 
 Lemma apT_fresh : forall S n U L V, LOld n L -> ftv_typ V [<=] L -> apT (supd S (ea n) U) V = apT S V.
 Proof.
@@ -102,38 +95,38 @@ Proof.
   intros x Hx. symmetry. apply supd_other. intro E. exact (Hlo x (Hv x Hx) n (le_n n) E).
 Qed.
 
-Lemma Acc_run : forall Dd L LR Sg n s D' n' S2 T H,
-  SemW evA evA L LR Dd Sg n s D' n' S2 -> HOkC S2 n' H -> FrQ D' Dd S2 n' (pack T H) ->
-  Acc Dd L LR Sg n s D' n' S2 H (lnT s L LR (pack T H)) (lnR s L LR (pack T H)).
+Lemma Acc_run : forall Dd L LR Sg n s D' n' S2 T,
+  SemW evA evA L LR Dd Sg n s D' n' S2 -> NvS s ->
+  Acc Dd L LR Sg n s D' n' S2 (lnT s L LR T) (lnR s L LR T).
 Proof.
-  intros Dd L LR Sg n s D' n' S2 T H Hs Hok Hfr.
-  exact (conj Hs (conj (limgT_lnT s L LR _) (conj (limgR_lnR s L LR _) (conj Hok
-           (conj (EqLive_pack s L LR T H) (proj2 (FrQ_pack_inv _ _ _ _ _ _ Hfr))))))).
+  intros Dd L LR Sg n s D' n' S2 T Hs Hn.
+  exact (conj Hs (conj (limgT_lnT s L LR _) (conj (limgR_lnR s L LR _) Hn))).
 Qed.
 
 Lemma QS_bind : forall Dd Gd L LR D n Sg G x Ta T1,
   QS Dd Gd L LR D n Sg G -> pf Ta -> atT n Ta -> EvT Ta -> ftv_typ Ta [<=] L -> frv_typ Ta [<=] LR ->
-  ps Sg Ta -> teq (apT Sg Ta) T1 ->
+  ps Sg Ta -> nv Ta -> teq (apT Sg Ta) T1 ->
   QS Dd ((x ~ sch_mono T1) ++ Gd) L LR D n Sg ((x ~ sch_mono Ta) ++ G).
 Proof.
-  intros Dd Gd L LR D n Sg G x Ta T1 (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC)
-    Hp Ha He Hl Hr Hps Ht.
+  intros Dd Gd L LR D n Sg G x Ta T1 (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HN)
+    Hp Ha He Hl Hr Hps Hnv Ht.
   exact (conj Hd (conj Hrow (conj Hlo (conj Hlro (conj HLE (conj HRE (conj HLv
     (conj (GOkP_cons n x _ G (SOkP_mono n Ta Hp Ha He) HG)
     (conj (GLiveP_cons L LR x Ta G Hl Hr HGL)
     (conj (GPsP_cons_mono Sg x Ta G Hp Hps HPS)
-      (CIP_cons PQ Dd Sg Gd G x T1 Ta HC Ht))))))))))).
+      (conj (CIP_cons PQ Dd Sg Gd G x T1 Ta HC Ht) (GNvP_cons x (sch_mono Ta) G Hnv HN)))))))))))).
 Qed.
 
 (* The unifier on two types over the state's live sets. *)
 Lemma QS_unify : forall Dd Gd L LR D n Sx G X1 X2,
   QS Dd Gd L LR D n Sx G -> pf X1 -> pf X2 -> ftv_typ X1 [<=] L -> frv_typ X1 [<=] LR ->
   ftv_typ X2 [<=] L -> frv_typ X2 [<=] LR -> ps Sx X1 -> ps Sx X2 -> teq (apT Sx X1) (apT Sx X2) ->
+  nv X1 -> nv X2 ->
   exists s D' n' S3, Stable (fun f => unify_coD f D X1 X2 n = Some (s, D', nil, n')) /\
-    SemW evA evA L LR Dd Sx n s D' n' S3.
+    SemW evA evA L LR Dd Sx n s D' n' S3 /\ NvS s.
 Proof.
-  intros Dd Gd L LR D n Sx G X1 X2 (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & _) P1 P2 A1 B1 A2 B2 S1 S2 Heq.
-  exact (unify_stepQ Dd D Sx L LR X1 X2 n Hd Hrow Hlo Hlro HLE HRE HLv P1 P2 A1 B1 A2 B2 S1 S2 Heq).
+  intros Dd Gd L LR D n Sx G X1 X2 (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & _) P1 P2 A1 B1 A2 B2 S1 S2 Heq N1 N2.
+  exact (unify_stepQ Dd D Sx L LR X1 X2 n Hd Hrow Hlo Hlro HLE HRE HLv P1 P2 A1 B1 A2 B2 S1 S2 Heq N1 N2).
 Qed.
 
 (* The unifier against a template over one fresh atom: the run ends in the
@@ -145,12 +138,13 @@ Lemma QS_unify_fresh : forall Dd Gd L LR D D' n Sx G k U X1 X2,
   pf X1 -> pf X2 -> ftv_typ X1 [<=] L -> frv_typ X1 [<=] LR ->
   ftv_typ X2 [<=] L `union` {{ ea n }} -> frv_typ X2 [<=] LR ->
   ps Sx X1 -> ps (supd Sx (ea n) U) X2 -> teq (apT Sx X1) (apT (supd Sx (ea n) U) X2) ->
+  nv X1 -> nv X2 ->
   exists s D3 n3 S3, Stable (fun f => unify_coD f D' X1 X2 (S n) = Some (s, D3, nil, n3)) /\
     SemW evA evA L LR Dd Sx n s D3 n3 S3 /\ FrQ D3 Dd S3 n3 (apT s (typ_Var (ea n))) /\
     teq U (apT S3 (apT s (typ_Var (ea n)))) /\
-    SemW evA evA (L `union` {{ ea n }}) LR Dd (supd Sx (ea n) U) (S n) s D3 n3 S3.
+    SemW evA evA (L `union` {{ ea n }}) LR Dd (supd Sx (ea n) U) (S n) s D3 n3 S3 /\ NvS s.
 Proof.
-  intros Dd Gd L LR D D' n Sx G k U X1 X2 HQ Hd' Hrow' Hk Hag Hdr Hsat HPQ HNQ P1 P2 A1 B1 A2 B2 S1 S2 Heq.
+  intros Dd Gd L LR D D' n Sx G k U X1 X2 HQ Hd' Hrow' Hk Hag Hdr Hsat HPQ HNQ P1 P2 A1 B1 A2 B2 S1 S2 Heq N1 N2.
   pose proof HQ as (_ & _ & Hlo & _).
   pose proof (QS_fresh Dd Gd L LR D D' n Sx G k U HQ Hd' Hrow' Hk Hag Hdr Hsat HPQ HNQ)
     as (_ & _ & _ & _ & _ & _ & HLv' & _).
@@ -160,10 +154,10 @@ Proof.
               (proj1 (proj2 (proj2 (proj2 (proj2 (proj2 HQ)))))) HLv' P1 P2
               (fun y Hy => proj2 (AtomSetFacts.union_iff _ _ _) (or_introl (A1 y Hy))) B1 A2 B2
               (ps_fresh Sx n U L X1 Hlo P1 A1 S1) S2
-              (eq_ind_r (fun Z => teq Z _) Heq (apT_fresh Sx n U L X1 Hlo A1)))
-    as (s & D3 & n3 & S3 & St & Sem).
+              (eq_ind_r (fun Z => teq Z _) Heq (apT_fresh Sx n U L X1 Hlo A1)) N1 N2)
+    as (s & D3 & n3 & S3 & St & Sem & HNs).
   pose proof (SemW_unfresh evA evA L LR Dd Sx n U s D3 n3 S3 Hlo Sem) as Sem'.
-  exists s, D3, n3, S3. refine (conj St (conj Sem' (conj _ (conj _ Sem)))).
+  exists s, D3, n3, S3. refine (conj St (conj Sem' (conj _ (conj _ (conj Sem HNs))))).
   - exact (FrQ_ap _ _ _ _ _ _ _ _ _ (typ_Var (ea n)) Sem (ftv_var_fresh n L)
              (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) Hy)) I I (EvT_var_ea n)).
   - pose proof (SemW_F _ _ _ _ _ _ _ _ _ _ _ Sem (ea n) (in_fresh n L)) as F.
@@ -183,10 +177,11 @@ Proof.
   { destruct Hc as [ -> | [ -> | [ -> | [ -> | -> ] ] ] ]; simpl; split; fsetdec. }
   assert (Hpf : pf c) by (destruct Hc as [ -> | [ -> | [ -> | [ -> | -> ] ] ] ]; exact I).
   assert (Hps : ps Sg c) by (destruct Hc as [ -> | [ -> | [ -> | [ -> | -> ] ] ] ]; exact I).
-  refine (DoneQ_mk L LR Dd G e D n Sg T1 sid D n Sg c e nil _ _ _ (Forall_nil _) _ eq_refl eq_refl).
+  assert (Hnv : nv c) by (destruct Hc as [ -> | [ -> | [ -> | [ -> | -> ] ] ] ]; exact I).
+  refine (DoneQ_mk L LR Dd G e D n Sg T1 sid D n Sg c e _ _ NvS_sid Hnv _ _ eq_refl eq_refl).
   - exists 1. intros f Hf. destruct f as [|f]; [ lia | exact (Hi D G n f) ].
   - exact (SemW_id evA evA L LR Dd Sg D n Hd Hrow Hlo Hlro HLv).
-  - exact (FrQ_pack _ _ _ _ _ _ (FrQ_empty _ _ _ _ c Hpf Hps (proj1 Hnone) (proj2 Hnone)) (FrQ_heqs_nil _ _ _ _)).
+  - exact (FrQ_empty _ _ _ _ c Hpf Hps (proj1 Hnone) (proj2 Hnone)).
   - change (teq (apT Sg c) T1). destruct Hc as [ -> | [ -> | [ -> | [ -> | -> ] ] ] ]; exact Ht.
 Qed.
 
@@ -200,9 +195,9 @@ Proof.
                 (fun _ => eq_refl) Hsat HPQ (ltac:(intros [H|H]; discriminate H)))
     as (_ & _ & _ & _ & _ & _ & HLv' & _).
   refine (DoneQ_mk L LR Dd G (e_num i) D n Sg T sid (upd D (ea n) k_Literal) (S n) (supd Sg (ea n) T)
-            (typ_Var (ea n)) (e_num i) nil _ _ _ (Forall_nil _) _ eq_refl eq_refl).
+            (typ_Var (ea n)) (e_num i) _ _ NvS_sid I _ _ eq_refl eq_refl).
   - exists 1. intros f Hf. destruct f as [|f]; [ lia | reflexivity ].
   - exact (SemW_fresh evA evA L LR Dd D Sg n k_Literal T Hd Hrow Hlo Hlro HLv).
-  - exact (FrQ_pack _ _ _ _ _ _ (FrQ_var_fresh _ _ _ n L LR HLv') (FrQ_heqs_nil _ _ _ _)).
+  - exact (FrQ_var_fresh _ _ _ n L LR HLv').
   - rewrite apT_Var, supd_same. apply teq_refl.
 Qed.

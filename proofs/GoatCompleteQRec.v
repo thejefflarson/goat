@@ -47,6 +47,7 @@ Require Import Goat.GoatCompleteDoneQ.
 Require Import Goat.GoatCompleteRecs.
 Require Import Goat.GoatCompleteQKit.
 Require Import Goat.GoatCompleteQCases.
+Require Import Goat.GoatCompleteNvU.
 Require Import Stdlib.Arith.Arith.
 Require Import Stdlib.micromega.Lia.
 Require Import Stdlib.Lists.List.
@@ -66,10 +67,10 @@ Qed.
 
 Definition DoneF (L LR : atoms) (D1 : denv) (G : ctx) (fs : fields) (D : denv) (n : nat)
   (Sg : sub) (R1 : row) : Prop :=
-  exists s D' n' S2 R fs' H,
-    Stable (fun f => infer_fields true f D G fs n = Some (s, D', R, n', fs', H)) /\
-    SemW evA evA L LR D1 Sg n s D' n' S2 /\
-    FrQ D' D1 S2 n' (pack (typ_Record R) H) /\ HOkC S2 n' H /\
+  exists s D' n' S2 R fs',
+    Stable (fun f => infer_fields true f D G fs n = Some (s, D', R, n', fs', nil)) /\
+    SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv (typ_Record R) /\
+    FrQ D' D1 S2 n' (typ_Record R) /\
     req (apR S2 R) R1 /\ is_gen_fields fs' = is_gen_fields fs.
 
 Definition QFields (Dd : denv) (Gd : ctx) (fs : fields) (R1 : row) : Prop :=
@@ -79,12 +80,11 @@ Lemma Q_fields_nil : forall Dd Gd, QFields Dd Gd fs_nil row_Empty.
 Proof.
   intros Dd Gd L LR D n Sg G HQ.
   pose proof HQ as (Hd & Hrow & Hlo & Hlro & _ & _ & HLv & _).
-  exists sid, D, n, Sg, row_Empty, fs_nil, nil.
-  refine (conj _ (conj _ (conj _ (conj (Forall_nil _) (conj _ eq_refl))))).
+  exists sid, D, n, Sg, row_Empty, fs_nil.
+  refine (conj _ (conj _ (conj NvS_sid (conj I (conj _ (conj _ eq_refl)))))).
   - exists 1. intros f Hf. destruct f as [|f]; [ lia | reflexivity ].
   - exact (SemW_id evA evA L LR Dd Sg D n Hd Hrow Hlo Hlro HLv).
-  - exact (FrQ_pack _ _ _ _ _ _ (FrQ_empty _ _ _ _ (typ_Record row_Empty) I I (fun y Hy => Hy) (fun y Hy => Hy))
-             (FrQ_heqs_nil _ _ _ _)).
+  - exact (FrQ_empty _ _ _ _ (typ_Record row_Empty) I I (fun y Hy => Hy) (fun y Hy => Hy)).
   - apply req_empty.
 Qed.
 
@@ -93,24 +93,22 @@ Lemma Q_fields_cons : forall Dd Gd l e T fs R,
 Proof.
   intros Dd Gd l e T fs R IH1 IH2 L LR D n Sg G HQ.
   destruct (DoneQ_inv _ _ _ _ _ _ _ _ _ (IH1 L LR D n Sg G HQ))
-    as (s1 & D1a & n1 & Sa & Ta & e' & H1 & St1 & Sem1 & Fr1 & Ok1 & Heq1 & Hg1 & Hl1).
-  destruct (FrQ_pack_inv _ _ _ _ _ _ Fr1) as [FTa FH1].
-  pose proof (Acc_run Dd L LR Sg n s1 D1a n1 Sa Ta H1 Sem1 Ok1 Fr1) as Acc1.
-  pose proof (QS_next Dd Gd L LR D n Sg G s1 D1a n1 Sa (pack Ta H1) HQ Sem1 Fr1) as HQ1.
-  pose proof (lnT_pack_l s1 L LR Ta H1) as (HsTa & HsTa').
+    as (s1 & D1a & n1 & Sa & Ta & e' & St1 & Sem1 & HN1 & Hnv1 & FTa & Heq1 & Hg1 & Hl1).
+  pose proof (Acc_run Dd L LR Sg n s1 D1a n1 Sa Ta Sem1 HN1) as Acc1.
+  pose proof (QS_next Dd Gd L LR D n Sg G s1 D1a n1 Sa Ta HQ Sem1 HN1 FTa) as HQ1.
+  pose proof (lnT_self s1 L LR Ta) as (HsTa & HsTa').
   destruct (IH2 _ _ D1a n1 Sa (apC s1 G) HQ1)
-    as (s2 & D2 & n2 & Sb & Rb & fs' & H2 & St2 & Sem2 & Fr2 & Ok2 & Heq2 & Hg2).
-  destruct (FrQ_pack_inv _ _ _ _ _ _ Fr2) as [FTb FH2].
-  pose proof (EqLive_pack s2 (lnT s1 L LR (pack Ta H1)) (lnR s1 L LR (pack Ta H1)) (typ_Record Rb) H2) as (HE1 & HE2).
-  pose proof (Acc_step Dd L LR Sg n s1 D1a n1 Sa H1 _ _ s2 D2 n2 Sb (pack (typ_Record Rb) H2) H2 Acc1 Sem2 Ok2 FH2 HE1 HE2)
-    as (Hsem2 & _ & _ & Hok2 & _ & Fr3).
+    as (s2 & D2 & n2 & Sb & Rb & fs' & St2 & Sem2 & HN2 & Hnv2 & FTb & Heq2 & Hg2).
+  pose proof (Acc_step Dd L LR Sg n s1 D1a n1 Sa _ _ s2 D2 n2 Sb (typ_Record Rb) Acc1 Sem2 HN2)
+    as (Hsem2 & _).
   destruct FTa as (pTa & aTa & sTa & eTa & lTa).
   pose proof (FrQ_ap _ _ Dd Sa n1 s2 D2 n2 Sb Ta Sem2 HsTa HsTa' pTa sTa eTa) as FX1.
-  exists (scomp s2 s1), D2, n2, Sb, (row_Ext l (apT s2 Ta) Rb), (fs_cons l e' fs'), (apH s2 H1 ++ H2).
-  refine (conj _ (conj Hsem2 (conj _ (conj Hok2 (conj _ _))))).
+  exists (scomp s2 s1), D2, n2, Sb, (row_Ext l (apT s2 Ta) Rb), (fs_cons l e' fs').
+  refine (conj _ (conj Hsem2 (conj (NvS_scomp _ _ HN2 HN1) (conj _ (conj _ (conj _ _)))))).
   - pose proof (Stable_below _ (Stable_and _ _ St1 St2)) as HSt. stable_run HSt.
     destruct Hf as (E1 & E2). cbn [infer_fields]. rewrite E1, E2. reflexivity.
-  - exact (FrQ_pack _ _ _ _ _ _ (FrQ_rext _ _ _ _ l _ _ FX1 FTb) Fr3).
+  - exact (conj (nv_apT s2 Ta HN2 Hnv1) Hnv2).
+  - exact (FrQ_rext _ _ _ _ l _ _ FX1 FTb).
   - change (req (row_Ext l (apT Sb (apT s2 Ta)) (apR Sb Rb)) (row_Ext l T R)).
     apply req_head; [ | exact Heq2 ].
     eapply teq_trans; [ apply teq_sym; exact (SemW_factor evA evA _ _ Dd Sa n1 s2 D2 n2 Sb Ta Sem2 HsTa HsTa') | exact Heq1 ].
@@ -120,8 +118,8 @@ Qed.
 Lemma Q_rec : forall Dd Gd fs R, no_meth fs = true -> QFields Dd Gd fs R -> QStmt Dd Gd (e_rec fs) (typ_Record R).
 Proof.
   intros Dd Gd fs R Hno IH L LR D n Sg G HQ.
-  destruct (IH L LR D n Sg G HQ) as (s & D' & n' & S2 & R' & fs' & H & St & Sem & Fr & Ok & Hr & Hg).
-  refine (DoneQ_mk L LR Dd G (e_rec fs) D n Sg (typ_Record R) s D' n' S2 (typ_Record R') (e_rec fs') H _ Sem Fr Ok
+  destruct (IH L LR D n Sg G HQ) as (s & D' & n' & S2 & R' & fs' & St & Sem & HN & Hnv & Fr & Hr & Hg).
+  refine (DoneQ_mk L LR Dd G (e_rec fs) D n Sg (typ_Record R) s D' n' S2 (typ_Record R') (e_rec fs') _ Sem HN Hnv Fr
             (teq_rec _ _ Hr) Hg eq_refl).
   pose proof (Stable_below _ St) as HSt. stable_run HSt.
   cbn [infer]. rewrite Hno, Hf. reflexivity.

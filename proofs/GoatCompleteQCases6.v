@@ -44,6 +44,7 @@ Require Import Goat.GoatCompleteRehold.
 Require Import Goat.GoatCompleteVarP.
 Require Import Goat.GoatCompleteQKit.
 Require Import Goat.GoatCompleteQCases.
+Require Import Goat.GoatCompleteNvU.
 Require Import Stdlib.Arith.Arith.
 Require Import Stdlib.micromega.Lia.
 Require Import Stdlib.Lists.List.
@@ -87,7 +88,7 @@ Lemma Q_var_monorun : forall Dd Gd L LR D n Sg G x T' T,
   DoneQ L LR Dd G (e_fvar_f x) D n Sg T.
 Proof.
   intros Dd Gd L LR D n Sg G x T' T HQ Hlk Ht.
-  pose proof HQ as (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC).
+  pose proof HQ as (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HNG).
   pose proof (GOkP_lookup n G x _ HG Hlk) as Hso.
   destruct (SOkP_mono_inv n T' Hso) as (Hp & Ha).
   pose proof (SOkP_mono_ev n T' Hso) as He.
@@ -98,12 +99,25 @@ Proof.
   destruct (GLiveP_lookup L LR G x _ HGL Hlk) as (Hf & Hr).
   assert (Hf' : ftv_typ T' [<=] L) by (intros y Hy; exact (Hf y (proj2 (ftv_sch_mono T' y) Hy))).
   assert (Hr' : frv_typ T' [<=] LR) by (intros y Hy; exact (Hr y (proj2 (frv_sch_mono T' y) Hy))).
-  refine (DoneQ_mk L LR Dd G (e_fvar_f x) D n Sg T sid D n Sg T' (e_fvar_f x) nil _ _ _ (Forall_nil _) Ht eq_refl eq_refl).
+  refine (DoneQ_mk L LR Dd G (e_fvar_f x) D n Sg T sid D n Sg T' (e_fvar_f x) _ _ NvS_sid (GNvP_lookup G x _ HNG Hlk) _ Ht eq_refl eq_refl).
   - exists 1. intros f Hf0. destruct f as [|f]; [ lia | ].
     cbn [infer]. rewrite Hlk, instantiate_mono, inst_pres_mono, rh_t_nil. reflexivity.
   - exact (SemW_id evA evA L LR Dd Sg D n Hd Hrow Hlo Hlro HLv).
-  - exact (FrQ_pack _ _ _ _ _ _ (conj Hp (conj Ha (conj Hps (conj He (LiveG_mono _ _ _ _ _ _ _ _ _ Hf' Hr' HLv)))))
-             (FrQ_heqs_nil _ _ _ _)).
+  - exact (conj Hp (conj Ha (conj Hps (conj He (LiveG_mono _ _ _ _ _ _ _ _ _ Hf' Hr' HLv))))).
+
+Qed.
+
+(* A use of a scheme whose body has no presence variable holds no equation. *)
+Lemma infer_var_nv : forall D G n x sc, lookup x G = Some sc -> nv (s_body sc) ->
+  Stable (fun f => infer true f D G (e_fvar_f x) n =
+    Some (sid, inst_den D sc n, apT (inst_sub sc n) (s_body sc),
+          n + length (AtomSetImpl.elements (s_tq sc)) + length (AtomSetImpl.elements (s_rq sc)),
+          e_fvar_f x, nil)).
+Proof.
+  intros D G n x sc Hlk Hnv. exists 1. intros f Hf. destruct f as [|f]; [ lia | ].
+  cbn [infer]. rewrite Hlk. unfold instantiate. cbn zeta beta iota.
+  rewrite (GoatCompleteNv.rh_t_nil (inst_pres sc n) _ _ (nv_NoPres _ _ (nv_apT _ _ (NvS_inst_sub sc n) Hnv))).
+  reflexivity.
 Qed.
 
 (* The run's context binds the variable to a scheme the derivation's compares
@@ -114,19 +128,23 @@ Lemma Q_var_sch : forall Dd Gd L LR D n Sg G x s sc T,
   DoneQ L LR Dd G (e_fvar_f x) D n Sg T.
 Proof.
   intros Dd Gd L LR D n Sg G x s sc T HQ Hlk Hs Hi.
-  pose proof HQ as (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC).
+  pose proof HQ as (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HNG).
   destruct (sch_leQ_inst PQ Dd _ _ T Hs Hi) as (T'' & Hi2 & Hte).
   destruct (instQ_cls PQ Dd T'' sc Sg Hi2) as (st & sr & (t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8) & HRK & HNN & HPI).
   cbn [apS s_tq s_rq s_sk s_rk s_body] in t1, t2, t3, t4, t5, t7, t8.
-  refine (var_sch_doneQ PQ L LR Dd D G n Sg x sc st sr T (fun X H => proj1 H) Hd Hrow Hlo Hlro HLv HG HGL Hlk
-            (GPsP_lookup Sg G x _ HPS Hlk) HRK HNN HPI t1 t2 t4 t5 t7 t8 _).
-  rewrite t3 in Hte. exact Hte.
+  assert (HH : DoneQH L LR Dd G (e_fvar_f x) D n Sg T).
+  { refine (var_sch_doneQ PQ L LR Dd D G n Sg x sc st sr T (fun X H => proj1 H) Hd Hrow Hlo Hlro HLv HG HGL Hlk
+              (GPsP_lookup Sg G x _ HPS Hlk) HRK HNN HPI t1 t2 t4 t5 t7 t8 _).
+    rewrite t3 in Hte. exact Hte. }
+  pose proof (GNvP_lookup G x sc HNG Hlk) as Hnv.
+  exact (DoneQ_of_H L LR Dd G (e_fvar_f x) D n Sg T _ _ _ _ _ HH (infer_var_nv D G n x sc Hlk Hnv) NvS_sid
+           (nv_apT _ _ (NvS_inst_sub sc n) Hnv)).
 Qed.
 
 Lemma Q_var : forall Dd Gd x s T, uniq Gd -> binds x s Gd -> instQ PQ Dd T s -> QStmt Dd Gd (e_fvar_f x) T.
 Proof.
   intros Dd Gd x s T Hu Hb Hi L LR D n Sg G HQ.
-  pose proof HQ as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & HC).
+  pose proof HQ as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & HC & _).
   destruct (CIP_lookup PQ Dd Sg Gd G x s HC Hu Hb) as (sc & Hlk & [(T1 & T0 & E1 & E2 & Ht)|Hs]).
   - subst s sc.
     assert (HT : T = T1).
@@ -140,8 +158,8 @@ Lemma Q_conv : forall Dd Gd e T T', QStmt Dd Gd e T -> teq T T' -> QStmt Dd Gd e
 Proof.
   intros Dd Gd e T T' IH Hteq L LR D n Sg G HQ.
   destruct (DoneQ_inv _ _ _ _ _ _ _ _ _ (IH L LR D n Sg G HQ))
-    as (s & D' & n' & S2 & T0 & e' & H & Hst & Hsem & Hfr & Hok & Ht & Hg & Hl).
-  exact (DoneQ_mk L LR Dd G e D n Sg T' s D' n' S2 T0 e' H Hst Hsem Hfr Hok (teq_trans _ _ _ Ht Hteq) Hg Hl).
+    as (s & D' & n' & S2 & T0 & e' & Hst & Hsem & HN & Hnv & Hfr & Ht & Hg & Hl).
+  exact (DoneQ_mk L LR Dd G e D n Sg T' s D' n' S2 T0 e' Hst Hsem HN Hnv Hfr (teq_trans _ _ _ Ht Hteq) Hg Hl).
 Qed.
 
 Lemma Q_proj : forall Dd Gd e1 l A R, PQ A -> prf R -> EvR R ->

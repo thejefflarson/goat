@@ -49,6 +49,7 @@ Require Import Goat.GoatCompleteSchQ.
 Require Import Goat.GoatCompleteCtxP.
 Require Import Goat.GoatCompleteDoneQ.
 Require Import Goat.GoatCompleteRecs.
+Require Import Goat.GoatCompleteNvU.
 Require Import Stdlib.Arith.Arith.
 Require Import Stdlib.micromega.Lia.
 Require Import Stdlib.Lists.List.
@@ -60,9 +61,6 @@ Import ListNotations.
 Definition PQ (X : typ) : Prop := EvT X /\ pf X.
 
 (* ---- what a run carries to the next premise ---- *)
-
-Definition FrQ (D' Dd : denv) (S : sub) (n : nat) (V : typ) : Prop :=
-  pf V /\ atT n V /\ ps S V /\ EvT V /\ LiveG evA evA (ftv_typ V) (frv_typ V) D' Dd S.
 
 Lemma FrQ_ap : forall L LR DT Sg n s D' n' S2 V,
   SemW evA evA L LR DT Sg n s D' n' S2 -> ftv_typ V [<=] L -> frv_typ V [<=] LR ->
@@ -120,47 +118,40 @@ Proof.
     + refine (LiveG_mono _ _ _ _ _ _ _ _ _ _ _ l); intros y Hy; simpl; apply AtomSetFacts.union_iff; right; exact Hy.
 Qed.
 
-Lemma FrQ_heqs_app : forall D' Dd S n A B,
-  FrQ D' Dd S n (heqs_ty A) -> FrQ D' Dd S n (heqs_ty B) -> FrQ D' Dd S n (heqs_ty (A ++ B)).
-Proof.
-  intros D' Dd S n A B. induction A as [|h A IH]; intros HA HB; [ exact HB | ].
-  change (heqs_ty (h :: A)) with (typ_Arrow (typ_Arrow (h_fld h) (h_val h)) (heqs_ty A)) in HA.
-  destruct (FrQ_arrow_inv _ _ _ _ _ _ HA) as [H1 H2].
-  change (heqs_ty (h :: A ++ B)) with (typ_Arrow (typ_Arrow (h_fld h) (h_val h)) (heqs_ty (A ++ B))).
-  exact (FrQ_arrow _ _ _ _ _ _ H1 (IH H2 HB)).
-Qed.
-
-Lemma FrQ_pack : forall D' Dd S n T H,
-  FrQ D' Dd S n T -> FrQ D' Dd S n (heqs_ty H) -> FrQ D' Dd S n (pack T H).
-Proof. intros D' Dd S n T H H1 H2. exact (FrQ_arrow _ _ _ _ _ _ H1 H2). Qed.
-
-Lemma FrQ_pack_inv : forall D' Dd S n T H,
-  FrQ D' Dd S n (pack T H) -> FrQ D' Dd S n T /\ FrQ D' Dd S n (heqs_ty H).
-Proof. intros D' Dd S n T H H1. exact (FrQ_arrow_inv _ _ _ _ _ _ H1). Qed.
-
 (* ---- the conclusion, with the result type's facts as one ---- *)
 
-Lemma DoneQ_mk : forall L LR D1 G e D n Sg T1 s D' n' S2 T e' H,
-  Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', H)) ->
-  SemW evA evA L LR D1 Sg n s D' n' S2 -> FrQ D' D1 S2 n' (pack T H) -> HOkC S2 n' H ->
+Lemma DoneQ_mk : forall L LR D1 G e D n Sg T1 s D' n' S2 T e',
+  Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', nil)) ->
+  SemW evA evA L LR D1 Sg n s D' n' S2 -> NvS s -> nv T -> FrQ D' D1 S2 n' T ->
   teq (apT S2 T) T1 -> is_gen_value e' = is_gen_value e -> let_open e' = let_open e ->
   DoneQ L LR D1 G e D n Sg T1.
 Proof.
-  intros L LR D1 G e D n Sg T1 s D' n' S2 T e' H Hst Hs (p & a & q & v & l) Hok Ht Hg Hl.
-  exists s, D', n', S2, T, e', H.
-  exact (conj Hst (conj Hs (conj p (conj a (conj q (conj v (conj l (conj Hok (conj Ht (conj Hg Hl)))))))))).
+  intros L LR D1 G e D n Sg T1 s D' n' S2 T e' Hst Hs Hn Hv Hf Ht Hg Hl.
+  exists s, D', n', S2, T, e'. exact (conj Hst (conj Hs (conj Hn (conj Hv (conj Hf (conj Ht (conj Hg Hl))))))).
 Qed.
 
 Lemma DoneQ_inv : forall L LR D1 G e D n Sg T1,
   DoneQ L LR D1 G e D n Sg T1 ->
-  exists s D' n' S2 T e' H,
-    Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', H)) /\
-    SemW evA evA L LR D1 Sg n s D' n' S2 /\ FrQ D' D1 S2 n' (pack T H) /\ HOkC S2 n' H /\
+  exists s D' n' S2 T e',
+    Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', nil)) /\
+    SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv T /\ FrQ D' D1 S2 n' T /\
     teq (apT S2 T) T1 /\ is_gen_value e' = is_gen_value e /\ let_open e' = let_open e.
+Proof. intros L LR D1 G e D n Sg T1 H. exact H. Qed.
+
+(* A run of the older conclusion, whose algorithm run is by its own computation a run that holds no
+   equation and has a step and a type free of presence variables, is a [DoneQ]. *)
+Lemma DoneQ_of_H : forall L LR D1 G e D n Sg T1 s0 D0 n0 T0 e0,
+  DoneQH L LR D1 G e D n Sg T1 ->
+  Stable (fun f => infer true f D G e n = Some (s0, D0, T0, n0, e0, nil)) -> NvS s0 -> nv T0 ->
+  DoneQ L LR D1 G e D n Sg T1.
 Proof.
-  intros L LR D1 G e D n Sg T1 (s & D' & n' & S2 & T & e' & H & Hst & Hs & p & a & q & v & l & Hok & Ht & Hg & Hl).
-  exists s, D', n', S2, T, e', H.
-  exact (conj Hst (conj Hs (conj (conj p (conj a (conj q (conj v l)))) (conj Hok (conj Ht (conj Hg Hl)))))).
+  intros L LR D1 G e D n Sg T1 s0 D0 n0 T0 e0
+    (s & D' & n' & S2 & T & e' & H & Hst & Hsem & Hpf & Hat & Hps & Hev & Hlv & Hok & Ht & Hg & Hl) Hst0 Hn Hv.
+  destruct (Stable_and _ _ Hst Hst0) as [f0 Hf0]. destruct (Hf0 f0 (le_n f0)) as [E1 E2].
+  rewrite E1 in E2. injection E2 as e1 e2 e3 e4 e5 e6. subst.
+  exists s0, D0, n0, S2, T0, e0.
+  refine (conj Hst0 (conj Hsem (conj Hn (conj Hv (conj _ (conj Ht (conj Hg Hl))))))).
+  apply FrQ_pack_nil_inv. exact (conj Hpf (conj Hat (conj Hps (conj Hev Hlv)))).
 Qed.
 
 (* ---- the live sets across a step ---- *)
@@ -188,60 +179,22 @@ Proof.
   - apply H4. apply (limgR_mono s2 _ _ _ _ H1 H2). apply B. exact Hy.
 Qed.
 
-Lemma heqs_app_sub : forall A B,
-  ftv_typ (heqs_ty (A ++ B)) [<=] ftv_typ (heqs_ty A) `union` ftv_typ (heqs_ty B) /\
-  frv_typ (heqs_ty (A ++ B)) [<=] frv_typ (heqs_ty A) `union` frv_typ (heqs_ty B).
-Proof.
-  induction A as [|h A IH]; intros B.
-  - split; intros y Hy; simpl; fsetdec.
-  - destruct (IH B) as [I1 I2].
-    change (heqs_ty (h :: A ++ B)) with (typ_Arrow (typ_Arrow (h_fld h) (h_val h)) (heqs_ty (A ++ B))).
-    change (heqs_ty (h :: A)) with (typ_Arrow (typ_Arrow (h_fld h) (h_val h)) (heqs_ty A)).
-    split; intros y Hy; simpl in Hy |- *; fsetdec.
-Qed.
-
-Lemma EqLive_app : forall L LR H1 H2, EqLive L LR H1 -> EqLive L LR H2 -> EqLive L LR (H1 ++ H2).
-Proof.
-  intros L LR H1 H2 [A B] [C D]. destruct (heqs_app_sub H1 H2) as [E F]. split; intros y Hy.
-  - destruct (proj1 (AtomSetFacts.union_iff _ _ _) (E y Hy)) as [H|H]; [ exact (A y H) | exact (C y H) ].
-  - destruct (proj1 (AtomSetFacts.union_iff _ _ _) (F y Hy)) as [H|H]; [ exact (B y H) | exact (D y H) ].
-Qed.
-
-Lemma EqLive_mono : forall L L' LR LR' H, L [<=] L' -> LR [<=] LR' -> EqLive L LR H -> EqLive L' LR' H.
-Proof. intros L L' LR LR' H Hl Hr [A B]. split; intros y Hy; [ apply Hl; apply A | apply Hr; apply B ]; exact Hy. Qed.
-
-Lemma EqLive_ap : forall s L LR H, EqLive L LR H -> EqLive (limgT s L LR) (limgR s L LR) (apH s H).
-Proof.
-  intros s L LR H [A B]. unfold EqLive. rewrite heqs_apH. exact (ftv_apT_limg s L LR (heqs_ty H) A B).
-Qed.
-
-Lemma EqLive_pack : forall s L LR T H,
-  EqLive (lnT s L LR (pack T H)) (lnR s L LR (pack T H)) H.
-Proof.
-  intros s L LR T H. split; intros y Hy.
-  - apply (ftv_lnT s L LR (pack T H)). unfold pack. simpl. apply AtomSetFacts.union_iff. right. exact Hy.
-  - apply (frv_lnR s L LR (pack T H)). unfold pack. simpl. apply AtomSetFacts.union_iff. right. exact Hy.
-Qed.
-
-Lemma EqLive_nil : forall L LR, EqLive L LR nil.
-Proof. intros L LR. split; intros y Hy; simpl in Hy; exfalso; revert Hy; fsetdec. Qed.
-
 (* ---- the state a premise starts from ---- *)
 
 Definition QS (Dd : denv) (Gd : ctx) (L LR : atoms) (D : denv) (n : nat) (Sg : sub) (G : ctx) : Prop :=
   DOk D n /\ Drow D /\ LOld n L /\ LOld n LR /\ LEv L /\ LEv LR /\ LiveG evA evA L LR D Dd Sg /\
-  GOkP n G /\ GLiveP L LR G /\ GPsP Sg G /\ CIP PQ Dd Sg Gd G.
+  GOkP n G /\ GLiveP L LR G /\ GPsP Sg G /\ CIP PQ Dd Sg Gd G /\ GNvP G.
 
 Lemma QS_next : forall Dd Gd L LR D n Sg G s D1 n1 S1 U,
-  QS Dd Gd L LR D n Sg G -> SemW evA evA L LR Dd Sg n s D1 n1 S1 -> FrQ D1 Dd S1 n1 U ->
+  QS Dd Gd L LR D n Sg G -> SemW evA evA L LR Dd Sg n s D1 n1 S1 -> NvS s -> FrQ D1 Dd S1 n1 U ->
   QS Dd Gd (lnT s L LR U) (lnR s L LR U) D1 n1 S1 (apC s G).
 Proof.
-  intros Dd Gd L LR D n Sg G s D1 n1 S1 U (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC) Hs
+  intros Dd Gd L LR D n Sg G s D1 n1 S1 U (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HN) Hs Hns
     (Hp & Ha & Hps & Hev & Lv).
   destruct (next_factsP PQ Dd Gd Sg n L LR s D1 n1 S1 U G HLE HRE Hs Hp Ha Hev Lv HG HGL HPS HC)
     as (A & B & C & E & F & G1 & G2 & G3 & G4).
   exact (conj (SemW_DOk _ _ _ _ _ _ _ _ _ _ _ Hs) (conj (proj1 (proj2 Hs))
-           (conj A (conj B (conj C (conj E (conj F (conj G1 (conj G2 (conj G3 G4)))))))))).
+           (conj A (conj B (conj C (conj E (conj F (conj G1 (conj G2 (conj G3 (conj G4 (GNvP_apC _ _ Hns HN)))))))))))).
 Qed.
 
 Lemma GPsP_agree : forall n L LR Sg Sg' G, GOkP n G -> GLiveP L LR G ->
@@ -301,7 +254,7 @@ Lemma QS_fresh : forall Dd Gd L LR D D' n Sg G k U,
   sat Dd k U -> PQ U -> (NQ k -> forall R, U <> typ_Record R) ->
   QS Dd Gd (L `union` {{ ea n }}) LR D' (S n) (supd Sg (ea n) U) G.
 Proof.
-  intros Dd Gd L LR D D' n Sg G k U (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC)
+  intros Dd Gd L LR D D' n Sg G k U (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HN)
     Hd' Hrow' Hk Hag Hdr Hsat HPQ HNQ.
   assert (Hne : forall a, a `in` L -> a <> ea n) by (intros a Ha E0; exact (Hlo a Ha n (le_n n) E0)).
   assert (Ag : forall a, a `in` L -> sT (supd Sg (ea n) U) a = sT Sg a)
@@ -311,7 +264,7 @@ Proof.
     (conj (LEv_fresh n L HLE) (conj HRE (conj _ (conj (GOkP_mono n (S n) G (Nat.le_succ_diag_r n) HG)
     (conj (GLiveP_mono L (L `union` {{ ea n }}) LR LR G
              (fun y Hy => proj2 (AtomSetFacts.union_iff _ _ _) (or_introl Hy)) (fun y Hy => Hy) HGL)
-    (conj (GPsP_agree n L LR Sg _ G HG HGL Ag HPS) (CIP_agree PQ Dd Sg _ Gd G L LR HC HGL Ag AgR))))))))))).
+    (conj (GPsP_agree n L LR Sg _ G HG HGL Ag HPS) (conj (CIP_agree PQ Dd Sg _ Gd G L LR HC HGL Ag AgR) HN))))))))))).
   exact (LiveG_fresh evA evA L LR D D' Dd Sg n k U Hlo HLv Hsat (fun b Hb => proj1 (proj1 HPQ) b Hb)
            (fun q Hq => proj2 (proj1 HPQ) q Hq) HNQ Hk Hag Hdr).
 Qed.
@@ -319,9 +272,8 @@ Qed.
 (* ---- a case's accumulated step ---- *)
 
 Definition Acc (Dd : denv) (L0 LR0 : atoms) (Sg0 : sub) (n0 : nat) (sa : sub) (D : denv) (n : nat) (S : sub)
-  (H : list heq) (Lc LRc : atoms) : Prop :=
-  SemW evA evA L0 LR0 Dd Sg0 n0 sa D n S /\ limgT sa L0 LR0 [<=] Lc /\ limgR sa L0 LR0 [<=] LRc /\
-  HOkC S n H /\ EqLive Lc LRc H /\ FrQ D Dd S n (heqs_ty H).
+  (Lc LRc : atoms) : Prop :=
+  SemW evA evA L0 LR0 Dd Sg0 n0 sa D n S /\ limgT sa L0 LR0 [<=] Lc /\ limgR sa L0 LR0 [<=] LRc /\ NvS sa.
 
 Lemma limgW_sid : forall L LR, limgT sid L LR [<=] L /\ limgR sid L LR [<=] LR.
 Proof.
@@ -334,43 +286,35 @@ Proof.
     + cbn [sR sid idr] in Hy. simpl in Hy. apply AtomSetFacts.singleton_iff in Hy. subst y. exact Hq.
 Qed.
 
-Lemma Acc_init : forall Dd Gd L LR D n Sg G, QS Dd Gd L LR D n Sg G -> Acc Dd L LR Sg n sid D n Sg nil L LR.
+Lemma Acc_init : forall Dd Gd L LR D n Sg G, QS Dd Gd L LR D n Sg G -> Acc Dd L LR Sg n sid D n Sg L LR.
 Proof.
   intros Dd Gd L LR D n Sg G (Hd & Hrow & Hlo & Hlro & _ & _ & HLv & _).
   destruct (limgW_sid L LR) as [A B].
-  exact (conj (SemW_id evA evA L LR Dd Sg D n Hd Hrow Hlo Hlro HLv) (conj A (conj B
-           (conj (Forall_nil _) (conj (EqLive_nil L LR) (FrQ_unit D Dd Sg n)))))).
+  exact (conj (SemW_id evA evA L LR Dd Sg D n Hd Hrow Hlo Hlro HLv) (conj A (conj B NvS_sid))).
 Qed.
 
-Lemma Acc_step : forall Dd L0 LR0 Sg0 n0 sa D n S H Lc LRc s D' n' S2 U H',
-  Acc Dd L0 LR0 Sg0 n0 sa D n S H Lc LRc -> SemW evA evA Lc LRc Dd S n s D' n' S2 ->
-  HOkC S2 n' H' -> FrQ D' Dd S2 n' (heqs_ty H') ->
-  ftv_typ (heqs_ty H') [<=] lnT s Lc LRc U -> frv_typ (heqs_ty H') [<=] lnR s Lc LRc U ->
-  Acc Dd L0 LR0 Sg0 n0 (scomp s sa) D' n' S2 (apH s H ++ H') (lnT s Lc LRc U) (lnR s Lc LRc U).
+Lemma Acc_step : forall Dd L0 LR0 Sg0 n0 sa D n S Lc LRc s D' n' S2 U,
+  Acc Dd L0 LR0 Sg0 n0 sa D n S Lc LRc -> SemW evA evA Lc LRc Dd S n s D' n' S2 -> NvS s ->
+  Acc Dd L0 LR0 Sg0 n0 (scomp s sa) D' n' S2 (lnT s Lc LRc U) (lnR s Lc LRc U).
 Proof.
-  intros Dd L0 LR0 Sg0 n0 sa D n S H Lc LRc s D' n' S2 U H' (Hsem & HT & HR & Hok & Hel & Hfr) Hs Hok' Hfr' Hs1 Hs2.
-  destruct (seq_Q L0 LR0 Lc LRc Dd Sg0 n0 sa D n S s D' n' S2 H H' Hsem HT HR Hs Hok Hel Hok') as (Hc & Hok2).
+  intros Dd L0 LR0 Sg0 n0 sa D n S Lc LRc s D' n' S2 U (Hsem & HT & HR & Hn) Hs Hns.
   destruct (limgW_chain sa s L0 LR0 Lc LRc _ _ HT HR (limgT_lnT s Lc LRc U) (limgR_lnR s Lc LRc U)) as [C1 C2].
-  refine (conj Hc (conj C1 (conj C2 (conj Hok2 (conj _ _))))).
-  - apply EqLive_app.
-    + exact (EqLive_mono _ _ _ _ _ (limgT_lnT s Lc LRc U) (limgR_lnR s Lc LRc U) (EqLive_ap s Lc LRc H Hel)).
-    + exact (conj Hs1 Hs2).
-  - apply FrQ_heqs_app; [ | exact Hfr' ].
-    rewrite heqs_apH. destruct Hfr as (p & a & q & v & l). destruct Hel as [E1 E2].
-    exact (FrQ_ap Lc LRc Dd S n s D' n' S2 (heqs_ty H) Hs E1 E2 p q v).
+  exact (conj (SemW_comp evA evA L0 LR0 Lc LRc Dd Sg0 n0 sa D n S s D' n' S2 Hsem HT HR Hs)
+           (conj C1 (conj C2 (NvS_scomp _ _ Hns Hn)))).
 Qed.
 
 (* The unifier on two types of the fragment over live atoms: its step is a [SemW]. *)
 Lemma unify_stepQ : forall DT D Sg L LR T1 T2 n,
   DOk D n -> Drow D -> LOld n L -> LOld n LR -> LEv L -> LEv LR -> LiveG evA evA L LR D DT Sg ->
   pf T1 -> pf T2 -> ftv_typ T1 [<=] L -> frv_typ T1 [<=] LR -> ftv_typ T2 [<=] L -> frv_typ T2 [<=] LR ->
-  ps Sg T1 -> ps Sg T2 -> teq (apT Sg T1) (apT Sg T2) ->
+  ps Sg T1 -> ps Sg T2 -> teq (apT Sg T1) (apT Sg T2) -> nv T1 -> nv T2 ->
   exists s D' n' S3,
     Stable (fun f => unify_coD f D T1 T2 n = Some (s, D', nil, n')) /\
-    SemW evA evA L LR DT Sg n s D' n' S3.
+    SemW evA evA L LR DT Sg n s D' n' S3 /\ NvS s.
 Proof.
-  intros DT D Sg L LR T1 T2 n Hd Hrow Ho Hro HLE HRE HL P1 P2 S1 Q1 S2 Q2 PS1 PS2 Heq.
+  intros DT D Sg L LR T1 T2 n Hd Hrow Ho Hro HLE HRE HL P1 P2 S1 Q1 S2 Q2 PS1 PS2 Heq N1 N2.
   destruct (unify_stepG evA evA DT D Sg L LR T1 T2 n Hd Hrow Ho Hro HLE HRE HL P1 P2 S1 Q1 S2 Q2 PS1 PS2 Heq)
-    as (s & D' & n' & S3 & St & Sem & _).
-  exists s, D', n', S3. exact (conj St (SemW_of_G _ _ _ _ _ _ _ _ _ _ _ Sem)).
+    as (s & D' & n' & S3 & St & Sem & [f0 Hf0] & _).
+  exists s, D', n', S3.
+  exact (conj St (conj (SemW_of_G _ _ _ _ _ _ _ _ _ _ _ Sem) (unify_tD_nv f0 _ _ _ _ _ _ _ N1 N2 (Hf0 f0 (le_n f0))))).
 Qed.

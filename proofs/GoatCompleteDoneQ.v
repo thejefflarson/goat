@@ -33,6 +33,7 @@ Require Import Goat.GoatCompleteLive.
 Require Import Goat.GoatCompleteBound.
 Require Import Goat.GoatCompleteCtxW.
 Require Import Goat.GoatCompleteCtxP.
+Require Import Goat.GoatCompleteNvU.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
@@ -114,7 +115,7 @@ Proof. intros T H. reflexivity. Qed.
    with every entry present, and the equations the run holds are ones [dis]
    discharges.  A run that holds no equation is a [DoneP]'s with [pack T nil]
    the result type applied to [Unit]. *)
-Definition DoneQ (L LR : atoms) (D1 : denv) (G : ctx) (e : exp) (D : denv) (n : nat)
+Definition DoneQH (L LR : atoms) (D1 : denv) (G : ctx) (e : exp) (D : denv) (n : nat)
   (Sg : sub) (T1 : typ) : Prop :=
   exists s D' n' S2 T e' H,
     Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', H)) /\
@@ -123,8 +124,8 @@ Definition DoneQ (L LR : atoms) (D1 : denv) (G : ctx) (e : exp) (D : denv) (n : 
     LiveG evA evA (ftv_typ (pack T H)) (frv_typ (pack T H)) D' D1 S2 /\
     HOkC S2 n' H /\ teq (apT S2 T) T1 /\ is_gen_value e' = is_gen_value e /\ let_open e' = let_open e.
 
-Lemma DoneQ_P : forall L LR D1 G e D n Sg T1,
-  DoneQ L LR D1 G e D n Sg T1 -> DoneP L LR D1 G e D n Sg T1.
+Lemma DoneQH_P : forall L LR D1 G e D n Sg T1,
+  DoneQH L LR D1 G e D n Sg T1 -> DoneP L LR D1 G e D n Sg T1.
 Proof.
   intros L LR D1 G e D n Sg T1 (s & D' & n' & S2 & T & e' & H & Hst & Hsem & Hpf & Hat & Hps & Hev & Hlv & Hok & Ht & Hg & Hl).
   exists s, D', n', S2, T, e', H.
@@ -133,6 +134,24 @@ Proof.
     | split; [ intros x Hx; apply (proj1 Hev); simpl; fsetdec | intros x Hx; apply (proj2 Hev); simpl; fsetdec ]
     | eapply LiveG_mono; [ | | exact Hlv ]; intros x Hx; simpl; fsetdec ].
 Qed.
+
+(* ---- the conclusion of the induction ---- *)
+
+(* The facts about a type the run's step carries to the next premise: in the
+   fragment, below the supply, every entry present, even, and live. *)
+Definition FrQ (D' Dd : denv) (S : sub) (n : nat) (V : typ) : Prop :=
+  pf V /\ atT n V /\ ps S V /\ EvT V /\ LiveG evA evA (ftv_typ V) (frv_typ V) D' Dd S.
+
+(* [DoneQH] with the equations [nil] and the invariant that no presence variable
+   survives the run: its substitution and its type are [NvS] and [nv]
+   (GoatCompleteNvU.v).  A scheme of the context has a body without presence
+   variables, so a use of it holds no equation. *)
+Definition DoneQ (L LR : atoms) (D1 : denv) (G : ctx) (e : exp) (D : denv) (n : nat)
+  (Sg : sub) (T1 : typ) : Prop :=
+  exists s D' n' S2 T e',
+    Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', nil)) /\
+    SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv T /\ FrQ D' D1 S2 n' T /\
+    teq (apT S2 T) T1 /\ is_gen_value e' = is_gen_value e /\ let_open e' = let_open e.
 
 (* ---- the equations along a step ---- *)
 
