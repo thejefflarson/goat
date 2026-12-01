@@ -135,6 +135,7 @@ GoatCompleteCtxT.v
 GoatCompleteCtxW.v
 GoatCompleteCoreW.v
 GoatCompleteSchQ.v
+GoatCompleteNv.v
 GoatCompletePsA.v
 GoatCompletePsAUnify.v
 GoatCompleteRehold.v

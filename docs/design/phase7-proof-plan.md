@@ -2434,6 +2434,32 @@ record-free types for the `teqD`-to-`teq` bridge, and `instP` on a record-free s
 `instQ`: `RowSorts` is vacuous at `s_rq = {}`, `NNI` because a record-free image is not a
 record, `PresI` because a record-free body has no presence atom).
 
+*As built (stage 7.9g, partial; `GoatCompleteNv.v`).*
+The ratified terms (avoid-set quantifier in `CQ_Let`, no scheme quantifies a presence atom,
+`DoneQ` with `H = nil`) are not yet in the induction. What is proved: `rh_t_nil`, a use of a
+scheme none of whose fresh presence atoms is the presence of an entry of the body re-holds
+no equation. That is the step from "no scheme quantifies a presence atom" to "the run's
+equations are `nil`" at a variable.
+
+Why the rest did not fit, so the next stage starts from it. The invariant "run types hold no
+presence variable" is what keeps a `let`-generalized scheme from quantifying one (the
+generalized atoms are the free atoms of the bound term's type, and a presence atom among
+them would make the body's uses hold equations again). It is true, but its proof is a
+statement about the unifier, not a fact `SemW` or `Pkg` carries, and the obvious induction
+fails: `rewrite_row` binds a row variable to `l ^ p : a ; r'` with a fresh presence variable
+`p`, so the unifier's intermediate substitutions hold presence variables, and only the
+composition is free of them, because the other row's entry for `l` is present (`Unit`) and
+`unify_t` then binds `p` to `Unit`. Proving it needs a measure on the pending presence
+variables through `unify_r`'s rewrite step (the shape `rw_arm` and `unify_pres_aux`
+already follow), not an induction on the final substitution. The same invariant must then
+be in `FrQ` (each result type), in `QS` (the run's context) and in each case that calls
+the unifier (call, `if`, operators, projection, restriction, `match`, tag construction),
+and `DoneQ` loses its equation list (`H` becomes the literal `nil`, which removes `H1`, `H2`
+from every case's patterns). I estimate the nv invariant at 400 to 600 lines and the
+`DoneQ` change at 150 lines of churn before the `let` case itself (about 400 lines on the
+old `GoatCompleteCoreW.v` model, with `gen_monoT` read at `instQ` and the avoid-set
+quantifier). Item (c), the embedding of `ctyping`, waits on the `let` case.
+
 ## 5. Staged PR plan
 
 Sizes are estimates in lines of Coq (Rust or YAML where stated), counting churn in

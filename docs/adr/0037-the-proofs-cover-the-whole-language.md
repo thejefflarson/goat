@@ -340,3 +340,12 @@ equations an inner derivation holds, and a `let` whose bound term holds an
 equation on a presence the context owns takes the algorithm's absent
 speculation, which the fragment has no `Bool` presence to describe. The
 statement of completeness is unchanged.
+
+## Amendment (2026-12-03): the presence-free `let` is staged
+
+Stage 7.9g adds no entry to `proofs/GoatAssumptions.v` and no rule to `ctypingQ`.
+It proves `rh_t_nil` (a use of a scheme with no quantified presence atom holds no
+equation) and records, in the plan's stage 7.9g note, why the ratified invariant
+(run types hold no presence variable) is a unifier lemma over `rewrite_row`'s
+pending presence variables, not a fact the existing steps carry. The statement
+of completeness is unchanged.
