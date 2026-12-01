@@ -77,7 +77,7 @@ Proof.
   - apply lc_sub_id.
   - intros a Ha. simpl in Ha. fsetdec.
   - intros r Hr. simpl in Hr. fsetdec.
-  - intros r Hr. simpl in Hr. fsetdec.
+  - intros r Hr. simpl in Hr. exfalso. revert Hr. fsetdec.
   - intros a Ha. simpl in Ha. fsetdec.
   - intros a Ha. simpl in Ha. fsetdec.
 Qed.
@@ -134,7 +134,7 @@ Proof.
   cbn [apS s_tq s_rq s_sk s_rk s_body] in t1, t2, t3, t4, t5, t7, t8.
   assert (HH : DoneQH L LR Dd G (e_fvar_f x) D n Sg T).
   { refine (var_sch_doneQ PQ L LR Dd D G n Sg x sc st sr T (fun X H => proj1 H) Hd Hrow Hlo Hlro HLv HG HGL Hlk
-              (GPsP_lookup Sg G x _ HPS Hlk) HRK HNN HPI t1 t2 t4 t5 t7 t8 _).
+              (GPsP_lookup Sg G x _ HPS Hlk) HRK HNN HPI t1 t2 t4 t5 t7 (fun r Hr => proj1 (t8 r Hr)) _).
     rewrite t3 in Hte. exact Hte. }
   pose proof (GNvP_lookup G x sc HNG Hlk) as Hnv.
   exact (DoneQ_of_H L LR Dd G (e_fvar_f x) D n Sg T _ _ _ _ _ HH (infer_var_nv D G n x sc Hlk Hnv) NvS_sid
