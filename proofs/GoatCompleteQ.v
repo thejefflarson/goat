@@ -50,6 +50,7 @@ Require Import Goat.GoatCompleteQCases3.
 Require Import Goat.GoatCompleteQCases4.
 Require Import Goat.GoatCompleteQCases5.
 Require Import Goat.GoatCompleteQCases6.
+Require Import Goat.GoatCompleteQRec.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
@@ -86,43 +87,47 @@ Inductive ctypingQ : denv -> ctx -> exp -> typ -> Prop :=
       ctypingQ Dd Gd e1 (typ_Record (row_Ext l A R)) -> ctypingQ Dd Gd (e_proj e1 l) A
   | CQ_Restrict : forall Dd Gd e1 l A R, PQ A -> prf R -> EvR R -> rlacksD Dd l R = true ->
       ctypingQ Dd Gd e1 (typ_Record (row_Ext l A R)) -> ctypingQ Dd Gd (e_restrict e1 l) (typ_Record R)
-  | CQ_Conv : forall Dd Gd e T T', ctypingQ Dd Gd e T -> teq T T' -> ctypingQ Dd Gd e T'.
+  | CQ_Rec : forall Dd Gd fs R, no_meth fs = true -> ftypingQ Dd Gd fs R ->
+      ctypingQ Dd Gd (e_rec fs) (typ_Record R)
+  | CQ_Conv : forall Dd Gd e T T', ctypingQ Dd Gd e T -> teq T T' -> ctypingQ Dd Gd e T'
+with ftypingQ : denv -> ctx -> fields -> row -> Prop :=
+  | FQ_nil : forall Dd Gd, ftypingQ Dd Gd fs_nil row_Empty
+  | FQ_cons : forall Dd Gd l e T fs R,
+      ctypingQ Dd Gd e T -> ftypingQ Dd Gd fs R -> ftypingQ Dd Gd (fs_cons l e fs) (row_Ext l T R).
+
+Scheme ctypingQ_ind' := Induction for ctypingQ Sort Prop
+  with ftypingQ_ind' := Induction for ftypingQ Sort Prop.
+Combined Scheme ctypingQ_mutind from ctypingQ_ind', ftypingQ_ind'.
+
+Theorem infer_complete_Q_mut :
+  (forall Dd Gd e T, ctypingQ Dd Gd e T -> QStmt Dd Gd e T) /\
+  (forall Dd Gd fs R, ftypingQ Dd Gd fs R -> QFields Dd Gd fs R).
+Proof.
+  apply (ctypingQ_mutind (fun Dd Gd e T _ => QStmt Dd Gd e T) (fun Dd Gd fs R _ => QFields Dd Gd fs R)).
+  - intros Dd Gd x T Hu Hb. exact (Q_var Dd Gd x T Hu Hb).
+  - intros Dd Gd i T Hs HP. exact (Q_num Dd Gd i T Hs HP).
+  - intros Dd Gd d. apply (Q_const Dd Gd (e_dec d) typ_Float typ_Float); [ intros D G n f; reflexivity | right; left; reflexivity | apply teq_refl ].
+  - intros Dd Gd. apply (Q_const Dd Gd e_true typ_Bool typ_Bool); [ intros D G n f; reflexivity | right; right; left; reflexivity | apply teq_refl ].
+  - intros Dd Gd. apply (Q_const Dd Gd e_false typ_Bool typ_Bool); [ intros D G n f; reflexivity | right; right; left; reflexivity | apply teq_refl ].
+  - intros Dd Gd. apply (Q_const Dd Gd e_unit typ_Unit typ_Unit); [ intros D G n f; reflexivity | right; right; right; left; reflexivity | apply teq_refl ].
+  - intros Dd Gd q. apply (Q_const Dd Gd (e_str q) typ_String typ_String); [ intros D G n f; reflexivity | right; right; right; right; reflexivity | apply teq_refl ].
+  - intros Dd Gd e T1 T2 HP H IH. exact (Q_abs Dd Gd e T1 T2 HP IH).
+  - intros Dd Gd e1 e2 T1 T2 HP H1 IH1 H2 IH2. exact (Q_app Dd Gd e1 e2 T1 T2 HP IH1 IH2).
+  - intros Dd Gd e1 e2 e3 T H1 IH1 H2 IH2 H3 IH3. exact (Q_if Dd Gd e1 e2 e3 T IH1 IH2 IH3).
+  - intros Dd Gd e A H IH Hs HP. exact (Q_tofloat Dd Gd e A Hs HP IH).
+  - intros Dd Gd e1 o e2 A Hk Hs HP HN H1 IH1 H2 IH2. exact (Q_arith Dd Gd e1 o e2 A Hk Hs HP HN IH1 IH2).
+  - intros Dd Gd e1 o e2 A Hk Hs HP H1 IH1 H2 IH2. exact (Q_cmp Dd Gd e1 o e2 A Hk Hs HP IH1 IH2).
+  - intros Dd Gd e1 e2 T1 T2 Hv H1 IH1 H2 IH2. exact (Q_letmono Dd Gd e1 e2 T1 T2 Hv IH1 IH2).
+  - intros Dd Gd e1 l A R HP HpR HER H IH. exact (Q_proj Dd Gd e1 l A R HP HpR HER IH).
+  - intros Dd Gd e1 l A R HP HpR HER Hl H IH. exact (Q_restrict Dd Gd e1 l A R HP HpR HER Hl IH).
+  - intros Dd Gd fs R Hno H IH. exact (Q_rec Dd Gd fs R Hno IH).
+  - intros Dd Gd e T T' H IH Ht. exact (Q_conv Dd Gd e T T' IH Ht).
+  - intros Dd Gd. exact (Q_fields_nil Dd Gd).
+  - intros Dd Gd l e T fs R H1 IH1 H2 IH2. exact (Q_fields_cons Dd Gd l e T fs R IH1 IH2).
+Qed.
 
 Theorem infer_complete_Q : forall Dd Gd e T, ctypingQ Dd Gd e T -> QStmt Dd Gd e T.
-Proof.
-  intros Dd Gd e T H.
-  induction H as
-    [ Dd Gd x T Hu Hb
-    | Dd Gd i T Hs HP
-    | Dd Gd d | Dd Gd | Dd Gd | Dd Gd | Dd Gd q
-    | Dd Gd e T1 T2 HP H IH
-    | Dd Gd e1 e2 T1 T2 HP H1 IH1 H2 IH2
-    | Dd Gd e1 e2 e3 T H1 IH1 H2 IH2 H3 IH3
-    | Dd Gd e A H IH Hs HP
-    | Dd Gd e1 o e2 A Hk Hs HP HN H1 IH1 H2 IH2
-    | Dd Gd e1 o e2 A Hk Hs HP H1 IH1 H2 IH2
-    | Dd Gd e1 e2 T1 T2 Hv H1 IH1 H2 IH2
-    | Dd Gd e1 l A R HP HpR HER H IH
-    | Dd Gd e1 l A R HP HpR HER Hl H IH
-    | Dd Gd e T T' H IH Ht ].
-  - exact (Q_var Dd Gd x T Hu Hb).
-  - exact (Q_num Dd Gd i T Hs HP).
-  - apply (Q_const Dd Gd (e_dec d) typ_Float typ_Float); [ intros D G n f; reflexivity | right; left; reflexivity | apply teq_refl ].
-  - apply (Q_const Dd Gd e_true typ_Bool typ_Bool); [ intros D G n f; reflexivity | right; right; left; reflexivity | apply teq_refl ].
-  - apply (Q_const Dd Gd e_false typ_Bool typ_Bool); [ intros D G n f; reflexivity | right; right; left; reflexivity | apply teq_refl ].
-  - apply (Q_const Dd Gd e_unit typ_Unit typ_Unit); [ intros D G n f; reflexivity | right; right; right; left; reflexivity | apply teq_refl ].
-  - apply (Q_const Dd Gd (e_str q) typ_String typ_String); [ intros D G n f; reflexivity | right; right; right; right; reflexivity | apply teq_refl ].
-  - exact (Q_abs Dd Gd e T1 T2 HP IH).
-  - exact (Q_app Dd Gd e1 e2 T1 T2 HP IH1 IH2).
-  - exact (Q_if Dd Gd e1 e2 e3 T IH1 IH2 IH3).
-  - exact (Q_tofloat Dd Gd e A Hs HP IH).
-  - exact (Q_arith Dd Gd e1 o e2 A Hk Hs HP HN IH1 IH2).
-  - exact (Q_cmp Dd Gd e1 o e2 A Hk Hs HP IH1 IH2).
-  - exact (Q_letmono Dd Gd e1 e2 T1 T2 Hv IH1 IH2).
-  - exact (Q_proj Dd Gd e1 l A R HP HpR HER IH).
-  - exact (Q_restrict Dd Gd e1 l A R HP HpR HER Hl IH).
-  - exact (Q_conv Dd Gd e T T' IH Ht).
-Qed.
+Proof. exact (proj1 infer_complete_Q_mut). Qed.
 
 (* A closed derivation: the run of the term in the empty context from the
    initial supply. *)
