@@ -52,7 +52,7 @@ Lemma Q_abs : forall Dd Gd e T1 T2, PQ T1 ->
   QStmt Dd Gd (e_abs e) (typ_Arrow T1 T2).
 Proof.
   intros Dd Gd e T1 T2 HPQ IH L LR D n Sg G HQ.
-  pose proof HQ as (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC).
+  pose proof HQ as (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HM).
   set (x := fresh_var G e).
   assert (Hx : x `notin` dom Gd `union` fv_exp e).
   { rewrite (CIP_dom _ _ _ _ _ HC). pose proof (fresh_var_notin_dom G e). pose proof (fresh_var_notin_fv G e). fsetdec. }

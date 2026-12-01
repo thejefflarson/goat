@@ -133,7 +133,7 @@ Proof.
   intros Dd Gd e1 e2 T1 T2 Hv IH1 IH2 L LR D n Sg G HQ.
   destruct (Q_run0 Dd Gd e1 T1 L LR D n Sg G IH1 HQ)
     as (s1 & D1 & n1 & Sa & Ta & e1' & H1 & St1 & Sem1 & Fa & Heq1 & Hg1 & Hl1 & Acc1 & QS1 & Hs1 & Hs1').
-  pose proof QS1 as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & HC1).
+  pose proof QS1 as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & HC1 & _).
   set (x := fresh_var (apC s1 G) e2).
   assert (Hx : x `notin` dom Gd `union` fv_exp e2).
   { rewrite (CIP_dom _ _ _ _ _ HC1). pose proof (dom_apC s1 G).

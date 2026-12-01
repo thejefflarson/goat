@@ -226,22 +226,32 @@ Qed.
 Lemma EqLive_nil : forall L LR, EqLive L LR nil.
 Proof. intros L LR. split; intros y Hy; simpl in Hy; exfalso; revert Hy; fsetdec. Qed.
 
+(* ---- the contexts of the induction bind monotypes ---- *)
+
+Definition GMono (G : ctx) : Prop := Forall (fun b => exists T, snd b = sch_mono T) G.
+
+Lemma GMono_apC : forall s G, GMono G -> GMono (apC s G).
+Proof.
+  intros s G H. rewrite apC_map. induction H as [|b G (T & HT) _ IH]; simpl; constructor; [ | exact IH ].
+  simpl. rewrite HT. exists (apT s T). reflexivity.
+Qed.
+
 (* ---- the state a premise starts from ---- *)
 
 Definition QS (Dd : denv) (Gd : ctx) (L LR : atoms) (D : denv) (n : nat) (Sg : sub) (G : ctx) : Prop :=
   DOk D n /\ Drow D /\ LOld n L /\ LOld n LR /\ LEv L /\ LEv LR /\ LiveG evA evA L LR D Dd Sg /\
-  GOkP n G /\ GLiveP L LR G /\ GPsP Sg G /\ CIP PQ Dd Sg Gd G.
+  GOkP n G /\ GLiveP L LR G /\ GPsP Sg G /\ CIP PQ Dd Sg Gd G /\ GMono G.
 
 Lemma QS_next : forall Dd Gd L LR D n Sg G s D1 n1 S1 U,
   QS Dd Gd L LR D n Sg G -> SemW evA evA L LR Dd Sg n s D1 n1 S1 -> FrQ D1 Dd S1 n1 U ->
   QS Dd Gd (lnT s L LR U) (lnR s L LR U) D1 n1 S1 (apC s G).
 Proof.
-  intros Dd Gd L LR D n Sg G s D1 n1 S1 U (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC) Hs
+  intros Dd Gd L LR D n Sg G s D1 n1 S1 U (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HM) Hs
     (Hp & Ha & Hps & Hev & Lv).
   destruct (next_factsP PQ Dd Gd Sg n L LR s D1 n1 S1 U G HLE HRE Hs Hp Ha Hev Lv HG HGL HPS HC)
     as (A & B & C & E & F & G1 & G2 & G3 & G4).
   exact (conj (SemW_DOk _ _ _ _ _ _ _ _ _ _ _ Hs) (conj (proj1 (proj2 Hs))
-           (conj A (conj B (conj C (conj E (conj F (conj G1 (conj G2 (conj G3 G4)))))))))).
+           (conj A (conj B (conj C (conj E (conj F (conj G1 (conj G2 (conj G3 (conj G4 (GMono_apC s G HM)))))))))))).
 Qed.
 
 Lemma GPsP_agree : forall n L LR Sg Sg' G, GOkP n G -> GLiveP L LR G ->
@@ -301,7 +311,7 @@ Lemma QS_fresh : forall Dd Gd L LR D D' n Sg G k U,
   sat Dd k U -> PQ U -> (NQ k -> forall R, U <> typ_Record R) ->
   QS Dd Gd (L `union` {{ ea n }}) LR D' (S n) (supd Sg (ea n) U) G.
 Proof.
-  intros Dd Gd L LR D D' n Sg G k U (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC)
+  intros Dd Gd L LR D D' n Sg G k U (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HM)
     Hd' Hrow' Hk Hag Hdr Hsat HPQ HNQ.
   assert (Hne : forall a, a `in` L -> a <> ea n) by (intros a Ha E0; exact (Hlo a Ha n (le_n n) E0)).
   assert (Ag : forall a, a `in` L -> sT (supd Sg (ea n) U) a = sT Sg a)
@@ -311,7 +321,7 @@ Proof.
     (conj (LEv_fresh n L HLE) (conj HRE (conj _ (conj (GOkP_mono n (S n) G (Nat.le_succ_diag_r n) HG)
     (conj (GLiveP_mono L (L `union` {{ ea n }}) LR LR G
              (fun y Hy => proj2 (AtomSetFacts.union_iff _ _ _) (or_introl Hy)) (fun y Hy => Hy) HGL)
-    (conj (GPsP_agree n L LR Sg _ G HG HGL Ag HPS) (CIP_agree PQ Dd Sg _ Gd G L LR HC HGL Ag AgR))))))))))).
+    (conj (GPsP_agree n L LR Sg _ G HG HGL Ag HPS) (conj (CIP_agree PQ Dd Sg _ Gd G L LR HC HGL Ag AgR) HM))))))))))).
   exact (LiveG_fresh evA evA L LR D D' Dd Sg n k U Hlo HLv Hsat (fun b Hb => proj1 (proj1 HPQ) b Hb)
            (fun q Hq => proj2 (proj1 HPQ) q Hq) HNQ Hk Hag Hdr).
 Qed.
