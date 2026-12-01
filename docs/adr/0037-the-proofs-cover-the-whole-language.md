@@ -378,6 +378,13 @@ live atoms under the premise's extension avoid the generalized atoms, because `S
 and `ps` of each `s1 x`, so `er_ap_sub` puts the atoms of the representative of an image
 inside those of the representative of `Sg x`, which the avoid-set bounds.
 
+## Amendment (2026-12-05): stage 7.9g3, partial
+
+`CQ_Let` is still not in `ctypingQ`, and no entry joins `proofs/GoatAssumptions.v`. The stage proves pieces the
+comparison scheme needs: `CIP_frozen`, `pf_img`, `teq_pf_er`, `er_ap_lct`; `instAt` now states `prf` of its row
+images. The ratified `pf`-of-live-images state clause is replaced by a derivation: `teq` relates a `mu` only to a
+`mu`, so a type whose image is convertible to a type in the fragment has its atoms' images in the fragment.
+
 What blocks the case is `PQ` of the comparison scheme's instance. The instance `gen_monoT`
 builds sends a generalized atom to `ap_typ st' sr' (erT (sT S2 b))`, and `instQ PQ` asks that
 image to be `pf`. Nothing gives it: `instAt` requires only `EvR` of the derivation instance's

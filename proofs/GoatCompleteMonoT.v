@@ -69,7 +69,7 @@ Section GenMonoT.
 Variables (Pt : typ -> Prop) (D Dal : denv) (S2 : sub) (Gp Gq : ctx) (T' T1 : typ)
   (k : sort_fn) (rk : rkind_fn).
 Hypotheses
-  (HPlc : forall X, Pt X -> lct 0 X)
+  (HPlc : forall X, Pt X -> lct 0 (erT X))
   (HPev : forall X, Pt X -> EvT X)
   (HPer : forall X, Pt X -> Pt (erT X))
   (HPvar : forall c, ev c -> Pt (typ_Var c))
@@ -83,7 +83,7 @@ Hypotheses
   (HEt : forall a, a `in` ftv_ctx Gp -> EvT (sT S2 a))
   (HEr : forall r, r `in` frv_ctx Gp -> EvR (sR S2 r))
   (HPt : forall a, a `in` ftv_typ T' -> Pt (sT S2 a))
-  (HPr : forall r, r `in` frv_typ T' -> EvR (sR S2 r) /\ lcr 0 (sR S2 r)).
+  (HPr : forall r, r `in` frv_typ T' -> EvR (sR S2 r) /\ lcr 0 (erR (sR S2 r))).
 
 Local Notation Vt := (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx Gq)).
 Local Notation Vr := (AtomSetImpl.diff (frv_typ T1) (frv_ctx Gq)).
@@ -143,7 +143,8 @@ Lemma gmT_inst_w : forall (D' : denv) T (st' : tsub) (sr' : rsub),
      (forall a, a `in` s_tq sa -> Pt (st a)) /\
      (forall r, r `in` s_rq sa -> EvR (sr r))) /\
     teq T (ap_typ st sr (s_body sa)) /\
-    (forall b, In b la -> st (oa (idx b la)) = ap_typ st' sr' (erT (sT S2 b))).
+    (forall b, In b la -> st (oa (idx b la)) = ap_typ st' sr' (erT (sT S2 b))) /\
+    (forall b, In b lr -> sr (oa (idx b lr)) = ap_row st' sr' (erR (sR S2 b))).
 Proof.
   intros D' T st' sr' Hda Hdr t1 t2 t3 t4 t5 t6 t7 t8.
   cbn [gen s_tq s_rq s_body s_sk s_rk] in t1, t2, t3, t4, t5.
@@ -186,10 +187,10 @@ Proof.
     + split.
       * intro b. apply sel_t_lc. intros a Ha.
         assert (Ha' : a `in` ftv_typ T') by (apply In_la in Ha; tauto).
-        exact (ap_lc _ _ _ 0 t6 (proj1 er_lc _ 0 (HPlc _ (HPt a Ha')))).
+        exact (ap_lc _ _ _ 0 t6 (HPlc _ (HPt a Ha'))).
       * intro b. apply sel_r_lc. intros a Ha.
         assert (Ha' : a `in` frv_typ T') by (apply In_lr in Ha; tauto).
-        exact (ap_lcr _ _ _ 0 t6 (proj2 er_lc _ 0 (proj2 (HPr a Ha')))).
+        exact (ap_lcr _ _ _ 0 t6 (proj2 (HPr a Ha'))).
     + intros a Ha. cbn [apS s_tq] in Ha. apply gen_ren_tq in Ha. destruct Ha as (b & Hb & ->).
       rewrite (sel_t_at la ft b Hb).
       assert (Hb' : b `in` ftv_typ T') by (apply In_la in Hb; tauto).
@@ -217,7 +218,8 @@ Proof.
         -- exact (t8 p Hq).
         -- rewrite (t2 p Hq). split; intros x Hx; simpl in Hx;
              [ fsetdec | apply AtomSetFacts.singleton_iff in Hx; subst x; exact (proj2 (EvR_er _ Hpb) p Hp) ].
-  - split; [ | intros b Hb; rewrite (sel_t_at la ft b Hb); reflexivity ].
+  - split; [ | split; [ intros b Hb; rewrite (sel_t_at la ft b Hb); reflexivity
+                      | intros b Hb; rewrite (sel_r_at lr fr b Hb); reflexivity ] ].
     assert (Hmid : teq (ap_typ (sel_t la ft) (sel_r lr fr) (s_body sa)) (ap_typ st' sr' (apT S2 T'))).
     { cbn [apS s_body]. rewrite gen_body.
       change (ap_typ (rename_t la) (rename_r lr) T') with (apT (Sub (rename_t la) (rename_r lr)) T').
