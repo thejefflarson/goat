@@ -2528,6 +2528,23 @@ derivation's `PQ` type. Remaining for the case: `gen_monoQ` (`sch_leQ` from `gen
 instance by explicit formulas), `SemW_env` and `SemW_sid_after`, an avoid-set on `frv` as well as `ftv`,
 `CQ_Let` with its case, then item (c).
 
+*As built (stage 7.9g4; `GoatCompleteLetG.v`, `GoatCompleteLetH.v`, `GoatCompleteQLet.v`).* The generalizing `let` is in.
+
+`CQ_Let` takes `T1`, `k`, `rk` and `Tm` as functions of a finite set `B` and states every premise for every `B`
+(decision (i) of the 7.9f note). The induction reads it at `B = limgT Sg L LR ∪ limgR Sg L LR`. The premise's
+derivation is in `LEnv`, the environment extended at `LVt` and `LVr`, and `QS_env` moves the state there because the
+generalized atoms avoid `B`. `AvF` is the avoid-set on atoms and row variables (the `AvoidE` of the core, plus its
+`frv` twin), `AvF_limg` keeps it across a step, and `SemW_av` moves the step back. `gen_mono_letQ` compares the
+derivation's scheme with the run's as `sch_leQ PQ`: `gen_monoT` at `PL` (`EvT` with a closed representative; `HPap`
+by `er_ap_lct`) gives the instance and its named images, which are `pf` by `pf_img`; `RowSorts` is `Drow`; `NNI`
+comes from `NNL` and `finer_NQ`; `PresI` from `nv_noqpr` and `qpr_ap_mut`. The body runs from `QS_bind_sch` with the
+extension `sfixS sc Sa`, and the result's step is `scomp s2 (scomp sid s1)` (`SemW_sid_after`).
+
+Size: 217 lines in `GoatCompleteLetG.v`, 306 in `GoatCompleteLetH.v`, 254 in `GoatCompleteQLet.v`, against
+the 400 estimated. Open: item (c), the embedding of `ptyping` into `ctypingQ`. It needs `ptyping_ctyping_n`
+re-done for the `B`-indexed `let`, with `ctypingQ` invariant under pointwise-equal environments
+(`denv_eq`) and equivalent contexts (`sch_mono` against an empty `gen`).
+
 ## 5. Staged PR plan
 
 Sizes are estimates in lines of Coq (Rust or YAML where stated), counting churn in

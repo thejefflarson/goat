@@ -161,6 +161,9 @@ GoatCompleteQTagLib.v
 GoatCompleteQCon.v
 GoatCompleteQArms.v
 GoatCompleteQMatch.v
+GoatCompleteLetG.v
+GoatCompleteLetH.v
+GoatCompleteQLet.v
 GoatCompleteQ.v
 GoatCompleteBindA.v
 GoatCompleteArmA.v
