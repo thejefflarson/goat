@@ -2574,6 +2574,53 @@ Removing it would first need `rtyping` to embed in `ptyping`, which is a separat
 Size: 440 lines in `GoatCompleteQPoly.v` (the estimate was open), and a net 14 lines removed from `GoatCompletePolyConv.v`
 (the old headline, 33 lines, removed; `swap_props` and `swap_poly_f`, 19 lines, added).
 
+*As built (stage 7.9i; `GoatCompleteQPlain.v`, `GoatCompleteQTyping.v`).* Two items.
+
+(1) `rtyping` embeds in `ptyping` (`rtyping_ptyping`: a variable is read at `sch_mono T`, whose `pinst` is the identity
+substitution). `infer_complete_core_plain` moves to `GoatCompleteQPlain.v` and is `infer_complete_core_poly` applied
+to `mtyping_rtyping`'s derivation at `psi T`; its statement is unchanged. Deleted, because nothing reads them any
+more: `infer_complete_core` (the 600-line induction over `ctyping`) and `infer_complete_core_closed` with its examples
+and `instP_mono`, and the lemmas only they used (`PEv_er`, `AvoidE_Avoid`, `Avoid_AvoidE`, `Live_rf`, `TOk_apC`,
+`limg_chainC`, `CIT_ftv`, `fresh_notin_GdT`, `DoneW_const`), all in `GoatCompleteCoreW.v`; `rtyping_ctyping_n`,
+`rtyping_ctyping` and `infer_complete_core_mono` in `GoatCompleteConv.v`; `ptyping_ctyping_n` and `ptyping_ctyping`
+in `GoatCompletePolyConv.v`. Kept: `ctyping` and its lemmas (`GoatCompleteCore.v`, `GoatCompleteCtx*.v`), which
+`ctypingQ`'s cases still use, and the swap lemmas `GoatCompleteQPoly.v` reads. The examples `core_identity` and
+`core_comparison` run through `infer_complete_core_poly`. Net: 1,084 lines removed, 99 added.
+
+(2) The conversion from `typing`. `qtyping` (mutual with `qftyping` and `qarms`) is the fragment of `typing` that
+`ctypingQ` covers, written in `typing`'s own premises: `bin_sig`, `arms_wf`, `teq`, `no_meth`, a variable's `instQ`.
+Each limit is a premise of one rule of the class, named where it is a definition: types in `PQ` (the types that
+`QT_Num`, `QT_Abs`, `QT_App`, `QT_ToFloat`, `QT_Bin`, `QT_Proj`, `QT_Restrict`, `QT_Con`, `QT_Match` and `QT_Let`
+invent), no `Bool` presence (`PresI`, inside `instQ`), `NoRecordArith` (#720), conversion by `teq` only, a `let`
+of a value that generalizes nothing (`NoGenLet`) and is a `QT_Let` rather than a `QT_LetMono`, and no rule for spread,
+`letrec`, a method literal, `fold` or `unfold`. `qtyping_typing` shows the class is a restriction of `typing`;
+`qtyping_ctypingQ` converts it, a `QT_Let` becoming a `CQ_Let` whose functions of the avoid-set are constant (the
+generalized sets are empty, so the avoid-set premises hold vacuously), and `arms_wf` becoming the checker's
+`arms_wf_b` (`arms_wf_b_complete`). `infer_complete_typing_records` is the headline, joining `GoatAssumptions.v`
+(33 entries, `parse_text_denotes_xid` last). 292 lines.
+
+DECISION NEEDED (the class stops at lets that do not generalize, and at types already even). A `let` that
+generalizes records is a `ctypingQ` `CQ_Let` read at every avoid-set, so the derivation must be renamed to fresh even
+atoms for each one, and `typing` derivations over non-even atoms need the same renaming at every binder. The class
+carries no renaming, so both limits stay premises. Options: (a) build `qtyping_ren`, the rename-and-alpha machinery of
+`ptyping` (`ptyping_ren`, `ptyping_al`, `swap_g`) over rows, tags and `match`; (b) leave them as named premises for
+good. I chose to ship the class without renaming, because a premise that is false of some derivation (non-even
+atoms) cannot be discharged by anything but (a).
+
+**What is left of statement A**, in order, with rough sizes (lines of Coq; the 7.9d to 7.9i stages ran 100 to 450 lines
+a file):
+
+| Item | What it needs | Size |
+| --- | --- | ---: |
+| Renaming for records (`qtyping_ren`) | The `ptyping` machinery (`ptyping_ren`, `ptyping_al`, `swap_g`, `let_swap`, about 1,300 lines) over rows, tags and `match`: renaming of row atoms (`frv`), `instQ`'s row substitutions, `gen` over rows, `lit_pinned`, `teq` and `bin_sig`. It discharges both `NoGenLet` and the evenness of `PQ` for types a derivation invents, so the class takes any `typing` derivation over the fragment's shapes | 2,000 |
+| `T_LetMono` at a value | `ctypingQ` invariant under an equivalent context (`sch_mono` against an empty `gen`), or a derivation rewrite | 150 |
+| Spread, `Bool` presence and absent entries | The paused absent-entry line (epic #741, P4 #756): `T_Spread`, `T_SpreadL`, `teqD`'s erasure steps, `row_Maybe` in the fragment (`pf`, `PQ`, `instQ`'s `PresI`), and the 7.8l hypotheses (`side_blocks_absent` and the others) | 3,000 or more |
+| Arithmetic on a record (#720) | The unifier sends a `Numeric` or `Quot` atom to a record and pushes the sort onto its fields and presence variables; `NoRecordArith` and `NNI` go | 800 |
+| `letrec` (`T_Letrec`) | `ctypingQ`'s rule for a function group, `infer_fields` with the tie, the generalized group; `fn_group` | 800 |
+| Methods and objects (`T_Obj`, `meths_shared`) | W's method literal against the shared receiver (ADR 0034) | 600 |
+| Knots, coercions, statement B | `fold`, `unfold`, `mu`, `coerce_dec`, `unify_grp` against `T_Letrec` (section 6) | 2,500 to 3,500 |
+| `infer_complete_plain` | The statement over `typing` with exactly the surviving limits as named premises of the derivation, and the amendment | 300 |
+
 
 ## 5. Staged PR plan
 

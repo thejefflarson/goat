@@ -4,9 +4,9 @@
    The derivations of the constructs whose types are base types, variables and
    arrows: variables, constants, [program], a call, [if], the operators, a
    comparison, [float(e)], and [let] (of a value, which generalizes, and of
-   anything else, which does not).  The induction over them is
-   [infer_complete_core] (GoatCompleteCoreW.v): a derivation [ctyping Av D1 G1 e
-   T1] of one of them, a context [G] of the algorithm that [G1] is compared with
+   anything else, which does not).  The cases of the induction over
+   them (GoatCompleteCoreW.v) take a derivation [ctyping Av D1 G1 e T1] of one
+   of them, a context [G] of the algorithm that [G1] is compared with
    ([CIT], GoatCompleteCtxT.v), live atoms [L] and a substitution [Sg] that
    respects the sorts on [L] ([Live PEv L D D1 Sg]) give a run of [infer] and a
    step [SemC] (GoatCompleteCtxW.v).

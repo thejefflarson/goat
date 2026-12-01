@@ -14,7 +14,8 @@
    [mtyping] is the monomorphic core over arbitrary types, with the conversion
    rule: every rule of [rtyping] without the record-free premises, and
    [M_Conv].  [mtyping_rtyping] collapses it to [rtyping] at the images of the
-   types; the theorem the stage ends on is [infer_complete_core_plain_mono].
+   types; the theorem the stage ends on is [infer_complete_core_plain]
+   (GoatCompleteQPlain.v).
 
    Axiom- and admit-free. *)
 
@@ -232,40 +233,4 @@ Proof.
   exists f. split; [ exact Hinv | ].
   split; [ | apply rf_rnT; exact Hrf ].
   apply ev_rnT; [ exact Hrf | ]. intros a Ha. apply HNev. apply HVN. exact Ha.
-Qed.
-
-(* A monomorphic derivation of a core program, at any type, gives a run of the
-   closed entry point, from some fuel on, whose result is a principal type of
-   the derivation's type with each record, recursive type and tag group
-   replaced by [Float]: that type is an instance of the result, under a
-   substitution that respects the sorts [D] gives the result's atoms.  On a
-   record-free type [psi] is the identity, so the derivation's own type is the
-   instance. *)
-Theorem infer_complete_core_plain : forall e T, mtyping nil e T ->
-  exists D T' e' S,
-    Stable (fun f => infer_closed_elab f e = Some (D, T', e')) /\ erase e' = e /\
-    kres D d_any (sT S) /\ rkres D d_any (sR S) /\ teqD d_any (apT S T') (psi T) /\ rf T'.
-Proof.
-  intros e T H.
-  destruct (even_swap_inv (psi T) (rf_psi T)) as (g & Hg & HP).
-  pose proof (rtyping_ren _ _ _ (mtyping_rtyping nil e T H) g) as H'.
-  change (mren g (mpsi nil)) with (@nil (atom * typ)) in H'.
-  pose proof (rtyping_ctyping _ _ _ H' (fun x U Hin => match Hin with end) HP {}) as Hc.
-  destruct (infer_complete_core_closed e (rnT g (psi T)) Hc)
-    as (D & T' & e' & S2 & Hs & He & Hl & Hr & Ht & Hf).
-  assert (Hlf : forall a, a `in` ftv_typ T' -> rf (sT S2 a)) by (intros a Ha; exact (proj2 (proj2 (Hl a Ha)))).
-  set (S := Sub (fun a => if AtomSetImpl.mem a (ftv_typ T') then rnT g (sT S2 a) else typ_Float) (sR S2)).
-  exists D, T', e', S.
-  assert (HS : apT S T' = rnT g (apT S2 T')).
-  { unfold apT. cbn [sT sR S]. rewrite (ap_rs _ _ _ Hf), (ap_rs _ _ _ Hf).
-    rewrite (rnT_rs g _ (rs_rf _ _ Hf Hlf)), rs_comp. apply rs_agree. intros a Ha. simpl.
-    pose proof (Hlf a Ha) as Hfa. apply AtomSetFacts.mem_iff in Ha. rewrite Ha. rewrite (rnT_rs g _ Hfa).
-    reflexivity. }
-  refine (conj Hs (conj He (conj _ (conj Hr (conj _ Hf))))).
-  - intros a. cbn [sT S]. destruct (AtomSetImpl.mem a (ftv_typ T')) eqn:Em.
-    + apply AtomSetFacts.mem_iff in Em. exact (sat_rnT g _ _ (proj1 (Hl a Em))).
-    + exact I.
-  - rewrite HS.
-    pose proof (teqD_rf_eq d_any (apT S2 T') (rnT g (psi T)) (rf_ap S2 T' Hf Hlf) Ht) as Eq.
-    rewrite <- Eq. rewrite (rnT_invol g _ Hg (rf_psi T)). apply teq_teqD. apply teq_refl.
 Qed.
