@@ -304,3 +304,22 @@ polymorphic-`let` amendment above, and records, tags, `match`, `letrec`, spread,
 recursive types and methods remain covered by the differential check and the
 fuzzer. The plan note (`docs/design/phase7-proof-plan.md`, "stage 7.9c") lists
 what a closed record theorem still needs.
+
+## Amendment (2026-12-01): records, tags and `match` in the induction
+
+Stages 7.9d and 7.9e add no entry to `proofs/GoatAssumptions.v`. The induction
+over the fragment (`infer_complete_Q`, `proofs/GoatCompleteQ.v`) now covers,
+besides the 7.9d cases, a record literal without methods or spread
+(`GoatCompleteQRec.v`), tag construction (`GoatCompleteQCon.v`) and `match`
+(`GoatCompleteQArms.v`, `GoatCompleteQMatch.v`), each from the already-proved
+unifier at the fragment. The named hypotheses of the class `ctypingQ` are: types
+are even and in the fragment (`PQ`), contexts bind monotypes, no generalizing
+`let`, a method-free literal, a group whose parameter list has the declared
+length (`length Ts = nparams w`) with the group's spine in the fragment, a match
+the algorithm's well-formedness check accepts (`arms_wf_b`), and the arithmetic
+premise that the operand is not a record when the operator's sort is Numeric or
+Quot (the record-arithmetic gap). Not proved: the generalizing `let` and
+variables at schemes, `letrec`, spread, absent entries, methods, recursive
+types, the embedding of `ctyping` and `ptyping` into `ctypingQ`, and the
+conversion from `typing`, so the closed headline for records waits. The
+statement of completeness is unchanged.
