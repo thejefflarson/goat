@@ -155,5 +155,6 @@ GoatCompleteQRec.v
 GoatCompleteQTagLib.v
 GoatCompleteQCon.v
 GoatCompleteQArms.v
+GoatCompleteQMatch.v
 GoatCompleteQ.v
 GoatCompleteBindA.v
