@@ -1,0 +1,12 @@
+# Pins for the local Aeneas toolchain; read by scripts/aeneas-toolchain.sh.
+# Bump AENEAS_TAG, the sha256 lines and CHARON_COMMIT together: CHARON_COMMIT
+# must equal the `charon-pin` file inside that Aeneas commit.
+AENEAS_REPO=AeneasVerif/aeneas
+AENEAS_TAG=nightly-2026.11.30-b434e6e
+AENEAS_COMMIT=b434e6e
+AENEAS_SHA256_macos_aarch64=cc55390e140b2a48e7fe9a219fce01bce1e4b6edfe1d25e5fa06b4956176747a
+AENEAS_SHA256_linux_x86_64=c53d0b3d90d6fc5b87aebbdb02c3bb1b62827eda8d40f9dbee0c9745e7cea0d9
+CHARON_REPO=https://github.com/AeneasVerif/charon.git
+CHARON_COMMIT=d8d7ce8db0d39b017f79d139ecf838134e22c14e
+# From charon/rust-toolchain at CHARON_COMMIT.
+CHARON_NIGHTLY=nightly-2026-11-25

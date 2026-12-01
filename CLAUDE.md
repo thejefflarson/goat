@@ -71,3 +71,12 @@ wrong state unrepresentable *before* you reach for a comment.
   them. CI runs the same switch on the self-hosted runner image
   (`.github/workflows/coq.yml`), so nothing in the repo depends on this local
   toolchain; it is a convenience for running `make -C proofs ci` locally.
+- **Local Aeneas toolchain (ADR 0044).** `scripts/aeneas-toolchain.sh` installs
+  Aeneas (a sha256-checked prebuilt nightly) and Charon (built from source at the
+  commit in Aeneas's `charon-pin`) into `/aeneas-toolchain/` at the repo root
+  (gitignored). `proofs/aeneas/PINS` holds the release tag, per-platform sha256,
+  Charon commit and Charon's nightly rustc; the script refuses a Charon commit
+  that differs from `charon-pin`. Charon needs that pinned nightly with
+  `rustc-dev`, so it is selected per command through `RUSTUP_TOOLCHAIN` (`source
+  /aeneas-toolchain/env.sh`). The repo has no `rust-toolchain.toml`: goat stays on
+  stable, and only the standalone crates under `proofs/aeneas/` see the nightly.
