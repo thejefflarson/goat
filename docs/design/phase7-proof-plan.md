@@ -2711,6 +2711,23 @@ and `unify_grp` returns the members unchanged. No named premise and no DECISION 
 is `cv_letG` with the members' derivation moving as a derivation of fields (`move_rec_fields`). Size: 1,068 lines in four new
 files, about 135 in the five extended ones. The headline list stays at 34.
 
+*As built (stage 7.10b; `GoatCompleteQObj.v`, and `GoatCompleteQTyping.v`, `GoatCompleteQAnyHead.v` extended).*
+The estimate for methods assumed a method fragment that needs no recursive type. There is none. `T_Obj` gives every
+method the shared receiver `Rs`, the literal's own row `R` with a tail, and asks `unroll_eq n T (Arrow (Record Rs) Rr)` for
+the method's type `T`; `Rs` holds the entry `l : T` itself, so `T` has to contain itself and the equality needs an
+`UE_unfold` or `UE_fold` step. `meths_flat` is `meths_shared` with `teq` for `unroll_eq`. `sz` counts a type's
+constructors with an absent entry as nothing (`bw`), `teq_sz` shows `teq` keeps it, and `meths_flat_no_meth` follows: a
+type `teq` to a function from a record that holds the type would be larger than itself, so a literal whose methods
+meet the receiver without unrolling has no method field. `qtyping` gains `QT_Obj` (fields read through `fs_plain`,
+`meths_flat` the named premise), `qtyping_typing` reads it as `T_Obj` (`meths_flat_shared`, `field_typing_unplain`),
+and `qtyping_atyping` discharges it. `atyping` and `ctypingQ` gain no rule: nothing could reach it. **Where the line
+falls.** Every object literal `typing` accepts has a method type that goes through `mu`, which `PQ` excludes, so all of
+them belong to statement B (`fold`, `unfold`, `mu`, the knot-tying unifier, `tie_obj` against `meths_shared`). Not
+proved: that two `pf` types that are `unroll_eq` are `teq`, which would make `meths_flat` the same premise as
+`meths_shared` on the fragment (it needs the inversion lemma ADR 0034's proof addendum names, with a depth or
+bisimulation argument through `mu`). No W gap: W is not asked anything inside the fragment. Size: 129 lines in the
+new file, about 15 in the two extended ones. The headline list stays at 34.
+
 **What is left of statement A**, in order, with rough sizes (lines of Coq; the 7.9d to 7.9i stages ran 100 to 450 lines
 a file):
 
@@ -2719,8 +2736,8 @@ a file):
 | Spread, `Bool` presence and absent entries | The paused absent-entry line (epic #741, P4 #756): `T_Spread`, `T_SpreadL`, `teqD`'s erasure steps, `row_Maybe` in the fragment (`pf`, `PQ`, `instQ`'s `PresI`), and the 7.8l hypotheses (`side_blocks_absent` and the others) | 3,000 or more |
 | Arithmetic on a record (#720) | The unifier sends a `Numeric` or `Quot` atom to a record and pushes the sort onto its fields and presence variables; `NoRecordArith` and `NNI` go | 800 |
 | `letrec` (`T_Letrec`) | Done in stage 7.10a (below) | done |
-| Methods and objects (`T_Obj`, `meths_shared`) | W's method literal against the shared receiver (ADR 0034) | 600 |
-| Knots, coercions, statement B | `fold`, `unfold`, `mu`, `coerce_dec`, `unify_grp` against `T_Letrec` (section 6) | 2,500 to 3,500 |
+| Methods and objects (`T_Obj`, `meths_shared`) | Done in stage 7.10b as far as the fragment goes: every object literal needs `mu`, so the rest is statement B (below) | done |
+| Knots, coercions, statement B | `fold`, `unfold`, `mu`, `coerce_dec`, `unify_grp` against `T_Letrec`, and the object literal (`tie_obj` against `meths_shared`) (section 6) | 2,500 to 3,500 |
 | `infer_complete_plain` | The statement over `typing` with exactly the surviving limits as named premises of the derivation, and the amendment | 300 |
 
 

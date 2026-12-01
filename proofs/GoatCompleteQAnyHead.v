@@ -39,6 +39,7 @@ Require Import Goat.GoatCompleteQCases6.
 Require Import Goat.GoatCompleteConv.
 Require Import Goat.GoatCompletePoly.
 Require Import Goat.GoatCompleteQPoly.
+Require Import Goat.GoatCompleteQObj.
 Require Import Goat.GoatCompleteQTyping.
 Require Import Goat.GoatCompleteQAnySch.
 Require Import Goat.GoatCompleteQAnyRen.
@@ -168,6 +169,9 @@ Proof.
   - intros D G e l T R HP Hp HE Hl _ IH.
     exact (AT_Nc _ _ _ _ (AT_Restrict D G e l T R (proj2 HP) Hp Hl IH)).
   - intros D G fs R Hn _ IH. exact (AT_Nc _ _ _ _ (AT_Rec D G fs R Hn IH)).
+  - intros D G fs R Rt Hm _ IH.
+    pose proof (meths_flat_no_meth R Rt fs Hm) as Hn. rewrite (no_meth_plain fs Hn) in IH.
+    exact (AT_Nc _ _ _ _ (AT_Rec D G fs R Hn IH)).
   - intros D G w tg e Ts Htg Hlen HP _ IH.
     exact (AT_Nc _ _ _ _ (AT_Con D G w tg e Ts Htg Hlen (proj2 HP) IH)).
   - intros D G w Ts e ars T Hlen HP HPT Hwf _ IH _ IHA.
