@@ -36,6 +36,7 @@ Require Import Goat.GoatCompleteBind.
 Require Import Goat.GoatCompleteRfRows.
 Require Import Goat.GoatCompleteCtx.
 Require Import Goat.GoatCompleteCore.
+Require Import Goat.GoatCompleteDrk.
 Require Import Goat.GoatCompleteLive.
 Require Import Goat.GoatCompleteBound.
 Require Import Goat.GoatCompleteCtxW.
@@ -130,12 +131,10 @@ Theorem infer_complete_Q_closed : forall e T, ctypingQ d_any nil e T ->
 Proof.
   intros e T H.
   refine (infer_complete_Q d_any nil e T H {} {} d_any 0 sid nil _).
-  exact (conj (d_any_DOk 0) (conj (Drow_of_RA _ RA_d_any) (conj (LOld_nil 0) (conj (LOld_nil 0)
-           (conj LEv_empty (conj LEv_empty (conj (LiveG_empty _ _ _ _ _) (conj (GOkP_nil 0)
-           (conj (GLiveP_nil {} {}) (conj (GPsP_nil sid) (conj (CIP_nil _ d_any sid) (Forall_nil _))))))))))).
+  pose proof (d_any_DOk 0) as h1. pose proof (Drow_of_RA _ RA_d_any) as h2.
+  pose proof (LOld_nil 0) as h3. pose proof LEv_empty as h5.
+  pose proof (LiveG_empty evA evA d_any d_any sid) as h7. pose proof (GOkP_nil 0) as h8.
+  pose proof (GLiveP_nil {} {}) as h9. pose proof (GPsP_nil sid) as h10.
+  pose proof (CIP_nil PQ d_any sid) as h11. pose proof (Forall_nil (fun b : atom * scheme => exists T, snd b = sch_mono T)) as h12.
+  exact (conj h1 (conj h2 (conj h3 (conj h3 (conj h5 (conj h5 (conj h7 (conj h8 (conj h9 (conj h10 (conj h11 h12))))))))))).
 Qed.
-
-(* A record literal's projection, from the record's own derivation. *)
-Example proj_of_record : forall Dd Gd e1 l A R, PQ A -> prf R -> EvR R ->
-  ctypingQ Dd Gd e1 (typ_Record (row_Ext l A R)) -> QStmt Dd Gd (e_proj e1 l) A.
-Proof. intros. apply infer_complete_Q. apply CQ_Proj; assumption. Qed.

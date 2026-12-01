@@ -2289,6 +2289,31 @@ cases here share most of their text; a factored "fresh atom and row, then unify"
 first cleanup once `con` and `match` (which also unify against a template over fresh atoms)
 are written.
 
+*As built (stage 7.9d, `GoatCompleteQKit.v`, `GoatCompleteQCases*.v`, `GoatCompleteQ.v`).* Item (1)
+is done for the monomorphic core. `ctypingQ` is `ctyping` with `PQ` (even and in the fragment) in
+place of `PEv`, so a record is an admissible premise or result type, no `Av` parameter (only the
+generalizing `let` reads it), contexts that bind monotypes, plain conversion `teq` in place of
+`teqD`, and an arithmetic premise that the operand is not a record when the operator's sort is
+Numeric or Quot. `infer_complete_Q` states that from any state `QS` the run of the term is a
+`DoneQ` whose type is convertible to the derivation's, for: variable at a monotype, constants,
+numeral, `program` (function), call, `if`, `float(e)`, arithmetic, comparison, `let` of a
+non-value, conversion, and the projection and restriction cases of 7.9c. `infer_complete_Q_closed`
+runs it from the empty context. The cases share three bundles: `FrQ` (the result type's facts, with
+`pack` splitting over its arrow), `QS` (a premise's start state, with `QS_next` as `next_factsP` and
+`QS_fresh` for a fresh atom), and `Acc` (the accumulated step, equations and live sets, advanced by
+`Acc_step` for a premise's run or a unifier call); `Q_unify_fresh_step` is the factored "fresh
+atom, then unify" lemma. Closed under the global context; `GoatAssumptions.v` is unchanged.
+
+What is left of statement A, in order: (a) the generalizing `let` (`C_Let`) and variables bound to
+schemes: `var_sch_doneQ` needs presence images `Unit`, while `sch_leQ`'s instances allow `Unit` or
+`Bool`, so the scheme case needs either that the class excludes `Bool` presence (the absent-entry
+line, paused) or a lemma that conversion forces `Unit`; and `Av` returns with the generalization
+bound, which must also bound the atoms of the held equations' types; (b) the record literal (an
+induction over `infer_fields` threading `Acc_step` through the fields), `con` and `match`
+(`infer_arms`, `spn_declared`); (c) the embedding of `ctyping` and `ptyping` into `ctypingQ`
+(a lemma that their types are `PQ`) so the closed core and poly theorems become corollaries, then the
+conversion from `typing` (records as a class premise); (d) the headline and the amendment.
+
 ## 5. Staged PR plan
 
 Sizes are estimates in lines of Coq (Rust or YAML where stated), counting churn in
