@@ -140,4 +140,5 @@ GoatCompletePsAUnify.v
 GoatCompleteRehold.v
 GoatCompleteCtxP.v
 GoatCompleteDoneQ.v
+GoatCompleteRecs.v
 GoatCompleteVarP.v
