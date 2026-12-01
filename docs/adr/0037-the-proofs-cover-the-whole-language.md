@@ -414,3 +414,29 @@ Not done: embedding `ptyping` and `ctyping` into `ctypingQ`, so that `infer_comp
 `infer_complete_core_poly` become corollaries. `ctyping` has one derivation per `let`, not one per `B`, so only
 `ptyping` embeds, by renaming each `let`'s generalized atoms away from `B` as `ptyping_ctyping` does, plus the
 equivalence of derivations under pointwise-equal environments and contexts for `ctypingQ`.
+
+## Amendment (2026-12-07): stage 7.9h, the polymorphic core embeds in `ctypingQ`
+
+`ptyping` (the record-free core with polymorphic `let`) embeds in `ctypingQ`: `ptyping_ctypingQ` in
+`GoatCompleteQPoly.v` redoes `ptyping_ctyping_n` for the `B`-indexed `let`. `infer_complete_core_poly` is now a
+corollary of `infer_complete_Q_closed`; its old proof is deleted and the statement is unchanged. One entry joins
+`proofs/GoatAssumptions.v`, `infer_complete_records_poly`, so the list grows from 31 to 32 closed theorems (the
+lexer's `parse_text_denotes_xid` stays last).
+
+The embedding needs the generalized atoms of a `let` renamed away from `B`, for every `B`, so the swap is a function of
+`B`. `swap_g` rebuilds the renamer of `GoatCompleteFresh.v` with a witness in `Type`: `fresh_even_sig` takes the least
+even atom outside a finite set by `constructive_indefinite_ground_description_nat`, which adds no axiom. A variable is
+read at `instQ`; for a record-free scheme the row-sort, numeric-record and presence clauses are vacuous
+(`pinst_instQ`). `ctypingQ` needs no invariance under pointwise-equal environments or equivalent contexts, because
+each premise's environment is moved on the `ptyping` side (`ptyping_pw`, `ptyping_al`) before the induction
+hypothesis applies.
+
+`infer_complete_records_poly` is the closed headline over the fragment: for `ctypingQ d_any nil e T`, the closed entry
+point succeeds from some fuel on, the result erases to `e`, and its type has an instance, under a substitution that
+respects the environment's sorts and row kinds, convertible to `T`. Every limit is a premise of a `ctypingQ` rule
+rather than a hypothesis of the theorem: no spread, no `Bool` presence (`PresI`), no arithmetic on a record
+(`CQ_Arith`, issue #720), no `letrec`, and types in the even fragment (`PQ`).
+
+`infer_complete_core_closed` stays, with its dependents `infer_complete_core_plain` and the monomorphic
+`rtyping` conversion. It is stated for `ctyping`, whose `let` carries one derivation fixed at a bound `Av`, not one per
+avoid-set, so `ctyping` does not embed in `ctypingQ`; deleting it would also delete the plain headline's proof.

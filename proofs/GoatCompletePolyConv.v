@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9b: the conversion of the polymorphic
-   [let] and the headline (docs/design/phase7-proof-plan.md).
+   [let] (docs/design/phase7-proof-plan.md).
 
    A derivation of [ptyping] (GoatCompletePoly.v) becomes a [ctyping]
    (GoatCompleteCore.v) by renaming at each premise that introduces a type, as
@@ -179,16 +179,23 @@ Proof.
   - intros a Ha. apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (H2 a Ha) | exact (H3 a Ha) ].
 Qed.
 
-Lemma swap_poly : forall (T : typ) (B Av : atoms) (D : denv) (S : atoms),
+Definition swap_props (T : typ) (B Av S : atoms) (f : atom -> atom) : Prop :=
+  exists N : list atom,
+    (forall x, f (f x) = x) /\
+    (forall x, In x N -> x `notin` (B `union` ftv_typ T `union` Av `union` S)) /\
+    (forall x, In x N -> x `notin` AtomSetImpl.diff (ftv_typ T) B) /\
+    (forall x, x `in` AtomSetImpl.diff (ftv_typ T) B -> In (f x) N) /\
+    (forall x, x `notin` AtomSetImpl.diff (ftv_typ T) B -> ~ In x N -> f x = x) /\
+    (forall x, In x N -> ev x).
+
+Lemma swap_poly_f : forall (T : typ) (B Av : atoms) (D : denv) (S : atoms) (f : atom -> atom),
   rf T -> Dsupp D S -> nonany D S [<=] B ->
-  (forall a, a `in` ftv_typ T -> a `in` B -> ev a) ->
-  exists g, inv g /\ (forall a, a `in` B -> g a = a) /\ PEv (rnT g T) /\
-    (forall a, a `in` ftv_typ T -> a `notin` B -> ev (g a) /\ g a `notin` Av) /\
-    (forall a, dsort D (g a) = dsort D a).
+  (forall a, a `in` ftv_typ T -> a `in` B -> ev a) -> swap_props T B Av S f ->
+  inv f /\ (forall a, a `in` B -> f a = a) /\ PEv (rnT f T) /\
+    (forall a, a `in` ftv_typ T -> a `notin` B -> ev (f a) /\ f a `notin` Av) /\
+    (forall a, dsort D (f a) = dsort D a).
 Proof.
-  intros T B Av D S Hrf [HS HSev] HN Hev.
-  destruct (mk_rename_even (AtomSetImpl.diff (ftv_typ T) B) (B `union` ftv_typ T `union` Av `union` S))
-    as (f & N & Hinv & HNB & HNV & HVN & Hfix & HNev).
+  intros T B Av D S f Hrf [HS HSev] HN Hev (N & Hinv & HNB & HNV & HVN & Hfix & HNev).
   assert (HfB : forall a, a `in` B -> f a = a).
   { intros a Ha. apply Hfix.
     - intros Hd. apply AtomSetFacts.diff_iff in Hd. exact (proj2 Hd Ha).
@@ -213,7 +220,7 @@ Proof.
         * destruct (in_dec Atom.eq_dec (f a) N) as [Hn'|Hn']; [ right; split; right; assumption | ].
           left. pose proof (Hfix (f a) Hb Hn') as E. rewrite Hinv in E. symmetry. exact E.
       + left. exact (Hfix a Ha Hn). }
-  exists f. refine (conj Hinv (conj HfB (conj _ (conj _ _)))).
+  refine (conj Hinv (conj HfB (conj _ (conj _ _)))).
   - split; [ | apply rf_rnT; exact Hrf ]. apply ev_rnT; [ exact Hrf | ].
     intros a Ha. destruct (mem_cases a B) as [Hb|Hb].
     + rewrite (HfB a Hb). exact (Hev a Ha Hb).
@@ -225,6 +232,19 @@ Proof.
     + intro Hav. apply (HNB _ (HVN a Hd)). fsetdec.
   - intros a. destruct (Hsame a) as [E|[H1 H2]]; [ rewrite E; reflexivity | ].
     rewrite (HAny a H1), (HAny (f a) H2). reflexivity.
+Qed.
+
+Lemma swap_poly : forall (T : typ) (B Av : atoms) (D : denv) (S : atoms),
+  rf T -> Dsupp D S -> nonany D S [<=] B ->
+  (forall a, a `in` ftv_typ T -> a `in` B -> ev a) ->
+  exists g, inv g /\ (forall a, a `in` B -> g a = a) /\ PEv (rnT g T) /\
+    (forall a, a `in` ftv_typ T -> a `notin` B -> ev (g a) /\ g a `notin` Av) /\
+    (forall a, dsort D (g a) = dsort D a).
+Proof.
+  intros T B Av D S Hrf HD HN Hev.
+  destruct (mk_rename_even (AtomSetImpl.diff (ftv_typ T) B) (B `union` ftv_typ T `union` Av `union` S))
+    as (f & N & H1 & H2 & H3 & H4 & H5 & H6).
+  exists f. exact (swap_poly_f T B Av D S f Hrf HD HN Hev (ex_intro _ N (conj H1 (conj H2 (conj H3 (conj H4 (conj H5 H6))))))).
 Qed.
 
 Definition GEvc (Gs : ctx) : Prop := forall a, a `in` ftv_ctx Gs -> ev a.
@@ -458,37 +478,3 @@ Proof. intros a Ha. exfalso. simpl in Ha. revert Ha. fsetdec. Qed.
 
 Lemma Dsupp_any : Dsupp d_any {}.
 Proof. split; [ intros a _; reflexivity | intros a Ha; exfalso; revert Ha; fsetdec ]. Qed.
-
-(* A derivation of a core program with polymorphic [let], over record-free types,
-   gives a run of the closed entry point, from some fuel on, whose result's
-   instance under a sort-respecting substitution is the derivation's own type. *)
-Theorem infer_complete_core_poly : forall e T, ptyping d_any nil e T ->
-  exists D T' e' S,
-    Stable (fun f => infer_closed_elab f e = Some (D, T', e')) /\ erase e' = e /\
-    kres D d_any (sT S) /\ rkres D d_any (sR S) /\ teqD d_any (apT S T') T /\ rf T'.
-Proof.
-  intros e T H.
-  assert (HrfT : rf T) by (exact (ptyping_rf _ _ _ _ H)).
-  destruct (even_swap_inv T HrfT) as (g & Hg & HP).
-  pose proof (ptyping_ren _ _ _ _ H RfCtx_nil g Hg) as H'.
-  change (rensC g nil) with (@nil (atom * scheme)) in H'.
-  pose proof (ptyping_pw _ _ _ _ H' d_any (dren_eq g d_any (fun _ => eq_refl))) as H''.
-  pose proof (ptyping_ctyping _ _ _ _ H'' RfCtx_nil GEvc_nil HP {} Dsupp_any {}) as Hc.
-  destruct (infer_complete_core_closed e (rnT g T) Hc)
-    as (D & T' & e' & S2 & Hs & He & Hl & Hr & Ht & Hf).
-  assert (Hlf : forall a, a `in` ftv_typ T' -> rf (sT S2 a)) by (intros a Ha; exact (proj2 (proj2 (Hl a Ha)))).
-  set (S := Sub (fun a => if AtomSetImpl.mem a (ftv_typ T') then rnT g (sT S2 a) else typ_Float) (sR S2)).
-  exists D, T', e', S.
-  assert (HS : apT S T' = rnT g (apT S2 T')).
-  { unfold apT. cbn [sT sR S]. rewrite (ap_rs _ _ _ Hf), (ap_rs _ _ _ Hf).
-    rewrite (rnT_rs g _ (rs_rf _ _ Hf Hlf)), rs_comp. apply rs_agree. intros a Ha. simpl.
-    pose proof (Hlf a Ha) as Hfa. apply AtomSetFacts.mem_iff in Ha. rewrite Ha. rewrite (rnT_rs g _ Hfa).
-    reflexivity. }
-  refine (conj Hs (conj He (conj _ (conj Hr (conj _ Hf))))).
-  - intros a. cbn [sT S]. destruct (AtomSetImpl.mem a (ftv_typ T')) eqn:Em.
-    + apply AtomSetFacts.mem_iff in Em. exact (sat_rnT g _ _ (proj1 (Hl a Em))).
-    + exact I.
-  - rewrite HS.
-    pose proof (teqD_rf_eq d_any (apT S2 T') (rnT g T) (rf_ap S2 T' Hf Hlf) Ht) as Eq.
-    rewrite <- Eq. rewrite (rnT_invol g _ Hg HrfT). apply teq_teqD. apply teq_refl.
-Qed.
