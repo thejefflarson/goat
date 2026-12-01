@@ -72,6 +72,8 @@ Proof.
   - intros D G e A Hs _ _ IH. exact (T_ToFloat D G e A IH Hs).
   - intros D G e1 o e2 A B R Hs _ _ _ IH1 _ IH2. exact (T_Bin D G e1 o e2 A B R IH1 IH2 Hs).
   - intros D G e1 e2 T1 T2 _ _ IH1 _ IH2. exact (T_LetMono (dom G `union` fv_exp e2) D G e1 e2 T1 T2 IH1 IH2).
+  - intros D G e1 e2 T1 T2 k rk Tm Hg _ Hl _ IH1 _ IH2.
+    exact (T_Let (dom G `union` fv_exp e2) D G e1 e2 T1 T2 k rk Tm Hg Hl IH1 IH2).
   - intros D G e l T R _ _ _ IH. exact (T_Proj D G e l T R IH).
   - intros D G e l T R _ _ _ _ IH.
     refine (T_Restrict D G e l (row_Ext l T R) T R IH _).
@@ -153,17 +155,8 @@ Proof.
   - intros D G e1 e2 T1 T2 Hv _ IH1 _ IH2.
     refine (AT_Nc _ _ _ _ (AT_Let D G e1 e2 T1 T2 _ IH1 IH2)).
     intros Ht. rewrite Hv in Ht. discriminate Ht.
-  - intros D G e1 e2 T1 T2 k rk Tm Hg HP Hng Hl _ IH1 _ IH2. destruct Hng as [Hn1 Hn2].
-    assert (Hde : denv_eq D (LEnv D G Tm T1 k rk)).
-    { apply denv_eq_extr_empty.
-      - intros a Ha. apply (Hn1 a) in Ha. revert Ha. fsetdec.
-      - intros r Hr. apply (Hn2 r) in Hr. revert Hr. fsetdec. }
-    refine (AT_Nc _ _ _ _ (AT_Let D G e1 e2 T1 T2 (fun _ => proj2 HP)
-              (atyping_pw _ _ _ _ IH1 _ (denv_eq_sym _ _ Hde)) _)).
-    intros x Hx.
-    exact (atyping_al _ _ _ _ (IH2 x Hx) _
-             (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ (sch_equiv_mono (gen (pin_ctx Tm G) T1 k rk) (sch_mono T1) (conj Hn1 Hn2) (MonoSch_mono _) eq_refl))
-                (ctx_alA_refl G))).
+  - intros D G e1 e2 T1 T2 k rk Tm Hg HP Hl _ IH1 _ IH2.
+    exact (AT_Nc _ _ _ _ (AT_LetG D G e1 e2 T1 T2 k rk Tm Hg (proj2 HP) Hl IH1 IH2)).
   - intros D G e l T R HP Hp HE _ IH. exact (AT_Nc _ _ _ _ (AT_Proj D G e l T R (proj2 HP) Hp IH)).
   - intros D G e l T R HP Hp HE Hl _ IH.
     exact (AT_Nc _ _ _ _ (AT_Restrict D G e l T R (proj2 HP) Hp Hl IH)).
@@ -183,8 +176,23 @@ Qed.
 Theorem qtyping_atyping : forall D G e T, qtyping D G e T -> atyping D G e T.
 Proof. exact (proj1 qtyping_atyping_mut). Qed.
 
-(* The earlier headline is the special case of the new one. *)
-Corollary infer_complete_typing_records_of_any : forall e T, qtyping d_any nil e T ->
+(* A closed derivation of the fragment of [typing]: the closed entry point
+   succeeds from some fuel on, the result erases to the program, and its type has
+   an instance, under a substitution that respects the environment's sorts and
+   row kinds, convertible to the derivation's type.  It is the special case of
+   the [atyping] headline. *)
+Corollary infer_complete_typing_records : forall e T, qtyping d_any nil e T ->
   exists D T' e' S, Stable (fun f => infer_closed_elab f e = Some (D, T', e')) /\ erase e' = e /\
     kres D d_any (sT S) /\ rkres D d_any (sR S) /\ teqD d_any (apT S T') T /\ pf T'.
 Proof. intros e T H. exact (infer_complete_typing_records_any e T (qtyping_atyping d_any nil e T H)). Qed.
+
+(* A record literal with one field, typed by [typing]'s own rules. *)
+Example typing_record_literal : exists D T' e' S,
+  Stable (fun f => infer_closed_elab f (e_rec (fs_cons 0 e_true fs_nil)) = Some (D, T', e')) /\
+  erase e' = e_rec (fs_cons 0 e_true fs_nil) /\
+  kres D d_any (sT S) /\ rkres D d_any (sR S) /\
+  teqD d_any (apT S T') (typ_Record (row_Ext 0 typ_Bool row_Empty)) /\ pf T'.
+Proof.
+  apply infer_complete_typing_records. apply QT_Rec; [ reflexivity | ].
+  apply QF_cons; [ apply QT_True; constructor | apply QF_nil; constructor ].
+Qed.
