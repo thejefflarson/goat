@@ -2362,6 +2362,78 @@ and a bridge from `teqD` (the core's conversion) to `teq` for record-free types,
 written. The conversion from `typing` and the closed record headline wait on the generalizing
 `let` (item (a)) and these.
 
+*As built (stage 7.9f, partial; `GoatCompleteSchQ.v`, `GoatCompleteQKit.v`, `GoatCompleteQCases6.v`, `GoatCompleteQ.v`).*
+Item (a) is half done: variables at schemes are in, the generalizing `let` is not.
+
+Done. `ctypingQ`'s `CQ_Var` reads a variable at an `instQ PQ` instance of any scheme the
+derivation's context binds, and `Q_var` runs it. The run's entry is a monotype
+(`Q_var_monorun`, the old proof) or a scheme (`Q_var_sch`: `sch_leQ_inst` turns the
+derivation's instance into one of the comparison scheme, `instQ_cls` reads it on the run's
+scheme, `var_sch_doneQ` instantiates). `QS` drops its `GMono` conjunct, since the run's
+context may now bind schemes (`QS_bind`, `QS_next`, `QS_fresh` lose a line each).
+
+The `Unit`/`Bool` gap is resolved by a class premise, not a lemma. `PresI` now says an instance
+sends each quantified presence atom to `Unit`. A lemma that conversion forces `Unit` is false
+as stated: `sch_leQ` compares schemes by instances, and a scheme `forall a. {l?a : F | r}` has
+an instance at `Bool` that is a legitimate instance of any scheme above it; nothing in the
+instance's type fixes the choice until `ps` is asked of the run's type, and `ps` is the
+fragment. Nothing existing constructs a non-monotype `instQ` (`instQ_mono` is vacuous in
+`PresI`), so the premise cost no proof; the generalizing `let`'s comparison
+(`gen_monoT` read at `instQ`) has to produce `Unit`, which `ps S2 T'` gives.
+
+Not done, with what it needs. The two blockers below are not proof effort; each changes the
+class, so they are decisions.
+
+- DECISION NEEDED (the bound `Av`). In `ctyping` the bound `Av` grows by the sibling types
+  (`bg`), and the induction keeps `AvoidE (bg Av Gd T) L {} Sg`: the images of the live
+  atoms stay inside it, so a generalizing `let`, which re-sorts its generalized atoms in the
+  premise's environment, sees the same sorts on everything live. With equations that bound
+  cannot be written from the rules. A premise that holds an equation (a variable at a
+  scheme, `rh_t`) leaves the equation's field atoms live until a `let` or the top discharges
+  it, and those atoms are the images of fields of an instance the sibling's inner
+  derivation chose, which no enclosing rule's `bg` mentions (`(\y -> 1) x; let ..`: the
+  instance of `x` is a premise of the call, not of the sequence). So "Av must also bound the
+  atoms of the held equations' types" cannot be met by bounding judgment types. Options:
+  (i) make avoidance a quantifier in the rule: `CQ_Let` takes, for every finite set `B` of
+  atoms, a version of the premise (`T1`, `k`, `rk`, `Tm` as functions of `B`) whose
+  generalized atoms avoid `B`; the induction picks `B` as the atoms of the images of the live
+  set at the `let`, which includes the equations, and no other case changes. The cost moves
+  to the conversion from `typing`, which must rename a derivation's bound atoms
+  (`ptyping_ren` does this for `ptyping`), and `ctyping` stops embedding as it stands (it
+  has one derivation, not one per `B`); (ii) keep a global `Av` that every rule bounds its
+  types by (`ats T [<=] Av`) and extend it by the generalized atoms at each premise,
+  which keeps `ctyping` embeddable up to those side conditions but threads `AvoidE`
+  through every case of 7.9d and 7.9e. I would take (i); the owner decides.
+- DECISION NEEDED (owned equations). `infer`'s `let` of a value splits the bound term's
+  equations by `owned_h (apC s1 G)`: those on a presence atom free in the context are not
+  discharged. With `gm` set (as `DoneQ` states) the run generalizes the bound term's type
+  with each such presence made `Bool` (`own_sub`) and holds `absent_req`, which `dis`
+  accepts only if the presence ends `Bool`. Under a derivation whose presence is `Unit` that
+  equation is `Bool = Unit` and `HOkC` fails, so completeness of the `gm` run is false for a
+  `let` that holds an owned equation. A `let` whose bound term holds an equation on a
+  presence of a context variable arises in the fragment whenever a scheme with a quantified
+  presence atom is used inside it and its instance reaches a context variable's type. The
+  README's "spread-free programs hold no equations" is the intended exclusion, but it is a
+  fact about programs from the empty context, and `QStmt` runs from any state. Options:
+  (i) a class premise that no scheme (in the context or generalized by a `let`) quantifies a
+  presence atom, plus the invariant that the run's types and contexts hold no presence
+  variable (needs a lemma that the unifier's step introduces none, which `SemW` does not
+  state), so the equations are `nil` and `dis_complete` is not needed at the `let`; (ii) the
+  absent-entry line (`psA`, paused). I would take (i), and strengthen `DoneQ` with `H = nil`
+  so the `let` reads it directly.
+
+What the `let` case itself needs once those are decided: `gen_monoT` read at `instQ`
+(`RowSorts` from `Drow` of the run's environment, `NNI` from `LiveG`'s `NL` and the sort
+order, `PresI` from `ps`), `gen_mono_letT`'s frozen facts over the fragment (`rf` becomes
+`pf`), the environment change `Dg = extr (ext Dd Vt k) Vr rk` on `LiveG`, `CIP` and the
+state (`LiveG_env`, `CIT_env` have `PQ`-class analogues to write), `SemW_sid_after` for the
+premise's step, and `QS_bind_sch` (`GOkP_cons`, `GLiveP_cons_sch`, `GPsP_cons_sch`,
+`CIP_cons_sch`, all present). Items (c) and (d) wait on it: the embedding of `ctyping` has a
+generalizing `let` in it, and only its let-free part embeds (it needs `nfT D T = T` on
+record-free types for the `teqD`-to-`teq` bridge, and `instP` on a record-free scheme gives
+`instQ`: `RowSorts` is vacuous at `s_rq = {}`, `NNI` because a record-free image is not a
+record, `PresI` because a record-free body has no presence atom).
+
 ## 5. Staged PR plan
 
 Sizes are estimates in lines of Coq (Rust or YAML where stated), counting churn in

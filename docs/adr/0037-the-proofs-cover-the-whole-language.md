@@ -323,3 +323,20 @@ variables at schemes, `letrec`, spread, absent entries, methods, recursive
 types, the embedding of `ctyping` and `ptyping` into `ctypingQ`, and the
 conversion from `typing`, so the closed headline for records waits. The
 statement of completeness is unchanged.
+
+## Amendment (2026-12-02): variables at schemes in the induction
+
+Stage 7.9f adds no entry to `proofs/GoatAssumptions.v`. `ctypingQ` now reads a
+variable at an instance (`instQ`) of any scheme its context binds, and
+`infer_complete_Q` covers it (`Q_var`). Two named class premises are new. First,
+an instance sends every quantified presence atom to `Unit` (`PresI`): the
+algorithm's run states `ps` of its type, so an instance that makes an entry
+absent is outside the class, and conversion does not force the choice (a scheme
+may have an instance with `Bool` there), so the class asks for it. Second, the
+run's context is no longer required to bind monotypes. Not proved: the
+generalizing `let`. Two things block it, and the plan's stage 7.9f note states
+both as decisions for the owner: the bound `Av` cannot name the atoms of the
+equations an inner derivation holds, and a `let` whose bound term holds an
+equation on a presence the context owns takes the algorithm's absent
+speculation, which the fragment has no `Bool` presence to describe. The
+statement of completeness is unchanged.

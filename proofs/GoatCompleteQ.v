@@ -4,9 +4,10 @@
    [ctypingQ] is [ctyping] (GoatCompleteCore.v) over the fragment: the types a
    rule names are even and in the fragment ([PQ]), so a record is a legitimate
    premise or result type, and nothing in a rule mentions an absent entry or a
-   spread.  Contexts bind monotypes: a variable bound to a scheme belongs with
-   the generalizing [let], which this induction does not have.  [Av], the bound
-   the generalizing [let] reads, is not a parameter yet for the same reason.
+   spread.  A variable is read at an instance of the scheme its context binds
+   ([instQ], GoatCompleteSchQ.v), whose quantified presence atoms are sent to
+   [Unit].  The generalizing [let], and with it [Av], the bound it reads, is
+   not in the class: the stage 7.9f note of the plan says what it needs.
    Arithmetic asks that the operand type not be a record when the operator's
    sort is Numeric or Quot, as the fragment sends no such atom to a record
    (GoatCompleteRfRows.v, [NN]).
@@ -178,4 +179,15 @@ Example rec_literal_done : DoneQ {} {} d_any nil (e_rec (fs_cons 0 e_true fs_nil
 Proof.
   apply infer_complete_Q_closed. apply CQ_Rec; [ reflexivity | ].
   apply FQ_cons; [ apply CQ_True | apply FQ_nil ].
+Qed.
+
+(* A variable bound to a monotype is read at that type: [instQ_mono] is the
+   instance [CQ_Var] asks for. *)
+Example var_at_mono_deriv : forall x,
+  ctypingQ d_any ((x ~ sch_mono typ_Int) ++ nil) (e_fvar_f x) typ_Int.
+Proof.
+  intros x. apply (CQ_Var d_any _ x (sch_mono typ_Int) typ_Int).
+  - solve_uniq.
+  - apply binds_one; reflexivity.
+  - apply instQ_mono.
 Qed.
