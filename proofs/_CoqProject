@@ -173,5 +173,6 @@ GoatCompleteQTyping.v
 GoatCompleteQAnySch.v
 GoatCompleteQAnyRen.v
 GoatCompleteQAny.v
+GoatCompleteQAnyLet.v
 GoatCompleteQAnyConv.v
 GoatCompleteQAnyHead.v
