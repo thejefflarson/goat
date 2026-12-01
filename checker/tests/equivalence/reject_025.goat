@@ -1,2 +1,2 @@
 use = program(x) do a = x + 1
- if x then 1 else 2 done done use(1)
+  if x then 1 else 2 done done use(1)

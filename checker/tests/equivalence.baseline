@@ -39,7 +39,7 @@ error user:6..7 Other: type mismatch: expected `String`, found `Number`
 error user:9..10 Other: type mismatch: expected `{x: Number}`, found `Number`
 
 == checker/tests/equivalence/reject_012.goat
-error user:41..46 Other: can't compare `{x: Number, f: (Number) -> Number}` with `<`: it has a function inside
+error user:40..45 Other: can't compare `{x: Number, f: (Number) -> Number}` with `<`: it has a function inside
 
 == checker/tests/equivalence/reject_013.goat
 error user:0..11 Other: function expects 1 argument(s) but got 2
@@ -72,26 +72,26 @@ error user:11..65 Other: can't compare `[Box: (a) -> a]` with `==`: it has a fun
 error user:33..40 Other: type mismatch: expected `Number`, found `{0: Number, 1: Number}`
 
 == checker/tests/equivalence/reject_023.goat
-error user:40..55 Other: `g` gets `{x: Number}` here and `{x: Number, y: Number}` there, but a function you pass in can only take one kind of thing.
+error user:41..56 Other: `g` gets `{x: Number}` here and `{x: Number, y: Number}` there, but a function you pass in can only take one kind of thing.
 Pass a separate function for each kind, or give the function a name with `=` where you use it.
     note user:25..34: `g` gets `{x: Number}` here
-    note user:40..55: `g` gets `{x: Number, y: Number}` here
-error user:64..71 Other: type mismatch: expected `({x: Number}) -> a`, found `Number`
+    note user:41..56: `g` gets `{x: Number, y: Number}` here
+error user:66..73 Other: type mismatch: expected `({x: Number}) -> a`, found `Number`
     note user:25..34: this is the use the call has to satisfy
 
 == checker/tests/equivalence/reject_024.goat
-error user:37..41 Other: `m.id` gets a Number here and a Bool there, but a value you pass in can only be one kind of thing.
+error user:38..42 Other: `m.id` gets a Number here and a Bool there, but a value you pass in can only be one kind of thing.
 Pass a separate value for each kind, or give it a name with `=` where you use it.
     note user:24..28: `m.id` gets a Number here
-    note user:37..41: `m.id` gets a Bool here
-error user:66..72 Other: type mismatch: expected `{id: Number, …}`, found `Number`
-    note user:37..41: this is the use the call has to satisfy
+    note user:38..42: `m.id` gets a Bool here
+error user:67..73 Other: type mismatch: expected `{id: Number, …}`, found `Number`
+    note user:38..42: this is the use the call has to satisfy
 
 == checker/tests/equivalence/reject_025.goat
-error user:34..35 Other: `x` gets a Number here and a Bool there, but a value you pass in can only be one kind of thing.
+error user:35..36 Other: `x` gets a Number here and a Bool there, but a value you pass in can only be one kind of thing.
 Pass a separate value for each kind, or give it a name with `=` where you use it.
     note user:24..25: `x` gets a Number here
-    note user:34..35: `x` gets a Bool here
+    note user:35..36: `x` gets a Bool here
 
 == checker/tests/equivalence/reject_026.goat
 error user:28..35 Other: `f` gets a Number here and a Bool there, but a function you pass in can only take one kind of thing.

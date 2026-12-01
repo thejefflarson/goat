@@ -1,1 +1,1 @@
-f = program(x) do x(x) done  1
+f = program(x) do x(x) done 1
