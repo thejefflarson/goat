@@ -24,6 +24,7 @@ Require Import Goat.GoatTags.
 Require Import Goat.GoatInfer.
 Require Import Goat.GoatInferSub.
 Require Import Goat.GoatInferSound.
+Require Import Goat.GoatInferRec.
 Require Import Goat.GoatInferUnify.
 Require Import Goat.GoatInferW.
 Require Import Goat.GoatElab.
@@ -34,6 +35,7 @@ Require Import Goat.GoatCompleteSchQ.
 Require Import Goat.GoatCompleteQKit.
 Require Import Goat.GoatCompleteLetH.
 Require Import Goat.GoatCompleteQ.
+Require Import Goat.GoatCompleteQCases6.
 Require Import Goat.GoatCompleteConv.
 Require Import Goat.GoatCompletePoly.
 Require Import Goat.GoatCompleteQPoly.
@@ -74,6 +76,9 @@ Proof.
   - intros D G e1 e2 T1 T2 _ _ IH1 _ IH2. exact (T_LetMono (dom G `union` fv_exp e2) D G e1 e2 T1 T2 IH1 IH2).
   - intros D G e1 e2 T1 T2 k rk Tm Hg _ Hl _ IH1 _ IH2.
     exact (T_Let (dom G `union` fv_exp e2) D G e1 e2 T1 T2 k rk Tm Hg Hl IH1 IH2).
+  - intros D G fs e2 R T k rk Hfg _ _ IHf _ IHb.
+    exact (T_Letrec_unit (dom G `union` fv_fields fs `union` fv_exp e2) D G fs e2 R T k rk (is_fn_group_sound _ Hfg)
+             (fun p Hp => IHf p ltac:(fsetdec)) (fun p Hp => IHb p ltac:(fsetdec))).
   - intros D G e l T R _ _ _ IH. exact (T_Proj D G e l T R IH).
   - intros D G e l T R _ _ _ _ IH.
     refine (T_Restrict D G e l (row_Ext l T R) T R IH _).
@@ -157,6 +162,8 @@ Proof.
     intros Ht. rewrite Hv in Ht. discriminate Ht.
   - intros D G e1 e2 T1 T2 k rk Tm Hg HP Hl _ IH1 _ IH2.
     exact (AT_Nc _ _ _ _ (AT_LetG D G e1 e2 T1 T2 k rk Tm Hg (proj2 HP) Hl IH1 IH2)).
+  - intros D G fs e2 R T k rk Hfg HP _ IHf _ IHb.
+    exact (AT_Nc _ _ _ _ (AT_Letrec D G fs e2 R T k rk Hfg (proj2 HP) IHf IHb)).
   - intros D G e l T R HP Hp HE _ IH. exact (AT_Nc _ _ _ _ (AT_Proj D G e l T R (proj2 HP) Hp IH)).
   - intros D G e l T R HP Hp HE Hl _ IH.
     exact (AT_Nc _ _ _ _ (AT_Restrict D G e l T R (proj2 HP) Hp Hl IH)).
@@ -195,4 +202,24 @@ Example typing_record_literal : exists D T' e' S,
 Proof.
   apply infer_complete_typing_records. apply QT_Rec; [ reflexivity | ].
   apply QF_cons; [ apply QT_True; constructor | apply QF_nil; constructor ].
+Qed.
+
+(* A recursive group of one function, typed by [typing]'s own rules, reaches the headline. *)
+Example typing_letrec_group : exists D T' e' S,
+  Stable (fun f => infer_closed_elab f (e_letrec (fs_cons 0 (e_abs (e_fvar_b 0)) fs_nil) e_true) = Some (D, T', e')) /\
+  erase e' = e_letrec (fs_cons 0 (e_abs (e_fvar_b 0)) fs_nil) e_true /\
+  kres D d_any (sT S) /\ rkres D d_any (sR S) /\ teqD d_any (apT S T') typ_Bool /\ pf T'.
+Proof.
+  apply infer_complete_typing_records.
+  apply (QT_Letrec d_any nil (fs_cons 0 (e_abs (e_fvar_b 0)) fs_nil) e_true
+           (row_Ext 0 (typ_Arrow typ_Unit typ_Unit) row_Empty) typ_Bool (fun _ => k_Any) (fun _ => rk_any)).
+  - reflexivity.
+  - split; [ split; intros a Ha; simpl in Ha; revert Ha; fsetdec | exact (conj (conj I I) I) ].
+  - intros p Hp. apply QF_cons; [ | apply QF_nil; solve_uniq ].
+    apply QT_Abs; [ split; [ split; intros a Ha; simpl in Ha; revert Ha; fsetdec | exact I ] | ].
+    intros x Hx. unfold open_exp_wrt_exp. simpl. apply (QT_Var _ _ x (sch_mono typ_Unit)).
+    + solve_uniq.
+    + unfold binds. simpl. left. reflexivity.
+    + apply instQ_mono.
+  - intros x Hx. apply QT_True. solve_uniq.
 Qed.

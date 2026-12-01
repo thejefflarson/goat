@@ -42,6 +42,7 @@ Require Import Goat.GoatInfer.
 Require Import Goat.GoatInferSub.
 Require Import Goat.GoatInferW.
 Require Import Goat.GoatInferSound.
+Require Import Goat.GoatInferRec.
 Require Import Goat.GoatElab.
 Require Import Goat.GoatCompleteFuel.
 Require Import Goat.GoatCompleteBind.
@@ -94,6 +95,14 @@ Inductive qtyping : denv -> ctx -> exp -> typ -> Prop :=
       (forall x, x `notin` dom G `union` fv_exp e2 ->
          qtyping D ((x ~ gen (pin_ctx Tm G) T1 k rk) ++ G) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
       qtyping D G (e_let e1 e2) T2
+  | QT_Letrec : forall D G fs e2 R T (k : sort_fn) (rk : rkind_fn),
+      is_fn_group fs = true -> PQ (typ_Record R) ->
+      (forall p, p `notin` dom G `union` fv_fields fs ->
+         qftyping (LEnv D G typ_Unit (typ_Record R) k rk) ((p ~ sch_mono (typ_Record R)) ++ G)
+                  (open_fields_wrt_exp fs (e_fvar_f p)) R) ->
+      (forall x, x `notin` dom G `union` fv_exp e2 ->
+         qtyping D ((x ~ gen (pin_ctx typ_Unit G) (typ_Record R) k rk) ++ G) (open_exp_wrt_exp e2 (e_fvar_f x)) T) ->
+      qtyping D G (e_letrec fs e2) T
   | QT_Proj : forall D G e l T R, PQ T -> prf R -> EvR R ->
       qtyping D G e (typ_Record (row_Ext l T R)) -> qtyping D G (e_proj e l) T
   | QT_Restrict : forall D G e l T R, PQ T -> prf R -> EvR R -> rlacksD D l R = true ->
@@ -125,6 +134,32 @@ Combined Scheme qtyping_mutind from qtyping_ind', qftyping_ind', qarms_ind'.
 
 (* ---- the class is a restriction of [typing] ---- *)
 
+(* A group that generalizes over the context itself, read through the unit type that pins
+   nothing ([LEnv], [gen] over [pin_ctx]): [T_Letrec]. *)
+Lemma T_Letrec_unit : forall (L : vars) D G fs e2 R T (k : sort_fn) (rk : rkind_fn),
+  fn_group fs ->
+  (forall p, p `notin` L ->
+     field_typing (LEnv D G typ_Unit (typ_Record R) k rk) ((p ~ sch_mono (typ_Record R)) ++ G)
+       (open_fields_wrt_exp fs (e_fvar_f p)) R) ->
+  (forall p, p `notin` L ->
+     typing D ((p ~ gen (pin_ctx typ_Unit G) (typ_Record R) k rk) ++ G) (open_exp_wrt_exp e2 (e_fvar_f p)) T) ->
+  typing D G (e_letrec fs e2) T.
+Proof.
+  intros L D G fs e2 R T k rk Hfg H1 H2.
+  apply T_Letrec with (L := L) (R := R) (k := k) (rk := rk); [ exact Hfg | | ].
+  - intros p Hp. eapply field_typing_pw; [ apply H1; exact Hp | ].
+    unfold LEnv, LVt, LVr.
+    apply denv_eq_trans with (D2 := extr (ext D (AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx G)) k)
+                 (AtomSetImpl.diff (frv_typ (typ_Record R)) (frv_ctx (pin_ctx typ_Unit G))) rk).
+    + apply extr_pw. apply ext_set_eq_d. rewrite ftv_pin_ctx. simpl. fsetdec.
+    + apply extr_set_eq. rewrite frv_pin_ctx. simpl. fsetdec.
+  - intros p Hp. eapply typing_sch_equiv_ctx; [ apply H2; exact Hp | ].
+    apply ctx_equiv_cons; [ | apply ctx_equiv_refl ].
+    unfold sch_equiv, gen. cbn [s_tq s_rq s_body s_sk s_rk].
+    rewrite ftv_pin_ctx, frv_pin_ctx. simpl.
+    split; [ | split; [ | split; [ reflexivity | split; intros; reflexivity ] ] ]; fsetdec.
+Qed.
+
 Lemma instQ_inst : forall Pt D T s, instQ Pt D T s -> inst D T s.
 Proof.
   intros Pt D T s (st & sr & (t1 & t2 & t3 & t4 & t5 & t6 & _) & _). exists st, sr.
@@ -154,6 +189,9 @@ Proof.
   - intros D G e1 e2 T1 T2 _ _ IH1 _ IH2. exact (T_LetMono (dom G `union` fv_exp e2) D G e1 e2 T1 T2 IH1 IH2).
   - intros D G e1 e2 T1 T2 k rk Tm Hg _ Hl _ IH1 _ IH2.
     exact (T_Let (dom G `union` fv_exp e2) D G e1 e2 T1 T2 k rk Tm Hg Hl IH1 IH2).
+  - intros D G fs e2 R T k rk Hfg _ _ IHf _ IHb.
+    exact (T_Letrec_unit (dom G `union` fv_fields fs `union` fv_exp e2) D G fs e2 R T k rk (is_fn_group_sound _ Hfg)
+             (fun p Hp => IHf p ltac:(fsetdec)) (fun p Hp => IHb p ltac:(fsetdec))).
   - intros D G e l T R _ _ _ _ IH. exact (T_Proj D G e l T R IH).
   - intros D G e l T R _ _ _ _ _ IH.
     refine (T_Restrict D G e l (row_Ext l T R) T R IH _).

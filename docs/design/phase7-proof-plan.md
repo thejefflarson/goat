@@ -2695,6 +2695,22 @@ conversion is `qtyping_atyping` (`QT_Let` becomes `AT_LetG`), `infer_complete_ty
 `infer_complete_typing_records_any`, and `qtyping_ctypingQ` is deleted. The headline list stays at 34. Size: 1,565 lines in the
 five 7.9j/7.9k files before, 1,814 after, plus 421 in the new file (670 in all); against the note's estimate of 2,000 for the half.
 
+*As built (stage 7.10a; `GoatCompleteGrp.v`, `GoatCompleteQGrp.v`, `GoatCompleteQLetrec.v`, `GoatCompleteQAnyLetrec.v`, and
+`GoatCompleteQ.v`, `GoatCompleteQTyping.v`, `GoatCompleteQAnyRen.v`, `GoatCompleteQAnyConv.v`, `GoatCompleteQAnyHead.v` extended).*
+`ctypingQ`, `qtyping` and `atyping` each gain a rule for a function group, with the unit type as the pinning type so that
+`LEnv`, `LVt`, `gen_rsch_equiv` and the avoid-set machinery of the `let` apply unchanged. The members are typed in
+`LEnv D G typ_Unit (typ_Record R) k rk` with the group's name bound at `sch_mono (typ_Record R)`; the body reads
+`gen (pin_ctx typ_Unit G) (typ_Record R) k rk`. `T_Letrec_unit` reads that as `T_Letrec` (the two environments and schemes
+agree as sets). The run's case (`Q_letrec_core`) extends the state with one fresh atom per member (`QS_fresh_list`, as for a
+tag's parameters), binds the name to `group_row`, runs the members (`QFields`), meets each with its variable
+(`unify_grp_cpl`), and runs the body from the group's generalization; `gen_mono_ctxQ` is `gen_mono_letQ` for contexts without
+a pin, because W generalizes the group over the context itself. Finding: W is complete on every function group in the
+fragment. `unify_mem` tries the plain unifier first, and on types of the fragment it succeeds whenever the images agree
+(`unify_stepQt`, from `unify_tD_complete_full`), so the fallback that puts coercions under a member's lambda is never needed
+and `unify_grp` returns the members unchanged. No named premise and no DECISION NEEDED. The conversion's case (`cv_letrec`)
+is `cv_letG` with the members' derivation moving as a derivation of fields (`move_rec_fields`). Size: 1,068 lines in four new
+files, about 135 in the five extended ones. The headline list stays at 34.
+
 **What is left of statement A**, in order, with rough sizes (lines of Coq; the 7.9d to 7.9i stages ran 100 to 450 lines
 a file):
 
@@ -2702,7 +2718,7 @@ a file):
 | --- | --- | ---: |
 | Spread, `Bool` presence and absent entries | The paused absent-entry line (epic #741, P4 #756): `T_Spread`, `T_SpreadL`, `teqD`'s erasure steps, `row_Maybe` in the fragment (`pf`, `PQ`, `instQ`'s `PresI`), and the 7.8l hypotheses (`side_blocks_absent` and the others) | 3,000 or more |
 | Arithmetic on a record (#720) | The unifier sends a `Numeric` or `Quot` atom to a record and pushes the sort onto its fields and presence variables; `NoRecordArith` and `NNI` go | 800 |
-| `letrec` (`T_Letrec`) | `ctypingQ`'s rule for a function group, `infer_fields` with the tie, the generalized group; `fn_group` | 800 |
+| `letrec` (`T_Letrec`) | Done in stage 7.10a (below) | done |
 | Methods and objects (`T_Obj`, `meths_shared`) | W's method literal against the shared receiver (ADR 0034) | 600 |
 | Knots, coercions, statement B | `fold`, `unfold`, `mu`, `coerce_dec`, `unify_grp` against `T_Letrec` (section 6) | 2,500 to 3,500 |
 | `infer_complete_plain` | The statement over `typing` with exactly the surviving limits as named premises of the derivation, and the amendment | 300 |

@@ -164,6 +164,9 @@ GoatCompleteQMatch.v
 GoatCompleteLetG.v
 GoatCompleteLetH.v
 GoatCompleteQLet.v
+GoatCompleteGrp.v
+GoatCompleteQGrp.v
+GoatCompleteQLetrec.v
 GoatCompleteQ.v
 GoatCompleteBindA.v
 GoatCompleteArmA.v
@@ -174,5 +177,6 @@ GoatCompleteQAnySch.v
 GoatCompleteQAnyRen.v
 GoatCompleteQAny.v
 GoatCompleteQAnyLet.v
+GoatCompleteQAnyLetrec.v
 GoatCompleteQAnyConv.v
 GoatCompleteQAnyHead.v

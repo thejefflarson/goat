@@ -63,6 +63,8 @@ Require Import Goat.GoatCompleteQArms.
 Require Import Goat.GoatCompleteQMatch.
 Require Import Goat.GoatCompleteLetH.
 Require Import Goat.GoatCompleteQLet.
+Require Import Goat.GoatCompleteGrp.
+Require Import Goat.GoatCompleteQLetrec.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
@@ -106,6 +108,18 @@ Inductive ctypingQ : denv -> ctx -> exp -> typ -> Prop :=
          ctypingQ Dd ((x ~ gen (pin_ctx (Tmf B) Gd) (T1f B) (kf B) (rkf B)) ++ Gd)
                   (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
       ctypingQ Dd Gd (e_let e1 e2) T2
+  | CQ_Letrec : forall Dd Gd fs e2 T (Rf : atoms -> row) (kf : atoms -> sort_fn) (rkf : atoms -> rkind_fn),
+      is_fn_group fs = true ->
+      (forall B, PQ (typ_Record (Rf B))) ->
+      (forall B a, a `in` LVt Gd typ_Unit (typ_Record (Rf B)) -> a `notin` B) ->
+      (forall B r, r `in` LVr Gd typ_Unit (typ_Record (Rf B)) -> r `notin` B) ->
+      (forall B p, p `notin` dom Gd `union` fv_fields fs ->
+         ftypingQ (LEnv Dd Gd typ_Unit (typ_Record (Rf B)) (kf B) (rkf B)) ((p ~ sch_mono (typ_Record (Rf B))) ++ Gd)
+                  (open_fields_wrt_exp fs (e_fvar_f p)) (Rf B)) ->
+      (forall B x, x `notin` dom Gd `union` fv_exp e2 ->
+         ctypingQ Dd ((x ~ gen (pin_ctx typ_Unit Gd) (typ_Record (Rf B)) (kf B) (rkf B)) ++ Gd)
+                  (open_exp_wrt_exp e2 (e_fvar_f x)) T) ->
+      ctypingQ Dd Gd (e_letrec fs e2) T
   | CQ_Proj : forall Dd Gd e1 l A R, PQ A -> prf R -> EvR R ->
       ctypingQ Dd Gd e1 (typ_Record (row_Ext l A R)) -> ctypingQ Dd Gd (e_proj e1 l) A
   | CQ_Restrict : forall Dd Gd e1 l A R, PQ A -> prf R -> EvR R -> rlacksD Dd l R = true ->
@@ -136,6 +150,13 @@ Scheme ctypingQ_ind' := Induction for ctypingQ Sort Prop
   with armsQ_ind' := Induction for armsQ Sort Prop.
 Combined Scheme ctypingQ_mutind from ctypingQ_ind', ftypingQ_ind', armsQ_ind'.
 
+Lemma ftypingQ_rll : forall fs Dd Gd R, ftypingQ Dd Gd fs R -> rll (flabs fs) R.
+Proof.
+  induction fs as [|l e rest IH|l e rest IH]; intros Dd Gd R H; inversion H; subst.
+  - constructor.
+  - simpl. constructor. exact (IH _ _ _ H7).
+Qed.
+
 Theorem infer_complete_Q_mut :
   (forall Dd Gd e T, ctypingQ Dd Gd e T -> QStmt Dd Gd e T) /\
   (forall Dd Gd fs R, ftypingQ Dd Gd fs R -> QFields Dd Gd fs R) /\
@@ -159,6 +180,11 @@ Proof.
   - intros Dd Gd e1 e2 T1 T2 Hv H1 IH1 H2 IH2. exact (Q_letmono Dd Gd e1 e2 T1 T2 Hv IH1 IH2).
   - intros Dd Gd e1 e2 T2 T1f kf rkf Tmf Hg HP Hl Hv Hr H1 IH1 H2 IH2.
     exact (Q_let Dd Gd e1 e2 T2 T1f kf rkf Tmf Hg HP Hl Hv Hr IH1 IH2).
+  - intros Dd Gd fs e2 T Rf kf rkf Hfg HP Hv Hr Hf IHf Hb IHb.
+    destruct (atom_fresh (dom Gd `union` fv_fields fs)) as [p0 Hp0].
+    refine (Q_letrec Dd Gd fs e2 T Rf kf rkf Hfg HP _ Hv Hr (fun B p Hp => IHf B p Hp) (fun B x Hx => IHb B x Hx)).
+    intros B. pose proof (ftypingQ_rll _ _ _ _ (Hf B p0 Hp0)) as H0.
+    unfold open_fields_wrt_exp in H0. rewrite flabs_open in H0. exact H0.
   - intros Dd Gd e1 l A R HP HpR HER H IH. exact (Q_proj Dd Gd e1 l A R HP HpR HER IH).
   - intros Dd Gd e1 l A R HP HpR HER Hl H IH. exact (Q_restrict Dd Gd e1 l A R HP HpR HER Hl IH).
   - intros Dd Gd fs R Hno H IH. exact (Q_rec Dd Gd fs R Hno IH).
