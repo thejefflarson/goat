@@ -568,8 +568,8 @@ struct Hosted {
 
 impl Hosted {
     fn new<T>(store: &mut Store<T>) -> Result<Hosted, String> {
-        let memory = wasmtime::Memory::new(&mut *store, wasmtime::MemoryType::new(1, None))
-            .map_err(|e| e.to_string())?;
+        let ty = wasmtime::MemoryType::new(1, None).map_err(|e| e.to_string())?;
+        let memory = wasmtime::Memory::new(&mut *store, ty).map_err(|e| e.to_string())?;
         let mut cell = |init: u32| {
             let ty = wasmtime::GlobalType::new(wasmtime::ValType::I32, wasmtime::Mutability::Var);
             wasmtime::Global::new(&mut *store, ty, Val::I32(init as i32)).map_err(|e| e.to_string())

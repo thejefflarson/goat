@@ -143,3 +143,5 @@ GoatCompleteDoneQ.v
 GoatCompleteRecs.v
 GoatCompleteVarP.v
 GoatCompleteQKit.v
+GoatCompleteRewriteA.v
+GoatCompleteAbsPreds.v
