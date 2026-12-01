@@ -172,6 +172,43 @@ impl Store {
                 Some(t) => self.binds_forward(i, t),
                 None => true,
             }
+        &&& self.sc_wf()
+    }
+
+    /// A shortcut belongs to a bound variable and names a node its chain of bindings reaches.
+    /// Until a shortcut is made, none exists.
+    spec fn sc_wf(&self) -> bool {
+        &&& self.shortcut@.len() == self.binding@.len()
+        &&& forall|i: int| 0 <= i < self.shortcut@.len() ==> match #[trigger] self.shortcut@[i] {
+            Some(r) => self.id_ok(r) && match self.binding@[i] {
+                Some(next) => self.reaches(next, r),
+                None => false,
+            },
+            None => true,
+        }
+        &&& !self.shortcuts_made ==> forall|i: int|
+            0 <= i < self.shortcut@.len() ==> #[trigger] self.shortcut@[i] is None
+    }
+
+    /// `s` bindings lead from `x` to `r`.
+    spec fn walk(&self, x: NodeId, r: NodeId, s: nat) -> bool
+        decreases s,
+    {
+        if s == 0 {
+            x == r
+        } else {
+            match self.node_at(x) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) => self.walk(next, r, (s - 1) as nat),
+                    None => false,
+                },
+                _ => false,
+            }
+        }
+    }
+
+    spec fn reaches(&self, x: NodeId, r: NodeId) -> bool {
+        exists|s: nat| self.walk(x, r, s)
     }
 
     /// A bound variable has its trail entry, at the position `bound_at` names.
@@ -482,7 +519,12 @@ impl Store {
     {
         check_room(self.nodes.len());
         let id = NodeId(self.nodes.len() as u32);
+        let ghost s0 = *self;
         self.nodes.push(node);
+        proof {
+            assert(self.extends(s0));
+            s0.lemma_shortcuts_extend(self);
+        }
         id
     }
 
@@ -521,11 +563,16 @@ impl Store {
             final(self).var_count() == old(self).var_count() + 1,
     {
         check_room(self.binding.len() + 1);
+        let ghost s0 = *self;
         let var = VarId(self.binding.len() as u32);
         self.binding.push(None);
         self.bound_at.push(0);
         self.sorts.push(sort);
         self.shortcut.push(None);
+        proof {
+            assert(self.extends(s0));
+            s0.lemma_shortcuts_extend(self);
+        }
         self.push(Node::Var(var))
     }
 
@@ -666,8 +713,25 @@ impl Store {
     {
         if self.shortcuts_made {
             let mut i = 0;
-            while i < self.shortcut.len() {
+            while i < self.shortcut.len()
+                invariant
+                    self.wf(),
+                    self.nodes@ == old(self).nodes@,
+                    self.binding@ == old(self).binding@,
+                    self.trail@ == old(self).trail@,
+                    self.sorts@ == old(self).sorts@,
+                    self.bound_at@ == old(self).bound_at@,
+                    self.shortcuts_made,
+                    0 <= i <= self.shortcut@.len(),
+                    forall|j: int| 0 <= j < i ==> #[trigger] self.shortcut@[j] is None,
+                decreases self.shortcut@.len() - i,
+            {
+                let ghost s0 = *self;
                 self.shortcut[i] = None;
+                proof {
+                    assert(self.extends(s0));
+                    s0.lemma_shortcut_clear(self, i as int);
+                }
                 i += 1;
             }
             self.shortcuts_made = false;
@@ -675,6 +739,7 @@ impl Store {
         while self.trail.len() > mark.0 as usize
             invariant
                 self.wf(),
+                !self.shortcuts_made,
                 self.nodes@ == old(self).nodes@,
                 self.binding@.len() == old(self).binding@.len(),
             decreases self.trail@.len(),
@@ -732,48 +797,139 @@ impl Store {
         proof {
             self.lemma_resolve_stuck(id);
         }
+        let ghost root = self.res(id);
+        let ghost mut k = self.lemma_res_walk(id);
         let mut cur = id;
-        loop {
+        loop
+            invariant
+                self.wf(),
+                self.contains(cur),
+                self.stuck(root),
+                root == self.res(id),
+                self.walk(cur, root, k),
+            decreases k,
+        {
             match self.nodes[cur.0 as usize] {
                 Node::Var(var) => match self.binding[var.0 as usize] {
                     Some(next) => {
-                        cur = match self.shortcut[var.0 as usize] {
+                        let nxt = match self.shortcut[var.0 as usize] {
                             Some(root) => root,
                             None => next,
+                        };
+                        proof {
+                            k = self.lemma_advance(cur, var, next, nxt, root, k);
                         }
+                        cur = nxt;
                     }
-                    None => return cur,
+                    None => {
+                        proof {
+                            self.lemma_walk_end(cur, root, k);
+                        }
+                        return cur;
+                    }
                 },
-                _ => return cur,
+                _ => {
+                    proof {
+                        self.lemma_walk_end(cur, root, k);
+                    }
+                    return cur;
+                },
             }
         }
     }
 
     /// Records a shortcut to `root`, the end of the chain that starts at `id`, on every
     /// variable along it.
-    fn compress(&mut self, id: NodeId, root: NodeId) {
+    fn compress(&mut self, id: NodeId, root: NodeId)
+        requires
+            old(self).wf(),
+            old(self).contains(id),
+            old(self).contains(root),
+            old(self).stuck(root),
+            old(self).res(id) == root,
+        ensures
+            final(self).wf(),
+            final(self).extends(*old(self)),
+            final(self).nodes@ == old(self).nodes@,
+            final(self).binding@ == old(self).binding@,
+            final(self).bound_at@ == old(self).bound_at@,
+            final(self).trail@ == old(self).trail@,
+    {
+        let ghost mut k = self.lemma_res_walk(id);
         let mut cur = id;
-        while cur.0 != root.0 {
+        while cur.0 != root.0
+            invariant
+                self.wf(),
+                self.contains(cur),
+                self.contains(root),
+                self.stuck(root),
+                self.walk(cur, root, k),
+                self.extends(*old(self)),
+                self.nodes@ == old(self).nodes@,
+                self.binding@ == old(self).binding@,
+                self.bound_at@ == old(self).bound_at@,
+                self.trail@ == old(self).trail@,
+            decreases k,
+        {
             match self.nodes[cur.0 as usize] {
                 Node::Var(var) => match self.binding[var.0 as usize] {
                     Some(next) => {
-                        cur = match self.shortcut[var.0 as usize] {
+                        let nxt = match self.shortcut[var.0 as usize] {
                             Some(far) => far,
                             None => next,
                         };
+                        let ghost s0 = *self;
+                        proof {
+                            self.lemma_walk_step(cur, var, next, root, k);
+                        }
                         self.shortcut[var.0 as usize] = Some(root);
                         self.shortcuts_made = true;
+                        proof {
+                            s0.lemma_shortcut_set(self, var, next, root);
+                            k = s0.lemma_advance(cur, var, next, nxt, root, k);
+                            s0.lemma_walk_mono(self, nxt, root, k);
+                        }
+                        cur = nxt;
                     }
-                    None => return,
+                    None => {
+                        proof {
+                            self.lemma_walk_end(cur, root, k);
+                        }
+                        return ;
+                    }
                 },
-                _ => return,
+                _ => {
+                    proof {
+                        self.lemma_walk_end(cur, root, k);
+                    }
+                    return ;
+                },
             }
         }
     }
 
-    fn resolve_compress(&mut self, id: NodeId) -> NodeId {
+    fn resolve_compress(&mut self, id: NodeId) -> (r: NodeId)
+        requires
+            old(self).wf(),
+            old(self).contains(id),
+        ensures
+            final(self).wf(),
+            final(self).extends(*old(self)),
+            final(self).contains(r),
+            r == old(self).res(id),
+            r == final(self).res(id),
+            final(self).stuck(r),
+            final(self).nodes@ == old(self).nodes@,
+            final(self).binding@ == old(self).binding@,
+            final(self).bound_at@ == old(self).bound_at@,
+            final(self).trail@ == old(self).trail@,
+    {
         let root = self.resolve(id);
+        let ghost s0 = *self;
         self.compress(id, root);
+        proof {
+            s0.lemma_res_frame(self, id);
+        }
         root
     }
 
@@ -830,7 +986,11 @@ impl Store {
         let ghost a_in = a;
         let ghost b_in = b;
         let a = self.resolve_compress(a);
+        let ghost s1 = *self;
         let b = self.resolve_compress(b);
+        proof {
+            s0.lemma_res_frame(&s1, b_in);
+        }
         if a.0 == b.0 {
             proof {
                 s0.lemma_den_res(self, a_in, fuel as nat);
@@ -1058,9 +1218,14 @@ impl Store {
             }
         }
         check_room(self.trail.len());
+        let ghost s0 = *self;
         self.bound_at[var.0 as usize] = self.trail.len() as u32;
         self.binding[var.0 as usize] = Some(ty);
         self.trail.push(TrailEntry::Bound(var));
+        proof {
+            assert(self.extends(s0));
+            s0.lemma_shortcuts_extend(self);
+        }
         Ok(())
     }
 
@@ -1128,8 +1293,13 @@ impl Store {
             Node::Var(w) => {
                 if matches!(self.sort(w), Sort::Any) {
                     check_room(self.trail.len());
+                    let ghost s0 = *self;
                     self.sorts[w.0 as usize] = Sort::Eq;
                     self.trail.push(TrailEntry::MadeEq(w));
+                    proof {
+                        assert(self.extends(s0));
+                        s0.lemma_shortcuts_extend(self);
+                    }
                 }
                 Ok(())
             }
@@ -1358,6 +1528,302 @@ impl Store {
         self.lemma_resolve_contains(id, self.var_count() + 1);
         self.lemma_resolve_short(id);
         self.lemma_resolve_stable(id, self.var_count(), self.var_count() + 1);
+    }
+
+    /// A stuck node has no bindings to follow.
+    proof fn lemma_walk_end(&self, x: NodeId, r: NodeId, s: nat)
+        requires
+            self.stuck(x),
+            self.walk(x, r, s),
+        ensures
+            s == 0,
+            x == r,
+    {
+    }
+
+    /// A walk from a bound variable towards a stuck node takes at least one binding.
+    proof fn lemma_walk_step(&self, cur: NodeId, var: VarId, next: NodeId, root: NodeId, k: nat)
+        requires
+            self.walk(cur, root, k),
+            self.stuck(root),
+            self.node_at(cur) == Node::Var(var),
+            self.binding_at(var) == Some(next),
+        ensures
+            k > 0,
+            self.walk(next, root, (k - 1) as nat),
+            self.reaches(next, root),
+    {
+        assert(self.walk(next, root, (k - 1) as nat));
+    }
+
+    /// Two walks from one node: the shorter one ends on the longer one's path.
+    proof fn lemma_walk_split(&self, x: NodeId, a: NodeId, s: nat, b: NodeId, t: nat)
+        requires
+            self.walk(x, a, s),
+            self.walk(x, b, t),
+            s <= t,
+        ensures
+            self.walk(a, b, (t - s) as nat),
+        decreases s,
+    {
+        if s > 0 {
+            match self.node_at(x) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) => self.lemma_walk_split(next, a, (s - 1) as nat, b, (t - 1) as nat),
+                    None => {},
+                },
+                _ => {},
+            }
+        }
+    }
+
+    proof fn lemma_walk_mono(&self, newer: &Store, x: NodeId, r: NodeId, s: nat)
+        requires
+            self.wf(),
+            newer.extends(*self),
+            self.contains(x),
+            self.walk(x, r, s),
+        ensures
+            newer.walk(x, r, s),
+        decreases s,
+    {
+        if s > 0 {
+            assert(self.node_ok(self.node_at(x)));
+            match self.node_at(x) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) => {
+                        assert(newer.node_at(x) == self.node_at(x));
+                        assert(newer.binding_at(v) == Some(next));
+                        self.lemma_walk_mono(newer, next, r, (s - 1) as nat);
+                    },
+                    None => {},
+                },
+                _ => {},
+            }
+        }
+    }
+
+    /// `newer` has the shortcuts of `self`, or none, on top of bindings that only grew.
+    proof fn lemma_shortcuts_extend(&self, newer: &Store)
+        requires
+            self.wf(),
+            newer.extends(*self),
+            newer.shortcut@.len() == newer.binding@.len(),
+            forall|i: int|
+                0 <= i < self.shortcut@.len() ==> #[trigger] newer.shortcut@[i] == self.shortcut@[i],
+            forall|i: int|
+                self.shortcut@.len() <= i < newer.shortcut@.len() ==> #[trigger] newer.shortcut@[i] is None,
+            newer.shortcuts_made == self.shortcuts_made,
+        ensures
+            newer.sc_wf(),
+    {
+        assert forall|i: int| 0 <= i < newer.shortcut@.len() implies match #[trigger] newer.shortcut@[i] {
+            Some(r) => newer.id_ok(r) && match newer.binding@[i] {
+                Some(next) => newer.reaches(next, r),
+                None => false,
+            },
+            None => true,
+        } by {
+            if i < self.shortcut@.len() {
+                if let Some(r) = self.shortcut@[i] {
+                    let next = self.binding@[i].unwrap();
+                    let s = choose|s: nat| self.walk(next, r, s);
+                    assert(self.id_ok(next));
+                    self.lemma_walk_mono(newer, next, r, s);
+                    assert(newer.walk(next, r, s));
+                }
+            }
+        }
+    }
+
+    /// Setting one shortcut, to a node its variable's chain reaches, keeps the shortcuts well formed.
+    proof fn lemma_shortcut_set(&self, newer: &Store, var: VarId, next: NodeId, root: NodeId)
+        requires
+            self.wf(),
+            newer.extends(*self),
+            self.var_ok(var),
+            self.binding_at(var) == Some(next),
+            self.id_ok(root),
+            self.reaches(next, root),
+            newer.binding@ == self.binding@,
+            newer.shortcut@ == self.shortcut@.update(var.0 as int, Some(root)),
+            newer.shortcuts_made,
+        ensures
+            newer.sc_wf(),
+    {
+        assert forall|i: int| 0 <= i < newer.shortcut@.len() implies match #[trigger] newer.shortcut@[i] {
+            Some(r) => newer.id_ok(r) && match newer.binding@[i] {
+                Some(nx) => newer.reaches(nx, r),
+                None => false,
+            },
+            None => true,
+        } by {
+            if let Some(r) = newer.shortcut@[i] {
+                if i == var.0 as int {
+                    let s = choose|s: nat| self.walk(next, root, s);
+                    assert(self.id_ok(next));
+                    self.lemma_walk_mono(newer, next, root, s);
+                    assert(newer.walk(next, root, s));
+                } else {
+                    let nx = self.binding@[i].unwrap();
+                    let s = choose|s: nat| self.walk(nx, r, s);
+                    assert(self.id_ok(nx));
+                    self.lemma_walk_mono(newer, nx, r, s);
+                    assert(newer.walk(nx, r, s));
+                }
+            }
+        }
+    }
+
+    /// Dropping one shortcut keeps the shortcuts well formed.
+    proof fn lemma_shortcut_clear(&self, newer: &Store, i: int)
+        requires
+            self.wf(),
+            newer.extends(*self),
+            newer.binding@ == self.binding@,
+            newer.shortcut@ == self.shortcut@.update(i, None),
+            newer.shortcuts_made == self.shortcuts_made,
+        ensures
+            newer.sc_wf(),
+    {
+        assert forall|j: int| 0 <= j < newer.shortcut@.len() implies match #[trigger] newer.shortcut@[j] {
+            Some(r) => newer.id_ok(r) && match newer.binding@[j] {
+                Some(nx) => newer.reaches(nx, r),
+                None => false,
+            },
+            None => true,
+        } by {
+            if let Some(r) = newer.shortcut@[j] {
+                let nx = self.binding@[j].unwrap();
+                let s = choose|s: nat| self.walk(nx, r, s);
+                assert(self.id_ok(nx));
+                self.lemma_walk_mono(newer, nx, r, s);
+                assert(newer.walk(nx, r, s));
+            }
+        }
+    }
+
+    /// One step of `resolve` or `compress`: through a shortcut when there is one, else
+    /// through the binding. Either way the walk to `root` gets shorter.
+    proof fn lemma_advance(
+        &self,
+        cur: NodeId,
+        var: VarId,
+        next: NodeId,
+        nxt: NodeId,
+        root: NodeId,
+        k: nat,
+    ) -> (k2: nat)
+        requires
+            self.wf(),
+            self.contains(cur),
+            self.walk(cur, root, k),
+            self.stuck(root),
+            self.node_at(cur) == Node::Var(var),
+            self.binding_at(var) == Some(next),
+            nxt == match self.shortcut@[var.0 as int] {
+                Some(far) => far,
+                None => next,
+            },
+        ensures
+            self.contains(nxt),
+            self.walk(nxt, root, k2),
+            k2 < k,
+    {
+        self.lemma_walk_step(cur, var, next, root, k);
+        assert(self.node_ok(self.node_at(cur)));
+        assert(self.id_ok(next));
+        match self.shortcut@[var.0 as int] {
+            Some(far) => {
+                let s = choose|s: nat| self.walk(next, far, s);
+                if s <= (k - 1) as nat {
+                    self.lemma_walk_split(next, far, s, root, (k - 1) as nat);
+                    ((k - 1) as nat - s) as nat
+                } else {
+                    self.lemma_walk_split(next, root, (k - 1) as nat, far, s);
+                    self.lemma_walk_end(root, far, (s - (k - 1)) as nat);
+                    0
+                }
+            },
+            None => (k - 1) as nat,
+        }
+    }
+
+    /// `steps` resolution steps from `id` follow `steps` or fewer bindings.
+    proof fn lemma_resolve_spec_walk(&self, id: NodeId, steps: nat) -> (k: nat)
+        requires
+            self.wf(),
+            self.contains(id),
+        ensures
+            self.walk(id, self.resolve_spec(id, self.now(), steps), k),
+        decreases steps,
+    {
+        if steps == 0 {
+            0
+        } else {
+            assert(self.node_ok(self.node_at(id)));
+            match self.node_at(id) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) if self.bound_at_pos(v) < self.now().0 as int => {
+                        assert(self.id_ok(next));
+                        let k1 = self.lemma_resolve_spec_walk(next, (steps - 1) as nat);
+                        k1 + 1
+                    },
+                    _ => 0,
+                },
+                _ => 0,
+            }
+        }
+    }
+
+    proof fn lemma_res_walk(&self, id: NodeId) -> (k: nat)
+        requires
+            self.wf(),
+            self.contains(id),
+        ensures
+            self.walk(id, self.res(id), k),
+    {
+        self.lemma_resolve_spec_walk(id, self.binding@.len() + 1)
+    }
+
+    proof fn lemma_resolve_spec_frame(&self, other: &Store, id: NodeId, mark: Mark, s: nat)
+        requires
+            self.nodes@ == other.nodes@,
+            self.binding@ == other.binding@,
+            self.bound_at@ == other.bound_at@,
+        ensures
+            self.resolve_spec(id, mark, s) == other.resolve_spec(id, mark, s),
+        decreases s,
+    {
+        if s > 0 {
+            match self.node_at(id) {
+                Node::Var(v) => match self.binding_at(v) {
+                    Some(next) if self.bound_at_pos(v) < mark.0 as int => {
+                        self.lemma_resolve_spec_frame(other, next, mark, (s - 1) as nat);
+                    },
+                    _ => {},
+                },
+                _ => {},
+            }
+        }
+    }
+
+    /// Resolution reads only the nodes, the bindings, their times and the trail length.
+    proof fn lemma_res_frame(&self, other: &Store, id: NodeId)
+        requires
+            self.nodes@ == other.nodes@,
+            self.binding@ == other.binding@,
+            self.bound_at@ == other.bound_at@,
+            self.trail@ == other.trail@,
+        ensures
+            self.res(id) == other.res(id),
+    {
+        self.lemma_resolve_spec_frame(
+            other,
+            id,
+            Mark(self.trail@.len() as u32),
+            self.binding@.len() + 1,
+        );
     }
 
     proof fn lemma_extends_trans(&self, mid: &Store, newest: &Store)
