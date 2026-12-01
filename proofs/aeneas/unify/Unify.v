@@ -404,7 +404,7 @@ mkStore_t {
 .
 
 (** [goat_unify::check_room]:
-    Source: 'unify/src/lib.rs', lines 488:0-494:1 *)
+    Source: 'unify/src/lib.rs', lines 495:0-501:1 *)
 Definition check_room (len : usize) : result unit :=
   i <- scalar_cast U32 Usize core_num_U32_MAX;
   room <- if len s< i then Ok (Some tt) else Ok None;
@@ -412,7 +412,7 @@ Definition check_room (len : usize) : result unit :=
 .
 
 (** [goat_unify::sort_fields]: loop body 1:
-    Source: 'unify/src/lib.rs', lines 1:0-504:9 *)
+    Source: 'unify/src/lib.rs', lines 1:0-548:9 *)
 Definition sort_fields_loop0_loop0_body
   (n : nat) (fields : alloc_vec_Vec Field_t) (f : Field_t) (j : usize) :
   result (control_flow ((alloc_vec_Vec Field_t) * Field_t * usize)
@@ -453,7 +453,7 @@ Definition sort_fields_loop0_loop0_body
 .
 
 (** [goat_unify::sort_fields]: loop 1:
-    Source: 'unify/src/lib.rs', lines 1:0-504:9 *)
+    Source: 'unify/src/lib.rs', lines 1:0-548:9 *)
 Definition sort_fields_loop0_loop0
   (n : nat) (fields : alloc_vec_Vec Field_t) (f : Field_t) (j : usize) :
   result ((alloc_vec_Vec Field_t) * Field_t * usize)
@@ -465,7 +465,7 @@ Definition sort_fields_loop0_loop0
 .
 
 (** [goat_unify::sort_fields]: loop body 0:
-    Source: 'unify/src/lib.rs', lines 1:0-507:5 *)
+    Source: 'unify/src/lib.rs', lines 1:0-551:5 *)
 Definition sort_fields_loop0_body
   (n : nat) (fields : alloc_vec_Vec Field_t) (i : usize) :
   result (control_flow ((alloc_vec_Vec Field_t) * usize) (alloc_vec_Vec
@@ -490,7 +490,7 @@ Definition sort_fields_loop0_body
 .
 
 (** [goat_unify::sort_fields]: loop 0:
-    Source: 'unify/src/lib.rs', lines 1:0-507:5 *)
+    Source: 'unify/src/lib.rs', lines 1:0-551:5 *)
 Definition sort_fields_loop0
   (n : nat) (fields : alloc_vec_Vec Field_t) (i : usize) :
   result (alloc_vec_Vec Field_t)
@@ -502,16 +502,14 @@ Definition sort_fields_loop0
 .
 
 (** [goat_unify::sort_fields]:
-    Source: 'unify/src/lib.rs', lines 496:0-509:1 *)
+    Source: 'unify/src/lib.rs', lines 516:0-553:1 *)
 Definition sort_fields
-  (n : nat) (fields : alloc_vec_Vec Field_t) :
-  result (alloc_vec_Vec Field_t)
-  :=
-  sort_fields_loop0 n fields 1%usize
+  (n : nat) (input : alloc_vec_Vec Field_t) : result (alloc_vec_Vec Field_t) :=
+  sort_fields_loop0 n input 1%usize
 .
 
 (** [goat_unify::{goat_unify::Store}::new]:
-    Source: 'unify/src/lib.rs', lines 518:4-533:5
+    Source: 'unify/src/lib.rs', lines 562:4-577:5
     Visibility: public *)
 Definition store_new : result Store_t :=
   let y := array_to_slice (mk_array 2%usize [ Node_PresYes; Node_PresNo ]) in
@@ -531,21 +529,21 @@ Definition store_new : result Store_t :=
 .
 
 (** [goat_unify::{impl core::default::Default for goat_unify::Store}::default]:
-    Source: 'unify/src/lib.rs', lines 512:4-514:5
+    Source: 'unify/src/lib.rs', lines 556:4-558:5
     Visibility: public *)
 Definition Store_Insts_CoreDefaultDefault_default : result Store_t :=
   store_new
 .
 
 (** Trait implementation: [goat_unify::{impl core::default::Default for goat_unify::Store}]
-    Source: 'unify/src/lib.rs', lines 511:0-515:1 *)
+    Source: 'unify/src/lib.rs', lines 555:0-559:1 *)
 Definition Store_Insts_CoreDefaultDefault : core_default_Default_t Store_t
   := {|
   core_default_Default_t_default := Store_Insts_CoreDefaultDefault_default;
 |}.
 
 (** [goat_unify::{goat_unify::Store}::push]:
-    Source: 'unify/src/lib.rs', lines 535:4-560:5 *)
+    Source: 'unify/src/lib.rs', lines 579:4-604:5 *)
 Definition store_push
   (self : Store_t) (node : Node_t) : result (NodeId_t * Store_t) :=
   let i := alloc_vec_Vec_len self.(store_nodes) in
@@ -568,7 +566,7 @@ Definition store_push
 .
 
 (** [goat_unify::{goat_unify::Store}::node]:
-    Source: 'unify/src/lib.rs', lines 562:4-571:5
+    Source: 'unify/src/lib.rs', lines 606:4-615:5
     Visibility: public *)
 Definition store_node (self : Store_t) (id : NodeId_t) : result Node_t :=
   i <- scalar_cast U32 Usize id;
@@ -577,7 +575,7 @@ Definition store_node (self : Store_t) (id : NodeId_t) : result Node_t :=
 .
 
 (** [goat_unify::{goat_unify::Store}::sort]:
-    Source: 'unify/src/lib.rs', lines 573:4-581:5
+    Source: 'unify/src/lib.rs', lines 617:4-625:5
     Visibility: public *)
 Definition store_sort (self : Store_t) (var : VarId_t) : result Sort_t :=
   i <- scalar_cast U32 Usize var;
@@ -586,7 +584,7 @@ Definition store_sort (self : Store_t) (var : VarId_t) : result Sort_t :=
 .
 
 (** [goat_unify::{goat_unify::Store}::fresh_var]:
-    Source: 'unify/src/lib.rs', lines 583:4-608:5
+    Source: 'unify/src/lib.rs', lines 627:4-652:5
     Visibility: public *)
 Definition store_fresh_var
   (self : Store_t) (sort : Sort_t) : result (NodeId_t * Store_t) :=
@@ -614,7 +612,7 @@ Definition store_fresh_var
 .
 
 (** [goat_unify::{goat_unify::Store}::base]:
-    Source: 'unify/src/lib.rs', lines 610:4-620:5
+    Source: 'unify/src/lib.rs', lines 654:4-664:5
     Visibility: public *)
 Definition store_base
   (self : Store_t) (base : Base_t) : result (NodeId_t * Store_t) :=
@@ -622,7 +620,7 @@ Definition store_base
 .
 
 (** [goat_unify::{goat_unify::Store}::fun]:
-    Source: 'unify/src/lib.rs', lines 622:4-634:5
+    Source: 'unify/src/lib.rs', lines 666:4-678:5
     Visibility: public *)
 Definition store_fun
   (self : Store_t) (arg : NodeId_t) (ret : NodeId_t) :
@@ -632,7 +630,7 @@ Definition store_fun
 .
 
 (** [goat_unify::{goat_unify::Store}::record]:
-    Source: 'unify/src/lib.rs', lines 636:4-647:5
+    Source: 'unify/src/lib.rs', lines 680:4-691:5
     Visibility: public *)
 Definition store_record
   (self : Store_t) (row : NodeId_t) : result (NodeId_t * Store_t) :=
@@ -640,28 +638,28 @@ Definition store_record
 .
 
 (** [goat_unify::{goat_unify::Store}::row_empty]:
-    Source: 'unify/src/lib.rs', lines 649:4-659:5
+    Source: 'unify/src/lib.rs', lines 693:4-703:5
     Visibility: public *)
 Definition store_row_empty (self : Store_t) : result (NodeId_t * Store_t) :=
   store_push self Node_RowEmpty
 .
 
 (** [goat_unify::{goat_unify::Store}::pres_yes]:
-    Source: 'unify/src/lib.rs', lines 661:4-669:5
+    Source: 'unify/src/lib.rs', lines 705:4-713:5
     Visibility: public *)
 Definition store_pres_yes (self : Store_t) : result NodeId_t :=
   Ok self.(store_yes)
 .
 
 (** [goat_unify::{goat_unify::Store}::pres_no]:
-    Source: 'unify/src/lib.rs', lines 671:4-679:5
+    Source: 'unify/src/lib.rs', lines 715:4-723:5
     Visibility: public *)
 Definition store_pres_no (self : Store_t) : result NodeId_t :=
   Ok self.(store_no)
 .
 
 (** [goat_unify::{goat_unify::Store}::row_cons]:
-    Source: 'unify/src/lib.rs', lines 681:4-694:5
+    Source: 'unify/src/lib.rs', lines 725:4-738:5
     Visibility: public *)
 Definition store_row_cons
   (self : Store_t) (label : Label_t) (ty : NodeId_t) (pres : NodeId_t)
@@ -672,7 +670,7 @@ Definition store_row_cons
 .
 
 (** [goat_unify::{goat_unify::Store}::row_field]:
-    Source: 'unify/src/lib.rs', lines 697:4-710:5
+    Source: 'unify/src/lib.rs', lines 741:4-754:5
     Visibility: public *)
 Definition store_row_field
   (self : Store_t) (label : Label_t) (ty : NodeId_t) (rest : NodeId_t) :
@@ -682,7 +680,7 @@ Definition store_row_field
 .
 
 (** [goat_unify::{goat_unify::Store}::row_maybe]:
-    Source: 'unify/src/lib.rs', lines 713:4-725:5
+    Source: 'unify/src/lib.rs', lines 757:4-769:5
     Visibility: public *)
 Definition store_row_maybe
   (self : Store_t) (label : Label_t) (ty : NodeId_t) (rest : NodeId_t) :
@@ -694,7 +692,7 @@ Definition store_row_maybe
 .
 
 (** [goat_unify::{goat_unify::Store}::mark]:
-    Source: 'unify/src/lib.rs', lines 727:4-734:5
+    Source: 'unify/src/lib.rs', lines 771:4-778:5
     Visibility: public *)
 Definition store_mark (self : Store_t) : result Mark_t :=
   let i := alloc_vec_Vec_len self.(store_trail) in
@@ -703,7 +701,7 @@ Definition store_mark (self : Store_t) : result Mark_t :=
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]: loop body 0:
-    Source: 'unify/src/lib.rs', lines 747:12-767:13
+    Source: 'unify/src/lib.rs', lines 791:12-811:13
     Visibility: public *)
 Definition store_rollback_loop0_body
   (n : nat) (v : alloc_vec_Vec (option NodeId_t)) (i : usize) :
@@ -724,7 +722,7 @@ Definition store_rollback_loop0_body
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]: loop 0:
-    Source: 'unify/src/lib.rs', lines 747:12-767:13
+    Source: 'unify/src/lib.rs', lines 791:12-811:13
     Visibility: public *)
 Definition store_rollback_loop0
   (n : nat) (v : alloc_vec_Vec (option NodeId_t)) (i : usize) :
@@ -737,7 +735,7 @@ Definition store_rollback_loop0
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]: loop body 1:
-    Source: 'unify/src/lib.rs', lines 770:8-783:9
+    Source: 'unify/src/lib.rs', lines 814:8-827:9
     Visibility: public *)
 Definition store_rollback_loop1_body
   (n : nat) (v : alloc_vec_Vec (option NodeId_t)) (v1 : alloc_vec_Vec Sort_t)
@@ -778,7 +776,7 @@ Definition store_rollback_loop1_body
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]: loop 1:
-    Source: 'unify/src/lib.rs', lines 770:8-783:9
+    Source: 'unify/src/lib.rs', lines 814:8-827:9
     Visibility: public *)
 Definition store_rollback_loop1
   (n : nat) (v : alloc_vec_Vec (option NodeId_t)) (v1 : alloc_vec_Vec Sort_t)
@@ -793,7 +791,7 @@ Definition store_rollback_loop1
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]: loop body 2:
-    Source: 'unify/src/lib.rs', lines 770:8-783:9
+    Source: 'unify/src/lib.rs', lines 814:8-827:9
     Visibility: public *)
 Definition store_rollback_loop2_body
   (n : nat) (v : alloc_vec_Vec (option NodeId_t)) (v1 : alloc_vec_Vec Sort_t)
@@ -834,7 +832,7 @@ Definition store_rollback_loop2_body
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]: loop 2:
-    Source: 'unify/src/lib.rs', lines 770:8-783:9
+    Source: 'unify/src/lib.rs', lines 814:8-827:9
     Visibility: public *)
 Definition store_rollback_loop2
   (n : nat) (v : alloc_vec_Vec (option NodeId_t)) (v1 : alloc_vec_Vec Sort_t)
@@ -849,7 +847,7 @@ Definition store_rollback_loop2
 .
 
 (** [goat_unify::{goat_unify::Store}::rollback]:
-    Source: 'unify/src/lib.rs', lines 737:4-784:5
+    Source: 'unify/src/lib.rs', lines 781:4-828:5
     Visibility: public *)
 Definition store_rollback
   (n : nat) (self : Store_t) (mark : Mark_t) : result Store_t :=
@@ -892,7 +890,7 @@ Definition store_rollback
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve_at]: loop body 0:
-    Source: 'unify/src/lib.rs', lines 1:0-817:5
+    Source: 'unify/src/lib.rs', lines 1:0-861:5
     Visibility: public *)
 Definition store_resolve_at_loop_body
   (n : nat) (self : Store_t) (mark : Mark_t) (cur : NodeId_t) (steps : usize) :
@@ -934,7 +932,7 @@ Definition store_resolve_at_loop_body
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve_at]: loop 0:
-    Source: 'unify/src/lib.rs', lines 1:0-817:5
+    Source: 'unify/src/lib.rs', lines 1:0-861:5
     Visibility: public *)
 Definition store_resolve_at_loop
   (n : nat) (self : Store_t) (mark : Mark_t) (cur : NodeId_t) (steps : usize) :
@@ -947,7 +945,7 @@ Definition store_resolve_at_loop
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve_at]:
-    Source: 'unify/src/lib.rs', lines 788:4-817:5
+    Source: 'unify/src/lib.rs', lines 832:4-861:5
     Visibility: public *)
 Definition store_resolve_at
   (n : nat) (self : Store_t) (id : NodeId_t) (mark : Mark_t) :
@@ -957,7 +955,7 @@ Definition store_resolve_at
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve]: loop body 0:
-    Source: 'unify/src/lib.rs', lines 834:8-870:5
+    Source: 'unify/src/lib.rs', lines 878:8-914:5
     Visibility: public *)
 Definition store_resolve_loop_body
   (n : nat) (self : Store_t) (cur : NodeId_t) :
@@ -992,7 +990,7 @@ Definition store_resolve_loop_body
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve]: loop 0:
-    Source: 'unify/src/lib.rs', lines 834:8-870:5
+    Source: 'unify/src/lib.rs', lines 878:8-914:5
     Visibility: public *)
 Definition store_resolve_loop
   (n : nat) (self : Store_t) (cur : NodeId_t) : result u32 :=
@@ -1002,7 +1000,7 @@ Definition store_resolve_loop
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve]:
-    Source: 'unify/src/lib.rs', lines 819:4-870:5
+    Source: 'unify/src/lib.rs', lines 863:4-914:5
     Visibility: public *)
 Definition store_resolve
   (n : nat) (self : Store_t) (id : NodeId_t) : result NodeId_t :=
@@ -1010,7 +1008,7 @@ Definition store_resolve
 .
 
 (** [goat_unify::{goat_unify::Store}::compress]: loop body 0:
-    Source: 'unify/src/lib.rs', lines 1:0-940:5 *)
+    Source: 'unify/src/lib.rs', lines 1:0-984:5 *)
 Definition store_compress_loop_body
   (n : nat) (self : Store_t) (root : NodeId_t) (cur : NodeId_t) :
   result (control_flow (Store_t * NodeId_t * NodeId_t) Store_t)
@@ -1064,7 +1062,7 @@ Definition store_compress_loop_body
 .
 
 (** [goat_unify::{goat_unify::Store}::compress]: loop 0:
-    Source: 'unify/src/lib.rs', lines 1:0-940:5 *)
+    Source: 'unify/src/lib.rs', lines 1:0-984:5 *)
 Definition store_compress_loop
   (n : nat) (self : Store_t) (root : NodeId_t) (cur : NodeId_t) :
   result Store_t
@@ -1076,7 +1074,7 @@ Definition store_compress_loop
 .
 
 (** [goat_unify::{goat_unify::Store}::compress]:
-    Source: 'unify/src/lib.rs', lines 874:4-940:5 *)
+    Source: 'unify/src/lib.rs', lines 918:4-984:5 *)
 Definition store_compress
   (n : nat) (self : Store_t) (id : NodeId_t) (root : NodeId_t) :
   result Store_t
@@ -1085,7 +1083,7 @@ Definition store_compress
 .
 
 (** [goat_unify::{goat_unify::Store}::resolve_compress]:
-    Source: 'unify/src/lib.rs', lines 942:4-965:5 *)
+    Source: 'unify/src/lib.rs', lines 986:4-1009:5 *)
 Definition store_resolve_compress
   (n : nat) (self : Store_t) (id : NodeId_t) : result (NodeId_t * Store_t) :=
   root <- store_resolve n self id;
@@ -1094,7 +1092,7 @@ Definition store_resolve_compress
 .
 
 (** [goat_unify::{goat_unify::Store}::require_eq]:
-    Source: 'unify/src/lib.rs', lines 1374:4-1414:5 *)
+    Source: 'unify/src/lib.rs', lines 1557:4-1597:5 *)
 Fixpoint store_require_eq
   (n : nat) (self : Store_t) (ty : NodeId_t) (fuel : u32) :
   result ((core_result_Result_t unit UnifyError_t) * Store_t)
@@ -1156,7 +1154,7 @@ Fixpoint store_require_eq
 .
 
 (** [goat_unify::{goat_unify::Store}::occurs]:
-    Source: 'unify/src/lib.rs', lines 1330:4-1355:5 *)
+    Source: 'unify/src/lib.rs', lines 1513:4-1538:5 *)
 Fixpoint store_occurs
   (n : nat) (self : Store_t) (var : VarId_t) (ty : NodeId_t) (fuel : u32) :
   result (core_result_Result_t bool UnifyError_t)
@@ -1191,7 +1189,7 @@ Fixpoint store_occurs
   end
 
 (** [goat_unify::{goat_unify::Store}::occurs_either]:
-    Source: 'unify/src/lib.rs', lines 1357:4-1371:5 *)
+    Source: 'unify/src/lib.rs', lines 1540:4-1554:5 *)
 with store_occurs_either
   (n : nat) (self : Store_t) (var : VarId_t) (a : NodeId_t) (b : NodeId_t)
   (fuel : u32) :
@@ -1210,7 +1208,7 @@ with store_occurs_either
 .
 
 (** [goat_unify::{goat_unify::Store}::bind]:
-    Source: 'unify/src/lib.rs', lines 1292:4-1328:5 *)
+    Source: 'unify/src/lib.rs', lines 1475:4-1511:5 *)
 Definition store_bind
   (n : nat) (self : Store_t) (var : VarId_t) (ty : NodeId_t) (fuel : u32) :
   result ((core_result_Result_t unit UnifyError_t) * Store_t)
@@ -1299,7 +1297,7 @@ Definition store_bind
 .
 
 (** [goat_unify::{goat_unify::Store}::row_of_fields]: loop body 0:
-    Source: 'unify/src/lib.rs', lines 1284:8-1288:9 *)
+    Source: 'unify/src/lib.rs', lines 1454:8-1471:9 *)
 Definition store_row_of_fields_loop_body
   (n : nat) (fields : alloc_vec_Vec Field_t) (self : Store_t) (row : NodeId_t)
   (i : usize) :
@@ -1318,7 +1316,7 @@ Definition store_row_of_fields_loop_body
 .
 
 (** [goat_unify::{goat_unify::Store}::row_of_fields]: loop 0:
-    Source: 'unify/src/lib.rs', lines 1284:8-1288:9 *)
+    Source: 'unify/src/lib.rs', lines 1454:8-1471:9 *)
 Definition store_row_of_fields_loop
   (n : nat) (self : Store_t) (fields : alloc_vec_Vec Field_t) (row : NodeId_t)
   (i : usize) :
@@ -1331,7 +1329,7 @@ Definition store_row_of_fields_loop
 .
 
 (** [goat_unify::{goat_unify::Store}::row_of_fields]:
-    Source: 'unify/src/lib.rs', lines 1281:4-1290:5 *)
+    Source: 'unify/src/lib.rs', lines 1442:4-1473:5 *)
 Definition store_row_of_fields
   (n : nat) (self : Store_t) (fields : alloc_vec_Vec Field_t) (tail : NodeId_t)
   :
@@ -1342,7 +1340,7 @@ Definition store_row_of_fields
 .
 
 (** [goat_unify::{goat_unify::Store}::row_fields]: loop body 0:
-    Source: 'unify/src/lib.rs', lines 1:0-1277:9 *)
+    Source: 'unify/src/lib.rs', lines 1:0-1438:9 *)
 Definition store_row_fields_loop_body
   (n : nat) (self : Store_t) (fields : alloc_vec_Vec Field_t) (cur : NodeId_t)
   (left : u32) :
@@ -1372,7 +1370,7 @@ Definition store_row_fields_loop_body
 .
 
 (** [goat_unify::{goat_unify::Store}::row_fields]: loop 0:
-    Source: 'unify/src/lib.rs', lines 1:0-1277:9 *)
+    Source: 'unify/src/lib.rs', lines 1:0-1438:9 *)
 Definition store_row_fields_loop
   (n : nat) (self : Store_t) (fields : alloc_vec_Vec Field_t) (cur : NodeId_t)
   (left : u32) :
@@ -1385,7 +1383,7 @@ Definition store_row_fields_loop
 .
 
 (** [goat_unify::{goat_unify::Store}::row_fields]:
-    Source: 'unify/src/lib.rs', lines 1260:4-1278:5 *)
+    Source: 'unify/src/lib.rs', lines 1409:4-1439:5 *)
 Definition store_row_fields
   (n : nat) (self : Store_t) (row : NodeId_t) (fuel : u32) :
   result (core_result_Result_t ((alloc_vec_Vec Field_t) * NodeId_t)
@@ -1395,7 +1393,7 @@ Definition store_row_fields
 .
 
 (** [goat_unify::{goat_unify::Store}::unify_unordered_rows]: loop body 1:
-    Source: 'unify/src/lib.rs', lines 1231:8-1234:9 *)
+    Source: 'unify/src/lib.rs', lines 1325:8-1339:9 *)
 Definition store_unify_unordered_rows_loop1_body
   (n : nat) (fields_a : alloc_vec_Vec Field_t) (only_a : alloc_vec_Vec Field_t)
   (i : usize) :
@@ -1415,7 +1413,7 @@ Definition store_unify_unordered_rows_loop1_body
 .
 
 (** [goat_unify::{goat_unify::Store}::unify_unordered_rows]: loop 1:
-    Source: 'unify/src/lib.rs', lines 1231:8-1234:9 *)
+    Source: 'unify/src/lib.rs', lines 1325:8-1339:9 *)
 Definition store_unify_unordered_rows_loop1
   (n : nat) (fields_a : alloc_vec_Vec Field_t) (only_a : alloc_vec_Vec Field_t)
   (i : usize) :
@@ -1428,7 +1426,7 @@ Definition store_unify_unordered_rows_loop1
 .
 
 (** [goat_unify::{goat_unify::Store}::unify_unordered_rows]: loop body 2:
-    Source: 'unify/src/lib.rs', lines 1235:8-1238:9 *)
+    Source: 'unify/src/lib.rs', lines 1340:8-1354:9 *)
 Definition store_unify_unordered_rows_loop2_body
   (n : nat) (fields_b : alloc_vec_Vec Field_t) (only_b : alloc_vec_Vec Field_t)
   (j : usize) :
@@ -1448,7 +1446,7 @@ Definition store_unify_unordered_rows_loop2_body
 .
 
 (** [goat_unify::{goat_unify::Store}::unify_unordered_rows]: loop 2:
-    Source: 'unify/src/lib.rs', lines 1235:8-1238:9 *)
+    Source: 'unify/src/lib.rs', lines 1340:8-1354:9 *)
 Definition store_unify_unordered_rows_loop2
   (n : nat) (fields_b : alloc_vec_Vec Field_t) (only_b : alloc_vec_Vec Field_t)
   (j : usize) :
@@ -1461,7 +1459,7 @@ Definition store_unify_unordered_rows_loop2
 .
 
 (** [goat_unify::{goat_unify::Store}::unify_ty]:
-    Source: 'unify/src/lib.rs', lines 1002:4-1111:5 *)
+    Source: 'unify/src/lib.rs', lines 1046:4-1155:5 *)
 Fixpoint store_unify_ty
   (n : nat) (self : Store_t) (a : NodeId_t) (b : NodeId_t) (fuel : u32) :
   result ((core_result_Result_t unit UnifyError_t) * Store_t)
@@ -1646,7 +1644,7 @@ Fixpoint store_unify_ty
   end
 
 (** [goat_unify::{goat_unify::Store}::unify_row]:
-    Source: 'unify/src/lib.rs', lines 1113:4-1154:5 *)
+    Source: 'unify/src/lib.rs', lines 1157:4-1198:5 *)
 with store_unify_row
   (n : nat) (self : Store_t) (a : NodeId_t) (b : NodeId_t) (fuel : u32) :
   result ((core_result_Result_t unit UnifyError_t) * Store_t)
@@ -1824,7 +1822,7 @@ with store_unify_row
   end
 
 (** [goat_unify::{goat_unify::Store}::unify_absent]:
-    Source: 'unify/src/lib.rs', lines 1157:4-1185:5 *)
+    Source: 'unify/src/lib.rs', lines 1201:4-1229:5 *)
 with store_unify_absent
   (n : nat) (self : Store_t) (label : Label_t) (pres : NodeId_t)
   (rest : NodeId_t) (row : NodeId_t) (fuel : u32) :
@@ -1864,7 +1862,7 @@ with store_unify_absent
   end
 
 (** [goat_unify::{goat_unify::Store}::unify_unordered_rows]: loop 0:
-    Source: 'unify/src/lib.rs', lines 1:0-1227:9 *)
+    Source: 'unify/src/lib.rs', lines 1:0-1321:9 *)
 with store_unify_unordered_rows_loop0
   (n0 : nat) (failure : option UnifyError_t) (self : Store_t) (fuel : u32)
   (fields_a : alloc_vec_Vec Field_t) (fields_b : alloc_vec_Vec Field_t)
@@ -1883,7 +1881,7 @@ with store_unify_unordered_rows_loop0
   end
 
 (** [goat_unify::{goat_unify::Store}::unify_unordered_rows]: loop body 0:
-    Source: 'unify/src/lib.rs', lines 1:0-1227:9 *)
+    Source: 'unify/src/lib.rs', lines 1:0-1321:9 *)
 with store_unify_unordered_rows_loop0_body
   (n0 : nat) (fuel : u32) (fields_a : alloc_vec_Vec Field_t)
   (fields_b : alloc_vec_Vec Field_t) (failure : option UnifyError_t)
@@ -1917,14 +1915,14 @@ with store_unify_unordered_rows_loop0_body
         then (
           i5 <- u32_sub fuel 1%u32;
           p <- store_unify_ty n self x.(field_ty) y.(field_ty) i5;
-          let (r, self1) := p in
+          let (first, self1) := p in
           p1 <-
-            match r with
+            match first with
             | Core_result_Result_Ok _ =>
               p2 <- store_unify_ty n self1 x.(field_pres) y.(field_pres) i5;
-              let (r1, self2) := p2 in
+              let (second, self2) := p2 in
               o <-
-                match r1 with
+                match second with
                 | Core_result_Result_Ok _ => Ok None
                 | Core_result_Result_Err e => Ok (Some e)
                 end;
@@ -1964,7 +1962,7 @@ with store_unify_unordered_rows_loop0_body
   end
 
 (** [goat_unify::{goat_unify::Store}::unify_unordered_rows]:
-    Source: 'unify/src/lib.rs', lines 1189:4-1257:5 *)
+    Source: 'unify/src/lib.rs', lines 1233:4-1406:5 *)
 with store_unify_unordered_rows
   (n : nat) (self : Store_t) (a : NodeId_t) (b : NodeId_t) (fuel : u32) :
   result ((core_result_Result_t unit UnifyError_t) * Store_t)
@@ -2183,7 +2181,7 @@ with store_unify_unordered_rows
 .
 
 (** [goat_unify::{goat_unify::Store}::unify_with_fuel]:
-    Source: 'unify/src/lib.rs', lines 980:4-1000:5
+    Source: 'unify/src/lib.rs', lines 1024:4-1044:5
     Visibility: public *)
 Definition store_unify_with_fuel
   (n : nat) (self : Store_t) (a : NodeId_t) (b : NodeId_t) (fuel : u32) :
@@ -2201,7 +2199,7 @@ Definition store_unify_with_fuel
 .
 
 (** [goat_unify::{goat_unify::Store}::unify]:
-    Source: 'unify/src/lib.rs', lines 967:4-978:5
+    Source: 'unify/src/lib.rs', lines 1011:4-1022:5
     Visibility: public *)
 Definition store_unify
   (n : nat) (self : Store_t) (a : NodeId_t) (b : NodeId_t) :
