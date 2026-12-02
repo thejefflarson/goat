@@ -147,6 +147,22 @@ Qed.
 Definition RowSorts (s : scheme) : Prop :=
   forall r, r `in` s_rq s -> rk_sort (s_rk s r) = k_Any \/ rk_sort (s_rk s r) = k_Eq.
 
+Definition RowSortsW (s : scheme) : Prop :=
+  forall r, r `in` s_rq s -> RowSort (rk_sort (s_rk s r)).
+
+Definition NRS (s : scheme) : Prop :=
+  forall r, r `in` s_rq s -> ~ NQ (rk_sort (s_rk s r)).
+
+Lemma RowSorts_split : forall s, RowSorts s <-> RowSortsW s /\ NRS s.
+Proof.
+  intros s. split.
+  - intros H. split; intros r Hr; specialize (H r Hr).
+    + destruct H as [E|E]; rewrite E; [ left | right; left ]; reflexivity.
+    + destruct H as [E|E]; rewrite E; intros [F|F]; discriminate F.
+  - intros [Hw Hn] r Hr. destruct (Hw r Hr) as [E|[E|E]]; [ left; exact E | right; exact E | ].
+    exfalso. exact (Hn r Hr E).
+Qed.
+
 Definition NNI (s : scheme) (st : tsub) : Prop :=
   forall a, a `in` s_tq s -> NQ (s_sk s a) -> forall R, st a <> typ_Record R.
 
