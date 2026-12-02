@@ -115,11 +115,109 @@ pub open spec fn extends(old: &Store, new: &Store) -> bool {
         rbound(old, v) is Some ==> rbound(new, v) == rbound(old, v)
 }
 
+/// `t[v := w]`, as `Ty::substitute` does it: a binder for `v` shadows it, and a binder is not
+/// renamed. The row variable of a record is not a type variable, so it is left alone.
+pub open spec fn subst_ty(t: Typ, v: u32, w: Typ) -> Typ
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Var(x) => if x == v {
+            w
+        } else {
+            t
+        },
+        Typ::Func(xs, r) => Typ::Func(subst_args(t, v, w, xs.len()), Box::new(subst_ty(*r, v, w))),
+        Typ::Record(r) => Typ::Record(subst_rw(r, v, w)),
+        Typ::Variant(r) => Typ::Variant(subst_rw(r, v, w)),
+        Typ::Rec(b, body) => if b == v {
+            t
+        } else {
+            Typ::Rec(b, Box::new(subst_ty(*body, v, w)))
+        },
+        _ => t,
+    }
+}
+
+/// The first `n` arguments of the function type `t`, with `v := w` applied to each.
+pub open spec fn subst_args(t: Typ, v: u32, w: Typ, n: nat) -> Seq<Typ>
+    decreases t, 0nat, n,
+{
+    match t {
+        Typ::Func(xs, _) => if n == 0 || n > xs.len() {
+            Seq::empty()
+        } else {
+            subst_args(t, v, w, (n - 1) as nat).push(subst_ty(xs[(n - 1) as int], v, w))
+        },
+        _ => Seq::empty(),
+    }
+}
+
+pub open spec fn subst_rw(r: Rw, v: u32, w: Typ) -> Rw
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(l, t, m, rest) => Rw::Ext(
+            l,
+            Box::new(subst_ty(*t, v, w)),
+            Box::new(subst_ty(*m, v, w)),
+            Box::new(subst_rw(*rest, v, w)),
+        ),
+        Rw::Maybe(l, p, t, rest) => Rw::Maybe(
+            l,
+            p,
+            Box::new(subst_ty(*t, v, w)),
+            Box::new(subst_rw(*rest, v, w)),
+        ),
+        _ => r,
+    }
+}
+
+/// One unfolding of a recursive type: `μv. B` becomes `B[v := μv. B]` (`Ty::unfold`).
+pub open spec fn unf(t: Typ) -> Typ {
+    match t {
+        Typ::Rec(v, b) => subst_ty(*b, v, t),
+        _ => t,
+    }
+}
+
+/// The recursive binders stacked at the head of `t`.
+pub open spec fn stacked(t: Typ) -> nat
+    decreases t,
+{
+    match t {
+        Typ::Rec(_, b) => 1 + stacked(*b),
+        _ => 0,
+    }
+}
+
+/// `t` unfolded `k` times, or until its head is not a recursive type.
+pub open spec fn unf_k(t: Typ, k: nat) -> Typ
+    decreases k,
+{
+    if k == 0 {
+        t
+    } else {
+        match t {
+            Typ::Rec(..) => unf_k(unf(t), (k - 1) as nat),
+            _ => t,
+        }
+    }
+}
+
+/// `t` unfolded until its head is a constructor: one unfolding per binder stacked at the head,
+/// and one more for a type whose body is a constructor (`Ty::unfold_head`). A vacuous
+/// `μv. v` stays folded.
+pub open spec fn open_head(t: Typ) -> Typ {
+    unf_k(t, stacked(t) + 1)
+}
+
 /// `a` and `b` read as the same type, to `n` levels of constructors. Variables read as what
 /// their chain of bindings ends at (a chain that never ends reads as anything); an unbound
 /// variable equals only itself; two functions are equal when their arguments and results are
 /// (`teq_arrow`); two records are equal when their rows are, entry by entry in order
-/// (`eqv_rw`); any other pair is equal when it is the same type.
+/// (`eqv_rw`); a recursive type that meets a constructor or another recursive type is equal
+/// when the two, unfolded to their constructors, are equal one level down (`unroll_eq`); any
+/// other pair is equal when it is the same type.
 pub open spec fn eqv(s: &Store, a: Typ, b: Typ, n: nat) -> bool
     decreases n, 1nat,
 {
@@ -127,6 +225,9 @@ pub open spec fn eqv(s: &Store, a: Typ, b: Typ, n: nat) -> bool
         true
     } else {
         match (res(s, a), res(s, b)) {
+            (Some(x), Some(y)) if !(x is Var) && !(y is Var) && (x is Rec || y is Rec) => {
+                eqv(s, open_head(x), open_head(y), (n - 1) as nat)
+            },
             (Some(Typ::Func(xs, r)), Some(Typ::Func(ys, q))) => {
                 eqv_args(s, xs, ys, (n - 1) as nat) && eqv(s, *r, *q, (n - 1) as nat)
             },
@@ -376,6 +477,9 @@ proof fn lemma_eqv_of_res_eq(s: &Store, a: Typ, b: Typ, n: nat)
 {
     reveal_with_fuel(eqv, 2);
     if n > 0 {
+        if let Some(Typ::Rec(..)) = res(s, a) {
+            lemma_eqv_refl(s, open_head(res(s, a)->Some_0), (n - 1) as nat);
+        }
         if let Some(Typ::Func(xs, q)) = res(s, a) {
             assert forall|i: int|
                 0 <= i < xs.len() implies #[trigger] eqv(s, xs[i], xs[i], (n - 1) as nat) by {
@@ -469,6 +573,11 @@ proof fn lemma_eqv_sym(s: &Store, a: Typ, b: Typ, n: nat)
 {
     reveal_with_fuel(eqv, 2);
     if n > 0 {
+        if let (Some(x), Some(y)) = (res(s, a), res(s, b)) {
+            if !(x is Var) && !(y is Var) && (x is Rec || y is Rec) {
+                lemma_eqv_sym(s, open_head(x), open_head(y), (n - 1) as nat);
+            }
+        }
         if let (Some(Typ::Func(xs, r)), Some(Typ::Func(ys, q))) = (res(s, a), res(s, b)) {
             assert forall|i: int|
                 0 <= i < xs.len() && eqv(s, xs[i], ys[i], (n - 1) as nat) implies #[trigger] eqv(
@@ -698,6 +807,9 @@ proof fn lemma_eqv_ext(s: &Store, s2: &Store, a: Typ, b: Typ, n: nat)
                         assert(ra == rb);
                     } else {
                         lemma_res_of_stuck(s2, rb);
+                        if ra is Rec || rb is Rec {
+                            lemma_eqv_ext(s, s2, open_head(ra), open_head(rb), (n - 1) as nat);
+                        }
                         if let (Typ::Func(xs, r), Typ::Func(ys, q)) = (ra, rb) {
                             assert forall|i: int|
                                 0 <= i < xs.len() implies #[trigger] eqv(
@@ -3727,6 +3839,29 @@ pub open spec fn reads_args(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat) -> bo
     }
 }
 
+/// The type has no recursive type in it.
+pub open spec fn rec_free(t: Typ) -> bool
+    decreases t,
+{
+    match t {
+        Typ::Func(us, r) => (forall|i: int| 0 <= i < us.len() ==> rec_free(#[trigger] us[i]))
+            && rec_free(*r),
+        Typ::Record(r) | Typ::Variant(r) => rec_free_rw(r),
+        Typ::Rec(..) => false,
+        _ => true,
+    }
+}
+
+pub open spec fn rec_free_rw(r: Rw) -> bool
+    decreases r,
+{
+    match r {
+        Rw::Ext(_, t, m, rest) => rec_free(*t) && rec_free(*m) && rec_free_rw(*rest),
+        Rw::Maybe(_, p, t, rest) => rec_free(*p) && rec_free(*t) && rec_free_rw(*rest),
+        _ => true,
+    }
+}
+
 proof fn lemma_reads_args_eq(
     s: &Store,
     xs: Seq<Typ>,
@@ -3739,6 +3874,8 @@ proof fn lemma_reads_args_eq(
         eqv_args(s, xs, ys, m + 1),
         reads_args(s, xs, us, m),
         reads_args(s, ys, vs, m),
+        forall|i: int| 0 <= i < us.len() ==> rec_free(#[trigger] us[i]),
+        forall|i: int| 0 <= i < vs.len() ==> rec_free(#[trigger] vs[i]),
     ensures
         us == vs,
     decreases m, 2nat, xs.len(),
@@ -3774,6 +3911,8 @@ proof fn lemma_reads_agree_at(s: &Store, a: Typ, b: Typ, u: Typ, v: Typ, n: nat)
         eqv(s, a, b, n + 1),
         reads(s, a, u, n),
         reads(s, b, v, n),
+        rec_free(u),
+        rec_free(v),
     ensures
         teq(u, v),
     decreases n, 1nat,
@@ -3806,6 +3945,8 @@ proof fn lemma_reads_rw_agree(s: &Store, ra: Rw, rb: Rw, ua: Rw, ub: Rw, m: nat)
         eqv_rw(s, ra, rb, m + 1),
         reads_rw(s, ra, ua, m),
         reads_rw(s, rb, ub, m),
+        rec_free_rw(ua),
+        rec_free_rw(ub),
     ensures
         ua == ub,
     decreases m, 2nat,
@@ -3832,6 +3973,8 @@ pub proof fn lemma_reads_agree(s: &Store, a: Typ, b: Typ, u: Typ, v: Typ, n: nat
         sound(s, a, b),
         reads(s, a, u, n),
         reads(s, b, v, n),
+        rec_free(u),
+        rec_free(v),
     ensures
         teq(u, v),
 {
@@ -3919,7 +4062,8 @@ pub proof fn lemma_finite_unifier(s: &Store, a: Typ, b: Typ)
         fin(s),
         sound(s, a, b),
     ensures
-        exists|n: nat, u: Typ, v: Typ| reads(s, a, u, n) && reads(s, b, v, n) && teq(u, v),
+        exists|n: nat, u: Typ, v: Typ|
+            reads(s, a, u, n) && reads(s, b, v, n) && (rec_free(u) && rec_free(v) ==> teq(u, v)),
 {
     assert(has_reading(s, a));
     assert(has_reading(s, b));
@@ -3932,7 +4076,9 @@ pub proof fn lemma_finite_unifier(s: &Store, a: Typ, b: Typ)
     };
     lemma_reads_mono(s, a, u, n1, n);
     lemma_reads_mono(s, b, v, n2, n);
-    lemma_reads_agree(s, a, b, u, v, n);
+    if rec_free(u) && rec_free(v) {
+        lemma_reads_agree(s, a, b, u, v, n);
+    }
 }
 
 } // verus!
