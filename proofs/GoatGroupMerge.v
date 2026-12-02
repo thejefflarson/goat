@@ -21,6 +21,7 @@ Require Import Goat.GoatRows.
 Require Import Goat.GoatDefs.
 Require Import Goat.GoatMeta.
 Require Import Goat.GoatSubst.
+Require Import Goat.GoatConv.
 Require Import Goat.GoatSound.
 Require Import Goat.GoatHM.
 Require Import Goat.GoatCompleteInst.
@@ -284,4 +285,63 @@ Proof.
                   ltac:(fsetdec) Hk1 Hr1 Hk2 Hr2 ltac:(fsetdec) ltac:(fsetdec)
                   (proj2 (Hs p0 ltac:(fsetdec))) Hb') as Hp0ty.
     apply (typing_rename_var D G p0 p _ e2 T Hp0ty); [ fsetdec | fsetdec | fsetdec ].
+Qed.
+
+(* ---- from the typing of the split group ---- *)
+
+Lemma fn_group_ins : forall A l me B,
+  fn_group (fs_app A B) -> fn_group (fs_cons l (e_abs me) fs_nil) ->
+  ~ In l (fs_labels A) -> ~ In l (fs_labels B) ->
+  fn_group (fs_app A (fs_cons l (e_abs me) B)).
+Proof.
+  induction A as [|l' e A IH|l' e A IH]; intros l me B HAB Hm HlA HlB; simpl in HAB, HlA |- *.
+  - inversion Hm; subst. constructor; assumption.
+  - inversion HAB as [| l0 e0 fs0 Hg Hn]; subst.
+    constructor.
+    + apply IH; [ exact Hg | exact Hm | intro C; apply HlA; right; exact C | exact HlB ].
+    + intro C. apply Hn. rewrite fs_labels_app in C |- *. apply in_app_iff in C as [C | C];
+        apply in_app_iff; [ left; exact C | ].
+      destruct C as [C | C]; [ exfalso; apply HlA; left; symmetry; exact C | right; exact C ].
+  - inversion HAB.
+Qed.
+
+(* The group `A ++ B` and the member `[l: m]` that a split group is made of
+   type `A ++ [l: m] ++ B` as one group, when every derivation of the split
+   group has rows that generalize no variable in common.  The labels of `A`
+   and `B` avoid `l`. *)
+Definition split_rows_apart (D : denv) (G : ctx) (A B : fields) (l : label) (m : exp) : Prop :=
+  forall (L : vars) R k rk p0 (L2 : vars) R2 k2 rk2,
+    (forall p, p `notin` L ->
+       field_typing (grp_env D G (typ_Record R) k rk) ((p ~ sch_mono (typ_Record R)) ++ G)
+         (open_fields_wrt_exp (fs_app A B) (e_fvar_f p)) R) ->
+    (forall q, q `notin` L2 ->
+       field_typing (grp_env D ((p0 ~ gen G (typ_Record R) k rk) ++ G) (typ_Record R2) k2 rk2)
+         ((q ~ sch_mono (typ_Record R2)) ++ (p0 ~ gen G (typ_Record R) k rk) ++ G)
+         (open_fields_wrt_exp (fs_cons l m fs_nil) (e_fvar_f q)) R2) ->
+    rows_apart G (typ_Record R) (typ_Record R2).
+
+Theorem letrec_split_bwd_typing : forall D S G A l m B e2 T Ls,
+  supp_ok D S -> uniq G -> lc m ->
+  ~ In l (fs_labels A) -> ~ In l (fs_labels B) ->
+  split_rows_apart D G A B l m ->
+  (forall p, p `notin` Ls ->
+     pu_fields p l (open_fields_wrt_exp (fs_app A B) (e_fvar_f p)) /\
+     po_exp p (open_exp_wrt_exp e2 (e_fvar_f p))) ->
+  typing D G (e_letrec (fs_app A B) (e_letrec (fs_cons l m fs_nil) (split_body l e2))) T ->
+  typing D G (e_letrec (fs_app A (fs_cons l m B)) e2) T.
+Proof.
+  intros D S G A l m B e2 T Ls HS Hu Hlc HlA HlB Hap Hsh H.
+  destruct (letrec_inv _ _ _ _ _ H) as (L & R & T2 & k & rk & HfgAB & Hf & Hbody & Hte).
+  destruct (atom_fresh (L `union` Ls `union` dom G `union` fv_exp m `union` fv_exp e2)) as [p0 Hp0].
+  pose proof (Hbody p0 ltac:(fsetdec)) as Hb0.
+  rewrite (open_letrec_one l m _ p0 Hlc) in Hb0.
+  destruct (letrec_inv _ _ _ _ _ Hb0) as (L2 & R2 & T2' & k2 & rk2 & Hfg2 & Hin & Hbd & Hte2).
+  assert (Hme : exists me, m = e_abs me) by (inversion Hfg2; eexists; reflexivity).
+  destruct Hme as [me ->].
+  eapply T_ConvD; [ | eapply teqD_trans; [ exact Hte2 | exact Hte ] ].
+  exact (letrec_split_bwd D S G A l (e_abs me) B e2 R k rk R2 k2 rk2 T2' (L `union` Ls) L2 p0 HS Hu
+           (fn_group_ins A l me B HfgAB Hfg2 HlA HlB) Hlc
+           (Hap L R k rk p0 L2 R2 k2 rk2 Hf Hin)
+           (fun p Hp => Hf p ltac:(clear -Hp; fsetdec))
+           (fun p Hp => Hsh p ltac:(clear -Hp; fsetdec)) ltac:(clear -Hp0; fsetdec) Hin Hbd).
 Qed.
