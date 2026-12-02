@@ -106,13 +106,18 @@ impl Outside for Rest<'_> {
         }
     }
 
-    fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row) {
+    fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row, variant: bool) {
         let span = self.span;
+        let kind = if variant {
+            RowKind::Variant
+        } else {
+            RowKind::Record
+        };
         self.with(store, |u| {
             if cfg!(debug_assertions) {
                 stats::row_escaped(u.escape_reason(a, b));
             }
-            u.unify_row(a, b, span, RowKind::Record);
+            u.unify_row(a, b, span, kind);
         });
     }
 
