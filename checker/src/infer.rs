@@ -3993,6 +3993,7 @@ mod tests {
         ] {
             let mut inf = inferer();
             inf.u.unify_row(&Row::Var(1), &row, SPAN, kind);
+            inf.settle_unified();
             assert_eq!(inf.errors.len(), 1);
             assert!(inf.errors[0].message.contains("contain itself"));
         }
