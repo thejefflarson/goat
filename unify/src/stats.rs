@@ -14,11 +14,14 @@ pub enum Escape {
     MethodFlags,
     Other,
     Receivers,
-    VariantOrRec,
-    VarKindsOrOccurs,
+    Variant,
+    Rec,
+    TyVarKinds,
+    TyVarOccurs,
+    FuelOrLost,
 }
 
-const REASONS: [Escape; 10] = [
+const REASONS: [Escape; 13] = [
     Escape::VarConstrained,
     Escape::VarOccurs,
     Escape::Presence,
@@ -27,13 +30,16 @@ const REASONS: [Escape; 10] = [
     Escape::MethodFlags,
     Escape::Other,
     Escape::Receivers,
-    Escape::VariantOrRec,
-    Escape::VarKindsOrOccurs,
+    Escape::Variant,
+    Escape::Rec,
+    Escape::TyVarKinds,
+    Escape::TyVarOccurs,
+    Escape::FuelOrLost,
 ];
 
 static ROWS: AtomicU64 = AtomicU64::new(0);
 static ROWS_PLAIN: AtomicU64 = AtomicU64::new(0);
-static ESCAPES: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
+static ESCAPES: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
 
 pub fn rows_finished(plain: bool) {
     if cfg!(debug_assertions) {
