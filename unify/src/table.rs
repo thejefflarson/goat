@@ -357,6 +357,12 @@ impl<V> Table<V> {
         self.reading_at(var, self.horizon)
     }
 
+    pub proof fn lemma_reading_is_at_view(&self, var: u32)
+        ensures
+            self.reading(var) == self.reading_at(var, self.at_view()),
+    {
+    }
+
     /// Whether `var`'s newest write is a value, whatever view is set.
     pub closed spec fn holds(&self, var: u32) -> bool {
         let s = self.slots_of(var);

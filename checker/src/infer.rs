@@ -735,7 +735,7 @@ fn is_syntactic_value(expr: &Expr) -> bool {
 
 impl Inferer {
     fn report_spent_ids(&mut self, span: Span) {
-        if std::mem::take(&mut self.u.ids_spent) {
+        if self.u.store.report_spent() {
             self.errors.push(GoatError::too_complex(
                 span,
                 "program too complex: it needs more type variables than the checker can number",
@@ -1171,13 +1171,13 @@ impl Inferer {
                 None => self.u.origins.remove(new),
             };
             if let Some(banned) = self.u.lacks.get(old).cloned() {
-                self.u.lacks.insert(*new, banned);
+                self.u.store.ban_labels(*new, banned);
             }
             if let Some(kinds) = self.u.kinds.get(old).copied() {
-                self.u.kinds.insert(*new, kinds);
+                self.u.store.set_kinds(*new, kinds);
             }
             if let Some(kinds) = self.u.row_kinds.get(old).copied() {
-                self.u.row_kinds.insert(*new, kinds);
+                self.u.store.set_row_kinds(*new, kinds);
             }
         }
         let Some(carried) = symbol.and_then(|symbol| self.carried.get(&symbol)) else {
@@ -1371,7 +1371,7 @@ impl Inferer {
     /// Bind `var`, which moves any symbol of exactly that type out of
     /// `lone_vars`: its type is no longer just the variable.
     fn bind_var(&mut self, var: TypeVar, ty: Rc<Ty>) {
-        self.u.subst.insert(var, ty);
+        self.u.store.bind_ty(var, ty);
         if let Some(symbols) = self.lone_vars.remove(&var) {
             self.open_env.extend(symbols);
         }
@@ -1395,14 +1395,11 @@ impl Inferer {
         let mut stale: HashSet<Symbol> = std::mem::take(&mut self.open_env);
         let newly_bound = self
             .u
-            .subst
-            .take_newly_bound()
+            .store
+            .take_bound_tys()
             .into_iter()
-            .chain(self.u.row_subst.take_newly_bound());
-        drop((
-            self.u.kinds.take_newly_bound(),
-            self.u.row_kinds.take_newly_bound(),
-        ));
+            .chain(self.u.store.take_bound_rows());
+        self.u.store.forget_new_kinds();
         for var in newly_bound {
             if let Some(users) = self.var_users.get(&var) {
                 stale.extend(users.iter().copied());
@@ -1570,7 +1567,7 @@ impl Inferer {
             }
         }
         if let Some(var) = tail {
-            self.u.row_subst.insert(var, Rc::new(Row::Empty));
+            self.u.store.bind_row(var, Rc::new(Row::Empty));
         }
     }
 
@@ -1599,7 +1596,7 @@ impl Inferer {
             }
         }
         if let Some(var) = tail {
-            self.u.row_subst.insert(var, Rc::new(Row::Empty));
+            self.u.store.bind_row(var, Rc::new(Row::Empty));
         }
     }
 
@@ -2791,7 +2788,7 @@ impl Inferer {
     /// nothing decides, [`Inferer::default_numbers`] makes it `Int`.
     fn literal(&mut self) -> Ty {
         let var = self.u.fresh_id();
-        self.u.kinds.insert(var, Kinds::of(Kind::Literal));
+        self.u.store.set_kinds(var, Kinds::of(Kind::Literal));
         Ty::Var(var)
     }
 
@@ -2857,7 +2854,7 @@ impl Inferer {
         };
         match self.u.resolve(flag) {
             Ty::Var(v) => {
-                self.u.subst.insert(v, Rc::new(PLAIN));
+                self.u.store.bind_ty(v, Rc::new(PLAIN));
                 return;
             }
             flag if flag != METHOD => return,
@@ -2979,8 +2976,8 @@ impl Inferer {
         );
         let receiver = self.u.fresh_id();
         self.u
-            .self_defs
-            .insert(receiver, Rc::new(Ty::Record(self_row)));
+            .store
+            .define_self(receiver, Rc::new(Ty::Record(self_row)));
         let mut tys = vec![Ty::Unit; fields.len()];
         for at in inference_order(fields) {
             let (value, slot) = (&fields[at].1, &slots[at]);
@@ -3088,7 +3085,7 @@ impl Inferer {
             binder,
             Arc::new(Ty::Record(body).substitute(receiver, &Ty::Var(binder))),
         );
-        self.u.self_defs.remove(&receiver);
+        self.u.store.remove_self(&receiver);
         self.bind_var(receiver, Rc::new(recursive));
         slots.to_vec()
     }
@@ -3097,7 +3094,7 @@ impl Inferer {
     /// past [`MAX_UNFOLDED_TERMS`] before they could be folded: resolving them
     /// would take longer than the program is worth.
     fn abandon_receiver(&mut self, receiver: TypeVar, slots: &[Ty], span: Span) -> Vec<Ty> {
-        self.u.self_defs.remove(&receiver);
+        self.u.store.remove_self(&receiver);
         self.errors.push(GoatError::too_complex(
                 span,
                 "program too complex: the methods of this record have types larger than the checker handles",
@@ -3252,7 +3249,7 @@ impl Inferer {
                     banned.insert(label.to_string());
                     self.u.lack(&rest, &banned);
                     if let Row::Var(r) = &rest {
-                        self.u.row_kinds.insert(*r, kinds);
+                        self.u.store.set_row_kinds(*r, kinds);
                     }
                     // Through unify, not a bare bind: `{...s, next: s}` puts
                     // `s`'s own row variable in the field, which needs a knot.
@@ -3407,7 +3404,7 @@ impl Inferer {
                 span: open[members[0]].span,
                 why: Forced::Clash { a, b },
             });
-            self.u.subst.insert(pres, Rc::new(ABSENT));
+            self.u.store.bind_ty(pres, Rc::new(ABSENT));
             decided.extend(members);
         }
         if decided.is_empty() {
@@ -3639,7 +3636,7 @@ impl Inferer {
                 ),
             ));
         } else if let Some(var) = tail {
-            self.u.row_subst.insert(var, Rc::new(Row::Empty));
+            self.u.store.bind_row(var, Rc::new(Row::Empty));
         }
     }
 
@@ -3739,7 +3736,7 @@ impl UnifyHarness {
     /// `first_free` must exceed every type variable id the caller will use.
     pub fn new(first_free: TypeVar) -> UnifyHarness {
         let mut inf = Inferer::default();
-        inf.u.next = first_free;
+        inf.u.store.skip_ids_to(first_free);
         UnifyHarness(inf)
     }
 
@@ -3782,7 +3779,7 @@ mod tests {
 
     fn inferer_at(next: TypeVar) -> Inferer {
         let mut inf = Inferer::default();
-        inf.u.next = next;
+        inf.u.store.skip_ids_to(next);
         inf
     }
 
@@ -3970,14 +3967,14 @@ mod tests {
     #[test]
     fn a_store_read_at_a_mark_ignores_later_and_replaced_bindings() {
         let mut inf = inferer();
-        inf.u.subst.insert(1, Rc::new(Ty::Int));
+        inf.u.store.bind_ty(1, Rc::new(Ty::Int));
         let mark = inf.u.mark();
-        inf.u.subst.insert(2, Rc::new(Ty::Bool));
-        inf.u.subst.insert(1, Rc::new(Ty::Str));
-        inf.u.subst.view(mark.tys);
+        inf.u.store.bind_ty(2, Rc::new(Ty::Bool));
+        inf.u.store.bind_ty(1, Rc::new(Ty::Str));
+        inf.u.view(mark);
         assert_eq!(inf.u.resolve(&Ty::Var(1)), Ty::Int);
         assert_eq!(inf.u.resolve(&Ty::Var(2)), Ty::Var(2));
-        inf.u.subst.view(goat_unify::table::Trail::MAX);
+        inf.u.view_now();
         assert_eq!(inf.u.resolve(&Ty::Var(1)), Ty::Str);
         assert_eq!(inf.u.resolve(&Ty::Var(2)), Ty::Bool);
     }
@@ -4027,7 +4024,7 @@ mod tests {
     #[test]
     fn resolving_substitutes_inside_a_recursive_body_only_for_free_variables() {
         let mut inf = inferer();
-        inf.u.subst.insert(1, Rc::new(Ty::Int));
+        inf.u.store.bind_ty(1, Rc::new(Ty::Int));
         let rec = Ty::Rec(
             5,
             Arc::new(Ty::Variant(extend(
@@ -4182,8 +4179,8 @@ mod tests {
         for var in 1..=depth {
             let below = Ty::Var(var - 1);
             inf.u
-                .subst
-                .insert(var, Rc::new(Ty::Func(vec![below.clone()], Arc::new(below))));
+                .store
+                .bind_ty(var, Rc::new(Ty::Func(vec![below.clone()], Arc::new(below))));
         }
         Ty::Var(depth)
     }
@@ -4222,7 +4219,7 @@ mod tests {
         let mut inf = inferer();
         let huge = doubled(&mut inf, 60);
         assert!(!inf.u.occurs_deep(999, &huge));
-        inf.u.subst.insert(0, Rc::new(Ty::Var(999)));
+        inf.u.store.bind_ty(0, Rc::new(Ty::Var(999)));
         assert!(inf.u.occurs_deep(999, &huge));
     }
 
@@ -4231,7 +4228,7 @@ mod tests {
         let mut inf = inferer();
         let receiver = Arc::new(Ty::Record(extend("n", Ty::Int, Row::Empty)));
         let before = Ty::Func(vec![Ty::Var(1)], Arc::clone(&receiver));
-        inf.u.subst.insert(1, Rc::new(Ty::Bool));
+        inf.u.store.bind_ty(1, Rc::new(Ty::Bool));
         let Ty::Func(args, after) = inf.u.resolve(&Ty::Func(
             vec![Ty::Var(1)],
             Arc::new(Ty::Record(extend("m", before, Row::Empty))),
@@ -4252,13 +4249,13 @@ mod tests {
     fn a_variable_resolves_afresh_after_it_is_bound_further() {
         let mut inf = inferer();
         inf.u
-            .subst
-            .insert(1, Rc::new(Ty::Func(vec![Ty::Var(2)], Arc::new(Ty::Int))));
+            .store
+            .bind_ty(1, Rc::new(Ty::Func(vec![Ty::Var(2)], Arc::new(Ty::Int))));
         assert_eq!(
             inf.u.resolve(&Ty::Var(1)),
             Ty::Func(vec![Ty::Var(2)], Arc::new(Ty::Int))
         );
-        inf.u.subst.insert(2, Rc::new(Ty::Str));
+        inf.u.store.bind_ty(2, Rc::new(Ty::Str));
         assert_eq!(
             inf.u.resolve(&Ty::Var(1)),
             Ty::Func(vec![Ty::Str], Arc::new(Ty::Int))

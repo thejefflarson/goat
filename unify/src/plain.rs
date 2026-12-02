@@ -1,0 +1,1164 @@
+//! Unification of the plain fragment (type variables, constructors, functions) over the checker's
+//! store, with its soundness proof. A node outside the fragment, or any constraint on a variable,
+//! is handed to the rest of the unifier through [`Outside::escape`].
+//!
+//! `eqv` below says when two types read as the same type under the store's substitution; see
+//! `proofs/verus/README.md` for how it restates `teq` of `goat.ott`.
+
+use crate::store::Store;
+use crate::ty::{Ty, TypeVar};
+use std::rc::Rc;
+use vstd::prelude::*;
+
+verus! {
+
+#[cfg(verus_keep_ghost)]
+use crate::kinds::Sort;
+#[cfg(verus_keep_ghost)]
+use crate::store::{args_of, lemma_typ_below_mono, typ_below, typ_of};
+
+#[cfg(verus_keep_ghost)]
+use crate::store::Typ;
+
+/// What the store binds `v` to now.
+pub open spec fn bound(s: &Store, v: u32) -> Option<Typ> {
+    s.typ_at(v, u32::MAX)
+}
+
+/// `t` followed through `k` bindings, stopping early at a type that is not a bound variable.
+pub open spec fn res_k(s: &Store, t: Typ, k: nat) -> Typ
+    decreases k,
+{
+    if k == 0 {
+        t
+    } else {
+        match t {
+            Typ::Var(v) => match bound(s, v) {
+                Some(u) => res_k(s, u, (k - 1) as nat),
+                None => t,
+            },
+            _ => t,
+        }
+    }
+}
+
+/// Not a bound variable: a constructor, or a variable the store leaves alone.
+pub open spec fn is_stuck(s: &Store, t: Typ) -> bool {
+    match t {
+        Typ::Var(v) => bound(s, v) is None,
+        _ => true,
+    }
+}
+
+pub open spec fn settles(s: &Store, t: Typ, k: nat) -> bool {
+    is_stuck(s, res_k(s, t, k))
+}
+
+/// Where the chain of bindings from `t` ends, or `None` for a chain that never ends.
+pub open spec fn res(s: &Store, t: Typ) -> Option<Typ> {
+    if exists|k: nat| settles(s, t, k) {
+        Some(res_k(s, t, choose|k: nat| settles(s, t, k)))
+    } else {
+        None
+    }
+}
+
+/// `new` keeps every binding of `old`.
+pub open spec fn extends(old: &Store, new: &Store) -> bool {
+    forall|v: u32| #![trigger bound(new, v)]
+        bound(old, v) is Some ==> bound(new, v) == bound(old, v)
+}
+
+/// `a` and `b` read as the same type, to `n` levels of constructors. Variables read as what
+/// their chain of bindings ends at (a chain that never ends reads as anything); an unbound
+/// variable equals only itself; two functions are equal when their arguments and results are
+/// (`teq_arrow`); any other pair is equal when it is the same type.
+pub open spec fn eqv(s: &Store, a: Typ, b: Typ, n: nat) -> bool
+    decreases n, 1nat,
+{
+    if n == 0 {
+        true
+    } else {
+        match (res(s, a), res(s, b)) {
+            (Some(Typ::Func(xs, r)), Some(Typ::Func(ys, q))) => {
+                eqv_args(s, xs, ys, (n - 1) as nat) && eqv(s, *r, *q, (n - 1) as nat)
+            },
+            (Some(ra), Some(rb)) => ra == rb,
+            _ => true,
+        }
+    }
+}
+
+/// The two argument lists have one length and read as the same types pairwise.
+pub open spec fn eqv_args(s: &Store, xs: Seq<Typ>, ys: Seq<Typ>, n: nat) -> bool
+    decreases n, 2nat, xs.len(),
+{
+    if xs.len() != ys.len() {
+        false
+    } else if xs.len() == 0 {
+        true
+    } else {
+        eqv(s, xs[0], ys[0], n) && eqv_args(s, xs.drop_first(), ys.drop_first(), n)
+    }
+}
+
+proof fn lemma_args_at(s: &Store, xs: Seq<Typ>, ys: Seq<Typ>, n: nat, i: int)
+    requires
+        eqv_args(s, xs, ys, n),
+        0 <= i < xs.len(),
+    ensures
+        eqv(s, xs[i], ys[i], n),
+    decreases xs.len(),
+{
+    if i > 0 {
+        lemma_args_at(s, xs.drop_first(), ys.drop_first(), n, i - 1);
+    }
+}
+
+proof fn lemma_args_all(s: &Store, xs: Seq<Typ>, ys: Seq<Typ>, n: nat)
+    requires
+        xs.len() == ys.len(),
+        forall|i: int| 0 <= i < xs.len() ==> #[trigger] eqv(s, xs[i], ys[i], n),
+    ensures
+        eqv_args(s, xs, ys, n),
+    decreases xs.len(),
+{
+    reveal_with_fuel(eqv_args, 2);
+    if xs.len() > 0 {
+        assert forall|i: int|
+            0 <= i < xs.drop_first().len() implies #[trigger] eqv(
+            s,
+            xs.drop_first()[i],
+            ys.drop_first()[i],
+            n,
+        ) by {
+            assert(xs.drop_first()[i] == xs[i + 1]);
+            assert(ys.drop_first()[i] == ys[i + 1]);
+            assert(eqv(s, xs[i + 1], ys[i + 1], n));
+        }
+        assert(eqv(s, xs[0], ys[0], n));
+        lemma_args_all(s, xs.drop_first(), ys.drop_first(), n);
+    }
+}
+
+/// The two types read as the same type to every depth: they are equal as possibly infinite trees.
+pub open spec fn sound(s: &Store, a: Typ, b: Typ) -> bool {
+    forall|n: nat| #[trigger] eqv(s, a, b, n)
+}
+
+proof fn lemma_res_stable(s: &Store, t: Typ, k: nat, j: nat)
+    requires
+        settles(s, t, k),
+        k <= j,
+    ensures
+        res_k(s, t, j) == res_k(s, t, k),
+    decreases j,
+{
+    if j > k {
+        if let Typ::Var(v) = t {
+            if let Some(u) = bound(s, v) {
+                lemma_res_stable(s, u, (k - 1) as nat, (j - 1) as nat);
+            }
+        }
+    }
+}
+
+proof fn lemma_res_is(s: &Store, t: Typ, k: nat)
+    requires
+        settles(s, t, k),
+    ensures
+        res(s, t) == Some(res_k(s, t, k)),
+{
+    let c = choose|c: nat| settles(s, t, c);
+    if c <= k {
+        lemma_res_stable(s, t, c, k);
+    } else {
+        lemma_res_stable(s, t, k, c);
+    }
+}
+
+proof fn lemma_res_stuck(s: &Store, t: Typ, r: Typ)
+    requires
+        res(s, t) == Some(r),
+    ensures
+        is_stuck(s, r),
+{
+    assert(exists|k: nat| settles(s, t, k));
+}
+
+proof fn lemma_res_of_stuck(s: &Store, t: Typ)
+    requires
+        is_stuck(s, t),
+    ensures
+        res(s, t) == Some(t),
+{
+    assert(settles(s, t, 0));
+    lemma_res_is(s, t, 0);
+}
+
+proof fn lemma_res_step(s: &Store, v: u32, u: Typ)
+    requires
+        bound(s, v) == Some(u),
+    ensures
+        res(s, Typ::Var(v)) == res(s, u),
+{
+    if exists|k: nat| settles(s, u, k) {
+        let k = choose|k: nat| settles(s, u, k);
+        assert(settles(s, Typ::Var(v), k + 1));
+        lemma_res_is(s, u, k);
+        lemma_res_is(s, Typ::Var(v), k + 1);
+    } else {
+        if exists|m: nat| settles(s, Typ::Var(v), m) {
+            let m = choose|m: nat| settles(s, Typ::Var(v), m);
+            assert(m > 0);
+            assert(settles(s, u, (m - 1) as nat));
+        }
+    }
+}
+
+proof fn lemma_res_ext(s: &Store, s2: &Store, t: Typ, r: Typ)
+    requires
+        extends(s, s2),
+        res(s, t) == Some(r),
+    ensures
+        res(s2, t) == res(s2, r),
+{
+    assert(exists|k: nat| settles(s, t, k));
+    let k = choose|k: nat| settles(s, t, k);
+    lemma_res_is(s, t, k);
+    lemma_res_ext_k(s, s2, t, k);
+}
+
+proof fn lemma_res_ext_k(s: &Store, s2: &Store, t: Typ, k: nat)
+    requires
+        extends(s, s2),
+        settles(s, t, k),
+    ensures
+        res(s2, t) == res(s2, res_k(s, t, k)),
+    decreases k,
+{
+    if k > 0 {
+        if let Typ::Var(v) = t {
+            if let Some(u) = bound(s, v) {
+                lemma_res_ext_k(s, s2, u, (k - 1) as nat);
+                lemma_res_step(s2, v, u);
+            }
+        }
+    }
+}
+
+proof fn lemma_res_none_ext(s: &Store, s2: &Store, t: Typ)
+    requires
+        extends(s, s2),
+        res(s, t) is None,
+    ensures
+        res(s2, t) is None,
+{
+    if res(s2, t) is Some {
+        assert(exists|k: nat| settles(s2, t, k));
+        let k = choose|k: nat| settles(s2, t, k);
+        lemma_none_ext_k(s, s2, t, k);
+    }
+}
+
+proof fn lemma_none_ext_k(s: &Store, s2: &Store, t: Typ, k: nat)
+    requires
+        extends(s, s2),
+        res(s, t) is None,
+        settles(s2, t, k),
+    ensures
+        false,
+    decreases k,
+{
+    if let Typ::Var(v) = t {
+        match bound(s, v) {
+            Some(u) => {
+                lemma_res_step(s, v, u);
+                assert(bound(s2, v) == Some(u));
+                assert(k > 0);
+                lemma_none_ext_k(s, s2, u, (k - 1) as nat);
+            },
+            None => {
+                lemma_res_of_stuck(s, t);
+            },
+        }
+    } else {
+        lemma_res_of_stuck(s, t);
+    }
+}
+
+proof fn lemma_eqv_refl(s: &Store, a: Typ, n: nat)
+    ensures
+        eqv(s, a, a, n),
+    decreases n, 1nat,
+{
+    lemma_eqv_of_res_eq(s, a, a, n);
+}
+
+proof fn lemma_eqv_of_res_eq(s: &Store, a: Typ, b: Typ, n: nat)
+    requires
+        res(s, a) == res(s, b),
+    ensures
+        eqv(s, a, b, n),
+    decreases n, 0nat,
+{
+    reveal_with_fuel(eqv, 2);
+    if n > 0 {
+        if let Some(Typ::Func(xs, q)) = res(s, a) {
+            assert forall|i: int|
+                0 <= i < xs.len() implies #[trigger] eqv(s, xs[i], xs[i], (n - 1) as nat) by {
+                lemma_eqv_refl(s, xs[i], (n - 1) as nat);
+            }
+            lemma_args_all(s, xs, xs, (n - 1) as nat);
+            lemma_eqv_refl(s, *q, (n - 1) as nat);
+        }
+    }
+}
+
+proof fn lemma_args_sym(s: &Store, xs: Seq<Typ>, ys: Seq<Typ>, n: nat)
+    requires
+        eqv_args(s, xs, ys, n),
+        forall|i: int|
+            0 <= i < xs.len() && eqv(s, xs[i], ys[i], n) ==> #[trigger] eqv(s, ys[i], xs[i], n),
+    ensures
+        eqv_args(s, ys, xs, n),
+{
+    assert forall|i: int| 0 <= i < ys.len() implies #[trigger] eqv(s, ys[i], xs[i], n) by {
+        lemma_args_at(s, xs, ys, n, i);
+    }
+    lemma_args_all(s, ys, xs, n);
+}
+
+proof fn lemma_eqv_sym(s: &Store, a: Typ, b: Typ, n: nat)
+    requires
+        eqv(s, a, b, n),
+    ensures
+        eqv(s, b, a, n),
+    decreases n,
+{
+    reveal_with_fuel(eqv, 2);
+    if n > 0 {
+        if let (Some(Typ::Func(xs, r)), Some(Typ::Func(ys, q))) = (res(s, a), res(s, b)) {
+            assert forall|i: int|
+                0 <= i < xs.len() && eqv(s, xs[i], ys[i], (n - 1) as nat) implies #[trigger] eqv(
+                s,
+                ys[i],
+                xs[i],
+                (n - 1) as nat,
+            ) by {
+                lemma_eqv_sym(s, xs[i], ys[i], (n - 1) as nat);
+            }
+            lemma_args_sym(s, xs, ys, (n - 1) as nat);
+            lemma_eqv_sym(s, *r, *q, (n - 1) as nat);
+        }
+    }
+}
+
+proof fn lemma_eqv_ext(s: &Store, s2: &Store, a: Typ, b: Typ, n: nat)
+    requires
+        extends(s, s2),
+        eqv(s, a, b, n),
+    ensures
+        eqv(s2, a, b, n),
+    decreases n,
+{
+    reveal_with_fuel(eqv, 2);
+    if n > 0 {
+        match (res(s, a), res(s, b)) {
+            (Some(ra), Some(rb)) => {
+                lemma_res_ext(s, s2, a, ra);
+                lemma_res_ext(s, s2, b, rb);
+                lemma_res_stuck(s, a, ra);
+                lemma_res_stuck(s, b, rb);
+                if let Typ::Var(x) = ra {
+                    assert(rb == ra);
+                    lemma_eqv_of_res_eq(s2, a, b, n);
+                } else {
+                    lemma_res_of_stuck(s2, ra);
+                    if let Typ::Var(y) = rb {
+                        assert(ra == rb);
+                    } else {
+                        lemma_res_of_stuck(s2, rb);
+                        if let (Typ::Func(xs, r), Typ::Func(ys, q)) = (ra, rb) {
+                            assert forall|i: int|
+                                0 <= i < xs.len() implies #[trigger] eqv(
+                                s2,
+                                xs[i],
+                                ys[i],
+                                (n - 1) as nat,
+                            ) by {
+                                lemma_args_at(s, xs, ys, (n - 1) as nat, i);
+                                lemma_eqv_ext(s, s2, xs[i], ys[i], (n - 1) as nat);
+                            }
+                            lemma_args_all(s2, xs, ys, (n - 1) as nat);
+                            lemma_eqv_ext(s, s2, *r, *q, (n - 1) as nat);
+                        }
+                    }
+                }
+            },
+            (None, _) => {
+                lemma_res_none_ext(s, s2, a);
+            },
+            (_, None) => {
+                lemma_res_none_ext(s, s2, b);
+            },
+        }
+    }
+}
+
+
+/// Whether the head shows a constructor the plain fragment leaves to the rest of the unifier.
+pub open spec fn outside(t: Ty) -> bool {
+    matches!(t, Ty::Rec(..) | Ty::Record(..) | Ty::Variant(..))
+}
+
+/// What the result of a function type reads as.
+pub open spec fn ret_typ(t: Ty) -> Typ {
+    typ_of(*t->Func_1)
+}
+
+proof fn lemma_args_of(t: Ty, n: nat)
+    requires
+        t is Func,
+        n <= t->Func_0@.len(),
+    ensures
+        args_of(t, n).len() == n,
+        forall|i: int| 0 <= i < n ==> #[trigger] args_of(t, n)[i] == typ_of(t->Func_0@[i]),
+    decreases n,
+{
+    if n > 0 {
+        lemma_args_of(t, (n - 1) as nat);
+    }
+}
+
+/// The arguments and result of a function type, and what they read as.
+proof fn lemma_func_parts(t: Ty, n: int)
+    requires
+        t is Func,
+        typ_below(typ_of(t), n),
+    ensures
+        typ_of(t) == Typ::Func(args_of(t, t->Func_0@.len()), Box::new(typ_of(*t->Func_1))),
+        args_of(t, t->Func_0@.len()).len() == t->Func_0@.len(),
+        forall|i: int|
+            0 <= i < t->Func_0@.len() ==> #[trigger] args_of(t, t->Func_0@.len())[i] == typ_of(
+                t->Func_0@[i],
+            ) && typ_below(typ_of(t->Func_0@[i]), n),
+        typ_below(typ_of(*t->Func_1), n),
+{
+    lemma_args_of(t, t->Func_0@.len());
+    assert(typ_of(t) == Typ::Func(args_of(t, t->Func_0@.len()), Box::new(typ_of(*t->Func_1))));
+    let xs = args_of(t, t->Func_0@.len());
+    assert(typ_below(Typ::Func(xs, Box::new(typ_of(*t->Func_1))), n));
+    reveal_with_fuel(typ_below, 2);
+    assert forall|i: int|
+        0 <= i < t->Func_0@.len() implies #[trigger] typ_below(typ_of(t->Func_0@[i]), n) by {
+        assert(xs.len() == t->Func_0@.len());
+        let tf = Typ::Func(xs, Box::new(typ_of(*t->Func_1)));
+        assert(typ_below(tf, n));
+        assert(0 <= i < tf->Func_0.len());
+        assert(typ_below(tf->Func_0[i], n));
+        assert(typ_below(xs[i], n));
+    }
+}
+
+proof fn lemma_sound_sym(s: &Store, a: Typ, b: Typ)
+    requires
+        sound(s, a, b),
+    ensures
+        sound(s, b, a),
+{
+    assert forall|n: nat| #[trigger] eqv(s, b, a, n) by {
+        lemma_eqv_sym(s, a, b, n);
+    }
+}
+
+proof fn lemma_sound_ext(s: &Store, s2: &Store, a: Typ, b: Typ)
+    requires
+        extends(s, s2),
+        sound(s, a, b),
+    ensures
+        sound(s2, a, b),
+{
+    assert forall|n: nat| #[trigger] eqv(s2, a, b, n) by {
+        lemma_eqv_ext(s, s2, a, b, n);
+    }
+}
+
+proof fn lemma_sound_of_res_eq(s: &Store, a: Typ, b: Typ)
+    requires
+        res(s, a) == res(s, b),
+    ensures
+        sound(s, a, b),
+{
+    assert forall|n: nat| #[trigger] eqv(s, a, b, n) by {
+        lemma_eqv_of_res_eq(s, a, b, n);
+    }
+}
+
+/// Binding the unbound variable `x`, which `a` reads as, to the head `rb` that `b` reads as
+/// makes the two read the same.
+proof fn lemma_bind_sound(s: &Store, s2: &Store, a: Typ, b: Typ, x: u32, rb: Typ)
+    requires
+        extends(s, s2),
+        res(s, a) == Some(Typ::Var(x)),
+        res(s, b) == Some(rb),
+        bound(s2, x) == Some(rb),
+    ensures
+        sound(s2, a, b),
+{
+    lemma_res_ext(s, s2, a, Typ::Var(x));
+    lemma_res_ext(s, s2, b, rb);
+    lemma_res_step(s2, x, rb);
+    lemma_sound_of_res_eq(s2, a, b);
+}
+
+/// Two functions whose arguments and results (the arguments paired the other way round, as
+/// the unifier walks them) read the same, read the same.
+proof fn lemma_func_sound(
+    s: &Store,
+    a: Typ,
+    b: Typ,
+    xs: Seq<Typ>,
+    r: Box<Typ>,
+    ys: Seq<Typ>,
+    q: Box<Typ>,
+)
+    requires
+        res(s, a) == Some(Typ::Func(xs, r)),
+        res(s, b) == Some(Typ::Func(ys, q)),
+        xs.len() == ys.len(),
+        forall|i: int| 0 <= i < xs.len() ==> #[trigger] sound(s, ys[i], xs[i]),
+        sound(s, *r, *q),
+    ensures
+        sound(s, a, b),
+{
+    assert forall|n: nat| #[trigger] eqv(s, a, b, n) by {
+        reveal_with_fuel(eqv, 2);
+        if n > 0 {
+            assert forall|i: int|
+                0 <= i < xs.len() implies #[trigger] eqv(s, xs[i], ys[i], (n - 1) as nat) by {
+                assert(sound(s, xs[i], ys[i])) by {
+                    lemma_sound_sym(s, ys[i], xs[i]);
+                }
+            }
+            lemma_args_all(s, xs, ys, (n - 1) as nat);
+            assert(eqv(s, *r, *q, (n - 1) as nat));
+            assert(eqv_args(s, xs, ys, (n - 1) as nat));
+        }
+    }
+}
+
+
+proof fn lemma_res_k_step(s: &Store, t: Typ, j: nat)
+    ensures
+        res_k(s, t, j + 1) == res_k(s, res_k(s, t, j), 1),
+    decreases j,
+{
+    if j > 0 {
+        if let Typ::Var(v) = t {
+            if let Some(u) = bound(s, v) {
+                lemma_res_k_step(s, u, (j - 1) as nat);
+            }
+        }
+    }
+}
+
+/// Where a type's chain of bindings ends.
+pub enum Head {
+    /// The type itself is where it ends.
+    Itself,
+    Shared(Rc<Ty>),
+    /// The walk did not end within `u32::MAX` bindings.
+    Lost,
+}
+
+/// Follows the substitution from `t` to a constructor or an unbound variable.
+pub fn head(s: &Store, t: &Ty) -> (r: Head)
+    requires
+        s.wf(),
+        s.now(),
+    ensures
+        match r {
+            Head::Itself => res(s, typ_of(*t)) == Some(typ_of(*t)),
+            Head::Shared(rc) => res(s, typ_of(*t)) == Some(typ_of(*rc)) && typ_below(
+                typ_of(*rc),
+                s.limit(),
+            ),
+            Head::Lost => true,
+        },
+{
+    match t {
+        Ty::Var(v) => match s.bound_ty(v) {
+            None => {
+                proof {
+                    lemma_res_of_stuck(s, typ_of(*t));
+                }
+                Head::Itself
+            },
+            Some(first) => {
+                let mut cur: Rc<Ty> = Rc::clone(first);
+                let mut steps: u32 = 0;
+                proof {
+                    reveal_with_fuel(res_k, 2);
+                    assert(typ_of(*t) == Typ::Var(*v));
+                }
+                while steps < u32::MAX
+                    invariant
+                        s.wf(),
+                        s.now(),
+                        res_k(s, typ_of(*t), (steps + 1) as nat) == typ_of(*cur),
+                        typ_below(typ_of(*cur), s.limit()),
+                    decreases u32::MAX - steps,
+                {
+                    match &*cur {
+                        Ty::Var(n) => match s.bound_ty(n) {
+                            Some(next) => {
+                                proof {
+                                    reveal_with_fuel(res_k, 2);
+                                    lemma_res_k_step(s, typ_of(*t), (steps + 1) as nat);
+                                    assert(typ_of(*cur) == Typ::Var(*n));
+                                }
+                                cur = Rc::clone(next);
+                                steps += 1;
+                            },
+                            None => {
+                                proof {
+                                    lemma_res_is(s, typ_of(*t), (steps + 1) as nat);
+                                }
+                                return Head::Shared(cur);
+                            },
+                        },
+                        _ => {
+                            proof {
+                                lemma_res_is(s, typ_of(*t), (steps + 1) as nat);
+                            }
+                            return Head::Shared(cur);
+                        },
+                    }
+                }
+                Head::Lost
+            },
+        },
+        _ => {
+            proof {
+                lemma_res_of_stuck(s, typ_of(*t));
+            }
+            Head::Itself
+        },
+    }
+}
+
+
+/// A copy of `t`, which reads as `t` does.
+#[verifier::external_body]
+fn copy_ty(t: &Ty) -> (r: Ty)
+    ensures
+        typ_of(r) == typ_of(*t),
+{
+    t.clone()
+}
+
+/// What a call of [`unify_plain`] did, beyond the store.
+pub struct Run {
+    /// No failure was raised.
+    pub clean: bool,
+    /// Every node the call met was in the plain fragment, so the rest of the unifier was not
+    /// called and the substitution only grew.
+    pub plain: bool,
+}
+
+/// What the rest of the unifier does for [`unify_plain`]: the budgets, the occurs check, the
+/// failures it raises and the nodes outside the plain fragment.
+pub trait Outside {
+    /// Whether `ty` is small enough to bind a variable to.
+    fn within_budget(&mut self, store: &mut Store, ty: &Ty) -> bool
+        ensures
+            *final(store) == *old(store),
+    ;
+
+    fn occurs(&mut self, store: &mut Store, var: TypeVar, ty: &Ty) -> bool
+        ensures
+            *final(store) == *old(store),
+    ;
+
+    /// Notes that `var` was bound to a type.
+    fn note_bound(&mut self, var: TypeVar);
+
+    /// Reports a spent budget.
+    fn too_complex(&mut self, store: &mut Store)
+        ensures
+            *final(store) == *old(store),
+    ;
+
+    /// Raises the failure of two constructors that differ.
+    fn clash(&mut self, store: &mut Store, a: &Ty, b: &Ty)
+        ensures
+            *final(store) == *old(store),
+    ;
+
+    /// Raises the failure of two functions that take different numbers of arguments.
+    fn arity(&mut self, store: &mut Store, a: &Ty, b: &Ty)
+        ensures
+            *final(store) == *old(store),
+    ;
+
+    /// Unifies a pair the plain fragment does not cover, by the rest of the unifier. It may
+    /// write any table, and leaves the store well formed.
+    fn escape(&mut self, store: &mut Store, a: &Ty, b: &Ty)
+        requires
+            old(store).wf(),
+            old(store).now(),
+            typ_below(typ_of(*a), old(store).limit()),
+            typ_below(typ_of(*b), old(store).limit()),
+        ensures
+            final(store).wf(),
+            final(store).now(),
+            final(store).limit() >= old(store).limit(),
+    ;
+}
+
+fn is_outside(t: &Ty) -> (r: bool)
+    ensures
+        r == outside(*t),
+{
+    matches!(t, Ty::Rec(..) | Ty::Record(..) | Ty::Variant(..))
+}
+
+/// Every variable bound between `old` and `new` had sort `Any` in `old`.
+pub open spec fn binds_only_any(old: &Store, new: &Store) -> bool {
+    forall|v: u32| #![trigger bound(new, v)]
+        bound(old, v) is None && bound(new, v) is Some ==> old.sort_at(v, u32::MAX) == Sort::Any
+}
+
+proof fn lemma_extends_trans(a: &Store, b: &Store, c: &Store)
+    requires
+        extends(a, b),
+        extends(b, c),
+    ensures
+        extends(a, c),
+{
+}
+
+proof fn lemma_extends_refl(a: &Store)
+    ensures
+        extends(a, a),
+{
+}
+
+
+/// What a plain call leaves behind: the substitution only grew, no kind changed, no id was
+/// handed out, and the variables it bound had no kinds.
+pub open spec fn good(old: &Store, new: &Store) -> bool {
+    &&& extends(old, new)
+    &&& new.kinds == old.kinds
+    &&& new.limit() == old.limit()
+    &&& binds_only_any(old, new)
+}
+
+proof fn lemma_good_refl(a: &Store)
+    ensures
+        good(a, a),
+{
+}
+
+proof fn lemma_good_trans(a: &Store, b: &Store, c: &Store)
+    requires
+        good(a, b),
+        good(b, c),
+    ensures
+        good(a, c),
+{
+    assert forall|v: u32| #![trigger bound(c, v)]
+        bound(a, v) is None && bound(c, v) is Some implies a.sort_at(v, u32::MAX) == Sort::Any by {
+        if bound(b, v) is None {
+            a.lemma_sorts_follow_kinds(b, v, u32::MAX);
+        }
+    }
+}
+
+pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel: u32) -> (r: Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        typ_below(typ_of(*a), old(s).limit()),
+        typ_below(typ_of(*b), old(s).limit()),
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        r.plain ==> good(&*old(s), &*final(s)),
+        r.plain && r.clean ==> sound(final(s), typ_of(*a), typ_of(*b)),
+    decreases fuel,
+{
+    let ghost s0 = *s;
+    if fuel == 0 || !s.no_receivers() {
+        out.escape(s, a, b);
+        return Run { clean: false, plain: false };
+    }
+    let ha = head(s, a);
+    let hb = head(s, b);
+    if matches!(ha, Head::Lost) || matches!(hb, Head::Lost) {
+        out.escape(s, a, b);
+        return Run { clean: false, plain: false };
+    }
+    let a_ref: &Ty = match &ha {
+        Head::Shared(rc) => rc,
+        _ => a,
+    };
+    let b_ref: &Ty = match &hb {
+        Head::Shared(rc) => rc,
+        _ => b,
+    };
+    proof {
+        assert(res(&s0, typ_of(*a)) == Some(typ_of(*a_ref)));
+        assert(res(&s0, typ_of(*b)) == Some(typ_of(*b_ref)));
+        assert(typ_below(typ_of(*a_ref), s0.limit()));
+        assert(typ_below(typ_of(*b_ref), s0.limit()));
+    }
+    if is_outside(a_ref) || is_outside(b_ref) {
+        out.escape(s, a, b);
+        return Run { clean: false, plain: false };
+    }
+    let swap = match (a_ref, b_ref) {
+        (Ty::Var(x), Ty::Var(y)) => *x < *y,
+        _ => false,
+    };
+    let p: &Ty = if swap { b_ref } else { a_ref };
+    let q: &Ty = if swap { a_ref } else { b_ref };
+    let ghost (tp, tq) = if swap { (typ_of(*b), typ_of(*a)) } else { (typ_of(*a), typ_of(*b)) };
+    proof {
+        assert(res(&s0, tp) == Some(typ_of(*p)));
+        assert(res(&s0, tq) == Some(typ_of(*q)));
+        assert(typ_below(typ_of(*p), s0.limit()));
+        assert(typ_below(typ_of(*q), s0.limit()));
+        lemma_good_refl(&s0);
+    }
+    match (p, q) {
+        (Ty::Var(x), Ty::Var(y)) if *x == *y => {
+            proof {
+                assert(typ_of(*p) == typ_of(*q));
+                lemma_sound_of_res_eq(&s0, tp, tq);
+                if swap {
+                    lemma_sound_sym(&s0, tp, tq);
+                }
+            }
+            return Run { clean: true, plain: true };
+        },
+        _ => {},
+    }
+    let (x, t): (TypeVar, &Ty) = match p {
+        Ty::Var(x) => (*x, q),
+        _ => match q {
+            Ty::Var(x) => (*x, p),
+            _ => (0, p),
+        },
+    };
+    let ghost var_first = *p is Var;
+    let has_var = matches!(p, Ty::Var(_)) || matches!(q, Ty::Var(_));
+    if has_var {
+        proof {
+            let tx = if var_first { tp } else { tq };
+            let tt = if var_first { tq } else { tp };
+            assert(res(&s0, tx) == Some(Typ::Var(x)));
+            assert(res(&s0, tt) == Some(typ_of(*t)));
+            lemma_res_stuck(&s0, tx, Typ::Var(x));
+        }
+        if !out.within_budget(s, t) {
+            out.too_complex(s);
+            return Run { clean: false, plain: true };
+        }
+        if out.occurs(s, x, t) || !s.is_unkinded(&x) {
+            out.escape(s, a, b);
+            return Run { clean: false, plain: false };
+        }
+        let bound_ty = Rc::new(copy_ty(t));
+        s.bind_ty(x, bound_ty);
+        out.note_bound(x);
+        proof {
+            let tx = if var_first { tp } else { tq };
+            let tt = if var_first { tq } else { tp };
+            lemma_bind_sound(&s0, s, tx, tt, x, typ_of(*t));
+            if var_first == swap {
+                lemma_sound_sym(s, tx, tt);
+            }
+            assert forall|v: u32| #![trigger bound(s, v)]
+                bound(&s0, v) is None && bound(s, v) is Some implies s0.sort_at(
+                v,
+                u32::MAX,
+            ) == Sort::Any by {
+                if v == x {
+                } else {
+                    assert(bound(s, v) == bound(&s0, v));
+                }
+            }
+        }
+        return Run { clean: true, plain: true };
+    }
+    match (p, q) {
+        (Ty::Int, Ty::Int) | (Ty::Float, Ty::Float) | (Ty::Str, Ty::Str) | (Ty::Bool, Ty::Bool) | (
+            Ty::Unit,
+            Ty::Unit,
+        ) => {
+            proof {
+                assert(typ_of(*p) == typ_of(*q));
+                lemma_sound_of_res_eq(&s0, tp, tq);
+            }
+            Run { clean: true, plain: true }
+        },
+        (Ty::Func(xs, r), Ty::Func(ys, q2)) => {
+            if xs.len() != ys.len() {
+                out.arity(s, p, q);
+                return Run { clean: false, plain: true };
+            }
+            let n = xs.len();
+            let mut i: usize = 0;
+            let mut run = Run { clean: true, plain: true };
+            proof {
+                lemma_func_parts(*p, s0.limit());
+                lemma_func_parts(*q, s0.limit());
+                assert(*p == Ty::Func(*xs, *r));
+                assert(*q == Ty::Func(*ys, *q2));
+                assert(!swap);
+            }
+            while i < n
+                invariant
+                    fuel > 0,
+                    n == xs@.len(),
+                    n == ys@.len(),
+                    i <= n,
+                    s.wf(),
+                    s.now(),
+                    s.limit() >= s0.limit(),
+                    run.plain ==> good(&s0, s),
+                    run.plain && run.clean ==> forall|j: int|
+                        0 <= j < i ==> #[trigger] sound(s, typ_of(ys@[j]), typ_of(xs@[j])),
+                    *p == Ty::Func(*xs, *r),
+                    *q == Ty::Func(*ys, *q2),
+                    typ_below(typ_of(*p), s0.limit()),
+                    typ_below(typ_of(*q), s0.limit()),
+                decreases n - i,
+            {
+                let ghost s_prev = *s;
+                proof {
+                    lemma_func_parts(*p, s0.limit());
+                    lemma_func_parts(*q, s0.limit());
+                    assert(p->Func_0@ == xs@);
+                    assert(q->Func_0@ == ys@);
+                    let ii = i as int;
+                    assert(args_of(*p, n as nat)[ii] == typ_of(p->Func_0@[ii]));
+                    assert(args_of(*q, n as nat)[ii] == typ_of(q->Func_0@[ii]));
+                    assert(typ_below(typ_of(ys@[ii]), s0.limit()));
+                    assert(typ_below(typ_of(xs@[ii]), s0.limit()));
+                    lemma_typ_below_mono(typ_of(ys@[i as int]), s0.limit(), s.limit());
+                    lemma_typ_below_mono(typ_of(xs@[i as int]), s0.limit(), s.limit());
+                }
+                let c = unify_plain(s, out, &ys[i], &xs[i], fuel - 1);
+                proof {
+                    if run.plain && c.plain {
+                        lemma_good_trans(&s0, &s_prev, s);
+                        if run.clean && c.clean {
+                            assert forall|j: int|
+                                0 <= j < i + 1 implies #[trigger] sound(
+                                s,
+                                typ_of(ys@[j]),
+                                typ_of(xs@[j]),
+                            ) by {
+                                if j < i {
+                                    lemma_sound_ext(
+                                        &s_prev,
+                                        s,
+                                        typ_of(ys@[j]),
+                                        typ_of(xs@[j]),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                run = Run { clean: run.clean && c.clean, plain: run.plain && c.plain };
+                i += 1;
+            }
+            let ghost s_prev = *s;
+            proof {
+                lemma_func_parts(*p, s0.limit());
+                lemma_func_parts(*q, s0.limit());
+                lemma_typ_below_mono(ret_typ(*p), s0.limit(), s.limit());
+                lemma_typ_below_mono(ret_typ(*q), s0.limit(), s.limit());
+            }
+            let c = unify_plain(s, out, r, q2, fuel - 1);
+            proof {
+                if run.plain && c.plain {
+                    lemma_good_trans(&s0, &s_prev, s);
+                    if run.clean && c.clean {
+                        assert forall|j: int|
+                            0 <= j < n implies #[trigger] sound(
+                            s,
+                            typ_of(ys@[j]),
+                            typ_of(xs@[j]),
+                        ) by {
+                            lemma_sound_ext(&s_prev, s, typ_of(ys@[j]), typ_of(xs@[j]));
+                        }
+                        let xt = args_of(*p, n as nat);
+                        let yt = args_of(*q, n as nat);
+                        lemma_res_ext(&s0, s, tp, typ_of(*p));
+                        lemma_res_ext(&s0, s, tq, typ_of(*q));
+                        lemma_res_of_stuck(s, typ_of(*p));
+                        lemma_res_of_stuck(s, typ_of(*q));
+                        assert(typ_of(*p) == Typ::Func(xt, Box::new(ret_typ(*p))));
+                        assert(typ_of(*q) == Typ::Func(yt, Box::new(ret_typ(*q))));
+                        assert forall|j: int|
+                            0 <= j < xt.len() implies #[trigger] sound(s, yt[j], xt[j]) by {
+                            assert(yt[j] == typ_of(ys@[j]));
+                            assert(xt[j] == typ_of(xs@[j]));
+                        }
+                        lemma_func_sound(
+                            s,
+                            tp,
+                            tq,
+                            xt,
+                            Box::new(ret_typ(*p)),
+                            yt,
+                            Box::new(ret_typ(*q)),
+                        );
+                    }
+                }
+            }
+            Run { clean: run.clean && c.clean, plain: run.plain && c.plain }
+        },
+        _ => {
+            out.clash(s, p, q);
+            Run { clean: false, plain: true }
+        },
+    }
+}
+
+
+/// Rocq's `typ_Arrow` takes one argument; a function of several arguments reads as the arrows
+/// folded right, and one with none as an arrow from `Unit`.
+pub open spec fn curry(args: Seq<Typ>, r: Typ) -> Typ
+    decreases args.len(),
+{
+    if args.len() == 0 {
+        Typ::Func(seq![Typ::Unit], Box::new(r))
+    } else if args.len() == 1 {
+        Typ::Func(seq![args[0]], Box::new(r))
+    } else {
+        Typ::Func(seq![args[0]], Box::new(curry(args.drop_first(), r)))
+    }
+}
+
+/// Rocq's `teq` on the plain fragment. Without `mu`, rows and `teq_swap`, its syntax-directed
+/// rules (`teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow`, and reflexivity on
+/// variables) hold exactly between types that are the same, once functions are curried (`curry`).
+pub open spec fn teq(u: Typ, v: Typ) -> bool {
+    u == v
+}
+
+/// `t` reads as the finite type `u`, to `n` levels of constructors, under the substitution.
+pub open spec fn reads(s: &Store, t: Typ, u: Typ, n: nat) -> bool
+    decreases n, 1nat,
+{
+    match res(s, t) {
+        Some(Typ::Func(xs, r)) => match u {
+            Typ::Func(us, ur) => n > 0 && reads_args(s, xs, us, (n - 1) as nat) && reads(
+                s,
+                *r,
+                *ur,
+                (n - 1) as nat,
+            ),
+            _ => false,
+        },
+        Some(rb) => u == rb,
+        None => false,
+    }
+}
+
+pub open spec fn reads_args(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat) -> bool
+    decreases n, 2nat, xs.len(),
+{
+    if xs.len() != us.len() {
+        false
+    } else if xs.len() == 0 {
+        true
+    } else {
+        reads(s, xs[0], us[0], n) && reads_args(s, xs.drop_first(), us.drop_first(), n)
+    }
+}
+
+proof fn lemma_reads_args_eq(
+    s: &Store,
+    xs: Seq<Typ>,
+    ys: Seq<Typ>,
+    us: Seq<Typ>,
+    vs: Seq<Typ>,
+    m: nat,
+)
+    requires
+        eqv_args(s, xs, ys, m + 1),
+        reads_args(s, xs, us, m),
+        reads_args(s, ys, vs, m),
+    ensures
+        us == vs,
+    decreases m, 2nat, xs.len(),
+{
+    reveal_with_fuel(eqv_args, 2);
+    reveal_with_fuel(reads_args, 2);
+    if xs.len() > 0 {
+        lemma_reads_agree_at(s, xs[0], ys[0], us[0], vs[0], m);
+        lemma_reads_args_eq(
+            s,
+            xs.drop_first(),
+            ys.drop_first(),
+            us.drop_first(),
+            vs.drop_first(),
+            m,
+        );
+        assert(us.len() == vs.len());
+        assert(us.drop_first() == vs.drop_first());
+        assert(us[0] == vs[0]);
+        assert(us =~= vs) by {
+            assert forall|i: int| 0 <= i < us.len() implies us[i] == vs[i] by {
+                if i > 0 {
+                    assert(us.drop_first()[i - 1] == us[i]);
+                    assert(vs.drop_first()[i - 1] == vs[i]);
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_reads_agree_at(s: &Store, a: Typ, b: Typ, u: Typ, v: Typ, n: nat)
+    requires
+        eqv(s, a, b, n + 1),
+        reads(s, a, u, n),
+        reads(s, b, v, n),
+    ensures
+        teq(u, v),
+    decreases n, 1nat,
+{
+    reveal_with_fuel(reads, 2);
+    reveal_with_fuel(eqv, 2);
+    if let (Some(Typ::Func(xs, r)), Some(Typ::Func(ys, q))) = (res(s, a), res(s, b)) {
+        if let (Typ::Func(us, ur), Typ::Func(vs, vr)) = (u, v) {
+            assert(n > 0);
+            lemma_reads_args_eq(s, xs, ys, us, vs, (n - 1) as nat);
+            lemma_reads_agree_at(s, *r, *q, *ur, *vr, (n - 1) as nat);
+        }
+    }
+}
+
+/// Types the unifier made equal, and that read as finite types, read as the same finite type:
+/// the substituted types are `teq`.
+pub proof fn lemma_reads_agree(s: &Store, a: Typ, b: Typ, u: Typ, v: Typ, n: nat)
+    requires
+        sound(s, a, b),
+        reads(s, a, u, n),
+        reads(s, b, v, n),
+    ensures
+        teq(u, v),
+{
+    assert(eqv(s, a, b, n + 1));
+    lemma_reads_agree_at(s, a, b, u, v, n);
+}
+
+} // verus!
