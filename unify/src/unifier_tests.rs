@@ -198,7 +198,7 @@ fn surfacing_labels_makes_the_shared_tail_lack_them() {
 #[test]
 fn a_tail_that_lacks_a_label_refuses_to_gain_it() {
     let mut u = unifier();
-    u.lacks.insert(2, BTreeSet::from(["x".to_string()]));
+    u.store.ban_labels(2, BTreeSet::from(["x".to_string()]));
     let again = Ty::Record(extend("x", Ty::Int, Row::Empty));
     u.unify(&Ty::Record(Row::Var(2)), &again, SPAN);
     assert!(matches!(
@@ -222,8 +222,8 @@ fn lacking_a_label_a_row_already_has_names_it() {
 fn two_open_entries_with_clashing_types_are_decided_absent_with_the_reason() {
     let mut u = unifier();
     let banned = BTreeSet::from(["x".to_string()]);
-    u.lacks.insert(10, banned.clone());
-    u.lacks.insert(11, banned);
+    u.store.ban_labels(10, banned.clone());
+    u.store.ban_labels(11, banned);
     let a = Ty::Record(maybe("x", 1, Ty::Int, Row::Var(10)));
     let b = Ty::Record(maybe("x", 2, Ty::Str, Row::Var(11)));
     u.unify(&a, &b, SPAN);
@@ -360,7 +360,7 @@ fn an_element_names_only_the_clashes_raised_since_the_last_one_settled() {
 fn a_receiver_variable_unifies_through_its_record() {
     let mut u = unifier();
     let record = Ty::Record(extend("x", Ty::Int, Row::Empty));
-    u.self_defs.insert(1, Rc::new(record.clone()));
+    u.store.define_self(1, Rc::new(record.clone()));
     u.unify(&Ty::Var(1), &record, SPAN);
     assert!(u.raised.is_empty());
     assert!(!u.subst.contains_key(&1));
@@ -381,4 +381,216 @@ fn a_type_over_the_unfolding_budget_is_too_complex_once() {
     assert_eq!(raised.len(), 2);
     assert!(raised.iter().all(|f| matches!(f, UnifyFailure::TooComplex)));
     assert!(!u.subst.contains_key(&1));
+}
+
+mod plain_fragment {
+    use super::*;
+    use crate::plain::{Head, Outside, head, unify_plain};
+
+    struct Probe {
+        escapes: usize,
+        clashes: usize,
+        arities: usize,
+        too_complex: usize,
+        bound: Vec<TypeVar>,
+        within_budget: bool,
+        occurs: bool,
+    }
+
+    impl Default for Probe {
+        fn default() -> Self {
+            Probe {
+                escapes: 0,
+                clashes: 0,
+                arities: 0,
+                too_complex: 0,
+                bound: Vec::new(),
+                within_budget: true,
+                occurs: false,
+            }
+        }
+    }
+
+    impl Outside for Probe {
+        fn within_budget(&mut self, _: &mut Store, _: &Ty) -> bool {
+            self.within_budget
+        }
+        fn occurs(&mut self, _: &mut Store, _: TypeVar, _: &Ty) -> bool {
+            self.occurs
+        }
+        fn note_bound(&mut self, var: TypeVar) {
+            self.bound.push(var);
+        }
+        fn too_complex(&mut self, _: &mut Store) {
+            self.too_complex += 1;
+        }
+        fn clash(&mut self, _: &mut Store, _: &Ty, _: &Ty) {
+            self.clashes += 1;
+        }
+        fn arity(&mut self, _: &mut Store, _: &Ty, _: &Ty) {
+            self.arities += 1;
+        }
+        fn escape(&mut self, _: &mut Store, _: &Ty, _: &Ty) {
+            self.escapes += 1;
+        }
+    }
+
+    fn store() -> Store {
+        Store {
+            next: 1000,
+            ..Store::new()
+        }
+    }
+
+    fn func(args: Vec<Ty>, ret: Ty) -> Ty {
+        Ty::Func(args, Arc::new(ret))
+    }
+
+    fn read(store: &Store, ty: &Ty) -> Ty {
+        match head(store, ty) {
+            Head::Shared(rc) => (*rc).clone(),
+            _ => ty.clone(),
+        }
+    }
+
+    #[test]
+    fn a_variable_meets_a_function_and_is_bound_to_it() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let f = func(vec![Ty::Int], Ty::Var(2));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &f, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!((p.escapes, p.clashes), (0, 0));
+        assert_eq!(p.bound, [1]);
+        assert_eq!(read(&s, &Ty::Var(1)), f);
+    }
+
+    #[test]
+    fn functions_unify_argument_by_argument_and_by_result() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let a = func(vec![Ty::Var(1), Ty::Var(2)], Ty::Var(3));
+        let b = func(vec![Ty::Int, Ty::Str], Ty::Bool);
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(read(&s, &Ty::Var(1)), Ty::Int);
+        assert_eq!(read(&s, &Ty::Var(2)), Ty::Str);
+        assert_eq!(read(&s, &Ty::Var(3)), Ty::Bool);
+        assert_eq!(p.bound, [1, 2, 3]);
+    }
+
+    #[test]
+    fn the_newer_of_two_variables_is_bound_to_the_older() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &Ty::Var(2), 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(p.bound, [2]);
+        assert_eq!(read(&s, &Ty::Var(2)), Ty::Var(1));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(2), &Ty::Var(1), 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(p.bound, [2]);
+    }
+
+    #[test]
+    fn a_bound_variable_is_followed_to_its_type() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.bind_ty(1, Rc::new(Ty::Var(2)));
+        s.bind_ty(2, Rc::new(Ty::Int));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &Ty::Int, 8);
+        assert!(run.plain && run.clean);
+        assert!(p.bound.is_empty());
+    }
+
+    #[test]
+    fn two_constructors_that_differ_raise_a_clash_and_leave_the_store_alone() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let run = unify_plain(&mut s, &mut p, &Ty::Int, &Ty::Bool, 8);
+        assert!(run.plain && !run.clean);
+        assert_eq!((p.clashes, p.escapes), (1, 0));
+    }
+
+    #[test]
+    fn functions_of_different_arity_raise_an_arity_failure() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let run = unify_plain(
+            &mut s,
+            &mut p,
+            &func(vec![Ty::Int], Ty::Int),
+            &func(vec![], Ty::Int),
+            8,
+        );
+        assert!(run.plain && !run.clean);
+        assert_eq!(p.arities, 1);
+    }
+
+    #[test]
+    fn a_failed_argument_does_not_stop_the_ones_after_it() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let a = func(vec![Ty::Int, Ty::Var(1)], Ty::Int);
+        let b = func(vec![Ty::Bool, Ty::Str], Ty::Int);
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(run.plain && !run.clean);
+        assert_eq!(p.clashes, 1);
+        assert_eq!(read(&s, &Ty::Var(1)), Ty::Str);
+    }
+
+    #[test]
+    fn a_record_is_left_to_the_rest_of_the_unifier() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &Ty::Record(Row::Empty), 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+        assert!(p.bound.is_empty());
+    }
+
+    #[test]
+    fn a_variable_with_kinds_is_left_to_the_rest_of_the_unifier() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Eq));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &Ty::Int, 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+    }
+
+    #[test]
+    fn an_occurs_hit_is_left_to_the_rest_of_the_unifier() {
+        let (mut s, mut p) = (store(), Probe::default());
+        p.occurs = true;
+        let run = unify_plain(
+            &mut s,
+            &mut p,
+            &Ty::Var(1),
+            &func(vec![Ty::Var(1)], Ty::Int),
+            8,
+        );
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+    }
+
+    #[test]
+    fn a_receiver_definition_sends_every_pair_to_the_rest_of_the_unifier() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.define_self(5, Rc::new(Ty::Record(Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &Ty::Int, &Ty::Int, 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+    }
+
+    #[test]
+    fn a_pair_too_deep_for_the_fuel_is_left_to_the_rest_of_the_unifier() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let nested = func(vec![func(vec![Ty::Int], Ty::Int)], Ty::Int);
+        let run = unify_plain(&mut s, &mut p, &nested, &nested, 2);
+        assert!(!run.plain);
+        assert!(p.escapes > 0);
+    }
+
+    #[test]
+    fn a_type_over_the_budget_is_reported_and_not_bound() {
+        let (mut s, mut p) = (store(), Probe::default());
+        p.within_budget = false;
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &Ty::Int, 8);
+        assert!(run.plain && !run.clean);
+        assert_eq!(p.too_complex, 1);
+        assert!(p.bound.is_empty());
+        assert!(matches!(head(&s, &Ty::Var(1)), Head::Itself));
+    }
 }

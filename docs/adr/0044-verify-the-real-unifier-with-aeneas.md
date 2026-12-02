@@ -110,11 +110,11 @@ friction, where Verus proved more code with fewer workarounds.
   each one MUST be audited against the Rocq calculus. The audit is a correspondence table in
   `proofs/verus/README.md` (section "Relation to the Rocq calculus") that maps each Verus spec
   function to the Ott rule or `GoatDefs.v` definition it restates. A PR that changes a spec
-  function in `unify/src/lib.rs`, or the matching rule in `proofs/goat.ott` or
+  function in `unify/src/*.rs`, or the matching rule in `proofs/goat.ott` or
   `proofs/GoatDefs.v`, MUST update the table in the same PR, and the reviewer checks the two
   sides against each other:
 
-  | Verus spec fn (`unify/src/lib.rs`) | Rocq source | Notes |
+  | Verus spec fn (`unify/src/plain.rs`; see `proofs/verus/README.md` for the current table) | Rocq source | Notes |
   | --- | --- | --- |
   | `teq` | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow` in `proofs/goat.ott` | one-argument arrows; reflexivity on variables; `teq_sym` and `teq_trans` are lemmas here |
   | `sat` | `sat` in `proofs/GoatDefs.v` | sorts Any and Eq; a variable satisfies only Any |
@@ -150,3 +150,29 @@ clippy allows for Aeneas's missing models (`len_zero`, `redundant_pattern_matchi
 `manual_ok_err`, `ptr_arg`, `question_mark`) and the `charon` check-cfg are gone; the code now
 uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style assertion in
 `check_room`, all of which Verus accepts. Git history holds the Aeneas artifacts.
+
+### As built, P2 (plain soundness)
+
+- **The toy arena is retired.** `unify/src/lib.rs` held the spike's arena unifier and the
+  only soundness theorem; `unify/src/plain.rs` now proves the same fragment (variables,
+  constructors, functions) over the real `Store` and the real `Ty`, and the spike, its tests and
+  its benchmark are gone.
+- **Shape.** `Unifier::unify_ty` calls `plain::unify_plain`, a verified recursive function that
+  takes the store by `&mut` and the rest of the unifier through a trait (`Outside`). A pair
+  outside the fragment (a record, variant or recursive type; a variable with kinds; an occurs
+  hit; a receiver being defined; recursion deeper than 256) goes to `Unifier::unify_node`, the
+  old `unify_ty` body, whole and before any change, so the old code decides it as it did. This
+  is the "split it so the plain path is verified" option of the ticket, and it keeps
+  `checker/tests/equivalence.rs` unchanged.
+- **Theorem.** On a call in which no pair escaped and no failure was raised, the final
+  substitution makes the inputs read the same to every depth (`sound`), the substitution only
+  grew, no kind changed, and every variable bound had sort `Any`. It does not say the types are
+  finite: that needs the occurs check verified.
+- **Trusted.** `Outside`'s implementation and the old code behind `escape` are assumed only to
+  keep the store well formed; the entry preconditions on the checker's writes are the caller's.
+  The list is in `proofs/verus/README.md`.
+- **Direct writes are gone.** `Unifier` derefs to `Store` read-only; the checker writes through
+  `Store`'s verified operations, so `wf` cannot be bypassed.
+- **Arrows.** `Func` keeps several arguments in code and map; `curry` states the correspondence
+  to Rocq's one-argument `typ_Arrow` once. A nullary function reads as an arrow from `Unit`,
+  which the calculus has no rule for.

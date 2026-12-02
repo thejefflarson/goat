@@ -5,6 +5,7 @@
 
 use crate::budget::{Assumed, Budget, Knots, MAX_UNFOLDINGS_PER_UNIFY};
 use crate::kinds::{Kind, Kinds, Offender, Violation, is_list_tag};
+use crate::plain::{self, Outside};
 use crate::span::Span;
 pub use crate::store::Marks;
 use crate::store::Store;
@@ -13,9 +14,75 @@ use crate::ty::{ABSENT, PRESENT, Row, Ty, TypeVar};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// How deep [`plain::unify_plain`] recurses before it hands the pair to the rest of the
+/// unifier, which then starts it afresh.
+const PLAIN_FUEL: u32 = 256;
+
+/// The unifier as [`plain::Outside`] sees it: the store lives in the plain unifier's hands, so
+/// each call puts it back in the unifier for as long as the call runs.
+struct Rest<'u> {
+    unifier: &'u mut Unifier,
+    span: Span,
+}
+
+impl Rest<'_> {
+    fn with<T>(&mut self, store: &mut Store, f: impl FnOnce(&mut Unifier) -> T) -> T {
+        std::mem::swap(&mut self.unifier.store, store);
+        let result = f(self.unifier);
+        std::mem::swap(&mut self.unifier.store, store);
+        result
+    }
+}
+
+impl Outside for Rest<'_> {
+    fn within_budget(&mut self, store: &mut Store, ty: &Ty) -> bool {
+        self.with(store, |u| u.within_unfold_budget(ty))
+    }
+
+    fn occurs(&mut self, store: &mut Store, var: TypeVar, ty: &Ty) -> bool {
+        self.with(store, |u| u.occurs_deep(var, ty))
+    }
+
+    fn note_bound(&mut self, var: TypeVar) {
+        self.unifier.bound.push(var);
+    }
+
+    fn too_complex(&mut self, store: &mut Store) {
+        let span = self.span;
+        self.with(store, |u| u.report_too_complex(span));
+    }
+
+    fn clash(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
+        let (span, failure) = (
+            self.span,
+            UnifyFailure::Mismatch {
+                a: a.clone(),
+                b: b.clone(),
+            },
+        );
+        self.with(store, |u| u.raise(span, failure));
+    }
+
+    fn arity(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
+        let (span, failure) = (
+            self.span,
+            UnifyFailure::Arity {
+                a: a.clone(),
+                b: b.clone(),
+            },
+        );
+        self.with(store, |u| u.raise(span, failure));
+    }
+
+    fn escape(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
+        let span = self.span;
+        self.with(store, |u| u.unify_node(a, b, span));
+    }
+}
 
 /// A hash map for keys that are small integers or addresses, where the default
 /// hasher's resistance to crafted keys buys nothing and costs a lookup most of
@@ -759,12 +826,6 @@ impl Deref for Unifier {
     }
 }
 
-impl DerefMut for Unifier {
-    fn deref_mut(&mut self) -> &mut Store {
-        &mut self.store
-    }
-}
-
 impl Unifier {
     /// Unify `a` with `b`, raising each failure at `span`. The caller writes
     /// the failures it finds in [`Unifier::raised`].
@@ -1112,7 +1173,20 @@ impl Unifier {
         }
     }
 
+    /// Unify `a` with `b`. The plain fragment (variables, constructors and functions) is
+    /// unified by [`plain::unify_plain`], which Verus proves sound; the rest of this
+    /// function is called for any pair that leaves it.
     fn unify_ty(&mut self, a: &Ty, b: &Ty, span: Span) {
+        let mut store = std::mem::take(&mut self.store);
+        let mut rest = Rest {
+            unifier: self,
+            span,
+        };
+        plain::unify_plain(&mut store, &mut rest, a, b, PLAIN_FUEL);
+        self.store = store;
+    }
+
+    fn unify_node(&mut self, a: &Ty, b: &Ty, span: Span) {
         let (a_held, b_held) = (self.head(a), self.head(b));
         let (mut a, mut b): (&Ty, &Ty) = (&a_held, &b_held);
         if self.unify_selves(a, b, span) {

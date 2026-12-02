@@ -1,24 +1,25 @@
 # Verus proofs for `goat_unify`
 
-The specifications and proofs live **inline** in `unify/src/lib.rs`, inside the same `verus!`
-block as the code they are about. There is no second copy to keep in step: on stable cargo the
+The specifications and proofs live **inline** in `unify/src/*.rs`, inside `verus!` blocks next
+to the code they are about. There is no second copy to keep in step: on stable cargo the
 `verus!` macro erases every `spec`, `proof`, `requires`, `ensures`, `invariant` and `decreases`,
 and what is left is the plain Rust the crate always had.
 
-Beside `lib.rs`, four modules of the real unifier sit inside `verus!` and are verified:
-`table.rs` (the trail-stamped table), `store.rs` (the checker's substitutions, constraint
-tables and id counter, with the abstraction map to the calculus), and the type definitions in
-`ty.rs`, `kinds.rs` and `span.rs`. Their functions, impls and tests, and all of
-`unify/src/unifier.rs` (the checker's unifier), sit outside `verus!` and are not verified yet;
-they have unit tests only. Verus reads them as external code, and `run.sh` passes
-`--edition=2024` because they use let chains.
+Four modules of the real unifier sit inside `verus!` and are verified: `table.rs` (the
+trail-stamped table), `store.rs` (the checker's substitutions, constraint tables and id counter,
+with the abstraction map to the calculus), `plain.rs` (the plain fragment of the unifier and its
+soundness theorem), and the type definitions in `ty.rs`, `kinds.rs` and `span.rs`. Their
+impls and tests, and the rest of `unify/src/unifier.rs` (everything outside the plain
+fragment), sit outside `verus!` and are not verified yet; they have unit tests only. Verus reads
+them as external code, and `run.sh` passes `--edition=2024` because they use let chains.
+`unify/src/lib.rs` only declares the modules.
 
-The spike's arena unifier in `lib.rs` stays as a reference until the soundness proof of the real
-unifier lands: it holds the only soundness theorem so far (the base-and-function fragment), and
-the real store does not carry that theorem yet.
+The spike's arena unifier, which held the only soundness theorem until P2 (base types and
+functions over a toy arena), is gone: `plain.rs` proves the same fragment over the real store
+and the real `Ty`.
 
     proofs/verus/install.sh   # once: Verus + its rustc, pinned in PINS
-    proofs/verus/run.sh       # verify unify/src/lib.rs (add --time for a breakdown)
+    proofs/verus/run.sh       # verify the crate (add --time for a breakdown)
 
 ## CI
 
@@ -28,8 +29,8 @@ manual dispatch. Any other PR skips the work and reports success, so the check c
 There is no schedule. The Verus release is cached on the hash of `PINS`; the rustc comes from
 rustup on the pod.
 
-Measured on the runner (2026-12-01, 121 verified, 0 errors; the local count is 178 after the
-store and table work, not yet re-measured on the runner):
+Measured on the runner (2026-12-01, 121 verified, 0 errors; the local count is 110 after the
+plain unifier replaced the arena spike, not yet re-measured on the runner):
 
 | | |
 | --- | --- |
@@ -37,8 +38,8 @@ store and table work, not yet re-measured on the runner):
 | peak resident size, largest single process (`getrusage` over children; the image has no `/usr/bin/time`) | 466 MiB, against the pod's 6 GiB limit |
 | whole job, cold cache (download, sha256 check, rustc and its `rustc-dev`) | 5 min |
 
-A deliberate false `ensures` in `lemma_fun_is_not_eq` failed the job (`postcondition not
-satisfied`, 120 verified, 1 error).
+A deliberate false `ensures` failed the job (`postcondition not satisfied`, 120 verified,
+1 error) when the arena spike was still in the crate.
 
 ## What inline costs
 
@@ -50,10 +51,10 @@ satisfied`, 120 verified, 1 error).
 | `cargo clippy --all-targets -D warnings` | clean | clean |
 | `cargo fmt --check` | formats the crate | passes, but rustfmt does not look inside `verus!`: the body is formatted by hand |
 
-Ghost-only client code (`read_after_write_example`, `unify_var_with_int_example`) is behind
-`#[cfg(verus_keep_ghost)]`, so a normal build does not compile it. The crate declares that cfg.
-The capacity checks call `check_room`, which panics at the limit; the crate silently wrapped at
-2^32 before.
+Ghost-only items (the spec types `Typ`, `Rw`, `Sort`, and the imports of spec functions) are
+behind `#[cfg(verus_keep_ghost)]`, so a normal build does not compile them. The crate declares
+that cfg. The capacity checks call `check_room`, which panics at the limit; the crate silently
+wrapped at 2^32 before.
 
 ## What Verus forced in the executable code
 
@@ -64,43 +65,74 @@ The capacity checks call `check_room`, which panics at the limit; the crate sile
 | `as u32` / `as usize` casts | Accepted; the proof needs the vector lengths bounded. |
 | `v[i]` and `v[i] = x` | Accepted; each becomes a precondition that `wf` discharges. |
 | unbounded `while` | Needs `invariant` and `decreases`. |
-| recursion | Needs `decreases fuel` (and `fuel, 0` / `fuel, 1` for the `occurs` / `occurs_either` pair). |
+| recursion | Needs `decreases`. The plain unifier recurses on a `fuel` that it hands to the rest of the unifier when it runs out, so the real code needs no depth bound of its own. |
+| a quantifier inside a recursive spec function | Its trigger does not fire on the function's own fuel-indexed copy, so `eqv` and `reads` keep the pairwise argument check in a second recursive function (`eqv_args`, `reads_args`) and prove the quantified form separately. |
+| `unsafe` | `assume_specification` expands to `unsafe`, which `#![forbid(unsafe_code)]` rejects; `copy_ty` is an `external_body` function instead. |
 | `u32` ids from `len() as u32` | The proof needs `len < u32::MAX`; `push`, `fresh_var`, `bind` and `require_eq` call `check_room` first, which panics at the limit. The crate silently wrapped at 2^32 before. |
 | `&mut self` in `ensures` | Written `final(self)`. |
 | private fields in a public contract | Not allowed; `closed spec fn` accessors stand in. |
 
 ## What is proved
 
-- `wf`: every id and variable stored in the arena points inside it, the parallel vectors have one
-  length, no vector outgrows `u32`, and the bindings are consistent with the trail. Every
-  constructor, `rollback` and all of `unify_*`, `bind`, `require_eq` preserve it, which also
-  proves the absence of out-of-bounds indexing, overflow and non-termination.
-- `wf` includes two facts about bindings that the soundness proof needs. A bound variable has its
-  `Bound` entry in the trail at position `bound_at`. A variable is bound to a node whose own
-  variable, if still bound, was bound later. Together they make chains of bound variables repeat
-  no variable, so `resolve_at`'s `len + 1` step cap is never hit (`lemma_resolve_short`).
-- `extends`: every call grows the arena without changing a node or rebinding a bound variable.
-- `resolve_at` equals a recursive spec, `resolve_spec`, and `resolve` returns a stuck node
-  (not a variable, or an unbound one).
-- The calculus on the base-and-function fragment, with unbound variables: `teq`, `sat`, with
-  `lemma_teq_refl/sym/trans`, `lemma_teq_is_structural_equality`, `lemma_sat_respects_teq`,
-  `lemma_fun_is_not_eq`.
-- **Soundness** on that fragment. `Store::den(id, n)` reads a node as a `Ty`, `n` levels deep
-  (`None` for a record, a row, or a type deeper than `n`). `unify` and `unify_with_fuel`
-  ensure that on `Ok`, `final.teq_at(a, b, fuel)`: the two inputs read, in the final store, as
-  `teq` types (or as the same non-type). The proof has no assumption about the inputs. The core
-  is `lemma_den_eq_mono`: readings that agree stay equal when bindings are added, which is what
-  lets the second recursive call of `unify_ty` not undo the first.
-- `unify_var_with_int_example` shows the statement is not vacuous: after `unify(var, int)` succeeds,
-  the variable reads as `Int`.
+`unify_plain` (`plain.rs`) is the plain fragment of `Unifier::unify_ty`: variables, constructors
+(`Int`, `Float`, `Str`, `Bool`, `Unit`) and functions, over the real `Store` and the real `Ty`.
+`Unifier::unify_ty` calls it first, and hands the pair to the rest of the unifier
+(`Unifier::unify_node`, the unchanged old code) through `Outside::escape` whenever the pair
+leaves the fragment. The pair leaves it when:
 
-Not proved:
+- either head is a record, a variant or a recursive type;
+- the variable to bind has kinds, or the occurs check hits (which ties a knot or raises a cycle);
+- a receiver variable is being defined (`self_defs` is not empty);
+- the recursion is 256 deep (the rest of the unifier restarts it).
 
-- That a successful unify leaves finite types. `den` is cut off at depth `fuel`, so a cyclic
-  binding would read as `None` on both sides. The occurs check is only used for what the
-  proof needs: a variable is never bound to itself.
-- `Eq`-sort soundness (an `Eq` variable never reads as a function), rows and records, and that
-  the final store is the most general one.
+Theorem, for a call `unify_plain(store, out, a, b, fuel)` whose inputs mention only variables
+that exist (`typ_below(typ_of(a), limit)`):
+
+- always: the store stays well formed (`wf`) and read as of now (`now`), and no id is lost
+  (`limit` does not shrink);
+- if `r.plain` (no pair escaped): `good(old, final)`, which says the substitution only grew
+  (`extends`: every binding of the old store is still there), no kind changed
+  (`final.kinds == old.kinds`, so every sort at every trail position is as before), no id was
+  handed out, and every variable the call bound was unbound and of sort `Any` before
+  (`binds_only_any`);
+- if `r.plain && r.clean` (no failure was raised either): `sound(final, a, b)`, which says
+  `eqv(final, a, b, n)` for every depth `n`.
+
+`eqv` reads each side through the substitution (`res`: follow bindings until a constructor or an
+unbound variable) and compares heads. Two functions are equal when their arguments and results
+are, to one level less; any other pair of heads is equal when it is the same type; so an unbound
+variable equals only itself. `lemma_reads_agree` links this to `teq`: if both sides also read as
+finite types (`reads`, which substitutes bindings to depth `n`), those types are `teq`, which on
+this fragment is structural equality. The proof of the theorem has no assumption about the
+inputs besides existence of their variables.
+
+The core lemmas are `lemma_eqv_ext` (readings that agree keep agreeing when bindings are
+added, which is what lets the second recursive call not undo the first), `lemma_bind_sound`
+(binding the unbound variable one side reads as, to the head of the other side, makes the two
+read the same), and `lemma_func_sound`.
+
+What `sound` does not say:
+
+- That the types are finite. A chain of bindings that never ends reads as any type
+  (`res` is `None`, and `eqv` is true), and `reads` is then false on both sides. The occurs check
+  keeps real stores free of such chains, but this proof does not use it. Finiteness needs the
+  occurs check to be verified (P5).
+- Anything about a call where a pair escaped. The rest of the unifier is trusted only to keep
+  the store well formed (see the table of trusted assumptions); it may rebind, change kinds and
+  take ids.
+- Anything about records, variants, recursive types, rows or presence (P4), or about a variable
+  that has kinds (P5). Those pairs escape.
+- That the result is the most general substitution.
+
+The rest of the unifier is not called when a pair is plain, so a plain call raises only the
+failures `unify_plain` itself raises (`clash`, `arity`, `too_complex`). The unit tests in
+`unifier_tests.rs` (`plain_fragment`) pin each of those, and each escape.
+
+Behaviour is unchanged by construction: `unify_plain` makes the same decisions in the same order
+as the old `unify_ty` for every pair it keeps (the swap that binds the newer variable to the
+older, the budget check before the occurs check before the kinds check, the argument pairs
+unified as `(b_i, a_i)`, then the result), and a pair it does not keep reaches the old code
+whole. `checker/tests/equivalence.rs` is the gate for that claim.
 
 ## The store and its invariant (P1)
 
@@ -126,9 +158,13 @@ pins it. The checker allocates variables in increasing order, so the corner was 
 impossible.
 
 `Store` (`store.rs`) owns the six tables and the id counter; `Unifier` holds one and derefs to
-it, so the checker still reads `u.subst`, `u.kinds` and the rest as before. Its operations
-(`take_id`, `bind_ty`, `bind_row`, `define_self`, `set_kinds`, `set_row_kinds`, `ban_labels`,
-`take_kinds`, `take_row_kinds`, `mark`, `view`) are the code `unifier.rs` calls. `Store::wf`
+it read-only, so the checker reads `u.subst`, `u.kinds` and the rest as before and writes them
+only through the store's operations (`take_id`, `bind_ty`, `bind_row`, `define_self`,
+`remove_self`, `set_kinds`, `set_row_kinds`, `ban_labels`, `take_kinds`, `take_row_kinds`,
+`take_bound_tys`, `take_bound_rows`, `forget_new_kinds`, `skip_ids_to`, `report_spent`, `mark`,
+`view`), which are the code `unifier.rs` and the checker call. The ids the checker reports as
+spent are a flag beside `ids_spent` (`spent_reported`), so reporting them does not break
+`ids_spent <==> next == u32::MAX`. `Store::wf`
 says, at every trail position of every table:
 
 - a variable that holds a value exists (its id is below `next`, or any id once ids are spent);
@@ -143,8 +179,10 @@ Each operation preserves `wf` given the precondition that its argument fits (`va
 `typ_at`, `row_at`, `sort_at`, `row_sort_at`, `lacks_at`: the substitution, the sorts and the
 lacks sets at a trail position, as the calculus states them.
 
-Not in P1: that the unifier's own code meets the preconditions (that is the soundness proof,
-P2), and presence variables bound only to presence types.
+P2 shows that the plain unifier meets the preconditions of the operations it calls (a variable
+it binds is below `limit`; the type it binds mentions only variables below `limit`). Not
+proved: that the rest of the unifier and the checker meet them, and that presence variables are
+bound only to presence types.
 
 ## Trusted assumptions
 
@@ -152,31 +190,40 @@ Everything the proofs rest on beyond the Verus kernel:
 
 | Assumption | Where | What it claims |
 | --- | --- | --- |
-| `check_room` | `lib.rs`, `table.rs` (`external_body`) | returns only if the length is below `u32::MAX`; otherwise it panics. It is one `assert!` |
+| `check_room` | `table.rs` (`external_body`) | returns only if the length is below `u32::MAX`; otherwise it panics. It is one `assert!` |
 | vstd specs for `Vec`, `Option`, `u32` arithmetic and `wrapping_add` | `vstd` | the standard library behaves as vstd's `assume_specification`s say |
 | vstd specs for `BTreeMap<u32, _>` and its `btree_map_inv` | `vstd::std_specs::btree` | `get`, `insert`, `remove`, `contains_key`, `len` and `is_empty` match the map view, for `u32` keys, whose ordering vstd's `obeys_cmp` axioms cover |
 | `#[verifier::external_derive]` on `Ty`, `Row`, `Origin`, `Kinds`, `Span`, `FileId`, `Marks` | `ty.rs`, `kinds.rs`, `span.rs`, `store.rs` | the derived `Clone`, `PartialEq`, `Hash` and `Debug` are ordinary Rust and carry no spec; the proofs never call them on `Ty` or `Row`. `Table::remove` relies on `V::clone` only through vstd's `cloned` |
 | `Table::iter`, `Default for Table`, `Default for Store` | `table.rs`, `store.rs` (outside `verus!`) | unverified; `iter` reads through `get` |
-| `Unifier`'s other code | `unifier.rs` | unverified. It reaches the store through `Deref`, so a field it or the checker writes directly (`u.next = ...`, `u.lacks.insert(...)`, `mem::take(&mut u.ids_spent)`) bypasses `Store::wf` |
+| `copy_ty` | `plain.rs` (`external_body`) | `Ty::clone` returns a type that reads as the original (`typ_of(r) == typ_of(*t)`); the derived `Clone` copies every field |
+| `Outside` and its implementation `Rest` | `plain.rs` (trait), `unifier.rs` (outside `verus!`) | `within_budget`, `occurs`, `too_complex`, `clash` and `arity` leave the store as it was (`Rest::with` swaps it in for the call and swaps it back). `escape`, which runs the old `unify_node`, leaves the store well formed (`wf`), read as of now, with `limit` no smaller. Nothing else is assumed of `escape`: it may rebind a variable, change kinds, or take ids, so a call that escaped claims no soundness |
+| entry preconditions | `Unifier::unify_ty`, the checker | the types handed to `unify` mention only variables that exist (`typ_below`), the checker's own writes through `Store::bind_ty`, `bind_row`, `set_kinds`, `set_row_kinds`, `define_self` and `ban_labels` meet those operations' `requires` (a variable below `limit`, a stored type whose variables exist, a conflict-free kind set), and `Store::now` holds while the checker unifies (`view` is used to render messages, then `view_now`). Rust does not check a `requires` when unverified code calls it |
+| the rest of `Unifier` | `unifier.rs` | unverified. The checker no longer writes the store except through the `Store` operations above (`DerefMut` is gone), so `wf` cannot be bypassed by a direct field write, but the operations' preconditions are the caller's |
 | the abstraction map | `store.rs` | restates `typ` and `row` of `goat.ott` by hand (table below); nothing machine-checks it against Rocq |
 
 ## Relation to the Rocq calculus
 
 `teq` restates the syntax-directed rules of `proofs/goat.ott` (`teq_int`, `teq_float`,
-`teq_bool`, `teq_string`, `teq_arrow` with one argument), plus reflexivity on variables. Rocq
-states `teq_sym` and `teq_trans` as rules; here they are lemmas, because the fragment's `teq` is
-already an equivalence. `sat` restates `GoatDefs.v`'s `sat` for sorts Any and Eq; a variable
-satisfies only Any because `Ty::Var` does not record its sort. Missing from the fragment: Unit,
-`mu`, bound variables, multi-argument arrows, rows and `teq_swap`. The restatement is by hand;
+`teq_bool`, `teq_string`, `teq_arrow`), plus reflexivity on variables, for the plain fragment. On
+it, those rules hold exactly between types that are the same once functions are curried, so
+`teq` is structural equality. Rocq's `typ_Arrow` takes one argument and `Func` takes several;
+`curry` states the correspondence once, as the arrows folded right (a function with no
+arguments reads as an arrow from `Unit`, which Rocq has no rule for: DECISION NEEDED if the
+calculus gains nullary arrows). Missing from the fragment: `mu`, bound variables, rows and
+`teq_swap`. `sat` of `GoatDefs.v` is no longer restated: a plain call binds only variables of
+sort `Any` (`binds_only_any`), for which `sat` holds of every type. The restatement is by hand;
 nothing checks it against Rocq. ADR 0044's amendment requires that the audit be redone, by
 reading both sides, on every change to a Verus spec function or to the Ott or `GoatDefs.v` rule
 it restates; the table below is what the reviewer checks.
 
-| Verus spec fn | Rocq source |
-| --- | --- |
-| `teq` | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow` (`goat.ott`) |
-| `sat` | `sat` (`GoatDefs.v`) |
-| `den`, `teq_at` | none: the reading of an arena node as a `Ty` |
+| Verus spec fn | Rocq source | Notes |
+| --- | --- | --- |
+| `teq` (`plain.rs`) | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow` (`goat.ott`) | structural equality on the fragment; reflexivity on variables |
+| `curry` (`plain.rs`) | `typ_Arrow` | the n-ary `Func` of `Typ` as Rocq's arrows folded right; a nullary function is an arrow from `Unit` |
+| `res`, `res_k`, `is_stuck` | `tsub` (`GoatDefs.v`), followed to a fixed point | the end of a chain of bindings; a chain that never ends is `None`, where `tsub` is total |
+| `eqv`, `eqv_args`, `sound` | `teq` under `tsub` | two types read through the substitution agree to every depth; a chain with no end agrees with anything |
+| `reads`, `reads_args` | `tsub` | a type read as a finite type to depth `n`; `lemma_reads_agree` ties it to `teq` |
+| `extends`, `good`, `binds_only_any` | `tsub` growing; `dsort` (`GoatDefs.v`) | the substitution only grows; the variables bound had sort `Any` |
 | `Typ`, `Rw` (`store.rs`) | `typ`, `row` (`Goat_ott.v`) | a function keeps its arguments together (Rocq curries); `Variant` has no Rocq constructor (Rocq models tags with `typ_Grp`); a `mu` binder is a named variable (Rocq uses `typ_Bvar`); `Float`, `Bool`, `Unit`, `String` are `typ_Float`, `typ_Bool`, `typ_Unit`, `typ_String` |
 | `typ_of`, `args_of`, `rw_of` | `typ_Var`, `typ_Arrow`, `typ_Record`, `typ_Mu`, `row_Empty`, `row_Var`, `row_Ext`, `row_Maybe` | an `Extend` entry's method flag is erased (ADR 0034); a `Maybe` entry's presence variable becomes `row_Maybe`'s first type, as a `typ_Var`; `Origin` is dropped |
 | `typ_below`, `rw_below` | `Ftv_typ`, `Frv_typ` (`GoatDefs.v`), bounded | every variable a type mentions, binders and row variables included, is below a bound: the support of the type lies inside the variables that exist |
