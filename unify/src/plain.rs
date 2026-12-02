@@ -665,6 +665,8 @@ pub struct Run {
     /// Every node the call met was in the plain fragment, so the rest of the unifier was not
     /// called and the substitution only grew.
     pub plain: bool,
+    /// A constructor clash or an arity failure was raised.
+    pub refuted: bool,
 }
 
 /// What the rest of the unifier does for [`unify_plain`]: the budgets, the occurs check, the
@@ -746,6 +748,73 @@ proof fn lemma_extends_refl(a: &Store)
 }
 
 
+/// A substitution in the calculus: what each variable stands for, as a type.
+pub type Subst = spec_fn(u32) -> Typ;
+
+/// `t` with every variable replaced as `sg` says. A record, a variant or a recursive type is
+/// left as it is: the plain fragment never looks inside one.
+pub open spec fn apply(sg: Subst, t: Typ) -> Typ
+    decreases t,
+{
+    match t {
+        Typ::Var(v) => sg(v),
+        Typ::Func(xs, r) => Typ::Func(
+            Seq::new(
+                xs.len(),
+                |i: int| if 0 <= i < xs.len() {
+                    apply(sg, xs[i])
+                } else {
+                    Typ::Unit
+                },
+            ),
+            Box::new(apply(sg, *r)),
+        ),
+        _ => t,
+    }
+}
+
+/// `sg` makes `a` and `b` the same type (`teq` of the substituted types).
+pub open spec fn unifies(sg: Subst, a: Typ, b: Typ) -> bool {
+    teq(apply(sg, a), apply(sg, b))
+}
+
+/// `sg` extends the store's substitution: each bound variable stands for what its binding
+/// stands for.
+pub open spec fn respects(sg: Subst, s: &Store) -> bool {
+    forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
+        bound(s, v) == Some(u) ==> sg(v) == apply(sg, u)
+}
+
+proof fn lemma_apply_res_k(sg: Subst, s: &Store, t: Typ, k: nat)
+    requires
+        respects(sg, s),
+    ensures
+        apply(sg, t) == apply(sg, res_k(s, t, k)),
+    decreases k,
+{
+    if k > 0 {
+        if let Typ::Var(v) = t {
+            if let Some(u) = bound(s, v) {
+                lemma_apply_res_k(sg, s, u, (k - 1) as nat);
+            }
+        }
+    }
+}
+
+/// A type reads as its head under any substitution that extends the store.
+proof fn lemma_apply_res(sg: Subst, s: &Store, t: Typ, r: Typ)
+    requires
+        respects(sg, s),
+        res(s, t) == Some(r),
+    ensures
+        apply(sg, t) == apply(sg, r),
+{
+    assert(exists|k: nat| settles(s, t, k));
+    let k = choose|k: nat| settles(s, t, k);
+    lemma_res_is(s, t, k);
+    lemma_apply_res_k(sg, s, t, k);
+}
+
 /// What a plain call leaves behind: the substitution only grew, no kind changed, no id was
 /// handed out, and the variables it bound had no kinds.
 pub open spec fn good(old: &Store, new: &Store) -> bool {
@@ -776,6 +845,80 @@ proof fn lemma_good_trans(a: &Store, b: &Store, c: &Store)
     }
 }
 
+/// Two functions that one substitution makes the same take the same number of arguments.
+proof fn lemma_func_apply_len(sg: Subst, t: Typ, u: Typ)
+    requires
+        t is Func,
+        u is Func,
+        t->Func_0.len() != u->Func_0.len(),
+    ensures
+        apply(sg, t) != apply(sg, u),
+{
+    assert(apply(sg, t)->Func_0.len() == t->Func_0.len());
+    assert(apply(sg, u)->Func_0.len() == u->Func_0.len());
+}
+
+/// What a substitution that makes two functions the same makes of their parts. `p` and `q`
+/// are the functions the types `tp` and `tq` read as.
+proof fn lemma_func_unifies(sg: Subst, s: &Store, tp: Typ, tq: Typ, p: Ty, q: Ty)
+    requires
+        respects(sg, s),
+        p is Func,
+        q is Func,
+        res(s, tp) == Some(typ_of(p)),
+        res(s, tq) == Some(typ_of(q)),
+        unifies(sg, tp, tq),
+        typ_below(typ_of(p), s.limit()),
+        typ_below(typ_of(q), s.limit()),
+    ensures
+        p->Func_0@.len() == q->Func_0@.len() ==> {
+            &&& forall|j: int|
+                0 <= j < p->Func_0@.len() ==> #[trigger] unifies(
+                    sg,
+                    typ_of(q->Func_0@[j]),
+                    typ_of(p->Func_0@[j]),
+                )
+            &&& unifies(sg, ret_typ(p), ret_typ(q))
+        },
+{
+    lemma_apply_res(sg, s, tp, typ_of(p));
+    lemma_apply_res(sg, s, tq, typ_of(q));
+    let (n, m) = (p->Func_0@.len(), q->Func_0@.len());
+    lemma_args_of(p, n);
+    lemma_args_of(q, m);
+    let (xt, yt) = (args_of(p, n), args_of(q, m));
+    assert(typ_of(p) == Typ::Func(xt, Box::new(ret_typ(p))));
+    assert(typ_of(q) == Typ::Func(yt, Box::new(ret_typ(q))));
+    if n == m {
+        let (ap, aq) = (apply(sg, typ_of(p)), apply(sg, typ_of(q)));
+        assert(ap == aq);
+        assert forall|j: int|
+            0 <= j < n implies #[trigger] unifies(
+            sg,
+            typ_of(q->Func_0@[j]),
+            typ_of(p->Func_0@[j]),
+        ) by {
+            assert(ap->Func_0[j] == apply(sg, xt[j]));
+            assert(aq->Func_0[j] == apply(sg, yt[j]));
+        }
+    }
+}
+
+/// Two types that differ in head, neither a variable nor outside the fragment, are made
+/// different by every substitution.
+proof fn lemma_clash(sg: Subst, p: Ty, q: Ty)
+    requires
+        !(p is Var),
+        !(q is Var),
+        !outside(p),
+        !outside(q),
+        !(p is Func && q is Func),
+        typ_of(p) != typ_of(q),
+    ensures
+        !unifies(sg, typ_of(p), typ_of(q)),
+{
+}
+
 pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel: u32) -> (r: Run)
     requires
         old(s).wf(),
@@ -788,18 +931,27 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         final(s).limit() >= old(s).limit(),
         r.plain ==> good(&*old(s), &*final(s)),
         r.plain && r.clean ==> sound(final(s), typ_of(*a), typ_of(*b)),
+        r.plain ==> forall|sg: Subst|
+            #![trigger respects(sg, &*final(s))]
+            respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> respects(
+                sg,
+                &*final(s),
+            ),
+        r.plain && r.refuted ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
     decreases fuel,
 {
     let ghost s0 = *s;
     if fuel == 0 || !s.no_receivers() {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false };
+        return Run { clean: false, plain: false, refuted: false };
     }
     let ha = head(s, a);
     let hb = head(s, b);
     if matches!(ha, Head::Lost) || matches!(hb, Head::Lost) {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false };
+        return Run { clean: false, plain: false, refuted: false };
     }
     let a_ref: &Ty = match &ha {
         Head::Shared(rc) => rc,
@@ -817,7 +969,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
     }
     if is_outside(a_ref) || is_outside(b_ref) {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false };
+        return Run { clean: false, plain: false, refuted: false };
     }
     let swap = match (a_ref, b_ref) {
         (Ty::Var(x), Ty::Var(y)) => *x < *y,
@@ -832,6 +984,13 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         assert(typ_below(typ_of(*p), s0.limit()));
         assert(typ_below(typ_of(*q), s0.limit()));
         lemma_good_refl(&s0);
+        assert forall|sg: Subst| respects(sg, &s0) implies apply(sg, tp) == apply(
+            sg,
+            typ_of(*p),
+        ) && apply(sg, tq) == apply(sg, typ_of(*q)) by {
+            lemma_apply_res(sg, &s0, tp, typ_of(*p));
+            lemma_apply_res(sg, &s0, tq, typ_of(*q));
+        }
     }
     match (p, q) {
         (Ty::Var(x), Ty::Var(y)) if *x == *y => {
@@ -842,7 +1001,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     lemma_sound_sym(&s0, tp, tq);
                 }
             }
-            return Run { clean: true, plain: true };
+            return Run { clean: true, plain: true, refuted: false };
         },
         _ => {},
     }
@@ -865,11 +1024,11 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         }
         if !out.within_budget(s, t) {
             out.too_complex(s);
-            return Run { clean: false, plain: true };
+            return Run { clean: false, plain: true, refuted: false };
         }
         if out.occurs(s, x, t) || !s.is_unkinded(&x) {
             out.escape(s, a, b);
-            return Run { clean: false, plain: false };
+            return Run { clean: false, plain: false, refuted: false };
         }
         let bound_ty = Rc::new(copy_ty(t));
         s.bind_ty(x, bound_ty);
@@ -891,8 +1050,23 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     assert(bound(s, v) == bound(&s0, v));
                 }
             }
+            assert forall|sg: Subst|
+                respects(sg, &s0) && unifies(sg, tp, tq) implies #[trigger] respects(
+                sg,
+                s,
+            ) by {
+                lemma_apply_res(sg, &s0, tx, Typ::Var(x));
+                lemma_apply_res(sg, &s0, tt, typ_of(*t));
+                assert(apply(sg, tx) == sg(x));
+                assert forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
+                    bound(s, v) == Some(u) implies sg(v) == apply(sg, u) by {
+                    if v != x {
+                        assert(bound(s, v) == bound(&s0, v));
+                    }
+                }
+            }
         }
-        return Run { clean: true, plain: true };
+        return Run { clean: true, plain: true, refuted: false };
     }
     match (p, q) {
         (Ty::Int, Ty::Int) | (Ty::Float, Ty::Float) | (Ty::Str, Ty::Str) | (Ty::Bool, Ty::Bool) | (
@@ -903,16 +1077,23 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 assert(typ_of(*p) == typ_of(*q));
                 lemma_sound_of_res_eq(&s0, tp, tq);
             }
-            Run { clean: true, plain: true }
+            Run { clean: true, plain: true, refuted: false }
         },
         (Ty::Func(xs, r), Ty::Func(ys, q2)) => {
             if xs.len() != ys.len() {
                 out.arity(s, p, q);
-                return Run { clean: false, plain: true };
+                proof {
+                    lemma_func_parts(*p, s0.limit());
+                    lemma_func_parts(*q, s0.limit());
+                    assert forall|sg: Subst| respects(sg, &s0) implies !unifies(sg, tp, tq) by {
+                        lemma_func_apply_len(sg, typ_of(*p), typ_of(*q));
+                    }
+                }
+                return Run { clean: false, plain: true, refuted: true };
             }
             let n = xs.len();
             let mut i: usize = 0;
-            let mut run = Run { clean: true, plain: true };
+            let mut run = Run { clean: true, plain: true, refuted: false };
             proof {
                 lemma_func_parts(*p, s0.limit());
                 lemma_func_parts(*q, s0.limit());
@@ -930,6 +1111,14 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     s.now(),
                     s.limit() >= s0.limit(),
                     run.plain ==> good(&s0, s),
+                    res(&s0, tp) == Some(typ_of(*p)),
+                    res(&s0, tq) == Some(typ_of(*q)),
+                    run.plain ==> forall|sg: Subst|
+                        #![trigger respects(sg, s)]
+                        respects(sg, &s0) && unifies(sg, tp, tq) ==> respects(sg, s),
+                    run.plain && run.refuted ==> forall|sg: Subst|
+                        #![trigger respects(sg, &s0)]
+                        respects(sg, &s0) ==> !unifies(sg, tp, tq),
                     run.plain && run.clean ==> forall|j: int|
                         0 <= j < i ==> #[trigger] sound(s, typ_of(ys@[j]), typ_of(xs@[j])),
                     *p == Ty::Func(*xs, *r),
@@ -975,7 +1164,41 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                         }
                     }
                 }
-                run = Run { clean: run.clean && c.clean, plain: run.plain && c.plain };
+                proof {
+                    if run.plain && c.plain {
+                        assert forall|sg: Subst|
+                            respects(sg, &s0) && unifies(sg, tp, tq) implies #[trigger] respects(
+                            sg,
+                            s,
+                        ) by {
+                            lemma_func_unifies(sg, &s0, tp, tq, *p, *q);
+                            assert(respects(sg, &s_prev));
+                            assert(unifies(sg, typ_of(ys@[i as int]), typ_of(xs@[i as int])));
+                        }
+                        if c.refuted {
+                            assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
+                                sg,
+                                tp,
+                                tq,
+                            ) by {
+                                if unifies(sg, tp, tq) {
+                                    lemma_func_unifies(sg, &s0, tp, tq, *p, *q);
+                                    assert(respects(sg, &s_prev));
+                                    assert(unifies(
+                                        sg,
+                                        typ_of(ys@[i as int]),
+                                        typ_of(xs@[i as int]),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                run = Run {
+                    clean: run.clean && c.clean,
+                    plain: run.plain && c.plain,
+                    refuted: run.refuted || c.refuted,
+                };
                 i += 1;
             }
             let ghost s_prev = *s;
@@ -1023,11 +1246,46 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     }
                 }
             }
-            Run { clean: run.clean && c.clean, plain: run.plain && c.plain }
+            proof {
+                if run.plain && c.plain {
+                    assert forall|sg: Subst|
+                        respects(sg, &s0) && unifies(sg, tp, tq) implies #[trigger] respects(
+                        sg,
+                        s,
+                    ) by {
+                        lemma_func_unifies(sg, &s0, tp, tq, *p, *q);
+                        assert(respects(sg, &s_prev));
+                        assert(unifies(sg, ret_typ(*p), ret_typ(*q)));
+                    }
+                    if c.refuted {
+                        assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
+                            sg,
+                            tp,
+                            tq,
+                        ) by {
+                            if unifies(sg, tp, tq) {
+                                lemma_func_unifies(sg, &s0, tp, tq, *p, *q);
+                                assert(respects(sg, &s_prev));
+                                assert(unifies(sg, ret_typ(*p), ret_typ(*q)));
+                            }
+                        }
+                    }
+                }
+            }
+            Run {
+                clean: run.clean && c.clean,
+                plain: run.plain && c.plain,
+                refuted: run.refuted || c.refuted,
+            }
         },
         _ => {
             out.clash(s, p, q);
-            Run { clean: false, plain: true }
+            proof {
+                assert forall|sg: Subst| respects(sg, &s0) implies !unifies(sg, tp, tq) by {
+                    lemma_clash(sg, *p, *q);
+                }
+            }
+            Run { clean: false, plain: true, refuted: true }
         },
     }
 }
