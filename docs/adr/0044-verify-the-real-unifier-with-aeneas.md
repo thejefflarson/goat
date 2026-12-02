@@ -220,9 +220,45 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   not proved; the equivalence gate covers it. It is in the README's table of trusted assumptions.
 - **Trusted, new.** `same_label` (`String ==`, `external_body`) and the two `Outside` hooks that
   carry the element note of a failed field (`entry_start`, `entry_done`; they take no store).
+- **Superseded in part by P4a2.** The row-variable half of the scope and the occurs-check
+  paragraph above no longer hold: see the next section.
 - **P4b design.** The README section "P4b design: absent entries" settles the open items of Phase
   7's stages 7.8m to 7.8o for the Verus kernel: occurrence checks walk every entry and escape on a
   hit instead of becoming hypotheses, the old code's own guards become branch conditions, absent
   entries are read as dropped by the resolved presence as the code does, backed by a store
   invariant that the rest lacks the label, and the induction is on fuel, so no row measure is
   needed.
+
+### As built, P4a2 (row variables; reordering not yet)
+
+- **Scope.** Records whose rows end in a row variable, and `bind_row`, inside `unify_plain`.
+  `unify_rows` now walks two rows as the old `unify_row` does, following bound row variables
+  (`row_head`), binding an unconstrained row variable (no kinds, no lacks set) to the other row
+  after the budget and the verified row occurs check, and unifying entries of the same label field
+  against field. It no longer checks the shape of the whole pair first. A pair of entries it cannot
+  take (an entry of uncertain presence, labels that differ, a closed end against an entry, method
+  flags that are not the same constant, a row variable with kinds or lacks, an occurs hit, or a
+  walk past `ROW_SPINE` entries) goes to `Unifier::unify_row` from that pair on, through a new
+  `Outside::escape_row`; the entries before it stay unified by the plain code.
+- **Not built.** `surface`, label reordering (`req_swap`) and the fresh ids `surface` takes; with
+  them `good` widening to allow fresh unbound ids, and `eqv_rw` and the most-general and failure
+  claims becoming statements up to `req`. Two labels that differ escape at that entry, so the
+  claims stay about the relation "the same type with the labels in the order written", as in P4a.
+  Lacks sets are not modelled: a row variable that has one escapes. `surface` gives every variable
+  it grows a lacks set, so open records that went through `surface` keep escaping until lacks are
+  modelled.
+- **Statement changes.** `Subst` is a pair of maps (type variables to types, row variables to
+  rows) and `respects` extends both of the store's substitutions. `eqv_rw` and `reads_rw` read rows
+  through `rres`, the row twin of `res`; each entry now takes a level, like a constructor, because
+  the rest of a bound row is no longer a subterm of the row, so the recursion needs the level to
+  decrease (`sound` is for every level, so nothing is lost). `occ_rw` and `shape_rw` are gone;
+  the occurs check targets a type variable or a row variable (`Tgt`) and `lemma_fin_bind` covers
+  both kinds of bind, so `fin` survives `bind_row`. `good` also keeps `row_kinds` and `lacks`, and
+  `binds_only_any` also covers row variables.
+- **Trusted, new.** `copy_row` (`external_body`, the twin of `copy_ty`), `Outside::within_row_budget`
+  and `Outside::escape_row` (the second leaves the store well formed, as `escape` does), and
+  `Store::now` over the row substitution, the row kinds and the lacks table, which the checker's
+  `view_now` already restores.
+- **Lesson for the next slice.** A loop over a row with `decreases rw_of(*cur)` fails to verify
+  unless some spec function that recurses on `Rw` is in scope of the loop body; `occurs_row_plain`
+  mentions `leaf_free_rw` for that reason.

@@ -2348,8 +2348,8 @@ fn unify_rows<O: Outside>(
         }
     }
     if matches!(a_ref, Row::Var(_)) || matches!(b_ref, Row::Var(_)) {
-        if let (Row::Var(x), Row::Var(y)) = (a_ref, b_ref) {
-            if *x == *y {
+        match (a_ref, b_ref) {
+            (Row::Var(x), Row::Var(y)) if *x == *y => {
                 proof {
                     assert(rw_of(*a_ref) == rw_of(*b_ref));
                     assert forall|n: nat| #[trigger] eqv_rw(&s0, rw_of(*ra), rw_of(*rb), n) by {
@@ -2357,7 +2357,8 @@ fn unify_rows<O: Outside>(
                     }
                 }
                 return Run { clean: true, plain: true, refuted: false };
-            }
+            },
+            _ => {},
         }
         let (x, other): (TypeVar, &Row) = match a_ref {
             Row::Var(x) => (*x, b_ref),
