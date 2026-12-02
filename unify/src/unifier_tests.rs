@@ -390,6 +390,8 @@ mod plain_fragment {
     struct Probe {
         escapes: usize,
         row_escapes: usize,
+        variant_escapes: usize,
+        method_flags: Vec<String>,
         row_budget: bool,
         clashes: usize,
         arities: usize,
@@ -404,6 +406,8 @@ mod plain_fragment {
             Probe {
                 escapes: 0,
                 row_escapes: 0,
+                variant_escapes: 0,
+                method_flags: Vec::new(),
                 row_budget: true,
                 clashes: 0,
                 arities: 0,
@@ -434,6 +438,9 @@ mod plain_fragment {
         fn arity(&mut self, _: &mut Store, _: &Ty, _: &Ty) {
             self.arities += 1;
         }
+        fn method_flag(&mut self, _: &mut Store, label: &str) {
+            self.method_flags.push(label.to_string());
+        }
         fn entry_start(&mut self) -> usize {
             self.entries
         }
@@ -443,8 +450,9 @@ mod plain_fragment {
         fn escape(&mut self, _: &mut Store, _: &Ty, _: &Ty) {
             self.escapes += 1;
         }
-        fn escape_row(&mut self, _: &mut Store, _: &Row, _: &Row) {
+        fn escape_row(&mut self, _: &mut Store, _: &Row, _: &Row, variant: bool) {
             self.row_escapes += 1;
+            self.variant_escapes += usize::from(variant);
         }
         fn note_rows(&mut self, _: bool) {}
     }
@@ -827,30 +835,186 @@ mod plain_fragment {
         }
     }
 
+    fn flagged(flag: Ty) -> Ty {
+        Ty::Record(Row::Extend {
+            at: Default::default(),
+            label: "x".to_string(),
+            field: Arc::new(Ty::Int),
+            method: Arc::new(flag),
+            rest: Arc::new(Row::Empty),
+        })
+    }
+
     #[test]
-    fn records_whose_method_flags_may_differ_are_left_to_the_rest_of_the_unifier() {
-        let flagged = |flag: Ty| {
+    fn method_flags_that_are_the_same_constant_unify_without_a_binding() {
+        for flag in [PLAIN, METHOD] {
+            let (mut s, mut p) = (store(), Probe::default());
+            let run = unify_plain(&mut s, &mut p, &flagged(flag.clone()), &flagged(flag), 8);
+            assert!(run.plain && run.clean);
+            assert!(p.method_flags.is_empty() && p.bound.is_empty());
+        }
+    }
+
+    #[test]
+    fn method_flags_that_are_different_constants_raise_a_method_flag_failure() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let run = unify_plain(&mut s, &mut p, &flagged(PLAIN), &flagged(METHOD), 8);
+        assert!(run.plain && !run.clean && run.refuted);
+        assert_eq!(p.method_flags, ["x"]);
+        assert_eq!((p.escapes, p.row_escapes, p.clashes), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_flag_variable_takes_the_other_flag_without_noting_a_binding() {
+        for (a, b) in [(Ty::Var(3), METHOD), (METHOD, Ty::Var(3))] {
+            let (mut s, mut p) = (store(), Probe::default());
+            let run = unify_plain(&mut s, &mut p, &flagged(a), &flagged(b), 8);
+            assert!(run.plain && run.clean);
+            assert_eq!(read(&s, &Ty::Var(3)), METHOD);
+            assert!(p.bound.is_empty());
+        }
+    }
+
+    #[test]
+    fn between_two_flag_variables_the_first_is_bound_to_the_second() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let run = unify_plain(
+            &mut s,
+            &mut p,
+            &flagged(Ty::Var(3)),
+            &flagged(Ty::Var(4)),
+            8,
+        );
+        assert!(run.plain && run.clean);
+        assert_eq!(read(&s, &Ty::Var(3)), Ty::Var(4));
+        assert_eq!(read(&s, &Ty::Var(4)), Ty::Var(4));
+    }
+
+    #[test]
+    fn a_flag_variable_unified_with_itself_changes_nothing() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let run = unify_plain(
+            &mut s,
+            &mut p,
+            &flagged(Ty::Var(3)),
+            &flagged(Ty::Var(3)),
+            8,
+        );
+        assert!(run.plain && run.clean);
+        assert_eq!(read(&s, &Ty::Var(3)), Ty::Var(3));
+    }
+
+    #[test]
+    fn a_flag_the_plain_step_cannot_settle_leaves_the_entry_to_the_rest_of_the_unifier() {
+        let mut kinded = store();
+        kinded.set_kinds(3, Kinds::of(Kind::Eq));
+        for (mut s, a, b) in [
+            (kinded, Ty::Var(3), PLAIN),
+            (store(), func(vec![], Ty::Int), PLAIN),
+            (store(), Ty::Var(3), func(vec![], Ty::Int)),
+        ] {
+            let mut p = Probe::default();
+            let run = unify_plain(&mut s, &mut p, &flagged(a), &flagged(b), 8);
+            assert!(!run.plain);
+            assert_eq!((p.escapes, p.row_escapes), (0, 1));
+            assert_eq!(read(&s, &Ty::Var(3)), Ty::Var(3));
+        }
+    }
+
+    #[test]
+    fn a_flag_failure_does_not_stop_the_field_after_it() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let entry = |flag: Ty, field: Ty| {
             Ty::Record(Row::Extend {
                 at: Default::default(),
                 label: "x".to_string(),
-                field: Arc::new(Ty::Int),
+                field: Arc::new(field),
                 method: Arc::new(flag),
                 rest: Arc::new(Row::Empty),
             })
         };
-        for (a, b) in [
-            (flagged(PLAIN), flagged(METHOD)),
-            (flagged(Ty::Var(3)), flagged(PLAIN)),
-            (flagged(Ty::Var(3)), flagged(Ty::Var(3))),
-        ] {
-            let (mut s, mut p) = (store(), Probe::default());
-            let run = unify_plain(&mut s, &mut p, &a, &b, 8);
-            assert!(!run.plain);
-            assert_eq!((p.escapes, p.row_escapes), (0, 1));
-        }
+        let run = unify_plain(
+            &mut s,
+            &mut p,
+            &entry(PLAIN, Ty::Var(1)),
+            &entry(METHOD, Ty::Str),
+            8,
+        );
+        assert!(run.plain && run.refuted);
+        assert_eq!(p.method_flags, ["x"]);
+        assert_eq!(read(&s, &Ty::Var(1)), Ty::Str);
+    }
+
+    #[test]
+    fn variants_unify_tag_by_tag_as_records_do() {
         let (mut s, mut p) = (store(), Probe::default());
-        let run = unify_plain(&mut s, &mut p, &flagged(METHOD), &flagged(METHOD), 8);
+        let a = Ty::Variant(extend(
+            "some",
+            Ty::Var(1),
+            extend("none", Ty::Unit, Row::Var(7)),
+        ));
+        let b = Ty::Variant(extend(
+            "some",
+            Ty::Int,
+            extend("none", Ty::Unit, Row::Empty),
+        ));
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
         assert!(run.plain && run.clean);
+        assert_eq!((p.escapes, p.row_escapes, p.entries), (0, 0, 2));
+        assert_eq!(read(&s, &Ty::Var(1)), Ty::Int);
+        assert_eq!(row_of(&s, 7), Some(Row::Empty));
+    }
+
+    #[test]
+    fn a_variable_meets_a_variant_and_is_bound_to_it() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let v = Ty::Variant(extend("a", Ty::Unit, Row::Var(4)));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &v, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(read(&s, &Ty::Var(1)), v);
+    }
+
+    #[test]
+    fn a_variable_does_not_bind_to_a_variant_that_holds_it() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let v = Ty::Variant(extend("a", Ty::Var(1), Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &v, 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+    }
+
+    #[test]
+    fn variants_that_differ_in_tags_are_left_to_the_rest_as_a_variant_row() {
+        let tags = |ls: &[&str]| {
+            Ty::Variant(
+                ls.iter()
+                    .rev()
+                    .fold(Row::Empty, |rest, l| extend(l, Ty::Unit, rest)),
+            )
+        };
+        let (mut s, mut p) = (store(), Probe::default());
+        let run = unify_plain(&mut s, &mut p, &tags(&["a"]), &tags(&["b"]), 8);
+        assert!(!run.plain);
+        assert_eq!((p.row_escapes, p.variant_escapes), (1, 1));
+    }
+
+    #[test]
+    fn a_variant_and_a_record_clash() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let v = Ty::Variant(extend("x", Ty::Int, Row::Empty));
+        let r = Ty::Record(extend("x", Ty::Int, Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &v, &r, 8);
+        assert!(run.plain && run.refuted);
+        assert_eq!((p.clashes, p.escapes), (1, 0));
+    }
+
+    #[test]
+    fn a_recursive_type_is_still_left_to_the_rest_of_the_unifier() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let rec = Ty::Rec(7, Arc::new(Ty::Variant(Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &rec, &Ty::Var(1), 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
     }
 
     #[test]
@@ -924,9 +1088,9 @@ mod plain_fragment {
     }
 
     #[test]
-    fn a_variable_bound_to_a_function_over_a_variant_is_left_to_the_rest_of_the_unifier() {
+    fn a_variable_bound_to_a_function_over_a_recursive_type_is_left_to_the_rest_of_the_unifier() {
         let (mut s, mut p) = (store(), Probe::default());
-        let over_variant = func(vec![Ty::Variant(Row::Var(7))], Ty::Int);
+        let over_variant = func(vec![Ty::Rec(7, Arc::new(Ty::Variant(Row::Empty)))], Ty::Int);
         let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &over_variant, 8);
         assert!(!run.plain);
         assert_eq!(p.escapes, 1);

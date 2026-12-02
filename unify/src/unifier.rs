@@ -64,6 +64,16 @@ impl Outside for Rest<'_> {
         self.with(store, |u| u.raise(span, failure));
     }
 
+    fn method_flag(&mut self, store: &mut Store, label: &str) {
+        let (span, failure) = (
+            self.span,
+            UnifyFailure::MethodFlag {
+                label: label.to_string(),
+            },
+        );
+        self.with(store, |u| u.raise(span, failure));
+    }
+
     fn arity(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
         let (span, failure) = (
             self.span,
@@ -96,13 +106,18 @@ impl Outside for Rest<'_> {
         }
     }
 
-    fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row) {
+    fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row, variant: bool) {
         let span = self.span;
+        let kind = if variant {
+            RowKind::Variant
+        } else {
+            RowKind::Record
+        };
         self.with(store, |u| {
             if cfg!(debug_assertions) {
                 stats::row_escaped(u.escape_reason(a, b));
             }
-            u.unify_row(a, b, span, RowKind::Record);
+            u.unify_row(a, b, span, kind);
         });
     }
 
@@ -114,15 +129,7 @@ impl Outside for Rest<'_> {
         let span = self.span;
         self.with(store, |u| {
             if cfg!(debug_assertions) {
-                let (ha, hb) = (u.head(a), u.head(b));
-                let outside = |t: &Ty| matches!(t, Ty::Rec(..) | Ty::Variant(..));
-                stats::row_escaped(if !u.self_defs.is_empty() {
-                    stats::Escape::Receivers
-                } else if outside(&ha) || outside(&hb) {
-                    stats::Escape::VariantOrRec
-                } else {
-                    stats::Escape::VarKindsOrOccurs
-                });
+                stats::row_escaped(u.escape_reason_ty(a, b));
             }
             u.unify_node(a, b, span);
         });
@@ -1229,6 +1236,28 @@ impl Unifier {
         };
         plain::unify_plain(&mut store, &mut rest, a, b, PLAIN_FUEL);
         self.store = store;
+    }
+
+    /// Why [`plain::unify_plain`] gave the pair up, for [`stats`].
+    fn escape_reason_ty(&self, a: &Ty, b: &Ty) -> stats::Escape {
+        let (ha, hb) = (self.head(a), self.head(b));
+        let heads = [&*ha, &*hb];
+        if !self.self_defs.is_empty() {
+            stats::Escape::Receivers
+        } else if heads.iter().any(|t| matches!(t, Ty::Rec(..))) {
+            stats::Escape::Rec
+        } else if heads.iter().any(|t| matches!(t, Ty::Variant(..))) {
+            stats::Escape::Variant
+        } else if heads
+            .iter()
+            .any(|t| matches!(t, Ty::Var(v) if !self.is_unkinded(v)))
+        {
+            stats::Escape::TyVarKinds
+        } else if heads.iter().any(|t| matches!(t, Ty::Var(_))) {
+            stats::Escape::TyVarOccurs
+        } else {
+            stats::Escape::FuelOrLost
+        }
     }
 
     /// Why [`plain::unify_plain`] gave the row pair up, for [`stats`].
