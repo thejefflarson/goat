@@ -63,7 +63,7 @@ Import ListNotations.
 Definition DoneA (L LR : atoms) (D1 : denv) (G : ctx) (w : gdecl) (Tsr : list typ) (x : var) (res : typ)
   (ars : arms) (D : denv) (n : nat) (Sg : sub) (T : typ) : Prop :=
   exists s D' n' S2 T3 ars',
-    Stable (fun f => infer_arms true f D G w Tsr x res ars n = Some (s, D', T3, n', ars', nil)) /\
+    Stable (fun f => infer_arms f D G w Tsr x res ars n = Some (s, D', T3, n', ars', nil)) /\
     SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv T3 /\ FrQ D' D1 S2 n' T3 /\
     teq (apT S2 T3) T.
 

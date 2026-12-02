@@ -231,10 +231,10 @@ Proof.
     as (s1 & D1 & n1 & Sa & R1 & fs1 & St1 & Sem1x & HN1 & Hnv1 & FTa & Heq1 & Hg1).
   assert (Sem1 : SemW evA evA L LR Dg Sg n s1 D1 n1 Sa) by exact (SemW_unfresh_list Us LR Dg n L Sg s1 D1 n1 Sa Hlo Sem1x).
   destruct St1 as [f1 Hf1]. pose proof (Hf1 f1 (le_n f1)) as Ei1.
-  destruct (infer_fields_flabs _ _ _ _ _ _ _ _ _ _ _ _ Ei1) as [Hfl1 Hrl1].
-  pose proof (infer_fields_no_meth _ _ _ _ _ _ _ _ _ _ _ _ Ei1) as Hnm1.
+  destruct (infer_fields_flabs _ _ _ _ _ _ _ _ _ _ _ Ei1) as [Hfl1 Hrl1].
+  pose proof (infer_fields_no_meth _ _ _ _ _ _ _ _ _ _ _ Ei1) as Hnm1.
   unfold open_fields_wrt_exp in Hfl1, Hrl1. rewrite flabs_open in Hfl1, Hrl1.
-  assert (St1 : Stable (fun f => infer_fields true f D ((p ~ sch_mono (typ_Record R0)) ++ G)
+  assert (St1 : Stable (fun f => infer_fields f D ((p ~ sch_mono (typ_Record R0)) ++ G)
                                    (open_fields_wrt_exp fs (e_fvar_f p)) (n + nfields fs) = Some (s1, D1, R1, n1, fs1, nil))).
   { exists f1. intros f Hf. rewrite <- Hlen. exact (Hf1 f Hf). }
   (* the members against their fresh variables *)

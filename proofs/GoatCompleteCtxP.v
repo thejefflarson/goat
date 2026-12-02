@@ -587,13 +587,13 @@ Qed.
 Definition DoneP (L LR : atoms) (D1 : denv) (G : ctx) (e : exp) (D : denv) (n : nat)
   (Sg : sub) (T1 : typ) : Prop :=
   exists s D' n' S2 T e' H,
-    Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', H)) /\
+    Stable (fun f => infer f D G e n = Some (s, D', T, n', e', H)) /\
     SemW evA evA L LR D1 Sg n s D' n' S2 /\
     pf T /\ atT n' T /\ ps S2 T /\ EvT T /\ LiveG evA evA (ftv_typ T) (frv_typ T) D' D1 S2 /\
     HOkC S2 n' H /\ teq (apT S2 T) T1 /\ is_gen_value e' = is_gen_value e /\ let_open e' = let_open e.
 
 Lemma DoneP_const : forall L LR D1 G e D n Sg T1 c,
-  (forall f, infer true (S f) D G e n = Some (sid, D, c, n, e, nil)) ->
+  (forall f, infer (S f) D G e n = Some (sid, D, c, n, e, nil)) ->
   (c = typ_Int \/ c = typ_Float \/ c = typ_Bool \/ c = typ_Unit \/ c = typ_String) ->
   DOk D n -> DrowW D -> LOld n L -> LOld n LR -> LiveG evA evA L LR D D1 Sg -> teq c T1 ->
   DoneP L LR D1 G e D n Sg T1.

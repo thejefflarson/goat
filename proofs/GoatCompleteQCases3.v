@@ -60,7 +60,7 @@ Qed.
 Lemma Q_run0 : forall Dd Gd e T1 L LR D n Sg G,
   QStmt Dd Gd e T1 -> QS Dd Gd L LR D n Sg G ->
   exists s D' n' S2 T e',
-    Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', nil)) /\
+    Stable (fun f => infer f D G e n = Some (s, D', T, n', e', nil)) /\
     SemW evA evA L LR Dd Sg n s D' n' S2 /\ FrQ D' Dd S2 n' T /\ teq (apT S2 T) T1 /\
     is_gen_value e' = is_gen_value e /\ let_open e' = let_open e /\ NvS s /\ nv T /\
     Acc Dd L LR Sg n s D' n' S2 (lnT s L LR T) (lnR s L LR T) /\
@@ -81,7 +81,7 @@ Qed.
 Lemma Q_run : forall Dd Gd e T1 L0 LR0 Sg0 n0 sa Lc LRc D n Sx G,
   QStmt Dd Gd e T1 -> QS Dd Gd Lc LRc D n Sx G -> Acc Dd L0 LR0 Sg0 n0 sa D n Sx Lc LRc ->
   exists s D' n' S2 T e',
-    Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', nil)) /\
+    Stable (fun f => infer f D G e n = Some (s, D', T, n', e', nil)) /\
     SemW evA evA Lc LRc Dd Sx n s D' n' S2 /\ FrQ D' Dd S2 n' T /\ teq (apT S2 T) T1 /\
     is_gen_value e' = is_gen_value e /\ let_open e' = let_open e /\ NvS s /\ nv T /\
     Acc Dd L0 LR0 Sg0 n0 (scomp s sa) D' n' S2 (lnT s Lc LRc T) (lnR s Lc LRc T) /\

@@ -1057,10 +1057,22 @@ again after `dis` unifies all the bound term's equations as present, which pins 
 variables the equations join to the context. The choice is made per `let`
 (`let_absent`, `let_present`, `keep_absent`, `pick_let`); the soundness and guard proofs
 take each run on its own (`V_let_own`, `V_let_dis`), and completeness is unchanged
-because a `let` holding no equation is the absent run alone. The `gm` pair of
-`infer_closed_elab` stays: its unset run is the monomorphic fallback for a presence settled
-by a statement outside the `let`'s body. Two programs per gap, in both statement orders,
+because a `let` holding no equation is the absent run alone. Two programs per gap, in both statement orders,
 are in `HANDWRITTEN`; the differential compares them with the checker (0 mismatches).
+
+*Update (2026-12-02, #717 unsettled presences, as built).* A presence nothing settles, still
+open when the `let`'s body ends, no longer fails: the `let` takes the present run, which is
+as general as the checker's scheme (the equation's field variable absorbs the value's type,
+and the function's scheme re-holds the field at each use), and falls back to the absent run
+when the present one fails, i.e. when two uses of the bound term disagree. `dis` decides the
+held requirement `Bool` for that case once the owning context is closed (`decides_bool`).
+The carried-equation design of README step 5 (a scheme with a held equation, `V` over a
+context realized at the solution) was not built: the differential shows W and the checker
+agree without it, and each run is proved alone (`pick_let`). `gm` and the second run of
+`infer_closed_elab` are removed; `GoatAssumptions` is unchanged. What the differential does
+not prove: that the present run is as general as the checker's carried scheme in every
+program; the argument is that the equation's field variable occurs only in the entry (an
+absent entry's field is no information), so unifying it early loses nothing.
 
 **Item 1: `rewrite_row` on a whole second row (`GoatCompleteRewrite.v`).**
 `rewrite_row_spec` quantifies over the row: if `Sg` respects the environments
@@ -1973,13 +1985,11 @@ equation `dis` unifies is `HEq Sg n h`: field and value are in the fragment (`pf
 from some unifier fuel on `dis k` succeeds with `(s, D', n')`, and `Pkg Sg n s D' n' S2`
 holds, so `Sg` factors through `s` by an extension that respects the environment `dis`
 returns. `dis_top_complete` is the case `k = S (length H)`.
-`infer_closed_elab_m_held` is the closed entry point: a `Stable` run of `infer gm` that
+`infer_closed_elab_held` is the closed entry point: a `Stable` run of `infer` that
 returns `(s, D, T, n, e', H)`, with `HOkC Sg n H` and `atT n T`, gives a `Stable` run of
-`infer_closed_elab_m gm` returning `apT d T`, and `teq (apT Sg T) (apT S2 (apT d T))`.
-The `gm` flag needs nothing from the proof: `infer_closed_elab_of_true` says a successful
-speculating run is the closed run's answer, and `infer_closed_elab_of_false` that a
-successful non-speculating run gives some answer (the speculating run may succeed with a
-different one first). A spread-free program holds `nil`, for which `dis_top_nil` is the
+`infer_closed_elab` returning `apT d T`, and `teq (apT Sg T) (apT S2 (apT d T))`.
+(Before #717 the closed run tried a speculating `infer` and then a non-speculating one,
+the `gm` pair; there is one run now.) A spread-free program holds `nil`, for which `dis_top_nil` is the
 identity and the core theorem already reads it.
 
 **What `HEq` leaves out.** An equation that `Sg` solves only because it makes the
@@ -1989,9 +1999,9 @@ that branch needs the unifier's failure on a clash, not only its success. The hy
 list of statement A therefore keeps, for held equations: (i) the field of an equation
 whose presence ends `Bool` is `teq` to its value (`HEq`'s last conjunct, which the first
 half of `fld` and `field_blocks_absent` already assumed in a different form), and (ii) the
-two W-stricter cases of the `gm` run recorded in the README (a function bound under a
+two W-stricter cases recorded in the README before #717 (a function bound under a
 parameter's row whose presence ends present and whose uses need two types; two such
-`let`s of different outcome). Nothing in the list shrank: held equations made the
+`let`s of different outcome), which W accepts now. Nothing in the list shrank: held equations made the
 discharge a theorem about `dis`, not the first half of `fld`, which belongs to absent
 entries (`ps`) and returns when `ps` is dropped.
 
@@ -2419,10 +2429,10 @@ class, so they are decisions.
   through every case of 7.9d and 7.9e. I would take (i); the owner decides.
 - DECISION NEEDED (owned equations). `infer`'s `let` of a value splits the bound term's
   equations by `owned_h (apC s1 G)`: those on a presence atom free in the context are not
-  discharged. With `gm` set (as `DoneQ` states) the run generalizes the bound term's type
+  discharged. The run generalizes the bound term's type
   with each such presence made `Bool` (`own_sub`) and holds `absent_req`, which `dis`
   accepts only if the presence ends `Bool`. Under a derivation whose presence is `Unit` that
-  equation is `Bool = Unit` and `HOkC` fails, so completeness of the `gm` run is false for a
+  equation is `Bool = Unit` and `HOkC` fails, so completeness is false for a
   `let` that holds an owned equation. A `let` whose bound term holds an equation on a
   presence of a context variable arises in the fragment whenever a scheme with a quantified
   presence atom is used inside it and its instance reaches a context variable's type. The

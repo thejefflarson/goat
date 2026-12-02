@@ -84,15 +84,15 @@ Proof.
   induction fs as [|l e rest IH|l e rest IH]; intros k u; simpl; [ reflexivity | f_equal; apply IH | f_equal; apply IH ].
 Qed.
 
-Lemma infer_fields_flabs : forall fs gm f D G n s D' R n' fs' H,
-  infer_fields gm f D G fs n = Some (s, D', R, n', fs', H) -> flabs fs' = flabs fs /\ rll (flabs fs) R.
+Lemma infer_fields_flabs : forall fs f D G n s D' R n' fs' H,
+  infer_fields f D G fs n = Some (s, D', R, n', fs', H) -> flabs fs' = flabs fs /\ rll (flabs fs) R.
 Proof.
-  induction fs as [|l e rest IH|l e rest IH]; intros gm f D G n s D' R n' fs' H Hi; destruct f as [|f]; try discriminate Hi.
+  induction fs as [|l e rest IH|l e rest IH]; intros f D G n s D' R n' fs' H Hi; destruct f as [|f]; try discriminate Hi.
   - cbn [infer_fields] in Hi. inversion Hi; subst. split; constructor.
   - cbn [infer_fields] in Hi.
-    destruct (infer gm f D G e n) as [[[[[[s1 D1] T1] n1] e'] H1]|] eqn:E1; [ | discriminate Hi ].
-    destruct (infer_fields gm f D1 (apC s1 G) rest n1) as [[[[[[s2 D2] R2] n2] rest'] H2]|] eqn:E2; [ | discriminate Hi ].
-    inversion Hi; subst. destruct (IH _ _ _ _ _ _ _ _ _ _ _ E2) as [A B].
+    destruct (infer f D G e n) as [[[[[[s1 D1] T1] n1] e'] H1]|] eqn:E1; [ | discriminate Hi ].
+    destruct (infer_fields f D1 (apC s1 G) rest n1) as [[[[[[s2 D2] R2] n2] rest'] H2]|] eqn:E2; [ | discriminate Hi ].
+    inversion Hi; subst. destruct (IH _ _ _ _ _ _ _ _ _ _ E2) as [A B].
     simpl. split; [ f_equal; exact A | constructor; exact B ].
 Qed.
 
