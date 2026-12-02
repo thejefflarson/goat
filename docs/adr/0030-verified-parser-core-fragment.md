@@ -184,11 +184,21 @@ list what each stage added; this one records the final claim.
   places the whole least prefix as one `letrec` (`proofs/README.md`, the block
   bullet). The member's half of the equivalence is proved
   (`group_member_apart`, `proofs/GoatGroupSplit.v`), and so are the premises of
-  the two groups (`group_split_premises`, `proofs/GoatGroupRestrict.v`); the
-  rest, the typing of the body through the rename and its converse, is stated
-  in the README and still open. It
+  the two groups (`group_split_premises`, `proofs/GoatGroupRestrict.v`), and so
+  is the forward direction for the whole group: `Den`'s group `A ++ [m] ++ B`
+  types at `T` only if `letrec (A ++ B) in letrec m in e'` does, `e'` reading
+  `m` from the inner name (`letrec_split_fwd`, `den_group_split`,
+  `proofs/GoatGroupLetrec.v`, `proofs/GoatGroupDen.v`). What is still open is the
+  converse, that what the checker types as two groups `Den`'s one group types:
+  the two schemes are instantiated independently where the whole group's is
+  instantiated jointly. It is stated in the README with a disjointness premise
+  on the two rows' generalized variables, which the checker guarantees by
+  generalizing a member only once every member it shares type variables with
+  has been inferred, in place of renaming them apart. It
   affects no theorem listed here: T1 is about `Den`'s own term, and the
-  corpus reader already splits groups as the checker does.
+  corpus reader already splits groups as the checker does. The members of the
+  checker's groups are also numbered afresh in each group, a relabelling the
+  split statement does not carry.
 - **Decided: a forward mention across a value binding is out of scope for that
   equivalence.** `Den` reads a group only among consecutive functions, so the
   mentioned name stays free there. The checker's behaviour (the group is placed
