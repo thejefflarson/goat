@@ -1055,12 +1055,134 @@ mod plain_fragment {
     }
 
     #[test]
-    fn a_variable_with_kinds_is_left_to_the_rest_of_the_unifier() {
+    fn a_variable_with_kinds_is_bound_to_a_constructor_that_meets_them() {
+        for (kinds, ty) in [
+            (Kinds::of(Kind::Eq), Ty::Int),
+            (Kinds::of(Kind::Eq), Ty::Str),
+            (Kinds::of(Kind::Numeric), Ty::Float),
+            (Kinds::of(Kind::Literal), Ty::Int),
+            (Kinds::of(Kind::Quot), Ty::Float),
+            (Kinds::of(Kind::Appendable), Ty::Str),
+            (Kinds::of(Kind::Ordered), Ty::Int),
+        ] {
+            let (mut s, mut p) = (store(), Probe::default());
+            s.set_kinds(1, kinds);
+            let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &ty, 8);
+            assert!(run.plain && run.clean, "{kinds:?} against {ty:?}");
+            assert_eq!((p.escapes, p.bound.clone()), (0, vec![1]));
+            assert_eq!(read(&s, &Ty::Var(1)), ty);
+            assert!(s.kinds.get(&1).is_none());
+        }
+    }
+
+    #[test]
+    fn a_variable_with_kinds_meets_a_type_the_plain_step_does_not_take() {
+        for (kinds, ty) in [
+            (Kinds::of(Kind::Quot), Ty::Int),
+            (Kinds::of(Kind::Numeric), Ty::Str),
+            (Kinds::of(Kind::Eq), func(vec![Ty::Int], Ty::Int)),
+            (Kinds::of(Kind::Appendable), Ty::Int),
+            (Kinds::of(Kind::Eq), Ty::Record(Row::Empty)),
+        ] {
+            let (mut s, mut p) = (store(), Probe::default());
+            s.set_kinds(1, kinds);
+            let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &ty, 8);
+            assert!(!run.plain, "{kinds:?} against {ty:?}");
+            assert_eq!(p.escapes, 1);
+            assert_eq!(s.kinds.get(&1), Some(&kinds));
+            assert!(p.bound.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_variable_with_kinds_hands_them_to_the_variable_it_is_bound_to() {
         let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(2, Kinds::of(Kind::Numeric));
         s.set_kinds(1, Kinds::of(Kind::Eq));
-        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &Ty::Int, 8);
-        assert!(!run.plain);
-        assert_eq!(p.escapes, 1);
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(2), &Ty::Var(1), 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(p.bound, [2]);
+        assert!(s.kinds.get(&2).is_none());
+        assert_eq!(
+            s.kinds.get(&1),
+            Some(&Kinds::of(Kind::Eq).with(Kind::Numeric))
+        );
+    }
+
+    #[test]
+    fn kinds_that_conflict_or_have_no_sort_in_common_are_left_to_the_rest_of_the_unifier() {
+        for (older, newer) in [
+            (Kinds::of(Kind::Appendable), Kinds::of(Kind::Numeric)),
+            (Kinds::of(Kind::Literal), Kinds::of(Kind::Quot)),
+        ] {
+            let (mut s, mut p) = (store(), Probe::default());
+            s.set_kinds(1, older);
+            s.set_kinds(2, newer);
+            let run = unify_plain(&mut s, &mut p, &Ty::Var(2), &Ty::Var(1), 8);
+            assert!(!run.plain, "{older:?} with {newer:?}");
+            assert_eq!(p.escapes, 1);
+            assert_eq!(s.kinds.get(&1), Some(&older));
+            assert_eq!(s.kinds.get(&2), Some(&newer));
+        }
+    }
+
+    #[test]
+    fn the_plain_kinds_step_leaves_what_the_rest_of_the_unifier_leaves() {
+        let kinds = [
+            None,
+            Some(Kinds::of(Kind::Eq)),
+            Some(Kinds::of(Kind::Appendable)),
+            Some(Kinds::of(Kind::Numeric)),
+            Some(Kinds::of(Kind::Ordered)),
+            Some(Kinds::of(Kind::Literal)),
+            Some(Kinds::of(Kind::Quot)),
+            Some(Kinds::of(Kind::Eq).with(Kind::Numeric)),
+            Some(Kinds::of(Kind::Literal).with(Kind::Eq)),
+        ];
+        let others = [
+            Ty::Int,
+            Ty::Float,
+            Ty::Str,
+            Ty::Bool,
+            Ty::Unit,
+            Ty::Var(2),
+            func(vec![Ty::Int], Ty::Int),
+            Ty::Record(Row::Empty),
+        ];
+        for kx in kinds {
+            for ky in kinds {
+                for other in &others {
+                    let setup = || {
+                        let mut u = unifier();
+                        if let Some(k) = kx {
+                            u.store.set_kinds(1, k);
+                        }
+                        if let Some(k) = ky {
+                            u.store.set_kinds(2, k);
+                        }
+                        u
+                    };
+                    let (mut plain, mut rest) = (setup(), setup());
+                    plain.unify(&Ty::Var(1), other, SPAN);
+                    rest.unify_node(&Ty::Var(1), other, SPAN);
+                    let seen = |u: &mut Unifier| {
+                        (
+                            u.resolve(&Ty::Var(1)),
+                            u.resolve(&Ty::Var(2)),
+                            u.kinds.get(&1).copied(),
+                            u.kinds.get(&2).copied(),
+                            u.bound.clone(),
+                            u.raised.len(),
+                        )
+                    };
+                    assert_eq!(
+                        seen(&mut plain),
+                        seen(&mut rest),
+                        "{kx:?} {ky:?} against {other:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -31,7 +31,7 @@ rustup on the pod.
 
 Measured on the runner (2026-12-01, 121 verified, 0 errors; the local count is 160 after the
 plain unifier replaced the arena spike, P3 added most-generality and the occurs check, P4a
-added records, and P4a2 added row variables; the local count is 196 after P4a3, 199 after P4a4 and 221 after P4r (recursive types), about 5 s of
+added records, and P4a2 added row variables; the local count is 196 after P4a3, 199 after P4a4, 221 after P4r (recursive types) and 242 after P5 (sorts), about 6 s of
 verification, not yet re-measured on the runner):
 
 | | |
@@ -85,8 +85,10 @@ old code does, with the row kind carried only to the rest of the unifier.
 (`Unifier::unify_node`, the unchanged old code) through `Outside::escape` whenever the pair
 leaves the fragment. The pair leaves it when:
 
-- the variable to bind has kinds, or the occurs check hits (which ties a knot or raises a cycle).
-  The check is `occurs_plain`, verified: it walks the type through both substitutions, through
+- the variable to bind has kinds and the type it meets is not a constructor with no parts or a
+  variable (a kinded variable against a function, a record, a variant or a recursive type), or
+  those kinds do not fit (P5, below), or the occurs check hits (which ties a knot or raises a
+  cycle). The check is `occurs_plain`, verified: it walks the type through both substitutions, through
   functions, through the body of a recursive type, and through the fields, method flags and tail
   of records and variants, and answers "hit" also when it meets an uncertain entry, or runs past
   `OCCURS_WORK` nodes or `OCCURS_DEPTH` levels, so "no hit" is a proof that no reading of the
@@ -103,15 +105,17 @@ that exist (`typ_below(typ_of(a), limit)`). Below, `sg` ranges over every substi
 (`Subst`, a map from variables to types), `apply(sg, t)` is `t` with its variables replaced
 (a recursive type is left alone), `respects(sg, s)` says `sg` extends the
 store's bindings (each bound variable stands for what its binding stands for), and
-`unifies(sg, a, b)` says `teq(apply(sg, a), apply(sg, b))`:
+`unifies(sg, a, b)` says `teq(apply(sg, a), apply(sg, b))`. A `Subst` also carries the sorts of
+the variables its images mention (`tsort`, `rsort`), and `respects` also says each variable's image
+satisfies the sort the store gives the variable (`sat_b`, `rsat_b`; "Sorts (P5)", below):
 
 - always: the store stays well formed (`wf`) and read as of now (`now`), and no id is lost
   (`limit` does not shrink);
 - if `r.plain` (no pair escaped): `good(old, final)`, which says the substitution only grew
-  (`extends`: every binding of the old store is still there), no kind changed
-  (`final.kinds == old.kinds`, so every sort at every trail position is as before), no id was
-  handed out, and every variable the call bound was unbound and of sort `Any` before
-  (`binds_only_any`);
+  (`extends`: every binding of the old store is still there), no variable's sort got coarser
+  (`sorts_ok`: an unbound variable's sort is finer than or equal to what it was), no row kind
+  changed, no id was handed out, and every type variable the call bound reads as satisfying the
+  sort it had before (`binds_sorted`: `ssat`; a row variable bound had sort `Any`);
 - if `r.plain && r.clean` (no failure was raised either): `gives(final, e0, e1, a, b)`, where
   `e0` and `e1` are the set of assumed pairs (below) before and after the call. It says that in
   every store `sf` that extends `final`, for every depth `n`, if each pair of `e0` is `eqv` at `n`
@@ -166,8 +170,8 @@ What the theorem does not say:
   the store well formed (see the table of trusted assumptions); it may rebind, change kinds and
   take ids.
 - Anything about a row with an entry of uncertain presence (P4b), a row variable that has
-  kinds, or a type variable that has kinds (P5). Those pairs escape. A variable that meets a
-  recursive type it occurs in (a knot to tie) escapes too.
+  kinds, or a type variable that has kinds and meets a type with parts (P5). Those pairs
+  escape. A variable that meets a recursive type it occurs in (a knot to tie) escapes too.
 - Anything about a substitution that treats a recursive type other than as a constant:
   `apply` leaves one alone, so a substitution counts only if it does too.
 - Anything about records that line up only after reordering. `req_swap` equates `{x, y}` and
@@ -218,6 +222,66 @@ What the proof does not cover is `Ty::unfold_head` (`external_body`, in the tabl
 assumptions): that it computes `open_head` of the type it reads as, which restates `Ty::substitute`
 (`subst_ty`: a binder for the variable shadows it and is not renamed, a row variable is not a type
 variable, a `Maybe` entry's presence variable is left as it is).
+
+### Sorts (P5)
+
+A type variable with kinds (`Store::kinds`) used to send every pair it met to the old code. It is
+now bound in `unify_plain` when the kinds step is simple, as `Unifier::unify_node` does it: the
+variable loses its kinds (`take_kinds`) and is bound, after the budget and the occurs check. The
+kinds step is `push_kinds`, which has two cases and escapes (writing nothing) for anything else:
+
+1. **The variable meets a constructor with no parts** (`Int`, `Float`, `Str`, `Bool`, `Unit`).
+   `Kinds::allows` says whether every kind in the set accepts it, as `Unifier::constrain_kind`
+   does (`Eq` any; `Appendable` `Str`; `Numeric`, `Ordered` and `Literal` `Int` and `Float`;
+   `Quot` `Float`). A constructor that breaks a kind is a violation, which the old code raises, so
+   the pair escapes before anything is written.
+2. **The variable meets another variable `y`.** `y` takes on the kinds of both (`Kinds::merge`, a
+   field-wise union, which is what `constrain` builds by adding one kind at a time). The pair
+   escapes when the union conflicts (`Numeric`, `Ordered` or `Literal` with `Appendable`) or when
+   one side's sort is `Literal` and the union is `Quot`, since no sort of `GoatDefs.v` is finer
+   than both (`Literal` is `Int` or `Float`, `Quot` is `Float` or a record of such; the
+   `GoatDefs.v` chain has no meet of the two).
+
+`kind_step(old, final, x, y)` is what the step leaves: `x` has sort `Any`, no other variable's
+sort changes, and `y`, the variable `x` is bound to, gets a sort that is one of the two it had
+and finer than both. `good` says only that sorts did not get coarser (`sorts_ok`), so the rest of
+the theorem is unchanged.
+
+`sat_b` and `rsat_b` restate `sat` and `rsat` of `GoatDefs.v` over `Typ`, with the target
+environment `kres` takes (`sg.tsort`, `sg.rsort`) in place of `D'`; a binder of a recursive type
+counts as `Eq` inside its body (`typ_Bvar`). `respects(sg, s)` now adds `sorted_by(sg, s)`: for
+every variable, `sat_b(sg, sort_at(s, v), sg.ty(v))`, and for every row variable `rsat_b`. So the
+most-general claim is over the substitutions `kres` accepts: a kinded variable's image has to
+satisfy its sort, whatever sorts the variables of the image have (`sg.tsort`). The proof of it
+for a kinded bind is `lemma_sorted_step`: `x` has sort `Any` afterwards (`lemma_sat_any`), and `y`
+has one of the two sorts, each of whose `sat_b` the old `sorted_by` gave (for `x`'s, using that
+`unifies` makes `sg.ty(x) == sg.ty(y)`). A call that kept the kinds as they were
+(`lemma_sorted_by_kinds`) carries `sorted_by` over unchanged, since it depends only on the kind
+tables.
+
+Soundness is `ssat(s, k, t)`: what `t` reads as (`res`) satisfies `k`, which holds when it ends
+in a variable the store leaves alone of sort finer than `k`, or in a constructor with no parts
+that satisfies `k`; any other constructor is claimed to satisfy only `Any`. `ssat` is therefore
+conservative: it implies `sat` and is false on a record under `Eq`. A plain run never binds a
+kinded variable to a record, so nothing is lost, but a future slice that does (the push into a
+record's fields) widens `ssat`. `binds_sorted` says each variable bound had its old sort
+satisfied by what it was bound to; `lemma_ssat_ext` and `lemma_ssat_finer` make it survive
+later binds and finer sorts, which `lemma_good_trans` needs.
+
+`Appendable` and `Ordered` stay at sort `Any` (the D5 table): `GoatDefs.v` has no sort for them
+(`Appendable` is about the shape of a list, `Ordered` is `Int` or `Float` without the record case
+of `Numeric`). A pair they would reject escapes (`Kinds::allows`, `Kinds::merge`), so the old
+code raises the violation as before. What the kernel does not claim for them is that a plain
+bind respects them: `Kinds::allows` mirrors `constrain_kind` and the unit test
+`the_plain_kinds_step_leaves_what_the_rest_of_the_unifier_leaves` compares the two on every
+combination of the six kinds against each leaf and variable. Giving them a sort would need a
+`GoatDefs.v` change (a new `sort` with `finer` and `sat` cases), which is outside this slice.
+
+Not covered: a kinded variable against a function, record, variant or recursive type (the push
+into fields, with the forced-absent rule for open entries), and a row variable with kinds
+(`row_sort_at`; `rsat_b` and `respects` already say what it needs). A kinded variable against a
+function is always a violation; against a record, the push is `Unifier::constrain_row`, which
+binds presence variables.
 
 ### Records (P4a) and rows with tails (P4a2)
 
@@ -435,7 +499,7 @@ it, those rules hold exactly between types that are the same once functions are 
 arguments reads as an arrow from `Unit`, which Rocq has no rule for: DECISION NEEDED if the
 calculus gains nullary arrows). Missing from the fragment: a knot tied (a variable bound to a type that mentions it becomes a `mu`), bound variables, uncertain entries and
 `req_swap` (`teq_rec` is there for rows in order only, with row variables rigid or bound). `sat` of `GoatDefs.v` is no longer restated: a plain call binds only variables of
-sort `Any` (`binds_only_any`), for which `sat` holds of every type. The restatement is by hand;
+sort `Any` or a constructor or variable that satisfies its sort (`binds_sorted`). `sat_b` restates `sat` for `respects`, by hand;
 nothing checks it against Rocq. ADR 0044's amendment requires that the audit be redone, by
 reading both sides, on every change to a Verus spec function or to the Ott or `GoatDefs.v` rule
 it restates; the table below is what the reviewer checks.
@@ -450,21 +514,25 @@ it restates; the table below is what the reviewer checks.
 | `hyp`, `gives`, `gives_rw` (`plain.rs`) | none (the algorithm's assumed set) | the pairs the unifier assumed hold to `n` levels, and a call that took them as given, in every extension of its store, makes its two types hold to `n` levels and the pairs it added hold to `n` levels. With no pair assumed this is `sound` |
 | `rec_free`, `rec_free_rw` (`plain.rs`) | none | the type holds no recursive type; `lemma_reads_agree` and `lemma_finite_unifier` need it of the readings, since `reads` leaves a recursive type as a constant and `eqv` unfolds it |
 | `reads`, `reads_args` | `tsub` | a type read as a finite type to depth `n` (records through `reads_rw`); `lemma_reads_agree` ties it to `teq` |
-| `extends`, `good`, `binds_only_any` | `tsub`, `rsub` growing; `dsort`, `rk_sort`, `rk_lacks` (`GoatDefs.v`) | both substitutions only grow, every label a row variable lacked it still lacks (`lacks_grow`), and the type and row variables bound had sort `Any` |
-| `Sub`, `Subst`, `apply` (`plain.rs`) | `tsub`, `rsub` (`GoatDefs.v`) | a substitution as a pair of maps, from type variables to types and from row variables to rows, applied once; a recursive type is a constant, where `tsub` goes inside; a variant is applied through its row as a record is |
+| `extends`, `good`, `sorts_ok`, `binds_sorted`, `binds_only_any` | `tsub`, `rsub` growing; `dsort`, `rk_sort`, `rk_lacks` (`GoatDefs.v`) | both substitutions only grow, every label a row variable lacked it still lacks (`lacks_grow`), no unbound variable's sort got coarser (`finer`), each type variable bound reads as satisfying its old sort (`ssat`), and each row variable bound had sort `Any` (`binds_only_any` is the shape most steps establish, which `lemma_good_of_plain` turns into `good`) |
+| `finer`, `leaf_sat` (`kinds.rs`) | `finer`, and the `typ_Int`, `typ_Float`, `typ_String`, `typ_Bool`, `typ_Unit` arms of `sat` (`GoatDefs.v`) | `finer` is the relation of `GoatDefs.v` (`finer_refl`, `finer_any`, `finer_lit`, `finer_numeric_eq`, `finer_quot_numeric`, `finer_quot_eq`) written as a boolean; `leaf_sat` is `sat` at a constructor with no parts: `Int` is any sort but `Quot`, `Float` any, `String`, `Bool` and `Unit` `Any` or `Eq` |
+| `sat_b`, `rsat_b`, `sorted_by` (`plain.rs`) | `sat`, `rsat`, `kres`, `rkres` (`GoatDefs.v`) | `sat` over `Typ` with the target environment in `Sub` (`tsort`, `rsort`) for `D'`. A `Variant` is `Any`, and `Eq` when its row is, since the checker treats it as a record (Rocq has `typ_Grp`, `spine_sat`, which is `Eq` when the group's parameters are; not restated). A `Maybe` entry is `(P = typ_Bool \/ sat D k T)`, with `ABSENT = Bool`. A function is `Any` only. A `Rec` binder counts as `Eq` in its body, as `typ_Bvar` does |
+| `ssat` (`plain.rs`) | `sat` (`GoatDefs.v`), conservatively | a read type satisfies a sort: a variable the store leaves alone is at least as fine as it, a constructor with no parts satisfies it, any other constructor satisfies only `Any`. It implies `sat` (it is false where `sat` is true of a record, a variant, a function or a recursive type under a sort above `Any`) |
+| `kind_step`, `Kinds::merge`, `Kinds::allows` | `kres` (`GoatDefs.v`) for the bind; `Unifier::constrain` for the code | the kinds step of a bind (above); `allows` and `merge` mirror `constrain_kind` and `add_kind` for a constructor and a variable, and the unit tests compare them with the old code |
+| `Sub`, `Subst`, `apply` (`plain.rs`) | `tsub`, `rsub`, `dsort`, `drk` (`GoatDefs.v`) | a substitution as a pair of maps, from type variables to types and from row variables to rows, applied once; a recursive type is a constant, where `tsub` goes inside; a variant is applied through its row as a record is. It also holds the sorts of the variables its images mention, which is the `D'` of `kres` |
 | `apply_rw`, `unifies_rw` (`plain.rs`) | `rsub`, `tsub` (`GoatDefs.v`), `req_head` (`goat.ott`) | applies `sg` to each field of an `Ext` or `Maybe` entry in place and replaces a row variable by the row `sg` gives it, as `rsub` does. Two rows are made the same when the results are equal, which is `req_head` all the way down and never `req_swap` |
 | `rbound`, `rres`, `rres_k`, `is_rstuck` | `rsub` (`GoatDefs.v`), followed to a fixed point | the end of a chain of row bindings; a chain that never ends is `None`, where `rsub` is total |
 | `eqv_rw` (`plain.rs`) | `req_empty`, `req_var`, `req_head` (`goat.ott`) | the same labels in the same order and fields that read the same, or the same row, after reading both through the row substitution; a sufficient condition for `req`, since `req_swap` is not used. Each entry takes a level, which only changes the depth at which a claim is read, since `sound` is for every depth |
 | `reads_rw` (`plain.rs`) | `tsub`, `rsub` (`GoatDefs.v`) | a row read through the row substitution, entry by entry; a row that is not an extension reads as itself, so an unbound row variable is rigid |
 | `leaf_free`, `leaf_free_rw`, `Tgt` (`plain.rs`) | `Ftv_typ`, `Frv_typ` (`GoatDefs.v`) | the target, a type variable or a row variable, shows in no leaf of the type or row |
-| `unifies`, `respects` | `tsub`, `teq` | the substitution makes the two types `teq`; it extends the store's bindings. No Rocq statement of most-generality for the plain fragment exists to compare with (`GoatCompleteUnify.v` has the Rocq W's) |
+| `unifies`, `respects` | `tsub`, `teq`, `kres`, `rkres` | the substitution makes the two types `teq`; it extends the store's bindings, and each variable's image satisfies its sort (`sorted_by`), as `kres` and `rkres` say of a substitution. No Rocq statement of most-generality for the plain fragment exists to compare with (`GoatCompleteUnify.v` has the Rocq W's) |
 | `fin`, `has_reading`, `occ_free`, `occ_free_rw`, `grows`, `bnd_ok`, `rebinds`, `rrebinds` | `Ftv_typ`, `Frv_typ` and `tsub`, `rsub` terminating | every type reads as a finite type; no finite reading of a type or row ends in the target; the store differs in one bound variable, of either kind |
 | `occurs_plain`, `occurs_row_plain` (code) | `Ftv_typ`, `Frv_typ` (occurs check) | the verified plain occurs check, through functions, the fields and tail of records, and both substitutions; `false` implies `occ_free` or `occ_free_rw` |
 | `row_head`, `RHead` (code) | `rsub` | follows the row substitution from a row to an extension, `Empty` or an unbound row variable; the row twin of `head` |
 | `Typ`, `Rw` (`store.rs`) | `typ`, `row` (`Goat_ott.v`) | a function keeps its arguments together (Rocq curries); `Variant` has no Rocq constructor (Rocq models tags with `typ_Grp`), and the checker's row unification treats it as a record, so the proofs do too; an `Ext` entry carries its method flag, which `row_Ext` does not (ADR 0034); a `mu` binder is a named variable (Rocq uses `typ_Bvar`); `Float`, `Bool`, `Unit`, `String` are `typ_Float`, `typ_Bool`, `typ_Unit`, `typ_String` |
 | `typ_of`, `args_of`, `rw_of` | `typ_Var`, `typ_Arrow`, `typ_Record`, `typ_Mu`, `row_Empty`, `row_Var`, `row_Ext`, `row_Maybe` | an `Extend` entry's method flag is kept after the field, where `row_Ext` has none (ADR 0034), and a `Maybe` entry's flag is erased; a `Maybe` entry's presence variable becomes `row_Maybe`'s first type, as a `typ_Var`; `Origin` is dropped |
 | `typ_below`, `rw_below` | `Ftv_typ`, `Frv_typ` (`GoatDefs.v`), bounded | every variable a type mentions, binders and row variables included, is below a bound: the support of the type lies inside the variables that exist |
-| `Kinds::sort` | `sort` (`GoatDefs.v`: `k_Any`, `k_Eq`, `k_Numeric`, `k_Literal`, `k_Quot`) | the finest of the set's kinds that has a sort; `Appendable` and `Ordered` have no sort in `GoatDefs.v` and read as `Any` |
+| `Kinds::sort` | `sort` (`GoatDefs.v`: `k_Any`, `k_Eq`, `k_Numeric`, `k_Literal`, `k_Quot`) | the finest of the set's kinds that has a sort, in the order `Quot`, `Literal`, `Numeric`, `Eq`; `Appendable` and `Ordered` have no sort in `GoatDefs.v` and read as `Any`, and that is kept (P5): they get no Rocq counterpart: the plain code checks them (`Kinds::allows`, `Kinds::merge`) as the old code does and escapes on a pair they reject, and no claim about substitutions needs them, since `respects` is stated over the sorts of `GoatDefs.v`. A set with both `Literal` and `Quot` reads as `Quot`, which is weaker than the set (`Literal` is `Int` or `Float`, so the set is `Float` only); a merge that would need it escapes |
 | `Kinds::conflict_free` | none | `Numeric`, `Ordered` and `Literal` exclude `Appendable` (`Kinds::conflicts`) |
 | `Store::typ_at`, `row_at` | `tsub`, `rsub` (`GoatDefs.v`) | the substitution at a trail position, partial where the calculus is total (an unbound variable is `None`, not the identity) |
 | `Store::sort_at`, `row_sort_at` | `dsort`, `rk_sort` (`denv`, `rkind` in `GoatDefs.v`) | the sort map at a trail position, `Any` outside its support |
@@ -490,7 +558,7 @@ to `PRESENT` (`Unit`, the entry is there), to `ABSENT` (`Bool`, it is not) or le
 | --- | --- |
 | Pairs 2 and 3, `bind_row_blocks_absent_tail` and `bind_prop_blocks_absent` (an occurs check that counts an occurrence behind an absent entry; Rocq states them as `OccT`/`OccR`, "every variable with an occurrence also has one under a present entry") | Not hypotheses. The verified walks (`occurs_plain` and `occurs_row_plain`) visit the field of every entry whatever its presence. An occurrence behind an absent entry is a hit, and the pair escapes to the old code, which ties the knot. It costs the verified path some inputs and costs the theorem nothing. |
 | Pair 1, `SideOk` (the front entry's rest and the other row end in the same row variable, which the guard refuses) and pair 4, `FieldAgree` (two entries of one label, both of open presence, whose fields cannot be equal: `must_be_absent`) | Branch conditions, not hypotheses. The verified code evaluates the old code's own tests (`same tail variable`, `must_be_absent`) on the current store at each call, and escapes when one fires. The theorem is about calls that stayed, so no `SideOk` or `FieldAgree` has to be re-established step by step, which is the part Rocq could not do. |
-| `fld`'s first half (`af`: the field of an entry made absent has sort `Eq`, so the fresh field variable of a row variable passes `rsat`) | Vacuous until P5. A row variable with kinds escapes, and one without has sort `Any`. It becomes an obligation when row kinds enter the kernel (P5). |
+| `fld`'s first half (`af`: the field of an entry made absent has sort `Eq`, so the fresh field variable of a row variable passes `rsat`) | Vacuous still. P5 took type variables with kinds; a row variable with kinds still escapes, and one without has sort `Any`. It becomes an obligation when row kinds enter the kernel. |
 | `PkgB`, `na`, obstructions 1 and 3 (the package cannot carry the occurrence predicates for fresh atoms; `nfR` keeps a syntactic `Bool`) | Not needed. The store has no `na`. A presence is whatever `bound` says, and the reading `rd` of a row drops an entry whose presence is bound to `ABSENT`, as `Unifier::resolved_row` and `Unifier::peel` do. |
 | Obstruction 4, `reqD` (plain `req` is not preserved when `nfR` drops an absent entry whose rest does not lack the label syntactically) | The code already follows option C of 7.8o: it drops an absent entry by the resolved presence alone, with no lacks test, so the proof states what the code does. The calculus's `req_abs` drops an entry only when its rest lacks the label. P4b closes the gap with a store invariant `absent_lacks`: every entry whose presence is bound to `ABSENT` has a rest that lacks its label (a closed row without it, or a row variable whose lacks set holds it). The code binds `ABSENT` in three places (`surface` returning none on a closed row, `settle_absent` after `row_lacks` has checked both rests, and the `(Empty, Maybe)` arm, which unifies the rest with `Empty` straight after), and P4b proves the invariant at each. If the third arm does not hold the invariant between its two steps, P4b verifies the two steps as one. |
 | The induction measure at an absent front (`(rsz, cnt)` does not decrease because the front has size 0 and `cnt` counts present entries) | No measure. The verified recursion is on `fuel`, which every call spends, and a call that runs out escapes whole. Soundness and most-generality are partial correctness of the calls that stayed, so they need no decreasing measure on the rows. A measure is needed only to prove that the verified path does not run out of fuel on a well-sized input; that is a performance claim, outside P4b. |
