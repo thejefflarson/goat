@@ -27,6 +27,7 @@ Require Import Goat.GoatDefs.
 Require Import Goat.GoatMeta.
 Require Import Goat.GoatSubst.
 Require Import Goat.GoatSound.
+Require Import Goat.GoatHM.
 Require Import Goat.GoatCompleteInst.
 Require Import Goat.GoatGroupSplit.
 
@@ -573,4 +574,150 @@ Proof.
       split; [ exact I | intros l _; reflexivity ].
     + apply AtomSetFacts.not_mem_iff in Ex. rewrite (drop_r_out _ _ Ex).
       rewrite (grp_env_kind D G Tf To k rk r Hfr Ex). apply rkok_self.
+Qed.
+
+Lemma notin_drop_t : forall Tf To G a,
+  a `in` ftv_ctx G `union` ftv_typ To ->
+  a `notin` AtomSetImpl.diff (AtomSetImpl.diff (ftv_typ Tf) (ftv_ctx G))
+                             (AtomSetImpl.diff (ftv_typ To) (ftv_ctx G)).
+Proof. intros Tf To G a H. fsetdec. Qed.
+
+Lemma notin_drop_r : forall Tf To G r,
+  r `in` frv_ctx G `union` frv_typ To ->
+  r `notin` AtomSetImpl.diff (AtomSetImpl.diff (frv_typ Tf) (frv_ctx G))
+                             (AtomSetImpl.diff (frv_typ To) (frv_ctx G)).
+Proof. intros Tf To G r H. fsetdec. Qed.
+
+(* What `typing_tsubst_gen_mut` asks of the substitution that retypes a
+   derivation from the whole row's environment to a sub-row's. *)
+Lemma own_row_data : forall D S Gb Gt Tf To k rk,
+  supp_ok D S ->
+  ftv_typ To [<=] ftv_typ Tf -> frv_typ To [<=] frv_typ Tf ->
+  ftv_ctx Gt [<=] ftv_ctx Gb `union` ftv_typ To -> frv_ctx Gt [<=] frv_ctx Gb `union` frv_typ To ->
+  supp_ok (grp_env D Gb Tf k rk) (S `union` AtomSetImpl.diff (ftv_typ Tf) (ftv_ctx Gb)
+                                    `union` AtomSetImpl.diff (frv_typ Tf) (frv_ctx Gb)) /\
+  supp_ok (grp_env D Gb To k rk) (S `union` AtomSetImpl.diff (ftv_typ To) (ftv_ctx Gb)
+                                    `union` AtomSetImpl.diff (frv_typ To) (frv_ctx Gb)) /\
+  kres (grp_env D Gb Tf k rk) (grp_env D Gb To k rk)
+    (drop_t (AtomSetImpl.diff (AtomSetImpl.diff (ftv_typ Tf) (ftv_ctx Gb))
+                              (AtomSetImpl.diff (ftv_typ To) (ftv_ctx Gb)))) /\
+  rkres (grp_env D Gb Tf k rk) (grp_env D Gb To k rk)
+    (drop_r (AtomSetImpl.diff (AtomSetImpl.diff (frv_typ Tf) (frv_ctx Gb))
+                              (AtomSetImpl.diff (frv_typ To) (frv_ctx Gb)))) /\
+  ctx_subst (drop_t (AtomSetImpl.diff (AtomSetImpl.diff (ftv_typ Tf) (ftv_ctx Gb))
+                                      (AtomSetImpl.diff (ftv_typ To) (ftv_ctx Gb))))
+            (drop_r (AtomSetImpl.diff (AtomSetImpl.diff (frv_typ Tf) (frv_ctx Gb))
+                                      (AtomSetImpl.diff (frv_typ To) (frv_ctx Gb)))) Gt Gt /\
+  tr_supp (drop_t (AtomSetImpl.diff (AtomSetImpl.diff (ftv_typ Tf) (ftv_ctx Gb))
+                                    (AtomSetImpl.diff (ftv_typ To) (ftv_ctx Gb))))
+          (drop_r (AtomSetImpl.diff (AtomSetImpl.diff (frv_typ Tf) (frv_ctx Gb))
+                                    (AtomSetImpl.diff (frv_typ To) (frv_ctx Gb))))
+          (AtomSetImpl.union (AtomSetImpl.diff (AtomSetImpl.diff (ftv_typ Tf) (ftv_ctx Gb))
+                                               (AtomSetImpl.diff (ftv_typ To) (ftv_ctx Gb)))
+                             (AtomSetImpl.diff (AtomSetImpl.diff (frv_typ Tf) (frv_ctx Gb))
+                                               (AtomSetImpl.diff (frv_typ To) (frv_ctx Gb)))) /\
+  tr_compat (drop_t (AtomSetImpl.diff (AtomSetImpl.diff (ftv_typ Tf) (ftv_ctx Gb))
+                                      (AtomSetImpl.diff (ftv_typ To) (ftv_ctx Gb))))
+            (drop_r (AtomSetImpl.diff (AtomSetImpl.diff (frv_typ Tf) (frv_ctx Gb))
+                                      (AtomSetImpl.diff (frv_typ To) (frv_ctx Gb)))) Gt Gt.
+Proof.
+  intros D S Gb Gt Tf To k rk HS Hft Hfr Hgt Hgr.
+  destruct (own_row_respects D Gb Tf To k rk Hft Hfr) as [Hk Hr].
+  refine (conj (supp_ok_ext2 _ _ _ _ _ _ HS) (conj (supp_ok_ext2 _ _ _ _ _ _ HS) (conj Hk (conj Hr _)))).
+  refine (conj _ (conj _ _)).
+  - intros x s Hb. exists s. split; [ exact Hb | ].
+    apply sch_subst_fix; [ | | apply lc_sub_drop ].
+    + intros a Ha. apply drop_t_out. apply notin_drop_t. apply Hgt.
+      eapply binds_ftv_sch; eassumption.
+    + intros r Hr'. apply drop_r_out. apply notin_drop_r. apply Hgr.
+      eapply binds_frv_sch; eassumption.
+  - split; [ | split; [ | apply lc_sub_drop ] ].
+    + intros a Ha. apply drop_t_out. clear -Ha. fsetdec.
+    + intros r Hr'. apply drop_r_out. clear -Hr'. fsetdec.
+  - split; [ | split; [ | split ] ].
+    + intros a Ha. rewrite drop_t_out by (apply notin_drop_t; apply Hgt; exact Ha). simpl. fsetdec.
+    + intros a Ha. rewrite drop_t_out by (apply notin_drop_t; apply Hgt; exact Ha). simpl. fsetdec.
+    + intros r Hr'. rewrite drop_r_out by (apply notin_drop_r; apply Hgr; exact Hr'). simpl. fsetdec.
+    + intros r Hr'. rewrite drop_r_out by (apply notin_drop_r; apply Hgr; exact Hr'). simpl. fsetdec.
+Qed.
+
+(* A member typed in the environment the whole row extends is typed in the
+   environment of its own row, when the variables it keeps are the ones that
+   row mentions or the context does. *)
+Theorem typing_own_row : forall D S Gb Gt Tf To k rk e T,
+  supp_ok D S -> uniq Gt ->
+  ftv_typ To [<=] ftv_typ Tf -> frv_typ To [<=] frv_typ Tf ->
+  ftv_ctx Gt [<=] ftv_ctx Gb `union` ftv_typ To -> frv_ctx Gt [<=] frv_ctx Gb `union` frv_typ To ->
+  ftv_typ T [<=] ftv_ctx Gb `union` ftv_typ To -> frv_typ T [<=] frv_ctx Gb `union` frv_typ To ->
+  typing (grp_env D Gb Tf k rk) Gt e T -> typing (grp_env D Gb To k rk) Gt e T.
+Proof.
+  intros D S Gb Gt Tf To k rk e T HS Hu Hft Hfr Hgt Hgr HTt HTr H.
+  destruct (own_row_data D S Gb Gt Tf To k rk HS Hft Hfr Hgt Hgr)
+    as (Hsf & Hso & Hk & Hr & Hcs & Htr & Hcp).
+  pose proof (proj1 typing_tsubst_gen_mut _ Gt e T H _ _ Gt (grp_env D Gb To k rk) _ _ _
+                Hu Hsf Hso Hk Hr Hcs Htr Hcp) as Hres.
+  rewrite (ap_typ_fix _ _ T) in Hres; [ exact Hres | | ].
+  - intros a Ha. apply drop_t_out. apply notin_drop_t. apply HTt. exact Ha.
+  - intros r Hr'. apply drop_r_out. apply notin_drop_r. apply HTr. exact Hr'.
+Qed.
+
+Theorem field_typing_own_row : forall D S Gb Gt Tf To k rk fs R,
+  supp_ok D S -> uniq Gt ->
+  ftv_typ To [<=] ftv_typ Tf -> frv_typ To [<=] frv_typ Tf ->
+  ftv_ctx Gt [<=] ftv_ctx Gb `union` ftv_typ To -> frv_ctx Gt [<=] frv_ctx Gb `union` frv_typ To ->
+  ftv_row R [<=] ftv_ctx Gb `union` ftv_typ To -> frv_row R [<=] frv_ctx Gb `union` frv_typ To ->
+  field_typing (grp_env D Gb Tf k rk) Gt fs R -> field_typing (grp_env D Gb To k rk) Gt fs R.
+Proof.
+  intros D S Gb Gt Tf To k rk fs R HS Hu Hft Hfr Hgt Hgr HTt HTr H.
+  destruct (own_row_data D S Gb Gt Tf To k rk HS Hft Hfr Hgt Hgr)
+    as (Hsf & Hso & Hk & Hr & Hcs & Htr & Hcp).
+  pose proof (proj2 typing_tsubst_gen_mut _ Gt fs R H _ _ Gt (grp_env D Gb To k rk) _ _ _
+                Hu Hsf Hso Hk Hr Hcs Htr Hcp) as Hres.
+  rewrite (ap_row_fix _ _ R) in Hres; [ exact Hres | | ].
+  - intros a Ha. apply drop_t_out. apply notin_drop_t. apply HTt. exact Ha.
+  - intros r Hr'. apply drop_r_out. apply notin_drop_r. apply HTr. exact Hr'.
+Qed.
+
+(* ---- both halves, from the premise of the whole group ---- *)
+
+(* From the premise of `T_Letrec` for the group `A ++ [l: m] ++ B` at a
+   name `p` that `m` does not mention and that no other member projects `l`
+   from: the others are the premise for the group `A ++ B` at the row without
+   `m`, and `m` is typed in the context the group sits in, at its field's type,
+   in the environment of its own one-field row. *)
+Theorem group_split_premises : forall D S G p A l m B R k rk,
+  supp_ok D S -> uniq G ->
+  field_typing (grp_env D G (typ_Record R) k rk) ((p ~ sch_mono (typ_Record R)) ++ G)
+    (fs_app A (fs_cons l m B)) R ->
+  p `notin` fv_exp m -> pu_fields p l (fs_app A B) ->
+  exists RA Tx RB, R = row_app RA (row_Ext l Tx RB) /\ chain RA /\ chain RB /\
+    field_typing (grp_env D G (typ_Record (row_app RA RB)) k rk)
+      ((p ~ sch_mono (typ_Record (row_app RA RB))) ++ G) (fs_app A B) (row_app RA RB) /\
+    typing (grp_env D G (typ_Record (row_Ext l Tx row_Empty)) k rk) G m Tx.
+Proof.
+  intros D S G p A l m B R k rk HS Hu H Hp Hpu.
+  destruct (group_member_apart _ _ _ _ _ _ _ _ H Hp) as (RA & Tx & RB & HR & HA & Hm & HB).
+  pose proof (field_typing_chain _ _ _ _ HA) as CA.
+  pose proof (field_typing_chain _ _ _ _ HB) as CB.
+  exists RA, Tx, RB. subst R.
+  refine (conj eq_refl (conj CA (conj CB (conj _ _)))).
+  - pose proof (group_restrict _ _ p A B RA l Tx RB (field_typing_app _ _ _ _ _ _ HA HB) CA CB Hpu) as Hg.
+    assert (Hftv : ftv_typ (typ_Record (row_app RA RB)) [<=] ftv_typ (typ_Record (row_app RA (row_Ext l Tx RB))))
+      by (simpl; rewrite (ftv_row_app_ins RA l Tx RB CA); fsetdec).
+    assert (Hfrv : frv_typ (typ_Record (row_app RA RB)) [<=] frv_typ (typ_Record (row_app RA (row_Ext l Tx RB))))
+      by (simpl; rewrite (frv_row_app_ins RA l Tx RB CA); fsetdec).
+    eapply field_typing_own_row; [ exact HS | exact (proj2 typing_uniq_mut _ _ _ _ Hg) | exact Hftv | exact Hfrv | | | | | exact Hg ].
+    + simpl. unfold ftv_sch. simpl. fsetdec.
+    + simpl. unfold frv_sch. simpl. fsetdec.
+    + simpl. fsetdec.
+    + simpl. fsetdec.
+  - assert (Hftv : ftv_typ (typ_Record (row_Ext l Tx row_Empty)) [<=] ftv_typ (typ_Record (row_app RA (row_Ext l Tx RB))))
+      by (simpl; rewrite (ftv_row_app_ins RA l Tx RB CA); fsetdec).
+    assert (Hfrv : frv_typ (typ_Record (row_Ext l Tx row_Empty)) [<=] frv_typ (typ_Record (row_app RA (row_Ext l Tx RB))))
+      by (simpl; rewrite (frv_row_app_ins RA l Tx RB CA); fsetdec).
+    eapply typing_own_row; [ exact HS | exact Hu | exact Hftv | exact Hfrv | | | | | exact Hm ].
+    + fsetdec.
+    + fsetdec.
+    + simpl. fsetdec.
+    + simpl. fsetdec.
 Qed.
