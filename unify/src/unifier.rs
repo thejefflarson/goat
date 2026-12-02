@@ -64,6 +64,16 @@ impl Outside for Rest<'_> {
         self.with(store, |u| u.raise(span, failure));
     }
 
+    fn method_flag(&mut self, store: &mut Store, label: &String) {
+        let (span, failure) = (
+            self.span,
+            UnifyFailure::MethodFlag {
+                label: label.clone(),
+            },
+        );
+        self.with(store, |u| u.raise(span, failure));
+    }
+
     fn arity(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
         let (span, failure) = (
             self.span,
