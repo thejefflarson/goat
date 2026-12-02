@@ -188,17 +188,19 @@ list what each stage added; this one records the final claim.
   is the forward direction for the whole group: `Den`'s group `A ++ [m] ++ B`
   types at `T` only if `letrec (A ++ B) in letrec m in e'` does, `e'` reading
   `m` from the inner name (`letrec_split_fwd`, `den_group_split`,
-  `proofs/GoatGroupLetrec.v`, `proofs/GoatGroupDen.v`). What is still open is the
-  converse, that what the checker types as two groups `Den`'s one group types:
-  the two schemes are instantiated independently where the whole group's is
-  instantiated jointly. It is stated in the README with a disjointness premise
-  on the two rows' generalized variables, which the checker guarantees by
-  generalizing a member only once every member it shares type variables with
-  has been inferred, in place of renaming them apart. It
-  affects no theorem listed here: T1 is about `Den`'s own term, and the
-  corpus reader already splits groups as the checker does. The members of the
-  checker's groups are also numbered afresh in each group, a relabelling the
-  split statement does not carry.
+  `proofs/GoatGroupLetrec.v`, `proofs/GoatGroupDen.v`). The converse is proved too, under a
+  disjointness premise: what the checker types as `letrec (A ++ B) in letrec m in e'`
+  with rows that generalize no variable in common, `Den`'s one group `A ++ [m] ++ B`
+  types (`letrec_split_bwd`, `letrec_split_bwd_typing`, `den_group_merge`,
+  `proofs/GoatGroupMerge.v`). The premise replaces a renaming apart: the checker
+  generalizes a member only once every member it shares type variables with has been
+  inferred, so a member it splits off shares none. It affects no theorem listed here:
+  T1 is about `Den`'s own term, and the corpus reader already splits groups as the
+  checker does. One residual is stated, not proved: the checker numbers the members
+  of each of its groups afresh, while `den_group_split` and `den_group_merge` keep
+  the whole group's positions as labels. The two differ by a permutation of labels of
+  a group whose body reads by position through `bind_group`; typing does not see it,
+  and this development does not prove the invariance.
 - **Decided: a forward mention across a value binding is out of scope for that
   equivalence.** `Den` reads a group only among consecutive functions, so the
   mentioned name stays free there. The checker's behaviour (the group is placed
