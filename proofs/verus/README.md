@@ -30,8 +30,9 @@ There is no schedule. The Verus release is cached on the hash of `PINS`; the rus
 rustup on the pod.
 
 Measured on the runner (2026-12-01, 121 verified, 0 errors; the local count is 160 after the
-plain unifier replaced the arena spike, P3 added most-generality and the occurs check, and P4a
-added records, about 4 s of verification, not yet re-measured on the runner):
+plain unifier replaced the arena spike, P3 added most-generality and the occurs check, P4a
+added records, and P4a2 added row variables; the local count is now 185, about 4 s of
+verification, not yet re-measured on the runner):
 
 | | |
 | --- | --- |
@@ -76,24 +77,24 @@ wrapped at 2^32 before.
 ## What is proved
 
 `unify_plain` (`plain.rs`) is the plain fragment of `Unifier::unify_ty`: variables, constructors
-(`Int`, `Float`, `Str`, `Bool`, `Unit`), functions, and closed records whose rows line up (P4a,
-below), over the real `Store` and the real `Ty`.
+(`Int`, `Float`, `Str`, `Bool`, `Unit`), functions, and records whose rows line up entry by
+entry, closed or ending in a row variable (P4a and P4a2, below), over the real `Store` and the
+real `Ty`.
 `Unifier::unify_ty` calls it first, and hands the pair to the rest of the unifier
 (`Unifier::unify_node`, the unchanged old code) through `Outside::escape` whenever the pair
 leaves the fragment. The pair leaves it when:
 
 - either head is a variant or a recursive type;
-- both heads are records and `same_shape` fails: a row has a row variable or an entry of
-  uncertain presence (`Row::Var`, `Row::Maybe`), the two rows have different labels or the same
-  labels in a different order, or a pair of method flags is not the same constant (`PLAIN` and
-  `PLAIN`, or `METHOD` and `METHOD`);
 - the variable to bind has kinds, or the occurs check hits (which ties a knot or raises a cycle).
-  The check is `occurs_plain`, verified: it walks the type through the substitution, through
-  functions and through the fields of closed records, and answers "hit" also when it meets a
-  variant, a recursive type, or a record with a row variable or an uncertain entry, or runs
-  past `OCCURS_WORK` nodes or `OCCURS_DEPTH` levels, so "no hit" is a proof that no reading of
-  the type ends in the variable. The old `occurs_deep` also looked inside the rest; a pair that
-  needs that goes to the old code, which does it as before;
+  The check is `occurs_plain`, verified: it walks the type through both substitutions, through
+  functions and through the fields and tail of records, and answers "hit" also when it meets a
+  variant, a recursive type, or an uncertain entry, or runs past `OCCURS_WORK` nodes or
+  `OCCURS_DEPTH` levels, so "no hit" is a proof that no reading of the type ends in the
+  variable. The old `occurs_deep` also looked inside the rest; a pair that needs that goes to
+  the old code, which does it as before;
+- two records meet, and their rows reach a pair that is not in the fragment (row level, below):
+  the rest of that pair, from that entry on, goes to `Unifier::unify_row` through
+  `Outside::escape_row`, and the entries before it stay unified by the plain code;
 - a receiver variable is being defined (`self_defs` is not empty);
 - the recursion is 256 deep (the rest of the unifier restarts it).
 
@@ -152,42 +153,71 @@ What the theorem does not say:
 - Anything about a call where a pair escaped. The rest of the unifier is trusted only to keep
   the store well formed (see the table of trusted assumptions); it may rebind, change kinds and
   take ids.
-- Anything about variants, recursive types, a record whose row has a row variable or an entry of
-  uncertain presence (P4b), or about a variable that has kinds (P5). Those pairs escape.
+- Anything about variants, recursive types, a row with an entry of uncertain presence (P4b), a
+  row variable that has kinds or a lacks set, or a type variable that has kinds (P5). Those pairs
+  escape.
 - Anything about a substitution that treats a variant or recursive type other than as a
-  constant: `apply` leaves one alone, so a substitution counts only if it does too. The row
-  variable of an open record is left alone as well, because the row substitution is not modelled
-  yet.
+  constant: `apply` leaves one alone, so a substitution counts only if it does too.
 - Anything about records that line up only after reordering. `req_swap` equates `{x, y}` and
-  `{y, x}`; `eqv_rw` and `teq` do not, and such a pair escapes. So `eqv` is a sufficient
-  condition for `req`, and `unifies` is "makes the two types the same type with the labels in
-  the order written", not the calculus's `req`-closed equivalence. The most-general and
-  failure claims are about that relation: a substitution that equates two records only through
-  a swap is outside what they cover.
+  `{y, x}`; `eqv_rw` and `teq` do not, and such a pair escapes at the first entry whose label
+  differs, which is where `surface` starts. So `eqv` is a sufficient condition for `req`, and
+  `unifies` is "makes the two types the same type with the labels in the order written", not the
+  calculus's `req`-closed equivalence. The most-general and failure claims are about that
+  relation: a substitution that equates two records only through a swap is outside what they
+  cover. Reordering, `surface` and fresh ids are the part of P4a2 that is not built yet.
 
-### Records (P4a)
+### Records (P4a) and rows with tails (P4a2)
 
-Two heads that are records go to `unify_rows` once `same_shape` holds, which unifies the rows
-entry by entry and in order, field against field (`unify_plain` on `(field_a, field_b)`, so the
-failures come in the order the old `unify_row` raises them), and carries on past a failed field.
+Two heads that are records go to `unify_rows`, which walks the two rows together as
+`Unifier::unify_row` does. At each step it follows a row variable that the row substitution binds
+(`row_head`, the row twin of `head`), then:
+
+- two closed ends, or one row variable twice, are equal;
+- a row variable against any other row binds the variable (`bind_row`), the first row's variable
+  when both are variables, as the old code does (no older-to-newer swap for rows). The variable
+  must have no kinds and no lacks set (`Store::row_unconstrained`), the other row must be within
+  the unfolding budget (`Outside::within_row_budget`; if not, `too_complex` is raised and the
+  call stops, as the old code does), and the occurs check `occurs_row_plain` must find no hit;
+- two entries with the same label and flags that are the same constant unify field against field
+  (`unify_plain` on `(field_a, field_b)`, so the failures come in the order the old `unify_row`
+  raises them, a failed field does not stop the rest) and then their rests;
+- anything else (an entry of uncertain presence, two labels that differ, a closed end against an
+  entry, flags that are not the same constant, a row variable with kinds or lacks, an occurs hit)
+  is handed to `Unifier::unify_row` from that pair on (`Outside::escape_row`), and the call is not
+  `plain`. A walk of `ROW_SPINE` entries also hands the rest over.
+
 The theorem holds for it as for functions, with `eqv_rw` for `eqv` and `unifies_rw` for `unifies`:
 
-- `eqv_rw(s, ra, rb, n)`: two extensions with the same label are equal when their fields read the
-  same (`eqv`, to `n` levels) and their rests are equal; any other pair of rows is equal when it is
-  the same row. `eqv` calls it for two records, one level down.
-- `unifies_rw(sg, ra, rb)`: `apply_rw(sg, ra) == apply_rw(sg, rb)`, where `apply_rw` applies `sg`
-  to the field of each `Ext` and `Maybe` entry and leaves a row variable alone.
-- `reads_rw` and `occ_rw` extend `reads` and `occ_free` to closed rows, so finiteness
-  (`lemma_fin_bind`) and `lemma_factors` cover records: a variable binds to a closed record
-  exactly when `occurs_plain` walks every field of it and finds no hit.
+- `eqv_rw(s, ra, rb, n)`: read both rows through the row substitution (`rres`); two extensions
+  with the same label are equal when their fields read the same (`eqv`) and their rests are
+  equal, each one level down, as a constructor is; any other pair of heads is equal when it is
+  the same row, so an unbound row variable equals only itself. `eqv` calls it for two records,
+  one level down.
+- `Subst` is now a pair of maps, one for type variables and one for row variables, and
+  `respects(sg, s)` says it extends both of the store's substitutions. `unifies_rw(sg, ra, rb)`
+  is `apply_rw(sg, ra) == apply_rw(sg, rb)`, where `apply_rw` applies `sg` to the field of each
+  `Ext` and `Maybe` entry and replaces a row variable by the row `sg` gives it.
+- `reads_rw` reads a row through `rres` as `eqv_rw` does. `occ_free_rw` and `leaf_free_rw` extend
+  `occ_free` and `leaf_free`; the target of an occurs check is `Tgt::Ty(x)` or `Tgt::Row(x)`, and
+  `lemma_fin_bind` covers both kinds of bind (`bnd_ok`), so finiteness holds after `bind_row` too.
+  `lemma_factors` covers records with tails.
+- `good` also says `row_kinds` and `lacks` did not change and that every row variable bound had
+  sort `Any` and no lacks set. `Store::now` also holds of the row substitution, the row kinds and
+  the lacks table, which the checker's `view_now` already sets.
 - A clash between a record and a function, a constant, or `Unit` is raised and `refuted` as for
   any two heads; the record's row is not looked at.
 
+Rows follow the same rule as types for what is not plain: a pair that escapes mid-row claims
+nothing, and its `plain` is false, so the claims about substitutions hold only for a call that
+met no escape. `bind_row` is the one place the plain code writes a row; it takes no fresh id
+(`limit` is unchanged), so `good` did not need to widen for the first half of P4a2.
+
 What the code does that no proof checks: the method flag of each entry (ADR 0034) is erased from
-`Typ`, so the proofs never see it. `same_shape` admits a pair only when both flags are the same
-constant, in which case the old `unify_method` changes nothing and `unify_rows` does not call it;
-a flag that is a variable, or two constants that differ, sends the whole pair to the old code.
-`checker/tests/equivalence.rs` covers that equivalence, as it does the order of decisions.
+`Typ`, so the proofs never see it. `unify_rows` passes a pair of entries only when both flags
+are the same constant, in which case the old `unify_method` changes nothing and `unify_rows`
+does not call it; a flag that is a variable, or two constants that differ, sends the rest of the
+rows to the old code. `checker/tests/equivalence.rs` covers that equivalence, as it does the
+order of decisions.
 
 The rest of the unifier is not called when a pair is plain, so a plain call raises only the
 failures `unify_plain` itself raises (`clash`, `arity`, `too_complex`). The unit tests in
@@ -262,7 +292,10 @@ Everything the proofs rest on beyond the Verus kernel:
 | `Table::iter`, `Default for Table`, `Default for Store` | `table.rs`, `store.rs` (outside `verus!`) | unverified; `iter` reads through `get` |
 | `copy_ty` | `plain.rs` (`external_body`) | `Ty::clone` returns a type that reads as the original (`typ_of(r) == typ_of(*t)`); the derived `Clone` copies every field |
 | `same_label` | `plain.rs` (`external_body`) | `String`'s `==` returns whether the two labels are equal as character sequences (`a@ == b@`) |
-| method flags of equal constants | `plain.rs` (`same_shape`), `unifier.rs` | the old `unify_method` does nothing for two flags that are both `PLAIN` or both `METHOD`, so `unify_rows` may skip it. Unverified; the equivalence gate covers it |
+| method flags of equal constants | `plain.rs` (`unify_rows`), `unifier.rs` | the old `unify_method` does nothing for two flags that are both `PLAIN` or both `METHOD`, so `unify_rows` may skip it. Unverified; the equivalence gate covers it |
+| `copy_row` | `plain.rs` (`external_body`) | `Row::clone` returns a row that reads as the original (`rw_of(r) == rw_of(*t)`), as `copy_ty` does for types |
+| `Outside::within_row_budget`, `Outside::escape_row` | `plain.rs` (trait), `unifier.rs` | `within_row_budget` leaves the store as it was. `escape_row`, which runs `Unifier::unify_row` on the rest of a row pair, leaves the store well formed (`wf`), read as of now, with `limit` no smaller; nothing else is assumed of it, as of `escape` |
+| `Store::now` over the row tables | `store.rs`, the checker | the row substitution, the row kinds and the lacks table are read as they stand now, as the type tables are. `view` rolls the first two back for rendering and `view_now` restores them; `lacks` is never rolled back |
 | `Outside::entry_start`, `entry_done` | `plain.rs` (trait), `unifier.rs` | read and write the raised-failure log (`settled`, the element note); they take no store, so they cannot change it |
 | `Outside` and its implementation `Rest` | `plain.rs` (trait), `unifier.rs` (outside `verus!`) | `within_budget`, `too_complex`, `clash` and `arity` leave the store as it was (`Rest::with` swaps it in for the call and swaps it back). `escape`, which runs the old `unify_node`, leaves the store well formed (`wf`), read as of now, with `limit` no smaller. Nothing else is assumed of `escape`: it may rebind a variable, change kinds, or take ids, so a call that escaped claims no soundness |
 | finite store at entry | `Unifier::unify_ty`, the checker | the store is finite (`fin`) when a top-level unification starts. A plain call keeps it (proved), the old code is trusted to keep it with its occurs check and knot tying, and the checker's own `bind_ty` calls are trusted to bind only where the occurs check passed. The theorem is an implication, so a store that is not finite voids only the finiteness claim, not the other claims |
@@ -278,8 +311,8 @@ it, those rules hold exactly between types that are the same once functions are 
 `teq` is structural equality. Rocq's `typ_Arrow` takes one argument and `Func` takes several;
 `curry` states the correspondence once, as the arrows folded right (a function with no
 arguments reads as an arrow from `Unit`, which Rocq has no rule for: DECISION NEEDED if the
-calculus gains nullary arrows). Missing from the fragment: `mu`, bound variables, row variables, uncertain entries and
-`req_swap` (`teq_rec` is there for closed rows in order only). `sat` of `GoatDefs.v` is no longer restated: a plain call binds only variables of
+calculus gains nullary arrows). Missing from the fragment: `mu`, bound variables, uncertain entries and
+`req_swap` (`teq_rec` is there for rows in order only, with row variables rigid or bound). `sat` of `GoatDefs.v` is no longer restated: a plain call binds only variables of
 sort `Any` (`binds_only_any`), for which `sat` holds of every type. The restatement is by hand;
 nothing checks it against Rocq. ADR 0044's amendment requires that the audit be redone, by
 reading both sides, on every change to a Verus spec function or to the Ott or `GoatDefs.v` rule
@@ -292,16 +325,17 @@ it restates; the table below is what the reviewer checks.
 | `res`, `res_k`, `is_stuck` | `tsub` (`GoatDefs.v`), followed to a fixed point | the end of a chain of bindings; a chain that never ends is `None`, where `tsub` is total |
 | `eqv`, `eqv_args`, `sound` | `teq` under `tsub` | two types read through the substitution agree to every depth (records through `eqv_rw`); a chain with no end agrees with anything |
 | `reads`, `reads_args` | `tsub` | a type read as a finite type to depth `n` (records through `reads_rw`); `lemma_reads_agree` ties it to `teq` |
-| `extends`, `good`, `binds_only_any` | `tsub` growing; `dsort` (`GoatDefs.v`) | the substitution only grows; the variables bound had sort `Any` |
-| `Subst`, `apply` (`plain.rs`) | `tsub` (`GoatDefs.v`) | a substitution as a map from variables to types, applied once; a variant or recursive type is a constant, where `tsub` goes inside |
-| `apply_rw`, `unifies_rw` (`plain.rs`) | `rsub`, `tsub` (`GoatDefs.v`), `req_head` (`goat.ott`) | applies `sg` to each field of an `Ext` or `Maybe` entry in place; a row variable is left alone, where `rsub` replaces it. Two rows are made the same when the results are equal, which is `req_head` all the way down and never `req_swap` |
-| `eqv_rw` (`plain.rs`) | `req_empty`, `req_var`, `req_head` (`goat.ott`) | the same labels in the same order and fields that read the same, or the same row; a sufficient condition for `req`, since `req_swap` is not used |
-| `reads_rw` (`plain.rs`) | `tsub`, `rsub` (`GoatDefs.v`) | a row read entry by entry; a row that is not an extension reads as itself, so a row variable is rigid |
-| `leaf_free_rw`, `occ_rw` (`plain.rs`) | `Ftv_typ`, `Frv_typ` (`GoatDefs.v`) | `x` shows in no field of the row; `occ_rw` holds only for a closed row of `Ext` entries, so a row variable or a `Maybe` entry is never claimed free |
-| `shape_rw` (`plain.rs`) | none (code shape) | two closed rows with the same labels in the same order; the precondition of `unify_rows` |
+| `extends`, `good`, `binds_only_any` | `tsub`, `rsub` growing; `dsort`, `rk_sort`, `rk_lacks` (`GoatDefs.v`) | both substitutions only grow; the type variables bound had sort `Any`, and the row variables bound had sort `Any` and no lacks set |
+| `Sub`, `Subst`, `apply` (`plain.rs`) | `tsub`, `rsub` (`GoatDefs.v`) | a substitution as a pair of maps, from type variables to types and from row variables to rows, applied once; a variant or recursive type is a constant, where `tsub` goes inside |
+| `apply_rw`, `unifies_rw` (`plain.rs`) | `rsub`, `tsub` (`GoatDefs.v`), `req_head` (`goat.ott`) | applies `sg` to each field of an `Ext` or `Maybe` entry in place and replaces a row variable by the row `sg` gives it, as `rsub` does. Two rows are made the same when the results are equal, which is `req_head` all the way down and never `req_swap` |
+| `rbound`, `rres`, `rres_k`, `is_rstuck` | `rsub` (`GoatDefs.v`), followed to a fixed point | the end of a chain of row bindings; a chain that never ends is `None`, where `rsub` is total |
+| `eqv_rw` (`plain.rs`) | `req_empty`, `req_var`, `req_head` (`goat.ott`) | the same labels in the same order and fields that read the same, or the same row, after reading both through the row substitution; a sufficient condition for `req`, since `req_swap` is not used. Each entry takes a level, which only changes the depth at which a claim is read, since `sound` is for every depth |
+| `reads_rw` (`plain.rs`) | `tsub`, `rsub` (`GoatDefs.v`) | a row read through the row substitution, entry by entry; a row that is not an extension reads as itself, so an unbound row variable is rigid |
+| `leaf_free`, `leaf_free_rw`, `Tgt` (`plain.rs`) | `Ftv_typ`, `Frv_typ` (`GoatDefs.v`) | the target, a type variable or a row variable, shows in no leaf of the type or row |
 | `unifies`, `respects` | `tsub`, `teq` | the substitution makes the two types `teq`; it extends the store's bindings. No Rocq statement of most-generality for the plain fragment exists to compare with (`GoatCompleteUnify.v` has the Rocq W's) |
-| `fin`, `has_reading`, `occ_free`, `leaf_free`, `rebinds` | `Ftv_typ` and `tsub` terminating | every type reads as a finite type; no finite reading of a type ends in a variable; the store differs in one bound variable |
-| `occurs_plain` (code) | `Ftv_typ` (occurs check) | the verified plain occurs check, through functions and the fields of closed records; `false` implies `occ_free` |
+| `fin`, `has_reading`, `occ_free`, `occ_free_rw`, `grows`, `bnd_ok`, `rebinds`, `rrebinds` | `Ftv_typ`, `Frv_typ` and `tsub`, `rsub` terminating | every type reads as a finite type; no finite reading of a type or row ends in the target; the store differs in one bound variable, of either kind |
+| `occurs_plain`, `occurs_row_plain` (code) | `Ftv_typ`, `Frv_typ` (occurs check) | the verified plain occurs check, through functions, the fields and tail of records, and both substitutions; `false` implies `occ_free` or `occ_free_rw` |
+| `row_head`, `RHead` (code) | `rsub` | follows the row substitution from a row to an extension, `Empty` or an unbound row variable; the row twin of `head` |
 | `Typ`, `Rw` (`store.rs`) | `typ`, `row` (`Goat_ott.v`) | a function keeps its arguments together (Rocq curries); `Variant` has no Rocq constructor (Rocq models tags with `typ_Grp`); a `mu` binder is a named variable (Rocq uses `typ_Bvar`); `Float`, `Bool`, `Unit`, `String` are `typ_Float`, `typ_Bool`, `typ_Unit`, `typ_String` |
 | `typ_of`, `args_of`, `rw_of` | `typ_Var`, `typ_Arrow`, `typ_Record`, `typ_Mu`, `row_Empty`, `row_Var`, `row_Ext`, `row_Maybe` | an `Extend` entry's method flag is erased (ADR 0034); a `Maybe` entry's presence variable becomes `row_Maybe`'s first type, as a `typ_Var`; `Origin` is dropped |
 | `typ_below`, `rw_below` | `Ftv_typ`, `Frv_typ` (`GoatDefs.v`), bounded | every variable a type mentions, binders and row variables included, is below a bound: the support of the type lies inside the variables that exist |
@@ -327,7 +361,7 @@ to `PRESENT` (`Unit`, the entry is there), to `ABSENT` (`Bool`, it is not) or le
 
 | Open item in 7.8m to 7.8o | Decision for the Verus kernel |
 | --- | --- |
-| Pairs 2 and 3, `bind_row_blocks_absent_tail` and `bind_prop_blocks_absent` (an occurs check that counts an occurrence behind an absent entry; Rocq states them as `OccT`/`OccR`, "every variable with an occurrence also has one under a present entry") | Not hypotheses. The verified walks (`occurs_plain`, `occ_rw`, and their row twin) visit the field of every entry whatever its presence. An occurrence behind an absent entry is a hit, and the pair escapes to the old code, which ties the knot. It costs the verified path some inputs and costs the theorem nothing. |
+| Pairs 2 and 3, `bind_row_blocks_absent_tail` and `bind_prop_blocks_absent` (an occurs check that counts an occurrence behind an absent entry; Rocq states them as `OccT`/`OccR`, "every variable with an occurrence also has one under a present entry") | Not hypotheses. The verified walks (`occurs_plain` and `occurs_row_plain`) visit the field of every entry whatever its presence. An occurrence behind an absent entry is a hit, and the pair escapes to the old code, which ties the knot. It costs the verified path some inputs and costs the theorem nothing. |
 | Pair 1, `SideOk` (the front entry's rest and the other row end in the same row variable, which the guard refuses) and pair 4, `FieldAgree` (two entries of one label, both of open presence, whose fields cannot be equal: `must_be_absent`) | Branch conditions, not hypotheses. The verified code evaluates the old code's own tests (`same tail variable`, `must_be_absent`) on the current store at each call, and escapes when one fires. The theorem is about calls that stayed, so no `SideOk` or `FieldAgree` has to be re-established step by step, which is the part Rocq could not do. |
 | `fld`'s first half (`af`: the field of an entry made absent has sort `Eq`, so the fresh field variable of a row variable passes `rsat`) | Vacuous until P5. A row variable with kinds escapes, and one without has sort `Any`. It becomes an obligation when row kinds enter the kernel (P5). |
 | `PkgB`, `na`, obstructions 1 and 3 (the package cannot carry the occurrence predicates for fresh atoms; `nfR` keeps a syntactic `Bool`) | Not needed. The store has no `na`. A presence is whatever `bound` says, and the reading `rd` of a row drops an entry whose presence is bound to `ABSENT`, as `Unifier::resolved_row` and `Unifier::peel` do. |
@@ -340,6 +374,9 @@ variable's binding; the occurrence walk over rows; `unify_row`'s arms for `Maybe
 entry, against `Empty` and against a row variable (`surface`, which takes fresh ids, so `good`
 learns to allow them); and `unify_presence` through the presence variable's binding.
 
-P4a stops short of row variables, and with them `bind_row`, the row occurs check, `surface`, the
-lacks sets and label reordering (`req_swap`). Those are the remaining half of the ticket's first
-sentence and come before `Maybe`.
+P4a2 built the first half of what P4a stopped short of: row variables, `bind_row`, the row
+occurs check and the row substitution. Still to come before `Maybe`: `surface` (which takes fresh
+ids, so `good` must allow ids above the old limit that are fresh and unbound), label reordering
+(`req_swap`, so `eqv_rw` and the most-general and failure claims become statements up to `req`),
+and lacks sets (a row variable with a lacks set escapes today, and `surface` gives every row
+variable it grows a lacks set, so open records that went through `surface` escape).

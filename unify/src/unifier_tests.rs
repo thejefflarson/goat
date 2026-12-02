@@ -389,6 +389,8 @@ mod plain_fragment {
 
     struct Probe {
         escapes: usize,
+        row_escapes: usize,
+        row_budget: bool,
         clashes: usize,
         arities: usize,
         too_complex: usize,
@@ -401,6 +403,8 @@ mod plain_fragment {
         fn default() -> Self {
             Probe {
                 escapes: 0,
+                row_escapes: 0,
+                row_budget: true,
                 clashes: 0,
                 arities: 0,
                 too_complex: 0,
@@ -414,6 +418,9 @@ mod plain_fragment {
     impl Outside for Probe {
         fn within_budget(&mut self, _: &mut Store, _: &Ty) -> bool {
             self.within_budget
+        }
+        fn within_row_budget(&mut self, _: &mut Store, _: &Row) -> bool {
+            self.row_budget
         }
         fn note_bound(&mut self, var: TypeVar) {
             self.bound.push(var);
@@ -435,6 +442,9 @@ mod plain_fragment {
         }
         fn escape(&mut self, _: &mut Store, _: &Ty, _: &Ty) {
             self.escapes += 1;
+        }
+        fn escape_row(&mut self, _: &mut Store, _: &Row, _: &Row) {
+            self.row_escapes += 1;
         }
     }
 
@@ -535,14 +545,116 @@ mod plain_fragment {
         assert_eq!(read(&s, &Ty::Var(1)), Ty::Str);
     }
 
+    fn row_of(store: &Store, var: TypeVar) -> Option<Row> {
+        store.row_subst.get(&var).map(|rc| (**rc).clone())
+    }
+
     #[test]
-    fn a_record_with_a_row_variable_is_left_to_the_rest_of_the_unifier() {
+    fn a_variable_meets_a_record_with_a_row_variable_and_is_bound_to_it() {
         let (mut s, mut p) = (store(), Probe::default());
         let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
         let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &open, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(p.bound, [1]);
+        assert_eq!(read(&s, &Ty::Var(1)), open);
+    }
+
+    #[test]
+    fn two_open_records_unify_their_fields_and_bind_the_first_row_variable() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let a = Ty::Record(extend("x", Ty::Var(1), Row::Var(7)));
+        let b = Ty::Record(extend("x", Ty::Int, Row::Var(8)));
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!((p.escapes, p.row_escapes, p.entries), (0, 0, 1));
+        assert_eq!(read(&s, &Ty::Var(1)), Ty::Int);
+        assert_eq!(row_of(&s, 7), Some(Row::Var(8)));
+        assert_eq!(row_of(&s, 8), None);
+    }
+
+    #[test]
+    fn an_open_record_takes_the_rest_of_a_closed_one() {
+        let rest = extend("y", Ty::Str, Row::Empty);
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let closed = Ty::Record(extend("x", Ty::Int, rest.clone()));
+        for (a, b) in [(&open, &closed), (&closed, &open)] {
+            let (mut s, mut p) = (store(), Probe::default());
+            let run = unify_plain(&mut s, &mut p, a, b, 8);
+            assert!(run.plain && run.clean);
+            assert_eq!((p.escapes, p.row_escapes), (0, 0));
+            assert_eq!(row_of(&s, 7), Some(rest.clone()));
+        }
+    }
+
+    #[test]
+    fn a_bound_row_variable_is_followed_to_its_row() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.bind_row(7, Rc::new(extend("y", Ty::Var(1), Row::Empty)));
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let closed = Ty::Record(extend("x", Ty::Int, extend("y", Ty::Bool, Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(read(&s, &Ty::Var(1)), Ty::Bool);
+    }
+
+    #[test]
+    fn a_row_variable_with_lacks_or_kinds_is_left_to_the_rest_of_the_unifier() {
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let closed = Ty::Record(extend("x", Ty::Int, Row::Empty));
+        let lacking = |s: &mut Store| s.ban_labels(7, BTreeSet::from(["z".to_string()]));
+        let kinded = |s: &mut Store| s.set_row_kinds(7, Kinds::of(Kind::Eq));
+        for set in [&lacking as &dyn Fn(&mut Store), &kinded] {
+            let (mut s, mut p) = (store(), Probe::default());
+            set(&mut s);
+            let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
+            assert!(!run.plain);
+            assert_eq!((p.escapes, p.row_escapes), (0, 1));
+            assert_eq!(row_of(&s, 7), None);
+        }
+    }
+
+    #[test]
+    fn a_row_variable_does_not_bind_to_a_row_that_holds_it() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let inner = Ty::Record(extend("n", Ty::Int, Row::Var(7)));
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let nested = Ty::Record(extend("x", Ty::Int, extend("y", inner, Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &open, &nested, 8);
         assert!(!run.plain);
-        assert_eq!(p.escapes, 1);
-        assert!(p.bound.is_empty());
+        assert_eq!((p.escapes, p.row_escapes), (0, 1));
+        assert_eq!(row_of(&s, 7), None);
+    }
+
+    #[test]
+    fn a_row_too_big_to_bind_raises_the_budget_failure() {
+        let (mut s, mut p) = (store(), Probe::default());
+        p.row_budget = false;
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let closed = Ty::Record(extend("x", Ty::Int, Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
+        assert!(run.plain && !run.clean);
+        assert_eq!((p.too_complex, p.row_escapes), (1, 0));
+        assert_eq!(row_of(&s, 7), None);
+    }
+
+    #[test]
+    fn a_row_variable_unified_with_itself_changes_nothing() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let run = unify_plain(&mut s, &mut p, &open, &open, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(row_of(&s, 7), None);
+    }
+
+    #[test]
+    fn a_field_of_uncertain_presence_is_left_to_the_rest_of_the_unifier() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let maybe = Ty::Record(maybe("x", 5, Ty::Int, Row::Empty));
+        let closed = Ty::Record(extend("x", Ty::Int, Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &maybe, &closed, 8);
+        assert!(!run.plain);
+        assert_eq!((p.escapes, p.row_escapes), (0, 1));
     }
 
     #[test]
@@ -589,7 +701,7 @@ mod plain_fragment {
     }
 
     #[test]
-    fn records_that_differ_in_labels_or_order_are_left_to_the_rest_of_the_unifier() {
+    fn rows_that_differ_in_labels_or_order_are_left_to_the_rest_of_the_unifier() {
         let closed = |ls: &[&str]| {
             Ty::Record(
                 ls.iter()
@@ -597,16 +709,16 @@ mod plain_fragment {
                     .fold(Row::Empty, |rest, l| extend(l, Ty::Int, rest)),
             )
         };
-        for (a, b) in [
-            (closed(&["x", "y"]), closed(&["y", "x"])),
-            (closed(&["x"]), closed(&["x", "y"])),
-            (closed(&["x", "y"]), closed(&["x"])),
-            (closed(&["x"]), closed(&["z"])),
+        for (a, b, entries) in [
+            (closed(&["x", "y"]), closed(&["y", "x"]), 0),
+            (closed(&["x"]), closed(&["x", "y"]), 1),
+            (closed(&["x", "y"]), closed(&["x"]), 1),
+            (closed(&["x"]), closed(&["z"]), 0),
         ] {
             let (mut s, mut p) = (store(), Probe::default());
             let run = unify_plain(&mut s, &mut p, &a, &b, 8);
             assert!(!run.plain);
-            assert_eq!((p.escapes, p.entries), (1, 0));
+            assert_eq!((p.escapes, p.row_escapes, p.entries), (0, 1, entries));
         }
     }
 
@@ -629,7 +741,7 @@ mod plain_fragment {
             let (mut s, mut p) = (store(), Probe::default());
             let run = unify_plain(&mut s, &mut p, &a, &b, 8);
             assert!(!run.plain);
-            assert_eq!(p.escapes, 1);
+            assert_eq!((p.escapes, p.row_escapes), (0, 1));
         }
         let (mut s, mut p) = (store(), Probe::default());
         let run = unify_plain(&mut s, &mut p, &flagged(METHOD), &flagged(METHOD), 8);
@@ -707,10 +819,21 @@ mod plain_fragment {
     }
 
     #[test]
-    fn a_variable_bound_to_a_function_over_a_record_is_left_to_the_rest_of_the_unifier() {
+    fn a_variable_bound_to_a_function_over_a_variant_is_left_to_the_rest_of_the_unifier() {
         let (mut s, mut p) = (store(), Probe::default());
-        let over_record = func(vec![Ty::Record(Row::Var(7))], Ty::Int);
-        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &over_record, 8);
+        let over_variant = func(vec![Ty::Variant(Row::Var(7))], Ty::Int);
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &over_variant, 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+        assert!(p.bound.is_empty());
+    }
+
+    #[test]
+    fn an_occurs_hit_through_a_bound_row_variable_is_left_to_the_rest_of_the_unifier() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.bind_row(7, Rc::new(extend("y", Ty::Var(1), Row::Empty)));
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &open, 8);
         assert!(!run.plain);
         assert_eq!(p.escapes, 1);
         assert!(p.bound.is_empty());

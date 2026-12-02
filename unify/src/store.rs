@@ -315,10 +315,40 @@ impl Store {
     {
     }
 
+    /// Equal row kind tables give equal row sorts.
+    pub proof fn lemma_row_sorts_follow_row_kinds(&self, other: &Store, var: u32, h: Trail)
+        requires
+            self.row_kinds == other.row_kinds,
+        ensures
+            self.row_sort_at(var, h) == other.row_sort_at(var, h),
+    {
+    }
+
+    /// Equal type tables read the same.
+    pub proof fn lemma_typ_at_follows_subst(&self, other: &Store)
+        requires
+            self.subst == other.subst,
+        ensures
+            forall|v: u32, h: Trail| self.typ_at(v, h) == other.typ_at(v, h),
+    {
+    }
+
+    /// Equal row tables read the same.
+    pub proof fn lemma_row_at_follows_row_subst(&self, other: &Store)
+        requires
+            self.row_subst == other.row_subst,
+        ensures
+            forall|v: u32, h: Trail| self.row_at(v, h) == other.row_at(v, h),
+    {
+    }
+
     /// The tables the unifier reads and writes are read as they stand now.
     pub closed spec fn now(&self) -> bool {
         &&& self.subst.at_view() == u32::MAX
         &&& self.kinds.at_view() == u32::MAX
+        &&& self.row_subst.at_view() == u32::MAX
+        &&& self.row_kinds.at_view() == u32::MAX
+        &&& self.lacks.at_view() == u32::MAX
     }
 
     pub closed spec fn next_id(&self) -> u32 {
@@ -443,6 +473,9 @@ impl Store {
                     == old(self).typ_at(v, h),
             final(self).limit() == old(self).limit(),
             final(self).kinds == old(self).kinds,
+            final(self).row_subst == old(self).row_subst,
+            final(self).row_kinds == old(self).row_kinds,
+            final(self).lacks == old(self).lacks,
             final(self).now() == old(self).now(),
     {
         self.subst.insert(var, ty);
@@ -472,6 +505,11 @@ impl Store {
                 h <= old(self).row_subst.trail_pos() || v != var ==> final(self).row_at(v, h)
                     == old(self).row_at(v, h),
             final(self).limit() == old(self).limit(),
+            final(self).subst == old(self).subst,
+            final(self).kinds == old(self).kinds,
+            final(self).row_kinds == old(self).row_kinds,
+            final(self).lacks == old(self).lacks,
+            final(self).now() == old(self).now(),
     {
         self.row_subst.insert(var, row);
         proof {
@@ -775,6 +813,47 @@ impl Store {
         let r = self.subst.get(var);
         proof {
             self.subst.lemma_reading_is_at_view(*var);
+        }
+        r
+    }
+
+    /// What the substitution binds the row variable `var` to.
+    pub fn bound_row(&self, var: &TypeVar) -> (r: Option<&Rc<Row>>)
+        requires
+            self.wf(),
+            self.now(),
+        ensures
+            match r {
+                Some(rc) => self.row_at(*var, u32::MAX) == Some(rw_of(**rc)) && rw_below(
+                    rw_of(**rc),
+                    self.limit(),
+                ),
+                None => self.row_at(*var, u32::MAX) is None,
+            },
+    {
+        let r = self.row_subst.get(var);
+        proof {
+            self.row_subst.lemma_reading_is_at_view(*var);
+        }
+        r
+    }
+
+    /// Whether the row variable `var` carries no kinds and lacks no label, so binding it
+    /// checks nothing.
+    pub fn row_unconstrained(&self, var: &TypeVar) -> (r: bool)
+        requires
+            self.wf(),
+            self.now(),
+        ensures
+            r ==> self.row_sort_at(*var, u32::MAX) == Sort::Any && self.lacks.reading_at(
+                *var,
+                u32::MAX,
+            ) is None,
+    {
+        let r = !self.row_kinds.contains_key(var) && !self.lacks.contains_key(var);
+        proof {
+            self.row_kinds.lemma_reading_is_at_view(*var);
+            self.lacks.lemma_reading_is_at_view(*var);
         }
         r
     }
