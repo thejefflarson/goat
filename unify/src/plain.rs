@@ -6,7 +6,7 @@
 //! `proofs/verus/README.md` for how it restates `teq` of `goat.ott`.
 
 use crate::store::Store;
-use crate::ty::{Ty, TypeVar};
+use crate::ty::{Origin, Row, Ty, TypeVar};
 use std::rc::Rc;
 use vstd::prelude::*;
 
@@ -15,10 +15,10 @@ verus! {
 #[cfg(verus_keep_ghost)]
 use crate::kinds::Sort;
 #[cfg(verus_keep_ghost)]
-use crate::store::{args_of, lemma_typ_below_mono, typ_below, typ_of};
+use crate::store::{args_of, lemma_rw_below_mono, lemma_typ_below_mono, rw_below, rw_of, typ_below, typ_of};
 
 #[cfg(verus_keep_ghost)]
-use crate::store::Typ;
+use crate::store::{Rw, Typ};
 
 /// What the store binds `v` to now.
 pub open spec fn bound(s: &Store, v: u32) -> Option<Typ> {
@@ -63,16 +63,63 @@ pub open spec fn res(s: &Store, t: Typ) -> Option<Typ> {
     }
 }
 
-/// `new` keeps every binding of `old`.
+/// What the store binds the row variable `v` to now.
+pub open spec fn rbound(s: &Store, v: u32) -> Option<Rw> {
+    s.row_at(v, u32::MAX)
+}
+
+/// `r` followed through `k` bindings of row variables.
+pub open spec fn rres_k(s: &Store, r: Rw, k: nat) -> Rw
+    decreases k,
+{
+    if k == 0 {
+        r
+    } else {
+        match r {
+            Rw::Var(v) => match rbound(s, v) {
+                Some(u) => rres_k(s, u, (k - 1) as nat),
+                None => r,
+            },
+            _ => r,
+        }
+    }
+}
+
+/// Not a bound row variable: an extension, the empty row, or a row variable the store leaves
+/// alone.
+pub open spec fn is_rstuck(s: &Store, r: Rw) -> bool {
+    match r {
+        Rw::Var(v) => rbound(s, v) is None,
+        _ => true,
+    }
+}
+
+pub open spec fn rsettles(s: &Store, r: Rw, k: nat) -> bool {
+    is_rstuck(s, rres_k(s, r, k))
+}
+
+/// Where the chain of row bindings from `r` ends, or `None` for a chain that never ends.
+pub open spec fn rres(s: &Store, r: Rw) -> Option<Rw> {
+    if exists|k: nat| rsettles(s, r, k) {
+        Some(rres_k(s, r, choose|k: nat| rsettles(s, r, k)))
+    } else {
+        None
+    }
+}
+
+/// `new` keeps every binding of `old`, of type variables and of row variables.
 pub open spec fn extends(old: &Store, new: &Store) -> bool {
-    forall|v: u32| #![trigger bound(new, v)]
+    &&& forall|v: u32| #![trigger bound(new, v)]
         bound(old, v) is Some ==> bound(new, v) == bound(old, v)
+    &&& forall|v: u32| #![trigger rbound(new, v)]
+        rbound(old, v) is Some ==> rbound(new, v) == rbound(old, v)
 }
 
 /// `a` and `b` read as the same type, to `n` levels of constructors. Variables read as what
 /// their chain of bindings ends at (a chain that never ends reads as anything); an unbound
 /// variable equals only itself; two functions are equal when their arguments and results are
-/// (`teq_arrow`); any other pair is equal when it is the same type.
+/// (`teq_arrow`); two records are equal when their rows are, entry by entry in order
+/// (`eqv_rw`); any other pair is equal when it is the same type.
 pub open spec fn eqv(s: &Store, a: Typ, b: Typ, n: nat) -> bool
     decreases n, 1nat,
 {
@@ -83,7 +130,30 @@ pub open spec fn eqv(s: &Store, a: Typ, b: Typ, n: nat) -> bool
             (Some(Typ::Func(xs, r)), Some(Typ::Func(ys, q))) => {
                 eqv_args(s, xs, ys, (n - 1) as nat) && eqv(s, *r, *q, (n - 1) as nat)
             },
+            (Some(Typ::Record(ra)), Some(Typ::Record(rb))) => eqv_rw(s, ra, rb, (n - 1) as nat),
             (Some(ra), Some(rb)) => ra == rb,
+            _ => true,
+        }
+    }
+}
+
+/// The two rows, read through the substitution of row variables, have the same labels in the
+/// same order and their fields read as the same types (`req_head`); a row that is not an
+/// extension, or meets one that is not, is equal only to itself, so an unbound row variable
+/// equals only itself. Each entry takes a level, as each constructor does. Rows that differ in
+/// the order of their labels are not equal here, though `req_swap` equates them: this is a
+/// sufficient condition for `req`.
+pub open spec fn eqv_rw(s: &Store, ra: Rw, rb: Rw, n: nat) -> bool
+    decreases n, 2nat,
+{
+    if n == 0 {
+        true
+    } else {
+        match (rres(s, ra), rres(s, rb)) {
+            (Some(Rw::Ext(l1, t, r1)), Some(Rw::Ext(l2, u, r2))) => {
+                l1 == l2 && eqv(s, *t, *u, (n - 1) as nat) && eqv_rw(s, *r1, *r2, (n - 1) as nat)
+            },
+            (Some(x), Some(y)) => x == y,
             _ => true,
         }
     }
@@ -312,6 +382,40 @@ proof fn lemma_eqv_of_res_eq(s: &Store, a: Typ, b: Typ, n: nat)
             lemma_args_all(s, xs, xs, (n - 1) as nat);
             lemma_eqv_refl(s, *q, (n - 1) as nat);
         }
+        if let Some(Typ::Record(ra)) = res(s, a) {
+            lemma_eqv_rw_refl(s, ra, (n - 1) as nat);
+        }
+    }
+}
+
+proof fn lemma_eqv_rw_refl(s: &Store, r: Rw, n: nat)
+    ensures
+        eqv_rw(s, r, r, n),
+    decreases n, 2nat,
+{
+    reveal_with_fuel(eqv_rw, 2);
+    if n > 0 {
+        if let Some(Rw::Ext(l, t, rest)) = rres(s, r) {
+            lemma_eqv_refl(s, *t, (n - 1) as nat);
+            lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
+        }
+    }
+}
+
+/// Two rows that read to the same head are equal.
+proof fn lemma_eqv_rw_of_res_eq(s: &Store, ra: Rw, rb: Rw, n: nat)
+    requires
+        rres(s, ra) == rres(s, rb),
+    ensures
+        eqv_rw(s, ra, rb, n),
+    decreases n, 2nat,
+{
+    reveal_with_fuel(eqv_rw, 2);
+    if n > 0 {
+        if let Some(Rw::Ext(l, t, rest)) = rres(s, ra) {
+            lemma_eqv_refl(s, *t, (n - 1) as nat);
+            lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
+        }
     }
 }
 
@@ -329,12 +433,28 @@ proof fn lemma_args_sym(s: &Store, xs: Seq<Typ>, ys: Seq<Typ>, n: nat)
     lemma_args_all(s, ys, xs, n);
 }
 
+proof fn lemma_eqv_rw_sym(s: &Store, ra: Rw, rb: Rw, n: nat)
+    requires
+        eqv_rw(s, ra, rb, n),
+    ensures
+        eqv_rw(s, rb, ra, n),
+    decreases n, 2nat,
+{
+    reveal_with_fuel(eqv_rw, 2);
+    if n > 0 {
+        if let (Some(Rw::Ext(l1, t, r1)), Some(Rw::Ext(l2, u, r2))) = (rres(s, ra), rres(s, rb)) {
+            lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
+            lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
+        }
+    }
+}
+
 proof fn lemma_eqv_sym(s: &Store, a: Typ, b: Typ, n: nat)
     requires
         eqv(s, a, b, n),
     ensures
         eqv(s, b, a, n),
-    decreases n,
+    decreases n, 1nat,
 {
     reveal_with_fuel(eqv, 2);
     if n > 0 {
@@ -351,6 +471,190 @@ proof fn lemma_eqv_sym(s: &Store, a: Typ, b: Typ, n: nat)
             lemma_args_sym(s, xs, ys, (n - 1) as nat);
             lemma_eqv_sym(s, *r, *q, (n - 1) as nat);
         }
+        if let (Some(Typ::Record(ra)), Some(Typ::Record(rb))) = (res(s, a), res(s, b)) {
+            lemma_eqv_rw_sym(s, ra, rb, (n - 1) as nat);
+        }
+    }
+}
+
+proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
+    requires
+        extends(s, s2),
+        eqv_rw(s, ra, rb, n),
+    ensures
+        eqv_rw(s2, ra, rb, n),
+    decreases n, 2nat,
+{
+    reveal_with_fuel(eqv_rw, 2);
+    if n > 0 {
+        match (rres(s, ra), rres(s, rb)) {
+            (Some(ha), Some(hb)) => {
+                lemma_rres_ext(s, s2, ra, ha);
+                lemma_rres_ext(s, s2, rb, hb);
+                lemma_rres_stuck(s, ra, ha);
+                lemma_rres_stuck(s, rb, hb);
+                if let Rw::Var(x) = ha {
+                    assert(hb == ha);
+                    lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
+                } else if let Rw::Var(y) = hb {
+                    assert(ha == hb);
+                } else {
+                    lemma_rres_of_stuck(s2, ha);
+                    lemma_rres_of_stuck(s2, hb);
+                    if let (Rw::Ext(l1, t, r1), Rw::Ext(l2, u, r2)) = (ha, hb) {
+                        lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
+                        lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
+                    }
+                }
+            },
+            (None, _) => {
+                lemma_rres_none_ext(s, s2, ra);
+            },
+            (_, None) => {
+                lemma_rres_none_ext(s, s2, rb);
+            },
+        }
+    }
+}
+
+proof fn lemma_rres_stable(s: &Store, r: Rw, k: nat, j: nat)
+    requires
+        rsettles(s, r, k),
+        k <= j,
+    ensures
+        rres_k(s, r, j) == rres_k(s, r, k),
+    decreases j,
+{
+    if j > k {
+        if let Rw::Var(v) = r {
+            if let Some(u) = rbound(s, v) {
+                lemma_rres_stable(s, u, (k - 1) as nat, (j - 1) as nat);
+            }
+        }
+    }
+}
+
+proof fn lemma_rres_is(s: &Store, r: Rw, k: nat)
+    requires
+        rsettles(s, r, k),
+    ensures
+        rres(s, r) == Some(rres_k(s, r, k)),
+{
+    let c = choose|c: nat| rsettles(s, r, c);
+    if c <= k {
+        lemma_rres_stable(s, r, c, k);
+    } else {
+        lemma_rres_stable(s, r, k, c);
+    }
+}
+
+proof fn lemma_rres_stuck(s: &Store, r: Rw, h: Rw)
+    requires
+        rres(s, r) == Some(h),
+    ensures
+        is_rstuck(s, h),
+{
+    assert(exists|k: nat| rsettles(s, r, k));
+}
+
+proof fn lemma_rres_of_stuck(s: &Store, r: Rw)
+    requires
+        is_rstuck(s, r),
+    ensures
+        rres(s, r) == Some(r),
+{
+    assert(rsettles(s, r, 0));
+    lemma_rres_is(s, r, 0);
+}
+
+proof fn lemma_rres_step(s: &Store, v: u32, u: Rw)
+    requires
+        rbound(s, v) == Some(u),
+    ensures
+        rres(s, Rw::Var(v)) == rres(s, u),
+{
+    if exists|k: nat| rsettles(s, u, k) {
+        let k = choose|k: nat| rsettles(s, u, k);
+        assert(rsettles(s, Rw::Var(v), k + 1));
+        lemma_rres_is(s, u, k);
+        lemma_rres_is(s, Rw::Var(v), k + 1);
+    } else {
+        if exists|m: nat| rsettles(s, Rw::Var(v), m) {
+            let m = choose|m: nat| rsettles(s, Rw::Var(v), m);
+            assert(m > 0);
+            assert(rsettles(s, u, (m - 1) as nat));
+        }
+    }
+}
+
+proof fn lemma_rres_ext(s: &Store, s2: &Store, r: Rw, h: Rw)
+    requires
+        extends(s, s2),
+        rres(s, r) == Some(h),
+    ensures
+        rres(s2, r) == rres(s2, h),
+{
+    assert(exists|k: nat| rsettles(s, r, k));
+    let k = choose|k: nat| rsettles(s, r, k);
+    lemma_rres_is(s, r, k);
+    lemma_rres_ext_k(s, s2, r, k);
+}
+
+proof fn lemma_rres_ext_k(s: &Store, s2: &Store, r: Rw, k: nat)
+    requires
+        extends(s, s2),
+        rsettles(s, r, k),
+    ensures
+        rres(s2, r) == rres(s2, rres_k(s, r, k)),
+    decreases k,
+{
+    if k > 0 {
+        if let Rw::Var(v) = r {
+            if let Some(u) = rbound(s, v) {
+                lemma_rres_ext_k(s, s2, u, (k - 1) as nat);
+                lemma_rres_step(s2, v, u);
+            }
+        }
+    }
+}
+
+proof fn lemma_rres_none_ext(s: &Store, s2: &Store, r: Rw)
+    requires
+        extends(s, s2),
+        rres(s, r) is None,
+    ensures
+        rres(s2, r) is None,
+{
+    if rres(s2, r) is Some {
+        assert(exists|k: nat| rsettles(s2, r, k));
+        let k = choose|k: nat| rsettles(s2, r, k);
+        lemma_rnone_ext_k(s, s2, r, k);
+    }
+}
+
+proof fn lemma_rnone_ext_k(s: &Store, s2: &Store, r: Rw, k: nat)
+    requires
+        extends(s, s2),
+        rres(s, r) is None,
+        rsettles(s2, r, k),
+    ensures
+        false,
+    decreases k,
+{
+    if let Rw::Var(v) = r {
+        match rbound(s, v) {
+            Some(u) => {
+                lemma_rres_step(s, v, u);
+                assert(rbound(s2, v) == Some(u));
+                assert(k > 0);
+                lemma_rnone_ext_k(s, s2, u, (k - 1) as nat);
+            },
+            None => {
+                lemma_rres_of_stuck(s, r);
+            },
+        }
+    } else {
+        lemma_rres_of_stuck(s, r);
     }
 }
 
@@ -360,7 +664,7 @@ proof fn lemma_eqv_ext(s: &Store, s2: &Store, a: Typ, b: Typ, n: nat)
         eqv(s, a, b, n),
     ensures
         eqv(s2, a, b, n),
-    decreases n,
+    decreases n, 1nat,
 {
     reveal_with_fuel(eqv, 2);
     if n > 0 {
@@ -393,6 +697,9 @@ proof fn lemma_eqv_ext(s: &Store, s2: &Store, a: Typ, b: Typ, n: nat)
                             lemma_args_all(s2, xs, ys, (n - 1) as nat);
                             lemma_eqv_ext(s, s2, *r, *q, (n - 1) as nat);
                         }
+                        if let (Typ::Record(ra2), Typ::Record(rb2)) = (ra, rb) {
+                            lemma_eqv_rw_ext(s, s2, ra2, rb2, (n - 1) as nat);
+                        }
                     }
                 }
             },
@@ -409,7 +716,7 @@ proof fn lemma_eqv_ext(s: &Store, s2: &Store, a: Typ, b: Typ, n: nat)
 
 /// Whether the head shows a constructor the plain fragment leaves to the rest of the unifier.
 pub open spec fn outside(t: Ty) -> bool {
-    matches!(t, Ty::Rec(..) | Ty::Record(..) | Ty::Variant(..))
+    matches!(t, Ty::Rec(..) | Ty::Variant(..))
 }
 
 /// What the result of a function type reads as.
@@ -649,6 +956,119 @@ pub fn head(s: &Store, t: &Ty) -> (r: Head)
 }
 
 
+proof fn lemma_rres_k_step(s: &Store, r: Rw, j: nat)
+    ensures
+        rres_k(s, r, j + 1) == rres_k(s, rres_k(s, r, j), 1),
+    decreases j,
+{
+    if j > 0 {
+        if let Rw::Var(v) = r {
+            if let Some(u) = rbound(s, v) {
+                lemma_rres_k_step(s, u, (j - 1) as nat);
+            }
+        }
+    }
+}
+
+/// Where a row's chain of row bindings ends.
+pub enum RHead {
+    /// The row itself is where it ends.
+    Itself,
+    Shared(Rc<Row>),
+    /// The walk did not end within `u32::MAX` bindings.
+    Lost,
+}
+
+/// Follows the row substitution from `r` to an extension, the empty row or an unbound row
+/// variable.
+pub fn row_head(s: &Store, r: &Row) -> (res: RHead)
+    requires
+        s.wf(),
+        s.now(),
+    ensures
+        match res {
+            RHead::Itself => rres(s, rw_of(*r)) == Some(rw_of(*r)),
+            RHead::Shared(rc) => rres(s, rw_of(*r)) == Some(rw_of(*rc)) && rw_below(
+                rw_of(*rc),
+                s.limit(),
+            ),
+            RHead::Lost => true,
+        },
+{
+    match r {
+        Row::Var(v) => match s.bound_row(v) {
+            None => {
+                proof {
+                    lemma_rres_of_stuck(s, rw_of(*r));
+                }
+                RHead::Itself
+            },
+            Some(first) => {
+                let mut cur: Rc<Row> = Rc::clone(first);
+                let mut steps: u32 = 0;
+                proof {
+                    reveal_with_fuel(rres_k, 2);
+                    assert(rw_of(*r) == Rw::Var(*v));
+                }
+                while steps < u32::MAX
+                    invariant
+                        s.wf(),
+                        s.now(),
+                        rres_k(s, rw_of(*r), (steps + 1) as nat) == rw_of(*cur),
+                        rw_below(rw_of(*cur), s.limit()),
+                    decreases u32::MAX - steps,
+                {
+                    match &*cur {
+                        Row::Var(n) => match s.bound_row(n) {
+                            Some(next) => {
+                                proof {
+                                    reveal_with_fuel(rres_k, 2);
+                                    lemma_rres_k_step(s, rw_of(*r), (steps + 1) as nat);
+                                    assert(rw_of(*cur) == Rw::Var(*n));
+                                }
+                                cur = Rc::clone(next);
+                                steps += 1;
+                            },
+                            None => {
+                                proof {
+                                    lemma_rres_is(s, rw_of(*r), (steps + 1) as nat);
+                                }
+                                return RHead::Shared(cur);
+                            },
+                        },
+                        _ => {
+                            proof {
+                                lemma_rres_is(s, rw_of(*r), (steps + 1) as nat);
+                            }
+                            return RHead::Shared(cur);
+                        },
+                    }
+                }
+                RHead::Lost
+            },
+        },
+        _ => {
+            proof {
+                lemma_rres_of_stuck(s, rw_of(*r));
+            }
+            RHead::Itself
+        },
+    }
+}
+
+/// A copy of `r`, which reads as `r` does.
+#[verifier::external_body]
+fn copy_row(r: &Row) -> (c: Row)
+    ensures
+        rw_of(c) == rw_of(*r),
+{
+    r.clone()
+}
+
+/// Entries a row walk passes before it hands the rest of the pair to the rest of the unifier,
+/// which then starts it afresh.
+pub const ROW_SPINE: u32 = 1_024;
+
 /// A copy of `t`, which reads as `t` does.
 #[verifier::external_body]
 fn copy_ty(t: &Ty) -> (r: Ty)
@@ -664,11 +1084,11 @@ fn copy_ty(t: &Ty) -> (r: Ty)
 pub const OCCURS_WORK: u32 = 32_769;
 pub const OCCURS_DEPTH: u32 = 1_537;
 
-proof fn lemma_occ_free_const(s: &Store, x: u32, t: Typ)
+proof fn lemma_occ_free_const(s: &Store, g: Tgt, t: Typ)
     requires
         t is Int || t is Float || t is Str || t is Bool || t is Unit,
     ensures
-        occ_free(s, x, t),
+        occ_free(s, g, t),
 {
     lemma_res_of_stuck(s, t);
     reveal_with_fuel(reads, 2);
@@ -715,6 +1135,32 @@ pub trait Outside {
             *final(store) == *old(store),
     ;
 
+    /// Whether `row` is small enough to bind a row variable to.
+    fn within_row_budget(&mut self, store: &mut Store, row: &Row) -> bool
+        ensures
+            *final(store) == *old(store),
+    ;
+
+    /// Marks where the failures of one record entry's field start.
+    fn entry_start(&mut self) -> usize;
+
+    /// Notes, on the failures raised since `start`, where the entry was written.
+    fn entry_done(&mut self, start: usize, a: &Origin, b: &Origin);
+
+    /// Unifies a pair of record rows the plain fragment does not cover, by the rest of the
+    /// unifier, from this pair on. It may write any table, and leaves the store well formed.
+    fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row)
+        requires
+            old(store).wf(),
+            old(store).now(),
+            rw_below(rw_of(*a), old(store).limit()),
+            rw_below(rw_of(*b), old(store).limit()),
+        ensures
+            final(store).wf(),
+            final(store).now(),
+            final(store).limit() >= old(store).limit(),
+    ;
+
     /// Unifies a pair the plain fragment does not cover, by the rest of the unifier. It may
     /// write any table, and leaves the store well formed.
     fn escape(&mut self, store: &mut Store, a: &Ty, b: &Ty)
@@ -734,13 +1180,17 @@ fn is_outside(t: &Ty) -> (r: bool)
     ensures
         r == outside(*t),
 {
-    matches!(t, Ty::Rec(..) | Ty::Record(..) | Ty::Variant(..))
+    matches!(t, Ty::Rec(..) | Ty::Variant(..))
 }
 
-/// Every variable bound between `old` and `new` had sort `Any` in `old`.
+/// Every type variable bound between `old` and `new` had sort `Any` in `old`, and every row
+/// variable had sort `Any` and no lacks set.
 pub open spec fn binds_only_any(old: &Store, new: &Store) -> bool {
-    forall|v: u32| #![trigger bound(new, v)]
+    &&& forall|v: u32| #![trigger bound(new, v)]
         bound(old, v) is None && bound(new, v) is Some ==> old.sort_at(v, u32::MAX) == Sort::Any
+    &&& forall|v: u32| #![trigger rbound(new, v)]
+        rbound(old, v) is None && rbound(new, v) is Some ==> old.row_sort_at(v, u32::MAX)
+            == Sort::Any && old.lacks.reading_at(v, u32::MAX) is None
 }
 
 proof fn lemma_extends_trans(a: &Store, b: &Store, c: &Store)
@@ -759,17 +1209,24 @@ proof fn lemma_extends_refl(a: &Store)
 }
 
 
-/// A substitution in the calculus: what each variable stands for, as a type.
+/// A substitution in the calculus: what each type variable stands for, as a type, and what
+/// each row variable stands for, as a row.
 #[cfg(verus_keep_ghost)]
-pub type Subst = spec_fn(u32) -> Typ;
+pub struct Sub {
+    pub ty: spec_fn(u32) -> Typ,
+    pub row: spec_fn(u32) -> Rw,
+}
+
+#[cfg(verus_keep_ghost)]
+pub type Subst = Sub;
 
 /// `t` with every variable replaced as `sg` says. A record, a variant or a recursive type is
 /// left as it is: the plain fragment never looks inside one.
 pub open spec fn apply(sg: Subst, t: Typ) -> Typ
-    decreases t,
+    decreases t, 1nat, 0nat,
 {
     match t {
-        Typ::Var(v) => sg(v),
+        Typ::Var(v) => (sg.ty)(v),
         Typ::Func(xs, r) => Typ::Func(
             Seq::new(
                 xs.len(),
@@ -781,8 +1238,36 @@ pub open spec fn apply(sg: Subst, t: Typ) -> Typ
             ),
             Box::new(apply(sg, *r)),
         ),
+        Typ::Record(r) => Typ::Record(apply_rw(sg, r)),
         _ => t,
     }
+}
+
+/// A row with `sg` applied to its fields and to its row variable, which becomes the row `sg`
+/// gives it.
+pub open spec fn apply_rw(sg: Subst, r: Rw) -> Rw
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(l, t, rest) => Rw::Ext(
+            l,
+            Box::new(apply(sg, *t)),
+            Box::new(apply_rw(sg, *rest)),
+        ),
+        Rw::Maybe(l, p, t, rest) => Rw::Maybe(
+            l,
+            Box::new(apply(sg, *p)),
+            Box::new(apply(sg, *t)),
+            Box::new(apply_rw(sg, *rest)),
+        ),
+        Rw::Var(v) => (sg.row)(v),
+        Rw::Empty => r,
+    }
+}
+
+/// `sg` makes the two rows the same.
+pub open spec fn unifies_rw(sg: Subst, ra: Rw, rb: Rw) -> bool {
+    apply_rw(sg, ra) == apply_rw(sg, rb)
 }
 
 /// `sg` makes `a` and `b` the same type (`teq` of the substituted types).
@@ -793,8 +1278,10 @@ pub open spec fn unifies(sg: Subst, a: Typ, b: Typ) -> bool {
 /// `sg` extends the store's substitution: each bound variable stands for what its binding
 /// stands for.
 pub open spec fn respects(sg: Subst, s: &Store) -> bool {
-    forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
-        bound(s, v) == Some(u) ==> sg(v) == apply(sg, u)
+    &&& forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
+        bound(s, v) == Some(u) ==> (sg.ty)(v) == apply(sg, u)
+    &&& forall|v: u32, u: Rw| #![trigger rbound(s, v), apply_rw(sg, u)]
+        rbound(s, v) == Some(u) ==> (sg.row)(v) == apply_rw(sg, u)
 }
 
 proof fn lemma_apply_res_k(sg: Subst, s: &Store, t: Typ, k: nat)
@@ -813,6 +1300,36 @@ proof fn lemma_apply_res_k(sg: Subst, s: &Store, t: Typ, k: nat)
     }
 }
 
+proof fn lemma_apply_rres_k(sg: Subst, s: &Store, r: Rw, k: nat)
+    requires
+        respects(sg, s),
+    ensures
+        apply_rw(sg, r) == apply_rw(sg, rres_k(s, r, k)),
+    decreases k,
+{
+    if k > 0 {
+        if let Rw::Var(v) = r {
+            if let Some(u) = rbound(s, v) {
+                lemma_apply_rres_k(sg, s, u, (k - 1) as nat);
+            }
+        }
+    }
+}
+
+/// A row reads as its head under any substitution that extends the store.
+proof fn lemma_apply_rres(sg: Subst, s: &Store, r: Rw, h: Rw)
+    requires
+        respects(sg, s),
+        rres(s, r) == Some(h),
+    ensures
+        apply_rw(sg, r) == apply_rw(sg, h),
+{
+    assert(exists|k: nat| rsettles(s, r, k));
+    let k = choose|k: nat| rsettles(s, r, k);
+    lemma_rres_is(s, r, k);
+    lemma_apply_rres_k(sg, s, r, k);
+}
+
 /// A type reads as its head under any substitution that extends the store.
 proof fn lemma_apply_res(sg: Subst, s: &Store, t: Typ, r: Typ)
     requires
@@ -827,21 +1344,56 @@ proof fn lemma_apply_res(sg: Subst, s: &Store, t: Typ, r: Typ)
     lemma_apply_res_k(sg, s, t, k);
 }
 
-/// `x` does not show in `u` as a variable, through functions.
-pub open spec fn leaf_free(u: Typ, x: u32) -> bool
+/// The variable an occurs check looks for: a type variable or a row variable.
+#[cfg(verus_keep_ghost)]
+pub enum Tgt {
+    Ty(u32),
+    Row(u32),
+}
+
+/// The target of an occurs check for the variable `x`: a row variable when `row_t`.
+pub open spec fn tgt(x: u32, row_t: bool) -> Tgt {
+    if row_t {
+        Tgt::Row(x)
+    } else {
+        Tgt::Ty(x)
+    }
+}
+
+/// The target does not show in `u` as a variable, through functions and records.
+pub open spec fn leaf_free(u: Typ, g: Tgt) -> bool
     decreases u,
 {
     match u {
-        Typ::Var(y) => y != x,
+        Typ::Var(y) => g != Tgt::Ty(y),
         Typ::Func(us, r) => (forall|i: int|
-            0 <= i < us.len() ==> leaf_free(#[trigger] us[i], x)) && leaf_free(*r, x),
+            0 <= i < us.len() ==> leaf_free(#[trigger] us[i], g)) && leaf_free(*r, g),
+        Typ::Record(r) => leaf_free_rw(r, g),
         _ => true,
     }
 }
 
-/// `x` is not a variable that any finite reading of `t` ends in.
-pub open spec fn occ_free(s: &Store, x: u32, t: Typ) -> bool {
-    forall|u: Typ, n: nat| #[trigger] reads(s, t, u, n) ==> leaf_free(u, x)
+pub open spec fn leaf_free_rw(r: Rw, g: Tgt) -> bool
+    decreases r,
+{
+    match r {
+        Rw::Empty => true,
+        Rw::Var(y) => g != Tgt::Row(y),
+        Rw::Ext(_, t, rest) => leaf_free(*t, g) && leaf_free_rw(*rest, g),
+        Rw::Maybe(_, p, t, rest) => {
+            leaf_free(*p, g) && leaf_free(*t, g) && leaf_free_rw(*rest, g)
+        },
+    }
+}
+
+/// The target is not a variable that any finite reading of `t` ends in.
+pub open spec fn occ_free(s: &Store, g: Tgt, t: Typ) -> bool {
+    forall|u: Typ, n: nat| #[trigger] reads(s, t, u, n) ==> leaf_free(u, g)
+}
+
+/// The same for a row.
+pub open spec fn occ_free_rw(s: &Store, g: Tgt, r: Rw) -> bool {
+    forall|u: Rw, n: nat| #[trigger] reads_rw(s, r, u, n) ==> leaf_free_rw(u, g)
 }
 
 /// `t` reads as some finite type.
@@ -868,6 +1420,35 @@ proof fn lemma_reads_mono(s: &Store, t: Typ, u: Typ, n: nat, m: nat)
         lemma_reads_args_mono(s, xs, us, (n - 1) as nat, (m - 1) as nat);
         lemma_reads_mono(s, *r, *ur, (n - 1) as nat, (m - 1) as nat);
     }
+    if let (Some(Typ::Record(ra)), Typ::Record(ua)) = (res(s, t), u) {
+        lemma_reads_rw_mono(s, ra, ua, (n - 1) as nat, (m - 1) as nat);
+    }
+}
+
+proof fn lemma_reads_rw_mono(s: &Store, ra: Rw, ua: Rw, n: nat, m: nat)
+    requires
+        reads_rw(s, ra, ua, n),
+        n <= m,
+    ensures
+        reads_rw(s, ra, ua, m),
+    decreases n, 2nat,
+{
+    reveal_with_fuel(reads_rw, 2);
+    if let (Some(Rw::Ext(l1, t, r1)), Rw::Ext(l2, u, r2)) = (rres(s, ra), ua) {
+        lemma_reads_mono(s, *t, *u, (n - 1) as nat, (m - 1) as nat);
+        lemma_reads_rw_mono(s, *r1, *r2, (n - 1) as nat, (m - 1) as nat);
+    }
+}
+
+/// Two rows that read to the same head read the same.
+proof fn lemma_reads_rw_of_res_eq(s: &Store, ra: Rw, rb: Rw, ua: Rw, n: nat)
+    requires
+        rres(s, ra) == rres(s, rb),
+        reads_rw(s, rb, ua, n),
+    ensures
+        reads_rw(s, ra, ua, n),
+{
+    reveal_with_fuel(reads_rw, 2);
 }
 
 proof fn lemma_reads_args_mono(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat, m: nat)
@@ -937,14 +1518,22 @@ proof fn lemma_reads_of_res_eq(s: &Store, t: Typ, t2: Typ, u: Typ, n: nat)
     reveal_with_fuel(reads, 2);
 }
 
-/// A finite reading that does not end in `x` is the same once `x` is bound, if `x` was not.
-proof fn lemma_reads_bind(s: &Store, s2: &Store, x: u32, t: Typ, u: Typ, n: nat)
+/// `s2` differs from `s` at most in what the target stands for: it keeps every binding, and
+/// every variable other than the target keeps its binding or lack of one.
+pub open spec fn grows(s: &Store, s2: &Store, g: Tgt) -> bool {
+    &&& extends(s, s2)
+    &&& forall|y: u32| #![trigger bound(s2, y)]
+        leaf_free(Typ::Var(y), g) ==> bound(s2, y) == bound(s, y)
+    &&& forall|y: u32| #![trigger rbound(s2, y)]
+        leaf_free_rw(Rw::Var(y), g) ==> rbound(s2, y) == rbound(s, y)
+}
+
+/// A finite reading that does not end in the target is the same once the target is bound.
+proof fn lemma_reads_bind(s: &Store, s2: &Store, g: Tgt, t: Typ, u: Typ, n: nat)
     requires
-        extends(s, s2),
-        bound(s, x) is None,
-        forall|v: u32| v != x ==> #[trigger] bound(s2, v) == bound(s, v),
+        grows(s, s2, g),
         reads(s, t, u, n),
-        leaf_free(u, x),
+        leaf_free(u, g),
     ensures
         reads(s2, t, u, n),
     decreases n, 1nat,
@@ -953,63 +1542,129 @@ proof fn lemma_reads_bind(s: &Store, s2: &Store, x: u32, t: Typ, u: Typ, n: nat)
     let r = res(s, t)->Some_0;
     lemma_res_ext(s, s2, t, r);
     lemma_res_stuck(s, t, r);
-    if r is Var {
-        assert(r->Var_0 != x);
+    if let Typ::Var(y) = r {
+        assert(u == r);
+        assert(leaf_free(Typ::Var(y), g));
+        assert(bound(s2, y) == bound(s, y));
     }
     lemma_res_of_stuck(s2, r);
     if let (Typ::Func(xs, rr), Typ::Func(us, ur)) = (r, u) {
         assert(u == Typ::Func(us, ur));
-        lemma_reads_args_bind(s, s2, x, xs, us, (n - 1) as nat);
-        lemma_reads_bind(s, s2, x, *rr, *ur, (n - 1) as nat);
+        lemma_reads_args_bind(s, s2, g, xs, us, (n - 1) as nat);
+        lemma_reads_bind(s, s2, g, *rr, *ur, (n - 1) as nat);
+    }
+    if let (Typ::Record(ra), Typ::Record(ua)) = (r, u) {
+        lemma_reads_rw_bind(s, s2, g, ra, ua, (n - 1) as nat);
     }
 }
 
-proof fn lemma_reads_args_bind(s: &Store, s2: &Store, x: u32, xs: Seq<Typ>, us: Seq<Typ>, n: nat)
+proof fn lemma_reads_rw_bind(s: &Store, s2: &Store, g: Tgt, ra: Rw, ua: Rw, n: nat)
     requires
-        extends(s, s2),
-        bound(s, x) is None,
-        forall|v: u32| v != x ==> #[trigger] bound(s2, v) == bound(s, v),
+        grows(s, s2, g),
+        reads_rw(s, ra, ua, n),
+        leaf_free_rw(ua, g),
+    ensures
+        reads_rw(s2, ra, ua, n),
+    decreases n, 2nat,
+{
+    reveal_with_fuel(reads_rw, 2);
+    let h = rres(s, ra)->Some_0;
+    lemma_rres_ext(s, s2, ra, h);
+    lemma_rres_stuck(s, ra, h);
+    if let Rw::Var(y) = h {
+        assert(ua == h);
+        assert(leaf_free_rw(Rw::Var(y), g));
+        assert(rbound(s2, y) == rbound(s, y));
+    }
+    lemma_rres_of_stuck(s2, h);
+    if let (Rw::Ext(l1, t, r1), Rw::Ext(l2, u, r2)) = (h, ua) {
+        lemma_reads_bind(s, s2, g, *t, *u, (n - 1) as nat);
+        lemma_reads_rw_bind(s, s2, g, *r1, *r2, (n - 1) as nat);
+    }
+}
+
+proof fn lemma_reads_args_bind(s: &Store, s2: &Store, g: Tgt, xs: Seq<Typ>, us: Seq<Typ>, n: nat)
+    requires
+        grows(s, s2, g),
         reads_args(s, xs, us, n),
-        forall|i: int| 0 <= i < us.len() ==> leaf_free(#[trigger] us[i], x),
+        forall|i: int| 0 <= i < us.len() ==> leaf_free(#[trigger] us[i], g),
     ensures
         reads_args(s2, xs, us, n),
     decreases n, 2nat, xs.len(),
 {
     assert forall|i: int| 0 <= i < xs.len() implies #[trigger] reads(s2, xs[i], us[i], n) by {
         lemma_reads_args_at(s, xs, us, n, i);
-        lemma_reads_bind(s, s2, x, xs[i], us[i], n);
+        lemma_reads_bind(s, s2, g, xs[i], us[i], n);
     }
     lemma_reads_args_all(s2, xs, us, n);
 }
 
-/// `new` differs from `old` in the one variable `x`, which `old` left unbound.
+/// `new` differs from `old` in the one type variable `x`, which `old` left unbound.
 pub open spec fn rebinds(old: &Store, new: &Store, x: u32) -> bool {
     &&& bound(old, x) is None
     &&& forall|v: u32| v != x ==> #[trigger] bound(new, v) == bound(old, v)
+    &&& forall|v: u32| #[trigger] rbound(new, v) == rbound(old, v)
 }
 
-proof fn lemma_rebinds_extends(old: &Store, new: &Store, x: u32)
+/// `new` differs from `old` in the one row variable `x`, which `old` left unbound.
+pub open spec fn rrebinds(old: &Store, new: &Store, x: u32) -> bool {
+    &&& rbound(old, x) is None
+    &&& forall|v: u32| v != x ==> #[trigger] rbound(new, v) == rbound(old, v)
+    &&& forall|v: u32| #[trigger] bound(new, v) == bound(old, v)
+}
+
+proof fn lemma_rebinds_grows(old: &Store, new: &Store, x: u32)
     requires
         rebinds(old, new, x),
     ensures
-        extends(old, new),
+        grows(old, new, Tgt::Ty(x)),
 {
+    assert forall|y: u32| #![trigger bound(new, y)]
+        leaf_free(Typ::Var(y), Tgt::Ty(x)) implies bound(new, y) == bound(old, y) by {
+        assert(y != x);
+    }
+}
+
+proof fn lemma_rrebinds_grows(old: &Store, new: &Store, x: u32)
+    requires
+        rrebinds(old, new, x),
+    ensures
+        grows(old, new, Tgt::Row(x)),
+{
+    assert forall|y: u32| #![trigger rbound(new, y)]
+        leaf_free_rw(Rw::Var(y), Tgt::Row(x)) implies rbound(new, y) == rbound(old, y) by {
+        assert(y != x);
+    }
+}
+
+/// What a bind leaves: `s2` grows from `s` at the target, which `s` left unbound and `s2`
+/// binds to `tt` (a type variable) or `rr` (a row variable), neither of which the target
+/// reaches.
+pub open spec fn bnd_ok(s: &Store, s2: &Store, g: Tgt, tt: Typ, rr: Rw) -> bool {
+    &&& grows(s, s2, g)
+    &&& match g {
+        Tgt::Ty(x) => {
+            bound(s, x) is None && bound(s2, x) == Some(tt) && occ_free(s, g, tt)
+        },
+        Tgt::Row(x) => {
+            rbound(s, x) is None && rbound(s2, x) == Some(rr) && occ_free_rw(s, g, rr)
+        },
+    }
 }
 
 proof fn lemma_fin_args(
     s: &Store,
     s2: &Store,
-    x: u32,
+    g: Tgt,
     tt: Typ,
+    rr: Rw,
     xs: Seq<Typ>,
     us: Seq<Typ>,
     n: nat,
 )
     requires
         fin(s),
-        rebinds(s, s2, x),
-        bound(s2, x) == Some(tt),
-        occ_free(s, x, tt),
+        bnd_ok(s, s2, g, tt, rr),
         reads_args(s, xs, us, n),
     ensures
         exists|m: nat, vs: Seq<Typ>| reads_args(s2, xs, vs, m),
@@ -1020,9 +1675,9 @@ proof fn lemma_fin_args(
         assert(reads_args(s2, xs, Seq::<Typ>::empty(), 0nat));
     } else {
         lemma_reads_args_at(s, xs, us, n, 0);
-        lemma_fin_reads(s, s2, x, tt, xs[0], us[0], n);
+        lemma_fin_reads(s, s2, g, tt, rr, xs[0], us[0], n);
         let (m1, v1) = choose|m: nat, v: Typ| reads(s2, xs[0], v, m);
-        lemma_fin_args(s, s2, x, tt, xs.drop_first(), us.drop_first(), n);
+        lemma_fin_args(s, s2, g, tt, rr, xs.drop_first(), us.drop_first(), n);
         let (m2, vt) = choose|m: nat, vs: Seq<Typ>| reads_args(s2, xs.drop_first(), vs, m);
         let m = if m1 > m2 {
             m1
@@ -1038,75 +1693,136 @@ proof fn lemma_fin_args(
     }
 }
 
-/// A finite reading of `t` before `x` is bound gives a finite reading after, if no finite
-/// reading of the type `x` is bound to ends in `x`.
-proof fn lemma_fin_reads(s: &Store, s2: &Store, x: u32, tt: Typ, t: Typ, u: Typ, n: nat)
+/// A finite reading of `t` before the target is bound gives a finite reading after, if no
+/// finite reading of what it is bound to ends in the target.
+proof fn lemma_fin_reads(s: &Store, s2: &Store, g: Tgt, tt: Typ, rr: Rw, t: Typ, u: Typ, n: nat)
     requires
         fin(s),
-        rebinds(s, s2, x),
-        bound(s2, x) == Some(tt),
-        occ_free(s, x, tt),
+        bnd_ok(s, s2, g, tt, rr),
         reads(s, t, u, n),
     ensures
         has_reading(s2, t),
     decreases n, 1nat,
 {
     reveal_with_fuel(reads, 2);
-    lemma_rebinds_extends(s, s2, x);
     let r = res(s, t)->Some_0;
     lemma_res_ext(s, s2, t, r);
     lemma_res_stuck(s, t, r);
-    if r == Typ::Var(x) {
+    if r is Var && !leaf_free(r, g) {
+        let x = r->Var_0;
+        assert(g == Tgt::Ty(x));
         lemma_res_step(s2, x, tt);
         assert(has_reading(s, tt));
         let (k, ut) = choose|k: nat, ut: Typ| reads(s, tt, ut, k);
-        assert(leaf_free(ut, x));
-        lemma_reads_bind(s, s2, x, tt, ut, k);
+        assert(leaf_free(ut, g));
+        lemma_reads_bind(s, s2, g, tt, ut, k);
         lemma_reads_of_res_eq(s2, t, tt, ut, k);
         assert(reads(s2, t, ut, k));
     } else {
+        if let Typ::Var(y) = r {
+            assert(leaf_free(Typ::Var(y), g));
+            assert(bound(s2, y) == bound(s, y));
+        }
         lemma_res_of_stuck(s2, r);
-        if let (Typ::Func(xs, rr), Typ::Func(us, ur)) = (r, u) {
-            lemma_fin_args(s, s2, x, tt, xs, us, (n - 1) as nat);
-            lemma_fin_reads(s, s2, x, tt, *rr, *ur, (n - 1) as nat);
+        if let (Typ::Func(xs, rr2), Typ::Func(us, ur)) = (r, u) {
+            lemma_fin_args(s, s2, g, tt, rr, xs, us, (n - 1) as nat);
+            lemma_fin_reads(s, s2, g, tt, rr, *rr2, *ur, (n - 1) as nat);
             let (m1, vs) = choose|m: nat, vs: Seq<Typ>| reads_args(s2, xs, vs, m);
-            let (m2, vr) = choose|m: nat, v: Typ| reads(s2, *rr, v, m);
+            let (m2, vr) = choose|m: nat, v: Typ| reads(s2, *rr2, v, m);
             let m = if m1 > m2 {
                 m1
             } else {
                 m2
             };
             lemma_reads_args_mono(s2, xs, vs, m1, m);
-            lemma_reads_mono(s2, *rr, vr, m2, m);
+            lemma_reads_mono(s2, *rr2, vr, m2, m);
             assert(reads(s2, t, Typ::Func(vs, Box::new(vr)), m + 1));
+        } else if let (Typ::Record(ra), Typ::Record(ua)) = (r, u) {
+            lemma_fin_rw(s, s2, g, tt, rr, ra, ua, (n - 1) as nat);
+            let (m, va) = choose|m: nat, va: Rw| reads_rw(s2, ra, va, m);
+            assert(reads(s2, t, Typ::Record(va), m + 1));
         } else {
             assert(reads(s2, t, r, 0nat));
         }
     }
 }
 
-/// Binding a variable to a type that does not contain it keeps every type finite.
-proof fn lemma_fin_bind(s: &Store, s2: &Store, x: u32, tt: Typ)
+proof fn lemma_fin_rw(s: &Store, s2: &Store, g: Tgt, tt: Typ, rr: Rw, ra: Rw, ua: Rw, n: nat)
     requires
         fin(s),
-        rebinds(s, s2, x),
-        bound(s2, x) == Some(tt),
-        occ_free(s, x, tt),
+        bnd_ok(s, s2, g, tt, rr),
+        reads_rw(s, ra, ua, n),
+    ensures
+        exists|m: nat, va: Rw| reads_rw(s2, ra, va, m),
+    decreases n, 2nat,
+{
+    reveal_with_fuel(reads_rw, 2);
+    let h = rres(s, ra)->Some_0;
+    lemma_rres_ext(s, s2, ra, h);
+    lemma_rres_stuck(s, ra, h);
+    if h is Var && !leaf_free_rw(h, g) {
+        let y = h->Var_0;
+        assert(g == Tgt::Row(y));
+        lemma_rres_step(s2, y, rr);
+        lemma_res_of_stuck(s, Typ::Record(rr));
+        assert(has_reading(s, Typ::Record(rr)));
+        let (k, uu) = choose|k: nat, uu: Typ| reads(s, Typ::Record(rr), uu, k);
+        reveal_with_fuel(reads, 2);
+        if let Typ::Record(w) = uu {
+            assert(reads_rw(s, rr, w, (k - 1) as nat));
+            assert(leaf_free_rw(w, g));
+            lemma_reads_rw_bind(s, s2, g, rr, w, (k - 1) as nat);
+            lemma_reads_rw_of_res_eq(s2, ra, rr, w, (k - 1) as nat);
+            assert(reads_rw(s2, ra, w, (k - 1) as nat));
+        }
+    } else {
+        if let Rw::Var(y) = h {
+            assert(leaf_free_rw(Rw::Var(y), g));
+            assert(rbound(s2, y) == rbound(s, y));
+        }
+        lemma_rres_of_stuck(s2, h);
+        if let (Rw::Ext(l1, t, r1), Rw::Ext(l2, u, r2)) = (h, ua) {
+            lemma_fin_reads(s, s2, g, tt, rr, *t, *u, (n - 1) as nat);
+            lemma_fin_rw(s, s2, g, tt, rr, *r1, *r2, (n - 1) as nat);
+            let (m1, v1) = choose|m: nat, v: Typ| reads(s2, *t, v, m);
+            let (m2, v2) = choose|m: nat, v: Rw| reads_rw(s2, *r1, v, m);
+            let m = if m1 > m2 {
+                m1
+            } else {
+                m2
+            };
+            lemma_reads_mono(s2, *t, v1, m1, m);
+            lemma_reads_rw_mono(s2, *r1, v2, m2, m);
+            let va = Rw::Ext(l1, Box::new(v1), Box::new(v2));
+            assert(reads_rw(s2, ra, va, m + 1));
+        } else {
+            assert(reads_rw(s2, ra, h, 0nat));
+        }
+    }
+}
+
+/// Binding a variable to a type or row that does not reach it keeps every type finite.
+proof fn lemma_fin_bind(s: &Store, s2: &Store, g: Tgt, tt: Typ, rr: Rw)
+    requires
+        fin(s),
+        bnd_ok(s, s2, g, tt, rr),
     ensures
         fin(s2),
 {
     assert forall|t: Typ| #[trigger] has_reading(s2, t) by {
         assert(has_reading(s, t));
         let (n, u) = choose|n: nat, u: Typ| reads(s, t, u, n);
-        lemma_fin_reads(s, s2, x, tt, t, u, n);
+        lemma_fin_reads(s, s2, g, tt, rr, t, u, n);
     }
 }
 
-/// What a plain call leaves behind: the substitution only grew, no kind changed, no id was
-/// handed out, and the variables it bound had no kinds.
+/// What a plain call leaves behind: the substitutions only grew, no kind or lacks set changed,
+/// no id was handed out, and the variables it bound had no kinds and no lacks.
 pub open spec fn good(old: &Store, new: &Store) -> bool {
     &&& extends(old, new)
     &&& new.kinds == old.kinds
+    &&& new.row_kinds == old.row_kinds
+    &&& new.lacks == old.lacks
     &&& new.limit() == old.limit()
     &&& binds_only_any(old, new)
 }
@@ -1130,67 +1846,140 @@ proof fn lemma_good_trans(a: &Store, b: &Store, c: &Store)
             a.lemma_sorts_follow_kinds(b, v, u32::MAX);
         }
     }
+    assert forall|v: u32| #![trigger rbound(c, v)]
+        rbound(a, v) is None && rbound(c, v) is Some implies a.row_sort_at(v, u32::MAX)
+        == Sort::Any && a.lacks.reading_at(v, u32::MAX) is None by {
+        if rbound(b, v) is None {
+            a.lemma_row_sorts_follow_row_kinds(b, v, u32::MAX);
+        }
+    }
 }
 
-proof fn lemma_occ_free_var(s: &Store, x: u32, v: u32)
+proof fn lemma_occ_free_var(s: &Store, g: Tgt, v: u32)
     requires
         bound(s, v) is None,
-        v != x,
+        leaf_free(Typ::Var(v), g),
     ensures
-        occ_free(s, x, Typ::Var(v)),
+        occ_free(s, g, Typ::Var(v)),
 {
     lemma_res_of_stuck(s, Typ::Var(v));
     reveal_with_fuel(reads, 2);
 }
 
-proof fn lemma_occ_free_bound(s: &Store, x: u32, v: u32, u: Typ)
+proof fn lemma_occ_free_bound(s: &Store, g: Tgt, v: u32, u: Typ)
     requires
         bound(s, v) == Some(u),
-        occ_free(s, x, u),
+        occ_free(s, g, u),
     ensures
-        occ_free(s, x, Typ::Var(v)),
+        occ_free(s, g, Typ::Var(v)),
 {
     lemma_res_step(s, v, u);
-    assert forall|w: Typ, n: nat| #[trigger] reads(s, Typ::Var(v), w, n) implies leaf_free(w, x) by {
+    assert forall|w: Typ, n: nat| #[trigger] reads(s, Typ::Var(v), w, n) implies leaf_free(w, g) by {
         lemma_reads_of_res_eq(s, u, Typ::Var(v), w, n);
     }
 }
 
-proof fn lemma_occ_free_func(s: &Store, x: u32, xs: Seq<Typ>, r: Typ)
+proof fn lemma_occ_free_func(s: &Store, g: Tgt, xs: Seq<Typ>, r: Typ)
     requires
-        forall|i: int| 0 <= i < xs.len() ==> occ_free(s, x, #[trigger] xs[i]),
-        occ_free(s, x, r),
+        forall|i: int| 0 <= i < xs.len() ==> occ_free(s, g, #[trigger] xs[i]),
+        occ_free(s, g, r),
     ensures
-        occ_free(s, x, Typ::Func(xs, Box::new(r))),
+        occ_free(s, g, Typ::Func(xs, Box::new(r))),
 {
     let f = Typ::Func(xs, Box::new(r));
     lemma_res_of_stuck(s, f);
-    assert forall|w: Typ, n: nat| #[trigger] reads(s, f, w, n) implies leaf_free(w, x) by {
+    assert forall|w: Typ, n: nat| #[trigger] reads(s, f, w, n) implies leaf_free(w, g) by {
         reveal_with_fuel(reads, 2);
         if let Typ::Func(us, ur) = w {
-            assert forall|i: int| 0 <= i < us.len() implies leaf_free(#[trigger] us[i], x) by {
+            assert forall|i: int| 0 <= i < us.len() implies leaf_free(#[trigger] us[i], g) by {
                 lemma_reads_args_at_len(s, xs, us, (n - 1) as nat);
                 lemma_reads_args_at(s, xs, us, (n - 1) as nat, i);
                 assert(reads(s, xs[i], us[i], (n - 1) as nat));
             }
             assert(reads(s, r, *ur, (n - 1) as nat));
-            assert(leaf_free(*ur, x));
+            assert(leaf_free(*ur, g));
             reveal_with_fuel(leaf_free, 2);
         }
     }
 }
 
-/// Whether `x` shows in the type `t`, as the plain fragment reads it: followed through the
-/// substitution, through functions. The answer is `true` too when `t` leaves the fragment or
-/// is bigger than the budgets, so a `false` answer is the proof that no reading of `t` ends
-/// in `x`.
-fn occurs_plain(s: &Store, x: TypeVar, t: &Ty, depth: u32, work: &mut u32) -> (hit: bool)
+proof fn lemma_occ_free_rcd(s: &Store, g: Tgt, r: Rw)
+    requires
+        occ_free_rw(s, g, r),
+    ensures
+        occ_free(s, g, Typ::Record(r)),
+{
+    let rec = Typ::Record(r);
+    lemma_res_of_stuck(s, rec);
+    assert forall|w: Typ, n: nat| #[trigger] reads(s, rec, w, n) implies leaf_free(w, g) by {
+        reveal_with_fuel(reads, 2);
+        if let Typ::Record(ur) = w {
+            assert(reads_rw(s, r, ur, (n - 1) as nat));
+        }
+    }
+}
+
+proof fn lemma_occ_free_rw_empty(s: &Store, g: Tgt)
+    ensures
+        occ_free_rw(s, g, Rw::Empty),
+{
+    lemma_rres_of_stuck(s, Rw::Empty);
+    reveal_with_fuel(reads_rw, 2);
+}
+
+proof fn lemma_occ_free_rw_var(s: &Store, g: Tgt, v: u32)
+    requires
+        rbound(s, v) is None,
+        leaf_free_rw(Rw::Var(v), g),
+    ensures
+        occ_free_rw(s, g, Rw::Var(v)),
+{
+    lemma_rres_of_stuck(s, Rw::Var(v));
+    reveal_with_fuel(reads_rw, 2);
+}
+
+proof fn lemma_occ_free_rw_bound(s: &Store, g: Tgt, v: u32, u: Rw)
+    requires
+        rbound(s, v) == Some(u),
+        occ_free_rw(s, g, u),
+    ensures
+        occ_free_rw(s, g, Rw::Var(v)),
+{
+    lemma_rres_step(s, v, u);
+    assert forall|w: Rw, n: nat| #[trigger] reads_rw(s, Rw::Var(v), w, n) implies leaf_free_rw(w, g) by {
+        lemma_reads_rw_of_res_eq(s, u, Rw::Var(v), w, n);
+    }
+}
+
+proof fn lemma_occ_free_rw_ext(s: &Store, g: Tgt, l: Seq<char>, t: Typ, rest: Rw)
+    requires
+        occ_free(s, g, t),
+        occ_free_rw(s, g, rest),
+    ensures
+        occ_free_rw(s, g, Rw::Ext(l, Box::new(t), Box::new(rest))),
+{
+    let r = Rw::Ext(l, Box::new(t), Box::new(rest));
+    lemma_rres_of_stuck(s, r);
+    assert forall|u: Rw, n: nat| #[trigger] reads_rw(s, r, u, n) implies leaf_free_rw(u, g) by {
+        reveal_with_fuel(reads_rw, 2);
+        if let Rw::Ext(l2, tu, ru) = u {
+            assert(reads(s, t, *tu, (n - 1) as nat));
+            assert(reads_rw(s, rest, *ru, (n - 1) as nat));
+        }
+    }
+}
+
+/// Whether the type variable `x`, or the row variable `x` when `row_t`, shows in the type `t`,
+/// as the plain fragment reads it: followed through both substitutions, through functions and
+/// records. The answer is `true` too when `t` leaves the fragment or is bigger than the
+/// budgets, so a `false` answer is the proof that no reading of `t` ends in `x`.
+fn occurs_plain(s: &Store, x: TypeVar, row_t: bool, t: &Ty, depth: u32, work: &mut u32) -> (hit: bool)
     requires
         s.wf(),
         s.now(),
     ensures
-        !hit ==> occ_free(s, x, typ_of(*t)),
-    decreases depth,
+        !hit ==> occ_free(s, tgt(x, row_t), typ_of(*t)),
+    decreases depth, 1nat,
 {
     if depth == 0 || *work == 0 {
         return true;
@@ -1198,22 +1987,22 @@ fn occurs_plain(s: &Store, x: TypeVar, t: &Ty, depth: u32, work: &mut u32) -> (h
     *work -= 1;
     match t {
         Ty::Var(v) => {
-            if *v == x {
+            if !row_t && *v == x {
                 return true;
             }
             match s.bound_ty(v) {
                 None => {
                     proof {
-                        lemma_occ_free_var(s, x, *v);
+                        lemma_occ_free_var(s, tgt(x, row_t), *v);
                     }
                     false
                 },
                 Some(rc) => {
                     let inner: &Ty = rc;
-                    let hit = occurs_plain(s, x, inner, depth - 1, work);
+                    let hit = occurs_plain(s, x, row_t, inner, depth - 1, work);
                     proof {
                         if !hit {
-                            lemma_occ_free_bound(s, x, *v, typ_of(*inner));
+                            lemma_occ_free_bound(s, tgt(x, row_t), *v, typ_of(*inner));
                         }
                     }
                     hit
@@ -1228,39 +2017,157 @@ fn occurs_plain(s: &Store, x: TypeVar, t: &Ty, depth: u32, work: &mut u32) -> (h
                     s.now(),
                     depth > 0,
                     i <= args.len(),
-                    forall|j: int| 0 <= j < i ==> occ_free(s, x, typ_of(args@[j])),
+                    forall|j: int| 0 <= j < i ==> occ_free(s, tgt(x, row_t), typ_of(args@[j])),
                 decreases args.len() - i,
             {
-                if occurs_plain(s, x, &args[i], depth - 1, work) {
+                if occurs_plain(s, x, row_t, &args[i], depth - 1, work) {
                     return true;
                 }
                 i += 1;
             }
             let ret: &Ty = r;
-            let hit = occurs_plain(s, x, ret, depth - 1, work);
+            let hit = occurs_plain(s, x, row_t, ret, depth - 1, work);
             proof {
                 if !hit {
                     lemma_args_of(*t, args@.len());
                     assert forall|j: int|
                         0 <= j < args@.len() implies occ_free(
                         s,
-                        x,
+                        tgt(x, row_t),
                         #[trigger] args_of(*t, args@.len())[j],
                     ) by {
                         assert(args_of(*t, args@.len())[j] == typ_of(args@[j]));
                     }
-                    lemma_occ_free_func(s, x, args_of(*t, args@.len()), typ_of(*ret));
+                    lemma_occ_free_func(
+                        s,
+                        tgt(x, row_t),
+                        args_of(*t, args@.len()),
+                        typ_of(*ret),
+                    );
                 }
             }
             hit
         },
-        Ty::Rec(..) | Ty::Record(..) | Ty::Variant(..) => true,
+        Ty::Record(row) => {
+            let hit = occurs_row_plain(s, x, row_t, row, depth, work);
+            proof {
+                if !hit {
+                    assert(typ_of(*t) == Typ::Record(rw_of(*row)));
+                    lemma_occ_free_rcd(s, tgt(x, row_t), rw_of(*row));
+                }
+            }
+            hit
+        },
+        Ty::Rec(..) | Ty::Variant(..) => true,
         _ => {
             proof {
-                lemma_occ_free_const(s, x, typ_of(*t));
+                lemma_occ_free_const(s, tgt(x, row_t), typ_of(*t));
             }
             false
         },
+    }
+}
+
+/// The same for a row: its fields and its tail, which is followed through the row
+/// substitution. An entry of uncertain presence gives `true`.
+fn occurs_row_plain(
+    s: &Store,
+    x: TypeVar,
+    row_t: bool,
+    row: &Row,
+    depth: u32,
+    work: &mut u32,
+) -> (hit: bool)
+    requires
+        s.wf(),
+        s.now(),
+        depth > 0,
+    ensures
+        !hit ==> occ_free_rw(s, tgt(x, row_t), rw_of(*row)),
+    decreases depth, 0nat,
+{
+    let mut cur: &Row = row;
+    loop
+        invariant
+            s.wf(),
+            s.now(),
+            depth > 0,
+            occ_free_rw(s, tgt(x, row_t), rw_of(*cur)) ==> occ_free_rw(
+                s,
+                tgt(x, row_t),
+                rw_of(*row),
+            ),
+        decreases rw_of(*cur),
+    {
+        match cur {
+            Row::Empty => {
+                proof {
+                    lemma_occ_free_rw_empty(s, tgt(x, row_t));
+                }
+                return false;
+            },
+            Row::Var(v) => {
+                if row_t && *v == x {
+                    return true;
+                }
+                match s.bound_row(v) {
+                    None => {
+                        proof {
+                            lemma_occ_free_rw_var(s, tgt(x, row_t), *v);
+                        }
+                        return false;
+                    },
+                    Some(rc) => {
+                        if depth == 1 || *work == 0 {
+                            return true;
+                        }
+                        *work -= 1;
+                        let inner: &Row = rc;
+                        let hit = occurs_row_plain(s, x, row_t, inner, depth - 1, work);
+                        proof {
+                            if !hit {
+                                lemma_occ_free_rw_bound(s, tgt(x, row_t), *v, rw_of(*inner));
+                            }
+                        }
+                        return hit;
+                    },
+                }
+            },
+            Row::Extend { label: _label, field, rest, .. } => {
+                if *work == 0 {
+                    return true;
+                }
+                *work -= 1;
+                let f: &Ty = field;
+                if occurs_plain(s, x, row_t, f, depth - 1, work) {
+                    return true;
+                }
+                let next: &Row = rest;
+                proof {
+                    assert(rw_of(*cur) == Rw::Ext(
+                        _label@,
+                        Box::new(typ_of(**field)),
+                        Box::new(rw_of(*next)),
+                    ));
+                    reveal_with_fuel(leaf_free_rw, 2);
+                    assert(leaf_free_rw(rw_of(*cur), tgt(x, row_t)) ==> leaf_free_rw(
+                        rw_of(*next),
+                        tgt(x, row_t),
+                    ));
+                    if occ_free_rw(s, tgt(x, row_t), rw_of(*next)) {
+                        lemma_occ_free_rw_ext(
+                            s,
+                            tgt(x, row_t),
+                            _label@,
+                            typ_of(*f),
+                            rw_of(*next),
+                        );
+                    }
+                }
+                cur = next;
+            },
+            Row::Maybe { .. } => return true,
+        }
     }
 }
 
@@ -1332,10 +2239,308 @@ proof fn lemma_clash(sg: Subst, p: Ty, q: Ty)
         !outside(p),
         !outside(q),
         !(p is Func && q is Func),
+        !(p is Record && q is Record),
         typ_of(p) != typ_of(q),
     ensures
         !unifies(sg, typ_of(p), typ_of(q)),
 {
+}
+
+#[verifier::external_body]
+fn same_label(a: &String, b: &String) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    a == b
+}
+
+/// Binding the unbound row variable `x`, which `ra` reads as, to the head `h` that `rb` reads
+/// as makes the two read the same.
+proof fn lemma_bind_row_sound(s: &Store, s2: &Store, ra: Rw, rb: Rw, x: u32, h: Rw)
+    requires
+        extends(s, s2),
+        rres(s, ra) == Some(Rw::Var(x)),
+        rres(s, rb) == Some(h),
+        rbound(s2, x) == Some(h),
+    ensures
+        forall|n: nat| #[trigger] eqv_rw(s2, ra, rb, n),
+{
+    lemma_rres_ext(s, s2, ra, Rw::Var(x));
+    lemma_rres_ext(s, s2, rb, h);
+    lemma_rres_step(s2, x, h);
+    assert forall|n: nat| #[trigger] eqv_rw(s2, ra, rb, n) by {
+        lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
+    }
+}
+
+/// Unifies two rows as `Unifier::unify_row` does, entry by entry and field against field: a
+/// row variable with no kinds and no lacks takes the other row, and anything else (a field
+/// of uncertain presence, two labels that differ, a closed end against an entry) is handed
+/// to `Unifier::unify_row` from that pair on.
+fn unify_rows<O: Outside>(
+    s: &mut Store,
+    out: &mut O,
+    ra: &Row,
+    rb: &Row,
+    fuel: u32,
+    spine: u32,
+) -> (r: Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        fuel > 0,
+        rw_below(rw_of(*ra), old(s).limit()),
+        rw_below(rw_of(*rb), old(s).limit()),
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        r.plain ==> good(&*old(s), &*final(s)),
+        r.plain && r.clean ==> forall|n: nat|
+            #[trigger] eqv_rw(&*final(s), rw_of(*ra), rw_of(*rb), n),
+        r.plain ==> forall|sg: Subst|
+            #![trigger respects(sg, &*final(s))]
+            respects(sg, &*old(s)) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) ==> respects(
+                sg,
+                &*final(s),
+            ),
+        r.plain && r.refuted ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) ==> !unifies_rw(sg, rw_of(*ra), rw_of(*rb)),
+        fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+    decreases fuel, 1nat, spine,
+{
+    let ghost s0 = *s;
+    proof {
+        lemma_good_refl(&s0);
+    }
+    if spine == 0 {
+        out.escape_row(s, ra, rb);
+        return Run { clean: false, plain: false, refuted: false };
+    }
+    let ha = row_head(s, ra);
+    let hb = row_head(s, rb);
+    if matches!(ha, RHead::Lost) || matches!(hb, RHead::Lost) {
+        out.escape_row(s, ra, rb);
+        return Run { clean: false, plain: false, refuted: false };
+    }
+    let a_ref: &Row = match &ha {
+        RHead::Shared(rc) => rc,
+        _ => ra,
+    };
+    let b_ref: &Row = match &hb {
+        RHead::Shared(rc) => rc,
+        _ => rb,
+    };
+    proof {
+        assert(rres(&s0, rw_of(*ra)) == Some(rw_of(*a_ref)));
+        assert(rres(&s0, rw_of(*rb)) == Some(rw_of(*b_ref)));
+        assert(rw_below(rw_of(*a_ref), s0.limit()));
+        assert(rw_below(rw_of(*b_ref), s0.limit()));
+        lemma_rres_stuck(&s0, rw_of(*ra), rw_of(*a_ref));
+        lemma_rres_stuck(&s0, rw_of(*rb), rw_of(*b_ref));
+        assert forall|sg: Subst| respects(sg, &s0) implies apply_rw(sg, rw_of(*ra)) == apply_rw(
+            sg,
+            rw_of(*a_ref),
+        ) && apply_rw(sg, rw_of(*rb)) == apply_rw(sg, rw_of(*b_ref)) by {
+            lemma_apply_rres(sg, &s0, rw_of(*ra), rw_of(*a_ref));
+            lemma_apply_rres(sg, &s0, rw_of(*rb), rw_of(*b_ref));
+        }
+    }
+    if matches!(a_ref, Row::Var(_)) || matches!(b_ref, Row::Var(_)) {
+        match (a_ref, b_ref) {
+            (Row::Var(x), Row::Var(y)) if *x == *y => {
+                proof {
+                    assert(rw_of(*a_ref) == rw_of(*b_ref));
+                    assert forall|n: nat| #[trigger] eqv_rw(&s0, rw_of(*ra), rw_of(*rb), n) by {
+                        lemma_eqv_rw_of_res_eq(&s0, rw_of(*ra), rw_of(*rb), n);
+                    }
+                }
+                return Run { clean: true, plain: true, refuted: false };
+            },
+            _ => {},
+        }
+        let (x, other): (TypeVar, &Row) = match a_ref {
+            Row::Var(x) => (*x, b_ref),
+            _ => match b_ref {
+                Row::Var(x) => (*x, a_ref),
+                _ => (0, a_ref),
+            },
+        };
+        let ghost var_first = a_ref is Var;
+        proof {
+            let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
+            let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
+            assert(rres(&s0, rx) == Some(Rw::Var(x)));
+            assert(rres(&s0, ro) == Some(rw_of(*other)));
+            lemma_rres_stuck(&s0, rx, Rw::Var(x));
+        }
+        if !s.row_unconstrained(&x) {
+            out.escape_row(s, ra, rb);
+            return Run { clean: false, plain: false, refuted: false };
+        }
+        if !out.within_row_budget(s, other) {
+            out.too_complex(s);
+            return Run { clean: false, plain: true, refuted: false };
+        }
+        let mut work = OCCURS_WORK;
+        if occurs_row_plain(s, x, true, other, OCCURS_DEPTH, &mut work) {
+            out.escape_row(s, ra, rb);
+            return Run { clean: false, plain: false, refuted: false };
+        }
+        let bound_row = Rc::new(copy_row(other));
+        s.bind_row(x, bound_row);
+        proof {
+            let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
+            let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
+            s.lemma_typ_at_follows_subst(&s0);
+            assert forall|v: u32| #[trigger] bound(s, v) == bound(&s0, v) by {}
+            assert forall|v: u32| #![trigger rbound(s, v)] rbound(&s0, v) is Some implies rbound(
+                s,
+                v,
+            ) == rbound(&s0, v) by {
+                assert(v != x);
+            }
+            assert forall|v: u32| v != x implies #[trigger] rbound(s, v) == rbound(&s0, v) by {}
+            assert(rrebinds(&s0, s, x));
+            lemma_rrebinds_grows(&s0, s, x);
+            assert(extends(&s0, s));
+            lemma_bind_row_sound(&s0, s, rx, ro, x, rw_of(*other));
+            if !var_first {
+                assert forall|n: nat| #[trigger] eqv_rw(s, rw_of(*ra), rw_of(*rb), n) by {
+                    lemma_eqv_rw_sym(s, rx, ro, n);
+                }
+            }
+            assert(good(&s0, s)) by {
+                assert forall|v: u32| #![trigger rbound(s, v)]
+                    rbound(&s0, v) is None && rbound(s, v) is Some implies s0.row_sort_at(
+                    v,
+                    u32::MAX,
+                ) == Sort::Any && s0.lacks.reading_at(v, u32::MAX) is None by {
+                    assert(v == x);
+                }
+            }
+            if fin(&s0) {
+                assert(occ_free_rw(&s0, Tgt::Row(x), rw_of(*other)));
+                lemma_fin_bind(&s0, s, Tgt::Row(x), Typ::Unit, rw_of(*other));
+            }
+            assert forall|sg: Subst|
+                respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies #[trigger] respects(
+                sg,
+                s,
+            ) by {
+                assert(apply_rw(sg, rx) == (sg.row)(x));
+                assert((sg.row)(x) == apply_rw(sg, rw_of(*other)));
+                assert forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
+                    bound(s, v) == Some(u) implies (sg.ty)(v) == apply(sg, u) by {
+                    assert(bound(&s0, v) == Some(u));
+                }
+                assert forall|v: u32, u: Rw| #![trigger rbound(s, v), apply_rw(sg, u)]
+                    rbound(s, v) == Some(u) implies (sg.row)(v) == apply_rw(sg, u) by {
+                    if v != x {
+                        assert(rbound(&s0, v) == Some(u));
+                    }
+                }
+            }
+        }
+        return Run { clean: true, plain: true, refuted: false };
+    }
+    match (a_ref, b_ref) {
+        (Row::Empty, Row::Empty) => {
+            proof {
+                assert(rw_of(*a_ref) == rw_of(*b_ref));
+                assert forall|n: nat| #[trigger] eqv_rw(&s0, rw_of(*ra), rw_of(*rb), n) by {
+                    lemma_eqv_rw_of_res_eq(&s0, rw_of(*ra), rw_of(*rb), n);
+                }
+            }
+            Run { clean: true, plain: true, refuted: false }
+        },
+        (
+            Row::Extend { label: l1, field: f1, method: m1, at: at1, rest: r1 },
+            Row::Extend { label: l2, field: f2, method: m2, at: at2, rest: r2 },
+        ) => {
+            if !matches!((&**m1, &**m2), (Ty::Int, Ty::Int) | (Ty::Str, Ty::Str))
+                || !same_label(l1, l2) {
+                out.escape_row(s, ra, rb);
+                return Run { clean: false, plain: false, refuted: false };
+            }
+            let (fa, fb): (&Ty, &Ty) = (f1, f2);
+            let (na, nb): (&Row, &Row) = (r1, r2);
+            proof {
+                assert(rw_of(*a_ref) == Rw::Ext(
+                    l1@,
+                    Box::new(typ_of(*fa)),
+                    Box::new(rw_of(*na)),
+                ));
+                assert(rw_of(*b_ref) == Rw::Ext(
+                    l2@,
+                    Box::new(typ_of(*fb)),
+                    Box::new(rw_of(*nb)),
+                ));
+                assert(l1@ == l2@);
+            }
+            let first = out.entry_start();
+            let c = unify_plain(s, out, fa, fb, fuel - 1);
+            out.entry_done(first, at1, at2);
+            let ghost s1 = *s;
+            proof {
+                lemma_rw_below_mono(rw_of(*na), s0.limit(), s1.limit());
+                lemma_rw_below_mono(rw_of(*nb), s0.limit(), s1.limit());
+            }
+            let d = unify_rows(s, out, na, nb, fuel, spine - 1);
+            proof {
+                if c.plain && d.plain {
+                    lemma_good_trans(&s0, &s1, s);
+                    if c.clean && d.clean {
+                        assert forall|n: nat| #[trigger] eqv_rw(s, rw_of(*ra), rw_of(*rb), n) by {
+                            reveal_with_fuel(eqv_rw, 2);
+                            lemma_rres_ext(&s0, s, rw_of(*ra), rw_of(*a_ref));
+                            lemma_rres_ext(&s0, s, rw_of(*rb), rw_of(*b_ref));
+                            lemma_rres_of_stuck(s, rw_of(*a_ref));
+                            lemma_rres_of_stuck(s, rw_of(*b_ref));
+                            lemma_sound_ext(&s1, s, typ_of(*fa), typ_of(*fb));
+                            if n > 0 {
+                                assert(eqv(s, typ_of(*fa), typ_of(*fb), (n - 1) as nat));
+                                assert(eqv_rw(s, rw_of(*na), rw_of(*nb), (n - 1) as nat));
+                            }
+                        }
+                    }
+                    assert forall|sg: Subst|
+                        respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies #[trigger]
+                    respects(sg, s) by {
+                        assert(unifies(sg, typ_of(*fa), typ_of(*fb)));
+                        assert(unifies_rw(sg, rw_of(*na), rw_of(*nb)));
+                        assert(respects(sg, &s1));
+                    }
+                    if c.refuted || d.refuted {
+                        assert forall|sg: Subst| respects(sg, &s0) implies !unifies_rw(
+                            sg,
+                            rw_of(*ra),
+                            rw_of(*rb),
+                        ) by {
+                            if unifies_rw(sg, rw_of(*ra), rw_of(*rb)) {
+                                assert(unifies(sg, typ_of(*fa), typ_of(*fb)));
+                                assert(unifies_rw(sg, rw_of(*na), rw_of(*nb)));
+                                assert(respects(sg, &s1));
+                            }
+                        }
+                    }
+                    if fin(&s0) {
+                        assert(fin(&s1));
+                    }
+                }
+            }
+            Run {
+                clean: c.clean && d.clean,
+                plain: c.plain && d.plain,
+                refuted: c.refuted || d.refuted,
+            }
+        },
+        _ => {
+            out.escape_row(s, ra, rb);
+            Run { clean: false, plain: false, refuted: false }
+        },
+    }
 }
 
 pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel: u32) -> (r: Run)
@@ -1360,7 +2565,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
-    decreases fuel,
+    decreases fuel, 2nat,
 {
     let ghost s0 = *s;
     if fuel == 0 || !s.no_receivers() {
@@ -1447,12 +2652,12 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             return Run { clean: false, plain: true, refuted: false };
         }
         let mut work = OCCURS_WORK;
-        if occurs_plain(s, x, t, OCCURS_DEPTH, &mut work) || !s.is_unkinded(&x) {
+        if occurs_plain(s, x, false, t, OCCURS_DEPTH, &mut work) || !s.is_unkinded(&x) {
             out.escape(s, a, b);
             return Run { clean: false, plain: false, refuted: false };
         }
         proof {
-            assert(occ_free(&s0, x, typ_of(*t)));
+            assert(occ_free(&s0, Tgt::Ty(x), typ_of(*t)));
         }
         let bound_ty = Rc::new(copy_ty(t));
         s.bind_ty(x, bound_ty);
@@ -1460,6 +2665,11 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         proof {
             let tx = if var_first { tp } else { tq };
             let tt = if var_first { tq } else { tp };
+            s.lemma_row_at_follows_row_subst(&s0);
+            assert forall|v: u32| #![trigger rbound(s, v)] rbound(&s0, v) is Some implies rbound(
+                s,
+                v,
+            ) == rbound(&s0, v) by {}
             lemma_bind_sound(&s0, s, tx, tt, x, typ_of(*t));
             if var_first == swap {
                 lemma_sound_sym(s, tx, tt);
@@ -1474,9 +2684,12 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     assert(bound(s, v) == bound(&s0, v));
                 }
             }
+            s.lemma_row_at_follows_row_subst(&s0);
+            assert forall|v: u32| #[trigger] rbound(s, v) == rbound(&s0, v) by {}
             assert(rebinds(&s0, s, x));
+            lemma_rebinds_grows(&s0, s, x);
             if fin(&s0) {
-                lemma_fin_bind(&s0, s, x, typ_of(*t));
+                lemma_fin_bind(&s0, s, Tgt::Ty(x), typ_of(*t), Rw::Empty);
             }
             assert forall|sg: Subst|
                 respects(sg, &s0) && unifies(sg, tp, tq) implies #[trigger] respects(
@@ -1485,12 +2698,16 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             ) by {
                 lemma_apply_res(sg, &s0, tx, Typ::Var(x));
                 lemma_apply_res(sg, &s0, tt, typ_of(*t));
-                assert(apply(sg, tx) == sg(x));
+                assert(apply(sg, tx) == (sg.ty)(x));
                 assert forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
-                    bound(s, v) == Some(u) implies sg(v) == apply(sg, u) by {
+                    bound(s, v) == Some(u) implies (sg.ty)(v) == apply(sg, u) by {
                     if v != x {
                         assert(bound(s, v) == bound(&s0, v));
                     }
+                }
+                assert forall|v: u32, u: Rw| #![trigger rbound(s, v), apply_rw(sg, u)]
+                    rbound(s, v) == Some(u) implies (sg.row)(v) == apply_rw(sg, u) by {
+                    assert(rbound(s, v) == rbound(&s0, v));
                 }
             }
         }
@@ -1707,7 +2924,43 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 refuted: run.refuted || c.refuted,
             }
         },
+        (Ty::Record(ra), Ty::Record(rb)) => {
+            proof {
+                assert(!swap);
+                assert(typ_of(*p) == Typ::Record(rw_of(*ra)));
+                assert(typ_of(*q) == Typ::Record(rw_of(*rb)));
+            }
+            let c = unify_rows(s, out, ra, rb, fuel, ROW_SPINE);
+            proof {
+                if c.plain {
+                    lemma_res_ext(&s0, s, tp, typ_of(*p));
+                    lemma_res_ext(&s0, s, tq, typ_of(*q));
+                    lemma_res_of_stuck(s, typ_of(*p));
+                    lemma_res_of_stuck(s, typ_of(*q));
+                    if c.clean {
+                        assert forall|n: nat| #[trigger] eqv(s, tp, tq, n) by {
+                            reveal_with_fuel(eqv, 2);
+                            if n > 0 {
+                                assert(eqv_rw(s, rw_of(*ra), rw_of(*rb), (n - 1) as nat));
+                            }
+                        }
+                    }
+                    assert forall|sg: Subst| respects(sg, &s0) && unifies(sg, tp, tq) implies unifies_rw(
+                        sg,
+                        rw_of(*ra),
+                        rw_of(*rb),
+                    ) by {
+                        lemma_apply_res(sg, &s0, tp, typ_of(*p));
+                        lemma_apply_res(sg, &s0, tq, typ_of(*q));
+                    }
+                }
+            }
+            c
+        },
         _ => {
+            proof {
+                assert(!(p is Record && q is Record));
+            }
             out.clash(s, p, q);
             proof {
                 assert forall|sg: Subst| respects(sg, &s0) implies !unifies(sg, tp, tq) by {
@@ -1755,7 +3008,33 @@ pub open spec fn reads(s: &Store, t: Typ, u: Typ, n: nat) -> bool
             ),
             _ => false,
         },
+        Some(Typ::Record(ra)) => match u {
+            Typ::Record(ua) => n > 0 && reads_rw(s, ra, ua, (n - 1) as nat),
+            _ => false,
+        },
         Some(rb) => u == rb,
+        None => false,
+    }
+}
+
+/// The row, read through the substitution of row variables, reads as `ua`, entry by entry,
+/// to `n` levels (each entry takes one); a row that is not an extension reads as itself.
+pub open spec fn reads_rw(s: &Store, ra: Rw, ua: Rw, n: nat) -> bool
+    decreases n, 2nat,
+{
+    match rres(s, ra) {
+        Some(Rw::Ext(l1, t, r1)) => match ua {
+            Rw::Ext(l2, u, r2) => {
+                n > 0 && l1 == l2 && reads(s, *t, *u, (n - 1) as nat) && reads_rw(
+                    s,
+                    *r1,
+                    *r2,
+                    (n - 1) as nat,
+                )
+            },
+            _ => false,
+        },
+        Some(h) => ua == h,
         None => false,
     }
 }
@@ -1832,6 +3111,32 @@ proof fn lemma_reads_agree_at(s: &Store, a: Typ, b: Typ, u: Typ, v: Typ, n: nat)
             lemma_reads_agree_at(s, *r, *q, *ur, *vr, (n - 1) as nat);
         }
     }
+    if let (Some(Typ::Record(ra)), Some(Typ::Record(rb))) = (res(s, a), res(s, b)) {
+        if let (Typ::Record(ua), Typ::Record(ub)) = (u, v) {
+            assert(n > 0);
+            lemma_reads_rw_agree(s, ra, rb, ua, ub, (n - 1) as nat);
+        }
+    }
+}
+
+proof fn lemma_reads_rw_agree(s: &Store, ra: Rw, rb: Rw, ua: Rw, ub: Rw, m: nat)
+    requires
+        eqv_rw(s, ra, rb, m + 1),
+        reads_rw(s, ra, ua, m),
+        reads_rw(s, rb, ub, m),
+    ensures
+        ua == ub,
+    decreases m, 2nat,
+{
+    reveal_with_fuel(reads_rw, 2);
+    reveal_with_fuel(eqv_rw, 2);
+    if let (Some(Rw::Ext(l1, t, r1)), Some(Rw::Ext(l2, u, r2))) = (rres(s, ra), rres(s, rb)) {
+        if let (Rw::Ext(k1, tu, ru), Rw::Ext(k2, tv, rv)) = (ua, ub) {
+            assert(m > 0);
+            lemma_reads_agree_at(s, *t, *u, *tu, *tv, (m - 1) as nat);
+            lemma_reads_rw_agree(s, *r1, *r2, *ru, *rv, (m - 1) as nat);
+        }
+    }
 }
 
 /// Types the unifier made equal, and that read as finite types, read as the same finite type:
@@ -1869,6 +3174,26 @@ pub proof fn lemma_factors(sg: Subst, s: &Store, t: Typ, u: Typ, n: nat)
         lemma_reads_args_at_len(s, xs, us, (n - 1) as nat);
         lemma_factors(sg, s, *rr, *ur, (n - 1) as nat);
         lemma_apply_func_eq(sg, xs, rr, us, ur);
+    }
+    if let (Typ::Record(ra), Typ::Record(ua)) = (r, u) {
+        lemma_factors_rw(sg, s, ra, ua, (n - 1) as nat);
+    }
+}
+
+proof fn lemma_factors_rw(sg: Subst, s: &Store, ra: Rw, ua: Rw, n: nat)
+    requires
+        respects(sg, s),
+        reads_rw(s, ra, ua, n),
+    ensures
+        apply_rw(sg, ra) == apply_rw(sg, ua),
+    decreases n, 2nat,
+{
+    reveal_with_fuel(reads_rw, 2);
+    let h = rres(s, ra)->Some_0;
+    lemma_apply_rres(sg, s, ra, h);
+    if let (Rw::Ext(l1, t, r1), Rw::Ext(l2, u, r2)) = (h, ua) {
+        lemma_factors(sg, s, *t, *u, (n - 1) as nat);
+        lemma_factors_rw(sg, s, *r1, *r2, (n - 1) as nat);
     }
 }
 

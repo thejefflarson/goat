@@ -10,7 +10,7 @@ use crate::span::Span;
 pub use crate::store::Marks;
 use crate::store::Store;
 use crate::table::{Table, Trail};
-use crate::ty::{ABSENT, PRESENT, Row, Ty, TypeVar};
+use crate::ty::{ABSENT, Origin, PRESENT, Row, Ty, TypeVar};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -72,6 +72,32 @@ impl Outside for Rest<'_> {
             },
         );
         self.with(store, |u| u.raise(span, failure));
+    }
+
+    fn within_row_budget(&mut self, store: &mut Store, row: &Row) -> bool {
+        self.with(store, |u| {
+            u.spend_on_row(row, &Budget::for_unfolding()).is_some()
+        })
+    }
+
+    fn entry_start(&mut self) -> usize {
+        self.unifier.settled
+    }
+
+    fn entry_done(&mut self, start: usize, a: &Origin, b: &Origin) {
+        let (span, unifier) = (self.span, &mut *self.unifier);
+        unifier.settled = unifier.raised.len();
+        let Some(element) = a.0.or(b.0).filter(|o| *o != span && !o.in_prelude()) else {
+            return;
+        };
+        for raised in &mut unifier.raised[start..] {
+            raised.element.get_or_insert((span, element));
+        }
+    }
+
+    fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row) {
+        let span = self.span;
+        self.with(store, |u| u.unify_row(a, b, span, RowKind::Record));
     }
 
     fn escape(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
