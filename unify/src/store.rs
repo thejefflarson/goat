@@ -140,7 +140,7 @@ pub proof fn lemma_typ_below_mono(t: Typ, n: int, m: int)
     }
 }
 
-proof fn lemma_rw_below_mono(r: Rw, n: int, m: int)
+pub proof fn lemma_rw_below_mono(r: Rw, n: int, m: int)
     requires
         n <= m,
         rw_below(r, n),
