@@ -3,8 +3,8 @@
 //! set of tags the host declares; a program may use any subset, and the checker
 //! rejects a tag outside the set.
 
-use crate::infer::subst_vars;
 use crate::kinds::is_list_tag;
+use crate::ty::subst_vars;
 use crate::ty::{Group, Row, Ty, TypeVar};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

@@ -6,8 +6,10 @@ block as the code they are about. There is no second copy to keep in step: on st
 and what is left is the plain Rust the crate always had.
 
 `unify/src/table.rs` (the trail-stamped table the checker's substitutions and constraint
-tables use) sits outside `verus!` and is not verified yet; it has unit tests only. Verus reads
-it as external code.
+tables use) and `unify/src/unifier.rs` (the checker's unifier over `Ty`, with the types in
+`ty.rs` and `kinds.rs`) sit outside `verus!` and are not verified yet; they have unit tests
+only. Verus reads them as external code, and `run.sh` passes `--edition=2024` because they use
+let chains.
 
     proofs/verus/install.sh   # once: Verus + its rustc, pinned in PINS
     proofs/verus/run.sh       # verify unify/src/lib.rs (add --time for a breakdown)

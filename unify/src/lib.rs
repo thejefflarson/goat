@@ -2449,7 +2449,11 @@ pub fn unify_var_with_int_example(store: &mut Store)
 } // verus!
 
 pub mod budget;
+pub mod kinds;
+pub mod span;
 pub mod table;
+pub mod ty;
+pub mod unifier;
 
 #[cfg(test)]
 mod tests;
