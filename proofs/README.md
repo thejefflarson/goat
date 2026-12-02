@@ -1542,14 +1542,14 @@ Two changes to `infer`, both sound over plain contexts (no scheme carries an equ
   all on presences the context does not mention decides them with `dis`, as before. Spread-free
   programs hold no equations, so completeness only rewrites `pres_owned_nil`.
 
-## Held equations, step 5: a `let` under a parameter's row speculates absent (H1d)
+## Held equations, step 5: a `let` under a parameter's row decides for itself (H1d, done)
 
 The checker generalizes a `let` whose bound term holds an equation on a presence of the
 context and carries the equation in the scheme (ADR 0033, rule 5); when the presence
 settles present, the scheme's quantified variable is bound to the context's field and
 stops being generalizable. The calculus derivation of that depends on the solution, which
 `V` (a derivation in `apC S Gs` for every solving step `S`) cannot state. W takes the
-two cases the solution can have apart instead:
+two cases the solution can have apart instead, and each `let` picks its own:
 
 - **Absent** (`GoatHeldOwn.v`, `V_let_own`). The `let` splits the equations of the bound
   term into those on presences the context owns (`owned_h`) and the rest. The rest are
@@ -1562,23 +1562,38 @@ two cases the solution can have apart instead:
   presences `Bool` already, so `S` equals `S o t` for `t` the `bool_sub`; `V` of the
   bound term at `t o d` then types it with its equations vacuous, and
   `let_typing_gen` generalizes at that state.
-- **Present.** `infer` takes a flag `gm`. With it unset, a `let` that holds an owned
-  equation stays monomorphic, as in step 4, and holds the equations.
-  `infer_closed_elab` runs with the flag set first and, when that run fails (some owned
-  presence did not end absent, so `dis_top` cannot solve `absent_req`), again with it
-  unset. Each run is sound by itself (`infer_closed_elab_m_sound`); spread-free
-  programs hold no equations, so completeness reads the flag set and the `let` as before.
+- **Present** (`let_present`). When the body of the absent run ends with one of the
+  `let`'s own presences present (`keep_absent`: `present_h` on the first `length Ho` held
+  equations, which are the `absent_req`s after the body's substitution), or fails, the
+  `let` is generalized again. This run discharges all of the bound term's equations with
+  `dis`, the owned ones included, so the field variable `y` the context owns is unified
+  with the value's type and every variable the equation mentions becomes a variable of
+  the context; `gen_ren` over the context leaves exactly those monomorphic and generalizes
+  the rest. It is the checker's pin, and it needs no new proof: `V_let_dis`, as for a
+  `let` with no owned equation. `pick_let` (`GoatInferW.v`) shows a property of both runs
+  is a property of the `let`'s result, so `infer_sound` and `infer_guard` prove each run
+  and take the choice for free.
 
-What this does not do. The checker pins only the variables of the equation when the
-presence ends present; W pins the whole function (it is monomorphic in that run). Two
-differences remain, both in the known class of W refusing what the checker accepts: a
-function bound under a parameter's row whose presence ends present and whose uses need
-two types for a variable the equation does not mention, and a program with two such
-`let`s, one needing generality because its presence ends absent and one whose presence
-stays open (the flag is per run, not per `let`). Neither is in the corpus. Closing them
-needs `V` over a context realized at `S` (the scheme generalized at the solution, with
-the equation's variables pinned when the presence is not absent) and the carried
-equations as a parallel input of `infer`; `V_let_own` is the absent half of that proof.
+The choice is local to the `let`: the absent run reads the final state of the `let`'s
+presences, which the statements after the `let` (its body) have already settled, so two
+`let`s of different outcome, or one that needs generality in a variable the equation does
+not mention, are both accepted (`HANDWRITTEN` holds one program per gap, in both orders of
+the statements that settle the presence). The absent run needs the presence settled by a statement: a presence nothing settles stays
+an open `absent_req` that `dis` cannot discharge when the function closes, as in step 4. The
+checker leaves such a presence quantified in the function's scheme with the equation carried,
+which is the carried-equation design below.
+
+A `let` with no owned equation is the absent run
+alone, with `own_sub` and `absent_req` the identity on `nil`, so completeness reads it as
+before and spread-free programs are unchanged.
+
+What stays global is the flag `gm`. `infer_closed_elab` still runs with it set and, when
+that fails, again with it unset, where a `let` that holds an owned equation stays
+monomorphic and holds the equations (step 4). The second run covers a presence that the
+`let`'s own body leaves open and a statement outside it settles present (an outer
+function's parameter, settled after the inner function is closed); a per-`let` decision
+cannot see that statement. Retiring the second run takes the carried-equation design:
+`V` over a context realized at the solution, and the equations as an input of `infer`.
 
 ## Held equations, step 6: the discharge is complete (`GoatCompleteHeld`, stage 7.8a)
 

@@ -608,54 +608,95 @@ Proof.
       set (Ho := filter (owned_h (apC s1 G)) H1) in *.
       destruct (dis (S (length H1)) f D1 (filter (fun h => negb (owned_h (apC s1 G) h)) H1) n1)
         as [[[d Dd] nd]|] eqn:Edis; [|discriminate].
-      destruct (infer gm f Dd
-                  ((fresh_var (apC d (apC s1 G)) e2
-                      ~ gen_ren Dd (pin_ctx (let_pin Dd us1 (apT (own_sub d Ho) (apT d T1)))
-                                            (apC (own_sub d Ho) (apC d (apC s1 G))))
-                                (apT (own_sub d Ho) (apT d T1)))
-                     ++ apC d (apC s1 G))
-                  (open_exp_wrt_exp e2 (e_fvar_f (fresh_var (apC d (apC s1 G)) e2))) nd)
-        as [[[[[[s2 D2] T2] n2] us2] H2]|] eqn:E2; [|discriminate].
-      inversion H; try subst s; try subst D'; try subst T; try subst n'; try subst e'; try subst Hq; clear H.
       destruct (IHe _ _ _ _ _ _ _ _ _ _ E1 HG HD) as (Gd1 & HT1 & HH1 & Hv1 & Her_Hty1 & Hlc_Hty1).
       pose proof Gd1 as (_ & Hs1 & HD1 & _).
       pose proof (WfCtx_ap s1 G Hs1 HG) as HG1.
-      assert (HHo : HOk Ho) by (apply HOk_filter; exact HH1).
-      assert (HHf : HOk (filter (fun h => negb (owned_h (apC s1 G) h)) H1)) by (apply HOk_filter; exact HH1).
-      destruct (dis_sound _ _ _ _ _ _ _ _ Edis HD1 HHf) as (Gdd & _).
-      pose proof Gdd as (_ & Hsd & HDd & _).
-      pose proof (WfCtx_ap d _ Hsd HG1) as HGd.
-      pose proof (own_sub_OkS d Ho Hsd HHo) as Hst.
-      set (T1t := apT (own_sub d Ho) (apT d T1)) in *.
-      set (G1t := apC (own_sub d Ho) (apC d (apC s1 G))) in *.
-      assert (HT1t : EvT T1t) by (apply EvT_ap; [ exact Hst | apply EvT_ap; [ exact Hsd | exact HT1 ] ]).
-      set (Tm := let_pin Dd us1 T1t) in *.
-      set (Pz := (fresh_var (apC d (apC s1 G)) e2 ~ sch_mono Tm) ++ G1t).
-      assert (HTm : EvT Tm) by (apply let_pin_EvT; exact HT1t).
-      assert (HPz : WfCtx Pz).
-      { apply WfCtx_cons; [ apply WfCtx_ap; [ exact Hst | exact HGd ] | | apply WfSch_mono; exact HTm ].
-        pose proof (dom_apC (own_sub d Ho) (apC d (apC s1 G))) as Hdm.
-        pose proof (fresh_var_notin_dom (apC d (apC s1 G)) e2) as Hdn. fsetdec. }
-      assert (Hsc : gen_ren Dd (pin_ctx Tm G1t) T1t = gen_ren Dd Pz T1t) by reflexivity.
-      rewrite Hsc in E2.
-      pose proof (gen_ren_wf Dd Pz T1t HT1t) as Hwsc.
-      assert (Hwf : WfCtx ((fresh_var (apC d (apC s1 G)) e2 ~ gen_ren Dd Pz T1t) ++ apC d (apC s1 G)))
-        by (apply WfCtx_cons; [ exact HGd | apply fresh_var_notin_dom | exact Hwsc ]).
-      destruct (IHe _ _ _ _ _ _ _ _ _ _ E2 Hwf HDd) as (Gd2 & HT2 & HH2 & Hv2 & Her_Hty2 & Hlc_Hty2).
-      destruct (bind_ok _ e2 _ Her_Hty2 Hlc_Hty2 (fresh_var_notin_fv (apC d (apC s1 G)) e2)) as [Her' Hlc'].
-      pose proof Gd2 as (_ & Hs2 & _).
-      split; [ exact (Good_comp _ _ _ _ _ _ _ _ (Good_comp _ _ _ _ _ _ _ _ Gd1 Gdd) Gd2) | ].
-      split; [ exact HT2 | ].
-      split; [ exact (HOk_app _ _ (HOk_ap _ _ Hs2 (HOk_absent_req _ (HOk_ap _ _ Hsd HHo))) HH2) | ].
-      refine (conj _ (conj _ (conj Hlc_Hty1 Hlc'))).
-      2: { cbn [erase]. rewrite Her_Hty1, Her'. reflexivity. }
-      rewrite <- !apC_comp.
-      assert (Hxd : fresh_var (apC d (apC s1 G)) e2 `notin` dom (apC s1 G)).
-      { pose proof (dom_apC d (apC s1 G)) as Hd1.
-        pose proof (fresh_var_notin_dom (apC d (apC s1 G)) e2) as Hd2. fsetdec. }
-      exact (V_let_own (S (length H1)) f D1 n1 (apC s1 G) us1 T1 H1 d Dd nd
-               (fresh_var (apC d (apC s1 G)) e2) _ s2 D2 n2 T2 H2
-               Hv1 Edis HH1 HG1 HD1 HT1 Hgv Hxd Hlc_Hty2 Gd2 Hv2).
+      cbv zeta in H.
+      refine (pick_let (fun r => let '(s, D', T, n', e', Hq) := r in
+                 Good D n s D' n' /\ EvT T /\ HOk Hq /\
+                 (V (apC s G) D' n' e' T Hq /\ erase e' = e_let e1 e2 /\ lce 0 e')) Ho _ _ _ _ _ H).
+      * (* the bound term generalized as if its owned presences were absent *)
+        intros r HA. unfold let_absent in HA.
+        destruct (infer gm f Dd
+                    ((fresh_var (apC d (apC s1 G)) e2
+                        ~ gen_ren Dd (pin_ctx (let_pin Dd us1 (apT (own_sub d Ho) (apT d T1)))
+                                              (apC (own_sub d Ho) (apC d (apC s1 G))))
+                                  (apT (own_sub d Ho) (apT d T1)))
+                       ++ apC d (apC s1 G))
+                    (open_exp_wrt_exp e2 (e_fvar_f (fresh_var (apC d (apC s1 G)) e2))) nd)
+          as [[[[[[s2 D2] T2] n2] us2] H2]|] eqn:E2; [|discriminate].
+        inversion HA; subst r; clear HA.
+        assert (HHo : HOk Ho) by (apply HOk_filter; exact HH1).
+        assert (HHf : HOk (filter (fun h => negb (owned_h (apC s1 G) h)) H1)) by (apply HOk_filter; exact HH1).
+        destruct (dis_sound _ _ _ _ _ _ _ _ Edis HD1 HHf) as (Gdd & _).
+        pose proof Gdd as (_ & Hsd & HDd & _).
+        pose proof (WfCtx_ap d _ Hsd HG1) as HGd.
+        pose proof (own_sub_OkS d Ho Hsd HHo) as Hst.
+        set (T1t := apT (own_sub d Ho) (apT d T1)) in *.
+        set (G1t := apC (own_sub d Ho) (apC d (apC s1 G))) in *.
+        assert (HT1t : EvT T1t) by (apply EvT_ap; [ exact Hst | apply EvT_ap; [ exact Hsd | exact HT1 ] ]).
+        set (Tm := let_pin Dd us1 T1t) in *.
+        set (Pz := (fresh_var (apC d (apC s1 G)) e2 ~ sch_mono Tm) ++ G1t).
+        assert (HTm : EvT Tm) by (apply let_pin_EvT; exact HT1t).
+        assert (HPz : WfCtx Pz).
+        { apply WfCtx_cons; [ apply WfCtx_ap; [ exact Hst | exact HGd ] | | apply WfSch_mono; exact HTm ].
+          pose proof (dom_apC (own_sub d Ho) (apC d (apC s1 G))) as Hdm.
+          pose proof (fresh_var_notin_dom (apC d (apC s1 G)) e2) as Hdn. fsetdec. }
+        assert (Hsc : gen_ren Dd (pin_ctx Tm G1t) T1t = gen_ren Dd Pz T1t) by reflexivity.
+        rewrite Hsc in E2.
+        pose proof (gen_ren_wf Dd Pz T1t HT1t) as Hwsc.
+        assert (Hwf : WfCtx ((fresh_var (apC d (apC s1 G)) e2 ~ gen_ren Dd Pz T1t) ++ apC d (apC s1 G)))
+          by (apply WfCtx_cons; [ exact HGd | apply fresh_var_notin_dom | exact Hwsc ]).
+        destruct (IHe _ _ _ _ _ _ _ _ _ _ E2 Hwf HDd) as (Gd2 & HT2 & HH2 & Hv2 & Her_Hty2 & Hlc_Hty2).
+        destruct (bind_ok _ e2 _ Her_Hty2 Hlc_Hty2 (fresh_var_notin_fv (apC d (apC s1 G)) e2)) as [Her' Hlc'].
+        pose proof Gd2 as (_ & Hs2 & _).
+        split; [ exact (Good_comp _ _ _ _ _ _ _ _ (Good_comp _ _ _ _ _ _ _ _ Gd1 Gdd) Gd2) | ].
+        split; [ exact HT2 | ].
+        split; [ exact (HOk_app _ _ (HOk_ap _ _ Hs2 (HOk_absent_req _ (HOk_ap _ _ Hsd HHo))) HH2) | ].
+        refine (conj _ (conj _ (conj Hlc_Hty1 Hlc'))).
+        2: { cbn [erase]. rewrite Her_Hty1, Her'. reflexivity. }
+        rewrite <- !apC_comp.
+        assert (Hxd : fresh_var (apC d (apC s1 G)) e2 `notin` dom (apC s1 G)).
+        { pose proof (dom_apC d (apC s1 G)) as Hd1.
+          pose proof (fresh_var_notin_dom (apC d (apC s1 G)) e2) as Hd2. fsetdec. }
+        exact (V_let_own (S (length H1)) f D1 n1 (apC s1 G) us1 T1 H1 d Dd nd
+                 (fresh_var (apC d (apC s1 G)) e2) _ s2 D2 n2 T2 H2
+                 Hv1 Edis HH1 HG1 HD1 HT1 Hgv Hxd Hlc_Hty2 Gd2 Hv2).
+      * (* the bound term generalized after its equations are unified as present *)
+        intros r HP.
+        destruct (dis (S (length H1)) f D1 H1 n1) as [[[dp Dp] np]|] eqn:Edp; [|discriminate HP].
+        cbv zeta in HP. unfold let_present in HP.
+        destruct (infer gm f Dp
+                    ((fresh_var (apC dp (apC s1 G)) e2
+                        ~ gen_ren Dp (pin_ctx (let_pin Dp us1 (apT dp T1)) (apC dp (apC s1 G))) (apT dp T1))
+                       ++ apC dp (apC s1 G))
+                    (open_exp_wrt_exp e2 (e_fvar_f (fresh_var (apC dp (apC s1 G)) e2))) np)
+          as [[[[[[s2 D2] T2] n2] us2] H2]|] eqn:E2; [|discriminate].
+        inversion HP; subst r; clear HP.
+        destruct (V_dis _ _ _ _ _ _ _ _ _ _ _ Hv1 Edp HD1 HH1) as (Gdd & _).
+        pose proof Gdd as (_ & Hsd & HDd & _).
+        pose proof (WfCtx_ap dp _ Hsd HG1) as HGd.
+        assert (HT1d : EvT (apT dp T1)) by (apply EvT_ap; assumption).
+        pose proof (gen_ren_wf Dp (pin_ctx (let_pin Dp us1 (apT dp T1)) (apC dp (apC s1 G))) (apT dp T1) HT1d) as Hwsc.
+        assert (Hwf : WfCtx ((fresh_var (apC dp (apC s1 G)) e2
+                                ~ gen_ren Dp (pin_ctx (let_pin Dp us1 (apT dp T1)) (apC dp (apC s1 G))) (apT dp T1))
+                               ++ apC dp (apC s1 G)))
+          by (apply WfCtx_cons; [ exact HGd | apply fresh_var_notin_dom | exact Hwsc ]).
+        destruct (IHe _ _ _ _ _ _ _ _ _ _ E2 Hwf HDd) as (Gd2 & HT2 & HH2 & Hv2 & Her_Hty2 & Hlc_Hty2).
+        destruct (bind_ok _ e2 _ Her_Hty2 Hlc_Hty2 (fresh_var_notin_fv (apC dp (apC s1 G)) e2)) as [Her' Hlc'].
+        pose proof Gd2 as (_ & Hs2 & _).
+        split; [ exact (Good_comp _ _ _ _ _ _ _ _ (Good_comp _ _ _ _ _ _ _ _ Gd1 Gdd) Gd2) | ].
+        split; [ exact HT2 | ].
+        split; [ exact HH2 | ].
+        refine (conj _ (conj _ (conj Hlc_Hty1 Hlc'))).
+        2: { cbn [erase]. rewrite Her_Hty1, Her'. reflexivity. }
+        rewrite <- !apC_comp.
+        assert (Hxd : fresh_var (apC dp (apC s1 G)) e2 `notin` dom (apC s1 G)).
+        { pose proof (dom_apC dp (apC s1 G)) as Hd1.
+          pose proof (fresh_var_notin_dom (apC dp (apC s1 G)) e2) as Hd2. fsetdec. }
+        exact (V_let_dis (S (length H1)) f D1 n1 (apC s1 G) us1 T1 H1 dp Dp np
+                 (fresh_var (apC dp (apC s1 G)) e2) _ s2 D2 n2 T2 H2
+                 Hv1 Edp HH1 HG1 HD1 HT1 Hgv Hxd Hlc_Hty2 Gd2 Hv2).
     + (* recursive group *)
       destruct (is_fn_group fl) eqn:Hfg; [|discriminate].
       set (p := fresh_var G (e_rec fl)) in *.

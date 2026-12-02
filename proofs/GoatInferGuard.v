@@ -907,14 +907,26 @@ Proof.
       match type of H with context [if is_gen_value ?e && (gm || negb (pres_owned ?g ?h)) then _ else _] => destruct (is_gen_value e && (gm || negb (pres_owned g h))) end.
       * match type of H with context [dis ?k ?f0 ?D0 ?H0 ?n0] =>
           destruct (dis k f0 D0 H0 n0) as [[[dd Dd] nd]|] eqn:Ed; [ | discriminate H ] end.
-        dI H E2.
-        injection H as <- <- <- <- <- <-.
-        pose proof (dis_gsub _ _ _ _ _ _ _ _ Ed (mgH_filter _ _ HH1)) as Sd.
-        destruct (IHi _ _ _ _ _ _ _ _ _ _ E2
-                    (mg_cons _ _ _ (gen_ren_mg _ _ _ (mg_apT _ _ (gs_bool_sub _) (mg_apT _ _ Sd M1)))
-                       (mg_apC _ _ Sd (mg_apC _ _ S1 HG)))) as (S2 & M2 & HH2).
-        exact (conj (gs_comp _ _ S2 (gs_comp _ _ Sd S1))
-                    (conj M2 (mgH_app _ _ (mgH_ap _ _ S2 (mgH_absent_req _ (mgH_ap _ _ Sd (mgH_filter _ _ HH1)))) HH2))).
+        cbv zeta in H.
+        refine (pick_let (fun r => let '(s, D', T, n', e', Hq) := r in gsub s /\ mg T /\ mgH Hq) _ _ _ _ _ _ H).
+        -- intros r HA. unfold let_absent in HA. dI HA E2.
+           inversion HA; subst r; clear HA; cbv beta iota.
+           pose proof (dis_gsub _ _ _ _ _ _ _ _ Ed (mgH_filter _ _ HH1)) as Sd.
+           destruct (IHi _ _ _ _ _ _ _ _ _ _ E2
+                       (mg_cons _ _ _ (gen_ren_mg _ _ _ (mg_apT _ _ (gs_bool_sub _) (mg_apT _ _ Sd M1)))
+                          (mg_apC _ _ Sd (mg_apC _ _ S1 HG)))) as (S2 & M2 & HH2).
+           exact (conj (gs_comp _ _ S2 (gs_comp _ _ Sd S1))
+                       (conj M2 (mgH_app _ _ (mgH_ap _ _ S2 (mgH_absent_req _ (mgH_ap _ _ Sd (mgH_filter _ _ HH1)))) HH2))).
+        -- intros r HP.
+           match type of HP with context [dis ?k ?f0 ?D0 ?H0 ?n0] =>
+             destruct (dis k f0 D0 H0 n0) as [[[dp Dp] np]|] eqn:Edp; [ | discriminate HP ] end.
+           cbv zeta in HP. unfold let_present in HP. dI HP E2.
+           inversion HP; subst r; clear HP; cbv beta iota.
+           pose proof (dis_gsub _ _ _ _ _ _ _ _ Edp HH1) as Sd.
+           destruct (IHi _ _ _ _ _ _ _ _ _ _ E2
+                       (mg_cons _ _ _ (gen_ren_mg _ _ _ (mg_apT _ _ Sd M1))
+                          (mg_apC _ _ Sd (mg_apC _ _ S1 HG)))) as (S2 & M2 & HH2).
+           exact (conj (gs_comp _ _ S2 (gs_comp _ _ Sd S1)) (conj M2 HH2)).
       * dI H E2.
         injection H as <- <- <- <- <- <-.
         destruct (IHi _ _ _ _ _ _ _ _ _ _ E2 (mg_cons _ (sch_mono _) _ M1 (mg_apC _ _ S1 HG))) as (S2 & M2 & HH2).
