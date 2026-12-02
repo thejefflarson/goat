@@ -67,7 +67,7 @@ preservation) is B3 (#71).
 | `GoatCompletePolyConv.v` | Stage 7.9b. The swap of `ptyping`. A swap (`swap_poly`) fixes the atoms the environment sorts above `Any` (`nonany`) and moves the rest to fresh even atoms; a generalizing `let` renames only its binding's derivation, and its body moves to the renamed scheme by `ptyping_al` (`sch_rel`, `sch_al_rel`). `swap_poly_f` states the swap for any renamer with the properties `swap_props`, so `GoatCompleteQPoly.v` can supply one chosen as a function of the avoid-set. The conversion of `ptyping` to `ctyping` that this file once held is gone (stage 7.9i); `ptyping_ctypingQ` replaces it. |
 | `GoatCompleteSpn.v` | Stage 7.7. `spn` as a lemma: `declared_gwf` (every group `decl_entries` reads out uses each of its `nparams` parameters in some tag, from `type_slots_facts`, `cases_slots_facts`, `nparams_le`) and `spn_declared` (`spn w 0 (spine Ts)` for `Ts` of length `nparams w`). |
 | `GoatCompleteEr.v` | Stage 7.8b. Canonical representatives of a conversion class: `erT`/`erR` replace the field of each absent entry by `Unit` (`req_absf` makes it free), `er_teq` (the representative is `teq` to its argument), `er_sub` (it mentions no atom its argument does not) and `er_inv` (`teq` types have the same atoms in their representatives). `rewrite_row_var_canon` (`GoatCompleteSorts.v`) uses it so that a step's extension mentions only atoms the substitution does (`Cov`, carried by `Pkg`). |
-| `GoatCompleteHeld.v` | Stage 7.8a. The discharge of held equations is complete: `dis_complete`/`dis_top_complete` (the unifier's completeness iterated over the equations, `HOkC`/`HEq`/`HOkC_step`), `infer_closed_elab_m_held` (the closed entry point) and `infer_closed_elab_of_true`/`_of_false` (the `gm` pair). |
+| `GoatCompleteHeld.v` | Stage 7.8a. The discharge of held equations is complete: `dis_complete`/`dis_top_complete` (the unifier's completeness iterated over the equations, `HOkC`/`HEq`/`HOkC_step`), `infer_closed_elab_held` (the closed entry point). |
 | `GoatCompleteLive.v` | Stage 7.8c. What a step carries past record-free types. `LiveG E F L LR D Dd S` (the live type atoms and row variables: sort or kind, the atoms the images mention satisfy `E` and `F`; an atom of sort `Numeric` or `Quot` may be sent to a record), `restrG` (the full substitution the unifier needs: `Sg` on the live atoms, `Float` and the empty row elsewhere), `unify_stepG` (the unifier's step on `pf` types from `unify_tD_complete_full`), `SemG` (the step, with `SIg`, the factoring on live atoms and rows and the bounds carried through `Cov`) with `SemG_id`, `SemG_comp`, `SemG_fresh`, `PLive` (presence atoms sent to `Unit`, `psA_ps`, `PLive_step`) and `DoneG` (`Done` over the fragment, returning `HOkC` of the held equations) with `DoneG_const`. |
 | `GoatCompleteLiveRf.v` | Stage 7.8d. `rf_back` (a `pf` type whose image is record-free is record-free and its variables go to record-free types) and `unify_tD_rf_rr` (a record-free run moves no row variable), which `unify_stepC` uses to read `unify_stepG`. `SemG_fresh_row` (a fresh row variable) and `LiveG_fresh_pres` (a fresh presence atom). |
 | `GoatCompleteBound.v` | Stage 7.8e (partial). `er_ap_sub`: under `ps S T`, the representative `erT (apT S T)` mentions the atoms of the representatives of the images of `T`'s variables and row variables. `AvoidE` is `Avoid` on representatives (`AvoidE_limg`, `AvoidE_next`, no `teqD_rf_eq`). `SemW` is `SemG` without its non-composing bound clause, with `SemW_id`, `_fresh`, `_mono`, `_weaken`, `_unfresh`, `_comp`, `_live_ap`, `_factor`. The induction is not rebuilt on them yet (the plan, section 4, says why). |
@@ -1575,32 +1575,49 @@ two cases the solution can have apart instead, and each `let` picks its own:
   and take the choice for free.
 
 The choice is local to the `let`: the absent run reads the final state of the `let`'s
-presences, which the statements after the `let` (its body) have already settled, so two
-`let`s of different outcome, or one that needs generality in a variable the equation does
-not mention, are both accepted (`HANDWRITTEN` holds one program per gap, in both orders of
-the statements that settle the presence). The absent run needs the presence settled by a statement: a presence nothing settles stays
-an open `absent_req` that `dis` cannot discharge when the function closes, as in step 4. The
-checker leaves such a presence quantified in the function's scheme with the equation carried,
-which is the carried-equation design below.
+presences, which the statements after the `let` (its body) have already settled. The `let`
+takes the absent run when every presence it owns ended `Bool`, and otherwise the present run
+(`pick_let`, `settled_absent`, `keep_absent`):
 
-A `let` with no owned equation is the absent run
-alone, with `own_sub` and `absent_req` the identity on `nil`, so completeness reads it as
-before and spread-free programs are unchanged.
+| Presences after the body of the absent run | Result |
+| --- | --- |
+| all `Bool` | the absent run: the whole function is general |
+| one present | the present run, and no fallback: the equation pins its variables |
+| none present, one still open | the present run if it succeeds, the absent run if it fails |
 
-What stays global is the flag `gm`. `infer_closed_elab` still runs with it set and, when
-that fails, again with it unset, where a `let` that holds an owned equation stays
-monomorphic and holds the equations (step 4). The second run covers a presence that the
-`let`'s own body leaves open and a statement outside it settles present (an outer
-function's parameter, settled after the inner function is closed); a per-`let` decision
-cannot see that statement. Retiring the second run takes the carried-equation design:
-`V` over a context realized at the solution, and the equations as an input of `infer`.
+A presence nothing settles is *open* when the `let`'s body ends. The checker leaves it
+quantified in the function's scheme and carries the equation, so the function takes a record
+with the field and one without it. The present run gives W the same type: it unifies the
+equation's field variable with the value's type, which loses nothing, since the field of an
+absent entry is no information (`req_absf`), and the function's scheme re-holds the field at
+each use (step 4). When two uses of the bound term disagree, the present run fails; the
+checker then makes the presence absent, which is what the absent run holds (`absent_req`), and
+`dis` decides the requirement `Bool` once the context that owned the presence is closed
+(`decides_bool`, `is_absent_req`, `GoatHeld.v`). `HANDWRITTEN` holds the unsettled programs
+for both outcomes, in both orders of the uses; the differential compares them with the
+checker's types.
+
+A carried-equation design (`V` over a context realized at the solution, with the equation
+a component of the scheme) is not needed for this: each run is proved alone, by the lemmas
+that prove the present and the absent run, and `pick_let` takes the choice for free. The
+design would give a scheme that carries a held equation as a term of the calculus, which the
+checker's scheme does; W reaches the same types without it, and the differential is the
+evidence that it does.
+
+A `let` with no owned equation is the absent run alone, with `own_sub` and `absent_req` the
+identity on `nil`, so completeness reads it as before and spread-free programs are unchanged.
+
+There is one run of `infer`. The flag `gm` and the second run of `infer_closed_elab` are gone:
+the second run, in which a `let` that holds an owned equation stayed monomorphic, covered a
+presence that the `let`'s own body leaves open and a statement outside it settles present. The
+present run covers it with a function as general as the checker's.
 
 ## Held equations, step 6: the discharge is complete (`GoatCompleteHeld`, stage 7.8a)
 
 `dis_complete`: if `Sg` makes the field and value of each equation `dis` would unify one
 type (`HOkC`), both in the unifier's fragment, then from some fuel on `dis` succeeds and
-`Sg` factors through its result (`Pkg`). `infer_closed_elab_m_held` carries that to the
-closed entry point and `infer_closed_elab_of_true`/`_of_false` to the `gm` pair. An
+`Sg` factors through its result (`Pkg`). `infer_closed_elab_held` carries that to the
+closed entry point. An
 equation solved only by an absent presence over differing types (the `clash_d` branch) is
 not covered. The L3 induction past record-free types is not yet built; the plan lists
 what remains.

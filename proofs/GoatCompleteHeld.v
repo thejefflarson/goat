@@ -122,20 +122,20 @@ Qed.
 (* The closed entry point: a run of [infer] that holds equations, whose type and
    equations the derivation's substitution reads, is discharged, and the type
    the closed run returns is the run's type under the discharge. *)
-Theorem infer_closed_elab_m_held : forall gm e s D T n e' H Sg,
-  Stable (fun f => infer gm f d_any nil e 0 = Some (s, D, T, n, e', H)) ->
+Theorem infer_closed_elab_held : forall e s D T n e' H Sg,
+  Stable (fun f => infer f d_any nil e 0 = Some (s, D, T, n, e', H)) ->
   DOk D n -> DrowW D -> KR D DT Sg -> HOkC Sg n H -> atT n T ->
   exists d D' n' S2,
-    Stable (fun f => infer_closed_elab_m gm f e = Some (D', apT d T, e')) /\
+    Stable (fun f => infer_closed_elab f e = Some (D', apT d T, e')) /\
     Pkg DT Sg n d D' n' S2 /\ teq (apT Sg T) (apT S2 (apT d T)).
 Proof.
-  intros gm e s D T n e' H Sg Hinf Hd Ht Hk HO HT.
+  intros e s D T n e' H Sg Hinf Hd Ht Hk HO HT.
   destruct (dis_top_complete H Sg D n Hd Ht Hk HO) as (d & D' & n' & S2 & St & HP).
   exists d, D', n', S2.
   refine (conj _ (conj HP (pkg_fac_T DT Sg n d D' n' S2 T HP HT))).
   pose proof (Stable_and _ _ Hinf St) as HSt.
   eapply Stable_mono; [ | exact HSt ]. intros f (E1 & E2).
-  unfold infer_closed_elab_m. rewrite E1. rewrite E2. reflexivity.
+  unfold infer_closed_elab. rewrite E1. rewrite E2. reflexivity.
 Qed.
 
 End Held.

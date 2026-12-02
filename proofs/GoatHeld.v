@@ -111,18 +111,12 @@ Definition owned_h (G : ctx) (h : heq) : bool :=
   | _ => false
   end.
 
-Definition pres_owned (G : ctx) (H : list heq) : bool := existsb (owned_h G) H.
-
-Lemma pres_owned_nil : forall G, pres_owned G nil = false.
-Proof. reflexivity. Qed.
-
 (* A binding that holds an equation on a presence of the context can neither
-   discharge nor decide it.  When the algorithm may speculate, it generalizes
-   the bound term as if every such presence were absent ([own_sub] makes them
-   [Bool], in the type only) and holds [absent_req] in place of the equation: a
-   requirement that is satisfied exactly when the presence ends up [Bool], and
-   that [dis] never discharges by deciding the presence itself, because its
-   rest names the label. *)
+   discharge nor decide it.  The algorithm generalizes the bound term as if
+   every such presence were absent ([own_sub] makes them [Bool], in the type
+   only) and holds [absent_req] in place of the equation: a requirement that
+   is satisfied exactly when the presence ends up [Bool].  [dis] decides the
+   presence [Bool] for it once the context that owns the presence is closed. *)
 Definition own_atoms (H : list heq) : list atom :=
   flat_map (fun h => match h_pres h with typ_Var p => p :: nil | _ => nil end) H.
 

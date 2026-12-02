@@ -366,7 +366,7 @@ Lemma closed_unpack : forall e T, DoneQ {} {} d_any nil e d_any 0 sid T ->
 Proof.
   intros e T (s & D' & n' & S2 & T' & e' & St & _ & _ & _ & Fr & Ht & _ & _).
   assert (St' : Stable (fun f => infer_closed_elab f e = Some (D', T', e'))).
-  { eapply Stable_mono; [ | exact St ]. intros f Hf. unfold infer_closed_elab, infer_closed_elab_m. rewrite Hf.
+  { eapply Stable_mono; [ | exact St ]. intros f Hf. unfold infer_closed_elab. rewrite Hf.
     rewrite dis_top_nil. cbv iota. rewrite apT_sid. reflexivity. }
   destruct Fr as (Hpf & _ & _ & _ & Hsat & Hrl & _).
   exists D', T', e', S2.

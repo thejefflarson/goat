@@ -167,7 +167,7 @@ Qed.
 (* ---- constants ---- *)
 
 Lemma Q_const : forall Dd Gd e c T1,
-  (forall D G n f, infer true (S f) D G e n = Some (sid, D, c, n, e, nil)) ->
+  (forall D G n f, infer (S f) D G e n = Some (sid, D, c, n, e, nil)) ->
   (c = typ_Int \/ c = typ_Float \/ c = typ_Bool \/ c = typ_Unit \/ c = typ_String) ->
   teq c T1 -> QStmt Dd Gd e T1.
 Proof.

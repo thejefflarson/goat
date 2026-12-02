@@ -108,7 +108,7 @@ Qed.
 
 (* A use of a scheme whose body has no presence variable holds no equation. *)
 Lemma infer_var_nv : forall D G n x sc, lookup x G = Some sc -> nv (s_body sc) ->
-  Stable (fun f => infer true f D G (e_fvar_f x) n =
+  Stable (fun f => infer f D G (e_fvar_f x) n =
     Some (sid, inst_den D sc n, apT (inst_sub sc n) (s_body sc),
           n + length (AtomSetImpl.elements (s_tq sc)) + length (AtomSetImpl.elements (s_rq sc)),
           e_fvar_f x, nil)).
