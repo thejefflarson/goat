@@ -749,6 +749,7 @@ proof fn lemma_extends_refl(a: &Store)
 
 
 /// A substitution in the calculus: what each variable stands for, as a type.
+#[cfg(verus_keep_ghost)]
 pub type Subst = spec_fn(u32) -> Typ;
 
 /// `t` with every variable replaced as `sg` says. A record, a variant or a recursive type is
