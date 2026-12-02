@@ -693,14 +693,15 @@ Theorem group_split_premises : forall D S G p A l m B R k rk,
   exists RA Tx RB, R = row_app RA (row_Ext l Tx RB) /\ chain RA /\ chain RB /\
     field_typing (grp_env D G (typ_Record (row_app RA RB)) k rk)
       ((p ~ sch_mono (typ_Record (row_app RA RB))) ++ G) (fs_app A B) (row_app RA RB) /\
-    typing (grp_env D G (typ_Record (row_Ext l Tx row_Empty)) k rk) G m Tx.
+    typing (grp_env D G (typ_Record (row_Ext l Tx row_Empty)) k rk) G m Tx /\
+    field_typing (grp_env D G (typ_Record R) k rk) ((p ~ sch_mono (typ_Record R)) ++ G) A RA.
 Proof.
   intros D S G p A l m B R k rk HS Hu H Hp Hpu.
   destruct (group_member_apart _ _ _ _ _ _ _ _ H Hp) as (RA & Tx & RB & HR & HA & Hm & HB).
   pose proof (field_typing_chain _ _ _ _ HA) as CA.
   pose proof (field_typing_chain _ _ _ _ HB) as CB.
   exists RA, Tx, RB. subst R.
-  refine (conj eq_refl (conj CA (conj CB (conj _ _)))).
+  refine (conj eq_refl (conj CA (conj CB (conj _ (conj _ HA))))).
   - pose proof (group_restrict _ _ p A B RA l Tx RB (field_typing_app _ _ _ _ _ _ HA HB) CA CB Hpu) as Hg.
     assert (Hftv : ftv_typ (typ_Record (row_app RA RB)) [<=] ftv_typ (typ_Record (row_app RA (row_Ext l Tx RB))))
       by (simpl; rewrite (ftv_row_app_ins RA l Tx RB CA); fsetdec).

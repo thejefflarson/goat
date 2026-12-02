@@ -185,3 +185,7 @@ GoatCompleteQAnyConv.v
 GoatCompleteQAnyHead.v
 GoatGroupSplit.v
 GoatGroupRestrict.v
+GoatGroupBody.v
+GoatGroupRename.v
+GoatGroupLetrec.v
+GoatGroupDen.v
