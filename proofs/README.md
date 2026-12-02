@@ -155,6 +155,7 @@ preservation) is B3 (#71).
 | `GoatLoopExample.v` | Loops, worked (phase 8, stage 5): `repeat`, `for ... from ... to` and `for ... in` each shown to denote the tail-recursive term of `GoatDen.v` (`counted`, `each_term`), and T1 applied to a program that runs each. |
 | `GoatBlockExample.v` | The block, worked (phase 8, stage 6): an empty program, a program that ends in a binding, `a; b`, `program()`, `f()`, and a function written after a value it uses, each shown to denote a locally closed term. |
 | `GoatGroupExample.v` | Function groups, worked (phase 8, group placement): two functions that name each other are one group, hoisted when neither uses a value (`DK_group_hoist`) and placed after the value one of them uses otherwise (`DK_group_late`). |
+| `GoatGroupSplit.v` | Group placement, the member side of split/merge (phase 8). `typing_drop_closed`: a derivation under a binding whose scheme has no free variable does not use the binding when the term does not mention it; `typing_drop_mono` (a mono binding is `mono_below_closed` such a scheme, by `ctx_le`). `group_member_apart`: in a `T_Letrec` premise over `A ++ [l, m] ++ B`, a member `m` that does not mention the group's name is typed in the context the group sits in, at the type its row gives it; `group_member_joined` is the converse (weakening). `fs_app`, `row_app`, `field_typing_app_inv` split a run of fields and its row. |
 | `GoatListExample.v` | List patterns, worked (phase 8, stage 8): a `match` of list arms, a destructuring from a value that is not a literal, one from a literal and a function with a pattern parameter each parse, and T1 applies. |
 | `GoatAssumptions.v` | `make check-assumptions` fails unless T1, T2, T3, `progress`, `preservation`, `soundness`, `infer_closed_sound`, `erase_step`, `erase_traps`, `coerce_typing`, `infer_elab_sound`, `unroll_eqb_sound`, `erase_converse`, `erase_converse_multistep`, `knot_unrolls`, `unify_k_sound`, `coerce_dec_sound`, `unify_co_sound`, `infer_guarded`, `lex_concat`, `step_longest`, `word_boundary`, `parse_text_denotes`, `edits_preserve_tokens` and `edits_preserve_parse` print "Closed under the global context", and `parse_text_denotes_xid` rests on exactly the two Unicode parameters. |
 | `_CoqProject`, `Makefile` | Build. |
@@ -1347,18 +1348,47 @@ Boundary:
   parameter pinned to the unit value (`unit_arg`: the parameter is compared with
   the unit value, so its type is `Unit -> t`, which is what the checker's function
   of no parameters has), and `f()` applies `f` to the unit value; `Tag()` is `Tag`.
-  Two residuals in what `Den` says about placement, neither in `lc`. A
-  forward mention across a value binding (`f` names `g` with a value between
+  Two residuals in what `Den` says about placement, neither in `lc`.
+  *A forward mention across a value binding* (`f` names `g` with a value between
   them) stays a free name: a group is only consecutive functions, where the
-  checker's `function_groups` and the reader also glue across values. And a member
-  that no cut links to the rest of its prefix (`a` names `c`, `b` between them
+  checker's `function_groups` and the reader also glue across values. Decided
+  out of scope for the split/merge equivalence (ADR 0030, the close-out
+  amendment): it is not a splitting of one group but a reordering, the value
+  moving ahead of a group that uses it, which needs a let-floating lemma (the
+  value mentions no member) rather than a typing-rule inversion, and the
+  parser claim is about the term `Den` reads, where the name is free. The
+  reader and `a_forward_mention_across_a_value_still_joins_the_group` keep
+  the checker's behaviour pinned.
+  *An unlinked member between linked ones* (`a` names `c`, `b` between them
   names neither) stays in the prefix's group where the checker infers it alone
   (`an_unlinked_member_between_two_linked_ones_is_still_typed_apart`); a hoisted
   run denotes the same either way, a late one a letrec of one member more. The
   checker's grouping is by shared type variables (`settle`), not by mentions, so
   matching it exactly is a statement about inference rather than about the parse
-  tree; it stays open. `block_shape.rs` pins the HIR lowering gives each form,
-  and `group_placement.rs` the forward mention across a value
+  tree. `GoatGroupSplit.v` proves the member's half: from a `T_Letrec` premise
+  the member is typed in the group's context alone (`group_member_apart`).
+  What the equivalence still needs, stated as one lemma (split/merge): for a
+  group `A ++ [m] ++ B` whose members `A ++ B` name `m` nowhere and whose `m` names
+  no member, `letrec (A ++ [m] ++ B) in e` types at `T` exactly when
+  `letrec (A ++ B) in letrec m in e'` does, where `e'` reads `m`'s label from the
+  inner group. It needs (1) the other direction of the strengthening for the
+  members `A ++ B`, where the group's name is used only through projections of
+  its own labels, so a derivation under the whole row restricts to the row
+  without `m`; (2) a derivation in the environment the whole group extends (`ext D`
+  over the variables of the whole row) moves to the environment of the member's
+  own row, which is a type substitution on the variables the member does not
+  use (`typing_tsubst_gen_mut`) and needs the sorts the whole group chose to be
+  sorts the substitution respects; (3) the term rename `e'` (an `e_proj` of the
+  outer name at `m`'s label becomes one of the inner name) and the typing of the
+  body through it; and (4) the converse, where the two schemes are
+  instantiated independently while the whole group's is instantiated jointly,
+  which needs the generalized variables of the two rows renamed apart
+  (`GoatCompleteFresh.v`). Nothing in the executable parser, the printer or T1
+  waits on it, and no hypothesis or skip is attributed to it: the corpus reader
+  already splits groups as the checker does (`function_groups`), the
+  `SplitGroup` class is compared (65 programs), and the differential shows no
+  mismatch. `block_shape.rs` pins the HIR lowering gives each form, and
+  `group_placement.rs` the forward mention across a value
   (`a_forward_mention_across_a_value_still_joins_the_group`).
 - **The lexer.** `parse_text_denotes` states T1 over source text (`GoatLexText.v`),
   with `lex` tied to `parser::lexer` by the lexer differential. A text terminal
