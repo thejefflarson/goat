@@ -122,7 +122,7 @@ Proof.
   intros n ICV D G e T Hp. pose proof ICV as (I1 & I2 & I3).
   destruct Hp as [ D0 G0 x s0 T0 Hu Hb Hi | D0 G0 i T0 Hu Hs0 Hp0 | D0 G0 d Hu | D0 G0 Hu | D0 G0 Hu | D0 G0 Hu | D0 G0 q Hu
                  | D0 G0 e0 T1 T2 Hp1 Hb | D0 G0 e1 e2 T1 T2 Hp2 H1 H2 | D0 G0 e1 e2 e3 T0 H1 H2 H3
-                 | D0 G0 e0 A Hs0 Hpa H1 | D0 G0 e1 o e2 A B R Hs0 Hpa Hn H1 H2
+                 | D0 G0 e0 A Hs0 Hpa H1 | D0 G0 e1 o e2 A B R Hs0 Hpa H1 H2
                  | D0 G0 e1 e2 T1 T2 Hv H1 Hb | D0 G0 e1 e2 T1 T2 k rk Tm Hg Hp Hl H1 Hb
                 | D0 G0 fs e2 R T0 k rk Hfg Hpr HF Hb
                 | D0 G0 e0 l T0 R Hpt Hpr H1 | D0 G0 e0 l T0 R Hpt Hpr Hl H1
@@ -152,7 +152,7 @@ Proof.
     exact (CQ_ToFloat D0 G0 e0 (rxp gt gr A) (I1 e0 ltac:(lia) D0 G0 _ H1' HG HE N HD)
              (sat_rxp gt gr D0 D0 _ _ Ht Hr (dperm_eqG gt gr D0 G0 N HD Ht Hr Hfix) Hs0) (conj HE (pf_rxp gt gr _ Hpa))).
   - destruct (bin_sig_cases _ _ _ _ _ Hs0) as [(Hk & -> & -> & Hsat) | (Hk & -> & -> & Hsat)].
-    + exact (CQ_Arith D0 G0 e1 o e2 A Hk Hsat (conj HT Hpa) Hn
+    + exact (CQ_Arith D0 G0 e1 o e2 A Hk Hsat (conj HT Hpa)
                (I1 e1 ltac:(lia) D0 G0 _ H1 HG HT N HD) (I1 e2 ltac:(lia) D0 G0 _ H2 HG HT N HD)).
     + destruct (swap_node G0 N typ_Bool A HG HN EvT_Bool) as (gt & gr & Ht & Hr & Hfix & _ & HE).
       pose proof (move_node _ _ _ _ gt gr N H1 Ht Hr HD Hfix) as H1'.

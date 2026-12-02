@@ -141,6 +141,7 @@ GoatCompleteNvU.v
 GoatCompleteLetQ.v
 GoatCompleteLetP.v
 GoatCompleteLetM.v
+GoatCompleteSortsA.v
 GoatCompletePsA.v
 GoatCompletePsAUnify.v
 GoatCompleteRehold.v

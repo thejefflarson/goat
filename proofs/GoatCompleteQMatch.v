@@ -157,8 +157,7 @@ Proof.
   pose proof QS2 as (Hd2 & Hrow2 & Hlo2 & _).
   pose proof (QS_fresh Dd Gd LA LRA D2 D2 n2 S3 (apC s2 (apC s1 G)) k_Any T QS2
                 (DOk_mono D2 n2 (Datatypes.S n2) Hd2 (Nat.le_succ_diag_r n2)) Hrow2
-                (DOk_ea D2 n2 n2 Hd2 (le_n n2)) (fun _ _ => eq_refl) (fun _ => eq_refl) (sat_any _ _) HPQT
-                (ltac:(intros [H|H]; discriminate H))) as QS3.
+                (DOk_ea D2 n2 n2 Hd2 (le_n n2)) (fun _ _ => eq_refl) (fun _ => eq_refl) (sat_any _ _) HPQT) as QS3.
   pose proof QS3 as (_ & _ & _ & _ & _ & _ & HLv3 & _).
   set (Sx' := supd S3 (ea n2) T) in *.
   assert (HspA : ftv_typ (apT s2 (spine (fresh_tys n1 (length Ts0)))) [<=] LA)

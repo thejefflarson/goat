@@ -125,7 +125,7 @@ Qed.
 (* ---- a step that only extends the environment and the substitution ---- *)
 
 Lemma SemW_ext : forall L LR (D1 Dd : denv) Sg S2 n n1,
-  DOk D1 n1 -> Drow D1 -> n <= n1 -> LOld n L -> LOld n LR ->
+  DOk D1 n1 -> DrowW D1 -> n <= n1 -> LOld n L -> LOld n LR ->
   LiveG evA evA L LR D1 Dd S2 ->
   (forall x, x `in` L -> sT S2 x = sT Sg x) -> (forall q, q `in` LR -> sR S2 q = sR Sg q) ->
   SemW evA evA L LR Dd Sg n sid D1 n1 S2.
@@ -230,17 +230,16 @@ End InstPs.
 (* The algorithm's context binds [x] to [sc], whose entries are present under
    the derivation's substitution with the quantifiers sent to [Unit] ([GPsP]).
    The derivation reads [sc] at an instance [st], [sr], whose images are even,
-   satisfy the sorts and kinds [sc] records, send the quantified presence atoms
-   to [Unit] and keep the atoms that [Numeric] and [Quot] atoms stand for out of
-   records ([RowSorts] and [NNI], recorded by [instQ], GoatCompleteSchQ.v).  The
+   satisfy the sorts and kinds [sc] records and send the quantified presence atoms
+   to [Unit] ([RowSorts], recorded by [instQ], GoatCompleteSchQ.v).  The
    run instantiates [sc] at fresh atoms and rows and re-holds one equation per
    entry with a quantified presence; the extension sends the fresh atoms and
    rows to the instance and each field variable to the field it replaced. *)
 Lemma var_sch_doneQ : forall (Pt : typ -> Prop) L LR Dd D G n Sg x sc (st : tsub) (sr : rsub) T,
   (forall X, Pt X -> EvT X) ->
-  DOk D n -> Drow D -> LOld n L -> LOld n LR -> LiveG evA evA L LR D Dd Sg ->
+  DOk D n -> DrowW D -> LOld n L -> LOld n LR -> LiveG evA evA L LR D Dd Sg ->
   GOkP n G -> GLiveP L LR G -> lookup x G = Some sc -> ps (sfixU sc Sg) (s_body sc) ->
-  RowSorts sc -> NNI sc st ->
+  RowSorts sc ->
   (forall a, a `in` s_tq sc -> qprT a (s_body sc) -> st a = typ_Unit) ->
   (forall a, a `notin` s_tq sc -> st a = typ_Var a) ->
   (forall r, r `notin` s_rq sc -> sr r = row_Var r) ->
@@ -251,7 +250,7 @@ Lemma var_sch_doneQ : forall (Pt : typ -> Prop) L LR Dd D G n Sg x sc (st : tsub
   teq T (ap_typ st sr (apT (sfixS sc Sg) (s_body sc))) ->
   DoneQH L LR Dd G (e_fvar_f x) D n Sg T.
 Proof.
-  intros Pt L LR Dd D G n Sg x sc st sr T HPt Hd Hrow HLo HLRo HLv HG HGL Hlk HPS HRK HNN HPU Ht1 Ht2 Ht4 Ht5 Ht7 Ht8 Heq.
+  intros Pt L LR Dd D G n Sg x sc st sr T HPt Hd Hrow HLo HLRo HLv HG HGL Hlk HPS HRK HPU Ht1 Ht2 Ht4 Ht5 Ht7 Ht8 Heq.
   pose proof (GOkP_lookup n G x sc HG Hlk) as Hso.
   pose proof Hso as (Hw & Hpf & Hold & Holdr).
   pose proof (GLiveP_lookup L LR G x sc HGL Hlk) as (Hfl & Hfr).
@@ -276,13 +275,13 @@ Proof.
     by (intros b Hb; exact (inst_den_out D sc n b (HoldD b Hb))).
   assert (HD1r : forall b, old n b -> drk D1 b = drk D b)
     by (intros b Hb; exact (inst_rden_out D sc n b (HoldR b Hb))).
-  assert (Hrow1 : Drow D1).
+  assert (Hrow1 : DrowW D1).
   { intros r. destruct (key_dec (fun r0 => ea (n + length lq + idx r0 lr)) r lr) as [[r' [Hr' Hb]]|Hn].
     - rewrite Hb. pose proof (inst_rden_at D sc n r' Hr') as E.
-      exact (eq_ind _ (fun K => rk_sort K = k_Any \/ rk_sort K = k_Eq)
+      exact (eq_ind _ (fun K => RowSort (rk_sort K))
                (HRK r' (proj1 (In_elements r' (s_rq sc)) Hr')) _ (eq_sym E)).
     - pose proof (inst_rden_out D sc n r Hn) as E.
-      exact (eq_ind _ (fun K => rk_sort K = k_Any \/ rk_sort K = k_Eq) (Hrow r) _ (eq_sym E)). }
+      exact (eq_ind _ (fun K => RowSort (rk_sort K)) (Hrow r) _ (eq_sym E)). }
   assert (Hbody : forall y, y `in` ftv_typ T0 ->
             (exists a, In a lq /\ y = ea (n + idx a lq)) \/ y `in` ftv_sch sc).
   { intros y Hy. unfold T0, apT in Hy. destruct (ftv_ap_typ _ _ _ _ Hy) as [(b & Hb & Hyb)|(p & Hp & Hyp)].
@@ -349,7 +348,7 @@ Proof.
         assert (Hbf : b `in` ftv_sch sc) by (unfold ftv_sch; apply AtomSetFacts.diff_iff; split; assumption).
         assert (Hr : sT (inst_sub sc n) b = typ_Var b) by exact (inst_old_var sc n b Hbq).
         rewrite Hr, apT_Var, (F2 b (Hold b Hbf)).
-        pose proof (proj1 (proj1 (proj2 (proj2 HLv))) b (Hfl b Hbf)) as (HEb & HRb).
+        pose proof (proj1 (proj2 (proj2 HLv)) b (Hfl b Hbf)) as (HEb & HRb).
         symmetry. apply ap_fix_typ.
         * intros c Hc. apply Ht1. intro Hcq. exact (ev_od c (HEb c Hc) (Hq c Hcq)).
         * intros c Hc. apply Ht2. intro Hcq. exact (ev_od c (HRb c Hc) (Hrq c Hcq)).
@@ -368,7 +367,7 @@ Proof.
         { cbn [inst_sub sR]. destruct (in_dec Atom.eq_dec b (AtomSetImpl.elements (s_rq sc))) as [H|H];
             [ exfalso; apply Hbq; apply In_elements; exact H | reflexivity ]. }
         rewrite Hr, apR_Var, (F2R b (Holdr b Hbf)).
-        pose proof (proj2 (proj1 (proj2 (proj2 HLv))) b (Hfr b Hbf)) as (HEb & HRb).
+        pose proof (proj2 (proj2 (proj2 HLv)) b (Hfr b Hbf)) as (HEb & HRb).
         change (sR Sg b = apR (Sub st sr) (sR Sg b)). symmetry. apply ap_fix_row.
         * intros c Hc. apply Ht1. intro Hcq. exact (ev_od c (HEb c Hc) (Hq c Hcq)).
         * intros c Hc. apply Ht2. intro Hcq. exact (ev_od c (HRb c Hc) (Hrq c Hcq)). }
@@ -381,8 +380,8 @@ Proof.
   assert (Erat : forall r, In r lr -> drk D1 (ea (n + length lq + idx r lr)) = s_rk sc r)
     by (intros r Hr; exact (inst_rden_at D sc n r Hr)).
   assert (HLvT : LiveG evA evA (ftv_typ T0) (frv_typ T0) D1 Dd S1).
-  { destruct HLv1 as (SL & RL & (BT & BR) & NL).
-    refine (conj _ (conj _ (conj (conj _ _) _))).
+  { destruct HLv1 as (SL & RL & (BT & BR)).
+    refine (conj _ (conj _ (conj _ _))).
     - intros y Hy. destruct (Hbody y Hy) as [(a & Ha & ->)|Hf].
       + assert (Haq : a `in` s_tq sc) by (apply In_elements; exact Ha).
         rewrite (Eat a Ha), (Sat a Ha). exact (Ht4 a Haq).
@@ -398,11 +397,7 @@ Proof.
     - intros q Hy. destruct (Hbodyr q Hy) as [(r & Hr & ->)|Hf].
       + assert (Hrq' : r `in` s_rq sc) by (apply In_elements; exact Hr).
         rewrite (Srat r Hr). exact (Ht8 r Hrq').
-      + exact (BR q (Hfr q Hf)).
-    - intros y Hy. destruct (Hbody y Hy) as [(a & Ha & ->)|Hf].
-      + assert (Haq : a `in` s_tq sc) by (apply In_elements; exact Ha).
-        rewrite (Eat a Ha), (Sat a Ha). exact (HNN a Haq).
-      + exact (NL y (Hfl y Hf)). }
+      + exact (BR q (Hfr q Hf)). }
   (* the equations the run re-holds *)
   destruct (rh_t (inst_pres sc n) T0 n1) as [[T' H] n2] eqn:Hrh.
   pose proof (proj1 (rh_len (inst_pres sc n)) T0 n1) as Hlen. rewrite Hrh in Hlen. simpl in Hlen.
@@ -447,30 +442,27 @@ Proof.
     intros a Ha. apply HO2. exact (proj1 HatT0 a Ha). }
   assert (Hfr1 : forall k, n1 <= k -> k < n2 ->
             sat Dd (D1 (ea k)) (sT S2 (ea k)) /\
-            ((forall c, c `in` ftv_typ (sT S2 (ea k)) -> evA c) /\ (forall c, c `in` frv_typ (sT S2 (ea k)) -> evA c)) /\
-            (NQ (D1 (ea k)) -> forall R, sT S2 (ea k) <> typ_Record R)).
+            ((forall c, c `in` ftv_typ (sT S2 (ea k)) -> evA c) /\ (forall c, c `in` frv_typ (sT S2 (ea k)) -> evA c))).
   { intros k K1 K2. rewrite (HF2 k K1 K2). rewrite (DOk_ea D1 n1 k Hd1 K1).
     pose proof (rhf_atoms (inst_pres sc n)) as (RA & _).
     assert (HFin : In (Tab k) (rhf_t (inst_pres sc n) T0 n1)).
     { unfold Tab. apply nth_In. lia. }
     destruct (RA T0 n1 _ HFin) as [A1 A2].
-    destruct HLvT as (_ & _ & (BT & BR) & _).
-    refine (conj (sat_any _ _) (conj (conj _ _) _)).
+    destruct HLvT as (_ & _ & (BT & BR)).
+    refine (conj (sat_any _ _) (conj _ _)).
     - intros c Hc. destruct (ftv_ap_typ _ _ _ _ Hc) as [(b & Hb & Hcb)|(p & Hp & Hcp)].
       + exact (proj1 (BT b (A1 b Hb)) c Hcb).
       + exact (proj1 (BR p (A2 p Hp)) c Hcp).
     - intros c Hc. destruct (frv_ap_typ _ _ _ _ Hc) as [(b & Hb & Hcb)|(p & Hp & Hcp)].
       + exact (proj2 (BT b (A1 b Hb)) c Hcb).
-      + exact (proj2 (BR p (A2 p Hp)) c Hcp).
-    - intros HQ. exfalso. destruct HQ as [E|E]; discriminate E. }
+      + exact (proj2 (BR p (A2 p Hp)) c Hcp). }
   assert (HLpk : LiveG evA evA (ftv_typ (pack T' H)) (frv_typ (pack T' H)) D1 Dd S2).
-  { destruct HLvT0 as (SL & RL & (BT & BR) & NL).
-    refine (conj _ (conj _ (conj (conj _ _) _))).
+  { destruct HLvT0 as (SL & RL & (BT & BR)).
+    refine (conj _ (conj _ (conj _ _))).
     - intros b Hb. destruct (Hin b Hb) as [Hb0|(k & K1 & K2 & ->)]; [ exact (SL b Hb0) | exact (proj1 (Hfr1 k K1 K2)) ].
     - intros q Hq0. exact (RL q (Hinr q Hq0)).
-    - intros b Hb. destruct (Hin b Hb) as [Hb0|(k & K1 & K2 & ->)]; [ exact (BT b Hb0) | exact (proj1 (proj2 (Hfr1 k K1 K2))) ].
-    - intros q Hq0. exact (BR q (Hinr q Hq0)).
-    - intros b Hb. destruct (Hin b Hb) as [Hb0|(k & K1 & K2 & ->)]; [ exact (NL b Hb0) | exact (proj2 (proj2 (Hfr1 k K1 K2))) ]. }
+    - intros b Hb. destruct (Hin b Hb) as [Hb0|(k & K1 & K2 & ->)]; [ exact (BT b Hb0) | exact (proj2 (Hfr1 k K1 K2)) ].
+    - intros q Hq0. exact (BR q (Hinr q Hq0)). }
   assert (Hatpk : atT n2 (pack T' H)).
   { split.
     - intros b Hb. destruct (Hin b Hb) as [Hb0|(k & K1 & K2 & ->)];
@@ -519,10 +511,10 @@ Qed.
 Lemma instQ_cls : forall Pt D T sc Sg,
   instQ Pt D T (apS (sfixS sc Sg) sc) ->
   exists st sr, instAt Pt D T (apS (sfixS sc Sg) sc) st sr /\
-    RowSorts sc /\ NNI sc st /\ PresI sc st.
+    RowSorts sc /\ PresI sc st.
 Proof.
-  intros Pt D T sc Sg (st & sr & Hi & Hrs & Hnn & Hpi).
-  exists st, sr. refine (conj Hi (conj Hrs (conj Hnn _))).
+  intros Pt D T sc Sg (st & sr & Hi & Hrs & Hpi).
+  exists st, sr. refine (conj Hi (conj Hrs _)).
   intros a Ha Hq. apply (Hpi a Ha). cbn [apS s_body].
   exact (proj1 (qpr_ap_fwd (sfixS sc Sg) a (sfixS_tin sc Sg a Ha)) _ Hq).
 Qed.

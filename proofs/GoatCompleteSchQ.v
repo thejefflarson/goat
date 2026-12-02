@@ -3,7 +3,7 @@
 
    An instance of a scheme that the derivation reads, and the instance the
    algorithm's run reads of the scheme in its context, are compared by [sch_leT]
-   (GoatCompleteSchT.v).  Over the fragment the run's use of a scheme needs three
+   (GoatCompleteSchT.v).  Over the fragment the run's use of a scheme needs two
    facts about the instance's images that [instT] does not record, and
    [instQ] adds them:
 
@@ -13,11 +13,10 @@
      the run's type, so the entry must be present.  An instance that makes it
      [Bool] is outside the class (it is the absent-entry line, paused); the
      class does not infer that from conversion, it asks for it.
-   - [NNI]: a quantified atom of sort [Numeric] or [Quot] is not sent to a
-     record, which is the [NNL] clause of [LiveG] (GoatCompleteLive.v) for the
-     fresh atom the run gives it.
-   - [RowSorts]: each quantified row has sort [Any] or [Eq], the [Drow] clause
-     of the environment the run's instantiation returns.
+   - [RowSorts]: each quantified row has a sort in [RowSort] (GoatCompleteRfRows.v:
+     [Any], [Eq], [Numeric] or [Quot]), the [DrowW] clause of the environment the
+     run's instantiation returns.  A quantified atom of sort [Numeric] or [Quot] may
+     be sent to a record: the image satisfies the sort ([sat], recorded by [instAt]).
 
    [sch_leQ] is [sch_leT] over [instQ].  The presence atoms of a body are
    syntactic, so comparing two schemes with convertible bodies asks that the
@@ -145,26 +144,7 @@ Qed.
 (* ---- the image class ---- *)
 
 Definition RowSorts (s : scheme) : Prop :=
-  forall r, r `in` s_rq s -> rk_sort (s_rk s r) = k_Any \/ rk_sort (s_rk s r) = k_Eq.
-
-Definition RowSortsW (s : scheme) : Prop :=
   forall r, r `in` s_rq s -> RowSort (rk_sort (s_rk s r)).
-
-Definition NRS (s : scheme) : Prop :=
-  forall r, r `in` s_rq s -> ~ NQ (rk_sort (s_rk s r)).
-
-Lemma RowSorts_split : forall s, RowSorts s <-> RowSortsW s /\ NRS s.
-Proof.
-  intros s. split.
-  - intros H. split; intros r Hr; specialize (H r Hr).
-    + destruct H as [E|E]; rewrite E; [ left | right; left ]; reflexivity.
-    + destruct H as [E|E]; rewrite E; intros [F|F]; discriminate F.
-  - intros [Hw Hn] r Hr. destruct (Hw r Hr) as [E|[E|E]]; [ left; exact E | right; exact E | ].
-    exfalso. exact (Hn r Hr E).
-Qed.
-
-Definition NNI (s : scheme) (st : tsub) : Prop :=
-  forall a, a `in` s_tq s -> NQ (s_sk s a) -> forall R, st a <> typ_Record R.
 
 Definition PresI (s : scheme) (st : tsub) : Prop :=
   forall a, a `in` s_tq s -> qprT a (s_body s) -> st a = typ_Unit.
@@ -184,7 +164,7 @@ Definition instAt (Pt : typ -> Prop) (D : denv) (T : typ) (s : scheme) (st : tsu
   (forall r, r `in` s_rq s -> EvR (sr r) /\ prf (sr r)).
 
 Definition instQ (Pt : typ -> Prop) (D : denv) (T : typ) (s : scheme) : Prop :=
-  exists st sr, instAt Pt D T s st sr /\ RowSorts s /\ NNI s st /\ PresI s st.
+  exists st sr, instAt Pt D T s st sr /\ RowSorts s /\ PresI s st.
 
 Lemma instQ_instT : forall Pt D T s, instQ Pt D T s -> instT Pt D T s.
 Proof.
@@ -242,12 +222,11 @@ Proof.
   assert (A : ftv_schE sb [=] ftv_schE sa) by (unfold ftv_schE; rewrite Htq, E1; reflexivity).
   assert (B : frv_schE sb [=] frv_schE sa) by (unfold frv_schE; rewrite Hrq, E2; reflexivity).
   split; [ rewrite A; reflexivity | split; [ rewrite B; reflexivity | ] ].
-  intros D' _ _ T (st & sr & (t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8) & Hrs & Hnn & Hpi).
+  intros D' _ _ T (st & sr & (t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8) & Hrs & Hpi).
   exists (ap_typ st sr (s_body sb)). split.
   - exists st, sr. unfold instAt. rewrite Htq, Hrq, Hsk, Hrk.
-    refine (conj (conj t1 (conj t2 (conj eq_refl (conj t4 (conj t5 (conj t6 (conj t7 t8))))))) (conj _ (conj _ _))).
+    refine (conj (conj t1 (conj t2 (conj eq_refl (conj t4 (conj t5 (conj t6 (conj t7 t8))))))) (conj _ _)).
     + unfold RowSorts in *. rewrite Hrq, Hrk. exact Hrs.
-    + unfold NNI in *. rewrite Htq, Hsk. exact Hnn.
     + intros a Ha Hq. rewrite Htq in Ha. exact (Hpi a Ha (Hpr a Ha Hq)).
   - rewrite t3. exact (teq_ap _ _ st sr Hb).
 Qed.

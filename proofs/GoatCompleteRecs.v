@@ -99,8 +99,8 @@ Proof.
   assert (Hne : forall q, q `in` LR -> q <> ea n) by (intros q Hq E0; exact (Ho q Hq n (le_n n) E0)).
   pose proof (LiveG_agree E F L LR D Dd Sg (rsupd Sg (ea n) R) HL (fun a _ => eq_refl)
                 (fun q Hq => rsupd_other Sg (ea n) R q (Hne q Hq))) as H1.
-  destruct H1 as (S1 & Q1 & (T1 & B1) & N1).
-  refine (conj S1 (conj _ (conj (conj T1 _) N1))).
+  destruct H1 as (S1 & Q1 & (T1 & B1)).
+  refine (conj S1 (conj _ (conj T1 _))).
   - intros q Hq. apply AtomSetFacts.union_iff in Hq. destruct Hq as [Hq|Hq]; [ exact (Q1 q Hq) | ].
     apply AtomSetFacts.singleton_iff in Hq. subst q. cbn [rsupd sR].
     destruct (Atom.eq_dec (ea n) (ea n)) as [_|C]; [ exact Hk | contradiction ].
@@ -131,11 +131,10 @@ Proof.
   set (S2' := rsupd (supd S1 (ea n1) A) (ea (S n1)) R).
   set (L2 := Lm `union` {{ ea n1 }}). set (LR2 := LRm `union` {{ ea (S n1) }}).
   assert (HLvA : LiveG evA evA L2 LRm D1' D1 (supd S1 (ea n1) A)).
-  { refine (LiveG_fresh evA evA Lm LRm D1' D1' D1 S1 n1 k_Any A HLo HLvm (sat_any _ _) _ _ _
+  { refine (LiveG_fresh evA evA Lm LRm D1' D1' D1 S1 n1 k_Any A HLo HLvm (sat_any _ _) _ _
               (DOk_ea D1' n1 n1 Hd (le_n n1)) (fun _ _ => eq_refl) (fun _ => eq_refl)).
     - exact (proj1 HEA).
-    - exact (proj2 HEA).
-    - intros [H|H]; discriminate H. }
+    - exact (proj2 HEA). }
   assert (HLro2 : LOld (S n1) LRm) by exact (LOld_mono n1 (S n1) LRm (Nat.le_succ_diag_r n1) HLro).
   assert (HLv2 : LiveG evA evA L2 LR2 D1' D1 S2').
   { refine (LiveG_fresh_rowv evA evA L2 LRm D1' D1 _ (S n1) R HLro2 HLvA _ (proj1 HER) (proj2 HER)).
@@ -254,15 +253,14 @@ Proof.
     - intros a Ha. unfold D1r. rewrite rupd_other.
       + apply (proj2 Hd). intros m Hm. apply Ha. lia.
       + intro E0. exact (Ha (S n1) ltac:(lia) E0). }
-  assert (Hrowr : Drow D1r) by exact (Drow_rupd D1' (ea (S n1)) K Hrow (or_introl eq_refl)).
+  assert (Hrowr : DrowW D1r) by exact (DrowW_rupd D1' (ea (S n1)) K Hrow (or_introl eq_refl)).
   set (S2' := rsupd (supd S1 (ea n1) A) (ea (S n1)) R).
   set (L2 := Lm `union` {{ ea n1 }}). set (LR2 := LRm `union` {{ ea (S n1) }}).
   assert (HLvA0 : LiveG evA evA L2 LRm D1' D1 (supd S1 (ea n1) A)).
-  { refine (LiveG_fresh evA evA Lm LRm D1' D1' D1 S1 n1 k_Any A HLo HLvm (sat_any _ _) _ _ _
+  { refine (LiveG_fresh evA evA Lm LRm D1' D1' D1 S1 n1 k_Any A HLo HLvm (sat_any _ _) _ _
               (DOk_ea D1' n1 n1 Hd (le_n n1)) (fun _ _ => eq_refl) (fun _ => eq_refl)).
     - exact (proj1 HEA).
-    - exact (proj2 HEA).
-    - intros [H|H]; discriminate H. }
+    - exact (proj2 HEA). }
   assert (HLvA : LiveG evA evA L2 LRm D1r D1 (supd S1 (ea n1) A)).
   { refine (LiveG_env evA evA L2 LRm D1' D1r D1 _ HLvA0 (fun a _ => eq_refl) _).
     intros q Hq'. unfold D1r. apply rupd_other. intro E0.

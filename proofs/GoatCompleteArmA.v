@@ -26,6 +26,7 @@ Require Import Goat.GoatSound.
 Require Import Goat.GoatCompleteUnify.
 Require Import Goat.GoatCompleteRewrite.
 Require Import Goat.GoatCompleteRfRows.
+Require Import Goat.GoatCompleteSortsA.
 Require Import Goat.GoatCompletePsA.
 Require Import Goat.GoatCompletePsAUnify.
 Require Import Goat.GoatCompleteAbsPreds.
@@ -132,7 +133,7 @@ Section Sorted.
 Variable DT : denv.
 
 Lemma pkg_rewriteU : forall (D : denv) Sg R1 R2 l P T R1' n,
-  DOk D n -> Dsrt D Sg -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Unit ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Unit ->
   req (apR Sg R1) (apR Sg R2) -> prf R2 -> atR n R2 -> psAr Sg R2 ->
   exists P' T' R2' s0 D0 n1 S2,
     rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) /\ PkgA DT Sg n s0 D0 n1 S2 /\
@@ -154,12 +155,12 @@ Proof.
     exfalso. subst P'. unfold apT in HPU. cbn [ap_typ] in HPU. discriminate HPU. }
   assert (Hsx : forall x, sT s0 x = typ_Var x).
   { intros x. destruct Hsh as [-> | (r & _ & _ & _ & _ & ->)]; reflexivity. }
-  assert (Ht0 : Dsrt D0 S2).
-  { refine (conj Hrow0 _). intros y Hy. pose proof (nq_old D n y Hd (Hnum y Hy)) as Hold.
+  assert (Ht0 : DsrtA D0 S2).
+  { refine (conj Hrow0 _). intros y Hy. pose proof (nq_oldA D n y Hd (Hnum y Hy)) as Hold.
     pose proof (Hf1 y Hold) as F. rewrite (Hsx y) in F.
-    exact (teq_not_record _ _ F (proj2 Ht y (Hnum y Hy))). }
+    exact (teq_not_recordA _ _ F (proj2 Ht y (Hnum y Hy))). }
   assert (Hpk : PkgA DT Sg n s0 D0 n1 S2).
-  { refine (conj Hn (conj Hd0 (conj Ht0 (conj Hk0 (conj _ (conj _ Hcv0)))))).
+  { refine (conj Hn (conj Hd0 (conj (DsrtA_DrowW _ _ Ht0) (conj Hk0 (conj _ (conj _ Hcv0)))))).
     - intros x Hx. rewrite (Hsx x). refine (conj I (conj _ (conj I _))).
       + split; simpl; intros y Hy; [ | fsetdec ]. apply AtomSetFacts.singleton_iff in Hy. subst.
         exact (old_le n n1 _ Hn Hx).

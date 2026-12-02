@@ -84,7 +84,7 @@ Qed.
    an extension that respects the environment it returns.  [k] is the bound on
    the number of equations, as in [dis_top]. *)
 Lemma dis_complete : forall k H Sg D n,
-  length H <= k -> DOk D n -> Dsrt D Sg -> KR D DT Sg -> HOkC Sg n H ->
+  length H <= k -> DOk D n -> DrowW D -> KR D DT Sg -> HOkC Sg n H ->
   exists s D' n' S2, Stable (fun f => dis k f D H n = Some (s, D', n')) /\ Pkg DT Sg n s D' n' S2.
 Proof.
   induction k as [|k IH]; intros H Sg D n Hl Hd Ht Hk HO.
@@ -112,7 +112,7 @@ Proof.
 Qed.
 
 Lemma dis_top_complete : forall H Sg D n,
-  DOk D n -> Dsrt D Sg -> KR D DT Sg -> HOkC Sg n H ->
+  DOk D n -> DrowW D -> KR D DT Sg -> HOkC Sg n H ->
   exists s D' n' S2, Stable (fun f => dis_top f D H n = Some (s, D', n')) /\ Pkg DT Sg n s D' n' S2.
 Proof.
   intros H Sg D n Hd Ht Hk HO.
@@ -124,7 +124,7 @@ Qed.
    the closed run returns is the run's type under the discharge. *)
 Theorem infer_closed_elab_m_held : forall gm e s D T n e' H Sg,
   Stable (fun f => infer gm f d_any nil e 0 = Some (s, D, T, n, e', H)) ->
-  DOk D n -> Dsrt D Sg -> KR D DT Sg -> HOkC Sg n H -> atT n T ->
+  DOk D n -> DrowW D -> KR D DT Sg -> HOkC Sg n H -> atT n T ->
   exists d D' n' S2,
     Stable (fun f => infer_closed_elab_m gm f e = Some (D', apT d T, e')) /\
     Pkg DT Sg n d D' n' S2 /\ teq (apT Sg T) (apT S2 (apT d T)).

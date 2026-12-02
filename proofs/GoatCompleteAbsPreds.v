@@ -39,6 +39,7 @@ Require Import Goat.GoatCompleteBind.
 Require Import Goat.GoatCompleteOcc.
 Require Import Goat.GoatCompleteRewrite.
 Require Import Goat.GoatCompleteRfRows.
+Require Import Goat.GoatCompleteSortsA.
 Require Import Goat.GoatCompletePsA.
 Require Import Goat.GoatCompletePsAUnify.
 Require Import Stdlib.Lists.List.
@@ -418,7 +419,7 @@ Proof.
     exact (conj (proj2 (ps_occ S2) _ C) (proj2 (ps_af DT S2) _ C)).
 Qed.
 
-Lemma PkgB_id : forall DT Sg D n, DOk D n -> Dsrt D Sg -> KR D DT Sg -> PkgB DT Sg n sid D n Sg.
+Lemma PkgB_id : forall DT Sg D n, DOk D n -> DrowW D -> KR D DT Sg -> PkgB DT Sg n sid D n Sg.
 Proof.
   intros DT Sg D n Hd Ht Hk. refine (conj (PkgA_id DT Sg D n Hd Ht Hk) (conj _ _)).
   - intros x _. cbn [sid sT idt]. refine (conj (conj _ _) I); intros a H; exact H.

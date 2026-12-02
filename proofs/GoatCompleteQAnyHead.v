@@ -73,7 +73,7 @@ Proof.
   - intros D G e1 e2 T1 T2 _ _ IH1 _ IH2. exact (T_App D G e1 e2 T1 T2 IH1 IH2).
   - intros D G e1 e2 e3 T _ IH1 _ IH2 _ IH3. exact (T_If D G e1 e2 e3 T IH1 IH2 IH3).
   - intros D G e A Hs _ _ IH. exact (T_ToFloat D G e A IH Hs).
-  - intros D G e1 o e2 A B R Hs _ _ _ IH1 _ IH2. exact (T_Bin D G e1 o e2 A B R IH1 IH2 Hs).
+  - intros D G e1 o e2 A B R Hs _ _ IH1 _ IH2. exact (T_Bin D G e1 o e2 A B R IH1 IH2 Hs).
   - intros D G e1 e2 T1 T2 _ _ IH1 _ IH2. exact (T_LetMono (dom G `union` fv_exp e2) D G e1 e2 T1 T2 IH1 IH2).
   - intros D G e1 e2 T1 T2 k rk Tm Hg _ Hl _ IH1 _ IH2.
     exact (T_Let (dom G `union` fv_exp e2) D G e1 e2 T1 T2 k rk Tm Hg Hl IH1 IH2).
@@ -156,8 +156,8 @@ Proof.
   - intros D G e1 e2 T1 T2 HP _ IH1 _ IH2. exact (AT_Nc _ _ _ _ (AT_App D G e1 e2 T1 T2 (proj2 HP) IH1 IH2)).
   - intros D G e1 e2 e3 T _ IH1 _ IH2 _ IH3. exact (AT_Nc _ _ _ _ (AT_If D G e1 e2 e3 T IH1 IH2 IH3)).
   - intros D G e A Hs HP _ IH. exact (AT_Nc _ _ _ _ (AT_ToFloat D G e A Hs (proj2 HP) IH)).
-  - intros D G e1 o e2 A B R Hs HP HN _ IH1 _ IH2.
-    exact (AT_Nc _ _ _ _ (AT_Bin D G e1 o e2 A B R Hs (proj2 HP) HN IH1 IH2)).
+  - intros D G e1 o e2 A B R Hs HP _ IH1 _ IH2.
+    exact (AT_Nc _ _ _ _ (AT_Bin D G e1 o e2 A B R Hs (proj2 HP) IH1 IH2)).
   - intros D G e1 e2 T1 T2 Hv _ IH1 _ IH2.
     refine (AT_Nc _ _ _ _ (AT_Let D G e1 e2 T1 T2 _ IH1 IH2)).
     intros Ht. rewrite Hv in Ht. discriminate Ht.

@@ -61,10 +61,9 @@ Qed.
 
 Lemma Q_arith : forall Dd Gd e1 o e2 A,
   kind o <> k_cmp -> sat Dd (generic_sort o) A -> PQ A ->
-  (NQ (generic_sort o) -> forall R, A <> typ_Record R) ->
   QStmt Dd Gd e1 A -> QStmt Dd Gd e2 A -> QStmt Dd Gd (e_bin e1 o e2) A.
 Proof.
-  intros Dd Gd e1 o e2 A Hk Hs HPQ HNQ IH1 IH2 L LR D n Sg G HQ.
+  intros Dd Gd e1 o e2 A Hk Hs HPQ IH1 IH2 L LR D n Sg G HQ.
   destruct (Q_run0 Dd Gd e1 A L LR D n Sg G IH1 HQ)
     as (s1 & D1 & n1 & Sa & Ta & e1' & St1 & Sem1 & Fa & Heq1 & Hg1 & Hl1 & HN1 & Hnv1 & Acc1 & QS1 & Hs1 & Hs1').
   destruct (Q_run Dd Gd e2 A L LR Sg n _ _ _ D1 n1 Sa _ IH2 QS1 Acc1)
@@ -79,9 +78,9 @@ Proof.
     exact Heq1. }
   destruct (Q_unify_fresh_step Dd Gd L LR Sg n _ _ _ D2 (upd D2 (ea n2) (generic_sort o)) n2 Sb _
               (generic_sort o) A (apT s2 Ta) (typ_Var (ea n2)) QS2 Acc2
-              (DOk_upd D2 n2 _ Hd2) (Drow_upd _ _ _ Hrow2) (upd_same _ _ _)
+              (DOk_upd D2 n2 _ Hd2) (DrowW_upd _ _ _ Hrow2) (upd_same _ _ _)
               (fun a Ha => upd_other D2 (ea n2) (generic_sort o) a (fun E => Hlo2 a Ha n2 (le_n n2) E))
-              (fun _ => eq_refl) Hs HPQ HNQ (proj1 FX1) I HX1 HX1' (ftv_var_fresh n2 _)
+              (fun _ => eq_refl) Hs HPQ (proj1 FX1) I HX1 HX1' (ftv_var_fresh n2 _)
               (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) Hy))
               (proj1 (proj2 (proj2 FX1))) I Heq (nv_apT s2 Ta HN2 Hnv1) I)
     as (s3 & D3 & n3 & S3 & Stu3 & Sem3 & Fbeta & Fc & HN3 & Acc3 & QS3).
@@ -148,9 +147,9 @@ Proof.
     exact Heq2. }
   destruct (Q_unify_fresh_step Dd Gd L LR Sg n _ _ _ D3 (upd D3 (ea n3) k_Eq) n3 S3 _ k_Eq A
               (apT s3 Tb) (typ_Var (ea n3)) QS3 Acc3
-              (DOk_upd D3 n3 _ Hd3) (Drow_upd _ _ _ Hrow3) (upd_same _ _ _)
+              (DOk_upd D3 n3 _ Hd3) (DrowW_upd _ _ _ Hrow3) (upd_same _ _ _)
               (fun a Ha => upd_other D3 (ea n3) k_Eq a (fun E => Hlo3 a Ha n3 (le_n n3) E))
-              (fun _ => eq_refl) Hs HPQ (ltac:(intros [H|H]; discriminate H)) (proj1 FX2) I HX2 HX2'
+              (fun _ => eq_refl) Hs HPQ (proj1 FX2) I HX2 HX2'
               (ftv_var_fresh n3 _) (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) Hy))
               (proj1 (proj2 (proj2 FX2))) I Heq' (nv_apT s3 Tb HN3 Hnv2) I)
     as (s4 & D4 & n4 & S4 & Stu4 & Sem4 & _ & _ & HN4 & Acc4 & _).

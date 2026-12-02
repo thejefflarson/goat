@@ -280,10 +280,10 @@ Definition LEnv (Dd : denv) (Gd : ctx) (Tm T1 : typ) (k : sort_fn) (rk : rkind_f
   extr (ext Dd (LVt Gd Tm T1) k) (LVr Gd Tm T1) rk.
 
 Lemma LiveG_EvT : forall L LR D Dd S, LiveG evA evA L LR D Dd S -> forall a, a `in` L -> EvT (sT S a).
-Proof. intros L LR D Dd S H a Ha. exact (proj1 (proj1 (proj2 (proj2 H))) a Ha). Qed.
+Proof. intros L LR D Dd S H a Ha. exact (proj1 (proj2 (proj2 H)) a Ha). Qed.
 
 Lemma LiveG_EvR : forall L LR D Dd S, LiveG evA evA L LR D Dd S -> forall q, q `in` LR -> EvR (sR S q).
-Proof. intros L LR D Dd S H q Hq. exact (proj2 (proj1 (proj2 (proj2 H))) q Hq). Qed.
+Proof. intros L LR D Dd S H q Hq. exact (proj2 (proj2 (proj2 H)) q Hq). Qed.
 
 Lemma GLiveP_ctx : forall L LR G, GLiveP L LR G -> ftv_ctx G [<=] L /\ frv_ctx G [<=] LR.
 Proof.

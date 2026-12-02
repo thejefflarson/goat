@@ -57,7 +57,7 @@ Import ListNotations.
 
 (* The plain unifier, on two types of the fragment over live atoms whose images agree. *)
 Lemma unify_stepQt : forall DT D Sg L LR T1 T2 n,
-  DOk D n -> Drow D -> LOld n L -> LOld n LR -> LEv L -> LEv LR -> LiveG evA evA L LR D DT Sg ->
+  DOk D n -> DrowW D -> LOld n L -> LOld n LR -> LEv L -> LEv LR -> LiveG evA evA L LR D DT Sg ->
   pf T1 -> pf T2 -> ftv_typ T1 [<=] L -> frv_typ T1 [<=] LR -> ftv_typ T2 [<=] L -> frv_typ T2 [<=] LR ->
   ps Sg T1 -> ps Sg T2 -> teq (apT Sg T1) (apT Sg T2) -> nv T1 -> nv T2 ->
   exists s D' n' S3,
@@ -69,7 +69,6 @@ Proof.
     as (s & D' & n' & S3 & _ & Sem & [f0 Hf0] & _).
   set (S := restrG L LR Sg).
   pose proof (KR_restrG evA evA L LR D DT Sg HL) as HK.
-  pose proof (Dsrt_restrG evA evA L LR D DT Sg Hrow HL) as HDs.
   assert (Hagt : forall T, ftv_typ T [<=] L -> forall a, a `in` ftv_typ T -> sT S a = sT Sg a)
     by (intros T Hs a Ha; exact (restrG_in L LR Sg a (Hs a Ha))).
   assert (Hagr : forall T, frv_typ T [<=] LR -> forall q, q `in` frv_typ T -> sR S q = sR Sg q)
@@ -79,7 +78,7 @@ Proof.
   assert (Hps : forall T, pf T -> ftv_typ T [<=] L -> ps Sg T -> ps S T)
     by (intros T HT Hs PS; exact (proj1 (ps_agree Sg S) T HT (fun a Ha => eq_sym (Hagt T Hs a Ha)) PS)).
   rewrite <- (Hap T1 S1 Q1), <- (Hap T2 S2 Q2) in Heq.
-  destruct (unify_tD_complete_full DT D S T1 T2 n Hd HDs HK P1 P2
+  destruct (unify_tD_complete_full DT D S T1 T2 n Hd Hrow HK P1 P2
               (atT_sub n L LR T1 Ho Hro S1 Q1) (atT_sub n L LR T2 Ho Hro S2 Q2)
               (Hps T1 P1 S1 PS1) (Hps T2 P2 S2 PS2) Heq)
     as (s' & D'' & n'' & S3' & [f1 Hf1] & _).

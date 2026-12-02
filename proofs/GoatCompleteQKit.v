@@ -182,7 +182,7 @@ Qed.
 (* ---- the state a premise starts from ---- *)
 
 Definition QS (Dd : denv) (Gd : ctx) (L LR : atoms) (D : denv) (n : nat) (Sg : sub) (G : ctx) : Prop :=
-  DOk D n /\ Drow D /\ LOld n L /\ LOld n LR /\ LEv L /\ LEv LR /\ LiveG evA evA L LR D Dd Sg /\
+  DOk D n /\ DrowW D /\ LOld n L /\ LOld n LR /\ LEv L /\ LEv LR /\ LiveG evA evA L LR D Dd Sg /\
   GOkP n G /\ GLiveP L LR G /\ GPsP Sg G /\ CIP PQ Dd Sg Gd G /\ GNvP G.
 
 Lemma QS_next : forall Dd Gd L LR D n Sg G s D1 n1 S1 U,
@@ -249,13 +249,13 @@ Proof.
 Qed.
 
 Lemma QS_fresh : forall Dd Gd L LR D D' n Sg G k U,
-  QS Dd Gd L LR D n Sg G -> DOk D' (S n) -> Drow D' -> D' (ea n) = k ->
+  QS Dd Gd L LR D n Sg G -> DOk D' (S n) -> DrowW D' -> D' (ea n) = k ->
   (forall a, a `in` L -> D' a = D a) -> (forall q, drk D' q = drk D q) ->
-  sat Dd k U -> PQ U -> (NQ k -> forall R, U <> typ_Record R) ->
+  sat Dd k U -> PQ U -> 
   QS Dd Gd (L `union` {{ ea n }}) LR D' (S n) (supd Sg (ea n) U) G.
 Proof.
   intros Dd Gd L LR D D' n Sg G k U (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HN)
-    Hd' Hrow' Hk Hag Hdr Hsat HPQ HNQ.
+    Hd' Hrow' Hk Hag Hdr Hsat HPQ.
   assert (Hne : forall a, a `in` L -> a <> ea n) by (intros a Ha E0; exact (Hlo a Ha n (le_n n) E0)).
   assert (Ag : forall a, a `in` L -> sT (supd Sg (ea n) U) a = sT Sg a)
     by (intros a Ha; exact (supd_other Sg (ea n) U a (Hne a Ha))).
@@ -266,7 +266,7 @@ Proof.
              (fun y Hy => proj2 (AtomSetFacts.union_iff _ _ _) (or_introl Hy)) (fun y Hy => Hy) HGL)
     (conj (GPsP_agree n L LR Sg _ G HG HGL Ag HPS) (conj (CIP_agree PQ Dd Sg _ Gd G L LR HC HGL Ag AgR) HN))))))))))).
   exact (LiveG_fresh evA evA L LR D D' Dd Sg n k U Hlo HLv Hsat (fun b Hb => proj1 (proj1 HPQ) b Hb)
-           (fun q Hq => proj2 (proj1 HPQ) q Hq) HNQ Hk Hag Hdr).
+           (fun q Hq => proj2 (proj1 HPQ) q Hq) Hk Hag Hdr).
 Qed.
 
 (* ---- a case's accumulated step ---- *)
@@ -305,7 +305,7 @@ Qed.
 
 (* The unifier on two types of the fragment over live atoms: its step is a [SemW]. *)
 Lemma unify_stepQ : forall DT D Sg L LR T1 T2 n,
-  DOk D n -> Drow D -> LOld n L -> LOld n LR -> LEv L -> LEv LR -> LiveG evA evA L LR D DT Sg ->
+  DOk D n -> DrowW D -> LOld n L -> LOld n LR -> LEv L -> LEv LR -> LiveG evA evA L LR D DT Sg ->
   pf T1 -> pf T2 -> ftv_typ T1 [<=] L -> frv_typ T1 [<=] LR -> ftv_typ T2 [<=] L -> frv_typ T2 [<=] LR ->
   ps Sg T1 -> ps Sg T2 -> teq (apT Sg T1) (apT Sg T2) -> nv T1 -> nv T2 ->
   exists s D' n' S3,

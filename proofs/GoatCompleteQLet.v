@@ -134,11 +134,9 @@ Proof.
   { intros b Hb. rewrite (HS1t b (HftvL1 b Hb)). exact (proj1 lTa b Hb). }
   assert (HrS : forall r, r `in` frv_typ Ta -> rkok Dg (drk D1 r) (sR S1 r)).
   { intros r Hr. pose proof (HfrvL1 r Hr) as Hr1. rewrite (HS1r r Hr1). exact (proj1 (proj2 lTa) r Hr). }
-  assert (HNNS : forall b, b `in` ftv_typ Ta -> NQ (D1 b) -> forall R, sT S1 b <> typ_Record R).
-  { intros b Hb HN R0. rewrite (HS1t b (HftvL1 b Hb)). exact (proj2 (proj2 (proj2 lTa)) b Hb HN R0). }
   assert (Hsch : sch_leQ PQ Dd (gen (pin_ctx Tm Gd) T1 k rk) (apS S1 sc)).
   { refine (gen_mono_letQ Dd D1 S1 G1 Gd Tm Ta T1 e1' k rk Hfz pTa HpsS Hnv1 (proj2 HPQ1) HTeq Hrow1 _ _ _ _ _ _
-              HNNS Hlit' HkS HrS).
+              Hlit' HkS HrS).
     - intros b Hb. exact (sfixS_tin sc Sa b Hb).
     - intros r Hr. exact (sfixS_rin sc Sa r Hr).
     - intros a Ha. apply (proj1 (ftv_pin_ctx (let_pin D1 e1' Ta) G1 a)) in Ha.

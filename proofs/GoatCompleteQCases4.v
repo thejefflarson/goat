@@ -104,9 +104,9 @@ Proof.
   { rewrite apT_Var, supd_same. exact Heq1. }
   destruct (Q_unify_fresh_step Dd Gd L LR Sg n s1 _ _ D1 (upd D1 (ea n1) k_Literal) n1 Sa _
               k_Literal A
-              Ta (typ_Var (ea n1)) QS1 Acc1 (DOk_upd D1 n1 k_Literal Hd1) (Drow_upd _ _ _ Hrow1) (upd_same _ _ _)
+              Ta (typ_Var (ea n1)) QS1 Acc1 (DOk_upd D1 n1 k_Literal Hd1) (DrowW_upd _ _ _ Hrow1) (upd_same _ _ _)
               (fun a Ha => upd_other D1 (ea n1) k_Literal a (fun E => Hlo1 a Ha n1 (le_n n1) E))
-              (fun _ => eq_refl) Hs HPQ (ltac:(intros [H|H]; discriminate H))
+              (fun _ => eq_refl) Hs HPQ
               (proj1 Fa) I Hs1 Hs1' (ftv_var_fresh n1 _)
               (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) Hy))
               (proj1 (proj2 (proj2 Fa))) I Hq Hnv1 I)

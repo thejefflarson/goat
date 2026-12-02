@@ -118,8 +118,7 @@ Proof.
   - inversion HF as [|U' Us' HU HF']; subst.
     pose proof HQ as (Hd & Hrow & _).
     pose proof (QS_fresh Dd Gd L LR D D n Sg G k_Any U HQ (DOk_mono D n (Datatypes.S n) Hd (Nat.le_succ_diag_r n)) Hrow
-                  (DOk_ea D n n Hd (le_n n)) (fun _ _ => eq_refl) (fun _ => eq_refl) (sat_any _ _) HU
-                  (ltac:(intros [H|H]; discriminate H))) as HQ1.
+                  (DOk_ea D n n Hd (le_n n)) (fun _ _ => eq_refl) (fun _ => eq_refl) (sat_any _ _) HU) as HQ1.
     pose proof (IH (Datatypes.S n) _ _ HQ1 HF') as H2.
     simpl. replace (n + Datatypes.S (length Us)) with (Datatypes.S n + length Us) by lia. exact H2.
 Qed.

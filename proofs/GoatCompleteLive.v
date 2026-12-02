@@ -11,8 +11,9 @@
    - [LiveG E F L LR D Dd S] is [Live] on the type atoms [L] and the row variables
      [LR]: [S] sends each live type atom to a type of its sort and each live row
      variable to a row of its kind (read in [Dd]), the atoms the images mention
-     satisfy [E] (type atoms) and [F] (row variables), and a [Numeric] or [Quot]
-     atom is not sent to a record ([NN]).  [E] and [F] replace the allowed set of
+     satisfy [E] (type atoms) and [F] (row variables).  An atom of sort [Numeric] or
+     [Quot] may be sent to a record; its image then satisfies the sort ([SatL]).
+     [E] and [F] replace the allowed set of
      images [P] of [Live]: the unifier's extension invents no type, but it does
      rename ([Cov]), so a property of the atoms an image mentions survives a step
      where "the image is record-free" does not.
@@ -67,41 +68,35 @@ Definition BndL (E F : atom -> Prop) (L LR : atoms) (S : sub) : Prop :=
   (forall q, q `in` LR -> (forall b, b `in` ftv_row (sR S q) -> E b) /\
                           (forall r, r `in` frv_row (sR S q) -> F r)).
 
-(* A live atom of sort [Numeric] or [Quot] is not sent to a record. *)
-Definition NNL (L : atoms) (D : denv) (S : sub) : Prop :=
-  forall a, a `in` L -> NQ (D a) -> forall R, sT S a <> typ_Record R.
-
 Definition LiveG (E F : atom -> Prop) (L LR : atoms) (D Dd : denv) (S : sub) : Prop :=
-  SatL L D Dd S /\ RLive LR D Dd S /\ BndL E F L LR S /\ NNL L D S.
+  SatL L D Dd S /\ RLive LR D Dd S /\ BndL E F L LR S.
 
 Lemma LiveG_mono : forall E F L1 L2 LR1 LR2 D Dd S, L1 [<=] L2 -> LR1 [<=] LR2 ->
   LiveG E F L2 LR2 D Dd S -> LiveG E F L1 LR1 D Dd S.
 Proof.
-  intros E F L1 L2 LR1 LR2 D Dd S Hl Hr (Hs & Hq & (Ht & Hb) & Hn).
-  refine (conj _ (conj _ (conj (conj _ _) _))).
+  intros E F L1 L2 LR1 LR2 D Dd S Hl Hr (Hs & Hq & (Ht & Hb)).
+  refine (conj _ (conj _ (conj _ _))).
   - intros a Ha. exact (Hs a (Hl a Ha)).
   - intros q Hq'. exact (Hq q (Hr q Hq')).
   - intros a Ha. exact (Ht a (Hl a Ha)).
   - intros q Hq'. exact (Hb q (Hr q Hq')).
-  - intros a Ha. exact (Hn a (Hl a Ha)).
 Qed.
 
 Lemma LiveG_empty : forall E F D Dd S, LiveG E F {} {} D Dd S.
 Proof.
-  intros E F D Dd S. refine (conj _ (conj _ (conj (conj _ _) _))); intros a Ha; exfalso; revert Ha; fsetdec.
+  intros E F D Dd S. refine (conj _ (conj _ (conj _ _))); intros a Ha; exfalso; revert Ha; fsetdec.
 Qed.
 
 Lemma LiveG_union : forall E F L1 L2 LR1 LR2 D Dd S,
   LiveG E F L1 LR1 D Dd S -> LiveG E F L2 LR2 D Dd S ->
   LiveG E F (L1 `union` L2) (LR1 `union` LR2) D Dd S.
 Proof.
-  intros E F L1 L2 LR1 LR2 D Dd S (S1 & Q1 & (T1 & B1) & N1) (S2 & Q2 & (T2 & B2) & N2).
-  refine (conj _ (conj _ (conj (conj _ _) _))).
+  intros E F L1 L2 LR1 LR2 D Dd S (S1 & Q1 & (T1 & B1)) (S2 & Q2 & (T2 & B2)).
+  refine (conj _ (conj _ (conj _ _))).
   - intros a Ha. apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (S1 a Ha) | exact (S2 a Ha) ].
   - intros q Hq. apply AtomSetFacts.union_iff in Hq. destruct Hq as [Hq|Hq]; [ exact (Q1 q Hq) | exact (Q2 q Hq) ].
   - intros a Ha. apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (T1 a Ha) | exact (T2 a Ha) ].
   - intros q Hq. apply AtomSetFacts.union_iff in Hq. destruct Hq as [Hq|Hq]; [ exact (B1 q Hq) | exact (B2 q Hq) ].
-  - intros a Ha. apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (N1 a Ha) | exact (N2 a Ha) ].
 Qed.
 
 (* Two substitutions that agree on the live atoms and rows have the same live clauses. *)
@@ -110,13 +105,12 @@ Lemma LiveG_agree : forall E F L LR D Dd S S',
   (forall a, a `in` L -> sT S' a = sT S a) -> (forall q, q `in` LR -> sR S' q = sR S q) ->
   LiveG E F L LR D Dd S'.
 Proof.
-  intros E F L LR D Dd S S' (Hs & Hq & (Ht & Hb) & Hn) Ea Er.
-  refine (conj _ (conj _ (conj (conj _ _) _))).
+  intros E F L LR D Dd S S' (Hs & Hq & (Ht & Hb)) Ea Er.
+  refine (conj _ (conj _ (conj _ _))).
   - intros a Ha. rewrite (Ea a Ha). exact (Hs a Ha).
   - intros q Hq'. rewrite (Er q Hq'). exact (Hq q Hq').
   - intros a Ha. rewrite (Ea a Ha). exact (Ht a Ha).
   - intros q Hq'. rewrite (Er q Hq'). exact (Hb q Hq').
-  - intros a Ha. rewrite (Ea a Ha). exact (Hn a Ha).
 Qed.
 
 (* ---- the images of the live sets ---- *)
@@ -226,7 +220,7 @@ Qed.
    and rows, and keeps every bound on the atoms the images of [Sg] mention. *)
 Definition SemG (E F : atom -> Prop) (L LR : atoms) (DT : denv) (Sg : sub) (n : nat) (s : sub)
   (D' : denv) (n' : nat) (S2 : sub) : Prop :=
-  DOk D' n' /\ Drow D' /\ LiveG E F (limgT s L LR) (limgR s L LR) D' DT S2 /\ SIg n n' s S2 L LR /\
+  DOk D' n' /\ DrowW D' /\ LiveG E F (limgT s L LR) (limgR s L LR) D' DT S2 /\ SIg n n' s S2 L LR /\
   (forall x, x `in` L -> teq (sT Sg x) (apT S2 (sT s x))) /\
   (forall q, q `in` LR -> req (sR Sg q) (apR S2 (sR s q))) /\
   (forall E' F', BndL E' F' L LR Sg -> BndL E' F' (limgT s L LR) (limgR s L LR) S2) /\ OkS s.
@@ -271,15 +265,6 @@ Proof.
   - intros r. cbn [restrG sR]. destruct (AtomSetImpl.mem r LR) eqn:E0.
     + exact (Hq r (AtomSetImpl.mem_2 E0)).
     + exact (rkok_empty DT _).
-Qed.
-
-Lemma Dsrt_restrG : forall E F L LR (D DT : denv) Sg, Drow D -> LiveG E F L LR D DT Sg ->
-  Dsrt D (restrG L LR Sg).
-Proof.
-  intros E F L LR D DT Sg Hr (_ & _ & _ & Hn). split; [ exact Hr | ].
-  intros y Hy R. cbn [restrG sT]. destruct (AtomSetImpl.mem y L) eqn:E0.
-  - exact (Hn y (AtomSetImpl.mem_2 E0) Hy R).
-  - discriminate.
 Qed.
 
 Lemma Bnd_restrG : forall E F L LR Sg, BndL E F L LR Sg -> Bnd E F (restrG L LR Sg).
@@ -334,7 +319,7 @@ Qed.
    rows whose images under [Sg] are one type: it succeeds from some fuel on, and
    the run's step from [Sg] is a [SemG]. *)
 Theorem unify_stepG : forall E F (DT D : denv) Sg L LR T1 T2 n,
-  DOk D n -> Drow D -> LOld n L -> LOld n LR -> LEv L -> LEv LR -> LiveG E F L LR D DT Sg ->
+  DOk D n -> DrowW D -> LOld n L -> LOld n LR -> LEv L -> LEv LR -> LiveG E F L LR D DT Sg ->
   pf T1 -> pf T2 ->
   ftv_typ T1 [<=] L -> frv_typ T1 [<=] LR -> ftv_typ T2 [<=] L -> frv_typ T2 [<=] LR ->
   ps Sg T1 -> ps Sg T2 -> teq (apT Sg T1) (apT Sg T2) ->
@@ -347,7 +332,6 @@ Proof.
   intros E F DT D Sg L LR T1 T2 n Hd Hrow Ho Hro HLE HRE HL P1 P2 S1 Q1 S2 Q2 PS1 PS2 Heq.
   set (S := restrG L LR Sg).
   pose proof (KR_restrG E F L LR D DT Sg HL) as HK.
-  pose proof (Dsrt_restrG E F L LR D DT Sg Hrow HL) as HDs.
   assert (Hagt : forall T, ftv_typ T [<=] L -> forall a, a `in` ftv_typ T -> sT S a = sT Sg a)
     by (intros T Hs a Ha; exact (restrG_in L LR Sg a (Hs a Ha))).
   assert (Hagr : forall T, frv_typ T [<=] LR -> forall q, q `in` frv_typ T -> sR S q = sR Sg q)
@@ -357,7 +341,7 @@ Proof.
   assert (Hps : forall T, pf T -> ftv_typ T [<=] L -> ps Sg T -> ps S T)
     by (intros T HT Hs PS; exact (proj1 (ps_agree Sg S) T HT (fun a Ha => eq_sym (Hagt T Hs a Ha)) PS)).
   rewrite <- (Hap T1 S1 Q1), <- (Hap T2 S2 Q2) in Heq.
-  destruct (unify_tD_complete_full DT D S T1 T2 n Hd HDs HK P1 P2
+  destruct (unify_tD_complete_full DT D S T1 T2 n Hd Hrow HK P1 P2
               (atT_sub n L LR T1 Ho Hro S1 Q1) (atT_sub n L LR T2 Ho Hro S2 Q2)
               (Hps T1 P1 S1 PS1) (Hps T2 P2 S2 PS2) Heq)
     as (s & D' & n' & S3 & [f0 Hf0] & Pk).
@@ -375,14 +359,13 @@ Proof.
   { refine (conj Hl (conj _ _)).
     - intros x Hx. destruct (Fx x (Ho x Hx)) as (A & B & C & _). exact (conj A (conj B C)).
     - intros q Hq. destruct (Fr q (Hro q Hq)) as (A & B & C & _). exact (conj A (conj B C)). }
-  refine (conj Hd' (conj (proj1 Ht') (conj _ (conj HSI (conj _ (conj _ (conj Hbl Hok))))))).
-  - destruct HL as (_ & _ & HB & _). pose proof (Hbnd E F HB) as (Bt & Bt2 & Br & Br2).
-    refine (conj _ (conj _ (conj (conj _ _) _))).
+  refine (conj Hd' (conj Ht' (conj _ (conj HSI (conj _ (conj _ (conj Hbl Hok))))))).
+  - destruct HL as (_ & _ & HB). pose proof (Hbnd E F HB) as (Bt & Bt2 & Br & Br2).
+    refine (conj _ (conj _ (conj _ _))).
     + intros a _. exact (proj1 Hk' a).
     + intros q _. exact (proj2 Hk' q).
     + intros a _. exact (conj (fun b Hb => Bt a b Hb) (fun q Hq => Bt2 a q Hq)).
     + intros q _. exact (conj (fun b Hb => Br q b Hb) (fun r Hr => Br2 q r Hr)).
-    + intros a _. exact (proj2 Ht' a).
   - intros x Hx. rewrite <- (restrG_in L LR Sg x Hx). exact (proj2 (proj2 (proj2 (Fx x (Ho x Hx))))).
   - intros q Hq. rewrite <- (restrG_rin L LR Sg q Hq). exact (proj2 (proj2 (proj2 (Fr q (Hro q Hq))))).
 Qed.
@@ -477,7 +460,7 @@ Proof.
       * right. exists p. split; [ apply limgR_in; right; exists q; split; assumption | exact Hyp ].
 Qed.
 
-Lemma SemG_id : forall E F L LR DT Sg D n, DOk D n -> Drow D -> LOld n L -> LOld n LR ->
+Lemma SemG_id : forall E F L LR DT Sg D n, DOk D n -> DrowW D -> LOld n L -> LOld n LR ->
   LiveG E F L LR D DT Sg -> SemG E F L LR DT Sg n sid D n Sg.
 Proof.
   intros E F L LR DT Sg D n Hd Hrow Ho Hro HL.
@@ -585,11 +568,10 @@ Lemma LiveG_env : forall E F L LR (D D' Dd : denv) S,
   LiveG E F L LR D Dd S -> (forall a, a `in` L -> D' a = D a) -> (forall q, q `in` LR -> drk D' q = drk D q) ->
   LiveG E F L LR D' Dd S.
 Proof.
-  intros E F L LR D D' Dd S (Hs & Hq & Hb & Hn) Ea Er.
-  refine (conj _ (conj _ (conj Hb _))).
+  intros E F L LR D D' Dd S (Hs & Hq & Hb) Ea Er.
+  refine (conj _ (conj _ Hb)).
   - intros a Ha. rewrite (Ea a Ha). exact (Hs a Ha).
   - intros q Hq'. rewrite (Er q Hq'). exact (Hq q Hq').
-  - intros a Ha. rewrite (Ea a Ha). exact (Hn a Ha).
 Qed.
 
 Lemma BndL_agree : forall E F L LR S S',
@@ -602,34 +584,32 @@ Proof.
 Qed.
 
 (* A fresh type atom of sort [k] sent to [U] joins the live atoms when [U] satisfies
-   the sort, mentions only atoms the bounds allow, and is no record at a sort
-   [NN] keeps off records. *)
+   the sort and mentions only atoms the bounds allow.  [U] may be a record at the sorts
+   [Numeric] and [Quot]. *)
 Lemma LiveG_fresh : forall E F L LR (D D' DT : denv) Sg n k U,
   LOld n L -> LiveG E F L LR D DT Sg -> sat DT k U ->
   (forall b, b `in` ftv_typ U -> E b) -> (forall q, q `in` frv_typ U -> F q) ->
-  (NQ k -> forall R, U <> typ_Record R) ->
   D' (ea n) = k -> (forall a, a `in` L -> D' a = D a) -> (forall q, drk D' q = drk D q) ->
   LiveG E F (L `union` {{ ea n }}) LR D' DT (supd Sg (ea n) U).
 Proof.
-  intros E F L LR D D' DT Sg n k U Ho HL Hs HE HF HN Hk Hag Hdr.
+  intros E F L LR D D' DT Sg n k U Ho HL Hs HE HF Hk Hag Hdr.
   assert (Hne : forall a, a `in` L -> a <> ea n) by (intros a Ha E0; exact (Ho a Ha n (le_n n) E0)).
   pose proof (LiveG_agree E F L LR D DT Sg (supd Sg (ea n) U) HL
                 (fun a Ha => supd_other Sg (ea n) U a (Hne a Ha)) (fun q _ => eq_refl)) as HL1.
   pose proof (LiveG_env E F L LR D D' DT _ HL1 Hag (fun q _ => Hdr q)) as HL2.
-  destruct HL2 as (S2 & Q2 & (T2 & B2) & N2).
-  refine (conj _ (conj _ (conj (conj _ B2) _))).
+  destruct HL2 as (S2 & Q2 & (T2 & B2)).
+  refine (conj _ (conj _ (conj _ _))).
   - intros a Ha. apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (S2 a Ha) | ].
     apply AtomSetFacts.singleton_iff in Ha. subst a. rewrite supd_same, Hk. exact Hs.
   - intros q Hq. exact (Q2 q Hq).
   - intros a Ha. apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (T2 a Ha) | ].
     apply AtomSetFacts.singleton_iff in Ha. subst a. rewrite supd_same. exact (conj HE HF).
-  - intros a Ha. apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha]; [ exact (N2 a Ha) | ].
-    apply AtomSetFacts.singleton_iff in Ha. subst a. rewrite supd_same, Hk. exact HN.
+  - exact B2.
 Qed.
 
 (* A fresh type atom: the identity step to the extended environment and substitution. *)
 Lemma SemG_fresh : forall E F L LR DT D Sg n k U,
-  DOk D n -> Drow D -> LOld n L -> LOld n LR -> LiveG E F L LR D DT Sg ->
+  DOk D n -> DrowW D -> LOld n L -> LOld n LR -> LiveG E F L LR D DT Sg ->
   SemG E F L LR DT Sg n sid (upd D (ea n) k) (S n) (supd Sg (ea n) U).
 Proof.
   intros E F L LR DT D Sg n k U Hd Hrow Ho Hro HL.
@@ -692,7 +672,7 @@ Definition DoneG (E F : atom -> Prop) (L LR : atoms) (D1 : denv) (G : ctx) (e : 
 Lemma DoneG_const : forall E F L LR D1 G e D n Sg T1 c,
   (forall f, infer true (S f) D G e n = Some (sid, D, c, n, e, nil)) ->
   (c = typ_Int \/ c = typ_Float \/ c = typ_Bool \/ c = typ_Unit \/ c = typ_String) ->
-  DOk D n -> Drow D -> LOld n L -> LOld n LR -> LiveG E F L LR D D1 Sg -> teq c T1 ->
+  DOk D n -> DrowW D -> LOld n L -> LOld n LR -> LiveG E F L LR D D1 Sg -> teq c T1 ->
   DoneG E F L LR D1 G e D n Sg T1.
 Proof.
   intros E F L LR D1 G e D n Sg T1 c Hi Hc Hd Hrow Ho Hro HL Hteq.

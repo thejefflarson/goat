@@ -56,8 +56,7 @@ Proof.
   { rewrite (CIP_dom _ _ _ _ _ HC). pose proof (fresh_var_notin_dom G e). pose proof (fresh_var_notin_fv G e). fsetdec. }
   set (Sg' := supd Sg (ea n) T1). set (L' := L `union` {{ ea n }}).
   pose proof (QS_fresh Dd Gd L LR D D n Sg G k_Any T1 HQ (DOk_mono D n (S n) Hd (Nat.le_succ_diag_r n)) Hrow
-                (DOk_ea D n n Hd (le_n n)) (fun _ _ => eq_refl) (fun _ => eq_refl) (sat_any _ _) HPQ
-                (ltac:(intros [H|H]; discriminate H))) as HQ1.
+                (DOk_ea D n n Hd (le_n n)) (fun _ _ => eq_refl) (fun _ => eq_refl) (sat_any _ _) HPQ) as HQ1.
   assert (HQ2 : QS Dd ((x ~ sch_mono T1) ++ Gd) L' LR D (S n) Sg' ((x ~ sch_mono (typ_Var (ea n))) ++ G)).
   { refine (QS_bind Dd Gd L' LR D (S n) Sg' G x (typ_Var (ea n)) T1 HQ1 I _ (EvT_var_ea n) (ftv_var_fresh n L) _ I I _).
     - split; intros y Hy; simpl in Hy.
@@ -118,7 +117,7 @@ Proof.
     eapply teq_trans; [ exact Heq1 | ]. apply teq_arrow; [ apply teq_sym; exact Heq2 | apply teq_refl ]. }
   destruct (QS_unify_fresh Dd Gd Ln LRn D2 D2 n2 Sb _ k_Any T2 (apT s2 Ta) (typ_Arrow Tb (typ_Var (ea n2)))
               HQ2 (DOk_mono D2 n2 (S n2) Hd2 (Nat.le_succ_diag_r n2)) Hrow2 (DOk_ea D2 n2 n2 Hd2 (le_n n2))
-              (fun _ _ => eq_refl) (fun _ => eq_refl) (sat_any _ _) HPQ (ltac:(intros [H|H]; discriminate H))
+              (fun _ _ => eq_refl) (fun _ => eq_refl) (sat_any _ _) HPQ
               (proj1 FX1) (conj pTb I)
               (fun y Hy => limgT_lnT s2 _ _ Tb y (HX1 y Hy))
               (fun y Hy => limgR_lnR s2 _ _ Tb y (HX1' y Hy))

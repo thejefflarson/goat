@@ -2591,7 +2591,7 @@ in `GoatCompletePolyConv.v`. Kept: `ctyping` and its lemmas (`GoatCompleteCore.v
 `ctypingQ` covers, written in `typing`'s own premises: `bin_sig`, `arms_wf`, `teq`, `no_meth`, a variable's `instQ`.
 Each limit is a premise of one rule of the class, named where it is a definition: types in `PQ` (the types that
 `QT_Num`, `QT_Abs`, `QT_App`, `QT_ToFloat`, `QT_Bin`, `QT_Proj`, `QT_Restrict`, `QT_Con`, `QT_Match` and `QT_Let`
-invent), no `Bool` presence (`PresI`, inside `instQ`), `NoRecordArith` (#720), conversion by `teq` only, a `let`
+invent), no `Bool` presence (`PresI`, inside `instQ`), conversion by `teq` only, a `let`
 of a value that generalizes nothing (`NoGenLet`) and is a `QT_Let` rather than a `QT_LetMono`, and no rule for spread,
 `letrec`, a method literal, `fold` or `unfold`. `qtyping_typing` shows the class is a restriction of `typing`;
 `qtyping_ctypingQ` converts it, a `QT_Let` becoming a `CQ_Let` whose functions of the avoid-set are constant (the
@@ -2766,13 +2766,38 @@ change as giving the fresh `NQ` field atoms an image invariant in `NN`. Checked 
 `kind` on a row variable with `add_kind` and on each field type with `constrain_kind`, and never on a presence, as
 `rewrite_row` does. No Rust change. The headline list stays at 34.
 
+*As built (stage 7.10e; `GoatCompleteBind.v`, `GoatCompleteBindRow.v`, `GoatCompleteRfRows.v`, the chain from `GoatCompleteLive.v` to `GoatCompleteQAnyHead.v`).*
+Arithmetic on a record (#720) is closed: `NoRecordArith`, `NNI`, `NNL` and `NN` are gone from `qtyping`, `atyping`, `ctypingQ`,
+`instQ`, `LiveG` and the fresh-atom lemmas, so `infer_complete_records_poly`, `infer_complete_typing_records` and
+`infer_complete_typing_records_any` no longer carry them. Three things made that possible, none of them a new premise.
+(1) *`NN` is not needed once the record case takes the sorted route.* `KR` already gives an atom of sort `Numeric` or `Quot` an
+image that satisfies the sort (`KR_NQ_img`; for a record `sat` reads `rsat`, every present field satisfies the sort), and the fresh
+field atoms that `push_sort` and `rewrite_row` make at that sort get as their image the field of the record the old atom is sent to,
+which `push_sort_complete` and `rewrite_row_complete` already supply. So `Dsrt D Sg` is `DrowW D`, with `RowSort` (`Any`, `Eq`,
+`Numeric`, `Quot`; `Literal` is excluded so the row sorts stay comparable with every sort a record can push) on each row variable,
+and `pkg_bind_prop` sends an atom of sort `Any`, `Eq`, `Numeric` or `Quot` through `pkg_bind_prop_ae` (the `bind_prop0` route that
+pushes the sort onto `ftv_fld`), keeping the scalar case (`pkg_bind_prop_nl`) for `Literal` only. (2) *A `Literal` field atom pushed
+to `Quot` is bound to `Float`.* `finer_b` leaves `Literal` and `Quot` incomparable, so `push_sort` takes its third branch there
+(`sbT b typ_Float`), which `push_sort_complete` already proves complete (`quot_literal_float`). `push_sort_shape` states the shape
+(`sT sp x` is a variable or `Float`), the `cmpb` premise of `bind_prop0_sorted_complete` and `bind_row_fin_complete` on field atoms is
+gone, and `RenN`, `vren`, `lcb_ap_varF`, `ftv_renF` and `sat_ren_aux` allow `Float` as an image; `pkg_close_T`/`_R` and
+`ren_ap_T`/`_R` carry it (a closed type satisfies `pf`, `atT`, `ps` trivially). (3) *The chain drops `NR`.* `Dsrt`, `SemG`, `SemC`,
+`instQ` (`RowSorts`) and `rw_shapeW` say `DrowW` and `RowSort`; the `rewrite_row` case no longer has the fresh `NQ` field variable
+that `NN` could not give an image. `LiveG` loses its `NNL` conjunct and `LiveG_fresh`, `QS_fresh`, `Q_unify_fresh_step` and the
+fresh-atom cases lose their `NQ k -> forall R, U <> typ_Record R` premise. Residual: none for statement A. The absent-entry line
+(`GoatCompleteBindA.v`, `GoatCompleteArmA.v`, `GoatCompleteAbsPreds.v`, `GoatCompletePsAUnify.v`) is paused and keeps the narrow
+conditions under their own names (`GoatCompleteSortsA.v`: `DrowA`, `NNA`, `DsrtA`, `NRA`): its field predicate `af` reads the sort
+at `Eq`, so widening it is part of that line's own work (#756), and its `PkgA` states `DrowW` of the new environment. Checked against
+Rust: `constrain_row` and `constrain_kind` push the sort onto a record's fields and row variable, and a `Literal` atom constrained
+to `Quot` is unified with `Float`. No Rust change. The headline list stays at 34.
+
 **What is left of statement A**, in order, with rough sizes (lines of Coq; the 7.9d to 7.9i stages ran 100 to 450 lines
 a file):
 
 | Item | What it needs | Size |
 | --- | --- | ---: |
 | Spread, `Bool` presence and absent entries | The paused absent-entry line (epic #741, P4 #756): `T_Spread`, `T_SpreadL`, `teqD`'s erasure steps, `row_Maybe` in the fragment (`pf`, `PQ`, `instQ`'s `PresI`), and the 7.8l hypotheses (`side_blocks_absent` and the others) | 3,000 or more |
-| Arithmetic on a record (#720) | The unifier sends a `Numeric` or `Quot` atom to a record and pushes the sort onto its fields; `NoRecordArith` and `NNI` go. Finding 3 of the note below is fixed (W no longer sorts a presence variable); finding 2 is done as a lemma layer (stage 7.10d) and what stays narrow is `NR`, which is finding 1: `NN` and `NR` have to go together, with an image invariant for the fresh `NQ` field atoms | 1,200 or more |
+| Arithmetic on a record (#720) | Done in stage 7.10e (below): `NN`, `NNL`, `NNI` and `NoRecordArith` are gone, `Drow` is `DrowW` throughout the chain, and a `Numeric` or `Quot` atom may be sent to a record | done |
 | `letrec` (`T_Letrec`) | Done in stage 7.10a (below) | done |
 | Methods and objects (`T_Obj`, `meths_shared`) | Done in stage 7.10b as far as the fragment goes: every object literal needs `mu`, so the rest is statement B (below) | done |
 | Knots, coercions, statement B | `fold`, `unfold`, `mu`, `coerce_dec`, `unify_grp` against `T_Letrec`, and the object literal (`tie_obj` against `meths_shared`) (section 6) | 2,500 to 3,500 |
