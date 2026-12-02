@@ -348,3 +348,60 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   allow fresh unbound ids above the old limit) and reorders entries, so `eqv_rw` and the
   most-general and failure claims become statements up to `req_swap`. (5) a row variable that
   occurs in the row it meets, 89 (knot tying for variant rows). (6) presence, 10 (P4b).
+
+### As built, P4r (recursive types; knots not yet)
+
+- **Slices follow traffic.** P4a4's counters put recursive-type heads first, 1479 of the escapes
+  on the equivalence corpus, so this slice takes them: a pair with a recursive head is unified in
+  `unify_plain` and no longer escapes.
+- **What is in the fragment.** A recursive head against a constructor or another recursive head
+  is unfolded (`Ty::unfold_head`) and the unfolded pair unified, with the old assumed-pair set
+  (`Unifier::assumed`) breaking the cycle exactly as `unify_node` does: the same type, a full set
+  (`too_complex`), a pair already there (taken as equal), a new pair (budget, unfold, recurse).
+  The decisions and their order are the old code's. A variable against a recursive type is the
+  ordinary bind, whose occurs check (`occurs_plain`) now walks the recursive type's body and
+  hits where `occurs_deep` does; a hit is a knot to tie and goes to the old code.
+- **Statement changes.** `eqv` has an arm for a recursive head (neither head an unbound
+  variable): both sides unfolded to their constructors (`open_head`, which mirrors
+  `unfold_head`), compared one level down. `sound` is therefore equality of the infinite
+  unfoldings. A call's soundness claim is now `gives(final, e0, e1, a, b)`: relative to the
+  assumed pairs `e0` it started with, in every store that extends its final one, and it also
+  says the pairs it added (`e1`) hold. `lemma_rec_levels` is the induction that closes a new
+  pair. `unify_plain` and `unify_rows` thread the set through every step. With `e0` empty,
+  which is how `Unifier::unify` starts, `gives` is `sound`.
+- **Restricted to runs without a recursive type.** `Run::rec` is true when a recursive pair was
+  unfolded or met again. The most-general and refutation claims are stated for `plain && !rec`
+  only, since `apply` treats a recursive type as a constant and unfolding does not;
+  `lemma_finite_unifier`'s `teq` of the two readings needs both readings `rec_free`. Soundness
+  (`gives`), `good`, `fin`, `wf` and `now` hold of every plain run.
+- **Trusted.** `Outside::assume` and the ghost `Outside::assumed` (the unifier's set, read and
+  extended as the trait says), and `unfold_head`, an `external_body` function that returns
+  `open_head` of its argument; `subst_ty` restates `Ty::substituted` by hand (README, D5 table).
+- **Rocq correspondence, stated.** `sound` is equality of the unfoldings to every depth; Rocq's
+  `unroll_eq n` is a finite derivation of equality up to `n` unfoldings, with no coinduction
+  rule, so it implies `sound` (argued, not proved) and `sound` is larger. Types that need an
+  assumed pair to be equated, such as `μa. Int -> a` and `μb. Int -> Int -> b`, are `sound` and
+  have no `unroll_eq` derivation. That gap is the incompleteness of Coq W on recursive types
+  (issue 606), seen from the other side.
+- **Measured** (debug build, the equivalence corpus, `plain_coverage`):
+
+  | | P4a4 | P4r |
+  | --- | --- | --- |
+  | record and variant pairs reaching `unify_rows` | 1124 | 1124 |
+  | of which wholly plain | 118 | 928 |
+  | escape, recursive-type head | 1479 | 19 |
+  | escape, type variable with kinds | 897 | 897 |
+  | escape, receiver definition | 233 | 233 |
+  | row escape, labels differ | 108 | 108 |
+  | escape, type variable occurs hit | 93 | 5 |
+  | row escape, row variable occurs hit | 89 | 0 |
+  | row escape, presence | 10 | 10 |
+  | row escape, row variable constrained | 8 | 8 |
+  | escape, variant head | 6 | 0 |
+
+  The occurs-hit escapes fell with the recursive heads: most hit because the occurs check met a
+  recursive type, which it now walks.
+- **Next, by escape count.** (1) kinds on a type variable, 897 (P5). (2) receiver definitions,
+  233. (3) differing labels, 108 (`surface`, reordering). (4) the 19 recursive-head and 5 occurs-hit
+  escapes that remain, 24, not yet classified (knots to tie, P6, are the likely cause). (5) presence, 10 (P4b). (6) a row variable with
+  kinds or lacks the plain code cannot bind, 8.

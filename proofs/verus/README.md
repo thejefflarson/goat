@@ -31,7 +31,7 @@ rustup on the pod.
 
 Measured on the runner (2026-12-01, 121 verified, 0 errors; the local count is 160 after the
 plain unifier replaced the arena spike, P3 added most-generality and the occurs check, P4a
-added records, and P4a2 added row variables; the local count is 196 after P4a3 and 199 after P4a4, about 4 s of
+added records, and P4a2 added row variables; the local count is 196 after P4a3, 199 after P4a4 and 221 after P4r (recursive types), about 5 s of
 verification, not yet re-measured on the runner):
 
 | | |
@@ -85,14 +85,13 @@ old code does, with the row kind carried only to the rest of the unifier.
 (`Unifier::unify_node`, the unchanged old code) through `Outside::escape` whenever the pair
 leaves the fragment. The pair leaves it when:
 
-- either head is a recursive type;
 - the variable to bind has kinds, or the occurs check hits (which ties a knot or raises a cycle).
   The check is `occurs_plain`, verified: it walks the type through both substitutions, through
-  functions and through the fields, method flags and tail of records and variants, and answers
-  "hit" also when it meets a recursive type, or an uncertain entry, or runs past `OCCURS_WORK` nodes or
-  `OCCURS_DEPTH` levels, so "no hit" is a proof that no reading of the type ends in the
-  variable. The old `occurs_deep` also looked inside the rest; a pair that needs that goes to
-  the old code, which does it as before;
+  functions, through the body of a recursive type, and through the fields, method flags and tail
+  of records and variants, and answers "hit" also when it meets an uncertain entry, or runs past
+  `OCCURS_WORK` nodes or `OCCURS_DEPTH` levels, so "no hit" is a proof that no reading of the
+  type ends in the variable. The old `occurs_deep` also looked inside the rest; a pair that needs
+  that goes to the old code, which does it as before;
 - two records, or two variants, meet, and their rows reach a pair that is not in the fragment (row level, below):
   the rest of that pair, from that entry on, goes to `Unifier::unify_row` through
   `Outside::escape_row`, and the entries before it stay unified by the plain code;
@@ -113,24 +112,36 @@ store's bindings (each bound variable stands for what its binding stands for), a
   (`final.kinds == old.kinds`, so every sort at every trail position is as before), no id was
   handed out, and every variable the call bound was unbound and of sort `Any` before
   (`binds_only_any`);
-- if `r.plain && r.clean` (no failure was raised either): `sound(final, a, b)`, which says
+- if `r.plain && r.clean` (no failure was raised either): `gives(final, e0, e1, a, b)`, where
+  `e0` and `e1` are the set of assumed pairs (below) before and after the call. It says that in
+  every store `sf` that extends `final`, for every depth `n`, if each pair of `e0` is `eqv` at `n`
+  in `sf`, then `a` and `b` are `eqv` at `n` and so is each pair of `e1`. With `e0` empty, which
+  is the case when `Unifier::unify` starts, this is `sound(final, a, b)`, which says
   `eqv(final, a, b, n)` for every depth `n`;
-- if `r.plain`, most general: every `sg` that `respects` the old store and `unifies` the inputs
-  `respects` the final store. This holds also when a failure was raised (`too_complex`, or a
+- if `r.plain && !r.rec`, most general: every `sg` that `respects` the old store and `unifies`
+  the inputs `respects` the final store. This holds also when a failure was raised (`too_complex`, or a
   clash or arity failure, where the claim below makes it vacuous). `lemma_factors` turns it into
   the usual form: `reads(final, t, u, n)` (the final store reads `t` as the finite type `u`)
   gives `apply(sg, t) == apply(sg, u)`, so `sg` is `sg` composed with the final substitution;
-- if `r.plain && r.refuted` (a clash or an arity failure was raised): no `sg` that `respects`
-  the old store `unifies` the inputs, so there is no unifier to be more general than;
+- if `r.plain && !r.rec && r.refuted` (a clash or an arity failure was raised): no `sg` that
+  `respects` the old store `unifies` the inputs, so there is no unifier to be more general than;
 - if the old store is finite (`fin`: every type reads as a finite type, that is, no chain of
   bindings is endless and no type contains itself) and `r.plain`: the final store is finite.
   `lemma_finite_unifier` then says that two types made equal (`sound`) read as one finite
-  type.
+  type, when neither reading holds a recursive type (`rec_free`).
+
+`r.rec` says the call unfolded a recursive pair or met one again. The most-general and refutation
+claims, and `lemma_finite_unifier`'s equality of readings, are restricted to runs and readings
+without a recursive type: `apply` and `reads` treat a recursive type as a constant, and unfolding
+does not. Soundness (`gives`), `good`, `fin` and well-formedness hold of every plain run, with or
+without a recursive type.
 
 `eqv` reads each side through the substitution (`res`: follow bindings until a constructor or an
 unbound variable) and compares heads. Two functions are equal when their arguments and results
-are, to one level less; any other pair of heads is equal when it is the same type; so an unbound
-variable equals only itself. `lemma_reads_agree` links this to `teq`: if both sides also read as
+are, to one level less; a recursive type that meets a constructor or another recursive type is
+equal when the two, unfolded to their constructors (`open_head`), are equal one level less; any
+other pair of heads is equal when it is the same type; so an unbound variable equals only
+itself. `lemma_reads_agree` links this to `teq`: if both sides also read as
 finite types (`reads`, which substitutes bindings to depth `n`), those types are `teq`, which on
 this fragment is structural equality. The proof of the theorem has no assumption about the
 inputs besides existence of their variables.
@@ -154,9 +165,9 @@ What the theorem does not say:
 - Anything about a call where a pair escaped. The rest of the unifier is trusted only to keep
   the store well formed (see the table of trusted assumptions); it may rebind, change kinds and
   take ids.
-- Anything about recursive types, a row with an entry of uncertain presence (P4b), a
-  row variable that has kinds, or a type variable that has kinds (P5). Those pairs
-  escape.
+- Anything about a row with an entry of uncertain presence (P4b), a row variable that has
+  kinds, or a type variable that has kinds (P5). Those pairs escape. A variable that meets a
+  recursive type it occurs in (a knot to tie) escapes too.
 - Anything about a substitution that treats a recursive type other than as a constant:
   `apply` leaves one alone, so a substitution counts only if it does too.
 - Anything about records that line up only after reordering. `req_swap` equates `{x, y}` and
@@ -166,6 +177,47 @@ What the theorem does not say:
   calculus's `req`-closed equivalence. The most-general and failure claims are about that
   relation: a substitution that equates two records only through a swap is outside what they
   cover. Reordering, `surface` and fresh ids are not built yet (ADR 0044, "As built, P4a3").
+
+### Recursive types (P4r)
+
+A pair with a recursive type at the head is handled in `unify_plain` as the old `unify_node`
+handles it (its `(Ty::Rec(..), _)` arm, which a pair reaches only when it is not a variable
+against something):
+
+1. the two are the same type (`Assume::Same`): nothing to do, the types are equal by reflexivity;
+2. the set of assumed pairs is full (more than `MAX_UNFOLDINGS_PER_UNIFY`): `too_complex`;
+3. the pair is already assumed (`Assume::Hit`): it is being unified further up, or was, so it is
+   taken as equal;
+4. otherwise the pair is added (`Assume::New`), both heads are checked against the unfolding
+   budget (`within_budget`, else `too_complex`), unfolded to their constructors (`unfold_head`),
+   and the unfolded pair is unified by a recursive `unify_plain` call with one less fuel.
+
+The assumed set is the unifier's (`Unifier::assumed`); the proof sees it as the ghost
+`Outside::assumed`, a set of pairs of `Typ`, which `Outside::assume` reads and extends and every
+other `Outside` method that is not an escape leaves as it was. Nothing is known of it after an
+escape, which is why a run that escaped claims nothing.
+
+Soundness is coinductive, and `gives` is its guarded form. A call that hits a pair in `e0` takes
+`eqv` of the pair at level `n` from the hypothesis `hyp(sf, e0, n)`. For a new pair `p`,
+`lemma_rec_levels` shows by induction on `n` that `p` holds at every level when the unfolded call
+gives its result under `e0 ∪ {p}`: `p` at level `n + 1` is the unfolding at level `n` (the
+`eqv` arm for a recursive head consumes a level, so a hit is always one level further down than
+the pair it assumes), and the unfolding at level `n` needs `p` at level `n` only. The call's
+claim about the pairs it added (`hyp(sf, e1, n)`) is what lets a later sibling hit a pair a
+finished sibling assumed. `hyp` and `gives` quantify over every store `sf` that extends the
+call's final store, because a later call can only grow the store, and the hypothesis about the
+pairs is read in the last one.
+
+`eqv`'s recursive arm applies when neither head is an unbound variable (a recursive type against
+an unbound variable is equal only if they are the same type, as any constructor against one is).
+The plain code never meets that pair in the arm: a variable against anything goes to the bind
+step, whose occurs check now walks a recursive type's body (`occurs_plain`, `Ty::Rec`) and hits
+where the old `occurs_deep` did, so a knot to tie goes to the old code.
+
+What the proof does not cover is `Ty::unfold_head` (`external_body`, in the table of trusted
+assumptions): that it computes `open_head` of the type it reads as, which restates `Ty::substitute`
+(`subst_ty`: a binder for the variable shadows it and is not renamed, a row variable is not a type
+variable, a `Maybe` entry's presence variable is left as it is).
 
 ### Records (P4a) and rows with tails (P4a2)
 
@@ -279,7 +331,7 @@ structure of `Typ::Record` in `eqv`, `reads`, `apply`, `leaf_free` and the occur
 variant against a record or a function is a clash. `Unifier::unify_row` takes the row kind only
 for failure wording, the knot it ties and the kinds it checks, none of which a plain pair
 reaches, so `Outside::escape_row` takes `variant: bool` and passes the kind through when a pair
-escapes. Only `Rec` is `outside` now.
+escapes. No type is `outside` the fragment now (P4r): a recursive type is unfolded.
 
 What the code does that no proof checks: the flag step and the variant arm are covered by the unit
 tests in `unifier_tests.rs` and by `checker/tests/equivalence.rs`, which also covers the order of
@@ -362,6 +414,8 @@ Everything the proofs rest on beyond the Verus kernel:
 | `copy_row` | `plain.rs` (`external_body`) | `Row::clone` returns a row that reads as the original (`rw_of(r) == rw_of(*t)`), as `copy_ty` does for types |
 | `Outside::within_row_budget`, `Outside::escape_row` | `plain.rs` (trait), `unifier.rs` | `within_row_budget` leaves the store as it was. `escape_row`, which runs `Unifier::unify_row` on the rest of a row pair, leaves the store well formed (`wf`), read as of now, with `limit` no smaller; nothing else is assumed of it, as of `escape` |
 | `merge_labels`, `has_label` | `store.rs` (`external_body`) | `BTreeSet<String>`'s `contains`, `is_empty`, `clone` and `extend` return the union and the membership their specs say: `merge_labels(from, into)` is `None` when `from` has no label and otherwise holds the labels of both; `has_label` is membership. The verified `Store::inherit_lacks` and `Store::lacks_has` call them |
+| `Outside::assume`, `Outside::assumed` | `plain.rs` (trait), `unifier.rs` | `assume(a, b)` is `Same` only when `typ_of(a) == typ_of(b)` (derived `PartialEq` on `Ty`, which compares more than `typ_of` reads), `TooMany` when the set is full, `Hit` only when the pair is in the set, `New` when it was not and now is; the ghost `assumed()` is the set of pairs of `Typ` the unifier's `Assumed<Ty>` holds, and each of the other methods that is not an escape leaves it as it was. `Unifier::unify` clears the set after each top-level call, so a top-level call starts with `assumed() == {}`, which is where `gives` becomes `sound`. The set is shared with the old code (`unify_node`, `unify_through`), which adds pairs the proof does not know; a plain run that claims anything met no escape, so none of those can be in the set it started with, and the claim of a nested call is conditional on its set (`gives`), which nothing uses |
+| `unfold_head` | `plain.rs` (`external_body`) | `Ty::unfold_head` returns a type that reads as `open_head` of the original: it unfolds a recursive type once per binder stacked at its head and once more, with `Ty::substitute`, and leaves a type whose head is not a recursive type as it is. `subst_ty` restates `Ty::substituted` by hand |
 | `Outside::note_rows` | `plain.rs` (trait), `unifier.rs` | counts a record pair for the debug-only coverage statistics (`stats.rs`); it takes no store |
 | `Store::now` over the row tables | `store.rs`, the checker | the row substitution, the row kinds and the lacks table are read as they stand now, as the type tables are. `view` rolls the first two back for rendering and `view_now` restores them; `lacks` is never rolled back |
 | `Outside::entry_start`, `entry_done` | `plain.rs` (trait), `unifier.rs` | read and write the raised-failure log (`settled`, the element note); they take no store, so they cannot change it |
@@ -379,7 +433,7 @@ it, those rules hold exactly between types that are the same once functions are 
 `teq` is structural equality. Rocq's `typ_Arrow` takes one argument and `Func` takes several;
 `curry` states the correspondence once, as the arrows folded right (a function with no
 arguments reads as an arrow from `Unit`, which Rocq has no rule for: DECISION NEEDED if the
-calculus gains nullary arrows). Missing from the fragment: `mu`, bound variables, uncertain entries and
+calculus gains nullary arrows). Missing from the fragment: a knot tied (a variable bound to a type that mentions it becomes a `mu`), bound variables, uncertain entries and
 `req_swap` (`teq_rec` is there for rows in order only, with row variables rigid or bound). `sat` of `GoatDefs.v` is no longer restated: a plain call binds only variables of
 sort `Any` (`binds_only_any`), for which `sat` holds of every type. The restatement is by hand;
 nothing checks it against Rocq. ADR 0044's amendment requires that the audit be redone, by
@@ -391,7 +445,10 @@ it restates; the table below is what the reviewer checks.
 | `teq` (`plain.rs`) | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow`, `teq_rec` (`goat.ott`) | structural equality on the fragment; reflexivity on variables; a record is equal to one with the same fields in the same order |
 | `curry` (`plain.rs`) | `typ_Arrow` | the n-ary `Func` of `Typ` as Rocq's arrows folded right; a nullary function is an arrow from `Unit` |
 | `res`, `res_k`, `is_stuck` | `tsub` (`GoatDefs.v`), followed to a fixed point | the end of a chain of bindings; a chain that never ends is `None`, where `tsub` is total |
-| `eqv`, `eqv_args`, `sound` | `teq` under `tsub` | two types read through the substitution agree to every depth (records through `eqv_rw`); a chain with no end agrees with anything |
+| `eqv`, `eqv_args`, `sound` | `teq` under `tsub`, `unroll_eq` (`GoatDefs.v`) | two types read through the substitution agree to every depth (records through `eqv_rw`); a chain with no end agrees with anything. A recursive head against a constructor or another recursive head is replaced by its unfolding, one level down (`unroll_eq`'s `UE_unfold`, `UE_fold` and its congruence rules, each unfolding paid for by a level). `sound` is equality of the possibly infinite unfoldings, to every depth, so it contains `unroll_eq n` for every `n` (a derivation of `unroll_eq` is a finite unfolding that the two types share) and is larger: `unroll_eq` has no coinduction rule, so two types that only an assumed pair can equate (`μa. Int -> a` and `μb. Int -> Int -> b`) are `sound` and not `unroll_eq`. That inclusion is argued, not proved; Rocq's incompleteness on recursive types is the issue it inherits |
+| `subst_ty`, `subst_args`, `subst_rw`, `unf`, `stacked`, `unf_k`, `open_head` (`plain.rs`) | `open_typ`, `unroll` (`goat.ott`, `GoatDefs.v`) | the unfolding `μv. B` to `B[v := μv. B]` with a named binder (`open_typ 0 (typ_Mu B) B` with a de Bruijn index); a binder for `v` shadows `v` and is not renamed, as `Ty::substitute` does it (Rocq's indices need no renaming). `open_head` unfolds to a constructor, as `Ty::unfold_head` does; a vacuous `μv. v` stays folded |
+| `hyp`, `gives`, `gives_rw` (`plain.rs`) | none (the algorithm's assumed set) | the pairs the unifier assumed hold to `n` levels, and a call that took them as given, in every extension of its store, makes its two types hold to `n` levels and the pairs it added hold to `n` levels. With no pair assumed this is `sound` |
+| `rec_free`, `rec_free_rw` (`plain.rs`) | none | the type holds no recursive type; `lemma_reads_agree` and `lemma_finite_unifier` need it of the readings, since `reads` leaves a recursive type as a constant and `eqv` unfolds it |
 | `reads`, `reads_args` | `tsub` | a type read as a finite type to depth `n` (records through `reads_rw`); `lemma_reads_agree` ties it to `teq` |
 | `extends`, `good`, `binds_only_any` | `tsub`, `rsub` growing; `dsort`, `rk_sort`, `rk_lacks` (`GoatDefs.v`) | both substitutions only grow, every label a row variable lacked it still lacks (`lacks_grow`), and the type and row variables bound had sort `Any` |
 | `Sub`, `Subst`, `apply` (`plain.rs`) | `tsub`, `rsub` (`GoatDefs.v`) | a substitution as a pair of maps, from type variables to types and from row variables to rows, applied once; a recursive type is a constant, where `tsub` goes inside; a variant is applied through its row as a record is |
