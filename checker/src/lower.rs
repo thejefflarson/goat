@@ -1963,7 +1963,7 @@ impl Lower {
         let message = match payload {
             Ty::Unit => return,
             Ty::Record(row)
-                if row.fields().count() > 1 && crate::infer::field_of(row, "0").is_some() =>
+                if row.fields().count() > 1 && crate::ty::field_of(row, "0").is_some() =>
             {
                 let n = row.fields().count();
                 let dots = vec!["…"; n].join(", ");

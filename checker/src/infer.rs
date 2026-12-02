@@ -33,9 +33,12 @@ use crate::hir::{
     BinOp, Builtin, ContractBinding, Expr, ExprId, ExprKind, Interactive, MatchArm, PatternPayload,
     Span, Symbol,
 };
-use crate::kinds::{Kind, Kinds, Offender, Violation, is_list_tag};
+use crate::kinds::{Kind, Kinds, Offender, Violation, ViolationMessage, is_list_tag};
 use crate::lower::{DotCall, SELF_NAME, Take};
-use crate::ty::{self, ABSENT, Group, METHOD, PLAIN, PRESENT, Row, Scheme, Ty, TypeVar};
+use crate::ty::{
+    self, ABSENT, Group, METHOD, PLAIN, PRESENT, Row, Scheme, Ty, TypeVar, field_of, subst_row,
+    subst_vars,
+};
 use crate::vocab::{Vocab, list};
 use goat_unify::budget::{Assumed, Budget, Knots, MAX_UNFOLDED_DEPTH, MAX_UNFOLDINGS_PER_UNIFY};
 use goat_unify::table::Table;
@@ -5740,36 +5743,6 @@ fn row_after(row: &Row, n: usize) -> Row {
     }
 }
 
-pub(crate) fn field_of<'a>(row: &'a Row, label: &str) -> Option<&'a Ty> {
-    match row {
-        Row::Extend {
-            label: l,
-            field,
-            rest,
-            ..
-        } => {
-            if l == label {
-                Some(field)
-            } else {
-                field_of(rest, label)
-            }
-        }
-        Row::Maybe {
-            label: l,
-            field,
-            rest,
-            ..
-        } => {
-            if l == label {
-                Some(field)
-            } else {
-                field_of(rest, label)
-            }
-        }
-        Row::Var(_) | Row::Empty => None,
-    }
-}
-
 fn tag_list(tags: &[String], conjunction: &str) -> String {
     let quoted: Vec<String> = tags.iter().map(|t| format!("`{t}`")).collect();
     match quoted.as_slice() {
@@ -5821,56 +5794,6 @@ fn has_open_entry(ty: &Ty, vars: &BTreeSet<TypeVar>) -> bool {
         Ty::Record(row) | Ty::Variant(row) => in_row(row, vars),
         Ty::Rec(_, body) => has_open_entry(body, vars),
         _ => false,
-    }
-}
-
-pub(crate) fn subst_vars(ty: &Ty, mapping: &HashMap<TypeVar, TypeVar>) -> Ty {
-    match ty {
-        Ty::Var(v) => Ty::Var(mapping.get(v).copied().unwrap_or(*v)),
-        Ty::Func(args, ret) => Ty::Func(
-            args.iter().map(|a| subst_vars(a, mapping)).collect(),
-            Arc::new(subst_vars(ret, mapping)),
-        ),
-        Ty::Record(row) => Ty::Record(subst_row(row, mapping)),
-        Ty::Variant(row) => Ty::Variant(subst_row(row, mapping)),
-        Ty::Rec(binder, body) => Ty::Rec(
-            mapping.get(binder).copied().unwrap_or(*binder),
-            Arc::new(subst_vars(body, mapping)),
-        ),
-        other => other.clone(),
-    }
-}
-
-fn subst_row(row: &Row, mapping: &HashMap<TypeVar, TypeVar>) -> Row {
-    match row {
-        Row::Empty => Row::Empty,
-        Row::Var(v) => Row::Var(mapping.get(v).copied().unwrap_or(*v)),
-        Row::Extend {
-            label,
-            field,
-            method,
-            at,
-            rest,
-        } => Row::Extend {
-            label: label.clone(),
-            field: Arc::new(subst_vars(field, mapping)),
-            method: Arc::new(subst_vars(method, mapping)),
-            at: *at,
-            rest: Arc::new(subst_row(rest, mapping)),
-        },
-        Row::Maybe {
-            label,
-            pres,
-            field,
-            method,
-            rest,
-        } => Row::Maybe {
-            label: label.clone(),
-            pres: mapping.get(pres).copied().unwrap_or(*pres),
-            field: Arc::new(subst_vars(field, mapping)),
-            method: Arc::new(subst_vars(method, mapping)),
-            rest: Arc::new(subst_row(rest, mapping)),
-        },
     }
 }
 
