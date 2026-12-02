@@ -29,8 +29,9 @@ manual dispatch. Any other PR skips the work and reports success, so the check c
 There is no schedule. The Verus release is cached on the hash of `PINS`; the rustc comes from
 rustup on the pod.
 
-Measured on the runner (2026-12-01, 121 verified, 0 errors; the local count is 110 after the
-plain unifier replaced the arena spike, not yet re-measured on the runner):
+Measured on the runner (2026-12-01, 121 verified, 0 errors; the local count is 140 after the
+plain unifier replaced the arena spike and P3 added most-generality and the occurs check, 2.7 s
+of verification, not yet re-measured on the runner):
 
 | | |
 | --- | --- |
@@ -81,12 +82,21 @@ wrapped at 2^32 before.
 leaves the fragment. The pair leaves it when:
 
 - either head is a record, a variant or a recursive type;
-- the variable to bind has kinds, or the occurs check hits (which ties a knot or raises a cycle);
+- the variable to bind has kinds, or the occurs check hits (which ties a knot or raises a cycle).
+  The check is `occurs_plain`, verified: it walks the type through the substitution and through
+  functions, and answers "hit" also when it meets a record, variant or recursive type, or runs
+  past `OCCURS_WORK` nodes or `OCCURS_DEPTH` levels, so "no hit" is a proof that no reading of
+  the type ends in the variable. The old `occurs_deep` also looked inside records; a pair that
+  needs that goes to the old code, which does it as before;
 - a receiver variable is being defined (`self_defs` is not empty);
 - the recursion is 256 deep (the rest of the unifier restarts it).
 
 Theorem, for a call `unify_plain(store, out, a, b, fuel)` whose inputs mention only variables
-that exist (`typ_below(typ_of(a), limit)`):
+that exist (`typ_below(typ_of(a), limit)`). Below, `sg` ranges over every substitution
+(`Subst`, a map from variables to types), `apply(sg, t)` is `t` with its variables replaced
+(a record, variant or recursive type is left alone), `respects(sg, s)` says `sg` extends the
+store's bindings (each bound variable stands for what its binding stands for), and
+`unifies(sg, a, b)` says `teq(apply(sg, a), apply(sg, b))`:
 
 - always: the store stays well formed (`wf`) and read as of now (`now`), and no id is lost
   (`limit` does not shrink);
@@ -96,7 +106,18 @@ that exist (`typ_below(typ_of(a), limit)`):
   handed out, and every variable the call bound was unbound and of sort `Any` before
   (`binds_only_any`);
 - if `r.plain && r.clean` (no failure was raised either): `sound(final, a, b)`, which says
-  `eqv(final, a, b, n)` for every depth `n`.
+  `eqv(final, a, b, n)` for every depth `n`;
+- if `r.plain`, most general: every `sg` that `respects` the old store and `unifies` the inputs
+  `respects` the final store. This holds also when a failure was raised (`too_complex`, or a
+  clash or arity failure, where the claim below makes it vacuous). `lemma_factors` turns it into
+  the usual form: `reads(final, t, u, n)` (the final store reads `t` as the finite type `u`)
+  gives `apply(sg, t) == apply(sg, u)`, so `sg` is `sg` composed with the final substitution;
+- if `r.plain && r.refuted` (a clash or an arity failure was raised): no `sg` that `respects`
+  the old store `unifies` the inputs, so there is no unifier to be more general than;
+- if the old store is finite (`fin`: every type reads as a finite type, that is, no chain of
+  bindings is endless and no type contains itself) and `r.plain`: the final store is finite.
+  `lemma_finite_unifier` then says that two types made equal (`sound`) read as one finite
+  type.
 
 `eqv` reads each side through the substitution (`res`: follow bindings until a constructor or an
 unbound variable) and compares heads. Two functions are equal when their arguments and results
@@ -109,20 +130,26 @@ inputs besides existence of their variables.
 The core lemmas are `lemma_eqv_ext` (readings that agree keep agreeing when bindings are
 added, which is what lets the second recursive call not undo the first), `lemma_bind_sound`
 (binding the unbound variable one side reads as, to the head of the other side, makes the two
-read the same), and `lemma_func_sound`.
+read the same), and `lemma_func_sound`. For most-generality, `lemma_apply_res` (a substitution
+that extends the store treats a type as it treats its head), `lemma_func_unifies` (one that
+makes two functions the same makes their parts the same) and `lemma_clash`. For finiteness,
+`lemma_fin_bind`: binding a variable to a type that no finite reading ends in the variable
+(`occ_free`, which `occurs_plain` proves) keeps every type finite.
 
-What `sound` does not say:
+What the theorem does not say:
 
-- That the types are finite. A chain of bindings that never ends reads as any type
-  (`res` is `None`, and `eqv` is true), and `reads` is then false on both sides. The occurs check
-  keeps real stores free of such chains, but this proof does not use it. Finiteness needs the
-  occurs check to be verified (P5).
+- That the types are finite unless the old store is. A chain of bindings that never ends reads
+  as any type (`res` is `None`, and `eqv` is true), and `reads` is then false on both sides.
+  The theorem is conditional: `fin(old)` gives `fin(final)`. That `fin` holds when a top-level
+  unification starts is trusted (see the table): the old code's occurs check and knot tying
+  keep it, and a plain call, which this crate proves, cannot break it.
 - Anything about a call where a pair escaped. The rest of the unifier is trusted only to keep
   the store well formed (see the table of trusted assumptions); it may rebind, change kinds and
   take ids.
 - Anything about records, variants, recursive types, rows or presence (P4), or about a variable
   that has kinds (P5). Those pairs escape.
-- That the result is the most general substitution.
+- Anything about a substitution that treats a record, variant or recursive type other than as
+  a constant: `apply` leaves one alone, so a substitution counts only if it does too.
 
 The rest of the unifier is not called when a pair is plain, so a plain call raises only the
 failures `unify_plain` itself raises (`clash`, `arity`, `too_complex`). The unit tests in
@@ -196,8 +223,9 @@ Everything the proofs rest on beyond the Verus kernel:
 | `#[verifier::external_derive]` on `Ty`, `Row`, `Origin`, `Kinds`, `Span`, `FileId`, `Marks` | `ty.rs`, `kinds.rs`, `span.rs`, `store.rs` | the derived `Clone`, `PartialEq`, `Hash` and `Debug` are ordinary Rust and carry no spec; the proofs never call them on `Ty` or `Row`. `Table::remove` relies on `V::clone` only through vstd's `cloned` |
 | `Table::iter`, `Default for Table`, `Default for Store` | `table.rs`, `store.rs` (outside `verus!`) | unverified; `iter` reads through `get` |
 | `copy_ty` | `plain.rs` (`external_body`) | `Ty::clone` returns a type that reads as the original (`typ_of(r) == typ_of(*t)`); the derived `Clone` copies every field |
-| `Outside` and its implementation `Rest` | `plain.rs` (trait), `unifier.rs` (outside `verus!`) | `within_budget`, `occurs`, `too_complex`, `clash` and `arity` leave the store as it was (`Rest::with` swaps it in for the call and swaps it back). `escape`, which runs the old `unify_node`, leaves the store well formed (`wf`), read as of now, with `limit` no smaller. Nothing else is assumed of `escape`: it may rebind a variable, change kinds, or take ids, so a call that escaped claims no soundness |
-| entry preconditions | `Unifier::unify_ty`, the checker | the types handed to `unify` mention only variables that exist (`typ_below`), the checker's own writes through `Store::bind_ty`, `bind_row`, `set_kinds`, `set_row_kinds`, `define_self` and `ban_labels` meet those operations' `requires` (a variable below `limit`, a stored type whose variables exist, a conflict-free kind set), and `Store::now` holds while the checker unifies (`view` is used to render messages, then `view_now`). Rust does not check a `requires` when unverified code calls it |
+| `Outside` and its implementation `Rest` | `plain.rs` (trait), `unifier.rs` (outside `verus!`) | `within_budget`, `too_complex`, `clash` and `arity` leave the store as it was (`Rest::with` swaps it in for the call and swaps it back). `escape`, which runs the old `unify_node`, leaves the store well formed (`wf`), read as of now, with `limit` no smaller. Nothing else is assumed of `escape`: it may rebind a variable, change kinds, or take ids, so a call that escaped claims no soundness |
+| finite store at entry | `Unifier::unify_ty`, the checker | the store is finite (`fin`) when a top-level unification starts. A plain call keeps it (proved), the old code is trusted to keep it with its occurs check and knot tying, and the checker's own `bind_ty` calls are trusted to bind only where the occurs check passed. The theorem is an implication, so a store that is not finite voids only the finiteness claim, not the other claims |
+| entry preconditions | `Unifier::unify_ty`, the checker | the types handed to `unify` mention only variables that exist (`typ_below`), the checker's own writes through `Store::bind_ty`, `bind_row`, `set_kinds`, `set_row_kinds`, `define_self` and `ban_labels` meet those operations' `requires` (a variable below `limit`, a stored type whose variables exist, a conflict-free kind set), and `Store::now` holds while the checker unifies (`view` is used to render messages, then `view_now`). Rust does not check a `requires` when unverified code calls it. An entry check in `unify_ty` would not retire this: Verus cannot see `unify_ty`, so the check would stand on an unverified walk of the type (records and rows included) paid on every call, for no gain in what is proved |
 | the rest of `Unifier` | `unifier.rs` | unverified. The checker no longer writes the store except through the `Store` operations above (`DerefMut` is gone), so `wf` cannot be bypassed by a direct field write, but the operations' preconditions are the caller's |
 | the abstraction map | `store.rs` | restates `typ` and `row` of `goat.ott` by hand (table below); nothing machine-checks it against Rocq |
 
@@ -224,6 +252,10 @@ it restates; the table below is what the reviewer checks.
 | `eqv`, `eqv_args`, `sound` | `teq` under `tsub` | two types read through the substitution agree to every depth; a chain with no end agrees with anything |
 | `reads`, `reads_args` | `tsub` | a type read as a finite type to depth `n`; `lemma_reads_agree` ties it to `teq` |
 | `extends`, `good`, `binds_only_any` | `tsub` growing; `dsort` (`GoatDefs.v`) | the substitution only grows; the variables bound had sort `Any` |
+| `Subst`, `apply` (`plain.rs`) | `tsub` (`GoatDefs.v`) | a substitution as a map from variables to types, applied once; a record, variant or recursive type is a constant, where `tsub` goes inside |
+| `unifies`, `respects` | `tsub`, `teq` | the substitution makes the two types `teq`; it extends the store's bindings. No Rocq statement of most-generality for the plain fragment exists to compare with (`GoatCompleteUnify.v` has the Rocq W's) |
+| `fin`, `has_reading`, `occ_free`, `leaf_free`, `rebinds` | `Ftv_typ` and `tsub` terminating | every type reads as a finite type; no finite reading of a type ends in a variable; the store differs in one bound variable |
+| `occurs_plain` (code) | `Ftv_typ` (occurs check) | the verified plain occurs check; `false` implies `occ_free` |
 | `Typ`, `Rw` (`store.rs`) | `typ`, `row` (`Goat_ott.v`) | a function keeps its arguments together (Rocq curries); `Variant` has no Rocq constructor (Rocq models tags with `typ_Grp`); a `mu` binder is a named variable (Rocq uses `typ_Bvar`); `Float`, `Bool`, `Unit`, `String` are `typ_Float`, `typ_Bool`, `typ_Unit`, `typ_String` |
 | `typ_of`, `args_of`, `rw_of` | `typ_Var`, `typ_Arrow`, `typ_Record`, `typ_Mu`, `row_Empty`, `row_Var`, `row_Ext`, `row_Maybe` | an `Extend` entry's method flag is erased (ADR 0034); a `Maybe` entry's presence variable becomes `row_Maybe`'s first type, as a `typ_Var`; `Origin` is dropped |
 | `typ_below`, `rw_below` | `Ftv_typ`, `Frv_typ` (`GoatDefs.v`), bounded | every variable a type mentions, binders and row variables included, is below a bound: the support of the type lies inside the variables that exist |
