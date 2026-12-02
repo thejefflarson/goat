@@ -456,3 +456,51 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   reordering). (3) kinds on a type variable against a type with parts, 82. (4) the 19
   recursive-head and 5 occurs-hit escapes. (5) presence, 10 (P4b). (6) a row variable with kinds
   or lacks the plain code cannot bind, 8.
+
+### As built, P6a (receivers: escape only at a receiver variable)
+
+- **Why a receiver definition escaped everything.** `Store::self_defs` maps a receiver variable
+  to the record it stands for, and `Unifier::unify_selves` unifies through that record instead of
+  binding the variable (ADR 0034, decision 2). `unify_plain` did not know which pairs that
+  touched, so it handed every pair to the old code while `self_defs` was not empty. Reading the
+  old code showed the receiver matters at one place only: `unify_node`'s first step, where a head
+  is a receiver variable. Its occurs check (`occurs_in`) and kinds step (`add_kind`) treat a
+  receiver variable as an unbound variable, as the plain code does.
+- **Decision: escape where either head is a receiver variable.** `unify_plain` checks the two
+  heads, after following bindings, with `Store::is_receiver` (verified to read `self_defs`), and
+  escapes the pair untouched. Every other pair is unified as before, so a program that defines a
+  receiver keeps the rest of its pairs on the verified path, and a receiver inside a function or
+  a record field escapes at that field only.
+- **What is verified.** No new theorem: the soundness, most-general and finiteness claims are
+  unchanged and hold of every plain run, because the abstraction map ignores `self_defs` and a
+  receiver variable is an ordinary unbound variable to it. The verified fact is
+  `is_receiver`'s postcondition; that escaping at it reproduces the old code is the equivalence
+  gate's job.
+- **Rocq.** `T_Obj` types an object literal against a shared receiver type (`meths_shared`), and
+  Phase 7 puts it in statement B, since every typing goes through a recursive type
+  (`GoatCompleteQObj.v`). A receiver variable has no counterpart in the calculus; it is the
+  algorithm's name for that shared type while the literal is open.
+- **Trusted.** Nothing new.
+- **Not done.** `unify_selves` itself (unifying through the definition under the shared-receiver
+  rule), knots and the method slots. Verifying them needs the receiver in the abstraction, which
+  is a calculus-level decision.
+- **Measured** (debug build, the equivalence corpus, `plain_coverage`):
+
+  | | P5 | P6a |
+  | --- | --- | --- |
+  | record and variant pairs reaching `unify_rows` | 1124 | 1167 |
+  | of which wholly plain | 990 | 1029 |
+  | escape, receiver definition | 233 | 29 |
+  | row escape, labels differ | 108 | 112 |
+  | escape, type variable with kinds | 82 | 82 |
+  | escape, recursive-type head | 19 | 23 |
+  | row escape, presence | 10 | 10 |
+  | row escape, row variable constrained | 8 | 8 |
+  | escape, type variable occurs hit | 5 | 5 |
+
+  Pairs that used to hide behind the receiver now reach the plain code and the counters behind
+  it, so labels differ and recursive heads each rose by a few.
+- **Next, by escape count.** (1) differing labels, 112 (`surface`, reordering). (2) kinds on a
+  type variable against a type with parts, 82. (3) the 29 receiver-head escapes (`unify_selves`).
+  (4) the 23 recursive-head and 5 occurs-hit escapes. (5) presence, 10 (P4b). (6) a row variable
+  with kinds or lacks, 8.

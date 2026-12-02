@@ -31,7 +31,7 @@ rustup on the pod.
 
 Measured on the runner (2026-12-01, 121 verified, 0 errors; the local count is 160 after the
 plain unifier replaced the arena spike, P3 added most-generality and the occurs check, P4a
-added records, and P4a2 added row variables; the local count is 196 after P4a3, 199 after P4a4, 221 after P4r (recursive types) and 242 after P5 (sorts), about 6 s of
+added records, and P4a2 added row variables; the local count is 196 after P4a3, 199 after P4a4, 221 after P4r (recursive types) and 242 after P5 (sorts) and 243 after P6a (receivers), about 6 s of
 verification, not yet re-measured on the runner):
 
 | | |
@@ -97,7 +97,7 @@ leaves the fragment. The pair leaves it when:
 - two records, or two variants, meet, and their rows reach a pair that is not in the fragment (row level, below):
   the rest of that pair, from that entry on, goes to `Unifier::unify_row` through
   `Outside::escape_row`, and the entries before it stay unified by the plain code;
-- a receiver variable is being defined (`self_defs` is not empty);
+- either side's head is a receiver variable (P6a, "Receivers" below);
 - the recursion is 256 deep (the rest of the unifier restarts it).
 
 Theorem, for a call `unify_plain(store, out, a, b, fuel)` whose inputs mention only variables
@@ -410,6 +410,35 @@ as the old `unify_ty` for every pair it keeps (the swap that binds the newer var
 older, the budget check before the occurs check before the kinds check, the argument pairs
 unified as `(b_i, a_i)`, then the result), and a pair it does not keep reaches the old code
 whole. `checker/tests/equivalence.rs` is the gate for that claim.
+
+### Receivers (P6a)
+
+While a record literal with methods is inferred, `Store::self_defs` maps a receiver variable to the
+record it stands for. The unifier never binds such a variable: `Unifier::unify_selves` unifies the
+record instead (ADR 0034, decision 2). Until P6a, any non-empty `self_defs` sent every pair to the
+old code, although the plain steps differ from the old ones only where a receiver variable is met.
+`unify_plain` now escapes only when the head of either side (after following bindings) is a
+receiver variable (`Store::is_receiver`, which `ensures` it reads `self_defs`). A pair that never
+meets one, such as `Int` against `Int` or a variable against a function, stays plain while a
+receiver is being defined; a receiver met inside a function or a record field escapes at that pair
+only, and its siblings stay plain.
+
+What the theorem says about receivers: nothing. The abstraction map (`Store` to the calculus)
+ignores `self_defs`, so a receiver variable is an ordinary unbound variable to every claim, and
+the plain steps stay sound whether or not a step is taken on one. The escape is there for
+agreement with the old code, which unifies a receiver through its record. That agreement is
+covered by the equivalence gate and the unit tests, not by a proof. Neither the occurs check nor
+the kinds step looks inside `self_defs`, in the plain code or the old: `occurs_in` and
+`push_kinds` meet a receiver variable only as an unbound variable, so a bind of `x` to a type that
+mentions one is the same bind in both.
+
+In the calculus, `T_Obj` types a literal whose methods all share one receiver type `Rs`
+(`meths_shared`), and the receiver holds the method's own entry, so every typing of an object
+literal goes through a recursive type; Phase 7 left it to statement B (`GoatCompleteQObj.v`:
+`meths_flat` is the version without unrolling, and no literal with a method field satisfies it).
+A receiver variable has no counterpart in the calculus: it is the algorithm's name for `Rs` while
+the literal is open. So `unify_selves` is not verified, and nothing here says anything about it.
+It is the next step (P6b), together with knots and the `(r.f)(x)` slots.
 
 ## The store and its invariant (P1)
 
