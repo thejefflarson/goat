@@ -189,3 +189,4 @@ GoatGroupBody.v
 GoatGroupRename.v
 GoatGroupLetrec.v
 GoatGroupDen.v
+GoatGroupWiden.v
