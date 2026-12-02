@@ -2728,13 +2728,32 @@ proved: that two `pf` types that are `unroll_eq` are `teq`, which would make `me
 bisimulation argument through `mu`). No W gap: W is not asked anything inside the fragment. Size: 129 lines in the
 new file, about 15 in the two extended ones. The headline list stays at 34.
 
+*As built (stage 7.10c; `GoatInfer.v`, `GoatInferUnify.v`, `GoatCompleteBind.v`, `GoatCompleteBindRow.v`,
+`GoatCompleteRfRows.v`, `GoatCompleteAbsPreds.v`).* Finding 3 of the #720 note is fixed in W. `ftv_fld` and `frv_fld`
+(and their `_row` forms) are the variables of a type's fields: `ftv_typ` and `frv_typ` without the presences of
+`row_Maybe` entries. `ftv_live_row` and `frv_live_row` drop the presence too, so `bind_prop0` pushes a sort onto the
+variables of the fields it reaches and never onto a presence variable, and `bind_row_fin` and `bind_row0` push over
+`ftv_fld_row` and `frv_fld_row`. This is what Rust does: `constrain_row` sorts the field type and never the presence.
+What it changes in the proofs: `frld`'s `row_Maybe` clause loses its two presence conjuncts (`sat D1 k (apT S P)`,
+which was false for `P = Unit` at any sort that `Unit` fails, and `fld D1 S k P`), keeping the one that says an entry
+`S` makes absent still has a field that satisfies the sort; `sat_ren_aux` and `sat_reach_aux` quantify over `ftv_fld`
+and `frv_fld`; `ps_fld` holds at every sort, not only `Any` and `Eq`; `na_live_mut` reads `ftv_live T = ftv_fld T`;
+`bind_row_fin_complete` and `bind_row_core_complete` ask the row-tail sort over `frv_fld_row` (`frv_fld_vren_in` carries
+a row variable back through a renaming). The hypotheses `cmpb` and `old` stay over all of `ftv_row` and `frv_row`, which
+is stronger than needed. Not done: `NN`, `Drow` and `NoRecordArith` are unchanged, so the model still sends no `Numeric`
+atom to a record; findings 1 and 2 stand. The witness is in `checker/tests/presence_sort.rs`. It is not in the
+differential corpus: the reader skips arithmetic on non-primitive operands, and `p + p` on an open record is one. The Coq
+side is `GoatInferPresence.v`: `presence_not_live` and `push_sort_leaves_presence` show that the list `bind_prop0` pushes
+a sort onto holds no presence variable and that `push_sort` leaves such a variable alone (atoms are opaque, so
+`bind_prop0` cannot be evaluated on the witness). The headline list stays at 34.
+
 **What is left of statement A**, in order, with rough sizes (lines of Coq; the 7.9d to 7.9i stages ran 100 to 450 lines
 a file):
 
 | Item | What it needs | Size |
 | --- | --- | ---: |
 | Spread, `Bool` presence and absent entries | The paused absent-entry line (epic #741, P4 #756): `T_Spread`, `T_SpreadL`, `teqD`'s erasure steps, `row_Maybe` in the fragment (`pf`, `PQ`, `instQ`'s `PresI`), and the 7.8l hypotheses (`side_blocks_absent` and the others) | 3,000 or more |
-| Arithmetic on a record (#720) | The unifier sends a `Numeric` or `Quot` atom to a record and pushes the sort onto its fields and presence variables; `NoRecordArith` and `NNI` go. Scoped in the note below the table: not started, larger than 800 lines | 1,500 or more |
+| Arithmetic on a record (#720) | The unifier sends a `Numeric` or `Quot` atom to a record and pushes the sort onto its fields; `NoRecordArith` and `NNI` go. Finding 3 of the note below is fixed (W no longer sorts a presence variable); findings 1 and 2 remain | 1,200 or more |
 | `letrec` (`T_Letrec`) | Done in stage 7.10a (below) | done |
 | Methods and objects (`T_Obj`, `meths_shared`) | Done in stage 7.10b as far as the fragment goes: every object literal needs `mu`, so the rest is statement B (below) | done |
 | Knots, coercions, statement B | `fold`, `unfold`, `mu`, `coerce_dec`, `unify_grp` against `T_Letrec`, and the object literal (`tie_obj` against `meths_shared`) (section 6) | 2,500 to 3,500 |
@@ -2756,20 +2775,22 @@ code, before any proof is written.
    atom to a fresh row variable of sort `Numeric` (or `Quot`). `Drow`, `RowSorts` and `Drow_rupd`
    admit only `Any` and `Eq` row sorts, so every one of the 80 uses of `Drow` and `RowSorts` in 20
    files changes with them, and so does the `rk_join` case in `rewrite_row`.
-3. *W and the calculus disagree on a record with a presence variable.* `bind_prop0` and
-   `bind_row_fin` push the sort onto `ftv_live`, which for `row_Maybe l P T R` includes the
-   presence variable `P` when `P` is not already absent. A `Numeric` atom bound to such a record
-   therefore gives `P` sort `Numeric`, and `P` can then be bound only to `Unit` or `Bool`, neither
-   of which is `Numeric`, so W rejects. The calculus accepts it: `rsat` for `row_Maybe` asks
-   `P = Bool \/ sat D k T`, which reads the field and never `P`'s own sort. This is the same
-   absent-entry line the first row of the table covers, so a slice that closes `#720` for rows
-   without presence variables and leaves `NoRecordArith` for the rest is the most this item can
-   do before that line resumes. The Rust checker is not changed here; whether it pushes sorts onto
-   presence variables the same way is for the differential run to settle.
+3. *W and the calculus disagreed on a record with a presence variable. Fixed (stage 7.10c,
+   below).* `bind_prop0` and `bind_row_fin` pushed the sort onto `ftv_live`, which for
+   `row_Maybe l P T R` included the presence variable `P` when `P` was not already absent. A
+   `Numeric` atom bound to such a record therefore gave `P` sort `Numeric`, and `P` could then be
+   bound only to `Unit` or `Bool`, neither of which is `Numeric`, so W rejected. The calculus
+   accepts it: `rsat` for `row_Maybe` asks `P = Bool \/ sat D k T`, which reads the field and
+   never `P`'s own sort, and the Rust checker never puts a sort on a presence variable
+   (`constrain_row` in `unify/src/unifier.rs`). The witness `f = program(p) do a = p + p; b = p.x;
+   if true then p else {x: 1} done done` checks in Rust with `f : ({x: Int}) -> {x: Int}`.
 
 A first slice, if taken: records whose rows are closed (`row_Ext` and `row_Empty` only) with `NN`
 weakened to "an `NQ` atom is sent to no record with a row variable", `NoRecordArith` and `NNI`
-weakened to the same. It still needs finding 1 and the fresh-atom clause, but not finding 2.
+weakened to the same. It still needs finding 1 and the fresh-atom clause. The architect's review
+of this note adds that the closed-row slice still needs finding 2 (widening `Drow` to `Numeric`
+and `Quot` row sorts), so the slice is no cheaper than the note first said; with finding 3 fixed,
+findings 1 and 2 are what stand between the model and `#720`.
 
 ## 5. Staged PR plan
 

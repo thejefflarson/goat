@@ -118,6 +118,29 @@ Proof.
     apply AtomSetFacts.singleton_iff in Hp. subst p. exists q. split; [ exact Hq | exact E ].
 Qed.
 
+Lemma frv_fld_vren_in : forall s, vren s ->
+  (forall T p, p `in` frv_fld (apT s T) -> exists q, q `in` frv_fld T /\ sR s q = row_Var p) /\
+  (forall R p, p `in` frv_fld_row (apR s R) -> exists q, q `in` frv_fld_row R /\ sR s q = row_Var p).
+Proof.
+  intros s [Hs Hr]. unfold apT, apR. apply typ_row_mutind; simpl;
+    try (intros; exfalso; fsetdec).
+  - intros A IHA B IHB p H. apply AtomSetFacts.union_iff in H as [H|H];
+      [ destruct (IHA p H) as (q & Hq & E); exists q; split; [ fsetdec | exact E ]
+      | destruct (IHB p H) as (q & Hq & E); exists q; split; [ fsetdec | exact E ] ].
+  - intros R IH p H. exact (IH p H).
+  - intros a p H. destruct (Hs a) as [y E]. rewrite E in H. simpl in H. exfalso. fsetdec.
+  - intros B IH p H. exact (IH p H).
+  - intros w B IH p H. exact (IH p H).
+  - intros r p H. destruct (Hr r) as [q' E]. rewrite E in H. simpl in H.
+    apply AtomSetFacts.singleton_iff in H. subst p. exists r. split; [ simpl; fsetdec | exact E ].
+  - intros l T IHT R IHR p H. apply AtomSetFacts.union_iff in H as [H|H];
+      [ destruct (IHT p H) as (q & Hq & E); exists q; split; [ fsetdec | exact E ]
+      | destruct (IHR p H) as (q & Hq & E); exists q; split; [ fsetdec | exact E ] ].
+  - intros l P IHP T IHT R IHR p H. apply AtomSetFacts.union_iff in H as [H|H];
+      [ destruct (IHT p H) as (q & Hq & E); exists q; split; [ fsetdec | exact E ]
+      | destruct (IHR p H) as (q & Hq & E); exists q; split; [ fsetdec | exact E ] ].
+Qed.
+
 Lemma is_abs_vren : forall s, (forall x, exists y, sT s x = typ_Var y) ->
   forall P, is_abs (ap_typ (sT s) (sR s) P) = is_abs P.
 Proof.
@@ -215,16 +238,14 @@ Proof.
     + apply IHR; [ exact HpR | exact HfR | | ];
         [ intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ].
   - intros l P IHP T IHT R IHR Hpf Hf Hx Hq.
-    destruct Hpf as [HpP [HpT HpR]]. destruct Hf as [HeP [HsP [HfP [HfT HfR]]]].
+    destruct Hpf as [HpP [HpT HpR]]. destruct Hf as [HeP [HfT HfR]].
     assert (EP : apT S' (apT s P) = apT S P).
     { apply (proj1 (ap_agree S S' s)); [ intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ]. }
     assert (ET : apT S' (apT s T) = apT S T).
     { apply (proj1 (ap_agree S S' s)); [ intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ]. }
     change (ap_typ (sT s) (sR s) P) with (apT s P). change (ap_typ (sT s) (sR s) T) with (apT s T).
     rewrite EP, ET.
-    refine (conj HeP (conj HsP (conj _ (conj _ _)))).
-    + apply IHP; [ exact HpP | exact HfP | | ];
-        [ intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ].
+    refine (conj HeP (conj _ _)).
     + apply IHT; [ exact HpT | exact HfT | | ];
         [ intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ].
     + apply IHR; [ exact HpR | exact HfR | | ];
@@ -408,7 +429,7 @@ Lemma bind_row_fin_complete : forall (D0 DT : denv) Sg0 r R Rx sq n0,
   (forall q0, old n0 q0 -> sR Sg0 q0 = apR Sg0 (sR sq q0)) ->
   (forall x, x `in` ftv_row Rx -> old n0 x) ->
   prf Rx -> lcrb 0 Rx = true -> r `notin` frv_row Rx ->
-  (forall q, q `in` frv_row Rx -> finer (rk_sort (drk D0 q)) (rk_sort (drk D0 r))) ->
+  (forall q, q `in` frv_fld_row Rx -> finer (rk_sort (drk D0 q)) (rk_sort (drk D0 r))) ->
   (forall x, x `in` ftv_row Rx -> cmpb (D0 x) (rk_sort (drk D0 r))) ->
   frld DT Sg0 (rk_sort (drk D0 r)) Rx -> lacks_ok (drk D0 r) Rx = true ->
   reqX bx DT (sR Sg0 r) (apR Sg0 Rx) ->
@@ -423,13 +444,13 @@ Proof.
   destruct (sat_reach_mut DT Sg0 (rk_sort (drk D0 r))) as [_ Hrr].
   destruct (Hrr Rx Hpf Hfld Hrsat) as [Hreach_t _].
   unfold bind_row_fin. cbn zeta. rewrite HRx.
-  assert (Holdl : forall b, In b (AtomSetImpl.elements (ftv_row Rx)) -> old n0 b)
-    by (intros b Hb; apply Hold; apply in_elts; exact Hb).
-  destruct (push_sort D0 (rk_sort (drk D0 r)) (AtomSetImpl.elements (ftv_row Rx)) n0)
+  assert (Holdl : forall b, In b (AtomSetImpl.elements (ftv_fld_row Rx)) -> old n0 b)
+    by (intros b Hb; apply Hold; apply ftv_fld_row_sub; apply in_elts; exact Hb).
+  destruct (push_sort D0 (rk_sort (drk D0 r)) (AtomSetImpl.elements (ftv_fld_row Rx)) n0)
     as [[sp D1] n1] eqn:Ep.
   destruct (push_sort_facts _ _ _ _ _ _ _ Ep Holdl) as (P1 & P2 & P3 & P4' & P5 & P6').
-  assert (Hall : allcmp D0 (rk_sort (drk D0 r)) (AtomSetImpl.elements (ftv_row Rx)))
-    by (intros b Hb; exact (Hcb b (proj1 (in_elts _ _) Hb))).
+  assert (Hall : allcmp D0 (rk_sort (drk D0 r)) (AtomSetImpl.elements (ftv_fld_row Rx)))
+    by (intros b Hb; exact (Hcb b (ftv_fld_row_sub Rx b (proj1 (in_elts _ _) Hb)))).
   pose proof (P4' Hall) as P4. pose proof (P6' Hall) as P6.
   pose proof (push_sort_dok _ _ _ _ _ _ _ Ep Hd) as Hd1.
   pose proof (push_sort_drk _ _ _ _ _ _ _ Ep) as Hdrk.
@@ -518,7 +539,7 @@ Lemma bind_row_core_complete : forall (D DT : denv) Sg r R n,
   DOk D n -> KR D DT Sg -> old n r ->
   (forall x, x `in` ftv_row R -> old n x) -> (forall q, q `in` frv_row R -> old n q) ->
   prf R -> lcrb 0 R = true -> r `notin` frv_row R ->
-  (forall q, q `in` frv_row R -> finer (rk_sort (drk D q)) (rk_sort (drk D r))) ->
+  (forall q, q `in` frv_fld_row R -> finer (rk_sort (drk D q)) (rk_sort (drk D r))) ->
   (forall x, x `in` ftv_row R -> cmpb (D x) (rk_sort (drk D r))) ->
   frld DT Sg (rk_sort (drk D r)) R -> lacks_ok (drk D r) R = true ->
   reqX bx DT (sR Sg r) (apR Sg R) ->
@@ -578,14 +599,14 @@ Proof.
                         destruct (Atom.eq_dec q0 q) as [->|Hne];
                         [ injection E as E; exfalso; exact (Hrn (eq_sym E)) | injection E as ->; reflexivity ]);
                       subst q0; exact (Hnr Hq0))
-                ltac:(intros z Hz; destruct (frv_vren_in sq (rren_vren sq Hvs) R z Hz) as (q0 & Hq0 & E);
+                ltac:(intros z Hz; destruct (proj2 (frv_fld_vren_in sq (rren_vren sq Hvs)) R z Hz) as (q0 & Hq0 & E);
                       rewrite HD0r; subst sq; cbn [sR sbR] in E;
                       destruct (Atom.eq_dec q0 q) as [->|Hne];
                       [ injection E as <-; unfold D0; rewrite rupd_same; cbn [rk_join rk_sort];
                         destruct (finer_b (rk_sort (drk D r)) (rk_sort (drk D q))) eqn:Ef;
-                        [ apply finer_refl | exact (Hrf q Hqin) ]
+                        [ apply finer_refl | exact (Hrf q Hq0) ]
                       | injection E as <-; unfold D0; rewrite (rupd_other D (ea n) _ q0
-                          (fun E2 => Hoq q0 Hq0 n (le_n n) E2)); exact (Hrf q0 Hq0) ])
+                          (fun E2 => Hoq q0 (frv_fld_row_sub R q0 Hq0) n (le_n n) E2)); exact (Hrf q0 Hq0) ])
                 ltac:(intros x Hx; rewrite (proj2 (ftv_rren sq Hvs)) in Hx; rewrite HD0r; exact (Hcb x Hx))
                 ltac:(rewrite HD0r; refine (proj2 (fld_pull DT Sg S2b _ sq (fun x => I) _) R Hpf Hfld _ _);
                       [ intros q0; subst sq; cbn [sR sbR]; destruct (Atom.eq_dec q0 q); exact I
@@ -619,7 +640,7 @@ Lemma bind_row_mid_complete : forall (D DT : denv) Sg r R n,
   frld DT Sg (rk_sort (drk D r)) R -> lacks_ok (drk D r) R = true ->
   reqX bx DT (sR Sg r) (apR Sg R) ->
   exists sr D1 n1 s D' n' S2,
-    push_sort_r D (rk_sort (drk D r)) (AtomSetImpl.elements (frv_row R)) n = (sr, D1, n1) /\
+    push_sort_r D (rk_sort (drk D r)) (AtomSetImpl.elements (frv_fld_row R)) n = (sr, D1, n1) /\
     bind_row_core D1 r (apR sr R) n1 = Some (s, D', n') /\ KR D' DT S2 /\ n <= n' /\ DOk D' n' /\
     (forall x, old n x -> teq (sT Sg x) (apT S2 (sT (scomp s sr) x))) /\
     (forall q, old n q -> reqX bx DT (sR Sg q) (apR S2 (sR (scomp s sr) q))) /\ Cov Sg S2.
@@ -629,9 +650,9 @@ Proof.
   { apply (rsat_reqX bx DT _ (sR Sg r) _ Hreq). exact (proj1 (proj2 HK r)). }
   destruct (sat_reach_mut DT Sg (rk_sort (drk D r))) as [_ Hrr].
   destruct (Hrr R Hpf Hfld Hrsat) as [_ Hreach_r].
-  assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_row R)) -> old n q)
-    by (intros q Hq; apply Hoq; apply in_elts; exact Hq).
-  destruct (push_sort_r D (rk_sort (drk D r)) (AtomSetImpl.elements (frv_row R)) n)
+  assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_fld_row R)) -> old n q)
+    by (intros q Hq; apply Hoq; apply frv_fld_row_sub; apply in_elts; exact Hq).
+  destruct (push_sort_r D (rk_sort (drk D r)) (AtomSetImpl.elements (frv_fld_row R)) n)
     as [[sr D1] n1] eqn:Er.
   destruct (push_sort_r_facts _ _ _ _ _ _ _ Er Holdr) as (Q1 & Q2 & Q3 & Q4 & Q5 & Q6 & Q7).
   pose proof (push_sort_r_dok _ _ _ _ _ _ _ Er Hd) as Hd1.
@@ -639,7 +660,8 @@ Proof.
   destruct (push_sort_r_complete _ _ _ (rk_sort (drk D r)) Sg DT Hd HK
               (fun q Hq => Hreach_r q (proj1 (in_elts _ _) Hq)) Holdr sr D1 n1 Er)
     as (S2a & K1 & T1 & Rq & RIa).
-  assert (Hnl : ~ In r (AtomSetImpl.elements (frv_row R))) by (intros H; apply Hnr; apply in_elts; exact H).
+  assert (Hnl : ~ In r (AtomSetImpl.elements (frv_fld_row R)))
+    by (intros H; apply Hnr; apply frv_fld_row_sub; apply in_elts; exact H).
   assert (Hrsr : sR sr r = row_Var r) by exact (Q4 r Hnl).
   assert (Hvs : rren sr) by (split; [ exact Q1 | exact Q5 ]).
   assert (Hr1 : old n1 r) by (intros m Hm; apply Hr; lia).
@@ -664,8 +686,8 @@ Proof.
               ltac:(intros Hin; destruct (frv_vren_in sr (rren_vren sr Hvs) R r Hin) as (q0 & Hq0 & E);
                     destruct (Qn q0 r (Hoq q0 Hq0) E) as [->|[m [H1 [H2 H3]]]];
                     [ exact (Hnr Hq0) | exact (Hr m H1 H3) ])
-              ltac:(intros z Hz; destruct (frv_vren_in sr (rren_vren sr Hvs) R z Hz) as (q0 & Hq0 & E);
-                    destruct (Q7 q0 (proj2 (in_elts _ _) Hq0) (Hcq q0 Hq0)) as (q' & E' & Hf);
+              ltac:(intros z Hz; destruct (proj2 (frv_fld_vren_in sr (rren_vren sr Hvs)) R z Hz) as (q0 & Hq0 & E);
+                    destruct (Q7 q0 (proj2 (in_elts _ _) Hq0) (Hcq q0 (frv_fld_row_sub R q0 Hq0))) as (q' & E' & Hf);
                     rewrite E in E'; injection E' as <-; rewrite HD1r; apply finer_b_iff; exact Hf)
               ltac:(intros x Hx; rewrite (proj2 (ftv_rren sr Hvs)) in Hx; rewrite HD1r;
                     change (cmpb (dsort D1 x) (rk_sort (drk D r))); rewrite Q3; exact (Hcb x Hx))

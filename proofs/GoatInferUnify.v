@@ -223,10 +223,10 @@ Proof.
 Qed.
 
 Lemma na_live_mut :
-  (forall T, na T = true -> ftv_live T = ftv_typ T /\ frv_live T = frv_typ T) /\
-  (forall R, nar R = true -> ftv_live_row R = ftv_row R /\ frv_live_row R = frv_row R).
+  (forall T, na T = true -> ftv_live T = ftv_fld T /\ frv_live T = frv_fld T) /\
+  (forall R, nar R = true -> ftv_live_row R = ftv_fld_row R /\ frv_live_row R = frv_fld_row R).
 Proof.
-  apply typ_row_mutind; cbn [na nar ftv_live frv_live ftv_live_row frv_live_row ftv_typ frv_typ ftv_row frv_row];
+  apply typ_row_mutind; cbn [na nar ftv_live frv_live ftv_live_row frv_live_row ftv_fld ftv_fld_row frv_fld frv_fld_row];
     intros; try (split; reflexivity).
   - apply Bool.andb_true_iff in H1 as [H1 H2].
     destruct (H H1) as [E1 E2]. destruct (H0 H2) as [E3 E4]. rewrite E1, E2, E3, E4. split; reflexivity.
@@ -239,8 +239,28 @@ Proof.
     apply Bool.andb_true_iff in H2 as [H2 H5].
     apply Bool.negb_true_iff in H2. rewrite H2.
     destruct (H H5) as [E1 E2]. destruct (H0 H3) as [E3 E4]. destruct (H1 H4) as [E5 E6].
-    rewrite E1, E2, E3, E4, E5, E6. split; reflexivity.
+    rewrite E3, E4, E5, E6. split; reflexivity.
 Qed.
+
+Lemma fld_sub_mut :
+  (forall T, ftv_fld T [<=] ftv_typ T /\ frv_fld T [<=] frv_typ T) /\
+  (forall R, ftv_fld_row R [<=] ftv_row R /\ frv_fld_row R [<=] frv_row R).
+Proof.
+  apply typ_row_mutind; cbn [ftv_fld ftv_fld_row frv_fld frv_fld_row ftv_typ ftv_row frv_typ frv_row];
+    intros; repeat match goal with H : _ /\ _ |- _ => destruct H end; split; fsetdec.
+Qed.
+
+Lemma ftv_fld_sub : forall T, ftv_fld T [<=] ftv_typ T.
+Proof. intros T. exact (proj1 (proj1 fld_sub_mut T)). Qed.
+
+Lemma frv_fld_sub : forall T, frv_fld T [<=] frv_typ T.
+Proof. intros T. exact (proj2 (proj1 fld_sub_mut T)). Qed.
+
+Lemma ftv_fld_row_sub : forall R, ftv_fld_row R [<=] ftv_row R.
+Proof. intros R. exact (proj1 (proj2 fld_sub_mut R)). Qed.
+
+Lemma frv_fld_row_sub : forall R, frv_fld_row R [<=] frv_row R.
+Proof. intros R. exact (proj2 (proj2 fld_sub_mut R)). Qed.
 
 Lemma ftv_live_sub : forall T, ftv_live T [<=] ftv_typ T.
 Proof. intros T. exact (proj1 ((proj1 live_sub_mut) T)). Qed.
@@ -613,7 +633,7 @@ Lemma bind_row_fin_sound : forall r R sq D0 D n n0 s D' n',
   OkS s /\ req (apR s (row_Var r)) (apR s R) /\ GoodU D n s D' n'.
 Proof.
   intros r R sq D0 D n n0 s D' n' H Hr HR Hsq Hgq Hfix Htl. unfold bind_row_fin in H.
-  destruct (push_sort D0 (rk_sort (drk D0 r)) (AtomSetImpl.elements (ftv_row (apR sq R))) n0)
+  destruct (push_sort D0 (rk_sort (drk D0 r)) (AtomSetImpl.elements (ftv_fld_row (apR sq R))) n0)
     as [[sp D1] n1] eqn:Ep.
   cbn zeta in H.
   destruct (occR r (apR sp (apR sq R))) eqn:Eo; [ discriminate | ].
@@ -622,8 +642,8 @@ Proof.
   inversion H; subst; clear H.
   apply Bool.andb_true_iff in Ec as [Es Hl].
   assert (HR0 : EvR (apR sq R)) by (apply EvR_ap; assumption).
-  assert (Hev : forall b, In b (AtomSetImpl.elements (ftv_row (apR sq R))) -> ev b).
-  { intros b Hb. apply (proj1 HR0). apply AtomSetFacts.elements_iff.
+  assert (Hev : forall b, In b (AtomSetImpl.elements (ftv_fld_row (apR sq R))) -> ev b).
+  { intros b Hb. apply (proj1 HR0). apply ftv_fld_row_sub. apply AtomSetFacts.elements_iff.
     apply SetoidList.In_InA; [ exact eq_equivalence | exact Hb ]. }
   destruct (push_sort_good _ _ _ _ _ _ _ Ep Hev) as (Hsp & Hgp & Hfx & Hfr).
   pose proof (push_sort_drk _ _ _ _ _ _ _ Ep) as Hdrk.
@@ -763,7 +783,7 @@ Proof.
   destruct (forallb (fun p => sat_b D (D p) typ_Bool) (abs_vars (drk D r) R)) eqn:Ef; [ | discriminate ].
   destruct (occR r (apR (bool_sub (abs_vars (drk D r) R)) R)) eqn:Eo; [ discriminate | ].
   destruct (push_sort_r D (rk_sort (drk D r))
-              (AtomSetImpl.elements (frv_row (apR (bool_sub (abs_vars (drk D r) R)) R))) n)
+              (AtomSetImpl.elements (frv_fld_row (apR (bool_sub (abs_vars (drk D r) R)) R))) n)
     as [[sr D1] n1] eqn:Ep.
   destruct (bind_row_core D1 r (apR sr (apR (bool_sub (abs_vars (drk D r) R)) R)) n1)
     as [[[s1 D2] n2]|] eqn:E; [ | discriminate ].
@@ -772,12 +792,12 @@ Proof.
     as (Hs0 & Hk0 & Hr0).
   set (R0 := apR (bool_sub (abs_vars (drk D r) R)) R) in *.
   assert (HR0 : EvR R0) by (apply EvR_ap; assumption).
-  assert (Hevr : forall b, In b (AtomSetImpl.elements (frv_row R0)) -> ev b).
-  { intros b Hb. apply (proj2 HR0). apply AtomSetFacts.elements_iff.
+  assert (Hevr : forall b, In b (AtomSetImpl.elements (frv_fld_row R0)) -> ev b).
+  { intros b Hb. apply (proj2 HR0). apply frv_fld_row_sub. apply AtomSetFacts.elements_iff.
     apply SetoidList.In_InA; [ exact eq_equivalence | exact Hb ]. }
   destruct (push_sort_r_good _ _ _ _ _ _ _ Ep Hevr) as (Hsr & Hgr & _).
-  assert (Hnr : ~ In r (AtomSetImpl.elements (frv_row R0))).
-  { intros Hin. destruct (occR_false _ _ Eo) as [Hnot _]. apply Hnot.
+  assert (Hnr : ~ In r (AtomSetImpl.elements (frv_fld_row R0))).
+  { intros Hin. destruct (occR_false _ _ Eo) as [Hnot _]. apply Hnot. apply frv_fld_row_sub.
     apply AtomSetFacts.elements_iff. apply SetoidList.In_InA; [ exact eq_equivalence | exact Hin ]. }
   pose proof (push_sort_r_fix _ _ _ _ _ _ _ Ep r Hnr) as Hfr.
   destruct (bind_row_core_sound _ _ _ _ _ _ _ E Hr (EvR_ap _ _ Hsr HR0)) as (Hs1 & Hreq & Hg).

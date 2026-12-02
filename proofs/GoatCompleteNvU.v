@@ -159,7 +159,7 @@ Qed.
 Lemma RS_bind_row_fin : forall r R sq D0 n0, NvS sq -> nvr R -> RS (bind_row_fin r R sq D0 n0).
 Proof.
   intros r R sq D0 n0 Hq HR. unfold bind_row_fin.
-  destruct (push_sort D0 (rk_sort (drk D0 r)) (AtomSetImpl.elements (ftv_row (apR sq R))) n0)
+  destruct (push_sort D0 (rk_sort (drk D0 r)) (AtomSetImpl.elements (ftv_fld_row (apR sq R))) n0)
     as [[sp D1] n1] eqn:E1. cbv zeta.
   destruct (occR r (apR sp (apR sq R))); [ exact I | ].
   destruct (rsat_b D1 (rk_sort (drk D1 r)) (apR sp (apR sq R)) && lacks_ok (drk D1 r) (apR sp (apR sq R))); [ | exact I ].
@@ -182,7 +182,7 @@ Proof.
   cbv zeta. destruct (occR r (apR (bool_sub (abs_vars (drk D r) R)) R)); [ exact I | ].
   set (R0 := apR (bool_sub (abs_vars (drk D r) R)) R).
   assert (H0 : nvr R0) by exact (nv_apR _ _ (NvS_bool_sub _) HR).
-  destruct (push_sort_r D (rk_sort (drk D r)) (AtomSetImpl.elements (frv_row R0)) n) as [[sr D1] n1] eqn:E1.
+  destruct (push_sort_r D (rk_sort (drk D r)) (AtomSetImpl.elements (frv_fld_row R0)) n) as [[sr D1] n1] eqn:E1.
   pose proof (push_sort_r_nvs _ _ _ _ _ _ _ E1) as Hr.
   pose proof (RS_bind_row_core D1 r (apR sr R0) n1 (nv_apR _ _ Hr H0)) as H.
   destruct (bind_row_core D1 r (apR sr R0) n1) as [[[s D'] n']|]; [ | exact I ].

@@ -194,9 +194,9 @@ Fixpoint push_sort_r (D : denv) (k : sort) (l : list atom) (n : nat) {struct l}
       else push_sort_r D k l' n
   end.
 
-(* The variables of a type outside the field types of absent entries.  An
-   absent entry's field is no field ([req_abs]), so a sort that reaches the
-   type does not reach the variables in it. *)
+(* The variables of a type outside the field types of absent entries and
+   outside the presences.  An absent entry's field is no field ([req_abs]), so a
+   sort that reaches the type does not reach the variables in it. *)
 Fixpoint ftv_live (T : typ) {struct T} : atoms :=
   match T with
   | typ_Int | typ_Float | typ_Bool | typ_Unit | typ_String | typ_Bvar _ => {}
@@ -211,7 +211,27 @@ with ftv_live_row (R : row) {struct R} : atoms :=
   | row_Empty | row_Var _ => {}
   | row_Ext _ T R' => ftv_live T `union` ftv_live_row R'
   | row_Maybe _ P T R' =>
-      if is_abs P then ftv_live_row R' else ftv_live P `union` (ftv_live T `union` ftv_live_row R')
+      if is_abs P then ftv_live_row R' else ftv_live T `union` ftv_live_row R'
+  end.
+
+(* The variables of a type's fields: those of [ftv_typ] outside the presences.
+   A sort reaches the fields of a record and never its presences, which are
+   [Unit], [Bool] or a presence variable whatever the sort (the satisfaction of a
+   [row_Maybe] reads the field and not the presence). *)
+Fixpoint ftv_fld (T : typ) {struct T} : atoms :=
+  match T with
+  | typ_Int | typ_Float | typ_Bool | typ_Unit | typ_String | typ_Bvar _ => {}
+  | typ_Arrow A B => ftv_fld A `union` ftv_fld B
+  | typ_Record R => ftv_fld_row R
+  | typ_Var a => {{a}}
+  | typ_Mu B => ftv_fld B
+  | typ_Grp _ A => ftv_fld A
+  end
+with ftv_fld_row (R : row) {struct R} : atoms :=
+  match R with
+  | row_Empty | row_Var _ => {}
+  | row_Ext _ T R' => ftv_fld T `union` ftv_fld_row R'
+  | row_Maybe _ _ T R' => ftv_fld T `union` ftv_fld_row R'
   end.
 
 Fixpoint frv_live (T : typ) {struct T} : atoms :=
@@ -228,7 +248,23 @@ with frv_live_row (R : row) {struct R} : atoms :=
   | row_Var s => {{s}}
   | row_Ext _ T R' => frv_live T `union` frv_live_row R'
   | row_Maybe _ P T R' =>
-      if is_abs P then frv_live_row R' else frv_live P `union` (frv_live T `union` frv_live_row R')
+      if is_abs P then frv_live_row R' else frv_live T `union` frv_live_row R'
+  end.
+
+Fixpoint frv_fld (T : typ) {struct T} : atoms :=
+  match T with
+  | typ_Int | typ_Float | typ_Bool | typ_Unit | typ_String | typ_Bvar _ | typ_Var _ => {}
+  | typ_Arrow A B => frv_fld A `union` frv_fld B
+  | typ_Record R => frv_fld_row R
+  | typ_Mu B => frv_fld B
+  | typ_Grp _ A => frv_fld A
+  end
+with frv_fld_row (R : row) {struct R} : atoms :=
+  match R with
+  | row_Empty => {}
+  | row_Var s => {{s}}
+  | row_Ext _ T R' => frv_fld T `union` frv_fld_row R'
+  | row_Maybe _ _ T R' => frv_fld T `union` frv_fld_row R'
   end.
 
 (* Bind [a] to [T], at the sort of [a]: the sort is pushed onto the type and
@@ -285,12 +321,12 @@ Fixpoint lacks_ok (K : rkind) (R : row) {struct R} : bool :=
 
 (* The second half of [bind_row]: after [sq] renamed the tail of [R] (leaving
    [D0] and the supply [n0]), the sort of [r] reaches the type variables of the
-   fields, and the renamed row must satisfy the sort and lack the labels [r]
+   fields (not the presence variables), and the renamed row must satisfy the sort and lack the labels [r]
    lacks.  The occurs check runs again after the renaming. *)
 Definition bind_row_fin (r : atom) (R : row) (sq : sub) (D0 : denv) (n0 : nat)
   : option (sub * denv * nat) :=
   let R0 := apR sq R in
-  match push_sort D0 (rk_sort (drk D0 r)) (AtomSetImpl.elements (ftv_row R0)) n0 with
+  match push_sort D0 (rk_sort (drk D0 r)) (AtomSetImpl.elements (ftv_fld_row R0)) n0 with
   | (sp, D1, n1) =>
       let R1 := apR sp R0 in
       if occR r R1 then None
@@ -342,7 +378,7 @@ Definition bind_row0 (D : denv) (r : atom) (R : row) (n : nat) : option (sub * d
     let R0 := apR (bool_sub ps) R in
     if occR r R0 then None
     else
-      match push_sort_r D (rk_sort (drk D r)) (AtomSetImpl.elements (frv_row R0)) n with
+      match push_sort_r D (rk_sort (drk D r)) (AtomSetImpl.elements (frv_fld_row R0)) n with
       | (sr, D1, n1) =>
           match bind_row_core D1 r (apR sr R0) n1 with
           | Some (s, D', n') => Some (scomp s (scomp sr (bool_sub ps)), D', n')
