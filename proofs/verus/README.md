@@ -31,7 +31,7 @@ rustup on the pod.
 
 Measured on the runner (2026-12-01, 121 verified, 0 errors; the local count is 160 after the
 plain unifier replaced the arena spike, P3 added most-generality and the occurs check, P4a
-added records, and P4a2 added row variables; the local count is now 185, about 4 s of
+added records, and P4a2 added row variables; the local count is now 196 after P4a3, about 4 s of
 verification, not yet re-measured on the runner):
 
 | | |
@@ -154,7 +154,7 @@ What the theorem does not say:
   the store well formed (see the table of trusted assumptions); it may rebind, change kinds and
   take ids.
 - Anything about variants, recursive types, a row with an entry of uncertain presence (P4b), a
-  row variable that has kinds or a lacks set, or a type variable that has kinds (P5). Those pairs
+  row variable that has kinds, or a type variable that has kinds (P5). Those pairs
   escape.
 - Anything about a substitution that treats a variant or recursive type other than as a
   constant: `apply` leaves one alone, so a substitution counts only if it does too.
@@ -164,7 +164,7 @@ What the theorem does not say:
   `unifies` is "makes the two types the same type with the labels in the order written", not the
   calculus's `req`-closed equivalence. The most-general and failure claims are about that
   relation: a substitution that equates two records only through a swap is outside what they
-  cover. Reordering, `surface` and fresh ids are the part of P4a2 that is not built yet.
+  cover. Reordering, `surface` and fresh ids are not built yet (ADR 0044, "As built, P4a3").
 
 ### Records (P4a) and rows with tails (P4a2)
 
@@ -175,14 +175,14 @@ Two heads that are records go to `unify_rows`, which walks the two rows together
 - two closed ends, or one row variable twice, are equal;
 - a row variable against any other row binds the variable (`bind_row`), the first row's variable
   when both are variables, as the old code does (no older-to-newer swap for rows). The variable
-  must have no kinds and no lacks set (`Store::row_unconstrained`), the other row must be within
+  must have no kinds (`Store::row_unkinded`; a lacks set is allowed, see "Lacks sets" below), the other row must be within
   the unfolding budget (`Outside::within_row_budget`; if not, `too_complex` is raised and the
   call stops, as the old code does), and the occurs check `occurs_row_plain` must find no hit;
 - two entries with the same label and flags that are the same constant unify field against field
   (`unify_plain` on `(field_a, field_b)`, so the failures come in the order the old `unify_row`
   raises them, a failed field does not stop the rest) and then their rests;
 - anything else (an entry of uncertain presence, two labels that differ, a closed end against an
-  entry, flags that are not the same constant, a row variable with kinds or lacks, an occurs hit)
+  entry, flags that are not the same constant, a row variable with kinds, a label the variable lacks on the row it meets, an occurs hit)
   is handed to `Unifier::unify_row` from that pair on (`Outside::escape_row`), and the call is not
   `plain`. A walk of `ROW_SPINE` entries also hands the rest over.
 
@@ -201,11 +201,46 @@ The theorem holds for it as for functions, with `eqv_rw` for `eqv` and `unifies_
   `occ_free` and `leaf_free`; the target of an occurs check is `Tgt::Ty(x)` or `Tgt::Row(x)`, and
   `lemma_fin_bind` covers both kinds of bind (`bnd_ok`), so finiteness holds after `bind_row` too.
   `lemma_factors` covers records with tails.
-- `good` also says `row_kinds` and `lacks` did not change and that every row variable bound had
-  sort `Any` and no lacks set. `Store::now` also holds of the row substitution, the row kinds and
-  the lacks table, which the checker's `view_now` already sets.
+- `good` also says `row_kinds` did not change, that every lacks set only grew (`lacks_grow`), and
+  that every row variable bound had sort `Any`. `Store::now` also holds of the row substitution,
+  the row kinds and the lacks table, which the checker's `view_now` already sets.
 - A clash between a record and a function, a constant, or `Unit` is raised and `refuted` as for
   any two heads; the record's row is not looked at.
+
+#### Lacks sets (P4a3)
+
+A row variable `x` that lacks labels (`Store::lacks`) is bound as the old code binds it
+(`Unifier::lack`, then the budget, the occurs check and the bind):
+
+1. `lack_tail` walks the row `x` is bound to through the row substitution and the entries, with
+   the same work and depth bounds as the occurs check. A label `x` lacks on the spine, an entry of
+   uncertain presence, or a spent bound is a `Hit`: the pair goes to `Unifier::unify_row` before
+   anything is written, which raises `HiddenLabel` as before. A walk that reaches `Empty` is
+   `Closed`; one that reaches an unbound row variable `u` is `Tail(u)`.
+2. After the budget check, and also when the budget is spent (the old code has already passed the
+   labels by then), `pass_lacks` gives `u` every label `x` lacks (`Store::inherit_lacks`, a union
+   of the two sets). Nothing is written for `Closed`, or when `x` lacks nothing.
+3. The bind (`bind_row`) is as before. The occurs check runs before it, so `u` is not `x`.
+
+`respects(sg, s)` has a third clause: for every row variable `v` and label `l` with
+`lacks_at(s, v, l)`, `rl(s, sg.row(v), l)`. `rl` says the row has no entry labeled `l` and ends in
+`Empty` or in a row variable that lacks `l` in `s` (`rlacks` of `Goat_ott.v`, with a variable's set
+read from the store). So a substitution counts only if it gives each lacking variable a row
+without those labels, which is the calculus's side condition on a row variable's image.
+
+`lack_tail` proves `tail_goal(s, row, u)`: a substitution that respects `s` and gives `row` a
+substituted form that lacks `l` gives `u` a row that lacks `l`. With the walk's other output,
+that `u` receives `x`'s labels, `lemma_inherit_respects` shows that every substitution that
+respected the old store and unified the pair respects the store after the labels pass, for both
+the bind path and the budget path. The check that no label of `x` shows on the spine is not part
+of the proof: a call that finds one escapes, and a call that does not claims only what `respects`
+gives it. A substitution that gives `x` a row with such a label does not respect the old store, so
+the claims are vacuous for it either way.
+
+Not claimed: that the row `x` is bound to lacks `x`'s labels, read through the store as a fact
+about the final store. That claim does not compose (a later call may bind a variable the earlier
+reading went through to a row with the label), so it needs a store invariant, `absent_lacks` of
+the P4b design, which P4b introduces. Until then the code check and `respects` carry it.
 
 Rows follow the same rule as types for what is not plain: a pair that escapes mid-row claims
 nothing, and its `plain` is false, so the claims about substitutions hold only for a call that
@@ -295,6 +330,8 @@ Everything the proofs rest on beyond the Verus kernel:
 | method flags of equal constants | `plain.rs` (`unify_rows`), `unifier.rs` | the old `unify_method` does nothing for two flags that are both `PLAIN` or both `METHOD`, so `unify_rows` may skip it. Unverified; the equivalence gate covers it |
 | `copy_row` | `plain.rs` (`external_body`) | `Row::clone` returns a row that reads as the original (`rw_of(r) == rw_of(*t)`), as `copy_ty` does for types |
 | `Outside::within_row_budget`, `Outside::escape_row` | `plain.rs` (trait), `unifier.rs` | `within_row_budget` leaves the store as it was. `escape_row`, which runs `Unifier::unify_row` on the rest of a row pair, leaves the store well formed (`wf`), read as of now, with `limit` no smaller; nothing else is assumed of it, as of `escape` |
+| `merge_labels`, `has_label` | `store.rs` (`external_body`) | `BTreeSet<String>`'s `contains`, `is_empty`, `clone` and `extend` return the union and the membership their specs say: `merge_labels(from, into)` is `None` when `from` has no label and otherwise holds the labels of both; `has_label` is membership. The verified `Store::inherit_lacks` and `Store::lacks_has` call them |
+| `Outside::note_rows` | `plain.rs` (trait), `unifier.rs` | counts a record pair for the debug-only coverage statistics (`stats.rs`); it takes no store |
 | `Store::now` over the row tables | `store.rs`, the checker | the row substitution, the row kinds and the lacks table are read as they stand now, as the type tables are. `view` rolls the first two back for rendering and `view_now` restores them; `lacks` is never rolled back |
 | `Outside::entry_start`, `entry_done` | `plain.rs` (trait), `unifier.rs` | read and write the raised-failure log (`settled`, the element note); they take no store, so they cannot change it |
 | `Outside` and its implementation `Rest` | `plain.rs` (trait), `unifier.rs` (outside `verus!`) | `within_budget`, `too_complex`, `clash` and `arity` leave the store as it was (`Rest::with` swaps it in for the call and swaps it back). `escape`, which runs the old `unify_node`, leaves the store well formed (`wf`), read as of now, with `limit` no smaller. Nothing else is assumed of `escape`: it may rebind a variable, change kinds, or take ids, so a call that escaped claims no soundness |
@@ -325,7 +362,7 @@ it restates; the table below is what the reviewer checks.
 | `res`, `res_k`, `is_stuck` | `tsub` (`GoatDefs.v`), followed to a fixed point | the end of a chain of bindings; a chain that never ends is `None`, where `tsub` is total |
 | `eqv`, `eqv_args`, `sound` | `teq` under `tsub` | two types read through the substitution agree to every depth (records through `eqv_rw`); a chain with no end agrees with anything |
 | `reads`, `reads_args` | `tsub` | a type read as a finite type to depth `n` (records through `reads_rw`); `lemma_reads_agree` ties it to `teq` |
-| `extends`, `good`, `binds_only_any` | `tsub`, `rsub` growing; `dsort`, `rk_sort`, `rk_lacks` (`GoatDefs.v`) | both substitutions only grow; the type variables bound had sort `Any`, and the row variables bound had sort `Any` and no lacks set |
+| `extends`, `good`, `binds_only_any` | `tsub`, `rsub` growing; `dsort`, `rk_sort`, `rk_lacks` (`GoatDefs.v`) | both substitutions only grow, every label a row variable lacked it still lacks (`lacks_grow`), and the type and row variables bound had sort `Any` |
 | `Sub`, `Subst`, `apply` (`plain.rs`) | `tsub`, `rsub` (`GoatDefs.v`) | a substitution as a pair of maps, from type variables to types and from row variables to rows, applied once; a variant or recursive type is a constant, where `tsub` goes inside |
 | `apply_rw`, `unifies_rw` (`plain.rs`) | `rsub`, `tsub` (`GoatDefs.v`), `req_head` (`goat.ott`) | applies `sg` to each field of an `Ext` or `Maybe` entry in place and replaces a row variable by the row `sg` gives it, as `rsub` does. Two rows are made the same when the results are equal, which is `req_head` all the way down and never `req_swap` |
 | `rbound`, `rres`, `rres_k`, `is_rstuck` | `rsub` (`GoatDefs.v`), followed to a fixed point | the end of a chain of row bindings; a chain that never ends is `None`, where `rsub` is total |
@@ -344,6 +381,8 @@ it restates; the table below is what the reviewer checks.
 | `Store::typ_at`, `row_at` | `tsub`, `rsub` (`GoatDefs.v`) | the substitution at a trail position, partial where the calculus is total (an unbound variable is `None`, not the identity) |
 | `Store::sort_at`, `row_sort_at` | `dsort`, `rk_sort` (`denv`, `rkind` in `GoatDefs.v`) | the sort map at a trail position, `Any` outside its support |
 | `Store::lacks_at` | `rk_lacks` (`GoatDefs.v`) | the labels a row variable lacks, at a trail position |
+| `rl`, `lacks_grow`, `respects` (lacks clause), `tail_goal` (`plain.rs`) | `rlacks`, `rlacksD`, `LK` (`GoatDefs.v`, `Goat_ott.v`) | a substituted row has no entry of the label and ends in `Empty` or a row variable that lacks it; a substitution gives each lacking variable such a row. `rlacksD` of `GoatDefs.v` reads a variable's lacks set from the kind environment `D`, as `rl` reads it from the store; `rl` treats a `Maybe` entry as `rlacks` does (the label must differ), not as `rlacksD` does (an absent entry is dropped), which P4b revisits. Not stated: that the bound row lacks the labels of the variable bound to it, read through the store (see "Lacks sets") |
+| `Tgt::None` (`plain.rs`) | none | "no variable": a store that agrees with another on every binding, for `lemma_fin_bind` |
 | `Store::wf`, `limit` | `supp_ok` (`GoatDefs.v`), loosely | the store's support is inside the variables handed out |
 | `Table::reading_at`, `reading`, `holds`, `write_ensures` | none (store semantics) | specify the table, not the calculus |
 
@@ -378,5 +417,5 @@ P4a2 built the first half of what P4a stopped short of: row variables, `bind_row
 occurs check and the row substitution. Still to come before `Maybe`: `surface` (which takes fresh
 ids, so `good` must allow ids above the old limit that are fresh and unbound), label reordering
 (`req_swap`, so `eqv_rw` and the most-general and failure claims become statements up to `req`),
-and lacks sets (a row variable with a lacks set escapes today, and `surface` gives every row
-variable it grows a lacks set, so open records that went through `surface` escape).
+and lacks sets. P4a3 built lacks sets; `surface`, reordering and `req` remain, with method flags
+(see ADR 0044, "As built, P4a3").

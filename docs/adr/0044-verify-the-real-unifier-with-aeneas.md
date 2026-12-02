@@ -246,7 +246,7 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   claims stay about the relation "the same type with the labels in the order written", as in P4a.
   Lacks sets are not modelled: a row variable that has one escapes. `surface` gives every variable
   it grows a lacks set, so open records that went through `surface` keep escaping until lacks are
-  modelled.
+  modelled (built in P4a3, below).
 - **Statement changes.** `Subst` is a pair of maps (type variables to types, row variables to
   rows) and `respects` extends both of the store's substitutions. `eqv_rw` and `reads_rw` read rows
   through `rres`, the row twin of `res`; each entry now takes a level, like a constructor, because
@@ -262,3 +262,38 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
 - **Lesson for the next slice.** A loop over a row with `decreases rw_of(*cur)` fails to verify
   unless some spec function that recurses on `Rw` is in scope of the loop body; `occurs_row_plain`
   mentions `leaf_free_rw` for that reason.
+
+### As built, P4a3 (lacks sets; `surface`, reordering and `req` not yet)
+
+- **Scope.** A row variable with a lacks set is bound inside `unify_plain`, as `Unifier::unify_row`
+  binds it: `lack_tail` walks the row it meets, `pass_lacks` gives the unbound row variable that
+  ends the row the labels the bound variable lacks (the old `Unifier::lack`), and the bind,
+  budget and occurs check are as in P4a2. A label the variable lacks on the row, an entry of
+  uncertain presence, or a spent walk budget escapes before anything is written, so the old code
+  raises `HiddenLabel` as before. A row variable with kinds still escapes.
+- **Statement changes.** `respects` has a third clause (`rl`): a substitution gives each lacking
+  row variable a row without those labels. `good` says lacks sets only grow (`lacks_grow`) where
+  it said they did not change, and `binds_only_any` no longer asks a bound row variable to have no
+  lacks. `Tgt::None` lets `lemma_fin_bind` say a store that changes only lacks keeps every type
+  finite. New trusted code: `merge_labels` and `has_label` (`BTreeSet<String>` operations, in the
+  README's table). Not stated: that the bound row lacks the bound variable's labels as a fact about
+  the final store; it does not compose, and P4b's `absent_lacks` invariant is where it belongs.
+- **Not built, and what blocks it.** `surface` and label reordering, the fresh ids `surface` takes
+  (`good` widened to allow ids above the old limit that are fresh and unbound), and `eqv_rw` and
+  the most-general and failure claims stated up to `req`. Method flags block the coverage these
+  were meant to buy. `surface` gives each entry it grows a fresh flag variable, and `Typ` erases
+  flags, so a grown entry meeting a written one has a flag variable against `PLAIN` or `METHOD`:
+  `unify_rows` sends that pair to the old code, as it sends any flag that is not the same
+  constant. On the equivalence corpus, flags are 70 of the 136 row escapes and a differing label
+  is 47. A flag variable's binding is invisible to `Typ`, so the most-general claim, which says a
+  substitution that unifies the types respects the final store, cannot hold of a store that
+  binds one. DECISION NEEDED: model the flag in `Rw::Ext` (an `unify_method` step in
+  `unify_rows` with its own failure, and `apply_rw`, `eqv_rw` and `reads_rw` reading it), then
+  `surface`, then `req`. The first is a change of every `Rw::Ext` pattern in `store.rs` and
+  `plain.rs`.
+- **Measured** (debug build, the equivalence corpus, `checker/tests/plain_coverage.rs`, which
+  prints the numbers; the counters are in `unify/src/stats.rs`): 563 record pairs reached
+  `unify_rows`, 24 stayed plain before and after P4a3. Most pairs leave through a field, not a
+  row: 2103 escapes of a variant or recursive type, 998 of a type variable with kinds or an occurs
+  hit, 233 under a receiver definition. Of the 136 escapes of a row pair, P4a3 removes 2 (the
+  7 pairs with a constrained row variable became 5).

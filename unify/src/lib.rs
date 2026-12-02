@@ -8,6 +8,7 @@ pub mod budget;
 pub mod kinds;
 pub mod plain;
 pub mod span;
+pub mod stats;
 pub mod store;
 pub mod table;
 pub mod ty;

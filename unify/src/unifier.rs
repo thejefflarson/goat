@@ -7,6 +7,7 @@ use crate::budget::{Assumed, Budget, Knots, MAX_UNFOLDINGS_PER_UNIFY};
 use crate::kinds::{Kind, Kinds, Offender, Violation, is_list_tag};
 use crate::plain::{self, Outside};
 use crate::span::Span;
+use crate::stats;
 pub use crate::store::Marks;
 use crate::store::Store;
 use crate::table::{Table, Trail};
@@ -97,12 +98,34 @@ impl Outside for Rest<'_> {
 
     fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row) {
         let span = self.span;
-        self.with(store, |u| u.unify_row(a, b, span, RowKind::Record));
+        self.with(store, |u| {
+            if cfg!(debug_assertions) {
+                stats::row_escaped(u.escape_reason(a, b));
+            }
+            u.unify_row(a, b, span, RowKind::Record);
+        });
+    }
+
+    fn note_rows(&mut self, plain: bool) {
+        stats::rows_finished(plain);
     }
 
     fn escape(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
         let span = self.span;
-        self.with(store, |u| u.unify_node(a, b, span));
+        self.with(store, |u| {
+            if cfg!(debug_assertions) {
+                let (ha, hb) = (u.head(a), u.head(b));
+                let outside = |t: &Ty| matches!(t, Ty::Rec(..) | Ty::Variant(..));
+                stats::row_escaped(if !u.self_defs.is_empty() {
+                    stats::Escape::Receivers
+                } else if outside(&ha) || outside(&hb) {
+                    stats::Escape::VariantOrRec
+                } else {
+                    stats::Escape::VarKindsOrOccurs
+                });
+            }
+            u.unify_node(a, b, span);
+        });
     }
 }
 
@@ -1206,6 +1229,31 @@ impl Unifier {
         };
         plain::unify_plain(&mut store, &mut rest, a, b, PLAIN_FUEL);
         self.store = store;
+    }
+
+    /// Why [`plain::unify_plain`] gave the row pair up, for [`stats`].
+    fn escape_reason(&self, a: &Row, b: &Row) -> stats::Escape {
+        let (a, b) = (self.resolve_spine(a), self.resolve_spine(b));
+        match (&a, &b) {
+            (Row::Var(v), other) | (other, Row::Var(v)) => {
+                if self.row_kinds.contains_key(v) || self.lacks.contains_key(v) {
+                    stats::Escape::VarConstrained
+                } else if matches!(other, Row::Maybe { .. }) {
+                    stats::Escape::Presence
+                } else {
+                    stats::Escape::VarOccurs
+                }
+            }
+            (Row::Maybe { .. }, _) | (_, Row::Maybe { .. }) => stats::Escape::Presence,
+            (Row::Extend { label: l1, .. }, Row::Extend { label: l2, .. }) if l1 != l2 => {
+                stats::Escape::LabelsDiffer
+            }
+            (Row::Extend { .. }, Row::Extend { .. }) => stats::Escape::MethodFlags,
+            (Row::Empty, Row::Extend { .. }) | (Row::Extend { .. }, Row::Empty) => {
+                stats::Escape::ClosedAgainstEntry
+            }
+            _ => stats::Escape::Other,
+        }
     }
 
     fn unify_node(&mut self, a: &Ty, b: &Ty, span: Span) {
