@@ -343,14 +343,13 @@ fn an_element_written_at_the_use_or_in_the_prelude_is_not_pointed_at() {
 }
 
 #[test]
-fn the_innermost_element_names_a_clash_and_an_earlier_settled_one_is_left_alone() {
+fn an_element_names_only_the_clashes_raised_since_the_last_one_settled() {
     let mut u = unifier();
-    let (outer, inner) = (Span::new(7, 8), Span::new(9, 10));
+    let element = Span::new(7, 8);
     u.unify_element(&Ty::Int, &Ty::Str, None, SPAN);
-    u.unify_element(&Ty::Bool, &Ty::Str, Some(outer), SPAN);
+    u.unify_element(&Ty::Bool, &Ty::Str, Some(element), SPAN);
     assert_eq!(u.raised[0].element, None);
-    assert_eq!(u.raised[1].element, Some((SPAN, outer)));
-    let _ = inner;
+    assert_eq!(u.raised[1].element, Some((SPAN, element)));
 }
 
 #[test]
