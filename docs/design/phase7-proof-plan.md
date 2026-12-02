@@ -2734,12 +2734,42 @@ a file):
 | Item | What it needs | Size |
 | --- | --- | ---: |
 | Spread, `Bool` presence and absent entries | The paused absent-entry line (epic #741, P4 #756): `T_Spread`, `T_SpreadL`, `teqD`'s erasure steps, `row_Maybe` in the fragment (`pf`, `PQ`, `instQ`'s `PresI`), and the 7.8l hypotheses (`side_blocks_absent` and the others) | 3,000 or more |
-| Arithmetic on a record (#720) | The unifier sends a `Numeric` or `Quot` atom to a record and pushes the sort onto its fields and presence variables; `NoRecordArith` and `NNI` go | 800 |
+| Arithmetic on a record (#720) | The unifier sends a `Numeric` or `Quot` atom to a record and pushes the sort onto its fields and presence variables; `NoRecordArith` and `NNI` go. Scoped in the note below the table: not started, larger than 800 lines | 1,500 or more |
 | `letrec` (`T_Letrec`) | Done in stage 7.10a (below) | done |
 | Methods and objects (`T_Obj`, `meths_shared`) | Done in stage 7.10b as far as the fragment goes: every object literal needs `mu`, so the rest is statement B (below) | done |
 | Knots, coercions, statement B | `fold`, `unfold`, `mu`, `coerce_dec`, `unify_grp` against `T_Letrec`, and the object literal (`tie_obj` against `meths_shared`) (section 6) | 2,500 to 3,500 |
 | `infer_complete_plain` | The statement over `typing` with exactly the surviving limits as named premises of the derivation, and the amendment | 300 |
 
+
+*Scoping note on arithmetic on a record (#720; no proof change).* Three findings from reading the
+code, before any proof is written.
+
+1. *`NN` has no local fix.* `NN D S` (`GoatCompleteRfRows.v`) is consumed at about 50 sites in 17 files
+   (`pkg_bind_prop_nl`, `pkg_bind_prop_ae`, `rw_shape`, the `LiveG` clause `NNL`, `instQ`'s `NNI`,
+   and the `(NQ k -> forall R, U <> typ_Record R)` premise of every `QCases*`/`QKit` fresh-atom lemma).
+   Binding a `Numeric` or `Quot` atom to a record cannot reuse the scalar case of `pkg_bind_prop_nl`
+   ("no sort is pushed, because a scalar has no variable"). It needs the `pkg_bind_prop_ae` route
+   (`bind_prop0_sorted_complete`) at sort `k`, and that route creates fresh atoms of sort `k` for the
+   field variables, so the new atoms are themselves `NQ` and need their images to be numeric records
+   or scalars.
+2. *`Drow` must widen.* `push_sort_r` renames a row variable under a record bound to a `Numeric`
+   atom to a fresh row variable of sort `Numeric` (or `Quot`). `Drow`, `RowSorts` and `Drow_rupd`
+   admit only `Any` and `Eq` row sorts, so every one of the 80 uses of `Drow` and `RowSorts` in 20
+   files changes with them, and so does the `rk_join` case in `rewrite_row`.
+3. *W and the calculus disagree on a record with a presence variable.* `bind_prop0` and
+   `bind_row_fin` push the sort onto `ftv_live`, which for `row_Maybe l P T R` includes the
+   presence variable `P` when `P` is not already absent. A `Numeric` atom bound to such a record
+   therefore gives `P` sort `Numeric`, and `P` can then be bound only to `Unit` or `Bool`, neither
+   of which is `Numeric`, so W rejects. The calculus accepts it: `rsat` for `row_Maybe` asks
+   `P = Bool \/ sat D k T`, which reads the field and never `P`'s own sort. This is the same
+   absent-entry line the first row of the table covers, so a slice that closes `#720` for rows
+   without presence variables and leaves `NoRecordArith` for the rest is the most this item can
+   do before that line resumes. The Rust checker is not changed here; whether it pushes sorts onto
+   presence variables the same way is for the differential run to settle.
+
+A first slice, if taken: records whose rows are closed (`row_Ext` and `row_Empty` only) with `NN`
+weakened to "an `NQ` atom is sent to no record with a row variable", `NoRecordArith` and `NNI`
+weakened to the same. It still needs finding 1 and the fresh-atom clause, but not finding 2.
 
 ## 5. Staged PR plan
 
