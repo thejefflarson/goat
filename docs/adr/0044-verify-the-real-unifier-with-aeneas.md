@@ -176,3 +176,22 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
 - **Arrows.** `Func` keeps several arguments in code and map; `curry` states the correspondence
   to Rocq's one-argument `typ_Arrow` once. A nullary function reads as an arrow from `Unit`,
   which the calculus has no rule for.
+
+### As built, P3 (most general, finite)
+
+- **Most general.** For a call that stayed in the fragment, every substitution that extends the
+  old store and makes the two types the same also extends the final store (`respects`), so it
+  factors through the result (`lemma_factors`). A call that raised a clash or an arity failure
+  (`Run::refuted`) proves that no such substitution exists.
+- **The occurs check is verified.** `occurs_plain` replaces `Outside::occurs` on the plain path.
+  It answers "hit" for anything it cannot decide (a record, variant or recursive type, more than
+  `OCCURS_WORK` nodes, deeper than `OCCURS_DEPTH`), and a pair it will not decide goes to the old
+  code whole, which also looks inside records. `OCCURS_WORK` and `OCCURS_DEPTH` exceed the
+  unfolding budget, which a unit test pins, so the walk finishes on every type the budget lets
+  through. `Unifier::occurs_deep` remains for the old code.
+- **Finiteness.** `fin(old)` and a plain call give `fin(final)`, and the caveat that a
+  never-ending chain reads as anything is gone for a finite store. `fin` at the start of a
+  top-level unification is a trusted invariant of the old code (listed in
+  `proofs/verus/README.md`); the claims other than finiteness do not depend on it.
+- **Nullary functions.** Still read as an arrow from `Unit` (`curry`), in the correspondence
+  table.
