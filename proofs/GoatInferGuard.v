@@ -936,7 +936,8 @@ Proof.
                   (mg_cons _ _ _ (gen_ren_mg _ _ (typ_Record _) (mg_apR _ _ Sc (group_row_mg fs n)))
                      (mg_apC _ _ Sc HG))) as (S3 & M3 & HH3).
       exact (conj (gs_comp _ _ S3 Sc) (conj M3 HH3)).
-    + destruct (no_meth fs) eqn:Hnm; try (rewrite Hnm in H).
+    + destruct (negb (nodup_b (fs_labels fs))) eqn:Hnd; [ discriminate H | ].
+      destruct (no_meth fs) eqn:Hnm; try (rewrite Hnm in H).
       * dF H E1. injection H as <- <- <- <- <- <-.
         destruct (IHf _ _ _ _ _ _ _ _ _ _ E1 HG) as (S1 & M1 & HH1). exact (conj S1 (conj M1 HH1)).
       * match type of H with context [infer_obj gm ?f0 ?D0 ?G0 ?p0 ?Tp0 ?e0 ?n0] =>

@@ -149,8 +149,14 @@ Lemma erase_arms_default : forall ars,
   arms_default (erase_arms ars) = option_map erase (arms_default ars).
 Proof. induction ars; cbn [erase_arms arms_default]; try reflexivity. exact IHars. Qed.
 
+Lemma labels_erase_fields : forall fs, fs_labels (erase_fields fs) = fs_labels fs.
+Proof. induction fs as [|l e fs IH|l e fs IH]; cbn [erase_fields fs_labels]; auto; rewrite IH; reflexivity. Qed.
+
 Lemma erase_fn_group : forall fs, fn_group fs -> fn_group (erase_fields fs).
-Proof. intros fs H. induction H; cbn [erase_fields erase]; constructor; auto. Qed.
+Proof.
+  intros fs H. induction H; cbn [erase_fields erase]; constructor; auto.
+  rewrite labels_erase_fields. assumption.
+Qed.
 
 Lemma erase_rec_zip : forall o fs1 fs2 fs,
   rec_zip o fs1 fs2 fs ->

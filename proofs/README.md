@@ -823,6 +823,39 @@ defaults outside a finite support (`supp_ok` says both).
   environment) without another change to the environment; the algorithm side
   (a unifier that updates `drk` and a completeness proof against it) is stage 7.3.
 
+## Distinct record labels (stage 7.1 audit, #632)
+
+The checker rejects `{a: 1, a: 2}` while lowering ("duplicate field"); `T_Record`
+and `T_Obj` used to derive it, which made completeness false against the rules.
+The rules now say what the checker says.
+
+- **Rules.** `T_Record` and `T_Obj` take `NoDup (fs_labels fs)` as a last premise.
+  `fn_group` also asks for distinct labels (`fg_cons` carries `~ In l (fs_labels fs)`),
+  because a `letrec` group unrolls to a record literal (`st_letrec`) and preservation
+  needs that literal to satisfy `T_Record`. Lowering labels a group's members by
+  position, so the premise costs the checker nothing. `T_Letrec` is unchanged.
+- **Labels follow the method markers.** `labels_marks` says two field lists with the
+  same `marks` have the same labels, so every lemma that already carried `marks`
+  across a substitution, an opening or a step (`marks_subst_fields`,
+  `marks_open_fields`, `marks_step_fields`) carries the distinctness too
+  (`labels_subst_fields`, `labels_open_fields`). `rec_zip_labels`, `labels_plain`,
+  `labels_replace` and `nodup_labels_drop` do the same for record arithmetic, spread
+  and restrict, whose results are built from a literal's fields.
+- **Algorithm W.** W accepted a duplicate literal, so soundness would have failed.
+  `infer` on `e_rec fs` returns `None` unless `nodup_b (fs_labels fs)`, and
+  `is_fn_group` checks the same of a group's labels. `nodup_b_sound` and
+  `is_fn_group_sound` give the premise back to soundness (`V_record`, `V_obj`),
+  `infer_fields_labels` says the elaborated fields keep their labels, and
+  `nodup_b_complete` lets `Q_rec` run the check.
+- **Completeness.** The premise is carried, not assumed: `N_Record`, `N_Obj`,
+  `QT_Rec`, `QT_Obj`, `AT_Rec` and `CQ_Rec` each take `NoDup (fs_labels fs)`, and
+  `Q_rec` turns it into the `nodup_b` test W runs. The headline statements are
+  unchanged and no hypothesis was added to them.
+- **Differential.** The corpus reader skips a program the checker rejects while
+  lowering (`Skip::Rejected`), so a duplicate-label program never reaches W
+  there and no hand-written entry was added. The worked examples in `proofs/`
+  keep their literals' labels distinct and prove it with `solve_nodup`.
+
 ## Generic operators: sorted type variables (design Q)
 
 The typing judgment carries a kinding environment `D` (`typing D G e T`): a
@@ -1362,11 +1395,13 @@ Boundary:
   these theorems is a testing argument (`rule_map.rs`,
   `checker/tests/core_roundtrip.rs`, the lexer and parser differentials).
 
-Side conditions. Duplicate record labels and repeated parameters are lowering
-errors that `goat_ln.ott` allows (ADR 0030). `goat_ln.ott` is unchanged; they are
-conditions on the term, to be hypotheses of the round-trip theorem T3 where they
-matter. T1 does not need them: `close_exp` yields a locally closed term whatever
-names repeat, so T1 is stated without them rather than with unused hypotheses.
+Side conditions. Repeated parameters are a lowering error that `goat_ln.ott`
+allows (ADR 0030). `goat_ln.ott` is unchanged; they are a condition on the term,
+to be a hypothesis of the round-trip theorem T3 where it matters. T1 does not need
+it: `close_exp` yields a locally closed term whatever names repeat, so T1 is stated
+without it rather than with an unused hypothesis. Duplicate record labels are no
+longer a side condition outside the calculus: the typing rules ask for distinct
+labels (below, "Distinct record labels").
 Recursive function bindings and a block's function group are no longer a
 disagreement: `DK_hoist` is that reading.
 
@@ -1402,10 +1437,11 @@ a `var_of` that gives the printer's binder names `v0`, `v1`, ... distinct atoms
   `names_distinct` now also asks that the member names be distinct atoms and
   apart from the binder names. `Interned` ignores a group's member labels:
   they are not labels in the text.
-- **Side conditions.** Duplicate labels or repeated parameters are not
-  hypotheses of T3. The printer names each binder by its depth, so no name
-  repeats; the model's `Den` accepts duplicate labels. They concern the Rust
-  front end, which `checker/tests/core_roundtrip.rs` covers by testing.
+- **Side conditions.** Repeated parameters are not a hypothesis of T3. The
+  printer names each binder by its depth, so no name repeats. They concern the
+  Rust front end, which `checker/tests/core_roundtrip.rs` covers by testing.
+  The model's `Den` still accepts duplicate labels, which is no gap: a term with
+  one has no typing derivation (`T_Record` and `T_Obj` ask for distinct labels).
 - **Label table.** `labels` (T1) now lists each distinct label once, in order of
   first occurrence, the numbering lowering gives. Before, it kept repeats, so a
   label after a repeat got a larger index than lowering assigns.

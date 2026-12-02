@@ -97,7 +97,7 @@ Proof.
     + cbn [sat]. rewrite extr_dsort. rewrite (ext_in _ _ _ ga6 Hga). apply finer_refl.
   - intros f Hf.
     cbn [open_exp_wrt_exp open_exp_wrt_exp_rec open_fields_wrt_exp_rec].
-    apply T_Record; [ | reflexivity ]. eapply FT_cons.
+    apply T_Record; [ | reflexivity | solve_nodup ]. eapply FT_cons.
     + eapply T_App with (T1 := typ_Int); [ | apply T_Num; [ solve_uniq | ] ].
       * apply T_Var with (s := gen nil (typ_Arrow (typ_Var ga6) typ_Bool) k_eq rk_triv);
           [ solve_uniq | apply binds_cons_2; reflexivity | apply inst_same_at; simpl; first [ exact I | (right; reflexivity) ] ].
@@ -137,7 +137,7 @@ Arguments pair_yx (m n)%_znum_scope.
 
 Lemma pair_xy_types : forall m n, typing d_any nil (pair_xy m n) (typ_Record row_inner).
 Proof.
-  intros m n. unfold pair_xy, row_inner. apply T_Record; [ | reflexivity ].
+  intros m n. unfold pair_xy, row_inner. apply T_Record; [ | reflexivity | solve_nodup ].
   eapply FT_cons; [ apply T_Num; [ solve_uniq | exact I ] | ].
   eapply FT_cons; [ apply T_Num; [ solve_uniq | exact I ] | apply FT_nil; solve_uniq ].
 Qed.
@@ -146,7 +146,7 @@ Lemma pair_yx_types : forall m n, typing d_any nil (pair_yx m n) (typ_Record row
 Proof.
   intros m n. unfold pair_yx, row_inner.
   eapply T_Conv with (T := typ_Record (row_Ext ly typ_Int (row_Ext lx typ_Int row_Empty))).
-  - apply T_Record; [ | reflexivity ].
+  - apply T_Record; [ | reflexivity | solve_nodup ].
     eapply FT_cons; [ apply T_Num; [ solve_uniq | exact I ] | ].
     eapply FT_cons; [ apply T_Num; [ solve_uniq | exact I ] | apply FT_nil; solve_uniq ].
   - apply teq_rec. apply req_swap. unfold lx, ly. discriminate.
@@ -416,7 +416,7 @@ Lemma node_types : forall n kids,
 Proof.
   intros n kids Hk. unfold node. apply T_Fold; [ apply tree_closed | apply tree_guarded | ].
   change (typ_Mu tree_body) with tree_t. rewrite tree_unrolls.
-  apply T_Record; [ | reflexivity ]. eapply FT_cons; [ apply T_Num; [ solve_uniq | exact I ] | ].
+  apply T_Record; [ | reflexivity | solve_nodup ]. eapply FT_cons; [ apply T_Num; [ solve_uniq | exact I ] | ].
   eapply FT_cons; [ exact Hk | apply FT_nil; solve_uniq ].
 Qed.
 

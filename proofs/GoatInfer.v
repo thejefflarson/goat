@@ -866,11 +866,11 @@ Definition generic_sort (o : bop) : sort :=
 Definition bin_res (o : bop) (A : typ) : typ :=
   match kind o with k_cmp => typ_Bool | _ => A end.
 
-(* A recursive group's members are functions. *)
+(* A recursive group's members are functions under distinct labels. *)
 Fixpoint is_fn_group (fs : fields) : bool :=
   match fs with
   | fs_nil => true
-  | fs_cons _ (e_abs _) rest => is_fn_group rest
+  | fs_cons l (e_abs _) rest => negb (existsb (Nat.eqb l) (fs_labels rest)) && is_fn_group rest
   | fs_cons _ _ _ => false
   | fs_meth _ _ _ => false
   end.

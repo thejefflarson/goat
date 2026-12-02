@@ -132,6 +132,6 @@ Proof.
     eapply T_App.
     + eapply T_Var with (s := set_x_scheme);
         [ solve_uniq | apply binds_cons_2; reflexivity | apply inst_set_x_at_y ].
-    + unfold y_true. apply T_Record; [ | reflexivity ].
+    + unfold y_true. apply T_Record; [ | reflexivity | solve_nodup ].
       eapply FT_cons; [ apply T_True; solve_uniq | apply FT_nil; solve_uniq ].
 Qed.

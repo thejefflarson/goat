@@ -91,7 +91,8 @@ with anc : denv -> ctx -> exp -> typ -> Prop :=
       atyping D G e (typ_Record (row_Ext l T R)) -> anc D G (e_proj e l) T
   | AT_Restrict : forall D G e l T R, pf T -> prf R -> rlacksD D l R = true ->
       atyping D G e (typ_Record (row_Ext l T R)) -> anc D G (e_restrict e l) (typ_Record R)
-  | AT_Rec : forall D G fs R, no_meth fs = true -> aftyping D G fs R -> anc D G (e_rec fs) (typ_Record R)
+  | AT_Rec : forall D G fs R, no_meth fs = true -> NoDup (fs_labels fs) -> aftyping D G fs R ->
+      anc D G (e_rec fs) (typ_Record R)
   | AT_Con : forall D G w tg e Ts, tg < length (gtags w) -> length Ts = nparams w ->
       pf (typ_Grp w (spine Ts)) -> atyping D G e (tag_payload w Ts tg) ->
       anc D G (e_con w tg e) (typ_Grp w (spine Ts))
@@ -174,7 +175,7 @@ Proof.
   - intros D G e l T R Hp Hr _ IH D' Hm. exact (AT_Proj D' G e l T R Hp Hr (IH D' Hm)).
   - intros D G e l T R Hp Hr Hl _ IH D' Hm.
     exact (AT_Restrict D' G e l T R Hp Hr (rlacksD_mono _ _ _ _ Hm Hl) (IH D' Hm)).
-  - intros D G fs R Hn _ IH D' Hm. exact (AT_Rec D' G fs R Hn (IH D' Hm)).
+  - intros D G fs R Hn Hd _ IH D' Hm. exact (AT_Rec D' G fs R Hn Hd (IH D' Hm)).
   - intros D G w tg e Ts Htg Hlen Hp _ IH D' Hm. exact (AT_Con D' G w tg e Ts Htg Hlen Hp (IH D' Hm)).
   - intros D G w Ts e ars T Hlen Hp HpT Hwf _ IH _ IHA D' Hm.
     exact (AT_Match D' G w Ts e ars T Hlen Hp HpT Hwf (IH D' Hm) (IHA D' Hm)).
@@ -251,7 +252,7 @@ Proof.
       exact (IHb x Hx' _ (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ (gen_ctx_equiv G G' typ_Unit (typ_Record R) k rk Hf Hfr)) HG)).
   - intros D G e l T R Hp Hr _ IH G' HG. exact (AT_Proj D G' e l T R Hp Hr (IH G' HG)).
   - intros D G e l T R Hp Hr Hl _ IH G' HG. exact (AT_Restrict D G' e l T R Hp Hr Hl (IH G' HG)).
-  - intros D G fs R Hn _ IH G' HG. exact (AT_Rec D G' fs R Hn (IH G' HG)).
+  - intros D G fs R Hn Hd _ IH G' HG. exact (AT_Rec D G' fs R Hn Hd (IH G' HG)).
   - intros D G w tg e Ts Htg Hlen Hp _ IH G' HG. exact (AT_Con D G' w tg e Ts Htg Hlen Hp (IH G' HG)).
   - intros D G w Ts e ars T Hlen Hp HpT Hwf _ IH _ IHA G' HG.
     exact (AT_Match D G' w Ts e ars T Hlen Hp HpT Hwf (IH G' HG) (IHA G' HG)).
@@ -347,7 +348,7 @@ Proof.
   - intros D G e l T R Hp Hpr Hl _ IH D' HD. rewrite rxp_record.
     exact (AT_Restrict D' _ e l (rxp gt gr T) (rxpr gt gr R) (pf_rxp gt gr _ Hp) (prf_rxpr gt gr _ Hpr)
              (rlacks_rxp gt gr D D' l R Hr HD Hl) (IH D' HD)).
-  - intros D G fs R Hn _ IH D' HD. rewrite rxp_record. exact (AT_Rec D' _ fs _ Hn (IH D' HD)).
+  - intros D G fs R Hn Hd _ IH D' HD. rewrite rxp_record. exact (AT_Rec D' _ fs _ Hn Hd (IH D' HD)).
   - intros D G w tg e Ts Htg Hlen Hp _ IH D' HD. rewrite rxp_grp.
     refine (AT_Con D' _ w tg e (map (rxp gt gr) Ts) Htg _ _ _).
     + rewrite length_map. exact Hlen.

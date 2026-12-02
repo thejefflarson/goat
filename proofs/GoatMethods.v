@@ -112,7 +112,7 @@ Lemma ball_record_types : typing d_any nil
   (e_rec (fs_cons l_moved (e_abs (bump (e_fvar_b 0))) (fs_cons l_x (e_num 1) fs_nil)))
   (typ_Record P_row).
 Proof.
-  apply T_Record; [ | reflexivity ]. eapply FT_cons.
+  apply T_Record; [ | reflexivity | solve_nodup ]. eapply FT_cons.
   - apply T_Abs with (L := {}). intros s Hs.
     cbn [open_exp_wrt_exp open_exp_wrt_exp_rec]. unfold bump.
     exact (bump_types s).
@@ -424,6 +424,7 @@ Section SharedReceiver.
         exact (bump_types_S s).
       + eapply FT_cons; [ apply T_Num; [ solve_uniq | exact I ] | apply FT_nil; solve_uniq ].
     - exact obj_shared.
+    - solve_nodup.
   Qed.
 
 End SharedReceiver.
@@ -560,6 +561,7 @@ Proof.
     eapply MS_meth with (n := 1) (Rr := M);
       [ apply UE_arrow; [ exact M_unfold | apply unroll_refl ] | ].
     apply MS_cons. apply MS_nil.
+  - solve_nodup.
 Qed.
 
 (* ---- what the marker means ---- *)
@@ -572,7 +574,7 @@ Theorem obj_one_receiver : forall D G fs T,
   exists R Rt, field_typing D G fs R /\ meths_shared (row_tail_with R Rt) fs R /\
                teqD D (typ_Record R) T.
 Proof.
-  intros D G fs T H Hm. destruct (rec_inv_ok _ _ _ _ H) as [R [Hft [[Hn | [Rt Hs]] Hq]]].
+  intros D G fs T H Hm. destruct (rec_inv_ok _ _ _ _ H) as [R [Hft [[Hn | [Rt Hs]] [_ Hq]]]].
   - rewrite Hn in Hm. discriminate.
   - exists R, Rt. repeat split; assumption.
 Qed.

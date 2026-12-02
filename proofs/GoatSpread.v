@@ -234,7 +234,7 @@ Lemma spread_step_typing : forall D G fs l v P T R,
   typing D G (e_rec (fs_plain (fs_set l v fs))) (typ_Record (row_Ext l T R)).
 Proof.
   intros D G fs l v P T R Hty Hv.
-  destruct (rec_inv _ _ _ _ Hty) as [Rf [Hft Hteq]].
+  destruct (rec_inv_ok _ _ _ _ Hty) as [Rf [Hft [_ [Hd Hteq]]]].
   apply teqD_sym in Hteq. destruct (teqD_Record_inv _ _ _ Hteq) as [R2 [Heq Hreq]].
   inversion Heq; subst R2. apply req_sym in Hreq.
   destruct (presence_invD D Rf l P T R (field_typing_plain _ _ _ _ Hft) Hreq)
@@ -249,7 +249,7 @@ Proof.
     destruct (field_lookup_some _ _ _ _ _ _ _ Hft Hpi1) as [e0 [Hl _]].
     unfold fs_set. rewrite Hl.
     eapply T_ConvD.
-    + apply T_Record; [ | apply no_meth_plain ].
+    + apply T_Record; [ | apply no_meth_plain | rewrite labels_plain, labels_replace; exact Hd ].
       apply field_typing_fs_plain. apply field_typing_replace; [ exact Hft | exists e0; exact Hl | exact Hv ].
     + apply teqD_Record. rewrite (nfR_row_replace _ _ _ _ _ _ Hft), nfR_ext.
       eapply req_trans; [ | exact Hex ].
@@ -261,8 +261,9 @@ Proof.
       rewrite Hpi in Hp. discriminate. }
     unfold fs_set. rewrite Hl.
     eapply T_ConvD.
-    + apply T_Record; [ | apply no_meth_plain ].
-      apply field_typing_fs_plain. apply FT_cons; eassumption.
+    + apply T_Record; [ | apply no_meth_plain | ].
+      * apply field_typing_fs_plain. apply FT_cons; eassumption.
+      * rewrite labels_plain. cbn [fs_labels]. constructor; [ apply lookup_first_none_labels; exact Hl | exact Hd ].
     + apply teqD_Record. rewrite !nfR_ext. apply req_head; [ apply teq_refl | exact Hr ].
 Qed.
 
@@ -272,12 +273,12 @@ Lemma restrict_step_typing : forall D G fs l R0 T R,
   typing D G (e_rec (fs_plain (fs_drop l fs))) (typ_Record R).
 Proof.
   intros D G fs l R0 T R Hty Hrm.
-  destruct (rec_inv _ _ _ _ Hty) as [Rf [Hft Hteq]].
+  destruct (rec_inv_ok _ _ _ _ Hty) as [Rf [Hft [_ [Hd Hteq]]]].
   destruct (teqD_Record_inv _ _ _ Hteq) as [R2 [Heq Hreq]].
   inversion Heq; subst R2.
   destruct (rm_req _ _ (req_sym _ _ Hreq) _ _ _ (rm_nf D _ _ _ _ Hrm)) as [T' [R' [Hrm' [_ Hq]]]].
   eapply T_ConvD.
-  - apply T_Record; [ | apply no_meth_plain ].
+  - apply T_Record; [ | apply no_meth_plain | rewrite labels_plain; apply nodup_labels_drop; exact Hd ].
     apply field_typing_fs_plain. eapply field_typing_drop; [ apply field_typing_nf; exact Hft | exact Hrm' ].
   - apply teqD_Record. pose proof (req_reqD D _ _ (req_sym _ _ Hq)) as H2.
     unfold reqD in H2. rewrite nfR_idem in H2. exact H2.
@@ -290,7 +291,7 @@ Lemma spread_step_typing_L : forall D G fs l v T R,
   typing D G (e_rec (fs_plain (fs_set l v fs))) (typ_Record (row_Ext l T R)).
 Proof.
   intros D G fs l v T R Hty Hl Hv.
-  destruct (rec_inv _ _ _ _ Hty) as [Rf [Hft Hteq]].
+  destruct (rec_inv_ok _ _ _ _ Hty) as [Rf [Hft [_ [Hd Hteq]]]].
   destruct (teqD_Record_inv _ _ _ Hteq) as [R2 [Heq Hreq]].
   inversion Heq; subst R2.
   assert (Hpi : pi l Rf = nil).
@@ -303,8 +304,9 @@ Proof.
     rewrite Hpi in Hp. discriminate. }
   unfold fs_set. rewrite Hlk.
   eapply T_ConvD.
-  - apply T_Record; [ | apply no_meth_plain ].
-    apply field_typing_fs_plain. apply FT_cons; eassumption.
+  - apply T_Record; [ | apply no_meth_plain | ].
+    + apply field_typing_fs_plain. apply FT_cons; eassumption.
+    + rewrite labels_plain. cbn [fs_labels]. constructor; [ apply lookup_first_none_labels; exact Hlk | exact Hd ].
   - apply teqD_Record. rewrite !nfR_ext. apply req_head; [ apply teq_refl | exact Hreq ].
 Qed.
 

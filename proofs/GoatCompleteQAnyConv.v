@@ -126,7 +126,7 @@ Proof.
                  | D0 G0 e1 e2 T1 T2 Hv H1 Hb | D0 G0 e1 e2 T1 T2 k rk Tm Hg Hp Hl H1 Hb
                 | D0 G0 fs e2 R T0 k rk Hfg Hpr HF Hb
                 | D0 G0 e0 l T0 R Hpt Hpr H1 | D0 G0 e0 l T0 R Hpt Hpr Hl H1
-                 | D0 G0 fs R Hnm Hf | D0 G0 w tg e0 Ts Htg Hlen Hpg H1 | D0 G0 w Ts e0 ars T0 Hlen Hpg HpT Hwf H1 HA ];
+                 | D0 G0 fs R Hnm Hdl Hf | D0 G0 w tg e0 Ts Htg Hlen Hpg H1 | D0 G0 w Ts e0 ars T0 Hlen Hpg HpT Hwf H1 HA ];
     intros Hs HG HT N HD; simpl in Hs; pose proof (proj2 (proj2 HD)) as HN.
   - exact (CQ_Var D0 G0 x s0 T0 Hu Hb (instA_instQ _ _ _ Hi HT)).
   - exact (CQ_Num D0 G0 i T0 Hs0 (conj HT Hp0)).
@@ -210,7 +210,7 @@ Proof.
     rewrite rxp_record, rxp_ext, HR' in H1', HE.
     exact (CQ_Restrict D0 G0 e0 l (rxp gt gr T0) R (conj (proj1 (EvT_ext_inv _ _ _ HE)) (pf_rxp gt gr _ Hpt)) Hpr HT Hl
              (I1 e0 ltac:(lia) D0 G0 _ H1' HG HE N HD)).
-  - exact (CQ_Rec D0 G0 fs R Hnm (cv_fields n ICV D0 G0 fs R Hf ltac:(lia) HG HT N HD)).
+  - exact (CQ_Rec D0 G0 fs R Hnm Hdl (cv_fields n ICV D0 G0 fs R Hf ltac:(lia) HG HT N HD)).
   - exact (CQ_Con D0 G0 w tg e0 Ts Htg Hlen (conj HT Hpg)
              (I1 e0 ltac:(lia) D0 G0 _ H1 HG (EvT_tag_payload w Ts tg (EvT_spine_inv Ts HT)) N HD)).
   - destruct (swap_node G0 N T0 (typ_Grp w (spine Ts)) HG HN HT) as (gt & gr & Ht & Hr & Hfix & HT0 & HE).

@@ -675,9 +675,17 @@ Definition lit_pinned (e : exp) (V : atoms) (k : sort_fn) : Prop :=
 (* The members of a recursive group are functions, as in the checker, where a
    binding is recursive exactly when its value is a [program(..)] literal
    (ADR 0003). *)
+Fixpoint fs_labels (fs : fields) : list label :=
+  match fs with
+  | fs_nil => nil
+  | fs_cons l _ fs' | fs_meth l _ fs' => l :: fs_labels fs'
+  end.
+
+(* A recursive group is a run of functions under distinct labels: unrolled, it
+   becomes a record literal, whose labels T_Record asks to be distinct. *)
 Inductive fn_group : fields -> Prop :=
  | fg_nil : fn_group fs_nil
- | fg_cons : forall l e fs, fn_group fs -> fn_group (fs_cons l (e_abs e) fs).
+ | fg_cons : forall l e fs, fn_group fs -> ~ In l (fs_labels fs) -> fn_group (fs_cons l (e_abs e) fs).
 
 #[export] Hint Constructors fn_group : core.
 
@@ -772,12 +780,6 @@ Inductive fl_pair : exp -> exp -> Prop :=
  | fp_nd : forall n y, fl_pair (e_num n) (e_dec y).
 
 #[export] Hint Constructors fl_pair : core.
-
-Fixpoint fs_labels (fs : fields) : list label :=
-  match fs with
-  | fs_nil => nil
-  | fs_cons l _ fs' | fs_meth l _ fs' => l :: fs_labels fs'
-  end.
 
 Fixpoint ins_label (l : label) (ls : list label) : list label :=
   match ls with
@@ -1285,10 +1287,10 @@ Inductive typing : denv -> ctx -> exp -> typ -> Prop :=
         typing D ((p ~ gen G (typ_Record R) k rk) ++ G) (open_exp_wrt_exp e2 (e_fvar_f p)) T) ->
      typing D G (e_letrec fs e2) T
  | T_Record : forall D G fs R,
-     field_typing D G fs R -> no_meth fs = true ->
+     field_typing D G fs R -> no_meth fs = true -> NoDup (fs_labels fs) ->
      typing D G (e_rec fs) (typ_Record R)
  | T_Obj : forall D G fs R Rt,
-     field_typing D G fs R -> meths_shared (row_tail_with R Rt) fs R ->
+     field_typing D G fs R -> meths_shared (row_tail_with R Rt) fs R -> NoDup (fs_labels fs) ->
      typing D G (e_rec fs) (typ_Record R)
  | T_Proj : forall D G e l T R,
      typing D G e (typ_Record (row_Ext l T R)) -> typing D G (e_proj e l) T
@@ -1344,6 +1346,9 @@ with field_typing : denv -> ctx -> fields -> row -> Prop :=
      field_typing D G (fs_meth l e fs) (row_Ext l T R).
 
 #[export] Hint Constructors typing field_typing : core.
+
+(* Distinct literal labels, for a record literal written out in an example. *)
+Ltac solve_nodup := repeat (apply NoDup_cons; [ simpl; intuition discriminate | ]); apply NoDup_nil.
 
 Lemma rlacks_rlacksD : forall D l R, rlacks l R = true -> rlacksD D l R = true.
 Proof.
@@ -1484,6 +1489,45 @@ Proof. intros. eapply T_ConvD; [ eassumption | apply teq_teqD; assumption ]. Qed
 Lemma no_meth_plain : forall fs, no_meth (fs_plain fs) = true.
 Proof. induction fs as [|l e fs IH|l e fs IH]; simpl; auto. Qed.
 
+Lemma labels_plain : forall fs, fs_labels (fs_plain fs) = fs_labels fs.
+Proof. induction fs as [|l e fs IH|l e fs IH]; simpl; auto; rewrite IH; reflexivity. Qed.
+
+Lemma labels_replace : forall l v fs, fs_labels (fs_replace l v fs) = fs_labels fs.
+Proof.
+  intros l v fs. induction fs as [|l' e fs IH|l' e fs IH]; simpl; auto;
+    destruct (Nat.eqb l l'); simpl; auto; rewrite IH; reflexivity.
+Qed.
+
+Lemma lookup_first_none_labels : forall l fs, lookup_first l fs = None -> ~ In l (fs_labels fs).
+Proof.
+  intros l fs. induction fs as [|l' e fs IH|l' e fs IH]; simpl; intros H Hin.
+  - exact Hin.
+  - destruct (Nat.eqb l l') eqn:E; [ discriminate H | ].
+    apply Nat.eqb_neq in E. destruct Hin as [Hin | Hin]; [ apply E; symmetry; exact Hin | exact (IH H Hin) ].
+  - destruct (Nat.eqb l l') eqn:E; [ discriminate H | ].
+    apply Nat.eqb_neq in E. destruct Hin as [Hin | Hin]; [ apply E; symmetry; exact Hin | exact (IH H Hin) ].
+Qed.
+
+Lemma labels_drop_in : forall l fs x, In x (fs_labels (fs_drop l fs)) -> In x (fs_labels fs).
+Proof.
+  intros l fs x. induction fs as [|l' e fs IH|l' e fs IH]; simpl; intros H.
+  - exact H.
+  - destruct (Nat.eqb l l'); simpl in H; [ right; exact H | ].
+    destruct H as [H | H]; [ left; exact H | right; apply IH; exact H ].
+  - destruct (Nat.eqb l l'); simpl in H; [ right; exact H | ].
+    destruct H as [H | H]; [ left; exact H | right; apply IH; exact H ].
+Qed.
+
+Lemma nodup_labels_drop : forall l fs, NoDup (fs_labels fs) -> NoDup (fs_labels (fs_drop l fs)).
+Proof.
+  intros l fs. induction fs as [|l' e fs IH|l' e fs IH]; simpl; intros H.
+  - exact H.
+  - inversion H as [|? ? Hn Ht]; subst. destruct (Nat.eqb l l'); [ exact Ht | ].
+    simpl. constructor; [ intro Hin; apply Hn; eapply labels_drop_in; exact Hin | apply IH; exact Ht ].
+  - inversion H as [|? ? Hn Ht]; subst. destruct (Nat.eqb l l'); [ exact Ht | ].
+    simpl. constructor; [ intro Hin; apply Hn; eapply labels_drop_in; exact Hin | apply IH; exact Ht ].
+Qed.
+
 Lemma lookup_first_plain : forall l fs, lookup_first l (fs_plain fs) = lookup_first l fs.
 Proof. induction fs as [|l' e fs IH|l' e fs IH]; simpl; auto; destruct (Nat.eqb l l'); auto. Qed.
 
@@ -1519,6 +1563,13 @@ Proof.
     injection H as _ H; apply IH; exact H.
 Qed.
 
+Lemma labels_marks : forall fs fs', marks fs = marks fs' -> fs_labels fs = fs_labels fs'.
+Proof.
+  induction fs as [|l e fs IH|l e fs IH]; intros [|l' e' fs'|l' e' fs'] H; simpl in *;
+    try discriminate; try reflexivity;
+    inversion H; subst; f_equal; apply IH; assumption.
+Qed.
+
 Lemma meths_shared_marks : forall Rs fs R fs',
   meths_shared Rs fs R -> marks fs = marks fs' -> meths_shared Rs fs' R.
 Proof.
@@ -1548,6 +1599,15 @@ Qed.
 Lemma fn_group_no_meth : forall fs, fn_group fs -> no_meth fs = true.
 Proof. intros fs H. induction H; simpl; auto. Qed.
 
+Lemma fn_group_nodup : forall fs, fn_group fs -> NoDup (fs_labels fs).
+Proof. intros fs H. induction H; simpl; constructor; assumption. Qed.
+
+Lemma labels_subst_fields : forall fs u x, fs_labels (subst_fields u x fs) = fs_labels fs.
+Proof. intros. apply labels_marks, marks_subst_fields. Qed.
+
+Lemma labels_open_fields : forall fs k u, fs_labels (open_fields_wrt_exp_rec k u fs) = fs_labels fs.
+Proof. intros. apply labels_marks, marks_open_fields. Qed.
+
 (* A record literal is typed by T_Record when it has no method field and by
    T_Obj otherwise; [rec_ok] is the side condition either rule asks. *)
 Definition rec_ok (fs : fields) (R : row) : Prop :=
@@ -1561,9 +1621,9 @@ Proof.
 Qed.
 
 Lemma T_rec_ok : forall D G fs R,
-  field_typing D G fs R -> rec_ok fs R -> typing D G (e_rec fs) (typ_Record R).
+  field_typing D G fs R -> rec_ok fs R -> NoDup (fs_labels fs) -> typing D G (e_rec fs) (typ_Record R).
 Proof.
-  intros D G fs R Hf [H | [Rt H]]; [ apply T_Record | eapply T_Obj ]; eauto.
+  intros D G fs R Hf [H | [Rt H]] Hd; [ apply T_Record | eapply T_Obj ]; eauto.
 Qed.
 
 Lemma marks_step_fields : forall fs fs', step_fields fs fs' -> marks fs' = marks fs.

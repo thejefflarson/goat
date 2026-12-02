@@ -104,7 +104,7 @@ Proof.
       [ solve_uniq | apply binds_cons_2; reflexivity | apply inst_mono_self ].
   - intros f Hf.
     cbn [open_exp_wrt_exp open_exp_wrt_exp_rec open_fields_wrt_exp_rec].
-    apply T_Record; [ | reflexivity ]. eapply FT_cons.
+    apply T_Record; [ | reflexivity | solve_nodup ]. eapply FT_cons.
     + eapply T_App; [ | apply T_Num; [ solve_uniq | ] ].
       * apply T_Var with (s := gen nil (typ_Arrow (typ_Var a0) (typ_Var a0)) (fun _ => k_Any) rk_triv);
           [ solve_uniq | apply binds_cons_2; reflexivity | apply inst_id_at; exact I ].
@@ -135,7 +135,7 @@ Example recursive_group_types : typing d_any nil countdown typ_Int.
 Proof.
   unfold countdown.
   apply T_Letrec with (L := {}) (R := countdown_row) (k := fun _ => k_Any) (rk := rk_triv).
-  - repeat constructor.
+  - repeat constructor. intros H. simpl in H. contradiction.
   - intros p Hp.
     unfold open_fields_wrt_exp. cbn [open_fields_wrt_exp_rec open_exp_wrt_exp_rec].
     unfold countdown_member. cbn [open_exp_wrt_exp_rec].
@@ -190,7 +190,7 @@ Example recursive_group_unrolls :
                                    (e_bin (e_fvar_b 0) bop_sub (e_num 1)))))
               fs_nil)) 0) (e_num 2)).
 Proof.
-  apply st_letrec. repeat constructor.
+  apply st_letrec. repeat constructor. intros H. simpl in H. contradiction.
 Qed.
 
 (* A function that does not mention its group steps like a [let] of it. *)
@@ -200,7 +200,7 @@ Example group_without_recursion_runs :
               (e_app (e_proj (e_fvar_b 0) 0) (e_num 7)))
     (e_num 7).
 Proof.
-  eapply ms_step; [ apply st_letrec; repeat constructor | ].
+  eapply ms_step; [ apply st_letrec; repeat constructor; intros H; simpl in H; contradiction | ].
   cbn.
   eapply ms_step; [ apply st_app1; apply st_projrec; [ repeat constructor | reflexivity ] | ].
   cbn.

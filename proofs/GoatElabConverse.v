@@ -310,13 +310,13 @@ Proof.
   - intros L D G e1 e2 T1 T2 kf rkf Tm Hgv Hlp H1 IH1 Hb IH2 S HS HG Hv. cbn [erase] in Hv. inversion Hv.
   - intros L D G e1 e2 T1 T2 H1 IH1 Hb IH2 S HS HG Hv. cbn [erase] in Hv. inversion Hv.
   - intros L D G fs e2 R T kf rkf Hfg Hfs IHfs Hb IH2 S HS HG Hv. cbn [erase] in Hv. inversion Hv.
-  - intros D G fs R Hft IH Hnm S HS HG Hv. cbn [erase] in Hv. inversion Hv; subst.
+  - intros D G fs R Hft IH Hnm Hd S HS HG Hv. cbn [erase] in Hv. inversion Hv; subst.
     destruct (IH S HS eq_refl H0) as [fs' [Hms [Hrv Her]]].
     exists (e_rec fs'). repeat split.
     + apply msf_rec. exact Hms.
     + apply v_rec. exact Hrv.
     + cbn [erase]. rewrite Her. reflexivity.
-  - intros D G fs R Rt Hft IH Hms0 S HS HG Hv. cbn [erase] in Hv. inversion Hv; subst.
+  - intros D G fs R Rt Hft IH Hms0 Hd S HS HG Hv. cbn [erase] in Hv. inversion Hv; subst.
     destruct (IH S HS eq_refl H0) as [fs' [Hms [Hrv Her]]].
     exists (e_rec fs'). repeat split.
     + apply msf_rec. exact Hms.
@@ -586,11 +586,11 @@ Proof.
     + eapply ms_step; [ apply st_letrec; exact Hfg | apply ms_refl ].
     + rewrite erase_open. cbn [erase erase_fields]. rewrite erase_open_fields.
       cbn [erase erase_fields]. reflexivity.
-  - (* record *) intros D G fs R Hft IH Hnm S HS HG r Hs. subst G. cbn [erase] in Hs. inversion Hs; subst; flip_erased.
+  - (* record *) intros D G fs R Hft IH Hnm Hd S HS HG r Hs. subst G. cbn [erase] in Hs. inversion Hs; subst; flip_erased.
     lazymatch goal with Hx : step_fields (erase_fields fs) _ |- _ =>
       destruct (IH S HS eq_refl _ Hx) as [fsx [Hm He]] end.
     exists (e_rec fsx). split; [ apply msf_rec; exact Hm | cbn [erase]; rewrite He; reflexivity ].
-  - (* record with methods *) intros D G fs R Rt Hft IH Hms0 S HS HG r Hs. subst G. cbn [erase] in Hs. inversion Hs; subst; flip_erased.
+  - (* record with methods *) intros D G fs R Rt Hft IH Hms0 Hd S HS HG r Hs. subst G. cbn [erase] in Hs. inversion Hs; subst; flip_erased.
     lazymatch goal with Hx : step_fields (erase_fields fs) _ |- _ =>
       destruct (IH S HS eq_refl _ Hx) as [fsx [Hm He]] end.
     exists (e_rec fsx). split; [ apply msf_rec; exact Hm | cbn [erase]; rewrite He; reflexivity ].

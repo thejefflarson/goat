@@ -163,10 +163,10 @@ Inductive ntyping : atoms -> denv -> ctx -> exp -> typ -> Prop :=
           (open_exp_wrt_exp e2 (e_fvar_f p)) T) ->
      ntyping Av D G (e_letrec fs e2) T
  | N_Record : forall Av D G fs R,
-     nfield_typing (bg Av G (typ_Record R)) D G fs R -> no_meth fs = true ->
+     nfield_typing (bg Av G (typ_Record R)) D G fs R -> no_meth fs = true -> NoDup (fs_labels fs) ->
      ntyping Av D G (e_rec fs) (typ_Record R)
  | N_Obj : forall Av D G fs R Rt,
-     nfield_typing (bg Av G (typ_Record R)) D G fs R -> meths_shared (row_tail_with R Rt) fs R ->
+     nfield_typing (bg Av G (typ_Record R)) D G fs R -> meths_shared (row_tail_with R Rt) fs R -> NoDup (fs_labels fs) ->
      ntyping Av D G (e_rec fs) (typ_Record R)
  | N_Proj : forall Av D G e l T R,
      ntyping (bg Av G T `union` ats (typ_Record (row_Ext l T R))) D G e (typ_Record (row_Ext l T R)) ->
@@ -256,8 +256,8 @@ Proof.
     apply T_LetMono with (L := L) (T1 := T1); assumption.
   - intros L Av D G fs e2 R T k rk Hfg Hev Hevr Hf IHf Hb IHb.
     apply T_Letrec with (L := L) (R := R) (k := k) (rk := rk); assumption.
-  - intros Av D G fs R Hf IH Hnm. apply T_Record; assumption.
-  - intros Av D G fs R Rt Hf IH Hms. apply T_Obj with (Rt := Rt); assumption.
+  - intros Av D G fs R Hf IH Hnm Hd. apply T_Record; assumption.
+  - intros Av D G fs R Rt Hf IH Hms Hd. apply T_Obj with (Rt := Rt); assumption.
   - intros Av D G e l T R H IH. eapply T_Proj; eassumption.
   - intros Av D G e T T' H IH Ht. eapply T_ConvD; eassumption.
   - intros Av D G Hu. apply T_Unit; assumption.
@@ -329,10 +329,10 @@ Proof.
       apply N_Letrec with (L := L') (R := R') (k := k') (rk := rk'); try assumption.
       + intros q Hq. apply (IHf (open_fields_wrt_exp fs (e_fvar_f q)) ltac:(rewrite fsz_open; lia) _ _ _ (Hf' q Hq) _ (supp_ok_ext2 _ _ _ _ _ _ HS)).
       + intros q Hq. apply (IHe (open_exp_wrt_exp e2 (e_fvar_f q)) ltac:(rewrite esz_open; lia) _ _ _ (Hb' q Hq) Sd HS).
-    - intros D G fs R Hf IH Hnm Hsz Sd HS Av. simpl in Hsz.
-      apply N_Record; [ | exact Hnm ]. apply (IH ltac:(lia) Sd HS).
-    - intros D G fs R Rt Hf IH Hms Hsz Sd HS Av. simpl in Hsz.
-      apply N_Obj with (Rt := Rt); [ | exact Hms ]. apply (IH ltac:(lia) Sd HS).
+    - intros D G fs R Hf IH Hnm Hd Hsz Sd HS Av. simpl in Hsz.
+      apply N_Record; [ | exact Hnm | exact Hd ]. apply (IH ltac:(lia) Sd HS).
+    - intros D G fs R Rt Hf IH Hms Hd Hsz Sd HS Av. simpl in Hsz.
+      apply N_Obj with (Rt := Rt); [ | exact Hms | exact Hd ]. apply (IH ltac:(lia) Sd HS).
     - intros D G e l T R H IH Hsz Sd HS Av. simpl in Hsz.
       apply N_Proj with (R := R). apply (IH ltac:(lia) Sd HS).
     - intros D G e T T' H IH Ht Hsz Sd HS Av.
