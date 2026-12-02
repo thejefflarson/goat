@@ -183,3 +183,4 @@ GoatCompleteQAnyLet.v
 GoatCompleteQAnyLetrec.v
 GoatCompleteQAnyConv.v
 GoatCompleteQAnyHead.v
+GoatGroupSplit.v

@@ -2734,6 +2734,19 @@ and `unify_grp` returns the members unchanged. No named premise and no DECISION 
 is `cv_letG` with the members' derivation moving as a derivation of fields (`move_rec_fields`). Size: 1,068 lines in four new
 files, about 135 in the five extended ones. The headline list stays at 34.
 
+*As built (phase 8, group split; `GoatGroupSplit.v`).* The checker types a run of functions by shared type variables, so a
+member that no mention links to the others is typed as its own group where `Den` makes one `letrec`. The member side of the
+equivalence is proved over `typing`, not through W: a binding whose scheme has no free variable is dropped from a derivation
+whose term does not mention it (`typing_drop_closed_mut`, by the `T_Let`/`T_Letrec` pattern of `typing_ctx_le_mut`: the
+generalized set of a `let` is the same with or without such a binding, so no `kup` is needed), the group's mono binding is
+below such a scheme (`close_sch`, `mono_below_closed`), and so `group_member_apart` types the member in the group's context
+alone at the type its row gives it. Still open, with no hypothesis or skip attached to it: the split/merge lemma itself.
+It needs the members `A ++ B` retyped under a row without `m` (their use of the group's name is by projection, so this is
+a restriction of the record's type, not a drop), the member's derivation moved from the environment of the whole row to the
+environment of its own row (a type substitution on variables the member does not use, with the sorts the whole group chose
+respected), the body retyped through the rename of `m`'s projections to the inner group, and, for the converse, the two
+generalized rows renamed apart so independent instantiation is available.
+
 *As built (stage 7.10b; `GoatCompleteQObj.v`, and `GoatCompleteQTyping.v`, `GoatCompleteQAnyHead.v` extended).*
 The estimate for methods assumed a method fragment that needs no recursive type. There is none. `T_Obj` gives every
 method the shared receiver `Rs`, the literal's own row `R` with a tail, and asks `unroll_eq n T (Arrow (Record Rs) Rr)` for
