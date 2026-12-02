@@ -88,7 +88,6 @@ Inductive ctypingQ : denv -> ctx -> exp -> typ -> Prop :=
   | CQ_ToFloat : forall Dd Gd e A,
       ctypingQ Dd Gd e A -> sat Dd k_Literal A -> PQ A -> ctypingQ Dd Gd (e_tofloat e) typ_Float
   | CQ_Arith : forall Dd Gd e1 o e2 A, kind o <> k_cmp -> sat Dd (generic_sort o) A -> PQ A ->
-      (NQ (generic_sort o) -> forall R, A <> typ_Record R) ->
       ctypingQ Dd Gd e1 A -> ctypingQ Dd Gd e2 A -> ctypingQ Dd Gd (e_bin e1 o e2) A
   | CQ_Cmp : forall Dd Gd e1 o e2 A, kind o = k_cmp -> sat Dd k_Eq A -> PQ A ->
       ctypingQ Dd Gd e1 A -> ctypingQ Dd Gd e2 A -> ctypingQ Dd Gd (e_bin e1 o e2) typ_Bool
@@ -175,7 +174,7 @@ Proof.
   - intros Dd Gd e1 e2 T1 T2 HP H1 IH1 H2 IH2. exact (Q_app Dd Gd e1 e2 T1 T2 HP IH1 IH2).
   - intros Dd Gd e1 e2 e3 T H1 IH1 H2 IH2 H3 IH3. exact (Q_if Dd Gd e1 e2 e3 T IH1 IH2 IH3).
   - intros Dd Gd e A H IH Hs HP. exact (Q_tofloat Dd Gd e A Hs HP IH).
-  - intros Dd Gd e1 o e2 A Hk Hs HP HN H1 IH1 H2 IH2. exact (Q_arith Dd Gd e1 o e2 A Hk Hs HP HN IH1 IH2).
+  - intros Dd Gd e1 o e2 A Hk Hs HP H1 IH1 H2 IH2. exact (Q_arith Dd Gd e1 o e2 A Hk Hs HP IH1 IH2).
   - intros Dd Gd e1 o e2 A Hk Hs HP H1 IH1 H2 IH2. exact (Q_cmp Dd Gd e1 o e2 A Hk Hs HP IH1 IH2).
   - intros Dd Gd e1 e2 T1 T2 Hv H1 IH1 H2 IH2. exact (Q_letmono Dd Gd e1 e2 T1 T2 Hv IH1 IH2).
   - intros Dd Gd e1 e2 T2 T1f kf rkf Tmf Hg HP Hl Hv Hr H1 IH1 H2 IH2.
@@ -208,7 +207,7 @@ Theorem infer_complete_Q_closed : forall e T, ctypingQ d_any nil e T ->
 Proof.
   intros e T H.
   refine (infer_complete_Q d_any nil e T H {} {} d_any 0 sid nil _).
-  pose proof (d_any_DOk 0) as h1. pose proof (Drow_of_RA _ RA_d_any) as h2.
+  pose proof (d_any_DOk 0) as h1. pose proof (DrowW_of_RA _ RA_d_any) as h2.
   pose proof (LOld_nil 0) as h3. pose proof LEv_empty as h5.
   pose proof (LiveG_empty evA evA d_any d_any sid) as h7. pose proof (GOkP_nil 0) as h8.
   pose proof (GLiveP_nil {} {}) as h9. pose proof (GPsP_nil sid) as h10.

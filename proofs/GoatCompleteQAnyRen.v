@@ -66,7 +66,7 @@ with anc : denv -> ctx -> exp -> typ -> Prop :=
       atyping D G e1 typ_Bool -> atyping D G e2 T -> atyping D G e3 T -> anc D G (e_ite e1 e2 e3) T
   | AT_ToFloat : forall D G e A, sat D k_Literal A -> pf A ->
       atyping D G e A -> anc D G (e_tofloat e) typ_Float
-  | AT_Bin : forall D G e1 o e2 A B R, bin_sig D o A B R -> pf A -> NoRecordArith o A ->
+  | AT_Bin : forall D G e1 o e2 A B R, bin_sig D o A B R -> pf A ->
       atyping D G e1 A -> atyping D G e2 B -> anc D G (e_bin e1 o e2) R
   | AT_Let : forall D G e1 e2 T1 T2, (is_gen_value e1 = true -> pf T1) ->
       atyping D G e1 T1 ->
@@ -163,8 +163,8 @@ Proof.
   - intros D G e1 e2 T1 T2 Hp _ IH1 _ IH2 D' Hm. exact (AT_App D' G e1 e2 T1 T2 Hp (IH1 D' Hm) (IH2 D' Hm)).
   - intros D G e1 e2 e3 T _ IH1 _ IH2 _ IH3 D' Hm. exact (AT_If D' G e1 e2 e3 T (IH1 D' Hm) (IH2 D' Hm) (IH3 D' Hm)).
   - intros D G e A Hs Hp _ IH D' Hm. exact (AT_ToFloat D' G e A (sat_mono _ _ _ _ Hm Hs) Hp (IH D' Hm)).
-  - intros D G e1 o e2 A B R Hs Hp Hn _ IH1 _ IH2 D' Hm.
-    exact (AT_Bin D' G e1 o e2 A B R (bin_sig_mono _ _ _ _ _ _ Hm Hs) Hp Hn (IH1 D' Hm) (IH2 D' Hm)).
+  - intros D G e1 o e2 A B R Hs Hp _ IH1 _ IH2 D' Hm.
+    exact (AT_Bin D' G e1 o e2 A B R (bin_sig_mono _ _ _ _ _ _ Hm Hs) Hp (IH1 D' Hm) (IH2 D' Hm)).
   - intros D G e1 e2 T1 T2 Hv _ IH1 _ IH2 D' Hm. exact (AT_Let D' G e1 e2 T1 T2 Hv (IH1 D' Hm) (fun x Hx => IH2 x Hx D' Hm)).
   - intros D G e1 e2 T1 T2 k rk Tm Hg Hp Hl _ IH1 _ IH2 D' Hm.
     exact (AT_LetG D' G e1 e2 T1 T2 k rk Tm Hg Hp Hl (IH1 _ (LEnv_mono D D' G Tm T1 k rk Hm)) (fun x Hx => IH2 x Hx D' Hm)).
@@ -223,8 +223,8 @@ Proof.
   - intros D G e1 e2 e3 T _ IH1 _ IH2 _ IH3 G' HG.
     exact (AT_If D G' e1 e2 e3 T (IH1 G' HG) (IH2 G' HG) (IH3 G' HG)).
   - intros D G e A Hs Hp _ IH G' HG. exact (AT_ToFloat D G' e A Hs Hp (IH G' HG)).
-  - intros D G e1 o e2 A B R Hs Hp Hn _ IH1 _ IH2 G' HG.
-    exact (AT_Bin D G' e1 o e2 A B R Hs Hp Hn (IH1 G' HG) (IH2 G' HG)).
+  - intros D G e1 o e2 A B R Hs Hp _ IH1 _ IH2 G' HG.
+    exact (AT_Bin D G' e1 o e2 A B R Hs Hp (IH1 G' HG) (IH2 G' HG)).
   - intros D G e1 e2 T1 T2 Hv _ IH1 _ IH2 G' HG.
     refine (AT_Let D G' e1 e2 T1 T2 Hv (IH1 G' HG) _).
     intros x Hx. pose proof (ctx_alA_dom _ _ HG) as Hd.
@@ -316,9 +316,9 @@ Proof.
     exact (AT_If D' _ e1 e2 e3 _ (IH1 D' HD) (IH2 D' HD) (IH3 D' HD)).
   - intros D G e A Hs Hp _ IH D' HD.
     exact (AT_ToFloat D' _ e (rxp gt gr A) (sat_rxp gt gr D D' _ _ Ht Hr HD Hs) (pf_rxp gt gr _ Hp) (IH D' HD)).
-  - intros D G e1 o e2 A B R Hs Hp Hn _ IH1 _ IH2 D' HD.
+  - intros D G e1 o e2 A B R Hs Hp _ IH1 _ IH2 D' HD.
     exact (AT_Bin D' _ e1 o e2 (rxp gt gr A) (rxp gt gr B) (rxp gt gr R) (bin_sig_rxp gt gr D D' o A B R Ht Hr HD Hs)
-             (pf_rxp gt gr _ Hp) (norec_rxp gt gr o A Ht Hr Hn) (IH1 D' HD) (IH2 D' HD)).
+             (pf_rxp gt gr _ Hp) (IH1 D' HD) (IH2 D' HD)).
   - intros D G e1 e2 T1 T2 Hv _ IH1 _ IH2 D' HD.
     refine (AT_Let D' _ e1 e2 (rxp gt gr T1) (rxp gt gr T2) (fun Hg1 => pf_rxp gt gr _ (Hv Hg1)) (IH1 D' HD) _).
     intros x Hx. rewrite dom_rctx in Hx. exact (atyping_al_mono gt gr D' G x T1 _ _ (IH2 x Hx D' HD)).

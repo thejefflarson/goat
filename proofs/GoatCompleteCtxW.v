@@ -67,19 +67,17 @@ Notation LvE := (LiveG evA evA).
 
 Lemma LvE_of_Live : forall L D Dd S, Live PEv L D Dd S -> LvE L {} D Dd S.
 Proof.
-  intros L D Dd S H. refine (conj _ (conj _ (conj (conj _ _) _))).
+  intros L D Dd S H. refine (conj _ (conj _ (conj _ _))).
   - intros a Ha. exact (proj1 (H a Ha)).
   - intros q Hq. exfalso. revert Hq. fsetdec.
   - intros a Ha. destruct (proj2 (H a Ha)) as [[Hf Hq] _]. exact (conj Hf Hq).
   - intros q Hq. exfalso. revert Hq. fsetdec.
-  - intros a Ha _ R E0. pose proof (proj2 (proj2 (H a Ha))) as Hr.
-    rewrite E0 in Hr. simpl in Hr. exact Hr.
 Qed.
 
 Lemma Live_of_LvE : forall L D Dd S, LvE L {} D Dd S -> (forall a, a `in` L -> rf (sT S a)) ->
   Live PEv L D Dd S.
 Proof.
-  intros L D Dd S (Hs & _ & (Ht & _) & _) Hr a Ha.
+  intros L D Dd S (Hs & _ & (Ht & _)) Hr a Ha.
   exact (conj (Hs a Ha) (conj (conj (proj1 (Ht a Ha)) (proj2 (Ht a Ha))) (Hr a Ha))).
 Qed.
 
@@ -97,10 +95,10 @@ Proof.
   exfalso. exact (proj1 (proj2 (proj2 (rf_facts _ (H x Hx)))) y Hy).
 Qed.
 
-Lemma Drow_of_RA : forall D, RA D -> Drow D.
+Lemma DrowW_of_RA : forall D, RA D -> DrowW D.
 Proof. intros D H r. left. rewrite (H r). reflexivity. Qed.
 
-Lemma Drow_upd : forall D a k, Drow D -> Drow (upd D a k).
+Lemma DrowW_upd : forall D a k, DrowW D -> DrowW (upd D a k).
 Proof. intros D a k H r. cbn [upd drk]. exact (H r). Qed.
 
 (* ---- a step of the core's run ---- *)
@@ -119,7 +117,7 @@ Lemma SemC_W : SemW evA evA L {} DT Sg n s D' n' S2. Proof. exact (proj1 H). Qed
 Lemma SemC_rf : forall x, x `in` L -> rf (sT s x). Proof. exact (proj1 (proj2 H)). Qed.
 Lemma SemC_live : Live PEv (limg s L) D' DT S2. Proof. exact (proj2 (proj2 H)). Qed.
 Lemma SemC_DOk : DOk D' n'. Proof. exact (SemW_DOk _ _ _ _ _ _ _ _ _ _ _ SemC_W). Qed.
-Lemma SemC_Drow : Drow D'. Proof. exact (proj1 (proj2 (SemC_W))). Qed.
+Lemma SemC_Drow : DrowW D'. Proof. exact (proj1 (proj2 (SemC_W))). Qed.
 Lemma SemC_OkS : OkS s. Proof. exact (SemW_OkS _ _ _ _ _ _ _ _ _ _ _ SemC_W). Qed.
 Lemma SemC_F : forall x, x `in` L -> teq (sT Sg x) (apT S2 (sT s x)).
 Proof. exact (SemW_F _ _ _ _ _ _ _ _ _ _ _ SemC_W). Qed.
@@ -183,7 +181,7 @@ Proof. intros q Hq. revert Hq. fsetdec. Qed.
 Lemma LOld_nil : forall n, LOld n {}.
 Proof. intros n a Ha. exfalso. exact (nil_in a Ha). Qed.
 
-Lemma Drow_of_drk : forall D D', drk D' = drk D -> Drow D -> Drow D'.
+Lemma DrowW_of_drk : forall D D', drk D' = drk D -> DrowW D -> DrowW D'.
 Proof. intros D D' E H r. rewrite E. apply H. Qed.
 
 Lemma SemC_weaken : forall L DT Sg Sg' n0 n1 s D' n' S2,
@@ -195,7 +193,7 @@ Proof.
   exact (conj (SemW_weaken _ _ _ _ _ _ _ _ _ _ _ _ _ Hl W Ex (fun q Hq => False_rect _ (nil_in q Hq))) (conj R V)).
 Qed.
 
-Lemma SemC_id : forall L DT Sg D n, Drow D -> DOk D n -> LOld n L -> Live PEv L D DT Sg ->
+Lemma SemC_id : forall L DT Sg D n, DrowW D -> DOk D n -> LOld n L -> Live PEv L D DT Sg ->
   SemC L DT Sg n sid D n Sg.
 Proof.
   intros L DT Sg D n Hr Hd Ho HL.
@@ -205,7 +203,7 @@ Proof.
 Qed.
 
 (* A fresh atom of sort [k], sent to [U]. *)
-Lemma SemC_fresh : forall L DT D Sg n k U, Drow D -> DOk D n -> LOld n L -> Live PEv L D DT Sg ->
+Lemma SemC_fresh : forall L DT D Sg n k U, DrowW D -> DOk D n -> LOld n L -> Live PEv L D DT Sg ->
   SemC L DT Sg n sid (upd D (ea n) k) (S n) (supd Sg (ea n) U).
 Proof.
   intros L DT D Sg n k U Hr Hd Ho HL.
@@ -260,10 +258,10 @@ Lemma SemC_env : forall L (Dg Dd : denv) Sg n s D' n' S2, SemC L Dg Sg n s D' n'
   SemC L Dd Sg n s D' n' S2.
 Proof.
   intros L Dg Dd Sg n s D' n' S2 H Hs Hr.
-  pose proof (SemC_W H) as (Hd & Hw & (Sat & RL & Bnd & NN) & SI & F1 & F2 & Ok).
+  pose proof (SemC_W H) as (Hd & Hw & (Sat & RL & Bnd) & SI & F1 & F2 & Ok).
   pose proof (SemC_rf H) as R1. pose proof (limgR_rf s L R1) as HR.
   assert (HLG : LvE (limgT s L {}) (limgR s L {}) D' Dd S2).
-  { refine (conj _ (conj _ (conj Bnd NN))).
+  { refine (conj _ (conj _ Bnd)).
     - intros a Ha. apply limgT_nil in Ha. eapply sat_loc; [ intros c Hc; exact (Hs a Ha c Hc) | intros r _; exact (Hr r) | exact (Sat a (proj2 (limgT_nil s L a) Ha)) ].
     - intros q Hq. exfalso. exact (proj1 (AtomSetFacts.empty_iff q) (HR q Hq)). }
   refine (conj (conj Hd (conj Hw (conj HLG (conj SI (conj F1 (conj F2 Ok)))))) (conj R1 _)).
@@ -278,19 +276,18 @@ Lemma SemC_agree : forall L DT Sg n s D' n' S2 S2', SemC L DT Sg n s D' n' S2 ->
   SemC L DT Sg n s D' n' S2'.
 Proof.
   intros L DT Sg n s D' n' S2 S2' H Hag.
-  pose proof (SemC_W H) as (Hd & Hw & (Sat & RL & (Bt & Bq) & NN) & (Hl & HxS & HqS) & F1 & F2 & Ok).
+  pose proof (SemC_W H) as (Hd & Hw & (Sat & RL & (Bt & Bq)) & (Hl & HxS & HqS) & F1 & F2 & Ok).
   pose proof (SemC_rf H) as R1. pose proof (limgR_rf s L R1) as HR.
   assert (Hagt : forall y, y `in` limgT s L {} -> sT S2' y = sT S2 y)
     by (intros y Hy; apply Hag; apply limgT_nil; exact Hy).
   assert (Hfac : forall x, x `in` L -> apT S2' (sT s x) = apT S2 (sT s x)).
   { intros x Hx. apply apT_agree; [ exact (R1 x Hx) | ]. intros y Hy. apply Hag. apply limg_in. exists x. split; assumption. }
   refine (conj (conj Hd (conj Hw (conj _ (conj _ (conj _ (conj _ Ok)))))) (conj R1 _)).
-  - refine (conj _ (conj _ (conj (conj _ _) _))).
+  - refine (conj _ (conj _ (conj _ _))).
     + intros a Ha. rewrite (Hagt a Ha). exact (Sat a Ha).
     + intros q Hq'. exfalso. exact (proj1 (AtomSetFacts.empty_iff q) (HR q Hq')).
     + intros a Ha. rewrite (Hagt a Ha). exact (Bt a Ha).
     + intros q Hq'. exfalso. exact (proj1 (AtomSetFacts.empty_iff q) (HR q Hq')).
-    + intros a Ha. rewrite (Hagt a Ha). exact (NN a Ha).
   - refine (conj Hl (conj _ _)).
     + intros x Hx'. destruct (HxS x Hx') as (P & A & PS). refine (conj P (conj A _)).
       refine (proj1 (ps_agree S2 S2') _ P _ PS). intros y Hy. symmetry. apply Hag. apply limg_in. exists x. split; assumption.
@@ -316,12 +313,12 @@ Qed.
 (* [unify_stepL_G] (GoatCompleteLiveRf.v) with the conversion plain and the
    step a [SemC]. *)
 Lemma unify_stepC : forall DT D Sg L T1 T2 n,
-  DOk D n -> Drow D -> LOld n L -> LEv L -> Live PEv L D DT Sg ->
+  DOk D n -> DrowW D -> LOld n L -> LEv L -> Live PEv L D DT Sg ->
   rf T1 -> rf T2 -> ftv_typ T1 [<=] L -> ftv_typ T2 [<=] L ->
   teq (apT Sg T1) (apT Sg T2) ->
   exists s D' n' S2,
     Stable (fun f => unify_coD f D T1 T2 n = Some (s, D', nil, n')) /\
-    SemC L DT Sg n s D' n' S2 /\ Drow D'.
+    SemC L DT Sg n s D' n' S2 /\ DrowW D'.
 Proof.
   intros DT D Sg L T1 T2 n Hd Hrow Ho HLE HL R1 R2 S1 S2 Heq'.
   assert (HoE : LOld n {}) by (intros a Ha; exfalso; revert Ha; fsetdec).
@@ -341,7 +338,7 @@ Proof.
   { intros x Hx. exact (teq_rf_eq _ _ (Hrfr x) (proj2 (proj2 (proj2 (Fx x Hx))))). }
   assert (Hrfs : forall x, old n x -> rf (sT s x) /\ forall y, y `in` ftv_typ (sT s x) -> rf (sT S3 y)).
   { intros x Hx. apply rf_back; [ exact (proj1 (Fx x Hx)) | rewrite (Hfac x Hx); exact (Hrfr x) ]. }
-  pose proof (SemG_live _ _ _ _ _ _ _ _ _ _ _ Sem) as (Sat & _ & (Bt & _) & _).
+  pose proof (SemG_live _ _ _ _ _ _ _ _ _ _ _ Sem) as (Sat & _ & (Bt & _)).
   exists s, D', n', S3. refine (conj St (conj _ _)).
   - refine (conj (SemW_of_G _ _ _ _ _ _ _ _ _ _ _ Sem) (conj _ _)).
     + intros x Hx. exact (proj1 (Hrfs x (Ho x Hx))).
@@ -349,7 +346,7 @@ Proof.
       assert (Hal : a `in` limgT s L {}) by (apply limgT_in; left; exists x; split; assumption).
       refine (conj (Sat a Hal) (conj (Bt a Hal) _)).
       exact (proj2 (Hrfs x (Ho x Hx)) a Hay).
-  - exact (Drow_of_drk D D' Hdrk Hrow).
+  - exact (DrowW_of_drk D D' Hdrk Hrow).
 Qed.
 
 (* ---- the contexts ---- *)

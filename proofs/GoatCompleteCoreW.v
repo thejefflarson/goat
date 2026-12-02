@@ -59,7 +59,7 @@ Import ListNotations.
 
 (* A step that leaves the substitution alone on the live atoms, to an
    environment that agrees with the old one there. *)
-Lemma SemC_ext : forall L (DT : denv) Sg n n1 (D D1 : denv) S2, Drow D1 -> DOk D1 n1 -> n <= n1 -> LOld n L ->
+Lemma SemC_ext : forall L (DT : denv) Sg n n1 (D D1 : denv) S2, DrowW D1 -> DOk D1 n1 -> n <= n1 -> LOld n L ->
   (forall a, a `in` L -> D1 a = D a) -> (forall a, a `in` L -> sT S2 a = sT Sg a) ->
   Live PEv L D DT Sg -> SemC L DT Sg n sid D1 n1 S2.
 Proof.
@@ -87,7 +87,7 @@ Qed.
    scheme is compared with: the algorithm instantiates at fresh atoms, and the
    extension sends those to the derivation's instance. *)
 Lemma var_sch_doneT : forall L Dd D G n Sg x sd sc T,
-  DOk D n -> Drow D -> LOld n L -> LEv L -> Live PEv L D Dd Sg -> GOk n G -> GLive L G ->
+  DOk D n -> DrowW D -> LOld n L -> LEv L -> Live PEv L D Dd Sg -> GOk n G -> GLive L G ->
   lookup x G = Some sc -> SchIT PEv Dd Sg sd sc -> instP Dd T sd ->
   DoneW L Dd G (e_fvar_f x) D n Sg T.
 Proof.
@@ -108,7 +108,7 @@ Proof.
   assert (Hlr : AtomSetImpl.elements (s_rq sc) = nil)
     by (apply elements_none; intros q Hq; apply Hrq in Hq; revert Hq; fsetdec).
   assert (Hn1 : n1 = n + length lq) by (unfold n1; rewrite Hlr; simpl; lia).
-  assert (Hrow1 : Drow D1) by (intros r; unfold D1, inst_den; cbn [drk]; rewrite Hlr; simpl; exact (Hrow r)).
+  assert (Hrow1 : DrowW D1) by (intros r; unfold D1, inst_den; cbn [drk]; rewrite Hlr; simpl; exact (Hrow r)).
   assert (HoldD : forall b, old n b -> forall a, In a lq -> b <> ea (n + idx a lq)).
   { intros b Hb a Ha E. exact (Hb (n + idx a lq) (Nat.le_add_r n (idx a lq)) E). }
   assert (F2 : forall b, old n b -> sT S2 b = sT Sg b)

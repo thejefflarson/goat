@@ -77,14 +77,13 @@ Import ListNotations.
    the group generalizes over the context itself. *)
 Lemma gen_mono_ctxQ : forall (Dd D1 : denv) (S2 : sub) (Gp Gq : ctx) (Ta T1 : typ)
   (k : sort_fn) (rk : rkind_fn),
-  frozenE S2 Gp Gq -> pf Ta -> ps S2 Ta -> nv Ta -> pf T1 -> teq T1 (apT S2 Ta) -> Drow D1 ->
+  frozenE S2 Gp Gq -> pf Ta -> ps S2 Ta -> nv Ta -> pf T1 -> teq T1 (apT S2 Ta) -> DrowW D1 ->
   (forall b, b `in` s_tq (gen_ren D1 Gp Ta) -> sT S2 b = typ_Var b) ->
   (forall r, r `in` s_rq (gen_ren D1 Gp Ta) -> sR S2 r = row_Var r) ->
   (forall a, a `in` ftv_ctx Gp -> EvT (sT S2 a)) ->
   (forall r, r `in` frv_ctx Gp -> EvR (sR S2 r)) ->
   (forall a, a `in` ftv_typ Ta -> EvT (sT S2 a)) ->
   (forall r, r `in` frv_typ Ta -> EvR (sR S2 r)) ->
-  (forall b, b `in` ftv_typ Ta -> NQ (D1 b) -> forall R, sT S2 b <> typ_Record R) ->
   (forall b, b `in` ftv_typ Ta ->
      sat (extr (ext Dd (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx Gq)) k)
                (AtomSetImpl.diff (frv_typ T1) (frv_ctx Gq)) rk) (dsort D1 b) (sT S2 b)) ->
@@ -93,7 +92,7 @@ Lemma gen_mono_ctxQ : forall (Dd D1 : denv) (S2 : sub) (Gp Gq : ctx) (Ta T1 : ty
                 (AtomSetImpl.diff (frv_typ T1) (frv_ctx Gq)) rk) (drk D1 r) (sR S2 r)) ->
   sch_leQ PQ Dd (gen Gq T1 k rk) (apS S2 (gen_ren D1 Gp Ta)).
 Proof.
-  intros Dd D1 S2 Gp Gq Ta T1 k rk Hfz Hpf Hps Hnv HpT1 Hteq Hdrow HFt HFr HEt HEr HEt' HEr' HNN Hk Hr.
+  intros Dd D1 S2 Gp Gq Ta T1 k rk Hfz Hpf Hps Hnv HpT1 Hteq Hdrow HFt HFr HEt HEr HEt' HEr' Hk Hr.
   assert (Hpe : pf (erT (apT S2 Ta))).
   { exact (proj1 (proj1 teq_pf_er T1 (apT S2 Ta) Hteq) (proj1 pf_er T1 HpT1)). }
   destruct (proj1 (pf_img S2) Ta Hpf Hps Hpe) as [Hpa Hpr].
@@ -104,7 +103,7 @@ Proof.
   pose proof (gen_monoT PL Dd D1 S2 Gp Gq Ta T1 k rk (fun X H => proj2 H) (fun X H => proj1 H) PL_er PL_var PL_ap
                 Hfz Hpf Hps Hteq HFt HFr HEt HEr HPt HPr Hk Hr) as (A & B & _).
   refine (conj A (conj B _)).
-  intros D' Hd Hdr T (st' & sr' & (t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8) & Hrs & Hnn & Hpi).
+  intros D' Hd Hdr T (st' & sr' & (t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8) & Hrs & Hpi).
   pose proof Hfz as Hfzp.
   destruct (gmT_inst_w PL Dd D1 S2 Gp Gq Ta T1 k rk (fun X H => proj2 H) (fun X H => proj1 H) PL_er PL_var PL_ap
               Hfzp Hpf Hps Hteq HFt HFr HEt HEr HPt HPr Hk Hr D' T st' sr' Hd Hdr t1 t2 t3 t4 t5 t6
@@ -130,7 +129,7 @@ Proof.
       + rewrite (t2 q Hq). exact I. }
   exists (ap_typ st sr (s_body (apS S2 sc))). split; [ | exact Ht ].
   exists st, sr.
-  refine (conj (conj a1 (conj a2 (conj eq_refl (conj a3 (conj a4 (conj a5 (conj _ _))))))) (conj _ (conj _ _))).
+  refine (conj (conj a1 (conj a2 (conj eq_refl (conj a3 (conj a4 (conj a5 (conj _ _))))))) (conj _ _)).
   - intros a Ha. cbn [apS s_tq] in Ha. apply gen_ren_tq in Ha. destruct Ha as (b & Hb & ->).
     pose proof (proj1 (In_la Gp Ta b) Hb) as (Hb' & _).
     refine (conj (proj1 (a6 _ _)) _).
@@ -143,26 +142,6 @@ Proof.
     + rewrite (Hsr b Hb). exact (HimgR b Hb').
   - intros r Hr0. cbn [apS s_rq s_rk] in Hr0 |- *. apply gen_ren_rq in Hr0. destruct Hr0 as (q & Hq & ->).
     unfold sc. cbn [gen_ren s_rk]. rewrite (gen_rk_at D1 _ q Hq). exact (Hdrow q).
-  - intros a Ha HQ R0 HR. cbn [apS s_tq] in Ha. apply gen_ren_tq in Ha. destruct Ha as (b & Hb & ->).
-    pose proof (proj1 (In_la Gp Ta b) Hb) as (Hb' & _).
-    unfold sc in HQ. cbn [apS s_sk gen_ren] in HQ. rewrite (gen_sk_at D1 _ b Hb) in HQ.
-    rewrite (Hst b Hb) in HR.
-    assert (Hcases : (exists c, sT S2 b = typ_Var c) \/ (exists R1, sT S2 b = typ_Record R1) \/
-                     ((forall c, sT S2 b <> typ_Var c) /\ (forall R1, sT S2 b <> typ_Record R1))).
-    { destruct (sT S2 b); first [ left; eexists; reflexivity | right; left; eexists; reflexivity
-                                | right; right; split; intros; discriminate ]. }
-    destruct Hcases as [(c & EX)|[(R1 & EX)|(Hv & Hr1)]].
-    + rewrite EX in HR. cbn [erT] in HR. cbn in HR.
-      destruct (in_dec_set c (s_tq (gen Gq T1 k rk))) as [Hq|Hq].
-      * pose proof (Hk b Hb') as Hs. rewrite EX in Hs. cbn [sat] in Hs.
-        assert (Hq' := Hq). cbn [gen s_tq] in Hq'.
-        rewrite extr_dsort in Hs. rewrite (ext_in _ _ _ _ Hq') in Hs.
-        destruct (finer_NQ _ _ Hs HQ) as [HN|HL].
-        -- exact (Hnn c Hq HN R0 HR).
-        -- pose proof (t4 c Hq) as H4. cbn [gen s_sk] in H4. rewrite HL, HR in H4. exact H4.
-      * rewrite (t1 c Hq) in HR. discriminate HR.
-    + exact (HNN b Hb' HQ R1 EX).
-    + exact (ap_typ_nonrec st' sr' (erT (sT S2 b)) (erT_novar _ Hv) (erT_norec _ Hr1) R0 HR).
   - intros a Ha Hq. exfalso. cbn [apS s_tq] in Ha. cbn [apS s_body] in Hq.
     pose proof (HFt a Ha) as Hfix.
     assert (Hr0 : qprT a (s_body sc)).
@@ -347,11 +326,9 @@ Proof.
   { intros b Hb. rewrite (HS1t b (HftvL2 b Hb)). exact (proj1 lTa b Hb). }
   assert (HrS : forall r, r `in` frv_typ Ta -> rkok Dg (drk D2 r) (sR S1 r)).
   { intros r Hr. pose proof (HfrvL2 r Hr) as Hr1. rewrite (HS1r r Hr1). exact (proj1 (proj2 lTa) r Hr). }
-  assert (HNNS : forall b, b `in` ftv_typ Ta -> NQ (D2 b) -> forall R', sT S1 b <> typ_Record R').
-  { intros b Hb HN R'. rewrite (HS1t b (HftvL2 b Hb)). exact (proj2 (proj2 (proj2 lTa)) b Hb HN R'). }
   assert (Hsch : sch_leQ PQ Dd (gen (pin_ctx typ_Unit Gd) T1 k rk) (apS S1 sc)).
   { refine (gen_mono_ctxQ Dd D2 S1 G1 (pin_ctx typ_Unit Gd) Ta T1 k rk Hfzp pTa HpsS Hnvt (proj2 HPQ) HTeq Hrow1 _ _ _ _ _ _
-              HNNS HkS HrS).
+              HkS HrS).
     - intros b Hb. exact (sfixS_tin sc S2 b Hb).
     - intros r Hr. exact (sfixS_rin sc S2 r Hr).
     - intros a Ha. exact (HEtS a (HGc1 a Ha)).

@@ -132,9 +132,9 @@ Qed.
 (* The unifier against a template over one fresh atom: the run ends in the
    step before the fresh atom, and the atom's image is the derivation's [U]. *)
 Lemma QS_unify_fresh : forall Dd Gd L LR D D' n Sx G k U X1 X2,
-  QS Dd Gd L LR D n Sx G -> DOk D' (S n) -> Drow D' -> D' (ea n) = k ->
+  QS Dd Gd L LR D n Sx G -> DOk D' (S n) -> DrowW D' -> D' (ea n) = k ->
   (forall a, a `in` L -> D' a = D a) -> (forall q, drk D' q = drk D q) ->
-  sat Dd k U -> PQ U -> (NQ k -> forall R, U <> typ_Record R) ->
+  sat Dd k U -> PQ U -> 
   pf X1 -> pf X2 -> ftv_typ X1 [<=] L -> frv_typ X1 [<=] LR ->
   ftv_typ X2 [<=] L `union` {{ ea n }} -> frv_typ X2 [<=] LR ->
   ps Sx X1 -> ps (supd Sx (ea n) U) X2 -> teq (apT Sx X1) (apT (supd Sx (ea n) U) X2) ->
@@ -144,9 +144,9 @@ Lemma QS_unify_fresh : forall Dd Gd L LR D D' n Sx G k U X1 X2,
     teq U (apT S3 (apT s (typ_Var (ea n)))) /\
     SemW evA evA (L `union` {{ ea n }}) LR Dd (supd Sx (ea n) U) (S n) s D3 n3 S3 /\ NvS s.
 Proof.
-  intros Dd Gd L LR D D' n Sx G k U X1 X2 HQ Hd' Hrow' Hk Hag Hdr Hsat HPQ HNQ P1 P2 A1 B1 A2 B2 S1 S2 Heq N1 N2.
+  intros Dd Gd L LR D D' n Sx G k U X1 X2 HQ Hd' Hrow' Hk Hag Hdr Hsat HPQ P1 P2 A1 B1 A2 B2 S1 S2 Heq N1 N2.
   pose proof HQ as (_ & _ & Hlo & _).
-  pose proof (QS_fresh Dd Gd L LR D D' n Sx G k U HQ Hd' Hrow' Hk Hag Hdr Hsat HPQ HNQ)
+  pose proof (QS_fresh Dd Gd L LR D D' n Sx G k U HQ Hd' Hrow' Hk Hag Hdr Hsat HPQ)
     as (_ & _ & _ & _ & _ & _ & HLv' & _).
   destruct (unify_stepQ Dd D' (supd Sx (ea n) U) (L `union` {{ ea n }}) LR X1 X2 (S n)
               Hd' Hrow' (LOld_fresh n L Hlo) (LOld_mono n (S n) LR (Nat.le_succ_diag_r n) (proj1 (proj2 (proj2 (proj2 HQ)))))
@@ -190,9 +190,9 @@ Proof.
   intros Dd Gd i T Hsat HPQ L LR D n Sg G HQ.
   pose proof HQ as (Hd & Hrow & Hlo & Hlro & _ & _ & HLv & _).
   pose proof (QS_fresh Dd Gd L LR D (upd D (ea n) k_Literal) n Sg G k_Literal T HQ
-                (DOk_upd D n k_Literal Hd) (Drow_upd _ _ _ Hrow) (upd_same _ _ _)
+                (DOk_upd D n k_Literal Hd) (DrowW_upd _ _ _ Hrow) (upd_same _ _ _)
                 (fun a Ha => upd_other D (ea n) k_Literal a (fun E => Hlo a Ha n (le_n n) E))
-                (fun _ => eq_refl) Hsat HPQ (ltac:(intros [H|H]; discriminate H)))
+                (fun _ => eq_refl) Hsat HPQ)
     as (_ & _ & _ & _ & _ & _ & HLv' & _).
   refine (DoneQ_mk L LR Dd G (e_num i) D n Sg T sid (upd D (ea n) k_Literal) (S n) (supd Sg (ea n) T)
             (typ_Var (ea n)) (e_num i) _ _ NvS_sid I _ _ eq_refl eq_refl).

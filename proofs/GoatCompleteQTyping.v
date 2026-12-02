@@ -16,8 +16,6 @@
      its images;
    - no [Bool] presence: a variable's instance sends each presence atom to
      [Unit] ([PresI], in [instQ]);
-   - no arithmetic on a record ([NoRecordArith], issue #720): the operator's
-     sort is [Numeric] or [Quot] only at a type that is not a record;
    - the conversion rule is [teq]: [QT_Conv] does not move a type by the
      sort-aware [teqD], whose steps erase an absent entry;
    - a [let] of a value is a [QT_Let], never a [QT_LetMono] ([LetMono] holds the
@@ -60,11 +58,6 @@ Require Import Stdlib.Lists.List.
 Require Import Stdlib.micromega.Lia.
 Import ListNotations.
 
-(* ---- the limits, by name ---- *)
-
-Definition NoRecordArith (o : bop) (A : typ) : Prop :=
-  NQ (generic_sort o) -> forall R, A <> typ_Record R.
-
 (* ---- the class ---- *)
 
 Inductive qtyping : denv -> ctx -> exp -> typ -> Prop :=
@@ -85,7 +78,7 @@ Inductive qtyping : denv -> ctx -> exp -> typ -> Prop :=
       qtyping D G e1 typ_Bool -> qtyping D G e2 T -> qtyping D G e3 T -> qtyping D G (e_ite e1 e2 e3) T
   | QT_ToFloat : forall D G e A, sat D k_Literal A -> PQ A ->
       qtyping D G e A -> qtyping D G (e_tofloat e) typ_Float
-  | QT_Bin : forall D G e1 o e2 A B R, bin_sig D o A B R -> PQ A -> NoRecordArith o A ->
+  | QT_Bin : forall D G e1 o e2 A B R, bin_sig D o A B R -> PQ A ->
       qtyping D G e1 A -> qtyping D G e2 B -> qtyping D G (e_bin e1 o e2) R
   | QT_LetMono : forall D G e1 e2 T1 T2, is_gen_value e1 = false ->
       qtyping D G e1 T1 ->
@@ -191,7 +184,7 @@ Proof.
   - intros D G e1 e2 T1 T2 _ _ IH1 _ IH2. exact (T_App D G e1 e2 T1 T2 IH1 IH2).
   - intros D G e1 e2 e3 T _ IH1 _ IH2 _ IH3. exact (T_If D G e1 e2 e3 T IH1 IH2 IH3).
   - intros D G e A Hs _ _ IH. exact (T_ToFloat D G e A IH Hs).
-  - intros D G e1 o e2 A B R Hs _ _ _ IH1 _ IH2. exact (T_Bin D G e1 o e2 A B R IH1 IH2 Hs).
+  - intros D G e1 o e2 A B R Hs _ _ IH1 _ IH2. exact (T_Bin D G e1 o e2 A B R IH1 IH2 Hs).
   - intros D G e1 e2 T1 T2 _ _ IH1 _ IH2. exact (T_LetMono (dom G `union` fv_exp e2) D G e1 e2 T1 T2 IH1 IH2).
   - intros D G e1 e2 T1 T2 k rk Tm Hg _ Hl _ IH1 _ IH2.
     exact (T_Let (dom G `union` fv_exp e2) D G e1 e2 T1 T2 k rk Tm Hg Hl IH1 IH2).

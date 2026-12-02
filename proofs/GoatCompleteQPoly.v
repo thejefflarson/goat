@@ -179,11 +179,10 @@ Proof.
   intros D T s Hp Hrf Hrq HT.
   destruct (pinst_instP D T s Hp Hrf Hrq HT) as (st & sr & H1 & H2 & H3 & H4 & H5 & H6 & H7 & H8).
   exists st, sr.
-  refine (conj (conj H1 (conj H2 (conj H3 (conj H4 (conj H5 (conj H6 (conj _ _))))))) (conj _ (conj _ _))).
+  refine (conj (conj H1 (conj H2 (conj H3 (conj H4 (conj H5 (conj H6 (conj _ _))))))) (conj _ _)).
   - intros a Ha. exact (PEv_PQ _ (H7 a Ha)).
   - intros r Hr. exfalso. rewrite Hrq in Hr. revert Hr. fsetdec.
   - intros r Hr. exfalso. rewrite Hrq in Hr. revert Hr. fsetdec.
-  - intros a Ha _ R Hst. pose proof (proj2 (H7 a Ha)) as Hr. rewrite Hst in Hr. exact Hr.
   - intros a _ Hq. exfalso. exact (rf_no_qpr _ Hrf a Hq).
 Qed.
 
@@ -238,8 +237,7 @@ Proof.
     pose proof (ptyping_move _ _ _ _ g Hp1 HR Hg Hfix HDg) as H1'.
     eapply CQ_ToFloat with (A := rnT g A); [ | apply sat_move; assumption | exact (PEv_PQ _ HP1) ].
     exact (IH e0 ltac:(lia) _ _ _ H1' HR HG HP1 _ HS).
-  - apply CQ_Arith; [ assumption | assumption | exact (PEv_PQ _ HT) | | | ].
-    + intros _ R Heq. destruct HT as [_ HT]. rewrite Heq in HT. exact HT.
+  - apply CQ_Arith; [ assumption | assumption | exact (PEv_PQ _ HT) | | ].
     + exact (IH e1 ltac:(lia) _ _ _ Hp1 HR HG HT _ HS).
     + exact (IH e2 ltac:(lia) _ _ _ Hp2 HR HG HT _ HS).
   - assert (HB : PEv typ_Bool) by (apply PEv_scalar; tauto).

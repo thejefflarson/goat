@@ -465,8 +465,8 @@ Proof.
   pose proof Hsc as (Hw & Hp & _ & _). pose proof Hw as (Hq & Hrq & _).
   pose proof (SemW_OkS _ _ _ _ _ _ _ _ _ _ _ H) as Hok. destruct Hok as (_ & Ht & Hrw & Hfx & Hfxr).
   pose proof (SemW_live _ _ _ _ _ _ _ _ _ _ _ H) as HLv.
-  pose proof (proj1 (proj1 (proj2 (proj2 HLv)))) as BT.
-  pose proof (proj2 (proj1 (proj2 (proj2 HLv)))) as BR.
+  pose proof (proj1 (proj2 (proj2 HLv))) as BT.
+  pose proof (proj2 (proj2 (proj2 HLv))) as BR.
   assert (Hoda : od a) by exact (Hq a Ha).
   assert (HaS : sT s a = typ_Var a) by exact (Hfx a (not_ev_od a Hoda)).
   assert (HevT : forall x, x `in` L -> forall b, b `in` ftv_typ (sT s x) -> ev b).
@@ -595,7 +595,7 @@ Definition DoneP (L LR : atoms) (D1 : denv) (G : ctx) (e : exp) (D : denv) (n : 
 Lemma DoneP_const : forall L LR D1 G e D n Sg T1 c,
   (forall f, infer true (S f) D G e n = Some (sid, D, c, n, e, nil)) ->
   (c = typ_Int \/ c = typ_Float \/ c = typ_Bool \/ c = typ_Unit \/ c = typ_String) ->
-  DOk D n -> Drow D -> LOld n L -> LOld n LR -> LiveG evA evA L LR D D1 Sg -> teq c T1 ->
+  DOk D n -> DrowW D -> LOld n L -> LOld n LR -> LiveG evA evA L LR D D1 Sg -> teq c T1 ->
   DoneP L LR D1 G e D n Sg T1.
 Proof.
   intros L LR D1 G e D n Sg T1 c Hi Hc Hd Hrow Ho Hro HL Hteq.

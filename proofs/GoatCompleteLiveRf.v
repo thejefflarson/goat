@@ -149,7 +149,7 @@ Proof. intros Sg a R q H. cbn [rsupd sR]. destruct (Atom.eq_dec q a); [ contradi
 (* A fresh row variable of kind [K], sent to [R]: the identity step to the
    extended environment and substitution. *)
 Lemma SemG_fresh_row : forall E F L LR DT D Sg n K R,
-  DOk D n -> Drow D -> (rk_sort K = k_Any \/ rk_sort K = k_Eq) -> LOld n L -> LOld n LR ->
+  DOk D n -> DrowW D -> RowSort (rk_sort K) -> LOld n L -> LOld n LR ->
   LiveG E F L LR D DT Sg ->
   SemG E F L LR DT Sg n sid (rupd D (ea n) K) (S n) (rsupd Sg (ea n) R).
 Proof.
@@ -167,7 +167,7 @@ Proof.
                 (fun a _ => eq_refl) (fun q Hq => rupd_other D (ea n) K q (Hnq q Hq))) as HL1.
   pose proof (LiveG_agree E F L LR _ DT Sg (rsupd Sg (ea n) R) HL1
                 (fun a _ => eq_refl) (fun q Hq => rsupd_other Sg (ea n) R q (Hnq q Hq))) as HL2.
-  refine (conj (DOk_rupd D n K Hd) (conj (Drow_rupd D (ea n) K Hrow HK) (conj _ (conj _ (conj _ (conj _ (conj _ OkS_id))))))).
+  refine (conj (DOk_rupd D n K Hd) (conj (DrowW_rupd D (ea n) K Hrow HK) (conj _ (conj _ (conj _ (conj _ (conj _ OkS_id))))))).
   - exact (LiveG_mono _ _ _ _ _ _ _ _ _ (proj1 Hsub) (proj2 Hsub) HL2).
   - refine (conj (Nat.le_succ_diag_r n) (conj _ _)).
     + intros x Hx. cbn [sT sid idt].
@@ -192,8 +192,7 @@ Lemma LiveG_fresh_pres : forall E F L LR (D D' DT : denv) Sg n,
   LiveG E F (L `union` {{ ea n }}) LR D' DT (supd Sg (ea n) typ_Unit).
 Proof.
   intros E F L LR D D' DT Sg n Ho HL Hk Hag Hdr.
-  refine (LiveG_fresh E F L LR D D' DT Sg n k_Any typ_Unit Ho HL (sat_any _ _) _ _ _ Hk Hag Hdr).
+  refine (LiveG_fresh E F L LR D D' DT Sg n k_Any typ_Unit Ho HL (sat_any _ _) _ _ Hk Hag Hdr).
   - intros b Hb. simpl in Hb. fsetdec.
   - intros q Hq. simpl in Hq. fsetdec.
-  - intros [H|H]; discriminate H.
 Qed.

@@ -164,7 +164,7 @@ Qed.
    hypothesis. *)
 Definition SemW (E F : atom -> Prop) (L LR : atoms) (DT : denv) (Sg : sub) (n : nat) (s : sub)
   (D' : denv) (n' : nat) (S2 : sub) : Prop :=
-  DOk D' n' /\ Drow D' /\ LiveG E F (limgT s L LR) (limgR s L LR) D' DT S2 /\ SIg n n' s S2 L LR /\
+  DOk D' n' /\ DrowW D' /\ LiveG E F (limgT s L LR) (limgR s L LR) D' DT S2 /\ SIg n n' s S2 L LR /\
   (forall x, x `in` L -> teq (sT Sg x) (apT S2 (sT s x))) /\
   (forall q, q `in` LR -> req (sR Sg q) (apR S2 (sR s q))) /\ OkS s.
 
@@ -221,14 +221,14 @@ Proof.
   - intros q Hq'. rewrite <- (Er q Hq'). exact (F2 q Hq').
 Qed.
 
-Lemma SemW_id : forall E F L LR DT Sg D n, DOk D n -> Drow D -> LOld n L -> LOld n LR ->
+Lemma SemW_id : forall E F L LR DT Sg D n, DOk D n -> DrowW D -> LOld n L -> LOld n LR ->
   LiveG E F L LR D DT Sg -> SemW E F L LR DT Sg n sid D n Sg.
 Proof.
   intros. apply SemW_of_G. exact (SemG_id E F L LR DT Sg D n H H0 H1 H2 H3).
 Qed.
 
 Lemma SemW_fresh : forall E F L LR DT D Sg n k U,
-  DOk D n -> Drow D -> LOld n L -> LOld n LR -> LiveG E F L LR D DT Sg ->
+  DOk D n -> DrowW D -> LOld n L -> LOld n LR -> LiveG E F L LR D DT Sg ->
   SemW E F L LR DT Sg n sid (upd D (ea n) k) (S n) (supd Sg (ea n) U).
 Proof.
   intros. apply SemW_of_G. exact (SemG_fresh E F L LR DT D Sg n k U H H0 H1 H2 H3).

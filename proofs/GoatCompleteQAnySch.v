@@ -161,12 +161,6 @@ Proof.
   - apply sig_cmp; [ assumption | exact (sat_rxp gt gr D D' _ _ Ht Hr HD H1) ].
 Qed.
 
-Lemma norec_rxp : forall gt gr o A, inv gt -> inv gr -> NoRecordArith o A -> NoRecordArith o (rxp gt gr A).
-Proof.
-  intros gt gr o A Ht Hr H Hq R Heq. apply (H Hq (rxpr gt gr R)).
-  rewrite <- (rxp_invol gt gr A Ht Hr), Heq. reflexivity.
-Qed.
-
 (* The diagonal: one involution for both namespaces. *)
 
 Lemma rx_invol : forall g T, inv g -> rx g (rx g T) = T.
@@ -228,7 +222,7 @@ Definition instA (D : denv) (T : typ) (s : scheme) : Prop :=
     T = ap_typ st sr (s_body s) /\
     (forall a, a `in` s_tq s -> sat D (s_sk s a) (st a) /\ pf (st a)) /\
     (forall r, r `in` s_rq s -> rkok D (s_rk s r) (sr r) /\ prf (sr r)) /\
-    lc_sub st sr /\ RowSorts s /\ NNI s st /\ PresI s st.
+    lc_sub st sr /\ RowSorts s /\ PresI s st.
 
 Lemma instA_inst : forall D T s, instA D T s -> inst D T s.
 Proof.
@@ -239,8 +233,8 @@ Qed.
 
 Lemma instQ_instA : forall D T s, instQ PQ D T s -> instA D T s.
 Proof.
-  intros D T s (st & sr & (t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8) & Hrs & Hnn & Hpi).
-  exists st, sr. refine (conj t1 (conj t2 (conj t3 (conj _ (conj _ (conj t6 (conj Hrs (conj Hnn Hpi)))))))).
+  intros D T s (st & sr & (t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8) & Hrs & Hpi).
+  exists st, sr. refine (conj t1 (conj t2 (conj t3 (conj _ (conj _ (conj t6 (conj Hrs Hpi))))))).
   - intros a Ha. exact (conj (t4 a Ha) (proj2 (t7 a Ha))).
   - intros r Hr. exact (conj (t5 r Hr) (proj2 (t8 r Hr))).
 Qed.
@@ -251,12 +245,11 @@ Proof.
   intros D s (Htq & Hrq). exists idt, idr.
   assert (Hq : forall a, a `in` s_tq s -> False) by (intros a Ha; apply Htq in Ha; revert Ha; fsetdec).
   assert (Hqr : forall r, r `in` s_rq s -> False) by (intros r Hr; apply Hrq in Hr; revert Hr; fsetdec).
-  refine (conj (fun _ _ => eq_refl) (conj (fun _ _ => eq_refl) (conj _ (conj _ (conj _ (conj lc_sub_id (conj _ (conj _ _)))))))).
+  refine (conj (fun _ _ => eq_refl) (conj (fun _ _ => eq_refl) (conj _ (conj _ (conj _ (conj lc_sub_id (conj _ _))))))).
   - symmetry. apply ap_typ_pointwise_id; reflexivity.
   - intros a Ha. exfalso. exact (Hq a Ha).
   - intros r Hr. exfalso. exact (Hqr r Hr).
   - intros r Hr. exfalso. exact (Hqr r Hr).
-  - intros a Ha. exfalso. exact (Hq a Ha).
   - intros a Ha. exfalso. exact (Hq a Ha).
 Qed.
 
@@ -273,7 +266,7 @@ Qed.
    by [Float] and the empty row, which satisfy every sort. *)
 Lemma instA_instQ : forall D T s, instA D T s -> EvT T -> instQ PQ D T s.
 Proof.
-  intros D T s (st & sr & H1 & H2 & H3 & H4 & H5 & H6 & Hrs & Hnn & Hpi) HT.
+  intros D T s (st & sr & H1 & H2 & H3 & H4 & H5 & H6 & Hrs & Hpi) HT.
   set (st' := fun a => if AtomSetImpl.mem a (ftv_typ (s_body s)) then st a
                        else if AtomSetImpl.mem a (s_tq s) then typ_Float else typ_Var a).
   set (sr' := fun r => if AtomSetImpl.mem r (frv_typ (s_body s)) then sr r
@@ -299,7 +292,7 @@ Proof.
     - intros x Hx. apply (proj1 HT). rewrite H3. exact (ftv_ap_in2 st sr _ x r Hr0 Hx).
     - intros x Hx. apply (proj2 HT). rewrite H3. exact (frv_ap_in2 st sr _ x r Hr0 Hx). }
   exists st', sr'.
-  refine (conj (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _))))))) (conj Hrs (conj _ _))).
+  refine (conj (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _))))))) (conj Hrs _)).
   - intros a Ha. destruct (mem_cases a (ftv_typ (s_body s))) as [Hb|Hb].
     + rewrite (Ht a Hb). exact (H1 a Ha).
     + unfold st'. rewrite (Hmf _ _ Hb), (Hmf _ _ Ha). reflexivity.
@@ -326,9 +319,6 @@ Proof.
   - intros r Hr0. destruct (mem_cases r (frv_typ (s_body s))) as [Hb|Hb].
     + rewrite (Hr r Hb). exact (conj (EvB r Hb) (proj2 (H5 r Hr0))).
     + rewrite (Hr' r Hb Hr0). refine (conj _ I). split; intros x Hx; exfalso; simpl in Hx; revert Hx; fsetdec.
-  - intros a Ha Hq R Heq. destruct (mem_cases a (ftv_typ (s_body s))) as [Hb|Hb].
-    + rewrite (Ht a Hb) in Heq. exact (Hnn a Ha Hq R Heq).
-    + rewrite (Ht' a Hb Ha) in Heq. discriminate Heq.
   - intros a Ha Hq. pose proof (proj1 qpr_ftv _ _ Hq) as Hb.
     rewrite (Ht a Hb). exact (Hpi a Ha Hq).
 Qed.
@@ -426,13 +416,13 @@ Qed.
 Lemma instA_rsch : forall gt gr D D' T s, inv gt -> inv gr -> denv_eq (dperm gt gr D) D' ->
   instA D T s -> instA D' (rxp gt gr T) (rsch gt gr s).
 Proof.
-  intros gt gr D D' T s Ht Hr HD (st & sr & H1 & H2 & H3 & H4 & H5 & H6 & Hrs & Hnn & Hpi).
+  intros gt gr D D' T s Ht Hr HD (st & sr & H1 & H2 & H3 & H4 & H5 & H6 & Hrs & Hpi).
   assert (HI : forall a, a `in` s_tq (rsch gt gr s) -> gt a `in` s_tq s)
     by (intros a Ha; exact (proj1 (in_amap_inv gt _ a Ht) Ha)).
   assert (HIr : forall r, r `in` s_rq (rsch gt gr s) -> gr r `in` s_rq s)
     by (intros r Ha; exact (proj1 (in_amap_inv gr _ r Hr) Ha)).
   exists (fun a => rxp gt gr (st (gt a))), (fun r => rxpr gt gr (sr (gr r))).
-  refine (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _)))))))).
+  refine (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _))))))).
   - intros a Ha. assert (Hn : gt a `notin` s_tq s) by (intro Hin; apply Ha; apply in_amap_inv; assumption).
     cbv beta. rewrite (H1 _ Hn), rxp_var, Ht. reflexivity.
   - intros r Hr0. assert (Hn : gr r `notin` s_rq s) by (intro Hin; apply Hr0; apply in_amap_inv; assumption).
@@ -447,8 +437,6 @@ Proof.
   - split; intros x; cbv beta;
       [ exact (ren_lc gt gr _ 0 (proj1 H6 _)) | exact (ren_lcr gt gr _ 0 (proj2 H6 _)) ].
   - intros r Hr0. exact (Hrs (gr r) (HIr r Hr0)).
-  - intros a Ha Hq R Heq. cbv beta in Heq. destruct (rxp_record_inv _ _ _ _ Heq) as [R' E].
-    exact (Hnn (gt a) (HI a Ha) Hq R' E).
   - intros a Ha Hq. cbv beta. rewrite (Hpi (gt a) (HI a Ha) (proj1 (qpr_rxp gt gr _ a Ht) Hq)). reflexivity.
 Qed.
 
@@ -456,7 +444,7 @@ Lemma instA_rsch_back : forall gt gr D T s, inv gt -> inv gr ->
   (forall a, a `in` ftv_sch s -> gt a = a) -> (forall r, r `in` frv_sch s -> gr r = r) ->
   instA D T (rsch gt gr s) -> instA D T s.
 Proof.
-  intros gt gr D T s Ht Hr Hft Hfr (st & sr & H1 & H2 & H3 & H4 & H5 & H6 & Hrs & Hnn & Hpi).
+  intros gt gr D T s Ht Hr Hft Hfr (st & sr & H1 & H2 & H3 & H4 & H5 & H6 & Hrs & Hpi).
   set (st' := fun a => if AtomSetImpl.mem a (s_tq s) then st (gt a) else typ_Var a).
   set (sr' := fun r => if AtomSetImpl.mem r (s_rq s) then sr (gr r) else row_Var r).
   assert (HI : forall a, a `in` s_tq s -> gt a `in` s_tq (rsch gt gr s)).
@@ -464,7 +452,7 @@ Proof.
   assert (HIr : forall r, r `in` s_rq s -> gr r `in` s_rq (rsch gt gr s)).
   { intros r Ha. cbn [rsch s_rq]. apply in_amap_inv; [ exact Hr | ]. rewrite Hr. exact Ha. }
   exists st', sr'.
-  refine (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _)))))))).
+  refine (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _))))))).
   - intros a Ha. unfold st'. rewrite (memf _ _ Ha). reflexivity.
   - intros r Hr0. unfold sr'. rewrite (memf _ _ Hr0). reflexivity.
   - rewrite H3. cbn [rsch s_body]. unfold rxp, ren_typ. rewrite ap_typ_comp. apply ap_typ_ext.
@@ -486,9 +474,6 @@ Proof.
     + intros a. unfold st'. destruct (AtomSetImpl.mem a (s_tq s)); [ exact (proj1 H6 _) | exact I ].
     + intros r. unfold sr'. destruct (AtomSetImpl.mem r (s_rq s)); [ exact (proj2 H6 _) | exact I ].
   - intros r Hr0. pose proof (Hrs (gr r) (HIr r Hr0)) as H. cbn [rsch s_rk] in H. rewrite Hr in H. exact H.
-  - intros a Ha Hq R Heq. unfold st' in Heq. rewrite (memt _ _ Ha) in Heq.
-    assert (Hq' : NQ (s_sk (rsch gt gr s) (gt a))) by (cbn [rsch s_sk]; rewrite Ht; exact Hq).
-    exact (Hnn (gt a) (HI a Ha) Hq' R Heq).
   - intros a Ha Hq. unfold st'. rewrite (memt _ _ Ha).
     assert (Hq' : qprT (gt a) (s_body (rsch gt gr s))).
     { cbn [rsch s_body]. apply (proj2 (qpr_rxp gt gr _ (gt a) Ht)). rewrite Ht. exact Hq. }
@@ -505,17 +490,15 @@ Proof. intros s. split; [ reflexivity | split; [ reflexivity | intros D T H; exa
 
 Lemma instA_equiv : forall D T s s', sch_equiv s s' -> instA D T s -> instA D T s'.
 Proof.
-  intros D T s s' (Htq & Hrq & Hbody & Hsk & Hrk) (st & sr & H1 & H2 & H3 & H4 & H5 & H6 & Hrs & Hnn & Hpi).
+  intros D T s s' (Htq & Hrq & Hbody & Hsk & Hrk) (st & sr & H1 & H2 & H3 & H4 & H5 & H6 & Hrs & Hpi).
   exists st, sr.
-  refine (conj _ (conj _ (conj _ (conj _ (conj _ (conj H6 (conj _ (conj _ _)))))))).
+  refine (conj _ (conj _ (conj _ (conj _ (conj _ (conj H6 (conj _ _))))))).
   - intros a Ha. apply H1. intro Hin. apply Ha. apply Htq. exact Hin.
   - intros r Hr. apply H2. intro Hin. apply Hr. apply Hrq. exact Hin.
   - rewrite <- Hbody. exact H3.
   - intros a Ha. assert (Hs : a `in` s_tq s) by (apply Htq; exact Ha). rewrite <- (Hsk a Hs). exact (H4 a Hs).
   - intros r Hr. assert (Hs : r `in` s_rq s) by (apply Hrq; exact Hr). rewrite <- (Hrk r Hs). exact (H5 r Hs).
   - intros r Hr. assert (Hs : r `in` s_rq s) by (apply Hrq; exact Hr). rewrite <- (Hrk r Hs). exact (Hrs r Hs).
-  - intros a Ha Hq R Heq. assert (Hs : a `in` s_tq s) by (apply Htq; exact Ha).
-    rewrite <- (Hsk a Hs) in Hq. exact (Hnn a Hs Hq R Heq).
   - intros a Ha Hq. assert (Hs : a `in` s_tq s) by (apply Htq; exact Ha).
     rewrite <- Hbody in Hq. exact (Hpi a Hs Hq).
 Qed.

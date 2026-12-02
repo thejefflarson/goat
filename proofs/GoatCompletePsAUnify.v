@@ -30,6 +30,7 @@ Require Import Goat.GoatCompleteSorts.
 Require Import Goat.GoatCompleteRewrite.
 Require Import Goat.GoatCompleteBind.
 Require Import Goat.GoatCompleteRfRows.
+Require Import Goat.GoatCompleteSortsA.
 Require Import Goat.GoatCompletePsA.
 Require Import Stdlib.micromega.Lia.
 
@@ -60,7 +61,7 @@ Section Sorted.
 Variable DT : denv.
 
 Definition PkgA (Sg : sub) (n : nat) (s : sub) (D' : denv) (n' : nat) (S2 : sub) : Prop :=
-  n <= n' /\ DOk D' n' /\ Dsrt D' S2 /\ KR D' DT S2 /\
+  n <= n' /\ DOk D' n' /\ DrowW D' /\ KR D' DT S2 /\
   (forall x, old n x -> pf (sT s x) /\ atT n' (sT s x) /\ psA S2 (sT s x) /\
      teq (sT Sg x) (apT S2 (sT s x))) /\
   (forall q, old n q -> prf (sR s q) /\ atR n' (sR s q) /\ psAr S2 (sR s q) /\
@@ -75,7 +76,7 @@ Proof.
   - intros q Hoq. destruct (Hq q Hoq) as (A & B & C & E). exact (conj A (conj B (conj (proj2 (ps_psA S2) _ C) E))).
 Qed.
 
-Lemma PkgA_id : forall Sg D n, DOk D n -> Dsrt D Sg -> KR D DT Sg -> PkgA Sg n sid D n Sg.
+Lemma PkgA_id : forall Sg D n, DOk D n -> DrowW D -> KR D DT Sg -> PkgA Sg n sid D n Sg.
 Proof.
   intros Sg D n Hd Ht Hk. exact (Pkg_PkgA _ _ _ _ _ _ (Pkg_id DT Sg D n Hd Ht Hk)).
 Qed.

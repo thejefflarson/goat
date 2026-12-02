@@ -122,9 +122,9 @@ Qed.
    type [U]; the next premise starts with the atom's image live. *)
 Lemma Q_unify_fresh_step : forall Dd Gd L0 LR0 Sg0 n0 sa Lc LRc D D' n Sx G k U X1 X2,
   QS Dd Gd Lc LRc D n Sx G -> Acc Dd L0 LR0 Sg0 n0 sa D n Sx Lc LRc ->
-  DOk D' (S n) -> Drow D' -> D' (ea n) = k ->
+  DOk D' (S n) -> DrowW D' -> D' (ea n) = k ->
   (forall a, a `in` Lc -> D' a = D a) -> (forall q, drk D' q = drk D q) ->
-  sat Dd k U -> PQ U -> (NQ k -> forall R, U <> typ_Record R) ->
+  sat Dd k U -> PQ U -> 
   pf X1 -> pf X2 -> ftv_typ X1 [<=] Lc -> frv_typ X1 [<=] LRc ->
   ftv_typ X2 [<=] Lc `union` {{ ea n }} -> frv_typ X2 [<=] LRc ->
   ps Sx X1 -> ps (supd Sx (ea n) U) X2 -> teq (apT Sx X1) (apT (supd Sx (ea n) U) X2) ->
@@ -139,11 +139,11 @@ Lemma Q_unify_fresh_step : forall Dd Gd L0 LR0 Sg0 n0 sa Lc LRc D D' n Sx G k U 
     QS Dd Gd (lnT s (Lc `union` {{ ea n }}) LRc (apT s (typ_Var (ea n))))
       (lnR s (Lc `union` {{ ea n }}) LRc (apT s (typ_Var (ea n)))) D3 n3 S3 (apC s G).
 Proof.
-  intros Dd Gd L0 LR0 Sg0 n0 sa Lc LRc D D' n Sx G k U X1 X2 HQ Hacc Hd' Hrow' Hk Hag Hdr Hsat HPQ HNQ
+  intros Dd Gd L0 LR0 Sg0 n0 sa Lc LRc D D' n Sx G k U X1 X2 HQ Hacc Hd' Hrow' Hk Hag Hdr Hsat HPQ
     P1 P2 A1 B1 A2 B2 S1 S2 Heq N1 N2.
-  destruct (QS_unify_fresh Dd Gd Lc LRc D D' n Sx G k U X1 X2 HQ Hd' Hrow' Hk Hag Hdr Hsat HPQ HNQ
+  destruct (QS_unify_fresh Dd Gd Lc LRc D D' n Sx G k U X1 X2 HQ Hd' Hrow' Hk Hag Hdr Hsat HPQ
               P1 P2 A1 B1 A2 B2 S1 S2 Heq N1 N2) as (s & D3 & n3 & S3 & St & Sem & Fb & Ht & Semf & HN).
-  pose proof (QS_fresh Dd Gd Lc LRc D D' n Sx G k U HQ Hd' Hrow' Hk Hag Hdr Hsat HPQ HNQ) as QSf.
+  pose proof (QS_fresh Dd Gd Lc LRc D D' n Sx G k U HQ Hd' Hrow' Hk Hag Hdr Hsat HPQ) as QSf.
   pose proof (Acc_step Dd L0 LR0 Sg0 n0 sa D n Sx Lc LRc s D3 n3 S3 (apT s (typ_Var (ea n))) Hacc Sem HN) as Hacc2.
   exists s, D3, n3, S3.
   refine (conj St (conj Sem (conj Fb (conj Ht (conj HN (conj _ _)))))).

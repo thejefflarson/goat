@@ -68,7 +68,7 @@ Qed.
 Lemma instQ_mono : forall Pt D T, instQ Pt D T (sch_mono T).
 Proof.
   intros Pt D T. exists idt, idr.
-  refine (conj (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _))))))) (conj _ (conj _ _))).
+  refine (conj (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _))))))) (conj _ _)).
   - intros a _. reflexivity.
   - intros r _. reflexivity.
   - symmetry. apply ap_typ_pointwise_id; reflexivity.
@@ -78,7 +78,6 @@ Proof.
   - intros a Ha. simpl in Ha. fsetdec.
   - intros r Hr. simpl in Hr. fsetdec.
   - intros r Hr. simpl in Hr. exfalso. revert Hr. fsetdec.
-  - intros a Ha. simpl in Ha. fsetdec.
   - intros a Ha. simpl in Ha. fsetdec.
 Qed.
 
@@ -130,11 +129,11 @@ Proof.
   intros Dd Gd L LR D n Sg G x s sc T HQ Hlk Hs Hi.
   pose proof HQ as (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HNG).
   destruct (sch_leQ_inst PQ Dd _ _ T Hs Hi) as (T'' & Hi2 & Hte).
-  destruct (instQ_cls PQ Dd T'' sc Sg Hi2) as (st & sr & (t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8) & HRK & HNN & HPI).
+  destruct (instQ_cls PQ Dd T'' sc Sg Hi2) as (st & sr & (t1 & t2 & t3 & t4 & t5 & t6 & t7 & t8) & HRK & HPI).
   cbn [apS s_tq s_rq s_sk s_rk s_body] in t1, t2, t3, t4, t5, t7, t8.
   assert (HH : DoneQH L LR Dd G (e_fvar_f x) D n Sg T).
   { refine (var_sch_doneQ PQ L LR Dd D G n Sg x sc st sr T (fun X H => proj1 H) Hd Hrow Hlo Hlro HLv HG HGL Hlk
-              (GPsP_lookup Sg G x _ HPS Hlk) HRK HNN HPI t1 t2 t4 t5 t7 (fun r Hr => proj1 (t8 r Hr)) _).
+              (GPsP_lookup Sg G x _ HPS Hlk) HRK HPI t1 t2 t4 t5 t7 (fun r Hr => proj1 (t8 r Hr)) _).
     rewrite t3 in Hte. exact Hte. }
   pose proof (GNvP_lookup G x sc HNG Hlk) as Hnv.
   exact (DoneQ_of_H L LR Dd G (e_fvar_f x) D n Sg T _ _ _ _ _ HH (infer_var_nv D G n x sc Hlk Hnv) NvS_sid
