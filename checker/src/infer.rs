@@ -33,85 +33,24 @@ use crate::hir::{
     BinOp, Builtin, ContractBinding, Expr, ExprId, ExprKind, Interactive, MatchArm, PatternPayload,
     Span, Symbol,
 };
-use crate::kinds::{Kind, Kinds, Offender, Violation, ViolationMessage, is_list_tag};
+use crate::kinds::{Kind, Kinds, Violation, ViolationMessage, is_list_tag};
 use crate::lower::{DotCall, SELF_NAME, Take};
 use crate::ty::{
     self, ABSENT, Group, METHOD, PLAIN, PRESENT, Row, Scheme, Ty, TypeVar, field_of, subst_row,
     subst_vars,
 };
 use crate::vocab::{Vocab, list};
-use goat_unify::budget::{Assumed, Budget, Knots, MAX_UNFOLDED_DEPTH, MAX_UNFOLDINGS_PER_UNIFY};
-use goat_unify::table::Table;
+use goat_unify::budget::MAX_UNFOLDED_DEPTH;
+use goat_unify::unifier::{
+    Copied, Forced, ForcedAbsent, Held, IdMap, Raised, RowKind, Unifier, UnifyFailure, row_shape,
+};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
-use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
 
 const FLOAT_FOR_INT: &str =
     "this is a `Float`, but an `Int` is needed here; use `round`, `floor` or `truncate`";
-
-/// A hash map for keys that are small integers or addresses, where the default
-/// hasher's resistance to crafted keys buys nothing and costs a lookup most of
-/// its time.
-type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
-
-#[derive(Default)]
-struct IdHasher(u64);
-
-/// A hasher that folds every write into its state, for hashing a structure
-/// piece by piece at a fraction of the default hasher's cost per piece.
-#[derive(Default)]
-struct FoldHasher(u64);
-
-impl Hasher for FoldHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.write_u64(u64::from(*byte));
-        }
-    }
-
-    fn write_u64(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-
-    fn write_u32(&mut self, word: u32) {
-        self.write_u64(u64::from(word));
-    }
-
-    fn write_usize(&mut self, word: usize) {
-        self.write_u64(word as u64);
-    }
-}
-
-impl Hasher for IdHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
-        }
-    }
-
-    fn write_u32(&mut self, id: u32) {
-        self.write_u64(u64::from(id));
-    }
-
-    fn write_usize(&mut self, id: usize) {
-        self.write_u64(id as u64);
-    }
-
-    fn write_u64(&mut self, id: u64) {
-        self.0 = id.wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(26);
-    }
-}
 
 /// The result of checking a program: the program's own type, plus the resolved
 /// type of every node (keyed by [`ExprId`]) for later phases.
@@ -308,8 +247,6 @@ fn infer_with_variable_markers(
     let mut inf = Inferer {
         matched: dots.pruned_matches.clone(),
         dots,
-        self_defs: Table::untracked(),
-        lacks: Table::untracked(),
         ..Inferer::default()
     };
     let ty = inf.infer(root);
@@ -351,6 +288,7 @@ fn infer_with_variable_markers(
         .filter_map(|(symbol, t)| Some((*symbol, inf.finish_within_budget(t)?)))
         .collect();
     let number_vars = inf
+        .u
         .kinds
         .iter()
         .filter(|(_, kinds)| kinds.is_scalar())
@@ -367,43 +305,6 @@ fn infer_with_variable_markers(
     };
     (typed, inf.errors)
 }
-
-/// What an occurs check has already searched, which holds no match: a
-/// variable or a shared recursive body is searched once however often it is
-/// mentioned.
-#[derive(Default)]
-struct Seen {
-    vars: HashSet<TypeVar>,
-    row_vars: HashSet<TypeVar>,
-    bodies: HashSet<*const Ty>,
-}
-
-/// Types and rows resolved since the substitution last changed.
-#[derive(Default)]
-struct Resolved {
-    epoch: u64,
-    vars: IdMap<TypeVar, Ty>,
-    rows: IdMap<TypeVar, Row>,
-}
-
-/// A position on a store's trail: the number of writes made so far.
-type Trail = goat_unify::table::Trail;
-
-/// Where the stores stood at one moment.
-#[derive(Clone, Copy)]
-struct Mark {
-    tys: Trail,
-    rows: Trail,
-    kinds: Trail,
-    row_kinds: Trail,
-}
-
-/// A substitution that remembers which variables were bound since
-/// [`Inferer::sync_env_vars`] last looked. Each binding records its trail
-/// position and none is deleted, so the store can be read as it stood at an
-/// earlier [`Mark`]. A variable is rebound only where a presence already tied
-/// to another variable is settled.
-type Bindings<T> = Table<Rc<T>>;
 
 /// A function binding being inferred, and the pending members of its block
 /// its body mentions so far.
@@ -463,88 +364,11 @@ impl Deferred {
     }
 }
 
-/// A unification failure as data. The message is written after unifying has
-/// gone on, by reading the substitutions as they stood at `mark`.
-struct UnifyError {
-    span: Span,
-    mark: Mark,
-    failure: UnifyFailure,
-}
-
-enum UnifyFailure {
-    TooComplex,
-    Cycle {
-        var: TypeVar,
-        ty: Ty,
-    },
-    RowCycle(RowKind),
-    /// A number met a type that is not one. `found_is_number` says which side
-    /// of the message the number is on.
-    NotNumber {
-        ty: Ty,
-        found_is_number: bool,
-    },
-    Violation {
-        violation: Violation,
-        whole: Ty,
-    },
-    Arity {
-        a: Ty,
-        b: Ty,
-    },
-    Mismatch {
-        a: Ty,
-        b: Ty,
-    },
-    HiddenLabel {
-        label: String,
-        forced: Option<usize>,
-    },
-    Unexpected {
-        kind: RowKind,
-        label: String,
-        rows: [Row; 2],
-    },
-    Missing {
-        kind: RowKind,
-        label: String,
-        rows: [Row; 2],
-    },
-    Presence,
-    MethodFlag {
-        label: String,
-    },
-}
-
 /// A scalar `producer` that a `slot` must accept, `Int` widening to `Float`.
 struct Flow {
     producer: Ty,
     slot: Ty,
     span: Span,
-}
-
-/// A field taken as absent because its type can never meet a constraint (a
-/// function in a record that is compared), with the error that constraint
-/// would have raised had the field been present.
-struct ForcedAbsent {
-    label: String,
-    span: Span,
-    message: String,
-}
-
-/// A spread onto a record whose field is not known to be there: when the
-/// presence `pres` of the open entry settles present, the entry's own field
-/// type `field` must equal the type `value` the spread wrote; when it settles
-/// absent the equation is dropped (ADR 0033).
-#[derive(Clone)]
-struct Held {
-    label: String,
-    pres: TypeVar,
-    field: Ty,
-    value: Ty,
-    rest: Row,
-    span: Span,
-    copied: Copied,
 }
 
 /// What a scheme brings to each use besides its type.
@@ -555,21 +379,11 @@ struct Carried {
 
 #[derive(Default)]
 struct Inferer {
-    next: TypeVar,
-    ids_spent: bool,
-    subst: Bindings<Ty>,
-    row_subst: Bindings<Row>,
-    resolved: RefCell<Resolved>,
+    u: Unifier,
     /// The final shape of each variable's type, once inference is over and
     /// the substitution no longer changes: a receiver mentioned at every
     /// method is finished once and shared.
     finished: RefCell<IdMap<TypeVar, Option<Ty>>>,
-    /// Sizes measured while finishing, kept across types for the same reason:
-    /// a large `μ` mentioned by many nodes is measured once.
-    finished_sizes: RefCell<Sizes>,
-    /// The `Rec` binders [`Inferer::resolve`] is inside, whose variables the
-    /// substitution must not touch.
-    shadowed: RefCell<Vec<TypeVar>>,
     env: HashMap<Symbol, Scheme>,
     /// The `env` symbols whose types may still mention a variable that is
     /// neither quantified nor bound, other than those in `lone_vars`, and that
@@ -609,13 +423,6 @@ struct Inferer {
     /// The type `self` takes in the method the next `Func` is, set just before
     /// inferring it.
     method_self: Option<Ty>,
-    /// The receiver variable of each record literal whose methods are being
-    /// inferred, with the record it stands for: the literal's fields as
-    /// variables, plus a row for whatever a later extension adds. The variable
-    /// is never bound until the literal is done, so a method that calls a
-    /// sibling through `self` mentions it without cycling through its own
-    /// type; unifying it unifies its record instead.
-    self_defs: Table<Rc<Ty>>,
     /// The method flag of each `Field` a dot call or a `::` names.
     field_flags: HashMap<ExprId, Ty>,
     /// The argument spans of the call whose callee is the `r::f` inferred next.
@@ -636,141 +443,13 @@ struct Inferer {
     binders: HashMap<Symbol, Ty>,
     constructed: Vec<(String, Span)>,
     matched: HashSet<String>,
-    /// Pairs of types [`Inferer::unify_ty`] is already unifying or has unified,
-    /// within one top-level [`Inferer::unify`].
-    assumed: Assumed<Ty>,
-    /// Knots tied within the current top-level unify; see [`MAX_KNOTS_PER_UNIFY`].
-    knots: Knots,
-    /// Whether the current top-level unify already reported a spent budget.
-    too_complex: bool,
-    /// Row variables that must never gain these labels: `{x, ...rest} = m`
-    /// takes only the front `x` out of `m`, so a second `x` behind it (left by a
-    /// `...` override) would resurface in `rest`, while the runtime layout
-    /// keeps one `x` per record.
-    lacks: Table<BTreeSet<String>>,
-    /// The operator and place of the constraint being applied, so a field it
-    /// decides is absent can say why when a later use needs it.
-    sort_site: Option<(Span, Option<&'static str>)>,
-    /// Fields decided absent because their type can never meet a constraint.
-    forced_absent: Vec<ForcedAbsent>,
-    /// The equations spreads onto open entries hold until the entry's presence
-    /// settles.
-    held: Vec<Held>,
     /// The equations and open entries each generalized binding hands to its
     /// uses.
     carried: HashMap<Symbol, Carried>,
-    /// The constraints each unbound type variable must satisfy once it is
-    /// bound. Binding a variable checks them against its type and hands them
-    /// on to the variables inside it.
-    kinds: Table<Kinds>,
-    /// The same for row variables: every field a row gains must satisfy them.
-    row_kinds: Table<Kinds>,
     errors: Vec<GoatError>,
-    /// Unification failures raised and not yet written as `errors`.
-    unify_errors: Vec<UnifyError>,
-    /// Whether a top-level unify is running, which writes its own failures
-    /// when it is done.
-    unifying: bool,
-    /// The span of the expression being inferred, which a variable created now
-    /// takes as its origin.
-    cursor: Option<Span>,
-    /// Where each variable was created, for the label a failed call carries.
-    /// Instantiating a scheme copies its variables' origins, so a type that
-    /// came from a helper still points into the helper.
-    origins: IdMap<TypeVar, Span>,
     /// The call whose arguments are being unified, the only place an error
     /// borrows an origin. An origin inside the call adds nothing.
     call: Option<Span>,
-}
-
-/// How much of a type the assumed-equal set hashes. A pair is found again by
-/// equality, so this only spreads the pairs over buckets.
-const FINGERPRINT_DEPTH: usize = 8;
-
-/// The hash [`Assumed`] files a pair of types under.
-fn pair_hash(a: &Ty, b: &Ty) -> u64 {
-    let mut hasher = FoldHasher::default();
-    a.fingerprint(&mut hasher, FINGERPRINT_DEPTH);
-    b.fingerprint(&mut hasher, FINGERPRINT_DEPTH);
-    hasher.finish()
-}
-
-/// A type seen through the substitution: borrowed when nothing was bound, or
-/// the shared type a variable is bound to.
-enum Head<'a> {
-    Borrowed(&'a Ty),
-    Shared(Rc<Ty>),
-}
-
-impl Deref for Head<'_> {
-    type Target = Ty;
-    fn deref(&self) -> &Ty {
-        match self {
-            Head::Borrowed(ty) => ty,
-            Head::Shared(ty) => ty,
-        }
-    }
-}
-
-/// A budget ran out, and the error is reported.
-struct Spent;
-
-/// How [`Inferer::unify_row`] sees past the front of a row.
-enum Peel<'r> {
-    Done,
-    Bound(Rc<Row>),
-    Rest(&'r Row),
-    /// A field known present, as a plain field, the rest left unresolved:
-    /// resolving the whole row here would walk it with no budget.
-    Present(Row),
-}
-
-/// Whether two types have different heads, so no substitution makes them
-/// equal. A variable, a recursive type and a variant never clash by head.
-fn heads_clash(a: &Ty, b: &Ty) -> bool {
-    fn code(ty: &Ty) -> Option<u8> {
-        match ty {
-            Ty::Int => Some(0),
-            Ty::Float => Some(1),
-            Ty::Bool => Some(2),
-            Ty::Unit => Some(3),
-            Ty::Str => Some(4),
-            Ty::Func(..) => Some(5),
-            Ty::Record(_) => Some(6),
-            Ty::Var(_) | Ty::Variant(_) | Ty::Rec(..) => None,
-        }
-    }
-    matches!((code(a), code(b)), (Some(x), Some(y)) if x != y)
-}
-
-/// `row`'s first field when it is `label`: whether it is there (a presence),
-/// its type, its method flag, and the rest of the row.
-fn front<'r>(row: &'r Row, label: &str) -> Option<(Ty, &'r Ty, &'r Ty, &'r Row)> {
-    match row {
-        Row::Extend {
-            label: l,
-            field,
-            method,
-            rest,
-            ..
-        } if l == label => Some((PRESENT, field, method, rest)),
-        Row::Maybe {
-            label: l,
-            pres,
-            field,
-            method,
-            rest,
-        } if l == label => Some((Ty::Var(*pres), field, method, rest)),
-        _ => None,
-    }
-}
-
-/// Where `row`'s first field, if it is `label`, was written.
-fn origin_at(row: &Row, label: &str) -> Option<Span> {
-    match row {
-        Row::Extend { label: l, at, .. } if l == label => at.0,
-        _ => None,
-    }
 }
 
 /// Record `span` as where the item in field `index` of a payload was written.
@@ -1054,192 +733,9 @@ fn is_syntactic_value(expr: &Expr) -> bool {
     }
 }
 
-/// Measures a type with its variables followed through the substitution, as
-/// the terms it has and the levels it nests, giving up past a [`Budget`]. A
-/// large type a variable stands for is measured once however often it is
-/// mentioned, since the substitution does not change during the walk, so a
-/// record whose receiver appears at every method costs its size as a graph,
-/// not as the tree it unfolds to.
-struct Extent<'a> {
-    inf: &'a Inferer,
-    budget: &'a Budget,
-    sizes: Sizes,
-}
-
-/// What an [`Extent`] has measured: the large types variables and `Rec` bodies
-/// stand for. It is valid only while the substitution does not change.
-#[derive(Default)]
-struct Sizes {
-    vars: IdMap<TypeVar, Size>,
-    row_vars: IdMap<TypeVar, Size>,
-    bodies: IdMap<*const Ty, Size>,
-}
-
-/// A measured type: its terms and the levels below its head.
-#[derive(Clone, Copy)]
-struct Size {
-    terms: usize,
-    height: usize,
-}
-
-/// Types smaller than this are measured again at each mention: remembering
-/// one costs more than walking it.
-const WORTH_REMEMBERING: usize = 24;
-
-impl Size {
-    const LEAF: Size = Size {
-        terms: 1,
-        height: 0,
-    };
-
-    /// This type with `child` below it.
-    fn over(&mut self, child: Size) {
-        self.terms += child.terms;
-        self.height = self.height.max(child.height + 1);
-    }
-}
-
-impl<'a> Extent<'a> {
-    fn new(inf: &'a Inferer, budget: &'a Budget, sizes: Sizes) -> Self {
-        Extent { inf, budget, sizes }
-    }
-
-    fn within(&self, size: Size, depth: usize) -> Option<Size> {
-        (size.terms <= self.budget.terms && depth + size.height <= self.budget.levels)
-            .then_some(size)
-    }
-
-    fn ty(&mut self, ty: &Ty, depth: usize) -> Option<Size> {
-        (depth <= self.budget.levels).then_some(())?;
-        let mut size = Size::LEAF;
-        match ty {
-            Ty::Var(v) => {
-                if let Some(bound) = self.inf.subst.get(v) {
-                    let below = match self.sizes.vars.get(v) {
-                        Some(&known) => known,
-                        None => {
-                            let below = self.ty(bound, depth + 1)?;
-                            if below.terms >= WORTH_REMEMBERING {
-                                self.sizes.vars.insert(*v, below);
-                            }
-                            below
-                        }
-                    };
-                    size.over(below);
-                }
-            }
-            Ty::Func(args, ret) => {
-                for part in args.iter().chain(std::iter::once(&**ret)) {
-                    size.over(self.ty(part, depth + 1)?);
-                }
-            }
-            Ty::Record(row) | Ty::Variant(row) => size.over(self.row(row, depth + 1)?),
-            Ty::Rec(_, body) => {
-                let key = Arc::as_ptr(body);
-                let below = match self.sizes.bodies.get(&key) {
-                    Some(&known) => known,
-                    None => {
-                        let below = self.ty(body, depth + 1)?;
-                        if below.terms >= WORTH_REMEMBERING {
-                            self.sizes.bodies.insert(key, below);
-                        }
-                        below
-                    }
-                };
-                size.over(below);
-            }
-            Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => {}
-        }
-        self.within(size, depth)
-    }
-
-    fn row(&mut self, row: &Row, depth: usize) -> Option<Size> {
-        (depth <= self.budget.levels).then_some(())?;
-        let mut size = Size::LEAF;
-        match row {
-            Row::Var(v) => {
-                if let Some(bound) = self.inf.row_subst.get(v) {
-                    let below = match self.sizes.row_vars.get(v) {
-                        Some(&known) => known,
-                        None => {
-                            let below = self.row(bound, depth + 1)?;
-                            if below.terms >= WORTH_REMEMBERING {
-                                self.sizes.row_vars.insert(*v, below);
-                            }
-                            below
-                        }
-                    };
-                    size.over(below);
-                }
-            }
-            Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. } => {
-                size.over(self.ty(field, depth + 1)?);
-                size.over(self.row(rest, depth + 1)?);
-            }
-            Row::Empty => {}
-        }
-        self.within(size, depth)
-    }
-}
-
-/// Which table of constraints a variable's lives in.
-#[derive(Clone, Copy)]
-enum KindMap {
-    Ty,
-    Row,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RowKind {
-    Record,
-    Variant,
-}
-
-/// What a cycle-closing substitution replaces: a type variable, or every
-/// record or variant type whose row is exactly this one (a row variable,
-/// possibly behind a prefix of labels).
-#[derive(Clone, PartialEq, Eq)]
-enum Hole {
-    Ty(TypeVar),
-    Mention(RowKind, Row),
-}
-
-impl RowKind {
-    fn noun(self) -> &'static str {
-        match self {
-            RowKind::Record => "record",
-            RowKind::Variant => "variant",
-        }
-    }
-
-    fn wrap(self, row: Row) -> Ty {
-        match self {
-            RowKind::Record => Ty::Record(row),
-            RowKind::Variant => Ty::Variant(row),
-        }
-    }
-}
-
 impl Inferer {
-    /// Ids stop at `TypeVar::MAX`, where `ids_spent` is raised once and every
-    /// later variable aliases it; the caller reports that before codegen could
-    /// see an unsound type.
-    fn fresh_id(&mut self) -> TypeVar {
-        let v = self.next;
-        if v == TypeVar::MAX - 1 {
-            self.ids_spent = true;
-        }
-        self.next = v.saturating_add(1);
-        if let Some(span) = self.cursor
-            && !span.in_prelude()
-        {
-            self.origins.insert(v, span);
-        }
-        v
-    }
-
     fn report_spent_ids(&mut self, span: Span) {
-        if std::mem::take(&mut self.ids_spent) {
+        if std::mem::take(&mut self.u.ids_spent) {
             self.errors.push(GoatError::too_complex(
                 span,
                 "program too complex: it needs more type variables than the checker can number",
@@ -1247,165 +743,14 @@ impl Inferer {
         }
     }
 
-    fn fresh(&mut self) -> Ty {
-        Ty::Var(self.fresh_id())
-    }
-
-    fn fresh_row(&mut self) -> Row {
-        Row::Var(self.fresh_id())
-    }
-
-    /// `bound`, the type `var` is bound to, resolved. A variable's resolution
-    /// is kept until the next binding, and its parts are shared by every type
-    /// that mentions the variable, so a receiver mentioned at each method is
-    /// built once.
-    fn resolve_bound(&self, var: TypeVar, bound: &Ty) -> Ty {
-        self.refresh_resolved();
-        if let Some(hit) = self.resolved.borrow().vars.get(&var) {
-            return hit.clone();
-        }
-        let resolved = self.unshadowed(|| self.resolve(bound));
-        self.resolved
-            .borrow_mut()
-            .vars
-            .insert(var, resolved.clone());
-        resolved
-    }
-
-    /// Run `f` with no `Rec` binder shadowing: a binding's own type is
-    /// resolved the same wherever the variable is mentioned.
-    fn unshadowed<T>(&self, f: impl FnOnce() -> T) -> T {
-        let outer = std::mem::take(&mut *self.shadowed.borrow_mut());
-        let out = f();
-        *self.shadowed.borrow_mut() = outer;
-        out
-    }
-
-    fn resolve_row_bound(&self, var: TypeVar, bound: &Row) -> Row {
-        self.refresh_resolved();
-        if let Some(hit) = self.resolved.borrow().rows.get(&var) {
-            return hit.clone();
-        }
-        let resolved = self.unshadowed(|| self.resolve_row(bound));
-        self.resolved
-            .borrow_mut()
-            .rows
-            .insert(var, resolved.clone());
-        resolved
-    }
-
-    /// Forget resolutions the substitution has since changed.
-    fn refresh_resolved(&self) {
-        let epoch = self.subst.epoch() + self.row_subst.epoch();
-        let mut resolved = self.resolved.borrow_mut();
-        if resolved.epoch != epoch {
-            resolved.epoch = epoch;
-            resolved.vars.clear();
-            resolved.rows.clear();
-        }
-    }
-
-    /// [`Self::resolve`], keeping `ty` itself when nothing in it changes.
-    fn shared(&self, ty: &Arc<Ty>) -> Arc<Ty> {
-        match self.resolved_ty(ty) {
-            Some(resolved) => Arc::new(resolved),
-            None => Arc::clone(ty),
-        }
-    }
-
-    fn shared_row(&self, row: &Arc<Row>) -> Arc<Row> {
-        match self.resolved_row(row) {
-            Some(resolved) => Arc::new(resolved),
-            None => Arc::clone(row),
-        }
-    }
-
-    fn shared_spine(&self, row: &Arc<Row>) -> Arc<Row> {
-        let resolved = self.resolve_spine(row);
-        if resolved == **row {
-            Arc::clone(row)
-        } else {
-            Arc::new(resolved)
-        }
-    }
-
-    /// Follow the substitution to the type's current best-known form.
-    fn resolve(&self, ty: &Ty) -> Ty {
-        self.resolved_ty(ty).unwrap_or_else(|| ty.clone())
-    }
-
-    /// `ty` followed through the substitution, or `None` when nothing in it
-    /// changes, so an unchanged part is shared instead of rebuilt and compared.
-    fn resolved_ty(&self, ty: &Ty) -> Option<Ty> {
-        match ty {
-            Ty::Var(v) if self.shadowed.borrow().contains(v) => None,
-            Ty::Var(v) => self.subst.get(v).map(|bound| self.resolve_bound(*v, bound)),
-            Ty::Func(args, ret) => {
-                let new_args: Vec<Option<Ty>> = args.iter().map(|a| self.resolved_ty(a)).collect();
-                let new_ret = self.resolved_ty(ret);
-                if new_ret.is_none() && new_args.iter().all(Option::is_none) {
-                    return None;
-                }
-                let args = args
-                    .iter()
-                    .zip(new_args)
-                    .map(|(old, new)| new.unwrap_or_else(|| old.clone()))
-                    .collect();
-                let ret = new_ret.map_or_else(|| Arc::clone(ret), Arc::new);
-                Some(Ty::Func(args, ret))
-            }
-            Ty::Record(row) => self.resolved_row(row).map(Ty::Record),
-            Ty::Variant(row) => self.resolved_row(row).map(Ty::Variant),
-            Ty::Rec(binder, body) => {
-                self.shadowed.borrow_mut().push(*binder);
-                let body = self.resolved_ty(body);
-                self.shadowed.borrow_mut().pop();
-                body.map(|body| Ty::Rec(*binder, Arc::new(body)))
-            }
-            _ => None,
-        }
-    }
-
     /// [`Self::resolve`] with a recursive type unfolded until its head is a
     /// constructor, for code that inspects the head (`match`, calls).
     fn resolve_head(&self, ty: &Ty) -> Ty {
-        let head = self.resolve(ty).unfold_head();
-        match self.self_def(&head) {
-            Some(def) => self.resolve(def),
+        let head = self.u.resolve(ty).unfold_head();
+        match self.u.self_def(&head) {
+            Some(def) => self.u.resolve(def),
             None => self.undecided_as_int(head),
         }
-    }
-
-    /// The record a receiver variable stands for while its literal is being
-    /// inferred.
-    fn self_def(&self, ty: &Ty) -> Option<&Ty> {
-        match ty {
-            Ty::Var(v) => self.self_defs.get(v).map(|def| &**def),
-            _ => None,
-        }
-    }
-
-    /// `ty` with each receiver variable in it replaced by the recursive type
-    /// it stands for, for output a person reads.
-    fn open_selves(&self, ty: Ty) -> Ty {
-        if self.self_defs.is_empty() {
-            return ty;
-        }
-        self.open_selves_except(ty, &mut Vec::new())
-    }
-
-    fn open_selves_except(&self, ty: Ty, opened: &mut Vec<TypeVar>) -> Ty {
-        let mut vars = BTreeSet::new();
-        ty.free_vars(&mut vars);
-        vars.into_iter().fold(ty, |ty, var| {
-            let Some(def) = self.self_defs.get(&var).filter(|_| !opened.contains(&var)) else {
-                return ty;
-            };
-            opened.push(var);
-            let body = self.open_selves_except(self.resolve(def), opened);
-            opened.pop();
-            ty.substitute(var, &Ty::Rec(var, Arc::new(body)))
-        })
     }
 
     /// A literal whose type is still open reads as `Int` to code that only
@@ -1418,159 +763,7 @@ impl Inferer {
     }
 
     fn is_literal(&self, var: TypeVar) -> bool {
-        self.kinds.get(&var).is_some_and(|kinds| kinds.is_literal())
-    }
-
-    fn is_scalar(&self, var: TypeVar) -> bool {
-        self.kinds.get(&var).is_some_and(|kinds| kinds.is_scalar())
-    }
-
-    /// The resolved type in its final shape: every variable substituted, and
-    /// recursive types folded back to their `μ` form.
-    fn finish(&self, ty: &Ty) -> Ty {
-        self.open_selves(self.resolve(ty)).into_folded()
-    }
-
-    /// [`Self::finish`] for a message: a literal whose type is still open
-    /// reads as `Number`, not as a bare variable.
-    fn shown(&self, ty: &Ty) -> Ty {
-        self.shown_where(ty, |var| self.is_scalar(var))
-    }
-
-    fn shown_where(&self, ty: &Ty, is_number: impl Fn(TypeVar) -> bool) -> Ty {
-        let resolved = self.finish(ty);
-        let mut vars = BTreeSet::new();
-        resolved.free_vars(&mut vars);
-        vars.into_iter()
-            .filter(|var| is_number(*var))
-            .fold(resolved, |ty, var| ty.substitute(var, &Ty::Int))
-    }
-
-    /// [`Self::resolve_row`] down the row's own links only: the labels, the
-    /// presence of each and the tail are settled, and field types are left as
-    /// they are, for code that finds a label or unifies one field at a time and
-    /// resolves a field when it reaches it.
-    fn resolve_spine(&self, row: &Row) -> Row {
-        match row {
-            Row::Var(v) => match self.row_subst.get(v) {
-                Some(r) => self.resolve_spine(r),
-                None => Row::Var(*v),
-            },
-            Row::Extend {
-                label,
-                field,
-                method,
-                at,
-                rest,
-            } => Row::Extend {
-                label: label.clone(),
-                field: field.clone(),
-                method: self.shared(method),
-                at: *at,
-                rest: self.shared_spine(rest),
-            },
-            Row::Maybe {
-                label,
-                pres,
-                field,
-                method,
-                rest,
-            } => match self.resolve(&Ty::Var(*pres)) {
-                present if present == PRESENT => Row::Extend {
-                    at: Default::default(),
-                    label: label.clone(),
-                    field: field.clone(),
-                    method: self.shared(method),
-                    rest: self.shared_spine(rest),
-                },
-                absent if absent == ABSENT => self.resolve_spine(rest),
-                Ty::Var(pres) => Row::Maybe {
-                    label: label.clone(),
-                    pres,
-                    field: field.clone(),
-                    method: self.shared(method),
-                    rest: self.shared_spine(rest),
-                },
-                _ => unreachable!("a presence variable is bound to a presence or a variable"),
-            },
-            Row::Empty => Row::Empty,
-        }
-    }
-
-    fn resolve_row(&self, row: &Row) -> Row {
-        self.resolved_row(row).unwrap_or_else(|| row.clone())
-    }
-
-    /// [`Self::resolved_ty`] for a row.
-    fn resolved_row(&self, row: &Row) -> Option<Row> {
-        match row {
-            Row::Var(v) => self
-                .row_subst
-                .get(v)
-                .map(|bound| self.resolve_row_bound(*v, bound)),
-            Row::Extend {
-                label,
-                field,
-                method,
-                at,
-                rest,
-            } => {
-                let (new_field, new_method, new_rest) = (
-                    self.resolved_ty(field),
-                    self.resolved_ty(method),
-                    self.resolved_row(rest),
-                );
-                if new_field.is_none() && new_method.is_none() && new_rest.is_none() {
-                    return None;
-                }
-                Some(Row::Extend {
-                    label: label.clone(),
-                    field: new_field.map_or_else(|| Arc::clone(field), Arc::new),
-                    method: new_method.map_or_else(|| Arc::clone(method), Arc::new),
-                    at: *at,
-                    rest: new_rest.map_or_else(|| Arc::clone(rest), Arc::new),
-                })
-            }
-            Row::Maybe {
-                label,
-                pres,
-                field,
-                method,
-                rest,
-            } => match self.resolve(&Ty::Var(*pres)) {
-                present if present == PRESENT => Some(Row::Extend {
-                    at: Default::default(),
-                    label: label.clone(),
-                    field: self.shared(field),
-                    method: self.shared(method),
-                    rest: self.shared_row(rest),
-                }),
-                absent if absent == ABSENT => Some(self.resolve_row(rest)),
-                Ty::Var(resolved) => {
-                    let (new_field, new_method, new_rest) = (
-                        self.resolved_ty(field),
-                        self.resolved_ty(method),
-                        self.resolved_row(rest),
-                    );
-                    if resolved == *pres
-                        && new_field.is_none()
-                        && new_method.is_none()
-                        && new_rest.is_none()
-                    {
-                        return None;
-                    }
-                    Some(Row::Maybe {
-                        label: label.clone(),
-                        pres: resolved,
-                        field: new_field.map_or_else(|| Arc::clone(field), Arc::new),
-                        method: new_method.map_or_else(|| Arc::clone(method), Arc::new),
-                        rest: new_rest.map_or_else(|| Arc::clone(rest), Arc::new),
-                    })
-                }
-                _ => unreachable!("a presence variable is bound to a presence or a variable"),
-            },
-            Row::Empty => None,
-        }
+        self.u.kinds.get(&var).is_some_and(|kinds| kinds.is_literal())
     }
 
     /// For a parameter or a field chain off one, the parameter and the written
@@ -1594,8 +787,8 @@ impl Inferer {
     /// earlier use already fixed, a failure is the monomorphic-parameter
     /// limitation, so say that instead of a bare mismatch.
     fn unify_use(&mut self, used: &Expr, actual: &Ty, expected: &Ty, span: Span) {
-        let reused = match self.resolve(actual) {
-            Ty::Var(v) => self.is_scalar(v),
+        let reused = match self.u.resolve(actual) {
+            Ty::Var(v) => self.u.is_scalar(v),
             _ => true,
         };
         let param = self.param_path(used);
@@ -1635,8 +828,8 @@ impl Inferer {
         found: &Ty,
         (span, needed): (Span, &Ty),
     ) -> GoatError {
-        let (here, there) = first_difference(&self.shown(found), &self.shown(needed));
-        let is_function = matches!(self.resolve(found), Ty::Func(..));
+        let (here, there) = first_difference(&self.u.shown(found), &self.u.shown(needed));
+        let is_function = matches!(self.u.resolve(found), Ty::Func(..));
         let (here, there) = (kind_of(&here), kind_of(&there));
         let (thing, one_kind) = if is_function {
             ("a function", "take")
@@ -1699,71 +892,54 @@ impl Inferer {
     }
 
     fn unify(&mut self, a: &Ty, b: &Ty, span: Span) {
-        self.unifying = true;
-        self.unify_ty(a, b, span);
-        self.unifying = false;
+        self.u.unify(a, b, span);
+        self.settle_unified();
+    }
+
+    /// Index the variables the unifier bound and write the failures it raised.
+    fn settle_unified(&mut self) {
+        for var in std::mem::take(&mut self.u.bound) {
+            if let Some(symbols) = self.lone_vars.remove(&var) {
+                self.open_env.extend(symbols);
+            }
+        }
         self.flush_unify_errors();
-        self.assumed.clear();
-        self.knots.reset();
-        self.too_complex = false;
     }
 
-    fn report_too_complex(&mut self, span: Span) {
-        if !self.too_complex {
-            self.too_complex = true;
-            self.raise(span, UnifyFailure::TooComplex);
-        }
-    }
-
-    fn mark(&self) -> Mark {
-        Mark {
-            tys: self.subst.trail(),
-            rows: self.row_subst.trail(),
-            kinds: self.kinds.trail(),
-            row_kinds: self.row_kinds.trail(),
-        }
-    }
-
-    /// Record a unification failure as data. Unifying goes on past it, so its
-    /// message is written later, from the substitutions as they stand at the
-    /// mark taken here.
-    fn raise(&mut self, span: Span, failure: UnifyFailure) {
-        self.unify_errors.push(UnifyError {
-            span,
-            mark: self.mark(),
-            failure,
-        });
-        if !self.unifying {
-            self.flush_unify_errors();
-        }
+    fn unify_method(&mut self, label: &str, a: &Ty, b: &Ty, span: Span) {
+        self.u.unify_method(label, a, b, span);
+        self.settle_unified();
     }
 
     /// Turn the failures raised so far into diagnostics, in the order raised.
     fn flush_unify_errors(&mut self) {
-        for raised in std::mem::take(&mut self.unify_errors) {
-            self.subst.view(raised.mark.tys);
-            self.row_subst.view(raised.mark.rows);
-            self.kinds.view(raised.mark.kinds);
-            self.row_kinds.view(raised.mark.row_kinds);
-            let error = self.render(&raised);
-            self.subst.view(Trail::MAX);
-            self.row_subst.view(Trail::MAX);
-            self.kinds.view(Trail::MAX);
-            self.row_kinds.view(Trail::MAX);
+        for raised in self.u.take_raised() {
+            self.u.view(raised.mark);
+            let mut error = self.render(&raised);
+            self.u.view_now();
+            if let Some((at, element)) = raised.element
+                && error.span == at
+            {
+                error.span = element;
+                error.labels.push(Label {
+                    span: at,
+                    message: "…and the list meets here".to_string(),
+                });
+            }
             self.errors.push(error);
         }
     }
 
-    fn render(&self, raised: &UnifyError) -> GoatError {
+    fn render(&self, raised: &Raised) -> GoatError {
         let span = raised.span;
-        let shown = |ty: &Ty| self.shown_where(ty, |var| self.is_scalar(var));
+        let shown = |ty: &Ty| self.u.shown_where(ty, |var| self.u.is_scalar(var));
         match &raised.failure {
             UnifyFailure::TooComplex => GoatError::too_complex(
                 span,
                 "program too complex: these types grow too large to unify",
             ),
             UnifyFailure::Cycle { var, ty } => {
-                let route = cycle_route(*var, &self.resolve(ty)).join(", then ");
+                let route = cycle_route(*var, &self.u.resolve(ty)).join(", then ");
                 let through = if route.is_empty() {
                     String::new()
                 } else {
@@ -1856,136 +1032,6 @@ impl Inferer {
         }
     }
 
-    fn unify_ty(&mut self, a: &Ty, b: &Ty, span: Span) {
-        let (a_held, b_held) = (self.head(a), self.head(b));
-        let (mut a, mut b): (&Ty, &Ty) = (&a_held, &b_held);
-        if self.unify_selves(a, b, span) {
-            return;
-        }
-        // Between two variables the newer is bound to the older, so a variable
-        // unified once per statement stays one link from its root.
-        if self.self_def(a).is_some()
-            || matches!((a, b), (Ty::Var(x), Ty::Var(y)) if x < y && self.self_def(b).is_none())
-        {
-            std::mem::swap(&mut a, &mut b);
-        }
-        match (a, b) {
-            (Ty::Var(x), Ty::Var(y)) if x == y => {}
-            (Ty::Var(x), t) | (t, Ty::Var(x)) => {
-                if !self.within_unfold_budget(t) {
-                    self.report_too_complex(span);
-                    return;
-                }
-                let bound = if !self.occurs_deep(*x, t) {
-                    t.clone()
-                } else if let Some(rec) = self.tie_ty_knot(*x, &self.resolve(t)) {
-                    if !self.within_unfold_budget(&rec) {
-                        self.report_too_complex(span);
-                        return;
-                    }
-                    rec
-                } else {
-                    let failure = UnifyFailure::Cycle {
-                        var: *x,
-                        ty: t.clone(),
-                    };
-                    self.raise(span, failure);
-                    return;
-                };
-                let bound = Rc::new(bound);
-                let kinds = self.kinds.remove(x);
-                let verdict = kinds.map_or(Ok(()), |kinds| self.constrain(&bound, kinds));
-                match (verdict, kinds) {
-                    (Err(violation), Some(kinds))
-                        if kinds.is_scalar() && violation.offender != Offender::Both =>
-                    {
-                        // The number stays a number, so one mismatch is not
-                        // followed by others about the type it would have taken.
-                        self.kinds.insert(*x, kinds);
-                        let failure = UnifyFailure::NotNumber {
-                            ty: (*bound).clone(),
-                            found_is_number: matches!(a, Ty::Var(v) if v == x),
-                        };
-                        self.raise(span, failure);
-                    }
-                    (verdict, _) => {
-                        self.bind_var(*x, bound.clone());
-                        if let Err(violation) = verdict {
-                            let failure = UnifyFailure::Violation {
-                                violation,
-                                whole: (*bound).clone(),
-                            };
-                            self.raise(span, failure);
-                        }
-                    }
-                }
-            }
-            (Ty::Rec(..), _) | (_, Ty::Rec(..)) => {
-                // Termination: unfolding a `Rec` re-exposes the same `Rec` at
-                // every back-edge, so unifying two recursive types would
-                // otherwise recurse forever. A pair already in `assumed` is
-                // being unified further up (or already was), so it is taken as
-                // equal and returns at once. The set only grows within one
-                // top-level `unify`, and its pairs are drawn from the finitely
-                // many distinct sub-terms of the two types and their
-                // unfoldings (a regular tree has finitely many), so the
-                // recursion depth is bounded.
-                if a == b {
-                    return;
-                }
-                if self.assumed.len() > MAX_UNFOLDINGS_PER_UNIFY {
-                    self.report_too_complex(span);
-                    return;
-                }
-                if self.assumed.insert(pair_hash(a, b), a, b) {
-                    if !self.within_unfold_budget(a) || !self.within_unfold_budget(b) {
-                        self.report_too_complex(span);
-                        return;
-                    }
-                    let unfold = |ty: &Ty| matches!(ty, Ty::Rec(..)).then(|| ty.unfold_head());
-                    let (a_open, b_open) = (unfold(a), unfold(b));
-                    self.unify_ty(
-                        a_open.as_ref().unwrap_or(a),
-                        b_open.as_ref().unwrap_or(b),
-                        span,
-                    );
-                }
-            }
-            (Ty::Int, Ty::Int)
-            | (Ty::Float, Ty::Float)
-            | (Ty::Str, Ty::Str)
-            | (Ty::Bool, Ty::Bool)
-            | (Ty::Unit, Ty::Unit) => {}
-            (Ty::Func(a_args, a_ret), Ty::Func(b_args, b_ret)) => {
-                if a_args.len() != b_args.len() {
-                    let failure = UnifyFailure::Arity {
-                        a: a.clone(),
-                        b: b.clone(),
-                    };
-                    self.raise(span, failure);
-                    return;
-                }
-                for (x, y) in a_args.iter().zip(b_args) {
-                    self.unify_ty(y, x, span);
-                }
-                self.unify_ty(a_ret, b_ret, span);
-            }
-            (Ty::Record(a_row), Ty::Record(b_row)) => {
-                self.unify_row(a_row, b_row, span, RowKind::Record);
-            }
-            (Ty::Variant(a_row), Ty::Variant(b_row)) => {
-                self.unify_row(a_row, b_row, span, RowKind::Variant);
-            }
-            _ => {
-                let failure = UnifyFailure::Mismatch {
-                    a: a.clone(),
-                    b: b.clone(),
-                };
-                self.raise(span, failure);
-            }
-        }
-    }
-
     /// An error for a clash between two shapes. In a call, it also points at
     /// where the helper's side of the clash was required, unless that is
     /// inside the call itself or in the prelude.
@@ -2021,693 +1067,46 @@ impl Inferer {
     fn origin_of(&self, ty: &Ty) -> Option<Span> {
         let var = match ty {
             Ty::Record(row) | Ty::Variant(row) => row_shape(row).1?,
-            Ty::Func(_, ret) => match self.resolve(ret) {
+            Ty::Func(_, ret) => match self.u.resolve(ret) {
                 Ty::Var(v) => v,
                 _ => return None,
             },
             _ => return None,
         };
-        self.origins.get(&var).copied()
-    }
-
-    /// Unify where a side is a receiver variable. It is never bound: against a
-    /// plain variable the plain one is bound to it (left to the caller), and
-    /// against any other type its record is unified instead. Whether the pair
-    /// is settled here.
-    fn unify_selves(&mut self, a: &Ty, b: &Ty, span: Span) -> bool {
-        if self.self_defs.is_empty() {
-            return false;
-        }
-        let shared_def = |ty: &Ty| match ty {
-            Ty::Var(v) => self.self_defs.get(v).cloned(),
-            _ => None,
-        };
-        let (a_def, b_def) = (shared_def(a), shared_def(b));
-        match (a_def, b_def) {
-            (None, None) => false,
-            (Some(_), Some(_)) if a == b => true,
-            (Some(def), None) if !matches!(b, Ty::Var(_)) => {
-                self.unify_through(a, b, &def, b, span);
-                true
-            }
-            (None, Some(def)) if !matches!(a, Ty::Var(_)) => {
-                self.unify_through(a, b, a, &def, span);
-                true
-            }
-            (Some(a_def), Some(b_def)) => {
-                self.unify_through(a, b, &a_def, &b_def, span);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    fn unify_through(&mut self, a: &Ty, b: &Ty, left: &Ty, right: &Ty, span: Span) {
-        if self.assumed.len() > MAX_UNFOLDINGS_PER_UNIFY {
-            self.report_too_complex(span);
-        } else if self.assumed.insert(pair_hash(a, b), a, b) {
-            self.unify_ty(left, right, span);
-        }
-    }
-
-    /// Unify a field's types. A list element carries where it was written, so
-    /// a clash inside it is reported there, with a note at the use.
-    fn unify_element(&mut self, a: &Ty, b: &Ty, origin: Option<Span>, span: Span) {
-        let before = self.errors.len();
-        self.unify_ty(a, b, span);
-        self.flush_unify_errors();
-        let Some(element) = origin.filter(|o| *o != span && !o.in_prelude()) else {
-            return;
-        };
-        for error in &mut self.errors[before..] {
-            if error.span == span {
-                error.span = element;
-                error.labels.push(Label {
-                    span,
-                    message: "…and the list meets here".to_string(),
-                });
-            }
-        }
-    }
-
-    fn unify_row(&mut self, a: &Row, b: &Row, span: Span, kind: RowKind) {
-        match self.peel(a) {
-            Peel::Done => {}
-            Peel::Bound(row) => return self.unify_row(&row, b, span, kind),
-            Peel::Rest(row) => return self.unify_row(row, b, span, kind),
-            Peel::Present(row) => return self.unify_row(&row, b, span, kind),
-        }
-        match self.peel(b) {
-            Peel::Done => {}
-            Peel::Bound(row) => return self.unify_row(a, &row, span, kind),
-            Peel::Rest(row) => return self.unify_row(a, row, span, kind),
-            Peel::Present(row) => return self.unify_row(a, &row, span, kind),
-        }
-        match (a, b) {
-            (Row::Empty, Row::Empty) => {}
-            (Row::Var(x), Row::Var(y)) if x == y => {}
-            (Row::Var(x), other) | (other, Row::Var(x)) => {
-                if let Some(banned) = self.lacks.get(x).cloned()
-                    && let Some(label) = self.lack(other, &banned)
-                {
-                    let failure = UnifyFailure::HiddenLabel {
-                        forced: self.forced_absent.iter().position(|f| f.label == label),
-                        label,
-                    };
-                    self.raise(span, failure);
-                }
-                if self.spend_on_row(other, &Budget::for_unfolding()).is_none() {
-                    self.report_too_complex(span);
-                    return;
-                }
-                let bound = if !self.occurs_row_deep(*x, other) {
-                    other.clone()
-                } else if let Some(rec) = self.tie_row_knot(*x, kind, &self.resolve_row(other)) {
-                    if self.spend_on_row(&rec, &Budget::for_unfolding()).is_none() {
-                        self.report_too_complex(span);
-                        return;
-                    }
-                    rec
-                } else {
-                    self.raise(span, UnifyFailure::RowCycle(kind));
-                    return;
-                };
-                let bound = Rc::new(bound);
-                self.row_subst.insert(*x, bound.clone());
-                if let Some(kinds) = self.row_kinds.remove(x) {
-                    for kind_to_check in kinds.iter() {
-                        let mut seen = Vec::new();
-                        self.sort_site = Some((span, None));
-                        let verdict = self.constrain_row(
-                            &bound,
-                            kind_to_check,
-                            &mut seen,
-                            matches!(kind, RowKind::Record).then_some(&*bound),
-                        );
-                        self.sort_site = None;
-                        if let Err(violation) = verdict {
-                            let whole = kind.wrap(Row::clone(&bound));
-                            let failure = UnifyFailure::Violation {
-                                violation,
-                                whole: whole.clone(),
-                            };
-                            self.raise(span, failure);
-                            break;
-                        }
-                    }
-                }
-            }
-            (
-                Row::Maybe {
-                    label,
-                    pres,
-                    field,
-                    method,
-                    rest,
-                },
-                _,
-            ) => match front(b, label) {
-                Some((b_pres, b_field, b_method, b_rest)) => {
-                    let pres_ty = Ty::Var(*pres);
-                    if self.must_be_absent(label, &pres_ty, field, rest, &b_pres, b_field, b_rest) {
-                        self.settle_absent(label, (&pres_ty, field), (&b_pres, b_field), span);
-                    } else {
-                        self.unify_presence(&pres_ty, &b_pres, span);
-                        self.unify_method(label, method, b_method, span);
-                        self.unify_ty(field, b_field, span);
-                    }
-                    self.unify_row(rest, b_rest, span, kind);
-                }
-                None => match self.surface_bounded(label, b, true, span) {
-                    Err(Spent) => {}
-                    Ok(Some((b_pres, b_field, b_method, b_rest))) => {
-                        let pres_ty = Ty::Var(*pres);
-                        if self.must_be_absent(
-                            label, &pres_ty, field, rest, &b_pres, &b_field, &b_rest,
-                        ) {
-                            self.settle_absent(label, (&pres_ty, field), (&b_pres, &b_field), span);
-                        } else {
-                            self.unify_presence(&pres_ty, &b_pres, span);
-                            self.unify_method(label, method, &b_method, span);
-                            self.unify_ty(field, &b_field, span);
-                        }
-                        self.unify_row(rest, &b_rest, span, kind);
-                    }
-                    Ok(None) => {
-                        self.subst.insert(*pres, Rc::new(ABSENT));
-                        self.unify_row(rest, b, span, kind);
-                    }
-                },
-            },
-            (
-                Row::Extend {
-                    label,
-                    field,
-                    method,
-                    at,
-                    rest,
-                },
-                _,
-            ) => match front(b, label) {
-                Some((b_pres, b_field, b_method, b_rest)) => {
-                    self.unify_presence(&PRESENT, &b_pres, span);
-                    self.unify_method(label, method, b_method, span);
-                    let origin = at.0.or_else(|| origin_at(b, label));
-                    self.unify_element(field, b_field, origin, span);
-                    self.unify_row(rest, b_rest, span, kind);
-                }
-                None => match self.surface_bounded(label, b, false, span) {
-                    Err(Spent) => {}
-                    Ok(Some((b_pres, b_field, b_method, b_rest))) => {
-                        self.unify_presence(&PRESENT, &b_pres, span);
-                        self.unify_method(label, method, &b_method, span);
-                        self.unify_element(field, &b_field, at.0, span);
-                        self.unify_row(rest, &b_rest, span, kind);
-                    }
-                    Ok(None) => {
-                        let failure = UnifyFailure::Unexpected {
-                            kind,
-                            label: label.clone(),
-                            rows: [a.clone(), b.clone()],
-                        };
-                        self.raise(span, failure);
-                    }
-                },
-            },
-            (Row::Empty, Row::Maybe { pres, rest, .. }) => {
-                self.subst.insert(*pres, Rc::new(ABSENT));
-                self.unify_row(&Row::Empty, rest, span, kind);
-            }
-            (Row::Empty, Row::Extend { label, .. }) => {
-                let failure = UnifyFailure::Missing {
-                    kind,
-                    label: label.clone(),
-                    rows: [a.clone(), b.clone()],
-                };
-                self.raise(span, failure);
-            }
-        }
+        self.u.origins.get(&var).copied()
     }
 
     fn error_with_row_origin(&self, span: Span, message: String, rows: &[Row; 2]) -> GoatError {
         let origin = rows.iter().find_map(|row| {
-            let origin = self.origins.get(&row_shape(row).1?).copied()?;
+            let origin = self.u.origins.get(&row_shape(row).1?).copied()?;
             Some(origin).filter(|o| !self.inside_call(*o))
         });
         self.error_at_origin(span, message, origin)
     }
 
-    /// [`Self::surface`] on a row that is within [`MAX_UNFOLDED_TERMS`], for
-    /// surfacing resolves the whole row.
-    fn surface_bounded(
-        &mut self,
-        label: &str,
-        row: &Row,
-        optional: bool,
-        span: Span,
-    ) -> Result<Option<(Ty, Ty, Ty, Row)>, Spent> {
-        if self.spend_on_row(row, &Budget::for_unfolding()).is_none() {
-            self.report_too_complex(span);
-            return Err(Spent);
-        }
-        Ok(self.surface(label, row, optional))
-    }
-
-    /// What stands between `row` and its first field: a row variable bound to
-    /// a row, a field known to be absent, or a field known to be present.
-    fn peel<'r>(&self, row: &'r Row) -> Peel<'r> {
-        match row {
-            Row::Var(v) => self
-                .row_subst
-                .get(v)
-                .cloned()
-                .map_or(Peel::Done, Peel::Bound),
-            Row::Maybe {
-                label,
-                pres,
-                field,
-                method,
-                rest,
-            } => match self.resolve(&Ty::Var(*pres)) {
-                absent if absent == ABSENT => Peel::Rest(rest),
-                present if present == PRESENT => Peel::Present(Row::Extend {
-                    at: Default::default(),
-                    label: label.clone(),
-                    field: field.clone(),
-                    method: method.clone(),
-                    rest: rest.clone(),
-                }),
-                _ => Peel::Done,
-            },
-            _ => Peel::Done,
-        }
-    }
-
-    /// `ty`, followed through the substitution until its outermost
-    /// constructor or an unbound variable shows, without copying anything.
-    fn head<'a>(&self, ty: &'a Ty) -> Head<'a> {
-        let Ty::Var(v) = ty else {
-            return Head::Borrowed(ty);
-        };
-        let Some(mut bound) = self.subst.get(v).cloned() else {
-            return Head::Borrowed(ty);
-        };
-        while let Ty::Var(next) = &*bound {
-            let Some(deeper) = self.subst.get(next).cloned() else {
-                break;
-            };
-            bound = deeper;
-        }
-        Head::Shared(bound)
-    }
-
-    fn occurs_deep(&self, var: TypeVar, ty: &Ty) -> bool {
-        self.occurs_in(var, ty, &mut Seen::default())
-    }
-
-    fn occurs_row_deep(&self, var: TypeVar, row: &Row) -> bool {
-        self.occurs_in_row(var, row, &mut Seen::default())
-    }
-
-    fn occurs_in(&self, var: TypeVar, ty: &Ty, seen: &mut Seen) -> bool {
-        match ty {
-            Ty::Var(v) => {
-                *v == var
-                    || self.subst.get(v).is_some_and(|bound| {
-                        seen.vars.insert(*v) && self.occurs_in(var, bound, seen)
-                    })
-            }
-            Ty::Func(args, ret) => {
-                args.iter().any(|a| self.occurs_in(var, a, seen)) || self.occurs_in(var, ret, seen)
-            }
-            Ty::Record(row) | Ty::Variant(row) => self.occurs_in_row(var, row, seen),
-            Ty::Rec(_, body) => {
-                seen.bodies.insert(Arc::as_ptr(body)) && self.occurs_in(var, body, seen)
-            }
-            _ => false,
-        }
-    }
-
-    fn occurs_in_row(&self, var: TypeVar, row: &Row, seen: &mut Seen) -> bool {
-        match row {
-            Row::Empty => false,
-            Row::Var(v) => {
-                *v == var
-                    || self.row_subst.get(v).is_some_and(|bound| {
-                        seen.row_vars.insert(*v) && self.occurs_in_row(var, bound, seen)
-                    })
-            }
-            Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. } => {
-                self.occurs_in(var, field, seen) || self.occurs_in_row(var, rest, seen)
-            }
-        }
-    }
-
-    fn spend_knot(&mut self) -> Option<()> {
-        self.knots.spend()
-    }
-
-    /// `x = t` where `t` mentions `x`: the recursive type `μv. t[x := v]`, if
-    /// every mention is guarded (see [`Guard`]).
-    fn tie_ty_knot(&mut self, x: TypeVar, t: &Ty) -> Option<Ty> {
-        self.spend_knot()?;
-        let binder = self.fresh_id();
-        let body = plug(
-            t,
-            &Hole::Ty(x),
-            &Ty::Var(binder),
-            Guard::default(),
-            &mut Vec::new(),
-        );
-        (!occurs(x, &body)).then(|| Ty::Rec(binder, Arc::new(body)))
-    }
-
-    /// `x = row` where `row` mentions `x`. Allowed only when every mention is
-    /// the same `kind` type, `[x]` or `[l: t | x]` (and likewise for records),
-    /// guarded (see [`Guard`]): that type is then `row` behind the prefix, so
-    /// it is the recursive type `μv. [prefix | row[mention := v]]`. `x` becomes
-    /// `row` with that type in place of the mentions.
-    fn tie_row_knot(&mut self, x: TypeVar, kind: RowKind, row: &Row) -> Option<Row> {
-        self.spend_knot()?;
-        let under_tag = match kind {
-            RowKind::Variant => Guard::default().tag(),
-            RowKind::Record => Guard::default().field(),
-        };
-        let mention = find_mention(row, x, kind, under_tag, &mut Vec::new())?;
-        let hole = Hole::Mention(kind, mention.clone());
-        let binder = self.fresh_id();
-        let inner = plug_row(row, &hole, &Ty::Var(binder), under_tag, &mut Vec::new());
-        if occurs_row(x, &inner) {
-            return None;
-        }
-        let rec = Ty::Rec(binder, Arc::new(kind.wrap(replace_tail(&mention, inner))));
-        if occurs(x, &rec) {
-            return None;
-        }
-        Some(plug_row(row, &hole, &rec, under_tag, &mut Vec::new()))
-    }
-
-    /// Surface `label` in `row`, returning whether it is present, its field
-    /// type, and the row without it. An open row (ending in a row variable) is
-    /// grown with a fresh field, present unless `optional`; a closed row
-    /// missing the label yields `None`. Fields ahead of `label` keep their
-    /// position and their presence. The recursion is as deep as the row is
-    /// long, which [`MAX_TYPE_TERMS`] caps: every row grows by one inferred
-    /// expression at a time and each is checked.
-    fn surface(&mut self, label: &str, row: &Row, optional: bool) -> Option<(Ty, Ty, Ty, Row)> {
-        let resolved = self.resolve_spine(row);
-        self.surface_resolved(label, resolved, optional)
-    }
-
-    /// [`Self::surface`] on a row already resolved, which its tail is too, so
-    /// the walk down it resolves nothing again.
-    fn surface_resolved(
-        &mut self,
-        label: &str,
-        row: Row,
-        optional: bool,
-    ) -> Option<(Ty, Ty, Ty, Row)> {
-        match row {
-            Row::Empty => None,
-            Row::Extend {
-                label: l2,
-                field,
-                method,
-                at,
-                rest,
-            } => {
-                if l2 == label {
-                    Some((
-                        PRESENT,
-                        Arc::unwrap_or_clone(field),
-                        Arc::unwrap_or_clone(method),
-                        Arc::unwrap_or_clone(rest),
-                    ))
-                } else {
-                    let (p, f, m, r) =
-                        self.surface_resolved(label, Arc::unwrap_or_clone(rest), optional)?;
-                    Some((
-                        p,
-                        f,
-                        m,
-                        Row::Extend {
-                            label: l2,
-                            field,
-                            method,
-                            at,
-                            rest: Arc::new(r),
-                        },
-                    ))
-                }
-            }
-            Row::Maybe {
-                label: l2,
-                pres,
-                field,
-                method,
-                rest,
-            } => {
-                if l2 == label {
-                    Some((
-                        Ty::Var(pres),
-                        Arc::unwrap_or_clone(field),
-                        Arc::unwrap_or_clone(method),
-                        Arc::unwrap_or_clone(rest),
-                    ))
-                } else {
-                    let (p, f, m, r) =
-                        self.surface_resolved(label, Arc::unwrap_or_clone(rest), optional)?;
-                    Some((
-                        p,
-                        f,
-                        m,
-                        Row::Maybe {
-                            label: l2,
-                            pres,
-                            field,
-                            method,
-                            rest: Arc::new(r),
-                        },
-                    ))
-                }
-            }
-            Row::Var(v) => {
-                let mut banned = self.lacks.get(&v).cloned().unwrap_or_default();
-                if banned.contains(label) {
-                    return None;
-                }
-                let kinds = self.row_kinds.get(&v).copied().unwrap_or_default();
-                if kinds.appendable() && !is_list_tag(label) {
-                    return None;
-                }
-                let field = self.fresh();
-                let rest = self.fresh_row();
-                if let Some(origin) = self.origins.get(&v).copied()
-                    && let Row::Var(r) = &rest
-                {
-                    self.origins.insert(*r, origin);
-                }
-                let method = self.fresh();
-                banned.insert(label.to_string());
-                self.lack(&rest, &banned);
-                if let (Ty::Var(f), Row::Var(r)) = (&field, &rest) {
-                    self.kinds.insert(*f, kinds.for_fields());
-                    self.row_kinds.insert(*r, kinds);
-                }
-                let (pres, grown) = if optional {
-                    let pres = self.fresh_id();
-                    (
-                        Ty::Var(pres),
-                        Row::Maybe {
-                            label: label.to_string(),
-                            pres,
-                            field: Arc::new(field.clone()),
-                            method: Arc::new(method.clone()),
-                            rest: Arc::new(rest.clone()),
-                        },
-                    )
-                } else {
-                    (
-                        PRESENT,
-                        Row::Extend {
-                            at: Default::default(),
-                            label: label.to_string(),
-                            field: Arc::new(field.clone()),
-                            method: Arc::new(method.clone()),
-                            rest: Arc::new(rest.clone()),
-                        },
-                    )
-                };
-                self.row_subst.insert(v, Rc::new(grown));
-                Some((pres, field, method, rest))
-            }
-        }
-    }
-
-    /// Make two method flags agree: a variable takes the other side, and a
-    /// field cannot be a method in one record and a plain value in the other.
-    fn unify_method(&mut self, label: &str, a: &Ty, b: &Ty, span: Span) {
-        let (a, b) = (self.resolve(a), self.resolve(b));
-        match (&a, &b) {
-            _ if a == b => {}
-            (Ty::Var(v), other) | (other, Ty::Var(v)) => {
-                self.subst.insert(*v, Rc::new(other.clone()));
-            }
-            _ => {
-                let failure = UnifyFailure::MethodFlag {
-                    label: label.to_string(),
-                };
-                self.raise(span, failure);
-            }
-        }
-    }
-
-    /// Whether two entries of `label` whose presences are both still open can
-    /// only be absent: their field types have different heads, so a present
-    /// entry would need two types that never unify, and an absent entry is no
-    /// field because each rest lacks the label. Field types that could still
-    /// become the same are unified as before.
-    #[allow(clippy::too_many_arguments)]
-    fn must_be_absent(
-        &self,
-        label: &str,
-        a_pres: &Ty,
-        a_field: &Ty,
-        a_rest: &Row,
-        b_pres: &Ty,
-        b_field: &Ty,
-        b_rest: &Row,
-    ) -> bool {
-        matches!(self.head(a_pres).deref(), Ty::Var(_))
-            && matches!(self.head(b_pres).deref(), Ty::Var(_))
-            && self.fields_clash(a_field, b_field)
-            && self.row_lacks(a_rest, label)
-            && self.row_lacks(b_rest, label)
-    }
-
-    /// Whether no substitution makes two field types equal, by their heads or
-    /// by a variable's constraints a scalar cannot meet (a numeral's type is not
-    /// a `String`).
-    fn fields_clash(&self, a: &Ty, b: &Ty) -> bool {
-        let (a, b) = (self.head(a), self.head(b));
-        match (&*a, &*b) {
-            (Ty::Var(v), Ty::Var(w)) => match (self.kinds.get(v), self.kinds.get(w)) {
-                (Some(x), Some(y)) if v != w => {
-                    let mut joined = *x;
-                    for kind in y.iter() {
-                        joined = joined.with(kind);
-                    }
-                    joined.conflicts()
-                }
-                _ => false,
-            },
-            (Ty::Var(v), t) | (t, Ty::Var(v)) => self
-                .kinds
-                .get(v)
-                .is_some_and(|kinds| kinds.iter().any(|kind| self.never_meets(t, kind))),
-            (x, y) => heads_clash(x, y),
-        }
-    }
-
-    /// Join two open presences and decide them absent, remembering why for a
-    /// later use of the field.
-    fn settle_absent(
-        &mut self,
-        label: &str,
-        (a_pres, a_field): (&Ty, &Ty),
-        (b_pres, b_field): (&Ty, &Ty),
-        span: Span,
-    ) {
-        let (shown_a, shown_b) = (self.shown(a_field), self.shown(b_field));
-        self.forced_absent.push(ForcedAbsent {
-            label: label.to_string(),
-            span,
-            message: format!(
-                "`{label}` is a `{shown_a}` in one record and a `{shown_b}` in the other, so neither can have it"
-            ),
-        });
-        self.unify_presence(a_pres, b_pres, span);
-        if let Ty::Var(pres) = self.resolve(a_pres) {
-            self.subst.insert(pres, Rc::new(ABSENT));
-        }
-    }
-
-    /// Whether `row` has no field `label`, by a closed end or by a row
-    /// variable that never gains it.
-    fn row_lacks(&self, row: &Row, label: &str) -> bool {
-        match self.resolve_spine(row) {
-            Row::Empty => true,
-            Row::Var(v) => self
-                .lacks
-                .get(&v)
-                .is_some_and(|banned| banned.contains(label)),
-            Row::Extend { label: l, rest, .. } | Row::Maybe { label: l, rest, .. } => {
-                l != label && self.row_lacks(&rest, label)
-            }
-        }
-    }
-
-    /// Make two presences agree: a variable takes the other side, and a field
-    /// cannot be both there and not.
-    fn unify_presence(&mut self, a: &Ty, b: &Ty, span: Span) {
-        let (a, b) = (self.resolve(a), self.resolve(b));
-        match (&a, &b) {
-            _ if a == b => {}
-            (Ty::Var(v), other) | (other, Ty::Var(v)) => {
-                self.subst.insert(*v, Rc::new(other.clone()));
-            }
-            _ => self.raise(span, UnifyFailure::Presence),
-        }
-    }
-
-    /// Record that `row` may never gain `labels`: pin them on its tail
-    /// variable. A label `row` already has makes this impossible, and is
-    /// returned.
-    fn lack(&mut self, row: &Row, labels: &BTreeSet<String>) -> Option<String> {
-        let resolved = self.resolve_spine(row);
-        self.lack_resolved(resolved, labels)
-    }
-
-    /// [`Self::lack`] on a row already resolved, which its tail is too.
-    fn lack_resolved(&mut self, row: Row, labels: &BTreeSet<String>) -> Option<String> {
-        match row {
-            Row::Empty => None,
-            Row::Var(v) => {
-                if !labels.is_empty() {
-                    let mut banned = self.lacks.get(&v).cloned().unwrap_or_default();
-                    banned.extend(labels.iter().cloned());
-                    self.lacks.insert(v, banned);
-                }
-                None
-            }
-            Row::Extend { label, rest, .. } => {
-                if labels.contains(&label) {
-                    Some(label)
-                } else {
-                    self.lack_resolved(Arc::unwrap_or_clone(rest), labels)
-                }
-            }
-            Row::Maybe {
-                label, pres, rest, ..
-            } => {
-                if labels.contains(&label) {
-                    self.subst.insert(pres, Rc::new(ABSENT));
-                }
-                self.lack_resolved(Arc::unwrap_or_clone(rest), labels)
-            }
-        }
-    }
-
     #[cold]
     fn report_hidden_label(&mut self, span: Span, label: &str) {
-        let forced = self.forced_absent.iter().position(|f| f.label == label);
+        let forced = self.u.forced_absent.iter().position(|f| f.label == label);
         let error = self.hidden_label_error(span, label, forced);
         self.errors.push(error);
     }
 
+    fn forced_message(&self, why: &Forced, label: &str) -> String {
+        match why {
+            Forced::Clash { a, b } => format!(
+                "`{label}` is a `{a}` in one record and a `{b}` in the other, so neither can have it"
+            ),
+            Forced::Violation {
+                violation,
+                whole,
+                op,
+            } => violation.message(whole, *op),
+        }
+    }
+
     fn hidden_label_error(&self, span: Span, label: &str, forced: Option<usize>) -> GoatError {
-        match forced.map(|at| &self.forced_absent[at]) {
-            Some(forced) => GoatError::new(forced.span, forced.message.clone())
+        match forced.map(|at| &self.u.forced_absent[at]) {
+            Some(forced) => GoatError::new(forced.span, self.forced_message(&forced.why, label))
                 .with_label(span, format!("`{label}` is needed here")),
             None => GoatError::new(
                 span,
@@ -2718,204 +1117,6 @@ impl Inferer {
         }
     }
 
-    /// Require `ty` to satisfy every constraint in `kinds`. A variable inside
-    /// `ty` takes on the constraint, to be checked when it is bound; a type that
-    /// can never satisfy it is a [`Violation`].
-    fn constrain(&mut self, ty: &Ty, kinds: Kinds) -> Result<(), Violation> {
-        kinds
-            .iter()
-            .try_for_each(|kind| self.constrain_kind(ty, kind, &mut Vec::new()))
-    }
-
-    /// `bound` holds the `μ` binders around `ty`: they stand for the type being
-    /// walked, which is already being checked.
-    fn constrain_kind(
-        &mut self,
-        ty: &Ty,
-        kind: Kind,
-        bound: &mut Vec<TypeVar>,
-    ) -> Result<(), Violation> {
-        let ty = self.resolve(ty);
-        let fail = |ty: &Ty| {
-            Err(Violation {
-                kind,
-                offender: Offender::Type(ty.clone()),
-            })
-        };
-        match (&ty, kind) {
-            (Ty::Var(v), _) if bound.contains(v) => Ok(()),
-            (Ty::Var(v), _) if self.self_defs.contains_key(v) => {
-                let def = self.self_defs.get(v).cloned().expect("checked just above");
-                bound.push(*v);
-                let result = self.constrain_kind(&def, kind, bound);
-                bound.pop();
-                result
-            }
-            (Ty::Var(v), _) => self.add_kind(KindMap::Ty, *v, kind),
-            (Ty::Int, Kind::Quot) => fail(&ty),
-            (
-                Ty::Int | Ty::Float,
-                Kind::Eq | Kind::Numeric | Kind::Ordered | Kind::Literal | Kind::Quot,
-            ) => Ok(()),
-            (Ty::Str, Kind::Eq | Kind::Appendable) => Ok(()),
-            (Ty::Bool | Ty::Unit, Kind::Eq) => Ok(()),
-            (Ty::Record(row), Kind::Eq | Kind::Numeric | Kind::Quot) => {
-                self.constrain_row(row, kind, bound, Some(row))
-            }
-            (Ty::Variant(row), Kind::Eq) => self.constrain_row(row, kind, bound, None),
-            (Ty::Variant(row), Kind::Appendable) => self.constrain_list(row),
-            (Ty::Rec(binder, body), Kind::Eq) => {
-                bound.push(*binder);
-                let result = self.constrain_kind(body, kind, bound);
-                bound.pop();
-                result
-            }
-            (Ty::Rec(..), Kind::Appendable) => match ty.unfold_head() {
-                Ty::Variant(row) => self.constrain_list(&row),
-                _ => fail(&ty),
-            },
-            _ => fail(&ty),
-        }
-    }
-
-    /// A field whose presence is still open takes the constraint on its type,
-    /// unless that type could never meet it: then the field is absent, the one
-    /// way the record can satisfy the constraint. `whole` is the record's row
-    /// when it is one that may be decided that way.
-    fn constrain_row(
-        &mut self,
-        row: &Row,
-        kind: Kind,
-        bound: &mut Vec<TypeVar>,
-        whole: Option<&Row>,
-    ) -> Result<(), Violation> {
-        match self.resolve_row(row) {
-            Row::Empty => Ok(()),
-            Row::Var(v) => self.add_kind(KindMap::Row, v, kind),
-            Row::Maybe {
-                label,
-                pres,
-                field,
-                rest,
-                ..
-            } if whole.is_some()
-                && (self.never_meets(&field, kind) || self.held_offender(pres, kind).is_some()) =>
-            {
-                if let Some(whole) = whole {
-                    let offender = self
-                        .held_offender(pres, kind)
-                        .unwrap_or_else(|| (*field).clone());
-                    self.note_forced(&label, &offender, kind, whole);
-                }
-                self.subst.insert(pres, Rc::new(ABSENT));
-                self.constrain_row(&rest, kind, bound, whole)
-            }
-            Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. } => {
-                self.constrain_kind(&field, kind, bound)?;
-                self.constrain_row(&rest, kind, bound, whole)
-            }
-        }
-    }
-
-    /// The type a spread wrote into an entry of presence `pres` that can never
-    /// meet `kind`: the entry can only be absent.
-    fn held_offender(&self, pres: TypeVar, kind: Kind) -> Option<Ty> {
-        if self.held.is_empty() {
-            return None;
-        }
-        let pres = self.resolve(&Ty::Var(pres));
-        self.held
-            .iter()
-            .filter(|h| self.resolve(&Ty::Var(h.pres)) == pres)
-            .find(|h| self.never_meets(&h.value, kind))
-            .map(|h| h.value.clone())
-    }
-
-    /// Remember why `label` was taken as absent: the error the constraint would
-    /// have raised on a record with that field.
-    fn note_forced(&mut self, label: &str, field: &Ty, kind: Kind, whole: &Row) {
-        let Some((span, op)) = self.sort_site else {
-            return;
-        };
-        let violation = Violation {
-            kind,
-            offender: Offender::Type(field.clone()),
-        };
-        let shown = self.shown(&Ty::Record(whole.clone()));
-        self.forced_absent.push(ForcedAbsent {
-            label: label.to_string(),
-            span,
-            message: violation.message(&shown, op),
-        });
-    }
-
-    /// Whether `ty` fails `kind` by its own shape, whatever its variables turn
-    /// out to be and whichever of its open fields end up present.
-    fn never_meets(&self, ty: &Ty, kind: Kind) -> bool {
-        match (self.resolve(ty), kind) {
-            (Ty::Var(_) | Ty::Variant(_), _) => false,
-            (Ty::Int, Kind::Quot) => true,
-            (
-                Ty::Int | Ty::Float,
-                Kind::Eq | Kind::Numeric | Kind::Ordered | Kind::Literal | Kind::Quot,
-            ) => false,
-            (Ty::Str, Kind::Eq | Kind::Appendable) => false,
-            (Ty::Bool | Ty::Unit, Kind::Eq) => false,
-            (Ty::Record(row), Kind::Eq | Kind::Numeric | Kind::Quot) => {
-                self.row_never_meets(&row, kind)
-            }
-            (Ty::Rec(_, body), Kind::Eq) => self.never_meets(&body, kind),
-            _ => true,
-        }
-    }
-
-    fn row_never_meets(&self, row: &Row, kind: Kind) -> bool {
-        match self.resolve_row(row) {
-            Row::Extend { field, rest, .. } => {
-                self.never_meets(&field, kind) || self.row_never_meets(&rest, kind)
-            }
-            Row::Maybe { rest, .. } => self.row_never_meets(&rest, kind),
-            Row::Empty | Row::Var(_) => false,
-        }
-    }
-
-    /// A variant is a list when its tags are only `Empty` and `Link`. An open
-    /// row may still grow, so its tail is held to the same tags.
-    fn constrain_list(&mut self, row: &Row) -> Result<(), Violation> {
-        let mut cursor = self.resolve_row(row);
-        loop {
-            match cursor {
-                Row::Empty => return Ok(()),
-                Row::Var(v) => return self.add_kind(KindMap::Row, v, Kind::Appendable),
-                Row::Extend { label, rest, .. } | Row::Maybe { label, rest, .. } => {
-                    if !is_list_tag(&label) {
-                        return Err(Violation {
-                            kind: Kind::Appendable,
-                            offender: Offender::Type(Ty::Variant(row.clone())),
-                        });
-                    }
-                    cursor = self.resolve_row(&rest);
-                }
-            }
-        }
-    }
-
-    fn add_kind(&mut self, map: KindMap, var: TypeVar, kind: Kind) -> Result<(), Violation> {
-        let table = match map {
-            KindMap::Ty => &mut self.kinds,
-            KindMap::Row => &mut self.row_kinds,
-        };
-        let kinds = table.get(&var).copied().unwrap_or_default().with(kind);
-        if kinds.conflicts() {
-            return Err(Violation {
-                kind,
-                offender: Offender::Both,
-            });
-        }
-        table.insert(var, kinds);
-        Ok(())
-    }
-
     #[cold]
     fn report_violation(
         &mut self,
@@ -2924,7 +1125,7 @@ impl Inferer {
         whole: &Ty,
         op: Option<&str>,
     ) {
-        let whole = self.shown(whole);
+        let whole = self.u.shown(whole);
         self.errors
             .push(GoatError::new(span, violation.message(&whole, op)));
     }
@@ -2932,9 +1133,9 @@ impl Inferer {
     /// Require `ty` to satisfy `kind` for the operator `op` at `span`. Returns
     /// whether it does.
     fn require(&mut self, ty: &Ty, kind: Kind, op: BinOp, span: Span) -> bool {
-        self.sort_site = Some((span, Some(op.symbol())));
-        let verdict = self.constrain(ty, Kinds::of(kind));
-        self.sort_site = None;
+        self.u.sort_site = Some((span, Some(op.symbol())));
+        let verdict = self.u.constrain(ty, Kinds::of(kind));
+        self.u.sort_site = None;
         match verdict {
             Ok(()) => true,
             Err(violation) => {
@@ -2953,25 +1154,25 @@ impl Inferer {
             .iter()
             .chain(&binders)
             .copied()
-            .filter(|v| !carried || !(self.subst.contains_key(v) || self.row_subst.contains_key(v)))
+            .filter(|v| !carried || !(self.u.subst.contains_key(v) || self.u.row_subst.contains_key(v)))
             .collect();
         let mapping: HashMap<TypeVar, TypeVar> = quantified
             .into_iter()
-            .map(|v| (v, self.fresh_id()))
+            .map(|v| (v, self.u.fresh_id()))
             .collect();
         for (old, new) in &mapping {
-            match self.origins.get(old).copied() {
-                Some(origin) => self.origins.insert(*new, origin),
-                None => self.origins.remove(new),
+            match self.u.origins.get(old).copied() {
+                Some(origin) => self.u.origins.insert(*new, origin),
+                None => self.u.origins.remove(new),
             };
-            if let Some(banned) = self.lacks.get(old).cloned() {
-                self.lacks.insert(*new, banned);
+            if let Some(banned) = self.u.lacks.get(old).cloned() {
+                self.u.lacks.insert(*new, banned);
             }
-            if let Some(kinds) = self.kinds.get(old).copied() {
-                self.kinds.insert(*new, kinds);
+            if let Some(kinds) = self.u.kinds.get(old).copied() {
+                self.u.kinds.insert(*new, kinds);
             }
-            if let Some(kinds) = self.row_kinds.get(old).copied() {
-                self.row_kinds.insert(*new, kinds);
+            if let Some(kinds) = self.u.row_kinds.get(old).copied() {
+                self.u.row_kinds.insert(*new, kinds);
             }
         }
         let Some(carried) = symbol.and_then(|symbol| self.carried.get(&symbol)) else {
@@ -2979,7 +1180,7 @@ impl Inferer {
         };
         let reheld = carried.reheld;
         for h in carried.held.clone() {
-            self.held.push(Held {
+            self.u.held.push(Held {
                 field: subst_vars(&h.field, &mapping),
                 value: subst_vars(&h.value, &mapping),
                 rest: subst_row(&h.rest, &mapping),
@@ -3043,8 +1244,8 @@ impl Inferer {
                 let method = Arc::new(self.reheld_ty(method, mapping));
                 let rest = Arc::new(self.reheld_row(rest, mapping));
                 let field = if renamed.is_some() {
-                    let own = self.fresh();
-                    let span = self.cursor.unwrap_or(Span::new(0, 0));
+                    let own = self.u.fresh();
+                    let span = self.u.cursor.unwrap_or(Span::new(0, 0));
                     self.hold(label, pres, &own, &field, &rest, span, &Copied::Instance);
                     own
                 } else {
@@ -3071,17 +1272,18 @@ impl Inferer {
         let quantified: BTreeSet<TypeVar> = scheme.vars.iter().copied().collect();
         let mentions = |inf: &Inferer, ty: &Ty| {
             let mut vars = BTreeSet::new();
-            inf.resolve(ty).free_vars(&mut vars);
+            inf.u.resolve(ty).free_vars(&mut vars);
             vars.iter().any(|v| quantified.contains(v))
         };
         let held: Vec<Held> = self
+            .u
             .held
             .iter()
             .filter(|h| mentions(self, &h.field) || mentions(self, &h.value))
             .map(|h| Held {
-                field: self.resolve(&h.field),
-                value: self.resolve(&h.value),
-                rest: self.resolve_row(&h.rest),
+                field: self.u.resolve(&h.field),
+                value: self.u.resolve(&h.value),
+                rest: self.u.resolve_row(&h.rest),
                 ..h.clone()
             })
             .collect();
@@ -3099,12 +1301,12 @@ impl Inferer {
         // A value that is the receiver of the literal being inferred (a method
         // call's result bound to a temporary) stays that variable: opening it
         // would copy the whole record type into every use.
-        if let Ty::Var(var) = self.resolve(ty)
-            && self.self_defs.contains_key(&var)
+        if let Ty::Var(var) = self.u.resolve(ty)
+            && self.u.self_defs.contains_key(&var)
         {
             return Scheme::mono(Ty::Var(var));
         }
-        let resolved = self.finish(ty);
+        let resolved = self.u.finish(ty);
         let mut in_ty = BTreeSet::new();
         resolved.free_vars(&mut in_ty);
         in_ty.retain(|v| open_literals || !self.is_literal(*v));
@@ -3126,8 +1328,8 @@ impl Inferer {
     /// variable, so generalizing must leave them alone too.
     fn self_def_vars(&self) -> BTreeSet<TypeVar> {
         let mut out = BTreeSet::new();
-        for (var, def) in self.self_defs.iter() {
-            self.resolve(def).free_vars(&mut out);
+        for (var, def) in self.u.self_defs.iter() {
+            self.u.resolve(def).free_vars(&mut out);
             out.insert(var);
         }
         out
@@ -3136,7 +1338,7 @@ impl Inferer {
     fn bind_env(&mut self, symbol: Symbol, scheme: Scheme) {
         self.unbind_env(&symbol);
         match &scheme.ty {
-            Ty::Var(v) if scheme.vars.is_empty() && !self.subst.contains_key(v) => {
+            Ty::Var(v) if scheme.vars.is_empty() && !self.u.subst.contains_key(v) => {
                 self.lone_vars.entry(*v).or_default().insert(symbol);
             }
             _ => {
@@ -3164,7 +1366,7 @@ impl Inferer {
     /// Bind `var`, which moves any symbol of exactly that type out of
     /// `lone_vars`: its type is no longer just the variable.
     fn bind_var(&mut self, var: TypeVar, ty: Rc<Ty>) {
-        self.subst.insert(var, ty);
+        self.u.subst.insert(var, ty);
         if let Some(symbols) = self.lone_vars.remove(&var) {
             self.open_env.extend(symbols);
         }
@@ -3187,13 +1389,14 @@ impl Inferer {
     fn sync_env_vars(&mut self) {
         let mut stale: HashSet<Symbol> = std::mem::take(&mut self.open_env);
         let newly_bound = self
+            .u
             .subst
             .take_newly_bound()
             .into_iter()
-            .chain(self.row_subst.take_newly_bound());
+            .chain(self.u.row_subst.take_newly_bound());
         drop((
-            self.kinds.take_newly_bound(),
-            self.row_kinds.take_newly_bound(),
+            self.u.kinds.take_newly_bound(),
+            self.u.row_kinds.take_newly_bound(),
         ));
         for var in newly_bound {
             if let Some(users) = self.var_users.get(&var) {
@@ -3206,7 +1409,7 @@ impl Inferer {
                 continue;
             };
             let mut free = BTreeSet::new();
-            self.resolve(&scheme.ty).free_vars(&mut free);
+            self.u.resolve(&scheme.ty).free_vars(&mut free);
             let quantified: HashSet<&TypeVar> = scheme.vars.iter().collect();
             if free.iter().all(|v| quantified.contains(v)) {
                 continue;
@@ -3249,7 +1452,7 @@ impl Inferer {
         }) = cursor
         {
             if matches!(value.kind, ExprKind::Func { .. }) && !self.env.contains_key(symbol) {
-                let ty = self.fresh();
+                let ty = self.u.fresh();
                 self.bind_env(*symbol, Scheme::mono(ty));
                 self.pending_members.insert(*symbol, block);
             }
@@ -3277,7 +1480,7 @@ impl Inferer {
                 &contract.init,
                 format!(
                     "init must be a record, like {{x: 0, y: 0}}, not `{}`",
-                    self.shown(&model)
+                    self.u.shown(&model)
                 ),
             );
             return;
@@ -3294,7 +1497,7 @@ impl Inferer {
                 &contract.update,
                 format!(
                     "update must be a function of a model and an event, like program(model, event); this is `{}`",
-                    self.shown(&other)
+                    self.u.shown(&other)
                 ),
             ),
         }
@@ -3310,7 +1513,7 @@ impl Inferer {
                         &contract.draw,
                         format!(
                             "draw must return a list of shapes, like [Line({{x1: 0, y1: 0, x2: 5, y2: 5, color: \"black\"}})], not `{}`",
-                            self.shown(&ret)
+                            self.u.shown(&ret)
                         ),
                     );
                 }
@@ -3319,13 +1522,13 @@ impl Inferer {
                 &contract.draw,
                 format!(
                     "draw must be a function of the model, like program(model); this is `{}`",
-                    self.shown(&other)
+                    self.u.shown(&other)
                 ),
             ),
         }
 
-        if let Some(function) = self.finish(&model).find_plain_func() {
-            let function = self.shown(function);
+        if let Some(function) = self.u.finish(&model).find_plain_func() {
+            let function = self.u.shown(function);
             self.contract_error(
                 &contract.init,
                 format!(
@@ -3345,7 +1548,7 @@ impl Inferer {
                 binding,
                 format!(
                     "update's second argument must be an event, a tag like Tick(dt) or KeyDown(key), not `{}`",
-                    self.shown(event)
+                    self.u.shown(event)
                 ),
             );
             return;
@@ -3362,7 +1565,7 @@ impl Inferer {
             }
         }
         if let Some(var) = tail {
-            self.row_subst.insert(var, Rc::new(Row::Empty));
+            self.u.row_subst.insert(var, Rc::new(Row::Empty));
         }
     }
 
@@ -3371,7 +1574,7 @@ impl Inferer {
     fn check_shapes(&mut self, binding: &ContractBinding, shapes: &Ty, vocab: &Vocab) {
         // A list literal types each element on its own; unifying with one list
         // type makes every element the same `Shape`.
-        let (item, binder) = (self.fresh(), self.fresh_id());
+        let (item, binder) = (self.u.fresh(), self.u.fresh_id());
         self.unify(shapes, &list(binder, item.clone()), binding.span);
         let Ty::Variant(row) = self.resolve_head(&item) else {
             return;
@@ -3382,7 +1585,7 @@ impl Inferer {
             return;
         }
         for tag in &tags {
-            let binder = self.fresh_id();
+            let binder = self.u.fresh_id();
             if let (Some(payload), Some(expected)) =
                 (field_of(&row, tag), vocab.shape_payload(tag, binder))
             {
@@ -3391,7 +1594,7 @@ impl Inferer {
             }
         }
         if let Some(var) = tail {
-            self.row_subst.insert(var, Rc::new(Row::Empty));
+            self.u.row_subst.insert(var, Rc::new(Row::Empty));
         }
     }
 
@@ -3427,7 +1630,7 @@ impl Inferer {
     fn unify_vocab(&mut self, binding: &ContractBinding, actual: &Ty, expected: &Ty, what: &str) {
         let before = self.errors.len();
         self.unify(actual, expected, binding.span);
-        let expected = self.shown(expected);
+        let expected = self.u.shown(expected);
         for error in &mut self.errors[before..] {
             error.message = format!("{what} `{expected}`: {}", error.message);
         }
@@ -3472,15 +1675,15 @@ impl Inferer {
     }
 
     fn infer(&mut self, expr: &Expr) -> Ty {
-        self.cursor = Some(expr.span);
+        self.u.cursor = Some(expr.span);
         let mut ty = self.infer_kind(expr);
         self.report_spent_ids(expr.span);
-        if !self.within_term_budget(&ty) {
+        if !self.u.within_term_budget(&ty) {
             self.errors.push(GoatError::too_complex(
                 expr.span,
                 "program too complex: the type of this expression is larger than the checker handles",
             ));
-            ty = self.fresh();
+            ty = self.u.fresh();
         }
         self.node_types.insert(expr.id, ty.clone());
         self.node_spans.insert(expr.id, expr.span);
@@ -3499,7 +1702,7 @@ impl Inferer {
         let outgrown = self
             .node_types
             .iter()
-            .filter(|(_, ty)| !self.within_unfold_budget(ty))
+            .filter(|(_, ty)| !self.u.within_unfold_budget(ty))
             .filter_map(|(id, _)| self.node_spans.get(id).copied())
             .min_by_key(|span| (span.start, span.end));
         if let Some(span) = outgrown {
@@ -3513,7 +1716,7 @@ impl Inferer {
     /// [`Self::finish`], or `None` for a type over [`MAX_UNFOLDED_TERMS`],
     /// which [`Self::report_outgrown_types`] has reported.
     fn finish_within_budget(&self, ty: &Ty) -> Option<Ty> {
-        let finish = || self.within_finished_budget(ty).then(|| self.finish(ty));
+        let finish = || self.u.within_finished_budget(ty).then(|| self.u.finish(ty));
         let Ty::Var(var) = ty else {
             return finish();
         };
@@ -3523,41 +1726,6 @@ impl Inferer {
         let done = finish();
         self.finished.borrow_mut().insert(*var, done.clone());
         done
-    }
-
-    /// [`Self::within_unfold_budget`] for a type of the final substitution,
-    /// sharing what earlier calls measured.
-    fn within_finished_budget(&self, ty: &Ty) -> bool {
-        let budget = Budget::for_unfolding();
-        let sizes = std::mem::take(&mut *self.finished_sizes.borrow_mut());
-        let mut extent = Extent::new(self, &budget, sizes);
-        let within = extent.ty(ty, 0).is_some();
-        *self.finished_sizes.borrow_mut() = extent.sizes;
-        within
-    }
-
-    fn within_unfold_budget(&self, ty: &Ty) -> bool {
-        self.spend_on_ty(ty, &Budget::for_unfolding()).is_some()
-    }
-
-    /// Whether `ty`, followed through the substitution, has at most
-    /// [`MAX_TYPE_TERMS`] terms and nests at most [`MAX_TYPE_DEPTH`] deep.
-    /// Counting stops once the budget is spent, so the cost is bounded however
-    /// large the type is.
-    fn within_term_budget(&self, ty: &Ty) -> bool {
-        self.spend_on_ty(ty, &Budget::for_type()).is_some()
-    }
-
-    fn spend_on_ty(&self, ty: &Ty, budget: &Budget) -> Option<()> {
-        Extent::new(self, budget, Sizes::default())
-            .ty(ty, 0)
-            .map(drop)
-    }
-
-    fn spend_on_row(&self, row: &Row, budget: &Budget) -> Option<()> {
-        Extent::new(self, budget, Sizes::default())
-            .row(row, 0)
-            .map(drop)
     }
 
     /// The chain of `Let`s from `first`, walked in a loop so a long block costs
@@ -3743,7 +1911,7 @@ impl Inferer {
         for (operand, side) in operands {
             let ty = self.infer(operand);
             let before = self.errors.len();
-            let found = self.undecided_as_int(self.resolve(&ty));
+            let found = self.undecided_as_int(self.u.resolve(&ty));
             self.unify_use(operand, &ty, &Ty::Bool, operand.span);
             if let Some(err) = self.errors[before..].first_mut()
                 && err.message.starts_with("type mismatch")
@@ -3772,7 +1940,7 @@ impl Inferer {
                 }
                 match self.env.get(symbol).cloned() {
                     Some(scheme) => self.instantiate(&scheme, Some(*symbol)),
-                    None => self.fresh(),
+                    None => self.u.fresh(),
                 }
             }
             ExprKind::Foreign { params, ret, .. } => Ty::func(
@@ -3781,8 +1949,8 @@ impl Inferer {
             ),
             ExprKind::Func { params, body } => {
                 // A parameter is not a requirement, so it has no origin.
-                self.cursor = None;
-                let mut arg_tys: Vec<Ty> = params.iter().map(|_| self.fresh()).collect();
+                self.u.cursor = None;
+                let mut arg_tys: Vec<Ty> = params.iter().map(|_| self.u.fresh()).collect();
                 if let Some(receiver) = self.method_self.take() {
                     arg_tys[0] = receiver;
                 }
@@ -3837,21 +2005,21 @@ impl Inferer {
                     expr.span,
                     "`trap` stops the program, so call it with a message: `trap(\"...\")`",
                 ));
-                self.fresh()
+                self.u.fresh()
             }
-            ExprKind::Trap(_) => self.fresh(),
+            ExprKind::Trap(_) => self.u.fresh(),
             ExprKind::Record { fields } => self.infer_record(fields, expr.span),
             ExprKind::Spread { base, fields } => self.infer_spread(base, fields),
             ExprKind::Restrict { record, labels } => self.infer_restrict(expr.span, record, labels),
             ExprKind::Field { record, label } => {
                 let record_ty = self.infer(record);
-                self.cursor = Some(expr.span);
-                let field_ty = self.fresh();
-                let method = self.fresh();
+                self.u.cursor = Some(expr.span);
+                let field_ty = self.u.fresh();
+                let method = self.u.fresh();
                 if self.dots.callees.contains(&expr.id) || self.dots.takes.contains_key(&expr.id) {
                     self.field_flags.insert(expr.id, method.clone());
                 }
-                let rest = self.fresh_row();
+                let rest = self.u.fresh_row();
                 let expected = Ty::Record(Row::Extend {
                     at: Default::default(),
                     label: label.clone(),
@@ -3910,7 +2078,7 @@ impl Inferer {
                     label: name.clone(),
                     field: Arc::new(payload_ty),
                     method: Arc::new(PLAIN),
-                    rest: Arc::new(self.fresh_row()),
+                    rest: Arc::new(self.u.fresh_row()),
                 })
             }
             ExprKind::Match {
@@ -3931,10 +2099,10 @@ impl Inferer {
     /// The end of a flow `ty`, or `None` when it is neither a number nor a
     /// variable, so the flow is plain unification.
     fn flow_end(&self, ty: &Ty) -> Option<End> {
-        match self.resolve(ty) {
+        match self.u.resolve(ty) {
             Ty::Int => Some(End::Fixed(Scalar::Int)),
             Ty::Float => Some(End::Fixed(Scalar::Float)),
-            Ty::Var(v) if !self.self_defs.contains_key(&v) => Some(End::Var(v)),
+            Ty::Var(v) if !self.u.self_defs.contains_key(&v) => Some(End::Var(v)),
             _ => None,
         }
     }
@@ -3964,7 +2132,7 @@ impl Inferer {
             removed[i] = true;
             let vars: Vec<TypeVar> = [producer, slot]
                 .iter()
-                .filter_map(|ty| match self.resolve(ty) {
+                .filter_map(|ty| match self.u.resolve(ty) {
                     Ty::Var(v) => Some(v),
                     _ => None,
                 })
@@ -4030,7 +2198,7 @@ impl Inferer {
             }
         }
         for (var, scalar) in solution.bound {
-            let floor = self.kinds.get(&var).is_some_and(|kinds| kinds.is_quot());
+            let floor = self.u.kinds.get(&var).is_some_and(|kinds| kinds.is_quot());
             let ty = match scalar {
                 Scalar::Int if floor => Ty::Float,
                 Scalar::Int => Ty::Int,
@@ -4062,8 +2230,8 @@ impl Inferer {
         parts: Option<(Vec<Span>, usize)>,
         span: Span,
     ) -> Ty {
-        let binder = self.fresh_id();
-        let args: Vec<TypeVar> = (0..group.params).map(|_| self.fresh_id()).collect();
+        let binder = self.u.fresh_id();
+        let args: Vec<TypeVar> = (0..group.params).map(|_| self.u.fresh_id()).collect();
         let whole = group.instantiate_with(binder, &args);
         if let Ty::Variant(row) = whole.unfold_head()
             && let Some(expected) = field_of(&row, tag)
@@ -4150,7 +2318,7 @@ impl Inferer {
         let Ty::Variant(row) = self.resolve_head(ty).unfold_head() else {
             return None;
         };
-        let Ty::Record(payload) = self.resolve(field_of(&row, tag)?) else {
+        let Ty::Record(payload) = self.u.resolve(field_of(&row, tag)?) else {
             return None;
         };
         field_of(&payload, &index.to_string()).cloned()
@@ -4160,8 +2328,8 @@ impl Inferer {
     /// involved.
     fn clash_message(&self, prefix: &str, earlier: &Ty, later: &Ty) -> Option<String> {
         let (earlier, later) = (
-            self.shown(earlier).to_string(),
-            self.shown(later).to_string(),
+            self.u.shown(earlier).to_string(),
+            self.u.shown(later).to_string(),
         );
         let simple = |name: &str| name.chars().all(char::is_alphabetic);
         if earlier == later || !simple(&earlier) || !simple(&later) {
@@ -4220,11 +2388,12 @@ impl Inferer {
 
     /// Whether `ty` is, or may turn out to be, an `Int` or a `Float`.
     fn may_be_number(&self, ty: &Ty) -> bool {
-        match self.resolve(ty) {
+        match self.u.resolve(ty) {
             Ty::Int | Ty::Float => true,
             Ty::Var(v) => {
-                !self.self_defs.contains_key(&v)
+                !self.u.self_defs.contains_key(&v)
                     && self
+                        .u
                         .kinds
                         .get(&v)
                         .is_some_and(|kinds| kinds.can_be_number())
@@ -4267,10 +2436,10 @@ impl Inferer {
                 return;
             }
             Some(element) => element,
-            None => self.fresh(),
+            None => self.u.fresh(),
         };
         if self.is_certainly_number(&item) {
-            self.require_number(&self.resolve(&slot_ty));
+            self.require_number(&self.u.resolve(&slot_ty));
         }
         self.flows.push(Flow {
             producer: item,
@@ -4283,9 +2452,9 @@ impl Inferer {
     /// Whether `ty` is an `Int`, a `Float` or a variable that must be one, so
     /// whatever it flows into is a number and not a record of numbers.
     fn is_certainly_number(&self, ty: &Ty) -> bool {
-        match self.resolve(ty) {
+        match self.u.resolve(ty) {
             Ty::Int | Ty::Float => true,
-            Ty::Var(v) => self.is_scalar(v),
+            Ty::Var(v) => self.u.is_scalar(v),
             _ => false,
         }
     }
@@ -4295,7 +2464,7 @@ impl Inferer {
     /// is solved.
     fn require_number(&mut self, ty: &Ty) {
         if matches!(ty, Ty::Var(_)) {
-            let _ = self.constrain(ty, Kinds::of(Kind::Ordered));
+            let _ = self.u.constrain(ty, Kinds::of(Kind::Ordered));
         }
     }
 
@@ -4310,13 +2479,13 @@ impl Inferer {
         kinds: Option<Kinds>,
         unify_eagerly: impl FnOnce(&mut Self),
     ) -> Option<Ty> {
-        let (ra, rb) = (self.resolve(a), self.resolve(b));
+        let (ra, rb) = (self.u.resolve(a), self.u.resolve(b));
         match (&ra, &rb) {
             (Ty::Int, Ty::Int) | (Ty::Float, Ty::Float) => return None,
             (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int) => return Some(Ty::Float),
             _ => {}
         }
-        let is_var = |ty: &Ty| matches!(ty, Ty::Var(v) if !self.self_defs.contains_key(v));
+        let is_var = |ty: &Ty| matches!(ty, Ty::Var(v) if !self.u.self_defs.contains_key(v));
         let decided = |ty: &Ty| matches!(ty, Ty::Int | Ty::Float);
         let numeric = self.may_be_number(&ra) || self.may_be_number(&rb);
         let open = (is_var(&ra) || decided(&ra)) && (is_var(&rb) || decided(&rb));
@@ -4324,9 +2493,9 @@ impl Inferer {
             unify_eagerly(self);
             return None;
         }
-        let slot = self.fresh();
+        let slot = self.u.fresh();
         if let Some(kinds) = kinds {
-            let _ = self.constrain(&slot, kinds);
+            let _ = self.u.constrain(&slot, kinds);
         }
         if self.is_certainly_number(&ra) || self.is_certainly_number(&rb) {
             for ty in [&slot, &ra, &rb] {
@@ -4375,7 +2544,7 @@ impl Inferer {
     /// parameter by a numeral takes a `Float`; a settled `Int` or `Float` only
     /// has to be a number.
     fn require_quotient_operand(&mut self, ty: &Ty, op: BinOp, span: Span) {
-        if self.require(ty, Kind::Ordered, op, span) && matches!(self.resolve(ty), Ty::Var(_)) {
+        if self.require(ty, Kind::Ordered, op, span) && matches!(self.u.resolve(ty), Ty::Var(_)) {
             self.require(ty, Kind::Quot, op, span);
         }
     }
@@ -4391,8 +2560,8 @@ impl Inferer {
         }
         let callee_ty = self.infer(callee);
         let mut arg_tys: Vec<Ty> = args.iter().map(|a| self.infer(a)).collect();
-        self.cursor = Some(span);
-        let ret = self.fresh();
+        self.u.cursor = Some(span);
+        let ret = self.u.fresh();
         if self.method_takes.contains(&callee.id) {
             return ret;
         }
@@ -4415,7 +2584,7 @@ impl Inferer {
         match head {
             Ty::Func(..) | Ty::Var(_) => {
                 let receiver = (self.dots.calls.contains_key(&id) && !arg_tys.is_empty())
-                    .then(|| std::mem::replace(&mut arg_tys[0], self.fresh()));
+                    .then(|| std::mem::replace(&mut arg_tys[0], self.u.fresh()));
                 let hole = receiver.as_ref().map(|_| arg_tys[0].clone());
                 let expected = Ty::func(arg_tys, ret.clone());
                 let before = self.errors.len();
@@ -4474,7 +2643,7 @@ impl Inferer {
         args: &[Expr],
     ) -> Option<String> {
         let flag = self.field_flags.get(&callee.id).cloned()?;
-        let flag = self.resolve(&flag);
+        let flag = self.u.resolve(&flag);
         if let Some(dot) = self.dots.calls.get(&id).cloned() {
             if flag == METHOD {
                 return None;
@@ -4571,7 +2740,7 @@ impl Inferer {
     /// decided yet is solved with the binding (ADR 0040).
     fn widen_arguments(&mut self, params: &[Ty], arg_tys: &mut [Ty], args: &[Expr]) {
         for ((param, arg), expr) in params.iter().zip(arg_tys).zip(args) {
-            let (resolved_param, resolved_arg) = (self.resolve(param), self.resolve(arg));
+            let (resolved_param, resolved_arg) = (self.u.resolve(param), self.u.resolve(arg));
             if resolved_param == Ty::Int && resolved_arg == Ty::Float {
                 self.errors.push(GoatError::new(expr.span, FLOAT_FOR_INT));
                 *arg = param.clone();
@@ -4616,8 +2785,8 @@ impl Inferer {
     /// The type of a whole-number literal: an unknown `Int` or `Float`. If
     /// nothing decides, [`Inferer::default_numbers`] makes it `Int`.
     fn literal(&mut self) -> Ty {
-        let var = self.fresh_id();
-        self.kinds.insert(var, Kinds::of(Kind::Literal));
+        let var = self.u.fresh_id();
+        self.u.kinds.insert(var, Kinds::of(Kind::Literal));
         Ty::Var(var)
     }
 
@@ -4630,13 +2799,14 @@ impl Inferer {
             .flat_map(|scheme| scheme.vars.iter().copied())
             .collect();
         let undecided: Vec<TypeVar> = self
+            .u
             .kinds
             .iter()
             .filter(|(var, kinds)| kinds.is_scalar() && !generalized.contains(var))
             .map(|(var, _)| var)
             .collect();
         for var in undecided {
-            let floor = self.kinds.get(&var).is_some_and(|kinds| kinds.is_quot());
+            let floor = self.u.kinds.get(&var).is_some_and(|kinds| kinds.is_quot());
             self.bind_var(var, Rc::new(if floor { Ty::Float } else { Ty::Int }));
         }
     }
@@ -4650,7 +2820,7 @@ impl Inferer {
             let Some(ty) = self.node_types.get(id) else {
                 continue;
             };
-            match self.undecided_as_int(self.resolve(ty).unfold_head()) {
+            match self.undecided_as_int(self.u.resolve(ty).unfold_head()) {
                 Ty::Func(..) | Ty::Var(_) => continue,
                 _ => {}
             }
@@ -4680,9 +2850,9 @@ impl Inferer {
             Some((callee, spans)) if callee == id => spans,
             _ => Vec::new(),
         };
-        match self.resolve(flag) {
+        match self.u.resolve(flag) {
             Ty::Var(v) => {
-                self.subst.insert(v, Rc::new(PLAIN));
+                self.u.subst.insert(v, Rc::new(PLAIN));
                 return;
             }
             flag if flag != METHOD => return,
@@ -4740,7 +2910,7 @@ impl Inferer {
                     rest,
                     ..
                 } => {
-                    if self.resolve(&method) == PLAIN
+                    if self.u.resolve(&method) == PLAIN
                         && let Ty::Func(params, _) = self.resolve_head(&field)
                     {
                         return Some((label, params.len()));
@@ -4754,7 +2924,7 @@ impl Inferer {
     }
 
     fn print_ty(&mut self) -> Ty {
-        Ty::func(vec![self.fresh()], Ty::Unit)
+        Ty::func(vec![self.u.fresh()], Ty::Unit)
     }
 
     /// A record literal. Its methods share one receiver type, `self`: the
@@ -4790,8 +2960,8 @@ impl Inferer {
             .iter()
             .map(|(_, value)| if is_method(value) { METHOD } else { PLAIN })
             .collect();
-        let slots: Vec<Ty> = fields.iter().map(|_| self.fresh()).collect();
-        let tail = self.fresh_row();
+        let slots: Vec<Ty> = fields.iter().map(|_| self.u.fresh()).collect();
+        let tail = self.u.fresh_row();
         let self_row = fields.iter().zip(&slots).zip(&flags).rev().fold(
             tail,
             |rest, (((label, _), slot), flag)| Row::Extend {
@@ -4802,8 +2972,8 @@ impl Inferer {
                 rest: Arc::new(rest),
             },
         );
-        let receiver = self.fresh_id();
-        self.self_defs
+        let receiver = self.u.fresh_id();
+        self.u.self_defs
             .insert(receiver, Rc::new(Ty::Record(self_row)));
         let mut tys = vec![Ty::Unit; fields.len()];
         for at in inference_order(fields) {
@@ -4837,11 +3007,11 @@ impl Inferer {
     /// result is `s` instead of an unknown that each further call wraps in
     /// another layer of record type.
     fn settle_updater(&mut self, slot: &Ty, ty: &Ty, receiver: TypeVar, span: Span) {
-        if let Ty::Func(params, ret) = self.resolve(ty)
+        if let Ty::Func(params, ret) = self.u.resolve(ty)
             && params
                 .first()
-                .is_some_and(|p| self.resolve(p) == Ty::Var(receiver))
-            && self.resolve(&ret) == Ty::Var(receiver)
+                .is_some_and(|p| self.u.resolve(p) == Ty::Var(receiver))
+            && self.u.resolve(&ret) == Ty::Var(receiver)
         {
             self.unify(slot, ty, span);
         }
@@ -4865,19 +3035,20 @@ impl Inferer {
         span: Span,
     ) -> Vec<Ty> {
         let def = self
+            .u
             .self_defs
             .get(&receiver)
             .cloned()
             .expect("a receiver under inference");
-        if !self.within_unfold_budget(&def) || tys.iter().any(|ty| !self.within_unfold_budget(ty)) {
+        if !self.u.within_unfold_budget(&def) || tys.iter().any(|ty| !self.u.within_unfold_budget(ty)) {
             return self.abandon_receiver(receiver, slots, span);
         }
-        let record = self.resolve(&def);
+        let record = self.u.resolve(&def);
         let owns: Vec<Ty> = fields
             .iter()
             .zip(tys)
             .filter(|((_, value), _)| is_method(value))
-            .map(|(_, ty)| abstract_receiver(&self.resolve(ty), &record, receiver))
+            .map(|(_, ty)| abstract_receiver(&self.u.resolve(ty), &record, receiver))
             .collect();
         let methods = fields
             .iter()
@@ -4886,20 +3057,20 @@ impl Inferer {
         for (((_, value), slot), own) in methods.zip(&owns) {
             self.unify(slot, own, value.span);
         }
-        if !self.within_unfold_budget(&def) || slots.iter().any(|ty| !self.within_unfold_budget(ty))
+        if !self.u.within_unfold_budget(&def) || slots.iter().any(|ty| !self.u.within_unfold_budget(ty))
         {
             return self.abandon_receiver(receiver, slots, span);
         }
-        let binder = self.fresh_id();
-        let Ty::Record(receiver_row) = self.resolve(&def) else {
+        let binder = self.u.fresh_id();
+        let Ty::Record(receiver_row) = self.u.resolve(&def) else {
             unreachable!("a record's receiver is a record")
         };
         let body = fields.iter().zip(flags).zip(slots).rev().fold(
-            self.resolve_row(&row_after(&receiver_row, fields.len())),
+            self.u.resolve_row(&row_after(&receiver_row, fields.len())),
             |rest, (((label, _), flag), slot)| Row::Extend {
                 at: Default::default(),
                 label: label.clone(),
-                field: Arc::new(self.resolve(slot)),
+                field: Arc::new(self.u.resolve(slot)),
                 method: Arc::new(flag.clone()),
                 rest: Arc::new(rest),
             },
@@ -4908,7 +3079,7 @@ impl Inferer {
             binder,
             Arc::new(Ty::Record(body).substitute(receiver, &Ty::Var(binder))),
         );
-        self.self_defs.remove(&receiver);
+        self.u.self_defs.remove(&receiver);
         self.bind_var(receiver, Rc::new(recursive));
         slots.to_vec()
     }
@@ -4917,7 +3088,7 @@ impl Inferer {
     /// past [`MAX_UNFOLDED_TERMS`] before they could be folded: resolving them
     /// would take longer than the program is worth.
     fn abandon_receiver(&mut self, receiver: TypeVar, slots: &[Ty], span: Span) -> Vec<Ty> {
-        self.self_defs.remove(&receiver);
+        self.u.self_defs.remove(&receiver);
         self.errors.push(GoatError::too_complex(
                 span,
                 "program too complex: the methods of this record have types larger than the checker handles",
@@ -4931,11 +3102,11 @@ impl Inferer {
     /// present one in the result, so the type is the same either way (ADR 0033).
     fn infer_spread(&mut self, base: &Expr, fields: &[(String, Expr)]) -> Ty {
         let base_ty = self.infer(base);
-        let receiver = match &*self.head(&base_ty) {
-            Ty::Var(var) if self.self_defs.contains_key(var) => Some(*var),
+        let receiver = match &*self.u.head(&base_ty) {
+            Ty::Var(var) if self.u.self_defs.contains_key(var) => Some(*var),
             _ => None,
         };
-        let tail = self.fresh_row();
+        let tail = self.u.fresh_row();
         match self.resolve_head(&base_ty) {
             Ty::Record(_) | Ty::Var(_) => {
                 self.unify(&base_ty, &Ty::Record(tail.clone()), base.span)
@@ -4958,7 +3129,7 @@ impl Inferer {
             ExprKind::Var { name, .. } => Copied::Named(name.clone()),
             _ => Copied::Anonymous,
         };
-        let mut row = self.resolve_row(&tail);
+        let mut row = self.u.resolve_row(&tail);
         for (label, ty, span) in field_tys {
             row = self.override_field(row, label, ty, span, &copied);
         }
@@ -4966,9 +3137,10 @@ impl Inferer {
         match receiver {
             Some(var)
                 if self
+                    .u
                     .self_defs
                     .get(&var)
-                    .is_some_and(|def| self.resolve(def) == self.resolve(&copy)) =>
+                    .is_some_and(|def| self.u.resolve(def) == self.u.resolve(&copy)) =>
             {
                 Ty::Var(var)
             }
@@ -4986,7 +3158,7 @@ impl Inferer {
         span: Span,
         copied: &Copied,
     ) -> Row {
-        match self.resolve_row(&row) {
+        match self.u.resolve_row(&row) {
             Row::Extend {
                 label: l,
                 field,
@@ -5063,25 +3235,25 @@ impl Inferer {
                 rest: Arc::new(Row::Empty),
             },
             Row::Var(v) => {
-                let mut banned = self.lacks.get(&v).cloned().unwrap_or_default();
+                let mut banned = self.u.lacks.get(&v).cloned().unwrap_or_default();
                 if !banned.contains(label) {
-                    let pres = self.fresh_id();
-                    let rest = self.fresh_row();
-                    let kinds = self.row_kinds.get(&v).copied().unwrap_or_default();
+                    let pres = self.u.fresh_id();
+                    let rest = self.u.fresh_row();
+                    let kinds = self.u.row_kinds.get(&v).copied().unwrap_or_default();
                     banned.insert(label.to_string());
-                    self.lack(&rest, &banned);
+                    self.u.lack(&rest, &banned);
                     if let Row::Var(r) = &rest {
-                        self.row_kinds.insert(*r, kinds);
+                        self.u.row_kinds.insert(*r, kinds);
                     }
                     // Through unify, not a bare bind: `{...s, next: s}` puts
                     // `s`'s own row variable in the field, which needs a knot.
                     // A field that mentions its own record's row would need a
                     // knot the moment the entry exists, not when it turns out
                     // present.
-                    let field = if self.occurs_deep(v, &ty) {
+                    let field = if self.u.occurs_deep(v, &ty) {
                         ty.clone()
                     } else {
-                        let field = self.fresh();
+                        let field = self.u.fresh();
                         self.hold(label, pres, &field, &ty, &rest, span, copied);
                         field
                     };
@@ -5119,7 +3291,7 @@ impl Inferer {
         if matches!(copied, Copied::Instance) {
             return self.unify(old, new, span);
         }
-        let (shown_old, shown_new) = (self.shown(old), self.shown(new));
+        let (shown_old, shown_new) = (self.u.shown(old), self.u.shown(new));
         let before = self.errors.len();
         self.unify(old, new, span);
         let known = |ty: &Ty| {
@@ -5155,7 +3327,7 @@ impl Inferer {
         span: Span,
         copied: &Copied,
     ) {
-        self.held.push(Held {
+        self.u.held.push(Held {
             label: label.to_string(),
             pres,
             field: field.clone(),
@@ -5170,11 +3342,11 @@ impl Inferer {
     /// ones that settled absent, and decide absent each presence whose
     /// equations can never hold together. Repeats while that settles more.
     fn sweep_held(&mut self) {
-        while !self.held.is_empty() {
+        while !self.u.held.is_empty() {
             let mut open = Vec::new();
             let mut progressed = false;
-            for mut h in std::mem::take(&mut self.held) {
-                match self.resolve(&Ty::Var(h.pres)) {
+            for mut h in std::mem::take(&mut self.u.held) {
+                match self.u.resolve(&Ty::Var(h.pres)) {
                     present if present == PRESENT => {
                         progressed = true;
                         self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied);
@@ -5188,7 +3360,7 @@ impl Inferer {
                 }
             }
             progressed |= self.decide_clashing(&mut open);
-            self.held = open;
+            self.u.held = open;
             if !progressed {
                 break;
             }
@@ -5216,19 +3388,17 @@ impl Inferer {
             let label = open[members[0]].label.clone();
             if !members
                 .iter()
-                .all(|&at| self.row_lacks(&open[at].rest, &open[at].label))
+                .all(|&at| self.u.row_lacks(&open[at].rest, &open[at].label))
             {
                 continue;
             }
-            let (shown_a, shown_b) = (self.shown(&a), self.shown(&b));
-            self.forced_absent.push(ForcedAbsent {
+            let (a, b) = (self.u.shown(&a), self.u.shown(&b));
+            self.u.forced_absent.push(ForcedAbsent {
                 label: label.clone(),
                 span: open[members[0]].span,
-                message: format!(
-                    "`{label}` is a `{shown_a}` in one record and a `{shown_b}` in the other, so neither can have it"
-                ),
+                why: Forced::Clash { a, b },
             });
-            self.subst.insert(pres, Rc::new(ABSENT));
+            self.u.subst.insert(pres, Rc::new(ABSENT));
             decided.extend(members);
         }
         if decided.is_empty() {
@@ -5247,7 +3417,7 @@ impl Inferer {
     fn clashing_pair(&self, items: &[&Ty]) -> Option<(Ty, Ty)> {
         for (i, a) in items.iter().enumerate() {
             for b in &items[i + 1..] {
-                if self.fields_clash(a, b) {
+                if self.u.fields_clash(a, b) {
                     return Some(((*a).clone(), (*b).clone()));
                 }
             }
@@ -5262,14 +3432,14 @@ impl Inferer {
     /// presences keep theirs for a later statement.
     fn decide_held(&mut self) {
         self.sweep_held();
-        if self.held.is_empty() {
+        if self.u.held.is_empty() {
             return;
         }
         self.sync_env_vars();
-        let held = std::mem::take(&mut self.held);
+        let held = std::mem::take(&mut self.u.held);
         let (kept, free): (Vec<Held>, Vec<Held>) =
             held.into_iter().partition(|h| self.env_mentions(h.pres));
-        self.held = kept;
+        self.u.held = kept;
         for h in free {
             self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied);
         }
@@ -5280,20 +3450,20 @@ impl Inferer {
     /// the rest of its row.
     fn infer_restrict(&mut self, span: Span, record: &Expr, labels: &[String]) -> Ty {
         let record_ty = self.infer(record);
-        let tail = self.fresh_row();
+        let tail = self.u.fresh_row();
         let mut expected = tail.clone();
         for label in labels.iter().rev() {
             expected = Row::Extend {
                 at: Default::default(),
                 label: label.clone(),
-                field: Arc::new(self.fresh()),
-                method: Arc::new(self.fresh()),
+                field: Arc::new(self.u.fresh()),
+                method: Arc::new(self.u.fresh()),
                 rest: Arc::new(expected),
             };
         }
         self.unify(&record_ty, &Ty::Record(expected), span);
         let banned = labels.iter().cloned().collect();
-        if let Some(label) = self.lack(&tail, &banned) {
+        if let Some(label) = self.u.lack(&tail, &banned) {
             self.report_hidden_label(span, &label);
         }
         Ty::Record(tail)
@@ -5309,7 +3479,7 @@ impl Inferer {
         let is_variant = match self.resolve_head(&scrut_ty) {
             Ty::Variant(_) => true,
             Ty::Var(_) => {
-                let open = Ty::Variant(self.fresh_row());
+                let open = Ty::Variant(self.u.fresh_row());
                 self.unify(&scrut_ty, &open, scrutinee.span);
                 true
             }
@@ -5328,8 +3498,8 @@ impl Inferer {
             && let Some(group) = arms.first().and_then(|arm| arm.pattern.group.as_ref())
             && !matches!(self.resolve_head(&scrut_ty), Ty::Variant(row) if row_shape(&row).1.is_none())
         {
-            let binder = self.fresh_id();
-            let args: Vec<TypeVar> = (0..group.params).map(|_| self.fresh_id()).collect();
+            let binder = self.u.fresh_id();
+            let args: Vec<TypeVar> = (0..group.params).map(|_| self.u.fresh_id()).collect();
             let whole = group.instantiate_with(binder, &args);
             self.unify(&scrut_ty, &whole, scrutinee.span);
         }
@@ -5363,7 +3533,7 @@ impl Inferer {
             None if is_variant => self.close_match(&scrut_ty, &handled, scrutinee.span),
             None => {}
         }
-        result.map_or_else(|| self.fresh(), |(ty, _)| ty)
+        result.map_or_else(|| self.u.fresh(), |(ty, _)| ty)
     }
 
     fn bind_binder(&mut self, symbol: Symbol, ty: &Ty) {
@@ -5377,20 +3547,20 @@ impl Inferer {
         match payload {
             PatternPayload::None => Ty::Unit,
             PatternPayload::Whole(binder) => {
-                let ty = self.fresh();
+                let ty = self.u.fresh();
                 self.bind_binder(binder.symbol, &ty);
                 ty
             }
             PatternPayload::Fields(fields) => {
                 let mut row = Row::Empty;
                 for (label, binder) in fields.iter().rev() {
-                    let ty = self.fresh();
+                    let ty = self.u.fresh();
                     self.bind_binder(binder.symbol, &ty);
                     row = Row::Extend {
                         at: Default::default(),
                         label: label.clone(),
                         field: Arc::new(ty),
-                        method: Arc::new(self.fresh()),
+                        method: Arc::new(self.u.fresh()),
                         rest: Arc::new(row),
                     };
                 }
@@ -5435,7 +3605,7 @@ impl Inferer {
             label: tag.to_string(),
             field: Arc::new(payload_ty),
             method: Arc::new(PLAIN),
-            rest: Arc::new(self.fresh_row()),
+            rest: Arc::new(self.u.fresh_row()),
         });
         self.unify(scrut_ty, &expected, span);
     }
@@ -5460,7 +3630,7 @@ impl Inferer {
                 ),
             ));
         } else if let Some(var) = tail {
-            self.row_subst.insert(var, Rc::new(Row::Empty));
+            self.u.row_subst.insert(var, Rc::new(Row::Empty));
         }
     }
 
@@ -5498,233 +3668,6 @@ impl Inferer {
     }
 }
 
-fn occurs(var: TypeVar, ty: &Ty) -> bool {
-    match ty {
-        Ty::Var(v) => *v == var,
-        Ty::Func(args, ret) => args.iter().any(|a| occurs(var, a)) || occurs(var, ret),
-        Ty::Record(row) | Ty::Variant(row) => occurs_row(var, row),
-        Ty::Rec(_, body) => occurs(var, body),
-        _ => false,
-    }
-}
-
-/// Where a mention sits, as the cycle through it would see it. A cycle is
-/// guarded when it passes through a variant payload, or through both a record
-/// field and a function type (parameter or result).
-#[derive(Clone, Copy, Default)]
-struct Guard {
-    tag: bool,
-    field: bool,
-    func: bool,
-}
-
-impl Guard {
-    fn tag(self) -> Self {
-        Self { tag: true, ..self }
-    }
-    fn field(self) -> Self {
-        Self {
-            field: true,
-            ..self
-        }
-    }
-    fn func(self) -> Self {
-        Self { func: true, ..self }
-    }
-    fn guarded(self) -> bool {
-        self.tag || (self.field && self.func)
-    }
-}
-
-/// `row`, which sits under the recursive types `bound` (outermost first), with
-/// each of their binders replaced by the type it names. A mention under a
-/// binder carries that binder in its prefix; unfolding makes it comparable to
-/// the same mention outside.
-fn unfolded(row: &Row, kind: RowKind, bound: &[&Ty]) -> Row {
-    if bound.is_empty() {
-        return row.clone();
-    }
-    let closed = bound.iter().rev().fold(kind.wrap(row.clone()), |ty, rec| {
-        let Ty::Rec(binder, _) = rec else { return ty };
-        ty.substitute(*binder, rec)
-    });
-    match closed {
-        Ty::Record(row) | Ty::Variant(row) => row,
-        _ => unreachable!("substitution keeps the constructor"),
-    }
-}
-
-/// Whether `ty` is the mention `hole` names, up to unfolding the enclosing
-/// recursive types `bound`.
-fn is_mention(ty: &Ty, hole: &Hole, bound: &[&Ty]) -> bool {
-    match (hole, ty) {
-        (Hole::Mention(kind @ RowKind::Record, m), Ty::Record(row))
-        | (Hole::Mention(kind @ RowKind::Variant, m), Ty::Variant(row)) => {
-            row_shape(row) == row_shape(m) && unfolded(row, *kind, bound) == *m
-        }
-        _ => false,
-    }
-}
-
-/// Replace the mentions of `hole` in `ty` with `with`, but only the guarded
-/// ones (see [`Guard`]); `at` says where `ty` already sits and `bound` which
-/// recursive types enclose it. A mention left behind is a cycle that is not
-/// guarded.
-fn plug<'a>(ty: &'a Ty, hole: &Hole, with: &Ty, at: Guard, bound: &mut Vec<&'a Ty>) -> Ty {
-    if at.guarded()
-        && (matches!(ty, Ty::Var(v) if *hole == Hole::Ty(*v)) || is_mention(ty, hole, bound))
-    {
-        return with.clone();
-    }
-    match ty {
-        Ty::Func(args, ret) => Ty::Func(
-            args.iter()
-                .map(|a| plug(a, hole, with, at.func(), bound))
-                .collect(),
-            Arc::new(plug(ret, hole, with, at.func(), bound)),
-        ),
-        Ty::Record(row) => Ty::Record(plug_row(row, hole, with, at.field(), bound)),
-        Ty::Variant(row) => Ty::Variant(plug_row(row, hole, with, at.tag(), bound)),
-        Ty::Rec(binder, body) => {
-            bound.push(ty);
-            let body = plug(body, hole, with, at, bound);
-            bound.pop();
-            Ty::Rec(*binder, Arc::new(body))
-        }
-        other => other.clone(),
-    }
-}
-
-/// [`plug`] over the fields of a row, which already sit at `at`.
-fn plug_row<'a>(row: &'a Row, hole: &Hole, with: &Ty, at: Guard, bound: &mut Vec<&'a Ty>) -> Row {
-    match row {
-        Row::Extend {
-            label,
-            field,
-            method,
-            at: origin,
-            rest,
-        } => Row::Extend {
-            label: label.clone(),
-            field: Arc::new(plug(field, hole, with, at, bound)),
-            method: method.clone(),
-            at: *origin,
-            rest: Arc::new(plug_row(rest, hole, with, at, bound)),
-        },
-        Row::Maybe {
-            label,
-            pres,
-            field,
-            method,
-            rest,
-        } => Row::Maybe {
-            label: label.clone(),
-            pres: *pres,
-            field: Arc::new(plug(field, hole, with, at, bound)),
-            method: method.clone(),
-            rest: Arc::new(plug_row(rest, hole, with, at, bound)),
-        },
-        other => other.clone(),
-    }
-}
-
-/// The row, unfolded (see [`unfolded`]), of the first `kind` type at a guarded
-/// position whose row ends in the row variable `x`.
-fn find_mention<'a>(
-    row: &'a Row,
-    x: TypeVar,
-    kind: RowKind,
-    at: Guard,
-    bound: &mut Vec<&'a Ty>,
-) -> Option<Row> {
-    let (Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. }) = row else {
-        return None;
-    };
-    find_mention_in(field, x, kind, at, bound).or_else(|| find_mention(rest, x, kind, at, bound))
-}
-
-fn find_mention_in<'a>(
-    ty: &'a Ty,
-    x: TypeVar,
-    kind: RowKind,
-    at: Guard,
-    bound: &mut Vec<&'a Ty>,
-) -> Option<Row> {
-    match ty {
-        Ty::Func(args, ret) => args
-            .iter()
-            .find_map(|t| find_mention_in(t, x, kind, at.func(), bound))
-            .or_else(|| find_mention_in(ret, x, kind, at.func(), bound)),
-        Ty::Record(row) | Ty::Variant(row) => {
-            let is_variant = matches!(ty, Ty::Variant(_));
-            if at.guarded()
-                && is_variant == (kind == RowKind::Variant)
-                && row_shape(row).1 == Some(x)
-            {
-                return Some(unfolded(row, kind, bound));
-            }
-            let inner = if is_variant { at.tag() } else { at.field() };
-            find_mention(row, x, kind, inner, bound)
-        }
-        Ty::Rec(_, body) => {
-            bound.push(ty);
-            let found = find_mention_in(body, x, kind, at, bound);
-            bound.pop();
-            found
-        }
-        _ => None,
-    }
-}
-
-/// `row` with its tail replaced by `tail`.
-fn replace_tail(row: &Row, tail: Row) -> Row {
-    match row {
-        Row::Extend {
-            label,
-            field,
-            method,
-            at,
-            rest,
-        } => Row::Extend {
-            label: label.clone(),
-            field: field.clone(),
-            method: method.clone(),
-            at: *at,
-            rest: Arc::new(replace_tail(rest, tail)),
-        },
-        Row::Maybe {
-            label,
-            pres,
-            field,
-            method,
-            rest,
-        } => Row::Maybe {
-            label: label.clone(),
-            pres: *pres,
-            field: field.clone(),
-            method: method.clone(),
-            rest: Arc::new(replace_tail(rest, tail)),
-        },
-        _ => tail,
-    }
-}
-
-/// The labels of a resolved row, and its tail variable if the row is open.
-fn row_shape(row: &Row) -> (Vec<String>, Option<TypeVar>) {
-    let mut labels = Vec::new();
-    let mut cursor = row;
-    loop {
-        match cursor {
-            Row::Extend { label, rest, .. } | Row::Maybe { label, rest, .. } => {
-                labels.push(label.clone());
-                cursor = rest;
-            }
-            Row::Var(v) => return (labels, Some(*v)),
-            Row::Empty => return (labels, None),
-        }
-    }
-}
-
 /// `ty` with every part equal to the record type `receiver` replaced by the
 /// variable `binder`.
 fn abstract_receiver(ty: &Ty, receiver: &Ty, binder: TypeVar) -> Ty {
@@ -5752,28 +3695,8 @@ fn tag_list(tags: &[String], conjunction: &str) -> String {
     }
 }
 
-/// What a spread copies, for the message when it would change a field's type.
-#[derive(Clone)]
-enum Copied {
-    Named(String),
-    Anonymous,
-    /// An open entry of a scheme's type, held again at a use of the scheme:
-    /// the mismatch is the plain one.
-    Instance,
-}
-
 fn count(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
-}
-
-fn occurs_row(var: TypeVar, row: &Row) -> bool {
-    match row {
-        Row::Empty => false,
-        Row::Var(v) => *v == var,
-        Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. } => {
-            occurs(var, field) || occurs_row(var, rest)
-        }
-    }
 }
 
 /// Whether `ty` has an entry whose presence variable is in `vars`.
@@ -5806,12 +3729,9 @@ pub struct UnifyHarness(Inferer);
 impl UnifyHarness {
     /// `first_free` must exceed every type variable id the caller will use.
     pub fn new(first_free: TypeVar) -> UnifyHarness {
-        UnifyHarness(Inferer {
-            next: first_free,
-            self_defs: Table::untracked(),
-            lacks: Table::untracked(),
-            ..Inferer::default()
-        })
+        let mut inf = Inferer::default();
+        inf.u.next = first_free;
+        UnifyHarness(inf)
     }
 
     pub fn unify(&mut self, a: &Ty, b: &Ty) {
@@ -5848,10 +3768,13 @@ mod tests {
     }
 
     fn inferer() -> Inferer {
-        Inferer {
-            next: 1000,
-            ..Inferer::default()
-        }
+        inferer_at(1000)
+    }
+
+    fn inferer_at(next: TypeVar) -> Inferer {
+        let mut inf = Inferer::default();
+        inf.u.next = next;
+        inf
     }
 
     #[test]
@@ -5859,10 +3782,10 @@ mod tests {
         let mut inf = inferer();
         inf.unify(&Ty::Var(7), &Ty::Str, SPAN);
         let shadowed = chain(7, "Link", Row::Empty);
-        assert_eq!(inf.resolve(&shadowed), shadowed);
+        assert_eq!(inf.u.resolve(&shadowed), shadowed);
         let outside = Ty::func(vec![Ty::Var(7)], shadowed.clone());
         assert_eq!(
-            inf.resolve(&outside),
+            inf.u.resolve(&outside),
             Ty::func(vec![Ty::Str], shadowed.clone())
         );
         let through = Ty::Rec(
@@ -5873,7 +3796,7 @@ mod tests {
                 extend("Link", Ty::Var(8), Row::Empty),
             ))),
         );
-        let resolved = inf.resolve(&through);
+        let resolved = inf.u.resolve(&through);
         assert!(resolved.to_string().contains("String"), "{resolved}");
     }
 
@@ -5891,10 +3814,7 @@ mod tests {
     #[test]
     fn running_out_of_type_variable_ids_is_a_spanned_resource_error() {
         let lowered = crate::lower::lower("id = program(x) do x done id(1)").unwrap();
-        let mut inf = Inferer {
-            next: TypeVar::MAX - 3,
-            ..Inferer::default()
-        };
+        let mut inf = inferer_at(TypeVar::MAX - 3);
         inf.infer(&lowered.root);
         let spent: Vec<_> = inf
             .errors
@@ -5907,12 +3827,9 @@ mod tests {
 
     #[test]
     fn type_variable_ids_stop_at_the_maximum_instead_of_wrapping() {
-        let mut inf = Inferer {
-            next: TypeVar::MAX,
-            ..Inferer::default()
-        };
-        assert_eq!(inf.fresh_id(), TypeVar::MAX);
-        assert_eq!(inf.fresh_id(), TypeVar::MAX);
+        let mut inf = inferer_at(TypeVar::MAX);
+        assert_eq!(inf.u.fresh_id(), TypeVar::MAX);
+        assert_eq!(inf.u.fresh_id(), TypeVar::MAX);
     }
 
     fn unify_ok(a: &Ty, b: &Ty) -> Inferer {
@@ -5949,8 +3866,7 @@ mod tests {
             ))),
         );
         let inf = unify_ok(&one, &two);
-        assert_eq!(inf.resolve_row(&Row::Var(1)), inf.resolve_row(&Row::Var(2)));
-        assert_eq!(inf.assumed.len(), 0);
+        assert_eq!(inf.u.resolve_row(&Row::Var(1)), inf.u.resolve_row(&Row::Var(2)));
     }
 
     #[test]
@@ -5979,7 +3895,7 @@ mod tests {
         let under_tag = Ty::Variant(extend("A", Ty::Var(1), Row::Empty));
         inf.unify(&Ty::Var(1), &under_tag, SPAN);
         assert!(inf.errors.is_empty());
-        let resolved = inf.finish(&Ty::Var(1));
+        let resolved = inf.u.finish(&Ty::Var(1));
         let Ty::Rec(binder, body) = &resolved else {
             panic!("{resolved}");
         };
@@ -6009,7 +3925,7 @@ mod tests {
             inf.unify(&Ty::Var(1), &ty, SPAN);
             assert_eq!(inf.errors.len(), 1, "{ty}");
             assert!(inf.errors[0].message.contains("contain itself"), "{ty}");
-            assert!(!inf.subst.contains_key(&1));
+            assert!(!inf.u.subst.contains_key(&1));
         }
     }
 
@@ -6017,9 +3933,9 @@ mod tests {
     fn a_row_variable_mentioned_only_in_its_own_payload_becomes_recursive() {
         let mut inf = inferer();
         let row = extend("Link", Ty::Variant(Row::Var(1)), Row::Var(2));
-        inf.unify_row(&Row::Var(1), &row, SPAN, RowKind::Variant);
+        inf.u.unify_row(&Row::Var(1), &row, SPAN, RowKind::Variant);
         assert!(inf.errors.is_empty());
-        let resolved = inf.finish(&Ty::Variant(Row::Var(1)));
+        let resolved = inf.u.finish(&Ty::Variant(Row::Var(1)));
         assert!(matches!(resolved, Ty::Rec(..)), "{resolved}");
     }
 
@@ -6031,7 +3947,7 @@ mod tests {
         let mut inf = inferer();
         inf.unify(&found, &expected, SPAN);
         assert_eq!(inf.errors.len(), 1, "{:?}", inf.errors);
-        assert!(inf.subst.contains_key(&2));
+        assert!(inf.u.subst.contains_key(&2));
         assert!(
             !inf.errors[0].message.contains("Str"),
             "{}",
@@ -6042,16 +3958,16 @@ mod tests {
     #[test]
     fn a_store_read_at_a_mark_ignores_later_and_replaced_bindings() {
         let mut inf = inferer();
-        inf.subst.insert(1, Rc::new(Ty::Int));
-        let mark = inf.mark();
-        inf.subst.insert(2, Rc::new(Ty::Bool));
-        inf.subst.insert(1, Rc::new(Ty::Str));
-        inf.subst.view(mark.tys);
-        assert_eq!(inf.resolve(&Ty::Var(1)), Ty::Int);
-        assert_eq!(inf.resolve(&Ty::Var(2)), Ty::Var(2));
-        inf.subst.view(Trail::MAX);
-        assert_eq!(inf.resolve(&Ty::Var(1)), Ty::Str);
-        assert_eq!(inf.resolve(&Ty::Var(2)), Ty::Bool);
+        inf.u.subst.insert(1, Rc::new(Ty::Int));
+        let mark = inf.u.mark();
+        inf.u.subst.insert(2, Rc::new(Ty::Bool));
+        inf.u.subst.insert(1, Rc::new(Ty::Str));
+        inf.u.subst.view(mark.tys);
+        assert_eq!(inf.u.resolve(&Ty::Var(1)), Ty::Int);
+        assert_eq!(inf.u.resolve(&Ty::Var(2)), Ty::Var(2));
+        inf.u.subst.view(goat_unify::table::Trail::MAX);
+        assert_eq!(inf.u.resolve(&Ty::Var(1)), Ty::Str);
+        assert_eq!(inf.u.resolve(&Ty::Var(2)), Ty::Bool);
     }
 
     #[test]
@@ -6064,7 +3980,7 @@ mod tests {
             ),
         ] {
             let mut inf = inferer();
-            inf.unify_row(&Row::Var(1), &row, SPAN, kind);
+            inf.u.unify_row(&Row::Var(1), &row, SPAN, kind);
             assert_eq!(inf.errors.len(), 1);
             assert!(inf.errors[0].message.contains("contain itself"));
         }
@@ -6098,7 +4014,7 @@ mod tests {
     #[test]
     fn resolving_substitutes_inside_a_recursive_body_only_for_free_variables() {
         let mut inf = inferer();
-        inf.subst.insert(1, Rc::new(Ty::Int));
+        inf.u.subst.insert(1, Rc::new(Ty::Int));
         let rec = Ty::Rec(
             5,
             Arc::new(Ty::Variant(extend(
@@ -6107,7 +4023,7 @@ mod tests {
                 Row::Empty,
             ))),
         );
-        let Ty::Rec(_, body) = inf.resolve(&rec) else {
+        let Ty::Rec(_, body) = inf.u.resolve(&rec) else {
             panic!("lost the binder");
         };
         assert_eq!(body.to_string(), "[A: {0: Number, 1: t5}]",);
@@ -6131,7 +4047,7 @@ mod tests {
     }
 
     fn appendable(inf: &mut Inferer, ty: &Ty) -> Result<(), String> {
-        inf.constrain(ty, Kinds::of(Kind::Appendable))
+        inf.u.constrain(ty, Kinds::of(Kind::Appendable))
             .map_err(|v| v.message(ty, None))
     }
 
@@ -6171,12 +4087,12 @@ mod tests {
     #[test]
     fn a_variable_is_checked_when_it_is_bound() {
         let mut inf = inferer();
-        let v = inf.fresh();
+        let v = inf.u.fresh();
         assert_eq!(appendable(&mut inf, &v), Ok(()));
         inf.unify(&v, &Ty::Str, SPAN);
         assert!(inf.errors.is_empty(), "{:?}", inf.errors);
 
-        let w = inf.fresh();
+        let w = inf.u.fresh();
         appendable(&mut inf, &w).unwrap();
         inf.unify(&w, &Ty::Int, SPAN);
         assert_eq!(
@@ -6188,9 +4104,9 @@ mod tests {
     #[test]
     fn two_constrained_variables_intersect_their_constraints() {
         let mut inf = inferer();
-        let (a, b) = (inf.fresh(), inf.fresh());
+        let (a, b) = (inf.u.fresh(), inf.u.fresh());
         appendable(&mut inf, &a).unwrap();
-        inf.constrain(&b, Kinds::of(Kind::Numeric)).unwrap();
+        inf.u.constrain(&b, Kinds::of(Kind::Numeric)).unwrap();
         inf.unify(&a, &b, SPAN);
         assert_eq!(
             inf.errors[0].message,
@@ -6198,15 +4114,15 @@ mod tests {
         );
 
         let mut inf = inferer();
-        let (a, b) = (inf.fresh(), inf.fresh());
-        inf.constrain(&a, Kinds::of(Kind::Eq)).unwrap();
-        inf.constrain(&b, Kinds::of(Kind::Numeric)).unwrap();
+        let (a, b) = (inf.u.fresh(), inf.u.fresh());
+        inf.u.constrain(&a, Kinds::of(Kind::Eq)).unwrap();
+        inf.u.constrain(&b, Kinds::of(Kind::Numeric)).unwrap();
         inf.unify(&a, &b, SPAN);
         inf.unify(&b, &Ty::Int, SPAN);
         assert!(inf.errors.is_empty(), "{:?}", inf.errors);
         let func = Ty::func(vec![Ty::Int], Ty::Int);
-        let c = inf.fresh();
-        inf.constrain(&c, Kinds::of(Kind::Eq)).unwrap();
+        let c = inf.u.fresh();
+        inf.u.constrain(&c, Kinds::of(Kind::Eq)).unwrap();
         inf.unify(&c, &func, SPAN);
         assert_eq!(inf.errors[0].message, "can't compare functions");
     }
@@ -6237,7 +4153,7 @@ mod tests {
     fn a_row_variable_hands_its_constraint_to_the_fields_it_gains() {
         let mut inf = inferer();
         let record = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
-        inf.constrain(&record, Kinds::of(Kind::Numeric)).unwrap();
+        inf.u.constrain(&record, Kinds::of(Kind::Numeric)).unwrap();
         let grown = Ty::Record(extend("y", Ty::Bool, Row::Var(8)));
         inf.unify(&record, &grown, SPAN);
         assert_eq!(
@@ -6251,7 +4167,7 @@ mod tests {
     fn doubled(inf: &mut Inferer, depth: TypeVar) -> Ty {
         for var in 1..=depth {
             let below = Ty::Var(var - 1);
-            inf.subst
+            inf.u.subst
                 .insert(var, Rc::new(Ty::Func(vec![below.clone()], Arc::new(below))));
         }
         Ty::Var(depth)
@@ -6269,9 +4185,9 @@ mod tests {
         let mut inf = inferer();
         let small = doubled(&mut inf, 12);
         let huge = doubled(&mut inf, 60);
-        assert!(inf.within_unfold_budget(&small));
-        assert!(!inf.within_unfold_budget(&huge));
-        assert!(!inf.within_term_budget(&small));
+        assert!(inf.u.within_unfold_budget(&small));
+        assert!(!inf.u.within_unfold_budget(&huge));
+        assert!(!inf.u.within_term_budget(&small));
     }
 
     #[test]
@@ -6280,9 +4196,9 @@ mod tests {
         let small = doubled(&mut inf, 12);
         let huge = doubled(&mut inf, 60);
         for _ in 0..2 {
-            assert!(inf.within_finished_budget(&small));
-            assert!(!inf.within_finished_budget(&huge));
-            assert!(inf.within_finished_budget(&small));
+            assert!(inf.u.within_finished_budget(&small));
+            assert!(!inf.u.within_finished_budget(&huge));
+            assert!(inf.u.within_finished_budget(&small));
         }
     }
 
@@ -6290,9 +4206,9 @@ mod tests {
     fn the_occurs_check_searches_a_shared_part_once() {
         let mut inf = inferer();
         let huge = doubled(&mut inf, 60);
-        assert!(!inf.occurs_deep(999, &huge));
-        inf.subst.insert(0, Rc::new(Ty::Var(999)));
-        assert!(inf.occurs_deep(999, &huge));
+        assert!(!inf.u.occurs_deep(999, &huge));
+        inf.u.subst.insert(0, Rc::new(Ty::Var(999)));
+        assert!(inf.u.occurs_deep(999, &huge));
     }
 
     #[test]
@@ -6300,8 +4216,8 @@ mod tests {
         let mut inf = inferer();
         let receiver = Arc::new(Ty::Record(extend("n", Ty::Int, Row::Empty)));
         let before = Ty::Func(vec![Ty::Var(1)], Arc::clone(&receiver));
-        inf.subst.insert(1, Rc::new(Ty::Bool));
-        let Ty::Func(args, after) = inf.resolve(&Ty::Func(
+        inf.u.subst.insert(1, Rc::new(Ty::Bool));
+        let Ty::Func(args, after) = inf.u.resolve(&Ty::Func(
             vec![Ty::Var(1)],
             Arc::new(Ty::Record(extend("m", before, Row::Empty))),
         )) else {
@@ -6320,15 +4236,15 @@ mod tests {
     #[test]
     fn a_variable_resolves_afresh_after_it_is_bound_further() {
         let mut inf = inferer();
-        inf.subst
+        inf.u.subst
             .insert(1, Rc::new(Ty::Func(vec![Ty::Var(2)], Arc::new(Ty::Int))));
         assert_eq!(
-            inf.resolve(&Ty::Var(1)),
+            inf.u.resolve(&Ty::Var(1)),
             Ty::Func(vec![Ty::Var(2)], Arc::new(Ty::Int))
         );
-        inf.subst.insert(2, Rc::new(Ty::Str));
+        inf.u.subst.insert(2, Rc::new(Ty::Str));
         assert_eq!(
-            inf.resolve(&Ty::Var(1)),
+            inf.u.resolve(&Ty::Var(1)),
             Ty::Func(vec![Ty::Str], Arc::new(Ty::Int))
         );
     }
