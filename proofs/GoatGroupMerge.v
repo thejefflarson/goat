@@ -32,6 +32,8 @@ Require Import Goat.GoatGroupLetrec.
 Require Import Goat.GoatGroupWiden.
 Require Import Goat.GoatGroupSorts.
 Require Import Goat.GoatGroupUnrename.
+Require Import Goat.GoatGroupDen.
+Require Import Goat.GoatInferRen.
 
 (* ---- the free variables of a joined row ---- *)
 
@@ -144,4 +146,142 @@ Proof.
   pose proof (group_member_joined _ _ p _ G m Tx HS3 HuT3 Hm3) as Hmj.
   apply field_typing_app; [ exact HA3 | ].
   apply FT_cons; [ exact Hmj | exact HB3 ].
+Qed.
+
+(* ---- the body of the whole group ---- *)
+
+Lemma merge_body : forall D G e2 p0 p' l RA Tx RB k rk k2 rk2 k3 rk3 T,
+  chain RA -> chain RB -> row_get l RA = None -> row_get l RB = None -> p' <> p0 ->
+  (forall a, a `in` qt G (typ_Record (row_app RA RB)) -> k3 a = k a) ->
+  (forall r, r `in` qr G (typ_Record (row_app RA RB)) -> rk3 r = rk r) ->
+  (forall a, a `in` qt G (typ_Record (row_Ext l Tx row_Empty)) -> k3 a = k2 a) ->
+  (forall r, r `in` qr G (typ_Record (row_Ext l Tx row_Empty)) -> rk3 r = rk2 r) ->
+  p0 `notin` fv_exp e2 -> p' `notin` fv_exp e2 ->
+  po_exp p0 (open_exp_wrt_exp e2 (e_fvar_f p0)) ->
+  typing D ((p' ~ gen G (typ_Record (row_Ext l Tx row_Empty)) k2 rk2) ++
+            (p0 ~ gen G (typ_Record (row_app RA RB)) k rk) ++ G)
+    (open_exp_wrt_exp_rec 0 (e_fvar_f p') (open_exp_wrt_exp_rec 1 (e_fvar_f p0) (split_body l e2))) T ->
+  typing D ((p0 ~ gen G (typ_Record (row_app RA (row_Ext l Tx RB))) k3 rk3) ++ G)
+    (open_exp_wrt_exp e2 (e_fvar_f p0)) T.
+Proof.
+  intros D G e2 p0 p' l RA Tx RB k rk k2 rk2 k3 rk3 T HA HB HnA HnB Hne Hk1 Hr1 Hk2 Hr2 Hp0 Hp' Hpo Hty.
+  rewrite (open_split p0 p' l e2 Hp0) in Hty.
+  assert (Hfv : p' `notin` fv_exp (open_exp_wrt_exp e2 (e_fvar_f p0))) by (apply fv_open_exp; assumption).
+  destruct (po_open_body p0 p' l _ Hpo Hfv Hne) as [Po Po'].
+  pose proof (proj1 (typing_unrename_mut p0 p' l G RA Tx RB k rk k2 rk2 k3 rk3 HA HB HnA HnB Hne Hk1 Hr1 Hk2 Hr2)
+                _ _ _ _ Hty nil eq_refl Po Po') as Hback.
+  rewrite (rn_inv p0 p' l _ Hfv) in Hback. exact Hback.
+Qed.
+
+(* ---- the whole statement, back ---- *)
+
+(* The premises are those of the two `T_Letrec` of the split group, the inner
+   at one name `p0` of the outer; the rows `R`, `R2` generalize no variable in
+   common. *)
+Theorem letrec_split_bwd : forall D S G A l m B e2 R k rk R2 k2 rk2 T (L L2 : vars) p0,
+  supp_ok D S -> uniq G ->
+  fn_group (fs_app A (fs_cons l m B)) -> lc m ->
+  rows_apart G (typ_Record R) (typ_Record R2) ->
+  (forall p, p `notin` L ->
+     field_typing (grp_env D G (typ_Record R) k rk) ((p ~ sch_mono (typ_Record R)) ++ G)
+       (open_fields_wrt_exp (fs_app A B) (e_fvar_f p)) R) ->
+  (forall p, p `notin` L ->
+     pu_fields p l (open_fields_wrt_exp (fs_app A B) (e_fvar_f p)) /\
+     po_exp p (open_exp_wrt_exp e2 (e_fvar_f p))) ->
+  p0 `notin` L `union` dom G `union` fv_exp m `union` fv_exp e2 ->
+  (forall q, q `notin` L2 ->
+     field_typing (grp_env D ((p0 ~ gen G (typ_Record R) k rk) ++ G) (typ_Record R2) k2 rk2)
+       ((q ~ sch_mono (typ_Record R2)) ++ (p0 ~ gen G (typ_Record R) k rk) ++ G)
+       (open_fields_wrt_exp (fs_cons l m fs_nil) (e_fvar_f q)) R2) ->
+  (forall q, q `notin` L2 ->
+     typing D ((q ~ gen ((p0 ~ gen G (typ_Record R) k rk) ++ G) (typ_Record R2) k2 rk2) ++
+               (p0 ~ gen G (typ_Record R) k rk) ++ G)
+       (open_exp_wrt_exp (open_exp_wrt_exp_rec 1 (e_fvar_f p0) (split_body l e2)) (e_fvar_f q)) T) ->
+  typing D G (e_letrec (fs_app A (fs_cons l m B)) e2) T.
+Proof.
+  intros D S G A l m B e2 R k rk R2 k2 rk2 T L L2 p0 HS Hu Hfg Hlc Hap Hf Hs Hp0 Hin Hbd.
+  destruct (fn_group_split A l m B Hfg) as (HfgAB & _ & HlA).
+  pose proof (fn_group_after A l m B Hfg) as HlB.
+  assert (HopenAB : forall p, open_fields_wrt_exp (fs_app A B) (e_fvar_f p) =
+      fs_app (open_fields_wrt_exp A (e_fvar_f p)) (open_fields_wrt_exp B (e_fvar_f p)))
+    by (intros p; unfold open_fields_wrt_exp; apply open_fields_app).
+  assert (Hopen : forall p, open_fields_wrt_exp (fs_app A (fs_cons l m B)) (e_fvar_f p) =
+      fs_app (open_fields_wrt_exp A (e_fvar_f p)) (fs_cons l m (open_fields_wrt_exp B (e_fvar_f p))))
+    by (intros p; unfold open_fields_wrt_exp; rewrite open_fields_app; simpl;
+        rewrite (open_lc_rec m 0 _ Hlc); reflexivity).
+  (* the decomposition of the outer row at one name *)
+  destruct (atom_fresh (L `union` dom G `union` fv_exp m `union` fv_exp e2 `union` {{p0}})) as [pa Hpa].
+  destruct (field_typing_app_inv _ _ _ _ _
+              (eq_rect _ (fun fs => field_typing _ _ fs _) (Hf pa ltac:(fsetdec)) _ (HopenAB pa)))
+    as (RA & RB & HR & HOAa & HOBa).
+  subst R.
+  pose proof (field_typing_chain _ _ _ _ HOAa) as CA.
+  pose proof (field_typing_chain _ _ _ _ HOBa) as CB.
+  assert (HnA : row_get l RA = None).
+  { eapply row_get_labels; [ exact HOAa | ]. unfold open_fields_wrt_exp. rewrite labels_open_fields. exact HlA. }
+  assert (HnB : row_get l RB = None).
+  { eapply row_get_labels; [ exact HOBa | ]. unfold open_fields_wrt_exp. rewrite labels_open_fields. exact HlB. }
+  assert (Hlen : row_len RA = fs_len A)
+    by (rewrite (field_typing_row_len _ _ _ _ HOAa); unfold open_fields_wrt_exp; apply fs_len_open).
+  assert (Hsame : forall p, p `notin` L ->
+    field_typing (grp_env D G (typ_Record (row_app RA RB)) k rk) ((p ~ sch_mono (typ_Record (row_app RA RB))) ++ G)
+      (open_fields_wrt_exp A (e_fvar_f p)) RA /\
+    field_typing (grp_env D G (typ_Record (row_app RA RB)) k rk) ((p ~ sch_mono (typ_Record (row_app RA RB))) ++ G)
+      (open_fields_wrt_exp B (e_fvar_f p)) RB).
+  { intros p Hp.
+    destruct (field_typing_app_inv _ _ _ _ _
+                (eq_rect _ (fun fs => field_typing _ _ fs _) (Hf p Hp) _ (HopenAB p)))
+      as (RA' & RB' & HR' & HA' & HB').
+    pose proof (field_typing_chain _ _ _ _ HA') as CA'.
+    assert (Hlen' : row_len RA' = row_len RA)
+      by (rewrite (field_typing_row_len _ _ _ _ HA'), Hlen; unfold open_fields_wrt_exp; apply fs_len_open).
+    destruct (row_app_len_inj _ _ _ _ CA' CA Hlen' (eq_sym HR')) as [-> ->]. exact (conj HA' HB'). }
+  (* the member *)
+  destruct (atom_fresh (L2 `union` dom ((p0 ~ gen G (typ_Record (row_app RA RB)) k rk) ++ G) `union` fv_exp m))
+    as [q Hq].
+  pose proof (Hin q ltac:(fsetdec)) as Hmq.
+  rewrite (open_fields_one l m q Hlc) in Hmq.
+  destruct (field_typing_one _ _ _ _ _ Hmq) as (Tx & HR2 & Hm0). subst R2.
+  assert (Hm1 := typing_drop_mono _ _ _ _ _ _ Hm0 ltac:(fsetdec)).
+  assert (Hm2 := typing_drop_binding _ nil p0 _ G _ _ Hm1 ltac:(fsetdec)
+                   (ftv_gen_sub _ _ _ _) (frv_gen_sub _ _ _ _)).
+  assert (Hm : typing (grp_env D G (typ_Record (row_Ext l Tx row_Empty)) k2 rk2) G m Tx).
+  { eapply typing_pw; [ exact Hm2 | ]. unfold grp_env.
+    pose proof (ftv_ctx_bind_gen p0 (typ_Record (row_app RA RB)) k rk G) as Ft.
+    pose proof (frv_ctx_bind_gen p0 (typ_Record (row_app RA RB)) k rk G) as Fr.
+    apply denv_eq_ext_drop; [ rewrite Ft | rewrite Fr ]; reflexivity. }
+  (* the sorts of the whole group *)
+  set (k3 := k_join (qt G (typ_Record (row_Ext l Tx row_Empty))) k2 k).
+  set (rk3 := rk_join (qr G (typ_Record (row_Ext l Tx row_Empty))) rk2 rk).
+  destruct Hap as [Hapt Hapr].
+  assert (Hk1 : forall a, a `in` qt G (typ_Record (row_app RA RB)) -> k3 a = k a)
+    by (intros a Ha; apply k_join_out; apply Hapt; exact Ha).
+  assert (Hr1 : forall r, r `in` qr G (typ_Record (row_app RA RB)) -> rk3 r = rk r)
+    by (intros r Hr; apply rk_join_out; apply Hapr; exact Hr).
+  assert (Hk2 : forall a, a `in` qt G (typ_Record (row_Ext l Tx row_Empty)) -> k3 a = k2 a)
+    by (intros a Ha; apply k_join_in; exact Ha).
+  assert (Hr2 : forall r, r `in` qr G (typ_Record (row_Ext l Tx row_Empty)) -> rk3 r = rk2 r)
+    by (intros r Hr; apply rk_join_in; exact Hr).
+  apply T_Letrec with (L := L `union` dom G `union` fv_exp m `union` fv_exp e2 `union` {{p0}})
+    (R := row_app RA (row_Ext l Tx RB)) (k := k3) (rk := rk3).
+  - exact Hfg.
+  - intros p Hp. rewrite Hopen.
+    destruct (Hs p ltac:(fsetdec)) as [Hpu _]. rewrite HopenAB in Hpu. apply pu_fields_app in Hpu as [HuA HuB].
+    destruct (Hsame p ltac:(fsetdec)) as [HOA HOB].
+    exact (merge_fields D S G p _ _ m l RA Tx RB k rk k2 rk2 k3 rk3 HS Hu CA CB Hlc ltac:(fsetdec)
+             Hk1 Hr1 Hk2 Hr2 HOA HOB HuA HuB Hm).
+  - intros p Hp.
+    destruct (atom_fresh (L2 `union` dom ((p0 ~ gen G (typ_Record (row_app RA RB)) k rk) ++ G)
+                `union` fv_exp e2 `union` fv_exp m `union` {{p0}})) as [p' Hp'].
+    pose proof (Hbd p' ltac:(fsetdec)) as Hb.
+    assert (Hb' : typing D ((p' ~ gen G (typ_Record (row_Ext l Tx row_Empty)) k2 rk2) ++
+                            (p0 ~ gen G (typ_Record (row_app RA RB)) k rk) ++ G)
+                    (open_exp_wrt_exp_rec 0 (e_fvar_f p') (open_exp_wrt_exp_rec 1 (e_fvar_f p0) (split_body l e2))) T).
+    { eapply typing_sch_equiv_ctx; [ exact Hb | ].
+      apply ctx_equiv_cons; [ | apply ctx_equiv_refl ].
+      apply gen_sets_equiv; [ apply ftv_ctx_bind_gen | apply frv_ctx_bind_gen ]. }
+    pose proof (merge_body D G e2 p0 p' l RA Tx RB k rk k2 rk2 k3 rk3 T CA CB HnA HnB
+                  ltac:(fsetdec) Hk1 Hr1 Hk2 Hr2 ltac:(fsetdec) ltac:(fsetdec)
+                  (proj2 (Hs p0 ltac:(fsetdec))) Hb') as Hp0ty.
+    apply (typing_rename_var D G p0 p _ e2 T Hp0ty); [ fsetdec | fsetdec | fsetdec ].
 Qed.
