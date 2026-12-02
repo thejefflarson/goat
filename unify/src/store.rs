@@ -119,7 +119,7 @@ pub open spec fn rw_below(r: Rw, n: int) -> bool
     }
 }
 
-proof fn lemma_typ_below_mono(t: Typ, n: int, m: int)
+pub proof fn lemma_typ_below_mono(t: Typ, n: int, m: int)
     requires
         n <= m,
         typ_below(t, n),
@@ -306,6 +306,21 @@ impl Store {
         }
     }
 
+    /// Equal kind tables give equal sorts.
+    pub proof fn lemma_sorts_follow_kinds(&self, other: &Store, var: u32, h: Trail)
+        requires
+            self.kinds == other.kinds,
+        ensures
+            self.sort_at(var, h) == other.sort_at(var, h),
+    {
+    }
+
+    /// The tables the unifier reads and writes are read as they stand now.
+    pub closed spec fn now(&self) -> bool {
+        &&& self.subst.at_view() == u32::MAX
+        &&& self.kinds.at_view() == u32::MAX
+    }
+
     pub closed spec fn next_id(&self) -> u32 {
         self.next
     }
@@ -427,6 +442,8 @@ impl Store {
                 h <= old(self).subst.trail_pos() || v != var ==> final(self).typ_at(v, h)
                     == old(self).typ_at(v, h),
             final(self).limit() == old(self).limit(),
+            final(self).kinds == old(self).kinds,
+            final(self).now() == old(self).now(),
     {
         self.subst.insert(var, ty);
         proof {
@@ -737,6 +754,50 @@ impl Store {
                 assert(self.row_kinds.reading_at(v, h) == old(self).row_kinds.reading_at(v, h));
             }
         }
+    }
+
+    /// What the substitution binds `var` to.
+    pub fn bound_ty(&self, var: &TypeVar) -> (r: Option<&Rc<Ty>>)
+        requires
+            self.wf(),
+            self.now(),
+        ensures
+            match r {
+                Some(rc) => self.typ_at(*var, u32::MAX) == Some(typ_of(**rc)) && typ_below(
+                    typ_of(**rc),
+                    self.limit(),
+                ),
+                None => self.typ_at(*var, u32::MAX) is None,
+            },
+    {
+        let r = self.subst.get(var);
+        proof {
+            self.subst.lemma_reading_is_at_view(*var);
+        }
+        r
+    }
+
+    /// Whether `var` carries no kinds, so its sort is `Any`.
+    pub fn is_unkinded(&self, var: &TypeVar) -> (r: bool)
+        requires
+            self.wf(),
+            self.now(),
+        ensures
+            r ==> self.sort_at(*var, u32::MAX) == Sort::Any,
+    {
+        let r = !self.kinds.contains_key(var);
+        proof {
+            self.kinds.lemma_reading_is_at_view(*var);
+        }
+        r
+    }
+
+    /// Whether no receiver variable is being defined.
+    pub fn no_receivers(&self) -> (r: bool)
+        requires
+            self.wf(),
+    {
+        self.self_defs.is_empty()
     }
 
     /// Where every table stands now.
