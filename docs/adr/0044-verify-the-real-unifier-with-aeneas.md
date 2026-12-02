@@ -297,3 +297,54 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   row: 2103 escapes of a variant or recursive type, 998 of a type variable with kinds or an occurs
   hit, 233 under a receiver definition. Of the 136 escapes of a row pair, P4a3 removes 2 (the
   7 pairs with a constrained row variable became 5).
+
+### As built, P4a4 (method flags and variants; `surface`, reordering and `req` not yet)
+
+- **Slices now follow traffic.** The coverage counters (`unify/src/stats.rs`,
+  `checker/tests/plain_coverage.rs`) are split so the next slice is chosen by data: a variant
+  head is counted apart from a recursive type, and a type variable with kinds apart from an
+  occurs hit.
+- **Method flags are in the model.** `Rw::Ext` carries the flag as a type after the field, and
+  `eqv_rw`, `reads_rw`, `apply_rw`, `leaf_free_rw`, `rw_below`, `rl` and the occurs check read it.
+  A flag is a type, so a flag variable is an ordinary type variable and `Subst` has no new
+  component; this settles the P4a3 DECISION NEEDED. `unify_flag` is `Unifier::unify_method` for
+  a variable against a variable or a constant (bound as `unify_method` binds, first side's
+  variable, no budget, binding not noted), two equal heads, and two different constants (a
+  `MethodFlag` failure through `Outside::method_flag`, `refuted`). A flag it cannot settle (not
+  a leaf, a variable with kinds, an occurs hit) leaves the store as it was and the entry goes to
+  the old code whole.
+- **Variants are in the fragment.** The old `unify_node` sends a variant pair to the same
+  `unify_row` as a record pair, so a variant is a record in `eqv`, `reads`, `apply`, `leaf_free`
+  and the occurs check, and `unify_rows` takes `variant: bool` only to hand the right row kind to
+  `Outside::escape_row`. Only a recursive type is `outside` now. Variant against record is a
+  clash, as before.
+- **Theorem statements.** Unchanged in form. `unifies_rw` now includes the flags, so a
+  substitution that unifies two records makes their flags the same too.
+- **Trusted.** `Outside::method_flag` is added (leaves the store as it was). The README's entry
+  "method flags of equal constants" is gone: the flag step is verified.
+- **Measured** (debug build, the equivalence corpus, `plain_coverage`). Record pairs that
+  reached `unify_rows` and stayed plain, and the escapes by reason:
+
+  | | P4a3 | P4a4 |
+  | --- | --- | --- |
+  | row pairs reaching `unify_rows` (records; P4a4 also counts variants) | 563 | 1124 |
+  | of which wholly plain | 24 | 118 |
+  | escape, variant head | 624 | 6 |
+  | escape, recursive-type head | 1479 | 1479 |
+  | escape, type variable with kinds | 897 | 897 |
+  | escape, type variable occurs hit | 101 | 93 |
+  | escape, receiver definition | 233 | 233 |
+  | row escape, method flags | 70 | 0 |
+  | row escape, labels differ | 47 | 108 |
+  | row escape, row variable occurs hit | 1 | 89 |
+  | row escape, row variable constrained | 5 | 8 |
+  | row escape, presence | 10 | 10 |
+
+  The row counts grew because variant rows now reach `unify_rows`; most of the new row escapes
+  are a variant row (a list's tag set) meeting an open one.
+- **Next, by escape count.** (1) recursive types, 1479: unfolding and knots, which a verified
+  `assumed` set must cover. (2) kinds on a type variable, 897 (P5). (3) receiver definitions,
+  233. (4) differing labels, 108, which is `surface`: it takes fresh ids (`good` widened to
+  allow fresh unbound ids above the old limit) and reorders entries, so `eqv_rw` and the
+  most-general and failure claims become statements up to `req_swap`. (5) a row variable that
+  occurs in the row it meets, 89 (knot tying for variant rows). (6) presence, 10 (P4b).
