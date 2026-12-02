@@ -182,8 +182,20 @@ list what each stage added; this one records the final claim.
 - **Open.** The checker types a function group by shared type variables, so a
   member that no mention links to the rest of its run is typed alone where `Den`
   places the whole least prefix as one `letrec` (`proofs/README.md`, the block
-  bullet). A forward mention across a value binding stays a free name in `Den`.
-  Neither affects T1.
+  bullet). The member's half of the equivalence is proved
+  (`group_member_apart`, `proofs/GoatGroupSplit.v`), and so are the premises of
+  the two groups (`group_split_premises`, `proofs/GoatGroupRestrict.v`); the
+  rest, the typing of the body through the rename and its converse, is stated
+  in the README and still open. It
+  affects no theorem listed here: T1 is about `Den`'s own term, and the
+  corpus reader already splits groups as the checker does.
+- **Decided: a forward mention across a value binding is out of scope for that
+  equivalence.** `Den` reads a group only among consecutive functions, so the
+  mentioned name stays free there. The checker's behaviour (the group is placed
+  after the last value its members mention) is pinned by
+  `a_forward_mention_across_a_value_still_joins_the_group` and by the corpus
+  reader, and matching it would be a reordering lemma (the value moves ahead of
+  a group that uses it), a different statement from splitting a group.
 
 ## Consequences
 
