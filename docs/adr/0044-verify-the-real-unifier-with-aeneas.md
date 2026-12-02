@@ -117,7 +117,7 @@ friction, where Verus proved more code with fewer workarounds.
   | Verus spec fn (`unify/src/plain.rs`; see `proofs/verus/README.md` for the current table) | Rocq source | Notes |
   | --- | --- | --- |
   | `teq` | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow` in `proofs/goat.ott` | one-argument arrows; reflexivity on variables; `teq_sym` and `teq_trans` are lemmas here |
-  | `sat` | `sat` in `proofs/GoatDefs.v` | sorts Any and Eq; a variable satisfies only Any |
+  | `sat_b`, `rsat_b`, `ssat`, `finer` | `sat`, `rsat`, `finer` in `proofs/GoatDefs.v` | all five sorts; a variable satisfies the sorts its own is finer than (`sg.tsort` for a substitution's image, the store's sort for a read type). Appendable and Ordered have no sort and read as Any (P5) |
   | `den`, `teq_at` | none (a reading of the arena as a `Ty`) | the bridge from nodes to the calculus; audit by reading |
   | `resolve_spec` | none (store semantics) | specifies the code, not the calculus |
 
@@ -405,3 +405,54 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   233. (3) differing labels, 108 (`surface`, reordering). (4) the 19 recursive-head and 5 occurs-hit
   escapes that remain, 24, not yet classified (knots to tie, P6, are the likely cause). (5) presence, 10 (P4b). (6) a row variable with
   kinds or lacks the plain code cannot bind, 8.
+
+### As built, P5 (sorts: a type variable with kinds)
+
+- **Slices follow traffic.** The P4r counters put kinds on a type variable first, 897 of the
+  escapes on the equivalence corpus, so this slice takes them. Nearly all are a variable with
+  kinds meeting a constructor with no parts (a numeral against `Int` or `Float`, `==` against a
+  scalar) or another variable; those two cases are in the fragment now.
+- **What is in the fragment.** `push_kinds` (the kinds step of a bind) takes the variable's
+  kinds out and, when it meets another variable, gives that variable the union of both sets;
+  `unify_plain` then binds as before. The pair escapes, with nothing written, when the type is a
+  function, record, variant or recursive type, when a kind rejects the constructor, or when the
+  union conflicts or has no sort finer than both (`Literal` with `Quot`). The decisions and their
+  order are the old code's (the budget, the occurs check, then the kinds).
+- **Statement changes.** `Subst` carries the sorts of the variables its images mention, and
+  `respects` adds `sorted_by`: each variable's image satisfies the store's sort for it
+  (`sat_b`, `rsat_b`, which restate `sat` and `rsat`). `good` replaces "no kind changed" with "no
+  unbound variable's sort got coarser" (`sorts_ok`) and `binds_only_any` with `binds_sorted`:
+  each type variable bound reads as satisfying the sort it had (`ssat`, conservative: a record,
+  variant, function or recursive type satisfies only `Any`). The most-general, refutation,
+  soundness (`gives`) and finiteness claims keep their form; the proofs of the earlier steps
+  needed only `lemma_good_of_plain` (a step that changes no kind and binds sort-`Any` variables
+  is `good`) and `lemma_sorted_by_kinds` (`sorted_by` depends only on the kind tables).
+- **Decision: `Appendable` and `Ordered` stay at sort `Any`** (README, D5 table). `GoatDefs.v`
+  has no sort for either, so a Rocq counterpart would be a change to the calculus; the plain code
+  checks them as the old code does (`Kinds::allows`, `Kinds::merge`) and escapes on a rejection,
+  and a differential unit test runs every combination of the six kinds against each constructor
+  and variable through both paths.
+- **Trusted.** Nothing new: `Kinds::allows` and `Kinds::merge` are verified against `leaf_sat` and
+  `finer`; that they mirror `Unifier::constrain_kind` and `add_kind` is covered by the unit tests
+  and the equivalence gate, not by a proof.
+- **Not done.** A kinded variable against a type with parts needs the push into its fields
+  (`constrain_row`, which also binds presence variables and reads `held` spreads, outside
+  `GoatDefs.v`'s `rsat`), and a row variable with kinds needs the same on the row side.
+- **Measured** (debug build, the equivalence corpus, `plain_coverage`):
+
+  | | P4r | P5 |
+  | --- | --- | --- |
+  | record and variant pairs reaching `unify_rows` | 1124 | 1124 |
+  | of which wholly plain | 928 | 990 |
+  | escape, type variable with kinds | 897 | 82 |
+  | escape, receiver definition | 233 | 233 |
+  | row escape, labels differ | 108 | 108 |
+  | escape, recursive-type head | 19 | 19 |
+  | row escape, presence | 10 | 10 |
+  | row escape, row variable constrained | 8 | 8 |
+  | escape, type variable occurs hit | 5 | 5 |
+
+- **Next, by escape count.** (1) receiver definitions, 233. (2) differing labels, 108 (`surface`,
+  reordering). (3) kinds on a type variable against a type with parts, 82. (4) the 19
+  recursive-head and 5 occurs-hit escapes. (5) presence, 10 (P4b). (6) a row variable with kinds
+  or lacks the plain code cannot bind, 8.

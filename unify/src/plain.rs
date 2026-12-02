@@ -12,8 +12,9 @@ use vstd::prelude::*;
 
 verus! {
 
+use crate::kinds::Leaf;
 #[cfg(verus_keep_ghost)]
-use crate::kinds::Sort;
+use crate::kinds::{finer, leaf_sat, lemma_finer_trans, lemma_leaf_sat_finer, Sort};
 #[cfg(verus_keep_ghost)]
 use crate::store::{args_of, lemma_rw_below_mono, lemma_typ_below_mono, rw_below, rw_of, typ_below, typ_of};
 
@@ -1609,6 +1610,8 @@ proof fn lemma_extends_refl(a: &Store)
 pub struct Sub {
     pub ty: spec_fn(u32) -> Typ,
     pub row: spec_fn(u32) -> Rw,
+    pub tsort: spec_fn(u32) -> Sort,
+    pub rsort: spec_fn(u32) -> Sort,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -1680,6 +1683,379 @@ pub open spec fn respects(sg: Subst, s: &Store) -> bool {
         rbound(s, v) == Some(u) ==> (sg.row)(v) == apply_rw(sg, u)
     &&& forall|v: u32, l: Seq<char>| #![trigger s.lacks_at(v, u32::MAX, l)]
         s.lacks_at(v, u32::MAX, l) ==> rl(s, (sg.row)(v), l)
+    &&& sorted_by(sg, s)
+}
+
+/// `sat` of `GoatDefs.v`: `t` may stand where a variable of sort `k` stands, a variable of `t`
+/// having the sort `sg` gives it (`kres`'s target environment). `bv` holds the binders of
+/// recursive types around `t`, which count as `Eq`.
+pub open spec fn sat_b(sg: Subst, k: Sort, t: Typ, bv: Seq<u32>) -> bool
+    decreases t,
+{
+    match t {
+        Typ::Var(v) => if bv.contains(v) {
+            k == Sort::Any || k == Sort::Eq
+        } else {
+            finer((sg.tsort)(v), k)
+        },
+        Typ::Int => leaf_sat(k, Leaf::Int),
+        Typ::Float => leaf_sat(k, Leaf::Float),
+        Typ::Str => leaf_sat(k, Leaf::Str),
+        Typ::Bool => leaf_sat(k, Leaf::Bool),
+        Typ::Unit => leaf_sat(k, Leaf::Unit),
+        Typ::Func(_, _) => k == Sort::Any,
+        Typ::Record(r) => match k {
+            Sort::Any => true,
+            Sort::Eq | Sort::Numeric | Sort::Quot => rsat_b(sg, k, r, bv),
+            Sort::Literal => false,
+        },
+        Typ::Variant(r) => match k {
+            Sort::Any => true,
+            Sort::Eq => rsat_b(sg, k, r, bv),
+            _ => false,
+        },
+        Typ::Rec(v, b) => match k {
+            Sort::Any => true,
+            Sort::Eq => sat_b(sg, k, *b, bv.push(v)),
+            _ => false,
+        },
+    }
+}
+
+/// `rsat` of `GoatDefs.v`: every field of the row satisfies `k`, and so does its row variable.
+pub open spec fn rsat_b(sg: Subst, k: Sort, r: Rw, bv: Seq<u32>) -> bool
+    decreases r,
+{
+    match r {
+        Rw::Empty => true,
+        Rw::Var(v) => finer((sg.rsort)(v), k),
+        Rw::Ext(_, t, _, rest) => sat_b(sg, k, *t, bv) && rsat_b(sg, k, *rest, bv),
+        Rw::Maybe(_, p, t, rest) => (*p == Typ::Bool || sat_b(sg, k, *t, bv)) && rsat_b(
+            sg,
+            k,
+            *rest,
+            bv,
+        ),
+    }
+}
+
+/// Each variable's image satisfies the sort the store gives the variable.
+pub open spec fn sorted_by(sg: Subst, s: &Store) -> bool {
+    &&& forall|v: u32| #![trigger s.sort_at(v, u32::MAX)]
+        sat_b(sg, s.sort_at(v, u32::MAX), (sg.ty)(v), Seq::empty())
+    &&& forall|v: u32| #![trigger s.row_sort_at(v, u32::MAX)]
+        rsat_b(sg, s.row_sort_at(v, u32::MAX), (sg.row)(v), Seq::empty())
+}
+
+proof fn lemma_sat_any(sg: Subst, t: Typ, bv: Seq<u32>)
+    ensures
+        sat_b(sg, Sort::Any, t, bv),
+    decreases t,
+{
+}
+
+proof fn lemma_rsat_any(sg: Subst, r: Rw, bv: Seq<u32>)
+    ensures
+        rsat_b(sg, Sort::Any, r, bv),
+    decreases r,
+{
+    match r {
+        Rw::Ext(_, t, _, rest) => {
+            lemma_sat_any(sg, *t, bv);
+            lemma_rsat_any(sg, *rest, bv);
+        },
+        Rw::Maybe(_, p, t, rest) => {
+            lemma_sat_any(sg, *t, bv);
+            lemma_rsat_any(sg, *rest, bv);
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_sorted_by_kinds(sg: Subst, s0: &Store, s: &Store)
+    requires
+        sorted_by(sg, s0),
+        s.kinds == s0.kinds,
+        s.row_kinds == s0.row_kinds,
+    ensures
+        sorted_by(sg, s),
+{
+    assert forall|v: u32| #![trigger s.sort_at(v, u32::MAX)]
+        sat_b(sg, s.sort_at(v, u32::MAX), (sg.ty)(v), Seq::empty()) by {
+        s0.lemma_sorts_follow_kinds(s, v, u32::MAX);
+    }
+    assert forall|v: u32| #![trigger s.row_sort_at(v, u32::MAX)]
+        rsat_b(sg, s.row_sort_at(v, u32::MAX), (sg.row)(v), Seq::empty()) by {
+        s0.lemma_row_sorts_follow_row_kinds(s, v, u32::MAX);
+    }
+}
+
+/// What the kinds step of binding `x` leaves: `x` has sort `Any`, every other variable keeps its
+/// sort except `y`, the variable `x` is bound to, if any, which takes on the kinds of both and so
+/// gets a sort that is one of the two and finer than both.
+pub open spec fn kind_step(s0: &Store, s: &Store, x: u32, y: Option<u32>) -> bool {
+    &&& s.row_kinds == s0.row_kinds
+    &&& s.sort_at(x, u32::MAX) == Sort::Any
+    &&& forall|v: u32| #![trigger s.sort_at(v, u32::MAX)]
+        v != x && y != Some(v) ==> s.sort_at(v, u32::MAX) == s0.sort_at(v, u32::MAX)
+    &&& match y {
+        Some(w) => {
+            &&& w != x
+            &&& finer(s.sort_at(w, u32::MAX), s0.sort_at(w, u32::MAX))
+            &&& finer(s.sort_at(w, u32::MAX), s0.sort_at(x, u32::MAX))
+            &&& (s.sort_at(w, u32::MAX) == s0.sort_at(w, u32::MAX) || s.sort_at(w, u32::MAX)
+                == s0.sort_at(x, u32::MAX))
+        },
+        None => true,
+    }
+}
+
+pub open spec fn leaf_typ(l: Leaf) -> Typ {
+    match l {
+        Leaf::Int => Typ::Int,
+        Leaf::Float => Typ::Float,
+        Leaf::Str => Typ::Str,
+        Leaf::Bool => Typ::Bool,
+        Leaf::Unit => Typ::Unit,
+    }
+}
+
+proof fn lemma_leaf_ok_of(k: Sort, l: Leaf)
+    requires
+        leaf_sat(k, l),
+    ensures
+        leaf_ok(k, leaf_typ(l)),
+{
+}
+
+/// A constructor with no parts that satisfies `k`.
+pub open spec fn leaf_ok(k: Sort, t: Typ) -> bool {
+    match t {
+        Typ::Int => leaf_sat(k, Leaf::Int),
+        Typ::Float => leaf_sat(k, Leaf::Float),
+        Typ::Str => leaf_sat(k, Leaf::Str),
+        Typ::Bool => leaf_sat(k, Leaf::Bool),
+        Typ::Unit => leaf_sat(k, Leaf::Unit),
+        _ => false,
+    }
+}
+
+fn leaf_of(t: &Ty) -> (r: Option<Leaf>)
+    ensures
+        match r {
+            Some(l) => typ_of(*t) == leaf_typ(l),
+            None => true,
+        },
+{
+    match t {
+        Ty::Int => Some(Leaf::Int),
+        Ty::Float => Some(Leaf::Float),
+        Ty::Str => Some(Leaf::Str),
+        Ty::Bool => Some(Leaf::Bool),
+        Ty::Unit => Some(Leaf::Unit),
+        _ => None,
+    }
+}
+
+proof fn lemma_kind_step_keeps(s0: &Store, sk: &Store, s: &Store, x: u32, y: Option<u32>)
+    requires
+        kind_step(s0, sk, x, y),
+        s.kinds == sk.kinds,
+        s.row_kinds == sk.row_kinds,
+    ensures
+        kind_step(s0, s, x, y),
+{
+    sk.lemma_sorts_follow_kinds(s, x, u32::MAX);
+    if let Some(w) = y {
+        sk.lemma_sorts_follow_kinds(s, w, u32::MAX);
+    }
+    assert forall|v: u32| #![trigger s.sort_at(v, u32::MAX)]
+        v != x && y != Some(v) implies s.sort_at(v, u32::MAX) == s0.sort_at(v, u32::MAX) by {
+        sk.lemma_sorts_follow_kinds(s, v, u32::MAX);
+    }
+}
+
+/// The type `x` is bound to reads as satisfying the sort `x` had.
+proof fn lemma_ssat_step(s0: &Store, s: &Store, x: u32, y: Option<u32>, tt: Typ)
+    requires
+        kind_step(s0, s, x, y),
+        is_stuck(s0, tt),
+        forall|v: u32| v != x ==> #[trigger] bound(s, v) == bound(s0, v),
+        match y {
+            Some(w) => tt == Typ::Var(w),
+            None => s0.sort_at(x, u32::MAX) == Sort::Any || leaf_ok(s0.sort_at(x, u32::MAX), tt),
+        },
+    ensures
+        ssat(s, s0.sort_at(x, u32::MAX), tt),
+{
+    if let Some(w) = y {
+        assert(bound(s, w) == bound(s0, w));
+        lemma_res_of_stuck(s, tt);
+    } else if s0.sort_at(x, u32::MAX) == Sort::Any {
+        lemma_ssat_any(s, tt);
+    } else {
+        lemma_res_of_stuck(s, tt);
+    }
+}
+
+/// Binding `x` after the kinds step leaves a `good` store.
+proof fn lemma_good_of_step(s0: &Store, s: &Store, x: u32, y: Option<u32>, tt: Typ)
+    requires
+        extends(s0, s),
+        lacks_grow(s0, s),
+        s.limit() == s0.limit(),
+        kind_step(s0, s, x, y),
+        bound(s0, x) is None,
+        forall|v: u32| v != x ==> #[trigger] bound(s, v) == bound(s0, v),
+        forall|v: u32| #[trigger] rbound(s, v) == rbound(s0, v),
+        bound(s, x) == Some(tt),
+        ssat(s, s0.sort_at(x, u32::MAX), tt),
+    ensures
+        good(s0, s),
+{
+    assert forall|v: u32| #![trigger bound(s, v)]
+        bound(s, v) is None implies finer(s.sort_at(v, u32::MAX), s0.sort_at(v, u32::MAX)) by {
+        assert(v != x);
+    }
+    assert forall|v: u32| #![trigger bound(s, v)]
+        bound(s0, v) is None && bound(s, v) is Some implies ssat(
+        s,
+        s0.sort_at(v, u32::MAX),
+        bound(s, v)->Some_0,
+    ) by {
+        if v != x {
+            assert(bound(s, v) == bound(s0, v));
+        }
+    }
+    assert forall|v: u32| #![trigger rbound(s, v)]
+        rbound(s0, v) is None && rbound(s, v) is Some implies s0.row_sort_at(v, u32::MAX)
+        == Sort::Any by {
+        assert(rbound(s, v) == rbound(s0, v));
+    }
+}
+
+/// A substitution that satisfies the old sorts and gives `x` and `y` the same image satisfies
+/// the sorts after the kinds step.
+proof fn lemma_sorted_step(sg: Subst, s0: &Store, s: &Store, x: u32, y: Option<u32>)
+    requires
+        sorted_by(sg, s0),
+        kind_step(s0, s, x, y),
+        match y {
+            Some(w) => (sg.ty)(w) == (sg.ty)(x),
+            None => true,
+        },
+    ensures
+        sorted_by(sg, s),
+{
+    assert forall|v: u32| #![trigger s.sort_at(v, u32::MAX)]
+        sat_b(sg, s.sort_at(v, u32::MAX), (sg.ty)(v), Seq::empty()) by {
+        assert(sat_b(sg, s0.sort_at(v, u32::MAX), (sg.ty)(v), Seq::empty()));
+        assert(sat_b(sg, s0.sort_at(x, u32::MAX), (sg.ty)(x), Seq::empty()));
+        if v == x {
+            lemma_sat_any(sg, (sg.ty)(v), Seq::empty());
+        }
+    }
+    assert forall|v: u32| #![trigger s.row_sort_at(v, u32::MAX)]
+        rsat_b(sg, s.row_sort_at(v, u32::MAX), (sg.row)(v), Seq::empty()) by {
+        s0.lemma_row_sorts_follow_row_kinds(s, v, u32::MAX);
+    }
+}
+
+/// Every unbound variable's sort only got finer.
+pub open spec fn sorts_ok(old: &Store, new: &Store) -> bool {
+    forall|v: u32| #![trigger bound(new, v)]
+        bound(new, v) is None ==> finer(new.sort_at(v, u32::MAX), old.sort_at(v, u32::MAX))
+}
+
+/// The sort `k` holds of what `t` reads as: a variable the store leaves alone is at least as
+/// fine as `k`, a constructor with no parts satisfies it, and any other constructor is read as
+/// satisfying only `Any` (so a claim of `ssat` implies `sat`).
+pub open spec fn ssat(s: &Store, k: Sort, t: Typ) -> bool {
+    match res(s, t) {
+        None => true,
+        Some(h) => match h {
+            Typ::Var(w) => finer(s.sort_at(w, u32::MAX), k),
+            Typ::Int => leaf_sat(k, Leaf::Int),
+            Typ::Float => leaf_sat(k, Leaf::Float),
+            Typ::Str => leaf_sat(k, Leaf::Str),
+            Typ::Bool => leaf_sat(k, Leaf::Bool),
+            Typ::Unit => leaf_sat(k, Leaf::Unit),
+            _ => k == Sort::Any,
+        },
+    }
+}
+
+/// Every type variable bound between `old` and `new` is bound to a type that reads as
+/// satisfying the sort it had in `old`, and every row variable had sort `Any`.
+pub open spec fn binds_sorted(old: &Store, new: &Store) -> bool {
+    &&& forall|v: u32| #![trigger bound(new, v)]
+        bound(old, v) is None && bound(new, v) is Some ==> ssat(
+            new,
+            old.sort_at(v, u32::MAX),
+            bound(new, v)->Some_0,
+        )
+    &&& forall|v: u32| #![trigger rbound(new, v)]
+        rbound(old, v) is None && rbound(new, v) is Some ==> old.row_sort_at(v, u32::MAX)
+            == Sort::Any
+}
+
+proof fn lemma_ssat_any(s: &Store, t: Typ)
+    ensures
+        ssat(s, Sort::Any, t),
+{
+}
+
+proof fn lemma_ssat_finer(s: &Store, a: Sort, b: Sort, t: Typ)
+    requires
+        finer(a, b),
+        ssat(s, a, t),
+    ensures
+        ssat(s, b, t),
+{
+    if let Some(h) = res(s, t) {
+        match h {
+            Typ::Var(w) => lemma_finer_trans(s.sort_at(w, u32::MAX), a, b),
+            Typ::Int => lemma_leaf_sat_finer(a, b, Leaf::Int),
+            Typ::Float => lemma_leaf_sat_finer(a, b, Leaf::Float),
+            Typ::Str => lemma_leaf_sat_finer(a, b, Leaf::Str),
+            Typ::Bool => lemma_leaf_sat_finer(a, b, Leaf::Bool),
+            Typ::Unit => lemma_leaf_sat_finer(a, b, Leaf::Unit),
+            _ => {},
+        }
+    }
+}
+
+/// What reads as satisfying a sort still does after the store grows as `good` says.
+proof fn lemma_ssat_ext(old: &Store, new: &Store, k: Sort, t: Typ)
+    requires
+        extends(old, new),
+        sorts_ok(old, new),
+        binds_sorted(old, new),
+        ssat(old, k, t),
+    ensures
+        ssat(new, k, t),
+{
+    match res(old, t) {
+        None => lemma_res_none_ext(old, new, t),
+        Some(h) => {
+            lemma_res_ext(old, new, t, h);
+            lemma_res_stuck(old, t, h);
+            if let Typ::Var(w) = h {
+                match bound(new, w) {
+                    None => {
+                        lemma_res_of_stuck(new, h);
+                        lemma_finer_trans(new.sort_at(w, u32::MAX), old.sort_at(w, u32::MAX), k);
+                    },
+                    Some(u) => {
+                        lemma_res_step(new, w, u);
+                        lemma_ssat_finer(new, old.sort_at(w, u32::MAX), k, u);
+                    },
+                }
+            } else {
+                lemma_res_of_stuck(new, h);
+            }
+        },
+    }
 }
 
 proof fn lemma_apply_res_k(sg: Subst, s: &Store, t: Typ, k: nat)
@@ -2238,11 +2614,37 @@ proof fn lemma_fin_bind(s: &Store, s2: &Store, g: Tgt, tt: Typ, rr: Rw)
 /// only grew, no id was handed out, and the variables it bound had no kinds.
 pub open spec fn good(old: &Store, new: &Store) -> bool {
     &&& extends(old, new)
-    &&& new.kinds == old.kinds
+    &&& sorts_ok(old, new)
     &&& new.row_kinds == old.row_kinds
     &&& lacks_grow(old, new)
     &&& new.limit() == old.limit()
-    &&& binds_only_any(old, new)
+    &&& binds_sorted(old, new)
+}
+
+/// A run that bound only variables of sort `Any` and changed no kinds is `good`.
+proof fn lemma_good_of_plain(old: &Store, new: &Store)
+    requires
+        extends(old, new),
+        new.kinds == old.kinds,
+        new.row_kinds == old.row_kinds,
+        lacks_grow(old, new),
+        new.limit() == old.limit(),
+        binds_only_any(old, new),
+    ensures
+        good(old, new),
+{
+    assert forall|v: u32| #![trigger bound(new, v)]
+        bound(new, v) is None implies finer(new.sort_at(v, u32::MAX), old.sort_at(v, u32::MAX)) by {
+        old.lemma_sorts_follow_kinds(new, v, u32::MAX);
+    }
+    assert forall|v: u32| #![trigger bound(new, v)]
+        bound(old, v) is None && bound(new, v) is Some implies ssat(
+        new,
+        old.sort_at(v, u32::MAX),
+        bound(new, v)->Some_0,
+    ) by {
+        lemma_ssat_any(new, bound(new, v)->Some_0);
+    }
 }
 
 proof fn lemma_good_refl(a: &Store)
@@ -2268,9 +2670,21 @@ proof fn lemma_good_trans(a: &Store, b: &Store, c: &Store)
         good(a, c),
 {
     assert forall|v: u32| #![trigger bound(c, v)]
-        bound(a, v) is None && bound(c, v) is Some implies a.sort_at(v, u32::MAX) == Sort::Any by {
+        bound(c, v) is None implies finer(c.sort_at(v, u32::MAX), a.sort_at(v, u32::MAX)) by {
+        assert(bound(b, v) is None);
+        lemma_finer_trans(c.sort_at(v, u32::MAX), b.sort_at(v, u32::MAX), a.sort_at(v, u32::MAX));
+    }
+    assert forall|v: u32| #![trigger bound(c, v)]
+        bound(a, v) is None && bound(c, v) is Some implies ssat(
+        c,
+        a.sort_at(v, u32::MAX),
+        bound(c, v)->Some_0,
+    ) by {
         if bound(b, v) is None {
-            a.lemma_sorts_follow_kinds(b, v, u32::MAX);
+            lemma_ssat_finer(c, b.sort_at(v, u32::MAX), a.sort_at(v, u32::MAX), bound(c, v)->Some_0);
+        } else {
+            assert(bound(c, v) == bound(b, v));
+            lemma_ssat_ext(b, c, a.sort_at(v, u32::MAX), bound(b, v)->Some_0);
         }
     }
     assert forall|v: u32| #![trigger rbound(c, v)]
@@ -2775,9 +3189,12 @@ proof fn lemma_inherit_respects(sg: Subst, s0: &Store, s1: &Store, x: u32, u: u3
                 && s0.lacks_at(x, u32::MAX, l))),
         forall|v: u32| #[trigger] bound(s1, v) == bound(s0, v),
         forall|v: u32| #[trigger] rbound(s1, v) == rbound(s0, v),
+        s1.kinds == s0.kinds,
+        s1.row_kinds == s0.row_kinds,
     ensures
         respects(sg, s1),
 {
+    lemma_sorted_by_kinds(sg, s0, s1);
     assert(lacks_grow(s0, s1));
     assert forall|v: u32, l: Seq<char>| #![trigger s1.lacks_at(v, u32::MAX, l)]
         s1.lacks_at(v, u32::MAX, l) implies rl(s1, (sg.row)(v), l) by {
@@ -2804,6 +3221,8 @@ proof fn lemma_tail_goal_ext(s0: &Store, s1: &Store, r: Rw, u: u32)
     requires
         extends(s0, s1),
         s0.lacks == s1.lacks,
+        s0.kinds == s1.kinds,
+        s0.row_kinds == s1.row_kinds,
         tail_goal(s0, r, u),
     ensures
         tail_goal(s1, r, u),
@@ -2814,6 +3233,7 @@ proof fn lemma_tail_goal_ext(s0: &Store, s1: &Store, r: Rw, u: u32)
     assert forall|sg: Subst, l: Seq<char>|
         #![trigger rl(s1, apply_rw(sg, r), l)]
         respects(sg, s1) && rl(s1, apply_rw(sg, r), l) implies rl(s1, (sg.row)(u), l) by {
+        lemma_sorted_by_kinds(sg, s1, s0);
         assert forall|v: u32, w: Typ| #![trigger bound(s0, v), apply(sg, w)]
             bound(s0, v) == Some(w) implies (sg.ty)(v) == apply(sg, w) by {
             assert(bound(s1, v) == Some(w));
@@ -2870,7 +3290,17 @@ fn pass_lacks(s: &mut Store, x: &TypeVar, lack: &Lack)
             assert forall|v: u32| #[trigger] rbound(s, v) == rbound(&s0, v) by {}
             assert(extends(&s0, s));
             assert(lacks_grow(&s0, s));
-            assert(good(&s0, s));
+            assert forall|v: u32| #![trigger bound(s, v)]
+                bound(&s0, v) is None && bound(s, v) is Some implies s0.sort_at(
+                v,
+                u32::MAX,
+            ) == Sort::Any by {}
+            assert forall|v: u32| #![trigger rbound(s, v)]
+                rbound(&s0, v) is None && rbound(s, v) is Some implies s0.row_sort_at(
+                v,
+                u32::MAX,
+            ) == Sort::Any by {}
+            lemma_good_of_plain(&s0, s);
             if fin(&s0) {
                 lemma_fin_bind(&s0, s, Tgt::None, Typ::Unit, Rw::Empty);
             }
@@ -3128,11 +3558,13 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
             lemma_rebinds_grows(&s0, s, x);
             lemma_lacks_same_grow(&s0, s);
             s0.lemma_lacks_at_follows_lacks(s);
+            lemma_good_of_plain(&s0, s);
             if fin(&s0) {
                 lemma_fin_bind(&s0, s, Tgt::Ty(x), typ_of(*other), Rw::Empty);
             }
             assert forall|sg: Subst|
                 respects(sg, &s0) && unifies(sg, ta, tb) implies #[trigger] respects(sg, s) by {
+                lemma_sorted_by_kinds(sg, &s0, s);
                 lemma_apply_res(sg, &s0, tx, Typ::Var(x));
                 lemma_apply_res(sg, &s0, tt, typ_of(*other));
                 assert(apply(sg, tx) == (sg.ty)(x));
@@ -3355,15 +3787,19 @@ fn unify_rows<O: Outside>(
             assert(extends(&s0, &s_b));
             lemma_bind_row_sound(&s0, &s_b, rx, ro, x, rw_of(*other));
             lemma_lacks_same_grow(&s0, &s_b);
-            assert(good(&s0, &s_b)) by {
-                assert forall|v: u32| #![trigger rbound(&s_b, v)]
-                    rbound(&s0, v) is None && rbound(&s_b, v) is Some implies s0.row_sort_at(
-                    v,
-                    u32::MAX,
-                ) == Sort::Any by {
-                    assert(v == x);
-                }
+            assert forall|v: u32| #![trigger rbound(&s_b, v)]
+                rbound(&s0, v) is None && rbound(&s_b, v) is Some implies s0.row_sort_at(
+                v,
+                u32::MAX,
+            ) == Sort::Any by {
+                assert(v == x);
             }
+            assert forall|v: u32| #![trigger bound(&s_b, v)]
+                bound(&s0, v) is None && bound(&s_b, v) is Some implies s0.sort_at(
+                v,
+                u32::MAX,
+            ) == Sort::Any by {}
+            lemma_good_of_plain(&s0, &s_b);
             lemma_good_trans(&s0, &s_b, s);
             if fin(&s0) {
                 assert(occ_free_rw(&s0, Tgt::Row(x), rw_of(*other)));
@@ -3395,6 +3831,7 @@ fn unify_rows<O: Outside>(
                     }
                 }
                 s0.lemma_lacks_at_follows_lacks(&s_b);
+                lemma_sorted_by_kinds(sg, &s0, &s_b);
                 assert forall|v: u32, l: Seq<char>| #![trigger s_b.lacks_at(v, u32::MAX, l)]
                     s_b.lacks_at(v, u32::MAX, l) implies rl(&s_b, (sg.row)(v), l) by {
                     lemma_rl_mono(&s0, &s_b, (sg.row)(v), l);
@@ -3790,6 +4227,79 @@ proof fn lemma_rec_levels(
     }
 }
 
+/// The variable a type is, if it is one.
+pub open spec fn ty_var(t: Ty) -> Option<u32> {
+    match t {
+        Ty::Var(y) => Some(y),
+        _ => None,
+    }
+}
+
+/// The kinds step of binding the kinded variable `x` to `t`, which `Unifier::constrain` does for
+/// a type with no parts or a variable, and gives up on (`false`, nothing written) for any other:
+/// `x` loses its kinds, and a variable it is bound to takes them on.
+fn push_kinds(s: &mut Store, x: TypeVar, t: &Ty) -> (go: bool)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        x < old(s).limit(),
+        typ_below(typ_of(*t), old(s).limit()),
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() == old(s).limit(),
+        final(s).subst == old(s).subst,
+        final(s).row_subst == old(s).row_subst,
+        final(s).lacks == old(s).lacks,
+        !go ==> *final(s) == *old(s),
+        go ==> kind_step(&*old(s), &*final(s), x, ty_var(*t)),
+        go && ty_var(*t) is None ==> old(s).sort_at(x, u32::MAX) == Sort::Any || leaf_ok(
+            old(s).sort_at(x, u32::MAX),
+            typ_of(*t),
+        ),
+{
+    let ghost s0 = *s;
+    let kx = s.kinds_of(&x);
+    let k = match kx {
+        Some(k) => k,
+        None => {
+            return match t {
+                Ty::Var(y) => *y != x,
+                _ => true,
+            };
+        },
+    };
+    match t {
+        Ty::Var(y) => {
+            if *y == x {
+                return false;
+            }
+            let merged = k.merge(s.kinds_of(y));
+            match merged {
+                Some(m) => {
+                    s.take_kinds(&x);
+                    s.set_kinds(*y, m);
+                    true
+                },
+                None => false,
+            }
+        },
+        _ => match leaf_of(t) {
+            Some(l) => {
+                if !k.allows(l) {
+                    return false;
+                }
+                proof {
+                    lemma_leaf_ok_of(s0.sort_at(x, u32::MAX), l);
+                }
+                s.take_kinds(&x);
+                true
+            },
+            None => false,
+        },
+    }
+}
+
 pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel: u32) -> (r: Run)
     requires
         old(s).wf(),
@@ -3903,19 +4413,32 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             return Run { clean: false, plain: true, refuted: false, rec: false };
         }
         let mut work = OCCURS_WORK;
-        if occurs_plain(s, x, false, t, OCCURS_DEPTH, &mut work) || !s.is_unkinded(&x) {
+        if occurs_plain(s, x, false, t, OCCURS_DEPTH, &mut work) {
             out.escape(s, a, b);
             return Run { clean: false, plain: false, refuted: false, rec: false };
         }
         proof {
             assert(occ_free(&s0, Tgt::Ty(x), typ_of(*t)));
+            assert(*s == s0);
         }
+        if !push_kinds(s, x, t) {
+            out.escape(s, a, b);
+            return Run { clean: false, plain: false, refuted: false, rec: false };
+        }
+        let ghost ytgt: Option<u32> = ty_var(*t);
+        proof {
+            assert(s.subst == s0.subst);
+            assert(s.row_subst == s0.row_subst);
+            assert(s.lacks == s0.lacks);
+        }
+        let ghost s_k = *s;
         let bound_ty = Rc::new(copy_ty(t));
         s.bind_ty(x, bound_ty);
         out.note_bound(x);
         proof {
             let tx = if var_first { tp } else { tq };
             let tt = if var_first { tq } else { tp };
+            s_k.lemma_typ_at_follows_subst(&s0);
             s.lemma_row_at_follows_row_subst(&s0);
             assert forall|v: u32| #![trigger rbound(s, v)] rbound(&s0, v) is Some implies rbound(
                 s,
@@ -3926,22 +4449,16 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 lemma_sound_sym(s, tx, tt);
             }
             lemma_gives_of_sound(s, ea, typ_of(*a), typ_of(*b));
-            assert forall|v: u32| #![trigger bound(s, v)]
-                bound(&s0, v) is None && bound(s, v) is Some implies s0.sort_at(
-                v,
-                u32::MAX,
-            ) == Sort::Any by {
-                if v == x {
-                } else {
-                    assert(bound(s, v) == bound(&s0, v));
-                }
-            }
             s.lemma_row_at_follows_row_subst(&s0);
             assert forall|v: u32| #[trigger] rbound(s, v) == rbound(&s0, v) by {}
             assert(rebinds(&s0, s, x));
             lemma_rebinds_grows(&s0, s, x);
             lemma_lacks_same_grow(&s0, s);
             s0.lemma_lacks_at_follows_lacks(s);
+            lemma_kind_step_keeps(&s0, &s_k, s, x, ytgt);
+            lemma_res_stuck(&s0, tt, typ_of(*t));
+            lemma_ssat_step(&s0, s, x, ytgt, typ_of(*t));
+            lemma_good_of_step(&s0, s, x, ytgt, typ_of(*t));
             if fin(&s0) {
                 lemma_fin_bind(&s0, s, Tgt::Ty(x), typ_of(*t), Rw::Empty);
             }
@@ -3953,6 +4470,8 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 lemma_apply_res(sg, &s0, tx, Typ::Var(x));
                 lemma_apply_res(sg, &s0, tt, typ_of(*t));
                 assert(apply(sg, tx) == (sg.ty)(x));
+                assert((sg.ty)(x) == apply(sg, typ_of(*t)));
+                lemma_sorted_step(sg, &s0, s, x, ytgt);
                 assert forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
                     bound(s, v) == Some(u) implies (sg.ty)(v) == apply(sg, u) by {
                     if v != x {
