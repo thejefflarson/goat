@@ -104,6 +104,59 @@ Proof.
   destruct (finer_b (rk_sort (drk D r)) (rk_sort (drk D q))); apply Hr.
 Qed.
 
+(* The sorts a row variable may have.  [Drow] keeps them to [Any] and [Eq]; the sorts a
+   record gives its row variable ([push_sort_r] at [Numeric] or [Quot]) are the other two.
+   [DrowW] admits them, and [NR] is what [Drow] asks beyond that: no row variable has
+   one.  Rewriting a row at a row variable of an [NQ] sort gives the fresh field variable
+   that sort ([rewrite_row]), so [NR] is what keeps [NN] from needing an image for it. *)
+Definition RowSort (k : sort) : Prop := k = k_Any \/ k = k_Eq \/ NQ k.
+
+Definition DrowW (D : denv) : Prop := forall r, RowSort (rk_sort (drk D r)).
+
+Definition NR (D : denv) : Prop := forall r, ~ NQ (rk_sort (drk D r)).
+
+(* What a row variable of an [NQ] sort is sent to, once [DrowW] lets it have one: a row
+   all of whose entries satisfy the sort ([rsat]: each field present, and the entries a
+   presence marks absent aside).  [KR] already says it, so [DrowW] adds no premise on the
+   substitution. *)
+Definition NQRowImg (D DT : denv) (S : sub) : Prop :=
+  forall r, NQ (rk_sort (drk D r)) -> rsat DT (rk_sort (drk D r)) (sR S r).
+
+Lemma KR_NQRowImg : forall D DT S, KR D DT S -> NQRowImg D DT S.
+Proof. intros D DT S [_ Hr] r _. exact (proj1 (Hr r)). Qed.
+
+Lemma Drow_split : forall D, Drow D <-> DrowW D /\ NR D.
+Proof.
+  intros D. split.
+  - intros H. split; intros r; specialize (H r).
+    + destruct H as [E|E]; rewrite E; [ left | right; left ]; reflexivity.
+    + destruct H as [E|E]; rewrite E; intros [F|F]; discriminate F.
+  - intros [Hw Hn] r. destruct (Hw r) as [E|[E|E]]; [ left; exact E | right; exact E | ].
+    exfalso. exact (Hn r E).
+Qed.
+
+Lemma DrowW_rupd : forall D a K, DrowW D -> RowSort (rk_sort K) -> DrowW (rupd D a K).
+Proof.
+  intros D a K Hr Hk q. cbn [rupd drk]. destruct (Atom.eq_dec q a); [ exact Hk | apply Hr ].
+Qed.
+
+Lemma NR_rupd : forall D a K, NR D -> ~ NQ (rk_sort K) -> NR (rupd D a K).
+Proof.
+  intros D a K Hr Hk q. cbn [rupd drk]. destruct (Atom.eq_dec q a); [ exact Hk | apply Hr ].
+Qed.
+
+Lemma DrowW_join : forall D r q, DrowW D -> RowSort (rk_sort (rk_join (drk D r) (drk D q))).
+Proof.
+  intros D r q Hr. unfold rk_join. cbn [rk_sort].
+  destruct (finer_b (rk_sort (drk D r)) (rk_sort (drk D q))); apply Hr.
+Qed.
+
+Lemma NR_join : forall D r q, NR D -> ~ NQ (rk_sort (rk_join (drk D r) (drk D q))).
+Proof.
+  intros D r q Hr. unfold rk_join. cbn [rk_sort].
+  destruct (finer_b (rk_sort (drk D r)) (rk_sort (drk D q))); apply Hr.
+Qed.
+
 Lemma push_sort_sorts : forall l D k n sp D' n',
   push_sort D k l n = (sp, D', n') -> forall y, D' y = D y \/ D' y = k.
 Proof.
@@ -136,6 +189,40 @@ Proof.
       destruct (push_sort_r (rupd D (ea n) (RK k (rk_lacks (drk D b)))) k l (S n))
         as [[s1 D1] n1] eqn:E.
       inversion H; subst. exact (IH _ _ _ _ _ _ E (Drow_rupd D (ea n) (RK k (rk_lacks (drk D b))) Hd Hk) Hk).
+Qed.
+
+Lemma push_sort_drowW : forall l D k n sp D' n',
+  push_sort D k l n = (sp, D', n') -> DrowW D -> NR D -> DrowW D' /\ NR D'.
+Proof.
+  intros l D k n sp D' n' H Hd Hn. unfold DrowW, NR. rewrite (push_sort_drk _ _ _ _ _ _ _ H). exact (conj Hd Hn).
+Qed.
+
+Lemma push_sort_r_drowW : forall l D k n sr D' n',
+  push_sort_r D k l n = (sr, D', n') -> DrowW D -> RowSort k -> DrowW D'.
+Proof.
+  induction l as [|b l IH]; intros D k n sr D' n' H Hd Hk; cbn [push_sort_r] in H.
+  - inversion H; subst. exact Hd.
+  - destruct (finer_b (rk_sort (drk D b)) k).
+    + exact (IH _ _ _ _ _ _ H Hd Hk).
+    + destruct (finer_b k (rk_sort (drk D b))); [ | exact (IH _ _ _ _ _ _ H Hd Hk) ].
+      destruct (push_sort_r (rupd D (ea n) (RK k (rk_lacks (drk D b)))) k l (S n))
+        as [[s1 D1] n1] eqn:E.
+      inversion H; subst.
+      exact (IH _ _ _ _ _ _ E (DrowW_rupd D (ea n) (RK k (rk_lacks (drk D b))) Hd Hk) Hk).
+Qed.
+
+Lemma push_sort_r_NR : forall l D k n sr D' n',
+  push_sort_r D k l n = (sr, D', n') -> NR D -> ~ NQ k -> NR D'.
+Proof.
+  induction l as [|b l IH]; intros D k n sr D' n' H Hd Hk; cbn [push_sort_r] in H.
+  - inversion H; subst. exact Hd.
+  - destruct (finer_b (rk_sort (drk D b)) k).
+    + exact (IH _ _ _ _ _ _ H Hd Hk).
+    + destruct (finer_b k (rk_sort (drk D b))); [ | exact (IH _ _ _ _ _ _ H Hd Hk) ].
+      destruct (push_sort_r (rupd D (ea n) (RK k (rk_lacks (drk D b)))) k l (S n))
+        as [[s1 D1] n1] eqn:E.
+      inversion H; subst.
+      exact (IH _ _ _ _ _ _ E (NR_rupd D (ea n) (RK k (rk_lacks (drk D b))) Hd Hk) Hk).
 Qed.
 
 (* [push_sort] leaves a variable whose sort is already as fine as [k] where it is, and
@@ -1074,9 +1161,53 @@ Qed.
 
 (* ---- rewriting a row to present a label ---- *)
 
-(* What [rewrite_row] does to the type variables and the supply, with every sort [Any]:
-   nothing to the type variables, and either nothing to the row variables or one row
-   variable bound to an entry of fresh variables; or the entry it presents is absent. *)
+(* What [rewrite_row] does to the type variables and the supply: nothing to the type
+   variables, and either nothing to the row variables or one row variable bound to an
+   entry of fresh variables; or the entry it presents is absent.  At a row variable of
+   an [NQ] sort the fresh field variable takes that sort, so the [NQ] atoms of [D0] are
+   those of [D] when no row variable has an [NQ] sort ([NR]). *)
+Lemma rw_shapeW : forall l av R D n P' T' R' s0 D0 n1, DrowW D ->
+  rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) ->
+  n <= n1 /\ DrowW D0 /\ (NR D -> NR D0) /\ (NR D -> forall y, NQ (D0 y) -> NQ (D y)) /\
+  (P' = typ_Bool \/ s0 = sid \/
+   exists r, r `in` frv_row R /\ P' = typ_Var (ea n) /\ T' = typ_Var (ea (S n)) /\
+     n1 = n + 3 /\
+     s0 = sbR r (row_Maybe l (typ_Var (ea n)) (typ_Var (ea (S n))) (row_Var (ea (n + 2))))).
+Proof.
+  intros l av R. induction R as [ | r | l' T R IH | l' P T R IH ]; intros D n P' T' R' s0 D0 n1 HD E;
+    cbn [rewrite_row] in E.
+  - inversion E; subst. refine (conj _ (conj HD (conj (fun H => H) (conj (fun _ y H => H) (or_introl eq_refl))))). lia.
+  - destruct (AtomSetImpl.mem r av); [ discriminate | ]. cbn zeta in E.
+    pose proof (HD r) as Hrs.
+    destruct (rk_lacks (drk D r) l) eqn:Hl; inversion E; subst.
+    + refine (conj _ (conj _ (conj _ (conj _ (or_introl eq_refl))))).
+      * lia.
+      * apply DrowW_rupd; [ exact HD | exact Hrs ].
+      * intros HN. apply NR_rupd; [ exact HN | exact (HN r) ].
+      * intros _ y H. exact H.
+    + refine (conj _ (conj _ (conj _ (conj _ (or_intror (or_intror (ex_intro _ r (conj _ (conj eq_refl (conj eq_refl (conj eq_refl eq_refl))))))))))).
+      * lia.
+      * apply DrowW_rupd; [ intros q; cbn [upd drk]; apply HD | exact Hrs ].
+      * intros HN. apply NR_rupd; [ intros q; cbn [upd drk]; apply HN | exact (HN r) ].
+      * intros HN y H. cbn [rupd upd dsort] in H. destruct (Atom.eq_dec y (ea (S n))) as [->|Hne].
+        -- exfalso. exact (HN r H).
+        -- exact H.
+      * simpl. fsetdec.
+  - destruct (Nat.eqb l l'); [ inversion E; subst; exact (conj (le_n _) (conj HD (conj (fun H => H) (conj (fun _ y H => H) (or_intror (or_introl eq_refl)))))) | ].
+    destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate ].
+    inversion E; subst. destruct (IH _ _ _ _ _ _ _ _ HD E1) as (H1 & H2 & H2n & H2' & H3).
+    refine (conj H1 (conj H2 (conj H2n (conj H2' _)))).
+    destruct H3 as [H3|[H3|(r & Hr & H3)]]; [ left; exact H3 | right; left; exact H3 | right; right ].
+    exists r. split; [ simpl; fsetdec | exact H3 ].
+  - destruct (Nat.eqb l l'); [ inversion E; subst; exact (conj (le_n _) (conj HD (conj (fun H => H) (conj (fun _ y H => H) (or_intror (or_introl eq_refl)))))) | ].
+    destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate ].
+    inversion E; subst. destruct (IH _ _ _ _ _ _ _ _ HD E1) as (H1 & H2 & H2n & H2' & H3).
+    refine (conj H1 (conj H2 (conj H2n (conj H2' _)))).
+    destruct H3 as [H3|[H3|(r & Hr & H3)]]; [ left; exact H3 | right; left; exact H3 | right; right ].
+    exists r. split; [ simpl; fsetdec | exact H3 ].
+Qed.
+
+(* The case [rw_shapeW] reads at the sorts [Drow] keeps: every row sort [Any] or [Eq]. *)
 Lemma rw_shape : forall l av R D n P' T' R' s0 D0 n1, Drow D ->
   rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) ->
   n <= n1 /\ Drow D0 /\ (forall y, NQ (D0 y) -> NQ (D y)) /\
@@ -1085,36 +1216,11 @@ Lemma rw_shape : forall l av R D n P' T' R' s0 D0 n1, Drow D ->
      n1 = n + 3 /\
      s0 = sbR r (row_Maybe l (typ_Var (ea n)) (typ_Var (ea (S n))) (row_Var (ea (n + 2))))).
 Proof.
-  intros l av R. induction R as [ | r | l' T R IH | l' P T R IH ]; intros D n P' T' R' s0 D0 n1 HD E;
-    cbn [rewrite_row] in E.
-  - inversion E; subst. refine (conj _ (conj HD (conj (fun y H => H) (or_introl eq_refl)))). lia.
-  - destruct (AtomSetImpl.mem r av); [ discriminate | ]. cbn zeta in E.
-    pose proof (HD r) as Hrs.
-    destruct (rk_lacks (drk D r) l) eqn:Hl; inversion E; subst.
-    + refine (conj _ (conj _ (conj _ (or_introl eq_refl)))).
-      * lia.
-      * apply Drow_rupd; [ exact HD | exact Hrs ].
-      * intros y H. exact H.
-    + refine (conj _ (conj _ (conj _ (or_intror (or_intror (ex_intro _ r (conj _ (conj eq_refl (conj eq_refl (conj eq_refl eq_refl)))))))))).
-      * lia.
-      * apply Drow_rupd; [ intros q; cbn [upd drk]; apply HD | exact Hrs ].
-      * intros y H. cbn [rupd upd dsort] in H. destruct (Atom.eq_dec y (ea (S n))) as [->|Hne].
-        -- destruct Hrs as [E1|E1]; rewrite E1 in H; destruct H as [Ez|Ez]; discriminate Ez.
-        -- exact H.
-      * simpl. fsetdec.
-  - destruct (Nat.eqb l l'); [ inversion E; subst; exact (conj (le_n _) (conj HD (conj (fun y H => H) (or_intror (or_introl eq_refl))))) | ].
-    destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate ].
-    inversion E; subst. destruct (IH _ _ _ _ _ _ _ _ HD E1) as (H1 & H2 & H2' & H3).
-    refine (conj H1 (conj H2 (conj H2' _))).
-    destruct H3 as [H3|[H3|(r & Hr & H3)]]; [ left; exact H3 | right; left; exact H3 | right; right ].
-    exists r. split; [ simpl; fsetdec | exact H3 ].
-  - destruct (Nat.eqb l l'); [ inversion E; subst; exact (conj (le_n _) (conj HD (conj (fun y H => H) (or_intror (or_introl eq_refl))))) | ].
-    destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate ].
-    inversion E; subst. destruct (IH _ _ _ _ _ _ _ _ HD E1) as (H1 & H2 & H2' & H3).
-    refine (conj H1 (conj H2 (conj H2' _))).
-    destruct H3 as [H3|[H3|(r & Hr & H3)]]; [ left; exact H3 | right; left; exact H3 | right; right ].
-    exists r. split; [ simpl; fsetdec | exact H3 ].
+  intros l av R D n P' T' R' s0 D0 n1 HD E. apply Drow_split in HD as [Hw Hn].
+  destruct (rw_shapeW l av R D n P' T' R' s0 D0 n1 Hw E) as (H1 & H2 & H3 & H4 & H5).
+  exact (conj H1 (conj (proj2 (Drow_split D0) (conj H2 (H3 Hn))) (conj (H4 Hn) H5))).
 Qed.
+
 
 Lemma atT_var : forall n m, m < n -> atT n (typ_Var (ea m)).
 Proof.

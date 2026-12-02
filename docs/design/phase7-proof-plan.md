@@ -2747,13 +2747,32 @@ side is `GoatInferPresence.v`: `presence_not_live` and `push_sort_leaves_presenc
 a sort onto holds no presence variable and that `push_sort` leaves such a variable alone (atoms are opaque, so
 `bind_prop0` cannot be evaluated on the witness). The headline list stays at 34.
 
+*As built (stage 7.10d; `GoatCompleteRfRows.v`, `GoatCompleteBindA.v`, `GoatCompleteSchQ.v`).* Finding 2 of the #720 note, as
+far as it can go without finding 1. `Drow` is the conjunction of two things, and `Drow_split` says so:
+`DrowW D` (every row variable's sort is `Any`, `Eq`, `Numeric` or `Quot`, which `RowSort` names) and `NR D` (no row
+variable has an `NQ` sort). The first is the widening, and the lemma layer is now stated at it: `DrowW_rupd`,
+`DrowW_join`, `push_sort_drowW`, `push_sort_r_drowW` (any `RowSort k`), `rw_shapeW` and `rw_shapeAW` (the `rk_join`
+and `rewrite_row` cases), and `RowSortsW` for a scheme's quantified rows. The invariant on images is `NQRowImg`: a row
+variable of sort `Numeric` or `Quot` is sent to a row that satisfies the sort (`rsat`: every present field does), and
+`KR_NQRowImg` shows `KR` already gives it, so the widening adds no premise on the substitution. What stays narrow, and
+why: `NR`. The only place a row's sort becomes the sort of something else is `rewrite_row` at a row variable that does
+not lack the label, which gives the fresh field variable the row's sort (`upd D (ea (S n)) (rk_sort K)`); with an `NQ`
+row that variable is an `NQ` atom, and `NN` then asks an image for it that nothing supplies. So `rw_shapeW`'s `NQ`
+clause and its preservation of `NR` both read `NR D`, and `rw_shape`, `rw_shapeA` (the statements the three consumers in
+`GoatCompleteRfRows.v`, `GoatCompleteArmA.v` and `GoatCompleteBindA.v` use) are corollaries at `Drow`. The chains
+(`SemG`, `SemC`, `Dsrt`, `instQ`) keep `Drow` and `RowSorts` for that reason; `RowSorts_split` splits the scheme side
+the same way. Widening them is not a separate step: it is finding 1, because dropping `NR` from `Dsrt` is the same
+change as giving the fresh `NQ` field atoms an image invariant in `NN`. Checked against Rust: `constrain_row` puts
+`kind` on a row variable with `add_kind` and on each field type with `constrain_kind`, and never on a presence, as
+`rewrite_row` does. No Rust change. The headline list stays at 34.
+
 **What is left of statement A**, in order, with rough sizes (lines of Coq; the 7.9d to 7.9i stages ran 100 to 450 lines
 a file):
 
 | Item | What it needs | Size |
 | --- | --- | ---: |
 | Spread, `Bool` presence and absent entries | The paused absent-entry line (epic #741, P4 #756): `T_Spread`, `T_SpreadL`, `teqD`'s erasure steps, `row_Maybe` in the fragment (`pf`, `PQ`, `instQ`'s `PresI`), and the 7.8l hypotheses (`side_blocks_absent` and the others) | 3,000 or more |
-| Arithmetic on a record (#720) | The unifier sends a `Numeric` or `Quot` atom to a record and pushes the sort onto its fields; `NoRecordArith` and `NNI` go. Finding 3 of the note below is fixed (W no longer sorts a presence variable); findings 1 and 2 remain | 1,200 or more |
+| Arithmetic on a record (#720) | The unifier sends a `Numeric` or `Quot` atom to a record and pushes the sort onto its fields; `NoRecordArith` and `NNI` go. Finding 3 of the note below is fixed (W no longer sorts a presence variable); finding 2 is done as a lemma layer (stage 7.10d) and what stays narrow is `NR`, which is finding 1: `NN` and `NR` have to go together, with an image invariant for the fresh `NQ` field atoms | 1,200 or more |
 | `letrec` (`T_Letrec`) | Done in stage 7.10a (below) | done |
 | Methods and objects (`T_Obj`, `meths_shared`) | Done in stage 7.10b as far as the fragment goes: every object literal needs `mu`, so the rest is statement B (below) | done |
 | Knots, coercions, statement B | `fold`, `unfold`, `mu`, `coerce_dec`, `unify_grp` against `T_Letrec`, and the object literal (`tie_obj` against `meths_shared`) (section 6) | 2,500 to 3,500 |
