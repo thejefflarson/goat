@@ -4861,7 +4861,11 @@ impl Inferer {
         receiver: TypeVar,
         span: Span,
     ) -> Vec<Ty> {
-        let def = self.self_defs.get(&receiver).cloned().expect("a receiver under inference");
+        let def = self
+            .self_defs
+            .get(&receiver)
+            .cloned()
+            .expect("a receiver under inference");
         if !self.within_unfold_budget(&def) || tys.iter().any(|ty| !self.within_unfold_budget(ty)) {
             return self.abandon_receiver(receiver, slots, span);
         }
@@ -4957,7 +4961,14 @@ impl Inferer {
         }
         let copy = Ty::Record(row);
         match receiver {
-            Some(var) if self.self_defs.get(&var).is_some_and(|def| self.resolve(def) == self.resolve(&copy)) => Ty::Var(var),
+            Some(var)
+                if self
+                    .self_defs
+                    .get(&var)
+                    .is_some_and(|def| self.resolve(def) == self.resolve(&copy)) =>
+            {
+                Ty::Var(var)
+            }
             _ => copy,
         }
     }
