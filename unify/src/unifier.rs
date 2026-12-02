@@ -1178,7 +1178,10 @@ impl Unifier {
     /// function is called for any pair that leaves it.
     fn unify_ty(&mut self, a: &Ty, b: &Ty, span: Span) {
         let mut store = std::mem::take(&mut self.store);
-        let mut rest = Rest { unifier: self, span };
+        let mut rest = Rest {
+            unifier: self,
+            span,
+        };
         plain::unify_plain(&mut store, &mut rest, a, b, PLAIN_FUEL);
         self.store = store;
     }

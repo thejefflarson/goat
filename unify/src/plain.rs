@@ -409,10 +409,7 @@ proof fn lemma_eqv_ext(s: &Store, s2: &Store, a: Typ, b: Typ, n: nat)
 
 /// Whether the head shows a constructor the plain fragment leaves to the rest of the unifier.
 pub open spec fn outside(t: Ty) -> bool {
-    match t {
-        Ty::Rec(..) | Ty::Record(..) | Ty::Variant(..) => true,
-        _ => false,
-    }
+    matches!(t, Ty::Rec(..) | Ty::Record(..) | Ty::Variant(..))
 }
 
 /// What the result of a function type reads as.
@@ -724,10 +721,7 @@ fn is_outside(t: &Ty) -> (r: bool)
     ensures
         r == outside(*t),
 {
-    match t {
-        Ty::Rec(..) | Ty::Record(..) | Ty::Variant(..) => true,
-        _ => false,
-    }
+    matches!(t, Ty::Rec(..) | Ty::Record(..) | Ty::Variant(..))
 }
 
 /// Every variable bound between `old` and `new` had sort `Any` in `old`.
@@ -808,11 +802,11 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         return Run { clean: false, plain: false };
     }
     let a_ref: &Ty = match &ha {
-        Head::Shared(rc) => &**rc,
+        Head::Shared(rc) => rc,
         _ => a,
     };
     let b_ref: &Ty = match &hb {
-        Head::Shared(rc) => &**rc,
+        Head::Shared(rc) => rc,
         _ => b,
     };
     proof {
@@ -839,8 +833,8 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         assert(typ_below(typ_of(*q), s0.limit()));
         lemma_good_refl(&s0);
     }
-    if let (Ty::Var(x), Ty::Var(y)) = (p, q) {
-        if *x == *y {
+    match (p, q) {
+        (Ty::Var(x), Ty::Var(y)) if *x == *y => {
             proof {
                 assert(typ_of(*p) == typ_of(*q));
                 lemma_sound_of_res_eq(&s0, tp, tq);
@@ -849,7 +843,8 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 }
             }
             return Run { clean: true, plain: true };
-        }
+        },
+        _ => {},
     }
     let (x, t): (TypeVar, &Ty) = match p {
         Ty::Var(x) => (*x, q),
@@ -990,7 +985,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 lemma_typ_below_mono(ret_typ(*p), s0.limit(), s.limit());
                 lemma_typ_below_mono(ret_typ(*q), s0.limit(), s.limit());
             }
-            let c = unify_plain(s, out, &**r, &**q2, fuel - 1);
+            let c = unify_plain(s, out, r, q2, fuel - 1);
             proof {
                 if run.plain && c.plain {
                     lemma_good_trans(&s0, &s_prev, s);
