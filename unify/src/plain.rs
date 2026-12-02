@@ -816,6 +816,281 @@ proof fn lemma_apply_res(sg: Subst, s: &Store, t: Typ, r: Typ)
     lemma_apply_res_k(sg, s, t, k);
 }
 
+/// `x` does not show in `u` as a variable, through functions.
+pub open spec fn leaf_free(u: Typ, x: u32) -> bool
+    decreases u,
+{
+    match u {
+        Typ::Var(y) => y != x,
+        Typ::Func(us, r) => (forall|i: int|
+            0 <= i < us.len() ==> leaf_free(#[trigger] us[i], x)) && leaf_free(*r, x),
+        _ => true,
+    }
+}
+
+/// `x` is not a variable that any finite reading of `t` ends in.
+pub open spec fn occ_free(s: &Store, x: u32, t: Typ) -> bool {
+    forall|u: Typ, n: nat| #[trigger] reads(s, t, u, n) ==> leaf_free(u, x)
+}
+
+/// `t` reads as some finite type.
+pub open spec fn has_reading(s: &Store, t: Typ) -> bool {
+    exists|n: nat, u: Typ| reads(s, t, u, n)
+}
+
+/// Every type reads as a finite type: no chain of bindings is endless and no type contains
+/// itself.
+pub open spec fn fin(s: &Store) -> bool {
+    forall|t: Typ| #[trigger] has_reading(s, t)
+}
+
+proof fn lemma_reads_mono(s: &Store, t: Typ, u: Typ, n: nat, m: nat)
+    requires
+        reads(s, t, u, n),
+        n <= m,
+    ensures
+        reads(s, t, u, m),
+    decreases n, 1nat,
+{
+    reveal_with_fuel(reads, 2);
+    if let (Some(Typ::Func(xs, r)), Typ::Func(us, ur)) = (res(s, t), u) {
+        lemma_reads_args_mono(s, xs, us, (n - 1) as nat, (m - 1) as nat);
+        lemma_reads_mono(s, *r, *ur, (n - 1) as nat, (m - 1) as nat);
+    }
+}
+
+proof fn lemma_reads_args_mono(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat, m: nat)
+    requires
+        reads_args(s, xs, us, n),
+        n <= m,
+    ensures
+        reads_args(s, xs, us, m),
+    decreases n, 2nat, xs.len(),
+{
+    reveal_with_fuel(reads_args, 2);
+    if xs.len() > 0 {
+        lemma_reads_mono(s, xs[0], us[0], n, m);
+        lemma_reads_args_mono(s, xs.drop_first(), us.drop_first(), n, m);
+    }
+}
+
+proof fn lemma_reads_args_at(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat, i: int)
+    requires
+        reads_args(s, xs, us, n),
+        0 <= i < xs.len(),
+    ensures
+        us.len() == xs.len(),
+        reads(s, xs[i], us[i], n),
+    decreases xs.len(),
+{
+    reveal_with_fuel(reads_args, 2);
+    if i > 0 {
+        lemma_reads_args_at(s, xs.drop_first(), us.drop_first(), n, i - 1);
+    }
+}
+
+proof fn lemma_reads_args_all(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat)
+    requires
+        xs.len() == us.len(),
+        forall|i: int| 0 <= i < xs.len() ==> #[trigger] reads(s, xs[i], us[i], n),
+    ensures
+        reads_args(s, xs, us, n),
+    decreases xs.len(),
+{
+    reveal_with_fuel(reads_args, 2);
+    if xs.len() > 0 {
+        assert forall|i: int|
+            0 <= i < xs.drop_first().len() implies #[trigger] reads(
+            s,
+            xs.drop_first()[i],
+            us.drop_first()[i],
+            n,
+        ) by {
+            assert(xs.drop_first()[i] == xs[i + 1]);
+            assert(us.drop_first()[i] == us[i + 1]);
+            assert(reads(s, xs[i + 1], us[i + 1], n));
+        }
+        assert(reads(s, xs[0], us[0], n));
+        lemma_reads_args_all(s, xs.drop_first(), us.drop_first(), n);
+    }
+}
+
+/// Two types that read to the same head read the same.
+proof fn lemma_reads_of_res_eq(s: &Store, t: Typ, t2: Typ, u: Typ, n: nat)
+    requires
+        res(s, t) == res(s, t2),
+        reads(s, t2, u, n),
+    ensures
+        reads(s, t, u, n),
+{
+    reveal_with_fuel(reads, 2);
+}
+
+/// A finite reading that does not end in `x` is the same once `x` is bound, if `x` was not.
+proof fn lemma_reads_bind(s: &Store, s2: &Store, x: u32, t: Typ, u: Typ, n: nat)
+    requires
+        extends(s, s2),
+        bound(s, x) is None,
+        forall|v: u32| v != x ==> #[trigger] bound(s2, v) == bound(s, v),
+        reads(s, t, u, n),
+        leaf_free(u, x),
+    ensures
+        reads(s2, t, u, n),
+    decreases n, 1nat,
+{
+    reveal_with_fuel(reads, 2);
+    let r = res(s, t)->Some_0;
+    lemma_res_ext(s, s2, t, r);
+    lemma_res_stuck(s, t, r);
+    if r is Var {
+        assert(r->Var_0 != x);
+    }
+    lemma_res_of_stuck(s2, r);
+    if let (Typ::Func(xs, rr), Typ::Func(us, ur)) = (r, u) {
+        assert(u == Typ::Func(us, ur));
+        lemma_reads_args_bind(s, s2, x, xs, us, (n - 1) as nat);
+        lemma_reads_bind(s, s2, x, *rr, *ur, (n - 1) as nat);
+    }
+}
+
+proof fn lemma_reads_args_bind(s: &Store, s2: &Store, x: u32, xs: Seq<Typ>, us: Seq<Typ>, n: nat)
+    requires
+        extends(s, s2),
+        bound(s, x) is None,
+        forall|v: u32| v != x ==> #[trigger] bound(s2, v) == bound(s, v),
+        reads_args(s, xs, us, n),
+        forall|i: int| 0 <= i < us.len() ==> leaf_free(#[trigger] us[i], x),
+    ensures
+        reads_args(s2, xs, us, n),
+    decreases n, 2nat, xs.len(),
+{
+    assert forall|i: int| 0 <= i < xs.len() implies #[trigger] reads(s2, xs[i], us[i], n) by {
+        lemma_reads_args_at(s, xs, us, n, i);
+        lemma_reads_bind(s, s2, x, xs[i], us[i], n);
+    }
+    lemma_reads_args_all(s2, xs, us, n);
+}
+
+/// `new` differs from `old` in the one variable `x`, which `old` left unbound.
+pub open spec fn rebinds(old: &Store, new: &Store, x: u32) -> bool {
+    &&& bound(old, x) is None
+    &&& forall|v: u32| v != x ==> #[trigger] bound(new, v) == bound(old, v)
+}
+
+proof fn lemma_rebinds_extends(old: &Store, new: &Store, x: u32)
+    requires
+        rebinds(old, new, x),
+    ensures
+        extends(old, new),
+{
+}
+
+proof fn lemma_fin_args(
+    s: &Store,
+    s2: &Store,
+    x: u32,
+    tt: Typ,
+    xs: Seq<Typ>,
+    us: Seq<Typ>,
+    n: nat,
+)
+    requires
+        fin(s),
+        rebinds(s, s2, x),
+        bound(s2, x) == Some(tt),
+        occ_free(s, x, tt),
+        reads_args(s, xs, us, n),
+    ensures
+        exists|m: nat, vs: Seq<Typ>| reads_args(s2, xs, vs, m),
+    decreases n, 2nat, xs.len(),
+{
+    reveal_with_fuel(reads_args, 2);
+    if xs.len() == 0 {
+        assert(reads_args(s2, xs, Seq::<Typ>::empty(), 0nat));
+    } else {
+        lemma_reads_args_at(s, xs, us, n, 0);
+        lemma_fin_reads(s, s2, x, tt, xs[0], us[0], n);
+        let (m1, v1) = choose|m: nat, v: Typ| reads(s2, xs[0], v, m);
+        lemma_fin_args(s, s2, x, tt, xs.drop_first(), us.drop_first(), n);
+        let (m2, vt) = choose|m: nat, vs: Seq<Typ>| reads_args(s2, xs.drop_first(), vs, m);
+        let m = if m1 > m2 {
+            m1
+        } else {
+            m2
+        };
+        lemma_reads_mono(s2, xs[0], v1, m1, m);
+        lemma_reads_args_mono(s2, xs.drop_first(), vt, m2, m);
+        let vs = seq![v1].add(vt);
+        assert(vs.drop_first() =~= vt);
+        assert(vs[0] == v1);
+        assert(reads_args(s2, xs, vs, m));
+    }
+}
+
+/// A finite reading of `t` before `x` is bound gives a finite reading after, if no finite
+/// reading of the type `x` is bound to ends in `x`.
+proof fn lemma_fin_reads(s: &Store, s2: &Store, x: u32, tt: Typ, t: Typ, u: Typ, n: nat)
+    requires
+        fin(s),
+        rebinds(s, s2, x),
+        bound(s2, x) == Some(tt),
+        occ_free(s, x, tt),
+        reads(s, t, u, n),
+    ensures
+        has_reading(s2, t),
+    decreases n, 1nat,
+{
+    reveal_with_fuel(reads, 2);
+    lemma_rebinds_extends(s, s2, x);
+    let r = res(s, t)->Some_0;
+    lemma_res_ext(s, s2, t, r);
+    lemma_res_stuck(s, t, r);
+    if r == Typ::Var(x) {
+        lemma_res_step(s2, x, tt);
+        assert(has_reading(s, tt));
+        let (k, ut) = choose|k: nat, ut: Typ| reads(s, tt, ut, k);
+        assert(leaf_free(ut, x));
+        lemma_reads_bind(s, s2, x, tt, ut, k);
+        lemma_reads_of_res_eq(s2, t, tt, ut, k);
+        assert(reads(s2, t, ut, k));
+    } else {
+        lemma_res_of_stuck(s2, r);
+        if let (Typ::Func(xs, rr), Typ::Func(us, ur)) = (r, u) {
+            lemma_fin_args(s, s2, x, tt, xs, us, (n - 1) as nat);
+            lemma_fin_reads(s, s2, x, tt, *rr, *ur, (n - 1) as nat);
+            let (m1, vs) = choose|m: nat, vs: Seq<Typ>| reads_args(s2, xs, vs, m);
+            let (m2, vr) = choose|m: nat, v: Typ| reads(s2, *rr, v, m);
+            let m = if m1 > m2 {
+                m1
+            } else {
+                m2
+            };
+            lemma_reads_args_mono(s2, xs, vs, m1, m);
+            lemma_reads_mono(s2, *rr, vr, m2, m);
+            assert(reads(s2, t, Typ::Func(vs, Box::new(vr)), m + 1));
+        } else {
+            assert(reads(s2, t, r, 0nat));
+        }
+    }
+}
+
+/// Binding a variable to a type that does not contain it keeps every type finite.
+proof fn lemma_fin_bind(s: &Store, s2: &Store, x: u32, tt: Typ)
+    requires
+        fin(s),
+        rebinds(s, s2, x),
+        bound(s2, x) == Some(tt),
+        occ_free(s, x, tt),
+    ensures
+        fin(s2),
+{
+    assert forall|t: Typ| #[trigger] has_reading(s2, t) by {
+        assert(has_reading(s, t));
+        let (n, u) = choose|n: nat, u: Typ| reads(s, t, u, n);
+        lemma_fin_reads(s, s2, x, tt, t, u, n);
+    }
+}
+
 /// What a plain call leaves behind: the substitution only grew, no kind changed, no id was
 /// handed out, and the variables it bound had no kinds.
 pub open spec fn good(old: &Store, new: &Store) -> bool {
