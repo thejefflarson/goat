@@ -224,7 +224,7 @@ impl Deref for Head<'_> {
 /// A budget ran out, and the error is reported.
 pub struct Spent;
 
-/// How [`Inferer::unify_row`] sees past the front of a row.
+/// How [`Unifier::unify_row`] sees past the front of a row.
 pub enum Peel<'r> {
     Done,
     Bound(Rc<Row>),
@@ -1533,7 +1533,7 @@ impl Unifier {
         }
     }
 
-    /// [`Self::surface`] on a row that is within [`MAX_UNFOLDED_TERMS`], for
+    /// [`Self::surface`] on a row that is within [`crate::budget::MAX_UNFOLDED_TERMS`], for
     /// surfacing resolves the whole row.
     fn surface_bounded(
         &mut self,
@@ -1688,7 +1688,7 @@ impl Unifier {
     /// grown with a fresh field, present unless `optional`; a closed row
     /// missing the label yields `None`. Fields ahead of `label` keep their
     /// position and their presence. The recursion is as deep as the row is
-    /// long, which [`MAX_TYPE_TERMS`] caps: every row grows by one inferred
+    /// long, which [`crate::budget::MAX_TYPE_TERMS`] caps: every row grows by one inferred
     /// expression at a time and each is checked.
     fn surface(&mut self, label: &str, row: &Row, optional: bool) -> Option<(Ty, Ty, Ty, Row)> {
         let resolved = self.resolve_spine(row);
@@ -2190,7 +2190,7 @@ impl Unifier {
     }
 
     /// Whether `ty`, followed through the substitution, has at most
-    /// [`MAX_TYPE_TERMS`] terms and nests at most [`MAX_TYPE_DEPTH`] deep.
+    /// [`crate::budget::MAX_TYPE_TERMS`] terms and nests at most [`crate::budget::MAX_TYPE_DEPTH`] deep.
     /// Counting stops once the budget is spent, so the cost is bounded however
     /// large the type is.
     pub fn within_term_budget(&self, ty: &Ty) -> bool {

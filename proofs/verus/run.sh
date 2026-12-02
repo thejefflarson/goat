@@ -10,4 +10,4 @@ Linux-aarch64 | Linux-arm64) platform=arm64-linux ;;
 *) platform=x86-linux ;;
 esac
 verus=${VERUS_HOME:-$here/../../verus-toolchain}/verus-$platform/verus
-RUSTUP_TOOLCHAIN=$VERUS_RUSTC exec "$verus" --crate-type=lib "$here/../../unify/src/lib.rs" "$@"
+RUSTUP_TOOLCHAIN=$VERUS_RUSTC exec "$verus" --crate-type=lib --edition=2024 "$here/../../unify/src/lib.rs" "$@"

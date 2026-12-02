@@ -22,9 +22,9 @@
 //! (`Link(1, rest)` where `rest` is the same list type). Binding a variable to
 //! a type that mentions it then records a [`Ty::Rec`] instead of failing the
 //! occurs check; any other cycle (`f(f)`) stays an error. The substitution
-//! itself stays acyclic, so [`Inferer::resolve`] terminates structurally;
+//! itself stays acyclic, so `Unifier::resolve` terminates structurally;
 //! unification of two recursive types terminates through the assumed-equal set
-//! on [`Inferer::unify_ty`].
+//! on `Unifier::unify_ty`.
 
 use crate::captures::for_each_node;
 use crate::error::{ErrorKind, GoatError, Label};
