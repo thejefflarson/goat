@@ -172,6 +172,38 @@ pub struct Marks {
     pub row_kinds: Trail,
 }
 
+/// The labels of `from`, together with those of `into`, or `None` when `from` has no label.
+#[verifier::external_body]
+fn merge_labels(from: &BTreeSet<String>, into: Option<&BTreeSet<String>>) -> (r: Option<
+    BTreeSet<String>,
+>)
+    ensures
+        match r {
+            None => forall|l: String| !from@.contains(l),
+            Some(m) => forall|l: String|
+                #[trigger] m@.contains(l) <==> (from@.contains(l) || (into is Some
+                    && into->Some_0@.contains(l))),
+        },
+{
+    if from.is_empty() {
+        return None;
+    }
+    let mut merged = from.clone();
+    if let Some(have) = into {
+        merged.extend(have.iter().cloned());
+    }
+    Some(merged)
+}
+
+/// Whether `set` holds `label`.
+#[verifier::external_body]
+fn has_label(set: &BTreeSet<String>, label: &String) -> (r: bool)
+    ensures
+        r == exists|l: String| l@ == label@ && set@.contains(l),
+{
+    set.contains(label)
+}
+
 pub struct Store {
     /// The next variable id. Ids stop at `TypeVar::MAX`, where `ids_spent` is raised once and
     /// every later variable aliases it.
@@ -330,6 +362,15 @@ impl Store {
             self.subst == other.subst,
         ensures
             forall|v: u32, h: Trail| self.typ_at(v, h) == other.typ_at(v, h),
+    {
+    }
+
+    /// Equal lacks tables read the same.
+    pub proof fn lemma_lacks_at_follows_lacks(&self, other: &Store)
+        requires
+            self.lacks == other.lacks,
+        ensures
+            forall|v: u32, h: Trail, l: Seq<char>| self.lacks_at(v, h, l) == other.lacks_at(v, h, l),
     {
     }
 
@@ -838,24 +879,81 @@ impl Store {
         r
     }
 
-    /// Whether the row variable `var` carries no kinds and lacks no label, so binding it
-    /// checks nothing.
-    pub fn row_unconstrained(&self, var: &TypeVar) -> (r: bool)
+    /// Whether the row variable `var` carries no kinds, so its sort is `Any`.
+    pub fn row_unkinded(&self, var: &TypeVar) -> (r: bool)
         requires
             self.wf(),
             self.now(),
         ensures
-            r ==> self.row_sort_at(*var, u32::MAX) == Sort::Any && self.lacks.reading_at(
-                *var,
-                u32::MAX,
-            ) is None,
+            r ==> self.row_sort_at(*var, u32::MAX) == Sort::Any,
     {
-        let r = !self.row_kinds.contains_key(var) && !self.lacks.contains_key(var);
+        let r = !self.row_kinds.contains_key(var);
         proof {
             self.row_kinds.lemma_reading_is_at_view(*var);
+        }
+        r
+    }
+
+    /// Whether the row variable `var` lacks `label`.
+    pub fn lacks_has(&self, var: &TypeVar, label: &String) -> (r: bool)
+        requires
+            self.wf(),
+            self.now(),
+        ensures
+            r == self.lacks_at(*var, u32::MAX, label@),
+    {
+        let r = match self.lacks.get(var) {
+            Some(set) => has_label(set, label),
+            None => false,
+        };
+        proof {
             self.lacks.lemma_reading_is_at_view(*var);
         }
         r
+    }
+
+    /// Makes the row variable `to` lack every label the row variable `from` lacks, as a row
+    /// variable does when it is bound to a row that ends in `to`.
+    pub fn inherit_lacks(&mut self, from: &TypeVar, to: TypeVar)
+        requires
+            old(self).wf(),
+            old(self).now(),
+            to < old(self).limit(),
+        ensures
+            final(self).wf(),
+            final(self).now(),
+            final(self).limit() == old(self).limit(),
+            final(self).subst == old(self).subst,
+            final(self).row_subst == old(self).row_subst,
+            final(self).kinds == old(self).kinds,
+            final(self).row_kinds == old(self).row_kinds,
+            forall|v: u32, l: Seq<char>|
+                #[trigger] final(self).lacks_at(v, u32::MAX, l) == (old(self).lacks_at(
+                    v,
+                    u32::MAX,
+                    l,
+                ) || (v == to && old(self).lacks_at(*from, u32::MAX, l))),
+    {
+        proof {
+            self.lacks.lemma_reading_is_at_view(*from);
+            self.lacks.lemma_reading_is_at_view(to);
+        }
+        let merged = match self.lacks.get(from) {
+            Some(set) => merge_labels(set, self.lacks.get(&to)),
+            None => None,
+        };
+        if let Some(labels) = merged {
+            self.lacks.insert(to, labels);
+            proof {
+                assert(self.lacks.reading_at(to, u32::MAX) is Some);
+                assert forall|v: u32, h: Trail| #![trigger self.lacks.reading_at(v, h)]
+                    self.lacks.reading_at(v, h) is Some implies v < self.limit() by {
+                    if h <= old(self).lacks.trail_pos() || v != to {
+                        assert(self.lacks.reading_at(v, h) == old(self).lacks.reading_at(v, h));
+                    }
+                }
+            }
+        }
     }
 
     /// Whether `var` carries no kinds, so its sort is `Any`.
