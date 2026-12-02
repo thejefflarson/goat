@@ -446,6 +446,7 @@ mod plain_fragment {
         fn escape_row(&mut self, _: &mut Store, _: &Row, _: &Row) {
             self.row_escapes += 1;
         }
+        fn note_rows(&mut self, _: bool) {}
     }
 
     fn store() -> Store {
@@ -599,19 +600,123 @@ mod plain_fragment {
     }
 
     #[test]
-    fn a_row_variable_with_lacks_or_kinds_is_left_to_the_rest_of_the_unifier() {
+    fn a_row_variable_with_kinds_is_left_to_the_rest_of_the_unifier() {
         let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
         let closed = Ty::Record(extend("x", Ty::Int, Row::Empty));
-        let lacking = |s: &mut Store| s.ban_labels(7, BTreeSet::from(["z".to_string()]));
-        let kinded = |s: &mut Store| s.set_row_kinds(7, Kinds::of(Kind::Eq));
-        for set in [&lacking as &dyn Fn(&mut Store), &kinded] {
-            let (mut s, mut p) = (store(), Probe::default());
-            set(&mut s);
-            let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
-            assert!(!run.plain);
-            assert_eq!((p.escapes, p.row_escapes), (0, 1));
-            assert_eq!(row_of(&s, 7), None);
-        }
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_row_kinds(7, Kinds::of(Kind::Eq));
+        let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
+        assert!(!run.plain);
+        assert_eq!((p.escapes, p.row_escapes), (0, 1));
+        assert_eq!(row_of(&s, 7), None);
+    }
+
+    fn ban(s: &mut Store, var: TypeVar, labels: &[&str]) {
+        s.ban_labels(var, labels.iter().map(|l| l.to_string()).collect());
+    }
+
+    fn lacked(s: &Store, var: TypeVar) -> Vec<String> {
+        s.lacks
+            .get(&var)
+            .map_or_else(Vec::new, |set| set.iter().cloned().collect())
+    }
+
+    #[test]
+    fn a_row_variable_that_lacks_a_label_binds_to_a_row_without_it() {
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let rest = extend("y", Ty::Str, Row::Empty);
+        let closed = Ty::Record(extend("x", Ty::Int, rest.clone()));
+        let (mut s, mut p) = (store(), Probe::default());
+        ban(&mut s, 7, &["z"]);
+        let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(row_of(&s, 7), Some(rest));
+    }
+
+    #[test]
+    fn a_row_variable_that_lacks_a_label_the_row_has_is_left_to_the_rest_of_the_unifier() {
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let closed = Ty::Record(extend("x", Ty::Int, extend("z", Ty::Str, Row::Empty)));
+        let (mut s, mut p) = (store(), Probe::default());
+        ban(&mut s, 7, &["z"]);
+        let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
+        assert!(!run.plain);
+        assert_eq!((p.escapes, p.row_escapes), (0, 1));
+        assert_eq!(row_of(&s, 7), None);
+        assert_eq!(lacked(&s, 7), ["z"]);
+    }
+
+    #[test]
+    fn the_tail_of_the_row_takes_the_labels_the_bound_variable_lacks() {
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let longer = Ty::Record(extend("x", Ty::Int, extend("y", Ty::Str, Row::Var(8))));
+        let (mut s, mut p) = (store(), Probe::default());
+        ban(&mut s, 7, &["z", "w"]);
+        ban(&mut s, 8, &["a"]);
+        let run = unify_plain(&mut s, &mut p, &open, &longer, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(lacked(&s, 8), ["a", "w", "z"]);
+        assert_eq!(lacked(&s, 7), ["w", "z"]);
+        assert!(row_of(&s, 7).is_some());
+    }
+
+    #[test]
+    fn a_tail_behind_a_bound_row_variable_takes_the_labels_and_a_label_behind_it_is_found() {
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let behind = Ty::Record(extend("x", Ty::Int, Row::Var(9)));
+        let (mut s, mut p) = (store(), Probe::default());
+        s.bind_row(9, Rc::new(extend("y", Ty::Str, Row::Var(8))));
+        ban(&mut s, 7, &["z"]);
+        let run = unify_plain(&mut s, &mut p, &open, &behind, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(lacked(&s, 8), ["z"]);
+        assert_eq!(lacked(&s, 9), Vec::<String>::new());
+
+        let (mut s, mut p) = (store(), Probe::default());
+        s.bind_row(9, Rc::new(extend("z", Ty::Str, Row::Var(8))));
+        ban(&mut s, 7, &["z"]);
+        let run = unify_plain(&mut s, &mut p, &open, &behind, 8);
+        assert!(!run.plain);
+        assert_eq!(p.row_escapes, 1);
+        assert_eq!(lacked(&s, 8), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_variable_that_lacks_a_label_passes_it_to_the_variable_it_meets() {
+        let (mut s, mut p) = (store(), Probe::default());
+        ban(&mut s, 7, &["z"]);
+        let a = Ty::Record(Row::Var(7));
+        let b = Ty::Record(Row::Var(8));
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(row_of(&s, 7), Some(Row::Var(8)));
+        assert_eq!(lacked(&s, 8), ["z"]);
+    }
+
+    #[test]
+    fn the_labels_pass_on_when_the_row_is_too_big_to_bind() {
+        let (mut s, mut p) = (store(), Probe::default());
+        p.row_budget = false;
+        ban(&mut s, 7, &["z"]);
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let longer = Ty::Record(extend("x", Ty::Int, Row::Var(8)));
+        let run = unify_plain(&mut s, &mut p, &open, &longer, 8);
+        assert!(run.plain && !run.clean);
+        assert_eq!(p.too_complex, 1);
+        assert_eq!(row_of(&s, 7), None);
+        assert_eq!(lacked(&s, 8), ["z"]);
+    }
+
+    #[test]
+    fn a_field_of_uncertain_presence_in_the_row_a_lacking_variable_meets_is_left_to_the_rest() {
+        let (mut s, mut p) = (store(), Probe::default());
+        ban(&mut s, 7, &["z"]);
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let uncertain = Ty::Record(extend("x", Ty::Int, maybe("y", 5, Ty::Int, Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &open, &uncertain, 8);
+        assert!(!run.plain);
+        assert_eq!(p.row_escapes, 1);
     }
 
     #[test]
@@ -889,5 +994,56 @@ mod plain_fragment {
         assert_eq!(p.too_complex, 1);
         assert!(p.bound.is_empty());
         assert!(matches!(head(&s, &Ty::Var(1)), Head::Itself));
+    }
+
+    /// A test thread has 2 MiB of stack, as the browser's worker has; a record of the longest
+    /// row the walk takes whole must not overflow it.
+    fn on_a_small_stack(work: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(work)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn long_row(fields: usize, tail: Row) -> Row {
+        (0..fields).rev().fold(tail, |rest, i| {
+            extend(&format!("f{i}"), Ty::Var(i as TypeVar), rest)
+        })
+    }
+
+    #[test]
+    fn a_thousand_field_open_record_unifies_on_a_small_stack() {
+        on_a_small_stack(|| {
+            let (mut s, mut p) = (store(), Probe::default());
+            ban(&mut s, 2_000, &["z"]);
+            let a = Ty::Record(long_row(1_000, Row::Var(2_000)));
+            let b = Ty::Record(long_row(1_000, Row::Var(2_001)));
+            let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+            assert!(run.plain && run.clean);
+            assert_eq!((p.escapes, p.row_escapes, p.entries), (0, 0, 1_000));
+            assert_eq!(lacked(&s, 2_001), ["z"]);
+        });
+    }
+
+    #[test]
+    fn a_chain_of_bound_row_variables_is_walked_on_a_small_stack() {
+        on_a_small_stack(|| {
+            let (mut s, mut p) = (store(), Probe::default());
+            let links = 1_400;
+            for i in 0..links {
+                s.bind_row(
+                    3_000 + i,
+                    Rc::new(extend("y", Ty::Int, Row::Var(3_001 + i))),
+                );
+            }
+            ban(&mut s, 7, &["z"]);
+            let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+            let chain = Ty::Record(extend("x", Ty::Int, Row::Var(3_000)));
+            let run = unify_plain(&mut s, &mut p, &open, &chain, 8);
+            assert!(run.plain && run.clean);
+            assert_eq!(lacked(&s, 3_000 + links), ["z"]);
+        });
     }
 }
