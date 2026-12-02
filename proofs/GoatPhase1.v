@@ -464,7 +464,7 @@ Proof.
     + apply Hs. apply finer_lit; discriminate.
   - intros f Hf.
     cbn [open_exp_wrt_exp open_exp_wrt_exp_rec open_fields_wrt_exp_rec].
-    apply T_Record; [ | reflexivity ]. eapply FT_cons.
+    apply T_Record; [ | reflexivity | solve_nodup ]. eapply FT_cons.
     + eapply T_App; [ | apply T_Num; [ solve_uniq | ] ].
       * apply T_Var with (s := gen nil (typ_Arrow (typ_Var ga) (typ_Var ga)) k_lit rk_triv);
           [ solve_uniq | apply binds_cons_2; reflexivity | apply inst_at_lit; exact I ].
@@ -555,7 +555,7 @@ Proof.
     + apply finer_refl.
     + simpl. apply AtomSetFacts.diff_iff. split; [ fsetdec | fsetdec ].
   - intros f Hf. cbn [open_exp_wrt_exp open_exp_wrt_exp_rec open_fields_wrt_exp_rec].
-    apply T_Record; [ | reflexivity ]. eapply FT_cons.
+    apply T_Record; [ | reflexivity | solve_nodup ]. eapply FT_cons.
     + eapply T_Bin with (A := typ_Float); [ | apply T_Dec; solve_uniq | apply sig_ring ].
       * apply T_Var with (s := gen nil (typ_Var ga) k_lit rk_triv);
           [ solve_uniq | apply binds_cons_2; reflexivity | apply inst_numeral_at; exact I ].
@@ -713,7 +713,7 @@ Example shared_numeral_types_at_float : typing d_any nil shared_numeral typ_Floa
 Proof.
   unfold shared_numeral.
   apply T_LetMono with (L := {}) (T1 := typ_Record (row_Ext 0 typ_Float row_Empty)).
-  - apply T_Record; [ | reflexivity ]. apply FT_cons; [ apply T_Num; [ solve_uniq | exact I ] | apply FT_nil; solve_uniq ].
+  - apply T_Record; [ | reflexivity | solve_nodup ]. apply FT_cons; [ apply T_Num; [ solve_uniq | exact I ] | apply FT_nil; solve_uniq ].
   - intros x Hx. cbn [open_exp_wrt_exp open_exp_wrt_exp_rec open_fields_wrt_exp_rec].
     set (Gx := (x ~ sch_mono (typ_Record (row_Ext 0 typ_Float row_Empty))) ++ nil).
     assert (Hu : uniq Gx) by (unfold Gx; solve_uniq).
@@ -721,7 +721,7 @@ Proof.
     { eapply T_Proj. apply T_Var with (s := sch_mono (typ_Record (row_Ext 0 typ_Float row_Empty)));
         [ exact Hu | unfold Gx; apply binds_cons_2; reflexivity | apply inst_mono_self ]. }
     eapply T_Proj with (R := row_Ext 2 typ_Float row_Empty).
-    apply T_Record; [ | reflexivity ].
+    apply T_Record; [ | reflexivity | solve_nodup ].
     apply FT_cons; [ exact Hxa | ].
     apply FT_cons; [ | apply FT_nil; exact Hu ].
     eapply T_Bin; [ exact Hxa | apply T_Dec; exact Hu | apply sig_ring; [ reflexivity | exact I ] ].

@@ -250,6 +250,7 @@ Fixpoint infer (gm : bool) (f : nat) (D : denv) (G : ctx) (e : exp) (n : nat) {s
           end
           else None
       | e_rec fs =>
+          if negb (nodup_b (fs_labels fs)) then None else
           if no_meth fs then
           match infer_fields gm f' D G fs n with
           | None => None

@@ -204,9 +204,10 @@ Proof.
 Qed.
 
 Lemma V_record : forall Gs D n fs R H,
-  VF Gs D n fs R H -> no_meth fs = true -> V Gs D n (e_rec fs) (typ_Record R) H.
+  VF Gs D n fs R H -> no_meth fs = true -> NoDup (fs_labels fs) -> V Gs D n (e_rec fs) (typ_Record R) H.
 Proof.
-  intros Gs D n fs R H HV Hnm S D'' n'' Hg Hs. apply T_Record; [ exact (HV S D'' n'' Hg Hs) | exact Hnm ].
+  intros Gs D n fs R H HV Hnm Hd S D'' n'' Hg Hs.
+  apply T_Record; [ exact (HV S D'' n'' Hg Hs) | exact Hnm | exact Hd ].
 Qed.
 
 Lemma V_spread : forall Gs D n e1 e2 l P T R H1 H2,

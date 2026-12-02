@@ -310,13 +310,13 @@ Proof.
   - intros L D G e1 e2 T1 T2 kf rkf Tm Hgv Hlp H1 IH1 Hb IH2 S HS HG Hv. cbn [erase] in Hv. inversion Hv.
   - intros L D G e1 e2 T1 T2 H1 IH1 Hb IH2 S HS HG Hv. cbn [erase] in Hv. inversion Hv.
   - intros L D G fs e2 R T kf rkf Hfg Hfs IHfs Hb IH2 S HS HG Hv. cbn [erase] in Hv. inversion Hv.
-  - intros D G fs R Hft IH Hnm S HS HG Hv. cbn [erase] in Hv. inversion Hv; subst.
+  - intros D G fs R Hft IH Hnm Hd S HS HG Hv. cbn [erase] in Hv. inversion Hv; subst.
     destruct (IH S HS eq_refl H0) as [fs' [Hms [Hrv Her]]].
     exists (e_rec fs'). repeat split.
     + apply msf_rec. exact Hms.
     + apply v_rec. exact Hrv.
     + cbn [erase]. rewrite Her. reflexivity.
-  - intros D G fs R Rt Hft IH Hms0 S HS HG Hv. cbn [erase] in Hv. inversion Hv; subst.
+  - intros D G fs R Rt Hft IH Hms0 Hd S HS HG Hv. cbn [erase] in Hv. inversion Hv; subst.
     destruct (IH S HS eq_refl H0) as [fs' [Hms [Hrv Her]]].
     exists (e_rec fs'). repeat split.
     + apply msf_rec. exact Hms.

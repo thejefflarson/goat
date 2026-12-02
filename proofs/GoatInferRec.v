@@ -41,7 +41,11 @@ Lemma is_fn_group_sound : forall fs, is_fn_group fs = true -> fn_group fs.
 Proof.
   induction fs as [|l e rest IH|l e rest IH]; intros H; simpl in H.
   - constructor.
-  - destruct e; try discriminate. constructor. apply IH. exact H.
+  - destruct e; try discriminate. apply Bool.andb_true_iff in H as [H1 H2]. constructor; [ apply IH; exact H2 | ].
+    intro Hin. apply Bool.negb_true_iff in H1.
+    assert (Hex : existsb (Nat.eqb l) (fs_labels rest) = true)
+      by (apply existsb_exists; exists l; split; [ exact Hin | apply Nat.eqb_refl ]).
+    congruence.
   - discriminate.
 Qed.
 

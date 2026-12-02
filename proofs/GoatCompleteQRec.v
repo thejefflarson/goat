@@ -115,12 +115,20 @@ Proof.
   - cbn [is_gen_fields]. rewrite Hg1, Hg2. reflexivity.
 Qed.
 
-Lemma Q_rec : forall Dd Gd fs R, no_meth fs = true -> QFields Dd Gd fs R -> QStmt Dd Gd (e_rec fs) (typ_Record R).
+Lemma nodup_b_complete : forall l, NoDup l -> nodup_b l = true.
 Proof.
-  intros Dd Gd fs R Hno IH L LR D n Sg G HQ.
+  intros l H. induction H as [|a l Hn _ IH]; [ reflexivity | ]. cbn [nodup_b]. rewrite IH, Bool.andb_true_r.
+  apply Bool.negb_true_iff. destruct (existsb (Nat.eqb a) l) eqn:E; [ | reflexivity ].
+  apply existsb_exists in E. destruct E as [y [Hy Hb]]. apply Nat.eqb_eq in Hb. subst. contradiction.
+Qed.
+
+Lemma Q_rec : forall Dd Gd fs R, no_meth fs = true -> NoDup (fs_labels fs) -> QFields Dd Gd fs R ->
+  QStmt Dd Gd (e_rec fs) (typ_Record R).
+Proof.
+  intros Dd Gd fs R Hno Hd IH L LR D n Sg G HQ.
   destruct (IH L LR D n Sg G HQ) as (s & D' & n' & S2 & R' & fs' & St & Sem & HN & Hnv & Fr & Hr & Hg).
   refine (DoneQ_mk L LR Dd G (e_rec fs) D n Sg (typ_Record R) s D' n' S2 (typ_Record R') (e_rec fs') _ Sem HN Hnv Fr
             (teq_rec _ _ Hr) Hg eq_refl).
   pose proof (Stable_below _ St) as HSt. stable_run HSt.
-  cbn [infer]. rewrite Hno, Hf. reflexivity.
+  cbn [infer]. rewrite (nodup_b_complete _ Hd), Hno, Hf. reflexivity.
 Qed.

@@ -186,11 +186,13 @@ Proof.
       eapply typing_sch_equiv_ctx; [ exact IH' | ].
       apply ctx_equiv_cons; [ apply gen_swap_mid | apply ctx_equiv_refl ].
   - (* T_Record *)
-    intros D G fs R Hf IH Hnm G2 Hg Hy. subst G. cbn [subst_exp].
-    apply T_Record; [ eapply IH; eauto | rewrite (no_meth_marks _ _ (marks_subst_fields fs (e_fvar_f y) x)); exact Hnm ].
+    intros D G fs R Hf IH Hnm Hd G2 Hg Hy. subst G. cbn [subst_exp].
+    apply T_Record; [ eapply IH; eauto | rewrite (no_meth_marks _ _ (marks_subst_fields fs (e_fvar_f y) x)); exact Hnm
+                    | rewrite labels_subst_fields; exact Hd ].
   - (* T_Obj *)
-    intros D G fs R Rt Hf IH Hms G2 Hg Hy. subst G. cbn [subst_exp].
-    apply T_Obj with (Rt := Rt); [ eapply IH; eauto | eapply meths_shared_marks; [ exact Hms | symmetry; apply marks_subst_fields ] ].
+    intros D G fs R Rt Hf IH Hms Hd G2 Hg Hy. subst G. cbn [subst_exp].
+    apply T_Obj with (Rt := Rt); [ eapply IH; eauto | eapply meths_shared_marks; [ exact Hms | symmetry; apply marks_subst_fields ]
+                                | rewrite labels_subst_fields; exact Hd ].
   - (* T_Proj *)
     intros D G e l T R Ht IH G2 Hg Hy. subst G. cbn [subst_exp].
     eapply T_Proj. eapply IH; eauto.

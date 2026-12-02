@@ -524,11 +524,11 @@ Proof. intros. apply (proj1 (proj2 is_gen_open_mut)); assumption. Qed.
 
 Lemma fn_group_subst : forall fs u x,
   fn_group fs -> fn_group (subst_fields u x fs).
-Proof. induction 1; simpl; constructor; assumption. Qed.
+Proof. induction 1; simpl; constructor; try assumption; rewrite labels_subst_fields; assumption. Qed.
 
 Lemma fn_group_open : forall fs u k,
   fn_group fs -> fn_group (open_fields_wrt_exp_rec k u fs).
-Proof. induction 1; simpl; constructor; assumption. Qed.
+Proof. induction 1; simpl; constructor; try assumption; rewrite labels_open_fields; assumption. Qed.
 
 Lemma fn_group_gen : forall fs, fn_group fs -> is_gen_fields fs = true.
 Proof. induction 1; simpl; auto. Qed.
@@ -635,8 +635,8 @@ Proof.
       apply (lcf_at_open_inv fs 0 p). unfold open_fields_wrt_exp in IHfs. apply IHfs; auto.
     + pick fresh p for L.
       apply (lc_at_open_inv e2 0 p). unfold open_exp_wrt_exp in IH2. apply IH2; auto.
-  - (* T_Record *) intros D G fs R Hft IH Hnm; simpl; assumption.
-  - (* T_Obj *) intros D G fs R Rt Hft IH Hms; simpl; assumption.
+  - (* T_Record *) intros D G fs R Hft IH Hnm Hd; simpl; assumption.
+  - (* T_Obj *) intros D G fs R Rt Hft IH Hms Hd; simpl; assumption.
   - (* T_Proj *) intros D G e l T R Hty IH; simpl; assumption.
   - (* T_Conv *) intros D G e T T' Hty IH Hteq; simpl; assumption.
   - (* T_Unit *) intros; simpl; auto.
@@ -1449,13 +1449,13 @@ Proof.
   - (* Case: a record.  Finished if every field is; otherwise a field steps
        or traps.  The field list has its own companion claim (second half of
        the statement), which [IH] provides. *)
-    intros D G fs R Hft IH Hnm HG; subst.
+    intros D G fs R Hft IH Hnm Hd HG; subst.
     destruct (IH eq_refl) as [Hrv | [[fs' Hs] | [k Hk]]].
     + left; auto.
     + right; left. exists (e_rec fs'). apply st_rec; auto.
     + right; right. exists k. apply tr_rec; auto.
   - (* Case: a record literal with methods runs as a plain one. *)
-    intros D G fs R Rt Hft IH Hms HG; subst.
+    intros D G fs R Rt Hft IH Hms Hd HG; subst.
     destruct (IH eq_refl) as [Hrv | [[fs' Hs] | [k Hk]]].
     + left; auto.
     + right; left. exists (e_rec fs'). apply st_rec; auto.
@@ -1721,13 +1721,13 @@ Qed.
 
 Lemma rec_inv_ok : forall D G fs T,
   typing D G (e_rec fs) T ->
-  exists R, field_typing D G fs R /\ rec_ok fs R /\ teqD D (typ_Record R) T.
+  exists R, field_typing D G fs R /\ rec_ok fs R /\ NoDup (fs_labels fs) /\ teqD D (typ_Record R) T.
 Proof.
   intros D G fs T H. remember (e_rec fs) as e0 eqn:He.
   induction H; try discriminate He.
   - inversion He; subst. exists R. repeat split; auto using teqD_refl. left. assumption.
   - inversion He; subst. exists R. repeat split; auto using teqD_refl. right. exists Rt. assumption.
-  - destruct (IHtyping He) as [R [Hft [Hok Hteq]]].
+  - destruct (IHtyping He) as [R [Hft [Hok [Hd Hteq]]]].
     exists R. repeat split; try assumption. eauto using teqD_trans.
 Qed.
 

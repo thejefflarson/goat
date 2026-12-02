@@ -248,14 +248,14 @@ Proof.
 Qed.
 
 Lemma V_obj : forall Gs D n fs R Rt H,
-  VF Gs D n fs R H -> rsp R = true -> meths_shared (row_tail_with R Rt) fs R ->
+  VF Gs D n fs R H -> rsp R = true -> meths_shared (row_tail_with R Rt) fs R -> NoDup (fs_labels fs) ->
   V Gs D n (e_rec fs) (typ_Record R) H.
 Proof.
-  intros Gs D n fs R Rt H HV Hsp Hm S D'' n'' Hg Hs.
+  intros Gs D n fs R Rt H HV Hsp Hm Hd S D'' n'' Hg Hs.
   assert (Hms : meths_shared (row_tail_with (apR S R) (apR S Rt)) fs (apR S R)).
   { rewrite <- (apR_tail_with S R Rt Hsp).
     exact (meths_shared_ap S _ _ _ (proj1 (proj2 Hg)) Hm). }
-  exact (T_Obj D'' (apC S Gs) fs (apR S R) (apR S Rt) (HV S D'' n'' Hg Hs) Hms).
+  exact (T_Obj D'' (apC S Gs) fs (apR S R) (apR S Rt) (HV S D'' n'' Hg Hs) Hms Hd).
 Qed.
 
 (* [tie_obj_sound] over [V]: the slots are met with the coercions it found,
@@ -723,6 +723,8 @@ Proof.
                ltac:(unfold G1; rewrite dom_apC; apply fresh_var_notin_dom)
                ltac:(apply fresh_var_notin_dom) Hty3 Gd3 Hv3).
     + (* record *)
+      destruct (negb (nodup_b (fs_labels fs))) eqn:Hnd; [ discriminate H | ].
+      apply Bool.negb_false_iff in Hnd. apply nodup_b_sound in Hnd.
       destruct (no_meth fs) eqn:Hnm.
       all: try (rewrite Hnm in H).
       * destruct (infer_fields gm f D G fs n) as [[[[[[s0 D1] R0] n0] us0] H0]|] eqn:Ei; [|discriminate].
@@ -731,7 +733,8 @@ Proof.
         split; [exact Gd0|]. split; [ apply EvT_Record; exact HR0 | ]. split; [ exact HH0 | ].
         refine (conj _ (conj _ Hlc_Hty)).
         2: { cbn [erase]. rewrite Her_Hty. reflexivity. }
-        apply V_record; [ exact Hv | eapply infer_fields_no_meth; exact Ei ].
+        apply V_record; [ exact Hv | eapply infer_fields_no_meth; exact Ei | ].
+        rewrite (infer_fields_labels _ _ _ _ _ _ _ _ _ _ _ Ei). exact Hnd.
       * (* methods share one receiver *)
         set (p := fresh_var G (e_rec fs)) in *.
         set (Tp := typ_Record (obj_row fs n (row_Var (ea (n + nfields fs))))) in *.
@@ -766,7 +769,8 @@ Proof.
                                                   (apR s2 (apR s1 (row_Var (ea (n + nfields fs))))))).
         { subst Tp. rewrite apT_comp, apT_Record, obj_row_ap, <- !apR_comp. reflexivity. }
         refine (V_obj _ _ _ _ _ (apR s2 (apR s1 (row_Var (ea (n + nfields fs))))) _ Hvf2
-                  (rsp_apR _ _ (rsp_apR _ _ (rsp_group_row fs n))) _).
+                  (rsp_apR _ _ (rsp_apR _ _ (rsp_group_row fs n))) _ _).
+        2: { rewrite (labels_marks _ _ Hmk2). exact Hnd. }
         eapply meths_shared_of.
         { exact Hmr2. }
         { exact (meth_ty_ap s2 _ _ _ Hmt1). }

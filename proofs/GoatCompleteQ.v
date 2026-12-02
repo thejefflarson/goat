@@ -123,7 +123,7 @@ Inductive ctypingQ : denv -> ctx -> exp -> typ -> Prop :=
       ctypingQ Dd Gd e1 (typ_Record (row_Ext l A R)) -> ctypingQ Dd Gd (e_proj e1 l) A
   | CQ_Restrict : forall Dd Gd e1 l A R, PQ A -> prf R -> EvR R -> rlacksD Dd l R = true ->
       ctypingQ Dd Gd e1 (typ_Record (row_Ext l A R)) -> ctypingQ Dd Gd (e_restrict e1 l) (typ_Record R)
-  | CQ_Rec : forall Dd Gd fs R, no_meth fs = true -> ftypingQ Dd Gd fs R ->
+  | CQ_Rec : forall Dd Gd fs R, no_meth fs = true -> NoDup (fs_labels fs) -> ftypingQ Dd Gd fs R ->
       ctypingQ Dd Gd (e_rec fs) (typ_Record R)
   | CQ_Con : forall Dd Gd w tg e Ts, tg < length (gtags w) -> length Ts = nparams w ->
       PQ (typ_Grp w (spine Ts)) -> ctypingQ Dd Gd e (tag_payload w Ts tg) ->
@@ -186,7 +186,7 @@ Proof.
     unfold open_fields_wrt_exp in H0. rewrite flabs_open in H0. exact H0.
   - intros Dd Gd e1 l A R HP HpR HER H IH. exact (Q_proj Dd Gd e1 l A R HP HpR HER IH).
   - intros Dd Gd e1 l A R HP HpR HER Hl H IH. exact (Q_restrict Dd Gd e1 l A R HP HpR HER Hl IH).
-  - intros Dd Gd fs R Hno H IH. exact (Q_rec Dd Gd fs R Hno IH).
+  - intros Dd Gd fs R Hno Hd H IH. exact (Q_rec Dd Gd fs R Hno Hd IH).
   - intros Dd Gd w tg e Ts Htg Hlen HPQ H IH. exact (Q_con Dd Gd w tg e Ts Htg Hlen HPQ IH).
   - intros Dd Gd w Ts e ars T Hlen HPQ HPQT Hwb H IH HA IHA. exact (Q_match Dd Gd w Ts e ars T Hlen HPQ HPQT Hwb IH IHA).
   - intros Dd Gd e T T' H IH Ht. exact (Q_conv Dd Gd e T T' IH Ht).
@@ -219,7 +219,7 @@ Qed.
 Example rec_literal_done : DoneQ {} {} d_any nil (e_rec (fs_cons 0 e_true fs_nil)) d_any 0 sid
   (typ_Record (row_Ext 0 typ_Bool row_Empty)).
 Proof.
-  apply infer_complete_Q_closed. apply CQ_Rec; [ reflexivity | ].
+  apply infer_complete_Q_closed. apply CQ_Rec; [ reflexivity | repeat constructor; simpl; tauto | ].
   apply FQ_cons; [ apply CQ_True | apply FQ_nil ].
 Qed.
 

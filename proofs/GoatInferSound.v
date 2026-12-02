@@ -379,7 +379,20 @@ Lemma is_fn_group_open_rec : forall fs k u,
   is_fn_group fs = true -> is_fn_group (open_fields_wrt_exp_rec k u fs) = true.
 Proof.
   induction fs as [|l e rest IH|l e rest IH]; intros k u H; simpl in *; [ reflexivity | | discriminate H ].
-  destruct e; try discriminate H. simpl. apply IH. exact H.
+  destruct e; try discriminate H. simpl. rewrite labels_open_fields. apply Bool.andb_true_iff in H as [H1 H2].
+  rewrite H1. simpl. apply IH. exact H2.
+Qed.
+
+Lemma infer_fields_labels : forall f D G fs n s D' R n' fs' H,
+  infer_fields gm f D G fs n = Some (s, D', R, n', fs', H) -> fs_labels fs' = fs_labels fs.
+Proof.
+  intros f D G fs. revert f D G. induction fs as [|l e rest IH|l e rest IH];
+    intros f D G n s D' R n' fs' Hh H; destruct f as [|f]; try discriminate H; cbn [infer_fields] in H.
+  - inversion H; subst. reflexivity.
+  - destruct (infer gm f D G e n) as [[[[[[s1 D1] T1] n1] e1'] H1]|]; [ | discriminate H ].
+    destruct (infer_fields gm f D1 (apC s1 G) rest n1) as [[[[[[s2 D2] R2] n2] rest'] H2]|] eqn:E2;
+      [ | discriminate H ].
+    inversion H; subst. cbn [fs_labels]. f_equal. exact (IH _ _ _ _ _ _ _ _ _ _ E2).
 Qed.
 
 Lemma infer_fields_fn_group : forall f D G fs n s D' R n' fs' H,
@@ -390,12 +403,18 @@ Proof.
     destruct f as [|f]; try discriminate H; cbn [infer_fields] in H.
   - inversion H; subst. constructor.
   - destruct e; try discriminate Hg. cbn [is_fn_group] in Hg.
+    apply Bool.andb_true_iff in Hg as [Hg1 Hg].
     destruct (infer gm f D G (e_abs e) n) as [[[[[[s1 D1] T1] n1] e1'] H1]|] eqn:E1; [ | discriminate H ].
     destruct (infer_fields gm f D1 (apC s1 G) rest n1) as [[[[[[s2 D2] R2] n2] rest'] H2]|] eqn:E2;
       [ | discriminate H ].
     inversion H; subst.
     destruct (infer_abs_shape _ _ _ _ _ _ _ _ _ _ _ E1) as [b' ->].
-    constructor. exact (IH _ _ _ _ _ _ _ _ _ _ Hg E2).
+    constructor; [ exact (IH _ _ _ _ _ _ _ _ _ _ Hg E2) | ].
+    rewrite (infer_fields_labels _ _ _ _ _ _ _ _ _ _ _ E2).
+    intro Hin. apply Bool.negb_true_iff in Hg1.
+    assert (Hex : existsb (Nat.eqb l) (fs_labels rest) = true)
+      by (apply existsb_exists; exists l; split; [ exact Hin | apply Nat.eqb_refl ]).
+    congruence.
 Qed.
 
 Lemma infer_fields_no_meth : forall f D G fs n s D' R n' fs' H,
@@ -412,9 +431,13 @@ Qed.
 
 End Gm.
 
+Lemma labels_clf : forall fs k x, fs_labels (clf k x fs) = fs_labels fs.
+Proof. induction fs as [|l e fs IH|l e fs IH]; intros; cbn [clf fs_labels]; auto; rewrite IH; reflexivity. Qed.
+
 Lemma fn_group_clf : forall fs k x, fn_group fs -> fn_group (clf k x fs).
 Proof.
-  intros fs k x H. induction H; cbn [clf cl]; constructor. exact IHfn_group.
+  intros fs k x H. induction H; cbn [clf cl]; constructor; [ exact IHfn_group | ].
+  rewrite labels_clf. assumption.
 Qed.
 
 Lemma arms_wf_b_erase : forall w a, arms_wf_b w (erase_arms a) = arms_wf_b w a.
@@ -672,7 +695,8 @@ Proof.
     + cbn [erase_fields]. rewrite Her1, Her2. reflexivity.
     + cbn [lcef]. intros [Ha Hb]. split; [ apply Hlc1; exact Ha | apply Hlc2; exact Hb ].
     + intros Hfg. inversion Hfg; subst.
-      destruct (Hab1 _ eq_refl) as [b' ->]. constructor. apply Hab2. assumption.
+      destruct (Hab1 _ eq_refl) as [b' ->]. constructor; [ apply Hab2; assumption | ].
+      rewrite <- (labels_erase_fields rest'), Her2, labels_erase_fields. assumption.
 Qed.
 
 

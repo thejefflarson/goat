@@ -166,6 +166,9 @@ Qed.
 Lemma rec_zip_no_meth : forall o fs1 fs2 fs, rec_zip o fs1 fs2 fs -> no_meth fs = true.
 Proof. intros o fs1 fs2 fs H. induction H; simpl; auto. Qed.
 
+Lemma rec_zip_labels : forall o fs1 fs2 fs, rec_zip o fs1 fs2 fs -> fs_labels fs = fs_labels fs1.
+Proof. intros o fs1 fs2 fs H. induction H; simpl; [ reflexivity | f_equal; assumption ]. Qed.
+
 Lemma rec_zip_det : forall o fs1 fs2 fs,
   rec_zip o fs1 fs2 fs -> forall fs', rec_zip o fs1 fs2 fs' -> fs = fs'.
 Proof.

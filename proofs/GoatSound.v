@@ -1546,12 +1546,12 @@ Proof.
         -- exact Hsupp.
         -- apply Hcx.
       * apply ctx_equiv_cons; [ exact Hbr | apply ctx_equiv_refl ].
-  - (* T_Record *) intros D G fs R Ht IH Hnm st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat. simpl.
-    apply T_Record; [ eapply IH; eauto | exact Hnm ].
+  - (* T_Record *) intros D G fs R Ht IH Hnm Hd st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat. simpl.
+    apply T_Record; [ eapply IH; eauto | exact Hnm | exact Hd ].
   - (* T_Obj: the receiver row, the literal's row and every method's type are substituted alike *)
-    intros D G fs R Rt Ht IH Hms st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat. simpl.
+    intros D G fs R Rt Ht IH Hms Hd st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat. simpl.
     pose proof (proj2 (proj2 Hsupp)) as Hl.
-    apply T_Obj with (Rt := ap_row st sr Rt); [ eapply IH; eauto | ].
+    apply T_Obj with (Rt := ap_row st sr Rt); [ eapply IH; eauto | | exact Hd ].
     rewrite <- (ap_row_tail_with st sr R Rt (field_typing_plain_spine _ _ _ _ Ht)).
     apply meths_shared_ap; assumption.
   - (* T_Proj *) intros D G e l T R Ht IH st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat.
@@ -2048,9 +2048,11 @@ Proof.
         simpl_alist. reflexivity.
       * simpl_alist. apply ctx_more_gen_cons; [ | apply ctx_more_gen_refl ].
         apply gen_more_gen; rewrite ?ftv_ctx_app, ?frv_ctx_app; simpl; fsetdec.
-  - (* T_Record *) intros D G fs R Hr IH Hnm Sd HSd Hag G2 Heq; subst. simpl. apply T_Record; [ | rewrite (no_meth_marks _ _ (marks_subst_fields fs u x)); exact Hnm ].
+  - (* T_Record *) intros D G fs R Hr IH Hnm Hd Sd HSd Hag G2 Heq; subst. simpl. apply T_Record;
+      [ | rewrite (no_meth_marks _ _ (marks_subst_fields fs u x)); exact Hnm | rewrite labels_subst_fields; exact Hd ].
     apply (IH Sd HSd Hag G2); reflexivity.
-  - (* T_Obj *) intros D G fs R Rt Hr IH Hms Sd HSd Hag G2 Heq; subst. simpl. apply T_Obj with (Rt := Rt); [ | eapply meths_shared_marks; [ exact Hms | symmetry; apply marks_subst_fields ] ].
+  - (* T_Obj *) intros D G fs R Rt Hr IH Hms Hd Sd HSd Hag G2 Heq; subst. simpl. apply T_Obj with (Rt := Rt);
+      [ | eapply meths_shared_marks; [ exact Hms | symmetry; apply marks_subst_fields ] | rewrite labels_subst_fields; exact Hd ].
     apply (IH Sd HSd Hag G2); reflexivity.
   - (* T_Proj *) intros D G e l T R Hr IH Sd HSd Hag G2 Heq; subst. simpl. eapply T_Proj.
     apply (IH Sd HSd Hag G2); reflexivity.
@@ -2271,7 +2273,7 @@ Lemma binrec_typing : forall D G o fs1 fs2 fs A B R, kind o <> k_cmp ->
   rec_zip o (fs_plain fs1) (fs_plain fs2) fs -> typing D G (e_rec fs) R.
 Proof.
   intros D G o fs1 fs2 fs A B R Hnc Hs H1 H2 Hz.
-  destruct (rec_inv _ _ _ _ H1) as [Rf1 [Hf1 Hq1]].
+  destruct (rec_inv_ok _ _ _ _ H1) as [Rf1 [Hf1 [_ [Hd1 Hq1]]]].
   destruct (rec_inv _ _ _ _ H2) as [Rf2 [Hf2 Hq2]].
   destruct (teqD_Record_inv _ _ _ Hq1) as [R1 [-> Hr1]].
   destruct (bin_sig_record _ _ _ _ _ Hnc Hs) as [-> [-> Hrow]].
@@ -2281,7 +2283,9 @@ Proof.
               (field_typing_fs_plain _ _ _ _ (field_typing_nf _ _ _ _ Hf2)) Hr1 Hr2
               (row_sig_nf _ _ _ Hrow)) as [fs' [Ro [Hz' [Hf Hq]]]].
   rewrite (rec_zip_det _ _ _ _ Hz _ Hz').
-  eapply T_ConvD; [ apply T_Record; [ exact Hf | eapply rec_zip_no_meth; exact Hz' ] | ].
+  eapply T_ConvD; [ apply T_Record;
+    [ exact Hf | eapply rec_zip_no_meth; exact Hz'
+    | rewrite (rec_zip_labels _ _ _ _ Hz'), labels_plain; exact Hd1 ] | ].
   apply teqD_Record. pose proof (req_reqD D _ _ Hq) as H3. unfold reqD in H3.
   rewrite nfR_idem in H3. exact H3.
 Qed.
@@ -2481,9 +2485,10 @@ Proof.
     rewrite <- subst_intro_fields in Hmem by exact Hpf.
     assert (Hrec : typing (extr (ext D V k) Vr rk) G
               (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) (typ_Record R))
-      by (apply T_Record; [ exact Hmem | ];
-          rewrite (no_meth_marks _ fs); [ apply fn_group_no_meth; exact Hfg | ];
-          unfold open_fields_wrt_exp; apply marks_open_fields).
+      by (apply T_Record; [ exact Hmem | | ];
+          [ rewrite (no_meth_marks _ fs); [ apply fn_group_no_meth; exact Hfg | ];
+            unfold open_fields_wrt_exp; apply marks_open_fields
+          | unfold open_fields_wrt_exp; rewrite labels_open_fields; apply fn_group_nodup; exact Hfg ]).
     assert (Hrecgen : is_gen_value
               (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) = true).
     { simpl. apply is_gen_open_fields; [ exact Hgengrp | apply fn_group_gen; exact Hfg ]. }
@@ -2513,8 +2518,12 @@ Proof.
     eapply teqD_trans; [ | exact Hteq ]. unfold teqD. rewrite E1. exact Hteq1.
   - (* st_rec: a field inside a record stepped.  Congruence. *)
     intros fs fs' Hstep IHf D S G T HS Hty.
-    apply rec_inv_ok in Hty. destruct Hty as [R [Hft [Hok Hteq]]].
-    eapply T_ConvD; [ apply T_rec_ok; [ eapply IHf; [ exact HS | exact Hft ] | eapply rec_ok_marks; [ exact Hok | symmetry; eapply marks_step_fields; exact Hstep ] ] | exact Hteq ].
+    apply rec_inv_ok in Hty. destruct Hty as [R [Hft [Hok [Hd Hteq]]]].
+    assert (Hmarks : marks fs' = marks fs) by (eapply marks_step_fields; exact Hstep).
+    eapply T_ConvD; [ apply T_rec_ok;
+      [ eapply IHf; [ exact HS | exact Hft ]
+      | eapply rec_ok_marks; [ exact Hok | symmetry; exact Hmarks ]
+      | rewrite (labels_marks _ _ Hmarks); exact Hd ] | exact Hteq ].
   - (* st_ite1: the condition of an [if] stepped. *)
     intros e1 e1' e2 e3 Hstep IH D S G T HS Hty.
     apply ite_inv in Hty. destruct Hty as [T' [H1 [H2 [H3 Hteq]]]].

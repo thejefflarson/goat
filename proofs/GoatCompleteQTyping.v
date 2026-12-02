@@ -104,8 +104,10 @@ Inductive qtyping : denv -> ctx -> exp -> typ -> Prop :=
       qtyping D G e (typ_Record (row_Ext l T R)) -> qtyping D G (e_proj e l) T
   | QT_Restrict : forall D G e l T R, PQ T -> prf R -> EvR R -> rlacksD D l R = true ->
       qtyping D G e (typ_Record (row_Ext l T R)) -> qtyping D G (e_restrict e l) (typ_Record R)
-  | QT_Rec : forall D G fs R, no_meth fs = true -> qftyping D G fs R -> qtyping D G (e_rec fs) (typ_Record R)
-  | QT_Obj : forall D G fs R Rt, meths_flat (row_tail_with R Rt) fs R -> qftyping D G (fs_plain fs) R ->
+  | QT_Rec : forall D G fs R, no_meth fs = true -> NoDup (fs_labels fs) -> qftyping D G fs R ->
+      qtyping D G (e_rec fs) (typ_Record R)
+  | QT_Obj : forall D G fs R Rt, meths_flat (row_tail_with R Rt) fs R -> NoDup (fs_labels fs) ->
+      qftyping D G (fs_plain fs) R ->
       qtyping D G (e_rec fs) (typ_Record R)
   | QT_Con : forall D G w tg e Ts, tg < length (gtags w) -> length Ts = nparams w ->
       PQ (typ_Grp w (spine Ts)) -> qtyping D G e (tag_payload w Ts tg) ->
@@ -195,9 +197,9 @@ Proof.
   - intros D G e l T R _ _ _ _ _ IH.
     refine (T_Restrict D G e l (row_Ext l T R) T R IH _).
     unfold rm. simpl. rewrite Nat.eqb_refl. reflexivity.
-  - intros D G fs R Hn _ IH. exact (T_Record D G fs R IH Hn).
-  - intros D G fs R Rt Hm _ IH.
-    exact (T_Obj D G fs R Rt (field_typing_unplain D G fs R IH) (meths_flat_shared _ _ _ Hm)).
+  - intros D G fs R Hn Hd _ IH. exact (T_Record D G fs R IH Hn Hd).
+  - intros D G fs R Rt Hm Hd _ IH.
+    exact (T_Obj D G fs R Rt (field_typing_unplain D G fs R IH) (meths_flat_shared _ _ _ Hm) Hd).
   - intros D G w tg e Ts Htg _ _ _ IH. exact (T_Con D G w tg e Ts Htg IH).
   - intros D G w Ts e ars T _ _ _ Hwf _ IH _ IHA.
     destruct IHA as [Hf Hd].

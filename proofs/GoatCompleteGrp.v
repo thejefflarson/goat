@@ -196,5 +196,5 @@ Proof. intros fs x. exact (proj1 (proj2 is_gen_open_fvar_mut) fs 0 x). Qed.
 Lemma is_fn_group_gen : forall fs, is_fn_group fs = true -> is_gen_fields fs = true.
 Proof.
   induction fs as [|l e rest IH|l e rest IH]; intros H; simpl in H |- *; [ reflexivity | | discriminate H ].
-  destruct e; try discriminate H. simpl. exact (IH H).
+  destruct e; try discriminate H. apply Bool.andb_true_iff in H as [_ H]. simpl. exact (IH H).
 Qed.

@@ -140,6 +140,7 @@ the theorem already excludes the program, so the gap costs nothing.
 | `lacks` on a row variable, #564 | 222 corpus programs (`LacksOnTail`) | Yes (`T_SpreadL`, stage 7.2) | **Fixed** (stage 7.3b): the unifier passes lacks and sort to a fresh tail, `restrict` gives its tail the label, a spread tries `T_SpreadL` first; the skip is gone and the 222 programs compare |
 | `sat_b` answers `Any` only for `mu` and tag groups | 0 in the corpus (the reader skips tags, 185) | Yes: `sat` holds of a comparable tag group, W refuses to bind an `Eq` variable to it | **Fixed** (stage 7.4): `sat_b_iff` proves `sat_b` decides `sat`, `mu` and groups included; the reader's group-comparison skip is gone |
 | `T_Let` takes any pin `Tm` | `r = {a: 1}  {x: r.a + 1.5, y: r.a // 2}`, about 2 corpus programs, 3,100 before ADR 0038's addendum | Yes, with `Tm = Unit`: the rule generalizes the record's `Literal` variable; the checker and W reject | **Fix first, in the rule**: add the premise that `Tm` holds every `Literal` variable of `T1` unless `e1` is a function, a bare numeral or a `letrec` (stage 7.1). The checker is the language (ADR 0038 addendum), so the rules narrow, not W widen |
+| Duplicate record labels, #632: `{a: 1, a: 2}` | 0 corpus programs (lowering rejects it before the reader) | Yes: `FT_cons` and `FT_meth` did not ask for distinct labels | **Fixed** (stage 7.1 audit, below): `T_Record` and `T_Obj` take `NoDup (fs_labels fs)`, `fn_group` asks for distinct labels, and W rejects a duplicate literal. The checker is the language, so the rules narrow |
 | Deep coercion (3 programs, #606), the row knot (6), a group member that needs a `fold` around its lambda (1) | 10 corpus programs | No `e'` has `erase e' = e` (it would need an eta-expansion; `T_Letrec` forbids `fold` of a lambda) | **Outside**, because `typable` demands such an `e'` |
 | Two `mu` types for one regular tree, `step(ball).x` (#606) | 1 program | No finite `unroll_eq` relates them (the issue's measurement), so no `e'` | **Outside** |
 | `unroll_eqb` is a bounded search, "not complete" (`GoatInferKnot.v`) | not measured | Yes, whenever some `unroll_eq n` holds and the search budget is below `n` | **Statement B only**; this is the hard part of tier B (section 6) |
@@ -2804,6 +2805,25 @@ a file):
 | `infer_complete_plain` | The statement over `typing` with exactly the surviving limits as named premises of the derivation, and the amendment | 300 |
 
 
+*As built (stage 7.1 audit, record labels, #632; `GoatDefs.v`, `GoatInfer.v`, `GoatInferW.v`, and the files that case on
+`T_Record`, `T_Obj` or `fn_group`).* The audit of the rules against the checker found one more rule that derived what the checker
+rejects: a record literal with a repeated label (`checker/src/lower.rs`, "duplicate field"). The README had recorded it as a
+lowering side condition outside the calculus, which is the gap statement A cannot carry as a premise, so the rules narrow.
+
+- `T_Record` and `T_Obj` gain `NoDup (fs_labels fs)`. The method markers already ride through substitution, opening and
+  stepping as `marks`, and `labels_marks` reads the labels off them, so those lemmas needed one line each.
+- A `letrec` group unrolls to a record literal, and `fn_group` allowed any labels, so preservation of `st_letrec` would have
+  broken. `fg_cons` now also asks `~ In l (fs_labels fs)`; the checker labels a group's members by position, so nothing is
+  lost. `is_fn_group` is the same test as a boolean.
+- W accepted a duplicate literal (`infer` on `e_rec fs` ran its fields). It now returns `None` unless `nodup_b (fs_labels fs)`,
+  the test `match` already uses for its tags. Soundness reads the test through `nodup_b_sound`; completeness proves it with
+  `nodup_b_complete` in `Q_rec`, from a `NoDup` premise that `N_Record`, `N_Obj`, `QT_Rec`, `QT_Obj`, `AT_Rec` and `CQ_Rec`
+  each carry. No theorem of the headline list changed its statement; the list stays at 34.
+- Record arithmetic, spread and restrict build a literal from a literal's fields, so `rec_zip_labels`, `labels_replace` and
+  `nodup_labels_drop` show the result's labels stay distinct.
+- The differential corpus reader skips a program the checker rejects while lowering, so no hand-written entry was added: a
+  duplicate-label program never reaches either side.
+
 *Scoping note on arithmetic on a record (#720; no proof change).* Three findings from reading the
 code, before any proof is written.
 
@@ -2846,7 +2866,7 @@ proofs); 7.10 is independent of all of them.
 | Stage | Content | Size | Depends on |
 | --- | --- | ---: | --- |
 | 7.0 | this note | docs | none |
-| 7.1 | Tighten `T_Let` with the pin premise; audit every other rule for a side condition looser than the checker (`T_Letrec`'s sort function `k`, `T_Num`, `T_Spread`'s presence, `T_Match`'s defaults) and record the audit in the README; re-prove the substitution lemma and W's `let` case against the premise | ~250 | none |
+| 7.1 | Tighten `T_Let` with the pin premise; audit every other rule for a side condition looser than the checker (`T_Letrec`'s sort function `k`, `T_Num`, `T_Spread`'s presence, `T_Match`'s defaults, and a record literal's labels, done in #632) and record the audit in the README; re-prove the substitution lemma and W's `let` case against the premise | ~250 | none |
 | 7.2 | Row kinding environment (`rden`: a sort on each row variable, `Eq` and a set of absent labels), covering #564 and Q4-B together: extend `sat`, `kres`, `inst` and `casch_inst` to row variables; `T_Spread` and `T_Restrict` use `lacks` of a row variable; W carries the sets in `rewrite_row` | ~1,300 | none |
 | 7.3 | Sort propagation, #623: `unify_t`, `unify_r`, `unify_k` and `unify_co` return the updated environment; adds the five hand-written programs to the corpus | ~900 | 7.2 (they share the row environment) |
 | 7.4 | `sat_b` is complete: `sat_b D k T = true <-> sat D k T`, adding the `mu` and `Grp` cases, so the stub is gone; the corpus reader's tag programs run through it as phase 3's corpus work lands | ~350 | 7.2 (the iff covers row tails) |

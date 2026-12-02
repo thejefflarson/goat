@@ -168,10 +168,10 @@ Proof.
   - intros D G e l T R HP Hp HE _ IH. exact (AT_Nc _ _ _ _ (AT_Proj D G e l T R (proj2 HP) Hp IH)).
   - intros D G e l T R HP Hp HE Hl _ IH.
     exact (AT_Nc _ _ _ _ (AT_Restrict D G e l T R (proj2 HP) Hp Hl IH)).
-  - intros D G fs R Hn _ IH. exact (AT_Nc _ _ _ _ (AT_Rec D G fs R Hn IH)).
-  - intros D G fs R Rt Hm _ IH.
+  - intros D G fs R Hn Hd _ IH. exact (AT_Nc _ _ _ _ (AT_Rec D G fs R Hn Hd IH)).
+  - intros D G fs R Rt Hm Hd _ IH.
     pose proof (meths_flat_no_meth R Rt fs Hm) as Hn. rewrite (no_meth_plain fs Hn) in IH.
-    exact (AT_Nc _ _ _ _ (AT_Rec D G fs R Hn IH)).
+    exact (AT_Nc _ _ _ _ (AT_Rec D G fs R Hn Hd IH)).
   - intros D G w tg e Ts Htg Hlen HP _ IH.
     exact (AT_Nc _ _ _ _ (AT_Con D G w tg e Ts Htg Hlen (proj2 HP) IH)).
   - intros D G w Ts e ars T Hlen HP HPT Hwf _ IH _ IHA.
@@ -204,7 +204,7 @@ Example typing_record_literal : exists D T' e' S,
   kres D d_any (sT S) /\ rkres D d_any (sR S) /\
   teqD d_any (apT S T') (typ_Record (row_Ext 0 typ_Bool row_Empty)) /\ pf T'.
 Proof.
-  apply infer_complete_typing_records. apply QT_Rec; [ reflexivity | ].
+  apply infer_complete_typing_records. apply QT_Rec; [ reflexivity | repeat constructor; simpl; tauto | ].
   apply QF_cons; [ apply QT_True; constructor | apply QF_nil; constructor ].
 Qed.
 
