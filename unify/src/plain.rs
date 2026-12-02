@@ -319,6 +319,84 @@ pub open spec fn sound(s: &Store, a: Typ, b: Typ) -> bool {
     forall|n: nat| #[trigger] eqv(s, a, b, n)
 }
 
+/// Every pair in `e` reads as the same type to `n` levels.
+pub open spec fn hyp(s: &Store, e: Set<(Typ, Typ)>, n: nat) -> bool {
+    forall|p: (Typ, Typ)| #[trigger] e.contains(p) ==> eqv(s, p.0, p.1, n)
+}
+
+/// Read in any store that extends `s`, `a` and `b` are equal to `n` levels whenever the pairs in
+/// `e0` are, and then so are the pairs in `e1`. This is `sound` for a call that took the
+/// pairs in `e0` as given (the recursive types the unifier was already unifying above it) and
+/// added the pairs in `e1` that are not in `e0` to those it was unifying. With no pair in `e0`
+/// it is `sound`.
+pub open spec fn gives(
+    s: &Store,
+    e0: Set<(Typ, Typ)>,
+    e1: Set<(Typ, Typ)>,
+    a: Typ,
+    b: Typ,
+) -> bool {
+    forall|sf: Store, n: nat|
+        #![trigger hyp(&sf, e0, n)]
+        extends(s, &sf) && hyp(&sf, e0, n) ==> eqv(&sf, a, b, n) && hyp(&sf, e1, n)
+}
+
+/// `gives` for two rows.
+pub open spec fn gives_rw(
+    s: &Store,
+    e0: Set<(Typ, Typ)>,
+    e1: Set<(Typ, Typ)>,
+    ra: Rw,
+    rb: Rw,
+) -> bool {
+    forall|sf: Store, n: nat|
+        #![trigger hyp(&sf, e0, n)]
+        extends(s, &sf) && hyp(&sf, e0, n) ==> eqv_rw(&sf, ra, rb, n) && hyp(&sf, e1, n)
+}
+
+proof fn lemma_hyp_mono(s: &Store, e: Set<(Typ, Typ)>, n: nat)
+    requires
+        hyp(s, e, n + 1),
+    ensures
+        hyp(s, e, n),
+{
+    assert forall|p: (Typ, Typ)| #[trigger] e.contains(p) implies eqv(s, p.0, p.1, n) by {
+        lemma_eqv_mono(s, p.0, p.1, n);
+    }
+}
+
+proof fn lemma_gives_of_sound(s: &Store, e: Set<(Typ, Typ)>, a: Typ, b: Typ)
+    requires
+        sound(s, a, b),
+    ensures
+        gives(s, e, e, a, b),
+{
+    assert forall|sf: Store, n: nat| extends(s, &sf) && #[trigger] hyp(&sf, e, n) implies eqv(
+        &sf,
+        a,
+        b,
+        n,
+    ) && hyp(&sf, e, n) by {
+        lemma_eqv_ext(s, &sf, a, b, n);
+    }
+}
+
+proof fn lemma_gives_rw_of_all(s: &Store, e: Set<(Typ, Typ)>, ra: Rw, rb: Rw)
+    requires
+        forall|n: nat| #[trigger] eqv_rw(s, ra, rb, n),
+    ensures
+        gives_rw(s, e, e, ra, rb),
+{
+    assert forall|sf: Store, n: nat| extends(s, &sf) && #[trigger] hyp(&sf, e, n) implies eqv_rw(
+        &sf,
+        ra,
+        rb,
+        n,
+    ) && hyp(&sf, e, n) by {
+        lemma_eqv_rw_ext(s, &sf, ra, rb, n);
+    }
+}
+
 proof fn lemma_res_stable(s: &Store, t: Typ, k: nat, j: nat)
     requires
         settles(s, t, k),
@@ -1286,58 +1364,116 @@ pub struct Run {
     pub plain: bool,
     /// A constructor clash or an arity failure was raised.
     pub refuted: bool,
+    /// A recursive type was unfolded or met again. The claims about substitutions
+    /// (`respects`, `refuted`) leave such a call out: `apply` treats a recursive type as a
+    /// constant, which the unfolding does not.
+    pub rec: bool,
+}
+
+/// What [`Outside::assume`] did with a pair of recursive types.
+pub enum Assume {
+    /// The two are the same type.
+    Same,
+    /// The set of assumed pairs is full.
+    TooMany,
+    /// The pair was in the set already.
+    Hit,
+    /// The pair was new, and is in the set now.
+    New,
 }
 
 /// What the rest of the unifier does for [`unify_plain`]: the budget, the
 /// failures it raises and the nodes outside the plain fragment.
 pub trait Outside {
+    /// The pairs of types the unifier is unifying or has unified, within one top-level unify,
+    /// as the types they read as.
+    open spec fn assumed(&self) -> Set<(Typ, Typ)> {
+        Set::empty()
+    }
+
     /// Whether `ty` is small enough to bind a variable to.
     fn within_budget(&mut self, store: &mut Store, ty: &Ty) -> bool
         ensures
             *final(store) == *old(store),
+            final(self).assumed() == old(self).assumed(),
     ;
 
     /// Notes that `var` was bound to a type.
-    fn note_bound(&mut self, var: TypeVar);
+    fn note_bound(&mut self, var: TypeVar)
+        ensures
+            final(self).assumed() == old(self).assumed(),
+    ;
 
     /// Reports a spent budget.
     fn too_complex(&mut self, store: &mut Store)
         ensures
             *final(store) == *old(store),
+            final(self).assumed() == old(self).assumed(),
     ;
 
     /// Raises the failure of two constructors that differ.
     fn clash(&mut self, store: &mut Store, a: &Ty, b: &Ty)
         ensures
             *final(store) == *old(store),
+            final(self).assumed() == old(self).assumed(),
     ;
 
     /// Raises the failure of two method flags that are different constants.
     fn method_flag(&mut self, store: &mut Store, label: &str)
         ensures
             *final(store) == *old(store),
+            final(self).assumed() == old(self).assumed(),
     ;
 
     /// Raises the failure of two functions that take different numbers of arguments.
     fn arity(&mut self, store: &mut Store, a: &Ty, b: &Ty)
         ensures
             *final(store) == *old(store),
+            final(self).assumed() == old(self).assumed(),
     ;
 
     /// Whether `row` is small enough to bind a row variable to.
     fn within_row_budget(&mut self, store: &mut Store, row: &Row) -> bool
         ensures
             *final(store) == *old(store),
+            final(self).assumed() == old(self).assumed(),
     ;
 
     /// Notes that a pair of records was unified, and whether the plain fragment kept all of it.
-    fn note_rows(&mut self, plain: bool);
+    fn note_rows(&mut self, plain: bool)
+        ensures
+            final(self).assumed() == old(self).assumed(),
+    ;
 
     /// Marks where the failures of one record entry's field start.
-    fn entry_start(&mut self) -> usize;
+    fn entry_start(&mut self) -> usize
+        ensures
+            final(self).assumed() == old(self).assumed(),
+    ;
 
     /// Notes, on the failures raised since `start`, where the entry was written.
-    fn entry_done(&mut self, start: usize, a: &Origin, b: &Origin);
+    fn entry_done(&mut self, start: usize, a: &Origin, b: &Origin)
+        ensures
+            final(self).assumed() == old(self).assumed(),
+    ;
+
+    /// Looks `(a, b)` up among the assumed pairs: whether the two are the same type, the set is
+    /// full, the pair is there, or it was new and is there now.
+    fn assume(&mut self, a: &Ty, b: &Ty) -> (r: Assume)
+        ensures
+            match r {
+                Assume::Same => typ_of(*a) == typ_of(*b) && final(self).assumed() == old(
+                    self,
+                ).assumed(),
+                Assume::TooMany => final(self).assumed() == old(self).assumed(),
+                Assume::Hit => old(self).assumed().contains((typ_of(*a), typ_of(*b)))
+                    && final(self).assumed() == old(self).assumed(),
+                Assume::New => !old(self).assumed().contains((typ_of(*a), typ_of(*b)))
+                    && final(self).assumed() == old(self).assumed().insert(
+                    (typ_of(*a), typ_of(*b)),
+                ),
+            },
+    ;
 
     /// Unifies a pair of record rows the plain fragment does not cover, by the rest of the
     /// unifier, from this pair on. It may write any table, and leaves the store well formed.
@@ -2856,7 +2992,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
     let ha = head(s, a);
     let hb = head(s, b);
     if matches!(ha, Head::Lost) || matches!(hb, Head::Lost) {
-        return Run { clean: false, plain: false, refuted: false };
+        return Run { clean: false, plain: false, refuted: false, rec: false };
     }
     let a_ref: &Ty = match &ha {
         Head::Shared(rc) => rc,
@@ -2886,7 +3022,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
                 assert(typ_of(*a_ref) == typ_of(*b_ref));
                 lemma_sound_of_res_eq(&s0, ta, tb);
             }
-            return Run { clean: true, plain: true, refuted: false };
+            return Run { clean: true, plain: true, refuted: false, rec: false };
         },
         _ => {},
     }
@@ -2900,7 +3036,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         };
         let ghost var_first = a_ref is Var;
         if !is_leaf(other) {
-            return Run { clean: false, plain: false, refuted: false };
+            return Run { clean: false, plain: false, refuted: false, rec: false };
         }
         proof {
             let tx = if var_first { ta } else { tb };
@@ -2911,7 +3047,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         }
         let mut work = OCCURS_WORK;
         if occurs_plain(s, x, false, other, OCCURS_DEPTH, &mut work) || !s.is_unkinded(&x) {
-            return Run { clean: false, plain: false, refuted: false };
+            return Run { clean: false, plain: false, refuted: false, rec: false };
         }
         proof {
             assert(occ_free(&s0, Tgt::Ty(x), typ_of(*other)));
@@ -2970,7 +3106,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
                 }
             }
         }
-        return Run { clean: true, plain: true, refuted: false };
+        return Run { clean: true, plain: true, refuted: false, rec: false };
     }
     match (a_ref, b_ref) {
         (Ty::Int, Ty::Int) | (Ty::Float, Ty::Float) | (Ty::Str, Ty::Str) | (Ty::Bool, Ty::Bool) | (
@@ -2981,11 +3117,11 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
                 assert(typ_of(*a_ref) == typ_of(*b_ref));
                 lemma_sound_of_res_eq(&s0, ta, tb);
             }
-            Run { clean: true, plain: true, refuted: false }
+            Run { clean: true, plain: true, refuted: false, rec: false }
         },
         _ => {
             if !is_leaf(a_ref) || !is_leaf(b_ref) {
-                return Run { clean: false, plain: false, refuted: false };
+                return Run { clean: false, plain: false, refuted: false, rec: false };
             }
             out.method_flag(s, label);
             proof {
@@ -2993,7 +3129,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
                     lemma_clash(sg, *a_ref, *b_ref);
                 }
             }
-            Run { clean: false, plain: true, refuted: true }
+            Run { clean: false, plain: true, refuted: true, rec: false }
         },
     }
 }
@@ -3042,13 +3178,13 @@ fn unify_rows<O: Outside>(
     }
     if spine == 0 {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false };
+        return Run { clean: false, plain: false, refuted: false, rec: false };
     }
     let ha = row_head(s, ra);
     let hb = row_head(s, rb);
     if matches!(ha, RHead::Lost) || matches!(hb, RHead::Lost) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false };
+        return Run { clean: false, plain: false, refuted: false, rec: false };
     }
     let a_ref: &Row = match &ha {
         RHead::Shared(rc) => rc,
@@ -3082,7 +3218,7 @@ fn unify_rows<O: Outside>(
                         lemma_eqv_rw_of_res_eq(&s0, rw_of(*ra), rw_of(*rb), n);
                     }
                 }
-                return Run { clean: true, plain: true, refuted: false };
+                return Run { clean: true, plain: true, refuted: false, rec: false };
             },
             _ => {},
         }
@@ -3103,13 +3239,13 @@ fn unify_rows<O: Outside>(
         }
         if !s.row_unkinded(&x) {
             out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false };
+            return Run { clean: false, plain: false, refuted: false, rec: false };
         }
         let mut lack_work = OCCURS_WORK;
         let lack = lack_tail(s, &x, other, OCCURS_DEPTH, &mut lack_work);
         if matches!(lack, Lack::Hit) {
             out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false };
+            return Run { clean: false, plain: false, refuted: false, rec: false };
         }
         proof {
             let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
@@ -3138,12 +3274,12 @@ fn unify_rows<O: Outside>(
                     }
                 }
             }
-            return Run { clean: false, plain: true, refuted: false };
+            return Run { clean: false, plain: true, refuted: false, rec: false };
         }
         let mut work = OCCURS_WORK;
         if occurs_row_plain(s, x, true, other, OCCURS_DEPTH, &mut work) {
             out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false };
+            return Run { clean: false, plain: false, refuted: false, rec: false };
         }
         let bound_row = Rc::new(copy_row(other));
         s.bind_row(x, bound_row);
@@ -3218,7 +3354,7 @@ fn unify_rows<O: Outside>(
                 }
             }
         }
-        return Run { clean: true, plain: true, refuted: false };
+        return Run { clean: true, plain: true, refuted: false, rec: false };
     }
     match (a_ref, b_ref) {
         (Row::Empty, Row::Empty) => {
@@ -3228,7 +3364,7 @@ fn unify_rows<O: Outside>(
                     lemma_eqv_rw_of_res_eq(&s0, rw_of(*ra), rw_of(*rb), n);
                 }
             }
-            Run { clean: true, plain: true, refuted: false }
+            Run { clean: true, plain: true, refuted: false, rec: false }
         },
         (
             Row::Extend { label: l1, field: f1, method: m1, at: at1, rest: r1 },
@@ -3236,7 +3372,7 @@ fn unify_rows<O: Outside>(
         ) => {
             if !same_label(l1, l2) {
                 out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false };
+                return Run { clean: false, plain: false, refuted: false, rec: false };
             }
             let (fa, fb): (&Ty, &Ty) = (f1, f2);
             let (ma, mb): (&Ty, &Ty) = (m1, m2);
@@ -3260,7 +3396,7 @@ fn unify_rows<O: Outside>(
             let e = unify_flag(s, out, l1.as_str(), ma, mb);
             if !e.plain {
                 out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false };
+                return Run { clean: false, plain: false, refuted: false, rec: false };
             }
             let ghost s1 = *s;
             proof {
@@ -3329,11 +3465,12 @@ fn unify_rows<O: Outside>(
                 clean: e.clean && c.clean && d.clean,
                 plain: c.plain && d.plain,
                 refuted: e.refuted || c.refuted || d.refuted,
+                rec: c.rec || d.rec,
             }
         },
         _ => {
             out.escape_row(s, ra, rb, variant);
-            Run { clean: false, plain: false, refuted: false }
+            Run { clean: false, plain: false, refuted: false, rec: false }
         },
     }
 }
@@ -3365,13 +3502,13 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
     let ghost s0 = *s;
     if fuel == 0 || !s.no_receivers() {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false };
+        return Run { clean: false, plain: false, refuted: false, rec: false };
     }
     let ha = head(s, a);
     let hb = head(s, b);
     if matches!(ha, Head::Lost) || matches!(hb, Head::Lost) {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false };
+        return Run { clean: false, plain: false, refuted: false, rec: false };
     }
     let a_ref: &Ty = match &ha {
         Head::Shared(rc) => rc,
@@ -3389,7 +3526,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
     }
     if is_outside(a_ref) || is_outside(b_ref) {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false };
+        return Run { clean: false, plain: false, refuted: false, rec: false };
     }
     let swap = match (a_ref, b_ref) {
         (Ty::Var(x), Ty::Var(y)) => *x < *y,
@@ -3421,7 +3558,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     lemma_sound_sym(&s0, tp, tq);
                 }
             }
-            return Run { clean: true, plain: true, refuted: false };
+            return Run { clean: true, plain: true, refuted: false, rec: false };
         },
         _ => {},
     }
@@ -3444,12 +3581,12 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         }
         if !out.within_budget(s, t) {
             out.too_complex(s);
-            return Run { clean: false, plain: true, refuted: false };
+            return Run { clean: false, plain: true, refuted: false, rec: false };
         }
         let mut work = OCCURS_WORK;
         if occurs_plain(s, x, false, t, OCCURS_DEPTH, &mut work) || !s.is_unkinded(&x) {
             out.escape(s, a, b);
-            return Run { clean: false, plain: false, refuted: false };
+            return Run { clean: false, plain: false, refuted: false, rec: false };
         }
         proof {
             assert(occ_free(&s0, Tgt::Ty(x), typ_of(*t)));
@@ -3512,7 +3649,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 }
             }
         }
-        return Run { clean: true, plain: true, refuted: false };
+        return Run { clean: true, plain: true, refuted: false, rec: false };
     }
     match (p, q) {
         (Ty::Int, Ty::Int) | (Ty::Float, Ty::Float) | (Ty::Str, Ty::Str) | (Ty::Bool, Ty::Bool) | (
@@ -3523,7 +3660,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 assert(typ_of(*p) == typ_of(*q));
                 lemma_sound_of_res_eq(&s0, tp, tq);
             }
-            Run { clean: true, plain: true, refuted: false }
+            Run { clean: true, plain: true, refuted: false, rec: false }
         },
         (Ty::Func(xs, r), Ty::Func(ys, q2)) => {
             if xs.len() != ys.len() {
@@ -3535,11 +3672,11 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                         lemma_func_apply_len(sg, typ_of(*p), typ_of(*q));
                     }
                 }
-                return Run { clean: false, plain: true, refuted: true };
+                return Run { clean: false, plain: true, refuted: true, rec: false };
             }
             let n = xs.len();
             let mut i: usize = 0;
-            let mut run = Run { clean: true, plain: true, refuted: false };
+            let mut run = Run { clean: true, plain: true, refuted: false, rec: false };
             proof {
                 lemma_func_parts(*p, s0.limit());
                 lemma_func_parts(*q, s0.limit());
@@ -3645,6 +3782,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     clean: run.clean && c.clean,
                     plain: run.plain && c.plain,
                     refuted: run.refuted || c.refuted,
+                    rec: run.rec || c.rec,
                 };
                 i += 1;
             }
@@ -3723,6 +3861,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 clean: run.clean && c.clean,
                 plain: run.plain && c.plain,
                 refuted: run.refuted || c.refuted,
+                rec: run.rec || c.rec,
             }
         },
         (Ty::Record(ra), Ty::Record(rb)) => {
@@ -3804,7 +3943,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     lemma_clash(sg, *p, *q);
                 }
             }
-            Run { clean: false, plain: true, refuted: true }
+            Run { clean: false, plain: true, refuted: true, rec: false }
         },
     }
 }
