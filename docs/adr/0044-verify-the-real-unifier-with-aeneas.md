@@ -195,3 +195,34 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   `proofs/verus/README.md`); the claims other than finiteness do not depend on it.
 - **Nullary functions.** Still read as an arrow from `Unit` (`curry`), in the correspondence
   table.
+
+### As built, P4a (closed records)
+
+- **Scope.** The first slice of P4. Two records whose rows are closed (`Row::Extend` ending in
+  `Row::Empty`), have the same labels in the same order, and whose method flags are the same
+  constant, unify field against field inside `unify_plain` (`unify_rows`). Everything else about
+  rows still goes to the old code whole: a row variable, an entry of uncertain presence
+  (`Row::Maybe`), labels that differ or come in another order, a variant, a recursive type.
+  Row variables with their binding, occurs check and lacks sets are the rest of what the ticket
+  calls rows with tails, and are the next slice; `Maybe` and presence are P4b.
+- **Theorems.** The P2 and P3 statements hold unchanged for a call that met records: soundness
+  (`eqv_rw` extends `eqv`), most-general (`unifies_rw` extends `unifies`), the failure direction
+  (`refuted`, now also when a field clashes), and finiteness (`reads_rw`, `occ_rw`). `eqv` is
+  a sufficient condition for the calculus's `req`: it uses `req_head` and never `req_swap`, so it
+  holds of fewer pairs than `req`, and the most-general claim is about substitutions that equate
+  the records label by label in the order written.
+- **Occurs check.** `occurs_plain` walks the fields of a closed record. A record with a row
+  variable or a `Maybe` entry is a hit, so a variable never binds to a type that holds an open
+  record, as before.
+- **Method flags.** `Typ` erases them (this ADR's D5 table, `typ_of`). `same_shape` admits a pair
+  only when each pair of flags is `PLAIN` and `PLAIN` or `METHOD` and `METHOD`, for which the old
+  `unify_method` is a no-op, and any other pair of flags goes to the old code. That equivalence is
+  not proved; the equivalence gate covers it. It is in the README's table of trusted assumptions.
+- **Trusted, new.** `same_label` (`String ==`, `external_body`) and the two `Outside` hooks that
+  carry the element note of a failed field (`entry_start`, `entry_done`; they take no store).
+- **P4b design.** The README section "P4b design: absent entries" settles the open items of Phase
+  7's stages 7.8m to 7.8o for the Verus kernel: occurrence checks walk every entry and escape on a
+  hit instead of becoming hypotheses, the old code's own guards become branch conditions, absent
+  entries are read as dropped by the resolved presence as the code does, backed by a store
+  invariant that the rest lacks the label, and the induction is on fuel, so no row measure is
+  needed.
