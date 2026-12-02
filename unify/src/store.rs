@@ -1012,12 +1012,15 @@ impl Store {
         r
     }
 
-    /// Whether no receiver variable is being defined.
-    pub fn no_receivers(&self) -> (r: bool)
+    /// Whether `var` is a receiver variable: one the unifier never binds, and unifies
+    /// through the record it stands for.
+    pub fn is_receiver(&self, var: &TypeVar) -> (r: bool)
         requires
             self.wf(),
+        ensures
+            r == (self.self_defs.reading(*var) is Some),
     {
-        self.self_defs.is_empty()
+        self.self_defs.contains_key(var)
     }
 
     /// Where every table stands now.

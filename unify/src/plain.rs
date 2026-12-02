@@ -4300,6 +4300,18 @@ fn push_kinds(s: &mut Store, x: TypeVar, t: &Ty) -> (go: bool)
     }
 }
 
+fn is_receiver_head(s: &Store, t: &Ty) -> (r: bool)
+    requires
+        s.wf(),
+    ensures
+        r ==> t is Var,
+{
+    match t {
+        Ty::Var(v) => s.is_receiver(v),
+        _ => false,
+    }
+}
+
 pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel: u32) -> (r: Run)
     requires
         old(s).wf(),
@@ -4332,7 +4344,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
-    if fuel == 0 || !s.no_receivers() {
+    if fuel == 0 {
         out.escape(s, a, b);
         return Run { clean: false, plain: false, refuted: false, rec: false };
     }
@@ -4355,6 +4367,10 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         assert(res(&s0, typ_of(*b)) == Some(typ_of(*b_ref)));
         assert(typ_below(typ_of(*a_ref), s0.limit()));
         assert(typ_below(typ_of(*b_ref), s0.limit()));
+    }
+    if is_receiver_head(s, a_ref) || is_receiver_head(s, b_ref) {
+        out.escape(s, a, b);
+        return Run { clean: false, plain: false, refuted: false, rec: false };
     }
     let swap = match (a_ref, b_ref) {
         (Ty::Var(x), Ty::Var(y)) => *x < *y,
