@@ -1050,6 +1050,18 @@ stays open is the case where such a presence ends present and a variable the
 equation does not mention needs two types, and a program mixing two such `let`s
 whose presences end differently (`proofs/README.md`, "Held equations", step 5).
 
+*Update (2026-12-02, #717 as built).* Both cases are closed in W. A `let` whose bound term
+holds owned equations is generalized as if the presences were absent, as before; if the
+body of that run leaves one of them present, or the run fails, the `let` is generalized
+again after `dis` unifies all the bound term's equations as present, which pins exactly the
+variables the equations join to the context. The choice is made per `let`
+(`let_absent`, `let_present`, `keep_absent`, `pick_let`); the soundness and guard proofs
+take each run on its own (`V_let_own`, `V_let_dis`), and completeness is unchanged
+because a `let` holding no equation is the absent run alone. The `gm` pair of
+`infer_closed_elab` stays: its unset run is the monomorphic fallback for a presence settled
+by a statement outside the `let`'s body. Two programs per gap, in both statement orders,
+are in `HANDWRITTEN`; the differential compares them with the checker (0 mismatches).
+
 **Item 1: `rewrite_row` on a whole second row (`GoatCompleteRewrite.v`).**
 `rewrite_row_spec` quantifies over the row: if `Sg` respects the environments
 (`KR D D1 Sg`), the atoms of `R` are below the supply, `Sg R` can present `l`

@@ -142,6 +142,70 @@ Definition spread_present (f : nat) (D2 : denv) (s1 s2 : sub) (T1 T2 : typ) (l :
 Definition inst_pres (s : scheme) (n : nat) : list atom :=
   map (fun i => ea (n + i)) (seq 0 (length (AtomSetImpl.elements (s_tq s)))).
 
+(* A [let] over a bound term that holds equations on presences the context
+   owns is generalized twice at most.  First as if every such presence were
+   absent: the result of the body, with the requirement that each presence end
+   [Bool] held in place of its equation.  A presence that ends present
+   breaks that, and the [let] is generalized again after unifying the
+   equations as present, so only the variables they join to the context stay
+   monomorphic.  Each [let] decides for itself. *)
+Definition let_absent (d s1 : sub) (e1' : exp) (x : var) (Ho : list heq)
+  (r : option (sub * denv * typ * nat * exp * list heq))
+  : option (sub * denv * typ * nat * exp * list heq) :=
+  match r with
+  | None => None
+  | Some (s2, D2, T2, n2, e2', H2) =>
+      Some (scomp s2 (scomp d s1), D2, T2, n2, e_let e1' (cl 0 x e2'),
+            apH s2 (map absent_req (apH d Ho)) ++ H2)
+  end.
+
+Definition let_present (d s1 : sub) (e1' : exp) (x : var)
+  (r : option (sub * denv * typ * nat * exp * list heq))
+  : option (sub * denv * typ * nat * exp * list heq) :=
+  match r with
+  | None => None
+  | Some (s2, D2, T2, n2, e2', H2) =>
+      Some (scomp s2 (scomp d s1), D2, T2, n2, e_let e1' (cl 0 x e2'), H2)
+  end.
+
+Definition present_h (h : heq) : bool :=
+  match h_pres h with typ_Unit => true | _ => false end.
+
+(* The absent run stands unless one of the [k] requirements it holds first
+   has a presence that ended present. *)
+Definition keep_absent (k : nat) (r : option (sub * denv * typ * nat * exp * list heq))
+  : option (sub * denv * typ * nat * exp * list heq) :=
+  match r with
+  | Some (_, _, _, _, _, Hr) => if existsb present_h (firstn k Hr) then None else r
+  | None => None
+  end.
+
+Lemma keep_absent_some : forall k r r', keep_absent k r = Some r' -> r = Some r'.
+Proof.
+  intros k [[[[[[s D] T] n] e] Hr]|] r' H; cbn [keep_absent] in H; [ | discriminate H ].
+  destruct (existsb present_h (firstn k Hr)); [ discriminate H | exact H ].
+Qed.
+
+(* The result of a [let] is the absent run's or, when the owned equations are
+   not empty, the present run's: a property of both is a property of it. *)
+Lemma pick_let : forall (P : sub * denv * typ * nat * exp * list heq -> Prop) (Ho : list heq)
+  (absent present : option (sub * denv * typ * nat * exp * list heq)) res,
+  (forall r, absent = Some r -> P r) ->
+  (forall r, present = Some r -> P r) ->
+  (match (match Ho with nil => absent | _ => keep_absent (length Ho) absent end) with
+   | Some r => Some r
+   | None => match Ho with nil => None | _ :: _ => present end
+   end) = Some res ->
+  P res.
+Proof.
+  intros P Ho absent present res HA HP H.
+  destruct Ho as [|h Ho'].
+  - destruct absent as [r|]; [ | discriminate H ]. inversion H; subst. exact (HA _ eq_refl).
+  - destruct (keep_absent (length (h :: Ho')) absent) as [r|] eqn:Ek.
+    + inversion H; subst. exact (HA _ (keep_absent_some _ _ _ Ek)).
+    + exact (HP _ H).
+Qed.
+
 (* [infer f D G e n] returns the substitution, the kinding environment the
    result type lives in, the type, the next unused variable number, the
    elaborated term, and the equations it holds ([heq], GoatHeld.v), stated of
@@ -206,11 +270,25 @@ Fixpoint infer (gm : bool) (f : nat) (D : denv) (G : ctx) (e : exp) (n : nat) {s
                   let T1' := apT (own_sub d Ho) (apT d T1) in
                   let sc := gen_ren Dd (pin_ctx (let_pin Dd e1' T1') (apC (own_sub d Ho) G1)) T1' in
                   let x := fresh_var G1 e2 in
-                  match infer gm f' Dd ((x ~ sc) ++ G1) (open_exp_wrt_exp e2 (e_fvar_f x)) nd with
-                  | None => None
-                  | Some (s2, D2, T2, n2, e2', H2) =>
-                      Some (scomp s2 (scomp d s1), D2, T2, n2, e_let e1' (cl 0 x e2'),
-                            apH s2 (map absent_req (apH d Ho)) ++ H2)
+                  let absent := let_absent d s1 e1' x Ho
+                                  (infer gm f' Dd ((x ~ sc) ++ G1) (open_exp_wrt_exp e2 (e_fvar_f x)) nd) in
+                  match (match Ho with nil => absent | _ => keep_absent (length Ho) absent end) with
+                  | Some r => Some r
+                  | None =>
+                      match Ho with
+                      | nil => None
+                      | _ :: _ =>
+                          match dis (S (length H1)) f' D1 H1 n1 with
+                          | None => None
+                          | Some (dp, Dp, np) =>
+                              let G1p := apC dp (apC s1 G) in
+                              let T1p := apT dp T1 in
+                              let scp := gen_ren Dp (pin_ctx (let_pin Dp e1' T1p) G1p) T1p in
+                              let xp := fresh_var G1p e2 in
+                              let_present dp s1 e1' xp
+                                (infer gm f' Dp ((xp ~ scp) ++ G1p) (open_exp_wrt_exp e2 (e_fvar_f xp)) np)
+                          end
+                      end
                   end
               end
               else
