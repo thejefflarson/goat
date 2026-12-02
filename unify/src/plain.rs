@@ -1209,7 +1209,7 @@ fn occurs_plain(s: &Store, x: TypeVar, t: &Ty, depth: u32, work: &mut u32) -> (h
                     false
                 },
                 Some(rc) => {
-                    let inner: &Ty = &**rc;
+                    let inner: &Ty = rc;
                     let hit = occurs_plain(s, x, inner, depth - 1, work);
                     proof {
                         if !hit {
@@ -1236,7 +1236,7 @@ fn occurs_plain(s: &Store, x: TypeVar, t: &Ty, depth: u32, work: &mut u32) -> (h
                 }
                 i += 1;
             }
-            let ret: &Ty = &**r;
+            let ret: &Ty = r;
             let hit = occurs_plain(s, x, ret, depth - 1, work);
             proof {
                 if !hit {
