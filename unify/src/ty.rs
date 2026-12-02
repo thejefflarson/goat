@@ -7,11 +7,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use vstd::prelude::*;
+
+verus! {
 
 /// A unification variable. The same numbering space is shared by type variables
 /// and row variables; any given id is only ever used in one role.
 pub type TypeVar = u32;
 
+#[verifier::external_derive]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     /// An as-yet-unknown type, to be filled in by unification.
@@ -48,6 +52,7 @@ pub enum Ty {
 
 /// A row of record fields or variant tags. Either closed ([`Row::Empty`] tail), open on a row
 /// variable ([`Row::Var`]), or a field prepended to a smaller row.
+#[verifier::external_derive]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Row {
     Empty,
@@ -77,8 +82,11 @@ pub enum Row {
 
 /// The source span a type was written at. It is not part of the type: any two
 /// origins compare equal and hash alike, so it never changes how types unify.
+#[verifier::external_derive]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Origin(pub Option<Span>);
+
+} // verus!
 
 impl PartialEq for Origin {
     fn eq(&self, _: &Origin) -> bool {

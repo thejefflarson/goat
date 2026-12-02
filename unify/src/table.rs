@@ -363,6 +363,11 @@ impl<V> Table<V> {
         s.len() > 0 && s.last().value is Some
     }
 
+    /// Whether writes are listed for `take_newly_bound`.
+    pub closed spec fn tracking(&self) -> bool {
+        self.tracks_newly_bound
+    }
+
     /// The variables whose writes `take_newly_bound` will list, in order.
     pub closed spec fn pending(&self) -> Seq<u32> {
         self.newly_bound@
@@ -503,14 +508,8 @@ impl<V> Table<V> {
                 None => self.reading(*var) is None,
             },
     {
-        let cell = match self.cell(var) {
-            Some(c) => c,
-            None => return None,
-        };
-        let latest = match cell.latest.as_ref() {
-            Some(l) => l,
-            None => return None,
-        };
+        let cell = self.cell(var)?;
+        let latest = cell.latest.as_ref()?;
         if latest.at < self.horizon {
             return latest.value.as_ref();
         }
@@ -594,7 +593,7 @@ impl<V> Table<V> {
 
     /// What a write of `value` to `var` did to the table `old`: it took the next position and
     /// left every read at an earlier position, and every other variable, as it was.
-    pub closed spec fn write_ensures(&self, old: Table<V>, var: u32, value: Option<V>) -> bool {
+    pub open spec fn write_ensures(&self, old: Table<V>, var: u32, value: Option<V>) -> bool {
         &&& self.trail_pos() == old.trail_pos() + 1
         &&& self.at_view() == old.at_view()
         &&& forall|v: u32, h: Trail| #![trigger self.reading_at(v, h)]
@@ -609,7 +608,7 @@ impl<V> Table<V> {
             } else {
                 old.holds(v)
             }
-        &&& self.pending() == if old.tracks_newly_bound {
+        &&& self.pending() == if old.tracking() {
             old.pending().push(var)
         } else {
             old.pending()
@@ -939,15 +938,10 @@ impl<V> Table<V> {
                 assert(start.far@[var].latest is Some);
             }
         }
-        let was_live;
-        match dense_at {
-            Some(at) => {
-                was_live = self.write_dense(at, slot);
-            },
-            None => {
-                was_live = self.write_far(var, slot);
-            },
-        }
+        let was_live = match dense_at {
+            Some(at) => self.write_dense(at, slot),
+            None => self.write_far(var, slot),
+        };
         let ghost mid_state = *self;
         proof {
             assert(Self::written(mid_state, start, var, written, was_live));
@@ -1045,10 +1039,7 @@ impl<V: Clone> Table<V> {
                 None => old(self).reading(*var) is None && *final(self) == *old(self),
             },
     {
-        let value = match self.get(var) {
-            Some(v) => v.clone(),
-            None => return None,
-        };
+        let value = self.get(var)?.clone();
         self.write(*var, None);
         Some(value)
     }
