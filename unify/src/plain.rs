@@ -1695,4 +1695,76 @@ pub proof fn lemma_reads_agree(s: &Store, a: Typ, b: Typ, u: Typ, v: Typ, n: nat
     lemma_reads_agree_at(s, a, b, u, v, n);
 }
 
+/// A substitution that extends the store stands for each type as it stands for what the store
+/// reads the type as: it factors through the store.
+pub proof fn lemma_factors(sg: Subst, s: &Store, t: Typ, u: Typ, n: nat)
+    requires
+        respects(sg, s),
+        reads(s, t, u, n),
+    ensures
+        apply(sg, t) == apply(sg, u),
+    decreases n, 1nat,
+{
+    reveal_with_fuel(reads, 2);
+    let r = res(s, t)->Some_0;
+    lemma_apply_res(sg, s, t, r);
+    if let (Typ::Func(xs, rr), Typ::Func(us, ur)) = (r, u) {
+        assert forall|i: int| 0 <= i < xs.len() implies apply(sg, xs[i]) == apply(sg, us[i]) by {
+            lemma_reads_args_at(s, xs, us, (n - 1) as nat, i);
+            lemma_factors(sg, s, xs[i], us[i], (n - 1) as nat);
+        }
+        lemma_reads_args_at_len(s, xs, us, (n - 1) as nat);
+        lemma_factors(sg, s, *rr, *ur, (n - 1) as nat);
+        lemma_apply_func_eq(sg, xs, rr, us, ur);
+    }
+}
+
+proof fn lemma_apply_func_eq(sg: Subst, xs: Seq<Typ>, r: Box<Typ>, us: Seq<Typ>, q: Box<Typ>)
+    requires
+        xs.len() == us.len(),
+        forall|i: int| 0 <= i < xs.len() ==> apply(sg, #[trigger] xs[i]) == apply(sg, us[i]),
+        apply(sg, *r) == apply(sg, *q),
+    ensures
+        apply(sg, Typ::Func(xs, r)) == apply(sg, Typ::Func(us, q)),
+{
+    let (ax, au) = (apply(sg, Typ::Func(xs, r))->Func_0, apply(sg, Typ::Func(us, q))->Func_0);
+    assert(ax =~= au);
+}
+
+proof fn lemma_reads_args_at_len(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat)
+    requires
+        reads_args(s, xs, us, n),
+    ensures
+        xs.len() == us.len(),
+    decreases xs.len(),
+{
+    reveal_with_fuel(reads_args, 2);
+    if xs.len() > 0 {
+        lemma_reads_args_at_len(s, xs.drop_first(), us.drop_first(), n);
+    }
+}
+
+/// When every type reads as a finite type, two types the unifier made equal read as the same
+/// finite type.
+pub proof fn lemma_finite_unifier(s: &Store, a: Typ, b: Typ)
+    requires
+        fin(s),
+        sound(s, a, b),
+    ensures
+        exists|n: nat, u: Typ, v: Typ| reads(s, a, u, n) && reads(s, b, v, n) && teq(u, v),
+{
+    assert(has_reading(s, a));
+    assert(has_reading(s, b));
+    let (n1, u) = choose|n: nat, u: Typ| reads(s, a, u, n);
+    let (n2, v) = choose|n: nat, v: Typ| reads(s, b, v, n);
+    let n = if n1 > n2 {
+        n1
+    } else {
+        n2
+    };
+    lemma_reads_mono(s, a, u, n1, n);
+    lemma_reads_mono(s, b, v, n2, n);
+    lemma_reads_agree(s, a, b, u, v, n);
+}
+
 } // verus!
