@@ -198,7 +198,7 @@ fn surfacing_labels_makes_the_shared_tail_lack_them() {
 #[test]
 fn a_tail_that_lacks_a_label_refuses_to_gain_it() {
     let mut u = unifier();
-    u.lacks.insert(2, BTreeSet::from(["x".to_string()]));
+    u.store.ban_labels(2, BTreeSet::from(["x".to_string()]));
     let again = Ty::Record(extend("x", Ty::Int, Row::Empty));
     u.unify(&Ty::Record(Row::Var(2)), &again, SPAN);
     assert!(matches!(
@@ -222,8 +222,8 @@ fn lacking_a_label_a_row_already_has_names_it() {
 fn two_open_entries_with_clashing_types_are_decided_absent_with_the_reason() {
     let mut u = unifier();
     let banned = BTreeSet::from(["x".to_string()]);
-    u.lacks.insert(10, banned.clone());
-    u.lacks.insert(11, banned);
+    u.store.ban_labels(10, banned.clone());
+    u.store.ban_labels(11, banned);
     let a = Ty::Record(maybe("x", 1, Ty::Int, Row::Var(10)));
     let b = Ty::Record(maybe("x", 2, Ty::Str, Row::Var(11)));
     u.unify(&a, &b, SPAN);
@@ -360,7 +360,7 @@ fn an_element_names_only_the_clashes_raised_since_the_last_one_settled() {
 fn a_receiver_variable_unifies_through_its_record() {
     let mut u = unifier();
     let record = Ty::Record(extend("x", Ty::Int, Row::Empty));
-    u.self_defs.insert(1, Rc::new(record.clone()));
+    u.store.define_self(1, Rc::new(record.clone()));
     u.unify(&Ty::Var(1), &record, SPAN);
     assert!(u.raised.is_empty());
     assert!(!u.subst.contains_key(&1));

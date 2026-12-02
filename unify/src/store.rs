@@ -177,6 +177,8 @@ pub struct Store {
     /// every later variable aliases it.
     pub next: TypeVar,
     pub ids_spent: bool,
+    /// Whether the spent ids have been reported, which the checker does once.
+    pub spent_reported: bool,
     pub subst: Table<Rc<Ty>>,
     pub row_subst: Table<Rc<Row>>,
     /// The constraints each unbound type variable must satisfy once it is bound. Binding a
@@ -330,6 +332,7 @@ impl Store {
         let s = Store {
             next: 0,
             ids_spent: false,
+            spent_reported: false,
             subst: Table::new(),
             row_subst: Table::new(),
             kinds: Table::new(),
@@ -617,6 +620,123 @@ impl Store {
             }
         }
         r
+    }
+
+    /// Whether the ids ran out since this was last asked, which the checker reports once.
+    pub fn report_spent(&mut self) -> (r: bool)
+        ensures
+            *final(self) == (Store { spent_reported: final(self).spent_reported, ..*old(self) }),
+            r ==> old(self).spent(),
+    {
+        let r = self.ids_spent && !self.spent_reported;
+        self.spent_reported = true;
+        r
+    }
+
+    /// Hands out ids from `first_free` on, for a harness that numbers its own variables.
+    pub fn skip_ids_to(&mut self, first_free: TypeVar)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).limit() >= old(self).limit(),
+    {
+        if first_free > self.next {
+            self.next = first_free;
+            self.ids_spent = first_free == TypeVar::MAX;
+        }
+        proof {
+            self.lemma_limit_grows(*old(self));
+        }
+    }
+
+    /// Forgets the receiver definition of `var`.
+    #[allow(unused_variables)]
+    pub fn remove_self(&mut self, var: &TypeVar)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).limit() == old(self).limit(),
+    {
+        let removed = self.self_defs.remove(var);
+        proof {
+            if removed is Some {
+                assert forall|v: u32, h: Trail| #![trigger self.self_defs.reading_at(v, h)]
+                    self.self_defs.reading_at(v, h) is Some implies v < self.limit() && self.ty_ok(
+                    self.self_defs.reading_at(v, h),
+                ) by {
+                    if h <= old(self).self_defs.trail_pos() || v != *var {
+                        assert(self.self_defs.reading_at(v, h) == old(self).self_defs.reading_at(
+                            v,
+                            h,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The type variables bound since the last call.
+    pub fn take_bound_tys(&mut self) -> (list: Vec<TypeVar>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+    {
+        let list = self.subst.take_newly_bound();
+        proof {
+            assert forall|v: u32, h: Trail| #![trigger self.subst.reading_at(v, h)]
+                self.subst.reading_at(v, h) is Some implies v < self.limit() && self.ty_ok(
+                self.subst.reading_at(v, h),
+            ) by {
+                assert(self.subst.reading_at(v, h) == old(self).subst.reading_at(v, h));
+            }
+        }
+        list
+    }
+
+    /// The row variables bound since the last call.
+    pub fn take_bound_rows(&mut self) -> (list: Vec<TypeVar>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+    {
+        let list = self.row_subst.take_newly_bound();
+        proof {
+            assert forall|v: u32, h: Trail| #![trigger self.row_subst.reading_at(v, h)]
+                self.row_subst.reading_at(v, h) is Some implies v < self.limit() && self.row_ok(
+                self.row_subst.reading_at(v, h),
+            ) by {
+                assert(self.row_subst.reading_at(v, h) == old(self).row_subst.reading_at(v, h));
+            }
+        }
+        list
+    }
+
+    /// Drops the lists of kinds written since the last call.
+    pub fn forget_new_kinds(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+    {
+        let _ = self.kinds.take_newly_bound();
+        let _ = self.row_kinds.take_newly_bound();
+        proof {
+            assert forall|v: u32, h: Trail| #![trigger self.kinds.reading_at(v, h)]
+                self.kinds.reading_at(v, h) is Some implies v < self.limit() && self.kinds_ok(
+                self.kinds.reading_at(v, h),
+            ) by {
+                assert(self.kinds.reading_at(v, h) == old(self).kinds.reading_at(v, h));
+            }
+            assert forall|v: u32, h: Trail| #![trigger self.row_kinds.reading_at(v, h)]
+                self.row_kinds.reading_at(v, h) is Some implies v < self.limit()
+                && self.kinds_ok(self.row_kinds.reading_at(v, h)) by {
+                assert(self.row_kinds.reading_at(v, h) == old(self).row_kinds.reading_at(v, h));
+            }
+        }
     }
 
     /// Where every table stands now.

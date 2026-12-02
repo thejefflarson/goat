@@ -13,7 +13,7 @@ use crate::ty::{ABSENT, PRESENT, Row, Ty, TypeVar};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -756,12 +756,6 @@ impl Deref for Unifier {
 
     fn deref(&self) -> &Store {
         &self.store
-    }
-}
-
-impl DerefMut for Unifier {
-    fn deref_mut(&mut self) -> &mut Store {
-        &mut self.store
     }
 }
 
