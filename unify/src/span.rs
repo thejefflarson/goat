@@ -1,6 +1,11 @@
 //! Source positions: a byte range in one of the two source texts.
 
+use vstd::prelude::*;
+
+verus! {
+
 /// Which source text a [`Span`]'s offsets index into.
+#[verifier::external_derive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FileId {
     #[default]
@@ -9,12 +14,15 @@ pub enum FileId {
 }
 
 /// A half-open byte range `[start, end)` into the source named by `file`.
+#[verifier::external_derive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub start: usize,
     pub end: usize,
     pub file: FileId,
 }
+
+} // verus!
 
 impl Span {
     pub const fn new(start: usize, end: usize) -> Span {

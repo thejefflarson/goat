@@ -1,0 +1,665 @@
+//! The tables a unification run writes: the substitutions for type and row variables, the
+//! kinds a variable must satisfy, the labels a row variable lacks, the receiver definitions,
+//! and the counter that hands out variable ids.
+//!
+//! Verus verifies the operations below against `Store::wf`, which also says how a stored value
+//! reads as the calculus's `typ` and `row` (`typ_of`, `rw_of`; see `proofs/verus/README.md`).
+
+use crate::kinds::Kinds;
+use crate::table::{Table, Trail};
+use crate::ty::{Row, Ty, TypeVar};
+use std::collections::BTreeSet;
+use std::rc::Rc;
+use vstd::prelude::*;
+
+verus! {
+
+#[cfg(verus_keep_ghost)]
+use crate::kinds::Sort;
+
+/// `typ` of `goat.ott`, over the checker's `Ty`: a function takes its arguments together, a
+/// variant row is kept apart from a record row, and a recursive binder is a named variable.
+#[cfg(verus_keep_ghost)]
+pub enum Typ {
+    Int,
+    Float,
+    Bool,
+    Unit,
+    Str,
+    Func(Seq<Typ>, Box<Typ>),
+    Record(Rw),
+    Variant(Rw),
+    Var(u32),
+    Rec(u32, Box<Typ>),
+}
+
+/// `row` of `goat.ott`. An entry's method flag is erased; a `Maybe` keeps its presence as a
+/// variable type, as `row_Maybe` does.
+#[cfg(verus_keep_ghost)]
+pub enum Rw {
+    Empty,
+    Var(u32),
+    Ext(Seq<char>, Box<Typ>, Box<Rw>),
+    Maybe(Seq<char>, Box<Typ>, Box<Typ>, Box<Rw>),
+}
+
+pub open spec fn typ_of(t: Ty) -> Typ
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Ty::Var(v) => Typ::Var(v),
+        Ty::Int => Typ::Int,
+        Ty::Float => Typ::Float,
+        Ty::Str => Typ::Str,
+        Ty::Bool => Typ::Bool,
+        Ty::Unit => Typ::Unit,
+        Ty::Func(args, r) => Typ::Func(args_of(t, args@.len()), Box::new(typ_of(*r))),
+        Ty::Record(row) => Typ::Record(rw_of(row)),
+        Ty::Variant(row) => Typ::Variant(rw_of(row)),
+        Ty::Rec(v, b) => Typ::Rec(v, Box::new(typ_of(*b))),
+    }
+}
+
+/// The first `n` arguments of the function type `t`, read as `typ`.
+pub open spec fn args_of(t: Ty, n: nat) -> Seq<Typ>
+    decreases t, 0nat, n,
+{
+    match t {
+        Ty::Func(args, r) => if n == 0 || n > args@.len() {
+            Seq::empty()
+        } else {
+            args_of(t, (n - 1) as nat).push(typ_of(args[(n - 1) as int]))
+        },
+        _ => Seq::empty(),
+    }
+}
+
+pub open spec fn rw_of(r: Row) -> Rw
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Row::Empty => Rw::Empty,
+        Row::Var(v) => Rw::Var(v),
+        Row::Extend { label, field, method, at, rest } => Rw::Ext(
+            label@,
+            Box::new(typ_of(*field)),
+            Box::new(rw_of(*rest)),
+        ),
+        Row::Maybe { label, pres, field, method, rest } => Rw::Maybe(
+            label@,
+            Box::new(Typ::Var(pres)),
+            Box::new(typ_of(*field)),
+            Box::new(rw_of(*rest)),
+        ),
+    }
+}
+
+/// Every variable the type mentions, a binder included, is below `n`.
+pub open spec fn typ_below(t: Typ, n: int) -> bool
+    decreases t,
+{
+    match t {
+        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::Str => true,
+        Typ::Func(args, r) => (forall|i: int|
+            0 <= i < args.len() ==> typ_below(#[trigger] args[i], n)) && typ_below(*r, n),
+        Typ::Record(row) | Typ::Variant(row) => rw_below(row, n),
+        Typ::Var(v) => v < n,
+        Typ::Rec(v, b) => v < n && typ_below(*b, n),
+    }
+}
+
+pub open spec fn rw_below(r: Rw, n: int) -> bool
+    decreases r,
+{
+    match r {
+        Rw::Empty => true,
+        Rw::Var(v) => v < n,
+        Rw::Ext(_, t, rest) => typ_below(*t, n) && rw_below(*rest, n),
+        Rw::Maybe(_, p, t, rest) => typ_below(*p, n) && typ_below(*t, n) && rw_below(*rest, n),
+    }
+}
+
+proof fn lemma_typ_below_mono(t: Typ, n: int, m: int)
+    requires
+        n <= m,
+        typ_below(t, n),
+    ensures
+        typ_below(t, m),
+    decreases t,
+{
+    match t {
+        Typ::Func(args, r) => {
+            assert forall|i: int| 0 <= i < args.len() implies typ_below(#[trigger] args[i], m) by {
+                lemma_typ_below_mono(args[i], n, m);
+            }
+            lemma_typ_below_mono(*r, n, m);
+        },
+        Typ::Record(row) | Typ::Variant(row) => lemma_rw_below_mono(row, n, m),
+        Typ::Rec(_, b) => lemma_typ_below_mono(*b, n, m),
+        _ => {},
+    }
+}
+
+proof fn lemma_rw_below_mono(r: Rw, n: int, m: int)
+    requires
+        n <= m,
+        rw_below(r, n),
+    ensures
+        rw_below(r, m),
+    decreases r,
+{
+    match r {
+        Rw::Ext(_, t, rest) => {
+            lemma_typ_below_mono(*t, n, m);
+            lemma_rw_below_mono(*rest, n, m);
+        },
+        Rw::Maybe(_, p, t, rest) => {
+            lemma_typ_below_mono(*p, n, m);
+            lemma_typ_below_mono(*t, n, m);
+            lemma_rw_below_mono(*rest, n, m);
+        },
+        _ => {},
+    }
+}
+
+/// Where the tables stood at one moment.
+#[verifier::external_derive]
+#[derive(Clone, Copy)]
+pub struct Marks {
+    pub tys: Trail,
+    pub rows: Trail,
+    pub kinds: Trail,
+    pub row_kinds: Trail,
+}
+
+pub struct Store {
+    /// The next variable id. Ids stop at `TypeVar::MAX`, where `ids_spent` is raised once and
+    /// every later variable aliases it.
+    pub next: TypeVar,
+    pub ids_spent: bool,
+    pub subst: Table<Rc<Ty>>,
+    pub row_subst: Table<Rc<Row>>,
+    /// The constraints each unbound type variable must satisfy once it is bound. Binding a
+    /// variable checks them against its type and hands them on to the variables inside it.
+    pub kinds: Table<Kinds>,
+    /// The same for row variables: every field a row gains must satisfy them.
+    pub row_kinds: Table<Kinds>,
+    /// Row variables that must never gain these labels: `{x, ...rest} = m` takes only the front
+    /// `x` out of `m`, so a second `x` behind it (left by a `...` override) would resurface in
+    /// `rest`, while the runtime layout keeps one `x` per record.
+    pub lacks: Table<BTreeSet<String>>,
+    /// The receiver variable of each record literal whose methods are being inferred, with the
+    /// record it stands for: the literal's fields as variables, plus a row for whatever a later
+    /// extension adds. The variable is never bound until the literal is done, so a method that
+    /// calls a sibling through `self` mentions it without cycling through its own type;
+    /// unifying it unifies its record instead.
+    pub self_defs: Table<Rc<Ty>>,
+}
+
+impl Store {
+    /// The ids that exist: all below this once ids are spent.
+    pub closed spec fn limit(&self) -> int {
+        if self.ids_spent {
+            0x1_0000_0000
+        } else {
+            self.next as int
+        }
+    }
+
+    /// A stored type reads as a `typ` whose variables all exist.
+    spec fn ty_ok(&self, t: Option<Rc<Ty>>) -> bool {
+        match t {
+            Some(rc) => typ_below(typ_of(*rc), self.limit()),
+            None => true,
+        }
+    }
+
+    spec fn row_ok(&self, r: Option<Rc<Row>>) -> bool {
+        match r {
+            Some(rc) => rw_below(rw_of(*rc), self.limit()),
+            None => true,
+        }
+    }
+
+    spec fn kinds_ok(&self, k: Option<Kinds>) -> bool {
+        match k {
+            Some(k) => k.conflict_free(),
+            None => true,
+        }
+    }
+
+    /// Each table is well formed. At every trail position of every table, a variable that holds
+    /// a value exists, a stored type or row mentions only variables that exist, and a kind set
+    /// names no number kind with `Appendable`. Ids stop at `u32::MAX`, so that is where they
+    /// are spent.
+    pub closed spec fn wf(&self) -> bool {
+        &&& self.subst.wf()
+        &&& self.row_subst.wf()
+        &&& self.kinds.wf()
+        &&& self.row_kinds.wf()
+        &&& self.lacks.wf()
+        &&& self.self_defs.wf()
+        &&& self.ids_spent <==> self.next == u32::MAX
+        &&& forall|v: u32, h: Trail| #![trigger self.subst.reading_at(v, h)]
+            self.subst.reading_at(v, h) is Some ==> v < self.limit() && self.ty_ok(
+                self.subst.reading_at(v, h),
+            )
+        &&& forall|v: u32, h: Trail| #![trigger self.row_subst.reading_at(v, h)]
+            self.row_subst.reading_at(v, h) is Some ==> v < self.limit() && self.row_ok(
+                self.row_subst.reading_at(v, h),
+            )
+        &&& forall|v: u32, h: Trail| #![trigger self.self_defs.reading_at(v, h)]
+            self.self_defs.reading_at(v, h) is Some ==> v < self.limit() && self.ty_ok(
+                self.self_defs.reading_at(v, h),
+            )
+        &&& forall|v: u32, h: Trail| #![trigger self.kinds.reading_at(v, h)]
+            self.kinds.reading_at(v, h) is Some ==> v < self.limit() && self.kinds_ok(
+                self.kinds.reading_at(v, h),
+            )
+        &&& forall|v: u32, h: Trail| #![trigger self.row_kinds.reading_at(v, h)]
+            self.row_kinds.reading_at(v, h) is Some ==> v < self.limit() && self.kinds_ok(
+                self.row_kinds.reading_at(v, h),
+            )
+        &&& forall|v: u32, h: Trail| #![trigger self.lacks.reading_at(v, h)]
+            self.lacks.reading_at(v, h) is Some ==> v < self.limit()
+    }
+
+    /// What a type variable is bound to at trail position `h`, read as a `typ`.
+    pub closed spec fn typ_at(&self, var: u32, h: Trail) -> Option<Typ> {
+        match self.subst.reading_at(var, h) {
+            Some(rc) => Some(typ_of(*rc)),
+            None => None,
+        }
+    }
+
+    /// What a row variable is bound to at trail position `h`, read as a `row`.
+    pub closed spec fn row_at(&self, var: u32, h: Trail) -> Option<Rw> {
+        match self.row_subst.reading_at(var, h) {
+            Some(rc) => Some(rw_of(*rc)),
+            None => None,
+        }
+    }
+
+    /// The sort of a type variable at `h`: `Any` where it has no kinds.
+    pub closed spec fn sort_at(&self, var: u32, h: Trail) -> Sort {
+        match self.kinds.reading_at(var, h) {
+            Some(k) => k.sort(),
+            None => Sort::Any,
+        }
+    }
+
+    /// The sort a row variable's fields must satisfy, at `h`.
+    pub closed spec fn row_sort_at(&self, var: u32, h: Trail) -> Sort {
+        match self.row_kinds.reading_at(var, h) {
+            Some(k) => k.sort(),
+            None => Sort::Any,
+        }
+    }
+
+    /// Whether the row variable lacks the label at `h` (`rk_lacks` of `GoatDefs.v`).
+    pub closed spec fn lacks_at(&self, var: u32, h: Trail, label: Seq<char>) -> bool {
+        match self.lacks.reading_at(var, h) {
+            Some(set) => exists|l: String| l@ == label && set@.contains(l),
+            None => false,
+        }
+    }
+
+    pub closed spec fn next_id(&self) -> u32 {
+        self.next
+    }
+
+    pub closed spec fn spent(&self) -> bool {
+        self.ids_spent
+    }
+
+    pub closed spec fn marks_at(&self) -> Marks {
+        Marks {
+            tys: self.subst.trail_pos(),
+            rows: self.row_subst.trail_pos(),
+            kinds: self.kinds.trail_pos(),
+            row_kinds: self.row_kinds.trail_pos(),
+        }
+    }
+
+    pub fn new() -> (s: Store)
+        ensures
+            s.wf(),
+            s.next_id() == 0,
+            !s.spent(),
+    {
+        let s = Store {
+            next: 0,
+            ids_spent: false,
+            subst: Table::new(),
+            row_subst: Table::new(),
+            kinds: Table::new(),
+            row_kinds: Table::new(),
+            lacks: Table::untracked(),
+            self_defs: Table::untracked(),
+        };
+        proof {
+            assert forall|v: u32, h: Trail| s.subst.reading_at(v, h) is None by {}
+        }
+        s
+    }
+
+    /// Hands out the next id.
+    pub fn take_id(&mut self) -> (v: TypeVar)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            v == old(self).next_id(),
+            v < final(self).limit(),
+            final(self).next_id() as int == if old(self).next_id() < u32::MAX {
+                old(self).next_id() + 1
+            } else {
+                u32::MAX as int
+            },
+            final(self).subst == old(self).subst,
+    {
+        let v = self.next;
+        if v == TypeVar::MAX - 1 {
+            self.ids_spent = true;
+        }
+        self.next = if v < TypeVar::MAX {
+            v + 1
+        } else {
+            v
+        };
+        proof {
+            self.lemma_limit_grows(*old(self));
+        }
+        v
+    }
+
+    /// Ids that existed still do, once the limit grows.
+    proof fn lemma_limit_grows(&self, older: Store)
+        requires
+            older.wf(),
+            self.subst == older.subst,
+            self.row_subst == older.row_subst,
+            self.kinds == older.kinds,
+            self.row_kinds == older.row_kinds,
+            self.lacks == older.lacks,
+            self.self_defs == older.self_defs,
+            older.limit() <= self.limit(),
+            self.ids_spent <==> self.next == u32::MAX,
+        ensures
+            self.wf(),
+    {
+        assert forall|v: u32, h: Trail| #![trigger self.subst.reading_at(v, h)]
+            self.subst.reading_at(v, h) is Some implies v < self.limit() && self.ty_ok(
+            self.subst.reading_at(v, h),
+        ) by {
+            let rc = self.subst.reading_at(v, h).unwrap();
+            lemma_typ_below_mono(typ_of(*rc), older.limit(), self.limit());
+        }
+        assert forall|v: u32, h: Trail| #![trigger self.row_subst.reading_at(v, h)]
+            self.row_subst.reading_at(v, h) is Some implies v < self.limit() && self.row_ok(
+            self.row_subst.reading_at(v, h),
+        ) by {
+            let rc = self.row_subst.reading_at(v, h).unwrap();
+            lemma_rw_below_mono(rw_of(*rc), older.limit(), self.limit());
+        }
+        assert forall|v: u32, h: Trail| #![trigger self.self_defs.reading_at(v, h)]
+            self.self_defs.reading_at(v, h) is Some implies v < self.limit() && self.ty_ok(
+            self.self_defs.reading_at(v, h),
+        ) by {
+            let rc = self.self_defs.reading_at(v, h).unwrap();
+            lemma_typ_below_mono(typ_of(*rc), older.limit(), self.limit());
+        }
+    }
+
+    /// Binds the type variable `var` to `ty`.
+    pub fn bind_ty(&mut self, var: TypeVar, ty: Rc<Ty>)
+        requires
+            old(self).wf(),
+            var < old(self).limit(),
+            typ_below(typ_of(*ty), old(self).limit()),
+        ensures
+            final(self).wf(),
+            final(self).typ_at(var, u32::MAX) == Some(typ_of(*ty)),
+            forall|v: u32, h: Trail|
+                h <= old(self).subst.trail_pos() || v != var ==> final(self).typ_at(v, h)
+                    == old(self).typ_at(v, h),
+            final(self).limit() == old(self).limit(),
+    {
+        self.subst.insert(var, ty);
+        proof {
+            assert forall|v: u32, h: Trail| #![trigger self.subst.reading_at(v, h)]
+                self.subst.reading_at(v, h) is Some implies v < self.limit() && self.ty_ok(
+                self.subst.reading_at(v, h),
+            ) by {
+                if h <= old(self).subst.trail_pos() || v != var {
+                    assert(self.subst.reading_at(v, h) == old(self).subst.reading_at(v, h));
+                }
+            }
+            assert(self.subst.reading_at(var, u32::MAX) is Some);
+        }
+    }
+
+    /// Binds the row variable `var` to `row`.
+    pub fn bind_row(&mut self, var: TypeVar, row: Rc<Row>)
+        requires
+            old(self).wf(),
+            var < old(self).limit(),
+            rw_below(rw_of(*row), old(self).limit()),
+        ensures
+            final(self).wf(),
+            final(self).row_at(var, u32::MAX) == Some(rw_of(*row)),
+            forall|v: u32, h: Trail|
+                h <= old(self).row_subst.trail_pos() || v != var ==> final(self).row_at(v, h)
+                    == old(self).row_at(v, h),
+            final(self).limit() == old(self).limit(),
+    {
+        self.row_subst.insert(var, row);
+        proof {
+            assert forall|v: u32, h: Trail| #![trigger self.row_subst.reading_at(v, h)]
+                self.row_subst.reading_at(v, h) is Some implies v < self.limit() && self.row_ok(
+                self.row_subst.reading_at(v, h),
+            ) by {
+                if h <= old(self).row_subst.trail_pos() || v != var {
+                    assert(self.row_subst.reading_at(v, h) == old(self).row_subst.reading_at(v, h));
+                }
+            }
+            assert(self.row_subst.reading_at(var, u32::MAX) is Some);
+        }
+    }
+
+    /// Records the record a receiver variable stands for.
+    pub fn define_self(&mut self, var: TypeVar, ty: Rc<Ty>)
+        requires
+            old(self).wf(),
+            var < old(self).limit(),
+            typ_below(typ_of(*ty), old(self).limit()),
+        ensures
+            final(self).wf(),
+            final(self).limit() == old(self).limit(),
+    {
+        self.self_defs.insert(var, ty);
+        proof {
+            assert forall|v: u32, h: Trail| #![trigger self.self_defs.reading_at(v, h)]
+                self.self_defs.reading_at(v, h) is Some implies v < self.limit() && self.ty_ok(
+                self.self_defs.reading_at(v, h),
+            ) by {
+                if h <= old(self).self_defs.trail_pos() || v != var {
+                    assert(self.self_defs.reading_at(v, h) == old(self).self_defs.reading_at(v, h));
+                }
+            }
+        }
+    }
+
+    /// Sets the kinds of the type variable `var`.
+    pub fn set_kinds(&mut self, var: TypeVar, kinds: Kinds)
+        requires
+            old(self).wf(),
+            var < old(self).limit(),
+            kinds.conflict_free(),
+        ensures
+            final(self).wf(),
+            final(self).sort_at(var, u32::MAX) == kinds.sort(),
+            forall|v: u32, h: Trail|
+                h <= old(self).kinds.trail_pos() || v != var ==> final(self).sort_at(v, h)
+                    == old(self).sort_at(v, h),
+            final(self).limit() == old(self).limit(),
+    {
+        self.kinds.insert(var, kinds);
+        proof {
+            assert forall|v: u32, h: Trail| #![trigger self.kinds.reading_at(v, h)]
+                self.kinds.reading_at(v, h) is Some implies v < self.limit() && self.kinds_ok(
+                self.kinds.reading_at(v, h),
+            ) by {
+                if h <= old(self).kinds.trail_pos() || v != var {
+                    assert(self.kinds.reading_at(v, h) == old(self).kinds.reading_at(v, h));
+                }
+            }
+            assert(self.kinds.reading_at(var, u32::MAX) is Some);
+        }
+    }
+
+    /// Sets the kinds a row variable's fields must satisfy.
+    pub fn set_row_kinds(&mut self, var: TypeVar, kinds: Kinds)
+        requires
+            old(self).wf(),
+            var < old(self).limit(),
+            kinds.conflict_free(),
+        ensures
+            final(self).wf(),
+            final(self).row_sort_at(var, u32::MAX) == kinds.sort(),
+            forall|v: u32, h: Trail|
+                h <= old(self).row_kinds.trail_pos() || v != var ==> final(self).row_sort_at(v, h)
+                    == old(self).row_sort_at(v, h),
+            final(self).limit() == old(self).limit(),
+    {
+        self.row_kinds.insert(var, kinds);
+        proof {
+            assert forall|v: u32, h: Trail| #![trigger self.row_kinds.reading_at(v, h)]
+                self.row_kinds.reading_at(v, h) is Some implies v < self.limit()
+                && self.kinds_ok(self.row_kinds.reading_at(v, h)) by {
+                if h <= old(self).row_kinds.trail_pos() || v != var {
+                    assert(self.row_kinds.reading_at(v, h) == old(self).row_kinds.reading_at(v, h));
+                }
+            }
+            assert(self.row_kinds.reading_at(var, u32::MAX) is Some);
+        }
+    }
+
+    /// Records the labels a row variable must never gain.
+    pub fn ban_labels(&mut self, var: TypeVar, labels: BTreeSet<String>)
+        requires
+            old(self).wf(),
+            var < old(self).limit(),
+        ensures
+            final(self).wf(),
+            final(self).limit() == old(self).limit(),
+    {
+        self.lacks.insert(var, labels);
+        proof {
+            assert forall|v: u32, h: Trail| #![trigger self.lacks.reading_at(v, h)]
+                self.lacks.reading_at(v, h) is Some implies v < self.limit() by {
+                if h <= old(self).lacks.trail_pos() || v != var {
+                    assert(self.lacks.reading_at(v, h) == old(self).lacks.reading_at(v, h));
+                }
+            }
+        }
+    }
+
+    /// Takes the kinds of the type variable `var` out, returning them.
+    pub fn take_kinds(&mut self, var: &u32) -> (r: Option<Kinds>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).limit() == old(self).limit(),
+            r is Some ==> final(self).sort_at(*var, u32::MAX) == Sort::Any,
+            r is None ==> *final(self) == *old(self),
+    {
+        let r = self.kinds.remove(var);
+        proof {
+            if r is Some {
+                assert forall|v: u32, h: Trail| #![trigger self.kinds.reading_at(v, h)]
+                    self.kinds.reading_at(v, h) is Some implies v < self.limit() && self.kinds_ok(
+                    self.kinds.reading_at(v, h),
+                ) by {
+                    if h <= old(self).kinds.trail_pos() || v != *var {
+                        assert(self.kinds.reading_at(v, h) == old(self).kinds.reading_at(v, h));
+                    }
+                }
+            }
+        }
+        r
+    }
+
+    /// Takes the kinds of the row variable `var` out, returning them.
+    pub fn take_row_kinds(&mut self, var: &u32) -> (r: Option<Kinds>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).limit() == old(self).limit(),
+            r is Some ==> final(self).row_sort_at(*var, u32::MAX) == Sort::Any,
+            r is None ==> *final(self) == *old(self),
+    {
+        let r = self.row_kinds.remove(var);
+        proof {
+            if r is Some {
+                assert forall|v: u32, h: Trail| #![trigger self.row_kinds.reading_at(v, h)]
+                    self.row_kinds.reading_at(v, h) is Some implies v < self.limit()
+                    && self.kinds_ok(self.row_kinds.reading_at(v, h)) by {
+                    if h <= old(self).row_kinds.trail_pos() || v != *var {
+                        assert(self.row_kinds.reading_at(v, h) == old(self).row_kinds.reading_at(
+                            v,
+                            h,
+                        ));
+                    }
+                }
+            }
+        }
+        r
+    }
+
+    /// Where every table stands now.
+    pub fn mark(&self) -> (m: Marks)
+        requires
+            self.wf(),
+        ensures
+            m == self.marks_at(),
+    {
+        Marks {
+            tys: self.subst.trail(),
+            rows: self.row_subst.trail(),
+            kinds: self.kinds.trail(),
+            row_kinds: self.row_kinds.trail(),
+        }
+    }
+
+    /// Reads the tables as they stood at `marks`. No read at an earlier position changes.
+    pub fn view(&mut self, marks: Marks)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            forall|v: u32, h: Trail|
+                final(self).typ_at(v, h) == old(self).typ_at(v, h) && final(self).row_at(v, h)
+                    == old(self).row_at(v, h) && final(self).sort_at(v, h) == old(self).sort_at(
+                    v,
+                    h,
+                ) && final(self).row_sort_at(v, h) == old(self).row_sort_at(v, h),
+            final(self).marks_at() == old(self).marks_at(),
+            final(self).limit() == old(self).limit(),
+    {
+        self.subst.view(marks.tys);
+        self.row_subst.view(marks.rows);
+        self.kinds.view(marks.kinds);
+        self.row_kinds.view(marks.row_kinds);
+    }
+}
+
+} // verus!
+
+impl Default for Store {
+    fn default() -> Self {
+        Store::new()
+    }
+}

@@ -1,5 +1,6 @@
 use crate::kinds::{Kind, Kinds, Offender};
 use crate::span::Span;
+use crate::store::Store;
 use crate::ty::{ABSENT, PLAIN, Row, Ty, TypeVar};
 use crate::unifier::{Forced, RowKind, Unifier, UnifyFailure, row_shape};
 use std::collections::BTreeSet;
@@ -10,7 +11,10 @@ const SPAN: Span = Span::new(0, 1);
 
 fn unifier() -> Unifier {
     Unifier {
-        next: 1000,
+        store: Store {
+            next: 1000,
+            ..Store::new()
+        },
         ..Unifier::default()
     }
 }

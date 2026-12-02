@@ -4,6 +4,7 @@
 //! variable is bound to.
 
 use crate::ty::Ty;
+use vstd::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -23,8 +24,11 @@ pub enum Kind {
     Quot,
 }
 
+verus! {
+
 /// The set of constraints on one variable. `Numeric`, `Ordered` and `Literal`
 /// each exclude `Appendable`.
+#[verifier::external_derive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Kinds {
     eq: bool,
@@ -34,6 +38,40 @@ pub struct Kinds {
     literal: bool,
     quot: bool,
 }
+
+/// `sort` of `GoatDefs.v`.
+#[cfg(verus_keep_ghost)]
+pub enum Sort {
+    Any,
+    Eq,
+    Numeric,
+    Literal,
+    Quot,
+}
+
+impl Kinds {
+    /// The set names no number kind together with `Appendable`.
+    pub closed spec fn conflict_free(self) -> bool {
+        !((self.numeric || self.ordered || self.literal) && self.appendable)
+    }
+
+    /// The sort of `GoatDefs.v` the set stands for: the finest of its kinds that has one.
+    pub closed spec fn sort(self) -> Sort {
+        if self.quot {
+            Sort::Quot
+        } else if self.literal {
+            Sort::Literal
+        } else if self.numeric {
+            Sort::Numeric
+        } else if self.eq {
+            Sort::Eq
+        } else {
+            Sort::Any
+        }
+    }
+}
+
+} // verus!
 
 impl Kinds {
     pub fn of(kind: Kind) -> Kinds {

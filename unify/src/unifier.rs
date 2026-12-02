@@ -6,12 +6,14 @@
 use crate::budget::{Assumed, Budget, Knots, MAX_UNFOLDINGS_PER_UNIFY};
 use crate::kinds::{Kind, Kinds, Offender, Violation, is_list_tag};
 use crate::span::Span;
+pub use crate::store::Marks;
+use crate::store::Store;
 use crate::table::{Table, Trail};
 use crate::ty::{ABSENT, PRESENT, Row, Ty, TypeVar};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -92,15 +94,6 @@ pub struct Resolved {
     epoch: u64,
     vars: IdMap<TypeVar, Ty>,
     rows: IdMap<TypeVar, Row>,
-}
-
-/// Where the stores stood at one moment.
-#[derive(Clone, Copy)]
-pub struct Marks {
-    pub tys: Trail,
-    pub rows: Trail,
-    pub kinds: Trail,
-    pub row_kinds: Trail,
 }
 
 /// A substitution that remembers which variables were bound since
@@ -716,11 +709,9 @@ pub enum Forced {
 
 /// The substitutions, constraint tables and bookkeeping of one inference run,
 /// and the unifier that works on them.
+#[derive(Default)]
 pub struct Unifier {
-    pub next: TypeVar,
-    pub ids_spent: bool,
-    pub subst: Bindings<Ty>,
-    pub row_subst: Bindings<Row>,
+    pub store: Store,
     resolved: RefCell<Resolved>,
     /// The `Rec` binders [`Unifier::resolve`] is inside, whose variables the
     /// substitution must not touch.
@@ -728,24 +719,6 @@ pub struct Unifier {
     /// Sizes measured while finishing, kept across types for the same reason:
     /// a large `μ` mentioned by many nodes is measured once.
     finished_sizes: RefCell<Sizes>,
-    /// The constraints each unbound type variable must satisfy once it is
-    /// bound. Binding a variable checks them against its type and hands them
-    /// on to the variables inside it.
-    pub kinds: Table<Kinds>,
-    /// The same for row variables: every field a row gains must satisfy them.
-    pub row_kinds: Table<Kinds>,
-    /// Row variables that must never gain these labels: `{x, ...rest} = m`
-    /// takes only the front `x` out of `m`, so a second `x` behind it (left by a
-    /// `...` override) would resurface in `rest`, while the runtime layout
-    /// keeps one `x` per record.
-    pub lacks: Table<BTreeSet<String>>,
-    /// The receiver variable of each record literal whose methods are being
-    /// inferred, with the record it stands for: the literal's fields as
-    /// variables, plus a row for whatever a later extension adds. The variable
-    /// is never bound until the literal is done, so a method that calls a
-    /// sibling through `self` mentions it without cycling through its own
-    /// type; unifying it unifies its record instead.
-    pub self_defs: Table<Rc<Ty>>,
     /// Pairs of types [`Unifier::unify_ty`] is already unifying or has unified,
     /// within one top-level [`Unifier::unify`].
     assumed: Assumed<Ty>,
@@ -778,32 +751,17 @@ pub struct Unifier {
     pub bound: Vec<TypeVar>,
 }
 
-impl Default for Unifier {
-    fn default() -> Self {
-        Unifier {
-            next: 0,
-            ids_spent: false,
-            subst: Bindings::default(),
-            row_subst: Bindings::default(),
-            resolved: RefCell::default(),
-            shadowed: RefCell::default(),
-            finished_sizes: RefCell::default(),
-            kinds: Table::default(),
-            row_kinds: Table::default(),
-            lacks: Table::untracked(),
-            self_defs: Table::untracked(),
-            assumed: Assumed::default(),
-            knots: Knots::default(),
-            too_complex: false,
-            raised: Vec::new(),
-            settled: 0,
-            sort_site: None,
-            forced_absent: Vec::new(),
-            held: Vec::new(),
-            cursor: None,
-            origins: IdMap::default(),
-            bound: Vec::new(),
-        }
+impl Deref for Unifier {
+    type Target = Store;
+
+    fn deref(&self) -> &Store {
+        &self.store
+    }
+}
+
+impl DerefMut for Unifier {
+    fn deref_mut(&mut self) -> &mut Store {
+        &mut self.store
     }
 }
 
@@ -825,10 +783,7 @@ impl Unifier {
 
     /// Read the substitutions and constraint tables as they stood at `marks`.
     pub fn view(&mut self, marks: Marks) {
-        self.subst.view(marks.tys);
-        self.row_subst.view(marks.rows);
-        self.kinds.view(marks.kinds);
-        self.row_kinds.view(marks.row_kinds);
+        self.store.view(marks);
     }
 
     /// Read the tables as they stand now, after a [`Unifier::view`].
@@ -845,11 +800,7 @@ impl Unifier {
     /// later variable aliases it; the caller reports that before codegen could
     /// see an unsound type.
     pub fn fresh_id(&mut self) -> TypeVar {
-        let v = self.next;
-        if v == TypeVar::MAX - 1 {
-            self.ids_spent = true;
-        }
-        self.next = v.saturating_add(1);
+        let v = self.store.take_id();
         if let Some(span) = self.cursor
             && !span.in_prelude()
         {
@@ -1198,7 +1149,7 @@ impl Unifier {
                     return;
                 };
                 let bound = Rc::new(bound);
-                let kinds = self.kinds.remove(x);
+                let kinds = self.store.take_kinds(x);
                 let verdict = kinds.map_or(Ok(()), |kinds| self.constrain(&bound, kinds));
                 match (verdict, kinds) {
                     (Err(violation), Some(kinds))
@@ -1206,7 +1157,7 @@ impl Unifier {
                     {
                         // The number stays a number, so one mismatch is not
                         // followed by others about the type it would have taken.
-                        self.kinds.insert(*x, kinds);
+                        self.store.set_kinds(*x, kinds);
                         let failure = UnifyFailure::NotNumber {
                             ty: (*bound).clone(),
                             found_is_number: matches!(a, Ty::Var(v) if v == x),
@@ -1214,7 +1165,7 @@ impl Unifier {
                         self.raise(span, failure);
                     }
                     (verdict, _) => {
-                        self.subst.insert(*x, bound.clone());
+                        self.store.bind_ty(*x, bound.clone());
                         self.bound.push(*x);
                         if let Err(violation) = verdict {
                             let failure = UnifyFailure::Violation {
@@ -1300,12 +1251,7 @@ impl Unifier {
     }
 
     pub fn mark(&self) -> Marks {
-        Marks {
-            tys: self.subst.trail(),
-            rows: self.row_subst.trail(),
-            kinds: self.kinds.trail(),
-            row_kinds: self.row_kinds.trail(),
-        }
+        self.store.mark()
     }
 
     /// Record a unification failure as data. Unifying goes on past it, so its
@@ -1417,8 +1363,8 @@ impl Unifier {
                     return;
                 };
                 let bound = Rc::new(bound);
-                self.row_subst.insert(*x, bound.clone());
-                if let Some(kinds) = self.row_kinds.remove(x) {
+                self.store.bind_row(*x, bound.clone());
+                if let Some(kinds) = self.store.take_row_kinds(x) {
                     for kind_to_check in kinds.iter() {
                         let mut seen = Vec::new();
                         self.sort_site = Some((span, None));
@@ -1478,7 +1424,7 @@ impl Unifier {
                         self.unify_row(rest, &b_rest, span, kind);
                     }
                     Ok(None) => {
-                        self.subst.insert(*pres, Rc::new(ABSENT));
+                        self.store.bind_ty(*pres, Rc::new(ABSENT));
                         self.unify_row(rest, b, span, kind);
                     }
                 },
@@ -1519,7 +1465,7 @@ impl Unifier {
                 },
             },
             (Row::Empty, Row::Maybe { pres, rest, .. }) => {
-                self.subst.insert(*pres, Rc::new(ABSENT));
+                self.store.bind_ty(*pres, Rc::new(ABSENT));
                 self.unify_row(&Row::Empty, rest, span, kind);
             }
             (Row::Empty, Row::Extend { label, .. }) => {
@@ -1787,8 +1733,8 @@ impl Unifier {
                 banned.insert(label.to_string());
                 self.lack(&rest, &banned);
                 if let (Ty::Var(f), Row::Var(r)) = (&field, &rest) {
-                    self.kinds.insert(*f, kinds.for_fields());
-                    self.row_kinds.insert(*r, kinds);
+                    self.store.set_kinds(*f, kinds.for_fields());
+                    self.store.set_row_kinds(*r, kinds);
                 }
                 let (pres, grown) = if optional {
                     let pres = self.fresh_id();
@@ -1814,7 +1760,7 @@ impl Unifier {
                         },
                     )
                 };
-                self.row_subst.insert(v, Rc::new(grown));
+                self.store.bind_row(v, Rc::new(grown));
                 Some((pres, field, method, rest))
             }
         }
@@ -1827,7 +1773,7 @@ impl Unifier {
         match (&a, &b) {
             _ if a == b => {}
             (Ty::Var(v), other) | (other, Ty::Var(v)) => {
-                self.subst.insert(*v, Rc::new(other.clone()));
+                self.store.bind_ty(*v, Rc::new(other.clone()));
             }
             _ => {
                 let failure = UnifyFailure::MethodFlag {
@@ -1902,7 +1848,7 @@ impl Unifier {
         });
         self.unify_presence(a_pres, b_pres, span);
         if let Ty::Var(pres) = self.resolve(a_pres) {
-            self.subst.insert(pres, Rc::new(ABSENT));
+            self.store.bind_ty(pres, Rc::new(ABSENT));
         }
     }
 
@@ -1928,7 +1874,7 @@ impl Unifier {
         match (&a, &b) {
             _ if a == b => {}
             (Ty::Var(v), other) | (other, Ty::Var(v)) => {
-                self.subst.insert(*v, Rc::new(other.clone()));
+                self.store.bind_ty(*v, Rc::new(other.clone()));
             }
             _ => self.raise(span, UnifyFailure::Presence),
         }
@@ -1950,7 +1896,7 @@ impl Unifier {
                 if !labels.is_empty() {
                     let mut banned = self.lacks.get(&v).cloned().unwrap_or_default();
                     banned.extend(labels.iter().cloned());
-                    self.lacks.insert(v, banned);
+                    self.store.ban_labels(v, banned);
                 }
                 None
             }
@@ -1965,7 +1911,7 @@ impl Unifier {
                 label, pres, rest, ..
             } => {
                 if labels.contains(&label) {
-                    self.subst.insert(pres, Rc::new(ABSENT));
+                    self.store.bind_ty(pres, Rc::new(ABSENT));
                 }
                 self.lack_resolved(Arc::unwrap_or_clone(rest), labels)
             }
@@ -2061,7 +2007,7 @@ impl Unifier {
                         .unwrap_or_else(|| (*field).clone());
                     self.note_forced(&label, &offender, kind, whole);
                 }
-                self.subst.insert(pres, Rc::new(ABSENT));
+                self.store.bind_ty(pres, Rc::new(ABSENT));
                 self.constrain_row(&rest, kind, bound, whole)
             }
             Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. } => {
@@ -2160,8 +2106,8 @@ impl Unifier {
 
     fn add_kind(&mut self, map: KindMap, var: TypeVar, kind: Kind) -> Result<(), Violation> {
         let table = match map {
-            KindMap::Ty => &mut self.kinds,
-            KindMap::Row => &mut self.row_kinds,
+            KindMap::Ty => &self.kinds,
+            KindMap::Row => &self.row_kinds,
         };
         let kinds = table.get(&var).copied().unwrap_or_default().with(kind);
         if kinds.conflicts() {
@@ -2170,7 +2116,10 @@ impl Unifier {
                 offender: Offender::Both,
             });
         }
-        table.insert(var, kinds);
+        match map {
+            KindMap::Ty => self.store.set_kinds(var, kinds),
+            KindMap::Row => self.store.set_row_kinds(var, kinds),
+        }
         Ok(())
     }
 
