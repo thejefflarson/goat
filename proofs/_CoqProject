@@ -63,6 +63,7 @@ GoatCompleteUnify.v
 GoatCompleteEr.v
 GoatCompleteSorts.v
 GoatCompleteBind.v
+GoatInferPresence.v
 GoatCompleteBindRow.v
 GoatCompleteRewrite.v
 GoatCompleteOcc.v

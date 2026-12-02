@@ -356,10 +356,7 @@ Proof.
   - intros w A IH [HA _] PA FA. exact (IH HA PA FA).
   - intros l T IHT R IHR [HT HR] [PT PR] [FT FR]. exact (conj (IHT HT PT FT) (IHR HR PR FR)).
   - intros l P IHP T IHT R IHR [HP [HT HR]] [PP [PT PR]] [FP [FT FR]].
-    assert (Hsat : sat DT k (apT S P)) by (destruct PP as [E|E]; rewrite E; exact Hk).
-    assert (HfP : fld DT S k P).
-    { destruct (presA_shape S P HP PP) as [-> | [-> | [v [-> _]]]]; exact I. }
-    refine (conj _ (conj Hsat (conj HfP (conj (IHT HT PT FT) (IHR HR PR FR))))).
+    refine (conj _ (conj (IHT HT PT FT) (IHR HR PR FR))).
     intros E. assert (Ha : is_abs (apT S P) = true) by (rewrite E; reflexivity).
     pose proof (FP Ha) as Hs. destruct Hk as [-> | ->]; [ apply sat_any | exact Hs ].
 Qed.

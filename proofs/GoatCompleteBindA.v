@@ -284,12 +284,12 @@ Proof.
               (fun b _ => cmpb_any_eq _ _ HaE) (fun q _ => cmpb_any_eq _ _ HaE) HT Hlc Hna Hfld Heq)
     as (s & D' & n' & S2 & E & Hk' & Hl & Hd' & Fx & Fr & _ & Cv).
   destruct (bind_prop_unfold D a T n s D' n' E Hna) as (sp & D1 & n1 & sr & Ep & Er & Es).
-  assert (Holdl : forall b, In b (AtomSetImpl.elements (ftv_typ T)) -> old n b)
-    by (intros b Hb; apply (proj1 AT); apply in_elts; exact Hb).
+  assert (Holdl : forall b, In b (AtomSetImpl.elements (ftv_fld T)) -> old n b)
+    by (intros b Hb; apply (proj1 AT); apply ftv_fld_sub; apply in_elts; exact Hb).
   assert (R1 : RenN n n1 sp) by exact (RenN_push _ _ _ _ _ _ _ Ep Holdl
                                           (fun b _ => cmpb_any_eq _ _ HaE)).
-  assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_typ T)) -> old n1 q).
-  { intros q Hq. exact (old_le n n1 q (proj1 R1) (proj2 AT q (proj1 (in_elts _ _) Hq))). }
+  assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_fld T)) -> old n1 q).
+  { intros q Hq. exact (old_le n n1 q (proj1 R1) (proj2 AT q (frv_fld_sub T q (proj1 (in_elts _ _) Hq)))). }
   assert (R2 : RenN n1 n' sr) by exact (RenN_push_r _ _ _ _ _ _ _ Er Holdr).
   assert (Rho : RenN n n' (scomp sr sp)) by exact (RenN_comp _ _ _ _ _ R1 R2).
   destruct (push_sort_facts _ _ _ _ _ _ _ Ep Holdl) as (_ & _ & _ & _ & P5 & _).
@@ -473,8 +473,8 @@ Proof.
               Hfld Hreq)
     as (s & D' & n' & S2 & E & Hk' & Hl & Hd' & Fx & Fr & Cv).
   destruct (bind_row_unfold D r R n s D' n' E Hav) as (sr & D1 & n1 & s' & Er & Ec & Es).
-  assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_row R)) -> old n q)
-    by (intros q Hq; apply (proj2 AR); apply in_elts; exact Hq).
+  assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_fld_row R)) -> old n q)
+    by (intros q Hq; apply (proj2 AR); apply frv_fld_row_sub; apply in_elts; exact Hq).
   assert (Rsr : RenN n n1 sr) by exact (RenN_push_r _ _ _ _ _ _ _ Er Holdr).
   destruct (push_sort_r_facts _ _ _ _ _ _ _ Er Holdr) as (Q1 & _ & Q3 & _ & Q5 & _ & _).
   assert (Hrsr : rren sr) by exact (conj Q1 Q5).
@@ -488,8 +488,8 @@ Proof.
                (conj (Drow_rupd _ _ _ Hae1 (Drow_join D1 r q Hae1)) (conj (fun y => eq_refl) Ef)))). }
   destruct Hcase as (sq & D0 & n0 & Hrsq & Rsq & Hae0 & HD0 & Ef).
   destruct (bind_row_fin_unfold _ _ _ _ _ _ _ _ Ef) as (sp & Epp & Es').
-  assert (Holdp : forall c, In c (AtomSetImpl.elements (ftv_row (apR sq (apR sr R)))) -> old n0 c).
-  { intros c Hc. apply in_elts in Hc.
+  assert (Holdp : forall c, In c (AtomSetImpl.elements (ftv_fld_row (apR sq (apR sr R)))) -> old n0 c).
+  { intros c Hc. apply in_elts in Hc. apply ftv_fld_row_sub in Hc.
     rewrite (proj2 (ftv_rren sq Hrsq)), (proj2 (ftv_rren sr Hrsr)) in Hc.
     exact (old_le n n0 c (Nat.le_trans _ _ _ (proj1 Rsr) (proj1 Rsq)) (proj1 AR c Hc)). }
   assert (Rsp : RenN n0 n' sp) by exact (RenN_push _ _ _ _ _ _ _ Epp Holdp

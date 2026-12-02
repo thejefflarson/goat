@@ -153,7 +153,7 @@ Lemma bind_row_fin_gsub : forall r R sq D0 n0 s D' n',
   bind_row_fin r R sq D0 n0 = Some (s, D', n') -> gsub sq -> mgr R -> gsub s.
 Proof.
   intros r R sq D0 n0 s D' n' H Hsq HR. unfold bind_row_fin in H.
-  destruct (push_sort D0 (rk_sort (drk D0 r)) (AtomSetImpl.elements (ftv_row (apR sq R))) n0)
+  destruct (push_sort D0 (rk_sort (drk D0 r)) (AtomSetImpl.elements (ftv_fld_row (apR sq R))) n0)
     as [[sp D1] n1] eqn:Ep.
   cbn zeta in H.
   destruct (occR r (apR sp (apR sq R))) eqn:Eo; [ discriminate | ].
@@ -182,7 +182,7 @@ Proof.
   destruct (forallb (fun p => sat_b D (D p) typ_Bool) (abs_vars (drk D r) R)); [ | discriminate ].
   destruct (occR r (apR (bool_sub (abs_vars (drk D r) R)) R)); [ discriminate | ].
   destruct (push_sort_r D (rk_sort (drk D r))
-              (AtomSetImpl.elements (frv_row (apR (bool_sub (abs_vars (drk D r) R)) R))) n)
+              (AtomSetImpl.elements (frv_fld_row (apR (bool_sub (abs_vars (drk D r) R)) R))) n)
     as [[sr D1] n1] eqn:Ep.
   destruct (bind_row_core D1 r (apR sr (apR (bool_sub (abs_vars (drk D r) R)) R)) n1)
     as [[[s1 D2] n2]|] eqn:E; [ | discriminate ].
