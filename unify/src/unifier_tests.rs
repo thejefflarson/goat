@@ -385,7 +385,7 @@ fn a_type_over_the_unfolding_budget_is_too_complex_once() {
 
 mod plain_fragment {
     use super::*;
-    use crate::plain::{Head, Outside, head, unify_plain};
+    use crate::plain::{Head, OCCURS_DEPTH, OCCURS_WORK, Outside, head, unify_plain};
 
     struct Probe {
         escapes: usize,
@@ -557,6 +557,56 @@ mod plain_fragment {
         );
         assert!(!run.plain);
         assert_eq!(p.escapes, 1);
+    }
+
+    #[test]
+    fn an_occurs_hit_through_a_binding_is_left_to_the_rest_of_the_unifier() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let run = unify_plain(
+            &mut s,
+            &mut p,
+            &Ty::Var(2),
+            &func(vec![Ty::Var(1)], Ty::Int),
+            8,
+        );
+        assert!(run.plain && run.clean);
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &Ty::Var(2), 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+        assert_eq!(p.bound, [2]);
+    }
+
+    #[test]
+    fn a_variable_bound_to_a_function_over_a_record_is_left_to_the_rest_of_the_unifier() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let over_record = func(vec![Ty::Record(Row::Empty)], Ty::Int);
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &over_record, 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+        assert!(p.bound.is_empty());
+    }
+
+    #[test]
+    fn a_type_the_occurs_walk_cannot_finish_is_left_to_the_rest_of_the_unifier() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let wide = func(vec![Ty::Int; OCCURS_WORK as usize], Ty::Int);
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &wide, 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+
+        let mut deep = Ty::Int;
+        for _ in 0..OCCURS_DEPTH {
+            deep = func(vec![deep], Ty::Int);
+        }
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(2), &deep, 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 2);
+    }
+
+    #[test]
+    fn the_occurs_walk_outlasts_every_type_the_unfolding_budget_lets_through() {
+        assert!(OCCURS_WORK as usize > crate::budget::MAX_UNFOLDED_TERMS);
+        assert!(OCCURS_DEPTH as usize > crate::budget::MAX_UNFOLDED_DEPTH);
     }
 
     #[test]
