@@ -646,7 +646,9 @@ impl Store {
             r ==> old(self).spent(),
     {
         let r = self.ids_spent && !self.spent_reported;
-        self.spent_reported = true;
+        if r {
+            self.spent_reported = true;
+        }
         r
     }
 

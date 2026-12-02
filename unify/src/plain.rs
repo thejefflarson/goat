@@ -5,7 +5,7 @@
 //! `eqv` below says when two types read as the same type under the store's substitution; see
 //! `proofs/verus/README.md` for how it restates `teq` of `goat.ott`.
 
-use crate::store::{Store, args_of, lemma_typ_below_mono, typ_below, typ_of};
+use crate::store::Store;
 use crate::ty::{Ty, TypeVar};
 use std::rc::Rc;
 use vstd::prelude::*;
@@ -14,6 +14,8 @@ verus! {
 
 #[cfg(verus_keep_ghost)]
 use crate::kinds::Sort;
+#[cfg(verus_keep_ghost)]
+use crate::store::{args_of, lemma_typ_below_mono, typ_below, typ_of};
 
 #[cfg(verus_keep_ghost)]
 use crate::store::Typ;
@@ -672,21 +674,36 @@ pub struct Run {
 /// failures it raises and the nodes outside the plain fragment.
 pub trait Outside {
     /// Whether `ty` is small enough to bind a variable to.
-    fn within_budget(&mut self, store: &Store, ty: &Ty) -> bool;
+    fn within_budget(&mut self, store: &mut Store, ty: &Ty) -> bool
+        ensures
+            *final(store) == *old(store),
+    ;
 
-    fn occurs(&mut self, store: &Store, var: TypeVar, ty: &Ty) -> bool;
+    fn occurs(&mut self, store: &mut Store, var: TypeVar, ty: &Ty) -> bool
+        ensures
+            *final(store) == *old(store),
+    ;
 
     /// Notes that `var` was bound to a type.
     fn note_bound(&mut self, var: TypeVar);
 
     /// Reports a spent budget.
-    fn too_complex(&mut self, store: &Store);
+    fn too_complex(&mut self, store: &mut Store)
+        ensures
+            *final(store) == *old(store),
+    ;
 
     /// Raises the failure of two constructors that differ.
-    fn clash(&mut self, store: &Store, a: &Ty, b: &Ty);
+    fn clash(&mut self, store: &mut Store, a: &Ty, b: &Ty)
+        ensures
+            *final(store) == *old(store),
+    ;
 
     /// Raises the failure of two functions that take different numbers of arguments.
-    fn arity(&mut self, store: &Store, a: &Ty, b: &Ty);
+    fn arity(&mut self, store: &mut Store, a: &Ty, b: &Ty)
+        ensures
+            *final(store) == *old(store),
+    ;
 
     /// Unifies a pair the plain fragment does not cover, by the rest of the unifier. It may
     /// write any table, and leaves the store well formed.
@@ -834,13 +851,14 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             return Run { clean: true, plain: true };
         }
     }
-    let (x, t, var_first): (TypeVar, &Ty, bool) = match p {
-        Ty::Var(x) => (*x, q, true),
+    let (x, t): (TypeVar, &Ty) = match p {
+        Ty::Var(x) => (*x, q),
         _ => match q {
-            Ty::Var(x) => (*x, p, false),
-            _ => (0, p, false),
+            Ty::Var(x) => (*x, p),
+            _ => (0, p),
         },
     };
+    let ghost var_first = *p is Var;
     let has_var = matches!(p, Ty::Var(_)) || matches!(q, Ty::Var(_));
     if has_var {
         proof {
