@@ -1385,7 +1385,7 @@ pub const OCCURS_DEPTH: u32 = 1_537;
 
 proof fn lemma_occ_free_const(s: &Store, g: Tgt, t: Typ)
     requires
-        t is Int || t is Float || t is Str || t is Bool || t is Unit,
+        t is Int || t is Float || t is Str || t is Bool || t is Unit || t is Rec,
     ensures
         occ_free(s, g, t),
 {
@@ -2513,7 +2513,13 @@ fn occurs_plain(s: &Store, x: TypeVar, row_t: bool, t: &Ty, depth: u32, work: &m
             }
             hit
         },
-        Ty::Rec(..) => true,
+        Ty::Rec(_, body) => {
+            let hit = occurs_plain(s, x, row_t, body, depth - 1, work);
+            proof {
+                lemma_occ_free_const(s, tgt(x, row_t), typ_of(*t));
+            }
+            hit
+        },
         _ => {
             proof {
                 lemma_occ_free_const(s, tgt(x, row_t), typ_of(*t));

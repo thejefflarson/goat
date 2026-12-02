@@ -385,7 +385,7 @@ fn a_type_over_the_unfolding_budget_is_too_complex_once() {
 
 mod plain_fragment {
     use super::*;
-    use crate::plain::{Head, OCCURS_DEPTH, OCCURS_WORK, Outside, head, unify_plain};
+    use crate::plain::{Assume, Head, OCCURS_DEPTH, OCCURS_WORK, Outside, head, unify_plain};
 
     struct Probe {
         escapes: usize,
@@ -399,6 +399,8 @@ mod plain_fragment {
         bound: Vec<TypeVar>,
         within_budget: bool,
         entries: usize,
+        assumed: Vec<(Ty, Ty)>,
+        assumed_limit: usize,
     }
 
     impl Default for Probe {
@@ -415,6 +417,8 @@ mod plain_fragment {
                 bound: Vec::new(),
                 within_budget: true,
                 entries: 0,
+                assumed: Vec::new(),
+                assumed_limit: usize::MAX,
             }
         }
     }
@@ -455,6 +459,18 @@ mod plain_fragment {
             self.variant_escapes += usize::from(variant);
         }
         fn note_rows(&mut self, _: bool) {}
+        fn assume(&mut self, a: &Ty, b: &Ty) -> Assume {
+            if a == b {
+                Assume::Same
+            } else if self.assumed.len() > self.assumed_limit {
+                Assume::TooMany
+            } else if self.assumed.iter().any(|(x, y)| x == a && y == b) {
+                Assume::Hit
+            } else {
+                self.assumed.push((a.clone(), b.clone()));
+                Assume::New
+            }
+        }
     }
 
     fn store() -> Store {
@@ -1009,15 +1025,6 @@ mod plain_fragment {
     }
 
     #[test]
-    fn a_recursive_type_is_still_left_to_the_rest_of_the_unifier() {
-        let (mut s, mut p) = (store(), Probe::default());
-        let rec = Ty::Rec(7, Arc::new(Ty::Variant(Row::Empty)));
-        let run = unify_plain(&mut s, &mut p, &rec, &Ty::Var(1), 8);
-        assert!(!run.plain);
-        assert_eq!(p.escapes, 1);
-    }
-
-    #[test]
     fn a_record_and_a_function_clash() {
         let (mut s, mut p) = (store(), Probe::default());
         let rec = Ty::Record(extend("x", Ty::Int, Row::Var(4)));
@@ -1088,10 +1095,23 @@ mod plain_fragment {
     }
 
     #[test]
-    fn a_variable_bound_to_a_function_over_a_recursive_type_is_left_to_the_rest_of_the_unifier() {
+    fn a_variable_meets_a_function_over_a_recursive_type_and_is_bound_to_it() {
         let (mut s, mut p) = (store(), Probe::default());
         let over_variant = func(vec![Ty::Rec(7, Arc::new(Ty::Variant(Row::Empty)))], Ty::Int);
         let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &over_variant, 8);
+        assert!(run.plain && run.clean && !run.rec);
+        assert_eq!(p.escapes, 0);
+        assert_eq!(p.bound, [1]);
+    }
+
+    #[test]
+    fn a_variable_inside_a_recursive_type_it_is_bound_to_is_left_to_the_rest_of_the_unifier() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let list = Ty::Rec(
+            7,
+            Arc::new(Ty::Variant(extend("Link", Ty::Var(1), Row::Empty))),
+        );
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &list, 8);
         assert!(!run.plain);
         assert_eq!(p.escapes, 1);
         assert!(p.bound.is_empty());
@@ -1209,5 +1229,100 @@ mod plain_fragment {
             assert!(run.plain && run.clean);
             assert_eq!(lacked(&s, 3_000 + links), ["z"]);
         });
+    }
+
+    fn links(binder: TypeVar, depth: usize) -> Ty {
+        let mut next = Ty::Var(binder);
+        for _ in 0..depth {
+            next = Ty::Variant(extend("Link", next, Row::Empty));
+        }
+        Ty::Rec(binder, Arc::new(next))
+    }
+
+    #[test]
+    fn a_recursive_type_meets_its_own_unfolding() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let list = links(7, 1);
+        let run = unify_plain(&mut s, &mut p, &list, &list.unfold(), 8);
+        assert!(run.plain && run.clean && run.rec);
+        assert_eq!((p.escapes, p.row_escapes, p.clashes), (0, 0, 0));
+        assert_eq!(p.assumed.len(), 1);
+    }
+
+    #[test]
+    fn two_recursive_types_that_unroll_to_each_other_are_equal_by_assuming_the_pair() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let (one, two) = (links(100, 1), links(101, 2));
+        let run = unify_plain(&mut s, &mut p, &one, &two, 16);
+        assert!(run.plain && run.clean && run.rec);
+        assert_eq!((p.escapes, p.row_escapes, p.clashes), (0, 0, 0));
+        assert_eq!(p.assumed.len(), 2);
+    }
+
+    #[test]
+    fn a_pair_already_assumed_is_taken_as_equal_without_unfolding() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let (one, two) = (links(100, 1), links(101, 2));
+        p.assumed.push((one.clone(), two.clone()));
+        let run = unify_plain(&mut s, &mut p, &one, &two, 16);
+        assert!(run.plain && run.clean && run.rec);
+        assert_eq!(p.assumed.len(), 1);
+    }
+
+    #[test]
+    fn a_recursive_type_and_a_constant_clash_once_the_recursive_type_is_unfolded() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let looping = Ty::Rec(7, Arc::new(func(vec![Ty::Int], Ty::Var(7))));
+        let run = unify_plain(&mut s, &mut p, &looping, &Ty::Int, 8);
+        assert!(run.plain && !run.clean && run.refuted && run.rec);
+        assert_eq!((p.clashes, p.escapes), (1, 0));
+    }
+
+    #[test]
+    fn a_full_assumed_set_reports_the_budget_spent() {
+        let (mut s, mut p) = (store(), Probe::default());
+        p.assumed_limit = 1;
+        p.assumed = vec![(Ty::Int, Ty::Bool), (Ty::Bool, Ty::Int)];
+        let run = unify_plain(&mut s, &mut p, &links(7, 1), &Ty::Variant(Row::Empty), 8);
+        assert!(run.plain && !run.clean && run.rec);
+        assert_eq!((p.too_complex, p.escapes), (1, 0));
+    }
+
+    #[test]
+    fn a_recursive_type_over_budget_reports_the_budget_spent() {
+        let (mut s, mut p) = (store(), Probe::default());
+        p.within_budget = false;
+        let run = unify_plain(&mut s, &mut p, &links(7, 1), &Ty::Variant(Row::Empty), 8);
+        assert!(run.plain && !run.clean && run.rec);
+        assert_eq!((p.too_complex, p.escapes), (1, 0));
+    }
+
+    #[test]
+    fn a_recursive_type_reached_through_a_bound_variable_is_unfolded() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let list = links(7, 1);
+        s.bind_ty(2, Rc::new(list.clone()));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(2), &list.unfold(), 8);
+        assert!(run.plain && run.clean && run.rec);
+        assert_eq!(p.escapes, 0);
+    }
+
+    #[test]
+    fn a_variable_meets_a_recursive_type_and_is_bound_to_it() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let list = links(7, 1);
+        let run = unify_plain(&mut s, &mut p, &list, &Ty::Var(1), 8);
+        assert!(run.plain && run.clean && !run.rec);
+        assert_eq!(p.bound, [1]);
+        assert_eq!(read(&s, &Ty::Var(1)), list);
+    }
+
+    #[test]
+    fn unfolding_stops_at_the_fuel() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let (one, two) = (links(100, 1), links(101, 2));
+        let run = unify_plain(&mut s, &mut p, &one, &two, 2);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
     }
 }
