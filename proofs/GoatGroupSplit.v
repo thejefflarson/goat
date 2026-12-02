@@ -97,19 +97,19 @@ Qed.
 (* ---- a binding with a closed scheme that the term does not mention ---- *)
 
 Lemma ftv_ctx_drop : forall E p s G,
-  ftv_sch s [=] {} -> ftv_ctx (E ++ (p ~ s) ++ G) [=] ftv_ctx (E ++ G).
+  ftv_sch s [<=] ftv_ctx G -> ftv_ctx (E ++ (p ~ s) ++ G) [=] ftv_ctx (E ++ G).
 Proof.
-  intros E p s G H. rewrite !ftv_ctx_app. simpl. rewrite H. fsetdec.
+  intros E p s G H. rewrite !ftv_ctx_app. simpl. fsetdec.
 Qed.
 
 Lemma frv_ctx_drop : forall E p s G,
-  frv_sch s [=] {} -> frv_ctx (E ++ (p ~ s) ++ G) [=] frv_ctx (E ++ G).
+  frv_sch s [<=] frv_ctx G -> frv_ctx (E ++ (p ~ s) ++ G) [=] frv_ctx (E ++ G).
 Proof.
-  intros E p s G H. rewrite !frv_ctx_app. simpl. rewrite H. fsetdec.
+  intros E p s G H. rewrite !frv_ctx_app. simpl. fsetdec.
 Qed.
 
 Lemma gen_drop_equiv : forall E p s G T k rk,
-  ftv_sch s [=] {} -> frv_sch s [=] {} ->
+  ftv_sch s [<=] ftv_ctx G -> frv_sch s [<=] frv_ctx G ->
   sch_equiv (gen (E ++ (p ~ s) ++ G) T k rk) (gen (E ++ G) T k rk).
 Proof.
   intros E p s G T k rk Hs Hr.
@@ -145,9 +145,9 @@ Local Ltac with_split H :=
 
 Lemma typing_drop_closed_mut :
   (forall D G0 e T, typing D G0 e T -> forall E p s G, G0 = E ++ (p ~ s) ++ G ->
-     p `notin` fv_exp e -> ftv_sch s [=] {} -> frv_sch s [=] {} -> typing D (E ++ G) e T) /\
+     p `notin` fv_exp e -> ftv_sch s [<=] ftv_ctx G -> frv_sch s [<=] frv_ctx G -> typing D (E ++ G) e T) /\
   (forall D G0 fs R, field_typing D G0 fs R -> forall E p s G, G0 = E ++ (p ~ s) ++ G ->
-     p `notin` fv_fields fs -> ftv_sch s [=] {} -> frv_sch s [=] {} -> field_typing D (E ++ G) fs R).
+     p `notin` fv_fields fs -> ftv_sch s [<=] ftv_ctx G -> frv_sch s [<=] frv_ctx G -> field_typing D (E ++ G) fs R).
 Proof.
   apply typing_field_mutind.
   - (* T_Var *) intros D G x s0 T Hu Hb Hi. drop_goal. simpl in Hp.
@@ -253,12 +253,23 @@ Proof.
     eapply FT_meth; [ eapply IH | eapply IHf ]; try reflexivity; assumption.
 Qed.
 
+(* A binding the term does not mention is dropped when the context it leaves
+   already mentions every variable the binding's scheme leaves free. *)
+Theorem typing_drop_binding : forall D E p s G e T,
+  typing D (E ++ (p ~ s) ++ G) e T ->
+  p `notin` fv_exp e -> ftv_sch s [<=] ftv_ctx G -> frv_sch s [<=] frv_ctx G ->
+  typing D (E ++ G) e T.
+Proof.
+  intros D E p s G e T H. exact (proj1 typing_drop_closed_mut D _ e T H E p s G eq_refl).
+Qed.
+
 Theorem typing_drop_closed : forall D E p s G e T,
   typing D (E ++ (p ~ s) ++ G) e T ->
   p `notin` fv_exp e -> ftv_sch s [=] {} -> frv_sch s [=] {} ->
   typing D (E ++ G) e T.
 Proof.
-  intros D E p s G e T H. exact (proj1 typing_drop_closed_mut D _ e T H E p s G eq_refl).
+  intros D E p s G e T H Hp Hs Hr. eapply typing_drop_binding; [ exact H | exact Hp | | ];
+    [ rewrite Hs | rewrite Hr ]; fsetdec.
 Qed.
 
 (* ---- the group's record below a closed scheme ---- *)
