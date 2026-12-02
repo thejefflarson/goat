@@ -1148,7 +1148,7 @@ pub trait Outside {
     ;
 
     /// Raises the failure of two method flags that are different constants.
-    fn method_flag(&mut self, store: &mut Store, label: &String)
+    fn method_flag(&mut self, store: &mut Store, label: &str)
         ensures
             *final(store) == *old(store),
     ;
@@ -2660,7 +2660,7 @@ fn is_leaf(t: &Ty) -> (r: bool)
 /// variable or a constant, a variable that has kinds, or an occurs hit leaves the store as it
 /// was and is not `plain`: the caller hands the entry to the rest of the unifier. Like the old
 /// code this raises no budget failure, takes no fresh id and does not note the binding.
-fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &String, a: &Ty, b: &Ty) -> (r: Run)
+fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &Ty) -> (r: Run)
     requires
         old(s).wf(),
         old(s).now(),
@@ -3092,7 +3092,7 @@ fn unify_rows<O: Outside>(
                 assert(l1@ == l2@);
             }
             let first = out.entry_start();
-            let e = unify_flag(s, out, l1, ma, mb);
+            let e = unify_flag(s, out, l1.as_str(), ma, mb);
             if !e.plain {
                 out.escape_row(s, ra, rb, variant);
                 return Run { clean: false, plain: false, refuted: false };

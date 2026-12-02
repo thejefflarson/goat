@@ -64,11 +64,11 @@ impl Outside for Rest<'_> {
         self.with(store, |u| u.raise(span, failure));
     }
 
-    fn method_flag(&mut self, store: &mut Store, label: &String) {
+    fn method_flag(&mut self, store: &mut Store, label: &str) {
         let (span, failure) = (
             self.span,
             UnifyFailure::MethodFlag {
-                label: label.clone(),
+                label: label.to_string(),
             },
         );
         self.with(store, |u| u.raise(span, failure));

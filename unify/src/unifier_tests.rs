@@ -438,8 +438,8 @@ mod plain_fragment {
         fn arity(&mut self, _: &mut Store, _: &Ty, _: &Ty) {
             self.arities += 1;
         }
-        fn method_flag(&mut self, _: &mut Store, label: &String) {
-            self.method_flags.push(label.clone());
+        fn method_flag(&mut self, _: &mut Store, label: &str) {
+            self.method_flags.push(label.to_string());
         }
         fn entry_start(&mut self) -> usize {
             self.entries
@@ -878,7 +878,13 @@ mod plain_fragment {
     #[test]
     fn between_two_flag_variables_the_first_is_bound_to_the_second() {
         let (mut s, mut p) = (store(), Probe::default());
-        let run = unify_plain(&mut s, &mut p, &flagged(Ty::Var(3)), &flagged(Ty::Var(4)), 8);
+        let run = unify_plain(
+            &mut s,
+            &mut p,
+            &flagged(Ty::Var(3)),
+            &flagged(Ty::Var(4)),
+            8,
+        );
         assert!(run.plain && run.clean);
         assert_eq!(read(&s, &Ty::Var(3)), Ty::Var(4));
         assert_eq!(read(&s, &Ty::Var(4)), Ty::Var(4));
@@ -887,7 +893,13 @@ mod plain_fragment {
     #[test]
     fn a_flag_variable_unified_with_itself_changes_nothing() {
         let (mut s, mut p) = (store(), Probe::default());
-        let run = unify_plain(&mut s, &mut p, &flagged(Ty::Var(3)), &flagged(Ty::Var(3)), 8);
+        let run = unify_plain(
+            &mut s,
+            &mut p,
+            &flagged(Ty::Var(3)),
+            &flagged(Ty::Var(3)),
+            8,
+        );
         assert!(run.plain && run.clean);
         assert_eq!(read(&s, &Ty::Var(3)), Ty::Var(3));
     }
@@ -936,8 +948,16 @@ mod plain_fragment {
     #[test]
     fn variants_unify_tag_by_tag_as_records_do() {
         let (mut s, mut p) = (store(), Probe::default());
-        let a = Ty::Variant(extend("some", Ty::Var(1), extend("none", Ty::Unit, Row::Var(7))));
-        let b = Ty::Variant(extend("some", Ty::Int, extend("none", Ty::Unit, Row::Empty)));
+        let a = Ty::Variant(extend(
+            "some",
+            Ty::Var(1),
+            extend("none", Ty::Unit, Row::Var(7)),
+        ));
+        let b = Ty::Variant(extend(
+            "some",
+            Ty::Int,
+            extend("none", Ty::Unit, Row::Empty),
+        ));
         let run = unify_plain(&mut s, &mut p, &a, &b, 8);
         assert!(run.plain && run.clean);
         assert_eq!((p.escapes, p.row_escapes, p.entries), (0, 0, 2));
