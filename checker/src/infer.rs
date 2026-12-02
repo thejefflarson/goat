@@ -763,7 +763,10 @@ impl Inferer {
     }
 
     fn is_literal(&self, var: TypeVar) -> bool {
-        self.u.kinds.get(&var).is_some_and(|kinds| kinds.is_literal())
+        self.u
+            .kinds
+            .get(&var)
+            .is_some_and(|kinds| kinds.is_literal())
     }
 
     /// For a parameter or a field chain off one, the parameter and the written
@@ -1154,7 +1157,9 @@ impl Inferer {
             .iter()
             .chain(&binders)
             .copied()
-            .filter(|v| !carried || !(self.u.subst.contains_key(v) || self.u.row_subst.contains_key(v)))
+            .filter(|v| {
+                !carried || !(self.u.subst.contains_key(v) || self.u.row_subst.contains_key(v))
+            })
             .collect();
         let mapping: HashMap<TypeVar, TypeVar> = quantified
             .into_iter()
@@ -2973,7 +2978,8 @@ impl Inferer {
             },
         );
         let receiver = self.u.fresh_id();
-        self.u.self_defs
+        self.u
+            .self_defs
             .insert(receiver, Rc::new(Ty::Record(self_row)));
         let mut tys = vec![Ty::Unit; fields.len()];
         for at in inference_order(fields) {
@@ -3040,7 +3046,9 @@ impl Inferer {
             .get(&receiver)
             .cloned()
             .expect("a receiver under inference");
-        if !self.u.within_unfold_budget(&def) || tys.iter().any(|ty| !self.u.within_unfold_budget(ty)) {
+        if !self.u.within_unfold_budget(&def)
+            || tys.iter().any(|ty| !self.u.within_unfold_budget(ty))
+        {
             return self.abandon_receiver(receiver, slots, span);
         }
         let record = self.u.resolve(&def);
@@ -3057,7 +3065,8 @@ impl Inferer {
         for (((_, value), slot), own) in methods.zip(&owns) {
             self.unify(slot, own, value.span);
         }
-        if !self.u.within_unfold_budget(&def) || slots.iter().any(|ty| !self.u.within_unfold_budget(ty))
+        if !self.u.within_unfold_budget(&def)
+            || slots.iter().any(|ty| !self.u.within_unfold_budget(ty))
         {
             return self.abandon_receiver(receiver, slots, span);
         }
@@ -3866,7 +3875,10 @@ mod tests {
             ))),
         );
         let inf = unify_ok(&one, &two);
-        assert_eq!(inf.u.resolve_row(&Row::Var(1)), inf.u.resolve_row(&Row::Var(2)));
+        assert_eq!(
+            inf.u.resolve_row(&Row::Var(1)),
+            inf.u.resolve_row(&Row::Var(2))
+        );
     }
 
     #[test]
@@ -4047,7 +4059,8 @@ mod tests {
     }
 
     fn appendable(inf: &mut Inferer, ty: &Ty) -> Result<(), String> {
-        inf.u.constrain(ty, Kinds::of(Kind::Appendable))
+        inf.u
+            .constrain(ty, Kinds::of(Kind::Appendable))
             .map_err(|v| v.message(ty, None))
     }
 
@@ -4167,7 +4180,8 @@ mod tests {
     fn doubled(inf: &mut Inferer, depth: TypeVar) -> Ty {
         for var in 1..=depth {
             let below = Ty::Var(var - 1);
-            inf.u.subst
+            inf.u
+                .subst
                 .insert(var, Rc::new(Ty::Func(vec![below.clone()], Arc::new(below))));
         }
         Ty::Var(depth)
@@ -4236,7 +4250,8 @@ mod tests {
     #[test]
     fn a_variable_resolves_afresh_after_it_is_bound_further() {
         let mut inf = inferer();
-        inf.u.subst
+        inf.u
+            .subst
             .insert(1, Rc::new(Ty::Func(vec![Ty::Var(2)], Arc::new(Ty::Int))));
         assert_eq!(
             inf.u.resolve(&Ty::Var(1)),

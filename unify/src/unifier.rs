@@ -536,7 +536,13 @@ pub fn plug<'a>(ty: &'a Ty, hole: &Hole, with: &Ty, at: Guard, bound: &mut Vec<&
 }
 
 /// [`plug`] over the fields of a row, which already sit at `at`.
-pub fn plug_row<'a>(row: &'a Row, hole: &Hole, with: &Ty, at: Guard, bound: &mut Vec<&'a Ty>) -> Row {
+pub fn plug_row<'a>(
+    row: &'a Row,
+    hole: &Hole,
+    with: &Ty,
+    at: Guard,
+    bound: &mut Vec<&'a Ty>,
+) -> Row {
     match row {
         Row::Extend {
             label,
@@ -2203,3 +2209,7 @@ impl Unifier {
             .map(drop)
     }
 }
+
+#[cfg(test)]
+#[path = "unifier_tests.rs"]
+mod tests;

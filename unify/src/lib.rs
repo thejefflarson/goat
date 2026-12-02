@@ -2452,8 +2452,8 @@ pub mod budget;
 pub mod kinds;
 pub mod span;
 pub mod table;
-pub mod unifier;
 pub mod ty;
+pub mod unifier;
 
 #[cfg(test)]
 mod tests;
