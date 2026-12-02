@@ -734,7 +734,7 @@ Proof.
         refine (conj _ (conj _ Hlc_Hty)).
         2: { cbn [erase]. rewrite Her_Hty. reflexivity. }
         apply V_record; [ exact Hv | eapply infer_fields_no_meth; exact Ei | ].
-        rewrite (infer_fields_labels _ _ _ _ _ _ _ _ _ _ _ Ei). exact Hnd.
+        rewrite (infer_fields_labels _ _ _ _ _ _ _ _ _ _ _ _ Ei). exact Hnd.
       * (* methods share one receiver *)
         set (p := fresh_var G (e_rec fs)) in *.
         set (Tp := typ_Record (obj_row fs n (row_Var (ea (n + nfields fs))))) in *.
@@ -770,7 +770,7 @@ Proof.
         { subst Tp. rewrite apT_comp, apT_Record, obj_row_ap, <- !apR_comp. reflexivity. }
         refine (V_obj _ _ _ _ _ (apR s2 (apR s1 (row_Var (ea (n + nfields fs))))) _ Hvf2
                   (rsp_apR _ _ (rsp_apR _ _ (rsp_group_row fs n))) _ _).
-        2: { rewrite (labels_marks _ _ Hmk2). exact Hnd. }
+        2: { rewrite (labels_marks _ _ Hmk2), (labels_marks _ _ Hmk1). exact Hnd. }
         eapply meths_shared_of.
         { exact Hmr2. }
         { exact (meth_ty_ap s2 _ _ _ Hmt1). }

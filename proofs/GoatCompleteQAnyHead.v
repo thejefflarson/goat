@@ -84,7 +84,7 @@ Proof.
   - intros D G e l T R _ _ _ _ IH.
     refine (T_Restrict D G e l (row_Ext l T R) T R IH _).
     unfold rm. simpl. rewrite Nat.eqb_refl. reflexivity.
-  - intros D G fs R Hn _ IH. exact (T_Record D G fs R IH Hn).
+  - intros D G fs R Hn Hd _ IH. exact (T_Record D G fs R IH Hn Hd).
   - intros D G w tg e Ts Htg Hlen _ _ IH. exact (T_Con D G w tg e Ts Htg IH).
   - intros D G w Ts e ars T _ _ _ Hwf _ IH _ IHA.
     destruct IHA as [Hf Hd].
