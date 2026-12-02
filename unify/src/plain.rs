@@ -1542,13 +1542,6 @@ pub trait Outside {
     ;
 }
 
-fn is_outside(t: &Ty) -> (r: bool)
-    ensures
-        r == outside(*t),
-{
-    matches!(t, Ty::Rec(..))
-}
-
 /// Every type variable bound between `old` and `new` had sort `Any` in `old`, and so did every
 /// row variable. A row variable may have had a lacks set: the row it was bound to has none of
 /// those labels (checked in `lack_tail`), which `respects` carries to substitutions.
@@ -3549,6 +3542,248 @@ fn unify_rows<O: Outside>(
     }
 }
 
+/// Two rows that `gives_rw` make the records (or variants) they close equal.
+proof fn lemma_gives_of_rows(
+    s0: &Store,
+    s: &Store,
+    e0: Set<(Typ, Typ)>,
+    e1: Set<(Typ, Typ)>,
+    tp: Typ,
+    tq: Typ,
+    hp: Typ,
+    hq: Typ,
+    pr: Rw,
+    qr: Rw,
+)
+    requires
+        extends(s0, s),
+        res(s0, tp) == Some(hp),
+        res(s0, tq) == Some(hq),
+        (hp == Typ::Record(pr) && hq == Typ::Record(qr)) || (hp == Typ::Variant(pr) && hq
+            == Typ::Variant(qr)),
+        gives_rw(s, e0, e1, pr, qr),
+    ensures
+        gives(s, e0, e1, tp, tq),
+{
+    assert forall|sf: Store, n: nat| extends(s, &sf) && #[trigger] hyp(&sf, e0, n) implies eqv(
+        &sf,
+        tp,
+        tq,
+        n,
+    ) && hyp(&sf, e1, n) by {
+        reveal_with_fuel(eqv, 2);
+        lemma_extends_trans(s0, s, &sf);
+        lemma_gives_rw_use(s, &sf, e0, e1, pr, qr, n);
+        if n > 0 {
+            lemma_hyp_mono(&sf, e0, (n - 1) as nat);
+            lemma_gives_rw_use(s, &sf, e0, e1, pr, qr, (n - 1) as nat);
+            lemma_res_ext(s0, &sf, tp, hp);
+            lemma_res_ext(s0, &sf, tq, hq);
+            lemma_res_stuck(s0, tp, hp);
+            lemma_res_stuck(s0, tq, hq);
+            lemma_res_of_stuck(&sf, hp);
+            lemma_res_of_stuck(&sf, hq);
+        }
+    }
+}
+
+/// Two functions read the same, at one level, when their arguments (paired the other way
+/// round, as the unifier walks them) and results do, one level down.
+proof fn lemma_eqv_func_at(
+    sf: &Store,
+    tp: Typ,
+    tq: Typ,
+    xs: Seq<Typ>,
+    r: Box<Typ>,
+    ys: Seq<Typ>,
+    q: Box<Typ>,
+    n: nat,
+)
+    requires
+        n > 0,
+        res(sf, tp) == Some(Typ::Func(xs, r)),
+        res(sf, tq) == Some(Typ::Func(ys, q)),
+        xs.len() == ys.len(),
+        forall|i: int| 0 <= i < xs.len() ==> #[trigger] eqv(sf, ys[i], xs[i], (n - 1) as nat),
+        eqv(sf, *r, *q, (n - 1) as nat),
+    ensures
+        eqv(sf, tp, tq, n),
+{
+    reveal_with_fuel(eqv, 2);
+    assert forall|i: int| 0 <= i < xs.len() implies #[trigger] eqv(
+        sf,
+        xs[i],
+        ys[i],
+        (n - 1) as nat,
+    ) by {
+        lemma_eqv_sym(sf, ys[i], xs[i], (n - 1) as nat);
+    }
+    lemma_args_all(sf, xs, ys, (n - 1) as nat);
+}
+
+/// Unfolding a recursive type keeps every variable inside the bound.
+proof fn lemma_subst_below(t: Typ, v: u32, w: Typ, n: int)
+    requires
+        typ_below(t, n),
+        typ_below(w, n),
+    ensures
+        typ_below(subst_ty(t, v, w), n),
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Func(xs, r) => {
+            lemma_subst_args_below(t, v, w, n, xs.len());
+            lemma_subst_below(*r, v, w, n);
+            let ys = subst_args(t, v, w, xs.len());
+            reveal_with_fuel(typ_below, 2);
+            assert forall|i: int| 0 <= i < ys.len() implies typ_below(#[trigger] ys[i], n) by {}
+        },
+        Typ::Record(r) | Typ::Variant(r) => lemma_subst_rw_below(r, v, w, n),
+        Typ::Rec(b, body) => {
+            if b != v {
+                lemma_subst_below(*body, v, w, n);
+            }
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_subst_args_below(t: Typ, v: u32, w: Typ, n: int, k: nat)
+    requires
+        t is Func,
+        typ_below(t, n),
+        typ_below(w, n),
+        k <= t->Func_0.len(),
+    ensures
+        subst_args(t, v, w, k).len() == k,
+        forall|i: int|
+            0 <= i < k ==> #[trigger] subst_args(t, v, w, k)[i] == subst_ty(t->Func_0[i], v, w)
+                && typ_below(subst_args(t, v, w, k)[i], n),
+    decreases t, 0nat, k,
+{
+    if k > 0 {
+        lemma_subst_args_below(t, v, w, n, (k - 1) as nat);
+        let xs = t->Func_0;
+        assert(typ_below(xs[(k - 1) as int], n));
+        lemma_subst_below(xs[(k - 1) as int], v, w, n);
+    }
+}
+
+proof fn lemma_subst_rw_below(r: Rw, v: u32, w: Typ, n: int)
+    requires
+        rw_below(r, n),
+        typ_below(w, n),
+    ensures
+        rw_below(subst_rw(r, v, w), n),
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, m, rest) => {
+            lemma_subst_below(*t, v, w, n);
+            lemma_subst_below(*m, v, w, n);
+            lemma_subst_rw_below(*rest, v, w, n);
+        },
+        Rw::Maybe(_, p, t, rest) => {
+            lemma_subst_below(*t, v, w, n);
+            lemma_subst_rw_below(*rest, v, w, n);
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_unf_below(t: Typ, n: int)
+    requires
+        typ_below(t, n),
+    ensures
+        typ_below(unf(t), n),
+{
+    if let Typ::Rec(v, b) = t {
+        lemma_subst_below(*b, v, t, n);
+    }
+}
+
+proof fn lemma_unf_k_below(t: Typ, n: int, k: nat)
+    requires
+        typ_below(t, n),
+    ensures
+        typ_below(unf_k(t, k), n),
+    decreases k,
+{
+    if k > 0 {
+        if let Typ::Rec(..) = t {
+            lemma_unf_below(t, n);
+            lemma_unf_k_below(unf(t), n, (k - 1) as nat);
+        }
+    }
+}
+
+proof fn lemma_open_head_below(t: Typ, n: int)
+    requires
+        typ_below(t, n),
+    ensures
+        typ_below(open_head(t), n),
+{
+    lemma_unf_k_below(t, n, stacked(t) + 1);
+}
+
+/// `unfold_head` of `Ty::unfold_head`: the type unfolded to its constructor.
+#[verifier::external_body]
+fn unfold_head(t: &Ty) -> (r: Ty)
+    ensures
+        typ_of(r) == open_head(typ_of(*t)),
+{
+    t.unfold_head()
+}
+
+/// A recursive pair that unifies, taking itself as given, unifies: each pair in `e0` holds to
+/// `n` levels, then the recursive pair holds to `n` levels by induction on `n`, because each
+/// level of it is the unfolding one level down.
+proof fn lemma_rec_levels(
+    sf: &Store,
+    e0: Set<(Typ, Typ)>,
+    e1: Set<(Typ, Typ)>,
+    hp: Typ,
+    hq: Typ,
+    n: nat,
+)
+    requires
+        !(hp is Var),
+        !(hq is Var),
+        hp is Rec || hq is Rec,
+        is_stuck(sf, hp),
+        is_stuck(sf, hq),
+        forall|m: nat|
+            #![trigger hyp(sf, e0.insert((hp, hq)), m)]
+            hyp(sf, e0.insert((hp, hq)), m) ==> eqv(sf, open_head(hp), open_head(hq), m)
+                && hyp(sf, e1, m),
+        hyp(sf, e0, n),
+    ensures
+        eqv(sf, hp, hq, n),
+    decreases n,
+{
+    reveal_with_fuel(eqv, 2);
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_hyp_mono(sf, e0, m);
+        lemma_rec_levels(sf, e0, e1, hp, hq, m);
+        assert(hyp(sf, e0.insert((hp, hq)), m)) by {
+            assert forall|p: (Typ, Typ)| #[trigger] e0.insert((hp, hq)).contains(p) implies eqv(
+                sf,
+                p.0,
+                p.1,
+                m,
+            ) by {
+                if p != (hp, hq) {
+                    assert(e0.contains(p));
+                }
+            }
+        }
+        assert(eqv(sf, open_head(hp), open_head(hq), m));
+        lemma_res_of_stuck(sf, hp);
+        lemma_res_of_stuck(sf, hq);
+    }
+}
+
 pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel: u32) -> (r: Run)
     requires
         old(s).wf(),
@@ -3560,20 +3795,27 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         final(s).now(),
         final(s).limit() >= old(s).limit(),
         r.plain ==> good(&*old(s), &*final(s)),
-        r.plain && r.clean ==> sound(final(s), typ_of(*a), typ_of(*b)),
-        r.plain ==> forall|sg: Subst|
+        r.plain && r.clean ==> gives(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            typ_of(*a),
+            typ_of(*b),
+        ),
+        r.plain && !r.rec ==> forall|sg: Subst|
             #![trigger respects(sg, &*final(s))]
             respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> respects(
                 sg,
                 &*final(s),
             ),
-        r.plain && r.refuted ==> forall|sg: Subst|
+        r.plain && !r.rec && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
     decreases fuel, 2nat,
 {
     let ghost s0 = *s;
+    let ghost ea = out.assumed();
     if fuel == 0 || !s.no_receivers() {
         out.escape(s, a, b);
         return Run { clean: false, plain: false, refuted: false, rec: false };
@@ -3597,10 +3839,6 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         assert(res(&s0, typ_of(*b)) == Some(typ_of(*b_ref)));
         assert(typ_below(typ_of(*a_ref), s0.limit()));
         assert(typ_below(typ_of(*b_ref), s0.limit()));
-    }
-    if is_outside(a_ref) || is_outside(b_ref) {
-        out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
     }
     let swap = match (a_ref, b_ref) {
         (Ty::Var(x), Ty::Var(y)) => *x < *y,
@@ -3631,6 +3869,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 if swap {
                     lemma_sound_sym(&s0, tp, tq);
                 }
+                lemma_gives_of_sound(&s0, ea, typ_of(*a), typ_of(*b));
             }
             return Run { clean: true, plain: true, refuted: false, rec: false };
         },
@@ -3680,6 +3919,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             if var_first == swap {
                 lemma_sound_sym(s, tx, tt);
             }
+            lemma_gives_of_sound(s, ea, typ_of(*a), typ_of(*b));
             assert forall|v: u32| #![trigger bound(s, v)]
                 bound(&s0, v) is None && bound(s, v) is Some implies s0.sort_at(
                 v,
@@ -3733,6 +3973,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             proof {
                 assert(typ_of(*p) == typ_of(*q));
                 lemma_sound_of_res_eq(&s0, tp, tq);
+                lemma_gives_of_sound(&s0, ea, typ_of(*a), typ_of(*b));
             }
             Run { clean: true, plain: true, refuted: false, rec: false }
         },
@@ -3771,14 +4012,21 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     fin(&s0) && run.plain ==> fin(s),
                     res(&s0, tp) == Some(typ_of(*p)),
                     res(&s0, tq) == Some(typ_of(*q)),
-                    run.plain ==> forall|sg: Subst|
+                    run.plain && !run.rec ==> forall|sg: Subst|
                         #![trigger respects(sg, s)]
                         respects(sg, &s0) && unifies(sg, tp, tq) ==> respects(sg, s),
-                    run.plain && run.refuted ==> forall|sg: Subst|
+                    run.plain && !run.rec && run.refuted ==> forall|sg: Subst|
                         #![trigger respects(sg, &s0)]
                         respects(sg, &s0) ==> !unifies(sg, tp, tq),
-                    run.plain && run.clean ==> forall|j: int|
-                        0 <= j < i ==> #[trigger] sound(s, typ_of(ys@[j]), typ_of(xs@[j])),
+                    run.plain && run.clean ==> forall|sf: Store, n: nat|
+                        #![trigger hyp(&sf, ea, n)]
+                        extends(s, &sf) && hyp(&sf, ea, n) ==> (forall|j: int|
+                            0 <= j < i ==> #[trigger] eqv(
+                                &sf,
+                                typ_of(ys@[j]),
+                                typ_of(xs@[j]),
+                                n,
+                            )) && hyp(&sf, out.assumed(), n),
                     *p == Ty::Func(*xs, *r),
                     *q == Ty::Func(*ys, *q2),
                     typ_below(typ_of(*p), s0.limit()),
@@ -3799,31 +4047,38 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     lemma_typ_below_mono(typ_of(ys@[i as int]), s0.limit(), s.limit());
                     lemma_typ_below_mono(typ_of(xs@[i as int]), s0.limit(), s.limit());
                 }
+                let ghost e_prev = out.assumed();
                 let c = unify_plain(s, out, &ys[i], &xs[i], fuel - 1);
                 proof {
                     if run.plain && c.plain {
                         lemma_good_trans(&s0, &s_prev, s);
                         if run.clean && c.clean {
-                            assert forall|j: int|
-                                0 <= j < i + 1 implies #[trigger] sound(
-                                s,
-                                typ_of(ys@[j]),
-                                typ_of(xs@[j]),
-                            ) by {
-                                if j < i {
-                                    lemma_sound_ext(
-                                        &s_prev,
-                                        s,
+                            assert forall|sf: Store, n: nat|
+                                extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies (forall|
+                                    j: int,
+                                |
+                                    0 <= j < i + 1 ==> #[trigger] eqv(
+                                        &sf,
                                         typ_of(ys@[j]),
                                         typ_of(xs@[j]),
-                                    );
-                                }
+                                        n,
+                                    )) && hyp(&sf, out.assumed(), n) by {
+                                lemma_extends_trans(&s_prev, s, &sf);
+                                lemma_gives_use(
+                                    s,
+                                    &sf,
+                                    e_prev,
+                                    out.assumed(),
+                                    typ_of(ys@[i as int]),
+                                    typ_of(xs@[i as int]),
+                                    n,
+                                );
                             }
                         }
                     }
                 }
                 proof {
-                    if run.plain && c.plain {
+                    if run.plain && c.plain && !run.rec && !c.rec {
                         assert forall|sg: Subst|
                             respects(sg, &s0) && unifies(sg, tp, tq) implies #[trigger] respects(
                             sg,
@@ -3867,46 +4122,77 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 lemma_typ_below_mono(ret_typ(*p), s0.limit(), s.limit());
                 lemma_typ_below_mono(ret_typ(*q), s0.limit(), s.limit());
             }
+            let ghost e_prev = out.assumed();
             let c = unify_plain(s, out, r, q2, fuel - 1);
             proof {
                 if run.plain && c.plain {
                     lemma_good_trans(&s0, &s_prev, s);
                     if run.clean && c.clean {
-                        assert forall|j: int|
-                            0 <= j < n implies #[trigger] sound(
-                            s,
-                            typ_of(ys@[j]),
-                            typ_of(xs@[j]),
-                        ) by {
-                            lemma_sound_ext(&s_prev, s, typ_of(ys@[j]), typ_of(xs@[j]));
-                        }
                         let xt = args_of(*p, n as nat);
                         let yt = args_of(*q, n as nat);
-                        lemma_res_ext(&s0, s, tp, typ_of(*p));
-                        lemma_res_ext(&s0, s, tq, typ_of(*q));
-                        lemma_res_of_stuck(s, typ_of(*p));
-                        lemma_res_of_stuck(s, typ_of(*q));
                         assert(typ_of(*p) == Typ::Func(xt, Box::new(ret_typ(*p))));
                         assert(typ_of(*q) == Typ::Func(yt, Box::new(ret_typ(*q))));
-                        assert forall|j: int|
-                            0 <= j < xt.len() implies #[trigger] sound(s, yt[j], xt[j]) by {
-                            assert(yt[j] == typ_of(ys@[j]));
-                            assert(xt[j] == typ_of(xs@[j]));
+                        assert forall|sf: Store, m: nat|
+                            extends(s, &sf) && #[trigger] hyp(&sf, ea, m) implies eqv(
+                            &sf,
+                            typ_of(*a),
+                            typ_of(*b),
+                            m,
+                        ) && hyp(&sf, out.assumed(), m) by {
+                            lemma_extends_trans(&s_prev, s, &sf);
+                            lemma_extends_trans(&s0, s, &sf);
+                            lemma_gives_use(
+                                s,
+                                &sf,
+                                e_prev,
+                                out.assumed(),
+                                ret_typ(*p),
+                                ret_typ(*q),
+                                m,
+                            );
+                            if m > 0 {
+                                let k = (m - 1) as nat;
+                                lemma_hyp_mono(&sf, ea, k);
+                                lemma_gives_use(
+                                    s,
+                                    &sf,
+                                    e_prev,
+                                    out.assumed(),
+                                    ret_typ(*p),
+                                    ret_typ(*q),
+                                    k,
+                                );
+                                lemma_res_ext(&s0, &sf, tp, typ_of(*p));
+                                lemma_res_ext(&s0, &sf, tq, typ_of(*q));
+                                lemma_res_of_stuck(&sf, typ_of(*p));
+                                lemma_res_of_stuck(&sf, typ_of(*q));
+                                assert forall|j: int|
+                                    0 <= j < xt.len() implies #[trigger] eqv(
+                                    &sf,
+                                    yt[j],
+                                    xt[j],
+                                    k,
+                                ) by {
+                                    assert(yt[j] == typ_of(ys@[j]));
+                                    assert(xt[j] == typ_of(xs@[j]));
+                                }
+                                lemma_eqv_func_at(
+                                    &sf,
+                                    tp,
+                                    tq,
+                                    xt,
+                                    Box::new(ret_typ(*p)),
+                                    yt,
+                                    Box::new(ret_typ(*q)),
+                                    m,
+                                );
+                            }
                         }
-                        lemma_func_sound(
-                            s,
-                            tp,
-                            tq,
-                            xt,
-                            Box::new(ret_typ(*p)),
-                            yt,
-                            Box::new(ret_typ(*q)),
-                        );
                     }
                 }
             }
             proof {
-                if run.plain && c.plain {
+                if run.plain && c.plain && !run.rec && !c.rec {
                     assert forall|sg: Subst|
                         respects(sg, &s0) && unifies(sg, tp, tq) implies #[trigger] respects(
                         sg,
@@ -3953,13 +4239,20 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     lemma_res_of_stuck(s, typ_of(*p));
                     lemma_res_of_stuck(s, typ_of(*q));
                     if c.clean {
-                        assert forall|n: nat| #[trigger] eqv(s, tp, tq, n) by {
-                            reveal_with_fuel(eqv, 2);
-                            if n > 0 {
-                                assert(eqv_rw(s, rw_of(*ra), rw_of(*rb), (n - 1) as nat));
-                            }
-                        }
+                        lemma_gives_of_rows(
+                            &s0,
+                            s,
+                            ea,
+                            out.assumed(),
+                            tp,
+                            tq,
+                            typ_of(*p),
+                            typ_of(*q),
+                            rw_of(*ra),
+                            rw_of(*rb),
+                        );
                     }
+                    if !c.rec {
                     assert forall|sg: Subst| respects(sg, &s0) && unifies(sg, tp, tq) implies unifies_rw(
                         sg,
                         rw_of(*ra),
@@ -3967,6 +4260,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     ) by {
                         lemma_apply_res(sg, &s0, tp, typ_of(*p));
                         lemma_apply_res(sg, &s0, tq, typ_of(*q));
+                    }
                     }
                 }
             }
@@ -3987,13 +4281,20 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     lemma_res_of_stuck(s, typ_of(*p));
                     lemma_res_of_stuck(s, typ_of(*q));
                     if c.clean {
-                        assert forall|n: nat| #[trigger] eqv(s, tp, tq, n) by {
-                            reveal_with_fuel(eqv, 2);
-                            if n > 0 {
-                                assert(eqv_rw(s, rw_of(*ra), rw_of(*rb), (n - 1) as nat));
-                            }
-                        }
+                        lemma_gives_of_rows(
+                            &s0,
+                            s,
+                            ea,
+                            out.assumed(),
+                            tp,
+                            tq,
+                            typ_of(*p),
+                            typ_of(*q),
+                            rw_of(*ra),
+                            rw_of(*rb),
+                        );
                     }
+                    if !c.rec {
                     assert forall|sg: Subst| respects(sg, &s0) && unifies(sg, tp, tq) implies unifies_rw(
                         sg,
                         rw_of(*ra),
@@ -4002,14 +4303,147 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                         lemma_apply_res(sg, &s0, tp, typ_of(*p));
                         lemma_apply_res(sg, &s0, tq, typ_of(*q));
                     }
+                    }
                 }
             }
             c
+        },
+        (Ty::Rec(..), _) | (_, Ty::Rec(..)) => {
+            proof {
+                assert(!swap);
+                assert(!(p is Var) && !(q is Var));
+            }
+            match out.assume(p, q) {
+                Assume::Same => {
+                    proof {
+                        assert(typ_of(*p) == typ_of(*q));
+                        lemma_sound_of_res_eq(&s0, tp, tq);
+                        lemma_gives_of_sound(&s0, ea, tp, tq);
+                        lemma_good_refl(&s0);
+                    }
+                    Run { clean: true, plain: true, refuted: false, rec: true }
+                },
+                Assume::TooMany => {
+                    out.too_complex(s);
+                    proof {
+                        lemma_good_refl(&s0);
+                    }
+                    Run { clean: false, plain: true, refuted: false, rec: true }
+                },
+                Assume::Hit => {
+                    proof {
+                        lemma_good_refl(&s0);
+                        let pair = (typ_of(*p), typ_of(*q));
+                        assert(ea.contains(pair));
+                        assert forall|sf: Store, n: nat|
+                            extends(&s0, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv(
+                            &sf,
+                            tp,
+                            tq,
+                            n,
+                        ) && hyp(&sf, ea, n) by {
+                            reveal_with_fuel(eqv, 2);
+                            assert(eqv(&sf, pair.0, pair.1, n));
+                            if n > 0 {
+                                lemma_res_ext(&s0, &sf, tp, typ_of(*p));
+                                lemma_res_ext(&s0, &sf, tq, typ_of(*q));
+                                lemma_res_stuck(&s0, tp, typ_of(*p));
+                                lemma_res_stuck(&s0, tq, typ_of(*q));
+                                lemma_res_of_stuck(&sf, typ_of(*p));
+                                lemma_res_of_stuck(&sf, typ_of(*q));
+                            }
+                        }
+                    }
+                    Run { clean: true, plain: true, refuted: false, rec: true }
+                },
+                Assume::New => {
+                    if !out.within_budget(s, p) || !out.within_budget(s, q) {
+                        out.too_complex(s);
+                        proof {
+                            lemma_good_refl(&s0);
+                        }
+                        return Run { clean: false, plain: true, refuted: false, rec: true };
+                    }
+                    let pu = unfold_head(p);
+                    let qu = unfold_head(q);
+                    proof {
+                        lemma_open_head_below(typ_of(*p), s0.limit());
+                        lemma_open_head_below(typ_of(*q), s0.limit());
+                        assert(*s == s0);
+                    }
+                    let c = unify_plain(s, out, &pu, &qu, fuel - 1);
+                    proof {
+                        if c.plain && c.clean {
+                            let hp = typ_of(*p);
+                            let hq = typ_of(*q);
+                            lemma_res_stuck(&s0, tp, hp);
+                            lemma_res_stuck(&s0, tq, hq);
+                            assert forall|sf: Store, n: nat|
+                                extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv(
+                                &sf,
+                                tp,
+                                tq,
+                                n,
+                            ) && hyp(&sf, out.assumed(), n) by {
+                                lemma_extends_trans(&s0, s, &sf);
+                                lemma_res_ext(&s0, &sf, tp, hp);
+                                lemma_res_ext(&s0, &sf, tq, hq);
+                                lemma_res_of_stuck(&sf, hp);
+                                lemma_res_of_stuck(&sf, hq);
+                                assert forall|m: nat|
+                                    #![trigger hyp(&sf, ea.insert((hp, hq)), m)]
+                                    hyp(&sf, ea.insert((hp, hq)), m) implies eqv(
+                                    &sf,
+                                    open_head(hp),
+                                    open_head(hq),
+                                    m,
+                                ) && hyp(&sf, out.assumed(), m) by {
+                                    lemma_gives_use(
+                                        s,
+                                        &sf,
+                                        ea.insert((hp, hq)),
+                                        out.assumed(),
+                                        typ_of(pu),
+                                        typ_of(qu),
+                                        m,
+                                    );
+                                }
+                                lemma_rec_levels(&sf, ea, out.assumed(), hp, hq, n);
+                                assert(hyp(&sf, ea.insert((hp, hq)), n)) by {
+                                    assert forall|pr: (Typ, Typ)|
+                                        #[trigger] ea.insert((hp, hq)).contains(pr) implies eqv(
+                                        &sf,
+                                        pr.0,
+                                        pr.1,
+                                        n,
+                                    ) by {
+                                        if pr != (hp, hq) {
+                                            assert(ea.contains(pr));
+                                        }
+                                    }
+                                }
+                                lemma_gives_use(
+                                    s,
+                                    &sf,
+                                    ea.insert((hp, hq)),
+                                    out.assumed(),
+                                    typ_of(pu),
+                                    typ_of(qu),
+                                    n,
+                                );
+                                reveal_with_fuel(eqv, 2);
+                            }
+                        }
+                    }
+                    Run { clean: c.clean, plain: c.plain, refuted: c.refuted, rec: true }
+                },
+            }
         },
         _ => {
             proof {
                 assert(!(p is Record && q is Record));
                 assert(!(p is Variant && q is Variant));
+                assert(!outside(*p) && !outside(*q));
             }
             out.clash(s, p, q);
             proof {
