@@ -2450,6 +2450,7 @@ pub fn unify_var_with_int_example(store: &mut Store)
 
 pub mod budget;
 pub mod kinds;
+pub mod plain;
 pub mod span;
 pub mod store;
 pub mod table;
