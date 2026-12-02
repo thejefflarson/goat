@@ -1255,7 +1255,7 @@ impl Unifier {
     fn escape_reason_ty(&self, a: &Ty, b: &Ty) -> stats::Escape {
         let (ha, hb) = (self.head(a), self.head(b));
         let heads = [&*ha, &*hb];
-        if !self.self_defs.is_empty() {
+        if heads.iter().any(|t| self.self_def(t).is_some()) {
             stats::Escape::Receivers
         } else if heads.iter().any(|t| matches!(t, Ty::Rec(..))) {
             stats::Escape::Rec
