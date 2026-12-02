@@ -600,6 +600,59 @@ proof fn lemma_eqv_sym(s: &Store, a: Typ, b: Typ, n: nat)
     }
 }
 
+/// Equal to `n + 1` levels is equal to `n`.
+proof fn lemma_eqv_mono(s: &Store, a: Typ, b: Typ, n: nat)
+    requires
+        eqv(s, a, b, n + 1),
+    ensures
+        eqv(s, a, b, n),
+    decreases n, 1nat,
+{
+    reveal_with_fuel(eqv, 2);
+    if n > 0 {
+        if let (Some(x), Some(y)) = (res(s, a), res(s, b)) {
+            if !(x is Var) && !(y is Var) && (x is Rec || y is Rec) {
+                lemma_eqv_mono(s, open_head(x), open_head(y), (n - 1) as nat);
+            }
+        }
+        if let (Some(Typ::Func(xs, r)), Some(Typ::Func(ys, q))) = (res(s, a), res(s, b)) {
+            assert forall|i: int|
+                0 <= i < xs.len() implies #[trigger] eqv(s, xs[i], ys[i], (n - 1) as nat) by {
+                lemma_args_at(s, xs, ys, n, i);
+                lemma_eqv_mono(s, xs[i], ys[i], (n - 1) as nat);
+            }
+            lemma_args_all(s, xs, ys, (n - 1) as nat);
+            lemma_eqv_mono(s, *r, *q, (n - 1) as nat);
+        }
+        if let (Some(Typ::Record(ra)), Some(Typ::Record(rb))) = (res(s, a), res(s, b)) {
+            lemma_eqv_rw_mono(s, ra, rb, (n - 1) as nat);
+        }
+        if let (Some(Typ::Variant(ra)), Some(Typ::Variant(rb))) = (res(s, a), res(s, b)) {
+            lemma_eqv_rw_mono(s, ra, rb, (n - 1) as nat);
+        }
+    }
+}
+
+proof fn lemma_eqv_rw_mono(s: &Store, ra: Rw, rb: Rw, n: nat)
+    requires
+        eqv_rw(s, ra, rb, n + 1),
+    ensures
+        eqv_rw(s, ra, rb, n),
+    decreases n, 2nat,
+{
+    reveal_with_fuel(eqv_rw, 2);
+    if n > 0 {
+        if let (Some(Rw::Ext(l1, t, m1, r1)), Some(Rw::Ext(l2, u, m2, r2))) = (
+            rres(s, ra),
+            rres(s, rb),
+        ) {
+            lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
+            lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
+            lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
+        }
+    }
+}
+
 proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
     requires
         extends(s, s2),
