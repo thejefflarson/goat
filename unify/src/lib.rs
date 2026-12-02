@@ -2448,6 +2448,7 @@ pub fn unify_var_with_int_example(store: &mut Store)
 
 } // verus!
 
+pub mod budget;
 pub mod table;
 
 #[cfg(test)]

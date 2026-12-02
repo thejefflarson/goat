@@ -37,6 +37,7 @@ use crate::kinds::{Kind, Kinds, Offender, Violation, is_list_tag};
 use crate::lower::{DotCall, SELF_NAME, Take};
 use crate::ty::{self, ABSENT, Group, METHOD, PLAIN, PRESENT, Row, Scheme, Ty, TypeVar};
 use crate::vocab::{Vocab, list};
+use goat_unify::budget::{Assumed, Budget, Knots, MAX_UNFOLDED_DEPTH, MAX_UNFOLDINGS_PER_UNIFY};
 use goat_unify::table::Table;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -47,20 +48,6 @@ use std::sync::Arc;
 
 const FLOAT_FOR_INT: &str =
     "this is a `Float`, but an `Int` is needed here; use `round`, `floor` or `truncate`";
-
-/// Most type terms (constructors, fields, variables) one expression's type may
-/// hold. Composing generic functions with themselves doubles a type at every
-/// level, and inference over a type that large is slower than quadratic, so a
-/// crafted program would hang the checker; no hand-written type comes close.
-/// A record literal's methods each hold the whole receiver type, so a literal
-/// of n methods has a type of about n² terms, and the limit leaves room for
-/// about thirty of them.
-const MAX_TYPE_TERMS: usize = 8192;
-
-/// How deep a type may nest, rows included: a row nests one level per field.
-/// The checker recurses as deep as the type does, so this, not the number of
-/// terms, keeps a type from overflowing the stack.
-const MAX_TYPE_DEPTH: usize = 384;
 
 /// A hash map for keys that are small integers or addresses, where the default
 /// hasher's resistance to crafted keys buys nothing and costs a lookup most of
@@ -318,6 +305,8 @@ fn infer_with_variable_markers(
     let mut inf = Inferer {
         matched: dots.pruned_matches.clone(),
         dots,
+        self_defs: Table::untracked(),
+        lacks: Table::untracked(),
         ..Inferer::default()
     };
     let ty = inf.infer(root);
@@ -623,7 +612,7 @@ struct Inferer {
     /// is never bound until the literal is done, so a method that calls a
     /// sibling through `self` mentions it without cycling through its own
     /// type; unifying it unifies its record instead.
-    self_defs: IdMap<TypeVar, Rc<Ty>>,
+    self_defs: Table<Rc<Ty>>,
     /// The method flag of each `Field` a dot call or a `::` names.
     field_flags: HashMap<ExprId, Ty>,
     /// The argument spans of the call whose callee is the `r::f` inferred next.
@@ -646,16 +635,16 @@ struct Inferer {
     matched: HashSet<String>,
     /// Pairs of types [`Inferer::unify_ty`] is already unifying or has unified,
     /// within one top-level [`Inferer::unify`].
-    assumed: Assumed,
+    assumed: Assumed<Ty>,
     /// Knots tied within the current top-level unify; see [`MAX_KNOTS_PER_UNIFY`].
-    knots_tied: usize,
+    knots: Knots,
     /// Whether the current top-level unify already reported a spent budget.
     too_complex: bool,
     /// Row variables that must never gain these labels: `{x, ...rest} = m`
     /// takes only the front `x` out of `m`, so a second `x` behind it (left by a
     /// `...` override) would resurface in `rest`, while the runtime layout
     /// keeps one `x` per record.
-    lacks: HashMap<TypeVar, BTreeSet<String>>,
+    lacks: Table<BTreeSet<String>>,
     /// The operator and place of the constraint being applied, so a field it
     /// decides is absent can say why when a later use needs it.
     sort_site: Option<(Span, Option<&'static str>)>,
@@ -691,39 +680,16 @@ struct Inferer {
     call: Option<Span>,
 }
 
-/// How much of a type [`Assumed`] hashes. A pair is found again by equality,
-/// so this only spreads the pairs over buckets.
+/// How much of a type the assumed-equal set hashes. A pair is found again by
+/// equality, so this only spreads the pairs over buckets.
 const FINGERPRINT_DEPTH: usize = 8;
 
-/// The pairs of types [`Inferer::unify_ty`] is already unifying or has
-/// unified, within one top-level [`Inferer::unify`]. Pairs are kept as they are
-/// met, not resolved, so binding a variable inside one does not make it a new
-/// pair, and a pair is found by its hash without copying it.
-#[derive(Default)]
-struct Assumed {
-    buckets: HashMap<u64, Vec<(Ty, Ty)>>,
-    len: usize,
-}
-
-impl Assumed {
-    /// Record the pair, and whether it was new.
-    fn insert(&mut self, a: &Ty, b: &Ty) -> bool {
-        let mut hasher = FoldHasher::default();
-        a.fingerprint(&mut hasher, FINGERPRINT_DEPTH);
-        b.fingerprint(&mut hasher, FINGERPRINT_DEPTH);
-        let bucket = self.buckets.entry(hasher.finish()).or_default();
-        if bucket.iter().any(|(x, y)| x == a && y == b) {
-            return false;
-        }
-        bucket.push((a.clone(), b.clone()));
-        self.len += 1;
-        true
-    }
-
-    fn clear(&mut self) {
-        self.buckets.clear();
-        self.len = 0;
-    }
+/// The hash [`Assumed`] files a pair of types under.
+fn pair_hash(a: &Ty, b: &Ty) -> u64 {
+    let mut hasher = FoldHasher::default();
+    a.fingerprint(&mut hasher, FINGERPRINT_DEPTH);
+    b.fingerprint(&mut hasher, FINGERPRINT_DEPTH);
+    hasher.finish()
 }
 
 /// A type seen through the substitution: borrowed when nothing was bound, or
@@ -1085,41 +1051,6 @@ fn is_syntactic_value(expr: &Expr) -> bool {
     }
 }
 
-/// Knots one top-level unify may tie. Each knot mints fresh binders, so the
-/// assumed-equal set (see [`Inferer::unify_ty`]) cannot bound a unify that
-/// keeps tying new ones; this does.
-const MAX_KNOTS_PER_UNIFY: usize = 16;
-
-/// Terms a type may have while unification unfolds it or binds a variable to
-/// it. Unfolding copies the whole `μ` into its body, so mismatched recursive
-/// types can double at every step.
-const MAX_UNFOLDED_TERMS: usize = 4 * MAX_TYPE_TERMS;
-
-/// The same for how deep the type nests.
-const MAX_UNFOLDED_DEPTH: usize = 4 * MAX_TYPE_DEPTH;
-
-/// How large a type may be: terms to count, and levels to descend.
-struct Budget {
-    terms: usize,
-    levels: usize,
-}
-
-impl Budget {
-    fn for_type() -> Budget {
-        Budget {
-            terms: MAX_TYPE_TERMS,
-            levels: MAX_TYPE_DEPTH,
-        }
-    }
-
-    fn for_unfolding() -> Budget {
-        Budget {
-            terms: MAX_UNFOLDED_TERMS,
-            levels: MAX_UNFOLDED_DEPTH,
-        }
-    }
-}
-
 /// Measures a type with its variables followed through the substitution, as
 /// the terms it has and the levels it nests, giving up past a [`Budget`]. A
 /// large type a variable stands for is measured once however often it is
@@ -1247,10 +1178,6 @@ impl<'a> Extent<'a> {
         self.within(size, depth)
     }
 }
-
-/// Distinct pairs of recursive types one top-level unify may compare. Growing
-/// an open row while unfolding can mint a new pair at every step.
-const MAX_UNFOLDINGS_PER_UNIFY: usize = 256;
 
 /// Which table of constraints a variable's lives in.
 #[derive(Clone, Copy)]
@@ -1774,7 +1701,7 @@ impl Inferer {
         self.unifying = false;
         self.flush_unify_errors();
         self.assumed.clear();
-        self.knots_tied = 0;
+        self.knots.reset();
         self.too_complex = false;
     }
 
@@ -2003,11 +1930,11 @@ impl Inferer {
                 if a == b {
                     return;
                 }
-                if self.assumed.len > MAX_UNFOLDINGS_PER_UNIFY {
+                if self.assumed.len() > MAX_UNFOLDINGS_PER_UNIFY {
                     self.report_too_complex(span);
                     return;
                 }
-                if self.assumed.insert(a, b) {
+                if self.assumed.insert(pair_hash(a, b), a, b) {
                     if !self.within_unfold_budget(a) || !self.within_unfold_budget(b) {
                         self.report_too_complex(span);
                         return;
@@ -2133,9 +2060,9 @@ impl Inferer {
     }
 
     fn unify_through(&mut self, a: &Ty, b: &Ty, left: &Ty, right: &Ty, span: Span) {
-        if self.assumed.len > MAX_UNFOLDINGS_PER_UNIFY {
+        if self.assumed.len() > MAX_UNFOLDINGS_PER_UNIFY {
             self.report_too_complex(span);
-        } else if self.assumed.insert(a, b) {
+        } else if self.assumed.insert(pair_hash(a, b), a, b) {
             self.unify_ty(left, right, span);
         }
     }
@@ -2434,8 +2361,7 @@ impl Inferer {
     }
 
     fn spend_knot(&mut self) -> Option<()> {
-        self.knots_tied += 1;
-        (self.knots_tied <= MAX_KNOTS_PER_UNIFY).then_some(())
+        self.knots.spend()
     }
 
     /// `x = t` where `t` mentions `x`: the recursive type `μv. t[x := v]`, if
@@ -2745,10 +2671,9 @@ impl Inferer {
             Row::Empty => None,
             Row::Var(v) => {
                 if !labels.is_empty() {
-                    self.lacks
-                        .entry(v)
-                        .or_default()
-                        .extend(labels.iter().cloned());
+                    let mut banned = self.lacks.get(&v).cloned().unwrap_or_default();
+                    banned.extend(labels.iter().cloned());
+                    self.lacks.insert(v, banned);
                 }
                 None
             }
@@ -2817,7 +2742,7 @@ impl Inferer {
         match (&ty, kind) {
             (Ty::Var(v), _) if bound.contains(v) => Ok(()),
             (Ty::Var(v), _) if self.self_defs.contains_key(v) => {
-                let def = self.self_defs[v].clone();
+                let def = self.self_defs.get(v).cloned().expect("checked just above");
                 bound.push(*v);
                 let result = self.constrain_kind(&def, kind, bound);
                 bound.pop();
@@ -3198,9 +3123,9 @@ impl Inferer {
     /// variable, so generalizing must leave them alone too.
     fn self_def_vars(&self) -> BTreeSet<TypeVar> {
         let mut out = BTreeSet::new();
-        for (var, def) in &self.self_defs {
+        for (var, def) in self.self_defs.iter() {
             self.resolve(def).free_vars(&mut out);
-            out.insert(*var);
+            out.insert(var);
         }
         out
     }
@@ -4936,7 +4861,11 @@ impl Inferer {
         receiver: TypeVar,
         span: Span,
     ) -> Vec<Ty> {
-        let def = self.self_defs[&receiver].clone();
+        let def = self
+            .self_defs
+            .get(&receiver)
+            .cloned()
+            .expect("a receiver under inference");
         if !self.within_unfold_budget(&def) || tys.iter().any(|ty| !self.within_unfold_budget(ty)) {
             return self.abandon_receiver(receiver, slots, span);
         }
@@ -5032,7 +4961,14 @@ impl Inferer {
         }
         let copy = Ty::Record(row);
         match receiver {
-            Some(var) if self.resolve(&self.self_defs[&var]) == self.resolve(&copy) => Ty::Var(var),
+            Some(var)
+                if self
+                    .self_defs
+                    .get(&var)
+                    .is_some_and(|def| self.resolve(def) == self.resolve(&copy)) =>
+            {
+                Ty::Var(var)
+            }
             _ => copy,
         }
     }
@@ -5949,6 +5885,8 @@ impl UnifyHarness {
     pub fn new(first_free: TypeVar) -> UnifyHarness {
         UnifyHarness(Inferer {
             next: first_free,
+            self_defs: Table::untracked(),
+            lacks: Table::untracked(),
             ..Inferer::default()
         })
     }
@@ -6089,7 +6027,7 @@ mod tests {
         );
         let inf = unify_ok(&one, &two);
         assert_eq!(inf.resolve_row(&Row::Var(1)), inf.resolve_row(&Row::Var(2)));
-        assert_eq!(inf.assumed.len, 0);
+        assert_eq!(inf.assumed.len(), 0);
     }
 
     #[test]
