@@ -12,7 +12,7 @@
    the two schemes, is typed under the whole one (`typing_unrename_mut`,
    `GoatGroupUnrename.v`). *)
 
-From Stdlib Require Import List Lia.
+From Stdlib Require Import List Lia String.
 Import ListNotations.
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
@@ -33,6 +33,7 @@ Require Import Goat.GoatGroupLetrec.
 Require Import Goat.GoatGroupWiden.
 Require Import Goat.GoatGroupSorts.
 Require Import Goat.GoatGroupUnrename.
+Require Import Goat.GoatDen.
 Require Import Goat.GoatGroupDen.
 Require Import Goat.GoatInferRen.
 
@@ -344,4 +345,59 @@ Proof.
            (Hap L R k rk p0 L2 R2 k2 rk2 Hf Hin)
            (fun p Hp => Hf p ltac:(clear -Hp; fsetdec))
            (fun p Hp => Hsh p ltac:(clear -Hp; fsetdec)) ltac:(clear -Hp0; fsetdec) Hin Hbd).
+Qed.
+
+(* ---- Den's group, merged ---- *)
+
+Lemma in_group_labels : forall names vs i j,
+  In j (fs_labels (group_fields_from names i vs)) -> i <= j /\ j < i + length vs.
+Proof.
+  induction vs as [|v vs IH]; intros i j H; simpl in H; [ contradiction | ].
+  destruct H as [<- | H]; [ simpl; lia | ].
+  specialize (IH (S i) j H). simpl. lia.
+Qed.
+
+(* The converse of `den_group_split`: the group of the others around the group
+   of `v` alone, typed with rows that generalize no variable in common, is
+   typed as `wrap_group`, the one group `Den` places. *)
+Theorem den_group_merge : forall D Sp G xsA x xsB vsA v vsB b T,
+  supp_ok D Sp -> uniq G ->
+  Forall lc vsA -> Forall lc vsB -> lc v -> lc b ->
+  (forall y, y `in` fv_exp v -> index_in y (xsA ++ x :: xsB) = None) ->
+  (forall v', In v' (vsA ++ vsB) -> forall y,
+     index_in y (xsA ++ x :: xsB) = Some (length vsA) -> y `notin` fv_exp v') ->
+  split_rows_apart D G (group_fields_from (xsA ++ x :: xsB) 0 vsA)
+    (group_fields_from (xsA ++ x :: xsB) (S (length vsA)) vsB) (length vsA) v ->
+  typing D G
+    (e_letrec (fs_app (group_fields_from (xsA ++ x :: xsB) 0 vsA)
+                      (group_fields_from (xsA ++ x :: xsB) (S (length vsA)) vsB))
+       (e_letrec (fs_cons (length vsA) v fs_nil)
+          (split_body (length vsA) (bind_group (xsA ++ x :: xsB) b)))) T ->
+  typing D G (wrap_group (xsA ++ x :: xsB) (vsA ++ v :: vsB) b) T.
+Proof.
+  intros D Sp G xsA x xsB vsA v vsB b T HS Hu HlA HlB Hv Hb Hfree Hnot Hap H.
+  remember (xsA ++ x :: xsB) as names eqn:Hnames.
+  assert (Hw : wrap_group names (vsA ++ v :: vsB) b =
+               e_letrec (group_fields names (vsA ++ v :: vsB)) (bind_group names b))
+    by (subst names; destruct xsA; reflexivity).
+  rewrite Hw. unfold group_fields. rewrite group_fields_from_split. simpl.
+  assert (Hm : bind_group names v = v)
+    by (apply bind_group_free; intros y Hy; apply Hfree; exact Hy).
+  rewrite Hm.
+  refine (letrec_split_bwd_typing D Sp G _ (length vsA) v _ (bind_group names b) T
+            (fv_list (vsA ++ vsB) `union` fv_exp b) HS Hu Hv _ _ Hap _ H).
+  - intro C. apply in_group_labels in C. lia.
+  - intro C. apply in_group_labels in C. lia.
+  - intros p Hp.
+    assert (HpL : p `notin` fv_list (vsA ++ vsB)) by (clear -Hp; fsetdec).
+    assert (Hpb : p `notin` fv_exp b) by (clear -Hp; fsetdec).
+    split.
+    + unfold open_fields_wrt_exp. rewrite open_fields_app. apply pu_fields_app. split.
+      * apply pu_group_fields_from; [ exact HlA | | ].
+        -- intros v' Hv' Hin. apply HpL. apply (fv_list_in (vsA ++ vsB) v'); [ apply in_or_app; left; exact Hv' | exact Hin ].
+        -- intros v' Hv' y Hy Hi. exact (Hnot v' (in_or_app _ _ _ (or_introl Hv')) y Hi Hy).
+      * apply pu_group_fields_from; [ exact HlB | | ].
+        -- intros v' Hv' Hin. apply HpL. apply (fv_list_in (vsA ++ vsB) v'); [ apply in_or_app; right; exact Hv' | exact Hin ].
+        -- intros v' Hv' y Hy Hi. exact (Hnot v' (in_or_app _ _ _ (or_intror Hv')) y Hi Hy).
+    + apply po_bind_group; assumption.
 Qed.
