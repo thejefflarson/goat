@@ -1037,4 +1037,133 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
     }
 }
 
+
+/// Rocq's `typ_Arrow` takes one argument; a function of several arguments reads as the arrows
+/// folded right, and one with none as an arrow from `Unit`.
+pub open spec fn curry(args: Seq<Typ>, r: Typ) -> Typ
+    decreases args.len(),
+{
+    if args.len() == 0 {
+        Typ::Func(seq![Typ::Unit], Box::new(r))
+    } else if args.len() == 1 {
+        Typ::Func(seq![args[0]], Box::new(r))
+    } else {
+        Typ::Func(seq![args[0]], Box::new(curry(args.drop_first(), r)))
+    }
+}
+
+/// Rocq's `teq` on the plain fragment. Without `mu`, rows and `teq_swap`, its syntax-directed
+/// rules (`teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow`, and reflexivity on
+/// variables) hold exactly between types that are the same, once functions are curried (`curry`).
+pub open spec fn teq(u: Typ, v: Typ) -> bool {
+    u == v
+}
+
+/// `t` reads as the finite type `u`, to `n` levels of constructors, under the substitution.
+pub open spec fn reads(s: &Store, t: Typ, u: Typ, n: nat) -> bool
+    decreases n, 1nat,
+{
+    match res(s, t) {
+        Some(Typ::Func(xs, r)) => match u {
+            Typ::Func(us, ur) => n > 0 && reads_args(s, xs, us, (n - 1) as nat) && reads(
+                s,
+                *r,
+                *ur,
+                (n - 1) as nat,
+            ),
+            _ => false,
+        },
+        Some(rb) => u == rb,
+        None => false,
+    }
+}
+
+pub open spec fn reads_args(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat) -> bool
+    decreases n, 2nat, xs.len(),
+{
+    if xs.len() != us.len() {
+        false
+    } else if xs.len() == 0 {
+        true
+    } else {
+        reads(s, xs[0], us[0], n) && reads_args(s, xs.drop_first(), us.drop_first(), n)
+    }
+}
+
+proof fn lemma_reads_args_eq(
+    s: &Store,
+    xs: Seq<Typ>,
+    ys: Seq<Typ>,
+    us: Seq<Typ>,
+    vs: Seq<Typ>,
+    m: nat,
+)
+    requires
+        eqv_args(s, xs, ys, m + 1),
+        reads_args(s, xs, us, m),
+        reads_args(s, ys, vs, m),
+    ensures
+        us == vs,
+    decreases m, 2nat, xs.len(),
+{
+    reveal_with_fuel(eqv_args, 2);
+    reveal_with_fuel(reads_args, 2);
+    if xs.len() > 0 {
+        lemma_reads_agree_at(s, xs[0], ys[0], us[0], vs[0], m);
+        lemma_reads_args_eq(
+            s,
+            xs.drop_first(),
+            ys.drop_first(),
+            us.drop_first(),
+            vs.drop_first(),
+            m,
+        );
+        assert(us.len() == vs.len());
+        assert(us.drop_first() == vs.drop_first());
+        assert(us[0] == vs[0]);
+        assert(us =~= vs) by {
+            assert forall|i: int| 0 <= i < us.len() implies us[i] == vs[i] by {
+                if i > 0 {
+                    assert(us.drop_first()[i - 1] == us[i]);
+                    assert(vs.drop_first()[i - 1] == vs[i]);
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_reads_agree_at(s: &Store, a: Typ, b: Typ, u: Typ, v: Typ, n: nat)
+    requires
+        eqv(s, a, b, n + 1),
+        reads(s, a, u, n),
+        reads(s, b, v, n),
+    ensures
+        teq(u, v),
+    decreases n, 1nat,
+{
+    reveal_with_fuel(reads, 2);
+    reveal_with_fuel(eqv, 2);
+    if let (Some(Typ::Func(xs, r)), Some(Typ::Func(ys, q))) = (res(s, a), res(s, b)) {
+        if let (Typ::Func(us, ur), Typ::Func(vs, vr)) = (u, v) {
+            assert(n > 0);
+            lemma_reads_args_eq(s, xs, ys, us, vs, (n - 1) as nat);
+            lemma_reads_agree_at(s, *r, *q, *ur, *vr, (n - 1) as nat);
+        }
+    }
+}
+
+/// Types the unifier made equal, and that read as finite types, read as the same finite type:
+/// the substituted types are `teq`.
+pub proof fn lemma_reads_agree(s: &Store, a: Typ, b: Typ, u: Typ, v: Typ, n: nat)
+    requires
+        sound(s, a, b),
+        reads(s, a, u, n),
+        reads(s, b, v, n),
+    ensures
+        teq(u, v),
+{
+    assert(eqv(s, a, b, n + 1));
+    lemma_reads_agree_at(s, a, b, u, v, n);
+}
+
 } // verus!
