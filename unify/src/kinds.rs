@@ -49,6 +49,59 @@ pub enum Sort {
     Quot,
 }
 
+/// The constructors with no parts, which a kinded variable can be bound to without pushing its
+/// kinds anywhere.
+#[verifier::external_derive]
+#[derive(Clone, Copy)]
+pub enum Leaf {
+    Int,
+    Float,
+    Str,
+    Bool,
+    Unit,
+}
+
+/// `finer` of `GoatDefs.v`: a variable of sort `a` may stand wherever one of sort `b` is asked.
+pub open spec fn finer(a: Sort, b: Sort) -> bool {
+    a == b || b == Sort::Any || (a == Sort::Literal && b != Sort::Quot) || (a == Sort::Numeric && b
+        == Sort::Eq) || (a == Sort::Quot && (b == Sort::Numeric || b == Sort::Eq))
+}
+
+/// The sort of a variable that may carry no kinds.
+pub open spec fn opt_sort(k: Option<Kinds>) -> Sort {
+    match k {
+        Some(k) => k.sort(),
+        None => Sort::Any,
+    }
+}
+
+pub proof fn lemma_finer_trans(a: Sort, b: Sort, c: Sort)
+    requires
+        finer(a, b),
+        finer(b, c),
+    ensures
+        finer(a, c),
+{
+}
+
+/// `sat` of `GoatDefs.v` for a constructor with no parts.
+pub open spec fn leaf_sat(k: Sort, l: Leaf) -> bool {
+    match l {
+        Leaf::Int => k != Sort::Quot,
+        Leaf::Float => true,
+        Leaf::Str | Leaf::Bool | Leaf::Unit => k == Sort::Any || k == Sort::Eq,
+    }
+}
+
+pub proof fn lemma_leaf_sat_finer(a: Sort, b: Sort, l: Leaf)
+    requires
+        finer(a, b),
+        leaf_sat(a, l),
+    ensures
+        leaf_sat(b, l),
+{
+}
+
 impl Kinds {
     /// The set names no number kind together with `Appendable`.
     pub closed spec fn conflict_free(self) -> bool {
@@ -68,6 +121,52 @@ impl Kinds {
         } else {
             Sort::Any
         }
+    }
+
+    /// Whether every kind in the set accepts the constructor, as `Unifier::constrain` decides it.
+    pub fn allows(self, l: Leaf) -> (r: bool)
+        ensures
+            r ==> leaf_sat(self.sort(), l),
+    {
+        let number = matches!(l, Leaf::Int | Leaf::Float);
+        (!self.appendable || matches!(l, Leaf::Str)) && (!(self.numeric || self.ordered
+            || self.literal) || number) && (!self.quot || matches!(l, Leaf::Float))
+    }
+
+    /// The set with the kinds of both, as `constrain` builds it by adding one kind at a time, or
+    /// `None` when the two conflict or no sort of `GoatDefs.v` is finer than both of theirs
+    /// (`Literal` with `Quot`).
+    pub fn merge(self, other: Option<Kinds>) -> (r: Option<Kinds>)
+        ensures
+            match r {
+                Some(u) => {
+                    &&& u.conflict_free()
+                    &&& u.sort() == self.sort() || u.sort() == opt_sort(other)
+                    &&& finer(u.sort(), self.sort())
+                    &&& finer(u.sort(), opt_sort(other))
+                },
+                None => true,
+            },
+    {
+        let (oe, oa, on, oo, ol, oq) = match other {
+            Some(o) => (o.eq, o.appendable, o.numeric, o.ordered, o.literal, o.quot),
+            None => (false, false, false, false, false, false),
+        };
+        let u = Kinds {
+            eq: self.eq || oe,
+            appendable: self.appendable || oa,
+            numeric: self.numeric || on,
+            ordered: self.ordered || oo,
+            literal: self.literal || ol,
+            quot: self.quot || oq,
+        };
+        if (u.numeric || u.ordered || u.literal) && u.appendable {
+            return None;
+        }
+        if u.quot && ((self.literal && !self.quot) || (ol && !oq)) {
+            return None;
+        }
+        Some(u)
     }
 }
 

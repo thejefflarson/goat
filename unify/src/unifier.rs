@@ -5,7 +5,7 @@
 
 use crate::budget::{Assumed, Budget, Knots, MAX_UNFOLDINGS_PER_UNIFY};
 use crate::kinds::{Kind, Kinds, Offender, Violation, is_list_tag};
-use crate::plain::{self, Outside};
+use crate::plain::{self, Assume, Outside};
 use crate::span::Span;
 use crate::stats;
 pub use crate::store::Marks;
@@ -123,6 +123,19 @@ impl Outside for Rest<'_> {
 
     fn note_rows(&mut self, plain: bool) {
         stats::rows_finished(plain);
+    }
+
+    fn assume(&mut self, a: &Ty, b: &Ty) -> Assume {
+        let unifier = &mut *self.unifier;
+        if a == b {
+            Assume::Same
+        } else if unifier.assumed.len() > MAX_UNFOLDINGS_PER_UNIFY {
+            Assume::TooMany
+        } else if unifier.assumed.insert(pair_hash(a, b), a, b) {
+            Assume::New
+        } else {
+            Assume::Hit
+        }
     }
 
     fn escape(&mut self, store: &mut Store, a: &Ty, b: &Ty) {

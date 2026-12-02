@@ -117,7 +117,7 @@ friction, where Verus proved more code with fewer workarounds.
   | Verus spec fn (`unify/src/plain.rs`; see `proofs/verus/README.md` for the current table) | Rocq source | Notes |
   | --- | --- | --- |
   | `teq` | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow` in `proofs/goat.ott` | one-argument arrows; reflexivity on variables; `teq_sym` and `teq_trans` are lemmas here |
-  | `sat` | `sat` in `proofs/GoatDefs.v` | sorts Any and Eq; a variable satisfies only Any |
+  | `sat_b`, `rsat_b`, `ssat`, `finer` | `sat`, `rsat`, `finer` in `proofs/GoatDefs.v` | all five sorts; a variable satisfies the sorts its own is finer than (`sg.tsort` for a substitution's image, the store's sort for a read type). Appendable and Ordered have no sort and read as Any (P5) |
   | `den`, `teq_at` | none (a reading of the arena as a `Ty`) | the bridge from nodes to the calculus; audit by reading |
   | `resolve_spec` | none (store semantics) | specifies the code, not the calculus |
 
@@ -348,3 +348,111 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   allow fresh unbound ids above the old limit) and reorders entries, so `eqv_rw` and the
   most-general and failure claims become statements up to `req_swap`. (5) a row variable that
   occurs in the row it meets, 89 (knot tying for variant rows). (6) presence, 10 (P4b).
+
+### As built, P4r (recursive types; knots not yet)
+
+- **Slices follow traffic.** P4a4's counters put recursive-type heads first, 1479 of the escapes
+  on the equivalence corpus, so this slice takes them: a pair with a recursive head is unified in
+  `unify_plain` and no longer escapes.
+- **What is in the fragment.** A recursive head against a constructor or another recursive head
+  is unfolded (`Ty::unfold_head`) and the unfolded pair unified, with the old assumed-pair set
+  (`Unifier::assumed`) breaking the cycle exactly as `unify_node` does: the same type, a full set
+  (`too_complex`), a pair already there (taken as equal), a new pair (budget, unfold, recurse).
+  The decisions and their order are the old code's. A variable against a recursive type is the
+  ordinary bind, whose occurs check (`occurs_plain`) now walks the recursive type's body and
+  hits where `occurs_deep` does; a hit is a knot to tie and goes to the old code.
+- **Statement changes.** `eqv` has an arm for a recursive head (neither head an unbound
+  variable): both sides unfolded to their constructors (`open_head`, which mirrors
+  `unfold_head`), compared one level down. `sound` is therefore equality of the infinite
+  unfoldings. A call's soundness claim is now `gives(final, e0, e1, a, b)`: relative to the
+  assumed pairs `e0` it started with, in every store that extends its final one, and it also
+  says the pairs it added (`e1`) hold. `lemma_rec_levels` is the induction that closes a new
+  pair. `unify_plain` and `unify_rows` thread the set through every step. With `e0` empty,
+  which is how `Unifier::unify` starts, `gives` is `sound`.
+- **Restricted to runs without a recursive type.** `Run::rec` is true when a recursive pair was
+  unfolded or met again. The most-general and refutation claims are stated for `plain && !rec`
+  only, since `apply` treats a recursive type as a constant and unfolding does not;
+  `lemma_finite_unifier`'s `teq` of the two readings needs both readings `rec_free`. Soundness
+  (`gives`), `good`, `fin`, `wf` and `now` hold of every plain run.
+- **Trusted.** `Outside::assume` and the ghost `Outside::assumed` (the unifier's set, read and
+  extended as the trait says), and `unfold_head`, an `external_body` function that returns
+  `open_head` of its argument; `subst_ty` restates `Ty::substituted` by hand (README, D5 table).
+- **Rocq correspondence, stated.** `sound` is equality of the unfoldings to every depth; Rocq's
+  `unroll_eq n` is a finite derivation of equality up to `n` unfoldings, with no coinduction
+  rule, so it implies `sound` (argued, not proved) and `sound` is larger. Types that need an
+  assumed pair to be equated, such as `μa. Int -> a` and `μb. Int -> Int -> b`, are `sound` and
+  have no `unroll_eq` derivation. That gap is the incompleteness of Coq W on recursive types
+  (issue 606), seen from the other side.
+- **Measured** (debug build, the equivalence corpus, `plain_coverage`):
+
+  | | P4a4 | P4r |
+  | --- | --- | --- |
+  | record and variant pairs reaching `unify_rows` | 1124 | 1124 |
+  | of which wholly plain | 118 | 928 |
+  | escape, recursive-type head | 1479 | 19 |
+  | escape, type variable with kinds | 897 | 897 |
+  | escape, receiver definition | 233 | 233 |
+  | row escape, labels differ | 108 | 108 |
+  | escape, type variable occurs hit | 93 | 5 |
+  | row escape, row variable occurs hit | 89 | 0 |
+  | row escape, presence | 10 | 10 |
+  | row escape, row variable constrained | 8 | 8 |
+  | escape, variant head | 6 | 0 |
+
+  The occurs-hit escapes fell with the recursive heads: most hit because the occurs check met a
+  recursive type, which it now walks.
+- **Next, by escape count.** (1) kinds on a type variable, 897 (P5). (2) receiver definitions,
+  233. (3) differing labels, 108 (`surface`, reordering). (4) the 19 recursive-head and 5 occurs-hit
+  escapes that remain, 24, not yet classified (knots to tie, P6, are the likely cause). (5) presence, 10 (P4b). (6) a row variable with
+  kinds or lacks the plain code cannot bind, 8.
+
+### As built, P5 (sorts: a type variable with kinds)
+
+- **Slices follow traffic.** The P4r counters put kinds on a type variable first, 897 of the
+  escapes on the equivalence corpus, so this slice takes them. Nearly all are a variable with
+  kinds meeting a constructor with no parts (a numeral against `Int` or `Float`, `==` against a
+  scalar) or another variable; those two cases are in the fragment now.
+- **What is in the fragment.** `push_kinds` (the kinds step of a bind) takes the variable's
+  kinds out and, when it meets another variable, gives that variable the union of both sets;
+  `unify_plain` then binds as before. The pair escapes, with nothing written, when the type is a
+  function, record, variant or recursive type, when a kind rejects the constructor, or when the
+  union conflicts or has no sort finer than both (`Literal` with `Quot`). The decisions and their
+  order are the old code's (the budget, the occurs check, then the kinds).
+- **Statement changes.** `Subst` carries the sorts of the variables its images mention, and
+  `respects` adds `sorted_by`: each variable's image satisfies the store's sort for it
+  (`sat_b`, `rsat_b`, which restate `sat` and `rsat`). `good` replaces "no kind changed" with "no
+  unbound variable's sort got coarser" (`sorts_ok`) and `binds_only_any` with `binds_sorted`:
+  each type variable bound reads as satisfying the sort it had (`ssat`, conservative: a record,
+  variant, function or recursive type satisfies only `Any`). The most-general, refutation,
+  soundness (`gives`) and finiteness claims keep their form; the proofs of the earlier steps
+  needed only `lemma_good_of_plain` (a step that changes no kind and binds sort-`Any` variables
+  is `good`) and `lemma_sorted_by_kinds` (`sorted_by` depends only on the kind tables).
+- **Decision: `Appendable` and `Ordered` stay at sort `Any`** (README, D5 table). `GoatDefs.v`
+  has no sort for either, so a Rocq counterpart would be a change to the calculus; the plain code
+  checks them as the old code does (`Kinds::allows`, `Kinds::merge`) and escapes on a rejection,
+  and a differential unit test runs every combination of the six kinds against each constructor
+  and variable through both paths.
+- **Trusted.** Nothing new: `Kinds::allows` and `Kinds::merge` are verified against `leaf_sat` and
+  `finer`; that they mirror `Unifier::constrain_kind` and `add_kind` is covered by the unit tests
+  and the equivalence gate, not by a proof.
+- **Not done.** A kinded variable against a type with parts needs the push into its fields
+  (`constrain_row`, which also binds presence variables and reads `held` spreads, outside
+  `GoatDefs.v`'s `rsat`), and a row variable with kinds needs the same on the row side.
+- **Measured** (debug build, the equivalence corpus, `plain_coverage`):
+
+  | | P4r | P5 |
+  | --- | --- | --- |
+  | record and variant pairs reaching `unify_rows` | 1124 | 1124 |
+  | of which wholly plain | 928 | 990 |
+  | escape, type variable with kinds | 897 | 82 |
+  | escape, receiver definition | 233 | 233 |
+  | row escape, labels differ | 108 | 108 |
+  | escape, recursive-type head | 19 | 19 |
+  | row escape, presence | 10 | 10 |
+  | row escape, row variable constrained | 8 | 8 |
+  | escape, type variable occurs hit | 5 | 5 |
+
+- **Next, by escape count.** (1) receiver definitions, 233. (2) differing labels, 108 (`surface`,
+  reordering). (3) kinds on a type variable against a type with parts, 82. (4) the 19
+  recursive-head and 5 occurs-hit escapes. (5) presence, 10 (P4b). (6) a row variable with kinds
+  or lacks the plain code cannot bind, 8.
