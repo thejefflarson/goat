@@ -365,6 +365,44 @@ proof fn lemma_hyp_mono(s: &Store, e: Set<(Typ, Typ)>, n: nat)
     }
 }
 
+proof fn lemma_gives_use(
+    s: &Store,
+    sf: &Store,
+    e0: Set<(Typ, Typ)>,
+    e1: Set<(Typ, Typ)>,
+    a: Typ,
+    b: Typ,
+    n: nat,
+)
+    requires
+        gives(s, e0, e1, a, b),
+        extends(s, sf),
+        hyp(sf, e0, n),
+    ensures
+        eqv(sf, a, b, n),
+        hyp(sf, e1, n),
+{
+}
+
+proof fn lemma_gives_rw_use(
+    s: &Store,
+    sf: &Store,
+    e0: Set<(Typ, Typ)>,
+    e1: Set<(Typ, Typ)>,
+    ra: Rw,
+    rb: Rw,
+    n: nat,
+)
+    requires
+        gives_rw(s, e0, e1, ra, rb),
+        extends(s, sf),
+        hyp(sf, e0, n),
+    ensures
+        eqv_rw(sf, ra, rb, n),
+        hyp(sf, e1, n),
+{
+}
+
 proof fn lemma_gives_of_sound(s: &Store, e: Set<(Typ, Typ)>, a: Typ, b: Typ)
     requires
         sound(s, a, b),
@@ -2972,8 +3010,15 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         final(s).now(),
         final(s).limit() >= old(s).limit(),
         !r.plain ==> *final(s) == *old(s),
+        final(out).assumed() == old(out).assumed(),
         r.plain ==> good(&*old(s), &*final(s)),
-        r.plain && r.clean ==> sound(final(s), typ_of(*a), typ_of(*b)),
+        r.plain && r.clean ==> gives(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            typ_of(*a),
+            typ_of(*b),
+        ),
         r.plain ==> forall|sg: Subst|
             #![trigger respects(sg, &*final(s))]
             respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> respects(
@@ -3021,6 +3066,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
             proof {
                 assert(typ_of(*a_ref) == typ_of(*b_ref));
                 lemma_sound_of_res_eq(&s0, ta, tb);
+                lemma_gives_of_sound(&s0, out.assumed(), ta, tb);
             }
             return Run { clean: true, plain: true, refuted: false, rec: false };
         },
@@ -3066,6 +3112,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
             if !var_first {
                 lemma_sound_sym(s, tx, tt);
             }
+            lemma_gives_of_sound(s, out.assumed(), ta, tb);
             assert forall|v: u32| #![trigger bound(s, v)]
                 bound(&s0, v) is None && bound(s, v) is Some implies s0.sort_at(
                 v,
@@ -3116,6 +3163,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
             proof {
                 assert(typ_of(*a_ref) == typ_of(*b_ref));
                 lemma_sound_of_res_eq(&s0, ta, tb);
+                lemma_gives_of_sound(&s0, out.assumed(), ta, tb);
             }
             Run { clean: true, plain: true, refuted: false, rec: false }
         },
@@ -3158,15 +3206,20 @@ fn unify_rows<O: Outside>(
         final(s).now(),
         final(s).limit() >= old(s).limit(),
         r.plain ==> good(&*old(s), &*final(s)),
-        r.plain && r.clean ==> forall|n: nat|
-            #[trigger] eqv_rw(&*final(s), rw_of(*ra), rw_of(*rb), n),
-        r.plain ==> forall|sg: Subst|
+        r.plain && r.clean ==> gives_rw(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            rw_of(*ra),
+            rw_of(*rb),
+        ),
+        r.plain && !r.rec ==> forall|sg: Subst|
             #![trigger respects(sg, &*final(s))]
             respects(sg, &*old(s)) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) ==> respects(
                 sg,
                 &*final(s),
             ),
-        r.plain && r.refuted ==> forall|sg: Subst|
+        r.plain && !r.rec && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies_rw(sg, rw_of(*ra), rw_of(*rb)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
@@ -3217,6 +3270,7 @@ fn unify_rows<O: Outside>(
                     assert forall|n: nat| #[trigger] eqv_rw(&s0, rw_of(*ra), rw_of(*rb), n) by {
                         lemma_eqv_rw_of_res_eq(&s0, rw_of(*ra), rw_of(*rb), n);
                     }
+                    lemma_gives_rw_of_all(&s0, out.assumed(), rw_of(*ra), rw_of(*rb));
                 }
                 return Run { clean: true, plain: true, refuted: false, rec: false };
             },
@@ -3323,6 +3377,7 @@ fn unify_rows<O: Outside>(
                 }
                 lemma_eqv_rw_ext(&s_b, s, rw_of(*ra), rw_of(*rb), n);
             }
+            lemma_gives_rw_of_all(s, out.assumed(), rw_of(*ra), rw_of(*rb));
             assert forall|sg: Subst|
                 respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies #[trigger] respects(
                 sg,
@@ -3363,6 +3418,7 @@ fn unify_rows<O: Outside>(
                 assert forall|n: nat| #[trigger] eqv_rw(&s0, rw_of(*ra), rw_of(*rb), n) by {
                     lemma_eqv_rw_of_res_eq(&s0, rw_of(*ra), rw_of(*rb), n);
                 }
+                lemma_gives_rw_of_all(&s0, out.assumed(), rw_of(*ra), rw_of(*rb));
             }
             Run { clean: true, plain: true, refuted: false, rec: false }
         },
@@ -3392,6 +3448,7 @@ fn unify_rows<O: Outside>(
                 ));
                 assert(l1@ == l2@);
             }
+            let ghost ea = out.assumed();
             let first = out.entry_start();
             let e = unify_flag(s, out, l1.as_str(), ma, mb);
             if !e.plain {
@@ -3404,6 +3461,7 @@ fn unify_rows<O: Outside>(
                 lemma_typ_below_mono(typ_of(*fb), s0.limit(), s1.limit());
             }
             let c = unify_plain(s, out, fa, fb, fuel - 1);
+            let ghost ec = out.assumed();
             out.entry_done(first, at1, at2);
             let ghost s2 = *s;
             proof {
@@ -3415,22 +3473,37 @@ fn unify_rows<O: Outside>(
                 if c.plain && d.plain {
                     lemma_good_trans(&s0, &s1, &s2);
                     lemma_good_trans(&s0, &s2, s);
+                    lemma_good_trans(&s1, &s2, s);
                     if e.clean && c.clean && d.clean {
-                        assert forall|n: nat| #[trigger] eqv_rw(s, rw_of(*ra), rw_of(*rb), n) by {
+                        let ed = out.assumed();
+                        assert forall|sf: Store, n: nat|
+                            extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv_rw(
+                            &sf,
+                            rw_of(*ra),
+                            rw_of(*rb),
+                            n,
+                        ) && hyp(&sf, ed, n) by {
                             reveal_with_fuel(eqv_rw, 2);
-                            lemma_rres_ext(&s0, s, rw_of(*ra), rw_of(*a_ref));
-                            lemma_rres_ext(&s0, s, rw_of(*rb), rw_of(*b_ref));
-                            lemma_rres_of_stuck(s, rw_of(*a_ref));
-                            lemma_rres_of_stuck(s, rw_of(*b_ref));
-                            lemma_sound_ext(&s2, s, typ_of(*fa), typ_of(*fb));
-                            lemma_sound_ext(&s1, s, typ_of(*ma), typ_of(*mb));
+                            lemma_extends_trans(&s1, s, &sf);
+                            lemma_extends_trans(&s2, s, &sf);
+                            lemma_extends_trans(&s0, s, &sf);
+                            lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(*mb), n);
+                            lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(*fb), n);
+                            lemma_gives_rw_use(s, &sf, ec, ed, rw_of(*na), rw_of(*nb), n);
                             if n > 0 {
-                                assert(eqv(s, typ_of(*fa), typ_of(*fb), (n - 1) as nat));
-                                assert(eqv(s, typ_of(*ma), typ_of(*mb), (n - 1) as nat));
-                                assert(eqv_rw(s, rw_of(*na), rw_of(*nb), (n - 1) as nat));
+                                let m = (n - 1) as nat;
+                                lemma_hyp_mono(&sf, ea, m);
+                                lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(*mb), m);
+                                lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(*fb), m);
+                                lemma_gives_rw_use(s, &sf, ec, ed, rw_of(*na), rw_of(*nb), m);
+                                lemma_rres_ext(&s0, &sf, rw_of(*ra), rw_of(*a_ref));
+                                lemma_rres_ext(&s0, &sf, rw_of(*rb), rw_of(*b_ref));
+                                lemma_rres_of_stuck(&sf, rw_of(*a_ref));
+                                lemma_rres_of_stuck(&sf, rw_of(*b_ref));
                             }
                         }
                     }
+                    if !c.rec && !d.rec {
                     assert forall|sg: Subst|
                         respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies #[trigger]
                     respects(sg, s) by {
@@ -3440,7 +3513,8 @@ fn unify_rows<O: Outside>(
                         assert(respects(sg, &s2));
                         assert(unifies_rw(sg, rw_of(*na), rw_of(*nb)));
                     }
-                    if e.refuted || c.refuted || d.refuted {
+                    }
+                    if !c.rec && !d.rec && (e.refuted || c.refuted || d.refuted) {
                         assert forall|sg: Subst| respects(sg, &s0) implies !unifies_rw(
                             sg,
                             rw_of(*ra),
