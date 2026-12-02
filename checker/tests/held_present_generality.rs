@@ -42,8 +42,10 @@ fn a_present_presence_still_pins_the_field_type() {
 #[test]
 fn two_lets_are_decided_each_by_its_own_presence() {
     let uses = " a = g(1)\n b = g(\"s\")\n";
-    for source in both_orders(uses, " c = q.id\n", TWO_PARAMS, TWO_PARAMS_TAIL) {
-        assert!(checks(&source), "{source}");
+    for settled in [" c = q.id\n", " e = r == {k: 1}\n c = q.id\n"] {
+        for source in both_orders(uses, settled, TWO_PARAMS, TWO_PARAMS_TAIL) {
+            assert!(checks(&source), "{source}");
+        }
     }
 }
 
