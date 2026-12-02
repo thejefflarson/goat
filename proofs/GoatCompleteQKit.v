@@ -121,7 +121,7 @@ Qed.
 (* ---- the conclusion, with the result type's facts as one ---- *)
 
 Lemma DoneQ_mk : forall L LR D1 G e D n Sg T1 s D' n' S2 T e',
-  Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', nil)) ->
+  Stable (fun f => infer f D G e n = Some (s, D', T, n', e', nil)) ->
   SemW evA evA L LR D1 Sg n s D' n' S2 -> NvS s -> nv T -> FrQ D' D1 S2 n' T ->
   teq (apT S2 T) T1 -> is_gen_value e' = is_gen_value e -> let_open e' = let_open e ->
   DoneQ L LR D1 G e D n Sg T1.
@@ -133,7 +133,7 @@ Qed.
 Lemma DoneQ_inv : forall L LR D1 G e D n Sg T1,
   DoneQ L LR D1 G e D n Sg T1 ->
   exists s D' n' S2 T e',
-    Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', nil)) /\
+    Stable (fun f => infer f D G e n = Some (s, D', T, n', e', nil)) /\
     SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv T /\ FrQ D' D1 S2 n' T /\
     teq (apT S2 T) T1 /\ is_gen_value e' = is_gen_value e /\ let_open e' = let_open e.
 Proof. intros L LR D1 G e D n Sg T1 H. exact H. Qed.
@@ -142,7 +142,7 @@ Proof. intros L LR D1 G e D n Sg T1 H. exact H. Qed.
    equation and has a step and a type free of presence variables, is a [DoneQ]. *)
 Lemma DoneQ_of_H : forall L LR D1 G e D n Sg T1 s0 D0 n0 T0 e0,
   DoneQH L LR D1 G e D n Sg T1 ->
-  Stable (fun f => infer true f D G e n = Some (s0, D0, T0, n0, e0, nil)) -> NvS s0 -> nv T0 ->
+  Stable (fun f => infer f D G e n = Some (s0, D0, T0, n0, e0, nil)) -> NvS s0 -> nv T0 ->
   DoneQ L LR D1 G e D n Sg T1.
 Proof.
   intros L LR D1 G e D n Sg T1 s0 D0 n0 T0 e0

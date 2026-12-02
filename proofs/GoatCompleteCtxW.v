@@ -557,7 +557,7 @@ Qed.
 Definition DoneW (L : atoms) (D1 : denv) (G : ctx) (e : exp) (D : denv) (n : nat)
   (Sg : sub) (T1 : typ) : Prop :=
   exists s D' n' S2 T e',
-    Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', nil)) /\
+    Stable (fun f => infer f D G e n = Some (s, D', T, n', e', nil)) /\
     SemC L D1 Sg n s D' n' S2 /\ TOk n' T /\ EvT T /\ Live PEv (ftv_typ T) D' D1 S2 /\
     teq (apT S2 T) T1 /\ is_gen_value e' = is_gen_value e /\ let_open e' = let_open e.
 

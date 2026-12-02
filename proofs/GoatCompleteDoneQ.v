@@ -118,7 +118,7 @@ Proof. intros T H. reflexivity. Qed.
 Definition DoneQH (L LR : atoms) (D1 : denv) (G : ctx) (e : exp) (D : denv) (n : nat)
   (Sg : sub) (T1 : typ) : Prop :=
   exists s D' n' S2 T e' H,
-    Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', H)) /\
+    Stable (fun f => infer f D G e n = Some (s, D', T, n', e', H)) /\
     SemW evA evA L LR D1 Sg n s D' n' S2 /\
     pf (pack T H) /\ atT n' (pack T H) /\ ps S2 (pack T H) /\ EvT (pack T H) /\
     LiveG evA evA (ftv_typ (pack T H)) (frv_typ (pack T H)) D' D1 S2 /\
@@ -149,7 +149,7 @@ Definition FrQ (D' Dd : denv) (S : sub) (n : nat) (V : typ) : Prop :=
 Definition DoneQ (L LR : atoms) (D1 : denv) (G : ctx) (e : exp) (D : denv) (n : nat)
   (Sg : sub) (T1 : typ) : Prop :=
   exists s D' n' S2 T e',
-    Stable (fun f => infer true f D G e n = Some (s, D', T, n', e', nil)) /\
+    Stable (fun f => infer f D G e n = Some (s, D', T, n', e', nil)) /\
     SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv T /\ FrQ D' D1 S2 n' T /\
     teq (apT S2 T) T1 /\ is_gen_value e' = is_gen_value e /\ let_open e' = let_open e.
 

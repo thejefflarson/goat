@@ -135,9 +135,8 @@ Proof.
            rewrite !apT_comp in Ht2. exact Ht2.
         -- apply Sol_apH in Hsol2. exact Hsol2.
       * destruct (h_pres h) as [| | | | | | | p | | | ] eqn:Ep; try discriminate E.
-        destruct (clash_d D (h_fld h) (h_val h) && sat_b D (D p) typ_Bool && rlacksD D (h_lbl h) (h_rest h))
-          eqn:Ec; [ | discriminate E ].
-        apply Bool.andb_true_iff in Ec as [Ec _]. apply Bool.andb_true_iff in Ec as [_ Hsat].
+        destruct (decides_bool D h p) eqn:Ec; [ | discriminate E ].
+        pose proof (decides_bool_sat D h p Ec) as Hsat.
         destruct (dis k f D (apH (bool_sub (p :: nil)) H') n) as [[[s2 D2] n2]|] eqn:Ed; [ | discriminate E ].
         inversion E; subst; clear E.
         assert (Hev : forall q, In q (p :: nil) -> ev q).
