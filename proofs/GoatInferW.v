@@ -171,12 +171,19 @@ Definition let_present (d s1 : sub) (e1' : exp) (x : var)
 Definition present_h (h : heq) : bool :=
   match h_pres h with typ_Unit => true | _ => false end.
 
-(* The absent run stands unless one of the [k] requirements it holds first
-   has a presence that ended present. *)
+(* The absent run is final when each of the [k] requirements it holds first
+   has a presence that ended [Bool]; it is refused when one ended present. *)
 Definition keep_absent (k : nat) (r : option (sub * denv * typ * nat * exp * list heq))
   : option (sub * denv * typ * nat * exp * list heq) :=
   match r with
   | Some (_, _, _, _, _, Hr) => if existsb present_h (firstn k Hr) then None else r
+  | None => None
+  end.
+
+Definition settled_absent (k : nat) (r : option (sub * denv * typ * nat * exp * list heq))
+  : option (sub * denv * typ * nat * exp * list heq) :=
+  match r with
+  | Some (_, _, _, _, _, Hr) => if forallb (fun h => is_bool (h_pres h)) (firstn k Hr) then r else None
   | None => None
   end.
 
@@ -186,24 +193,43 @@ Proof.
   destruct (existsb present_h (firstn k Hr)); [ discriminate H | exact H ].
 Qed.
 
+Lemma settled_absent_some : forall k r r', settled_absent k r = Some r' -> r = Some r'.
+Proof.
+  intros k [[[[[[s D] T] n] e] Hr]|] r' H; cbn [settled_absent] in H; [ | discriminate H ].
+  destruct (forallb (fun h => is_bool (h_pres h)) (firstn k Hr)); [ exact H | discriminate H ].
+Qed.
+
+(* A [let] over owned equations takes the absent run when every presence it
+   owns has ended [Bool].  Otherwise it takes the present run, which pins
+   exactly the variables the equations join to the context; and when that run
+   fails, the absent run again unless a presence ended present.  A presence
+   still open when the [let]'s body ends is not decided here: the present run
+   is as general as the checker's scheme whenever it succeeds, and it fails
+   when two uses of the bound term disagree, which forces the presence [Bool]
+   (the held requirement, decided when the function closes). *)
 (* The result of a [let] is the absent run's or, when the owned equations are
    not empty, the present run's: a property of both is a property of it. *)
 Lemma pick_let : forall (P : sub * denv * typ * nat * exp * list heq -> Prop) (Ho : list heq)
   (absent present : option (sub * denv * typ * nat * exp * list heq)) res,
   (forall r, absent = Some r -> P r) ->
   (forall r, present = Some r -> P r) ->
-  (match (match Ho with nil => absent | _ => keep_absent (length Ho) absent end) with
-   | Some r => Some r
-   | None => match Ho with nil => None | _ :: _ => present end
+  (match Ho with
+   | nil => absent
+   | _ => match settled_absent (length Ho) absent with
+          | Some r => Some r
+          | None => match present with Some r => Some r | None => keep_absent (length Ho) absent end
+          end
    end) = Some res ->
   P res.
 Proof.
   intros P Ho absent present res HA HP H.
   destruct Ho as [|h Ho'].
-  - destruct absent as [r|]; [ | discriminate H ]. inversion H; subst. exact (HA _ eq_refl).
-  - destruct (keep_absent (length (h :: Ho')) absent) as [r|] eqn:Ek.
-    + inversion H; subst. exact (HA _ (keep_absent_some _ _ _ Ek)).
-    + exact (HP _ H).
+  - exact (HA _ H).
+  - destruct (settled_absent (length (h :: Ho')) absent) as [r|] eqn:Es.
+    + inversion H; subst. exact (HA _ (settled_absent_some _ _ _ Es)).
+    + destruct present as [r|] eqn:Ep.
+      * inversion H; subst. exact (HP _ eq_refl).
+      * exact (HA _ (keep_absent_some _ _ _ H)).
 Qed.
 
 (* [infer f D G e n] returns the substitution, the kinding environment the
@@ -272,21 +298,26 @@ Fixpoint infer (gm : bool) (f : nat) (D : denv) (G : ctx) (e : exp) (n : nat) {s
                   let x := fresh_var G1 e2 in
                   let absent := let_absent d s1 e1' x Ho
                                   (infer gm f' Dd ((x ~ sc) ++ G1) (open_exp_wrt_exp e2 (e_fvar_f x)) nd) in
-                  match (match Ho with nil => absent | _ => keep_absent (length Ho) absent end) with
-                  | Some r => Some r
-                  | None =>
-                      match Ho with
-                      | nil => None
-                      | _ :: _ =>
-                          match dis (S (length H1)) f' D1 H1 n1 with
-                          | None => None
-                          | Some (dp, Dp, np) =>
-                              let G1p := apC dp (apC s1 G) in
-                              let T1p := apT dp T1 in
-                              let scp := gen_ren Dp (pin_ctx (let_pin Dp e1' T1p) G1p) T1p in
-                              let xp := fresh_var G1p e2 in
-                              let_present dp s1 e1' xp
-                                (infer gm f' Dp ((xp ~ scp) ++ G1p) (open_exp_wrt_exp e2 (e_fvar_f xp)) np)
+                  match Ho with
+                  | nil => absent
+                  | _ =>
+                      match settled_absent (length Ho) absent with
+                      | Some r => Some r
+                      | None =>
+                          match
+                            match dis (S (length H1)) f' D1 H1 n1 with
+                            | None => None
+                            | Some (dp, Dp, np) =>
+                                let G1p := apC dp (apC s1 G) in
+                                let T1p := apT dp T1 in
+                                let scp := gen_ren Dp (pin_ctx (let_pin Dp e1' T1p) G1p) T1p in
+                                let xp := fresh_var G1p e2 in
+                                let_present dp s1 e1' xp
+                                  (infer gm f' Dp ((xp ~ scp) ++ G1p) (open_exp_wrt_exp e2 (e_fvar_f xp)) np)
+                            end
+                          with
+                          | Some r => Some r
+                          | None => keep_absent (length Ho) absent
                           end
                       end
                   end
@@ -632,10 +663,7 @@ Definition infer_closed_elab_m (gm : bool) (fuel : nat) (e : exp) : option (denv
    speculating that they will be absent, and runs again without that bet when
    the bet fails. *)
 Definition infer_closed_elab (fuel : nat) (e : exp) : option (denv * typ * exp) :=
-  match infer_closed_elab_m true fuel e with
-  | Some r => Some r
-  | None => infer_closed_elab_m false fuel e
-  end.
+  infer_closed_elab_m true fuel e.
 
 Definition infer_closed_env (fuel : nat) (e : exp) : option (denv * typ) :=
   match infer_closed_elab fuel e with

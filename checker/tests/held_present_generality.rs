@@ -57,3 +57,30 @@ fn the_let_that_ends_present_stays_pinned_beside_one_that_ends_absent() {
         assert!(!checks(&source), "{source}");
     }
 }
+
+fn unsettled(head: &str, uses: &str, call: &str) -> String {
+    format!("{head}{uses} 1 done\n{call}")
+}
+
+#[test]
+fn an_unsettled_presence_keeps_the_function_general_in_both_directions() {
+    let uses = " u = g(1, 1)\n w = g(1, \"s\")\n";
+    for call in ["f({id: 1})", "f({k: 1})"] {
+        assert!(checks(&unsettled(ONE_PARAM, uses, call)), "{call}");
+    }
+}
+
+#[test]
+fn an_unsettled_presence_pins_the_field_type_at_the_use() {
+    let uses = " u = g(1, 1)\n w = g(1, \"s\")\n";
+    assert!(!checks(&unsettled(ONE_PARAM, uses, "f({id: \"s\"})")));
+}
+
+#[test]
+fn disagreeing_uses_make_an_unsettled_presence_absent() {
+    let head = "f = program(r) do g = program(x) do {...r, id: x} done\n";
+    for uses in [" u = g(1)\n w = g(\"s\")\n", " w = g(\"s\")\n u = g(1)\n"] {
+        assert!(checks(&unsettled(head, uses, "f({k: 1})")), "{uses}");
+        assert!(!checks(&unsettled(head, uses, "f({id: 1})")), "{uses}");
+    }
+}

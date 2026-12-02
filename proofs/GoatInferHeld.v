@@ -1306,7 +1306,5 @@ Theorem infer_closed_sound : forall fuel e D T e',
   infer_closed_elab fuel e = Some (D, T, e') -> typing D nil e' T /\ erase e' = e.
 Proof.
   intros fuel e D T e' H. unfold infer_closed_elab in H.
-  destruct (infer_closed_elab_m true fuel e) as [r|] eqn:E1.
-  - inversion H; subst. exact (infer_closed_elab_m_sound _ _ _ _ _ _ E1).
-  - exact (infer_closed_elab_m_sound _ _ _ _ _ _ H).
+  exact (infer_closed_elab_m_sound _ _ _ _ _ _ H).
 Qed.

@@ -786,8 +786,7 @@ Proof.
       pose proof ((proj1 (unify_tD_gsub f)) _ _ _ _ _ _ _ Eu Hy Hv) as S1.
       exact (gs_comp _ _ (IH _ _ _ _ _ _ _ Ed (mgH_ap _ _ S1 HH')) S1).
     + destruct (h_pres h) as [| | | | | | | p | | | ] eqn:Ep; try discriminate E.
-      destruct (clash_d D (h_fld h) (h_val h) && sat_b D (D p) typ_Bool && rlacksD D (h_lbl h) (h_rest h))
-        eqn:Ec; [ | discriminate E ].
+      destruct (decides_bool D h p) eqn:Ec; [ | discriminate E ].
       destruct (dis k f D (apH (bool_sub (p :: nil)) H') n) as [[[s2 D2] n2]|] eqn:Ed; [ | discriminate E ].
       inversion E; subst; clear E.
       exact (gs_comp _ _ (IH _ _ _ _ _ _ _ Ed (mgH_ap _ _ (gs_bool_sub (p :: nil)) HH')) (gs_bool_sub (p :: nil))).
@@ -1098,9 +1097,7 @@ Theorem infer_guarded : forall fuel e D T e',
   infer_closed_elab fuel e = Some (D, T, e') -> mg T.
 Proof.
   intros fuel e D T e' H. unfold infer_closed_elab in H.
-  destruct (infer_closed_elab_m true fuel e) as [r|] eqn:E1.
-  - inversion H; subst. exact (infer_closed_elab_m_guarded _ _ _ _ _ _ E1).
-  - exact (infer_closed_elab_m_guarded _ _ _ _ _ _ H).
+  exact (infer_closed_elab_m_guarded _ _ _ _ _ _ H).
 Qed.
 
 Corollary infer_closed_env_guarded : forall fuel e D T,

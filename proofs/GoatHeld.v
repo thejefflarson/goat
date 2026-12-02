@@ -49,6 +49,29 @@ Definition clash_d (D : denv) (A B : typ) : bool :=
   | _, _ => clash D A B
   end.
 
+(* The requirement a [let] holds in place of an equation on a presence its
+   context owns ([absent_req], below): the presence must end [Bool].
+   Its rest names the label, which no equation the algorithm builds does. *)
+Definition is_absent_req (h : heq) : bool :=
+  match h_fld h, h_val h, h_rest h with
+  | typ_Bool, typ_Unit, row_Ext l typ_Unit row_Empty => Nat.eqb l (h_lbl h)
+  | _, _, _ => false
+  end.
+
+(* An equation's presence variable is decided [Bool] when its two sides can
+   never be the same, or when the equation is a requirement that it end so. *)
+Definition decides_bool (D : denv) (h : heq) (p : atom) : bool :=
+  (clash_d D (h_fld h) (h_val h) && sat_b D (D p) typ_Bool && rlacksD D (h_lbl h) (h_rest h))
+  || (is_absent_req h && sat_b D (D p) typ_Bool).
+
+Lemma decides_bool_sat : forall D h p, decides_bool D h p = true -> sat_b D (D p) typ_Bool = true.
+Proof.
+  intros D h p H. unfold decides_bool in H. apply Bool.orb_true_iff in H as [H | H];
+    apply Bool.andb_true_iff in H as [H1 H2].
+  - apply Bool.andb_true_iff in H1 as [_ H1]. exact H1.
+  - exact H2.
+Qed.
+
 Fixpoint dis (k f : nat) (D : denv) (H : list heq) (n : nat) {struct k}
   : option (sub * denv * nat) :=
   match k with
@@ -68,9 +91,7 @@ Fixpoint dis (k f : nat) (D : denv) (H : list heq) (n : nat) {struct k}
       | None =>
           match h_pres h with
           | typ_Var p =>
-              if clash_d D (h_fld h) (h_val h) && sat_b D (D p) typ_Bool
-                 && rlacksD D (h_lbl h) (h_rest h)
-              then
+              if decides_bool D h p then
                 match dis k' f D (apH (bool_sub (p :: nil)) H') n with
                 | Some (s2, D2, n2) => Some (scomp s2 (bool_sub (p :: nil)), D2, n2)
                 | None => None

@@ -139,25 +139,3 @@ Proof.
 Qed.
 
 End Held.
-
-(* The speculating run is the first thing [infer_closed_elab] tries, so a
-   successful speculating run is the closed run's answer; a successful
-   non-speculating run is an answer when the speculating one fails, and the
-   closed run answers with one of the two otherwise. *)
-Lemma infer_closed_elab_of_true : forall e r,
-  Stable (fun f => infer_closed_elab_m true f e = Some r) ->
-  Stable (fun f => infer_closed_elab f e = Some r).
-Proof.
-  intros e r St. eapply Stable_mono; [ | exact St ]. intros f Hf.
-  unfold infer_closed_elab. rewrite Hf. reflexivity.
-Qed.
-
-Lemma infer_closed_elab_of_false : forall e r,
-  Stable (fun f => infer_closed_elab_m false f e = Some r) ->
-  Stable (fun f => exists r', infer_closed_elab f e = Some r').
-Proof.
-  intros e r St. eapply Stable_mono; [ | exact St ]. intros f Hf.
-  unfold infer_closed_elab. destruct (infer_closed_elab_m true f e) as [r1|] eqn:E1.
-  - exists r1. reflexivity.
-  - exists r. exact Hf.
-Qed.
