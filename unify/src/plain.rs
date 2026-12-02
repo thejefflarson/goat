@@ -658,6 +658,22 @@ fn copy_ty(t: &Ty) -> (r: Ty)
     t.clone()
 }
 
+/// Nodes an occurs check walks before it gives up, and how deep it recurses. A type that
+/// passes the unfolding budget has at most `MAX_UNFOLDED_TERMS` terms and nests at most
+/// `MAX_UNFOLDED_DEPTH` deep, so the check never gives up on one that the budget lets through.
+pub const OCCURS_WORK: u32 = 32_769;
+pub const OCCURS_DEPTH: u32 = 1_537;
+
+proof fn lemma_occ_free_const(s: &Store, x: u32, t: Typ)
+    requires
+        t is Int || t is Float || t is Str || t is Bool || t is Unit,
+    ensures
+        occ_free(s, x, t),
+{
+    lemma_res_of_stuck(s, t);
+    reveal_with_fuel(reads, 2);
+}
+
 /// What a call of [`unify_plain`] did, beyond the store.
 pub struct Run {
     /// No failure was raised.
@@ -669,16 +685,11 @@ pub struct Run {
     pub refuted: bool,
 }
 
-/// What the rest of the unifier does for [`unify_plain`]: the budgets, the occurs check, the
+/// What the rest of the unifier does for [`unify_plain`]: the budget, the
 /// failures it raises and the nodes outside the plain fragment.
 pub trait Outside {
     /// Whether `ty` is small enough to bind a variable to.
     fn within_budget(&mut self, store: &mut Store, ty: &Ty) -> bool
-        ensures
-            *final(store) == *old(store),
-    ;
-
-    fn occurs(&mut self, store: &mut Store, var: TypeVar, ty: &Ty) -> bool
         ensures
             *final(store) == *old(store),
     ;
@@ -1121,6 +1132,138 @@ proof fn lemma_good_trans(a: &Store, b: &Store, c: &Store)
     }
 }
 
+proof fn lemma_occ_free_var(s: &Store, x: u32, v: u32)
+    requires
+        bound(s, v) is None,
+        v != x,
+    ensures
+        occ_free(s, x, Typ::Var(v)),
+{
+    lemma_res_of_stuck(s, Typ::Var(v));
+    reveal_with_fuel(reads, 2);
+}
+
+proof fn lemma_occ_free_bound(s: &Store, x: u32, v: u32, u: Typ)
+    requires
+        bound(s, v) == Some(u),
+        occ_free(s, x, u),
+    ensures
+        occ_free(s, x, Typ::Var(v)),
+{
+    lemma_res_step(s, v, u);
+    assert forall|w: Typ, n: nat| #[trigger] reads(s, Typ::Var(v), w, n) implies leaf_free(w, x) by {
+        lemma_reads_of_res_eq(s, u, Typ::Var(v), w, n);
+    }
+}
+
+proof fn lemma_occ_free_func(s: &Store, x: u32, xs: Seq<Typ>, r: Typ)
+    requires
+        forall|i: int| 0 <= i < xs.len() ==> occ_free(s, x, #[trigger] xs[i]),
+        occ_free(s, x, r),
+    ensures
+        occ_free(s, x, Typ::Func(xs, Box::new(r))),
+{
+    let f = Typ::Func(xs, Box::new(r));
+    lemma_res_of_stuck(s, f);
+    assert forall|w: Typ, n: nat| #[trigger] reads(s, f, w, n) implies leaf_free(w, x) by {
+        reveal_with_fuel(reads, 2);
+        if let Typ::Func(us, ur) = w {
+            assert forall|i: int| 0 <= i < us.len() implies leaf_free(#[trigger] us[i], x) by {
+                lemma_reads_args_at_len(s, xs, us, (n - 1) as nat);
+                lemma_reads_args_at(s, xs, us, (n - 1) as nat, i);
+                assert(reads(s, xs[i], us[i], (n - 1) as nat));
+            }
+            assert(reads(s, r, *ur, (n - 1) as nat));
+            assert(leaf_free(*ur, x));
+            reveal_with_fuel(leaf_free, 2);
+        }
+    }
+}
+
+/// Whether `x` shows in the type `t`, as the plain fragment reads it: followed through the
+/// substitution, through functions. The answer is `true` too when `t` leaves the fragment or
+/// is bigger than the budgets, so a `false` answer is the proof that no reading of `t` ends
+/// in `x`.
+fn occurs_plain(s: &Store, x: TypeVar, t: &Ty, depth: u32, work: &mut u32) -> (hit: bool)
+    requires
+        s.wf(),
+        s.now(),
+    ensures
+        !hit ==> occ_free(s, x, typ_of(*t)),
+    decreases depth,
+{
+    if depth == 0 || *work == 0 {
+        return true;
+    }
+    *work -= 1;
+    match t {
+        Ty::Var(v) => {
+            if *v == x {
+                return true;
+            }
+            match s.bound_ty(v) {
+                None => {
+                    proof {
+                        lemma_occ_free_var(s, x, *v);
+                    }
+                    false
+                },
+                Some(rc) => {
+                    let inner: &Ty = &**rc;
+                    let hit = occurs_plain(s, x, inner, depth - 1, work);
+                    proof {
+                        if !hit {
+                            lemma_occ_free_bound(s, x, *v, typ_of(*inner));
+                        }
+                    }
+                    hit
+                },
+            }
+        },
+        Ty::Func(args, r) => {
+            let mut i: usize = 0;
+            while i < args.len()
+                invariant
+                    s.wf(),
+                    s.now(),
+                    depth > 0,
+                    i <= args.len(),
+                    forall|j: int| 0 <= j < i ==> occ_free(s, x, typ_of(args@[j])),
+                decreases args.len() - i,
+            {
+                if occurs_plain(s, x, &args[i], depth - 1, work) {
+                    return true;
+                }
+                i += 1;
+            }
+            let ret: &Ty = &**r;
+            let hit = occurs_plain(s, x, ret, depth - 1, work);
+            proof {
+                if !hit {
+                    lemma_args_of(*t, args@.len());
+                    assert forall|j: int|
+                        0 <= j < args@.len() implies occ_free(
+                        s,
+                        x,
+                        #[trigger] args_of(*t, args@.len())[j],
+                    ) by {
+                        assert(args_of(*t, args@.len())[j] == typ_of(args@[j]));
+                    }
+                    lemma_occ_free_func(s, x, args_of(*t, args@.len()), typ_of(*ret));
+                }
+            }
+            hit
+        },
+        Ty::Rec(..) | Ty::Record(..) | Ty::Variant(..) => true,
+        _ => {
+            proof {
+                lemma_occ_free_const(s, x, typ_of(*t));
+            }
+            false
+        },
+    }
+}
+
 /// Two functions that one substitution makes the same take the same number of arguments.
 proof fn lemma_func_apply_len(sg: Subst, t: Typ, u: Typ)
     requires
@@ -1216,6 +1359,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         r.plain && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
+        fin(&*old(s)) && r.plain ==> fin(&*final(s)),
     decreases fuel,
 {
     let ghost s0 = *s;
@@ -1302,9 +1446,13 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             out.too_complex(s);
             return Run { clean: false, plain: true, refuted: false };
         }
-        if out.occurs(s, x, t) || !s.is_unkinded(&x) {
+        let mut work = OCCURS_WORK;
+        if occurs_plain(s, x, t, OCCURS_DEPTH, &mut work) || !s.is_unkinded(&x) {
             out.escape(s, a, b);
             return Run { clean: false, plain: false, refuted: false };
+        }
+        proof {
+            assert(occ_free(&s0, x, typ_of(*t)));
         }
         let bound_ty = Rc::new(copy_ty(t));
         s.bind_ty(x, bound_ty);
@@ -1325,6 +1473,10 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 } else {
                     assert(bound(s, v) == bound(&s0, v));
                 }
+            }
+            assert(rebinds(&s0, s, x));
+            if fin(&s0) {
+                lemma_fin_bind(&s0, s, x, typ_of(*t));
             }
             assert forall|sg: Subst|
                 respects(sg, &s0) && unifies(sg, tp, tq) implies #[trigger] respects(
@@ -1387,6 +1539,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     s.now(),
                     s.limit() >= s0.limit(),
                     run.plain ==> good(&s0, s),
+                    fin(&s0) && run.plain ==> fin(s),
                     res(&s0, tp) == Some(typ_of(*p)),
                     res(&s0, tq) == Some(typ_of(*q)),
                     run.plain ==> forall|sg: Subst|

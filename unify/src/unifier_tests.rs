@@ -394,7 +394,6 @@ mod plain_fragment {
         too_complex: usize,
         bound: Vec<TypeVar>,
         within_budget: bool,
-        occurs: bool,
     }
 
     impl Default for Probe {
@@ -406,7 +405,6 @@ mod plain_fragment {
                 too_complex: 0,
                 bound: Vec::new(),
                 within_budget: true,
-                occurs: false,
             }
         }
     }
@@ -414,9 +412,6 @@ mod plain_fragment {
     impl Outside for Probe {
         fn within_budget(&mut self, _: &mut Store, _: &Ty) -> bool {
             self.within_budget
-        }
-        fn occurs(&mut self, _: &mut Store, _: TypeVar, _: &Ty) -> bool {
-            self.occurs
         }
         fn note_bound(&mut self, var: TypeVar) {
             self.bound.push(var);
@@ -553,7 +548,6 @@ mod plain_fragment {
     #[test]
     fn an_occurs_hit_is_left_to_the_rest_of_the_unifier() {
         let (mut s, mut p) = (store(), Probe::default());
-        p.occurs = true;
         let run = unify_plain(
             &mut s,
             &mut p,

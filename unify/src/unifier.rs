@@ -43,10 +43,6 @@ impl Outside for Rest<'_> {
         self.with(store, |u| u.within_unfold_budget(ty))
     }
 
-    fn occurs(&mut self, store: &mut Store, var: TypeVar, ty: &Ty) -> bool {
-        self.with(store, |u| u.occurs_deep(var, ty))
-    }
-
     fn note_bound(&mut self, var: TypeVar) {
         self.unifier.bound.push(var);
     }
