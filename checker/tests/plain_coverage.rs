@@ -38,7 +38,7 @@ fn corpus() -> Vec<PathBuf> {
 
 #[test]
 #[cfg(debug_assertions)]
-fn most_record_pairs_stay_on_the_plain_path() {
+fn the_corpus_reports_how_much_record_traffic_stays_plain() {
     for path in corpus() {
         let source = std::fs::read_to_string(&path).unwrap();
         std::thread::Builder::new()

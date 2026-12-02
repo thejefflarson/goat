@@ -2296,8 +2296,9 @@ fn lack_tail(s: &Store, x: &TypeVar, row: &Row, depth: u32, work: &mut u32) -> (
                     *work -= 1;
                     let inner: &Row = rc;
                     let found = lack_tail(s, x, inner, depth - 1, work);
-                    if let Lack::Tail(u) = found {
+                    if matches!(found, Lack::Tail(_)) {
                         proof {
+                            let u = found->Tail_0;
                             assert(rw_of(*cur) == Rw::Var(*v));
                             assert forall|sg: Subst, l: Seq<char>|
                                 #![trigger rl(s, apply_rw(sg, rw_of(*cur)), l)]
