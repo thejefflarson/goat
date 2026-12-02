@@ -157,6 +157,10 @@ preservation) is B3 (#71).
 | `GoatGroupExample.v` | Function groups, worked (phase 8, group placement): two functions that name each other are one group, hoisted when neither uses a value (`DK_group_hoist`) and placed after the value one of them uses otherwise (`DK_group_late`). |
 | `GoatGroupSplit.v` | Group placement, the member side of split/merge (phase 8). `typing_drop_closed`: a derivation under a binding whose scheme has no free variable does not use the binding when the term does not mention it; `typing_drop_mono` (a mono binding is `mono_below_closed` such a scheme, by `ctx_le`). `group_member_apart`: in a `T_Letrec` premise over `A ++ [l, m] ++ B`, a member `m` that does not mention the group's name is typed in the context the group sits in, at the type its row gives it; `group_member_joined` is the converse (weakening). `fs_app`, `row_app`, `field_typing_app_inv` split a run of fields and its row. |
 | `GoatGroupRestrict.v` | Group placement, the members that stay (phase 8). `group_restrict`: the members `A ++ B` of a group, typed with the group's name at the whole row, are typed with it at the row without the removed field `l`, when no member projects `l` from the name (`pu_fields`: the name occurs only as `e_proj (e_fvar p) l'` with `l' <> l`). `typing_restrict_mut` is the induction behind it: a `let` or `letrec` inside a member generalizes over the free variables of the context, and a record that loses a field loses the variables only that field mentioned, so the proof binds the removed field's type under a fresh name (the context's free variables stay the same set) and drops the name afterwards (`field_typing_drop_mono_mid`). `typing_own_row` / `field_typing_own_row`: a derivation in the environment the whole row extends (`grp_env`) is a derivation in the environment of a sub-row, by `typing_tsubst_gen_mut` at the substitution `drop_t`/`drop_r` that sends the variables only the whole row has to `Float` and the empty row (`own_row_respects`: `Float` satisfies every sort and the empty row has every kind, so the sorts the whole group chose are respected). `group_split_premises` combines them: from the `T_Letrec` premise of `A ++ [l: m] ++ B` at one name, the premise of the group `A ++ B` at the row without `m`, and `m` typed in the group's context at its field's type in the environment of its own one-field row. |
+| `GoatGroupBody.v` | Group placement, the body of a split group (phase 8). `rn p p' l`: the rewrite of `e_proj (e_fvar p) l` to `e_proj (e_fvar p') l` on a term whose group name `p` is open, with what the typing rules read of a term's shape preserved (`rn_is_gen`, `rn_fn_group`, `rn_arms_wf`, ...); `po_exp p`: `p` occurs only under a projection; `split_body l`: the same rewrite on the bound term, `open_split` (opening the rewritten term at the inner name and the outer one is the rewrite of the term opened at the outer one). |
+| `GoatGroupRename.v` | Group placement, the body typed through the rename (phase 8). `typing_rename_mut`: a derivation under the whole row's scheme `gen G (Record (RA ++ [l: Tx] ++ RB))`, for a term that reads the name only by projection, is a derivation of `rn p p' l e` under the schemes of the row without `l` (outer name) and of `[l: Tx]` (inner name); `inst_gen_sub`: an instance of a scheme restricts to an instance of the scheme of a part of its body; `teqD_row_hit`: the field at `l` of a converted row is the converted type. |
+| `GoatGroupLetrec.v` | Group placement, split/merge forward (phase 8). `letrec_split_fwd`: `letrec (A ++ [l: m] ++ B) in e` types at `T` only if `letrec (A ++ B) in letrec [l: m] in split_body l e` does. The row's decomposition `(RA, Tx, RB)` is fixed once for the cofinite run (`row_app_len_inj`: the length of `RA` is the number of fields of `A`), which lifts `group_split_premises` from one name to `T_Letrec`. |
+| `GoatGroupDen.v` | Group placement, `Den`'s group split at a member (phase 8). What `bind_group` gives the terms: the group name occurs only as a projection (`pu_bind_mut`, `po_bind_group`), a member that mentions no member is unchanged (`bind_group_free`); `den_group_split`: `wrap_group (xsA ++ x :: xsB) (vsA ++ v :: vsB) b` types at `T` only if the group of the others around the group of `v` alone does. |
 | `GoatListExample.v` | List patterns, worked (phase 8, stage 8): a `match` of list arms, a destructuring from a value that is not a literal, one from a literal and a function with a pattern parameter each parse, and T1 applies. |
 | `GoatAssumptions.v` | `make check-assumptions` fails unless T1, T2, T3, `progress`, `preservation`, `soundness`, `infer_closed_sound`, `erase_step`, `erase_traps`, `coerce_typing`, `infer_elab_sound`, `unroll_eqb_sound`, `erase_converse`, `erase_converse_multistep`, `knot_unrolls`, `unify_k_sound`, `coerce_dec_sound`, `unify_co_sound`, `infer_guarded`, `lex_concat`, `step_longest`, `word_boundary`, `parse_text_denotes`, `edits_preserve_tokens` and `edits_preserve_parse` print "Closed under the global context", and `parse_text_denotes_xid` rests on exactly the two Unicode parameters. |
 | `_CoqProject`, `Makefile` | Build. |
@@ -1368,7 +1372,7 @@ Boundary:
   matching it exactly is a statement about inference rather than about the parse
   tree. `GoatGroupSplit.v` proves the member's half: from a `T_Letrec` premise
   the member is typed in the group's context alone (`group_member_apart`).
-  What the equivalence still needs, stated as one lemma (split/merge): for a
+  What the equivalence needs, stated as one lemma (split/merge): for a
   group `A ++ [m] ++ B` whose members `A ++ B` name `m` nowhere and whose `m` names
   no member, `letrec (A ++ [m] ++ B) in e` types at `T` exactly when
   `letrec (A ++ B) in letrec m in e'` does, where `e'` reads `m`'s label from the
@@ -1378,22 +1382,66 @@ Boundary:
   projection, so this restricts the record type rather than dropping a
   binding), and (2) the member's derivation in the environment of its own
   one-field row (`typing_own_row`, a type substitution on variables the member
-  does not use, respecting the sorts the whole group chose). What is left is the
-  body, in two steps. (3) The term rename: `e'` is `e` with each
+  does not use, respecting the sorts the whole group chose). The body is the
+  rest, in two steps.
+  (3) *The term rename, forward: proved.* `e'` is `e` with each
   `e_proj (e_fvar p) l` (`p` the outer name, `l` the label of `m`) turned into
-  `e_proj (e_fvar p') l` (`p'` the inner name). The forward direction says that
-  `typing D ((p ~ gen G (Record R) k rk) ++ G) e T`, with `R = RA ++ [l: Tx] ++
-  RB`, gives `typing D ((p ~ gen G (Record (RA ++ RB)) k rk) ++ (p' ~ gen G
-  (Record [l: Tx]) k rk) ++ G) e' T`: an instance of the whole scheme, by one
-  substitution `s`, restricts to the instances `s` gives the two parts, so each
-  use of `p` has a use of the outer or the inner name at the same instance
-  (a `sch_more_gen` step for each of the two schemes against the whole one).
-  (4) The converse, where the two schemes are instantiated independently while
-  the whole group's is instantiated jointly: a derivation of `e'` may instantiate
-  a variable that both rows generalize at two types, which no instance of the
-  whole scheme does. It needs the variables the two rows share to be renamed
-  apart (`GoatCompleteFresh.v`) in the inner group's derivation, or a premise
-  that the generalized variables of the two rows are disjoint. Nothing in the executable parser, the printer or T1
+  `e_proj (e_fvar p') l` (`p'` the inner name): `rn p p' l` on a term whose group
+  name is open, `split_body l` on the bound term (`open_split`: opening the
+  rewritten term at the inner name and the outer name is the rewrite of the term
+  opened at the outer name; `GoatGroupBody.v`). `typing_rename_mut`
+  (`GoatGroupRename.v`) says that `typing D ((p ~ gen G (Record R) k rk) ++ G) e T`,
+  with `R = RA ++ [l: Tx] ++ RB` and `p` read only under a projection (`po_exp`),
+  gives `typing D ((p' ~ gen G (Record [l: Tx]) k rk) ++ (p ~ gen G (Record (RA ++
+  RB)) k rk) ++ G) (rn p p' l e) T`. An instance of the whole scheme, by one
+  substitution, restricts to an instance of each part (`inst_gen_sub`), so a use
+  of `p.l'` with `l' <> l` is a use of the outer name at the restricted instance
+  (`teqD_rows_apart` on the instance's rows) and a use of `p.l` a use of the inner
+  name (`teqD_row_hit`, which needs `l` absent from `RA`, the distinct labels of
+  `fn_group`). `GoatGroupLetrec.v` assembles it: `letrec_split_fwd` says that
+  `letrec (A ++ [l: m] ++ B) in e` types at `T` only if `letrec (A ++ B) in letrec
+  [l: m] in split_body l e` does, given `fn_group`, `lc m`, the name read by
+  projection in the body, and no member of `A ++ B` projecting `l`. The
+  decomposition `(RA, Tx, RB)` of the row is fixed once for the whole run of fresh
+  names: `group_split_premises` is stated per name, and two names give the same
+  decomposition because the row has the same length before `l` (`row_app_len_inj`),
+  which is how it lifts to the cofinite `T_Letrec`. `GoatGroupDen.v` proves the
+  shapes `Den`'s lowering gives: after `bind_group` the group name occurs only as
+  a projection (`pu_bind_mut`, `po_bind_group`), a member that does not mention
+  `m`'s name never projects `m`'s label, and a member that mentions no member is
+  unchanged by `bind_group` (`bind_group_free`). `den_group_split` is the result
+  for `Den`'s own term: `wrap_group (xsA ++ x :: xsB) (vsA ++ v :: vsB) b` types at
+  `T` only if the group of the others around the group of `v` alone does, with
+  the labels the position in the whole group (the checker numbers the members of
+  each of its groups afresh, a relabelling that `typing` does not see and that
+  this statement does not prove). This is the direction "a group `Den` reads
+  and types is typed as the checker splits it".
+  (4) *The converse: open.* It is the direction "what the checker types, `Den`'s
+  one group types": the two split schemes are instantiated independently while
+  the whole group's is instantiated jointly, so a derivation of `e'` may use `p`
+  and `p'` at two types for a variable both rows generalize, which no instance of
+  the whole scheme does. The decision is a disjointness premise, not a renaming
+  apart (`GoatCompleteFresh.v`): the checker generalizes a member once every
+  member it shares type variables with has been inferred (`settle`,
+  `seed_function_group` in `checker/src/infer.rs`), so a member it splits off
+  shares none with the rest, and the premise `(ftv Tx \ ftv G) ∩ (ftv (Record
+  (RA ++ RB)) \ ftv G) = ∅`, with the same for the row variables, is what the
+  checker guarantees. Renaming the inner derivation apart would transport `m` and
+  the body along the renaming (`typing_tsubst_gen_mut`) to prove a case the
+  checker never produces. What is left under that premise, in four parts: (a) the
+  reverse of `group_restrict`: members typed with the name at the row without `m`
+  are typed with it at the whole row, the `q ~ mono Tx` induction run the other
+  way (weaken by `q` with `typing_weaken`, the converse of `teqD_rows_apart` that
+  inserts the label, then drop `q`); (b) sorts: the whole group's `k3` is `k` on
+  the outer row's variables and the inner `k2` on the inner row's, and each
+  derivation moves to `ext D (Q1 ∪ Q2) k3` by `typing_tsubst_gen_mut` at the
+  identity, since `k3` refines the sorts it had; (c) the converse rename, where a
+  use of `p'.l` at the inner instance is a use of `p.l` at the joint instance that
+  sends the outer row's variables to `Float` and the empty row (`drop_t`,
+  `drop_r`), and a use of `p.l'` at the outer instance likewise; (d) the induction
+  on the derivation of `rn p p' l e` back to `e`, matching each rule against the
+  term `e` it came from.
+  Nothing in the executable parser, the printer or T1
   waits on it, and no hypothesis or skip is attributed to it: the corpus reader
   already splits groups as the checker does (`function_groups`), the
   `SplitGroup` class is compared (65 programs), and the differential shows no
