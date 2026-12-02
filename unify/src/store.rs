@@ -315,6 +315,24 @@ impl Store {
     {
     }
 
+    /// Equal type tables read the same.
+    pub proof fn lemma_typ_at_follows_subst(&self, other: &Store)
+        requires
+            self.subst == other.subst,
+        ensures
+            forall|v: u32, h: Trail| self.typ_at(v, h) == other.typ_at(v, h),
+    {
+    }
+
+    /// Equal row tables read the same.
+    pub proof fn lemma_row_at_follows_row_subst(&self, other: &Store)
+        requires
+            self.row_subst == other.row_subst,
+        ensures
+            forall|v: u32, h: Trail| self.row_at(v, h) == other.row_at(v, h),
+    {
+    }
+
     /// The tables the unifier reads and writes are read as they stand now.
     pub closed spec fn now(&self) -> bool {
         &&& self.subst.at_view() == u32::MAX
