@@ -2740,12 +2740,18 @@ equivalence is proved over `typing`, not through W: a binding whose scheme has n
 whose term does not mention it (`typing_drop_closed_mut`, by the `T_Let`/`T_Letrec` pattern of `typing_ctx_le_mut`: the
 generalized set of a `let` is the same with or without such a binding, so no `kup` is needed), the group's mono binding is
 below such a scheme (`close_sch`, `mono_below_closed`), and so `group_member_apart` types the member in the group's context
-alone at the type its row gives it. Still open, with no hypothesis or skip attached to it: the split/merge lemma itself.
-It needs the members `A ++ B` retyped under a row without `m` (their use of the group's name is by projection, so this is
-a restriction of the record's type, not a drop), the member's derivation moved from the environment of the whole row to the
-environment of its own row (a type substitution on variables the member does not use, with the sorts the whole group chose
-respected), the body retyped through the rename of `m`'s projections to the inner group, and, for the converse, the two
-generalized rows renamed apart so independent instantiation is available.
+alone at the type its row gives it. Steps one and two of the split/merge lemma are proved in `GoatGroupRestrict.v`: the members `A ++ B` retyped under the row
+without the removed field (`group_restrict`; the group's name is read only by projection, so this restricts the record type, and
+the induction `typing_restrict_mut` keeps the context's free variables fixed by binding the removed field's type under a fresh
+name, dropped afterwards, so the generalized sets of every inner `let` and `letrec` are unchanged), and the member's derivation
+moved from the whole row's environment to its own row's (`typing_own_row`, by `typing_tsubst_gen_mut` at the substitution that
+sends the variables only the whole row has to `Float` and the empty row, which every sort and kind admits). `group_split_premises`
+joins them. The proof of the file took 2 seconds to compile; `GoatGroupSplit.v` went from 815 seconds to 3 by taking `fsetdec` out
+of the induction's contexts (small helper lemmas for the cofinite side conditions). Still open, with no hypothesis or skip
+attached to it: the body. (3) the term rename of `m`'s projections to the inner group's name, with the forward typing (an instance
+of the whole scheme restricts to an instance of each part), and (4) the converse, where the two schemes are instantiated
+independently while the whole group's is instantiated jointly, which needs the generalized variables of the two rows renamed apart
+(`GoatCompleteFresh.v`). The statements are in the README block bullet.
 
 *As built (stage 7.10b; `GoatCompleteQObj.v`, and `GoatCompleteQTyping.v`, `GoatCompleteQAnyHead.v` extended).*
 The estimate for methods assumed a method fragment that needs no recursive type. There is none. `T_Obj` gives every

@@ -129,6 +129,20 @@ Qed.
 
 Local Ltac drop_goal := intros E p s G' Hg Hp Hs Hr; subst.
 
+Lemma notin_union_split : forall (A B : atoms) x,
+  x `notin` A `union` B -> x `notin` A /\ x `notin` B.
+Proof. intros A B x H. split; fsetdec. Qed.
+
+Lemma notin_with : forall (L : vars) p x, x `notin` L `union` {{p}} -> x `notin` L /\ x <> p.
+Proof. intros L p x H. split; fsetdec. Qed.
+
+Lemma neq_notin_fv : forall x p, p `notin` fv_exp (e_fvar_f x) -> x <> p.
+Proof. intros x p H Hx. apply H. subst. simpl. fsetdec. Qed.
+
+Local Ltac with_split H :=
+  let H1 := fresh "P1" in let H2 := fresh "P2" in
+  destruct (notin_union_split _ _ _ H) as [H1 H2].
+
 Lemma typing_drop_closed_mut :
   (forall D G0 e T, typing D G0 e T -> forall E p s G, G0 = E ++ (p ~ s) ++ G ->
      p `notin` fv_exp e -> ftv_sch s [=] {} -> frv_sch s [=] {} -> typing D (E ++ G) e T) /\
@@ -138,18 +152,20 @@ Proof.
   apply typing_field_mutind.
   - (* T_Var *) intros D G x s0 T Hu Hb Hi. drop_goal. simpl in Hp.
     apply T_Var with (s := s0); [ eapply uniq_remove_mid; exact Hu | | exact Hi ].
-    eapply binds_remove_mid; [ exact Hb | fsetdec ].
+    eapply binds_remove_mid; [ exact Hb | apply neq_notin_fv; exact Hp ].
   - intros D G n T Hu Hsat. drop_goal. apply T_Num; [ eapply uniq_remove_mid; exact Hu | exact Hsat ].
   - intros D G d Hu. drop_goal. apply T_Dec. eapply uniq_remove_mid. exact Hu.
   - intros D G Hu. drop_goal. apply T_True. eapply uniq_remove_mid. exact Hu.
   - intros D G Hu. drop_goal. apply T_False. eapply uniq_remove_mid. exact Hu.
   - (* T_Abs *) intros L D G e T1 T2 Hty IH. drop_goal. simpl in Hp.
     apply T_Abs with (L := L `union` {{p}}). intros x Hx.
-    apply (IH x ltac:(fsetdec) ((x ~ sch_mono T1) ++ E) p s G' eq_refl);
-      [ apply fv_open_exp; [ exact Hp | fsetdec ] | exact Hs | exact Hr ].
-  - intros D G e1 e2 T1 T2 H1 IH1 H2 IH2. drop_goal. simpl in Hp.
-    eapply T_App; [ eapply IH1 | eapply IH2 ]; try reflexivity; try assumption; fsetdec.
+    destruct (notin_with _ _ _ Hx) as [Hxl Hxp].
+    apply (IH x Hxl ((x ~ sch_mono T1) ++ E) p s G' eq_refl);
+      [ apply fv_open_exp; [ exact Hp | auto ] | exact Hs | exact Hr ].
+  - intros D G e1 e2 T1 T2 H1 IH1 H2 IH2. drop_goal. simpl in Hp. with_split Hp.
+    eapply T_App; [ eapply IH1 | eapply IH2 ]; try reflexivity; assumption.
   - (* T_Let *) intros L D G e1 e2 T1 T2 k rk Tm Hgv Hlp H1 IH1 H2 IH2. drop_goal. simpl in Hp.
+    with_split Hp.
     pose proof (ftv_ctx_drop E p s G' Hs) as Ft. pose proof (frv_ctx_drop E p s G' Hr) as Fr.
     assert (HV : AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm (E ++ G')))
                  [=] AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm (E ++ (p ~ s) ++ G'))))
@@ -158,35 +174,36 @@ Proof.
                  [=] AtomSetImpl.diff (frv_typ T1) (frv_ctx (pin_ctx Tm (E ++ (p ~ s) ++ G'))))
       by (rewrite !frv_pin_ctx, Fr; reflexivity).
     apply T_Let with (L := L `union` {{p}}) (T1 := T1) (Tm := Tm) (k := k) (rk := rk); [ exact Hgv | | | ].
-    + intros Hc a Ha. apply (Hlp Hc a). fsetdec.
-    + eapply typing_pw; [ eapply IH1; try reflexivity; try assumption; fsetdec | ].
+    + intros Hc a Ha. apply (Hlp Hc a). apply (proj1 (HV a)). exact Ha.
+    + eapply typing_pw; [ eapply IH1; try reflexivity; assumption | ].
       apply denv_eq_ext_drop; symmetry; assumption.
-    + intros x Hx.
+    + intros x Hx. destruct (notin_with _ _ _ Hx) as [Hxl Hxp].
       eapply typing_sch_equiv_ctx;
-        [ apply (IH2 x ltac:(fsetdec) ((x ~ gen (pin_ctx Tm (E ++ (p ~ s) ++ G')) T1 k rk) ++ E) p s G' eq_refl);
-          [ apply fv_open_exp; [ fsetdec | fsetdec ] | exact Hs | exact Hr ]
+        [ apply (IH2 x Hxl ((x ~ gen (pin_ctx Tm (E ++ (p ~ s) ++ G')) T1 k rk) ++ E) p s G' eq_refl);
+          [ apply fv_open_exp; [ exact P2 | auto ] | exact Hs | exact Hr ]
         | apply ctx_equiv_cons; [ | apply ctx_equiv_refl ] ].
       unfold pin_ctx. change (pin_name ~ sch_mono Tm ++ E ++ (p ~ s) ++ G')
         with ((pin_name ~ sch_mono Tm ++ E) ++ (p ~ s) ++ G').
       change (pin_name ~ sch_mono Tm ++ E ++ G') with ((pin_name ~ sch_mono Tm ++ E) ++ G').
       apply gen_drop_equiv; assumption.
-  - intros L D G e1 e2 T1 T2 H1 IH1 H2 IH2. drop_goal. simpl in Hp.
+  - intros L D G e1 e2 T1 T2 H1 IH1 H2 IH2. drop_goal. simpl in Hp. with_split Hp.
     apply T_LetMono with (L := L `union` {{p}}) (T1 := T1).
-    + eapply IH1; try reflexivity; try assumption; fsetdec.
-    + intros x Hx.
-      apply (IH2 x ltac:(fsetdec) ((x ~ sch_mono T1) ++ E) p s G' eq_refl);
-        [ apply fv_open_exp; [ fsetdec | fsetdec ] | exact Hs | exact Hr ].
+    + eapply IH1; try reflexivity; assumption.
+    + intros x Hx. destruct (notin_with _ _ _ Hx) as [Hxl Hxp].
+      apply (IH2 x Hxl ((x ~ sch_mono T1) ++ E) p s G' eq_refl);
+        [ apply fv_open_exp; [ exact P2 | auto ] | exact Hs | exact Hr ].
   - (* T_Letrec *) intros L D G fs e2 R T k rk Hfg H1 IH1 H2 IH2. drop_goal. simpl in Hp.
+    with_split Hp.
     pose proof (ftv_ctx_drop E p s G' Hs) as Ft. pose proof (frv_ctx_drop E p s G' Hr) as Fr.
     apply T_Letrec with (L := L `union` {{p}}) (R := R) (k := k) (rk := rk); [ exact Hfg | | ].
-    + intros q Hq. eapply field_typing_pw.
-      * apply (IH1 q ltac:(fsetdec) ((q ~ sch_mono (typ_Record R)) ++ E) p s G' eq_refl);
-          [ apply fv_open_fields; [ fsetdec | fsetdec ] | exact Hs | exact Hr ].
+    + intros q Hq. destruct (notin_with _ _ _ Hq) as [Hxl Hxp]. eapply field_typing_pw.
+      * apply (IH1 q Hxl ((q ~ sch_mono (typ_Record R)) ++ E) p s G' eq_refl);
+          [ apply fv_open_fields; [ exact P1 | auto ] | exact Hs | exact Hr ].
       * apply denv_eq_ext_drop; rewrite ?Ft, ?Fr; reflexivity.
-    + intros q Hq.
+    + intros q Hq. destruct (notin_with _ _ _ Hq) as [Hxl Hxp].
       eapply typing_sch_equiv_ctx;
-        [ apply (IH2 q ltac:(fsetdec) ((q ~ gen (E ++ (p ~ s) ++ G') (typ_Record R) k rk) ++ E) p s G' eq_refl);
-          [ apply fv_open_exp; [ fsetdec | fsetdec ] | exact Hs | exact Hr ]
+        [ apply (IH2 q Hxl ((q ~ gen (E ++ (p ~ s) ++ G') (typ_Record R) k rk) ++ E) p s G' eq_refl);
+          [ apply fv_open_exp; [ exact P2 | auto ] | exact Hs | exact Hr ]
         | apply ctx_equiv_cons; [ | apply ctx_equiv_refl ] ].
       apply gen_drop_equiv; assumption.
   - intros D G fs R Hf IH Hn Hnd. drop_goal. simpl in Hp.
@@ -200,15 +217,16 @@ Proof.
   - intros D G Hu. drop_goal. apply T_Unit. eapply uniq_remove_mid. exact Hu.
   - intros D G q Hu. drop_goal. apply T_Str. eapply uniq_remove_mid. exact Hu.
   - intros D G e1 e2 e3 T H1 IH1 H2 IH2 H3 IH3. drop_goal. simpl in Hp.
-    eapply T_If; [ eapply IH1 | eapply IH2 | eapply IH3 ]; try reflexivity; try assumption; fsetdec.
+    with_split Hp. destruct (notin_union_split _ _ _ P2) as [P2' P3].
+    eapply T_If; [ eapply IH1 | eapply IH2 | eapply IH3 ]; try reflexivity; assumption.
   - intros D G e A H IH Hsat. drop_goal. simpl in Hp.
     eapply T_ToFloat; [ eapply IH; try reflexivity; assumption | exact Hsat ].
-  - intros D G e1 o e2 A B R H1 IH1 H2 IH2 Hb. drop_goal. simpl in Hp.
-    eapply T_Bin; [ eapply IH1 | eapply IH2 | exact Hb ]; try reflexivity; try assumption; fsetdec.
-  - intros D G e1 l e2 P T R H1 IH1 H2 IH2. drop_goal. simpl in Hp.
-    eapply T_Spread; [ eapply IH1 | eapply IH2 ]; try reflexivity; try assumption; fsetdec.
-  - intros D G e1 l e2 T R H1 IH1 Hl H2 IH2. drop_goal. simpl in Hp.
-    eapply T_SpreadL; [ eapply IH1 | exact Hl | eapply IH2 ]; try reflexivity; try assumption; fsetdec.
+  - intros D G e1 o e2 A B R H1 IH1 H2 IH2 Hb. drop_goal. simpl in Hp. with_split Hp.
+    eapply T_Bin; [ eapply IH1 | eapply IH2 | exact Hb ]; try reflexivity; assumption.
+  - intros D G e1 l e2 P T R H1 IH1 H2 IH2. drop_goal. simpl in Hp. with_split Hp.
+    eapply T_Spread; [ eapply IH1 | eapply IH2 ]; try reflexivity; assumption.
+  - intros D G e1 l e2 T R H1 IH1 Hl H2 IH2. drop_goal. simpl in Hp. with_split Hp.
+    eapply T_SpreadL; [ eapply IH1 | exact Hl | eapply IH2 ]; try reflexivity; assumption.
   - intros D G e l R0 T R H IH Hrm. drop_goal. simpl in Hp.
     eapply T_Restrict; [ eapply IH; try reflexivity; assumption | exact Hrm ].
   - intros D G e B Hlc Hgd H IH. drop_goal. simpl in Hp.
@@ -218,20 +236,21 @@ Proof.
   - intros D G w tg e Ts Hlt H IH. drop_goal. simpl in Hp.
     eapply T_Con; [ exact Hlt | eapply IH; try reflexivity; assumption ].
   - (* T_Match *) intros L D G w Ts e ars T H IH Hwf Ha IHa Hd IHd. drop_goal. simpl in Hp.
+    with_split Hp.
     apply T_Match with (L := L `union` {{p}}) (w := w) (Ts := Ts); [ | exact Hwf | | ].
-    + eapply IH; try reflexivity; try assumption; fsetdec.
-    + intros tg b Hf x Hx.
+    + eapply IH; try reflexivity; assumption.
+    + intros tg b Hf x Hx. destruct (notin_with _ _ _ Hx) as [Hxl Hxp].
       pose proof (arms_find_fv _ _ _ Hf) as Hfv.
-      apply (IHa tg b Hf x ltac:(fsetdec) ((x ~ sch_mono (tag_payload w Ts tg)) ++ E) p s G' eq_refl);
-        [ apply fv_open_exp; [ fsetdec | fsetdec ] | exact Hs | exact Hr ].
+      apply (IHa tg b Hf x Hxl ((x ~ sch_mono (tag_payload w Ts tg)) ++ E) p s G' eq_refl);
+        [ apply fv_open_exp; [ intro Hin; apply P2; apply Hfv; exact Hin | auto ] | exact Hs | exact Hr ].
     + intros e0 Hd0.
       pose proof (arms_default_fv _ _ Hd0) as Hfv.
-      apply (IHd e0 Hd0 E p s G' eq_refl); [ fsetdec | exact Hs | exact Hr ].
+      apply (IHd e0 Hd0 E p s G' eq_refl); [ intro Hin; apply P2; apply Hfv; exact Hin | exact Hs | exact Hr ].
   - intros D G Hu. drop_goal. apply FT_nil. eapply uniq_remove_mid. exact Hu.
-  - intros D G l e T fs R H IH Hf IHf. drop_goal. simpl in Hp.
-    eapply FT_cons; [ eapply IH | eapply IHf ]; try reflexivity; try assumption; fsetdec.
-  - intros D G l e T fs R H IH Hf IHf. drop_goal. simpl in Hp.
-    eapply FT_meth; [ eapply IH | eapply IHf ]; try reflexivity; try assumption; fsetdec.
+  - intros D G l e T fs R H IH Hf IHf. drop_goal. simpl in Hp. with_split Hp.
+    eapply FT_cons; [ eapply IH | eapply IHf ]; try reflexivity; assumption.
+  - intros D G l e T fs R H IH Hf IHf. drop_goal. simpl in Hp. with_split Hp.
+    eapply FT_meth; [ eapply IH | eapply IHf ]; try reflexivity; assumption.
 Qed.
 
 Theorem typing_drop_closed : forall D E p s G e T,

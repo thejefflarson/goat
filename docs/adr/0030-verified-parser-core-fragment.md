@@ -183,8 +183,10 @@ list what each stage added; this one records the final claim.
   member that no mention links to the rest of its run is typed alone where `Den`
   places the whole least prefix as one `letrec` (`proofs/README.md`, the block
   bullet). The member's half of the equivalence is proved
-  (`group_member_apart`, `proofs/GoatGroupSplit.v`); the rest, the split/merge
-  lemma over the typing relation, is stated in the README and still open. It
+  (`group_member_apart`, `proofs/GoatGroupSplit.v`), and so are the premises of
+  the two groups (`group_split_premises`, `proofs/GoatGroupRestrict.v`); the
+  rest, the typing of the body through the rename and its converse, is stated
+  in the README and still open. It
   affects no theorem listed here: T1 is about `Den`'s own term, and the
   corpus reader already splits groups as the checker does.
 - **Decided: a forward mention across a value binding is out of scope for that
