@@ -74,6 +74,12 @@ impl Outside for Rest<'_> {
         self.with(store, |u| u.raise(span, failure));
     }
 
+    fn within_row_budget(&mut self, store: &mut Store, row: &Row) -> bool {
+        self.with(store, |u| {
+            u.spend_on_row(row, &Budget::for_unfolding()).is_some()
+        })
+    }
+
     fn entry_start(&mut self) -> usize {
         self.unifier.settled
     }
@@ -87,6 +93,11 @@ impl Outside for Rest<'_> {
         for raised in &mut unifier.raised[start..] {
             raised.element.get_or_insert((span, element));
         }
+    }
+
+    fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row) {
+        let span = self.span;
+        self.with(store, |u| u.unify_row(a, b, span, RowKind::Record));
     }
 
     fn escape(&mut self, store: &mut Store, a: &Ty, b: &Ty) {

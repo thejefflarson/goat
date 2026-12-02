@@ -315,6 +315,15 @@ impl Store {
     {
     }
 
+    /// Equal row kind tables give equal row sorts.
+    pub proof fn lemma_row_sorts_follow_row_kinds(&self, other: &Store, var: u32, h: Trail)
+        requires
+            self.row_kinds == other.row_kinds,
+        ensures
+            self.row_sort_at(var, h) == other.row_sort_at(var, h),
+    {
+    }
+
     /// Equal type tables read the same.
     pub proof fn lemma_typ_at_follows_subst(&self, other: &Store)
         requires
