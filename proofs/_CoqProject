@@ -193,3 +193,4 @@ GoatGroupWiden.v
 GoatGroupSorts.v
 GoatGroupJoint.v
 GoatGroupUnrename.v
+GoatGroupMerge.v
