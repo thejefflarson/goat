@@ -192,7 +192,7 @@ the owner confirmed on #454 that the shared receiver stays).
    only makes the checker reject more, as before. A literal whose recursive
    type holds an open row that must itself knot is refused by the algorithm
    (`DeepKnot`, counted by the differential test). The proofs do not contain a
-   derivation-level non-example of `lit.a()` where `b` needs `y`: refuting
-   `unroll_eq` between two receivers needs an inversion lemma for it that is
-   not proved. The differential test covers the rejection: both sides reject
-   that program.
+   derivation-level non-example of `lit.a()` where `b` needs `y`
+   until `shared_receiver_rejected` (`GoatMethods.v`), which refutes it with the
+   observations `unroll_eq` preserves (`GoatUnrollInv.v`). The differential test
+   also covers the rejection: both sides reject that program.

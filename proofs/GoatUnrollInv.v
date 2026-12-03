@@ -102,6 +102,15 @@ Proof.
   - rewrite A3. apply B3.
 Qed.
 
+Lemma obs_OL : forall T T', obs T T' -> forall l, OL l T <-> OL l T'.
+Proof. intros T T' H. exact (proj1 (proj2 H)). Qed.
+
+Lemma obs_OD : forall T T', obs T T' -> forall l, OD l T <-> OD l T'.
+Proof. intros T T' H. exact (proj2 (proj2 H)). Qed.
+
+Arguments obs_OL {T T'} _ _.
+Arguments obs_OD {T T'} _ _.
+
 (* ---- heads other than [mu] ---- *)
 
 Lemma OU_unit : OU typ_Unit.

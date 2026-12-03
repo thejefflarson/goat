@@ -33,6 +33,9 @@ Require Import Goat.GoatSubst.
 Require Import Goat.GoatSound.
 Require Import Goat.GoatRecTypes.
 Require Import Goat.GoatElab.
+Require Import Goat.GoatConv.
+Require Import Goat.GoatSpread.
+Require Import Goat.GoatUnrollInv.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 From Stdlib Require Import Lia.
@@ -577,4 +580,167 @@ Proof.
   intros D G fs T H Hm. destruct (rec_inv_ok _ _ _ _ H) as [R [Hft [[Hn | [Rt Hs]] [_ Hq]]]].
   - rewrite Hn in Hm. discriminate.
   - exists R, Rt. repeat split; assumption.
+Qed.
+
+(* ---- the shared receiver rejects a method that needs a field the use lacks ---- *)
+
+(* In goat source, with a = 0, b = 1, x = 4 and y = 5:
+
+     lit = {a: program(self) do self.x done, b: program(self) do self.y done}
+     {...lit, x: 1}.a()
+
+   Both methods take the one receiver (ADR 0034 decision 2).  [b] reads [y],
+   so the receiver has a [y] field, so [a] asks for a receiver with [y]; but
+   [{...lit, x: 1}] has the fields [a], [b] and [x] and no [y].  Elaborated,
+   every [self.f] is [(unfold self).f] and the call passes the receiver
+   folded.  No derivation exists, whatever middle types an [unroll_eq] goes
+   through: GoatUnrollInv.v reads a receiver's fields off a method's type. *)
+
+Definition l_sx : label := 4.
+Definition l_sy : label := 5.
+
+Definition sr_lit : exp :=
+  e_rec (fs_meth l_a (e_abs (e_proj (e_unfold (e_fvar_b 0)) l_sx))
+           (fs_meth l_b (e_abs (e_proj (e_unfold (e_fvar_b 0)) l_sy)) fs_nil)).
+
+Definition sr_obj : exp := e_spread sr_lit l_sx (e_num 1).
+
+Definition sr_call : exp := e_app (e_proj sr_obj l_a) (e_fold sr_obj).
+
+Lemma sy_ne_sx : l_sy <> l_sx. Proof. discriminate. Qed.
+Lemma sy_ne_a : l_sy <> l_a. Proof. discriminate. Qed.
+Lemma sy_ne_b : l_sy <> l_b. Proof. discriminate. Qed.
+Lemma a_ne_sx : l_a <> l_sx. Proof. discriminate. Qed.
+
+Lemma pi_ext_ne : forall l l' T R, l <> l' -> pi l (row_Ext l' T R) = pi l R.
+Proof. intros l l' T R H. cbn [pi]. apply Nat.eqb_neq in H. rewrite H. reflexivity. Qed.
+
+Lemma pi_maybe_ne : forall l l' P T R, l <> l' -> pi l (row_Maybe l' P T R) = pi l R.
+Proof. intros l l' P T R H. cbn [pi]. apply Nat.eqb_neq in H. rewrite H. reflexivity. Qed.
+
+(* A variable bound by a lambda has the lambda's type, up to conversion. *)
+Lemma bound_var_inv : forall D G0 G x T1 T,
+  typing D G0 (e_fvar_f x) T -> G0 = (x ~ sch_mono T1) ++ G -> teqD D T1 T.
+Proof.
+  intros D G0 G x T1 T H. remember (e_fvar_f x) as e0 eqn:He. revert G T1.
+  induction H; intros G' T1' HG; try discriminate He.
+  - inversion He; subst.
+    assert (Hb' : binds x (sch_mono T1') ((x ~ sch_mono T1') ++ G')) by (apply binds_cons_2; reflexivity).
+    rewrite (binds_unique _ _ _ _ _ H0 Hb' H) in H1.
+    rewrite (inst_mono_eq _ _ _ H1). apply teqD_refl.
+  - eapply teqD_trans; [ eapply IHtyping; eauto | assumption ].
+Qed.
+
+Lemma ft_meth_inv : forall D G l e fs R, field_typing D G (fs_meth l e fs) R ->
+  exists T R', R = row_Ext l T R' /\ typing D G e T /\ field_typing D G fs R'.
+Proof. intros D G l e fs R H. inversion H; subst. eauto. Qed.
+
+Lemma ft_nil_inv : forall D G R, field_typing D G fs_nil R -> R = row_Empty.
+Proof. intros D G R H. inversion H; subst. reflexivity. Qed.
+
+Lemma ms_meth_inv : forall Rs l e fs R, meths_shared Rs (fs_meth l e fs) R ->
+  exists T R' n Rr, R = row_Ext l T R' /\
+    unroll_eq n T (typ_Arrow (typ_Record Rs) Rr) /\ meths_shared Rs fs R'.
+Proof. intros Rs l e fs R H. inversion H; subst. eauto 8. Qed.
+
+(* The method [b] reads [y] off its receiver, so [b]'s type is a function of
+   a receiver with a [y] field. *)
+Lemma self_reads_y : forall D G T,
+  typing D G (e_abs (e_proj (e_unfold (e_fvar_b 0)) l_sy)) T -> OD l_sy T.
+Proof.
+  intros D G T H. destruct (abs_inv _ _ _ _ H) as (L & T1 & T2 & Hbody & Hq).
+  pick fresh x for L. specialize (Hbody x Fr).
+  change (open_exp_wrt_exp (e_proj (e_unfold (e_fvar_b 0)) l_sy) (e_fvar_f x))
+    with (e_proj (e_unfold (e_fvar_f x)) l_sy) in Hbody.
+  destruct (proj_inv _ _ _ _ _ Hbody) as (T0 & R0 & Hu & _).
+  destruct (unfold_inv _ _ _ _ Hu) as (B & _ & _ & Hv & Hopen).
+  pose proof (bound_var_inv _ _ _ _ _ _ Hv eq_refl) as Hvar.
+  apply (obs_OD (obs_teqD _ _ _ Hq) l_sy). rewrite OD_arrow.
+  apply (obs_OL (obs_teqD _ _ _ Hvar) l_sy).
+  apply (obs_OL (obs_unfold B) l_sy).
+  apply (obs_OL (obs_teqD _ _ _ Hopen) l_sy).
+  rewrite OL_record. left. reflexivity.
+Qed.
+
+(* The literal's [a] method has a type that is a function of a receiver with
+   a [y] field, because [b] shares its receiver. *)
+Lemma sr_lit_inv : forall D G T, typing D G sr_lit T ->
+  exists Ta Tb, teqD D (typ_Record (row_Ext l_a Ta (row_Ext l_b Tb row_Empty))) T /\
+    OD l_sy Ta.
+Proof.
+  intros D G T H. unfold sr_lit in H.
+  destruct (rec_inv_ok _ _ _ _ H) as (R & Hft & [Hn | [Rt Hs]] & _ & Hq).
+  - discriminate Hn.
+  - destruct (ft_meth_inv _ _ _ _ _ _ Hft) as (Ta & R1 & -> & _ & Hft1).
+    destruct (ft_meth_inv _ _ _ _ _ _ Hft1) as (Tb & R2 & -> & Htb & Hft2).
+    rewrite (ft_nil_inv _ _ _ Hft2) in *.
+    destruct (ms_meth_inv _ _ _ _ _ Hs) as (Ta' & R1' & na & Ra & E1 & Hua & Hs1).
+    injection E1 as <- <-.
+    destruct (ms_meth_inv _ _ _ _ _ Hs1) as (Tb' & R2' & nb & Rb & E2 & Hub & _).
+    injection E2 as <- _.
+    exists Ta, Tb. split; [ exact Hq | ].
+    apply (obs_OD (unroll_eq_obs _ _ _ Hua) l_sy). rewrite OD_arrow.
+    pose proof (self_reads_y _ _ _ Htb) as Hy.
+    apply (obs_OD (unroll_eq_obs _ _ _ Hub) l_sy) in Hy. rewrite OD_arrow in Hy.
+    exact Hy.
+Qed.
+
+(* What the spread's type says, whichever of its two rules typed it. *)
+Lemma sr_obj_inv : forall D G T, typing D G sr_obj T ->
+  exists (T0 : typ) (R' : row) (Ta Tb T1 : typ) (rest : list typ),
+    teqD D (typ_Record (row_Ext l_sx T0 R')) T /\ OD l_sy Ta /\ ~ rpres l_sy R' /\
+    pi l_a R' = T1 :: rest /\ teqD D T1 Ta.
+Proof.
+  intros D G T H. destruct (spread_inv _ _ _ _ _ _ H) as (T0 & R' & _ & Hq & Hs).
+  assert (Hl : exists R'' : row, typing D G sr_lit (typ_Record R'') /\
+                 (R'' = R' \/ exists P : typ, R'' = row_Maybe l_sx P T0 R')).
+  { destruct Hs as [[P Hp] | [Hp _]];
+      [ exists (row_Maybe l_sx P T0 R') | exists R' ]; split; try assumption;
+      [ right; exists P; reflexivity | left; reflexivity ]. }
+  destruct Hl as (R'' & Hl & Hr).
+  destruct (sr_lit_inv _ _ _ Hl) as (Ta & Tb & Hlit & Hod).
+  pose proof (teqD_sym _ _ _ Hlit) as Hlit'.
+  destruct (teqD_Record_pi _ _ _ _ _ Hlit') as (T1 & rest & Hpi & Ht1).
+  exists T0, R', Ta, Tb, T1, rest. repeat split; try assumption.
+  - intros Hp. assert (Hp'' : rpres l_sy R'').
+    { destruct Hr as [-> | [P ->]]; [ exact Hp | apply or_intror; exact Hp ]. }
+    assert (HL : OL l_sy (typ_Record R'')) by (rewrite OL_record; exact Hp'').
+    apply (obs_OL (obs_teqD _ _ _ Hlit') l_sy) in HL. rewrite OL_record in HL.
+    destruct HL as [E | [E | []]]; [ exact (sy_ne_a E) | exact (sy_ne_b E) ].
+  - destruct Hr as [-> | [P ->]]; [ exact Hpi | ].
+    rewrite (pi_maybe_ne _ _ _ _ _ a_ne_sx) in Hpi. exact Hpi.
+Qed.
+
+(* The method's receiver has a [y] field. *)
+Lemma sr_obj_method_reads_y : forall D G T0 R0,
+  typing D G sr_obj (typ_Record (row_Ext l_a T0 R0)) -> OD l_sy T0.
+Proof.
+  intros D G T0 R0 H.
+  destruct (sr_obj_inv _ _ _ H) as (T0' & R' & Ta & Tb & T1 & rest & Hq & Hod & _ & Hpi & Ht1).
+  destruct (teqD_Record_pi _ _ _ _ _ Hq) as (T2 & rest2 & Hpi2 & Ht2).
+  rewrite (pi_ext_ne _ _ _ _ a_ne_sx), Hpi in Hpi2. injection Hpi2 as <- _.
+  apply (obs_OD (obs_trans _ _ _ (obs_sym _ _ (obs_teqD _ _ _ Ht1)) (obs_teqD _ _ _ Ht2)) l_sy).
+  exact Hod.
+Qed.
+
+(* The spread has no [y] field. *)
+Lemma sr_obj_lacks_y : forall D G T, typing D G sr_obj T -> ~ OL l_sy T.
+Proof.
+  intros D G T H HL.
+  destruct (sr_obj_inv _ _ _ H) as (T0 & R' & _ & _ & _ & _ & Hq & _ & Hn & _).
+  apply (obs_OL (obs_teqD _ _ _ Hq) l_sy) in HL. rewrite OL_record in HL.
+  destruct HL as [E | HL]; [ exact (sy_ne_sx E) | exact (Hn HL) ].
+Qed.
+
+Theorem shared_receiver_rejected : forall D G, ~ exists T, typing D G sr_call T.
+Proof.
+  intros D G [T H]. destruct (app_inv _ _ _ _ _ H) as (A & B & H1 & H2 & _).
+  destruct (proj_inv _ _ _ _ _ H1) as (T0 & R0 & Hobj & Harr).
+  pose proof (sr_obj_method_reads_y _ _ _ _ Hobj) as Hy.
+  apply (obs_OD (obs_teqD _ _ _ Harr) l_sy) in Hy. rewrite OD_arrow in Hy.
+  destruct (fold_inv _ _ _ _ H2) as (Bf & Hmu & _ & _ & Hobj2).
+  apply (sr_obj_lacks_y _ _ _ Hobj2).
+  apply (obs_OL (obs_unfold Bf) l_sy).
+  apply (obs_OL (obs_teqD _ _ _ Hmu) l_sy).
+  exact (Hy).
 Qed.
