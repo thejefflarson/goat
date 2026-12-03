@@ -209,6 +209,7 @@ fn has_label(set: &BTreeSet<String>, label: &String) -> (r: bool)
 
 /// The labels of `set`, if any, together with `label`.
 #[verifier::external_body]
+#[allow(clippy::ptr_arg)]
 fn with_label(set: Option<&BTreeSet<String>>, label: &String) -> (r: BTreeSet<String>)
     ensures
         forall|l: String|

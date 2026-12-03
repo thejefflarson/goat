@@ -1525,6 +1525,7 @@ fn copy_row(r: &Row) -> (c: Row)
 
 /// A row that reads as `r`, with the entry kept.
 #[verifier::external_body]
+#[allow(clippy::ptr_arg)]
 fn kept_entry(label: &String, field: &Ty, method: &Ty, at: &Origin, rest: Row) -> (r: Row)
     ensures
         rw_of(r) == Rw::Ext(
@@ -1546,6 +1547,7 @@ fn kept_entry(label: &String, field: &Ty, method: &Ty, at: &Origin, rest: Row) -
 /// The row a row variable is bound to when `surface` grows it: the new entry's field and flag
 /// are the variables `first` and `first + 2`, and what follows is the row variable `first + 1`.
 #[verifier::external_body]
+#[allow(clippy::ptr_arg)]
 fn grown_row(label: &String, first: TypeVar) -> (r: Row)
     requires
         first + 2 < u32::MAX,
@@ -3853,6 +3855,7 @@ proof fn lemma_rfind_of_res_eq(s: &Store, r1: Rw, r2: Rw, l: Seq<char>, k: nat)
 /// with the entry, on three fresh ids (the field, what follows, the flag), and the variable
 /// that follows lacks what the grown one lacks and `label`. Any other row, or one that is too
 /// long or too near the end of the ids, leaves the store as it was and gives `None`.
+#[allow(clippy::question_mark)]
 fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, depth: u32) -> (r:
     Option<(Ty, Ty, Row)>)
     requires
@@ -4058,6 +4061,7 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
 /// row variable with no kinds and no lacks takes the other row, and anything else (a field
 /// of uncertain presence, two labels that differ, a closed end against an entry) is handed
 /// to `Unifier::unify_row` from that pair on.
+#[verifier::rlimit(100)]
 fn unify_rows<O: Outside>(
     s: &mut Store,
     out: &mut O,
@@ -4304,8 +4308,160 @@ fn unify_rows<O: Outside>(
             Row::Extend { label: l2, field: f2, method: m2, at: at2, rest: r2 },
         ) => {
             if !same_label(l1, l2) {
-                out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false, rec: false };
+                let (fa, ma, na): (&Ty, &Ty, &Row) = (f1, m1, r1);
+                proof {
+                    assert(rw_of(*a_ref) == Rw::Ext(
+                        l1@,
+                        Box::new(typ_of(*fa)),
+                        Box::new(typ_of(*ma)),
+                        Box::new(rw_of(*na)),
+                    ));
+                    assert(rw_of(*b_ref) == Rw::Ext(
+                        l2@,
+                        Box::new(typ_of(**f2)),
+                        Box::new(typ_of(**m2)),
+                        Box::new(rw_of(**r2)),
+                    ));
+                    assert forall|sg: Subst| respects(sg, &s0) implies !unifies_rw(
+                        sg,
+                        rw_of(*ra),
+                        rw_of(*rb),
+                    ) by {
+                        assert(apply_rw(sg, rw_of(*a_ref)) is Ext);
+                        assert(apply_rw(sg, rw_of(*b_ref)) is Ext);
+                        assert(apply_rw(sg, rw_of(*a_ref))->Ext_0 == l1@);
+                        assert(apply_rw(sg, rw_of(*b_ref))->Ext_0 == l2@);
+                    }
+                }
+                if !out.within_row_budget(s, b_ref) {
+                    out.too_complex(s);
+                    return Run { clean: false, plain: true, refuted: false, rec: false };
+                }
+                let ghost ea = out.assumed();
+                let (fb, mb, b_rest): (Ty, Ty, Row) = match surface(
+                    s,
+                    out,
+                    l1,
+                    b_ref,
+                    ROW_SPINE,
+                ) {
+                    None => {
+                        out.escape_row(s, ra, rb, variant);
+                        return Run { clean: false, plain: false, refuted: false, rec: false };
+                    },
+                    Some(found) => found,
+                };
+                let ghost ss = *s;
+                proof {
+                    lemma_typ_below_mono(typ_of(*fa), s0.limit(), ss.limit());
+                    lemma_typ_below_mono(typ_of(*ma), s0.limit(), ss.limit());
+                    lemma_rw_below_mono(rw_of(*na), s0.limit(), ss.limit());
+                }
+                let first = out.entry_start();
+                let e = unify_flag(s, out, l1.as_str(), ma, &mb);
+                if !e.plain {
+                    proof {
+                        lemma_rw_below_mono(rw_of(*ra), s0.limit(), s.limit());
+                        lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
+                    }
+                    out.escape_row(s, ra, rb, variant);
+                    return Run { clean: false, plain: false, refuted: false, rec: false };
+                }
+                let ghost s1 = *s;
+                proof {
+                    lemma_typ_below_mono(typ_of(*fa), ss.limit(), s1.limit());
+                    lemma_typ_below_mono(typ_of(fb), ss.limit(), s1.limit());
+                }
+                let c = unify_plain(s, out, fa, &fb, fuel - 1);
+                let ghost ec = out.assumed();
+                out.entry_done(first, at1, &Origin(None));
+                let ghost s2 = *s;
+                proof {
+                    lemma_rw_below_mono(rw_of(*na), ss.limit(), s2.limit());
+                    lemma_rw_below_mono(rw_of(b_rest), ss.limit(), s2.limit());
+                }
+                let d = unify_rows(s, out, na, &b_rest, variant, fuel, spine - 1);
+                proof {
+                    if c.plain && d.plain {
+                        lemma_good_trans(&s0, &ss, &s1);
+                        lemma_good_trans(&s0, &s1, &s2);
+                        lemma_good_trans(&s0, &s2, s);
+                        if fin(&s0) {
+                            assert(fin(&ss));
+                            assert(fin(&s1));
+                            assert(fin(&s2));
+                        }
+                        if e.clean && c.clean && d.clean {
+                            let ed = out.assumed();
+                            assert forall|sf: Store, n: nat|
+                                extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv_rw(
+                                &sf,
+                                rw_of(*ra),
+                                rw_of(*rb),
+                                n,
+                            ) && hyp(&sf, ed, n) by {
+                                reveal_with_fuel(eqv_rw, 2);
+                                lemma_extends_trans(&ss, &s1, &sf);
+                                lemma_extends_trans(&s1, s, &sf);
+                                lemma_extends_trans(&s2, s, &sf);
+                                lemma_extends_trans(&ss, s, &sf);
+                                lemma_extends_trans(&s0, &ss, &sf);
+                                lemma_extends_trans(&s0, s, &sf);
+                                lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(mb), n);
+                                lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(fb), n);
+                                lemma_gives_rw_use(
+                                    s,
+                                    &sf,
+                                    ec,
+                                    ed,
+                                    rw_of(*na),
+                                    rw_of(b_rest),
+                                    n,
+                                );
+                                if n > 0 {
+                                    let m = (n - 1) as nat;
+                                    lemma_hyp_mono(&sf, ea, m);
+                                    lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(mb), m);
+                                    lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(fb), m);
+                                    lemma_gives_rw_use(
+                                        s,
+                                        &sf,
+                                        ec,
+                                        ed,
+                                        rw_of(*na),
+                                        rw_of(b_rest),
+                                        m,
+                                    );
+                                    lemma_rres_ext(&s0, &sf, rw_of(*ra), rw_of(*a_ref));
+                                    lemma_rres_ext(&s0, &sf, rw_of(*rb), rw_of(*b_ref));
+                                    lemma_rres_of_stuck(&sf, rw_of(*a_ref));
+                                    lemma_rres_of_stuck(&sf, rw_of(*b_ref));
+                                    let k = choose|k: nat|
+                                        rfind_k(&ss, rw_of(*b_ref), l1@, k) == Some(
+                                            (typ_of(fb), typ_of(mb), rw_of(b_rest)),
+                                        );
+                                    lemma_rfind_ext(&ss, &sf, rw_of(*b_ref), l1@, k);
+                                    lemma_rfind_of_res_eq(&sf, rw_of(*rb), rw_of(*b_ref), l1@, k);
+                                    assert(eqv_swap(
+                                        &sf,
+                                        l1@,
+                                        typ_of(*fa),
+                                        typ_of(*ma),
+                                        rw_of(*na),
+                                        rw_of(*rb),
+                                        m,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                return Run {
+                    clean: e.clean && c.clean && d.clean,
+                    plain: c.plain && d.plain,
+                    refuted: e.refuted || c.refuted || d.refuted,
+                    rec: c.rec || d.rec,
+                };
             }
             let (fa, fb): (&Ty, &Ty) = (f1, f2);
             let (ma, mb): (&Ty, &Ty) = (m1, m2);
