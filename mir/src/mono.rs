@@ -97,9 +97,15 @@ fn lower(checked: &Checked, profile: Profile, max_steps: usize) -> Result<Progra
             .map(|s| (s.expr, s.binding.clone()))
             .collect();
     }
-    // A pointer root is dropped after it is computed (see `rc::insert_rc`), so
-    // it cannot end in a tail call; a string root is handed to the host.
-    let mut body = m.expr(&mut cx, &checked.root, !ret.is_discarded_root());
+    // A string root is handed to the host. Any other pointer root is shown by
+    // its derived printer, exactly as `print` would, so it is not a tail call.
+    let shows_root = checked.interactive.is_none() && ret.is_discarded_root();
+    let mut body = m.expr(&mut cx, &checked.root, !shows_root);
+    if shows_root {
+        let print = m.print_fn(&root_ty);
+        body = Expr::CallDirect(print, vec![body]);
+        ret = MTy::Unit;
+    }
     let interactive = if let Some(names) = &names {
         let model = reload::model_ty(&root_ty);
         let built = reload::Gen::build(&mut m, names, &model, &mut cx);

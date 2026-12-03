@@ -85,6 +85,7 @@ GoatCompletePoly.v
 GoatCompletePolyConv.v
 GoatCompleteHeld.v
 GoatElabConverse.v
+GoatUnrollInv.v
 GoatMethods.v
 GoatGrammar.v
 GoatPeg.v

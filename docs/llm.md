@@ -45,9 +45,9 @@ hoc with `/usr/bin/codesign`; a run-once program refuses `.app`, and so does any
 non-macOS host.
 
 The program's result is its **final expression**. The runtime prints that value
-when it is a number or a boolean. (A record, list or function result prints
-nothing yet — end a program on a number or boolean, or call `print`, to see
-output.)
+whatever its type, the same way `print` would: a number, boolean, string, tag,
+record, list or function. A final `Unit` (a call to `print`, a loop) prints
+nothing extra.
 
 ## What runs today
 
@@ -64,8 +64,9 @@ print(-n);          # -4
 print(1 < 2)        # true — comparisons: <  <=  >  >=  give a boolean
 ```
 
-Arithmetic is `+ - * /`. `true` and `false` are booleans. `print` shows any
-value and returns it.
+Arithmetic is `+ - * /`. `true` and `false` are booleans. `print` is built in:
+the one function that works on every type, which a goat program cannot define
+itself. It shows its argument and returns `Unit`.
 
 Whole numbers have their own type, `Int`. `a // b` divides and rounds down,
 `a % b` is the remainder (it takes the sign of `b`), and `round`, `floor`,
@@ -733,8 +734,8 @@ sum(change_each([1, 2, 3], triple)) / 3
 
 ## Checklist before handing goat back
 
-- The program ends on a **number or boolean** expression (so it prints), or
-  calls `print`.
+- The program's **final expression** prints, whatever its type; use `print`
+  for anything shown along the way. `print` returns `Unit`, not its argument.
 - Repeat with `repeat`, `for` or recursion; there is no `while`.
 - Take a variant or list apart with `match`; a `match` over numbers or strings
   needs an `else`.

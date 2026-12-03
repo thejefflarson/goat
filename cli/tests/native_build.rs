@@ -96,6 +96,27 @@ fn a_binary_prints_to_stdout() {
 }
 
 #[test]
+fn a_binary_prints_a_final_value_of_any_type_like_print() {
+    needs_clang!();
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        ("{a: 1, b: true}", "{a: 1, b: true}\n"),
+        ("[1, 2, 3]", "[1, 2, 3]\n"),
+        ("\"hello\"", "hello\n"),
+        ("tag Hit(Number)\nHit(2)", "Hit(2)\n"),
+        ("program(x) do x done", "<function>\n"),
+        ("print(1)", "1\n"),
+    ];
+    for (i, (source, expected)) in cases.into_iter().enumerate() {
+        let exe = build_native(dir.path(), &format!("final{i}"), source)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let ran = Command::new(exe).output().unwrap();
+        assert!(ran.status.success());
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), expected, "{source}");
+    }
+}
+
+#[test]
 fn a_trap_prints_goat_runs_message_and_exits_non_zero() {
     needs_clang!();
     let dir = tempfile::tempdir().unwrap();

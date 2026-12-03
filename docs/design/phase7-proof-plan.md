@@ -2783,8 +2783,10 @@ and `qtyping_atyping` discharges it. `atyping` and `ctypingQ` gain no rule: noth
 falls.** Every object literal `typing` accepts has a method type that goes through `mu`, which `PQ` excludes, so all of
 them belong to statement B (`fold`, `unfold`, `mu`, the knot-tying unifier, `tie_obj` against `meths_shared`). Not
 proved: that two `pf` types that are `unroll_eq` are `teq`, which would make `meths_flat` the same premise as
-`meths_shared` on the fragment (it needs the inversion lemma ADR 0034's proof addendum names, with a depth or
-bisimulation argument through `mu`). No W gap: W is not asked anything inside the fragment. Size: 129 lines in the
+`meths_shared` on the fragment. `GoatUnrollInv.v` (#608) does not give it: it characterizes `unroll_eq` by three
+observations it preserves (`OU`, `OL l`, `OD l`; `unroll_eq_obs`, with `req_pres` and `obs_teqD`), which separate
+types by which fields a receiver has but do not recover `teq`. It does prove the non-derivation of
+`{...lit, x: 1}.a()` where `b` needs `y` (`shared_receiver_rejected`, `GoatMethods.v`). No W gap: W is not asked anything inside the fragment. Size: 129 lines in the
 new file, about 15 in the two extended ones. The headline list stays at 34.
 
 *As built (stage 7.10c; `GoatInfer.v`, `GoatInferUnify.v`, `GoatCompleteBind.v`, `GoatCompleteBindRow.v`,
