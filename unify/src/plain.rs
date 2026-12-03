@@ -289,22 +289,42 @@ pub open spec fn kept(s: &Store, h: Rw) -> Rw {
     }
 }
 
+/// The entry of uncertain presence `h` reads as absent: its presence is `Bool`.
+pub open spec fn gone(s: &Store, h: Rw) -> bool {
+    match h {
+        Rw::Maybe(_, p, _, _, _) => res(s, *p) == Some(Typ::Bool),
+        _ => false,
+    }
+}
+
+/// The row behind the first entry of `h`.
+pub open spec fn rest_of(h: Rw) -> Rw {
+    match h {
+        Rw::Ext(_, _, _, r) => *r,
+        Rw::Maybe(_, _, _, _, r) => *r,
+        _ => Rw::Empty,
+    }
+}
+
 /// The two rows, read through the substitution of row variables, are equal up to `req` of
 /// `GoatDefs.v` (`req_head` and `req_swap`, with the symmetry and transitivity they close
-/// under). An entry of uncertain presence whose presence reads as present is the extension it
-/// stands for; one that does not is an entry of its own, equal to an entry of uncertain
-/// presence with the same label when the presences read the same, the fields and flags are
-/// equal and the rows behind them are. Two extensions with one label read as the same entry
-/// when their fields do and the rows behind them are equal (`req_head`). Two extensions with
-/// different labels are equal when the label of one is in the other row, ahead of which only
-/// entries with other labels stand, and the field and the rows without that entry are equal:
-/// the entries ahead are moved past it by `req_swap`. A row that is not an extension, or
-/// meets one that is not, is equal only to itself, so an unbound row variable equals only
-/// itself. Each entry takes a level, as each constructor does.
+/// under). An entry of uncertain presence whose presence reads as absent is dropped, and the
+/// drop takes a level, as every entry does; the entry on the left goes first. One whose presence
+/// reads as present is the extension it stands for; one whose presence reads as neither is an
+/// entry of its own, equal to an entry of uncertain presence with the same label when the
+/// presences read the same, the fields and flags are equal and the rows behind them are. Two
+/// extensions with one label read as the same entry when their fields do and the rows behind
+/// them are equal (`req_head`). Two extensions with different labels are equal when the label
+/// of one is in the other row, ahead of which only entries with other labels stand, and the
+/// field and the rows without that entry are equal: the entries ahead are moved past it by
+/// `req_swap`. A row that is not an extension, or meets one that is not, is equal only to
+/// itself, so an unbound row variable equals only itself. Each entry takes a level, as each
+/// constructor does.
 ///
-/// An entry whose presence reads as absent is compared like any entry of uncertain presence,
-/// not dropped: the rows `unify_rows` equates never leave one in the final store, because a
-/// pair that would bind a presence to absent leaves the fragment.
+/// Charging a level per dropped entry keeps `lemma_eqv_rw_ext` at a fixed depth: the two
+/// entries of a pair that was equal while its presence was open are both dropped once the
+/// presence reads as absent, which costs two levels where the pair cost one, and the rows behind
+/// them were equal one level deeper than they are asked to be.
 pub open spec fn eqv_rw(s: &Store, ra: Rw, rb: Rw, n: nat) -> bool
     decreases n, 2nat,
 {
@@ -312,32 +332,38 @@ pub open spec fn eqv_rw(s: &Store, ra: Rw, rb: Rw, n: nat) -> bool
         true
     } else {
         match (rres(s, ra), rres(s, rb)) {
-            (Some(x), Some(y)) => match (kept(s, x), kept(s, y)) {
-                (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
-                    if l1 == l2 {
-                        eqv(s, *t, *u, (n - 1) as nat) && eqv(s, *m1, *m2, (n - 1) as nat)
-                            && eqv_rw(s, *r1, *r2, (n - 1) as nat)
-                    } else {
-                        eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) || eqv_swap(
+            (Some(x), Some(y)) => if gone(s, x) {
+                eqv_rw(s, rest_of(x), rb, (n - 1) as nat)
+            } else if gone(s, y) {
+                eqv_rw(s, ra, rest_of(y), (n - 1) as nat)
+            } else {
+                match (kept(s, x), kept(s, y)) {
+                    (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                        if l1 == l2 {
+                            eqv(s, *t, *u, (n - 1) as nat) && eqv(s, *m1, *m2, (n - 1) as nat)
+                                && eqv_rw(s, *r1, *r2, (n - 1) as nat)
+                        } else {
+                            eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) || eqv_swap(
+                                s,
+                                l2,
+                                *u,
+                                *m2,
+                                *r2,
+                                ra,
+                                (n - 1) as nat,
+                            )
+                        }
+                    },
+                    (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) if l1 == l2 => {
+                        res(s, *p1) == res(s, *p2) && eqv(s, *t, *u, (n - 1) as nat) && eqv(
                             s,
-                            l2,
-                            *u,
+                            *m1,
                             *m2,
-                            *r2,
-                            ra,
                             (n - 1) as nat,
-                        )
-                    }
-                },
-                (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) if l1 == l2 => {
-                    res(s, *p1) == res(s, *p2) && eqv(s, *t, *u, (n - 1) as nat) && eqv(
-                        s,
-                        *m1,
-                        *m2,
-                        (n - 1) as nat,
-                    ) && eqv_rw(s, *r1, *r2, (n - 1) as nat)
-                },
-                (kx, ky) => kx == ky,
+                        ) && eqv_rw(s, *r1, *r2, (n - 1) as nat)
+                    },
+                    (kx, ky) => kx == ky,
+                }
             },
             _ => true,
         }
@@ -729,19 +755,45 @@ proof fn lemma_eqv_rw_of_res_eq(s: &Store, ra: Rw, rb: Rw, n: nat)
     reveal_with_fuel(eqv_rw, 2);
     if n > 0 {
         if let Some(x) = rres(s, ra) {
-            match kept(s, x) {
-                Rw::Ext(_, t, m, rest) => {
-                    lemma_eqv_refl(s, *t, (n - 1) as nat);
-                    lemma_eqv_refl(s, *m, (n - 1) as nat);
-                    lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
-                },
-                Rw::Maybe(_, _, t, m, rest) => {
-                    lemma_eqv_refl(s, *t, (n - 1) as nat);
-                    lemma_eqv_refl(s, *m, (n - 1) as nat);
-                    lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
-                },
-                _ => {},
+            if gone(s, x) {
+                if n > 1 {
+                    lemma_drop_right(s, rest_of(x), rb, (n - 1) as nat);
+                    lemma_eqv_rw_refl(s, rest_of(x), (n - 2) as nat);
+                }
+            } else {
+                match kept(s, x) {
+                    Rw::Ext(_, t, m, rest) => {
+                        lemma_eqv_refl(s, *t, (n - 1) as nat);
+                        lemma_eqv_refl(s, *m, (n - 1) as nat);
+                        lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
+                    },
+                    Rw::Maybe(_, _, t, m, rest) => {
+                        lemma_eqv_refl(s, *t, (n - 1) as nat);
+                        lemma_eqv_refl(s, *m, (n - 1) as nat);
+                        lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
+                    },
+                    _ => {},
+                }
             }
+        }
+    }
+}
+
+/// Dropping the absent entry at the head of the right row takes one level, whatever the left
+/// row is.
+proof fn lemma_drop_right(s: &Store, ra: Rw, rb: Rw, n: nat)
+    requires
+        n > 0,
+        rres(s, rb) is Some,
+        gone(s, rres(s, rb)->Some_0),
+    ensures
+        eqv_rw(s, ra, rb, n) == eqv_rw(s, ra, rest_of(rres(s, rb)->Some_0), (n - 1) as nat),
+    decreases n,
+{
+    reveal_with_fuel(eqv_rw, 2);
+    if let Some(x) = rres(s, ra) {
+        if gone(s, x) && n > 1 {
+            lemma_drop_right(s, rest_of(x), rb, (n - 1) as nat);
         }
     }
 }
@@ -770,22 +822,29 @@ proof fn lemma_eqv_rw_sym(s: &Store, ra: Rw, rb: Rw, n: nat)
     reveal_with_fuel(eqv_rw, 2);
     if n > 0 {
         if let (Some(x), Some(y)) = (rres(s, ra), rres(s, rb)) {
-            match (kept(s, x), kept(s, y)) {
-                (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
-                    if l1 == l2 {
-                        lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
-                        lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
-                        lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
-                    }
-                },
-                (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
-                    if l1 == l2 {
-                        lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
-                        lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
-                        lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
-                    }
-                },
-                _ => {},
+            if gone(s, x) {
+                lemma_eqv_rw_sym(s, rest_of(x), rb, (n - 1) as nat);
+                lemma_drop_right(s, rb, ra, n);
+            } else if gone(s, y) {
+                lemma_eqv_rw_sym(s, ra, rest_of(y), (n - 1) as nat);
+            } else {
+                match (kept(s, x), kept(s, y)) {
+                    (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                        if l1 == l2 {
+                            lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
+                            lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
+                            lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
+                        }
+                    },
+                    (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
+                        if l1 == l2 {
+                            lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
+                            lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
+                            lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
+                        }
+                    },
+                    _ => {},
+                }
             }
         }
     }
@@ -898,28 +957,34 @@ proof fn lemma_eqv_rw_mono(s: &Store, ra: Rw, rb: Rw, n: nat)
     reveal_with_fuel(eqv_rw, 2);
     if n > 0 {
         if let (Some(x), Some(y)) = (rres(s, ra), rres(s, rb)) {
-            match (kept(s, x), kept(s, y)) {
-                (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
-                    if l1 == l2 {
-                        lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
-                        lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
-                        lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
-                    } else {
-                        if eqv_swap(s, l1, *t, *m1, *r1, rb, n) {
-                            lemma_eqv_swap_mono(s, l1, *t, *m1, *r1, rb, (n - 1) as nat);
+            if gone(s, x) {
+                lemma_eqv_rw_mono(s, rest_of(x), rb, (n - 1) as nat);
+            } else if gone(s, y) {
+                lemma_eqv_rw_mono(s, ra, rest_of(y), (n - 1) as nat);
+            } else {
+                match (kept(s, x), kept(s, y)) {
+                    (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                        if l1 == l2 {
+                            lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
+                            lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
+                            lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
                         } else {
-                            lemma_eqv_swap_mono(s, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                            if eqv_swap(s, l1, *t, *m1, *r1, rb, n) {
+                                lemma_eqv_swap_mono(s, l1, *t, *m1, *r1, rb, (n - 1) as nat);
+                            } else {
+                                lemma_eqv_swap_mono(s, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                            }
                         }
-                    }
-                },
-                (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
-                    if l1 == l2 {
-                        lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
-                        lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
-                        lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
-                    }
-                },
-                _ => {},
+                    },
+                    (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
+                        if l1 == l2 {
+                            lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
+                            lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
+                            lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
+                        }
+                    },
+                    _ => {},
+                }
             }
         }
     }
@@ -1014,6 +1079,20 @@ proof fn lemma_pres_same_ext(s: &Store, s2: &Store, p1: Typ, p2: Typ)
     }
 }
 
+/// A presence that reads as absent in `s` reads so in a store that extends it.
+proof fn lemma_gone_ext(s: &Store, s2: &Store, h: Rw)
+    requires
+        extends(s, s2),
+        gone(s, h),
+    ensures
+        gone(s2, h),
+{
+    if let Rw::Maybe(_, p, _, _, _) = h {
+        lemma_res_ext(s, s2, *p, Typ::Bool);
+        lemma_res_of_stuck(s2, Typ::Bool);
+    }
+}
+
 proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
     requires
         extends(s, s2),
@@ -1030,7 +1109,16 @@ proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
                 lemma_rres_ext(s, s2, rb, hb);
                 lemma_rres_stuck(s, ra, ha);
                 lemma_rres_stuck(s, rb, hb);
-                if let Rw::Var(x) = ha {
+                if gone(s, ha) {
+                    lemma_rres_of_stuck(s2, ha);
+                    lemma_gone_ext(s, s2, ha);
+                    lemma_eqv_rw_ext(s, s2, rest_of(ha), rb, (n - 1) as nat);
+                } else if gone(s, hb) {
+                    lemma_rres_of_stuck(s2, hb);
+                    lemma_gone_ext(s, s2, hb);
+                    lemma_eqv_rw_ext(s, s2, ra, rest_of(hb), (n - 1) as nat);
+                    lemma_drop_right(s2, ra, rb, n);
+                } else if let Rw::Var(x) = ha {
                     assert(hb == ha);
                     lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
                 } else if let Rw::Var(y) = hb {
@@ -1038,42 +1126,48 @@ proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
                 } else {
                     lemma_rres_of_stuck(s2, ha);
                     lemma_rres_of_stuck(s2, hb);
-                    if let Rw::Maybe(_, p, _, _, _) = ha {
-                        if pres_in(s, *p) {
-                            lemma_pres_in_ext(s, s2, *p);
-                        }
-                    }
-                    if let Rw::Maybe(_, p, _, _, _) = hb {
-                        if pres_in(s, *p) {
-                            lemma_pres_in_ext(s, s2, *p);
-                        }
-                    }
-                    match (kept(s, ha), kept(s, hb)) {
-                        (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
-                            if l1 == l2 {
-                                lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
-                                lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
-                                lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
-                            } else if eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) {
-                                lemma_eqv_swap_ext(s, s2, l1, *t, *m1, *r1, rb, (n - 1) as nat);
-                            } else {
-                                lemma_eqv_swap_ext(s, s2, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                    {
+                        if let Rw::Maybe(_, p, _, _, _) = ha {
+                            if pres_in(s, *p) {
+                                lemma_pres_in_ext(s, s2, *p);
                             }
-                        },
-                        (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
-                            if l1 == l2 {
-                                lemma_pres_same_ext(s, s2, *p1, *p2);
-                                lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
-                                lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
-                                lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
-                            } else {
+                        }
+                        if let Rw::Maybe(_, p, _, _, _) = hb {
+                            if pres_in(s, *p) {
+                                lemma_pres_in_ext(s, s2, *p);
+                            }
+                        }
+                        match (kept(s, ha), kept(s, hb)) {
+                            (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                                if l1 == l2 {
+                                    lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
+                                    lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
+                                    lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
+                                } else if eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) {
+                                    lemma_eqv_swap_ext(s, s2, l1, *t, *m1, *r1, rb, (n - 1) as nat);
+                                } else {
+                                    lemma_eqv_swap_ext(s, s2, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                                }
+                            },
+                            (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
+                                if l1 == l2 {
+                                    lemma_pres_same_ext(s, s2, *p1, *p2);
+                                    lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
+                                    lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
+                                    lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
+                                    if gone(s2, ha) && n > 1 {
+                                        lemma_eqv_rw_mono(s2, *r1, *r2, (n - 2) as nat);
+                                        lemma_drop_right(s2, *r1, rb, (n - 1) as nat);
+                                    }
+                                } else {
+                                    lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
+                                }
+                            },
+                            _ => {
+                                assert(kept(s, ha) == kept(s, hb));
                                 lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
-                            }
-                        },
-                        _ => {
-                            assert(kept(s, ha) == kept(s, hb));
-                            lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
-                        },
+                            },
+                        }
                     }
                 }
             },
@@ -1740,10 +1834,11 @@ pub struct Run {
     pub plain: bool,
     /// A constructor clash or an arity failure was raised.
     pub refuted: bool,
-    /// A recursive type was unfolded or met again. The claims about substitutions
-    /// (`respects`, `refuted`) leave such a call out: `apply` treats a recursive type as a
-    /// constant, which the unfolding does not.
-    pub rec: bool,
+    /// A recursive type was unfolded or met again, or an entry of uncertain presence was
+    /// unified. The claims about substitutions (`respects`, `refuted`) leave such a call out:
+    /// `apply` treats a recursive type as a constant, which the unfolding does not, and
+    /// `req.rs` reads an entry of uncertain presence as the end of its row.
+    pub unclaimed: bool,
 }
 
 /// What [`Outside::assume`] did with a pair of recursive types.
@@ -4431,6 +4526,87 @@ fn unify_pres(s: &mut Store, a: &Ty, b: &Ty) -> (ok: bool)
     true
 }
 
+/// Binds a presence that reads as a variable with no kinds to absent (`Bool`), as the old code
+/// does for an entry of uncertain presence that meets a closed end. A presence that is anything
+/// else, or a variable that has kinds, leaves the store as it was and gives `false`.
+fn absent_pres(s: &mut Store, a: &Ty) -> (ok: bool)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        typ_below(typ_of(*a), old(s).limit()),
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() == old(s).limit(),
+        !ok ==> *final(s) == *old(s),
+        ok ==> good(&*old(s), &*final(s)),
+        ok ==> res(&*final(s), typ_of(*a)) == Some(Typ::Bool),
+        fin(&*old(s)) && ok ==> fin(&*final(s)),
+{
+    let ghost s0 = *s;
+    proof {
+        lemma_good_refl(&s0);
+        lemma_extends_refl(&s0);
+    }
+    let ha = head(s, a);
+    if matches!(ha, Head::Lost) {
+        return false;
+    }
+    let a_ref: &Ty = match &ha {
+        Head::Shared(rc) => rc,
+        _ => a,
+    };
+    let ghost ta = typ_of(*a);
+    proof {
+        assert(res(&s0, ta) == Some(typ_of(*a_ref)));
+    }
+    let x: TypeVar = match a_ref {
+        Ty::Var(x) => *x,
+        _ => {
+            return false;
+        },
+    };
+    proof {
+        lemma_res_stuck(&s0, ta, Typ::Var(x));
+    }
+    if !s.is_unkinded(&x) {
+        return false;
+    }
+    proof {
+        lemma_occ_free_const(&s0, Tgt::Ty(x), Typ::Bool);
+    }
+    s.bind_ty(x, Rc::new(Ty::Bool));
+    proof {
+        s.lemma_row_at_follows_row_subst(&s0);
+        assert forall|v: u32| #![trigger rbound(s, v)] rbound(&s0, v) is Some implies rbound(
+            s,
+            v,
+        ) == rbound(&s0, v) by {}
+        assert forall|v: u32| #![trigger bound(s, v)]
+            bound(&s0, v) is None && bound(s, v) is Some implies s0.sort_at(
+            v,
+            u32::MAX,
+        ) == Sort::Any by {
+            if v != x {
+                assert(bound(s, v) == bound(&s0, v));
+            }
+        }
+        assert forall|v: u32| #[trigger] rbound(s, v) == rbound(&s0, v) by {}
+        assert(rebinds(&s0, s, x));
+        lemma_rebinds_grows(&s0, s, x);
+        lemma_lacks_same_grow(&s0, s);
+        s0.lemma_lacks_at_follows_lacks(s);
+        lemma_good_of_plain(&s0, s);
+        if fin(&s0) {
+            lemma_fin_bind(&s0, s, Tgt::Ty(x), Typ::Bool, Rw::Empty);
+        }
+        lemma_res_ext(&s0, s, ta, Typ::Var(x));
+        lemma_res_step(s, x, Typ::Bool);
+        lemma_res_of_stuck(s, Typ::Bool);
+    }
+    true
+}
+
 /// Makes two method flags agree as `Unifier::unify_method` does: a variable takes the other
 /// flag, and two constants that differ raise `MethodFlag` for `label`. A flag that is not a
 /// variable or a constant, a variable that has kinds, or an occurs hit leaves the store as it
@@ -4474,7 +4650,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
     let ha = head(s, a);
     let hb = head(s, b);
     if matches!(ha, Head::Lost) || matches!(hb, Head::Lost) {
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let a_ref: &Ty = match &ha {
         Head::Shared(rc) => rc,
@@ -4505,7 +4681,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
                 lemma_sound_of_res_eq(&s0, ta, tb);
                 lemma_gives_of_sound(&s0, out.assumed(), ta, tb);
             }
-            return Run { clean: true, plain: true, refuted: false, rec: false };
+            return Run { clean: true, plain: true, refuted: false, unclaimed: false };
         },
         _ => {},
     }
@@ -4519,7 +4695,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         };
         let ghost var_first = a_ref is Var;
         if !is_leaf(other) {
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         proof {
             let tx = if var_first { ta } else { tb };
@@ -4530,7 +4706,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         }
         let mut work = OCCURS_WORK;
         if occurs_plain(s, x, false, other, OCCURS_DEPTH, &mut work) || !s.is_unkinded(&x) {
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         proof {
             assert(occ_free(&s0, Tgt::Ty(x), typ_of(*other)));
@@ -4591,7 +4767,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
                 }
             }
         }
-        return Run { clean: true, plain: true, refuted: false, rec: false };
+        return Run { clean: true, plain: true, refuted: false, unclaimed: false };
     }
     match (a_ref, b_ref) {
         (Ty::Int, Ty::Int) | (Ty::Float, Ty::Float) | (Ty::Str, Ty::Str) | (Ty::Bool, Ty::Bool) | (
@@ -4603,11 +4779,11 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
                 lemma_sound_of_res_eq(&s0, ta, tb);
                 lemma_gives_of_sound(&s0, out.assumed(), ta, tb);
             }
-            Run { clean: true, plain: true, refuted: false, rec: false }
+            Run { clean: true, plain: true, refuted: false, unclaimed: false }
         },
         _ => {
             if !is_leaf(a_ref) || !is_leaf(b_ref) {
-                return Run { clean: false, plain: false, refuted: false, rec: false };
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
             }
             out.method_flag(s, label);
             proof {
@@ -4621,7 +4797,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
                     );
                 }
             }
-            Run { clean: false, plain: true, refuted: true, rec: false }
+            Run { clean: false, plain: true, refuted: true, unclaimed: false }
         },
     }
 }
@@ -5183,7 +5359,7 @@ fn is_open_var(s: &Store, t: &Ty) -> (r: bool)
 /// `a_ref` and `b_ref` are what `ra` and `rb` read as. Two entries of uncertain presence whose
 /// fields could clash (which would make both absent), a presence that is not a variable or `Unit`,
 /// and a flag or presence variable with kinds, are handed to `Unifier::unify_row`. No claim about
-/// substitutions is made for a run that took this path: it is not `rec`-free.
+/// substitutions is made for a run that took this path: it is `unclaimed`.
 #[verifier::rlimit(100)]
 #[allow(clippy::too_many_arguments)]
 fn unify_entries<O: Outside>(
@@ -5223,7 +5399,7 @@ fn unify_entries<O: Outside>(
             rw_of(*ra),
             rw_of(*rb),
         ),
-        r.plain ==> r.rec,
+        r.plain ==> r.unclaimed,
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
     decreases fuel, 1nat, spine, 0nat,
 {
@@ -5236,13 +5412,13 @@ fn unify_entries<O: Outside>(
     let (lb, pb, fb, mb, nb) = entry_parts(b_ref);
     if !same_label(la, lb) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let a_maybe = matches!(a_ref, Row::Maybe { .. });
     let b_maybe = matches!(b_ref, Row::Maybe { .. });
     if a_maybe && b_maybe && !(is_open_var(s, fa) || is_open_var(s, fb)) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     proof {
         if a_ref is Maybe {
@@ -5254,7 +5430,7 @@ fn unify_entries<O: Outside>(
     }
     if !unify_pres(s, &pa, &pb) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let ghost sp = *s;
     proof {
@@ -5275,7 +5451,7 @@ fn unify_entries<O: Outside>(
             lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
         }
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let ghost s1 = *s;
     proof {
@@ -5345,6 +5521,17 @@ fn unify_entries<O: Outside>(
                         if b_ref is Extend {
                             lemma_res_of_stuck(&sf, Typ::Unit);
                         }
+                        lemma_res_of_stuck(&sf, Typ::Bool);
+                        if res(&sf, ta) == Some(Typ::Bool) {
+                            if n > 1 {
+                                let m2 = (n - 2) as nat;
+                                lemma_hyp_mono(&sf, ea, m2);
+                                lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(*mb), m2);
+                                lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(*fb), m2);
+                                lemma_gives_rw_use(s, &sf, ec, ed, rw_of(*na), rw_of(*nb), m2);
+                                lemma_drop_right(&sf, rw_of(*na), rw_of(*rb), m);
+                            }
+                        }
                     }
                 }
             }
@@ -5354,8 +5541,122 @@ fn unify_entries<O: Outside>(
         clean: e.clean && c.clean && d.clean,
         plain: c.plain && d.plain,
         refuted: e.refuted || c.refuted || d.refuted,
-        rec: true,
+        unclaimed: true,
     }
+}
+
+/// Unifies an entry of uncertain presence with the closed end of the other row, as
+/// `Unifier::unify_row` does: the entry is absent, and the row behind it meets the closed end.
+/// `a_ref` and `b_ref` are what `ra` and `rb` read as, one of them the entry and the other the
+/// closed end. A presence that is not a variable with no kinds is handed to
+/// `Unifier::unify_row`. No claim about substitutions is made for a run that took this path.
+#[verifier::rlimit(100)]
+#[allow(clippy::too_many_arguments)]
+fn unify_absent<O: Outside>(
+    s: &mut Store,
+    out: &mut O,
+    ra: &Row,
+    rb: &Row,
+    a_ref: &Row,
+    b_ref: &Row,
+    variant: bool,
+    fuel: u32,
+    spine: u32,
+) -> (r: Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        fuel > 0,
+        spine > 0,
+        rw_below(rw_of(*ra), old(s).limit()),
+        rw_below(rw_of(*rb), old(s).limit()),
+        rw_below(rw_of(*a_ref), old(s).limit()),
+        rw_below(rw_of(*b_ref), old(s).limit()),
+        rres(&*old(s), rw_of(*ra)) == Some(rw_of(*a_ref)),
+        rres(&*old(s), rw_of(*rb)) == Some(rw_of(*b_ref)),
+        a_ref is Maybe && b_ref is Empty || a_ref is Empty && b_ref is Maybe,
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        r.plain ==> good(&*old(s), &*final(s)),
+        r.plain && r.clean ==> gives_rw(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            rw_of(*ra),
+            rw_of(*rb),
+        ),
+        r.plain ==> r.unclaimed,
+        fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+    decreases fuel, 1nat, spine, 0nat,
+{
+    let ghost s0 = *s;
+    proof {
+        lemma_good_refl(&s0);
+        lemma_extends_refl(&s0);
+        reveal_with_fuel(rw_below, 2);
+    }
+    let left = matches!(a_ref, Row::Maybe { .. });
+    let entry: &Row = if left { a_ref } else { b_ref };
+    let (_, pres, _, _, behind) = entry_parts(entry);
+    if !absent_pres(s, &pres) {
+        out.escape_row(s, ra, rb, variant);
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+    }
+    let ghost sp = *s;
+    let ghost ea = out.assumed();
+    proof {
+        lemma_rw_below_mono(rw_of(*ra), s0.limit(), sp.limit());
+        lemma_rw_below_mono(rw_of(*rb), s0.limit(), sp.limit());
+        lemma_rw_below_mono(rw_of(*behind), s0.limit(), sp.limit());
+    }
+    let d = if left {
+        unify_rows(s, out, behind, rb, variant, fuel, spine - 1)
+    } else {
+        unify_rows(s, out, ra, behind, variant, fuel, spine - 1)
+    };
+    proof {
+        if d.plain {
+            lemma_good_trans(&s0, &sp, s);
+            if d.clean {
+                let ed = out.assumed();
+                let (rest_a, rest_b) = if left {
+                    (rw_of(*behind), rw_of(*rb))
+                } else {
+                    (rw_of(*ra), rw_of(*behind))
+                };
+                assert forall|sf: Store, n: nat|
+                    extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv_rw(
+                    &sf,
+                    rw_of(*ra),
+                    rw_of(*rb),
+                    n,
+                ) && hyp(&sf, ed, n) by {
+                    reveal_with_fuel(eqv_rw, 2);
+                    lemma_extends_trans(&sp, s, &sf);
+                    lemma_extends_trans(&s0, s, &sf);
+                    lemma_gives_rw_use(s, &sf, ea, ed, rest_a, rest_b, n);
+                    if n > 0 {
+                        let m = (n - 1) as nat;
+                        lemma_hyp_mono(&sf, ea, m);
+                        lemma_gives_rw_use(s, &sf, ea, ed, rest_a, rest_b, m);
+                        lemma_rres_ext(&s0, &sf, rw_of(*ra), rw_of(*a_ref));
+                        lemma_rres_ext(&s0, &sf, rw_of(*rb), rw_of(*b_ref));
+                        lemma_rres_of_stuck(&sf, rw_of(*a_ref));
+                        lemma_rres_of_stuck(&sf, rw_of(*b_ref));
+                        let tp = typ_of(pres);
+                        lemma_res_ext(&sp, &sf, tp, Typ::Bool);
+                        lemma_res_of_stuck(&sf, Typ::Bool);
+                    }
+                }
+            }
+            if fin(&s0) {
+                assert(fin(&sp));
+            }
+        }
+    }
+    Run { clean: d.clean, plain: d.plain, refuted: d.refuted, unclaimed: true }
 }
 
 /// Unifies two rows as `Unifier::unify_row` does, entry by entry and field against field: a
@@ -5390,13 +5691,13 @@ fn unify_rows<O: Outside>(
             rw_of(*ra),
             rw_of(*rb),
         ),
-        r.plain && !r.rec ==> forall|sg: Subst|
+        r.plain && !r.unclaimed ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) ==> exists|
                 sg2: Subst,
             |
                 #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
-        r.plain && !r.rec && r.refuted ==> forall|sg: Subst|
+        r.plain && !r.unclaimed && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies_rw(sg, rw_of(*ra), rw_of(*rb)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
@@ -5409,13 +5710,13 @@ fn unify_rows<O: Outside>(
     }
     if spine == 0 {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let ha = row_head(s, ra);
     let hb = row_head(s, rb);
     if matches!(ha, RHead::Lost) || matches!(hb, RHead::Lost) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let a_ref: &Row = match &ha {
         RHead::Shared(rc) => rc,
@@ -5450,7 +5751,7 @@ fn unify_rows<O: Outside>(
                     }
                     lemma_gives_rw_of_all(&s0, out.assumed(), rw_of(*ra), rw_of(*rb));
                 }
-                return Run { clean: true, plain: true, refuted: false, rec: false };
+                return Run { clean: true, plain: true, refuted: false, unclaimed: false };
             },
             _ => {},
         }
@@ -5471,13 +5772,13 @@ fn unify_rows<O: Outside>(
         }
         if !s.row_unkinded(&x) {
             out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         let mut lack_work = OCCURS_WORK;
         let lack = lack_tail(s, &x, other, OCCURS_DEPTH, &mut lack_work);
         if matches!(lack, Lack::Hit) {
             out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         proof {
             let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
@@ -5531,12 +5832,12 @@ fn unify_rows<O: Outside>(
                     }
                 }
             }
-            return Run { clean: false, plain: true, refuted: false, rec: false };
+            return Run { clean: false, plain: true, refuted: false, unclaimed: false };
         }
         let mut work = OCCURS_WORK;
         if occurs_row_plain(s, x, true, other, OCCURS_DEPTH, &mut work) {
             out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         let bound_row = Rc::new(copy_row(other));
         s.bind_row(x, bound_row);
@@ -5633,7 +5934,7 @@ fn unify_rows<O: Outside>(
                 assert(respects(sg, &*s));
             }
         }
-        return Run { clean: true, plain: true, refuted: false, rec: false };
+        return Run { clean: true, plain: true, refuted: false, unclaimed: false };
     }
     match (a_ref, b_ref) {
         (Row::Empty, Row::Empty) => {
@@ -5644,7 +5945,7 @@ fn unify_rows<O: Outside>(
                 }
                 lemma_gives_rw_of_all(&s0, out.assumed(), rw_of(*ra), rw_of(*rb));
             }
-            Run { clean: true, plain: true, refuted: false, rec: false }
+            Run { clean: true, plain: true, refuted: false, unclaimed: false }
         },
         (
             Row::Extend { label: l1, field: f1, method: m1, at: at1, rest: r1 },
@@ -5668,7 +5969,7 @@ fn unify_rows<O: Outside>(
                 }
                 if !out.within_row_budget(s, b_ref) {
                     out.too_complex(s);
-                    return Run { clean: false, plain: true, refuted: false, rec: false };
+                    return Run { clean: false, plain: true, refuted: false, unclaimed: false };
                 }
                 let ghost ea = out.assumed();
                 let (fb, mb, b_rest): (Ty, Ty, Row) = match surface(
@@ -5680,7 +5981,7 @@ fn unify_rows<O: Outside>(
                 ) {
                     None => {
                         out.escape_row(s, ra, rb, variant);
-                        return Run { clean: false, plain: false, refuted: false, rec: false };
+                        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
                     },
                     Some(found) => found,
                 };
@@ -5698,7 +5999,7 @@ fn unify_rows<O: Outside>(
                         lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
                     }
                     out.escape_row(s, ra, rb, variant);
-                    return Run { clean: false, plain: false, refuted: false, rec: false };
+                    return Run { clean: false, plain: false, refuted: false, unclaimed: false };
                 }
                 let ghost s1 = *s;
                 proof {
@@ -5787,7 +6088,7 @@ fn unify_rows<O: Outside>(
                                 }
                             }
                         }
-                        if !c.rec && !d.rec {
+                        if !c.unclaimed && !d.unclaimed {
                             let k = choose|k: nat|
                                 rfind_k(&ss, rw_of(*b_ref), l1@, k) == Some(
                                     (typ_of(fb), typ_of(mb), rw_of(b_rest)),
@@ -5935,7 +6236,7 @@ fn unify_rows<O: Outside>(
                     clean: e.clean && c.clean && d.clean,
                     plain: c.plain && d.plain,
                     refuted: e.refuted || c.refuted || d.refuted,
-                    rec: c.rec || d.rec,
+                    unclaimed: c.unclaimed || d.unclaimed,
                 };
             }
             let (fa, fb): (&Ty, &Ty) = (f1, f2);
@@ -5961,7 +6262,7 @@ fn unify_rows<O: Outside>(
             let e = unify_flag(s, out, l1.as_str(), ma, mb);
             if !e.plain {
                 out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false, rec: false };
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
             }
             let ghost s1 = *s;
             proof {
@@ -6011,7 +6312,7 @@ fn unify_rows<O: Outside>(
                             }
                         }
                     }
-                    if !c.rec && !d.rec {
+                    if !c.unclaimed && !d.unclaimed {
                         assert forall|sg: Subst|
                             respects(sg, &s0) && unifies_rw(
                                 sg,
@@ -6097,7 +6398,7 @@ fn unify_rows<O: Outside>(
                 clean: e.clean && c.clean && d.clean,
                 plain: c.plain && d.plain,
                 refuted: e.refuted || c.refuted || d.refuted,
-                rec: c.rec || d.rec,
+                unclaimed: c.unclaimed || d.unclaimed,
             }
         },
         (Row::Maybe { .. }, Row::Maybe { .. })
@@ -6108,9 +6409,12 @@ fn unify_rows<O: Outside>(
             }
             unify_entries(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
         },
+        (Row::Maybe { .. }, Row::Empty) | (Row::Empty, Row::Maybe { .. }) => {
+            unify_absent(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
+        },
         _ => {
             out.escape_row(s, ra, rb, variant);
-            Run { clean: false, plain: false, refuted: false, rec: false }
+            Run { clean: false, plain: false, refuted: false, unclaimed: false }
         },
     }
 }
@@ -6462,11 +6766,11 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             typ_of(*a),
             typ_of(*b),
         ),
-        r.plain && !r.rec ==> forall|sg: Subst|
+        r.plain && !r.unclaimed ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> exists|sg2: Subst|
                 #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
-        r.plain && !r.rec && r.refuted ==> forall|sg: Subst|
+        r.plain && !r.unclaimed && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
@@ -6479,13 +6783,13 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
     let ghost ea = out.assumed();
     if fuel == 0 {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let ha = head(s, a);
     let hb = head(s, b);
     if matches!(ha, Head::Lost) || matches!(hb, Head::Lost) {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let a_ref: &Ty = match &ha {
         Head::Shared(rc) => rc,
@@ -6503,7 +6807,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
     }
     if is_receiver_head(s, a_ref) || is_receiver_head(s, b_ref) {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let swap = match (a_ref, b_ref) {
         (Ty::Var(x), Ty::Var(y)) => *x < *y,
@@ -6536,7 +6840,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 }
                 lemma_gives_of_sound(&s0, ea, typ_of(*a), typ_of(*b));
             }
-            return Run { clean: true, plain: true, refuted: false, rec: false };
+            return Run { clean: true, plain: true, refuted: false, unclaimed: false };
         },
         _ => {},
     }
@@ -6559,12 +6863,12 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         }
         if !out.within_budget(s, t) {
             out.too_complex(s);
-            return Run { clean: false, plain: true, refuted: false, rec: false };
+            return Run { clean: false, plain: true, refuted: false, unclaimed: false };
         }
         let mut work = OCCURS_WORK;
         if occurs_plain(s, x, false, t, OCCURS_DEPTH, &mut work) {
             out.escape(s, a, b);
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         proof {
             assert(occ_free(&s0, Tgt::Ty(x), typ_of(*t)));
@@ -6572,7 +6876,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         }
         if !push_kinds(s, x, t) {
             out.escape(s, a, b);
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         let ghost ytgt: Option<u32> = ty_var(*t);
         proof {
@@ -6656,7 +6960,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 assert(respects(sg, &*s));
             }
         }
-        return Run { clean: true, plain: true, refuted: false, rec: false };
+        return Run { clean: true, plain: true, refuted: false, unclaimed: false };
     }
     match (p, q) {
         (Ty::Int, Ty::Int) | (Ty::Float, Ty::Float) | (Ty::Str, Ty::Str) | (Ty::Bool, Ty::Bool) | (
@@ -6668,7 +6972,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 lemma_sound_of_res_eq(&s0, tp, tq);
                 lemma_gives_of_sound(&s0, ea, typ_of(*a), typ_of(*b));
             }
-            Run { clean: true, plain: true, refuted: false, rec: false }
+            Run { clean: true, plain: true, refuted: false, unclaimed: false }
         },
         (Ty::Func(xs, r), Ty::Func(ys, q2)) => {
             if xs.len() != ys.len() {
@@ -6686,11 +6990,11 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                         );
                     }
                 }
-                return Run { clean: false, plain: true, refuted: true, rec: false };
+                return Run { clean: false, plain: true, refuted: true, unclaimed: false };
             }
             let n = xs.len();
             let mut i: usize = 0;
-            let mut run = Run { clean: true, plain: true, refuted: false, rec: false };
+            let mut run = Run { clean: true, plain: true, refuted: false, unclaimed: false };
             proof {
                 lemma_func_parts(*p, s0.limit());
                 lemma_func_parts(*q, s0.limit());
@@ -6711,11 +7015,11 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     fin(&s0) && run.plain ==> fin(s),
                     res(&s0, tp) == Some(typ_of(*p)),
                     res(&s0, tq) == Some(typ_of(*q)),
-                    run.plain && !run.rec ==> forall|sg: Subst|
+                    run.plain && !run.unclaimed ==> forall|sg: Subst|
                         #![trigger respects(sg, &s0)]
                         respects(sg, &s0) && unifies(sg, tp, tq) ==> exists|sg2: Subst|
                             #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()),
-                    run.plain && !run.rec && run.refuted ==> forall|sg: Subst|
+                    run.plain && !run.unclaimed && run.refuted ==> forall|sg: Subst|
                         #![trigger respects(sg, &s0)]
                         respects(sg, &s0) ==> !unifies(sg, tp, tq),
                     run.plain && run.clean ==> forall|sf: Store, n: nat|
@@ -6778,7 +7082,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     }
                 }
                 proof {
-                    if run.plain && c.plain && !run.rec && !c.rec {
+                    if run.plain && c.plain && !run.unclaimed && !c.unclaimed {
                         assert forall|sg: Subst|
                             respects(sg, &s0) && unifies(sg, tp, tq) implies exists|sg2: Subst|
                             #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()) by {
@@ -6841,7 +7145,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     clean: run.clean && c.clean,
                     plain: run.plain && c.plain,
                     refuted: run.refuted || c.refuted,
-                    rec: run.rec || c.rec,
+                    unclaimed: run.unclaimed || c.unclaimed,
                 };
                 i += 1;
             }
@@ -6922,7 +7226,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 }
             }
             proof {
-                if run.plain && c.plain && !run.rec && !c.rec {
+                if run.plain && c.plain && !run.unclaimed && !c.unclaimed {
                     assert forall|sg: Subst|
                         respects(sg, &s0) && unifies(sg, tp, tq) implies exists|sg2: Subst|
                         #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()) by {
@@ -6965,7 +7269,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 clean: run.clean && c.clean,
                 plain: run.plain && c.plain,
                 refuted: run.refuted || c.refuted,
-                rec: run.rec || c.rec,
+                unclaimed: run.unclaimed || c.unclaimed,
             }
         },
         (Ty::Record(ra), Ty::Record(rb)) => {
@@ -6996,7 +7300,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                             rw_of(*rb),
                         );
                     }
-                    if !c.rec {
+                    if !c.unclaimed {
                     assert forall|sg: Subst| respects(sg, &s0) && unifies(sg, tp, tq) implies unifies_rw(
                         sg,
                         rw_of(*ra),
@@ -7045,7 +7349,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                             rw_of(*rb),
                         );
                     }
-                    if !c.rec {
+                    if !c.unclaimed {
                     assert forall|sg: Subst| respects(sg, &s0) && unifies(sg, tp, tq) implies unifies_rw(
                         sg,
                         rw_of(*ra),
@@ -7079,14 +7383,14 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                         lemma_gives_of_sound(&s0, ea, tp, tq);
                         lemma_good_refl(&s0);
                     }
-                    Run { clean: true, plain: true, refuted: false, rec: true }
+                    Run { clean: true, plain: true, refuted: false, unclaimed: true }
                 },
                 Assume::TooMany => {
                     out.too_complex(s);
                     proof {
                         lemma_good_refl(&s0);
                     }
-                    Run { clean: false, plain: true, refuted: false, rec: true }
+                    Run { clean: false, plain: true, refuted: false, unclaimed: true }
                 },
                 Assume::Hit => {
                     proof {
@@ -7112,7 +7416,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                             }
                         }
                     }
-                    Run { clean: true, plain: true, refuted: false, rec: true }
+                    Run { clean: true, plain: true, refuted: false, unclaimed: true }
                 },
                 Assume::New => {
                     if !out.within_budget(s, p) || !out.within_budget(s, q) {
@@ -7120,7 +7424,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                         proof {
                             lemma_good_refl(&s0);
                         }
-                        return Run { clean: false, plain: true, refuted: false, rec: true };
+                        return Run { clean: false, plain: true, refuted: false, unclaimed: true };
                     }
                     let pu = unfold_head(p);
                     let qu = unfold_head(q);
@@ -7193,7 +7497,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                             }
                         }
                     }
-                    Run { clean: c.clean, plain: c.plain, refuted: c.refuted, rec: true }
+                    Run { clean: c.clean, plain: c.plain, refuted: c.refuted, unclaimed: true }
                 },
             }
         },
@@ -7215,7 +7519,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     );
                 }
             }
-            Run { clean: false, plain: true, refuted: true, rec: false }
+            Run { clean: false, plain: true, refuted: true, unclaimed: false }
         },
     }
 }
