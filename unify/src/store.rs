@@ -35,13 +35,13 @@ pub enum Typ {
 
 /// `row` of `goat.ott`, with each `Ext` entry's method flag (ADR 0034) kept as a type after its
 /// field, which `goat.ott` erases; a `Maybe` keeps its presence as a variable type, as `row_Maybe`
-/// does, and its flag is still erased.
+/// does, and its flag too, so that an entry whose presence settles to present reads as an `Ext`.
 #[cfg(verus_keep_ghost)]
 pub enum Rw {
     Empty,
     Var(u32),
     Ext(Seq<char>, Box<Typ>, Box<Typ>, Box<Rw>),
-    Maybe(Seq<char>, Box<Typ>, Box<Typ>, Box<Rw>),
+    Maybe(Seq<char>, Box<Typ>, Box<Typ>, Box<Typ>, Box<Rw>),
 }
 
 pub open spec fn typ_of(t: Ty) -> Typ
@@ -91,6 +91,7 @@ pub open spec fn rw_of(r: Row) -> Rw
             label@,
             Box::new(Typ::Var(pres)),
             Box::new(typ_of(*field)),
+            Box::new(typ_of(*method)),
             Box::new(rw_of(*rest)),
         ),
     }
@@ -117,7 +118,9 @@ pub open spec fn rw_below(r: Rw, n: int) -> bool
         Rw::Empty => true,
         Rw::Var(v) => v < n,
         Rw::Ext(_, t, m, rest) => typ_below(*t, n) && typ_below(*m, n) && rw_below(*rest, n),
-        Rw::Maybe(_, p, t, rest) => typ_below(*p, n) && typ_below(*t, n) && rw_below(*rest, n),
+        Rw::Maybe(_, p, t, m, rest) => {
+            typ_below(*p, n) && typ_below(*t, n) && typ_below(*m, n) && rw_below(*rest, n)
+        },
     }
 }
 
@@ -156,9 +159,10 @@ pub proof fn lemma_rw_below_mono(r: Rw, n: int, m: int)
             lemma_typ_below_mono(*f, n, m);
             lemma_rw_below_mono(*rest, n, m);
         },
-        Rw::Maybe(_, p, t, rest) => {
+        Rw::Maybe(_, p, t, f, rest) => {
             lemma_typ_below_mono(*p, n, m);
             lemma_typ_below_mono(*t, n, m);
+            lemma_typ_below_mono(*f, n, m);
             lemma_rw_below_mono(*rest, n, m);
         },
         _ => {},

@@ -171,10 +171,11 @@ pub open spec fn subst_rw(r: Rw, v: u32, w: Typ) -> Rw
             Box::new(subst_ty(*m, v, w)),
             Box::new(subst_rw(*rest, v, w)),
         ),
-        Rw::Maybe(l, p, t, rest) => Rw::Maybe(
+        Rw::Maybe(l, p, t, m, rest) => Rw::Maybe(
             l,
             p,
             Box::new(subst_ty(*t, v, w)),
+            Box::new(subst_ty(*m, v, w)),
             Box::new(subst_rw(*rest, v, w)),
         ),
         _ => r,
@@ -1802,7 +1803,7 @@ pub open spec fn rl(s: &Store, r: Rw, l: Seq<char>) -> bool
         Rw::Empty => true,
         Rw::Var(w) => s.lacks_at(w, u32::MAX, l),
         Rw::Ext(l2, _, _, rest) => l != l2 && rl(s, *rest, l),
-        Rw::Maybe(l2, _, _, rest) => l != l2 && rl(s, *rest, l),
+        Rw::Maybe(l2, _, _, _, rest) => l != l2 && rl(s, *rest, l),
     }
 }
 
@@ -1816,7 +1817,7 @@ proof fn lemma_rl_mono(s: &Store, s2: &Store, r: Rw, l: Seq<char>)
 {
     match r {
         Rw::Ext(_, _, _, rest) => lemma_rl_mono(s, s2, *rest, l),
-        Rw::Maybe(_, _, _, rest) => lemma_rl_mono(s, s2, *rest, l),
+        Rw::Maybe(_, _, _, _, rest) => lemma_rl_mono(s, s2, *rest, l),
         _ => {},
     }
 }
@@ -1833,7 +1834,7 @@ proof fn lemma_rl_cols(s: &Store, r: Rw, l: Seq<char>)
                 assert(rcols(r, l) == seq![(*t, *m)].add(rcols(*rest, l)));
             }
         },
-        Rw::Maybe(_, _, _, rest) => lemma_rl_cols(s, *rest, l),
+        Rw::Maybe(_, _, _, _, rest) => lemma_rl_cols(s, *rest, l),
         _ => {},
     }
 }
@@ -1916,10 +1917,11 @@ pub open spec fn apply_rw(sg: Subst, r: Rw) -> Rw
             Box::new(apply(sg, *m)),
             Box::new(apply_rw(sg, *rest)),
         ),
-        Rw::Maybe(l, p, t, rest) => Rw::Maybe(
+        Rw::Maybe(l, p, t, m, rest) => Rw::Maybe(
             l,
             Box::new(apply(sg, *p)),
             Box::new(apply(sg, *t)),
+            Box::new(apply(sg, *m)),
             Box::new(apply_rw(sg, *rest)),
         ),
         Rw::Var(v) => (sg.row)(v),
@@ -2054,9 +2056,10 @@ proof fn lemma_apply_rw_agree(sg: Subst, sg2: Subst, lim: int, r: Rw)
             lemma_apply_agree(sg, sg2, lim, *m);
             lemma_apply_rw_agree(sg, sg2, lim, *rest);
         },
-        Rw::Maybe(_, p, t, rest) => {
+        Rw::Maybe(_, p, t, m, rest) => {
             lemma_apply_agree(sg, sg2, lim, *p);
             lemma_apply_agree(sg, sg2, lim, *t);
+            lemma_apply_agree(sg, sg2, lim, *m);
             lemma_apply_rw_agree(sg, sg2, lim, *rest);
         },
         Rw::Var(v) => {
@@ -2138,7 +2141,7 @@ pub open spec fn rsat_b(sg: Subst, k: Sort, r: Rw, bv: Seq<u32>) -> bool
         Rw::Empty => true,
         Rw::Var(v) => finer((sg.rsort)(v), k),
         Rw::Ext(_, t, _, rest) => sat_b(sg, k, *t, bv) && rsat_b(sg, k, *rest, bv),
-        Rw::Maybe(_, p, t, rest) => (*p == Typ::Bool || sat_b(sg, k, *t, bv)) && rsat_b(
+        Rw::Maybe(_, p, t, _, rest) => (*p == Typ::Bool || sat_b(sg, k, *t, bv)) && rsat_b(
             sg,
             k,
             *rest,
@@ -2173,7 +2176,7 @@ proof fn lemma_rsat_any(sg: Subst, r: Rw, bv: Seq<u32>)
             lemma_sat_any(sg, *t, bv);
             lemma_rsat_any(sg, *rest, bv);
         },
-        Rw::Maybe(_, p, t, rest) => {
+        Rw::Maybe(_, p, t, _, rest) => {
             lemma_sat_any(sg, *t, bv);
             lemma_rsat_any(sg, *rest, bv);
         },
@@ -2210,7 +2213,7 @@ proof fn lemma_rsat_agree(sg: Subst, sg2: Subst, k: Sort, r: Rw, bv: Seq<u32>)
             lemma_sat_agree(sg, sg2, k, *t, bv);
             lemma_rsat_agree(sg, sg2, k, *rest, bv);
         },
-        Rw::Maybe(_, _, t, rest) => {
+        Rw::Maybe(_, _, t, _, rest) => {
             lemma_sat_agree(sg, sg2, k, *t, bv);
             lemma_rsat_agree(sg, sg2, k, *rest, bv);
         },
@@ -2682,8 +2685,8 @@ pub open spec fn leaf_free_rw(r: Rw, g: Tgt) -> bool
         Rw::Empty => true,
         Rw::Var(y) => g != Tgt::Row(y),
         Rw::Ext(_, t, m, rest) => leaf_free(*t, g) && leaf_free(*m, g) && leaf_free_rw(*rest, g),
-        Rw::Maybe(_, p, t, rest) => {
-            leaf_free(*p, g) && leaf_free(*t, g) && leaf_free_rw(*rest, g)
+        Rw::Maybe(_, p, t, m, rest) => {
+            leaf_free(*p, g) && leaf_free(*t, g) && leaf_free(*m, g) && leaf_free_rw(*rest, g)
         },
     }
 }
@@ -5764,8 +5767,9 @@ proof fn lemma_subst_rw_below(r: Rw, v: u32, w: Typ, n: int)
             lemma_subst_below(*m, v, w, n);
             lemma_subst_rw_below(*rest, v, w, n);
         },
-        Rw::Maybe(_, p, t, rest) => {
+        Rw::Maybe(_, p, t, m, rest) => {
             lemma_subst_below(*t, v, w, n);
+            lemma_subst_below(*m, v, w, n);
             lemma_subst_rw_below(*rest, v, w, n);
         },
         _ => {},
@@ -6810,7 +6814,7 @@ pub open spec fn reads_args(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat) -> bo
     }
 }
 
-/// The type has no recursive type in it.
+/// The type has no recursive type and no entry of uncertain presence in it.
 pub open spec fn rec_free(t: Typ) -> bool
     decreases t,
 {
@@ -6828,7 +6832,7 @@ pub open spec fn rec_free_rw(r: Rw) -> bool
 {
     match r {
         Rw::Ext(_, t, m, rest) => rec_free(*t) && rec_free(*m) && rec_free_rw(*rest),
-        Rw::Maybe(_, p, t, rest) => rec_free(*p) && rec_free(*t) && rec_free_rw(*rest),
+        Rw::Maybe(..) => false,
         _ => true,
     }
 }
