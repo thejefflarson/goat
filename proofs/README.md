@@ -166,6 +166,9 @@ preservation) is B3 (#71).
 | `GoatGroupJoint.v` | Group placement, `inst_wide`: an instance of a part's scheme is an instance of the whole group's. |
 | `GoatGroupUnrename.v` | Group placement, the body typed back (phase 8). `rn_inv`, `typing_unrename_mut`: a derivation under the two parts' schemes of the rewritten body is one under the whole scheme of the original. |
 | `GoatGroupMerge.v` | Group placement, split/merge backward (phase 8). `letrec_split_bwd`, `letrec_split_bwd_typing`, `den_group_merge`: under disjoint rows, what the checker types as two groups `Den`'s one group types. |
+| `GoatGroupRelabel.v` | Group placement, relabelling (phase 8). `rl`, `rlb`: the rewrite of `p.l` to `p.(s l)` on a term whose group name is open, and on the bound term (the group is the index `k`); `lab_fields`, `lab_row`: the same renumbering on the fields and the row. `hproj_mono`, `hproj_gen`: an instance of the group name's scheme that unfolds to a record with a field `l'` is matched by one of the relabelled scheme with a field `s l'`. `typing_relabel_mut`: the induction on the derivation. `relabel_letrec_typing`: `letrec fs in e` types at `T` only if its relabelling by a map one-to-one on the group's labels does, the name read only through projections. |
+| `GoatGroupRelabelIff.v` | Group placement, relabelling both ways (phase 8). `relabel_letrec_iff`: for a map `s` with an inverse `t` the two terms type alike (`rlb_inv_mut`, `lab_fields_inv`); `letrec_body_map`, a map on the body of a group inside a derivation; `rlb_lc`, `rlb_open_gt`, `po_notin`, `po_unopen_mut`, the shapes of a bound term. |
+| `GoatGroupRelabelDen.v` | Group placement, the split group in the checker's numbering (phase 8). `out_perm`, `inn_perm`: the permutations of the natural numbers that move the removed member's label to the end of the outer group and swap the inner group's with `0`. `split_group_fresh`: `den_group_split`'s term numbered afresh, the outer labels `0 .. n-2` in order (`fresh_labels`) and the inner `0`; `split_fresh_iff`: it types as the positional term does; `den_group_split_fresh`, `den_group_merge_fresh`. |
 | `GoatListExample.v` | List patterns, worked (phase 8, stage 8): a `match` of list arms, a destructuring from a value that is not a literal, one from a literal and a function with a pattern parameter each parse, and T1 applies. |
 | `GoatAssumptions.v` | `make check-assumptions` fails unless T1, T2, T3, `progress`, `preservation`, `soundness`, `infer_closed_sound`, `erase_step`, `erase_traps`, `coerce_typing`, `infer_elab_sound`, `unroll_eqb_sound`, `erase_converse`, `erase_converse_multistep`, `knot_unrolls`, `unify_k_sound`, `coerce_dec_sound`, `unify_co_sound`, `infer_guarded`, `lex_concat`, `step_longest`, `word_boundary`, `parse_text_denotes`, `edits_preserve_tokens` and `edits_preserve_parse` print "Closed under the global context", and `parse_text_denotes_xid` rests on exactly the two Unicode parameters. |
 | `_CoqProject`, `Makefile` | Build. |
@@ -1418,7 +1421,7 @@ Boundary:
   for `Den`'s own term: `wrap_group (xsA ++ x :: xsB) (vsA ++ v :: vsB) b` types at
   `T` only if the group of the others around the group of `v` alone does, with
   the labels the position in the whole group (the checker numbers the members of
-  each of its groups afresh: the relabelling residual below). This is the direction "a group `Den` reads
+  each of its groups afresh: item (5) below renumbers it). This is the direction "a group `Den` reads
   and types is typed as the checker splits it".
   (4) *The converse: proved.* It is the direction "what the checker types, `Den`'s
   one group types". The two split schemes are instantiated independently while the
@@ -1450,12 +1453,32 @@ Boundary:
   `letrec_split_bwd_typing` inverts the split group's typing, with the premise
   `split_rows_apart` that every decomposition of the derivation has disjoint rows, and
   `den_group_merge` is the result for `Den`'s own term.
-  *One residual, stated and not proved: the relabelling.* The checker numbers the members
-  of each of its groups afresh, so the split group's outer row has labels `0..n-2` and
-  its inner one `0`, while `den_group_split` and `den_group_merge` keep the whole
-  group's positions as labels. Typing does not see the labels beyond their being
-  distinct, but invariance of `typing` under a label permutation of a group whose body
-  reads by position through `bind_group` is not proved here.
+  (5) *The relabelling: proved.* The checker numbers the members of each of its groups
+  afresh, so the split group's outer row has labels `0..n-2` and its inner one `0`,
+  while `den_group_split` and `den_group_merge` keep the whole group's positions as
+  labels. Three files close it. `GoatGroupRelabel.v`: `relabel_letrec_typing` says
+  `letrec fs in e` types at `T` only if the group with its labels renumbered by `s`
+  does, in the fields and in the projections `p.l` of the group name (`rlb`, `lab_fields`),
+  when `s` is one-to-one on the group's labels and the name is read only through
+  projections. The scheme of the name changes only in the labels of its row, so an
+  instance of the old scheme that unfolds to a record with a field `l'` is matched by
+  one of the new scheme with a field `s l'` (`hproj_mono` for the members, `hproj_gen`
+  for the body, the latter through `inst_gen_sub`), and `typing_relabel_mut` runs that
+  through the derivation with the same shape as `typing_rename_mut`; the free variables
+  of the scheme do not change, so `let` and `letrec` inside generalize alike.
+  `GoatGroupRelabelIff.v`: a map with an inverse is undone by it (`rlb_inv_mut`), so
+  `relabel_letrec_iff` is an equivalence, and `letrec_body_map` lets a map act on the
+  body of a group inside a derivation, which reaches the inner group. `GoatGroupRelabelDen.v`:
+  the checker's numbering is two permutations of the natural numbers, so the round trip
+  is exact. `out_perm a n` sends the removed label `a` to `n-1`, which no member of the
+  outer group has, and moves each later label down by one; `inn_perm a` swaps `a` and
+  `0`. `split_group_fresh` is `den_group_split`'s term under them, its outer labels
+  `0 .. n-2` in order (`fresh_labels`); `split_fresh_iff` says it types as the positional
+  term does, and `den_group_split_fresh` and `den_group_merge_fresh` are the results for
+  `Den`'s own term. The one premise still stated at positional labels is
+  `split_rows_apart` in `den_group_merge_fresh`: it says that the two rows generalize no
+  variable in common, which only their free variables decide, and those do not change
+  under a renumbering.
   Nothing in the executable parser, the printer or T1
   waits on it, and no hypothesis or skip is attributed to it: the corpus reader
   already splits groups as the checker does (`function_groups`), the
