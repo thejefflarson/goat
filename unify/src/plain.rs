@@ -4299,6 +4299,138 @@ fn is_leaf(t: &Ty) -> (r: bool)
     matches!(t, Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit)
 }
 
+/// Makes two presences agree as `Unifier::unify_presence` does when neither reads as absent: a
+/// variable takes the other presence (the first side's variable when both are variables). A
+/// presence that is not a variable or `Unit`, or a variable that has kinds, leaves the store as
+/// it was and gives `false`: the entry goes to the rest of the unifier. Like the old code this
+/// takes no budget and no fresh id, and raises no failure.
+fn unify_pres(s: &mut Store, a: &Ty, b: &Ty) -> (ok: bool)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        typ_below(typ_of(*a), old(s).limit()),
+        typ_below(typ_of(*b), old(s).limit()),
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() == old(s).limit(),
+        !ok ==> *final(s) == *old(s),
+        ok ==> good(&*old(s), &*final(s)),
+        ok ==> res(&*final(s), typ_of(*a)) is Some && res(&*final(s), typ_of(*a)) == res(
+            &*final(s),
+            typ_of(*b),
+        ),
+        fin(&*old(s)) && ok ==> fin(&*final(s)),
+{
+    let ghost s0 = *s;
+    proof {
+        lemma_good_refl(&s0);
+        lemma_extends_refl(&s0);
+    }
+    let ha = head(s, a);
+    let hb = head(s, b);
+    if matches!(ha, Head::Lost) || matches!(hb, Head::Lost) {
+        return false;
+    }
+    let a_ref: &Ty = match &ha {
+        Head::Shared(rc) => rc,
+        _ => a,
+    };
+    let b_ref: &Ty = match &hb {
+        Head::Shared(rc) => rc,
+        _ => b,
+    };
+    let ghost (ta, tb) = (typ_of(*a), typ_of(*b));
+    proof {
+        assert(res(&s0, ta) == Some(typ_of(*a_ref)));
+        assert(res(&s0, tb) == Some(typ_of(*b_ref)));
+    }
+    match (a_ref, b_ref) {
+        (Ty::Var(x), Ty::Var(y)) if *x == *y => {
+            return true;
+        },
+        (Ty::Unit, Ty::Unit) => {
+            return true;
+        },
+        _ => {},
+    }
+    let (x, other): (TypeVar, &Ty) = match (a_ref, b_ref) {
+        (Ty::Var(x), Ty::Var(_)) | (Ty::Var(x), Ty::Unit) => (*x, b_ref),
+        (Ty::Unit, Ty::Var(y)) => (*y, a_ref),
+        _ => {
+            return false;
+        },
+    };
+    let ghost var_first = a_ref is Var;
+    proof {
+        let tx = if var_first { ta } else { tb };
+        let tt = if var_first { tb } else { ta };
+        assert(res(&s0, tx) == Some(Typ::Var(x)));
+        assert(res(&s0, tt) == Some(typ_of(*other)));
+        lemma_res_stuck(&s0, tx, Typ::Var(x));
+        assert(other is Unit || other is Var);
+    }
+    if !s.is_unkinded(&x) {
+        return false;
+    }
+    let ghost tx = if var_first { ta } else { tb };
+    let ghost tt = if var_first { tb } else { ta };
+    proof {
+        match *other {
+            Ty::Var(y) => {
+                assert(y != x);
+                assert(bound(&s0, y) is None) by {
+                    lemma_res_stuck(&s0, tt, typ_of(*other));
+                }
+                lemma_occ_free_var(&s0, Tgt::Ty(x), y);
+            },
+            _ => {
+                lemma_occ_free_const(&s0, Tgt::Ty(x), typ_of(*other));
+            },
+        }
+    }
+    let bound_ty = Rc::new(copy_ty(other));
+    s.bind_ty(x, bound_ty);
+    proof {
+        s.lemma_row_at_follows_row_subst(&s0);
+        assert forall|v: u32| #![trigger rbound(s, v)] rbound(&s0, v) is Some implies rbound(
+            s,
+            v,
+        ) == rbound(&s0, v) by {}
+        assert forall|v: u32| #![trigger bound(s, v)]
+            bound(&s0, v) is None && bound(s, v) is Some implies s0.sort_at(
+            v,
+            u32::MAX,
+        ) == Sort::Any by {
+            if v != x {
+                assert(bound(s, v) == bound(&s0, v));
+            }
+        }
+        assert forall|v: u32| #[trigger] rbound(s, v) == rbound(&s0, v) by {}
+        assert(rebinds(&s0, s, x));
+        lemma_rebinds_grows(&s0, s, x);
+        lemma_lacks_same_grow(&s0, s);
+        s0.lemma_lacks_at_follows_lacks(s);
+        lemma_good_of_plain(&s0, s);
+        if fin(&s0) {
+            lemma_fin_bind(&s0, s, Tgt::Ty(x), typ_of(*other), Rw::Empty);
+        }
+        lemma_res_ext(&s0, s, tx, Typ::Var(x));
+        lemma_res_ext(&s0, s, tt, typ_of(*other));
+        lemma_res_step(s, x, typ_of(*other));
+        match *other {
+            Ty::Var(y) => {
+                assert(bound(s, y) == bound(&s0, y));
+                lemma_res_of_stuck(s, typ_of(*other));
+            },
+            _ => {
+                lemma_res_of_stuck(s, typ_of(*other));
+            },
+        }
+    }
+    true
+}
+
 /// Makes two method flags agree as `Unifier::unify_method` does: a variable takes the other
 /// flag, and two constants that differ raise `MethodFlag` for `label`. A flag that is not a
 /// variable or a constant, a variable that has kinds, or an occurs hit leaves the store as it
