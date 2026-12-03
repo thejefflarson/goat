@@ -1834,9 +1834,10 @@ pub struct Run {
     pub plain: bool,
     /// A constructor clash or an arity failure was raised.
     pub refuted: bool,
-    /// A recursive type was unfolded or met again. The claims about substitutions
-    /// (`respects`, `refuted`) leave such a call out: `apply` treats a recursive type as a
-    /// constant, which the unfolding does not.
+    /// A recursive type was unfolded or met again, or an entry of uncertain presence was
+    /// unified. The claims about substitutions (`respects`, `refuted`) leave such a call out:
+    /// `apply` treats a recursive type as a constant, which the unfolding does not, and
+    /// `req.rs` reads an entry of uncertain presence as the end of its row.
     pub unclaimed: bool,
 }
 
@@ -5531,12 +5532,6 @@ fn unify_entries<O: Outside>(
                                 lemma_drop_right(&sf, rw_of(*na), rw_of(*rb), m);
                             }
                         }
-                        if a_ref is Extend {
-                            lemma_res_of_stuck(&sf, Typ::Unit);
-                        }
-                        if b_ref is Extend {
-                            lemma_res_of_stuck(&sf, Typ::Unit);
-                        }
                     }
                 }
             }
@@ -5556,6 +5551,7 @@ fn unify_entries<O: Outside>(
 /// closed end. A presence that is not a variable with no kinds is handed to
 /// `Unifier::unify_row`. No claim about substitutions is made for a run that took this path.
 #[verifier::rlimit(100)]
+#[allow(clippy::too_many_arguments)]
 fn unify_absent<O: Outside>(
     s: &mut Store,
     out: &mut O,

@@ -369,9 +369,9 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   says the pairs it added (`e1`) hold. `lemma_rec_levels` is the induction that closes a new
   pair. `unify_plain` and `unify_rows` thread the set through every step. With `e0` empty,
   which is how `Unifier::unify` starts, `gives` is `sound`.
-- **Restricted to runs without a recursive type.** `Run::rec` is true when a recursive pair was
-  unfolded or met again. The most-general and refutation claims are stated for `plain && !rec`
-  only, since `apply` treats a recursive type as a constant and unfolding does not;
+- **Restricted to runs without a recursive type.** `Run::unclaimed` is true when a recursive pair was
+  unfolded or met again, or an entry of uncertain presence was unified (P4b). The most-general and
+  refutation claims are stated for `plain && !unclaimed` only, since `apply` treats a recursive type as a constant and unfolding does not;
   `lemma_finite_unifier`'s `teq` of the two readings needs both readings `rec_free`. Soundness
   (`gives`), `good`, `fin`, `wf` and `now` hold of every plain run.
 - **Trusted.** `Outside::assume` and the ghost `Outside::assumed` (the unifier's set, read and
@@ -587,7 +587,7 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   therefore about the substitutions
   the calculus's kinding of rows admits; the checker builds no others. The code does not change.
 - **Not done.** Recursive types stay constants in `apply` and `unifies`, so the claims keep the
-  `!rec` restriction. `req` on records that contain a `Maybe` entry is syntactic equality at and
+  `!unclaimed` restriction. `req` on records that contain a `Maybe` entry is syntactic equality at and
   after that entry, as `teq_to`.
 
 ### As built, P4b (first part: entries of uncertain presence, soundness)
@@ -598,13 +598,35 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
 - `unify_pres` and `unify_entries` are verified; `unify_rows` calls `unify_entries` for heads that
   are `(Maybe, Maybe)`, `(Maybe, Ext)` or `(Ext, Maybe)` (same label), after the old code's own
   test for two fields that could clash (`must_be_absent`) is ruled out. They prove soundness
-  (`gives_rw`), `good`, `fin`, `wf` and `now`. A run through them is `rec`, so the
+  (`gives_rw`), `good`, `fin`, `wf` and `now`. A run through them is `unclaimed`, so the
   most-general and refutation claims leave it out.
-- Decision: a presence decided absent is not dropped by `eqv_rw` yet, and every code path that
-  binds `ABSENT` escapes, so `absent_lacks` is not needed yet. Dropping an absent entry needs a
-  reading that skips it without a level per side; a level per dropped entry makes
-  `lemma_eqv_rw_ext` false at a fixed depth.
+- A presence decided absent is not dropped by `eqv_rw` in this part; the second part below drops it.
 - Held equations are read only by `constrain_row`, which the kernel escapes (a row variable with
   kinds); nothing needs preserving.
 - Coverage on the equivalence corpus (`checker/tests/plain_coverage.rs`): 1,151 of 1,167 record
   pairs kept plain before, 1,152 after; presence escapes 10 before, 7 after.
+
+### As built, P4b (second part: absent entries)
+
+- `eqv_rw` drops an entry whose presence reads as absent (`Bool`), the left row's first, one level
+  per dropped entry. Decision (architect: the counted reading, `rd` carrying a count of dropped
+  entries): the levels spent are the count, and a recursion on the depth that drops one entry per
+  level already spends them, so no separate `rd` is needed, and `gives` stays quantified as it was.
+  `lemma_eqv_rw_ext` holds at a fixed depth: the worry that a level per dropped entry breaks it had
+  the inequality backwards (a pair equal while its presence was open costs one level, and two once
+  both are dropped, so the store that extends it needs less, not more, of the rows behind).
+  `lemma_drop_right` and `lemma_gone_ext` carry the new case; `lemma_eqv_rw_of_res_eq`, `_sym`,
+  `_mono` and `_ext` were redone.
+- `unify_absent` is verified: an entry of uncertain presence against the closed end of the other
+  row binds the presence to absent (`absent_pres`, a variable with no kinds only) and unifies the
+  row behind the entry with the closed end. It proves soundness, `good`, `fin`, `wf` and `now`; the
+  run is `unclaimed`. `Run::rec` is renamed `Run::unclaimed`: it now also marks runs that unified
+  an entry of uncertain presence, which "rec" misdescribed.
+- **Not done.** `absent_lacks` (the calculus drops an absent entry only when the row behind it
+  lacks the label; `rl` reads a row variable's lacks set and not its binding, so the invariant
+  needs a row-level form and a structural claim about the row a call left behind),
+  `settle_absent`, `surface` and the occurs and lacks walks through `Maybe` entries, and `req.rs`
+  with `Maybe` read through `apply`. See the README, "Absent entries (P4b, second part)".
+- Coverage on the equivalence corpus (`checker/tests/plain_coverage.rs`): unchanged, 1,152 of
+  1,167 record pairs kept plain and 7 presence escapes: the corpus has no pair that meets an entry
+  of uncertain presence with a closed end.
