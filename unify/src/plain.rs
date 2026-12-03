@@ -1922,6 +1922,21 @@ pub trait Outside {
             final(self).assumed() == old(self).assumed(),
     ;
 
+    /// Whether no substitution makes the two field types equal (`Unifier::fields_clash`). Soundness
+    /// does not depend on the answer: it decides only whether the entries are settled as absent.
+    fn fields_clash(&mut self, store: &mut Store, a: &Ty, b: &Ty) -> bool
+        ensures
+            *final(store) == *old(store),
+            final(self).assumed() == old(self).assumed(),
+    ;
+
+    /// Records that the entries labeled `label` were decided absent because their fields clash.
+    fn forced_absent(&mut self, store: &mut Store, label: &str, a: &Ty, b: &Ty)
+        ensures
+            *final(store) == *old(store),
+            final(self).assumed() == old(self).assumed(),
+    ;
+
     /// Marks where the failures of one record entry's field start.
     fn entry_start(&mut self) -> usize
         ensures
@@ -4541,6 +4556,11 @@ fn absent_pres(s: &mut Store, a: &Ty) -> (ok: bool)
         !ok ==> *final(s) == *old(s),
         ok ==> good(&*old(s), &*final(s)),
         ok ==> res(&*final(s), typ_of(*a)) == Some(Typ::Bool),
+        ok ==> forall|t: Typ|
+            #![trigger res(&*final(s), t)]
+            res(&*old(s), t) == res(&*old(s), typ_of(*a)) ==> res(&*final(s), t) == Some(
+                Typ::Bool,
+            ),
         fin(&*old(s)) && ok ==> fin(&*final(s)),
 {
     let ghost s0 = *s;
@@ -4603,6 +4623,11 @@ fn absent_pres(s: &mut Store, a: &Ty) -> (ok: bool)
         lemma_res_ext(&s0, s, ta, Typ::Var(x));
         lemma_res_step(s, x, Typ::Bool);
         lemma_res_of_stuck(s, Typ::Bool);
+        assert forall|t: Typ|
+            #![trigger res(&*s, t)]
+            res(&s0, t) == res(&s0, ta) implies res(&*s, t) == Some(Typ::Bool) by {
+            lemma_res_ext(&s0, s, t, Typ::Var(x));
+        }
     }
     true
 }
@@ -5354,6 +5379,181 @@ fn is_open_var(s: &Store, t: &Ty) -> (r: bool)
     }
 }
 
+/// Whether the presence reads as a variable.
+fn pres_is_var(s: &Store, t: &Ty) -> bool
+    requires
+        s.wf(),
+        s.now(),
+{
+    match head(s, t) {
+        Head::Lost => false,
+        Head::Itself => matches!(t, Ty::Var(_)),
+        Head::Shared(rc) => matches!(&*rc, Ty::Var(_)),
+    }
+}
+
+/// Whether `row` has no entry labeled `label` within `depth` entries and ends in the empty row
+/// or a row variable that lacks the label (`Unifier::row_lacks`). A row that is too long to tell
+/// gives `false`, and the caller hands the pair to the old code, which decides it.
+fn row_lacks(s: &Store, row: &Row, label: &String, depth: u32) -> (r: bool)
+    requires
+        s.wf(),
+        s.now(),
+    decreases depth,
+{
+    if depth == 0 {
+        return false;
+    }
+    let h = row_head(s, row);
+    let cur: &Row = match &h {
+        RHead::Lost => {
+            return false;
+        },
+        RHead::Shared(rc) => rc,
+        RHead::Itself => row,
+    };
+    match cur {
+        Row::Empty => true,
+        Row::Var(v) => s.lacks_has(v, label),
+        Row::Extend { label: l, rest, .. } | Row::Maybe { label: l, rest, .. } => {
+            let rr: &Row = rest;
+            !same_label(l, label) && row_lacks(s, rr, label, depth - 1)
+        },
+    }
+}
+
+/// Unifies two entries of uncertain presence with one label whose fields clash and whose rows
+/// behind them lack the label, as `Unifier::settle_absent` does: both entries are decided absent,
+/// the clash is recorded for the diagnostics, and the rows behind them are unified. Any other
+/// pair, or a presence that has kinds, is handed to `Unifier::unify_row`. No claim about
+/// substitutions is made for a run that took this path.
+#[verifier::rlimit(100)]
+#[allow(clippy::too_many_arguments)]
+fn settle_absent<O: Outside>(
+    s: &mut Store,
+    out: &mut O,
+    ra: &Row,
+    rb: &Row,
+    a_ref: &Row,
+    b_ref: &Row,
+    variant: bool,
+    fuel: u32,
+    spine: u32,
+) -> (r: Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        fuel > 0,
+        spine > 0,
+        rw_below(rw_of(*ra), old(s).limit()),
+        rw_below(rw_of(*rb), old(s).limit()),
+        rw_below(rw_of(*a_ref), old(s).limit()),
+        rw_below(rw_of(*b_ref), old(s).limit()),
+        rres(&*old(s), rw_of(*ra)) == Some(rw_of(*a_ref)),
+        rres(&*old(s), rw_of(*rb)) == Some(rw_of(*b_ref)),
+        a_ref is Maybe,
+        b_ref is Maybe,
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        r.plain ==> good(&*old(s), &*final(s)),
+        r.plain && r.clean ==> gives_rw(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            rw_of(*ra),
+            rw_of(*rb),
+        ),
+        r.plain ==> r.unclaimed,
+        fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+    decreases fuel, 1nat, spine, 0nat,
+{
+    let ghost s0 = *s;
+    proof {
+        lemma_good_refl(&s0);
+        lemma_extends_refl(&s0);
+        reveal_with_fuel(rw_below, 2);
+    }
+    let (la, pa, fa, _, na) = entry_parts(a_ref);
+    let (lb, pb, fb, _, nb) = entry_parts(b_ref);
+    if !same_label(la, lb) || !pres_is_var(s, &pa) || !pres_is_var(s, &pb) || !out.fields_clash(
+        s,
+        fa,
+        fb,
+    ) || !row_lacks(s, na, la, ROW_SPINE) || !row_lacks(s, nb, lb, ROW_SPINE) {
+        out.escape_row(s, ra, rb, variant);
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+    }
+    if !unify_pres(s, &pa, &pb) {
+        out.escape_row(s, ra, rb, variant);
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+    }
+    let ghost sp = *s;
+    proof {
+        lemma_rw_below_mono(rw_of(*ra), s0.limit(), sp.limit());
+        lemma_rw_below_mono(rw_of(*rb), s0.limit(), sp.limit());
+    }
+    if !absent_pres(s, &pa) {
+        out.escape_row(s, ra, rb, variant);
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+    }
+    let ghost sq = *s;
+    out.forced_absent(s, la.as_str(), fa, fb);
+    let ghost ea = out.assumed();
+    proof {
+        lemma_rw_below_mono(rw_of(*ra), s0.limit(), sq.limit());
+        lemma_rw_below_mono(rw_of(*rb), s0.limit(), sq.limit());
+        lemma_rw_below_mono(rw_of(*na), s0.limit(), sq.limit());
+        lemma_rw_below_mono(rw_of(*nb), s0.limit(), sq.limit());
+        lemma_good_trans(&s0, &sp, &sq);
+    }
+    let d = unify_rows(s, out, na, nb, variant, fuel, spine - 1);
+    proof {
+        if d.plain {
+            lemma_good_trans(&s0, &sq, s);
+            if d.clean {
+                let ed = out.assumed();
+                let (ta, tb) = (typ_of(pa), typ_of(pb));
+                assert forall|sf: Store, n: nat|
+                    extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv_rw(
+                    &sf,
+                    rw_of(*ra),
+                    rw_of(*rb),
+                    n,
+                ) && hyp(&sf, ed, n) by {
+                    reveal_with_fuel(eqv_rw, 2);
+                    lemma_extends_trans(&sq, s, &sf);
+                    lemma_extends_trans(&s0, s, &sf);
+                    lemma_gives_rw_use(s, &sf, ea, ed, rw_of(*na), rw_of(*nb), n);
+                    if n > 0 {
+                        let m = (n - 1) as nat;
+                        lemma_hyp_mono(&sf, ea, m);
+                        lemma_rres_ext(&s0, &sf, rw_of(*ra), rw_of(*a_ref));
+                        lemma_rres_ext(&s0, &sf, rw_of(*rb), rw_of(*b_ref));
+                        lemma_rres_of_stuck(&sf, rw_of(*a_ref));
+                        lemma_rres_of_stuck(&sf, rw_of(*b_ref));
+                        lemma_res_ext(&sq, &sf, ta, Typ::Bool);
+                        lemma_res_ext(&sq, &sf, tb, Typ::Bool);
+                        lemma_res_of_stuck(&sf, Typ::Bool);
+                        if n > 1 {
+                            let m2 = (n - 2) as nat;
+                            lemma_hyp_mono(&sf, ea, m2);
+                            lemma_gives_rw_use(s, &sf, ea, ed, rw_of(*na), rw_of(*nb), m2);
+                            lemma_drop_right(&sf, rw_of(*na), rw_of(*rb), m);
+                        }
+                    }
+                }
+            }
+            if fin(&s0) {
+                assert(fin(&sp));
+                assert(fin(&sq));
+            }
+        }
+    }
+    Run { clean: d.clean, plain: d.plain, refuted: d.refuted, unclaimed: true }
+}
+
 /// Unifies two entries with one label, at least one of which has uncertain presence, as
 /// `Unifier::unify_row` does: the presences, the flags, the fields, then the rows behind them.
 /// `a_ref` and `b_ref` are what `ra` and `rb` read as. Two entries of uncertain presence whose
@@ -5401,7 +5601,7 @@ fn unify_entries<O: Outside>(
         ),
         r.plain ==> r.unclaimed,
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
-    decreases fuel, 1nat, spine, 0nat,
+    decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
     proof {
@@ -5417,8 +5617,7 @@ fn unify_entries<O: Outside>(
     let a_maybe = matches!(a_ref, Row::Maybe { .. });
     let b_maybe = matches!(b_ref, Row::Maybe { .. });
     if a_maybe && b_maybe && !(is_open_var(s, fa) || is_open_var(s, fb)) {
-        out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+        return settle_absent(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine);
     }
     proof {
         if a_ref is Maybe {
@@ -5701,7 +5900,7 @@ fn unify_rows<O: Outside>(
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies_rw(sg, rw_of(*ra), rw_of(*rb)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
-    decreases fuel, 1nat, spine, 1nat,
+    decreases fuel, 1nat, spine, 2nat,
 {
     let ghost s0 = *s;
     proof {

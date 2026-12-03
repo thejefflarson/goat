@@ -622,11 +622,33 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   row behind the entry with the closed end. It proves soundness, `good`, `fin`, `wf` and `now`; the
   run is `unclaimed`. `Run::rec` is renamed `Run::unclaimed`: it now also marks runs that unified
   an entry of uncertain presence, which "rec" misdescribed.
-- **Not done.** `absent_lacks` (the calculus drops an absent entry only when the row behind it
-  lacks the label; `rl` reads a row variable's lacks set and not its binding, so the invariant
-  needs a row-level form and a structural claim about the row a call left behind),
-  `settle_absent`, `surface` and the occurs and lacks walks through `Maybe` entries, and `req.rs`
-  with `Maybe` read through `apply`. See the README, "Absent entries (P4b, second part)".
+- **Not done.** `absent_lacks`, `surface` and the occurs and lacks walks through `Maybe` entries, and
+  `req.rs` with `Maybe` read through `apply`. See the README, "Absent entries (P4b, second part)".
 - Coverage on the equivalence corpus (`checker/tests/plain_coverage.rs`): unchanged, 1,152 of
   1,167 record pairs kept plain and 7 presence escapes: the corpus has no pair that meets an entry
   of uncertain presence with a closed end.
+
+### As built, P4b3 (`settle_absent`)
+
+- `settle_absent` is in the kernel: two entries of uncertain presence with one label whose fields
+  clash and whose rows behind them lack the label are both decided absent, as the old
+  `Unifier::settle_absent` does, and the rows behind them are unified. Soundness, `good`, `fin`,
+  `wf` and `now` are proved; the run is `unclaimed`.
+- `Outside` gains `fields_clash` and `forced_absent`. Both take `&mut Store` and prove it
+  unchanged, as `clash` does: the diagnostic shows the fields as they resolve in the store the
+  kernel holds, so a hook without the store could not record it. DECISION (architect to ratify):
+  the ticket said "taking no store"; a store-free hook would show the fields as the unifier's own
+  empty placeholder store resolves them, which changes the diagnostic text. `fields_clash` is
+  trusted: the proof of soundness does not read its answer.
+- `row_lacks` answers `false` for a row longer than the walk (`ROW_SPINE`), where the old code
+  has no bound; the pair then goes to the old code, which decides it, so the answers agree.
+- `unify_rows` now decreases on `(fuel, 1, spine, 2)`, `unify_entries` on `(.., 1)`, and
+  `unify_absent` and `settle_absent` on `(.., 0)`, so `unify_entries` can call `settle_absent`.
+- Not done (the rest of #756): `absent_lacks` (it needs a store invariant that a bound row
+  variable's binding lacks what the variable lacked, and a structural claim about the row behind
+  an entry made absent against a closed end), `surface` through `Maybe` entries, and `req.rs`
+  for `Maybe` runs. The README, "Absent entries (P4b, second part)", lists what each needs.
+- Coverage on the equivalence corpus: unchanged, 1,152 of 1,167 pairs kept plain and 7
+  presence escapes. The corpus has no pair of entries whose fields clash, so the unit tests in
+  `unifier_tests.rs` (`two_entries_whose_fields_clash_are_both_decided_absent` and its two
+  negatives) cover the path.

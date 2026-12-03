@@ -402,6 +402,8 @@ mod plain_fragment {
         assumed: Vec<(Ty, Ty)>,
         assumed_limit: usize,
         grown: Vec<(TypeVar, TypeVar)>,
+        clashing_fields: bool,
+        forced: Vec<String>,
     }
 
     impl Default for Probe {
@@ -421,6 +423,8 @@ mod plain_fragment {
                 assumed: Vec::new(),
                 assumed_limit: usize::MAX,
                 grown: Vec::new(),
+                clashing_fields: false,
+                forced: Vec::new(),
             }
         }
     }
@@ -446,6 +450,12 @@ mod plain_fragment {
         }
         fn method_flag(&mut self, _: &mut Store, label: &str) {
             self.method_flags.push(label.to_string());
+        }
+        fn fields_clash(&mut self, _: &mut Store, _: &Ty, _: &Ty) -> bool {
+            self.clashing_fields
+        }
+        fn forced_absent(&mut self, _: &mut Store, label: &str, _: &Ty, _: &Ty) {
+            self.forced.push(label.to_string());
         }
         fn entry_start(&mut self) -> usize {
             self.entries
@@ -863,6 +873,42 @@ mod plain_fragment {
         assert!(!run.plain);
         assert_eq!((p.escapes, p.row_escapes), (0, 1));
         assert_eq!(read(&s, &Ty::Var(5)), Ty::Bool);
+    }
+
+    #[test]
+    fn two_entries_whose_fields_clash_are_both_decided_absent() {
+        let (mut s, mut p) = (store(), Probe::default());
+        p.clashing_fields = true;
+        let a = Ty::Record(maybe("x", 5, Ty::Int, Row::Empty));
+        let b = Ty::Record(maybe("x", 6, Ty::Str, Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(run.plain && run.clean && run.unclaimed);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(p.forced, ["x"]);
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Bool);
+        assert_eq!(read(&s, &Ty::Var(6)), Ty::Bool);
+    }
+
+    #[test]
+    fn entries_whose_fields_might_agree_are_not_decided_absent() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let a = Ty::Record(maybe("x", 5, Ty::Int, Row::Empty));
+        let b = Ty::Record(maybe("x", 6, Ty::Str, Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(!run.plain);
+        assert_eq!((p.row_escapes, p.forced.len()), (1, 0));
+    }
+
+    #[test]
+    fn entries_whose_rows_may_gain_the_label_are_not_decided_absent() {
+        let (mut s, mut p) = (store(), Probe::default());
+        p.clashing_fields = true;
+        let a = Ty::Record(maybe("x", 5, Ty::Int, Row::Var(7)));
+        let b = Ty::Record(maybe("x", 6, Ty::Str, Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(!run.plain);
+        assert_eq!((p.row_escapes, p.forced.len()), (1, 0));
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Var(5));
     }
 
     #[test]
