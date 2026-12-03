@@ -100,7 +100,9 @@ impl<'a> Cx<'a> {
         let mut binds: Vec<Option<Local>> = vec![None; payload.len()];
         let mut loads = 0;
         let mut rest = &mut *arm;
-        while let Some(i) = payload_load(rest, x, tag).filter(|&i| binds.get(i).is_some_and(Option::is_none)) {
+        while let Some(i) =
+            payload_load(rest, x, tag).filter(|&i| binds.get(i).is_some_and(Option::is_none))
+        {
             let Expr::Let(bound, _, below) = rest else {
                 unreachable!("checked above")
             };

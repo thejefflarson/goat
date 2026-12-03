@@ -372,6 +372,42 @@ left for an unboxing step to win here, and none was built. What remains is the
 two list cells per particle (`change_each` builds a reversed list and `reverse`
 builds another), whose reuse is a separate piece of work.
 
+## After reusing the matched list cell (issue 558)
+
+`mir/src/unpack.rs` runs after the refill pass and before reference counting.
+In a `Switch` in tail position (the whole body of `change_each_onto` and
+`reverse_onto`), an arm that starts with the payload loads of the scrutinee,
+names the scrutinee nowhere after them, and builds a variant of the same layout
+and tag on the straight line below them has those loads replaced by `Unpack`
+and the allocation by `ReuseVariant` on the scrutinee (docs/mir.md). The cell
+is the token: a cell held once is emptied and the new `Link` is written into it;
+a shared cell has its fields retained and the new `Link` is allocated. Because
+the same tag is rebuilt, the cell is exactly the right size, and a branch or arm
+that might skip the allocation is never searched, so the token is consumed on
+every path. The wasm emitter now implements `Unpack` and `ReuseVariant` (the LLVM
+emitter and the interpreter already did). Layouts are unchanged.
+
+One update frame allocates 2 cells, down from 2,002: the frame's own, and
+nothing per particle. `change_each` rebuilds the list in the old list's cells
+and `reverse` rebuilds it again in the same ones. `draw` allocates 3,009 where
+it allocated 4,009 (one fewer cell per shape, not investigated further). Median
+of 300 frames, 1,000 particles, Apple M1 Pro, the pass off and on in the same
+tree, three interleaved runs each, load average 3.2 to 4.9 on 10 cores (the
+runs agree within 2%):
+
+| | pass off | pass on |
+|---|---|---|
+| wasmtime `full` update | 49.7 us | 25.3 us (-49%) |
+| V8 `full` update | 27.9 us | 14.5 us (-48%) |
+| native `-O2` `full` update | 18.6 us | 11.3 us (-39%) |
+| allocations per update frame | 2,002 | 2 |
+
+`flat` moves the same way under V8 (28.1 to 14.7 us). The shared-list case costs
+what it did, since a shared cell falls back to allocation: `mir/tests/reuse.rs`
+checks that a list that is still held is not overwritten and that rebuilding an
+unshared one allocates nothing per item. With this, every allocation the update
+step made per particle in issue 558's accounting is gone.
+
 ## After batching a frame's shapes into one host call (issue 576)
 
 `draw` used to make one `scene.*` host call per shape (1,000 `scene.circle`
