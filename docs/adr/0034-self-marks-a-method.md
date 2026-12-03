@@ -191,8 +191,7 @@ the owner confirmed on #454 that the shared receiver stays).
 5. **What is not modelled.** The method flag (`METHOD` against `PLAIN`) still
    only makes the checker reject more, as before. A literal whose recursive
    type holds an open row that must itself knot is refused by the algorithm
-   (`DeepKnot`, counted by the differential test). The proofs do not contain a
-   derivation-level non-example of `lit.a()` where `b` needs `y`
-   until `shared_receiver_rejected` (`GoatMethods.v`), which refutes it with the
-   observations `unroll_eq` preserves (`GoatUnrollInv.v`). The differential test
-   also covers the rejection: both sides reject that program.
+   (`DeepKnot`, counted by the differential test). `lit.a()` where `b` needs
+   `y` has no typing derivation: `shared_receiver_rejected` (`GoatMethods.v`)
+   proves it with the observations `unroll_eq` preserves (`GoatUnrollInv.v`).
+   The differential test also covers it: both sides reject that program.
