@@ -2753,13 +2753,18 @@ with its group name open (`split_body` on the bound term, tied by `open_split`),
 the whole scheme restricts to an instance of each part, `inst_gen_sub`, so a use of the outer name at `l' <> l` is a use of the
 outer scheme at the row without `l`, and a use at `l` one of the inner scheme), and `letrec_split_fwd` joining it to
 `group_split_premises` with one decomposition of the row for the whole cofinite run (`row_app_len_inj`). `GoatGroupDen.v` shows
-the shapes `bind_group` gives and states the result for `Den`'s own term (`den_group_split`). Still open, with no hypothesis or skip
-attached to it: (4) the converse, where the two schemes are instantiated independently while the whole group's is instantiated
-jointly. The decision is a disjointness premise on the generalized variables of the two rows rather than a renaming apart
-(`GoatCompleteFresh.v`): the checker generalizes a member once every member it shares type variables with has been inferred
-(`settle`), so a member it splits off shares none, and the converse needs the reverse of `group_restrict`, the sorts of the whole
-group (`k` on the outer row, the inner `k2` on the inner row), and the converse rename. The statements are in the README block
-bullet. The four files compile in 0.5, 1.5, 2.6 and 1.2 seconds.
+the shapes `bind_group` gives and states the result for `Den`'s own term (`den_group_split`). Step four, the converse, is proved under a disjointness premise on the generalized variables of the two rows rather than a
+renaming apart (`GoatCompleteFresh.v`): the checker generalizes a member once every member it shares type variables with has been
+inferred (`settle`), so a member it splits off shares none. `GoatGroupWiden.v` is the reverse of `group_restrict` (`group_widen`,
+with `teqD_rows_ins` the converse of `teqD_rows_apart`); `GoatGroupSorts.v` moves each derivation to the whole group's environment
+(`typing_wide_env`, by `typing_tsubst_gen_mut` with the variables only the whole row generalizes sent to `Float` and the empty row,
+not the identity: a variable the inner row generalizes keeps the sort the ambient environment gave it in the outer derivation, so
+the substitution drops it) and defines the joint sorts (`k_join`); `GoatGroupJoint.v` is `inst_wide`, an instance of a part's scheme
+as an instance of the whole one; `GoatGroupUnrename.v` is the induction back (`typing_unrename_mut`, with `rn p' p l` undoing
+`rn p p' l` by `rn_inv`); `GoatGroupMerge.v` assembles `letrec_split_bwd`, `letrec_split_bwd_typing` and `den_group_merge`. One
+residual is stated, not proved: the checker numbers the members of each of its groups afresh while `den_group_split` and
+`den_group_merge` keep the whole group's positions, a label permutation of a group that typing does not see. The files compile in
+1 to 3 seconds each.
 
 *As built (stage 7.10b; `GoatCompleteQObj.v`, and `GoatCompleteQTyping.v`, `GoatCompleteQAnyHead.v` extended).*
 The estimate for methods assumed a method fragment that needs no recursive type. There is none. `T_Obj` gives every

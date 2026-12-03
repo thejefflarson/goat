@@ -459,7 +459,8 @@ Proof.
     by (apply ctx_le_app; [ apply ctx_le_refl | apply mono_below_closed ]).
   pose proof (proj2 typing_ctx_le_mut _ _ _ _ H _ Hle) as H1.
   destruct (close_sch_closed D T) as [Ht Hr].
-  exact (proj2 typing_drop_closed_mut D _ fs R H1 E q (close_sch D T) G eq_refl Hq Ht Hr).
+  exact (proj2 typing_drop_closed_mut D _ fs R H1 E q (close_sch D T) G eq_refl Hq
+           ltac:(rewrite Ht; fsetdec) ltac:(rewrite Hr; fsetdec)).
 Qed.
 
 (* The members `A ++ B` of a group, typed with the group's name at the whole
