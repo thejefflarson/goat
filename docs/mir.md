@@ -173,6 +173,12 @@ paths are the same MIR, so the verifier checks ownership once and uniqueness is
 a runtime fact. `ReuseVariant` requires the token's cell and the new layout to
 have the same maximum payload size, which keeps reuse to same-sized cells.
 
+`mir/src/unpack.rs` produces the pair: a tail-position `Switch` arm that loads
+a payload and builds a variant of the same layout and tag on the straight line
+below becomes `Unpack` + `ReuseVariant`, so `change_each` and `reverse` rebuild a
+list in the cells they consume. It requires the same tag, so the sizing caveat
+below does not arise.
+
 This sizing rule predates variant-family merging (ADR 0010): a merged family's
 `Layout::Variant` table is the union of all members' tags, so its `max_payload`
 over-approximates any one member. When the reuse pass lands it must size the

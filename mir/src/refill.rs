@@ -67,7 +67,15 @@ fn lend(
     let mut named = false;
     rest.for_each_node(&mut |e| mentioned(e, &mut |y| named |= y == x));
     let token = Local(*next);
-    if named || !fill_first(rest, layout, token) {
+    let refill = &mut |e: &mut Expr| match e {
+        Expr::AllocRecord(l, fields) if *l == layout => {
+            let fields = std::mem::take(fields);
+            *e = Expr::RefillRecord(token, layout, fields);
+            true
+        }
+        _ => false,
+    };
+    if named || !rewrite_first(rest, refill) {
         return;
     }
     *next += 1;
@@ -76,29 +84,28 @@ fn lend(
     *rest = Expr::Let(token, Box::new(Expr::Hollow(x)), Box::new(inner));
 }
 
-/// Replaces the first allocation of `layout` that always runs with a refill of
-/// `token`. A chain of `Let`s is followed in a loop so a long block costs no
-/// stack.
-fn fill_first(e: &mut Expr, layout: LayoutId, token: Local) -> bool {
+/// Rewrites the first node `rewrite` accepts among those that always run: a
+/// `Let` value and body, an `If` condition, an operand. A branch or an arm may
+/// be skipped, so none is entered. A chain of `Let`s is followed in a loop so a
+/// long block costs no stack.
+pub(crate) fn rewrite_first(e: &mut Expr, rewrite: &mut impl FnMut(&mut Expr) -> bool) -> bool {
     let mut e = e;
     loop {
+        if rewrite(e) {
+            return true;
+        }
         match e {
             Expr::Let(_, value, body) => {
-                if fill_first(value, layout, token) {
+                if rewrite_first(value, rewrite) {
                     return true;
                 }
                 e = body;
             }
-            Expr::AllocRecord(l, fields) if *l == layout => {
-                let fields = std::mem::take(fields);
-                *e = Expr::RefillRecord(token, layout, fields);
-                return true;
-            }
-            Expr::If(cond, ..) => return fill_first(cond, layout, token),
+            Expr::If(cond, ..) => return rewrite_first(cond, rewrite),
             Expr::Switch(..) | Expr::Unpack(..) => return false,
             _ => {
                 let mut done = false;
-                e.for_each_child_mut(&mut |child| done = done || fill_first(child, layout, token));
+                e.for_each_child_mut(&mut |child| done = done || rewrite_first(child, rewrite));
                 return done;
             }
         }

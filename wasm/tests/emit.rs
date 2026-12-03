@@ -226,7 +226,7 @@ fn unsupported_heap_objects_and_bad_callees_are_rejected() {
         let_(
             0,
             Expr::AllocVariant(VARIANT, 0, vec![]),
-            Expr::Unpack(Local(0), 0, vec![], Box::new(int(0))),
+            Expr::Free(Local(0)),
         ),
     )]);
     assert!(matches!(emit(&reuse), Err(EmitError::Unsupported(_))));

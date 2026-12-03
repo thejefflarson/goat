@@ -113,17 +113,50 @@ done
 ";
 
 /// Allocations `change_each(ps, step)` makes per particle: the benchmark's
-/// update step. Each particle costs its two list cells. The `+` and `*` results
-/// come from the particle's own records, the new velocity from the `*` result,
-/// the new particle from the old particle's cell, and the damping literal is
-/// one shared cell.
+/// update step. The `+` and `*` results come from the particle's own records,
+/// the new velocity from the `*` result, the new particle from the old
+/// particle's cell, the list cells of `change_each` and `reverse` from the old
+/// list, and the damping literal is one shared cell.
 #[test]
-fn a_particle_step_allocates_two_records_not_seven() {
+fn a_particle_step_allocates_nothing_per_particle() {
     const N: usize = 50;
     let allocations =
         |body: &str| outcome(&format!("{SPAWN}ps = spawn({N}, [])\n{body}")).allocations;
     let per_particle = (allocations("change_each(ps, step)") - allocations("ps")) as f64 / N as f64;
-    assert!((2.0..2.5).contains(&per_particle), "{per_particle}");
+    assert!(per_particle < 0.5, "{per_particle}");
+}
+
+const LISTS: &str = "build = program(i, acc) do
+  if i == 0 then acc else build(i - 1, link(i, acc)) done
+done
+inc = program(x) do x + 1 done
+total = program(xs) do sum_from(xs, 0) done
+";
+
+/// Allocations `body` makes beyond building the list, for a list of `n`
+/// items; the empty list costs the interpreter a few cells whatever `n` is.
+fn rebuild_cost(n: usize, body: &str) -> (Value, usize) {
+    let run = |body: String| outcome(&format!("{LISTS}{body}"));
+    let rebuilt = run(body.replace('N', &n.to_string()));
+    let built = run(format!("total(build({n}, []))"));
+    (rebuilt.value, rebuilt.allocations - built.allocations)
+}
+
+#[test]
+fn an_unshared_list_is_rebuilt_in_its_own_cells() {
+    let (value, few) = rebuild_cost(10, "total(change_each(build(N, []), inc))");
+    assert_eq!(value, Value::Int(55 + 10));
+    let (_, many) = rebuild_cost(40, "total(change_each(build(N, []), inc))");
+    assert_eq!(few, many);
+}
+
+#[test]
+fn a_shared_list_is_not_overwritten() {
+    let body = "xs = build(N, [])\nys = change_each(xs, inc)\ntotal(xs) * 1000 + total(ys)";
+    let (value, few) = rebuild_cost(10, body);
+    assert_eq!(value, Value::Int(55 * 1000 + 65));
+    let (_, many) = rebuild_cost(40, body);
+    assert_eq!(many - few, 30);
 }
 
 const LOOP: &str = "loop = program(i, acc) do

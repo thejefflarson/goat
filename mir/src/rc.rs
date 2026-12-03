@@ -29,8 +29,9 @@
 //! - `ReuseRecord` moves its base after its fields, like a by-value use of it.
 //! - `Hollow` moves its operand and yields a reuse token, which one
 //!   `RefillRecord` consumes; neither is ever dropped.
-//! - `Unpack`, `ReuseVariant` and `Free` (in-place reuse) are not produced by
-//!   mono and are passed through with their operand treated as consumed.
+//! - `Unpack`, `ReuseVariant` and `Free` (in-place reuse) are produced before
+//!   this walk, not by mono, and are passed through with their operand treated
+//!   as consumed.
 
 use std::collections::BTreeSet;
 
@@ -38,6 +39,7 @@ use crate::hoist::hoist_fields;
 use crate::mir::*;
 use crate::refill::refill_dead_records;
 use crate::reuse::reuse_dead_records;
+use crate::unpack::unpack_dead_variants;
 
 type Set = BTreeSet<Local>;
 
@@ -50,6 +52,7 @@ pub fn insert_rc(program: &mut Program) {
     reuse_dead_records(program);
     hoist_fields(program);
     refill_dead_records(program);
+    unpack_dead_variants(program);
     let bodies: Vec<Expr> = program
         .funcs
         .iter()
