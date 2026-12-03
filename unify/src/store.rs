@@ -1078,6 +1078,22 @@ impl Store {
         assert(self.lacks.reading_at(v, u32::MAX) is None);
     }
 
+    /// A variable that is bound exists, and what it is bound to mentions only variables that exist.
+    pub proof fn lemma_bound_below(&self, v: u32)
+        requires
+            self.wf(),
+        ensures
+            self.typ_at(v, u32::MAX) is Some ==> v < self.limit() && typ_below(
+                self.typ_at(v, u32::MAX)->Some_0,
+                self.limit(),
+            ),
+            self.row_at(v, u32::MAX) is Some ==> v < self.limit() && rw_below(
+                self.row_at(v, u32::MAX)->Some_0,
+                self.limit(),
+            ),
+    {
+    }
+
     /// Whether `var` carries no kinds, so its sort is `Any`.
     pub fn is_unkinded(&self, var: &TypeVar) -> (r: bool)
         requires
