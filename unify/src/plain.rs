@@ -2171,6 +2171,92 @@ proof fn lemma_rsat_any(sg: Subst, r: Rw, bv: Seq<u32>)
     }
 }
 
+proof fn lemma_sat_agree(sg: Subst, sg2: Subst, k: Sort, t: Typ, bv: Seq<u32>)
+    requires
+        sg2.tsort == sg.tsort,
+        sg2.rsort == sg.rsort,
+    ensures
+        sat_b(sg2, k, t, bv) == sat_b(sg, k, t, bv),
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Record(r) => lemma_rsat_agree(sg, sg2, k, r, bv),
+        Typ::Variant(r) => lemma_rsat_agree(sg, sg2, k, r, bv),
+        Typ::Rec(v, b) => lemma_sat_agree(sg, sg2, k, *b, bv.push(v)),
+        _ => {},
+    }
+}
+
+proof fn lemma_rsat_agree(sg: Subst, sg2: Subst, k: Sort, r: Rw, bv: Seq<u32>)
+    requires
+        sg2.tsort == sg.tsort,
+        sg2.rsort == sg.rsort,
+    ensures
+        rsat_b(sg2, k, r, bv) == rsat_b(sg, k, r, bv),
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, _, rest) => {
+            lemma_sat_agree(sg, sg2, k, *t, bv);
+            lemma_rsat_agree(sg, sg2, k, *rest, bv);
+        },
+        Rw::Maybe(_, _, t, rest) => {
+            lemma_sat_agree(sg, sg2, k, *t, bv);
+            lemma_rsat_agree(sg, sg2, k, *rest, bv);
+        },
+        _ => {},
+    }
+}
+
+/// A row that has a label has it exactly where `rfind_t` says, up to `req`: whether a row has an
+/// entry with the label is the same for rows related up to `req`.
+proof fn lemma_rfind_some_kr(x: Rw, y: Rw, l: Seq<char>)
+    requires
+        kr_all(x, y),
+    ensures
+        rfind_t(x, l) is Some <==> rfind_t(y, l) is Some,
+{
+    lemma_rfind_cols(x, l);
+    lemma_rfind_cols(y, l);
+    assert(rperm(kt_eq(0), x, y));
+    assert(cols_rel(kt_eq(0), rcols(x, l), rcols(y, l)));
+}
+
+/// Taking an entry out of a row keeps what the row lacks.
+proof fn lemma_rl_remove(s: &Store, r: Rw, l: Seq<char>, l2: Seq<char>)
+    requires
+        rl(s, r, l2),
+        rfind_t(r, l) is Some,
+    ensures
+        rl(s, rfind_t(r, l)->Some_0.2, l2),
+    decreases r,
+{
+    if let Rw::Ext(l3, _, _, rest) = r {
+        if l3 != l {
+            lemma_rl_remove(s, *rest, l, l2);
+        }
+    }
+}
+
+/// Taking the first entry with a label out of a well-kinded row leaves a well-kinded row that
+/// lacks the label.
+proof fn lemma_rwf_find(s: &Store, r: Rw, l: Seq<char>)
+    requires
+        rwf(s, r),
+        rfind_t(r, l) is Some,
+    ensures
+        rl(s, rfind_t(r, l)->Some_0.2, l),
+        rwf(s, rfind_t(r, l)->Some_0.2),
+    decreases r,
+{
+    if let Rw::Ext(l2, t, m, rest) = r {
+        if l2 != l {
+            lemma_rwf_find(s, *rest, l);
+            lemma_rl_remove(s, *rest, l, l2);
+        }
+    }
+}
+
 proof fn lemma_sorted_by_kinds(sg: Subst, s0: &Store, s: &Store)
     requires
         sorted_by(sg, s0),
@@ -4294,6 +4380,192 @@ proof fn lemma_rfind_of_res_eq(s: &Store, r1: Rw, r2: Rw, l: Seq<char>, k: nat)
         rfind_k(s, r1, l, k) == rfind_k(s, r2, l, k),
 {
     reveal_with_fuel(rfind_k, 2);
+}
+
+/// Growing the row variable `v` with an entry `l` on the fresh ids `first` to `first + 2` (the field,
+/// what follows, the flag) keeps a substitution that gives `v` a row with an entry `l` respecting
+/// the store, once it gives the fresh ids what the entry and the rest of that row are.
+proof fn lemma_grow_respects(
+    sg: Subst,
+    sg2: Subst,
+    s0: &Store,
+    s: &Store,
+    v: u32,
+    first: u32,
+    l: Seq<char>,
+    ft: Typ,
+    fm: Typ,
+    fr: Rw,
+)
+    requires
+        s0.wf(),
+        respects(sg, s0),
+        first as int == s0.limit(),
+        first + 3 < u32::MAX,
+        v < s0.limit(),
+        forall|w: u32| #[trigger] bound(s, w) == bound(s0, w),
+        forall|w: u32| w != v ==> #[trigger] rbound(s, w) == rbound(s0, w),
+        rbound(s, v) == Some(
+            Rw::Ext(
+                l,
+                Box::new(Typ::Var(first)),
+                Box::new(Typ::Var((first + 2) as u32)),
+                Box::new(Rw::Var((first + 1) as u32)),
+            ),
+        ),
+        forall|w: u32, l2: Seq<char>|
+            #[trigger] s.lacks_at(w, u32::MAX, l2) == (s0.lacks_at(w, u32::MAX, l2) || (w == first
+                + 1 && (s0.lacks_at(v, u32::MAX, l2) || l2 == l))),
+        s.kinds == s0.kinds,
+        s.row_kinds == s0.row_kinds,
+        rfind_t((sg.row)(v), l) == Some((ft, fm, fr)),
+        forall|w: u32|
+            #[trigger] sub_ty(sg2, w) == if w == first {
+                ft
+            } else if w == first + 2 {
+                fm
+            } else {
+                sub_ty(sg, w)
+            },
+        forall|w: u32|
+            #[trigger] sub_row(sg2, w) == if w == first + 1 {
+                fr
+            } else {
+                sub_row(sg, w)
+            },
+        sg2.tsort == sg.tsort,
+        sg2.rsort == sg.rsort,
+    ensures
+        agree(sg, sg2, s0.limit()),
+        respects(sg2, s),
+{
+    let x = (sg.row)(v);
+    lemma_rwf_find(s0, x, l);
+    assert(lacks_grow(s0, s)) by {
+        assert forall|w: u32, l2: Seq<char>| #![trigger s.lacks_at(w, u32::MAX, l2)]
+            s0.lacks_at(w, u32::MAX, l2) implies s.lacks_at(w, u32::MAX, l2) by {}
+    }
+    assert(agree(sg, sg2, s0.limit())) by {
+        assert forall|w: u32| #![trigger sub_ty(sg2, w)] w < s0.limit() implies sub_ty(sg2, w)
+            == sub_ty(sg, w) by {}
+        assert forall|w: u32| #![trigger sub_row(sg2, w)] w < s0.limit() implies sub_row(sg2, w)
+            == sub_row(sg, w) by {}
+    }
+    let g = Rw::Ext(
+        l,
+        Box::new(Typ::Var(first)),
+        Box::new(Typ::Var((first + 2) as u32)),
+        Box::new(Rw::Var((first + 1) as u32)),
+    );
+    let ext = Rw::Ext(l, Box::new(ft), Box::new(fm), Box::new(fr));
+    lemma_kr_all_refl(fr);
+    lemma_kall_refl(ft);
+    lemma_kall_refl(fm);
+    lemma_kr_all_find(l, ft, fm, fr, x);
+    lemma_kr_all_sym(ext, x);
+    assert(sub_ty(sg2, first) == ft);
+    assert(sub_ty(sg2, (first + 2) as u32) == fm);
+    assert(sub_row(sg2, (first + 1) as u32) == fr);
+    assert(apply(sg2, Typ::Var(first)) == ft);
+    assert(apply(sg2, Typ::Var((first + 2) as u32)) == fm);
+    assert(apply_rw(sg2, Rw::Var((first + 1) as u32)) == fr);
+    assert(apply_rw(sg2, g) == ext);
+    assert forall|w: u32, u: Typ| #![trigger bound(s, w), apply(sg2, u)]
+        bound(s, w) == Some(u) implies kall((sg2.ty)(w), apply(sg2, u)) by {
+        assert(bound(s0, w) == Some(u));
+        s0.lemma_bound_below(w);
+        lemma_apply_agree(sg, sg2, s0.limit(), u);
+        assert(sub_ty(sg2, w) == sub_ty(sg, w));
+    }
+    assert forall|w: u32, u: Rw| #![trigger rbound(s, w), apply_rw(sg2, u)]
+        rbound(s, w) == Some(u) implies kr_all((sg2.row)(w), apply_rw(sg2, u)) by {
+        if w == v {
+            assert(sub_row(sg2, v) == sub_row(sg, v));
+        } else {
+            assert(rbound(s0, w) == Some(u));
+            s0.lemma_bound_below(w);
+            lemma_apply_rw_agree(sg, sg2, s0.limit(), u);
+            assert(sub_row(sg2, w) == sub_row(sg, w));
+        }
+    }
+    assert forall|w: u32, l2: Seq<char>| #![trigger s.lacks_at(w, u32::MAX, l2)]
+        s.lacks_at(w, u32::MAX, l2) implies rl(s, (sg2.row)(w), l2) by {
+        if s0.lacks_at(w, u32::MAX, l2) {
+            if w >= s0.limit() {
+                s0.lemma_unbound_above(w);
+            }
+            assert(sub_row(sg2, w) == sub_row(sg, w));
+            lemma_rl_mono(s0, s, (sg.row)(w), l2);
+        } else {
+            assert(w == first + 1);
+            assert(sub_row(sg2, w) == fr);
+            if s0.lacks_at(v, u32::MAX, l2) {
+                lemma_rl_kr(s0, ext, x, l2);
+                lemma_rl_mono(s0, s, fr, l2);
+            } else {
+                lemma_rl_mono(s0, s, fr, l2);
+            }
+        }
+    }
+    assert forall|w: u32| #![trigger rwf(s, (sg2.row)(w))] rwf(s, (sg2.row)(w)) by {
+        if w == first + 1 {
+            lemma_rwf_mono(s0, s, fr);
+        } else {
+            assert(sub_row(sg2, w) == sub_row(sg, w));
+            assert(rwf(s0, (sg.row)(w)));
+            lemma_rwf_mono(s0, s, (sg.row)(w));
+        }
+    }
+    assert(sorted_by(sg2, s)) by {
+        assert forall|w: u32| #![trigger s.sort_at(w, u32::MAX)]
+            exists|t: Typ| kall((sg2.ty)(w), t) && sat_b(
+                sg2,
+                s.sort_at(w, u32::MAX),
+                t,
+                Seq::empty(),
+            ) by {
+            s0.lemma_sorts_follow_kinds(s, w, u32::MAX);
+            if w == first || w == first + 2 {
+                s0.lemma_unbound_above(w);
+                lemma_kall_refl((sg2.ty)(w));
+                lemma_sat_any(sg2, (sg2.ty)(w), Seq::empty());
+            } else {
+                let t = choose|t: Typ|
+                    kall((sg.ty)(w), t) && sat_b(
+                        sg,
+                        s0.sort_at(w, u32::MAX),
+                        t,
+                        Seq::empty(),
+                    );
+                assert(sub_ty(sg2, w) == sub_ty(sg, w));
+                lemma_sat_agree(sg, sg2, s0.sort_at(w, u32::MAX), t, Seq::empty());
+            }
+        }
+        assert forall|w: u32| #![trigger s.row_sort_at(w, u32::MAX)]
+            exists|r: Rw| kr_all((sg2.row)(w), r) && rsat_b(
+                sg2,
+                s.row_sort_at(w, u32::MAX),
+                r,
+                Seq::empty(),
+            ) by {
+            s0.lemma_row_sorts_follow_row_kinds(s, w, u32::MAX);
+            if w == first + 1 {
+                s0.lemma_unbound_above(w);
+                lemma_kr_all_refl((sg2.row)(w));
+                lemma_rsat_any(sg2, (sg2.row)(w), Seq::empty());
+            } else {
+                let r = choose|r: Rw|
+                    kr_all((sg.row)(w), r) && rsat_b(
+                        sg,
+                        s0.row_sort_at(w, u32::MAX),
+                        r,
+                        Seq::empty(),
+                    );
+                assert(sub_row(sg2, w) == sub_row(sg, w));
+                lemma_rsat_agree(sg, sg2, s0.row_sort_at(w, u32::MAX), r, Seq::empty());
+            }
+        }
+    }
 }
 
 /// Finds `label` in the entries of `row`, as `Unifier::surface` does for a field known to be
