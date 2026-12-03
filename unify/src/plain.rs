@@ -4374,7 +4374,7 @@ fn unify_rows<O: Outside>(
                 }
                 let c = unify_plain(s, out, fa, &fb, fuel - 1);
                 let ghost ec = out.assumed();
-                out.entry_done(first, at1, &Origin(None));
+                out.entry_done(first, at1, &Origin::default());
                 let ghost s2 = *s;
                 proof {
                     lemma_rw_below_mono(rw_of(*na), ss.limit(), s2.limit());
