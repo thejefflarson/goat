@@ -14,6 +14,6 @@ pub use interp::{
     run_with_object_limit,
 };
 pub use mir::*;
-pub use mono::{mono, mono_for};
+pub use mono::{mono, mono_for, mono_unfused};
 pub use rc::insert_rc;
 pub use verify::{ErrorKind, VerifyError, verify};

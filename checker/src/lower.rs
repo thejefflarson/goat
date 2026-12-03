@@ -322,8 +322,14 @@ pub struct Pruned {
 /// `root` without the prelude definitions its program never reaches, by name
 /// and transitively. Foreign declarations, `_` bindings and the host's
 /// `decoders` stay, since a host, a side effect or the interactive contract
-/// may depend on them; `decoder_names` are the host's decoder functions.
-pub fn prune_unreached_prelude(root: Expr, decoders: &[Decoder], decoder_names: &[&str]) -> Pruned {
+/// may depend on them; `decoder_names` are the host's decoder functions. The
+/// definitions named in `keep` stay whether or not the program reaches them.
+pub fn prune_unreached_prelude(
+    root: Expr,
+    decoders: &[Decoder],
+    decoder_names: &[&str],
+    keep: &[&str],
+) -> Pruned {
     let mut shells: Vec<Expr> = Vec::new();
     let mut cur = root;
     let mut dangling = false;
@@ -375,7 +381,9 @@ pub fn prune_unreached_prelude(root: Expr, decoders: &[Decoder], decoder_names: 
     }
     for (i, shell) in shells.iter().enumerate() {
         if let ExprKind::Let { name, value, .. } = &shell.kind
-            && (name == "_" || matches!(value.kind, ExprKind::Foreign { .. }))
+            && (name == "_"
+                || keep.contains(&name.as_str())
+                || matches!(value.kind, ExprKind::Foreign { .. }))
             && !kept[i]
         {
             kept[i] = true;

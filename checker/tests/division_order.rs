@@ -57,10 +57,12 @@ fn a_numeral_in_a_quotient_record_is_a_float() {
 
 #[test]
 fn a_function_dividing_open_operands_is_polymorphic_in_the_quotient_type() {
-    assert_eq!(
-        exact_type_of("program(a) do a / a done").as_deref(),
-        Ok("(t0) -> t0")
-    );
+    let shown = exact_type_of("program(a) do a / a done").expect("checks");
+    let var = shown
+        .strip_prefix("(")
+        .and_then(|s| s.split_once(") -> "))
+        .expect("a one-argument function");
+    assert!(var.0.starts_with('t') && var.0 == var.1, "{shown}");
 }
 
 #[test]

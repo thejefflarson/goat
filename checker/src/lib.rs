@@ -85,12 +85,34 @@ pub fn check_with_vocab(
     check_pruning(prelude, vocab, source, true)
 }
 
-/// [`check_with_vocab`], inferring the whole prelude unless `prune`.
+/// [`check_with_vocab`], inferring the whole prelude unless `prune`. A
+/// run-once program whose final value is not a number, boolean, string or unit
+/// is shown by the prelude's `print`, which pruning would otherwise drop, so
+/// such a program is checked again with `print` kept.
 fn check_pruning(
     prelude: &str,
     vocab: &Vocab,
     source: &str,
     prune: bool,
+) -> Result<Checked, Vec<GoatError>> {
+    let checked = check_keeping(prelude, vocab, source, prune, &[])?;
+    let shown = checked.interactive.is_none()
+        && matches!(
+            checked.typed.root_ty,
+            Ty::Record(_) | Ty::Variant(_) | Ty::Func(..) | Ty::Rec(..)
+        );
+    if prune && shown {
+        return check_keeping(prelude, vocab, source, prune, &["print"]);
+    }
+    Ok(checked)
+}
+
+fn check_keeping(
+    prelude: &str,
+    vocab: &Vocab,
+    source: &str,
+    prune: bool,
+    keep: &[&str],
 ) -> Result<Checked, Vec<GoatError>> {
     vocab.validate().map_err(|message| {
         vec![GoatError::new(
@@ -111,6 +133,7 @@ fn check_pruning(
             lowered.root,
             lowered.interactive.as_ref().map_or(&[], |i| &i.decoders),
             &vocab.decoders(),
+            keep,
         )
     } else {
         lower::Pruned {
@@ -524,9 +547,10 @@ mod tests {
 
     #[test]
     fn the_list_tags_build_the_closed_list() {
-        assert_eq!(
-            type_of("Empty").unwrap(),
-            "μt0. [Empty, Link: {0: t1, 1: t0}]"
+        let empty = type_of("Empty").unwrap();
+        assert!(
+            empty.starts_with("μt") && empty.contains("[Empty, Link: {0: t"),
+            "{empty}"
         );
         let link = type_of("Link(1, Empty)").unwrap();
         assert!(
@@ -923,9 +947,14 @@ mod tests {
     #[test]
     fn recursive_types_survive_in_schemes_and_node_types() {
         let checked = check(&format!("{LENGTH} length")).unwrap();
-        let scheme = checked.typed.schemes.values().next().unwrap();
-        let printed = scheme.ty.to_string();
-        assert!(printed.contains('μ'), "{printed}");
+        assert!(
+            checked
+                .typed
+                .schemes
+                .values()
+                .any(|s| s.ty.to_string().contains('μ')),
+            "no scheme carries the recursive type"
+        );
         assert!(
             checked
                 .typed
