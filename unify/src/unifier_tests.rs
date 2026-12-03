@@ -827,14 +827,42 @@ mod plain_fragment {
         assert_eq!(read(&s, &Ty::Var(5)), Ty::Var(5));
     }
 
+    fn maybe_row(label: &str, pres: TypeVar) -> Row {
+        maybe(label, pres, Ty::Int, Row::Empty)
+    }
+
     #[test]
-    fn an_entry_of_uncertain_presence_against_a_closed_end_is_left_to_the_rest() {
+    fn an_entry_of_uncertain_presence_against_a_closed_end_is_absent() {
         let (mut s, mut p) = (store(), Probe::default());
         let maybe = Ty::Record(maybe("x", 5, Ty::Int, Row::Empty));
         let closed = Ty::Record(Row::Empty);
         let run = unify_plain(&mut s, &mut p, &maybe, &closed, 8);
+        assert!(run.plain && run.clean && run.unclaimed);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Bool);
+    }
+
+    #[test]
+    fn a_closed_end_against_an_entry_of_uncertain_presence_is_absent() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let closed = Ty::Record(Row::Empty);
+        let maybe = Ty::Record(maybe("x", 5, Ty::Int, maybe_row("y", 6)));
+        let run = unify_plain(&mut s, &mut p, &closed, &maybe, 8);
+        assert!(run.plain && run.clean && run.unclaimed);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Bool);
+        assert_eq!(read(&s, &Ty::Var(6)), Ty::Bool);
+    }
+
+    #[test]
+    fn an_absent_entry_leaves_the_row_behind_it_to_meet_the_closed_end() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let maybe = Ty::Record(maybe("x", 5, Ty::Int, extend("y", Ty::Int, Row::Empty)));
+        let closed = Ty::Record(Row::Empty);
+        let run = unify_plain(&mut s, &mut p, &maybe, &closed, 8);
         assert!(!run.plain);
         assert_eq!((p.escapes, p.row_escapes), (0, 1));
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Bool);
     }
 
     #[test]

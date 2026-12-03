@@ -4525,6 +4525,87 @@ fn unify_pres(s: &mut Store, a: &Ty, b: &Ty) -> (ok: bool)
     true
 }
 
+/// Binds a presence that reads as a variable with no kinds to absent (`Bool`), as the old code
+/// does for an entry of uncertain presence that meets a closed end. A presence that is anything
+/// else, or a variable that has kinds, leaves the store as it was and gives `false`.
+fn absent_pres(s: &mut Store, a: &Ty) -> (ok: bool)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        typ_below(typ_of(*a), old(s).limit()),
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() == old(s).limit(),
+        !ok ==> *final(s) == *old(s),
+        ok ==> good(&*old(s), &*final(s)),
+        ok ==> res(&*final(s), typ_of(*a)) == Some(Typ::Bool),
+        fin(&*old(s)) && ok ==> fin(&*final(s)),
+{
+    let ghost s0 = *s;
+    proof {
+        lemma_good_refl(&s0);
+        lemma_extends_refl(&s0);
+    }
+    let ha = head(s, a);
+    if matches!(ha, Head::Lost) {
+        return false;
+    }
+    let a_ref: &Ty = match &ha {
+        Head::Shared(rc) => rc,
+        _ => a,
+    };
+    let ghost ta = typ_of(*a);
+    proof {
+        assert(res(&s0, ta) == Some(typ_of(*a_ref)));
+    }
+    let x: TypeVar = match a_ref {
+        Ty::Var(x) => *x,
+        _ => {
+            return false;
+        },
+    };
+    proof {
+        lemma_res_stuck(&s0, ta, Typ::Var(x));
+    }
+    if !s.is_unkinded(&x) {
+        return false;
+    }
+    proof {
+        lemma_occ_free_const(&s0, Tgt::Ty(x), Typ::Bool);
+    }
+    s.bind_ty(x, Rc::new(Ty::Bool));
+    proof {
+        s.lemma_row_at_follows_row_subst(&s0);
+        assert forall|v: u32| #![trigger rbound(s, v)] rbound(&s0, v) is Some implies rbound(
+            s,
+            v,
+        ) == rbound(&s0, v) by {}
+        assert forall|v: u32| #![trigger bound(s, v)]
+            bound(&s0, v) is None && bound(s, v) is Some implies s0.sort_at(
+            v,
+            u32::MAX,
+        ) == Sort::Any by {
+            if v != x {
+                assert(bound(s, v) == bound(&s0, v));
+            }
+        }
+        assert forall|v: u32| #[trigger] rbound(s, v) == rbound(&s0, v) by {}
+        assert(rebinds(&s0, s, x));
+        lemma_rebinds_grows(&s0, s, x);
+        lemma_lacks_same_grow(&s0, s);
+        s0.lemma_lacks_at_follows_lacks(s);
+        lemma_good_of_plain(&s0, s);
+        if fin(&s0) {
+            lemma_fin_bind(&s0, s, Tgt::Ty(x), Typ::Bool, Rw::Empty);
+        }
+        lemma_res_ext(&s0, s, ta, Typ::Var(x));
+        lemma_res_step(s, x, Typ::Bool);
+        lemma_res_of_stuck(s, Typ::Bool);
+    }
+    true
+}
+
 /// Makes two method flags agree as `Unifier::unify_method` does: a variable takes the other
 /// flag, and two constants that differ raise `MethodFlag` for `label`. A flag that is not a
 /// variable or a constant, a variable that has kinds, or an occurs hit leaves the store as it
@@ -5469,6 +5550,119 @@ fn unify_entries<O: Outside>(
     }
 }
 
+/// Unifies an entry of uncertain presence with the closed end of the other row, as
+/// `Unifier::unify_row` does: the entry is absent, and the row behind it meets the closed end.
+/// `a_ref` and `b_ref` are what `ra` and `rb` read as, one of them the entry and the other the
+/// closed end. A presence that is not a variable with no kinds is handed to
+/// `Unifier::unify_row`. No claim about substitutions is made for a run that took this path.
+#[verifier::rlimit(100)]
+fn unify_absent<O: Outside>(
+    s: &mut Store,
+    out: &mut O,
+    ra: &Row,
+    rb: &Row,
+    a_ref: &Row,
+    b_ref: &Row,
+    variant: bool,
+    fuel: u32,
+    spine: u32,
+) -> (r: Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        fuel > 0,
+        spine > 0,
+        rw_below(rw_of(*ra), old(s).limit()),
+        rw_below(rw_of(*rb), old(s).limit()),
+        rw_below(rw_of(*a_ref), old(s).limit()),
+        rw_below(rw_of(*b_ref), old(s).limit()),
+        rres(&*old(s), rw_of(*ra)) == Some(rw_of(*a_ref)),
+        rres(&*old(s), rw_of(*rb)) == Some(rw_of(*b_ref)),
+        a_ref is Maybe && b_ref is Empty || a_ref is Empty && b_ref is Maybe,
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        r.plain ==> good(&*old(s), &*final(s)),
+        r.plain && r.clean ==> gives_rw(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            rw_of(*ra),
+            rw_of(*rb),
+        ),
+        r.plain ==> r.unclaimed,
+        fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+    decreases fuel, 1nat, spine, 0nat,
+{
+    let ghost s0 = *s;
+    proof {
+        lemma_good_refl(&s0);
+        lemma_extends_refl(&s0);
+        reveal_with_fuel(rw_below, 2);
+    }
+    let left = matches!(a_ref, Row::Maybe { .. });
+    let entry: &Row = if left { a_ref } else { b_ref };
+    let (_, pres, _, _, behind) = entry_parts(entry);
+    if !absent_pres(s, &pres) {
+        out.escape_row(s, ra, rb, variant);
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+    }
+    let ghost sp = *s;
+    let ghost ea = out.assumed();
+    proof {
+        lemma_rw_below_mono(rw_of(*ra), s0.limit(), sp.limit());
+        lemma_rw_below_mono(rw_of(*rb), s0.limit(), sp.limit());
+        lemma_rw_below_mono(rw_of(*behind), s0.limit(), sp.limit());
+    }
+    let d = if left {
+        unify_rows(s, out, behind, rb, variant, fuel, spine - 1)
+    } else {
+        unify_rows(s, out, ra, behind, variant, fuel, spine - 1)
+    };
+    proof {
+        if d.plain {
+            lemma_good_trans(&s0, &sp, s);
+            if d.clean {
+                let ed = out.assumed();
+                let (rest_a, rest_b) = if left {
+                    (rw_of(*behind), rw_of(*rb))
+                } else {
+                    (rw_of(*ra), rw_of(*behind))
+                };
+                assert forall|sf: Store, n: nat|
+                    extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv_rw(
+                    &sf,
+                    rw_of(*ra),
+                    rw_of(*rb),
+                    n,
+                ) && hyp(&sf, ed, n) by {
+                    reveal_with_fuel(eqv_rw, 2);
+                    lemma_extends_trans(&sp, s, &sf);
+                    lemma_extends_trans(&s0, s, &sf);
+                    lemma_gives_rw_use(s, &sf, ea, ed, rest_a, rest_b, n);
+                    if n > 0 {
+                        let m = (n - 1) as nat;
+                        lemma_hyp_mono(&sf, ea, m);
+                        lemma_gives_rw_use(s, &sf, ea, ed, rest_a, rest_b, m);
+                        lemma_rres_ext(&s0, &sf, rw_of(*ra), rw_of(*a_ref));
+                        lemma_rres_ext(&s0, &sf, rw_of(*rb), rw_of(*b_ref));
+                        lemma_rres_of_stuck(&sf, rw_of(*a_ref));
+                        lemma_rres_of_stuck(&sf, rw_of(*b_ref));
+                        let tp = typ_of(pres);
+                        lemma_res_ext(&sp, &sf, tp, Typ::Bool);
+                        lemma_res_of_stuck(&sf, Typ::Bool);
+                    }
+                }
+            }
+            if fin(&s0) {
+                assert(fin(&sp));
+            }
+        }
+    }
+    Run { clean: d.clean, plain: d.plain, refuted: d.refuted, unclaimed: true }
+}
+
 /// Unifies two rows as `Unifier::unify_row` does, entry by entry and field against field: a
 /// row variable with no kinds and no lacks takes the other row, and anything else (a field
 /// of uncertain presence, two labels that differ, a closed end against an entry) is handed
@@ -6218,6 +6412,9 @@ fn unify_rows<O: Outside>(
                 reveal_with_fuel(rw_below, 2);
             }
             unify_entries(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
+        },
+        (Row::Maybe { .. }, Row::Empty) | (Row::Empty, Row::Maybe { .. }) => {
+            unify_absent(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
         },
         _ => {
             out.escape_row(s, ra, rb, variant);
