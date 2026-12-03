@@ -1523,6 +1523,65 @@ fn copy_row(r: &Row) -> (c: Row)
     r.clone()
 }
 
+/// A row that reads as `r`, with the entry kept.
+#[verifier::external_body]
+fn kept_entry(label: &String, field: &Ty, method: &Ty, at: &Origin, rest: Row) -> (r: Row)
+    ensures
+        rw_of(r) == Rw::Ext(
+            label@,
+            Box::new(typ_of(*field)),
+            Box::new(typ_of(*method)),
+            Box::new(rw_of(rest)),
+        ),
+{
+    Row::Extend {
+        label: label.clone(),
+        field: std::sync::Arc::new(field.clone()),
+        method: std::sync::Arc::new(method.clone()),
+        at: *at,
+        rest: std::sync::Arc::new(rest),
+    }
+}
+
+/// The row a row variable is bound to when `surface` grows it: the new entry's field and flag
+/// are the variables `first` and `first + 2`, and what follows is the row variable `first + 1`.
+#[verifier::external_body]
+fn grown_row(label: &String, first: TypeVar) -> (r: Row)
+    requires
+        first + 2 < u32::MAX,
+    ensures
+        rw_of(r) == Rw::Ext(
+            label@,
+            Box::new(Typ::Var(first)),
+            Box::new(Typ::Var((first + 2) as u32)),
+            Box::new(Rw::Var((first + 1) as u32)),
+        ),
+{
+    Row::Extend {
+        label: label.clone(),
+        field: std::sync::Arc::new(Ty::Var(first)),
+        method: std::sync::Arc::new(Ty::Var(first + 2)),
+        at: Origin::default(),
+        rest: std::sync::Arc::new(Row::Var(first + 1)),
+    }
+}
+
+#[verifier::external_body]
+fn var_ty(v: TypeVar) -> (t: Ty)
+    ensures
+        typ_of(t) == Typ::Var(v),
+{
+    Ty::Var(v)
+}
+
+#[verifier::external_body]
+fn var_row(v: TypeVar) -> (r: Row)
+    ensures
+        rw_of(r) == Rw::Var(v),
+{
+    Row::Var(v)
+}
+
 /// Entries a row walk passes before it hands the rest of the pair to the rest of the unifier,
 /// which then starts it afresh.
 pub const ROW_SPINE: u32 = 1_024;
@@ -1633,6 +1692,12 @@ pub trait Outside {
     fn within_row_budget(&mut self, store: &mut Store, row: &Row) -> bool
         ensures
             *final(store) == *old(store),
+            final(self).assumed() == old(self).assumed(),
+    ;
+
+    /// Notes that `surface` grew the row variable `grown`, taking the ids `first` to `first + 2`.
+    fn surfaced(&mut self, grown: TypeVar, first: TypeVar)
+        ensures
             final(self).assumed() == old(self).assumed(),
     ;
 
@@ -2769,13 +2834,14 @@ proof fn lemma_fin_bind(s: &Store, s2: &Store, g: Tgt, tt: Typ, rr: Rw)
 }
 
 /// What a plain call leaves behind: the substitutions only grew, no kind changed, lacks sets
-/// only grew, no id was handed out, and the variables it bound had no kinds.
+/// only grew, and the variables it bound had no kinds. Ids it took are above the old limit, so
+/// they were unbound and unkinded before.
 pub open spec fn good(old: &Store, new: &Store) -> bool {
     &&& extends(old, new)
     &&& sorts_ok(old, new)
     &&& new.row_kinds == old.row_kinds
     &&& lacks_grow(old, new)
-    &&& new.limit() == old.limit()
+    &&& new.limit() >= old.limit()
     &&& binds_sorted(old, new)
 }
 
@@ -2786,7 +2852,7 @@ proof fn lemma_good_of_plain(old: &Store, new: &Store)
         new.kinds == old.kinds,
         new.row_kinds == old.row_kinds,
         lacks_grow(old, new),
-        new.limit() == old.limit(),
+        new.limit() >= old.limit(),
         binds_only_any(old, new),
     ensures
         good(old, new),
@@ -3768,6 +3834,223 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
             }
             Run { clean: false, plain: true, refuted: true, rec: false }
         },
+    }
+}
+
+/// The same head gives the same entry.
+proof fn lemma_rfind_of_res_eq(s: &Store, r1: Rw, r2: Rw, l: Seq<char>, k: nat)
+    requires
+        rres(s, r1) == rres(s, r2),
+    ensures
+        rfind_k(s, r1, l, k) == rfind_k(s, r2, l, k),
+{
+    reveal_with_fuel(rfind_k, 2);
+}
+
+/// Finds `label` in the entries of `row`, as `Unifier::surface` does for a field known to be
+/// present: the field's type, its method flag and the row without it, the entries ahead of it
+/// kept. A row that ends in an unkinded row variable that does not lack `label` is grown there
+/// with the entry, on three fresh ids (the field, what follows, the flag), and the variable
+/// that follows lacks what the grown one lacks and `label`. Any other row, or one that is too
+/// long or too near the end of the ids, leaves the store as it was and gives `None`.
+fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, depth: u32) -> (r:
+    Option<(Ty, Ty, Row)>)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        rw_below(rw_of(*row), old(s).limit()),
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        final(out).assumed() == old(out).assumed(),
+        r is None ==> *final(s) == *old(s),
+        r is Some ==> good(&*old(s), &*final(s)),
+        r is Some ==> (fin(&*old(s)) ==> fin(&*final(s))),
+        r is Some ==> typ_below(typ_of(r->Some_0.0), final(s).limit()),
+        r is Some ==> typ_below(typ_of(r->Some_0.1), final(s).limit()),
+        r is Some ==> rw_below(rw_of(r->Some_0.2), final(s).limit()),
+        r is Some ==> exists|k: nat|
+            rfind_k(&*final(s), rw_of(*row), label@, k) == Some(
+                (typ_of(r->Some_0.0), typ_of(r->Some_0.1), rw_of(r->Some_0.2)),
+            ),
+    decreases depth,
+{
+    let ghost s0 = *s;
+    proof {
+        lemma_good_refl(&s0);
+        lemma_extends_refl(&s0);
+    }
+    if depth == 0 {
+        return None;
+    }
+    let h = row_head(s, row);
+    if matches!(h, RHead::Lost) {
+        return None;
+    }
+    let cur: &Row = match &h {
+        RHead::Shared(rc) => rc,
+        _ => row,
+    };
+    proof {
+        assert(rres(&s0, rw_of(*row)) == Some(rw_of(*cur)));
+        assert(rw_below(rw_of(*cur), s0.limit()));
+        lemma_rres_stuck(&s0, rw_of(*row), rw_of(*cur));
+        reveal_with_fuel(rfind_k, 2);
+    }
+    match cur {
+        Row::Extend { label: l2, field, method, at, rest } => {
+            let fr: &Ty = field;
+            let mr: &Ty = method;
+            let rr: &Row = rest;
+            proof {
+                assert(rw_of(*cur) == Rw::Ext(
+                    l2@,
+                    Box::new(typ_of(*fr)),
+                    Box::new(typ_of(*mr)),
+                    Box::new(rw_of(*rr)),
+                ));
+            }
+            if same_label(l2, label) {
+                let f = copy_ty(fr);
+                let m = copy_ty(mr);
+                let r = copy_row(rr);
+                proof {
+                    assert(rfind_k(&s0, rw_of(*row), label@, 1) == Some(
+                        (typ_of(f), typ_of(m), rw_of(r)),
+                    ));
+                }
+                Some((f, m, r))
+            } else {
+                match surface(s, out, label, rr, depth - 1) {
+                    None => None,
+                    Some((f, m, r)) => {
+                        let ghost inner_row = rw_of(r);
+                        let built = kept_entry(l2, fr, mr, at, r);
+                        proof {
+                            lemma_rw_below_mono(rw_of(*cur), s0.limit(), s.limit());
+                            let k = choose|k: nat|
+                                rfind_k(&*s, rw_of(*rr), label@, k) == Some(
+                                    (typ_of(f), typ_of(m), inner_row),
+                                );
+                            lemma_rres_ext(&s0, &*s, rw_of(*row), rw_of(*cur));
+                            lemma_rres_of_stuck(&*s, rw_of(*cur));
+                            assert(rfind_k(&*s, rw_of(*row), label@, k + 1) == Some(
+                                (typ_of(f), typ_of(m), rw_of(built)),
+                            ));
+                        }
+                        Some((f, m, built))
+                    },
+                }
+            }
+        },
+        Row::Var(v) => {
+            proof {
+                assert(rw_of(*cur) == Rw::Var(*v));
+                assert(is_rstuck(&s0, Rw::Var(*v)));
+            }
+            if !s.row_unkinded(v) || s.lacks_has(v, label) {
+                return None;
+            }
+            let first = match s.take_three_ids() {
+                None => return None,
+                Some(a) => a,
+            };
+            let ghost s1 = *s;
+            s.inherit_lacks(v, first + 1);
+            let ghost s2 = *s;
+            s.ban_label(first + 1, label);
+            let grown = Rc::new(grown_row(label, first));
+            let ghost g = Rw::Ext(
+                label@,
+                Box::new(Typ::Var(first)),
+                Box::new(Typ::Var((first + 2) as u32)),
+                Box::new(Rw::Var((first + 1) as u32)),
+            );
+            let ghost s3 = *s;
+            proof {
+                assert(rw_of(*grown) == g);
+                assert(s3.limit() == s0.limit() + 3);
+                assert(first < s3.limit() && first + 1 < s3.limit() && first + 2 < s3.limit());
+                reveal_with_fuel(rw_below, 3);
+                reveal_with_fuel(typ_below, 2);
+                assert(rw_below(g, s3.limit()));
+            }
+            s.bind_row(*v, grown);
+            out.surfaced(*v, first);
+            proof {
+                s0.lemma_unbound_above(first);
+                s0.lemma_unbound_above((first + 1) as u32);
+                s0.lemma_unbound_above((first + 2) as u32);
+                s.lemma_typ_at_follows_subst(&s0);
+                assert forall|w: u32| #[trigger] bound(&*s, w) == bound(&s0, w) by {}
+                s3.lemma_row_at_follows_row_subst(&s0);
+                assert forall|w: u32| w != *v implies #[trigger] rbound(&*s, w) == rbound(
+                    &s0,
+                    w,
+                ) by {
+                    assert(rbound(&s3, w) == rbound(&s0, w));
+                }
+                assert(rbound(&s0, *v) is None);
+                assert(rrebinds(&s0, &*s, *v));
+                lemma_rrebinds_grows(&s0, &*s, *v);
+                assert(extends(&s0, &*s));
+                s.lemma_lacks_at_follows_lacks(&s3);
+                s1.lemma_lacks_at_follows_lacks(&s0);
+                assert(lacks_grow(&s0, &*s)) by {
+                    assert forall|w: u32, l: Seq<char>| #![trigger s.lacks_at(w, u32::MAX, l)]
+                        s0.lacks_at(w, u32::MAX, l) implies s.lacks_at(w, u32::MAX, l) by {
+                        assert(s1.lacks_at(w, u32::MAX, l));
+                        assert(s2.lacks_at(w, u32::MAX, l));
+                        assert(s3.lacks_at(w, u32::MAX, l));
+                    }
+                }
+                assert forall|w: u32| #![trigger rbound(&*s, w)]
+                    rbound(&s0, w) is None && rbound(&*s, w) is Some implies s0.row_sort_at(
+                    w,
+                    u32::MAX,
+                ) == Sort::Any by {
+                    assert(w == *v);
+                }
+                assert forall|w: u32| #![trigger bound(&*s, w)]
+                    bound(&s0, w) is None && bound(&*s, w) is Some implies s0.sort_at(
+                    w,
+                    u32::MAX,
+                ) == Sort::Any by {}
+                lemma_good_of_plain(&s0, &*s);
+                if fin(&s0) {
+                    assert(occ_free_rw(&s0, Tgt::Row(*v), g)) by {
+                        assert forall|u: Rw, n: nat| #[trigger] reads_rw(&s0, g, u, n) implies
+                            leaf_free_rw(u, Tgt::Row(*v)) by {
+                            reveal_with_fuel(reads_rw, 2);
+                            reveal_with_fuel(reads, 2);
+                            lemma_rres_of_stuck(&s0, g);
+                            lemma_res_of_stuck(&s0, Typ::Var(first));
+                            lemma_res_of_stuck(&s0, Typ::Var((first + 2) as u32));
+                            lemma_rres_of_stuck(&s0, Rw::Var((first + 1) as u32));
+                            reveal_with_fuel(leaf_free_rw, 2);
+                            reveal_with_fuel(leaf_free, 2);
+                            if let Rw::Ext(l, tu, fu, ru) = u {
+                                assert(*v < s0.limit());
+                                assert(n > 0);
+                                assert(*tu == Typ::Var(first));
+                                assert(*fu == Typ::Var((first + 2) as u32));
+                                assert(*ru == Rw::Var((first + 1) as u32));
+                            }
+                        }
+                    }
+                    lemma_fin_bind(&s0, &*s, Tgt::Row(*v), Typ::Unit, g);
+                }
+                lemma_rres_ext(&s0, &*s, rw_of(*row), rw_of(*cur));
+                lemma_rres_step(&*s, *v, g);
+                lemma_rres_of_stuck(&*s, g);
+                assert(rfind_k(&*s, rw_of(*row), label@, 1) == Some(
+                    (Typ::Var(first), Typ::Var((first + 2) as u32), Rw::Var((first + 1) as u32)),
+                ));
+            }
+            Some((var_ty(first), var_ty(first + 2), var_row(first + 1)))
+        },
+        _ => None,
     }
 }
 

@@ -207,6 +207,19 @@ fn has_label(set: &BTreeSet<String>, label: &String) -> (r: bool)
     set.contains(label)
 }
 
+/// The labels of `set`, if any, together with `label`.
+#[verifier::external_body]
+fn with_label(set: Option<&BTreeSet<String>>, label: &String) -> (r: BTreeSet<String>)
+    ensures
+        forall|l: String|
+            #[trigger] r@.contains(l) <==> ((set is Some && set->Some_0@.contains(l)) || l@
+                == label@),
+{
+    let mut merged = set.cloned().unwrap_or_default();
+    merged.insert(label.clone());
+    merged
+}
+
 pub struct Store {
     /// The next variable id. Ids stop at `TypeVar::MAX`, where `ids_spent` is raised once and
     /// every later variable aliases it.
@@ -974,6 +987,94 @@ impl Store {
                 }
             }
         }
+    }
+
+    /// Makes the row variable `var` lack `label` too.
+    pub fn ban_label(&mut self, var: TypeVar, label: &String)
+        requires
+            old(self).wf(),
+            old(self).now(),
+            var < old(self).limit(),
+        ensures
+            final(self).wf(),
+            final(self).now(),
+            final(self).limit() == old(self).limit(),
+            final(self).subst == old(self).subst,
+            final(self).row_subst == old(self).row_subst,
+            final(self).kinds == old(self).kinds,
+            final(self).row_kinds == old(self).row_kinds,
+            forall|v: u32, l: Seq<char>|
+                #[trigger] final(self).lacks_at(v, u32::MAX, l) == (old(self).lacks_at(
+                    v,
+                    u32::MAX,
+                    l,
+                ) || (v == var && l == label@)),
+    {
+        proof {
+            self.lacks.lemma_reading_is_at_view(var);
+        }
+        let labels = with_label(self.lacks.get(&var), label);
+        self.lacks.insert(var, labels);
+        proof {
+            assert(self.lacks.reading_at(var, u32::MAX) is Some);
+            assert forall|v: u32, h: Trail| #![trigger self.lacks.reading_at(v, h)]
+                self.lacks.reading_at(v, h) is Some implies v < self.limit() by {
+                if h <= old(self).lacks.trail_pos() || v != var {
+                    assert(self.lacks.reading_at(v, h) == old(self).lacks.reading_at(v, h));
+                }
+            }
+        }
+    }
+
+    /// Hands out three consecutive ids and returns the first, unless the ids are nearly spent.
+    pub fn take_three_ids(&mut self) -> (r: Option<TypeVar>)
+        requires
+            old(self).wf(),
+            old(self).now(),
+        ensures
+            final(self).wf(),
+            final(self).now(),
+            final(self).subst == old(self).subst,
+            final(self).row_subst == old(self).row_subst,
+            final(self).kinds == old(self).kinds,
+            final(self).row_kinds == old(self).row_kinds,
+            final(self).lacks == old(self).lacks,
+            final(self).self_defs == old(self).self_defs,
+            match r {
+                Some(a) => a as int == old(self).limit() && final(self).limit() == old(
+                    self,
+                ).limit() + 3 && a + 3 < u32::MAX,
+                None => *final(self) == *old(self),
+            },
+    {
+        if self.ids_spent || self.next > TypeVar::MAX - 8 {
+            return None;
+        }
+        let a = self.next;
+        self.next = a + 3;
+        proof {
+            self.lemma_limit_grows(*old(self));
+        }
+        Some(a)
+    }
+
+    /// Variables at or above the limit do not exist: nothing is bound, kinded or lacking there.
+    pub proof fn lemma_unbound_above(&self, v: u32)
+        requires
+            self.wf(),
+            v >= self.limit(),
+        ensures
+            self.typ_at(v, u32::MAX) is None,
+            self.row_at(v, u32::MAX) is None,
+            self.sort_at(v, u32::MAX) == Sort::Any,
+            self.row_sort_at(v, u32::MAX) == Sort::Any,
+            forall|l: Seq<char>| !self.lacks_at(v, u32::MAX, l),
+    {
+        assert(self.subst.reading_at(v, u32::MAX) is None);
+        assert(self.row_subst.reading_at(v, u32::MAX) is None);
+        assert(self.kinds.reading_at(v, u32::MAX) is None);
+        assert(self.row_kinds.reading_at(v, u32::MAX) is None);
+        assert(self.lacks.reading_at(v, u32::MAX) is None);
     }
 
     /// Whether `var` carries no kinds, so its sort is `Any`.
