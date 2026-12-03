@@ -20,6 +20,8 @@ use crate::store::{args_of, lemma_rw_below_mono, lemma_typ_below_mono, rw_below,
 
 #[cfg(verus_keep_ghost)]
 use crate::store::{Rw, Typ};
+#[cfg(verus_keep_ghost)]
+use crate::req::{kall, kr_all, rfind_t};
 
 /// What the store binds `v` to now.
 pub open spec fn bound(s: &Store, v: u32) -> Option<Typ> {
@@ -5697,23 +5699,6 @@ pub open spec fn rec_free_rw(r: Rw) -> bool
         Rw::Ext(_, t, m, rest) => rec_free(*t) && rec_free(*m) && rec_free_rw(*rest),
         Rw::Maybe(_, p, t, rest) => rec_free(*p) && rec_free(*t) && rec_free_rw(*rest),
         _ => true,
-    }
-}
-
-/// `rfind_k` on a finished row: the first entry labeled `l`, with the entries ahead of it kept.
-pub open spec fn rfind_t(r: Rw, l: Seq<char>) -> Option<(Typ, Typ, Rw)>
-    decreases r,
-{
-    match r {
-        Rw::Ext(l2, t, m, rest) => if l2 == l {
-            Some((*t, *m, *rest))
-        } else {
-            match rfind_t(*rest, l) {
-                Some((ft, fm, fr)) => Some((ft, fm, Rw::Ext(l2, t, m, Box::new(fr)))),
-                None => None,
-            }
-        },
-        _ => None,
     }
 }
 
