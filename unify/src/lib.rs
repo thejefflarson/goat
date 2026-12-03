@@ -7,6 +7,7 @@
 pub mod budget;
 pub mod kinds;
 pub mod plain;
+pub mod req;
 pub mod span;
 pub mod stats;
 pub mod store;

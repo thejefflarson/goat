@@ -529,13 +529,10 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   finished-term twin of `eqv` with rows up to `req`; the proof needs the eqv level to exceed
   the reading levels by their sum, since a swap compares an entry at a depth the other row's
   reading spent differently.
-- **Not done: most-general and failure claims up to `req`.** `unifies` and `unifies_rw` still
-  say equal in the order written. For a pair whose labels differ at the front no substitution
-  satisfies that, so `unify_rows`'s most-general and `refuted` claims hold of the surfaced branch
-  because their hypothesis is false there, which is true and says nothing. Stating them up to
-  `req` needs `teq` to be `req`-closed, `respects`/`unifies_rw` over the variables `surface`
-  makes fresh (every unifier of the old store extends to them), and the proofs of the earlier
-  steps redone against it.
+- **Most-general and failure claims up to `req`: done afterwards** ("Most general and refuted up
+  to `req`", below). When P6b landed, `unifies` and `unifies_rw` said equal in the order
+  written, so for a pair whose labels differ at the front no substitution satisfied the
+  hypothesis and the claims held of the surfaced branch without saying anything.
 - **Trusted.** `kept_entry`, `grown_row`, `var_ty`, `var_row`, `with_label` (README) and
   `Outside::surfaced`, which records origins only.
 - **Measured** (debug build, the equivalence corpus, `plain_coverage`):
@@ -556,4 +553,39 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   recursive-head and constrained-row escapes fell too.
 - **Next, by escape count.** (1) kinded type variable against a type with parts, 17. (2) the 29
   receiver-head escapes. (3) presence, 10 (P4b). (4) 5 occurs hits, 4 differing labels, 3
-  recursive heads. (5) most-general and failure claims up to `req`.
+  recursive heads.
+
+### Most general and refuted up to `req`
+
+- **`unifies` is `teq_req`.** A substitution unifies two types when the images are equal to every
+  depth with rows up to `req` (`kall`). This is `unify/src/req.rs`:
+  `rperm` relates two rows when they end alike and, label by label, their entries in order are
+  related pairwise, and `kt` is `teq_to` with that in place of the swap rule, which spends a
+  level on every entry and so is not transitive at a fixed depth. `kt` is reflexive, symmetric
+  and transitive at every depth; `kall` is `teq_req` (both directions are proved), so `teq_req`
+  is an equivalence and `lemma_req_trans` is `req_trans`, derived. `respects` is up to `req` too:
+  a bound variable's image is `req`-equal to its binding's image.
+- **Most general.** Every `sg` that `respects` the old store and `unifies` the inputs has an
+  extension `sg2` that `respects` the final store and agrees with `sg` on every variable that
+  existed (`agree`). The extension is `sg` itself unless `surface` took ids; for those, `sg2`
+  gives the field, the flag and the row that follows what the entry of the label and the rest
+  of the image `sg` gives the grown variable are. Each call's extension is chosen from its
+  parts' and composes by `lemma_agree_trans`. A row's lacks sets and sorts are carried through
+  reordering (`rl` and the sorts are unchanged by it; `sorted_by` says "`req`-equal to a type
+  that satisfies the sort", so no proof that `sat` respects `req` is needed).
+- **Refuted.** A clash or arity failure on a plain, recursive-type-free run means no substitution
+  that `respects` the old store unifies the inputs, a pair with differing front labels included.
+- **Decision: well-kinded images.** `respects` also asks that the row a substitution gives a row
+  variable be well kinded (`rwf`: no entry shares its label with a later entry, none is
+  followed by a row variable that does not lack its label). Without it the most-general claim is
+  false for a call that grows a row: take `{l1: int | r}` against `{l2: bool | s}`, and the
+  substitution that gives `s` the row `{l1: int, l1: bool | t}` and `r` the row `{l2: bool, l1:
+  bool | t}` (neither variable lacks anything). It unifies the two records, the code binds `s`
+  to `{l1: f | s'}` with `s'` lacking `l1`, and no extension of that substitution gives `s'` a
+  row that lacks `l1`, since the row it must give it has an `l1` entry. The same happens when
+  `s` gets `{l1: int | t}` and `t` does not lack `l1`: `s'` would have to be `t`. The claim is
+  therefore about the substitutions
+  the calculus's kinding of rows admits; the checker builds no others. The code does not change.
+- **Not done.** Recursive types stay constants in `apply` and `unifies`, so the claims keep the
+  `!rec` restriction. `req` on records that contain a `Maybe` entry is syntactic equality at and
+  after that entry, as `teq_to`.
