@@ -1,6 +1,6 @@
 //! Functions mono derives from a ground type instead of from source: structural
-//! equality (`==`) and ordering (`<`), the printer behind `print`, and
-//! field-wise arithmetic on records. Each is a plain MIR function memoized on the canonical form of its
+//! equality (`==`) and ordering (`<`), `describe`, the printer behind a
+//! program's final value, and field-wise arithmetic on records. Each is a plain MIR function memoized on the canonical form of its
 //! type, so a recursive type reuses the function it is already building and the
 //! derivation terminates, and the interpreter and every backend run it without
 //! knowing it exists.
@@ -12,7 +12,7 @@
 use super::{FnCx, Mono, Subst, payload_fields, positional_fields};
 use crate::canon::{canonical, ground_fields};
 use crate::mir::*;
-use goat_checker::hir::Span;
+use goat_checker::hir::{Builtin, Span};
 use goat_checker::ty::{Row, Ty};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -27,8 +27,16 @@ pub(super) enum Derived {
     Show,
     /// What follows the first element of a list: `, x, y]`.
     ShowRest,
-    /// Writes a value and ends the line: what `print` calls.
+    /// Writes a value and ends the line: what a program's final value runs.
     Print,
+    /// A value of the prelude's `Value` group that describes a value.
+    Describe,
+    /// A list described into `Value`s, reversed onto an accumulator.
+    DescribeRev,
+    /// A list of `Value`s reversed onto an accumulator.
+    ReverseValues,
+    /// The function a write builtin used as a value runs.
+    Write(Builtin),
 }
 
 struct ListShape {
@@ -44,7 +52,10 @@ impl Derived {
         match self {
             Derived::Eq | Derived::Cmp | Derived::Arith(_) => vec![mty, mty],
             Derived::StrCmp => vec![mty, mty, MTy::Int],
-            Derived::Show | Derived::ShowRest | Derived::Print => vec![mty],
+            Derived::Show | Derived::ShowRest | Derived::Print | Derived::Describe => vec![mty],
+            Derived::DescribeRev | Derived::ReverseValues => vec![mty, mty],
+            Derived::Write(Builtin::EndLine) => Vec::new(),
+            Derived::Write(_) => vec![mty],
         }
     }
 }
@@ -100,6 +111,19 @@ impl Mono<'_> {
         ret: MTy,
         build: impl FnOnce(&mut Self, &mut FnCx, &[Local]) -> Expr,
     ) -> FuncId {
+        let mty = self.lower_ty(&canonical(ty));
+        self.derive_with(kind, ty, kind.params(mty), ret, build)
+    }
+
+    /// [`Self::derive`] for a function whose parameters are not all of `ty`.
+    fn derive_with(
+        &mut self,
+        kind: Derived,
+        ty: &Ty,
+        tys: Vec<MTy>,
+        ret: MTy,
+        build: impl FnOnce(&mut Self, &mut FnCx, &[Local]) -> Expr,
+    ) -> FuncId {
         let ty = canonical(ty);
         if let Some(&id) = self.derived.get(&(kind, ty.clone())) {
             return id;
@@ -108,9 +132,7 @@ impl Mono<'_> {
         self.out.push(None);
         self.derived.insert((kind, ty.clone()), id);
 
-        let mty = self.lower_ty(&ty);
         let mut cx = FnCx::new(Subst::new());
-        let tys = kind.params(mty);
         let locals: Vec<Local> = tys.iter().map(|&t| cx.fresh(t)).collect();
         let body = build(self, &mut cx, &locals);
         let params = locals.iter().copied().zip(tys).collect();
@@ -733,5 +755,275 @@ impl Mono<'_> {
             }
             Self::switch_on(v, arms)
         })
+    }
+}
+
+/// `describe`, and the write builtins `print` is written with.
+impl Mono<'_> {
+    /// What a call of a write builtin does with its argument values.
+    pub(super) fn write_builtin(
+        &mut self,
+        cx: &mut FnCx,
+        builtin: Builtin,
+        mut args: Vec<Expr>,
+    ) -> Expr {
+        match builtin {
+            Builtin::WriteText => {
+                let s = cx.fresh(MTy::Ptr(HeapKind::Str));
+                Expr::Let(
+                    s,
+                    Box::new(args.remove(0)),
+                    Box::new(Expr::Write(Write::Str(s))),
+                )
+            }
+            Builtin::WriteNumber | Builtin::WriteWhole => {
+                Expr::Write(Write::Number(Box::new(args.remove(0))))
+            }
+            Builtin::EndLine => Expr::Write(Write::End),
+            Builtin::Describe | Builtin::Trap => unreachable!("not a write builtin"),
+        }
+    }
+
+    /// The function a write builtin used as a value wraps in a closure.
+    pub(super) fn write_fn(&mut self, builtin: Builtin) -> FuncId {
+        let ty = match builtin {
+            Builtin::WriteText => Ty::Str,
+            Builtin::WriteNumber => Ty::Float,
+            Builtin::WriteWhole => Ty::Int,
+            _ => Ty::Unit,
+        };
+        let mty = self.lower_ty(&ty);
+        let params = Derived::Write(builtin).params(mty);
+        self.derive_with(
+            Derived::Write(builtin),
+            &ty,
+            params,
+            MTy::Unit,
+            |m, cx, locals| {
+                let args = locals.iter().map(|&l| Expr::Local(l)).collect();
+                m.write_builtin(cx, builtin, args)
+            },
+        )
+    }
+
+    fn value_type(&self) -> Ty {
+        self.value_ty
+            .clone()
+            .expect("a use of describe fixes the Value type")
+    }
+
+    /// The payload type of the tag `label` of `Value`.
+    fn value_payload(&self, label: &str) -> Ty {
+        let Ty::Variant(row) = self.value_type().unfold_head() else {
+            unreachable!("Value is a group of tags");
+        };
+        tags(&row)
+            .into_iter()
+            .find(|(tag, _)| *tag == label)
+            .map(|(_, payload)| payload.clone())
+            .expect("the prelude's Value has every tag describe builds")
+    }
+
+    /// A `Value` built with the tag `label` from its payload slots.
+    fn value_of(&mut self, label: &str, slots: Vec<Expr>) -> Expr {
+        let MTy::Ptr(HeapKind::Variant(layout)) = self.lower_ty(&self.value_type()) else {
+            unreachable!("Value lowers to a variant pointer");
+        };
+        Expr::AllocVariant(layout, self.tags[label], slots)
+    }
+
+    fn text_value(&mut self, text: &str) -> Expr {
+        Expr::StrLit(self.intern(text))
+    }
+
+    /// The list type `list_ty`, with its layout and the numbers of its tags.
+    fn list_parts(&mut self, list_ty: &Ty) -> (LayoutId, u32, u32) {
+        let MTy::Ptr(HeapKind::Variant(layout)) = self.lower_ty(list_ty) else {
+            unreachable!("a list lowers to a variant pointer");
+        };
+        (layout, self.tags["Empty"], self.tags["Link"])
+    }
+
+    /// A list of type `list_ty` holding `items` in order.
+    fn list_of(&mut self, list_ty: &Ty, items: Vec<Expr>) -> Expr {
+        let (layout, empty, link) = self.list_parts(list_ty);
+        items.into_iter().rev().fold(
+            Expr::AllocVariant(layout, empty, Vec::new()),
+            |rest, item| Expr::AllocVariant(layout, link, vec![item, rest]),
+        )
+    }
+
+    pub(super) fn describe_fn(&mut self, ty: &Ty) -> FuncId {
+        let ret = self.lower_ty(&self.value_type());
+        self.derive(Derived::Describe, ty, ret, |m, cx, params| {
+            let v = params[0];
+            match ty.unfold_head() {
+                Ty::Record(row) => m.describe_record(cx, ty, &row, v),
+                Ty::Variant(row) => match m.list_shape(ty) {
+                    Some(_) => m.describe_list(ty, v),
+                    None => m.describe_variant(cx, &row, v),
+                },
+                _ => m.describe(cx, ty, Expr::Local(v)),
+            }
+        })
+    }
+
+    /// `value`, of type `ty`, as a `Value`.
+    fn describe(&mut self, cx: &mut FnCx, ty: &Ty, value: Expr) -> Expr {
+        match ty.unfold_head() {
+            Ty::Int => self.value_of("ValWhole", vec![value]),
+            Ty::Float => self.value_of("ValNumber", vec![value]),
+            Ty::Bool => self.value_of("ValBool", vec![value]),
+            Ty::Str => self.value_of("ValText", vec![value]),
+            Ty::Unit => {
+                let unit = self.value_of("ValUnit", Vec::new());
+                Expr::Let(cx.fresh(MTy::Unit), Box::new(value), Box::new(unit))
+            }
+            Ty::Record(_) | Ty::Variant(_) => {
+                let f = self.describe_fn(ty);
+                Expr::CallDirect(f, vec![value])
+            }
+            Ty::Func(..) | Ty::Rec(..) | Ty::Var(_) => {
+                let function = self.value_of("ValFunction", Vec::new());
+                let ty = match ty {
+                    Ty::Var(_) => MTy::Unit,
+                    _ => self.lower_ty(ty),
+                };
+                Expr::Let(cx.fresh(ty), Box::new(value), Box::new(function))
+            }
+        }
+    }
+
+    /// `ValTag(name, args)`, with `args` described in order.
+    fn described_tag(&mut self, name: &str, args: Vec<Expr>) -> Expr {
+        let positional = positional_fields(&self.value_payload("ValTag"))
+            .expect("ValTag holds a name and a list");
+        let list = self.list_of(&positional[1], args);
+        let name = self.text_value(name);
+        self.value_of("ValTag", vec![name, list])
+    }
+
+    fn describe_record(&mut self, cx: &mut FnCx, ty: &Ty, row: &Row, v: Local) -> Expr {
+        let fields: Vec<(&String, &Ty)> = ground_fields(row).collect();
+        if positional_fields(ty).is_some() {
+            let args = fields
+                .iter()
+                .enumerate()
+                .map(|(i, (_, field))| self.describe(cx, field, Expr::Field(v, i)))
+                .collect();
+            return self.described_tag("", args);
+        }
+        let fields_ty = self.value_payload("ValFields");
+        let entry_ty = self
+            .list_shape(&fields_ty)
+            .expect("ValFields holds a list")
+            .element;
+        let (Ty::Record(entry_row), MTy::Ptr(HeapKind::Record(layout))) =
+            (entry_ty.unfold_head(), self.lower_ty(&entry_ty))
+        else {
+            unreachable!("a field entry is a record");
+        };
+        let label_first = ground_fields(&entry_row)
+            .next()
+            .is_some_and(|(slot, _)| slot == "label");
+        let entries = fields
+            .iter()
+            .enumerate()
+            .map(|(i, (label, field))| {
+                let label = self.text_value(label);
+                let value = self.describe(cx, field, Expr::Field(v, i));
+                let values = if label_first {
+                    vec![label, value]
+                } else {
+                    vec![value, label]
+                };
+                Expr::AllocRecord(layout, values)
+            })
+            .collect();
+        let list = self.list_of(&fields_ty, entries);
+        self.value_of("ValFields", vec![list])
+    }
+
+    fn describe_variant(&mut self, cx: &mut FnCx, row: &Row, v: Local) -> Expr {
+        let mut arms = Vec::new();
+        for (label, payload) in tags(row) {
+            let tag = self.tags[label];
+            let args = payload_fields(payload)
+                .iter()
+                .enumerate()
+                .map(|(i, slot)| self.describe(cx, slot, Expr::Payload(v, tag, i)))
+                .collect();
+            arms.push((tag, self.described_tag(label, args)));
+        }
+        Self::switch_on(v, arms)
+    }
+
+    /// A list as `ValItems`. The elements are described onto a reversed list
+    /// by a loop, then reversed by another, so a long list uses constant
+    /// stack.
+    fn describe_list(&mut self, ty: &Ty, v: Local) -> Expr {
+        let items_ty = self.value_payload("ValItems");
+        let describe_rev = self.describe_rev_fn(ty);
+        let reverse = self.reverse_values_fn(&items_ty);
+        let none = self.list_of(&items_ty, Vec::new());
+        let reversed = Expr::CallDirect(describe_rev, vec![Expr::Local(v), none]);
+        let none = self.list_of(&items_ty, Vec::new());
+        let items = Expr::CallDirect(reverse, vec![reversed, none]);
+        self.value_of("ValItems", vec![items])
+    }
+
+    /// The elements of the list `ty` described and consed onto an
+    /// accumulator, which is returned when the list ends.
+    fn describe_rev_fn(&mut self, ty: &Ty) -> FuncId {
+        let items_ty = self.value_payload("ValItems");
+        let mty = self.lower_ty(&canonical(ty));
+        let items = self.lower_ty(&items_ty);
+        self.derive_with(
+            Derived::DescribeRev,
+            ty,
+            vec![mty, items],
+            items,
+            |m, cx, params| {
+                let Some(shape) = m.list_shape(ty) else {
+                    return Expr::Trap("describing a type with no description".into());
+                };
+                let (list, acc) = (params[0], params[1]);
+                let (layout, _, link) = m.list_parts(&items_ty);
+                let mut arms = Vec::new();
+                if let Some(tag) = shape.empty {
+                    arms.push((tag, Expr::Local(acc)));
+                }
+                if let Some(tag) = shape.link {
+                    let first = m.describe(cx, &shape.element, Expr::Payload(list, tag, 0));
+                    let consed = Expr::AllocVariant(layout, link, vec![first, Expr::Local(acc)]);
+                    let rest = m.describe_rev_fn(&shape.rest);
+                    let more = call(rest, vec![Expr::Payload(list, tag, 1), consed], true);
+                    arms.push((tag, more));
+                }
+                Self::switch_on(list, arms)
+            },
+        )
+    }
+
+    fn reverse_values_fn(&mut self, items_ty: &Ty) -> FuncId {
+        let mty = self.lower_ty(&canonical(items_ty));
+        self.derive_with(
+            Derived::ReverseValues,
+            items_ty,
+            vec![mty, mty],
+            mty,
+            |m, _, params| {
+                let (list, acc) = (params[0], params[1]);
+                let (layout, empty, link) = m.list_parts(items_ty);
+                let me = m.reverse_values_fn(items_ty);
+                let consed = Expr::AllocVariant(
+                    layout,
+                    link,
+                    vec![Expr::Payload(list, link, 0), Expr::Local(acc)],
+                );
+                let more = call(me, vec![Expr::Payload(list, link, 1), consed], true);
+                Self::switch_on(list, vec![(empty, Expr::Local(acc)), (link, more)])
+            },
+        )
     }
 }

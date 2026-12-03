@@ -217,7 +217,12 @@ closed" below.
 
 What the model leaves out, each checked against `goat check` and `goat run`
 (`docs/semantics.md` section 9): the embedded target's 32-bit `Int`, IEEE
-rounding, infinities and NaN (a `Float` is opaque), the `trap()` builtin,
+rounding, infinities and NaN (a `Float` is opaque), the `trap()` builtin, the
+builtins `describe` (one constant of type `forall a. a -> Value`, with no typing
+rule of its own: `Value` is a prelude tag group, so it is the tags-and-match
+fragment) and `write_text`, `write_number`, `write_whole` and `end_line` (each a
+monomorphic constant into `Unit`; `print` is prelude code over them, ADR 0012's
+2026-12-03 amendment), which the differential corpus skips as a builtin,
 IEEE behavior inside a compound (a `Float`
 inside a record or tag relates to every result, so a NaN's place in the order is not
 modeled) and the `Ordered` sort. A comparison takes the sort `Eq` (`sat`): `Int`,

@@ -21,17 +21,32 @@ pub type Symbol = u32;
 pub type ExprId = u32;
 
 /// The functions the compiler provides without the prelude defining them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Builtin {
-    /// `print`: `(a) -> Unit`, for any `a`.
-    Print,
+    /// `describe`: `(a) -> Value`, for any `a`; mono derives it per type.
+    Describe,
+    /// `write_text(s)`: appends the string `s` to the current output line.
+    WriteText,
+    /// `write_number(n)`: appends the `Number` `n`.
+    WriteNumber,
+    /// `write_whole(n)`: appends the `Int` `n`.
+    WriteWhole,
+    /// `end_line()`: ends the current output line.
+    EndLine,
     /// `trap("message")`: stops the program. Only valid called with a
     /// string literal, which lowering turns into `ExprKind::Trap`.
     Trap,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 2] = [Builtin::Print, Builtin::Trap];
+    pub const ALL: [Builtin; 6] = [
+        Builtin::Describe,
+        Builtin::WriteText,
+        Builtin::WriteNumber,
+        Builtin::WriteWhole,
+        Builtin::EndLine,
+        Builtin::Trap,
+    ];
 
     pub fn named(name: &str) -> Option<Builtin> {
         Self::ALL.into_iter().find(|b| b.name() == name)
@@ -39,7 +54,11 @@ impl Builtin {
 
     pub fn name(self) -> &'static str {
         match self {
-            Builtin::Print => "print",
+            Builtin::Describe => "describe",
+            Builtin::WriteText => "write_text",
+            Builtin::WriteNumber => "write_number",
+            Builtin::WriteWhole => "write_whole",
+            Builtin::EndLine => "end_line",
             Builtin::Trap => "trap",
         }
     }

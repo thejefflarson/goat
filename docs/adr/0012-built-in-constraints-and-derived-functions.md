@@ -99,3 +99,51 @@ the native backend see a `Unit` root and a `Write` sequence. A `Unit` final
 value still prints nothing, so a program that ends in `print(x)` or a loop does
 not print an extra line. An interactive program is unaffected: its root is the
 record of `init`, `update` and `draw`, which the host takes (ADR 0015).
+
+## Amendment (2026-12-03): `print` is goat code over `describe`
+
+`print` is no longer a builtin node. The compiler provides one reflective
+builtin, `describe : a -> Value`, and four monomorphic output builtins that are
+the MIR `Write` nodes: `write_text(String)`, `write_number(Number)`,
+`write_whole(Int)` and `end_line()`. `Value` is a prelude tag group (`ValNumber`,
+`ValWhole`, `ValText`, `ValBool`, `ValUnit`, `ValItems`, `ValFields`, `ValTag`,
+`ValFunction`), and `print` is defined in `prelude/prelude.goat` as `describe`
+followed by a `match` that writes the value with the write builtins. The
+owner asked for it: print should not be magic, and as much of goat as possible
+should be goat.
+
+- **Mono derives `describe`** per ground type exactly as it derived the
+  printer: a plain MIR function memoized on the canonical type, so a recursive
+  type reuses the function it is building. A list becomes `ValItems`, a record
+  `ValFields` in layout (sorted) order, a positional record a `ValTag` named
+  `""`, a tag `ValTag` with its payload slots, and a function `ValFunction`.
+  The elements of a list are described onto a reversed list by a tail-calling
+  loop and reversed by another, so a long list still uses constant stack.
+- **Output is byte-identical.** The rules in Consequences are now in the
+  prelude's `write_value`: a top-level string is raw, a nested one quoted,
+  records print labels in sorted order, a function `<function>`, `Unit` `Unit`.
+  `Int` goes through `write_whole` and `Number` through `write_number`, the same
+  `Write::Number` node as before, so whole numbers print as they did.
+- **`print` is shadowed as any prelude name is.** A user definition replaces it
+  with the same warning.
+- **The final value keeps the derived printer.** The run-once root is still
+  wrapped by `print_fn`, which `describe` does not replace: mono cannot call a
+  generic prelude function from outside a specialization without instantiating
+  it, and the derived printer needs no `Value`. A test pins the two to the same
+  output.
+- **The tags carry a `Val` prefix** because tags share one global namespace
+  (`Text` is already a host tag; `Nothing` is a name a program is likely to
+  declare), as `Dict`'s do.
+- **The calculus gains no rule.** `describe` is one constant `forall a. a ->
+  Value`; the write builtins are constants into `Unit`. All are builtins the
+  differential corpus already skips.
+
+Rejected: a shape-matching `match` over any type (a typecase), so that `print`
+could be written without a builtin. Each arm would need the scrutinee refined to
+that arm's type, which cannot be inferred without annotations (the
+owner has ruled annotations out), and it would be the one non-exhaustive
+`match` outside the closed groups. A reflective constant that returns a closed
+group keeps every `match` exhaustive and every typing rule as it was.
+
+Cost: `print` now builds the whole `Value` before it writes. The performance
+numbers are in the pull request that made the change.

@@ -49,6 +49,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// A tag only the prelude's `Value` group has.
+const VALUE_TAG: &str = "ValWhole";
+
 const FLOAT_FOR_INT: &str =
     "this is a `Float`, but an `Int` is needed here; use `round`, `floor` or `truncate`";
 
@@ -2001,7 +2004,11 @@ impl Inferer {
                 let rhs_ty = self.infer(rhs);
                 self.type_bin(expr, *op, (lhs, lhs_ty), (rhs, rhs_ty))
             }
-            ExprKind::Builtin(Builtin::Print) => self.print_ty(),
+            ExprKind::Builtin(Builtin::Describe) => self.describe_ty(expr),
+            ExprKind::Builtin(Builtin::WriteText) => Ty::func(vec![Ty::Str], Ty::Unit),
+            ExprKind::Builtin(Builtin::WriteNumber) => Ty::func(vec![Ty::Float], Ty::Unit),
+            ExprKind::Builtin(Builtin::WriteWhole) => Ty::func(vec![Ty::Int], Ty::Unit),
+            ExprKind::Builtin(Builtin::EndLine) => Ty::func(Vec::new(), Ty::Unit),
             ExprKind::Builtin(Builtin::Trap) => {
                 self.errors.push(GoatError::new(
                     expr.span,
@@ -2925,8 +2932,24 @@ impl Inferer {
         }
     }
 
-    fn print_ty(&mut self) -> Ty {
-        Ty::func(vec![self.u.fresh()], Ty::Unit)
+    /// `(a) -> Value`, where `Value` is the prelude group a described value
+    /// is built from, found by its `ValWhole` tag.
+    fn describe_ty(&mut self, expr: &Expr) -> Ty {
+        let Some(group) = self
+            .dots
+            .groups
+            .iter()
+            .find(|group| group.tags.iter().any(|(tag, _)| tag == VALUE_TAG))
+            .cloned()
+        else {
+            self.errors.push(GoatError::new(
+                expr.span,
+                "`describe` needs the prelude's `Value` group, which this program doesn't have",
+            ));
+            return self.u.fresh();
+        };
+        let binder = self.u.fresh_id();
+        Ty::func(vec![self.u.fresh()], group.instantiate_with(binder, &[]))
     }
 
     /// A record literal. Its methods share one receiver type, `self`: the

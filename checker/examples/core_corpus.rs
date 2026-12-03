@@ -418,7 +418,7 @@ impl Feature {
         match self {
             Feature::ForeignCall => "outside the calculus: a foreign host call",
             Feature::TagsAndMatch => "outside the calculus: tags and match",
-            Feature::Builtin => "outside the calculus: print or trap",
+            Feature::Builtin => "outside the calculus: describe, a write builtin or trap",
             Feature::OperatorOperand => {
                 "outside the calculus: arithmetic on non-primitive operands"
             }

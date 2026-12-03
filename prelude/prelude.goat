@@ -13,6 +13,11 @@ tag List = Empty | Link(_, List)
 tag Dict = DictLeaf | DictNode(Dict, _, _, Dict, Int)
 tag Lookup = Missing | Found(_)
 
+# What `describe` turns any value into. A list is `ValItems`, a record is
+# `ValFields` in sorted label order, and a tag is `ValTag` with its payload
+# slots (a tuple has the name ""). A function is `ValFunction`.
+tag Value = ValNumber(Number) | ValWhole(Int) | ValText(String) | ValBool(Bool) | ValUnit | ValItems([Value]) | ValFields([{label: String, value: Value}]) | ValTag(String, [Value]) | ValFunction
+
 nothing = program() do done
 
 link = program(x, xs) do Link(x, xs) done
@@ -445,3 +450,97 @@ done
 
 # An empty dictionary that orders its keys with `<`.
 dict = program() do dict_by(program(a, b) do a < b done) done
+
+# What is left to write after a described value: the closing brackets of what
+# it sits in, innermost first. Passing them along keeps the last item of a list
+# or record, and the last field of a tag, a tail call, so a value that nests
+# through its last slot uses constant stack.
+write_closers = program(closers) do
+  match closers do
+    [closer, ...rest] then
+      write_text(closer);
+      write_closers(rest)
+    [] then nothing()
+  done
+done
+
+write_items = program(xs, first, closers) do
+  match xs do
+    [x, ...rest] then
+      if first then nothing() else write_text(", ") done;
+      match rest do
+        [next, ...more] then
+          write_value(x, true, []);
+          write_items(rest, false, closers)
+        [] then write_value(x, true, closers)
+      done
+    [] then write_closers(closers)
+  done
+done
+
+write_fields = program(fs, first, closers) do
+  match fs do
+    [f, ...rest] then
+      if first then nothing() else write_text(", ") done;
+      write_text(f.label);
+      write_text(": ");
+      match rest do
+        [next, ...more] then
+          write_value(f.value, true, []);
+          write_fields(rest, false, closers)
+        [] then write_value(f.value, true, closers)
+      done
+    [] then write_closers(closers)
+  done
+done
+
+# Writes a described value without ending the line, then `closers`. A string
+# inside a larger value is quoted; one written by itself is not.
+write_value = program(v, nested, closers) do
+  match v do
+    ValNumber(n) then
+      write_number(n);
+      write_closers(closers)
+    ValWhole(n) then
+      write_whole(n);
+      write_closers(closers)
+    ValText(s) then
+      if nested then
+        write_text("\"");
+        write_text(s);
+        write_text("\"")
+      else
+        write_text(s)
+      done;
+      write_closers(closers)
+    ValBool(b) then
+      if b then write_text("true") else write_text("false") done;
+      write_closers(closers)
+    ValUnit then
+      write_text("Unit");
+      write_closers(closers)
+    ValItems(xs) then
+      write_text("[");
+      write_items(xs, true, Link("]", closers))
+    ValFields(fs) then
+      write_text("{");
+      write_fields(fs, true, Link("}", closers))
+    ValTag(name, args) then
+      write_text(name);
+      match args do
+        [x, ...rest] then
+          write_text("(");
+          write_items(args, true, Link(")", closers))
+        [] then write_closers(closers)
+      done
+    ValFunction then
+      write_text("<function>");
+      write_closers(closers)
+  done
+done
+
+# Shows any value on a line of its own.
+print = program(x) do
+  write_value(describe(x), false, []);
+  end_line()
+done

@@ -155,9 +155,13 @@ mod tests {
     use super::*;
 
     /// These tests count nodes, type variables and warnings, so they run
-    /// without the standard prelude, only the list's declaration.
+    /// without the standard prelude: the list's declaration and a `print` that
+    /// takes anything and does nothing.
     fn check(source: &str) -> Result<Checked, Vec<GoatError>> {
-        check_with_prelude("tag List = Empty | Link(_, List)", source)
+        check_with_prelude(
+            "tag List = Empty | Link(_, List)\nprint = program(x) do done",
+            source,
+        )
     }
 
     /// The inferred type of a program, as a string, or the first error message.
