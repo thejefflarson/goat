@@ -38,8 +38,7 @@ wrong state unrepresentable *before* you reach for a comment.
   changes no typing rule, grammar or evaluation semantics, for example a
   diagnostic's wording, a performance change, or a host-reason rejection outside
   the calculus. It does **not** cover `unify/**`, which needs Verus to pass
-  (ADR 0037, 2026-12-03 amendment), and the label is ignored for the other gated
-  paths in a PR that also changes `unify/**`. The PR body MUST carry a
+  (ADR 0037, 2026-12-03 amendment). The PR body MUST carry a
   `No semantics change:` line saying why.
 - **Proof gate (ADR 0037).** A PR that changes `grammar/goat.peg`,
   `checker/src/{infer,lower,ty}.rs` or `prelude/prelude.goat` must also change
