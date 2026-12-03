@@ -324,7 +324,7 @@ types, the embedding of `ctyping` and `ptyping` into `ctypingQ`, and the
 conversion from `typing`, so the closed headline for records waits. The
 statement of completeness is unchanged.
 
-## Amendment (2026-12-02): variables at schemes in the induction
+## Amendment (2026-12-01): variables at schemes in the induction
 
 Stage 7.9f adds no entry to `proofs/GoatAssumptions.v`. `ctypingQ` now reads a
 variable at an instance (`instQ`) of any scheme its context binds, and
@@ -341,7 +341,7 @@ equation on a presence the context owns takes the algorithm's absent
 speculation, which the fragment has no `Bool` presence to describe. The
 statement of completeness is unchanged.
 
-## Amendment (2026-12-03): the presence-free `let` is staged
+## Amendment (2026-12-01): the presence-free `let` is staged
 
 Stage 7.9g adds no entry to `proofs/GoatAssumptions.v` and no rule to `ctypingQ`.
 It proves `rh_t_nil` (a use of a scheme with no quantified presence atom holds no
@@ -350,7 +350,7 @@ equation) and records, in the plan's stage 7.9g note, why the ratified invariant
 pending presence variables, not a fact the existing steps carry. The statement
 of completeness is unchanged.
 
-## Amendment (2026-12-03): run types hold no presence variable
+## Amendment (2026-12-01): run types hold no presence variable
 
 Stage 7.9g1 adds no entry to `proofs/GoatAssumptions.v` and no rule to `ctypingQ`. It proves
 the invariant the previous amendment named: the unifier's composed substitution leaves no
@@ -363,7 +363,7 @@ threaded through `QS` (as `GNvP` on the run's context), through every unifier-ca
 and through `DoneQ`, which now concludes with the held equations `nil`. The generalizing
 `let` is stage 7.9g2. The statement of completeness is unchanged.
 
-## Amendment (2026-12-04): the generalizing `let`, what blocks it
+## Amendment (2026-12-01): the generalizing `let`, what blocks it
 
 Stage 7.9g2 is partial. It adds no entry to `proofs/GoatAssumptions.v` and no rule to
 `ctypingQ`. `GoatCompleteLetQ.v` proves the environment moves the `let` case needs
@@ -378,7 +378,7 @@ live atoms under the premise's extension avoid the generalized atoms, because `S
 and `ps` of each `s1 x`, so `er_ap_sub` puts the atoms of the representative of an image
 inside those of the representative of `Sg x`, which the avoid-set bounds.
 
-## Amendment (2026-12-05): stage 7.9g3, partial
+## Amendment (2026-12-01): stage 7.9g3, partial
 
 `CQ_Let` is still not in `ctypingQ`, and no entry joins `proofs/GoatAssumptions.v`. The stage proves pieces the
 comparison scheme needs: `CIP_frozen`, `pf_img`, `teq_pf_er`, `er_ap_lct`; `instAt` now states `prf` of its row
@@ -391,7 +391,7 @@ image to be `pf`. Nothing gives it: `instAt` requires only `EvR` of the derivati
 row images, and `LiveG` says nothing about whether the images of live atoms and rows are `pf`.
 The statement of completeness is unchanged.
 
-## Amendment (2026-12-06): stage 7.9g4, the generalizing `let` is in `ctypingQ`
+## Amendment (2026-12-01): stage 7.9g4, the generalizing `let` is in `ctypingQ`
 
 `ctypingQ` gains `CQ_Let`, and `infer_complete_Q` its case; `infer_complete_Q` and `infer_complete_Q_closed` stay
 closed under the global context. No entry joins `proofs/GoatAssumptions.v` and the statement of completeness is
@@ -415,7 +415,7 @@ Not done: embedding `ptyping` and `ctyping` into `ctypingQ`, so that `infer_comp
 `ptyping` embeds, by renaming each `let`'s generalized atoms away from `B` as `ptyping_ctyping` does, plus the
 equivalence of derivations under pointwise-equal environments and contexts for `ctypingQ`.
 
-## Amendment (2026-12-07): stage 7.9h, the polymorphic core embeds in `ctypingQ`
+## Amendment (2026-12-01): stage 7.9h, the polymorphic core embeds in `ctypingQ`
 
 `ptyping` (the record-free core with polymorphic `let`) embeds in `ctypingQ`: `ptyping_ctypingQ` in
 `GoatCompleteQPoly.v` redoes `ptyping_ctyping_n` for the `B`-indexed `let`. `infer_complete_core_poly` is now a
@@ -441,7 +441,7 @@ rather than a hypothesis of the theorem: no spread, no `Bool` presence (`PresI`)
 `rtyping` conversion. It is stated for `ctyping`, whose `let` carries one derivation fixed at a bound `Av`, not one per
 avoid-set, so `ctyping` does not embed in `ctypingQ`; deleting it would also delete the plain headline's proof.
 
-## Amendment (2026-12-08): stage 7.9i, the monomorphic core and `typing` convert to the fragment
+## Amendment (2026-12-01): stage 7.9i, the monomorphic core and `typing` convert to the fragment
 
 `rtyping` (the monomorphic core) embeds in `ptyping` (`GoatCompleteQPlain.v`), so `infer_complete_core_plain` is a
 corollary of `infer_complete_core_poly` and of `infer_complete_Q_closed`, with its statement unchanged. The old
@@ -474,3 +474,38 @@ lists what remains of statement A.
 Stage 7.10a covers the recursive group. `ctypingQ`, `atyping` and `qtyping` each gain a `letrec` rule shaped like the generalizing `let` (members under `LEnv` with the group name at the monotype of its row, body at `gen` over the context), and the conversion renames it twice (`cv_letrec`). The run gives each member a fresh variable, `unify_grp_cpl` shows the plain unifier meets every member with its variable on the fragment (so the lambda-coercion fallback in `unify_mem` is never taken), and the body runs from the generalized group. No premise was added: W accepts every function group the rules type in the fragment. `infer_complete_typing_records_any` now covers `letrec`; the list stays at 34. No axiom and no admit.
 
 Stage 7.10b covers the object literal, and finds that no object literal is in the fragment. `T_Obj` gives every method of a literal the receiver `Rs`, the literal's own row with a tail, and asks the method's type to equal a function from `Rs` up to unrolling (`meths_shared`). `Rs` holds the method's own entry, so the type contains itself and its equality needs a `fold` or `unfold` step: the fragment's types have no recursive type. `meths_flat` is `meths_shared` without the unrolling (`teq` in its place). `teq_sz` shows `teq` keeps a count of a type's constructors, an absent entry as nothing, so `meths_flat_no_meth` shows a literal that meets the receiver by `teq` has no method field. `qtyping` gains `QT_Obj` with `meths_flat` as the named premise, `qtyping_typing` reads it as `T_Obj`, and `qtyping_atyping` discharges it, so `atyping` and `ctypingQ` gain no rule and the headline list stays at 34. The line to statement B is exact: the premise would be `unroll_eq` itself if two `pf` types that are `unroll_eq` were `teq`, which is not proved (the inversion lemma ADR 0034's proof addendum names), and the object literals the checker accepts need `mu`, `fold`, `unfold` and the knot-tying unifier. W's completeness for them is statement B's. No axiom and no admit.
+
+## Amendment (2026-12-03): the unifier is tied by proof
+
+Decision 6 ties the proven algorithm to the Rust checker by differential testing. For the unifier
+that is no longer the whole story. ADR 0044 (2026-12-01 amendment) verifies the real
+`unify/` crate with Verus, inline in `unify/src/*.rs`, and the shipped unifier runs that verified
+code first: `unify_plain` in `unify/src/plain.rs` handles every pair inside its fragment and hands
+the rest to the old code. On the equivalence corpus, 1,152 of 1,167 row pairs sit wholly inside
+the verified kernel (`checker/tests/plain_coverage.rs`). For those, soundness is a theorem about
+the code that runs, not a test result. The Coq model and the differential test stay: they cover
+everything the Verus kernel does not.
+
+What the theorem does not cover, stated plainly:
+
+- **Recursive types (knots).** A run that unfolds a recursive pair, or meets one again, carries
+  soundness, well-formedness and finiteness only. The most-general and refutation claims are
+  withheld from it (`Run::unclaimed`), because `apply` and `reads` treat a recursive type as a
+  constant. Tying a knot (the occurs check hitting) goes to the old code.
+- **Receivers and methods.** `unify_selves` and the `(r.f)(x)` method slots are not verified. A
+  pair whose head is a receiver variable escapes to the old code, which is trusted only to keep
+  the store well formed.
+- **Presence (`Maybe`).** A run that unifies an entry of uncertain presence carries soundness
+  only. `absent_lacks`, the surface through `Maybe`, and `req.rs` for `Maybe` are open (#756).
+- **Everything outside the kernel.** A pair that escapes claims nothing; the rest of the unifier
+  has unit tests and the differential test, as before.
+- **Trusted assumptions.** The proofs rest on the table in `proofs/verus/README.md` ("Trusted
+  assumptions"): vstd's specifications, the `Outside` trait's contracts for the old code, and
+  the finite store at entry, among others.
+
+The gate follows. A PR that changes `unify/**` must pass the `verus` check
+(`.github/workflows/verus.yml`), a required check. The `no-semantics-change` label does not apply to
+`unify/**`: its ground (no typing rule, grammar or evaluation semantics changed) says nothing about
+a file whose code is the proved artifact. The label still waives the Coq-gated paths (grammar,
+`checker/src/{infer,lower,ty}.rs`, prelude) in a PR that also changes `unify/**`; `verus` alone
+gates the `unify/**` part.

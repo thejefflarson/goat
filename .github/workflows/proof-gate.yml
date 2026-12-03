@@ -4,6 +4,10 @@ name: Proof gate
 # the prelude without touching proofs/ fails, unless it carries the
 # `no-semantics-change` label and a `No semantics change: <reason>` line in its
 # body. Always reports, so it can be a required check.
+#
+# `unify/**` is gated by the `verus` check (ADR 0037, 2026-12-03 amendment), not
+# by this one; the label does not apply to it. The label still waives the paths
+# above in a PR that also changes `unify/**`.
 
 on:
   pull_request:
@@ -38,6 +42,9 @@ jobs:
           BODY: ${{ github.event.pull_request.body }}
         run: |
           changed=$(git diff --name-only "$BASE...$HEAD")
+          if echo "$changed" | grep -q '^unify/'; then
+            echo "::notice::unify/** changed: the verus check must pass; the no-semantics-change label does not waive it."
+          fi
           gated=$(echo "$changed" | grep -E '^(grammar/goat\.peg|checker/src/(infer|lower|ty)\.rs|prelude/prelude\.goat)$' || true)
           if [ -z "$gated" ]; then
             echo "No gated paths changed."
