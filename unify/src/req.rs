@@ -727,4 +727,44 @@ pub proof fn lemma_kr_all_end(ra: Rw, rb: Rw)
     lemma_rperm_end(kt_eq(0), ra, rb);
 }
 
+
+/// Two types related to what they read as are related exactly when those are.
+pub proof fn lemma_kall_via(u: Typ, v: Typ, hu: Typ, hv: Typ)
+    requires
+        kall(u, hu),
+        kall(v, hv),
+    ensures
+        kall(u, v) <==> kall(hu, hv),
+{
+    if kall(u, v) {
+        lemma_kall_sym(u, hu);
+        lemma_kall_trans(hu, u, v);
+        lemma_kall_trans(hu, v, hv);
+    }
+    if kall(hu, hv) {
+        lemma_kall_trans(u, hu, hv);
+        lemma_kall_sym(v, hv);
+        lemma_kall_trans(u, hv, v);
+    }
+}
+
+pub proof fn lemma_kr_all_via(u: Rw, v: Rw, hu: Rw, hv: Rw)
+    requires
+        kr_all(u, hu),
+        kr_all(v, hv),
+    ensures
+        kr_all(u, v) <==> kr_all(hu, hv),
+{
+    if kr_all(u, v) {
+        lemma_kr_all_sym(u, hu);
+        lemma_kr_all_trans(hu, u, v);
+        lemma_kr_all_trans(hu, v, hv);
+    }
+    if kr_all(hu, hv) {
+        lemma_kr_all_trans(u, hu, hv);
+        lemma_kr_all_sym(v, hv);
+        lemma_kr_all_trans(u, hv, v);
+    }
+}
+
 } // verus!

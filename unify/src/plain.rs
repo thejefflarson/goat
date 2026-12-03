@@ -25,7 +25,8 @@ use crate::req::{
     kall, kr_all, kt, kt_eq, lemma_kall_clash, lemma_kall_func, lemma_kall_refl, lemma_kall_rows,
     lemma_kall_sym, lemma_kall_trans, lemma_kr_all_cons, lemma_kr_all_end, lemma_kr_all_find,
     lemma_kr_all_refl, lemma_kr_all_sym, lemma_kr_all_trans, lemma_kt_args_at, lemma_rperm_end,
-    lemma_rperm_find, lemma_rfind_cols, rcols, rfind_t, rperm,
+    lemma_rperm_find, lemma_rfind_cols, rcols, rfind_t, rperm, rtail, cols_rel, lemma_kall_via,
+    lemma_kr_all_via,
 };
 
 /// What the store binds `v` to now.
@@ -1820,6 +1821,36 @@ proof fn lemma_rl_mono(s: &Store, s2: &Store, r: Rw, l: Seq<char>)
     }
 }
 
+proof fn lemma_rl_cols(s: &Store, r: Rw, l: Seq<char>)
+    ensures
+        rl(s, r, l) <==> (rcols(r, l).len() == 0 && rl(s, rtail(r), l)),
+    decreases r,
+{
+    match r {
+        Rw::Ext(l2, t, m, rest) => {
+            lemma_rl_cols(s, *rest, l);
+            if l2 == l {
+                assert(rcols(r, l) == seq![(*t, *m)].add(rcols(*rest, l)));
+            }
+        },
+        Rw::Maybe(_, _, _, rest) => lemma_rl_cols(s, *rest, l),
+        _ => {},
+    }
+}
+
+/// Rows related up to reordering lack the same labels.
+proof fn lemma_rl_kr(s: &Store, ra: Rw, rb: Rw, l: Seq<char>)
+    requires
+        kr_all(ra, rb),
+    ensures
+        rl(s, ra, l) == rl(s, rb, l),
+{
+    assert(rperm(kt_eq(0), ra, rb));
+    assert(cols_rel(kt_eq(0), rcols(ra, l), rcols(rb, l)));
+    lemma_rl_cols(s, ra, l);
+    lemma_rl_cols(s, rb, l);
+}
+
 proof fn lemma_extends_trans(a: &Store, b: &Store, c: &Store)
     requires
         extends(a, b),
@@ -1896,23 +1927,25 @@ pub open spec fn apply_rw(sg: Subst, r: Rw) -> Rw
     }
 }
 
-/// `sg` makes the two rows the same.
+/// `sg` makes the two rows the same up to `req` (`kr_all`).
 pub open spec fn unifies_rw(sg: Subst, ra: Rw, rb: Rw) -> bool {
-    apply_rw(sg, ra) == apply_rw(sg, rb)
+    kr_all(apply_rw(sg, ra), apply_rw(sg, rb))
 }
 
-/// `sg` makes `a` and `b` the same type (`teq` of the substituted types).
+/// `sg` makes `a` and `b` the same type up to `req` (`kall`) in the rows of records and
+/// variants, wherever they sit.
 pub open spec fn unifies(sg: Subst, a: Typ, b: Typ) -> bool {
-    teq(apply(sg, a), apply(sg, b))
+    kall(apply(sg, a), apply(sg, b))
 }
 
 /// `sg` extends the store's substitution (each bound variable stands for what its binding
-/// stands for) and gives each row variable a row that lacks the labels the variable lacks.
+/// stands for, up to `req`) and gives each row variable a row that lacks the labels the
+/// variable lacks.
 pub open spec fn respects(sg: Subst, s: &Store) -> bool {
     &&& forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
-        bound(s, v) == Some(u) ==> (sg.ty)(v) == apply(sg, u)
+        bound(s, v) == Some(u) ==> kall((sg.ty)(v), apply(sg, u))
     &&& forall|v: u32, u: Rw| #![trigger rbound(s, v), apply_rw(sg, u)]
-        rbound(s, v) == Some(u) ==> (sg.row)(v) == apply_rw(sg, u)
+        rbound(s, v) == Some(u) ==> kr_all((sg.row)(v), apply_rw(sg, u))
     &&& forall|v: u32, l: Seq<char>| #![trigger s.lacks_at(v, u32::MAX, l)]
         s.lacks_at(v, u32::MAX, l) ==> rl(s, (sg.row)(v), l)
     &&& sorted_by(sg, s)
@@ -2294,13 +2327,19 @@ proof fn lemma_apply_res_k(sg: Subst, s: &Store, t: Typ, k: nat)
     requires
         respects(sg, s),
     ensures
-        apply(sg, t) == apply(sg, res_k(s, t, k)),
+        kall(apply(sg, t), apply(sg, res_k(s, t, k))),
     decreases k,
 {
+    lemma_kall_refl(apply(sg, t));
     if k > 0 {
         if let Typ::Var(v) = t {
             if let Some(u) = bound(s, v) {
                 lemma_apply_res_k(sg, s, u, (k - 1) as nat);
+                lemma_kall_trans(
+                    apply(sg, t),
+                    apply(sg, u),
+                    apply(sg, res_k(s, u, (k - 1) as nat)),
+                );
             }
         }
     }
@@ -2310,13 +2349,19 @@ proof fn lemma_apply_rres_k(sg: Subst, s: &Store, r: Rw, k: nat)
     requires
         respects(sg, s),
     ensures
-        apply_rw(sg, r) == apply_rw(sg, rres_k(s, r, k)),
+        kr_all(apply_rw(sg, r), apply_rw(sg, rres_k(s, r, k))),
     decreases k,
 {
+    lemma_kr_all_refl(apply_rw(sg, r));
     if k > 0 {
         if let Rw::Var(v) = r {
             if let Some(u) = rbound(s, v) {
                 lemma_apply_rres_k(sg, s, u, (k - 1) as nat);
+                lemma_kr_all_trans(
+                    apply_rw(sg, r),
+                    apply_rw(sg, u),
+                    apply_rw(sg, rres_k(s, u, (k - 1) as nat)),
+                );
             }
         }
     }
@@ -2328,7 +2373,7 @@ proof fn lemma_apply_rres(sg: Subst, s: &Store, r: Rw, h: Rw)
         respects(sg, s),
         rres(s, r) == Some(h),
     ensures
-        apply_rw(sg, r) == apply_rw(sg, h),
+        kr_all(apply_rw(sg, r), apply_rw(sg, h)),
 {
     assert(exists|k: nat| rsettles(s, r, k));
     let k = choose|k: nat| rsettles(s, r, k);
@@ -2342,7 +2387,7 @@ proof fn lemma_apply_res(sg: Subst, s: &Store, t: Typ, r: Typ)
         respects(sg, s),
         res(s, t) == Some(r),
     ensures
-        apply(sg, t) == apply(sg, r),
+        kall(apply(sg, t), apply(sg, r)),
 {
     assert(exists|k: nat| settles(s, t, k));
     let k = choose|k: nat| settles(s, t, k);
@@ -3370,7 +3415,7 @@ fn lack_tail(s: &Store, x: &TypeVar, row: &Row, depth: u32, work: &mut u32) -> (
                                 l,
                             ) by {
                                 assert(rbound(s, *v) == Some(rw_of(*inner)));
-                                assert((sg.row)(*v) == apply_rw(sg, rw_of(*inner)));
+                                lemma_rl_kr(s, (sg.row)(*v), apply_rw(sg, rw_of(*inner)), l);
                             }
                         }
                     }
@@ -3416,7 +3461,7 @@ proof fn lemma_inherit_respects(sg: Subst, s0: &Store, s1: &Store, x: u32, u: u3
     requires
         respects(sg, s0),
         tail_goal(s0, other, u),
-        (sg.row)(x) == apply_rw(sg, other),
+        kr_all((sg.row)(x), apply_rw(sg, other)),
         forall|v: u32, l: Seq<char>|
             #[trigger] s1.lacks_at(v, u32::MAX, l) == (s0.lacks_at(v, u32::MAX, l) || (v == u
                 && s0.lacks_at(x, u32::MAX, l))),
@@ -3435,16 +3480,16 @@ proof fn lemma_inherit_respects(sg: Subst, s0: &Store, s1: &Store, x: u32, u: u3
             lemma_rl_mono(s0, s1, (sg.row)(v), l);
         } else {
             assert(v == u && s0.lacks_at(x, u32::MAX, l));
-            assert(rl(s0, apply_rw(sg, other), l));
+            lemma_rl_kr(s0, (sg.row)(x), apply_rw(sg, other), l);
             lemma_rl_mono(s0, s1, (sg.row)(u), l);
         }
     }
     assert forall|v: u32, w: Typ| #![trigger bound(s1, v), apply(sg, w)]
-        bound(s1, v) == Some(w) implies (sg.ty)(v) == apply(sg, w) by {
+        bound(s1, v) == Some(w) implies kall((sg.ty)(v), apply(sg, w)) by {
         assert(bound(s0, v) == Some(w));
     }
     assert forall|v: u32, w: Rw| #![trigger rbound(s1, v), apply_rw(sg, w)]
-        rbound(s1, v) == Some(w) implies (sg.row)(v) == apply_rw(sg, w) by {
+        rbound(s1, v) == Some(w) implies kr_all((sg.row)(v), apply_rw(sg, w)) by {
         assert(rbound(s0, v) == Some(w));
     }
 }
@@ -3468,11 +3513,11 @@ proof fn lemma_tail_goal_ext(s0: &Store, s1: &Store, r: Rw, u: u32)
         respects(sg, s1) && rl(s1, apply_rw(sg, r), l) implies rl(s1, (sg.row)(u), l) by {
         lemma_sorted_by_kinds(sg, s1, s0);
         assert forall|v: u32, w: Typ| #![trigger bound(s0, v), apply(sg, w)]
-            bound(s0, v) == Some(w) implies (sg.ty)(v) == apply(sg, w) by {
+            bound(s0, v) == Some(w) implies kall((sg.ty)(v), apply(sg, w)) by {
             assert(bound(s1, v) == Some(w));
         }
         assert forall|v: u32, w: Rw| #![trigger rbound(s0, v), apply_rw(sg, w)]
-            rbound(s0, v) == Some(w) implies (sg.row)(v) == apply_rw(sg, w) by {
+            rbound(s0, v) == Some(w) implies kr_all((sg.row)(v), apply_rw(sg, w)) by {
             assert(rbound(s1, v) == Some(w));
         }
         assert forall|v: u32, m: Seq<char>| #![trigger s0.lacks_at(v, u32::MAX, m)]
@@ -3541,6 +3586,125 @@ fn pass_lacks(s: &mut Store, x: &TypeVar, lack: &Lack)
     }
 }
 
+/// A substitution that respects the store and makes two types the same, one reading as the
+/// variable `x` and the other as `t`, gives `x` what it gives `t`.
+proof fn lemma_unify_var(
+    sg: Subst,
+    s: &Store,
+    ta: Typ,
+    tb: Typ,
+    tx: Typ,
+    tt: Typ,
+    x: u32,
+    t: Typ,
+    var_first: bool,
+)
+    requires
+        respects(sg, s),
+        unifies(sg, ta, tb),
+        var_first ==> tx == ta && tt == tb,
+        !var_first ==> tx == tb && tt == ta,
+        res(s, tx) == Some(Typ::Var(x)),
+        res(s, tt) == Some(t),
+    ensures
+        kall((sg.ty)(x), apply(sg, t)),
+{
+    lemma_apply_res(sg, s, tx, Typ::Var(x));
+    lemma_apply_res(sg, s, tt, t);
+    if !var_first {
+        lemma_kall_sym(apply(sg, ta), apply(sg, tb));
+    }
+    assert(apply(sg, Typ::Var(x)) == (sg.ty)(x));
+    lemma_kall_sym(apply(sg, tx), (sg.ty)(x));
+    lemma_kall_trans((sg.ty)(x), apply(sg, tx), apply(sg, tt));
+    lemma_kall_trans((sg.ty)(x), apply(sg, tt), apply(sg, t));
+}
+
+/// The same for rows: a row variable `x` and a row `ro`.
+proof fn lemma_unify_rvar(
+    sg: Subst,
+    s: &Store,
+    ra: Rw,
+    rb: Rw,
+    rx: Rw,
+    ro: Rw,
+    x: u32,
+    h: Rw,
+    var_first: bool,
+)
+    requires
+        respects(sg, s),
+        unifies_rw(sg, ra, rb),
+        var_first ==> rx == ra && ro == rb,
+        !var_first ==> rx == rb && ro == ra,
+        rres(s, rx) == Some(Rw::Var(x)),
+        rres(s, ro) == Some(h),
+    ensures
+        kr_all((sg.row)(x), apply_rw(sg, h)),
+{
+    lemma_apply_rres(sg, s, rx, Rw::Var(x));
+    lemma_apply_rres(sg, s, ro, h);
+    if !var_first {
+        lemma_kr_all_sym(apply_rw(sg, ra), apply_rw(sg, rb));
+    }
+    assert(apply_rw(sg, Rw::Var(x)) == (sg.row)(x));
+    lemma_kr_all_sym(apply_rw(sg, rx), (sg.row)(x));
+    lemma_kr_all_trans((sg.row)(x), apply_rw(sg, rx), apply_rw(sg, ro));
+    lemma_kr_all_trans((sg.row)(x), apply_rw(sg, ro), apply_rw(sg, h));
+}
+
+/// A row that `rfind_k` finds an entry in reads, under a substitution that respects the store, as
+/// that entry in front of the rest, up to `req`.
+proof fn lemma_rfind_apply(sg: Subst, s: &Store, r: Rw, l: Seq<char>, k: nat)
+    requires
+        respects(sg, s),
+        rfind_k(s, r, l, k) is Some,
+    ensures
+        match rfind_k(s, r, l, k) {
+            Some((ft, fm, fr)) => kr_all(
+                apply_rw(sg, r),
+                Rw::Ext(
+                    l,
+                    Box::new(apply(sg, ft)),
+                    Box::new(apply(sg, fm)),
+                    Box::new(apply_rw(sg, fr)),
+                ),
+            ),
+            None => true,
+        },
+    decreases k,
+{
+    reveal_with_fuel(rfind_k, 2);
+    if let Some(Rw::Ext(l2, t, m, rest)) = rres(s, r) {
+        let h = Rw::Ext(l2, t, m, rest);
+        lemma_apply_rres(sg, s, r, h);
+        if l2 != l {
+            lemma_rfind_apply(sg, s, *rest, l, (k - 1) as nat);
+            let (ft, fm, fr1) = rfind_k(s, *rest, l, (k - 1) as nat)->Some_0;
+            let (at, am) = (apply(sg, *t), apply(sg, *m));
+            let (aft, afm, f) = (apply(sg, ft), apply(sg, fm), apply_rw(sg, fr1));
+            let inner = Rw::Ext(l, Box::new(aft), Box::new(afm), Box::new(f));
+            let x1 = apply_rw(sg, h);
+            let x2 = Rw::Ext(l2, Box::new(at), Box::new(am), Box::new(inner));
+            let y = Rw::Ext(
+                l,
+                Box::new(aft),
+                Box::new(afm),
+                Box::new(Rw::Ext(l2, Box::new(at), Box::new(am), Box::new(f))),
+            );
+            lemma_kall_refl(at);
+            lemma_kall_refl(am);
+            lemma_kr_all_cons(l2, at, am, apply_rw(sg, *rest), at, am, inner);
+            lemma_kr_all_trans(apply_rw(sg, r), x1, x2);
+            reveal_with_fuel(rfind_t, 3);
+            assert(rfind_t(y, l2) == Some((at, am, inner)));
+            lemma_kr_all_refl(inner);
+            lemma_kr_all_find(l2, at, am, inner, y);
+            lemma_kr_all_trans(apply_rw(sg, r), x2, y);
+        }
+    }
+}
+
 /// Two functions that one substitution makes the same take the same number of arguments.
 proof fn lemma_func_apply_len(sg: Subst, t: Typ, u: Typ)
     requires
@@ -3548,10 +3712,13 @@ proof fn lemma_func_apply_len(sg: Subst, t: Typ, u: Typ)
         u is Func,
         t->Func_0.len() != u->Func_0.len(),
     ensures
-        apply(sg, t) != apply(sg, u),
+        !kall(apply(sg, t), apply(sg, u)),
 {
     assert(apply(sg, t)->Func_0.len() == t->Func_0.len());
     assert(apply(sg, u)->Func_0.len() == u->Func_0.len());
+    if let (Typ::Func(xs, r), Typ::Func(ys, q)) = (apply(sg, t), apply(sg, u)) {
+        lemma_kall_func(xs, *r, ys, *q);
+    }
 }
 
 /// What a substitution that makes two functions the same makes of their parts. `p` and `q`
@@ -3579,6 +3746,9 @@ proof fn lemma_func_unifies(sg: Subst, s: &Store, tp: Typ, tq: Typ, p: Ty, q: Ty
 {
     lemma_apply_res(sg, s, tp, typ_of(p));
     lemma_apply_res(sg, s, tq, typ_of(q));
+    lemma_kall_sym(apply(sg, tp), apply(sg, typ_of(p)));
+    lemma_kall_trans(apply(sg, typ_of(p)), apply(sg, tp), apply(sg, tq));
+    lemma_kall_trans(apply(sg, typ_of(p)), apply(sg, tq), apply(sg, typ_of(q)));
     let (n, m) = (p->Func_0@.len(), q->Func_0@.len());
     lemma_args_of(p, n);
     lemma_args_of(q, m);
@@ -3587,15 +3757,18 @@ proof fn lemma_func_unifies(sg: Subst, s: &Store, tp: Typ, tq: Typ, p: Ty, q: Ty
     assert(typ_of(q) == Typ::Func(yt, Box::new(ret_typ(q))));
     if n == m {
         let (ap, aq) = (apply(sg, typ_of(p)), apply(sg, typ_of(q)));
-        assert(ap == aq);
-        assert forall|j: int|
-            0 <= j < n implies #[trigger] unifies(
-            sg,
-            typ_of(q->Func_0@[j]),
-            typ_of(p->Func_0@[j]),
-        ) by {
-            assert(ap->Func_0[j] == apply(sg, xt[j]));
-            assert(aq->Func_0[j] == apply(sg, yt[j]));
+        if let (Typ::Func(axs, ar), Typ::Func(ays, aq2)) = (ap, aq) {
+            lemma_kall_func(axs, *ar, ays, *aq2);
+            assert forall|j: int|
+                0 <= j < n implies #[trigger] unifies(
+                sg,
+                typ_of(q->Func_0@[j]),
+                typ_of(p->Func_0@[j]),
+            ) by {
+                assert(axs[j] == apply(sg, xt[j]));
+                assert(ays[j] == apply(sg, yt[j]));
+                lemma_kall_sym(axs[j], ays[j]);
+            }
         }
     }
 }
@@ -3615,6 +3788,17 @@ proof fn lemma_clash(sg: Subst, p: Ty, q: Ty)
     ensures
         !unifies(sg, typ_of(p), typ_of(q)),
 {
+    let (ap, aq) = (apply(sg, typ_of(p)), apply(sg, typ_of(q)));
+    assert(ap is Func <==> p is Func);
+    assert(aq is Func <==> q is Func);
+    assert(ap is Record <==> p is Record);
+    assert(aq is Record <==> q is Record);
+    assert(ap is Variant <==> p is Variant);
+    assert(aq is Variant <==> q is Variant);
+    if ap == aq {
+        assert(typ_of(p) == typ_of(q));
+    }
+    lemma_kall_clash(ap, aq);
 }
 
 #[verifier::external_body]
@@ -3715,10 +3899,10 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         assert(res(&s0, tb) == Some(typ_of(*b_ref)));
         assert(typ_below(typ_of(*a_ref), s0.limit()));
         assert(typ_below(typ_of(*b_ref), s0.limit()));
-        assert forall|sg: Subst| respects(sg, &s0) implies apply(sg, ta) == apply(
-            sg,
-            typ_of(*a_ref),
-        ) && apply(sg, tb) == apply(sg, typ_of(*b_ref)) by {
+        assert forall|sg: Subst| respects(sg, &s0) implies kall(
+            apply(sg, ta),
+            apply(sg, typ_of(*a_ref)),
+        ) && kall(apply(sg, tb), apply(sg, typ_of(*b_ref))) by {
             lemma_apply_res(sg, &s0, ta, typ_of(*a_ref));
             lemma_apply_res(sg, &s0, tb, typ_of(*b_ref));
         }
@@ -3798,17 +3982,15 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
             assert forall|sg: Subst|
                 respects(sg, &s0) && unifies(sg, ta, tb) implies #[trigger] respects(sg, s) by {
                 lemma_sorted_by_kinds(sg, &s0, s);
-                lemma_apply_res(sg, &s0, tx, Typ::Var(x));
-                lemma_apply_res(sg, &s0, tt, typ_of(*other));
-                assert(apply(sg, tx) == (sg.ty)(x));
+                lemma_unify_var(sg, &s0, ta, tb, tx, tt, x, typ_of(*other), var_first);
                 assert forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
-                    bound(s, v) == Some(u) implies (sg.ty)(v) == apply(sg, u) by {
+                    bound(s, v) == Some(u) implies kall((sg.ty)(v), apply(sg, u)) by {
                     if v != x {
                         assert(bound(s, v) == bound(&s0, v));
                     }
                 }
                 assert forall|v: u32, u: Rw| #![trigger rbound(s, v), apply_rw(sg, u)]
-                    rbound(s, v) == Some(u) implies (sg.row)(v) == apply_rw(sg, u) by {
+                    rbound(s, v) == Some(u) implies kr_all((sg.row)(v), apply_rw(sg, u)) by {
                     assert(rbound(s, v) == rbound(&s0, v));
                 }
                 assert forall|v: u32, l: Seq<char>| #![trigger s.lacks_at(v, u32::MAX, l)]
@@ -4137,10 +4319,10 @@ fn unify_rows<O: Outside>(
         assert(rw_below(rw_of(*b_ref), s0.limit()));
         lemma_rres_stuck(&s0, rw_of(*ra), rw_of(*a_ref));
         lemma_rres_stuck(&s0, rw_of(*rb), rw_of(*b_ref));
-        assert forall|sg: Subst| respects(sg, &s0) implies apply_rw(sg, rw_of(*ra)) == apply_rw(
-            sg,
-            rw_of(*a_ref),
-        ) && apply_rw(sg, rw_of(*rb)) == apply_rw(sg, rw_of(*b_ref)) by {
+        assert forall|sg: Subst| respects(sg, &s0) implies kr_all(
+            apply_rw(sg, rw_of(*ra)),
+            apply_rw(sg, rw_of(*a_ref)),
+        ) && kr_all(apply_rw(sg, rw_of(*rb)), apply_rw(sg, rw_of(*b_ref))) by {
             lemma_apply_rres(sg, &s0, rw_of(*ra), rw_of(*a_ref));
             lemma_apply_rres(sg, &s0, rw_of(*rb), rw_of(*b_ref));
         }
@@ -4273,11 +4455,11 @@ fn unify_rows<O: Outside>(
                 assert(apply_rw(sg, rx) == (sg.row)(x));
                 assert((sg.row)(x) == apply_rw(sg, rw_of(*other)));
                 assert forall|v: u32, u: Typ| #![trigger bound(&s_b, v), apply(sg, u)]
-                    bound(&s_b, v) == Some(u) implies (sg.ty)(v) == apply(sg, u) by {
+                    bound(&s_b, v) == Some(u) implies kall((sg.ty)(v), apply(sg, u)) by {
                     assert(bound(&s0, v) == Some(u));
                 }
                 assert forall|v: u32, u: Rw| #![trigger rbound(&s_b, v), apply_rw(sg, u)]
-                    rbound(&s_b, v) == Some(u) implies (sg.row)(v) == apply_rw(sg, u) by {
+                    rbound(&s_b, v) == Some(u) implies kr_all((sg.row)(v), apply_rw(sg, u)) by {
                     if v != x {
                         assert(rbound(&s0, v) == Some(u));
                     }
@@ -4990,10 +5172,10 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         assert(typ_below(typ_of(*p), s0.limit()));
         assert(typ_below(typ_of(*q), s0.limit()));
         lemma_good_refl(&s0);
-        assert forall|sg: Subst| respects(sg, &s0) implies apply(sg, tp) == apply(
-            sg,
-            typ_of(*p),
-        ) && apply(sg, tq) == apply(sg, typ_of(*q)) by {
+        assert forall|sg: Subst| respects(sg, &s0) implies kall(
+            apply(sg, tp),
+            apply(sg, typ_of(*p)),
+        ) && kall(apply(sg, tq), apply(sg, typ_of(*q))) by {
             lemma_apply_res(sg, &s0, tp, typ_of(*p));
             lemma_apply_res(sg, &s0, tq, typ_of(*q));
         }
@@ -5094,13 +5276,13 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 assert((sg.ty)(x) == apply(sg, typ_of(*t)));
                 lemma_sorted_step(sg, &s0, s, x, ytgt);
                 assert forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
-                    bound(s, v) == Some(u) implies (sg.ty)(v) == apply(sg, u) by {
+                    bound(s, v) == Some(u) implies kall((sg.ty)(v), apply(sg, u)) by {
                     if v != x {
                         assert(bound(s, v) == bound(&s0, v));
                     }
                 }
                 assert forall|v: u32, u: Rw| #![trigger rbound(s, v), apply_rw(sg, u)]
-                    rbound(s, v) == Some(u) implies (sg.row)(v) == apply_rw(sg, u) by {
+                    rbound(s, v) == Some(u) implies kr_all((sg.row)(v), apply_rw(sg, u)) by {
                     assert(rbound(s, v) == rbound(&s0, v));
                 }
                 assert forall|v: u32, l: Seq<char>| #![trigger s.lacks_at(v, u32::MAX, l)]
