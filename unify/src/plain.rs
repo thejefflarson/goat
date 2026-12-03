@@ -272,15 +272,39 @@ pub open spec fn rfind_k(s: &Store, r: Rw, l: Seq<char>, k: nat) -> Option<(Typ,
     }
 }
 
+/// The presence `p` reads as present (`Unit`).
+pub open spec fn pres_in(s: &Store, p: Typ) -> bool {
+    res(s, p) == Some(Typ::Unit)
+}
+
+/// A head whose presence reads as present is the extension it stands for.
+pub open spec fn kept(s: &Store, h: Rw) -> Rw {
+    match h {
+        Rw::Maybe(l, p, t, m, rest) => if pres_in(s, *p) {
+            Rw::Ext(l, t, m, rest)
+        } else {
+            h
+        },
+        _ => h,
+    }
+}
+
 /// The two rows, read through the substitution of row variables, are equal up to `req` of
 /// `GoatDefs.v` (`req_head` and `req_swap`, with the symmetry and transitivity they close
-/// under). Two entries with one label read as the same entry when their fields do and the rows
-/// behind them are equal (`req_head`). Two entries with different labels are equal when the
-/// label of one is in the other row, ahead of which only entries with other labels stand, and
-/// the field and the rows without that entry are equal: the entries ahead are moved past it
-/// by `req_swap`. A row that is not an extension, or meets one that is not, is equal only to
-/// itself, so an unbound row variable equals only itself. Each entry takes a level, as each
-/// constructor does.
+/// under). An entry of uncertain presence whose presence reads as present is the extension it
+/// stands for; one that does not is an entry of its own, equal to an entry of uncertain
+/// presence with the same label when the presences read the same, the fields and flags are
+/// equal and the rows behind them are. Two extensions with one label read as the same entry
+/// when their fields do and the rows behind them are equal (`req_head`). Two extensions with
+/// different labels are equal when the label of one is in the other row, ahead of which only
+/// entries with other labels stand, and the field and the rows without that entry are equal:
+/// the entries ahead are moved past it by `req_swap`. A row that is not an extension, or
+/// meets one that is not, is equal only to itself, so an unbound row variable equals only
+/// itself. Each entry takes a level, as each constructor does.
+///
+/// An entry whose presence reads as absent is compared like any entry of uncertain presence,
+/// not dropped: the rows `unify_rows` equates never leave one in the final store, because a
+/// pair that would bind a presence to absent leaves the fragment.
 pub open spec fn eqv_rw(s: &Store, ra: Rw, rb: Rw, n: nat) -> bool
     decreases n, 2nat,
 {
@@ -288,27 +312,33 @@ pub open spec fn eqv_rw(s: &Store, ra: Rw, rb: Rw, n: nat) -> bool
         true
     } else {
         match (rres(s, ra), rres(s, rb)) {
-            (Some(Rw::Ext(l1, t, m1, r1)), Some(Rw::Ext(l2, u, m2, r2))) => {
-                if l1 == l2 {
-                    eqv(s, *t, *u, (n - 1) as nat) && eqv(s, *m1, *m2, (n - 1) as nat) && eqv_rw(
+            (Some(x), Some(y)) => match (kept(s, x), kept(s, y)) {
+                (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                    if l1 == l2 {
+                        eqv(s, *t, *u, (n - 1) as nat) && eqv(s, *m1, *m2, (n - 1) as nat)
+                            && eqv_rw(s, *r1, *r2, (n - 1) as nat)
+                    } else {
+                        eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) || eqv_swap(
+                            s,
+                            l2,
+                            *u,
+                            *m2,
+                            *r2,
+                            ra,
+                            (n - 1) as nat,
+                        )
+                    }
+                },
+                (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) if l1 == l2 => {
+                    res(s, *p1) == res(s, *p2) && eqv(s, *t, *u, (n - 1) as nat) && eqv(
                         s,
-                        *r1,
-                        *r2,
-                        (n - 1) as nat,
-                    )
-                } else {
-                    eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) || eqv_swap(
-                        s,
-                        l2,
-                        *u,
+                        *m1,
                         *m2,
-                        *r2,
-                        ra,
                         (n - 1) as nat,
-                    )
-                }
+                    ) && eqv_rw(s, *r1, *r2, (n - 1) as nat)
+                },
+                (kx, ky) => kx == ky,
             },
-            (Some(x), Some(y)) => x == y,
             _ => true,
         }
     }
@@ -683,16 +713,9 @@ proof fn lemma_eqv_of_res_eq(s: &Store, a: Typ, b: Typ, n: nat)
 proof fn lemma_eqv_rw_refl(s: &Store, r: Rw, n: nat)
     ensures
         eqv_rw(s, r, r, n),
-    decreases n, 2nat,
+    decreases n, 3nat,
 {
-    reveal_with_fuel(eqv_rw, 2);
-    if n > 0 {
-        if let Some(Rw::Ext(l, t, m, rest)) = rres(s, r) {
-            lemma_eqv_refl(s, *t, (n - 1) as nat);
-            lemma_eqv_refl(s, *m, (n - 1) as nat);
-            lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
-        }
-    }
+    lemma_eqv_rw_of_res_eq(s, r, r, n);
 }
 
 /// Two rows that read to the same head are equal.
@@ -705,10 +728,20 @@ proof fn lemma_eqv_rw_of_res_eq(s: &Store, ra: Rw, rb: Rw, n: nat)
 {
     reveal_with_fuel(eqv_rw, 2);
     if n > 0 {
-        if let Some(Rw::Ext(l, t, m, rest)) = rres(s, ra) {
-            lemma_eqv_refl(s, *t, (n - 1) as nat);
-            lemma_eqv_refl(s, *m, (n - 1) as nat);
-            lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
+        if let Some(x) = rres(s, ra) {
+            match kept(s, x) {
+                Rw::Ext(_, t, m, rest) => {
+                    lemma_eqv_refl(s, *t, (n - 1) as nat);
+                    lemma_eqv_refl(s, *m, (n - 1) as nat);
+                    lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
+                },
+                Rw::Maybe(_, _, t, m, rest) => {
+                    lemma_eqv_refl(s, *t, (n - 1) as nat);
+                    lemma_eqv_refl(s, *m, (n - 1) as nat);
+                    lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
+                },
+                _ => {},
+            }
         }
     }
 }
@@ -736,14 +769,23 @@ proof fn lemma_eqv_rw_sym(s: &Store, ra: Rw, rb: Rw, n: nat)
 {
     reveal_with_fuel(eqv_rw, 2);
     if n > 0 {
-        if let (Some(Rw::Ext(l1, t, m1, r1)), Some(Rw::Ext(l2, u, m2, r2))) = (
-            rres(s, ra),
-            rres(s, rb),
-        ) {
-            if l1 == l2 {
-                lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
-                lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
-                lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
+        if let (Some(x), Some(y)) = (rres(s, ra), rres(s, rb)) {
+            match (kept(s, x), kept(s, y)) {
+                (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                    if l1 == l2 {
+                        lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
+                        lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
+                        lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
+                    }
+                },
+                (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
+                    if l1 == l2 {
+                        lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
+                        lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
+                        lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
+                    }
+                },
+                _ => {},
             }
         }
     }
@@ -855,20 +897,29 @@ proof fn lemma_eqv_rw_mono(s: &Store, ra: Rw, rb: Rw, n: nat)
 {
     reveal_with_fuel(eqv_rw, 2);
     if n > 0 {
-        if let (Some(Rw::Ext(l1, t, m1, r1)), Some(Rw::Ext(l2, u, m2, r2))) = (
-            rres(s, ra),
-            rres(s, rb),
-        ) {
-            if l1 == l2 {
-                lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
-                lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
-                lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
-            } else {
-                if eqv_swap(s, l1, *t, *m1, *r1, rb, n) {
-                    lemma_eqv_swap_mono(s, l1, *t, *m1, *r1, rb, (n - 1) as nat);
-                } else {
-                    lemma_eqv_swap_mono(s, l2, *u, *m2, *r2, ra, (n - 1) as nat);
-                }
+        if let (Some(x), Some(y)) = (rres(s, ra), rres(s, rb)) {
+            match (kept(s, x), kept(s, y)) {
+                (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                    if l1 == l2 {
+                        lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
+                        lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
+                        lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
+                    } else {
+                        if eqv_swap(s, l1, *t, *m1, *r1, rb, n) {
+                            lemma_eqv_swap_mono(s, l1, *t, *m1, *r1, rb, (n - 1) as nat);
+                        } else {
+                            lemma_eqv_swap_mono(s, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                        }
+                    }
+                },
+                (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
+                    if l1 == l2 {
+                        lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
+                        lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
+                        lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
+                    }
+                },
+                _ => {},
             }
         }
     }
@@ -931,6 +982,38 @@ proof fn lemma_eqv_swap_ext(
     ));
 }
 
+/// A presence that reads as present in `s` reads so in a store that extends it.
+proof fn lemma_pres_in_ext(s: &Store, s2: &Store, p: Typ)
+    requires
+        extends(s, s2),
+        pres_in(s, p),
+    ensures
+        pres_in(s2, p),
+{
+    lemma_res_ext(s, s2, p, Typ::Unit);
+    lemma_res_of_stuck(s2, Typ::Unit);
+}
+
+/// Two presences that read alike in `s` read alike in a store that extends it.
+proof fn lemma_pres_same_ext(s: &Store, s2: &Store, p1: Typ, p2: Typ)
+    requires
+        extends(s, s2),
+        res(s, p1) == res(s, p2),
+    ensures
+        res(s2, p1) == res(s2, p2),
+{
+    match res(s, p1) {
+        Some(q) => {
+            lemma_res_ext(s, s2, p1, q);
+            lemma_res_ext(s, s2, p2, q);
+        },
+        None => {
+            lemma_res_none_ext(s, s2, p1);
+            lemma_res_none_ext(s, s2, p2);
+        },
+    }
+}
+
 proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
     requires
         extends(s, s2),
@@ -955,16 +1038,42 @@ proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
                 } else {
                     lemma_rres_of_stuck(s2, ha);
                     lemma_rres_of_stuck(s2, hb);
-                    if let (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) = (ha, hb) {
-                        if l1 == l2 {
-                            lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
-                            lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
-                            lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
-                        } else if eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) {
-                            lemma_eqv_swap_ext(s, s2, l1, *t, *m1, *r1, rb, (n - 1) as nat);
-                        } else {
-                            lemma_eqv_swap_ext(s, s2, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                    if let Rw::Maybe(_, p, _, _, _) = ha {
+                        if pres_in(s, *p) {
+                            lemma_pres_in_ext(s, s2, *p);
                         }
+                    }
+                    if let Rw::Maybe(_, p, _, _, _) = hb {
+                        if pres_in(s, *p) {
+                            lemma_pres_in_ext(s, s2, *p);
+                        }
+                    }
+                    match (kept(s, ha), kept(s, hb)) {
+                        (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                            if l1 == l2 {
+                                lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
+                                lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
+                                lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
+                            } else if eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) {
+                                lemma_eqv_swap_ext(s, s2, l1, *t, *m1, *r1, rb, (n - 1) as nat);
+                            } else {
+                                lemma_eqv_swap_ext(s, s2, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                            }
+                        },
+                        (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
+                            if l1 == l2 {
+                                lemma_pres_same_ext(s, s2, *p1, *p2);
+                                lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
+                                lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
+                                lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
+                            } else {
+                                lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
+                            }
+                        },
+                        _ => {
+                            assert(kept(s, ha) == kept(s, hb));
+                            lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
+                        },
                     }
                 }
             },
