@@ -1865,7 +1865,10 @@ impl<'p> FuncCx<'_, 'p> {
             return Ok(None);
         };
         let slots: Vec<_> = types.iter().copied().zip(temps).collect();
-        out.extend([Instruction::LocalGet(cell), Instruction::If(BlockType::Empty)]);
+        out.extend([
+            Instruction::LocalGet(cell),
+            Instruction::If(BlockType::Empty),
+        ]);
         self.fill(cell, &slots, layout::HEADER, out);
         out.push(Instruction::Else);
         let ptr = self.allocate(layout::object_size(layout::HEADER, fields.len()), out);

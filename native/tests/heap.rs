@@ -391,12 +391,17 @@ fn a_hollowed_record_is_refilled_when_unique_and_replaced_when_shared() {
         }
         let build = Expr::AllocRecord(
             HOLDER,
-            vec![Expr::AllocRecord(PAIR, vec![add(int(1), int(0)), int(2)]), int(7)],
+            vec![
+                Expr::AllocRecord(PAIR, vec![add(int(1), int(0)), int(2)]),
+                int(7),
+            ],
         );
         let body = let_(0, build, let_(1, Expr::Field(Local(0), 0), refilled));
         let mut p = with_lists(vec![func(MTy::Int, body)]);
-        p.layouts
-            .push(Layout::Record(vec![MTy::Ptr(HeapKind::Record(PAIR)), MTy::Int]));
+        p.layouts.push(Layout::Record(vec![
+            MTy::Ptr(HeapKind::Record(PAIR)),
+            MTy::Int,
+        ]));
         p
     };
     let unique = agree(&holder_program(false), 0);

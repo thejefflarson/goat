@@ -306,7 +306,8 @@ impl<'p> Cx<'p> {
             Expr::Hollow(x) => {
                 let mut out = self.consumed(e.clone(), *x);
                 if after.contains(x) {
-                    out.expr = Expr::Let(self.fresh(), Box::new(Expr::Dup(*x)), Box::new(e.clone()));
+                    out.expr =
+                        Expr::Let(self.fresh(), Box::new(Expr::Dup(*x)), Box::new(e.clone()));
                 }
                 out
             }

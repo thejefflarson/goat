@@ -153,6 +153,15 @@ Loads and destructuring come in two forms, settled by the `map` hard case:
   `ReuseVariant(x, layout, tag, fields)` or `Free(x)` must consume; any other
   use, or leaving it unconsumed, is a verifier error.
 
+Records have a smaller form of the same idea. `Hollow(x)` moves a record local
+and yields a token: with `rc == 1` it releases the fields the cell holds and
+returns the cell, otherwise it drops the reference and returns null.
+`RefillRecord(token, layout, fields)` writes the fields into the token's cell,
+or allocates when the token is null. The token is bound by a `Let` whose value
+is `Hollow`, the verifier requires exactly one `RefillRecord` to consume it,
+and the fields the new record takes are loaded before `Hollow` so they hold
+their own references.
+
 Implicit-dup loads alone cannot express `rc == 1` reuse: loading a child bumps
 its count, so the child of a unique cell is never unique and the recursion in
 `map` always copies. `Unpack` is Perceus's `drop-reuse`. At runtime, if the cell

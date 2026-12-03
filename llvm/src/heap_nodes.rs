@@ -488,7 +488,11 @@ impl<'a> FuncLower<'_, 'a> {
         let (ty, tys) = self.module.record_layout(l)?;
         let rc = self.emit(format!("load i32, ptr {cell}"));
         let unique = self.emit(format!("icmp eq i32 {rc}, 1"));
-        let (empty, shared, join) = (self.label("empty"), self.label("shared"), self.label("join"));
+        let (empty, shared, join) = (
+            self.label("empty"),
+            self.label("shared"),
+            self.label("join"),
+        );
         self.line(format!("br i1 {unique}, label %{empty}, label %{shared}"));
         self.start(&empty);
         let mut olds = Vec::new();
