@@ -89,10 +89,10 @@ teardown):
   picture-shaped to free.
 - Teardown: `goat_release_model(model)` then `goat_shutdown()`.
 
-The existing `EmitError::Unsupported("heap-valued root")` and the "drop a
-non-string pointer root" behavior of the rc pass assume the program's value is
-never handed out; the interactive exports deliberately **return and accept** heap
-pointers, so they are carved out of that drop/print path.
+The existing `EmitError::Unsupported("heap-valued root")` assumes a run-once
+program's value is shown by a derived printer and never handed out (ADR 0012's
+2026-12-03 amendment); the interactive exports deliberately **return and
+accept** heap pointers, so they are carved out of that print path.
 
 ### 3. `draw` returns data; the compiler streams it to the host
 

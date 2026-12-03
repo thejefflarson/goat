@@ -236,7 +236,7 @@ fn records() {
     let getx = "getx = program(p) do p.x done  \
                 getx({x: 1, y: 2}) + getx({a: 0, x: 9, z: true})";
     assert_eq!(run(getx), "10");
-    assert_eq!(run("p = {x: 1}"), "");
+    assert_eq!(run("p = {x: 1}"), "{x: 1}");
 }
 
 #[test]
@@ -510,8 +510,9 @@ fn a_multi_field_payload_drops_every_field() {
 fn a_million_link_chain_is_dropped_in_constant_stack() {
     let src = "build = program(n, acc) do \
                  if n < 1 then acc else build(n - 1, Link(n, acc)) done done \
-               build(1000000, Empty)";
-    assert_eq!(run(src), "");
+               consume = program(t) do 0 done \
+               consume(build(1000000, Empty))";
+    assert_eq!(run(src), "0");
 }
 
 #[test]
@@ -528,28 +529,31 @@ fn a_million_link_list_is_counted_and_then_dropped() {
 fn a_deep_left_leaning_tree_is_dropped_in_constant_stack() {
     let src = "tag Tree = Node(_) | Leaf grow = program(n, t) do \
                  if n < 1 then t else grow(n - 1, Node(t, Leaf)) done done \
-               grow(500000, Leaf)";
-    assert_eq!(run(src), "");
+               consume = program(t) do 0 done \
+               consume(grow(500000, Leaf))";
+    assert_eq!(run(src), "0");
 }
 
 #[test]
 fn a_chain_through_a_second_type_is_dropped_in_constant_stack() {
     let src = "tag Tree = Node(_) | Leaf tag Seq = Cons(_) | Nil grow = program(n, t) do \
                  if n < 1 then t else grow(n - 1, Node(Cons(t, Nil))) done done \
-               grow(200000, Leaf)";
-    assert_eq!(run(src), "");
+               consume = program(t) do 0 done \
+               consume(grow(200000, Leaf))";
+    assert_eq!(run(src), "0");
 }
 
 #[test]
 fn a_chain_through_records_and_closures_is_dropped_in_constant_stack() {
     let src = "tag Chain = Wrap(_) | Stop grow = program(n, t) do if n < 1 then t \
                else grow(n - 1, Wrap({a: t, b: program(x) do x done})) done done \
-               grow(100000, Stop)";
-    assert_eq!(run(src), "");
+               consume = program(t) do 0 done \
+               consume(grow(100000, Stop))";
+    assert_eq!(run(src), "0");
     let closures = "chain = program(n, f) do \
                       if n < 1 then f else chain(n - 1, program(x) do f(x) + 1 done) done done \
                     chain(200000, program(x) do x done)";
-    assert_eq!(run(closures), "");
+    assert_eq!(run(closures), "<function>");
 }
 
 #[test]

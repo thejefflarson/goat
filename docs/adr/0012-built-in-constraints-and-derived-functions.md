@@ -86,3 +86,16 @@ A function whose operands stay open is polymorphic over the quotient types:
 `program(a, b) do a / b done` now prints as `(t4, t4) -> t4` with `t4` a `Quot`
 variable, where it printed `(Number, Number) -> Number` before. A program whose
 operands are concrete types prints as it did.
+
+## Amendment (2026-12-03): a run-once program's final value prints like `print`
+
+The runtime used to print a final value only when it was a number, a boolean
+or a string; any other pointer-valued root was dropped silently. Mono now
+wraps such a root in the derived printer for its type (`print_fn`), the same
+function `print(v)` calls, so a record, list, tag or function prints exactly as
+`print` would and the entry returns `Unit`. Every backend then agrees without a
+change of its own: the interpreter, wasm (wasmtime, WAMR, the web worker), and
+the native backend see a `Unit` root and a `Write` sequence. A `Unit` final
+value still prints nothing, so a program that ends in `print(x)` or a loop does
+not print an extra line. An interactive program is unaffected: its root is the
+record of `init`, `update` and `draw`, which the host takes (ADR 0015).
