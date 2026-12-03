@@ -474,3 +474,38 @@ lists what remains of statement A.
 Stage 7.10a covers the recursive group. `ctypingQ`, `atyping` and `qtyping` each gain a `letrec` rule shaped like the generalizing `let` (members under `LEnv` with the group name at the monotype of its row, body at `gen` over the context), and the conversion renames it twice (`cv_letrec`). The run gives each member a fresh variable, `unify_grp_cpl` shows the plain unifier meets every member with its variable on the fragment (so the lambda-coercion fallback in `unify_mem` is never taken), and the body runs from the generalized group. No premise was added: W accepts every function group the rules type in the fragment. `infer_complete_typing_records_any` now covers `letrec`; the list stays at 34. No axiom and no admit.
 
 Stage 7.10b covers the object literal, and finds that no object literal is in the fragment. `T_Obj` gives every method of a literal the receiver `Rs`, the literal's own row with a tail, and asks the method's type to equal a function from `Rs` up to unrolling (`meths_shared`). `Rs` holds the method's own entry, so the type contains itself and its equality needs a `fold` or `unfold` step: the fragment's types have no recursive type. `meths_flat` is `meths_shared` without the unrolling (`teq` in its place). `teq_sz` shows `teq` keeps a count of a type's constructors, an absent entry as nothing, so `meths_flat_no_meth` shows a literal that meets the receiver by `teq` has no method field. `qtyping` gains `QT_Obj` with `meths_flat` as the named premise, `qtyping_typing` reads it as `T_Obj`, and `qtyping_atyping` discharges it, so `atyping` and `ctypingQ` gain no rule and the headline list stays at 34. The line to statement B is exact: the premise would be `unroll_eq` itself if two `pf` types that are `unroll_eq` were `teq`, which is not proved (the inversion lemma ADR 0034's proof addendum names), and the object literals the checker accepts need `mu`, `fold`, `unfold` and the knot-tying unifier. W's completeness for them is statement B's. No axiom and no admit.
+
+## Amendment (2026-12-03): the unifier is tied by proof
+
+Decision 6 ties the proven algorithm to the Rust checker by differential testing. For the unifier
+that is no longer the whole story. ADR 0044 (2026-12-01 amendment) verifies the real
+`unify/` crate with Verus, inline in `unify/src/*.rs`, and the shipped unifier runs that verified
+code first: `unify_plain` in `unify/src/plain.rs` handles every pair inside its fragment and hands
+the rest to the old code. On the equivalence corpus, 1,152 of 1,167 row pairs sit wholly inside
+the verified kernel (`checker/tests/plain_coverage.rs`). For those, soundness is a theorem about
+the code that runs, not a test result. The Coq model and the differential test stay: they cover
+everything the Verus kernel does not.
+
+What the theorem does not cover, stated plainly:
+
+- **Recursive types (knots).** A run that unfolds a recursive pair, or meets one again, carries
+  soundness, well-formedness and finiteness only. The most-general and refutation claims are
+  withheld from it (`Run::unclaimed`), because `apply` and `reads` treat a recursive type as a
+  constant. Tying a knot (the occurs check hitting) goes to the old code.
+- **Receivers and methods.** `unify_selves` and the `(r.f)(x)` method slots are not verified. A
+  pair whose head is a receiver variable escapes to the old code, which is trusted only to keep
+  the store well formed.
+- **Presence (`Maybe`).** A run that unifies an entry of uncertain presence carries soundness
+  only. `absent_lacks`, the surface through `Maybe`, and `req.rs` for `Maybe` are open (#756).
+- **Everything outside the kernel.** A pair that escapes claims nothing; the rest of the unifier
+  has unit tests and the differential test, as before.
+- **Trusted assumptions.** The proofs rest on the table in `proofs/verus/README.md` ("Trusted
+  assumptions"): vstd's specifications, the `Outside` trait's contracts for the old code, and
+  the finite store at entry, among others.
+
+The gate follows. A PR that changes `unify/**` must pass the `verus` check
+(`.github/workflows/verus.yml`), and the `no-semantics-change` label does not waive it: the
+label's ground (no typing rule, grammar or evaluation semantics changed) says nothing about a
+file whose code is the proved artifact. `proof-gate` also stops honouring the label for the
+Coq-gated paths in a PR that changes `unify/**`. `verus` is a required check, set in branch
+protection by the owner.

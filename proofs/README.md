@@ -1152,6 +1152,17 @@ Fully closed, no admits:
 `make ci` runs a frozen-admit guard (`make check-admits`) with
 `EXPECTED_ADMITS = 0`: it fails if any `Admitted.` reappears in `proofs/*.v`.
 
+## What is proved of the unifier (Verus, ADR 0044)
+
+The real `unify/` crate is verified with Verus, inline in `unify/src/*.rs` (`proofs/verus/README.md`
+has the theorem, its statements and the table of trusted assumptions). `unify_plain` is sound on
+its fragment (variables, base types, functions, records and variants with row variables, lacks,
+sorts and recursive types), most general and refutable up to `req` where no recursive type or
+entry of uncertain presence is involved, and keeps the store finite. Not covered: knots,
+receivers and methods (`unify_selves`, `(r.f)(x)`) and presence beyond soundness (#756). The gate
+is the `verus` check; the `no-semantics-change` waiver does not apply to `unify/**`
+(ADR 0037, 2026-12-03 amendment).
+
 ## Rank-2 inference is not part of the language
 
 An earlier pass added a rank-2 typing rule (`T_AppPoly`) and `GoatRank2.v`. Both
