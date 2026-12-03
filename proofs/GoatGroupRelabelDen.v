@@ -127,17 +127,50 @@ Definition split_group_pos (names : list var) (vsA : list exp) (v : exp) (vsB : 
   e_letrec (fs_app (group_fields_from names 0 vsA) (group_fields_from names (S (length vsA)) vsB))
     (e_letrec (fs_cons (length vsA) v fs_nil) (split_body (length vsA) (bind_group names b))).
 
-(* The checker's numbering: the outer group's labels `0 .. n-2` in order
-   (`fresh_labels`), the inner group's `0`. *)
+(* The members of the group of the others, numbered afresh: the labels are
+   `0 .. n-2` in order (`fresh_labels`), and the members project them. *)
+Definition fresh_outer (names : list var) (vsA vsB : list exp) : fields :=
+  lab_fields (out_perm (length vsA) (length vsA + S (length vsB)))
+    (rlb_fields (out_perm (length vsA) (length vsA + S (length vsB))) 0
+       (fs_app (group_fields_from names 0 vsA) (group_fields_from names (S (length vsA)) vsB))).
+
+(* The checker's numbering of the split group: the outer group as above, the
+   inner group's one member labelled `0`. *)
 Definition split_group_fresh (names : list var) (vsA : list exp) (v : exp) (vsB : list exp) (b : exp) : exp :=
-  e_letrec
-    (lab_fields (out_perm (length vsA) (length vsA + S (length vsB)))
-       (rlb_fields (out_perm (length vsA) (length vsA + S (length vsB))) 0
-          (fs_app (group_fields_from names 0 vsA) (group_fields_from names (S (length vsA)) vsB))))
+  e_letrec (fresh_outer names vsA vsB)
     (e_letrec (fs_cons 0 v fs_nil)
        (rlb (inn_perm (length vsA)) 0
           (rlb (out_perm (length vsA) (length vsA + S (length vsB))) 1
              (split_body (length vsA) (bind_group names b))))).
+
+Lemma labels_group_fields_from : forall names vs i,
+  fs_labels (group_fields_from names i vs) = seq i (length vs).
+Proof.
+  intros names vs. induction vs as [|v vs IH]; intros i; simpl; [ reflexivity | ].
+  f_equal. apply IH.
+Qed.
+
+Lemma map_pred_seq : forall b a, List.map (fun i => i - 1) (seq (S a) b) = seq a b.
+Proof.
+  induction b as [|b IH]; intros a; simpl; [ reflexivity | ].
+  rewrite (IH (S a)). f_equal. lia.
+Qed.
+
+(* The outer group's labels are `0 .. n-2`, the numbering the checker gives
+   a group of `n-1` members. *)
+Lemma fresh_labels : forall names vsA vsB,
+  fs_labels (fresh_outer names vsA vsB) = seq 0 (length vsA + length vsB).
+Proof.
+  intros names vsA vsB. unfold fresh_outer.
+  rewrite fs_labels_lab, rlb_fields_labels, fs_labels_app, !labels_group_fields_from, List.map_app.
+  rewrite seq_app. f_equal.
+  - rewrite (List.map_ext_in _ (fun i => i)).
+    + apply List.map_id.
+    + intros i Hi. apply in_seq in Hi. unfold out_perm. perm_cases.
+  - rewrite (List.map_ext_in _ (fun i => i - 1)).
+    + apply map_pred_seq.
+    + intros i Hi. apply in_seq in Hi. unfold out_perm. perm_cases.
+Qed.
 
 Lemma split_fresh_iff : forall D G names vsA v vsB b T,
   Forall lc vsA -> Forall lc vsB -> lc v -> lc b ->
@@ -147,7 +180,7 @@ Lemma split_fresh_iff : forall D G names vsA v vsB b T,
    typing D G (split_group_fresh names vsA v vsB b) T).
 Proof.
   intros D G names vsA v vsB b T HlA HlB Hv Hb Hnot.
-  unfold split_group_pos, split_group_fresh.
+  unfold split_group_pos, split_group_fresh, fresh_outer.
   set (a := length vsA).
   set (n := length vsA + S (length vsB)).
   assert (Han : a < n) by (unfold a, n; lia).

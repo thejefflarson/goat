@@ -2762,9 +2762,13 @@ not the identity: a variable the inner row generalizes keeps the sort the ambien
 the substitution drops it) and defines the joint sorts (`k_join`); `GoatGroupJoint.v` is `inst_wide`, an instance of a part's scheme
 as an instance of the whole one; `GoatGroupUnrename.v` is the induction back (`typing_unrename_mut`, with `rn p' p l` undoing
 `rn p p' l` by `rn_inv`); `GoatGroupMerge.v` assembles `letrec_split_bwd`, `letrec_split_bwd_typing` and `den_group_merge`. One
-residual is stated, not proved: the checker numbers the members of each of its groups afresh while `den_group_split` and
-`den_group_merge` keep the whole group's positions, a label permutation of a group that typing does not see. The files compile in
-1 to 3 seconds each.
+residual, the relabelling, is proved afterwards: the checker numbers the members of each of its groups afresh while
+`den_group_split` and `den_group_merge` keep the whole group's positions, a label permutation of a group that typing does not
+see. `GoatGroupRelabel.v` is `relabel_letrec_typing` (typing invariant under a renumbering one-to-one on the group's labels,
+by `typing_relabel_mut`, with the group name's scheme changing only in the labels of its row), `GoatGroupRelabelIff.v` makes it an
+equivalence for a map with an inverse (`relabel_letrec_iff`) and lets it act on a nested group's body (`letrec_body_map`), and
+`GoatGroupRelabelDen.v` composes it with split and merge under two permutations of the natural numbers (`out_perm`,
+`inn_perm`): `den_group_split_fresh` and `den_group_merge_fresh`. The files compile in 1 to 3 seconds each.
 
 *As built (stage 7.10b; `GoatCompleteQObj.v`, and `GoatCompleteQTyping.v`, `GoatCompleteQAnyHead.v` extended).*
 The estimate for methods assumed a method fragment that needs no recursive type. There is none. `T_Obj` gives every
