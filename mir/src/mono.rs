@@ -77,6 +77,7 @@ fn lower(checked: &Checked, profile: Profile, max_steps: usize) -> Result<Progra
         tag_ranks: &checked.tag_ranks,
         wrappers: HashMap::new(),
         derived: HashMap::new(),
+        value_ty: None,
         errors: Vec::new(),
         data: Vec::new(),
         method_bindings: HashMap::new(),
@@ -460,6 +461,9 @@ struct Mono<'a> {
     wrappers: HashMap<FuncId, FuncId>,
     /// The equality, printing and arithmetic functions derived from types.
     derived: HashMap<(structural::Derived, Ty), FuncId>,
+    /// The prelude's `Value` type, which `describe` builds; known once a use of
+    /// `describe` has been seen.
+    value_ty: Option<Ty>,
     errors: Vec<GoatError>,
     data: Vec<Vec<u8>>,
     /// The top-level binding each method literal sits in, by literal.
@@ -1266,8 +1270,8 @@ impl Mono<'_> {
             ExprKind::Foreign { .. } => {
                 unreachable!("a foreign function is only a declaration's value")
             }
-            ExprKind::Builtin(Builtin::Print) => self.print_value(cx, e),
             ExprKind::Builtin(Builtin::Trap) => unreachable!("the checker rejects a bare `trap`"),
+            ExprKind::Builtin(builtin) => self.builtin_value(cx, *builtin, e),
             ExprKind::Trap(message) => {
                 let trap = Expr::Trap(message.clone());
                 if e.span.in_prelude() {
@@ -1448,16 +1452,47 @@ impl Mono<'_> {
         }
     }
 
-    /// `print` used as a value: a closure over its printer for the argument
-    /// type.
+    /// A builtin used as a value: a closure over the function that does what
+    /// a call does.
     #[inline(never)]
-    fn print_value(&mut self, cx: &FnCx, e: &hir::Expr) -> Expr {
+    fn builtin_value(&mut self, cx: &FnCx, builtin: Builtin, e: &hir::Expr) -> Expr {
         let ty = self.node_ty(cx, e.id);
-        let Ty::Func(args, _) = &ty else {
-            unreachable!("print has a function type");
+        let Ty::Func(args, ret) = &ty else {
+            unreachable!("a builtin has a function type");
         };
-        let print = self.print_fn(&args[0]);
-        self.closure_of(print, &ty)
+        let target = match builtin {
+            Builtin::Describe => {
+                self.value_ty.get_or_insert_with(|| (**ret).clone());
+                self.describe_fn(&args[0])
+            }
+            _ => self.write_fn(builtin),
+        };
+        self.closure_of(target, &ty)
+    }
+
+    /// A call of a builtin other than `trap`, which lowering made its own node.
+    fn builtin_call(
+        &mut self,
+        cx: &mut FnCx,
+        (builtin, callee): (Builtin, &hir::Expr),
+        args: &[hir::Expr],
+        tail: bool,
+    ) -> Expr {
+        let mut values: Vec<Expr> = args.iter().map(|a| self.expr(cx, a, false)).collect();
+        if builtin != Builtin::Describe {
+            return self.write_builtin(cx, builtin, values);
+        }
+        if let Ty::Func(_, ret) = self.node_ty(cx, callee.id) {
+            self.value_ty.get_or_insert_with(|| (*ret).clone());
+        }
+        let ty = self.node_ty(cx, args[0].id);
+        let value = values.pop().expect("describe takes one argument");
+        let describe = self.describe_fn(&ty);
+        if tail {
+            Expr::TailCall(Callee::Direct(describe), vec![value])
+        } else {
+            Expr::CallDirect(describe, vec![value])
+        }
     }
 
     /// The local `e` names when it is a variable bound in this function.
@@ -1684,15 +1719,8 @@ impl Mono<'_> {
         args: &[hir::Expr],
         tail: bool,
     ) -> Expr {
-        if let (ExprKind::Builtin(Builtin::Print), [arg]) = (&callee.kind, args) {
-            let ty = self.node_ty(cx, arg.id);
-            let print = self.print_fn(&ty);
-            let value = self.expr(cx, arg, false);
-            return if tail {
-                Expr::TailCall(Callee::Direct(print), vec![value])
-            } else {
-                Expr::CallDirect(print, vec![value])
-            };
+        if let ExprKind::Builtin(builtin) = &callee.kind {
+            return self.builtin_call(cx, (*builtin, callee), args, tail);
         }
         if let ExprKind::Var { symbol, .. } = &callee.kind
             && self.foreign.contains_key(symbol)

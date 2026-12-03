@@ -8,31 +8,37 @@ mod support;
 
 use support::{run, run_with_prelude};
 
-const PRELUDE: &str = "tag List = Empty | Link(_, List) tag Wrapped(_) double = program(n) do n * 2 done\n\
-                       apply = program(f, x) do f(x) done\n\
-                       fib = program(n) do if n < 2 then n else fib(n - 1) + fib(n - 2) done done\n\
-                       sum_to = program(n, acc) do if n < 1 then acc else sum_to(n - 1, acc + n) done done\n\
-                       pair = program(a, b) do {first: a, second: b} done\n\
-                       wrap = program(x) do Wrapped(x) done\n";
+/// The built-in prelude, which has `print`, and some definitions of its own.
+fn prelude() -> String {
+    format!(
+        "tag Wrapped(_)\n{}\ndouble = program(n) do n * 2 done\n\
+         apply = program(f, x) do f(x) done\n\
+         fib = program(n) do if n < 2 then n else fib(n - 1) + fib(n - 2) done done\n\
+         sum_to = program(n, acc) do if n < 1 then acc else sum_to(n - 1, acc + n) done done\n\
+         pair = program(a, b) do {{first: a, second: b}} done\n\
+         wrap = program(x) do Wrapped(x) done\n",
+        goat_checker::PRELUDE
+    )
+}
 
 #[test]
 fn prelude_definitions_run() {
-    assert_eq!(run_with_prelude(PRELUDE, "double(21)"), "42");
-    assert_eq!(run_with_prelude(PRELUDE, "apply(double, 4)"), "8");
-    assert_eq!(run_with_prelude(PRELUDE, "fib(10)"), "55");
+    assert_eq!(run_with_prelude(&prelude(), "double(21)"), "42");
+    assert_eq!(run_with_prelude(&prelude(), "apply(double, 4)"), "8");
+    assert_eq!(run_with_prelude(&prelude(), "fib(10)"), "55");
     assert_eq!(
-        run_with_prelude(PRELUDE, "sum_to(1000000, 0)"),
+        run_with_prelude(&prelude(), "sum_to(1000000, 0)"),
         "500000500000"
     );
-    assert_eq!(run_with_prelude(PRELUDE, "pair(1, true).second"), "true");
+    assert_eq!(run_with_prelude(&prelude(), "pair(1, true).second"), "true");
     let src = "match wrap(3) do Wrapped(n) then n + 1 done";
-    assert_eq!(run_with_prelude(PRELUDE, src), "4");
+    assert_eq!(run_with_prelude(&prelude(), src), "4");
 }
 
 #[test]
 fn a_user_definition_shadows_a_prelude_one() {
     let src = "double = program(n) do n * 3 done  double(5)";
-    assert_eq!(run_with_prelude(PRELUDE, src), "15");
+    assert_eq!(run_with_prelude(&prelude(), src), "15");
 }
 
 #[test]
@@ -68,7 +74,7 @@ fn every_example_behaves_the_same_with_a_prelude_around_it() {
         {
             let src = fs::read_to_string(&path).unwrap();
             assert_eq!(
-                run_with_prelude(PRELUDE, &src),
+                run_with_prelude(&prelude(), &src),
                 run(&src),
                 "{}",
                 path.display()

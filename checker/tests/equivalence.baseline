@@ -487,6 +487,15 @@ error user:585..593 Other: duplicate tag `DictLeaf`; a tag belongs to exactly on
 error user:596..604 Other: duplicate tag `DictNode`; a tag belongs to exactly one declaration
 error user:641..648 Other: duplicate tag `Missing`; a tag belongs to exactly one declaration
 error user:651..656 Other: duplicate tag `Found`; a tag belongs to exactly one declaration
+error user:887..896 Other: duplicate tag `ValNumber`; a tag belongs to exactly one declaration
+error user:907..915 Other: duplicate tag `ValWhole`; a tag belongs to exactly one declaration
+error user:923..930 Other: duplicate tag `ValText`; a tag belongs to exactly one declaration
+error user:941..948 Other: duplicate tag `ValBool`; a tag belongs to exactly one declaration
+error user:957..964 Other: duplicate tag `ValUnit`; a tag belongs to exactly one declaration
+error user:967..975 Other: duplicate tag `ValItems`; a tag belongs to exactly one declaration
+error user:987..996 Other: duplicate tag `ValFields`; a tag belongs to exactly one declaration
+error user:1032..1038 Other: duplicate tag `ValTag`; a tag belongs to exactly one declaration
+error user:1058..1069 Other: duplicate tag `ValFunction`; a tag belongs to exactly one declaration
 
 == prelude/turtle.goat
 let forward: (Number) -> Unit

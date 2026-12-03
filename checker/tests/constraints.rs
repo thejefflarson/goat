@@ -15,6 +15,18 @@ fn type_of(source: &str) -> Result<String, String> {
     }
 }
 
+/// `print` is prelude code, so the tests about it run against the real one.
+fn type_in_prelude(source: &str) -> Result<String, String> {
+    match goat_checker::check(source) {
+        Ok(checked) => Ok(checked.typed.root_ty.to_string()),
+        Err(errors) => Err(errors[0].message.clone()),
+    }
+}
+
+fn error_in_prelude(source: &str) -> String {
+    type_in_prelude(source).expect_err("should not check")
+}
+
 fn error_of(source: &str) -> String {
     type_of(source).expect_err("should not check")
 }
@@ -302,11 +314,11 @@ fn print_takes_any_one_value_and_returns_unit() {
         "print([1, 2])",
         "print(program(x) do x done)",
     ] {
-        assert_eq!(type_of(source).unwrap(), "Unit", "{source}");
+        assert_eq!(type_in_prelude(source).unwrap(), "Unit", "{source}");
     }
-    assert_eq!(type_of("print").unwrap(), "(t0) -> Unit");
+    assert!(type_in_prelude("print").unwrap().ends_with(" -> Unit"));
     assert_eq!(
-        error_of("print(1, 2)"),
+        error_in_prelude("print(1, 2)"),
         "function expects 1 argument(s) but got 2"
     );
 }
@@ -314,12 +326,12 @@ fn print_takes_any_one_value_and_returns_unit() {
 #[test]
 fn print_is_an_ordinary_function_value() {
     let src = "apply = program(f, x) do f(x) done  apply(print, 1)";
-    assert_eq!(type_of(src).unwrap(), "Unit");
+    assert_eq!(type_in_prelude(src).unwrap(), "Unit");
 }
 
 #[test]
 fn a_user_definition_replaces_print_with_a_warning() {
-    let checked = check("print = program(x) do x done  print(1)").expect("checks");
+    let checked = goat_checker::check("print = program(x) do x done  print(1)").expect("checks");
     assert_eq!(checked.typed.root_ty.to_string(), "Number");
     assert_eq!(
         checked.typed.warnings[0].message,

@@ -64,9 +64,10 @@ print(-n);          # -4
 print(1 < 2)        # true — comparisons: <  <=  >  >=  give a boolean
 ```
 
-Arithmetic is `+ - * /`. `true` and `false` are booleans. `print` is built in:
-the one function that works on every type, which a goat program cannot define
-itself. It shows its argument and returns `Unit`.
+Arithmetic is `+ - * /`. `true` and `false` are booleans. `print` shows its
+argument on a line of its own and returns `Unit`; it works on every type. It is
+ordinary goat code in the prelude (see "Describing a value" below), so a
+definition of your own named `print` replaces it, with a warning.
 
 Whole numbers have their own type, `Int`. `a // b` divides and rounds down,
 `a % b` is the remainder (it takes the sign of `b`), and `round`, `floor`,
@@ -410,6 +411,65 @@ xs = Cons(1, Cons("a", Nil))
 The host (the turtle) provides tags of its own, like `Circle`, `Tick` and
 `KeyDown`. You use them as they are, and declaring one again is an error. The
 host's own families are the one place a program may handle only some of the tags.
+
+### Describing a value
+
+`describe(x)` turns a value of any type into a `Value`, a group of tags the
+prelude declares, so a goat program can show or walk a value however it likes.
+`print` is goat code over it: it describes its argument, then writes the
+`Value` with the write builtins.
+
+| A value of this type | describes as |
+| --- | --- |
+| `Number` | `ValNumber(n)` |
+| `Int` | `ValWhole(n)` |
+| `String` | `ValText(s)` |
+| `Bool` | `ValBool(b)` |
+| `Unit` | `ValUnit` |
+| a list | `ValItems(items)`, a list of `Value` |
+| a record | `ValFields(fields)`, a list of `{label, value}` in sorted label order |
+| a tag | `ValTag(name, args)`, a list of the payload's slots (`Hit(2)` is `ValTag("Hit", [ValWhole(2)])`) |
+| a function | `ValFunction` |
+
+Output goes through four builtins, each with one fixed type: `write_text(s)`
+appends a string, `write_number(n)` a `Number`, `write_whole(n)` an `Int`, and
+`end_line()` ends the line. Nothing is printed until one of them runs.
+
+```goat
+write_items = program(xs, first) do
+  match xs do
+    [x, ...rest] then
+      if first then nothing() else write_text(", ") done;
+      write_value(x);
+      write_items(rest, false)
+    [] then nothing()
+  done
+done
+
+write_value = program(v) do
+  match v do
+    ValNumber(n) then write_number(n)
+    ValWhole(n) then write_whole(n)
+    ValText(s) then write_text(s)
+    ValBool(b) then if b then write_text("yes") else write_text("no") done
+    ValUnit then write_text("-")
+    ValItems(xs) then
+      write_text("<");
+      write_items(xs, true);
+      write_text(">")
+    ValFields(fs) then write_text("<record>")
+    ValTag(name, args) then write_text(name)
+    ValFunction then write_text("<function>")
+  done
+done
+
+write_value(describe([1, 2, 3]));
+end_line()
+```
+
+Tags in `Value` start with `Val` so they do not collide with the tags a program
+declares. A top-level string prints raw and a string inside a list, record or
+tag prints quoted; `print` does that, a printer of your own does what it writes.
 
 ### Lists
 
