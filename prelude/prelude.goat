@@ -13,6 +13,11 @@ tag List = Empty | Link(_, List)
 tag Dict = DictLeaf | DictNode(Dict, _, _, Dict, Int)
 tag Lookup = Missing | Found(_)
 
+# What `describe` turns any value into. A list is `ValItems`, a record is
+# `ValFields` in sorted label order, and a tag is `ValTag` with its payload
+# slots (a tuple has the name ""). A function is `ValFunction`.
+tag Value = ValNumber(Number) | ValWhole(Int) | ValText(String) | ValBool(Bool) | ValUnit | ValItems([Value]) | ValFields([{label: String, value: Value}]) | ValTag(String, [Value]) | ValFunction
+
 nothing = program() do done
 
 link = program(x, xs) do Link(x, xs) done
@@ -445,3 +450,68 @@ done
 
 # An empty dictionary that orders its keys with `<`.
 dict = program() do dict_by(program(a, b) do a < b done) done
+
+write_items = program(xs, first) do
+  match xs do
+    [x, ...rest] then
+      if first then nothing() else write_text(", ") done;
+      write_value(x, true);
+      write_items(rest, false)
+    [] then nothing()
+  done
+done
+
+write_fields = program(fs, first) do
+  match fs do
+    [f, ...rest] then
+      if first then nothing() else write_text(", ") done;
+      write_text(f.label);
+      write_text(": ");
+      write_value(f.value, true);
+      write_fields(rest, false)
+    [] then nothing()
+  done
+done
+
+# Writes a described value without ending the line. A string inside a larger
+# value is quoted; one written by itself is not.
+write_value = program(v, nested) do
+  match v do
+    ValNumber(n) then write_number(n)
+    ValWhole(n) then write_whole(n)
+    ValText(s) then
+      if nested then
+        write_text("\"");
+        write_text(s);
+        write_text("\"")
+      else
+        write_text(s)
+      done
+    ValBool(b) then if b then write_text("true") else write_text("false") done
+    ValUnit then write_text("Unit")
+    ValItems(xs) then
+      write_text("[");
+      write_items(xs, true);
+      write_text("]")
+    ValFields(fs) then
+      write_text("{");
+      write_fields(fs, true);
+      write_text("}")
+    ValTag(name, args) then
+      write_text(name);
+      match args do
+        [x, ...rest] then
+          write_text("(");
+          write_items(args, true);
+          write_text(")")
+        [] then nothing()
+      done
+    ValFunction then write_text("<function>")
+  done
+done
+
+# Shows any value on a line of its own.
+print = program(x) do
+  write_value(describe(x), false);
+  end_line()
+done

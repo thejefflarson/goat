@@ -194,13 +194,13 @@ impl Analysis {
                 name: b.name().into(),
                 origin: Origin::Builtin,
                 ty: None,
-                params: Some(vec![
-                    match b {
-                        Builtin::Print => "value",
-                        Builtin::Trap => "message",
-                    }
-                    .into(),
-                ]),
+                params: Some(match b {
+                    Builtin::Describe => vec!["value".into()],
+                    Builtin::WriteText => vec!["text".into()],
+                    Builtin::WriteNumber | Builtin::WriteWhole => vec!["number".into()],
+                    Builtin::EndLine => Vec::new(),
+                    Builtin::Trap => vec!["message".into()],
+                }),
             });
         let rest: Vec<Binding> = prelude.chain(builtins).collect();
         own.extend(rest);

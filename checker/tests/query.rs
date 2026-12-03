@@ -98,7 +98,8 @@ fn scope_includes_the_prelude_and_the_builtins() {
         get("item").params.as_deref(),
         Some(&["xs".into(), "n".into()][..])
     );
-    assert_eq!(get("print").origin, Origin::Builtin);
+    assert_eq!(get("print").origin, Origin::Prelude);
+    assert_eq!(get("describe").origin, Origin::Builtin);
     assert!(!found.iter().any(|b| b.name == "_"));
 }
 
