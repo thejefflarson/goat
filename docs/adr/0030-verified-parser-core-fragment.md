@@ -196,11 +196,15 @@ list what each stage added; this one records the final claim.
   generalizes a member only once every member it shares type variables with has been
   inferred, so a member it splits off shares none. It affects no theorem listed here:
   T1 is about `Den`'s own term, and the corpus reader already splits groups as the
-  checker does. One residual is stated, not proved: the checker numbers the members
-  of each of its groups afresh, while `den_group_split` and `den_group_merge` keep
-  the whole group's positions as labels. The two differ by a permutation of labels of
-  a group whose body reads by position through `bind_group`; typing does not see it,
-  and this development does not prove the invariance.
+  checker does. The checker numbers the members of each of its groups afresh, while
+  `den_group_split` and `den_group_merge` keep the whole group's positions as labels;
+  the two differ by a permutation of the labels of a group whose body reads by
+  position through `bind_group`. Typing is invariant under it: a group whose name is
+  read only through projections types at `T` exactly when the group renumbered by a
+  map with an inverse does (`relabel_letrec_typing`, `relabel_letrec_iff`,
+  `proofs/GoatGroupRelabel.v`, `proofs/GoatGroupRelabelIff.v`), and
+  `den_group_split_fresh` and `den_group_merge_fresh` state the split and merge
+  results for the checker's numbering (`proofs/GoatGroupRelabelDen.v`).
 - **Decided: a forward mention across a value binding is out of scope for that
   equivalence.** `Den` reads a group only among consecutive functions, so the
   mentioned name stays free there. The checker's behaviour (the group is placed
