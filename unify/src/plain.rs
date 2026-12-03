@@ -21,7 +21,12 @@ use crate::store::{args_of, lemma_rw_below_mono, lemma_typ_below_mono, rw_below,
 #[cfg(verus_keep_ghost)]
 use crate::store::{Rw, Typ};
 #[cfg(verus_keep_ghost)]
-use crate::req::{kall, kr_all, rfind_t};
+use crate::req::{
+    kall, kr_all, kt, kt_eq, lemma_kall_clash, lemma_kall_func, lemma_kall_refl, lemma_kall_rows,
+    lemma_kall_sym, lemma_kall_trans, lemma_kr_all_cons, lemma_kr_all_end, lemma_kr_all_find,
+    lemma_kr_all_refl, lemma_kr_all_sym, lemma_kr_all_trans, lemma_kt_args_at, lemma_rperm_end,
+    lemma_rperm_find, lemma_rfind_cols, rcols, rfind_t, rperm,
+};
 
 /// What the store binds `v` to now.
 pub open spec fn bound(s: &Store, v: u32) -> Option<Typ> {
@@ -4911,6 +4916,7 @@ fn is_receiver_head(s: &Store, t: &Ty) -> (r: bool)
     }
 }
 
+#[verifier::rlimit(100)]
 pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel: u32) -> (r: Run)
     requires
         old(s).wf(),
@@ -5778,6 +5784,109 @@ pub open spec fn req_swap_to(l: Seq<char>, t: Typ, m: Typ, r: Rw, other: Rw, n: 
 /// Two finished types are equal to every depth, up to `req` in their rows.
 pub open spec fn teq_req(u: Typ, v: Typ) -> bool {
     forall|n: nat| #[trigger] teq_to(u, v, n)
+}
+
+proof fn lemma_teq_args_all(xs: Seq<Typ>, ys: Seq<Typ>, n: nat)
+    requires
+        xs.len() == ys.len(),
+        forall|i: int| 0 <= i < xs.len() ==> #[trigger] teq_to(xs[i], ys[i], n),
+    ensures
+        teq_args_to(xs, ys, n),
+    decreases xs.len(),
+{
+    reveal_with_fuel(teq_args_to, 2);
+    if xs.len() > 0 {
+        assert forall|i: int|
+            0 <= i < xs.drop_first().len() implies #[trigger] teq_to(
+            xs.drop_first()[i],
+            ys.drop_first()[i],
+            n,
+        ) by {
+            assert(xs.drop_first()[i] == xs[i + 1]);
+            assert(ys.drop_first()[i] == ys[i + 1]);
+            assert(teq_to(xs[i + 1], ys[i + 1], n));
+        }
+        assert(teq_to(xs[0], ys[0], n));
+        lemma_teq_args_all(xs.drop_first(), ys.drop_first(), n);
+    }
+}
+
+/// Rows related up to reordering to `n - 1` levels (`rperm`) satisfy `req_to` to `n` levels.
+proof fn lemma_rperm_req_to(n: nat, ra: Rw, rb: Rw, k: nat)
+    requires
+        n > 0,
+        rperm(kt_eq((n - 1) as nat), ra, rb),
+        k <= n,
+    ensures
+        req_to(ra, rb, k),
+    decreases n, 0nat, ra,
+{
+    reveal_with_fuel(req_to, 2);
+    if k > 0 {
+        let m = (n - 1) as nat;
+        match ra {
+            Rw::Ext(l, t, m1, r1) => {
+                lemma_rperm_find(kt_eq(m), l, *t, *m1, *r1, rb);
+                lemma_rfind_cols(rb, l);
+                if let Some((ft, fm, fr)) = rfind_t(rb, l) {
+                    lemma_kt_teq_to(m, *t, ft, (k - 1) as nat);
+                    lemma_kt_teq_to(m, *m1, fm, (k - 1) as nat);
+                    lemma_rperm_req_to(n, *r1, fr, (k - 1) as nat);
+                    if let Rw::Ext(l2, u, m2, r2) = rb {
+                        if l2 != l {
+                            assert(req_swap_to(l, *t, *m1, *r1, rb, (k - 1) as nat));
+                        }
+                    }
+                }
+            },
+            _ => lemma_rperm_end(kt_eq(m), ra, rb),
+        }
+    }
+}
+
+/// Types related to `n` levels up to reordering satisfy `teq_to` to every depth up to `n`.
+proof fn lemma_kt_teq_to(n: nat, u: Typ, v: Typ, k: nat)
+    requires
+        kt(n, u, v),
+        k <= n,
+    ensures
+        teq_to(u, v, k),
+    decreases n, 1nat,
+{
+    reveal_with_fuel(kt, 2);
+    reveal_with_fuel(teq_to, 2);
+    if k > 0 {
+        let m = (n - 1) as nat;
+        match (u, v) {
+            (Typ::Func(xs, r), Typ::Func(ys, q)) => {
+                assert forall|i: int| 0 <= i < xs.len() implies #[trigger] teq_to(
+                    xs[i],
+                    ys[i],
+                    (k - 1) as nat,
+                ) by {
+                    lemma_kt_args_at(m, xs, ys, i);
+                    lemma_kt_teq_to(m, xs[i], ys[i], (k - 1) as nat);
+                }
+                lemma_teq_args_all(xs, ys, (k - 1) as nat);
+                lemma_kt_teq_to(m, *r, *q, (k - 1) as nat);
+            },
+            (Typ::Record(ra), Typ::Record(rb)) => lemma_rperm_req_to(n, ra, rb, (k - 1) as nat),
+            (Typ::Variant(ra), Typ::Variant(rb)) => lemma_rperm_req_to(n, ra, rb, (k - 1) as nat),
+            _ => {},
+        }
+    }
+}
+
+/// Types related to every depth up to reordering are `teq_req`.
+pub proof fn lemma_kall_teq_req(u: Typ, v: Typ)
+    requires
+        kall(u, v),
+    ensures
+        teq_req(u, v),
+{
+    assert forall|n: nat| #[trigger] teq_to(u, v, n) by {
+        lemma_kt_teq_to(n, u, v, n);
+    }
 }
 
 proof fn lemma_reads_args_agree(
