@@ -158,7 +158,8 @@ fn a_user_group_nested_five_thousand_deep_still_prints() {
     let src = "tag Pile = Nil | Cons(_, Pile)\n\
                pile = program(n, acc) do if n < 1 then acc else pile(n - 1, Cons(n, acc)) done done\n\
                print(pile(5000, Nil))";
-    let out = run(src);
+    let (lines, _) = support::compiled(src);
+    let out = lines.join("\n");
     assert!(out.starts_with("Cons(1, Cons(2, "), "{}", &out[..30]);
     assert!(out.ends_with(&format!("Cons(5000, Nil){}", ")".repeat(4999))));
 }
