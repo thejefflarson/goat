@@ -504,3 +504,56 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   type variable against a type with parts, 82. (3) the 29 receiver-head escapes (`unify_selves`).
   (4) the 23 recursive-head and 5 occurs-hit escapes. (5) presence, 10 (P4b). (6) a row variable
   with kinds or lacks, 8.
+
+### As built, P6b (`surface`, reordering, soundness up to `req`)
+
+- **Slices follow traffic.** The P6a counters put differing labels first, 112 of the escapes on
+  the equivalence corpus, so this slice takes them. `Unifier::surface` is `plain::surface`: the
+  label of the first row's head is looked for in the other row, walking the entries ahead of it
+  (at most `ROW_SPINE`), and an unkinded row variable at the end that does not lack the label is
+  grown with it, on three fresh ids (the field, the row that follows, the flag) in the order
+  the old code takes them. The variable that follows lacks what the grown one lacks and the
+  label. Anything else (a `Maybe` entry, a closed row, a kinded variable, a label the variable
+  lacks, ids within eight of being spent) leaves the store as it was and escapes the pair, so
+  the old code raises the failure. A row over `Budget::for_unfolding` raises `too_complex`
+  first, as `surface_bounded` does.
+- **What is verified.** `eqv_rw` is equality up to `req`: two entries with one label as before
+  (`req_head`), two with different labels when one's label is in the other row behind entries
+  with other labels, its field and flag read the same and the rows without it are equal
+  (`eqv_swap`, found by `rfind_k`; either row's head may be the one found, which is `req_sym`).
+  `gives` of `unify_rows` holds for a surfaced pair: the witness is the entry `surface` found.
+  `good` widened: `new.limit() >= old.limit()`, since an id a call took is at or above the old
+  limit and `lemma_unbound_above` says it was unbound, unkinded and lacked nothing then.
+  `surface` proves `good`, `fin` (the grown row mentions only fresh variables, `occ_free_rw`)
+  and the `rfind_k` fact. `lemma_reads_agree` and `lemma_finite_unifier` conclude `teq_req`, the
+  finished-term twin of `eqv` with rows up to `req`; the proof needs the eqv level to exceed
+  the reading levels by their sum, since a swap compares an entry at a depth the other row's
+  reading spent differently.
+- **Not done: most-general and failure claims up to `req`.** `unifies` and `unifies_rw` still
+  say equal in the order written. For a pair whose labels differ at the front no substitution
+  satisfies that, so `unify_rows`'s most-general and `refuted` claims hold of the surfaced branch
+  because their hypothesis is false there, which is true and says nothing. Stating them up to
+  `req` needs `teq` to be `req`-closed, `respects`/`unifies_rw` over the variables `surface`
+  makes fresh (every unifier of the old store extends to them), and the proofs of the earlier
+  steps redone against it.
+- **Trusted.** `kept_entry`, `grown_row`, `var_ty`, `var_row`, `with_label` (README) and
+  `Outside::surfaced`, which records origins only.
+- **Measured** (debug build, the equivalence corpus, `plain_coverage`):
+
+  | | P6a | P6b |
+  | --- | --- | --- |
+  | record and variant pairs reaching `unify_rows` | 1167 | 1167 |
+  | of which wholly plain | 1029 | 1151 |
+  | row escape, labels differ | 112 | 4 |
+  | escape, receiver definition | 29 | 29 |
+  | escape, type variable with kinds | 82 | 17 |
+  | escape, recursive-type head | 23 | 3 |
+  | row escape, presence | 10 | 10 |
+  | row escape, row variable constrained | 8 | 0 |
+  | escape, type variable occurs hit | 5 | 5 |
+
+  Pairs that used to stop at a differing label reach the pairs behind them, so the kinds,
+  recursive-head and constrained-row escapes fell too.
+- **Next, by escape count.** (1) kinded type variable against a type with parts, 17. (2) the 29
+  receiver-head escapes. (3) presence, 10 (P4b). (4) 5 occurs hits, 4 differing labels, 3
+  recursive heads. (5) most-general and failure claims up to `req`.

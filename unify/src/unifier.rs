@@ -121,6 +121,10 @@ impl Outside for Rest<'_> {
         });
     }
 
+    fn surfaced(&mut self, grown: TypeVar, first: TypeVar) {
+        self.unifier.note_surfaced(grown, first);
+    }
+
     fn note_rows(&mut self, plain: bool) {
         stats::rows_finished(plain);
     }
@@ -933,6 +937,21 @@ impl Unifier {
             self.origins.insert(v, span);
         }
         v
+    }
+
+    /// Records where the three ids `first..first + 3`, taken to grow the row variable `grown`,
+    /// came from, as [`Self::fresh_id`] and [`Self::surface`] do.
+    fn note_surfaced(&mut self, grown: TypeVar, first: TypeVar) {
+        if let Some(span) = self.cursor
+            && !span.in_prelude()
+        {
+            for id in first..first + 3 {
+                self.origins.insert(id, span);
+            }
+        }
+        if let Some(origin) = self.origins.get(&grown).copied() {
+            self.origins.insert(first + 1, origin);
+        }
     }
 
     pub fn fresh(&mut self) -> Ty {
