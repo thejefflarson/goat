@@ -1882,6 +1882,100 @@ impl<'p> FuncCx<'_, 'p> {
         Ok(Some(MTy::Ptr(HeapKind::Record(l))))
     }
 
+    /// Moves the payload out of the cell `x` solely owns. A cell held once is
+    /// left hollow and stays in `x` as the reuse token; a shared one has each
+    /// pointer field retained and this reference dropped (the count cannot
+    /// reach zero), and the token is 0.
+    fn unpack(
+        &mut self,
+        x: Local,
+        tag: u32,
+        binds: &[Local],
+        body: &Expr,
+        out: &mut Code,
+    ) -> Result<Ty, EmitError> {
+        let (cell, kind) = self.pointer(x)?;
+        let (HeapKind::Variant(l) | HeapKind::List(l)) = kind else {
+            return Err(EmitError::Malformed("unpack of a non-variant"));
+        };
+        let types = self.payload_types(l, tag)?;
+        if types.len() != binds.len() {
+            return Err(EmitError::Malformed("unpack arity"));
+        }
+        let mut pointers = Vec::new();
+        for (i, (&bind, &ty)) in binds.iter().zip(types).enumerate() {
+            let Some(index) = self.bind(bind, ty) else {
+                continue;
+            };
+            if let Some(load) = load(self.program.profile, ty, layout::slot(layout::PAYLOAD, i)) {
+                out.extend([
+                    Instruction::LocalGet(cell),
+                    load,
+                    Instruction::LocalSet(index),
+                ]);
+                if ty.is_ptr() {
+                    pointers.push(index);
+                }
+            }
+        }
+        out.extend([
+            Instruction::LocalGet(cell),
+            rc_load(),
+            Instruction::I32Const(1),
+            Instruction::I32Ne,
+            Instruction::If(BlockType::Empty),
+        ]);
+        for index in pointers {
+            retain(index, out);
+        }
+        adjust_rc(cell, Instruction::I32Sub, true, out);
+        out.extend([
+            Instruction::End,
+            Instruction::I32Const(0),
+            Instruction::LocalSet(cell),
+            Instruction::End,
+        ]);
+        self.lower(body, out)
+    }
+
+    /// Writes the variant into the token's cell, or allocates when the token
+    /// is 0.
+    fn reuse_variant(
+        &mut self,
+        token: Local,
+        l: LayoutId,
+        tag: u32,
+        fields: &[Expr],
+        out: &mut Code,
+    ) -> Result<Ty, EmitError> {
+        let types = self.payload_types(l, tag)?;
+        if types.len() != fields.len() {
+            return Err(EmitError::Malformed("variant field count"));
+        }
+        let (cell, _) = self.pointer(token)?;
+        let Some(temps) = self.evaluate(fields, out)? else {
+            return Ok(None);
+        };
+        let slots: Vec<_> = types.iter().copied().zip(temps).collect();
+        out.extend([
+            Instruction::LocalGet(cell),
+            Instruction::I32Eqz,
+            Instruction::If(BlockType::Empty),
+        ]);
+        let fresh = self.allocate(layout::object_size(layout::PAYLOAD, fields.len()), out);
+        out.extend([
+            Instruction::LocalGet(fresh),
+            Instruction::LocalSet(cell),
+            Instruction::End,
+            Instruction::LocalGet(cell),
+            Instruction::I32Const(tag as i32),
+            Instruction::I32Store(memarg(layout::TAG, 2)),
+        ]);
+        self.fill(cell, &slots, layout::PAYLOAD, out);
+        out.push(Instruction::LocalGet(cell));
+        Ok(Some(MTy::Ptr(HeapKind::Variant(l))))
+    }
+
     fn make_closure(
         &mut self,
         f: FuncId,
@@ -2191,9 +2285,9 @@ impl<'p> FuncCx<'_, 'p> {
                 self.load_slot(ptr, ty, layout::slot(layout::PAYLOAD, *i), out);
                 Ok(Some(ty))
             }
-            Expr::Unpack(..) | Expr::ReuseVariant(..) | Expr::Free(_) => {
-                Err(EmitError::Unsupported("in-place variant reuse"))
-            }
+            Expr::Unpack(x, tag, binds, body) => self.unpack(*x, *tag, binds, body, out),
+            Expr::ReuseVariant(x, l, tag, fields) => self.reuse_variant(*x, *l, *tag, fields, out),
+            Expr::Free(_) => Err(EmitError::Unsupported("freeing a reuse token")),
             Expr::StrLit(d) => {
                 self.shared.push_data_address(self.string_address(*d)?, out);
                 Ok(Some(MTy::Ptr(HeapKind::Str)))

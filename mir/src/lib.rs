@@ -8,6 +8,7 @@ pub mod mono;
 pub mod rc;
 mod refill;
 mod reuse;
+mod unpack;
 pub mod verify;
 
 pub use host::{Host, HostValue, NoHost, Scene, SceneCommand, SceneHost, SceneSink, check_color};
