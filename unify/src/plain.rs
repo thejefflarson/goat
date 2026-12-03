@@ -1743,7 +1743,7 @@ pub struct Run {
     /// A recursive type was unfolded or met again. The claims about substitutions
     /// (`respects`, `refuted`) leave such a call out: `apply` treats a recursive type as a
     /// constant, which the unfolding does not.
-    pub rec: bool,
+    pub unclaimed: bool,
 }
 
 /// What [`Outside::assume`] did with a pair of recursive types.
@@ -4474,7 +4474,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
     let ha = head(s, a);
     let hb = head(s, b);
     if matches!(ha, Head::Lost) || matches!(hb, Head::Lost) {
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let a_ref: &Ty = match &ha {
         Head::Shared(rc) => rc,
@@ -4505,7 +4505,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
                 lemma_sound_of_res_eq(&s0, ta, tb);
                 lemma_gives_of_sound(&s0, out.assumed(), ta, tb);
             }
-            return Run { clean: true, plain: true, refuted: false, rec: false };
+            return Run { clean: true, plain: true, refuted: false, unclaimed: false };
         },
         _ => {},
     }
@@ -4519,7 +4519,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         };
         let ghost var_first = a_ref is Var;
         if !is_leaf(other) {
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         proof {
             let tx = if var_first { ta } else { tb };
@@ -4530,7 +4530,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         }
         let mut work = OCCURS_WORK;
         if occurs_plain(s, x, false, other, OCCURS_DEPTH, &mut work) || !s.is_unkinded(&x) {
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         proof {
             assert(occ_free(&s0, Tgt::Ty(x), typ_of(*other)));
@@ -4591,7 +4591,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
                 }
             }
         }
-        return Run { clean: true, plain: true, refuted: false, rec: false };
+        return Run { clean: true, plain: true, refuted: false, unclaimed: false };
     }
     match (a_ref, b_ref) {
         (Ty::Int, Ty::Int) | (Ty::Float, Ty::Float) | (Ty::Str, Ty::Str) | (Ty::Bool, Ty::Bool) | (
@@ -4603,11 +4603,11 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
                 lemma_sound_of_res_eq(&s0, ta, tb);
                 lemma_gives_of_sound(&s0, out.assumed(), ta, tb);
             }
-            Run { clean: true, plain: true, refuted: false, rec: false }
+            Run { clean: true, plain: true, refuted: false, unclaimed: false }
         },
         _ => {
             if !is_leaf(a_ref) || !is_leaf(b_ref) {
-                return Run { clean: false, plain: false, refuted: false, rec: false };
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
             }
             out.method_flag(s, label);
             proof {
@@ -4621,7 +4621,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
                     );
                 }
             }
-            Run { clean: false, plain: true, refuted: true, rec: false }
+            Run { clean: false, plain: true, refuted: true, unclaimed: false }
         },
     }
 }
@@ -5183,7 +5183,7 @@ fn is_open_var(s: &Store, t: &Ty) -> (r: bool)
 /// `a_ref` and `b_ref` are what `ra` and `rb` read as. Two entries of uncertain presence whose
 /// fields could clash (which would make both absent), a presence that is not a variable or `Unit`,
 /// and a flag or presence variable with kinds, are handed to `Unifier::unify_row`. No claim about
-/// substitutions is made for a run that took this path: it is not `rec`-free.
+/// substitutions is made for a run that took this path: it is `unclaimed`.
 #[verifier::rlimit(100)]
 #[allow(clippy::too_many_arguments)]
 fn unify_entries<O: Outside>(
@@ -5223,7 +5223,7 @@ fn unify_entries<O: Outside>(
             rw_of(*ra),
             rw_of(*rb),
         ),
-        r.plain ==> r.rec,
+        r.plain ==> r.unclaimed,
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
     decreases fuel, 1nat, spine, 0nat,
 {
@@ -5236,13 +5236,13 @@ fn unify_entries<O: Outside>(
     let (lb, pb, fb, mb, nb) = entry_parts(b_ref);
     if !same_label(la, lb) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let a_maybe = matches!(a_ref, Row::Maybe { .. });
     let b_maybe = matches!(b_ref, Row::Maybe { .. });
     if a_maybe && b_maybe && !(is_open_var(s, fa) || is_open_var(s, fb)) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     proof {
         if a_ref is Maybe {
@@ -5254,7 +5254,7 @@ fn unify_entries<O: Outside>(
     }
     if !unify_pres(s, &pa, &pb) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let ghost sp = *s;
     proof {
@@ -5275,7 +5275,7 @@ fn unify_entries<O: Outside>(
             lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
         }
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let ghost s1 = *s;
     proof {
@@ -5354,7 +5354,7 @@ fn unify_entries<O: Outside>(
         clean: e.clean && c.clean && d.clean,
         plain: c.plain && d.plain,
         refuted: e.refuted || c.refuted || d.refuted,
-        rec: true,
+        unclaimed: true,
     }
 }
 
@@ -5390,13 +5390,13 @@ fn unify_rows<O: Outside>(
             rw_of(*ra),
             rw_of(*rb),
         ),
-        r.plain && !r.rec ==> forall|sg: Subst|
+        r.plain && !r.unclaimed ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) ==> exists|
                 sg2: Subst,
             |
                 #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
-        r.plain && !r.rec && r.refuted ==> forall|sg: Subst|
+        r.plain && !r.unclaimed && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies_rw(sg, rw_of(*ra), rw_of(*rb)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
@@ -5409,13 +5409,13 @@ fn unify_rows<O: Outside>(
     }
     if spine == 0 {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let ha = row_head(s, ra);
     let hb = row_head(s, rb);
     if matches!(ha, RHead::Lost) || matches!(hb, RHead::Lost) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let a_ref: &Row = match &ha {
         RHead::Shared(rc) => rc,
@@ -5450,7 +5450,7 @@ fn unify_rows<O: Outside>(
                     }
                     lemma_gives_rw_of_all(&s0, out.assumed(), rw_of(*ra), rw_of(*rb));
                 }
-                return Run { clean: true, plain: true, refuted: false, rec: false };
+                return Run { clean: true, plain: true, refuted: false, unclaimed: false };
             },
             _ => {},
         }
@@ -5471,13 +5471,13 @@ fn unify_rows<O: Outside>(
         }
         if !s.row_unkinded(&x) {
             out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         let mut lack_work = OCCURS_WORK;
         let lack = lack_tail(s, &x, other, OCCURS_DEPTH, &mut lack_work);
         if matches!(lack, Lack::Hit) {
             out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         proof {
             let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
@@ -5531,12 +5531,12 @@ fn unify_rows<O: Outside>(
                     }
                 }
             }
-            return Run { clean: false, plain: true, refuted: false, rec: false };
+            return Run { clean: false, plain: true, refuted: false, unclaimed: false };
         }
         let mut work = OCCURS_WORK;
         if occurs_row_plain(s, x, true, other, OCCURS_DEPTH, &mut work) {
             out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         let bound_row = Rc::new(copy_row(other));
         s.bind_row(x, bound_row);
@@ -5633,7 +5633,7 @@ fn unify_rows<O: Outside>(
                 assert(respects(sg, &*s));
             }
         }
-        return Run { clean: true, plain: true, refuted: false, rec: false };
+        return Run { clean: true, plain: true, refuted: false, unclaimed: false };
     }
     match (a_ref, b_ref) {
         (Row::Empty, Row::Empty) => {
@@ -5644,7 +5644,7 @@ fn unify_rows<O: Outside>(
                 }
                 lemma_gives_rw_of_all(&s0, out.assumed(), rw_of(*ra), rw_of(*rb));
             }
-            Run { clean: true, plain: true, refuted: false, rec: false }
+            Run { clean: true, plain: true, refuted: false, unclaimed: false }
         },
         (
             Row::Extend { label: l1, field: f1, method: m1, at: at1, rest: r1 },
@@ -5668,7 +5668,7 @@ fn unify_rows<O: Outside>(
                 }
                 if !out.within_row_budget(s, b_ref) {
                     out.too_complex(s);
-                    return Run { clean: false, plain: true, refuted: false, rec: false };
+                    return Run { clean: false, plain: true, refuted: false, unclaimed: false };
                 }
                 let ghost ea = out.assumed();
                 let (fb, mb, b_rest): (Ty, Ty, Row) = match surface(
@@ -5680,7 +5680,7 @@ fn unify_rows<O: Outside>(
                 ) {
                     None => {
                         out.escape_row(s, ra, rb, variant);
-                        return Run { clean: false, plain: false, refuted: false, rec: false };
+                        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
                     },
                     Some(found) => found,
                 };
@@ -5698,7 +5698,7 @@ fn unify_rows<O: Outside>(
                         lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
                     }
                     out.escape_row(s, ra, rb, variant);
-                    return Run { clean: false, plain: false, refuted: false, rec: false };
+                    return Run { clean: false, plain: false, refuted: false, unclaimed: false };
                 }
                 let ghost s1 = *s;
                 proof {
@@ -5787,7 +5787,7 @@ fn unify_rows<O: Outside>(
                                 }
                             }
                         }
-                        if !c.rec && !d.rec {
+                        if !c.unclaimed && !d.unclaimed {
                             let k = choose|k: nat|
                                 rfind_k(&ss, rw_of(*b_ref), l1@, k) == Some(
                                     (typ_of(fb), typ_of(mb), rw_of(b_rest)),
@@ -5935,7 +5935,7 @@ fn unify_rows<O: Outside>(
                     clean: e.clean && c.clean && d.clean,
                     plain: c.plain && d.plain,
                     refuted: e.refuted || c.refuted || d.refuted,
-                    rec: c.rec || d.rec,
+                    unclaimed: c.unclaimed || d.unclaimed,
                 };
             }
             let (fa, fb): (&Ty, &Ty) = (f1, f2);
@@ -5961,7 +5961,7 @@ fn unify_rows<O: Outside>(
             let e = unify_flag(s, out, l1.as_str(), ma, mb);
             if !e.plain {
                 out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false, rec: false };
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
             }
             let ghost s1 = *s;
             proof {
@@ -6011,7 +6011,7 @@ fn unify_rows<O: Outside>(
                             }
                         }
                     }
-                    if !c.rec && !d.rec {
+                    if !c.unclaimed && !d.unclaimed {
                         assert forall|sg: Subst|
                             respects(sg, &s0) && unifies_rw(
                                 sg,
@@ -6097,7 +6097,7 @@ fn unify_rows<O: Outside>(
                 clean: e.clean && c.clean && d.clean,
                 plain: c.plain && d.plain,
                 refuted: e.refuted || c.refuted || d.refuted,
-                rec: c.rec || d.rec,
+                unclaimed: c.unclaimed || d.unclaimed,
             }
         },
         (Row::Maybe { .. }, Row::Maybe { .. })
@@ -6110,7 +6110,7 @@ fn unify_rows<O: Outside>(
         },
         _ => {
             out.escape_row(s, ra, rb, variant);
-            Run { clean: false, plain: false, refuted: false, rec: false }
+            Run { clean: false, plain: false, refuted: false, unclaimed: false }
         },
     }
 }
@@ -6462,11 +6462,11 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             typ_of(*a),
             typ_of(*b),
         ),
-        r.plain && !r.rec ==> forall|sg: Subst|
+        r.plain && !r.unclaimed ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> exists|sg2: Subst|
                 #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
-        r.plain && !r.rec && r.refuted ==> forall|sg: Subst|
+        r.plain && !r.unclaimed && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
@@ -6479,13 +6479,13 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
     let ghost ea = out.assumed();
     if fuel == 0 {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let ha = head(s, a);
     let hb = head(s, b);
     if matches!(ha, Head::Lost) || matches!(hb, Head::Lost) {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let a_ref: &Ty = match &ha {
         Head::Shared(rc) => rc,
@@ -6503,7 +6503,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
     }
     if is_receiver_head(s, a_ref) || is_receiver_head(s, b_ref) {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false, rec: false };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let swap = match (a_ref, b_ref) {
         (Ty::Var(x), Ty::Var(y)) => *x < *y,
@@ -6536,7 +6536,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 }
                 lemma_gives_of_sound(&s0, ea, typ_of(*a), typ_of(*b));
             }
-            return Run { clean: true, plain: true, refuted: false, rec: false };
+            return Run { clean: true, plain: true, refuted: false, unclaimed: false };
         },
         _ => {},
     }
@@ -6559,12 +6559,12 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         }
         if !out.within_budget(s, t) {
             out.too_complex(s);
-            return Run { clean: false, plain: true, refuted: false, rec: false };
+            return Run { clean: false, plain: true, refuted: false, unclaimed: false };
         }
         let mut work = OCCURS_WORK;
         if occurs_plain(s, x, false, t, OCCURS_DEPTH, &mut work) {
             out.escape(s, a, b);
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         proof {
             assert(occ_free(&s0, Tgt::Ty(x), typ_of(*t)));
@@ -6572,7 +6572,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         }
         if !push_kinds(s, x, t) {
             out.escape(s, a, b);
-            return Run { clean: false, plain: false, refuted: false, rec: false };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         let ghost ytgt: Option<u32> = ty_var(*t);
         proof {
@@ -6656,7 +6656,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 assert(respects(sg, &*s));
             }
         }
-        return Run { clean: true, plain: true, refuted: false, rec: false };
+        return Run { clean: true, plain: true, refuted: false, unclaimed: false };
     }
     match (p, q) {
         (Ty::Int, Ty::Int) | (Ty::Float, Ty::Float) | (Ty::Str, Ty::Str) | (Ty::Bool, Ty::Bool) | (
@@ -6668,7 +6668,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 lemma_sound_of_res_eq(&s0, tp, tq);
                 lemma_gives_of_sound(&s0, ea, typ_of(*a), typ_of(*b));
             }
-            Run { clean: true, plain: true, refuted: false, rec: false }
+            Run { clean: true, plain: true, refuted: false, unclaimed: false }
         },
         (Ty::Func(xs, r), Ty::Func(ys, q2)) => {
             if xs.len() != ys.len() {
@@ -6686,11 +6686,11 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                         );
                     }
                 }
-                return Run { clean: false, plain: true, refuted: true, rec: false };
+                return Run { clean: false, plain: true, refuted: true, unclaimed: false };
             }
             let n = xs.len();
             let mut i: usize = 0;
-            let mut run = Run { clean: true, plain: true, refuted: false, rec: false };
+            let mut run = Run { clean: true, plain: true, refuted: false, unclaimed: false };
             proof {
                 lemma_func_parts(*p, s0.limit());
                 lemma_func_parts(*q, s0.limit());
@@ -6711,11 +6711,11 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     fin(&s0) && run.plain ==> fin(s),
                     res(&s0, tp) == Some(typ_of(*p)),
                     res(&s0, tq) == Some(typ_of(*q)),
-                    run.plain && !run.rec ==> forall|sg: Subst|
+                    run.plain && !run.unclaimed ==> forall|sg: Subst|
                         #![trigger respects(sg, &s0)]
                         respects(sg, &s0) && unifies(sg, tp, tq) ==> exists|sg2: Subst|
                             #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()),
-                    run.plain && !run.rec && run.refuted ==> forall|sg: Subst|
+                    run.plain && !run.unclaimed && run.refuted ==> forall|sg: Subst|
                         #![trigger respects(sg, &s0)]
                         respects(sg, &s0) ==> !unifies(sg, tp, tq),
                     run.plain && run.clean ==> forall|sf: Store, n: nat|
@@ -6778,7 +6778,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     }
                 }
                 proof {
-                    if run.plain && c.plain && !run.rec && !c.rec {
+                    if run.plain && c.plain && !run.unclaimed && !c.unclaimed {
                         assert forall|sg: Subst|
                             respects(sg, &s0) && unifies(sg, tp, tq) implies exists|sg2: Subst|
                             #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()) by {
@@ -6841,7 +6841,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     clean: run.clean && c.clean,
                     plain: run.plain && c.plain,
                     refuted: run.refuted || c.refuted,
-                    rec: run.rec || c.rec,
+                    unclaimed: run.unclaimed || c.unclaimed,
                 };
                 i += 1;
             }
@@ -6922,7 +6922,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 }
             }
             proof {
-                if run.plain && c.plain && !run.rec && !c.rec {
+                if run.plain && c.plain && !run.unclaimed && !c.unclaimed {
                     assert forall|sg: Subst|
                         respects(sg, &s0) && unifies(sg, tp, tq) implies exists|sg2: Subst|
                         #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()) by {
@@ -6965,7 +6965,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 clean: run.clean && c.clean,
                 plain: run.plain && c.plain,
                 refuted: run.refuted || c.refuted,
-                rec: run.rec || c.rec,
+                unclaimed: run.unclaimed || c.unclaimed,
             }
         },
         (Ty::Record(ra), Ty::Record(rb)) => {
@@ -6996,7 +6996,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                             rw_of(*rb),
                         );
                     }
-                    if !c.rec {
+                    if !c.unclaimed {
                     assert forall|sg: Subst| respects(sg, &s0) && unifies(sg, tp, tq) implies unifies_rw(
                         sg,
                         rw_of(*ra),
@@ -7045,7 +7045,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                             rw_of(*rb),
                         );
                     }
-                    if !c.rec {
+                    if !c.unclaimed {
                     assert forall|sg: Subst| respects(sg, &s0) && unifies(sg, tp, tq) implies unifies_rw(
                         sg,
                         rw_of(*ra),
@@ -7079,14 +7079,14 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                         lemma_gives_of_sound(&s0, ea, tp, tq);
                         lemma_good_refl(&s0);
                     }
-                    Run { clean: true, plain: true, refuted: false, rec: true }
+                    Run { clean: true, plain: true, refuted: false, unclaimed: true }
                 },
                 Assume::TooMany => {
                     out.too_complex(s);
                     proof {
                         lemma_good_refl(&s0);
                     }
-                    Run { clean: false, plain: true, refuted: false, rec: true }
+                    Run { clean: false, plain: true, refuted: false, unclaimed: true }
                 },
                 Assume::Hit => {
                     proof {
@@ -7112,7 +7112,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                             }
                         }
                     }
-                    Run { clean: true, plain: true, refuted: false, rec: true }
+                    Run { clean: true, plain: true, refuted: false, unclaimed: true }
                 },
                 Assume::New => {
                     if !out.within_budget(s, p) || !out.within_budget(s, q) {
@@ -7120,7 +7120,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                         proof {
                             lemma_good_refl(&s0);
                         }
-                        return Run { clean: false, plain: true, refuted: false, rec: true };
+                        return Run { clean: false, plain: true, refuted: false, unclaimed: true };
                     }
                     let pu = unfold_head(p);
                     let qu = unfold_head(q);
@@ -7193,7 +7193,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                             }
                         }
                     }
-                    Run { clean: c.clean, plain: c.plain, refuted: c.refuted, rec: true }
+                    Run { clean: c.clean, plain: c.plain, refuted: c.refuted, unclaimed: true }
                 },
             }
         },
@@ -7215,7 +7215,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     );
                 }
             }
-            Run { clean: false, plain: true, refuted: true, rec: false }
+            Run { clean: false, plain: true, refuted: true, unclaimed: false }
         },
     }
 }
