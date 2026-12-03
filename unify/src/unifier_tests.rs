@@ -401,6 +401,7 @@ mod plain_fragment {
         entries: usize,
         assumed: Vec<(Ty, Ty)>,
         assumed_limit: usize,
+        grown: Vec<(TypeVar, TypeVar)>,
     }
 
     impl Default for Probe {
@@ -419,6 +420,7 @@ mod plain_fragment {
                 entries: 0,
                 assumed: Vec::new(),
                 assumed_limit: usize::MAX,
+                grown: Vec::new(),
             }
         }
     }
@@ -457,6 +459,9 @@ mod plain_fragment {
         fn escape_row(&mut self, _: &mut Store, _: &Row, _: &Row, variant: bool) {
             self.row_escapes += 1;
             self.variant_escapes += usize::from(variant);
+        }
+        fn surfaced(&mut self, grown: TypeVar, first: TypeVar) {
+            self.grown.push((grown, first));
         }
         fn note_rows(&mut self, _: bool) {}
         fn assume(&mut self, a: &Ty, b: &Ty) -> Assume {
@@ -830,7 +835,7 @@ mod plain_fragment {
     }
 
     #[test]
-    fn rows_that_differ_in_labels_or_order_are_left_to_the_rest_of_the_unifier() {
+    fn rows_whose_labels_do_not_match_are_left_to_the_rest_of_the_unifier() {
         let closed = |ls: &[&str]| {
             Ty::Record(
                 ls.iter()
@@ -839,7 +844,6 @@ mod plain_fragment {
             )
         };
         for (a, b, entries) in [
-            (closed(&["x", "y"]), closed(&["y", "x"]), 0),
             (closed(&["x"]), closed(&["x", "y"]), 1),
             (closed(&["x", "y"]), closed(&["x"]), 1),
             (closed(&["x"]), closed(&["z"]), 0),
@@ -849,6 +853,93 @@ mod plain_fragment {
             assert!(!run.plain);
             assert_eq!((p.escapes, p.row_escapes, p.entries), (0, 1, entries));
         }
+    }
+
+    #[test]
+    fn closed_records_with_the_labels_in_another_order_unify_field_by_field() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let a = Ty::Record(extend("x", Ty::Var(1), extend("y", Ty::Int, Row::Empty)));
+        let b = Ty::Record(extend("y", Ty::Var(2), extend("x", Ty::Str, Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!((p.escapes, p.row_escapes, p.entries), (0, 0, 2));
+        assert!(p.grown.is_empty());
+        assert_eq!(read(&s, &Ty::Var(1)), Ty::Str);
+        assert_eq!(read(&s, &Ty::Var(2)), Ty::Int);
+    }
+
+    #[test]
+    fn an_open_row_grows_the_label_the_other_record_has_first() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let a = Ty::Record(extend("x", Ty::Var(1), extend("y", Ty::Int, Row::Empty)));
+        let b = Ty::Record(extend("y", Ty::Int, Row::Var(8)));
+        ban(&mut s, 8, &["z"]);
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(p.grown, [(8, 1000)]);
+        assert_eq!(read(&s, &Ty::Var(1000)), Ty::Var(1));
+        assert_eq!(read(&s, &Ty::Var(1002)), PLAIN);
+        let Some(Row::Extend { label, field, .. }) = row_of(&s, 8) else {
+            panic!("the tail was not grown");
+        };
+        assert_eq!((label.as_str(), &*field), ("x", &Ty::Var(1000)));
+        assert_eq!(row_of(&s, 1001), Some(Row::Empty));
+        assert_eq!(lacked(&s, 1001), ["x", "z"]);
+        assert_eq!(lacked(&s, 8), ["z"]);
+    }
+
+    #[test]
+    fn surfacing_leaves_a_tail_that_lacks_the_label_to_the_rest_of_the_unifier() {
+        let a = Ty::Record(extend("x", Ty::Int, extend("y", Ty::Int, Row::Empty)));
+        let b = Ty::Record(extend("y", Ty::Int, Row::Var(8)));
+        let mut lacking = store();
+        ban(&mut lacking, 8, &["x"]);
+        let mut kinded = store();
+        kinded.set_row_kinds(8, Kinds::of(Kind::Eq));
+        let near_the_end = Store {
+            next: u32::MAX - 4,
+            ..Store::new()
+        };
+        for mut s in [lacking, kinded, near_the_end] {
+            let mut p = Probe::default();
+            let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+            assert!(!run.plain);
+            assert_eq!((p.escapes, p.row_escapes), (0, 1));
+            assert!(p.grown.is_empty());
+            assert_eq!(row_of(&s, 8), None);
+        }
+    }
+
+    #[test]
+    fn surfacing_a_row_too_big_to_unfold_raises_the_budget_failure() {
+        let (mut s, mut p) = (store(), Probe::default());
+        p.row_budget = false;
+        let a = Ty::Record(extend("x", Ty::Int, Row::Empty));
+        let b = Ty::Record(extend("y", Ty::Int, extend("x", Ty::Int, Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(run.plain && !run.clean);
+        assert_eq!((p.too_complex, p.row_escapes), (1, 0));
+    }
+
+    #[test]
+    fn surfaced_labels_are_unified_with_their_fields_and_flags() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let flagged_x = |flag: Ty, rest: Row| Row::Extend {
+            at: Default::default(),
+            label: "x".to_string(),
+            field: Arc::new(Ty::Int),
+            method: Arc::new(flag),
+            rest: Arc::new(rest),
+        };
+        let a = Ty::Record(flagged_x(PLAIN, extend("y", Ty::Int, Row::Empty)));
+        let b = Ty::Record(extend("y", Ty::Int, flagged_x(METHOD, Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(run.plain && !run.clean && run.refuted);
+        assert_eq!(
+            (p.method_flags.as_slice(), p.row_escapes),
+            (["x".to_string()].as_slice(), 0)
+        );
     }
 
     fn flagged(flag: Ty) -> Ty {
