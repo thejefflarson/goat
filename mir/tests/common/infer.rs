@@ -61,7 +61,7 @@ impl Infer<'_> {
                 Const::Bool(_) => MTy::Bool,
                 Const::Unit => MTy::Unit,
             }),
-            Expr::Local(x) => self.local(*x),
+            Expr::Local(x) | Expr::Hollow(x) => self.local(*x),
             Expr::Let(..) => {
                 let mut cursor = e;
                 while let Expr::Let(x, rhs, body) = cursor {
@@ -137,7 +137,9 @@ impl Infer<'_> {
                 Some(MTy::Ptr(HeapKind::Closure(env.sig)))
             }
             Expr::Capture(i) => self.func.env.as_ref()?.captures.get(*i).copied(),
-            Expr::AllocRecord(layout, fields) | Expr::ReuseRecord(_, layout, fields) => {
+            Expr::AllocRecord(layout, fields)
+            | Expr::ReuseRecord(_, layout, fields)
+            | Expr::RefillRecord(_, layout, fields) => {
                 self.all(fields);
                 Some(MTy::Ptr(HeapKind::Record(*layout)))
             }

@@ -218,6 +218,8 @@ impl<'a> FuncLower<'_, 'a> {
                 Ok(Some(Val::Op(MTy::Ptr(kind), object)))
             }
             Expr::ReuseRecord(x, l, fields) => self.reuse_record(*x, *l, fields),
+            Expr::Hollow(x) => self.hollow(*x),
+            Expr::RefillRecord(x, l, fields) => self.refill_record(*x, *l, fields),
             Expr::Field(x, i) => {
                 let (object, kind) = self.pointer(*x)?;
                 let HeapKind::Record(l) = kind else {
@@ -474,6 +476,74 @@ impl<'a> FuncLower<'_, 'a> {
             "phi ptr [ {cell}, %{reused} ], [ {object}, %{allocated} ]"
         ));
         Ok(Some(Val::Op(MTy::Ptr(kind), result)))
+    }
+
+    /// Releases the fields of a record held once and returns the cell, or
+    /// drops this reference to a shared one and returns null.
+    fn hollow(&mut self, x: Local) -> Result<Lowered, EmitError> {
+        let (cell, kind) = self.pointer(x)?;
+        let HeapKind::Record(l) = kind else {
+            return Err(EmitError::Malformed("hollow of a non-record"));
+        };
+        let (ty, tys) = self.module.record_layout(l)?;
+        let rc = self.emit(format!("load i32, ptr {cell}"));
+        let unique = self.emit(format!("icmp eq i32 {rc}, 1"));
+        let (empty, shared, join) = (self.label("empty"), self.label("shared"), self.label("join"));
+        self.line(format!("br i1 {unique}, label %{empty}, label %{shared}"));
+        self.start(&empty);
+        let mut olds = Vec::new();
+        for (i, slot_ty) in tys.iter().enumerate() {
+            if let MTy::Ptr(kind) = slot_ty {
+                let old = self.load_slot(&cell, &ty, RECORD_BASE, tys, i, false)?;
+                olds.push((old.operand()?.to_string(), *kind));
+            }
+        }
+        for (old, kind) in olds {
+            self.release(&old, kind)?;
+        }
+        let from_empty = self.block.clone();
+        self.line(format!("br label %{join}"));
+        self.start(&shared);
+        self.release(&cell, kind)?;
+        let from_shared = self.block.clone();
+        self.line(format!("br label %{join}"));
+        self.start(&join);
+        let token = self.emit(format!(
+            "phi ptr [ {cell}, %{from_empty} ], [ null, %{from_shared} ]"
+        ));
+        Ok(Some(Val::Op(MTy::Ptr(kind), token)))
+    }
+
+    /// Fills the token's cell with the new record, or allocates when the
+    /// token is null.
+    fn refill_record(
+        &mut self,
+        x: Local,
+        l: LayoutId,
+        fields: &[Expr],
+    ) -> Result<Lowered, EmitError> {
+        let (token, _) = self.pointer(x)?;
+        let (ty, tys) = self.module.record_layout(l)?;
+        let Some(values) = self.values(fields, tys)? else {
+            return Ok(None);
+        };
+        let empty = self.emit(format!("icmp eq ptr {token}, null"));
+        let (reuse, fresh, join) = (self.label("reuse"), self.label("fresh"), self.label("join"));
+        self.line(format!("br i1 {empty}, label %{fresh}, label %{reuse}"));
+        self.start(&reuse);
+        self.store_slots(&token, &ty, RECORD_BASE, tys, &values)?;
+        let reused = self.block.clone();
+        self.line(format!("br label %{join}"));
+        self.start(&fresh);
+        let object = self.alloc(&ty);
+        self.store_slots(&object, &ty, RECORD_BASE, tys, &values)?;
+        let allocated = self.block.clone();
+        self.line(format!("br label %{join}"));
+        self.start(&join);
+        let result = self.emit(format!(
+            "phi ptr [ {token}, %{reused} ], [ {object}, %{allocated} ]"
+        ));
+        Ok(Some(Val::Op(MTy::Ptr(HeapKind::Record(l)), result)))
     }
 
     /// Moves the payload out of a cell this local solely owns. A unique cell
