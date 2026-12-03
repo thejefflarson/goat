@@ -760,6 +760,7 @@ b.p.x + b.p.y + b.v.x + b.v.y";
         .unwrap();
     assert_eq!(run.live_allocs, 0);
     assert_eq!(run.allocations, expected.allocations as u64);
-    // Two literals, then per step a new velocity and a new particle.
-    assert_eq!(run.allocations, 2 + 3 * 2 + 1);
+    // Two literals and the particle, then per step a new particle: the new
+    // velocity takes the cell of the damped one.
+    assert_eq!(run.allocations, 2 + 1 + 3);
 }
