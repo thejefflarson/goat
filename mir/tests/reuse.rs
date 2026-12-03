@@ -113,16 +113,16 @@ done
 ";
 
 /// Allocations `change_each(ps, step)` makes per particle: the benchmark's
-/// update step. Each particle costs a new velocity, a new particle and two list
-/// cells. The `+` and `*` results come from the particle's own records, and the
-/// damping literal is one shared cell.
+/// update step. Each particle costs a new particle and two list cells. The `+`
+/// and `*` results come from the particle's own records, the new velocity from
+/// the `*` result, and the damping literal is one shared cell.
 #[test]
-fn a_particle_step_allocates_four_records_not_seven() {
+fn a_particle_step_allocates_three_records_not_seven() {
     const N: usize = 50;
     let allocations =
         |body: &str| outcome(&format!("{SPAWN}ps = spawn({N}, [])\n{body}")).allocations;
     let per_particle = (allocations("change_each(ps, step)") - allocations("ps")) as f64 / N as f64;
-    assert!((4.0..4.5).contains(&per_particle), "{per_particle}");
+    assert!((3.0..3.5).contains(&per_particle), "{per_particle}");
 }
 
 const LOOP: &str = "loop = program(i, acc) do
@@ -154,4 +154,30 @@ fn a_constant_record_is_never_written_into() {
 done
 f(0) + f(1)";
     assert_eq!(outcome(src).value, Value::Float(2.0 * (4.0 + 9.0 + 2.0)));
+}
+
+#[test]
+fn a_record_built_from_a_dead_one_of_its_layout_takes_its_cell() {
+    let out = outcome(&format!(
+        "{MK}a = mk(1.0, 2.0)\nb = {{x: a.y, y: a.x}}\nb.x + b.y"
+    ));
+    assert_eq!(out.value, Value::Float(3.0));
+    assert_eq!(out.allocations, 1);
+}
+
+#[test]
+fn a_record_still_read_afterwards_keeps_its_cell() {
+    let out = outcome(&format!(
+        "{MK}a = mk(1.0, 2.0)\nb = {{x: a.y, y: a.x}}\nb.x + a.x"
+    ));
+    assert_eq!(out.value, Value::Float(3.0));
+    assert_eq!(out.allocations, 2);
+}
+
+#[test]
+fn a_record_that_is_shared_is_not_overwritten() {
+    let out = outcome(&format!(
+        "{MK}a = mk(1.0, 2.0)\nk = {{r: a, s: a}}\nb = {{x: a.y, y: a.x}}\nk.r.x + k.s.y + b.x"
+    ));
+    assert_eq!(out.value, Value::Float(5.0));
 }
