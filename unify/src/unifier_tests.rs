@@ -402,6 +402,8 @@ mod plain_fragment {
         assumed: Vec<(Ty, Ty)>,
         assumed_limit: usize,
         grown: Vec<(TypeVar, TypeVar)>,
+        clashing_fields: bool,
+        forced: Vec<String>,
     }
 
     impl Default for Probe {
@@ -421,6 +423,8 @@ mod plain_fragment {
                 assumed: Vec::new(),
                 assumed_limit: usize::MAX,
                 grown: Vec::new(),
+                clashing_fields: false,
+                forced: Vec::new(),
             }
         }
     }
@@ -446,6 +450,12 @@ mod plain_fragment {
         }
         fn method_flag(&mut self, _: &mut Store, label: &str) {
             self.method_flags.push(label.to_string());
+        }
+        fn fields_clash(&mut self, _: &mut Store, _: &Ty, _: &Ty) -> bool {
+            self.clashing_fields
+        }
+        fn forced_absent(&mut self, _: &mut Store, label: &str, _: &Ty, _: &Ty) {
+            self.forced.push(label.to_string());
         }
         fn entry_start(&mut self) -> usize {
             self.entries

@@ -91,6 +91,25 @@ impl Outside for Rest<'_> {
         })
     }
 
+    fn fields_clash(&mut self, store: &mut Store, a: &Ty, b: &Ty) -> bool {
+        self.with(store, |u| u.fields_clash(a, b))
+    }
+
+    fn forced_absent(&mut self, store: &mut Store, label: &str, a: &Ty, b: &Ty) {
+        let span = self.span;
+        self.with(store, |u| {
+            let why = Forced::Clash {
+                a: u.shown(a),
+                b: u.shown(b),
+            };
+            u.forced_absent.push(ForcedAbsent {
+                label: label.to_string(),
+                span,
+                why,
+            });
+        });
+    }
+
     fn entry_start(&mut self) -> usize {
         self.unifier.settled
     }
