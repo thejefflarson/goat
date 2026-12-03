@@ -589,3 +589,22 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
 - **Not done.** Recursive types stay constants in `apply` and `unifies`, so the claims keep the
   `!rec` restriction. `req` on records that contain a `Maybe` entry is syntactic equality at and
   after that entry, as `teq_to`.
+
+### As built, P4b (first part: entries of uncertain presence, soundness)
+
+- `Rw::Maybe` keeps its method flag. `eqv_rw` reads a `Maybe` whose presence reads as `Unit` as
+  the extension it stands for, and compares any other `Maybe` entry with another of the same
+  label by presence, field, flag and rest.
+- `unify_pres` and `unify_entries` are verified; `unify_rows` calls `unify_entries` for heads that
+  are `(Maybe, Maybe)`, `(Maybe, Ext)` or `(Ext, Maybe)` (same label), after the old code's own
+  test for two fields that could clash (`must_be_absent`) is ruled out. They prove soundness
+  (`gives_rw`), `good`, `fin`, `wf` and `now`. A run through them is `rec`, so the
+  most-general and refutation claims leave it out.
+- Decision: a presence decided absent is not dropped by `eqv_rw` yet, and every code path that
+  binds `ABSENT` escapes, so `absent_lacks` is not needed yet. Dropping an absent entry needs a
+  reading that skips it without a level per side; a level per dropped entry makes
+  `lemma_eqv_rw_ext` false at a fixed depth.
+- Held equations are read only by `constrain_row`, which the kernel escapes (a row variable with
+  kinds); nothing needs preserving.
+- Coverage on the equivalence corpus (`checker/tests/plain_coverage.rs`): 1,151 of 1,167 record
+  pairs kept plain before, 1,152 after; presence escapes 10 before, 7 after.
