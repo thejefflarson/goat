@@ -113,16 +113,17 @@ done
 ";
 
 /// Allocations `change_each(ps, step)` makes per particle: the benchmark's
-/// update step. Each particle costs a new particle and two list cells. The `+`
-/// and `*` results come from the particle's own records, the new velocity from
-/// the `*` result, and the damping literal is one shared cell.
+/// update step. Each particle costs its two list cells. The `+` and `*` results
+/// come from the particle's own records, the new velocity from the `*` result,
+/// the new particle from the old particle's cell, and the damping literal is
+/// one shared cell.
 #[test]
-fn a_particle_step_allocates_three_records_not_seven() {
+fn a_particle_step_allocates_two_records_not_seven() {
     const N: usize = 50;
     let allocations =
         |body: &str| outcome(&format!("{SPAWN}ps = spawn({N}, [])\n{body}")).allocations;
     let per_particle = (allocations("change_each(ps, step)") - allocations("ps")) as f64 / N as f64;
-    assert!((3.0..3.5).contains(&per_particle), "{per_particle}");
+    assert!((2.0..2.5).contains(&per_particle), "{per_particle}");
 }
 
 const LOOP: &str = "loop = program(i, acc) do
@@ -180,4 +181,39 @@ fn a_record_that_is_shared_is_not_overwritten() {
         "{MK}a = mk(1.0, 2.0)\nk = {{r: a, s: a}}\nb = {{x: a.y, y: a.x}}\nk.r.x + k.s.y + b.x"
     ));
     assert_eq!(out.value, Value::Float(5.0));
+}
+
+#[test]
+fn a_record_of_pointers_lends_its_cell_to_the_next_of_its_layout() {
+    let out = outcome(&format!(
+        "{MK}f = program(q) do {{p: q.v, v: q.p}} done\n\
+         r = f({{p: mk(1.0, 2.0), v: mk(3.0, 4.0)}})\n\
+         r.p.x + r.v.y"
+    ));
+    assert_eq!(out.value, Value::Float(5.0));
+    // Two inner records and the outer one; `f` builds nothing.
+    assert_eq!(out.allocations, 3);
+}
+
+#[test]
+fn a_shared_record_of_pointers_is_not_overwritten() {
+    let out = outcome(&format!(
+        "{MK}f = program(q) do {{p: q.v, v: q.p}} done\n\
+         a = {{p: mk(1.0, 2.0), v: mk(3.0, 4.0)}}\n\
+         r = f(a)\n\
+         r.p.x + a.p.x + a.v.y"
+    ));
+    assert_eq!(out.value, Value::Float(8.0));
+    assert_eq!(out.allocations, 4);
+}
+
+#[test]
+fn a_record_built_only_in_a_branch_is_not_refilled() {
+    let out = outcome(&format!(
+        "{MK}f = program(q, b) do if b then {{p: q.v, v: q.p}} else q done done\n\
+         a = f({{p: mk(1.0, 2.0), v: mk(3.0, 4.0)}}, true)\n\
+         c = f({{p: mk(1.0, 2.0), v: mk(3.0, 4.0)}}, false)\n\
+         a.p.x + c.p.x"
+    ));
+    assert_eq!(out.value, Value::Float(4.0));
 }
