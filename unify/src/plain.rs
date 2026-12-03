@@ -5185,6 +5185,7 @@ fn is_open_var(s: &Store, t: &Ty) -> (r: bool)
 /// and a flag or presence variable with kinds, are handed to `Unifier::unify_row`. No claim about
 /// substitutions is made for a run that took this path: it is not `rec`-free.
 #[verifier::rlimit(100)]
+#[allow(clippy::too_many_arguments)]
 fn unify_entries<O: Outside>(
     s: &mut Store,
     out: &mut O,

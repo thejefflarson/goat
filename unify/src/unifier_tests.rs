@@ -782,8 +782,65 @@ mod plain_fragment {
     }
 
     #[test]
-    fn a_field_of_uncertain_presence_is_left_to_the_rest_of_the_unifier() {
+    fn an_entry_of_uncertain_presence_meeting_an_extension_becomes_present() {
         let (mut s, mut p) = (store(), Probe::default());
+        let maybe = Ty::Record(maybe("x", 5, Ty::Var(6), Row::Empty));
+        let closed = Ty::Record(extend("x", Ty::Int, Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &maybe, &closed, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Unit);
+        assert_eq!(read(&s, &Ty::Var(6)), Ty::Int);
+    }
+
+    #[test]
+    fn an_extension_meeting_an_entry_of_uncertain_presence_makes_it_present() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let closed = Ty::Record(extend("x", Ty::Int, Row::Empty));
+        let maybe = Ty::Record(maybe("x", 5, Ty::Var(6), Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &closed, &maybe, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Unit);
+        assert_eq!(read(&s, &Ty::Var(6)), Ty::Int);
+    }
+
+    #[test]
+    fn two_entries_of_uncertain_presence_share_one_presence() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let a = Ty::Record(maybe("x", 5, Ty::Var(6), Row::Var(10)));
+        let b = Ty::Record(maybe("x", 7, Ty::Int, Row::Var(11)));
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Var(7));
+        assert_eq!(read(&s, &Ty::Var(6)), Ty::Int);
+        assert_eq!(row_of(&s, 10), Some(Row::Var(11)));
+    }
+
+    #[test]
+    fn two_entries_whose_fields_could_clash_are_left_to_the_rest() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let a = Ty::Record(maybe("x", 5, Ty::Int, Row::Empty));
+        let b = Ty::Record(maybe("x", 7, Ty::Str, Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(!run.plain);
+        assert_eq!((p.escapes, p.row_escapes), (0, 1));
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Var(5));
+    }
+
+    #[test]
+    fn an_entry_of_uncertain_presence_against_a_closed_end_is_left_to_the_rest() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let maybe = Ty::Record(maybe("x", 5, Ty::Int, Row::Empty));
+        let closed = Ty::Record(Row::Empty);
+        let run = unify_plain(&mut s, &mut p, &maybe, &closed, 8);
+        assert!(!run.plain);
+        assert_eq!((p.escapes, p.row_escapes), (0, 1));
+    }
+
+    #[test]
+    fn an_entry_whose_presence_is_absent_is_left_to_the_rest() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.bind_ty(5, Rc::new(Ty::Bool));
         let maybe = Ty::Record(maybe("x", 5, Ty::Int, Row::Empty));
         let closed = Ty::Record(extend("x", Ty::Int, Row::Empty));
         let run = unify_plain(&mut s, &mut p, &maybe, &closed, 8);

@@ -201,8 +201,12 @@ What the theorem does not say:
 - Anything about a call where a pair escaped. The rest of the unifier is trusted only to keep
   the store well formed (see the table of trusted assumptions); it may rebind, change kinds and
   take ids.
-- Anything about a row with an entry of uncertain presence (P4b), a row variable that has
-  kinds, or a type variable that has kinds and meets a type with parts (P5). Those pairs
+- Anything about substitutions (most general, refuted) for a run that unified an entry of
+  uncertain presence (P4b, "Entries of uncertain presence" below): such a run is `rec`.
+  An entry whose presence is already decided absent, a pair of entries with different
+  labels, an entry against a closed end, a row variable against a row holding an entry of
+  uncertain presence, and two entries whose fields could clash also escape.
+- Anything about a row variable that has kinds, or a type variable that has kinds and meets a type with parts (P5). Those pairs
   escape. A variable that meets a recursive type it occurs in (a knot to tie) escapes too.
 - Anything about a substitution that treats a recursive type other than as a constant:
   `apply` leaves one alone, so a substitution counts only if it does too.
@@ -447,6 +451,57 @@ older, the budget check before the occurs check before the kinds check, the argu
 unified as `(b_i, a_i)`, then the result), and a pair it does not keep reaches the old code
 whole. `checker/tests/equivalence.rs` is the gate for that claim.
 
+### Entries of uncertain presence (P4b, first part)
+
+`Rw::Maybe(label, pres, field, flag, rest)` now keeps its method flag, so that an entry whose
+presence reads as present is the extension it stands for. `eqv_rw` reads a head through `kept`:
+a `Maybe` whose presence variable reads as `Unit` (`pres_in`) is the `Ext` with the same parts.
+A `Maybe` whose presence does not read as present is an entry of its own, equal to a `Maybe`
+with the same label when the presences read the same (`res(p1) == res(p2)`), the fields and
+flags are equal and the rests are; any other pair of heads is equal only when it is the same
+row. `lemma_eqv_rw_of_res_eq`, `_sym`, `_mono` and `_ext` carry the new cases (`lemma_pres_in_ext`
+and `lemma_pres_same_ext` say that a presence that reads as present, or two that read alike,
+keep doing so in a store that extends it).
+
+New verified code:
+
+- `unify_pres` makes two presences agree as `Unifier::unify_presence` does when neither is absent:
+  a variable (with no kinds) takes `Unit` or the other variable, the first side's variable first.
+  It proves `good`, `fin`, no new id, and that the two presences read as one `Some` head
+  afterwards. Anything else, a presence that reads as `Bool` included, leaves the store as it was
+  and returns `false`.
+- `unify_entries` unifies two entries with one label, at least one of which is a `Maybe`:
+  presences, then flags, then fields, then the rows behind them, in the old code's order. It
+  proves `wf`, `now`, `good`, `fin` and `gives_rw` (soundness for every store that extends the
+  final one). Two `Maybe` entries whose fields could both be taken as the one way out of a clash
+  (`Unifier::must_be_absent`) go to the old code: `is_open_var` lets the pair stay only when a
+  field reads as a variable with no kinds, for which `fields_clash` is never true. `unify_rows`
+  calls it for `(Maybe, Maybe)`, `(Maybe, Ext)` and `(Ext, Maybe)` heads.
+
+Held equations (`Unifier::held`, ADR 0033): the list is only read, by `held_offender` inside
+`constrain_row`, which runs when a row variable with kinds is bound; the kernel escapes that
+case, and `unify_pres` writes no list. It binds a presence variable, which `held_offender`
+resolves when it reads, so nothing has to be preserved.
+
+What is proved is soundness, `good`, `fin`, `wf` and `now`. The run's `rec` flag is true on any
+`unify_entries` path, so the most-general and refutation claims leave it out: `req.rs` reads a
+`Maybe` as the end of a row, which is the wrong reading of one whose presence `sg` makes present
+or absent. `rec_free_rw` is false for a `Maybe`, so `lemma_finite_unifier` and
+`lemma_reads_agree` do not speak of readings that hold one.
+
+Not done, in the order the next step would take them:
+
+1. Dropping an absent entry in `eqv_rw` and `absent_lacks`. `eqv_rw` compares an entry whose
+   presence reads as absent like any other uncertain entry. The three places that bind `ABSENT`
+   (`surface` on a closed row, `settle_absent`, the `(Empty, Maybe)` arm) all escape, so the
+   kernel never binds it and `absent_lacks` has nothing to hold of. Dropping needs a reading
+   `rd` that skips absent entries without charging a level on both sides at once; charging a
+   level per dropped entry breaks `lemma_eqv_rw_ext` at a fixed depth, and a free drop needs the
+   open-open case to hold a level deeper than it does.
+2. `surface` for a `Maybe` entry (different front labels) and a row variable against a row that
+   holds a `Maybe` (`occurs_row_plain` and `lack_tail` still answer "hit").
+3. `req.rs` with `Maybe` read through `apply`, to bring most-general and refuted back.
+
 ### Receivers (P6a)
 
 While a record literal with methods is inferred, `Store::self_defs` maps a receiver variable to the
@@ -641,7 +696,9 @@ it restates; the table below is what the reviewer checks.
 | `Store::typ_at`, `row_at` | `tsub`, `rsub` (`GoatDefs.v`) | the substitution at a trail position, partial where the calculus is total (an unbound variable is `None`, not the identity) |
 | `Store::sort_at`, `row_sort_at` | `dsort`, `rk_sort` (`denv`, `rkind` in `GoatDefs.v`) | the sort map at a trail position, `Any` outside its support |
 | `Store::lacks_at` | `rk_lacks` (`GoatDefs.v`) | the labels a row variable lacks, at a trail position |
-| `rl`, `lacks_grow`, `respects` (lacks clause), `tail_goal` (`plain.rs`) | `rlacks`, `rlacksD`, `LK` (`GoatDefs.v`, `Goat_ott.v`) | a substituted row has no entry of the label and ends in `Empty` or a row variable that lacks it; a substitution gives each lacking variable such a row. `rlacksD` of `GoatDefs.v` reads a variable's lacks set from the kind environment `D`, as `rl` reads it from the store; `rl` treats a `Maybe` entry as `rlacks` does (the label must differ), not as `rlacksD` does (an absent entry is dropped), which P4b revisits. Not stated: that the bound row lacks the labels of the variable bound to it, read through the store (see "Lacks sets") |
+| `rl`, `lacks_grow`, `respects` (lacks clause), `tail_goal` (`plain.rs`) | `rlacks`, `rlacksD`, `LK` (`GoatDefs.v`, `Goat_ott.v`) | a substituted row has no entry of the label and ends in `Empty` or a row variable that lacks it; a substitution gives each lacking variable such a row. `rlacksD` of `GoatDefs.v` reads a variable's lacks set from the kind environment `D`, as `rl` reads it from the store; `rl` treats a `Maybe` entry as `rlacks` does (the label must differ), not as `rlacksD` does (an absent entry is dropped), which P4b revisits (still open: see "Entries of uncertain presence"). Not stated: that the bound row lacks the labels of the variable bound to it, read through the store (see "Lacks sets") |
+| `pres_in`, `kept` (`plain.rs`) | `row_Maybe`, `req_abs` (`GoatDefs.v`), `PRESENT` | a presence that reads as `Unit` makes its entry the extension it stands for; `Bool` (absent) is not read as dropped yet |
+| `eqv_rw` (Maybe cases), `unify_pres`, `unify_entries` (`plain.rs`) | `rsat` for `row_Maybe`, `unify_presence` in the old code | the `Maybe` entry's presence variable binds only to a presence: `Unit`, or another presence variable; the Rocq `rsat` for `row_Maybe` (`P = Bool \/ sat D k T`) is the one `rsat_b` states |
 | `Tgt::None` (`plain.rs`) | none | "no variable": a store that agrees with another on every binding, for `lemma_fin_bind` |
 | `Store::wf`, `limit` | `supp_ok` (`GoatDefs.v`), loosely | the store's support is inside the variables handed out |
 | `Table::reading_at`, `reading`, `holds`, `write_ensures` | none (store semantics) | specify the table, not the calculus |
