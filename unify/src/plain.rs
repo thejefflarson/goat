@@ -289,22 +289,42 @@ pub open spec fn kept(s: &Store, h: Rw) -> Rw {
     }
 }
 
+/// The entry of uncertain presence `h` reads as absent: its presence is `Bool`.
+pub open spec fn gone(s: &Store, h: Rw) -> bool {
+    match h {
+        Rw::Maybe(_, p, _, _, _) => res(s, *p) == Some(Typ::Bool),
+        _ => false,
+    }
+}
+
+/// The row behind the first entry of `h`.
+pub open spec fn rest_of(h: Rw) -> Rw {
+    match h {
+        Rw::Ext(_, _, _, r) => *r,
+        Rw::Maybe(_, _, _, _, r) => *r,
+        _ => Rw::Empty,
+    }
+}
+
 /// The two rows, read through the substitution of row variables, are equal up to `req` of
 /// `GoatDefs.v` (`req_head` and `req_swap`, with the symmetry and transitivity they close
-/// under). An entry of uncertain presence whose presence reads as present is the extension it
-/// stands for; one that does not is an entry of its own, equal to an entry of uncertain
-/// presence with the same label when the presences read the same, the fields and flags are
-/// equal and the rows behind them are. Two extensions with one label read as the same entry
-/// when their fields do and the rows behind them are equal (`req_head`). Two extensions with
-/// different labels are equal when the label of one is in the other row, ahead of which only
-/// entries with other labels stand, and the field and the rows without that entry are equal:
-/// the entries ahead are moved past it by `req_swap`. A row that is not an extension, or
-/// meets one that is not, is equal only to itself, so an unbound row variable equals only
-/// itself. Each entry takes a level, as each constructor does.
+/// under). An entry of uncertain presence whose presence reads as absent is dropped, and the
+/// drop takes a level, as every entry does; the entry on the left goes first. One whose presence
+/// reads as present is the extension it stands for; one whose presence reads as neither is an
+/// entry of its own, equal to an entry of uncertain presence with the same label when the
+/// presences read the same, the fields and flags are equal and the rows behind them are. Two
+/// extensions with one label read as the same entry when their fields do and the rows behind
+/// them are equal (`req_head`). Two extensions with different labels are equal when the label
+/// of one is in the other row, ahead of which only entries with other labels stand, and the
+/// field and the rows without that entry are equal: the entries ahead are moved past it by
+/// `req_swap`. A row that is not an extension, or meets one that is not, is equal only to
+/// itself, so an unbound row variable equals only itself. Each entry takes a level, as each
+/// constructor does.
 ///
-/// An entry whose presence reads as absent is compared like any entry of uncertain presence,
-/// not dropped: the rows `unify_rows` equates never leave one in the final store, because a
-/// pair that would bind a presence to absent leaves the fragment.
+/// Charging a level per dropped entry keeps `lemma_eqv_rw_ext` at a fixed depth: the two
+/// entries of a pair that was equal while its presence was open are both dropped once the
+/// presence reads as absent, which costs two levels where the pair cost one, and the rows behind
+/// them were equal one level deeper than they are asked to be.
 pub open spec fn eqv_rw(s: &Store, ra: Rw, rb: Rw, n: nat) -> bool
     decreases n, 2nat,
 {
@@ -312,32 +332,38 @@ pub open spec fn eqv_rw(s: &Store, ra: Rw, rb: Rw, n: nat) -> bool
         true
     } else {
         match (rres(s, ra), rres(s, rb)) {
-            (Some(x), Some(y)) => match (kept(s, x), kept(s, y)) {
-                (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
-                    if l1 == l2 {
-                        eqv(s, *t, *u, (n - 1) as nat) && eqv(s, *m1, *m2, (n - 1) as nat)
-                            && eqv_rw(s, *r1, *r2, (n - 1) as nat)
-                    } else {
-                        eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) || eqv_swap(
+            (Some(x), Some(y)) => if gone(s, x) {
+                eqv_rw(s, rest_of(x), rb, (n - 1) as nat)
+            } else if gone(s, y) {
+                eqv_rw(s, ra, rest_of(y), (n - 1) as nat)
+            } else {
+                match (kept(s, x), kept(s, y)) {
+                    (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                        if l1 == l2 {
+                            eqv(s, *t, *u, (n - 1) as nat) && eqv(s, *m1, *m2, (n - 1) as nat)
+                                && eqv_rw(s, *r1, *r2, (n - 1) as nat)
+                        } else {
+                            eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) || eqv_swap(
+                                s,
+                                l2,
+                                *u,
+                                *m2,
+                                *r2,
+                                ra,
+                                (n - 1) as nat,
+                            )
+                        }
+                    },
+                    (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) if l1 == l2 => {
+                        res(s, *p1) == res(s, *p2) && eqv(s, *t, *u, (n - 1) as nat) && eqv(
                             s,
-                            l2,
-                            *u,
+                            *m1,
                             *m2,
-                            *r2,
-                            ra,
                             (n - 1) as nat,
-                        )
-                    }
-                },
-                (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) if l1 == l2 => {
-                    res(s, *p1) == res(s, *p2) && eqv(s, *t, *u, (n - 1) as nat) && eqv(
-                        s,
-                        *m1,
-                        *m2,
-                        (n - 1) as nat,
-                    ) && eqv_rw(s, *r1, *r2, (n - 1) as nat)
-                },
-                (kx, ky) => kx == ky,
+                        ) && eqv_rw(s, *r1, *r2, (n - 1) as nat)
+                    },
+                    (kx, ky) => kx == ky,
+                }
             },
             _ => true,
         }
@@ -729,19 +755,45 @@ proof fn lemma_eqv_rw_of_res_eq(s: &Store, ra: Rw, rb: Rw, n: nat)
     reveal_with_fuel(eqv_rw, 2);
     if n > 0 {
         if let Some(x) = rres(s, ra) {
-            match kept(s, x) {
-                Rw::Ext(_, t, m, rest) => {
-                    lemma_eqv_refl(s, *t, (n - 1) as nat);
-                    lemma_eqv_refl(s, *m, (n - 1) as nat);
-                    lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
-                },
-                Rw::Maybe(_, _, t, m, rest) => {
-                    lemma_eqv_refl(s, *t, (n - 1) as nat);
-                    lemma_eqv_refl(s, *m, (n - 1) as nat);
-                    lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
-                },
-                _ => {},
+            if gone(s, x) {
+                if n > 1 {
+                    lemma_drop_right(s, rest_of(x), rb, (n - 1) as nat);
+                    lemma_eqv_rw_refl(s, rest_of(x), (n - 2) as nat);
+                }
+            } else {
+                match kept(s, x) {
+                    Rw::Ext(_, t, m, rest) => {
+                        lemma_eqv_refl(s, *t, (n - 1) as nat);
+                        lemma_eqv_refl(s, *m, (n - 1) as nat);
+                        lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
+                    },
+                    Rw::Maybe(_, _, t, m, rest) => {
+                        lemma_eqv_refl(s, *t, (n - 1) as nat);
+                        lemma_eqv_refl(s, *m, (n - 1) as nat);
+                        lemma_eqv_rw_refl(s, *rest, (n - 1) as nat);
+                    },
+                    _ => {},
+                }
             }
+        }
+    }
+}
+
+/// Dropping the absent entry at the head of the right row takes one level, whatever the left
+/// row is.
+proof fn lemma_drop_right(s: &Store, ra: Rw, rb: Rw, n: nat)
+    requires
+        n > 0,
+        rres(s, rb) is Some,
+        gone(s, rres(s, rb)->Some_0),
+    ensures
+        eqv_rw(s, ra, rb, n) == eqv_rw(s, ra, rest_of(rres(s, rb)->Some_0), (n - 1) as nat),
+    decreases n,
+{
+    reveal_with_fuel(eqv_rw, 2);
+    if let Some(x) = rres(s, ra) {
+        if gone(s, x) && n > 1 {
+            lemma_drop_right(s, rest_of(x), rb, (n - 1) as nat);
         }
     }
 }
@@ -770,22 +822,29 @@ proof fn lemma_eqv_rw_sym(s: &Store, ra: Rw, rb: Rw, n: nat)
     reveal_with_fuel(eqv_rw, 2);
     if n > 0 {
         if let (Some(x), Some(y)) = (rres(s, ra), rres(s, rb)) {
-            match (kept(s, x), kept(s, y)) {
-                (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
-                    if l1 == l2 {
-                        lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
-                        lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
-                        lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
-                    }
-                },
-                (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
-                    if l1 == l2 {
-                        lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
-                        lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
-                        lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
-                    }
-                },
-                _ => {},
+            if gone(s, x) {
+                lemma_eqv_rw_sym(s, rest_of(x), rb, (n - 1) as nat);
+                lemma_drop_right(s, rb, ra, n);
+            } else if gone(s, y) {
+                lemma_eqv_rw_sym(s, ra, rest_of(y), (n - 1) as nat);
+            } else {
+                match (kept(s, x), kept(s, y)) {
+                    (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                        if l1 == l2 {
+                            lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
+                            lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
+                            lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
+                        }
+                    },
+                    (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
+                        if l1 == l2 {
+                            lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
+                            lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
+                            lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
+                        }
+                    },
+                    _ => {},
+                }
             }
         }
     }
@@ -898,28 +957,34 @@ proof fn lemma_eqv_rw_mono(s: &Store, ra: Rw, rb: Rw, n: nat)
     reveal_with_fuel(eqv_rw, 2);
     if n > 0 {
         if let (Some(x), Some(y)) = (rres(s, ra), rres(s, rb)) {
-            match (kept(s, x), kept(s, y)) {
-                (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
-                    if l1 == l2 {
-                        lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
-                        lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
-                        lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
-                    } else {
-                        if eqv_swap(s, l1, *t, *m1, *r1, rb, n) {
-                            lemma_eqv_swap_mono(s, l1, *t, *m1, *r1, rb, (n - 1) as nat);
+            if gone(s, x) {
+                lemma_eqv_rw_mono(s, rest_of(x), rb, (n - 1) as nat);
+            } else if gone(s, y) {
+                lemma_eqv_rw_mono(s, ra, rest_of(y), (n - 1) as nat);
+            } else {
+                match (kept(s, x), kept(s, y)) {
+                    (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                        if l1 == l2 {
+                            lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
+                            lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
+                            lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
                         } else {
-                            lemma_eqv_swap_mono(s, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                            if eqv_swap(s, l1, *t, *m1, *r1, rb, n) {
+                                lemma_eqv_swap_mono(s, l1, *t, *m1, *r1, rb, (n - 1) as nat);
+                            } else {
+                                lemma_eqv_swap_mono(s, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                            }
                         }
-                    }
-                },
-                (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
-                    if l1 == l2 {
-                        lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
-                        lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
-                        lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
-                    }
-                },
-                _ => {},
+                    },
+                    (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
+                        if l1 == l2 {
+                            lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
+                            lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
+                            lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
+                        }
+                    },
+                    _ => {},
+                }
             }
         }
     }
@@ -1014,6 +1079,20 @@ proof fn lemma_pres_same_ext(s: &Store, s2: &Store, p1: Typ, p2: Typ)
     }
 }
 
+/// A presence that reads as absent in `s` reads so in a store that extends it.
+proof fn lemma_gone_ext(s: &Store, s2: &Store, h: Rw)
+    requires
+        extends(s, s2),
+        gone(s, h),
+    ensures
+        gone(s2, h),
+{
+    if let Rw::Maybe(_, p, _, _, _) = h {
+        lemma_res_ext(s, s2, *p, Typ::Bool);
+        lemma_res_of_stuck(s2, Typ::Bool);
+    }
+}
+
 proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
     requires
         extends(s, s2),
@@ -1030,7 +1109,16 @@ proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
                 lemma_rres_ext(s, s2, rb, hb);
                 lemma_rres_stuck(s, ra, ha);
                 lemma_rres_stuck(s, rb, hb);
-                if let Rw::Var(x) = ha {
+                if gone(s, ha) {
+                    lemma_rres_of_stuck(s2, ha);
+                    lemma_gone_ext(s, s2, ha);
+                    lemma_eqv_rw_ext(s, s2, rest_of(ha), rb, (n - 1) as nat);
+                } else if gone(s, hb) {
+                    lemma_rres_of_stuck(s2, hb);
+                    lemma_gone_ext(s, s2, hb);
+                    lemma_eqv_rw_ext(s, s2, ra, rest_of(hb), (n - 1) as nat);
+                    lemma_drop_right(s2, ra, rb, n);
+                } else if let Rw::Var(x) = ha {
                     assert(hb == ha);
                     lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
                 } else if let Rw::Var(y) = hb {
@@ -1038,42 +1126,48 @@ proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
                 } else {
                     lemma_rres_of_stuck(s2, ha);
                     lemma_rres_of_stuck(s2, hb);
-                    if let Rw::Maybe(_, p, _, _, _) = ha {
-                        if pres_in(s, *p) {
-                            lemma_pres_in_ext(s, s2, *p);
-                        }
-                    }
-                    if let Rw::Maybe(_, p, _, _, _) = hb {
-                        if pres_in(s, *p) {
-                            lemma_pres_in_ext(s, s2, *p);
-                        }
-                    }
-                    match (kept(s, ha), kept(s, hb)) {
-                        (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
-                            if l1 == l2 {
-                                lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
-                                lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
-                                lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
-                            } else if eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) {
-                                lemma_eqv_swap_ext(s, s2, l1, *t, *m1, *r1, rb, (n - 1) as nat);
-                            } else {
-                                lemma_eqv_swap_ext(s, s2, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                    {
+                        if let Rw::Maybe(_, p, _, _, _) = ha {
+                            if pres_in(s, *p) {
+                                lemma_pres_in_ext(s, s2, *p);
                             }
-                        },
-                        (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
-                            if l1 == l2 {
-                                lemma_pres_same_ext(s, s2, *p1, *p2);
-                                lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
-                                lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
-                                lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
-                            } else {
+                        }
+                        if let Rw::Maybe(_, p, _, _, _) = hb {
+                            if pres_in(s, *p) {
+                                lemma_pres_in_ext(s, s2, *p);
+                            }
+                        }
+                        match (kept(s, ha), kept(s, hb)) {
+                            (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                                if l1 == l2 {
+                                    lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
+                                    lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
+                                    lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
+                                } else if eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) {
+                                    lemma_eqv_swap_ext(s, s2, l1, *t, *m1, *r1, rb, (n - 1) as nat);
+                                } else {
+                                    lemma_eqv_swap_ext(s, s2, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                                }
+                            },
+                            (Rw::Maybe(l1, p1, t, m1, r1), Rw::Maybe(l2, p2, u, m2, r2)) => {
+                                if l1 == l2 {
+                                    lemma_pres_same_ext(s, s2, *p1, *p2);
+                                    lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
+                                    lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
+                                    lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
+                                    if gone(s2, ha) && n > 1 {
+                                        lemma_eqv_rw_mono(s2, *r1, *r2, (n - 2) as nat);
+                                        lemma_drop_right(s2, *r1, rb, (n - 1) as nat);
+                                    }
+                                } else {
+                                    lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
+                                }
+                            },
+                            _ => {
+                                assert(kept(s, ha) == kept(s, hb));
                                 lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
-                            }
-                        },
-                        _ => {
-                            assert(kept(s, ha) == kept(s, hb));
-                            lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
-                        },
+                            },
+                        }
                     }
                 }
             },
@@ -5339,6 +5433,23 @@ fn unify_entries<O: Outside>(
                         let q = res(&sp, ta)->Some_0;
                         lemma_res_ext(&sp, &sf, ta, q);
                         lemma_res_ext(&sp, &sf, tb, q);
+                        if a_ref is Extend {
+                            lemma_res_of_stuck(&sf, Typ::Unit);
+                        }
+                        if b_ref is Extend {
+                            lemma_res_of_stuck(&sf, Typ::Unit);
+                        }
+                        lemma_res_of_stuck(&sf, Typ::Bool);
+                        if res(&sf, ta) == Some(Typ::Bool) {
+                            if n > 1 {
+                                let m2 = (n - 2) as nat;
+                                lemma_hyp_mono(&sf, ea, m2);
+                                lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(*mb), m2);
+                                lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(*fb), m2);
+                                lemma_gives_rw_use(s, &sf, ec, ed, rw_of(*na), rw_of(*nb), m2);
+                                lemma_drop_right(&sf, rw_of(*na), rw_of(*rb), m);
+                            }
+                        }
                         if a_ref is Extend {
                             lemma_res_of_stuck(&sf, Typ::Unit);
                         }
