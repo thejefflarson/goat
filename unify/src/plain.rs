@@ -4597,6 +4597,11 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
             rfind_k(&*final(s), rw_of(*row), label@, k) == Some(
                 (typ_of(r->Some_0.0), typ_of(r->Some_0.1), rw_of(r->Some_0.2)),
             ),
+        r is Some ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) && rfind_t(apply_rw(sg, rw_of(*row)), label@) is Some
+                ==> exists|sg2: Subst|
+                #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
     decreases depth,
 {
     let ghost s0 = *s;
@@ -4642,15 +4647,37 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
                     assert(rfind_k(&s0, rw_of(*row), label@, 1) == Some(
                         (typ_of(f), typ_of(m), rw_of(r)),
                     ));
+                    assert forall|sg: Subst|
+                        respects(sg, &s0) && rfind_t(apply_rw(sg, rw_of(*row)), label@) is Some
+                            implies exists|sg2: Subst|
+                        #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
+                        lemma_agree_refl(sg, s0.limit());
+                    }
                 }
                 Some((f, m, r))
             } else {
+                let ghost s_pre = *s;
                 match surface(s, out, label, rr, depth - 1) {
                     None => None,
                     Some((f, m, r)) => {
                         let ghost inner_row = rw_of(r);
                         let built = kept_entry(l2, fr, mr, at, r);
                         proof {
+                            assert(s_pre == s0);
+                            assert forall|sg: Subst|
+                                respects(sg, &s0) && rfind_t(
+                                    apply_rw(sg, rw_of(*row)),
+                                    label@,
+                                ) is Some implies exists|sg2: Subst|
+                                #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
+                                lemma_apply_rres(sg, &s0, rw_of(*row), rw_of(*cur));
+                                lemma_rfind_some_kr(
+                                    apply_rw(sg, rw_of(*row)),
+                                    apply_rw(sg, rw_of(*cur)),
+                                    label@,
+                                );
+                                assert(rfind_t(apply_rw(sg, rw_of(*rr)), label@) is Some);
+                            }
                             lemma_rw_below_mono(rw_of(*cur), s0.limit(), s.limit());
                             let k = choose|k: nat|
                                 rfind_k(&*s, rw_of(*rr), label@, k) == Some(
@@ -4770,6 +4797,65 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
                 assert(rfind_k(&*s, rw_of(*row), label@, 1) == Some(
                     (Typ::Var(first), Typ::Var((first + 2) as u32), Rw::Var((first + 1) as u32)),
                 ));
+                assert(rbound(&*s, *v) == Some(g));
+                assert(*v < s0.limit());
+                assert(s.kinds == s0.kinds);
+                assert(s.row_kinds == s0.row_kinds);
+                assert forall|w: u32, l2: Seq<char>|
+                    #[trigger] s.lacks_at(w, u32::MAX, l2) == (s0.lacks_at(w, u32::MAX, l2) || (w
+                        == first + 1 && (s0.lacks_at(*v, u32::MAX, l2) || l2 == label@))) by {
+                    s0.lemma_lacks_at_follows_lacks(&s1);
+                    s3.lemma_lacks_at_follows_lacks(&*s);
+                    assert(s1.lacks_at(*v, u32::MAX, l2) == s0.lacks_at(*v, u32::MAX, l2));
+                    assert(s1.lacks_at(w, u32::MAX, l2) == s0.lacks_at(w, u32::MAX, l2));
+                    assert(s3.lacks_at(w, u32::MAX, l2) == s.lacks_at(w, u32::MAX, l2));
+                }
+                assert forall|sg: Subst|
+                    respects(sg, &s0) && rfind_t(apply_rw(sg, rw_of(*row)), label@) is Some
+                        implies exists|sg2: Subst|
+                    #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
+                    lemma_apply_rres(sg, &s0, rw_of(*row), rw_of(*cur));
+                    assert(apply_rw(sg, Rw::Var(*v)) == (sg.row)(*v));
+                    lemma_rfind_some_kr(
+                        apply_rw(sg, rw_of(*row)),
+                        (sg.row)(*v),
+                        label@,
+                    );
+                    let (ft, fm, fr) = rfind_t((sg.row)(*v), label@)->Some_0;
+                    let sg2 = Sub {
+                        ty: |w: u32|
+                            if w == first {
+                                ft
+                            } else if w == first + 2 {
+                                fm
+                            } else {
+                                (sg.ty)(w)
+                            },
+                        row: |w: u32|
+                            if w == first + 1 {
+                                fr
+                            } else {
+                                (sg.row)(w)
+                            },
+                        tsort: sg.tsort,
+                        rsort: sg.rsort,
+                    };
+                    assert forall|w: u32|
+                        #[trigger] sub_ty(sg2, w) == if w == first {
+                            ft
+                        } else if w == first + 2 {
+                            fm
+                        } else {
+                            sub_ty(sg, w)
+                        } by {}
+                    assert forall|w: u32|
+                        #[trigger] sub_row(sg2, w) == if w == first + 1 {
+                            fr
+                        } else {
+                            sub_row(sg, w)
+                        } by {}
+                    lemma_grow_respects(sg, sg2, &s0, &*s, *v, first, label@, ft, fm, fr);
+                }
             }
             Some((var_ty(first), var_ty(first + 2), var_row(first + 1)))
         },
