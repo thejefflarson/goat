@@ -394,6 +394,7 @@ mod plain_fragment {
         method_flags: Vec<String>,
         row_budget: bool,
         clashes: usize,
+        not_numbers: usize,
         arities: usize,
         too_complex: usize,
         bound: Vec<TypeVar>,
@@ -415,6 +416,7 @@ mod plain_fragment {
                 method_flags: Vec::new(),
                 row_budget: true,
                 clashes: 0,
+                not_numbers: 0,
                 arities: 0,
                 too_complex: 0,
                 bound: Vec::new(),
@@ -444,6 +446,9 @@ mod plain_fragment {
         }
         fn clash(&mut self, _: &mut Store, _: &Ty, _: &Ty) {
             self.clashes += 1;
+        }
+        fn not_number(&mut self, _: &mut Store, _: &Ty, _: bool) {
+            self.not_numbers += 1;
         }
         fn arity(&mut self, _: &mut Store, _: &Ty, _: &Ty) {
             self.arities += 1;
@@ -1304,7 +1309,7 @@ mod plain_fragment {
             (Kinds::of(Kind::Numeric), Ty::Str),
             (Kinds::of(Kind::Eq), func(vec![Ty::Int], Ty::Int)),
             (Kinds::of(Kind::Appendable), Ty::Int),
-            (Kinds::of(Kind::Eq), Ty::Record(Row::Empty)),
+            (Kinds::of(Kind::Eq), Ty::Record(Row::Var(7))),
         ] {
             let (mut s, mut p) = (store(), Probe::default());
             s.set_kinds(1, kinds);
@@ -1348,6 +1353,111 @@ mod plain_fragment {
         }
     }
 
+    fn numbers_record() -> Ty {
+        Ty::Record(extend("x", Ty::Var(3), extend("y", Ty::Int, Row::Empty)))
+    }
+
+    #[test]
+    fn a_variable_with_kinds_bound_to_a_record_passes_them_to_its_fields() {
+        for kind in [Kind::Eq, Kind::Numeric, Kind::Quot] {
+            let (mut s, mut p) = (store(), Probe::default());
+            s.set_kinds(1, Kinds::of(kind));
+            let record = Ty::Record(extend("x", Ty::Var(3), extend("y", Ty::Float, Row::Empty)));
+            let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &record, 8);
+            assert!(run.plain && run.clean, "{kind:?}");
+            assert_eq!(read(&s, &Ty::Var(1)), record);
+            assert_eq!(s.kinds_of(&1), None);
+            assert_eq!(s.kinds_of(&3), Some(Kinds::of(kind)));
+            assert_eq!(p.bound, [1]);
+        }
+    }
+
+    #[test]
+    fn a_field_that_already_has_kinds_takes_the_union() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Numeric));
+        s.set_kinds(3, Kinds::of(Kind::Eq));
+        let run = unify_plain(&mut s, &mut p, &numbers_record(), &Ty::Var(1), 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(
+            s.kinds_of(&3),
+            Some(Kinds::of(Kind::Eq).with(Kind::Numeric))
+        );
+    }
+
+    #[test]
+    fn a_record_with_a_field_that_breaks_the_kinds_goes_to_the_rest_before_any_field_changes() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Numeric));
+        let record = Ty::Record(extend("x", Ty::Var(3), extend("y", Ty::Str, Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &record, 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+        assert_eq!(s.kinds_of(&3), None);
+        assert_eq!(s.kinds_of(&1), Some(Kinds::of(Kind::Numeric)));
+    }
+
+    #[test]
+    fn a_record_that_is_open_or_a_receiver_field_goes_to_the_rest() {
+        let open = Ty::Record(extend("x", Ty::Var(3), Row::Var(7)));
+        let function_field = Ty::Record(extend("x", func(vec![], Ty::Int), Row::Empty));
+        for record in [open, function_field] {
+            let (mut s, mut p) = (store(), Probe::default());
+            s.set_kinds(1, Kinds::of(Kind::Eq));
+            let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &record, 8);
+            assert!(!run.plain);
+            assert_eq!(p.escapes, 1);
+            assert_eq!(s.kinds_of(&3), None);
+        }
+    }
+
+    #[test]
+    fn a_literal_variable_against_a_type_that_is_not_a_number_is_refused() {
+        let others = [
+            Ty::Str,
+            Ty::Bool,
+            Ty::Unit,
+            func(vec![Ty::Int], Ty::Int),
+            numbers_record(),
+            Ty::Variant(extend("a", Ty::Int, Row::Empty)),
+        ];
+        for other in others {
+            for flip in [false, true] {
+                let (mut s, mut p) = (store(), Probe::default());
+                s.set_kinds(1, Kinds::of(Kind::Literal));
+                let (a, b) = if flip {
+                    (other.clone(), Ty::Var(1))
+                } else {
+                    (Ty::Var(1), other.clone())
+                };
+                let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+                assert!(run.plain && run.refuted && !run.clean, "{other:?}");
+                assert_eq!((p.not_numbers, p.escapes), (1, 0));
+                assert_eq!(read(&s, &Ty::Var(1)), Ty::Var(1));
+                assert_eq!(s.kinds_of(&1), Some(Kinds::of(Kind::Literal)));
+            }
+        }
+    }
+
+    #[test]
+    fn an_ordered_variable_against_a_string_is_refused_but_not_refuted() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Ordered));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &Ty::Str, 8);
+        assert!(run.plain && !run.refuted && !run.clean);
+        assert_eq!((p.not_numbers, p.escapes), (1, 0));
+        assert_eq!(read(&s, &Ty::Var(1)), Ty::Var(1));
+    }
+
+    #[test]
+    fn kinds_that_do_something_before_failing_are_left_to_the_rest() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Literal).with(Kind::Eq));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &numbers_record(), 8);
+        assert!(!run.plain);
+        assert_eq!((p.not_numbers, p.escapes), (0, 1));
+    }
+
     #[test]
     fn the_plain_kinds_step_leaves_what_the_rest_of_the_unifier_leaves() {
         let kinds = [
@@ -1370,6 +1480,12 @@ mod plain_fragment {
             Ty::Var(2),
             func(vec![Ty::Int], Ty::Int),
             Ty::Record(Row::Empty),
+            Ty::Record(extend("x", Ty::Var(3), extend("y", Ty::Var(4), Row::Empty))),
+            Ty::Record(extend("x", Ty::Int, extend("y", Ty::Var(3), Row::Empty))),
+            Ty::Record(extend("x", Ty::Str, Row::Empty)),
+            Ty::Record(extend("x", Ty::Var(3), Row::Var(7))),
+            Ty::Record(extend("x", Ty::Var(2), Row::Empty)),
+            Ty::Variant(extend("a", Ty::Var(3), Row::Empty)),
         ];
         for kx in kinds {
             for ky in kinds {
@@ -1382,6 +1498,7 @@ mod plain_fragment {
                         if let Some(k) = ky {
                             u.store.set_kinds(2, k);
                         }
+                        u.store.set_kinds(4, Kinds::of(Kind::Eq));
                         u
                     };
                     let (mut plain, mut rest) = (setup(), setup());
@@ -1393,6 +1510,8 @@ mod plain_fragment {
                             u.resolve(&Ty::Var(2)),
                             u.kinds.get(&1).copied(),
                             u.kinds.get(&2).copied(),
+                            u.kinds.get(&3).copied(),
+                            u.kinds.get(&4).copied(),
                             u.bound.clone(),
                             u.raised.len(),
                         )

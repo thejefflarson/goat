@@ -64,6 +64,17 @@ impl Outside for Rest<'_> {
         self.with(store, |u| u.raise(span, failure));
     }
 
+    fn not_number(&mut self, store: &mut Store, t: &Ty, found_is_number: bool) {
+        let (span, failure) = (
+            self.span,
+            UnifyFailure::NotNumber {
+                ty: t.clone(),
+                found_is_number,
+            },
+        );
+        self.with(store, |u| u.raise(span, failure));
+    }
+
     fn method_flag(&mut self, store: &mut Store, label: &str) {
         let (span, failure) = (
             self.span,

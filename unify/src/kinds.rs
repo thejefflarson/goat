@@ -133,6 +133,33 @@ impl Kinds {
             || self.literal) || number) && (!self.quot || matches!(l, Leaf::Float))
     }
 
+    /// Whether a record can satisfy every kind in the set: `Eq`, `Numeric` and `Quot` can be
+    /// asked of its fields, the others cannot.
+    pub fn fits_record(self) -> (r: bool)
+        ensures
+            r ==> self.sort() != Sort::Literal,
+    {
+        !self.appendable && !self.ordered && !self.literal
+    }
+
+    /// Whether the set is `Literal` alone or `Ordered` alone, which the unifier refuses to bind
+    /// to anything but a number without changing the store (`Kinds::is_scalar`).
+    pub fn scalar_only(self) -> (r: bool)
+        ensures
+            r ==> self.sort() == Sort::Literal || self.sort() == Sort::Any,
+    {
+        !self.eq && !self.appendable && !self.numeric && !self.quot && (self.literal
+            != self.ordered)
+    }
+
+    /// Whether the set reads as sort `Literal`.
+    pub fn has_literal_sort(self) -> (r: bool)
+        ensures
+            r == (self.sort() == Sort::Literal),
+    {
+        self.literal && !self.quot
+    }
+
     /// The set with the kinds of both, as `constrain` builds it by adding one kind at a time, or
     /// `None` when the two conflict or no sort of `GoatDefs.v` is finer than both of theirs
     /// (`Literal` with `Quot`).
