@@ -195,3 +195,4 @@ GoatGroupJoint.v
 GoatGroupUnrename.v
 GoatGroupMerge.v
 GoatGroupRelabel.v
+GoatGroupRelabelIff.v

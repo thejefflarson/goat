@@ -147,13 +147,13 @@ Proof.
   destruct (arms_default ars); simpl; [ discriminate | contradiction ].
 Qed.
 
-(* The rewrite keeps a name read only through projections so. *)
-Lemma po_rl_mut : forall s p,
-  (forall e, po_exp p e -> po_exp p (rl s p e)) /\
-  (forall fs, po_fields p fs -> po_fields p (rl_fields s p fs)) /\
-  (forall ars, po_arms p ars -> po_arms p (rl_arms s p ars)).
+(* The rewrite moves no name, so a name read only through projections still is. *)
+Lemma po_rl_mut : forall s p q,
+  (forall e, po_exp q e -> po_exp q (rl s p e)) /\
+  (forall fs, po_fields q fs -> po_fields q (rl_fields s p fs)) /\
+  (forall ars, po_arms q ars -> po_arms q (rl_arms s p ars)).
 Proof.
-  intros s p. apply exp_fields_mutind;
+  intros s p q. apply exp_fields_mutind;
     try (intros; simpl in *; repeat match goal with H : _ /\ _ |- _ => destruct H end;
          repeat split; eauto; fail).
   intros e0 IH l' H. simpl in H |- *.
