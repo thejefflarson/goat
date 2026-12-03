@@ -240,12 +240,38 @@ pub open spec fn eqv(s: &Store, a: Typ, b: Typ, n: nat) -> bool
     }
 }
 
-/// The two rows, read through the substitution of row variables, have the same labels in the
-/// same order and their fields read as the same types (`req_head`); a row that is not an
-/// extension, or meets one that is not, is equal only to itself, so an unbound row variable
-/// equals only itself. Each entry takes a level, as each constructor does. Rows that differ in
-/// the order of their labels are not equal here, though `req_swap` equates them: this is a
-/// sufficient condition for `req`.
+/// The first entry labeled `l` of the row, read through the substitution of row variables
+/// within `k` entries: its field, its method flag and the row without it. The entries ahead of
+/// it stay, in order.
+pub open spec fn rfind_k(s: &Store, r: Rw, l: Seq<char>, k: nat) -> Option<(Typ, Typ, Rw)>
+    decreases k,
+{
+    if k == 0 {
+        None
+    } else {
+        match rres(s, r) {
+            Some(Rw::Ext(l2, t, m, rest)) => if l2 == l {
+                Some((*t, *m, *rest))
+            } else {
+                match rfind_k(s, *rest, l, (k - 1) as nat) {
+                    Some((ft, fm, fr)) => Some((ft, fm, Rw::Ext(l2, t, m, Box::new(fr)))),
+                    None => None,
+                }
+            },
+            _ => None,
+        }
+    }
+}
+
+/// The two rows, read through the substitution of row variables, are equal up to `req` of
+/// `GoatDefs.v` (`req_head` and `req_swap`, with the symmetry and transitivity they close
+/// under). Two entries with one label read as the same entry when their fields do and the rows
+/// behind them are equal (`req_head`). Two entries with different labels are equal when the
+/// label of one is in the other row, ahead of which only entries with other labels stand, and
+/// the field and the rows without that entry are equal: the entries ahead are moved past it
+/// by `req_swap`. A row that is not an extension, or meets one that is not, is equal only to
+/// itself, so an unbound row variable equals only itself. Each entry takes a level, as each
+/// constructor does.
 pub open spec fn eqv_rw(s: &Store, ra: Rw, rb: Rw, n: nat) -> bool
     decreases n, 2nat,
 {
@@ -254,13 +280,44 @@ pub open spec fn eqv_rw(s: &Store, ra: Rw, rb: Rw, n: nat) -> bool
     } else {
         match (rres(s, ra), rres(s, rb)) {
             (Some(Rw::Ext(l1, t, m1, r1)), Some(Rw::Ext(l2, u, m2, r2))) => {
-                l1 == l2 && eqv(s, *t, *u, (n - 1) as nat) && eqv(s, *m1, *m2, (n - 1) as nat)
-                    && eqv_rw(s, *r1, *r2, (n - 1) as nat)
+                if l1 == l2 {
+                    eqv(s, *t, *u, (n - 1) as nat) && eqv(s, *m1, *m2, (n - 1) as nat) && eqv_rw(
+                        s,
+                        *r1,
+                        *r2,
+                        (n - 1) as nat,
+                    )
+                } else {
+                    eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) || eqv_swap(
+                        s,
+                        l2,
+                        *u,
+                        *m2,
+                        *r2,
+                        ra,
+                        (n - 1) as nat,
+                    )
+                }
             },
             (Some(x), Some(y)) => x == y,
             _ => true,
         }
     }
+}
+
+/// The entry `l: t, m` followed by `r` is equal to `other`: `other` has an entry `l` whose
+/// field and flag read as `t` and `m`, and the row without that entry reads as `r`.
+pub open spec fn eqv_swap(s: &Store, l: Seq<char>, t: Typ, m: Typ, r: Rw, other: Rw, n: nat) -> bool
+    decreases n, 3nat,
+{
+    exists|k: nat|
+        #![trigger rfind_k(s, other, l, k)]
+        rfind_k(s, other, l, k) is Some && eqv(s, t, rfind_k(s, other, l, k)->Some_0.0, n) && eqv(
+            s,
+            m,
+            rfind_k(s, other, l, k)->Some_0.1,
+            n,
+        ) && eqv_rw(s, r, rfind_k(s, other, l, k)->Some_0.2, n)
 }
 
 /// The two argument lists have one length and read as the same types pairwise.
@@ -674,9 +731,11 @@ proof fn lemma_eqv_rw_sym(s: &Store, ra: Rw, rb: Rw, n: nat)
             rres(s, ra),
             rres(s, rb),
         ) {
-            lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
-            lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
-            lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
+            if l1 == l2 {
+                lemma_eqv_sym(s, *t, *u, (n - 1) as nat);
+                lemma_eqv_sym(s, *m1, *m2, (n - 1) as nat);
+                lemma_eqv_rw_sym(s, *r1, *r2, (n - 1) as nat);
+            }
         }
     }
 }
@@ -750,6 +809,34 @@ proof fn lemma_eqv_mono(s: &Store, a: Typ, b: Typ, n: nat)
     }
 }
 
+proof fn lemma_eqv_swap_mono(s: &Store, l: Seq<char>, t: Typ, m: Typ, r: Rw, other: Rw, n: nat)
+    requires
+        eqv_swap(s, l, t, m, r, other, n + 1),
+    ensures
+        eqv_swap(s, l, t, m, r, other, n),
+    decreases n, 4nat,
+{
+    let k = choose|k: nat|
+        #![trigger rfind_k(s, other, l, k)]
+        rfind_k(s, other, l, k) is Some && eqv(s, t, rfind_k(s, other, l, k)->Some_0.0, n + 1)
+            && eqv(s, m, rfind_k(s, other, l, k)->Some_0.1, n + 1) && eqv_rw(
+            s,
+            r,
+            rfind_k(s, other, l, k)->Some_0.2,
+            n + 1,
+        );
+    let f = rfind_k(s, other, l, k)->Some_0;
+    lemma_eqv_mono(s, t, f.0, n);
+    lemma_eqv_mono(s, m, f.1, n);
+    lemma_eqv_rw_mono(s, r, f.2, n);
+    assert(rfind_k(s, other, l, k) is Some && eqv(s, t, f.0, n) && eqv(s, m, f.1, n) && eqv_rw(
+        s,
+        r,
+        f.2,
+        n,
+    ));
+}
+
 proof fn lemma_eqv_rw_mono(s: &Store, ra: Rw, rb: Rw, n: nat)
     requires
         eqv_rw(s, ra, rb, n + 1),
@@ -763,11 +850,76 @@ proof fn lemma_eqv_rw_mono(s: &Store, ra: Rw, rb: Rw, n: nat)
             rres(s, ra),
             rres(s, rb),
         ) {
-            lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
-            lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
-            lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
+            if l1 == l2 {
+                lemma_eqv_mono(s, *t, *u, (n - 1) as nat);
+                lemma_eqv_mono(s, *m1, *m2, (n - 1) as nat);
+                lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
+            } else {
+                if eqv_swap(s, l1, *t, *m1, *r1, rb, n) {
+                    lemma_eqv_swap_mono(s, l1, *t, *m1, *r1, rb, (n - 1) as nat);
+                } else {
+                    lemma_eqv_swap_mono(s, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                }
+            }
         }
     }
+}
+
+/// An entry found in a row is found, the same, in a store that extends it.
+proof fn lemma_rfind_ext(s: &Store, s2: &Store, r: Rw, l: Seq<char>, k: nat)
+    requires
+        extends(s, s2),
+        rfind_k(s, r, l, k) is Some,
+    ensures
+        rfind_k(s2, r, l, k) == rfind_k(s, r, l, k),
+    decreases k,
+{
+    if let Some(Rw::Ext(l2, t, m, rest)) = rres(s, r) {
+        lemma_rres_ext(s, s2, r, Rw::Ext(l2, t, m, rest));
+        lemma_rres_stuck(s, r, Rw::Ext(l2, t, m, rest));
+        lemma_rres_of_stuck(s2, Rw::Ext(l2, t, m, rest));
+        if l2 != l {
+            lemma_rfind_ext(s, s2, *rest, l, (k - 1) as nat);
+        }
+    }
+}
+
+proof fn lemma_eqv_swap_ext(
+    s: &Store,
+    s2: &Store,
+    l: Seq<char>,
+    t: Typ,
+    m: Typ,
+    r: Rw,
+    other: Rw,
+    n: nat,
+)
+    requires
+        extends(s, s2),
+        eqv_swap(s, l, t, m, r, other, n),
+    ensures
+        eqv_swap(s2, l, t, m, r, other, n),
+    decreases n, 4nat,
+{
+    let k = choose|k: nat|
+        #![trigger rfind_k(s, other, l, k)]
+        rfind_k(s, other, l, k) is Some && eqv(s, t, rfind_k(s, other, l, k)->Some_0.0, n) && eqv(
+            s,
+            m,
+            rfind_k(s, other, l, k)->Some_0.1,
+            n,
+        ) && eqv_rw(s, r, rfind_k(s, other, l, k)->Some_0.2, n);
+    lemma_rfind_ext(s, s2, other, l, k);
+    let f = rfind_k(s, other, l, k)->Some_0;
+    lemma_eqv_ext(s, s2, t, f.0, n);
+    lemma_eqv_ext(s, s2, m, f.1, n);
+    lemma_eqv_rw_ext(s, s2, r, f.2, n);
+    assert(rfind_k(s2, other, l, k) is Some && eqv(s2, t, f.0, n) && eqv(s2, m, f.1, n) && eqv_rw(
+        s2,
+        r,
+        f.2,
+        n,
+    ));
 }
 
 proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
@@ -795,9 +947,15 @@ proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
                     lemma_rres_of_stuck(s2, ha);
                     lemma_rres_of_stuck(s2, hb);
                     if let (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) = (ha, hb) {
-                        lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
-                        lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
-                        lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
+                        if l1 == l2 {
+                            lemma_eqv_ext(s, s2, *t, *u, (n - 1) as nat);
+                            lemma_eqv_ext(s, s2, *m1, *m2, (n - 1) as nat);
+                            lemma_eqv_rw_ext(s, s2, *r1, *r2, (n - 1) as nat);
+                        } else if eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat) {
+                            lemma_eqv_swap_ext(s, s2, l1, *t, *m1, *r1, rb, (n - 1) as nat);
+                        } else {
+                            lemma_eqv_swap_ext(s, s2, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                        }
                     }
                 }
             },
@@ -5103,112 +5261,385 @@ pub open spec fn rec_free_rw(r: Rw) -> bool
     }
 }
 
-proof fn lemma_reads_args_eq(
+/// `rfind_k` on a finished row: the first entry labeled `l`, with the entries ahead of it kept.
+pub open spec fn rfind_t(r: Rw, l: Seq<char>) -> Option<(Typ, Typ, Rw)>
+    decreases r,
+{
+    match r {
+        Rw::Ext(l2, t, m, rest) => if l2 == l {
+            Some((*t, *m, *rest))
+        } else {
+            match rfind_t(*rest, l) {
+                Some((ft, fm, fr)) => Some((ft, fm, Rw::Ext(l2, t, m, Box::new(fr)))),
+                None => None,
+            }
+        },
+        _ => None,
+    }
+}
+
+/// `eqv` of two finished types, to `n` levels: the same shape, with rows equal up to `req`
+/// (`req_to`). Any other pair is equal when it is the same type.
+pub open spec fn teq_to(u: Typ, v: Typ, n: nat) -> bool
+    decreases n, 1nat,
+{
+    if n == 0 {
+        true
+    } else {
+        match (u, v) {
+            (Typ::Func(xs, r), Typ::Func(ys, q)) => {
+                teq_args_to(xs, ys, (n - 1) as nat) && teq_to(*r, *q, (n - 1) as nat)
+            },
+            (Typ::Record(ra), Typ::Record(rb)) => req_to(ra, rb, (n - 1) as nat),
+            (Typ::Variant(ra), Typ::Variant(rb)) => req_to(ra, rb, (n - 1) as nat),
+            _ => u == v,
+        }
+    }
+}
+
+/// The two argument lists have one length and are `teq_to` pairwise.
+pub open spec fn teq_args_to(xs: Seq<Typ>, ys: Seq<Typ>, n: nat) -> bool
+    decreases n, 2nat, xs.len(),
+{
+    if xs.len() != ys.len() {
+        false
+    } else if xs.len() == 0 {
+        true
+    } else {
+        teq_to(xs[0], ys[0], n) && teq_args_to(xs.drop_first(), ys.drop_first(), n)
+    }
+}
+
+/// `eqv_rw` of two finished rows.
+pub open spec fn req_to(ra: Rw, rb: Rw, n: nat) -> bool
+    decreases n, 2nat,
+{
+    if n == 0 {
+        true
+    } else {
+        match (ra, rb) {
+            (Rw::Ext(l1, t, m1, r1), Rw::Ext(l2, u, m2, r2)) => {
+                if l1 == l2 {
+                    teq_to(*t, *u, (n - 1) as nat) && teq_to(*m1, *m2, (n - 1) as nat) && req_to(
+                        *r1,
+                        *r2,
+                        (n - 1) as nat,
+                    )
+                } else {
+                    req_swap_to(l1, *t, *m1, *r1, rb, (n - 1) as nat) || req_swap_to(
+                        l2,
+                        *u,
+                        *m2,
+                        *r2,
+                        ra,
+                        (n - 1) as nat,
+                    )
+                }
+            },
+            _ => ra == rb,
+        }
+    }
+}
+
+/// `eqv_swap` of a finished row.
+pub open spec fn req_swap_to(l: Seq<char>, t: Typ, m: Typ, r: Rw, other: Rw, n: nat) -> bool
+    decreases n, 3nat,
+{
+    match rfind_t(other, l) {
+        Some((ft, fm, fr)) => teq_to(t, ft, n) && teq_to(m, fm, n) && req_to(r, fr, n),
+        None => false,
+    }
+}
+
+/// Two finished types are equal to every depth, up to `req` in their rows.
+pub open spec fn teq_req(u: Typ, v: Typ) -> bool {
+    forall|n: nat| #[trigger] teq_to(u, v, n)
+}
+
+proof fn lemma_reads_args_agree(
     s: &Store,
     xs: Seq<Typ>,
     ys: Seq<Typ>,
     us: Seq<Typ>,
     vs: Seq<Typ>,
-    m: nat,
+    n1: nat,
+    n2: nat,
+    nn: nat,
+    g: nat,
 )
     requires
-        eqv_args(s, xs, ys, m + 1),
-        reads_args(s, xs, us, m),
-        reads_args(s, ys, vs, m),
+        eqv_args(s, xs, ys, nn),
+        reads_args(s, xs, us, n1),
+        reads_args(s, ys, vs, n2),
         forall|i: int| 0 <= i < us.len() ==> rec_free(#[trigger] us[i]),
         forall|i: int| 0 <= i < vs.len() ==> rec_free(#[trigger] vs[i]),
+        nn >= g + n1 + n2 + 1,
     ensures
-        us == vs,
-    decreases m, 2nat, xs.len(),
+        teq_args_to(us, vs, g),
+    decreases nn, 2nat, xs.len(),
 {
     reveal_with_fuel(eqv_args, 2);
     reveal_with_fuel(reads_args, 2);
+    reveal_with_fuel(teq_args_to, 2);
+    lemma_reads_args_at_len(s, xs, us, n1);
+    lemma_reads_args_at_len(s, ys, vs, n2);
     if xs.len() > 0 {
-        lemma_reads_agree_at(s, xs[0], ys[0], us[0], vs[0], m);
-        lemma_reads_args_eq(
+        lemma_reads_agree_at(s, xs[0], ys[0], us[0], vs[0], n1, n2, nn, g);
+        lemma_reads_args_agree(
             s,
             xs.drop_first(),
             ys.drop_first(),
             us.drop_first(),
             vs.drop_first(),
-            m,
+            n1,
+            n2,
+            nn,
+            g,
         );
-        assert(us.len() == vs.len());
-        assert(us.drop_first() == vs.drop_first());
-        assert(us[0] == vs[0]);
-        assert(us =~= vs) by {
-            assert forall|i: int| 0 <= i < us.len() implies us[i] == vs[i] by {
-                if i > 0 {
-                    assert(us.drop_first()[i - 1] == us[i]);
-                    assert(vs.drop_first()[i - 1] == vs[i]);
+    }
+}
+
+proof fn lemma_reads_agree_at(
+    s: &Store,
+    a: Typ,
+    b: Typ,
+    u: Typ,
+    v: Typ,
+    n1: nat,
+    n2: nat,
+    nn: nat,
+    g: nat,
+)
+    requires
+        eqv(s, a, b, nn),
+        reads(s, a, u, n1),
+        reads(s, b, v, n2),
+        rec_free(u),
+        rec_free(v),
+        nn >= g + n1 + n2 + 1,
+    ensures
+        teq_to(u, v, g),
+    decreases nn, 1nat,
+{
+    reveal_with_fuel(reads, 2);
+    reveal_with_fuel(eqv, 2);
+    reveal_with_fuel(teq_to, 2);
+    if g > 0 {
+        if let (Some(x), Some(y)) = (res(s, a), res(s, b)) {
+            if !(x is Func || x is Record || x is Variant) {
+                assert(u == x);
+            }
+            if !(y is Func || y is Record || y is Variant) {
+                assert(v == y);
+            }
+            if !(x is Var) && !(y is Var) && (x is Rec || y is Rec) {
+                assert(!rec_free(u) || !rec_free(v));
+            }
+            if !(x is Func || x is Record || x is Variant) && !(y is Func || y is Record
+                || y is Variant) {
+                assert(x == y);
+                assert(teq_to(u, v, g));
+            }
+            if x is Func && y is Func {
+                assert(u is Func && v is Func);
+            }
+            if x is Record && y is Record {
+                assert(u is Record && v is Record);
+            }
+            if x is Variant && y is Variant {
+                assert(u is Variant && v is Variant);
+            }
+        }
+        if let (Some(Typ::Func(xs, r)), Some(Typ::Func(ys, q))) = (res(s, a), res(s, b)) {
+            if let (Typ::Func(us, ur), Typ::Func(vs, vr)) = (u, v) {
+                lemma_reads_args_agree(
+                    s,
+                    xs,
+                    ys,
+                    us,
+                    vs,
+                    (n1 - 1) as nat,
+                    (n2 - 1) as nat,
+                    (nn - 1) as nat,
+                    (g - 1) as nat,
+                );
+                lemma_reads_agree_at(
+                    s,
+                    *r,
+                    *q,
+                    *ur,
+                    *vr,
+                    (n1 - 1) as nat,
+                    (n2 - 1) as nat,
+                    (nn - 1) as nat,
+                    (g - 1) as nat,
+                );
+                assert(teq_to(u, v, g));
+            }
+        }
+        if let (Some(Typ::Record(ra)), Some(Typ::Record(rb))) = (res(s, a), res(s, b)) {
+            if let (Typ::Record(ua), Typ::Record(ub)) = (u, v) {
+                lemma_reads_rw_agree(
+                    s,
+                    ra,
+                    rb,
+                    ua,
+                    ub,
+                    (n1 - 1) as nat,
+                    (n2 - 1) as nat,
+                    (nn - 1) as nat,
+                    (g - 1) as nat,
+                );
+                assert(teq_to(u, v, g));
+            }
+        }
+        if let (Some(Typ::Variant(ra)), Some(Typ::Variant(rb))) = (res(s, a), res(s, b)) {
+            if let (Typ::Variant(ua), Typ::Variant(ub)) = (u, v) {
+                lemma_reads_rw_agree(
+                    s,
+                    ra,
+                    rb,
+                    ua,
+                    ub,
+                    (n1 - 1) as nat,
+                    (n2 - 1) as nat,
+                    (nn - 1) as nat,
+                    (g - 1) as nat,
+                );
+                assert(teq_to(u, v, g));
+            }
+        }
+    }
+}
+
+/// The entry that `rfind_k` finds in a row is the entry `rfind_t` finds in what the row reads
+/// as, and the row without it reads as the reading without it.
+proof fn lemma_reads_rw_find(s: &Store, rb: Rw, ub: Rw, l: Seq<char>, k: nat, m: nat)
+    requires
+        reads_rw(s, rb, ub, m),
+        rfind_k(s, rb, l, k) is Some,
+        rec_free_rw(ub),
+    ensures
+        rfind_t(ub, l) is Some,
+        rec_free(rfind_t(ub, l)->Some_0.0),
+        rec_free(rfind_t(ub, l)->Some_0.1),
+        rec_free_rw(rfind_t(ub, l)->Some_0.2),
+        m > 0,
+        reads(s, rfind_k(s, rb, l, k)->Some_0.0, rfind_t(ub, l)->Some_0.0, (m - 1) as nat),
+        reads(s, rfind_k(s, rb, l, k)->Some_0.1, rfind_t(ub, l)->Some_0.1, (m - 1) as nat),
+        reads_rw(s, rfind_k(s, rb, l, k)->Some_0.2, rfind_t(ub, l)->Some_0.2, m),
+    decreases k,
+{
+    reveal_with_fuel(reads_rw, 2);
+    if let Some(Rw::Ext(l2, t, mm, rest)) = rres(s, rb) {
+        if let Rw::Ext(l3, tu, fu, ru) = ub {
+            if l2 == l {
+                lemma_reads_rw_mono(s, *rest, *ru, (m - 1) as nat, m);
+            } else {
+                lemma_reads_rw_find(s, *rest, *ru, l, (k - 1) as nat, (m - 1) as nat);
+                let f = rfind_k(s, *rest, l, (k - 1) as nat)->Some_0;
+                let g = rfind_t(*ru, l)->Some_0;
+                lemma_reads_mono(s, f.0, g.0, (m - 2) as nat, (m - 1) as nat);
+                lemma_reads_mono(s, f.1, g.1, (m - 2) as nat, (m - 1) as nat);
+                let fe = Rw::Ext(l2, t, mm, Box::new(f.2));
+                lemma_rres_of_stuck(s, fe);
+                assert(reads_rw(s, fe, Rw::Ext(l3, tu, fu, Box::new(g.2)), m));
+            }
+        }
+    }
+}
+
+proof fn lemma_reads_rw_agree(
+    s: &Store,
+    ra: Rw,
+    rb: Rw,
+    ua: Rw,
+    ub: Rw,
+    m1: nat,
+    m2: nat,
+    nn: nat,
+    g: nat,
+)
+    requires
+        eqv_rw(s, ra, rb, nn),
+        reads_rw(s, ra, ua, m1),
+        reads_rw(s, rb, ub, m2),
+        rec_free_rw(ua),
+        rec_free_rw(ub),
+        nn >= g + m1 + m2 + 1,
+    ensures
+        req_to(ua, ub, g),
+    decreases nn, 2nat,
+{
+    reveal_with_fuel(reads_rw, 2);
+    reveal_with_fuel(eqv_rw, 2);
+    reveal_with_fuel(req_to, 2);
+    if g > 0 {
+        if let (Some(Rw::Ext(l1, t, f1, r1)), Some(Rw::Ext(l2, u, f2, r2))) = (
+            rres(s, ra),
+            rres(s, rb),
+        ) {
+            if let (Rw::Ext(k1, tu, fu, ru), Rw::Ext(k2, tv, fv, rv)) = (ua, ub) {
+                assert(m1 > 0 && m2 > 0);
+                let (n1, n2, n3, g1) = (
+                    (m1 - 1) as nat,
+                    (m2 - 1) as nat,
+                    (nn - 1) as nat,
+                    (g - 1) as nat,
+                );
+                if l1 == l2 {
+                    lemma_reads_agree_at(s, *t, *u, *tu, *tv, n1, n2, n3, g1);
+                    lemma_reads_agree_at(s, *f1, *f2, *fu, *fv, n1, n2, n3, g1);
+                    lemma_reads_rw_agree(s, *r1, *r2, *ru, *rv, n1, n2, n3, g1);
+                } else if eqv_swap(s, l1, *t, *f1, *r1, rb, n3) {
+                    let k = choose|k: nat|
+                        #![trigger rfind_k(s, rb, l1, k)]
+                        rfind_k(s, rb, l1, k) is Some && eqv(
+                            s,
+                            *t,
+                            rfind_k(s, rb, l1, k)->Some_0.0,
+                            n3,
+                        ) && eqv(s, *f1, rfind_k(s, rb, l1, k)->Some_0.1, n3) && eqv_rw(
+                            s,
+                            *r1,
+                            rfind_k(s, rb, l1, k)->Some_0.2,
+                            n3,
+                        );
+                    lemma_reads_rw_find(s, rb, ub, l1, k, m2);
+                    assert(rec_free_rw(ub));
+                    let f = rfind_k(s, rb, l1, k)->Some_0;
+                    let w = rfind_t(ub, l1)->Some_0;
+                    lemma_reads_agree_at(s, *t, f.0, *tu, w.0, n1, n2, n3, g1);
+                    lemma_reads_agree_at(s, *f1, f.1, *fu, w.1, n1, n2, n3, g1);
+                    lemma_reads_rw_agree(s, *r1, f.2, *ru, w.2, n1, m2, n3, g1);
+                } else {
+                    let k = choose|k: nat|
+                        #![trigger rfind_k(s, ra, l2, k)]
+                        rfind_k(s, ra, l2, k) is Some && eqv(
+                            s,
+                            *u,
+                            rfind_k(s, ra, l2, k)->Some_0.0,
+                            n3,
+                        ) && eqv(s, *f2, rfind_k(s, ra, l2, k)->Some_0.1, n3) && eqv_rw(
+                            s,
+                            *r2,
+                            rfind_k(s, ra, l2, k)->Some_0.2,
+                            n3,
+                        );
+                    lemma_reads_rw_find(s, ra, ua, l2, k, m1);
+                    let f = rfind_k(s, ra, l2, k)->Some_0;
+                    let w = rfind_t(ua, l2)->Some_0;
+                    lemma_reads_agree_at(s, *u, f.0, *tv, w.0, n2, n1, n3, g1);
+                    lemma_reads_agree_at(s, *f2, f.1, *fv, w.1, n2, n1, n3, g1);
+                    lemma_reads_rw_agree(s, *r2, f.2, *rv, w.2, n2, m1, n3, g1);
                 }
             }
         }
     }
 }
 
-proof fn lemma_reads_agree_at(s: &Store, a: Typ, b: Typ, u: Typ, v: Typ, n: nat)
-    requires
-        eqv(s, a, b, n + 1),
-        reads(s, a, u, n),
-        reads(s, b, v, n),
-        rec_free(u),
-        rec_free(v),
-    ensures
-        teq(u, v),
-    decreases n, 1nat,
-{
-    reveal_with_fuel(reads, 2);
-    reveal_with_fuel(eqv, 2);
-    if let (Some(Typ::Func(xs, r)), Some(Typ::Func(ys, q))) = (res(s, a), res(s, b)) {
-        if let (Typ::Func(us, ur), Typ::Func(vs, vr)) = (u, v) {
-            assert(n > 0);
-            lemma_reads_args_eq(s, xs, ys, us, vs, (n - 1) as nat);
-            lemma_reads_agree_at(s, *r, *q, *ur, *vr, (n - 1) as nat);
-        }
-    }
-    if let (Some(Typ::Record(ra)), Some(Typ::Record(rb))) = (res(s, a), res(s, b)) {
-        if let (Typ::Record(ua), Typ::Record(ub)) = (u, v) {
-            assert(n > 0);
-            lemma_reads_rw_agree(s, ra, rb, ua, ub, (n - 1) as nat);
-        }
-    }
-    if let (Some(Typ::Variant(ra)), Some(Typ::Variant(rb))) = (res(s, a), res(s, b)) {
-        if let (Typ::Variant(ua), Typ::Variant(ub)) = (u, v) {
-            assert(n > 0);
-            lemma_reads_rw_agree(s, ra, rb, ua, ub, (n - 1) as nat);
-        }
-    }
-}
-
-proof fn lemma_reads_rw_agree(s: &Store, ra: Rw, rb: Rw, ua: Rw, ub: Rw, m: nat)
-    requires
-        eqv_rw(s, ra, rb, m + 1),
-        reads_rw(s, ra, ua, m),
-        reads_rw(s, rb, ub, m),
-        rec_free_rw(ua),
-        rec_free_rw(ub),
-    ensures
-        ua == ub,
-    decreases m, 2nat,
-{
-    reveal_with_fuel(reads_rw, 2);
-    reveal_with_fuel(eqv_rw, 2);
-    if let (Some(Rw::Ext(l1, t, f1, r1)), Some(Rw::Ext(l2, u, f2, r2))) = (
-        rres(s, ra),
-        rres(s, rb),
-    ) {
-        if let (Rw::Ext(k1, tu, fu, ru), Rw::Ext(k2, tv, fv, rv)) = (ua, ub) {
-            assert(m > 0);
-            lemma_reads_agree_at(s, *t, *u, *tu, *tv, (m - 1) as nat);
-            lemma_reads_agree_at(s, *f1, *f2, *fu, *fv, (m - 1) as nat);
-            lemma_reads_rw_agree(s, *r1, *r2, *ru, *rv, (m - 1) as nat);
-        }
-    }
-}
-
-/// Types the unifier made equal, and that read as finite types, read as the same finite type:
-/// the substituted types are `teq`.
+/// Types the unifier made equal, and that read as finite types, read as finite types that are
+/// equal up to `req` in their rows.
 pub proof fn lemma_reads_agree(s: &Store, a: Typ, b: Typ, u: Typ, v: Typ, n: nat)
     requires
         sound(s, a, b),
@@ -5217,10 +5648,13 @@ pub proof fn lemma_reads_agree(s: &Store, a: Typ, b: Typ, u: Typ, v: Typ, n: nat
         rec_free(u),
         rec_free(v),
     ensures
-        teq(u, v),
+        teq_req(u, v),
 {
-    assert(eqv(s, a, b, n + 1));
-    lemma_reads_agree_at(s, a, b, u, v, n);
+    assert forall|g: nat| #[trigger] teq_to(u, v, g) by {
+        let nn = g + n + n + 1;
+        assert(eqv(s, a, b, nn));
+        lemma_reads_agree_at(s, a, b, u, v, n, n, nn, g);
+    }
 }
 
 /// A substitution that extends the store stands for each type as it stands for what the store
@@ -5304,7 +5738,7 @@ pub proof fn lemma_finite_unifier(s: &Store, a: Typ, b: Typ)
         sound(s, a, b),
     ensures
         exists|n: nat, u: Typ, v: Typ|
-            reads(s, a, u, n) && reads(s, b, v, n) && (rec_free(u) && rec_free(v) ==> teq(u, v)),
+            reads(s, a, u, n) && reads(s, b, v, n) && (rec_free(u) && rec_free(v) ==> teq_req(u, v)),
 {
     assert(has_reading(s, a));
     assert(has_reading(s, b));
