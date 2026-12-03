@@ -27,8 +27,6 @@ pub(super) enum Derived {
     Show,
     /// What follows the first element of a list: `, x, y]`.
     ShowRest,
-    /// Writes a value and ends the line: what a program's final value runs.
-    Print,
     /// A value of the prelude's `Value` group that describes a value.
     Describe,
     /// A list described into `Value`s, reversed onto an accumulator.
@@ -52,7 +50,7 @@ impl Derived {
         match self {
             Derived::Eq | Derived::Cmp | Derived::Arith(_) => vec![mty, mty],
             Derived::StrCmp => vec![mty, mty, MTy::Int],
-            Derived::Show | Derived::ShowRest | Derived::Print | Derived::Describe => vec![mty],
+            Derived::Show | Derived::ShowRest | Derived::Describe => vec![mty],
             Derived::DescribeRev | Derived::ReverseValues => vec![mty, mty],
             Derived::Write(Builtin::EndLine) => Vec::new(),
             Derived::Write(_) => vec![mty],
@@ -574,17 +572,9 @@ impl Mono<'_> {
         })
     }
 
-    /// The function behind `print` for an argument of type `ty`.
-    pub(super) fn print_fn(&mut self, ty: &Ty) -> FuncId {
-        self.derive(Derived::Print, ty, MTy::Unit, |m, cx, params| {
-            let shown = m.show(cx, ty, Expr::Local(params[0]), false);
-            m.sequence(cx, vec![shown, Expr::Write(Write::End)])
-        })
-    }
-
     /// Write `value`, of type `ty`. A string inside a larger value is quoted;
     /// one printed by itself is not.
-    fn show(&mut self, cx: &mut FnCx, ty: &Ty, value: Expr, nested: bool) -> Expr {
+    pub(super) fn show(&mut self, cx: &mut FnCx, ty: &Ty, value: Expr, nested: bool) -> Expr {
         match ty.unfold_head() {
             Ty::Int | Ty::Float => Expr::Write(Write::Number(Box::new(value))),
             Ty::Bool => {

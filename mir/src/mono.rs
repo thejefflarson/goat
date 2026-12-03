@@ -36,10 +36,23 @@ pub fn mono(checked: &Checked) -> Result<Program, Vec<GoatError>> {
 /// profile cannot hold becomes a runtime trap, the one an overflowing
 /// operation takes (ADR 0017).
 pub fn mono_for(checked: &Checked, profile: Profile) -> Result<Program, Vec<GoatError>> {
-    lower(checked, profile, MAX_SPECS)
+    lower(checked, profile, MAX_SPECS, true)
 }
 
-fn lower(checked: &Checked, profile: Profile, max_steps: usize) -> Result<Program, Vec<GoatError>> {
+/// Like [`mono`], running the prelude's `write_value(describe(x), ..)` as
+/// written instead of fusing it. For tests that hold the fusion to the
+/// prelude's output.
+#[doc(hidden)]
+pub fn mono_unfused(checked: &Checked) -> Result<Program, Vec<GoatError>> {
+    lower(checked, Profile::Desktop, MAX_SPECS, false)
+}
+
+fn lower(
+    checked: &Checked,
+    profile: Profile,
+    max_steps: usize,
+    fuse: bool,
+) -> Result<Program, Vec<GoatError>> {
     let (lambdas, var_tys) = collect_lambdas(&checked.typed, &checked.root, &checked.captures);
     let mut labels = BTreeSet::new();
     collect_tags(&checked.root, &checked.vocab, &mut labels);
@@ -54,7 +67,10 @@ fn lower(checked: &Checked, profile: Profile, max_steps: usize) -> Result<Progra
     }
     let mut foreign = HashMap::new();
     collect_foreign(&checked.root, &mut foreign);
+    let prelude = prelude_names(&checked.root);
     let mut m = Mono {
+        fuse,
+        write_value: prelude.get("write_value").copied(),
         profile,
         typed: &checked.typed,
         vocab: &checked.vocab,
@@ -99,11 +115,15 @@ fn lower(checked: &Checked, profile: Profile, max_steps: usize) -> Result<Progra
             .collect();
     }
     // A string root is handed to the host. Any other pointer root is shown by
-    // its derived printer, exactly as `print` would, so it is not a tail call.
+    // the prelude's `print` at the root's type, so it is not a tail call. A
+    // prelude without a `print` drops it.
     let shows_root = checked.interactive.is_none() && ret.is_discarded_root();
+    let print = prelude.get("print").filter(|_| shows_root);
     let mut body = m.expr(&mut cx, &checked.root, !shows_root);
-    if shows_root {
-        let print = m.print_fn(&root_ty);
+    if let Some(&print) = print {
+        let use_ty = Ty::Func(vec![root_ty.clone()], Arc::new(Ty::Unit));
+        let (print, _) =
+            m.specialize_at(&cx.subst, Target::Named(print), use_ty, checked.root.span);
         body = Expr::CallDirect(print, vec![body]);
         ret = MTy::Unit;
     }
@@ -192,6 +212,32 @@ fn lower(checked: &Checked, profile: Profile, max_steps: usize) -> Result<Progra
     };
     insert_rc(&mut program);
     Ok(program)
+}
+
+/// The prelude's own top-level function definitions by name, which a user
+/// definition of the same name does not replace.
+fn prelude_names(root: &hir::Expr) -> HashMap<&str, Symbol> {
+    let mut names = HashMap::new();
+    let mut next = Some(root);
+    while let Some(hir::Expr {
+        kind:
+            ExprKind::Let {
+                symbol,
+                name,
+                value,
+                rest,
+            },
+        span,
+        ..
+    }) = next
+        && span.in_prelude()
+    {
+        if matches!(value.kind, ExprKind::Func { .. }) {
+            names.insert(name.as_str(), *symbol);
+        }
+        next = rest.as_deref();
+    }
+    names
 }
 
 /// Every tag label in the program, constructed or matched. A host's decoder
@@ -464,6 +510,11 @@ struct Mono<'a> {
     /// The prelude's `Value` type, which `describe` builds; known once a use of
     /// `describe` has been seen.
     value_ty: Option<Ty>,
+    /// Whether to turn the prelude's `write_value(describe(x), ..)` into the
+    /// derived writer of `x`'s type.
+    fuse: bool,
+    /// The prelude's `write_value`, when the program reaches it.
+    write_value: Option<Symbol>,
     errors: Vec<GoatError>,
     data: Vec<Vec<u8>>,
     /// The top-level binding each method literal sits in, by literal.
@@ -1495,6 +1546,55 @@ impl Mono<'_> {
         }
     }
 
+    /// `write_value(describe(x), nested, [])` with a literal `nested`, written
+    /// by the derived writer of `x`'s type instead: the same text, without
+    /// building the `Value` tree. The prelude's definition is the meaning; this
+    /// is only how it runs.
+    fn fused_write(
+        &mut self,
+        cx: &mut FnCx,
+        callee: &hir::Expr,
+        args: &[hir::Expr],
+    ) -> Option<Expr> {
+        let ExprKind::Var { symbol, .. } = &callee.kind else {
+            return None;
+        };
+        if !self.fuse || self.write_value != Some(*symbol) {
+            return None;
+        }
+        let [value, nested, closers] = args else {
+            return None;
+        };
+        let (
+            ExprKind::Bool(nested),
+            ExprKind::Tag {
+                name,
+                payload: None,
+                ..
+            },
+        ) = (&nested.kind, &closers.kind)
+        else {
+            return None;
+        };
+        let ExprKind::App {
+            callee: describe,
+            args: described,
+        } = &value.kind
+        else {
+            return None;
+        };
+        let (ExprKind::Builtin(Builtin::Describe), [shown]) = (&describe.kind, &described[..])
+        else {
+            return None;
+        };
+        if name != "Empty" {
+            return None;
+        }
+        let ty = self.node_ty(cx, shown.id);
+        let shown = self.expr(cx, shown, false);
+        Some(self.show(cx, &ty, shown, *nested))
+    }
+
     /// The local `e` names when it is a variable bound in this function.
     fn variable_local(cx: &FnCx, e: &hir::Expr) -> Option<Local> {
         match &e.kind {
@@ -1726,6 +1826,9 @@ impl Mono<'_> {
             && self.foreign.contains_key(symbol)
         {
             return self.foreign_call(cx, span, *symbol, args);
+        }
+        if let Some(fused) = self.fused_write(cx, callee, args) {
+            return fused;
         }
         let direct = match &callee.kind {
             ExprKind::Var { symbol, .. }
@@ -1983,7 +2086,7 @@ mod tests {
     fn the_step_limit_blames_the_use_site_that_asked_for_the_specialization() {
         let src = "double = program(x) do x + x done\ndouble(2)";
         let checked = check_with_prelude("tag List = Empty | Link(_, List)", src).expect("checks");
-        let errors = lower(&checked, Profile::Desktop, 0).expect_err("step limit");
+        let errors = lower(&checked, Profile::Desktop, 0, true).expect_err("step limit");
         let [error] = &errors[..] else {
             panic!("one error: {errors:?}");
         };

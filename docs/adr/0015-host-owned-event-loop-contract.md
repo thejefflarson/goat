@@ -90,7 +90,7 @@ teardown):
 - Teardown: `goat_release_model(model)` then `goat_shutdown()`.
 
 The existing `EmitError::Unsupported("heap-valued root")` assumes a run-once
-program's value is shown by a derived printer and never handed out (ADR 0012's
+program's value is shown by the prelude's `print` and never handed out (ADR 0012's
 2026-12-03 amendment); the interactive exports deliberately **return and
 accept** heap pointers, so they are carved out of that print path.
 

@@ -91,8 +91,9 @@ operands are concrete types prints as it did.
 
 The runtime used to print a final value only when it was a number, a boolean
 or a string; any other pointer-valued root was dropped silently. Mono now
-wraps such a root in the derived printer for its type (`print_fn`), the same
-function `print(v)` calls, so a record, list, tag or function prints exactly as
+wraps such a root in a call of the prelude's `print` at the root's type (first
+the derived printer for its type, then, as the amendment below records, the
+prelude's own), so a record, list, tag or function prints exactly as
 `print` would and the entry returns `Unit`. Every backend then agrees without a
 change of its own: the interpreter, wasm (wasmtime, WAMR, the web worker), and
 the native backend see a `Unit` root and a `Write` sequence. A `Unit` final
@@ -126,11 +127,20 @@ should be goat.
   `Write::Number` node as before, so whole numbers print as they did.
 - **`print` is shadowed as any prelude name is.** A user definition replaces it
   with the same warning.
-- **The final value keeps the derived printer.** The run-once root is still
-  wrapped by `print_fn`, which `describe` does not replace: mono cannot call a
-  generic prelude function from outside a specialization without instantiating
-  it, and the derived printer needs no `Value`. A test pins the two to the same
-  output.
+- **The final value calls the prelude's `print`.** Mono instantiates the
+  prelude `print` at the root's ground type, as a call of it would, and the
+  derived `print_fn` is gone: goat has one printer, written in goat. The checker
+  keeps `print` through pruning when the root's type is a record, variant or
+  function, since nothing else would reach it. A prelude with no `print` drops
+  such a root.
+- **Mono fuses `write_value(describe(x), nested, [])`** with a literal `nested`
+  into the derived writer of `x`'s type (`show`), so `print` never builds the
+  `Value`. The prelude is the definition and the fusion only changes how it
+  runs: `mir/tests/fused_print.rs` holds the two to the same text over a corpus,
+  using `mono_unfused`, which leaves the call as written. It restores the old
+  printer's speed and its depth (~8180 nested `Cons` groups on wasm against
+  ~6500 through `describe`). A `nested` flag that is not a literal, or a
+  non-empty `closers`, runs the prelude code.
 - **The tags carry a `Val` prefix** because tags share one global namespace
   (`Text` is already a host tag; `Nothing` is a name a program is likely to
   declare), as `Dict`'s do.
@@ -145,5 +155,5 @@ owner has ruled annotations out), and it would be the one non-exhaustive
 `match` outside the closed groups. A reflective constant that returns a closed
 group keeps every `match` exhaustive and every typing rule as it was.
 
-Cost: `print` now builds the whole `Value` before it writes. The performance
-numbers are in the pull request that made the change.
+Cost: a program that calls `describe` itself builds the whole `Value`; `print`
+does not, because of the fusion above.

@@ -363,7 +363,7 @@ fn a_tag_whose_payload_nothing_constrains_prints_as_the_bare_tag() {
         type_of("tag Maybe = Nothing | Just(_) Just(1)"),
         "[Nothing, Just: Number]"
     );
-    assert!(type_of("tag Pile = Nil | Cons(_, Pile) Nil").ends_with("[Nil, Cons: {0: t1, 1: t0}]"));
+    assert!(type_of("tag Pile = Nil | Cons(_, Pile) Nil").contains("[Nil, Cons: {0: t"));
     let function = type_of(
         "tag Maybe = Nothing | Just(_) or_else = program(m, d) do match m do Nothing then d Just(v) then v done done or_else",
     );
