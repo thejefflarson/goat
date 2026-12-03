@@ -335,7 +335,7 @@ pub proof fn lemma_kt_args_at(n: nat, xs: Seq<Typ>, ys: Seq<Typ>, i: int)
     }
 }
 
-proof fn lemma_kt_args_all(n: nat, xs: Seq<Typ>, ys: Seq<Typ>)
+pub proof fn lemma_kt_args_all(n: nat, xs: Seq<Typ>, ys: Seq<Typ>)
     requires
         xs.len() == ys.len(),
         forall|i: int| 0 <= i < xs.len() ==> #[trigger] kt(n, xs[i], ys[i]),
