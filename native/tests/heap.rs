@@ -360,6 +360,57 @@ fn a_unique_record_is_overwritten_and_a_shared_one_is_not() {
 }
 
 #[test]
+fn a_hollowed_record_is_refilled_when_unique_and_replaced_when_shared() {
+    need_clang!();
+    const HOLDER: LayoutId = LayoutId(4);
+    let holder_program = |shared: bool| {
+        let mut finish = add(local(5), local(7));
+        if shared {
+            finish = let_(10, drop_(0), finish);
+        }
+        let mut refilled = let_(
+            3,
+            Expr::RefillRecord(Local(2), HOLDER, vec![local(1), int(9)]),
+            let_(
+                4,
+                Expr::Field(Local(3), 0),
+                let_(
+                    5,
+                    Expr::Field(Local(4), 1),
+                    let_(
+                        6,
+                        drop_(4),
+                        let_(7, Expr::Field(Local(3), 1), let_(8, drop_(3), finish)),
+                    ),
+                ),
+            ),
+        );
+        refilled = let_(2, Expr::Hollow(Local(0)), refilled);
+        if shared {
+            refilled = let_(9, Expr::Dup(Local(0)), refilled);
+        }
+        let build = Expr::AllocRecord(
+            HOLDER,
+            vec![
+                Expr::AllocRecord(PAIR, vec![add(int(1), int(0)), int(2)]),
+                int(7),
+            ],
+        );
+        let body = let_(0, build, let_(1, Expr::Field(Local(0), 0), refilled));
+        let mut p = with_lists(vec![func(MTy::Int, body)]);
+        p.layouts.push(Layout::Record(vec![
+            MTy::Ptr(HeapKind::Record(PAIR)),
+            MTy::Int,
+        ]));
+        p
+    };
+    let unique = agree(&holder_program(false), 0);
+    assert_eq!((unique.printed[0].as_str(), unique.allocations), ("11", 2));
+    let shared = agree(&holder_program(true), 0);
+    assert_eq!((shared.printed[0].as_str(), shared.allocations), ("11", 3));
+}
+
+#[test]
 fn sharing_is_visible_and_an_address_names_a_live_object() {
     need_clang!();
     let body = let_(
@@ -760,7 +811,7 @@ b.p.x + b.p.y + b.v.x + b.v.y";
         .unwrap();
     assert_eq!(run.live_allocs, 0);
     assert_eq!(run.allocations, expected.allocations as u64);
-    // Two literals and the particle, then per step a new particle: the new
-    // velocity takes the cell of the damped one.
-    assert_eq!(run.allocations, 2 + 1 + 3);
+    // Two literals and the particle; every step then reuses the cells of the
+    // particle it is given.
+    assert_eq!(run.allocations, 2 + 1);
 }

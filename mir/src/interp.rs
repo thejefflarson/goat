@@ -753,6 +753,25 @@ impl<'p> Interp<'p> {
         Ok(Value::Ptr(addr))
     }
 
+    fn hollow(&mut self, x: Local, frame: &Frame) -> Result<Value, InterpError> {
+        let Value::Ptr(addr) = frame.get(x)? else {
+            return Err(InterpError::Malformed("hollow of non-pointer"));
+        };
+        let obj = self.obj(addr)?;
+        if obj.rc != 1 {
+            self.release(Value::Ptr(addr))?;
+            return Ok(Value::Unit);
+        }
+        let Body::Record(old) = &obj.body else {
+            return Err(InterpError::Malformed("hollow of non-record"));
+        };
+        let old = old.clone();
+        for field in old {
+            self.release(field)?;
+        }
+        Ok(Value::Ptr(addr))
+    }
+
     fn call(&mut self, mut pending: Pending, depth: usize) -> Result<Value, InterpError> {
         if depth > self.max_depth {
             return Err(InterpError::Trap(STACK_OVERFLOW.into()));
@@ -1062,6 +1081,19 @@ impl<'p> Interp<'p> {
                 }
             }
             Expr::ReuseRecord(x, _, fields) => self.reuse_record(*x, fields, frame, depth)?,
+            Expr::Hollow(x) => self.hollow(*x, frame)?,
+            Expr::RefillRecord(x, _, fields) => {
+                let fields = self.values(fields, frame, depth)?;
+                match frame.get(*x)? {
+                    Value::Ptr(addr) => {
+                        if let Some(Some(obj)) = self.slots.get_mut(addr) {
+                            obj.body = Body::Record(fields);
+                        }
+                        Value::Ptr(addr)
+                    }
+                    _ => self.alloc(Body::Record(fields), 1)?,
+                }
+            }
             Expr::Free(x) => {
                 if let Value::Ptr(addr) = frame.get(*x)? {
                     self.slots[addr] = None;

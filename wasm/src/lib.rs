@@ -1152,7 +1152,7 @@ struct Uses {
 impl Uses {
     fn scan(&mut self, program: &Program, root: &Expr) {
         root.for_each_node(&mut |e| match e {
-            Expr::Drop(_) | Expr::ReuseRecord(..) => self.drops = true,
+            Expr::Drop(_) | Expr::ReuseRecord(..) | Expr::Hollow(_) => self.drops = true,
             Expr::Write(_) => self.writes = true,
             Expr::Frame(_) => {
                 self.frames = true;
@@ -1802,6 +1802,86 @@ impl<'p> FuncCx<'_, 'p> {
         Ok(Some(MTy::Ptr(HeapKind::Record(l))))
     }
 
+    /// Releases the fields of a record held once and returns the cell, or
+    /// drops this reference to a shared one and returns 0.
+    fn hollow(&mut self, x: Local, out: &mut Code) -> Result<Ty, EmitError> {
+        let (base, kind) = self.pointer(x)?;
+        let HeapKind::Record(l) = kind else {
+            return Err(EmitError::Malformed("hollow of a non-record"));
+        };
+        let Some(Layout::Record(types)) = self.program.layouts.get(l.0 as usize) else {
+            return Err(EmitError::Malformed("record layout"));
+        };
+        let result = self.scratch(ValType::I32);
+        out.extend([
+            Instruction::LocalGet(base),
+            rc_load(),
+            Instruction::I32Const(1),
+            Instruction::I32Eq,
+            Instruction::If(BlockType::Empty),
+        ]);
+        for (i, &ty) in types.iter().enumerate() {
+            if let (MTy::Ptr(kind), Some(load)) = (
+                ty,
+                load(self.program.profile, ty, layout::slot(layout::HEADER, i)),
+            ) {
+                let old = self.scratch(ValType::I32);
+                out.extend([
+                    Instruction::LocalGet(base),
+                    load,
+                    Instruction::LocalSet(old),
+                ]);
+                release(self.shared, old, kind, out)?;
+            }
+        }
+        out.extend([Instruction::LocalGet(base), Instruction::LocalSet(result)]);
+        out.push(Instruction::Else);
+        adjust_rc(base, Instruction::I32Sub, true, out);
+        out.extend([
+            Instruction::End,
+            Instruction::I32Const(0),
+            Instruction::LocalSet(result),
+            Instruction::End,
+            Instruction::LocalGet(result),
+        ]);
+        Ok(Some(MTy::Ptr(HeapKind::Record(l))))
+    }
+
+    /// Writes the record into the token's cell, or allocates when the token
+    /// is 0.
+    fn refill_record(
+        &mut self,
+        token: Local,
+        l: LayoutId,
+        fields: &[Expr],
+        out: &mut Code,
+    ) -> Result<Ty, EmitError> {
+        let types = self.record_fields(l, fields.len())?;
+        let (cell, kind) = self.pointer(token)?;
+        if kind != HeapKind::Record(l) {
+            return Err(EmitError::Malformed("refill of a different layout"));
+        }
+        let Some(temps) = self.evaluate(fields, out)? else {
+            return Ok(None);
+        };
+        let slots: Vec<_> = types.iter().copied().zip(temps).collect();
+        out.extend([
+            Instruction::LocalGet(cell),
+            Instruction::If(BlockType::Empty),
+        ]);
+        self.fill(cell, &slots, layout::HEADER, out);
+        out.push(Instruction::Else);
+        let ptr = self.allocate(layout::object_size(layout::HEADER, fields.len()), out);
+        self.fill(ptr, &slots, layout::HEADER, out);
+        out.extend([
+            Instruction::LocalGet(ptr),
+            Instruction::LocalSet(cell),
+            Instruction::End,
+            Instruction::LocalGet(cell),
+        ]);
+        Ok(Some(MTy::Ptr(HeapKind::Record(l))))
+    }
+
     fn make_closure(
         &mut self,
         f: FuncId,
@@ -2027,6 +2107,8 @@ impl<'p> FuncCx<'_, 'p> {
                 Ok(result)
             }
             Expr::ReuseRecord(x, l, fields) => self.reuse_record(*x, *l, fields, out),
+            Expr::Hollow(x) => self.hollow(*x, out),
+            Expr::RefillRecord(x, l, fields) => self.refill_record(*x, *l, fields, out),
             Expr::Field(x, i) => {
                 let (ptr, kind) = self.pointer(*x)?;
                 let HeapKind::Record(l) = kind else {

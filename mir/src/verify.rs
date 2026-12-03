@@ -205,9 +205,10 @@ impl<'a> Checker<'a> {
                 self.err(ErrorKind::UnboundLocal(local));
                 return None;
             }
-            (Some(MTy::Ptr(HeapKind::Variant(l) | HeapKind::List(l))), Some(Own::Token)) => {
-                Some(*l)
-            }
+            (
+                Some(MTy::Ptr(HeapKind::Variant(l) | HeapKind::List(l) | HeapKind::Record(l))),
+                Some(Own::Token),
+            ) => Some(*l),
             _ => None,
         };
         match kind {
@@ -382,12 +383,15 @@ impl<'a> Checker<'a> {
                 let mut bound = Vec::new();
                 let mut cursor = e;
                 let result = loop {
-                    let Expr::Let(x, rhs, body) = cursor else {
+                    let Expr::Let(x, value, body) = cursor else {
                         break self.expr(cursor, tail);
                     };
-                    let rhs = self.expr(rhs, false);
+                    let rhs = self.expr(value, false);
                     let Ty::Val(ty) = rhs else { break rhs };
                     self.bind(*x, ty);
+                    if matches!(**value, Expr::Hollow(_)) {
+                        self.own.insert(*x, Own::Token);
+                    }
                     bound.push(*x);
                     cursor = body;
                 };
@@ -590,6 +594,24 @@ impl<'a> Checker<'a> {
                 Ty::Val(MTy::Ptr(HeapKind::Variant(*layout)))
             }
             Expr::ReuseRecord(x, layout, fields) => self.reuse_record(*x, *layout, fields),
+            Expr::Hollow(x) => match self.borrow_ptr(*x) {
+                Some(kind @ HeapKind::Record(_)) => {
+                    self.consume(*x, Own::Moved);
+                    Ty::Val(MTy::Ptr(kind))
+                }
+                Some(other) => self.err(ErrorKind::NotARecord(MTy::Ptr(other))),
+                None => Ty::Bad,
+            },
+            Expr::RefillRecord(x, layout, fields) => {
+                let expected = self.record_fields(*layout);
+                self.args(fields, expected);
+                if let Some(from) = self.take_token(*x)
+                    && self.record_fields(from) != expected
+                {
+                    self.err(ErrorKind::ReuseSizeMismatch { from, to: *layout });
+                }
+                Ty::Val(MTy::Ptr(HeapKind::Record(*layout)))
+            }
             Expr::Free(x) => {
                 self.take_token(*x);
                 Ty::Val(MTy::Unit)

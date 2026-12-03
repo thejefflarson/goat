@@ -415,6 +415,17 @@ pub enum Expr {
     /// reference (`rc == 1`), and a fresh cell is allocated otherwise. It moves
     /// the local after evaluating the fields, which may still borrow it.
     ReuseRecord(Local, LayoutId, Vec<Expr>),
+    /// Empties the record a local holds so its cell can be written again: a
+    /// cell with `rc == 1` releases the fields it held and is the result (a
+    /// reuse token), and a shared one drops this reference and the result is
+    /// the empty token. A caller that has already loaded the fields it needs
+    /// owns them outright once the cell lets go. Moves the local. The token
+    /// must be consumed by exactly one `RefillRecord`.
+    Hollow(Local),
+    /// A record of the layout built from the field values: written into the
+    /// token's cell when the token holds one, allocated when it is empty.
+    /// Consumes the token after evaluating the fields.
+    RefillRecord(Local, LayoutId, Vec<Expr>),
     Free(Local),
     StrLit(DataId),
     /// Whether two strings hold the same bytes; borrows both operands.
@@ -476,6 +487,7 @@ impl Expr {
             | Expr::Field(..)
             | Expr::Payload(..)
             | Expr::Free(_)
+            | Expr::Hollow(_)
             | Expr::StrLit(_)
             | Expr::StrEq(..)
             | Expr::StrLen(_)
@@ -515,7 +527,8 @@ impl Expr {
             | Expr::AllocRecord(_, args)
             | Expr::AllocVariant(_, _, args)
             | Expr::ReuseVariant(_, _, _, args)
-            | Expr::ReuseRecord(_, _, args) => args.iter().for_each(f),
+            | Expr::ReuseRecord(_, _, args)
+            | Expr::RefillRecord(_, _, args) => args.iter().for_each(f),
             Expr::CallClosure(c, args) => {
                 f(c);
                 args.iter().for_each(f);
@@ -542,6 +555,7 @@ impl Expr {
             | Expr::Field(..)
             | Expr::Payload(..)
             | Expr::Free(_)
+            | Expr::Hollow(_)
             | Expr::StrLit(_)
             | Expr::StrEq(..)
             | Expr::StrLen(_)
@@ -581,7 +595,8 @@ impl Expr {
             | Expr::AllocRecord(_, args)
             | Expr::AllocVariant(_, _, args)
             | Expr::ReuseVariant(_, _, _, args)
-            | Expr::ReuseRecord(_, _, args) => args.iter_mut().for_each(f),
+            | Expr::ReuseRecord(_, _, args)
+            | Expr::RefillRecord(_, _, args) => args.iter_mut().for_each(f),
             Expr::CallClosure(c, args) => {
                 f(c);
                 args.iter_mut().for_each(f);

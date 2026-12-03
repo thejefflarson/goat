@@ -334,6 +334,44 @@ and the arithmetic calls, so that the loads can hand their fields over and the
 cell still be written), list cells in `change_each`, and storing a nested small
 record inline in its parent.
 
+## After lending a dead record's cell to the next one (issue 558)
+
+`mir/src/refill.rs` runs after the hoisting pass. A pointer-holding record
+whose fields have all been loaded, and which is named nowhere else, is
+emptied with `Hollow` right below its loads, and the next record of its layout
+built on the straight line below is written into that cell with `RefillRecord`.
+`Hollow` is the reuse token: when the record's count is 1 it releases the fields
+the cell held (the loads hold their own references, so each field is left with
+one) and yields the cell; when the cell is shared it drops this reference and
+yields null, and `RefillRecord` then allocates. This is the record counterpart
+of `Unpack`/`ReuseVariant` (docs/mir.md), and the verifier tracks the token the
+same way (`Own::Token`: consumed exactly once, never dropped). The interpreter,
+the wasm emitter and the LLVM emitter each implement the two nodes; the layout
+is untouched, so ADR 0010 identity holds.
+
+`RefillRecord` is not placed under an `If` branch or `Switch` arm: a path that
+skipped it would leave the token unconsumed. A record that is also read by
+value or inside a branch is not hollowed, because the hoisting pass already
+declines it.
+
+One update frame allocates 2,002 records, down from 3,002: the two list cells of
+`change_each` and `reverse` per particle, and the frame's own. Median of 300
+frames, 1,000 particles, Apple M1 Pro, the pass off and on in the same tree,
+three interleaved runs each, load average 3 to 5 on 10 cores:
+
+| | pass off | pass on |
+|---|---|---|
+| wasmtime `full` update | 59.3 us | 49.4 us (-17%) |
+| V8 `full` update | 32.0 us | 27.4 us (-14%) |
+| native `-O2` `full` update | not measured | 18.5 us |
+
+The hand-flattened `flat` variant is now level with `full`: 50.3 us against
+49.4 us under wasmtime, 27.2 us against 27.4 us under V8. The nested-record tax
+this document measured earlier is gone for this benchmark, so there is no room
+left for an unboxing step to win here, and none was built. What remains is the
+two list cells per particle (`change_each` builds a reversed list and `reverse`
+builds another), whose reuse is a separate piece of work.
+
 ## After batching a frame's shapes into one host call (issue 576)
 
 `draw` used to make one `scene.*` host call per shape (1,000 `scene.circle`

@@ -27,6 +27,8 @@
 //!   other pointer; every backend treats those as no-ops on the sentinel, which
 //!   keeps the verifier's exactly-once rule uniform.
 //! - `ReuseRecord` moves its base after its fields, like a by-value use of it.
+//! - `Hollow` moves its operand and yields a reuse token, which one
+//!   `RefillRecord` consumes; neither is ever dropped.
 //! - `Unpack`, `ReuseVariant` and `Free` (in-place reuse) are not produced by
 //!   mono and are passed through with their operand treated as consumed.
 
@@ -34,6 +36,7 @@ use std::collections::BTreeSet;
 
 use crate::hoist::hoist_fields;
 use crate::mir::*;
+use crate::refill::refill_dead_records;
 use crate::reuse::reuse_dead_records;
 
 type Set = BTreeSet<Local>;
@@ -46,6 +49,7 @@ type Set = BTreeSet<Local>;
 pub fn insert_rc(program: &mut Program) {
     reuse_dead_records(program);
     hoist_fields(program);
+    refill_dead_records(program);
     let bodies: Vec<Expr> = program
         .funcs
         .iter()
@@ -298,6 +302,20 @@ impl<'p> Cx<'p> {
             }
             Expr::ReuseRecord(base, layout, fields) => {
                 self.reuse_record(*base, *layout, fields, after)
+            }
+            Expr::Hollow(x) => {
+                let mut out = self.consumed(e.clone(), *x);
+                if after.contains(x) {
+                    out.expr =
+                        Expr::Let(self.fresh(), Box::new(Expr::Dup(*x)), Box::new(e.clone()));
+                }
+                out
+            }
+            Expr::RefillRecord(token, layout, fields) => {
+                let parts = self.seq(&fields.iter().collect::<Vec<_>>(), after);
+                let mut out = parts.into_out(|fields| Expr::RefillRecord(*token, *layout, fields));
+                out.uses.insert(*token);
+                out
             }
             Expr::Unpack(x, tag, binds, body) => self.unpack(*x, *tag, binds, body, after),
         }
