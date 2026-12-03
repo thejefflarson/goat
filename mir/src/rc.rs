@@ -34,6 +34,7 @@ use std::collections::BTreeSet;
 
 use crate::hoist::hoist_fields;
 use crate::mir::*;
+use crate::reuse::reuse_dead_records;
 
 type Set = BTreeSet<Local>;
 
@@ -43,6 +44,7 @@ type Set = BTreeSet<Local>;
 /// to the host, and so is an interactive program's, which holds its model and
 /// closures.
 pub fn insert_rc(program: &mut Program) {
+    reuse_dead_records(program);
     hoist_fields(program);
     let bodies: Vec<Expr> = program
         .funcs

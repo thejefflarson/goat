@@ -304,6 +304,36 @@ cell; scalar replacement alone gains nothing here, because the `*` result alread
 reuses `q.v`'s cell. Still open: reuse of the particle's own cell for the new
 particle, and list cells in `change_each`.
 
+## After reusing a dead scalar record for the next record (issue 558)
+
+`mir/src/reuse.rs` runs before the RC pass. Where a record is built in a
+function that holds a scalar record of the same layout which is read only
+through `Field` and is dead once the new record's fields are evaluated, the
+allocation becomes `ReuseRecord` on it. In the benchmark's `step`, the new
+velocity `{x: .., y: ..}` takes the cell of `v`, itself the reused cell of
+`q.v`. A record that holds pointers is left out on purpose: the hoisting pass
+releases such a record early so that its fields reach the derived arithmetic
+unshared, and a later reuse would hold it back. That is why the particle's own
+cell is still not reused for the new particle. Layouts are unchanged (ADR 0010
+identity holds).
+
+One update frame allocates 3,002 records, down from 4,002 (`mir/tests/reuse.rs`
+counts 3 per particle). Median of 3 runs of the harness's median of 300 frames,
+1,000 particles, Apple M1 Pro, same tree with the pass off and on, load average
+6 to 7 on 10 cores:
+
+| | before | after |
+|---|---|---|
+| wasmtime `full` update | 80.3 us | 63.1 us (-21%) |
+| V8 `full` update | 41.3 us | 32.9 us (-20%) |
+
+The hand-flattened `flat` variant is unmoved (52 us wasmtime, 28 us V8), so the
+nested layout now costs about 11 us (wasmtime) and 5 us (V8) per frame. Still
+open: the particle's own cell (needs a reuse token that survives the field loads
+and the arithmetic calls, so that the loads can hand their fields over and the
+cell still be written), list cells in `change_each`, and storing a nested small
+record inline in its parent.
+
 ## After batching a frame's shapes into one host call (issue 576)
 
 `draw` used to make one `scene.*` host call per shape (1,000 `scene.circle`

@@ -33,7 +33,7 @@ pub(crate) fn hoist_fields(program: &mut Program) {
 /// will hold it and its type.
 type Plan = BTreeMap<Local, Vec<(usize, Local, MTy)>>;
 
-fn record_fields(layouts: &[Layout], ty: Option<MTy>) -> Option<&[MTy]> {
+pub(crate) fn record_fields(layouts: &[Layout], ty: Option<MTy>) -> Option<&[MTy]> {
     match ty? {
         MTy::Ptr(HeapKind::Record(layout)) => match layouts.get(layout.0 as usize)? {
             Layout::Record(fields) => Some(fields),
@@ -136,7 +136,7 @@ fn apply(func: &mut Func, plan: &Plan) {
 }
 
 /// Calls `f` with each local the node itself names, not its subexpressions'.
-fn mentioned(e: &Expr, f: &mut impl FnMut(Local)) {
+pub(crate) fn mentioned(e: &Expr, f: &mut impl FnMut(Local)) {
     match e {
         Expr::Local(x)
         | Expr::Field(x, _)

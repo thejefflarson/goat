@@ -6,6 +6,7 @@ pub mod interp;
 pub mod mir;
 pub mod mono;
 pub mod rc;
+mod reuse;
 pub mod verify;
 
 pub use host::{Host, HostValue, NoHost, Scene, SceneCommand, SceneHost, SceneSink, check_color};
