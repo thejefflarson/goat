@@ -69,7 +69,10 @@ fn a_described_value_leaves_a_match_open_without_its_arms() {
 #[test]
 fn describe_takes_one_argument() {
     let errors = checked("describe(1, 2)").err().expect("rejected");
-    assert_eq!(errors[0].message, "function expects 1 argument(s) but got 2");
+    assert_eq!(
+        errors[0].message,
+        "function expects 1 argument(s) but got 2"
+    );
 }
 
 #[test]

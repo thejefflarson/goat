@@ -130,7 +130,11 @@ fn print_a_long_list_in_constant_stack() {
     let src = format!("{BUILD}print(build(100000, []))");
     let out = run(&src);
     assert!(out.starts_with("[1, 2, 3, "), "{}", &out[..40]);
-    assert!(out.ends_with(", 99999, 100000]"), "{}", &out[out.len() - 40..]);
+    assert!(
+        out.ends_with(", 99999, 100000]"),
+        "{}",
+        &out[out.len() - 40..]
+    );
 }
 
 #[test]
@@ -147,4 +151,14 @@ fn a_program_can_still_name_its_own_value_tags() {
         run("tag Maybe = Nothing | Just(_)\nprint(Just(1))"),
         "Just(1)"
     );
+}
+
+#[test]
+fn a_user_group_nested_five_thousand_deep_still_prints() {
+    let src = "tag Pile = Nil | Cons(_, Pile)\n\
+               pile = program(n, acc) do if n < 1 then acc else pile(n - 1, Cons(n, acc)) done done\n\
+               print(pile(5000, Nil))";
+    let out = run(src);
+    assert!(out.starts_with("Cons(1, Cons(2, "), "{}", &out[..30]);
+    assert!(out.ends_with(&format!("Cons(5000, Nil){}", ")".repeat(4999))));
 }
