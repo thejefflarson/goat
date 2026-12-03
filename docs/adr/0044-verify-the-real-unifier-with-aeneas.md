@@ -652,3 +652,47 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   presence escapes. The corpus has no pair of entries whose fields clash, so the unit tests in
   `unifier_tests.rs` (`two_entries_whose_fields_clash_are_both_decided_absent` and its two
   negatives) cover the path.
+
+### As built, P5b (a kinded variable against a record; scalar kinds refused)
+
+- **Slices follow traffic.** The counters put 17 escapes under a type variable with kinds.
+  Printing them showed nearly all are errors: a `Literal` variable (an integer literal) against a
+  record, a function, a string or a boolean. None meets a record that would succeed, so the push
+  into a record's fields is built and tested but the corpus does not exercise it, and the
+  refusal of a scalar kind is what moves the counter.
+- **What is in the fragment.** (1) A kinded variable against a closed record whose fields are
+  variables or constructors with no parts (`bind_record`): the kinds go into each field
+  (`check_row` decides first, `push_row` writes), the variable is bound, and the proof widens
+  `ssat` (`ssat_n` and `rssat_n`, depth-indexed because the fields are reached through bindings
+  and no structural measure decreases) and takes the record's image apart with
+  `lemma_kr_all_find` (`lemma_sorted_pushed`). (2) `Literal` alone or `Ordered` alone against a
+  type that is not a number (`refuse_scalar`): the old code keeps the kinds, leaves the variable
+  unbound and raises `NotNumber`; the kernel does the same through the new `Outside::not_number`,
+  and the run is `refuted` when the sort is `Literal` (`lemma_literal_refutes`).
+- **Decision: a function against `Eq` or `Numeric` escapes.** The old code binds the variable to
+  the function and raises (the failure is not scalar), which `good` cannot say: `binds_sorted`
+  needs the bound type to satisfy the variable's sort, and a function satisfies only `Any`.
+  Modelling the error path would need `good` to allow a bind that raised, which touches every
+  other step.
+- **Decision: the held-equation path, entries of uncertain presence and open records stay
+  outside.** `constrain_row` binds a presence variable to `ABSENT` when a field can never meet the
+  kind and reads `held` (`held_offender`). A record with an open end adds a row kind, and
+  `kind_step`, `good` and `ssat` keep row kinds fixed. Each escapes.
+- **Not done.** Row variables with kinds (bind with the kinds pushed into the bound row) and the
+  nested, open and `Maybe` records above. Row kinds need `sorts_ok` for row variables and a
+  `binds_sorted` that lets a row variable with a sort above `Any` be bound.
+- **Proof structure.** `unify_plain` stays under its rlimit because the record and scalar
+  branches live in `bind_record` and `refuse_scalar`. `unify_rows` gained
+  `#[verifier::spinoff_prover]`: it verified alone and exceeded its rlimit of 100 in the shared
+  context once the module grew, so it now has its own solver, with the rlimit unchanged. `ssat` is
+  `#[verifier::opaque]`.
+- **Trusted.** `Outside::not_number` leaves the store as it was, as `clash` does. That it mirrors
+  the old `NotNumber` branch is covered by the unit tests and the equivalence gate, not by a
+  proof.
+- **Measured** (debug build, the equivalence corpus, `plain_coverage`):
+
+  | | before | P5b |
+  | --- | --- | --- |
+  | record and variant pairs reaching `unify_rows` | 2935 | 2935 |
+  | of which wholly plain | 2920 | 2921 |
+  | escape, type variable with kinds | 17 | 5 |
