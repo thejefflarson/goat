@@ -529,6 +529,12 @@ Definition bind_propD (D : denv) (a : atom) (T : typ) (n : nat) : option (sub * 
   | None => bind_prop_nf D a T n
   end.
 
+Lemma bind_propD_of : forall D a T n x, bind_prop D a T n = Some x -> bind_propD D a T n = Some x.
+Proof. intros D a T n x H. unfold bind_propD. rewrite H. reflexivity. Qed.
+
+Lemma bind_rowD_of : forall D r R n x, bind_row D r R n = Some x -> bind_rowD D r R n = Some x.
+Proof. intros D r R n x H. unfold bind_rowD. rewrite H. reflexivity. Qed.
+
 Lemma bind_prop_of0 : forall D a T n r, bind_prop0 D a T n = Some r -> bind_prop D a T n = Some r.
 Proof. intros D a T n r H. unfold bind_prop. rewrite H. reflexivity. Qed.
 

@@ -196,12 +196,11 @@ Proof.
   - (* the closed end: no entry presents the label *)
     exfalso. exact (SurfP_empty l Hsurf).
   - (* the row variable *)
-    assert (Hm : AtomSetImpl.mem r av = false).
-    { cbn [rewrite_row] in E. destruct (AtomSetImpl.mem r av); [ discriminate | reflexivity ]. }
+    destruct (rewrite_row_var_av _ _ _ _ _ _ E) as (av' & Hm & E').
     destruct Hsurf as (P0 & T1 & R0 & Hreq & Hna).
-    destruct (rewrite_row_var_canon l av D n r D1 Sg P0 T1 R0 Hd HK Hm Hreq Hna)
+    destruct (rewrite_row_var_canon l av' D n r D1 Sg P0 T1 R0 Hd HK Hm Hreq Hna)
       as (P1 & T2 & R1 & s1 & D2 & n2 & S2 & E2 & HK2 & Hn & Hcv & Hs1 & Hs2 & Hcov).
-    rewrite E2 in E. inversion E; subst P1 T2 R1 s1 D2 n2. clear E.
+    rewrite E2 in E'. inversion E'; subst P1 T2 R1 s1 D2 n2. clear E'.
     exists S2. fin5.
     + exact HK2.
     + exact Hn.

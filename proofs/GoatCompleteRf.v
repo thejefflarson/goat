@@ -286,7 +286,7 @@ Lemma stable_bind_l : forall D a T n r,
   Stable (fun f => unify_tD f D (typ_Var a) T n = Some r).
 Proof.
   intros D a T n r E Hv. exists 1. intros f Hf. destruct f as [|f]; [ lia | ].
-  destruct T; try (exfalso; exact (Hv _ eq_refl)); exact E.
+  destruct T; try (exfalso; exact (Hv _ eq_refl)); exact (bind_propD_of _ _ _ _ _ E).
 Qed.
 
 Lemma stable_bind_r : forall D a T n r,
@@ -294,7 +294,7 @@ Lemma stable_bind_r : forall D a T n r,
   Stable (fun f => unify_tD f D T (typ_Var a) n = Some r).
 Proof.
   intros D a T n r E Hv. exists 1. intros f Hf. destruct f as [|f]; [ lia | ].
-  destruct T; try (exfalso; exact (Hv _ eq_refl)); exact E.
+  destruct T; try (exfalso; exact (Hv _ eq_refl)); exact (bind_propD_of _ _ _ _ _ E).
 Qed.
 
 Lemma stable_scalar : forall D c n,

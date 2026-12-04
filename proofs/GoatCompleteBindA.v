@@ -570,7 +570,7 @@ Proof.
     + apply atT_scalar; intros; simpl; fsetdec.
     + exact (atT_var DT _ _ (Nat.lt_succ_diag_r n)).
     + split; simpl; intros; fsetdec.
-  - destruct (AtomSetImpl.mem r av); [ discriminate | ]. cbn zeta in E.
+  - destruct (AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l)); [ discriminate | ]. cbn zeta in E.
     destruct (rk_lacks (drk D r) l) eqn:Hl; inversion E; subst.
     + refine (conj I (conj _ (conj I (conj _ (conj I (conj I (conj _ I))))))).
       * apply atT_scalar; intros; simpl; fsetdec.
@@ -628,7 +628,7 @@ Proof.
   intros l av R. induction R as [ | r | l' T R IH | l' P T R IH ]; intros D n P' T' R' s0 D0 n1 HD E;
     cbn [rewrite_row] in E.
   - inversion E; subst. refine (conj _ (conj HD (conj (fun H => H) (conj (fun _ y H => H) (or_introl eq_refl))))). lia.
-  - destruct (AtomSetImpl.mem r av); [ discriminate | ]. cbn zeta in E.
+  - destruct (AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l)); [ discriminate | ]. cbn zeta in E.
     pose proof (HD r) as Hrs.
     destruct (rk_lacks (drk D r) l) eqn:Hl; inversion E; subst.
     + refine (conj _ (conj _ (conj _ (conj _ (or_intror (or_introl (ex_intro _ r (conj _ (conj eq_refl (conj eq_refl (conj eq_refl eq_refl))))))))))).

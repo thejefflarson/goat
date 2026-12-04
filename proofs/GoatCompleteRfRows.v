@@ -1009,7 +1009,7 @@ Proof.
   intros l av R. induction R as [ | r | l' T R IH | l' P T R IH ]; intros D n P' T' R' s0 D0 n1 HD E;
     cbn [rewrite_row] in E.
   - inversion E; subst. refine (conj _ (conj HD (or_introl eq_refl))). lia.
-  - destruct (AtomSetImpl.mem r av); [ discriminate | ]. cbn zeta in E.
+  - destruct (AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l)); [ discriminate | ]. cbn zeta in E.
     pose proof (HD r) as Hrs.
     destruct (rk_lacks (drk D r) l) eqn:Hl; inversion E; subst.
     + refine (conj _ (conj _ (or_introl eq_refl))).
@@ -1088,7 +1088,7 @@ Proof.
     + apply atT_scalar; intros; simpl; fsetdec.
     + exact (atT_var _ _ (Nat.lt_succ_diag_r n)).
     + split; simpl; intros; fsetdec.
-  - destruct (AtomSetImpl.mem r av); [ discriminate | ]. cbn zeta in E.
+  - destruct (AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l)); [ discriminate | ]. cbn zeta in E.
     destruct (rk_lacks (drk D r) l) eqn:Hl; inversion E; subst.
     + refine (conj I (conj _ (conj I (conj _ (conj I (conj I (conj _ I))))))).
       * apply atT_scalar; intros; simpl; fsetdec.
@@ -1234,7 +1234,7 @@ Lemma stable2_bind_l : forall D a T n r,
   Stable (fun f => unify_tD f D (typ_Var a) T n = Some r /\ unify_t f D (typ_Var a) T n = Some r).
 Proof.
   intros D a T n r E Hv. exists 1. intros f Hf. destruct f as [|f]; [ lia | ].
-  destruct T; try (exfalso; exact (Hv _ eq_refl)); exact (conj E E).
+  destruct T; try (exfalso; exact (Hv _ eq_refl)); exact (conj (bind_propD_of _ _ _ _ _ E) E).
 Qed.
 
 Lemma stable2_bind_r : forall D a T n r,
@@ -1242,7 +1242,7 @@ Lemma stable2_bind_r : forall D a T n r,
   Stable (fun f => unify_tD f D T (typ_Var a) n = Some r /\ unify_t f D T (typ_Var a) n = Some r).
 Proof.
   intros D a T n r E Hv. exists 1. intros f Hf. destruct f as [|f]; [ lia | ].
-  destruct T; try (exfalso; exact (Hv _ eq_refl)); exact (conj E E).
+  destruct T; try (exfalso; exact (Hv _ eq_refl)); exact (conj (bind_propD_of _ _ _ _ _ E) E).
 Qed.
 
 Lemma stable2_scalar : forall D c n,
@@ -1326,8 +1326,8 @@ Lemma stable2_rbind_l : forall D r R n res, bind_row D r R n = Some res ->
   Stable (fun f => unify_rD f D (row_Var r) R n = Some res /\ unify_r f D (row_Var r) R n = Some res).
 Proof.
   intros D r R n res E Hv. exists 1. intros f Hf. destruct f as [|f]; [ lia | ].
-  destruct R as [ | s | l T R' | l P T R' ]; cbn [unify_rD unify_r]; try exact (conj E E).
-  destruct (Atom.eq_dec r s) as [->|Hne]; [ exfalso; exact (Hv s eq_refl eq_refl) | exact (conj E E) ].
+  destruct R as [ | s | l T R' | l P T R' ]; cbn [unify_rD unify_r]; try exact (conj (bind_rowD_of _ _ _ _ _ E) E).
+  destruct (Atom.eq_dec r s) as [->|Hne]; [ exfalso; exact (Hv s eq_refl eq_refl) | exact (conj (bind_rowD_of _ _ _ _ _ E) E) ].
 Qed.
 
 Lemma stable2_rbind_r : forall D s R n res, bind_row D s R n = Some res ->
@@ -1335,7 +1335,7 @@ Lemma stable2_rbind_r : forall D s R n res, bind_row D s R n = Some res ->
   Stable (fun f => unify_rD f D R (row_Var s) n = Some res /\ unify_r f D R (row_Var s) n = Some res).
 Proof.
   intros D s R n res E Hv. exists 1. intros f Hf. destruct f as [|f]; [ lia | ].
-  destruct R as [ | r | l T R' | l P T R' ]; cbn [unify_rD unify_r]; try exact (conj E E).
+  destruct R as [ | r | l T R' | l P T R' ]; cbn [unify_rD unify_r]; try exact (conj (bind_rowD_of _ _ _ _ _ E) E).
   exfalso. exact (Hv r eq_refl).
 Qed.
 

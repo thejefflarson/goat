@@ -150,13 +150,13 @@ Definition absent_sub (p q r : atom) : sub :=
   Sub (fun b => if Atom.eq_dec b p then typ_Bool else if Atom.eq_dec b q then typ_Bool else typ_Var b)
       (fun s => if Atom.eq_dec s r then row_Empty else row_Var s).
 
-Theorem side_blocks_absent : forall (p q r : atom) D n f, p <> q ->
+Theorem side_blocks_absent : forall (p q r : atom) D n f, p <> q -> rk_lacks (drk D r) 0 = false ->
   req (apR (absent_sub p q r) (row_Maybe 0 (typ_Var p) typ_Int (row_Var r)))
       (apR (absent_sub p q r) (row_Maybe 1 (typ_Var q) typ_Int (row_Var r))) /\
   unify_rD f D (row_Maybe 0 (typ_Var p) typ_Int (row_Var r))
                (row_Maybe 1 (typ_Var q) typ_Int (row_Var r)) n = None.
 Proof.
-  intros p q r D n f Hpq. split.
+  intros p q r D n f Hpq Hl. split.
   - unfold apR, absent_sub. simpl.
     destruct (Atom.eq_dec p p) as [_ | N]; [ | congruence ].
     destruct (Atom.eq_dec q p) as [E | _]; [ congruence | ].
@@ -168,7 +168,7 @@ Proof.
     simpl. cbn [row_head rewrite_row]. unfold side_av. simpl.
     match goal with |- context [AtomSetImpl.mem r ?S] =>
       assert (Hm : AtomSetImpl.mem r S = true) by (apply AtomSetImpl.mem_1; fsetdec); rewrite Hm
-    end. reflexivity.
+    end. rewrite Hl. reflexivity.
 Qed.
 
 (* One fuel step of [unify_rD] on two entries, stated so that a proof rewrites
@@ -270,18 +270,17 @@ Qed.
 
 (* A variable against a row it ends, behind an absent entry:
    [r] against [{l0^p: Int, ...r}] is unified by [p := Bool], [r := {}]. *)
-Theorem bind_row_blocks_absent_tail : forall (p r : atom) n f,
+Theorem bind_row_blocks_absent_tail : forall (p r : atom) n,
   req (apR (absent_sub p p r) (row_Var r))
       (apR (absent_sub p p r) (row_Maybe 0 (typ_Var p) typ_Int (row_Var r))) /\
-  unify_rD f d_any (row_Var r) (row_Maybe 0 (typ_Var p) typ_Int (row_Var r)) n = None.
+  bind_row d_any r (row_Maybe 0 (typ_Var p) typ_Int (row_Var r)) n = None.
 Proof.
-  intros p r n f. split.
+  intros p r n. split.
   - unfold apR, absent_sub. simpl.
     destruct (Atom.eq_dec p p) as [_ | N]; [ | congruence ].
     destruct (Atom.eq_dec r r) as [_ | N]; [ | congruence ].
     apply req_sym. eapply req_trans; [ apply req_abs; reflexivity | apply req_empty ].
-  - destruct f as [ | f ]; [ reflexivity | ].
-    cbn [unify_rD]. unfold bind_row, bind_row0. simpl.
+  - unfold bind_row, bind_row0. simpl.
     match goal with |- context [occR r ?R] =>
       assert (Ho : occR r R = true)
         by (unfold occR; apply Bool.orb_true_iff; left; apply AtomSetImpl.mem_1; simpl; fsetdec);
@@ -315,9 +314,8 @@ Lemma rewrite_row_total : forall l av D R n,
 Proof.
   intros l av D R. induction R as [ | r | l' T R IH | l' P T R IH ]; intros n H; cbn [rewrite_row].
   - discriminate.
-  - destruct (AtomSetImpl.mem r av) eqn:Hm.
-    + exfalso. rewrite (H eq_refl r eq_refl) in Hm. discriminate.
-    + destruct (rk_lacks (drk D r) l); discriminate.
+  - rewrite (H eq_refl r eq_refl). cbn [andb].
+    destruct (rk_lacks (drk D r) l); discriminate.
   - destruct (Nat.eqb l l') eqn:E; [ discriminate | ].
     destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n1]|] eqn:E2; [ discriminate | ].
     exfalso. refine (IH n _ E2). intros Hn r' Hr'. apply H; [ simpl; rewrite E; exact Hn | exact Hr' ].
@@ -348,4 +346,20 @@ Proof.
       exact (leijen_tail S R1 R2 r l P T es Hq Hr Hraw Hnil HP Hreq).
     + apply AtomSetFacts.not_mem_iff. intros Hin. apply Hne. fsetdec.
   - apply AtomSetFacts.not_mem_iff. intros Hin. fsetdec.
+Qed.
+
+(* A row variable that the guard lets through is one the guard does not name, or one that
+   lacks the label: in the second case the guard never reads [av], so the empty set does as
+   well. *)
+Lemma rewrite_row_var_av : forall l av D r n X,
+  rewrite_row l av D (row_Var r) n = Some X ->
+  exists av', AtomSetImpl.mem r av' = false /\ rewrite_row l av' D (row_Var r) n = Some X.
+Proof.
+  intros l av D r n X E.
+  cbn [rewrite_row] in E.
+  destruct (AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l)) eqn:Eg; [ discriminate | ].
+  destruct (AtomSetImpl.mem r av) eqn:Em.
+  - exists AtomSetImpl.empty. split; [ apply AtomSetFacts.empty_b | ].
+    cbn [rewrite_row]. rewrite AtomSetFacts.empty_b. cbn [andb]. exact E.
+  - exists av. split; [ exact Em | ]. cbn [rewrite_row]. rewrite Em. cbn [andb]. exact E.
 Qed.

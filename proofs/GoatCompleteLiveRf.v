@@ -93,7 +93,11 @@ Proof.
     destruct T2; simpl in R2; try contradiction.
   all: try discriminate H.
   all: try (inversion H; subst; clear H; apply rrS_id; fail).
-  all: try (first [ exact (bind_prop_rr _ _ _ _ _ _ _ H R2) | exact (bind_prop_rr _ _ _ _ _ _ _ H R1) ]; fail).
+  all: try (match type of H with
+            | bind_propD ?D0 ?a0 ?T0 ?n0 = _ =>
+                rewrite (bind_propD_rf D0 a0 T0 n0 ltac:(first [ exact R2 | exact R1 ])) in H;
+                first [ exact (bind_prop_rr _ _ _ _ _ _ _ H R2) | exact (bind_prop_rr _ _ _ _ _ _ _ H R1) ]
+            end; fail).
   - destruct (unify_tD f D T1_1 T2_1 n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
     destruct (unify_tD f D1 (apT s1 T1_2) (apT s1 T2_2) n1) as [[[s2 D2] n2]|] eqn:E2; [ | discriminate ].
     inversion H; subst; clear H.
