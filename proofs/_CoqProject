@@ -174,6 +174,7 @@ GoatCompleteQLetrec.v
 GoatCompleteQ.v
 GoatCompleteBindA.v
 GoatCompleteArmA.v
+GoatCompleteArmD.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
 GoatCompleteQObj.v
