@@ -426,7 +426,7 @@ Proof.
     split; [ split; intros b Hb; simpl in Hb; fsetdec | ].
     split; [ rewrite apR_id; apply req_sym; apply req_abs; reflexivity | ].
     exact (GoodU_same _ n sid (S n) OkS_id (KR_id _) (le_S _ _ (le_n n))).
-  - destruct (AtomSetImpl.mem r av); [discriminate|].
+  - destruct (AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l)) eqn:Eav; [discriminate|].
     assert (Hr : ev r) by exact (ev_var_R r HR).
     destruct (rk_lacks (drk D r) l) eqn:El.
     + (* the row variable lacks [l]: it becomes [l ^ Bool : a ; r'] *)
@@ -1209,6 +1209,122 @@ Proof.
   apply reqD_sym. exact (reqD_drop_abs _ _ _ _ Hk2).
 Qed.
 
+Lemma EvT_nfT : forall D T, EvT T -> EvT (nfT D T).
+Proof.
+  intros D T [H1 H2]. destruct (proj1 (nf_fv_mut D) T) as [F1 F2].
+  split; intros b Hb; [ apply H1 | apply H2 ]; [ apply F1 | apply F2 ]; exact Hb.
+Qed.
+
+Lemma occ_pres_ftv : forall a R p, In p (occ_pres a R) -> p `in` ftv_row R.
+Proof.
+  intros a R p. induction R as [| r | l T R IH | l P T R IH]; cbn [occ_pres ftv_row]; intros H.
+  - contradiction.
+  - contradiction.
+  - apply IH in H. fsetdec.
+  - destruct P as [| | | | | | | q | | | ]; cbn [occ_pres] in H; try (apply IH in H; fsetdec).
+    apply in_app_or in H as [H|H].
+    + destruct (AtomSetImpl.mem a (ftv_typ T)); [ | contradiction ].
+      destruct H as [<-|[]]. cbn [ftv_typ]. fsetdec.
+    + apply IH in H. fsetdec.
+Qed.
+
+Lemma bind_row_nf_after : forall D r ps R R0 n s1 D' n',
+  (forall p, In p ps -> ev p) -> forallb (fun p => sat_b D (D p) typ_Bool) ps = true -> DOk D n ->
+  EvR (row_Var r) -> reqD D (apR (bool_sub ps) R) R0 -> EvR R0 ->
+  bind_row D r R0 n = Some (s1, D', n') ->
+  OkS (scomp s1 (bool_sub ps)) /\
+  reqD D' (apR (scomp s1 (bool_sub ps)) (row_Var r)) (apR (scomp s1 (bool_sub ps)) R) /\
+  GoodU D n (scomp s1 (bool_sub ps)) D' n'.
+Proof.
+  intros D r ps R R0 n s1 D' n' Hps Hf HD Hr Hq HR0 E.
+  destruct (bool_sub_ok D ps Hps Hf) as (Hs0 & Hk0 & Hr0).
+  destruct (bind_row_sound _ _ _ _ _ _ _ E Hr HR0) as (Hs1 & Hreq & Hg1).
+  pose proof (GoodU_Good _ _ _ _ _ HD Hg1) as G1.
+  assert (Hna : apR (bool_sub ps) (row_Var r) = row_Var r)
+    by (change (apR (bool_sub ps) (row_Var r)) with (sR (bool_sub ps) r); apply bool_sub_rfix).
+  refine (conj (OkS_comp _ _ Hs1 Hs0) (conj _ _)).
+  - rewrite <- !apR_comp, Hna.
+    eapply reqD_trans; [ exact (req_reqD _ _ _ Hreq) | ].
+    exact (lift_reqD _ _ _ _ _ _ _ G1 (reqD_sym _ _ _ Hq)).
+  - eapply GoodU_comp; [ | exact Hg1 ].
+    apply GoodU_same; [ exact Hs0 | exact Hk0 | exact (le_n _) ].
+Qed.
+
+Lemma bind_rowD_sound : forall D r R n s D' n',
+  bind_rowD D r R n = Some (s, D', n') -> DOk D n -> EvR (row_Var r) -> EvR R ->
+  OkS s /\ reqD D' (apR s (row_Var r)) (apR s R) /\ GoodU D n s D' n'.
+Proof.
+  intros D r R n s D' n' H HD Hr HR. unfold bind_rowD in H.
+  destruct (bind_row D r R n) as [x|] eqn:E0.
+  - inversion H; subst; clear H.
+    destruct (bind_row_sound _ _ _ _ _ _ _ E0 Hr HR) as (Hs & Hq & Hg).
+    exact (conj Hs (conj (req_reqD _ _ _ Hq) Hg)).
+  - unfold bind_row_nf in H.
+    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (abs_vars (drk D r) R)) eqn:Ef; [ | discriminate ].
+    set (ps := abs_vars (drk D r) R) in *.
+    assert (Hps : forall p, In p ps -> ev p)
+      by (intros p Hp; apply (proj1 HR); exact (abs_vars_ftv _ _ _ Hp)).
+    destruct (bool_sub_ok D ps Hps Ef) as (Hs0 & Hk0 & Hr0).
+    assert (HR1 : EvR (apR (bool_sub ps) R)) by (apply EvR_ap; assumption).
+    assert (HR0 : EvR (nfR D (apR (bool_sub ps) R))) by (apply EvR_nfR; exact HR1).
+    assert (Hq : reqD D (apR (bool_sub ps) R) (nfR D (apR (bool_sub ps) R))) by apply reqD_nf.
+    remember (nfR D (apR (bool_sub ps) R)) as R0 eqn:EN. clear EN.
+    destruct R0 as [| q | l T R' | l P T R'].
+    + destruct (bind_row D r row_Empty n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+      inversion H; subst; clear H.
+      exact (bind_row_nf_after D r ps R _ n s1 D' n' Hps Ef HD Hr Hq HR0 E1).
+    + destruct (Atom.eq_dec q r) as [->|Hne].
+      * inversion H; subst; clear H.
+        refine (conj Hs0 (conj _ (GoodU_same _ _ _ _ Hs0 Hk0 (le_n _)))).
+        assert (Hna : apR (bool_sub ps) (row_Var r) = row_Var r)
+          by (change (apR (bool_sub ps) (row_Var r)) with (sR (bool_sub ps) r); apply bool_sub_rfix).
+        rewrite Hna. apply reqD_sym. exact Hq.
+      * destruct (bind_row D r (row_Var q) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+        inversion H; subst; clear H.
+        exact (bind_row_nf_after D r ps R _ n s1 D' n' Hps Ef HD Hr Hq HR0 E1).
+    + destruct (bind_row D r (row_Ext l T R') n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+      inversion H; subst; clear H.
+      exact (bind_row_nf_after D r ps R _ n s1 D' n' Hps Ef HD Hr Hq HR0 E1).
+    + destruct (bind_row D r (row_Maybe l P T R') n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+      inversion H; subst; clear H.
+      exact (bind_row_nf_after D r ps R _ n s1 D' n' Hps Ef HD Hr Hq HR0 E1).
+Qed.
+
+Lemma bind_propD_sound : forall D a T n s D' n',
+  bind_propD D a T n = Some (s, D', n') -> DOk D n -> EvT (typ_Var a) -> EvT T ->
+  OkS s /\ teqD D' (apT s (typ_Var a)) (apT s T) /\ GoodU D n s D' n'.
+Proof.
+  intros D a T n s D' n' H HD Ha HT. unfold bind_propD in H.
+  destruct (bind_prop D a T n) as [x|] eqn:E0.
+  - inversion H; subst; clear H.
+    destruct (bind_prop_sound _ _ _ _ _ _ _ E0 Ha HT) as (Hs & Ht & Hg).
+    exact (conj Hs (conj (teq_teqD _ _ _ Ht) Hg)).
+  - unfold bind_prop_nf in H.
+    destruct T as [| | | | | A B | R | b | i | B1 | w A1]; try discriminate H.
+    set (ps := occ_pres a R) in *.
+    destruct (in_dec Atom.eq_dec a ps) as [|Hna]; [ discriminate | ].
+    destruct (forallb (fun p => sat_b D (D p) typ_Bool) ps) eqn:Ef; [ | discriminate ].
+    destruct (bind_prop D a (nfT D (apT (bool_sub ps) (typ_Record R))) n) as [[[s1 D1] n1]|] eqn:E1;
+      [ | discriminate ].
+    inversion H; subst; clear H.
+    assert (Hps : forall p, In p ps -> ev p)
+      by (intros p Hp; apply (proj1 HT); cbn [ftv_typ]; exact (occ_pres_ftv _ _ _ Hp)).
+    destruct (bool_sub_ok D ps Hps Ef) as (Hs0 & Hk0 & Hr0).
+    assert (HT0 : EvT (nfT D (apT (bool_sub ps) (typ_Record R))))
+      by (apply EvT_nfT; apply EvT_ap; assumption).
+    destruct (bind_prop_sound _ _ _ _ _ _ _ E1 Ha HT0) as (Hs1 & Ht1 & Hg1).
+    pose proof (GoodU_Good _ _ _ _ _ HD Hg1) as G1.
+    assert (Hfix : apT (bool_sub ps) (typ_Var a) = typ_Var a)
+      by (change (apT (bool_sub ps) (typ_Var a)) with (sT (bool_sub ps) a); apply bool_sub_fix; exact Hna).
+    refine (conj (OkS_comp _ _ Hs1 Hs0) (conj _ _)).
+    + rewrite <- !apT_comp, Hfix.
+      eapply teqD_trans; [ exact (teq_teqD _ _ _ Ht1) | ].
+      apply teqD_sym.
+      exact (lift_teqD _ _ _ _ _ _ _ G1 (teqD_nf D (apT (bool_sub ps) (typ_Record R)))).
+    + eapply GoodU_comp; [ | exact Hg1 ].
+      apply GoodU_same; [ exact Hs0 | exact Hk0 | exact (le_n _) ].
+Qed.
+
 Lemma unify_tD_sound : forall f,
   (forall D T1 T2 n s D' n', unify_tD f D T1 T2 n = Some (s, D', n') -> DOk D n ->
      EvT T1 -> EvT T2 ->
@@ -1223,10 +1339,10 @@ Proof.
   - intros D T1 T2 n s D' n' H HD H1 H2. cbn [unify_tD] in H.
     destruct T1 as [| | | | | A B | R | a | i | B1 | w1 A1]; destruct T2 as [| | | | | A' B' | R' | b | i' | B1' | w1' A1'];
       try discriminate H.
-    all: try (destruct (bind_prop_sound _ _ _ _ _ _ _ H H1 H2) as (Hs & Ht & Hg);
-              exact (conj Hs (conj (teq_teqD _ _ _ Ht) Hg))).
-    all: try (destruct (bind_prop_sound _ _ _ _ _ _ _ H H2 H1) as (Hs & Ht & Hg);
-              exact (conj Hs (conj (teq_teqD _ _ _ (teq_sym _ _ Ht)) Hg))).
+    all: try (destruct (bind_propD_sound _ _ _ _ _ _ _ H HD H1 H2) as (Hs & Ht & Hg);
+              exact (conj Hs (conj Ht Hg))).
+    all: try (destruct (bind_propD_sound _ _ _ _ _ _ _ H HD H2 H1) as (Hs & Ht & Hg);
+              exact (conj Hs (conj (teqD_sym _ _ _ Ht) Hg))).
     1-5: inversion H; subst; split; [apply OkS_id | split; [apply teqD_refl | exact (GoodU_id _ _) ]].
     + (* Arrow, Arrow *)
       destruct (unify_tD f D A A' n) as [[[s1 D1] n1]|] eqn:E1; [|discriminate].
@@ -1378,10 +1494,10 @@ Proof.
                   (GoodU_comp _ _ _ _ _ _ _ _ Hg0 Hgp) Hg1') Hg2') ].
       exact (row_step_reqD s0 sp s1 s2 R1' R2' _ _ _ _ _ _ _ _ _ _ _ _ _ G1 G2 Hhd Hrw Htp Ht1 Hr2). }
     destruct R1 as [| r | l T R1' | lm Pm Tm Rm]; destruct R2 as [| q | l2 T2 R2' | lm2 Pm2 Tm2 Rm2];
-      try (destruct (bind_row_sound _ _ _ _ _ _ _ H H1 H2) as (Hs & Hr & Hg);
-           exact (conj Hs (conj (req_reqD _ _ _ Hr) Hg)));
-      try (destruct (bind_row_sound _ _ _ _ _ _ _ H H2 H1) as (Hs & Hr & Hg);
-           exact (conj Hs (conj (req_reqD _ _ _ (req_sym _ _ Hr)) Hg)));
+      try (destruct (bind_rowD_sound _ _ _ _ _ _ _ H HD H1 H2) as (Hs & Hr & Hg);
+           exact (conj Hs (conj Hr Hg)));
+      try (destruct (bind_rowD_sound _ _ _ _ _ _ _ H HD H2 H1) as (Hs & Hr & Hg);
+           exact (conj Hs (conj (reqD_sym _ _ _ Hr) Hg)));
       try (exact (Hgen _ _ H1 H2 _ _ _ H)).
     + inversion H; subst. split; [apply OkS_id | split; [apply reqD_refl | exact (GoodU_id _ _) ]].
     + (* Empty, Maybe: the same equation read the other way *)
@@ -1390,6 +1506,6 @@ Proof.
     + (* Var, Var *)
       destruct (Atom.eq_dec r q) as [->|Hne].
       * inversion H; subst. split; [apply OkS_id | split; [apply reqD_refl | exact (GoodU_id _ _) ]].
-      * destruct (bind_row_sound _ _ _ _ _ _ _ H H1 H2) as (Hs & Hr & Hg).
-        exact (conj Hs (conj (req_reqD _ _ _ Hr) Hg)).
+      * destruct (bind_rowD_sound _ _ _ _ _ _ _ H HD H1 H2) as (Hs & Hr & Hg).
+        exact (conj Hs (conj Hr Hg)).
 Qed.
