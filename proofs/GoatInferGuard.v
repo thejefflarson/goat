@@ -138,7 +138,7 @@ Lemma rewrite_row_gsub : forall l av D R n P T R' s D' n',
 Proof.
   intros l av D R. induction R as [|r|l' T' R'' IH|l' P' T' R'' IH]; intros n P T R' s D' n' H; simpl in H.
   - injection H as <- <- <- <- <- <-. exact gs_id.
-  - destruct (AtomSetImpl.mem r av); [discriminate|].
+  - destruct (AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l)); [discriminate|].
     destruct (rk_lacks (drk D r) l); injection H as <- <- <- <- <- <-;
       apply gs_sbR; repeat (split || exact I).
   - destruct (Nat.eqb l l'); [ injection H as <- <- <- <- <- <-; exact gs_id | ].
@@ -317,7 +317,7 @@ Lemma rewrite_row_mg : forall l av D R n P T R' s D' n',
 Proof.
   intros l av D R. induction R as [|r|l' T' R'' IH|l' P' T' R'' IH]; intros n P T R' s D' n' H HR; simpl in H.
   - injection H as <- <- <- <- <- <-. exact (conj I (conj I I)).
-  - destruct (AtomSetImpl.mem r av); [discriminate|].
+  - destruct (AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l)); [discriminate|].
     destruct (rk_lacks (drk D r) l); injection H as <- <- <- <- <- <-; exact (conj I (conj I I)).
   - destruct HR as [HT' HR''].
     destruct (Nat.eqb l l').
@@ -453,6 +453,54 @@ Qed.
 Lemma mgr_nfR : forall D R, mgr R -> mgr (nfR D R).
 Proof. intros D R H. exact (proj2 (mg_nf_mut D) R H). Qed.
 
+Lemma mg_nfT : forall D T, mg T -> mg (nfT D T).
+Proof. intros D T H. exact (proj1 (mg_nf_mut D) T H). Qed.
+
+Lemma bind_rowD_gsub : forall D r R n s D' n',
+  bind_rowD D r R n = Some (s, D', n') -> mgr R -> gsub s.
+Proof.
+  intros D r R n s D' n' H HR. unfold bind_rowD in H.
+  destruct (bind_row D r R n) as [x|] eqn:E0.
+  - inversion H; subst; clear H. exact (bind_row_gsub _ _ _ _ _ _ _ E0 HR).
+  - unfold bind_row_nf in H.
+    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (abs_vars (drk D r) R)); [ | discriminate ].
+    set (ps := abs_vars (drk D r) R) in *.
+    assert (HR0 : mgr (nfR D (apR (bool_sub ps) R))) by (apply mgr_nfR; exact (mg_apR _ _ (gs_bool_sub _) HR)).
+    remember (nfR D (apR (bool_sub ps) R)) as R0 eqn:EN. clear EN.
+    destruct R0 as [| q | l T R' | l P T R'].
+    + destruct (bind_row D r row_Empty n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+      inversion H; subst; clear H.
+      exact (gs_comp _ _ (bind_row_gsub _ _ _ _ _ _ _ E1 HR0) (gs_bool_sub _)).
+    + destruct (Atom.eq_dec q r) as [->|Hne].
+      * inversion H; subst; clear H. exact (gs_bool_sub _).
+      * destruct (bind_row D r (row_Var q) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+        inversion H; subst; clear H.
+        exact (gs_comp _ _ (bind_row_gsub _ _ _ _ _ _ _ E1 HR0) (gs_bool_sub _)).
+    + destruct (bind_row D r (row_Ext l T R') n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+      inversion H; subst; clear H.
+      exact (gs_comp _ _ (bind_row_gsub _ _ _ _ _ _ _ E1 HR0) (gs_bool_sub _)).
+    + destruct (bind_row D r (row_Maybe l P T R') n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+      inversion H; subst; clear H.
+      exact (gs_comp _ _ (bind_row_gsub _ _ _ _ _ _ _ E1 HR0) (gs_bool_sub _)).
+Qed.
+
+Lemma bind_propD_gsub : forall D a T n s D' n',
+  bind_propD D a T n = Some (s, D', n') -> mg T -> gsub s.
+Proof.
+  intros D a T n s D' n' H HT. unfold bind_propD in H.
+  destruct (bind_prop D a T n) as [x|] eqn:E0.
+  - inversion H; subst; clear H. exact (bind_prop_gsub _ _ _ _ _ _ _ E0 HT).
+  - unfold bind_prop_nf in H.
+    destruct T as [| | | | | A B | R | b | i | B1 | w A1]; try discriminate H.
+    destruct (in_dec Atom.eq_dec a (occ_pres a R)) as [|Hna]; [ discriminate | ].
+    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (occ_pres a R)); [ | discriminate ].
+    destruct (bind_prop D a (nfT D (apT (bool_sub (occ_pres a R)) (typ_Record R))) n)
+      as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+    inversion H; subst; clear H.
+    exact (gs_comp _ _ (bind_prop_gsub _ _ _ _ _ _ _ E1
+             (mg_nfT _ _ (mg_apT _ _ (gs_bool_sub _) HT))) (gs_bool_sub _)).
+Qed.
+
 Theorem unify_tD_gsub : forall f,
   (forall D T1 T2 n s D' n', unify_tD f D T1 T2 n = Some (s, D', n') ->
      mg T1 -> mg T2 -> gsub s) /\
@@ -465,8 +513,8 @@ Proof.
   - intros D T1 T2 n s D' n' H H1 H2. simpl in H.
     destruct T1, T2; try discriminate;
       try (injection H as <- <- <-; exact gs_id);
-      try (exact (bind_prop_gsub _ _ _ _ _ _ _ H H2));
-      try (exact (bind_prop_gsub _ _ _ _ _ _ _ H H1));
+      try (exact (bind_propD_gsub _ _ _ _ _ _ _ H H2));
+      try (exact (bind_propD_gsub _ _ _ _ _ _ _ H H1));
       try (destruct (Atom.eq_dec _ _); [injection H as <- <- <-; exact gs_id|];
            destruct (finer_b _ _); [ injection H as <- <- <-; apply gs_sbT; exact I | ];
            destruct (finer_b _ _); injection H as <- <- <-; [ apply gs_sbT; exact I | apply gsub_meet ]).
@@ -548,15 +596,15 @@ Proof.
     destruct R1 as [|r|l T R1'|lm Pm Tm Rm]; destruct R2 as [|r2|l2 T2 R2'|lm2 Pm2 Tm2 Rm2];
       try (exact (Hgen _ _ H1 H2 _ _ _ H)).
     + injection H as <- <- <-. exact gs_id.
-    + exact (bind_row_gsub _ _ _ _ _ _ _ H H1).
+    + exact (bind_rowD_gsub _ _ _ _ _ _ _ H H1).
     + eapply IHr; [exact H | exact H2 | exact H1].
-    + exact (bind_row_gsub _ _ _ _ _ _ _ H H2).
+    + exact (bind_rowD_gsub _ _ _ _ _ _ _ H H2).
     + destruct (Atom.eq_dec r r2); [injection H as <- <- <-; exact gs_id|].
-      exact (bind_row_gsub _ _ _ _ _ _ _ H H2).
-    + exact (bind_row_gsub _ _ _ _ _ _ _ H H2).
-    + exact (bind_row_gsub _ _ _ _ _ _ _ H H2).
-    + exact (bind_row_gsub _ _ _ _ _ _ _ H H1).
-    + exact (bind_row_gsub _ _ _ _ _ _ _ H H1).
+      exact (bind_rowD_gsub _ _ _ _ _ _ _ H H2).
+    + exact (bind_rowD_gsub _ _ _ _ _ _ _ H H2).
+    + exact (bind_rowD_gsub _ _ _ _ _ _ _ H H2).
+    + exact (bind_rowD_gsub _ _ _ _ _ _ _ H H1).
+    + exact (bind_rowD_gsub _ _ _ _ _ _ _ H H1).
 Qed.
 
 Lemma group_row_mg : forall fs n, mgr (group_row fs n).

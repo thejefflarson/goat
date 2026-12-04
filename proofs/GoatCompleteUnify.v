@@ -267,7 +267,7 @@ Proof.
   pose proof (bind_prop_complete b S D D1 a T n Hs Hk HT Hv Heq) as E.
   exists (scomp (sbT a T) (scomp sid sid)). split; [ exact (Res_bind b S a T HT Heq) | ].
   exists 1. intros f Hf. destruct f as [|f]; [ lia | ].
-  destruct T; try (exfalso; exact (Hv _ eq_refl)); exact E.
+  destruct T; try (exfalso; exact (Hv _ eq_refl)); exact (bind_propD_of _ _ _ _ _ E).
 Qed.
 
 Lemma unify_nonvar_var : forall b S (D D1 : denv) a T (n : nat),
@@ -280,7 +280,7 @@ Proof.
   pose proof (bind_prop_complete b S D D1 a T n Hs Hk HT Hv Heq) as E.
   exists (scomp (sbT a T) (scomp sid sid)). split; [ exact (Res_bind b S a T HT Heq) | ].
   exists 1. intros f Hf. destruct f as [|f]; [ lia | ].
-  destruct T; try (exfalso; exact (Hv _ eq_refl)); exact E.
+  destruct T; try (exfalso; exact (Hv _ eq_refl)); exact (bind_propD_of _ _ _ _ _ E).
 Qed.
 
 Lemma teq_var_eq : forall T1 T2, teq T1 T2 -> forall a b, T1 = typ_Var a -> T2 = typ_Var b -> a = b.

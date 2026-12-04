@@ -469,6 +469,72 @@ Definition bind_row (D : denv) (r : atom) (R : row) (n : nat) : option (sub * de
       end
   end.
 
+(* The environment-reading bindings, used by [unify_tD]/[unify_rD], which compare
+   types up to [teqD]: an entry whose presence is settled absent, and whose rest
+   lacks its label, is no part of the type, so an occurrence of the variable in
+   its field is no occurrence.  When [bind_row] or [bind_prop] refuses, the
+   presence variables that make the entry absent are bound to [Bool] first, the
+   type is normalized at [D] (which drops those entries), and then bound. *)
+Definition bind_row_nf (D : denv) (r : atom) (R : row) (n : nat) : option (sub * denv * nat) :=
+  let ps := abs_vars (drk D r) R in
+  if forallb (fun p => sat_b D (D p) typ_Bool) ps then
+    match nfR D (apR (bool_sub ps) R) with
+    | row_Var q =>
+        if Atom.eq_dec q r then Some (bool_sub ps, D, n)
+        else match bind_row D r (row_Var q) n with
+             | Some (s, D', n') => Some (scomp s (bool_sub ps), D', n')
+             | None => None
+             end
+    | R0 =>
+        match bind_row D r R0 n with
+        | Some (s, D', n') => Some (scomp s (bool_sub ps), D', n')
+        | None => None
+        end
+    end
+  else None.
+
+Definition bind_rowD (D : denv) (r : atom) (R : row) (n : nat) : option (sub * denv * nat) :=
+  match bind_row D r R n with
+  | Some x => Some x
+  | None => bind_row_nf D r R n
+  end.
+
+(* The presence variables of the entries of [R] whose field mentions [a]. *)
+Fixpoint occ_pres (a : atom) (R : row) {struct R} : list atom :=
+  match R with
+  | row_Ext _ _ R' => occ_pres a R'
+  | row_Maybe _ (typ_Var p) T R' =>
+      (if AtomSetImpl.mem a (ftv_typ T) then p :: nil else nil) ++ occ_pres a R'
+  | row_Maybe _ _ _ R' => occ_pres a R'
+  | _ => nil
+  end.
+
+Definition bind_prop_nf (D : denv) (a : atom) (T : typ) (n : nat) : option (sub * denv * nat) :=
+  match T with
+  | typ_Record R =>
+      let ps := occ_pres a R in
+      if in_dec Atom.eq_dec a ps then None
+      else if forallb (fun p => sat_b D (D p) typ_Bool) ps then
+        match bind_prop D a (nfT D (apT (bool_sub ps) T)) n with
+        | Some (s, D', n') => Some (scomp s (bool_sub ps), D', n')
+        | None => None
+        end
+      else None
+  | _ => None
+  end.
+
+Definition bind_propD (D : denv) (a : atom) (T : typ) (n : nat) : option (sub * denv * nat) :=
+  match bind_prop D a T n with
+  | Some x => Some x
+  | None => bind_prop_nf D a T n
+  end.
+
+Lemma bind_propD_of : forall D a T n x, bind_prop D a T n = Some x -> bind_propD D a T n = Some x.
+Proof. intros D a T n x H. unfold bind_propD. rewrite H. reflexivity. Qed.
+
+Lemma bind_rowD_of : forall D r R n x, bind_row D r R n = Some x -> bind_rowD D r R n = Some x.
+Proof. intros D r R n x H. unfold bind_rowD. rewrite H. reflexivity. Qed.
+
 Lemma bind_prop_of0 : forall D a T n r, bind_prop0 D a T n = Some r -> bind_prop D a T n = Some r.
 Proof. intros D a T n r H. unfold bind_prop. rewrite H. reflexivity. Qed.
 
@@ -502,13 +568,14 @@ with nar (R : row) {struct R} : bool :=
    [l ^ Bool : a ; r'] in the same way: [r'] lacks what [r] did, so the binding
    keeps the kind, and the entry is absent from the start.  [av] holds the row
    variables the row variable at the tail of [R] may not be (Leijen's side
-   condition). *)
+   condition); a variable that lacks [l] is no obstacle, since the entry it is
+   bound to is absent and drops out of the rest. *)
 Fixpoint rewrite_row (l : label) (av : atoms) (D : denv) (R : row) (n : nat)
   : option (typ * typ * row * sub * denv * nat) :=
   match R with
   | row_Empty => Some (typ_Bool, typ_Var (ea n), row_Empty, sid, D, S n)
   | row_Var r =>
-      if AtomSetImpl.mem r av then None
+      if AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l) then None
       else
         let K := drk D r in
         if rk_lacks K l then
@@ -699,8 +766,8 @@ Fixpoint unify_tD (f : nat) (D : denv) (T1 T2 : typ) (n : nat) {struct f}
           else if finer_b (D b) (D a) then Some (sbT a T2, D, n)
           else if finer_b (D a) (D b) then Some (sbT b T1, D, n)
           else Some (meet_float a b, D, n)
-      | typ_Var a, _ => bind_prop D a T2 n
-      | _, typ_Var b => bind_prop D b T1 n
+      | typ_Var a, _ => bind_propD D a T2 n
+      | _, typ_Var b => bind_propD D b T1 n
       | typ_Arrow A B, typ_Arrow A' B' =>
           match unify_tD f' D A A' n with
           | None => None
@@ -723,9 +790,9 @@ with unify_rD (f : nat) (D : denv) (R1 R2 : row) (n : nat) {struct f}
   | S f' =>
       match R1, R2 with
       | row_Var r, row_Var s =>
-          if Atom.eq_dec r s then Some (sid, D, n) else bind_row D r R2 n
-      | row_Var r, _ => bind_row D r R2 n
-      | _, row_Var s => bind_row D s R1 n
+          if Atom.eq_dec r s then Some (sid, D, n) else bind_rowD D r R2 n
+      | row_Var r, _ => bind_rowD D r R2 n
+      | _, row_Var s => bind_rowD D s R1 n
       | row_Empty, row_Empty => Some (sid, D, n)
       | row_Empty, row_Maybe _ _ _ _ => unify_rD f' D R2 R1 n
       | _, _ =>

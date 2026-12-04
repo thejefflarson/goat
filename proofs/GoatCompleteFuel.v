@@ -47,6 +47,14 @@ Proof.
     rewrite ?AtomSetFacts.empty_b; try reflexivity.
 Qed.
 
+Lemma bind_propD_scalar_none : forall D a T n, is_scalar_typ T = true -> sat_b D (D a) T = false ->
+  bind_propD D a T n = None.
+Proof.
+  intros D a T n Hs Hn. unfold bind_propD.
+  rewrite (bind_prop_scalar_none _ _ _ _ Hs Hn). unfold bind_prop_nf.
+  destruct T; try discriminate Hs; reflexivity.
+Qed.
+
 Lemma clash_unify_tD : forall D A B, clash D A B = true -> forall g D' n, D' = D ->
   unify_tD g D' A B n = None.
 Proof.
@@ -54,7 +62,7 @@ Proof.
   destruct A as [| | | | | A1 A2 | R | a | i | B1 | w A1 ];
     destruct B as [| | | | | B1' B2 | R' | b | i' | B2 | w' A1' ]; cbn [clash] in H;
     try discriminate H; cbn [unify_tD]; try reflexivity.
-  all: try (apply bind_prop_scalar_none; apply Bool.andb_true_iff in H as [Hs Hn];
+  all: try (apply bind_propD_scalar_none; apply Bool.andb_true_iff in H as [Hs Hn];
             [ exact Hs | apply Bool.negb_true_iff; exact Hn ]).
   all: try (cbn [head_code Nat.eqb negb] in H; discriminate H).
 Qed.

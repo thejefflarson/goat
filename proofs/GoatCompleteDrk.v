@@ -94,6 +94,13 @@ Proof.
   - destruct (occT a T); [ discriminate | ]. rewrite (forced_rf _ _ HT) in H. discriminate H.
 Qed.
 
+Lemma bind_propD_rf : forall D a T n, rf T -> bind_propD D a T n = bind_prop D a T n.
+Proof.
+  intros D a T n H. unfold bind_propD.
+  destruct (bind_prop D a T n) as [x|] eqn:E; [ reflexivity | ].
+  unfold bind_prop_nf. destruct T; try reflexivity. simpl in H. contradiction.
+Qed.
+
 (* A record-free unification run changes no row kind and builds a record-free
    substitution. *)
 Lemma unify_tD_rf_drk : forall f D T1 T2 n s D' n',
@@ -106,7 +113,11 @@ Proof.
     destruct T2; simpl in R2; try contradiction.
   all: try discriminate H.
   all: try (inversion H; subst; clear H; split; [ reflexivity | apply rfS_id ]; fail).
-  all: try (first [ exact (bind_prop_rf _ _ _ _ _ _ _ H R2) | exact (bind_prop_rf _ _ _ _ _ _ _ H R1) ]; fail).
+  all: try (match type of H with
+            | bind_propD ?D0 ?a0 ?T0 ?n0 = _ =>
+                rewrite (bind_propD_rf D0 a0 T0 n0 ltac:(first [ exact R2 | exact R1 ])) in H;
+                first [ exact (bind_prop_rf _ _ _ _ _ _ _ H R2) | exact (bind_prop_rf _ _ _ _ _ _ _ H R1) ]
+            end; fail).
   - (* arrow, arrow *)
     destruct (unify_tD f D T1_1 T2_1 n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
     destruct (unify_tD f D1 (apT s1 T1_2) (apT s1 T2_2) n1) as [[[s2 D2] n2]|] eqn:E2; [ | discriminate ].

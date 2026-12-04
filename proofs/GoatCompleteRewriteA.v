@@ -156,13 +156,12 @@ Proof.
     + intros E0 F0 HB. destruct (HT0 E0 F0 HB) as [HE HFr].
       exact (Bnd_supd E0 F0 Sg (ea n) T0 HB HE HFr).
   - (* the row variable *)
-    assert (Hm : AtomSetImpl.mem r av = false).
-    { cbn [rewrite_row] in E. destruct (AtomSetImpl.mem r av); [ discriminate | reflexivity ]. }
+    destruct (rewrite_row_var_av _ _ _ _ _ _ E) as (av' & Hm & E').
     destruct Hsurf as (R0 & Hreq). cbn [apR ap_row] in Hreq.
-    destruct (rewrite_row_var_absent l av D n r D1 Sg T0 R0 Hd HK Hm Hreq
+    destruct (rewrite_row_var_absent l av' D n r D1 Sg T0 R0 Hd HK Hm Hreq
                 (HF r ltac:(simpl; fsetdec)) HT0)
       as (P1 & T2 & R1 & s1 & D2 & n2 & S2 & E2 & HK2 & Hn & Hinv & Hs1 & Hs2 & Hcov).
-    rewrite E2 in E. inversion E; subst P1 T2 R1 s1 D2 n2. clear E.
+    rewrite E2 in E'. inversion E'; subst P1 T2 R1 s1 D2 n2. clear E'.
     exists S2. fin5.
     + exact HK2.
     + exact Hn.

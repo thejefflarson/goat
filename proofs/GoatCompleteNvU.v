@@ -228,6 +228,50 @@ Qed.
 
 (* ---- the row rewrite ---- *)
 
+Lemma RS_after_bool_sub : forall D r ps R0 n, nvr R0 ->
+  RS (match bind_row D r R0 n with
+      | Some (s, D', n') => Some (scomp s (bool_sub ps), D', n')
+      | None => None
+      end).
+Proof.
+  intros D r ps R0 n H.
+  pose proof (RS_bind_row D r R0 n H) as H0.
+  destruct (bind_row D r R0 n) as [[[s D'] n']|]; [ | exact I ].
+  exact (NvS_scomp _ _ H0 (NvS_bool_sub _)).
+Qed.
+
+Lemma RS_bind_rowD : forall D r R n, nvr R -> RS (bind_rowD D r R n).
+Proof.
+  intros D r R n HR. unfold bind_rowD.
+  destruct (bind_row D r R n) as [x|] eqn:E.
+  - rewrite <- E. exact (RS_bind_row D r R n HR).
+  - unfold bind_row_nf.
+    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (abs_vars (drk D r) R)); [ | exact I ].
+    assert (HR0 : nvr (nfR D (apR (bool_sub (abs_vars (drk D r) R)) R)))
+      by exact (proj2 (nf_nv D) _ (nv_apR _ _ (NvS_bool_sub _) HR)).
+    remember (nfR D (apR (bool_sub (abs_vars (drk D r) R)) R)) as R0 eqn:EN. clear EN.
+    destruct R0 as [| q | l T R' | l P T R'].
+    + exact (RS_after_bool_sub D r _ _ n HR0).
+    + destruct (Atom.eq_dec q r) as [->|Hne]; [ exact (NvS_bool_sub _) | exact (RS_after_bool_sub D r _ _ n HR0) ].
+    + exact (RS_after_bool_sub D r _ _ n HR0).
+    + exact (RS_after_bool_sub D r _ _ n HR0).
+Qed.
+
+Lemma RS_bind_propD : forall D a T n, nv T -> RS (bind_propD D a T n).
+Proof.
+  intros D a T n HT. unfold bind_propD.
+  destruct (bind_prop D a T n) as [x|] eqn:E.
+  - rewrite <- E. exact (RS_bind_prop D a T n HT).
+  - unfold bind_prop_nf. destruct T as [| | | | | A B | R | b | i | B1 | w A1]; try exact I.
+    destruct (in_dec Atom.eq_dec a (occ_pres a R)); [ exact I | ].
+    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (occ_pres a R)); [ | exact I ].
+    pose proof (RS_bind_prop D a (nfT D (apT (bool_sub (occ_pres a R)) (typ_Record R))) n
+                  (proj1 (nf_nv D) _ (nv_apT _ _ (NvS_bool_sub _) HT))) as H.
+    destruct (bind_prop D a (nfT D (apT (bool_sub (occ_pres a R)) (typ_Record R))) n)
+      as [[[s D'] n']|]; [ | exact I ].
+    exact (NvS_scomp _ _ H (NvS_bool_sub _)).
+Qed.
+
 Lemma rewrite_row_nv : forall l av D R n P' T' R' s0 D0 n1,
   nvr R -> rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) ->
   nv T' /\ forall sp, NvS sp -> apT sp P' = typ_Unit -> NvS (scomp sp s0) /\ nvr (apR sp R').
@@ -235,7 +279,7 @@ Proof.
   intros l av D R. revert D. induction R as [ | r | l' T R IH | l' P T R IH ]; intros D n P' T' R' s0 D0 n1 HR E.
   - cbn [rewrite_row] in E. injection E as <- <- <- <- <- <-.
     refine (conj I (fun sp Hsp Hu => _)). discriminate Hu.
-  - cbn [rewrite_row] in E. destruct (AtomSetImpl.mem r av); [ discriminate E | ].
+  - cbn [rewrite_row] in E. destruct (AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l)); [ discriminate E | ].
     destruct (rk_lacks (drk D r) l).
     + injection E as <- <- <- <- <- <-.
       refine (conj I (fun sp Hsp Hu => _)). discriminate Hu.
@@ -292,6 +336,12 @@ Proof.
   - cbn [forced] in H. discriminate H.
 Qed.
 
+Lemma bind_propD_unit_eq : forall D a n, bind_propD D a typ_Unit n = bind_prop D a typ_Unit n.
+Proof.
+  intros D a n. unfold bind_propD.
+  destruct (bind_prop D a typ_Unit n) as [x|]; reflexivity.
+Qed.
+
 (* The presence of the rewritten entry, unified with [Unit], is [Unit] under the unifier's result. *)
 Lemma unify_pres_unit : forall P', (P' = typ_Bool \/ P' = typ_Unit \/ exists p, P' = typ_Var p) ->
   (forall f D n sp D' n', unify_t f D typ_Unit P' n = Some (sp, D', n') -> apT sp P' = typ_Unit) /\
@@ -302,7 +352,7 @@ Proof.
   - injection H as <- _ _. reflexivity.
   - injection H as <- _ _. reflexivity.
   - exact (bind_prop_unit _ _ _ _ _ _ H).
-  - exact (bind_prop_unit _ _ _ _ _ _ H).
+  - rewrite bind_propD_unit_eq in H. exact (bind_prop_unit _ _ _ _ _ _ H).
 Qed.
 
 Lemma rewrite_row_pres : forall l av D R n P' T' R' s0 D0 n1,
@@ -311,7 +361,7 @@ Lemma rewrite_row_pres : forall l av D R n P' T' R' s0 D0 n1,
 Proof.
   intros l av D R. revert D. induction R as [ | r | l' T R IH | l' P T R IH ]; intros D n P' T' R' s0 D0 n1 HR E.
   - cbn [rewrite_row] in E. injection E as <- _ _ _ _ _. left. reflexivity.
-  - cbn [rewrite_row] in E. destruct (AtomSetImpl.mem r av); [ discriminate E | ].
+  - cbn [rewrite_row] in E. destruct (AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l)); [ discriminate E | ].
     destruct (rk_lacks (drk D r) l); injection E as <- _ _ _ _ _.
     + left. reflexivity.
     + right. right. exists (ea n). reflexivity.
@@ -460,8 +510,8 @@ Proof.
       destruct T1 as [ | | | | | A B | R | a | i | B | w A ]; destruct T2 as [ | | | | | A' B' | R' | b | j | B' | w' A' ].
       all: try exact I.
       all: try exact NvS_sid.
-      all: try exact (RS_bind_prop _ _ _ _ H2).
-      all: try exact (RS_bind_prop _ _ _ _ H1).
+      all: try exact (RS_bind_propD _ _ _ _ H2).
+      all: try exact (RS_bind_propD _ _ _ _ H1).
       * destruct H1 as [HA HB], H2 as [HA' HB'].
         pose proof (ITD D A A' n HA HA') as H0.
         destruct (unify_tD f D A A' n) as [[[s1 D1] n1]|] eqn:E1; [ | exact I ]. cbn in H0.
@@ -478,10 +528,10 @@ Proof.
         cbn [row_head].
       all: try exact I.
       all: try exact NvS_sid.
-      all: try exact (RS_bind_row _ _ _ _ H2).
-      all: try exact (RS_bind_row _ _ _ _ H1).
+      all: try exact (RS_bind_rowD _ _ _ _ H2).
+      all: try exact (RS_bind_rowD _ _ _ _ H1).
       1: exact (IRD D _ _ n H2 H1).
-      1: (destruct (Atom.eq_dec r s); [ exact NvS_sid | exact (RS_bind_row D r (row_Var s) n I) ]).
+      1: (destruct (Atom.eq_dec r s); [ exact NvS_sid | exact (RS_bind_rowD D r (row_Var s) n I) ]).
       1-3: eapply (arm_rD_core f D _ l1 T1 R1' _ n ITD IRD (proj1 H1) (proj2 H1) H2).
       1-3: (destruct H1 as (-> & HT1 & H1'); eapply (arm_rD_core f D _ l1 T1 R1' _ n ITD IRD HT1 H1' H2)).
 Qed.
