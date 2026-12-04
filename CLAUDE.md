@@ -29,10 +29,10 @@ wrong state unrepresentable *before* you reach for a comment.
   plus `cargo test --doc` (nextest skips doctests); locally prefer
   `cargo nextest run` — it runs test binaries in parallel and is several times
   faster than `cargo test`, which still works. Config is `.config/nextest.toml`.
-  `coq` and `proof-gate` are required too (ADR 0037). `verus` (path-filtered to
-  `unify/**`, `proofs/verus/**` and `Cargo.lock`; it reports success on other
-  PRs) is to be required once the owner adds it to branch protection; a change
-  to `unify/**` needs it green.
+  `coq`, `proof-gate` and `verus` are required too (ADR 0037, ADR 0044).
+  `verus` reports on every PR and verifies only when `unify/**`,
+  `proofs/verus/**` or `Cargo.lock` changed; a change to `unify/**` needs it
+  green.
 - **Proof-gate waiver.** Agents MAY apply the `no-semantics-change` label
   themselves (owner-authorized, 2026-11-14) when a PR touches a gated file but
   changes no typing rule, grammar or evaluation semantics, for example a
