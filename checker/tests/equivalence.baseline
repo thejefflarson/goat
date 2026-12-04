@@ -125,7 +125,8 @@ error user:15..19 Other: `x` is a `Number` in the record being copied, and `{...
 error user:40..45 Other: type mismatch: expected `Number`, found `String`
 
 == checker/tests/equivalence/reject_034.goat
-error user:31..32 Other: this record would have to contain itself, which can't be built
+let k: ({…}) -> {next: {…}, …}
+type {next: {a: Number}, a: Number}
 
 == checker/tests/equivalence/reject_035.goat
 let step: ({moved: …}) -> a

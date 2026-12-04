@@ -3274,18 +3274,8 @@ impl Inferer {
                     if let Row::Var(r) = &rest {
                         self.u.store.set_row_kinds(*r, kinds);
                     }
-                    // Through unify, not a bare bind: `{...s, next: s}` puts
-                    // `s`'s own row variable in the field, which needs a knot.
-                    // A field that mentions its own record's row would need a
-                    // knot the moment the entry exists, not when it turns out
-                    // present.
-                    let field = if self.u.occurs_deep(v, &ty) {
-                        ty.clone()
-                    } else {
-                        let field = self.u.fresh();
-                        self.hold(label, pres, &field, &ty, &rest, span, copied);
-                        field
-                    };
+                    let field = self.u.fresh();
+                    self.hold(label, pres, &field, &ty, &rest, span, copied);
                     let maybe = Row::Maybe {
                         label: label.to_string(),
                         pres,
@@ -3470,9 +3460,33 @@ impl Inferer {
             held.into_iter().partition(|h| self.env_mentions(h.pres));
         self.u.held = kept;
         for h in free {
-            self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied);
+            if self.must_be_absent(&h) {
+                self.decide_absent(&h);
+            } else {
+                self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied);
+            }
         }
         self.sweep_held();
+    }
+
+    /// An entry whose field would have to be a type that holds the entry
+    /// itself can only be absent, and it may be: its row ends in a variable
+    /// that lacks the label.
+    fn must_be_absent(&self, h: &Held) -> bool {
+        let Ty::Var(field) = self.u.resolve(&h.field) else {
+            return false;
+        };
+        self.u.occurs_deep(field, &h.value) && self.u.row_lacks(&h.rest, &h.label)
+    }
+
+    fn decide_absent(&mut self, h: &Held) {
+        let (a, b) = (self.u.shown(&h.field), self.u.shown(&h.value));
+        self.u.forced_absent.push(ForcedAbsent {
+            label: h.label.clone(),
+            span: h.span,
+            why: Forced::Clash { a, b },
+        });
+        self.u.store.bind_ty(h.pres, Rc::new(ABSENT));
     }
 
     /// `record` minus `labels`: the record must have each, and the result is

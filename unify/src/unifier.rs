@@ -1329,7 +1329,7 @@ impl Unifier {
             (Row::Var(v), other) | (other, Row::Var(v)) => {
                 if self.row_kinds.contains_key(v) || self.lacks.contains_key(v) {
                     stats::Escape::VarConstrained
-                } else if matches!(other, Row::Maybe { .. }) {
+                } else if !matches!(other, Row::Var(_) | Row::Empty) {
                     stats::Escape::Presence
                 } else {
                     stats::Escape::VarOccurs
@@ -1572,15 +1572,24 @@ impl Unifier {
             (Row::Empty, Row::Empty) => {}
             (Row::Var(x), Row::Var(y)) if x == y => {}
             (Row::Var(x), other) | (other, Row::Var(x)) => {
-                if let Some(banned) = self.lacks.get(x).cloned()
-                    && let Some(label) = self.lack(other, &banned)
-                {
-                    let failure = UnifyFailure::HiddenLabel {
-                        forced: self.forced_absent.iter().position(|f| f.label == label),
-                        label,
-                    };
-                    self.raise(span, failure);
+                let mut settled = None;
+                if let Some(banned) = self.lacks.get(x).cloned() {
+                    if let Some(label) = self.lack(other, &banned) {
+                        let failure = UnifyFailure::HiddenLabel {
+                            forced: self.forced_absent.iter().position(|f| f.label == label),
+                            label,
+                        };
+                        self.raise(span, failure);
+                    }
+                    // `lack` made entries absent, so they are no part of the row bound.
+                    if !matches!(other, Row::Var(_) | Row::Empty) {
+                        settled = Some(self.resolve_spine(other));
+                    }
                 }
+                if matches!(&settled, Some(Row::Var(y)) if y == x) {
+                    return;
+                }
+                let other = settled.as_ref().unwrap_or(other);
                 if self.spend_on_row(other, &Budget::for_unfolding()).is_none() {
                     self.report_too_complex(span);
                     return;
@@ -1814,8 +1823,14 @@ impl Unifier {
                         seen.row_vars.insert(*v) && self.occurs_in_row(var, bound, seen)
                     })
             }
-            Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. } => {
+            Row::Extend { field, rest, .. } => {
                 self.occurs_in(var, field, seen) || self.occurs_in_row(var, rest, seen)
+            }
+            Row::Maybe {
+                pres, field, rest, ..
+            } => {
+                (self.resolve(&Ty::Var(*pres)) != ABSENT && self.occurs_in(var, field, seen))
+                    || self.occurs_in_row(var, rest, seen)
             }
         }
     }

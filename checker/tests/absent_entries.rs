@@ -3,10 +3,9 @@
 //! `bind_prop_blocks_absent`, `field_blocks_absent`). In each, a presence
 //! variable ends up absent and the entry drops out of its row.
 //!
-//! The ignored tests are programs the typing rules derive (the presence is
-//! `Bool`, the entry drops, and the occurrence it carried is gone) and the
-//! checker refuses: its occurs check on a row variable reads an entry whose
-//! presence it has just bound absent. They state the verdict the rules give.
+//! The programs the typing rules derive (the presence is `Bool`, the entry
+//! drops, and the occurrence it carried is gone). An occurs check ignores an
+//! entry whose presence is settled absent, so the checker accepts them.
 
 use goat_checker::check_with_prelude;
 
@@ -39,23 +38,44 @@ fn field_types_held_until_the_presences_settle_give_one_verdict_in_either_order(
 }
 
 #[test]
-#[ignore = "a row variable bound to a row it ends behind an entry made absent is refused as a cycle"]
 fn a_row_variable_meets_a_row_it_ends_behind_an_absent_entry() {
     let source =
         "f = program(u) do a = {...u, l0: 1}\n {l0, ...r} = a\n if true then u else r done done\nf";
     assert!(checks(source));
+    let mirror =
+        "f = program(u) do a = {...u, l0: 1}\n {l0, ...r} = a\n if true then r else u done done\nf";
+    assert!(checks(mirror));
 }
 
 #[test]
-#[ignore = "two rows with one tail and an entry each, both made absent, are refused as a cycle"]
 fn two_rows_with_one_tail_and_an_open_entry_each() {
     let source = "f = program(u, w) do a = {...u, l0: 1}\n b = {...w, l1: 1}\n {l0, ...ra} = a\n {l1, ...rb} = b\n c = if true then ra else rb done\n d = if true then u else w done\n d done\nf";
     assert!(checks(source));
 }
 
 #[test]
-#[ignore = "a record that holds its own base behind an entry made absent is refused as a cycle"]
 fn a_spread_that_stores_its_base_where_the_base_has_no_such_field() {
     let source = "k = program(s) do {...s, next: s} done\nk({a: 1})";
     assert!(checks(source));
+}
+
+#[test]
+fn two_rows_with_one_tail_give_one_verdict_in_either_statement_order() {
+    let program = |first: &str, second: &str| {
+        format!(
+            "f = program(u, w) do a = {{...u, l0: 1}}\n b = {{...w, l1: 1}}\n {{l0, ...ra}} = a\n {{l1, ...rb}} = b\n {first}\n {second}\n d done\nf"
+        )
+    };
+    let join_tails = "c = if true then ra else rb done";
+    let join_bases = "d = if true then u else w done";
+    assert!(checks(&program(join_tails, join_bases)));
+    assert!(checks(&program(join_bases, join_tails)));
+}
+
+#[test]
+fn a_spread_that_stores_its_base_is_refused_only_when_the_field_is_present() {
+    assert!(checks("k = program(s) do {...s, next: s} done\nk({a: 1})"));
+    assert!(!checks(
+        "k = program(s) do {...s, next: s} done\nk({a: 1, next: 2})"
+    ));
 }
