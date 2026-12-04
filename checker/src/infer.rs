@@ -1102,6 +1102,9 @@ impl Inferer {
             Forced::Clash { a, b } => format!(
                 "`{label}` is a `{a}` in one record and a `{b}` in the other, so neither can have it"
             ),
+            Forced::Cycle => {
+                "this record would have to contain itself, which can't be built".to_string()
+            }
             Forced::Violation {
                 violation,
                 whole,
@@ -3480,11 +3483,10 @@ impl Inferer {
     }
 
     fn decide_absent(&mut self, h: &Held) {
-        let (a, b) = (self.u.shown(&h.field), self.u.shown(&h.value));
         self.u.forced_absent.push(ForcedAbsent {
             label: h.label.clone(),
             span: h.span,
-            why: Forced::Clash { a, b },
+            why: Forced::Cycle,
         });
         self.u.store.bind_ty(h.pres, Rc::new(ABSENT));
     }

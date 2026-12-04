@@ -132,5 +132,14 @@ fn a_spread_that_stores_a_base_without_the_field_nests_it() {
 #[test]
 fn a_spread_that_stores_a_base_holding_the_field_is_refused() {
     let message = first_error("k = program(s) do {...s, next: s} done\nk({a: 1, next: 2})");
-    assert!(message.contains("`next`"), "{message}");
+    assert!(message.contains("contain itself"), "{message}");
+}
+
+#[test]
+fn a_present_field_that_holds_its_record_says_so() {
+    let message = first_error("k = program(s) do {...s, next: s} done\nk({a: 1, next: 2})");
+    assert_eq!(
+        message,
+        "this record would have to contain itself, which can't be built"
+    );
 }

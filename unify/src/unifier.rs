@@ -864,6 +864,8 @@ pub struct ForcedAbsent {
 pub enum Forced {
     /// Two entries of the label whose field types have different heads.
     Clash { a: Ty, b: Ty },
+    /// The field would hold the record it sits in.
+    Cycle,
     /// A constraint on the record: the error it would have raised had the
     /// field been present.
     Violation {
