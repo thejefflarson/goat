@@ -260,39 +260,37 @@ Proof.
   exists l, c. reflexivity.
 Qed.
 
-(* A parameter is a name or a record pattern; the fragment reads only names. *)
-Definition not_pattern (t : tree) : Prop := forall c, t <> Node R_record_pattern c.
-
+(* A parameter is a name, a list pattern or a record pattern. *)
 Lemma shape_param_head : forall ts,
-  gen (E_rule R__param) ts -> Forall not_pattern ts ->
+  gen (E_rule R__param) ts ->
   (exists x, ts = [ident x])
-  \/ (exists ps, ts = [Node R_list_pattern ps] /\ gen (body R_list_pattern) ps).
+  \/ (exists ps, ts = [Node R_list_pattern ps] /\ gen (body R_list_pattern) ps)
+  \/ (exists ps, ts = [Node R_record_pattern ps] /\ gen (body R_record_pattern) ps).
 Proof.
-  intros ts Hx Hplain.
+  intros ts Hx.
   pose proof (gen_splice_inv Hx eq_refl) as Halt. simpl in Halt.
   destruct (gen_alt_inv Halt) as [Hrec | Hrest].
-  - exfalso. destruct (gen_node_of Hrec eq_refl) as (c & -> & _).
-    inversion Hplain as [| ? ? Hc _]; subst. exact (Hc c eq_refl).
+  - destruct (gen_node_of Hrec eq_refl) as (ps & -> & Hb).
+    right. right. exists ps. split; [ reflexivity | exact Hb ].
   - destruct (gen_alt_inv Hrest) as [Hlist | Hname].
     + destruct (gen_node_of Hlist eq_refl) as (ps & -> & Hb).
-      right. exists ps. split; [ reflexivity | exact Hb ].
+      right. left. exists ps. split; [ reflexivity | exact Hb ].
     + left. exact (gen_ident _ Hname).
 Qed.
 
 Lemma shape_params_head : forall cs,
-  gen (body R_params) cs -> Forall not_pattern cs ->
+  gen (body R_params) cs ->
   exists h tail,
     cs = h ++ tail
     /\ ((exists x, h = [ident x])
-        \/ (exists ps, h = [Node R_list_pattern ps] /\ gen (body R_list_pattern) ps))
-    /\ gen (E_star (E_seq (E_term (T_text ",")) (E_rule R__param))) tail
-    /\ Forall not_pattern tail.
+        \/ (exists ps, h = [Node R_list_pattern ps] /\ gen (body R_list_pattern) ps)
+        \/ (exists ps, h = [Node R_record_pattern ps] /\ gen (body R_record_pattern) ps))
+    /\ gen (E_star (E_seq (E_term (T_text ",")) (E_rule R__param))) tail.
 Proof.
-  intros cs H Hplain. simpl in H.
+  intros cs H. simpl in H.
   split_seq H as (tsx & tail & -> & Hx & Htail).
-  apply Forall_app in Hplain as [Hplainx Hplaint].
   exists tsx, tail. split; [ reflexivity | ].
-  split; [ exact (shape_param_head _ Hx Hplainx) | split; assumption ].
+  split; [ exact (shape_param_head _ Hx) | exact Htail ].
 Qed.
 
 Lemma shape_arguments : forall cs,
@@ -1154,29 +1152,36 @@ Definition arms_all (p : tree -> bool) (cs : list tree) : Prop :=
 Definition arms_agree (cs : list tree) : Prop :=
   arms_all is_tag_arm cs \/ arms_all is_lit_arm cs \/ arms_all is_list_arm cs.
 
-(* What the model reads of a match beyond that: it has an arm, and literal arms
-   have an else (the fragment has no bool match that omits it). *)
-Definition match_read (cs : list tree) : Prop :=
-  has R_arm cs /\ (arms_all is_lit_arm cs -> In (sym "else") cs).
+(* What the model reads of a match beyond that: it has an arm. *)
+Definition match_read (cs : list tree) : Prop := has R_arm cs.
 
-Definition match_ok (cs : list tree) : Prop :=
-  has R_arm cs /\
-  (arms_all is_tag_arm cs
-   \/ (arms_all is_lit_arm cs /\ In (sym "else") cs)
-   \/ arms_all is_list_arm cs).
+Definition is_else (t : tree) : bool :=
+  match t with Leaf (TSym w) => String.eqb w "else" | _ => false end.
 
-Lemma match_ok_of : forall cs, arms_agree cs -> match_read cs -> match_ok cs.
+(* Literal arms with no `else` that do not cover `true` and `false`: lowering
+   reports that the match needs an `else`. *)
+Definition lit_open (cs : list tree) : bool :=
+  forallb (fun t => negb (is_arm_node t) || is_lit_arm t) cs
+  && existsb is_arm_node cs
+  && negb (existsb is_else cs)
+  && negb (bool_cover cs).
+
+Lemma lit_open_cover : forall cs,
+  arms_all is_lit_arm cs -> existsb is_arm_node cs = true -> existsb is_else cs = false ->
+  lit_open cs = false -> bool_cover cs = true.
 Proof.
-  intros cs [Htag | [Hlit | Hlist]] [Harm Helse]; split; try exact Harm.
-  - left. exact Htag.
-  - right; left. split; [ exact Hlit | exact (Helse Hlit) ].
-  - right; right. exact Hlist.
+  intros cs Hlit Harm Helse Hopen.
+  assert (Hall : forallb (fun t => negb (is_arm_node t) || is_lit_arm t) cs = true).
+  { rewrite forallb_forall. intros t Ht.
+    unfold arms_all in Hlit. rewrite Forall_forall in Hlit.
+    specialize (Hlit t Ht).
+    destruct (is_arm_node t); simpl; [ exact (Hlit eq_refl) | reflexivity ]. }
+  unfold lit_open in Hopen. rewrite Hall, Harm, Helse in Hopen. simpl in Hopen.
+  destruct (bool_cover cs); [ reflexivity | discriminate Hopen ].
 Qed.
 
 Definition complete_node (r : rule) (cs : list tree) : Prop :=
   match r with
-  | R_params => Forall not_pattern cs
-  | R_tag_decl => Forall (case_ok (decl_group cs)) cs
   | R_match_expr => match_read cs
   | _ => True
   end.
@@ -1187,17 +1192,21 @@ Inductive Complete : tree -> Prop :=
       complete_node r cs -> Forall Complete cs -> Complete (Node r cs).
 
 (* The shapes of a parse tree that lowering reports as a diagnostic, so that
-   no term is denoted: a record whose spread is not first, or has a second, and
-   a match whose arms mix tag, literal and list patterns. *)
+   no term is denoted: a record whose spread is not first, or has a second, a
+   match whose arms mix tag, literal and list patterns, a match on literals that
+   needs an `else`, and a tag payload that names no type. *)
 Inductive Reject : tree -> Prop :=
   | Rj_spread : forall cs, ~ spread_first cs -> Reject (Node R_record cs)
   | Rj_match : forall cs, ~ arms_agree cs -> Reject (Node R_match_expr cs)
+  | Rj_lit : forall cs, lit_open cs = true -> Reject (Node R_match_expr cs)
+  | Rj_decl : forall cs, ~ Forall (case_ok (decl_group cs)) cs -> Reject (Node R_tag_decl cs)
   | Rj_child : forall r cs c, In c cs -> Reject c -> Reject (Node r cs).
 
 Definition accepted_node (r : rule) (cs : list tree) : Prop :=
   match r with
   | R_record => spread_first cs
-  | R_match_expr => arms_agree cs
+  | R_match_expr => arms_agree cs /\ lit_open cs = false
+  | R_tag_decl => Forall (case_ok (decl_group cs)) cs
   | _ => True
   end.
 
@@ -1375,30 +1384,79 @@ Proof.
     + specialize (IH Hx). fsetdec.
 Qed.
 
-Lemma den_lps_rename : forall seen ps prms, Den_lps seen ps prms ->
-  forall ns, length ns = length (lp_sources prms) ->
-  exists prms', Den_lps seen ps prms' /\ lp_sources prms' = ns
-                /\ lp_names prms' = lp_names prms /\ lp_longest prms' = lp_longest prms.
+Lemma has_list_name : forall x l, has_list (LP_name x :: l) = has_list l.
+Proof. reflexivity. Qed.
+
+Lemma has_list_rec : forall t xs ro l, has_list (LP_rec t xs ro :: l) = has_list l.
+Proof. reflexivity. Qed.
+
+Lemma has_list_list : forall t xs ro l, has_list (LP_list t xs ro :: l) = true.
+Proof. reflexivity. Qed.
+
+Lemma has_rec_name : forall x l, has_rec (LP_name x :: l) = has_rec l.
+Proof. reflexivity. Qed.
+
+Lemma has_rec_list : forall t xs ro l, has_rec (LP_list t xs ro :: l) = has_rec l.
+Proof. reflexivity. Qed.
+
+Lemma has_rec_rec : forall t xs ro l, has_rec (LP_rec t xs ro :: l) = true.
+Proof. reflexivity. Qed.
+
+Lemma den_prms_names : forall `{TT : TagTable} var_of tbl ps prms, Den_prms ps prms ->
+  has_list prms = false -> has_rec prms = false ->
+  exists xs, Den_params var_of tbl ps xs.
 Proof.
-  intros seen ps prms H. induction H; intros ns Hlen; simpl in Hlen.
+  intros TT var_of tbl ps prms H. induction H; intros Hl Hr.
+  - exists [x]. apply DPa_one.
+  - rewrite has_list_list in Hl. discriminate Hl.
+  - rewrite has_rec_rec in Hr. discriminate Hr.
+  - rewrite has_list_name in Hl. rewrite has_rec_name in Hr.
+    destruct (IHDen_prms Hl Hr) as (xs & Hxs). exists (x :: xs). apply DPa_more. exact Hxs.
+  - rewrite has_list_list in Hl. discriminate Hl.
+  - rewrite has_rec_rec in Hr. discriminate Hr.
+Qed.
+
+Lemma den_prms_rename : forall ps prms, Den_prms ps prms ->
+  forall ns, length ns = length (lp_sources prms) ->
+  exists prms', Den_prms ps prms' /\ lp_sources prms' = ns
+                /\ lp_names prms' = lp_names prms /\ lp_longest prms' = lp_longest prms
+                /\ has_list prms' = has_list prms /\ has_rec prms' = has_rec prms.
+Proof.
+  intros ps prms H. induction H; intros ns Hlen; simpl in Hlen.
   - destruct ns; [ | simpl in Hlen; discriminate ].
-    exists [LP_name x]. repeat split. apply DLPS_name_last.
+    exists [LP_name x]. repeat split. apply DPm_name_last.
   - destruct ns as [| s' [| ? ?]]; simpl in Hlen; try discriminate.
-    exists [LP_list s' xs ro]. repeat split. apply DLPS_list_last. assumption.
-  - destruct (IHDen_lps ns Hlen) as (prms' & Hd & Hsrc & Hnames & Hlong).
+    exists [LP_list s' xs ro]. repeat split. apply DPm_list_last. assumption.
+  - destruct ns as [| s' [| ? ?]]; simpl in Hlen; try discriminate.
+    exists [LP_rec s' xs ro]. repeat split. apply DPm_rec_last. assumption.
+  - destruct (IHDen_prms ns Hlen) as (prms' & Hd & Hsrc & Hnames & Hlong & Hl & Hr).
     exists (LP_name x :: prms').
-    split; [ apply DLPS_name_more; exact Hd | ].
+    split; [ apply DPm_name_more; exact Hd | ].
     split; [ simpl; exact Hsrc | ].
     split; [ simpl; rewrite Hnames; reflexivity | ].
-    simpl. exact Hlong.
+    split; [ simpl; exact Hlong | ].
+    split; [ rewrite has_list_name, has_list_name; exact Hl | ].
+    rewrite has_rec_name, has_rec_name. exact Hr.
   - destruct ns as [| s' ns]; [ simpl in Hlen; discriminate | ].
     simpl in Hlen. injection Hlen as Hlen.
-    destruct (IHDen_lps ns Hlen) as (prms' & Hd & Hsrc & Hnames & Hlong).
+    destruct (IHDen_prms ns Hlen) as (prms' & Hd & Hsrc & Hnames & Hlong & Hl & Hr).
     exists (LP_list s' xs ro :: prms').
-    split; [ apply DLPS_list_more; assumption | ].
+    split; [ apply DPm_list_more; assumption | ].
     split; [ simpl; rewrite Hsrc; reflexivity | ].
     split; [ simpl; rewrite Hnames; reflexivity | ].
-    simpl. rewrite Hlong. reflexivity.
+    split; [ simpl; rewrite Hlong; reflexivity | ].
+    split; [ rewrite has_list_list, has_list_list; reflexivity | ].
+    rewrite has_rec_list, has_rec_list. exact Hr.
+  - destruct ns as [| s' ns]; [ simpl in Hlen; discriminate | ].
+    simpl in Hlen. injection Hlen as Hlen.
+    destruct (IHDen_prms ns Hlen) as (prms' & Hd & Hsrc & Hnames & Hlong & Hl & Hr).
+    exists (LP_rec s' xs ro :: prms').
+    split; [ apply DPm_rec_more; assumption | ].
+    split; [ simpl; rewrite Hsrc; reflexivity | ].
+    split; [ simpl; rewrite Hnames; reflexivity | ].
+    split; [ simpl; exact Hlong | ].
+    split; [ rewrite has_list_rec, has_list_rec; exact Hl | ].
+    rewrite has_rec_rec, has_rec_rec. reflexivity.
 Qed.
 
 Section Totality.
@@ -1443,8 +1501,9 @@ Section Totality.
                  /\ Den_args var_of tbl args es
         | R_arguments => exists es, Den_args var_of tbl cs es
         | R_params =>
-            (exists xs, Den_params var_of tbl cs xs)
-            \/ (list_tags_in tags /\ exists prms, Den_lps false cs prms)
+            exists prms, Den_prms cs prms /\ (has_list prms = true -> list_tags_in tags)
+        | R_record_pattern =>
+            exists ps xs ro, cs = sym "{" :: ps /\ Den_pat_start ps xs ro
         | _ => True
         end
     end.
@@ -1914,57 +1973,65 @@ Section Totality.
 
   Definition param_head (h : list tree) : Prop :=
     (exists x, h = [ident x])
-    \/ (exists ps xs ro, h = [Node R_list_pattern ps] /\ Den_lpat ps xs ro /\ list_tags_in tags).
+    \/ (exists ps xs ro, h = [Node R_list_pattern ps] /\ Den_lpat ps xs ro /\ list_tags_in tags)
+    \/ (exists ps xs ro, h = [Node R_record_pattern (sym "{" :: ps)] /\ Den_pat_start ps xs ro).
 
-  Definition params_read (seen : bool) (ps : list tree) : Prop :=
-    (seen = false /\ exists xs, Den_params var_of tbl ps xs)
-    \/ (list_tags_in tags /\ exists prms, Den_lps seen ps prms).
+  Definition params_read (ps : list tree) : Prop :=
+    exists prms, Den_prms ps prms /\ (has_list prms = true -> list_tags_in tags).
+
+  Lemma param_head_of : forall t,
+    ((exists x, t = [ident x])
+     \/ (exists ps, t = [Node R_list_pattern ps] /\ gen (body R_list_pattern) ps)
+     \/ (exists ps, t = [Node R_record_pattern ps] /\ gen (body R_record_pattern) ps)) ->
+    Forall TotKind t -> param_head t.
+  Proof.
+    intros t [(x & ->) | [(ps & -> & _) | (ps & -> & _)]] Hk.
+    - left. exists x. reflexivity.
+    - right. left. inversion Hk as [| ? ? Hk1 _]; subst. simpl in Hk1.
+      destruct Hk1 as [Hlt (xs & ro & Hp)]. exists ps, xs, ro.
+      split; [ reflexivity | split; assumption ].
+    - right. right. inversion Hk as [| ? ? Hk1 _]; subst. simpl in Hk1.
+      destruct Hk1 as (ps' & xs & ro & Hc & Hp). subst ps.
+      exists ps', xs, ro. split; [ reflexivity | exact Hp ].
+  Qed.
 
   Lemma params_total : forall tail,
     gen (E_star (E_seq (E_term (T_text ",")) (E_rule R__param))) tail ->
-    Forall not_pattern tail -> Forall (TotKind) tail ->
-    forall h seen, param_head h -> (seen = true -> list_tags_in tags) ->
-    params_read seen (h ++ tail).
+    Forall TotKind tail ->
+    forall h, param_head h -> params_read (h ++ tail).
   Proof.
     intros tail H.
     apply (gen_star_ind (E_seq (E_term (T_text ",")) (E_rule R__param))
-             (fun tail => Forall not_pattern tail -> Forall (TotKind) tail ->
-                forall h seen, param_head h -> (seen = true -> list_tags_in tags) ->
-                params_read seen (h ++ tail)));
+             (fun tail => Forall TotKind tail ->
+                forall h, param_head h -> params_read (h ++ tail)));
       [ | | exact H ].
-    - intros _ _ h seen [(x & ->) | (ps & xs & ro & -> & Hp & Hlt)] Hseen;
+    - intros _ h [(x & ->) | [(ps & xs & ro & -> & Hp & Hlt) | (ps & xs & ro & -> & Hp)]];
         unfold params_read; rewrite app_nil_r.
-      + destruct seen.
-        * right. split; [ exact (Hseen eq_refl) | ].
-          exists [LP_name x]. apply DLPS_name_last.
-        * left. split; [ reflexivity | exists [x]; apply DPa_one ].
-      + right. split; [ exact Hlt | ].
-        exists [LP_list dummy_atom xs ro]. apply DLPS_list_last. exact Hp.
-    - intros ts1 ts2 Hstep IH Hplain Hkids h seen Hh Hseen.
-      apply Forall_app in Hplain as [Hplain1 Hplain2].
+      + exists [LP_name x]. split; [ apply DPm_name_last | intros Hf; discriminate Hf ].
+      + exists [LP_list dummy_atom xs ro].
+        split; [ apply DPm_list_last; exact Hp | intros _; exact Hlt ].
+      + exists [LP_rec dummy_atom xs ro].
+        split; [ apply DPm_rec_last; exact Hp | intros Hf; discriminate Hf ].
+    - intros ts1 ts2 Hstep IH Hkids h Hh.
       apply Forall_app in Hkids as [Hkids1 Hkids2].
       split_seq Hstep as (tscomma & tsparam & -> & Hcomma & Hparam).
       text_inv Hcomma. subst.
-      inversion Hplain1 as [| ? ? _ Hplainp]; subst.
       inversion Hkids1 as [| ? ? _ Hkidsp]; subst.
-      assert (Hhd : param_head tsparam).
-      { destruct (shape_param_head _ Hparam Hplainp) as [(y & ->) | (ps' & -> & Hb')].
-        - left. exists y. reflexivity.
-        - right. inversion Hkidsp as [| ? ? Hk _]; subst. simpl in Hk.
-          destruct Hk as [Hlt (xs & ro & Hp)]. exists ps', xs, ro.
-          split; [ reflexivity | split; assumption ]. }
-      destruct Hh as [(x & ->) | (ps & xs & ro & -> & Hp & Hlt)].
-      + pose proof (IH Hplain2 Hkids2 tsparam seen Hhd Hseen) as Hnext.
-        unfold params_read in *. cbn [app].
-        destruct Hnext as [[Hs (ys & Hys)] | [Hlt (prms & Hprms)]].
-        * left. split; [ exact Hs | exists (x :: ys) ]. apply DPa_more. exact Hys.
-        * right. split; [ exact Hlt | exists (LP_name x :: prms) ].
-          apply DLPS_name_more. exact Hprms.
-      + pose proof (IH Hplain2 Hkids2 tsparam true Hhd (fun _ => Hlt)) as Hnext.
-        unfold params_read in *. cbn [app].
-        destruct Hnext as [[Hs _] | [_ (prms & Hprms)]]; [ discriminate Hs | ].
-        right. split; [ exact Hlt | exists (LP_list dummy_atom xs ro :: prms) ].
-        apply DLPS_list_more; assumption.
+      assert (Hhd : param_head tsparam)
+        by exact (param_head_of _ (shape_param_head _ Hparam) Hkidsp).
+      pose proof (IH Hkids2 tsparam Hhd) as Hnext.
+      destruct Hnext as (prms & Hprms & Hlt).
+      unfold params_read.
+      destruct Hh as [(x & ->) | [(ps & xs & ro & -> & Hp & Hlt0) | (ps & xs & ro & -> & Hp)]];
+        cbn [app].
+      + exists (LP_name x :: prms). split; [ apply DPm_name_more; exact Hprms | ].
+        rewrite has_list_name. exact Hlt.
+      + exists (LP_list dummy_atom xs ro :: prms).
+        split; [ apply DPm_list_more; assumption | ].
+        intros _. exact Hlt0.
+      + exists (LP_rec dummy_atom xs ro :: prms).
+        split; [ apply DPm_rec_more; assumption | ].
+        rewrite has_list_rec. exact Hlt.
   Qed.
 
   Lemma sep_den : forall fin tail,
@@ -2060,6 +2127,29 @@ Proof.
   destruct r2; exact (Fdec _).
 Qed.
 
+Lemma type_ok_dec : forall g t, {type_ok g t} + {~ type_ok g t}.
+Proof.
+  intros g t. unfold type_ok.
+  destruct t as [k | r c]; [ left; exact I | ].
+  destruct r; try (left; exact I).
+  destruct c as [| [k | r' c'] rest]; try (left; exact I).
+  destruct k; try (left; exact I).
+  destruct rest; try (left; exact I).
+  destruct (match g with Some m => String.eqb m s | None => false end) eqn:E.
+  - left. left. reflexivity.
+  - destruct (in_dec string_dec s ["Number"; "Int"; "Bool"; "Unit"; "String"]) as [Hin | Hout].
+    + left. right. exact Hin.
+    + right. intros [H | H]; [ discriminate H | exact (Hout H) ].
+Qed.
+
+Lemma case_ok_dec : forall g t, {case_ok g t} + {~ case_ok g t}.
+Proof.
+  intros g t. unfold case_ok.
+  destruct t as [k | r c]; [ left; exact I | ].
+  destruct r; try (left; exact I).
+  apply Forall_dec. intros x. apply type_ok_dec.
+Qed.
+
 Lemma arms_all_dec : forall p cs, {arms_all p cs} + {~ arms_all p cs}.
 Proof.
   intros p cs. apply Forall_dec. intros t.
@@ -2094,12 +2184,18 @@ Proof.
     destruct Hkids as [(c & Hin & Hr) | Hall].
     + left. exact (Rj_child r cs c Hin Hr).
     + destruct r; try (right; apply Ac_node; [ exact I | exact Hall ]).
-      * destruct (spread_first_dec cs) as [Hs | Hns].
-        -- right. apply Ac_node; [ exact Hs | exact Hall ].
-        -- left. apply Rj_spread. exact Hns.
-      * destruct (arms_agree_dec cs) as [Hs | Hns].
-        -- right. apply Ac_node; [ exact Hs | exact Hall ].
-        -- left. apply Rj_match. exact Hns.
+      all: first
+        [ (destruct (spread_first_dec cs) as [Hs | Hns];
+           [ right; apply Ac_node; [ exact Hs | exact Hall ]
+           | left; apply Rj_spread; exact Hns ])
+        | (destruct (arms_agree_dec cs) as [Hs | Hns];
+           [ destruct (lit_open cs) eqn:Ho;
+             [ left; apply Rj_lit; exact Ho
+             | right; apply Ac_node; [ exact (conj Hs Ho) | exact Hall ] ]
+           | left; apply Rj_match; exact Hns ])
+        | (destruct (Forall_dec (case_ok (decl_group cs)) (case_ok_dec _) cs) as [Hs | Hns];
+           [ right; apply Ac_node; [ exact Hs | exact Hall ]
+           | left; apply Rj_decl; exact Hns ]) ].
 Qed.
 
 Ltac arms_of_one_kind :=
@@ -2132,8 +2228,12 @@ Ltac acc_all :=
   repeat first
     [ apply Forall_nil | apply Forall_cons | apply Ac_leaf | apply Ac_node ];
   simpl; try exact I;
-  try first [ (left; arms_of_one_kind) | (right; left; arms_of_one_kind)
-            | (right; right; arms_of_one_kind) ].
+  try first
+    [ (split; [ first [ (left; arms_of_one_kind) | (right; left; arms_of_one_kind)
+                      | (right; right; arms_of_one_kind) ] | reflexivity ])
+    | (repeat first
+         [ apply Forall_nil | apply Forall_cons | exact I | (left; reflexivity)
+         | (right; simpl; repeat first [ left; reflexivity | right ]) ]) ].
 
 Ltac in_list := simpl; repeat first [ left; reflexivity | right ].
 
@@ -2273,24 +2373,37 @@ Section Steps.
       simpl. exists (unit_arg s body).
       exact (D_function_unit var_of tbl kw bs body s Hbody Hs).
     - inversion Hkps as [| ? ? Hps _]; subst. simpl in Hps.
-      destruct Hps as [(xs & Hxs) | ((w & tge & tgl & HE & HL) & prms & Hprms)].
-      + destruct Hbs as [-> | (cb & ->)].
-        * simpl. exists (curry (List.map var_of xs) e_unit).
-          exact (D_function_empty var_of tbl kw ps xs Hxs).
-        * inversion Hbody; subst. simpl. exists (curry (List.map var_of xs) body).
-          apply D_function; assumption.
-      + destruct (exists_fresh (fv_exp body `union` atoms_of (List.map var_of (lp_names prms)))
-                    (length (lp_sources prms) + 3 * S (lp_longest prms)))
+      destruct Hps as (prms & Hprms & Hlt).
+      destruct (has_list prms) eqn:Hlist.
+      + destruct (Hlt eq_refl) as (w & tge & tgl & HE & HL).
+        destruct (exists_fresh (fv_exp body `union` atoms_of (List.map var_of (lp_names prms)))
+                      (length (lp_sources prms) + 3 * S (lp_longest prms)))
           as (ns & Hlen & Hfresh).
         set (k := length (lp_sources prms)) in *.
-        destruct (den_lps_rename _ _ _ Hprms (firstn k ns)
+        destruct (den_prms_rename _ _ Hprms (firstn k ns)
                     ltac:(rewrite length_firstn; lia))
-          as (prms' & Hprms' & Hsrc & Hnames & Hlong).
+          as (prms' & Hprms' & Hsrc & Hnames & Hlong & Hl' & Hr').
         simpl. eexists.
         apply (D_function_lp var_of tbl kw ps prms' bs body w tge tgl (skipn k ns)
-                 Hprms' Hbody HE HL).
+                 Hprms' (eq_trans Hl' Hlist) Hbody HE HL).
         * rewrite Hsrc, Hnames, firstn_skipn. exact Hfresh.
         * rewrite length_skipn, Hlong. lia.
+      + destruct (has_rec prms) eqn:Hrec.
+        * destruct (exists_fresh (fv_exp body `union` atoms_of (List.map var_of (lp_names prms)))
+                      (length (lp_sources prms)))
+            as (ns & Hlen & Hfresh).
+          destruct (den_prms_rename _ _ Hprms ns Hlen)
+            as (prms' & Hprms' & Hsrc & Hnames & Hlong & Hl' & Hr').
+          simpl. eexists.
+          apply (D_function_rp var_of tbl kw ps prms' bs body Hprms'
+                   (eq_trans Hl' Hlist) (eq_trans Hr' Hrec) Hbody).
+          rewrite Hsrc, Hnames. exact Hfresh.
+        * destruct (den_prms_names var_of tbl _ _ Hprms Hlist Hrec) as (xs & Hxs).
+          destruct Hbs as [-> | (cb & ->)].
+          -- simpl. exists (curry (List.map var_of xs) e_unit).
+             exact (D_function_empty var_of tbl kw ps xs Hxs).
+          -- inversion Hbody; subst. simpl. exists (curry (List.map var_of xs) body).
+             apply D_function; assumption.
   Qed.
 
   Lemma step_record : Step R_record.
@@ -2456,19 +2569,15 @@ Section Steps.
 
   Lemma step_params : StepO R_params.
   Proof.
-    intros cs H Hplain Hkids.
-    destruct (shape_params_head cs H Hplain) as (h & tail & -> & Hh & Htail & Hplaint).
+    intros cs H _ Hkids.
+    destruct (shape_params_head cs H) as (h & tail & -> & Hh & Htail).
     apply Forall_app in Hkids as [Hkh Hkt].
-    assert (Hhead : param_head h).
-    { destruct Hh as [(x & ->) | (ps & -> & Hb)].
-      - left. exists x. reflexivity.
-      - right. inversion Hkh as [| ? ? Hk _]; subst. simpl in Hk.
-        destruct Hk as [Hlt (xs & ro & Hp)]. exists ps, xs, ro.
-        split; [ reflexivity | split; assumption ]. }
-    destruct (params_total var_of tbl tail Htail Hplaint Hkt h false Hhead
-                (fun Hf => ltac:(discriminate Hf))) as [[_ Hxs] | Hl].
-    - simpl. left. exact Hxs.
-    - simpl. right. exact Hl.
+    exact (params_total var_of tbl tail Htail Hkt h (param_head_of var_of tbl h Hh Hkh)).
+  Qed.
+
+  Lemma step_record_pattern : StepO R_record_pattern.
+  Proof.
+    intros cs H _ _. exact (shape_record_pattern cs H).
   Qed.
 
   Lemma var_or_not : forall e : exp,
@@ -2638,11 +2747,72 @@ Section Steps.
       + simpl in Hin. destruct Hin as [Hin | Hin]; [ discriminate Hin | contradiction ].
   Qed.
 
+  Lemma else_absent_b : forall c arms,
+    Forall (fun t => exists cc, t = Node R_arm cc) arms ->
+    existsb is_else ([sym "match"; Node R_expr c; sym "do"] ++ arms ++ [] ++ [sym "done"]) = false.
+  Proof.
+    intros c arms Hn.
+    destruct (existsb is_else _) eqn:E; [ | reflexivity ].
+    exfalso. apply existsb_exists in E as (x & Hin & Hx).
+    destruct x as [k | r cc]; [ | discriminate Hx ].
+    destruct k; try discriminate Hx. simpl in Hx. apply String.eqb_eq in Hx. subst.
+    exact (else_absent c arms Hn Hin).
+  Qed.
+
+  Lemma bool_cover_frame : forall c arms,
+    bool_cover ([sym "match"; Node R_expr c; sym "do"] ++ arms ++ [] ++ [sym "done"])
+    = bool_cover arms.
+  Proof.
+    intros c arms. unfold bool_cover. simpl.
+    rewrite !existsb_app. simpl. rewrite !orb_false_r. reflexivity.
+  Qed.
+
+  Lemma frame_snoc : forall (a init : list tree) l d,
+    a ++ (init ++ [l]) ++ [] ++ [d] = a ++ init ++ [l] ++ [d].
+  Proof. intros a init l d. rewrite app_nil_l, <- (@app_assoc tree init [l] [d]). reflexivity. Qed.
+
+  (* Literal arms of which the last stands in for the `else`. *)
+  Lemma lit_close_den : forall arms,
+    gen (E_star (E_rule R_arm)) arms ->
+    Forall (TotKind var_of tbl) arms -> Forall (fun t => is_lit_arm t = true) arms ->
+    arms = []
+    \/ exists init c cs2 rows els l,
+         arms = init ++ [Node R_arm [Node R_literal_pattern [c]; sym "then"; Node R_expr cs2]]
+         /\ Den_lit_arms var_of tbl (init ++ [sym "else"; Node R_expr cs2]) rows els
+         /\ Den var_of tbl c l.
+  Proof.
+    intros arms H.
+    apply (gen_star_ind (E_rule R_arm)
+             (fun arms => Forall (TotKind var_of tbl) arms -> Forall (fun t => is_lit_arm t = true) arms ->
+                arms = []
+                \/ exists init c cs2 rows els l,
+                     arms = init ++ [Node R_arm [Node R_literal_pattern [c]; sym "then"; Node R_expr cs2]]
+                     /\ Den_lit_arms var_of tbl (init ++ [sym "else"; Node R_expr cs2]) rows els
+                     /\ Den var_of tbl c l));
+      [ | | exact H ].
+    - intros _ _. left. reflexivity.
+    - intros ts1 ts2 H1 IH Hk Hlit.
+      apply Forall_app in Hk as [Hk1 Hk2]. apply Forall_app in Hlit as [Hl1 Hl2].
+      destruct (gen_node_of H1 eq_refl) as (cc & -> & _).
+      inversion Hk1 as [| ? ? Hk0 _]; subst.
+      inversion Hl1 as [| ? ? Hl0 _]; subst.
+      destruct cc as [| [kp | rp cp] crest]; [ discriminate Hl0 | discriminate Hl0 | ].
+      destruct rp; try discriminate Hl0. simpl in Hk0.
+      destruct Hk0 as (l & b & Harm).
+      inversion Harm as [c0 cs0 l0 b0 Hdc Hdb]; subst.
+      right. destruct (IH Hk2 Hl2) as [-> | (init & c1 & cs2 & rows & els & l2 & -> & Hrows & Hc1)].
+      + exists [], c0, cs0, [], b, l. simpl. split; [ reflexivity | ].
+        split; [ apply DLs_else; exact Hdb | exact Hdc ].
+      + exists (Node R_arm [Node R_literal_pattern [c0]; sym "then"; Node R_expr cs0] :: init),
+               c1, cs2, ((l, b) :: rows), els, l2.
+        simpl. split; [ reflexivity | ]. split; [ | exact Hc1 ].
+        eapply DLs_cons; [ exact Harm | exact Hrows ].
+  Qed.
+
   Lemma step_match : Step R_match_expr.
   Proof.
-    intros cs H Hcomplete Hknown Hagree Hkids. simpl in Hcomplete, Hagree.
-    destruct (match_ok_of cs Hagree Hcomplete) as [Harm_in Hkind].
-    unfold arms_all in Hkind.
+    intros cs H Harm_in Hknown [Hkind Hopen] Hkids. simpl in Harm_in.
+    unfold arms_agree, arms_all in Hkind.
     destruct (shape_match cs H) as (c & arms & els & Hcs & Harms & Hels).
     subst cs.
     pose proof (arm_nodes arms Harms) as Hnodes0.
@@ -2664,7 +2834,7 @@ Section Steps.
     { exfalso. destruct Hels as [-> | (c2 & ->)]; absurd_has Harm_in. }
     pose proof Hnodes0 as Hnodes. rewrite Forall_forall in Hnodes.
     destruct (Hnodes a (or_introl eq_refl)) as (cc & Ha). subst a.
-    destruct Hkind as [Htag | [[Hlit Helse] | Hlist]].
+    destruct Hkind as [Htag | [Hlit | Hlist]].
     - assert (Htagarms : Forall (fun t => is_tag_arm t = true) (Node R_arm cc :: rest)).
       { rewrite Forall_forall. intros t Ht. destruct (Hnodes t Ht) as (cc' & ->).
         rewrite Forall_forall in Htag. apply Htag.
@@ -2676,7 +2846,23 @@ Section Steps.
       rewrite app_shape. simpl.
       eexists. eapply D_match_tags; eassumption.
     - destruct Hels as [-> | (c2 & ->)].
-      + exfalso. exact (else_absent c _ Hnodes0 Helse).
+      + assert (Hlitarms : Forall (fun t => is_lit_arm t = true) (Node R_arm cc :: rest)).
+        { rewrite Forall_forall. intros t Ht. destruct (Hnodes t Ht) as (cc' & ->).
+          rewrite Forall_forall in Hlit. apply Hlit.
+          - apply in_or_app. right. apply in_or_app. left. exact Ht.
+          - reflexivity. }
+        destruct (lit_close_den _ Harms Harmsk Hlitarms) as [Hnil | Hclose];
+          [ discriminate Hnil | ].
+        destruct Hclose as (init & c0 & cs2 & rows & els0 & l0 & Heq & Hrows & Hc0).
+        assert (Hcover : bool_cover (init ++ [Node R_arm [Node R_literal_pattern [c0];
+                                                         sym "then"; Node R_expr cs2]]) = true).
+        { rewrite <- Heq. rewrite <- (bool_cover_frame c).
+          apply (lit_open_cover _ Hlit); [ reflexivity | exact (else_absent_b c _ Hnodes0) | exact Hopen ]. }
+        rewrite Heq, frame_snoc. simpl.
+        destruct (var_or_not e) as [(x & ->) | Hnot].
+        * eexists. eapply D_match_bool_var; eassumption.
+        * destruct (atom_fresh (fv_rows rows `union` fv_exp els0)) as (s & Hs).
+          eexists. eapply D_match_bool_let; eassumption.
       + assert (Hc2 : TotKind var_of tbl (Node R_expr c2)).
         { apply Hkids. apply in_or_app. right. apply in_or_app. right.
           apply in_or_app. left. in_list. }
@@ -2781,7 +2967,7 @@ Section Steps.
         | exact step_record | exact (lift _ step_local) | exact (lift _ step_declaration)
         | exact (lift _ step_spread) | exact (lift _ step_destructure)
         | exact (lift _ step_field) | exact (lift _ step_access) | exact (lift _ step_take) | exact (lift _ step_call)
-        | exact (lift _ step_arguments) | exact (lift _ step_params)
+        | exact (lift _ step_arguments) | exact (lift _ step_params) | exact (lift _ step_record_pattern)
         | exact (lift _ step_pattern) | exact (lift _ step_labels)
         | exact (lift _ step_literal_pattern)
         | exact step_list | exact step_arm | exact step_match | exact step_list_pattern

@@ -154,8 +154,6 @@ Proof.
   repeat first
     [ apply Forall_nil | apply Forall_cons | apply Cp_leaf | apply Cp_node ];
     simpl; try exact I.
-  (* the parameter is a name, not a record pattern *)
-  intros c Hc; discriminate Hc.
 Qed.
 
 Lemma application_accepted : Forall Accepted [application_tree].
@@ -372,8 +370,7 @@ Proof.
     | solve [ split; [ intros [c Hlast]; simpl in Hlast; discriminate Hlast | exact I ] ]
     | solve [ split; [ exact I | left; reflexivity ] ]
     | solve [ split; eexists; in_list ]
-    | solve [ in_list ]
-    | solve [ intros c Hc; discriminate Hc ] ].
+    | solve [ in_list ] ].
 Qed.
 
 Lemma countdown_accepted : Forall Accepted [countdown_tree].

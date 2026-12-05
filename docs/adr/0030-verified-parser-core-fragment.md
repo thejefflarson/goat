@@ -161,10 +161,20 @@ list what each stage added; this one records the final claim.
   denotes a locally closed term. `Reject` is a record whose spread is not first or
   that has a second, and a `match` whose arms mix tag, literal and list patterns;
   each is a diagnostic in `lower.rs`, and `checker/tests/core_roundtrip.rs` checks
-  that lowering reports them and accepts the one-kind and spread-first forms. What
-  remains outside `Reject` and outside `Den` (`Complete`) is valid goat the model
-  does not read: a record pattern as a parameter, a payload type with no slot
-  code, a `match` with no arm, and literal arms with no `else`.
+  that lowering reports them and accepts the one-kind and spread-first forms.
+  Two more shapes are `Reject`, each a diagnostic in `lower.rs` with a test in
+  the same file: a `match` on literals with no `else` that does not name both
+  `true` and `false` ("needs an `else`"), and a tag payload that names no type
+  ("a tag payload can't be `Foo`"). Two gaps are now read by `Den`: a record
+  pattern as a parameter is a fresh parameter that the body unpacks (lowering's
+  `unpack`, outside the list patterns of the same function), and a `match` of both
+  booleans with no `else` is a chain of tests whose last arm stands in for the
+  `else` (lowering's `covers_bool`). What remains outside `Reject` and outside
+  `Den` (`Complete`) is one form of valid goat the model does not read: a `match`
+  with no arm. Lowering builds a `Match` with no arms and no group for it, which
+  the calculus has no term for, and reports nothing, so putting it in `Reject`
+  takes a lowering diagnostic, and reading it takes a term for a match with no
+  group.
 - **A block that ends in a binding is the value of that binding.** `x = 1` is the
   number `1`, because that is what lowering and the checker do (the checker gives
   such a program the type of the binding; the type differential found it). A block

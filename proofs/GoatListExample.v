@@ -97,12 +97,7 @@ Lemma destructure_core : Forall core_tree destructure_ts. Proof. core_all. Qed.
 Lemma literal_core : Forall core_tree literal_ts. Proof. core_all. Qed.
 Lemma param_core : Forall core_tree param_ts. Proof. core_all. Qed.
 
-Ltac match_list :=
-  unfold match_read; split;
-  [ unfold has; eexists; in_list
-  | intros Hall; first [ solve [ in_list ] | (exfalso; arm_of_another_kind Hall) ] ].
-
-Ltac comp_list := first [ match_list | (intros c Hc; discriminate Hc) | comp_close' ].
+Ltac comp_list := comp_close'.
 
 Lemma match_complete : Forall Complete match_ts.
 Proof. comp_all. all: comp_list. Qed.
