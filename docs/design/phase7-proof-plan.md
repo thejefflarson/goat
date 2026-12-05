@@ -126,6 +126,12 @@ at the sort `Eq` (6). The parser's reader (`core_corpus.rs`) and the printer are
 not part of the theorem; their agreement with the checker is the differential
 test's job (the trusted bridges in `proofs/README.md`).
 
+Foreign calls (phase 6b) are inside statement B for programs whose foreign names
+are context entries at boundary arrow types: `infer_closed_host_sound` shows the
+algorithm run in that context yields a typing derivation, and
+`infer_closed_host_not_stuck` adds that the elaboration never gets stuck for any
+host results. Whole-program T3 over programs with free foreign names is open.
+
 ## 3. Where W is known to be incomplete, and what to do about each
 
 Each entry lists what the gap is, whether the rules derive the program (that

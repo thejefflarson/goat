@@ -10,10 +10,12 @@
 Require Import Goat.GoatPeg.
 Require Import Goat.GoatParse.
 Require Import Goat.GoatRoundtrip.
+Require Import Goat.GoatRoundtripHost.
 Require Import Goat.GoatMeta.
 Require Import Goat.GoatSound.
 Require Import Goat.GoatInferSound.
 Require Import Goat.GoatInferHeld.
+Require Import Goat.GoatInferHostSound.
 Require Import Goat.GoatElab.
 Require Import Goat.GoatInferElab.
 Require Import Goat.GoatUnrollEqb.
@@ -35,6 +37,7 @@ Require Import Goat.GoatCompleteQAnyHead.
 Print Assumptions peg_deterministic.
 Print Assumptions parse_denotes_lc.
 Print Assumptions print_parse_roundtrip.
+Print Assumptions print_parse_roundtrip_host.
 Print Assumptions progress.
 Print Assumptions preservation.
 Print Assumptions soundness.
@@ -42,6 +45,8 @@ Print Assumptions progress_host.
 Print Assumptions preservation_host.
 Print Assumptions soundness_host.
 Print Assumptions infer_closed_sound.
+Print Assumptions infer_closed_host_sound.
+Print Assumptions infer_closed_host_not_stuck.
 Print Assumptions erase_step.
 Print Assumptions erase_traps.
 Print Assumptions coerce_typing.

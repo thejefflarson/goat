@@ -50,6 +50,8 @@ GoatCoerce.v
 GoatClose.v
 GoatInferW.v
 GoatInferGuard.v
+GoatInferHost.v
+GoatInferHostSound.v
 GoatCompleteFuel.v
 GoatCompleteInst.v
 GoatCompleteGen.v
@@ -99,6 +101,7 @@ GoatExample.v
 GoatTagExample.v
 GoatLoopExample.v
 GoatHostExample.v
+GoatForeignExample.v
 GoatBlockExample.v
 GoatGroupExample.v
 GoatListExample.v
@@ -126,7 +129,9 @@ GoatPrintSlot.v
 GoatPrintDen.v
 GoatPrintLabels.v
 GoatPrintTop.v
+GoatPrintForeign.v
 GoatRoundtrip.v
+GoatRoundtripHost.v
 GoatPrinterTable.v
 GoatPrinterTagTable.v
 GoatPrecTable.v

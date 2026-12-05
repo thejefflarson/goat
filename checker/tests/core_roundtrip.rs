@@ -1525,6 +1525,34 @@ fn lowering_rejects_a_record_the_core_allows() {
     assert!(errors.iter().any(|e| e.message.contains("duplicate field")));
 }
 
+/// The proofs' `foreign_ok`: a module and a name written as strings and a
+/// signature over the boundary types alone. Lowering reports every other
+/// foreign declaration and accepts these, spread commas and all.
+#[test]
+fn lowering_accepts_exactly_the_foreign_declarations_the_proofs_accept() {
+    for source in [
+        "f = foreign \"m\" \"f\" () -> Unit",
+        "f = foreign \"m\" \"f\" (Number) -> Int",
+        "f = foreign \"m\" \"f\" (Number, Bool,) -> String",
+        "f = foreign \"m\" \"f\" (Int, Bool, Unit, String) -> Number; f",
+    ] {
+        let errors = lower(source).expect("parses").errors;
+        assert!(errors.is_empty(), "{source}: {errors:?}");
+    }
+    for source in [
+        "f = foreign m \"f\" (Number) -> Unit",
+        "f = foreign \"m\" 3 (Number) -> Unit",
+        "f = foreign \"m\" \"f\" (Point) -> Unit",
+        "f = foreign \"m\" \"f\" (Number) -> Point",
+        "f = foreign \"m\" \"f\" ({x: Number}) -> Unit",
+        "f = foreign \"m\" \"f\" (Number) -> [Number]",
+        "f = foreign \"m\" \"f\" ((Number) -> Unit) -> Unit",
+    ] {
+        let errors = lower(source).expect("parses").errors;
+        assert!(!errors.is_empty(), "{source} should be reported");
+    }
+}
+
 #[test]
 fn the_generated_terms_use_every_operator_string_and_conditional() {
     #[derive(Default)]
