@@ -117,7 +117,7 @@ friction, where Verus proved more code with fewer workarounds.
   | Verus spec fn (`unify/src/plain.rs`; see `proofs/verus/README.md` for the current table) | Rocq source | Notes |
   | --- | --- | --- |
   | `teq` | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow` in `proofs/goat.ott` | one-argument arrows; reflexivity on variables; `teq_sym` and `teq_trans` are lemmas here |
-  | `sat_b`, `rsat_b`, `ssat`, `finer` | `sat`, `rsat`, `finer` in `proofs/GoatDefs.v` | all five sorts; a variable satisfies the sorts its own is finer than (`sg.tsort` for a substitution's image, the store's sort for a read type). Appendable and Ordered have no sort and read as Any (P5) |
+  | `sat_b`, `rsat_b`, `ssat`, `rssat`, `finer` | `sat`, `rsat`, `finer` in `proofs/GoatDefs.v` | all five sorts; a variable satisfies the sorts its own is finer than (`sg.tsort` for a substitution's image, the store's sort for a read type). Appendable and Ordered have no sort and read as Any (P5) |
   | `den`, `teq_at` | none (a reading of the arena as a `Ty`) | the bridge from nodes to the calculus; audit by reading |
   | `resolve_spec` | none (store semantics) | specifies the code, not the calculus |
 
@@ -696,3 +696,37 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   | record and variant pairs reaching `unify_rows` | 2935 | 2935 |
   | of which wholly plain | 2920 | 2921 |
   | escape, type variable with kinds | 17 | 5 |
+
+### As built, P5c (open records and row variables with kinds)
+
+- **What is in the fragment.** (1) A kinded type variable against an open record: the kinds go
+  into the fields as before and into the row variable the row ends in (the new `Row::Var` arm of
+  `check_row`, and `push_row`). (2) A row variable with kinds against a row (`unify_rows`,
+  `push_bound_row`): the variable is bound as an unkinded one is, then loses its kinds, and the
+  bound row's fields and tail take them. The walk of a row (`push_row`) is shared.
+- **`good` changed.** It no longer fixes `row_kinds`: `rsorts_ok` lets an unbound row variable's
+  sort get finer, and `binds_sorted` asks the row a bound row variable took to satisfy its old
+  sort (`rssat`, opaque for the reason `ssat` is). `entries` names the end of the row, and
+  `row_pushed` says which row sort the walk changed.
+- **Decision: the push follows the bind.** The unkinded bind and its proof stay as they were, and
+  the kinds are pushed afterwards (`push_bound_row`). The old code binds first and takes the kinds
+  after, and every escape decision (`fits_record`, `check_row`, the budget, the occurs check)
+  then precedes the first write. Pushing before the bind would have meant restating the lacks
+  proof (`tail_goal`) over a store with other kinds.
+- **Outside.** Kinds with `Appendable`, `Ordered` or `Literal` against a row; entries of
+  uncertain presence and held equations; nested fields (the walk is flat); `surface` for a row
+  variable with kinds; a function against `Eq` or `Numeric` (ratified in P5b).
+- **Proof structure.** `push_bound_row` is its own function, so `unify_rows`, which has its own
+  prover, adds only the call and `lemma_good_rowbind`. `lemma_sorted_pushed_core` serves both the
+  type-variable bind and the row-variable bind: it takes the image of the bound row as an
+  argument.
+- **Trusted.** Unchanged. `take_row_kinds` and `set_row_kinds` gained frame conditions in
+  `store.rs`, proved there.
+- **Measured** (debug build, the equivalence corpus, `plain_coverage`; the corpus now has 3035
+  record and variant pairs, against 2935 at the P5b measurement):
+
+  | | P5b | P5c |
+  | --- | --- | --- |
+  | wholly plain | 2921 of 2935 | 3022 of 3035 |
+  | escape, row variable constrained | 2 | 0 |
+  | escape, type variable with kinds | 5 | 5 |

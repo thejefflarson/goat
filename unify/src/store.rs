@@ -656,6 +656,11 @@ impl Store {
                 h <= old(self).row_kinds.trail_pos() || v != var ==> final(self).row_sort_at(v, h)
                     == old(self).row_sort_at(v, h),
             final(self).limit() == old(self).limit(),
+            final(self).subst == old(self).subst,
+            final(self).row_subst == old(self).row_subst,
+            final(self).kinds == old(self).kinds,
+            final(self).lacks == old(self).lacks,
+            final(self).now() == old(self).now(),
     {
         self.row_kinds.insert(var, kinds);
         proof {
@@ -737,7 +742,21 @@ impl Store {
             final(self).limit() == old(self).limit(),
             r is Some ==> final(self).row_sort_at(*var, u32::MAX) == Sort::Any,
             r is None ==> *final(self) == *old(self),
+            old(self).now() && old(self).row_kinds.reading_at(*var, u32::MAX) is Some ==> r
+                is Some,
+            old(self).now() ==> final(self).row_sort_at(*var, u32::MAX) == Sort::Any,
+            forall|v: u32, h: Trail|
+                h <= old(self).row_kinds.trail_pos() || v != *var ==> final(self).row_sort_at(v, h)
+                    == old(self).row_sort_at(v, h),
+            final(self).subst == old(self).subst,
+            final(self).row_subst == old(self).row_subst,
+            final(self).kinds == old(self).kinds,
+            final(self).lacks == old(self).lacks,
+            final(self).now() == old(self).now(),
     {
+        proof {
+            self.row_kinds.lemma_reading_is_at_view(*var);
+        }
         let r = self.row_kinds.remove(var);
         proof {
             if r is Some {
@@ -1130,6 +1149,27 @@ impl Store {
         };
         proof {
             self.kinds.lemma_reading_is_at_view(*var);
+        }
+        r
+    }
+
+    /// The kinds the row variable `var` carries.
+    #[allow(clippy::manual_map)]
+    pub fn row_kinds_of(&self, var: &TypeVar) -> (r: Option<Kinds>)
+        requires
+            self.wf(),
+            self.now(),
+        ensures
+            r == self.row_kinds.reading_at(*var, u32::MAX),
+            r is Some ==> r->Some_0.conflict_free(),
+            self.row_sort_at(*var, u32::MAX) == opt_sort(r),
+    {
+        let r = match self.row_kinds.get(var) {
+            Some(k) => Some(*k),
+            None => None,
+        };
+        proof {
+            self.row_kinds.lemma_reading_is_at_view(*var);
         }
         r
     }
