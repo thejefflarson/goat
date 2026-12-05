@@ -31,6 +31,51 @@ pub open spec fn leaf(v: u32, bd: Set<u32>) -> Set<u32> {
     }
 }
 
+/// What the presence variable of an entry of uncertain presence resolves to.
+pub enum End {
+    /// The constant that makes the entry present.
+    Present,
+    /// The constant that makes it absent.
+    Absent,
+    /// A variable nothing binds (or that a binder shields).
+    Var(u32),
+    /// Any other type, which a presence variable is never bound to.
+    Other,
+    /// More than the fuel allows.
+    Short,
+}
+
+/// Where the variable `v` ends, following bindings `k` levels deep; `shit` says a binder shields
+/// it from the substitution.
+pub open spec fn head_v(s: &Store, v: u32, shit: bool, k: nat) -> End
+    decreases k, 0nat,
+{
+    if shit {
+        End::Var(v)
+    } else {
+        match bound(s, v) {
+            None => End::Var(v),
+            Some(u) => if k == 0 {
+                End::Short
+            } else {
+                head_t(s, u, (k - 1) as nat)
+            },
+        }
+    }
+}
+
+/// Where the type `u`, a binding's type, ends.
+pub open spec fn head_t(s: &Store, u: Typ, k: nat) -> End
+    decreases k, 1nat,
+{
+    match u {
+        Typ::Var(x) => head_v(s, x, false, k),
+        Typ::Unit => End::Present,
+        Typ::Bool => End::Absent,
+        _ => End::Other,
+    }
+}
+
 /// The variables `t` ends in when bindings are followed, `k` levels deep: an unbound variable
 /// ends in itself, a bound one in what its binding ends in. A part that needs more than `k`
 /// levels, or that this module does not read, contributes nothing (and `short` is then true).
@@ -89,7 +134,19 @@ pub open spec fn fvr_r(s: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>, k: nat) -> 
         Rw::Ext(_, t, m, rest) => fvr(s, *t, sh, bd, k).union(fvr(s, *m, sh, bd, k)).union(
             fvr_r(s, *rest, sh, bd, k),
         ),
-        Rw::Maybe(_, _, _, _, _) => Set::empty(),
+        Rw::Maybe(_, p, t, m, rest) => match *p {
+            Typ::Var(pv) => match head_v(s, pv, sh.contains(pv), k) {
+                End::Present => fvr(s, *t, sh, bd, k).union(fvr(s, *m, sh, bd, k)).union(
+                    fvr_r(s, *rest, sh, bd, k),
+                ),
+                End::Absent => fvr_r(s, *rest, sh, bd, k),
+                End::Var(w) => leaf(w, bd).union(fvr(s, *t, sh, bd, k)).union(
+                    fvr(s, *m, sh, bd, k),
+                ).union(fvr_r(s, *rest, sh, bd, k)),
+                _ => Set::empty(),
+            },
+            _ => Set::empty(),
+        },
     }
 }
 
@@ -142,7 +199,25 @@ pub open spec fn short_r(s: &Store, r: Rw, sh: Set<u32>, k: nat) -> bool
             sh,
             k,
         ),
-        Rw::Maybe(_, _, _, _, _) => true,
+        Rw::Maybe(_, p, t, m, rest) => match *p {
+            Typ::Var(pv) => match head_v(s, pv, sh.contains(pv), k) {
+                End::Present => short(s, *t, sh, k) || short(s, *m, sh, k) || short_r(
+                    s,
+                    *rest,
+                    sh,
+                    k,
+                ),
+                End::Absent => short_r(s, *rest, sh, k),
+                End::Var(_) => short(s, *t, sh, k) || short(s, *m, sh, k) || short_r(
+                    s,
+                    *rest,
+                    sh,
+                    k,
+                ),
+                _ => true,
+            },
+            _ => true,
+        },
     }
 }
 
@@ -262,6 +337,52 @@ proof fn lemma_short_args_mono(s: &Store, t: Typ, sh: Set<u32>, k: nat, i: nat, 
     if i < n {
         lemma_short_args_step(s, t, sh, k, (i + 1) as nat);
         lemma_short_args_mono(s, t, sh, k, (i + 1) as nat, n);
+    }
+}
+
+/// Where the variable `v` ends: see `head_v`.
+fn end_of(store: &Store, v: u32, shit: bool, k: u32) -> (r: End)
+    requires
+        store.wf(),
+        store.now(),
+    ensures
+        r == head_v(store, v, shit, k as nat),
+    decreases k, 0nat,
+{
+    proof {
+        reveal_with_fuel(head_v, 2);
+    }
+    if shit {
+        End::Var(v)
+    } else {
+        match store.bound_ty(&v) {
+            None => End::Var(v),
+            Some(rc) => if k == 0 {
+                End::Short
+            } else {
+                end_of_ty(store, rc, k - 1)
+            },
+        }
+    }
+}
+
+/// Where the type `u`, a binding's type, ends: see `head_t`.
+fn end_of_ty(store: &Store, u: &Ty, k: u32) -> (r: End)
+    requires
+        store.wf(),
+        store.now(),
+    ensures
+        r == head_t(store, typ_of(*u), k as nat),
+    decreases k, 1nat,
+{
+    proof {
+        reveal_with_fuel(head_t, 2);
+    }
+    match u {
+        Ty::Var(x) => end_of(store, *x, false, k),
+        Ty::Unit => End::Present,
+        Ty::Bool => End::Absent,
+        _ => End::Other,
     }
 }
 
@@ -586,11 +707,90 @@ pub fn free_through_row(
             }
             ok
         },
-        Row::Maybe { .. } => {
+        Row::Maybe { pres, field, method, rest, .. } => {
+            let ghost out0 = out@;
+            let hit = on_stack(stack, from, *pres);
+            let e = end_of(store, *pres, hit, k);
             proof {
+                reveal_with_fuel(fvr_r, 2);
                 reveal_with_fuel(short_r, 2);
             }
-            false
+            match e {
+                End::Present => {
+                    if !free_through(store, field, k, stack, from, out) {
+                        return false;
+                    }
+                    if !free_through(store, method, k, stack, from, out) {
+                        return false;
+                    }
+                    let ok = free_through_row(store, rest, k, stack, from, out);
+                    proof {
+                        if ok {
+                            assert(out@ =~= out0.union(
+                                fvr_r(
+                                    store,
+                                    rw_of(*r),
+                                    inner(stack@, from as int),
+                                    stack@.to_set(),
+                                    k as nat,
+                                ),
+                            ));
+                        }
+                    }
+                    ok
+                },
+                End::Absent => {
+                    let ok = free_through_row(store, rest, k, stack, from, out);
+                    proof {
+                        if ok {
+                            assert(out@ =~= out0.union(
+                                fvr_r(
+                                    store,
+                                    rw_of(*r),
+                                    inner(stack@, from as int),
+                                    stack@.to_set(),
+                                    k as nat,
+                                ),
+                            ));
+                        }
+                    }
+                    ok
+                },
+                End::Var(w) => {
+                    proof {
+                        lemma_inner_zero(stack@);
+                    }
+                    if !on_stack(stack, 0, w) {
+                        add(out, w);
+                    }
+                    let ghost out1 = out@;
+                    proof {
+                        assert(out1 =~= out0.union(leaf(w, stack@.to_set())));
+                    }
+                    if !free_through(store, field, k, stack, from, out) {
+                        return false;
+                    }
+                    if !free_through(store, method, k, stack, from, out) {
+                        return false;
+                    }
+                    let ok = free_through_row(store, rest, k, stack, from, out);
+                    proof {
+                        if ok {
+                            assert(out@ =~= out0.union(
+                                fvr_r(
+                                    store,
+                                    rw_of(*r),
+                                    inner(stack@, from as int),
+                                    stack@.to_set(),
+                                    k as nat,
+                                ),
+                            ));
+                        }
+                    }
+                    ok
+                },
+                _ => false,
+            }
         },
     }
 }
@@ -689,16 +889,43 @@ mod tests {
         assert!(!got.contains(&1) && got.contains(&3) && got.contains(&5));
     }
 
-    #[test]
-    fn a_maybe_row_is_not_done() {
-        let u = unifier();
-        let row = Row::Maybe {
+    fn maybe(pres: u32, rest: Row) -> Ty {
+        Ty::Record(Row::Maybe {
             label: "a".to_string(),
-            pres: 1,
+            pres,
             field: Arc::new(Ty::Var(2)),
             method: Arc::new(PLAIN),
-            rest: Arc::new(Row::Empty),
-        };
-        assert_eq!(through(&u, &Ty::Record(row), 100), None);
+            rest: Arc::new(rest),
+        })
+    }
+
+    #[test]
+    fn an_entry_of_uncertain_presence_reads_by_what_its_presence_resolves_to() {
+        let mut u = unifier();
+        u.store.bind_ty(10, std::rc::Rc::new(Ty::Unit));
+        u.store.bind_ty(11, std::rc::Rc::new(Ty::Bool));
+        u.store.bind_ty(12, std::rc::Rc::new(Ty::Var(13)));
+        for pres in [10, 11, 12, 14] {
+            let ty = maybe(pres, Row::Var(7));
+            let got = through(&u, &ty, 100).expect("an entry of uncertain presence is read");
+            assert_eq!(got, by_resolving(&u, &ty), "presence {pres}");
+        }
+        assert!(
+            !through(&u, &maybe(11, Row::Var(7)), 100)
+                .unwrap()
+                .contains(&2)
+        );
+        assert!(
+            through(&u, &maybe(12, Row::Var(7)), 100)
+                .unwrap()
+                .contains(&13)
+        );
+    }
+
+    #[test]
+    fn an_entry_whose_presence_is_a_constructor_other_than_the_two_is_not_done() {
+        let mut u = unifier();
+        u.store.bind_ty(10, std::rc::Rc::new(Ty::Int));
+        assert_eq!(through(&u, &maybe(10, Row::Empty), 100), None);
     }
 }

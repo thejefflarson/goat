@@ -966,3 +966,18 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   binder from the body's set at each `Rec` does. The checker's stack of binders is a `Vec`;
   `sh` is its part from an index on.
 - Still not read: an entry of uncertain presence (next slice).
+
+### As built, A3b (a3): entries of uncertain presence
+
+- `fvr` and `short` read a `Maybe` row. `head_v(s, v, shit, k)` follows the presence variable's
+  bindings to where it ends (`resolve(&Ty::Var(pres))`: a binder that shields the variable
+  stops the substitution at once; a binding's own type is read with no shield), as an `End`:
+  `Present` (the constant `Unit`), `Absent` (`Bool`), a variable, or another type, which a
+  presence variable is never bound to and which takes the old path (the old code would
+  `unreachable!`).
+- **Specification** (restates `resolved_row`'s `Maybe` arm). `Present`: the entry becomes an
+  `Extend`, so the variables are those of its field, method flag and rest. `Absent`: the entry
+  is dropped, so only the rest counts, and the field's and flag's variables do not. A variable
+  `w`: the entry stays, so `w` (unless a binder removes it) and the parts count.
+- What still takes the old path: a chain deeper than the fuel, and a presence variable bound to
+  something other than the two constants.
