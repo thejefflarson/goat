@@ -61,13 +61,30 @@ under which the program still runs.
 | module (1029 bytes) copied to RAM, in `.bss` above | 1029 |
 
 Everything but the pool is about 12.4 KiB of the 256 KiB main bank, so the
-pool can grow to roughly 240 KiB. Whether the RP2040 preset should move from one
-64 KiB page to two depends on the on-device pool numbers above and has not
-been decided; the preset in `goat_wasm` is unchanged and still a placeholder.
+pool can grow to roughly 240 KiB.
+
+## Measured on the board (2026-12-05)
+
+From the serial log of the first flash, with a one-page module (the program
+ran every cycle, `live=0`, once the natives linked):
+
+| | bytes |
+|---|---|
+| pool highmark, one 64 KiB page | 70536 (65536 linear memory + about 5 KB runtime) |
+| C stack peak | about 2232 of 4096 |
+
+`EmbeddedLimits::RP2040` is now two pages (128 KiB) on that basis: about
+136 KB of pool, which the 160 KiB pool holds with 24 KiB spare. The two-page
+figure is extrapolated; the next flash reports it directly.
+
+## Native linking
+
+`wamr/tests/firmware_natives.rs` reads the `<module>_natives` tables in
+`main.c` and compares each signature to the import types of compiled modules.
+An Int is `I` (i64), a Bool `i`, a String `i`, a Number `F`. The first flash
+left `gpio.write` and `timer.delay` unlinked because they were registered as
+`(ii)` and `(i)`.
 
 ## Status
 
-First light on the board is not recorded here: the Feather was not visible to
-the build machine over USB when this project was written, so nothing has been
-flashed. Fill in the measured numbers and the LED confirmation after the first
-flash, and update ADR 0026 and ADR 0029 if the preset changes.
+LED confirmation is still a human check.
