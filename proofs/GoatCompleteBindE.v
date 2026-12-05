@@ -1,0 +1,443 @@
+(* Completeness of algorithm W, stage 7.8t (partial): the binding leaves at [teqD]/[reqD]
+   without the occurrence predicates (docs/design/phase7-proof-plan.md).
+
+   [pkg_bind_propE]/[pkg_bind_rowE] bind through [bind_prop]/[bind_row] (the first route
+   of [bind_propD]/[bind_rowD]) from a unifier at the invariant [PkgD]: the bound
+   variable is [teqD]/[reqD] to its type, and the package returned is [PkgD].  They take
+   no [OccT]/[OccR]: the variable simply does not occur in the type or row
+   ([a `notin` ftv_typ T]).  The leaf [bind_prop0_sorted_complete] already reads the
+   variable's equation through [teqX], so it applies at [teqD] as it stands; what is new
+   is the renaming closure ([pkg_close_TD]/[pkg_close_RD]) at [teqD]/[reqD].
+
+   For a row, the entries of labels the variable's kind lacks need not be absent already:
+   [abs_vars] may be non-empty, and [bool_sub] is threaded through the renaming
+   ([pkg_close_RD]'s second clause for the presence variables that [bind_row0] sends to
+   [Bool]).
+
+   Axiom- and admit-free. *)
+
+Require Import Metalib.Metatheory.
+Require Import Goat.Goat_ott.
+Require Import Goat.GoatRows.
+Require Import Goat.GoatDefs.
+Require Import Goat.GoatConv.
+Require Import Goat.GoatSound.
+Require Import Goat.GoatInfer.
+Require Import Goat.GoatInferSort.
+Require Import Goat.GoatInferUnify.
+Require Import Goat.GoatInferSub.
+Require Import Goat.GoatSatTeq.
+Require Import Goat.GoatCompleteRows.
+Require Import Goat.GoatCompleteSorts.
+Require Import Goat.GoatCompleteBind.
+Require Import Goat.GoatCompleteBindRow.
+Require Import Goat.GoatCompleteOcc.
+Require Import Goat.GoatCompleteRf.
+Require Import Goat.GoatCompleteRfRows.
+Require Import Goat.GoatCompleteUnify.
+Require Import Goat.GoatCompleteSortsA.
+Require Import Goat.GoatCompletePsA.
+Require Import Goat.GoatCompletePsAUnify.
+Require Import Goat.GoatCompleteAbsPreds.
+Require Import Goat.GoatCompleteBindA.
+Require Import Goat.GoatCompletePkgD.
+Require Import Stdlib.Lists.List.
+Require Import Stdlib.micromega.Lia.
+Import ListNotations.
+
+Lemma teqD_not_record : forall D X Y, teqD D X Y -> (forall R, X <> typ_Record R) ->
+  forall R, Y <> typ_Record R.
+Proof.
+  intros D X Y H HX R EY. pose proof (teqD_thead _ _ _ H) as Hh. subst Y.
+  destruct X; simpl in Hh; try discriminate Hh. exact (HX _ eq_refl).
+Qed.
+
+Section Sorted.
+
+Variable DT : denv.
+
+(* ---- renamings carry the fragment at [teqD] ---- *)
+
+Lemma ren_psA_TD : forall Sg S2 rho n n' T, RenN n n' rho -> pf T -> atT n T -> psA Sg T ->
+  (forall x, x `in` ftv_typ T -> teqD DT (sT Sg x) (apT S2 (sT rho x))) -> psA S2 (apT rho T).
+Proof.
+  intros Sg S2 rho n n' T (Hl & Rt & Rr) PT [A1 A2] PS Hf.
+  apply (proj1 (psA_pullD DT Sg S2 rho)); [ exact PT | exact PS | | ].
+  - intros x Hx. destruct (Rt x (A1 x Hx)) as [(y & Ey & _)|Ef].
+    + refine (conj (Hf x Hx) _). rewrite Ey. exact I.
+    + refine (conj (Hf x Hx) _). rewrite Ef. exact I.
+  - intros q Hq. destruct (Rr q (A2 q Hq)) as (q' & Eq' & _). rewrite Eq'. exact I.
+Qed.
+
+Lemma ren_psA_RD : forall Sg S2 rho n n' R, RenN n n' rho -> prf R -> atR n R -> psAr Sg R ->
+  (forall x, x `in` ftv_row R -> teqD DT (sT Sg x) (apT S2 (sT rho x))) -> psAr S2 (apR rho R).
+Proof.
+  intros Sg S2 rho n n' R (Hl & Rt & Rr) PR [A1 A2] PS Hf.
+  apply (proj2 (psA_pullD DT Sg S2 rho)); [ exact PR | exact PS | | ].
+  - intros x Hx. destruct (Rt x (A1 x Hx)) as [(y & Ey & _)|Ef].
+    + refine (conj (Hf x Hx) _). rewrite Ey. exact I.
+    + refine (conj (Hf x Hx) _). rewrite Ef. exact I.
+  - intros q Hq. destruct (Rr q (A2 q Hq)) as (q' & Eq' & _). rewrite Eq'. exact I.
+Qed.
+
+(* ---- binding a type variable ---- *)
+
+(* The step that binds [a] to [T] renamed by [rho]: the images of the old atoms are
+   renamings, except [a], whose image is the renamed type. *)
+Lemma pkg_close_TD : forall Sg S2 n n' a T rho s,
+  RenN n n' rho -> old n a -> pf T -> atT n T -> psA Sg T -> a `notin` ftv_typ T ->
+  (forall x, sT s x = apT (sbT a (apT rho T)) (sT rho x)) ->
+  (forall q, sR s q = apR (sbT a (apT rho T)) (sR rho q)) ->
+  (forall x, old n x -> teqD DT (sT Sg x) (apT S2 (sT s x))) ->
+  (forall q, old n q -> reqD DT (sR Sg q) (apR S2 (sR s q))) ->
+  (forall x, old n x -> pf (sT s x) /\ atT n' (sT s x) /\ psA S2 (sT s x) /\
+     teqD DT (sT Sg x) (apT S2 (sT s x))) /\
+  (forall q, old n q -> prf (sR s q) /\ atR n' (sR s q) /\ psAr S2 (sR s q) /\
+     reqD DT (sR Sg q) (apR S2 (sR s q))).
+Proof.
+  intros Sg S2 n n' a T rho s Rho Ha HT AT PT Hna Hsx Hsr Fx Fr.
+  pose proof Rho as (Hl & Rt & Rr).
+  destruct (ren_ap_T DT n n' rho T Rho HT AT) as [P1 A1].
+  assert (Hother : forall x, x `in` ftv_typ T -> sT s x = sT rho x).
+  { intros x Hx. rewrite (Hsx x). destruct (Rt x (proj1 AT x Hx)) as [(y & Ey & Hy)|Ef].
+    - rewrite Ey.
+      change (apT (sbT a (apT rho T)) (typ_Var y)) with (sT (sbT a (apT rho T)) y). cbn [sT sbT].
+      destruct (Atom.eq_dec y a) as [Hya|Hya]; [ exfalso | reflexivity ].
+      destruct Hy as [Hyx|[m [H1 [H2 H3]]]].
+      + apply Hna. rewrite <- Hya, Hyx. exact Hx.
+      + exact (Ha m H1 (eq_trans (eq_sym Hya) H3)).
+    - rewrite Ef. reflexivity. }
+  assert (PS : psA S2 (apT rho T)).
+  { refine (ren_psA_TD Sg S2 rho n n' T Rho HT AT PT _). intros x Hx.
+    pose proof (Fx x (proj1 AT x Hx)) as F. rewrite (Hother x Hx) in F. exact F. }
+  refine (conj _ _).
+  - intros x Hx. destruct (Rt x Hx) as [(y & Ey & Hy)|Ef].
+    + pose proof (Fx x Hx) as F.
+      assert (Esx : sT s x = if Atom.eq_dec y a then apT rho T else typ_Var y).
+      { rewrite (Hsx x), Ey.
+        change (apT (sbT a (apT rho T)) (typ_Var y)) with (sT (sbT a (apT rho T)) y). cbn [sT sbT]. reflexivity. }
+      rewrite Esx in F |- *.
+      revert F. destruct (Atom.eq_dec y a) as [Hya|Hya]; intro F.
+      * exact (conj P1 (conj A1 (conj PS F))).
+      * exact (conj I (conj (atT_V DT n' y (old_ren n n' x y Hl Hx Hy)) (conj I F))).
+    + pose proof (Fx x Hx) as F.
+      assert (Esx : sT s x = typ_Float) by (rewrite (Hsx x), Ef; reflexivity).
+      rewrite Esx in F |- *. exact (conj I (conj (atT_float DT n') (conj I F))).
+  - intros q Hq. destruct (Rr q Hq) as (q' & Eq' & Hq').
+    assert (Esr : sR s q = row_Var q').
+    { rewrite (Hsr q), Eq'.
+      change (apR (sbT a (apT rho T)) (row_Var q')) with (sR (sbT a (apT rho T)) q'). reflexivity. }
+    pose proof (Fr q Hq) as F. rewrite Esr in F |- *.
+    exact (conj I (conj (atR_V DT n' q' (old_ren n n' q q' Hl Hq Hq')) (conj I F))).
+Qed.
+
+(* A variable of sort [Any] or [Eq] bound to a type of the fragment with absent entries:
+   the field condition comes from [af]. *)
+Lemma pkg_bind_prop_aeE : forall (D : denv) Sg a T n,
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
+  af DT Sg T -> na T = true ->
+  a `notin` ftv_typ T -> (D a = k_Any \/ D a = k_Eq) -> teqD DT (sT Sg a) (apT Sg T) ->
+  exists s D' n' S2, bind_prop D a T n = Some (s, D', n') /\ PkgD DT Sg n s D' n' S2.
+Proof.
+  intros D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna Hocc HaE Heq.
+  assert (Hlc : lcb 0 T = true) by exact (proj1 pf_lcb T HT 0).
+  assert (Hfld : fld DT Sg (D a) T) by exact (proj1 (psA_fld DT Sg (D a) HaE) T HT PT FT).
+  destruct (bind_prop0_sorted_complete true D DT Sg a T n Hd Hk Ha Hocc (proj1 AT) (proj2 AT)
+              (fun q _ => cmpb_any_eq _ _ HaE) HT Hlc Hna Hfld Heq)
+    as (s & D' & n' & S2 & E & Hk' & Hl & Hd' & Fx & Fr & _ & Cv).
+  destruct (bind_prop_unfold D a T n s D' n' E Hna) as (sp & D1 & n1 & sr & Ep & Er & Es).
+  assert (Holdl : forall b, In b (AtomSetImpl.elements (ftv_fld T)) -> old n b)
+    by (intros b Hb; apply (proj1 AT); apply ftv_fld_sub; apply in_elts; exact Hb).
+  assert (R1 : RenN n n1 sp) by exact (RenN_push _ _ _ _ _ _ _ Ep Holdl).
+  assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_fld T)) -> old n1 q).
+  { intros q Hq. exact (old_le n n1 q (proj1 R1) (proj2 AT q (frv_fld_sub T q (proj1 (in_elts _ _) Hq)))). }
+  assert (R2 : RenN n1 n' sr) by exact (RenN_push_r _ _ _ _ _ _ _ Er Holdr).
+  assert (Rho : RenN n n' (scomp sr sp)) by exact (RenN_comp _ _ _ _ _ R1 R2).
+  destruct (push_sort_facts _ _ _ _ _ _ _ Ep Holdl) as (_ & _ & _ & _ & P5 & _).
+  destruct (push_sort_r_facts _ _ _ _ _ _ _ Er Holdr) as (Q1 & _ & Q3 & _ & _ & _ & _).
+  assert (HD1a : D1 a = D a) by exact (P5 a Ha).
+  assert (Hrow1 : DrowA D1) by exact (push_sort_drowA _ _ _ _ _ _ _ Ep (proj1 Hs) HaE).
+  assert (Hrow' : DrowA D') by exact (push_sort_r_drowA _ _ _ _ _ _ _ Er Hrow1 (eq_ind_r (fun k => k = k_Any \/ k = k_Eq) HaE HD1a)).
+  assert (Hcomp : apT sr (apT sp T) = apT (scomp sr sp) T) by exact (apT_comp sr sp T).
+  rewrite Hcomp in Es.
+  destruct (pkg_close_TD Sg S2 n n' a T (scomp sr sp) s Rho Ha HT AT PT Hocc
+              (fun x => ltac:(rewrite Es; reflexivity)) (fun q => ltac:(rewrite Es; reflexivity))
+              Fx (fun q Hq => ltac:(rewrite (Fr q Hq); apply reqD_refl))) as (Ct & Cr).
+  assert (HNN : NNA D' S2).
+  { intros y Hy R.
+    assert (HD'y : NQ (D1 y)).
+    { change (NQ (dsort D' y)) in Hy. rewrite Q3 in Hy. exact Hy. }
+    destruct (push_sort_sortsA _ _ _ _ _ _ _ Ep y) as [H1|H1].
+    2: { rewrite H1 in HD'y. destruct HaE as [E1|E1]; rewrite E1 in HD'y; destruct HD'y as [Ez|Ez]; discriminate Ez. }
+    rewrite H1 in HD'y.
+    pose proof (nq_oldA D n y Hd HD'y) as Hyo.
+    assert (Hya : y <> a).
+    { intros ->. destruct HaE as [E1|E1]; rewrite E1 in HD'y; destruct HD'y as [Ez|Ez]; discriminate Ez. }
+    assert (Hspy : sT sp y = typ_Var y).
+    { refine (push_sort_keepsA _ _ _ _ _ _ _ Ep y _ Hyo).
+      destruct HD'y as [Ez|Ez]; rewrite Ez; destruct HaE as [E1|E1]; rewrite E1; reflexivity. }
+    assert (Hsy : sT s y = typ_Var y).
+    { rewrite Es. change (apT (sbT a (apT (scomp sr sp) T)) (apT sr (sT sp y)) = typ_Var y).
+      rewrite Hspy. change (apT sr (typ_Var y)) with (sT sr y). rewrite (Q1 y).
+      change (apT (sbT a (apT (scomp sr sp) T)) (typ_Var y)) with (sT (sbT a (apT (scomp sr sp) T)) y).
+      cbn [sT sbT]. destruct (Atom.eq_dec y a) as [E1|_]; [ exfalso; exact (Hya E1) | reflexivity ]. }
+    pose proof (Fx y Hyo) as F. rewrite Hsy in F.
+    exact (teqD_not_record _ _ _ F (proj2 Hs y HD'y) R). }
+  exists s, D', n', S2. refine (conj (bind_prop_of0 _ _ _ _ _ E) _).
+  exact (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hrow' HNN)) (conj Hk' (conj Ct (conj Cr Cv)))))).
+Qed.
+
+(* A variable of sort [Numeric], [Literal] or [Quot] is bound to a scalar, which has no
+   entry. *)
+Lemma pkg_bind_prop_nlE : forall (D : denv) Sg a T n,
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
+  (forall v, T <> typ_Var v) -> (D a = k_Numeric \/ D a = k_Literal \/ D a = k_Quot) ->
+  teqD DT (sT Sg a) (apT Sg T) ->
+  exists s D' n' S2, bind_prop D a T n = Some (s, D', n') /\ PkgD DT Sg n s D' n' S2.
+Proof.
+  intros D Sg a T n Hd Hs Hk Ha HT AT PT Hv HaN Heq.
+  assert (Hsat : sat DT (D a) (apT Sg T)) by exact (sat_teqD DT (D a) _ _ Heq (proj1 Hk a)).
+  assert (Hsc : (T = typ_Int /\ D a <> k_Quot) \/ T = typ_Float).
+  { destruct T as [ | | | | | A B | R | x | i | B | w A ]; try (right; reflexivity);
+      try (simpl in HT; contradiction); try (exfalso; exact (Hv _ eq_refl));
+      try (exfalso; destruct HaN as [E|[E|E]]; rewrite E in Hsat; simpl in Hsat;
+           first [ discriminate Hsat | contradiction | (destruct Hsat as [H|H]; discriminate H) ]; fail).
+    - left. split; [ reflexivity | intros E; rewrite E in Hsat; simpl in Hsat; exact Hsat ].
+    - exfalso. destruct HaN as [E|[E|E]]; rewrite E in Hsat; simpl in Hsat.
+      + exact (teqD_not_record _ _ _ Heq (proj2 Hs a (or_introl E)) (apR Sg R) eq_refl).
+      + exact Hsat.
+      + exact (teqD_not_record _ _ _ Heq (proj2 Hs a (or_intror E)) (apR Sg R) eq_refl). }
+  assert (Hsb : sat_b D (D a) T = true).
+  { destruct Hsc as [[HT0 HQ]|HT0]; rewrite HT0; destruct HaN as [E|[E|E]]; rewrite E; first [ reflexivity | (exfalso; exact (HQ E)) ]. }
+  assert (Hscl : T = typ_Int \/ T = typ_Float \/ T = typ_Bool \/ T = typ_Unit \/ T = typ_String)
+    by (destruct Hsc as [[H _]|H]; [ left; exact H | right; left; exact H ]).
+  exists (scomp (sbT a T) (scomp sid sid)), D, n, Sg. split.
+  - exact (bind_prop_scalar D a T n Hscl Hsb).
+  - refine (conj (le_n n) (conj Hd (conj (DsrtA_DrowW _ _ Hs) (conj Hk (conj _ (conj _ (Cov_refl Sg))))))).
+    + intros x Hx. change (pf (apT (sbT a T) (typ_Var x)) /\ atT n (apT (sbT a T) (typ_Var x)) /\
+        psA Sg (apT (sbT a T) (typ_Var x)) /\ teqD DT (sT Sg x) (apT Sg (apT (sbT a T) (typ_Var x)))).
+      change (apT (sbT a T) (typ_Var x)) with (sT (sbT a T) x). cbn [sT sbT].
+      destruct (Atom.eq_dec x a) as [->|Hne].
+      * exact (conj HT (conj AT (conj PT Heq))).
+      * refine (conj I (conj _ (conj I (teqD_refl _ _)))). split; intros y Hy; simpl in Hy; [ | fsetdec ].
+        apply AtomSetFacts.singleton_iff in Hy. subst. exact Hx.
+    + intros q Hq. change (prf (apR (sbT a T) (row_Var q)) /\ atR n (apR (sbT a T) (row_Var q)) /\
+        psAr Sg (apR (sbT a T) (row_Var q)) /\ reqD DT (sR Sg q) (apR Sg (apR (sbT a T) (row_Var q)))).
+      change (apR (sbT a T) (row_Var q)) with (sR (sbT a T) q). cbn [sR sbT idr].
+      refine (conj I (conj _ (conj I (reqD_refl _ _)))). split; intros y Hy; simpl in Hy; [ fsetdec | ].
+      apply AtomSetFacts.singleton_iff in Hy. subst. exact Hq.
+Qed.
+
+(* A variable bound to a type of the fragment with absent entries that is not a variable
+   and does not occur in it.  [na] stays a hypothesis: the recursion's types carry a
+   syntactic [Bool] presence once a presence variable has been decided absent. *)
+Lemma pkg_bind_propE : forall (D : denv) Sg a T n,
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
+  af DT Sg T -> na T = true -> (forall v, T <> typ_Var v) -> a `notin` ftv_typ T ->
+  teqD DT (sT Sg a) (apT Sg T) ->
+  exists s D' n' S2, bind_prop D a T n = Some (s, D', n') /\ PkgD DT Sg n s D' n' S2.
+Proof.
+  intros D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna Hv Hocc Heq.
+  destruct (D a) eqn:Eda.
+  - exact (pkg_bind_prop_aeE D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna Hocc (or_introl Eda) Heq).
+  - exact (pkg_bind_prop_aeE D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna Hocc (or_intror Eda) Heq).
+  - exact (pkg_bind_prop_nlE D Sg a T n Hd Hs Hk Ha HT AT PT Hv (or_introl Eda) Heq).
+  - exact (pkg_bind_prop_nlE D Sg a T n Hd Hs Hk Ha HT AT PT Hv (or_intror (or_introl Eda)) Heq).
+  - exact (pkg_bind_prop_nlE D Sg a T n Hd Hs Hk Ha HT AT PT Hv (or_intror (or_intror Eda)) Heq).
+Qed.
+
+(* ---- binding a row variable ---- *)
+
+(* A presence variable [bind_row0] sends to [Bool] occurs in no field of the row it
+   leaves. *)
+Lemma bs_ftv_out : forall ps p R, In p ps -> p `notin` ftv_row (apR (bool_sub ps) R).
+Proof.
+  intros ps p R Hp Hin. unfold apR in Hin.
+  destruct (proj2 ftv_ap_mut R _ _ p Hin) as [[b [Hb Ha]]|[q [Hq Ha]]].
+  - destruct (bool_sub_T_cases ps b) as [E|E]; rewrite E in Ha; simpl in Ha.
+    + apply AtomSetFacts.singleton_iff in Ha. subst b.
+      rewrite (bool_sub_in ps p Hp) in E. discriminate E.
+    + fsetdec.
+  - rewrite bool_sub_R in Ha. simpl in Ha. fsetdec.
+Qed.
+
+Lemma bind_row0_unfold_gen : forall D r R n s D' n',
+  bind_row0 D r R n = Some (s, D', n') ->
+  exists sr D1 n1 s',
+    push_sort_r D (rk_sort (drk D r))
+      (AtomSetImpl.elements (frv_fld_row (apR (bool_sub (abs_vars (drk D r) R)) R))) n = (sr, D1, n1) /\
+    bind_row_core D1 r (apR sr (apR (bool_sub (abs_vars (drk D r) R)) R)) n1 = Some (s', D', n') /\
+    s = scomp s' (scomp sr (bool_sub (abs_vars (drk D r) R))).
+Proof.
+  intros D r R n s D' n' H. unfold bind_row0 in H. cbv zeta in H.
+  destruct (forallb (fun p => sat_b D (D p) typ_Bool) (abs_vars (drk D r) R)); [ | discriminate ].
+  destruct (occR r (apR (bool_sub (abs_vars (drk D r) R)) R)); [ discriminate | ].
+  destruct (push_sort_r D (rk_sort (drk D r))
+              (AtomSetImpl.elements (frv_fld_row (apR (bool_sub (abs_vars (drk D r) R)) R))) n)
+    as [[sr D1] n1] eqn:E1.
+  destruct (bind_row_core D1 r (apR sr (apR (bool_sub (abs_vars (drk D r) R)) R)) n1)
+    as [[[s1 D2] n2]|] eqn:E2; [ | discriminate ].
+  inversion H; subst. exists sr, D1, n1, s1. repeat split; first [ assumption | reflexivity ].
+Qed.
+
+(* The step that binds [r] to [R] renamed by [rho], where the presence variables
+   [bind_row0] sent to [Bool] are already out of [R]: the images of the old atoms are
+   renamings, [Bool] for a presence variable, and the renamed row for [r]. *)
+Lemma pkg_close_RD : forall Sg S2 n n' r R rho s,
+  RenN n n' rho -> old n r -> prf R -> atR n R -> psAr Sg R -> r `notin` frv_row R ->
+  (forall x, old n x -> sT s x = apT (sbR r (apR rho R)) (sT rho x) \/ sT s x = typ_Bool) ->
+  (forall x, x `in` ftv_row R -> sT s x = apT (sbR r (apR rho R)) (sT rho x)) ->
+  (forall q, sR s q = apR (sbR r (apR rho R)) (sR rho q)) ->
+  (forall x, old n x -> teqD DT (sT Sg x) (apT S2 (sT s x))) ->
+  (forall q, old n q -> reqD DT (sR Sg q) (apR S2 (sR s q))) ->
+  (forall x, old n x -> pf (sT s x) /\ atT n' (sT s x) /\ psA S2 (sT s x) /\
+     teqD DT (sT Sg x) (apT S2 (sT s x))) /\
+  (forall q, old n q -> prf (sR s q) /\ atR n' (sR s q) /\ psAr S2 (sR s q) /\
+     reqD DT (sR Sg q) (apR S2 (sR s q))).
+Proof.
+  intros Sg S2 n n' r R rho s Rho Hr HR AR PR Hnot Hsx Hsxf Hsr Fx Fr.
+  pose proof Rho as (Hl & Rt & Rr).
+  destruct (ren_ap_R DT n n' rho R Rho HR AR) as [P1 A1].
+  assert (Hty : forall x, x `in` ftv_row R -> sT s x = sT rho x).
+  { intros x Hx. rewrite (Hsxf x Hx). destruct (Rt x (proj1 AR x Hx)) as [(y & Ey & _)|Ef];
+      [ rewrite Ey | rewrite Ef ]; reflexivity. }
+  assert (PS : psAr S2 (apR rho R)).
+  { refine (ren_psA_RD Sg S2 rho n n' R Rho HR AR PR _). intros x Hx.
+    pose proof (Fx x (proj1 AR x Hx)) as F. rewrite (Hty x Hx) in F. exact F. }
+  refine (conj _ _).
+  - intros x Hx. pose proof (Fx x Hx) as F. destruct (Hsx x Hx) as [Hx1|Hx1].
+    + destruct (Rt x Hx) as [(y & Ey & Hy)|Ef].
+      * rewrite Hx1, Ey in F |- *.
+        change (apT (sbR r (apR rho R)) (typ_Var y)) with (sT (sbR r (apR rho R)) y) in F |- *.
+        cbn [sT sbR] in F |- *.
+        exact (conj I (conj (atT_V DT n' y (old_ren n n' x y Hl Hx Hy)) (conj I F))).
+      * rewrite Hx1, Ef in F |- *. exact (conj I (conj (atT_float DT n') (conj I F))).
+    + rewrite Hx1 in F |- *.
+      exact (conj I (conj (atT_scalar n' typ_Bool (fun y => ltac:(simpl; fsetdec)) (fun y => ltac:(simpl; fsetdec)))
+                          (conj I F))).
+  - intros q Hq. destruct (Rr q Hq) as (q' & Eq' & Hq').
+    pose proof (Fr q Hq) as F. rewrite (Hsr q), Eq' in F |- *.
+    change (apR (sbR r (apR rho R)) (row_Var q')) with (sR (sbR r (apR rho R)) q') in F |- *.
+    cbn [sR sbR] in F |- *.
+    revert F. destruct (Atom.eq_dec q' r) as [Hqr|Hqr]; intro F.
+    + exact (conj P1 (conj A1 (conj PS F))).
+    + exact (conj I (conj (atR_V DT n' q' (old_ren n n' q q' Hl Hq Hq')) (conj I F))).
+Qed.
+
+(* A row variable bound to a row of the fragment with absent entries that is not a
+   variable and does not occur in it.  The entries of labels the kind of the variable
+   lacks need not be absent yet: [bind_row0] decides their presence variables [Bool]
+   first ([abs_vars]), and the package reads those variables as [Bool]. *)
+Lemma pkg_bind_rowE : forall (D : denv) Sg r R n,
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n r -> prf R -> atR n R -> psAr Sg R ->
+  afr DT Sg R -> r `notin` frv_row R -> reqD DT (sR Sg r) (apR Sg R) ->
+  exists s D' n' S2, bind_row D r R n = Some (s, D', n') /\ PkgD DT Sg n s D' n' S2.
+Proof.
+  intros D Sg r R n Hd Hae Hk Hr HR AR PR FR Hnot Hreq.
+  assert (Hlc : lcrb 0 R = true) by exact (proj2 pf_lcb R HR 0).
+  assert (Hfld : frld DT Sg (rk_sort (drk D r)) R)
+    by exact (proj2 (psA_fld DT Sg _ (proj1 Hae r)) R HR PR FR).
+  destruct (bind_row0_sorted_complete true D DT Sg r R n Hd Hk Hr (proj1 AR) (proj2 AR) HR Hlc Hnot
+              (fun q _ => cmpb_any_eq _ _ (proj1 Hae r))
+              Hfld Hreq)
+    as (s & D' & n' & S2 & E & Hk' & Hl & Hd' & Fx & Fr & Cv).
+  set (ps := abs_vars (drk D r) R) in *.
+  assert (HLK : LK DT (drk D r) (apR Sg R)).
+  { apply LK_rkok. exact (rkok_reqD DT _ _ _ Hreq (proj2 Hk r)). }
+  assert (Hps : forall p, In p ps -> sT Sg p = typ_Bool) by exact (abs_vars_bool DT _ Sg R HLK).
+  set (R0 := apR (bool_sub ps) R).
+  destruct (bool_sub_agree Sg ps Hps) as [A0t A0r].
+  assert (Hu1 := bool_sub_T_cases ps). assert (Hu2 := bool_sub_R ps).
+  assert (Hftv : forall x, x `in` ftv_row R0 -> x `in` ftv_row R) by exact (bs_ftv_in _ Hu1 Hu2 R).
+  assert (Hfrv : forall q, q `in` frv_row R0 -> q `in` frv_row R) by exact (bs_frv_in _ Hu1 Hu2 R).
+  assert (Hpfs : forall x, pf (sT (bool_sub ps) x))
+    by (intros x; destruct (Hu1 x) as [Ex|Ex]; rewrite Ex; exact I).
+  assert (HR0 : prf R0)
+    by exact (proj2 (pf_ap (bool_sub ps)) R HR (fun x _ => Hpfs x) (fun q _ => ltac:(rewrite Hu2; exact I))).
+  assert (AR0 : atR n R0).
+  { split; [ intros x Hx; exact (proj1 AR x (Hftv x Hx)) | intros q Hq; exact (proj2 AR q (Hfrv q Hq)) ]. }
+  assert (PR0 : psAr Sg R0).
+  { refine (proj2 (psA_pull Sg Sg (bool_sub ps)) R HR PR _ _).
+    - intros x _. rewrite <- (A0t x). refine (conj (teq_refl _) _).
+      destruct (Hu1 x) as [Ex|Ex]; rewrite Ex; exact I.
+    - intros q _. rewrite Hu2. exact I. }
+  assert (Hnot0 : r `notin` frv_row R0) by (intros H; exact (Hnot (Hfrv r H))).
+  destruct (bind_row0_unfold_gen D r R n s D' n' E) as (sr & D1 & n1 & s' & Er & Ec & Es).
+  fold ps in Er, Ec, Es.
+  assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_fld_row R0)) -> old n q)
+    by (intros q Hq; apply (proj2 AR0); apply frv_fld_row_sub; apply in_elts; exact Hq).
+  assert (Rsr : RenN n n1 sr) by exact (RenN_push_r _ _ _ _ _ _ _ Er Holdr).
+  destruct (push_sort_r_facts _ _ _ _ _ _ _ Er Holdr) as (Q1 & _ & Q3 & _ & Q5 & _ & _).
+  assert (Hrsr : rren sr) by exact (conj Q1 Q5).
+  assert (Hae1 : DrowA D1) by exact (push_sort_r_drowA _ _ _ _ _ _ _ Er (proj1 Hae) (proj1 Hae r)).
+  assert (Hcase : exists sq D0 n0, rren sq /\ RenN n1 n0 sq /\ DrowA D0 /\ (forall y, D0 y = D1 y) /\
+            bind_row_fin r (apR sr R0) sq D0 n0 = Some (s', D', n')).
+  { destruct (bind_row_core_unfold _ _ _ _ _ _ _ Ec) as [Ef|[q Ef]].
+    - exists sid, D1, n1. exact (conj rren_sid (conj (RenN_id n1) (conj Hae1 (conj (fun y => eq_refl) Ef)))).
+    - exists (sbR q (row_Var (ea n1))), (rupd D1 (ea n1) (rk_join (drk D1 r) (drk D1 q))), (S n1).
+      exact (conj (rren_sbR q (ea n1)) (conj (RenN_tail n1 q)
+               (conj (DrowA_rupd _ _ _ Hae1 (DrowA_join D1 r q Hae1)) (conj (fun y => eq_refl) Ef)))). }
+  destruct Hcase as (sq & D0 & n0 & Hrsq & Rsq & Hae0 & HD0 & Ef).
+  destruct (bind_row_fin_unfold _ _ _ _ _ _ _ _ Ef) as (sp & Epp & Es').
+  assert (Holdp : forall c, In c (AtomSetImpl.elements (ftv_fld_row (apR sq (apR sr R0)))) -> old n0 c).
+  { intros c Hc. apply in_elts in Hc. apply ftv_fld_row_sub in Hc.
+    rewrite (proj2 (ftv_rren sq Hrsq)), (proj2 (ftv_rren sr Hrsr)) in Hc.
+    exact (old_le n n0 c (Nat.le_trans _ _ _ (proj1 Rsr) (proj1 Rsq)) (proj1 AR0 c Hc)). }
+  assert (Rsp : RenN n0 n' sp) by exact (RenN_push _ _ _ _ _ _ _ Epp Holdp).
+  assert (Hae' : DrowA D') by exact (push_sort_drowA _ _ _ _ _ _ _ Epp Hae0 (Hae0 r)).
+  assert (Rsr' : RenN n n1 (scomp sr sid)) by exact (RenN_comp _ _ _ _ _ (RenN_id n) Rsr).
+  assert (Rspq : RenN n1 n' (scomp sp sq)) by exact (RenN_comp _ _ _ _ _ Rsq Rsp).
+  assert (Rho : RenN n n' (scomp (scomp sp sq) (scomp sr sid))) by exact (RenN_comp _ _ _ _ _ Rsr' Rspq).
+  assert (HR1 : apR sp (apR sq (apR sr R0)) = apR (scomp (scomp sp sq) (scomp sr sid)) R0).
+  { rewrite <- apR_comp, <- apR_comp, <- apR_comp, apR_id. reflexivity. }
+  rewrite HR1 in Es'.
+  set (rho := scomp (scomp sp sq) (scomp sr sid)) in *.
+  assert (Hs : s = scomp (scomp (sbR r (apR rho R0)) (scomp sp sq)) (scomp sr (bool_sub ps))).
+  { rewrite Es, Es'. reflexivity. }
+  assert (HsT : forall x, sT s x = apT (sbR r (apR rho R0)) (apT (scomp sp sq) (apT sr (sT (bool_sub ps) x)))).
+  { intros x. rewrite Hs, sT_comp3. reflexivity. }
+  exists s, D', n', S2. refine (conj (bind_row_of0 _ _ _ _ _ E) _).
+  assert (Hrho : forall x, sT rho x = apT (scomp sp sq) (apT sr (typ_Var x))) by (intros x; reflexivity).
+  assert (Hsx : forall x, old n x -> sT s x = apT (sbR r (apR rho R0)) (sT rho x) \/ sT s x = typ_Bool).
+  { intros x _. destruct (in_dec Atom.eq_dec x ps) as [Hin|Hin].
+    - right. rewrite HsT, (bool_sub_in ps x Hin). reflexivity.
+    - left. rewrite HsT, (bool_sub_out ps x Hin), Hrho. reflexivity. }
+  assert (Hsxf : forall x, x `in` ftv_row R0 -> sT s x = apT (sbR r (apR rho R0)) (sT rho x)).
+  { intros x Hx. destruct (in_dec Atom.eq_dec x ps) as [Hin|Hin].
+    - exfalso. exact (bs_ftv_out ps x R Hin Hx).
+    - rewrite HsT, (bool_sub_out ps x Hin), Hrho. reflexivity. }
+  assert (Hsr : forall q, sR s q = apR (sbR r (apR rho R0)) (sR rho q)).
+  { intros q. rewrite Hs, sR_comp3. change (sR (scomp (scomp sp sq) (scomp sr (bool_sub ps))) q) with
+      (apR (scomp sp sq) (apR sr (sR (bool_sub ps) q))).
+    rewrite bool_sub_R. reflexivity. }
+  destruct (pkg_close_RD Sg S2 n n' r R0 rho s Rho Hr HR0 AR0 PR0 Hnot0 Hsx Hsxf Hsr
+              (fun x Hx => teq_teqD DT _ _ (Fx x Hx)) Fr) as (Ct & Cr).
+  assert (HNN : NNA D' S2).
+  { intros y Hy R'.
+    destruct (push_sort_sortsA _ _ _ _ _ _ _ Epp y) as [H1|H1].
+    2: { rewrite H1 in Hy. destruct (Hae0 r) as [E1|E1]; rewrite E1 in Hy; destruct Hy as [Ez|Ez]; discriminate Ez. }
+    rewrite H1, (HD0 y) in Hy. change (NQ (dsort D1 y)) in Hy. rewrite Q3 in Hy.
+    change (NQ (D y)) in Hy.
+    pose proof (nq_oldA D n y Hd Hy) as Hyo.
+    assert (Hyn : ~ In y ps).
+    { intros Hin. pose proof (proj1 Hk y) as Hs0. rewrite (Hps y Hin) in Hs0.
+      destruct Hy as [E1|E1]; rewrite E1 in Hs0; simpl in Hs0;
+        destruct Hs0 as [E2|E2]; discriminate E2. }
+    assert (Hyo0 : old n0 y) by exact (old_le n n0 y (Nat.le_trans _ _ _ (proj1 Rsr) (proj1 Rsq)) Hyo).
+    assert (Hspy : sT sp y = typ_Var y).
+    { refine (push_sort_keepsA _ _ _ _ _ _ _ Epp y _ Hyo0).
+      assert (HD1y : NQ (D1 y)) by (change (NQ (dsort D1 y)); rewrite Q3; exact Hy).
+      rewrite (HD0 y). destruct HD1y as [Ez|Ez]; rewrite Ez; destruct (Hae0 r) as [E1|E1]; rewrite E1; reflexivity. }
+    assert (Hsy : sT s y = typ_Var y).
+    { rewrite HsT, (bool_sub_out ps y Hyn).
+      change (apT (sbR r (apR rho R0)) (apT (scomp sp sq) (apT sr (typ_Var y))) = typ_Var y).
+      change (apT sr (typ_Var y)) with (sT sr y). rewrite (proj1 Hrsr y).
+      change (apT (scomp sp sq) (typ_Var y)) with (sT (scomp sp sq) y).
+      change (sT (scomp sp sq) y) with (apT sp (sT sq y)). rewrite (proj1 Hrsq y).
+      change (apT sp (typ_Var y)) with (sT sp y). rewrite Hspy. reflexivity. }
+    pose proof (Fx y Hyo) as F. rewrite Hsy in F.
+    exact (teqD_not_record _ _ _ (teq_teqD DT _ _ F) (proj2 Hae y Hy) R'). }
+  exact (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hae' HNN)) (conj Hk' (conj Ct (conj Cr Cv)))))).
+Qed.
+
+End Sorted.
