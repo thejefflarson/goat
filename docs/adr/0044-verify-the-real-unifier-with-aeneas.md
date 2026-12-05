@@ -887,3 +887,31 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
 - **Performance.** The old sets became lists, so removing a symbol from a variable's list costs
   that list's length; the scale tests are unchanged in time.
 - **Trusted.** `Env::counts_exec` in the checker (a lookup in `env`).
+
+### As built, A5 (flows)
+
+- **What moved.** `unify/src/flow.rs`, inside `verus!`: `solve_values` decides each variable of
+  a binding's scalar flows (ADR 0040) and lists the flows that carry a `Float` into an `Int`.
+  `checker/src/flow.rs`'s `solve` numbers the variables, calls it, and builds `Solution`. The
+  grouping of variables nothing decides (`undecided_groups`, a union-find) stays outside.
+- **Encoding.** An end is a `u32`: a variable `v < n`, or the fixed scalar `n + 1` (`Int`) or
+  `n + 2` (`Float`); a value is `0` (nothing decides it), `1` or `2`.
+- **Specification** (restated from ADR 0040: each variable takes the join of what flows into
+  it, and a producer no fixed end reaches takes what its slots want):
+  - `det(v)`: `v` is in every set closed under "a fixed end flows into the slot" and "a flow
+    from a member reaches its slot", that is, a fixed end reaches `v` going forward.
+  - `satisfies(w)`: for every flow, a slot variable is at least the value of its producer, and
+    an undetermined producer variable is at least the value of its slot.
+  - Proved: `solve_values` returns values that `satisfies`, and they are `least`: no assignment
+    that satisfies the flows is below them at any variable. The flows it lists as narrowing are
+    exactly those with a `Float` producer and an `Int` slot.
+- **Proof.** Adjacency lists are built in verified code (`adjacency`, `incidence`) and the
+  reachability search (`reached_from_fixed`) and the worklist (`propagate`) are loops with
+  explicit invariants: every constraint holds, or the variable it waits on is queued or being
+  processed; every raise is justified by a satisfying assignment (leastness); a measure of
+  unreached variables plus queued ones decreases (termination).
+- **Performance.** The first version kept the adjacency lists in a `Table` and was quadratic on
+  a variable with many incoming flows (`add_to` clones the list). They are now rows of a
+  `Vec<Vec<u32>>`; the checker's tests gained a 100,000-flow star and the 200,000-flow chain
+  stays linear.
+- **Trusted.** Nothing new beyond vstd's `Vec` specifications.

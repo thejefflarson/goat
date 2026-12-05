@@ -149,7 +149,7 @@ fn remove_from(t: &mut Table<Vec<u32>>, key: u32, x: u32)
 }
 
 /// Appends `x` to the list at `key`.
-fn add_to(t: &mut Table<Vec<u32>>, key: u32, x: u32)
+pub fn add_to(t: &mut Table<Vec<u32>>, key: u32, x: u32)
     requires
         old(t).wf(),
         old(t).at_view() == u32::MAX,

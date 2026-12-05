@@ -6,6 +6,7 @@
 
 pub mod budget;
 pub mod envindex;
+pub mod flow;
 pub mod inst;
 pub mod kinds;
 pub mod plain;
