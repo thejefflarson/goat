@@ -177,6 +177,7 @@ GoatCompleteArmA.v
 GoatCompleteArmD.v
 GoatCompletePkgD.v
 GoatCompleteArmAD.v
+GoatCompleteBindD.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
 GoatCompleteQObj.v
