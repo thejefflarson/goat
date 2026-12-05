@@ -3210,17 +3210,29 @@ an open row).
      body mentions, and the only term of the wanted type that can be built from
      `e` is `{...e, l: coerce (e.l)}` (a spread handles the unknown tail `r`).
      Its `erase` is `{...e, l: e.l}`, not `e`. So this case needs (a) below.
-   - (a) *Write the spread in W, relate through a weaker `erase`.* W writes
-     `{...e, l: coerce (e.l)}` (let-binding a non-variable `e` first) where the
-     sides differ below a record field, and the elaboration theorem says
-     `erase e'` equals `e` up to such a coercion wrapper, proved by extending
-     `erase_step` and `erase_traps` to a simulation. No typing rule changes. I
-     estimate 500 to 1,000 lines, with the converse (`erase_converse`) and the
-     T3 corollaries the open part.
-   - (b) *A conversion rule `T_Coe` on a new `e_coe`.* The new term erases to
-     its argument and steps away on a value. It changes `Goat_ott.v`, `lc`,
-     `subst`, `erase`, progress and preservation, so it touches every proof
-     that inducts over terms. Rejected unless (a) fails.
+   - (a) *Write the spread in W, relate through a weaker `erase`.* Analysed in
+     detail; it does not work as a pure change to `erase`. The wrapper
+     `let x = e in {...x, l: C(x.l)}` can be recognized by `erase` (its
+     coercion `C` is nonempty, so no source term matches). But as it evaluates
+     it passes through terms that no `erase` clause can map back to `e`:
+     after `C` has stepped away, `{...v, l: w}` is a spread that a source
+     program can also write, so `erase` must keep it, and the simulation
+     `erase e'` equals the source term at every step fails. The relation
+     between an elaborated and a source term would have to become a
+     bisimulation up to the wrapper rather than the function `erase`, which
+     changes `erase_step`, `erase_traps`, `erase_converse` and every
+     theorem built on them (the T3 corollaries, `GoatDen*`).
+   - (b) is therefore the route: a term form that erases to its argument and
+     whose single step does the rebuilding, so `erase` stays a function and
+     every step of it is a stutter. Cost, measured by grep: `e_unfold` and the
+     term induction scheme occur in 35 proof files; the new form needs a deep
+     coercion descriptor (record field, function argument and result, fold,
+     unfold) with a typing relation `dchain`, a step relation, progress and
+     preservation cases, and an `erase` clause. Estimate 2,000 to 3,000 lines,
+     and it touches `goat.ott` (so `Goat_ott.v` is regenerated), `GoatMeta`,
+     `GoatSound`, `GoatClose`, `GoatElab*`, `GoatDen*` and the statement A
+     `GoatComplete*` files that case on terms. It should be done by one
+     owner of those files at a time.
    - (c) *A different knot placement* (bind the variable to the unrolled side so
      no coercion arises). Cheapest if it works, but a variable can meet two
      different unrollings in one run, so it is not complete; kept only as an
