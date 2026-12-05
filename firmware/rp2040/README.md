@@ -11,7 +11,7 @@ red LED on GPIO 13. The board is a host of the ADR 0015 contract: `gpio.write`,
 
 Needs `arm-none-eabi-gcc`, cmake, a pico-sdk checkout with its `tinyusb`
 submodule (`PICO_SDK_PATH`), and a built CLI (`cargo build -p goat_cli`).
-If `pico-toolchain/` exists at the repo root (gitignored) the script uses the
+If `pico-toolchain/` exists at the primary checkout root (gitignored, shared by all worktrees; override with `PICO_TOOLCHAIN`) the script uses the
 toolchain and SDK inside it:
 
     firmware/rp2040/build.sh [program.goat]     # default examples/blink_feather.goat
@@ -20,8 +20,8 @@ The pins used for the first build:
 
 | Tool | Version | Where |
 |---|---|---|
-| Arm GNU Toolchain (`arm-none-eabi-gcc`) | 14.3.Rel1, darwin-arm64, sha256 `30f4d08b219190a37cded6aa796f4549504902c53cfc3c7e044a8490b6eba1f7` | `pico-toolchain/arm/` |
-| pico-sdk | 2.2.0 (+ tinyusb submodule) | `pico-toolchain/sdk/` |
+| Arm GNU Toolchain (`arm-none-eabi-gcc`) | 14.3.Rel1, darwin-arm64, sha256 `30f4d08b219190a37cded6aa796f4549504902c53cfc3c7e044a8490b6eba1f7` | `<primary checkout>/pico-toolchain/arm/` |
+| pico-sdk | 2.2.0 (+ tinyusb submodule) | `<primary checkout>/pico-toolchain/sdk/` |
 
 Homebrew's `picotool` and `arm-none-eabi-gcc` do not install inside the agent
 sandbox (brew's own `sandbox-exec` cannot nest), hence the pinned downloads.
