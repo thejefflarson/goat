@@ -3144,6 +3144,83 @@ If the spike's result or the cost is bad, ADR 0037's amendment records that
 completeness holds on the plain fragment (statement A) and is measured, not
 proved, for recursive types, as decision 6 accepts. That is owner question 1.
 
+### 6.1 Stage 7.12: the recursive-type refusals of #606
+
+Measured on `origin/main` at 63fe69f1 (`make -C proofs -j1 ci`, then the driver on
+`_differential/corpus.tsv`, 51,736 lines): 5,801 recursive-type programs (modes
+`R` and `K`), 5,786 compared with 0 mismatches, **15 refused**. #606's table counted 11
+when it was written; the corpus has grown and the refusals have moved, so this
+section restates them by cause. Line numbers are lines of that `corpus.tsv`.
+
+| Class | Lines | Count | What W does today |
+| --- | --- | --- | --- |
+| Row knot (`K`): a method `program(self) do {...self, x: ...} done` in a record that also calls it, or a function applied to a record holding itself | 10, 22, 476, 507, 508, 557, 560, 561, 569, 570, 571, 584, 587 | 13 | `unify_kr` refuses a row variable that occurs in the other row (`occR`), so the type that `self` needs (a record whose method returns that record) is never built |
+| A group's payload meets its letrec slot through the plain `unify_t` (`R`) | 86, 87 | 2 | `f = program(xs) do match xs do Next(n) then f(n) done done` needs the slot variable bound to `mu m. Next(m)`; `unify_t` has no knot, and the group arm of `unify_tD` hands its payload to `unify_t` for the same reason (section 6, residuals) |
+
+The issue's 11 programs are not re-identified one for one: its numbering predates the
+corpus's growth, and the driver reports only that a program is refused, not why. The
+causes below come from reading the programs and the unifier, and steps 3 to 5
+are the issue's three changes, unmeasured until step 2 lets the row-knot programs
+reach `coerce_dec` (the issue's own prototype found the row knot alone changes no
+compared count, because `coerce_dec` then refuses a difference below a record with
+an open row).
+
+**Order.**
+
+1. *Slot knots (lines 86, 87; no calculus change).* Let a letrec member meet its
+   slot, and a tag-group payload meet its type, through `unify_k` followed by
+   `coerce_dec`, as every other site in `GoatInferW.v` already does (`unify_co`,
+   `unify_coD`). The member's parameter takes the `mu` and the `match`
+   scrutinee gets a head `unfold`, which `coerce_dec` can already write. Cost:
+   `unify_grp` and the group arm of `unify_tD` change, so `GoatCompleteGrp*`,
+   which the statement A work is editing, must be re-merged; this is why it
+   waits for that work to land. Closed when `infer_closed_sound` is re-proved
+   with the same statement (0 admits) and the two programs compare.
+2. *Row knot in `unify_kr`.* Bind a row variable to a row that contains it by
+   wrapping the record type in a `mu`, with the soundness case of
+   `unify_k_sound` for it. Moves no compared count alone (see above), so it
+   lands only together with step 3.
+3. *Deep coercion (change 1 of the issue).* Three designs, in the order I would
+   try them.
+   - (a) *Eta-expand in W, relate through a weaker `erase`.* W writes
+     `fun x => c2(f (c1 x))` where the sides differ below an arrow, and the
+     elaboration theorem says `erase e'` equals `e` up to eta of a coercion
+     lambda, proved by extending `erase_step` to a simulation. No rule changes,
+     so every statement A proof stands. Cost: `erase_step` and `erase_traps`
+     become simulations (about 500 lines); a non-value `f` under the eta delays
+     its evaluation, so the expansion is only sound for a variable or a value,
+     and W must let-bind first otherwise.
+   - (b) *A conversion rule `T_Coe` on a new `e_coe`.* The new term erases to
+     its argument and steps away on a value. It changes `Goat_ott.v`, `lc`,
+     `subst`, `erase`, progress and preservation, so it touches every proof
+     that inducts over terms. Rejected unless (a) fails.
+   - (c) *A different knot placement* (bind the variable to the unrolled side so
+     no coercion arises). Cheapest if it works, but a variable can meet two
+     different unrollings in one run, so it is not complete; kept only as an
+     optimisation of (a).
+4. *Two mus for one regular tree (`step(ball).x`).* A coinductive equality in
+   `unify_k` with assumed pairs. Its spec must be stronger than `unroll_eq`
+   (no finite `n` relates the two mus), so `unify_k_sound` ends in a new
+   `bisim` relation and `coerce_typing` takes `bisim` where it takes `unroll_eq`.
+   `bisim` is also what statement B's `T_Fold`-through-`T_Obj` equations need.
+5. *A fold around a lambda (change 3 of the issue).* `fn_group` asks each member
+   to be `e_abs`. Admitting `e_fold (e_abs _)` changes `fn_group` (GoatDefs.v),
+   the letrec step rule, `GoatCompleteGrp*` and the checker's own
+   elaboration. Do it last, and only if a program still needs it after step 4.
+
+**Rules that change.** None of steps 1, 2, 3(a), 4 changes which programs the
+typing rules accept; they change W and its spec. Step 3(b) and step 5 change the
+rules and say so in their PRs.
+
+**Skip counts.** Refused: 15 before any step; each step's PR states the count
+it leaves (target 0). Nothing moved in the PR that adds this section.
+
+**DECISION NEEDED (owner).** Step 3: (a) weakens "`erase e'` is `e`" to "equal up
+to eta of a coercion lambda", which is the statement the elaboration theorem and
+the source-program reading of T3 rest on. I recommend (a), because it leaves the
+rules and every completeness proof alone, but the weaker statement is a change to
+what the headline theorem says about elaboration, so it is the owner's call.
+
 ## 7. The nightly fuzz differential
 
 ### 7a What it compares
