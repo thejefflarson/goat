@@ -83,15 +83,9 @@ const RULES: &[(&str, &str)] = &[
     ("pattern", "e_match"),
     ("labels", "e_match"),
     ("literal_pattern", "e_bin"),
-    (
-        "repeat_loop",
-        "e_let|e_letrec|e_abs|e_app|e_ite|e_bin",
-    ),
+    ("repeat_loop", "e_let|e_letrec|e_abs|e_app|e_ite|e_bin"),
     ("count_loop", "e_let|e_letrec|e_abs|e_app|e_ite|e_bin"),
-    (
-        "each_loop",
-        "e_let|e_letrec|e_abs|e_app|e_match|e_proj",
-    ),
+    ("each_loop", "e_let|e_letrec|e_abs|e_app|e_match|e_proj"),
     ("for_kw", "e_letrec"),
     ("from_kw", "e_letrec"),
     ("to_kw", "e_letrec"),
@@ -205,7 +199,7 @@ fn coq_core_rule_list_matches_the_map() {
         .collect();
     let in_map: BTreeSet<&str> = RULES
         .iter()
-        .filter(|(name, class)| matches!(class, Core(_)) && !name.starts_with('_'))
+        .filter(|(name, _)| !name.starts_with('_'))
         .map(|(name, _)| *name)
         .collect();
     assert_eq!(in_coq, in_map);
