@@ -98,6 +98,21 @@ Example numbers_need_an_else :
   Reject (bool_match [lit_arm (Node R_number [Leaf (TNum 1)]) 2]).
 Proof. apply Rj_lit. reflexivity. Qed.
 
+(* A `match` with no arm, with or without an `else`, is reported. *)
+Example no_arm_is_rejected : Reject (bool_match []).
+Proof.
+  apply Rj_arms. intros (c & Hin). simpl in Hin.
+  repeat destruct Hin as [Hin | Hin]; [ discriminate Hin.. | contradiction ].
+Qed.
+
+Example else_alone_is_rejected :
+  Reject (Node R_match_expr [sym "match"; name_expr "x"; sym "do";
+                             sym "else"; number_expr 2; sym "done"]).
+Proof.
+  apply Rj_arms. intros (c & Hin). simpl in Hin.
+  repeat destruct Hin as [Hin | Hin]; [ discriminate Hin.. | contradiction ].
+Qed.
+
 (* The same arms with an `else` are read. *)
 Example an_else_closes_the_match :
   lit_open ([sym "match"; name_expr "x"; sym "do"; lit_arm true_tree 1;

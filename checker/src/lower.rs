@@ -2049,6 +2049,14 @@ impl Lower {
         if children.iter().any(is_literal_arm) {
             return self.lower_literal_match(span, scrutinee, children);
         }
+        if !children.iter().any(|child| child.is("arm")) {
+            let message = if children.is_empty() {
+                "a `match` needs at least one case"
+            } else {
+                "a `match` needs at least one case; the `else` alone gives the same value, so write it without the `match`"
+            };
+            self.errors.push(GoatError::new(span, message));
+        }
         let mut arms: Vec<MatchArm> = Vec::new();
         let mut else_branch = None;
         let mut first: Option<(String, Option<Arc<Group>>)> = None;

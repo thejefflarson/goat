@@ -129,7 +129,6 @@ Qed.
 Ltac comp_close :=
   first
   [ exact I
-  | (match goal with |- match_read _ => unfold match_read; comp_close end)
   | (match goal with |- has _ _ => unfold has; eexists; in_list end)
   | (right; left; reflexivity)
   | (intros [c Hlast]; simpl in Hlast; discriminate Hlast)
