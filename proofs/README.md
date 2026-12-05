@@ -1627,7 +1627,21 @@ after a foreign declaration is not a recursive group, the same restriction as a
 binding's body) and `InternedH` (`Interned` at depth `length Ts`). The proof
 reuses `print_den` for `e` and adds one `DK_value` step for each declaration;
 `print_parse_roundtrip_of_host` shows the closed theorem is the case `Ts = []`.
-A foreign name is declared at the head of the program, not between bindings.
+
+`print_parse_roundtrip` itself takes a host-signature oracle (`HostSig`,
+`GoatPrint.v`), an implicit instance argument: `host_at P = Some (y, T)` says
+the binding at depth `P` whose value is the free variable `y` is the foreign
+declaration of the type `T`. `scoped` admits such a binding
+(`let_val_scoped`), `block` prints it as `v_P = foreign "m" "n" (...) -> R;`
+(`let_tree`), and `names_distinct` gains a clause that `y` is
+`var_of (host_name (nm P))` and no binder name. The foreign declaration may then
+stand anywhere a binding does, between bindings or inside a function body
+(`between_roundtrip`, `inside_roundtrip` in `GoatRoundtripHost.v`). The default
+instance `no_host` names no declaration and is the closed fragment, so the
+closed theorem is the same theorem at that instance. A recursive group right
+after a binding is still excluded (`NonRec`), for a foreign declaration as for
+any binding: reading it back needs the group's members to mention the earlier
+names (`DK_late`), which is a separate extension.
 
 - **Printer.** The curried style of the Rust printer. A call's callee and a
   projection's base are parenthesised when they are a binding, a group, a
