@@ -264,6 +264,27 @@ Proof.
       fsetdec.
 Qed.
 
+(* The step that decides presence variables [Bool] changes nothing the old substitution
+   did not already say. *)
+Lemma PkgD_bs : forall (D : denv) Sg n ps,
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> (forall p, In p ps -> sT Sg p = typ_Bool) ->
+  PkgD DT Sg n (bool_sub ps) D n Sg.
+Proof.
+  intros D Sg n ps Hd Hs Hk Hps.
+  destruct (bool_sub_agree Sg ps Hps) as [A0t A0r].
+  assert (Hu1 := bool_sub_T_cases ps). assert (Hu2 := bool_sub_R ps).
+  refine (conj (le_n n) (conj Hd (conj (DsrtA_DrowW _ _ Hs) (conj Hk (conj _ (conj _ (Cov_refl Sg))))))).
+  - intros x Hx. refine (conj _ (conj _ (conj _ _))).
+    + destruct (Hu1 x) as [Ex|Ex]; rewrite Ex; exact I.
+    + destruct (Hu1 x) as [Ex|Ex]; rewrite Ex.
+      * exact (atT_V DT n x Hx).
+      * exact (atT_scalar n typ_Bool (fun y => ltac:(simpl; fsetdec)) (fun y => ltac:(simpl; fsetdec))).
+    + destruct (Hu1 x) as [Ex|Ex]; rewrite Ex; exact I.
+    + rewrite <- (A0t x). apply teqD_refl.
+  - intros q Hq. rewrite Hu2. refine (conj I (conj (atR_V DT n q Hq) (conj I _))).
+    exact (reqD_refl _ _).
+Qed.
+
 (* ---- the normalizing route ---- *)
 
 Lemma pkg_bind_propE2 : forall (D : denv) Sg a R n,
@@ -330,19 +351,146 @@ Proof.
     destruct (in_dec Atom.eq_dec a ps) as [Hc|_]; [ contradiction | ]. rewrite Hchk.
     change (nfT D (apT (bool_sub ps) (typ_Record R))) with (typ_Record R2).
     rewrite E. reflexivity.
-  - assert (P1 : PkgD DT Sg n (bool_sub ps) D n Sg).
-    { refine (conj (le_n n) (conj Hd (conj (DsrtA_DrowW _ _ Hs) (conj Hk (conj _ (conj _ (Cov_refl Sg))))))).
-      - intros x Hx. refine (conj (Hpfs x) (conj _ (conj _ _))).
-        + destruct (Hu1 x) as [Ex|Ex]; rewrite Ex.
-          * exact (atT_V DT n x Hx).
-          * exact (atT_scalar n typ_Bool (fun y => ltac:(simpl; fsetdec)) (fun y => ltac:(simpl; fsetdec))).
-        + destruct (Hu1 x) as [Ex|Ex]; rewrite Ex; exact I.
-        + rewrite <- (A0t x). apply teqD_refl.
-      - intros q Hq. rewrite Hu2. refine (conj I (conj (atR_V DT n q Hq) (conj I _))).
-        exact (reqD_refl _ _). }
-    refine (PkgD_comp DT Sg n (bool_sub ps) D n Sg s D' n' S2 P1 Pk _ _).
+  - refine (PkgD_comp DT Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgD_bs D Sg n ps Hd Hs Hk Hps) Pk _ _).
     + intros x _. destruct (Hu1 x) as [Ex|Ex]; rewrite Ex; exact I.
     + intros q _. rewrite Hu2. exact I.
+Qed.
+
+(* ---- a row variable that is the tail of its own row ---- *)
+
+(* [R] is a spine of entries, each for a label the kind of [r] lacks, ending in [r]. *)
+Fixpoint spine_lacks (D : denv) (r : atom) (R : row) {struct R} : Prop :=
+  match R with
+  | row_Var q => q = r
+  | row_Maybe l _ _ R' => rk_lacks (drk D r) l = true /\ spine_lacks D r R'
+  | row_Ext l _ R' => rk_lacks (drk D r) l = true /\ spine_lacks D r R'
+  | row_Empty => False
+  end.
+
+Fixpoint allabs (Sg : sub) (R : row) {struct R} : bool :=
+  match R with
+  | row_Var _ => true
+  | row_Maybe _ P _ R' => is_abs (apT Sg P) && allabs Sg R'
+  | _ => false
+  end.
+
+Lemma spine_tail : forall D r R, spine_lacks D r R -> row_tail R = Some r.
+Proof.
+  intros D r R. induction R as [ | q | l T R IH | l P T R IH ]; cbn [spine_lacks row_tail]; intros H;
+    try contradiction.
+  - rewrite H. reflexivity.
+  - exact (IH (proj2 H)).
+  - exact (IH (proj2 H)).
+Qed.
+
+Lemma spine_por : forall S D r R, spine_lacks D r R -> por S (fun _ => False) (eq r) R.
+Proof.
+  intros S D r R. induction R as [ | q | l T R IH | l P T R IH ]; cbn [spine_lacks por]; intros H;
+    try contradiction.
+  - exact (eq_sym H).
+  - right. exact (IH (proj2 H)).
+  - right. exact (IH (proj2 H)).
+Qed.
+
+Lemma spine_pos : forall Sg D r R, spine_lacks D r R -> allabs Sg R = false ->
+  pos Sg (fun _ => False) (eq r) R.
+Proof.
+  intros Sg D r R. induction R as [ | q | l T R IH | l P T R IH ]; cbn [spine_lacks]; intros Hs Ha;
+    try contradiction.
+  - cbn in Ha. discriminate Ha.
+  - cbn [pos]. right. exact (spine_por Sg D r R (proj2 Hs)).
+  - cbn [pos allabs] in *. destruct (is_abs (apT Sg P)) eqn:Eab.
+    + right. exact (IH (proj2 Hs) Ha).
+    + left. exact (conj eq_refl (or_intror (spine_por Sg D r R (proj2 Hs)))).
+Qed.
+
+(* A row variable the unifier makes equal to its own row, and that is the tail of the
+   row, sees only entries it makes absent. *)
+Lemma spine_allabs : forall Sg D r R, spine_lacks D r R -> reqD DT (sR Sg r) (apR Sg R) ->
+  allabs Sg R = true.
+Proof.
+  intros Sg D r R Hs Hreq. destruct (allabs Sg R) eqn:E; [ reflexivity | exfalso ].
+  exact (bind_row_occ Sg DT r R Hreq (fun _ => spine_pos Sg D r R Hs E)
+           (row_tail_in R r (spine_tail D r R Hs))).
+Qed.
+
+Lemma spine_nf : forall (D : denv) Sg r ps,
+  forall R, prf R -> psAr Sg R -> spine_lacks D r R -> allabs Sg R = true ->
+  incl (abs_vars (drk D r) R) ps -> nfR D (apR (bool_sub ps) R) = row_Var r.
+Proof.
+  intros D Sg r ps R. induction R as [ | q | l T R IH | l P T R IH ]; intros HR PR Hs Ha Hi;
+    try contradiction.
+  - change (apR (bool_sub ps) (row_Var q)) with (sR (bool_sub ps) q). rewrite bool_sub_R.
+    cbn [nfR]. cbn [spine_lacks] in Hs. rewrite Hs. reflexivity.
+  - cbn in Ha. discriminate Ha.
+  - cbn [spine_lacks] in Hs. destruct Hs as [Hlk Hs]. cbn [allabs] in Ha.
+    apply Bool.andb_true_iff in Ha as [Hab Ha]. destruct HR as [HP [HT HR]]. destruct PR as [PP [PT PR]].
+    assert (Hi' : incl (abs_vars (drk D r) R) ps).
+    { intros p Hp. apply Hi. destruct P; cbn [abs_vars]; try exact Hp.
+      destruct (rk_lacks (drk D r) l); [ right; exact Hp | exact Hp ]. }
+    rewrite apR_Maybe, nfR_maybe, (IH HR PR Hs Ha Hi'). cbn [rlacksD]. rewrite Hlk.
+    assert (Habs : is_abs (apT (bool_sub ps) P) = true).
+    { destruct (presA_shape Sg P HP PP) as [->|[->|[v [-> Hv]]]].
+      - unfold apT in Hab. cbn in Hab. discriminate Hab.
+      - reflexivity.
+      - assert (Hvi : In v ps).
+        { apply Hi. cbn [abs_vars]. rewrite Hlk. left. reflexivity. }
+        change (is_abs (sT (bool_sub ps) v) = true). rewrite (bool_sub_in ps v Hvi). reflexivity. }
+    rewrite Habs. reflexivity.
+Qed.
+
+Lemma row0_tail_none : forall D r R n, row_tail R = Some r -> bind_row0 D r R n = None.
+Proof.
+  intros D r R n Ht. unfold bind_row0. cbv zeta.
+  destruct (forallb (fun p => sat_b D (D p) typ_Bool) (abs_vars (drk D r) R)); [ | reflexivity ].
+  assert (Ht' : forall ps R', row_tail R' = Some r -> row_tail (apR (bool_sub ps) R') = Some r).
+  { intros ps R'. induction R' as [ | q | l T R'' IH | l P T R'' IH ]; cbn [row_tail]; intros H;
+      try discriminate.
+    - change (apR (bool_sub ps) (row_Var q)) with (sR (bool_sub ps) q). rewrite bool_sub_R. exact H.
+    - rewrite apR_Ext. cbn [row_tail]. exact (IH H).
+    - rewrite apR_Maybe. cbn [row_tail]. exact (IH H). }
+  assert (Hocc : occR r (apR (bool_sub (abs_vars (drk D r) R)) R) = true).
+  { unfold occR. apply Bool.orb_true_iff. left. apply AtomSetFacts.mem_iff.
+    exact (row_tail_in _ _ (Ht' _ R Ht)). }
+  rewrite Hocc. reflexivity.
+Qed.
+
+Lemma bind_row_tail_none : forall D r R n, row_tail R = Some r -> bind_row D r R n = None.
+Proof.
+  intros D r R n Ht. unfold bind_row. rewrite (row0_tail_none D r R n Ht).
+  destruct (forced_row (rk_sort (drk D r)) R) as [|p0 ps0]; [ reflexivity | ].
+  destruct (forallb (fun p => sat_b D (D p) typ_Bool) (p0 :: ps0)); [ | reflexivity ].
+  assert (Ht' : row_tail (apR (bool_sub (p0 :: ps0)) R) = Some r).
+  { clear -Ht. induction R as [ | q | l T R' IH | l P T R' IH ]; cbn [row_tail] in Ht |- *; try discriminate.
+    - change (apR (bool_sub (p0 :: ps0)) (row_Var q)) with (sR (bool_sub (p0 :: ps0)) q). rewrite bool_sub_R. exact Ht.
+    - rewrite apR_Ext. cbn [row_tail]. exact (IH Ht).
+    - rewrite apR_Maybe. cbn [row_tail]. exact (IH Ht). }
+  rewrite (row0_tail_none D r _ n Ht'). reflexivity.
+Qed.
+
+(* A row variable bound to a row it is the tail of, behind entries for labels its kind
+   lacks that the old substitution makes absent: [bind_row] refuses, and [bind_row_nf]
+   decides the presence variables [Bool], after which the entries are no part of the row
+   and the row is the variable itself. *)
+Lemma pkg_bind_rowE2 : forall (D : denv) Sg r R n,
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> prf R -> psAr Sg R -> spine_lacks D r R ->
+  reqD DT (sR Sg r) (apR Sg R) ->
+  exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgD DT Sg n s D' n' S2.
+Proof.
+  intros D Sg r R n Hd Hs Hk HR PR Hsp Hreq.
+  set (ps := abs_vars (drk D r) R).
+  assert (HLK : LK DT (drk D r) (apR Sg R)).
+  { apply LK_rkok. exact (rkok_reqD DT _ _ _ Hreq (proj2 Hk r)). }
+  assert (Hps : forall p, In p ps -> sT Sg p = typ_Bool) by exact (abs_vars_bool DT _ Sg R HLK).
+  assert (Hchk : forallb (fun p => sat_b D (D p) typ_Bool) ps = true).
+  { apply forallb_forall. intros p Hp. apply sat_b_iff.
+    pose proof (proj1 Hk p) as H. rewrite (Hps p Hp) in H. exact H. }
+  pose proof (spine_nf D Sg r ps R HR PR Hsp (spine_allabs Sg D r R Hsp Hreq) (incl_refl _)) as Hnf.
+  exists (bool_sub ps), D, n, Sg. split.
+  - unfold bind_rowD. rewrite (bind_row_tail_none D r R n (spine_tail D r R Hsp)).
+    unfold bind_row_nf. fold ps. rewrite Hchk, Hnf.
+    destruct (Atom.eq_dec r r) as [_|Hn]; [ reflexivity | exfalso; apply Hn; reflexivity ].
+  - exact (PkgD_bs D Sg n ps Hd Hs Hk Hps).
 Qed.
 
 End Normal.
