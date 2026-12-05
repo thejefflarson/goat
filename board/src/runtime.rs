@@ -3,7 +3,11 @@
 use core::ffi::{CStr, c_char, c_void};
 use core::fmt;
 
-pub type Module = *mut c_void;
+type RawModule = *mut c_void;
+
+/// A loaded module, which stays loaded for the life of the program.
+#[derive(Clone, Copy)]
+pub struct Module(RawModule);
 type Instance = *mut c_void;
 type ExecEnv = *mut c_void;
 type Function = *mut c_void;
@@ -17,9 +21,14 @@ struct MemInfo {
 
 unsafe extern "C" {
     fn goat_runtime_init(pool: *mut u8, bytes: u32) -> bool;
-    fn wasm_runtime_load(bytes: *mut u8, size: u32, error: *mut c_char, error_size: u32) -> Module;
+    fn wasm_runtime_load(
+        bytes: *mut u8,
+        size: u32,
+        error: *mut c_char,
+        error_size: u32,
+    ) -> RawModule;
     fn wasm_runtime_instantiate(
-        module: Module,
+        module: RawModule,
         stack: u32,
         heap: u32,
         error: *mut c_char,
@@ -110,7 +119,7 @@ pub fn load(bytes: &'static mut [u8]) -> Result<Module, ErrorText> {
     if module.is_null() {
         return Err(ErrorText::from_c(error.as_ptr()));
     }
-    Ok(module)
+    Ok(Module(module))
 }
 
 /// Instantiates `module`, runs `goat_entry` once, and returns `goat_live_allocs`.
@@ -123,7 +132,7 @@ pub fn run_once(
     let mut error = [0 as c_char; 96];
     // SAFETY: each handle below is released once, in reverse order, on every path.
     unsafe {
-        let instance = wasm_runtime_instantiate(module, stack_bytes, 0, error.as_mut_ptr(), 96);
+        let instance = wasm_runtime_instantiate(module.0, stack_bytes, 0, error.as_mut_ptr(), 96);
         if instance.is_null() {
             return Err(ErrorText::from_c(error.as_ptr()));
         }

@@ -21,11 +21,11 @@ rp2040-hal = "0.12.0"
 usb-device = "0.3.3"
 usbd-serial = "0.2.2"
 
-[build-dependencies]
-cc = "1.13.0"
-
 [profile.release]
 opt-level = "s"
 debug = 1
 lto = true
 codegen-units = 1
+
+[build-dependencies]
+goat_wamr_build = { version = "0.1.0", path = "../wamr-build" }

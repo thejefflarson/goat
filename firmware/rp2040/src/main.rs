@@ -4,13 +4,8 @@
 #![no_std]
 #![no_main]
 
-mod libc_stubs;
-mod wamr;
-
-use core::fmt::Write as _;
-
-use cortex_m::asm;
 use goat_board::Board;
+use goat_board::driver::{self, Layout};
 use hal::clocks::init_clocks_and_plls;
 use hal::pac;
 use hal::usb::UsbBus;
@@ -113,25 +108,6 @@ impl Board for Feather {
     }
 }
 
-/// Writes formatted text through the board's serial console.
-struct Console;
-
-impl core::fmt::Write for Console {
-    fn write_str(&mut self, text: &str) -> core::fmt::Result {
-        feather().serial_write(text.as_bytes());
-        Ok(())
-    }
-}
-
-macro_rules! say {
-    ($($arg:tt)*) => {{ let _ = writeln!(Console, $($arg)*); }};
-}
-
-fn feather() -> &'static mut Feather {
-    // SAFETY: set once in `main` before anything calls this, and used from one core.
-    unsafe { (*core::ptr::addr_of_mut!(FEATHER)).as_mut().unwrap() }
-}
-
 fn paint_stack() {
     let bottom = (&raw const __sheap) as usize;
     let sp = cortex_m::register::msp::read() as usize;
@@ -151,11 +127,6 @@ fn stack_peak() -> usize {
         at += 1;
     }
     top - at
-}
-
-fn pool_used() -> u32 {
-    let info = wamr::pool_info();
-    info.total - info.free
 }
 
 #[hal::entry]
@@ -183,15 +154,20 @@ fn main() -> ! {
     let timer = Timer::new(pac.TIMER, &mut pac.RESETS, &clocks);
 
     // SAFETY: the only references to these statics, taken once before use.
-    let bus = unsafe {
+    let (bus, pool, module_ram) = unsafe {
         let slot = &mut *core::ptr::addr_of_mut!(USB_BUS);
-        slot.insert(UsbBusAllocator::new(UsbBus::new(
+        let bus = slot.insert(UsbBusAllocator::new(UsbBus::new(
             pac.USBCTRL_REGS,
             pac.USBCTRL_DPRAM,
             clocks.usb_clock,
             true,
             &mut pac.RESETS,
-        )))
+        )));
+        (
+            bus,
+            core::slice::from_raw_parts_mut((&raw mut POOL).cast::<u8>(), POOL_BYTES),
+            core::slice::from_raw_parts_mut((&raw mut MODULE_RAM).cast::<u8>(), MODULE.len()),
+        )
     };
     let serial = SerialPort::new(bus);
     let usb = UsbDeviceBuilder::new(bus, UsbVidPid(0x2e8a, 0x000a))
@@ -202,78 +178,20 @@ fn main() -> ! {
         .unwrap()
         .device_class(USB_CLASS_CDC)
         .build();
-    // SAFETY: written once, here, before the interpreter or `feather()` runs.
-    unsafe { *core::ptr::addr_of_mut!(FEATHER) = Some(Feather { usb, serial, timer }) };
+    // SAFETY: written once, here, and this is the only reference taken.
+    let feather =
+        unsafe { (*core::ptr::addr_of_mut!(FEATHER)).insert(Feather { usb, serial, timer }) };
 
-    feather().wait_for_terminal(8000);
+    feather.wait_for_terminal(8000);
     paint_stack();
-    say!(
-        "goat: rp2040 boot, module {} bytes, pool {} bytes",
-        MODULE.len(),
-        POOL_BYTES
-    );
-
-    // SAFETY: the pool and module copy are used only by the runtime and this thread.
-    let (pool, module_ram) = unsafe {
-        (
-            &mut *core::ptr::addr_of_mut!(POOL),
-            &mut *core::ptr::addr_of_mut!(MODULE_RAM),
-        )
-    };
-    module_ram.copy_from_slice(MODULE);
-    if !wamr::init(&mut pool.0) {
-        fail("runtime init failed");
-    }
-    // SAFETY: `FEATHER` lives for the whole program, and this is the interpreter's thread.
-    let board: &'static mut dyn Board =
-        unsafe { (*core::ptr::addr_of_mut!(FEATHER)).as_mut().unwrap() };
-    // SAFETY: called once, after init and before the module loads.
-    if !unsafe { goat_board::natives::register(board) } {
-        fail("registering natives failed");
-    }
-    let after_init = pool_used();
-    let module = wamr::load(module_ram).unwrap_or_else(|e| fail_with("load failed", e));
-    let after_load = pool_used();
-
-    let mut env_used = 0;
-    let first = wamr::run_once(module, OPERAND_STACK_BYTES, Some(&mut env_used));
-    say!(
-        "goat: pool used init={} load={} instance+env={} highmark={} of {}",
-        after_init,
-        after_load,
-        env_used,
-        wamr::pool_info().highmark,
-        POOL_BYTES
-    );
-    say!(
-        "goat: first run {:?} (operand stack {} bytes), c-stack peak {} bytes",
-        first,
-        OPERAND_STACK_BYTES,
-        stack_peak()
-    );
-
-    for cycle in 1u32.. {
-        let outcome = wamr::run_once(module, OPERAND_STACK_BYTES, None);
-        say!(
-            "goat: cycle {} {:?} pool-highmark={} c-stack-peak={}",
-            cycle,
-            outcome,
-            wamr::pool_info().highmark,
-            stack_peak()
-        );
-        feather().delay_ms(2000);
-    }
-    unreachable!()
-}
-
-fn fail(message: &str) -> ! {
-    fail_with(message, "")
-}
-
-fn fail_with(message: &str, detail: impl core::fmt::Display) -> ! {
-    loop {
-        say!("goat: {message} {detail}");
-        feather().delay_ms(1000);
-        asm::nop();
-    }
+    driver::run(
+        feather,
+        Layout {
+            module: MODULE,
+            module_ram,
+            pool,
+            stack_peak,
+            operand_stack: OPERAND_STACK_BYTES,
+        },
+    )
 }

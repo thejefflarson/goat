@@ -33,11 +33,14 @@
      not grow a cross-compile path.
 - Amended (2026-12-05) by the first RP2040 run (Adafruit Feather RP2040,
   `firmware/rp2040/`): WAMR's fast interpreter with a one-page (64 KiB) module peaked
-  at 70536 bytes of its pool (the 64 KiB linear memory plus about 5 KB of runtime),
-  and the C stack peaked near 2.2 KB of 4 KB. The RP2040 preset is therefore 2 pages
-  (128 KiB, `heap_bytes` 120 KiB): its pool is about 136 KB and the rest of the firmware
-  about 12 KB of the 256 KiB bank. The two-page figure is extrapolated from the one-page
-  measurement, not yet read back from a board. The call depth stays 256.
+  at 70536 bytes of its pool, and the C stack peaked near 2.2 KB. The firmware now
+  allocates the module's linear memory from that pool (`firmware/platform/platform.c`),
+  so the pool is the whole memory budget: it holds the linear memory plus about 9 KB of
+  runtime (the ESP32-C3 under QEMU: 271256 bytes for a 4-page, 262144-byte module with a
+  4 KiB operand stack). The RP2040 preset is therefore 2 pages (128 KiB, `heap_bytes`
+  120 KiB): a pool of about 140 KB inside the firmware's 160 KiB pool, and about 12 KB of
+  static data in the 256 KiB bank. The two-page figure is derived from those numbers, not
+  yet read back from the board. The call depth stays 256.
 - Context: Phase 12 (`docs/plan.md` "Microcontrollers"), ADR 0019 (WAMR on device, with
   a feature floor of tail calls and bulk memory), ADR 0025 (the host driver's two
   interpreters) and ADR 0026 (the fixed arena). Before any board runs goat, the build

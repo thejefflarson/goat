@@ -52,19 +52,20 @@ scanned for its low-water mark.
 
 ## Measured on the board (2026-12-05, first flash of the C firmware)
 
-With a one-page module and the program running every cycle with `live=0`:
+With a one-page module, the program ran every cycle with `live=0`:
 
 | | bytes |
 |---|---|
-| pool highmark, one 64 KiB page | 70536 (65536 linear memory + about 5 KB runtime) |
+| pool highmark, one 64 KiB page | 70536 |
 | C stack peak | about 2232 |
 
-`EmbeddedLimits::RP2040` is two pages (128 KiB) on that basis: about 136 KB of
-pool, against 160 KiB of pool here and roughly 80 KB of stack space above the
-static data. The C stack needs about 2.2 KB, so the headroom is large; the pool
-is the constraint, and two pages leave 24 KiB of it spare. The two-page figure
-is extrapolated from the one-page run (the linear memory is one allocation of a
-known size); the Rust firmware reports it directly on its first flash.
+The module's linear memory is allocated from the pool (`firmware/platform/platform.c`
+routes `os_mmap` to WAMR's heap), so the pool is the whole budget. Its overhead is
+about 9 KB (the same WAMR measured 271256 bytes for a 4-page module on the C3 under
+QEMU). `EmbeddedLimits::RP2040` is therefore two pages (128 KiB): about 140 KB of
+pool inside the firmware's 160 KiB, with roughly 80 KB of free RAM for the stack,
+which needs about 2.2 KB. The two-page figure is derived, not read back; the Rust
+firmware prints the real one on its first flash.
 
 ## Layout
 

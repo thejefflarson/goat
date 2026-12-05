@@ -1,0 +1,54 @@
+# goat on the ESP32-C3 and ESP32-C6
+
+A Rust firmware on `esp-hal` (no ESP-IDF) that runs a compiled goat module under
+WAMR's fast interpreter (tail calls and bulk memory on, ADR 0019). Like the
+RP2040 firmware it is a `goat_board` board: the natives and the main loop are in
+`board/`, and this crate supplies the chip (`Board`: gpio through `AnyPin`,
+`Delay`, `Instant`, and `esp-println` for the console). One crate serves both
+chips through the `c3` and `c6` features; the C3 is RV32IMC, the C6 RV32IMAC.
+
+| | Builds | Runs |
+|---|---|---|
+| ESP32-C3 | yes | under Espressif's QEMU (`qemu.sh`); no board has run it |
+| ESP32-C6 | yes | not yet; QEMU has no C6 machine, so it needs a board |
+
+## Build
+
+Needs the `riscv32imc-unknown-none-elf` and `riscv32imac-unknown-none-elf` Rust
+targets, Espressif's `riscv32-esp-elf` toolchain (it compiles WAMR and supplies
+newlib; `build.sh` finds it under `~/.espressif/tools`), `espflash` (the merged
+image, with its bootloader), and a built CLI (`cargo build -p goat_cli`):
+
+    firmware/esp32/build.sh c3|c6 [LED_PIN] [jtag|uart]
+    firmware/esp32/qemu.sh                        # c3 only
+
+`build.sh` copies `examples/blink.goat` with its pin 2 replaced by `LED_PIN`, so
+pass the board's LED pin. An addressable RGB LED (the WS2812 on many C3 and C6
+devkits) is not a plain GPIO and does not blink this way; the serial lines are
+the evidence that works on any board. The console is USB-Serial-JTAG (the board's
+USB port) by default; `qemu.sh` builds with `uart`, which QEMU emulates.
+Flash `target/firmware/esp32c3/goat_esp32.bin` with `espflash write-bin 0x0`.
+
+## Evidence (ESP32-C3 under QEMU 9.2.2)
+
+    goat: boot, module 1029 bytes, pool 286720 bytes
+    goat: blinking
+    goat: pool used init=256 load=3784 instance+env=271256 highmark=271272 of 286720
+    goat: first run Ok(0) (operand stack 4096 bytes), c-stack peak 2056 bytes
+    goat: cycle 1 Ok(0) pool-highmark=271272 c-stack-peak=2056
+
+`Ok(0)` is `goat_live_allocs()`. The 4-page (256 KiB) module plus about 9 KB of
+runtime fits a 280 KiB pool because bare-metal RAM is not shared with ESP-IDF,
+whose largest free block limited the C3 to 2 pages in the ESP-IDF build. This
+firmware's pool is a static array, so the preset is bounded by RAM alone. The C3
+preset is unchanged here; QEMU is not a chip, so a board must report before it
+moves.
+
+## Why the sources are not Espressif's WAMR component
+
+The same WAMR as every other board (`wamr/vendor`, `firmware/wamr-sources.txt`,
+`firmware/platform`) is compiled by `firmware/wamr-build`, so there is one pinned
+runtime and the feature floor in `wamr/csrc/floor.c` is in force. Natives are raw
+(WAMR passes argument slots; no `invokeNative`), because the portable
+`invokeNative_general.c` passes arguments to a typed native in the wrong
+registers on RISC-V.

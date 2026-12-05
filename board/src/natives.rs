@@ -60,13 +60,13 @@ static SYMBOLS: Symbols = Symbols(UnsafeCell::new(
     }; TABLE.len()],
 ));
 
-fn board() -> &'static mut dyn Board {
+pub fn board() -> &'static mut dyn Board {
     // SAFETY: `register` runs before any native can be called, and natives do not nest.
     unsafe { (*BOARD.0.get()).as_deref_mut().expect("board installed") }
 }
 
 /// A `fmt::Write` that sends what it is given to the board's serial console.
-struct Serial;
+pub struct Serial;
 
 impl Write for Serial {
     fn write_str(&mut self, text: &str) -> core::fmt::Result {

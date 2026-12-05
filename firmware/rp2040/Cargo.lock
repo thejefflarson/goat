@@ -381,16 +381,23 @@ version = "0.1.0"
 name = "goat_rp2040"
 version = "0.1.0"
 dependencies = [
- "cc",
  "cortex-m",
  "cortex-m-rt",
  "fugit 0.6.0",
  "goat_board",
+ "goat_wamr_build",
  "panic-halt",
  "rp2040-boot2",
  "rp2040-hal",
  "usb-device",
  "usbd-serial",
+]
+
+[[package]]
+name = "goat_wamr_build"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

@@ -10,7 +10,13 @@ use core::ffi::CStr;
 pub mod format;
 
 #[cfg(feature = "wamr")]
+pub mod driver;
+#[cfg(feature = "wamr")]
 pub mod natives;
+#[cfg(feature = "wamr")]
+pub mod runtime;
+#[cfg(feature = "wamr")]
+mod stubs;
 
 /// A native the board registers with WAMR. `signature` is WAMR's notation, the
 /// parameter letters in parentheses and then the result: `i` i32, `I` i64,
