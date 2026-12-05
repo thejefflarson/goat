@@ -1309,7 +1309,7 @@ mod plain_fragment {
             (Kinds::of(Kind::Numeric), Ty::Str),
             (Kinds::of(Kind::Eq), func(vec![Ty::Int], Ty::Int)),
             (Kinds::of(Kind::Appendable), Ty::Int),
-            (Kinds::of(Kind::Eq), Ty::Record(Row::Var(7))),
+            (Kinds::of(Kind::Eq), Ty::Variant(Row::Empty)),
         ] {
             let (mut s, mut p) = (store(), Probe::default());
             s.set_kinds(1, kinds);
@@ -1398,17 +1398,50 @@ mod plain_fragment {
     }
 
     #[test]
-    fn a_record_that_is_open_or_a_receiver_field_goes_to_the_rest() {
+    fn a_record_with_a_function_field_goes_to_the_rest() {
+        let record = Ty::Record(extend("x", func(vec![], Ty::Int), Row::Empty));
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Eq));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &record, 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+    }
+
+    #[test]
+    fn an_open_record_passes_the_kinds_to_its_fields_and_its_row_variable() {
         let open = Ty::Record(extend("x", Ty::Var(3), Row::Var(7)));
-        let function_field = Ty::Record(extend("x", func(vec![], Ty::Int), Row::Empty));
-        for record in [open, function_field] {
+        for flip in [false, true] {
             let (mut s, mut p) = (store(), Probe::default());
-            s.set_kinds(1, Kinds::of(Kind::Eq));
-            let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &record, 8);
-            assert!(!run.plain);
-            assert_eq!(p.escapes, 1);
-            assert_eq!(s.kinds_of(&3), None);
+            s.set_kinds(1, Kinds::of(Kind::Numeric));
+            s.set_row_kinds(7, Kinds::of(Kind::Eq));
+            let (a, b) = if flip {
+                (open.clone(), Ty::Var(1))
+            } else {
+                (Ty::Var(1), open.clone())
+            };
+            let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+            assert!(run.plain && run.clean && !run.unclaimed);
+            assert_eq!(p.escapes, 0);
+            assert_eq!(s.kinds_of(&1), None);
+            assert_eq!(s.kinds_of(&3), Some(Kinds::of(Kind::Numeric)));
+            assert_eq!(
+                s.row_kinds_of(&7),
+                Some(Kinds::of(Kind::Eq).with(Kind::Numeric))
+            );
         }
+    }
+
+    #[test]
+    fn an_open_record_whose_row_variable_conflicts_goes_to_the_rest_before_any_field_changes() {
+        let open = Ty::Record(extend("x", Ty::Var(3), Row::Var(7)));
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Numeric));
+        s.set_row_kinds(7, Kinds::of(Kind::Appendable));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &open, 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+        assert_eq!(s.kinds_of(&3), None);
+        assert_eq!(s.row_kinds_of(&7), Some(Kinds::of(Kind::Appendable)));
     }
 
     #[test]
@@ -1487,7 +1520,13 @@ mod plain_fragment {
             Ty::Record(extend("x", Ty::Var(2), Row::Empty)),
             Ty::Variant(extend("a", Ty::Var(3), Row::Empty)),
         ];
-        for kx in kinds {
+        let tails = [
+            None,
+            Some(Kinds::of(Kind::Eq)),
+            Some(Kinds::of(Kind::Appendable)),
+            Some(Kinds::of(Kind::Quot)),
+        ];
+        for (kx, tail) in kinds.into_iter().flat_map(|k| tails.map(|t| (k, t))) {
             for ky in kinds {
                 for other in &others {
                     let setup = || {
@@ -1497,6 +1536,9 @@ mod plain_fragment {
                         }
                         if let Some(k) = ky {
                             u.store.set_kinds(2, k);
+                        }
+                        if let Some(k) = tail {
+                            u.store.set_row_kinds(7, k);
                         }
                         u.store.set_kinds(4, Kinds::of(Kind::Eq));
                         u
@@ -1512,6 +1554,7 @@ mod plain_fragment {
                             u.kinds.get(&2).copied(),
                             u.kinds.get(&3).copied(),
                             u.kinds.get(&4).copied(),
+                            u.row_kinds.get(&7).copied(),
                             u.bound.clone(),
                             u.raised.len(),
                         )
@@ -1519,7 +1562,7 @@ mod plain_fragment {
                     assert_eq!(
                         seen(&mut plain),
                         seen(&mut rest),
-                        "{kx:?} {ky:?} against {other:?}"
+                        "{kx:?} {ky:?} tail {tail:?} against {other:?}"
                     );
                 }
             }

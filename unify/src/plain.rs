@@ -7516,17 +7516,19 @@ proof fn lemma_entries_sat(
     }
 }
 
-/// A substitution that satisfies the old sorts, and gives the record the variable `x` is bound to
-/// an image that satisfies the sort `x` had, satisfies the sorts after the walk of the fields of
-/// the record.
-proof fn lemma_sorted_pushed(
+/// A substitution that satisfies the old sorts, and gives the record's row an image `rb` that
+/// satisfies `ks`, satisfies the sorts after the walk of the fields of the record: a variable
+/// whose sort became `ks` stands for one of the fields (or ends the row), and those satisfy it.
+proof fn lemma_sorted_pushed_core(
     sg: Subst,
     s0: &Store,
     s: &Store,
     x: u32,
+    ks: Sort,
     rw: Rw,
     fs: Seq<Typ>,
     e: Rw,
+    rb: Rw,
 )
     requires
         respects(sg, s0),
@@ -7534,10 +7536,9 @@ proof fn lemma_sorted_pushed(
         s.subst == s0.subst,
         s.row_subst == s0.row_subst,
         entries(s0, rw, fs, e),
-        pushed(s0, s, s0.sort_at(x, u32::MAX), x, fs),
-        row_pushed(s0, s, s0.sort_at(x, u32::MAX), e),
-        s0.sort_at(x, u32::MAX) != Sort::Literal,
-        kall((sg.ty)(x), Typ::Record(apply_rw(sg, rw))),
+        pushed(s0, s, ks, x, fs),
+        row_pushed(s0, s, ks, e),
+        ks != Sort::Any ==> kr_all(apply_rw(sg, rw), rb) && rsat_b(sg, ks, rb, Seq::empty()),
     ensures
         forall|v: u32|
             #![trigger s.sort_at(v, u32::MAX)]
@@ -7548,8 +7549,10 @@ proof fn lemma_sorted_pushed(
             exists|r: Rw|
                 kr_all((sg.row)(v), r) && rsat_b(sg, s.row_sort_at(v, u32::MAX), r, Seq::empty()),
 {
-    let ks = s0.sort_at(x, u32::MAX);
     lemma_same_tables(s0, s);
+    if ks != Sort::Any {
+        lemma_entries_sat(sg, s0, ks, rw, fs, e, rb);
+    }
     assert forall|v: u32|
         #![trigger s.sort_at(v, u32::MAX)]
         v != x implies exists|t: Typ|
@@ -7561,24 +7564,13 @@ proof fn lemma_sorted_pushed(
                 lemma_kall_refl((sg.ty)(v));
                 lemma_sat_any(sg, (sg.ty)(v), Seq::empty());
             } else {
-                let tx = choose|t: Typ| kall((sg.ty)(x), t) && sat_b(sg, ks, t, Seq::empty());
-                lemma_kall_sym((sg.ty)(x), Typ::Record(apply_rw(sg, rw)));
-                lemma_kall_trans(Typ::Record(apply_rw(sg, rw)), (sg.ty)(x), tx);
-                if !(tx is Record) {
-                    lemma_kall_clash(Typ::Record(apply_rw(sg, rw)), tx);
-                }
-                if let Typ::Record(rb) = tx {
-                    lemma_kall_rows(apply_rw(sg, rw), rb);
-                    lemma_entries_sat(sg, s0, ks, rw, fs, e, rb);
-                    let j = choose|j: int|
-                        0 <= j < fs.len() && res(s, #[trigger] fs[j]) == Some(Typ::Var(v));
-                    lemma_res_same(s0, s, fs[j]);
-                    lemma_apply_res(sg, s0, fs[j], Typ::Var(v));
-                    let t = choose|t: Typ|
-                        kall(apply(sg, fs[j]), t) && sat_b(sg, ks, t, Seq::empty());
-                    lemma_kall_sym(apply(sg, fs[j]), (sg.ty)(v));
-                    lemma_kall_trans((sg.ty)(v), apply(sg, fs[j]), t);
-                }
+                let j = choose|j: int|
+                    0 <= j < fs.len() && res(s, #[trigger] fs[j]) == Some(Typ::Var(v));
+                lemma_res_same(s0, s, fs[j]);
+                lemma_apply_res(sg, s0, fs[j], Typ::Var(v));
+                let t = choose|t: Typ| kall(apply(sg, fs[j]), t) && sat_b(sg, ks, t, Seq::empty());
+                lemma_kall_sym(apply(sg, fs[j]), (sg.ty)(v));
+                lemma_kall_trans((sg.ty)(v), apply(sg, fs[j]), t);
             }
         }
     }
@@ -7600,19 +7592,55 @@ proof fn lemma_sorted_pushed(
                 if ks == Sort::Any {
                     lemma_kr_all_refl((sg.row)(v));
                     lemma_rsat_any(sg, (sg.row)(v), Seq::empty());
-                } else {
-                    let tx = choose|t: Typ| kall((sg.ty)(x), t) && sat_b(sg, ks, t, Seq::empty());
-                    lemma_kall_sym((sg.ty)(x), Typ::Record(apply_rw(sg, rw)));
-                    lemma_kall_trans(Typ::Record(apply_rw(sg, rw)), (sg.ty)(x), tx);
-                    if !(tx is Record) {
-                        lemma_kall_clash(Typ::Record(apply_rw(sg, rw)), tx);
-                    }
-                    if let Typ::Record(rb) = tx {
-                        lemma_kall_rows(apply_rw(sg, rw), rb);
-                        lemma_entries_sat(sg, s0, ks, rw, fs, e, rb);
-                    }
                 }
             }
+        }
+    }
+}
+
+/// `lemma_sorted_pushed_core` for the variable `x` the record is bound to: `x`'s image satisfies
+/// its sort and is, up to `req`, the record.
+proof fn lemma_sorted_pushed(
+    sg: Subst,
+    s0: &Store,
+    s: &Store,
+    x: u32,
+    rw: Rw,
+    fs: Seq<Typ>,
+    e: Rw,
+)
+    requires
+        respects(sg, s0),
+        tail_end(e),
+        s.subst == s0.subst,
+        s.row_subst == s0.row_subst,
+        entries(s0, rw, fs, e),
+        pushed(s0, s, s0.sort_at(x, u32::MAX), x, fs),
+        row_pushed(s0, s, s0.sort_at(x, u32::MAX), e),
+        kall((sg.ty)(x), Typ::Record(apply_rw(sg, rw))),
+    ensures
+        forall|v: u32|
+            #![trigger s.sort_at(v, u32::MAX)]
+            v != x ==> exists|t: Typ|
+                kall((sg.ty)(v), t) && sat_b(sg, s.sort_at(v, u32::MAX), t, Seq::empty()),
+        forall|v: u32|
+            #![trigger s.row_sort_at(v, u32::MAX)]
+            exists|r: Rw|
+                kr_all((sg.row)(v), r) && rsat_b(sg, s.row_sort_at(v, u32::MAX), r, Seq::empty()),
+{
+    let ks = s0.sort_at(x, u32::MAX);
+    if ks == Sort::Any {
+        lemma_sorted_pushed_core(sg, s0, s, x, ks, rw, fs, e, rw);
+    } else {
+        let tx = choose|t: Typ| kall((sg.ty)(x), t) && sat_b(sg, ks, t, Seq::empty());
+        lemma_kall_sym((sg.ty)(x), Typ::Record(apply_rw(sg, rw)));
+        lemma_kall_trans(Typ::Record(apply_rw(sg, rw)), (sg.ty)(x), tx);
+        if !(tx is Record) {
+            lemma_kall_clash(Typ::Record(apply_rw(sg, rw)), tx);
+        }
+        if let Typ::Record(rb) = tx {
+            lemma_kall_rows(apply_rw(sg, rw), rb);
+            lemma_sorted_pushed_core(sg, s0, s, x, ks, rw, fs, e, rb);
         }
     }
 }
