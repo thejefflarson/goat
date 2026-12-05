@@ -43,6 +43,7 @@ Require Import Goat.GoatCompleteAbsPreds.
 Require Import Goat.GoatCompleteRewriteD.
 Require Import Goat.GoatCompletePkgD.
 Require Import Goat.GoatCompletePkgE.
+Require Import Goat.GoatCompleteAfE.
 Require Import Goat.GoatCompleteBindE.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
@@ -427,6 +428,16 @@ Proof.
   - intros q _. rewrite (bool_sub_R ps q). exact I.
 Qed.
 
+Lemma PkgF_bs : forall (D : denv) Sg n ps,
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> (forall p, In p ps -> sT Sg p = typ_Bool) ->
+  PkgF DT D Sg n (bool_sub ps) D n Sg.
+Proof.
+  intros D Sg n ps Hd Hs Hk Hps.
+  refine (conj (PkgE_bs D Sg n ps Hd Hs Hk Hps) (conj _ _)).
+  - intros x _. destruct (bool_sub_T_cases ps x) as [E|E]; rewrite E; exact I.
+  - intros q _. rewrite (bool_sub_R ps q). exact I.
+Qed.
+
 (* Deciding presence variables [Bool] and normalizing keeps the D-lacks invariant: an
    entry that survives has the presence the old substitution reads, and its rest is the
    normalized rest the invariant already spoke of. *)
@@ -496,7 +507,7 @@ Lemma pkg_bind_propE2 : forall (D : denv) Sg a T n,
   af DT Sg T -> ldT D Sg T -> ra T -> EvT (typ_Var a) -> EvT T ->
   occ_ex a T = false -> (forall p, In p (occ_pres a T) -> sT Sg p = typ_Bool) ->
   a `in` ftv_typ T -> teqD DT (sT Sg a) (apT Sg T) ->
-  exists s D' n' S2, bind_propD D a T n = Some (s, D', n') /\ PkgE DT D Sg n s D' n' S2.
+  exists s D' n' S2, bind_propD D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT FT LT HRA Hea HeT Hex Hps Hin Heq.
   set (ps := occ_pres a T) in *.
@@ -559,7 +570,7 @@ Proof.
   - unfold bind_propD. rewrite H1, (bind_prop_nf_ra D a T n HRA).
     destruct (in_dec Atom.eq_dec a (occ_pres a T)) as [Hc|_]; [ contradiction | ].
     fold ps. rewrite Hchk. change (nfT D (apT (bool_sub ps) T)) with T2. rewrite E. reflexivity.
-  - exact (PkgE_comp DT D Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgE_bs D Sg n ps Hd Hs Hk Hps) Pk).
+  - exact (PkgF_comp DT D Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgF_bs D Sg n ps Hd Hs Hk Hps) Pk).
 Qed.
 
 (* ---- a row variable that is the tail of its own row ---- *)
@@ -934,7 +945,7 @@ Lemma pkg_bind_rowE3 : forall (D : denv) Sg r R n,
   afr DT Sg R -> ldR D Sg R -> EvR (row_Var r) -> EvR R ->
   rocc_ex_row r R = false -> (forall p, In p (rocc_pres_row r R) -> sT Sg p = typ_Bool) ->
   r `in` frv_row R -> reqD DT (sR Sg r) (apR Sg R) ->
-  exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgE DT D Sg n s D' n' S2.
+  exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg r R n Hd Hs Hk Hr HR AR PR FR LR Hev HeR Hex Hrp Hin Hreq.
   set (ps := cut_vars D r R).
@@ -992,7 +1003,7 @@ Proof.
   exists (scomp s (bool_sub ps)), D', n', S2. split.
   - unfold bind_rowD. rewrite (bind_row_occ_none D r R n Hin).
     rewrite (bind_row_nf_call D r R n R2 Hchk eq_refl Hne). rewrite E. reflexivity.
-  - exact (PkgE_comp DT D Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgE_bs D Sg n ps Hd Hs Hk Hps) Pk).
+  - exact (PkgF_comp DT D Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgF_bs D Sg n ps Hd Hs Hk Hps) Pk).
 Qed.
 
 End Normal.

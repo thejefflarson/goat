@@ -43,6 +43,9 @@ Require Import Goat.GoatCompleteBindA.
 Require Import Goat.GoatSubst.
 Require Import Goat.GoatCompletePkgD.
 Require Import Goat.GoatCompletePkgE.
+Require Import Goat.GoatCompleteAbsPreds.
+Require Import Goat.GoatCompleteRewriteD.
+Require Import Goat.GoatCompleteAfE.
 Require Import Stdlib.Lists.List.
 Require Import Stdlib.micromega.Lia.
 Import ListNotations.
@@ -138,13 +141,15 @@ Qed.
    read through the step. *)
 Lemma ld_close_TD : forall (D D' : denv) Sg S2 n n' a T rho s,
   RenN n n' rho -> pf T -> atT n T -> a `notin` ftv_typ T -> old n a ->
-  rkres D D' (sR s) -> ldT D Sg T ->
+  rkres D D' (sR s) -> ldT D Sg T -> af DT Sg T ->
   (forall x, sT s x = apT (sbT a (apT rho T)) (sT rho x)) ->
   (forall q, sR s q = apR (sbT a (apT rho T)) (sR rho q)) ->
   (forall x, old n x -> teqD DT (sT Sg x) (apT S2 (sT s x))) ->
-  (forall x, old n x -> ldT D' S2 (sT s x)) /\ (forall q, old n q -> ldR D' S2 (sR s q)).
+  (forall q, old n q -> reqD DT (sR Sg q) (apR S2 (sR s q))) ->
+  ((forall x, old n x -> ldT D' S2 (sT s x)) /\ (forall q, old n q -> ldR D' S2 (sR s q))) /\
+  ((forall x, old n x -> af DT S2 (sT s x)) /\ (forall q, old n q -> afr DT S2 (sR s q))).
 Proof.
-  intros D D' Sg S2 n n' a T rho s Rho HT AT Hna Ha Hr LT Hsx Hsr Fx.
+  intros D D' Sg S2 n n' a T rho s Rho HT AT Hna Ha Hr LT FT Hsx Hsr Fx Fr.
   pose proof Rho as (Hl & Rt & Rr).
   assert (Hrow : forall q, old n q -> exists q', sR s q = row_Var q').
   { intros q Hq. destruct (Rr q Hq) as (q' & Eq' & _). exists q'. rewrite (Hsr q), Eq'. reflexivity. }
@@ -169,12 +174,24 @@ Proof.
   { refine (proj1 (ldT_ap DT D D' Sg S2 s Hr) T HT LT _ _).
     - intros x Hx. exact (conj (Fx x (proj1 AT x Hx)) (Hvar x Hx)).
     - intros q Hq. destruct (Hrow q (proj2 AT q Hq)) as (q' & ->). exact I. }
-  refine (conj _ _).
+  assert (AFS : af DT S2 (apT s T)).
+  { refine (proj1 (af_pullD DT Sg S2 s) T HT FT _ _).
+    - intros x Hx. refine (conj (Fx x (proj1 AT x Hx)) _). rewrite (Hother x Hx).
+      destruct (Rt x (proj1 AT x Hx)) as [(y & Ey & _)|Ef]; [ rewrite Ey | rewrite Ef ]; exact I.
+    - intros q Hq. refine (conj (Fr q (proj2 AT q Hq)) _). destruct (Hrow q (proj2 AT q Hq)) as (q' & ->). exact I. }
+  refine (conj (conj _ _) (conj _ _)).
   - intros x Hx. destruct (Rt x Hx) as [(y & Ey & _)|Ef].
     + rewrite (Hsx x), Ey.
       change (apT (sbT a (apT rho T)) (typ_Var y)) with (sT (sbT a (apT rho T)) y). cbn [sT sbT].
       destruct (Atom.eq_dec y a) as [_|_]; [ | exact I ].
       rewrite <- Hs_rho. exact LS.
+    + rewrite (Hsx x), Ef. exact I.
+  - intros q Hq. destruct (Hrow q Hq) as (q' & ->). exact I.
+  - intros x Hx. destruct (Rt x Hx) as [(y & Ey & _)|Ef].
+    + rewrite (Hsx x), Ey.
+      change (apT (sbT a (apT rho T)) (typ_Var y)) with (sT (sbT a (apT rho T)) y). cbn [sT sbT].
+      destruct (Atom.eq_dec y a) as [_|_]; [ | exact I ].
+      rewrite <- Hs_rho. exact AFS.
     + rewrite (Hsx x), Ef. exact I.
   - intros q Hq. destruct (Hrow q Hq) as (q' & ->). exact I.
 Qed.
@@ -185,7 +202,7 @@ Lemma pkg_bind_prop_aeE : forall (D : denv) Sg a T n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
   af DT Sg T -> na T = true -> ldT D Sg T -> EvT (typ_Var a) -> EvT T ->
   a `notin` ftv_typ T -> (D a = k_Any \/ D a = k_Eq) -> teqD DT (sT Sg a) (apT Sg T) ->
-  exists s D' n' S2, bind_prop D a T n = Some (s, D', n') /\ PkgE DT D Sg n s D' n' S2.
+  exists s D' n' S2, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna LT Hea HeT Hocc HaE Heq.
   assert (Hlc : lcb 0 T = true) by exact (proj1 pf_lcb T HT 0).
@@ -233,12 +250,12 @@ Proof.
     exact (teqD_not_record _ _ _ F (proj2 Hs y HD'y) R). }
   destruct (bind_prop_sound D a T n s D' n' (bind_prop_of0 _ _ _ _ _ E) Hea HeT) as (_ & _ & Hg).
   pose proof (GoodU_Good _ _ _ _ _ Hd Hg) as HG.
-  destruct (ld_close_TD D D' Sg S2 n n' a T (scomp sr sp) s Rho HT AT Hocc Ha (Good_rkres _ _ _ _ _ HG) LT
-              (fun x => ltac:(rewrite Es; reflexivity)) (fun q => ltac:(rewrite Es; reflexivity)) Fx)
-    as (Lx & Lq).
+  destruct (ld_close_TD D D' Sg S2 n n' a T (scomp sr sp) s Rho HT AT Hocc Ha (Good_rkres _ _ _ _ _ HG) LT FT
+              (fun x => ltac:(rewrite Es; reflexivity)) (fun q => ltac:(rewrite Es; reflexivity)) Fx (fun q Hq => ltac:(rewrite (Fr q Hq); apply reqD_refl)))
+    as ((Lx & Lq) & (Ax & Aq)).
   exists s, D', n', S2. refine (conj (bind_prop_of0 _ _ _ _ _ E) _).
-  exact (conj (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hrow' HNN)) (conj Hk' (conj Ct (conj Cr Cv))))))
-              (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))).
+  refine (conj (conj (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hrow' HNN)) (conj Hk' (conj Ct (conj Cr Cv))))))
+              (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))) (conj Ax Aq)).
 Qed.
 
 (* A variable of sort [Numeric], [Literal] or [Quot] is bound to a scalar, which has no
@@ -247,7 +264,7 @@ Lemma pkg_bind_prop_nlE : forall (D : denv) Sg a T n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
   (forall v, T <> typ_Var v) -> (D a = k_Numeric \/ D a = k_Literal \/ D a = k_Quot) ->
   teqD DT (sT Sg a) (apT Sg T) ->
-  exists s D' n' S2, bind_prop D a T n = Some (s, D', n') /\ PkgE DT D Sg n s D' n' S2.
+  exists s D' n' S2, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT Hv HaN Heq.
   assert (Hsat : sat DT (D a) (apT Sg T)) by exact (sat_teqD DT (D a) _ _ Heq (proj1 Hk a)).
@@ -281,7 +298,7 @@ Proof.
       change (apR (sbT a T) (row_Var q)) with (sR (sbT a T) q). cbn [sR sbT idr].
       refine (conj I (conj _ (conj I (reqD_refl _ _)))). split; intros y Hy; simpl in Hy; [ fsetdec | ].
       apply AtomSetFacts.singleton_iff in Hy. subst. exact Hq. }
-    refine (conj HPk (conj _ (conj _ (conj _ _)))).
+    refine (conj (conj HPk (conj _ (conj _ (conj _ _)))) (conj _ _)).
     + intros b. change (sat D (D b) (apT (sbT a T) (typ_Var b))).
       change (apT (sbT a T) (typ_Var b)) with (sT (sbT a T) b). cbn [sT sbT].
       destruct (Atom.eq_dec b a) as [->|_]; [ exact (proj1 (sat_b_iff D (D a) T) Hsb) | exact (kres_id D b) ].
@@ -293,6 +310,12 @@ Proof.
       destruct Hscl as [E|[E|[E|[E|E]]]]; rewrite E; exact I.
     + intros q _. change (ldR D Sg (apR (sbT a T) (row_Var q))).
       change (apR (sbT a T) (row_Var q)) with (sR (sbT a T) q). cbn [sR sbT idr]. exact I.
+    + intros x _. change (af DT Sg (apT (sbT a T) (typ_Var x))).
+      change (apT (sbT a T) (typ_Var x)) with (sT (sbT a T) x). cbn [sT sbT].
+      destruct (Atom.eq_dec x a) as [_|_]; [ | exact I ].
+      destruct Hscl as [E|[E|[E|[E|E]]]]; rewrite E; exact I.
+    + intros q _. change (afr DT Sg (apR (sbT a T) (row_Var q))).
+      change (apR (sbT a T) (row_Var q)) with (sR (sbT a T) q). cbn [sR sbT idr]. exact I.
 Qed.
 
 (* A variable bound to a type of the fragment with absent entries that is not a variable
@@ -303,7 +326,7 @@ Lemma pkg_bind_propE : forall (D : denv) Sg a T n,
   af DT Sg T -> na T = true -> ldT D Sg T -> EvT (typ_Var a) -> EvT T ->
   (forall v, T <> typ_Var v) -> a `notin` ftv_typ T ->
   teqD DT (sT Sg a) (apT Sg T) ->
-  exists s D' n' S2, bind_prop D a T n = Some (s, D', n') /\ PkgE DT D Sg n s D' n' S2.
+  exists s D' n' S2, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna LT Hea HeT Hv Hocc Heq.
   destruct (D a) eqn:Eda.
@@ -397,14 +420,16 @@ Qed.
    (and any atom [rho] sends to [r]), which is [R] read through the step. *)
 Lemma ld_close_RD : forall (D D' : denv) Sg S2 n n' r R rho s,
   RenN n n' rho -> old n r -> prf R -> atR n R -> r `notin` frv_row R ->
-  rkres D D' (sR s) -> ldR D Sg R ->
+  rkres D D' (sR s) -> ldR D Sg R -> afr DT Sg R ->
   (forall x, old n x -> sT s x = apT (sbR r (apR rho R)) (sT rho x) \/ sT s x = typ_Bool) ->
   (forall x, x `in` ftv_row R -> sT s x = apT (sbR r (apR rho R)) (sT rho x)) ->
   (forall q, sR s q = apR (sbR r (apR rho R)) (sR rho q)) ->
   (forall x, old n x -> teqD DT (sT Sg x) (apT S2 (sT s x))) ->
-  (forall x, old n x -> ldT D' S2 (sT s x)) /\ (forall q, old n q -> ldR D' S2 (sR s q)).
+  (forall q, old n q -> reqD DT (sR Sg q) (apR S2 (sR s q))) ->
+  ((forall x, old n x -> ldT D' S2 (sT s x)) /\ (forall q, old n q -> ldR D' S2 (sR s q))) /\
+  ((forall x, old n x -> af DT S2 (sT s x)) /\ (forall q, old n q -> afr DT S2 (sR s q))).
 Proof.
-  intros D D' Sg S2 n n' r R rho s Rho Hr HR AR Hnot Hrk LR Hsx Hsxf Hsr Fx.
+  intros D D' Sg S2 n n' r R rho s Rho Hr HR AR Hnot Hrk LR FR Hsx Hsxf Hsr Fx Fr.
   pose proof Rho as (Hl & Rt & Rr).
   assert (Hty : forall x, x `in` ftv_row R -> sT s x = sT rho x).
   { intros x Hx. rewrite (Hsxf x Hx). destruct (Rt x (proj1 AR x Hx)) as [(y & Ey & _)|Ef];
@@ -434,12 +459,22 @@ Proof.
   { refine (proj2 (ldT_ap DT D D' Sg S2 s Hrk) R HR LR _ _).
     - intros x Hx. exact (conj (Fx x (proj1 AR x Hx)) (Hvar x Hx)).
     - intros q Hq. destruct (Hfrv q Hq) as (q' & _ & ->). exact I. }
-  refine (conj _ _).
+  assert (AFS : afr DT S2 (apR s R)).
+  { refine (proj2 (af_pullD DT Sg S2 s) R HR FR _ _).
+    - intros x Hx. refine (conj (Fx x (proj1 AR x Hx)) _). rewrite (Hty x Hx).
+      destruct (Rt x (proj1 AR x Hx)) as [(y & Ey & _)|Ef]; [ rewrite Ey | rewrite Ef ]; exact I.
+    - intros q Hq. refine (conj (Fr q (proj2 AR q Hq)) _). destruct (Hfrv q Hq) as (q' & _ & ->). exact I. }
+  refine (conj (conj _ _) (conj _ _)).
   - intros x Hx. destruct (Hsx x Hx) as [E|E]; rewrite E; [ | exact I ].
     destruct (Rt x Hx) as [(y & Ey & _)|Ef]; [ rewrite Ey | rewrite Ef ]; exact I.
   - intros q Hq. destruct (Hrow q Hq) as (q' & _ & Es). rewrite Es.
     destruct (Atom.eq_dec q' r) as [_|_]; [ | exact I ].
     rewrite <- Hs_rho. exact LS.
+  - intros x Hx. destruct (Hsx x Hx) as [E|E]; rewrite E; [ | exact I ].
+    destruct (Rt x Hx) as [(y & Ey & _)|Ef]; [ rewrite Ey | rewrite Ef ]; exact I.
+  - intros q Hq. destruct (Hrow q Hq) as (q' & _ & Es). rewrite Es.
+    destruct (Atom.eq_dec q' r) as [_|_]; [ | exact I ].
+    rewrite <- Hs_rho. exact AFS.
 Qed.
 
 (* A row variable bound to a row of the fragment with absent entries that is not a
@@ -450,7 +485,7 @@ Lemma pkg_bind_rowE : forall (D : denv) Sg r R n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n r -> prf R -> atR n R -> psAr Sg R ->
   afr DT Sg R -> ldR D Sg R -> EvR (row_Var r) -> EvR R ->
   r `notin` frv_row R -> reqD DT (sR Sg r) (apR Sg R) ->
-  exists s D' n' S2, bind_row D r R n = Some (s, D', n') /\ PkgE DT D Sg n s D' n' S2.
+  exists s D' n' S2, bind_row D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg r R n Hd Hae Hk Hr HR AR PR FR LR Hev HeR Hnot Hreq.
   assert (Hlc : lcrb 0 R = true) by exact (proj2 pf_lcb R HR 0).
@@ -564,11 +599,16 @@ Proof.
     - intros x _. rewrite <- (A0t x). refine (conj (teqD_refl _ _) _).
       destruct (Hu1 x) as [Ex|Ex]; rewrite Ex; exact I.
     - intros q _. rewrite Hu2. exact I. }
-  destruct (ld_close_RD D D' Sg S2 n n' r R0 rho s Rho Hr HR0 AR0 Hnot0 (Good_rkres _ _ _ _ _ HG) LR0
-              Hsx Hsxf Hsr (fun x Hx => teq_teqD DT _ _ (Fx x Hx)))
-    as (Lx & Lq).
-  exact (conj (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hae' HNN)) (conj Hk' (conj Ct (conj Cr Cv))))))
-              (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))).
+  assert (FR0 : afr DT Sg R0).
+  { refine (proj2 (af_pullD DT Sg Sg (bool_sub ps)) R HR FR _ _).
+    - intros x _. rewrite <- (A0t x). refine (conj (teqD_refl _ _) _).
+      destruct (Hu1 x) as [Ex|Ex]; rewrite Ex; exact I.
+    - intros q _. rewrite <- (A0r q). refine (conj (reqD_refl _ _) _). rewrite Hu2. exact I. }
+  destruct (ld_close_RD D D' Sg S2 n n' r R0 rho s Rho Hr HR0 AR0 Hnot0 (Good_rkres _ _ _ _ _ HG) LR0 FR0
+              Hsx Hsxf Hsr (fun x Hx => teq_teqD DT _ _ (Fx x Hx)) Fr)
+    as ((Lx & Lq) & (Ax & Aq)).
+  exact (conj (conj (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hae' HNN)) (conj Hk' (conj Ct (conj Cr Cv))))))
+              (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))) (conj Ax Aq)).
 Qed.
 
 End Sorted.
