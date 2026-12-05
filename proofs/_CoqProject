@@ -94,6 +94,7 @@ GoatPeg.v
 GoatPrec.v
 GoatDen.v
 GoatDenRun.v
+GoatDenLate.v
 GoatShape.v
 GoatParse.v
 GoatPegExec.v
@@ -125,6 +126,7 @@ GoatPrintLookup.v
 GoatPrintInd.v
 GoatPrintParse.v
 GoatPrintInst.v
+GoatPrintOcc.v
 GoatPrintSlot.v
 GoatPrintDen.v
 GoatPrintLabels.v

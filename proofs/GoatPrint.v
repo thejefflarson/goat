@@ -547,6 +547,61 @@ with unused_arms (k : nat) (ars : arms) {struct ars} : Prop :=
   | arms_cons _ b rest => unused (S k) b /\ unused_arms k rest
   end.
 
+Fixpoint fvals (fs : Goat_ott.fields) : list exp :=
+  match fs with
+  | fs_nil => []
+  | fs_cons _ v rest => v :: fvals rest
+  | fs_meth _ v rest => v :: fvals rest
+  end.
+
+(* The bound index [i] occurs in [e] ([p = None]), or the member [l] of the
+   group bound at index [i] does ([p = Some l], a projection from that
+   binder). *)
+Fixpoint occ (p : option nat) (i : nat) (e : exp) {struct e} : Prop :=
+  match e with
+  | e_fvar_b j => match p with None => j = i | Some _ => False end
+  | e_fvar_f _ | e_num _ | e_dec _ | e_true | e_false | e_unit | e_str _ => False
+  | e_abs b => occ p (S i) b
+  | e_app a b | e_bin a _ b | e_spread a _ b => occ p i a \/ occ p i b
+  | e_let a b => occ p i a \/ occ p (S i) b
+  | e_letrec fs b => occ_fields p (S i) fs \/ occ p (S i) b
+  | e_rec fs => occ_fields p i fs
+  | e_proj a l =>
+      match a with
+      | e_fvar_b j => match p with None => j = i | Some l0 => j = i /\ l0 = l end
+      | _ => occ p i a
+      end
+  | e_tofloat a | e_con _ _ a | e_restrict a _ | e_fold a | e_unfold a => occ p i a
+  | e_ite a b c => occ p i a \/ occ p i b \/ occ p i c
+  | e_match _ a ars => occ p i a \/ occ_arms p i ars
+  end
+with occ_fields (p : option nat) (i : nat) (fs : Goat_ott.fields) {struct fs} : Prop :=
+  match fs with
+  | fs_nil => False
+  | fs_cons _ e rest => occ p i e \/ occ_fields p i rest
+  | fs_meth _ e rest => occ p i e \/ occ_fields p i rest
+  end
+with occ_arms (p : option nat) (i : nat) (ars : arms) {struct ars} : Prop :=
+  match ars with
+  | arms_nil => False
+  | arms_else e => occ p i e
+  | arms_cons _ b rest => occ p (S i) b \/ occ_arms p i rest
+  end.
+
+(* A group that stays after a binding rather than moving ahead of it: some member
+   uses the binding (index 1 from the members), and the members are one run:
+   every cut of the group is crossed by a member that names a later one, and a
+   lone member names itself. *)
+Definition LateSyn (fs : Goat_ott.fields) : Prop :=
+  (exists v, List.In v (fvals fs) /\ occ None 1 v) /\
+  (forall j, 0 < j -> j < flen fs ->
+     exists a l v, a < j /\ j <= l /\ l < flen fs /\ nth_error (fvals fs) a = Some v /\
+                   occ (Some l) 0 v) /\
+  (flen fs = 1 -> exists v, nth_error (fvals fs) 0 = Some v /\ occ (Some 0) 0 v).
+
+Definition LateGroup (b : exp) : Prop :=
+  match b with e_letrec fs _ => LateSyn fs | _ => False end.
+
 (* A closed term whose bound indices are below [n], among them the groups of
    [G]. A group's binder is used only to project a member, and a group is a
    nonempty run of one-parameter functions labelled by position. *)
@@ -582,7 +637,7 @@ Fixpoint scoped (G : Grp) (n : nat) (e : exp) {struct e} : Prop :=
       match v with
       | e_fvar_f y => exists T, host_at n = Some (y, T)
       | _ => scoped G n v
-      end /\ scoped G (S n) b /\ NonRec b
+      end /\ scoped G (S n) b /\ (NonRec b \/ LateGroup b)
   | e_rec fs => scoped_fields G n fs
   | e_proj f l =>
       match f with
