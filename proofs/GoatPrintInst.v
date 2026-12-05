@@ -92,13 +92,6 @@ Fixpoint gnames (D i n : nat) : list string :=
 Lemma gnames_length : forall D n i, length (gnames D i n) = n.
 Proof. intros D n. induction n as [| n IH]; intros i; [ reflexivity | simpl; rewrite IH; reflexivity ]. Qed.
 
-Fixpoint fvals (fs : Goat_ott.fields) : list exp :=
-  match fs with
-  | fs_nil => []
-  | fs_cons _ v rest => v :: fvals rest
-  | fs_meth _ v rest => v :: fvals rest
-  end.
-
 Lemma scoped_group_fields : forall fs G n i, scoped_group G n i fs -> scoped_fields G n fs.
 Proof.
   induction fs as [| l v rest IH | l v rest IH]; intros G n i H; simpl in H.
