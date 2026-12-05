@@ -9,3 +9,4 @@ fuzz/out
 /web/site/
 /proofs/_differential/
 /verus-toolchain/
+.verus-solver-log/
