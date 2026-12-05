@@ -100,6 +100,7 @@ GoatExample.v
 GoatTagExample.v
 GoatLoopExample.v
 GoatHostExample.v
+GoatForeignExample.v
 GoatBlockExample.v
 GoatGroupExample.v
 GoatListExample.v
@@ -127,6 +128,7 @@ GoatPrintSlot.v
 GoatPrintDen.v
 GoatPrintLabels.v
 GoatPrintTop.v
+GoatPrintForeign.v
 GoatRoundtrip.v
 GoatPrinterTable.v
 GoatPrinterTagTable.v

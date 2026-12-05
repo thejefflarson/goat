@@ -143,6 +143,7 @@ preservation) is B3 (#71).
 | `GoatPrintChain.v`, `GoatPrintPrim.v`, `GoatPrintBlock.v`, `GoatPrintTag.v`, `GoatPrintDecl.v`, `GoatPrintParse.v` | The parse side of T3: a printed chain, each primary and postfix, records and bindings, a tag's call and a match with its arms, the tag declarations, and every printed block, each with the ordered choices that could commit wrongly shown not to. |
 | `GoatPrintArm.v`, `GoatPrintInd.v` | What the printer needs of a match arm: its term is the bindings of the slots of its payload over a body that does not use the payload (`arm_chain`, `unused`), the body is printed past them (`arm_body`), and an induction principle (`exp_fields_mutind_chain`) whose hypothesis for a tag or an arm covers the payload's slots and the body, which are not children of the term. |
 | `GoatPrintInst.v`, `GoatPrintSlot.v` | Reading a printed term back: `inst_rec` replaces each bound index by the variable of its binder's name and a projection from a group by the variable of that member; `close_inst` (a binder closes its variable again) and `bind_inst` (binding a group's names turns the member variables back into projections from the group) say the term is recovered. `GoatPrintSlot.v` is the arm: the denotation of `Tag(x0, ..., xm) then body` closes the payload's variable and the slots' names, and that is the arm's term (`arm_close`). |
+| `GoatPrintForeign.v`, `GoatForeignExample.v`, `GoatInferHost.v` | Foreign declarations from text. The printer writes a host type as `x = foreign "m" "n" (P0, P1) -> R`; `print_foreign_roundtrip` says it parses and denotes the entry and the host constant. `GoatForeignExample.v` parses `forward = foreign ... forward(10)`, denotes it, and applies T1; it also reads `[Number]`, `{x: Number}` and `(Number) -> Bool` as calculus types and shows two signatures are rejected. `GoatInferHost.v` is the algorithm in a context of foreign entries (`infer_closed_host`, the one the differential extracts). |
 | `GoatPrintDen.v`, `GoatPrintLabels.v`, `GoatPrintTop.v`, `GoatPrintRecover.v`, `GoatPrintLookup.v` | The denotation side: the printed tree denotes the term (`print_den`; a group's members are the hoisted functions of its block, `DK_hoist`), the label table is the first-occurrence table of the term's labels, the top rule parses it. `GoatPrintRecover.v` and `GoatPrintLookup.v` read the declarations back: the table a printed group builds is its tags in order by name and the group as written (`decl_entries_print`), a name finds its tag (`lookup_cn`), and no name the printer gives a binder is a tag. |
 | `GoatRoundtrip.v` | **T3** `print_parse_roundtrip`, over a declaration table and a term: the text parses, the tree denotes the term over the table its declarations build, and the groups declared are `D`. |
 | `GoatRoundtripExample.v` | Terms meeting T3's hypotheses (a spread, the unit value, and a pair of mutually recursive functions among them), and one failing the label hypothesis. |
@@ -679,7 +680,6 @@ corpus reader's skips, by the feature that keeps a program outside the calculus
 | 113 | an inferred type the corpus cannot write |
 | 41 | `print` or `trap` |
 | 23 | the checker rejects a method used as a plain function or the reverse (`MethodFlag`) |
-| 18 | a foreign host call |
 | 7 | arithmetic on non-primitive operands (`+ - * // %` on records and `Unit`; `/` on records is compared since stage 7.7b) |
 | 4 | a numeral of 2^30 or more |
 | 2 | a rest pattern with no fields |
@@ -801,10 +801,20 @@ sequence of host results for calls through a name, and the argument sequences of
 a first-class alias, but not a host that answers one alias differently at each
 call; the claim `soundness_host` makes (no stuck state, whatever type-correct
 value the host returns) does not depend on that. What the proofs do not say is
-what a host function computes, or how many times it is called. Reading a
-`foreign` declaration from text (`foreign_decl` and the type syntax in `Den`,
-the printer and T3) is not done: those rules stay outside the parser fragment
-(ADR 0030). The differential corpus reader still skips foreign programs.
+what a host function computes, or how many times it is called. A `foreign`
+declaration is read from text: `Den_foreign` reads its signature as the context
+entry (`Den_ty` and `Den_fn` read the type syntax), `Den_decl` binds the name to the
+host constant `var_of (host_name x)` that the entry types, and a module or name
+that is not a string or a type outside the boundary is `Reject` (`foreign_ok`).
+`GoatPrintForeign.v` prints an entry as a declaration and `print_foreign_roundtrip`
+shows it parses back and denotes the entry; the whole-program T3 does not cover a
+program that calls a foreign name, because `print` is over closed terms. The
+differential reader compares foreign programs: it writes `(host (T ...) term)`,
+`(h k)` for the `k`th declared function, and the driver types the term with
+`infer_closed_host` in the context of the entries. The 18 skipped foreign programs
+are now 12 compared ones (the others repeat a source), and the skip is gone.
+Lowering reaches an `unreachable!` on a `_` in a foreign signature (a defect in
+`lower.rs`, not changed here); the model rejects it.
 
 ## Row kinds: lacks and sorts on row variables (stage 7.2, #564)
 
@@ -1580,7 +1590,7 @@ Boundary:
   function keeps the binding it was written after.
 - **Not verified:** the Rust interpreter `parser/src/interp.rs`, the lowering
   `checker/src/lower.rs`, the Rust lexer, and the rules outside the fragment
-  (`foreign` and the structured type syntax: the calculus has foreign calls since phase 6b, but `Den`, the printer and T3 do not read them yet). Connecting the Rust to
+  (none remain; the whole grammar is in the fragment). Connecting the Rust to
   these theorems is a testing argument (`rule_map.rs`,
   `checker/tests/core_roundtrip.rs`, the lexer and parser differentials).
 

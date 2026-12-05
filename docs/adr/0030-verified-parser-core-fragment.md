@@ -45,7 +45,8 @@ small enough to finish.
    hand transcription. A transcribed copy is a second grammar that can drift
    from the one the parser runs; a generated one cannot.
 5. **Everything outside the fragment is unverified.** `if`, `match`, tags, lists,
-   operators, strings, loops, destructuring and `foreign` stay out. Widening the
+   operators, strings, loops, destructuring and `foreign` stay out (the amendments
+   below bring them in). Widening the
    claim to any of them requires widening the soundness proof over `lc_exp`
    first; a parser claim cannot be larger than the language the proof knows.
    The Rust lowering (`checker/src/lower.rs`) and error recovery
@@ -137,28 +138,37 @@ group and shows it denotes the term `GoatPhase2.v` types. The Rust round-trip
 test generates groups, and checks the lowered let chain names each member where
 the text mentions it.
 
-The parser rules still outside the fragment (`parser/tests/rule_map.rs`): `tag_decl`,
-`tag_kw`, `group_name`, `tag_case`, `sequel`, `and_op`, `or_op`, `not_op`,
-`negation`, `spread`, `foreign_kw`, `foreign_decl`, `foreign_name`, `fn_type`,
-`_type_expr`, `list_type`, `record_type`, `field_type`, `type_name`,
-`destructure`, `record_pattern`, `list_pattern`, `rest_binding`, `list`,
-`match_expr`, `arm`, `pattern`, `labels`, `literal_pattern`, `repeat_loop`,
-`count_loop`, `each_loop`, `for_kw`, `from_kw`, `to_kw`, `in_kw`. They belong to
-phases 3 to 6 (tags, variants, `match`, lists, spread, loops, destructuring,
-`foreign`) and to constructs outside the numbered phases (`and`, `or`, `not`,
-unary minus, statement sequencing with `;`).
+The parser rules still outside the fragment (`parser/tests/rule_map.rs`): none after the
+close-out amendment below. Before it, they were the `foreign` and structured type
+rules.
 
 ## Amendment: phase 8 close-out (#457)
 
-The core fragment is now the whole grammar except `foreign` declarations and the
-structured type syntax (`foreign_kw`, `foreign_decl`, `foreign_name`, `fn_type`,
-`list_type`, `record_type`, `field_type`). They waited for phase 6b of #435, a
-foreign constant in the calculus, which has landed (a context entry at a curried
-arrow over the boundary types and one step rule, `proofs/README.md`, "Loops and
-foreign calls"); reading them in `Den` and printing them is the remaining work,
-so they stay outside the fragment until it lands. The amendments above
-list what each stage added; this one records the final claim.
+The core fragment is now the whole grammar. The last rules in, `foreign_kw`,
+`foreign_decl`, `foreign_name`, `fn_type`, `list_type`, `record_type` and
+`field_type`, waited for phase 6b of #435, which gave the calculus a foreign name
+(a context entry at a curried arrow, `proofs/README.md` "Loops and foreign
+calls"). The amendments above list what each stage added; this one records the
+final claim.
 
+- **A `foreign` declaration denotes a context entry, and binds its name to it.**
+  `Den_foreign` reads the declaration's children: a module and a name that are
+  strings and a signature over `Number`, `Int`, `Bool`, `Unit` and `String`; its
+  type is the curried arrow of the parameters to the result, and `()` takes `Unit`,
+  as a call with no arguments does. The binding `f = foreign ...` is the `let` of
+  the free variable `var_of "f#"` (`#` is no part of a name), which the context
+  types at that arrow; `Den_decl` gives it that value, so a block, a `let` in an
+  operand and a function body treat it as any binding. A module or name that is not
+  a string, or a type outside the boundary, is `Reject` (`Rj_foreign`,
+  `foreign_ok`): lowering reports each. `Den_ty` reads the structured type syntax
+  as calculus types, a function as a curried arrow, a record as a closed row and a
+  list as the prelude's list group at its item type. Tag payloads still keep only
+  the names that have a slot code.
+  Two declarations of one name in a program share one context entry, so a program
+  that declares a name twice at different types is outside what the entry says.
+  `make differential` types a foreign program in a context with one entry per
+  declaration (`infer_closed_host`), which is how the corpus now compares its 12
+  foreign programs.
 - **T1 is a dichotomy over text.** For a source that `lex` turns into a token
   stream the PEG parses, the tree either is one lowering reports (`Reject`) or
   denotes a locally closed term. `Reject` is a record whose spread is not first or
@@ -170,7 +180,12 @@ list what each stage added; this one records the final claim.
   needs at least one case"; before this, `match e do else x done` ran and gave
   `x`, and `match e do done` was a type error from the checker), a `match` on literals with no `else` that does not name both
   `true` and `false` ("needs an `else`"), and a tag payload that names no type
-  ("a tag payload can't be `Foo`"). Two gaps are now read by `Den`: a record
+  ("a tag payload can't be `Foo`"), and a `foreign` declaration whose module or
+  name is not a string, or whose signature leaves the boundary types ("foreign
+  functions can't take a record yet"; `checker/tests/foreign.rs` and
+  `core_roundtrip.rs` hold both directions). One signature lowering does not
+  report is `(_)`: it reaches an `unreachable!` in `boundary`, a checker defect
+  outside this change; the model rejects it. Two gaps are now read by `Den`: a record
   pattern as a parameter is a fresh parameter that the body unpacks (lowering's
   `unpack`, outside the list patterns of the same function), and a `match` of both
   booleans with no `else` is a chain of tests whose last arm stands in for the
