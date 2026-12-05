@@ -1,107 +1,101 @@
 //! Every rule of `grammar/goat.peg` is classified against the core fragment of
-//! `proofs/goat_ln.ott` (ADR 0030): `Core` names the Ott productions the rule
+//! `proofs/goat_ln.ott` (ADR 0030): each names the Ott productions the rule
 //! takes part in, separated by `|` (or `e`/`fs` for a rule that dispatches
-//! among them), and `Outside` marks a rule the verified parser does not claim. Adding a rule
-//! without classifying it, or leaving a stale entry, fails here.
+//! among them). Every rule is in the fragment. Adding a rule without classifying
+//! it, or leaving a stale entry, fails here.
 
 use goat_parser::peg::Grammar;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-enum Class {
-    Core(&'static str),
-    Outside,
-}
-use Class::{Core, Outside};
-
-const RULES: &[(&str, Class)] = &[
-    ("goat", Core("e")),
-    ("tag_decl", Core("e_con")),
-    ("tag_kw", Core("e_con")),
-    ("group_name", Core("e_con")),
-    ("tag_case", Core("e_con")),
-    ("expr", Core("e")),
-    ("sequel", Core("e_let")),
-    ("_part", Core("e_letrec")),
-    ("_statement", Core("e")),
-    ("_more_math", Core("e_bin")),
-    ("_operand", Core("e")),
-    ("value", Core("e")),
-    ("_infix", Core("e_bin")),
-    ("and_op", Core("e_ite")),
-    ("or_op", Core("e_ite")),
-    ("not_op", Core("e_ite")),
-    ("plus", Core("e_bin")),
-    ("minus", Core("e_bin")),
-    ("multiply", Core("e_bin")),
-    ("floor_divide", Core("e_bin")),
-    ("divide", Core("e_bin")),
-    ("remainder", Core("e_bin")),
-    ("equal", Core("e_bin")),
-    ("not_equal", Core("e_bin")),
-    ("lte", Core("e_bin")),
-    ("lt", Core("e_bin")),
-    ("gte", Core("e_bin")),
-    ("gt", Core("e_bin")),
-    ("_term", Core("e")),
-    ("negation", Core("e_bin|e_num|e_dec")),
-    ("_postfix", Core("e")),
-    ("access", Core("e_proj")),
-    ("take", Core("e_proj")),
-    ("call", Core("e_app")),
-    ("arguments", Core("e_app")),
-    ("_primary", Core("e")),
-    ("number", Core("e_num|e_dec")),
-    ("string", Core("e_str")),
-    ("boolean", Core("e")),
-    ("true_lit", Core("e_true")),
-    ("false_lit", Core("e_false")),
-    ("name", Core("e_fvar")),
-    ("record", Core("e_rec|e_spread")),
-    ("_record_item", Core("fs_cons")),
-    ("spread", Core("e_spread")),
-    ("field", Core("fs_cons")),
-    ("local", Core("e_let")),
-    ("declaration", Core("e_let")),
-    ("foreign_kw", Outside),
-    ("foreign_decl", Outside),
-    ("foreign_name", Outside),
-    ("fn_type", Outside),
-    ("_type_expr", Core("e_con")),
-    ("list_type", Outside),
-    ("record_type", Outside),
-    ("field_type", Outside),
-    ("type_name", Core("e_con")),
-    ("infer_type", Core("e_con")),
-    ("destructure", Core("e_let|e_proj|e_restrict")),
-    ("record_pattern", Core("e_let|e_proj")),
-    ("list_pattern", Core("e_let|e_match")),
-    ("rest_binding", Core("e_restrict")),
-    ("function", Core("e_abs")),
-    ("params", Core("e_abs")),
-    ("_param", Core("e_abs")),
-    ("conditional", Core("e_ite|e_unit")),
-    ("_else_branch", Core("e_ite")),
-    ("list", Core("e_con")),
-    ("match_expr", Core("e_match|e_ite|e_bin|e_let")),
-    ("arm", Core("e_match|e_ite|e_bin|e_let")),
-    ("pattern", Core("e_match")),
-    ("labels", Core("e_match")),
-    ("literal_pattern", Core("e_bin")),
+const RULES: &[(&str, &str)] = &[
+    ("goat", "e"),
+    ("tag_decl", "e_con"),
+    ("tag_kw", "e_con"),
+    ("group_name", "e_con"),
+    ("tag_case", "e_con"),
+    ("expr", "e"),
+    ("sequel", "e_let"),
+    ("_part", "e_letrec"),
+    ("_statement", "e"),
+    ("_more_math", "e_bin"),
+    ("_operand", "e"),
+    ("value", "e"),
+    ("_infix", "e_bin"),
+    ("and_op", "e_ite"),
+    ("or_op", "e_ite"),
+    ("not_op", "e_ite"),
+    ("plus", "e_bin"),
+    ("minus", "e_bin"),
+    ("multiply", "e_bin"),
+    ("floor_divide", "e_bin"),
+    ("divide", "e_bin"),
+    ("remainder", "e_bin"),
+    ("equal", "e_bin"),
+    ("not_equal", "e_bin"),
+    ("lte", "e_bin"),
+    ("lt", "e_bin"),
+    ("gte", "e_bin"),
+    ("gt", "e_bin"),
+    ("_term", "e"),
+    ("negation", "e_bin|e_num|e_dec"),
+    ("_postfix", "e"),
+    ("access", "e_proj"),
+    ("take", "e_proj"),
+    ("call", "e_app"),
+    ("arguments", "e_app"),
+    ("_primary", "e"),
+    ("number", "e_num|e_dec"),
+    ("string", "e_str"),
+    ("boolean", "e"),
+    ("true_lit", "e_true"),
+    ("false_lit", "e_false"),
+    ("name", "e_fvar"),
+    ("record", "e_rec|e_spread"),
+    ("_record_item", "fs_cons"),
+    ("spread", "e_spread"),
+    ("field", "fs_cons"),
+    ("local", "e_let"),
+    ("declaration", "e_let"),
+    ("foreign_kw", "e_fvar"),
+    ("foreign_decl", "e_fvar"),
+    ("foreign_name", "e_fvar"),
+    ("fn_type", "e_fvar"),
+    ("_type_expr", "e_con"),
+    ("list_type", "e_con"),
+    ("record_type", "e_con"),
+    ("field_type", "e_con"),
+    ("type_name", "e_con"),
+    ("infer_type", "e_con"),
+    ("destructure", "e_let|e_proj|e_restrict"),
+    ("record_pattern", "e_let|e_proj"),
+    ("list_pattern", "e_let|e_match"),
+    ("rest_binding", "e_restrict"),
+    ("function", "e_abs"),
+    ("params", "e_abs"),
+    ("_param", "e_abs"),
+    ("conditional", "e_ite|e_unit"),
+    ("_else_branch", "e_ite"),
+    ("list", "e_con"),
+    ("match_expr", "e_match|e_ite|e_bin|e_let"),
+    ("arm", "e_match|e_ite|e_bin|e_let"),
+    ("pattern", "e_match"),
+    ("labels", "e_match"),
+    ("literal_pattern", "e_bin"),
     (
         "repeat_loop",
-        Core("e_let|e_letrec|e_abs|e_app|e_ite|e_bin"),
+        "e_let|e_letrec|e_abs|e_app|e_ite|e_bin",
     ),
-    ("count_loop", Core("e_let|e_letrec|e_abs|e_app|e_ite|e_bin")),
+    ("count_loop", "e_let|e_letrec|e_abs|e_app|e_ite|e_bin"),
     (
         "each_loop",
-        Core("e_let|e_letrec|e_abs|e_app|e_match|e_proj"),
+        "e_let|e_letrec|e_abs|e_app|e_match|e_proj",
     ),
-    ("for_kw", Core("e_letrec")),
-    ("from_kw", Core("e_letrec")),
-    ("to_kw", Core("e_letrec")),
-    ("in_kw", Core("e_letrec")),
+    ("for_kw", "e_letrec"),
+    ("from_kw", "e_letrec"),
+    ("to_kw", "e_letrec"),
+    ("in_kw", "e_letrec"),
 ];
 
 /// The names `proofs/goat_ln.ott` gives the productions of `exp` and `fields`
@@ -156,14 +150,12 @@ fn every_grammar_rule_is_classified_and_no_entry_is_stale() {
 #[test]
 fn core_rules_name_real_ott_productions() {
     let ott = ott_names();
-    for (rule, class) in RULES {
-        if let Core(productions) = class {
-            for production in productions.split('|') {
-                assert!(
-                    ott.contains(production),
-                    "`{rule}` maps to `{production}`, which goat_ln.ott lacks (has {ott:?})"
-                );
-            }
+    for (rule, productions) in RULES {
+        for production in productions.split('|') {
+            assert!(
+                ott.contains(production),
+                "`{rule}` maps to `{production}`, which goat_ln.ott lacks (has {ott:?})"
+            );
         }
     }
 }
@@ -172,11 +164,7 @@ fn core_rules_name_real_ott_productions() {
 fn every_ott_production_is_reached_by_some_core_rule() {
     let reached: BTreeSet<&str> = RULES
         .iter()
-        .filter_map(|(_, class)| match class {
-            Core(productions) => Some(productions.split('|')),
-            Outside => None,
-        })
-        .flatten()
+        .flat_map(|(_, productions)| productions.split('|'))
         .collect();
     for production in ott_names() {
         // `e_tofloat` is inserted by elaboration, so no source text parses to

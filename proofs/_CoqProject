@@ -50,6 +50,7 @@ GoatCoerce.v
 GoatClose.v
 GoatInferW.v
 GoatInferGuard.v
+GoatInferHost.v
 GoatCompleteFuel.v
 GoatCompleteInst.v
 GoatCompleteGen.v

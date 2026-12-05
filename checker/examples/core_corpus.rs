@@ -60,7 +60,7 @@
 
 use goat_checker::captures::for_each_node;
 use goat_checker::check_with_prelude;
-use goat_checker::hir::{BinOp, Expr, ExprId, ExprKind, MatchArm, Symbol};
+use goat_checker::hir::{BinOp, Boundary, Expr, ExprId, ExprKind, MatchArm, Symbol};
 use goat_checker::lower::{Lowered, lower, lower_with_prelude};
 use goat_checker::ty::{Group, Row, Ty, TypeVar};
 use goat_checker::{Checked, ErrorKind};
@@ -88,6 +88,9 @@ const MAX_DEPTH: u32 = 6;
 /// between its use and its binder.
 enum Core {
     Var(usize),
+    /// A foreign function, by its place in the program's context of host
+    /// names; its type is the entry there.
+    Host(usize),
     Num(i64),
     Float,
     Str(Vec<u8>),
@@ -221,6 +224,7 @@ impl Core {
     fn relabel(&mut self, rank: &[usize]) {
         match self {
             Core::Var(_)
+            | Core::Host(_)
             | Core::Num(_)
             | Core::Float
             | Core::Str(_)
@@ -271,6 +275,7 @@ impl Core {
     fn sexp(&self, out: &mut String) {
         match self {
             Core::Var(i) => write!(out, "(b {i})").unwrap(),
+            Core::Host(k) => write!(out, "(h {k})").unwrap(),
             Core::Num(n) => write!(out, "(n {n})").unwrap(),
             Core::Float => out.push_str("(d 0)"),
             Core::Unit => out.push('u'),
@@ -403,7 +408,6 @@ impl Core {
 /// use, or are compared.
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Feature {
-    ForeignCall,
     TagsAndMatch,
     Builtin,
     OperatorOperand,
@@ -416,7 +420,6 @@ pub enum Feature {
 impl Feature {
     fn describe(self) -> &'static str {
         match self {
-            Feature::ForeignCall => "outside the calculus: a foreign host call",
             Feature::TagsAndMatch => "outside the calculus: tags and match",
             Feature::Builtin => "outside the calculus: describe, a write builtin or trap",
             Feature::OperatorOperand => {
@@ -445,7 +448,6 @@ fn feature_of(lowered: &Lowered, checked: Option<&Checked>, gap: Feature) -> Fea
             .is_some_and(|t| !matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Var(_)))
     };
     for_each_node(&lowered.root, &mut |e| match &e.kind {
-        ExprKind::Foreign { .. } => note(Feature::ForeignCall),
         ExprKind::Int(n) if n.unsigned_abs() >= 1 << 30 => note(Feature::LargeNumeral),
         ExprKind::Tag { .. } | ExprKind::Match { .. } => note(Feature::TagsAndMatch),
         ExprKind::Builtin(_) | ExprKind::Trap(_) => note(Feature::Builtin),
@@ -478,6 +480,16 @@ impl Skip {
             }
             Skip::ResourceLimit => "the checker gives up on a program too complex",
         }
+    }
+}
+
+fn boundary_sexp(boundary: Boundary) -> &'static str {
+    match boundary {
+        Boundary::Number => "float",
+        Boundary::Int => "int",
+        Boundary::Bool => "bool",
+        Boundary::Unit => "unit",
+        Boundary::Str => "str",
     }
 }
 
@@ -518,6 +530,9 @@ struct Reader<'a> {
     gap: Feature,
     /// The tag groups read so far; a group's position is its name.
     groups: Vec<Arc<Group>>,
+    /// The type of each foreign function read so far, as the driver writes it:
+    /// the context the program is typed in.
+    hosts: Vec<String>,
 }
 
 /// What a name in scope is bound by: a parameter or `let`, one binder; or a
@@ -1003,6 +1018,17 @@ impl Reader<'_> {
                 Some(Core::Bin(*op, Box::new(a), Box::new(b)))
             }
             ExprKind::Var { symbol, .. } => self.var(symbol),
+            ExprKind::Foreign { params, ret, .. } => {
+                let mut ty = boundary_sexp(*ret).to_string();
+                if params.is_empty() {
+                    ty = format!("(arr unit {ty})");
+                }
+                for param in params.iter().rev() {
+                    ty = format!("(arr {} {ty})", boundary_sexp(*param));
+                }
+                self.hosts.push(ty);
+                Some(Core::Host(self.hosts.len() - 1))
+            }
             ExprKind::Func { params, body } if params.is_empty() => {
                 self.unary &= self.types.is_some();
                 let mark = self.scope.len();
@@ -1350,6 +1376,7 @@ pub fn line(source: &str) -> Result<String, Skip> {
         in_comparison: 0,
         gap: Feature::Other,
         groups: Vec::new(),
+        hosts: Vec::new(),
     };
     let mut core = reader
         .read(&lowered.root)
@@ -1396,7 +1423,13 @@ pub fn line(source: &str) -> Result<String, Skip> {
         None => "ERR".to_string(),
     };
     let mut sexp = String::new();
+    if !reader.hosts.is_empty() {
+        write!(sexp, "(host ({}) ", reader.hosts.join(" ")).unwrap();
+    }
     core.sexp(&mut sexp);
+    if !reader.hosts.is_empty() {
+        sexp.push(')');
+    }
     let mode = if row_knot {
         'K'
     } else if recursive {
