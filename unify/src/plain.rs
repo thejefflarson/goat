@@ -6276,9 +6276,12 @@ fn unify_rows<O: Outside>(
             assert(rres(&s0, ro) == Some(rw_of(*other)));
             lemma_rres_stuck(&s0, rx, Rw::Var(x));
         }
-        if !s.row_unkinded(&x) {
-            out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+        let kxo = s.row_kinds_of(&x);
+        if let Some(k) = kxo {
+            if !k.fits_record() {
+                out.escape_row(s, ra, rb, variant);
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+            }
         }
         let mut lack_work = OCCURS_WORK;
         let lack = lack_tail(s, &x, other, OCCURS_DEPTH, &mut lack_work);
@@ -6345,6 +6348,12 @@ fn unify_rows<O: Outside>(
             out.escape_row(s, ra, rb, variant);
             return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
+        if let Some(k) = kxo {
+            if !check_row(s, k, u32::MAX, other, OCCURS_DEPTH) {
+                out.escape_row(s, ra, rb, variant);
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+            }
+        }
         let bound_row = Rc::new(copy_row(other));
         s.bind_row(x, bound_row);
         let ghost s_b = *s;
@@ -6367,10 +6376,8 @@ fn unify_rows<O: Outside>(
             lemma_bind_row_sound(&s0, &s_b, rx, ro, x, rw_of(*other));
             lemma_lacks_same_grow(&s0, &s_b);
             assert forall|v: u32| #![trigger rbound(&s_b, v)]
-                rbound(&s0, v) is None && rbound(&s_b, v) is Some implies s0.row_sort_at(
-                v,
-                u32::MAX,
-            ) == Sort::Any by {
+                rbound(&s0, v) is None && rbound(&s_b, v) is Some implies (kxo is None
+                ==> s0.row_sort_at(v, u32::MAX) == Sort::Any) by {
                 assert(v == x);
             }
             assert forall|v: u32| #![trigger bound(&s_b, v)]
@@ -6378,8 +6385,10 @@ fn unify_rows<O: Outside>(
                 v,
                 u32::MAX,
             ) == Sort::Any by {}
-            lemma_good_of_plain(&s0, &s_b);
-            lemma_good_trans(&s0, &s_b, s);
+            if kxo is None {
+                lemma_good_of_plain(&s0, &s_b);
+                lemma_good_trans(&s0, &s_b, s);
+            }
             if fin(&s0) {
                 assert(occ_free_rw(&s0, Tgt::Row(x), rw_of(*other)));
                 lemma_fin_bind(&s0, &s_b, Tgt::Row(x), Typ::Unit, rw_of(*other));
@@ -6438,6 +6447,35 @@ fn unify_rows<O: Outside>(
                 sg2: Subst,
             | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
                 assert(respects(sg, &*s));
+            }
+        }
+        if let Some(k) = kxo {
+            let ghost s_pl = *s;
+            proof {
+                assert(s_pl.row_kinds == s0.row_kinds);
+                s0.lemma_row_sorts_follow_row_kinds(&s_pl, x, u32::MAX);
+                assert(rbound(&s_pl, x) == Some(rw_of(*other)));
+            }
+            if !push_bound_row(s, k, x, other) {
+                out.escape_row(s, ra, rb, variant);
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+            }
+            proof {
+                let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
+                let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
+                lemma_good_rowbind(&s0, &s_pl, &*s, x, rw_of(*other));
+                assert(extends(&s_pl, &*s));
+                assert forall|n: nat| #[trigger] eqv_rw(&*s, rw_of(*ra), rw_of(*rb), n) by {
+                    lemma_eqv_rw_ext(&s_pl, &*s, rw_of(*ra), rw_of(*rb), n);
+                }
+                lemma_gives_rw_of_all(&*s, out.assumed(), rw_of(*ra), rw_of(*rb));
+                assert forall|sg: Subst|
+                    respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies exists|
+                    sg2: Subst,
+                | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
+                    assert(respects(sg, &s_pl));
+                    assert(respects(sg, &*s));
+                }
             }
         }
         return Run { clean: true, plain: true, refuted: false, unclaimed: false };
@@ -7989,6 +8027,61 @@ proof fn lemma_entries_end_unbound(s: &Store, r: Rw, fs: Seq<Typ>, e: Rw)
         lemma_rres_stuck(s, r, e);
     } else if let Some(Rw::Ext(_, _, _, rest)) = rres(s, r) {
         lemma_entries_end_unbound(s, *rest, fs.drop_first(), e);
+    }
+}
+
+/// A bind of the row variable `x` whose kinds the walk of the row then satisfied is `good`.
+proof fn lemma_good_rowbind(s0: &Store, sp: &Store, sf: &Store, x: u32, rw: Rw)
+    requires
+        extends(s0, sp),
+        lacks_grow(s0, sp),
+        sp.limit() >= s0.limit(),
+        sp.kinds == s0.kinds,
+        sp.row_kinds == s0.row_kinds,
+        forall|v: u32| #[trigger] bound(sp, v) == bound(s0, v),
+        forall|v: u32| v != x ==> #[trigger] rbound(sp, v) == rbound(s0, v),
+        rbound(s0, x) is None,
+        rbound(sp, x) == Some(rw),
+        rows_pushed(sp, sf, x, rw),
+    ensures
+        good(s0, sf),
+{
+    assert(good(sp, sf));
+    assert forall|v: u32| #![trigger bound(sf, v)]
+        bound(sf, v) is None implies finer(sf.sort_at(v, u32::MAX), s0.sort_at(v, u32::MAX)) by {
+        s0.lemma_sorts_follow_kinds(sp, v, u32::MAX);
+    }
+    assert forall|v: u32| #![trigger rbound(sf, v)]
+        rbound(sf, v) is None implies finer(sf.row_sort_at(v, u32::MAX), s0.row_sort_at(v, u32::MAX))
+        by {
+        s0.lemma_row_sorts_follow_row_kinds(sp, v, u32::MAX);
+        lemma_finer_trans(
+            sf.row_sort_at(v, u32::MAX),
+            sp.row_sort_at(v, u32::MAX),
+            s0.row_sort_at(v, u32::MAX),
+        );
+    }
+    assert forall|v: u32| #![trigger bound(sf, v)]
+        bound(s0, v) is None && bound(sf, v) is Some implies ssat(
+        sf,
+        s0.sort_at(v, u32::MAX),
+        bound(sf, v)->Some_0,
+    ) by {
+        assert(bound(sp, v) is None);
+        s0.lemma_sorts_follow_kinds(sp, v, u32::MAX);
+    }
+    assert forall|v: u32| #![trigger rbound(sf, v)]
+        rbound(s0, v) is None && rbound(sf, v) is Some implies rssat(
+        sf,
+        s0.row_sort_at(v, u32::MAX),
+        rbound(sf, v)->Some_0,
+    ) by {
+        s0.lemma_row_sorts_follow_row_kinds(sp, v, u32::MAX);
+        if v == x {
+            assert(rbound(sf, x) == Some(rw));
+        } else {
+            assert(rbound(sp, v) is None);
+        }
     }
 }
 
