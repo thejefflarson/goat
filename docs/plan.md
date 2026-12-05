@@ -21,7 +21,7 @@ turtle.**
   canvas, game engines, visual/audio tools. Elm-style `init`/`update`/`draw`
   plus hot reload with state preserved = live coding.
 - **Language levels.** Kids: turtle, structural records/variants, prelude.
-  Artists: canvas/audio APIs. Host authors: WIT, FFI, named types. Same
+  Artists: canvas/audio APIs. Host authors: WIT and FFI. Same
   language; hosts choose the level.
 - **Size target: Lua-scale** (tens of thousands of lines), not Roc-scale. Stay
   narrow: one IR, two backends (wasm and native), one host model.
@@ -623,7 +623,7 @@ Browsers don't run components natively (they need `jco`), so the browser host
 keeps core modules; other hosts get components. The v1 design below is the
 stepping stone: keep it compatible with WIT's types.
 
-- **Who writes it:** prelude/library authors only (same tier as named types).
+- **Who writes it:** prelude/library authors only.
   Kids call `forward(100)`; they never declare foreign functions. The app
   ships a fixed set of host functions, so user code can't reach arbitrary
   native APIs — good for sandboxing and App Store review.
