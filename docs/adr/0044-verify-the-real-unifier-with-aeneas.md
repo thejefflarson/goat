@@ -863,3 +863,27 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   instantiation follow): the ascending order is the set's, not proved here.
 - **Trusted.** `add` (`external_body`: `BTreeSet::insert` adds the element), the checker's
   `Withheld` implementation.
+
+### As built, A3 (the environment index)
+
+- **What moved.** `unify/src/envindex.rs`, inside `verus!`: `EnvIndex` holds the two tables
+  the checker kept as `open_vars` and `var_users` (the variables each indexed symbol mentions,
+  and the symbols mentioning each variable) with `new`, `index`, `unindex`, `users_list` and
+  `mentions`. `Inferer::env_mentions`, `sync_env_vars` and `unindex` call it.
+- **Specification.** `wf` says the tables are well formed and inverse: a symbol lists a variable
+  exactly when the variable lists the symbol. Proved: `index` (for a symbol that mentioned
+  nothing, and a variable list without repeats) adds the symbol to exactly its variables' lists
+  and nothing else; `unindex` removes the symbol from every list and leaves every other
+  symbol's variables alone; `mentions` answers whether some symbol listed for the variable
+  counts for the environment (`Env::counts`: the symbol is bound and does not quantify the
+  variable itself), which is the old `env_mentions`.
+- **What stays outside.** What a symbol mentions: `sync_env_vars` still resolves each stale
+  symbol's scheme and collects its free variables (`Ty::free_vars`), and decides which symbols
+  are stale (the `open_env` set and the variables bound since the last sync). So A2's
+  `Withheld` is still trusted for the claim that the index lists what the environment
+  mentions; this slice proves the index is a consistent inverse pair and that the lookup reads
+  it. The remaining step is the stale-set protocol and the resolution, which needs the
+  verified `resolve` (the substitution read of a type): see the estimate below.
+- **Performance.** The old sets became lists, so removing a symbol from a variable's list costs
+  that list's length; the scale tests are unchanged in time.
+- **Trusted.** `Env::counts_exec` in the checker (a lookup in `env`).
