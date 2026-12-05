@@ -539,7 +539,12 @@ with occ_any_row (a : atom) (R : row) {struct R} : bool :=
 
 (* The presence variables [bind_prop_nf] decides [Bool]: those of every entry with a
    presence variable that has [a] somewhere in its field, at any depth, through arrows
-   and records. *)
+   and records.
+   The checker cuts the union of every cycle its free held equations would close, at
+   generalization (`cut_cycles` in checker/src/infer.rs).  W cuts per [let], when the
+   unification that closes a cycle runs, so the two agree except across lets on cycles
+   that share an entry: a later cycle is already broken by the earlier cut.  Statement A
+   states that exception by name (docs/design/phase7-proof-plan.md, stage 7.8ai). *)
 Fixpoint occ_pres (a : atom) (T : typ) {struct T} : list atom :=
   match T with
   | typ_Arrow A B => occ_pres a A ++ occ_pres a B
