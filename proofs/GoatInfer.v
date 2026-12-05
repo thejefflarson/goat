@@ -469,6 +469,46 @@ Definition bind_row (D : denv) (r : atom) (R : row) (n : nat) : option (sub * de
       end
   end.
 
+(* Where the row variable [r] occurs in a type, outside every entry already settled absent
+   (the row-variable analogue of [occ_any] below): an occurrence behind an entry whose
+   presence is a variable counts. *)
+Fixpoint rocc_any (r : atom) (T : typ) {struct T} : bool :=
+  match T with
+  | typ_Arrow A B => rocc_any r A || rocc_any r B
+  | typ_Record R => rocc_any_row r R
+  | _ => AtomSetImpl.mem r (frv_typ T)
+  end
+with rocc_any_row (r : atom) (R : row) {struct R} : bool :=
+  match R with
+  | row_Var _ => AtomSetImpl.mem r (frv_row R)
+  | row_Ext _ T R' => rocc_any r T || rocc_any_row r R'
+  | row_Maybe _ P T R' => (negb (is_abs P) && rocc_any r T) || rocc_any_row r R'
+  | _ => false
+  end.
+
+(* The presence variables the row cut decides [Bool]: those of every entry with a variable
+   presence that has [r] somewhere in its field, at any depth. *)
+Fixpoint rocc_pres (r : atom) (T : typ) {struct T} : list atom :=
+  match T with
+  | typ_Arrow A B => rocc_pres r A ++ rocc_pres r B
+  | typ_Record R => rocc_pres_row r R
+  | _ => nil
+  end
+with rocc_pres_row (r : atom) (R : row) {struct R} : list atom :=
+  match R with
+  | row_Ext _ T R' => rocc_pres r T ++ rocc_pres_row r R'
+  | row_Maybe _ (typ_Var p) T R' =>
+      (if rocc_any r T then p :: nil else nil) ++ rocc_pres r T ++ rocc_pres_row r R'
+  | row_Maybe _ P T R' => (if is_abs P then nil else rocc_pres r T) ++ rocc_pres_row r R'
+  | _ => nil
+  end.
+
+(* The presence variables [bind_row_nf] decides [Bool]: those of the entries for labels the
+   kind of [r] lacks, and those of every entry on a path from [R] to an occurrence of [r]
+   in a field (the same cut as for a type variable, owner ruling 2026-12-05). *)
+Definition cut_vars (D : denv) (r : atom) (R : row) : list atom :=
+  abs_vars (drk D r) R ++ rocc_pres_row r R.
+
 (* The environment-reading bindings, used by [unify_tD]/[unify_rD], which compare
    types up to [teqD]: an entry whose presence is settled absent, and whose rest
    lacks its label, is no part of the type, so an occurrence of the variable in
@@ -476,7 +516,7 @@ Definition bind_row (D : denv) (r : atom) (R : row) (n : nat) : option (sub * de
    presence variables that make the entry absent are bound to [Bool] first, the
    type is normalized at [D] (which drops those entries), and then bound. *)
 Definition bind_row_nf (D : denv) (r : atom) (R : row) (n : nat) : option (sub * denv * nat) :=
-  let ps := abs_vars (drk D r) R in
+  let ps := cut_vars D r R in
   if forallb (fun p => sat_b D (D p) typ_Bool) ps then
     match nfR D (apR (bool_sub ps) R) with
     | row_Var q =>

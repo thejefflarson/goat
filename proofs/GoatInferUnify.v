@@ -1238,6 +1238,35 @@ Qed.
 Lemma occ_pres_ftv : forall a T p, In p (occ_pres a T) -> p `in` ftv_typ T.
 Proof. intros a T p. exact (proj1 (occ_pres_ftv_mut a) T p). Qed.
 
+Lemma rocc_pres_ftv_mut : forall r,
+  (forall T p, In p (rocc_pres r T) -> p `in` ftv_typ T) /\
+  (forall R p, In p (rocc_pres_row r R) -> p `in` ftv_row R).
+Proof.
+  intros r. apply typ_row_mutind; cbn [rocc_pres rocc_pres_row ftv_typ ftv_row];
+    try (intros; contradiction).
+  - intros A IHA B IHB p Hp. apply in_app_or in Hp as [Hp|Hp];
+      [ apply IHA in Hp | apply IHB in Hp ]; fsetdec.
+  - intros R IH p Hp. exact (IH p Hp).
+  - intros l T IHT R IHR p Hp. apply in_app_or in Hp as [Hp|Hp];
+      [ apply IHT in Hp | apply IHR in Hp ]; fsetdec.
+  - intros l P IHP T IHT R IHR p Hp.
+    destruct P as [| | | | | | | q | | | ]; cbn [rocc_pres_row is_abs ftv_typ] in Hp |- *;
+      try (apply in_app_or in Hp as [Hp|Hp]; [ apply IHT in Hp | apply IHR in Hp ]; fsetdec);
+      try (apply IHR in Hp; fsetdec).
+    apply in_app_or in Hp as [Hp|Hp].
+    + destruct (rocc_any r T); [ destruct Hp as [<-|[]]; fsetdec | contradiction ].
+    + apply in_app_or in Hp as [Hp|Hp]; [ apply IHT in Hp | apply IHR in Hp ]; fsetdec.
+Qed.
+
+Lemma rocc_pres_row_ftv : forall r R p, In p (rocc_pres_row r R) -> p `in` ftv_row R.
+Proof. intros r R p. exact (proj2 (rocc_pres_ftv_mut r) R p). Qed.
+
+Lemma cut_vars_ftv : forall D r R p, In p (cut_vars D r R) -> p `in` ftv_row R.
+Proof.
+  intros D r R p H. unfold cut_vars in H. apply in_app_or in H as [H|H];
+    [ exact (abs_vars_ftv _ _ _ H) | exact (rocc_pres_row_ftv _ _ _ H) ].
+Qed.
+
 Lemma bind_row_nf_after : forall D r ps R R0 n s1 D' n',
   (forall p, In p ps -> ev p) -> forallb (fun p => sat_b D (D p) typ_Bool) ps = true -> DOk D n ->
   EvR (row_Var r) -> reqD D (apR (bool_sub ps) R) R0 -> EvR R0 ->
@@ -1270,10 +1299,10 @@ Proof.
     destruct (bind_row_sound _ _ _ _ _ _ _ E0 Hr HR) as (Hs & Hq & Hg).
     exact (conj Hs (conj (req_reqD _ _ _ Hq) Hg)).
   - unfold bind_row_nf in H.
-    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (abs_vars (drk D r) R)) eqn:Ef; [ | discriminate ].
-    set (ps := abs_vars (drk D r) R) in *.
+    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (cut_vars D r R)) eqn:Ef; [ | discriminate ].
+    set (ps := cut_vars D r R) in *.
     assert (Hps : forall p, In p ps -> ev p)
-      by (intros p Hp; apply (proj1 HR); exact (abs_vars_ftv _ _ _ Hp)).
+      by (intros p Hp; apply (proj1 HR); exact (cut_vars_ftv _ _ _ _ Hp)).
     destruct (bool_sub_ok D ps Hps Ef) as (Hs0 & Hk0 & Hr0).
     assert (HR1 : EvR (apR (bool_sub ps) R)) by (apply EvR_ap; assumption).
     assert (HR0 : EvR (nfR D (apR (bool_sub ps) R))) by (apply EvR_nfR; exact HR1).
