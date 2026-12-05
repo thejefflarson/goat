@@ -3178,10 +3178,28 @@ an open row).
    parameter. The rules then generalize a `let` whose binding is an `unfold`
    of a value; only elaborated terms contain one. Counts: refused 15 before,
    12 after; compared 5,786 before, 5,789 after; 0 mismatches.
-2. *Row knot in `unify_kr`.* Bind a row variable to a row that contains it by
-   wrapping the record type in a `mu`, with the soundness case of
-   `unify_k_sound` for it. Moves no compared count alone (see above), so it
-   lands only together with step 3.
+2. *Row knot in `unify_kr` (design; not yet implemented).* The case is
+   `unify_kr (row_Var r) R2` with `occR r R2`, which `bind_row_core` refuses.
+   It reduces to the type knot `bind_k` already proves, with no row binder in
+   the calculus (`mu` binds a type): when every mention of `r` in `R2 = (l: T | r2)`
+   is the tail of one record prefix `S` (a method's `self` and the record
+   `{...self, x: e}` it returns share their prefix), pick a fresh type variable
+   `a` and bind
+   - `a := knot a {S | l: T[{S | r} := a] | r2}`, through `bind_k` (so its guard
+     and sort checks apply), and
+   - `r := (l: T[{S | r} := a] | r2)`.
+   Then `s r` is `(l: T'[K] | r2)` and `s R2` is `(l: T'[unroll K] | r2)` for
+   `K = s a`, which `unroll_row 1` relates, so `unify_k_sound` keeps its
+   statement. What the proof adds beyond `bind_k_sound` is the row half of
+   `bind_row_fin` (the sort pushed onto the fields' type variables, the kind
+   and `lacks` of `r` carried to `r2`, `OkS` for a row image that holds a knot),
+   and the guard invariants of `GoatInferGuard.v` for it; I estimate 600 to 900
+   lines. A prefix that differs between mentions, or a mention as the tail
+   itself, stays refused (an infinite row, not a regular one). Whether the
+   presence-carrying rows (`row_Maybe`) that `{...self, ...}` produces keep a
+   common prefix is the open point; it is checkable on the corpus by printing
+   the two rows at the refusal, which needs the refusal reasons the driver
+   lacks today.
 3. *Deep coercion (change 1 of the issue).* Three designs, in the order I would
    try them.
    - (a) *Eta-expand in W, relate through a weaker `erase`.* W writes
