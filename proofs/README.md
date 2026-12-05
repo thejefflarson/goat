@@ -1338,16 +1338,16 @@ Boundary:
 - **Core fragment only.** The rules of `grammar/goat.peg` that `goat_ln.ott` has
   a production for (`core_rule` in `GoatShape.v`, checked against
   `parser/tests/rule_map.rs` by a Rust test), minus the shapes ADR 0030 excludes
-  (`Complete` in `GoatShape.v`), which is now only what no `Den` rule reads yet
-  and lowering accepts: a `match` with no arm (lowering builds a `Match` with no
-  arms and no group, which the calculus has no term for). Shapes lowering reports
-  are `Reject`: the spread shapes; a `match` whose arms are not all tag patterns,
+  (`Complete` in `GoatShape.v`), which is now empty: `complete_node` is `True`,
+  and the last form in it, a `match` with no arm, is `Reject`. Shapes lowering
+  reports are `Reject`: the spread shapes; a `match` whose arms are not all tag patterns,
   all literals or all list patterns (`arms_agree`; lowering reports the first arm
   of the wrong kind, `lowering_rejects_a_match_that_mixes_pattern_kinds`, and
   accepts a match of one kind, `lowering_accepts_a_match_of_one_pattern_kind`); a
   match on literals with no `else` that does not name both `true` and `false`
   (`lit_open`, `Rj_lit`; `lowering_rejects_a_match_on_literals_that_needs_an_else`);
-  and a tag payload that names no slot code (`case_ok`, `Rj_decl`;
+  a `match` with no arm, with or without an `else` (`Rj_arms`;
+  `lowering_rejects_a_match_with_no_arm`, and `Accepted` asks `has R_arm`); and a tag payload that names no slot code (`case_ok`, `Rj_decl`;
   `lowering_rejects_a_tag_payload_that_names_no_type`). Two forms that were gaps
   are read now. A match of both booleans with no `else` is the chain of tests whose
   last arm stands in for the `else` (`D_match_bool_var`, `D_match_bool_let`;

@@ -104,3 +104,25 @@ fn other_syntax_errors_keep_their_messages() {
     );
     assert_eq!(errors_of("1 ?\n2"), [pair("unexpected input", "?\n2")]);
 }
+
+#[test]
+fn a_match_with_no_arm_is_one_error_at_the_match() {
+    let source = "tag T = A | B\nx = A\nmatch x do done";
+    let errors = check_with_prelude("", source).err().expect("errors");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].message, "a `match` needs at least one case");
+    assert_eq!(
+        &source[errors[0].span.start..errors[0].span.end],
+        "match x do done"
+    );
+
+    let source = "tag T = A | B\nx = A\nmatch x do else 7 done";
+    let errors = check_with_prelude("", source).err().expect("errors");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0]
+            .message
+            .contains("the `else` alone gives the same value"),
+        "{errors:?}"
+    );
+}

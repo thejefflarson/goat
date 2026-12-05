@@ -1152,9 +1152,6 @@ Definition arms_all (p : tree -> bool) (cs : list tree) : Prop :=
 Definition arms_agree (cs : list tree) : Prop :=
   arms_all is_tag_arm cs \/ arms_all is_lit_arm cs \/ arms_all is_list_arm cs.
 
-(* What the model reads of a match beyond that: it has an arm. *)
-Definition match_read (cs : list tree) : Prop := has R_arm cs.
-
 Definition is_else (t : tree) : bool :=
   match t with Leaf (TSym w) => String.eqb w "else" | _ => false end.
 
@@ -1180,11 +1177,7 @@ Proof.
   destruct (bool_cover cs); [ reflexivity | discriminate Hopen ].
 Qed.
 
-Definition complete_node (r : rule) (cs : list tree) : Prop :=
-  match r with
-  | R_match_expr => match_read cs
-  | _ => True
-  end.
+Definition complete_node (r : rule) (cs : list tree) : Prop := True.
 
 Inductive Complete : tree -> Prop :=
   | Cp_leaf : forall k, Complete (Leaf k)
@@ -1194,18 +1187,19 @@ Inductive Complete : tree -> Prop :=
 (* The shapes of a parse tree that lowering reports as a diagnostic, so that
    no term is denoted: a record whose spread is not first, or has a second, a
    match whose arms mix tag, literal and list patterns, a match on literals that
-   needs an `else`, and a tag payload that names no type. *)
+   needs an `else`, a match with no arm, and a tag payload that names no type. *)
 Inductive Reject : tree -> Prop :=
   | Rj_spread : forall cs, ~ spread_first cs -> Reject (Node R_record cs)
   | Rj_match : forall cs, ~ arms_agree cs -> Reject (Node R_match_expr cs)
   | Rj_lit : forall cs, lit_open cs = true -> Reject (Node R_match_expr cs)
+  | Rj_arms : forall cs, ~ has R_arm cs -> Reject (Node R_match_expr cs)
   | Rj_decl : forall cs, ~ Forall (case_ok (decl_group cs)) cs -> Reject (Node R_tag_decl cs)
   | Rj_child : forall r cs c, In c cs -> Reject c -> Reject (Node r cs).
 
 Definition accepted_node (r : rule) (cs : list tree) : Prop :=
   match r with
   | R_record => spread_first cs
-  | R_match_expr => arms_agree cs /\ lit_open cs = false
+  | R_match_expr => arms_agree cs /\ lit_open cs = false /\ has R_arm cs
   | R_tag_decl => Forall (case_ok (decl_group cs)) cs
   | _ => True
   end.
@@ -2167,6 +2161,19 @@ Proof.
   right. intros [H | [H | H]]; contradiction.
 Qed.
 
+Lemma has_arm_dec : forall cs, {has R_arm cs} + {~ has R_arm cs}.
+Proof.
+  intros cs. unfold has.
+  destruct (existsb is_arm_node cs) eqn:E.
+  - left. apply existsb_exists in E as (t & Hin & Ht).
+    destruct t as [k | r c]; [ discriminate Ht | ].
+    destruct r; try discriminate Ht. exists c. exact Hin.
+  - right. intros (c & Hin).
+    assert (Hx : existsb is_arm_node cs = true)
+      by (apply existsb_exists; exists (Node R_arm c); split; [ exact Hin | reflexivity ]).
+    congruence.
+Qed.
+
 (* Every parse tree is one lowering reports, or one it accepts. *)
 Lemma reject_or_accepted : forall t, Reject t \/ Accepted t.
 Proof.
@@ -2191,7 +2198,9 @@ Proof.
         | (destruct (arms_agree_dec cs) as [Hs | Hns];
            [ destruct (lit_open cs) eqn:Ho;
              [ left; apply Rj_lit; exact Ho
-             | right; apply Ac_node; [ exact (conj Hs Ho) | exact Hall ] ]
+             | destruct (has_arm_dec cs) as [Ha | Hna];
+               [ right; apply Ac_node; [ exact (conj Hs (conj Ho Ha)) | exact Hall ]
+               | left; apply Rj_arms; exact Hna ] ]
            | left; apply Rj_match; exact Hns ])
         | (destruct (Forall_dec (case_ok (decl_group cs)) (case_ok_dec _) cs) as [Hs | Hns];
            [ right; apply Ac_node; [ exact Hs | exact Hall ]
@@ -2223,6 +2232,8 @@ Ltac find_reject :=
   [ (apply Rj_match; intros [H | [H | H]]; arm_of_another_kind H)
   | (apply reject_in; first [ (apply Exists_cons_hd; find_reject) | (apply Exists_cons_tl; find_reject) ]) ].
 
+Ltac in_list := simpl; repeat first [ left; reflexivity | right ].
+
 Ltac acc_all :=
   cbv;
   repeat first
@@ -2230,12 +2241,11 @@ Ltac acc_all :=
   simpl; try exact I;
   try first
     [ (split; [ first [ (left; arms_of_one_kind) | (right; left; arms_of_one_kind)
-                      | (right; right; arms_of_one_kind) ] | reflexivity ])
+                      | (right; right; arms_of_one_kind) ]
+              | split; [ reflexivity | unfold has; eexists; in_list ] ])
     | (repeat first
          [ apply Forall_nil | apply Forall_cons | exact I | (left; reflexivity)
          | (right; simpl; repeat first [ left; reflexivity | right ]) ]) ].
-
-Ltac in_list := simpl; repeat first [ left; reflexivity | right ].
 
 Section Steps.
 
@@ -2811,7 +2821,7 @@ Section Steps.
 
   Lemma step_match : Step R_match_expr.
   Proof.
-    intros cs H Harm_in Hknown [Hkind Hopen] Hkids. simpl in Harm_in.
+    intros cs H _ Hknown (Hkind & Hopen & Harm_in) Hkids. simpl in Harm_in.
     unfold arms_agree, arms_all in Hkind.
     destruct (shape_match cs H) as (c & arms & els & Hcs & Harms & Hels).
     subst cs.

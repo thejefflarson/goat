@@ -1717,6 +1717,51 @@ fn lowering_accepts_a_match_of_one_pattern_kind() {
     }
 }
 
+/// `Rj_arms` in `proofs/GoatShape.v`: lowering reports a `match` with no arm,
+/// with or without an `else`, at the whole `match`.
+#[test]
+fn lowering_rejects_a_match_with_no_arm() {
+    let tags = "tag T = A | B\n";
+    for (body, message) in [
+        ("match A do done", "a `match` needs at least one case"),
+        (
+            "match A do else 7 done",
+            "the `else` alone gives the same value",
+        ),
+    ] {
+        let source = format!("{tags}{body}");
+        let errors = lower(&source).expect("parses").errors;
+        let error = errors
+            .iter()
+            .find(|e| e.message.contains(message))
+            .unwrap_or_else(|| panic!("{source:?}: {errors:?}"));
+        assert!(
+            error
+                .message
+                .starts_with("a `match` needs at least one case"),
+            "{source:?}: {error:?}"
+        );
+        assert_eq!(
+            &source[error.span.start..error.span.end],
+            body,
+            "{source:?}: the error is spanned at the whole `match`"
+        );
+    }
+}
+
+/// The counterpart: a `match` with one arm lowers without an error, with or
+/// without an `else`.
+#[test]
+fn lowering_accepts_a_match_with_an_arm() {
+    for source in [
+        "tag T = A | B\nmatch A do A then 1 B then 2 done",
+        "tag T = A | B\nmatch A do A then 1 else 2 done",
+    ] {
+        let errors = lower(source).expect("parses").errors;
+        assert!(errors.is_empty(), "{source:?}: {errors:?}");
+    }
+}
+
 /// `Rj_lit` in `proofs/GoatShape.v`: lowering reports a `match` on literals that
 /// has no `else` and does not name both `true` and `false`, at the scrutinee.
 #[test]
