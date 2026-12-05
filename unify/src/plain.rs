@@ -7713,7 +7713,6 @@ fn push_field(s: &mut Store, k: Kinds, x: TypeVar, f: &Ty) -> (go: bool)
     requires
         old(s).wf(),
         old(s).now(),
-        x < old(s).limit(),
         typ_below(typ_of(*f), old(s).limit()),
     ensures
         final(s).wf(),
@@ -7867,7 +7866,6 @@ fn push_row(s: &mut Store, k: Kinds, x: TypeVar, row: &Row, spine: u32) -> (go: 
     requires
         old(s).wf(),
         old(s).now(),
-        x < old(s).limit(),
         rw_below(rw_of(*row), old(s).limit()),
     ensures
         final(s).wf(),
@@ -7977,6 +7975,161 @@ fn push_row(s: &mut Store, k: Kinds, x: TypeVar, row: &Row, spine: u32) -> (go: 
         },
         _ => false,
     }
+}
+
+proof fn lemma_entries_end_unbound(s: &Store, r: Rw, fs: Seq<Typ>, e: Rw)
+    requires
+        entries(s, r, fs, e),
+        e is Var,
+    ensures
+        rbound(s, e->Var_0) is None,
+    decreases fs.len(),
+{
+    if fs.len() == 0 {
+        lemma_rres_stuck(s, r, e);
+    } else if let Some(Rw::Ext(_, _, _, rest)) = rres(s, r) {
+        lemma_entries_end_unbound(s, *rest, fs.drop_first(), e);
+    }
+}
+
+/// What the kinds step on the row a row variable `x` is bound to leaves: the tables are the
+/// same, sorts only got finer, the row satisfies the sort `x` had, and a substitution that
+/// respects the store before respects it after.
+pub open spec fn rows_pushed(s0: &Store, s: &Store, x: u32, rw: Rw) -> bool {
+    &&& s.subst == s0.subst
+    &&& s.row_subst == s0.row_subst
+    &&& s.lacks == s0.lacks
+    &&& good(s0, s)
+    &&& rssat(s, s0.row_sort_at(x, u32::MAX), rw)
+    &&& forall|sg: Subst| #![trigger respects(sg, s0)] respects(sg, s0) ==> respects(sg, s)
+}
+
+/// The kinds of the row variable `x`, already bound to `other`, go into the fields of `other` and
+/// into the row variable it ends in, and `x` loses them: what `Unifier::unify_row` does after the
+/// bind. A row the walk gives up on leaves the store changed, and `check_row` rules it out.
+#[verifier::rlimit(100)]
+fn push_bound_row(s: &mut Store, k: Kinds, x: TypeVar, other: &Row) -> (go: bool)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        rw_below(rw_of(*other), old(s).limit()),
+        rbound(&*old(s), x) == Some(rw_of(*other)),
+        old(s).row_sort_at(x, u32::MAX) == k.sort(),
+        x < old(s).limit(),
+        k.sort() != Sort::Literal,
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() == old(s).limit(),
+        go ==> rows_pushed(&*old(s), &*final(s), x, rw_of(*other)),
+        go && fin(&*old(s)) ==> fin(&*final(s)),
+{
+    let ghost s0 = *s;
+    if !push_row(s, k, u32::MAX, other, OCCURS_DEPTH) {
+        return false;
+    }
+    let ghost s_p = *s;
+    let _t = s.take_row_kinds(&x);
+    proof {
+        let ks = s0.row_sort_at(x, u32::MAX);
+        let rw = rw_of(*other);
+        let (fs, e) = choose|fs: Seq<Typ>, e: Rw|
+            tail_end(e) && entries(&s_p, rw, fs, e) && pushed(&s0, &s_p, ks, u32::MAX, fs)
+                && row_pushed(&s0, &s_p, ks, e);
+        lemma_same_tables(&s0, &s_p);
+        lemma_same_tables(&s_p, &*s);
+        lemma_entries_same(&s_p, &*s, rw, fs, e);
+        lemma_entries_same(&s_p, &s0, rw, fs, e);
+        assert forall|v: u32| #![trigger s.row_sort_at(v, u32::MAX)]
+            v != x implies s.row_sort_at(v, u32::MAX) == s_p.row_sort_at(v, u32::MAX) by {}
+        assert forall|v: u32| #![trigger s.sort_at(v, u32::MAX)]
+            s.sort_at(v, u32::MAX) == s_p.sort_at(v, u32::MAX) by {
+            s_p.lemma_sorts_follow_kinds(&*s, v, u32::MAX);
+        }
+        if e is Var {
+            lemma_entries_end_unbound(&s_p, rw, fs, e);
+            assert(e->Var_0 != x);
+        }
+        assert(row_pushed(&s0, &s_p, ks, e));
+        assert(s_p.row_sort_at(x, u32::MAX) == ks);
+        assert forall|v: u32| #![trigger rbound(&*s, v)]
+            rbound(&*s, v) is None implies finer(
+            s.row_sort_at(v, u32::MAX),
+            s0.row_sort_at(v, u32::MAX),
+        ) by {
+            assert(v != x);
+        }
+        assert forall|v: u32| #![trigger bound(&*s, v)]
+            bound(&*s, v) is None implies finer(
+            s.sort_at(v, u32::MAX),
+            s0.sort_at(v, u32::MAX),
+        ) by {
+            assert(finer(s_p.sort_at(v, u32::MAX), s0.sort_at(v, u32::MAX)) || v == u32::MAX);
+        }
+        assert(extends(&s0, &*s));
+        s0.lemma_lacks_at_follows_lacks(&*s);
+        lemma_lacks_same_grow(&s0, &*s);
+        assert forall|v: u32| rbound(&s0, v) is None && #[trigger] rbound(&*s, v) is Some implies false
+            by {}
+        assert forall|v: u32| #![trigger bound(&*s, v)]
+            bound(&s0, v) is None && bound(&*s, v) is Some implies false by {}
+        if ks == Sort::Any {
+            lemma_rssat_any(&*s, rw);
+        } else {
+            assert forall|j: int| 0 <= j < fs.len() implies field_ok(&*s, ks, #[trigger] fs[j]) by {
+                assert(field_ok(&s_p, ks, fs[j]));
+                lemma_res_same(&s_p, &*s, fs[j]);
+            }
+            lemma_entries_rssat(&*s, ks, rw, fs, e);
+            reveal(rssat);
+            assert(rssat_n(&*s, ks, rw, fs.len()));
+        }
+        assert(good(&s0, &*s)) by {
+            assert forall|v: u32| #![trigger rbound(&*s, v)]
+                rbound(&s0, v) is None && rbound(&*s, v) is Some implies rssat(
+                &*s,
+                s0.row_sort_at(v, u32::MAX),
+                rbound(&*s, v)->Some_0,
+            ) by {}
+        }
+        assert forall|sg: Subst| respects(sg, &s0) implies #[trigger] respects(sg, &*s) by {
+            let rbx = choose|r: Rw|
+                kr_all((sg.row)(x), r) && rsat_b(sg, ks, r, Seq::empty());
+            assert(kr_all((sg.row)(x), apply_rw(sg, rw)));
+            lemma_kr_all_sym((sg.row)(x), apply_rw(sg, rw));
+            lemma_kr_all_trans(apply_rw(sg, rw), (sg.row)(x), rbx);
+            lemma_sorted_pushed_core(sg, &s0, &s_p, u32::MAX, ks, rw, fs, e, rbx);
+            assert forall|v: u32| #![trigger s.sort_at(v, u32::MAX)]
+                exists|t: Typ|
+                    kall((sg.ty)(v), t) && sat_b(sg, s.sort_at(v, u32::MAX), t, Seq::empty()) by {
+                if v == u32::MAX {
+                    assert(s.sort_at(v, u32::MAX) == s_p.sort_at(v, u32::MAX));
+                }
+            }
+            assert forall|v: u32| #![trigger s.row_sort_at(v, u32::MAX)]
+                exists|r: Rw|
+                    kr_all((sg.row)(v), r) && rsat_b(
+                        sg,
+                        s.row_sort_at(v, u32::MAX),
+                        r,
+                        Seq::empty(),
+                    ) by {
+                if v == x {
+                    lemma_kr_all_refl((sg.row)(v));
+                    lemma_rsat_any(sg, (sg.row)(v), Seq::empty());
+                }
+            }
+            lemma_respects_rwf(sg, &s0, &*s);
+            assert forall|v: u32, l: Seq<char>| #![trigger s.lacks_at(v, u32::MAX, l)]
+                s.lacks_at(v, u32::MAX, l) implies rl(&*s, (sg.row)(v), l) by {
+                lemma_rl_mono(&s0, &*s, (sg.row)(v), l);
+            }
+        }
+        if fin(&s0) {
+            lemma_fin_bind(&s0, &*s, Tgt::None, Typ::Unit, Rw::Empty);
+        }
+    }
+    true
 }
 
 /// The kinds step of binding the kinded variable `x` to `t`, which `Unifier::constrain` does for

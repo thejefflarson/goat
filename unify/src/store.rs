@@ -744,6 +744,7 @@ impl Store {
             r is None ==> *final(self) == *old(self),
             old(self).now() && old(self).row_kinds.reading_at(*var, u32::MAX) is Some ==> r
                 is Some,
+            old(self).now() ==> final(self).row_sort_at(*var, u32::MAX) == Sort::Any,
             forall|v: u32, h: Trail|
                 h <= old(self).row_kinds.trail_pos() || v != *var ==> final(self).row_sort_at(v, h)
                     == old(self).row_sort_at(v, h),
