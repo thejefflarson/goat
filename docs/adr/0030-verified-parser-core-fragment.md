@@ -271,7 +271,15 @@ final claim.
   beyond a closed term: `Interned`, that the term's labels are numbered by
   first occurrence in the printed text. It covers the curried printer style and
   closed terms only. The grouped style (`program(x, y)`, `f(a, b)`) and terms
-  with free variables are not covered.
+  with free variables are not covered, with one exception: a program that
+  declares `foreign` names at its head and calls them is T3 too
+  (`print_parse_roundtrip_host`, `proofs/GoatRoundtripHost.v`). Its foreign names
+  are the first bound indices of the term, the printer writes each as
+  `v_i = foreign "m" "n" (P0, P1) -> R;`, and the denotation `let`-binds each to
+  the host constant `var_of (host_name (nm i))`. It adds `host_apart var_of`, that
+  no host constant is a binder name (the `#` of `host_name` ensures it), and the
+  term after the declarations is not a recursive group. A foreign declaration
+  between two bindings, not at the head, is not covered.
 - T1 to T3 say nothing about the Rust interpreter: they are facts about the
   generated grammar. Connecting the two stays a testing argument (the rule map
   and the round-trip test), not a proof.

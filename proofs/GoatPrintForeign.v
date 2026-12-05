@@ -7,8 +7,7 @@
 
    The module and the name are strings the context does not record, so they are
    the bare string token; a program's own text supplies them. A whole program
-   that calls its foreign names is not printed here: T3's [print] is over closed
-   terms, and a call to a foreign name has a free variable. *)
+   that calls its foreign names is printed and read back in GoatRoundtripHost.v. *)
 
 From Stdlib Require Import String List.
 Import ListNotations.

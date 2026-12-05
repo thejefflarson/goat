@@ -130,6 +130,7 @@ GoatPrintLabels.v
 GoatPrintTop.v
 GoatPrintForeign.v
 GoatRoundtrip.v
+GoatRoundtripHost.v
 GoatPrinterTable.v
 GoatPrinterTagTable.v
 GoatPrecTable.v
