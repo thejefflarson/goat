@@ -3202,14 +3202,21 @@ an open row).
    lacks today.
 3. *Deep coercion (change 1 of the issue).* Three designs, in the order I would
    try them.
-   - (a) *Eta-expand in W, relate through a weaker `erase`.* W writes
-     `fun x => c2(f (c1 x))` where the sides differ below an arrow, and the
-     elaboration theorem says `erase e'` equals `e` up to eta of a coercion
-     lambda, proved by extending `erase_step` to a simulation. No rule changes,
-     so every statement A proof stands. Cost: `erase_step` and `erase_traps`
-     become simulations (about 500 lines); a non-value `f` under the eta delays
-     its evaluation, so the expansion is only sound for a variable or a value,
-     and W must let-bind first otherwise.
+   - A *parameter* below an arrow needs no weaker `erase`: `param_co` (step 1,
+     done) writes the coercion at each use of the parameter, and `unfold y` is a
+     syntactic value (`is_gen_value`), so `typing_subst` applies.
+   - A *record field* does not have that escape. The value to coerce is an
+     arbitrary term `e : {l: T | r}` wanted at `{l: T' | r}`, not a variable the
+     body mentions, and the only term of the wanted type that can be built from
+     `e` is `{...e, l: coerce (e.l)}` (a spread handles the unknown tail `r`).
+     Its `erase` is `{...e, l: e.l}`, not `e`. So this case needs (a) below.
+   - (a) *Write the spread in W, relate through a weaker `erase`.* W writes
+     `{...e, l: coerce (e.l)}` (let-binding a non-variable `e` first) where the
+     sides differ below a record field, and the elaboration theorem says
+     `erase e'` equals `e` up to such a coercion wrapper, proved by extending
+     `erase_step` and `erase_traps` to a simulation. No typing rule changes. I
+     estimate 500 to 1,000 lines, with the converse (`erase_converse`) and the
+     T3 corollaries the open part.
    - (b) *A conversion rule `T_Coe` on a new `e_coe`.* The new term erases to
      its argument and steps away on a value. It changes `Goat_ott.v`, `lc`,
      `subst`, `erase`, progress and preservation, so it touches every proof
