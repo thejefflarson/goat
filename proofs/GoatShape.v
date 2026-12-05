@@ -2228,8 +2228,12 @@ Ltac acc_all :=
   repeat first
     [ apply Forall_nil | apply Forall_cons | apply Ac_leaf | apply Ac_node ];
   simpl; try exact I;
-  try first [ (split; [ first [ (left; arms_of_one_kind) | (right; left; arms_of_one_kind)
-                              | (right; right; arms_of_one_kind) ] | reflexivity ]) ].
+  try first
+    [ (split; [ first [ (left; arms_of_one_kind) | (right; left; arms_of_one_kind)
+                      | (right; right; arms_of_one_kind) ] | reflexivity ])
+    | (repeat first
+         [ apply Forall_nil | apply Forall_cons | exact I | (left; reflexivity)
+         | (right; simpl; repeat first [ left; reflexivity | right ]) ]) ].
 
 Ltac in_list := simpl; repeat first [ left; reflexivity | right ].
 
