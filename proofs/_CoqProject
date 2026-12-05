@@ -101,6 +101,7 @@ GoatLoopExample.v
 GoatBlockExample.v
 GoatGroupExample.v
 GoatListExample.v
+GoatGapExample.v
 GoatLex.v
 GoatLexSpec.v
 GoatLexBarrier.v

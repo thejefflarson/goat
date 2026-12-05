@@ -1717,6 +1717,134 @@ fn lowering_accepts_a_match_of_one_pattern_kind() {
     }
 }
 
+/// `Rj_lit` in `proofs/GoatShape.v`: lowering reports a `match` on literals that
+/// has no `else` and does not name both `true` and `false`, at the scrutinee.
+#[test]
+fn lowering_rejects_a_match_on_literals_that_needs_an_else() {
+    for (source, scrutinee) in [
+        ("match 3 do 1 then 2 done", "3"),
+        ("match \"a\" do \"a\" then 1 done", "\"a\""),
+        ("b = true\nmatch b do true then 1 done", "b"),
+        ("b = true\nmatch b do true then 1 true then 2 done", "b"),
+    ] {
+        let errors = lower(source).expect("parses").errors;
+        let error = errors
+            .iter()
+            .find(|e| e.message.contains("needs an `else`"))
+            .unwrap_or_else(|| panic!("{source:?}: {errors:?}"));
+        assert_eq!(
+            &source[error.span.start..error.span.end],
+            scrutinee,
+            "{source:?}: the error is spanned at the scrutinee"
+        );
+    }
+}
+
+/// The counterpart: an `else`, or both booleans, leaves nothing to report.
+#[test]
+fn lowering_accepts_a_match_on_literals_that_is_closed() {
+    for source in [
+        "match 3 do 1 then 2 else 3 done",
+        "b = true\nmatch b do true then 1 else 2 done",
+        "b = true\nmatch b do true then 1 false then 2 done",
+        "b = true\nmatch b do false then 1 true then 2 done",
+    ] {
+        let errors = lower(source).expect("parses").errors;
+        assert!(errors.is_empty(), "{source:?}: {errors:?}");
+    }
+}
+
+/// `D_match_bool_var` in `proofs/GoatDen.v`: with `true` and `false` both named
+/// the last arm stands in for the `else`, so the match is one test of the
+/// scrutinee against the first arm's literal.
+#[test]
+fn a_match_of_both_booleans_is_one_test_with_the_last_arm_as_the_else() {
+    let root = lower("b = true\nmatch b do true then 1 false then 2 done")
+        .expect("parses")
+        .root;
+    let ExprKind::Let {
+        symbol: bound,
+        rest: Some(rest),
+        ..
+    } = &root.kind
+    else {
+        panic!("`b` is bound first: {root:?}");
+    };
+    let ExprKind::If {
+        cond,
+        then_branch,
+        else_branch: Some(else_branch),
+    } = &rest.kind
+    else {
+        panic!("the match is one `if`: {rest:?}");
+    };
+    let ExprKind::Bin {
+        op: BinOp::Eq,
+        lhs,
+        rhs,
+    } = &cond.kind
+    else {
+        panic!("the test is an equality: {cond:?}");
+    };
+    assert!(matches!(&lhs.kind, ExprKind::Var { symbol, .. } if symbol == bound));
+    assert!(matches!(rhs.kind, ExprKind::Bool(true)));
+    assert!(matches!(then_branch.kind, ExprKind::Int(1)));
+    assert!(matches!(else_branch.kind, ExprKind::Int(2)));
+}
+
+/// `Rj_decl` in `proofs/GoatShape.v`: lowering reports a tag payload that is not
+/// the group, `_`, or one of `Number`, `Int`, `Bool`, `Unit` and `String`.
+#[test]
+fn lowering_rejects_a_tag_payload_that_names_no_type() {
+    let source = "tag T = A(Foo)";
+    let errors = lower(source).expect("parses").errors;
+    let error = errors
+        .iter()
+        .find(|e| e.message.contains("a tag payload can't be `Foo`"))
+        .unwrap_or_else(|| panic!("{source:?}: {errors:?}"));
+    assert_eq!(&source[error.span.start..error.span.end], "Foo");
+}
+
+/// The counterpart: the payload types the model encodes as slot codes lower
+/// without an error.
+#[test]
+fn lowering_accepts_the_payload_types_with_a_slot_code() {
+    for source in [
+        "tag T = A(Number, Int, Bool, Unit, String)",
+        "tag Pile = Nil | Cons(Int, Pile)",
+        "tag Both = A(_, _) | B(_)",
+    ] {
+        let errors = lower(source).expect("parses").errors;
+        assert!(errors.is_empty(), "{source:?}: {errors:?}");
+    }
+}
+
+/// `D_function_rp` in `proofs/GoatDen.v`: a record pattern as a parameter is a
+/// fresh parameter whose fields the body binds, as `{a, b} = p` does.
+#[test]
+fn a_record_pattern_parameter_is_a_fresh_parameter_unpacked_in_the_body() {
+    let source = "f = (program({a, b}) do a done)\nf";
+    let param = "{a, b}".to_string();
+    let field = |label: u32| Term::Proj(Box::new(Term::Var(param.clone())), label);
+    let expected = Term::Let(
+        "f".into(),
+        Box::new(Term::Abs(
+            param.clone(),
+            Box::new(Term::Let(
+                "a".into(),
+                Box::new(field(0)),
+                Box::new(Term::Let(
+                    "b".into(),
+                    Box::new(field(1)),
+                    Box::new(Term::Var("a".into())),
+                )),
+            )),
+        )),
+        Box::new(Term::Var("f".into())),
+    );
+    assert_eq!(lower_to_term(source), expected);
+}
+
 /// `{x, y, ...r} = p` reads `p` once, binds each name to its field, and binds
 /// `r` to the source without those labels: the rest pattern with k labels is k
 /// restricts of one source (proofs/GoatDen.v, `unpack`).

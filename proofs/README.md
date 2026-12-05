@@ -171,6 +171,7 @@ preservation) is B3 (#71).
 | `GoatGroupRelabelIff.v` | Group placement, relabelling both ways (phase 8). `relabel_letrec_iff`: for a map `s` with an inverse `t` the two terms type alike (`rlb_inv_mut`, `lab_fields_inv`); `letrec_body_map`, a map on the body of a group inside a derivation; `rlb_lc`, `rlb_open_gt`, `po_notin`, `po_unopen_mut`, the shapes of a bound term. |
 | `GoatGroupRelabelDen.v` | Group placement, the split group in the checker's numbering (phase 8). `out_perm`, `inn_perm`: the permutations of the natural numbers that move the removed member's label to the end of the outer group and swap the inner group's with `0`. `split_group_fresh`: `den_group_split`'s term numbered afresh, the outer labels `0 .. n-2` in order (`fresh_labels`) and the inner `0`; `split_fresh_iff`: it types as the positional term does; `den_group_split_fresh`, `den_group_merge_fresh`. |
 | `GoatListExample.v` | List patterns, worked (phase 8, stage 8): a `match` of list arms, a destructuring from a value that is not a literal, one from a literal and a function with a pattern parameter each parse, and T1 applies. |
+| `GoatGapExample.v` | The gaps phase 8 closes, worked: a record pattern as a parameter and a `match` of `true` and `false` with no `else` denote the terms lowering builds, and T1 applies to a program that has each; a match on literals that needs an `else` and a tag payload that names no type are `Reject`. |
 | `GoatAssumptions.v` | `make check-assumptions` fails unless T1, T2, T3, `progress`, `preservation`, `soundness`, `infer_closed_sound`, `erase_step`, `erase_traps`, `coerce_typing`, `infer_elab_sound`, `unroll_eqb_sound`, `erase_converse`, `erase_converse_multistep`, `knot_unrolls`, `unify_k_sound`, `coerce_dec_sound`, `unify_co_sound`, `infer_guarded`, `lex_concat`, `step_longest`, `word_boundary`, `parse_text_denotes`, `edits_preserve_tokens` and `edits_preserve_parse` print "Closed under the global context", and `parse_text_denotes_xid` rests on exactly the two Unicode parameters. |
 | `_CoqProject`, `Makefile` | Build. |
 
@@ -1338,13 +1339,24 @@ Boundary:
   a production for (`core_rule` in `GoatShape.v`, checked against
   `parser/tests/rule_map.rs` by a Rust test), minus the shapes ADR 0030 excludes
   (`Complete` in `GoatShape.v`), which is now only what no `Den` rule reads yet
-  and lowering accepts: a record pattern as a parameter, a payload type with no
-  slot code, a `match` with no arm, and literal arms with no `else` (a bool
-  match naming both `true` and `false` needs none). Shapes lowering reports are
-  `Reject`: the spread shapes, and a `match` whose arms are not all tag patterns,
+  and lowering accepts: a `match` with no arm (lowering builds a `Match` with no
+  arms and no group, which the calculus has no term for). Shapes lowering reports
+  are `Reject`: the spread shapes; a `match` whose arms are not all tag patterns,
   all literals or all list patterns (`arms_agree`; lowering reports the first arm
   of the wrong kind, `lowering_rejects_a_match_that_mixes_pattern_kinds`, and
-  accepts a match of one kind, `lowering_accepts_a_match_of_one_pattern_kind`).
+  accepts a match of one kind, `lowering_accepts_a_match_of_one_pattern_kind`); a
+  match on literals with no `else` that does not name both `true` and `false`
+  (`lit_open`, `Rj_lit`; `lowering_rejects_a_match_on_literals_that_needs_an_else`);
+  and a tag payload that names no slot code (`case_ok`, `Rj_decl`;
+  `lowering_rejects_a_tag_payload_that_names_no_type`). Two forms that were gaps
+  are read now. A match of both booleans with no `else` is the chain of tests whose
+  last arm stands in for the `else` (`D_match_bool_var`, `D_match_bool_let`;
+  `bool_cover` is lowering's `covers_bool`), as
+  `a_match_of_both_booleans_is_one_test_with_the_last_arm_as_the_else` checks. A
+  record pattern as a parameter is a fresh parameter whose fields the body binds
+  (`Den_prms`, `rps_wrap`, `D_function_rp`, and `D_function_lp` for a function
+  that has list patterns as well, the record patterns outside the list ones), as
+  `a_record_pattern_parameter_is_a_fresh_parameter_unpacked_in_the_body` checks.
   `Accepted` is the complement, and `reject_or_accepted` is the dichotomy.
 - **The block (phase 8 stage 6).** `Den_blk ctx fin cs xs gs b` reads a block
   from its start: `ctx` holds the value bindings and late functions so far, `fin`
