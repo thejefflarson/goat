@@ -160,6 +160,46 @@ Proof.
            sample_group_scoped sample_group_interned).
 Qed.
 
+(* x = 1; f = program(n) do x + f(n) done; f(2). The function uses the binding
+   before it, so the group stays after it (the late placement of [DK_late]);
+   one that did not would move ahead of the binding when read back. *)
+Definition sample_late : exp :=
+  e_let (e_num 1)
+    (e_letrec
+       (fs_cons 0 (e_abs (e_bin (e_fvar_b 2) bop_add (e_app (e_proj (e_fvar_b 1) 0) (e_fvar_b 0))))
+          fs_nil)
+       (e_app (e_proj (e_fvar_b 0) 0) (e_num 2))).
+
+Example sample_late_printed :
+  print [] sample_late =
+    [TName "v0"; TSym "="; TNum 1; TSym ";";
+     TName "g1_0"; TSym "="; TSym "program"; TSym "("; TName "v2"; TSym ")"; TSym "do";
+     TName "v0"; TSym "+"; TName "g1_0"; TSym "("; TName "v2"; TSym ")"; TSym "done"; TSym ";";
+     TName "g1_0"; TSym "("; TNum 2; TSym ")"].
+Proof. reflexivity. Qed.
+
+Example sample_late_scoped : scoped [] 0 sample_late.
+Proof.
+  simpl. repeat (first [ exact I | reflexivity | lia | split
+    | (intros m Hm; injection Hm as <-; lia) | right ]).
+  - eexists. split; [ left; reflexivity | cbn; left; reflexivity ].
+  - intros j H1 H2. cbn in H2. lia.
+  - intros _. eexists. split; [ reflexivity | cbn; right; left; split; reflexivity ].
+Qed.
+
+Example sample_late_interned : Interned sample_late.
+Proof. intros n Hn. simpl in Hn. destruct Hn. Qed.
+
+Example sample_late_roundtrip : forall var_of,
+  names_distinct var_of ->
+  exists t, peg (E_rule R_goat) (print [] sample_late) (Ok [t] []) /\
+            Den_goat var_of [] t sample_late.
+Proof.
+  intros var_of Hdistinct.
+  exact (roundtrip_plain var_of sample_late Hdistinct ltac:(simpl; tauto)
+           sample_late_scoped sample_late_interned).
+Qed.
+
 (* x = 1; {...(x), lab0: x}: a spread, printed with a parenthesised base. *)
 Definition sample_spread : exp :=
   e_let (e_num 1) (e_spread (e_fvar_b 0) 0 (e_fvar_b 0)).
