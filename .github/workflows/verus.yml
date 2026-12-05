@@ -54,16 +54,16 @@ jobs:
         if: steps.changes.outputs.verify == 'true'
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      # An image that bakes Verus in sets VERUS_HOME_BAKED to the install dir
-      # and writes PINS-sha256 there; the job then uses it and skips the
-      # download. Until the image has it, this is a no-op and the cache below
-      # supplies the toolchain.
+      # The runner image bakes Verus into /opt/verus with a PINS stamp copied from
+      # proofs/verus/PINS. The job uses it only when the stamp matches this
+      # checkout's pins exactly; otherwise (an older image, or a bumped pin the
+      # image does not have yet) the cache and install.sh below supply it.
       - name: Use the baked-in Verus, if any
         id: baked
         if: steps.changes.outputs.verify == 'true'
         run: |
-          baked=${VERUS_HOME_BAKED:-}
-          if [ -n "$baked" ] && [ "$(cat "$baked/PINS-sha256" 2>/dev/null)" = "$(sha256sum proofs/verus/PINS | cut -d' ' -f1)" ]; then
+          baked=/opt/verus
+          if [ -x "$baked/verus-x86-linux/verus" ] && cmp -s "$baked/PINS" proofs/verus/PINS; then
             echo "VERUS_HOME=$baked" >> "$GITHUB_ENV"
             echo "baked=true" >> "$GITHUB_OUTPUT"
           else
