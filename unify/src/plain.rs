@@ -8115,7 +8115,6 @@ fn push_bound_row(s: &mut Store, k: Kinds, x: TypeVar, other: &Row) -> (go: bool
         rbound(&*old(s), x) == Some(rw_of(*other)),
         old(s).row_sort_at(x, u32::MAX) == k.sort(),
         x < old(s).limit(),
-        k.sort() != Sort::Literal,
     ensures
         final(s).wf(),
         final(s).now(),

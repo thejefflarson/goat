@@ -32,7 +32,7 @@ rustup on the pod.
 
 Measured on the runner (2026-12-01, 121 verified, 0 errors; the local count is 160 after the
 plain unifier replaced the arena spike, P3 added most-generality and the occurs check, P4a
-added records, and P4a2 added row variables; the local count is 196 after P4a3, 199 after P4a4, 221 after P4r (recursive types) and 242 after P5 (sorts) and 243 after P6a (receivers), 373 after P5b (about 48 s locally), 327 after
+added records, and P4a2 added row variables; the local count is 196 after P4a3, 199 after P4a4, 221 after P4r (recursive types) and 242 after P5 (sorts) and 243 after P6a (receivers), 373 after P5b (about 48 s locally), 382 after P5c (24 to 50 s locally, the run varies with load), 327 after
 most-general and refutation up to `req` (`req.rs`), about 14 s of verification, not yet
 re-measured on the runner):
 
