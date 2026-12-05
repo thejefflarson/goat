@@ -194,6 +194,7 @@ GoatCompleteProdE.v
 GoatCompleteUnifyE.v
 GoatCompleteCut.v
 GoatCompleteLeafE.v
+GoatCompleteAfE.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
 GoatCompleteQObj.v
