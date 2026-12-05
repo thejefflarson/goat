@@ -64,8 +64,8 @@ impl Env for Environment<'_> {
 }
 
 /// The variables a type may not quantify, as [`Inferer::generalize`] asks for them: a literal's
-/// (unless literals are open), one the environment mentions, one inside a receiver's record, and
-/// a lone variable. The environment index is brought up to date at the first question that needs
+/// (unless literals are open), one the environment mentions, and one inside a receiver's record.
+/// The environment index is brought up to date at the first question that needs
 /// it, and each answer is kept.
 struct Unquantifiable<'a> {
     inferer: &'a mut Inferer,
@@ -97,7 +97,6 @@ impl<'a> Unquantifiable<'a> {
                 .selves
                 .as_ref()
                 .is_some_and(|selves| selves.contains(&v))
-            || self.inferer.lone_vars.contains_key(&v)
     }
 }
 
@@ -112,9 +111,8 @@ impl Withheld for Unquantifiable<'_> {
     }
 }
 
-/// How many bindings deep the environment index follows a variable before it falls back to
-/// resolving the whole type.
-const RESOLVE_DEPTH: u32 = 2_048;
+/// How many bindings deep the environment index follows a variable, tried in turn.
+const RESOLVE_DEPTHS: [u32; 3] = [2_048, 65_536, 1_048_576];
 
 /// A tag only the prelude's `Value` group has.
 const VALUE_TAG: &str = "ValWhole";
@@ -456,8 +454,7 @@ struct Inferer {
     finished: RefCell<IdMap<TypeVar, Option<Ty>>>,
     env: HashMap<Symbol, Scheme>,
     /// The `env` symbols whose types may still mention a variable that is
-    /// neither quantified nor bound, other than those in `lone_vars`, and that
-    /// [`Inferer::sync_env_vars`] has not indexed yet. It drops a symbol once
+    /// neither quantified nor bound and that [`Inferer::sync_env_vars`] has not indexed yet. It drops a symbol once
     /// its type is closed, which it stays.
     open_env: HashSet<Symbol>,
     /// The variables each indexed open symbol's resolved type mentions, quantified ones
@@ -466,10 +463,6 @@ struct Inferer {
     /// instead of collecting the whole environment's variables, which costs the environment's
     /// size at every binding.
     index: EnvIndex,
-    /// The `env` symbols whose type is exactly one unbound variable, by that
-    /// variable. Such a symbol adds only its variable to the environment's, so
-    /// generalizing looks the variable up instead of scanning the symbol.
-    lone_vars: HashMap<TypeVar, HashSet<Symbol>>,
     params: HashMap<Symbol, String>,
     /// Where each parameter (or field path off one) was first used, for the
     /// message when a later use disagrees.
@@ -967,13 +960,10 @@ impl Inferer {
         self.settle_unified();
     }
 
-    /// Index the variables the unifier bound and write the failures it raised.
+    /// Write the failures the unifier raised. The variables it bound reach the environment index
+    /// through the substitution's own list of writes.
     fn settle_unified(&mut self) {
-        for var in std::mem::take(&mut self.u.bound) {
-            if let Some(symbols) = self.lone_vars.remove(&var) {
-                self.open_env.extend(symbols);
-            }
-        }
+        self.u.bound.clear();
         self.flush_unify_errors();
     }
 
@@ -1398,14 +1388,7 @@ impl Inferer {
 
     fn bind_env(&mut self, symbol: Symbol, scheme: Scheme) {
         self.unbind_env(&symbol);
-        match &scheme.ty {
-            Ty::Var(v) if scheme.vars.is_empty() && !self.u.subst.contains_key(v) => {
-                self.lone_vars.entry(*v).or_default().insert(symbol);
-            }
-            _ => {
-                self.open_env.insert(symbol);
-            }
-        }
+        self.open_env.insert(symbol);
         self.env.insert(symbol, scheme);
     }
 
@@ -1413,24 +1396,12 @@ impl Inferer {
         let scheme = self.env.remove(symbol)?;
         self.open_env.remove(symbol);
         self.unindex(symbol);
-        if let Ty::Var(v) = &scheme.ty
-            && let Some(symbols) = self.lone_vars.get_mut(v)
-        {
-            symbols.remove(symbol);
-            if symbols.is_empty() {
-                self.lone_vars.remove(v);
-            }
-        }
         Some(scheme)
     }
 
-    /// Bind `var`, which moves any symbol of exactly that type out of
-    /// `lone_vars`: its type is no longer just the variable.
+    /// Bind `var`.
     fn bind_var(&mut self, var: TypeVar, ty: Rc<Ty>) {
         self.u.store.bind_ty(var, ty);
-        if let Some(symbols) = self.lone_vars.remove(&var) {
-            self.open_env.extend(symbols);
-        }
     }
 
     /// Whether an open environment symbol, other than as a quantified
@@ -1460,24 +1431,26 @@ impl Inferer {
             let Some(scheme) = self.env.get(&symbol) else {
                 continue;
             };
-            let mut free = BTreeSet::new();
-            if !resolve::free_through(
-                &self.u.store,
-                &scheme.ty,
-                RESOLVE_DEPTH,
-                &mut Vec::new(),
-                0,
-                &mut free,
-            ) {
-                free.clear();
-                self.u.resolve(&scheme.ty).free_vars(&mut free);
-            }
+            let free = self.free_through(&scheme.ty);
             let quantified: HashSet<&TypeVar> = scheme.vars.iter().collect();
             if free.iter().all(|v| quantified.contains(v)) {
                 continue;
             }
             self.index.index(symbol, free.into_iter().collect());
         }
+    }
+
+    /// The variables `ty` ends in once the substitution is followed, retrying with a deeper
+    /// reach when a chain of bindings is long. Panics on a presence variable bound to anything
+    /// but a presence, as resolving does, and on a chain over a million bindings deep.
+    fn free_through(&self, ty: &Ty) -> BTreeSet<TypeVar> {
+        for depth in RESOLVE_DEPTHS {
+            let mut free = BTreeSet::new();
+            if resolve::free_through(&self.u.store, ty, depth, &mut Vec::new(), 0, &mut free) {
+                return free;
+            }
+        }
+        panic!("a type is bound more than a million levels deep, or a presence is not a presence")
     }
 
     fn unindex(&mut self, symbol: &Symbol) {

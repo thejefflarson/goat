@@ -996,3 +996,16 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   `Store::lemma_bound_since_take` and `lemma_row_bound_since_take` give that fact for any store
   that is `wf`, so it holds however unverified code wrote the tables.
 - **Cost.** Ghost only; no change to the executable code.
+
+### As built, A3b (b1): `lone_vars` is gone, and the index no longer falls back
+
+- **`lone_vars` deleted.** It kept the symbols whose type was exactly one unbound variable out
+  of the environment index, so that generalizing could ask for that variable directly. The
+  index answers the same question at the same cost, and it learns of a binding from the
+  substitution's own list of writes (`Table::pending`, now covered by an invariant) instead of
+  from the unifier's `bound` list, so `settle_unified` only clears that list and `bind_var` is a
+  plain bind. One mechanism where there were two.
+- **No fallback.** `Inferer::free_through` retries `resolve::free_through` at 2,048, 65,536 and
+  1,048,576 bindings deep, and panics beyond that or on a presence variable bound to anything
+  but a presence, as resolving did (`unreachable!`). The unverified `resolve` plus `free_vars`
+  path in `sync_env_vars` is gone, so the set a symbol is indexed under is what `fvr` says.
