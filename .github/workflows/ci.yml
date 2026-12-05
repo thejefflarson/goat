@@ -312,6 +312,17 @@ jobs:
       - name: Cross-build WAMR for riscv32imc and thumbv6m
         run: firmware/check.sh
 
+      # The firmware links without a real program: the build only embeds the
+      # module's bytes, so an empty module stands in for the compiled blink.
+      - name: Build the RP2040 firmware
+        working-directory: firmware/rp2040
+        env:
+          GOAT_WASM: ${{ runner.temp }}/empty.wasm
+        run: |
+          rustup target add thumbv6m-none-eabi
+          printf '\0asm\1\0\0\0' > "$GOAT_WASM"
+          cargo build --release --locked
+
   # Type-checks and builds the TypeScript web runtime, then runs it against
   # modules compiled by goat_web itself. The runner image's Node 24 executes .ts tests natively.
   web-runtime:

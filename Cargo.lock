@@ -678,6 +678,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "goat_board"
+version = "0.1.0"
+
+[[package]]
 name = "goat_canvas"
 version = "0.1.0"
 dependencies = [
@@ -774,6 +778,7 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "goat",
+ "goat_board",
  "goat_wasm",
  "wasm-encoder",
  "wasmparser",

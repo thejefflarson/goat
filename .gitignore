@@ -10,3 +10,4 @@ fuzz/out
 /proofs/_differential/
 /verus-toolchain/
 /pico-toolchain/
+/firmware/*/target/

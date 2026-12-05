@@ -1,0 +1,12 @@
+[package]
+name = "goat_board"
+version = "0.1.0"
+authors = ["Jeff Larson <thejefflarson@gmail.com>"]
+edition = "2024"
+
+[features]
+# The native implementations, which call into a linked WAMR runtime. A host
+# test that only reads the table leaves this off.
+wamr = []
+
+[dependencies]
