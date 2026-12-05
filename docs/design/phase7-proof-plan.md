@@ -3247,6 +3247,13 @@ an open row).
    the letrec step rule, `GoatCompleteGrp*` and the checker's own
    elaboration. Do it last, and only if a program still needs it after step 4.
 
+**Sequencing (owner and coordinator decision, 2026-12-05).** Steps 2 (row knot)
+and 4 (bisim conversion) move no compared count without step 3, and step 3
+needs the new term form of 3(b), a 2,000 to 3,000 line constructor addition
+across about 35 proof files. It is deferred until statement A's induction has
+landed, then runs as one exclusive slice, because it cannot share the
+`GoatComplete*` files with that work. Steps 2 and 4 follow it.
+
 **Rules that change.** None of steps 1, 2, 3(a), 4 changes which programs the
 typing rules accept; they change W and its spec. Step 3(b) and step 5 change the
 rules and say so in their PRs.
