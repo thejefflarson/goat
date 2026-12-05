@@ -19,7 +19,7 @@
      `C3` and `RP2040`, and `goat build --target embedded --board c6|c3|rp2040` selects
      one. Each preset is a whole number of 64 KiB pages, because memory is declared
      `minimum == maximum` and custom page sizes are refused (ADR 0026): 4 pages
-     (256 KiB) for the C6 and C3, 1 page (64 KiB) for the RP2040, whose 264 KB of SRAM
+     (256 KiB) for the C6, 2 pages (128 KiB) for the C3 (see the 2026-12-05 amendment), 1 page (64 KiB) for the RP2040, whose 264 KB of SRAM
      cannot hold 256 KiB. Each preset's `heap_bytes` is its pages minus an 8 KiB reserve for
      static data and the allocator's table, so a program with under 8 KiB of statics fills
      exactly those pages. The values are placeholders until they are tuned on hardware.
@@ -51,3 +51,18 @@
     the board's budget; `goat build` does not yet warn about it.
   - The ESP-IDF build of the C6 uses Espressif's WAMR component, not `firmware/`. The
     CI cross-build covers the architecture, not that port.
+
+## Amendment (2026-12-05): the C3 preset is 2 pages
+
+ESP-IDF 5.5.6 on the ESP32-C3 (emulated by Espressif's QEMU; no board attached yet)
+reports 327 KB free at boot but a largest free block of 184 KiB, because the IDF heap
+keeps its two SRAM regions apart. The module's memory is one contiguous block, so the
+4-page (256 KiB) arena fails with `allocate linear memory failed`, and 3 pages (192 KiB)
+exceed the block too. The C3 preset is 2 pages. The number is provisional until a board
+reports its own heap; `firmware/esp32/` prints it on every boot. The C6 stays at 4
+pages until a board measures it.
+
+`firmware/esp32/` builds the vendored WAMR (`wamr/vendor`) as an ESP-IDF component rather
+than Espressif's registry component, so the board runs the copy the conformance suite
+tests, and it serves the C3 and the C6 from one project. CI does not build it: that
+needs ESP-IDF on a runner, which none has.

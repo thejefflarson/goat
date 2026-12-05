@@ -200,8 +200,10 @@ impl EmbeddedLimits {
 
     /// ESP32-C6: 512 KB of SRAM holds a 4-page (256 KiB) arena.
     pub const C6: EmbeddedLimits = Self::in_pages(4, 1024);
-    /// ESP32-C3: the same 4-page arena as the C6.
-    pub const C3: EmbeddedLimits = Self::in_pages(4, 1024);
+    /// ESP32-C3: ESP-IDF's largest free block at boot is 184 KiB, so the
+    /// module's memory, one contiguous block, holds 2 pages. Measured under
+    /// ESP-IDF's C3 emulator; provisional until a board confirms it.
+    pub const C3: EmbeddedLimits = Self::in_pages(2, 1024);
     /// RP2040: 264 KB of SRAM leaves room for one 64 KiB page.
     pub const RP2040: EmbeddedLimits = Self::in_pages(1, 256);
 }
