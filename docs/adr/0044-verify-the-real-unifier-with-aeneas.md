@@ -956,3 +956,13 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   takes the old path. The next slices read recursive types and `Maybe` rows so the fallback
   disappears.
 - **Trusted.** `add` (`external_body`, as in `quantify.rs`).
+
+### As built, A3b (a2): recursive types
+
+- `free_through` and `fvr` now read a recursive type. A binder is in two sets while its body is
+  read: `sh`, which the substitution leaves alone (`resolved_ty`'s `shadowed` list; emptied
+  inside a binding's own type, as `resolve_bound` does), and `bd`, which `free_vars` removes
+  (never emptied). A leaf variable in `bd` contributes nothing, which is what removing the
+  binder from the body's set at each `Rec` does. The checker's stack of binders is a `Vec`;
+  `sh` is its part from an index on.
+- Still not read: an entry of uncertain presence (next slice).

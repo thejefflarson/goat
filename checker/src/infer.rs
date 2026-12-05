@@ -1461,7 +1461,14 @@ impl Inferer {
                 continue;
             };
             let mut free = BTreeSet::new();
-            if !resolve::free_through(&self.u.store, &scheme.ty, RESOLVE_DEPTH, &mut free) {
+            if !resolve::free_through(
+                &self.u.store,
+                &scheme.ty,
+                RESOLVE_DEPTH,
+                &mut Vec::new(),
+                0,
+                &mut free,
+            ) {
                 free.clear();
                 self.u.resolve(&scheme.ty).free_vars(&mut free);
             }

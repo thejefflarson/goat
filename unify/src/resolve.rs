@@ -3,8 +3,12 @@
 //! `proofs/verus/run.sh`.
 //!
 //! Following a binding costs one unit of fuel; a type that runs out of fuel, or that holds a
-//! construct this module does not read yet (a recursive type, an entry of uncertain presence), is
-//! reported as not done and the caller uses the old path.
+//! construct this module does not read yet (an entry of uncertain presence), is reported as not
+//! done and the caller uses the old path.
+//!
+//! A recursive type's binder is in two sets while its body is read: `sh`, the binders the
+//! substitution must leave alone (it is emptied inside a binding's own type), and `bd`, the
+//! binders `free_vars` removes (never emptied).
 
 use crate::store::Store;
 use crate::ty::{Row, Ty};
@@ -18,43 +22,58 @@ use crate::store::{args_of, rw_of, typ_of, Rw, Typ};
 #[cfg(verus_keep_ghost)]
 use crate::plain::{bound, lemma_args_of, rbound};
 
+/// `v` as a leaf: itself, unless a binder in scope binds it.
+pub open spec fn leaf(v: u32, bd: Set<u32>) -> Set<u32> {
+    if bd.contains(v) {
+        Set::empty()
+    } else {
+        set![v]
+    }
+}
+
 /// The variables `t` ends in when bindings are followed, `k` levels deep: an unbound variable
 /// ends in itself, a bound one in what its binding ends in. A part that needs more than `k`
 /// levels, or that this module does not read, contributes nothing (and `short` is then true).
-pub open spec fn fvr(s: &Store, t: Typ, k: nat) -> Set<u32>
+pub open spec fn fvr(s: &Store, t: Typ, sh: Set<u32>, bd: Set<u32>, k: nat) -> Set<u32>
     decreases k, t, 1nat, 0nat,
 {
     match t {
-        Typ::Var(v) => match bound(s, v) {
-            Some(u) => if k == 0 {
-                Set::empty()
-            } else {
-                fvr(s, u, (k - 1) as nat)
-            },
-            None => set![v],
+        Typ::Var(v) => if sh.contains(v) {
+            leaf(v, bd)
+        } else {
+            match bound(s, v) {
+                Some(u) => if k == 0 {
+                    Set::empty()
+                } else {
+                    fvr(s, u, Set::empty(), bd, (k - 1) as nat)
+                },
+                None => leaf(v, bd),
+            }
         },
-        Typ::Func(xs, r) => fvr_args(s, t, k, xs.len()).union(fvr(s, *r, k)),
-        Typ::Record(r) => fvr_r(s, r, k),
-        Typ::Variant(r) => fvr_r(s, r, k),
-        Typ::Rec(_, _) => Set::empty(),
+        Typ::Func(xs, r) => fvr_args(s, t, sh, bd, k, xs.len()).union(fvr(s, *r, sh, bd, k)),
+        Typ::Record(r) => fvr_r(s, r, sh, bd, k),
+        Typ::Variant(r) => fvr_r(s, r, sh, bd, k),
+        Typ::Rec(b, body) => fvr(s, *body, sh.insert(b), bd.insert(b), k),
         _ => Set::empty(),
     }
 }
 
-pub open spec fn fvr_args(s: &Store, t: Typ, k: nat, n: nat) -> Set<u32>
+pub open spec fn fvr_args(s: &Store, t: Typ, sh: Set<u32>, bd: Set<u32>, k: nat, n: nat) -> Set<u32>
     decreases k, t, 0nat, n,
 {
     match t {
         Typ::Func(xs, _) => if n == 0 || n > xs.len() {
             Set::empty()
         } else {
-            fvr_args(s, t, k, (n - 1) as nat).union(fvr(s, xs[(n - 1) as int], k))
+            fvr_args(s, t, sh, bd, k, (n - 1) as nat).union(
+                fvr(s, xs[(n - 1) as int], sh, bd, k),
+            )
         },
         _ => Set::empty(),
     }
 }
 
-pub open spec fn fvr_r(s: &Store, r: Rw, k: nat) -> Set<u32>
+pub open spec fn fvr_r(s: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>, k: nat) -> Set<u32>
     decreases k, r, 1nat, 0nat,
 {
     match r {
@@ -63,55 +82,66 @@ pub open spec fn fvr_r(s: &Store, r: Rw, k: nat) -> Set<u32>
             Some(u) => if k == 0 {
                 Set::empty()
             } else {
-                fvr_r(s, u, (k - 1) as nat)
+                fvr_r(s, u, Set::empty(), bd, (k - 1) as nat)
             },
-            None => set![v],
+            None => leaf(v, bd),
         },
-        Rw::Ext(_, t, m, rest) => fvr(s, *t, k).union(fvr(s, *m, k)).union(fvr_r(s, *rest, k)),
+        Rw::Ext(_, t, m, rest) => fvr(s, *t, sh, bd, k).union(fvr(s, *m, sh, bd, k)).union(
+            fvr_r(s, *rest, sh, bd, k),
+        ),
         Rw::Maybe(_, _, _, _, _) => Set::empty(),
     }
 }
 
 /// Whether some part of `t` needs more than `k` levels, or is not read.
-pub open spec fn short(s: &Store, t: Typ, k: nat) -> bool
+pub open spec fn short(s: &Store, t: Typ, sh: Set<u32>, k: nat) -> bool
     decreases k, t, 1nat, 0nat,
 {
     match t {
-        Typ::Var(v) => match bound(s, v) {
-            Some(u) => k == 0 || short(s, u, (k - 1) as nat),
-            None => false,
+        Typ::Var(v) => if sh.contains(v) {
+            false
+        } else {
+            match bound(s, v) {
+                Some(u) => k == 0 || short(s, u, Set::empty(), (k - 1) as nat),
+                None => false,
+            }
         },
-        Typ::Func(xs, r) => short_args(s, t, k, xs.len()) || short(s, *r, k),
-        Typ::Record(r) => short_r(s, r, k),
-        Typ::Variant(r) => short_r(s, r, k),
-        Typ::Rec(_, _) => true,
+        Typ::Func(xs, r) => short_args(s, t, sh, k, xs.len()) || short(s, *r, sh, k),
+        Typ::Record(r) => short_r(s, r, sh, k),
+        Typ::Variant(r) => short_r(s, r, sh, k),
+        Typ::Rec(b, body) => short(s, *body, sh.insert(b), k),
         _ => false,
     }
 }
 
-pub open spec fn short_args(s: &Store, t: Typ, k: nat, n: nat) -> bool
+pub open spec fn short_args(s: &Store, t: Typ, sh: Set<u32>, k: nat, n: nat) -> bool
     decreases k, t, 0nat, n,
 {
     match t {
         Typ::Func(xs, _) => if n == 0 || n > xs.len() {
             false
         } else {
-            short_args(s, t, k, (n - 1) as nat) || short(s, xs[(n - 1) as int], k)
+            short_args(s, t, sh, k, (n - 1) as nat) || short(s, xs[(n - 1) as int], sh, k)
         },
         _ => false,
     }
 }
 
-pub open spec fn short_r(s: &Store, r: Rw, k: nat) -> bool
+pub open spec fn short_r(s: &Store, r: Rw, sh: Set<u32>, k: nat) -> bool
     decreases k, r, 1nat, 0nat,
 {
     match r {
         Rw::Empty => false,
         Rw::Var(v) => match rbound(s, v) {
-            Some(u) => k == 0 || short_r(s, u, (k - 1) as nat),
+            Some(u) => k == 0 || short_r(s, u, Set::empty(), (k - 1) as nat),
             None => false,
         },
-        Rw::Ext(_, t, m, rest) => short(s, *t, k) || short(s, *m, k) || short_r(s, *rest, k),
+        Rw::Ext(_, t, m, rest) => short(s, *t, sh, k) || short(s, *m, sh, k) || short_r(
+            s,
+            *rest,
+            sh,
+            k,
+        ),
         Rw::Maybe(_, _, _, _, _) => true,
     }
 }
@@ -126,6 +156,11 @@ pub open spec fn rwo(r: &Row) -> Rw {
     rw_of(*r)
 }
 
+/// The binders of the stack from `from` on.
+pub open spec fn inner(stack: Seq<u32>, from: int) -> Set<u32> {
+    stack.skip(from).to_set()
+}
+
 /// Adds `v` to the set.
 #[verifier::external_body]
 fn add(out: &mut BTreeSet<u32>, v: u32)
@@ -135,62 +170,200 @@ fn add(out: &mut BTreeSet<u32>, v: u32)
     out.insert(v);
 }
 
+proof fn lemma_to_set_push(s: Seq<u32>, b: u32)
+    ensures
+        s.push(b).to_set() =~= s.to_set().insert(b),
+{
+    assert forall|x: u32| s.push(b).to_set().contains(x) <==> s.to_set().insert(b).contains(x) by {
+        if x == b {
+            assert(s.push(b)[s.len() as int] == b);
+        } else {
+            if s.push(b).contains(x) {
+                let t = s.push(b);
+                let i = choose|i: int| 0 <= i < t.len() && t[i] == x;
+                assert(s[i] == x);
+            }
+            if s.contains(x) {
+                let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
+                assert(s.push(b)[i] == x);
+            }
+        }
+    }
+}
 
-proof fn lemma_short_args_step(s: &Store, t: Typ, k: nat, n: nat)
+proof fn lemma_inner_push(s: Seq<u32>, from: int, b: u32)
+    requires
+        0 <= from <= s.len(),
+    ensures
+        inner(s.push(b), from) =~= inner(s, from).insert(b),
+{
+    assert(s.push(b).skip(from) =~= s.skip(from).push(b));
+    lemma_to_set_push(s.skip(from), b);
+}
+
+/// Whether `v` is on the stack, and whether from `from` on.
+fn on_stack(stack: &[u32], from: usize, v: u32) -> (r: bool)
+    requires
+        from <= stack@.len(),
+    ensures
+        r == inner(stack@, from as int).contains(v),
+{
+    let mut i: usize = from;
+    while i < stack.len()
+        invariant
+            from <= i <= stack@.len(),
+            forall|j: int| from <= j < i ==> stack@[j] != v,
+        decreases stack.len() - i,
+    {
+        if stack[i] == v {
+            proof {
+                assert(stack@.skip(from as int)[(i - from) as int] == v);
+            }
+            return true;
+        }
+        i += 1;
+    }
+    proof {
+        assert(!stack@.skip(from as int).contains(v)) by {
+            if stack@.skip(from as int).contains(v) {
+                let j = choose|j: int| 0 <= j < stack@.skip(from as int).len() && stack@.skip(
+                    from as int,
+                )[j] == v;
+                assert(stack@[from as int + j] == v);
+            }
+        }
+    }
+    false
+}
+
+proof fn lemma_short_args_step(s: &Store, t: Typ, sh: Set<u32>, k: nat, n: nat)
     requires
         t is Func,
         0 < n <= t->Func_0.len(),
     ensures
-        short_args(s, t, k, n) == (short_args(s, t, k, (n - 1) as nat) || short(
+        short_args(s, t, sh, k, n) == (short_args(s, t, sh, k, (n - 1) as nat) || short(
             s,
             t->Func_0[(n - 1) as int],
+            sh,
             k,
         )),
 {
 }
 
-/// The variables `t` ends in, added to `out`, when bindings are followed `k` levels deep. Reports
-/// whether it could: not when a part needs more levels, or is a recursive type or an entry of
+proof fn lemma_short_args_mono(s: &Store, t: Typ, sh: Set<u32>, k: nat, i: nat, n: nat)
+    requires
+        t is Func,
+        i <= n <= t->Func_0.len(),
+        short_args(s, t, sh, k, i),
+    ensures
+        short_args(s, t, sh, k, n),
+    decreases n - i,
+{
+    if i < n {
+        lemma_short_args_step(s, t, sh, k, (i + 1) as nat);
+        lemma_short_args_mono(s, t, sh, k, (i + 1) as nat, n);
+    }
+}
+
+proof fn lemma_inner_zero(s: Seq<u32>)
+    ensures
+        inner(s, 0) =~= s.to_set(),
+{
+    assert(s.skip(0) =~= s);
+}
+
+proof fn lemma_inner_end(s: Seq<u32>)
+    ensures
+        inner(s, s.len() as int) =~= Set::<u32>::empty(),
+{
+    assert(s.skip(s.len() as int) =~= Seq::<u32>::empty());
+}
+
+proof fn lemma_inner_subset(s: Seq<u32>, from: int, v: u32)
+    requires
+        0 <= from <= s.len(),
+        inner(s, from).contains(v),
+    ensures
+        s.to_set().contains(v),
+{
+    let t = s.skip(from);
+    let j = choose|j: int| 0 <= j < t.len() && t[j] == v;
+    assert(s[from + j] == v);
+}
+
+/// The variables `t` ends in, added to `out`, when bindings are followed `k` levels deep, with
+/// the binders in scope on `stack` (those from `from` on shield their variable from the
+/// substitution). Reports whether it could: not when a part needs more levels, or is an entry of
 /// uncertain presence.
-pub fn free_through(store: &Store, t: &Ty, k: u32, out: &mut BTreeSet<u32>) -> (ok: bool)
+pub fn free_through(
+    store: &Store,
+    t: &Ty,
+    k: u32,
+    stack: &mut Vec<u32>,
+    from: usize,
+    out: &mut BTreeSet<u32>,
+) -> (ok: bool)
     requires
         store.wf(),
         store.now(),
+        from <= old(stack)@.len(),
     ensures
-        ok == !short(store, typ_of(*t), k as nat),
-        ok ==> final(out)@ == old(out)@.union(fvr(store, typ_of(*t), k as nat)),
+        final(stack)@ == old(stack)@,
+        ok == !short(store, typ_of(*t), inner(old(stack)@, from as int), k as nat),
+        ok ==> final(out)@ == old(out)@.union(
+            fvr(
+                store,
+                typ_of(*t),
+                inner(old(stack)@, from as int),
+                old(stack)@.to_set(),
+                k as nat,
+            ),
+        ),
     decreases k, *t,
 {
     match t {
-        Ty::Var(v) => match store.bound_ty(v) {
-            None => {
-                add(out, *v);
+        Ty::Var(v) => {
+            proof {
+                reveal_with_fuel(fvr, 2);
+                reveal_with_fuel(short, 2);
+            }
+            if on_stack(stack, from, *v) {
                 proof {
-                    reveal_with_fuel(fvr, 2);
-                    reveal_with_fuel(short, 2);
-                    assert(out@ =~= old(out)@.union(set![*v]));
+                    lemma_inner_subset(stack@, from as int, *v);
+                    assert(out@ =~= old(out)@.union(Set::empty()));
                 }
                 true
-            },
-            Some(rc) => {
-                if k == 0 {
-                    proof {
-                        reveal_with_fuel(short, 2);
-                    }
-                    false
-                } else {
-                    let r = free_through(store, rc, k - 1, out);
-                    proof {
-                        reveal_with_fuel(fvr, 2);
-                        reveal_with_fuel(short, 2);
-                    }
-                    r
+            } else {
+                match store.bound_ty(v) {
+                    None => {
+                        if !on_stack(stack, 0, *v) {
+                            add(out, *v);
+                        }
+                        proof {
+                            lemma_inner_zero(stack@);
+                            assert(out@ =~= old(out)@.union(leaf(*v, stack@.to_set())));
+                        }
+                        true
+                    },
+                    Some(rc) => {
+                        if k == 0 {
+                            false
+                        } else {
+                            let end = stack.len();
+                            proof {
+                                lemma_inner_end(stack@);
+                            }
+                            free_through(store, rc, k - 1, stack, end, out)
+                        }
+                    },
                 }
-            },
+            }
         },
         Ty::Func(args, ret) => {
             let ghost tt = typ_of(*t);
             let ghost out0 = out@;
+            let ghost sh = inner(stack@, from as int);
+            let ghost bd = stack@.to_set();
             proof {
                 lemma_args_of(*t, args@.len());
                 assert(tt == Typ::Func(args_of(*t, args@.len()), Box::new(tof(&**ret))));
@@ -202,6 +375,10 @@ pub fn free_through(store: &Store, t: &Ty, k: u32, out: &mut BTreeSet<u32>) -> (
                     i <= args.len(),
                     store.wf(),
                     store.now(),
+                    from <= stack@.len(),
+                    stack@ == old(stack)@,
+                    sh == inner(stack@, from as int),
+                    bd == stack@.to_set(),
                     out0 == old(out)@,
                     tt == typ_of(*t),
                     t is Func,
@@ -213,8 +390,8 @@ pub fn free_through(store: &Store, t: &Ty, k: u32, out: &mut BTreeSet<u32>) -> (
                             args@[j],
                         ),
                     forall|j: int| 0 <= j < args@.len() ==> decreases_to!(*t => args@[j]),
-                    !short_args(store, tt, k as nat, i as nat),
-                    out@ == out0.union(fvr_args(store, tt, k as nat, i as nat)),
+                    !short_args(store, tt, sh, k as nat, i as nat),
+                    out@ == out0.union(fvr_args(store, tt, sh, bd, k as nat, i as nat)),
                 decreases args.len() - i,
             {
                 proof {
@@ -223,41 +400,50 @@ pub fn free_through(store: &Store, t: &Ty, k: u32, out: &mut BTreeSet<u32>) -> (
                     reveal_with_fuel(fvr_args, 2);
                     reveal_with_fuel(short_args, 2);
                 }
-                let r = free_through(store, &args[i], k, out);
+                let r = free_through(store, &args[i], k, stack, from, out);
                 if !r {
                     proof {
                         reveal_with_fuel(short, 2);
-                        lemma_short_args_step(store, tt, k as nat, (i + 1) as nat);
-                        lemma_short_args_mono(store, tt, k as nat, (i + 1) as nat, args@.len());
+                        lemma_short_args_step(store, tt, sh, k as nat, (i + 1) as nat);
+                        lemma_short_args_mono(store, tt, sh, k as nat, (i + 1) as nat, args@.len());
                     }
                     return false;
                 }
                 proof {
-                    assert(fvr_args(store, tt, k as nat, (i + 1) as nat) == fvr_args(
+                    assert(fvr_args(store, tt, sh, bd, k as nat, (i + 1) as nat) == fvr_args(
                         store,
                         tt,
+                        sh,
+                        bd,
                         k as nat,
                         i as nat,
-                    ).union(fvr(store, typ_of(args@[i as int]), k as nat)));
-                    assert(out@ =~= out0.union(fvr_args(store, tt, k as nat, (i + 1) as nat)));
+                    ).union(fvr(store, typ_of(args@[i as int]), sh, bd, k as nat)));
+                    assert(out@ =~= out0.union(
+                        fvr_args(store, tt, sh, bd, k as nat, (i + 1) as nat),
+                    ));
                 }
                 i += 1;
             }
-            let r = free_through(store, ret, k, out);
+            let r = free_through(store, ret, k, stack, from, out);
             proof {
                 reveal_with_fuel(fvr, 2);
                 reveal_with_fuel(short, 2);
-                assert(fvr(store, tt, k as nat) == fvr_args(store, tt, k as nat, args@.len()).union(
-                    fvr(store, tof(&**ret), k as nat),
-                ));
+                assert(fvr(store, tt, sh, bd, k as nat) == fvr_args(
+                    store,
+                    tt,
+                    sh,
+                    bd,
+                    k as nat,
+                    args@.len(),
+                ).union(fvr(store, tof(&**ret), sh, bd, k as nat)));
                 if r {
-                    assert(out@ =~= out0.union(fvr(store, tt, k as nat)));
+                    assert(out@ =~= out0.union(fvr(store, tt, sh, bd, k as nat)));
                 }
             }
             r
         },
         Ty::Record(row) => {
-            let r = free_through_row(store, row, k, out);
+            let r = free_through_row(store, row, k, stack, from, out);
             proof {
                 reveal_with_fuel(fvr, 2);
                 reveal_with_fuel(short, 2);
@@ -265,18 +451,28 @@ pub fn free_through(store: &Store, t: &Ty, k: u32, out: &mut BTreeSet<u32>) -> (
             r
         },
         Ty::Variant(row) => {
-            let r = free_through_row(store, row, k, out);
+            let r = free_through_row(store, row, k, stack, from, out);
             proof {
                 reveal_with_fuel(fvr, 2);
                 reveal_with_fuel(short, 2);
             }
             r
         },
-        Ty::Rec(_, _) => {
+        Ty::Rec(b, body) => {
+            let ghost st0 = stack@;
+            stack.push(*b);
             proof {
-                reveal_with_fuel(short, 2);
+                lemma_inner_push(st0, from as int, *b);
+                lemma_to_set_push(st0, *b);
             }
-            false
+            let r = free_through(store, body, k, stack, from, out);
+            let _ = stack.pop();
+            proof {
+                reveal_with_fuel(fvr, 2);
+                reveal_with_fuel(short, 2);
+                assert(stack@ == st0);
+            }
+            r
         },
         _ => {
             proof {
@@ -290,13 +486,30 @@ pub fn free_through(store: &Store, t: &Ty, k: u32, out: &mut BTreeSet<u32>) -> (
 }
 
 /// [`free_through`] for a row.
-pub fn free_through_row(store: &Store, r: &Row, k: u32, out: &mut BTreeSet<u32>) -> (ok: bool)
+pub fn free_through_row(
+    store: &Store,
+    r: &Row,
+    k: u32,
+    stack: &mut Vec<u32>,
+    from: usize,
+    out: &mut BTreeSet<u32>,
+) -> (ok: bool)
     requires
         store.wf(),
         store.now(),
+        from <= old(stack)@.len(),
     ensures
-        ok == !short_r(store, rw_of(*r), k as nat),
-        ok ==> final(out)@ == old(out)@.union(fvr_r(store, rw_of(*r), k as nat)),
+        final(stack)@ == old(stack)@,
+        ok == !short_r(store, rw_of(*r), inner(old(stack)@, from as int), k as nat),
+        ok ==> final(out)@ == old(out)@.union(
+            fvr_r(
+                store,
+                rw_of(*r),
+                inner(old(stack)@, from as int),
+                old(stack)@.to_set(),
+                k as nat,
+            ),
+        ),
     decreases k, *r,
 {
     match r {
@@ -310,11 +523,14 @@ pub fn free_through_row(store: &Store, r: &Row, k: u32, out: &mut BTreeSet<u32>)
         },
         Row::Var(v) => match store.bound_row(v) {
             None => {
-                add(out, *v);
+                if !on_stack(stack, 0, *v) {
+                    add(out, *v);
+                }
                 proof {
+                    lemma_inner_zero(stack@);
                     reveal_with_fuel(fvr_r, 2);
                     reveal_with_fuel(short_r, 2);
-                    assert(out@ =~= old(out)@.union(set![*v]));
+                    assert(out@ =~= old(out)@.union(leaf(*v, stack@.to_set())));
                 }
                 true
             },
@@ -325,7 +541,11 @@ pub fn free_through_row(store: &Store, r: &Row, k: u32, out: &mut BTreeSet<u32>)
                     }
                     false
                 } else {
-                    let ok = free_through_row(store, rc, k - 1, out);
+                    let end = stack.len();
+                    proof {
+                        lemma_inner_end(stack@);
+                    }
+                    let ok = free_through_row(store, rc, k - 1, stack, end, out);
                     proof {
                         reveal_with_fuel(fvr_r, 2);
                         reveal_with_fuel(short_r, 2);
@@ -336,25 +556,32 @@ pub fn free_through_row(store: &Store, r: &Row, k: u32, out: &mut BTreeSet<u32>)
         },
         Row::Extend { field, method, rest, .. } => {
             let ghost out0 = out@;
-            if !free_through(store, field, k, out) {
+            if !free_through(store, field, k, stack, from, out) {
                 proof {
                     reveal_with_fuel(short_r, 2);
                 }
                 return false;
             }
-            let ghost out1 = out@;
-            if !free_through(store, method, k, out) {
+            if !free_through(store, method, k, stack, from, out) {
                 proof {
                     reveal_with_fuel(short_r, 2);
                 }
                 return false;
             }
-            let ok = free_through_row(store, rest, k, out);
+            let ok = free_through_row(store, rest, k, stack, from, out);
             proof {
                 reveal_with_fuel(fvr_r, 2);
                 reveal_with_fuel(short_r, 2);
                 if ok {
-                    assert(out@ =~= out0.union(fvr_r(store, rw_of(*r), k as nat)));
+                    assert(out@ =~= out0.union(
+                        fvr_r(
+                            store,
+                            rw_of(*r),
+                            inner(stack@, from as int),
+                            stack@.to_set(),
+                            k as nat,
+                        ),
+                    ));
                 }
             }
             ok
@@ -365,21 +592,6 @@ pub fn free_through_row(store: &Store, r: &Row, k: u32, out: &mut BTreeSet<u32>)
             }
             false
         },
-    }
-}
-
-proof fn lemma_short_args_mono(s: &Store, t: Typ, k: nat, i: nat, n: nat)
-    requires
-        t is Func,
-        i <= n <= t->Func_0.len(),
-        short_args(s, t, k, i),
-    ensures
-        short_args(s, t, k, n),
-    decreases n - i,
-{
-    if i < n {
-        lemma_short_args_step(s, t, k, (i + 1) as nat);
-        lemma_short_args_mono(s, t, k, (i + 1) as nat, n);
     }
 }
 
@@ -403,7 +615,7 @@ mod tests {
 
     fn through(u: &Unifier, ty: &Ty, depth: u32) -> Option<BTreeSet<u32>> {
         let mut out = BTreeSet::new();
-        free_through(&u.store, ty, depth, &mut out).then_some(out)
+        free_through(&u.store, ty, depth, &mut Vec::new(), 0, &mut out).then_some(out)
     }
 
     fn by_resolving(u: &Unifier, ty: &Ty) -> BTreeSet<u32> {
@@ -459,9 +671,34 @@ mod tests {
     }
 
     #[test]
-    fn a_recursive_type_is_not_done() {
+    fn a_recursive_type_is_read_with_its_binder_shielded_and_removed() {
+        let mut u = unifier();
+        u.unify(
+            &Ty::Var(2),
+            &Ty::Func(vec![Ty::Var(3)], Arc::new(Ty::Var(4))),
+            SPAN,
+        );
+        let body = Ty::Variant(entry(
+            "node",
+            Ty::Func(vec![Ty::Var(1), Ty::Var(2)], Arc::new(Ty::Var(5))),
+            Row::Empty,
+        ));
+        let ty = Ty::Rec(1, Arc::new(body));
+        let got = through(&u, &ty, 100).expect("a recursive type is read");
+        assert_eq!(got, by_resolving(&u, &ty));
+        assert!(!got.contains(&1) && got.contains(&3) && got.contains(&5));
+    }
+
+    #[test]
+    fn a_maybe_row_is_not_done() {
         let u = unifier();
-        let ty = Ty::Rec(1, Arc::new(Ty::Var(1)));
-        assert_eq!(through(&u, &ty, 100), None);
+        let row = Row::Maybe {
+            label: "a".to_string(),
+            pres: 1,
+            field: Arc::new(Ty::Var(2)),
+            method: Arc::new(PLAIN),
+            rest: Arc::new(Row::Empty),
+        };
+        assert_eq!(through(&u, &Ty::Record(row), 100), None);
     }
 }
