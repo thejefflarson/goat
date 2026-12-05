@@ -931,3 +931,28 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
 - **Tests.** A 50,000-symbol unit test in `envindex.rs` and a scale test in
   `checker/tests/scale.rs` (many bindings mentioning one variable) so the quadratic cannot
   return.
+
+### As built, A3b (a): the variables a type ends in
+
+- **What moved.** `unify/src/resolve.rs`, inside `verus!`: `free_through` adds to a set the
+  variables a type still mentions once the substitution is followed, which is `free_vars` of
+  `Unifier::resolve` without building the resolved type. `sync_env_vars` calls it first and
+  falls back to `resolve` plus `free_vars` when it reports that it could not.
+- **Specification.** `fvr(s, t, k)` is the set of variables `t` ends in when bindings are
+  followed `k` levels deep: an unbound variable ends in itself, a bound one in what its binding
+  ends in (type and row substitutions alike), a function in the union over its parts, a record
+  or variant row in the union over its fields, method flags and tail. `short(s, t, k)` says some
+  part needs more than `k` levels, or is a recursive type or an entry of uncertain presence,
+  neither of which this version reads. Proved: `free_through` reports `ok` exactly when
+  `!short`, and then the set it built is the old set union `fvr`. Hand audit: this restates
+  `resolved_ty` and `resolved_row` (a bound variable is replaced by its resolved binding;
+  `free_vars` then collects the leaves).
+- **No memo.** The old code cached each variable's resolution, but `free_vars` then walked the
+  resolved type as a tree, so its cost was already the tree's size. This traversal costs the
+  same, so it needs no memo. (A later slice that adds recursive types has to keep the binder
+  contexts straight; that is where a memo could matter.)
+- **Fallback.** Depth fuel (`RESOLVE_DEPTH`, 2,048 bindings) is the termination argument, so the
+  proof does not assume the store is finite; a deeper chain, a recursive type or a `Maybe` row
+  takes the old path. The next slices read recursive types and `Maybe` rows so the fallback
+  disappears.
+- **Trusted.** `add` (`external_body`, as in `quantify.rs`).

@@ -12,6 +12,7 @@ pub mod kinds;
 pub mod plain;
 pub mod quantify;
 pub mod req;
+pub mod resolve;
 pub mod span;
 pub mod stats;
 pub mod store;

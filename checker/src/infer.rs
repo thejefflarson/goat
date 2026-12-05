@@ -44,6 +44,7 @@ use goat_unify::budget::MAX_UNFOLDED_DEPTH;
 use goat_unify::envindex::{Env, EnvIndex};
 use goat_unify::inst;
 use goat_unify::quantify::{self, Withheld};
+use goat_unify::resolve;
 use goat_unify::unifier::{
     Copied, Forced, ForcedAbsent, Held, IdMap, Raised, RowKind, Unifier, UnifyFailure, row_shape,
 };
@@ -110,6 +111,10 @@ impl Withheld for Unquantifiable<'_> {
         answer
     }
 }
+
+/// How many bindings deep the environment index follows a variable before it falls back to
+/// resolving the whole type.
+const RESOLVE_DEPTH: u32 = 2_048;
 
 /// A tag only the prelude's `Value` group has.
 const VALUE_TAG: &str = "ValWhole";
@@ -1456,7 +1461,10 @@ impl Inferer {
                 continue;
             };
             let mut free = BTreeSet::new();
-            self.u.resolve(&scheme.ty).free_vars(&mut free);
+            if !resolve::free_through(&self.u.store, &scheme.ty, RESOLVE_DEPTH, &mut free) {
+                free.clear();
+                self.u.resolve(&scheme.ty).free_vars(&mut free);
+            }
             let quantified: HashSet<&TypeVar> = scheme.vars.iter().collect();
             if free.iter().all(|v| quantified.contains(v)) {
                 continue;
