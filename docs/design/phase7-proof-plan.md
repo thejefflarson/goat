@@ -2379,6 +2379,15 @@ Why pair 4 is fine and the others are not. `override_field` holds the equation "
 
 *Stage 7.8aa (option 2, slice c).* The group arm of `unify_tD` calls `unify_tD` on the contents (it called plain `unify_t`). `unify_tD_sound` and `unify_tD_gsub` take the arm from their own induction hypothesis, and the completeness induction in `GoatCompleteRfRows.v` keeps both statements for the contents. The separating program of 7.8y (and its mirror) is in `core_corpus.rs`; the differential gives 0 mismatches over 50293 programs with them included, and the test's note is flipped.
 
+*Stage 7.8ab (option 2, slice d: the group premises go).* With `nfT` entering group contents and the unifier comparing them at `teqD`, the premises of 7.8r to 7.8w that existed for groups are gone, and the file that proved them is deleted.
+
+- `ngR`, `ngT`: `ap_cong_onD` holds for every type of the fragment (its `Grp` case is `teqD_Grp` of the induction hypothesis); `ap_factorD`/`ap_factor_rowD`, `rewrite_row_specAD`/`_frontAD` and `pkg_rewriteAD` lose the premise.
+- `gokT`/`gokR`, `ngT_gok`, `ap_cong_onG`: deleted; `pkg_facD_T`/`_R`, `PkgD_comp` and `PkgE_comp` take no group premise.
+- `ngc`, `noabsT`, `na_noabs`: deleted. `ldT` reads the contents of a group, `ldT_ap` has the `Grp` case, `na_nf` derives `na` of the normal form from `ldT` alone, and `pkg_bind_propE2` takes no group premise.
+- `GoatCompleteGcInv.v` (the pull-back of `ngc`, `GcI`, and the group-free fragment) is deleted: nothing consumes it.
+
+**Statement A's hypotheses after 7.8ab.** The three local premises `ngR`, `gokT` and `ngc` of 7.8r to 7.8w are discharged for programs with groups; nothing replaces them. The decision recorded in 7.8w is closed by option 2.
+
 **Remaining after 7.8w.** (3a') the row field occurrence and (3c') the `PkgE` producers, both behind the cut ruling; (3b') `ngc` for programs with groups, behind the decision above; (4) the induction.
 
 **What remains of 7.8, after 7.8q.** The checker question is closed (7.8q); everything under "after 7.8o" stands, with the completeness side of 7.8q's W change listed in 7.8q's status below.

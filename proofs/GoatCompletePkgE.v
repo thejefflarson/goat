@@ -38,6 +38,7 @@ Fixpoint ldT (D : denv) (S : sub) (T : typ) {struct T} : Prop :=
   match T with
   | typ_Arrow A B => ldT D S A /\ ldT D S B
   | typ_Record R => ldR D S R
+  | typ_Grp _ A => ldT D S A
   | _ => True
   end
 with ldR (D : denv) (S : sub) (R : row) {struct R} : Prop :=
@@ -88,6 +89,7 @@ Proof.
       | apply IHB; [ exact HB | exact LB | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ] ].
   - intros R IH HR LR Hx Hq. exact (IH HR LR Hx Hq).
   - intros a _ _ Hx Hq. exact (proj2 (Hx a ltac:(fsetdec))).
+  - intros w B IH [HB _] LB Hx Hq. exact (IH HB LB Hx Hq).
   - intros r _ _ Hx Hq. exact (Hq r ltac:(fsetdec)).
   - intros l T IHT R IHR [HT HR] [LT LR] Hx Hq. split;
       [ apply IHT; [ exact HT | exact LT | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ]
@@ -116,14 +118,12 @@ Qed.
 
 Lemma PkgE_comp : forall D0 Sg n s1 D1 n1 S2 s2 D2 n2 S3,
   PkgE D0 Sg n s1 D1 n1 S2 -> PkgE D1 S2 n1 s2 D2 n2 S3 ->
-  (forall x, old n x -> gokT S2 (scomp S3 s2) (sT s1 x)) ->
-  (forall q, old n q -> gokR S2 (scomp S3 s2) (sR s1 q)) ->
   PkgE D0 Sg n (scomp s2 s1) D2 n2 S3.
 Proof.
-  intros D0 Sg n s1 D1 n1 S2 s2 D2 n2 S3 P1 P2 Gx Gq.
+  intros D0 Sg n s1 D1 n1 S2 s2 D2 n2 S3 P1 P2.
   destruct P1 as (P1 & K1 & R1 & L1x & L1q).
   destruct P2 as (P2 & K2 & R2 & L2x & L2q).
-  refine (conj (PkgD_comp DT Sg n s1 D1 n1 S2 s2 D2 n2 S3 P1 P2 Gx Gq) (conj _ (conj _ (conj _ _)))).
+  refine (conj (PkgD_comp DT Sg n s1 D1 n1 S2 s2 D2 n2 S3 P1 P2) (conj _ (conj _ (conj _ _)))).
   - intros a. change (sat D2 (D0 a) (apT s2 (sT s1 a))).
     exact (proj1 (proj1 (sat_ap_mut D1 D2 (sT s2) (sR s2) K2 R2) (sT s1 a)) _ (K1 a)).
   - intros r. change (rkok D2 (drk D0 r) (apR s2 (sR s1 r))).

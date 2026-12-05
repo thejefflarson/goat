@@ -190,7 +190,6 @@ GoatCompleteBindD.v
 GoatCompleteBindE.v
 GoatCompletePkgE.v
 GoatCompleteBindN.v
-GoatCompleteGcInv.v
 GoatCompleteProdE.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
