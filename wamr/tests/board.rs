@@ -100,3 +100,47 @@ fn the_table_is_grouped_by_module() {
         }
     }
 }
+
+#[test]
+fn board_numbers_print_as_goat_numbers_do() {
+    struct Text(String);
+    impl std::fmt::Write for Text {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            self.0.push_str(s);
+            Ok(())
+        }
+    }
+    let values = [
+        0.0,
+        -0.0,
+        1.0,
+        -7.0,
+        2.5,
+        -2.5,
+        0.1 + 0.2,
+        1.0 / 3.0,
+        -1.0 / 3.0,
+        1e-4,
+        5e-5,
+        1.5e-10,
+        123456789.123456789,
+        999999999999999.0,
+        1e15,
+        1.5e15,
+        1e17,
+        1e18,
+        -1e18,
+        123456789012345678.0,
+        1.7976931348623157e308,
+        5e-324,
+        3.141592653589793,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for x in values {
+        let mut board = Text(String::new());
+        goat_board::format::write_number(&mut board, x).unwrap();
+        assert_eq!(board.0, goat::format_number(x), "{x:e}");
+    }
+}

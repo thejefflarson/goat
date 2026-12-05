@@ -7,6 +7,8 @@
 
 use core::ffi::CStr;
 
+pub mod format;
+
 #[cfg(feature = "wamr")]
 pub mod natives;
 

@@ -95,12 +95,7 @@ unsafe fn goat_string<'a>(env: ExecEnv, at: u64) -> Option<&'a [u8]> {
 }
 
 fn write_number(x: f64) {
-    let whole = x as i64;
-    if whole as f64 == x {
-        let _ = write!(Serial, "{whole}");
-    } else {
-        let _ = write!(Serial, "{x}");
-    }
+    let _ = crate::format::write_number(&mut Serial, x);
 }
 
 unsafe fn arg_f64(args: *mut u64) -> f64 {
