@@ -1414,7 +1414,8 @@ impl Inferer {
     /// Whether an open environment symbol, other than as a quantified
     /// variable of its own, mentions `var`. Exact after [`Self::sync_env_vars`].
     fn env_mentions(&self, var: TypeVar) -> bool {
-        self.tracker.index.mentions(var, &Environment(&self.env))
+        self.tracker
+            .mentioned(&self.u.store, &Environment(&self.env), var)
     }
 
     /// Bring the index up to date: read again the symbols that became open and those mentioning

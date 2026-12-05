@@ -1036,3 +1036,20 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   freshness (ty.rs). `Table`'s invariant (#902) is the premise the proof of those will use.
 - **No longer assumed.** That a presence variable is bound only to a presence: `sync` reports
   failure and the checker panics, as resolving did.
+
+### As built, A3b (c): what generalizing withholds
+
+- **`EnvTracker::mentioned`** answers `Inferer::env_mentions`, and is proved equal to
+  `env_mentions_spec`: some symbol of the environment has a type that ends in the variable and
+  does not quantify it. It needs the index synced (every symbol `fresh`) and `Env::counts` to
+  be "bound, and not quantifying" (`Environment`'s lookup). The proof turns on two lemmas:
+  what a type ends in is one set however deep it is read (`lemma_fvr_stable`: a type not cut
+  short at `k` levels reads the same at any depth beyond), and the index lists a variable
+  under a symbol exactly when the entry says so.
+- **What `Withheld` is now.** `quantify_ty` (verified, A2) returns the free variables of a
+  finished type that are not withheld. A variable is withheld when it stands for a literal
+  (unless literals are open), when the environment mentions it (`mentioned`, verified above),
+  or when it lies inside a receiver's record. What stays trusted is the glue: the literal test
+  (a lookup in the kinds table), the receiver-record set (`self_def_vars`), the memo of
+  answers, and the `consistent` precondition of `sync`. The environment part of the answer,
+  which was the whole index and its upkeep, is verified.

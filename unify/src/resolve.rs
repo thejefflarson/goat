@@ -515,6 +515,138 @@ proof fn lemma_fvr_r_congr(a: &Store, b: &Store, r: Rw, sh: Set<u32>, bd: Set<u3
     }
 }
 
+proof fn lemma_head_succ(s: &Store, v: u32, shit: bool, k: nat)
+    requires
+        !(head_v(s, v, shit, k) is Short),
+    ensures
+        head_v(s, v, shit, k + 1) == head_v(s, v, shit, k),
+    decreases k, 0nat,
+{
+    reveal_with_fuel(head_v, 2);
+    if !shit {
+        if let Some(u) = bound(s, v) {
+            lemma_head_t_succ(s, u, (k - 1) as nat);
+        }
+    }
+}
+
+proof fn lemma_head_t_succ(s: &Store, u: Typ, k: nat)
+    requires
+        !(head_t(s, u, k) is Short),
+    ensures
+        head_t(s, u, k + 1) == head_t(s, u, k),
+    decreases k, 1nat,
+{
+    reveal_with_fuel(head_t, 2);
+    if let Typ::Var(x) = u {
+        lemma_head_succ(s, x, false, k);
+    }
+}
+
+/// A type that is not cut short at `k` levels reads the same at one more.
+proof fn lemma_fvr_succ(s: &Store, t: Typ, sh: Set<u32>, bd: Set<u32>, k: nat)
+    requires
+        !short(s, t, sh, k),
+    ensures
+        !short(s, t, sh, k + 1),
+        fvr(s, t, sh, bd, k + 1) == fvr(s, t, sh, bd, k),
+    decreases k, t, 1nat, 0nat,
+{
+    reveal_with_fuel(fvr, 2);
+    reveal_with_fuel(short, 2);
+    match t {
+        Typ::Var(v) => {
+            if !sh.contains(v) {
+                if let Some(u) = bound(s, v) {
+                    lemma_fvr_succ(s, u, Set::empty(), bd, (k - 1) as nat);
+                }
+            }
+        },
+        Typ::Func(xs, r) => {
+            lemma_fvr_args_succ(s, t, sh, bd, k, xs.len());
+            lemma_fvr_succ(s, *r, sh, bd, k);
+        },
+        Typ::Record(r) => lemma_fvr_r_succ(s, r, sh, bd, k),
+        Typ::Variant(r) => lemma_fvr_r_succ(s, r, sh, bd, k),
+        Typ::Rec(c, body) => lemma_fvr_succ(s, *body, sh.insert(c), bd.insert(c), k),
+        _ => {},
+    }
+}
+
+proof fn lemma_fvr_args_succ(s: &Store, t: Typ, sh: Set<u32>, bd: Set<u32>, k: nat, n: nat)
+    requires
+        !short_args(s, t, sh, k, n),
+    ensures
+        !short_args(s, t, sh, k + 1, n),
+        fvr_args(s, t, sh, bd, k + 1, n) == fvr_args(s, t, sh, bd, k, n),
+    decreases k, t, 0nat, n,
+{
+    reveal_with_fuel(fvr_args, 2);
+    reveal_with_fuel(short_args, 2);
+    if let Typ::Func(xs, _) = t {
+        if n > 0 && n <= xs.len() {
+            lemma_fvr_args_succ(s, t, sh, bd, k, (n - 1) as nat);
+            lemma_fvr_succ(s, xs[(n - 1) as int], sh, bd, k);
+        }
+    }
+}
+
+proof fn lemma_fvr_r_succ(s: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>, k: nat)
+    requires
+        !short_r(s, r, sh, k),
+    ensures
+        !short_r(s, r, sh, k + 1),
+        fvr_r(s, r, sh, bd, k + 1) == fvr_r(s, r, sh, bd, k),
+    decreases k, r, 1nat, 0nat,
+{
+    reveal_with_fuel(fvr_r, 2);
+    reveal_with_fuel(short_r, 2);
+    match r {
+        Rw::Empty => {},
+        Rw::Var(v) => {
+            if let Some(u) = rbound(s, v) {
+                lemma_fvr_r_succ(s, u, Set::empty(), bd, (k - 1) as nat);
+            }
+        },
+        Rw::Ext(_, t, m, rest) => {
+            lemma_fvr_succ(s, *t, sh, bd, k);
+            lemma_fvr_succ(s, *m, sh, bd, k);
+            lemma_fvr_r_succ(s, *rest, sh, bd, k);
+        },
+        Rw::Maybe(_, p, t, m, rest) => {
+            if let Typ::Var(pv) = *p {
+                lemma_head_succ(s, pv, sh.contains(pv), k);
+                match head_v(s, pv, sh.contains(pv), k) {
+                    End::Absent => {
+                        lemma_fvr_r_succ(s, *rest, sh, bd, k);
+                    },
+                    _ => {
+                        lemma_fvr_succ(s, *t, sh, bd, k);
+                        lemma_fvr_succ(s, *m, sh, bd, k);
+                        lemma_fvr_r_succ(s, *rest, sh, bd, k);
+                    },
+                }
+            }
+        },
+    }
+}
+
+/// A type that is not cut short at `k` levels reads the same at any depth beyond.
+pub proof fn lemma_fvr_stable(s: &Store, t: Typ, k: nat, j: nat)
+    requires
+        !short(s, t, Set::empty(), k),
+        k <= j,
+    ensures
+        !short(s, t, Set::empty(), j),
+        fvr(s, t, Set::empty(), Set::empty(), j) == fvr(s, t, Set::empty(), Set::empty(), k),
+    decreases j - k,
+{
+    if k < j {
+        lemma_fvr_succ(s, t, Set::empty(), Set::empty(), k);
+        lemma_fvr_stable(s, t, k + 1, j);
+    }
+}
+
 proof fn lemma_inner_zero(s: Seq<u32>)
     ensures
         inner(s, 0) =~= s.to_set(),

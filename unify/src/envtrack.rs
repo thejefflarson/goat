@@ -10,12 +10,12 @@
 //! which holds while bindings are never undone and no variable a scheme quantifies is bound
 //! (see the trusted assumptions in `proofs/verus/README.md`).
 
-use crate::envindex::EnvIndex;
+use crate::envindex::{Env, EnvIndex};
 #[cfg(verus_keep_ghost)]
 use crate::plain::{bound, rbound};
 use crate::resolve::free_through;
 #[cfg(verus_keep_ghost)]
-use crate::resolve::{lemma_fvr_congr, same_bindings};
+use crate::resolve::{lemma_fvr_congr, lemma_fvr_stable, same_bindings};
 use crate::store::Store;
 use crate::ty::Ty;
 use std::collections::BTreeSet;
@@ -276,6 +276,87 @@ fn gather(index: &EnvIndex, xs: &[u32], stale: &mut Vec<u32>)
             }
         }
         i += 1;
+    }
+}
+
+/// What a type ends in is one set, however deep it is read.
+proof fn lemma_reads_free_unique(s: &Store, t: Typ, a: Set<u32>, b: Set<u32>)
+    requires
+        reads_free(s, t, a),
+        reads_free(s, t, b),
+    ensures
+        a == b,
+{
+    let k1 = choose|k: nat|
+        !short(s, t, Set::empty(), k) && a == fvr(s, t, Set::empty(), Set::empty(), k);
+    let k2 = choose|k: nat|
+        !short(s, t, Set::empty(), k) && b == fvr(s, t, Set::empty(), Set::empty(), k);
+    if k1 <= k2 {
+        lemma_fvr_stable(s, t, k1, k2);
+    } else {
+        lemma_fvr_stable(s, t, k2, k1);
+    }
+}
+
+/// Some symbol's type ends in `v` without the symbol quantifying it.
+pub open spec fn env_mentions_spec<E: Schemes>(store: &Store, env: &E, v: u32) -> bool {
+    exists|s: u32, set: Set<u32>|
+        env.has(s) && reads_free(store, env.sty(s), set) && set.contains(v) && !env.sq(s).contains(
+            v,
+        )
+}
+
+impl EnvTracker {
+    /// Whether some symbol's type ends in `v` without the symbol quantifying it, after a sync.
+    /// The store is there for the specification.
+    #[allow(unused_variables)]
+    pub fn mentioned<E: Schemes + Env>(&self, store: &Store, env: &E, v: u32) -> (r: bool)
+        requires
+            self.index.wf(),
+            forall|s: u32| #[trigger] fresh(store, env, &self.index, s),
+            forall|s: u32, x: u32|
+                #[trigger] env.counts(s, x) == (env.has(s) && !env.sq(s).contains(x)),
+        ensures
+            r == env_mentions_spec(store, env, v),
+    {
+        let r = self.index.mentions(v, env);
+        proof {
+            if r {
+                let s = choose|s: u32| self.index.users_of(v).contains(s) && env.counts(s, v);
+                assert(self.index.vars_of(s).contains(v));
+                assert(fresh(store, env, &self.index, s));
+                assert(env.has(s));
+                let set = choose|set: Set<u32>|
+                    reads_free(store, env.sty(s), set) && self.index.vars_of(s).to_set() == entry(
+                        set,
+                        env.sq(s),
+                    );
+                assert(self.index.vars_of(s).to_set().contains(v));
+                assert(entry(set, env.sq(s)).contains(v));
+                assert(set.contains(v));
+                assert(env_mentions_spec(store, env, v));
+            }
+            if env_mentions_spec(store, env, v) {
+                let (s, set) = choose|s: u32, set: Set<u32>|
+                    env.has(s) && reads_free(store, env.sty(s), set) && set.contains(v)
+                        && !env.sq(s).contains(v);
+                assert(fresh(store, env, &self.index, s));
+                let set2 = choose|set2: Set<u32>|
+                    reads_free(store, env.sty(s), set2) && self.index.vars_of(s).to_set() == entry(
+                        set2,
+                        env.sq(s),
+                    );
+                lemma_reads_free_unique(store, env.sty(s), set, set2);
+                assert(!set.subset_of(env.sq(s).to_set())) by {
+                    assert(set.contains(v));
+                    assert(!env.sq(s).to_set().contains(v));
+                }
+                assert(self.index.vars_of(s).to_set().contains(v));
+                assert(self.index.users_of(v).contains(s));
+                assert(env.counts(s, v));
+            }
+        }
+        r
     }
 }
 
