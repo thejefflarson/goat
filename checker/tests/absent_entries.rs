@@ -91,3 +91,48 @@ fn a_spread_that_stores_its_base_is_refused_only_when_the_field_is_present() {
         "k = program(s) do {...s, next: s} done\nk({a: 1, next: 2})"
     ));
 }
+
+/// A cycle that runs through two entries that can each go absent (`s1`'s `next`
+/// and `s2`'s `next`) has no most general resolution: either presence may be
+/// the one settled absent, and the two results are incomparable. The checker
+/// settles the entry whose held equation closes the cycle, which is the later
+/// of the two spreads, so the order of two independent statements decides the
+/// verdict of a later call.
+mod two_entry_cycle {
+    use super::*;
+
+    fn g(first: &str, second: &str, call: &str) -> String {
+        format!(
+            "g = program(s1, s2, x, y) do {first}\n {second}\n u = if true then y else s2 done\n v = if true then x else {{w: s1}} done\n {{a: s1, b: s2, c: x, d: y}} done\n{call}"
+        )
+    }
+
+    const T1: &str = "t1 = {...s1, next: y}";
+    const T2: &str = "t2 = {...s2, next: x}";
+    const NEXT_ON_S2: &str = "g({}, {next: {w: {}}}, {w: {}}, {next: {w: {}}})";
+    const NEXT_ON_S1: &str = "g({next: {}}, {}, {w: {next: {}}}, {})";
+
+    fn type_of(source: &str) -> String {
+        let checked = check_with_prelude("", source).expect("accepted");
+        checked.typed.show(&checked.typed.root_ty)
+    }
+
+    #[test]
+    fn the_later_spread_loses_its_entry() {
+        let t1_first = type_of(&g(T1, T2, "g"));
+        let t2_first = type_of(&g(T2, T1, "g"));
+        assert!(t1_first.starts_with("({next: {…}, …}, {…}, "), "{t1_first}");
+        assert!(
+            t2_first.starts_with("({…}, {next: {w: {…}}, …}, "),
+            "{t2_first}"
+        );
+    }
+
+    #[test]
+    fn swapping_the_two_spreads_changes_the_verdict() {
+        assert!(!checks(&g(T1, T2, NEXT_ON_S2)));
+        assert!(checks(&g(T2, T1, NEXT_ON_S2)));
+        assert!(checks(&g(T1, T2, NEXT_ON_S1)));
+        assert!(!checks(&g(T2, T1, NEXT_ON_S1)));
+    }
+}
