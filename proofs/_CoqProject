@@ -201,6 +201,7 @@ GoatCompleteAbsE.v
 GoatCompleteRwF.v
 GoatCompleteArmE.v
 GoatCompleteTransE.v
+GoatCompleteCutAg.v
 GoatCompleteAfE.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
