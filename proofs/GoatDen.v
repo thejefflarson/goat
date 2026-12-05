@@ -558,6 +558,23 @@ Fixpoint slot_lets (var_of : string -> termvar) (s : termvar) (i : nat) (xs : li
             (close_exp (var_of x) (slot_lets var_of s (S i) rest body))
   end.
 
+(* An arm whose pattern is the boolean literal [b]. *)
+Definition bool_arm (b : bool) (t : tree) : bool :=
+  match t with
+  | Node R_arm (Node R_literal_pattern
+                  [Node R_boolean [Node R_true_lit [Leaf (TSym s)]]] :: _) =>
+      b && String.eqb s "true"
+  | Node R_arm (Node R_literal_pattern
+                  [Node R_boolean [Node R_false_lit [Leaf (TSym s)]]] :: _) =>
+      negb b && String.eqb s "false"
+  | _ => false
+  end.
+
+(* Literal arms that name both `true` and `false` need no `else`: the last arm
+   stands in for it (lowering's `covers_bool`). *)
+Definition bool_cover (cs : list tree) : bool :=
+  existsb (bool_arm true) cs && existsb (bool_arm false) cs.
+
 (* A match on literals is a chain of equality tests on the scrutinee. *)
 Definition lit_chain (subject : exp) (rows : list (exp * exp)) (els : exp) : exp :=
   fold_right (fun r tail => e_ite (e_bin subject bop_eq (fst r)) (snd r) tail) els rows.
@@ -775,11 +792,12 @@ Record lrow := { lr_items : list string; lr_rest : option string; lr_body : exp 
    leading items were read from, and the variable the list after them is. *)
 Record lprog := { lp_row : lrow; lp_bound : list termvar; lp_from : termvar }.
 
-(* A parameter of a function: a name, or a list pattern unpacked from a fresh
-   variable. *)
+(* A parameter of a function: a name, or a list or record pattern unpacked from a
+   fresh variable. *)
 Inductive lp : Set :=
   | LP_name : string -> lp
-  | LP_list : termvar -> list string -> option string -> lp.
+  | LP_list : termvar -> list string -> option string -> lp
+  | LP_rec : termvar -> list string -> option string -> lp.
 
 (* What lowering's trap is to the calculus: a term of every type that never
    returns. *)
@@ -1172,7 +1190,7 @@ Section ListTree.
   Qed.
 
   Definition lp_var (p : lp) : termvar :=
-    match p with LP_name x => var_of x | LP_list s _ _ => s end.
+    match p with LP_name x => var_of x | LP_list s _ _ | LP_rec s _ _ => s end.
 
   (* A function's list-pattern parameters, unpacked in order around its body,
      each from its own fresh variable by the match of a pattern with one arm
@@ -1182,7 +1200,7 @@ Section ListTree.
     fold_right
       (fun p acc =>
          match p with
-         | LP_name _ => acc
+         | LP_name _ | LP_rec _ _ _ => acc
          | LP_list s xs ro =>
              ltree_or_unit w tge tgl (Some diverge) fs (e_fvar_f s)
                [{| lr_items := xs; lr_rest := ro; lr_body := acc |}] s
@@ -1193,7 +1211,8 @@ Section ListTree.
     lc body -> lc (lps_wrap w tge tgl fs prms body).
   Proof.
     intros w tge tgl fs prms body Hbody. unfold lps_wrap.
-    induction prms as [| [x | s xs ro] prms IH]; simpl; [ exact Hbody | exact IH | ].
+    induction prms as [| [x | s xs ro | s xs ro] prms IH]; simpl;
+      [ exact Hbody | exact IH | | exact IH ].
     apply lc_ltree_or_unit; [ exact I | | ].
     - apply Forall_cons; [ exact IH | apply Forall_nil ].
     - intros o Ho. injection Ho as <-. exact lc_diverge.
@@ -1204,18 +1223,25 @@ End ListTree.
 (* The sources of a function's list-pattern parameters, and every name its
    parameters and patterns spell. *)
 Definition lp_sources (prms : list lp) : list termvar :=
-  flat_map (fun p => match p with LP_list s _ _ => [s] | LP_name _ => [] end) prms.
+  flat_map (fun p => match p with LP_list s _ _ | LP_rec s _ _ => [s] | LP_name _ => [] end) prms.
 
 Definition lp_names (prms : list lp) : list string :=
   flat_map (fun p => match p with
                      | LP_name x => [x]
-                     | LP_list _ xs ro => (xs ++ match ro with Some r => [r] | None => [] end)%list
+                     | LP_list _ xs ro | LP_rec _ xs ro =>
+                         (xs ++ match ro with Some r => [r] | None => [] end)%list
                      end) prms.
+
+Definition has_list (prms : list lp) : bool :=
+  existsb (fun p => match p with LP_list _ _ _ => true | _ => false end) prms.
+
+Definition has_rec (prms : list lp) : bool :=
+  existsb (fun p => match p with LP_rec _ _ _ => true | _ => false end) prms.
 
 Definition lp_longest (prms : list lp) : nat :=
   fold_right (fun p acc => match p with
                            | LP_list _ xs _ => Nat.max (length xs) acc
-                           | LP_name _ => acc
+                           | LP_name _ | LP_rec _ _ _ => acc
                            end) 0 prms.
 
 
@@ -1354,21 +1380,44 @@ Section Denotation.
     | DLP_start : forall ps xs ro,
         Den_lpat_start ps xs ro -> Den_lpat (sym "[" :: ps) xs ro.
 
-  (* A function's parameters when some of them are list patterns: [seen] says
-     whether one came before, and the whole must hold at least one. *)
-  Inductive Den_lps : bool -> list tree -> list lp -> Prop :=
-    | DLPS_name_last : forall x,
-        Den_lps true [ident x] [LP_name x]
-    | DLPS_list_last : forall seen s ps xs ro,
+  (* A function's parameters: names, list patterns and record patterns, each
+     pattern unpacked from its own fresh variable. *)
+  Inductive Den_prms : list tree -> list lp -> Prop :=
+    | DPm_name_last : forall x,
+        Den_prms [ident x] [LP_name x]
+    | DPm_list_last : forall s ps xs ro,
         Den_lpat ps xs ro ->
-        Den_lps seen [Node R_list_pattern ps] [LP_list s xs ro]
-    | DLPS_name_more : forall seen x rest prms,
-        Den_lps seen rest prms ->
-        Den_lps seen (ident x :: sym "," :: rest) (LP_name x :: prms)
-    | DLPS_list_more : forall seen s ps xs ro rest prms,
+        Den_prms [Node R_list_pattern ps] [LP_list s xs ro]
+    | DPm_rec_last : forall s ps xs ro,
+        Den_pat_start ps xs ro ->
+        Den_prms [Node R_record_pattern (sym "{" :: ps)] [LP_rec s xs ro]
+    | DPm_name_more : forall x rest prms,
+        Den_prms rest prms ->
+        Den_prms (ident x :: sym "," :: rest) (LP_name x :: prms)
+    | DPm_list_more : forall s ps xs ro rest prms,
         Den_lpat ps xs ro ->
-        Den_lps true rest prms ->
-        Den_lps seen (Node R_list_pattern ps :: sym "," :: rest) (LP_list s xs ro :: prms).
+        Den_prms rest prms ->
+        Den_prms (Node R_list_pattern ps :: sym "," :: rest) (LP_list s xs ro :: prms)
+    | DPm_rec_more : forall s ps xs ro rest prms,
+        Den_pat_start ps xs ro ->
+        Den_prms rest prms ->
+        Den_prms (Node R_record_pattern (sym "{" :: ps) :: sym "," :: rest)
+                 (LP_rec s xs ro :: prms).
+
+  (* The record-pattern parameters, unpacked in order around the body of the
+     function (outside the list patterns). *)
+  Definition rps_wrap (prms : list lp) (body : exp) : exp :=
+    fold_right
+      (fun p acc => match p with LP_rec s xs ro => unpack s xs ro acc | _ => acc end)
+      body prms.
+
+  Lemma lc_rps_wrap : forall prms body, lc body -> lc (rps_wrap prms body).
+  Proof.
+    intros prms body Hbody. unfold rps_wrap.
+    induction prms as [| [x | s xs ro | s xs ro] prms IH]; simpl;
+      [ exact Hbody | exact IH | exact IH | ].
+    exact (lc_unpack s xs ro _ IH).
+  Qed.
 
   Inductive Den : tree -> exp -> Prop :=
     | D_num : forall n,
@@ -1511,6 +1560,30 @@ Section Denotation.
         Den (Node R_match_expr
                ([sym "match"; Node R_expr cs1; sym "do"] ++ a :: rest ++ [sym "done"]))
             (e_let e (close_exp s (lit_chain (e_fvar_f s) rows els)))
+    | D_match_bool_var : forall cs1 x init c cs2 rows els l,
+        Den (Node R_expr cs1) (e_fvar_f x) ->
+        Den_lit_arms (init ++ [sym "else"; Node R_expr cs2]) rows els ->
+        Den c l ->
+        bool_cover (init ++ [Node R_arm [Node R_literal_pattern [c]; sym "then"; Node R_expr cs2]])
+          = true ->
+        Den (Node R_match_expr
+               ([sym "match"; Node R_expr cs1; sym "do"] ++ init
+                  ++ [Node R_arm [Node R_literal_pattern [c]; sym "then"; Node R_expr cs2]]
+                  ++ [sym "done"]))
+            (lit_chain (e_fvar_f x) rows els)
+    | D_match_bool_let : forall cs1 e s init c cs2 rows els l,
+        Den (Node R_expr cs1) e ->
+        (forall x, e <> e_fvar_f x) ->
+        Den_lit_arms (init ++ [sym "else"; Node R_expr cs2]) rows els ->
+        Den c l ->
+        bool_cover (init ++ [Node R_arm [Node R_literal_pattern [c]; sym "then"; Node R_expr cs2]])
+          = true ->
+        ~ AtomSetImpl.In s (fv_rows rows `union` fv_exp els) ->
+        Den (Node R_match_expr
+               ([sym "match"; Node R_expr cs1; sym "do"] ++ init
+                  ++ [Node R_arm [Node R_literal_pattern [c]; sym "then"; Node R_expr cs2]]
+                  ++ [sym "done"]))
+            (e_let e (close_exp s (lit_chain (e_fvar_f s) rows els)))
     | D_repeat : forall cn n bs b s t g c,
         Den (Node R_expr cn) n ->
         Den_body bs b ->
@@ -1587,7 +1660,8 @@ Section Denotation.
                ([Node R_list_pattern ps; sym "="; Node R_value vs] ++ semi ++ bs))
             (lit_bind var_of w tge tgl ss es xs ro body)
     | D_function_lp : forall kw ps prms bs body w tge tgl fs,
-        Den_lps false ps prms ->
+        Den_prms ps prms ->
+        has_list prms = true ->
         Den_body bs body ->
         tag_lookup tags "Empty" = Some (w, tge) ->
         tag_lookup tags "Link" = Some (w, tgl) ->
@@ -1596,7 +1670,18 @@ Section Denotation.
         length fs = 3 * S (lp_longest prms) ->
         Den (Node R_function ([Leaf kw; sym "("; Node R_params ps; sym ")"; sym "do"]
                                 ++ bs ++ [sym "done"]))
-            (curry (List.map (lp_var var_of) prms) (lps_wrap var_of w tge tgl fs prms body))
+            (curry (List.map (lp_var var_of) prms)
+               (rps_wrap prms (lps_wrap var_of w tge tgl fs prms body)))
+    | D_function_rp : forall kw ps prms bs body,
+        Den_prms ps prms ->
+        has_list prms = false ->
+        has_rec prms = true ->
+        Den_body bs body ->
+        fresh_apart (fv_exp body `union` atoms_of (List.map var_of (lp_names prms)))
+                    (lp_sources prms) ->
+        Den (Node R_function ([Leaf kw; sym "("; Node R_params ps; sym ")"; sym "do"]
+                                ++ bs ++ [sym "done"]))
+            (curry (List.map (lp_var var_of) prms) (rps_wrap prms body))
   with Den_decl : tree -> string -> exp -> Prop :=
     | DD_plain : forall x cs v,
         Den (Node R_value cs) v ->
@@ -2011,6 +2096,16 @@ Proof.
     assert (Hclose : lc_at 1 (close_exp s (lit_chain (e_fvar_f s) rows els)))
       by (apply (proj1 lc_close_mut); exact Hchain).
     exact (conj IHe Hclose).
+  - (* match on literals, the last arm in place of the else, scrutinee a variable *)
+    intros cs1 x init c cs2 rows els l Hs IHs Harms [IHrows IHels] Hc IHc Hcover.
+    exact (lc_lit_chain (e_fvar_f x) rows els I IHrows IHels).
+  - (* match on literals, the last arm in place of the else, scrutinee bound once *)
+    intros cs1 e s init c cs2 rows els l He IHe Hnotvar Harms [IHrows IHels] Hc IHc Hcover Hfresh.
+    assert (Hchain : lc (lit_chain (e_fvar_f s) rows els))
+      by exact (lc_lit_chain (e_fvar_f s) rows els I IHrows IHels).
+    assert (Hclose : lc_at 1 (close_exp s (lit_chain (e_fvar_f s) rows els)))
+      by (apply (proj1 lc_close_mut); exact Hchain).
+    exact (conj IHe Hclose).
   - (* repeat *)
     intros cn n bs b s t g c Hn IHn Hb IHb Hc Happ.
     exact (lc_counted s t g c (e_num 0) n bop_lt b I IHn IHb).
@@ -2038,8 +2133,12 @@ Proof.
     intros ps xs ro vs semi bs v body w tge tgl es ss Hpat Hsemi Hv IHv Hb IHb Hl1 Hl2 Hlit Hfits Hfresh Hlen.
     exact (lc_lit_bind var_of w tge tgl ss es xs ro body IHb (lc_lit_items w tge tgl v es Hlit IHv)).
   - (* a function with list-pattern parameters *)
-    intros kw ps prms bs body w tge tgl fs Hps Hb IHb Hl1 Hl2 Hfresh Hlen.
-    exact (lc_curry _ _ (lc_lps_wrap var_of w tge tgl fs prms body IHb)).
+    intros kw ps prms bs body w tge tgl fs Hps Hlist Hb IHb Hl1 Hl2 Hfresh Hlen.
+    exact (lc_curry _ _ (lc_rps_wrap var_of tbl prms _
+                           (lc_lps_wrap var_of w tge tgl fs prms body IHb))).
+  - (* a function with record-pattern parameters *)
+    intros kw ps prms bs body Hps Hlist Hrec Hb IHb Hfresh.
+    exact (lc_curry _ _ (lc_rps_wrap var_of tbl prms body IHb)).
   - (* decl, plain *) intros x cs v Hv IH. exact IH.
   - (* decl, with semicolon *) intros x cs v Hv IH. exact IH.
   - (* block, the group around its body *)
