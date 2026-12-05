@@ -1053,3 +1053,10 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   (a lookup in the kinds table), the receiver-record set (`self_def_vars`), the memo of
   answers, and the `consistent` precondition of `sync`. The environment part of the answer,
   which was the whole index and its upkeep, is verified.
+
+### As built, A3b (c2): the literal test
+
+- `Store::is_literal` (verified) answers `Inferer::is_literal` from the kinds table: the
+  variable has kinds and they name `Literal` (`Kinds::is_lit`). `Kinds::is_literal` moved inside
+  `verus!` with that contract. Both generalizing and the `Int` default for unconstrained
+  literals use it.

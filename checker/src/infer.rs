@@ -832,10 +832,7 @@ impl Inferer {
     }
 
     fn is_literal(&self, var: TypeVar) -> bool {
-        self.u
-            .kinds
-            .get(&var)
-            .is_some_and(|kinds| kinds.is_literal())
+        self.u.store.is_literal(&var)
     }
 
     /// For a parameter or a field chain off one, the parameter and the written

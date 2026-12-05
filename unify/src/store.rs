@@ -1243,6 +1243,23 @@ impl Store {
         r
     }
 
+    /// Whether `var` stands for a whole-number literal's type.
+    pub fn is_literal(&self, var: &TypeVar) -> (r: bool)
+        requires
+            self.wf(),
+            self.now(),
+        ensures
+            r == match self.kinds.reading_at(*var, u32::MAX) {
+                Some(k) => k.is_lit(),
+                None => false,
+            },
+    {
+        match self.kinds_of(var) {
+            Some(k) => k.is_literal(),
+            None => false,
+        }
+    }
+
     /// The kinds the type variable `var` carries.
     #[allow(clippy::manual_map)]
     pub fn kinds_of(&self, var: &TypeVar) -> (r: Option<Kinds>)
