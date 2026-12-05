@@ -38,6 +38,7 @@ Proof.
   intros D. apply typ_row_mutind; try (intros; reflexivity).
   - intros A IHA B IHB. cbn [nfT tsz]. rewrite IHA, IHB. reflexivity.
   - intros R IH. cbn [nfT tsz]. rewrite IH. reflexivity.
+  - intros w A IH. cbn [nfT tsz]. rewrite IH. reflexivity.
   - intros l T IHT R IHR. rewrite nfR_ext. cbn [rsz]. rewrite IHT, IHR. reflexivity.
   - intros l P IHP T IHT R IHR. rewrite nfR_maybe.
     destruct (is_abs P && rlacksD D l (nfR D R)) eqn:E.

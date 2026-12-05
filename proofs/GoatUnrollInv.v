@@ -260,7 +260,7 @@ Proof. exact (proj1 unroll_obs). Qed.
 Lemma OU_nfT : forall D T, OU (nfT D T) <-> OU T.
 Proof.
   intros D T. destruct T; cbn [nfT]; try tauto;
-    split; intros H; exfalso; first [ eapply OU_arrow; eassumption | eapply OU_record; eassumption ].
+    split; intros H; exfalso; first [ eapply OU_arrow; eassumption | eapply OU_record; eassumption | eapply OU_grp; eassumption ].
 Qed.
 
 Lemma rpres_nfR : forall D l R, rpres l (nfR D R) <-> rpres l R.
@@ -278,6 +278,7 @@ Proof.
   intros D l T. destruct T; cbn [nfT]; try tauto.
   - split; intros H; exfalso; eapply OL_arrow; exact H.
   - rewrite !OL_record. apply rpres_nfR.
+  - split; intros H; exfalso; eapply OL_grp; exact H.
 Qed.
 
 Lemma obs_nfT : forall D T, obs T (nfT D T).
@@ -288,6 +289,7 @@ Proof.
   - destruct T; cbn [nfT]; try tauto.
     + rewrite !OD_arrow. symmetry. apply OL_nfT.
     + split; intros H; exfalso; eapply OD_record; exact H.
+    + split; intros H; exfalso; eapply OD_grp; exact H.
 Qed.
 
 Theorem obs_teqD : forall D T T', teqD D T T' -> obs T T'.

@@ -73,6 +73,7 @@ Proof.
   intros D. apply typ_row_mutind; try (intros; match goal with H : pf _ |- _ => exact H | H : prf _ |- _ => exact H end).
   - intros A IHA B IHB [HA HB]. exact (conj (IHA HA) (IHB HB)).
   - intros R IH H. exact (IH H).
+  - intros w B IH [HB Sp]. exact (conj (IH HB) (spn_nf D B w 0 Sp)).
   - intros l T IHT R IHR [HT HR]. exact (conj (IHT HT) (IHR HR)).
   - intros l P IHP T IHT R IHR [HP [HT HR]]. rewrite nfR_maybe.
     destruct (is_abs P && rlacksD D l (nfR D R)); [ exact (IHR HR) | ].
@@ -92,6 +93,7 @@ Proof.
   intros D S. apply typ_row_mutind; try (intros; match goal with H : psA _ _ |- _ => exact H | H : psAr _ _ |- _ => exact H end).
   - intros A IHA B IHB [HA HB] [PA PB]. exact (conj (IHA HA PA) (IHB HB PB)).
   - intros R IH HR PR. exact (IH HR PR).
+  - intros w B IH [HB _] PB. exact (IH HB PB).
   - intros l T IHT R IHR [HT HR] [PT PR]. exact (conj (IHT HT PT) (IHR HR PR)).
   - intros l P IHP T IHT R IHR [HP [HT HR]] [PP [PT PR]]. rewrite nfR_maybe.
     destruct (is_abs P && rlacksD D l (nfR D R)); [ exact (IHR HR PR) | ].
@@ -120,6 +122,7 @@ Proof.
     unfold apT. cbn [ap_typ]. apply teqD_Arrow; assumption.
   - intros R IH. change (teqD DT (apT Sg (typ_Record (nfR D R))) (apT Sg (typ_Record R))).
     unfold apT. cbn [ap_typ]. apply teqD_Record_reqD. exact IH.
+  - intros w B IH. unfold apT in *. cbn [nfT ap_typ]. apply teqD_Grp. exact IH.
   - intros. apply reqD_refl.
   - intros. apply reqD_refl.
   - intros l T IHT R IHR. rewrite nfR_ext. rewrite !apR_Ext. apply reqD_ext; assumption.
@@ -174,7 +177,7 @@ Proof.
   intros D Sg Hr. apply typ_row_mutind; try (intros; exact I).
   - intros A IHA B IHB [HA HB] [PA PB] [FA FB]. exact (conj (IHA HA PA FA) (IHB HB PB FB)).
   - intros R IH HR PR FR. exact (IH HR PR FR).
-  - intros w A IH HA PA FA. exact FA.
+  - intros w A IH [HA _] PA FA. exact (IH HA PA FA).
   - intros l T IHT R IHR [HT HR] [PT PR] [FT FR]. exact (conj (IHT HT PT FT) (IHR HR PR FR)).
   - intros l P IHP T IHT R IHR [HP [HT HR]] [PP [PT PR]] [FP [FT FR]]. rewrite nfR_maybe.
     destruct (is_abs P && rlacksD D l (nfR D R)); [ exact (IHR HR PR FR) | ].
@@ -264,7 +267,8 @@ Proof.
   - (* group: the contents are not normalized, and no variable of them is [a] *)
     intros w B IH [HB _] PB _ Hex _. cbn [occ_ex ftv_typ] in Hex. apply AtomSetFacts.not_mem_iff in Hex.
     change (apT (bool_sub ps) (typ_Grp w B)) with (typ_Grp w (apT (bool_sub ps) B)).
-    cbn [nfT ftv_typ]. intros Hin. apply Hex. exact (bs_ftv_in_T ps B a Hin).
+    cbn [nfT ftv_typ]. intros Hin. apply Hex.
+    exact (bs_ftv_in_T ps B a (proj1 (nf_ftv_sub D) _ a Hin)).
   - intros _ _ _ _ _. cbn [apR ap_row nfR ftv_row]. fsetdec.
   - intros r _ _ _ _ _. change (apR (bool_sub ps) (row_Var r)) with (sR (bool_sub ps) r).
     rewrite bool_sub_R. cbn [nfR ftv_row]. fsetdec.
@@ -407,7 +411,8 @@ Proof.
   - intros B IH [].
   - intros w B IH [HB _] PB _ NB.
     change (apT (bool_sub ps) (typ_Grp w B)) with (typ_Grp w (apT (bool_sub ps) B)).
-    cbn [nfT na]. exact (proj1 (na_noabs Sg ps Hps) B HB PB NB).
+    cbn [nfT na]. pose proof (proj1 (na_noabs Sg ps Hps) B HB PB NB) as Hn.
+    rewrite (proj1 (GoatCompletePsAUnify.na_nf D) _ Hn). exact Hn.
   - intros _ _ _ _. reflexivity.
   - intros r _ _ _ _. change (apR (bool_sub ps) (row_Var r)) with (sR (bool_sub ps) r).
     rewrite bool_sub_R. reflexivity.

@@ -226,18 +226,21 @@ Proof.
   - (* Grp *)
     destruct (canon_grp _ _ _ _ _ Hv1 H1) as [tg1 [u1 [Ts1 [-> [Hu1 [Hl1 [Hq1 Hy1]]]]]]].
     destruct (canon_grp _ _ _ _ _ Hv2 H2) as [tg2 [u2 [Ts2 [-> [Hu2 [Hl2 [Hq2 Hy2]]]]]]].
-    destruct (teq_spine_exists _ _ Hq1) as [As [-> Hf1]].
-    destruct (teq_spine_exists _ _ Hq2) as [As2 [Es Hf2]].
+    destruct (teqD_spine_exists _ _ _ Hq1) as [As [Ea Hf1]].
+    destruct (teqD_spine_exists _ _ _ Hq2) as [As2 [Eb Hf2]].
+    assert (Es : spine As2 = spine As) by (rewrite <- Ea, <- Eb; reflexivity).
     apply spine_inj in Es. subst As2.
-    assert (Hg : sat D k_Eq (typ_Grp w (spine As))) by exact Hs.
+    assert (Hg : sat D k_Eq (typ_Grp w (spine As))).
+    { pose proof (proj2 (sat_nf D k_Eq (typ_Grp w A)) Hs) as H0. cbn [nfT] in H0.
+      rewrite Ea in H0. exact H0. }
     cbn [erase] in Hc. simpl in Hn.
     destruct (cmp_rel_con_inv _ _ _ _ _ _ Hc) as [[Heq Hc'] | [[Hlt ->] | [Hgt ->]]];
       [ | apply cr_con_lt; exact Hlt | apply cr_con_gt; exact Hgt ].
     subst tg1. apply cr_con_eq.
     assert (Hy1' : typing D G u1 (tag_payload w As tg2))
-      by (eapply T_Conv; [ exact Hy1 | apply teq_sym; apply teq_tag_payload; exact Hf1 ]).
+      by (eapply T_ConvD; [ exact Hy1 | apply teqD_tag_payload; exact Hf1 ]).
     assert (Hy2' : typing D G u2 (tag_payload w As tg2))
-      by (eapply T_Conv; [ exact Hy2 | apply teq_sym; apply teq_tag_payload; exact Hf2 ]).
+      by (eapply T_ConvD; [ exact Hy2 | apply teqD_tag_payload; exact Hf2 ]).
     exact (IH D G _ u1 u2 ltac:(lia) (sat_tag_payload _ _ _ _ Hg Hl2) Hu1 Hu2 Hy1' Hy2' _ Hc').
 Qed.
 

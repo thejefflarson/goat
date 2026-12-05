@@ -316,7 +316,7 @@ Fixpoint rlacksD (D : denv) (l : label) (R : row) {struct R} : bool :=
   end.
 
 (* Conversion at a row environment.  [nfT D T] drops, from every row of [T]
-   outside a [mu] or a tag group, each entry whose presence is [Bool] and whose
+   outside a [mu] (the contents of a tag group are normalized too), each entry whose presence is [Bool] and whose
    rest [D] says lacks its label: such an entry is no field ([req_abs] with the
    lack read from [D]).  [teqD D] is [teq] of the two normal forms, so it holds
    of every [teq] pair and also of an absent entry against its own tail when
@@ -325,6 +325,7 @@ Fixpoint nfT (D : denv) (T : typ) {struct T} : typ :=
   match T with
   | typ_Arrow A B => typ_Arrow (nfT D A) (nfT D B)
   | typ_Record R => typ_Record (nfR D R)
+  | typ_Grp w A => typ_Grp w (nfT D A)
   | _ => T
   end
 with nfR (D : denv) (R : row) {struct R} : row :=
@@ -1481,7 +1482,7 @@ Proof.
   - intros T1 T2 T1' T2' H1 IH1 H2 IH2 D. cbn [nfT]. apply teq_arrow; auto.
   - intros i D. apply teq_refl.
   - intros T T' H IH D. cbn [nfT]. apply teq_mu; exact H.
-  - intros w T T' H IH D. cbn [nfT]. apply teq_grp; exact H.
+  - intros w T T' H IH D. cbn [nfT]. apply teq_grp; apply IH.
   - intros R R' H IH D. cbn [nfT]. apply teq_rec; apply IH.
   - intros T1 T3 T2 H1 IH1 H2 IH2 D. eapply teq_trans; [ apply IH1 | apply IH2 ].
   - intros T2 T1 H IH D. apply teq_sym; apply IH.

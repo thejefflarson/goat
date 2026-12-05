@@ -408,6 +408,7 @@ Proof.
   intros D D2 H. apply typ_row_mutind; intros; try reflexivity.
   - cbn [nfT]. rewrite H0, H1. reflexivity.
   - cbn [nfT]. rewrite H0. reflexivity.
+  - cbn [nfT]. rewrite H0. reflexivity.
   - rewrite !nfR_ext, H0, H1. reflexivity.
   - rewrite !nfR_maybe, H0, H1, H2, (rlacksD_pw D D2 l _ H). reflexivity.
 Qed.
@@ -997,7 +998,7 @@ Proof.
   - intros; apply teqD_refl.
   - intros; apply teqD_refl.
   - intros; apply teqD_refl.
-  - intros; apply teqD_refl.
+  - intros w T HT. cbn [nfT ap_typ]. apply teqD_Grp. exact HT.
   - apply reqD_refl.
   - intros; apply reqD_refl.
   - intros l T HT R HR. rewrite nfR_ext. cbn [ap_row]. unfold reqD in *.

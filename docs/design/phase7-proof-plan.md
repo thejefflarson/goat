@@ -2359,6 +2359,12 @@ Why pair 4 is fine and the others are not. `override_field` holds the equation "
 
 **Statement A's hypotheses after 7.8w.** As after 7.8u. `ngR`, `gokT` and `ngc` are discharged for the group-free fragment only; for programs with groups they stay premises on the induction, and the open part is `gimg` (above) and plain factorization inside groups.
 
+*Stage 7.8z (option 2, slices a, b and the `Complete*` nf lemmas together; no W change, no Rust change).* `nfT` enters the contents of a tag group, so `teqD` on groups is `teqD` on contents. The slices could not be separate PRs: changing `nfT` breaks every lemma that inducts on it, so (a), (b) and (d) of 7.8y land together, and (c) (W) follows.
+
+- *Calculus-side proofs* (`GoatDefs`, `GoatConv`, `GoatUnrollInv`, `GoatTags`, `GoatMeta`, `GoatElabConverse`, `GoatSound`, `GoatPhase3`, `GoatSubst`): `nfT D (Grp w A) = Grp w (nfT D A)`; `teqD_Grp`/`teqD_Grp_inv`/`teqD_Grp_teq` speak `teqD`; `nfT_other` excludes groups; `sat_nf_mut` carries `spine_sat` (the contents of a group are an arrow chain); `GoatTags` gets `teqD` versions of the spine, nth, slot and payload lemmas; `canon_grp` returns `teqD D A (spine Ts)`, and its users (`cmp_total`, `cmp_unerase`, preservation) convert with `T_ConvD`. `teqD_spine_exists` recovers the spine from `nfT D A`.
+- *`Complete*` nf lemmas:* `spn_nf`, and the `Grp` case of `pf_nf`, `psA_nf`, `nf_ap_teqD`, `af_nf`, `nf_noa` (the contents' variables are a subset of the bound type's), `na_nf`, `ps_nf`, `nf_nv`, `na_nf` (PsAUnify), `nf_pf_psA`, `nf_sz`, `mg_nf_mut`, `teqD_ap_nf_mut`, `nf_pw_mut`; in `GoatCompleteGcInv.v`, `nf_noabs`/`nf_ngc`.
+- *What this does not yet remove.* `gokT` stays in `ap_cong_onG`/`PkgD_comp` (it asks plain `teq` of the contents, which implies the `teqD` the congruence needs now), and `ngc` stays a premise of `na_nf`/`pkg_bind_propE2`. Both go once the unifier compares contents at `teqD` (slice c) and `ldT`/`psA` read group contents (the follow-up): then `gokT`, `ngc` and `ngR` leave the induction's premises.
+
 **Remaining after 7.8w.** (3a') the row field occurrence and (3c') the `PkgE` producers, both behind the cut ruling; (3b') `ngc` for programs with groups, behind the decision above; (4) the induction.
 
 **What remains of 7.8, after 7.8q.** The checker question is closed (7.8q); everything under "after 7.8o" stands, with the completeness side of 7.8q's W change listed in 7.8q's status below.

@@ -182,7 +182,7 @@ Proof.
   - intros a _. exact I.
   - intros i _. exact I.
   - intros B _ _. exact I.
-  - intros w A _ N. exact N.
+  - intros w A IH N. exact (IH N).
   - intros _. exact I.
   - intros r _. exact I.
   - intros l T IHT R IHR [NT NR]. rewrite nfR_ext. exact (conj (IHT NT) (IHR NR)).
@@ -202,7 +202,7 @@ Proof.
   - intros a _. exact I.
   - intros i _. exact I.
   - intros B _ _. exact I.
-  - intros w A _ N. exact N.
+  - intros w A _ N. exact (proj1 (nf_noabs D S) A N).
   - intros _. exact I.
   - intros r _. exact I.
   - intros l T IHT R IHR [NT NR]. rewrite nfR_ext. exact (conj (IHT NT) (IHR NR)).
