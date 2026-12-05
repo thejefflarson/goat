@@ -2157,6 +2157,8 @@ const HANDWRITTEN: &[&str] = &[
     "g = program(s1, s2, x, y) do t1 = {...s1, next: y}\n t2 = {...s2, next: x}\n u = if true then y else s2 done\n v = if true then x else {w: s1} done\n {a: s1, b: s2, c: x, d: y} done\ng",
     "g = program(s1, s2, x, y) do t1 = {...s1, next: y}\n t2 = {...s2, next: x}\n u = if true then y else s2 done\n v = if true then x else {w: s1} done\n {a: s1, b: s2, c: x, d: y} done\ng({}, {next: {w: {}}}, {w: {}}, {next: {w: {}}})",
     "g = program(s1, s2, x, y) do t1 = {...s1, next: y}\n t2 = {...s2, next: x}\n u = if true then y else s2 done\n v = if true then x else {w: s1} done\n {a: s1, b: s2, c: x, d: y} done\ng({next: {}}, {}, {w: {next: {}}}, {})",
+    "g = program(s1, s2, x, y) do t2 = {...s2, next: x}\n t1 = {...s1, next: y}\n u = if true then y else s2 done\n v = if true then x else {w: s1} done\n {a: s1, b: s2, c: x, d: y} done\ng",
+    "g = program(s1, s2, x, y) do t2 = {...s2, next: x}\n t1 = {...s1, next: y}\n u = if true then y else s2 done\n v = if true then x else {w: s1} done\n {a: s1, b: s2, c: x, d: y} done\ng({}, {next: {w: {}}}, {w: {}}, {next: {w: {}}})",
     "g = program(s1, s2, x, y) do t2 = {...s2, next: x}\n t1 = {...s1, next: y}\n u = if true then y else s2 done\n v = if true then x else {w: s1} done\n {a: s1, b: s2, c: x, d: y} done\ng({next: {}}, {}, {w: {next: {}}}, {})",
     "f = program(r) do s = {...r, id: program(v) do v done}\n a = r == r\n b = r == {k: 1}\n 1 done\n1",
     "f = program(r) do s = {...r, id: program(v) do v done}\n b = r == {k: 1}\n a = r == r\n 1 done\n1",

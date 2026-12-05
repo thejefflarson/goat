@@ -95,9 +95,9 @@ fn a_spread_that_stores_its_base_is_refused_only_when_the_field_is_present() {
 /// A cycle that runs through two entries that can each go absent (`s1`'s `next`
 /// and `s2`'s `next`) has no most general resolution: either presence may be
 /// the one settled absent, and the two results are incomparable. The checker
-/// settles the entry whose held equation closes the cycle, which is the later
-/// of the two spreads, so the order of two independent statements decides the
-/// verdict of a later call.
+/// picks one by the resolved types, the entry whose spread's value nests
+/// deepest, as the proven algorithm's deepest cut does, so the order of two
+/// independent statements does not decide the verdict of a later call.
 mod two_entry_cycle {
     use super::*;
 
@@ -118,21 +118,18 @@ mod two_entry_cycle {
     }
 
     #[test]
-    fn the_later_spread_loses_its_entry() {
-        let t1_first = type_of(&g(T1, T2, "g"));
-        let t2_first = type_of(&g(T2, T1, "g"));
-        assert!(t1_first.starts_with("({next: {…}, …}, {…}, "), "{t1_first}");
-        assert!(
-            t2_first.starts_with("({…}, {next: {w: {…}}, …}, "),
-            "{t2_first}"
-        );
+    fn the_deepest_entry_is_cut_whichever_spread_comes_first() {
+        for order in [(T1, T2), (T2, T1)] {
+            let shown = type_of(&g(order.0, order.1, "g"));
+            assert!(shown.starts_with("({next: {…}, …}, {…}, "), "{shown}");
+        }
     }
 
     #[test]
-    fn swapping_the_two_spreads_changes_the_verdict() {
-        assert!(!checks(&g(T1, T2, NEXT_ON_S2)));
-        assert!(checks(&g(T2, T1, NEXT_ON_S2)));
-        assert!(checks(&g(T1, T2, NEXT_ON_S1)));
-        assert!(!checks(&g(T2, T1, NEXT_ON_S1)));
+    fn swapping_the_two_spreads_keeps_the_verdict() {
+        for order in [(T1, T2), (T2, T1)] {
+            assert!(!checks(&g(order.0, order.1, NEXT_ON_S2)));
+            assert!(checks(&g(order.0, order.1, NEXT_ON_S1)));
+        }
     }
 }

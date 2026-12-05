@@ -505,7 +505,9 @@ Definition bind_rowD (D : denv) (r : atom) (R : row) (n : nat) : option (sub * d
    still occurs in its field after the cuts inside that field (the deepest entry
    that can go absent is the one cut, so the presence variables are as general as
    they can be); an entry that is already absent, and a presence variable's own
-   occurrence in the type, take no part. *)
+   occurrence in the type, take no part.  The owner ruled this cut (2026-12-04,
+   plan stage 7.8w): the checker cuts the same entry of a cycle through two
+   entries whatever order its statements come in. *)
 Fixpoint occ_ex (a : atom) (T : typ) {struct T} : bool :=
   match T with
   | typ_Arrow A B => occ_ex a A || occ_ex a B

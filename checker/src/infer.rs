@@ -3462,7 +3462,7 @@ impl Inferer {
         let (kept, free): (Vec<Held>, Vec<Held>) =
             held.into_iter().partition(|h| self.env_mentions(h.pres));
         self.u.held = kept;
-        for h in free {
+        for h in self.tallest_last(free) {
             if self.must_be_absent(&h) {
                 self.decide_absent(&h);
             } else {
@@ -3470,6 +3470,56 @@ impl Inferer {
             }
         }
         self.sweep_held();
+    }
+
+    /// `held` with the equation whose value nests deepest last, the rest in
+    /// the order they were held. A cycle through several entries is closed by
+    /// the last equation applied and cut at its entry, so ordering by the
+    /// resolved types makes the cut independent of the order the statements
+    /// came in.
+    fn tallest_last(&self, mut held: Vec<Held>) -> Vec<Held> {
+        if held.len() > 1 {
+            held.sort_by_cached_key(|h| self.nesting(&self.u.resolve(&h.value), 0));
+        }
+        held
+    }
+
+    /// How many records, variants and functions deep `ty` goes, ignoring the
+    /// entries settled absent.
+    fn nesting(&self, ty: &Ty, depth: usize) -> usize {
+        const LIMIT: usize = 64;
+        if depth >= LIMIT {
+            return 0;
+        }
+        let below = |ty: &Ty| self.nesting(ty, depth + 1);
+        match ty {
+            Ty::Func(args, ret) => 1 + args.iter().chain([&**ret]).map(below).max().unwrap_or(0),
+            Ty::Record(row) | Ty::Variant(row) => 1 + self.row_nesting(row, depth + 1),
+            Ty::Rec(_, body) => below(body),
+            _ => 0,
+        }
+    }
+
+    fn row_nesting(&self, row: &Row, depth: usize) -> usize {
+        let mut deepest = 0;
+        let mut row = row;
+        loop {
+            match row {
+                Row::Empty | Row::Var(_) => return deepest,
+                Row::Extend { field, rest, .. } => {
+                    deepest = deepest.max(self.nesting(field, depth));
+                    row = rest;
+                }
+                Row::Maybe {
+                    pres, field, rest, ..
+                } => {
+                    if self.u.resolve(&Ty::Var(*pres)) != ABSENT {
+                        deepest = deepest.max(self.nesting(field, depth));
+                    }
+                    row = rest;
+                }
+            }
+        }
     }
 
     /// An entry whose field would have to be a type that holds the entry
