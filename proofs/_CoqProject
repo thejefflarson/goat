@@ -51,6 +51,7 @@ GoatClose.v
 GoatInferW.v
 GoatInferGuard.v
 GoatInferHost.v
+GoatInferHostSound.v
 GoatCompleteFuel.v
 GoatCompleteInst.v
 GoatCompleteGen.v
