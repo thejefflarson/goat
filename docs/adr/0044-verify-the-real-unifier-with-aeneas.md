@@ -981,3 +981,18 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   `w`: the entry stays, so `w` (unless a binder removes it) and the parts count.
 - What still takes the old path: a chain deeper than the fuel, and a presence variable bound to
   something other than the two constants.
+
+### As built, A3b (b0): what a table says it has not yet listed
+
+- **Invariant added to `Table::wf`.** A tracked table remembers, as a ghost, what each variable
+  held when its writes were last taken (`taken_val`), and `wf` says that every variable that
+  holds something else now is in `pending()`, the list the next `take_newly_bound` returns.
+  `write` pushes the variable before it writes, so the clause holds throughout; `take_newly_bound`
+  sets the ghost to the current readings. `Store::wf` now also says its type and row
+  substitutions are tracked, and `take_bound_tys` and `take_bound_rows` say what they return
+  (the old pending list), that the new list is empty, and what the ghost becomes.
+- **Why.** A cache of what the substitution says, such as the environment index, is correct
+  after a sync if everything bound since the last sync is in the list the sync drains.
+  `Store::lemma_bound_since_take` and `lemma_row_bound_since_take` give that fact for any store
+  that is `wf`, so it holds however unverified code wrote the tables.
+- **Cost.** Ghost only; no change to the executable code.

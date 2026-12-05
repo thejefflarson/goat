@@ -292,6 +292,8 @@ impl Store {
         &&& self.row_subst.wf()
         &&& self.kinds.wf()
         &&& self.row_kinds.wf()
+        &&& self.subst.tracking()
+        &&& self.row_subst.tracking()
         &&& self.lacks.wf()
         &&& self.self_defs.wf()
         &&& self.ids_spent <==> self.next == u32::MAX
@@ -878,12 +880,41 @@ impl Store {
         }
     }
 
+    /// A type variable that holds something other than it held when the bound variables were
+    /// last taken is among the ones the next take will list.
+    pub proof fn lemma_bound_since_take(&self, var: u32)
+        requires
+            self.wf(),
+            self.subst.reading_at(var, u32::MAX) != self.subst.taken_val(var),
+        ensures
+            self.subst.pending().contains(var),
+    {
+        self.subst.lemma_changed_is_pending(var);
+    }
+
+    /// The same for a row variable.
+    pub proof fn lemma_row_bound_since_take(&self, var: u32)
+        requires
+            self.wf(),
+            self.row_subst.reading_at(var, u32::MAX) != self.row_subst.taken_val(var),
+        ensures
+            self.row_subst.pending().contains(var),
+    {
+        self.row_subst.lemma_changed_is_pending(var);
+    }
+
     /// The type variables bound since the last call.
     pub fn take_bound_tys(&mut self) -> (list: Vec<TypeVar>)
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
+            list@ == old(self).subst.pending(),
+            final(self).subst.pending() == Seq::<u32>::empty(),
+            forall|v: u32| #[trigger] final(self).subst.taken_val(v) == old(self).subst.reading_at(
+                v,
+                u32::MAX,
+            ),
     {
         let list = self.subst.take_newly_bound();
         proof {
@@ -903,6 +934,11 @@ impl Store {
             old(self).wf(),
         ensures
             final(self).wf(),
+            list@ == old(self).row_subst.pending(),
+            final(self).row_subst.pending() == Seq::<u32>::empty(),
+            forall|v: u32| #[trigger] final(self).row_subst.taken_val(v) == old(
+                self,
+            ).row_subst.reading_at(v, u32::MAX),
     {
         let list = self.row_subst.take_newly_bound();
         proof {
