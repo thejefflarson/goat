@@ -8,9 +8,11 @@
    a double underscore that the generated syntax uses. *)
 
 Require Import Goat.GoatInferW.
+Require Import Goat.GoatInferHost.
+Require Import Goat.GoatInfer.
 Require Import Stdlib.extraction.ExtrOcamlNatInt.
 Require Import Stdlib.extraction.ExtrOcamlZInt.
 
 Set Warnings "-extraction-opaque-accessed,-extraction-default-directory,-extraction-reserved-identifier".
 Extraction Language OCaml.
-Extraction "goat_infer.ml" infer_closed_env.
+Extraction "goat_infer.ml" infer_closed_env infer_closed_host oa.

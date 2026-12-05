@@ -101,6 +101,7 @@ and exp_of = function
   | List [ Atom "bin"; Atom o; a; b ] -> E_bin (exp_of a, bop_of o, exp_of b)
   | List [ Atom "float"; e ] -> E_tofloat (exp_of e)
   | List [ Atom "b"; i ] -> E_fvar_b (int_of i)
+  | List [ Atom "h"; k ] -> E_fvar_f (oa (int_of k))
   | List [ Atom "n"; k ] -> E_num (int_of k)
   | List [ Atom "abs"; e ] -> E_abs (exp_of e)
   | List [ Atom "app"; f; a ] -> E_app (exp_of f, exp_of a)
@@ -124,6 +125,16 @@ and arms_of arms =
       | List [ tg; e ], _ -> Arms_cons (int_of tg, exp_of e, rest)
       | _ -> failwith "malformed arm")
     arms Arms_nil
+
+(* A foreign function's type: curried arrows over the boundary types. *)
+let rec host_typ = function
+  | Atom "float" -> Typ_Float
+  | Atom "int" -> Typ_Int
+  | Atom "bool" -> Typ_Bool
+  | Atom "unit" -> Typ_Unit
+  | Atom "str" -> Typ_String
+  | List [ Atom "arr"; a; b ] -> Typ_Arrow (host_typ a, host_typ b)
+  | _ -> failwith "malformed host type"
 
 (* ---- the canonical type ---- *)
 
@@ -392,7 +403,12 @@ type outcome =
   | Differs of string * string
 
 let judge mode sexp verdict =
-  let solved = infer_closed_env fuel (exp_of (parse_sexp sexp)) in
+  let solved =
+    match parse_sexp sexp with
+    | List [ Atom "host"; List hosts; body ] ->
+        infer_closed_host fuel (List.map host_typ hosts) (exp_of body)
+    | program -> infer_closed_env fuel (exp_of program)
+  in
   let ours =
     match solved with
     | Some (d, t) -> (try "OK " ^ canonical_type d t with Match_failure _ -> "OK ?")

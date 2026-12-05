@@ -6,6 +6,7 @@ Import ListNotations.
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
 Require Import Goat.GoatProofs.
+Require Import Goat.GoatDefs.
 Require Import Goat.GoatMeta.
 From Stdlib Require Import Lia.
 Require Export Goat.GoatLit.
@@ -1245,6 +1246,71 @@ Definition lp_longest (prms : list lp) : nat :=
                            end) 0 prms.
 
 
+(* ---- foreign declarations ---- *)
+
+(* The types a foreign function takes and returns (`Number` is the Float of this
+   target), by the name the source writes. *)
+Definition boundary_typ (n : string) : option typ :=
+  if String.eqb n "Number" then Some typ_Float
+  else if String.eqb n "Int" then Some typ_Int
+  else if String.eqb n "Bool" then Some typ_Bool
+  else if String.eqb n "Unit" then Some typ_Unit
+  else if String.eqb n "String" then Some typ_String
+  else None.
+
+(* The context entry of a foreign function declared as [x] is the variable
+   [var_of (host_name x)]: the `#` is no part of any name, so the entry
+   shares no variable with a binding of the program. *)
+Definition host_name (x : string) : string := x ++ "#".
+
+Definition arrows (Ps : list typ) (R : typ) : typ := fold_right typ_Arrow R Ps.
+
+Definition is_sym (s : string) (t : tree) : bool :=
+  match t with Leaf (TSym y) => String.eqb s y | _ => false end.
+
+Definition boundary_name (t : tree) : bool :=
+  match t with
+  | Node R_type_name [Leaf (TName n)] =>
+      match boundary_typ n with Some _ => true | None => false end
+  | _ => false
+  end.
+
+(* What follows the first parameter of a foreign signature: more parameters
+   after commas, an optional trailing comma, then `) -> R`, with every type one
+   that crosses the boundary. *)
+Fixpoint fn_tail_ok (ts : list tree) : bool :=
+  match ts with
+  | [c; a; r] => is_sym ")" c && is_sym "->" a && boundary_name r
+  | [c; c2; a; r] => is_sym "," c && is_sym ")" c2 && is_sym "->" a && boundary_name r
+  | c :: p :: rest => is_sym "," c && boundary_name p && fn_tail_ok rest
+  | _ => false
+  end.
+
+Definition fn_ok (fcs : list tree) : bool :=
+  match fcs with
+  | [c; c1; a; r] => is_sym "(" c && is_sym ")" c1 && is_sym "->" a && boundary_name r
+  | c :: p :: rest => is_sym "(" c && boundary_name p && fn_tail_ok rest
+  | _ => false
+  end.
+
+Definition string_name (t : tree) : bool :=
+  match t with Node R_foreign_name [Node R_string [Leaf TStr]] => true | _ => false end.
+
+(* A foreign declaration lowering accepts: a module and a name written as
+   strings, and a signature over the boundary types alone. *)
+Definition kw_ok (t : tree) : bool :=
+  match t with Node R_foreign_kw [Leaf _] => true | _ => false end.
+
+Definition fn_type_ok (t : tree) : bool :=
+  match t with Node R_fn_type fcs => fn_ok fcs | _ => false end.
+
+Definition foreign_ok (cs : list tree) : bool :=
+  match cs with
+  | [k; m; n; f] => kw_ok k && string_name m && string_name n && fn_type_ok f
+  | _ => false
+  end.
+
+
 Section Denotation.
 
   Context {TT : TagTable}.
@@ -1418,6 +1484,67 @@ Section Denotation.
       [ exact Hbody | exact IH | exact IH | ].
     exact (lc_unpack s xs ro _ IH).
   Qed.
+
+  (* The calculus type a piece of type syntax writes. A list is the prelude's
+     list group at its item type. *)
+  Inductive Den_ty : tree -> typ -> Prop :=
+    | DT_name : forall n T,
+        boundary_typ n = Some T ->
+        Den_ty (Node R_type_name [Leaf (TName n)]) T
+    | DT_fn : forall fcs T,
+        Den_fn fcs T ->
+        Den_ty (Node R_fn_type fcs) T
+    | DT_list : forall t T w tge tgl,
+        tag_lookup tags "Empty" = Some (w, tge) ->
+        tag_lookup tags "Link" = Some (w, tgl) ->
+        Den_ty t T ->
+        Den_ty (Node R_list_type [sym "["; t; sym "]"]) (typ_Grp w (spine [T]))
+    | DT_record : forall fs R,
+        Den_rowfs fs R ->
+        Den_ty (Node R_record_type (sym "{" :: fs)) (typ_Record R)
+  with Den_fn : list tree -> typ -> Prop :=
+    | DFn_nil : forall r R,
+        Den_ty r R ->
+        Den_fn [sym "("; sym ")"; sym "->"; r] (typ_Arrow typ_Unit R)
+    | DFn_params : forall p P rest Ps R,
+        Den_ty p P ->
+        Den_fn_tail rest Ps R ->
+        Den_fn (sym "(" :: p :: rest) (arrows (P :: Ps) R)
+  with Den_fn_tail : list tree -> list typ -> typ -> Prop :=
+    | DFt_end : forall r R,
+        Den_ty r R ->
+        Den_fn_tail [sym ")"; sym "->"; r] [] R
+    | DFt_trail : forall r R,
+        Den_ty r R ->
+        Den_fn_tail [sym ","; sym ")"; sym "->"; r] [] R
+    | DFt_more : forall p P rest Ps R,
+        Den_ty p P ->
+        Den_fn_tail rest Ps R ->
+        Den_fn_tail (sym "," :: p :: rest) (P :: Ps) R
+  with Den_rowfs : list tree -> row -> Prop :=
+    | DRf_nil :
+        Den_rowfs [sym "}"] row_Empty
+    | DRf_one : forall l t T,
+        Den_ty t T ->
+        Den_rowfs [Node R_field_type [ident l; sym ":"; t]; sym "}"]
+                  (row_Ext (lab l) T row_Empty)
+    | DRf_more : forall l t T rest R,
+        Den_ty t T ->
+        Den_rowfs rest R ->
+        Den_rowfs (Node R_field_type [ident l; sym ":"; t] :: sym "," :: rest)
+                  (row_Ext (lab l) T R).
+
+  (* A foreign declaration is a context entry: the function's curried arrow
+     type, which is a type the host can implement. *)
+  Inductive Den_foreign : list tree -> typ -> Prop :=
+    | DFo : forall kw fcs T,
+        Den_fn fcs T ->
+        host_ty T ->
+        Den_foreign [Node R_foreign_kw [Leaf kw];
+                     Node R_foreign_name [Node R_string [Leaf TStr]];
+                     Node R_foreign_name [Node R_string [Leaf TStr]];
+                     Node R_fn_type fcs] T.
+
 
   Inductive Den : tree -> exp -> Prop :=
     | D_num : forall n,
@@ -1689,6 +1816,14 @@ Section Denotation.
     | DD_semi : forall x cs v,
         Den (Node R_value cs) v ->
         Den_decl (Node R_declaration [ident x; sym "="; Node R_value cs; sym ";"]) x v
+    | DD_foreign : forall x fc T,
+        Den_foreign fc T ->
+        Den_decl (Node R_declaration [ident x; sym "="; Node R_foreign_decl fc]) x
+                 (e_fvar_f (var_of (host_name x)))
+    | DD_foreign_semi : forall x fc T,
+        Den_foreign fc T ->
+        Den_decl (Node R_declaration [ident x; sym "="; Node R_foreign_decl fc; sym ";"]) x
+                 (e_fvar_f (var_of (host_name x)))
   with Den_block : list tree -> exp -> Prop :=
     | DB_top : forall cs xs gs b,
         Den_blk [] e_unit cs xs gs b ->
@@ -2141,6 +2276,8 @@ Proof.
     exact (lc_curry _ _ (lc_rps_wrap var_of tbl prms body IHb)).
   - (* decl, plain *) intros x cs v Hv IH. exact IH.
   - (* decl, with semicolon *) intros x cs v Hv IH. exact IH.
+  - (* decl, a foreign function *) intros x fc T Hf. exact I.
+  - (* decl, a foreign function with semicolon *) intros x fc T Hf. exact I.
   - (* block, the group around its body *)
     intros cs xs gs b Hblk IH. destruct (IH I) as [IHb IHgs]. exact (lc_wrap_group _ gs b IHb IHgs).
   - (* block, a chain *) intros ctx fin cs e Hmath IH Hfin. split; [ exact IH | apply Forall_nil ].

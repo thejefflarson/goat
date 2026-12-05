@@ -146,7 +146,8 @@ Section Runs.
     fn_run_names var_of (ds ++ rest) = List.map var_of xs ++ fn_run_names var_of rest.
   Proof.
     intros ds xs vs H. induction H as [| d x v ds xs vs Hd Hfn _ IH]; intros rest; [ reflexivity | ].
-    simpl. inversion Hd; subst; unfold fn_decl_name, ident; simpl in Hfn |- *; rewrite Hfn;
+    simpl. inversion Hd; subst; try (simpl in Hfn; discriminate Hfn);
+      unfold fn_decl_name, ident; simpl in Hfn |- *; rewrite Hfn;
       rewrite IH; reflexivity.
   Qed.
 

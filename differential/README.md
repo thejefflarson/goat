@@ -310,9 +310,11 @@ skipped, by reason, and a pinned program it had to skip is reported as
 `FORCED SKIP`. The driver prints how many programs it compared and how many
 mismatched.
 
+A program that declares `foreign` functions is compared: the reader writes `(host (T ...) term)`, a foreign function as `(h k)`, and the driver types the term in a context with one monomorphic entry per function (`infer_closed_host`).
+
 A program outside the calculus is counted under one feature it uses, the first
 in this fixed order, which is the order of the proof phases that bring each in:
-a foreign host call; tags and `match`; a spread
+tags and `match`; a spread
 onto a row variable that lacks the label (below); `print` or `trap`; `and`, `or`, `not`; a loop (a binding named `loop`,
 which lowering gives every `repeat` and `for`); a comparison, then arithmetic,
 on operands that are not `Int`, `Float`, `String` or `Bool`. After those come

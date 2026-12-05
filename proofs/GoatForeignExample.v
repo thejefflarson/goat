@@ -1,0 +1,192 @@
+(* Foreign declarations and the structured type syntax, worked (phase 8, close-out).
+   A `foreign` declaration denotes a context entry, the curried arrow of its
+   signature, and binds its name to the host constant that entry types. The
+   type syntax denotes calculus types. A signature outside the boundary types
+   is one lowering reports. *)
+
+From Stdlib Require Import String List.
+Import ListNotations.
+Require Import Metalib.Metatheory.
+Require Import Goat.Goat_ott.
+Require Import Goat.GoatDefs.
+Require Import Goat.GoatMeta.
+Require Import Goat.GoatGrammar.
+Require Import Goat.GoatPeg.
+Require Import Goat.GoatDen.
+Require Import Goat.GoatShape.
+Require Import Goat.GoatParse.
+Require Import Goat.GoatExample.
+Require Import Goat.GoatTagExample.
+Open Scope string_scope.
+Open Scope list_scope.
+
+(* forward = foreign "turtle" "forward" (Number) -> Unit
+   forward(10) *)
+Definition forward_toks : list tok :=
+  [TName "forward"; TSym "="; TName "foreign"; TStr; TStr; TSym "(";
+   TName "Number"; TSym ")"; TSym "->"; TName "Unit";
+   TName "forward"; TSym "("; TNum 10; TSym ")"].
+
+Definition type_name_tree (n : string) : tree := Node R_type_name [Leaf (TName n)].
+
+Definition forward_foreign : list tree :=
+  [Node R_foreign_kw [Leaf (TName "foreign")];
+   Node R_foreign_name [Node R_string [Leaf TStr]];
+   Node R_foreign_name [Node R_string [Leaf TStr]];
+   Node R_fn_type [sym "("; type_name_tree "Number"; sym ")"; sym "->"; type_name_tree "Unit"]].
+
+Definition forward_call : list tree :=
+  [Node R_name [Leaf (TName "forward")];
+   Node R_call [sym "("; Node R_arguments [Node R_expr [Node R_number [Leaf (TNum 10)]]]; sym ")"]].
+
+Definition forward_tree : tree :=
+  Node R_goat
+    [Node R_expr
+       (Node R_declaration [ident "forward"; sym "="; Node R_foreign_decl forward_foreign]
+          :: forward_call)].
+
+Example forward_parses : peg (E_rule R_goat) forward_toks (Ok [forward_tree] []).
+Proof. apply (run_sound 600). vm_compute. reflexivity. Qed.
+
+(* The declaration is the context entry `(Number) -> Unit`, curried, and a type
+   the host can implement. *)
+Example forward_entry : forall tbl,
+  Den_foreign tbl forward_foreign (typ_Arrow typ_Float typ_Unit).
+Proof.
+  intros tbl. unfold forward_foreign. apply DFo.
+  - refine (DFn_params tbl _ typ_Float _ [] typ_Unit _ _).
+    + apply DT_name. reflexivity.
+    + apply DFt_end. apply DT_name. reflexivity.
+  - apply ht_last; exact I.
+Qed.
+
+(* `(Int, Bool) -> Unit` is one arrow per parameter. *)
+Example two_parameters_entry : forall tbl,
+  Den_fn tbl [sym "("; type_name_tree "Int"; sym ","; type_name_tree "Bool"; sym ")"; sym "->";
+              type_name_tree "Unit"]
+         (typ_Arrow typ_Int (typ_Arrow typ_Bool typ_Unit)).
+Proof.
+  intros tbl.
+  refine (DFn_params tbl _ typ_Int _ [typ_Bool] typ_Unit _ _).
+  - apply DT_name. reflexivity.
+  - apply DFt_more; [ apply DT_name; reflexivity | ].
+    apply DFt_end. apply DT_name. reflexivity.
+Qed.
+
+(* `() -> Int` takes the unit value, as a function with no parameters does. *)
+Example no_parameters_entry : forall tbl,
+  Den_fn tbl [sym "("; sym ")"; sym "->"; type_name_tree "Int"] (typ_Arrow typ_Unit typ_Int).
+Proof.
+  intros tbl. apply DFn_nil. apply DT_name. reflexivity.
+Qed.
+
+(* The block binds the name to the host constant, which the context types. *)
+Example forward_denotes : forall var_of,
+  Den_goat var_of [] forward_tree
+    (e_let (e_fvar_f (var_of (host_name "forward")))
+           (close_exp (var_of "forward")
+              (e_app (e_fvar_f (var_of "forward")) (e_num (z_of_nat 10))))).
+Proof.
+  intros var_of. exists [], [Node R_expr (Node R_declaration [ident "forward"; sym "="; Node R_foreign_decl forward_foreign] :: forward_call)].
+  split; [ reflexivity | split; [ apply Forall_nil | ] ].
+  apply DBo_some. apply D_expr. apply (DB_top var_of _ _ [] [] _).
+  eapply DK_value.
+  - eapply DD_foreign. apply forward_entry.
+  - reflexivity.
+  - apply DK_chain. apply DM_chain. eapply DC_head.
+    + apply D_name. reflexivity.
+    + eapply DP_call.
+      * apply DA_last. apply D_expr. apply DB_chain. apply DM_chain.
+        eapply DC_head; [ apply D_num | apply DP_nil ].
+      * apply DP_nil.
+Qed.
+
+(* T1 applies to it. *)
+Lemma forward_core : Forall core_tree [forward_tree].
+Proof.
+  repeat first
+    [ apply Forall_nil | apply Forall_cons | apply Core_leaf
+    | (apply Core_node; [ reflexivity | ]) ].
+Qed.
+
+Lemma forward_complete : Forall Complete [forward_tree].
+Proof.
+  repeat first
+    [ apply Forall_nil | apply Forall_cons | apply Cp_leaf | apply Cp_node ];
+    simpl; try exact I.
+Qed.
+
+Lemma forward_known : Forall (goat_known []) [forward_tree].
+Proof.
+  apply Forall_cons; [ | apply Forall_nil ].
+  unfold forward_tree; simpl; prove_known.
+Qed.
+
+Lemma forward_accepted : Forall Accepted [forward_tree].
+Proof.
+  repeat first
+    [ apply Forall_nil | apply Forall_cons | apply Ac_leaf | apply Ac_node ];
+    simpl; try exact I; try reflexivity.
+Qed.
+
+Example forward_denotes_lc : forall var_of,
+  exists t e, [forward_tree] = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+Proof.
+  intros var_of.
+  exact (parse_denotes_accepted var_of [] forward_toks [forward_tree] []
+           forward_parses forward_core forward_complete forward_known forward_accepted).
+Qed.
+
+(* A foreign declaration is one lowering reports when it takes a record. *)
+Example a_record_parameter_is_reported :
+  Reject (Node R_foreign_decl
+            [Node R_foreign_kw [Leaf (TName "foreign")];
+             Node R_foreign_name [Node R_string [Leaf TStr]];
+             Node R_foreign_name [Node R_string [Leaf TStr]];
+             Node R_fn_type [sym "("; Node R_record_type [sym "{"; sym "}"]; sym ")"; sym "->";
+                             type_name_tree "Unit"]]).
+Proof. apply Rj_foreign. reflexivity. Qed.
+
+(* So is one whose module is a name, not a string. *)
+Example a_module_name_is_reported :
+  Reject (Node R_foreign_decl
+            [Node R_foreign_kw [Leaf (TName "foreign")];
+             Node R_foreign_name [Node R_name [Leaf (TName "turtle")]];
+             Node R_foreign_name [Node R_string [Leaf TStr]];
+             Node R_fn_type [sym "("; type_name_tree "Number"; sym ")"; sym "->";
+                             type_name_tree "Unit"]]).
+Proof. apply Rj_foreign. reflexivity. Qed.
+
+(* The structured type syntax denotes calculus types: a function, a record, and
+   a list (the prelude's list group at its item type). *)
+Example function_type_syntax : forall tbl,
+  Den_ty tbl (Node R_fn_type [sym "("; type_name_tree "Number"; sym ")"; sym "->";
+                              type_name_tree "Bool"])
+         (typ_Arrow typ_Float typ_Bool).
+Proof.
+  intros tbl. apply DT_fn.
+  refine (DFn_params tbl _ typ_Float _ [] typ_Bool _ _).
+  - apply DT_name. reflexivity.
+  - apply DFt_end. apply DT_name. reflexivity.
+Qed.
+
+Example record_type_syntax :
+  Den_ty ["x"; "y"]
+         (Node R_record_type
+            [sym "{"; Node R_field_type [ident "x"; sym ":"; type_name_tree "Number"]; sym ",";
+             Node R_field_type [ident "y"; sym ":"; type_name_tree "Bool"]; sym "}"])
+         (typ_Record (row_Ext 0 typ_Float (row_Ext 1 typ_Bool row_Empty))).
+Proof.
+  apply DT_record. apply DRf_more; [ apply DT_name; reflexivity | ].
+  apply DRf_one. apply DT_name. reflexivity.
+Qed.
+
+Example list_type_syntax :
+  exists w,
+    @Den_ty (mk_tags (decl_entries list_decl)) []
+      (Node R_list_type [sym "["; type_name_tree "Number"; sym "]"])
+      (typ_Grp w (spine [typ_Float])).
+Proof.
+  eexists. eapply DT_list; [ reflexivity | reflexivity | ].
+  apply DT_name. reflexivity.
+Qed.
