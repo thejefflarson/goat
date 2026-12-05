@@ -1596,7 +1596,7 @@ Proof.
         exists s, D', n', S3. split; [ | exact K ].
         eapply Stable_mono; [ | exact (Stable_below _ E) ].
         intros [|f] Hf; [ contradiction | ]. cbn [unify_tD unify_t].
-        destruct (gdecl_eq_dec w w) as [_|N]; [ | exfalso; exact (N eq_refl) ]. exact (conj (proj2 Hf) (proj2 Hf)).
+        destruct (gdecl_eq_dec w w) as [_|N]; [ | exfalso; exact (N eq_refl) ]. exact (conj (proj1 Hf) (proj2 Hf)).
     + intros Sg D R1 R2 n Hlt Hd Ht Hk HR1 HR2 AR1 AR2 PR1 PR2 Hreq.
       destruct R1 as [ | r | l T R1' | l P T R1' ].
       * destruct R2 as [ | s | l2 T2 R2' | l2 P2 T2 R2' ].

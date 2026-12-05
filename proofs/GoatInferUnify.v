@@ -1402,8 +1402,8 @@ Proof.
               apply GoodU_same; [ exact Hs | exact Hk | lia ].
     + (* Grp, Grp *)
       destruct (gdecl_eq_dec w1 w1') as [->|]; [|discriminate].
-      destruct ((proj1 (unify_sound f)) _ _ _ _ _ _ _ H H1 H2) as (Hs & Ht & Hg).
-      split; [exact Hs | split; [ apply teqD_Grp; apply teq_teqD; exact Ht | exact Hg ]].
+      destruct (IHt _ _ _ _ _ _ _ H HD H1 H2) as (Hs & Ht & Hg).
+      split; [exact Hs | split; [ apply teqD_Grp; exact Ht | exact Hg ]].
   - intros D R1 R2 n s D' n' H HD H1 H2. cbn [unify_rD] in H.
     assert (Hgen : forall R1 R2, EvR R1 -> EvR R2 -> forall s D' n',
       (match row_head R1 with

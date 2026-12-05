@@ -522,7 +522,7 @@ Proof.
                              | apply mg_apT; [ exact Hs1 | exact (proj2 H2) ] ].
     + eapply IHr; [exact H | apply mgr_nfR; exact H1 | apply mgr_nfR; exact H2].
     + destruct (gdecl_eq_dec _ _); [|discriminate].
-      exact (proj1 (unify_t_gsub f) _ _ _ _ _ _ _ H H1 H2).
+      exact (IHt _ _ _ _ _ _ _ H H1 H2).
   - intros D R1 R2 n s D' n' H H1 H2. simpl in H.
     assert (Hgen : forall R1 R2, mgr R1 -> mgr R2 -> forall s D' n',
       (match row_head R1 with
