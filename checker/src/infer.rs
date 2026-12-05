@@ -41,6 +41,7 @@ use crate::ty::{
 };
 use crate::vocab::{Vocab, list};
 use goat_unify::budget::MAX_UNFOLDED_DEPTH;
+use goat_unify::inst;
 use goat_unify::unifier::{
     Copied, Forced, ForcedAbsent, Held, IdMap, Raised, RowKind, Unifier, UnifyFailure, row_shape,
 };
@@ -1158,36 +1159,24 @@ impl Inferer {
         let mut binders = Vec::new();
         scheme.ty.rec_binders(&mut binders);
         let carried = symbol.is_some_and(|symbol| self.carried.contains_key(&symbol));
-        let quantified: Vec<TypeVar> = scheme
-            .vars
+        let fresh = inst::instantiate(&mut self.u.store, &scheme.vars, &binders, carried);
+        let mapping: HashMap<TypeVar, TypeVar> = fresh
+            .quantified
             .iter()
-            .chain(&binders)
             .copied()
-            .filter(|v| {
-                !carried || !(self.u.subst.contains_key(v) || self.u.row_subst.contains_key(v))
-            })
+            .zip(fresh.minted.fresh.iter().copied())
             .collect();
-        let mapping: HashMap<TypeVar, TypeVar> = quantified
-            .into_iter()
-            .map(|v| (v, self.u.fresh_id()))
-            .collect();
+        for new in &fresh.minted.fresh {
+            self.u.note_origin(*new);
+        }
         for (old, new) in &mapping {
             match self.u.origins.get(old).copied() {
                 Some(origin) => self.u.origins.insert(*new, origin),
                 None => self.u.origins.remove(new),
             };
-            if let Some(banned) = self.u.lacks.get(old).cloned() {
-                self.u.store.ban_labels(*new, banned);
-            }
-            if let Some(kinds) = self.u.kinds.get(old).copied() {
-                self.u.store.set_kinds(*new, kinds);
-            }
-            if let Some(kinds) = self.u.row_kinds.get(old).copied() {
-                self.u.store.set_row_kinds(*new, kinds);
-            }
         }
         let Some(carried) = symbol.and_then(|symbol| self.carried.get(&symbol)) else {
-            return subst_vars(&scheme.ty, &mapping);
+            return inst::rename_ty(&scheme.ty, &fresh.minted.renaming);
         };
         let reheld = carried.reheld;
         for h in carried.held.clone() {
@@ -1201,7 +1190,7 @@ impl Inferer {
         if reheld {
             self.reheld_ty(&scheme.ty, &mapping)
         } else {
-            subst_vars(&scheme.ty, &mapping)
+            inst::rename_ty(&scheme.ty, &fresh.minted.renaming)
         }
     }
 
