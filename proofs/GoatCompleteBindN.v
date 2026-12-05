@@ -42,6 +42,7 @@ Require Import Goat.GoatCompletePsAUnify.
 Require Import Goat.GoatCompleteAbsPreds.
 Require Import Goat.GoatCompleteRewriteD.
 Require Import Goat.GoatCompletePkgD.
+Require Import Goat.GoatCompletePkgE.
 Require Import Goat.GoatCompleteBindE.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
@@ -153,6 +154,18 @@ Fixpoint ldtop (D : denv) (a : atom) (R : row) {struct R} : Prop :=
   | row_Maybe l _ T R' => (a `in` ftv_typ T -> rlacksD D l R' = true) /\ ldtop D a R'
   | _ => True
   end.
+
+(* The invariant [PkgE] carries gives [ldtop] on a row whose [a]-entries are sent to
+   [Bool]. *)
+Lemma ldtop_of_ldR : forall D Sg a R, ldR D Sg R -> topabs Sg a R -> ldtop D a R.
+Proof.
+  intros D Sg a R. induction R as [ | r | l T R IH | l P T R IH ]; cbn [ldR topabs ldtop]; intros HL Ht;
+    try exact I.
+  - exact (IH (proj2 HL) (proj2 Ht)).
+  - destruct HL as [Hl [_ HL']]. refine (conj _ (IH HL' (proj2 Ht))). intros Hin.
+    destruct (proj1 Ht) as [Hn|(p & Hp & Hb)]; [ exfalso; exact (Hn Hin) | ].
+    apply Hl. subst P. change (is_abs (sT Sg p) = true). rewrite Hb. reflexivity.
+Qed.
 
 Lemma occ_pres_bool : forall Sg a R, topabs Sg a R -> forall p, In p (occ_pres a R) -> sT Sg p = typ_Bool.
 Proof.
