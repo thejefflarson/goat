@@ -108,14 +108,14 @@ Proof. reflexivity. Qed.
 Lemma dis_top_nil : forall f D n, dis_top f D nil n = Some (sid, D, n).
 Proof. reflexivity. Qed.
 
-Lemma dis_sound : forall k f D H n d D' n',
-  dis k f D H n = Some (d, D', n') -> DOk D n -> HOk H ->
+Lemma dis_core_sound : forall k f D H n d D' n',
+  dis_core k f D H n = Some (d, D', n') -> DOk D n -> HOk H ->
   Good D n d D' n' /\ Sol D' d H.
 Proof.
   induction k as [|k IH]; intros f D H n d D' n' E HD HH.
-  - cbn [dis] in E. destruct H; [ | discriminate E ]. inversion E; subst.
+  - cbn [dis_core] in E. destruct H; [ | discriminate E ]. inversion E; subst.
     exact (conj (Good_id _ _ HD) (Sol_nil _ _)).
-  - cbn [dis] in E. destruct H as [|h H']; [ inversion E; subst; exact (conj (Good_id _ _ HD) (Sol_nil _ _)) | ].
+  - cbn [dis_core] in E. destruct H as [|h H']; [ inversion E; subst; exact (conj (Good_id _ _ HD) (Sol_nil _ _)) | ].
     inversion HH as [|? ? Hh HH']; subst.
     destruct Hh as (Hp & Hy & Hv & Hr).
     destruct (is_bool (h_pres h)) eqn:Eb.
@@ -123,7 +123,7 @@ Proof.
       refine (conj Hg (Forall_cons _ _ Hs)).
       left. cbn [apE h_pres]. rewrite (is_bool_true _ Eb). reflexivity.
     + destruct (unify_tD f D (h_fld h) (h_val h) n) as [[[s1 D1] n1]|] eqn:Eu.
-      * destruct (dis k f D1 (apH s1 H') n1) as [[[s2 D2] n2]|] eqn:Ed; [ | discriminate E ].
+      * destruct (dis_core k f D1 (apH s1 H') n1) as [[[s2 D2] n2]|] eqn:Ed; [ | discriminate E ].
         inversion E; subst; clear E.
         destruct ((proj1 (unify_tD_sound f)) _ _ _ _ _ _ _ Eu HD Hy Hv) as (Hs1 & Ht1 & Hg1).
         pose proof (GoodU_Good _ _ _ _ _ HD Hg1) as Gd1.
@@ -137,7 +137,7 @@ Proof.
       * destruct (h_pres h) as [| | | | | | | p | | | ] eqn:Ep; try discriminate E.
         destruct (decides_bool D h p) eqn:Ec; [ | discriminate E ].
         pose proof (decides_bool_sat D h p Ec) as Hsat.
-        destruct (dis k f D (apH (bool_sub (p :: nil)) H') n) as [[[s2 D2] n2]|] eqn:Ed; [ | discriminate E ].
+        destruct (dis_core k f D (apH (bool_sub (p :: nil)) H') n) as [[[s2 D2] n2]|] eqn:Ed; [ | discriminate E ].
         inversion E; subst; clear E.
         assert (Hev : forall q, In q (p :: nil) -> ev q).
         { intros q [<-|[]]. destruct Hp as [Hp _]. apply Hp. simpl. fsetdec. }
@@ -149,4 +149,26 @@ Proof.
         -- left. cbn [apE h_pres]. rewrite Ep.
            rewrite <- apT_comp. change (apT s2 (apT (bool_sub (p :: nil)) (typ_Var p)) = typ_Bool). rewrite bool_sub_var. reflexivity.
         -- apply Sol_apH in Hsol2. exact Hsol2.
+Qed.
+
+Lemma dis_sound : forall k f D H n d D' n',
+  dis k f D H n = Some (d, D', n') -> DOk D n -> HOk H ->
+  Good D n d D' n' /\ Sol D' d H.
+Proof.
+  intros k f D H n d D' n' E HD HH. unfold dis in E.
+  destruct (joint_cut D H) as [|p0 ps0] eqn:Ej; [ exact (dis_core_sound _ _ _ _ _ _ _ _ E HD HH) | ].
+  set (ps := p0 :: ps0) in *.
+  destruct (dis_core k f D (apH (bool_sub ps) H) n) as [[[s2 D2] n2]|] eqn:Ed; [ | discriminate E ].
+  inversion E; subst; clear E.
+  assert (Hsat : forallb (fun p => sat_b D (D p) typ_Bool) ps = true)
+    by (rewrite <- Ej; exact (joint_cut_sat D H)).
+  assert (Hev : forall q, In q ps -> ev q).
+  { intros q Hq. rewrite <- Ej in Hq. destruct (joint_cut_in D H q Hq) as (h & Hh & Hp & _).
+    unfold HOk in HH. rewrite Forall_forall in HH. destruct (HH h Hh) as (Hp1 & _). rewrite Hp in Hp1.
+    destruct Hp1 as [Hp1 _]. apply Hp1. simpl. fsetdec. }
+  destruct (bool_sub_ok D ps Hev Hsat) as (Hs0 & Hk0 & _).
+  pose proof (Good_unify D n _ n Hs0 Hk0 (le_n n) HD) as Gd1.
+  destruct (dis_core_sound _ _ _ _ _ _ _ _ Ed HD (HOk_ap _ _ Hs0 HH)) as (Gd2 & Hsol2).
+  refine (conj (Good_comp _ _ _ _ _ _ _ _ Gd1 Gd2) _).
+  apply Sol_apH in Hsol2. exact Hsol2.
 Qed.

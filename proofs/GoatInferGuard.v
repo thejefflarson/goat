@@ -814,25 +814,35 @@ Proof.
 Qed.
 
 (* The discharge of held equations binds only what the equations hold. *)
-Lemma dis_gsub : forall k f D H n d D' n',
-  dis k f D H n = Some (d, D', n') -> mgH H -> gsub d.
+Lemma dis_core_gsub : forall k f D H n d D' n',
+  dis_core k f D H n = Some (d, D', n') -> mgH H -> gsub d.
 Proof.
-  induction k as [|k IH]; intros f D H n d D' n' E HH; cbn [dis] in E.
+  induction k as [|k IH]; intros f D H n d D' n' E HH; cbn [dis_core] in E.
   - destruct H; [ | discriminate E ]. inversion E; subst. exact gs_id.
   - destruct H as [|h H']; [ inversion E; subst; exact gs_id | ].
     inversion HH as [|? ? Hh HH']; subst.
     destruct Hh as (Hp & Hy & Hv & Hr).
     destruct (is_bool (h_pres h)) eqn:Eb; [ exact (IH _ _ _ _ _ _ _ E HH') | ].
     destruct (unify_tD f D (h_fld h) (h_val h) n) as [[[s1 D1] n1]|] eqn:Eu.
-    + destruct (dis k f D1 (apH s1 H') n1) as [[[s2 D2] n2]|] eqn:Ed; [ | discriminate E ].
+    + destruct (dis_core k f D1 (apH s1 H') n1) as [[[s2 D2] n2]|] eqn:Ed; [ | discriminate E ].
       inversion E; subst; clear E.
       pose proof ((proj1 (unify_tD_gsub f)) _ _ _ _ _ _ _ Eu Hy Hv) as S1.
       exact (gs_comp _ _ (IH _ _ _ _ _ _ _ Ed (mgH_ap _ _ S1 HH')) S1).
     + destruct (h_pres h) as [| | | | | | | p | | | ] eqn:Ep; try discriminate E.
       destruct (decides_bool D h p) eqn:Ec; [ | discriminate E ].
-      destruct (dis k f D (apH (bool_sub (p :: nil)) H') n) as [[[s2 D2] n2]|] eqn:Ed; [ | discriminate E ].
+      destruct (dis_core k f D (apH (bool_sub (p :: nil)) H') n) as [[[s2 D2] n2]|] eqn:Ed; [ | discriminate E ].
       inversion E; subst; clear E.
       exact (gs_comp _ _ (IH _ _ _ _ _ _ _ Ed (mgH_ap _ _ (gs_bool_sub (p :: nil)) HH')) (gs_bool_sub (p :: nil))).
+Qed.
+
+Lemma dis_gsub : forall k f D H n d D' n',
+  dis k f D H n = Some (d, D', n') -> mgH H -> gsub d.
+Proof.
+  intros k f D H n d D' n' E HH. unfold dis in E.
+  destruct (joint_cut D H) as [|p0 ps0] eqn:Ej; [ exact (dis_core_gsub _ _ _ _ _ _ _ _ E HH) | ].
+  destruct (dis_core k f D (apH (bool_sub (p0 :: ps0)) H) n) as [[[s2 D2] n2]|] eqn:Ed; [ | discriminate E ].
+  inversion E; subst; clear E.
+  exact (gs_comp _ _ (dis_core_gsub _ _ _ _ _ _ _ _ Ed (mgH_ap _ _ (gs_bool_sub (p0 :: ps0)) HH)) (gs_bool_sub (p0 :: ps0))).
 Qed.
 
 Lemma mgH_filter : forall (P : heq -> bool) H, mgH H -> mgH (filter P H).

@@ -72,7 +72,7 @@ Proof.
   - exact H2.
 Qed.
 
-Fixpoint dis (k f : nat) (D : denv) (H : list heq) (n : nat) {struct k}
+Fixpoint dis_core (k f : nat) (D : denv) (H : list heq) (n : nat) {struct k}
   : option (sub * denv * nat) :=
   match k with
   | O => match H with nil => Some (sid, D, n) | _ => None end
@@ -80,11 +80,11 @@ Fixpoint dis (k f : nat) (D : denv) (H : list heq) (n : nat) {struct k}
   match H with
   | nil => Some (sid, D, n)
   | h :: H' =>
-      if is_bool (h_pres h) then dis k' f D H' n
+      if is_bool (h_pres h) then dis_core k' f D H' n
       else
       match unify_tD f D (h_fld h) (h_val h) n with
       | Some (s1, D1, n1) =>
-          match dis k' f D1 (apH s1 H') n1 with
+          match dis_core k' f D1 (apH s1 H') n1 with
           | Some (s2, D2, n2) => Some (scomp s2 s1, D2, n2)
           | None => None
           end
@@ -92,7 +92,7 @@ Fixpoint dis (k f : nat) (D : denv) (H : list heq) (n : nat) {struct k}
           match h_pres h with
           | typ_Var p =>
               if decides_bool D h p then
-                match dis k' f D (apH (bool_sub (p :: nil)) H') n with
+                match dis_core k' f D (apH (bool_sub (p :: nil)) H') n with
                 | Some (s2, D2, n2) => Some (scomp s2 (bool_sub (p :: nil)), D2, n2)
                 | None => None
                 end
@@ -102,6 +102,91 @@ Fixpoint dis (k f : nat) (D : denv) (H : list heq) (n : nat) {struct k}
       end
   end
   end.
+
+(* The cycles of the equations discharged together (the owner's ruling of 2026-12-05,
+   docs/design/phase7-proof-plan.md, stages 7.8ac and 7.8ad).  An equation
+   [p => y = T] whose presence and field are variables points at every such
+   equation whose field variable [T] has outside the entries already absent
+   ([occ_any]).  The presences of the equations that can reach themselves, which
+   are every entry on a cycle, are decided [Bool] before any equation is unified,
+   when [D] lets them be [Bool] and their rests lack their labels.  The set is a
+   function of the equations alone: it does not depend on the order they were
+   held, or on which unification would have closed a cycle. *)
+Definition cyc_node (h : heq) : bool :=
+  match h_pres h, h_fld h with typ_Var _, typ_Var _ => true | _, _ => false end.
+
+Definition cyc_edge (hi hk : heq) : bool :=
+  match h_fld hk with typ_Var y => occ_any y (h_val hi) | _ => false end.
+
+Definition cyc_edge_at (N : list heq) (i j : nat) : bool :=
+  match nth_error N i, nth_error N j with
+  | Some a, Some b => cyc_edge a b
+  | _, _ => false
+  end.
+
+Definition cyc_grow (N : list heq) (S : list nat) : list nat :=
+  filter (fun j => existsb (fun i => cyc_edge_at N i j) S) (seq 0 (length N)).
+
+Fixpoint cyc_iter (N : list heq) (k : nat) (S : list nat) {struct k} : list nat :=
+  match k with
+  | O => S
+  | S k' => cyc_iter N k' (S ++ filter (fun j => negb (existsb (Nat.eqb j) S)) (cyc_grow N S))
+  end.
+
+Definition on_cycle (N : list heq) (i : nat) : bool :=
+  existsb (Nat.eqb i) (cyc_iter N (length N) (cyc_grow N (i :: nil))).
+
+Definition cut_pres (D : denv) (h : heq) : list atom :=
+  match h_pres h with
+  | typ_Var p =>
+      if sat_b D (D p) typ_Bool && rlacksD D (h_lbl h) (h_rest h) then p :: nil else nil
+  | _ => nil
+  end.
+
+Definition joint_cut (D : denv) (H : list heq) : list atom :=
+  let N := filter cyc_node H in
+  flat_map (fun i => match nth_error N i with
+                     | Some h => if on_cycle N i then cut_pres D h else nil
+                     | None => nil
+                     end) (seq 0 (length N)).
+
+(* The discharge cuts the cycles first, then goes down the equations. *)
+Definition dis (k f : nat) (D : denv) (H : list heq) (n : nat) : option (sub * denv * nat) :=
+  match joint_cut D H with
+  | nil => dis_core k f D H n
+  | ps =>
+      match dis_core k f D (apH (bool_sub ps) H) n with
+      | Some (s2, D2, n2) => Some (scomp s2 (bool_sub ps), D2, n2)
+      | None => None
+      end
+  end.
+
+
+Lemma cut_pres_in : forall D h p, In p (cut_pres D h) ->
+  h_pres h = typ_Var p /\ sat_b D (D p) typ_Bool = true.
+Proof.
+  intros D h p H. unfold cut_pres in H.
+  destruct (h_pres h) as [| | | | | | | q | | | ] eqn:Ep; try contradiction.
+  destruct (sat_b D (D q) typ_Bool && rlacksD D (h_lbl h) (h_rest h)) eqn:Ec; [ | contradiction ].
+  destruct H as [<-|[]]. apply Bool.andb_true_iff in Ec as [Ec _]. exact (conj eq_refl Ec).
+Qed.
+
+Lemma joint_cut_in : forall D H p, In p (joint_cut D H) ->
+  exists h, In h H /\ h_pres h = typ_Var p /\ sat_b D (D p) typ_Bool = true.
+Proof.
+  intros D H p Hp. unfold joint_cut in Hp. apply in_flat_map in Hp as (i & _ & Hi).
+  destruct (nth_error (filter cyc_node H) i) as [h|] eqn:En; [ | contradiction ].
+  destruct (on_cycle (filter cyc_node H) i); [ | contradiction ].
+  destruct (cut_pres_in D h p Hi) as [E1 E2].
+  pose proof (nth_error_In _ _ En) as Hin. apply filter_In in Hin as [Hin _].
+  exact (ex_intro _ h (conj Hin (conj E1 E2))).
+Qed.
+
+Lemma joint_cut_sat : forall D H, forallb (fun p => sat_b D (D p) typ_Bool) (joint_cut D H) = true.
+Proof.
+  intros D H. apply forallb_forall. intros p Hp.
+  destruct (joint_cut_in D H p Hp) as (h & _ & _ & Hs). exact Hs.
+Qed.
 
 (* An equation whose presence is a variable of the context: a later statement
    of the enclosing function can still settle it. *)
