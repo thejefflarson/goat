@@ -6,10 +6,6 @@
    is [PkgD]: a row variable whose kind lacks the label is bound to an absent entry in
    front of itself, which the old substitution factors through only up to [reqD].
 
-   [ngR] on the second row is the premise of [rewrite_row_frontAD]: no tag group in the
-   rows the walk compares under a composed substitution.  It is local to this step; the
-   induction owes it.
-
    Axiom- and admit-free. *)
 
 Require Import Metalib.Metatheory.
@@ -110,7 +106,7 @@ Qed.
    are absent; the rests are [reqD]. *)
 Lemma pkg_rewriteAD : forall (D : denv) Sg R1 R2 l P T R1' n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Bool ->
-  reqD DT (apR Sg R1) (apR Sg R2) -> prf R2 -> atR n R2 -> psAr Sg R2 -> ngR R2 -> SideOk Sg R1 R2 ->
+  reqD DT (apR Sg R1) (apR Sg R2) -> prf R2 -> atR n R2 -> psAr Sg R2 -> SideOk Sg R1 R2 ->
   sat DT k_Eq (apT Sg T) ->
   exists P' T' R2' s0 D0 n1 S2,
     rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) /\ PkgD DT Sg n s0 D0 n1 S2 /\
@@ -118,7 +114,7 @@ Lemma pkg_rewriteAD : forall (D : denv) Sg R1 R2 l P T R1' n,
     pf P' /\ atT n1 P' /\ pf T' /\ atT n1 T' /\ psA S2 T' /\
     prf R2' /\ atR n1 R2' /\ psAr S2 R2' /\ reqD DT (apR S2 R2') (apR Sg R1').
 Proof.
-  intros D Sg R1 R2 l P T R1' n Hd Ht Hk Hh HP Hreq HR AR PR GR HS HsatT.
+  intros D Sg R1 R2 l P T R1' n Hd Ht Hk Hh HP Hreq HR AR PR HS HsatT.
   assert (Hnn : rewrite_row l (side_av R1) D R2 n <> None).
   { apply rewrite_row_total. intros Hnil r Hr. unfold side_av.
     destruct (row_tail R1) as [q|] eqn:Hq.
@@ -141,7 +137,7 @@ Proof.
                   (forall x, x `in` ftv_typ (apT Sg T) -> E x) /\ (forall q, q `in` frv_typ (apT Sg T) -> F q))
     by (intros E0 F0 HB; exact (Bnd_apT E0 F0 Sg T HB)).
   destruct (rewrite_row_frontAD l (side_av R1) R2 D n DT Sg (apT Sg T) (apR Sg R1') Hd Hk (proj1 AR) (proj2 AR)
-              Hfront HF HT0 HR GR P' T' R2' s0 D0 n1 E)
+              Hfront HF HT0 HR P' T' R2' s0 D0 n1 E)
     as (S2 & HK2 & Hn & Hd2 & Hf1 & Hf2 & Hr & Hc & HCov).
   destruct (rw_shapeA DT l (side_av R1) R2 D n P' T' R2' s0 D0 n1 (proj1 Ht) E) as (_ & Hrow0 & Hnum & Hsh).
   assert (Hsx : forall x, sT s0 x = typ_Var x).

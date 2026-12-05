@@ -323,104 +323,36 @@ Proof.
 Qed.
 
 (* ---- no entry is absent in the normal form ---- *)
-
-(* The entries of a type are none of them absent under [Sg]: what the normal form cannot
-   drop from the contents of a group. *)
-Fixpoint noabsT (S : sub) (T : typ) {struct T} : Prop :=
-  match T with
-  | typ_Arrow A B => noabsT S A /\ noabsT S B
-  | typ_Record R => noabsR S R
-  | typ_Grp _ A => noabsT S A
-  | _ => True
-  end
-with noabsR (S : sub) (R : row) {struct R} : Prop :=
-  match R with
-  | row_Ext _ T R' => noabsT S T /\ noabsR S R'
-  | row_Maybe _ P T R' => is_abs (apT S P) = false /\ noabsT S T /\ noabsR S R'
-  | _ => True
-  end.
-
-(* Every group of the type has contents none of whose entries [Sg] makes absent. *)
-Fixpoint ngc (S : sub) (T : typ) {struct T} : Prop :=
-  match T with
-  | typ_Arrow A B => ngc S A /\ ngc S B
-  | typ_Record R => ngcR S R
-  | typ_Grp _ A => noabsT S A
-  | _ => True
-  end
-with ngcR (S : sub) (R : row) {struct R} : Prop :=
-  match R with
-  | row_Ext _ T R' => ngc S T /\ ngcR S R'
-  | row_Maybe _ _ T R' => ngc S T /\ ngcR S R'
-  | _ => True
-  end.
-
-Lemma na_noabs : forall Sg ps, (forall p, In p ps -> sT Sg p = typ_Bool) ->
-  (forall T, pf T -> psA Sg T -> noabsT Sg T -> na (apT (bool_sub ps) T) = true) /\
-  (forall R, prf R -> psAr Sg R -> noabsR Sg R -> nar (apR (bool_sub ps) R) = true).
+(* Once the presence variables [ps] are [Bool], the normal form of a type has no absent
+   entry, when every entry [Sg] makes absent has a rest [D] says lacks its label ([ldT]),
+   in the contents of a tag group as elsewhere. *)
+Lemma na_nf : forall (D : denv) Sg ps, (forall p, In p ps -> sT Sg p = typ_Bool) ->
+  (forall T, pf T -> psA Sg T -> ldT D Sg T -> na (nfT D (apT (bool_sub ps) T)) = true) /\
+  (forall R, prf R -> psAr Sg R -> ldR D Sg R -> nar (nfR D (apR (bool_sub ps) R)) = true).
 Proof.
-  intros Sg ps Hps. apply typ_row_mutind.
+  intros D Sg ps Hps. apply typ_row_mutind.
   1-5: intros; reflexivity.
-  - intros A IHA B IHB [HA HB] [PA PB] [NA NB].
+  - intros A IHA B IHB [HA HB] [PA PB] [LA LB].
     change (apT (bool_sub ps) (typ_Arrow A B)) with (typ_Arrow (apT (bool_sub ps) A) (apT (bool_sub ps) B)).
-    cbn [na]. rewrite (IHA HA PA NA), (IHB HB PB NB). reflexivity.
-  - intros R IH HR PR NR.
+    cbn [nfT na]. rewrite (IHA HA PA LA), (IHB HB PB LB). reflexivity.
+  - intros R IH HR PR LR.
     change (apT (bool_sub ps) (typ_Record R)) with (typ_Record (apR (bool_sub ps) R)).
-    cbn [na]. exact (IH HR PR NR).
+    cbn [nfT na]. exact (IH HR PR LR).
   - intros b _ _ _. change (apT (bool_sub ps) (typ_Var b)) with (sT (bool_sub ps) b).
     destruct (bool_sub_T_cases ps b) as [E|E]; rewrite E; reflexivity.
   - intros i [].
   - intros B IH [].
-  - intros w B IH [HB _] PB NB.
+  - intros w B IH [HB _] PB LB.
     change (apT (bool_sub ps) (typ_Grp w B)) with (typ_Grp w (apT (bool_sub ps) B)).
-    cbn [na]. exact (IH HB PB NB).
+    cbn [nfT na]. exact (IH HB PB LB).
   - intros _ _ _. reflexivity.
   - intros r _ _ _. change (apR (bool_sub ps) (row_Var r)) with (sR (bool_sub ps) r).
     rewrite bool_sub_R. reflexivity.
-  - intros l T IHT R IHR [HT HR] [PT PR] [NT NR].
-    rewrite apR_Ext. cbn [nar]. rewrite (IHT HT PT NT), (IHR HR PR NR). reflexivity.
-  - intros l P IHP T IHT R IHR [HP [HT HR]] [PP [PT PR]] [NP [NT NR]].
-    rewrite apR_Maybe. cbn [nar]. rewrite (IHT HT PT NT), (IHR HR PR NR).
-    destruct (pres_bs Sg ps P Hps HP PP) as [->|[->|[(v & -> & Hvi & Hvb & Eb)|(v & -> & Hvi & Ev & Hv)]]].
-    + reflexivity.
-    + discriminate NP.
-    + exfalso. change (apT Sg (typ_Var v)) with (sT Sg v) in NP. rewrite Hvb in NP. discriminate NP.
-    + rewrite Ev. reflexivity.
-Qed.
-
-(* Once the presence variables [ps] are [Bool], the normal form of a type has no absent
-   entry, when every entry [Sg] makes absent has a rest [D] says lacks its label ([ldT]),
-   and no group's contents has one ([ngc]): [nfT] drops the first kind and does not
-   reach the second. *)
-Lemma na_nf : forall (D : denv) Sg ps, (forall p, In p ps -> sT Sg p = typ_Bool) ->
-  (forall T, pf T -> psA Sg T -> ldT D Sg T -> ngc Sg T -> na (nfT D (apT (bool_sub ps) T)) = true) /\
-  (forall R, prf R -> psAr Sg R -> ldR D Sg R -> ngcR Sg R ->
-     nar (nfR D (apR (bool_sub ps) R)) = true).
-Proof.
-  intros D Sg ps Hps. apply typ_row_mutind.
-  1-5: intros; reflexivity.
-  - intros A IHA B IHB [HA HB] [PA PB] [LA LB] [GA GB].
-    change (apT (bool_sub ps) (typ_Arrow A B)) with (typ_Arrow (apT (bool_sub ps) A) (apT (bool_sub ps) B)).
-    cbn [nfT na]. rewrite (IHA HA PA LA GA), (IHB HB PB LB GB). reflexivity.
-  - intros R IH HR PR LR GR.
-    change (apT (bool_sub ps) (typ_Record R)) with (typ_Record (apR (bool_sub ps) R)).
-    cbn [nfT na]. exact (IH HR PR LR GR).
-  - intros b _ _ _ _. change (apT (bool_sub ps) (typ_Var b)) with (sT (bool_sub ps) b).
-    destruct (bool_sub_T_cases ps b) as [E|E]; rewrite E; reflexivity.
-  - intros i [].
-  - intros B IH [].
-  - intros w B IH [HB _] PB _ NB.
-    change (apT (bool_sub ps) (typ_Grp w B)) with (typ_Grp w (apT (bool_sub ps) B)).
-    cbn [nfT na]. pose proof (proj1 (na_noabs Sg ps Hps) B HB PB NB) as Hn.
-    rewrite (proj1 (GoatCompletePsAUnify.na_nf D) _ Hn). exact Hn.
-  - intros _ _ _ _. reflexivity.
-  - intros r _ _ _ _. change (apR (bool_sub ps) (row_Var r)) with (sR (bool_sub ps) r).
-    rewrite bool_sub_R. reflexivity.
-  - intros l T IHT R IHR [HT HR] [PT PR] [LT LR] [GT GR].
-    rewrite apR_Ext, nfR_ext. cbn [nar]. rewrite (IHT HT PT LT GT), (IHR HR PR LR GR). reflexivity.
-  - intros l P IHP T IHT R IHR [HP [HT HR]] [PP [PT PR]] [LP [LT LR]] [GT GR].
+  - intros l T IHT R IHR [HT HR] [PT PR] [LT LR].
+    rewrite apR_Ext, nfR_ext. cbn [nar]. rewrite (IHT HT PT LT), (IHR HR PR LR). reflexivity.
+  - intros l P IHP T IHT R IHR [HP [HT HR]] [PP [PT PR]] [LP [LT LR]].
     rewrite apR_Maybe, nfR_maybe.
-    pose proof (IHR HR PR LR GR) as NR1. pose proof (IHT HT PT LT GT) as NT1.
+    pose proof (IHR HR PR LR) as NR1. pose proof (IHT HT PT LT) as NT1.
     assert (Hlk : is_abs (apT Sg P) = true -> rlacksD D l (nfR D (apR (bool_sub ps) R)) = true).
     { intros Ha. rewrite nf_rlacksD. exact (rlacksD_bs D ps l R (LP Ha)). }
     destruct (pres_bs Sg ps P Hps HP PP) as [->|[->|[(v & -> & Hvi & Hvb & Eb)|(v & -> & Hvi & Ev & Hv)]]].
@@ -475,16 +407,15 @@ Proof. intros D a T n H. destruct T; try contradiction; reflexivity. Qed.
    refuses, and [bind_prop_nf] decides the cut presence variables [Bool] ([occ_pres]),
    drops the entries ([nfT]) and binds.  The cut entries are the deepest that can go absent
    ([occ_ex a T = false]: nothing else holds [a]), they are absent under [Sg], and their
-   rests lack their labels at [D] ([ldT]).  The group premise [ngc] is what the normal form
-   cannot give: [nfT] does not enter the contents of a group. *)
+   rests lack their labels at [D] ([ldT], which reads the contents of tag groups too). *)
 Lemma pkg_bind_propE2 : forall (D : denv) Sg a T n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
-  af DT Sg T -> ldT D Sg T -> ngc Sg T -> ra T ->
+  af DT Sg T -> ldT D Sg T -> ra T ->
   occ_ex a T = false -> (forall p, In p (occ_pres a T) -> sT Sg p = typ_Bool) ->
   a `in` ftv_typ T -> teqD DT (sT Sg a) (apT Sg T) ->
   exists s D' n' S2, bind_propD D a T n = Some (s, D', n') /\ PkgD DT Sg n s D' n' S2.
 Proof.
-  intros D Sg a T n Hd Hs Hk Ha HT AT PT FT LT GT HRA Hex Hps Hin Heq.
+  intros D Sg a T n Hd Hs Hk Ha HT AT PT FT LT HRA Hex Hps Hin Heq.
   set (ps := occ_pres a T) in *.
   assert (Hne : sT Sg a <> typ_Unit /\ sT Sg a <> typ_Bool).
   { split; intros Hu; rewrite Hu in Heq; pose proof (teqD_thead _ _ _ Heq) as Hh;
@@ -520,7 +451,7 @@ Proof.
            | intros q Hq; exact (proj2 AT1 q (proj1 (nf_frv_sub D) T1 q Hq)) ]. }
   assert (PT2 : psA Sg T2) by exact (proj1 (psA_nf D Sg) T1 HT1 PT1).
   assert (FT2 : af DT Sg T2) by exact (proj1 (af_nf D Sg (proj2 Hk)) T1 HT1 PT1 FT1).
-  assert (Hna : na T2 = true) by exact (proj1 (na_nf D Sg ps Hps) T HT PT LT GT).
+  assert (Hna : na T2 = true) by exact (proj1 (na_nf D Sg ps Hps) T HT PT LT).
   assert (Hocc2 : a `notin` ftv_typ T2)
     by exact (proj1 (nf_noa D Sg a ps (proj1 Hne) (proj2 Hne) Hps) T HT PT LT Hex (incl_refl _)).
   assert (Hv : forall v, T2 <> typ_Var v).
@@ -540,9 +471,7 @@ Proof.
   - unfold bind_propD. rewrite H1, (bind_prop_nf_ra D a T n HRA).
     destruct (in_dec Atom.eq_dec a (occ_pres a T)) as [Hc|_]; [ contradiction | ].
     fold ps. rewrite Hchk. change (nfT D (apT (bool_sub ps) T)) with T2. rewrite E. reflexivity.
-  - refine (PkgD_comp DT Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgD_bs D Sg n ps Hd Hs Hk Hps) Pk _ _).
-    + intros x _. destruct (Hu1 x) as [Ex|Ex]; rewrite Ex; exact I.
-    + intros q _. rewrite Hu2. exact I.
+  - exact (PkgD_comp DT Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgD_bs D Sg n ps Hd Hs Hk Hps) Pk).
 Qed.
 
 (* ---- a row variable that is the tail of its own row ---- *)

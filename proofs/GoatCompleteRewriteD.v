@@ -21,10 +21,9 @@
 
    The walk over an absent front compares fields under the substitution and under the
    extension composed with the step, which differ at the rewritten row variable by a
-   [reqD].  That is a congruence of [teqD] under substitution ([ap_cong_onD]), and it
-   holds only where [teqD] is [teq] of normal forms: the contents of a tag group are
-   compared by plain [teq] (the unifier calls [unify_t] on them), so [ngT] excludes
-   them.
+   [reqD].  That is a congruence of [teqD] under substitution ([ap_cong_onD]); it holds
+   for every type of the fragment, tag groups included, since [teqD] normalizes their
+   contents.
 
    Axiom- and admit-free. *)
 
@@ -252,68 +251,55 @@ Qed.
 
 (* ---- congruence of [teqD] under a substitution ---- *)
 
-Fixpoint ngT (T : typ) : Prop :=
-  match T with
-  | typ_Arrow A B => ngT A /\ ngT B
-  | typ_Record R => ngR R
-  | typ_Grp _ _ => False
-  | _ => True
-  end
-with ngR (R : row) : Prop :=
-  match R with
-  | row_Empty | row_Var _ => True
-  | row_Ext _ T R' => ngT T /\ ngR R'
-  | row_Maybe _ P T R' => ngT P /\ ngT T /\ ngR R'
-  end.
-
 Lemma ap_cong_onD : forall D S S',
-  (forall T, pf T -> ngT T ->
+  (forall T, pf T ->
      (forall x, x `in` ftv_typ T -> teqD D (sT S x) (sT S' x)) ->
      (forall q, q `in` frv_typ T -> reqD D (sR S q) (sR S' q)) ->
      teqD D (apT S T) (apT S' T)) /\
-  (forall R, prf R -> ngR R ->
+  (forall R, prf R ->
      (forall x, x `in` ftv_row R -> teqD D (sT S x) (sT S' x)) ->
      (forall q, q `in` frv_row R -> reqD D (sR S q) (sR S' q)) ->
      reqD D (apR S R) (apR S' R)).
 Proof.
   intros D S S'. unfold apT, apR. apply typ_row_mutind; simpl; try (intros; contradiction).
-  - intros _ _ _ _. apply teqD_refl.
-  - intros _ _ _ _. apply teqD_refl.
-  - intros _ _ _ _. apply teqD_refl.
-  - intros _ _ _ _. apply teqD_refl.
-  - intros _ _ _ _. apply teqD_refl.
-  - intros A IHA B IHB [HA HB] [GA GB] Hx Hq. apply teqD_Arrow;
-      [ apply IHA; [ exact HA | exact GA | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ]
-      | apply IHB; [ exact HB | exact GB | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ] ].
-  - intros R IH HR GR Hx Hq. apply teqD_Record_reqD. exact (IH HR GR Hx Hq).
-  - intros a _ _ Hx Hq. apply Hx. fsetdec.
-  - intros _ _ _ _. apply reqD_refl.
-  - intros r _ _ Hx Hq. apply Hq. fsetdec.
-  - intros l T IHT R IHR [HT HR] [GT GR] Hx Hq. apply reqD_ext;
-      [ apply IHT; [ exact HT | exact GT | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ]
-      | apply IHR; [ exact HR | exact GR | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ] ].
-  - intros l P IHP T IHT R IHR [HP [HT HR]] [GP [GT GR]] Hx Hq. apply reqD_maybe;
-      [ apply IHP; [ exact HP | exact GP | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ]
-      | apply IHT; [ exact HT | exact GT | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ]
-      | apply IHR; [ exact HR | exact GR | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ] ].
+  - intros _ _ _. apply teqD_refl.
+  - intros _ _ _. apply teqD_refl.
+  - intros _ _ _. apply teqD_refl.
+  - intros _ _ _. apply teqD_refl.
+  - intros _ _ _. apply teqD_refl.
+  - intros A IHA B IHB [HA HB] Hx Hq. apply teqD_Arrow;
+      [ apply IHA; [ exact HA | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ]
+      | apply IHB; [ exact HB | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ] ].
+  - intros R IH HR Hx Hq. apply teqD_Record_reqD. exact (IH HR Hx Hq).
+  - intros a _ Hx Hq. apply Hx. fsetdec.
+  - intros w B IH [HB _] Hx Hq. apply teqD_Grp. exact (IH HB Hx Hq).
+  - intros _ _ _. apply reqD_refl.
+  - intros r _ Hx Hq. apply Hq. fsetdec.
+  - intros l T IHT R IHR [HT HR] Hx Hq. apply reqD_ext;
+      [ apply IHT; [ exact HT | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ]
+      | apply IHR; [ exact HR | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ] ].
+  - intros l P IHP T IHT R IHR [HP [HT HR]] Hx Hq. apply reqD_maybe;
+      [ apply IHP; [ exact HP | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ]
+      | apply IHT; [ exact HT | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ]
+      | apply IHR; [ exact HR | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ] ].
 Qed.
 
-Lemma ap_factorD : forall D Sg S2 s T, pf T -> ngT T ->
+Lemma ap_factorD : forall D Sg S2 s T, pf T ->
   (forall x, x `in` ftv_typ T -> teqD D (sT Sg x) (apT S2 (sT s x))) ->
   (forall q, q `in` frv_typ T -> reqD D (sR Sg q) (apR S2 (sR s q))) ->
   teqD D (apT Sg T) (apT S2 (apT s T)).
 Proof.
-  intros D Sg S2 s T HT GT Hx Hq. rewrite apT_comp.
-  exact (proj1 (ap_cong_onD D Sg (scomp S2 s)) T HT GT Hx Hq).
+  intros D Sg S2 s T HT Hx Hq. rewrite apT_comp.
+  exact (proj1 (ap_cong_onD D Sg (scomp S2 s)) T HT Hx Hq).
 Qed.
 
-Lemma ap_factor_rowD : forall D Sg S2 s R, prf R -> ngR R ->
+Lemma ap_factor_rowD : forall D Sg S2 s R, prf R ->
   (forall x, x `in` ftv_row R -> teqD D (sT Sg x) (apT S2 (sT s x))) ->
   (forall q, q `in` frv_row R -> reqD D (sR Sg q) (apR S2 (sR s q))) ->
   reqD D (apR Sg R) (apR S2 (apR s R)).
 Proof.
-  intros D Sg S2 s R HR GR Hx Hq. rewrite apR_comp.
-  exact (proj2 (ap_cong_onD D Sg (scomp S2 s)) R HR GR Hx Hq).
+  intros D Sg S2 s R HR Hx Hq. rewrite apR_comp.
+  exact (proj2 (ap_cong_onD D Sg (scomp S2 s)) R HR Hx Hq).
 Qed.
 
 (* ---- an absent front ---- *)
@@ -412,7 +398,7 @@ Theorem rewrite_row_specAD : forall l av R D n D1 Sg T0,
   AbsD D1 l T0 (nfR D1 (apR Sg R)) ->
   (forall r, r `in` frv_row R -> rk_lacks (drk D r) l = false -> sat D1 (rk_sort (drk D r)) T0) ->
   (forall E F, Bnd E F Sg -> (forall x, x `in` ftv_typ T0 -> E x) /\ (forall q, q `in` frv_typ T0 -> F q)) ->
-  prf R -> ngR R ->
+  prf R ->
   forall P' T' R' s0 D0 n1, rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) ->
   exists S2, KR D0 D1 S2 /\ n <= n1 /\ DOk D0 n1 /\
     (forall x, old n x -> teq (sT Sg x) (apT S2 (sT s0 x))) /\
@@ -420,7 +406,7 @@ Theorem rewrite_row_specAD : forall l av R D n D1 Sg T0,
     reqD D1 (apR Sg R) (row_Maybe l (apT S2 P') (apT S2 T') (apR S2 R')) /\ Cov Sg S2.
 Proof.
   intros l av R. induction R as [ | r | l' T' R IHR | l' P1 T' R IHR ];
-    intros D n D1 Sg T0 Hd HK Hx Hq HA HF HT0 HR GR P' T1 R' s0 D0 n1 E.
+    intros D n D1 Sg T0 Hd HK Hx Hq HA HF HT0 HR P' T1 R' s0 D0 n1 E.
   - cbn [rewrite_row] in E. inversion E; subst P' T1 R' s0 D0 n1. clear E.
     set (S2 := supd Sg (ea n) T0).
     assert (Hea : D (ea n) = k_Any) by exact (DOk_ea D n n Hd (le_n n)).
@@ -489,17 +475,17 @@ Proof.
       destruct (rewrite_row l av D R n) as [[[[[[P0 T1'] R3] s] D2] n2] | ] eqn:E1;
         [ | discriminate ].
       inversion E; subst P' T1 R' s0 D0 n1. clear E.
-      destruct HR as [HT HR']. destruct GR as [GT GR'].
+      destruct HR as [HT HR'].
       cbn [apR ap_row] in HA. rewrite nfR_ext in HA.
       pose proof (AbsD_ext _ _ _ _ _ _ (not_eq_sym Ell) HA) as Hs.
       destruct (IHR D n D1 Sg T0 Hd HK
                   (fun x Hx' => Hx x ltac:(simpl; fsetdec)) (fun q Hq' => Hq q ltac:(simpl; fsetdec))
-                  Hs (fun r Hr => HF r ltac:(simpl; fsetdec)) HT0 HR' GR' P0 T1' R3 s D2 n2 E1)
+                  Hs (fun r Hr => HF r ltac:(simpl; fsetdec)) HT0 HR' P0 T1' R3 s D2 n2 E1)
         as (S2 & HK2 & Hn & Hd2 & Hf1 & Hf2 & Hinv & HCov).
       exists S2. fin5; try assumption.
       cbn [apR ap_row]. eapply reqD_trans.
       { apply reqD_ext; [ | exact Hinv ].
-        apply (ap_factorD D1 Sg S2 s T' HT GT);
+        apply (ap_factorD D1 Sg S2 s T' HT);
           [ intros x Hx'; apply teq_teqD; apply Hf1; apply Hx; simpl; fsetdec
           | intros q Hq'; apply Hf2; apply Hq; simpl; fsetdec ]. }
       apply req_reqD. apply req_sym. apply req_swap_em. exact Ell.
@@ -513,20 +499,20 @@ Proof.
       destruct (rewrite_row l av D R n) as [[[[[[P0 T1'] R3] s] D2] n2] | ] eqn:E1;
         [ | discriminate ].
       inversion E; subst P' T1 R' s0 D0 n1. clear E.
-      destruct HR as [HP [HT HR']]. destruct GR as [GP [GT GR']].
+      destruct HR as [HP [HT HR']].
       cbn [apR ap_row] in HA.
       pose proof (AbsD_maybe_nf _ _ _ _ _ _ _ (not_eq_sym Ell) HA) as Hs.
       destruct (IHR D n D1 Sg T0 Hd HK
                   (fun x Hx' => Hx x ltac:(simpl; fsetdec)) (fun q Hq' => Hq q ltac:(simpl; fsetdec))
-                  Hs (fun r Hr => HF r ltac:(simpl; fsetdec)) HT0 HR' GR' P0 T1' R3 s D2 n2 E1)
+                  Hs (fun r Hr => HF r ltac:(simpl; fsetdec)) HT0 HR' P0 T1' R3 s D2 n2 E1)
         as (S2 & HK2 & Hn & Hd2 & Hf1 & Hf2 & Hinv & HCov).
       exists S2. fin5; try assumption.
       cbn [apR ap_row]. eapply reqD_trans.
       { apply reqD_maybe; [ | | exact Hinv ].
-        - apply (ap_factorD D1 Sg S2 s P1 HP GP);
+        - apply (ap_factorD D1 Sg S2 s P1 HP);
             [ intros x Hx'; apply teq_teqD; apply Hf1; apply Hx; simpl; fsetdec
             | intros q Hq'; apply Hf2; apply Hq; simpl; fsetdec ].
-        - apply (ap_factorD D1 Sg S2 s T' HT GT);
+        - apply (ap_factorD D1 Sg S2 s T' HT);
             [ intros x Hx'; apply teq_teqD; apply Hf1; apply Hx; simpl; fsetdec
             | intros q Hq'; apply Hf2; apply Hq; simpl; fsetdec ]. }
       apply req_reqD. apply req_sym. apply req_swap_mm. exact Ell.
@@ -539,7 +525,7 @@ Corollary rewrite_row_frontAD : forall l av R D n D1 Sg T0 R0,
   reqD D1 (apR Sg R) (row_Maybe l typ_Bool T0 R0) ->
   (forall r, r `in` frv_row R -> rk_lacks (drk D r) l = false -> sat D1 (rk_sort (drk D r)) T0) ->
   (forall E F, Bnd E F Sg -> (forall x, x `in` ftv_typ T0 -> E x) /\ (forall q, q `in` frv_typ T0 -> F q)) ->
-  prf R -> ngR R ->
+  prf R ->
   forall P' T' R' s0 D0 n1, rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) ->
   exists S2, KR D0 D1 S2 /\ n <= n1 /\ DOk D0 n1 /\
     (forall x, old n x -> teq (sT Sg x) (apT S2 (sT s0 x))) /\
@@ -547,8 +533,8 @@ Corollary rewrite_row_frontAD : forall l av R D n D1 Sg T0 R0,
     reqD D1 (apR S2 R') R0 /\
     ((teq (apT S2 P') typ_Bool /\ teqD D1 (apT S2 T') T0) \/ is_abs (apT S2 P') = true) /\ Cov Sg S2.
 Proof.
-  intros l av R D n D1 Sg T0 R0 Hd HK Hx Hq Hreq HF HT0 HR GR P' T' R' s0 D0 n1 E.
-  destruct (rewrite_row_specAD l av R D n D1 Sg T0 Hd HK Hx Hq (AbsD_of_reqD _ _ _ _ _ Hreq) HF HT0 HR GR
+  intros l av R D n D1 Sg T0 R0 Hd HK Hx Hq Hreq HF HT0 HR P' T' R' s0 D0 n1 E.
+  destruct (rewrite_row_specAD l av R D n D1 Sg T0 Hd HK Hx Hq (AbsD_of_reqD _ _ _ _ _ Hreq) HF HT0 HR
               P' T' R' s0 D0 n1 E)
     as (S2 & HK2 & Hn & Hd2 & Hf1 & Hf2 & Hinv & HCov).
   destruct (reqD_maybe_inv _ _ _ _ _ _ _ _ (reqD_trans _ _ _ _ (reqD_sym _ _ _ Hinv) Hreq)) as [Hr Hc].
