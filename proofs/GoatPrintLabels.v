@@ -16,6 +16,9 @@ Require Import Goat.GoatPrintInd.
 Open Scope string_scope.
 Open Scope list_scope.
 
+Section HostGen.
+Context {HS : HostSig}.
+
 Definition occs (ts : list tree) : list string := flat_map label_occurrences ts.
 
 Definition lo_head (r : rule) (cs : list tree) : list string :=
@@ -46,10 +49,15 @@ Proof. intros a b. unfold occs. apply flat_map_app. Qed.
 Arguments occs : simpl never.
 Arguments label_occurrences : simpl never.
 
+End HostGen.
+
 Ltac occ_simp :=
   (try unfold ident, sym);
   repeat (progress rewrite ?lo_node, ?lo_leaf, ?occs_nil, ?occs_cons, ?occs_app);
   cbn [lo_head app]; rewrite ?List.app_nil_l, ?List.app_nil_r.
+
+Section HostGen.
+Context {HS : HostSig}.
 
 Lemma occs_as_binop : forall e b, occs (as_binop e b) = occs b.
 Proof.
@@ -94,6 +102,20 @@ Proof.
     occ_simp; rewrite (He G P), (IH G P Hall), List.map_app; reflexivity.
 Qed.
 
+Lemma occs_params : forall Ps, occs (more_params Ps) = [].
+Proof.
+  induction Ps as [| P Ps IH]; [ reflexivity | ].
+  cbn [more_params]. unfold ty_tree. occ_simp. rewrite IH. reflexivity.
+Qed.
+
+Lemma occs_host_decl : forall x T, label_occurrences (host_decl_semi x T) = [].
+Proof.
+  intros x T. unfold host_decl_semi, foreign_tree, string_name_tree, fn_tree, ty_tree.
+  occ_simp. cbn [lo_head].
+  destruct (sig_params T) as [| Q Qs]; occ_simp; try reflexivity.
+  exact (occs_params Qs).
+Qed.
+
 Lemma occs_block :
   (forall e G P, occs (block G P e) = List.map lname (lbls G P e)) /\
   (forall fs, (forall G P, occs (field_trees G P fs) = List.map lname (lbls_fields G P fs)
@@ -122,11 +144,16 @@ Proof.
     destruct (block_app_cases G P f a) as [(-> & E) | (_ & E)]; rewrite E; rewrite occs_app, Hc.
     + unfold call_unit_tree. occ_simp. cbn [lbls List.map]. rewrite ?List.app_nil_r. reflexivity.
     + unfold call_tree. occ_simp. rewrite IHa. reflexivity.
-  - intros v IHv b IHb G P. cbn [block lbls]. unfold decl_tree, decl_named.
-    rewrite List.map_app. occ_simp.
-    rewrite IHb.
-    destruct v; cbn [as_value]; first
-      [ unfold paren_kids; occ_simp; try rewrite IHv; reflexivity | rewrite IHv; reflexivity ].
+  - intros v IHv b IHb G P. cbn [block lbls].
+    destruct (fvarf_or_not v) as [[y ->] | Hnf].
+    + unfold let_tree. destruct (host_at P) as [[? T] |].
+      * rewrite occs_cons, occs_host_decl, List.map_app, IHb. reflexivity.
+      * unfold decl_tree, decl_named. rewrite List.map_app. occ_simp. rewrite IHb. reflexivity.
+    + rewrite (let_tree_plain P v _ Hnf). unfold decl_tree, decl_named.
+      rewrite List.map_app. occ_simp.
+      rewrite IHb.
+      destruct v; cbn [as_value]; first
+        [ unfold paren_kids; occ_simp; try rewrite IHv; reflexivity | rewrite IHv; reflexivity ].
   - intros fs [IHfs IHmem] b IHb G P. cbn [block lbls].
     rewrite occs_app, List.map_app, (IHmem _ _ 0), IHb. reflexivity.
   - intros fs [IH _] G P. cbn [block lbls]. occ_simp.
@@ -234,3 +261,5 @@ Proof.
   intros D e. unfold labels, print_tree. f_equal.
   occ_simp. rewrite occs_print_decls, (proj1 occs_block e [] 0). reflexivity.
 Qed.
+
+End HostGen.

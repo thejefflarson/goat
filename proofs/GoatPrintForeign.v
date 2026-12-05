@@ -25,44 +25,6 @@ Open Scope list_scope.
 
 (* ---- the clause ---- *)
 
-Definition boundary_word (T : typ) : string :=
-  match T with
-  | typ_Float => "Number"
-  | typ_Int => "Int"
-  | typ_Bool => "Bool"
-  | typ_Unit => "Unit"
-  | typ_String => "String"
-  | _ => ""
-  end.
-
-Definition ty_tree (T : typ) : tree := Node R_type_name [Leaf (TName (boundary_word T))].
-
-(* The parameters of a curried arrow, and its result. *)
-Fixpoint sig_params (T : typ) : list typ :=
-  match T with typ_Arrow P R => P :: sig_params R | _ => [] end.
-
-Fixpoint sig_result (T : typ) : typ :=
-  match T with typ_Arrow _ R => sig_result R | _ => T end.
-
-Fixpoint more_params (Ps : list typ) : list tree :=
-  match Ps with
-  | [] => []
-  | P :: rest => sym "," :: ty_tree P :: more_params rest
-  end.
-
-Definition fn_tree (T : typ) : tree :=
-  Node R_fn_type
-    match sig_params T with
-    | P :: Ps => sym "(" :: ty_tree P :: more_params Ps ++ [sym ")"; sym "->"; ty_tree (sig_result T)]
-    | [] => []
-    end.
-
-Definition string_name_tree : tree := Node R_foreign_name [Node R_string [Leaf TStr]].
-
-Definition foreign_tree (T : typ) : tree :=
-  Node R_foreign_decl
-    [Node R_foreign_kw [Leaf (TName "foreign")]; string_name_tree; string_name_tree; fn_tree T].
-
 Definition host_decl_tree (x : string) (T : typ) : tree :=
   Node R_declaration [ident x; sym "="; foreign_tree T].
 
@@ -171,6 +133,14 @@ Proof.
   intros x T r H Hr. unfold host_decl_tree, foreign_tree, string_name_tree.
   rewrite flat_node. flat_simp.
   pok ltac:(first [ exact (fn_parse T _ H) | exact (notsemi_fail _ Hr) ]).
+Qed.
+
+Lemma decl_foreign_semi_parse : forall x T r, host_ty T ->
+  peg (E_rule R_declaration) (flat (host_decl_semi x T) ++ r) (Ok [host_decl_semi x T] r).
+Proof.
+  intros x T r H. unfold host_decl_semi, foreign_tree, string_name_tree.
+  rewrite flat_node. flat_simp.
+  pok ltac:(first [ exact (fn_parse T _ H) ]).
 Qed.
 
 (* ---- the declaration denotes the entry ---- *)

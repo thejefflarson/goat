@@ -19,6 +19,9 @@ Require Import Goat.GoatPrintArm.
 Open Scope string_scope.
 Open Scope list_scope.
 
+Section HostGen.
+Context {HS : HostSig}.
+
 (* ---- a tag's payload: the arguments of a call ---- *)
 
 Lemma stopE_slot_args : forall G P fs r,
@@ -238,3 +241,4 @@ Proof.
       | (eapply Ha; constructor) ]).
 Qed.
 
+End HostGen.

@@ -11,7 +11,9 @@
      its slot codes, parameters in the order written), and the names are
      distinct;
    - [tags_in D e]: every tag [e] builds or matches is a group of [D];
-   - [scoped [] 0 e]: [e] is closed (no free variable, every bound index has a
+   - [scoped [] 0 e]: [e] is closed (no free variable but the value of a foreign
+     binding, which the host-signature oracle of GoatPrint.v names and the
+     default oracle does not, every bound index has a
      binder), a tag it builds has a payload of slots labelled by position, and
      each arm of a match binds the slots of its payload and does not use the
      payload otherwise;
@@ -70,10 +72,10 @@ Proof.
   reflexivity.
 Qed.
 
-Lemma declared_print : forall D e,
+Lemma declared_print : forall `{HS : HostSig} D e,
   Forall WfGroup D -> declared_groups (print_tree D e) = D.
 Proof.
-  intros D e Hwf. unfold declared_groups, print_tree, print_decls.
+  intros HS D e Hwf. unfold declared_groups, print_tree, print_decls.
   rewrite List.flat_map_app. cbn [List.flat_map group_of decl_entries app]. rewrite List.app_nil_r.
   induction Hwf as [| w D Hw Hrest IH]; [ reflexivity | ].
   cbn [List.map List.flat_map]. rewrite (group_of_print w Hw). cbn [app]. f_equal. exact IH.
@@ -98,7 +100,7 @@ Proof.
 Qed.
 
 (* T3 *)
-Theorem print_parse_roundtrip : forall var_of D e,
+Theorem print_parse_roundtrip : forall `{HS : HostSig} var_of D e,
   names_distinct var_of ->
   WfTable D ->
   tags_in D e ->
@@ -110,7 +112,7 @@ Theorem print_parse_roundtrip : forall var_of D e,
     Den_goat var_of [] t e /\
     declared_groups t = D.
 Proof.
-  intros var_of D e Hdistinct Hwft Htags Hstart Hscoped Hinterned.
+  intros HS var_of D e Hdistinct Hwft Htags Hstart Hscoped Hinterned.
   destruct Hwft as [Hwf Hnd]. assert (Hwft : WfTable D) by exact (conj Hwf Hnd).
   set (t := print_tree D e).
   assert (Hparse : peg (E_rule R_goat) (print D e) (Ok [t] []))
@@ -124,7 +126,7 @@ Proof.
     by (intros w tg Hin Htg; exact (lookup_cn D w tg Hwft Hin Htg)).
   assert (Hexpr0 : @Den (mk_tags (tab D)) var_of (labels t)
                      (Node R_expr (block [] 0 e)) (inst var_of [] 0 e))
-    by exact (proj1 (proj1 (@print_den (mk_tags (tab D)) CL var_of (labels t) Hdistinct D HT)
+    by exact (proj1 (proj1 (@print_den (mk_tags (tab D)) CL HS var_of (labels t) Hdistinct D HT)
                        e [] 0 (fun L m H => ltac:(discriminate H)) Hscoped Htags Hlabels)).
   assert (Hinst : inst var_of [] 0 e = e)
     by exact (proj1 (inst_closed var_of) e [] 0 Hscoped).

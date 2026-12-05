@@ -15,6 +15,9 @@ Require Import Goat.GoatPrintInst.
 Open Scope string_scope.
 Open Scope list_scope.
 
+Section HostGen.
+Context {HS : HostSig}.
+
 Local Hint Extern 1 (_ `notin` _) => fsetdec : core.
 
 Local Ltac cl_simp :=
@@ -193,3 +196,5 @@ Proof.
   rewrite (proj1 (inst_unused var_of) (arm_inner m b) G m P Hun).
   rewrite (inst_wrap var_of m 0 b G P Hch). reflexivity.
 Qed.
+
+End HostGen.
