@@ -98,6 +98,7 @@ GoatPegExec.v
 GoatExample.v
 GoatTagExample.v
 GoatLoopExample.v
+GoatHostExample.v
 GoatBlockExample.v
 GoatGroupExample.v
 GoatListExample.v

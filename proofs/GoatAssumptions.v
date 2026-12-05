@@ -38,6 +38,9 @@ Print Assumptions print_parse_roundtrip.
 Print Assumptions progress.
 Print Assumptions preservation.
 Print Assumptions soundness.
+Print Assumptions progress_host.
+Print Assumptions preservation_host.
+Print Assumptions soundness_host.
 Print Assumptions infer_closed_sound.
 Print Assumptions erase_step.
 Print Assumptions erase_traps.

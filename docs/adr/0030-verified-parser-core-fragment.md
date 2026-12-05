@@ -152,8 +152,11 @@ unary minus, statement sequencing with `;`).
 
 The core fragment is now the whole grammar except `foreign` declarations and the
 structured type syntax (`foreign_kw`, `foreign_decl`, `foreign_name`, `fn_type`,
-`list_type`, `record_type`, `field_type`), which wait for phase 6b of #435: the
-calculus has no foreign constant. The amendments above
+`list_type`, `record_type`, `field_type`). They waited for phase 6b of #435, a
+foreign constant in the calculus, which has landed (a context entry at a curried
+arrow over the boundary types and one step rule, `proofs/README.md`, "Loops and
+foreign calls"); reading them in `Den` and printing them is the remaining work,
+so they stay outside the fragment until it lands. The amendments above
 list what each stage added; this one records the final claim.
 
 - **T1 is a dichotomy over text.** For a source that `lex` turns into a token
