@@ -21,7 +21,7 @@ turtle.**
   canvas, game engines, visual/audio tools. Elm-style `init`/`update`/`draw`
   plus hot reload with state preserved = live coding.
 - **Language levels.** Kids: turtle, structural records/variants, prelude.
-  Artists: canvas/audio APIs. Host authors: WIT, FFI, named types. Same
+  Artists: canvas/audio APIs. Host authors: WIT and FFI. Same
   language; hosts choose the level.
 - **Size target: Lua-scale** (tens of thousands of lines), not Roc-scale. Stay
   narrow: one IR, two backends (wasm and native), one host model.
@@ -121,9 +121,9 @@ turtle.**
 - **Kid-facing names are plain words** (Pyret/Logo/Scratch heritage), not CS
   jargon. See the prelude table in Phase 8.
 - **List indexing is 1-based** (`item(xs, 1)` is the first item).
-- **Named types are an advanced tier, not required.** Kids never write type
-  declarations. Named types come later for teachers/library authors (see
-  "Later").
+- **No named types.** Kids never write type declarations, and there is no
+  advanced tier of them either (owner, 2026-12-05). Tag declarations are the
+  only data declarations.
 
 ## Known limitation (documented, not fixed yet)
 
@@ -147,8 +147,8 @@ use2(getx)                                    # ERROR (row mismatch)
 Works: binding the record with `=` and referring to it directly; passing the
 generic function once per type (`use(id, id)`); single-typed interfaces
 (`draw(shape)`), which is the common case. Mitigation now: a targeted error
-message (Phase 0). Possible fixes later: polymorphic fields on named types, or
-rank-2 intersection inference (see "Later").
+message (Phase 0). Possible fix later: rank-2 intersection inference (see
+"Later").
 
 **Infinite record type through pure-extension spread.** An unannotated function
 that recurses by spreading a field it never reads is an infinite record type and
@@ -623,7 +623,7 @@ Browsers don't run components natively (they need `jco`), so the browser host
 keeps core modules; other hosts get components. The v1 design below is the
 stepping stone: keep it compatible with WIT's types.
 
-- **Who writes it:** prelude/library authors only (same tier as named types).
+- **Who writes it:** prelude/library authors only.
   Kids call `forward(100)`; they never declare foreign functions. The app
   ships a fixed set of host functions, so user code can't reach arbitrary
   native APIs — good for sandboxing and App Store review.
@@ -830,12 +830,6 @@ Espruino. None are statically typed and GC-free.
   direct `foreign "c"` calls, and SIMD once a flat `Float` array exists.
 
 - **Module loader** replacing `include_str!` for the prelude and user files.
-- **Named types (advanced tier).** For teachers and library authors; kids
-  consume them, never write them. Enables polymorphic fields
-  (`forall` in a field type, OCaml-style — fixes the known limitation without
-  annotations in function code), nominal protection against tag typos, and
-  later user-defined operators keyed on names. Possible kid-readable syntax:
-  `shape = kinds do circle(r)  square(side) done`.
 - **Rank-2 intersection inference (experiment, behind a flag).** Fixes the
   known limitation with no annotations: a parameter whose uses conflict gets
   an intersection type; mono compiles an intersection-typed parameter as one
