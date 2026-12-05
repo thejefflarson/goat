@@ -12,16 +12,16 @@ Require Import Goat.GoatHeld.
 Require Import Goat.GoatInferSub.
 Require Import Goat.GoatInferW.
 
-Fixpoint host_ctx_from (k : nat) (Ts : list typ) : ctx :=
+Fixpoint host_env_from (k : nat) (Ts : list typ) : ctx :=
   match Ts with
   | nil => nil
-  | T :: rest => (oa k ~ sch_mono T) ++ host_ctx_from (S k) rest
+  | T :: rest => (oa k ~ sch_mono T) ++ host_env_from (S k) rest
   end.
 
-Definition host_ctx (Ts : list typ) : ctx := host_ctx_from 0 Ts.
+Definition host_env (Ts : list typ) : ctx := host_env_from 0 Ts.
 
 Definition infer_closed_host (fuel : nat) (Ts : list typ) (e : exp) : option (denv * typ) :=
-  match infer fuel d_any (host_ctx Ts) e 0 with
+  match infer fuel d_any (host_env Ts) e 0 with
   | None => None
   | Some (_, D, T, n, _, H) =>
       match dis_top fuel D H n with
@@ -34,7 +34,7 @@ Definition infer_closed_host (fuel : nat) (Ts : list typ) (e : exp) : option (de
 Lemma infer_closed_host_nil : forall fuel e,
   infer_closed_host fuel nil e = infer_closed_env fuel e.
 Proof.
-  intros fuel e. unfold infer_closed_host, infer_closed_env, infer_closed_elab, host_ctx.
+  intros fuel e. unfold infer_closed_host, infer_closed_env, infer_closed_elab, host_env.
   simpl. destruct (infer fuel d_any nil e 0) as [[[[[[s D] T] n] e'] H]|]; [ | reflexivity ].
   destruct (dis_top fuel D H n) as [[[d D'] n']|]; reflexivity.
 Qed.
