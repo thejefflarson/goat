@@ -19,6 +19,7 @@ Require Import Goat.GoatPrintArm.
 Require Import Goat.GoatPrintTag.
 Require Import Goat.GoatPrintSlot.
 Require Import Goat.GoatPrintInd.
+Require Import Goat.GoatPrintForeign.
 Open Scope string_scope.
 Open Scope list_scope.
 
@@ -36,7 +37,7 @@ Class TableOf `{TT : TagTable} (D : list gdecl) : Prop :=
 Set Default Proof Using "All".
 
 Section PrintDen.
-Context {TT : TagTable} {CL : CleanTags}.
+Context {TT : TagTable} {CL : CleanTags} {HS : HostSig}.
 
 (* ---- the label table ---- *)
 
@@ -253,6 +254,8 @@ Proof.
     rewrite Hx. apply clean_nm.
   - destruct b; cbn in H; discriminate H.
   - destruct e2; cbn in H; destruct (app_single_tree _ _ _ H) as [_ Ht]; discriminate Ht.
+  - injection H as H1 H2. destruct (let_tree_decl P e1 (block G P e1)) as [cs Hc].
+    rewrite Hc in H1. discriminate H1.
   - contradiction.
   - destruct (proj_level G P e1) eqn:EL.
     +
@@ -382,6 +385,13 @@ Proof.
           | exact (block_con_not_fn _ _ _ _ _ _ Hc) ].
 Qed.
 
+Lemma let_not_fn : forall G P v, is_fn_decl (let_tree P v (block G P v)) = false.
+Proof.
+  intros G P v. destruct (fvarf_or_not v) as [[y ->] | Hnf].
+  - unfold let_tree. destruct (host_at P) as [[? ?] |]; [ reflexivity | exact (value_not_fn G P _) ].
+  - rewrite (let_tree_plain P v _ Hnf). exact (value_not_fn G P v).
+Qed.
+
 (* A printed block that is not a group does not open with a function
    declaration, so a group's members are the whole of their run. *)
 Lemma head_as_operand : forall var_of f b,
@@ -409,7 +419,7 @@ Proof.
   intros var_of e. induction e; intros G P; try exact I; try reflexivity.
   - destruct e; reflexivity.
   - destruct e2; cbn [block]; (apply run_names_app; [ exact (head_callee_of var_of G P e1 (IHe1 G P)) | reflexivity ]).
-  - cbn [block fn_run_names]. rewrite (fn_decl_name_nonfn _ (value_not_fn G P e1)). reflexivity.
+  - cbn [block fn_run_names]. rewrite (fn_decl_name_nonfn _ (let_not_fn G P e1)). reflexivity.
   - cbn [block]. destruct (proj_level G P e) eqn:E; [ reflexivity | ].
     apply run_names_app; [ exact (head_as_operand var_of e _ (IHe G P)) | reflexivity ].
   - destruct e3; reflexivity.
@@ -741,14 +751,23 @@ Proof.
     rewrite <- E. apply den_pack. rewrite E. exact Hchain.
   - (* binding *)
     intros v IHv b IHb G P HG (Hv & Hb & Hnr) [Htv Htb] Hl.
-    destruct (IHv G P HG Hv Htv (labelsok_app_l _ _ _ Hl)) as [Hev [_ [Hmv _]]].
     destruct (IHb G (S P) (gok_S G P HG) Hb Htb (labelsok_app_r _ _ _ Hl)) as [_ [Hbb _]].
-    assert (Hval : Den_math var_of tbl (as_value v (block G P v)) (inst var_of G P v)).
-    { destruct v; cbn [as_value];
-        first [ (apply DM_chain; apply den_chain_paren; exact Hev) | exact (Hmv I) ]. }
-    assert (Hdecl : Den_decl var_of tbl
-                      (decl_tree P (as_value v (block G P v))) (nm P) (inst var_of G P v)).
-    { apply DD_semi. apply D_value. exact Hval. }
+    assert (Hdecl : Den_decl var_of tbl (let_tree P v (block G P v)) (nm P) (inst var_of G P v)).
+    { destruct (fvarf_or_not v) as [[y ->] | Hnf].
+      - destruct (let_val_host G P y Hv) as (T & Hh).
+        rewrite (let_tree_host P y T _ Hh).
+        destruct (foreign_den tbl T (host_at_ty _ _ _ Hh)) as (fc & Hf & Hfc).
+        destruct Hdist as (_ & _ & _ & Hhost).
+        destruct (Hhost P y T Hh) as (Hy & _).
+        unfold host_decl_semi. rewrite Hf. cbn [inst inst_rec]. rewrite Hy.
+        exact (DD_foreign_semi var_of tbl (nm P) fc T Hfc).
+      - rewrite (let_tree_plain P v _ Hnf).
+        destruct (IHv G P HG (let_val_plain G P v Hnf Hv) Htv (labelsok_app_l _ _ _ Hl))
+          as [Hev [_ [Hmv _]]].
+        assert (Hval : Den_math var_of tbl (as_value v (block G P v)) (inst var_of G P v)).
+        { destruct v; cbn [as_value];
+            first [ (apply DM_chain; apply den_chain_paren; exact Hev) | exact (Hmv I) ]. }
+        apply DD_semi. apply D_value. exact Hval. }
     assert (Hlet : inst var_of G P (e_let v b)
                    = e_let (inst var_of G P v)
                            (close_exp (var_of (nm P)) (inst var_of G (S P) b))).
@@ -756,7 +775,7 @@ Proof.
       rewrite (close_inst_exp var_of G P b Hdist (gok_none G P HG) Hb). reflexivity. }
     assert (Hblk : BlkG var_of tbl (block G P (e_let v b)) (inst var_of G P (e_let v b))).
     { rewrite Hlet. cbn [block]. intros ctx fin.
-      eapply DK_value; [ exact Hdecl | apply value_not_fn | exact (Hbb Hnr _ _) ]. }
+      eapply DK_value; [ exact Hdecl | apply let_not_fn | exact (Hbb Hnr _ _) ]. }
     refine (conj (D_expr_g _ _ _ _ Hblk) (conj (fun _ => Hblk) (conj _ _)));
       intros Hn; destruct Hn.
   - (* recursive group *)

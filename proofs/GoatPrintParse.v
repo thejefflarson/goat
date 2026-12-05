@@ -16,8 +16,12 @@ Require Import Goat.GoatPrintBlock.
 Require Import Goat.GoatPrintTag.
 Require Import Goat.GoatPrintArm.
 Require Import Goat.GoatPrintInd.
+Require Import Goat.GoatPrintForeign.
 Open Scope string_scope.
 Open Scope list_scope.
+
+Section HostGen.
+Context {HS : HostSig}.
 
 Lemma chain_prim : forall H, PrimOK H -> Chain H.
 Proof.
@@ -59,7 +63,7 @@ Proof. intros P kv rest Hc. exact (decl_named_parses (nm P) kv rest Hc). Qed.
    of the body. *)
 Fixpoint decls (G : Grp) (P : nat) (e : exp) {struct e} : list tree :=
   match e with
-  | e_let v b => decl_tree P (as_value v (block G P v)) :: decls G (S P) b
+  | e_let v b => let_tree P v (block G P v) :: decls G (S P) b
   | e_letrec fs b =>
       member_trees ((P, flen fs) :: G) P 0 fs ++ decls ((P, flen fs) :: G) (S P) b
   | _ => []
@@ -281,9 +285,15 @@ Proof.
     destruct (IHb G (S n) Hb) as [Hfin [Hch Hstar]].
     split; [ exact Hfin | split; [ exact Hch | ] ].
     intros r Hr. cbn [decls fin]. rewrite flats_cons, <- app_assoc.
-    eapply peg_star_cons;
-      [ apply decl_parses; exact (value_fin _ _ _ (IHv G n Hv))
-      | exact (Hstar r Hr) | reflexivity ].
+    destruct (fvarf_or_not v) as [[y ->] | Hnf].
+    + destruct (let_val_host G n y Hv) as (T & Hh). rewrite (let_tree_host n y T _ Hh).
+      eapply peg_star_cons;
+        [ apply decl_foreign_semi_parse; exact (host_at_ty _ _ _ Hh)
+        | exact (Hstar r Hr) | reflexivity ].
+    + rewrite (let_tree_plain n v _ Hnf).
+      eapply peg_star_cons;
+        [ apply decl_parses; exact (value_fin _ _ _ (IHv G n (let_val_plain G n v Hnf Hv)))
+        | exact (Hstar r Hr) | reflexivity ].
   - (* recursive group *)
     intros fs [IHfs IHgrp] b IHb G n [Hlen [Hgrp [Hb Hnr]]].
     apply blk_letrec; [ exact (IHgrp _ _ 0 Hgrp) | exact (IHb _ _ Hb) ].
@@ -372,3 +382,5 @@ Proof.
       rewrite (arm_body_block (S m) 0 b G (S n) (ltac:(lia)) Hch).
       exact (expr_parses _ _ _ (IHc (S m) G _ (scoped_inner (S m) 0 b G (S n) Hch Hs))).
 Qed.
+
+End HostGen.

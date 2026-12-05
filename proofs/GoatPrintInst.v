@@ -16,6 +16,9 @@ Require Import Goat.GoatPrintArm.
 Open Scope string_scope.
 Open Scope list_scope.
 
+Section HostGen.
+Context {HS : HostSig}.
+
 (* [k] binders of the term itself stay bound; the [D] enclosing ones read as
    names. A group's binder, entered at [k + D], joins [G]. *)
 Fixpoint inst_rec (var_of : string -> termvar) (G : Grp) (k D : nat) (e : exp) {struct e} : exp :=
@@ -153,7 +156,7 @@ Lemma close_inst_projb : forall var_of, names_distinct var_of -> forall D i l G 
   close_exp_rec k (var_of (nm D)) (inst_rec var_of G k (S D) (e_proj (e_fvar_b i) l))
   = inst_rec var_of G (S k) D (e_proj (e_fvar_b i) l).
 Proof.
-  intros var_of (Hnm & Hgm & Hdis) D i l G k HD Hi.
+  intros var_of (Hnm & Hgm & Hdis & Hhost) D i l G k HD Hi.
   cbn [inst_rec]. destruct (Nat.ltb i k) eqn:Hik.
   - assert (Hlt : Nat.ltb i (S k) = true)
       by (apply Nat.ltb_lt; apply Nat.ltb_lt in Hik; lia).
@@ -188,7 +191,7 @@ Lemma close_inst : forall var_of, names_distinct var_of -> forall D,
      close_arms_rec k (var_of (nm D)) (inst_arms var_of G k (S D) ars)
      = inst_arms var_of G (S k) D ars).
 Proof.
-  intros var_of Hdist D. pose proof Hdist as (Hnm & Hgm & Hdis).
+  intros var_of Hdist D. pose proof Hdist as (Hnm & Hgm & Hdis & Hhost).
   apply exp_fields_mutind.
   - (* bound index *)
     intros i G k HD (Hi & _).
@@ -225,7 +228,11 @@ Proof.
     rewrite (IHb G k HD Hb). reflexivity.
   - (* let *)
     intros a IHa b IHb G k HD (Ha & Hb & _). simpl.
-    rewrite (IHa G k HD Ha), (IHb G (S k) HD Hb). reflexivity.
+    rewrite (IHb G (S k) HD Hb).
+    destruct (fvarf_or_not a) as [[y ->] | Hnf].
+    + destruct (let_val_host G _ _ Ha) as (T & Hh). cbn [inst_rec].
+      rewrite (close_fvar_ne k _ _ (proj1 (proj2 (Hhost _ _ _ Hh)) D)). reflexivity.
+    + rewrite (IHa G k HD (let_val_plain G _ _ Hnf Ha)). reflexivity.
   - (* recursive group *)
     intros fs IHfs b IHb G k HD (Hlen & Hgrp & Hb & _).
     assert (HD' : grp_size ((k + S D, flen fs) :: G) D = None).
@@ -288,6 +295,16 @@ Qed.
 
 (* ---- binding a group's names ---- *)
 
+Lemma index_in_gnames_host : forall var_of D y,
+  (forall d i, y <> var_of (gm d i)) -> forall n i,
+  index_in y (List.map var_of (gnames D i n)) = None.
+Proof.
+  intros var_of D y Hy n. induction n as [| n IH]; intros i; [ reflexivity | ].
+  cbn [gnames List.map index_in].
+  destruct (y == var_of (gm D i)) as [H | _]; [ exfalso; exact (Hy _ _ H) | ].
+  rewrite IH. reflexivity.
+Qed.
+
 Lemma index_in_gnames : forall var_of D,
   (forall d i e j, var_of (gm d i) = var_of (gm e j) -> d = e /\ i = j) ->
   forall n i l, i <= l -> l < i + n ->
@@ -320,7 +337,7 @@ Lemma bind_inst_projb : forall var_of, names_distinct var_of -> forall D n i l G
                  (inst_rec var_of G k (S D) (e_proj (e_fvar_b i) l))
   = inst_rec var_of G (S k) D (e_proj (e_fvar_b i) l).
 Proof.
-  intros var_of (Hnm & Hgm & Hdis) D n i l G k HD Hi Hl.
+  intros var_of (Hnm & Hgm & Hdis & Hhost) D n i l G k HD Hi Hl.
   cbn [inst_rec]. destruct (Nat.ltb i k) eqn:Hik.
   - assert (Hlt : Nat.ltb i (S k) = true)
       by (apply Nat.ltb_lt; apply Nat.ltb_lt in Hik; lia).
@@ -354,7 +371,7 @@ Lemma bind_inst : forall var_of, names_distinct var_of -> forall D n,
      bind_group_arms k (List.map var_of (gnames D 0 n)) (inst_arms var_of G k (S D) ars)
      = inst_arms var_of G (S k) D ars).
 Proof.
-  intros var_of Hdist D n. pose proof Hdist as (Hnm & Hgm & Hdis).
+  intros var_of Hdist D n. pose proof Hdist as (Hnm & Hgm & Hdis & Hhost).
   apply exp_fields_mutind.
   - (* bound index: scoped rules out the group's own binder *)
     intros i G k HD (Hi & Hg).
@@ -386,7 +403,11 @@ Proof.
     rewrite (IHb G k HD Hb). reflexivity.
   - (* let *)
     intros a IHa b IHb G k HD (Ha & Hb & _). simpl.
-    rewrite (IHa G k HD Ha), (IHb G (S k) HD Hb). reflexivity.
+    rewrite (IHb G (S k) HD Hb).
+    destruct (fvarf_or_not a) as [[y ->] | Hnf].
+    + destruct (let_val_host G _ _ Ha) as (T & Hh). cbn [inst_rec bind_group_rec].
+      rewrite (index_in_gnames_host var_of D y (proj2 (proj2 (Hhost _ _ _ Hh))) n 0). reflexivity.
+    + rewrite (IHa G k HD (let_val_plain G _ _ Hnf Ha)). reflexivity.
   - (* recursive group *)
     intros fs IHfs b IHb G k HD (Hlen & Hgrp & Hb & _).
     assert (HD' : grp_size ((k + S D, flen fs) :: G) D = Some n).
@@ -457,3 +478,5 @@ Proof.
     rewrite (proj1 (bind_inst var_of Hdist D n) v G 0 HD Hv), (IH _ Hrest). reflexivity.
   - destruct Hs.
 Qed.
+
+End HostGen.
