@@ -499,13 +499,11 @@ Definition bind_rowD (D : denv) (r : atom) (R : row) (n : nat) : option (sub * d
   | None => bind_row_nf D r R n
   end.
 
-(* Where the variable [a] occurs in a type, outside every entry the cut below
-   makes absent: an occurrence in the field of an entry whose presence is settled
-   absent is no occurrence.  An entry whose presence is a variable is cut when [a]
-   still occurs in its field after the cuts inside that field (the deepest entry
-   that can go absent is the one cut, so the presence variables are as general as
-   they can be); an entry that is already absent, and a presence variable's own
-   occurrence in the type, take no part. *)
+(* Where the variable [a] occurs in a type, outside every entry that is already settled
+   absent and outside every entry whose presence is a variable: such an entry is one
+   the cut below takes away, so an occurrence behind it is not one the cut leaves.
+   An entry that is already absent, and a presence variable's own occurrence in the
+   type, take no part. *)
 Fixpoint occ_ex (a : atom) (T : typ) {struct T} : bool :=
   match T with
   | typ_Arrow A B => occ_ex a A || occ_ex a B
@@ -520,8 +518,28 @@ with occ_ex_row (a : atom) (R : row) {struct R} : bool :=
   | _ => false
   end.
 
-(* The presence variables [bind_prop_nf] decides [Bool]: those of the entries cut
-   above, at any depth, through arrows and records. *)
+(* Where the variable [a] occurs in a type, outside every entry already settled absent:
+   an occurrence behind an entry whose presence is a variable counts.  The owner's ruling
+   (2026-12-05): when a type would contain itself through entries that can go absent,
+   every such entry on the way to the occurrence is cut ("both absent"), so the cut set
+   is a function of the type alone: no entry is chosen over another, whichever statement
+   closed the cycle. *)
+Fixpoint occ_any (a : atom) (T : typ) {struct T} : bool :=
+  match T with
+  | typ_Arrow A B => occ_any a A || occ_any a B
+  | typ_Record R => occ_any_row a R
+  | _ => AtomSetImpl.mem a (ftv_typ T)
+  end
+with occ_any_row (a : atom) (R : row) {struct R} : bool :=
+  match R with
+  | row_Ext _ T R' => occ_any a T || occ_any_row a R'
+  | row_Maybe _ P T R' => (negb (is_abs P) && occ_any a T) || occ_any_row a R'
+  | _ => false
+  end.
+
+(* The presence variables [bind_prop_nf] decides [Bool]: those of every entry with a
+   presence variable that has [a] somewhere in its field, at any depth, through arrows
+   and records. *)
 Fixpoint occ_pres (a : atom) (T : typ) {struct T} : list atom :=
   match T with
   | typ_Arrow A B => occ_pres a A ++ occ_pres a B
@@ -532,7 +550,7 @@ with occ_pres_row (a : atom) (R : row) {struct R} : list atom :=
   match R with
   | row_Ext _ T R' => occ_pres a T ++ occ_pres_row a R'
   | row_Maybe _ (typ_Var p) T R' =>
-      (if occ_ex a T then p :: nil else occ_pres a T) ++ occ_pres_row a R'
+      (if occ_any a T then p :: nil else nil) ++ occ_pres a T ++ occ_pres_row a R'
   | row_Maybe _ P T R' => (if is_abs P then nil else occ_pres a T) ++ occ_pres_row a R'
   | _ => nil
   end.

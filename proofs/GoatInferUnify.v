@@ -1231,8 +1231,8 @@ Proof.
       try (apply in_app_or in Hp as [Hp|Hp]; [ apply IHT in Hp | apply IHR in Hp ]; fsetdec);
       try (apply IHR in Hp; fsetdec).
     apply in_app_or in Hp as [Hp|Hp].
-    + destruct (occ_ex a T); [ destruct Hp as [<-|[]]; fsetdec | apply IHT in Hp; fsetdec ].
-    + apply IHR in Hp. fsetdec.
+    + destruct (occ_any a T); [ destruct Hp as [<-|[]]; fsetdec | contradiction ].
+    + apply in_app_or in Hp as [Hp|Hp]; [ apply IHT in Hp | apply IHR in Hp ]; fsetdec.
 Qed.
 
 Lemma occ_pres_ftv : forall a T p, In p (occ_pres a T) -> p `in` ftv_typ T.

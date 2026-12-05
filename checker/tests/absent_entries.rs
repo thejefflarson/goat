@@ -93,11 +93,9 @@ fn a_spread_that_stores_its_base_is_refused_only_when_the_field_is_present() {
 }
 
 /// A cycle that runs through two entries that can each go absent (`s1`'s `next`
-/// and `s2`'s `next`) has no most general resolution: either presence may be
-/// the one settled absent, and the two results are incomparable. The checker
-/// settles the entry whose held equation closes the cycle, which is the later
-/// of the two spreads, so the order of two independent statements decides the
-/// verdict of a later call.
+/// and `s2`'s `next`) has no most general resolution, so every entry on the
+/// cycle is settled absent: neither the order of two independent statements nor
+/// the entry that closes the cycle changes the type or the verdict of a later call.
 mod two_entry_cycle {
     use super::*;
 
@@ -118,22 +116,72 @@ mod two_entry_cycle {
     }
 
     #[test]
-    fn the_later_spread_loses_its_entry() {
+    fn both_entries_on_the_cycle_are_cut() {
         let t1_first = type_of(&g(T1, T2, "g"));
-        let t2_first = type_of(&g(T2, T1, "g"));
-        assert!(t1_first.starts_with("({next: {…}, …}, {…}, "), "{t1_first}");
-        assert!(
-            t2_first.starts_with("({…}, {next: {w: {…}}, …}, "),
-            "{t2_first}"
-        );
+        assert!(t1_first.starts_with("({…}, {…}, "), "{t1_first}");
     }
 
     #[test]
-    fn swapping_the_two_spreads_changes_the_verdict() {
-        assert!(!checks(&g(T1, T2, NEXT_ON_S2)));
-        assert!(checks(&g(T2, T1, NEXT_ON_S2)));
-        assert!(checks(&g(T1, T2, NEXT_ON_S1)));
-        assert!(!checks(&g(T2, T1, NEXT_ON_S1)));
+    fn swapping_the_two_spreads_keeps_the_type() {
+        assert_eq!(type_of(&g(T1, T2, "g")), type_of(&g(T2, T1, "g")));
+    }
+
+    #[test]
+    fn swapping_the_two_spreads_keeps_the_verdicts() {
+        for call in [NEXT_ON_S2, NEXT_ON_S1] {
+            assert!(!checks(&g(T1, T2, call)), "{call}");
+            assert!(!checks(&g(T2, T1, call)), "{call}");
+        }
+    }
+
+    #[test]
+    fn the_values_joined_the_other_way_round_agree() {
+        let swapped = |first: &str, second: &str, call: &str| {
+            format!(
+                "g = program(s1, s2, x, y) do {first}\n {second}\n v = if true then x else {{w: s1}} done\n u = if true then y else s2 done\n {{a: s1, b: s2, c: x, d: y}} done\n{call}"
+            )
+        };
+        let reference = type_of(&g(T1, T2, "g"));
+        for (first, second) in [(T1, T2), (T2, T1)] {
+            assert_eq!(type_of(&swapped(first, second, "g")), reference);
+            assert!(!checks(&swapped(first, second, NEXT_ON_S2)));
+            assert!(!checks(&swapped(first, second, NEXT_ON_S1)));
+        }
+    }
+
+    #[test]
+    fn a_symmetric_cycle_gives_the_same_type_in_both_orders() {
+        let sym = |first: &str, second: &str| {
+            format!(
+                "g = program(s1, s2) do {first}\n {second}\n u = if true then s1 else s2 done\n {{a: s1, b: s2}} done\ng"
+            )
+        };
+        let t1 = "t1 = {...s1, next: s2}";
+        let t2 = "t2 = {...s2, next: s1}";
+        assert_eq!(type_of(&sym(t1, t2)), type_of(&sym(t2, t1)));
+    }
+}
+
+/// A record that would hold itself through two optional entries, one inside the
+/// other, loses both.
+mod nested_in_one_record {
+    use super::checks;
+
+    fn nested(call: &str) -> String {
+        format!(
+            "f = program(s, y) do t1 = {{...s, next: y}}\n t2 = {{...y, next: s}}\n {{a: s, b: y}} done\n{call}"
+        )
+    }
+
+    #[test]
+    fn the_program_is_accepted() {
+        assert!(checks(&nested("f({}, {})")));
+    }
+
+    #[test]
+    fn neither_entry_can_be_used() {
+        assert!(!checks(&nested("f({next: {}}, {})")));
+        assert!(!checks(&nested("f({}, {next: {}})")));
     }
 }
 

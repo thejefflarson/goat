@@ -3,7 +3,7 @@
 
    [bind_propD] binds through [bind_prop] first.  When the variable occurs in the type,
    [bind_prop] refuses and [bind_prop_nf] takes over: the presence variables of the
-   entries whose field mentions the variable are bound to [Bool] ([occ_pres]), the type is
+   entries with a field that mentions the variable, at any depth, are bound to [Bool] ([occ_pres]), the type is
    normalized at [D] ([nfT], which drops an absent entry whose rest [D] says lacks its
    label), and the result is bound by [bind_prop].  [pkg_bind_propE2] is its completeness
    at the invariant [PkgD], for a variable that occurs in a record type only in the
@@ -211,8 +211,29 @@ Proof. reflexivity. Qed.
 
 Lemma occ_pres_row_var : forall a l v T R,
   occ_pres_row a (row_Maybe l (typ_Var v) T R) =
-    (if occ_ex a T then v :: nil else occ_pres a T) ++ occ_pres_row a R.
+    (if occ_any a T then v :: nil else nil) ++ occ_pres a T ++ occ_pres_row a R.
 Proof. reflexivity. Qed.
+
+Lemma occ_ex_any_mut : forall a,
+  (forall T, occ_ex a T = true -> occ_any a T = true) /\
+  (forall R, occ_ex_row a R = true -> occ_any_row a R = true).
+Proof.
+  intros a. apply typ_row_mutind; cbn [occ_ex occ_any occ_ex_row occ_any_row];
+    try (intros; assumption).
+  - intros A IHA B IHB H. apply Bool.orb_true_iff in H as [H|H];
+      apply Bool.orb_true_iff; [ left; apply IHA, H | right; apply IHB, H ].
+  - intros R IH H. exact (IH H).
+  - intros l T IHT R IHR H. apply Bool.orb_true_iff in H as [H|H];
+      apply Bool.orb_true_iff; [ left; apply IHT, H | right; apply IHR, H ].
+  - intros l P IHP T IHT R IHR H.
+    destruct P as [| | | | | | | q | | | ]; cbn [is_abs negb andb] in H |- *;
+      try (apply Bool.orb_true_iff in H as [H|H]; apply Bool.orb_true_iff;
+           [ left; apply IHT, H | right; apply IHR, H ]);
+      try (apply Bool.orb_true_iff; right; apply IHR, H).
+Qed.
+
+Lemma occ_ex_any : forall a T, occ_ex a T = true -> occ_any a T = true.
+Proof. intros a T. exact (proj1 (occ_ex_any_mut a) T). Qed.
 
 (* A presence of the fragment that [Sg] makes [Unit] or [Bool] is [Unit], [Bool], or a
    variable: the one [ps] sends to [Bool] (and [Sg] does), or one it leaves alone. *)
@@ -299,7 +320,7 @@ Proof.
     + (* a variable [ps] sends to [Bool], whose entry is cut *)
       rewrite occ_ex_row_var in Hex.
       assert (ER : occ_ex_row a R = false) by exact Hex.
-      assert (HiR : incl (occ_pres_row a R) ps) by (intros p Hp; apply Hi; rewrite occ_pres_row_var; apply in_or_app; right; exact Hp).
+      assert (HiR : incl (occ_pres_row a R) ps) by (intros p Hp; apply Hi; rewrite occ_pres_row_var; apply in_or_app; right; apply in_or_app; right; exact Hp).
       pose proof (IHR HR PR LR ER HiR) as FR.
       assert (Hl : rlacksD D l (nfR D (apR (bool_sub ps) R)) = true).
       { apply Hlk. change (is_abs (sT Sg v) = true). rewrite Hvb. reflexivity. }
@@ -307,14 +328,16 @@ Proof.
     + (* a variable [ps] leaves alone *)
       rewrite occ_ex_row_var in Hex.
       assert (ER : occ_ex_row a R = false) by exact Hex.
-      assert (HiR : incl (occ_pres_row a R) ps) by (intros p Hp; apply Hi; rewrite occ_pres_row_var; apply in_or_app; right; exact Hp).
+      assert (HiR : incl (occ_pres_row a R) ps) by (intros p Hp; apply Hi; rewrite occ_pres_row_var; apply in_or_app; right; apply in_or_app; right; exact Hp).
       pose proof (IHR HR PR LR ER HiR) as FR.
       rewrite Ev. cbn [is_abs andb].
-      destruct (occ_ex a T) eqn:Eex.
-      * assert (Hvps : In v ps) by (apply Hi; rewrite occ_pres_row_var, Eex; left; reflexivity).
+      destruct (occ_any a T) eqn:Eany.
+      * assert (Hvps : In v ps) by (apply Hi; rewrite occ_pres_row_var, Eany; left; reflexivity).
         exfalso. exact (Hvi Hvps).
-      * assert (HiT : incl (occ_pres a T) ps) by (intros p Hp; apply Hi; rewrite occ_pres_row_var, Eex; apply in_or_app; left; exact Hp).
-        pose proof (IHT HT PT LT eq_refl HiT) as FT.
+      * assert (Eex : occ_ex a T = false)
+          by (destruct (occ_ex a T) eqn:E; [ rewrite (occ_ex_any a T E) in Eany; discriminate | reflexivity ]).
+        assert (HiT : incl (occ_pres a T) ps) by (intros p Hp; apply Hi; rewrite occ_pres_row_var, Eany; cbn [app]; apply in_or_app; left; exact Hp).
+        pose proof (IHT HT PT LT Eex HiT) as FT.
         cbn [ftv_row nfT ftv_typ].
         assert (Hav : a `notin` singleton v).
         { intros Hin. apply AtomSetFacts.singleton_iff in Hin. subst v.
@@ -405,8 +428,8 @@ Proof. intros D a T n H. destruct T; try contradiction; reflexivity. Qed.
 
 (* A variable bound to a type it occurs in only behind entries [Sg] makes absent: [bind_prop]
    refuses, and [bind_prop_nf] decides the cut presence variables [Bool] ([occ_pres]),
-   drops the entries ([nfT]) and binds.  The cut entries are the deepest that can go absent
-   ([occ_ex a T = false]: nothing else holds [a]), they are absent under [Sg], and their
+   drops the entries ([nfT]) and binds.  The cut entries are every one on the way to [a]
+   ([occ_any]); behind them nothing else holds [a] ([occ_ex a T = false]), they are absent under [Sg], and their
    rests lack their labels at [D] ([ldT], which reads the contents of tag groups too). *)
 Lemma pkg_bind_propE2 : forall (D : denv) Sg a T n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
