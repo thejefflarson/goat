@@ -255,7 +255,7 @@ Proof.
     as ((Lx & Lq) & (Ax & Aq)).
   exists s, D', n', S2. refine (conj (bind_prop_of0 _ _ _ _ _ E) _).
   refine (conj (conj (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hrow' HNN)) (conj Hk' (conj Ct (conj Cr Cv))))))
-              (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))) (conj Ax Aq)).
+              (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))) (conj Ax (conj Aq (conj Hrow' HNN)))).
 Qed.
 
 (* A variable of sort [Numeric], [Literal] or [Quot] is bound to a scalar, which has no
@@ -298,7 +298,7 @@ Proof.
       change (apR (sbT a T) (row_Var q)) with (sR (sbT a T) q). cbn [sR sbT idr].
       refine (conj I (conj _ (conj I (reqD_refl _ _)))). split; intros y Hy; simpl in Hy; [ fsetdec | ].
       apply AtomSetFacts.singleton_iff in Hy. subst. exact Hq. }
-    refine (conj (conj HPk (conj _ (conj _ (conj _ _)))) (conj _ _)).
+    refine (conj (conj HPk (conj _ (conj _ (conj _ _)))) (conj _ (conj _ _))).
     + intros b. change (sat D (D b) (apT (sbT a T) (typ_Var b))).
       change (apT (sbT a T) (typ_Var b)) with (sT (sbT a T) b). cbn [sT sbT].
       destruct (Atom.eq_dec b a) as [->|_]; [ exact (proj1 (sat_b_iff D (D a) T) Hsb) | exact (kres_id D b) ].
@@ -316,6 +316,7 @@ Proof.
       destruct Hscl as [E|[E|[E|[E|E]]]]; rewrite E; exact I.
     + intros q _. change (afr DT Sg (apR (sbT a T) (row_Var q))).
       change (apR (sbT a T) (row_Var q)) with (sR (sbT a T) q). cbn [sR sbT idr]. exact I.
+    + exact Hs.
 Qed.
 
 (* A variable bound to a type of the fragment with absent entries that is not a variable
@@ -608,7 +609,7 @@ Proof.
               Hsx Hsxf Hsr (fun x Hx => teq_teqD DT _ _ (Fx x Hx)) Fr)
     as ((Lx & Lq) & (Ax & Aq)).
   exact (conj (conj (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hae' HNN)) (conj Hk' (conj Ct (conj Cr Cv))))))
-              (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))) (conj Ax Aq)).
+              (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))) (conj Ax (conj Aq (conj Hae' HNN)))).
 Qed.
 
 End Sorted.

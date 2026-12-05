@@ -433,7 +433,7 @@ Lemma PkgF_bs : forall (D : denv) Sg n ps,
   PkgF DT D Sg n (bool_sub ps) D n Sg.
 Proof.
   intros D Sg n ps Hd Hs Hk Hps.
-  refine (conj (PkgE_bs D Sg n ps Hd Hs Hk Hps) (conj _ _)).
+  refine (conj (PkgE_bs D Sg n ps Hd Hs Hk Hps) (conj _ (conj _ Hs))).
   - intros x _. destruct (bool_sub_T_cases ps x) as [E|E]; rewrite E; exact I.
   - intros q _. rewrite (bool_sub_R ps q). exact I.
 Qed.

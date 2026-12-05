@@ -69,12 +69,13 @@ Variable DT : denv.
 
 Definition PkgF (D : denv) (Sg : sub) (n : nat) (s : sub) (D' : denv) (n' : nat) (S2 : sub) : Prop :=
   PkgE DT D Sg n s D' n' S2 /\
-  (forall x, old n x -> af DT S2 (sT s x)) /\ (forall q, old n q -> afr DT S2 (sR s q)).
+  (forall x, old n x -> af DT S2 (sT s x)) /\ (forall q, old n q -> afr DT S2 (sR s q)) /\
+  DsrtA D' S2.
 
-Lemma PkgF_id : forall Sg D n, DOk D n -> DrowW D -> KR D DT Sg -> PkgF D Sg n sid D n Sg.
+Lemma PkgF_id : forall Sg D n, DOk D n -> DsrtA D Sg -> KR D DT Sg -> PkgF D Sg n sid D n Sg.
 Proof.
-  intros Sg D n Hd Ht Hk.
-  exact (conj (PkgE_id DT Sg D n Hd Ht Hk) (conj (fun x _ => I) (fun q _ => I))).
+  intros Sg D n Hd Hs Hk.
+  exact (conj (PkgE_id DT Sg D n Hd (DsrtA_DrowW _ _ Hs) Hk) (conj (fun x _ => I) (conj (fun q _ => I) Hs))).
 Qed.
 
 (* A step whose images of the old atoms are variables, [Float] or [Bool] has no field to
@@ -82,15 +83,15 @@ Qed.
 Lemma PkgF_of_PkgE : forall D Sg n s D' n' S2,
   PkgE DT D Sg n s D' n' S2 ->
   (forall x, old n x -> af DT S2 (sT s x)) -> (forall q, old n q -> afr DT S2 (sR s q)) ->
-  PkgF D Sg n s D' n' S2.
-Proof. intros D Sg n s D' n' S2 P Ax Aq. exact (conj P (conj Ax Aq)). Qed.
+  DsrtA D' S2 -> PkgF D Sg n s D' n' S2.
+Proof. intros D Sg n s D' n' S2 P Ax Aq Ds. exact (conj P (conj Ax (conj Aq Ds))). Qed.
 
 Lemma PkgF_comp : forall D0 Sg n s1 D1 n1 S2 s2 D2 n2 S3,
   PkgF D0 Sg n s1 D1 n1 S2 -> PkgF D1 S2 n1 s2 D2 n2 S3 ->
   PkgF D0 Sg n (scomp s2 s1) D2 n2 S3.
 Proof.
-  intros D0 Sg n s1 D1 n1 S2 s2 D2 n2 S3 [P1 [A1x A1q]] [P2 [A2x A2q]].
-  refine (conj (PkgE_comp DT D0 Sg n s1 D1 n1 S2 s2 D2 n2 S3 P1 P2) (conj _ _)).
+  intros D0 Sg n s1 D1 n1 S2 s2 D2 n2 S3 [P1 [A1x [A1q _]]] [P2 [A2x [A2q Ds2]]].
+  refine (conj (PkgE_comp DT D0 Sg n s1 D1 n1 S2 s2 D2 n2 S3 P1 P2) (conj _ (conj _ Ds2))).
   - intros x Hx. destruct P1 as ((_ & _ & _ & _ & Hx1 & _) & _).
     destruct (Hx1 x Hx) as (Hpf & [Ha1 Ha2] & _ & _).
     destruct P2 as ((_ & _ & _ & _ & Hx2 & Hq2 & _) & _).
@@ -111,7 +112,7 @@ Qed.
 Lemma pkg_afF_T : forall D Sg n s D' n' S2 T,
   PkgF D Sg n s D' n' S2 -> pf T -> atT n T -> af DT Sg T -> af DT S2 (apT s T).
 Proof.
-  intros D Sg n s D' n' S2 T [P [Ax Aq]] HT [A1 A2] FT.
+  intros D Sg n s D' n' S2 T [P [Ax [Aq _]]] HT [A1 A2] FT.
   destruct P as ((_ & _ & _ & _ & Hx & Hq & _) & _).
   refine (proj1 (af_pullD DT Sg S2 s) T HT FT _ _).
   - intros x Hxin. destruct (Hx x (A1 x Hxin)) as (_ & _ & _ & F). exact (conj F (Ax x (A1 x Hxin))).
@@ -121,7 +122,7 @@ Qed.
 Lemma pkg_afF_R : forall D Sg n s D' n' S2 R,
   PkgF D Sg n s D' n' S2 -> prf R -> atR n R -> afr DT Sg R -> afr DT S2 (apR s R).
 Proof.
-  intros D Sg n s D' n' S2 R [P [Ax Aq]] HR [A1 A2] FR.
+  intros D Sg n s D' n' S2 R [P [Ax [Aq _]]] HR [A1 A2] FR.
   destruct P as ((_ & _ & _ & _ & Hx & Hq & _) & _).
   refine (proj2 (af_pullD DT Sg S2 s) R HR FR _ _).
   - intros x Hxin. destruct (Hx x (A1 x Hxin)) as (_ & _ & _ & F). exact (conj F (Ax x (A1 x Hxin))).
