@@ -644,15 +644,61 @@ mod plain_fragment {
     }
 
     #[test]
-    fn a_row_variable_with_kinds_is_left_to_the_rest_of_the_unifier() {
-        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+    fn a_row_variable_with_kinds_binds_to_a_row_whose_fields_take_them() {
         let closed = Ty::Record(extend("x", Ty::Int, Row::Empty));
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
         let (mut s, mut p) = (store(), Probe::default());
         s.set_row_kinds(7, Kinds::of(Kind::Eq));
         let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
-        assert!(!run.plain);
-        assert_eq!((p.escapes, p.row_escapes), (0, 1));
-        assert_eq!(row_of(&s, 7), None);
+        assert!(run.plain && run.clean && !run.unclaimed);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(row_of(&s, 7), Some(Row::Empty));
+        assert_eq!(s.row_kinds_of(&7), None);
+
+        let rest = extend("y", Ty::Var(3), Row::Var(8));
+        for flip in [false, true] {
+            let a = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+            let b = Ty::Record(extend("x", Ty::Int, rest.clone()));
+            let (a, b) = if flip { (b, a) } else { (a, b) };
+            let (mut s, mut p) = (store(), Probe::default());
+            s.set_row_kinds(7, Kinds::of(Kind::Numeric));
+            s.set_row_kinds(8, Kinds::of(Kind::Eq));
+            let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+            assert!(run.plain && run.clean && !run.unclaimed);
+            assert_eq!((p.escapes, p.row_escapes), (0, 0));
+            assert_eq!(row_of(&s, 7), Some(rest.clone()));
+            assert_eq!(s.row_kinds_of(&7), None);
+            assert_eq!(s.kinds_of(&3), Some(Kinds::of(Kind::Numeric)));
+            assert_eq!(
+                s.row_kinds_of(&8),
+                Some(Kinds::of(Kind::Eq).with(Kind::Numeric))
+            );
+        }
+    }
+
+    #[test]
+    fn a_row_variable_with_kinds_against_a_row_that_breaks_them_is_left_to_the_rest() {
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let breaks = [
+            (Kinds::of(Kind::Numeric), extend("y", Ty::Str, Row::Empty)),
+            (Kinds::of(Kind::Eq), maybe("y", 9, Ty::Var(3), Row::Empty)),
+            (
+                Kinds::of(Kind::Appendable),
+                extend("y", Ty::Str, Row::Empty),
+            ),
+            (Kinds::of(Kind::Quot), extend("y", Ty::Int, Row::Empty)),
+        ];
+        for (kinds, rest) in breaks {
+            let other = Ty::Record(extend("x", Ty::Int, rest));
+            let (mut s, mut p) = (store(), Probe::default());
+            s.set_row_kinds(7, kinds);
+            let run = unify_plain(&mut s, &mut p, &open, &other, 8);
+            assert!(!run.plain, "{kinds:?}");
+            assert_eq!((p.escapes, p.row_escapes), (0, 1));
+            assert_eq!(row_of(&s, 7), None);
+            assert_eq!(s.row_kinds_of(&7), Some(kinds));
+            assert_eq!(s.kinds_of(&3), None);
+        }
     }
 
     fn ban(s: &mut Store, var: TypeVar, labels: &[&str]) {

@@ -6277,11 +6277,13 @@ fn unify_rows<O: Outside>(
             lemma_rres_stuck(&s0, rx, Rw::Var(x));
         }
         let kxo = s.row_kinds_of(&x);
-        if let Some(k) = kxo {
-            if !k.fits_record() {
-                out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
-            }
+        let kinds_fit = match kxo {
+            Some(k) => k.fits_record(),
+            None => true,
+        };
+        if !kinds_fit {
+            out.escape_row(s, ra, rb, variant);
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         let mut lack_work = OCCURS_WORK;
         let lack = lack_tail(s, &x, other, OCCURS_DEPTH, &mut lack_work);
@@ -6348,11 +6350,13 @@ fn unify_rows<O: Outside>(
             out.escape_row(s, ra, rb, variant);
             return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
-        if let Some(k) = kxo {
-            if !check_row(s, k, u32::MAX, other, OCCURS_DEPTH) {
-                out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
-            }
+        let pushable = match kxo {
+            Some(k) => check_row(s, k, u32::MAX, other, OCCURS_DEPTH),
+            None => true,
+        };
+        if !pushable {
+            out.escape_row(s, ra, rb, variant);
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         let bound_row = Rc::new(copy_row(other));
         s.bind_row(x, bound_row);
@@ -6376,8 +6380,10 @@ fn unify_rows<O: Outside>(
             lemma_bind_row_sound(&s0, &s_b, rx, ro, x, rw_of(*other));
             lemma_lacks_same_grow(&s0, &s_b);
             assert forall|v: u32| #![trigger rbound(&s_b, v)]
-                rbound(&s0, v) is None && rbound(&s_b, v) is Some implies (kxo is None
-                ==> s0.row_sort_at(v, u32::MAX) == Sort::Any) by {
+                rbound(&s0, v) is None && rbound(&s_b, v) is Some && kxo is None implies s0.row_sort_at(
+                v,
+                u32::MAX,
+            ) == Sort::Any by {
                 assert(v == x);
             }
             assert forall|v: u32| #![trigger bound(&s_b, v)]
