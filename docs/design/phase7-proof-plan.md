@@ -3158,15 +3158,18 @@ an open row).
 
 **Order.**
 
-1. *Slot knots (lines 86, 87; no calculus change).* Let a letrec member meet its
-   slot, and a tag-group payload meet its type, through `unify_k` followed by
-   `coerce_dec`, as every other site in `GoatInferW.v` already does (`unify_co`,
-   `unify_coD`). The member's parameter takes the `mu` and the `match`
-   scrutinee gets a head `unfold`, which `coerce_dec` can already write. Cost:
-   `unify_grp` and the group arm of `unify_tD` change, so `GoatCompleteGrp*`,
-   which the statement A work is editing, must be re-merged; this is why it
-   waits for that work to land. Closed when `infer_closed_sound` is re-proved
-   with the same statement (0 admits) and the two programs compare.
+1. *Slot knots (lines 86, 87).* Not a separate step: it is a deep coercion and
+   waits for step 3. Letting `unify_mem` unify the parameters with `unify_co`
+   finds the knot (`t := mu m. Next(m)`), but the member `program(xs)` then has
+   its parameter at `Next(mu)` where the slot says `mu`, one unrolling apart
+   below an arrow. Taking the parameter to the slot's type without changing
+   `erase` means writing `unfold` at each use of the parameter inside the body,
+   and `typing_subst` (GoatSound.v) substitutes only `is_gen_value` terms;
+   `unfold y` is not one, and the restriction is not removable (a `let` that
+   generalizes over a body mentioning the parameter loses its generalization
+   when a non-value replaces it). The remaining way is the wrapper
+   `fun x => (fun xs => b) (unfold x)`, whose `erase` is not the member: step
+   3(a)'s weaker `erase`, so it needs the owner decision below.
 2. *Row knot in `unify_kr`.* Bind a row variable to a row that contains it by
    wrapping the record type in a `mu`, with the soundness case of
    `unify_k_sound` for it. Moves no compared count alone (see above), so it
