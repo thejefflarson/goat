@@ -820,7 +820,7 @@ Fixpoint unify_tD (f : nat) (D : denv) (T1 T2 : typ) (n : nat) {struct f}
           end
       | typ_Record R, typ_Record R' => unify_rD f' D (nfR D R) (nfR D R') n
       | typ_Grp w A, typ_Grp w' A' =>
-          if gdecl_eq_dec w w' then unify_t f' D A A' n else None
+          if gdecl_eq_dec w w' then unify_tD f' D A A' n else None
       | _, _ => None
       end
   end

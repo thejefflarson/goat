@@ -521,7 +521,7 @@ Proof.
       * destruct (Atom.eq_dec a b); [ exact NvS_sid | ].
         destruct (finer_b (D b) (D a)); [ exact (NvS_sbT a (typ_Var b) I) | ].
         destruct (finer_b (D a) (D b)); [ exact (NvS_sbT b (typ_Var a) I) | exact (NvS_meet_float _ _) ].
-      * destruct (gdecl_eq_dec w w'); [ exact (IT D A A' n H1 H2) | exact I ].
+      * destruct (gdecl_eq_dec w w'); [ exact (ITD D A A' n H1 H2) | exact I ].
     + intros D R1 R2 n H1 H2. cbn [unify_rD].
       destruct R1 as [ | r | l1 T1 R1' | l1 P1 T1 R1' ]; destruct R2 as [ | s | l2 T2 R2' | l2 P2 T2 R2' ];
         cbn [row_head].
