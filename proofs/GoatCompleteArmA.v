@@ -207,6 +207,7 @@ Proof.
   - intros A IHA B IHB [PA PB] [SA SB]. destruct (IHA PA SA) as [A1 A2]. destruct (IHB PB SB) as [B1 B2].
     exact (conj (conj A1 B1) (conj A2 B2)).
   - intros R IH PR SR. exact (IH PR SR).
+  - intros w A IH [PA Sp] SA. destruct (IH PA SA) as [A1 A2]. exact (conj (conj A1 (spn_nf D A w 0 Sp)) A2).
   - intros l T IHT R IHR [PT PR] [ST SR]. destruct (IHT PT ST) as [T1 T2]. destruct (IHR PR SR) as [R1 R2].
     exact (conj (conj T1 R1) (conj T2 R2)).
   - intros l P IHP T IHT R IHR [PP [PT PR]] [SP [ST SR]].

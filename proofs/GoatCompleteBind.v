@@ -351,6 +351,13 @@ Proof.
   destruct H as [Hc H]. exact (conj Hc (IH2 w _ H)).
 Qed.
 
+Lemma spn_nf : forall D A w j, spn w j A -> spn w j (nfT D A).
+Proof.
+  intros D A. induction A as [ | | | | | A1 IH1 A2 IH2 | R | a | i | B IHB | v B IHB ];
+    intros w j H; simpl in H |- *; try contradiction; try exact I.
+  destruct H as [Hc H]. exact (conj Hc (IH2 w _ H)).
+Qed.
+
 Fixpoint pf (T : typ) {struct T} : Prop :=
   match T with
   | typ_Int | typ_Float | typ_Bool | typ_Unit | typ_String | typ_Var _ => True

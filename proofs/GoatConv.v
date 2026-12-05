@@ -36,11 +36,13 @@ Qed.
 (* A type that [nfT D] sends to anything but an arrow or a record is its
    own normal form. *)
 Lemma nfT_other : forall D T,
-  (forall A B, T <> typ_Arrow A B) -> (forall R, T <> typ_Record R) -> nfT D T = T.
+  (forall A B, T <> typ_Arrow A B) -> (forall R, T <> typ_Record R) ->
+  (forall w A, T <> typ_Grp w A) -> nfT D T = T.
 Proof.
-  intros D T Ha Hr. destruct T; try reflexivity.
+  intros D T Ha Hr Hg. destruct T; try reflexivity.
   - exfalso. eapply Ha; reflexivity.
   - exfalso. eapply Hr; reflexivity.
+  - exfalso. eapply Hg; reflexivity.
 Qed.
 
 Lemma nfT_Arrow_inv : forall D T A B, nfT D T = typ_Arrow A B ->
@@ -92,7 +94,7 @@ Proof.
 Qed.
 
 Lemma teqD_Grp_inv : forall D w A T, teqD D (typ_Grp w A) T ->
-  exists A', T = typ_Grp w A' /\ teq A A'.
+  exists A', T = typ_Grp w A' /\ teqD D A A'.
 Proof.
   intros D w A T H. unfold teqD in H. cbn [nfT] in H.
   destruct (teq_Grp_inv _ _ _ H) as (A2 & E & Hq).
@@ -102,8 +104,8 @@ Qed.
 Lemma teqD_Mu : forall D B B', teq B B' -> teqD D (typ_Mu B) (typ_Mu B').
 Proof. intros. apply teq_teqD. apply teq_mu. assumption. Qed.
 
-Lemma teqD_Grp : forall D w A A', teq A A' -> teqD D (typ_Grp w A) (typ_Grp w A').
-Proof. intros. apply teq_teqD. apply teq_grp. assumption. Qed.
+Lemma teqD_Grp : forall D w A A', teqD D A A' -> teqD D (typ_Grp w A) (typ_Grp w A').
+Proof. intros. unfold teqD in *. cbn [nfT]. apply teq_grp. assumption. Qed.
 
 (* A base type is equal only to itself, and a variable only to itself. *)
 Lemma teqD_Int_inv : forall D T, teqD D typ_Int T -> T = typ_Int.
@@ -170,9 +172,9 @@ Qed.
 Lemma teqD_Mu_teq : forall D B B', teqD D (typ_Mu B) (typ_Mu B') -> teq (typ_Mu B) (typ_Mu B').
 Proof. intros. exact H. Qed.
 
-Lemma teqD_Grp_teq : forall D w A A', teqD D (typ_Grp w A) (typ_Grp w A') -> teq A A'.
+Lemma teqD_Grp_teq : forall D w A A', teqD D (typ_Grp w A) (typ_Grp w A') -> teqD D A A'.
 Proof.
-  intros D w A A' H. destruct (teq_Grp_inv _ _ _ H) as (A2 & E & Hq).
+  intros D w A A' H. destruct (teqD_Grp_inv _ _ _ _ H) as (A2 & E & Hq).
   inversion E; subst. exact Hq.
 Qed.
 
@@ -192,7 +194,7 @@ Proof.
   - reflexivity.
   - reflexivity.
   - reflexivity.
-  - reflexivity.
+  - intros w A HA. cbn [nfT]. rewrite HA. reflexivity.
   - reflexivity.
   - reflexivity.
   - intros l T HT R HR. rewrite nfR_ext, nfR_ext, HT, HR. reflexivity.
@@ -216,39 +218,47 @@ Lemma reqD_nf : forall D R, reqD D R (nfR D R).
 Proof. intros. unfold reqD. rewrite nfR_idem. apply req_refl. Qed.
 
 (* The sorts see only the fields: an absent entry satisfies every sort. *)
-Lemma sat_nf_mut : forall D k,
-  (forall T, sat D k (nfT D T) <-> sat D k T) /\ (forall R, rsat D k (nfR D R) <-> rsat D k R).
+Lemma sat_nf_mut : forall D,
+  (forall T, (forall k, sat D k (nfT D T) <-> sat D k T) /\
+             (forall w j, spine_sat D w j (nfT D T) <-> spine_sat D w j T)) /\
+  (forall R, forall k, rsat D k (nfR D R) <-> rsat D k R).
 Proof.
-  intros D k. apply typ_row_mutind.
-  - tauto.
-  - tauto.
-  - tauto.
-  - tauto.
-  - tauto.
-  - intros A HA B HB. cbn [nfT sat]. tauto.
-  - intros R HR. cbn [nfT sat]. destruct k; tauto.
-  - tauto.
-  - tauto.
-  - tauto.
-  - tauto.
-  - tauto.
-  - tauto.
-  - intros l T HT R HR. rewrite nfR_ext. cbn [rsat]. rewrite HT, HR. tauto.
-  - intros l P HP T HT R HR. rewrite nfR_maybe.
+  intros D. apply typ_row_mutind.
+  - split; intros; tauto.
+  - split; intros; tauto.
+  - split; intros; tauto.
+  - split; intros; cbn [nfT spine_sat]; tauto.
+  - split; intros; tauto.
+  - intros A [HA1 HA2] B [HB1 HB2]. split.
+    + intros k. cbn [nfT sat]. tauto.
+    + intros w j. cbn [nfT spine_sat]. rewrite (HA1 k_Eq), (HB2 w (S j)). tauto.
+  - intros R HR. split.
+    + intros k. cbn [nfT sat]. destruct k; try tauto; exact (HR _).
+    + intros w j. cbn [nfT spine_sat]. tauto.
+  - split; intros; tauto.
+  - split; intros; tauto.
+  - intros B _. split; intros; tauto.
+  - intros w A [HA1 HA2]. split.
+    + intros k. cbn [nfT sat]. destruct k; try tauto. exact (HA2 w 0).
+    + intros w' j. cbn [nfT spine_sat]. tauto.
+  - intros k. tauto.
+  - intros r k. tauto.
+  - intros l T [HT1 HT2] R HR k. rewrite nfR_ext. cbn [rsat]. rewrite (HT1 k), (HR k). tauto.
+  - intros l P [HP1 HP2] T [HT1 HT2] R HR k. rewrite nfR_maybe.
     destruct (is_abs P && rlacksD D l (nfR D R)) eqn:E.
     + cbv iota. apply andb_prop in E as [Ea _]. destruct P; cbn in Ea; try discriminate.
-      cbn [rsat]. rewrite HR. tauto.
-    + cbv iota. cbn [rsat]. rewrite HR, HT.
+      cbn [rsat]. rewrite (HR k). tauto.
+    + cbv iota. cbn [rsat]. rewrite (HR k), (HT1 k).
       assert (Hp : nfT D P = typ_Bool <-> P = typ_Bool)
         by (destruct P; cbn; split; intros; congruence).
       tauto.
 Qed.
 
 Lemma sat_nf : forall D k T, sat D k (nfT D T) <-> sat D k T.
-Proof. intros. apply (proj1 (sat_nf_mut D k)). Qed.
+Proof. intros. apply (proj1 (proj1 (sat_nf_mut D) T)). Qed.
 
 Lemma rsat_nf : forall D k R, rsat D k (nfR D R) <-> rsat D k R.
-Proof. intros. apply (proj2 (sat_nf_mut D k)). Qed.
+Proof. intros. apply (proj2 (sat_nf_mut D) R). Qed.
 
 (* A record literal's row, with each field at its normal form. *)
 Lemma field_typing_nf : forall D G fs R,

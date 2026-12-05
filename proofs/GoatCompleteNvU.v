@@ -218,7 +218,7 @@ Proof.
   intros D. apply typ_row_mutind; simpl; try (intros; exact I); try (intros; contradiction).
   - intros A IHA B IHB [HA HB]. exact (conj (IHA HA) (IHB HB)).
   - intros R IH HR. exact (IH HR).
-  - intros w B IH HB. exact HB.
+  - intros w B IH HB. exact (IH HB).
   - intros l T IHT R IHR [HT HR]. exact (conj (IHT HT) (IHR HR)).
   - intros l P IHP T IHT R IHR [HP [HT HR]]. subst P.
     destruct (is_abs typ_Unit && rlacksD D l (nfR D R)) eqn:E.

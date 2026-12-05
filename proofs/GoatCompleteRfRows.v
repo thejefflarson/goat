@@ -282,6 +282,7 @@ Proof.
   intros D S. apply typ_row_mutind; simpl; try (intros; reflexivity); try (intros; contradiction).
   - intros A IHA B IHB [HA HB] [PA PB]. rewrite (IHA HA PA), (IHB HB PB). reflexivity.
   - intros R IH HR PR. rewrite (IH HR PR). reflexivity.
+  - intros w A IH [HA _] PA. rewrite (IH HA PA). reflexivity.
   - intros l T IHT R IHR [HT HR] [PT PR]. rewrite (IHT HT PT), (IHR HR PR). reflexivity.
   - intros l P IHP T IHT R IHR [HP [HT HR]] [PP [PT PR]]. rewrite (IHR HR PR).
     rewrite (pres_not_abs S P HP PP). cbn [andb]. cbv iota.

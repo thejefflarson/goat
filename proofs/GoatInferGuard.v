@@ -440,7 +440,7 @@ Proof.
   - intros a _. exact I.
   - intros i _. exact I.
   - intros B HB H. exact H.
-  - intros w A HA H. exact H.
+  - intros w A HA H. cbn [nfT mg] in *. apply HA. exact H.
   - intros _. exact I.
   - intros r _. exact I.
   - intros l T HT R HR [H1 H2]. rewrite nfR_ext. cbn [mgr]. split; [ apply HT; exact H1 | apply HR; exact H2 ].

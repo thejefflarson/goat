@@ -41,6 +41,7 @@ Proof.
   intros D. apply typ_row_mutind; cbn [na nar nfT nfR]; try (intros; reflexivity).
   - intros A IHA B IHB H. apply andb_prop in H as [HA HB]. rewrite (IHA HA), (IHB HB). reflexivity.
   - intros R IH H. rewrite (IH H). reflexivity.
+  - intros w A IH H. rewrite (IH H). reflexivity.
   - intros l T IHT R IHR H. apply andb_prop in H as [HT HR]. rewrite (IHT HT), (IHR HR). reflexivity.
   - intros l P IHP T IHT R IHR H.
     apply andb_prop in H as [H HR]. apply andb_prop in H as [H HT]. apply andb_prop in H as [Hn HP].

@@ -789,7 +789,7 @@ Qed.
 Lemma canon_grp : forall D G v w A,
   value v -> typing D G v (typ_Grp w A) ->
   exists tg v' Ts, v = e_con w tg v' /\ value v' /\ tg < length (gtags w) /\
-    teq A (spine Ts) /\ typing D G v' (tag_payload w Ts tg).
+    teqD D A (spine Ts) /\ typing D G v' (tag_payload w Ts tg).
 Proof.
   intros D G v w A Hval Hty.
   remember (typ_Grp w A) as T eqn:HT.
@@ -806,9 +806,9 @@ Proof.
     end.
     destruct (IHHty w0 A' E Hval) as [tg [v' [Ts [? [? [? [? ?]]]]]]].
     exists tg, v', Ts. repeat split; auto.
-    eapply teq_trans; eassumption.
+    eapply teqD_trans; eassumption.
   - (* T_Con *) inversion HT; subst. inversion Hval; subst.
-    exists tg, e, Ts. repeat split; auto using teq_refl.
+    exists tg, e, Ts. repeat split; auto using teqD_refl.
 Qed.
 
 Lemma canon_grp_spine : forall D G v w Ts,
@@ -819,8 +819,8 @@ Proof.
   intros D G v w Ts Hval Hty.
   destruct (canon_grp _ _ _ _ _ Hval Hty) as [tg [v' [Ts0 [Hv [Hv' [Hlt [Hq Ht]]]]]]].
   exists tg, v'. repeat split; auto.
-  eapply T_Conv; [ exact Ht | ].
-  apply teq_tag_payload. apply teq_spine_inv. apply teq_sym. exact Hq.
+  eapply T_ConvD; [ exact Ht | ].
+  apply teqD_tag_payload. apply teqD_spine_inv. apply teqD_sym. exact Hq.
 Qed.
 
 (* A value at (a type equal to) a base type is a literal of that type. *)
@@ -1160,6 +1160,24 @@ Proof.
     exists (A1 :: As). split; [ reflexivity | constructor; [ apply teq_sym; exact H1 | exact Hf ] ].
 Qed.
 
+Lemma forall2_nf_teqD : forall D Ts As,
+  Forall2 teq As (map (nfT D) Ts) -> Forall2 (teqD D) Ts As.
+Proof.
+  intros D Ts. induction Ts as [|T Ts IH]; intros As Hf; simpl in Hf;
+    inversion Hf as [|a b As' Ts' Hh Ht E1 E2]; subst; constructor.
+  - unfold teqD. apply teq_sym. pose proof (proj1 teq_nf_mut _ _ Hh D) as Hn.
+    rewrite nfT_idem in Hn. exact Hn.
+  - apply IH. exact Ht.
+Qed.
+
+Lemma teqD_spine_exists : forall D Ts A,
+  teqD D A (spine Ts) -> exists As, nfT D A = spine As /\ Forall2 (teqD D) Ts As.
+Proof.
+  intros D Ts A H. unfold teqD in H. rewrite nfT_spine in H.
+  destruct (teq_spine_exists _ _ H) as [As [E Hf]]. exists As.
+  exact (conj E (forall2_nf_teqD _ _ _ Hf)).
+Qed.
+
 (* No value has a bound index for its type. *)
 Lemma canon_bvar : forall D G v T,
   value v -> typing D G v T -> thead_tag T = 8 -> False.
@@ -1234,17 +1252,20 @@ Proof.
   - (* Grp: tags by position, then payload *)
     destruct (canon_grp _ _ _ _ _ Hv1 H1) as [tg1 [u1 [Ts1 [-> [Hu1 [Hl1 [Hq1 Hy1]]]]]]].
     destruct (canon_grp _ _ _ _ _ Hv2 H2) as [tg2 [u2 [Ts2 [-> [Hu2 [Hl2 [Hq2 Hy2]]]]]]].
-    destruct (teq_spine_exists _ _ Hq1) as [As [-> Hf1]].
-    destruct (teq_spine_exists _ _ Hq2) as [As2 [Es Hf2]].
+    destruct (teqD_spine_exists _ _ _ Hq1) as [As [Ea Hf1]].
+    destruct (teqD_spine_exists _ _ _ Hq2) as [As2 [Eb Hf2]].
+    assert (Es : spine As2 = spine As) by (rewrite <- Ea, <- Eb; reflexivity).
     apply spine_inj in Es. subst As2.
-    assert (Hg : sat D k_Eq (typ_Grp w (spine As))) by exact Hs.
+    assert (Hg : sat D k_Eq (typ_Grp w (spine As))).
+    { pose proof (proj2 (sat_nf D k_Eq (typ_Grp w A)) Hs) as H0. cbn [nfT] in H0.
+      rewrite Ea in H0. exact H0. }
     destruct (Nat.lt_trichotomy tg1 tg2) as [Hlt | [Heq | Hgt]].
     + eexists. apply cr_con_lt. exact Hlt.
     + subst tg2. simpl in Hn.
       assert (Hy1' : typing D G u1 (tag_payload w As tg1))
-        by (eapply T_Conv; [ exact Hy1 | apply teq_sym; apply teq_tag_payload; exact Hf1 ]).
+        by (eapply T_ConvD; [ exact Hy1 | apply teqD_tag_payload; exact Hf1 ]).
       assert (Hy2' : typing D G u2 (tag_payload w As tg1))
-        by (eapply T_Conv; [ exact Hy2 | apply teq_sym; apply teq_tag_payload; exact Hf2 ]).
+        by (eapply T_ConvD; [ exact Hy2 | apply teqD_tag_payload; exact Hf2 ]).
       destruct (IH D G _ u1 u2 ltac:(lia) (sat_tag_payload _ _ _ _ Hg Hl1) Hu1 Hu2 Hy1' Hy2')
         as [c Hc].
       exists c. apply cr_con_eq. exact Hc.

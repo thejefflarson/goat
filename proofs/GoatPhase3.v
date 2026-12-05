@@ -236,11 +236,11 @@ Proof.
   destruct (link_inv _ _ _ _ _ Ht) as [A' [B' [Ts' [Hh' [_ [HA' [_ Hg']]]]]]].
   pose proof (teqD_trans _ _ _ _ Hg' HB) as Hsp.
   apply teqD_Grp_inv in Hsp. destruct Hsp as [Z [E Hz]]. injection E as E. subst Z.
-  pose proof (teq_nth _ _ (teq_spine_inv _ _ Hz) 0) as Hn.
+  pose proof (teqD_nth _ _ _ (teqD_spine_inv _ _ _ Hz) 0) as Hn.
   apply true_inv in Hh. apply str_inv in Hh'.
   assert (Hbs : teqD d_any typ_Bool typ_String).
   { eapply teqD_trans; [ exact Hh | ]. eapply teqD_trans; [ exact HA | ].
-    eapply teqD_trans; [ apply teq_teqD; apply teq_sym; exact Hn | ].
+    eapply teqD_trans; [ apply teqD_sym; exact Hn | ].
     eapply teqD_trans; [ apply teqD_sym; exact HA' | ]. apply teqD_sym. exact Hh'. }
   apply teqD_Bool_inv in Hbs. discriminate Hbs.
 Qed.

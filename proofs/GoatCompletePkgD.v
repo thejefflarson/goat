@@ -118,7 +118,7 @@ Proof.
       | apply IHB; [ exact HB | exact GB | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ] ].
   - intros R IH HR GR Hx Hq. apply teqD_Record_reqD. exact (IH HR GR Hx Hq).
   - intros a _ _ Hx Hq. apply Hx. fsetdec.
-  - intros w B IH [HB _] G Hx Hq. apply teqD_Grp. exact G.
+  - intros w B IH [HB _] G Hx Hq. apply teqD_Grp. apply teq_teqD. exact G.
   - intros _ _ _ _. apply reqD_refl.
   - intros r _ _ Hx Hq. apply Hq. fsetdec.
   - intros l T IHT R IHR [HT HR] [GT GR] Hx Hq. apply reqD_ext;

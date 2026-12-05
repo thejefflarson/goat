@@ -2682,9 +2682,9 @@ Proof.
     destruct (con_inv _ _ _ _ _ _ Hs) as [Ts' [Hlt [Hp Hgrp]]].
     apply teqD_Grp_inv in Hgrp. destruct Hgrp as [A [Eg Hsp]].
     injection Eg as Ew EA. subst w' A.
-    apply teq_spine_inv in Hsp.
+    apply teqD_spine_inv in Hsp.
     assert (Hv' : typing D G v (tag_payload w Ts tg))
-      by (eapply T_Conv; [ exact Hp | apply teq_tag_payload; exact Hsp ]).
+      by (eapply T_ConvD; [ exact Hp | apply teqD_tag_payload; exact Hsp ]).
     pick fresh x for (L \u fv_exp body).
     assert (HxL : x `notin` L) by fsetdec.
     assert (Hxe : x `notin` fv_exp body) by fsetdec.

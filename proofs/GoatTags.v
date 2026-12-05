@@ -10,6 +10,7 @@ Require Import Stdlib.Lists.List.
 Require Import Goat.GoatRows.
 Require Import Goat.GoatDefs.
 Require Import Goat.GoatMu.
+Require Import Goat.GoatConv.
 
 (* ------------------------------------------------------------------ *)
 (* The spine of the arguments                                            *)
@@ -159,4 +160,56 @@ Proof.
   rewrite arms_idx_subst. split; [ exact Hnd | split; [ exact Hlt | ] ].
   destruct Hcov as [Hd | Hall]; [ left | right; exact Hall ].
   intros Hn. apply Hd. apply (proj1 (arms_default_subst_none u x ars)). exact Hn.
+Qed.
+
+(* ------------------------------------------------------------------ *)
+(* The same up to [teqD]: the normal form enters the arguments            *)
+(* ------------------------------------------------------------------ *)
+
+Lemma nfT_spine : forall D Ts, nfT D (spine Ts) = spine (map (nfT D) Ts).
+Proof. intros D. induction Ts as [|T Ts IH]; simpl; [ reflexivity | rewrite IH; reflexivity ]. Qed.
+
+Lemma teqD_spine_inv : forall D Ts Ts', teqD D (spine Ts) (spine Ts') -> Forall2 (teqD D) Ts Ts'.
+Proof.
+  intros D Ts Ts' H. unfold teqD in H. rewrite !nfT_spine in H.
+  apply teq_spine_inv in H. revert Ts' H.
+  induction Ts as [|T Ts IH]; intros [|T' Ts'] H; simpl in H; inversion H; subst; constructor; auto.
+Qed.
+
+Lemma teqD_spine : forall D Ts Ts', Forall2 (teqD D) Ts Ts' -> teqD D (spine Ts) (spine Ts').
+Proof.
+  intros D Ts Ts' H. unfold teqD. rewrite !nfT_spine. apply teq_spine.
+  induction H; simpl; constructor; auto.
+Qed.
+
+Lemma teqD_nth : forall D Ts Ts', Forall2 (teqD D) Ts Ts' ->
+  forall j, teqD D (nth j Ts typ_Unit) (nth j Ts' typ_Unit).
+Proof.
+  intros D Ts Ts' H. induction H; intros [|j]; simpl; auto using teqD_refl.
+Qed.
+
+Lemma teqD_slot_ty : forall D w Ts Ts' c, Forall2 (teqD D) Ts Ts' ->
+  teqD D (slot_ty w Ts c) (slot_ty w Ts' c).
+Proof.
+  intros D w Ts Ts' c H. unfold slot_ty.
+  destruct c as [|[|[|[|[|[|c]]]]]]; auto using teqD_refl.
+  - apply teqD_Grp. apply teqD_spine; assumption.
+  - apply teqD_nth; assumption.
+Qed.
+
+Lemma teqD_slots_row : forall D w Ts Ts' cs i, Forall2 (teqD D) Ts Ts' ->
+  reqD D (slots_row w Ts i cs) (slots_row w Ts' i cs).
+Proof.
+  intros D w Ts Ts' cs. induction cs as [|c cs IH]; intros i H; simpl.
+  - apply reqD_refl.
+  - unfold reqD. rewrite !nfR_ext. apply req_head; [ apply teqD_slot_ty; assumption | apply IH; assumption ].
+Qed.
+
+Lemma teqD_tag_payload : forall D w Ts Ts' tg, Forall2 (teqD D) Ts Ts' ->
+  teqD D (tag_payload w Ts tg) (tag_payload w Ts' tg).
+Proof.
+  intros D w Ts Ts' tg H. unfold tag_payload.
+  destruct (nth_error (gtags w) tg) as [cs|]; [ | apply teqD_refl ].
+  unfold payload_ty. destruct cs; [ apply teqD_refl | ].
+  apply teqD_Record_reqD. apply teqD_slots_row; assumption.
 Qed.
