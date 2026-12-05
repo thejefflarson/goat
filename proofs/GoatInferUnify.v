@@ -1215,18 +1215,28 @@ Proof.
   split; intros b Hb; [ apply H1 | apply H2 ]; [ apply F1 | apply F2 ]; exact Hb.
 Qed.
 
-Lemma occ_pres_ftv : forall a R p, In p (occ_pres a R) -> p `in` ftv_row R.
+Lemma occ_pres_ftv_mut : forall a,
+  (forall T p, In p (occ_pres a T) -> p `in` ftv_typ T) /\
+  (forall R p, In p (occ_pres_row a R) -> p `in` ftv_row R).
 Proof.
-  intros a R p. induction R as [| r | l T R IH | l P T R IH]; cbn [occ_pres ftv_row]; intros H.
-  - contradiction.
-  - contradiction.
-  - apply IH in H. fsetdec.
-  - destruct P as [| | | | | | | q | | | ]; cbn [occ_pres] in H; try (apply IH in H; fsetdec).
-    apply in_app_or in H as [H|H].
-    + destruct (AtomSetImpl.mem a (ftv_typ T)); [ | contradiction ].
-      destruct H as [<-|[]]. cbn [ftv_typ]. fsetdec.
-    + apply IH in H. fsetdec.
+  intros a. apply typ_row_mutind; cbn [occ_pres occ_pres_row ftv_typ ftv_row];
+    try (intros; contradiction).
+  - intros A IHA B IHB p Hp. apply in_app_or in Hp as [Hp|Hp];
+      [ apply IHA in Hp | apply IHB in Hp ]; fsetdec.
+  - intros R IH p Hp. exact (IH p Hp).
+  - intros l T IHT R IHR p Hp. apply in_app_or in Hp as [Hp|Hp];
+      [ apply IHT in Hp | apply IHR in Hp ]; fsetdec.
+  - intros l P IHP T IHT R IHR p Hp.
+    destruct P as [| | | | | | | q | | | ]; cbn [occ_pres_row is_abs ftv_typ] in Hp |- *;
+      try (apply in_app_or in Hp as [Hp|Hp]; [ apply IHT in Hp | apply IHR in Hp ]; fsetdec);
+      try (apply IHR in Hp; fsetdec).
+    apply in_app_or in Hp as [Hp|Hp].
+    + destruct (occ_ex a T); [ destruct Hp as [<-|[]]; fsetdec | apply IHT in Hp; fsetdec ].
+    + apply IHR in Hp. fsetdec.
 Qed.
+
+Lemma occ_pres_ftv : forall a T p, In p (occ_pres a T) -> p `in` ftv_typ T.
+Proof. intros a T p. exact (proj1 (occ_pres_ftv_mut a) T p). Qed.
 
 Lemma bind_row_nf_after : forall D r ps R R0 n s1 D' n',
   (forall p, In p ps -> ev p) -> forallb (fun p => sat_b D (D p) typ_Bool) ps = true -> DOk D n ->
@@ -1299,18 +1309,13 @@ Proof.
   - inversion H; subst; clear H.
     destruct (bind_prop_sound _ _ _ _ _ _ _ E0 Ha HT) as (Hs & Ht & Hg).
     exact (conj Hs (conj (teq_teqD _ _ _ Ht) Hg)).
-  - unfold bind_prop_nf in H.
-    destruct T as [| | | | | A B | R | b | i | B1 | w A1]; try discriminate H.
-    set (ps := occ_pres a R) in *.
-    destruct (in_dec Atom.eq_dec a ps) as [|Hna]; [ discriminate | ].
-    destruct (forallb (fun p => sat_b D (D p) typ_Bool) ps) eqn:Ef; [ | discriminate ].
-    destruct (bind_prop D a (nfT D (apT (bool_sub ps) (typ_Record R))) n) as [[[s1 D1] n1]|] eqn:E1;
-      [ | discriminate ].
-    inversion H; subst; clear H.
+  - destruct (bind_prop_nf_inv _ _ _ _ _ H) as (s1 & D1 & n1 & Ex & Hna & Ef & E1).
+    inversion Ex; subst; clear Ex H.
+    set (ps := occ_pres a T) in *.
     assert (Hps : forall p, In p ps -> ev p)
-      by (intros p Hp; apply (proj1 HT); cbn [ftv_typ]; exact (occ_pres_ftv _ _ _ Hp)).
+      by (intros p Hp; apply (proj1 HT); exact (occ_pres_ftv _ _ _ Hp)).
     destruct (bool_sub_ok D ps Hps Ef) as (Hs0 & Hk0 & Hr0).
-    assert (HT0 : EvT (nfT D (apT (bool_sub ps) (typ_Record R))))
+    assert (HT0 : EvT (nfT D (apT (bool_sub ps) T)))
       by (apply EvT_nfT; apply EvT_ap; assumption).
     destruct (bind_prop_sound _ _ _ _ _ _ _ E1 Ha HT0) as (Hs1 & Ht1 & Hg1).
     pose proof (GoodU_Good _ _ _ _ _ HD Hg1) as G1.
@@ -1320,7 +1325,7 @@ Proof.
     + rewrite <- !apT_comp, Hfix.
       eapply teqD_trans; [ exact (teq_teqD _ _ _ Ht1) | ].
       apply teqD_sym.
-      exact (lift_teqD _ _ _ _ _ _ _ G1 (teqD_nf D (apT (bool_sub ps) (typ_Record R)))).
+      exact (lift_teqD _ _ _ _ _ _ _ G1 (teqD_nf D (apT (bool_sub ps) T))).
     + eapply GoodU_comp; [ | exact Hg1 ].
       apply GoodU_same; [ exact Hs0 | exact Hk0 | exact (le_n _) ].
 Qed.

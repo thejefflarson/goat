@@ -490,13 +490,8 @@ Proof.
   intros D a T n s D' n' H HT. unfold bind_propD in H.
   destruct (bind_prop D a T n) as [x|] eqn:E0.
   - inversion H; subst; clear H. exact (bind_prop_gsub _ _ _ _ _ _ _ E0 HT).
-  - unfold bind_prop_nf in H.
-    destruct T as [| | | | | A B | R | b | i | B1 | w A1]; try discriminate H.
-    destruct (in_dec Atom.eq_dec a (occ_pres a R)) as [|Hna]; [ discriminate | ].
-    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (occ_pres a R)); [ | discriminate ].
-    destruct (bind_prop D a (nfT D (apT (bool_sub (occ_pres a R)) (typ_Record R))) n)
-      as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
-    inversion H; subst; clear H.
+  - destruct (bind_prop_nf_inv _ _ _ _ _ H) as (s1 & D1 & n1 & Ex & _ & _ & E1).
+    inversion Ex; subst; clear Ex H.
     exact (gs_comp _ _ (bind_prop_gsub _ _ _ _ _ _ _ E1
              (mg_nfT _ _ (mg_apT _ _ (gs_bool_sub _) HT))) (gs_bool_sub _)).
 Qed.
