@@ -42,6 +42,7 @@ use crate::ty::{
 use crate::vocab::{Vocab, list};
 use goat_unify::budget::MAX_UNFOLDED_DEPTH;
 use goat_unify::inst;
+use goat_unify::quantify::{self, Withheld};
 use goat_unify::unifier::{
     Copied, Forced, ForcedAbsent, Held, IdMap, Raised, RowKind, Unifier, UnifyFailure, row_shape,
 };
@@ -49,6 +50,55 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// The variables a type may not quantify, as [`Inferer::generalize`] asks for them: a literal's
+/// (unless literals are open), one the environment mentions, one inside a receiver's record, and
+/// a lone variable. The environment index is brought up to date at the first question that needs
+/// it, and each answer is kept.
+struct Unquantifiable<'a> {
+    inferer: &'a mut Inferer,
+    open_literals: bool,
+    selves: Option<BTreeSet<TypeVar>>,
+    answers: HashMap<TypeVar, bool>,
+}
+
+impl<'a> Unquantifiable<'a> {
+    fn new(inferer: &'a mut Inferer, open_literals: bool) -> Self {
+        Unquantifiable {
+            inferer,
+            open_literals,
+            selves: None,
+            answers: HashMap::new(),
+        }
+    }
+
+    fn decide(&mut self, v: TypeVar) -> bool {
+        if !self.open_literals && self.inferer.is_literal(v) {
+            return true;
+        }
+        if self.selves.is_none() {
+            self.inferer.sync_env_vars();
+            self.selves = Some(self.inferer.self_def_vars());
+        }
+        self.inferer.env_mentions(v)
+            || self
+                .selves
+                .as_ref()
+                .is_some_and(|selves| selves.contains(&v))
+            || self.inferer.lone_vars.contains_key(&v)
+    }
+}
+
+impl Withheld for Unquantifiable<'_> {
+    fn is_withheld(&mut self, v: TypeVar) -> bool {
+        if let Some(answer) = self.answers.get(&v) {
+            return *answer;
+        }
+        let answer = self.decide(v);
+        self.answers.insert(v, answer);
+        answer
+    }
+}
 
 /// A tag only the prelude's `Value` group has.
 const VALUE_TAG: &str = "ValWhole";
@@ -1308,15 +1358,12 @@ impl Inferer {
         }
         let resolved = self.u.finish(ty);
         let mut in_ty = BTreeSet::new();
-        resolved.free_vars(&mut in_ty);
-        in_ty.retain(|v| open_literals || !self.is_literal(*v));
-        if !in_ty.is_empty() {
-            self.sync_env_vars();
-            let in_selves = self.self_def_vars();
-            in_ty.retain(|v| {
-                !self.env_mentions(*v) && !in_selves.contains(v) && !self.lone_vars.contains_key(v)
-            });
-        }
+        quantify::quantify_ty(
+            &resolved,
+            &mut Vec::new(),
+            &mut Unquantifiable::new(self, open_literals),
+            &mut in_ty,
+        );
         Scheme {
             vars: in_ty.into_iter().collect(),
             ty: resolved,
