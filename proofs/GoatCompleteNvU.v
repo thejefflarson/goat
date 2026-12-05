@@ -264,7 +264,7 @@ Proof.
   - rewrite <- E. exact (RS_bind_prop D a T n HT).
   - destruct (bind_prop_nf D a T n) as [[[s D'] n']|] eqn:E1; [ | exact I ].
     destruct (bind_prop_nf_inv _ _ _ _ _ E1) as (s1 & D1 & n1 & Ex & _ & _ & E2).
-    injection Ex as <- <- <-.
+    injection Ex as Es _ _. rewrite Es.
     pose proof (RS_bind_prop D a (nfT D (apT (bool_sub (occ_pres a T)) T)) n
                   (proj1 (nf_nv D) _ (nv_apT _ _ (NvS_bool_sub _) HT))) as H.
     rewrite E2 in H.
