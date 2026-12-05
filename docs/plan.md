@@ -786,11 +786,22 @@ bundle and a Tauri desktop shell.
     model pointer stays valid; if it changed, reset to `init`.
   - Closures stored in the model reference the old module's table: either
     forbid functions in the model type or deep-copy across reloads.
-- [ ] **Compile latency budget:** whole-program mono means every reload
-      recompiles the whole script; measure and keep it interactive.
-- [ ] **Real-time caveat (audio hosts):** RC is deterministic but dropping a
-      large structure frees it all at once. For audio callbacks add deferred
-      freeing (drop queue drained off the hot path) or a per-callback arena.
+- [x] **Compile latency budget:** whole-program mono means every reload
+      recompiles the whole script. Measured (`goat/tests/reload_budget.rs`,
+      dev profile, 2026-12-05): the examples compile (check, mono, emit) in
+      7-14 ms and reload (instantiate under wasmtime) in 35-70 ms; a generated
+      script of 150 helper functions compiles in 70 ms and reloads in 150 ms.
+      The tests hold each to a ceiling ten or more times those, and compile time
+      to linear growth in script size. Instantiation, not mono, dominates a
+      reload.
+- [x] **Real-time caveat (audio hosts):** RC is deterministic but dropping a
+      large structure frees it all at once. Measured: freeing a 200,000-node
+      list costs about 3 ms (about 15 ns a node), so a model of thousands of
+      nodes frees in microseconds inside a callback's budget, and deferred
+      freeing (a drop queue drained off the hot path) is not built. A host
+      that holds structures of hundreds of thousands of nodes in an audio
+      callback needs it; `freeing_a_large_structure_costs_a_bounded_time_per_node`
+      watches the rate.
 
 ## Phase 12 — Microcontrollers
 
