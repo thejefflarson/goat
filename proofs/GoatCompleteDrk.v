@@ -94,11 +94,26 @@ Proof.
   - destruct (occT a T); [ discriminate | ]. rewrite (forced_rf _ _ HT) in H. discriminate H.
 Qed.
 
+Lemma rf_nfT : forall D T, rf T -> nfT D T = T.
+Proof.
+  intros D T. induction T; cbn [rf]; intros H; try contradiction; try reflexivity.
+  destruct H as [H1 H2]. cbn [nfT]. rewrite (IHT1 H1), (IHT2 H2). reflexivity.
+Qed.
+
+Lemma rf_occ_pres : forall a T, rf T -> occ_pres a T = nil.
+Proof.
+  intros a T. induction T; cbn [rf]; intros H; try contradiction; try reflexivity.
+  destruct H as [H1 H2]. cbn [occ_pres]. rewrite (IHT1 H1), (IHT2 H2). reflexivity.
+Qed.
+
 Lemma bind_propD_rf : forall D a T n, rf T -> bind_propD D a T n = bind_prop D a T n.
 Proof.
   intros D a T n H. unfold bind_propD.
   destruct (bind_prop D a T n) as [x|] eqn:E; [ reflexivity | ].
-  unfold bind_prop_nf. destruct T; try reflexivity. simpl in H. contradiction.
+  unfold bind_prop_nf. destruct T; try reflexivity.
+  - rewrite (rf_occ_pres a _ H). cbn [in_dec forallb bool_sub].
+    rewrite apT_id, (rf_nfT D _ H), E. reflexivity.
+  - simpl in H. contradiction.
 Qed.
 
 (* A record-free unification run changes no row kind and builds a record-free

@@ -262,13 +262,12 @@ Proof.
   intros D a T n HT. unfold bind_propD.
   destruct (bind_prop D a T n) as [x|] eqn:E.
   - rewrite <- E. exact (RS_bind_prop D a T n HT).
-  - unfold bind_prop_nf. destruct T as [| | | | | A B | R | b | i | B1 | w A1]; try exact I.
-    destruct (in_dec Atom.eq_dec a (occ_pres a R)); [ exact I | ].
-    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (occ_pres a R)); [ | exact I ].
-    pose proof (RS_bind_prop D a (nfT D (apT (bool_sub (occ_pres a R)) (typ_Record R))) n
+  - destruct (bind_prop_nf D a T n) as [[[s D'] n']|] eqn:E1; [ | exact I ].
+    destruct (bind_prop_nf_inv _ _ _ _ _ E1) as (s1 & D1 & n1 & Ex & _ & _ & E2).
+    injection Ex as Es _ _. rewrite Es.
+    pose proof (RS_bind_prop D a (nfT D (apT (bool_sub (occ_pres a T)) T)) n
                   (proj1 (nf_nv D) _ (nv_apT _ _ (NvS_bool_sub _) HT))) as H.
-    destruct (bind_prop D a (nfT D (apT (bool_sub (occ_pres a R)) (typ_Record R))) n)
-      as [[[s D'] n']|]; [ | exact I ].
+    rewrite E2 in H.
     exact (NvS_scomp _ _ H (NvS_bool_sub _)).
 Qed.
 

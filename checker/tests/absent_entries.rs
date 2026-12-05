@@ -73,6 +73,18 @@ fn two_rows_with_one_tail_give_one_verdict_in_either_statement_order() {
 }
 
 #[test]
+fn a_cycle_behind_an_absent_entry_of_a_nested_record() {
+    let source = "f = program(s, x) do t = {...s, next: x}\n u = if true then x else {w: s} done\n u done\nf";
+    assert!(checks(source));
+}
+
+#[test]
+fn a_cycle_behind_an_absent_entry_in_an_arrow_argument() {
+    let source = "f = program(s, x) do t = {...s, next: x}\n u = if true then x else program(z) do if true then z else s done done done\n u done\nf";
+    assert!(checks(source));
+}
+
+#[test]
 fn a_spread_that_stores_its_base_is_refused_only_when_the_field_is_present() {
     assert!(checks("k = program(s) do {...s, next: s} done\nk({a: 1})"));
     assert!(!checks(

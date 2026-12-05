@@ -181,6 +181,7 @@ GoatCompleteBindD.v
 GoatCompleteBindE.v
 GoatCompletePkgE.v
 GoatCompleteBindN.v
+GoatCompleteProdE.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
 GoatCompleteQObj.v

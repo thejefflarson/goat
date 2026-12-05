@@ -499,20 +499,48 @@ Definition bind_rowD (D : denv) (r : atom) (R : row) (n : nat) : option (sub * d
   | None => bind_row_nf D r R n
   end.
 
-(* The presence variables of the entries of [R] whose field mentions [a]. *)
-Fixpoint occ_pres (a : atom) (R : row) {struct R} : list atom :=
+(* Where the variable [a] occurs in a type, outside every entry the cut below
+   makes absent: an occurrence in the field of an entry whose presence is settled
+   absent is no occurrence.  An entry whose presence is a variable is cut when [a]
+   still occurs in its field after the cuts inside that field (the deepest entry
+   that can go absent is the one cut, so the presence variables are as general as
+   they can be); an entry that is already absent, and a presence variable's own
+   occurrence in the type, take no part. *)
+Fixpoint occ_ex (a : atom) (T : typ) {struct T} : bool :=
+  match T with
+  | typ_Arrow A B => occ_ex a A || occ_ex a B
+  | typ_Record R => occ_ex_row a R
+  | _ => AtomSetImpl.mem a (ftv_typ T)
+  end
+with occ_ex_row (a : atom) (R : row) {struct R} : bool :=
   match R with
-  | row_Ext _ _ R' => occ_pres a R'
+  | row_Ext _ T R' => occ_ex a T || occ_ex_row a R'
+  | row_Maybe _ (typ_Var _) _ R' => occ_ex_row a R'
+  | row_Maybe _ P T R' => (negb (is_abs P) && occ_ex a T) || occ_ex_row a R'
+  | _ => false
+  end.
+
+(* The presence variables [bind_prop_nf] decides [Bool]: those of the entries cut
+   above, at any depth, through arrows and records. *)
+Fixpoint occ_pres (a : atom) (T : typ) {struct T} : list atom :=
+  match T with
+  | typ_Arrow A B => occ_pres a A ++ occ_pres a B
+  | typ_Record R => occ_pres_row a R
+  | _ => nil
+  end
+with occ_pres_row (a : atom) (R : row) {struct R} : list atom :=
+  match R with
+  | row_Ext _ T R' => occ_pres a T ++ occ_pres_row a R'
   | row_Maybe _ (typ_Var p) T R' =>
-      (if AtomSetImpl.mem a (ftv_typ T) then p :: nil else nil) ++ occ_pres a R'
-  | row_Maybe _ _ _ R' => occ_pres a R'
+      (if occ_ex a T then p :: nil else occ_pres a T) ++ occ_pres_row a R'
+  | row_Maybe _ P T R' => (if is_abs P then nil else occ_pres a T) ++ occ_pres_row a R'
   | _ => nil
   end.
 
 Definition bind_prop_nf (D : denv) (a : atom) (T : typ) (n : nat) : option (sub * denv * nat) :=
   match T with
-  | typ_Record R =>
-      let ps := occ_pres a R in
+  | typ_Record _ | typ_Arrow _ _ =>
+      let ps := occ_pres a T in
       if in_dec Atom.eq_dec a ps then None
       else if forallb (fun p => sat_b D (D p) typ_Bool) ps then
         match bind_prop D a (nfT D (apT (bool_sub ps) T)) n with
@@ -522,6 +550,19 @@ Definition bind_prop_nf (D : denv) (a : atom) (T : typ) (n : nat) : option (sub 
       else None
   | _ => None
   end.
+
+Lemma bind_prop_nf_inv : forall D a T n x, bind_prop_nf D a T n = Some x ->
+  exists s1 D1 n1, x = (scomp s1 (bool_sub (occ_pres a T)), D1, n1) /\
+    ~ In a (occ_pres a T) /\ forallb (fun p => sat_b D (D p) typ_Bool) (occ_pres a T) = true /\
+    bind_prop D a (nfT D (apT (bool_sub (occ_pres a T)) T)) n = Some (s1, D1, n1).
+Proof.
+  intros D a T n x H. unfold bind_prop_nf in H.
+  destruct T as [| | | | | A B | R | b | i | B1 | w A1]; try discriminate H;
+    (destruct (in_dec Atom.eq_dec a _) as [|Hna]; [ discriminate | ]);
+    (destruct (forallb (fun p => sat_b D (D p) typ_Bool) _) eqn:Ef; [ | discriminate ]);
+    (destruct (bind_prop D a _ n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ]);
+    inversion H; subst; exists s1, D1, n1; repeat split; assumption.
+Qed.
 
 Definition bind_propD (D : denv) (a : atom) (T : typ) (n : nat) : option (sub * denv * nat) :=
   match bind_prop D a T n with
