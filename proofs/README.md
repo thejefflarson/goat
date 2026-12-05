@@ -100,7 +100,7 @@ preservation) is B3 (#71).
 | `GoatCompleteQPoly.v` (stage 7.9h) | `ptyping` embeds in `ctypingQ`: `ptyping_ctypingQ` redoes the conversion with `CQ_Let`'s avoid-set. `swap_g` is the renamer of `GoatCompleteFresh.v` as a function of the avoid-set (a witness in `Type` by `constructive_indefinite_ground_description_nat`, no axiom), `let_swap` its facts at a `let`; `pinst_instQ` reads a record-free instance as `instQ` (`RowSorts` and `PresI` vacuous). Each premise's environment is moved by `ptyping_pw` before the induction hypothesis applies, so `ctypingQ` needs no invariance under equal environments. `closed_unpack` reads a closed `DoneQ` as the closed entry point's run. `infer_complete_core_poly` (in `GoatAssumptions.v`) is now a corollary of `infer_complete_Q_closed`. `infer_complete_records_poly` (in `GoatAssumptions.v`) is the headline over the fragment: for a closed `ctypingQ` derivation, which already excludes spread and `Bool` presence, the closed run succeeds from some fuel on, erases to the program, and its type has an instance under a sort- and kind-respecting substitution that converts to the derivation's type. `infer_complete_core_closed` is gone (stage 7.9i, below). |
 | `GoatCompleteQPlain.v` (stage 7.9i) | `rtyping` embeds in `ptyping` (`rtyping_ptyping`: a variable is read at `sch_mono T`, `pinst_mono`). `infer_complete_core_plain` (in `GoatAssumptions.v`) is now a corollary of `infer_complete_core_poly`, hence of `infer_complete_Q_closed`; `core_identity` and `core_comparison` run through the same path. |
 | `GoatCompleteQTyping.v` (stage 7.9i) | The conversion from `typing`. `qtyping` (mutual with `qftyping` and `qarms`) is the fragment of `typing` that `ctypingQ` covers, in `typing`'s own premises (`bin_sig`, `arms_wf`, `teq`, a variable's `instQ`), every limit a named premise of one rule: types in `PQ`, no `Bool` presence (`PresI`), conversion by `teq` only, a `let` of a value is a `QT_Let` (it may generalize), no spread, `letrec`, method or `fold`. `qtyping_typing` shows it is a restriction of `typing`; `GoatCompleteQAnyHead.v` converts it through `atyping` (`arms_wf_b_complete` and `bin_sig_cases` serve the conversion). `infer_complete_typing_records` (in `GoatAssumptions.v`) is the headline: for a closed `qtyping` derivation the closed run succeeds from some fuel on, erases to the program, and its type has an instance, under a sort- and kind-respecting substitution, that converts to the derivation's type. |
-| `GoatCompleteQAnySch.v`, `GoatCompleteQAnyRen.v`, `GoatCompleteQAny.v`, `GoatCompleteQAnyConv.v`, `GoatCompleteQAnyHead.v` (stages 7.9j and 7.9k parts A and B) | Renaming over rows, tags and `match`, over contexts of schemes. `atyping` is `qtyping` without the premises that fix a derivation's atoms: invented types are `pf` only (not even), and a `let` reads its variable at the binding's own type, so it covers `T_LetMono` at a value. Its contexts bind schemes and a variable is read at an `instA` instance (`instQ` with images in the fragment but no condition on their atoms); `instA_instQ` moves an instance of an even type to the even one `instQ` reads. `rsch` renames a scheme (quantifiers, body, sort and kind functions), `sch_alA` and `ctx_alA` relate alpha-variants, and `atyping_al` moves a derivation between contexts whose schemes are alike (`CtxOf` is gone). Renaming is by a pair `(gt, gr)` of involutions, one on type atoms and one on row atoms (`rxp`; `rx g` is the diagonal), because nothing in a `typing` derivation keeps the namespaces apart. `atyping_ren_mut` renames a derivation along the pair and moves it to a pointwise equal kinding environment. `cv_anc` swaps each node's invented type to fresh even atoms (`swap_node`), moves the sub-derivations, and applies the induction on expression size; a chain of conversions is one (`atyping_anc`). `atyping_typing` shows the class is a restriction of `typing`; `qtyping_atyping` shows each closed `qtyping` derivation is one of `atyping`. `infer_complete_typing_records_any` (in `GoatAssumptions.v`, 34 entries) is the headline: any closed `atyping` derivation, at any type. The kinding environment satisfies `Dsupp2 D N` (sort and row kind `Any` outside a finite even set `N`) and every swap, a pair `(gt, gr)` of involutions from `swap_node`, fixes `gats G` and `N` (`FixP`); `Dsupp2_LEnv` adds a `let`'s generalized atoms to `N` (stage 7.9k part B). Part C (`GoatCompleteQAnyLet.v`, below) adds the generalizing `let`. |
+| `GoatCompleteQAnySch.v`, `GoatCompleteQAnyRen.v`, `GoatCompleteQAny.v`, `GoatCompleteQAnyConv.v`, `GoatCompleteQAnyHead.v` (stages 7.9j and 7.9k parts A and B) | Renaming over rows, tags and `match`, over contexts of schemes. `atyping` is `qtyping` without the premises that fix a derivation's atoms: invented types are `pf` only (not even), and a `let` reads its variable at the binding's own type, so it covers `T_LetMono` at a value. Its contexts bind schemes and a variable is read at an `instA` instance (`instQ` with images in the fragment but no condition on their atoms); `instA_instQ` moves an instance of an even type to the even one `instQ` reads. `rsch` renames a scheme (quantifiers, body, sort and kind functions), `sch_alA` and `ctx_alA` relate alpha-variants, and `atyping_al` moves a derivation between contexts whose schemes are alike (`CtxOf` is gone). Renaming is by a pair `(gt, gr)` of involutions, one on type atoms and one on row atoms (`rxp`; `rx g` is the diagonal), because nothing in a `typing` derivation keeps the namespaces apart. `atyping_ren_mut` renames a derivation along the pair and moves it to a pointwise equal kinding environment. `cv_anc` swaps each node's invented type to fresh even atoms (`swap_node`), moves the sub-derivations, and applies the induction on expression size; a chain of conversions is one (`atyping_anc`). `atyping_typing` shows the class is a restriction of `typing`; `qtyping_atyping` shows each closed `qtyping` derivation is one of `atyping`. `infer_complete_typing_records_any` (in `GoatAssumptions.v`, 37 entries) is the headline: any closed `atyping` derivation, at any type. The kinding environment satisfies `Dsupp2 D N` (sort and row kind `Any` outside a finite even set `N`) and every swap, a pair `(gt, gr)` of involutions from `swap_node`, fixes `gats G` and `N` (`FixP`); `Dsupp2_LEnv` adds a `let`'s generalized atoms to `N` (stage 7.9k part B). Part C (`GoatCompleteQAnyLet.v`, below) adds the generalizing `let`. |
 | `GoatCompleteQAnyLet.v` (stage 7.9k part C) | The generalizing `let`. `atyping` gains `AT_LetG` (the body reads `gen (pin_ctx Tm G) T1 k rk`, the bound term is typed under `LEnv`), and `atyping_mono` moves a derivation to an environment that only refines sorts (`env_mono`), so `atyping_pw` is its corollary. `let_norm` swaps once, fixing the context, the support `N` and the `let`'s own type, so that the atoms the scheme leaves free are even. Then for each avoid-set `B` a swap `(gtB, grB)` (a function of `B`, from `mk_rename_even_sig2`, which is `Rn`: an involution to even atoms outside `B`) sends the generalized atoms to even atoms outside `B`; the bound term moves by `move_let_bound` (the renamed `LEnv` differs from the original only at atoms the swap sends out of the support, where it refines), and the body keeps its derivation because `gen_al_swap` shows the renamed scheme has the same instances. `cv_letG` is the `CQ_Let` case of the conversion. `qtyping` loses `NoGenLet`, its conversion goes through `atyping` (`qtyping_atyping`), `infer_complete_typing_records` is a corollary of the `_any` headline, and `qtyping_ctypingQ` is gone. |
 | `GoatCompleteGrp.v`, `GoatCompleteQGrp.v`, `GoatCompleteQLetrec.v`, `GoatCompleteQAnyLetrec.v` (stage 7.10a) | A recursive group (`letrec`) of functions. `ctypingQ` gains `CQ_Letrec`, `atyping` gains `AT_Letrec` and `qtyping` gains `QT_Letrec`, each in the shape of the generalizing `let` with the unit type pinning nothing: the members are typed under `LEnv` with the group's name bound at the monotype of its row, and the body at `gen (pin_ctx typ_Unit G)`. `rll` ties the members' labels to the row, `group_row` to the run's fresh variables, and `supds` sets those variables to the derivation's types. `unify_grp_cpl` shows the plain unifier meets each member with its variable, so `unify_mem`'s fallback is never taken and the members come back unchanged. `Q_letrec_core` runs the members from the extended state, `unify_grp`, then the body from the generalized group (`gen_mono_ctxQ` compares the schemes over any pair of contexts). `letrec_norm` and `cv_letrec` rename an `AT_Letrec` node twice as `cv_letG` does a `let`. `T_Letrec_unit` reads the unit-pinned rule as `T_Letrec`. W is complete on every shape of function group; no premise was added. |
 | `GoatCompleteQObj.v` (stage 7.10b) | The object literal (a record with method fields). `T_Obj` needs each method's type equal, up to unrolling, to a function from the shared receiver, and the receiver holds the method's own entry, so every derivation of it types the method through a recursive type. `meths_flat` is `meths_shared` with the unrolling taken out (the method's type is `teq` to the function). `sz` and `srow` count a type's constructors, an absent entry as nothing; `teq_sz` says `teq` keeps the count, and `meths_flat_no_meth` follows: a type `teq` to a function from a record that holds the type itself would be larger than itself, so a literal whose methods meet the receiver without unrolling has no method field. `qtyping` gains `QT_Obj` (the fields read through `fs_plain`, `meths_flat` as a named premise), and `qtyping_atyping` discharges it with `meths_flat_no_meth`; `atyping` and `ctypingQ` gain no rule. The line to statement B: the fragment's own premise would be `unroll_eq`, which needs the inversion "two `pf` types that are `unroll_eq` are `teq`", not proved (ADR 0034 names the same gap), and the real object literals need `mu`, `fold` and `unfold`. |
@@ -154,6 +154,7 @@ preservation) is B3 (#71).
 | `GoatExample.v` | A fuel-bounded PEG interpreter, sound for the relation, parsing small programs; T1 applied to three of them, the recursive-group program `countdown` shown to denote the `GoatPhase2.v` term that types as an `Int`, and a rest pattern shown to denote two restricts. |
 | `GoatTagExample.v` | Tags, `match` and lists, worked (phase 8, stage 4): the tables the `tag` declarations of GoatPhase3.v's `list_g`, `level` and `shot` build, a list literal shown to denote the term GoatPhase3.v types as a list of Int, and T1 applied to a program that declares a tag and matches on it. |
 | `GoatLoopExample.v` | Loops, worked (phase 8, stage 5): `repeat`, `for ... from ... to` and `for ... in` each shown to denote the tail-recursive term of `GoatDen.v` (`counted`, `each_term`), and T1 applied to a program that runs each. |
+| `GoatHostExample.v` | Foreign host calls, worked (phase 6b): a `forward = foreign ... (Number) -> Unit` context entry, the call `forward(10)` typed at `Unit`, run to `()` by `st_host`, `st_app1` and `st_beta`, trapped by `tr_host`, and never stuck by `soundness_host`; a two-parameter type is a `host_ty` and a record parameter is not. |
 | `GoatBlockExample.v` | The block, worked (phase 8, stage 6): an empty program, a program that ends in a binding, `a; b`, `program()`, `f()`, and a function written after a value it uses, each shown to denote a locally closed term. |
 | `GoatGroupExample.v` | Function groups, worked (phase 8, group placement): two functions that name each other are one group, hoisted when neither uses a value (`DK_group_hoist`) and placed after the value one of them uses otherwise (`DK_group_late`). |
 | `GoatGroupSplit.v` | Group placement, the member side of split/merge (phase 8). `typing_drop_closed`: a derivation under a binding whose scheme has no free variable does not use the binding when the term does not mention it; `typing_drop_mono` (a mono binding is `mono_below_closed` such a scheme, by `ctx_le`). `group_member_apart`: in a `T_Letrec` premise over `A ++ [l, m] ++ B`, a member `m` that does not mention the group's name is typed in the context the group sits in, at the type its row gives it; `group_member_joined` is the converse (weakening). `fs_app`, `row_app`, `field_typing_app_inv` split a run of fields and its row. |
@@ -759,18 +760,51 @@ no longer counted under "a loop"; the entry is gone from the skip list). What a 
 elaboration agreement, which the differential test already checks, since the
 Rust lowering and the proofs both read the desugared form.
 
-**A `foreign` call is an opaque typed constant.** The checker gives a `foreign
-"module" "name" (params) -> ret` binding the fixed monomorphic scheme
-`(params) -> ret` over the boundary types `Number` (a `Float`), `Int`, `Bool`,
-`Unit` and `String`. The calculus models it as a name in the typing context at
-that arrow type, with no body and no free variables, and a call steps to any
-value of the return type or traps, as the host may do either. That is the same
-device as the opaque `Float` operations (a relation, so no axiom): `progress`
-and `preservation` hold for whatever the host returns, which is the claim the
-embedding needs, and `goat_ln.ott` needs a context entry and one step rule, not a
-new type or term. What the proofs do not say is what a host function computes.
-This waits behind phase 1 (the boundary types) and is cheap; it is listed as
-phase 6b of #435.
+**A `foreign` call is an opaque typed constant** (phase 6b of #435, built). The
+checker gives a `foreign "module" "name" (params) -> ret` binding the fixed
+monomorphic scheme `(params) -> ret` over the boundary types `Number` (a `Float`),
+`Int`, `Bool`, `Unit` and `String`. The calculus models it as a name in the typing
+context at that arrow type, curried as every function is, with no body and no
+free variables: `host_ty T` says `T` is such an arrow (each parameter a boundary
+type, the result a boundary type or the arrow of the remaining parameters) and
+`host_ctx G` says every entry of `G` is a `sch_mono` at one. No type and no term
+is new. The step relation gains a parameter `G`, the context of foreign names
+(`hstep G`, `htraps G`, `hmultistep G`; `step`, `traps` and `multistep` are the
+same relations at the empty context, so every theorem about a closed program
+reads as before), and two rules:
+
+- `st_host`: `binds x (sch_mono T) G -> host_ty T -> host_val T v -> hstep G x v`.
+  Evaluating a foreign name steps to what the host hands back at its type:
+  `host_val` is any literal of a boundary type (`Int`: any `e_num`, `Float`: any
+  `e_dec`, `Bool`, `Unit`, `String`: any), and at an arrow the constant function
+  that returns a `host_val` of the result. A call `x(v)` then runs by
+  `st_app1` and `st_beta`, so it reaches any value of the return type, and
+  `x(v1)(v2)` reaches any value of the final result type.
+- `tr_host`: the same premises give `htraps G x trap_host`. The host may trap at
+  any use of the name, as ADR 0023 allows; `trap_host` is a third `trap_kind`.
+
+`preservation_host` holds for any context `G` that contains `G0` (`host_incl`):
+`host_val_typing` types what the host returns, at `G`, and a context binds a name
+once. `progress_host` holds when `G` is a `host_ctx`: the one stuck-looking case, a
+bare foreign name (not a value), always has `tr_host`. `soundness_host` follows:
+every state reachable under `hmultistep G` is a value, steps, or traps, whatever
+the host returns. The closed theorems `progress`, `preservation` and `soundness` are the
+instances at the empty context, `erase_step` and `erase_traps` get an impossible
+`st_host` case there, and `GoatHostExample.v` shows a call typed, run, trapped
+and never stuck.
+
+**What this models, and what it does not.** The host may choose any result at
+each *use of the name*: `x(1) + x(1)` gives two independent results. A name that
+is first bound (`g = x`) and called twice shares one result, because binding
+evaluates the name once to a constant function. The model therefore covers every
+sequence of host results for calls through a name, and the argument sequences of
+a first-class alias, but not a host that answers one alias differently at each
+call; the claim `soundness_host` makes (no stuck state, whatever type-correct
+value the host returns) does not depend on that. What the proofs do not say is
+what a host function computes, or how many times it is called. Reading a
+`foreign` declaration from text (`foreign_decl` and the type syntax in `Den`,
+the printer and T3) is not done: those rules stay outside the parser fragment
+(ADR 0030). The differential corpus reader still skips foreign programs.
 
 ## Row kinds: lacks and sorts on row variables (stage 7.2, #564)
 
@@ -1546,7 +1580,7 @@ Boundary:
   function keeps the binding it was written after.
 - **Not verified:** the Rust interpreter `parser/src/interp.rs`, the lowering
   `checker/src/lower.rs`, the Rust lexer, and the rules outside the fragment
-  (`foreign` and the structured type syntax, which wait for phase 6b). Connecting the Rust to
+  (`foreign` and the structured type syntax: the calculus has foreign calls since phase 6b, but `Den`, the printer and T3 do not read them yet). Connecting the Rust to
   these theorems is a testing argument (`rule_map.rs`,
   `checker/tests/core_roundtrip.rs`, the lexer and parser differentials).
 

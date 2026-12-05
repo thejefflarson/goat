@@ -288,6 +288,8 @@ Proof.
   - (* match else *) right. apply st_match_else; auto.
     + rewrite erase_arms_find; match goal with Hf : arms_find _ _ = _ |- _ => rewrite Hf end; reflexivity.
     + rewrite erase_arms_default; match goal with Hf : arms_default _ = _ |- _ => rewrite Hf end; reflexivity.
+  - (* st_host: the context of foreign names is empty here, so no rule applies *)
+    match goal with Hb : binds _ _ nil |- _ => inversion Hb end.
   - (* stf_here *) destruct H as [E | S]; [ left; rewrite E; reflexivity | right; apply stf_here; exact S ].
   - (* stf_cons *) destruct H as [E | S];
       [ left; rewrite E; reflexivity | right; apply stf_cons; [ auto | exact S ] ].
@@ -305,12 +307,12 @@ Proof.
   intros e e' H. induction H.
   - apply ms_refl.
   - destruct (erase_step _ _ H) as [E | S].
-    + rewrite <- E. exact IHmultistep.
+    + rewrite <- E. exact IHhmultistep.
     + eapply ms_step; eassumption.
 Qed.
 
-Scheme traps_ind' := Induction for traps Sort Prop
-  with traps_fields_ind' := Induction for traps_fields Sort Prop.
+Scheme traps_ind' := Induction for htraps Sort Prop
+  with traps_fields_ind' := Induction for htraps_fields Sort Prop.
 Combined Scheme traps_mutind from traps_ind', traps_fields_ind'.
 
 Lemma erase_traps_mut :
@@ -320,6 +322,7 @@ Proof.
   apply traps_mutind; intros; cbn [erase erase_fields]; try (assumption; fail); try (constructor; auto; fail).
   - destruct (erase_bin_trap _ _ _ _ b) as [E1 E2]. rewrite E1, E2.
     apply tr_bin; auto.
+  - match goal with Hb : binds _ _ nil |- _ => inversion Hb end.
 Qed.
 
 Theorem erase_traps : forall e k, traps e k -> traps (erase e) k.

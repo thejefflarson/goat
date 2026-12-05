@@ -42,7 +42,7 @@ Lemma multistep_ctx : forall f, (forall a b, step a b -> step (f a) (f b)) ->
   forall a b, multistep a b -> multistep (f a) (f b).
 Proof.
   intros f Hf a b H. induction H;
-    [ apply ms_refl | eapply ms_step; [ apply Hf; eassumption | exact IHmultistep ] ].
+    [ apply ms_refl | eapply ms_step; [ apply Hf; eassumption | exact IHhmultistep ] ].
 Qed.
 
 (* A record field runs while the fields before it are values. *)
@@ -64,13 +64,13 @@ Qed.
 Lemma msf_here : forall l e e' fs, multistep e e' -> msf (fs_cons l e fs) (fs_cons l e' fs).
 Proof.
   intros l e e' fs H. induction H;
-    [ apply msf_refl | eapply msf_step; [ apply stf_here; eassumption | exact IHmultistep ] ].
+    [ apply msf_refl | eapply msf_step; [ apply stf_here; eassumption | exact IHhmultistep ] ].
 Qed.
 
 Lemma msf_here_meth : forall l e e' fs, multistep e e' -> msf (fs_meth l e fs) (fs_meth l e' fs).
 Proof.
   intros l e e' fs H. induction H;
-    [ apply msf_refl | eapply msf_step; [ apply stf_meth_here; eassumption | exact IHmultistep ] ].
+    [ apply msf_refl | eapply msf_step; [ apply stf_meth_here; eassumption | exact IHhmultistep ] ].
 Qed.
 
 Lemma msf_meth : forall l v fs fs', value v -> msf fs fs' -> msf (fs_meth l v fs) (fs_meth l v fs').
@@ -89,7 +89,7 @@ Lemma preservation_multi : forall D S e e' T,
   supp_ok D S -> typing D nil e T -> multistep e e' -> typing D nil e' T.
 Proof.
   intros D S e e' T HS Hty H. induction H; [ exact Hty | ].
-  apply IHmultistep. eapply preservation; eassumption.
+  apply IHhmultistep. eapply preservation; eassumption.
 Qed.
 
 (* ---- operands of an operator ---- *)

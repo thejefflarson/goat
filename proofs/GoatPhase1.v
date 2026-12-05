@@ -23,7 +23,7 @@ Arguments bs_whole o a%_znum_scope b%_znum_scope _ _ _.
 Arguments cr_int a%_znum_scope b%_znum_scope.
 Arguments bt_ring_overflow o a%_znum_scope b%_znum_scope _ _.
 Arguments bt_whole_overflow o a%_znum_scope b%_znum_scope _ _ _.
-Arguments st_tofloat z%_znum_scope d.
+Arguments st_tofloat {G} z%_znum_scope d.
 
 (* ---- inversion for the literals, used by the rejections below ---- *)
 

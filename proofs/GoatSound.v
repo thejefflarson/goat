@@ -2290,8 +2290,8 @@ Proof.
   rewrite nfR_idem in H3. exact H3.
 Qed.
 
-Scheme step_mut := Induction for step Sort Prop
-with   step_fields_mut := Induction for step_fields Sort Prop.
+Scheme step_mut := Induction for hstep Sort Prop
+with   step_fields_mut := Induction for hstep_fields Sort Prop.
 Combined Scheme step_step_fields_mutind from step_mut, step_fields_mut.
 
 Lemma is_gen_fs_replace : forall l v fs,
@@ -2323,11 +2323,14 @@ Qed.
 
 (* A syntactic value stays one when it steps (a record of syntactic values
    steps only inside a field that is a recursive group around a value). *)
-Lemma step_gen_mut :
-  (forall e e', step e e' -> is_gen_value e = true -> is_gen_value e' = true) /\
-  (forall fs fs', step_fields fs fs' -> is_gen_fields fs = true -> is_gen_fields fs' = true).
+Lemma host_val_gen : forall T v, host_val T v -> is_gen_value v = true.
+Proof. intros T v H. induction H; simpl; auto. Qed.
+
+Lemma step_gen_mut : forall G0,
+  (forall e e', @hstep G0 e e' -> is_gen_value e = true -> is_gen_value e' = true) /\
+  (forall fs fs', @hstep_fields G0 fs fs' -> is_gen_fields fs = true -> is_gen_fields fs' = true).
 Proof.
-  apply step_step_fields_mutind; try (intros; discriminate).
+  intro G0. apply step_step_fields_mutind; try (intros; discriminate).
   - (* st_letrec *) intros fs e2 Hfg Hgen. simpl in Hgen |- *.
     apply andb_prop in Hgen. destruct Hgen as [Hfs He2].
     apply is_gen_open; [ | exact He2 ].
@@ -2345,6 +2348,8 @@ Proof.
     apply is_gen_fs_plain. apply is_gen_fs_set; [ exact H2 | exact H1 ].
   - (* st_fold1 *) intros e e' Hstep IH Hgen. simpl in Hgen |- *. exact (IH Hgen).
   - (* st_con1 *) intros w tg e e' Hstep IH Hgen. simpl in Hgen |- *. exact (IH Hgen).
+  - (* st_host: the host's value is a syntactic value *)
+    intros x T v Hb Hh Hv Hgen. exact (host_val_gen _ _ Hv).
   - (* stf_here *) intros l e e' fs Hstep IH Hgen. simpl in Hgen |- *.
     apply andb_prop in Hgen. destruct Hgen as [He Hfs].
     rewrite (IH He), Hfs. reflexivity.
@@ -2359,33 +2364,68 @@ Proof.
     rewrite Hv0, (IH Hfs). reflexivity.
 Qed.
 
-Lemma step_gen : forall e e',
-  step e e' -> is_gen_value e = true -> is_gen_value e' = true.
-Proof. apply step_gen_mut. Qed.
+Lemma step_gen : forall G0 e e',
+  @hstep G0 e e' -> is_gen_value e = true -> is_gen_value e' = true.
+Proof. intro G0. apply (step_gen_mut G0). Qed.
 
 (* A function and a numeral are values, so a [let] that pins its literals
    keeps pinning them when its binding steps. *)
-Lemma step_let_open : forall e e', step e e' -> let_open e' = false -> let_open e = false.
-Proof. intros e e' H Hc. destruct e; simpl; auto; inversion H. Qed.
+Lemma step_let_open : forall G0 e e', @hstep G0 e e' -> let_open e' = false -> let_open e = false.
+Proof. intros G0 e e' H Hc. destruct e; simpl; auto; inversion H. Qed.
 
 
+
+(* The foreign names of a program are among the bindings of its context. *)
+Definition host_incl (G0 G : ctx) : Prop := forall x s, binds x s G0 -> binds x s G.
+
+(* A name is typed by looking it up, through any conversion. *)
+Lemma fvar_inv : forall D G x T,
+  typing D G (e_fvar_f x) T ->
+  exists s T0, binds x s G /\ inst D T0 s /\ teqD D T0 T /\ uniq G.
+Proof.
+  intros D G x T H. remember (e_fvar_f x) as e0 eqn:He.
+  induction H; try discriminate He.
+  - (* T_Var *) inversion He; subst. exists s, T. repeat split; auto using teqD_refl.
+  - (* T_Conv *) destruct (IHtyping He) as [s [T0 [Hb [Hi [Hq Hu]]]]].
+    exists s, T0. repeat split; try assumption. eauto using teqD_trans.
+Qed.
+
+(* What the host hands back is a closed literal, or a function that returns
+   one, so opening it changes nothing. *)
+Lemma host_val_open : forall T v, host_val T v -> forall k u, open_exp_wrt_exp_rec k u v = v.
+Proof. intros T v H. induction H; intros k u; simpl; auto; rewrite IHhost_val; reflexivity. Qed.
+
+Lemma host_val_typing : forall T v, host_val T v -> forall D G, uniq G -> typing D G v T.
+Proof.
+  intros T v H. induction H; intros D G Hu.
+  - apply T_Num; [ exact Hu | simpl; auto ].
+  - apply T_Dec; exact Hu.
+  - apply T_True; exact Hu.
+  - apply T_False; exact Hu.
+  - apply T_Unit; exact Hu.
+  - apply T_Str; exact Hu.
+  - apply T_Abs with (L := dom G). intros x Hx.
+    unfold open_exp_wrt_exp. rewrite (host_val_open _ _ H).
+    apply IHhost_val. solve_uniq.
+Qed.
 
 (* Do induction on the step relation: one case per step rule.  Each case
    begins by assuming the term before the step is typed at [T] in context
    [G] under a kinding environment [D] that is [Any] outside the finite set
    [S] (that is the [Hty] below) and must show the stepped term is too. *)
-Lemma preservation_mut :
-  (forall e e', step e e' -> forall D S G T, supp_ok D S -> typing D G e T -> typing D G e' T) /\
-  (forall fs fs', step_fields fs fs' ->
-     forall D S G R, supp_ok D S -> field_typing D G fs R -> field_typing D G fs' R).
+Lemma preservation_mut : forall G0,
+  (forall e e', @hstep G0 e e' -> forall D S G T,
+     supp_ok D S -> host_incl G0 G -> typing D G e T -> typing D G e' T) /\
+  (forall fs fs', @hstep_fields G0 fs fs' ->
+     forall D S G R, supp_ok D S -> host_incl G0 G -> field_typing D G fs R -> field_typing D G fs' R).
 Proof.
-  apply step_step_fields_mutind.
+  intro G0. apply step_step_fields_mutind.
   - (* Case: a function call on a value, [(fun x => e) v] steps to [e] with
        [v] plugged in (st_beta).  The real work.  Plan: read off from [Hty]
        that the function has type [A -> B] and [v] has type [A]; then the
        substitution lemma [typing_subst] says plugging [v] into the body keeps
        the type [B]. *)
-    intros e v Hv D S G T HS Hty.
+    intros e v Hv D S G T HS HX Hty.
     apply app_inv in Hty. destruct Hty as [A [B [Habs [Harg Hbt]]]].
     apply abs_inv in Habs. destruct Habs as [L [A' [B' [Hbody Harr]]]].
     apply teq_Arrow_inv in Harr. destruct Harr as [A2 [B2 [Heq [HA HB]]]].
@@ -2400,17 +2440,17 @@ Proof.
     eapply T_ConvD; [ exact Hopen | ].
     eapply teq_trans; [ exact HB | exact Hbt ].
   - (* st_app1: the function part of a call stepped.  Congruence. *)
-    intros e1 e1' e2 Hstep IH D S G T HS Hty.
+    intros e1 e1' e2 Hstep IH D S G T HS HX Hty.
     apply app_inv in Hty. destruct Hty as [A [B [Hty1 [Hty2 Hbt]]]].
-    eapply T_ConvD; [ eapply T_App; [ eapply IH; [ exact HS | exact Hty1 ] | exact Hty2 ] | exact Hbt ].
+    eapply T_ConvD; [ eapply T_App; [ eapply IH; [ exact HS | exact HX | exact Hty1 ] | exact Hty2 ] | exact Hbt ].
   - (* st_app2: the argument of a call stepped. *)
-    intros v e2 e2' Hv Hstep IH D S G T HS Hty.
+    intros v e2 e2' Hv Hstep IH D S G T HS HX Hty.
     apply app_inv in Hty. destruct Hty as [A [B [Hty1 [Hty2 Hbt]]]].
-    eapply T_ConvD; [ eapply T_App; [ exact Hty1 | eapply IH; [ exact HS | exact Hty2 ] ] | exact Hbt ].
+    eapply T_ConvD; [ eapply T_App; [ exact Hty1 | eapply IH; [ exact HS | exact HX | exact Hty2 ] ] | exact Hbt ].
   - (* Case: [let x = v in e2] with [v] a value steps to [e2] with [v] plugged
        in for [x] (st_letv).  [x] may be used at several types in [e2], so a
        generalized binding uses the POLYMORPHIC substitution lemma. *)
-    intros v e2 Hv D S G T HS Hty.
+    intros v e2 Hv D S G T HS HX Hty.
     apply let_inv in Hty. destruct Hty as [L [T1 [T2 [Hty1 Hteq]]]].
     pick fresh x for (L \u fv_exp e2).
     assert (HxL : x `notin` L) by fsetdec.
@@ -2426,17 +2466,17 @@ Proof.
   - (* st_let1: the bound expression of a [let] stepped.  Congruence.  The
        bound term of a generalized binding is typed under the extended
        environment, which is still [Any] outside a finite set. *)
-    intros e1 e1' e2 Hstep IH D S G T HS Hty.
+    intros e1 e1' e2 Hstep IH D S G T HS HX Hty.
     apply let_inv in Hty. destruct Hty as [L [T1 [T2 [Hty1 Hteq]]]].
     destruct Hty1 as [[Hgv [k [rk [Tm [Hlp [Hty1 Hbody]]]]]] | [Hty1 Hbody]].
     + eapply T_ConvD; [ eapply T_Let with (L := L) (T1 := T1) (k := k) (rk := rk) (Tm := Tm);
                        [ eapply step_gen; eassumption
-                       | intros Hc a Ha; apply (Hlp (step_let_open _ _ Hstep Hc) a Ha)
-                       | eapply IH; [ apply supp_ok_ext2; exact HS | exact Hty1 ]
+                       | intros Hc a Ha; apply (Hlp (step_let_open _ _ _ Hstep Hc) a Ha)
+                       | eapply IH; [ apply supp_ok_ext2; exact HS | exact HX | exact Hty1 ]
                        | exact Hbody ]
                      | exact Hteq ].
     + eapply T_ConvD; [ eapply T_LetMono with (L := L) (T1 := T1);
-                       [ eapply IH; [ exact HS | exact Hty1 ] | exact Hbody ] | exact Hteq ].
+                       [ eapply IH; [ exact HS | exact HX | exact Hty1 ] | exact Hbody ] | exact Hteq ].
   - (* Case: a recursive group unrolls (st_letrec).  Name the group's
        record type [R].  The group itself, [letrec fs in p], has type [R]
        under the environment its members are typed in (the body is the group
@@ -2445,7 +2485,7 @@ Proof.
        types the unrolled members at [R]; those members form a record value,
        and substituting it for the name in the body is the polymorphic
        substitution lemma. *)
-    intros fs e2 Hfg D S G T HS Hty.
+    intros fs e2 Hfg D S G T HS HX Hty.
     destruct (letrec_inv _ _ _ _ _ Hty) as [L [R [T2 [k [rk [Hfg' [Hfs [Hbody Hteq]]]]]]]].
     set (V := AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx G)).
     set (Vr := AtomSetImpl.diff (frv_typ (typ_Record R)) (frv_ctx G)).
@@ -2500,11 +2540,11 @@ Proof.
     rewrite <- subst_intro in Hopen by exact Hpe.
     eapply T_ConvD; [ exact Hopen | exact Hteq ].
   - (* st_proj: the record in a field access stepped.  Congruence. *)
-    intros e e' l Hstep IH D S G T HS Hty.
+    intros e e' l Hstep IH D S G T HS HX Hty.
     apply proj_inv in Hty. destruct Hty as [T0 [R [Hty0 Hteq]]].
-    eapply T_ConvD; [ eapply T_Proj; eapply IH; [ exact HS | exact Hty0 ] | exact Hteq ].
+    eapply T_ConvD; [ eapply T_Proj; eapply IH; [ exact HS | exact HX | exact Hty0 ] | exact Hteq ].
   - (* st_projrec: field access on a finished record steps to the field. *)
-    intros fs l v Hrv Hlook D S G T HS Hty.
+    intros fs l v Hrv Hlook D S G T HS HX Hty.
     apply proj_inv in Hty. destruct Hty as [T0 [R [Hrec Hteq]]].
     apply rec_inv in Hrec. destruct Hrec as [R' [Hft Hreq]].
     apply teqD_Record_inv in Hreq. destruct Hreq as [R2 [Heq Hreq]].
@@ -2517,118 +2557,118 @@ Proof.
     eapply T_ConvD; [ exact Hty0 | ].
     eapply teqD_trans; [ | exact Hteq ]. unfold teqD. rewrite E1. exact Hteq1.
   - (* st_rec: a field inside a record stepped.  Congruence. *)
-    intros fs fs' Hstep IHf D S G T HS Hty.
+    intros fs fs' Hstep IHf D S G T HS HX Hty.
     apply rec_inv_ok in Hty. destruct Hty as [R [Hft [Hok [Hd Hteq]]]].
     assert (Hmarks : marks fs' = marks fs) by (eapply marks_step_fields; exact Hstep).
     eapply T_ConvD; [ apply T_rec_ok;
-      [ eapply IHf; [ exact HS | exact Hft ]
+      [ eapply IHf; [ exact HS | exact HX | exact Hft ]
       | eapply rec_ok_marks; [ exact Hok | symmetry; exact Hmarks ]
       | rewrite (labels_marks _ _ Hmarks); exact Hd ] | exact Hteq ].
   - (* st_ite1: the condition of an [if] stepped. *)
-    intros e1 e1' e2 e3 Hstep IH D S G T HS Hty.
+    intros e1 e1' e2 e3 Hstep IH D S G T HS HX Hty.
     apply ite_inv in Hty. destruct Hty as [T' [H1 [H2 [H3 Hteq]]]].
-    eapply T_ConvD; [ eapply T_If; [ eapply IH; [ exact HS | exact H1 ] | exact H2 | exact H3 ] | exact Hteq ].
+    eapply T_ConvD; [ eapply T_If; [ eapply IH; [ exact HS | exact HX | exact H1 ] | exact H2 | exact H3 ] | exact Hteq ].
   - (* st_ite_true *)
-    intros e2 e3 D S G T HS Hty.
+    intros e2 e3 D S G T HS HX Hty.
     apply ite_inv in Hty. destruct Hty as [T' [H1 [H2 [H3 Hteq]]]].
     eapply T_ConvD; [ exact H2 | exact Hteq ].
   - (* st_ite_false *)
-    intros e2 e3 D S G T HS Hty.
+    intros e2 e3 D S G T HS HX Hty.
     apply ite_inv in Hty. destruct Hty as [T' [H1 [H2 [H3 Hteq]]]].
     eapply T_ConvD; [ exact H3 | exact Hteq ].
   - (* st_bin1: the left operand stepped. *)
-    intros e1 e1' o e2 Hstep IH D S G T HS Hty.
+    intros e1 e1' o e2 Hstep IH D S G T HS HX Hty.
     destruct (bin_inv _ _ _ _ _ _ Hty) as [A [B [R [H1 [H2 [Hs Hteq]]]]]].
-    eapply T_ConvD; [ eapply T_Bin; [ eapply IH; [ exact HS | exact H1 ] | exact H2 | exact Hs ] | exact Hteq ].
+    eapply T_ConvD; [ eapply T_Bin; [ eapply IH; [ exact HS | exact HX | exact H1 ] | exact H2 | exact Hs ] | exact Hteq ].
   - (* st_bin2: the right operand stepped. *)
-    intros v o e2 e2' Hv Hstep IH D S G T HS Hty.
+    intros v o e2 e2' Hv Hstep IH D S G T HS HX Hty.
     destruct (bin_inv _ _ _ _ _ _ Hty) as [A [B [R [H1 [H2 [Hs Hteq]]]]]].
-    eapply T_ConvD; [ eapply T_Bin; [ exact H1 | eapply IH; [ exact HS | exact H2 ] | exact Hs ] | exact Hteq ].
+    eapply T_ConvD; [ eapply T_Bin; [ exact H1 | eapply IH; [ exact HS | exact HX | exact H2 ] | exact Hs ] | exact Hteq ].
   - (* st_bin: an operator on two values.  [bin_step_typing] shows the result
        has the type the operator's signature gives. *)
-    intros v1 o v2 v Hv1 Hv2 Hb D S G T HS Hty.
+    intros v1 o v2 v Hv1 Hv2 Hb D S G T HS HX Hty.
     destruct (bin_inv _ _ _ _ _ _ Hty) as [A [B [R [H1 [H2 [Hs Hteq]]]]]].
     eapply T_ConvD;
       [ exact (bin_step_typing _ _ _ _ _ _ _ _ _ Hs Hv1 Hv2 H1 H2 Hb) | exact Hteq ].
   - (* st_binrec: an operator on two records.  The record of operator
        applications, field by field, has the row the operands have
        ([binrec_typing]). *)
-    intros fs1 o fs2 fs Hnc Hv1 Hv2 Hz D S G T HS Hty.
+    intros fs1 o fs2 fs Hnc Hv1 Hv2 Hz D S G T HS HX Hty.
     destruct (bin_inv _ _ _ _ _ _ Hty) as [A [B [R [H1 [H2 [Hs Hteq]]]]]].
     eapply T_ConvD;
       [ exact (binrec_typing _ _ _ _ _ _ _ _ _ Hnc Hs H1 H2 Hz) | exact Hteq ].
   - (* st_tofloat1: the operand of a coercion stepped. *)
-    intros e e' Hstep IH D S G T HS Hty.
+    intros e e' Hstep IH D S G T HS HX Hty.
     destruct (tofloat_inv _ _ _ _ Hty) as [A [H1 [Hsat Hteq]]].
-    eapply T_ConvD; [ eapply T_ToFloat; [ eapply IH; [ exact HS | exact H1 ] | exact Hsat ] | exact Hteq ].
+    eapply T_ConvD; [ eapply T_ToFloat; [ eapply IH; [ exact HS | exact HX | exact H1 ] | exact Hsat ] | exact Hteq ].
   - (* st_tofloat: [float(n)] steps to a Float.  A Float value has type
        [Float] whatever its payload. *)
-    intros z d D S G T HS Hty.
+    intros z d D S G T HS HX Hty.
     destruct (tofloat_inv _ _ _ _ Hty) as [A [H1 [Hsat Hteq]]].
     assert (Hu : uniq G) by (eapply typing_uniq; exact H1).
     eapply T_ConvD; [ apply T_Dec; exact Hu | exact Hteq ].
   - (* st_tofloat_dec: [float(d)] of a decimal is the decimal. *)
-    intros d D S G T HS Hty.
+    intros d D S G T HS HX Hty.
     destruct (tofloat_inv _ _ _ _ Hty) as [A [H1 [Hsat Hteq]]].
     assert (Hu : uniq G) by (eapply typing_uniq; exact H1).
     eapply T_ConvD; [ apply T_Dec; exact Hu | exact Hteq ].
   - (* st_spread1: the base of a spread stepped. *)
-    intros e1 e1' l e2 Hstep IH D S G T HS Hty.
+    intros e1 e1' l e2 Hstep IH D S G T HS HX Hty.
     destruct (spread_inv _ _ _ _ _ _ Hty) as [T0 [R [H2 [Hteq [[P H1] | [H1 Hl]]]]]].
     + eapply T_ConvD;
-        [ eapply T_Spread; [ eapply IH; [ exact HS | exact H1 ] | exact H2 ] | exact Hteq ].
+        [ eapply T_Spread; [ eapply IH; [ exact HS | exact HX | exact H1 ] | exact H2 ] | exact Hteq ].
     + eapply T_ConvD;
-        [ eapply T_SpreadL; [ eapply IH; [ exact HS | exact H1 ] | exact Hl | exact H2 ] | exact Hteq ].
+        [ eapply T_SpreadL; [ eapply IH; [ exact HS | exact HX | exact H1 ] | exact Hl | exact H2 ] | exact Hteq ].
   - (* st_spread2: the new value of a spread stepped. *)
-    intros v1 l e2 e2' Hv Hstep IH D S G T HS Hty.
+    intros v1 l e2 e2' Hv Hstep IH D S G T HS HX Hty.
     destruct (spread_inv _ _ _ _ _ _ Hty) as [T0 [R [H2 [Hteq [[P H1] | [H1 Hl]]]]]].
     + eapply T_ConvD;
-        [ eapply T_Spread; [ exact H1 | eapply IH; [ exact HS | exact H2 ] ] | exact Hteq ].
+        [ eapply T_Spread; [ exact H1 | eapply IH; [ exact HS | exact HX | exact H2 ] ] | exact Hteq ].
     + eapply T_ConvD;
-        [ eapply T_SpreadL; [ exact H1 | exact Hl | eapply IH; [ exact HS | exact H2 ] ] | exact Hteq ].
+        [ eapply T_SpreadL; [ exact H1 | exact Hl | eapply IH; [ exact HS | exact HX | exact H2 ] ] | exact Hteq ].
   - (* st_spread: a spread of a finished record sets or adds the field.  The
        base's type says which, and [spread_step_typing] shows either way the
        result has the type the rule gives. *)
-    intros fs l v Hrv Hv D S G T HS Hty.
+    intros fs l v Hrv Hv D S G T HS HX Hty.
     destruct (spread_inv _ _ _ _ _ _ Hty) as [T0 [R [H2 [Hteq [[P H1] | [H1 Hl]]]]]].
     + eapply T_ConvD; [ eapply spread_step_typing; eassumption | exact Hteq ].
     + eapply T_ConvD; [ eapply spread_step_typing_L; eassumption | exact Hteq ].
   - (* st_restrict1: the operand of a restrict stepped. *)
-    intros e e' l Hstep IH D S G T HS Hty.
+    intros e e' l Hstep IH D S G T HS HX Hty.
     destruct (restrict_inv _ _ _ _ _ Hty) as [R0 [T0 [R [H1 [H2 Hteq]]]]].
     eapply T_ConvD;
-      [ eapply T_Restrict; [ eapply IH; [ exact HS | exact H1 ] | exact H2 ] | exact Hteq ].
+      [ eapply T_Restrict; [ eapply IH; [ exact HS | exact HX | exact H1 ] | exact H2 ] | exact Hteq ].
   - (* st_restrict: a restrict of a finished record takes out its first field. *)
-    intros fs l Hrv D S G T HS Hty.
+    intros fs l Hrv D S G T HS HX Hty.
     destruct (restrict_inv _ _ _ _ _ Hty) as [R0 [T0 [R [H1 [H2 Hteq]]]]].
     eapply T_ConvD; [ eapply restrict_step_typing; eassumption | exact Hteq ].
   - (* st_fold1: the operand of a fold stepped. *)
-    intros e e' Hstep IH D S G T HS Hty.
+    intros e e' Hstep IH D S G T HS HX Hty.
     destruct (fold_inv _ _ _ _ Hty) as [B [Hteq [Hlc0 [Hg Hb]]]].
-    eapply T_ConvD; [ eapply T_Fold; [ exact Hlc0 | exact Hg | eapply IH; [ exact HS | exact Hb ] ] | exact Hteq ].
+    eapply T_ConvD; [ eapply T_Fold; [ exact Hlc0 | exact Hg | eapply IH; [ exact HS | exact HX | exact Hb ] ] | exact Hteq ].
   - (* st_unfold1: the operand of an unfold stepped. *)
-    intros e e' Hstep IH D S G T HS Hty.
+    intros e e' Hstep IH D S G T HS HX Hty.
     destruct (unfold_inv _ _ _ _ Hty) as [B [Hlc0 [Hg [Hb Hteq]]]].
-    eapply T_ConvD; [ eapply T_Unfold; [ exact Hlc0 | exact Hg | eapply IH; [ exact HS | exact Hb ] ] | exact Hteq ].
+    eapply T_ConvD; [ eapply T_Unfold; [ exact Hlc0 | exact Hg | eapply IH; [ exact HS | exact HX | exact Hb ] ] | exact Hteq ].
   - (* st_unfold_fold: an unfold cancels the fold of a value.  The fold was
        typed at a recursive type equal to the one the unfold opens, and
        equal recursive types have equal unrollings. *)
-    intros v Hv D S G T HS Hty.
+    intros v Hv D S G T HS HX Hty.
     destruct (unfold_inv _ _ _ _ Hty) as [B [Hlc0 [Hg [Hb Hteq]]]].
     destruct (fold_inv _ _ _ _ Hb) as [B0 [Hmu [Hlc1 [Hg1 Hv0]]]].
     eapply T_ConvD; [ exact Hv0 | ].
     eapply teqD_trans; [ apply teq_teqD; apply teq_unroll; exact (teqD_Mu_teq _ _ _ Hmu) | exact Hteq ].
   - (* st_con1: the payload of a construction stepped. *)
-    intros w tg e e' Hstep IH D S G T HS Hty.
+    intros w tg e e' Hstep IH D S G T HS HX Hty.
     destruct (con_inv _ _ _ _ _ _ Hty) as [Ts [Hlt [Hp Hteq]]].
     eapply T_ConvD;
-      [ eapply T_Con; [ exact Hlt | eapply IH; [ exact HS | exact Hp ] ] | exact Hteq ].
+      [ eapply T_Con; [ exact Hlt | eapply IH; [ exact HS | exact HX | exact Hp ] ] | exact Hteq ].
   - (* st_match1: the scrutinee of a match stepped. *)
-    intros w e e' ars Hstep IH D S G T HS Hty.
+    intros w e e' ars Hstep IH D S G T HS HX Hty.
     destruct (match_inv _ _ _ _ _ _ Hty) as [L [Ts [T0 [Hs [Hwf [Harm [Hdef Hteq]]]]]]].
     eapply T_ConvD;
       [ eapply T_Match with (L := L);
-          [ eapply IH; [ exact HS | exact Hs ] | exact Hwf | exact Harm | exact Hdef ]
+          [ eapply IH; [ exact HS | exact HX | exact Hs ] | exact Hwf | exact Harm | exact Hdef ]
       | exact Hteq ].
   - (* st_match_arm: a match on a finished construction runs the arm for its
        tag, with the payload in place of the arm's variable.  The scrutinee's
@@ -2637,7 +2677,7 @@ Proof.
        arguments of the two group types are equal, and equal arguments give
        equal payloads.  Then the substitution lemma plugs the payload in,
        as it does for a function call. *)
-    intros w w' tg v ars body Hv Hf D S G T HS Hty.
+    intros w w' tg v ars body Hv Hf D S G T HS HX Hty.
     destruct (match_inv _ _ _ _ _ _ Hty) as [L [Ts [T0 [Hs [Hwf [Harm [Hdef Hteq]]]]]]].
     destruct (con_inv _ _ _ _ _ _ Hs) as [Ts' [Hlt [Hp Hgrp]]].
     apply teqD_Grp_inv in Hgrp. destruct Hgrp as [A [Eg Hsp]].
@@ -2654,32 +2694,54 @@ Proof.
     rewrite <- subst_intro in Hopen by exact Hxe.
     eapply T_ConvD; [ exact Hopen | exact Hteq ].
   - (* st_match_else: no arm names the tag, so the else runs. *)
-    intros w w' tg v ars e0 Hv Hf Hd D S G T HS Hty.
+    intros w w' tg v ars e0 Hv Hf Hd D S G T HS HX Hty.
     destruct (match_inv _ _ _ _ _ _ Hty) as [L [Ts [T0 [Hs [Hwf [Harm [Hdef Hteq]]]]]]].
     eapply T_ConvD; [ exact (Hdef e0 Hd) | exact Hteq ].
+  - (* st_host: a foreign name steps to a value the host gives back at its
+       type.  The typing of the name binds it to that type in [G] (the
+       context [G0] of foreign names is part of [G], and a context binds a
+       name once), and [host_val_typing] types the value there. *)
+    intros x T0 v Hb Hh Hv D S G T HS HX Hty.
+    destruct (fvar_inv _ _ _ _ Hty) as [s [Tx [Hbs [Hinst [Hteq Hu]]]]].
+    assert (Hs : s = sch_mono T0) by (eapply binds_unique; [ exact Hbs | apply HX; exact Hb | exact Hu ]).
+    subst s. rewrite (inst_mono_eq _ _ _ Hinst) in Hteq.
+    eapply T_ConvD; [ exact (host_val_typing _ _ Hv D G Hu) | exact Hteq ].
   - (* stf_here: the FIRST field of a record stepped.  Congruence. *)
-    intros l e e' fs Hstep IH D S G R HS Hft.
+    intros l e e' fs Hstep IH D S G R HS HX Hft.
     inversion Hft; subst.
-    eapply FT_cons; [ eapply IH; [ exact HS | eassumption ] | eassumption ].
+    eapply FT_cons; [ eapply IH; [ exact HS | exact HX | eassumption ] | eassumption ].
   - (* stf_cons: the first field is a value and a LATER field stepped. *)
-    intros l v fs fs' Hv Hstep IHf D S G R HS Hft.
+    intros l v fs fs' Hv Hstep IHf D S G R HS HX Hft.
     inversion Hft; subst.
-    eapply FT_cons; [ eassumption | eapply IHf; [ exact HS | eassumption ] ].
+    eapply FT_cons; [ eassumption | eapply IHf; [ exact HS | exact HX | eassumption ] ].
   - (* stf_meth_here *)
-    intros l e e' fs Hstep IH D S G R HS Hft.
+    intros l e e' fs Hstep IH D S G R HS HX Hft.
     inversion Hft; subst.
-    eapply FT_meth; [ eapply IH; [ exact HS | eassumption ] | eassumption ].
+    eapply FT_meth; [ eapply IH; [ exact HS | exact HX | eassumption ] | eassumption ].
   - (* stf_meth_cons *)
-    intros l v fs fs' Hv Hstep IHf D S G R HS Hft.
+    intros l v fs fs' Hv Hstep IHf D S G R HS HX Hft.
     inversion Hft; subst.
-    eapply FT_meth; [ eassumption | eapply IHf; [ exact HS | eassumption ] ].
+    eapply FT_meth; [ eassumption | eapply IHf; [ exact HS | exact HX | eassumption ] ].
 Qed.
 
 (* The headline form of the induction above: with just the first half of the
    combined statement. *)
 Theorem preservation : forall D S G e e' T,
   supp_ok D S -> typing D G e T -> step e e' -> typing D G e' T.
-Proof. intros D S G e e' T HS Hty Hstep. eapply (proj1 preservation_mut); eauto. Qed.
+Proof.
+  intros D S G e e' T HS Hty Hstep. eapply (proj1 (preservation_mut nil)); [ exact Hstep | exact HS | | exact Hty ].
+  intros x s Hb. inversion Hb.
+Qed.
+
+(* Preservation for a program that calls the host: [G0] lists the foreign
+   names, [G] is any context that has them, and the host may hand back any
+   value of a function's return type. *)
+Theorem preservation_host : forall G0 D S G e e' T,
+  supp_ok D S -> host_incl G0 G -> typing D G e T -> @hstep G0 e e' -> typing D G e' T.
+Proof.
+  intros G0 D S G e e' T HS HX Hty Hstep.
+  eapply (proj1 (preservation_mut G0)); [ exact Hstep | exact HS | exact HX | exact Hty ].
+Qed.
 
 
 (* ================================================================== *)
@@ -2718,6 +2780,22 @@ Proof.
     apply IH with (T := T).
     apply (preservation d_any {} nil e1 e2 T); [ | exact Hty | exact Hstep ].
     intros a _. split; reflexivity.
+Qed.
+
+(* Soundness for a program that calls the host.  [G] holds the foreign names,
+   each at its arrow type over the boundary types, and the program is typed
+   there.  Whatever the host hands back (a value of the return type, or a
+   trap), a reachable state is a value, can step, or traps. *)
+Theorem soundness_host : forall G e T e',
+  host_ctx G -> typing d_any G e T -> @hmultistep G e e' ->
+  value e' \/ (exists e'', @hstep G e' e'') \/ (exists k, @htraps G e' k).
+Proof.
+  intros G e T e' HG Hty Hms. revert T Hty.
+  induction Hms as [ e | e1 e2 e3 Hstep Hms IH ]; intros T Hty.
+  - eapply progress_host; eassumption.
+  - apply IH with (T := T).
+    apply (preservation_host G d_any {} G e1 e2 T);
+      [ intros a _; split; reflexivity | intros x s Hb; exact Hb | exact Hty | exact Hstep ].
 Qed.
 
 (* The same fact phrased with the name [stuck] (not a value, no step possible,

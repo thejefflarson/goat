@@ -1329,13 +1329,13 @@ Qed.
    record of the operator applied field by field ([st_binrec]): the two
    records' rows are equivalent to one numeric row, so every field of the first
    finds a field of the second. *)
-Lemma bin_progress : forall D G o v1 v2 A B R,
+Lemma bin_progress : forall {G0 : ctx} D G o v1 v2 A B R,
   bin_sig D o A B R -> value v1 -> value v2 ->
   typing D G v1 A -> typing D G v2 B ->
   (exists v, bin_step o v1 v2 v) \/ (exists k, bin_trap o v1 v2 k)
-  \/ (exists e, step (e_bin v1 o v2) e).
+  \/ (exists e, @hstep G0 (e_bin v1 o v2) e).
 Proof.
-  intros D G o v1 v2 A B R Hs Hv1 Hv2 H1 H2.
+  intros G0 D G o v1 v2 A B R Hs Hv1 Hv2 H1 H2.
   destruct A as [ | | | | | | R0 | | | | ];
     try (destruct (bin_progress_scalar _ _ _ _ _ _ _ _ Hs Hv1 Hv2 H1 H2
            (fun R0 H => ltac:(discriminate H))) as [Hb | Hb]; [ left | right; left ]; exact Hb).
@@ -1389,18 +1389,28 @@ Qed.
 (* derivations whose context is a variable; at the end we supply nil.     *)
 (* ================================================================== *)
 
+(* A context of foreign names only: each is bound at a curried arrow over the
+   boundary types (ADR 0024), with no quantifier. *)
+Definition host_ctx (G : ctx) : Prop :=
+  forall x s, binds x s G -> exists T, s = sch_mono T /\ host_ty T.
+
+Lemma host_ctx_nil : host_ctx nil.
+Proof. intros x s H. inversion H. Qed.
+
 Lemma progress_mut :
-  (forall D G e T, typing D G e T -> G = nil ->
-     value e \/ (exists e', step e e') \/ (exists k, traps e k)) /\
-  (forall D G fs R, field_typing D G fs R -> G = nil ->
-     rec_value fs \/ (exists fs', step_fields fs fs') \/ (exists k, traps_fields fs k)).
+  (forall D G e T, typing D G e T -> host_ctx G ->
+     value e \/ (exists e', @hstep G e e') \/ (exists k, @htraps G e k)) /\
+  (forall D G fs R, field_typing D G fs R -> host_ctx G ->
+     rec_value fs \/ (exists fs', @hstep_fields G fs fs') \/ (exists k, @htraps_fields G fs k)).
 Proof.
   (* Induction over typing derivations: one case per typing rule. *)
   apply typing_field_mutind.
-  - (* Case: a variable.  Impossible here: the context is empty, so there is
-       nothing for the variable to be bound to.  We show that by looking at
-       the claim that [x] is in an empty list, which has no way to hold. *)
-    intros D G x s T Hu Hb Hi HG; subst. inversion Hb.
+  - (* Case: a variable.  The context lists foreign names only, so [x] is one:
+       the host may trap when the name is used (tr_host), and that is all
+       progress needs of it. *)
+    intros D G x s T Hu Hb Hi HG.
+    destruct (HG _ _ Hb) as [T0 [Hs Hh]]; subst s.
+    right; right. exists trap_host. exact (tr_host x T0 Hb Hh).
   - (* T_Num: numbers are values (the left side of the "value or can step"
        claim). *)
     intros; left; auto.
@@ -1416,11 +1426,11 @@ Proof.
          - or it can step, and then the whole call steps (st_app1);
          - or it traps, and then so does the call (tr_app1). *)
     intros D G e1 e2 T1 T2 Hty1 IH1 Hty2 IH2 HG; subst.
-    right. destruct (IH1 eq_refl) as [Hv1 | [[e1' Hs1] | [k Hk1]]].
+    right. destruct (IH1 HG) as [Hv1 | [[e1' Hs1] | [k Hk1]]].
     + (* [e1] is a finished value with a function type, so by canonical forms
          it is literally [fun x => e0]. *)
       destruct (canon_arrow _ _ _ _ _ Hv1 Hty1) as [e0 Hev]; subst.
-      destruct (IH2 eq_refl) as [Hv2 | [[e2' Hs2] | [k Hk2]]].
+      destruct (IH2 HG) as [Hv2 | [[e2' Hs2] | [k Hk2]]].
       * (* Argument is finished too: perform the call, plugging [e2] into the
            body (st_beta). *)
         left. exists (open_exp_wrt_exp e0 e2). apply st_beta; auto.
@@ -1432,13 +1442,13 @@ Proof.
   - (* Case: [let x = e1 in e2].  If [e1] is finished, plug it into [e2]
        (st_letv); otherwise step [e1] (st_let1) or propagate its trap. *)
     intros L D G e1 e2 T1 T2 kf rkf Tm Hgv Hlp Hty1 IH1 Hbody IH2 HG; subst.
-    right. destruct (IH1 eq_refl) as [Hv1 | [[e1' Hs1] | [k Hk]]].
+    right. destruct (IH1 HG) as [Hv1 | [[e1' Hs1] | [k Hk]]].
     + left. exists (open_exp_wrt_exp e2 e1). apply st_letv; auto.
     + left. exists (e_let e1' e2). apply st_let1; auto.
     + right. exists k. apply tr_let1; auto.
   - (* T_LetMono: the same, the binding is just not generalized. *)
     intros L D G e1 e2 T1 T2 Hty1 IH1 Hbody IH2 HG; subst.
-    right. destruct (IH1 eq_refl) as [Hv1 | [[e1' Hs1] | [k Hk]]].
+    right. destruct (IH1 HG) as [Hv1 | [[e1' Hs1] | [k Hk]]].
     + left. exists (open_exp_wrt_exp e2 e1). apply st_letv; auto.
     + left. exists (e_let e1' e2). apply st_let1; auto.
     + right. exists k. apply tr_let1; auto.
@@ -1450,13 +1460,13 @@ Proof.
        or traps.  The field list has its own companion claim (second half of
        the statement), which [IH] provides. *)
     intros D G fs R Hft IH Hnm Hd HG; subst.
-    destruct (IH eq_refl) as [Hrv | [[fs' Hs] | [k Hk]]].
+    destruct (IH HG) as [Hrv | [[fs' Hs] | [k Hk]]].
     + left; auto.
     + right; left. exists (e_rec fs'). apply st_rec; auto.
     + right; right. exists k. apply tr_rec; auto.
   - (* Case: a record literal with methods runs as a plain one. *)
     intros D G fs R Rt Hft IH Hms Hd HG; subst.
-    destruct (IH eq_refl) as [Hrv | [[fs' Hs] | [k Hk]]].
+    destruct (IH HG) as [Hrv | [[fs' Hs] | [k Hk]]].
     + left; auto.
     + right; left. exists (e_rec fs'). apply st_rec; auto.
     + right; right. exists k. apply tr_rec; auto.
@@ -1464,7 +1474,7 @@ Proof.
        canonical forms says it is a record, and its type says field [l]
        exists, so we can look the field up and take it (st_projrec). *)
     intros D G e l T R Hty IH HG; subst.
-    right. destruct (IH eq_refl) as [Hv | [[e' Hs] | [k Hk]]].
+    right. destruct (IH HG) as [Hv | [[e' Hs] | [k Hk]]].
     + destruct (canon_record _ _ _ _ Hv Hty) as [fs [R0 [Hev [Hrv [Hft Hreq]]]]]; subst.
       apply req_surface in Hreq. destruct Hreq as [T0 [rest [Hpi Hteq]]].
       destruct (field_lookup_some _ _ _ _ _ _ _ Hft Hpi) as [e0 [Hlook Hty0]].
@@ -1475,14 +1485,14 @@ Proof.
        Whether it is finished or can step does not depend on the type, so
        the induction hypothesis already answers it. *)
     intros D G e T T' Hty IH Hteq HG; subst.
-    exact (IH eq_refl).
+    exact (IH HG).
   - (* T_Unit *) intros; left; auto.
   - (* T_Str *) intros; left; auto.
   - (* Case: [if e1 then e2 else e3].  Never a value.  If [e1] is finished,
        canonical forms says it is [true] or [false], and the matching branch
        is taken; otherwise [e1] steps or traps. *)
     intros D G e1 e2 e3 T Ht1 IH1 Ht2 IH2 Ht3 IH3 HG; subst.
-    right. destruct (IH1 eq_refl) as [Hv | [[e1' Hs] | [k Hk]]].
+    right. destruct (IH1 HG) as [Hv | [[e1' Hs] | [k Hk]]].
     + destruct (canon_base _ _ _ _ Hv Ht1) as [_ [_ [_ C]]].
       destruct (C (teq_refl _)) as [-> | ->].
       * left. exists e2. apply st_ite_true.
@@ -1493,7 +1503,7 @@ Proof.
        it is a whole number, and the coercion steps to a Float (st_tofloat);
        otherwise [e] steps or traps. *)
     intros D G e A Ht IH Hsat HG; subst.
-    right. destruct (IH eq_refl) as [Hv | [[e' Hs] | [k Hk]]].
+    right. destruct (IH HG) as [Hv | [[e' Hs] | [k Hk]]].
     + destruct (canon_numeric _ _ _ _ Hv Ht Hsat) as [[a ->] | [d ->]].
       * left. exists (e_dec 0). apply st_tofloat.
       * left. exists (e_dec d). apply st_tofloat_dec.
@@ -1502,9 +1512,9 @@ Proof.
   - (* Case: an operator [e1 o e2].  Evaluate [e1], then [e2]; then the
        operator computes a value or raises its error ([bin_progress]). *)
     intros D G e1 o e2 A B R Ht1 IH1 Ht2 IH2 Hs HG; subst.
-    right. destruct (IH1 eq_refl) as [Hv1 | [[e1' Hs1] | [k Hk1]]].
-    + destruct (IH2 eq_refl) as [Hv2 | [[e2' Hs2] | [k Hk2]]].
-      * destruct (bin_progress _ _ _ _ _ _ _ _ Hs Hv1 Hv2 Ht1 Ht2)
+    right. destruct (IH1 HG) as [Hv1 | [[e1' Hs1] | [k Hk1]]].
+    + destruct (IH2 HG) as [Hv2 | [[e2' Hs2] | [k Hk2]]].
+      * destruct (@bin_progress G _ _ _ _ _ _ _ _ Hs Hv1 Hv2 Ht1 Ht2)
           as [[v Hb] | [[k Hb] | [e' Hb]]].
         -- left. exists v. apply st_bin; auto.
         -- right. exists k. apply tr_bin; auto.
@@ -1517,9 +1527,9 @@ Proof.
        canonical forms says it is a record, and the update steps whatever the
        type says (fs_set is total); otherwise a subterm steps or traps. *)
     intros D G e1 l e2 P T R Ht1 IH1 Ht2 IH2 HG; subst.
-    right. destruct (IH1 eq_refl) as [Hv1 | [[e1' Hs1] | [k Hk1]]].
+    right. destruct (IH1 HG) as [Hv1 | [[e1' Hs1] | [k Hk1]]].
     + destruct (canon_record _ _ _ _ Hv1 Ht1) as [fs [R0 [-> [Hrv _]]]].
-      destruct (IH2 eq_refl) as [Hv2 | [[e2' Hs2] | [k Hk2]]].
+      destruct (IH2 HG) as [Hv2 | [[e2' Hs2] | [k Hk2]]].
       * left. exists (e_rec (fs_plain (fs_set l e2 fs))). apply st_spread; auto.
       * left. exists (e_spread (e_rec fs) l e2'). apply st_spread2; auto.
       * right. exists k. apply tr_spread2; auto.
@@ -1528,9 +1538,9 @@ Proof.
   - (* Case: [{...e1, l: e2}] where the base's row lacks [l] by its kind; the
        same steps. *)
     intros D G e1 l e2 T R Ht1 IH1 Hl Ht2 IH2 HG; subst.
-    right. destruct (IH1 eq_refl) as [Hv1 | [[e1' Hs1] | [k Hk1]]].
+    right. destruct (IH1 HG) as [Hv1 | [[e1' Hs1] | [k Hk1]]].
     + destruct (canon_record _ _ _ _ Hv1 Ht1) as [fs [R0 [-> [Hrv _]]]].
-      destruct (IH2 eq_refl) as [Hv2 | [[e2' Hs2] | [k Hk2]]].
+      destruct (IH2 HG) as [Hv2 | [[e2' Hs2] | [k Hk2]]].
       * left. exists (e_rec (fs_plain (fs_set l e2 fs))). apply st_spread; auto.
       * left. exists (e_spread (e_rec fs) l e2'). apply st_spread2; auto.
       * right. exists k. apply tr_spread2; auto.
@@ -1539,7 +1549,7 @@ Proof.
   - (* Case: [restrict e l].  A finished [e] is a record, and the first [l]
        comes out (fs_drop is total). *)
     intros D G e l R0 T R Ht IH Hrm HG; subst.
-    right. destruct (IH eq_refl) as [Hv | [[e' Hs] | [k Hk]]].
+    right. destruct (IH HG) as [Hv | [[e' Hs] | [k Hk]]].
     + destruct (canon_record _ _ _ _ Hv Ht) as [fs [Rf [-> [Hrv _]]]].
       left. exists (e_rec (fs_plain (fs_drop l fs))). apply st_restrict; auto.
     + left. exists (e_restrict e' l). apply st_restrict1; auto.
@@ -1547,7 +1557,7 @@ Proof.
   - (* Case: [fold e].  A fold of a finished value is finished; otherwise
        [e] steps or traps. *)
     intros D G e B Hlc Hg Ht IH HG; subst.
-    destruct (IH eq_refl) as [Hv | [[e' Hs] | [k Hk]]].
+    destruct (IH HG) as [Hv | [[e' Hs] | [k Hk]]].
     + left. apply v_fold; auto.
     + right; left. exists (e_fold e'). apply st_fold1; auto.
     + right; right. exists k. apply tr_fold; auto.
@@ -1555,7 +1565,7 @@ Proof.
        fold of a value, and the pair cancels (st_unfold_fold); otherwise [e]
        steps or traps. *)
     intros D G e B Hlc Hg Ht IH HG; subst.
-    right. destruct (IH eq_refl) as [Hv | [[e' Hs] | [k Hk]]].
+    right. destruct (IH HG) as [Hv | [[e' Hs] | [k Hk]]].
     + destruct (canon_mu _ _ _ _ _ Hv Ht (teq_refl _)) as [v' [-> [Hv' _]]].
       left. exists v'. apply st_unfold_fold; auto.
     + left. exists (e_unfold e'). apply st_unfold1; auto.
@@ -1563,7 +1573,7 @@ Proof.
   - (* Case: [Tag(e)].  A construction around a finished payload is finished;
        otherwise the payload steps or traps. *)
     intros D G w tg e Ts Hlt Ht IH HG; subst.
-    destruct (IH eq_refl) as [Hv | [[e' Hs] | [k Hk]]].
+    destruct (IH HG) as [Hv | [[e' Hs] | [k Hk]]].
     + left. apply v_con; auto.
     + right; left. exists (e_con w tg e'). apply st_con1; auto.
     + right; right. exists k. apply tr_con; auto.
@@ -1574,7 +1584,7 @@ Proof.
        without one names every tag (arms_wf), and the else runs
        (st_match_else).  Otherwise the scrutinee steps or traps. *)
     intros L D G w Ts e ars T Ht IHe Hwf Harm IHarm Hdef IHdef HG; subst.
-    right. destruct (IHe eq_refl) as [Hv | [[e' Hs] | [k Hk]]].
+    right. destruct (IHe HG) as [Hv | [[e' Hs] | [k Hk]]].
     + destruct (canon_grp_spine _ _ _ _ _ Hv Ht) as [tg [v' [-> [Hv' [Hlt _]]]]].
       left. destruct (arms_find tg ars) as [body|] eqn:Hf.
       * exists (open_exp_wrt_exp body v'). apply st_match_arm; auto.
@@ -1588,16 +1598,16 @@ Proof.
     + right. exists k. apply tr_match; auto.
   - (* FT_nil *) intros; left; auto.
   - (* FT_cons *) intros D G l e T fs R Hty IH1 Hft IH2 HG; subst.
-    destruct (IH1 eq_refl) as [Hv | [[e' Hs] | [k Hk]]].
-    + destruct (IH2 eq_refl) as [Hrv | [[fs' Hs'] | [k Hk']]].
+    destruct (IH1 HG) as [Hv | [[e' Hs] | [k Hk]]].
+    + destruct (IH2 HG) as [Hrv | [[fs' Hs'] | [k Hk']]].
       * left; auto.
       * right; left. exists (fs_cons l e fs'). apply stf_cons; auto.
       * right; right. exists k. apply trf_cons; auto.
     + right; left. exists (fs_cons l e' fs). apply stf_here; auto.
     + right; right. exists k. apply trf_here; auto.
   - (* FT_meth *) intros D G l e T fs R Hty IH1 Hft IH2 HG; subst.
-    destruct (IH1 eq_refl) as [Hv | [[e' Hs] | [k Hk]]].
-    + destruct (IH2 eq_refl) as [Hrv | [[fs' Hs'] | [k Hk']]].
+    destruct (IH1 HG) as [Hv | [[e' Hs] | [k Hk]]].
+    + destruct (IH2 HG) as [Hrv | [[fs' Hs'] | [k Hk']]].
       * left; auto.
       * right; left. exists (fs_meth l e fs'). apply stf_meth_cons; auto.
       * right; right. exists k. apply trf_meth_cons; auto.
@@ -1610,7 +1620,15 @@ Qed.
 Theorem progress : forall D e T,
   typing D nil e T ->
   value e \/ (exists e', step e e') \/ (exists k, traps e k).
-Proof. intros D e T H. apply (proj1 progress_mut D nil e T H). reflexivity. Qed.
+Proof. intros D e T H. exact (proj1 progress_mut D nil e T H host_ctx_nil). Qed.
+
+(* Progress for a program that calls the host: its context [G] holds the
+   foreign names and nothing else.  A foreign name may trap, so a call never
+   leaves the program stuck, whatever the host does. *)
+Theorem progress_host : forall D G e T,
+  host_ctx G -> typing D G e T ->
+  value e \/ (exists e', @hstep G e e') \/ (exists k, @htraps G e k).
+Proof. intros D G e T HG H. exact (proj1 progress_mut D G e T H HG). Qed.
 
 (* ================================================================== *)
 (* Typing inversion up to conversion (the T-Conv "induction tax",       *)
