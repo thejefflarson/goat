@@ -2662,9 +2662,19 @@ proof fn lemma_good_of_step(s0: &Store, s: &Store, x: u32, y: Option<u32>, tt: T
         }
     }
     assert forall|v: u32| #![trigger rbound(s, v)]
-        rbound(s0, v) is None && rbound(s, v) is Some implies s0.row_sort_at(v, u32::MAX)
-        == Sort::Any by {
+        rbound(s0, v) is None && rbound(s, v) is Some implies rssat(
+        s,
+        s0.row_sort_at(v, u32::MAX),
+        rbound(s, v)->Some_0,
+    ) by {
         assert(rbound(s, v) == rbound(s0, v));
+    }
+    assert forall|v: u32| #![trigger rbound(s, v)]
+        rbound(s, v) is None implies finer(
+        s.row_sort_at(v, u32::MAX),
+        s0.row_sort_at(v, u32::MAX),
+    ) by {
+        s0.lemma_row_sorts_follow_row_kinds(s, v, u32::MAX);
     }
 }
 
@@ -2775,8 +2785,45 @@ pub open spec fn binds_sorted(old: &Store, new: &Store) -> bool {
             bound(new, v)->Some_0,
         )
     &&& forall|v: u32| #![trigger rbound(new, v)]
-        rbound(old, v) is None && rbound(new, v) is Some ==> old.row_sort_at(v, u32::MAX)
-            == Sort::Any
+        rbound(old, v) is None && rbound(new, v) is Some ==> rssat(
+            new,
+            old.row_sort_at(v, u32::MAX),
+            rbound(new, v)->Some_0,
+        )
+}
+
+/// Every unbound row variable's sort only got finer.
+pub open spec fn rsorts_ok(old: &Store, new: &Store) -> bool {
+    forall|v: u32| #![trigger rbound(new, v)]
+        rbound(new, v) is None ==> finer(new.row_sort_at(v, u32::MAX), old.row_sort_at(v, u32::MAX))
+}
+
+/// `rssat_n` at some depth, or the sort is `Any`.
+#[verifier::opaque]
+pub open spec fn rssat(s: &Store, k: Sort, r: Rw) -> bool {
+    k == Sort::Any || exists|d: nat| #[trigger] rssat_n(s, k, r, d)
+}
+
+proof fn lemma_rssat_any(s: &Store, r: Rw)
+    ensures
+        rssat(s, Sort::Any, r),
+{
+    reveal(rssat);
+}
+
+proof fn lemma_rssat_finer(s: &Store, a: Sort, b: Sort, r: Rw)
+    requires
+        finer(a, b),
+        rssat(s, a, r),
+    ensures
+        rssat(s, b, r),
+{
+    reveal(rssat);
+    if b != Sort::Any {
+        assert(a != Sort::Any);
+        let d = choose|d: nat| rssat_n(s, a, r, d);
+        lemma_rssat_n_finer(s, a, b, r, d);
+    }
 }
 
 proof fn lemma_ssat_any(s: &Store, t: Typ)
@@ -2878,7 +2925,7 @@ proof fn lemma_ssat_ext(old: &Store, new: &Store, k: Sort, t: Typ)
         extends(old, new),
         sorts_ok(old, new),
         binds_sorted(old, new),
-        new.row_kinds == old.row_kinds,
+        rsorts_ok(old, new),
         ssat(old, k, t),
     ensures
         ssat(new, k, t),
@@ -2888,12 +2935,29 @@ proof fn lemma_ssat_ext(old: &Store, new: &Store, k: Sort, t: Typ)
     lemma_ssat_n_ext(old, new, k, t, d);
 }
 
+proof fn lemma_rssat_ext(old: &Store, new: &Store, k: Sort, r: Rw)
+    requires
+        extends(old, new),
+        sorts_ok(old, new),
+        binds_sorted(old, new),
+        rsorts_ok(old, new),
+        rssat(old, k, r),
+    ensures
+        rssat(new, k, r),
+{
+    reveal(rssat);
+    if k != Sort::Any {
+        let d = choose|d: nat| rssat_n(old, k, r, d);
+        let e = lemma_rssat_n_ext(old, new, k, r, d);
+    }
+}
+
 proof fn lemma_ssat_n_ext(old: &Store, new: &Store, k: Sort, t: Typ, d: nat)
     requires
         extends(old, new),
         sorts_ok(old, new),
         binds_sorted(old, new),
-        new.row_kinds == old.row_kinds,
+        rsorts_ok(old, new),
         ssat_n(old, k, t, d),
     ensures
         ssat(new, k, t),
@@ -2945,7 +3009,7 @@ proof fn lemma_rssat_n_ext(old: &Store, new: &Store, k: Sort, r: Rw, d: nat) -> 
         extends(old, new),
         sorts_ok(old, new),
         binds_sorted(old, new),
-        new.row_kinds == old.row_kinds,
+        rsorts_ok(old, new),
         k != Sort::Any,
         rssat_n(old, k, r, d),
     ensures
@@ -2961,19 +3025,29 @@ proof fn lemma_rssat_n_ext(old: &Store, new: &Store, k: Sort, r: Rw, d: nat) -> 
         Some(h) => {
             lemma_rres_ext(old, new, r, h);
             lemma_rres_stuck(old, r, h);
-            lemma_rres_of_stuck(new, h);
             match h {
                 Rw::Var(v) => {
                     assert(rbound(old, v) is None);
-                    assert(rbound(new, v) is None) by {
-                        if rbound(new, v) is Some {
-                            assert(old.row_sort_at(v, u32::MAX) == Sort::Any);
-                        }
+                    match rbound(new, v) {
+                        None => {
+                            lemma_rres_of_stuck(new, h);
+                            lemma_finer_trans(
+                                new.row_sort_at(v, u32::MAX),
+                                old.row_sort_at(v, u32::MAX),
+                                k,
+                            );
+                            0
+                        },
+                        Some(u) => {
+                            lemma_rres_step(new, v, u);
+                            lemma_rssat_finer(new, old.row_sort_at(v, u32::MAX), k, u);
+                            reveal(rssat);
+                            choose|e: nat| rssat_n(new, k, u, e)
+                        },
                     }
-                    old.lemma_row_sorts_follow_row_kinds(new, v, u32::MAX);
-                    0
                 },
                 Rw::Ext(_, f, _, rest) => {
+                    lemma_rres_of_stuck(new, h);
                     lemma_ssat_n_ext(old, new, k, *f, (d - 1) as nat);
                     let e1 = choose|e: nat| ssat_n(new, k, *f, e);
                     let e2 = lemma_rssat_n_ext(old, new, k, *rest, (d - 1) as nat);
@@ -2982,7 +3056,10 @@ proof fn lemma_rssat_n_ext(old: &Store, new: &Store, k: Sort, r: Rw, d: nat) -> 
                     lemma_rssat_n_mono(new, k, *rest, e2, m);
                     m + 1
                 },
-                _ => 0,
+                _ => {
+                    lemma_rres_of_stuck(new, h);
+                    0
+                },
             }
         },
     }
@@ -3558,7 +3635,7 @@ proof fn lemma_fin_bind(s: &Store, s2: &Store, g: Tgt, tt: Typ, rr: Rw)
 pub open spec fn good(old: &Store, new: &Store) -> bool {
     &&& extends(old, new)
     &&& sorts_ok(old, new)
-    &&& new.row_kinds == old.row_kinds
+    &&& rsorts_ok(old, new)
     &&& lacks_grow(old, new)
     &&& new.limit() >= old.limit()
     &&& binds_sorted(old, new)
@@ -3587,6 +3664,21 @@ proof fn lemma_good_of_plain(old: &Store, new: &Store)
         bound(new, v)->Some_0,
     ) by {
         lemma_ssat_any(new, bound(new, v)->Some_0);
+    }
+    assert forall|v: u32| #![trigger rbound(new, v)]
+        rbound(new, v) is None implies finer(
+        new.row_sort_at(v, u32::MAX),
+        old.row_sort_at(v, u32::MAX),
+    ) by {
+        old.lemma_row_sorts_follow_row_kinds(new, v, u32::MAX);
+    }
+    assert forall|v: u32| #![trigger rbound(new, v)]
+        rbound(old, v) is None && rbound(new, v) is Some implies rssat(
+        new,
+        old.row_sort_at(v, u32::MAX),
+        rbound(new, v)->Some_0,
+    ) by {
+        lemma_rssat_any(new, rbound(new, v)->Some_0);
     }
 }
 
@@ -3631,10 +3723,30 @@ proof fn lemma_good_trans(a: &Store, b: &Store, c: &Store)
         }
     }
     assert forall|v: u32| #![trigger rbound(c, v)]
-        rbound(a, v) is None && rbound(c, v) is Some implies a.row_sort_at(v, u32::MAX)
-        == Sort::Any by {
+        rbound(c, v) is None implies finer(c.row_sort_at(v, u32::MAX), a.row_sort_at(v, u32::MAX)) by {
+        assert(rbound(b, v) is None);
+        lemma_finer_trans(
+            c.row_sort_at(v, u32::MAX),
+            b.row_sort_at(v, u32::MAX),
+            a.row_sort_at(v, u32::MAX),
+        );
+    }
+    assert forall|v: u32| #![trigger rbound(c, v)]
+        rbound(a, v) is None && rbound(c, v) is Some implies rssat(
+        c,
+        a.row_sort_at(v, u32::MAX),
+        rbound(c, v)->Some_0,
+    ) by {
         if rbound(b, v) is None {
-            a.lemma_row_sorts_follow_row_kinds(b, v, u32::MAX);
+            lemma_rssat_finer(
+                c,
+                b.row_sort_at(v, u32::MAX),
+                a.row_sort_at(v, u32::MAX),
+                rbound(c, v)->Some_0,
+            );
+        } else {
+            assert(rbound(c, v) == rbound(b, v));
+            lemma_rssat_ext(b, c, a.row_sort_at(v, u32::MAX), rbound(b, v)->Some_0);
         }
     }
 }
@@ -7454,9 +7566,19 @@ proof fn lemma_good_of_rec(s0: &Store, s: &Store, x: u32, tt: Typ)
         }
     }
     assert forall|v: u32| #![trigger rbound(s, v)]
-        rbound(s0, v) is None && rbound(s, v) is Some implies s0.row_sort_at(v, u32::MAX)
-        == Sort::Any by {
+        rbound(s0, v) is None && rbound(s, v) is Some implies rssat(
+        s,
+        s0.row_sort_at(v, u32::MAX),
+        rbound(s, v)->Some_0,
+    ) by {
         assert(rbound(s, v) == rbound(s0, v));
+    }
+    assert forall|v: u32| #![trigger rbound(s, v)]
+        rbound(s, v) is None implies finer(
+        s.row_sort_at(v, u32::MAX),
+        s0.row_sort_at(v, u32::MAX),
+    ) by {
+        s0.lemma_row_sorts_follow_row_kinds(s, v, u32::MAX);
     }
 }
 

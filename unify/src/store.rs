@@ -656,6 +656,11 @@ impl Store {
                 h <= old(self).row_kinds.trail_pos() || v != var ==> final(self).row_sort_at(v, h)
                     == old(self).row_sort_at(v, h),
             final(self).limit() == old(self).limit(),
+            final(self).subst == old(self).subst,
+            final(self).row_subst == old(self).row_subst,
+            final(self).kinds == old(self).kinds,
+            final(self).lacks == old(self).lacks,
+            final(self).now() == old(self).now(),
     {
         self.row_kinds.insert(var, kinds);
         proof {
@@ -1130,6 +1135,27 @@ impl Store {
         };
         proof {
             self.kinds.lemma_reading_is_at_view(*var);
+        }
+        r
+    }
+
+    /// The kinds the row variable `var` carries.
+    #[allow(clippy::manual_map)]
+    pub fn row_kinds_of(&self, var: &TypeVar) -> (r: Option<Kinds>)
+        requires
+            self.wf(),
+            self.now(),
+        ensures
+            r == self.row_kinds.reading_at(*var, u32::MAX),
+            r is Some ==> r->Some_0.conflict_free(),
+            self.row_sort_at(*var, u32::MAX) == opt_sort(r),
+    {
+        let r = match self.row_kinds.get(var) {
+            Some(k) => Some(*k),
+            None => None,
+        };
+        proof {
+            self.row_kinds.lemma_reading_is_at_view(*var);
         }
         r
     }
