@@ -278,8 +278,14 @@ final claim.
   `v_i = foreign "m" "n" (P0, P1) -> R;`, and the denotation `let`-binds each to
   the host constant `var_of (host_name (nm i))`. It adds `host_apart var_of`, that
   no host constant is a binder name (the `#` of `host_name` ensures it), and the
-  term after the declarations is not a recursive group. A foreign declaration
-  between two bindings, not at the head, is not covered.
+  term after the declarations is not a recursive group. More generally
+  `print_parse_roundtrip` takes a host-signature oracle (`HostSig`): a binding
+  at depth `P` whose value is a free variable is printed as a foreign
+  declaration of the type the oracle gives, anywhere a binding goes, and the
+  default oracle is the closed fragment. A recursive group straight after a
+  binding (foreign or not) is covered when it stays late: some member uses the
+  binding and the members form one run (`LateGroup`); a group that does not use
+  the binding denotes a group ahead of it, so it is outside T3.
 - T1 to T3 say nothing about the Rust interpreter: they are facts about the
   generated grammar. Connecting the two stays a testing argument (the rule map
   and the round-trip test), not a proof.

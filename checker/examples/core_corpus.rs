@@ -2176,6 +2176,10 @@ impl ListGen {
 /// Programs the repository's sources may not hold: let-polymorphism, row
 /// polymorphism, rejections, and calls with several arguments.
 const HANDWRITTEN: &[&str] = &[
+    "tag Box = Wrap(_)\nf = program(u, w, k) do t = {...u, next: 1}\n v = {...w, next: \"s\"}\n m = if true then Wrap(u) else Wrap(w) done\n c = {...k, next: 1}\n {next, ...z} = c\n n = if true then m else Wrap(z) done\n n done\nf",
+    "tag Box = Wrap(_)\nf = program(u, w, k) do t = {...u, next: 1}\n v = {...w, next: \"s\"}\n c = {...k, next: 1}\n {next, ...z} = c\n n = if true then Wrap(z) else Wrap(u) done\n m = if true then Wrap(u) else Wrap(w) done\n n done\nf",
+    "tag Box = Wrap(_)\nf = program(u, w) do t = {...u, next: 1}\n v = {...w, next: \"s\"}\n m = if true then Wrap(u) else Wrap(w) done\n m done\nf",
+    "tag Box = Wrap(_)\nf = program(u) do a = {...u, l0: 1}\n if true then Wrap(u) else Wrap({}) done done\nf",
     "f = program(u) do a = {...u, l0: 1}\n {l0, ...r} = a\n if true then u else r done done\nf",
     "f = program(u) do a = {...u, l0: 1}\n {l0, ...r} = a\n if true then r else u done done\nf",
     "f = program(u, w) do a = {...u, l0: 1}\n b = {...w, l1: 1}\n {l0, ...ra} = a\n {l1, ...rb} = b\n c = if true then ra else rb done\n d = if true then u else w done\n d done\nf",

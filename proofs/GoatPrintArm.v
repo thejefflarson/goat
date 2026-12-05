@@ -12,6 +12,9 @@ Require Import Goat.GoatPrint.
 Open Scope string_scope.
 Open Scope list_scope.
 
+Section HostGen.
+Context {HS : HostSig}.
+
 Lemma slot_trees_cons2 : forall w c c2 cs,
   slot_trees w (c :: c2 :: cs) = slot_tree w c :: sym "," :: slot_trees w (c2 :: cs).
 Proof. reflexivity. Qed.
@@ -107,3 +110,5 @@ Proof.
     cbn [arm_inner]. replace (k + S m) with (S k + m) by lia.
     exact (IH _ _ _ _ Hc Hs).
 Qed.
+
+End HostGen.

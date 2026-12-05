@@ -136,3 +136,51 @@ mod two_entry_cycle {
         assert!(!checks(&g(T2, T1, NEXT_ON_S1)));
     }
 }
+
+/// An entry a presence variable settles absent inside the payload of an inferred tag is
+/// dropped like one outside it, whether the rest ends in the empty row, in a closed
+/// record, or in a row variable whose kind lacks the label.
+mod in_a_tag_payload {
+    use super::checks;
+
+    fn with_box(body: &str) -> String {
+        format!("tag Box = Wrap(_)\nf = program(u) do a = {{...u, l0: 1}}\n {body} done\nf")
+    }
+
+    #[test]
+    fn against_the_empty_record() {
+        assert!(checks(&with_box("if true then Wrap(u) else Wrap({}) done")));
+    }
+
+    #[test]
+    fn against_a_closed_record_with_another_field() {
+        assert!(checks(&with_box(
+            "if true then Wrap(u) else Wrap({b: 1}) done"
+        )));
+    }
+
+    #[test]
+    fn under_a_record_field() {
+        assert!(checks(&with_box(
+            "if true then {g: Wrap(u)} else {g: Wrap({})} done"
+        )));
+    }
+
+    /// Algorithm W refuses this program: the group arm compares the payloads with the
+    /// plain unifier, whose `bind_row` has no environment-based drop of an absent entry.
+    /// It is not in `core_corpus.rs`, since `make ci` requires 0 mismatches, and
+    /// `docs/design/phase7-proof-plan.md` (stage 7.8y) gives the consequence for the proof.
+    #[test]
+    fn against_a_row_variable_whose_kind_lacks_the_label() {
+        let rest = "{l0, ...r} = a\n if true then Wrap(u) else Wrap(r) done";
+        assert!(checks(&with_box(rest)));
+        let mirror = "{l0, ...r} = a\n if true then Wrap(r) else Wrap(u) done";
+        assert!(checks(&with_box(mirror)));
+    }
+
+    #[test]
+    fn the_same_programs_without_the_tag() {
+        assert!(checks(&with_box("if true then u else {} done")));
+        assert!(checks(&with_box("if true then u else {b: 1} done")));
+    }
+}

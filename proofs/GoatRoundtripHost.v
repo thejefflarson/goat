@@ -1,4 +1,8 @@
 (* T3 for a program that declares and calls `foreign` names (ADR 0030, #857).
+   The general form is [print_parse_roundtrip] at a host-signature oracle; the
+   theorem here is the head-of-program form, and the examples at the end put a
+   declaration between bindings and inside a function body.
+
 
    A program opens with the foreign declarations of [Ts], then runs the term [e]
    under them. The printer gives the [i]th declaration the binder name [nm i]
@@ -48,9 +52,6 @@ Open Scope list_scope.
 Definition host_apart (var_of : string -> termvar) : Prop :=
   forall i k, var_of (host_name (nm i)) <> var_of (nm k).
 
-Definition host_decl_semi (x : string) (T : typ) : tree :=
-  Node R_declaration [ident x; sym "="; foreign_tree T; sym ";"].
-
 Fixpoint hdecls (P : nat) (Ts : list typ) : list tree :=
   match Ts with
   | [] => []
@@ -91,14 +92,6 @@ Definition InternedH (n : nat) (e : exp) : Prop :=
 Definition HostBody (Ts : list typ) (e : exp) : Prop := Ts = [] \/ NonRec e.
 
 (* ---- the text parses ---- *)
-
-Lemma decl_foreign_semi_parse : forall x T r, host_ty T ->
-  peg (E_rule R_declaration) (flat (host_decl_semi x T) ++ r) (Ok [host_decl_semi x T] r).
-Proof.
-  intros x T r H. unfold host_decl_semi, foreign_tree, string_name_tree.
-  rewrite flat_node. flat_simp.
-  pok ltac:(first [ exact (fn_parse T _ H) ]).
-Qed.
 
 Lemma star_hdecls : forall Ts P ds r, Forall host_ty Ts ->
   peg (E_star (E_rule R_declaration)) (flats ds ++ r) (Ok ds r) ->
@@ -192,12 +185,6 @@ Proof.
 Qed.
 
 (* ---- the label table ---- *)
-
-Lemma occs_params : forall Ps, occs (more_params Ps) = [].
-Proof.
-  induction Ps as [| P Ps IH]; [ reflexivity | ].
-  cbn [more_params]. unfold ty_tree. occ_simp. rewrite IH. reflexivity.
-Qed.
 
 Lemma occs_hdecls : forall Ts P, occs (hdecls P Ts) = [].
 Proof.
@@ -337,7 +324,7 @@ Proof.
   pose proof (clean_tab D Hwf) as CL.
   assert (HT : @TableOf (mk_tags (tab D)) D)
     by (intros w tg Hin Htg; exact (lookup_cn D w tg Hwft Hin Htg)).
-  pose proof (proj1 (@print_den (mk_tags (tab D)) CL var_of (labels t) Hdistinct D HT)
+  pose proof (proj1 (@print_den (mk_tags (tab D)) CL no_host var_of (labels t) Hdistinct D HT)
                 e [] (length Ts) (fun L m H => ltac:(discriminate H)) Hscoped Htags Hlabels)
     as Hbase.
   assert (Hexpr : @Den (mk_tags (tab D)) var_of (labels t) (Node R_expr (host_block Ts e))
@@ -405,4 +392,70 @@ Proof.
   - apply Forall_cons; [ apply ht_last; exact I | apply Forall_nil ].
   - unfold call_forward, forward_sig. simpl. repeat split; first [ lia | exact I | (right; reflexivity) | reflexivity ].
   - intros m Hm. unfold call_forward, forward_sig in Hm. destruct Hm.
+Qed.
+
+(* ---- a foreign declaration anywhere a binding goes ---- *)
+
+(* The oracle that declares the binding at depth [P0] foreign, at the type
+   (Number) -> Unit. *)
+Definition host_sig_at (var_of : string -> termvar) (P0 : nat) : HostSig :=
+  {| host_at := fun P =>
+       if Nat.eqb P P0
+       then Some (var_of (host_name (nm P)), typ_Arrow typ_Float typ_Unit) else None;
+     host_at_ty := fun P y T H =>
+       ltac:(cbv beta in H; destruct (Nat.eqb P P0);
+             [ injection H as _ HT; subst T; apply ht_last; exact I | discriminate H ]) |}.
+
+(* x = 1; f = foreign "m" "n" (Number) -> Unit; f(x) *)
+Definition between (var_of : string -> termvar) : exp :=
+  e_let (e_num (z_of_nat 1))
+    (e_let (e_fvar_f (var_of (host_name (nm 1)))) (e_app (e_fvar_b 0) (e_fvar_b 1))).
+
+Example between_text : forall var_of,
+  @print (host_sig_at var_of 1) [] (between var_of)
+  = [TName "v0"; TSym "="; TNum 1; TSym ";";
+     TName "v1"; TSym "="; TName "foreign"; TStr; TStr; TSym "("; TName "Number"; TSym ")";
+     TSym "->"; TName "Unit"; TSym ";"; TName "v1"; TSym "("; TName "v0"; TSym ")"].
+Proof. intros var_of. vm_compute. reflexivity. Qed.
+
+Example between_roundtrip : forall var_of,
+  @names_distinct (host_sig_at var_of 1) var_of ->
+  exists t,
+    peg (E_rule R_goat) (@print (host_sig_at var_of 1) [] (between var_of)) (Ok [t] []) /\
+    Den_goat var_of [] t (between var_of).
+Proof.
+  intros var_of Hd.
+  assert (Hs : @scoped (host_sig_at var_of 1) [] 0 (between var_of)).
+  { unfold between. cbn. repeat split; try (exists (typ_Arrow typ_Float typ_Unit); reflexivity);
+      first [ lia | exact I | (right; reflexivity) | (right; split; [ lia | reflexivity ]) | reflexivity ]. }
+  assert (Ht : tags_in [] (between var_of)) by (unfold between; cbn; tauto).
+  assert (Hi : Interned (between var_of)) by (intros m Hm; destruct Hm).
+  destruct (@print_parse_roundtrip (host_sig_at var_of 1) var_of [] (between var_of) Hd
+              (conj (Forall_nil _) (NoDup_nil _)) Ht (or_introl eq_refl) Hs Hi)
+    as (t & H1 & H2 & _).
+  exists t. split; assumption.
+Qed.
+
+(* program(a) do f = foreign "m" "n" (Number) -> Unit; f(10) done: the
+   declaration is inside a function body. *)
+Definition inside (var_of : string -> termvar) : exp :=
+  e_abs (e_let (e_fvar_f (var_of (host_name (nm 1)))) (e_app (e_fvar_b 0) (e_num (z_of_nat 10)))).
+
+Example inside_roundtrip : forall var_of,
+  @names_distinct (host_sig_at var_of 1) var_of ->
+  exists t,
+    peg (E_rule R_goat) (@print (host_sig_at var_of 1) [] (inside var_of)) (Ok [t] []) /\
+    Den_goat var_of [] t (inside var_of).
+Proof.
+  intros var_of Hd.
+  assert (Hs : @scoped (host_sig_at var_of 1) [] 0 (inside var_of)).
+  { unfold inside. cbn. right. repeat split;
+      try (exists (typ_Arrow typ_Float typ_Unit); reflexivity);
+      first [ lia | exact I | (right; reflexivity) | (right; split; [ lia | reflexivity ]) | reflexivity ]. }
+  assert (Ht : tags_in [] (inside var_of)) by (unfold inside; cbn; tauto).
+  assert (Hi : Interned (inside var_of)) by (intros m Hm; destruct Hm).
+  destruct (@print_parse_roundtrip (host_sig_at var_of 1) var_of [] (inside var_of) Hd
+              (conj (Forall_nil _) (NoDup_nil _)) Ht (or_introl eq_refl) Hs Hi)
+    as (t & H1 & H2 & _).
+  exists t. split; assumption.
 Qed.

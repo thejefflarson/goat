@@ -15,17 +15,29 @@ Require Import Goat.GoatPrintBlock.
 Require Import Goat.GoatPrintArm.
 Require Import Goat.GoatPrintDecl.
 Require Import Goat.GoatDefs.
+Require Import Goat.GoatDen.
 Require Import Goat.GoatPrintParse.
 Require Import Goat.GoatPrintInst.
 Require Import Goat.GoatPrintDen.
 Open Scope string_scope.
 Open Scope list_scope.
 
+Section HostGen.
+Context {HS : HostSig}.
+
+Lemma let_tree_named : forall P v bv,
+  exists cs, let_tree P v bv = Node R_declaration (ident (nm P) :: cs).
+Proof.
+  intros P v bv. unfold let_tree, decl_tree, decl_named, host_decl_semi.
+  destruct v; try (eexists; reflexivity).
+  destruct (host_at P) as [[? ?] |]; eexists; reflexivity.
+Qed.
+
 (* The program's first token starts neither a tag declaration nor anything
    else the top rule tries first. *)
 Lemma members_head : forall G P i fs rest d ds,
   0 < flen fs -> member_trees G P i fs ++ rest = d :: ds ->
-  exists x v, d = decl_named x v /\ x <> "foreign".
+  exists x cs, d = Node R_declaration (ident x :: cs) /\ x <> "foreign".
 Proof.
   intros G P i fs rest d ds Hlen H. destruct fs as [| l v rs | l v rs]; cbn [flen] in Hlen.
   - lia.
@@ -36,11 +48,13 @@ Proof.
 Qed.
 
 Lemma decls_head : forall G P e d ds,
-  scoped G P e -> decls G P e = d :: ds -> exists x v, d = decl_named x v /\ x <> "foreign".
+  scoped G P e -> decls G P e = d :: ds ->
+  exists x cs, d = Node R_declaration (ident x :: cs) /\ x <> "foreign".
 Proof.
   intros G P e d ds Hs H. destruct e; try discriminate H.
   - cbn [decls] in H. injection H as <- _.
-    exists (nm P). eexists. split; [ reflexivity | exact (nm_not_foreign _) ].
+    destruct (let_tree_named P e1 (block G P e1)) as [cs Hc].
+    exists (nm P), cs. split; [ exact Hc | exact (nm_not_foreign _) ].
   - cbn [decls] in H. destruct Hs as [Hlen _]. exact (members_head _ _ _ _ _ d ds Hlen H).
 Qed.
 
@@ -50,8 +64,8 @@ Proof.
   intros G P e r Hs HB Hr. rewrite (block_split e G P). rewrite flats_app, <- app_assoc.
   destruct (decls G P e) as [| d ds] eqn:Hd.
   - cbn [flats flat_map app]. exact (fin_plain _ _ (proj1 HB) Hr).
-  - destruct (decls_head G P e d ds Hs Hd) as (x & v & -> & Hx).
-    rewrite flats_cons. unfold decl_named. flat_simp. exact Hx.
+  - destruct (decls_head G P e d ds Hs Hd) as (x & cs & -> & Hx).
+    rewrite flats_cons. flat_simp. exact Hx.
 Qed.
 
 Lemma plain_notbar : forall s, Plain s -> NotBar s.
@@ -114,7 +128,10 @@ Proof.
     destruct Hb as [-> | Hb]; [ reflexivity | ].
     rewrite (IHb G k Hb). reflexivity.
   - intros a IHa b IHb G k (Ha & Hb & _). cbn [inst_rec].
-    rewrite (IHa G k Ha), (IHb G (S k) Hb). reflexivity.
+    rewrite (IHb G (S k) Hb).
+    destruct (fvarf_or_not a) as [[y ->] | Hnf].
+    + reflexivity.
+    + rewrite (IHa G k (let_val_plain G k a Hnf Ha)). reflexivity.
   - intros fs IHfs b IHb G k (Hlen & Hgrp & Hb & _). cbn [inst_rec].
     rewrite Nat.add_0_r.
     rewrite (IHfs _ (S k) (scoped_group_fields _ _ _ _ Hgrp)), (IHb _ (S k) Hb). reflexivity.
@@ -152,3 +169,5 @@ Proof.
   - intros tg b IHb ars IHars w G k (Htg & Hs & _ & _ & Hr). cbn [inst_arms].
     rewrite (IHb G (S k) Hs), (IHars w G k Hr). reflexivity.
 Qed.
+
+End HostGen.

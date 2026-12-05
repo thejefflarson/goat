@@ -15,6 +15,9 @@ Require Import Goat.GoatPrintPrim.
 Open Scope string_scope.
 Open Scope list_scope.
 
+Section HostGen.
+Context {HS : HostSig}.
+
 (* ---- records ---- *)
 
 (* Every field value of the record parses as an expression. *)
@@ -135,3 +138,5 @@ Proof.
         [ exact (more_fields_parse _ _ _ _ Hrest)
         | (eapply He; apply stopE_more_fields) ]).
 Qed.
+
+End HostGen.

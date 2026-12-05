@@ -1627,7 +1627,29 @@ after a foreign declaration is not a recursive group, the same restriction as a
 binding's body) and `InternedH` (`Interned` at depth `length Ts`). The proof
 reuses `print_den` for `e` and adds one `DK_value` step for each declaration;
 `print_parse_roundtrip_of_host` shows the closed theorem is the case `Ts = []`.
-A foreign name is declared at the head of the program, not between bindings.
+
+`print_parse_roundtrip` itself takes a host-signature oracle (`HostSig`,
+`GoatPrint.v`), an implicit instance argument: `host_at P = Some (y, T)` says
+the binding at depth `P` whose value is the free variable `y` is the foreign
+declaration of the type `T`. `scoped` admits such a binding
+(`let_val_scoped`), `block` prints it as `v_P = foreign "m" "n" (...) -> R;`
+(`let_tree`), and `names_distinct` gains a clause that `y` is
+`var_of (host_name (nm P))` and no binder name. The foreign declaration may then
+stand anywhere a binding does, between bindings or inside a function body
+(`between_roundtrip`, `inside_roundtrip` in `GoatRoundtripHost.v`). The default
+instance `no_host` names no declaration and is the closed fragment, so the
+closed theorem is the same theorem at that instance.
+
+A recursive group right after a binding (foreign or not) is read back where it is
+written only when it stays late (`DK_late`, `DK_group_late`): the parser moves a
+group ahead of the binding unless a member uses the binding. `scoped` admits it
+under `LateGroup`: some member uses the binding (`occ None 1`), the members are
+one run (every cut is crossed by a member that names a later one, and a lone
+member names itself). `occ_mention` turns those occurrences into the mentions
+of the instantiated term, `late_group` (`GoatDenLate.v`) is the late `Den_blk`,
+and `print_den` carries it as `LateBlk`. `sample_late_roundtrip` is
+`x = 1; f = program(n) do x + f(n) done; f(2)`. A group that does not use the
+binding is still outside T3: it denotes a group ahead of the binding.
 
 - **Printer.** The curried style of the Rust printer. A call's callee and a
   projection's base are parenthesised when they are a binding, a group, a
