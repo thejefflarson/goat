@@ -386,6 +386,135 @@ fn end_of_ty(store: &Store, u: &Ty, k: u32) -> (r: End)
     }
 }
 
+/// Two stores bind every variable alike.
+pub open spec fn same_bindings(a: &Store, b: &Store) -> bool {
+    forall|v: u32| #[trigger] bound(a, v) == bound(b, v) && rbound(a, v) == rbound(b, v)
+}
+
+proof fn lemma_head_congr(a: &Store, b: &Store, v: u32, shit: bool, k: nat)
+    requires
+        same_bindings(a, b),
+    ensures
+        head_v(a, v, shit, k) == head_v(b, v, shit, k),
+    decreases k, 0nat,
+{
+    reveal_with_fuel(head_v, 2);
+    if !shit {
+        if let Some(u) = bound(a, v) {
+            if k > 0 {
+                lemma_head_t_congr(a, b, u, (k - 1) as nat);
+            }
+        }
+    }
+}
+
+proof fn lemma_head_t_congr(a: &Store, b: &Store, u: Typ, k: nat)
+    requires
+        same_bindings(a, b),
+    ensures
+        head_t(a, u, k) == head_t(b, u, k),
+    decreases k, 1nat,
+{
+    reveal_with_fuel(head_t, 2);
+    if let Typ::Var(x) = u {
+        lemma_head_congr(a, b, x, false, k);
+    }
+}
+
+/// What `t` ends in depends only on how the store binds.
+pub proof fn lemma_fvr_congr(a: &Store, b: &Store, t: Typ, sh: Set<u32>, bd: Set<u32>, k: nat)
+    requires
+        same_bindings(a, b),
+    ensures
+        fvr(a, t, sh, bd, k) == fvr(b, t, sh, bd, k),
+        short(a, t, sh, k) == short(b, t, sh, k),
+    decreases k, t, 1nat, 0nat,
+{
+    reveal_with_fuel(fvr, 2);
+    reveal_with_fuel(short, 2);
+    match t {
+        Typ::Var(v) => {
+            if !sh.contains(v) {
+                if let Some(u) = bound(a, v) {
+                    if k > 0 {
+                        lemma_fvr_congr(a, b, u, Set::empty(), bd, (k - 1) as nat);
+                    }
+                }
+            }
+        },
+        Typ::Func(xs, r) => {
+            lemma_fvr_args_congr(a, b, t, sh, bd, k, xs.len());
+            lemma_fvr_congr(a, b, *r, sh, bd, k);
+        },
+        Typ::Record(r) => lemma_fvr_r_congr(a, b, r, sh, bd, k),
+        Typ::Variant(r) => lemma_fvr_r_congr(a, b, r, sh, bd, k),
+        Typ::Rec(c, body) => lemma_fvr_congr(a, b, *body, sh.insert(c), bd.insert(c), k),
+        _ => {},
+    }
+}
+
+proof fn lemma_fvr_args_congr(
+    a: &Store,
+    b: &Store,
+    t: Typ,
+    sh: Set<u32>,
+    bd: Set<u32>,
+    k: nat,
+    n: nat,
+)
+    requires
+        same_bindings(a, b),
+    ensures
+        fvr_args(a, t, sh, bd, k, n) == fvr_args(b, t, sh, bd, k, n),
+        short_args(a, t, sh, k, n) == short_args(b, t, sh, k, n),
+    decreases k, t, 0nat, n,
+{
+    reveal_with_fuel(fvr_args, 2);
+    reveal_with_fuel(short_args, 2);
+    if let Typ::Func(xs, _) = t {
+        if n > 0 && n <= xs.len() {
+            lemma_fvr_args_congr(a, b, t, sh, bd, k, (n - 1) as nat);
+            lemma_fvr_congr(a, b, xs[(n - 1) as int], sh, bd, k);
+        }
+    }
+}
+
+proof fn lemma_fvr_r_congr(a: &Store, b: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>, k: nat)
+    requires
+        same_bindings(a, b),
+    ensures
+        fvr_r(a, r, sh, bd, k) == fvr_r(b, r, sh, bd, k),
+        short_r(a, r, sh, k) == short_r(b, r, sh, k),
+    decreases k, r, 1nat, 0nat,
+{
+    reveal_with_fuel(fvr_r, 2);
+    reveal_with_fuel(short_r, 2);
+    match r {
+        Rw::Empty => {},
+        Rw::Var(v) => {
+            assert(bound(a, v) == bound(b, v));
+            if let Some(u) = rbound(a, v) {
+                if k > 0 {
+                    lemma_fvr_r_congr(a, b, u, Set::empty(), bd, (k - 1) as nat);
+                }
+            }
+        },
+        Rw::Ext(_, t, m, rest) => {
+            lemma_fvr_congr(a, b, *t, sh, bd, k);
+            lemma_fvr_congr(a, b, *m, sh, bd, k);
+            lemma_fvr_r_congr(a, b, *rest, sh, bd, k);
+        },
+        Rw::Maybe(_, p, t, m, rest) => {
+            if let Typ::Var(pv) = *p {
+                lemma_head_congr(a, b, pv, sh.contains(pv), k);
+            }
+            lemma_fvr_congr(a, b, *t, sh, bd, k);
+            lemma_fvr_congr(a, b, *m, sh, bd, k);
+            lemma_fvr_r_congr(a, b, *rest, sh, bd, k);
+        },
+    }
+}
+
 proof fn lemma_inner_zero(s: Seq<u32>)
     ensures
         inner(s, 0) =~= s.to_set(),

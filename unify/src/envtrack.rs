@@ -1,0 +1,482 @@
+//! Keeping the environment index up to date: the part of `Inferer::sync_env_vars` that decides
+//! which symbols to look at again and indexes them. Inside the `verus!` block, verified by
+//! `proofs/verus/run.sh`.
+//!
+//! What a symbol's type ends in changes only when a variable it ends in is bound, and the
+//! substitution lists every variable it binds (`Table::pending`), so a sync re-reads the symbols
+//! the checker marked open and the ones that mention a variable bound since the last sync. The
+//! checker owns two obligations the proof takes as given (`consistent`): it marks a symbol open
+//! when it binds one, and it unindexes one it removes; and a symbol left alone is still right,
+//! which holds while bindings are never undone and no variable a scheme quantifies is bound
+//! (see the trusted assumptions in `proofs/verus/README.md`).
+
+use crate::envindex::EnvIndex;
+#[cfg(verus_keep_ghost)]
+use crate::plain::{bound, rbound};
+use crate::resolve::free_through;
+#[cfg(verus_keep_ghost)]
+use crate::resolve::{lemma_fvr_congr, same_bindings};
+use crate::store::Store;
+use crate::ty::Ty;
+use std::collections::BTreeSet;
+use vstd::prelude::*;
+
+verus! {
+
+#[cfg(verus_keep_ghost)]
+use crate::store::{typ_of, Typ};
+#[cfg(verus_keep_ghost)]
+use crate::resolve::{fvr, short};
+
+/// The environment as the tracker reads it: which symbols have a scheme, its type and the
+/// variables it quantifies.
+pub trait Schemes {
+    spec fn has(&self, s: u32) -> bool;
+
+    spec fn sty(&self, s: u32) -> Typ;
+
+    spec fn sq(&self, s: u32) -> Seq<u32>;
+
+    fn ty_of(&self, s: u32) -> (r: Option<&Ty>)
+        ensures
+            r is Some <==> self.has(s),
+            r is Some ==> typ_of(*r->Some_0) == self.sty(s),
+    ;
+
+    fn vars_of(&self, s: u32) -> (r: Vec<u32>)
+        ensures
+            self.has(s) ==> r@ == self.sq(s),
+    ;
+}
+
+/// `set` is what `t` ends in once the substitution is followed, however deep that is.
+pub open spec fn reads_free(s: &Store, t: Typ, set: Set<u32>) -> bool {
+    exists|k: nat|
+        !short(s, t, Set::empty(), k) && set == fvr(s, t, Set::empty(), Set::empty(), k)
+}
+
+/// What the index lists for a symbol whose type ends in `set` and that quantifies `q`: nothing
+/// when all of it is quantified (the symbol is closed), the whole set otherwise.
+pub open spec fn entry(set: Set<u32>, q: Seq<u32>) -> Set<u32> {
+    if set.subset_of(q.to_set()) {
+        Set::empty()
+    } else {
+        set
+    }
+}
+
+/// The index lists symbol `s` as it should against the store.
+pub open spec fn fresh<E: Schemes>(store: &Store, env: &E, index: &EnvIndex, s: u32) -> bool {
+    if env.has(s) {
+        exists|set: Set<u32>|
+            reads_free(store, env.sty(s), set) && index.vars_of(s).to_set() == entry(
+                set,
+                env.sq(s),
+            )
+    } else {
+        index.vars_of(s).len() == 0
+    }
+}
+
+/// What the checker owes a sync: the index is well formed, and every symbol that is not marked
+/// open and mentions no variable bound since the last sync is listed as it should be.
+pub open spec fn consistent<E: Schemes>(
+    store: &Store,
+    env: &E,
+    index: &EnvIndex,
+    open: Seq<u32>,
+) -> bool {
+    &&& index.wf()
+    &&& forall|s: u32|
+        !open.contains(s) && (forall|x: u32|
+            index.vars_of(s).contains(x) ==> !store.subst.pending().contains(x)
+                && !store.row_subst.pending().contains(x)) ==> #[trigger] fresh(store, env, index, s)
+}
+
+/// An empty list of binders, as a stack.
+#[verifier::external_body]
+fn no_stack() -> (r: Vec<u32>)
+    ensures
+        r@ == Seq::<u32>::empty(),
+{
+    Vec::new()
+}
+
+/// An empty set.
+#[verifier::external_body]
+fn empty_set() -> (r: BTreeSet<u32>)
+    ensures
+        r@ == Set::<u32>::empty(),
+{
+    BTreeSet::new()
+}
+
+/// The members of a set.
+#[verifier::external_body]
+fn members(set: &BTreeSet<u32>) -> (r: Vec<u32>)
+    ensures
+        r@.to_set() == set@,
+{
+    set.iter().copied().collect()
+}
+
+/// The members of a list once each.
+#[verifier::external_body]
+fn once_each(list: Vec<u32>) -> (r: Vec<u32>)
+    ensures
+        r@.to_set() == list@.to_set(),
+{
+    let mut list = list;
+    list.sort_unstable();
+    list.dedup();
+    list
+}
+
+/// What `ty` ends in, retrying at each of `depths` in turn.
+pub fn ends_in(store: &Store, ty: &Ty, depths: &[u32]) -> (r: Option<BTreeSet<u32>>)
+    requires
+        store.wf(),
+        store.now(),
+    ensures
+        r is Some ==> reads_free(store, typ_of(*ty), r->Some_0@),
+{
+    let mut i: usize = 0;
+    while i < depths.len()
+        invariant
+            store.wf(),
+            store.now(),
+        decreases depths.len() - i,
+    {
+        let mut out = empty_set();
+        let mut stack = no_stack();
+        if free_through(store, ty, depths[i], &mut stack, 0, &mut out) {
+            proof {
+                let k = depths[i as int] as nat;
+                assert(stack@.to_set() =~= Set::<u32>::empty());
+                assert(stack@.skip(0) =~= stack@);
+                assert(Set::<u32>::empty().union(
+                    fvr(store, typ_of(*ty), Set::empty(), Set::empty(), k),
+                ) =~= fvr(store, typ_of(*ty), Set::empty(), Set::empty(), k));
+            }
+            return Some(out);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Two stores that bind alike say the same about what a type ends in.
+proof fn lemma_fresh_congr<E: Schemes>(a: &Store, b: &Store, env: &E, index: &EnvIndex, s: u32)
+    requires
+        same_bindings(a, b),
+        fresh(a, env, index, s),
+    ensures
+        fresh(b, env, index, s),
+{
+    if env.has(s) {
+        let set = choose|set: Set<u32>|
+            reads_free(a, env.sty(s), set) && index.vars_of(s).to_set() == entry(set, env.sq(s));
+        let k = choose|k: nat|
+            !short(a, env.sty(s), Set::empty(), k) && set == fvr(
+                a,
+                env.sty(s),
+                Set::empty(),
+                Set::empty(),
+                k,
+            );
+        lemma_fvr_congr(a, b, env.sty(s), Set::empty(), Set::empty(), k);
+        assert(reads_free(b, env.sty(s), set));
+    }
+}
+
+/// Whether every member of `list` is in `q`.
+fn all_in(list: &[u32], q: &[u32]) -> (r: bool)
+    ensures
+        r == list@.to_set().subset_of(q@.to_set()),
+{
+    let mut i: usize = 0;
+    while i < list.len()
+        invariant
+            i <= list@.len(),
+            forall|j: int| 0 <= j < i ==> q@.contains(list@[j]),
+        decreases list.len() - i,
+    {
+        let mut found = false;
+        let mut j: usize = 0;
+        while j < q.len()
+            invariant
+                i < list@.len(),
+                j <= q@.len(),
+                !found ==> forall|k: int| 0 <= k < j ==> q@[k] != list@[i as int],
+                found ==> q@.contains(list@[i as int]),
+            decreases q.len() - j,
+        {
+            if q[j] == list[i] {
+                found = true;
+                proof {
+                    assert(q@[j as int] == list@[i as int]);
+                }
+            }
+            j += 1;
+        }
+        if !found {
+            proof {
+                let x = list@[i as int];
+                assert(!q@.contains(x));
+                assert(list@.to_set().contains(x));
+                assert(!q@.to_set().contains(x));
+                assert(!list@.to_set().subset_of(q@.to_set()));
+            }
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert(list@.to_set().subset_of(q@.to_set()));
+    }
+    true
+}
+
+/// Adds to `stale` the symbols listed for each variable of `xs`.
+fn gather(index: &EnvIndex, xs: &[u32], stale: &mut Vec<u32>)
+    requires
+        index.wf(),
+    ensures
+        forall|y: u32| old(stale)@.contains(y) ==> final(stale)@.contains(y),
+        forall|j: int, y: u32|
+            0 <= j < xs@.len() && index.users_of(xs@[j]).contains(y) ==> final(stale)@.contains(y),
+{
+    let mut i: usize = 0;
+    while i < xs.len()
+        invariant
+            i <= xs@.len(),
+            index.wf(),
+            forall|y: u32| old(stale)@.contains(y) ==> stale@.contains(y),
+            forall|j: int, y: u32|
+                0 <= j < i && index.users_of(xs@[j]).contains(y) ==> stale@.contains(y),
+        decreases xs.len() - i,
+    {
+        let mut users = index.users_list(xs[i]);
+        let ghost before = stale@;
+        let ghost listed = users@;
+        stale.append(&mut users);
+        proof {
+            assert(stale@ == before + listed);
+            assert forall|y: u32| index.users_of(xs@[i as int]).contains(y) implies stale@.contains(
+                y,
+            ) by {
+                assert(listed.to_set().contains(y));
+                assert(listed.contains(y));
+                let k = choose|k: int| 0 <= k < listed.len() && listed[k] == y;
+                assert(stale@[before.len() + k] == y);
+            }
+            assert forall|y: u32| before.contains(y) implies stale@.contains(y) by {
+                let k = choose|k: int| 0 <= k < before.len() && before[k] == y;
+                assert(stale@[k] == y);
+            }
+        }
+        i += 1;
+    }
+}
+
+/// The environment index and the symbols marked open for the next sync.
+pub struct EnvTracker {
+    pub index: EnvIndex,
+    pub open: Vec<u32>,
+}
+
+impl EnvTracker {
+    /// Reads each of `stale` again and lists it.
+    fn reindex<E: Schemes>(&mut self, store: &Store, env: &E, depths: &[u32], stale: &[u32]) -> (ok: bool)
+        requires
+            store.wf(),
+            store.now(),
+            old(self).index.wf(),
+        ensures
+            final(self).index.wf(),
+            final(self).open@ == old(self).open@,
+            forall|s: u32| !stale@.contains(s) ==> final(self).index.vars_of(s) == old(self).index.vars_of(s),
+            ok ==> forall|j: int| 0 <= j < stale@.len() ==> fresh(store, env, &final(self).index, stale@[j]),
+    {
+        let mut i: usize = 0;
+        while i < stale.len()
+            invariant
+                i <= stale@.len(),
+                store.wf(),
+                store.now(),
+                self.index.wf(),
+                forall|s: u32| !stale@.take(i as int).contains(s) ==> self.index.vars_of(s) == old(self).index.vars_of(s),
+                forall|j: int| 0 <= j < i ==> fresh(store, env, &self.index, stale@[j]),
+            decreases stale.len() - i,
+        {
+            let s = stale[i];
+            let ghost before = self.index;
+            self.index.unindex(s);
+            let ghost cleared = self.index;
+            match env.ty_of(s) {
+                None => {
+                    proof {
+                        assert(self.index.vars_of(s) == Seq::<u32>::empty());
+                    }
+                },
+                Some(ty) => {
+                    let found = ends_in(store, ty, depths);
+                    match found {
+                        None => {
+                            proof {
+                                assert(stale@.take(i as int + 1)[i as int] == s);
+                                assert(stale@.take(i as int + 1).contains(s));
+                                assert forall|t: u32| !stale@.contains(t) implies self.index.vars_of(t)
+                                    == old(self).index.vars_of(t) by {
+                                    assert(!stale@.take(i as int).contains(t));
+                                    assert(t != s);
+                                    assert(self.index.vars_of(t) == before.vars_of(t));
+                                }
+                            }
+                            return false;
+                        },
+                        Some(set) => {
+                            let free = members(&set);
+                            let q = env.vars_of(s);
+                            if !all_in(&free, &q) {
+                                self.index.index(s, free);
+                            }
+                            proof {
+                                assert(self.index.vars_of(s).to_set() == entry(set@, env.sq(s)));
+                            }
+                        },
+                    }
+                },
+            }
+            proof {
+                assert forall|j: int| 0 <= j < i + 1 implies fresh(store, env, &self.index, stale@[j]) by {
+                    if j < i {
+                        if stale@[j] != s {
+                            assert(self.index.vars_of(stale@[j]) == before.vars_of(stale@[j]));
+                        }
+                    }
+                }
+                assert(stale@.take(i as int + 1)[i as int] == s);
+                                assert(stale@.take(i as int + 1).contains(s));
+                assert forall|t: u32| !stale@.take(i as int + 1).contains(t) implies self.index.vars_of(t)
+                    == old(self).index.vars_of(t) by {
+                    assert(t != s);
+                    assert(!stale@.take(i as int).contains(t));
+                }
+            }
+            i += 1;
+        }
+        proof {
+            assert(stale@.take(stale@.len() as int) =~= stale@);
+        }
+        true
+    }
+
+    /// Brings the index up to date with the substitution: reads again every symbol marked open
+    /// and every symbol that mentions a variable bound since the last sync. Reports whether it
+    /// could (a type bound deeper than the deepest of `depths`, or a presence that is not one,
+    /// is not read).
+    pub fn sync<E: Schemes>(&mut self, store: &mut Store, env: &E, depths: &[u32]) -> (ok: bool)
+        requires
+            old(store).wf(),
+            old(store).now(),
+            consistent(old(store), env, &old(self).index, old(self).open@),
+        ensures
+            final(store).wf(),
+            ok ==> final(self).index.wf(),
+            ok ==> final(self).open@.len() == 0,
+            ok ==> forall|s: u32| #[trigger] fresh(final(store), env, &final(self).index, s),
+    {
+        let ghost s0 = *store;
+        let ghost open0 = old(self).open@;
+        let open = self.open.split_off(0);
+        let tys = store.take_bound_tys();
+        let rows = store.take_bound_rows();
+        store.forget_new_kinds();
+        let ghost s1 = *store;
+        proof {
+            s0.lemma_bindings_by_readings(&s1);
+            assert forall|v: u32| #[trigger] bound(&s0, v) == bound(&s1, v) && rbound(&s0, v)
+                == rbound(&s1, v) by {
+                assert(s0.typ_at(v, u32::MAX) == s1.typ_at(v, u32::MAX));
+                assert(s0.row_at(v, u32::MAX) == s1.row_at(v, u32::MAX));
+            }
+        }
+        proof {
+            assert(open@ == open0);
+            assert(tys@ == s0.subst.pending());
+            assert(rows@ == s0.row_subst.pending());
+        }
+        let mut stale: Vec<u32> = open;
+        gather(&self.index, &tys, &mut stale);
+        let ghost mid = stale@;
+        gather(&self.index, &rows, &mut stale);
+        let ghost all = stale@;
+        let stale = once_each(stale);
+        proof {
+            assert forall|y: u32| open0.contains(y) implies stale@.contains(y) by {
+                assert(mid.contains(y));
+                assert(all.contains(y));
+                assert(all.to_set().contains(y));
+                assert(stale@.to_set().contains(y));
+            }
+            assert forall|x: u32, y: u32| (tys@.contains(x) && old(self).index.users_of(x).contains(y))
+                || (rows@.contains(x) && old(self).index.users_of(x).contains(y)) implies stale@.contains(y) by {
+                if tys@.contains(x) {
+                    let j = choose|j: int| 0 <= j < tys@.len() && tys@[j] == x;
+                    assert(mid.contains(y));
+                    assert(all.contains(y));
+                    assert(all.to_set().contains(y));
+                }
+                if rows@.contains(x) {
+                    let j = choose|j: int| 0 <= j < rows@.len() && rows@[j] == x;
+                    assert(all.contains(y));
+                    assert(all.to_set().contains(y));
+                }
+            }
+        }
+        let ok = self.reindex(store, env, depths, &stale);
+        if !ok {
+            return false;
+        }
+        proof {
+            assert(*store == s1);
+            assert forall|s: u32| #[trigger] fresh(store, env, &self.index, s) by {
+                if stale@.contains(s) {
+                    let j = choose|j: int| 0 <= j < stale@.len() && stale@[j] == s;
+                    assert(fresh(store, env, &self.index, stale@[j]));
+                } else {
+                    assert(self.index.vars_of(s) == old(self).index.vars_of(s));
+                    assert(!open0.contains(s));
+                    assert forall|x: u32| old(self).index.vars_of(s).contains(x) implies !s0.subst.pending().contains(
+                        x,
+                    ) && !s0.row_subst.pending().contains(x) by {
+                        if s0.subst.pending().contains(x) {
+                            assert(tys@.contains(x));
+                            assert(old(self).index.users_of(x).contains(s));
+                        }
+                        if s0.row_subst.pending().contains(x) {
+                            assert(rows@.contains(x));
+                            assert(old(self).index.users_of(x).contains(s));
+                        }
+                    }
+                    assert(fresh(&s0, env, &old(self).index, s));
+                    lemma_fresh_congr(&s0, &s1, env, &old(self).index, s);
+                }
+            }
+        }
+        true
+    }
+}
+
+} // verus!
+
+#[allow(clippy::derivable_impls)]
+impl Default for EnvTracker {
+    fn default() -> Self {
+        EnvTracker {
+            index: EnvIndex::new(),
+            open: Vec::new(),
+        }
+    }
+}

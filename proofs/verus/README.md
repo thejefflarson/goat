@@ -5,10 +5,10 @@ to the code they are about. There is no second copy to keep in step: on stable c
 `verus!` macro erases every `spec`, `proof`, `requires`, `ensures`, `invariant` and `decreases`,
 and what is left is the plain Rust the crate always had.
 
-Ten modules of the real engine sit inside `verus!` and are verified: `table.rs` (the
+Eleven modules of the real engine sit inside `verus!` and are verified: `table.rs` (the
 trail-stamped table), `store.rs` (the checker's substitutions, constraint tables and id counter,
 with the abstraction map to the calculus), `plain.rs` (the plain fragment of the unifier and its
-soundness theorem), `req.rs` (finished types and rows up to `req`, as an equivalence relation), `inst.rs` (instantiating a scheme: step A1 of ADR 0044), `quantify.rs` (the variables a scheme quantifies: step A2), `envindex.rs` (the environment index: step A3), `flow.rs` (numeric widening: step A5), `resolve.rs` (the variables a type ends in: step A3b),
+soundness theorem), `req.rs` (finished types and rows up to `req`, as an equivalence relation), `inst.rs` (instantiating a scheme: step A1 of ADR 0044), `quantify.rs` (the variables a scheme quantifies: step A2), `envindex.rs` (the environment index: step A3), `flow.rs` (numeric widening: step A5), `resolve.rs` (the variables a type ends in: step A3b), `envtrack.rs` (the sync of the environment index),
 and the type definitions in `ty.rs`, `kinds.rs` and `span.rs`. Their
 impls and tests, and the rest of `unify/src/unifier.rs` (everything outside the plain
 fragment), sit outside `verus!` and are not verified yet; they have unit tests only. Verus reads
@@ -824,6 +824,8 @@ Everything the proofs rest on beyond the Verus kernel:
 | `func_ty`, `record_ty`, `variant_ty`, `rec_ty`, `var_ty`, `var_row`, `empty_row`, `extend_row`, `maybe_row`, `copy_const` | `inst.rs` (`external_body`) | build a type or row from parts and read as their specs say, as `kept_entry` and `grown_row` do |
 | `add`, `Withheld::is_withheld` | `quantify.rs` (`external_body`; trait implemented in `checker/src/infer.rs`) | `add` inserts into a `BTreeSet<u32>`; `is_withheld(v)` returns `holds(v)` and never changes any answer. The checker's reasons (literal, environment, receiver) are outside the proof |
 | `users_add`, `users_remove`, `users_vec`, `users_any`, `new_set` | `envindex.rs` (`external_body`) | `BTreeSet<u32>` insert, remove, listing and `any` do what their `ensures` say |
+| `consistent` (precondition of `EnvTracker::sync`) | `envtrack.rs`, `infer.rs` (`bind_env`, `unbind_env`) | the checker marks a symbol open when it binds one and unindexes one it removes, and a symbol it leaves alone is still listed as it should be unless a variable it lists was bound since the last sync. That last part rests on: (1) a bound type variable is never rebound or unbound (monotone bindings), (2) a variable a scheme quantifies is never bound (closed stays closed), (3) a recursive type's binder is never bound. (1) and (2) are expected to be discharged by the recursive-group slice (A6), which moves binding into the verified crate; (3) by the same slice, with `Group::SELF` and fresh binders. `Table::wf`'s pending invariant (A3b b0) is the premise for the proof |
+| `Environment` (`Schemes`, `Env`) | `infer.rs` | `ty_of`, `vars_of` and `counts_exec` read the checker's environment map; `has`, `sty`, `sq` are what they return |
 | `Env::counts_exec` | `envindex.rs` (trait, implemented in `checker/src/infer.rs`) | answers `counts(symbol, var)`: the symbol is bound in the environment and does not quantify the variable. A pure lookup |
 | `with_label` | `store.rs` (`external_body`) | the set it returns holds the labels of the set it is given and the label, and no other |
 | `Outside::surfaced` | `plain.rs` (trait), `unifier.rs` | records the origins of the three ids `surface` took (`Unifier::note_surfaced`, which is what `fresh_id` and the old `surface` do); it takes no store |

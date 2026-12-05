@@ -1009,3 +1009,30 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   1,048,576 bindings deep, and panics beyond that or on a presence variable bound to anything
   but a presence, as resolving did (`unreachable!`). The unverified `resolve` plus `free_vars`
   path in `sync_env_vars` is gone, so the set a symbol is indexed under is what `fvr` says.
+
+### As built, A3b (b2): the sync of the environment index
+
+- **What moved.** `unify/src/envtrack.rs`, inside `verus!`: `EnvTracker` (the index and the
+  symbols marked open) and its `sync`, which `Inferer::sync_env_vars` now calls. `sync` drains
+  the substitution's lists of bound variables, collects the marked symbols and every symbol
+  listed under a bound variable, drops duplicates, and reads each one again (`reindex`):
+  unindex it, find what its type ends in (`resolve::free_through`, retried at greater depths),
+  and index it unless everything it ends in is quantified (a closed symbol is not listed).
+  `Environment` in `infer.rs` presents the checker's `HashMap<Symbol, Scheme>` as `Schemes`.
+- **Specification.** `fresh(store, env, index, s)`: the index lists exactly `entry` of what
+  `s`'s type ends in (`reads_free`: a set that `fvr` gives at some depth with nothing cut
+  short), and lists nothing for a symbol with no scheme. `sync`'s theorem: if the symbols not
+  marked open and not listed under a variable pending in the substitution are `fresh` before
+  (`consistent`), then after it every symbol is `fresh` against the store, the index is well
+  formed and nothing is left open. `lemma_fvr_congr` says what a type ends in depends only on
+  how the store binds, which is how the sync's own takes of the pending lists do not disturb
+  the symbols it leaves alone.
+- **What `consistent` asks of the checker** (trusted, listed in `proofs/verus/README.md`):
+  `bind_env` marks the symbol open and `unbind_env` unindexes it; no other code takes the
+  substitution's pending lists; and a symbol left alone is still right because (1) a bound type
+  variable is never rebound or unbound, (2) a variable a scheme quantifies is never bound, and
+  (3) a recursive type's binder is never bound. The first two follow when binding moves into the
+  verified crate (the group and `letrec` slice); the third is `Group::SELF`'s and a binder's
+  freshness (ty.rs). `Table`'s invariant (#902) is the premise the proof of those will use.
+- **No longer assumed.** That a presence variable is bound only to a presence: `sync` reports
+  failure and the checker panics, as resolving did.

@@ -41,10 +41,10 @@ use crate::ty::{
 };
 use crate::vocab::{Vocab, list};
 use goat_unify::budget::MAX_UNFOLDED_DEPTH;
-use goat_unify::envindex::{Env, EnvIndex};
+use goat_unify::envindex::Env;
+use goat_unify::envtrack::{EnvTracker, Schemes};
 use goat_unify::inst;
 use goat_unify::quantify::{self, Withheld};
-use goat_unify::resolve;
 use goat_unify::unifier::{
     Copied, Forced, ForcedAbsent, Held, IdMap, Raised, RowKind, Unifier, UnifyFailure, row_shape,
 };
@@ -60,6 +60,19 @@ struct Environment<'a>(&'a HashMap<Symbol, Scheme>);
 impl Env for Environment<'_> {
     fn counts_exec(&self, symbol: u32, var: u32) -> bool {
         self.0.get(&symbol).is_some_and(|s| !s.vars.contains(&var))
+    }
+}
+
+impl Schemes for Environment<'_> {
+    fn ty_of(&self, symbol: u32) -> Option<&Ty> {
+        self.0.get(&symbol).map(|scheme| &scheme.ty)
+    }
+
+    fn vars_of(&self, symbol: u32) -> Vec<u32> {
+        self.0
+            .get(&symbol)
+            .map(|scheme| scheme.vars.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -453,16 +466,11 @@ struct Inferer {
     /// method is finished once and shared.
     finished: RefCell<IdMap<TypeVar, Option<Ty>>>,
     env: HashMap<Symbol, Scheme>,
-    /// The `env` symbols whose types may still mention a variable that is
-    /// neither quantified nor bound and that [`Inferer::sync_env_vars`] has not indexed yet. It drops a symbol once
-    /// its type is closed, which it stays.
-    open_env: HashSet<Symbol>,
-    /// The variables each indexed open symbol's resolved type mentions, quantified ones
-    /// included, as of the last sync, and the inverse: the open symbols mentioning each
-    /// variable. Generalizing asks about a handful of variables, so it looks them up here
-    /// instead of collecting the whole environment's variables, which costs the environment's
-    /// size at every binding.
-    index: EnvIndex,
+    /// Which `env` symbols mention which variables, as of the last sync, and the symbols to
+    /// read again at the next one. Generalizing asks about a handful of variables, so it
+    /// looks them up here instead of collecting the whole environment's variables, which costs
+    /// the environment's size at every binding.
+    tracker: EnvTracker,
     params: HashMap<Symbol, String>,
     /// Where each parameter (or field path off one) was first used, for the
     /// message when a later use disagrees.
@@ -1388,14 +1396,13 @@ impl Inferer {
 
     fn bind_env(&mut self, symbol: Symbol, scheme: Scheme) {
         self.unbind_env(&symbol);
-        self.open_env.insert(symbol);
+        self.tracker.open.push(symbol);
         self.env.insert(symbol, scheme);
     }
 
     fn unbind_env(&mut self, symbol: &Symbol) -> Option<Scheme> {
         let scheme = self.env.remove(symbol)?;
-        self.open_env.remove(symbol);
-        self.unindex(symbol);
+        self.tracker.index.unindex(*symbol);
         Some(scheme)
     }
 
@@ -1407,54 +1414,22 @@ impl Inferer {
     /// Whether an open environment symbol, other than as a quantified
     /// variable of its own, mentions `var`. Exact after [`Self::sync_env_vars`].
     fn env_mentions(&self, var: TypeVar) -> bool {
-        self.index.mentions(var, &Environment(&self.env))
+        self.tracker.index.mentions(var, &Environment(&self.env))
     }
 
-    /// Bring the index up to date: index symbols that became open, and
-    /// re-resolve those mentioning a variable bound since the last sync. A
-    /// symbol's free variables change only when one of them is bound, so the
-    /// work follows the bindings made, not the size of the environment.
+    /// Bring the index up to date: read again the symbols that became open and those mentioning
+    /// a variable bound since the last sync. A symbol's free variables change only when one of
+    /// them is bound, so the work follows the bindings made, not the size of the environment.
+    /// Panics on a type bound more than a million levels deep, or on a presence variable bound
+    /// to anything but a presence, as resolving did.
     fn sync_env_vars(&mut self) {
-        let mut stale: HashSet<Symbol> = std::mem::take(&mut self.open_env);
-        let newly_bound = self
-            .u
-            .store
-            .take_bound_tys()
-            .into_iter()
-            .chain(self.u.store.take_bound_rows());
-        self.u.store.forget_new_kinds();
-        for var in newly_bound {
-            stale.extend(self.index.users_list(var));
-        }
-        for symbol in stale {
-            self.index.unindex(symbol);
-            let Some(scheme) = self.env.get(&symbol) else {
-                continue;
-            };
-            let free = self.free_through(&scheme.ty);
-            let quantified: HashSet<&TypeVar> = scheme.vars.iter().collect();
-            if free.iter().all(|v| quantified.contains(v)) {
-                continue;
-            }
-            self.index.index(symbol, free.into_iter().collect());
-        }
-    }
-
-    /// The variables `ty` ends in once the substitution is followed, retrying with a deeper
-    /// reach when a chain of bindings is long. Panics on a presence variable bound to anything
-    /// but a presence, as resolving does, and on a chain over a million bindings deep.
-    fn free_through(&self, ty: &Ty) -> BTreeSet<TypeVar> {
-        for depth in RESOLVE_DEPTHS {
-            let mut free = BTreeSet::new();
-            if resolve::free_through(&self.u.store, ty, depth, &mut Vec::new(), 0, &mut free) {
-                return free;
-            }
-        }
-        panic!("a type is bound more than a million levels deep, or a presence is not a presence")
-    }
-
-    fn unindex(&mut self, symbol: &Symbol) {
-        self.index.unindex(*symbol);
+        let done = self
+            .tracker
+            .sync(&mut self.u.store, &Environment(&self.env), &RESOLVE_DEPTHS);
+        assert!(
+            done,
+            "a type is bound more than a million levels deep, or a presence is not a presence"
+        );
     }
 
     /// Give each function binding in the `Let` chain from `expr` a monomorphic

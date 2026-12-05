@@ -903,6 +903,18 @@ impl Store {
         self.row_subst.lemma_changed_is_pending(var);
     }
 
+    /// Stores whose substitutions read alike bind alike.
+    pub proof fn lemma_bindings_by_readings(&self, other: &Store)
+        requires
+            forall|v: u32, h: Trail| self.subst.reading_at(v, h) == other.subst.reading_at(v, h),
+            forall|v: u32, h: Trail|
+                self.row_subst.reading_at(v, h) == other.row_subst.reading_at(v, h),
+        ensures
+            forall|v: u32, h: Trail| self.typ_at(v, h) == other.typ_at(v, h),
+            forall|v: u32, h: Trail| self.row_at(v, h) == other.row_at(v, h),
+    {
+    }
+
     /// The type variables bound since the last call.
     pub fn take_bound_tys(&mut self) -> (list: Vec<TypeVar>)
         requires
@@ -910,6 +922,12 @@ impl Store {
         ensures
             final(self).wf(),
             list@ == old(self).subst.pending(),
+            final(self).row_subst.pending() == old(self).row_subst.pending(),
+            forall|v: u32, h: Trail| final(self).subst.reading_at(v, h) == old(self).subst.reading_at(v, h),
+            forall|v: u32, h: Trail|
+                final(self).row_subst.reading_at(v, h) == old(self).row_subst.reading_at(v, h),
+            final(self).limit() == old(self).limit(),
+            final(self).now() == old(self).now(),
             final(self).subst.pending() == Seq::<u32>::empty(),
             forall|v: u32| #[trigger] final(self).subst.taken_val(v) == old(self).subst.reading_at(
                 v,
@@ -935,6 +953,12 @@ impl Store {
         ensures
             final(self).wf(),
             list@ == old(self).row_subst.pending(),
+            forall|v: u32, h: Trail| final(self).row_subst.reading_at(v, h) == old(self).row_subst.reading_at(v, h),
+            forall|v: u32, h: Trail|
+                final(self).subst.reading_at(v, h) == old(self).subst.reading_at(v, h),
+            final(self).subst.pending() == old(self).subst.pending(),
+            final(self).limit() == old(self).limit(),
+            final(self).now() == old(self).now(),
             final(self).row_subst.pending() == Seq::<u32>::empty(),
             forall|v: u32| #[trigger] final(self).row_subst.taken_val(v) == old(
                 self,
@@ -958,6 +982,10 @@ impl Store {
             old(self).wf(),
         ensures
             final(self).wf(),
+            final(self).subst == old(self).subst,
+            final(self).row_subst == old(self).row_subst,
+            final(self).limit() == old(self).limit(),
+            final(self).now() == old(self).now(),
     {
         let _ = self.kinds.take_newly_bound();
         let _ = self.row_kinds.take_newly_bound();
