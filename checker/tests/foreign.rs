@@ -138,6 +138,33 @@ fn types_beyond_the_boundary_are_spanned_errors() {
 }
 
 #[test]
+fn a_wildcard_type_is_a_spanned_error() {
+    for (source, verb) in [
+        ("f = foreign \"m\" \"f\" (_) -> Unit", "take"),
+        ("f = foreign \"m\" \"f\" (Number) -> _", "return"),
+    ] {
+        let at = source.find('_').unwrap();
+        let errors = errors_of(source);
+        assert_eq!(
+            errors[0].message,
+            format!("foreign functions can't {verb} `_` yet; write the type out")
+        );
+        assert_eq!((errors[0].span.start, errors[0].span.end), (at, at + 1));
+    }
+}
+
+#[test]
+fn a_wildcard_inside_a_list_or_record_is_rejected_as_that_shape() {
+    for (ty, shape) in [("[_]", "a list"), ("{x: _}", "a record")] {
+        let source = format!("f = foreign \"m\" \"f\" ({ty}) -> Unit");
+        assert_eq!(
+            errors_of(&source)[0].message,
+            format!("foreign functions can't take {shape} yet")
+        );
+    }
+}
+
+#[test]
 fn an_unknown_type_name_is_a_spanned_error() {
     let source = "f = foreign \"m\" \"f\" (Point) -> Unit";
     let errors = errors_of(source);

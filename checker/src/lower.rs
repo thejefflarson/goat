@@ -1572,6 +1572,7 @@ impl Lower {
             "record_type" => ("a record".to_string(), ""),
             "list_type" => ("a list".to_string(), ""),
             "fn_type" => ("a function".to_string(), ""),
+            "infer_type" => ("`_`".to_string(), "; write the type out"),
             other => unreachable!("unexpected type rule {other:?}"),
         };
         self.errors.push(GoatError::new(
