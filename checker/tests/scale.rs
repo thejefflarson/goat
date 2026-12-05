@@ -181,3 +181,14 @@ fn a_chain_of_sums_ending_in_a_record_scales_linearly() {
         false,
     );
 }
+
+#[test]
+fn many_bindings_that_share_one_variable_scale_linearly() {
+    assert_scales_linearly(
+        |n| {
+            let bindings = repeated(n, |i| format!("  a{i} = {{v: x}}"));
+            format!("f = fn(x) do\n{bindings}\n  x\ndone\nf(1)")
+        },
+        false,
+    );
+}

@@ -915,3 +915,19 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   `Vec<Vec<u32>>`; the checker's tests gained a 100,000-flow star and the 200,000-flow chain
   stays linear.
 - **Trusted.** Nothing new beyond vstd's `Vec` specifications.
+
+### As built, A3b-0 (the index without clone-on-update)
+
+- **What changed.** `EnvIndex` held its two tables in `Table<Vec<u32>>`, where each update
+  removes the list (a clone), edits it and puts it back, so a variable shared by `k` symbols cost
+  `k` per update and `k^2` to index or clear them all. The tables are now `Vec<Vec<u32>>`
+  (variables per symbol) and `Vec<BTreeSet<u32>>` (symbols per variable): a removal is
+  logarithmic in the set. The proof statements are unchanged in meaning (`wf`: inverse tables;
+  `index`, `unindex` and `mentions` as before), and simpler, since the users of a variable are
+  a set.
+- **Trusted.** Thin `external_body` wrappers of `BTreeSet`: `users_add`, `users_remove`,
+  `users_vec`, `users_any` (insert, remove, list, and an `any` over the set that stops at the
+  first hit) and `new_set`; each says in its `ensures` what the std call does.
+- **Tests.** A 50,000-symbol unit test in `envindex.rs` and a scale test in
+  `checker/tests/scale.rs` (many bindings mentioning one variable) so the quadratic cannot
+  return.
