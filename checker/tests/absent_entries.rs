@@ -166,6 +166,10 @@ mod in_a_tag_payload {
         )));
     }
 
+    /// Algorithm W refuses this program: the group arm compares the payloads with the
+    /// plain unifier, whose `bind_row` has no environment-based drop of an absent entry.
+    /// It is not in `core_corpus.rs`, since `make ci` requires 0 mismatches, and
+    /// `docs/design/phase7-proof-plan.md` (stage 7.8y) gives the consequence for the proof.
     #[test]
     fn against_a_row_variable_whose_kind_lacks_the_label() {
         let rest = "{l0, ...r} = a\n if true then Wrap(u) else Wrap(r) done";
