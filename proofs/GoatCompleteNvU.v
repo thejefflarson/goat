@@ -246,10 +246,10 @@ Proof.
   destruct (bind_row D r R n) as [x|] eqn:E.
   - rewrite <- E. exact (RS_bind_row D r R n HR).
   - unfold bind_row_nf.
-    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (abs_vars (drk D r) R)); [ | exact I ].
-    assert (HR0 : nvr (nfR D (apR (bool_sub (abs_vars (drk D r) R)) R)))
+    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (cut_vars D r R)); [ | exact I ].
+    assert (HR0 : nvr (nfR D (apR (bool_sub (cut_vars D r R)) R)))
       by exact (proj2 (nf_nv D) _ (nv_apR _ _ (NvS_bool_sub _) HR)).
-    remember (nfR D (apR (bool_sub (abs_vars (drk D r) R)) R)) as R0 eqn:EN. clear EN.
+    remember (nfR D (apR (bool_sub (cut_vars D r R)) R)) as R0 eqn:EN. clear EN.
     destruct R0 as [| q | l T R' | l P T R'].
     + exact (RS_after_bool_sub D r _ _ n HR0).
     + destruct (Atom.eq_dec q r) as [->|Hne]; [ exact (NvS_bool_sub _) | exact (RS_after_bool_sub D r _ _ n HR0) ].
