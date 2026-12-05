@@ -31,16 +31,18 @@
   5. **Board builds live in `firmware/`.** `wamr/build.rs` keeps panicking on any
      architecture but x86_64 and aarch64 hosts. It builds the conformance driver and must
      not grow a cross-compile path.
-- Amended (2026-12-05) by the first RP2040 run (Adafruit Feather RP2040,
-  `firmware/rp2040/`): WAMR's fast interpreter with a one-page (64 KiB) module peaked
-  at 70536 bytes of its pool, and the C stack peaked near 2.2 KB. The firmware now
-  allocates the module's linear memory from that pool (`firmware/platform/platform.c`),
-  so the pool is the whole memory budget: it holds the linear memory plus about 9 KB of
-  runtime (the ESP32-C3 under QEMU: 271256 bytes for a 4-page, 262144-byte module with a
-  4 KiB operand stack). The RP2040 preset is therefore 2 pages (128 KiB, `heap_bytes`
-  120 KiB): a pool of about 140 KB inside the firmware's 160 KiB pool, and about 12 KB of
-  static data in the 256 KiB bank. The two-page figure is derived from those numbers, not
-  yet read back from the board. The call depth stays 256.
+- Amended (2026-12-05), measured on an Adafruit Feather RP2040 running the Rust firmware
+  (`firmware/rp2040/`): a 2-page (128 KiB) module under WAMR's fast interpreter, with a
+  4 KiB operand stack, used 140200 bytes of the 163840-byte pool at its highmark (init
+  256, load 3784, instance and execution environment 140184), leaving about 23 KB, and
+  `goat_live_allocs` was 0 on every cycle. The C stack peaked at 3532 bytes of the 91292
+  bytes the linker leaves it (the RAM above the statics), a 26x margin. The module's linear
+  memory comes from that pool (`firmware/platform/platform.c`), so the pool is the whole
+  budget: linear memory plus about 12 KB of runtime here. The RP2040 preset is therefore 2
+  pages (`heap_bytes` 120 KiB); 3 pages would not fit the 160 KiB pool. The call depth
+  stays 256: a call waits on the interpreter's operand stack, not the C stack, and the
+  program here nests none. The first run's earlier 1-page measurement (70536 bytes in the
+  C firmware) is superseded.
 - Context: Phase 12 (`docs/plan.md` "Microcontrollers"), ADR 0019 (WAMR on device, with
   a feature floor of tail calls and bulk memory), ADR 0025 (the host driver's two
   interpreters) and ADR 0026 (the fixed arena). Before any board runs goat, the build

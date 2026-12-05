@@ -50,22 +50,25 @@ Over the USB serial console (USB CDC ignores the baud rate), after waiting up to
 `wasm_runtime_get_mem_alloc_info`, and the C stack is painted at boot and
 scanned for its low-water mark.
 
-## Measured on the board (2026-12-05, first flash of the C firmware)
+## Measured on an Adafruit Feather RP2040, 2026-12-05
 
-With a one-page module, the program ran every cycle with `live=0`:
+The Rust firmware with a 2-page module (`--board rp2040`) and a 4 KiB operand
+stack; the program ran every cycle with `live=0`:
 
 | | bytes |
 |---|---|
-| pool highmark, one 64 KiB page | 70536 |
-| C stack peak | about 2232 |
+| pool used after init / load / instance+env | 256 / 3784 / 140184 |
+| pool highmark | 140200 of 163840 (about 23 KB spare) |
+| C stack peak | 3532 of 91292 (the RAM above the statics) |
 
 The module's linear memory is allocated from the pool (`firmware/platform/platform.c`
-routes `os_mmap` to WAMR's heap), so the pool is the whole budget. Its overhead is
-about 9 KB (the same WAMR measured 271256 bytes for a 4-page module on the C3 under
-QEMU). `EmbeddedLimits::RP2040` is therefore two pages (128 KiB): about 140 KB of
-pool inside the firmware's 160 KiB, with roughly 80 KB of free RAM for the stack,
-which needs about 2.2 KB. The two-page figure is derived, not read back; the Rust
-firmware prints the real one on its first flash.
+routes `os_mmap` to WAMR's heap), so the pool is the whole budget. Two pages is
+the preset (`EmbeddedLimits::RP2040`): three would need about 208 KB. The C stack
+has a 26x margin, so it needs no enlarging. The call depth stays 256 because calls
+wait on the interpreter's operand stack, not the C stack.
+
+The report repeats every cycle, so a terminal that attaches mid-line still sees
+it whole on the next one.
 
 ## Layout
 

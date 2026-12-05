@@ -63,23 +63,25 @@ pub fn run(board: &'static mut dyn Board, layout: Layout) -> ! {
 
     let mut env_used = 0;
     let first = runtime::run_once(loaded, operand_stack, Some(&mut env_used));
-    say!(
-        "goat: pool used init={after_init} load={after_load} instance+env={env_used} highmark={} of {pool_bytes}",
-        runtime::pool_info().highmark
-    );
-    say!(
-        "goat: first run {first:?} (operand stack {operand_stack} bytes), c-stack peak {} bytes",
-        stack_peak()
-    );
+    // The whole report repeats every cycle, so a terminal that attaches
+    // mid-line still sees it complete on the next one.
+    let report = |cycle: u32, outcome: &Result<u32, runtime::ErrorText>| {
+        say!(
+            "goat: module {} bytes, pool used init={after_init} load={after_load} instance+env={env_used} highmark={} of {pool_bytes}",
+            module.len(),
+            runtime::pool_info().highmark
+        );
+        say!(
+            "goat: first run {first:?} (operand stack {operand_stack} bytes); cycle {cycle} {outcome:?}, c-stack peak {} bytes",
+            stack_peak()
+        );
+    };
+    report(0, &first);
     let mut cycle = 0u32;
     loop {
         cycle = cycle.wrapping_add(1);
         let outcome = runtime::run_once(loaded, operand_stack, None);
-        say!(
-            "goat: cycle {cycle} {outcome:?} pool-highmark={} c-stack-peak={}",
-            runtime::pool_info().highmark,
-            stack_peak()
-        );
+        report(cycle, &outcome);
         natives::board().delay_ms(2000);
     }
 }
