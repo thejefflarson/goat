@@ -283,7 +283,9 @@ final claim.
   at depth `P` whose value is a free variable is printed as a foreign
   declaration of the type the oracle gives, anywhere a binding goes, and the
   default oracle is the closed fragment. A recursive group straight after a
-  binding (foreign or not) is still excluded.
+  binding (foreign or not) is covered when it stays late: some member uses the
+  binding and the members form one run (`LateGroup`); a group that does not use
+  the binding denotes a group ahead of it, so it is outside T3.
 - T1 to T3 say nothing about the Rust interpreter: they are facts about the
   generated grammar. Connecting the two stays a testing argument (the rule map
   and the round-trip test), not a proof.

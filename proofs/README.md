@@ -1638,10 +1638,18 @@ declaration of the type `T`. `scoped` admits such a binding
 stand anywhere a binding does, between bindings or inside a function body
 (`between_roundtrip`, `inside_roundtrip` in `GoatRoundtripHost.v`). The default
 instance `no_host` names no declaration and is the closed fragment, so the
-closed theorem is the same theorem at that instance. A recursive group right
-after a binding is still excluded (`NonRec`), for a foreign declaration as for
-any binding: reading it back needs the group's members to mention the earlier
-names (`DK_late`), which is a separate extension.
+closed theorem is the same theorem at that instance.
+
+A recursive group right after a binding (foreign or not) is read back where it is
+written only when it stays late (`DK_late`, `DK_group_late`): the parser moves a
+group ahead of the binding unless a member uses the binding. `scoped` admits it
+under `LateGroup`: some member uses the binding (`occ None 1`), the members are
+one run (every cut is crossed by a member that names a later one, and a lone
+member names itself). `occ_mention` turns those occurrences into the mentions
+of the instantiated term, `late_group` (`GoatDenLate.v`) is the late `Den_blk`,
+and `print_den` carries it as `LateBlk`. `sample_late_roundtrip` is
+`x = 1; f = program(n) do x + f(n) done; f(2)`. A group that does not use the
+binding is still outside T3: it denotes a group ahead of the binding.
 
 - **Printer.** The curried style of the Rust printer. A call's callee and a
   projection's base are parenthesised when they are a binding, a group, a
