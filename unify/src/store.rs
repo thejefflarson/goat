@@ -453,6 +453,39 @@ impl Store {
         s
     }
 
+    /// The id the next variable gets.
+    pub fn peek_id(&self) -> (v: TypeVar)
+        ensures
+            v == self.next_id(),
+    {
+        self.next
+    }
+
+    /// While ids last, the limit is the next id.
+    pub proof fn lemma_limit_is_next(&self)
+        requires
+            self.wf(),
+            self.next_id() < u32::MAX,
+        ensures
+            self.limit() == self.next_id() as int,
+    {
+    }
+
+    /// An id at or above the limit has no entry in any table.
+    pub proof fn lemma_unused_id(&self, v: u32)
+        requires
+            self.wf(),
+            v >= self.limit(),
+        ensures
+            forall|h: Trail| #[trigger] self.kinds.reading_at(v, h) is None,
+            forall|h: Trail| #[trigger] self.row_kinds.reading_at(v, h) is None,
+            forall|h: Trail, l: Seq<char>| !#[trigger] self.lacks_at(v, h, l),
+    {
+        assert forall|h: Trail| #[trigger] self.kinds.reading_at(v, h) is None by {}
+        assert forall|h: Trail| #[trigger] self.row_kinds.reading_at(v, h) is None by {}
+        assert forall|h: Trail| #[trigger] self.lacks.reading_at(v, h) is None by {}
+    }
+
     /// Hands out the next id.
     pub fn take_id(&mut self) -> (v: TypeVar)
         requires
@@ -461,12 +494,19 @@ impl Store {
             final(self).wf(),
             v == old(self).next_id(),
             v < final(self).limit(),
+            old(self).limit() <= final(self).limit(),
             final(self).next_id() as int == if old(self).next_id() < u32::MAX {
                 old(self).next_id() + 1
             } else {
                 u32::MAX as int
             },
             final(self).subst == old(self).subst,
+            final(self).row_subst == old(self).row_subst,
+            final(self).kinds == old(self).kinds,
+            final(self).row_kinds == old(self).row_kinds,
+            final(self).lacks == old(self).lacks,
+            final(self).self_defs == old(self).self_defs,
+            final(self).now() == old(self).now(),
     {
         let v = self.next;
         if v == TypeVar::MAX - 1 {
@@ -619,6 +659,8 @@ impl Store {
         ensures
             final(self).wf(),
             final(self).sort_at(var, u32::MAX) == kinds.sort(),
+            final(self).kinds.reading_at(var, u32::MAX) == Some(kinds),
+            forall|v: u32, h: Trail| v != var ==> final(self).kinds.reading_at(v, h) == old(self).kinds.reading_at(v, h),
             forall|v: u32, h: Trail|
                 h <= old(self).kinds.trail_pos() || v != var ==> final(self).sort_at(v, h)
                     == old(self).sort_at(v, h),
@@ -628,6 +670,7 @@ impl Store {
             final(self).row_kinds == old(self).row_kinds,
             final(self).lacks == old(self).lacks,
             final(self).now() == old(self).now(),
+            final(self).next_id() == old(self).next_id(),
     {
         self.kinds.insert(var, kinds);
         proof {
@@ -652,6 +695,8 @@ impl Store {
         ensures
             final(self).wf(),
             final(self).row_sort_at(var, u32::MAX) == kinds.sort(),
+            final(self).row_kinds.reading_at(var, u32::MAX) == Some(kinds),
+            forall|v: u32, h: Trail| v != var ==> final(self).row_kinds.reading_at(v, h) == old(self).row_kinds.reading_at(v, h),
             forall|v: u32, h: Trail|
                 h <= old(self).row_kinds.trail_pos() || v != var ==> final(self).row_sort_at(v, h)
                     == old(self).row_sort_at(v, h),
@@ -661,6 +706,7 @@ impl Store {
             final(self).kinds == old(self).kinds,
             final(self).lacks == old(self).lacks,
             final(self).now() == old(self).now(),
+            final(self).next_id() == old(self).next_id(),
     {
         self.row_kinds.insert(var, kinds);
         proof {
@@ -990,6 +1036,7 @@ impl Store {
                     u32::MAX,
                     l,
                 ) || (v == to && old(self).lacks_at(*from, u32::MAX, l))),
+            final(self).next_id() == old(self).next_id(),
     {
         proof {
             self.lacks.lemma_reading_is_at_view(*from);

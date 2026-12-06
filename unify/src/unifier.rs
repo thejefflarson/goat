@@ -963,12 +963,17 @@ impl Unifier {
     /// see an unsound type.
     pub fn fresh_id(&mut self) -> TypeVar {
         let v = self.store.take_id();
+        self.note_origin(v);
+        v
+    }
+
+    /// Records the span being inferred as the origin of the variable `v` just taken.
+    pub fn note_origin(&mut self, v: TypeVar) {
         if let Some(span) = self.cursor
             && !span.in_prelude()
         {
             self.origins.insert(v, span);
         }
-        v
     }
 
     /// Records where the three ids `first..first + 3`, taken to grow the row variable `grown`,
