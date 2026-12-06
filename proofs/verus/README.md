@@ -5,10 +5,10 @@ to the code they are about. There is no second copy to keep in step: on stable c
 `verus!` macro erases every `spec`, `proof`, `requires`, `ensures`, `invariant` and `decreases`,
 and what is left is the plain Rust the crate always had.
 
-Five modules of the real unifier sit inside `verus!` and are verified: `table.rs` (the
+Eight modules of the real engine sit inside `verus!` and are verified: `table.rs` (the
 trail-stamped table), `store.rs` (the checker's substitutions, constraint tables and id counter,
 with the abstraction map to the calculus), `plain.rs` (the plain fragment of the unifier and its
-soundness theorem), `req.rs` (finished types and rows up to `req`, as an equivalence relation),
+soundness theorem), `req.rs` (finished types and rows up to `req`, as an equivalence relation), `inst.rs` (instantiating a scheme: step A1 of ADR 0044), `quantify.rs` (the variables a scheme quantifies: step A2), `envindex.rs` (the environment index: step A3),
 and the type definitions in `ty.rs`, `kinds.rs` and `span.rs`. Their
 impls and tests, and the rest of `unify/src/unifier.rs` (everything outside the plain
 fragment), sit outside `verus!` and are not verified yet; they have unit tests only. Verus reads
@@ -784,6 +784,26 @@ it binds is below `limit`; the type it binds mentions only variables below `limi
 proved: that the rest of the unifier and the checker meet them, and that presence variables are
 bound only to presence types.
 
+## Instantiation (A1)
+
+`inst.rs` is the instantiation of a type scheme, which `Inferer::instantiate` calls (ADR 0044,
+"As built, A1"). It does not unify; it takes ids and copies constraints.
+
+- `rename_ty(t, m)` and `rename_row(r, m)` rename every variable of `t` by the table `m`, a
+  recursive binder included, and prove `typ_of(rename_ty(t, m)) == rn_typ(m, typ_of(t))`.
+- `instantiate(store, vars, binders, skip_bound)` takes one fresh id for each variable of
+  `vars` and `binders` that `taken` selects (all, or those the substitution leaves alone when
+  `skip_bound`), and returns the variables taken (`quantified`, in the order `taken_of` defines),
+  the ids (`minted.fresh`) and the renaming (`minted.renaming`: each variable to its newest
+  fresh id). The theorem: `wf` and `now` hold after; `subst` and `row_subst` are unchanged (every
+  type reads as before); while `next_id + n < u32::MAX`, the fresh ids are `next_id .. next_id +
+  n`, and each fresh variable has the kinds, row kinds and lacks of the variable it replaces
+  (when that variable is below `next_id` and the renaming keeps that entry: a variable listed twice is renamed to the second), and
+  no other variable's kinds, row kinds or lacks changed.
+- A variable at or above `next_id` (from another store) carries nothing to its fresh variable.
+- Outside: origins, held equations a carried scheme re-opens, and the choice of `vars` and
+  `binders`.
+
 ## Trusted assumptions
 
 Everything the proofs rest on beyond the Verus kernel:
@@ -801,6 +821,9 @@ Everything the proofs rest on beyond the Verus kernel:
 | `copy_row` | `plain.rs` (`external_body`) | `Row::clone` returns a row that reads as the original (`rw_of(r) == rw_of(*t)`), as `copy_ty` does for types |
 | `Outside::within_row_budget`, `Outside::escape_row` | `plain.rs` (trait), `unifier.rs` | `within_row_budget` leaves the store as it was. `escape_row`, which runs `Unifier::unify_row` on the rest of a row pair, leaves the store well formed (`wf`), read as of now, with `limit` no smaller; nothing else is assumed of it, as of `escape` |
 | `kept_entry`, `grown_row`, `var_ty`, `var_row` | `plain.rs` (`external_body`) | build a row or type from parts and read as their specs say: `kept_entry` an `Extend` of the label, field, flag and rest it is given (`at` is not read by `rw_of`), `grown_row` the entry `surface` binds a row variable to (the field and flag are the variables `first` and `first + 2`, what follows is the row variable `first + 1`) |
+| `func_ty`, `record_ty`, `variant_ty`, `rec_ty`, `var_ty`, `var_row`, `empty_row`, `extend_row`, `maybe_row`, `copy_const` | `inst.rs` (`external_body`) | build a type or row from parts and read as their specs say, as `kept_entry` and `grown_row` do |
+| `add`, `Withheld::is_withheld` | `quantify.rs` (`external_body`; trait implemented in `checker/src/infer.rs`) | `add` inserts into a `BTreeSet<u32>`; `is_withheld(v)` returns `holds(v)` and never changes any answer. The checker's reasons (literal, environment, receiver) are outside the proof |
+| `Env::counts_exec` | `envindex.rs` (trait, implemented in `checker/src/infer.rs`) | answers `counts(symbol, var)`: the symbol is bound in the environment and does not quantify the variable. A pure lookup |
 | `with_label` | `store.rs` (`external_body`) | the set it returns holds the labels of the set it is given and the label, and no other |
 | `Outside::surfaced` | `plain.rs` (trait), `unifier.rs` | records the origins of the three ids `surface` took (`Unifier::note_surfaced`, which is what `fresh_id` and the old `surface` do); it takes no store |
 | `merge_labels`, `has_label` | `store.rs` (`external_body`) | `BTreeSet<String>`'s `contains`, `is_empty`, `clone` and `extend` return the union and the membership their specs say: `merge_labels(from, into)` is `None` when `from` has no label and otherwise holds the labels of both; `has_label` is membership. The verified `Store::inherit_lacks` and `Store::lacks_has` call them |

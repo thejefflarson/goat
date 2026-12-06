@@ -102,6 +102,16 @@ fn blink_toggles_the_led_three_times_and_reports_on_serial() {
 }
 
 #[test]
+fn the_feather_blink_drives_the_red_led_on_pin_13() {
+    let (printed, host) = record(include_str!("../../examples/blink_feather.goat"));
+    assert!(printed.is_empty());
+    let on_off = [(13, true), (13, false)];
+    assert_eq!(host.writes(), on_off.repeat(3));
+    assert_eq!(host.serial(), ["blinking"]);
+    assert_eq!(host.clock, 1500);
+}
+
+#[test]
 fn a_host_clock_reads_back_through_the_boundary() {
     let src = "\
 now = foreign \"timer\" \"millis\" () -> Int

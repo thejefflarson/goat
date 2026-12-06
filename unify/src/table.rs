@@ -597,6 +597,30 @@ impl<V> Table<V> {
         self.newly_bound.split_off(0)
     }
 
+    /// A write read in the present: `var` holds `value` and every other variable is as it was.
+    pub proof fn lemma_write_reads(&self, old: Table<V>, var: u32, value: V)
+        requires
+            old.wf(),
+            old.at_view() == u32::MAX,
+            self.write_ensures(old, var, Some(value)),
+        ensures
+            self.reading(var) == Some(value),
+            forall|v: u32| v != var ==> #[trigger] self.reading(v) == old.reading(v),
+    {
+    }
+
+    /// A write of an optional value read in the present.
+    pub proof fn lemma_write_reads_opt(&self, old: Table<V>, var: u32, value: Option<V>)
+        requires
+            old.wf(),
+            old.at_view() == u32::MAX,
+            self.write_ensures(old, var, value),
+        ensures
+            self.reading(var) == value,
+            forall|v: u32| v != var ==> #[trigger] self.reading(v) == old.reading(v),
+    {
+    }
+
     /// What a write of `value` to `var` did to the table `old`: it took the next position and
     /// left every read at an earlier position, and every other variable, as it was.
     pub open spec fn write_ensures(&self, old: Table<V>, var: u32, value: Option<V>) -> bool {

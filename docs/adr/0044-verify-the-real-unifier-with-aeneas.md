@@ -730,3 +730,160 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   | wholly plain | 2921 of 2935 | 3022 of 3035 |
   | escape, row variable constrained | 2 | 0 |
   | escape, type variable with kinds | 5 | 5 |
+
+## Step A plan: the whole engine, in slices (2026-12-05)
+
+Owner 2026-12-05 waived the evidence gate of step A0 ("start in on it, I don't think it actually
+takes 8 weeks"). #760's go criteria stay as things to measure along the way, not gates: proof
+effort against the estimates below, the repair cost of a PR touching `unify/**`, how often
+`infer.rs` commits outside the verified part still co-change `proofs/`, the cost of a tool
+version bump, performance, and the absence of hand-written axioms. Each slice's PR records them.
+
+### What the engine is made of
+
+`checker/src/infer.rs` (about 4300 lines) holds, besides the walk over the program (spans,
+messages, the HIR, which stay outside): `instantiate`, `generalize` with its environment index
+(`open_env`, `var_users`, `lone_vars`, `sync_env_vars`), `hold` and `decide_held` for held
+equations, the flow analysis of `flow.rs`, and recursive groups and `letrec`. The Rocq hand model
+is `proofs/GoatInfer*.v` (W and its soundness), `GoatComplete*` (completeness, in progress), and
+the differential that ties the model to the checker.
+
+### The slices
+
+Each slice moves one piece into `unify/` behind the existing checker API, with a Verus
+specification restated from the Rocq calculus and audited by hand, as the unifier's was. The
+piece's escapes to unverified code are `Outside`-style trait calls or caller-supplied lists, and
+each slice's "As built" section lists them. "Sessions" counts one agent session of the kind
+P2 to P5c took.
+
+| Slice | Moves into `unify/` | Specification | Stays outside | Sessions |
+| --- | --- | --- | --- | --- |
+| A1 instantiation | fresh ids for a scheme's variables, inheritance of lacks and kinds, renaming of the body (`unify/src/inst.rs`) | `rn_typ`: the instance is the body with quantified variables renamed to ids that did not exist; the store gains nothing but those ids and their inherited constraints (`subst` and `row_subst` unchanged, so every reading is stable) | origins (spans), carried held equations and `reheld_ty` (the held equation escape) | 2 (done) |
+| A2 generalization | `Unifier::finish` result's free variables, `retain` against the environment, the scheme record | `gen`: the scheme quantifies exactly the free variables of the resolved type that no environment entry, receiver definition or literal holds; instantiating it again is a renaming of a closed type | the literal and receiver tests (`is_literal`, `self_def_vars`) as caller-supplied predicates | 3 to 4 |
+| A3 the environment index | `open_env`, `var_users`, `lone_vars`, `sync_env_vars` | the index equals "the free variables of the open environment schemes, after the store's current bindings" (`env_mentions` exact); the update follows only the variables bound since the last sync | symbols, the HIR | 3 to 5 |
+| A4 held equations | `hold`, `decide_held` (the joint cycle cut is in flight in another PR; A4 starts after it lands), `Held`, `reheld_ty` | `held_ok`: a held equation is discharged when its presence variable settles, to the equation or to nothing; no discharge order changes a verdict (ADR 0033, `GoatInferHeld.v`) | which spans a failure blames; the cycle report text | 5 to 8 |
+| A5 flows | `flow.rs` analysis over the typed expressions | the flow's edges are the data flow of the typed program (`Edge`, `End`, `Scalar`); soundness of the scalar classification | HIR walk | 3 to 5 |
+| A6 recursive groups, `letrec` | group instantiation (`Group::instantiate_with`), `generalize_members`, `Rec` introduction | the group's members read as one type under the group binder (the `Group` calculus of ADR 0031, `GoatInferRec.v`) | group naming, the readable-groups printer | 6 to 10 |
+| A7 retire | delete the Rocq W's soundness proofs the Verus specs replace; keep the calculus, Ott and the lemmas about the calculus's own relations; shrink the differential to the walk the checker keeps | `proofs/` keeps `goat.ott`, typing, metatheory and the audited correspondence table | the walk itself (spans, messages, error recovery) | 4 to 6 |
+
+Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 400 of #760's
+"honest size". The estimate rests on A1 measured at 2 sessions, and on P2 to P5c averaging 1 to
+2 per phase. A4 and A6 are the ones to doubt: they carry the unifier's own difficulty again
+(held equations interleave with unification; groups are recursive types).
+
+### Order and its reasons
+
+- **Instantiation first.** It is a pure function of the scheme and the store, has no
+  environment, and was the part of `infer.rs` the verified kernel could host with only new ids
+  and inherited constraints, which `store.rs` already specifies.
+- **Generalization before the environment index.** `generalize` needs the index only through
+  `env_mentions`, which A2 takes as a caller-supplied predicate; A3 then replaces it with the
+  verified index, so A2 proves "quantifies what no environment entry holds" and A3 proves the
+  index is what A2 assumed.
+- **Held equations after the other agent's `decide_held` change** to avoid proving a function
+  that is being rewritten.
+- **Flows are independent** of A2 to A4 and can move earlier if a slice blocks.
+- **Retire last**, as the ticket says: the Rocq W and the differential stay as the check until
+  the Verus side covers each piece.
+
+### Constraints that hold in every slice
+
+- **Performance.** `checker/tests/scale.rs` and `method_scale.rs` budgets stay. A slice that
+  replaces a hash map with a verified table checks the scale tests and the equivalence run
+  (`checker/tests/equivalence.rs`) before and after.
+- **wasm32.** `goat_unify` already builds for `wasm32-unknown-unknown`; no slice adds a native-only
+  dependency.
+- **Diagnostics byte-identical.** `equivalence.baseline` does not change in a slice's PR unless the
+  slice is an intended change, which then says so.
+- **Proof gate.** A slice that edits `infer.rs` only to call the verified function is a
+  refactor outside the calculus and may use the `no-semantics-change` label (never for `unify/**`,
+  which needs Verus green).
+
+### As built, A1 (instantiation)
+
+- **What moved.** `unify/src/inst.rs`, inside `verus!`:
+  - `instantiate` picks the scheme's variables an instance takes (all of them, or those the
+    substitution leaves alone when the scheme carries held equations), takes one fresh id for
+    each, and gives each fresh variable the labels its original lacks and its original's kinds
+    and row kinds.
+  - `rename_ty` and `rename_row` rename a body; this replaces `subst_vars` and `subst_row` on the
+    instantiation path (they stay for the held-equation path).
+  - `Inferer::instantiate` calls them, then records origins (spans stay in the checker) and
+    handles carried held equations as before.
+- **Specification** (restated from `inst_sub` and `inst_den` of `GoatInfer.v`: the quantified
+  variables become fresh ids numbered from the next free one, and each fresh variable has the
+  sort its original had; the Rocq version numbers type variables before row variables, while
+  the checker takes ids in list order, which the correspondence table records):
+  - `rn_typ(m, t)` renames every variable of `t`, a recursive binder included, by `m`, and
+    `rename_ty` proves `typ_of(rename_ty(t, m)) == rn_typ(m, typ_of(t))` (the read of the result
+    is the renaming of the read of the input, to every depth).
+  - `instantiate` proves, for a store with `wf` and `now`: the result is `wf`; `subst` and
+    `row_subst` are unchanged, so every type reads as it did; the quantified list is the
+    variables taken, in order, as `taken_of` defines it; while ids last, the fresh ids are the
+    next `n` ids, one per quantified variable; the renaming sends each variable (its last
+    occurrence, for a variable listed twice) to its fresh id and every other variable to
+    itself; each fresh variable's kinds, row kinds and lacks equal those of the variable it
+    replaces; every other variable's are unchanged.
+- **No precondition on the scheme's variables.** A scheme inferred in another store (the pruned
+  prelude) can mention ids at or above this store's next id. Such a variable carries nothing to
+  its fresh variable (the store has no entry for it; `inherits` requires it below the first
+  fresh id), which also keeps the proof free of an aliasing case: a variable never reads an
+  entry that an earlier fresh variable just wrote. The old loop read and wrote in hash-map
+  order, so a collision of that kind had no defined result.
+- **Escapes.** Held equations a carried scheme re-opens (`reheld_ty`, the `Held` push) and
+  origins stay in the checker, unverified. Once ids are within `n` of `u32::MAX` the new
+  variables keep neither lacks nor kinds (the proof needs distinct ids); the old code copied
+  them while aliasing every id past the limit, which needs 4 billion variables and an
+  out-of-memory table first, so no reachable state differs.
+- **Store changes.** `take_id` and the kind/lack writes gained frame conditions; `peek_id`,
+  `lemma_unused_id` and `lemma_limit_is_next` are new; `Table::lemma_write_reads` states a write
+  in the present.
+
+### As built, A2 (generalization)
+
+- **What moved.** `unify/src/quantify.rs`, inside `verus!`: `quantify_ty` and `quantify_row` walk
+  a finished type and add to a `BTreeSet` each free variable that the checker does not withhold.
+  `Inferer::generalize` calls them on `Unifier::finish`'s result in place of `Ty::free_vars`
+  followed by two `retain` passes.
+- **Specification** (restated from `gen_vars_t` of `GoatInfer.v`: the quantified variables are
+  `ftv T` minus `ftv G`): `fv_t(t, bound)` is the free variables of `t` that no recursive binder
+  in `bound` binds (a binder binds in its body only; a `Maybe` entry's presence variable is
+  free), and `quantify_ty` proves `out_final == out_old` union the variables of
+  `fv_t(typ_of(t), bound)` that `Withheld::holds` is false for. A variable is quantified exactly
+  when it is free and not withheld, and a binder is never quantified.
+- **Outside, by `Withheld`.** The checker's reasons not to quantify: a literal variable (unless
+  literals are open), an environment mention (`env_mentions`, `lone_vars`), a variable inside a
+  receiver's record. `Withheld::is_withheld` is trusted to answer `holds` and never to change
+  an answer; `Unquantifiable` in `infer.rs` memoizes answers, and brings the environment index
+  up to date at the first question that needs it, as the old code did once, after the literal
+  filter and only when some variable survived it. A3 replaces `env_mentions` with a verified
+  index and proves it equals what A2 assumes.
+- **Not moved.** The receiver early return (`Scheme::mono`), `Unifier::finish`, and the
+  `Scheme` record's variable order (the `BTreeSet`'s ascending order, which the fresh ids of
+  instantiation follow): the ascending order is the set's, not proved here.
+- **Trusted.** `add` (`external_body`: `BTreeSet::insert` adds the element), the checker's
+  `Withheld` implementation.
+
+### As built, A3 (the environment index)
+
+- **What moved.** `unify/src/envindex.rs`, inside `verus!`: `EnvIndex` holds the two tables
+  the checker kept as `open_vars` and `var_users` (the variables each indexed symbol mentions,
+  and the symbols mentioning each variable) with `new`, `index`, `unindex`, `users_list` and
+  `mentions`. `Inferer::env_mentions`, `sync_env_vars` and `unindex` call it.
+- **Specification.** `wf` says the tables are well formed and inverse: a symbol lists a variable
+  exactly when the variable lists the symbol. Proved: `index` (for a symbol that mentioned
+  nothing, and a variable list without repeats) adds the symbol to exactly its variables' lists
+  and nothing else; `unindex` removes the symbol from every list and leaves every other
+  symbol's variables alone; `mentions` answers whether some symbol listed for the variable
+  counts for the environment (`Env::counts`: the symbol is bound and does not quantify the
+  variable itself), which is the old `env_mentions`.
+- **What stays outside.** What a symbol mentions: `sync_env_vars` still resolves each stale
+  symbol's scheme and collects its free variables (`Ty::free_vars`), and decides which symbols
+  are stale (the `open_env` set and the variables bound since the last sync). So A2's
+  `Withheld` is still trusted for the claim that the index lists what the environment
+  mentions; this slice proves the index is a consistent inverse pair and that the lookup reads
+  it. The remaining step is the stale-set protocol and the resolution, which needs the
+  verified `resolve` (the substitution read of a type): see the estimate below.
+- **Performance.** The old sets became lists, so removing a symbol from a variable's list costs
+  that list's length; the scale tests are unchanged in time.
+- **Trusted.** `Env::counts_exec` in the checker (a lookup in `env`).
