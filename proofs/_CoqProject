@@ -193,6 +193,7 @@ GoatCompleteBindN.v
 GoatCompleteProdE.v
 GoatCompleteUnifyE.v
 GoatCompleteCut.v
+GoatCompleteOccRen.v
 GoatCompleteLeafE.v
 GoatCompleteArrowE.v
 GoatCompleteRecE.v
