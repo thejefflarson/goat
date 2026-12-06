@@ -45,7 +45,7 @@ Proof.
   - intros x a H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
   - intros i a H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
   - intros B IH a H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
-  - intros w B IH a H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
+  - intros w B IH a H. exact (IH a H).
   - intros a H. cbn in H. discriminate H.
   - intros r a H. cbn in H. discriminate H.
   - intros l T IHT R IHR a H. apply Bool.orb_true_iff in H as [H|H];
@@ -71,7 +71,7 @@ Proof.
   - intros y x z H. contradiction.
   - intros i x z H. contradiction.
   - intros B IH x z H. contradiction.
-  - intros w B IH x z H. contradiction.
+  - intros w B IH x z H. cbn [occ_pres] in H. exact (IH x z H).
   - intros x z H. contradiction.
   - intros r x z H. contradiction.
   - intros l T IHT R IHR x z H. cbn [occ_pres_row] in H. apply in_app_or in H as [H|H];

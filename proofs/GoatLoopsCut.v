@@ -16,8 +16,8 @@
    types W holds, not consequences of (H1)/(H2): no presence on the way is
    [Bool] in the program's equality ([pok]), required entries are not
    ([Hub]), no label repeats in a row ([ndT], so the entry is the one the row
-   reading [gfld R l] finds), and an occurrence inside a group's arguments is
-   one the walk can follow ([gok]). *)
+   reading [gfld R l] finds), and the bound atom does not occur inside a
+   recursive type ([gok]). *)
 
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
@@ -209,13 +209,13 @@ with occ_g_row (a : atom) (R : row) : bool :=
   | _ => false
   end.
 
-(* [occ_any] stops at a group (any free occurrence counts) and at [Mu]; there
-   the occurrence must be one the walk follows. *)
+(* [occ_any] stops at [Mu] (any free occurrence counts); there the bound
+   variable must not occur. *)
 Fixpoint gok (a : atom) (T : typ) : Prop :=
   match T with
   | typ_Arrow A B => gok a A /\ gok a B
   | typ_Record R => rgok a R
-  | typ_Grp _ A => AtomSetImpl.mem a (ftv_typ A) = true -> occ_g a A = true
+  | typ_Grp _ A => gok a A
   | typ_Mu _ => AtomSetImpl.mem a (ftv_typ T) = false
   | _ => True
   end
@@ -240,7 +240,7 @@ Proof.
   - intros x H _. apply AtomSetFacts.mem_iff in H. cbn in H. apply AtomSetFacts.singleton_iff in H.
     subst x. destruct (Atom.eq_dec a a) as [_|n]; [ reflexivity | contradiction ].
   - intros B _ H G. rewrite H in G. discriminate G.
-  - intros w A _ H G. exact (G H).
+  - intros w A IH H G. exact (IH H G).
   - intros H _. discriminate H.
   - intros r H _. discriminate H.
   - intros l T IHT R IHR H [GT GR]. apply Bool.orb_true_iff in H as [H|H].
@@ -441,6 +441,7 @@ Fixpoint eok (T : typ) : Prop :=
   match T with
   | typ_Arrow A B => eok A /\ eok B
   | typ_Record R => reok R
+  | typ_Grp _ A => eok A
   | _ => True
   end
 with reok (R : row) : Prop :=
@@ -472,6 +473,9 @@ Proof.
       exact (st_arrow_r _ _ _ (hT A) (hT B) (sT_refl _ _) (sT_refl _ _)).
   - intros R IH H P N Ee G. destruct (IH H P N Ee G) as (l & Pr & F0 & F & Re & Hp & W & At).
     exists F. refine (conj _ At). eapply t_rt; [ apply t_step; exact (rent_step l Pr F0 R Re Hp) | exact W ].
+  - intros w A IH H P N Ee G. destruct (IH H P N Ee G) as (F & W & At).
+    exists F. refine (conj _ At). eapply t_trans; [ apply t_step | exact W ].
+    exact (st_grp _ _ _ w (hT A) (sT_refl _ _) (sT_refl _ _)).
   - intros l T IHT R IHR H [PT PR] [Sh [NT NR]] [ET ER] [GT GR]. apply in_app_or in H as [H|H].
     + destruct (IHT H PT NT ET GT) as (F & W & At).
       exists l, typ_Unit, T, F. refine (conj (re_ext l T R) (conj Hub (conj _ At))).

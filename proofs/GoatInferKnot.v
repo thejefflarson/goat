@@ -42,18 +42,35 @@ From Stdlib Require Import Lia.
 (* The algorithm                                                        *)
 (* ------------------------------------------------------------------ *)
 
+(* The knot [a := knot a T], which needs every mention of [a] guarded and the
+   knot to have the sort of [a]. *)
+Definition tie_k (D : denv) (a : atom) (T : typ) (n : nat) : option (sub * denv * nat) :=
+  if gdb false false a T && sat_b D (D a) (knot a T)
+  then Some (sbT a (knot a T), D, n) else None.
+
 (* Bind [a] to [T].  A type with a free index, or with a recursive type inside
    whose body is not guarded, is refused (the second never happens to a type
    the algorithm built; the check makes every image of a substitution this
    unifier returns guarded without a hypothesis on its inputs, [unify_k_guard]).
-   If [a] occurs in [T] the binding is a knot, which needs every mention of [a]
-   guarded and the knot to have the sort of [a]. *)
+   If [a] occurs in [T] the binding is a knot.  The entries on the way to an
+   occurrence whose presence is a variable ([occ_pres]) are cut first, as
+   [bind_prop_nf] cuts them: the checker decides absent every optional entry on
+   a cycle, and ties a knot only through what is left. *)
 Definition bind_k (D : denv) (a : atom) (T : typ) (n : nat) : option (sub * denv * nat) :=
   if negb (lcb 0 T) then None
   else if negb (mgb T) then None
   else if AtomSetImpl.mem a (ftv_typ T) then
-    if gdb false false a T && sat_b D (D a) (knot a T)
-    then Some (sbT a (knot a T), D, n) else None
+    match occ_pres a T with
+    | nil => tie_k D a T n
+    | ps =>
+        if in_dec Atom.eq_dec a ps then None
+        else if forallb (fun p => sat_b D (D p) typ_Bool) ps then
+          match tie_k D a (apT (bool_sub ps) T) n with
+          | Some (s, D', n') => Some (scomp s (bool_sub ps), D', n')
+          | None => None
+          end
+        else None
+    end
   else bind_prop D a T n.
 
 Fixpoint unify_k (f : nat) (D : denv) (T1 T2 : typ) (n : nat) {struct f}
@@ -265,26 +282,51 @@ Proof.
   apply lift_teq. split; [ apply OkS_id | split; [ apply teq_refl | exact (GoodU_id _ _) ] ].
 Qed.
 
+Lemma tie_k_sound : forall D a T n, lct 0 T ->
+  Spec D n (typ_Var a) T (tie_k D a T n).
+Proof.
+  intros D a T n Hlc s D' n' H Ha HT. unfold tie_k in H.
+  destruct (gdb false false a T && sat_b D (D a) (knot a T)) eqn:Eg; [ | discriminate ].
+  inversion H; subst; clear H.
+  apply Bool.andb_true_iff in Eg as [Hg Hs].
+  split; [ exact (OkS_sbT a (knot a T) (ev_var_T a Ha) (EvT_knot a T HT) (knot_lc a T Hlc)) | ].
+  split.
+  - exists 1.
+    assert (E1 : apT (sbT a (knot a T)) (typ_Var a) = knot a T).
+    { unfold apT, sbT; simpl. destruct (Atom.eq_dec a a); [ reflexivity | contradiction ]. }
+    assert (E2 : apT (sbT a (knot a T)) T = ap_typ (sub1 a (knot a T)) idr T) by reflexivity.
+    rewrite E1, E2. exact (knot_unroll_eq a T Hlc).
+  - apply GoodU_same; [ exact (OkS_sbT a (knot a T) (ev_var_T a Ha) (EvT_knot a T HT) (knot_lc a T Hlc)) | | lia ].
+    apply KR_sbT; apply sat_b_sound; exact Hs.
+Qed.
+
 Lemma bind_k_sound : forall D a T n,
   Spec D n (typ_Var a) T (bind_k D a T n).
 Proof.
   intros D a T n s D' n' H Ha HT. unfold bind_k in H.
   destruct (lcb 0 T) eqn:Elc; cbn [negb] in H; [ | discriminate ].
   destruct (mgb T) eqn:Emg; cbn [negb] in H; [ | discriminate ].
+  assert (Hlc : lct 0 T) by (apply lcb_lct; exact Elc).
   destruct (AtomSetImpl.mem a (ftv_typ T)) eqn:Emem.
-  - destruct (gdb false false a T && sat_b D (D a) (knot a T)) eqn:Eg; [ | discriminate ].
+  - destruct (occ_pres a T) as [|p0 ps0] eqn:Eps; [ exact (tie_k_sound D a T n Hlc s D' n' H Ha HT) | ].
+    rewrite <- Eps in H.
+    destruct (in_dec Atom.eq_dec a (occ_pres a T)) as [|Hna]; [ discriminate | ].
+    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (occ_pres a T)) eqn:Ef; [ | discriminate ].
+    set (ps := occ_pres a T) in *.
+    destruct (tie_k D a (apT (bool_sub ps) T) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
     inversion H; subst; clear H.
-    apply Bool.andb_true_iff in Eg as [Hg Hs].
-    assert (Hlc : lct 0 T) by (apply lcb_lct; exact Elc).
-    split; [ exact (OkS_sbT a (knot a T) (ev_var_T a Ha) (EvT_knot a T HT) (knot_lc a T Hlc)) | ].
-    split.
-    + exists 1.
-      assert (E1 : apT (sbT a (knot a T)) (typ_Var a) = knot a T).
-      { unfold apT, sbT; simpl. destruct (Atom.eq_dec a a); [ reflexivity | contradiction ]. }
-      assert (E2 : apT (sbT a (knot a T)) T = ap_typ (sub1 a (knot a T)) idr T) by reflexivity.
-      rewrite E1, E2. exact (knot_unroll_eq a T Hlc).
-    + apply GoodU_same; [ exact (OkS_sbT a (knot a T) (ev_var_T a Ha) (EvT_knot a T HT) (knot_lc a T Hlc)) | | lia ].
-      apply KR_sbT; apply sat_b_sound; exact Hs.
+    assert (Hps : forall p, In p ps -> ev p)
+      by (intros p Hp; apply (proj1 HT); exact (occ_pres_ftv _ _ _ Hp)).
+    destruct (bool_sub_ok D ps Hps Ef) as (Hs0 & Hk0 & _).
+    assert (Hlc' : lct 0 (apT (bool_sub ps) T))
+      by exact (ap_lc _ _ T 0 (OkS_lc _ Hs0) Hlc).
+    destruct (tie_k_sound D a _ n Hlc' s1 D' n' E1 Ha (EvT_ap _ _ Hs0 HT)) as (Hs1 & [m Hm] & Hg1).
+    assert (Hfix : apT (bool_sub ps) (typ_Var a) = typ_Var a)
+      by (change (apT (bool_sub ps) (typ_Var a)) with (sT (bool_sub ps) a); apply bool_sub_fix; exact Hna).
+    refine (conj (OkS_comp _ _ Hs1 Hs0) (conj _ _)).
+    + exists m. rewrite <- !apT_comp, Hfix. exact Hm.
+    + eapply GoodU_comp; [ | exact Hg1 ].
+      apply GoodU_same; [ exact Hs0 | exact Hk0 | exact (le_n _) ].
   - destruct (bind_prop_sound _ _ _ _ _ _ _ H Ha HT) as (Hs & Ht & Hg).
     refine (conj Hs (conj _ Hg)). exists 0. apply UE_teq. exact Ht.
 Qed.
@@ -539,25 +581,26 @@ Qed.
 (* ------------------------------------------------------------------ *)
 
 Lemma bind_k_ties : forall D a T n,
-  lcb 0 T = true -> mgb T = true -> AtomSetImpl.mem a (ftv_typ T) = true ->
+  lcb 0 T = true -> mgb T = true -> AtomSetImpl.mem a (ftv_typ T) = true -> occ_pres a T = nil ->
   gdb false false a T = true -> sat_b D (D a) (knot a T) = true ->
   bind_k D a T n = Some (sbT a (knot a T), D, n).
 Proof.
-  intros D a T n Hlc Hmg Hm Hg Hs. unfold bind_k. rewrite Hlc, Hmg, Hm, Hg, Hs. reflexivity.
+  intros D a T n Hlc Hmg Hm Hp Hg Hs. unfold bind_k, tie_k. rewrite Hlc, Hmg, Hm, Hp, Hg, Hs. reflexivity.
 Qed.
 
 Lemma bind_k_unguarded : forall D a T n,
-  lcb 0 T = true -> mgb T = true -> AtomSetImpl.mem a (ftv_typ T) = true ->
+  lcb 0 T = true -> mgb T = true -> AtomSetImpl.mem a (ftv_typ T) = true -> occ_pres a T = nil ->
   gdb false false a T = false -> bind_k D a T n = None.
 Proof.
-  intros D a T n Hlc Hmg Hm Hg. unfold bind_k. rewrite Hlc, Hmg, Hm, Hg. reflexivity.
+  intros D a T n Hlc Hmg Hm Hp Hg. unfold bind_k, tie_k. rewrite Hlc, Hmg, Hm, Hp, Hg. reflexivity.
 Qed.
 
 Lemma bind_k_sorted : forall D a T n,
-  lcb 0 T = true -> mgb T = true -> AtomSetImpl.mem a (ftv_typ T) = true ->
+  lcb 0 T = true -> mgb T = true -> AtomSetImpl.mem a (ftv_typ T) = true -> occ_pres a T = nil ->
   sat_b D (D a) (knot a T) = false -> bind_k D a T n = None.
 Proof.
-  intros D a T n Hlc Hmg Hm Hs. unfold bind_k. rewrite Hlc, Hmg, Hm, Hs. rewrite Bool.andb_false_r. reflexivity.
+  intros D a T n Hlc Hmg Hm Hp Hs. unfold bind_k, tie_k. rewrite Hlc, Hmg, Hm, Hp, Hs.
+  rewrite Bool.andb_false_r. reflexivity.
 Qed.
 
 (* ------------------------------------------------------------------ *)
@@ -599,7 +642,7 @@ Proof.
   intros a.
   change (unify_k 10 d_any (typ_Var a) (ball_of (typ_Var a)) 0)
     with (bind_k d_any a (ball_of (typ_Var a)) 0).
-  rewrite (bind_k_ties d_any a (ball_of (typ_Var a)) 0 eq_refl eq_refl (mem_ball a) (guard_ball a) eq_refl).
+  rewrite (bind_k_ties d_any a (ball_of (typ_Var a)) 0 eq_refl eq_refl (mem_ball a) eq_refl (guard_ball a) eq_refl).
   unfold solved_at, apT, sbT. simpl. unfold knot, ball_ty, ball_of.
   cbn [abs_typ abs_row]. same_atoms. reflexivity.
 Qed.
@@ -610,7 +653,7 @@ Proof.
   intros a.
   change (unify_k 10 d_any (ball_of (typ_Var a)) (typ_Var a) 0)
     with (bind_k d_any a (ball_of (typ_Var a)) 0).
-  rewrite (bind_k_ties d_any a (ball_of (typ_Var a)) 0 eq_refl eq_refl (mem_ball a) (guard_ball a) eq_refl).
+  rewrite (bind_k_ties d_any a (ball_of (typ_Var a)) 0 eq_refl eq_refl (mem_ball a) eq_refl (guard_ball a) eq_refl).
   unfold solved_at, apT, sbT. simpl. unfold knot, ball_ty, ball_of.
   cbn [abs_typ abs_row]. same_atoms. reflexivity.
 Qed.
@@ -637,6 +680,7 @@ Proof.
   rewrite (bind_k_unguarded d_any a (typ_Record (row_Ext 0 (typ_Var a) row_Empty)) 0 eq_refl eq_refl).
   - reflexivity.
   - apply AtomSetFacts.mem_iff. simpl. fsetdec.
+  - reflexivity.
   - cbn. same_atoms. reflexivity.
 Qed.
 
@@ -646,7 +690,7 @@ Proof.
   intros a.
   change (unify_k 10 (upd d_any a k_Numeric) (typ_Var a) (ball_of (typ_Var a)) 0)
     with (bind_k (upd d_any a k_Numeric) a (ball_of (typ_Var a)) 0).
-  rewrite (bind_k_sorted (upd d_any a k_Numeric) a (ball_of (typ_Var a)) 0 eq_refl eq_refl (mem_ball a)).
+  rewrite (bind_k_sorted (upd d_any a k_Numeric) a (ball_of (typ_Var a)) 0 eq_refl eq_refl (mem_ball a) eq_refl).
   - reflexivity.
   - unfold upd. simpl. same_atoms. reflexivity.
 Qed.
