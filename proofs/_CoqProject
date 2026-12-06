@@ -194,6 +194,7 @@ GoatCompleteProdE.v
 GoatCompleteUnifyE.v
 GoatCompleteCut.v
 GoatCompleteOccRen.v
+GoatCompleteBindStep.v
 GoatCompleteLeafE.v
 GoatCompleteArrowE.v
 GoatCompleteRecE.v
