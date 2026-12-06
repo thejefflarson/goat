@@ -16,11 +16,8 @@ Require Import Goat.GoatConv.
 Require Import Goat.GoatInfer.
 Require Import Goat.GoatSound.
 Require Import Goat.GoatInferUnify.
+Require Import Goat.GoatCompleteBindE.
 Require Import Stdlib.Lists.List.
-
-Definition RenShape (s : sub) : Prop :=
-  (forall x, (exists y, sT s x = typ_Var y) \/ sT s x = typ_Float) /\
-  (forall q, exists q', sR s q = row_Var q').
 
 Section Ren.
 
