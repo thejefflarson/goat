@@ -177,23 +177,16 @@ impl Group {
     /// The group as a type with `args` standing for its parameters in order.
     pub fn instantiate_with(&self, binder: TypeVar, args: &[TypeVar]) -> Ty {
         debug_assert_eq!(args.len(), self.params);
-        let mut mapping = HashMap::from([(Self::SELF, binder)]);
-        mapping.extend(
-            args.iter()
-                .enumerate()
-                .map(|(i, arg)| (Self::param(i), *arg)),
-        );
-        let row = Row::of(
-            self.tags
-                .iter()
-                .map(|(label, payload)| (label.clone(), subst_vars(payload, &mapping))),
-        );
-        let body = Ty::Variant(row);
-        if self.recursive {
-            Ty::Rec(binder, Arc::new(body))
-        } else {
-            body
-        }
+        let params: Vec<TypeVar> = (0..args.len()).map(Self::param).collect();
+        crate::inst::instantiate_group(
+            &self.tags,
+            self.recursive,
+            binder,
+            Self::SELF,
+            &params,
+            args,
+        )
+        .0
     }
 }
 

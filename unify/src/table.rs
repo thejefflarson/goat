@@ -38,6 +38,9 @@ pub struct Table<V> {
     far: BTreeMap<u32, Cell<V>>,
     newly_bound: Vec<u32>,
     tracks_newly_bound: bool,
+    /// What each variable held when the writes were last taken (all absent before the first
+    /// take). Ghost: it states which variables `newly_bound` must list.
+    taken: Ghost<spec_fn(u32) -> Option<V>>,
     /// Variables whose latest write is a value, not an absence.
     live: u64,
     epoch: u64,
@@ -335,6 +338,13 @@ impl<V> Table<V> {
                 &&& self.dense_cell(k) is None
             }
         &&& self.live as int == self.count()
+        &&& self.tracks_newly_bound ==> forall|v: u32|
+            #[trigger] self.reading_at(v, u32::MAX) != self.taken_val(v) ==> self.newly_bound@.contains(v)
+    }
+
+    /// What `var` held when the writes were last taken.
+    pub closed spec fn taken_val(&self, var: u32) -> Option<V> {
+        (self.taken@)(var)
     }
 
     /// The position the next write takes.
@@ -382,6 +392,8 @@ impl<V> Table<V> {
     fn with_tracking(tracks_newly_bound: bool) -> (t: Self)
         ensures
             t.wf(),
+            t.tracking() == tracks_newly_bound,
+            forall|v: u32| #[trigger] t.taken_val(v) is None,
             t.trail_pos() == 0,
             t.at_view() == u32::MAX,
             t.pending() == Seq::<u32>::empty(),
@@ -394,6 +406,7 @@ impl<V> Table<V> {
             far: BTreeMap::new(),
             newly_bound: Vec::new(),
             tracks_newly_bound,
+            taken: Ghost(|v: u32| None),
             live: 0,
             epoch: 0,
             trail: 0,
@@ -410,6 +423,8 @@ impl<V> Table<V> {
     pub fn new() -> (t: Self)
         ensures
             t.wf(),
+            t.tracking(),
+            forall|v: u32| #[trigger] t.taken_val(v) is None,
             t.trail_pos() == 0,
             t.at_view() == u32::MAX,
             t.pending() == Seq::<u32>::empty(),
@@ -424,6 +439,7 @@ impl<V> Table<V> {
     pub fn untracked() -> (t: Self)
         ensures
             t.wf(),
+            forall|v: u32| #[trigger] t.taken_val(v) is None,
             t.trail_pos() == 0,
             t.at_view() == u32::MAX,
             t.pending() == Seq::<u32>::empty(),
@@ -562,6 +578,7 @@ impl<V> Table<V> {
         ensures
             final(self).wf(),
             final(self).write_ensures(*old(self), var, Some(value)),
+            forall|v: u32| #[trigger] final(self).taken_val(v) == old(self).taken_val(v),
     {
         self.write(var, Some(value));
     }
@@ -577,9 +594,18 @@ impl<V> Table<V> {
             final(self).trail_pos() == old(self).trail_pos(),
             forall|v: u32, h: Trail| final(self).reading_at(v, h) == old(self).reading_at(v, h),
             final(self).pending() == old(self).pending(),
+            final(self).tracking() == old(self).tracking(),
+            forall|v: u32| #[trigger] final(self).taken_val(v) == old(self).taken_val(v),
     {
+        let ghost before = *self;
         self.epoch = self.epoch.wrapping_add(1);
         self.horizon = at;
+        proof {
+            assert forall|v: u32| #[trigger] self.reading_at(v, u32::MAX) == before.reading_at(
+                v,
+                u32::MAX,
+            ) by {}
+        }
     }
 
     /// The variables written since the last call, in order. The list grows until it is taken.
@@ -590,11 +616,48 @@ impl<V> Table<V> {
             final(self).wf(),
             list@ == old(self).pending(),
             final(self).pending() == Seq::<u32>::empty(),
+            final(self).tracking() == old(self).tracking(),
+            forall|v: u32| #[trigger] final(self).taken_val(v) == old(self).reading_at(v, u32::MAX),
             final(self).trail_pos() == old(self).trail_pos(),
             final(self).at_view() == old(self).at_view(),
             forall|v: u32, h: Trail| final(self).reading_at(v, h) == old(self).reading_at(v, h),
     {
-        self.newly_bound.split_off(0)
+        let list = self.newly_bound.split_off(0);
+        let ghost snapshot = *self;
+        self.taken = Ghost(|v: u32| snapshot.reading_at(v, u32::MAX));
+        proof {
+            assert forall|v: u32| #[trigger] self.taken_val(v) == self.reading_at(
+                v,
+                u32::MAX,
+            ) by {
+            }
+            assert forall|v: u32| #[trigger] self.reading_at(v, u32::MAX) == old(self).reading_at(
+                v,
+                u32::MAX,
+            ) by {}
+        }
+        list
+    }
+
+    /// The trail has room for another write.
+    pub proof fn lemma_trail_room(&self)
+        requires
+            self.wf(),
+        ensures
+            self.trail_pos() < u32::MAX,
+    {
+    }
+
+    /// A variable that holds something other than what it held when the writes were last taken
+    /// is listed among the pending writes.
+    pub proof fn lemma_changed_is_pending(&self, var: u32)
+        requires
+            self.wf(),
+            self.tracking(),
+            self.reading_at(var, u32::MAX) != self.taken_val(var),
+        ensures
+            self.pending().contains(var),
+    {
     }
 
     /// A write read in the present: `var` holds `value` and every other variable is as it was.
@@ -626,6 +689,7 @@ impl<V> Table<V> {
     pub open spec fn write_ensures(&self, old: Table<V>, var: u32, value: Option<V>) -> bool {
         &&& self.trail_pos() == old.trail_pos() + 1
         &&& self.at_view() == old.at_view()
+        &&& self.tracking() == old.tracking()
         &&& forall|v: u32, h: Trail| #![trigger self.reading_at(v, h)]
             h <= old.trail_pos() ==> self.reading_at(v, h) == old.reading_at(v, h)
         &&& forall|v: u32, h: Trail| #![trigger self.reading_at(v, h)]
@@ -661,6 +725,7 @@ impl<V> Table<V> {
             final(self).horizon == old(self).horizon,
             final(self).tracks_newly_bound == old(self).tracks_newly_bound,
             final(self).newly_bound@ == old(self).newly_bound@,
+            final(self).taken == old(self).taken,
             final(self).far@ == old(self).far@,
             forall|i: int| 0 <= i < old(self).cells@.len() ==> final(self).cells@[i] == old(self).cells@[i],
             forall|i: int|
@@ -679,6 +744,7 @@ impl<V> Table<V> {
                 self.horizon == old(self).horizon,
                 self.tracks_newly_bound == old(self).tracks_newly_bound,
                 self.newly_bound@ == old(self).newly_bound@,
+                self.taken == old(self).taken,
                 self.far@ == old(self).far@,
                 old(self).cells@.len() <= self.cells@.len(),
                 forall|i: int|
@@ -697,6 +763,20 @@ impl<V> Table<V> {
             proof {
                 assert(self.far@ == before.far@);
                 assert(self.far_live() =~= before.far_live());
+                assert forall|v: u32| self.slots_of(v) == before.slots_of(v) by {
+                    if v >= self.base && (v - self.base) < self.cells@.len() {
+                        let i = (v - self.base) as int;
+                        if i < before.cells@.len() {
+                            assert(self.cells@[i] == before.cells@[i]);
+                        } else {
+                            assert(self.cells@[i].latest is None);
+                        }
+                    }
+                }
+                assert forall|v: u32| #[trigger] self.reading_at(v, u32::MAX) == before.reading_at(
+                    v,
+                    u32::MAX,
+                ) by {}
                 assert forall|i: int| 0 <= i < self.cells@.len() implies (
                 #[trigger] self.cells@[i]).ok(self.trail) by {
                     if i < before.cells@.len() {
@@ -767,6 +847,7 @@ impl<V> Table<V> {
             final(self).base == old(self).base,
             final(self).tracks_newly_bound == old(self).tracks_newly_bound,
             final(self).newly_bound@ == old(self).newly_bound@,
+            final(self).taken == old(self).taken,
             final(self).epoch == old(self).epoch,
     {
         let ghost start = *self;
@@ -850,6 +931,7 @@ impl<V> Table<V> {
             final(self).base == old(self).base,
             final(self).tracks_newly_bound == old(self).tracks_newly_bound,
             final(self).newly_bound@ == old(self).newly_bound@,
+            final(self).taken == old(self).taken,
             final(self).epoch == old(self).epoch,
     {
         let ghost start = *self;
@@ -920,6 +1002,7 @@ impl<V> Table<V> {
         ensures
             final(self).wf(),
             final(self).write_ensures(*old(self), var, value),
+            final(self).taken == old(self).taken,
     {
         check_room(self.trail as usize + 1);
         let ghost before = *self;
@@ -936,7 +1019,6 @@ impl<V> Table<V> {
         }
         let ghost start = *self;
         proof {
-            assert(start.wf());
             assert forall|v: u32| start.slots_of(v) == before.slots_of(v) by {
                 if start.base != before.base {
                     assert(before.dense_cell(v) is None);
@@ -944,6 +1026,27 @@ impl<V> Table<V> {
                     assert(!before.far@.contains_key(v));
                 }
             }
+            assert forall|v: u32| #[trigger] start.reading_at(v, u32::MAX) == before.reading_at(
+                v,
+                u32::MAX,
+            ) by {}
+            assert(start.taken == before.taken);
+            assert(before.wf());
+            assert(start.newly_bound@ == if before.tracks_newly_bound {
+                before.newly_bound@.push(var)
+            } else {
+                before.newly_bound@
+            });
+            assert forall|v: u32| start.tracks_newly_bound && #[trigger] start.reading_at(
+                v,
+                u32::MAX,
+            ) != start.taken_val(v) implies start.newly_bound@.contains(v) by {
+                assert(before.reading_at(v, u32::MAX) == start.reading_at(v, u32::MAX));
+                assert(before.newly_bound@.contains(v));
+                let k = choose|k: int| 0 <= k < before.newly_bound@.len() && before.newly_bound@[k] == v;
+                assert(start.newly_bound@[k] == v);
+            }
+            assert(start.wf());
         }
         let slot = Slot { at: self.trail, value };
         let ghost written = Slot { at: self.trail, value };
@@ -980,8 +1083,22 @@ impl<V> Table<V> {
         self.live = self.live + (now_live as u64) - (was_live as u64);
         self.trail += 1;
         proof {
-            assert(self.wf());
             lemma_write_post(before, start, mid_state, *self, var, written, was_live, value);
+            assert(self.taken == before.taken);
+            assert forall|v: u32| self.tracks_newly_bound && #[trigger] self.reading_at(
+                v,
+                u32::MAX,
+            ) != self.taken_val(v) implies self.newly_bound@.contains(v) by {
+                if v == var {
+                    assert(self.newly_bound@[before.newly_bound@.len() as int] == var);
+                } else {
+                    assert(before.reading_at(v, u32::MAX) == self.reading_at(v, u32::MAX));
+                    assert(before.newly_bound@.contains(v));
+                    let k = choose|k: int| 0 <= k < before.newly_bound@.len() && before.newly_bound@[k] == v;
+                    assert(self.newly_bound@[k] == v);
+                }
+            }
+            assert(self.wf());
         }
     }
 }
