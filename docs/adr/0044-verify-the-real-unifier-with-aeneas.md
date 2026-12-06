@@ -901,7 +901,31 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   Neither is worth it while a binding holds a handful of held equations; revisit if a scale test
   shows `cut_cycles` in a profile.
 
-### Plan for A4c and A4d (decided, not built)
+### As built, A4c (`reheld_ty`)
+
+- **What moved.** `inst::reheld_ty` and `reheld_row`, inside `verus!`, rename a scheme's type by a
+  `Minted` renaming (the checker's `mapping` is the same table: a variable listed twice goes to
+  the second). Each `Maybe` entry whose presence variable the renaming renames takes a field
+  variable of its own from the store and appends a `HeldEq` (label, presence, own variable,
+  renamed field, renamed rest) to a caller-supplied vector. `Inferer::reheld_ty` calls it, then
+  notes each own variable's origin and calls `hold` on each equation in order; the old recursion
+  is gone.
+- **Specification.** `rh_typ(m, t, n)` (with `rh_args`, `rh_rw`) returns the renamed type, the id
+  after, and the equations, threading the counter in the order the checker mints: the entry's
+  field, its method, its rest, then its own variable. Proved: the result, the next id and the
+  appended equations are `rh_typ`'s; `subst`, `row_subst`, kinds, row kinds, lacks and receiver
+  definitions are untouched (`only_ids`). The counter is `take_id`'s own, saturating at
+  `u32::MAX`, so the statement needs no condition on how many ids are left.
+- **Not proved.** The plan also listed "undoing the replacement of each own variable by its
+  equation's value gives `rn_typ`". Stating it needs a lookup of an equation by its own id, which
+  is unsound for a scheme that mentions an id the store has not seen (such an id can equal an own
+  id), or a positional pairing of equations with entries, which is a second spec of the same
+  traversal. A unit test states it for the shapes the checker builds
+  (`reholding_gives_each_renamed_entry_a_field_and_an_equation_in_the_order_made`); the
+  equivalence run and the checker's held-equation tests cover the rest.
+- **Trusted.** `copy_row` and `copy_label` (`external_body`), in the README table.
+
+### Plan for A4d (decided, not built; A4c is built above)
 
 - **A4c.** `reheld_ty` becomes `inst::reheld_ty(t, m, store, out)` over the renaming `Minted`
   already holds (the checker's `mapping` is the same renaming: quantified variables zipped with

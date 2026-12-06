@@ -801,8 +801,17 @@ bound only to presence types.
   (when that variable is below `next_id` and the renaming keeps that entry: a variable listed twice is renamed to the second), and
   no other variable's kinds, row kinds or lacks changed.
 - A variable at or above `next_id` (from another store) carries nothing to its fresh variable.
-- Outside: origins, held equations a carried scheme re-opens, and the choice of `vars` and
-  `binders`.
+- `reheld_ty(t, m, store, out)` (A4c) is `rename_ty` for a scheme whose entries of uncertain
+  presence are open again: each `Maybe` entry whose presence variable `m` renames takes a field
+  variable of its own, and an equation from that variable to the renamed field is appended to
+  `out`. `rh_typ(m, t, n)` is the specification: the type, the id after, and the equations, with
+  the counter threaded in the order the checker mints (the entry's field, its method, its rest,
+  then its own variable; `sat` saturates at `u32::MAX` as `take_id` does). It proves the result,
+  the next id and the appended equations are `rh_typ`'s, and that nothing but the id counter
+  changes (`only_ids`). The ids taken are `n, n + 1, ...` while ids last, in the order of the
+  equations.
+- Outside: origins (and the span of each equation, which `Inferer::reheld_ty` fills in), the
+  carried equations a scheme re-opens, and the choice of `vars` and `binders`.
 
 ## Trusted assumptions
 
@@ -822,6 +831,7 @@ Everything the proofs rest on beyond the Verus kernel:
 | `Outside::within_row_budget`, `Outside::escape_row` | `plain.rs` (trait), `unifier.rs` | `within_row_budget` leaves the store as it was. `escape_row`, which runs `Unifier::unify_row` on the rest of a row pair, leaves the store well formed (`wf`), read as of now, with `limit` no smaller; nothing else is assumed of it, as of `escape` |
 | `kept_entry`, `grown_row`, `var_ty`, `var_row` | `plain.rs` (`external_body`) | build a row or type from parts and read as their specs say: `kept_entry` an `Extend` of the label, field, flag and rest it is given (`at` is not read by `rw_of`), `grown_row` the entry `surface` binds a row variable to (the field and flag are the variables `first` and `first + 2`, what follows is the row variable `first + 1`) |
 | `func_ty`, `record_ty`, `variant_ty`, `rec_ty`, `var_ty`, `var_row`, `empty_row`, `extend_row`, `maybe_row`, `copy_const` | `inst.rs` (`external_body`) | build a type or row from parts and read as their specs say, as `kept_entry` and `grown_row` do |
+| `copy_row`, `copy_label` | `inst.rs` (`external_body`) | `Row::clone` reads as the original (`rw_of`), `String::clone` has the same characters. They copy the remainder and label an equation of `reheld_ty` keeps |
 | `add`, `Withheld::is_withheld` | `quantify.rs` (`external_body`; trait implemented in `checker/src/infer.rs`) | `add` inserts into a `BTreeSet<u32>`; `is_withheld(v)` returns `holds(v)` and never changes any answer. The checker's reasons (literal, environment, receiver) are outside the proof |
 | `with_label` | `store.rs` (`external_body`) | the set it returns holds the labels of the set it is given and the label, and no other |
 | `Outside::surfaced` | `plain.rs` (trait), `unifier.rs` | records the origins of the three ids `surface` took (`Unifier::note_surfaced`, which is what `fresh_id` and the old `surface` do); it takes no store |

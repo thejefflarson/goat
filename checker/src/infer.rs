@@ -44,6 +44,7 @@ use goat_unify::budget::MAX_UNFOLDED_DEPTH;
 use goat_unify::cycles;
 use goat_unify::inst;
 use goat_unify::quantify::{self, Withheld};
+use goat_unify::table::Table;
 use goat_unify::unifier::{
     Copied, Forced, ForcedAbsent, Held, IdMap, Raised, RowKind, Unifier, UnifyFailure, row_shape,
 };
@@ -1239,78 +1240,32 @@ impl Inferer {
             });
         }
         if reheld {
-            self.reheld_ty(&scheme.ty, &mapping)
+            self.reheld_ty(&scheme.ty, &fresh.minted.renaming)
         } else {
             inst::rename_ty(&scheme.ty, &fresh.minted.renaming)
         }
     }
 
-    /// `ty` renamed by `mapping`, with each entry whose presence the mapping
+    /// `ty` renamed by `renaming`, with each entry whose presence the renaming
     /// renames given a field of its own and a held equation to the renamed
     /// field: a use of the scheme is as open as the entry was (ADR 0033).
-    fn reheld_ty(&mut self, ty: &Ty, mapping: &HashMap<TypeVar, TypeVar>) -> Ty {
-        match ty {
-            Ty::Var(v) => Ty::Var(mapping.get(v).copied().unwrap_or(*v)),
-            Ty::Func(args, ret) => Ty::Func(
-                args.iter().map(|a| self.reheld_ty(a, mapping)).collect(),
-                Arc::new(self.reheld_ty(ret, mapping)),
-            ),
-            Ty::Record(row) => Ty::Record(self.reheld_row(row, mapping)),
-            Ty::Variant(row) => Ty::Variant(self.reheld_row(row, mapping)),
-            Ty::Rec(binder, body) => Ty::Rec(
-                mapping.get(binder).copied().unwrap_or(*binder),
-                Arc::new(self.reheld_ty(body, mapping)),
-            ),
-            other => other.clone(),
+    fn reheld_ty(&mut self, ty: &Ty, renaming: &Table<TypeVar>) -> Ty {
+        let mut made = Vec::new();
+        let reheld = inst::reheld_ty(ty, renaming, &mut self.u.store, &mut made);
+        let span = self.u.cursor.unwrap_or(Span::new(0, 0));
+        for eq in made {
+            self.u.note_origin(eq.own);
+            self.hold(
+                &eq.label,
+                eq.pres,
+                &Ty::Var(eq.own),
+                &eq.field,
+                &eq.rest,
+                span,
+                &Copied::Instance,
+            );
         }
-    }
-
-    fn reheld_row(&mut self, row: &Row, mapping: &HashMap<TypeVar, TypeVar>) -> Row {
-        match row {
-            Row::Empty => Row::Empty,
-            Row::Var(v) => Row::Var(mapping.get(v).copied().unwrap_or(*v)),
-            Row::Extend {
-                label,
-                field,
-                method,
-                at,
-                rest,
-            } => Row::Extend {
-                label: label.clone(),
-                field: Arc::new(self.reheld_ty(field, mapping)),
-                method: Arc::new(self.reheld_ty(method, mapping)),
-                at: *at,
-                rest: Arc::new(self.reheld_row(rest, mapping)),
-            },
-            Row::Maybe {
-                label,
-                pres,
-                field,
-                method,
-                rest,
-            } => {
-                let renamed = mapping.get(pres).copied();
-                let pres = renamed.unwrap_or(*pres);
-                let field = self.reheld_ty(field, mapping);
-                let method = Arc::new(self.reheld_ty(method, mapping));
-                let rest = Arc::new(self.reheld_row(rest, mapping));
-                let field = if renamed.is_some() {
-                    let own = self.u.fresh();
-                    let span = self.u.cursor.unwrap_or(Span::new(0, 0));
-                    self.hold(label, pres, &own, &field, &rest, span, &Copied::Instance);
-                    own
-                } else {
-                    field
-                };
-                Row::Maybe {
-                    label: label.clone(),
-                    pres,
-                    field: Arc::new(field),
-                    method,
-                    rest,
-                }
-            }
-        }
+        reheld
     }
 
     /// Keep with `symbol`'s scheme what a use of it must hold again: the
