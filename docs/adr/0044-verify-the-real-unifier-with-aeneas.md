@@ -1218,6 +1218,37 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   slice does not do, so those writes are asserted, not proved. `checker/src/infer.rs` changes only
   in who it calls to bind.
 
+### As built, A6f (generalizing a group; introducing `Rec`)
+
+- **What moved.** `quantify::quantify_group` (verified) runs `quantify_ty` on every member of a
+  group against one `Withheld`, and `rec::close_rec` (verified, with `subst_ty` and `subst_row`)
+  builds `Rec(binder, body[receiver := binder])`. `Inferer::generalize_group` finishes the members,
+  asks `quantify_group` once, and builds the schemes; `generalize` is its one-type case, and
+  `generalize_members` takes every member out of the environment, generalizes them together, then
+  binds the schemes. `infer_record` builds the receiver's recursive type with `close_rec` in place
+  of `Ty::substitute`.
+- **Specification** (restated from `gen_vars_t` and `group_row` of `GoatInferRec.v`; audited by
+  hand): member `i` quantifies `unheld(h, fv_t(typ_of(tys[i]), {}))`, the same predicate for every
+  member, and `lemma_members_row` proves the free variables of the group's record equal the
+  union over the members, so the members' sets together are what the calculus quantifies at the
+  group. `close_rec` reads as `close_typ`, a substitution that stops at a binder named like the
+  variable and leaves row variables and presence variables alone, as `Ty::substitute` does.
+- **Order of binding.** The old loop generalized a member and bound its scheme before taking the
+  next, so a later member was generalized against the earlier members' schemes. A scheme
+  withholds from the environment only what it does not quantify, and what it does not quantify
+  is already withheld for any member that shares the variable, so no answer changes; the group
+  now binds after all are generalized, and one memo of answers serves them all. The workspace
+  suite, the equivalence run and the scale budgets are unchanged.
+- **Not proved.** That the binder of `close_rec` is fresh and so captures nothing (`take_id`'s
+  contract, used by the caller); a lemma that `receiver` is not free in the result (it needs that
+  no row or presence variable has the receiver's id, which the store's one id counter gives but
+  `wf` does not state); the grouping itself (`Deferred`, `settle`), `solve_flows`, `decide_held`
+  and `carry`; the receiver's budget checks. Each is checker code, trusted.
+- **Remains of step A.** A5 follow-ups (the flow analysis over typed expressions, not only the
+  numeric widening), A7 (retiring the Rocq W soundness proofs the Verus specs replace), and the
+  `plain.rs` binds that A4e asserts but does not prove (they need the quantified set threaded
+  through `unify_plain`).
+
 ### As built, A4a (held equations: reachability for the cycle cut)
 
 - **Plan for A4.** Held equations (`hold`, `reheld_ty`, `decide_held`, `cut_cycles`, `decide_clashing`)

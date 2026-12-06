@@ -46,6 +46,7 @@ use goat_unify::envindex::Env;
 use goat_unify::envtrack::{self, EnvTracker, Schemes};
 use goat_unify::inst;
 use goat_unify::quantify::{self, Withheld};
+use goat_unify::rec;
 use goat_unify::table::Table;
 use goat_unify::unifier::{
     Copied, Forced, ForcedAbsent, Held, IdMap, Raised, RowKind, Unifier, UnifyFailure, row_shape,
@@ -1313,26 +1314,41 @@ impl Inferer {
     /// `{a: 1}` is one record, not a fresh one at every use. `open_literals`
     /// lets a literal's variable quantify (ADR 0039).
     fn generalize(&mut self, ty: &Ty, open_literals: bool) -> Scheme {
-        // A value that is the receiver of the literal being inferred (a method
-        // call's result bound to a temporary) stays that variable: opening it
-        // would copy the whole record type into every use.
-        if let Ty::Var(var) = self.u.resolve(ty)
-            && self.u.self_defs.contains_key(&var)
-        {
-            return Scheme::mono(Ty::Var(var));
+        self.generalize_group(std::slice::from_ref(ty), open_literals)
+            .pop()
+            .expect("one type, one scheme")
+    }
+
+    /// [`Self::generalize`] for the members of a recursive group, every member against the one
+    /// environment (the caller has taken them all out of it) and the one answer to what is held.
+    fn generalize_group(&mut self, tys: &[Ty], open_literals: bool) -> Vec<Scheme> {
+        let mut finished = Vec::new();
+        let mut slots = Vec::new();
+        for ty in tys {
+            // A value that is the receiver of the literal being inferred (a method
+            // call's result bound to a temporary) stays that variable: opening it
+            // would copy the whole record type into every use.
+            if let Ty::Var(var) = self.u.resolve(ty)
+                && self.u.self_defs.contains_key(&var)
+            {
+                slots.push(Err(Scheme::mono(Ty::Var(var))));
+            } else {
+                slots.push(Ok(finished.len()));
+                finished.push(self.u.finish(ty));
+            }
         }
-        let resolved = self.u.finish(ty);
-        let mut in_ty = BTreeSet::new();
-        quantify::quantify_ty(
-            &resolved,
-            &mut Vec::new(),
-            &mut Unquantifiable::new(self, open_literals),
-            &mut in_ty,
-        );
-        Scheme {
-            vars: in_ty.into_iter().collect(),
-            ty: resolved,
-        }
+        let quantified =
+            quantify::quantify_group(&finished, &mut Unquantifiable::new(self, open_literals));
+        slots
+            .into_iter()
+            .map(|slot| match slot {
+                Ok(at) => Scheme {
+                    vars: quantified[at].iter().copied().collect(),
+                    ty: finished[at].clone(),
+                },
+                Err(mono) => mono,
+            })
+            .collect()
     }
 
     /// The variables inside the records receiver variables stand for. A method
@@ -1838,8 +1854,9 @@ impl Inferer {
             .filter_map(|m| Some((*m, self.unbind_env(m)?.ty)))
             .collect();
         self.decide_held();
-        for (symbol, ty) in seeds {
-            let scheme = self.generalize(&ty, true);
+        let (symbols, tys): (Vec<Symbol>, Vec<Ty>) = seeds.into_iter().unzip();
+        let schemes = self.generalize_group(&tys, true);
+        for (symbol, scheme) in symbols.into_iter().zip(schemes) {
             self.carry(symbol, &scheme);
             self.bind_env(symbol, scheme.clone());
             self.schemes.insert(symbol, scheme);
@@ -3052,10 +3069,7 @@ impl Inferer {
                 rest: Arc::new(rest),
             },
         );
-        let recursive = Ty::Rec(
-            binder,
-            Arc::new(Ty::Record(body).substitute(receiver, &Ty::Var(binder))),
-        );
+        let recursive = rec::close_rec(binder, receiver, &Ty::Record(body));
         self.u.store.remove_self(&receiver);
         self.bind_var(receiver, Rc::new(recursive));
         slots.to_vec()
