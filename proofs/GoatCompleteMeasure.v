@@ -130,4 +130,27 @@ Proof.
   - intros q _. exact I.
 Qed.
 
+(* The induction hypothesis for row calls below the pair ([m], [k]): a smaller [rsz] of the
+   first row's image, or the same [rsz] and fewer entries in the two rows.  The peel and
+   forced-absent arms keep [rsz] and shorten the rows; the present arm shrinks [rsz], so it
+   needs only [URF]. *)
+Definition URFL (m k : nat) : Prop := forall (D : denv) Sg R1 R2 n,
+  (rsz (apR Sg R1) < m \/ (rsz (apR Sg R1) = m /\ rlen R1 + rlen R2 < k)) ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAll DT Sg ->
+  prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
+  afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
+  reqD DT (apR Sg R1) (apR Sg R2) ->
+  exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\ PkgC DT D Sg n s D' n' S2.
+
+Lemma URFL_URF : forall m, URFL m 0 -> URF DT m.
+Proof.
+  intros m H D Sg R1 R2 n Hlt. apply (H D Sg R1 R2 n). left. exact Hlt.
+Qed.
+
+Lemma URF_URFL : forall m, URF DT m -> URFL m 0.
+Proof.
+  intros m H D Sg R1 R2 n [Hlt|[_ Hk]]; [ | lia ].
+  apply (H D Sg R1 R2 n Hlt).
+Qed.
+
 End Measure.
