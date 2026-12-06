@@ -881,6 +881,30 @@ Proof.
   injection H as <- <-. exists l, P, T, R'. repeat split; first [ reflexivity | assumption ].
 Qed.
 
+(* A front entry whose presence is the variable [p] and that the guard of [rewrite_row]
+   refuses to meet: the second row has no entry for the label and ends in the first row's
+   tail, so no unifier can make the entry present ([side_guard_passes]).  It is decided
+   absent, which also says the rest lacks the label: recorded on the rest's tail, and
+   taken only when the rest then lacks it. *)
+Definition absent_forced (D : denv) (n : nat) (P : typ) (l : label) (R1' : row) : option (atom * denv) :=
+  match P with
+  | typ_Var p =>
+      if sat_b D (D p) typ_Bool then
+        let D1 := lack_tail D n l R1' in
+        if rlacksD D1 l R1' then Some (p, D1) else None
+      else None
+  | _ => None
+  end.
+
+Lemma absent_forced_inv : forall D n P l R1' p D1, absent_forced D n P l R1' = Some (p, D1) ->
+  P = typ_Var p /\ sat_b D (D p) typ_Bool = true /\ D1 = lack_tail D n l R1' /\ rlacksD D1 l R1' = true.
+Proof.
+  intros D n P l R1' p D1 H. unfold absent_forced in H. destruct P; try discriminate H.
+  destruct (sat_b D (D a) typ_Bool) eqn:Es; [ | discriminate H ]. cbv zeta in H.
+  destruct (rlacksD (lack_tail D n l R1') l R1') eqn:El; [ | discriminate H ].
+  injection H as <- <-. repeat split; first [ reflexivity | assumption ].
+Qed.
+
 (* The unifier W calls.  It is [unify_t] with the conversion of rows read at the
    kinding environment: before two rows are compared each is normalized at the
    environment the comparison runs in ([nfR], GoatDefs.v), which drops an absent
@@ -941,7 +965,16 @@ with unify_rD (f : nat) (D : denv) (R1 R2 : row) (n : nat) {struct f}
           | None => None
           | Some (l, P, T, R1') =>
               match rewrite_row l (side_av R1) D R2 n with
-              | None => None
+              | None =>
+                  match absent_forced D n P l R1' with
+                  | None => None
+                  | Some (p, D1) =>
+                      match unify_rD f' D1 (nfR D1 (apR (bool_sub (p :: nil)) R1'))
+                              (nfR D1 (apR (bool_sub (p :: nil)) R2)) n with
+                      | None => None
+                      | Some (s2, D3, n4) => Some (scomp s2 (bool_sub (p :: nil)), D3, n4)
+                      end
+                  end
               | Some (P', T', R2', s0, D0, n1) =>
                   match unify_tD f' D0 (apT s0 P) P' n1 with
                   | None => None

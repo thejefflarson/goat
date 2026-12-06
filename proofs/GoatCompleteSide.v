@@ -150,13 +150,13 @@ Definition absent_sub (p q r : atom) : sub :=
   Sub (fun b => if Atom.eq_dec b p then typ_Bool else if Atom.eq_dec b q then typ_Bool else typ_Var b)
       (fun s => if Atom.eq_dec s r then row_Empty else row_Var s).
 
-Theorem side_blocks_absent : forall (p q r : atom) D n f, p <> q -> rk_lacks (drk D r) 0 = false ->
+Theorem side_blocks_absent : forall (p q r : atom) D n, p <> q -> rk_lacks (drk D r) 0 = false ->
   req (apR (absent_sub p q r) (row_Maybe 0 (typ_Var p) typ_Int (row_Var r)))
       (apR (absent_sub p q r) (row_Maybe 1 (typ_Var q) typ_Int (row_Var r))) /\
-  unify_rD f D (row_Maybe 0 (typ_Var p) typ_Int (row_Var r))
+  rewrite_row 0 (side_av (row_Maybe 0 (typ_Var p) typ_Int (row_Var r))) D
                (row_Maybe 1 (typ_Var q) typ_Int (row_Var r)) n = None.
 Proof.
-  intros p q r D n f Hpq Hl. split.
+  intros p q r D n Hpq Hl. split.
   - unfold apR, absent_sub. simpl.
     destruct (Atom.eq_dec p p) as [_ | N]; [ | congruence ].
     destruct (Atom.eq_dec q p) as [E | _]; [ congruence | ].
@@ -164,8 +164,7 @@ Proof.
     destruct (Atom.eq_dec r r) as [_ | N]; [ | congruence ].
     eapply req_trans; [ apply req_abs; reflexivity | ].
     apply req_sym. apply req_abs. reflexivity.
-  - destruct f as [ | f ]; [ reflexivity | ].
-    simpl. cbn [row_head rewrite_row]. unfold side_av. simpl.
+  - cbn [rewrite_row]. unfold side_av. simpl.
     match goal with |- context [AtomSetImpl.mem r ?S] =>
       assert (Hm : AtomSetImpl.mem r S = true) by (apply AtomSetImpl.mem_1; fsetdec); rewrite Hm
     end. rewrite Hl. reflexivity.
@@ -177,7 +176,16 @@ Qed.
 Lemma unify_rD_maybe_step : forall f D l P T R l' P' T' R' n, is_abs P = false ->
   unify_rD (S f) D (row_Maybe l P T R) (row_Maybe l' P' T' R') n =
   match rewrite_row l (side_av (row_Maybe l P T R)) D (row_Maybe l' P' T' R') n with
-  | None => None
+  | None =>
+      match absent_forced D n P l R with
+      | None => None
+      | Some (p, D1) =>
+          match unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) R))
+                  (nfR D1 (apR (bool_sub (p :: nil)) (row_Maybe l' P' T' R'))) n with
+          | None => None
+          | Some (s2, D3, n4) => Some (scomp s2 (bool_sub (p :: nil)), D3, n4)
+          end
+      end
   | Some (P2, T2, R2', s0, D0, n1) =>
       match unify_tD f D0 (apT s0 P) P2 n1 with
       | None => None

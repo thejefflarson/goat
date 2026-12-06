@@ -532,7 +532,16 @@ Proof.
        | None => None
        | Some (l, P, T, R1') =>
            match rewrite_row l (side_av R1) D R2 n with
-           | None => None
+           | None =>
+               match absent_forced D n P l R1' with
+               | None => None
+               | Some (p, D1) =>
+                   match unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) R1'))
+                           (nfR D1 (apR (bool_sub (p :: nil)) R2)) n with
+                   | None => None
+                   | Some (s2, D3, n4) => Some (scomp s2 (bool_sub (p :: nil)), D3, n4)
+                   end
+               end
            | Some (P', T', R2', s0, D0, n1) =>
                match unify_tD f D0 (apT s0 P) P' n1 with
                | None => None
@@ -567,7 +576,16 @@ Proof.
         exact (IHr _ _ _ _ _ _ _ Hg HRa Hg2). }
       cbv iota in Hg.
       destruct (row_head R1') as [[[[l P] T] R1'']|] eqn:Eh; [|discriminate].
-      destruct (rewrite_row l (side_av R1') D R2' n) as [[[[[[P' T'] R2''] s0] D0] n1]|] eqn:Erw; [|discriminate].
+      destruct (rewrite_row l (side_av R1') D R2' n) as [[[[[[P' T'] R2''] s0] D0] n1]|] eqn:Erw;
+        [ | cbv iota in Hg;
+            destruct (absent_forced D n P l R1'') as [[p Dq]|] eqn:Eaf; [ | discriminate Hg ];
+            destruct (unify_rD f Dq (nfR Dq (apR (bool_sub (p :: nil)) R1''))
+                        (nfR Dq (apR (bool_sub (p :: nil)) R2')) n) as [[[s2 D3] n4]|] eqn:Eu2;
+              [ | discriminate Hg ];
+            inversion Hg; subst; clear Hg;
+            destruct (row_head_mg _ _ _ _ _ Eh Hg1) as (_ & _ & HR1x);
+            exact (gs_comp _ _ (IHr _ _ _ _ _ _ _ Eu2 (mgr_nfR _ _ (mg_apR _ _ (gs_bool_sub _) HR1x))
+                                  (mgr_nfR _ _ (mg_apR _ _ (gs_bool_sub _) Hg2))) (gs_bool_sub (p :: nil))) ].
       destruct (unify_tD f D0 (apT s0 P) P' n1) as [[[sp D1] n2]|] eqn:Eu0; [|discriminate].
       destruct (unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2) as [[[s1 D2] n3]|] eqn:Eu1.
       2: { destruct (absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
