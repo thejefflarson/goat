@@ -531,8 +531,8 @@ Proof.
       all: try exact (RS_bind_rowD _ _ _ _ H1).
       1: exact (IRD D _ _ n H2 H1).
       1: (destruct (Atom.eq_dec r s); [ exact NvS_sid | exact (RS_bind_rowD D r (row_Var s) n I) ]).
-      1-3: eapply (arm_rD_core f D _ l1 T1 R1' _ n ITD IRD (proj1 H1) (proj2 H1) H2).
-      1-3: (destruct H1 as (-> & HT1 & H1'); eapply (arm_rD_core f D _ l1 T1 R1' _ n ITD IRD HT1 H1' H2)).
+      1-3: (cbn [absent_front]; eapply (arm_rD_core f D _ l1 T1 R1' _ n ITD IRD (proj1 H1) (proj2 H1) H2)).
+      1-3: (destruct H1 as (-> & HT1 & H1'); cbn [absent_front is_abs]; eapply (arm_rD_core f D _ l1 T1 R1' _ n ITD IRD HT1 H1' H2)).
 Qed.
 
 Theorem unify_t_nv : forall f D T1 T2 n s D' n', nv T1 -> nv T2 ->

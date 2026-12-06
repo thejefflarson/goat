@@ -35,8 +35,10 @@ Section Cut.
 
 Variable DT : denv.
 
+Variable RC : reach.
+
 Definition PkgC (D : denv) (Sg : sub) (n : nat) (s : sub) (D' : denv) (n' : nat) (S2 : sub) : Prop :=
-  PkgF DT D Sg n s D' n' S2 /\ (CycleCutAll DT Sg -> CycleCutAll DT S2).
+  PkgF DT D Sg n s D' n' S2 /\ (CycleCutAt DT RC n Sg -> CycleCutAt DT RC n' S2).
 
 Lemma PkgC_PkgF : forall D Sg n s D' n' S2, PkgC D Sg n s D' n' S2 -> PkgF DT D Sg n s D' n' S2.
 Proof. intros D Sg n s D' n' S2 H. exact (proj1 H). Qed.
@@ -50,31 +52,31 @@ Proof.
 Qed.
 
 (* A step whose extension is the old substitution. *)
-Lemma PkgC_same : forall D Sg n s D' n', PkgF DT D Sg n s D' n' Sg -> PkgC D Sg n s D' n' Sg.
-Proof. intros D Sg n s D' n' P. exact (conj P (fun H => H)). Qed.
+Lemma PkgC_same : forall D Sg n s D', PkgF DT D Sg n s D' n Sg -> PkgC D Sg n s D' n Sg.
+Proof. intros D Sg n s D' P. exact (conj P (fun H => H)). Qed.
 
 Lemma PkgC_id : forall Sg D n, DOk D n -> DsrtA D Sg -> KR D DT Sg -> PkgC D Sg n sid D n Sg.
-Proof. intros Sg D n Hd Hs Hk. exact (PkgC_same _ _ _ _ _ _ (PkgF_id DT Sg D n Hd Hs Hk)). Qed.
+Proof. intros Sg D n Hd Hs Hk. exact (PkgC_same _ _ _ _ _ (PkgF_id DT Sg D n Hd Hs Hk)). Qed.
 
 Lemma PkgC_bs : forall (D : denv) Sg n ps,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> (forall p, In p ps -> sT Sg p = typ_Bool) ->
   PkgC D Sg n (bool_sub ps) D n Sg.
-Proof. intros D Sg n ps Hd Hs Hk Hps. exact (PkgC_same _ _ _ _ _ _ (PkgF_bs DT D Sg n ps Hd Hs Hk Hps)). Qed.
+Proof. intros D Sg n ps Hd Hs Hk Hps. exact (PkgC_same _ _ _ _ _ (PkgF_bs DT D Sg n ps Hd Hs Hk Hps)). Qed.
 
 (* The variable leaves: the extension is [Sg]; the step is [PkgE] and its images are
    variables, [Float] or [Bool], so the field condition is trivial. *)
-Lemma PkgC_of_triv : forall D Sg n s D' n',
-  PkgE DT D Sg n s D' n' Sg -> DsrtA D' Sg ->
+Lemma PkgC_of_triv : forall D Sg n s D',
+  PkgE DT D Sg n s D' n Sg -> DsrtA D' Sg ->
   (forall x, old n x -> af DT Sg (sT s x)) -> (forall q, old n q -> afr DT Sg (sR s q)) ->
-  PkgC D Sg n s D' n' Sg.
-Proof. intros D Sg n s D' n' P Hs Ax Aq. exact (PkgC_same _ _ _ _ _ _ (conj P (conj Ax (conj Aq Hs)))). Qed.
+  PkgC D Sg n s D' n Sg.
+Proof. intros D Sg n s D' P Hs Ax Aq. exact (PkgC_same _ _ _ _ _ (conj P (conj Ax (conj Aq Hs)))). Qed.
 
 Lemma PkgC_sbT_var : forall (D : denv) Sg n a a',
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a' -> finer_b (D a') (D a) = true ->
   teqD DT (sT Sg a) (sT Sg a') -> PkgC D Sg n (sbT a (typ_Var a')) D n Sg.
 Proof.
   intros D Sg n a a' Hd Hs Hk Ha' Hf Heq.
-  refine (PkgC_of_triv _ _ _ _ _ _ (PkgE_sbT_var DT D Sg n a a' Hd Hs Hk Ha' Hf Heq) Hs _ _).
+  refine (PkgC_of_triv _ _ _ _ _ (PkgE_sbT_var DT D Sg n a a' Hd Hs Hk Ha' Hf Heq) Hs _ _).
   - intros x _. change (af DT Sg (apT (sbT a (typ_Var a')) (typ_Var x))).
     change (apT (sbT a (typ_Var a')) (typ_Var x)) with (sT (sbT a (typ_Var a')) x). cbn [sT sbT].
     destruct (Atom.eq_dec x a); exact I.
@@ -87,7 +89,7 @@ Lemma PkgC_float : forall (D : denv) Sg n a,
   PkgC D Sg n (sbT a typ_Float) D n Sg.
 Proof.
   intros D Sg n a Hd Hs Hk Ha Heq.
-  refine (PkgC_of_triv _ _ _ _ _ _ (PkgE_float DT D Sg n a Hd Hs Hk Ha Heq) Hs _ _).
+  refine (PkgC_of_triv _ _ _ _ _ (PkgE_float DT D Sg n a Hd Hs Hk Ha Heq) Hs _ _).
   - intros x _. change (af DT Sg (apT (sbT a typ_Float) (typ_Var x))).
     change (apT (sbT a typ_Float) (typ_Var x)) with (sT (sbT a typ_Float) x). cbn [sT sbT].
     destruct (Atom.eq_dec x a); exact I.

@@ -43,6 +43,14 @@
   stays 256: a call waits on the interpreter's operand stack, not the C stack, and the
   program here nests none. The first run's earlier 1-page measurement (70536 bytes in the
   C firmware) is superseded.
+  The ESP32-C3 was measured on an Espressif ESP32-C3-DevKit-RUST-2 (chip rev v1.1, 4 MB
+  flash, 2026-12-06): the 4-page module and a 4 KiB operand stack used 271272 bytes of the
+  286720-byte (280 KiB) static pool at its highmark (init 256, load 3784, instance and
+  execution environment 271256), `goat_live_allocs` was 0 on every cycle, and the C stack
+  peaked at 2072 bytes of the 23888 bytes the linker leaves it. The 4-page C3 preset is
+  confirmed, with 15 KB of pool to spare. Bringing it up found that `esp_hal::init` arms a
+  hardware watchpoint on the stack guard word, so a stack painter that writes it panics on
+  silicon but not under QEMU, which has no watchpoints.
 - Context: Phase 12 (`docs/plan.md` "Microcontrollers"), ADR 0019 (WAMR on device, with
   a feature floor of tail calls and bulk memory), ADR 0025 (the host driver's two
   interpreters) and ADR 0026 (the fixed arena). Before any board runs goat, the build

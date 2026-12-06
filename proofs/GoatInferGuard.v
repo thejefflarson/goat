@@ -525,11 +525,23 @@ Proof.
       exact (IHt _ _ _ _ _ _ _ H H1 H2).
   - intros D R1 R2 n s D' n' H H1 H2. simpl in H.
     assert (Hgen : forall R1 R2, mgr R1 -> mgr R2 -> forall s D' n',
-      (match row_head R1 with
+      (match absent_front D n R1 with
+       | Some (Dq, Rq) => unify_rD f Dq Rq R2 n
+       | None =>
+       match row_head R1 with
        | None => None
        | Some (l, P, T, R1') =>
            match rewrite_row l (side_av R1) D R2 n with
-           | None => None
+           | None =>
+               match absent_forced D n P l R1' with
+               | None => None
+               | Some (p, D1) =>
+                   match unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) R1'))
+                           (nfR D1 (apR (bool_sub (p :: nil)) R2)) n with
+                   | None => None
+                   | Some (s2, D3, n4) => Some (scomp s2 (bool_sub (p :: nil)), D3, n4)
+                   end
+               end
            | Some (P', T', R2', s0, D0, n1) =>
                match unify_tD f D0 (apT s0 P) P' n1 with
                | None => None
@@ -555,10 +567,25 @@ Proof.
                    end
                end
            end
-       end) = Some (s, D', n') -> gsub s).
+       end end) = Some (s, D', n') -> gsub s).
     { intros R1' R2' Hg1 Hg2 s' D'' n'' Hg.
+      destruct (absent_front D n R1') as [[Dq Rq]|] eqn:Eab.
+      { destruct (absent_front_inv _ _ _ _ _ Eab) as (la & Pa & Ta & Ra & ER1 & HPa & EDq & ERq & Hlk).
+        subst R1' Rq Dq.
+        destruct (row_head_mg (row_Maybe la Pa Ta Ra) la Pa Ta Ra eq_refl Hg1) as (_ & _ & HRa).
+        exact (IHr _ _ _ _ _ _ _ Hg HRa Hg2). }
+      cbv iota in Hg.
       destruct (row_head R1') as [[[[l P] T] R1'']|] eqn:Eh; [|discriminate].
-      destruct (rewrite_row l (side_av R1') D R2' n) as [[[[[[P' T'] R2''] s0] D0] n1]|] eqn:Erw; [|discriminate].
+      destruct (rewrite_row l (side_av R1') D R2' n) as [[[[[[P' T'] R2''] s0] D0] n1]|] eqn:Erw;
+        [ | cbv iota in Hg;
+            destruct (absent_forced D n P l R1'') as [[p Dq]|] eqn:Eaf; [ | discriminate Hg ];
+            destruct (unify_rD f Dq (nfR Dq (apR (bool_sub (p :: nil)) R1''))
+                        (nfR Dq (apR (bool_sub (p :: nil)) R2')) n) as [[[s2 D3] n4]|] eqn:Eu2;
+              [ | discriminate Hg ];
+            inversion Hg; subst; clear Hg;
+            destruct (row_head_mg _ _ _ _ _ Eh Hg1) as (_ & _ & HR1x);
+            exact (gs_comp _ _ (IHr _ _ _ _ _ _ _ Eu2 (mgr_nfR _ _ (mg_apR _ _ (gs_bool_sub _) HR1x))
+                                  (mgr_nfR _ _ (mg_apR _ _ (gs_bool_sub _) Hg2))) (gs_bool_sub (p :: nil))) ].
       destruct (unify_tD f D0 (apT s0 P) P' n1) as [[[sp D1] n2]|] eqn:Eu0; [|discriminate].
       destruct (unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2) as [[[s1 D2] n3]|] eqn:Eu1.
       2: { destruct (absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')

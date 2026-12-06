@@ -26,6 +26,16 @@ macro_rules! say {
     ($($arg:tt)*) => {{ let _ = writeln!(Serial, $($arg)*); }};
 }
 
+/// Serial output straight through the board, for before the natives install it.
+struct Direct<'a>(&'a mut dyn Board);
+
+impl Write for Direct<'_> {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        self.0.serial_write(text.as_bytes());
+        Ok(())
+    }
+}
+
 fn halt(message: &str, detail: impl Display) -> ! {
     loop {
         say!("goat: {message} {detail}");
@@ -48,10 +58,22 @@ pub fn run(board: &'static mut dyn Board, layout: Layout) -> ! {
         operand_stack,
     } = layout;
     let pool_bytes = pool.len();
-    // SAFETY: called once, from the thread that runs the interpreter.
-    if !runtime::init(pool) || !unsafe { natives::register(board) } {
-        halt("runtime setup failed", "");
+    let pool_at = pool.as_ptr() as usize;
+    let _ = writeln!(
+        Direct(board),
+        "goat: stage runtime-init, pool {pool_bytes} bytes at {pool_at:#x}"
+    );
+    if !runtime::init(pool) {
+        loop {
+            let _ = writeln!(Direct(board), "goat: runtime init failed");
+            board.delay_ms(1000);
+        }
     }
+    // SAFETY: called once, from the thread that runs the interpreter.
+    if !unsafe { natives::register(board) } {
+        halt("native registration failed", "");
+    }
+    natives::stage("load");
     say!(
         "goat: boot, module {} bytes, pool {pool_bytes} bytes",
         module.len()

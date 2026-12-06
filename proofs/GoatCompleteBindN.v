@@ -28,6 +28,7 @@ Require Import Goat.GoatInfer.
 Require Import Goat.GoatInferSort.
 Require Import Goat.GoatInferUnify.
 Require Import Goat.GoatInferSub.
+Require Goat.GoatSubst.
 Require Import Goat.GoatSatTeq.
 Require Import Goat.GoatCompleteRows.
 Require Import Goat.GoatCompleteSorts.
@@ -507,7 +508,11 @@ Lemma pkg_bind_propE2 : forall (D : denv) Sg a T n,
   af DT Sg T -> ldT D Sg T -> ra T -> EvT (typ_Var a) -> EvT T ->
   occ_ex a T = false -> (forall p, In p (occ_pres a T) -> sT Sg p = typ_Bool) ->
   a `in` ftv_typ T -> teqD DT (sT Sg a) (apT Sg T) ->
-  exists s D' n' S2, bind_propD D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
+  exists s D' n' S2 rho, bind_propD D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
+    RenN n n' rho /\ RenShape rho /\ sT rho a = typ_Var a /\
+    pf (nfT D (apT (bool_sub (occ_pres a T)) T)) /\ atT n (nfT D (apT (bool_sub (occ_pres a T)) T)) /\
+    a `notin` ftv_typ (nfT D (apT (bool_sub (occ_pres a T)) T)) /\
+    s = scomp (scomp (sbT a (apT rho (nfT D (apT (bool_sub (occ_pres a T)) T)))) rho) (bool_sub (occ_pres a T)).
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT FT LT HRA Hea HeT Hex Hps Hin Heq.
   set (ps := occ_pres a T) in *.
@@ -561,16 +566,18 @@ Proof.
   destruct (bool_sub_ok D ps Hevps Hchk) as (Hs0 & _ & _).
   assert (HeT2 : EvT T2) by (apply EvT_nfT; apply EvT_ap; assumption).
   destruct (pkg_bind_propE DT D Sg a T2 n Hd Hs Hk Ha HT2 AT2 PT2 FT2 Hna LT2 Hea HeT2 Hv Hocc2 Heq2)
-    as (s & D' & n' & S2 & E & Pk).
+    as (s & D' & n' & S2 & rho & E & Pk & Rr & Rs & Ra & Es).
   assert (Hoc : occT a T = true).
   { unfold occT. apply AtomSetFacts.mem_iff in Hin. rewrite Hin. reflexivity. }
   assert (H0 : bind_prop0 D a T n = None) by (unfold bind_prop0; rewrite Hoc; reflexivity).
   assert (H1 : bind_prop D a T n = None) by (unfold bind_prop; rewrite H0, Hoc; reflexivity).
-  exists (scomp s (bool_sub ps)), D', n', S2. split.
+  exists (scomp s (bool_sub ps)), D', n', S2, rho.
+  refine (conj _ (conj _ (conj Rr (conj Rs (conj Ra (conj HT2 (conj AT2 (conj Hocc2 _)))))))).
   - unfold bind_propD. rewrite H1, (bind_prop_nf_ra D a T n HRA).
     destruct (in_dec Atom.eq_dec a (occ_pres a T)) as [Hc|_]; [ contradiction | ].
     fold ps. rewrite Hchk. change (nfT D (apT (bool_sub ps) T)) with T2. rewrite E. reflexivity.
   - exact (PkgF_comp DT D Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgF_bs D Sg n ps Hd Hs Hk Hps) Pk).
+  - rewrite Es. reflexivity.
 Qed.
 
 (* ---- a row variable that is the tail of its own row ---- *)
@@ -945,7 +952,14 @@ Lemma pkg_bind_rowE3 : forall (D : denv) Sg r R n,
   afr DT Sg R -> ldR D Sg R -> EvR (row_Var r) -> EvR R ->
   rocc_ex_row r R = false -> (forall p, In p (rocc_pres_row r R) -> sT Sg p = typ_Bool) ->
   r `in` frv_row R -> reqD DT (sR Sg r) (apR Sg R) ->
-  exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
+  exists s D' n' S2 rho, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
+    RenN n n' rho /\ RenShape rho /\ sR rho r = row_Var r /\
+    let R2 := nfR D (apR (bool_sub (cut_vars D r R)) R) in
+    let b := scomp (bool_sub (abs_vars (drk D r) R2)) (bool_sub (cut_vars D r R)) in
+    prf (apR (bool_sub (abs_vars (drk D r) R2)) R2) /\ atR n (apR (bool_sub (abs_vars (drk D r) R2)) R2) /\
+    r `notin` frv_row (apR (bool_sub (abs_vars (drk D r) R2)) R2) /\
+    (forall x, sT s x = sT (scomp (scomp (sbR r (apR rho (apR (bool_sub (abs_vars (drk D r) R2)) R2))) rho) b) x) /\
+    (forall q, sR s q = sR (scomp (scomp (sbR r (apR rho (apR (bool_sub (abs_vars (drk D r) R2)) R2))) rho) b) q).
 Proof.
   intros D Sg r R n Hd Hs Hk Hr HR AR PR FR LR Hev HeR Hex Hrp Hin Hreq.
   set (ps := cut_vars D r R).
@@ -999,11 +1013,27 @@ Proof.
       by exact (proj2 (ap_agree Sg Sg (bool_sub ps)) R (fun x _ => A0t x) (fun q _ => A0r q)).
     rewrite <- Hag. exact (reqD_sym _ _ _ (proj2 (nf_ap_teqD D Sg (proj2 Hk)) R1)). }
   destruct (pkg_bind_rowE DT D Sg r R2 n Hd Hs Hk Hr HR2 AR2 PR2 FR2 LR2 Hev HeR2 Hocc2 Heq2)
-    as (s & D' & n' & S2 & E & Pk).
-  exists (scomp s (bool_sub ps)), D', n', S2. split.
+    as (s & D' & n' & S2 & rho & E & Pk & Rr & Rs & Rrr & P0 & A0 & N0 & ET & ER).
+  exists (scomp s (bool_sub ps)), D', n', S2, rho.
+  refine (conj _ (conj _ (conj Rr (conj Rs (conj Rrr _))))).
   - unfold bind_rowD. rewrite (bind_row_occ_none D r R n Hin).
     rewrite (bind_row_nf_call D r R n R2 Hchk eq_refl Hne). rewrite E. reflexivity.
   - exact (PkgF_comp DT D Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgF_bs D Sg n ps Hd Hs Hk Hps) Pk).
+  - cbv zeta. fold ps R1 R2. refine (conj P0 (conj A0 (conj N0 _))).
+    set (A := scomp (sbR r (apR rho (apR (bool_sub (abs_vars (drk D r) R2)) R2))) rho).
+    assert (EA : forall Y, apT s Y = apT A (apT (bool_sub (abs_vars (drk D r) R2)) Y)).
+    { intros Y. rewrite (apT_comp A). unfold apT. apply (proj1 GoatSubst.ap_ext_mut).
+      - intros x _. exact (ET x).
+      - intros q _. exact (ER q). }
+    split.
+    + intros x. change (apT s (sT (bool_sub ps) x) =
+                        apT A (apT (bool_sub (abs_vars (drk D r) R2)) (sT (bool_sub ps) x))).
+      exact (EA _).
+    + intros q. change (apR s (sR (bool_sub ps) q) =
+                        apR A (apR (bool_sub (abs_vars (drk D r) R2)) (sR (bool_sub ps) q))).
+      rewrite !bool_sub_R. change (sR s q = apR A (sR (bool_sub (abs_vars (drk D r) R2)) q)).
+      rewrite bool_sub_R, (ER q). change (apR A (sR (bool_sub (abs_vars (drk D r) R2)) q) = apR A (row_Var q)).
+      rewrite bool_sub_R. reflexivity.
 Qed.
 
 End Normal.
