@@ -305,7 +305,7 @@ Definition host_decl_semi (x : string) (T : typ) : tree :=
    is the closed fragment. *)
 Class HostSig : Type := {
   host_at : nat -> option (termvar * typ);
-  host_at_ty : forall P y T, host_at P = Some (y, T) -> host_ty T
+  host_at_ty : forall P y T, host_at P = Some (y, T) -> base_host_ty T
 }.
 
 #[export] Instance no_host : HostSig := {

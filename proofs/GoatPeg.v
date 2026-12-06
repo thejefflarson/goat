@@ -3,7 +3,7 @@
    annotations are not in the generated grammar, so the relation describes
    valid input only. A text terminal matches a punctuation or keyword token
    by its spelling, and a name token by its spelling when the word is
-   [contextual]: [from], [to], [in] and [foreign] are names to the lexer and
+   [contextual]: [from], [to], [in], [foreign] and [type] are names to the lexer and
    keywords only where a rule spells them out. *)
 
 From Stdlib Require Import String List.
@@ -27,7 +27,7 @@ Inductive result : Type :=
 
 (* The words the lexer reads as names and a rule may still spell out. *)
 Definition contextual (s : string) : bool :=
-  existsb (String.eqb s) ["from"; "to"; "in"; "foreign"]%string.
+  existsb (String.eqb s) ["from"; "to"; "in"; "foreign"; "type"]%string.
 
 Definition accepts (t : terminal) (k : tok) : bool :=
   match t, k with

@@ -26,6 +26,9 @@ pub enum Typ {
     Bool,
     Unit,
     Str,
+    /// A host-owned nominal type; it has no calculus twin in `goat.ott`, where it would be a
+    /// group of one tag no program can name.
+    Foreign(Seq<char>),
     Func(Seq<Typ>, Box<Typ>),
     Record(Rw),
     Variant(Rw),
@@ -58,6 +61,7 @@ pub open spec fn typ_of(t: Ty) -> Typ
         Ty::Record(row) => Typ::Record(rw_of(row)),
         Ty::Variant(row) => Typ::Variant(rw_of(row)),
         Ty::Rec(v, b) => Typ::Rec(v, Box::new(typ_of(*b))),
+        Ty::Foreign(name) => Typ::Foreign(name@),
     }
 }
 
@@ -102,7 +106,7 @@ pub open spec fn typ_below(t: Typ, n: int) -> bool
     decreases t,
 {
     match t {
-        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::Str => true,
+        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::Str | Typ::Foreign(_) => true,
         Typ::Func(args, r) => (forall|i: int|
             0 <= i < args.len() ==> typ_below(#[trigger] args[i], n)) && typ_below(*r, n),
         Typ::Record(row) | Typ::Variant(row) => rw_below(row, n),

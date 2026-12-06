@@ -1041,3 +1041,15 @@ fn a_literal_that_fits_the_profile_stays_a_constant() {
         Value::Int(2_147_483_647)
     );
 }
+
+#[test]
+fn a_foreign_type_is_a_spanned_error_until_it_is_compiled() {
+    let src = "image = foreign type \"canvas\" \"image\"\n\
+               load = foreign \"canvas\" \"load_image\" (String) -> image\n\
+               1";
+    let checked = check(src).expect("checks");
+    let errors = mono(&checked).expect_err("not compiled yet");
+    assert_eq!(errors[0].message, "foreign types are not compiled yet");
+    let span = errors[0].span;
+    assert!(src[span.start..span.end].starts_with("foreign \"canvas\" \"load_image\""));
+}

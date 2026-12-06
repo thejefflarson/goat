@@ -75,3 +75,64 @@ Proof.
   intros x e' Hms.
   eapply soundness_host; [ apply forward_host_ctx | apply forward_call_typed | exact Hms ].
 Qed.
+
+(* A foreign type, worked.  `image = foreign type "canvas" "image"` names a type
+   the host owns; the calculus models it as a tag group of one tag with no
+   slots, which no program names.  `load_image = foreign "canvas" "load_image"
+   (String) -> image` is a context entry at an arrow into it, and the host's
+   answer is that one tag. *)
+Definition image_group : gdecl := ([1; 2; 3], [nil]).
+
+Definition image_ty : typ := typ_Grp image_group typ_Unit.
+
+Definition load_ctx (x : atom) : ctx :=
+  [(x, sch_mono (typ_Arrow typ_String image_ty))].
+
+Lemma image_is_foreign : foreign_group image_group.
+Proof. reflexivity. Qed.
+
+Lemma load_host_ctx : forall x, host_ctx (load_ctx x).
+Proof.
+  intros x y s Hb. destruct Hb as [E | []]. inversion E; subst.
+  eexists; split; [ reflexivity | apply ht_last; [ exact I | exact image_is_foreign ] ].
+Qed.
+
+Example load_call_typed : forall x q,
+  typing d_any (load_ctx x) (e_app (e_fvar_f x) (e_str q)) image_ty.
+Proof.
+  intros x q. eapply T_App.
+  - apply T_Var with (s := sch_mono (typ_Arrow typ_String image_ty));
+      [ solve_uniq | left; reflexivity | apply inst_mono_self ].
+  - apply T_Str. solve_uniq.
+Qed.
+
+Example load_call_runs : forall x q,
+  @hmultistep (load_ctx x) (e_app (e_fvar_f x) (e_str q)) (e_con image_group 0 e_unit).
+Proof.
+  intros x q.
+  eapply ms_step.
+  - apply st_app1. eapply st_host;
+      [ left; reflexivity | apply ht_last; [ exact I | exact image_is_foreign ] | ].
+    apply hr_fun. exact (hr_foreign _ image_is_foreign).
+  - eapply ms_step; [ apply st_beta; constructor | ].
+    apply ms_refl.
+Qed.
+
+(* A handle is no number: nothing makes `image` the same type as `Int`. *)
+Example a_handle_is_not_an_int : image_ty <> typ_Int.
+Proof. discriminate. Qed.
+
+(* Two foreign types are two groups, so a handle of one is no handle of the
+   other. *)
+Example two_foreign_types_differ :
+  typ_Grp image_group typ_Unit <> typ_Grp ([4; 5], [nil]) typ_Unit.
+Proof. intros H. inversion H. Qed.
+
+Example load_call_never_stuck : forall x q e',
+  @hmultistep (load_ctx x) (e_app (e_fvar_f x) (e_str q)) e' ->
+  value e' \/ (exists e'', @hstep (load_ctx x) e' e'')
+           \/ (exists k, @htraps (load_ctx x) e' k).
+Proof.
+  intros x q e' Hms.
+  eapply soundness_host; [ apply load_host_ctx | apply load_call_typed | exact Hms ].
+Qed.

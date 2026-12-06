@@ -220,7 +220,7 @@ Definition body (r : rule) : pexpr :=
   | R_foreign_kw =>
     (E_term (T_text "foreign"))
   | R_foreign_decl =>
-    (E_seq (E_rule R_foreign_kw) (E_seq (E_rule R_foreign_name) (E_seq (E_rule R_foreign_name) (E_rule R_fn_type))))
+    (E_seq (E_rule R_foreign_kw) (E_alt (E_seq (E_rule R_foreign_name) (E_seq (E_rule R_foreign_name) (E_rule R_fn_type))) (E_seq (E_term (T_text "type")) (E_seq (E_rule R_foreign_name) (E_rule R_foreign_name)))))
   | R_foreign_name =>
     (E_alt (E_rule R_string) (E_alt (E_rule R_number) (E_alt (E_rule R_boolean) (E_rule R_name))))
   | R_fn_type =>

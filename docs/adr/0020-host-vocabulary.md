@@ -459,3 +459,60 @@ dash; the LLVM emitter maps a dashed name to its slot. The exports
 (`goat_entry`, `goat_alloc`, `goat_site`, `goat_live_allocs`) and the `text`
 module's intrinsics (`byte_length` and the like, which the compiler resolves
 and no host implements) keep their names.
+
+### Foreign types (2026-12-06)
+
+A host can own values a program holds but cannot see: an image, a sound, a
+socket. Each is an `i32` handle into a table the host keeps, and goat types it
+with a name the host chooses.
+
+`image = foreign type "canvas" "image"` declares the host's type `canvas.image`
+and binds `image` to it for the signatures that follow:
+
+```
+load_image = foreign "canvas" "load_image" (String) -> image
+draw_image = foreign "canvas" "draw_image" (image, Number, Number) -> Unit
+```
+
+- **Nominal and opaque.** A foreign type is a distinct nullary constructor
+  (`Ty::Foreign("canvas.image")` in `unify`). It unifies only with a foreign
+  type of the same host name, so two declarations of `"canvas" "image"` are one
+  type and `image` never meets `sound`, `Number` or `String`. It satisfies no
+  sort but `Any`: a program cannot add, order or compare handles, spread one,
+  read a field of one, or match on one. It cannot construct one either, since
+  the name `image` is a type and using it as a value is an error.
+- **The no-named-types rule does not apply.** Owner decision of 2026-12-05:
+  foreign types are exempt. The host names its types; kids still write no type
+  annotations anywhere else.
+- **A typo is an error.** A name in a signature must be a builtin boundary type
+  or a foreign type in scope. `(imgae) -> Unit` is a spanned error that names
+  the declared `image`.
+- **Naming follows WIT.** The module and name are WIT's, kebab-case, as for
+  functions (above). `goat wit` writes a `foreign type` for each `resource`
+  and a function for each constructor (`image_new`), method (`image_draw`) and
+  static (`image_load`), with `borrow<r>` as a parameter and `own<r>` as a
+  result. An `own<r>` parameter is reported unmapped: goat keeps its reference.
+- **Lifetime: the host is told when goat lets go.** Goat counts references to a
+  handle as it does to a string. When the count reaches zero goat calls the
+  host import `<module>.<type>-drop(handle)`, in WIT style: for `canvas.image`,
+  the function `image-drop` of module `canvas`, taking the `i32` and returning
+  nothing. A host that keeps a table frees the slot there. The host never frees
+  a handle it handed out on its own.
+- **`print` shows `<image>`.** Printing a handle shows the type's name, never
+  the number.
+- **The calculus** (`proofs/GoatDefs.v`) models a foreign type as a tag group
+  of one tag with no slots, `foreign_group w`, at no parameters. Its one value
+  is the tag the host hands back (`hr_foreign`), so soundness of host calls
+  holds with handles in a host function's signature. The printer and parser
+  round-trip stay over the base boundary types (`base_boundary`,
+  `base_host_ty`); the new declaration form parses as a `foreign_decl` without
+  a signature, which the proofs' shape theorem classifies as rejected.
+
+#### As built
+
+The first slice builds the declaration, the type, the checker's rules and
+`goat wit`. Mono rejects a program whose foreign signatures name a foreign type
+with a spanned "foreign types are not compiled yet", so nothing miscompiles. The
+second slice makes the handle a counted heap object in MIR, calls the drop
+import when it dies, shows `<name>` in `print` and `describe`, and gives the
+hosts the drop import.

@@ -243,6 +243,11 @@ fn link_foreign<H: Host + 'static>(
                             let ptr = next(&mut raw)?.unwrap_i32();
                             HostValue::Str(read_string(&mut caller, ptr)?)
                         }
+                        Boundary::Foreign(type_name) => {
+                            return Err(wasmtime::Error::msg(format!(
+                                "{module_name}.{fn_name} takes the foreign type {type_name}, which this host does not support yet"
+                            )));
+                        }
                     });
                 }
                 let returned = caller
@@ -250,12 +255,12 @@ fn link_foreign<H: Host + 'static>(
                     .host
                     .call(&module_name, &fn_name, &values)
                     .map_err(wasmtime::Error::msg)?;
-                match (ret, returned) {
-                    (Boundary::Number, HostValue::Number(x)) => results[0] = Val::F64(x.to_bits()),
-                    (Boundary::Int, HostValue::Int(n)) => results[0] = Val::I64(n),
-                    (Boundary::Bool, HostValue::Bool(b)) => results[0] = Val::I32(b as i32),
-                    (Boundary::Unit, HostValue::Unit) => {}
-                    (Boundary::Str, HostValue::Str(text)) => {
+                match (&ret, returned) {
+                    (&Boundary::Number, HostValue::Number(x)) => results[0] = Val::F64(x.to_bits()),
+                    (&Boundary::Int, HostValue::Int(n)) => results[0] = Val::I64(n),
+                    (&Boundary::Bool, HostValue::Bool(b)) => results[0] = Val::I32(b as i32),
+                    (&Boundary::Unit, HostValue::Unit) => {}
+                    (&Boundary::Str, HostValue::Str(text)) => {
                         results[0] = Val::I32(alloc_string(&mut caller, &text)?);
                     }
                     _ => {

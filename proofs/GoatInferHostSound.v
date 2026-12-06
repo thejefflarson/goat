@@ -21,7 +21,10 @@ Require Import Goat.GoatHeldV.
 Require Import Goat.GoatElab.
 
 Lemma boundary_ap : forall s P, boundary P -> apT s P = P.
-Proof. intros s P H. destruct P; try contradiction; reflexivity. Qed.
+Proof.
+  intros s P H. destruct P; try contradiction; try reflexivity.
+  destruct P; try contradiction. reflexivity.
+Qed.
 
 Lemma host_ty_ap : forall s T, host_ty T -> apT s T = T.
 Proof.
@@ -33,7 +36,12 @@ Proof.
 Qed.
 
 Lemma boundary_ev : forall P, boundary P -> EvT P.
-Proof. intros P H. destruct P; try contradiction; split; intros a Ha; simpl in Ha; fsetdec. Qed.
+Proof.
+  intros P H. destruct P; try contradiction;
+    try (split; intros a Ha; simpl in Ha; fsetdec).
+  destruct P; try contradiction.
+  split; intros a Ha; simpl in Ha; fsetdec.
+Qed.
 
 Lemma host_ty_ev : forall T, host_ty T -> EvT T.
 Proof.
