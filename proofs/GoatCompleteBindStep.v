@@ -209,4 +209,156 @@ Proof.
   exact (teqD_Bool_inv _ _ H).
 Qed.
 
+Lemma rocc_any_frv_mut :
+  (forall T r, rocc_any r T = true -> r `in` frv_typ T) /\
+  (forall R r, rocc_any_row r R = true -> r `in` frv_row R).
+Proof.
+  apply typ_row_mutind; cbn [rocc_any rocc_any_row frv_typ frv_row].
+  - intros r H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
+  - intros r H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
+  - intros r H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
+  - intros r H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
+  - intros r H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
+  - intros A IHA B IHB r H. apply Bool.orb_true_iff in H as [H|H];
+      [ apply IHA in H | apply IHB in H ]; fsetdec.
+  - intros R IH r H. exact (IH r H).
+  - intros x r H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
+  - intros i r H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
+  - intros B IH r H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
+  - intros w B IH r H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
+  - intros r H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
+  - intros q r H. cbn in H. first [ discriminate H | exact (proj2 (AtomSetFacts.mem_iff _ _) H) | (exfalso; apply AtomSetFacts.mem_iff in H; fsetdec) ].
+  - intros l T IHT R IHR r H. apply Bool.orb_true_iff in H as [H|H];
+      [ apply IHT in H | apply IHR in H ]; fsetdec.
+  - intros l P IHP T IHT R IHR r H. apply Bool.orb_true_iff in H as [H|H].
+    + apply Bool.andb_true_iff in H as [_ H]. apply IHT in H. fsetdec.
+    + apply IHR in H. fsetdec.
+Qed.
+
+Lemma rocc_pres_src_mut :
+  (forall T x r, In x (rocc_pres r T) -> r `in` frv_typ T) /\
+  (forall R x r, In x (rocc_pres_row r R) -> r `in` frv_row R).
+Proof.
+  apply typ_row_mutind; cbn [frv_typ frv_row].
+  - intros x r H. contradiction.
+  - intros x r H. contradiction.
+  - intros x r H. contradiction.
+  - intros x r H. contradiction.
+  - intros x r H. contradiction.
+  - intros A IHA B IHB x r H. cbn [rocc_pres] in H. apply in_app_or in H as [H|H];
+      [ apply IHA in H | apply IHB in H ]; fsetdec.
+  - intros R IH x r H. cbn [rocc_pres] in H. exact (IH x r H).
+  - intros y x r H. contradiction.
+  - intros i x r H. contradiction.
+  - intros B IH x r H. contradiction.
+  - intros w B IH x r H. contradiction.
+  - intros x r H. contradiction.
+  - intros q x r H. contradiction.
+  - intros l T IHT R IHR x r H. cbn [rocc_pres_row] in H. apply in_app_or in H as [H|H];
+      [ apply IHT in H | apply IHR in H ]; fsetdec.
+  - intros l P IHP T IHT R IHR x r H. destruct (var_dec P) as [[q ->]|Hnv].
+    + cbn [rocc_pres_row] in H. apply in_app_or in H as [H|H].
+      * destruct (rocc_any r T) eqn:Eo; [ | contradiction ].
+        pose proof (proj1 rocc_any_frv_mut T r Eo). cbn [frv_typ]. fsetdec.
+      * apply in_app_or in H as [H|H]; [ apply IHT in H | apply IHR in H ]; cbn [frv_typ]; fsetdec.
+    + rewrite (rocc_pres_row_nonvar _ _ _ _ _ Hnv) in H. apply in_app_or in H as [H|H].
+      * destruct (is_abs P); [ contradiction | apply IHT in H; fsetdec ].
+      * apply IHR in H. fsetdec.
+Qed.
+
+Lemma rocc_pres_src_row : forall R x r, In x (rocc_pres_row r R) -> r `in` frv_row R.
+Proof. intros R x r H. exact (proj2 rocc_pres_src_mut R x r H). Qed.
+
+(* The cut transfer through a step [s] that is a binding [u] after a renaming [rho]: only the
+   facts about [u] that the transfer reads. *)
+Definition BindShape (n : nat) (rho s u : sub) : Prop :=
+  (forall T0, pf T0 -> atT n T0 -> pf (apT u T0) /\ atT n (apT u T0)) /\
+  (forall R0, prf R0 -> atR n R0 -> prf (apR u R0) /\ atR n (apR u R0)) /\
+  (forall T0, atT n T0 -> apT s T0 = apT rho (apT u T0)) /\
+  (forall R0, atR n R0 -> apR s R0 = apR rho (apR u R0)) /\
+  (forall T0, atT n T0 ->
+     (forall x, x `in` ftv_typ (apT u T0) -> sT s x = sT rho x) /\
+     (forall q, q `in` frv_typ (apT u T0) -> sR s q = sR rho q)) /\
+  (forall R0, atR n R0 ->
+     (forall x, x `in` ftv_row (apR u R0) -> sT s x = sT rho x) /\
+     (forall q, q `in` frv_row (apR u R0) -> sR s q = sR rho q)).
+
+Lemma cut_step_R : forall n n' Sg S2 rho s u,
+  RenN n n' rho -> RenShape rho -> BindShape n rho s u ->
+  (forall x, old n x -> teqD DT (sT Sg x) (apT S2 (sT s x))) ->
+  (forall q, old n q -> reqD DT (sR Sg q) (apR S2 (sR s q))) ->
+  CycleCutAt DT RC n Sg ->
+  (forall R'', rcR RC n' R'' ->
+     exists R0, R'' = apR s R0 /\ rcR RC n (apR u R0) /\ prf R0 /\ atR n R0) ->
+  forall r'' R'', rcR RC n' R'' ->
+    reqD DT (sR S2 r'') (apR S2 R'') ->
+    forall p, In p (rocc_pres_row r'' R'') -> sT S2 p = typ_Bool.
+Proof.
+  intros n n' Sg S2 rho s u Hrn Hsh (HAT & HAR & HgT & HgR & HsT & HsR) HX HQ Hc Hcl r'' R'' Hrc Heq p Hp.
+  destruct (Hcl R'' Hrc) as (R0 & E0 & Hrc0 & Hpf0 & Hat0).
+  destruct (HAR R0 Hpf0 Hat0) as (HR1 & AR1).
+  destruct (HsR R0 Hat0) as (Hx1 & Hq1).
+  set (R1 := apR u R0) in *.
+  assert (EA : R'' = apR rho R1) by (rewrite E0; exact (HgR R0 Hat0)).
+  rewrite EA in Hp, Heq.
+  destruct ((proj2 (rocc_pres_ren_mut rho Hsh)) R1 r'' p Hp) as (q & x & Eq & Ex & Hx).
+  assert (Hqin : q `in` frv_row R1) by exact (rocc_pres_src_row R1 x q Hx).
+  assert (Hxin : x `in` ftv_row R1) by exact (rocc_pres_row_ftv q R1 x Hx).
+  assert (Hqo : old n q) by exact (proj2 AR1 q Hqin).
+  assert (Hxo : old n x) by exact (proj1 AR1 x Hxin).
+  assert (E1 : reqD DT (sR Sg q) (sR S2 r'')).
+  { pose proof (HQ q Hqo) as H. rewrite (Hq1 q Hqin), Eq in H. exact H. }
+  assert (E2 : reqD DT (apR Sg R1) (apR (scomp S2 rho) R1)).
+  { refine (proj2 (ap_cong_onD DT Sg (scomp S2 rho)) R1 HR1 _ _).
+    - intros y Hy. pose proof (HX y (proj1 AR1 y Hy)) as H. rewrite (Hx1 y Hy) in H. exact H.
+    - intros q' Hq'. pose proof (HQ q' (proj2 AR1 q' Hq')) as H. rewrite (Hq1 q' Hq') in H. exact H. }
+  rewrite <- apR_comp in E2.
+  assert (Ecyc : reqD DT (sR Sg q) (apR Sg R1)).
+  { refine (reqD_trans _ _ _ _ E1 (reqD_trans _ _ _ _ Heq _)).
+    exact (reqD_sym _ _ _ E2). }
+  pose proof ((proj2 Hc) q R1 Hqo HR1 AR1 Hrc0 Hqin Ecyc x Hx) as Hb.
+  pose proof (HX x Hxo) as H.
+  rewrite (Hx1 x Hxin), Ex, Hb in H.
+  exact (teqD_Bool_inv _ _ H).
+Qed.
+
+Lemma cut_step_T : forall n n' Sg S2 rho s u,
+  RenN n n' rho -> RenShape rho -> BindShape n rho s u ->
+  (forall x, old n x -> teqD DT (sT Sg x) (apT S2 (sT s x))) ->
+  (forall q, old n q -> reqD DT (sR Sg q) (apR S2 (sR s q))) ->
+  CycleCutAt DT RC n Sg ->
+  (forall T'', rcT RC n' T'' ->
+     exists T0, T'' = apT s T0 /\ rcT RC n (apT u T0) /\ pf T0 /\ atT n T0) ->
+  forall a'' T'', rcT RC n' T'' ->
+    teqD DT (sT S2 a'') (apT S2 T'') ->
+    forall p, In p (occ_pres a'' T'') -> sT S2 p = typ_Bool.
+Proof.
+  intros n n' Sg S2 rho s u Hrn Hsh (HAT & HAR & HgT & HgR & HsT & HsR) HX HQ Hc Hcl a'' T'' Hrc Heq p Hp.
+  destruct (Hcl T'' Hrc) as (T0 & E0 & Hrc0 & Hpf0 & Hat0).
+  destruct (HAT T0 Hpf0 Hat0) as (HT1 & AT1).
+  destruct (HsT T0 Hat0) as (Hx1 & Hq1).
+  set (T1 := apT u T0) in *.
+  assert (EA : T'' = apT rho T1) by (rewrite E0; exact (HgT T0 Hat0)).
+  rewrite EA in Hp, Heq.
+  destruct ((proj1 (occ_pres_ren_mut rho Hsh)) T1 a'' p Hp) as (z & x & Ez & Ex & Hx).
+  assert (Hzin : z `in` ftv_typ T1) by exact (occ_pres_src T1 x z Hx).
+  assert (Hxin : x `in` ftv_typ T1) by exact (occ_pres_ftv z T1 x Hx).
+  assert (Hzo : old n z) by exact (proj1 AT1 z Hzin).
+  assert (Hxo : old n x) by exact (proj1 AT1 x Hxin).
+  assert (E1 : teqD DT (sT Sg z) (sT S2 a'')).
+  { pose proof (HX z Hzo) as H. rewrite (Hx1 z Hzin), Ez in H. exact H. }
+  assert (E2 : teqD DT (apT Sg T1) (apT (scomp S2 rho) T1)).
+  { refine (proj1 (ap_cong_onD DT Sg (scomp S2 rho)) T1 HT1 _ _).
+    - intros y Hy. pose proof (HX y (proj1 AT1 y Hy)) as H. rewrite (Hx1 y Hy) in H. exact H.
+    - intros q Hq. pose proof (HQ q (proj2 AT1 q Hq)) as H. rewrite (Hq1 q Hq) in H. exact H. }
+  rewrite <- apT_comp in E2.
+  assert (Ecyc : teqD DT (sT Sg z) (apT Sg T1)).
+  { refine (teqD_trans _ _ _ _ E1 (teqD_trans _ _ _ _ Heq _)).
+    exact (teqD_sym _ _ _ E2). }
+  pose proof ((proj1 Hc) z T1 Hzo HT1 AT1 Hrc0 Hzin Ecyc x Hx) as Hb.
+  pose proof (HX x Hxo) as H.
+  rewrite (Hx1 x Hxin), Ex, Hb in H.
+  exact (teqD_Bool_inv _ _ H).
+Qed.
+
 End Step.
