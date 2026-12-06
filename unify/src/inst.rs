@@ -777,6 +777,7 @@ pub struct Instance {
 /// body is then `rename_ty` of the returned renaming. While ids last, one id is taken per
 /// variable and nothing else changes.
 #[verifier::rlimit(200)]
+#[verifier::spinoff_prover]
 pub fn instantiate(
     store: &mut Store,
     vars: &[TypeVar],

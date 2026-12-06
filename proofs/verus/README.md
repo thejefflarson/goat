@@ -5,10 +5,10 @@ to the code they are about. There is no second copy to keep in step: on stable c
 `verus!` macro erases every `spec`, `proof`, `requires`, `ensures`, `invariant` and `decreases`,
 and what is left is the plain Rust the crate always had.
 
-Six modules of the real engine sit inside `verus!` and are verified: `table.rs` (the
+Seven modules of the real engine sit inside `verus!` and are verified: `table.rs` (the
 trail-stamped table), `store.rs` (the checker's substitutions, constraint tables and id counter,
 with the abstraction map to the calculus), `plain.rs` (the plain fragment of the unifier and its
-soundness theorem), `req.rs` (finished types and rows up to `req`, as an equivalence relation), `inst.rs` (instantiating a scheme: step A1 of ADR 0044),
+soundness theorem), `req.rs` (finished types and rows up to `req`, as an equivalence relation), `inst.rs` (instantiating a scheme: step A1 of ADR 0044), `quantify.rs` (the variables a scheme quantifies: step A2),
 and the type definitions in `ty.rs`, `kinds.rs` and `span.rs`. Their
 impls and tests, and the rest of `unify/src/unifier.rs` (everything outside the plain
 fragment), sit outside `verus!` and are not verified yet; they have unit tests only. Verus reads
@@ -822,6 +822,7 @@ Everything the proofs rest on beyond the Verus kernel:
 | `Outside::within_row_budget`, `Outside::escape_row` | `plain.rs` (trait), `unifier.rs` | `within_row_budget` leaves the store as it was. `escape_row`, which runs `Unifier::unify_row` on the rest of a row pair, leaves the store well formed (`wf`), read as of now, with `limit` no smaller; nothing else is assumed of it, as of `escape` |
 | `kept_entry`, `grown_row`, `var_ty`, `var_row` | `plain.rs` (`external_body`) | build a row or type from parts and read as their specs say: `kept_entry` an `Extend` of the label, field, flag and rest it is given (`at` is not read by `rw_of`), `grown_row` the entry `surface` binds a row variable to (the field and flag are the variables `first` and `first + 2`, what follows is the row variable `first + 1`) |
 | `func_ty`, `record_ty`, `variant_ty`, `rec_ty`, `var_ty`, `var_row`, `empty_row`, `extend_row`, `maybe_row`, `copy_const` | `inst.rs` (`external_body`) | build a type or row from parts and read as their specs say, as `kept_entry` and `grown_row` do |
+| `add`, `Withheld::is_withheld` | `quantify.rs` (`external_body`; trait implemented in `checker/src/infer.rs`) | `add` inserts into a `BTreeSet<u32>`; `is_withheld(v)` returns `holds(v)` and never changes any answer. The checker's reasons (literal, environment, receiver) are outside the proof |
 | `with_label` | `store.rs` (`external_body`) | the set it returns holds the labels of the set it is given and the label, and no other |
 | `Outside::surfaced` | `plain.rs` (trait), `unifier.rs` | records the origins of the three ids `surface` took (`Unifier::note_surfaced`, which is what `fresh_id` and the old `surface` do); it takes no store |
 | `merge_labels`, `has_label` | `store.rs` (`external_body`) | `BTreeSet<String>`'s `contains`, `is_empty`, `clone` and `extend` return the union and the membership their specs say: `merge_labels(from, into)` is `None` when `from` has no label and otherwise holds the labels of both; `has_label` is membership. The verified `Store::inherit_lacks` and `Store::lacks_has` call them |

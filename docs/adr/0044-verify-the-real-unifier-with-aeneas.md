@@ -838,3 +838,28 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
 - **Store changes.** `take_id` and the kind/lack writes gained frame conditions; `peek_id`,
   `lemma_unused_id` and `lemma_limit_is_next` are new; `Table::lemma_write_reads` states a write
   in the present.
+
+### As built, A2 (generalization)
+
+- **What moved.** `unify/src/quantify.rs`, inside `verus!`: `quantify_ty` and `quantify_row` walk
+  a finished type and add to a `BTreeSet` each free variable that the checker does not withhold.
+  `Inferer::generalize` calls them on `Unifier::finish`'s result in place of `Ty::free_vars`
+  followed by two `retain` passes.
+- **Specification** (restated from `gen_vars_t` of `GoatInfer.v`: the quantified variables are
+  `ftv T` minus `ftv G`): `fv_t(t, bound)` is the free variables of `t` that no recursive binder
+  in `bound` binds (a binder binds in its body only; a `Maybe` entry's presence variable is
+  free), and `quantify_ty` proves `out_final == out_old` union the variables of
+  `fv_t(typ_of(t), bound)` that `Withheld::holds` is false for. A variable is quantified exactly
+  when it is free and not withheld, and a binder is never quantified.
+- **Outside, by `Withheld`.** The checker's reasons not to quantify: a literal variable (unless
+  literals are open), an environment mention (`env_mentions`, `lone_vars`), a variable inside a
+  receiver's record. `Withheld::is_withheld` is trusted to answer `holds` and never to change
+  an answer; `Unquantifiable` in `infer.rs` memoizes answers, and brings the environment index
+  up to date at the first question that needs it, as the old code did once, after the literal
+  filter and only when some variable survived it. A3 replaces `env_mentions` with a verified
+  index and proves it equals what A2 assumes.
+- **Not moved.** The receiver early return (`Scheme::mono`), `Unifier::finish`, and the
+  `Scheme` record's variable order (the `BTreeSet`'s ascending order, which the fresh ids of
+  instantiation follow): the ascending order is the set's, not proved here.
+- **Trusted.** `add` (`external_body`: `BTreeSet::insert` adds the element), the checker's
+  `Withheld` implementation.
