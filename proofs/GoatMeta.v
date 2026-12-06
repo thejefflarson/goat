@@ -444,7 +444,7 @@ Proof.
     rewrite (IHa u x Hu H1), (IHb u x Hu H2). reflexivity.
   - (* restrict *) intros e0 IH l u x Hu He; discriminate He.
   - (* fold *) intros e0 IH u x Hu He. simpl in He |- *. apply IH; assumption.
-  - (* unfold *) intros e0 IH u x Hu He. discriminate He.
+  - (* unfold *) intros e0 IH u x Hu He. simpl in He |- *. apply IH; assumption.
   - (* fs_nil *) intros; reflexivity.
   - (* fs_cons *) intros l e0 IHe fs0 IHfs u x Hu He. simpl in He |- *.
     apply andb_prop in He. destruct He as [H1 H2].
@@ -498,7 +498,7 @@ Proof.
     rewrite (IHa u k Hu H1), (IHb u k Hu H2). reflexivity.
   - (* restrict *) intros e0 IH l u k Hu He; discriminate He.
   - (* fold *) intros e0 IH u k Hu He. simpl in He |- *. apply IH; assumption.
-  - (* unfold *) intros e0 IH u k Hu He. discriminate He.
+  - (* unfold *) intros e0 IH u k Hu He. simpl in He |- *. apply IH; assumption.
   - (* fs_nil *) intros; reflexivity.
   - (* fs_cons *) intros l e0 IHe fs0 IHfs u k Hu He. simpl in He |- *.
     apply andb_prop in He. destruct He as [H1 H2].

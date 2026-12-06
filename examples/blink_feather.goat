@@ -1,0 +1,9 @@
+# Blink the red LED on an Adafruit Feather RP2040 (GPIO 13) three times, then stop.
+led = foreign "gpio" "write" (Int, Bool) -> Unit
+delay = foreign "timer" "delay" (Int) -> Unit
+say = foreign "serial" "print" (String) -> Unit
+say("blinking");
+repeat 3 times do
+  led(13, true); delay(250);
+  led(13, false); delay(250)
+done

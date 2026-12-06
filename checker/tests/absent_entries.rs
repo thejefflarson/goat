@@ -231,3 +231,87 @@ mod in_a_tag_payload {
         assert!(checks(&with_box("if true then u else {b: 1} done")));
     }
 }
+
+/// Two cycles that share `s1`'s entry: `s1.next -> y -> {a: s2, b: s3}`, and each of
+/// `s2.next`, `s3.next` leads back to `s1` through `x`. Every entry on either cycle
+/// is cut, whatever order the three spreads come in.
+mod two_cycles_sharing_an_entry {
+    use super::*;
+
+    fn type_of(source: &str) -> String {
+        let checked = check_with_prelude("", source).expect("accepted");
+        checked.typed.show(&checked.typed.root_ty)
+    }
+
+    const TA: &str = "ta = {...s1, next: y}";
+    const TB: &str = "tb = {...s2, next: x}";
+    const TC: &str = "tc = {...s3, next: x}";
+
+    fn g(order: [&str; 3], call: &str) -> String {
+        format!(
+            "g = program(s1, s2, s3, x, y) do {}\n {}\n {}\n u = if true then y else {{a: s2, b: s3}} done\n v = if true then x else {{w: s1}} done\n {{k: s1, l: s2, m: s3, n: x, o: y}} done\n{call}",
+            order[0], order[1], order[2]
+        )
+    }
+
+    const ORDERS: [[&str; 3]; 6] = [
+        [TA, TB, TC],
+        [TA, TC, TB],
+        [TB, TA, TC],
+        [TC, TA, TB],
+        [TB, TC, TA],
+        [TC, TB, TA],
+    ];
+
+    #[test]
+    fn every_order_gives_one_type() {
+        let reference = type_of(&g(ORDERS[0], "g"));
+        for order in ORDERS {
+            assert_eq!(type_of(&g(order, "g")), reference, "{order:?}");
+        }
+    }
+
+    #[test]
+    fn no_entry_on_either_cycle_survives() {
+        let on_s1 = "g({next: {}}, {}, {}, {w: {}}, {a: {}, b: {}})";
+        let on_s2 = "g({}, {next: {w: {}}}, {}, {w: {}}, {a: {}, b: {}})";
+        let on_s3 = "g({}, {}, {next: {w: {}}}, {w: {}}, {a: {}, b: {}})";
+        for order in ORDERS {
+            for call in [on_s1, on_s2, on_s3] {
+                assert!(!checks(&g(order, call)), "{order:?} {call}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_values_written_inline_give_one_type_and_refuse_every_call() {
+        let inline = |order: [&str; 3], call: &str| {
+            format!(
+                "g = program(s1, s2, s3) do {}\n {}\n {}\n {{k: s1, l: s2, m: s3}} done\n{call}",
+                order[0], order[1], order[2]
+            )
+        };
+        const A: &str = "ta = {...s1, next: {a: s2, b: s3}}";
+        const B: &str = "tb = {...s2, next: {w: s1}}";
+        const C: &str = "tc = {...s3, next: {w: s1}}";
+        let orders = [
+            [A, B, C],
+            [A, C, B],
+            [B, A, C],
+            [C, A, B],
+            [B, C, A],
+            [C, B, A],
+        ];
+        let reference = type_of(&inline(orders[0], "g"));
+        for order in orders {
+            assert_eq!(type_of(&inline(order, "g")), reference, "{order:?}");
+            for call in [
+                "g({next: {}}, {}, {})",
+                "g({}, {next: {w: {}}}, {})",
+                "g({}, {}, {next: {w: {}}})",
+            ] {
+                assert!(!checks(&inline(order, call)), "{order:?} {call}");
+            }
+        }
+    }
+}

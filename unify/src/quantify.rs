@@ -1,0 +1,447 @@
+//! Generalization: the variables of a type that a scheme quantifies. Inside the `verus!` block,
+//! verified by `proofs/verus/run.sh`.
+//!
+//! The checker decides which variables a type may not quantify (`Withheld`); this module collects
+//! the free variables of the type, in the sense of `ftv` of the calculus, and proves that the
+//! ones it returns are exactly those that the checker did not hold.
+
+use crate::ty::{Row, Ty};
+use std::collections::BTreeSet;
+use vstd::prelude::*;
+
+verus! {
+
+#[cfg(verus_keep_ghost)]
+use crate::store::{rw_of, typ_of, Rw, Typ};
+#[cfg(verus_keep_ghost)]
+use crate::plain::lemma_args_of;
+#[cfg(verus_keep_ghost)]
+use crate::store::args_of;
+
+/// The variables of `t` that no binder in `bound` binds: `ftv` of the calculus, with a recursive
+/// type's binder bound in its body.
+pub open spec fn fv_t(t: Typ, bound: Set<u32>) -> Set<u32>
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Var(v) => if bound.contains(v) {
+            Set::empty()
+        } else {
+            set![v]
+        },
+        Typ::Func(xs, r) => fv_args(t, bound, xs.len()).union(fv_t(*r, bound)),
+        Typ::Record(r) => fv_r(r, bound),
+        Typ::Variant(r) => fv_r(r, bound),
+        Typ::Rec(b, body) => fv_t(*body, bound.insert(b)),
+        _ => Set::empty(),
+    }
+}
+
+/// The free variables of the first `n` arguments of the function type `t`.
+pub open spec fn fv_args(t: Typ, bound: Set<u32>, n: nat) -> Set<u32>
+    decreases t, 0nat, n,
+{
+    match t {
+        Typ::Func(xs, _) => if n == 0 || n > xs.len() {
+            Set::empty()
+        } else {
+            fv_args(t, bound, (n - 1) as nat).union(fv_t(xs[(n - 1) as int], bound))
+        },
+        _ => Set::empty(),
+    }
+}
+
+pub open spec fn fv_r(r: Rw, bound: Set<u32>) -> Set<u32>
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Empty => Set::empty(),
+        Rw::Var(v) => if bound.contains(v) {
+            Set::empty()
+        } else {
+            set![v]
+        },
+        Rw::Ext(_, t, m, rest) => fv_t(*t, bound).union(fv_t(*m, bound)).union(
+            fv_r(*rest, bound),
+        ),
+        Rw::Maybe(_, p, t, m, rest) => fv_t(*p, bound).union(fv_t(*t, bound)).union(
+            fv_t(*m, bound),
+        ).union(fv_r(*rest, bound)),
+    }
+}
+
+/// What a shared type reads as.
+pub open spec fn tof(t: &Ty) -> Typ {
+    typ_of(*t)
+}
+
+/// What a shared row reads as.
+pub open spec fn rwo(r: &Row) -> Rw {
+    rw_of(*r)
+}
+
+/// The variables of `s` that the checker does not hold.
+pub open spec fn unheld<H: Withheld>(h: &H, s: Set<u32>) -> Set<u32> {
+    s.filter(|v: u32| !h.holds(v))
+}
+
+/// The checker's reasons for not quantifying a variable: it stands for a literal, the
+/// environment or a receiver mentions it, and so on. An answer never changes.
+pub trait Withheld {
+    spec fn holds(&self, v: u32) -> bool;
+
+    fn is_withheld(&mut self, v: u32) -> (r: bool)
+        ensures
+            r == old(self).holds(v),
+            forall|w: u32| #[trigger] final(self).holds(w) == old(self).holds(w),
+    ;
+}
+
+/// Adds `v` to the set.
+#[verifier::external_body]
+fn add(out: &mut BTreeSet<u32>, v: u32)
+    ensures
+        final(out)@ == old(out)@.insert(v),
+{
+    out.insert(v);
+}
+
+fn is_bound(bound: &[u32], v: u32) -> (r: bool)
+    ensures
+        r == bound@.to_set().contains(v),
+{
+    let mut i: usize = 0;
+    while i < bound.len()
+        invariant
+            i <= bound@.len(),
+            forall|j: int| 0 <= j < i ==> bound@[j] != v,
+        decreases bound.len() - i,
+    {
+        if bound[i] == v {
+            proof {
+                assert(bound@.contains(v));
+            }
+            return true;
+        }
+        i += 1;
+    }
+    proof {
+        assert(!bound@.contains(v));
+    }
+    false
+}
+
+proof fn lemma_push_to_set(s: Seq<u32>, b: u32)
+    ensures
+        s.push(b).to_set() =~= s.to_set().insert(b),
+{
+    assert forall|x: u32| s.push(b).to_set().contains(x) <==> s.to_set().insert(b).contains(x) by {
+        if x == b {
+            assert(s.push(b)[s.len() as int] == b);
+        } else {
+            if s.push(b).contains(x) {
+                let i = choose|i: int| 0 <= i < s.push(b).len() && s.push(b)[i] == x;
+                assert(i < s.len());
+                assert(s[i] == x);
+            }
+            if s.contains(x) {
+                let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
+                assert(s.push(b)[i] == x);
+            }
+        }
+    }
+}
+
+proof fn lemma_var_case<H: Withheld>(
+    h: &H,
+    bound: Set<u32>,
+    v: u32,
+    out0: Set<u32>,
+    out1: Set<u32>,
+    held: bool,
+)
+    requires
+        !bound.contains(v) ==> held == h.holds(v),
+        out1 == if !bound.contains(v) && !held {
+            out0.insert(v)
+        } else {
+            out0
+        },
+    ensures
+        out1 =~= out0.union(unheld(h, if bound.contains(v) {
+            Set::empty()
+        } else {
+            set![v]
+        })),
+{
+}
+
+proof fn lemma_unheld_union<H: Withheld>(h: &H, a: Set<u32>, b: Set<u32>)
+    ensures
+        unheld(h, a.union(b)) =~= unheld(h, a).union(unheld(h, b)),
+{
+}
+
+/// Adds to `out` the variables of `t` that no binder of `bound` binds and the checker does not
+/// hold.
+pub fn quantify_ty<H: Withheld>(t: &Ty, bound: &mut Vec<u32>, h: &mut H, out: &mut BTreeSet<u32>)
+    ensures
+        final(bound)@ == old(bound)@,
+        forall|w: u32| #[trigger] final(h).holds(w) == old(h).holds(w),
+        final(out)@ == old(out)@.union(unheld(old(h), fv_t(typ_of(*t), old(bound)@.to_set()))),
+    decreases *t,
+{
+    match t {
+        Ty::Var(v) => {
+            let ghost out0 = out@;
+            let ghost h0 = *h;
+            let b = is_bound(bound, *v);
+            let held = !b && h.is_withheld(*v);
+            if !b && !held {
+                add(out, *v);
+            }
+            proof {
+                reveal_with_fuel(fv_t, 2);
+                assert(!bound@.to_set().contains(*v) ==> held == h0.holds(*v));
+                assert(!b && !held ==> out@ == out0.insert(*v));
+                assert(b || held ==> out@ == out0);
+                lemma_var_case(&h0, bound@.to_set(), *v, out0, out@, held);
+            }
+        },
+        Ty::Func(args, ret) => {
+            let ghost tt = typ_of(*t);
+            let ghost set0 = bound@.to_set();
+            let ghost h0 = *h;
+            let ghost out0 = out@;
+            proof {
+                lemma_args_of(*t, args@.len());
+                assert(tt == Typ::Func(args_of(*t, args@.len()), Box::new(tof(&**ret))));
+            }
+            let mut i: usize = 0;
+            assert forall|j: int| 0 <= j < args@.len() implies decreases_to!(*t => args@[j]) by {}
+            while i < args.len()
+                invariant
+                    i <= args.len(),
+                    bound@ == old(bound)@,
+                    set0 == old(bound)@.to_set(),
+                    tt == typ_of(*t),
+                    h0 == *old(h),
+                    forall|w: u32| #[trigger] h.holds(w) == h0.holds(w),
+                    out@ == old(out)@.union(unheld(&h0, fv_args(tt, set0, i as nat))),
+                    forall|j: int| 0 <= j < args@.len() ==> decreases_to!(*t => args@[j]),
+                    t is Func,
+                    args_of(*t, args@.len()).len() == args@.len(),
+                    args == t->Func_0,
+                    tt == Typ::Func(args_of(*t, args@.len()), Box::new(tof(&**ret))),
+                    forall|j: int|
+                        0 <= j < args@.len() ==> #[trigger] args_of(*t, args@.len())[j] == typ_of(
+                            args@[j],
+                        ),
+                decreases args.len() - i,
+            {
+                proof {
+                    assert(tt->Func_0 == args_of(*t, args@.len()));
+                    assert(i + 1 <= tt->Func_0.len());
+                    assert(fv_args(tt, set0, (i + 1) as nat) == fv_args(tt, set0, i as nat).union(
+                        fv_t(typ_of(args@[i as int]), set0),
+                    ));
+                    lemma_unheld_union(&h0, fv_args(tt, set0, i as nat), fv_t(typ_of(args@[i as int]), set0));
+                }
+                quantify_ty(&args[i], bound, h, out);
+                i += 1;
+            }
+            quantify_ty(ret, bound, h, out);
+            proof {
+                lemma_unheld_union(&h0, fv_args(tt, set0, args@.len() as nat), fv_t(tof(&**ret), set0));
+                assert(fv_t(tt, set0) == fv_args(tt, set0, args@.len() as nat).union(
+                    fv_t(tof(&**ret), set0),
+                ));
+            }
+        },
+        Ty::Record(row) => {
+            quantify_row(row, bound, h, out);
+            proof {
+                reveal_with_fuel(fv_t, 2);
+            }
+        },
+        Ty::Variant(row) => {
+            quantify_row(row, bound, h, out);
+            proof {
+                reveal_with_fuel(fv_t, 2);
+            }
+        },
+        Ty::Rec(b, body) => {
+            let ghost set0 = bound@.to_set();
+            bound.push(*b);
+            proof {
+                lemma_push_to_set(old(bound)@, *b);
+            }
+            quantify_ty(body, bound, h, out);
+            bound.pop();
+            proof {
+                reveal_with_fuel(fv_t, 2);
+            }
+        },
+        _ => {
+            proof {
+                reveal_with_fuel(fv_t, 2);
+            }
+        },
+    }
+}
+
+/// [`quantify_ty`] for a row.
+pub fn quantify_row<H: Withheld>(r: &Row, bound: &mut Vec<u32>, h: &mut H, out: &mut BTreeSet<u32>)
+    ensures
+        final(bound)@ == old(bound)@,
+        forall|w: u32| #[trigger] final(h).holds(w) == old(h).holds(w),
+        final(out)@ == old(out)@.union(unheld(old(h), fv_r(rw_of(*r), old(bound)@.to_set()))),
+    decreases *r,
+{
+    match r {
+        Row::Empty => {
+            proof {
+                reveal_with_fuel(fv_r, 2);
+            }
+        },
+        Row::Var(v) => {
+            let ghost out0 = out@;
+            let ghost h0 = *h;
+            let b = is_bound(bound, *v);
+            let held = !b && h.is_withheld(*v);
+            if !b && !held {
+                add(out, *v);
+            }
+            proof {
+                reveal_with_fuel(fv_r, 2);
+                lemma_var_case(&h0, bound@.to_set(), *v, out0, out@, held);
+            }
+        },
+        Row::Extend { field, method, rest, .. } => {
+            let ghost h0 = *h;
+            let ghost set0 = bound@.to_set();
+            quantify_ty(field, bound, h, out);
+            quantify_ty(method, bound, h, out);
+            quantify_row(rest, bound, h, out);
+            proof {
+                reveal_with_fuel(fv_r, 2);
+                lemma_unheld_union(&h0, fv_t(tof(&**field), set0), fv_t(tof(&**method), set0));
+                lemma_unheld_union(
+                    &h0,
+                    fv_t(tof(&**field), set0).union(fv_t(tof(&**method), set0)),
+                    fv_r(rwo(&**rest), set0),
+                );
+            }
+        },
+        Row::Maybe { pres, field, method, rest, .. } => {
+            let ghost h0 = *h;
+            let ghost set0 = bound@.to_set();
+            let ghost out0 = out@;
+            let b = is_bound(bound, *pres);
+            let held = !b && h.is_withheld(*pres);
+            if !b && !held {
+                add(out, *pres);
+            }
+            let ghost out1 = out@;
+            quantify_ty(field, bound, h, out);
+            quantify_ty(method, bound, h, out);
+            quantify_row(rest, bound, h, out);
+            proof {
+                reveal_with_fuel(fv_r, 2);
+                reveal_with_fuel(fv_t, 2);
+                lemma_var_case(&h0, set0, *pres, out0, out1, held);
+                lemma_unheld_union(&h0, fv_t(tof(&**field), set0), fv_t(tof(&**method), set0));
+                lemma_unheld_union(
+                    &h0,
+                    fv_t(Typ::Var(*pres), set0),
+                    fv_t(tof(&**field), set0),
+                );
+            }
+        },
+    }
+}
+
+} // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ty::{Origin, PLAIN};
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    struct Hold(HashSet<u32>);
+
+    impl Withheld for Hold {
+        fn is_withheld(&mut self, v: u32) -> bool {
+            self.0.contains(&v)
+        }
+    }
+
+    fn quantified(ty: &Ty, held: &[u32]) -> BTreeSet<u32> {
+        let mut out = BTreeSet::new();
+        quantify_ty(
+            ty,
+            &mut Vec::new(),
+            &mut Hold(held.iter().copied().collect()),
+            &mut out,
+        );
+        out
+    }
+
+    fn entry(label: &str, field: Ty, rest: Row) -> Row {
+        Row::Extend {
+            label: label.to_string(),
+            field: Arc::new(field),
+            method: Arc::new(PLAIN),
+            at: Origin::default(),
+            rest: Arc::new(rest),
+        }
+    }
+
+    fn sample() -> Ty {
+        Ty::Func(
+            vec![
+                Ty::Var(1),
+                Ty::Record(entry(
+                    "a",
+                    Ty::Var(2),
+                    Row::Maybe {
+                        label: "b".to_string(),
+                        pres: 3,
+                        field: Arc::new(Ty::Var(4)),
+                        method: Arc::new(PLAIN),
+                        rest: Arc::new(Row::Var(5)),
+                    },
+                )),
+            ],
+            Arc::new(Ty::Rec(
+                6,
+                Arc::new(Ty::Variant(entry("n", Ty::Var(6), Row::Var(7)))),
+            )),
+        )
+    }
+
+    #[test]
+    fn with_nothing_withheld_the_free_variables_are_quantified() {
+        let ty = sample();
+        let mut free = BTreeSet::new();
+        ty.free_vars(&mut free);
+        assert_eq!(quantified(&ty, &[]), free);
+        assert_eq!(free, BTreeSet::from([1, 2, 3, 4, 5, 7]));
+    }
+
+    #[test]
+    fn a_withheld_variable_is_left_out_and_a_binder_is_never_free() {
+        assert_eq!(
+            quantified(&sample(), &[2, 5, 6]),
+            BTreeSet::from([1, 3, 4, 7])
+        );
+    }
+
+    #[test]
+    fn a_binder_shadows_only_inside_its_body() {
+        let ty = Ty::Func(vec![Ty::Var(6)], Arc::new(Ty::Rec(6, Arc::new(Ty::Var(6)))));
+        assert_eq!(quantified(&ty, &[]), BTreeSet::from([6]));
+    }
+}

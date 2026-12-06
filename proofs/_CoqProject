@@ -48,6 +48,7 @@ GoatGuard.v
 GoatInferKnot.v
 GoatCoerce.v
 GoatClose.v
+GoatCoParam.v
 GoatInferW.v
 GoatInferGuard.v
 GoatInferHost.v
