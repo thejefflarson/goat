@@ -110,10 +110,14 @@ with iR (R : grow) (s : st) {struct R} : st * positive :=
   | grest R l => let (s1, r) := iR R s in intern [pn 16; r; pn l] DRow s1
   end.
 
+Definition opaque_entry (r : positive) (l : nat) (s : st) : st * (positive * positive) :=
+  let (s1, p) := intern [pn 11; r; pn l] (DTy nil) s in
+  let (s2, j) := intern [pn 10; r; pn l] (DTy nil) s1 in (s2, (p, j)).
+
 (* The presence and field of label [l] in row node [r]. *)
 Fixpoint entry (f : nat) (r : positive) (l : nat) (s : st) : st * (positive * positive) :=
   match f with
-  | O => (s, (r, r))
+  | O => opaque_entry r l s
   | S f' =>
       match PM.find r (ds s) with
       | Some DEmpty =>
@@ -122,9 +126,7 @@ Fixpoint entry (f : nat) (r : positive) (l : nat) (s : st) : st * (positive * po
       | Some (DExt l' t r') =>
           if Nat.eqb l l' then let (s1, u) := const (pn 4) s in (s1, (u, t)) else entry f' r' l s
       | Some (DMaybe l' p t r') => if Nat.eqb l l' then (s, (p, t)) else entry f' r' l s
-      | _ =>
-          let (s1, p) := intern [pn 11; r; pn l] (DTy nil) s in
-          let (s2, j) := intern [pn 10; r; pn l] (DTy nil) s1 in (s2, (p, j))
+      | _ => opaque_entry r l s
       end
   end.
 

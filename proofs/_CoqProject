@@ -240,3 +240,4 @@ GoatGroupRelabelDen.v
 GoatLoops.v
 GoatLoopFree.v
 GoatLoopsDec.v
+GoatLoopsDecOk.v
