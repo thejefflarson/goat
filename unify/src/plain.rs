@@ -1394,7 +1394,7 @@ pub open spec fn ret_typ(t: Ty) -> Typ {
     typ_of(*t->Func_1)
 }
 
-proof fn lemma_args_of(t: Ty, n: nat)
+pub proof fn lemma_args_of(t: Ty, n: nat)
     requires
         t is Func,
         n <= t->Func_0@.len(),
