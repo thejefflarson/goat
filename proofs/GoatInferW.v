@@ -29,6 +29,7 @@ Require Import Goat.GoatHeld.
 Require Import Goat.GoatElab.
 Require Import Goat.GoatClose.
 Require Import Goat.GoatCoerce.
+Require Import Goat.GoatCoParam.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
@@ -72,7 +73,34 @@ Fixpoint tie_obj (f : nat) (D : denv) (fs : fields) (R Rsl : row) (n : nat) {str
    is a function meeting a function type, the parameters are unified and the
    head coercions that take the result to the slot's result go under the
    member's lambda: a method of the group that calls its own group gets a
-   recursive result, and the fold sits where the result is made. *)
+   recursive result, and the fold sits where the result is made.  Failing
+   that, the slot's parameter may be one unrolling away from the member's (a
+   slot that a recursive call made a recursive type): the coercions from the
+   slot's parameter to the member's then sit at each use of the parameter
+   ([param_co]), which leaves [erase] alone. *)
+Definition unify_mem_abs (f : nat) (D : denv) (b : exp) (X Y X' Y' : typ) (n : nat)
+  : option (sub * denv * nat * exp) :=
+  match unify_t f D X X' n with
+  | None => None
+  | Some (s1, D1, n1) =>
+      match unify_co f D1 (apT s1 Y) (apT s1 Y') n1 with
+      | None => None
+      | Some (s2, D2, cs, n2) => Some (scomp s2 s1, D2, n2, e_abs (coerce cs b))
+      end
+  end.
+
+Definition unify_mem_par (f : nat) (D : denv) (b : exp) (X Y X' Y' : typ) (n : nat)
+  : option (sub * denv * nat * exp) :=
+  match unify_co f D X' X n with
+  | None => None
+  | Some (s1, D1, cs1, n1) =>
+      match unify_co f D1 (apT s1 Y) (apT s1 Y') n1 with
+      | None => None
+      | Some (s2, D2, cs2, n2) =>
+          Some (scomp s2 s1, D2, n2, e_abs (coerce cs2 (param_co cs1 b)))
+      end
+  end.
+
 Definition unify_mem (f : nat) (D : denv) (e : exp) (T A : typ) (n : nat)
   : option (sub * denv * nat * exp) :=
   match unify_t f D T A n with
@@ -80,13 +108,9 @@ Definition unify_mem (f : nat) (D : denv) (e : exp) (T A : typ) (n : nat)
   | None =>
       match e, T, A with
       | e_abs b, typ_Arrow X Y, typ_Arrow X' Y' =>
-          match unify_t f D X X' n with
-          | None => None
-          | Some (s1, D1, n1) =>
-              match unify_co f D1 (apT s1 Y) (apT s1 Y') n1 with
-              | None => None
-              | Some (s2, D2, cs, n2) => Some (scomp s2 s1, D2, n2, e_abs (coerce cs b))
-              end
+          match unify_mem_abs f D b X Y X' Y' n with
+          | Some r => Some r
+          | None => unify_mem_par f D b X Y X' Y' n
           end
       | _, _, _ => None
       end
