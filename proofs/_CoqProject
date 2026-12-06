@@ -247,4 +247,5 @@ GoatLoopsTypingConv.v
 GoatLoopsStatement.v
 GoatLoopsCut.v
 GoatLoopsSim.v
+GoatLoopsSimSub.v
 GoatLoopsBind.v
