@@ -37,6 +37,7 @@ Require Import Goat.GoatCompletePkgD.
 Require Import Goat.GoatCompletePkgE.
 Require Import Goat.GoatCompleteAfE.
 Require Import Goat.GoatCompleteCut.
+Require Import Goat.GoatCompletePkgC.
 Require Import Stdlib.micromega.Lia.
 
 Section Induction.
@@ -48,14 +49,14 @@ Definition UTF (m : nat) : Prop := forall (D : denv) Sg T1 T2 n,
   pf T1 -> pf T2 -> atT n T1 -> atT n T2 -> psA Sg T1 -> psA Sg T2 ->
   af DT Sg T1 -> af DT Sg T2 -> ldT D Sg T1 -> ldT D Sg T2 -> EvT T1 -> EvT T2 ->
   teqD DT (apT Sg T1) (apT Sg T2) ->
-  exists s D' n' S2, Stable (fun f => unify_tD f D T1 T2 n = Some (s, D', n')) /\ PkgF DT D Sg n s D' n' S2.
+  exists s D' n' S2, Stable (fun f => unify_tD f D T1 T2 n = Some (s, D', n')) /\ PkgC DT D Sg n s D' n' S2.
 
 Definition URF (m : nat) : Prop := forall (D : denv) Sg R1 R2 n,
   rsz (apR Sg R1) < m -> DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAll DT Sg ->
   prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
   afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
   reqD DT (apR Sg R1) (apR Sg R2) ->
-  exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\ PkgF DT D Sg n s D' n' S2.
+  exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\ PkgC DT D Sg n s D' n' S2.
 
 Lemma pres_triv : forall (D : denv) S P, pf P -> (apT S P = typ_Unit \/ apT S P = typ_Bool) ->
   psA S P /\ af DT S P /\ ldT D S P.
