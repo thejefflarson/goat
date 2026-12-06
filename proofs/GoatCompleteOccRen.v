@@ -188,4 +188,133 @@ Proof.
         rewrite (occ_pres_row_nonvar _ _ _ _ _ Hnv). apply in_or_app. right. exact Hx.
 Qed.
 
+
+Lemma frv_ren1 : forall T r, r `in` frv_typ (apT s T) -> exists q, q `in` frv_typ T /\ sR s q = row_Var r.
+Proof.
+  intros T r H. unfold apT in H. destruct (frv_ap_typ _ _ _ _ H) as [[x [_ Hb]]|[q [Hq Hb]]].
+  - exfalso. destruct (proj1 Hs x) as [[y E]|E]; rewrite E in Hb; simpl in Hb; fsetdec.
+  - exists q. refine (conj Hq _). destruct (proj2 Hs q) as [q' E]. rewrite E in Hb. simpl in Hb.
+    apply AtomSetFacts.singleton_iff in Hb. rewrite E, Hb. reflexivity.
+Qed.
+
+Lemma rocc_any_other : forall T r,
+  (match T with typ_Arrow _ _ | typ_Record _ => False | _ => True end) ->
+  rocc_any r T = AtomSetImpl.mem r (frv_typ T).
+Proof. intros T r H. destruct T; try reflexivity; contradiction. Qed.
+
+Lemma rocc_any_ren_mut :
+  (forall T r, rocc_any r (apT s T) = true -> exists q, sR s q = row_Var r /\ rocc_any q T = true) /\
+  (forall R r, rocc_any_row r (apR s R) = true -> exists q, sR s q = row_Var r /\ rocc_any_row q R = true).
+Proof.
+  apply typ_row_mutind.
+  - intros r H. unfold apT in H. cbn in H. exfalso. first [ discriminate H | (apply AtomSetFacts.mem_iff in H; cbn in H; fsetdec) ].
+  - intros r H. unfold apT in H. cbn in H. exfalso. first [ discriminate H | (apply AtomSetFacts.mem_iff in H; cbn in H; fsetdec) ].
+  - intros r H. unfold apT in H. cbn in H. exfalso. first [ discriminate H | (apply AtomSetFacts.mem_iff in H; cbn in H; fsetdec) ].
+  - intros r H. unfold apT in H. cbn in H. exfalso. first [ discriminate H | (apply AtomSetFacts.mem_iff in H; cbn in H; fsetdec) ].
+  - intros r H. unfold apT in H. cbn in H. exfalso. first [ discriminate H | (apply AtomSetFacts.mem_iff in H; cbn in H; fsetdec) ].
+  - intros A IHA B IHB r H.
+    change (apT s (typ_Arrow A B)) with (typ_Arrow (apT s A) (apT s B)) in H.
+    cbn [rocc_any] in H. apply Bool.orb_true_iff in H as [H|H].
+    + destruct (IHA r H) as (q & Eq & Hq). exists q. refine (conj Eq _). cbn [rocc_any]. rewrite Hq. reflexivity.
+    + destruct (IHB r H) as (q & Eq & Hq). exists q. refine (conj Eq _). cbn [rocc_any]. rewrite Hq. apply Bool.orb_true_r.
+  - intros R IH r H.
+    change (apT s (typ_Record R)) with (typ_Record (apR s R)) in H.
+    cbn [rocc_any] in H. destruct (IH r H) as (q & Eq & Hq). exists q. exact (conj Eq Hq).
+  - intros x r H.
+    destruct (ren_var_shape x) as [E|[y E]]; rewrite E in H; cbn in H;
+      exfalso; apply AtomSetFacts.mem_iff in H; cbn in H; fsetdec.
+  - intros i r H. unfold apT in H. cbn in H. exfalso. first [ discriminate H | (apply AtomSetFacts.mem_iff in H; cbn in H; fsetdec) ].
+  - intros B IH r H.
+    rewrite (rocc_any_other (apT s (typ_Mu B)) r (ren_other (typ_Mu B) I)) in H.
+    apply AtomSetFacts.mem_iff in H. destruct (frv_ren1 _ _ H) as (q & Hq & E).
+    exists q. refine (conj E _). rewrite rocc_any_other; [ | exact I ]. apply AtomSetFacts.mem_iff. exact Hq.
+  - intros w B IH r H.
+    rewrite (rocc_any_other (apT s (typ_Grp w B)) r (ren_other (typ_Grp w B) I)) in H.
+    apply AtomSetFacts.mem_iff in H. destruct (frv_ren1 _ _ H) as (q & Hq & E).
+    exists q. refine (conj E _). rewrite rocc_any_other; [ | exact I ]. apply AtomSetFacts.mem_iff. exact Hq.
+  - intros r H. unfold apT in H. cbn in H. exfalso. first [ discriminate H | (apply AtomSetFacts.mem_iff in H; cbn in H; fsetdec) ].
+  - intros q r H. destruct (proj2 Hs q) as [q' E]. change (apR s (row_Var q)) with (sR s q) in H.
+    rewrite E in H. cbn in H. apply AtomSetFacts.mem_iff in H. apply AtomSetFacts.singleton_iff in H. subst q'.
+    exists q. refine (conj E _). cbn. apply AtomSetFacts.mem_iff. fsetdec.
+  - intros l T IHT R IHR r H. rewrite apR_Ext in H. cbn [rocc_any_row] in H.
+    apply Bool.orb_true_iff in H as [H|H].
+    + destruct (IHT r H) as (q & Eq & Hq). exists q. refine (conj Eq _). cbn [rocc_any_row]. rewrite Hq. reflexivity.
+    + destruct (IHR r H) as (q & Eq & Hq). exists q. refine (conj Eq _). cbn [rocc_any_row]. rewrite Hq. apply Bool.orb_true_r.
+  - intros l P IHP T IHT R IHR r H. rewrite apR_Maybe in H. cbn [rocc_any_row] in H.
+    rewrite is_abs_ren in H. apply Bool.orb_true_iff in H as [H|H].
+    + apply Bool.andb_true_iff in H as [Hn H]. destruct (IHT r H) as (q & Eq & Hq). exists q. refine (conj Eq _).
+      cbn [rocc_any_row]. rewrite Hn, Hq. reflexivity.
+    + destruct (IHR r H) as (q & Eq & Hq). exists q. refine (conj Eq _). cbn [rocc_any_row]. rewrite Hq. apply Bool.orb_true_r.
+Qed.
+
+Lemma rocc_pres_row_nonvar : forall P l T R r, (forall y, P <> typ_Var y) ->
+  rocc_pres_row r (row_Maybe l P T R) = (if is_abs P then nil else rocc_pres r T) ++ rocc_pres_row r R.
+Proof.
+  intros P l T R r H. destruct P as [ | | | | | A B | R0 | x | i | B | w A ];
+    first [ reflexivity | (exfalso; exact (H x eq_refl)) ].
+Qed.
+
+Lemma rocc_pres_ren_mut :
+  (forall T r p, In p (rocc_pres r (apT s T)) ->
+     exists q x, sR s q = row_Var r /\ sT s x = typ_Var p /\ In x (rocc_pres q T)) /\
+  (forall R r p, In p (rocc_pres_row r (apR s R)) ->
+     exists q x, sR s q = row_Var r /\ sT s x = typ_Var p /\ In x (rocc_pres_row q R)).
+Proof.
+  apply typ_row_mutind.
+  - intros r p H. exfalso. exact H.
+  - intros r p H. exfalso. exact H.
+  - intros r p H. exfalso. exact H.
+  - intros r p H. exfalso. exact H.
+  - intros r p H. exfalso. exact H.
+  - intros A IHA B IHB r p H.
+    change (apT s (typ_Arrow A B)) with (typ_Arrow (apT s A) (apT s B)) in H.
+    cbn [rocc_pres] in H. apply in_app_or in H as [H|H].
+    + destruct (IHA r p H) as (q & x & E1 & E2 & Hx). exists q, x. refine (conj E1 (conj E2 _)).
+      cbn [rocc_pres]. apply in_or_app. left. exact Hx.
+    + destruct (IHB r p H) as (q & x & E1 & E2 & Hx). exists q, x. refine (conj E1 (conj E2 _)).
+      cbn [rocc_pres]. apply in_or_app. right. exact Hx.
+  - intros R IH r p H.
+    change (apT s (typ_Record R)) with (typ_Record (apR s R)) in H.
+    cbn [rocc_pres] in H. exact (IH r p H).
+  - intros x r p H. exfalso. destruct (ren_var_shape x) as [E|[y E]]; rewrite E in H; exact H.
+  - intros i r p H. exfalso. exact H.
+  - intros B IH r p H. exfalso. exact H.
+  - intros w B IH r p H. exfalso. exact H.
+  - intros r p H. exfalso. exact H.
+  - intros q r p H. exfalso. destruct (proj2 Hs q) as [q' E]. change (apR s (row_Var q)) with (sR s q) in H.
+    rewrite E in H. exact H.
+  - intros l T IHT R IHR r p H. rewrite apR_Ext in H. cbn [rocc_pres_row] in H.
+    apply in_app_or in H as [H|H].
+    + destruct (IHT r p H) as (q & x & E1 & E2 & Hx). exists q, x. refine (conj E1 (conj E2 _)).
+      cbn [rocc_pres_row]. apply in_or_app. left. exact Hx.
+    + destruct (IHR r p H) as (q & x & E1 & E2 & Hx). exists q, x. refine (conj E1 (conj E2 _)).
+      cbn [rocc_pres_row]. apply in_or_app. right. exact Hx.
+  - intros l P IHP T IHT R IHR r p H. rewrite apR_Maybe in H.
+    destruct (var_dec P) as [[x0 ->]|Hnv].
+    + destruct (ren_var_shape x0) as [E|[y E]]; rewrite E in H.
+      * cbn [rocc_pres_row is_abs] in H. apply in_app_or in H as [H|H].
+        -- destruct (IHT r p H) as (q & x & E1 & E2 & Hx). exists q, x. refine (conj E1 (conj E2 _)).
+           cbn [rocc_pres_row]. apply in_or_app. right. apply in_or_app. left. exact Hx.
+        -- destruct (IHR r p H) as (q & x & E1 & E2 & Hx). exists q, x. refine (conj E1 (conj E2 _)).
+           cbn [rocc_pres_row]. apply in_or_app. right. apply in_or_app. right. exact Hx.
+      * cbn [rocc_pres_row] in H. apply in_app_or in H as [H|H].
+        -- destruct (rocc_any r (apT s T)) eqn:Eo; [ | contradiction ].
+           destruct H as [H|H]; [ | contradiction ]. subst y.
+           destruct (proj1 rocc_any_ren_mut T r Eo) as (q & Eq & Hq).
+           exists q, x0. refine (conj Eq (conj E _)).
+           cbn [rocc_pres_row]. rewrite Hq. apply in_or_app. left. left. reflexivity.
+        -- apply in_app_or in H as [H|H].
+           ++ destruct (IHT r p H) as (q & x & E1 & E2 & Hx). exists q, x. refine (conj E1 (conj E2 _)).
+              cbn [rocc_pres_row]. apply in_or_app. right. apply in_or_app. left. exact Hx.
+           ++ destruct (IHR r p H) as (q & x & E1 & E2 & Hx). exists q, x. refine (conj E1 (conj E2 _)).
+              cbn [rocc_pres_row]. apply in_or_app. right. apply in_or_app. right. exact Hx.
+    + rewrite (rocc_pres_row_nonvar _ _ _ _ _ (ren_nonvar P Hnv)), is_abs_ren in H.
+      apply in_app_or in H as [H|H].
+      * destruct (is_abs P) eqn:Ea; [ contradiction | ].
+        destruct (IHT r p H) as (q & x & E1 & E2 & Hx). exists q, x. refine (conj E1 (conj E2 _)).
+        rewrite (rocc_pres_row_nonvar _ _ _ _ _ Hnv), Ea. apply in_or_app. left. exact Hx.
+      * destruct (IHR r p H) as (q & x & E1 & E2 & Hx). exists q, x. refine (conj E1 (conj E2 _)).
+        rewrite (rocc_pres_row_nonvar _ _ _ _ _ Hnv). apply in_or_app. right. exact Hx.
+Qed.
+
 End Ren.
