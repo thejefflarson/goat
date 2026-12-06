@@ -156,6 +156,9 @@ pub struct Typed {
     pub warnings: Vec<GoatError>,
     /// The named groups, which call their types by name in [`Typed::show`].
     pub groups: Vec<Arc<Group>>,
+    /// How many entries were decided absent because the record would have to
+    /// contain itself (`Forced::Cycle`).
+    pub cycle_cuts: usize,
 }
 
 impl Typed {
@@ -378,6 +381,12 @@ fn infer_with_variable_markers(
         .filter(|(_, kinds)| kinds.is_scalar())
         .map(|(var, _)| var)
         .collect();
+    let cycle_cuts = inf
+        .u
+        .forced_absent
+        .iter()
+        .filter(|f| matches!(f.why, Forced::Cycle))
+        .count();
     let typed = Typed {
         root_ty,
         node_types,
@@ -386,6 +395,7 @@ fn infer_with_variable_markers(
         number_vars,
         warnings,
         groups: Vec::new(),
+        cycle_cuts,
     };
     (typed, inf.errors)
 }

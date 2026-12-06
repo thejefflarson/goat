@@ -112,6 +112,9 @@ differential: coq
 	$(CORPUS) > $(DIFF_DIR)/corpus.tsv
 	@$(call phase,differential: run inference)
 	$(DIFF_DIR)/driver $(DIFF_DIR)/corpus.tsv
+	@$(call phase,differential: loops)
+	$(CORPUS) -- --cycles > $(DIFF_DIR)/cycles.tsv
+	$(DIFF_DIR)/driver --loops $(DIFF_DIR)/cycles.tsv
 	@$(call phase,differential: extract lexer)
 	cd $(DIFF_DIR) && rocq compile -R .. Goat ../GoatLexExtract.v
 	cp ../differential/lex_driver.ml $(DIFF_DIR)/

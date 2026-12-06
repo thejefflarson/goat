@@ -32,6 +32,17 @@ group types like any other (`TGrp`).
 Run it with `make -C proofs differential` (it is part of `make -C proofs ci`
 and of the `coq` workflow).
 
+## Loops of a program's own equations
+
+`make differential` also runs `core_corpus -- --cycles`, which puts in front of
+each line how many entries the checker decided absent because a record would
+have to contain itself (`Forced::Cycle`), or `E` when it rejects the program.
+`driver --loops` runs the extracted `loops_count` (`proofs/GoatLoopsDec.v`) on
+every accepted program and fails when the two disagree on whether there is any
+such loop. The corpus pins the checker's 18 cycle programs (and a spread onto a
+record that lacks the label, which has none), and the driver fails if fewer than
+18 of them agree.
+
 ## The lexer
 
 `proofs/GoatLexExtract.v` extracts the Coq lexer `lex` (`proofs/GoatLex.v`) to

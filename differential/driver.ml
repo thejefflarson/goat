@@ -520,8 +520,42 @@ let serve plant =
     done
   with End_of_file -> ()
 
+(* `--loops` reads the corpus written with `--cycles`, whose first column is
+   how many entries the checker cut because a record would have to contain
+   itself, and compares it, on every program the checker accepts, with
+   whether the program's own equations have a loop ([loops_count],
+   proofs/GoatLoopsDec.v).  The corpus pins the checker's cycle programs, so
+   fewer than [pinned_cuts] of them means the comparison lost its subject. *)
+let pinned_cuts = 18
+
+let loops path =
+  let ic = open_in path in
+  let agree = ref 0 and cut = ref 0 and bad = ref 0 and skipped = ref 0 in
+  (try
+     while true do
+       match String.split_on_char '\t' (input_line ic) with
+       | cuts :: _ :: sexp :: _ :: source ->
+           if cuts = "E" || (String.length sexp >= 5 && String.sub sexp 0 5 = "(host") then incr skipped
+           else begin
+             let ours = loops_count (exp_of (parse_sexp sexp)) > 0 in
+             let theirs = int_of_string cuts > 0 in
+             if ours = theirs then (incr agree; if theirs then incr cut)
+             else begin
+               incr bad;
+               Printf.printf "LOOP MISMATCH (checker cuts %s, loops %b)\n  source: %s\n" cuts ours
+                 (String.concat "" source)
+             end
+           end
+       | _ -> failwith "not CUTS<TAB>MODE<TAB>SEXP<TAB>VERDICT<TAB>SOURCE"
+     done
+   with End_of_file -> ());
+  Printf.printf "loop differential: %d accepted programs agree (%d with a cycle cut), skipped %d, mismatches: %d\n"
+    !agree !cut !skipped !bad;
+  if !bad > 0 || !cut < pinned_cuts then exit 1
+
 let () =
   match Array.to_list Sys.argv with
+  | _ :: "--loops" :: path :: _ -> loops path
   | _ :: "--serve" :: rest -> serve (rest = [ "--plant" ])
   | _ :: path :: _ -> batch path
   | _ -> batch "-"
