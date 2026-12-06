@@ -9,7 +9,7 @@ chips through the `c3` and `c6` features; the C3 is RV32IMC, the C6 RV32IMAC.
 
 | | Builds | Runs |
 |---|---|---|
-| ESP32-C3 | yes | under Espressif's QEMU (`qemu.sh`); a board has not yet reached the program |
+| ESP32-C3 | yes | under Espressif's QEMU (`qemu.sh`) and on an ESP32-C3-DevKit-RUST-2 |
 | ESP32-C6 | yes | not yet; QEMU has no C6 machine, so it needs a board |
 
 ## Build
@@ -41,8 +41,7 @@ Flash `target/firmware/esp32c3/goat_esp32.bin` with `espflash write-bin 0x0`.
 runtime fits a 280 KiB pool because bare-metal RAM is not shared with ESP-IDF,
 whose largest free block limited the C3 to 2 pages in the ESP-IDF build. This
 firmware's pool is a static array, so the preset is bounded by RAM alone. The C3
-preset is unchanged here; QEMU is not a chip, so a board must report before it
-moves.
+preset is unchanged; a board has since confirmed it (below).
 
 ## Why the sources are not Espressif's WAMR component
 
@@ -86,3 +85,17 @@ bytes above the bottom of the stack. The stack-peak painter starts above that
 word; painting it raises an exception on silicon (QEMU has no watchpoints, so it
 passed there). The panic handler in `main.rs` reprints the panic every second,
 because a panic in the first milliseconds fires before a USB host has attached.
+
+## Evidence (ESP32-C3-DevKit-RUST-2, chip rev v1.1, 2026-12-06)
+
+    goat: module 1029 bytes, pool used init=256 load=3784 instance+env=271256 highmark=271272 of 286720
+    goat: first run Ok(0) (operand stack 4096 bytes); cycle 0 Ok(0), c-stack peak 2072 bytes
+
+The 4-page module peaks at 271,272 of the 286,720-byte pool (15 KB to spare),
+`goat_live_allocs` is 0 every cycle, and the C stack peaks at 2,072 of 23,888
+bytes, so the C3 preset stays at 4 pages (ADR 0029).
+
+The `probe-a`, `probe-b`, `probe-c` and `probe-led` images are kept as a bring-up
+tool: they bisect a silent board without WAMR (a), with the pool (b), with WAMR
+linked but not run (c), and the full firmware with the LED lit first (led). They
+cost a few feature flags and one small file.
