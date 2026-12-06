@@ -13,6 +13,7 @@ pub mod inst;
 pub mod kinds;
 pub mod plain;
 pub mod quantify;
+pub mod rec;
 pub mod req;
 pub mod resolve;
 pub mod span;
