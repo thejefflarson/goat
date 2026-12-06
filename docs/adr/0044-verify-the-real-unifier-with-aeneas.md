@@ -1188,6 +1188,24 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   structure (the occurs check proper) with an exception for the receiver's binder, which is not
   in this invariant.
 
+### As built, A4e (settling one presence to another, proved)
+
+- **What was proved.** `envtrack::settle_present(store, q, r, snap, qset)` (verified) binds the quantified
+  presence `q` to `Var(r)`, `r` another variable of `qset` that is unbound now, and nothing else
+  (`nb(old, final, x)` implies `x == q` and `settled(old, final, x, qset)`). With the ghost
+  snapshot `snap` of the last sync, it also proves `settled_in(snap, old, qset)` implies
+  `settled_in(snap, final, qset)`: `r` is unbound in `snap` because bindings are never replaced
+  (`mono`), `q` is unbound in both substitutions by its precondition, and variables bound earlier
+  keep the binding they were settled by. Together with `decide_absent` this is the whole of
+  `owed`'s second clause as a postcondition of verified code. `bind_ty` supplies the rest: a bind of
+  `q` to itself or round a circle stops there (A6e), so no ranking argument is repeated.
+- **Still trusted, named.** `Unifier::unify_presence`, `keep_field_type` and
+  `Unifier::unify_method` write a quantified presence through `Store::bind_ty` directly, and the
+  sweep chooses which presence to settle; none calls `settle_present`. Routing them needs the
+  quantified set and the snapshot at the call, which only the tracker holds, so the call sites
+  that decide a symbol's scheme (`decide_held` and the generalization) must pass them first.
+  The first of these is a follow-up, not part of this slice. `checker/src/infer.rs` is untouched.
+
 ### As built, A4a (held equations: reachability for the cycle cut)
 
 - **Plan for A4.** Held equations (`hold`, `reheld_ty`, `decide_held`, `cut_cycles`, `decide_clashing`)
