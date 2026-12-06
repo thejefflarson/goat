@@ -10,6 +10,7 @@ goat = { path = "../goat", features = ["native"] }
 wasmparser = "0.263.0"
 
 [dev-dependencies]
+goat_board = { path = "../board" }
 goat_wasm = { path = "../wasm" }
 wasm-encoder = "0.263.0"
 

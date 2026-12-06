@@ -207,7 +207,7 @@ Lemma VF_pw : forall Gs D n fs R R' fs' H,
   VF Gs D n fs R H -> VF Gs D n fs' R' H.
 Proof.
   intros Gs D n fs R R' fs' H _ Hp HV S D'' n'' Hg Hs.
-  exact (pw_co_typing _ _ _ _ _ _ (HV S D'' n'' Hg Hs) (Hp S (proj1 (proj2 Hg)))).
+  exact (pw_co_typing _ _ _ _ _ _ (DOk_supp _ _ (proj1 (proj2 (proj2 Hg)))) (HV S D'' n'' Hg Hs) (Hp S (proj1 (proj2 Hg)))).
 Qed.
 
 (* ------------------------------------------------------------------ *)
@@ -722,7 +722,7 @@ Proof.
       pose proof Gd1 as (_ & Hs1 & HD1 & Hl1 & Hi1 & Hk1).
       pose proof (WfCtx_ap s1 G Hs1 HG) as HG1.
       pose proof (EvR_ap s1 _ Hs1 HR0) as HR0'.
-      destruct (unify_grp_sound f D1 _ _ _ _ _ _ _ _ E2 HR1 HR0') as (Hs2 & Hpw & Hgu2 & Her_u & Hlc_u & Hfg_u).
+      destruct (unify_grp_sound f D1 _ _ _ _ _ _ _ _ E2 HR1 HR0' Hlc_Hty1) as (Hs2 & Hpw & Hgu2 & Her_u & Hlc_u & Hfg_u).
       pose proof (GoodU_pre D1 n1 _ s2 D2 n2 HD1 Hgu2 ltac:(lia)) as Gd2.
       pose proof (Good_dok _ _ _ _ _ Gd2) as HD2.
       pose proof (VF_push _ _ _ _ _ _ _ _ _ Gd2 Hvf1) as Hvf2.

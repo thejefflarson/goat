@@ -678,6 +678,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "goat_board"
+version = "0.1.0"
+
+[[package]]
 name = "goat_canvas"
 version = "0.1.0"
 dependencies = [
@@ -709,6 +713,7 @@ dependencies = [
  "goat_parser",
  "goat_wamr",
  "goat_wasm",
+ "goat_wit",
  "tempfile",
  "wasm-encoder",
  "wasmtime",
@@ -774,6 +779,7 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "goat",
+ "goat_board",
  "goat_wasm",
  "wasm-encoder",
  "wasmparser",
@@ -798,6 +804,15 @@ dependencies = [
  "goat_canvas",
  "goat_checker",
  "goat_parser",
+]
+
+[[package]]
+name = "goat_wit"
+version = "0.1.0"
+dependencies = [
+ "goat_checker",
+ "goat_parser",
+ "wit-parser",
 ]
 
 [[package]]

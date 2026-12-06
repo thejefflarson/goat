@@ -1,0 +1,70 @@
+//! Number printing for boards. `goat::format_number` is the reference (ADR 0042:
+//! backends agree on what a program prints) and `wamr/tests/board.rs` compares
+//! the two; this is the same rule without an allocator.
+
+use core::fmt::{self, Write};
+
+/// Holds the short text of one formatted number.
+struct Buffer {
+    bytes: [u8; 64],
+    len: usize,
+}
+
+impl Buffer {
+    fn new() -> Self {
+        Buffer {
+            bytes: [0; 64],
+            len: 0,
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
+    }
+}
+
+impl Write for Buffer {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let end = self.len + text.len();
+        self.bytes
+            .get_mut(self.len..end)
+            .ok_or(fmt::Error)?
+            .copy_from_slice(text.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+fn strip_zeros(s: &str) -> &str {
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        s
+    }
+}
+
+/// Writes `x` as a goat program prints a number: whole values within ±1e18 as
+/// integers, everything else like C's `%.15g`.
+pub fn write_number(out: &mut impl Write, x: f64) -> fmt::Result {
+    if x > -1e18 && x < 1e18 && x == (x as i64) as f64 {
+        return write!(out, "{}", x as i64);
+    }
+    if x.is_nan() {
+        return out.write_str("nan");
+    }
+    if x.is_infinite() {
+        return out.write_str(if x < 0.0 { "-inf" } else { "inf" });
+    }
+    let mut sci = Buffer::new();
+    write!(sci, "{x:.14e}")?;
+    let (mantissa, exp) = sci.as_str().split_once('e').ok_or(fmt::Error)?;
+    let exp: i32 = exp.parse().map_err(|_| fmt::Error)?;
+    if (-4..15).contains(&exp) {
+        let decimals = (14 - exp) as usize;
+        let mut fixed = Buffer::new();
+        write!(fixed, "{x:.decimals$}")?;
+        return out.write_str(strip_zeros(fixed.as_str()));
+    }
+    let sign = if exp < 0 { '-' } else { '+' };
+    write!(out, "{}e{sign}{:02}", strip_zeros(mantissa), exp.abs())
+}

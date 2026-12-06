@@ -593,6 +593,8 @@ differential test compares spread and restrict programs (`differential/README.md
 The calculus's syntactic `l # R` holds of a closed row alone; phase 7 stage 7.3b
 extends the algorithm with lacks facts on row variables.
 
+A type that would contain itself through entries that can go absent has every such entry on the cycle cut (owner ruling 2026-12-05). The checker cuts the union of all cycles its held equations close at generalization; W cuts per `let`, so the two agree except across lets on cycles that share an entry, which statement A names as an exception (`docs/design/phase7-proof-plan.md`, stage 7.8ai).
+
 What waits, each its own ticket: the typeset `goat.ott`. The parser fragment now reads spread and rest patterns (the
 section on the parser claim says how).
 
