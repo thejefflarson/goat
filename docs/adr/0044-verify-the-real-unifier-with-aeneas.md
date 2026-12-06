@@ -1084,3 +1084,13 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   thing the recursive-group slices need is that it is a renaming of a closed row. Group
   naming, the readable-groups printer and the member bookkeeping of `generalize_members` stay
   outside; moving them is the rest of A6.
+
+### As built, A6b (bindings are never replaced)
+
+- `Store::bind_ty` and `bind_row` require the store to be read in the present and stop (a
+  checked assertion, as `check_room` does) when the variable is already bound; their contract
+  says it was unbound. `Store::wf` gains, for the type and the row substitution: a variable
+  that held something when the writes were last taken holds the same now. Nothing else writes
+  either substitution, so every later reading agrees with every earlier one. This is the
+  first of the three assumptions `consistent` rested on, now an invariant instead of a
+  promise. The tests that rebound a variable to check a table's trail now do it on the table.

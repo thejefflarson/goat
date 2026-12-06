@@ -393,6 +393,7 @@ impl<V> Table<V> {
         ensures
             t.wf(),
             t.tracking() == tracks_newly_bound,
+            forall|v: u32| #[trigger] t.taken_val(v) is None,
             t.trail_pos() == 0,
             t.at_view() == u32::MAX,
             t.pending() == Seq::<u32>::empty(),
@@ -423,6 +424,7 @@ impl<V> Table<V> {
         ensures
             t.wf(),
             t.tracking(),
+            forall|v: u32| #[trigger] t.taken_val(v) is None,
             t.trail_pos() == 0,
             t.at_view() == u32::MAX,
             t.pending() == Seq::<u32>::empty(),
@@ -437,6 +439,7 @@ impl<V> Table<V> {
     pub fn untracked() -> (t: Self)
         ensures
             t.wf(),
+            forall|v: u32| #[trigger] t.taken_val(v) is None,
             t.trail_pos() == 0,
             t.at_view() == u32::MAX,
             t.pending() == Seq::<u32>::empty(),
@@ -575,6 +578,7 @@ impl<V> Table<V> {
         ensures
             final(self).wf(),
             final(self).write_ensures(*old(self), var, Some(value)),
+            forall|v: u32| #[trigger] final(self).taken_val(v) == old(self).taken_val(v),
     {
         self.write(var, Some(value));
     }
@@ -591,7 +595,7 @@ impl<V> Table<V> {
             forall|v: u32, h: Trail| final(self).reading_at(v, h) == old(self).reading_at(v, h),
             final(self).pending() == old(self).pending(),
             final(self).tracking() == old(self).tracking(),
-            final(self).taken_val(0) == old(self).taken_val(0),
+            forall|v: u32| #[trigger] final(self).taken_val(v) == old(self).taken_val(v),
     {
         let ghost before = *self;
         self.epoch = self.epoch.wrapping_add(1);

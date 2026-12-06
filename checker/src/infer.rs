@@ -3996,7 +3996,8 @@ mod tests {
         inf.u.store.bind_ty(1, Rc::new(Ty::Int));
         let mark = inf.u.mark();
         inf.u.store.bind_ty(2, Rc::new(Ty::Bool));
-        inf.u.store.bind_ty(1, Rc::new(Ty::Str));
+        // The table can replace a binding, though the store never does: this reads one back.
+        inf.u.store.subst.insert(1, Rc::new(Ty::Str));
         inf.u.view(mark);
         assert_eq!(inf.u.resolve(&Ty::Var(1)), Ty::Int);
         assert_eq!(inf.u.resolve(&Ty::Var(2)), Ty::Var(2));
@@ -4203,6 +4204,9 @@ mod tests {
     /// graph.
     fn doubled(inf: &mut Inferer, depth: TypeVar) -> Ty {
         for var in 1..=depth {
+            if inf.u.store.bound_ty(&var).is_some() {
+                continue;
+            }
             let below = Ty::Var(var - 1);
             inf.u
                 .store

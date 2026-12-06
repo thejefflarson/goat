@@ -254,6 +254,15 @@ pub struct Store {
     pub receivers: Vec<u32>,
 }
 
+/// Stops unless the variable is unbound: a binding is never replaced.
+#[verifier::external_body]
+fn check_unbound(bound: bool)
+    ensures
+        !bound,
+{
+    assert!(!bound, "a bound variable is bound again");
+}
+
 /// The list without `x`.
 fn without(list: &[u32], x: u32) -> (r: Vec<u32>)
     ensures
@@ -358,6 +367,12 @@ impl Store {
         &&& self.row_kinds.wf()
         &&& self.subst.tracking()
         &&& self.row_subst.tracking()
+        &&& forall|v: u32| #![trigger self.subst.taken_val(v)]
+            self.subst.taken_val(v) is Some ==> self.subst.reading_at(v, u32::MAX)
+                == self.subst.taken_val(v)
+        &&& forall|v: u32| #![trigger self.row_subst.taken_val(v)]
+            self.row_subst.taken_val(v) is Some ==> self.row_subst.reading_at(v, u32::MAX)
+                == self.row_subst.taken_val(v)
         &&& self.lacks.wf()
         &&& self.self_defs.wf()
         &&& forall|v: u32| #![trigger self.self_defs.reading_at(v, u32::MAX)]
@@ -636,10 +651,12 @@ impl Store {
     pub fn bind_ty(&mut self, var: TypeVar, ty: Rc<Ty>)
         requires
             old(self).wf(),
+            old(self).now(),
             var < old(self).limit(),
             typ_below(typ_of(*ty), old(self).limit()),
         ensures
             final(self).wf(),
+            old(self).subst.reading_at(var, u32::MAX) is None,
             final(self).typ_at(var, u32::MAX) == Some(typ_of(*ty)),
             forall|v: u32, h: Trail|
                 h <= old(self).subst.trail_pos() || v != var ==> final(self).typ_at(v, h)
@@ -651,8 +668,21 @@ impl Store {
             final(self).lacks == old(self).lacks,
             final(self).now() == old(self).now(),
     {
+        let was_bound = self.subst.contains_key(&var);
+        proof {
+            self.subst.lemma_reading_is_at_view(var);
+        }
+        check_unbound(was_bound);
         self.subst.insert(var, ty);
         proof {
+            assert forall|v: u32| #![trigger self.subst.taken_val(v)]
+                self.subst.taken_val(v) is Some implies self.subst.reading_at(v, u32::MAX)
+                == self.subst.taken_val(v) by {
+                assert(self.subst.taken_val(v) == old(self).subst.taken_val(v));
+                if v == var {
+                    assert(old(self).subst.reading_at(var, u32::MAX) is None);
+                }
+            }
             assert forall|v: u32, h: Trail| #![trigger self.subst.reading_at(v, h)]
                 self.subst.reading_at(v, h) is Some implies v < self.limit() && self.ty_ok(
                 self.subst.reading_at(v, h),
@@ -669,10 +699,12 @@ impl Store {
     pub fn bind_row(&mut self, var: TypeVar, row: Rc<Row>)
         requires
             old(self).wf(),
+            old(self).now(),
             var < old(self).limit(),
             rw_below(rw_of(*row), old(self).limit()),
         ensures
             final(self).wf(),
+            old(self).row_subst.reading_at(var, u32::MAX) is None,
             final(self).row_at(var, u32::MAX) == Some(rw_of(*row)),
             forall|v: u32, h: Trail|
                 h <= old(self).row_subst.trail_pos() || v != var ==> final(self).row_at(v, h)
@@ -684,8 +716,21 @@ impl Store {
             final(self).lacks == old(self).lacks,
             final(self).now() == old(self).now(),
     {
+        let was_bound = self.row_subst.contains_key(&var);
+        proof {
+            self.row_subst.lemma_reading_is_at_view(var);
+        }
+        check_unbound(was_bound);
         self.row_subst.insert(var, row);
         proof {
+            assert forall|v: u32| #![trigger self.row_subst.taken_val(v)]
+                self.row_subst.taken_val(v) is Some implies self.row_subst.reading_at(v, u32::MAX)
+                == self.row_subst.taken_val(v) by {
+                assert(self.row_subst.taken_val(v) == old(self).row_subst.taken_val(v));
+                if v == var {
+                    assert(old(self).row_subst.reading_at(var, u32::MAX) is None);
+                }
+            }
             assert forall|v: u32, h: Trail| #![trigger self.row_subst.reading_at(v, h)]
                 self.row_subst.reading_at(v, h) is Some implies v < self.limit() && self.row_ok(
                 self.row_subst.reading_at(v, h),
