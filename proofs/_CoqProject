@@ -241,3 +241,7 @@ GoatLoops.v
 GoatLoopFree.v
 GoatLoopsDec.v
 GoatLoopsDecOk.v
+GoatLoopsTyping.v
+GoatLoopsTypingRen.v
+GoatLoopsTypingConv.v
+GoatLoopsStatement.v

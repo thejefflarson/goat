@@ -33,6 +33,9 @@ Require Import Goat.GoatCompleteQPoly.
 Require Import Goat.GoatCompleteQPlain.
 Require Import Goat.GoatCompleteQTyping.
 Require Import Goat.GoatCompleteQAnyHead.
+Require Import Goat.GoatLoopsTyping.
+Require Import Goat.GoatLoopsTypingConv.
+Require Import Goat.GoatLoopsStatement.
 
 Print Assumptions peg_deterministic.
 Print Assumptions parse_denotes_lc.
@@ -74,4 +77,7 @@ Print Assumptions infer_complete_core_poly.
 Print Assumptions infer_complete_records_poly.
 Print Assumptions infer_complete_typing_records.
 Print Assumptions infer_complete_typing_records_any.
+Print Assumptions ptyping_typing.
+Print Assumptions typing_ptyping.
+Print Assumptions statementA_loopfree.
 Print Assumptions parse_text_denotes_xid.

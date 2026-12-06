@@ -272,42 +272,150 @@ Definition succ (f : nat) (L : list nat) (s : st) (absent : positive) (i : posit
     | SHC _ => nil
     end) (shapes_of s (find f s i))).
 
+Inductive reached : Type := Reached | Unreached | OutOfFuel.
+
 (* Whether [start] reaches itself through one or more steps. *)
 Fixpoint reach (f : nat) (L : list nat) (s : st) (absent start : positive)
-  (stack : list positive) (seen : PM.t unit) : bool :=
+  (stack : list positive) (seen : PM.t unit) : reached :=
   match f with
-  | O => false
+  | O => match stack with nil => Unreached | _ => OutOfFuel end
   | S f' =>
       match stack with
-      | nil => false
+      | nil => Unreached
       | x :: rest =>
           let ns := succ f L s absent x in
-          if existsb (Pos.eqb start) ns then true else
+          if existsb (Pos.eqb start) ns then Reached else
           let fresh := filter (fun n => match PM.find n seen with Some _ => false | None => true end) ns in
           reach f' L s absent start (fresh ++ rest) (fold_left (fun m n => PM.add n tt m) fresh seen)
       end
   end.
 
+Definition is_reached (r : reached) : bool := match r with Reached => true | _ => false end.
+
 Definition fuel : nat := Nat.pow 2 20.
 
 Definition node_of (s : st) (A : gty) : positive := snd (iT A s).
 
+Definition loop_labels (E : geqs) : list nat :=
+  nodup Nat.eq_dec (concat (map (fun '(A, B) => ty_labels A ++ ty_labels B) (hard E)
+    ++ map (fun '(P, F, V) => ty_labels P ++ ty_labels F ++ ty_labels V) (held E))).
+
+(* The held triples whose presence the rule equations, closed in [s0], do not
+   make [Bool]. *)
+Definition live_held (E : geqs) (s0 : st) : list gheld :=
+  filter (fun '(P, _, _) =>
+    negb (Pos.eqb (find fuel s0 (node_of s0 P)) (find fuel s0 (node_of s0 gt_Bool)))) (held E).
+
+Definition live_eqs (live : list gheld) : list geq := map (fun '(_, F, V) => (F, V)) live.
+
+Definition reach_field (L : list nat) (s : st) (F : gty) : reached :=
+  let x := find fuel s (node_of s F) in
+  reach fuel L s (find fuel s (node_of s gt_Bool)) x [x] (PM.empty _).
+
 Definition loops_count (e : exp) : nat :=
   let E := cgen_prog e in
-  let L := nodup Nat.eq_dec (concat (map (fun '(A, B) => ty_labels A ++ ty_labels B) (hard E)
-             ++ map (fun '(P, F, V) => ty_labels P ++ ty_labels F ++ ty_labels V) (held E))) in
-  let s0 := closure fuel L (hard E) in
-  let is_live (h : gheld) :=
-    let '(P, _, _) := h in
-    negb (Pos.eqb (find fuel s0 (node_of s0 P)) (find fuel s0 (node_of s0 gt_Bool))) in
-  let live := filter is_live (held E) in
-  let s := closure fuel L (hard E ++ map (fun '(_, F, V) => (F, V)) live) in
-  let bool := find fuel s (node_of s gt_Bool) in
-  length (filter (fun '(_, F, _) =>
-    let x := find fuel s (node_of s F) in reach fuel L s bool x [x] (PM.empty _)) live).
+  let L := loop_labels E in
+  let live := live_held E (closure fuel L (hard E)) in
+  let s := closure fuel L (hard E ++ live_eqs live) in
+  length (filter (fun '(_, F, _) => is_reached (reach_field L s F)) live).
 
 Example loops_two_spreads : loops_count LoopExamples.two_spreads = 2.
 Proof. vm_compute. reflexivity. Qed.
 
 Example loops_poly_let : loops_count LoopExamples.poly_let = 0.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Whether [loops_count] ran out of fuel anywhere.  Each [_out] retraces one
+   fuelled function on the same states and is [true] when that function hit
+   fuel 0 at a point where more fuel would have changed its result; the
+   differential fails on such a program, since its count is then not the
+   closure the procedure means. *)
+
+Definition has_parent (s : st) (i : positive) : bool :=
+  match PM.find i (par s) with Some _ => true | None => false end.
+
+Fixpoint find_out (f : nat) (s : st) (i : positive) : bool :=
+  match f with
+  | O => has_parent s i
+  | S f' => match PM.find i (par s) with Some j => find_out f' s j | None => false end
+  end.
+
+Fixpoint entry_out (f : nat) (r : positive) (l : nat) (s : st) : bool :=
+  match PM.find r (ds s), f with
+  | Some DEmpty, O | Some (DExt _ _ _), O | Some (DMaybe _ _ _ _), O => true
+  | Some (DExt l' _ r'), S f' | Some (DMaybe l' _ _ r'), S f' =>
+      if Nat.eqb l l' then false else entry_out f' r' l s
+  | _, _ => false
+  end.
+
+Definition entries_out (f : nat) (L : list nat) (a b : positive) (s : st) : bool :=
+  snd (fold_left (fun '(s, o) l =>
+    let s1 := fst (entry f a l s) in
+    (fst (entry f b l s1), o || entry_out f a l s || entry_out f b l s1)) L (s, false)).
+
+Fixpoint run_out (f : nat) (L : list nat) (q : list (positive * positive)) (s : st) {struct f} : bool :=
+  match f, q with
+  | _, nil => false
+  | O, _ :: _ => true
+  | S f', (a, b) :: q' =>
+      find_out f s a || find_out f s b ||
+      let ra := find f s a in
+      let rb := find f s b in
+      if Pos.eqb ra rb then run_out f' L q' s else
+      let s1 := mkS (tr s) (ds s) (PM.add ra rb (par s)) (shp s) (nxt s) in
+      if is_row s a then
+        entries_out f L a b s1 || let (s2, ps) := entries f L a b s1 in run_out f' L (ps ++ q') s2
+      else
+        let (m, ps) := merge (shapes_of s ra) (shapes_of s rb) in
+        run_out f' L (ps ++ q') (mkS (tr s1) (ds s1) (par s1) (PM.add rb m (shp s1)) (nxt s1))
+  end.
+
+Definition found_out (f : nat) (s : st) : bool :=
+  existsb (fun '(i, _) => find_out f s i) (PM.elements (ds s)).
+
+(* Every [find] and [entry] on a node of [s] has enough fuel. *)
+Definition state_out (f : nat) (L : list nat) (s : st) : bool :=
+  found_out f s || existsb (fun '(i, _) => existsb (fun l => entry_out f i l s) L)
+    (PM.elements (ds s)).
+
+Fixpoint close_out (f g : nat) (L : list nat) (s : st) : bool :=
+  found_out f s ||
+  match congruent_pairs f s, g with
+  | nil, _ => false
+  | _ :: _, O => true
+  | ps, S g' => run_out f L ps s || close_out f g' L (run f L ps s)
+  end.
+
+Definition all_entries_out (f : nat) (L : list nat) (s : st) : bool :=
+  snd (fold_left (fun '(s, o) '(i, d) =>
+    match d with
+    | DTy _ => (s, o)
+    | _ => fold_left (fun '(s, o) l => (fst (entry f i l s), o || entry_out f i l s)) L (s, o)
+    end) (PM.elements (ds s)) (s, false)).
+
+Definition closure_out (f : nat) (L : list nat) (es : list geq) : bool :=
+  let (s1, ps) := intern_pairs es st0 in
+  let s2 := all_entries f L s1 in
+  all_entries_out f L s1 || run_out f L ps s2 || close_out f f L (run f L ps s2).
+
+Definition is_out (r : reached) : bool := match r with OutOfFuel => true | _ => false end.
+
+Definition loops_fuel_out (e : exp) : bool :=
+  let E := cgen_prog e in
+  let L := loop_labels E in
+  let s0 := closure fuel L (hard E) in
+  let live := live_held E s0 in
+  let s := closure fuel L (hard E ++ live_eqs live) in
+  closure_out fuel L (hard E) || state_out fuel L s0
+  || closure_out fuel L (hard E ++ live_eqs live) || state_out fuel L s
+  || existsb (fun '(_, F, _) => is_out (reach_field L s F)) live.
+
+Example fuel_two_spreads : loops_fuel_out LoopExamples.two_spreads = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example fuel_poly_let : loops_fuel_out LoopExamples.poly_let = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example fuel_short_closure :
+  let E := cgen_prog LoopExamples.two_spreads in closure_out 3 (loop_labels E) (hard E) = true.
 Proof. vm_compute. reflexivity. Qed.
