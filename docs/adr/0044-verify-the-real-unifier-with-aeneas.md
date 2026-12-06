@@ -900,3 +900,25 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   pruning linear but leaves the per-node walk quadratic on a long chain between two cycles.
   Neither is worth it while a binding holds a handful of held equations; revisit if a scale test
   shows `cut_cycles` in a profile.
+
+### Plan for A4c and A4d (decided, not built)
+
+- **A4c.** `reheld_ty` becomes `inst::reheld_ty(t, m, store, out)` over the renaming `Minted`
+  already holds (the checker's `mapping` is the same renaming: quantified variables zipped with
+  the fresh ones, a variable listed twice renamed to the second). Specification: a spec function
+  `rh_typ(m, t, n)` returns the renamed type, the next free id and the equations, threading the
+  counter in the order the checker mints: a `Maybe` entry's field first, then its method, then its
+  rest, then the entry's own field variable; the equation is `(label, pres', own, field', rest')`.
+  Proved: the result and the equations are `rh_typ`'s; the ids taken are consecutive from the
+  store's next id; the substitution, kinds and lacks tables are untouched; undoing the
+  replacement of each `own` by its equation's value gives `rn_typ(m, t)`. The span and the
+  `Copied::Instance` tag stay in the checker, which fills them in from the returned equations.
+  About the size of A1.
+- **A4d.** Not the whole of `decide_held`: its end is `keep_field_type`, which calls the
+  unverified `Unifier::unify` and reports errors, and `decide_absent`, which binds through the
+  checker. What can be proved is the narrow fact that discharges the quantified-presence clause
+  of `owed`: binding a presence variable to `ABSENT`, `PRESENT` or another variable never
+  un-closes a symbol whose scheme ends in that variable, because the type it ends in only shrinks
+  (`lemma_stable` with the binding classified by what it binds to). A verified `decide_absent`
+  wrapper states that and calls `bind_ty`; the `unify` call and the error reporting stay trusted
+  and go in the README table.
