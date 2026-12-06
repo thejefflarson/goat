@@ -3475,7 +3475,7 @@ impl Inferer {
             span: h.span,
             why: Forced::Cycle,
         });
-        self.u.store.bind_ty(h.pres, Rc::new(ABSENT));
+        envtrack::decide_absent(&mut self.u.store, h.pres);
     }
 
     /// `record` minus `labels`: the record must have each, and the result is

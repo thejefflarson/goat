@@ -16,11 +16,13 @@ use crate::plain::{bound, rbound};
 use crate::resolve::free_through;
 #[cfg(verus_keep_ghost)]
 use crate::resolve::{
-    bnd, lemma_fvr_congr, lemma_fvr_stable, lemma_stable, mono, nb, same_bindings, unhit,
+    bnd, decided, lemma_fvr_congr, lemma_fvr_stable, lemma_shrink, lemma_stable, mono, nb,
+    same_bindings, unhit,
 };
 use crate::store::Store;
-use crate::ty::Ty;
+use crate::ty::{Ty, TypeVar};
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use vstd::prelude::*;
 
 verus! {
@@ -527,13 +529,19 @@ pub open spec fn tracked_inv(store: &Store, tr: &EnvTracker) -> bool {
 }
 
 /// What the checker owes a sync beyond that: a symbol not marked open still has the scheme the
-/// last sync read, so the index lists it as it should; nothing a scheme quantifies has been
-/// bound since; and no binder variable a scheme's type looks up as free has been bound (none is,
+/// last sync read, so the index lists it as it should; a variable a scheme quantifies has been
+/// bound since only to a constant a presence is decided to (`decide_absent` does that, and the
+/// held equations' settling present is the same), which only shrinks what the scheme's type
+/// ends in; and no binder variable a scheme's type looks up as free has been bound (none is,
 /// while no type mentions a binder outside the recursive type that introduces it).
 pub open spec fn owed<E: Schemes>(store: &Store, env: &E, tr: &EnvTracker) -> bool {
     &&& forall|s: u32| !tr.open@.contains(s) ==> #[trigger] fresh(&tr.snap@, env, &tr.index, s)
     &&& forall|s: u32, x: u32|
-        env.has(s) && env.sq(s).contains(x) ==> !nb(&tr.snap@, store, x)
+        env.has(s) && env.sq(s).contains(x) && nb(&tr.snap@, store, x) ==> decided(
+            &tr.snap@,
+            store,
+            x,
+        )
     &&& forall|s: u32, k: nat, x: u32|
         env.has(s) && !short(&tr.snap@, env.sty(s), Set::empty(), k) && bnd(
             &tr.snap@,
@@ -634,25 +642,45 @@ proof fn lemma_tracked_consistent<E: Schemes>(store: &Store, env: &E, tr: &EnvTr
                     Set::empty(),
                     k,
                 );
-            assert(unhit(snap, store, set, bnd(snap, env.sty(s), Set::empty(), Set::empty(), k))) by {
-                assert forall|x: u32| nb(snap, store, x) implies !set.contains(x) && !bnd(
+            if set.subset_of(env.sq(s).to_set()) {
+                assert forall|x: u32| nb(snap, store, x) implies !bnd(
                     snap,
                     env.sty(s),
                     Set::empty(),
                     Set::empty(),
                     k,
-                ).contains(x) by {
-                    lemma_nb_pending(store, snap, x);
-                    if set.subset_of(env.sq(s).to_set()) {
-                        assert(!env.sq(s).contains(x));
-                    } else {
-                        assert(entry(set, env.sq(s)) == set);
-                        assert(!tr.index.vars_of(s).to_set().contains(x));
+                ).contains(x) && (set.contains(x) ==> decided(snap, store, x)) by {
+                    if set.contains(x) {
+                        assert(env.sq(s).contains(x));
                     }
                 }
+                lemma_shrink(snap, store, env.sty(s), Set::empty(), Set::empty(), k);
+                let shrunk = fvr(store, env.sty(s), Set::empty(), Set::empty(), (k + 1) as nat);
+                assert(reads_free(store, env.sty(s), shrunk));
+                assert(shrunk.subset_of(env.sq(s).to_set()));
+                assert(entry(shrunk, env.sq(s)) == Set::<u32>::empty());
+                assert(entry(set, env.sq(s)) == Set::<u32>::empty());
+            } else {
+                assert(unhit(snap, store, set, bnd(snap, env.sty(s), Set::empty(), Set::empty(), k))) by {
+                    assert forall|x: u32| nb(snap, store, x) implies !set.contains(x) && !bnd(
+                        snap,
+                        env.sty(s),
+                        Set::empty(),
+                        Set::empty(),
+                        k,
+                    ).contains(x) by {
+                        lemma_nb_pending(store, snap, x);
+                        if set.subset_of(env.sq(s).to_set()) {
+                            assert(!env.sq(s).contains(x));
+                        } else {
+                            assert(entry(set, env.sq(s)) == set);
+                            assert(!tr.index.vars_of(s).to_set().contains(x));
+                        }
+                    }
+                }
+                lemma_stable(snap, store, env.sty(s), Set::empty(), Set::empty(), k);
+                assert(reads_free(store, env.sty(s), set));
             }
-            lemma_stable(snap, store, env.sty(s), Set::empty(), Set::empty(), k);
-            assert(reads_free(store, env.sty(s), set));
         }
     }
 }
@@ -888,6 +916,47 @@ impl EnvTracker {
     }
 }
 
+/// Decides the presence variable `q` absent, which binds it to the constant that makes an entry
+/// absent and nothing else. The checker's held-equation sweep calls this when the equations on
+/// `q` can never hold together; which `q` it picks, and the unification that settles a presence
+/// present, stay outside. Nothing else is bound, and `q` is bound to a constant, so what a type
+/// ends in only shrinks (`lemma_shrink`).
+pub fn decide_absent(store: &mut Store, q: TypeVar)
+    requires
+        old(store).wf(),
+        old(store).now(),
+        q < old(store).limit(),
+    ensures
+        final(store).wf(),
+        final(store).now(),
+        bound(old(store), q) is None,
+        bound(final(store), q) == Some(Typ::Bool),
+        mono(old(store), final(store)),
+        forall|x: u32|
+            nb(old(store), final(store), x) ==> x == q && decided(old(store), final(store), x),
+{
+    let ghost s0 = *store;
+    store.bind_ty(q, Rc::new(Ty::Bool));
+    proof {
+        store.lemma_row_at_follows_row_subst(&s0);
+        s0.lemma_typ_at_some(q);
+        assert forall|v: u32| #![trigger bound(store, v)]
+            (bound(&s0, v) is Some ==> bound(store, v) == bound(&s0, v)) && (rbound(&s0, v) is Some
+                ==> rbound(store, v) == rbound(&s0, v)) by {
+            s0.lemma_typ_at_some(v);
+            if bound(&s0, v) is Some {
+                assert(v != q);
+            }
+        }
+        assert forall|x: u32| nb(&s0, store, x) implies x == q && decided(&s0, store, x) by {
+            if x != q {
+                assert(bound(store, x) == bound(&s0, x));
+            }
+            assert(rbound(store, x) == rbound(&s0, x));
+        }
+    }
+}
+
 } // verus!
 
 #[allow(clippy::derivable_impls)]
@@ -898,5 +967,46 @@ impl Default for EnvTracker {
             open: Vec::new(),
             snap: Ghost::assume_new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ty::{ABSENT, PLAIN, Row};
+    use crate::unifier::Unifier;
+    use std::sync::Arc;
+
+    #[test]
+    fn deciding_a_presence_absent_binds_it_to_the_absent_constant_and_nothing_else() {
+        let mut store = Store::new();
+        let q = store.take_id();
+        let other = store.take_id();
+        decide_absent(&mut store, q);
+        assert_eq!(store.bound_ty(&q).map(|t| (**t).clone()), Some(ABSENT));
+        assert!(store.bound_ty(&other).is_none());
+        assert!(store.bound_row(&q).is_none());
+    }
+
+    #[test]
+    fn a_type_that_ends_in_a_decided_presence_ends_in_less() {
+        let mut u = Unifier::default();
+        let q = u.fresh_id();
+        let field = u.fresh_id();
+        let rest = u.fresh_id();
+        let ty = Ty::Record(Row::Maybe {
+            label: "a".to_string(),
+            pres: q,
+            field: Arc::new(Ty::Var(field)),
+            method: Arc::new(PLAIN),
+            rest: Arc::new(Row::Var(rest)),
+        });
+        let mut before = BTreeSet::new();
+        u.resolve(&ty).free_vars(&mut before);
+        decide_absent(&mut u.store, q);
+        let mut after = BTreeSet::new();
+        u.resolve(&ty).free_vars(&mut after);
+        assert_eq!(before, BTreeSet::from([q, field, rest]));
+        assert_eq!(after, BTreeSet::from([rest]));
     }
 }

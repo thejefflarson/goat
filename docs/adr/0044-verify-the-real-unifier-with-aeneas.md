@@ -1126,3 +1126,26 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   a type looks up as free, outside the body that introduces the binder, where the substitution
   leaves them alone. `lemma_stable` asks only that none of those was bound since the snapshot.
   The set is empty for every type the checker builds.
+
+### As built, A4d (deciding a presence only shrinks what a type ends in)
+
+- **What was proved.** `resolve::lemma_shrink`: when every variable bound since a snapshot that a
+  type ends in is decided (`decided`: bound to `Unit` or `Bool`, the constants of `PRESENT` and
+  `ABSENT`, and no row binding), and no binder the type looks up as free is bound, the type is
+  still not cut short at one more level of depth, and what it ends in is a subset of what it ended
+  in. `lemma_tracked_consistent` uses it for a closed symbol (all it ends in is quantified): its
+  index entry lists nothing, so shrinking leaves the entry right. `owed`'s second clause is now "a
+  quantified variable bound since the last sync is decided", where it was "no quantified variable
+  is bound".
+- **`decide_absent`** (`envtrack.rs`, verified) binds a presence variable to `ABSENT` and proves
+  that nothing else is bound, so the clause holds of it. `Inferer::decide_absent` calls it in place
+  of the direct `bind_ty`.
+- **Not covered, and the reason.** The plan also listed binding a presence variable to *another
+  variable*. That is not a shrink: the type then ends in the other variable, which closes the
+  symbol only if the other variable is quantified too, and it can lengthen a chain of bindings
+  without a bound the store's `wf` gives (nothing in the store rules out a cycle of bindings). A
+  proof needs the unifier's occurs check as a store invariant or a rank on variables, which
+  belongs with verifying the unifier's presence unification into the engine (A6e). Until then
+  the clause trusts that `Unifier::unify`, in the held-equation sweep (`keep_field_type`) and in
+  the unification of two entries' presences, binds a quantified variable only to a constant.
+  The README's trust table says so.
