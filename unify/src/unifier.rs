@@ -415,8 +415,12 @@ pub fn heads_clash(a: &Ty, b: &Ty) -> bool {
             Ty::Str => Some(4),
             Ty::Func(..) => Some(5),
             Ty::Record(_) => Some(6),
+            Ty::Foreign(_) => Some(7),
             Ty::Var(_) | Ty::Variant(_) | Ty::Rec(..) => None,
         }
+    }
+    if let (Ty::Foreign(x), Ty::Foreign(y)) = (a, b) {
+        return x != y;
     }
     matches!((code(a), code(b)), (Some(x), Some(y)) if x != y)
 }
@@ -545,7 +549,7 @@ impl<'a> Extent<'a> {
                 };
                 size.over(below);
             }
-            Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => {}
+            Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => {}
         }
         self.within(size, depth)
     }
@@ -1531,6 +1535,7 @@ impl Unifier {
             | (Ty::Str, Ty::Str)
             | (Ty::Bool, Ty::Bool)
             | (Ty::Unit, Ty::Unit) => {}
+            (Ty::Foreign(x), Ty::Foreign(y)) if x == y => {}
             (Ty::Func(a_args, a_ret), Ty::Func(b_args, b_ret)) => {
                 if a_args.len() != b_args.len() {
                     let failure = UnifyFailure::Arity {

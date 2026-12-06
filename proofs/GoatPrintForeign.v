@@ -30,8 +30,8 @@ Definition host_decl_tree (x : string) (T : typ) : tree :=
 
 (* ---- the signature of a host type ---- *)
 
-Lemma host_ty_arrows_inv : forall T, host_ty T ->
-  exists P Ps R, T = arrows (P :: Ps) R /\ boundary P /\ Forall boundary Ps /\ boundary R.
+Lemma host_ty_arrows_inv : forall T, base_host_ty T ->
+  exists P Ps R, T = arrows (P :: Ps) R /\ base_boundary P /\ Forall base_boundary Ps /\ base_boundary R.
 Proof.
   intros T H. induction H as [P R HP HR | P R HP H IH].
   - exists P, [], R. exact (conj eq_refl (conj HP (conj (Forall_nil _) HR))).
@@ -40,10 +40,10 @@ Proof.
     exact (conj eq_refl (conj HP (conj (Forall_cons _ HP2 HPs) HR2))).
 Qed.
 
-Lemma boundary_not_arrow : forall R, boundary R -> sig_params R = [] /\ sig_result R = R.
+Lemma boundary_not_arrow : forall R, base_boundary R -> sig_params R = [] /\ sig_result R = R.
 Proof. intros R H. destruct R; try contradiction; split; reflexivity. Qed.
 
-Lemma sig_arrows : forall Ps R, boundary R ->
+Lemma sig_arrows : forall Ps R, base_boundary R ->
   sig_params (arrows Ps R) = Ps /\ sig_result (arrows Ps R) = R.
 Proof.
   intros Ps R HR. unfold arrows. induction Ps as [| P Ps IH]; simpl.
@@ -51,7 +51,7 @@ Proof.
   - destruct IH as [H1 H2]. rewrite H1, H2. split; reflexivity.
 Qed.
 
-Lemma boundary_word_typ : forall T, boundary T -> boundary_typ (boundary_word T) = Some T.
+Lemma boundary_word_typ : forall T, base_boundary T -> boundary_typ (boundary_word T) = Some T.
 Proof. intros T H. destruct T; try contradiction; reflexivity. Qed.
 
 (* ---- the text parses ---- *)
@@ -65,7 +65,7 @@ Proof.
   exact (text_fail ";" y r H).
 Qed.
 
-Lemma ty_parse : forall T r, boundary T ->
+Lemma ty_parse : forall T r, base_boundary T ->
   peg (E_rule R__type_expr) (TName (boundary_word T) :: r) (Ok [ty_tree T] r).
 Proof.
   intros T r H. destruct T; try contradiction; unfold ty_tree; simpl; pok nope.
@@ -74,7 +74,7 @@ Qed.
 Lemma comma_fail_rparen : forall r, peg (E_term (T_text ",")) (TSym ")" :: r) Fail.
 Proof. intros r. apply peg_term_fail. reflexivity. Qed.
 
-Lemma star_params : forall Ps r, Forall boundary Ps ->
+Lemma star_params : forall Ps r, Forall base_boundary Ps ->
   peg (E_star (E_seq (E_term (T_text ",")) (E_rule R__type_expr)))
       (flats (more_params Ps) ++ TSym ")" :: r)
       (Ok (more_params Ps) (TSym ")" :: r)).
@@ -90,7 +90,7 @@ Proof.
     + reflexivity.
 Qed.
 
-Lemma fn_tree_arrows : forall P Ps R, boundary R ->
+Lemma fn_tree_arrows : forall P Ps R, base_boundary R ->
   fn_tree (arrows (P :: Ps) R) =
   Node R_fn_type (sym "(" :: ty_tree P :: more_params Ps ++ [sym ")"; sym "->"; ty_tree R]).
 Proof.
@@ -98,7 +98,7 @@ Proof.
   destruct (sig_arrows (P :: Ps) R HR) as [E1 E2]. rewrite E1, E2. reflexivity.
 Qed.
 
-Lemma fn_parse : forall T r, host_ty T ->
+Lemma fn_parse : forall T r, base_host_ty T ->
   peg (E_rule R_fn_type) (flat (fn_tree T) ++ r) (Ok [fn_tree T] r).
 Proof.
   intros T r H.
@@ -127,7 +127,7 @@ Proof.
   - pcat.
 Qed.
 
-Lemma decl_foreign_parse : forall x T r, host_ty T -> NotSemi r ->
+Lemma decl_foreign_parse : forall x T r, base_host_ty T -> NotSemi r ->
   peg (E_rule R_declaration) (flat (host_decl_tree x T) ++ r) (Ok [host_decl_tree x T] r).
 Proof.
   intros x T r H Hr. unfold host_decl_tree, foreign_tree, string_name_tree.
@@ -135,7 +135,7 @@ Proof.
   pok ltac:(first [ exact (fn_parse T _ H) | exact (notsemi_fail _ Hr) ]).
 Qed.
 
-Lemma decl_foreign_semi_parse : forall x T r, host_ty T ->
+Lemma decl_foreign_semi_parse : forall x T r, base_host_ty T ->
   peg (E_rule R_declaration) (flat (host_decl_semi x T) ++ r) (Ok [host_decl_semi x T] r).
 Proof.
   intros x T r H. unfold host_decl_semi, foreign_tree, string_name_tree.
@@ -145,10 +145,10 @@ Qed.
 
 (* ---- the declaration denotes the entry ---- *)
 
-Lemma ty_den : forall `{TT : TagTable} tbl T, boundary T -> Den_ty tbl (ty_tree T) T.
+Lemma ty_den : forall `{TT : TagTable} tbl T, base_boundary T -> Den_ty tbl (ty_tree T) T.
 Proof. intros TT tbl T H. unfold ty_tree. apply DT_name. exact (boundary_word_typ T H). Qed.
 
-Lemma tail_den : forall `{TT : TagTable} tbl Ps R, Forall boundary Ps -> boundary R ->
+Lemma tail_den : forall `{TT : TagTable} tbl Ps R, Forall base_boundary Ps -> base_boundary R ->
   Den_fn_tail tbl (more_params Ps ++ [sym ")"; sym "->"; ty_tree R]) Ps R.
 Proof.
   intros TT tbl Ps R HPs HR. induction Ps as [| P Ps IH]; cbn [more_params app].
@@ -157,7 +157,7 @@ Proof.
     apply DFt_more; [ exact (ty_den tbl P H1) | exact (IH H2) ].
 Qed.
 
-Lemma foreign_den : forall `{TT : TagTable} tbl T, host_ty T ->
+Lemma foreign_den : forall `{TT : TagTable} tbl T, base_host_ty T ->
   exists fc, foreign_tree T = Node R_foreign_decl fc /\ Den_foreign tbl fc T.
 Proof.
   intros TT tbl T H.
@@ -172,7 +172,7 @@ Qed.
 (* T3 for a foreign declaration: the entry [T] is written as a declaration that
    parses back, and denotes [T] and the host constant that [T] types. *)
 Theorem print_foreign_roundtrip : forall `{TT : TagTable} var_of tbl x T r,
-  host_ty T -> NotSemi r ->
+  base_host_ty T -> NotSemi r ->
   peg (E_rule R_declaration) (flat (host_decl_tree x T) ++ r) (Ok [host_decl_tree x T] r)
   /\ Den_decl var_of tbl (host_decl_tree x T) x (e_fvar_f (var_of (host_name x)))
   /\ exists fc, foreign_tree T = Node R_foreign_decl fc /\ Den_foreign tbl fc T.

@@ -1817,7 +1817,7 @@ pub const OCCURS_DEPTH: u32 = 1_537;
 
 proof fn lemma_occ_free_const(s: &Store, g: Tgt, t: Typ)
     requires
-        t is Int || t is Float || t is Str || t is Bool || t is Unit || t is Rec,
+        t is Int || t is Float || t is Str || t is Bool || t is Unit || t is Foreign || t is Rec,
     ensures
         occ_free(s, g, t),
 {
@@ -2355,6 +2355,7 @@ pub open spec fn sat_b(sg: Subst, k: Sort, t: Typ, bv: Seq<u32>) -> bool
         Typ::Str => leaf_sat(k, Leaf::Str),
         Typ::Bool => leaf_sat(k, Leaf::Bool),
         Typ::Unit => leaf_sat(k, Leaf::Unit),
+        Typ::Foreign(_) => k == Sort::Any,
         Typ::Func(_, _) => k == Sort::Any,
         Typ::Record(r) => match k {
             Sort::Any => true,
@@ -4719,14 +4720,14 @@ proof fn lemma_bind_row_sound(s: &Store, s2: &Store, ra: Rw, rb: Rw, x: u32, h: 
 
 /// Whether the head is a constant: `Int`, `Float`, `Str`, `Bool` or `Unit`.
 pub open spec fn constant(t: Ty) -> bool {
-    matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit)
+    matches!(t, Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_))
 }
 
 fn is_leaf(t: &Ty) -> (r: bool)
     ensures
         r == (t is Var || constant(*t)),
 {
-    matches!(t, Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit)
+    matches!(t, Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_))
 }
 
 /// Makes two presences agree as `Unifier::unify_presence` does when neither reads as absent: a
@@ -5124,6 +5125,14 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
             Ty::Unit,
             Ty::Unit,
         ) => {
+            proof {
+                assert(typ_of(*a_ref) == typ_of(*b_ref));
+                lemma_sound_of_res_eq(&s0, ta, tb);
+                lemma_gives_of_sound(&s0, out.assumed(), ta, tb);
+            }
+            Run { clean: true, plain: true, refuted: false, unclaimed: false }
+        },
+        (Ty::Foreign(x), Ty::Foreign(y)) if x == y => {
             proof {
                 assert(typ_of(*a_ref) == typ_of(*b_ref));
                 lemma_sound_of_res_eq(&s0, ta, tb);
@@ -6188,7 +6197,7 @@ fn unify_absent<O: Outside>(
 /// row variable with no kinds and no lacks takes the other row, and anything else (a field
 /// of uncertain presence, two labels that differ, a closed end against an entry) is handed
 /// to `Unifier::unify_row` from that pair on.
-#[verifier::rlimit(100)]
+#[verifier::rlimit(500)]
 #[verifier::spinoff_prover]
 fn unify_rows<O: Outside>(
     s: &mut Store,
@@ -8897,6 +8906,14 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             Ty::Unit,
             Ty::Unit,
         ) => {
+            proof {
+                assert(typ_of(*p) == typ_of(*q));
+                lemma_sound_of_res_eq(&s0, tp, tq);
+                lemma_gives_of_sound(&s0, ea, typ_of(*a), typ_of(*b));
+            }
+            Run { clean: true, plain: true, refuted: false, unclaimed: false }
+        },
+        (Ty::Foreign(x), Ty::Foreign(y)) if x == y => {
             proof {
                 assert(typ_of(*p) == typ_of(*q));
                 lemma_sound_of_res_eq(&s0, tp, tq);

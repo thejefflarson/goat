@@ -412,6 +412,13 @@ The host (the turtle) provides tags of its own, like `Circle`, `Tick` and
 `KeyDown`. You use them as they are, and declaring one again is an error. The
 host's own families are the one place a program may handle only some of the tags.
 
+A host can also own a type of its own, such as an image. Its prelude names the
+type, `image = foreign type "canvas" "image"`, and writes it in the signatures
+of its functions. A value of that type is a handle: you get one from the host,
+pass it back, and nothing else. It is not a number, so you cannot add, compare,
+spread or look inside it, and a handle of one type never stands in for another.
+Naming `image` as a value is an error, because it names a type.
+
 ### Describing a value
 
 `describe(x)` turns a value of any type into a `Value`, a group of tags the

@@ -79,7 +79,7 @@ fn has_rec(ty: &Ty) -> bool {
         Ty::Rec(..) => true,
         Ty::Func(args, ret) => args.iter().any(has_rec) || has_rec(ret),
         Ty::Record(row) | Ty::Variant(row) => ground_fields(row).any(|(_, t)| has_rec(t)),
-        Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => false,
+        Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => false,
     }
 }
 
@@ -105,7 +105,7 @@ fn rename_binders(ty: &Ty, scope: &mut Vec<(TypeVar, TypeVar)>) -> Ty {
         ),
         Ty::Record(row) => Ty::Record(rename_row(row, scope)),
         Ty::Variant(row) => Ty::Variant(rename_row(row, scope)),
-        Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => ty.clone(),
+        Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => ty.clone(),
     }
 }
 
@@ -146,6 +146,7 @@ fn split(ty: &Ty) -> (Shape, Vec<Ty>) {
         fields.into_iter().unzip::<_, _, Vec<_>, Vec<_>>()
     };
     match ty {
+        Ty::Foreign(_) => unreachable!("lowering a foreign type is rejected before mono"),
         Ty::Int => (Shape::Int, Vec::new()),
         Ty::Float => (Shape::Float, Vec::new()),
         Ty::Str => (Shape::Str, Vec::new()),

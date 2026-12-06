@@ -48,6 +48,11 @@ pub enum Ty {
     /// because an unfolding puts the whole type at each mention of the binder,
     /// and a record of n methods mentions it 2n times.
     Rec(TypeVar, Arc<Ty>),
+    /// A type the host owns, written `foreign type "module" "name"`: a handle
+    /// into a host-side table. It is nominal: the string is `module.name`, two
+    /// foreign types unify only when those agree, and no other type is equal
+    /// to one. A program can neither build nor look inside one.
+    Foreign(String),
 }
 
 /// A row of record fields or variant tags. Either closed ([`Row::Empty`] tail), open on a row
@@ -254,7 +259,7 @@ impl Ty {
                 binder.hash(state);
                 body.fingerprint(state, depth);
             }
-            Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => {}
+            Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => {}
         }
     }
 
@@ -265,7 +270,7 @@ impl Ty {
             Ty::Var(v) => {
                 out.insert(*v);
             }
-            Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => {}
+            Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => {}
             Ty::Func(args, ret) => {
                 for a in args {
                     a.free_vars(out);
@@ -305,7 +310,9 @@ impl Ty {
             Ty::Func(..) => Some(self),
             Ty::Record(row) | Ty::Variant(row) => row.find_plain_func(),
             Ty::Rec(_, body) => body.find_plain_func(),
-            Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => None,
+            Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => {
+                None
+            }
         }
     }
 
@@ -315,7 +322,9 @@ impl Ty {
             Ty::Func(args, ret) => args.iter().chain(std::iter::once(&**ret)).collect(),
             Ty::Record(row) | Ty::Variant(row) => row.fields().collect(),
             Ty::Rec(_, body) => vec![body],
-            Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => Vec::new(),
+            Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => {
+                Vec::new()
+            }
         }
     }
 
@@ -328,7 +337,7 @@ impl Ty {
             }
             Ty::Record(row) | Ty::Variant(row) => row.fields().for_each(f),
             Ty::Rec(_, body) => f(body),
-            Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => {}
+            Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => {}
         }
     }
 
@@ -338,7 +347,9 @@ impl Ty {
             Ty::Record(row) => Ty::Record(row.map_fields(f)),
             Ty::Variant(row) => Ty::Variant(row.map_fields(f)),
             Ty::Rec(binder, body) => Ty::Rec(*binder, Arc::new(f(body))),
-            Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => self.clone(),
+            Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => {
+                self.clone()
+            }
         }
     }
 
@@ -817,6 +828,13 @@ impl fmt::Display for Ty {
     }
 }
 
+/// The name a program writes for the foreign type `module.name`.
+pub fn foreign_short(qualified: &str) -> &str {
+    qualified
+        .rsplit_once('.')
+        .map_or(qualified, |(_, name)| name)
+}
+
 impl fmt::Display for Shown<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let show = |ty| Shown {
@@ -839,6 +857,7 @@ impl fmt::Display for Shown<'_> {
             Ty::Str => write!(f, "String"),
             Ty::Bool => write!(f, "Bool"),
             Ty::Unit => write!(f, "Unit"),
+            Ty::Foreign(name) => write!(f, "{}", foreign_short(name)),
             Ty::Func(args, ret) => {
                 write!(f, "(")?;
                 for (i, a) in args.iter().enumerate() {

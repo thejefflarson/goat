@@ -489,14 +489,17 @@ impl Skip {
     }
 }
 
-fn boundary_sexp(boundary: Boundary) -> &'static str {
-    match boundary {
+/// A foreign type has no name in the corpus's core, so a program that uses one
+/// is left out.
+fn boundary_sexp(boundary: &Boundary) -> Option<&'static str> {
+    Some(match boundary {
         Boundary::Number => "float",
         Boundary::Int => "int",
         Boundary::Bool => "bool",
         Boundary::Unit => "unit",
         Boundary::Str => "str",
-    }
+        Boundary::Foreign(_) => return None,
+    })
 }
 
 fn bop_atom(op: BinOp) -> &'static str {
@@ -1025,12 +1028,12 @@ impl Reader<'_> {
             }
             ExprKind::Var { symbol, .. } => self.var(symbol),
             ExprKind::Foreign { params, ret, .. } => {
-                let mut ty = boundary_sexp(*ret).to_string();
+                let mut ty = boundary_sexp(ret)?.to_string();
                 if params.is_empty() {
                     ty = format!("(arr unit {ty})");
                 }
                 for param in params.iter().rev() {
-                    ty = format!("(arr {} {ty})", boundary_sexp(*param));
+                    ty = format!("(arr {} {ty})", boundary_sexp(param)?);
                 }
                 self.hosts.push(ty);
                 Some(Core::Host(self.hosts.len() - 1))
@@ -1179,6 +1182,7 @@ impl Canon<'_> {
             Ty::Str => out.push_str("String"),
             Ty::Unit => out.push_str("Unit"),
             Ty::Bool => out.push_str("Bool"),
+            Ty::Foreign(_) => return None,
             Ty::Var(v) => match self.binders.iter().rposition(|b| b == v) {
                 Some(depth) => write!(out, "m{depth}").unwrap(),
                 None => write!(out, "v{}", self.var(*v)).unwrap(),

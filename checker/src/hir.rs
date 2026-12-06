@@ -65,7 +65,7 @@ impl Builtin {
 }
 
 /// The types that may cross the host boundary of a `foreign` function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Boundary {
     /// `Number`: a `Float` on this target.
     Number,
@@ -73,6 +73,9 @@ pub enum Boundary {
     Bool,
     Unit,
     Str,
+    /// A type the host owns, as `module.name`: an `i32` handle into a table the
+    /// host keeps.
+    Foreign(String),
 }
 
 impl Boundary {

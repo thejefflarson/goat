@@ -534,12 +534,25 @@ Definition arms_wf (w : gdecl) (ars : arms) : Prop :=
 (* ================================================================== *)
 
 (* The types a host function takes and returns (the boundary types of ADR
-   0024): [Float] (Number), [Int], [Bool], [Unit] and [String].  A foreign
-   name is a context entry at a curried arrow over them, with no body and no
-   free variables. *)
+   0024): [Float] (Number), [Int], [Bool], [Unit] and [String], and a foreign
+   type.  A foreign type is nominal and opaque: the host owns its values, a
+   program can neither build nor inspect one.  It is modelled as a tag group of
+   one tag with no slots, [foreign_group w], at no parameters: nothing else
+   unifies with it, and the one value of it is the tag the host hands back,
+   which no program names.  A foreign name is a context entry at a curried
+   arrow over them, with no body and no free variables. *)
+Definition foreign_group (w : gdecl) : Prop := gtags w = [nil].
+
+Definition base_boundary (T : typ) : Prop :=
+  match T with
+  | typ_Int | typ_Float | typ_Bool | typ_Unit | typ_String => True
+  | _ => False
+  end.
+
 Definition boundary (T : typ) : Prop :=
   match T with
   | typ_Int | typ_Float | typ_Bool | typ_Unit | typ_String => True
+  | typ_Grp w typ_Unit => foreign_group w
   | _ => False
   end.
 
@@ -549,8 +562,26 @@ Inductive host_ty : typ -> Prop :=
 
 #[export] Hint Constructors host_ty : core.
 
-(* What the host may hand back at a type: a literal of a boundary type, and at
-   an arrow the constant function that returns one. *)
+(* The signatures over the base types alone, which have names in the source
+   the printer and the parser round-trip. *)
+Inductive base_host_ty : typ -> Prop :=
+ | bht_last : forall P R, base_boundary P -> base_boundary R -> base_host_ty (typ_Arrow P R)
+ | bht_more : forall P R, base_boundary P -> base_host_ty R -> base_host_ty (typ_Arrow P R).
+
+#[export] Hint Constructors base_host_ty : core.
+
+Lemma base_boundary_boundary : forall T, base_boundary T -> boundary T.
+Proof. intros T H. destruct T; simpl in H; try contradiction; exact I. Qed.
+
+Lemma base_host_ty_host_ty : forall T, base_host_ty T -> host_ty T.
+Proof.
+  intros T H. induction H; [ apply ht_last | apply ht_more ];
+    auto using base_boundary_boundary.
+Qed.
+
+(* What the host may hand back at a type: a literal of a boundary type, the
+   tag of a foreign type, and at an arrow the constant function that returns
+   one. *)
 Inductive host_val : typ -> exp -> Prop :=
  | hr_int : forall n, host_val typ_Int (e_num n)
  | hr_float : forall d, host_val typ_Float (e_dec d)
@@ -558,6 +589,7 @@ Inductive host_val : typ -> exp -> Prop :=
  | hr_false : host_val typ_Bool e_false
  | hr_unit : host_val typ_Unit e_unit
  | hr_str : forall q, host_val typ_String (e_str q)
+ | hr_foreign : forall w, foreign_group w -> host_val (typ_Grp w typ_Unit) (e_con w 0 e_unit)
  | hr_fun : forall P R w, host_val R w -> host_val (typ_Arrow P R) (e_abs w).
 
 #[export] Hint Constructors host_val : core.
