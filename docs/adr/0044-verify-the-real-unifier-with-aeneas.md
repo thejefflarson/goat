@@ -892,3 +892,11 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   the `BTreeMap` pruning loop; the equations it cuts and their order (ascending) are unchanged.
 - **Cost.** A chain of `n` equations needs about `n` passes (a pass peels the tail, and the
   head of the next pass), so the worst case stays quadratic as before; real bindings hold a handful.
+- **Follow-up (not done): linear time.** A strongly-connected-components pass (Tarjan or
+  Kosaraju) would make `cyclic` linear in nodes plus edges. The proof is the cost: Tarjan's
+  low-link invariant and Kosaraju's finishing-order argument each need the same
+  marked-set-and-stack machinery as `reaches` plus an argument about components, several times
+  the size of A4a and A4b together. Peeling with a worklist and degree counts would make the
+  pruning linear but leaves the per-node walk quadratic on a long chain between two cycles.
+  Neither is worth it while a binding holds a handful of held equations; revisit if a scale test
+  shows `cut_cycles` in a profile.
