@@ -3914,29 +3914,6 @@ fn has_open_entry(ty: &Ty, vars: &BTreeSet<TypeVar>) -> bool {
     }
 }
 
-/// A bare unifier for timing harnesses: the checker's own `unify_ty`, with no
-/// program around it.
-#[doc(hidden)]
-pub struct UnifyHarness(Inferer);
-
-#[doc(hidden)]
-impl UnifyHarness {
-    /// `first_free` must exceed every type variable id the caller will use.
-    pub fn new(first_free: TypeVar) -> UnifyHarness {
-        let mut inf = Inferer::default();
-        inf.u.store.skip_ids_to(first_free);
-        UnifyHarness(inf)
-    }
-
-    pub fn unify(&mut self, a: &Ty, b: &Ty) {
-        self.0.unify(a, b, Span::new(0, 0));
-    }
-
-    pub fn error_count(&self) -> usize {
-        self.0.errors.len()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
