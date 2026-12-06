@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod budget;
+pub mod cycles;
 pub mod inst;
 pub mod kinds;
 pub mod plain;

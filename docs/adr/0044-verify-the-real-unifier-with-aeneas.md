@@ -863,3 +863,19 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   instantiation follow): the ascending order is the set's, not proved here.
 - **Trusted.** `add` (`external_body`: `BTreeSet::insert` adds the element), the checker's
   `Withheld` implementation.
+
+### As built, A4a (held equations: reachability for the cycle cut)
+
+- **Plan for A4.** Held equations (`hold`, `reheld_ty`, `decide_held`, `cut_cycles`, `decide_clashing`)
+  move in slices: (a) the graph walk of `cut_cycles`; (b) the pruning that precedes it, proved to
+  keep every node on a cycle; (c) the equations as data in `unify` (`Held`, `hold`, `reheld_ty` as
+  a renaming that gives each reopened presence its own field, proved like `instantiate`);
+  (d) `decide_held` and the clash grouping, which discharge the quantified-presence-variable clause
+  of `owed` (a decided presence only shrinks what a type ends in).
+- **What moved.** `unify/src/cycles.rs`, inside `verus!`: `reaches(g, from, to)` over adjacency rows
+  is proved equal to `reachable` (a walk of one step or more), with a marked-set loop whose
+  termination is the number of marked nodes, then the stack length. `cut_cycles` in
+  `checker/src/infer.rs` builds the rows from its pruned edges and calls it; the old
+  `Inferer::reaches` is gone. Nothing else changed, so diagnostics are byte-identical.
+- **Trusted.** Nothing new: the caller passes rows whose entries are indices below the row count
+  (`closed`, a precondition checked by construction) and fewer than `u32::MAX` rows (asserted).

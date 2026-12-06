@@ -41,6 +41,7 @@ use crate::ty::{
 };
 use crate::vocab::{Vocab, list};
 use goat_unify::budget::MAX_UNFOLDED_DEPTH;
+use goat_unify::cycles;
 use goat_unify::inst;
 use goat_unify::quantify::{self, Withheld};
 use goat_unify::unifier::{
@@ -3550,10 +3551,15 @@ impl Inferer {
                 out.retain(|to| alive.contains(to));
             }
         }
+        assert!(free.len() < u32::MAX as usize);
+        let mut rows: Vec<Vec<u32>> = vec![Vec::new(); free.len()];
+        for (&at, out) in &edges {
+            rows[at] = out.iter().map(|&to| to as u32).collect();
+        }
         let cyclic: Vec<usize> = edges
             .keys()
             .copied()
-            .filter(|&at| Self::reaches(&edges, at, at))
+            .filter(|&at| cycles::reaches(&rows, at as u32, at as u32))
             .collect();
         for at in cyclic {
             let h = &free[at];
@@ -3562,22 +3568,6 @@ impl Inferer {
             }
             self.decide_absent(h);
         }
-    }
-
-    fn reaches(edges: &BTreeMap<usize, BTreeSet<usize>>, from: usize, to: usize) -> bool {
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![from];
-        while let Some(at) = stack.pop() {
-            for &next in edges.get(&at).into_iter().flatten() {
-                if next == to {
-                    return true;
-                }
-                if seen.insert(next) {
-                    stack.push(next);
-                }
-            }
-        }
-        false
     }
 
     /// The equations whose field variable `ty` mentions, outside the entries
