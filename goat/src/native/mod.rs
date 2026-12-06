@@ -442,7 +442,7 @@ fn link<H: Host + 'static>(
     linker
         .func_wrap(
             "goat",
-            "print_number",
+            "print-number",
             |mut caller: Caller<'_, State<H>>, x: f64| {
                 caller
                     .data_mut()
@@ -454,7 +454,7 @@ fn link<H: Host + 'static>(
     linker
         .func_wrap(
             "goat",
-            "print_bool",
+            "print-bool",
             |mut caller: Caller<'_, State<H>>, b: i32| {
                 caller
                     .data_mut()
@@ -466,7 +466,7 @@ fn link<H: Host + 'static>(
     linker
         .func_wrap(
             "goat",
-            "print_int",
+            "print-int",
             |mut caller: Caller<'_, State<H>>, n: i64| {
                 caller.data_mut().output.write_line(&n.to_string());
             },
@@ -475,7 +475,7 @@ fn link<H: Host + 'static>(
     linker
         .func_wrap(
             "goat",
-            "print_string",
+            "print-string",
             |mut caller: Caller<'_, State<H>>, ptr: i32| -> wasmtime::Result<()> {
                 let text = read_string(&mut caller, ptr)?;
                 caller.data_mut().output.write_line(&text);
@@ -486,7 +486,7 @@ fn link<H: Host + 'static>(
     linker
         .func_wrap(
             "goat",
-            "write_number",
+            "write-number",
             |mut caller: Caller<'_, State<H>>, x: f64| {
                 caller
                     .data_mut()
@@ -499,7 +499,7 @@ fn link<H: Host + 'static>(
     linker
         .func_wrap(
             "goat",
-            "write_int",
+            "write-int",
             |mut caller: Caller<'_, State<H>>, n: i64| {
                 caller.data_mut().output.line.push_str(&n.to_string());
             },
@@ -508,7 +508,7 @@ fn link<H: Host + 'static>(
     linker
         .func_wrap(
             "goat",
-            "write_string",
+            "write-string",
             |mut caller: Caller<'_, State<H>>, ptr: i32| -> wasmtime::Result<()> {
                 let text = read_string(&mut caller, ptr)?;
                 caller.data_mut().output.line.push_str(&text);
@@ -517,7 +517,7 @@ fn link<H: Host + 'static>(
         )
         .map_err(|e| e.to_string())?;
     linker
-        .func_wrap("goat", "write_end", |mut caller: Caller<'_, State<H>>| {
+        .func_wrap("goat", "write-end", |mut caller: Caller<'_, State<H>>| {
             caller.data_mut().output.finish();
         })
         .map_err(|e| e.to_string())?;

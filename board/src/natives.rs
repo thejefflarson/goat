@@ -188,14 +188,14 @@ unsafe extern "C" fn serial_print(env: ExecEnv, args: *mut u64) {
 
 /// The implementations, in the order of [`TABLE`].
 static IMPLS: [(&CStr, RawNative); TABLE.len()] = [
-    (c"print_number", print_number),
-    (c"print_bool", print_bool),
-    (c"print_int", print_int),
-    (c"print_string", print_string),
-    (c"write_number", write_number_native),
-    (c"write_int", write_int),
-    (c"write_string", write_string),
-    (c"write_end", write_end),
+    (c"print-number", print_number),
+    (c"print-bool", print_bool),
+    (c"print-int", print_int),
+    (c"print-string", print_string),
+    (c"write-number", write_number_native),
+    (c"write-int", write_int),
+    (c"write-string", write_string),
+    (c"write-end", write_end),
     (c"trap", trap),
     (c"write", gpio_write),
     (c"delay", timer_delay),

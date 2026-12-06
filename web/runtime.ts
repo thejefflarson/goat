@@ -2,8 +2,8 @@
 //
 // Contract with the compiler (docs/mir.md; mirrored by cli/src/lib.rs and
 // cli/src/turtle.rs, which are the reference semantics):
-//   imports  goat.{print_number,print_bool,print_int,print_string,write_number,write_string,write_end,write_int,trap}
-//            turtle.{forward,back,left,right,pen_up,pen_down,color}
+//   imports  goat.{print-number,print-bool,print-int,print-string,write-number,write-string,write-end,write-int,trap}
+//            turtle.{forward,back,left,right,pen-up,pen-down,color}
 //   exports  memory, goat_entry() -> (), goat_live_allocs() -> u32 (optional)
 //   string   at object pointer p: byte length is a u32 LE at p+8, UTF-8 bytes at p+12
 // Turtle calls only record commands, so the program runs to completion without
@@ -54,14 +54,14 @@ export interface GoatExports {
 
 export interface HostImports {
   goat: {
-    print_number(x: number): void;
-    print_bool(b: number): void;
-    print_int(n: bigint): void;
-    print_string(ptr: number): void;
-    write_number(x: number): void;
-    write_string(ptr: number): void;
-    write_end(): void;
-    write_int(n: bigint): void;
+    "print-number"(x: number): void;
+    "print-bool"(b: number): void;
+    "print-int"(n: bigint): void;
+    "print-string"(ptr: number): void;
+    "write-number"(x: number): void;
+    "write-string"(ptr: number): void;
+    "write-end"(): void;
+    "write-int"(n: bigint): void;
     trap(ptr: number): void;
   };
   turtle: {
@@ -69,8 +69,8 @@ export interface HostImports {
     back(x: number): void;
     left(x: number): void;
     right(x: number): void;
-    pen_up(): void;
-    pen_down(): void;
+    "pen-up"(): void;
+    "pen-down"(): void;
     color(ptr: number): void;
   };
 }
@@ -149,18 +149,18 @@ export function createHost(memory: () => WebAssembly.Memory): Host {
   const move = (kind: "forward" | "back" | "left" | "right") => (x: number) => record({ kind, value: finite(kind, x) });
   const imports: HostImports = {
     goat: {
-      print_number: (x: number) => say(formatNumber(x)),
-      print_bool: (b: number) => say(b !== 0 ? "true" : "false"),
-      print_int: (n: bigint) => say(n.toString()),
-      print_string: (ptr: number) => say(readString(memory(), ptr)),
-      write_number: (x: number) => {
+      "print-number": (x: number) => say(formatNumber(x)),
+      "print-bool": (b: number) => say(b !== 0 ? "true" : "false"),
+      "print-int": (n: bigint) => say(n.toString()),
+      "print-string": (ptr: number) => say(readString(memory(), ptr)),
+      "write-number": (x: number) => {
         line += formatNumber(x);
       },
-      write_string: (ptr: number) => {
+      "write-string": (ptr: number) => {
         line += readString(memory(), ptr);
       },
-      write_end: finish,
-      write_int: (n: bigint) => {
+      "write-end": finish,
+      "write-int": (n: bigint) => {
         line += n.toString();
       },
       trap: (ptr: number) => {
@@ -172,8 +172,8 @@ export function createHost(memory: () => WebAssembly.Memory): Host {
       back: move("back"),
       left: move("left"),
       right: move("right"),
-      pen_up: () => record({ kind: "pen_up" }),
-      pen_down: () => record({ kind: "pen_down" }),
+      "pen-up": () => record({ kind: "pen_up" }),
+      "pen-down": () => record({ kind: "pen_down" }),
       color: (ptr: number) => {
         record({ kind: "color", value: checkColor(readString(memory(), ptr)) });
       },

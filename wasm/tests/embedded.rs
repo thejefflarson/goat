@@ -34,7 +34,7 @@ fn an_int_is_an_i32_that_prints_through_an_i64() {
     assert!(text.contains("i32.const 1"), "{text}");
     assert!(!text.contains("f64.convert_i32_s"), "{text}");
     assert!(!text.contains("i64.const 1"), "{text}");
-    assert!(text.contains("print_int\" (func (;2;)"), "{text}");
+    assert!(text.contains("print-int\" (func (;2;)"), "{text}");
 }
 
 #[test]

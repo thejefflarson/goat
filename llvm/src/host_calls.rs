@@ -126,7 +126,7 @@ impl FuncLower<'_, '_> {
             expect(&value, *want)?;
             values.push(value);
         }
-        let entry = format!("{}_{}", foreign.module, foreign.name);
+        let entry = format!("{}_{}", foreign.module, foreign.name.replace('-', "_"));
         let vocabulary = VOCABULARY_MODULES.contains(&foreign.module.as_str())
             && foreign.ret == MTy::Unit
             && foreign
