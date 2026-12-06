@@ -202,8 +202,10 @@ impl EmbeddedLimits {
     pub const C6: EmbeddedLimits = Self::in_pages(4, 1024);
     /// ESP32-C3: the same 4-page arena as the C6.
     pub const C3: EmbeddedLimits = Self::in_pages(4, 1024);
-    /// RP2040: 264 KB of SRAM leaves room for one 64 KiB page.
-    pub const RP2040: EmbeddedLimits = Self::in_pages(1, 256);
+    /// RP2040: measured on a Feather, WAMR with one 64 KiB page peaks at
+    /// 70536 bytes of pool, so a second page brings the pool to about 136 KB
+    /// of the 256 KiB bank.
+    pub const RP2040: EmbeddedLimits = Self::in_pages(2, 256);
 }
 
 impl Default for EmbeddedLimits {

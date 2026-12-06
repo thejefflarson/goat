@@ -101,5 +101,6 @@ matches the oracle. No function-splitting pass is built.
 - The interpreter and the desktop profile have no budget: only compiled embedded wasm
   traps, so the interp==wasm oracle asserts only that a program which exceeds a budget
   traps, with the message.
-- The defaults (256 KiB, depth 1024) are placeholders until a board sets them. They are
+- The RP2040 preset is measured on a board (ADR 0029, 2026-12-05 amendment); the other
+  defaults (256 KiB, depth 1024) are placeholders until their boards set them. They are
   fields of `EmbeddedLimits`, so a CLI flag or per-board config can supply real ones.
