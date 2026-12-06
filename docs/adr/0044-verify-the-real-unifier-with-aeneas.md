@@ -1070,3 +1070,17 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   what its record ends in (`sel_part`, the same reading as the environment's). It is not done
   on the same two conditions as a sync, and generalizing panics there, as resolving did.
 - What `Withheld` still trusts of `Unquantifiable`: the memo of its answers.
+
+### As built, A6a (a group as a type)
+
+- `inst::instantiate_group` (verified) is `Group::instantiate_with`: the group's tags as a
+  closed variant, each payload renamed so that `Group::SELF` becomes the binder and the
+  `i`th parameter placeholder becomes `args[i]` (`rename_ty`, as for a scheme), every method
+  flag plain, closed over the binder when the group is recursive. `group_typ` is the
+  specification: `Rec(binder, Variant(row))` or `Variant(row)` with the row built entry by
+  entry from the tags in order.
+- Why a slice of the group work: the group's instance is the same renaming as a scheme's, and
+  the checker builds one at each use of a tag and at each recursive-group member, so the first
+  thing the recursive-group slices need is that it is a renaming of a closed row. Group
+  naming, the readable-groups printer and the member bookkeeping of `generalize_members` stay
+  outside; moving them is the rest of A6.

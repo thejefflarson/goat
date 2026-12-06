@@ -298,6 +298,102 @@ pub fn rename_row(r: &Row, m: &Table<u32>) -> (res: Row)
     }
 }
 
+/// The closed row of the tags from `i` on, each payload renamed by `m`, every flag plain.
+pub open spec fn group_row(m: &Table<u32>, tags: Seq<(String, Ty)>, i: nat) -> Rw
+    decreases tags.len() - i,
+{
+    if i >= tags.len() {
+        Rw::Empty
+    } else {
+        Rw::Ext(
+            tags[i as int].0@,
+            Box::new(rn_typ(m, typ_of(tags[i as int].1))),
+            Box::new(Typ::Str),
+            Box::new(group_row(m, tags, (i + 1) as nat)),
+        )
+    }
+}
+
+/// The type of a group: its tags as a closed variant, closed over `binder` when it is recursive.
+pub open spec fn group_typ(m: &Table<u32>, tags: Seq<(String, Ty)>, recursive: bool, binder: u32) -> Typ {
+    let body = Typ::Variant(group_row(m, tags, 0));
+    if recursive {
+        Typ::Rec(binder, Box::new(body))
+    } else {
+        body
+    }
+}
+
+#[verifier::external_body]
+fn plain_flag() -> (t: Ty)
+    ensures
+        typ_of(t) == Typ::Str,
+{
+    Ty::Str
+}
+
+#[verifier::external_body]
+fn no_origin() -> (o: Origin) {
+    Origin::default()
+}
+
+/// The group with `tags` as a type: `self_var` stands for the group in its payloads and
+/// `params[i]` for its `i`th parameter; they are replaced by `binder` and `args[i]`.
+pub fn instantiate_group(
+    tags: &[(String, Ty)],
+    recursive: bool,
+    binder: TypeVar,
+    self_var: TypeVar,
+    params: &[TypeVar],
+    args: &[TypeVar],
+) -> (r: (Ty, Table<u32>))
+    requires
+        params@.len() == args@.len(),
+    ensures
+        r.1.wf(),
+        typ_of(r.0) == group_typ(&r.1, tags@, recursive, binder),
+{
+    let mut m: Table<u32> = Table::untracked();
+    m.insert(self_var, binder);
+    let mut k: usize = 0;
+    while k < params.len()
+        invariant
+            k <= params@.len(),
+            params@.len() == args@.len(),
+            m.wf(),
+        decreases params.len() - k,
+    {
+        m.insert(params[k], args[k]);
+        k += 1;
+    }
+    let mut row = empty_row();
+    let mut i: usize = tags.len();
+    proof {
+        reveal_with_fuel(group_row, 2);
+    }
+    while i > 0
+        invariant
+            i <= tags@.len(),
+            m.wf(),
+            rw_of(row) == group_row(&m, tags@, i as nat),
+        decreases i,
+    {
+        i -= 1;
+        let payload = rename_ty(&tags[i].1, &m);
+        row = extend_row(&tags[i].0, payload, plain_flag(), &no_origin(), row);
+        proof {
+            reveal_with_fuel(group_row, 2);
+        }
+    }
+    let variant = variant_ty(row);
+    let ty = if recursive {
+        rec_ty(binder, variant)
+    } else {
+        variant
+    };
+    (ty, m)
+}
+
 /// The fresh variables for a scheme's quantified variables, and the renaming they stand for.
 pub struct Minted {
     /// Each quantified variable's newest fresh variable.
@@ -1043,6 +1139,46 @@ mod tests {
         };
         assert_eq!(store.kinds_of(&a), Some(Kinds::of(Kind::Numeric)));
         assert!(store.is_unkinded(&b));
+    }
+
+    #[test]
+    fn a_recursive_group_is_its_tags_closed_over_the_binder_with_parameters_replaced() {
+        let group = crate::ty::Group {
+            name: "List".to_string(),
+            tags: vec![
+                ("Nil".to_string(), Ty::Unit),
+                (
+                    "Cons".to_string(),
+                    Ty::Record(entry(
+                        "0",
+                        Ty::Var(crate::ty::Group::param(0)),
+                        entry_row("1", Ty::Var(crate::ty::Group::SELF)),
+                    )),
+                ),
+            ],
+            recursive: true,
+            params: 1,
+        };
+        let got = group.instantiate_with(40, &[41]);
+        let expected = Ty::Rec(
+            40,
+            Arc::new(Ty::Variant(entry(
+                "Nil",
+                Ty::Unit,
+                entry_row(
+                    "Cons",
+                    Ty::Record(entry("0", Ty::Var(41), entry_row("1", Ty::Var(40)))),
+                ),
+            ))),
+        );
+        assert_eq!(got, expected);
+        let mut plain = group;
+        plain.recursive = false;
+        assert!(matches!(plain.instantiate_with(40, &[41]), Ty::Variant(_)));
+    }
+
+    fn entry_row(label: &str, field: Ty) -> Row {
+        entry(label, field, Row::Empty)
     }
 
     #[test]
