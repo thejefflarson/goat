@@ -64,7 +64,8 @@ wrong state unrepresentable *before* you reach for a comment.
   regardless, so an in-repo worktree loses nothing and keeps the tree self-
   contained.
 - **Local Rocq toolchain.** The opam root for building the `proofs/` development
-  lives at `/coq-toolchain/` (gitignored — it is ~1 GB and must never be
+  lives at `coq-toolchain/` in the main checkout's root, i.e.
+  `/Users/jeff/dev/goat/coq-toolchain` (gitignored — it is ~1 GB and must never be
   committed). An opam root records absolute paths and breaks when moved, so a
   fresh root is **rebuilt in place** at that path, never relocated from
   elsewhere. The switch is `rocq-9`: OCaml 4.14.2, `opam install coq.9.1.1
@@ -75,7 +76,15 @@ wrong state unrepresentable *before* you reach for a comment.
   9.2 and 9.3 do not work yet: metalib's `CoqListFacts.v` fails to compile on
   them. CI runs the same switch on the self-hosted runner image
   (`.github/workflows/coq.yml`), so nothing in the repo depends on this local
-  toolchain; it is a convenience for running `make -C proofs ci` locally.
+  toolchain; it is a convenience for running `make -C proofs ci` locally. Set
+  `OPAMROOT` to that directory when it is not the default.
+- **Compiled-proof cache.** `make -C proofs coq` (so `ci`) restores each
+  unchanged file's `.vo` from `.coq-cache/` at the main checkout's root
+  (gitignored; shared by every worktree) before compiling and saves new ones
+  after, so a fresh worktree does not rebuild from scratch. Keys hash a file,
+  its transitive `Require`s and the Rocq version. `COQ_CACHE=0` turns it off;
+  `proofs/cache.sh status|prune` manage it (`proofs/README.md`, "Compiled-proof
+  cache").
 - **Local Verus toolchain.** A prebuilt Verus release (with its bundled Z3) and
   the rustc it links against are pinned, with per-platform sha256, in
   `proofs/verus/PINS`. `proofs/verus/install.sh` installs them into

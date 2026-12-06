@@ -39,17 +39,17 @@ fn instantiate_poisoning(program: &Program, memory_limit: usize, poison_freed: b
     linker
         .func_wrap(
             "goat",
-            "print_number",
+            "print-number",
             |mut c: wasmtime::Caller<'_, State>, x: f64| {
                 c.data_mut().printed.push(goat::format_number(x));
             },
         )
         .unwrap();
-    linker.func_wrap("goat", "print_bool", |_: i32| {}).unwrap();
+    linker.func_wrap("goat", "print-bool", |_: i32| {}).unwrap();
     linker
         .func_wrap(
             "goat",
-            "print_int",
+            "print-int",
             |mut c: wasmtime::Caller<'_, State>, n: i64| {
                 c.data_mut().printed.push(n.to_string());
             },

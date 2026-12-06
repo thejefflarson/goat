@@ -167,9 +167,9 @@ fn trap_in_value_position_validates() {
 fn module_shape() {
     let text = wat(&arithmetic());
     for expected in [
-        "(import \"goat\" \"print_number\" (func (;0;) (type 0) (param f64)))",
-        "(import \"goat\" \"print_bool\" (func (;1;) (type 1) (param i32)))",
-        "(import \"goat\" \"print_int\" (func (;2;)",
+        "(import \"goat\" \"print-number\" (func (;0;) (type 0) (param f64)))",
+        "(import \"goat\" \"print-bool\" (func (;1;) (type 1) (param i32)))",
+        "(import \"goat\" \"print-int\" (func (;2;)",
         "(memory (;0;) 1)",
         "(global (;0;) (mut i32) i32.const 232)",
         "(global (;1;) (mut i32) i32.const 0)",
@@ -617,12 +617,12 @@ fn string_literals_are_immortal_objects_in_the_data_segment() {
 fn print_string_is_imported_only_for_a_string_root() {
     let with = wat(&string_root());
     assert!(
-        with.contains("(import \"goat\" \"print_string\" (func (;3;) (type 1) (param i32)))"),
+        with.contains("(import \"goat\" \"print-string\" (func (;3;) (type 1) (param i32)))"),
         "{with}"
     );
     assert!(with.contains("call 3"), "{with}");
     for other in [arithmetic(), point_sum(), apply_double()] {
-        assert!(!wat(&other).contains("print_string"));
+        assert!(!wat(&other).contains("print-string"));
     }
 }
 
@@ -697,7 +697,7 @@ fn mono_string_programs_emit_valid_modules() {
         "pick = program(b) do if b then \"hi\" else \"yo\" done done  pick(true)",
     ] {
         let text = wat(&mono_program(src));
-        assert!(text.contains("print_string"), "{src}\n{text}");
+        assert!(text.contains("print-string"), "{src}\n{text}");
     }
 }
 
