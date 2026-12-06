@@ -80,3 +80,9 @@ leaves about 23 KiB with the 280 KiB pool).
 WAMR (`src/probe.rs`): the LED on GPIO10 lights before `esp_hal::init`, then
 blinks every 500 ms while `goat: probe N` prints. `probe-b` also carries the
 280 KiB pool, so its memory layout matches the real image.
+
+`esp_hal::init` arms a hardware watchpoint on `__stack_chk_guard`, which sits 60
+bytes above the bottom of the stack. The stack-peak painter starts above that
+word; painting it raises an exception on silicon (QEMU has no watchpoints, so it
+passed there). The panic handler in `main.rs` reprints the panic every second,
+because a panic in the first milliseconds fires before a USB host has attached.

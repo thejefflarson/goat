@@ -37,6 +37,13 @@ static mut CHIP: Option<Chip> = None;
 unsafe extern "C" {
     static _stack_start: u8;
     static _stack_end: u8;
+    static __stack_chk_guard: u32;
+}
+
+/// The lowest stack byte the firmware may paint. `esp_hal::init` arms a hardware
+/// watchpoint on the stack guard word, so a store to it raises an exception.
+fn stack_floor() -> usize {
+    (&raw const __stack_chk_guard) as usize + size_of::<u32>()
 }
 
 struct Chip {
@@ -78,7 +85,7 @@ impl Board for Chip {
 
 /// Fills the unused part of the stack so `stack_peak` can see how far it grew.
 fn paint_stack() {
-    let bottom = (&raw const _stack_end) as usize;
+    let bottom = stack_floor();
     let sp: usize;
     // SAFETY: reads the stack pointer register.
     unsafe { core::arch::asm!("mv {}, sp", out(reg) sp) };
@@ -89,7 +96,7 @@ fn paint_stack() {
 }
 
 fn stack_peak() -> usize {
-    let bottom = (&raw const _stack_end) as usize;
+    let bottom = stack_floor();
     let top = (&raw const _stack_start) as usize;
     let mut at = bottom;
     // SAFETY: reads the region `paint_stack` filled.
