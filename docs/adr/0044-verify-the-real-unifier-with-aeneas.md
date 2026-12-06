@@ -1199,12 +1199,20 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   keep the binding they were settled by. Together with `decide_absent` this is the whole of
   `owed`'s second clause as a postcondition of verified code. `bind_ty` supplies the rest: a bind of
   `q` to itself or round a circle stops there (A6e), so no ranking argument is repeated.
-- **Still trusted, named.** `Unifier::unify_presence`, `keep_field_type` and
-  `Unifier::unify_method` write a quantified presence through `Store::bind_ty` directly, and the
-  sweep chooses which presence to settle; none calls `settle_present`. Routing them needs the
-  quantified set and the snapshot at the call, which only the tracker holds, so the call sites
-  that decide a symbol's scheme (`decide_held` and the generalization) must pass them first.
-  The first of these is a follow-up, not part of this slice. `checker/src/infer.rs` is untouched.
+- **Routing.** `Unifier::bind_var` is now the one way the unifier and the checker bind a type
+  variable (`unify_presence`, `unify_method`, the `ABSENT` bindings, `check_take`, the sweep's
+  clash). It sends `Unit` and `Bool` through `decide_present` and `decide_absent` (new, verified
+  with `decide_absent` over a shared private `decide`), a quantified variable bound to a variable
+  through `settle_present`, and refuses a quantified variable bound to anything else. The
+  quantified set is `Unifier::quantified`, a count per variable kept by `bind_env` and
+  `unbind_env`. The refusal and the check that the other variable is quantified and unbound are
+  assertions, the same rule as A6e's acyclicity check: an internal compiler bug, no new
+  diagnostic, no change to any accepted or rejected program. None fires on the workspace suite.
+- **Still trusted.** That `quantified` is the union of the environment's schemes' variables;
+  the ghost snapshot and set handed to `settle_present`, which only the tracker holds; and the
+  verified plain unifier's own binders (`unify_pres`, `settle_absent`, `bind_record` and the
+  rest), which bind through `Store::bind_ty` without the set. `checker/src/infer.rs` changes only
+  in who it calls to bind.
 
 ### As built, A4a (held equations: reachability for the cycle cut)
 

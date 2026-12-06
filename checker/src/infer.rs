@@ -1347,18 +1347,20 @@ impl Inferer {
     fn bind_env(&mut self, symbol: Symbol, scheme: Scheme) {
         self.unbind_env(&symbol);
         self.tracker.open.push(symbol);
+        self.u.quantify(&scheme.vars);
         self.env.insert(symbol, scheme);
     }
 
     fn unbind_env(&mut self, symbol: &Symbol) -> Option<Scheme> {
         let scheme = self.env.remove(symbol)?;
+        self.u.unquantify(&scheme.vars);
         self.tracker.index.unindex(*symbol);
         Some(scheme)
     }
 
     /// Bind `var`.
     fn bind_var(&mut self, var: TypeVar, ty: Rc<Ty>) {
-        self.u.store.bind_ty(var, ty);
+        self.u.bind_var(var, (*ty).clone());
     }
 
     /// Whether an open environment symbol, other than as a quantified
@@ -2807,7 +2809,7 @@ impl Inferer {
         };
         match self.u.resolve(flag) {
             Ty::Var(v) => {
-                self.u.store.bind_ty(v, Rc::new(PLAIN));
+                self.u.bind_var(v, PLAIN);
                 return;
             }
             flag if flag != METHOD => return,
@@ -3363,7 +3365,7 @@ impl Inferer {
                 span: open[members[0]].span,
                 why: Forced::Clash { a, b },
             });
-            self.u.store.bind_ty(pres, Rc::new(ABSENT));
+            self.u.bind_var(pres, ABSENT);
             decided.extend(members);
         }
         if decided.is_empty() {

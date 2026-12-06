@@ -972,8 +972,44 @@ pub fn decide_absent(store: &mut Store, q: TypeVar)
         forall|x: u32|
             nb(old(store), final(store), x) ==> x == q && decided(old(store), final(store), x),
 {
+    decide(store, q, Ty::Bool)
+}
+
+/// Decides the presence variable `q` present: [`decide_absent`] with the other constant.
+pub fn decide_present(store: &mut Store, q: TypeVar)
+    requires
+        old(store).wf(),
+        old(store).now(),
+        q < old(store).limit(),
+    ensures
+        final(store).wf(),
+        final(store).now(),
+        bound(old(store), q) is None,
+        bound(final(store), q) == Some(Typ::Unit),
+        mono(old(store), final(store)),
+        forall|x: u32|
+            nb(old(store), final(store), x) ==> x == q && decided(old(store), final(store), x),
+{
+    decide(store, q, Ty::Unit)
+}
+
+fn decide(store: &mut Store, q: TypeVar, c: Ty)
+    requires
+        old(store).wf(),
+        old(store).now(),
+        q < old(store).limit(),
+        c is Unit || c is Bool,
+    ensures
+        final(store).wf(),
+        final(store).now(),
+        bound(old(store), q) is None,
+        bound(final(store), q) == Some(typ_of(c)),
+        mono(old(store), final(store)),
+        forall|x: u32|
+            nb(old(store), final(store), x) ==> x == q && decided(old(store), final(store), x),
+{
     let ghost s0 = *store;
-    store.bind_ty(q, Rc::new(Ty::Bool));
+    store.bind_ty(q, Rc::new(c));
     proof {
         store.lemma_row_at_follows_row_subst(&s0);
         s0.lemma_typ_at_some(q);
@@ -1153,6 +1189,51 @@ mod tests {
         let r = store.take_id();
         settle_present(&mut store, q, r, Ghost::assume_new(), Ghost::assume_new());
         settle_present(&mut store, r, q, Ghost::assume_new(), Ghost::assume_new());
+    }
+
+    #[test]
+    fn a_quantified_variable_is_bound_to_a_constant_or_an_unbound_quantified_one() {
+        let mut u = Unifier::default();
+        let (q, r, s, t) = (u.fresh_id(), u.fresh_id(), u.fresh_id(), u.fresh_id());
+        u.quantify(&[q, r, s, t]);
+        u.bind_var(q, Ty::Var(r));
+        u.bind_var(s, crate::ty::ABSENT);
+        u.bind_var(t, crate::ty::PRESENT);
+        assert_eq!(
+            u.store.bound_ty(&q).map(|x| (**x).clone()),
+            Some(Ty::Var(r))
+        );
+        assert!(u.store.bound_ty(&r).is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "quantified")]
+    fn a_quantified_variable_is_not_bound_to_a_variable_outside_the_scheme() {
+        let mut u = Unifier::default();
+        let (q, outside) = (u.fresh_id(), u.fresh_id());
+        u.quantify(&[q]);
+        u.bind_var(q, Ty::Var(outside));
+    }
+
+    #[test]
+    #[should_panic(expected = "quantified")]
+    fn a_quantified_variable_is_not_bound_to_a_type() {
+        let mut u = Unifier::default();
+        let q = u.fresh_id();
+        u.quantify(&[q]);
+        u.bind_var(q, Ty::Int);
+    }
+
+    #[test]
+    fn a_variable_no_scheme_quantifies_any_more_binds_freely() {
+        let mut u = Unifier::default();
+        let q = u.fresh_id();
+        u.quantify(&[q]);
+        u.quantify(&[q]);
+        u.unquantify(&[q]);
+        u.unquantify(&[q]);
+        u.bind_var(q, Ty::Int);
+        assert_eq!(u.store.bound_ty(&q).map(|x| (**x).clone()), Some(Ty::Int));
     }
 
     #[test]
