@@ -527,8 +527,9 @@ pub open spec fn tracked_inv(store: &Store, tr: &EnvTracker) -> bool {
 }
 
 /// What the checker owes a sync beyond that: a symbol not marked open still has the scheme the
-/// last sync read, so the index lists it as it should; and nothing a scheme quantifies, and no
-/// recursive-type binder met in a scheme's type, has been bound since.
+/// last sync read, so the index lists it as it should; nothing a scheme quantifies has been
+/// bound since; and no binder variable a scheme's type looks up as free has been bound (none is,
+/// while no type mentions a binder outside the recursive type that introduces it).
 pub open spec fn owed<E: Schemes>(store: &Store, env: &E, tr: &EnvTracker) -> bool {
     &&& forall|s: u32| !tr.open@.contains(s) ==> #[trigger] fresh(&tr.snap@, env, &tr.index, s)
     &&& forall|s: u32, x: u32|
@@ -537,6 +538,7 @@ pub open spec fn owed<E: Schemes>(store: &Store, env: &E, tr: &EnvTracker) -> bo
         env.has(s) && !short(&tr.snap@, env.sty(s), Set::empty(), k) && bnd(
             &tr.snap@,
             env.sty(s),
+            Set::empty(),
             Set::empty(),
             k,
         ).contains(x) ==> !nb(&tr.snap@, store, x)
@@ -632,13 +634,14 @@ proof fn lemma_tracked_consistent<E: Schemes>(store: &Store, env: &E, tr: &EnvTr
                     Set::empty(),
                     k,
                 );
-            assert(unhit(snap, store, set, bnd(snap, env.sty(s), Set::empty(), k), Set::empty())) by {
+            assert(unhit(snap, store, set, bnd(snap, env.sty(s), Set::empty(), Set::empty(), k))) by {
                 assert forall|x: u32| nb(snap, store, x) implies !set.contains(x) && !bnd(
                     snap,
                     env.sty(s),
                     Set::empty(),
+                    Set::empty(),
                     k,
-                ).contains(x) && !Set::<u32>::empty().contains(x) by {
+                ).contains(x) by {
                     lemma_nb_pending(store, snap, x);
                     if set.subset_of(env.sq(s).to_set()) {
                         assert(!env.sq(s).contains(x));

@@ -1112,3 +1112,17 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
 - What remains trusted of the environment sync is `owed`, and `EnvTracker::default`'s
   starting snapshot. The first assumption of the earlier list (bindings never replaced) is
   gone; the two that are left are the ones about scheme variables and binders.
+
+### A6d (binders in the stability lemma; why not a frozen-id registry)
+
+- A registry of frozen ids refused by `bind_ty` and `bind_row` was proposed to discharge the
+  assumptions that a scheme's quantified variables and a recursive type's binders are never
+  bound. It does not fit the first: a scheme with held equations has quantified presence
+  variables that `decide_held` binds. That assumption is really "a closed symbol stays closed",
+  which holds because a binding only removes variables or replaces a presence variable by one
+  already quantified; the held-equations slice (A4) is the place to prove it.
+- The binder assumption was stronger than needed: the receiver of a record literal is bound to a
+  recursive type whose binder is that very variable. `bnd` now collects only the binder variables
+  a type looks up as free, outside the body that introduces the binder, where the substitution
+  leaves them alone. `lemma_stable` asks only that none of those was bound since the snapshot.
+  The set is empty for every type the checker builds.

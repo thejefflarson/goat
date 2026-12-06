@@ -647,8 +647,10 @@ pub proof fn lemma_fvr_stable(s: &Store, t: Typ, k: nat, j: nat)
     }
 }
 
-/// The recursive-type binders met while following `t`, as `fvr` follows it.
-pub open spec fn bnd(s: &Store, t: Typ, sh: Set<u32>, k: nat) -> Set<u32>
+/// The binder variables `t` looks up as free while `fvr` follows it: unbound variables that a
+/// binder in scope removes, which a substitution that bound one would change. Empty while no
+/// type mentions a binder outside the recursive type that introduces it.
+pub open spec fn bnd(s: &Store, t: Typ, sh: Set<u32>, bd: Set<u32>, k: nat) -> Set<u32>
     decreases k, t, 1nat, 0nat,
 {
     match t {
@@ -659,33 +661,37 @@ pub open spec fn bnd(s: &Store, t: Typ, sh: Set<u32>, k: nat) -> Set<u32>
                 Some(u) => if k == 0 {
                     Set::empty()
                 } else {
-                    bnd(s, u, Set::empty(), (k - 1) as nat)
+                    bnd(s, u, Set::empty(), bd, (k - 1) as nat)
                 },
-                None => Set::empty(),
+                None => if bd.contains(v) {
+                    set![v]
+                } else {
+                    Set::empty()
+                },
             }
         },
-        Typ::Func(xs, r) => bnd_args(s, t, sh, k, xs.len()).union(bnd(s, *r, sh, k)),
-        Typ::Record(r) => bnd_r(s, r, sh, k),
-        Typ::Variant(r) => bnd_r(s, r, sh, k),
-        Typ::Rec(b, body) => bnd(s, *body, sh.insert(b), k).insert(b),
+        Typ::Func(xs, r) => bnd_args(s, t, sh, bd, k, xs.len()).union(bnd(s, *r, sh, bd, k)),
+        Typ::Record(r) => bnd_r(s, r, sh, bd, k),
+        Typ::Variant(r) => bnd_r(s, r, sh, bd, k),
+        Typ::Rec(b, body) => bnd(s, *body, sh.insert(b), bd.insert(b), k),
         _ => Set::empty(),
     }
 }
 
-pub open spec fn bnd_args(s: &Store, t: Typ, sh: Set<u32>, k: nat, n: nat) -> Set<u32>
+pub open spec fn bnd_args(s: &Store, t: Typ, sh: Set<u32>, bd: Set<u32>, k: nat, n: nat) -> Set<u32>
     decreases k, t, 0nat, n,
 {
     match t {
         Typ::Func(xs, _) => if n == 0 || n > xs.len() {
             Set::empty()
         } else {
-            bnd_args(s, t, sh, k, (n - 1) as nat).union(bnd(s, xs[(n - 1) as int], sh, k))
+            bnd_args(s, t, sh, bd, k, (n - 1) as nat).union(bnd(s, xs[(n - 1) as int], sh, bd, k))
         },
         _ => Set::empty(),
     }
 }
 
-pub open spec fn bnd_r(s: &Store, r: Rw, sh: Set<u32>, k: nat) -> Set<u32>
+pub open spec fn bnd_r(s: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>, k: nat) -> Set<u32>
     decreases k, r, 1nat, 0nat,
 {
     match r {
@@ -694,21 +700,29 @@ pub open spec fn bnd_r(s: &Store, r: Rw, sh: Set<u32>, k: nat) -> Set<u32>
             Some(u) => if k == 0 {
                 Set::empty()
             } else {
-                bnd_r(s, u, Set::empty(), (k - 1) as nat)
+                bnd_r(s, u, Set::empty(), bd, (k - 1) as nat)
             },
-            None => Set::empty(),
+            None => if bd.contains(v) {
+                set![v]
+            } else {
+                Set::empty()
+            },
         },
-        Rw::Ext(_, t, m, rest) => bnd(s, *t, sh, k).union(bnd(s, *m, sh, k)).union(
-            bnd_r(s, *rest, sh, k),
+        Rw::Ext(_, t, m, rest) => bnd(s, *t, sh, bd, k).union(bnd(s, *m, sh, bd, k)).union(
+            bnd_r(s, *rest, sh, bd, k),
         ),
         Rw::Maybe(_, p, t, m, rest) => match *p {
             Typ::Var(pv) => match head_v(s, pv, sh.contains(pv), k) {
-                End::Present => bnd(s, *t, sh, k).union(bnd(s, *m, sh, k)).union(
-                    bnd_r(s, *rest, sh, k),
+                End::Present => bnd(s, *t, sh, bd, k).union(bnd(s, *m, sh, bd, k)).union(
+                    bnd_r(s, *rest, sh, bd, k),
                 ),
-                End::Absent => bnd_r(s, *rest, sh, k),
-                End::Var(_) => bnd(s, *t, sh, k).union(bnd(s, *m, sh, k)).union(
-                    bnd_r(s, *rest, sh, k),
+                End::Absent => bnd_r(s, *rest, sh, bd, k),
+                End::Var(w) => (if bd.contains(w) {
+                    set![w]
+                } else {
+                    Set::empty()
+                }).union(bnd(s, *t, sh, bd, k)).union(bnd(s, *m, sh, bd, k)).union(
+                    bnd_r(s, *rest, sh, bd, k),
                 ),
                 _ => Set::empty(),
             },
@@ -729,9 +743,9 @@ pub open spec fn mono(a: &Store, b: &Store) -> bool {
             ==> rbound(b, v) == rbound(a, v))
 }
 
-/// No variable bound since `a` is among `fv`, `bn` or `bd`.
-pub open spec fn unhit(a: &Store, b: &Store, fv: Set<u32>, bn: Set<u32>, bd: Set<u32>) -> bool {
-    forall|x: u32| nb(a, b, x) ==> !fv.contains(x) && !bn.contains(x) && !bd.contains(x)
+/// No variable bound since `a` is among `fv` or `bn`.
+pub open spec fn unhit(a: &Store, b: &Store, fv: Set<u32>, bn: Set<u32>) -> bool {
+    forall|x: u32| nb(a, b, x) ==> !fv.contains(x) && !bn.contains(x)
 }
 
 proof fn lemma_head_stable(a: &Store, b: &Store, v: u32, shit: bool, k: nat)
@@ -781,7 +795,7 @@ pub proof fn lemma_stable(a: &Store, b: &Store, t: Typ, sh: Set<u32>, bd: Set<u3
     requires
         mono(a, b),
         !short(a, t, sh, k),
-        unhit(a, b, fvr(a, t, sh, bd, k), bnd(a, t, sh, k), bd),
+        unhit(a, b, fvr(a, t, sh, bd, k), bnd(a, t, sh, bd, k)),
     ensures
         !short(b, t, sh, k),
         fvr(b, t, sh, bd, k) == fvr(a, t, sh, bd, k),
@@ -799,9 +813,11 @@ pub proof fn lemma_stable(a: &Store, b: &Store, t: Typ, sh: Set<u32>, bd: Set<u3
                 } else {
                     assert(!nb(a, b, v)) by {
                         if nb(a, b, v) {
-                            assert(!fvr(a, t, sh, bd, k).contains(v));
-                            assert(!bd.contains(v));
-                            assert(fvr(a, t, sh, bd, k).contains(v));
+                            if bd.contains(v) {
+                                assert(bnd(a, t, sh, bd, k).contains(v));
+                            } else {
+                                assert(fvr(a, t, sh, bd, k).contains(v));
+                            }
                         }
                     }
                     assert(bound(b, v) is None);
@@ -814,10 +830,7 @@ pub proof fn lemma_stable(a: &Store, b: &Store, t: Typ, sh: Set<u32>, bd: Set<u3
         },
         Typ::Record(r) => lemma_stable_r(a, b, r, sh, bd, k),
         Typ::Variant(r) => lemma_stable_r(a, b, r, sh, bd, k),
-        Typ::Rec(c, body) => {
-            assert(!nb(a, b, c));
-            lemma_stable(a, b, *body, sh.insert(c), bd.insert(c), k);
-        },
+        Typ::Rec(c, body) => lemma_stable(a, b, *body, sh.insert(c), bd.insert(c), k),
         _ => {},
     }
 }
@@ -826,7 +839,7 @@ proof fn lemma_stable_args(a: &Store, b: &Store, t: Typ, sh: Set<u32>, bd: Set<u
     requires
         mono(a, b),
         !short_args(a, t, sh, k, n),
-        unhit(a, b, fvr_args(a, t, sh, bd, k, n), bnd_args(a, t, sh, k, n), bd),
+        unhit(a, b, fvr_args(a, t, sh, bd, k, n), bnd_args(a, t, sh, bd, k, n)),
     ensures
         !short_args(b, t, sh, k, n),
         fvr_args(b, t, sh, bd, k, n) == fvr_args(a, t, sh, bd, k, n),
@@ -847,7 +860,7 @@ proof fn lemma_stable_r(a: &Store, b: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>,
     requires
         mono(a, b),
         !short_r(a, r, sh, k),
-        unhit(a, b, fvr_r(a, r, sh, bd, k), bnd_r(a, r, sh, k), bd),
+        unhit(a, b, fvr_r(a, r, sh, bd, k), bnd_r(a, r, sh, bd, k)),
     ensures
         !short_r(b, r, sh, k),
         fvr_r(b, r, sh, bd, k) == fvr_r(a, r, sh, bd, k),
@@ -866,7 +879,11 @@ proof fn lemma_stable_r(a: &Store, b: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>,
             } else {
                 assert(!nb(a, b, v)) by {
                     if nb(a, b, v) {
-                        assert(fvr_r(a, r, sh, bd, k).contains(v) || bd.contains(v));
+                        if bd.contains(v) {
+                            assert(bnd_r(a, r, sh, bd, k).contains(v));
+                        } else {
+                            assert(fvr_r(a, r, sh, bd, k).contains(v));
+                        }
                     }
                 }
                 assert(rbound(b, v) is None);
@@ -893,7 +910,11 @@ proof fn lemma_stable_r(a: &Store, b: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>,
                     End::Var(w) => {
                         assert(!nb(a, b, w)) by {
                             if nb(a, b, w) {
-                                assert(leaf(w, bd).contains(w) || bd.contains(w));
+                                if bd.contains(w) {
+                                    assert(bnd_r(a, r, sh, bd, k).contains(w));
+                                } else {
+                                    assert(fvr_r(a, r, sh, bd, k).contains(w));
+                                }
                             }
                         }
                         lemma_head_stable(a, b, pv, sh.contains(pv), k);
