@@ -2497,6 +2497,18 @@ const HANDWRITTEN: &[&str] = &[
     "g = program(s1, s2, s3) do tb = {...s2, next: {w: s1}}\n tc = {...s3, next: {w: s1}}\n ta = {...s1, next: {a: s2, b: s3}}\n {k: s1, l: s2, m: s3} done\ng",
     "g = program(s1, s2, s3) do tc = {...s3, next: {w: s1}}\n tb = {...s2, next: {w: s1}}\n ta = {...s1, next: {a: s2, b: s3}}\n {k: s1, l: s2, m: s3} done\ng",
     "ball = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}\n        other = {...ball, again: program(self) do self.x done}\n        other.again()",
+    "f = program(s, x) do t = {...s, next: x}\n u = if true then x else [s] done\n u done\nf",
+    "f = program(s, x) do t = {...s, next: x}\n u = if true then x else [{w: s}] done\n u done\nf",
+    "tag Box = Wrap(_)\nf = program(s, x) do t = {...s, next: x}\n u = if true then x else Wrap(s) done\n u done\nf",
+    "f = program(s, x) do u = if true then x else [s] done\n t = {...s, next: x}\n u done\nf",
+    "tag Box = Wrap(_)\nf = program(s, x) do u = if true then x else Wrap(s) done\n t = {...s, next: x}\n u done\nf",
+    "tag Box = Wrap(_)\nf = program(s, x) do t = {...s, next: x}\n u = if true then x else Wrap({a: x, b: s}) done\n u done\nf",
+    "tag Box = Wrap(_)\nf = program(s1, s2, x, y) do t1 = {...s1, next: y}\n t2 = {...s2, next: x}\n u = if true then y else Wrap(s2) done\n v = if true then x else [s1] done\n {a: s1, b: s2, c: x, d: y} done\nf",
+    "tag Box = Wrap(_)\nf = program(s1, s2, x, y) do t1 = {...s1, next: y}\n t2 = {...s2, next: x}\n v = if true then x else [s1] done\n u = if true then y else Wrap(s2) done\n {a: s1, b: s2, c: x, d: y} done\nf",
+    "f = program(s, x) do t = {...s, next: x}\n {next, ...q} = t\n u = if true then x else [q] done\n u done\nf",
+    "f = program(s, x) do t = {...s, next: x}\n u = if true then x else [s] done\n u done\nf({}, [])",
+    "f = program(s, x) do t = {...s, next: x}\n u = if true then x else [s] done\n u done\nf({a: 1}, [{a: 1}])",
+    "tag Two = Pair(_, _)\nf = program(s, x) do t = {...s, next: x}\n u = if true then x else Pair(1, s) done\n u done\nf",
 ];
 
 /// One program from generator `kind` (taken modulo the four), every choice

@@ -45,11 +45,19 @@ Proof.
 Qed.
 
 Lemma occ_any_other : forall T b,
-  (match T with typ_Arrow _ _ | typ_Record _ => False | _ => True end) ->
+  (match T with typ_Arrow _ _ | typ_Record _ | typ_Grp _ _ => False | _ => True end) ->
   occ_any b T = AtomSetImpl.mem b (ftv_typ T).
 Proof. intros T b H. destruct T; try reflexivity; contradiction. Qed.
 
 Lemma ren_other : forall T,
+  (match T with typ_Arrow _ _ | typ_Record _ | typ_Grp _ _ => False | _ => True end) ->
+  match apT s T with typ_Arrow _ _ | typ_Record _ | typ_Grp _ _ => False | _ => True end.
+Proof.
+  intros T H. destruct T as [ | | | | | A B | R | x | i | B | w A ]; try exact I; try contradiction.
+  destruct (ren_var_shape x) as [E|[y E]]; rewrite E; exact I.
+Qed.
+
+Lemma ren_other_r : forall T,
   (match T with typ_Arrow _ _ | typ_Record _ => False | _ => True end) ->
   match apT s T with typ_Arrow _ _ | typ_Record _ => False | _ => True end.
 Proof.
@@ -86,9 +94,8 @@ Proof.
     apply AtomSetFacts.mem_iff in H. destruct (ftv_ren1 _ _ H) as (x & Hx & E).
     exists x. refine (conj E _). rewrite occ_any_other; [ | exact I ]. apply AtomSetFacts.mem_iff. exact Hx.
   - intros w B IH b H.
-    rewrite (occ_any_other (apT s (typ_Grp w B)) b (ren_other (typ_Grp w B) I)) in H.
-    apply AtomSetFacts.mem_iff in H. destruct (ftv_ren1 _ _ H) as (x & Hx & E).
-    exists x. refine (conj E _). rewrite occ_any_other; [ | exact I ]. apply AtomSetFacts.mem_iff. exact Hx.
+    change (apT s (typ_Grp w B)) with (typ_Grp w (apT s B)) in H.
+    cbn [occ_any] in H. destruct (IH b H) as (z & Ez & Hz). exists z. exact (conj Ez Hz).
   - intros b H. unfold apT in H. cbn in H. exfalso. first [ discriminate H | (apply AtomSetFacts.mem_iff in H; cbn in H; fsetdec) ].
   - intros r b H. destruct (proj2 Hs r) as [q E]. change (apR s (row_Var r)) with (sR s r) in H.
     rewrite E in H. cbn in H. discriminate H.
@@ -147,7 +154,9 @@ Proof.
   - intros x b p H. exfalso. destruct (ren_var_shape x) as [E|[y E]]; rewrite E in H; exact H.
   - intros i b p H. exfalso. exact H.
   - intros B IH b p H. exfalso. exact H.
-  - intros w B IH b p H. exfalso. exact H.
+  - intros w B IH b p H.
+    change (apT s (typ_Grp w B)) with (typ_Grp w (apT s B)) in H.
+    cbn [occ_pres] in H. exact (IH b p H).
   - intros b p H. exfalso. exact H.
   - intros r b p H. exfalso. destruct (proj2 Hs r) as [q E]. change (apR s (row_Var r)) with (sR s r) in H.
     rewrite E in H. exact H.
@@ -222,11 +231,11 @@ Proof.
       exfalso; apply AtomSetFacts.mem_iff in H; cbn in H; fsetdec.
   - intros i r H. unfold apT in H. cbn in H. exfalso. first [ discriminate H | (apply AtomSetFacts.mem_iff in H; cbn in H; fsetdec) ].
   - intros B IH r H.
-    rewrite (rocc_any_other (apT s (typ_Mu B)) r (ren_other (typ_Mu B) I)) in H.
+    rewrite (rocc_any_other (apT s (typ_Mu B)) r (ren_other_r (typ_Mu B) I)) in H.
     apply AtomSetFacts.mem_iff in H. destruct (frv_ren1 _ _ H) as (q & Hq & E).
     exists q. refine (conj E _). rewrite rocc_any_other; [ | exact I ]. apply AtomSetFacts.mem_iff. exact Hq.
   - intros w B IH r H.
-    rewrite (rocc_any_other (apT s (typ_Grp w B)) r (ren_other (typ_Grp w B) I)) in H.
+    rewrite (rocc_any_other (apT s (typ_Grp w B)) r (ren_other_r (typ_Grp w B) I)) in H.
     apply AtomSetFacts.mem_iff in H. destruct (frv_ren1 _ _ H) as (q & Hq & E).
     exists q. refine (conj E _). rewrite rocc_any_other; [ | exact I ]. apply AtomSetFacts.mem_iff. exact Hq.
   - intros r H. unfold apT in H. cbn in H. exfalso. first [ discriminate H | (apply AtomSetFacts.mem_iff in H; cbn in H; fsetdec) ].

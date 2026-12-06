@@ -548,6 +548,7 @@ Fixpoint occ_ex (a : atom) (T : typ) {struct T} : bool :=
   match T with
   | typ_Arrow A B => occ_ex a A || occ_ex a B
   | typ_Record R => occ_ex_row a R
+  | typ_Grp _ A => occ_ex a A
   | _ => AtomSetImpl.mem a (ftv_typ T)
   end
 with occ_ex_row (a : atom) (R : row) {struct R} : bool :=
@@ -568,6 +569,7 @@ Fixpoint occ_any (a : atom) (T : typ) {struct T} : bool :=
   match T with
   | typ_Arrow A B => occ_any a A || occ_any a B
   | typ_Record R => occ_any_row a R
+  | typ_Grp _ A => occ_any a A
   | _ => AtomSetImpl.mem a (ftv_typ T)
   end
 with occ_any_row (a : atom) (R : row) {struct R} : bool :=
@@ -578,8 +580,10 @@ with occ_any_row (a : atom) (R : row) {struct R} : bool :=
   end.
 
 (* The presence variables [bind_prop_nf] decides [Bool]: those of every entry with a
-   presence variable that has [a] somewhere in its field, at any depth, through arrows
-   and records.
+   presence variable that has [a] somewhere in its field, at any depth, through arrows,
+   records and a tag group's arguments: the checker's cycle walk reads a group's
+   arguments where its tags' payloads hold them (`reached_fields`), so a cycle through
+   them is cut like any other rather than tied into a recursive type.
    The checker cuts the union of every cycle its free held equations would close, at
    generalization (`cut_cycles` in checker/src/infer.rs).  W cuts per [let], when the
    unification that closes a cycle runs, so the two agree except across lets on cycles
@@ -589,6 +593,7 @@ Fixpoint occ_pres (a : atom) (T : typ) {struct T} : list atom :=
   match T with
   | typ_Arrow A B => occ_pres a A ++ occ_pres a B
   | typ_Record R => occ_pres_row a R
+  | typ_Grp _ A => occ_pres a A
   | _ => nil
   end
 with occ_pres_row (a : atom) (R : row) {struct R} : list atom :=
@@ -602,7 +607,7 @@ with occ_pres_row (a : atom) (R : row) {struct R} : list atom :=
 
 Definition bind_prop_nf (D : denv) (a : atom) (T : typ) (n : nat) : option (sub * denv * nat) :=
   match T with
-  | typ_Record _ | typ_Arrow _ _ =>
+  | typ_Record _ | typ_Arrow _ _ | typ_Grp _ _ =>
       let ps := occ_pres a T in
       if in_dec Atom.eq_dec a ps then None
       else if forallb (fun p => sat_b D (D p) typ_Bool) ps then
