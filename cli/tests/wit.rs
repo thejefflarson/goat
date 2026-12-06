@@ -63,3 +63,21 @@ fn the_built_module_imports_the_wit_name() {
         "{imports:?}"
     );
 }
+
+#[test]
+fn the_turtle_wit_declares_what_the_turtle_prelude_declares() {
+    let declarations = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| line.contains("= foreign"))
+            .map(str::to_string)
+            .collect()
+    };
+    let printed = String::from_utf8(goat_wit(TURTLE_WIT).stdout).unwrap();
+    let prelude = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../prelude/turtle.goat"
+    ))
+    .unwrap();
+    assert_eq!(declarations(&printed), declarations(&prelude));
+    assert_eq!(declarations(&prelude).len(), 7);
+}

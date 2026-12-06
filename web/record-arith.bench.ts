@@ -53,9 +53,9 @@ function measure(name: string, bytes: Uint8Array<ArrayBuffer>) {
   let exports: Exports;
   const imports = {
     goat: {
-      print_number() {},
-      print_bool() {},
-      print_int() {},
+      "print-number"() {},
+      "print-bool"() {},
+      "print-int"() {},
       trap(ptr: number) {
         throw new Error(`trap at ${ptr}`);
       },

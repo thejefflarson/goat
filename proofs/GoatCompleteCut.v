@@ -35,6 +35,7 @@ Require Import Goat.GoatCompletePsA.
 Require Import Goat.GoatCompletePsAUnify.
 Require Import Goat.GoatCompletePkgD.
 Require Import Goat.GoatCompletePkgE.
+Require Import Goat.GoatCompleteAfE.
 Require Import Goat.GoatCompleteAbsPreds.
 Require Import Goat.GoatCompleteBindN.
 Require Import Goat.GoatCompleteProdE.
@@ -55,7 +56,7 @@ Lemma pkg_bind_propE2_cut : forall (D : denv) Sg a T n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
   af DT Sg T -> ldT D Sg T -> ra T -> EvT (typ_Var a) -> EvT T ->
   occ_ex a T = false -> a `in` ftv_typ T -> teqD DT (sT Sg a) (apT Sg T) ->
-  exists s D' n' S2, bind_propD D a T n = Some (s, D', n') /\ PkgE DT D Sg n s D' n' S2.
+  exists s D' n' S2, bind_propD D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg a T n Hc Hd Hs Hk Ha HT AT PT FT LT HRA Hea HeT Hex Hin Heq.
   exact (pkg_bind_propE2 DT D Sg a T n Hd Hs Hk Ha HT AT PT FT LT HRA Hea HeT Hex
@@ -67,7 +68,7 @@ Lemma pkg_bind_rowE3_cut : forall (D : denv) Sg r R n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n r -> prf R -> atR n R -> psAr Sg R ->
   afr DT Sg R -> ldR D Sg R -> EvR (row_Var r) -> EvR R ->
   rocc_ex_row r R = false -> r `in` frv_row R -> reqD DT (sR Sg r) (apR Sg R) ->
-  exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgE DT D Sg n s D' n' S2.
+  exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg r R n Hc Hd Hs Hk Hr HR AR PR FR LR Hev HeR Hex Hin Hreq.
   exact (pkg_bind_rowE3 DT D Sg r R n Hd Hs Hk Hr HR AR PR FR LR Hev HeR Hex
@@ -78,7 +79,7 @@ Lemma pkg_bind_rowE2E_cut : forall (D : denv) Sg r R n,
   CycleCutAll DT Sg ->
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> prf R -> psAr Sg R -> spine_lacks D r R ->
   reqD DT (sR Sg r) (apR Sg R) ->
-  exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgE DT D Sg n s D' n' S2.
+  exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg r R n Hc Hd Hs Hk HR PR Hsp Hreq.
   exact (pkg_bind_rowE2E DT D Sg r R n Hd Hs Hk HR PR Hsp

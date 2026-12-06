@@ -46,10 +46,10 @@ fn writes() -> Program {
 fn write_imports_the_host_writers_after_the_print_imports() {
     let text = wat(&writes());
     for (index, name, params) in [
-        (3, "write_number", "(param f64)"),
-        (4, "write_string", "(param i32)"),
-        (5, "write_end", ""),
-        (6, "write_int", "(param i64)"),
+        (3, "write-number", "(param f64)"),
+        (4, "write-string", "(param i32)"),
+        (5, "write-end", ""),
+        (6, "write-int", "(param i64)"),
     ] {
         let import = format!("(import \"goat\" \"{name}\" (func (;{index};)");
         assert!(text.contains(&import), "{name}: {text}");
@@ -88,11 +88,11 @@ fn a_string_root_keeps_print_string_ahead_of_the_writers() {
     let body = then(Expr::Write(Write::End), Expr::StrLit(DataId(0)), 0);
     let text = wat(&string_program(body, MTy::Ptr(HeapKind::Str)));
     assert!(
-        text.contains("(import \"goat\" \"print_string\" (func (;3;)"),
+        text.contains("(import \"goat\" \"print-string\" (func (;3;)"),
         "{text}"
     );
     assert!(
-        text.contains("(import \"goat\" \"write_number\" (func (;4;)"),
+        text.contains("(import \"goat\" \"write-number\" (func (;4;)"),
         "{text}"
     );
 }

@@ -35,6 +35,7 @@ Require Import Goat.GoatCompleteAbsPreds.
 Require Import Goat.GoatCompleteRewriteD.
 Require Import Goat.GoatCompletePkgD.
 Require Import Goat.GoatCompletePkgE.
+Require Import Goat.GoatCompleteAfE.
 Require Import Goat.GoatCompleteBindE.
 Require Import Goat.GoatCompleteBindN.
 Require Import Stdlib.Lists.List.
@@ -50,7 +51,7 @@ Lemma pkg_bind_rowE2E : forall (D : denv) Sg r R n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> prf R -> psAr Sg R -> spine_lacks D r R ->
   (forall p, In p (rocc_pres_row r R) -> sT Sg p = typ_Bool) ->
   reqD DT (sR Sg r) (apR Sg R) ->
-  exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgE DT D Sg n s D' n' S2.
+  exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg r R n Hd Hs Hk HR PR Hsp Hrp Hreq.
   set (ps := cut_vars D r R).
@@ -68,7 +69,7 @@ Proof.
   - unfold bind_rowD. rewrite (bind_row_tail_none D r R n (spine_tail D r R Hsp)).
     unfold bind_row_nf. fold ps. rewrite Hchk, Hnf.
     destruct (Atom.eq_dec r r) as [_|Hn]; [ reflexivity | exfalso; apply Hn; reflexivity ].
-  - exact (PkgE_bs DT D Sg n ps Hd Hs Hk Hps).
+  - exact (PkgF_bs DT D Sg n ps Hd Hs Hk Hps).
 Qed.
 
 End Producers.

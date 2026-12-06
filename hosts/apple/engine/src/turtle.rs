@@ -105,7 +105,7 @@ impl Host for TurtleHost {
         }
         Some(match name {
             "forward" | "back" | "left" | "right" => (vec![Number], Unit),
-            "pen_up" | "pen_down" => (vec![], Unit),
+            "pen-up" | "pen-down" => (vec![], Unit),
             "color" => (vec![Str], Unit),
             _ => return None,
         })
@@ -121,8 +121,8 @@ impl Host for TurtleHost {
             ("right", [HostValue::Number(x)]) => {
                 self.heading = (self.heading + finite(name, *x)?).rem_euclid(360.0)
             }
-            ("pen_up", []) => (self.pen_down, self.open) = (false, false),
-            ("pen_down", []) => self.pen_down = true,
+            ("pen-up", []) => (self.pen_down, self.open) = (false, false),
+            ("pen-down", []) => self.pen_down = true,
             ("color", [HostValue::Str(text)]) => {
                 goat::check_color(text)?;
                 (self.color, self.open) = (text.clone(), false);
@@ -295,9 +295,9 @@ mod tests {
             t.call("turtle", name, args).unwrap();
         };
         step(&mut turtle, "forward", &[HostValue::Number(10.0)]);
-        step(&mut turtle, "pen_up", &[]);
+        step(&mut turtle, "pen-up", &[]);
         step(&mut turtle, "forward", &[HostValue::Number(10.0)]);
-        step(&mut turtle, "pen_down", &[]);
+        step(&mut turtle, "pen-down", &[]);
         step(&mut turtle, "color", &[HostValue::Str("red".into())]);
         step(&mut turtle, "forward", &[HostValue::Number(10.0)]);
         assert_eq!(turtle.strokes.len(), 2);
