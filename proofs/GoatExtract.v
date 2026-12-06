@@ -16,4 +16,7 @@ Require Import Stdlib.extraction.ExtrOcamlZInt.
 
 Set Warnings "-extraction-opaque-accessed,-extraction-default-directory,-extraction-reserved-identifier".
 Extraction Language OCaml.
+(* [Nat.pow 2 20] extracted over [int] recurses about 2^19 deep while the
+   module loads, more than an 8 MB stack holds. *)
+Extract Constant GoatLoopsDec.fuel => "1048576".
 Extraction "goat_infer.ml" infer_closed_env infer_closed_host oa loops_count.
