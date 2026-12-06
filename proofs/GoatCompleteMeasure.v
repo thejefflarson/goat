@@ -219,4 +219,118 @@ Proof.
     + exact (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _ LP KU).
 Qed.
 
+Lemma rlen_nfR_le : forall D R, rlen (nfR D R) <= rlen R.
+Proof.
+  intros D R. induction R as [ | q | l0 T R IH | l0 P T R IH ]; cbn [rlen nfR]; try lia.
+  - destruct (is_abs P && rlacksD D l0 (nfR D R)); cbn [rlen]; lia.
+Qed.
+
+Lemma rlen_apR_bs : forall ps R, rlen (apR (bool_sub ps) R) = rlen R.
+Proof.
+  intros ps R. induction R as [ | q | l0 T R IH | l0 P T R IH ]; try reflexivity.
+  - unfold apR. cbn [ap_row]. change (sR (bool_sub ps) q) with (sR (bool_sub ps) q).
+    rewrite (bool_sub_R ps q). reflexivity.
+  - rewrite apR_Ext. cbn [rlen]. rewrite IH. reflexivity.
+  - rewrite apR_Maybe. cbn [rlen]. rewrite IH. reflexivity.
+Qed.
+
+(* The forced-absent arm: the first row starts with an optional entry whose presence is a
+   variable the substitution reads [Bool], and no rewrite of the second row is possible (the
+   guard blocks it, so the presence is not [Unit]).  The arm records the lack, sets the
+   variable to [Bool] and continues on the normal forms of the two rests. *)
+Lemma forced_armF : forall m k, URFL m k ->
+  forall (D : denv) Sg l p T R1' R2 n,
+  (forall s, R2 <> row_Var s) ->
+  rewrite_row l (side_av (row_Maybe l (typ_Var p) T R1')) D R2 n = None ->
+  rsz (apR Sg (row_Maybe l (typ_Var p) T R1')) <= m -> rlen (row_Maybe l (typ_Var p) T R1') + rlen R2 <= k ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAll DT Sg ->
+  prf (row_Maybe l (typ_Var p) T R1') -> prf R2 -> atR n (row_Maybe l (typ_Var p) T R1') -> atR n R2 ->
+  psAr Sg (row_Maybe l (typ_Var p) T R1') -> psAr Sg R2 ->
+  afr DT Sg (row_Maybe l (typ_Var p) T R1') -> afr DT Sg R2 ->
+  ldR D Sg (row_Maybe l (typ_Var p) T R1') -> ldR D Sg R2 ->
+  EvR (row_Maybe l (typ_Var p) T R1') -> EvR R2 ->
+  reqD DT (apR Sg (row_Maybe l (typ_Var p) T R1')) (apR Sg R2) ->
+  exists s D' n' S2, Stable (fun f => unify_rD f D (row_Maybe l (typ_Var p) T R1') R2 n = Some (s, D', n')) /\
+    PkgC DT D Sg n s D' n' S2.
+Proof.
+  intros m k IH D Sg l p T R1' R2 n Hn2 Hrw Hm Hk Hd Hs Hkr Hc HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
+  assert (HPb : sT Sg p = typ_Bool).
+  { destruct PR1 as [PP _]. cbn [psA] in PP. change (apT Sg (typ_Var p)) with (sT Sg p) in PP.
+    destruct PP as [E|E]; [ | exact E ].
+    exfalso. refine (side_guard_passesD DT Sg (row_Maybe l (typ_Var p) T R1') R2 l (typ_Var p) T R1' D n
+                       eq_refl _ Hreq Hrw).
+    change (apT Sg (typ_Var p)) with (sT Sg p). rewrite E. apply teq_refl. }
+  destruct (absent_forced_some D DT Sg n l p T R1' Hkr HPb LR1) as (D1 & EF).
+  destruct (absent_forced_inv D n _ l R1' p D1 EF) as (_ & _ & ED1 & Hl1). subst D1.
+  set (D1 := lack_tail D n l R1') in *.
+  destruct LR1 as [Hlab [LT LR1']]. destruct HR1 as [HP0 [HT HR1']].
+  destruct (atR_maybe_inv DT _ _ _ _ _ AR1) as [AP [AT AR1']].
+  destruct PR1 as [PP [PT PR1']]. destruct FR1 as [FP [FT FR1']].
+  destruct (EvR_maybe_inv _ _ _ _ ER1) as (EP & ET & ER1').
+  assert (HabS : is_abs (apT Sg (typ_Var p)) = true)
+    by (change (is_abs (sT Sg p) = true); rewrite HPb; reflexivity).
+  assert (Hlk : rlacksD DT l (apR Sg R1') = true)
+    by exact (rlacksD_ap D DT (sT Sg) (sR Sg) l R1' (proj2 Hkr) (Hlab HabS)).
+  assert (HE : reqD DT (apR Sg R1') (apR Sg R2)).
+  { eapply reqD_trans; [ | exact Hreq ]. apply reqD_sym. rewrite apR_Maybe.
+    change (apT Sg (typ_Var p)) with (sT Sg p). rewrite HPb. exact (reqD_absD DT l _ _ Hlk). }
+  pose proof (lack_pkg D Sg n l R1' Hd Hs Hkr Hlk) as LP.
+  destruct (PkgF_basic DT _ _ _ _ _ _ _ (PkgC_PkgF DT _ _ _ _ _ _ _ LP)) as (Hd1 & Hs1 & Hk1).
+  assert (Hps : forall q, In q (p :: nil) -> sT Sg q = typ_Bool).
+  { intros q [<-|[]]. exact HPb. }
+  pose proof (PkgC_bs DT D1 Sg n (p :: nil) Hd1 Hs1 Hk1 Hps) as BS.
+  pose proof (PkgC_PkgF DT _ _ _ _ _ _ _ BS) as BSF.
+  assert (Hevp : ev p) by exact (ev_var_T p EP).
+  assert (Hokb : OkS (bool_sub (p :: nil)))
+    by exact (OkS_comp _ _ OkS_id (OkS_sbT p typ_Bool Hevp EvT_Bool I)).
+  destruct (pkg_next_R DT D1 Sg n _ D1 n Sg R1' BSF HR1' AR1' PR1' FR1' (ldR_lack_mono D n l R1' Sg _ LR1'))
+    as (e1 & e2 & e3 & e4 & e5 & e6).
+  destruct (pkg_next_R DT D1 Sg n _ D1 n Sg R2 BSF HR2 AR2 PR2 FR2 (ldR_lack_mono D n l R1' Sg _ LR2))
+    as (f1 & f2 & f3 & f4 & f5 & f6).
+  assert (HC : reqD DT (apR Sg (apR (bool_sub (p :: nil)) R1')) (apR Sg (apR (bool_sub (p :: nil)) R2))).
+  { eapply reqD_trans; [ apply reqD_sym; exact e6 | ]. eapply reqD_trans; [ exact HE | exact f6 ]. }
+  destruct (nf_pair DT D1 Sg n _ _ (proj2 Hk1) e1 f1 e2 f2 e3 f3 e4 f4 e5 f5
+              (EvR_ap _ _ Hokb ER1') (EvR_ap _ _ Hokb ER2) HC)
+    as (n1' & n2' & n3' & n4' & n5' & n6' & n7' & n8' & n9' & n10' & n11' & n12' & hC & Hszn).
+  destruct (IH D1 Sg (nfR D1 (apR (bool_sub (p :: nil)) R1')) (nfR D1 (apR (bool_sub (p :: nil)) R2)) n)
+    as (s2 & D3 & n4 & S5 & EU & KU).
+  - destruct (Nat.eq_dec (rsz (apR Sg R1')) m) as [Heq|Hne].
+    + right. split.
+      * rewrite Hszn. rewrite <- (reqD_rsz _ _ _ e6). exact Heq.
+      * pose proof (rlen_nfR_le D1 (apR (bool_sub (p :: nil)) R1')) as A1.
+        pose proof (rlen_nfR_le D1 (apR (bool_sub (p :: nil)) R2)) as A2.
+        rewrite rlen_apR_bs in A1, A2. cbn [rlen] in Hk. lia.
+    + left. rewrite Hszn. rewrite <- (reqD_rsz _ _ _ e6).
+      rewrite apR_Maybe in Hm. cbn [rsz] in Hm. change (apT Sg (typ_Var p)) with (sT Sg p) in Hm.
+      rewrite HPb in Hm. cbn [is_abs] in Hm. lia.
+  - exact Hd1.
+  - exact Hs1.
+  - exact Hk1.
+  - exact Hc.
+  - exact n1'.
+  - exact n2'.
+  - exact n3'.
+  - exact n4'.
+  - exact n5'.
+  - exact n6'.
+  - exact n7'.
+  - exact n8'.
+  - exact n9'.
+  - exact n10'.
+  - exact n11'.
+  - exact n12'.
+  - exact hC.
+  - exists (scomp s2 (bool_sub (p :: nil))), D3, n4, S5. split.
+    + eapply Stable_mono; [ | exact (Stable_below _ EU) ].
+      intros [|f] Hf; [ contradiction | ]. cbn [Below] in Hf.
+      change (unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) R1')) (nfR D1 (apR (bool_sub (p :: nil)) R2)) n
+                = Some (s2, D3, n4)) in Hf.
+      destruct R2 as [ | r2 | l2 T2 R2' | l2 P2 T2 R2']; try exact (False_ind _ (Hn2 r2 eq_refl));
+      cbn [unify_rD absent_front is_abs row_head]; rewrite Hrw, EF;
+        exact (f_equal (fun o : option (sub * denv * nat) => match o with
+                          | Some (s2', D3', n4') => Some (scomp s2' (bool_sub (p :: nil)), D3', n4')
+                          | None => None end) Hf).
+    + exact (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _ (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _ LP BS) KU).
+Qed.
+
 End Measure.
