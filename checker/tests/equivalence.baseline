@@ -184,6 +184,16 @@ let stop: a
 let loop: (a) -> Unit
 type Unit
 
+== examples/blink_feather.goat
+let led: (Number, Bool) -> Unit
+let delay: (Number) -> Unit
+let say: (String) -> Unit
+let _: Unit
+let start: a
+let stop: a
+let loop: (a) -> Unit
+type Unit
+
 == examples/canvas/bounce.goat
 error user:757..762 Other: unknown tag `Frame`
 error user:851..854 Other: unknown name `Box`

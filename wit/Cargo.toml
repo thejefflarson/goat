@@ -1,0 +1,12 @@
+[package]
+name = "goat_wit"
+version = "0.1.0"
+authors = ["Jeff Larson <thejefflarson@gmail.com>"]
+edition = "2024"
+
+[dependencies]
+goat_parser = { version = "0.1.0", path = "../parser" }
+wit-parser = { version = "0.263.0", default-features = false }
+
+[dev-dependencies]
+goat_checker = { path = "../checker" }

@@ -261,7 +261,7 @@ jobs:
       - name: Build for wasm32
         run: >
           cargo build -p goat_parser -p goat_checker -p goat_mir -p goat_wasm -p goat_llvm
-          -p goat -p goat_detect -p goat_unify -p goat_web --target wasm32-unknown-unknown
+          -p goat -p goat_detect -p goat_unify -p goat_wit -p goat_web --target wasm32-unknown-unknown
 
       - name: Build and record the compiler artifact
         run: |
