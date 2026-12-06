@@ -1209,9 +1209,13 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   assertions, the same rule as A6e's acyclicity check: an internal compiler bug, no new
   diagnostic, no change to any accepted or rejected program. None fires on the workspace suite.
 - **Still trusted.** That `quantified` is the union of the environment's schemes' variables;
-  the ghost snapshot and set handed to `settle_present`, which only the tracker holds; and the
-  verified plain unifier's own binders (`unify_pres`, `settle_absent`, `bind_record` and the
-  rest), which bind through `Store::bind_ty` without the set. `checker/src/infer.rs` changes only
+  the ghost snapshot and set handed to `settle_present`, which only the tracker holds. The verified
+  plain unifier's binders (`unify_pres`, `absent_pres`, `settle_absent`'s bind, `bind_record`'s
+  and the two row binds) call the new `Outside::binding` and `Outside::row_binding` before they
+  write; the hooks are specified to change nothing, and `Rest` implements them with the same
+  assertion as `bind_var` (`unify_pres` and `absent_pres` gained an `out` parameter for it). A
+  proof there would thread the quantified set through the contract of `unify_plain`, which this
+  slice does not do, so those writes are asserted, not proved. `checker/src/infer.rs` changes only
   in who it calls to bind.
 
 ### As built, A4a (held equations: reachability for the cycle cut)

@@ -46,6 +46,14 @@ impl Outside for Rest<'_> {
         self.with(store, |u| u.within_unfold_budget(ty))
     }
 
+    fn binding(&mut self, store: &Store, var: TypeVar, ty: &Ty) {
+        self.unifier.check_binding(store, var, ty);
+    }
+
+    fn row_binding(&mut self, var: TypeVar) {
+        self.unifier.check_row_binding(var);
+    }
+
     fn note_bound(&mut self, var: TypeVar) {
         self.unifier.bound.push(var);
     }
@@ -958,28 +966,42 @@ impl Unifier {
     /// (`envtrack::settle_present`); anything else is a bug in the checker, not in the program,
     /// as in `Store::bind_ty`'s acyclicity check.
     pub fn bind_var(&mut self, var: TypeVar, ty: Ty) {
-        let quantified = self.quantified.contains_key(&var);
+        self.check_binding(&self.store, var, &ty);
         match ty {
             Ty::Unit => envtrack::decide_present(&mut self.store, var),
             Ty::Bool => envtrack::decide_absent(&mut self.store, var),
-            Ty::Var(r) if quantified => {
-                assert!(
-                    self.quantified.contains_key(&r) && self.store.bound_ty(&r).is_none(),
-                    "a quantified variable is bound to a variable that is not an unbound quantified one"
-                );
-                envtrack::settle_present(
-                    &mut self.store,
-                    var,
-                    r,
-                    Ghost::assume_new(),
-                    Ghost::assume_new(),
-                );
-            }
-            ty => {
-                assert!(!quantified, "a quantified variable is bound to `{ty:?}`");
-                self.store.bind_ty(var, Rc::new(ty));
-            }
+            Ty::Var(r) if self.quantified.contains_key(&var) => envtrack::settle_present(
+                &mut self.store,
+                var,
+                r,
+                Ghost::assume_new(),
+                Ghost::assume_new(),
+            ),
+            ty => self.store.bind_ty(var, Rc::new(ty)),
         }
+    }
+
+    /// Stops when `var` is quantified: no row variable a scheme quantifies is ever bound.
+    fn check_row_binding(&self, var: TypeVar) {
+        assert!(
+            !self.quantified.contains_key(&var),
+            "a quantified row variable is bound"
+        );
+    }
+
+    /// Stops when `var` is quantified and `ty` is neither a presence constant nor another
+    /// quantified variable `store` leaves unbound. The verified plain unifier calls this for each
+    /// bind it makes, through [`Outside::binding`].
+    fn check_binding(&self, store: &Store, var: TypeVar, ty: &Ty) {
+        if !self.quantified.contains_key(&var) {
+            return;
+        }
+        let allowed = match ty {
+            Ty::Unit | Ty::Bool => true,
+            Ty::Var(r) => self.quantified.contains_key(r) && store.bound_ty(r).is_none(),
+            _ => false,
+        };
+        assert!(allowed, "a quantified variable is bound to `{ty:?}`");
     }
 
     /// Unify `a` with `b`, raising each failure at `span`. The caller writes
@@ -1733,6 +1755,7 @@ impl Unifier {
                     return;
                 };
                 let bound = Rc::new(bound);
+                self.check_row_binding(*x);
                 self.store.bind_row(*x, bound.clone());
                 if let Some(kinds) = self.store.take_row_kinds(x) {
                     for kind_to_check in kinds.iter() {
@@ -2136,6 +2159,7 @@ impl Unifier {
                         },
                     )
                 };
+                self.check_row_binding(v);
                 self.store.bind_row(v, Rc::new(grown));
                 Some((pres, field, method, rest))
             }

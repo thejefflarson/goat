@@ -483,6 +483,8 @@ mod plain_fragment {
         fn within_row_budget(&mut self, _: &mut Store, _: &Row) -> bool {
             self.row_budget
         }
+        fn binding(&mut self, _: &Store, _: TypeVar, _: &Ty) {}
+        fn row_binding(&mut self, _: TypeVar) {}
         fn note_bound(&mut self, var: TypeVar) {
             self.bound.push(var);
         }
