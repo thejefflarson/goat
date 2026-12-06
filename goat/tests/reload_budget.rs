@@ -2,7 +2,9 @@
 //! and instantiates the new module, so it has to stay fast enough to feel
 //! instant. Each budget is a ceiling with roughly ten times the headroom of
 //! the measured time on a development machine, so only a real regression, such
-//! as a quadratic pass, trips it on a loaded CI runner.
+//! as a quadratic pass, trips it on a loaded CI runner. Every timing is the
+//! minimum of a few runs, since load only ever adds time, and growth is checked
+//! as a ratio between two sizes, which a uniformly slow machine does not move.
 #![cfg(feature = "native")]
 
 use goat::native::{Event, Interactive};
@@ -42,8 +44,26 @@ const EXAMPLES: [(&str, &str, bool); 4] = [
     ("sky", include_str!("../../examples/canvas/sky.goat"), true),
 ];
 
+const RUNS: usize = 3;
+
+/// The Pulley interpreter runs the reloaded module 4 to 8 times slower than
+/// native code, so absolute ceilings scale by the worst case.
+fn slowdown() -> u32 {
+    if std::env::var("GOAT_RUNTIME").as_deref() == Ok("pulley") {
+        8
+    } else {
+        1
+    }
+}
+
+fn min_of_runs(mut run: impl FnMut() -> Duration) -> Duration {
+    (0..RUNS).map(|_| run()).min().expect("RUNS is nonzero")
+}
+
 /// Each ordinary script, with the reload it takes from a running copy.
-const SCRIPT_BUDGET: Duration = Duration::from_millis(1_000);
+fn script_budget() -> Duration {
+    Duration::from_millis(1_000) * slowdown()
+}
 
 /// A script of `functions` helper functions over a model of several records,
 /// each helper called from `update`, so mono has real work to do.
@@ -77,16 +97,22 @@ fn host_for(canvas: bool) -> HostInterface {
 }
 
 fn compile_time(source: &str, host: &HostInterface) -> (Vec<u8>, Duration) {
-    let start = Instant::now();
     let wasm = compile_reloadable(source, host).expect("compiles");
-    (wasm, start.elapsed())
+    let best = min_of_runs(|| {
+        let start = Instant::now();
+        compile_reloadable(source, host).expect("compiles");
+        start.elapsed()
+    });
+    (wasm, best)
 }
 
 fn reload_time(wasm: &[u8]) -> Duration {
-    let mut program: Interactive<Quiet> = Interactive::new(wasm, Quiet).expect("starts");
-    let start = Instant::now();
-    program.reload(wasm).expect("reloads");
-    start.elapsed()
+    min_of_runs(|| {
+        let mut program: Interactive<Quiet> = Interactive::new(wasm, Quiet).expect("starts");
+        let start = Instant::now();
+        program.reload(wasm).expect("reloads");
+        start.elapsed()
+    })
 }
 
 #[test]
@@ -96,11 +122,11 @@ fn an_example_recompiles_and_reloads_within_the_budget() {
         let reloaded = reload_time(&wasm);
         eprintln!("{name}: compile {compiled:?}, reload {reloaded:?}");
         assert!(
-            compiled < SCRIPT_BUDGET,
+            compiled < script_budget(),
             "{name} took {compiled:?} to compile"
         );
         assert!(
-            reloaded < SCRIPT_BUDGET,
+            reloaded < script_budget(),
             "{name} took {reloaded:?} to reload"
         );
     }
@@ -113,11 +139,11 @@ fn a_large_script_recompiles_and_reloads_within_the_budget() {
     let reloaded = reload_time(&wasm);
     eprintln!("large: compile {compiled:?}, reload {reloaded:?}");
     assert!(
-        compiled < Duration::from_secs(2),
+        compiled < Duration::from_secs(2) * slowdown(),
         "compile took {compiled:?}"
     );
     assert!(
-        reloaded < Duration::from_secs(2),
+        reloaded < Duration::from_secs(2) * slowdown(),
         "reload took {reloaded:?}"
     );
 }
@@ -149,7 +175,7 @@ fn time_to_free(nodes: usize) -> (Duration, u32) {
     );
     let wasm = compile_reloadable(&source, &HostInterface::turtle()).expect("compiles");
     let mut program: Interactive<Quiet> =
-        Interactive::with_timeout(&wasm, Quiet, Duration::from_secs(20)).expect("starts");
+        Interactive::with_timeout(&wasm, Quiet, Duration::from_secs(60)).expect("starts");
     let tick = Event::Tick(16.0);
     program.send(&tick).unwrap();
     assert_eq!(program.live_allocs().unwrap() as usize, nodes + 1);
@@ -158,16 +184,32 @@ fn time_to_free(nodes: usize) -> (Duration, u32) {
     (start.elapsed(), program.live_allocs().unwrap())
 }
 
+fn best_time_to_free(nodes: usize) -> Duration {
+    min_of_runs(|| {
+        let (freed, live) = time_to_free(nodes);
+        assert_eq!(live, 1, "only the model itself should be left");
+        freed
+    })
+}
+
 /// Reference-counted freeing runs inside the tick that drops the last
 /// reference, so a host with a hard deadline (an audio callback of a few
 /// milliseconds) sees the whole cost at once. Measured at about 15ns per
 /// node, a model that holds thousands of nodes frees in microseconds and the
-/// drop needs no deferral; this guards the rate, so a slower free path shows
-/// up here before it shows up as a dropout.
+/// drop needs no deferral; this guards the shape, so a free path that grows
+/// faster than linearly shows up here before it shows up as a dropout. The
+/// bound is on the ratio of per-node time at 4x the nodes to per-node time at
+/// the base size, so machine speed and the runtime cancel out.
 #[test]
 fn freeing_a_large_structure_costs_a_bounded_time_per_node() {
-    let (freed, live) = time_to_free(200_000);
-    eprintln!("freed 200000 nodes in {freed:?}");
-    assert_eq!(live, 1, "only the model itself should be left");
-    assert!(freed < Duration::from_millis(100), "freeing took {freed:?}");
+    const BASE: usize = 100_000;
+    let small = best_time_to_free(BASE);
+    let large = best_time_to_free(4 * BASE);
+    eprintln!("freed {BASE} nodes in {small:?}, {} in {large:?}", 4 * BASE);
+    // Linear growth is 4x in total time; quadratic is 16x. Allow 3x per node.
+    assert!(
+        large < small * 12,
+        "freeing {BASE} nodes took {small:?}, {} took {large:?}",
+        4 * BASE
+    );
 }
