@@ -3,6 +3,8 @@
 use core::ffi::{CStr, c_char, c_void};
 use core::fmt;
 
+use crate::natives;
+
 type RawModule = *mut c_void;
 
 /// A loaded module, which stays loaded for the life of the program.
@@ -130,11 +132,18 @@ pub fn run_once(
     after_env: Option<&mut u32>,
 ) -> Result<u32, ErrorText> {
     let mut error = [0 as c_char; 96];
+    let first = after_env.is_some();
     // SAFETY: each handle below is released once, in reverse order, on every path.
     unsafe {
+        if first {
+            natives::stage("instantiate");
+        }
         let instance = wasm_runtime_instantiate(module.0, stack_bytes, 0, error.as_mut_ptr(), 96);
         if instance.is_null() {
             return Err(ErrorText::from_c(error.as_ptr()));
+        }
+        if first {
+            natives::stage("exec-env");
         }
         let env = wasm_runtime_create_exec_env(instance, stack_bytes);
         let outcome = if env.is_null() {
@@ -143,6 +152,9 @@ pub fn run_once(
             if let Some(slot) = after_env {
                 let info = pool_info();
                 *slot = info.total - info.free;
+            }
+            if first {
+                natives::stage("run");
             }
             let outcome = call(instance, env);
             wasm_runtime_destroy_exec_env(env);

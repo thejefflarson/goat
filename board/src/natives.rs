@@ -75,6 +75,11 @@ impl Write for Serial {
     }
 }
 
+/// Announces a boot stage, so a console log shows where a hang stopped.
+pub fn stage(name: &str) {
+    let _ = writeln!(Serial, "goat: stage {name}");
+}
+
 /// The bytes of the goat string object at `at`, if it lies inside the module's memory.
 unsafe fn goat_string<'a>(env: ExecEnv, at: u64) -> Option<&'a [u8]> {
     // SAFETY: each range is validated before it is read, and nothing runs in between.

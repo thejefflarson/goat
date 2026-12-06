@@ -55,6 +55,7 @@ Qed.
 Section Arm.
 
 Variable DT : denv.
+Variable RC : reach.
 
 Lemma PkgF_basic : forall D Sg n s D' n' S2, PkgF DT D Sg n s D' n' S2 ->
   DOk D' n' /\ DsrtA D' S2 /\ KR D' DT S2.
@@ -78,20 +79,20 @@ Definition RewriteUC : Prop := forall (D : denv) Sg R1 R2 l P T R1' n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Unit ->
   reqD DT (apR Sg R1) (apR Sg R2) -> prf R2 -> atR n R2 -> psAr Sg R2 -> EvR R2 ->
   exists P' T' R2' s0 D0 n1 S2,
-    rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) /\ PkgC DT D Sg n s0 D0 n1 S2 /\
+    rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) /\ PkgC DT RC D Sg n s0 D0 n1 S2 /\
     apT S2 P' = typ_Unit /\ pf P' /\ atT n1 P' /\ pf T' /\ atT n1 T' /\ psA S2 T' /\
     prf R2' /\ atR n1 R2' /\ psAr S2 R2' /\
     teqD DT (apT S2 T') (apT Sg T) /\ reqD DT (apR S2 R2') (apR Sg R1').
 
-Lemma rw_armF : forall m, UTF DT m -> URF DT m -> RewriteUC ->
+Lemma rw_armF : forall m, UTF DT RC m -> URF DT RC m -> RewriteUC ->
   forall (D : denv) Sg R1 R2 n l P T R1',
   row_head R1 = Some (l, P, T, R1') -> (forall r, R1 <> row_Var r) -> (forall s, R2 <> row_Var s) ->
   apT Sg P = typ_Unit -> rsz (apR Sg R1) < S m ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAll DT Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAt DT RC n Sg ->
   prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
   afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
   reqD DT (apR Sg R1) (apR Sg R2) ->
-  exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\ PkgC DT D Sg n s D' n' S2.
+  exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\ PkgC DT RC D Sg n s D' n' S2.
 Proof.
   intros m IHt IHr HRW D Sg R1 R2 n l P T R1' Hh Hn1 Hn2 HP Hlt Hd Hs Hk Hc
     HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
@@ -100,7 +101,7 @@ Proof.
   destruct (pres_triv DT D Sg P HPf (or_introl HP)) as (PsP & AfP & LdP).
   destruct (HRW D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR2 AR2 PR2 ER2)
     as (P' & T' & R2' & s0 & D0 & n1 & S2 & E & Pk0C & HPU & F1 & F2 & F3 & F4 & F5 & F6 & F7 & F8 & HTT & HRR).
-  pose proof (PkgC_PkgF DT _ _ _ _ _ _ _ Pk0C) as Pk0.
+  pose proof (PkgC_PkgF DT RC _ _ _ _ _ _ _ Pk0C) as Pk0.
   pose proof (proj2 Pk0C) as Hcut0.
   destruct (rewrite_row_sound l (side_av R1) D R2 n P' T' R2' s0 D0 n1 E ER2) as (Hs0 & EP' & ET' & ER2' & _ & _).
   destruct (rw_ldafF DT l (side_av R1) D Sg S2 s0 D0 n n1 Pk0 R2 P' T' R2' E HR2 AR2 FR2 LR2)
@@ -118,7 +119,7 @@ Proof.
   destruct (IHt D0 S2 (apT s0 P) P' n1 mA Hd0 Hss0 Hk0 (Hcut0 Hc) a1 F1 a2 F2 a3 PsP' a4 AfP' a5 LdP'
               (EvT_ap s0 P Hs0 EvPP) EP' hA)
     as (sp & D1 & n2 & S3 & EA & KA).
-  pose proof (PkgC_PkgF DT _ _ _ _ _ _ _ KA) as KAF.
+  pose proof (PkgC_PkgF DT RC _ _ _ _ _ _ _ KA) as KAF.
   destruct (stable_okS_T D0 (apT s0 P) P' n1 sp D1 n2 EA Hd0 (EvT_ap s0 P Hs0 EvPP) EP') as (Hsp & _).
   destruct (PkgF_basic _ _ _ _ _ _ _ KAF) as (Hd1 & Hss1 & Hk1).
   (* the fields *)
@@ -135,7 +136,7 @@ Proof.
   destruct (IHt D1 S3 (apT sp (apT s0 T)) (apT sp T') n2 mB Hd1 Hss1 Hk1 (proj2 KA (Hcut0 Hc))
               c1 c1' c2 c2' c3 c3' c4 c4' c5 c5' EvB EvB' hB)
     as (s1 & D2 & n3 & S4 & EB & KB).
-  pose proof (PkgC_PkgF DT _ _ _ _ _ _ _ KB) as KBF.
+  pose proof (PkgC_PkgF DT RC _ _ _ _ _ _ _ KB) as KBF.
   destruct (stable_okS_T D1 _ _ n2 s1 D2 n3 EB Hd1 EvB EvB') as (Hs1 & _).
   destruct (PkgF_basic _ _ _ _ _ _ _ KBF) as (Hd2 & Hss2 & Hk2).
   (* the rests *)
@@ -167,9 +168,9 @@ Proof.
     intros [|f] Hf; [ contradiction | ].
     destruct Hf as (Ha & Hb & Hcc).
     exact (unify_rD_rw f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s2 D3 n4
-             Hh Hn1 Hn2 E Ha Hb Hcc).
-  - exact (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _
-             (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _ (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _ Pk0C KA) KB) KC).
+             Hh (unit_not_abs Sg P HP) Hn1 Hn2 E Ha Hb Hcc).
+  - exact (PkgC_comp DT RC _ _ _ _ _ _ _ _ _ _ _
+             (PkgC_comp DT RC _ _ _ _ _ _ _ _ _ _ _ (PkgC_comp DT RC _ _ _ _ _ _ _ _ _ _ _ Pk0C KA) KB) KC).
 Qed.
 
 End Arm.

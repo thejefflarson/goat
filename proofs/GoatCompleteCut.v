@@ -47,43 +47,66 @@ Definition CycleCutAll (DT : denv) (Sg : sub) : Prop :=
   (forall r R, r `in` frv_row R -> reqD DT (sR Sg r) (apR Sg R) ->
      forall p, In p (rocc_pres_row r R) -> sT Sg p = typ_Bool).
 
+(* The cut hypothesis restricted to the pairs a unifier call can meet: the atoms and types
+   below the supply [n] that satisfy the reachability predicate [RC] (the types the run
+   holds, which are images of the program's original types).  [CycleCutAll] gives it for any
+   [RC]. *)
+Record reach : Type := Reach { rcT : nat -> typ -> Prop; rcR : nat -> row -> Prop }.
+
+Definition CycleCutAt (DT : denv) (RC : reach) (n : nat) (Sg : sub) : Prop :=
+  (forall a T, old n a -> pf T -> atT n T -> rcT RC n T -> a `in` ftv_typ T ->
+     teqD DT (sT Sg a) (apT Sg T) -> forall p, In p (occ_pres a T) -> sT Sg p = typ_Bool) /\
+  (forall r R, old n r -> prf R -> atR n R -> rcR RC n R -> r `in` frv_row R ->
+     reqD DT (sR Sg r) (apR Sg R) -> forall p, In p (rocc_pres_row r R) -> sT Sg p = typ_Bool).
+
+Lemma CycleCutAt_of_All : forall DT RC n Sg, CycleCutAll DT Sg -> CycleCutAt DT RC n Sg.
+Proof.
+  intros DT RC n Sg [H1 H2]. split.
+  - intros a T _ _ _ _ Hin Heq p Hp. exact (H1 a T Hin Heq p Hp).
+  - intros r R _ _ _ _ Hin Heq p Hp. exact (H2 r R Hin Heq p Hp).
+Qed.
+
 Section Wrappers.
 
 Variable DT : denv.
+Variable RC : reach.
 
 Lemma pkg_bind_propE2_cut : forall (D : denv) Sg a T n,
-  CycleCutAll DT Sg ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
+  CycleCutAt DT RC n Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> rcT RC n T -> psA Sg T ->
   af DT Sg T -> ldT D Sg T -> ra T -> EvT (typ_Var a) -> EvT T ->
   occ_ex a T = false -> a `in` ftv_typ T -> teqD DT (sT Sg a) (apT Sg T) ->
   exists s D' n' S2, bind_propD D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
-  intros D Sg a T n Hc Hd Hs Hk Ha HT AT PT FT LT HRA Hea HeT Hex Hin Heq.
-  exact (pkg_bind_propE2 DT D Sg a T n Hd Hs Hk Ha HT AT PT FT LT HRA Hea HeT Hex
-           (proj1 Hc a T Hin Heq) Hin Heq).
+  intros D Sg a T n Hc Hd Hs Hk Ha HT AT RT PT FT LT HRA Hea HeT Hex Hin Heq.
+  destruct (pkg_bind_propE2 DT D Sg a T n Hd Hs Hk Ha HT AT PT FT LT HRA Hea HeT Hex
+              (proj1 Hc a T Ha HT AT RT Hin Heq) Hin Heq) as (s & D' & n' & S2 & _ & E & Pk & _).
+  exists s, D', n', S2. exact (conj E Pk).
 Qed.
 
 Lemma pkg_bind_rowE3_cut : forall (D : denv) Sg r R n,
-  CycleCutAll DT Sg ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n r -> prf R -> atR n R -> psAr Sg R ->
+  CycleCutAt DT RC n Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n r -> prf R -> atR n R -> rcR RC n R -> psAr Sg R ->
   afr DT Sg R -> ldR D Sg R -> EvR (row_Var r) -> EvR R ->
   rocc_ex_row r R = false -> r `in` frv_row R -> reqD DT (sR Sg r) (apR Sg R) ->
   exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
-  intros D Sg r R n Hc Hd Hs Hk Hr HR AR PR FR LR Hev HeR Hex Hin Hreq.
-  exact (pkg_bind_rowE3 DT D Sg r R n Hd Hs Hk Hr HR AR PR FR LR Hev HeR Hex
-           (proj2 Hc r R Hin Hreq) Hin Hreq).
+  intros D Sg r R n Hc Hd Hs Hk Hr HR AR RR PR FR LR Hev HeR Hex Hin Hreq.
+  destruct (pkg_bind_rowE3 DT D Sg r R n Hd Hs Hk Hr HR AR PR FR LR Hev HeR Hex
+              (proj2 Hc r R Hr HR AR RR Hin Hreq) Hin Hreq) as (s & D' & n' & S2 & _ & E & Pk & _).
+  exists s, D', n', S2. exact (conj E Pk).
 Qed.
 
 Lemma pkg_bind_rowE2E_cut : forall (D : denv) Sg r R n,
-  CycleCutAll DT Sg ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> prf R -> psAr Sg R -> spine_lacks D r R ->
+  CycleCutAt DT RC n Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n r -> prf R -> atR n R -> rcR RC n R -> psAr Sg R -> spine_lacks D r R ->
   reqD DT (sR Sg r) (apR Sg R) ->
   exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
-  intros D Sg r R n Hc Hd Hs Hk HR PR Hsp Hreq.
-  exact (pkg_bind_rowE2E DT D Sg r R n Hd Hs Hk HR PR Hsp
-           (proj2 Hc r R (row_tail_in R r (spine_tail D r R Hsp)) Hreq) Hreq).
+  intros D Sg r R n Hc Hd Hs Hk Hr HR AR RR PR Hsp Hreq.
+  destruct (pkg_bind_rowE2E DT D Sg r R n Hd Hs Hk HR PR Hsp
+              (proj2 Hc r R Hr HR AR RR (row_tail_in R r (spine_tail D r R Hsp)) Hreq) Hreq) as (s & E & Pk).
+  exists s, D, n, Sg. exact (conj E Pk).
 Qed.
 
 End Wrappers.

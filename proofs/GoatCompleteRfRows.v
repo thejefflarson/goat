@@ -1364,19 +1364,25 @@ Proof.
     rewrite E3; reflexivity.
 Qed.
 
+Lemma unit_not_abs : forall Sg P, apT Sg P = typ_Unit -> is_abs P = false.
+Proof.
+  intros Sg P H. destruct P; try reflexivity.
+  unfold apT in H. cbn [ap_typ] in H. discriminate H.
+Qed.
+
 Lemma unify_rD_rw : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s2 D3 n4,
-  row_head R1 = Some (l, P, T, R1') -> (forall r, R1 <> row_Var r) -> (forall s, R2 <> row_Var s) ->
+  row_head R1 = Some (l, P, T, R1') -> is_abs P = false -> (forall r, R1 <> row_Var r) -> (forall s, R2 <> row_Var s) ->
   rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) ->
   unify_tD f D0 (apT s0 P) P' n1 = Some (sp, D1, n2) ->
   unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3) ->
   unify_rD f D2 (nfR D2 (apR s1 (apR sp (apR s0 R1')))) (nfR D2 (apR s1 (apR sp R2'))) n3 = Some (s2, D3, n4) ->
   unify_rD (S f) D R1 R2 n = Some (scomp s2 (scomp s1 (scomp sp s0)), D3, n4).
 Proof.
-  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s2 D3 n4 Hh Hn1 Hn2 E E1 E2 E3.
+  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s2 D3 n4 Hh HaP Hn1 Hn2 E E1 E2 E3.
   destruct R1 as [ | r | l0 T0 R0 | l0 P0 T0 R0 ]; try (exfalso; exact (Hn1 r eq_refl));
     simpl in Hh; try discriminate; inversion Hh; subst;
     destruct R2 as [ | s | l2 T2 R2'' | l2 P2 T2 R2'' ]; try (exfalso; exact (Hn2 s eq_refl));
-    cbn [unify_rD row_head]; rewrite E; cbn iota beta; rewrite E1; cbn iota beta; rewrite E2; cbn iota beta;
+    cbn [unify_rD row_head absent_front]; try rewrite HaP; rewrite E; cbn iota beta; rewrite E1; cbn iota beta; rewrite E2; cbn iota beta;
     rewrite E3; reflexivity.
 Qed.
 
@@ -1456,7 +1462,7 @@ Proof.
     intros [|f] Hf; [ contradiction | ].
     destruct Hf as ((Ha1 & Ha2) & (Hb1 & Hb2) & (Hc1 & Hc2)). split.
     + exact (unify_rD_rw f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s2 D3 n4
-               Hh Hn1 Hn2 E Ha1 Hb1 Hc1).
+               Hh (unit_not_abs Sg P HP) Hn1 Hn2 E Ha1 Hb1 Hc1).
     + exact (unify_r_rw f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s2 D3 n4
                Hh Hn1 Hn2 E Ha2 Hb2 Hc2).
   - exact (Pkg_comp _ _ _ _ _ _ _ _ _ _ (Pkg_comp _ _ _ _ _ _ _ _ _ _ (Pkg_comp _ _ _ _ _ _ _ _ _ _ K0' KA') KB') KC).
