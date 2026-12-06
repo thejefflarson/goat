@@ -3530,37 +3530,15 @@ impl Inferer {
         if by_field.is_empty() {
             return;
         }
-        let mut edges: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+        assert!(free.len() < u32::MAX as usize);
+        let mut rows: Vec<Vec<u32>> = vec![Vec::new(); free.len()];
         for &at in by_field.values().flatten() {
             let mut reached = BTreeSet::new();
             self.reached_fields(&self.u.resolve(&free[at].value), &by_field, &mut reached);
-            edges.insert(at, reached);
+            rows[at] = reached.into_iter().map(|to| to as u32).collect();
         }
-        loop {
-            let targets: BTreeSet<usize> = edges.values().flatten().copied().collect();
-            let before = edges.len();
-            edges.retain(|at, out| !out.is_empty() && targets.contains(at));
-            for out in edges.values_mut() {
-                out.retain(|to| targets.contains(to));
-            }
-            if edges.len() == before {
-                break;
-            }
-            let alive: BTreeSet<usize> = edges.keys().copied().collect();
-            for out in edges.values_mut() {
-                out.retain(|to| alive.contains(to));
-            }
-        }
-        assert!(free.len() < u32::MAX as usize);
-        let mut rows: Vec<Vec<u32>> = vec![Vec::new(); free.len()];
-        for (&at, out) in &edges {
-            rows[at] = out.iter().map(|&to| to as u32).collect();
-        }
-        let cyclic: Vec<usize> = edges
-            .keys()
-            .copied()
-            .filter(|&at| cycles::reaches(&rows, at as u32, at as u32))
-            .collect();
+        let on_cycle = cycles::cyclic(&rows);
+        let cyclic: Vec<usize> = (0..free.len()).filter(|&at| on_cycle[at]).collect();
         for at in cyclic {
             let h = &free[at];
             if self.u.resolve(&Ty::Var(h.pres)) == ABSENT || !self.u.row_lacks(&h.rest, &h.label) {

@@ -879,3 +879,16 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   `Inferer::reaches` is gone. Nothing else changed, so diagnostics are byte-identical.
 - **Trusted.** Nothing new: the caller passes rows whose entries are indices below the row count
   (`closed`, a precondition checked by construction) and fewer than `u32::MAX` rows (asserted).
+
+### As built, A4b (the pruning before the cycle cut)
+
+- **What moved.** `cyclic(g)` in `unify/src/cycles.rs` returns, for each node, whether it can reach
+  itself, proved equal to `reachable(g, a, a)`. It prunes nodes with no kept successor or no kept
+  predecessor, in at most as many passes as nodes and stopping at the first pass that changes
+  nothing, then walks from each node that stays over the edges between kept nodes. The proof needs
+  only that a node on a cycle is never pruned (its neighbours on the cycle are on cycles too, by
+  concatenating walks) and that a closed walk uses only such nodes, so how far the pruning gets
+  affects speed, not the answer. `cut_cycles` builds one row per equation and calls it, replacing
+  the `BTreeMap` pruning loop; the equations it cuts and their order (ascending) are unchanged.
+- **Cost.** A chain of `n` equations needs about `n` passes (a pass peels the tail, and the
+  head of the next pass), so the worst case stays quadratic as before; real bindings hold a handful.
