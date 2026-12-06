@@ -92,8 +92,9 @@ Lemma pkg_bind_rowE3_cut : forall (D : denv) Sg r R n,
   exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg r R n Hc Hd Hs Hk Hr HR AR RR PR FR LR Hev HeR Hex Hin Hreq.
-  exact (pkg_bind_rowE3 DT D Sg r R n Hd Hs Hk Hr HR AR PR FR LR Hev HeR Hex
-           (proj2 Hc r R Hr HR AR RR Hin Hreq) Hin Hreq).
+  destruct (pkg_bind_rowE3 DT D Sg r R n Hd Hs Hk Hr HR AR PR FR LR Hev HeR Hex
+              (proj2 Hc r R Hr HR AR RR Hin Hreq) Hin Hreq) as (s & D' & n' & S2 & _ & E & Pk & _).
+  exists s, D', n', S2. exact (conj E Pk).
 Qed.
 
 Lemma pkg_bind_rowE2E_cut : forall (D : denv) Sg r R n,
@@ -103,8 +104,9 @@ Lemma pkg_bind_rowE2E_cut : forall (D : denv) Sg r R n,
   exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg r R n Hc Hd Hs Hk Hr HR AR RR PR Hsp Hreq.
-  exact (pkg_bind_rowE2E DT D Sg r R n Hd Hs Hk HR PR Hsp
-           (proj2 Hc r R Hr HR AR RR (row_tail_in R r (spine_tail D r R Hsp)) Hreq) Hreq).
+  destruct (pkg_bind_rowE2E DT D Sg r R n Hd Hs Hk HR PR Hsp
+              (proj2 Hc r R Hr HR AR RR (row_tail_in R r (spine_tail D r R Hsp)) Hreq) Hreq) as (s & E & Pk).
+  exists s, D, n, Sg. exact (conj E Pk).
 Qed.
 
 End Wrappers.

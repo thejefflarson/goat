@@ -97,7 +97,7 @@ Proof.
     + exact (pkg_bind_rowE2E_cut DT RC D Sg r R n Hc Hd Hs Hk Hr HR AR RR PR (Hsp eq_refl) Hreq).
     + exact (pkg_bind_rowE3_cut DT RC D Sg r R n Hc Hd Hs Hk Hr HR AR RR PR FR LR Hev HeR Ex Hin Hreq).
   - destruct (pkg_bind_rowE DT D Sg r R n Hd Hs Hk Hr HR AR PR FR LR Hev HeR Hnot Hreq)
-      as (s & D' & n' & S2 & E & Pk).
+      as (s & D' & n' & S2 & rho & E & Pk & _).
     exists s, D', n', S2. exact (conj (bind_rowD_of _ _ _ _ _ E) Pk).
 Qed.
 

@@ -219,6 +219,9 @@ Proof.
     rewrite E. exact (R2 q').
 Qed.
 
+Lemma RenShape_of_rren : forall s, rren s -> RenShape s.
+Proof. intros s [H1 H2]. split; [ intros x; left; exists x; exact (H1 x) | exact H2 ]. Qed.
+
 Lemma RenShape_push : forall l D k n sp D' n',
   push_sort D k l n = (sp, D', n') -> (forall c, In c l -> old n c) -> RenShape sp.
 Proof.
@@ -539,7 +542,14 @@ Lemma pkg_bind_rowE : forall (D : denv) Sg r R n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n r -> prf R -> atR n R -> psAr Sg R ->
   afr DT Sg R -> ldR D Sg R -> EvR (row_Var r) -> EvR R ->
   r `notin` frv_row R -> reqD DT (sR Sg r) (apR Sg R) ->
-  exists s D' n' S2, bind_row D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
+  exists s D' n' S2 rho, bind_row D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
+    RenN n n' rho /\ RenShape rho /\ sR rho r = row_Var r /\
+    prf (apR (bool_sub (abs_vars (drk D r) R)) R) /\ atR n (apR (bool_sub (abs_vars (drk D r) R)) R) /\
+    r `notin` frv_row (apR (bool_sub (abs_vars (drk D r) R)) R) /\
+    (forall x, sT s x = sT (scomp (scomp (sbR r (apR rho (apR (bool_sub (abs_vars (drk D r) R)) R))) rho)
+                              (bool_sub (abs_vars (drk D r) R))) x) /\
+    (forall q, sR s q = sR (scomp (scomp (sbR r (apR rho (apR (bool_sub (abs_vars (drk D r) R)) R))) rho)
+                              (bool_sub (abs_vars (drk D r) R))) q).
 Proof.
   intros D Sg r R n Hd Hae Hk Hr HR AR PR FR LR Hev HeR Hnot Hreq.
   assert (Hlc : lcrb 0 R = true) by exact (proj2 pf_lcb R HR 0).
@@ -575,17 +585,25 @@ Proof.
   assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_fld_row R0)) -> old n q)
     by (intros q Hq; apply (proj2 AR0); apply frv_fld_row_sub; apply in_elts; exact Hq).
   assert (Rsr : RenN n n1 sr) by exact (RenN_push_r _ _ _ _ _ _ _ Er Holdr).
-  destruct (push_sort_r_facts _ _ _ _ _ _ _ Er Holdr) as (Q1 & _ & Q3 & _ & Q5 & _ & _).
+  destruct (push_sort_r_facts _ _ _ _ _ _ _ Er Holdr) as (Q1 & _ & Q3 & Q4 & Q5 & _ & _).
   assert (Hrsr : rren sr) by exact (conj Q1 Q5).
   assert (Hae1 : DrowA D1) by exact (push_sort_r_drowA _ _ _ _ _ _ _ Er (proj1 Hae) (proj1 Hae r)).
   assert (Hcase : exists sq D0 n0, rren sq /\ RenN n1 n0 sq /\ DrowA D0 /\ (forall y, D0 y = D1 y) /\
-            bind_row_fin r (apR sr R0) sq D0 n0 = Some (s', D', n')).
-  { destruct (bind_row_core_unfold _ _ _ _ _ _ _ Ec) as [Ef|[q Ef]].
-    - exists sid, D1, n1. exact (conj rren_sid (conj (RenN_id n1) (conj Hae1 (conj (fun y => eq_refl) Ef)))).
-    - exists (sbR q (row_Var (ea n1))), (rupd D1 (ea n1) (rk_join (drk D1 r) (drk D1 q))), (S n1).
-      exact (conj (rren_sbR q (ea n1)) (conj (RenN_tail n1 q)
-               (conj (DrowA_rupd _ _ _ Hae1 (DrowA_join D1 r q Hae1)) (conj (fun y => eq_refl) Ef)))). }
-  destruct Hcase as (sq & D0 & n0 & Hrsq & Rsq & Hae0 & HD0 & Ef).
+            sR sq r = row_Var r /\ bind_row_fin r (apR sr R0) sq D0 n0 = Some (s', D', n')).
+  { assert (Ec0 : bind_row_core D1 r (apR sr R0) n1 = Some (s', D', n')) by exact Ec.
+    unfold bind_row_core in Ec0.
+    destruct (occR r (apR sr R0)) eqn:Eo; [ discriminate Ec0 | ].
+    destruct (row_tail (apR sr R0)) as [q|] eqn:Et.
+    - assert (Hqr : q <> r).
+      { intros ->. pose proof (row_tail_in _ _ Et) as Hin. unfold occR in Eo.
+        apply Bool.orb_false_iff in Eo as [Eo _]. apply AtomSetFacts.not_mem_iff in Eo. exact (Eo Hin). }
+      exists (sbR q (row_Var (ea n1))), (rupd D1 (ea n1) (rk_join (drk D1 r) (drk D1 q))), (S n1).
+      refine (conj (rren_sbR q (ea n1)) (conj (RenN_tail n1 q)
+               (conj (DrowA_rupd _ _ _ Hae1 (DrowA_join D1 r q Hae1)) (conj (fun y => eq_refl) (conj _ Ec0))))).
+      cbn [sR sbR]. destruct (Atom.eq_dec r q) as [Erq|_]; [ exfalso; exact (Hqr (eq_sym Erq)) | reflexivity ].
+    - exists sid, D1, n1.
+      exact (conj rren_sid (conj (RenN_id n1) (conj Hae1 (conj (fun y => eq_refl) (conj eq_refl Ec0))))). }
+  destruct Hcase as (sq & D0 & n0 & Hrsq & Rsq & Hae0 & HD0 & Hsqr & Ef).
   destruct (bind_row_fin_unfold _ _ _ _ _ _ _ _ Ef) as (sp & Epp & Es').
   assert (Holdp : forall c, In c (AtomSetImpl.elements (ftv_fld_row (apR sq (apR sr R0)))) -> old n0 c).
   { intros c Hc. apply in_elts in Hc. apply ftv_fld_row_sub in Hc.
@@ -604,8 +622,26 @@ Proof.
   { rewrite Es, Es'. reflexivity. }
   assert (HsT : forall x, sT s x = apT (sbR r (apR rho R0)) (apT (scomp sp sq) (apT sr (sT (bool_sub ps) x)))).
   { intros x. rewrite Hs, sT_comp3. reflexivity. }
-  exists s, D', n', S2. refine (conj (bind_row_of0 _ _ _ _ _ E) _).
   assert (Hrho : forall x, sT rho x = apT (scomp sp sq) (apT sr (typ_Var x))) by (intros x; reflexivity).
+  assert (RS : RenShape rho).
+  { exact (RenShape_comp _ _ (RenShape_comp _ _ RenShape_sid (RenShape_push_r _ _ _ _ _ _ _ Er Holdr))
+             (RenShape_comp _ _ (RenShape_of_rren sq Hrsq) (RenShape_push _ _ _ _ _ _ _ Epp Holdp))). }
+  assert (Hrr : sR rho r = row_Var r).
+  { assert (Hsr0 : sR sr r = row_Var r).
+    { apply Q4. intros Hin. apply Hnot0. apply frv_fld_row_sub. apply in_elts. exact Hin. }
+    destruct (push_sort_facts _ _ _ _ _ _ _ Epp Holdp) as (P1sp & _).
+    change (apR (scomp sp sq) (apR sr (row_Var r)) = row_Var r).
+    change (apR sr (row_Var r)) with (sR sr r). rewrite Hsr0.
+    change (apR sp (sR sq r) = row_Var r). rewrite Hsqr. exact (P1sp r). }
+  assert (Erho : forall Y, apT rho Y = apT (scomp sp sq) (apT sr Y)).
+  { intros Y. change (apT (scomp (scomp sp sq) (scomp sr sid)) Y = apT (scomp sp sq) (apT sr Y)).
+    rewrite <- (apT_comp (scomp sp sq) (scomp sr sid)), <- (apT_comp sr sid), apT_id. reflexivity. }
+  assert (ET : forall x, sT s x = sT (scomp (scomp (sbR r (apR rho R0)) rho) (bool_sub ps)) x).
+  { intros x. rewrite HsT.
+    change (sT (scomp (scomp (sbR r (apR rho R0)) rho) (bool_sub ps)) x)
+      with (apT (scomp (sbR r (apR rho R0)) rho) (sT (bool_sub ps) x)).
+    rewrite <- (apT_comp _ rho), Erho. reflexivity. }
+  exists s, D', n', S2, rho. refine (conj (bind_row_of0 _ _ _ _ _ E) _).
   assert (Hsx : forall x, old n x -> sT s x = apT (sbR r (apR rho R0)) (sT rho x) \/ sT s x = typ_Bool).
   { intros x _. destruct (in_dec Atom.eq_dec x ps) as [Hin|Hin].
     - right. rewrite HsT, (bool_sub_in ps x Hin). reflexivity.
@@ -661,6 +697,12 @@ Proof.
   destruct (ld_close_RD D D' Sg S2 n n' r R0 rho s Rho Hr HR0 AR0 Hnot0 (Good_rkres _ _ _ _ _ HG) LR0 FR0
               Hsx Hsxf Hsr (fun x Hx => teq_teqD DT _ _ (Fx x Hx)) Fr)
     as ((Lx & Lq) & (Ax & Aq)).
+  assert (ER : forall q, sR s q = sR (scomp (scomp (sbR r (apR rho R0)) rho) (bool_sub ps)) q).
+  { intros q. rewrite Hsr.
+    change (sR (scomp (scomp (sbR r (apR rho R0)) rho) (bool_sub ps)) q)
+      with (apR (scomp (sbR r (apR rho R0)) rho) (sR (bool_sub ps) q)).
+    rewrite bool_sub_R. reflexivity. }
+  refine (conj _ (conj Rho (conj RS (conj Hrr (conj HR0 (conj AR0 (conj Hnot0 (conj ET ER)))))))).
   exact (conj (conj (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hae' HNN)) (conj Hk' (conj Ct (conj Cr Cv))))))
               (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))) (conj Ax (conj Aq (conj Hae' HNN)))).
 Qed.
