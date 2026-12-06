@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::{env, fs};
 
 fn main() {
@@ -19,6 +20,19 @@ fn main() {
     // newlib's own stack protector and esp-hal both define `__stack_chk_fail`;
     // esp-hal's, which comes first, is the one wanted.
     println!("cargo:rustc-link-arg=-zmuldefs");
+
+    // The pool is a static array, so a bigger one shrinks the stack that RAM
+    // has left; the link fails rather than ship a stack WAMR could overrun.
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    fs::write(
+        out.join("stack_floor.x"),
+        "ASSERT(_stack_start - _stack_end >= 0x4000, \"stack under 16 KiB: shrink POOL_BYTES\");\n",
+    )
+    .unwrap();
+    println!(
+        "cargo:rustc-link-arg=-T{}",
+        out.join("stack_floor.x").display()
+    );
 
     let wasm = env::var("GOAT_WASM").expect("set GOAT_WASM to a module built with --board c3|c6");
     let wasm = fs::canonicalize(wasm).expect("GOAT_WASM exists");

@@ -1354,6 +1354,11 @@ fn is_method(expr: &Expr) -> bool {
 /// or `[x, y]` without declaring the tags itself.
 const LIST_PRELUDE: &str = "tag List = Empty | Link(_, List)\n";
 
+/// The line for `source`, or why it is not a program of the fragment.
+pub fn line(source: &str) -> Result<String, Skip> {
+    cycle_line(source).map(|(line, _)| line)
+}
+
 /// The line for `source`, or why it is not a program of the fragment, and
 /// how many entries the checker cut because a record would have to contain
 /// itself (`E` when it rejects the program).
