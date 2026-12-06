@@ -69,7 +69,7 @@ Lemma row_frontF : forall (D : denv) Sg n R1 l P T R1', row_head R1 = Some (l, P
   prf R1 -> atR n R1 -> psAr Sg R1 -> afr DT Sg R1 -> ldR D Sg R1 -> EvR R1 -> apT Sg P = typ_Unit ->
   pf P /\ pf T /\ prf R1' /\ atT n P /\ atT n T /\ atR n R1' /\
   psA Sg T /\ psAr Sg R1' /\ af DT Sg T /\ afr DT Sg R1' /\ ldT D Sg T /\ ldR D Sg R1' /\
-  EvT T /\ EvR R1' /\
+  EvT T /\ EvR R1' /\ EvT P /\
   rsz (apR Sg R1) = S (tsz (apT Sg T) + rsz (apR Sg R1')).
 Proof.
   intros D Sg n R1 l P T R1' Hh HR AR PR FR LR HE HP.
@@ -77,14 +77,14 @@ Proof.
   - destruct HR as [HT HR']. destruct (atR_ext_inv DT _ _ _ _ AR) as [AT AR']. destruct PR as [PT PR'].
     destruct FR as [FT FR']. destruct LR as [LT LR']. destruct (EvR_ext_inv _ _ _ HE) as [ET ER'].
     refine (conj I (conj HT (conj HR' (conj _ (conj AT (conj AR' (conj PT (conj PR' (conj FT (conj FR'
-      (conj LT (conj LR' (conj ET (conj ER' _)))))))))))))).
+      (conj LT (conj LR' (conj ET (conj ER' (conj EvT_Unit _))))))))))))))).
     + apply atT_scalar; intros; simpl; fsetdec.
     + rewrite apR_Ext. reflexivity.
   - destruct HR as [HP0 [HT HR']]. destruct (atR_maybe_inv DT _ _ _ _ _ AR) as [AP [AT AR']].
     destruct PR as [PP [PT PR']]. destruct FR as [FP [FT FR']]. destruct LR as [LP [LT LR']].
     destruct (EvR_maybe_inv _ _ _ _ HE) as (EP & ET & ER').
     refine (conj HP0 (conj HT (conj HR' (conj AP (conj AT (conj AR' (conj PT (conj PR' (conj FT (conj FR'
-      (conj LT (conj LR' (conj ET (conj ER' _)))))))))))))).
+      (conj LT (conj LR' (conj ET (conj ER' (conj EP _))))))))))))))).
     rewrite apR_Maybe. cbn [rsz]. change (ap_typ (sT Sg) (sR Sg) P) with (apT Sg P). rewrite HP.
     reflexivity.
 Qed.
