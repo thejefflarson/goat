@@ -38,6 +38,7 @@ Require Import Goat.GoatCompleteCut.
 Require Import Goat.GoatCompletePkgC.
 Require Import Goat.GoatCompleteArmE.
 Require Import Goat.GoatCompleteTransE.
+Require Import Goat.GoatCompleteArm2E.
 Require Import Goat.GoatCompletePeel.
 Require Import Stdlib.micromega.Lia.
 
@@ -151,6 +152,71 @@ Lemma URF_URFL : forall m, URF DT m -> URFL m 0.
 Proof.
   intros m H D Sg R1 R2 n [Hlt|[_ Hk]]; [ | lia ].
   apply (H D Sg R1 R2 n Hlt).
+Qed.
+
+Lemma ldR_lack_mono : forall (D : denv) n l' R' Sg R, ldR D Sg R -> ldR (lack_tail D n l' R') Sg R.
+Proof. intros D n l' R' Sg R H. exact (proj2 (ld_lack_mono D n l' R' Sg) R H). Qed.
+
+(* The peel arm: the first row starts with an entry whose presence is the type [Bool]; the
+   call is on the rest, one entry shorter, at the same substitution. *)
+Lemma peel_armF : forall m k, URFL m k ->
+  forall (D : denv) Sg l P T R1' R2 n,
+  is_abs P = true -> (forall s, R2 <> row_Var s) ->
+  rsz (apR Sg (row_Maybe l P T R1')) <= m -> rlen (row_Maybe l P T R1') + rlen R2 <= k ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAll DT Sg ->
+  prf (row_Maybe l P T R1') -> prf R2 -> atR n (row_Maybe l P T R1') -> atR n R2 ->
+  psAr Sg (row_Maybe l P T R1') -> psAr Sg R2 ->
+  afr DT Sg (row_Maybe l P T R1') -> afr DT Sg R2 ->
+  ldR D Sg (row_Maybe l P T R1') -> ldR D Sg R2 -> EvR (row_Maybe l P T R1') -> EvR R2 ->
+  reqD DT (apR Sg (row_Maybe l P T R1')) (apR Sg R2) ->
+  exists s D' n' S2, Stable (fun f => unify_rD f D (row_Maybe l P T R1') R2 n = Some (s, D', n')) /\
+    PkgC DT D Sg n s D' n' S2.
+Proof.
+  intros m k IH D Sg l P T R1' R2 n Ha Hn2 Hm Hk Hd Hs Hkr Hc HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
+  destruct (absent_front_of_ld D Sg n l P T R1' Ha LR1) as (D1 & E).
+  destruct (absent_front_inv D n _ D1 R1' E) as (l0 & P0 & T0 & R0 & Eq & _ & ED1 & _ & Hl1).
+  injection Eq as <- <- <- <-.
+  subst D1.
+  set (D1 := lack_tail D n l R1') in *.
+  destruct LR1 as [Hlab [LT LR1']]. destruct HR1 as [HP0 [HT HR1']].
+  destruct (atR_maybe_inv DT _ _ _ _ _ AR1) as [AP [AT AR1']].
+  destruct PR1 as [PP [PT PR1']]. destruct FR1 as [FP [FT FR1']].
+  destruct (EvR_maybe_inv _ _ _ _ ER1) as (EP & ET & ER1').
+  pose proof (is_abs_is_Bool P Ha) as HPb. subst P.
+  assert (HabS : is_abs (apT Sg typ_Bool) = true) by reflexivity.
+  assert (Hlk : rlacksD DT l (apR Sg R1') = true)
+    by exact (rlacksD_ap D DT (sT Sg) (sR Sg) l R1' (proj2 Hkr) (Hlab HabS)).
+  assert (HE : reqD DT (apR Sg R1') (apR Sg R2)).
+  { eapply reqD_trans; [ | exact Hreq ]. apply reqD_sym. rewrite apR_Maybe. exact (reqD_absD DT l _ _ Hlk). }
+  pose proof (lack_pkg D Sg n l R1' Hd Hs Hkr Hlk) as LP.
+  destruct (PkgF_basic DT _ _ _ _ _ _ _ (PkgC_PkgF DT _ _ _ _ _ _ _ LP)) as (Hd1 & Hs1 & Hk1).
+  destruct (IH D1 Sg R1' R2 n) as (s & D' & n' & S2 & EU & KU).
+  - destruct (Nat.eq_dec (rsz (apR Sg R1')) m) as [Heq|Hne].
+    + right. split; [ exact Heq | cbn [rlen] in Hk; lia ].
+    + left. rewrite apR_Maybe in Hm. cbn [rsz] in Hm. cbv [is_abs] in Hm. simpl in Hm. lia.
+  - exact Hd1.
+  - exact Hs1.
+  - exact Hk1.
+  - exact Hc.
+  - exact HR1'.
+  - exact HR2.
+  - exact AR1'.
+  - exact AR2.
+  - exact PR1'.
+  - exact PR2.
+  - exact FR1'.
+  - exact FR2.
+  - exact (ldR_lack_mono D n l R1' Sg _ LR1').
+  - exact (ldR_lack_mono D n l R1' Sg _ LR2).
+  - exact ER1'.
+  - exact ER2.
+  - exact HE.
+  - exists s, D', n', S2. split.
+    + eapply Stable_mono; [ | exact (Stable_below _ EU) ].
+      intros [|f] Hf; [ contradiction | ]. cbn [Below] in Hf.
+      destruct R2 as [ | r2 | l2 T2 R2' | l2 P2 T2 R2']; try exact (False_ind _ (Hn2 r2 eq_refl)).
+      all: cbn [unify_rD]; rewrite E; exact Hf.
+    + exact (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _ LP KU).
 Qed.
 
 End Measure.
