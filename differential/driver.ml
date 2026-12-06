@@ -525,19 +525,26 @@ let serve plant =
    itself, and compares it, on every program the checker accepts, with
    whether the program's own equations have a loop ([loops_count],
    proofs/GoatLoopsDec.v).  The corpus pins the checker's cycle programs, so
-   fewer than [pinned_cuts] of them means the comparison lost its subject. *)
+   fewer than [pinned_cuts] of them means the comparison lost its subject.
+   A program on which the procedure ran out of fuel ([loops_fuel_out]) fails
+   the run too: its count is not the closure the procedure means. *)
 let pinned_cuts = 18
 
 let loops path =
   let ic = open_in path in
-  let agree = ref 0 and cut = ref 0 and bad = ref 0 and skipped = ref 0 in
+  let agree = ref 0 and cut = ref 0 and bad = ref 0 and skipped = ref 0 and out = ref 0 in
   (try
      while true do
        match String.split_on_char '\t' (input_line ic) with
        | cuts :: _ :: sexp :: _ :: source ->
            if cuts = "E" || (String.length sexp >= 5 && String.sub sexp 0 5 = "(host") then incr skipped
            else begin
-             let ours = loops_count (exp_of (parse_sexp sexp)) > 0 in
+             let e = exp_of (parse_sexp sexp) in
+             if loops_fuel_out e then begin
+               incr out;
+               Printf.printf "LOOP FUEL OUT\n  source: %s\n" (String.concat "" source)
+             end;
+             let ours = loops_count e > 0 in
              let theirs = int_of_string cuts > 0 in
              if ours = theirs then (incr agree; if theirs then incr cut)
              else begin
@@ -549,9 +556,9 @@ let loops path =
        | _ -> failwith "not CUTS<TAB>MODE<TAB>SEXP<TAB>VERDICT<TAB>SOURCE"
      done
    with End_of_file -> ());
-  Printf.printf "loop differential: %d accepted programs agree (%d with a cycle cut), skipped %d, mismatches: %d\n"
-    !agree !cut !skipped !bad;
-  if !bad > 0 || !cut < pinned_cuts then exit 1
+  Printf.printf "loop differential: %d accepted programs agree (%d with a cycle cut), skipped %d, mismatches: %d, out of fuel: %d\n"
+    !agree !cut !skipped !bad !out;
+  if !bad > 0 || !out > 0 || !cut < pinned_cuts then exit 1
 
 let () =
   match Array.to_list Sys.argv with
