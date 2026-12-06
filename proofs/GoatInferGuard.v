@@ -800,12 +800,23 @@ Proof.
   - destruct e as [ | | | | | | b | | | | | | | | | | | | | | | | ]; try discriminate H.
     destruct T as [ | | | | | X Y | | | | | ]; try discriminate H.
     destruct A as [ | | | | | X' Y' | | | | | ]; try discriminate H.
-    destruct (unify_t f D X X' n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate H ].
-    destruct (unify_co f D1 (apT s1 Y) (apT s1 Y') n1) as [[[[s2 D2] cs] n2]|] eqn:E2; [ | discriminate H ].
-    injection H as <- <- <- <-. destruct HT as [HX HY]. destruct HA as [HX' HY'].
-    pose proof ((proj1 (unify_t_gsub f)) _ _ _ _ _ _ _ E1 HX HX') as S1.
-    pose proof (unify_co_gsub _ _ _ _ _ _ _ _ _ E2 (mg_apT _ _ S1 HY) (mg_apT _ _ S1 HY')) as S2.
-    exact (gs_comp _ _ S2 S1).
+    destruct HT as [HX HY]. destruct HA as [HX' HY'].
+    destruct (unify_mem_abs f D b X Y X' Y' n) as [[[[s3 D3] n3] e3]|] eqn:Eab.
+    + injection H as <- <- <- <-.
+      unfold unify_mem_abs in Eab.
+      destruct (unify_t f D X X' n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate Eab ].
+      destruct (unify_co f D1 (apT s1 Y) (apT s1 Y') n1) as [[[[s2 D2] cs] n2]|] eqn:E2; [ | discriminate Eab ].
+      injection Eab as <- <- <- <-.
+      pose proof ((proj1 (unify_t_gsub f)) _ _ _ _ _ _ _ E1 HX HX') as S1.
+      pose proof (unify_co_gsub _ _ _ _ _ _ _ _ _ E2 (mg_apT _ _ S1 HY) (mg_apT _ _ S1 HY')) as S2.
+      exact (gs_comp _ _ S2 S1).
+    + unfold unify_mem_par in H.
+      destruct (unify_co f D X' X n) as [[[[s1 D1] cs1] n1]|] eqn:E1; [ | discriminate H ].
+      destruct (unify_co f D1 (apT s1 Y) (apT s1 Y') n1) as [[[[s2 D2] cs2] n2]|] eqn:E2; [ | discriminate H ].
+      injection H as <- <- <- <-.
+      pose proof (unify_co_gsub _ _ _ _ _ _ _ _ _ E1 HX' HX) as S1.
+      pose proof (unify_co_gsub _ _ _ _ _ _ _ _ _ E2 (mg_apT _ _ S1 HY) (mg_apT _ _ S1 HY')) as S2.
+      exact (gs_comp _ _ S2 S1).
 Qed.
 
 Lemma unify_grp_gsub : forall f D fs R1 R2 n s D' n' fs2,

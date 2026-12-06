@@ -105,6 +105,11 @@ os_mutex_unlock(korp_mutex *mutex)
     return 0;
 }
 
+/* The module's linear memory comes from WAMR's own heap, not the C library's,
+   so the pool is the whole memory budget and no board needs a C heap (_sbrk). */
+extern void *wasm_runtime_malloc(unsigned int size);
+extern void wasm_runtime_free(void *ptr);
+
 void *
 os_mmap(void *hint, size_t size, int prot, int flags, os_file_handle file)
 {
@@ -112,14 +117,17 @@ os_mmap(void *hint, size_t size, int prot, int flags, os_file_handle file)
     (void)prot;
     (void)flags;
     (void)file;
-    return calloc(1, size);
+    void *memory = wasm_runtime_malloc((unsigned int)size);
+    if (memory)
+        memset(memory, 0, size);
+    return memory;
 }
 
 void
 os_munmap(void *addr, size_t size)
 {
     (void)size;
-    free(addr);
+    wasm_runtime_free(addr);
 }
 
 int

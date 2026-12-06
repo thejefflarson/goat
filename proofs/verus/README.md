@@ -5,10 +5,14 @@ to the code they are about. There is no second copy to keep in step: on stable c
 `verus!` macro erases every `spec`, `proof`, `requires`, `ensures`, `invariant` and `decreases`,
 and what is left is the plain Rust the crate always had.
 
-Five modules of the real unifier sit inside `verus!` and are verified: `table.rs` (the
+Eleven modules of the real engine sit inside `verus!` and are verified: `table.rs` (the
 trail-stamped table), `store.rs` (the checker's substitutions, constraint tables and id counter,
 with the abstraction map to the calculus), `plain.rs` (the plain fragment of the unifier and its
-soundness theorem), `req.rs` (finished types and rows up to `req`, as an equivalence relation),
+soundness theorem), `req.rs` (finished types and rows up to `req`, as an equivalence relation), `inst.rs` (instantiating a scheme: step A1 of ADR 0044), `quantify.rs` (the variables a scheme quantifies: step A2), `envindex.rs` (the environment index: step A3), `flow.rs` (numeric widening: step A5), `resolve.rs` (the variables a type ends in: step A3b), `envtrack.rs` (the sync of the environment index),
+Eight modules of the real engine sit inside `verus!` and are verified: `table.rs` (the
+trail-stamped table), `store.rs` (the checker's substitutions, constraint tables and id counter,
+with the abstraction map to the calculus), `plain.rs` (the plain fragment of the unifier and its
+soundness theorem), `req.rs` (finished types and rows up to `req`, as an equivalence relation), `inst.rs` (instantiating a scheme: step A1 of ADR 0044), `quantify.rs` (the variables a scheme quantifies: step A2), `cycles.rs` (reachability for the held-equation cycle cut: step A4a),
 and the type definitions in `ty.rs`, `kinds.rs` and `span.rs`. Their
 impls and tests, and the rest of `unify/src/unifier.rs` (everything outside the plain
 fragment), sit outside `verus!` and are not verified yet; they have unit tests only. Verus reads
@@ -784,6 +788,35 @@ it binds is below `limit`; the type it binds mentions only variables below `limi
 proved: that the rest of the unifier and the checker meet them, and that presence variables are
 bound only to presence types.
 
+## Instantiation (A1)
+
+`inst.rs` is the instantiation of a type scheme, which `Inferer::instantiate` calls (ADR 0044,
+"As built, A1"). It does not unify; it takes ids and copies constraints.
+
+- `rename_ty(t, m)` and `rename_row(r, m)` rename every variable of `t` by the table `m`, a
+  recursive binder included, and prove `typ_of(rename_ty(t, m)) == rn_typ(m, typ_of(t))`.
+- `instantiate(store, vars, binders, skip_bound)` takes one fresh id for each variable of
+  `vars` and `binders` that `taken` selects (all, or those the substitution leaves alone when
+  `skip_bound`), and returns the variables taken (`quantified`, in the order `taken_of` defines),
+  the ids (`minted.fresh`) and the renaming (`minted.renaming`: each variable to its newest
+  fresh id). The theorem: `wf` and `now` hold after; `subst` and `row_subst` are unchanged (every
+  type reads as before); while `next_id + n < u32::MAX`, the fresh ids are `next_id .. next_id +
+  n`, and each fresh variable has the kinds, row kinds and lacks of the variable it replaces
+  (when that variable is below `next_id` and the renaming keeps that entry: a variable listed twice is renamed to the second), and
+  no other variable's kinds, row kinds or lacks changed.
+- A variable at or above `next_id` (from another store) carries nothing to its fresh variable.
+- `reheld_ty(t, m, store, out)` (A4c) is `rename_ty` for a scheme whose entries of uncertain
+  presence are open again: each `Maybe` entry whose presence variable `m` renames takes a field
+  variable of its own, and an equation from that variable to the renamed field is appended to
+  `out`. `rh_typ(m, t, n)` is the specification: the type, the id after, and the equations, with
+  the counter threaded in the order the checker mints (the entry's field, its method, its rest,
+  then its own variable; `sat` saturates at `u32::MAX` as `take_id` does). It proves the result,
+  the next id and the appended equations are `rh_typ`'s, and that nothing but the id counter
+  changes (`only_ids`). The ids taken are `n, n + 1, ...` while ids last, in the order of the
+  equations.
+- Outside: origins (and the span of each equation, which `Inferer::reheld_ty` fills in), the
+  carried equations a scheme re-opens, and the choice of `vars` and `binders`.
+
 ## Trusted assumptions
 
 Everything the proofs rest on beyond the Verus kernel:
@@ -801,6 +834,14 @@ Everything the proofs rest on beyond the Verus kernel:
 | `copy_row` | `plain.rs` (`external_body`) | `Row::clone` returns a row that reads as the original (`rw_of(r) == rw_of(*t)`), as `copy_ty` does for types |
 | `Outside::within_row_budget`, `Outside::escape_row` | `plain.rs` (trait), `unifier.rs` | `within_row_budget` leaves the store as it was. `escape_row`, which runs `Unifier::unify_row` on the rest of a row pair, leaves the store well formed (`wf`), read as of now, with `limit` no smaller; nothing else is assumed of it, as of `escape` |
 | `kept_entry`, `grown_row`, `var_ty`, `var_row` | `plain.rs` (`external_body`) | build a row or type from parts and read as their specs say: `kept_entry` an `Extend` of the label, field, flag and rest it is given (`at` is not read by `rw_of`), `grown_row` the entry `surface` binds a row variable to (the field and flag are the variables `first` and `first + 2`, what follows is the row variable `first + 1`) |
+| `func_ty`, `record_ty`, `variant_ty`, `rec_ty`, `var_ty`, `var_row`, `empty_row`, `extend_row`, `maybe_row`, `copy_const` | `inst.rs` (`external_body`) | build a type or row from parts and read as their specs say, as `kept_entry` and `grown_row` do |
+| `Unquantifiable` (`Withheld::is_withheld`) | `infer.rs` | answers `holds(v)` and never changes an answer. What is verified of it: the environment part (`EnvTracker::mentioned`, proved equal to "some symbol's type ends in `v` without quantifying it"). The literal test is `Store::is_literal`, verified against the kinds table. The receiver-record set is `envtrack::receiver_vars`, verified against `Store::self_defs` (via `Store::receivers`, which `Store::wf` keeps covering every definition). What is not: the memo of answers |
+| `copy_row`, `copy_label` | `inst.rs` (`external_body`) | `Row::clone` reads as the original (`rw_of`), `String::clone` has the same characters. They copy the remainder and label an equation of `reheld_ty` keeps |
+| `add`, `Withheld::is_withheld` | `quantify.rs` (`external_body`; trait implemented in `checker/src/infer.rs`) | `add` inserts into a `BTreeSet<u32>`; `is_withheld(v)` returns `holds(v)` and never changes any answer. The checker's reasons (literal, environment, receiver) are outside the proof |
+| `users_add`, `users_remove`, `users_vec`, `users_any`, `new_set` | `envindex.rs` (`external_body`) | `BTreeSet<u32>` insert, remove, listing and `any` do what their `ensures` say |
+| `owed` (precondition of `EnvTracker::sync`) | `envtrack.rs`, `infer.rs` (`bind_env`, `unbind_env`) | what the checker owes a sync beyond what the sync keeps true itself (`tracked_inv`: index well formed; the substitution's last take was the last sync). (1) A symbol not marked open still has the scheme the last sync read: `bind_env` marks a symbol open and `unbind_env` unindexes it. (2) A variable a scheme quantifies has been bound since the last sync only to a constant a presence is decided to (`decided`: `Unit` or `Bool`, no row binding), so closed stays closed: a type that ends in a decided variable ends in less (`lemma_shrink`, at one more level of depth), and a closed symbol's entry, which lists nothing, stays right. `decide_absent` (verified) is the checker's `ABSENT` binding and satisfies the clause. What stays trusted: that `Unifier::unify` binds a quantified variable only that way (a held equation that settles a presence present, the sweep's `keep_field_type`), and that no presence is bound to another variable, which the lemma does not cover (a bound-to variable outside the scheme's quantified set would end the type in it). (3) No binder variable a scheme's type looks up as free (`bnd`) has been bound since. A recursive type's binder is shielded inside its own body, so only a type that mentions a binder outside the recursive type that introduces it could break this, and the checker never builds one. The step from these to `consistent` (an entry stays right until a variable it lists is bound) is proved (`lemma_stable`, `lemma_tracked_consistent`), using that bindings are never replaced (`Store::wf`) and that the substitution's pending list covers every change since the last take. A new tracker starts from a store with no bindings and no take (`EnvTracker::default`, trusted, as is the `snap` ghost it starts with) |
+| `Environment` (`Schemes`, `Env`) | `infer.rs` | `ty_of`, `vars_of` and `counts_exec` read the checker's environment map; `has`, `sty`, `sq` are what they return |
+| `Env::counts_exec` | `envindex.rs` (trait, implemented in `checker/src/infer.rs`) | answers `counts(symbol, var)`: the symbol is bound in the environment and does not quantify the variable. A pure lookup |
 | `with_label` | `store.rs` (`external_body`) | the set it returns holds the labels of the set it is given and the label, and no other |
 | `Outside::surfaced` | `plain.rs` (trait), `unifier.rs` | records the origins of the three ids `surface` took (`Unifier::note_surfaced`, which is what `fresh_id` and the old `surface` do); it takes no store |
 | `merge_labels`, `has_label` | `store.rs` (`external_body`) | `BTreeSet<String>`'s `contains`, `is_empty`, `clone` and `extend` return the union and the membership their specs say: `merge_labels(from, into)` is `None` when `from` has no label and otherwise holds the labels of both; `has_label` is membership. The verified `Store::inherit_lacks` and `Store::lacks_has` call them |
