@@ -4,6 +4,7 @@
 fuzz/out
 .claude/
 /coq-toolchain/
+/.coq-cache/
 /web/node_modules/
 /web/dist/
 /web/site/
