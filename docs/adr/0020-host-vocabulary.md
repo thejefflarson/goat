@@ -516,3 +516,7 @@ with a spanned "foreign types are not compiled yet", so nothing miscompiles. The
 second slice makes the handle a counted heap object in MIR, calls the drop
 import when it dies, shows `<name>` in `print` and `describe`, and gives the
 hosts the drop import.
+
+#### Open question: equality of handles
+
+A foreign type is not `Eq` for now, so `==` on two handles is a checker error. Whether two handles of one type should compare (by handle number) is undecided; it needs mono and every backend to compare the `i32`, and it lets a program learn whether two host objects are the same one.
