@@ -14,8 +14,9 @@
    a copy of its definition at each use, as in [cgen].  [A] maps such a name to
    its definition's path, and a use at [v] reads every position under [v] as
    the instance substitution applied to the same position under the
-   definition ([Copy]).  The use's own type is not read that way: conversions
-   move it.
+   definition ([Copy]).  The roles the use's parent gives it are not read
+   that way: conversions move its type, and an object reads a method's
+   result.
 
    Statement A's one named hypothesis, [CutLoops e Sd Sr], speaks of these
    [Sd] and [Sr].  This file has no inference algorithm in it. *)
@@ -43,8 +44,12 @@ Definition inst_by (D : denv) (st : tsub) (sr : rsub) (T : typ) (s : scheme) : P
   (forall r, r `in` s_rq s -> rkok D (s_rk s r) (sr r)) /\
   lc_sub st sr.
 
+(* The roles a node's parent gives it: its type, which conversions move, and
+   a method's result, which the enclosing object reads. *)
+Definition parent_role (r : grole) : Prop := r = ro_ty \/ r = ro_res.
+
 Definition Copy (st : tsub) (sr : rsub) (u0 v : gpath) (Sd : gpos -> typ) (Sr : gpos -> row) : Prop :=
-  (forall p r, (p, r) <> (nil, ro_ty) -> Sd (p ++ v, r) = ap_typ st sr (Sd (p ++ u0, r))) /\
+  (forall p r, ~ (p = nil /\ parent_role r) -> Sd (p ++ v, r) = ap_typ st sr (Sd (p ++ u0, r))) /\
   (forall p r, Sr (p ++ v, r) = ap_row st sr (Sr (p ++ u0, r))).
 
 Definition ext_env (D : denv) (G : ctx) (Tm T1 : typ) (k : sort_fn) (rk : rkind_fn) : denv :=
