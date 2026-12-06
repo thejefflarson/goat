@@ -73,6 +73,7 @@ Qed.
 Section Measure.
 
 Variable DT : denv.
+Variable RC : reach.
 
 Lemma KR_lack_tail : forall (D : denv) n l R' Sg,
   KR D DT Sg -> rlacksD DT l (apR Sg R') = true -> KR (lack_tail D n l R') DT Sg.
@@ -117,7 +118,7 @@ Qed.
    extension is the old substitution. *)
 Lemma lack_pkg : forall (D : denv) Sg n l R',
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> rlacksD DT l (apR Sg R') = true ->
-  PkgC DT D Sg n sid (lack_tail D n l R') n Sg.
+  PkgC DT RC D Sg n sid (lack_tail D n l R') n Sg.
 Proof.
   intros D Sg n l R' Hd Hs Hk Hl.
   pose proof (lack_tail_good D n l R' Hd) as G.
@@ -137,18 +138,18 @@ Qed.
    needs only [URF]. *)
 Definition URFL (m k : nat) : Prop := forall (D : denv) Sg R1 R2 n,
   (rsz (apR Sg R1) < m \/ (rsz (apR Sg R1) = m /\ rlen R1 + rlen R2 < k)) ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAll DT Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAt DT RC n Sg ->
   prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
   afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
   reqD DT (apR Sg R1) (apR Sg R2) ->
-  exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\ PkgC DT D Sg n s D' n' S2.
+  exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\ PkgC DT RC D Sg n s D' n' S2.
 
-Lemma URFL_URF : forall m, URFL m 0 -> URF DT m.
+Lemma URFL_URF : forall m, URFL m 0 -> URF DT RC m.
 Proof.
   intros m H D Sg R1 R2 n Hlt. apply (H D Sg R1 R2 n). left. exact Hlt.
 Qed.
 
-Lemma URF_URFL : forall m, URF DT m -> URFL m 0.
+Lemma URF_URFL : forall m, URF DT RC m -> URFL m 0.
 Proof.
   intros m H D Sg R1 R2 n [Hlt|[_ Hk]]; [ | lia ].
   apply (H D Sg R1 R2 n Hlt).
@@ -163,14 +164,14 @@ Lemma peel_armF : forall m k, URFL m k ->
   forall (D : denv) Sg l P T R1' R2 n,
   is_abs P = true -> (forall s, R2 <> row_Var s) ->
   rsz (apR Sg (row_Maybe l P T R1')) <= m -> rlen (row_Maybe l P T R1') + rlen R2 <= k ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAll DT Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAt DT RC n Sg ->
   prf (row_Maybe l P T R1') -> prf R2 -> atR n (row_Maybe l P T R1') -> atR n R2 ->
   psAr Sg (row_Maybe l P T R1') -> psAr Sg R2 ->
   afr DT Sg (row_Maybe l P T R1') -> afr DT Sg R2 ->
   ldR D Sg (row_Maybe l P T R1') -> ldR D Sg R2 -> EvR (row_Maybe l P T R1') -> EvR R2 ->
   reqD DT (apR Sg (row_Maybe l P T R1')) (apR Sg R2) ->
   exists s D' n' S2, Stable (fun f => unify_rD f D (row_Maybe l P T R1') R2 n = Some (s, D', n')) /\
-    PkgC DT D Sg n s D' n' S2.
+    PkgC DT RC D Sg n s D' n' S2.
 Proof.
   intros m k IH D Sg l P T R1' R2 n Ha Hn2 Hm Hk Hd Hs Hkr Hc HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
   destruct (absent_front_of_ld D Sg n l P T R1' Ha LR1) as (D1 & E).
@@ -189,7 +190,7 @@ Proof.
   assert (HE : reqD DT (apR Sg R1') (apR Sg R2)).
   { eapply reqD_trans; [ | exact Hreq ]. apply reqD_sym. rewrite apR_Maybe. exact (reqD_absD DT l _ _ Hlk). }
   pose proof (lack_pkg D Sg n l R1' Hd Hs Hkr Hlk) as LP.
-  destruct (PkgF_basic DT _ _ _ _ _ _ _ (PkgC_PkgF DT _ _ _ _ _ _ _ LP)) as (Hd1 & Hs1 & Hk1).
+  destruct (PkgF_basic DT _ _ _ _ _ _ _ (PkgC_PkgF DT RC _ _ _ _ _ _ _ LP)) as (Hd1 & Hs1 & Hk1).
   destruct (IH D1 Sg R1' R2 n) as (s & D' & n' & S2 & EU & KU).
   - destruct (Nat.eq_dec (rsz (apR Sg R1')) m) as [Heq|Hne].
     + right. split; [ exact Heq | cbn [rlen] in Hk; lia ].
@@ -216,7 +217,7 @@ Proof.
       intros [|f] Hf; [ contradiction | ]. cbn [Below] in Hf.
       destruct R2 as [ | r2 | l2 T2 R2' | l2 P2 T2 R2']; try exact (False_ind _ (Hn2 r2 eq_refl)).
       all: cbn [unify_rD]; rewrite E; exact Hf.
-    + exact (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _ LP KU).
+    + exact (PkgC_comp DT RC _ _ _ _ _ _ _ _ _ _ _ LP KU).
 Qed.
 
 Lemma rlen_nfR_le : forall D R, rlen (nfR D R) <= rlen R.
@@ -243,7 +244,7 @@ Lemma forced_armF : forall m k, URFL m k ->
   (forall s, R2 <> row_Var s) ->
   rewrite_row l (side_av (row_Maybe l (typ_Var p) T R1')) D R2 n = None ->
   rsz (apR Sg (row_Maybe l (typ_Var p) T R1')) <= m -> rlen (row_Maybe l (typ_Var p) T R1') + rlen R2 <= k ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAll DT Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAt DT RC n Sg ->
   prf (row_Maybe l (typ_Var p) T R1') -> prf R2 -> atR n (row_Maybe l (typ_Var p) T R1') -> atR n R2 ->
   psAr Sg (row_Maybe l (typ_Var p) T R1') -> psAr Sg R2 ->
   afr DT Sg (row_Maybe l (typ_Var p) T R1') -> afr DT Sg R2 ->
@@ -251,7 +252,7 @@ Lemma forced_armF : forall m k, URFL m k ->
   EvR (row_Maybe l (typ_Var p) T R1') -> EvR R2 ->
   reqD DT (apR Sg (row_Maybe l (typ_Var p) T R1')) (apR Sg R2) ->
   exists s D' n' S2, Stable (fun f => unify_rD f D (row_Maybe l (typ_Var p) T R1') R2 n = Some (s, D', n')) /\
-    PkgC DT D Sg n s D' n' S2.
+    PkgC DT RC D Sg n s D' n' S2.
 Proof.
   intros m k IH D Sg l p T R1' R2 n Hn2 Hrw Hm Hk Hd Hs Hkr Hc HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
   assert (HPb : sT Sg p = typ_Bool).
@@ -275,11 +276,11 @@ Proof.
   { eapply reqD_trans; [ | exact Hreq ]. apply reqD_sym. rewrite apR_Maybe.
     change (apT Sg (typ_Var p)) with (sT Sg p). rewrite HPb. exact (reqD_absD DT l _ _ Hlk). }
   pose proof (lack_pkg D Sg n l R1' Hd Hs Hkr Hlk) as LP.
-  destruct (PkgF_basic DT _ _ _ _ _ _ _ (PkgC_PkgF DT _ _ _ _ _ _ _ LP)) as (Hd1 & Hs1 & Hk1).
+  destruct (PkgF_basic DT _ _ _ _ _ _ _ (PkgC_PkgF DT RC _ _ _ _ _ _ _ LP)) as (Hd1 & Hs1 & Hk1).
   assert (Hps : forall q, In q (p :: nil) -> sT Sg q = typ_Bool).
   { intros q [<-|[]]. exact HPb. }
-  pose proof (PkgC_bs DT D1 Sg n (p :: nil) Hd1 Hs1 Hk1 Hps) as BS.
-  pose proof (PkgC_PkgF DT _ _ _ _ _ _ _ BS) as BSF.
+  pose proof (PkgC_bs DT RC D1 Sg n (p :: nil) Hd1 Hs1 Hk1 Hps) as BS.
+  pose proof (PkgC_PkgF DT RC _ _ _ _ _ _ _ BS) as BSF.
   assert (Hevp : ev p) by exact (ev_var_T p EP).
   assert (Hokb : OkS (bool_sub (p :: nil)))
     by exact (OkS_comp _ _ OkS_id (OkS_sbT p typ_Bool Hevp EvT_Bool I)).
@@ -330,7 +331,7 @@ Proof.
         exact (f_equal (fun o : option (sub * denv * nat) => match o with
                           | Some (s2', D3', n4') => Some (scomp s2' (bool_sub (p :: nil)), D3', n4')
                           | None => None end) Hf).
-    + exact (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _ (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _ LP BS) KU).
+    + exact (PkgC_comp DT RC _ _ _ _ _ _ _ _ _ _ _ (PkgC_comp DT RC _ _ _ _ _ _ _ _ _ _ _ LP BS) KU).
 Qed.
 
 End Measure.
