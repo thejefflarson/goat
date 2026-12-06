@@ -202,9 +202,8 @@ impl EmbeddedLimits {
     pub const C6: EmbeddedLimits = Self::in_pages(4, 1024);
     /// ESP32-C3: the same 4-page arena as the C6.
     pub const C3: EmbeddedLimits = Self::in_pages(4, 1024);
-    /// RP2040: measured on a Feather, WAMR with one 64 KiB page peaks at
-    /// 70536 bytes of pool, so a second page brings the pool to about 136 KB
-    /// of the 256 KiB bank.
+    /// RP2040: measured on an Adafruit Feather RP2040, a 2-page module peaks at
+    /// 140200 bytes of the firmware's 160 KiB pool; a third page would not fit.
     pub const RP2040: EmbeddedLimits = Self::in_pages(2, 256);
 }
 
