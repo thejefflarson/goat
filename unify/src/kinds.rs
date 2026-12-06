@@ -152,6 +152,20 @@ impl Kinds {
             != self.ordered)
     }
 
+    /// Whether the variable is a whole-number literal's type, which falls back to `Int` if
+    /// nothing makes it `Float`.
+    pub fn is_literal(self) -> (r: bool)
+        ensures
+            r == self.is_lit(),
+    {
+        self.literal
+    }
+
+    /// The set names `Literal`.
+    pub closed spec fn is_lit(self) -> bool {
+        self.literal
+    }
+
     /// Whether the set reads as sort `Literal`.
     pub fn has_literal_sort(self) -> (r: bool)
         ensures
@@ -234,12 +248,6 @@ impl Kinds {
 
     pub fn conflicts(self) -> bool {
         (self.numeric || self.ordered || self.literal) && self.appendable
-    }
-
-    /// Whether the variable is a whole-number literal's type, which falls back
-    /// to `Int` if nothing makes it `Float`.
-    pub fn is_literal(self) -> bool {
-        self.literal
     }
 
     /// Whether the variable can only be an `Int` or a `Float`, so a clash with

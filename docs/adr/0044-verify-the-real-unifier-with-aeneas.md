@@ -730,3 +730,504 @@ uses `?`, `is_none`, `is_empty`, `Result::err`, `&[Field]` and `panic!`-style as
   | wholly plain | 2921 of 2935 | 3022 of 3035 |
   | escape, row variable constrained | 2 | 0 |
   | escape, type variable with kinds | 5 | 5 |
+
+## Step A plan: the whole engine, in slices (2026-12-05)
+
+Owner 2026-12-05 waived the evidence gate of step A0 ("start in on it, I don't think it actually
+takes 8 weeks"). #760's go criteria stay as things to measure along the way, not gates: proof
+effort against the estimates below, the repair cost of a PR touching `unify/**`, how often
+`infer.rs` commits outside the verified part still co-change `proofs/`, the cost of a tool
+version bump, performance, and the absence of hand-written axioms. Each slice's PR records them.
+
+### What the engine is made of
+
+`checker/src/infer.rs` (about 4300 lines) holds, besides the walk over the program (spans,
+messages, the HIR, which stay outside): `instantiate`, `generalize` with its environment index
+(`open_env`, `var_users`, `lone_vars`, `sync_env_vars`), `hold` and `decide_held` for held
+equations, the flow analysis of `flow.rs`, and recursive groups and `letrec`. The Rocq hand model
+is `proofs/GoatInfer*.v` (W and its soundness), `GoatComplete*` (completeness, in progress), and
+the differential that ties the model to the checker.
+
+### The slices
+
+Each slice moves one piece into `unify/` behind the existing checker API, with a Verus
+specification restated from the Rocq calculus and audited by hand, as the unifier's was. The
+piece's escapes to unverified code are `Outside`-style trait calls or caller-supplied lists, and
+each slice's "As built" section lists them. "Sessions" counts one agent session of the kind
+P2 to P5c took.
+
+| Slice | Moves into `unify/` | Specification | Stays outside | Sessions |
+| --- | --- | --- | --- | --- |
+| A1 instantiation | fresh ids for a scheme's variables, inheritance of lacks and kinds, renaming of the body (`unify/src/inst.rs`) | `rn_typ`: the instance is the body with quantified variables renamed to ids that did not exist; the store gains nothing but those ids and their inherited constraints (`subst` and `row_subst` unchanged, so every reading is stable) | origins (spans), carried held equations and `reheld_ty` (the held equation escape) | 2 (done) |
+| A2 generalization | `Unifier::finish` result's free variables, `retain` against the environment, the scheme record | `gen`: the scheme quantifies exactly the free variables of the resolved type that no environment entry, receiver definition or literal holds; instantiating it again is a renaming of a closed type | the literal and receiver tests (`is_literal`, `self_def_vars`) as caller-supplied predicates | 3 to 4 |
+| A3 the environment index | `open_env`, `var_users`, `lone_vars`, `sync_env_vars` | the index equals "the free variables of the open environment schemes, after the store's current bindings" (`env_mentions` exact); the update follows only the variables bound since the last sync | symbols, the HIR | 3 to 5 |
+| A4 held equations | `hold`, `decide_held` (the joint cycle cut is in flight in another PR; A4 starts after it lands), `Held`, `reheld_ty` | `held_ok`: a held equation is discharged when its presence variable settles, to the equation or to nothing; no discharge order changes a verdict (ADR 0033, `GoatInferHeld.v`) | which spans a failure blames; the cycle report text | 5 to 8 |
+| A5 flows | `flow.rs` analysis over the typed expressions | the flow's edges are the data flow of the typed program (`Edge`, `End`, `Scalar`); soundness of the scalar classification | HIR walk | 3 to 5 |
+| A6 recursive groups, `letrec` | group instantiation (`Group::instantiate_with`), `generalize_members`, `Rec` introduction | the group's members read as one type under the group binder (the `Group` calculus of ADR 0031, `GoatInferRec.v`) | group naming, the readable-groups printer | 6 to 10 |
+| A7 retire | delete the Rocq W's soundness proofs the Verus specs replace; keep the calculus, Ott and the lemmas about the calculus's own relations; shrink the differential to the walk the checker keeps | `proofs/` keeps `goat.ott`, typing, metatheory and the audited correspondence table | the walk itself (spans, messages, error recovery) | 4 to 6 |
+
+Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 400 of #760's
+"honest size". The estimate rests on A1 measured at 2 sessions, and on P2 to P5c averaging 1 to
+2 per phase. A4 and A6 are the ones to doubt: they carry the unifier's own difficulty again
+(held equations interleave with unification; groups are recursive types).
+
+### Order and its reasons
+
+- **Instantiation first.** It is a pure function of the scheme and the store, has no
+  environment, and was the part of `infer.rs` the verified kernel could host with only new ids
+  and inherited constraints, which `store.rs` already specifies.
+- **Generalization before the environment index.** `generalize` needs the index only through
+  `env_mentions`, which A2 takes as a caller-supplied predicate; A3 then replaces it with the
+  verified index, so A2 proves "quantifies what no environment entry holds" and A3 proves the
+  index is what A2 assumed.
+- **Held equations after the other agent's `decide_held` change** to avoid proving a function
+  that is being rewritten.
+- **Flows are independent** of A2 to A4 and can move earlier if a slice blocks.
+- **Retire last**, as the ticket says: the Rocq W and the differential stay as the check until
+  the Verus side covers each piece.
+
+### Constraints that hold in every slice
+
+- **Performance.** `checker/tests/scale.rs` and `method_scale.rs` budgets stay. A slice that
+  replaces a hash map with a verified table checks the scale tests and the equivalence run
+  (`checker/tests/equivalence.rs`) before and after.
+- **wasm32.** `goat_unify` already builds for `wasm32-unknown-unknown`; no slice adds a native-only
+  dependency.
+- **Diagnostics byte-identical.** `equivalence.baseline` does not change in a slice's PR unless the
+  slice is an intended change, which then says so.
+- **Proof gate.** A slice that edits `infer.rs` only to call the verified function is a
+  refactor outside the calculus and may use the `no-semantics-change` label (never for `unify/**`,
+  which needs Verus green).
+
+### As built, A1 (instantiation)
+
+- **What moved.** `unify/src/inst.rs`, inside `verus!`:
+  - `instantiate` picks the scheme's variables an instance takes (all of them, or those the
+    substitution leaves alone when the scheme carries held equations), takes one fresh id for
+    each, and gives each fresh variable the labels its original lacks and its original's kinds
+    and row kinds.
+  - `rename_ty` and `rename_row` rename a body; this replaces `subst_vars` and `subst_row` on the
+    instantiation path (they stay for the held-equation path).
+  - `Inferer::instantiate` calls them, then records origins (spans stay in the checker) and
+    handles carried held equations as before.
+- **Specification** (restated from `inst_sub` and `inst_den` of `GoatInfer.v`: the quantified
+  variables become fresh ids numbered from the next free one, and each fresh variable has the
+  sort its original had; the Rocq version numbers type variables before row variables, while
+  the checker takes ids in list order, which the correspondence table records):
+  - `rn_typ(m, t)` renames every variable of `t`, a recursive binder included, by `m`, and
+    `rename_ty` proves `typ_of(rename_ty(t, m)) == rn_typ(m, typ_of(t))` (the read of the result
+    is the renaming of the read of the input, to every depth).
+  - `instantiate` proves, for a store with `wf` and `now`: the result is `wf`; `subst` and
+    `row_subst` are unchanged, so every type reads as it did; the quantified list is the
+    variables taken, in order, as `taken_of` defines it; while ids last, the fresh ids are the
+    next `n` ids, one per quantified variable; the renaming sends each variable (its last
+    occurrence, for a variable listed twice) to its fresh id and every other variable to
+    itself; each fresh variable's kinds, row kinds and lacks equal those of the variable it
+    replaces; every other variable's are unchanged.
+- **No precondition on the scheme's variables.** A scheme inferred in another store (the pruned
+  prelude) can mention ids at or above this store's next id. Such a variable carries nothing to
+  its fresh variable (the store has no entry for it; `inherits` requires it below the first
+  fresh id), which also keeps the proof free of an aliasing case: a variable never reads an
+  entry that an earlier fresh variable just wrote. The old loop read and wrote in hash-map
+  order, so a collision of that kind had no defined result.
+- **Escapes.** Held equations a carried scheme re-opens (`reheld_ty`, the `Held` push) and
+  origins stay in the checker, unverified. Once ids are within `n` of `u32::MAX` the new
+  variables keep neither lacks nor kinds (the proof needs distinct ids); the old code copied
+  them while aliasing every id past the limit, which needs 4 billion variables and an
+  out-of-memory table first, so no reachable state differs.
+- **Store changes.** `take_id` and the kind/lack writes gained frame conditions; `peek_id`,
+  `lemma_unused_id` and `lemma_limit_is_next` are new; `Table::lemma_write_reads` states a write
+  in the present.
+
+### As built, A2 (generalization)
+
+- **What moved.** `unify/src/quantify.rs`, inside `verus!`: `quantify_ty` and `quantify_row` walk
+  a finished type and add to a `BTreeSet` each free variable that the checker does not withhold.
+  `Inferer::generalize` calls them on `Unifier::finish`'s result in place of `Ty::free_vars`
+  followed by two `retain` passes.
+- **Specification** (restated from `gen_vars_t` of `GoatInfer.v`: the quantified variables are
+  `ftv T` minus `ftv G`): `fv_t(t, bound)` is the free variables of `t` that no recursive binder
+  in `bound` binds (a binder binds in its body only; a `Maybe` entry's presence variable is
+  free), and `quantify_ty` proves `out_final == out_old` union the variables of
+  `fv_t(typ_of(t), bound)` that `Withheld::holds` is false for. A variable is quantified exactly
+  when it is free and not withheld, and a binder is never quantified.
+- **Outside, by `Withheld`.** The checker's reasons not to quantify: a literal variable (unless
+  literals are open), an environment mention (`env_mentions`, `lone_vars`), a variable inside a
+  receiver's record. `Withheld::is_withheld` is trusted to answer `holds` and never to change
+  an answer; `Unquantifiable` in `infer.rs` memoizes answers, and brings the environment index
+  up to date at the first question that needs it, as the old code did once, after the literal
+  filter and only when some variable survived it. A3 replaces `env_mentions` with a verified
+  index and proves it equals what A2 assumes.
+- **Not moved.** The receiver early return (`Scheme::mono`), `Unifier::finish`, and the
+  `Scheme` record's variable order (the `BTreeSet`'s ascending order, which the fresh ids of
+  instantiation follow): the ascending order is the set's, not proved here.
+- **Trusted.** `add` (`external_body`: `BTreeSet::insert` adds the element), the checker's
+  `Withheld` implementation.
+
+### As built, A3 (the environment index)
+
+- **What moved.** `unify/src/envindex.rs`, inside `verus!`: `EnvIndex` holds the two tables
+  the checker kept as `open_vars` and `var_users` (the variables each indexed symbol mentions,
+  and the symbols mentioning each variable) with `new`, `index`, `unindex`, `users_list` and
+  `mentions`. `Inferer::env_mentions`, `sync_env_vars` and `unindex` call it.
+- **Specification.** `wf` says the tables are well formed and inverse: a symbol lists a variable
+  exactly when the variable lists the symbol. Proved: `index` (for a symbol that mentioned
+  nothing, and a variable list without repeats) adds the symbol to exactly its variables' lists
+  and nothing else; `unindex` removes the symbol from every list and leaves every other
+  symbol's variables alone; `mentions` answers whether some symbol listed for the variable
+  counts for the environment (`Env::counts`: the symbol is bound and does not quantify the
+  variable itself), which is the old `env_mentions`.
+- **What stays outside.** What a symbol mentions: `sync_env_vars` still resolves each stale
+  symbol's scheme and collects its free variables (`Ty::free_vars`), and decides which symbols
+  are stale (the `open_env` set and the variables bound since the last sync). So A2's
+  `Withheld` is still trusted for the claim that the index lists what the environment
+  mentions; this slice proves the index is a consistent inverse pair and that the lookup reads
+  it. The remaining step is the stale-set protocol and the resolution, which needs the
+  verified `resolve` (the substitution read of a type): see the estimate below.
+- **Performance.** The old sets became lists, so removing a symbol from a variable's list costs
+  that list's length; the scale tests are unchanged in time.
+- **Trusted.** `Env::counts_exec` in the checker (a lookup in `env`).
+
+### As built, A5 (flows)
+
+- **What moved.** `unify/src/flow.rs`, inside `verus!`: `solve_values` decides each variable of
+  a binding's scalar flows (ADR 0040) and lists the flows that carry a `Float` into an `Int`.
+  `checker/src/flow.rs`'s `solve` numbers the variables, calls it, and builds `Solution`. The
+  grouping of variables nothing decides (`undecided_groups`, a union-find) stays outside.
+- **Encoding.** An end is a `u32`: a variable `v < n`, or the fixed scalar `n + 1` (`Int`) or
+  `n + 2` (`Float`); a value is `0` (nothing decides it), `1` or `2`.
+- **Specification** (restated from ADR 0040: each variable takes the join of what flows into
+  it, and a producer no fixed end reaches takes what its slots want):
+  - `det(v)`: `v` is in every set closed under "a fixed end flows into the slot" and "a flow
+    from a member reaches its slot", that is, a fixed end reaches `v` going forward.
+  - `satisfies(w)`: for every flow, a slot variable is at least the value of its producer, and
+    an undetermined producer variable is at least the value of its slot.
+  - Proved: `solve_values` returns values that `satisfies`, and they are `least`: no assignment
+    that satisfies the flows is below them at any variable. The flows it lists as narrowing are
+    exactly those with a `Float` producer and an `Int` slot.
+- **Proof.** Adjacency lists are built in verified code (`adjacency`, `incidence`) and the
+  reachability search (`reached_from_fixed`) and the worklist (`propagate`) are loops with
+  explicit invariants: every constraint holds, or the variable it waits on is queued or being
+  processed; every raise is justified by a satisfying assignment (leastness); a measure of
+  unreached variables plus queued ones decreases (termination).
+- **Performance.** The first version kept the adjacency lists in a `Table` and was quadratic on
+  a variable with many incoming flows (`add_to` clones the list). They are now rows of a
+  `Vec<Vec<u32>>`; the checker's tests gained a 100,000-flow star and the 200,000-flow chain
+  stays linear.
+- **Trusted.** Nothing new beyond vstd's `Vec` specifications.
+
+### As built, A3b-0 (the index without clone-on-update)
+
+- **What changed.** `EnvIndex` held its two tables in `Table<Vec<u32>>`, where each update
+  removes the list (a clone), edits it and puts it back, so a variable shared by `k` symbols cost
+  `k` per update and `k^2` to index or clear them all. The tables are now `Vec<Vec<u32>>`
+  (variables per symbol) and `Vec<BTreeSet<u32>>` (symbols per variable): a removal is
+  logarithmic in the set. The proof statements are unchanged in meaning (`wf`: inverse tables;
+  `index`, `unindex` and `mentions` as before), and simpler, since the users of a variable are
+  a set.
+- **Trusted.** Thin `external_body` wrappers of `BTreeSet`: `users_add`, `users_remove`,
+  `users_vec`, `users_any` (insert, remove, list, and an `any` over the set that stops at the
+  first hit) and `new_set`; each says in its `ensures` what the std call does.
+- **Tests.** A 50,000-symbol unit test in `envindex.rs` and a scale test in
+  `checker/tests/scale.rs` (many bindings mentioning one variable) so the quadratic cannot
+  return.
+
+### As built, A3b (a): the variables a type ends in
+
+- **What moved.** `unify/src/resolve.rs`, inside `verus!`: `free_through` adds to a set the
+  variables a type still mentions once the substitution is followed, which is `free_vars` of
+  `Unifier::resolve` without building the resolved type. `sync_env_vars` calls it first and
+  falls back to `resolve` plus `free_vars` when it reports that it could not.
+- **Specification.** `fvr(s, t, k)` is the set of variables `t` ends in when bindings are
+  followed `k` levels deep: an unbound variable ends in itself, a bound one in what its binding
+  ends in (type and row substitutions alike), a function in the union over its parts, a record
+  or variant row in the union over its fields, method flags and tail. `short(s, t, k)` says some
+  part needs more than `k` levels, or is a recursive type or an entry of uncertain presence,
+  neither of which this version reads. Proved: `free_through` reports `ok` exactly when
+  `!short`, and then the set it built is the old set union `fvr`. Hand audit: this restates
+  `resolved_ty` and `resolved_row` (a bound variable is replaced by its resolved binding;
+  `free_vars` then collects the leaves).
+- **No memo.** The old code cached each variable's resolution, but `free_vars` then walked the
+  resolved type as a tree, so its cost was already the tree's size. This traversal costs the
+  same, so it needs no memo. (A later slice that adds recursive types has to keep the binder
+  contexts straight; that is where a memo could matter.)
+- **Fallback.** Depth fuel (`RESOLVE_DEPTH`, 2,048 bindings) is the termination argument, so the
+  proof does not assume the store is finite; a deeper chain, a recursive type or a `Maybe` row
+  takes the old path. The next slices read recursive types and `Maybe` rows so the fallback
+  disappears.
+- **Trusted.** `add` (`external_body`, as in `quantify.rs`).
+
+### As built, A3b (a2): recursive types
+
+- `free_through` and `fvr` now read a recursive type. A binder is in two sets while its body is
+  read: `sh`, which the substitution leaves alone (`resolved_ty`'s `shadowed` list; emptied
+  inside a binding's own type, as `resolve_bound` does), and `bd`, which `free_vars` removes
+  (never emptied). A leaf variable in `bd` contributes nothing, which is what removing the
+  binder from the body's set at each `Rec` does. The checker's stack of binders is a `Vec`;
+  `sh` is its part from an index on.
+- Still not read: an entry of uncertain presence (next slice).
+
+### As built, A3b (a3): entries of uncertain presence
+
+- `fvr` and `short` read a `Maybe` row. `head_v(s, v, shit, k)` follows the presence variable's
+  bindings to where it ends (`resolve(&Ty::Var(pres))`: a binder that shields the variable
+  stops the substitution at once; a binding's own type is read with no shield), as an `End`:
+  `Present` (the constant `Unit`), `Absent` (`Bool`), a variable, or another type, which a
+  presence variable is never bound to and which takes the old path (the old code would
+  `unreachable!`).
+- **Specification** (restates `resolved_row`'s `Maybe` arm). `Present`: the entry becomes an
+  `Extend`, so the variables are those of its field, method flag and rest. `Absent`: the entry
+  is dropped, so only the rest counts, and the field's and flag's variables do not. A variable
+  `w`: the entry stays, so `w` (unless a binder removes it) and the parts count.
+- What still takes the old path: a chain deeper than the fuel, and a presence variable bound to
+  something other than the two constants.
+
+### As built, A3b (b0): what a table says it has not yet listed
+
+- **Invariant added to `Table::wf`.** A tracked table remembers, as a ghost, what each variable
+  held when its writes were last taken (`taken_val`), and `wf` says that every variable that
+  holds something else now is in `pending()`, the list the next `take_newly_bound` returns.
+  `write` pushes the variable before it writes, so the clause holds throughout; `take_newly_bound`
+  sets the ghost to the current readings. `Store::wf` now also says its type and row
+  substitutions are tracked, and `take_bound_tys` and `take_bound_rows` say what they return
+  (the old pending list), that the new list is empty, and what the ghost becomes.
+- **Why.** A cache of what the substitution says, such as the environment index, is correct
+  after a sync if everything bound since the last sync is in the list the sync drains.
+  `Store::lemma_bound_since_take` and `lemma_row_bound_since_take` give that fact for any store
+  that is `wf`, so it holds however unverified code wrote the tables.
+- **Cost.** Ghost only; no change to the executable code.
+
+### As built, A3b (b1): `lone_vars` is gone, and the index no longer falls back
+
+- **`lone_vars` deleted.** It kept the symbols whose type was exactly one unbound variable out
+  of the environment index, so that generalizing could ask for that variable directly. The
+  index answers the same question at the same cost, and it learns of a binding from the
+  substitution's own list of writes (`Table::pending`, now covered by an invariant) instead of
+  from the unifier's `bound` list, so `settle_unified` only clears that list and `bind_var` is a
+  plain bind. One mechanism where there were two.
+- **No fallback.** `Inferer::free_through` retries `resolve::free_through` at 2,048, 65,536 and
+  1,048,576 bindings deep, and panics beyond that or on a presence variable bound to anything
+  but a presence, as resolving did (`unreachable!`). The unverified `resolve` plus `free_vars`
+  path in `sync_env_vars` is gone, so the set a symbol is indexed under is what `fvr` says.
+
+### As built, A3b (b2): the sync of the environment index
+
+- **What moved.** `unify/src/envtrack.rs`, inside `verus!`: `EnvTracker` (the index and the
+  symbols marked open) and its `sync`, which `Inferer::sync_env_vars` now calls. `sync` drains
+  the substitution's lists of bound variables, collects the marked symbols and every symbol
+  listed under a bound variable, drops duplicates, and reads each one again (`reindex`):
+  unindex it, find what its type ends in (`resolve::free_through`, retried at greater depths),
+  and index it unless everything it ends in is quantified (a closed symbol is not listed).
+  `Environment` in `infer.rs` presents the checker's `HashMap<Symbol, Scheme>` as `Schemes`.
+- **Specification.** `fresh(store, env, index, s)`: the index lists exactly `entry` of what
+  `s`'s type ends in (`reads_free`: a set that `fvr` gives at some depth with nothing cut
+  short), and lists nothing for a symbol with no scheme. `sync`'s theorem: if the symbols not
+  marked open and not listed under a variable pending in the substitution are `fresh` before
+  (`consistent`), then after it every symbol is `fresh` against the store, the index is well
+  formed and nothing is left open. `lemma_fvr_congr` says what a type ends in depends only on
+  how the store binds, which is how the sync's own takes of the pending lists do not disturb
+  the symbols it leaves alone.
+- **What `consistent` asks of the checker** (trusted, listed in `proofs/verus/README.md`):
+  `bind_env` marks the symbol open and `unbind_env` unindexes it; no other code takes the
+  substitution's pending lists; and a symbol left alone is still right because (1) a bound type
+  variable is never rebound or unbound, (2) a variable a scheme quantifies is never bound, and
+  (3) a recursive type's binder is never bound. The first two follow when binding moves into the
+  verified crate (the group and `letrec` slice); the third is `Group::SELF`'s and a binder's
+  freshness (ty.rs). `Table`'s invariant (#902) is the premise the proof of those will use.
+- **No longer assumed.** That a presence variable is bound only to a presence: `sync` reports
+  failure and the checker panics, as resolving did.
+
+### As built, A3b (c): what generalizing withholds
+
+- **`EnvTracker::mentioned`** answers `Inferer::env_mentions`, and is proved equal to
+  `env_mentions_spec`: some symbol of the environment has a type that ends in the variable and
+  does not quantify it. It needs the index synced (every symbol `fresh`) and `Env::counts` to
+  be "bound, and not quantifying" (`Environment`'s lookup). The proof turns on two lemmas:
+  what a type ends in is one set however deep it is read (`lemma_fvr_stable`: a type not cut
+  short at `k` levels reads the same at any depth beyond), and the index lists a variable
+  under a symbol exactly when the entry says so.
+- **What `Withheld` is now.** `quantify_ty` (verified, A2) returns the free variables of a
+  finished type that are not withheld. A variable is withheld when it stands for a literal
+  (unless literals are open), when the environment mentions it (`mentioned`, verified above),
+  or when it lies inside a receiver's record. What stays trusted is the glue: the literal test
+  (a lookup in the kinds table), the receiver-record set (`self_def_vars`), the memo of
+  answers, and the `consistent` precondition of `sync`. The environment part of the answer,
+  which was the whole index and its upkeep, is verified.
+
+### As built, A3b (c2): the literal test
+
+- `Store::is_literal` (verified) answers `Inferer::is_literal` from the kinds table: the
+  variable has kinds and they name `Literal` (`Kinds::is_lit`). `Kinds::is_literal` moved inside
+  `verus!` with that contract. Both generalizing and the `Int` default for unconstrained
+  literals use it.
+
+### As built, A3b (c3): the receiver-record set
+
+- `Store` keeps `receivers`, a list that covers every variable with a receiver definition
+  (`wf` says so; `define_self` adds, `remove_self` drops), so the definitions can be listed
+  without scanning a table. `Store::now` also says the definitions are read in the present.
+- `envtrack::receiver_vars` (verified) is `Inferer::self_def_vars`: each receiver variable and
+  what its record ends in (`sel_part`, the same reading as the environment's). It is not done
+  on the same two conditions as a sync, and generalizing panics there, as resolving did.
+- What `Withheld` still trusts of `Unquantifiable`: the memo of its answers.
+
+### As built, A6a (a group as a type)
+
+- `inst::instantiate_group` (verified) is `Group::instantiate_with`: the group's tags as a
+  closed variant, each payload renamed so that `Group::SELF` becomes the binder and the
+  `i`th parameter placeholder becomes `args[i]` (`rename_ty`, as for a scheme), every method
+  flag plain, closed over the binder when the group is recursive. `group_typ` is the
+  specification: `Rec(binder, Variant(row))` or `Variant(row)` with the row built entry by
+  entry from the tags in order.
+- Why a slice of the group work: the group's instance is the same renaming as a scheme's, and
+  the checker builds one at each use of a tag and at each recursive-group member, so the first
+  thing the recursive-group slices need is that it is a renaming of a closed row. Group
+  naming, the readable-groups printer and the member bookkeeping of `generalize_members` stay
+  outside; moving them is the rest of A6.
+
+### As built, A6b (bindings are never replaced)
+
+- `Store::bind_ty` and `bind_row` require the store to be read in the present and stop (a
+  checked assertion, as `check_room` does) when the variable is already bound; their contract
+  says it was unbound. `Store::wf` gains, for the type and the row substitution: a variable
+  that held something when the writes were last taken holds the same now. Nothing else writes
+  either substitution, so every later reading agrees with every earlier one. This is the
+  first of the three assumptions `consistent` rested on, now an invariant instead of a
+  promise. The tests that rebound a variable to check a table's trail now do it on the table.
+
+### As built, A6c (an index entry stays right)
+
+- `consistent`, the precondition of `sync_from`, is now derived. `EnvTracker` keeps a ghost
+  snapshot of the store as the last sync left it. `tracked_inv` (kept by `sync` itself): the index
+  is well formed, and the substitution's last take was the last sync. `owed` (the checker's): a
+  symbol not marked open still has the scheme the last sync read; and no variable a scheme
+  quantifies, and no recursive-type binder met in a scheme's type, has been bound since.
+- `lemma_stable`: what a type ends in (`fvr`, and that it is not cut short) is the same in a
+  later store when that store binds everything the earlier one did and none of the variables
+  bound since is among the ones the type ends in, a binder it meets, or a binder in scope.
+  `lemma_tracked_consistent` supplies the hypotheses: bindings never replaced (A6b) gives the
+  first; `Table::pending` covering every change since the last take (A3b b0) gives that a
+  listed variable bound since is pending; `owed` covers quantified variables (a closed symbol
+  is not listed) and binders.
+- What remains trusted of the environment sync is `owed`, and `EnvTracker::default`'s
+  starting snapshot. The first assumption of the earlier list (bindings never replaced) is
+  gone; the two that are left are the ones about scheme variables and binders.
+
+### A6d (binders in the stability lemma; why not a frozen-id registry)
+
+- A registry of frozen ids refused by `bind_ty` and `bind_row` was proposed to discharge the
+  assumptions that a scheme's quantified variables and a recursive type's binders are never
+  bound. It does not fit the first: a scheme with held equations has quantified presence
+  variables that `decide_held` binds. That assumption is really "a closed symbol stays closed",
+  which holds because a binding only removes variables or replaces a presence variable by one
+  already quantified; the held-equations slice (A4) is the place to prove it.
+- The binder assumption was stronger than needed: the receiver of a record literal is bound to a
+  recursive type whose binder is that very variable. `bnd` now collects only the binder variables
+  a type looks up as free, outside the body that introduces the binder, where the substitution
+  leaves them alone. `lemma_stable` asks only that none of those was bound since the snapshot.
+  The set is empty for every type the checker builds.
+
+### As built, A4d (deciding a presence only shrinks what a type ends in)
+
+- **What was proved.** `resolve::lemma_shrink`: when every variable bound since a snapshot that a
+  type ends in is decided (`decided`: bound to `Unit` or `Bool`, the constants of `PRESENT` and
+  `ABSENT`, and no row binding), and no binder the type looks up as free is bound, the type is
+  still not cut short at one more level of depth, and what it ends in is a subset of what it ended
+  in. `lemma_tracked_consistent` uses it for a closed symbol (all it ends in is quantified): its
+  index entry lists nothing, so shrinking leaves the entry right. `owed`'s second clause is now "a
+  quantified variable bound since the last sync is decided", where it was "no quantified variable
+  is bound".
+- **`decide_absent`** (`envtrack.rs`, verified) binds a presence variable to `ABSENT` and proves
+  that nothing else is bound, so the clause holds of it. `Inferer::decide_absent` calls it in place
+  of the direct `bind_ty`.
+- **Not covered, and the reason.** The plan also listed binding a presence variable to *another
+  variable*. That is not a shrink: the type then ends in the other variable, which closes the
+  symbol only if the other variable is quantified too, and it can lengthen a chain of bindings
+  without a bound the store's `wf` gives (nothing in the store rules out a cycle of bindings). A
+  proof needs the unifier's occurs check as a store invariant or a rank on variables, which
+  belongs with verifying the unifier's presence unification into the engine (A6e). Until then
+  the clause trusts that `Unifier::unify`, in the held-equation sweep (`keep_field_type`) and in
+  the unification of two entries' presences, binds a quantified variable only to a constant.
+  The README's trust table says so.
+### As built, A4a (held equations: reachability for the cycle cut)
+
+- **Plan for A4.** Held equations (`hold`, `reheld_ty`, `decide_held`, `cut_cycles`, `decide_clashing`)
+  move in slices: (a) the graph walk of `cut_cycles`; (b) the pruning that precedes it, proved to
+  keep every node on a cycle; (c) the equations as data in `unify` (`Held`, `hold`, `reheld_ty` as
+  a renaming that gives each reopened presence its own field, proved like `instantiate`);
+  (d) `decide_held` and the clash grouping, which discharge the quantified-presence-variable clause
+  of `owed` (a decided presence only shrinks what a type ends in).
+- **What moved.** `unify/src/cycles.rs`, inside `verus!`: `reaches(g, from, to)` over adjacency rows
+  is proved equal to `reachable` (a walk of one step or more), with a marked-set loop whose
+  termination is the number of marked nodes, then the stack length. `cut_cycles` in
+  `checker/src/infer.rs` builds the rows from its pruned edges and calls it; the old
+  `Inferer::reaches` is gone. Nothing else changed, so diagnostics are byte-identical.
+- **Trusted.** Nothing new: the caller passes rows whose entries are indices below the row count
+  (`closed`, a precondition checked by construction) and fewer than `u32::MAX` rows (asserted).
+
+### As built, A4b (the pruning before the cycle cut)
+
+- **What moved.** `cyclic(g)` in `unify/src/cycles.rs` returns, for each node, whether it can reach
+  itself, proved equal to `reachable(g, a, a)`. It prunes nodes with no kept successor or no kept
+  predecessor, in at most as many passes as nodes and stopping at the first pass that changes
+  nothing, then walks from each node that stays over the edges between kept nodes. The proof needs
+  only that a node on a cycle is never pruned (its neighbours on the cycle are on cycles too, by
+  concatenating walks) and that a closed walk uses only such nodes, so how far the pruning gets
+  affects speed, not the answer. `cut_cycles` builds one row per equation and calls it, replacing
+  the `BTreeMap` pruning loop; the equations it cuts and their order (ascending) are unchanged.
+- **Cost.** A chain of `n` equations needs about `n` passes (a pass peels the tail, and the
+  head of the next pass), so the worst case stays quadratic as before; real bindings hold a handful.
+- **Follow-up (not done): linear time.** A strongly-connected-components pass (Tarjan or
+  Kosaraju) would make `cyclic` linear in nodes plus edges. The proof is the cost: Tarjan's
+  low-link invariant and Kosaraju's finishing-order argument each need the same
+  marked-set-and-stack machinery as `reaches` plus an argument about components, several times
+  the size of A4a and A4b together. Peeling with a worklist and degree counts would make the
+  pruning linear but leaves the per-node walk quadratic on a long chain between two cycles.
+  Neither is worth it while a binding holds a handful of held equations; revisit if a scale test
+  shows `cut_cycles` in a profile.
+
+### As built, A4c (`reheld_ty`)
+
+- **What moved.** `inst::reheld_ty` and `reheld_row`, inside `verus!`, rename a scheme's type by a
+  `Minted` renaming (the checker's `mapping` is the same table: a variable listed twice goes to
+  the second). Each `Maybe` entry whose presence variable the renaming renames takes a field
+  variable of its own from the store and appends a `HeldEq` (label, presence, own variable,
+  renamed field, renamed rest) to a caller-supplied vector. `Inferer::reheld_ty` calls it, then
+  notes each own variable's origin and calls `hold` on each equation in order; the old recursion
+  is gone.
+- **Specification.** `rh_typ(m, t, n)` (with `rh_args`, `rh_rw`) returns the renamed type, the id
+  after, and the equations, threading the counter in the order the checker mints: the entry's
+  field, its method, its rest, then its own variable. Proved: the result, the next id and the
+  appended equations are `rh_typ`'s; `subst`, `row_subst`, kinds, row kinds, lacks and receiver
+  definitions are untouched (`only_ids`). The counter is `take_id`'s own, saturating at
+  `u32::MAX`, so the statement needs no condition on how many ids are left.
+- **Not proved.** The plan also listed "undoing the replacement of each own variable by its
+  equation's value gives `rn_typ`". Stating it needs a lookup of an equation by its own id, which
+  is unsound for a scheme that mentions an id the store has not seen (such an id can equal an own
+  id), or a positional pairing of equations with entries, which is a second spec of the same
+  traversal. A unit test states it for the shapes the checker builds
+  (`reholding_gives_each_renamed_entry_a_field_and_an_equation_in_the_order_made`); the
+  equivalence run and the checker's held-equation tests cover the rest.
+- **Trusted.** `copy_row` and `copy_label` (`external_body`), in the README table.
+
+### Plan for A4c and A4d (as decided; both are built above)
+
+- **A4c.** `reheld_ty` becomes `inst::reheld_ty(t, m, store, out)` over the renaming `Minted`
+  already holds (the checker's `mapping` is the same renaming: quantified variables zipped with
+  the fresh ones, a variable listed twice renamed to the second). Specification: a spec function
+  `rh_typ(m, t, n)` returns the renamed type, the next free id and the equations, threading the
+  counter in the order the checker mints: a `Maybe` entry's field first, then its method, then its
+  rest, then the entry's own field variable; the equation is `(label, pres', own, field', rest')`.
+  Proved: the result and the equations are `rh_typ`'s; the ids taken are consecutive from the
+  store's next id; the substitution, kinds and lacks tables are untouched; undoing the
+  replacement of each `own` by its equation's value gives `rn_typ(m, t)`. The span and the
+  `Copied::Instance` tag stay in the checker, which fills them in from the returned equations.
+  About the size of A1.
+- **A4d.** Not the whole of `decide_held`: its end is `keep_field_type`, which calls the
+  unverified `Unifier::unify` and reports errors, and `decide_absent`, which binds through the
+  checker. What can be proved is the narrow fact that discharges the quantified-presence clause
+  of `owed`: binding a presence variable to `ABSENT`, `PRESENT` or another variable never
+  un-closes a symbol whose scheme ends in that variable, because the type it ends in only shrinks
+  (`lemma_stable` with the binding classified by what it binds to). A verified `decide_absent`
+  wrapper states that and calls `bind_ty`; the `unify` call and the error reporting stay trusted
+  and go in the README table.

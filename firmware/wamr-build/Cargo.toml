@@ -1,0 +1,13 @@
+[package]
+name = "goat_wamr_build"
+version = "0.1.0"
+authors = ["Jeff Larson <thejefflarson@gmail.com>"]
+edition = "2024"
+publish = false
+
+# Used as a build-dependency by the firmware crates, which are not in the
+# compiler workspace.
+[workspace]
+
+[dependencies]
+cc = "1.13.0"

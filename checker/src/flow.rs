@@ -53,91 +53,32 @@ pub fn solve(edges: &[Edge]) -> Solution {
         .iter()
         .map(|e| (node(e.producer), node(e.slot)))
         .collect();
-    let n = vars.len();
-    let mut out: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut into: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (i, (p, s)) in nodes.iter().enumerate() {
-        if let Node::Var(p) = p {
-            out[*p].push(i);
-        }
-        if let Node::Var(s) = s {
-            into[*s].push(i);
-        }
-    }
-
-    let determined = reached_from_fixed(&nodes, &out, n);
-    let mut value: Vec<Option<Scalar>> = vec![None; n];
-    let mut queue: Vec<usize> = Vec::new();
-    fn raise(value: &mut [Option<Scalar>], queue: &mut Vec<usize>, v: usize, to: Scalar) {
-        if value[v] < Some(to) {
-            value[v] = Some(to);
-            queue.push(v);
-        }
-    }
-    for (p, s) in &nodes {
-        match (p, s) {
-            (Node::Fixed(c), Node::Var(s)) => raise(&mut value, &mut queue, *s, *c),
-            (Node::Var(p), Node::Fixed(c)) if !determined[*p] => {
-                raise(&mut value, &mut queue, *p, *c)
-            }
-            _ => {}
-        }
-    }
-    while let Some(v) = queue.pop() {
-        let here = value[v].expect("a queued variable has a value");
-        for &i in &out[v] {
-            if let Node::Var(s) = nodes[i].1 {
-                raise(&mut value, &mut queue, s, here);
-            }
-        }
-        for &i in &into[v] {
-            if let Node::Var(p) = nodes[i].0
-                && !determined[p]
-            {
-                raise(&mut value, &mut queue, p, here);
-            }
-        }
-    }
-
-    let of = |n: &Node| match n {
-        Node::Fixed(s) => Some(*s),
-        Node::Var(v) => value[*v],
+    let n = u32::try_from(vars.len()).expect("fewer variables than ids");
+    let end = |node: &Node| match node {
+        Node::Var(v) => *v as u32,
+        Node::Fixed(Scalar::Int) => n + 1,
+        Node::Fixed(Scalar::Float) => n + 2,
     };
-    let narrowed = nodes
+    let producers: Vec<u32> = nodes.iter().map(|(p, _)| end(p)).collect();
+    let slots: Vec<u32> = nodes.iter().map(|(_, s)| end(s)).collect();
+    let (ranks, narrowed) = goat_unify::flow::solve_values(&producers, &slots, n);
+    let value: Vec<Option<Scalar>> = ranks
         .iter()
-        .enumerate()
-        .filter(|(_, (p, s))| of(p) == Some(Scalar::Float) && of(s) == Some(Scalar::Int))
-        .map(|(i, _)| i)
+        .map(|rank| match rank {
+            0 => None,
+            1 => Some(Scalar::Int),
+            _ => Some(Scalar::Float),
+        })
         .collect();
-    let bound = (0..n).filter_map(|v| Some((vars[v], value[v]?))).collect();
+    let narrowed = narrowed.into_iter().map(|at| at as usize).collect();
+    let bound = (0..vars.len())
+        .filter_map(|v| Some((vars[v], value[v]?)))
+        .collect();
     Solution {
         bound,
         joined: undecided_groups(&nodes, &value, &vars),
         narrowed,
     }
-}
-
-/// The variables a fixed end reaches by following edges forward.
-fn reached_from_fixed(nodes: &[(Node, Node)], out: &[Vec<usize>], n: usize) -> Vec<bool> {
-    let mut reached = vec![false; n];
-    let mut stack: Vec<usize> = Vec::new();
-    for (p, s) in nodes {
-        if let (Node::Fixed(_), Node::Var(s)) = (p, s)
-            && !std::mem::replace(&mut reached[*s], true)
-        {
-            stack.push(*s);
-        }
-    }
-    while let Some(v) = stack.pop() {
-        for &i in &out[v] {
-            if let Node::Var(s) = nodes[i].1
-                && !std::mem::replace(&mut reached[s], true)
-            {
-                stack.push(s);
-            }
-        }
-    }
-    reached
 }
 
 /// The connected groups, of two or more, among variables nothing decided.
@@ -299,5 +240,17 @@ mod tests {
         edges.push(flow(Fixed(Float), Var(0)));
         let solution = solve(&edges);
         assert_eq!(solution.bound.len(), n as usize + 1);
+    }
+
+    #[test]
+    fn many_flows_into_one_variable_are_solved_in_linear_time() {
+        let n = 100_000u32;
+        let mut edges: Vec<Edge> = (1..=n).map(|v| flow(Var(v), Var(0))).collect();
+        edges.push(flow(Fixed(Float), Var(1)));
+        let started = std::time::Instant::now();
+        let solution = solve(&edges);
+        assert_eq!(bound(&solution, 0), Some(Float));
+        assert_eq!(bound(&solution, 1), Some(Float));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }

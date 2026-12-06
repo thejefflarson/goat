@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Fail-soft sccache backend selection for the CI Rust jobs (`lint` and `test` in
-# .github/workflows/rust.yml — the two jobs that install sccache and set it as
-# RUSTC_WRAPPER). The CI-side twin of scripts/start-sccache-docker.sh: same shape,
-# different transport for the config — this one reads the runner pod's env
-# directly; the Docker twin reads BuildKit build secrets mounted at /run/secrets.
+# Fail-soft sccache backend selection for the CI Rust jobs in
+# .github/workflows/ci.yml, which install sccache and set it as RUSTC_WRAPPER.
+# It reads the runner pod's env directly.
 #
 # The runner pod injects the R2 config -- SCCACHE_BUCKET / SCCACHE_ENDPOINT /
 # SCCACHE_REGION / SCCACHE_S3_KEY_PREFIX / SCCACHE_S3_USE_SSL plus the bucket-scoped

@@ -10,9 +10,11 @@ members = [
     "cli",
     "canvas",
     "wamr",
+    "board",
     "web",
     "native",
     "detect",
+    "wit",
     "unify",
     "hosts/apple/engine",
 ]
