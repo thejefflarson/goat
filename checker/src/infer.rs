@@ -1855,6 +1855,13 @@ impl Inferer {
             .collect();
         self.decide_held();
         let (symbols, tys): (Vec<Symbol>, Vec<Ty>) = seeds.into_iter().unzip();
+        assert!(
+            tys.iter().all(|ty| !matches!(
+                self.u.resolve(ty),
+                Ty::Var(var) if self.u.self_defs.contains_key(&var)
+            )),
+            "a recursive group's member is a literal's receiver"
+        );
         let schemes = self.generalize_group(&tys, true);
         for (symbol, scheme) in symbols.into_iter().zip(schemes) {
             self.carry(symbol, &scheme);
