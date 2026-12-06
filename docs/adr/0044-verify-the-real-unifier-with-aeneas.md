@@ -1094,3 +1094,21 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   either substitution, so every later reading agrees with every earlier one. This is the
   first of the three assumptions `consistent` rested on, now an invariant instead of a
   promise. The tests that rebound a variable to check a table's trail now do it on the table.
+
+### As built, A6c (an index entry stays right)
+
+- `consistent`, the precondition of `sync_from`, is now derived. `EnvTracker` keeps a ghost
+  snapshot of the store as the last sync left it. `tracked_inv` (kept by `sync` itself): the index
+  is well formed, and the substitution's last take was the last sync. `owed` (the checker's): a
+  symbol not marked open still has the scheme the last sync read; and no variable a scheme
+  quantifies, and no recursive-type binder met in a scheme's type, has been bound since.
+- `lemma_stable`: what a type ends in (`fvr`, and that it is not cut short) is the same in a
+  later store when that store binds everything the earlier one did and none of the variables
+  bound since is among the ones the type ends in, a binder it meets, or a binder in scope.
+  `lemma_tracked_consistent` supplies the hypotheses: bindings never replaced (A6b) gives the
+  first; `Table::pending` covering every change since the last take (A3b b0) gives that a
+  listed variable bound since is pending; `owed` covers quantified variables (a closed symbol
+  is not listed) and binders.
+- What remains trusted of the environment sync is `owed`, and `EnvTracker::default`'s
+  starting snapshot. The first assumption of the earlier list (bindings never replaced) is
+  gone; the two that are left are the ones about scheme variables and binders.

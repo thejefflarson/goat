@@ -1059,6 +1059,36 @@ impl Store {
         }
     }
 
+    /// A variable reads as bound in the present exactly when its substitution cell holds a type.
+    pub proof fn lemma_typ_at_some(&self, var: u32)
+        ensures
+            self.typ_at(var, u32::MAX) is Some <==> self.subst.reading_at(var, u32::MAX) is Some,
+            self.row_at(var, u32::MAX) is Some <==> self.row_subst.reading_at(var, u32::MAX) is Some,
+    {
+    }
+
+    /// A variable whose substitution cell reads alike in two stores is bound alike.
+    pub proof fn lemma_bound_alike(&self, other: &Store, var: u32)
+        ensures
+            self.subst.reading_at(var, u32::MAX) == other.subst.reading_at(var, u32::MAX)
+                ==> self.typ_at(var, u32::MAX) == other.typ_at(var, u32::MAX),
+            self.row_subst.reading_at(var, u32::MAX) == other.row_subst.reading_at(var, u32::MAX)
+                ==> self.row_at(var, u32::MAX) == other.row_at(var, u32::MAX),
+    {
+    }
+
+    /// What held when the bound variables were last taken holds still.
+    pub proof fn lemma_monotone(&self, var: u32)
+        requires
+            self.wf(),
+        ensures
+            self.subst.taken_val(var) is Some ==> self.subst.reading_at(var, u32::MAX)
+                == self.subst.taken_val(var),
+            self.row_subst.taken_val(var) is Some ==> self.row_subst.reading_at(var, u32::MAX)
+                == self.row_subst.taken_val(var),
+    {
+    }
+
     /// A type variable that holds something other than it held when the bound variables were
     /// last taken is among the ones the next take will list.
     pub proof fn lemma_bound_since_take(&self, var: u32)
@@ -1136,6 +1166,7 @@ impl Store {
             forall|v: u32, h: Trail|
                 final(self).subst.reading_at(v, h) == old(self).subst.reading_at(v, h),
             final(self).subst.pending() == old(self).subst.pending(),
+            forall|v: u32| #[trigger] final(self).subst.taken_val(v) == old(self).subst.taken_val(v),
             final(self).limit() == old(self).limit(),
             final(self).now() == old(self).now(),
             final(self).row_subst.pending() == Seq::<u32>::empty(),

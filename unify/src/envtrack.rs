@@ -15,7 +15,9 @@ use crate::envindex::{Env, EnvIndex};
 use crate::plain::{bound, rbound};
 use crate::resolve::free_through;
 #[cfg(verus_keep_ghost)]
-use crate::resolve::{lemma_fvr_congr, lemma_fvr_stable, same_bindings};
+use crate::resolve::{
+    bnd, lemma_fvr_congr, lemma_fvr_stable, lemma_stable, mono, nb, same_bindings, unhit,
+};
 use crate::store::Store;
 use crate::ty::Ty;
 use std::collections::BTreeSet;
@@ -514,10 +516,150 @@ pub fn receiver_vars(store: &Store, depths: &[u32]) -> (r: Option<BTreeSet<u32>>
     Some(out)
 }
 
+/// What the sync keeps true by itself: the index is well formed, and the substitution's last take
+/// was the last sync (it holds, as of the snapshot, what the snapshot holds).
+pub open spec fn tracked_inv(store: &Store, tr: &EnvTracker) -> bool {
+    &&& tr.index.wf()
+    &&& tr.snap@.wf()
+    &&& forall|v: u32| #[trigger] store.subst.taken_val(v) == tr.snap@.subst.reading_at(v, u32::MAX)
+    &&& forall|v: u32|
+        #[trigger] store.row_subst.taken_val(v) == tr.snap@.row_subst.reading_at(v, u32::MAX)
+}
+
+/// What the checker owes a sync beyond that: a symbol not marked open still has the scheme the
+/// last sync read, so the index lists it as it should; and nothing a scheme quantifies, and no
+/// recursive-type binder met in a scheme's type, has been bound since.
+pub open spec fn owed<E: Schemes>(store: &Store, env: &E, tr: &EnvTracker) -> bool {
+    &&& forall|s: u32| !tr.open@.contains(s) ==> #[trigger] fresh(&tr.snap@, env, &tr.index, s)
+    &&& forall|s: u32, x: u32|
+        env.has(s) && env.sq(s).contains(x) ==> !nb(&tr.snap@, store, x)
+    &&& forall|s: u32, k: nat, x: u32|
+        env.has(s) && !short(&tr.snap@, env.sty(s), Set::empty(), k) && bnd(
+            &tr.snap@,
+            env.sty(s),
+            Set::empty(),
+            k,
+        ).contains(x) ==> !nb(&tr.snap@, store, x)
+}
+
+/// A variable bound since the snapshot is among the substitution's pending writes.
+proof fn lemma_nb_pending(store: &Store, snap: &Store, x: u32)
+    requires
+        store.wf(),
+        forall|v: u32| #[trigger] store.subst.taken_val(v) == snap.subst.reading_at(v, u32::MAX),
+        forall|v: u32|
+            #[trigger] store.row_subst.taken_val(v) == snap.row_subst.reading_at(v, u32::MAX),
+        nb(snap, store, x),
+    ensures
+        store.subst.pending().contains(x) || store.row_subst.pending().contains(x),
+{
+    snap.lemma_typ_at_some(x);
+    store.lemma_typ_at_some(x);
+    if bound(snap, x) is None && bound(store, x) is Some {
+        assert(snap.subst.reading_at(x, u32::MAX) is None);
+        assert(store.subst.reading_at(x, u32::MAX) is Some);
+        store.lemma_bound_since_take(x);
+    } else {
+        assert(snap.row_subst.reading_at(x, u32::MAX) is None);
+        assert(store.row_subst.reading_at(x, u32::MAX) is Some);
+        store.lemma_row_bound_since_take(x);
+    }
+}
+
+/// What the snapshot binds, the store binds the same way.
+proof fn lemma_mono_of_taken(store: &Store, snap: &Store)
+    requires
+        store.wf(),
+        forall|v: u32| #[trigger] store.subst.taken_val(v) == snap.subst.reading_at(v, u32::MAX),
+        forall|v: u32|
+            #[trigger] store.row_subst.taken_val(v) == snap.row_subst.reading_at(v, u32::MAX),
+    ensures
+        mono(snap, store),
+{
+    assert forall|v: u32|
+        (bound(snap, v) is Some ==> #[trigger] bound(store, v) == bound(snap, v)) && (rbound(
+            snap,
+            v,
+        ) is Some ==> rbound(store, v) == rbound(snap, v)) by {
+        snap.lemma_typ_at_some(v);
+        store.lemma_typ_at_some(v);
+        store.lemma_monotone(v);
+        store.lemma_bound_alike(snap, v);
+        if bound(snap, v) is Some {
+            assert(store.subst.reading_at(v, u32::MAX) == snap.subst.reading_at(v, u32::MAX));
+        }
+        if rbound(snap, v) is Some {
+            assert(store.row_subst.reading_at(v, u32::MAX) == snap.row_subst.reading_at(
+                v,
+                u32::MAX,
+            ));
+        }
+    }
+}
+
+/// A symbol left alone by the next sync is still listed as it should be.
+proof fn lemma_tracked_consistent<E: Schemes>(store: &Store, env: &E, tr: &EnvTracker)
+    requires
+        store.wf(),
+        tracked_inv(store, tr),
+        owed(store, env, tr),
+    ensures
+        consistent(store, env, &tr.index, tr.open@),
+{
+    let snap = &tr.snap@;
+    lemma_mono_of_taken(store, snap);
+    assert forall|s: u32|
+        !tr.open@.contains(s) && (forall|x: u32|
+            tr.index.vars_of(s).contains(x) ==> !store.subst.pending().contains(x)
+                && !store.row_subst.pending().contains(x)) implies #[trigger] fresh(
+        store,
+        env,
+        &tr.index,
+        s,
+    ) by {
+        assert(fresh(snap, env, &tr.index, s));
+        if env.has(s) {
+            let set = choose|set: Set<u32>|
+                reads_free(snap, env.sty(s), set) && tr.index.vars_of(s).to_set() == entry(
+                    set,
+                    env.sq(s),
+                );
+            let k = choose|k: nat|
+                !short(snap, env.sty(s), Set::empty(), k) && set == fvr(
+                    snap,
+                    env.sty(s),
+                    Set::empty(),
+                    Set::empty(),
+                    k,
+                );
+            assert(unhit(snap, store, set, bnd(snap, env.sty(s), Set::empty(), k), Set::empty())) by {
+                assert forall|x: u32| nb(snap, store, x) implies !set.contains(x) && !bnd(
+                    snap,
+                    env.sty(s),
+                    Set::empty(),
+                    k,
+                ).contains(x) && !Set::<u32>::empty().contains(x) by {
+                    lemma_nb_pending(store, snap, x);
+                    if set.subset_of(env.sq(s).to_set()) {
+                        assert(!env.sq(s).contains(x));
+                    } else {
+                        assert(entry(set, env.sq(s)) == set);
+                        assert(!tr.index.vars_of(s).to_set().contains(x));
+                    }
+                }
+            }
+            lemma_stable(snap, store, env.sty(s), Set::empty(), Set::empty(), k);
+            assert(reads_free(store, env.sty(s), set));
+        }
+    }
+}
+
 /// The environment index and the symbols marked open for the next sync.
 pub struct EnvTracker {
     pub index: EnvIndex,
     pub open: Vec<u32>,
+    /// The store as the last sync left it.
+    pub snap: Ghost<Store>,
 }
 
 impl EnvTracker {
@@ -607,11 +749,47 @@ impl EnvTracker {
         true
     }
 
+    /// Brings the index up to date with the substitution and takes a snapshot of the store: see
+    /// `sync_from` for what is read again. Reports whether it could.
+    pub fn sync<E: Schemes>(&mut self, store: &mut Store, env: &E, depths: &[u32]) -> (ok: bool)
+        requires
+            old(store).wf(),
+            old(store).now(),
+            tracked_inv(old(store), old(self)),
+            owed(old(store), env, old(self)),
+        ensures
+            final(store).wf(),
+            ok ==> tracked_inv(final(store), final(self)),
+            ok ==> final(self).open@.len() == 0,
+            ok ==> forall|s: u32| #[trigger] fresh(final(store), env, &final(self).index, s),
+    {
+        proof {
+            lemma_tracked_consistent(old(store), env, old(self));
+        }
+        let ok = self.sync_from(store, env, depths);
+        if ok {
+            let ghost now = *store;
+            proof {
+                self.snap = Ghost(now);
+                assert forall|v: u32| #[trigger] store.subst.taken_val(v) == self.snap@.subst.reading_at(
+                    v,
+                    u32::MAX,
+                ) by {}
+                assert forall|v: u32|
+                    #[trigger] store.row_subst.taken_val(v) == self.snap@.row_subst.reading_at(
+                    v,
+                    u32::MAX,
+                ) by {}
+            }
+        }
+        ok
+    }
+
     /// Brings the index up to date with the substitution: reads again every symbol marked open
     /// and every symbol that mentions a variable bound since the last sync. Reports whether it
     /// could (a type bound deeper than the deepest of `depths`, or a presence that is not one,
     /// is not read).
-    pub fn sync<E: Schemes>(&mut self, store: &mut Store, env: &E, depths: &[u32]) -> (ok: bool)
+    fn sync_from<E: Schemes>(&mut self, store: &mut Store, env: &E, depths: &[u32]) -> (ok: bool)
         requires
             old(store).wf(),
             old(store).now(),
@@ -621,6 +799,9 @@ impl EnvTracker {
             ok ==> final(self).index.wf(),
             ok ==> final(self).open@.len() == 0,
             ok ==> forall|s: u32| #[trigger] fresh(final(store), env, &final(self).index, s),
+            ok ==> forall|v: u32| #[trigger] final(store).subst.taken_val(v) == final(store).subst.reading_at(v, u32::MAX),
+            ok ==> forall|v: u32|
+                #[trigger] final(store).row_subst.taken_val(v) == final(store).row_subst.reading_at(v, u32::MAX),
     {
         let ghost s0 = *store;
         let ghost open0 = old(self).open@;
@@ -712,6 +893,7 @@ impl Default for EnvTracker {
         EnvTracker {
             index: EnvIndex::new(),
             open: Vec::new(),
+            snap: Ghost::assume_new(),
         }
     }
 }
