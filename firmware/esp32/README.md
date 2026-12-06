@@ -75,3 +75,8 @@ Each boot stage prints a `goat: stage ...` line (after `goat: pre-init`
 and `goat: hello`), so the last line seen is where a hang stopped. The link
 fails if the stack left after the static WAMR pool is under 16 KiB (the c3
 leaves about 23 KiB with the 280 KiB pool).
+
+`build.sh c3 10 jtag probe-a` and `probe-b` build bring-up images that run no
+WAMR (`src/probe.rs`): the LED on GPIO10 lights before `esp_hal::init`, then
+blinks every 500 ms while `goat: probe N` prints. `probe-b` also carries the
+280 KiB pool, so its memory layout matches the real image.

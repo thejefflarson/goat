@@ -17,6 +17,10 @@ c6 = ["esp-hal/esp32c6", "esp-println/esp32c6", "esp-backtrace/esp32c6", "esp-bo
 # The console: USB-Serial-JTAG on a board, UART0 under QEMU. Enable one.
 jtag = ["esp-println/jtag-serial"]
 uart = ["esp-println/uart"]
+# Bring-up images that skip WAMR (see src/probe.rs).
+probe = []
+probe-a = ["probe"]
+probe-b = ["probe"]
 
 [dependencies]
 esp-backtrace = { version = "0.20.0", features = ["panic-handler", "println"] }
