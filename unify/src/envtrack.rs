@@ -360,6 +360,160 @@ impl EnvTracker {
     }
 }
 
+/// Adds the members of `other` to `out`.
+#[verifier::external_body]
+fn union_into(out: &mut BTreeSet<u32>, other: &BTreeSet<u32>)
+    ensures
+        final(out)@ == old(out)@.union(other@),
+{
+    out.extend(other.iter().copied());
+}
+
+/// Adds `v` to the set.
+#[verifier::external_body]
+fn add_one(out: &mut BTreeSet<u32>, v: u32)
+    ensures
+        final(out)@ == old(out)@.insert(v),
+{
+    out.insert(v);
+}
+
+/// What the receiver variable `v` keeps from being quantified: itself, and what its record ends
+/// in, when it has a record.
+pub open spec fn sel_part(store: &Store, v: u32, x: u32) -> bool {
+    (store.self_defs.reading_at(v, u32::MAX) is Some) && (x == v || exists|set: Set<u32>|
+        reads_free(store, typ_of(*store.self_defs.reading_at(v, u32::MAX)->Some_0), set)
+            && set.contains(x))
+}
+
+/// `x` is a receiver variable, or a variable a receiver's record ends in.
+pub open spec fn selves_spec(store: &Store, x: u32) -> bool {
+    exists|v: u32| sel_part(store, v, x)
+}
+
+/// The variables a receiver's record keeps from being quantified: each receiver variable, and
+/// what each record ends in. Not done when a record is bound too deep or holds a presence that
+/// is not one.
+pub fn receiver_vars(store: &Store, depths: &[u32]) -> (r: Option<BTreeSet<u32>>)
+    requires
+        store.wf(),
+        store.now(),
+    ensures
+        r is Some ==> forall|x: u32| r->Some_0@.contains(x) <==> selves_spec(store, x),
+{
+    let mut out = empty_set();
+    let mut i: usize = 0;
+    while i < store.receivers.len()
+        invariant
+            store.wf(),
+            store.now(),
+            i <= store.receivers@.len(),
+            forall|x: u32|
+                out@.contains(x) <==> exists|j: int|
+                    0 <= j < i && #[trigger] sel_part(store, store.receivers@[j], x),
+        decreases store.receivers.len() - i,
+    {
+        let v = store.receivers[i];
+        let ghost before = out@;
+        match store.get_self(&v) {
+            None => {
+                proof {
+                    assert forall|x: u32| !sel_part(store, v, x) by {}
+                }
+            },
+            Some(def) => {
+                add_one(&mut out, v);
+                let ghost mid = out@;
+                match ends_in(store, def, depths) {
+                    None => {
+                        return None;
+                    },
+                    Some(set) => {
+                        union_into(&mut out, &set);
+                        proof {
+                            assert forall|x: u32| out@.contains(x) <==> exists|j: int|
+                                0 <= j < i + 1 && #[trigger] sel_part(
+                                    store,
+                                    store.receivers@[j],
+                                    x,
+                                ) by {
+                                if out@.contains(x) {
+                                    if before.contains(x) {
+                                        let j = choose|j: int|
+                                            0 <= j < i && sel_part(store, store.receivers@[j], x);
+                                        assert(sel_part(store, store.receivers@[j], x));
+                                    } else if x == v {
+                                        assert(sel_part(store, store.receivers@[i as int], x));
+                                    } else {
+                                        assert(set@.contains(x));
+                                        assert(sel_part(store, store.receivers@[i as int], x));
+                                    }
+                                }
+                                if exists|j: int|
+                                    0 <= j < i + 1 && sel_part(store, store.receivers@[j], x) {
+                                    let j = choose|j: int|
+                                        0 <= j < i + 1 && sel_part(store, store.receivers@[j], x);
+                                    if j < i {
+                                        assert(before.contains(x));
+                                    } else {
+                                        assert(j == i);
+                                        if x != v {
+                                            let set2 = choose|set2: Set<u32>|
+                                                reads_free(
+                                                    store,
+                                                    typ_of(
+                                                        *store.self_defs.reading_at(v, u32::MAX)->Some_0,
+                                                    ),
+                                                    set2,
+                                                ) && set2.contains(x);
+                                            lemma_reads_free_unique(
+                                                store,
+                                                typ_of(*store.self_defs.reading_at(v, u32::MAX)->Some_0),
+                                                set@,
+                                                set2,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                }
+            },
+        }
+        proof {
+            if store.self_defs.reading_at(v, u32::MAX) is None {
+                assert forall|x: u32| out@.contains(x) <==> exists|j: int|
+                    0 <= j < i + 1 && #[trigger] sel_part(store, store.receivers@[j], x) by {
+                    assert(out@ == before);
+                    if exists|j: int| 0 <= j < i + 1 && sel_part(store, store.receivers@[j], x) {
+                        let j = choose|j: int|
+                            0 <= j < i + 1 && sel_part(store, store.receivers@[j], x);
+                        assert(j != i);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    proof {
+        assert forall|x: u32| out@.contains(x) <==> selves_spec(store, x) by {
+            if selves_spec(store, x) {
+                let v = choose|v: u32| sel_part(store, v, x);
+                assert(store.self_defs.reading_at(v, u32::MAX) is Some);
+                store.lemma_receivers_cover(v);
+                let j = choose|j: int| 0 <= j < store.receivers@.len() && store.receivers@[j] == v;
+                assert(sel_part(store, store.receivers@[j], x));
+            }
+            if out@.contains(x) {
+                let j = choose|j: int| 0 <= j < i && sel_part(store, store.receivers@[j], x);
+                assert(selves_spec(store, x));
+            }
+        }
+    }
+    Some(out)
+}
+
 /// The environment index and the symbols marked open for the next sync.
 pub struct EnvTracker {
     pub index: EnvIndex,

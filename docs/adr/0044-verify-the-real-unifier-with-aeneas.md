@@ -1060,3 +1060,13 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   variable has kinds and they name `Literal` (`Kinds::is_lit`). `Kinds::is_literal` moved inside
   `verus!` with that contract. Both generalizing and the `Int` default for unconstrained
   literals use it.
+
+### As built, A3b (c3): the receiver-record set
+
+- `Store` keeps `receivers`, a list that covers every variable with a receiver definition
+  (`wf` says so; `define_self` adds, `remove_self` drops), so the definitions can be listed
+  without scanning a table. `Store::now` also says the definitions are read in the present.
+- `envtrack::receiver_vars` (verified) is `Inferer::self_def_vars`: each receiver variable and
+  what its record ends in (`sel_part`, the same reading as the environment's). It is not done
+  on the same two conditions as a sync, and generalizing panics there, as resolving did.
+- What `Withheld` still trusts of `Unquantifiable`: the memo of its answers.

@@ -635,6 +635,15 @@ impl<V> Table<V> {
         list
     }
 
+    /// The trail has room for another write.
+    pub proof fn lemma_trail_room(&self)
+        requires
+            self.wf(),
+        ensures
+            self.trail_pos() < u32::MAX,
+    {
+    }
+
     /// A variable that holds something other than what it held when the writes were last taken
     /// is listed among the pending writes.
     pub proof fn lemma_changed_is_pending(&self, var: u32)

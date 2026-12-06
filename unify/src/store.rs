@@ -249,6 +249,70 @@ pub struct Store {
     /// calls a sibling through `self` mentions it without cycling through its own type;
     /// unifying it unifies its record instead.
     pub self_defs: Table<Rc<Ty>>,
+    /// The variables that have (or had) a receiver definition: every one that has one is here,
+    /// so a reader can list the definitions without scanning a table.
+    pub receivers: Vec<u32>,
+}
+
+/// The list without `x`.
+fn without(list: &[u32], x: u32) -> (r: Vec<u32>)
+    ensures
+        forall|y: u32| r@.contains(y) <==> (list@.contains(y) && y != x),
+{
+    let mut r: Vec<u32> = Vec::new();
+    let mut i: usize = 0;
+    while i < list.len()
+        invariant
+            i <= list@.len(),
+            forall|y: u32| r@.contains(y) <==> (list@.take(i as int).contains(y) && y != x),
+        decreases list.len() - i,
+    {
+        let ghost before = r@;
+        if list[i] != x {
+            r.push(list[i]);
+        }
+        proof {
+            let t = list@.take(i as int);
+            assert(list@.take(i as int + 1) =~= t.push(list@[i as int]));
+            lemma_contains_push(t, list@[i as int]);
+            if list[i as int] != x {
+                assert(r@ == before.push(list@[i as int]));
+                lemma_contains_push(before, list@[i as int]);
+            } else {
+                assert(r@ == before);
+            }
+            assert forall|y: u32| r@.contains(y) <==> (list@.take(i as int + 1).contains(y) && y
+                != x) by {
+                assert(t.push(list@[i as int]).contains(y) <==> (t.contains(y) || y == list@[i as int]));
+                assert(before.contains(y) <==> (t.contains(y) && y != x));
+            }
+        }
+        i += 1;
+    }
+    proof {
+        assert(list@.take(list@.len() as int) =~= list@);
+    }
+    r
+}
+
+proof fn lemma_contains_push(s: Seq<u32>, x: u32)
+    ensures
+        forall|y: u32| s.push(x).contains(y) <==> (s.contains(y) || y == x),
+{
+    assert forall|y: u32| s.push(x).contains(y) <==> (s.contains(y) || y == x) by {
+        if y == x {
+            assert(s.push(x)[s.len() as int] == y);
+        }
+        if s.push(x).contains(y) && y != x {
+            let t = s.push(x);
+            let i = choose|i: int| 0 <= i < t.len() && t[i] == y;
+            assert(s[i] == y);
+        }
+        if s.contains(y) {
+            let i = choose|i: int| 0 <= i < s.len() && s[i] == y;
+            assert(s.push(x)[i] == y);
+        }
+    }
 }
 
 impl Store {
@@ -296,6 +360,8 @@ impl Store {
         &&& self.row_subst.tracking()
         &&& self.lacks.wf()
         &&& self.self_defs.wf()
+        &&& forall|v: u32| #![trigger self.self_defs.reading_at(v, u32::MAX)]
+            self.self_defs.reading_at(v, u32::MAX) is Some ==> self.receivers@.contains(v)
         &&& self.ids_spent <==> self.next == u32::MAX
         &&& forall|v: u32, h: Trail| #![trigger self.subst.reading_at(v, h)]
             self.subst.reading_at(v, h) is Some ==> v < self.limit() && self.ty_ok(
@@ -413,6 +479,7 @@ impl Store {
         &&& self.row_subst.at_view() == u32::MAX
         &&& self.row_kinds.at_view() == u32::MAX
         &&& self.lacks.at_view() == u32::MAX
+        &&& self.self_defs.at_view() == u32::MAX
     }
 
     pub closed spec fn next_id(&self) -> u32 {
@@ -448,6 +515,7 @@ impl Store {
             row_kinds: Table::new(),
             lacks: Table::untracked(),
             self_defs: Table::untracked(),
+            receivers: Vec::new(),
         };
         proof {
             assert forall|v: u32, h: Trail| s.subst.reading_at(v, h) is None by {}
@@ -535,6 +603,7 @@ impl Store {
             self.row_kinds == older.row_kinds,
             self.lacks == older.lacks,
             self.self_defs == older.self_defs,
+            self.receivers == older.receivers,
             older.limit() <= self.limit(),
             self.ids_spent <==> self.next == u32::MAX,
         ensures
@@ -629,6 +698,33 @@ impl Store {
         }
     }
 
+    /// The record a receiver variable stands for.
+    pub fn get_self(&self, var: &TypeVar) -> (r: Option<&Rc<Ty>>)
+        requires
+            self.wf(),
+            self.now(),
+        ensures
+            match r {
+                Some(rc) => self.self_defs.reading_at(*var, u32::MAX) == Some(*rc),
+                None => self.self_defs.reading_at(*var, u32::MAX) is None,
+            },
+    {
+        proof {
+            self.self_defs.lemma_reading_is_at_view(*var);
+        }
+        self.self_defs.get(var)
+    }
+
+    /// Every variable with a receiver definition is among `receivers`.
+    pub proof fn lemma_receivers_cover(&self, var: u32)
+        requires
+            self.wf(),
+            self.self_defs.reading_at(var, u32::MAX) is Some,
+        ensures
+            self.receivers@.contains(var),
+    {
+    }
+
     /// Records the record a receiver variable stands for.
     pub fn define_self(&mut self, var: TypeVar, ty: Rc<Ty>)
         requires
@@ -640,7 +736,24 @@ impl Store {
             final(self).limit() == old(self).limit(),
     {
         self.self_defs.insert(var, ty);
+        self.receivers.push(var);
         proof {
+            assert forall|v: u32| #![trigger self.self_defs.reading_at(v, u32::MAX)]
+                self.self_defs.reading_at(v, u32::MAX) is Some implies self.receivers@.contains(v) by {
+                if v == var {
+                    assert(self.receivers@[old(self).receivers@.len() as int] == v);
+                } else {
+                    assert(self.self_defs.reading_at(v, u32::MAX) == old(self).self_defs.reading_at(
+                        v,
+                        u32::MAX,
+                    ));
+                    assert(old(self).receivers@.contains(v));
+                    let k = choose|k: int| 0 <= k < old(self).receivers@.len() && old(
+                        self,
+                    ).receivers@[k] == v;
+                    assert(self.receivers@[k] == v);
+                }
+            }
             assert forall|v: u32, h: Trail| #![trigger self.self_defs.reading_at(v, h)]
                 self.self_defs.reading_at(v, h) is Some implies v < self.limit() && self.ty_ok(
                 self.self_defs.reading_at(v, h),
@@ -863,7 +976,28 @@ impl Store {
             final(self).limit() == old(self).limit(),
     {
         let removed = self.self_defs.remove(var);
+        let ghost old_receivers = self.receivers;
+        if removed.is_some() {
+            self.receivers = without(&self.receivers, *var);
+        }
         proof {
+            old(self).self_defs.lemma_trail_room();
+            assert forall|v: u32| #![trigger self.self_defs.reading_at(v, u32::MAX)]
+                self.self_defs.reading_at(v, u32::MAX) is Some implies self.receivers@.contains(v) by {
+                if removed is Some {
+                    assert(self.self_defs.reading_at(*var, u32::MAX) is None);
+                    assert(v != *var);
+                    assert(self.self_defs.reading_at(v, u32::MAX) == old(self).self_defs.reading_at(
+                        v,
+                        u32::MAX,
+                    ));
+                    assert(old_receivers@.contains(v));
+                } else {
+                    assert(self.self_defs == old(self).self_defs);
+                    assert(old_receivers@.contains(v));
+                    assert(self.receivers == old_receivers);
+                }
+            }
             if removed is Some {
                 assert forall|v: u32, h: Trail| #![trigger self.self_defs.reading_at(v, h)]
                     self.self_defs.reading_at(v, h) is Some implies v < self.limit() && self.ty_ok(

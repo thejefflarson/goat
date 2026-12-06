@@ -42,7 +42,7 @@ use crate::ty::{
 use crate::vocab::{Vocab, list};
 use goat_unify::budget::MAX_UNFOLDED_DEPTH;
 use goat_unify::envindex::Env;
-use goat_unify::envtrack::{EnvTracker, Schemes};
+use goat_unify::envtrack::{self, EnvTracker, Schemes};
 use goat_unify::inst;
 use goat_unify::quantify::{self, Withheld};
 use goat_unify::unifier::{
@@ -1383,12 +1383,9 @@ impl Inferer {
     /// reaches them through `self`, which the environment holds as one
     /// variable, so generalizing must leave them alone too.
     fn self_def_vars(&self) -> BTreeSet<TypeVar> {
-        let mut out = BTreeSet::new();
-        for (var, def) in self.u.self_defs.iter() {
-            self.u.resolve(def).free_vars(&mut out);
-            out.insert(var);
-        }
-        out
+        envtrack::receiver_vars(&self.u.store, &RESOLVE_DEPTHS).expect(
+            "a type is bound more than a million levels deep, or a presence is not a presence",
+        )
     }
 
     fn bind_env(&mut self, symbol: Symbol, scheme: Scheme) {
