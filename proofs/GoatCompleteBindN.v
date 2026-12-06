@@ -507,7 +507,9 @@ Lemma pkg_bind_propE2 : forall (D : denv) Sg a T n,
   af DT Sg T -> ldT D Sg T -> ra T -> EvT (typ_Var a) -> EvT T ->
   occ_ex a T = false -> (forall p, In p (occ_pres a T) -> sT Sg p = typ_Bool) ->
   a `in` ftv_typ T -> teqD DT (sT Sg a) (apT Sg T) ->
-  exists s D' n' S2, bind_propD D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
+  exists s D' n' S2 rho, bind_propD D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
+    RenN n n' rho /\
+    s = scomp (scomp (sbT a (apT rho (nfT D (apT (bool_sub (occ_pres a T)) T)))) rho) (bool_sub (occ_pres a T)).
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT FT LT HRA Hea HeT Hex Hps Hin Heq.
   set (ps := occ_pres a T) in *.
@@ -561,16 +563,17 @@ Proof.
   destruct (bool_sub_ok D ps Hevps Hchk) as (Hs0 & _ & _).
   assert (HeT2 : EvT T2) by (apply EvT_nfT; apply EvT_ap; assumption).
   destruct (pkg_bind_propE DT D Sg a T2 n Hd Hs Hk Ha HT2 AT2 PT2 FT2 Hna LT2 Hea HeT2 Hv Hocc2 Heq2)
-    as (s & D' & n' & S2 & E & Pk).
+    as (s & D' & n' & S2 & rho & E & Pk & Rr & Es).
   assert (Hoc : occT a T = true).
   { unfold occT. apply AtomSetFacts.mem_iff in Hin. rewrite Hin. reflexivity. }
   assert (H0 : bind_prop0 D a T n = None) by (unfold bind_prop0; rewrite Hoc; reflexivity).
   assert (H1 : bind_prop D a T n = None) by (unfold bind_prop; rewrite H0, Hoc; reflexivity).
-  exists (scomp s (bool_sub ps)), D', n', S2. split.
+  exists (scomp s (bool_sub ps)), D', n', S2, rho. refine (conj _ (conj _ (conj Rr _))).
   - unfold bind_propD. rewrite H1, (bind_prop_nf_ra D a T n HRA).
     destruct (in_dec Atom.eq_dec a (occ_pres a T)) as [Hc|_]; [ contradiction | ].
     fold ps. rewrite Hchk. change (nfT D (apT (bool_sub ps) T)) with T2. rewrite E. reflexivity.
   - exact (PkgF_comp DT D Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgF_bs D Sg n ps Hd Hs Hk Hps) Pk).
+  - rewrite Es. reflexivity.
 Qed.
 
 (* ---- a row variable that is the tail of its own row ---- *)

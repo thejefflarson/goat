@@ -79,8 +79,9 @@ Lemma pkg_bind_propE2_cut : forall (D : denv) Sg a T n,
   exists s D' n' S2, bind_propD D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
   intros D Sg a T n Hc Hd Hs Hk Ha HT AT RT PT FT LT HRA Hea HeT Hex Hin Heq.
-  exact (pkg_bind_propE2 DT D Sg a T n Hd Hs Hk Ha HT AT PT FT LT HRA Hea HeT Hex
-           (proj1 Hc a T Ha HT AT RT Hin Heq) Hin Heq).
+  destruct (pkg_bind_propE2 DT D Sg a T n Hd Hs Hk Ha HT AT PT FT LT HRA Hea HeT Hex
+              (proj1 Hc a T Ha HT AT RT Hin Heq) Hin Heq) as (s & D' & n' & S2 & _ & E & Pk & _).
+  exists s, D', n', S2. exact (conj E Pk).
 Qed.
 
 Lemma pkg_bind_rowE3_cut : forall (D : denv) Sg r R n,

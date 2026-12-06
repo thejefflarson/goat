@@ -202,7 +202,8 @@ Lemma pkg_bind_prop_aeE : forall (D : denv) Sg a T n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
   af DT Sg T -> na T = true -> ldT D Sg T -> EvT (typ_Var a) -> EvT T ->
   a `notin` ftv_typ T -> (D a = k_Any \/ D a = k_Eq) -> teqD DT (sT Sg a) (apT Sg T) ->
-  exists s D' n' S2, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
+  exists s D' n' S2 rho, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
+    RenN n n' rho /\ s = scomp (sbT a (apT rho T)) rho.
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna LT Hea HeT Hocc HaE Heq.
   assert (Hlc : lcb 0 T = true) by exact (proj1 pf_lcb T HT 0).
@@ -253,7 +254,7 @@ Proof.
   destruct (ld_close_TD D D' Sg S2 n n' a T (scomp sr sp) s Rho HT AT Hocc Ha (Good_rkres _ _ _ _ _ HG) LT FT
               (fun x => ltac:(rewrite Es; reflexivity)) (fun q => ltac:(rewrite Es; reflexivity)) Fx (fun q Hq => ltac:(rewrite (Fr q Hq); apply reqD_refl)))
     as ((Lx & Lq) & (Ax & Aq)).
-  exists s, D', n', S2. refine (conj (bind_prop_of0 _ _ _ _ _ E) _).
+  exists s, D', n', S2, (scomp sr sp). refine (conj (bind_prop_of0 _ _ _ _ _ E) (conj _ (conj Rho Es))).
   refine (conj (conj (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hrow' HNN)) (conj Hk' (conj Ct (conj Cr Cv))))))
               (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))) (conj Ax (conj Aq (conj Hrow' HNN)))).
 Qed.
@@ -264,7 +265,8 @@ Lemma pkg_bind_prop_nlE : forall (D : denv) Sg a T n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
   (forall v, T <> typ_Var v) -> (D a = k_Numeric \/ D a = k_Literal \/ D a = k_Quot) ->
   teqD DT (sT Sg a) (apT Sg T) ->
-  exists s D' n' S2, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
+  exists s D' n' S2 rho, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
+    RenN n n' rho /\ s = scomp (sbT a (apT rho T)) rho.
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT Hv HaN Heq.
   assert (Hsat : sat DT (D a) (apT Sg T)) by exact (sat_teqD DT (D a) _ _ Heq (proj1 Hk a)).
@@ -282,8 +284,11 @@ Proof.
   { destruct Hsc as [[HT0 HQ]|HT0]; rewrite HT0; destruct HaN as [E|[E|E]]; rewrite E; first [ reflexivity | (exfalso; exact (HQ E)) ]. }
   assert (Hscl : T = typ_Int \/ T = typ_Float \/ T = typ_Bool \/ T = typ_Unit \/ T = typ_String)
     by (destruct Hsc as [[H _]|H]; [ left; exact H | right; left; exact H ]).
-  exists (scomp (sbT a T) (scomp sid sid)), D, n, Sg. split.
-  - exact (bind_prop_scalar D a T n Hscl Hsb).
+  assert (Hap : apT (scomp sid sid) T = T)
+    by (destruct Hscl as [E|[E|[E|[E|E]]]]; rewrite E; reflexivity).
+  exists (scomp (sbT a T) (scomp sid sid)), D, n, Sg, (scomp sid sid).
+  refine (conj (bind_prop_scalar D a T n Hscl Hsb) (conj _ (conj (RenN_comp _ _ _ _ _ (RenN_id n) (RenN_id n)) _))).
+  2: { rewrite Hap. reflexivity. }
   - assert (HPk : PkgD DT Sg n (scomp (sbT a T) (scomp sid sid)) D n Sg).
     { refine (conj (le_n n) (conj Hd (conj (DsrtA_DrowW _ _ Hs) (conj Hk (conj _ (conj _ (Cov_refl Sg))))))).
     + intros x Hx. change (pf (apT (sbT a T) (typ_Var x)) /\ atT n (apT (sbT a T) (typ_Var x)) /\
@@ -327,7 +332,8 @@ Lemma pkg_bind_propE : forall (D : denv) Sg a T n,
   af DT Sg T -> na T = true -> ldT D Sg T -> EvT (typ_Var a) -> EvT T ->
   (forall v, T <> typ_Var v) -> a `notin` ftv_typ T ->
   teqD DT (sT Sg a) (apT Sg T) ->
-  exists s D' n' S2, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
+  exists s D' n' S2 rho, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
+    RenN n n' rho /\ s = scomp (sbT a (apT rho T)) rho.
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna LT Hea HeT Hv Hocc Heq.
   destruct (D a) eqn:Eda.
