@@ -1718,6 +1718,57 @@ binding is still outside T3: it denotes a group ahead of the binding.
   body, which the Rust test's terms do not contain, so those two are checked by
   the proof and by `GoatRoundtripExample.v` alone.
 
+### Compiled-proof cache
+
+`make coq` (and so `make ci`) restores each file's compiled output (`.vo`,
+`.vos`, `.vok`, `.glob`) from a shared cache before it compiles, and saves what
+it compiled afterwards, so a fresh worktree rebuilds only the files that differ.
+`cache.sh` does the work; the cache is `.coq-cache/` at the root of the main
+checkout (gitignored, shared by all worktrees), or `$GOAT_COQ_CACHE`.
+
+A file's key is the SHA-256 of the Rocq version, the `_CoqProject` flags, the
+file's text and the keys of the files it `Require`s (from `rocq dep`). Editing a
+file therefore changes the key of everything downstream and nothing else: with
+`GoatSubst.v` edited, 60 of 221 files still hit. `save` skips a file whose `.vo`
+is older than its source or a dependency. Entries are copied into a scratch
+directory and renamed into place, so concurrent builds never see a partial
+entry. Rocq itself also refuses to load a `.vo` whose dependencies' digests
+differ, which backstops the key.
+
+```
+make COQ_CACHE=0 coq    # ignore the cache
+proofs/cache.sh status  # how many files the cache would restore
+proofs/cache.sh prune 30   # drop entries not restored for 30 days
+```
+
+CI carries the same directory between runs with `actions/cache`.
+
+### Where the time goes
+
+`make ci FILETIMES=1` prints `TIME <seconds> <file>` after each compiled file,
+and `ci` prints a `==> <time> <phase>` line before each phase. CI sets both and
+writes the phases and the 25 slowest files to the job summary. Cold, `-j1`,
+macOS (10 cores, 16 GB), 2026-12-05, on `main` at `4f20dbcc`:
+
+| Phase | Wall time |
+| --- | --- |
+| check-gen, check-grammar, check-admits | 4 s |
+| compile 221 files | 7 min 23 s |
+| check-assumptions | 12 s |
+| extract inference, build driver | 28 s |
+| run the inference differential (about 50k programs) | 8 min 51 s |
+| lexer: extract and run | 11 s |
+| parser: extract and run | 16 s |
+| Total | 17 min 22 s |
+
+The inference differential is half the run and the compile is 43%.
+`GoatListExample.v` (102 s) and `GoatLoopExample.v` (33 s) are 31% of the
+compile; the next slowest is `GoatSound.v` at 12 s and 200 files take 5 s or
+less. The two examples are also the compile's critical path (160 s of 433 s
+total), so `-j4` brings the compile to about 172 s (simulated from these
+times and the `rocq dep` graph) and more cores add almost nothing (`-j8`:
+163 s). `-j` does not touch the differentials, which run serially.
+
 ## CI
 
 `.github/workflows/coq.yml` builds this directory under Rocq on the self-hosted

@@ -39,8 +39,14 @@ gen: $(GEN)
 $(GEN): $(OTT_SRC)
 	$(OTT) -i $(OTT_SRC) -o $(GEN) $(OTT_FLAGS)
 
+# FILETIMES=1 prints "TIME <seconds> <file>" after each compiled file (timeit.sh).
+# Unless COQ_CACHE=0, compiled files are restored from, and saved to, the
+# shared cache (cache.sh). A cache failure never fails the build, and files
+# that compiled before an error are still saved.
 coq: CoqMakefile
-	$(MAKE) -f CoqMakefile
+	@$(if $(filter 0,$(COQ_CACHE)),:,./cache.sh restore || true)
+	@rc=0; $(MAKE) -f CoqMakefile $(if $(FILETIMES),TIMECMD="./timeit.sh") || rc=$$?; \
+	  $(if $(filter 0,$(COQ_CACHE)),:,./cache.sh save || true); exit $$rc
 
 CoqMakefile: _CoqProject $(GEN) GoatProofs.v
 	$(COQMAKEFILE) -f _CoqProject -o CoqMakefile
@@ -97,25 +103,48 @@ check-admits:
 # The proven algorithm is tied to the Rust checker by running both on the same
 # programs (ADR 0037, decision 6; differential/README.md).
 differential: coq
+	@$(call phase,differential: extract inference)
 	rm -rf $(DIFF_DIR)
 	mkdir $(DIFF_DIR)
 	cd $(DIFF_DIR) && rocq compile -R .. Goat ../GoatExtract.v
 	cp ../differential/driver.ml $(DIFF_DIR)/
 	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a -package unix -linkpkg goat_infer.mli goat_infer.ml driver.ml -o driver
 	$(CORPUS) > $(DIFF_DIR)/corpus.tsv
+	@$(call phase,differential: run inference)
 	$(DIFF_DIR)/driver $(DIFF_DIR)/corpus.tsv
+	@$(call phase,differential: extract lexer)
 	cd $(DIFF_DIR) && rocq compile -R .. Goat ../GoatLexExtract.v
 	cp ../differential/lex_driver.ml $(DIFF_DIR)/
 	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a goat_lex.mli goat_lex.ml lex_driver.ml -o lex_driver
 	$(CORPUS) -- --sources | $(LEXDUMP) > $(DIFF_DIR)/lex.tsv
+	@$(call phase,differential: run lexer)
 	$(DIFF_DIR)/lex_driver $(DIFF_DIR)/lex.tsv
+	@$(call phase,differential: extract parser)
 	cd $(DIFF_DIR) && rocq compile -R .. Goat ../GoatPegExtract.v
 	cp ../differential/parse_driver.ml $(DIFF_DIR)/
 	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a goat_parse.mli goat_parse.ml parse_driver.ml -o parse_driver
+	@$(call phase,differential: run parser)
 	$(PARSEDUMP) < $(DIFF_DIR)/lex.tsv > $(DIFF_DIR)/parse.tsv
 	$(DIFF_DIR)/parse_driver $(DIFF_DIR)/parse.tsv
+	@$(call phase,done)
 
-ci: check-gen check-grammar check-admits coq check-assumptions differential
+# A wall-clock marker, so a log shows how long each phase took.
+phase = printf '==> %s %s\n' "$$(date +%H:%M:%S)" '$(1)'
+
+# Phases run in order, each after a marker, so the log splits the compile from
+# the extraction and the three comparisons.
+ci:
+	@$(call phase,check-gen)
+	@$(MAKE) --no-print-directory check-gen
+	@$(call phase,check-grammar)
+	@$(MAKE) --no-print-directory check-grammar
+	@$(call phase,check-admits)
+	@$(MAKE) --no-print-directory check-admits
+	@$(call phase,coq)
+	@$(MAKE) --no-print-directory coq
+	@$(call phase,check-assumptions)
+	@$(MAKE) --no-print-directory check-assumptions
+	@$(MAKE) --no-print-directory differential
 
 clean:
 	-$(MAKE) -f CoqMakefile clean 2>/dev/null || true
