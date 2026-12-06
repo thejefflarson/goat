@@ -238,3 +238,5 @@ GoatGroupRelabel.v
 GoatGroupRelabelIff.v
 GoatGroupRelabelDen.v
 GoatLoops.v
+GoatLoopFree.v
+GoatLoopsDec.v
