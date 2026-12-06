@@ -97,6 +97,15 @@ pub trait Withheld {
     ;
 }
 
+/// An empty set.
+#[verifier::external_body]
+fn new_set() -> (s: BTreeSet<u32>)
+    ensures
+        s@ == Set::<u32>::empty(),
+{
+    BTreeSet::new()
+}
+
 /// Adds `v` to the set.
 #[verifier::external_body]
 fn add(out: &mut BTreeSet<u32>, v: u32)
@@ -179,6 +188,14 @@ proof fn lemma_var_case<H: Withheld>(
 proof fn lemma_unheld_union<H: Withheld>(h: &H, a: Set<u32>, b: Set<u32>)
     ensures
         unheld(h, a.union(b)) =~= unheld(h, a).union(unheld(h, b)),
+{
+}
+
+proof fn lemma_unheld_same<H: Withheld>(h: &H, g: &H, s: Set<u32>)
+    requires
+        forall|w: u32| #[trigger] h.holds(w) == g.holds(w),
+    ensures
+        unheld(h, s) =~= unheld(g, s),
 {
 }
 
@@ -361,6 +378,112 @@ pub fn quantify_row<H: Withheld>(r: &Row, bound: &mut Vec<u32>, h: &mut H, out: 
     }
 }
 
+/// The free variables of the first `n` of the member types `ts`.
+pub open spec fn fv_members(ts: Seq<Typ>, n: nat) -> Set<u32>
+    decreases n,
+{
+    if n == 0 || n > ts.len() {
+        Set::empty()
+    } else {
+        fv_members(ts, (n - 1) as nat).union(fv_t(ts[(n - 1) as int], Set::empty()))
+    }
+}
+
+/// The record of a recursive group's members, as `group_row` of the calculus builds it: each member
+/// under its label, with a plain flag.
+pub open spec fn members_row(ls: Seq<Seq<char>>, ts: Seq<Typ>) -> Rw
+    decreases ts.len(),
+{
+    if ts.len() == 0 || ls.len() != ts.len() {
+        Rw::Empty
+    } else {
+        Rw::Ext(ls[0], Box::new(ts[0]), Box::new(Typ::Str), Box::new(members_row(ls.skip(1), ts.skip(1))))
+    }
+}
+
+/// Quantifying the group's record quantifies what quantifying each member does: the free variables
+/// of `members_row` are those of the members.
+pub proof fn lemma_members_row(ls: Seq<Seq<char>>, ts: Seq<Typ>)
+    requires
+        ls.len() == ts.len(),
+    ensures
+        fv_r(members_row(ls, ts), Set::empty()) =~= fv_members(ts, ts.len()),
+    decreases ts.len(),
+{
+    if ts.len() > 0 {
+        let rest_l = ls.skip(1);
+        let rest_t = ts.skip(1);
+        lemma_members_row(rest_l, rest_t);
+        reveal_with_fuel(fv_r, 2);
+        reveal_with_fuel(fv_t, 2);
+        lemma_members_split(ts, ts.len());
+    }
+}
+
+/// The first member's variables, then the rest's.
+proof fn lemma_members_split(ts: Seq<Typ>, n: nat)
+    requires
+        0 < n <= ts.len(),
+    ensures
+        fv_members(ts, n) =~= fv_t(ts[0], Set::empty()).union(fv_members(ts.skip(1), (n - 1) as nat)),
+    decreases n,
+{
+    if n > 1 {
+        lemma_members_split(ts, (n - 1) as nat);
+        assert(ts.skip(1)[(n - 2) as int] == ts[(n - 1) as int]);
+    } else {
+        assert(fv_members(ts, 0) == Set::<u32>::empty());
+        assert(fv_members(ts, 1) =~= fv_t(ts[0], Set::empty()));
+    }
+}
+
+/// [`quantify_ty`] for each member of a group against one answer to `Withheld`: member `i`'s set is
+/// the variables of its type that the checker does not hold, the same predicate for every member,
+/// so no member's generalization depends on the order the members are taken in.
+pub fn quantify_group<H: Withheld>(tys: &[Ty], h: &mut H) -> (out: Vec<BTreeSet<u32>>)
+    ensures
+        out@.len() == tys@.len(),
+        forall|w: u32| #[trigger] final(h).holds(w) == old(h).holds(w),
+        forall|i: int|
+            0 <= i < tys@.len() ==> #[trigger] out@[i]@ =~= unheld(
+                old(h),
+                fv_t(typ_of(tys@[i]), Set::empty()),
+            ),
+{
+    let ghost h0 = *h;
+    let mut out: Vec<BTreeSet<u32>> = Vec::new();
+    let mut i: usize = 0;
+    while i < tys.len()
+        invariant
+            i <= tys.len(),
+            out@.len() == i,
+            h0 == *old(h),
+            forall|w: u32| #[trigger] h.holds(w) == h0.holds(w),
+            forall|j: int|
+                0 <= j < i ==> #[trigger] out@[j]@ =~= unheld(
+                    &h0,
+                    fv_t(typ_of(tys@[j]), Set::empty()),
+                ),
+        decreases tys.len() - i,
+    {
+        let mut vars = new_set();
+        let ghost before = *h;
+        let ghost v0 = vars@;
+        let mut bound: Vec<u32> = Vec::new();
+        assert(bound@.to_set() =~= Set::<u32>::empty());
+        quantify_ty(&tys[i], &mut bound, h, &mut vars);
+        proof {
+            lemma_unheld_same(&before, &h0, fv_t(typ_of(tys@[i as int]), Set::empty()));
+            assert(vars@ == v0.union(unheld(&before, fv_t(typ_of(tys@[i as int]), Set::empty()))));
+            assert(unheld(&before, fv_t(typ_of(tys@[i as int]), Set::empty())) =~= unheld(&h0, fv_t(typ_of(tys@[i as int]), Set::empty())));
+            assert(vars@ =~= unheld(&h0, fv_t(typ_of(tys@[i as int]), Set::empty())));
+        }
+        out.push(vars);
+        i += 1;
+    }
+    out
+}
+
 } // verus!
 
 #[cfg(test)]
@@ -443,5 +566,15 @@ mod tests {
     fn a_binder_shadows_only_inside_its_body() {
         let ty = Ty::Func(vec![Ty::Var(6)], Arc::new(Ty::Rec(6, Arc::new(Ty::Var(6)))));
         assert_eq!(quantified(&ty, &[]), BTreeSet::from([6]));
+    }
+
+    #[test]
+    fn a_group_quantifies_each_member_against_the_same_held_set() {
+        let members = [
+            Ty::Func(vec![Ty::Var(1)], Arc::new(Ty::Var(2))),
+            Ty::Func(vec![Ty::Var(2)], Arc::new(Ty::Var(3))),
+        ];
+        let out = quantify_group(&members, &mut Hold(HashSet::from([2])));
+        assert_eq!(out, [BTreeSet::from([1]), BTreeSet::from([3])]);
     }
 }

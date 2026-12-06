@@ -1188,6 +1188,67 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   structure (the occurs check proper) with an exception for the receiver's binder, which is not
   in this invariant.
 
+### As built, A4e (settling one presence to another, proved)
+
+- **What was proved.** `envtrack::settle_present(store, q, r, snap, qset)` (verified) binds the quantified
+  presence `q` to `Var(r)`, `r` another variable of `qset` that is unbound now, and nothing else
+  (`nb(old, final, x)` implies `x == q` and `settled(old, final, x, qset)`). With the ghost
+  snapshot `snap` of the last sync, it also proves `settled_in(snap, old, qset)` implies
+  `settled_in(snap, final, qset)`: `r` is unbound in `snap` because bindings are never replaced
+  (`mono`), `q` is unbound in both substitutions by its precondition, and variables bound earlier
+  keep the binding they were settled by. Together with `decide_absent` this is the whole of
+  `owed`'s second clause as a postcondition of verified code. `bind_ty` supplies the rest: a bind of
+  `q` to itself or round a circle stops there (A6e), so no ranking argument is repeated.
+- **Routing.** `Unifier::bind_var` is now the one way the unifier and the checker bind a type
+  variable (`unify_presence`, `unify_method`, the `ABSENT` bindings, `check_take`, the sweep's
+  clash). It sends `Unit` and `Bool` through `decide_present` and `decide_absent` (new, verified
+  with `decide_absent` over a shared private `decide`), a quantified variable bound to a variable
+  through `settle_present`, and refuses a quantified variable bound to anything else. The
+  quantified set is `Unifier::quantified`, a count per variable kept by `bind_env` and
+  `unbind_env`. The refusal and the check that the other variable is quantified and unbound are
+  assertions, the same rule as A6e's acyclicity check: an internal compiler bug, no new
+  diagnostic, no change to any accepted or rejected program. None fires on the workspace suite.
+- **Still trusted.** That `quantified` is the union of the environment's schemes' variables;
+  the ghost snapshot and set handed to `settle_present`, which only the tracker holds. The verified
+  plain unifier's binders (`unify_pres`, `absent_pres`, `settle_absent`'s bind, `bind_record`'s
+  and the two row binds) call the new `Outside::binding` and `Outside::row_binding` before they
+  write; the hooks are specified to change nothing, and `Rest` implements them with the same
+  assertion as `bind_var` (`unify_pres` and `absent_pres` gained an `out` parameter for it). A
+  proof there would thread the quantified set through the contract of `unify_plain`, which this
+  slice does not do, so those writes are asserted, not proved. `checker/src/infer.rs` changes only
+  in who it calls to bind.
+
+### As built, A6f (generalizing a group; introducing `Rec`)
+
+- **What moved.** `quantify::quantify_group` (verified) runs `quantify_ty` on every member of a
+  group against one `Withheld`, and `rec::close_rec` (verified, with `subst_ty` and `subst_row`)
+  builds `Rec(binder, body[receiver := binder])`. `Inferer::generalize_group` finishes the members,
+  asks `quantify_group` once, and builds the schemes; `generalize` is its one-type case, and
+  `generalize_members` takes every member out of the environment, generalizes them together, then
+  binds the schemes. `infer_record` builds the receiver's recursive type with `close_rec` in place
+  of `Ty::substitute`.
+- **Specification** (restated from `gen_vars_t` and `group_row` of `GoatInferRec.v`; audited by
+  hand): member `i` quantifies `unheld(h, fv_t(typ_of(tys[i]), {}))`, the same predicate for every
+  member, and `lemma_members_row` proves the free variables of the group's record equal the
+  union over the members, so the members' sets together are what the calculus quantifies at the
+  group. `close_rec` reads as `close_typ`, a substitution that stops at a binder named like the
+  variable and leaves row variables and presence variables alone, as `Ty::substitute` does.
+- **Order of binding.** The old loop generalized a member and bound its scheme before taking the
+  next, so a later member was generalized against the earlier members' schemes. A scheme
+  withholds from the environment only what it does not quantify, and what it does not quantify
+  is already withheld for any member that shares the variable, so no answer changes; the group
+  now binds after all are generalized, and one memo of answers serves them all. The workspace
+  suite, the equivalence run and the scale budgets are unchanged.
+- **Not proved.** That the binder of `close_rec` is fresh and so captures nothing (`take_id`'s
+  contract, used by the caller); a lemma that `receiver` is not free in the result (it needs that
+  no row or presence variable has the receiver's id, which the store's one id counter gives but
+  `wf` does not state); the grouping itself (`Deferred`, `settle`), `solve_flows`, `decide_held`
+  and `carry`; the receiver's budget checks. Each is checker code, trusted.
+- **Remains of step A.** A5 follow-ups (the flow analysis over typed expressions, not only the
+  numeric widening), A7 (retiring the Rocq W soundness proofs the Verus specs replace), and the
+  `plain.rs` binds that A4e asserts but does not prove (they need the quantified set threaded
+  through `unify_plain`).
+
 ### As built, A4a (held equations: reachability for the cycle cut)
 
 - **Plan for A4.** Held equations (`hold`, `reheld_ty`, `decide_held`, `cut_cycles`, `decide_clashing`)

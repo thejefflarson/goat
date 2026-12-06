@@ -4,6 +4,7 @@
 //! writes the message after unifying has gone on.
 
 use crate::budget::{Assumed, Budget, Knots, MAX_UNFOLDINGS_PER_UNIFY};
+use crate::envtrack;
 use crate::kinds::{Kind, Kinds, Offender, Violation, is_list_tag};
 use crate::plain::{self, Assume, Outside};
 use crate::span::Span;
@@ -13,11 +14,12 @@ use crate::store::Store;
 use crate::table::{Table, Trail};
 use crate::ty::{ABSENT, Origin, PRESENT, Row, Ty, TypeVar};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
+use vstd::prelude::Ghost;
 
 /// How deep [`plain::unify_plain`] recurses before it hands the pair to the rest of the
 /// unifier, which then starts it afresh.
@@ -42,6 +44,14 @@ impl Rest<'_> {
 impl Outside for Rest<'_> {
     fn within_budget(&mut self, store: &mut Store, ty: &Ty) -> bool {
         self.with(store, |u| u.within_unfold_budget(ty))
+    }
+
+    fn binding(&mut self, store: &Store, var: TypeVar, ty: &Ty) {
+        self.unifier.check_binding(store, var, ty);
+    }
+
+    fn row_binding(&mut self, var: TypeVar) {
+        self.unifier.check_row_binding(var);
     }
 
     fn note_bound(&mut self, var: TypeVar) {
@@ -917,6 +927,9 @@ pub struct Unifier {
     /// The variables [`Unifier::unify`] bound to a type, for a caller that
     /// indexes variables by what mentions them.
     pub bound: Vec<TypeVar>,
+    /// The variables some environment scheme quantifies, each with how many schemes do.
+    /// [`Unifier::bind_var`] binds one of them only the ways `envtrack::owed` allows.
+    quantified: BTreeMap<TypeVar, usize>,
 }
 
 impl Deref for Unifier {
@@ -928,6 +941,69 @@ impl Deref for Unifier {
 }
 
 impl Unifier {
+    /// Notes that an environment scheme quantifies `vars`.
+    pub fn quantify(&mut self, vars: &[TypeVar]) {
+        for &v in vars {
+            *self.quantified.entry(v).or_default() += 1;
+        }
+    }
+
+    /// Notes that an environment scheme that quantified `vars` is gone.
+    pub fn unquantify(&mut self, vars: &[TypeVar]) {
+        for v in vars {
+            if let Some(n) = self.quantified.get_mut(v) {
+                *n -= 1;
+                if *n == 0 {
+                    self.quantified.remove(v);
+                }
+            }
+        }
+    }
+
+    /// Binds `var` to `ty`. A constant a presence is decided to goes through the verified
+    /// `envtrack::decide_present` and `decide_absent`. A variable a scheme quantifies is bound
+    /// only to such a constant, or to another quantified variable that is still unbound
+    /// (`envtrack::settle_present`); anything else is a bug in the checker, not in the program,
+    /// as in `Store::bind_ty`'s acyclicity check.
+    pub fn bind_var(&mut self, var: TypeVar, ty: Ty) {
+        self.check_binding(&self.store, var, &ty);
+        match ty {
+            Ty::Unit => envtrack::decide_present(&mut self.store, var),
+            Ty::Bool => envtrack::decide_absent(&mut self.store, var),
+            Ty::Var(r) if self.quantified.contains_key(&var) => envtrack::settle_present(
+                &mut self.store,
+                var,
+                r,
+                Ghost::assume_new(),
+                Ghost::assume_new(),
+            ),
+            ty => self.store.bind_ty(var, Rc::new(ty)),
+        }
+    }
+
+    /// Stops when `var` is quantified: no row variable a scheme quantifies is ever bound.
+    fn check_row_binding(&self, var: TypeVar) {
+        assert!(
+            !self.quantified.contains_key(&var),
+            "a quantified row variable is bound"
+        );
+    }
+
+    /// Stops when `var` is quantified and `ty` is neither a presence constant nor another
+    /// quantified variable `store` leaves unbound. The verified plain unifier calls this for each
+    /// bind it makes, through [`Outside::binding`].
+    fn check_binding(&self, store: &Store, var: TypeVar, ty: &Ty) {
+        if !self.quantified.contains_key(&var) {
+            return;
+        }
+        let allowed = match ty {
+            Ty::Unit | Ty::Bool => true,
+            Ty::Var(r) => self.quantified.contains_key(r) && store.bound_ty(r).is_none(),
+            _ => false,
+        };
+        assert!(allowed, "a quantified variable is bound to `{ty:?}`");
+    }
+
     /// Unify `a` with `b`, raising each failure at `span`. The caller writes
     /// the failures it finds in [`Unifier::raised`].
     pub fn unify(&mut self, a: &Ty, b: &Ty, span: Span) {
@@ -1407,7 +1483,7 @@ impl Unifier {
                         self.raise(span, failure);
                     }
                     (verdict, _) => {
-                        self.store.bind_ty(*x, bound.clone());
+                        self.bind_var(*x, (*bound).clone());
                         self.bound.push(*x);
                         if let Err(violation) = verdict {
                             let failure = UnifyFailure::Violation {
@@ -1575,7 +1651,7 @@ impl Unifier {
                 span,
                 why: Forced::Cycle,
             });
-            self.store.bind_ty(pres, Rc::new(ABSENT));
+            self.bind_var(pres, ABSENT);
         }
         cut
     }
@@ -1679,6 +1755,7 @@ impl Unifier {
                     return;
                 };
                 let bound = Rc::new(bound);
+                self.check_row_binding(*x);
                 self.store.bind_row(*x, bound.clone());
                 if let Some(kinds) = self.store.take_row_kinds(x) {
                     for kind_to_check in kinds.iter() {
@@ -1740,7 +1817,7 @@ impl Unifier {
                         self.unify_row(rest, &b_rest, span, kind);
                     }
                     Ok(None) => {
-                        self.store.bind_ty(*pres, Rc::new(ABSENT));
+                        self.bind_var(*pres, ABSENT);
                         self.unify_row(rest, b, span, kind);
                     }
                 },
@@ -1781,7 +1858,7 @@ impl Unifier {
                 },
             },
             (Row::Empty, Row::Maybe { pres, rest, .. }) => {
-                self.store.bind_ty(*pres, Rc::new(ABSENT));
+                self.bind_var(*pres, ABSENT);
                 self.unify_row(&Row::Empty, rest, span, kind);
             }
             (Row::Empty, Row::Extend { label, .. }) => {
@@ -2082,6 +2159,7 @@ impl Unifier {
                         },
                     )
                 };
+                self.check_row_binding(v);
                 self.store.bind_row(v, Rc::new(grown));
                 Some((pres, field, method, rest))
             }
@@ -2095,7 +2173,7 @@ impl Unifier {
         match (&a, &b) {
             _ if a == b => {}
             (Ty::Var(v), other) | (other, Ty::Var(v)) => {
-                self.store.bind_ty(*v, Rc::new(other.clone()));
+                self.bind_var(*v, other.clone());
             }
             _ => {
                 let failure = UnifyFailure::MethodFlag {
@@ -2170,7 +2248,7 @@ impl Unifier {
         });
         self.unify_presence(a_pres, b_pres, span);
         if let Ty::Var(pres) = self.resolve(a_pres) {
-            self.store.bind_ty(pres, Rc::new(ABSENT));
+            self.bind_var(pres, ABSENT);
         }
     }
 
@@ -2196,7 +2274,7 @@ impl Unifier {
         match (&a, &b) {
             _ if a == b => {}
             (Ty::Var(v), other) | (other, Ty::Var(v)) => {
-                self.store.bind_ty(*v, Rc::new(other.clone()));
+                self.bind_var(*v, other.clone());
             }
             _ => self.raise(span, UnifyFailure::Presence),
         }
@@ -2233,7 +2311,7 @@ impl Unifier {
                 label, pres, rest, ..
             } => {
                 if labels.contains(&label) {
-                    self.store.bind_ty(pres, Rc::new(ABSENT));
+                    self.bind_var(pres, ABSENT);
                 }
                 self.lack_resolved(Arc::unwrap_or_clone(rest), labels)
             }
@@ -2329,7 +2407,7 @@ impl Unifier {
                         .unwrap_or_else(|| (*field).clone());
                     self.note_forced(&label, &offender, kind, whole);
                 }
-                self.store.bind_ty(pres, Rc::new(ABSENT));
+                self.bind_var(pres, ABSENT);
                 self.constrain_row(&rest, kind, bound, whole)
             }
             Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. } => {

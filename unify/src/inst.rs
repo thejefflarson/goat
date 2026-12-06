@@ -96,7 +96,7 @@ proof fn lemma_rn_args_at(m: &Table<u32>, t: Typ, n: nat)
 }
 
 #[verifier::external_body]
-fn func_ty(args: Vec<Ty>, ret: Ty) -> (t: Ty)
+pub(crate) fn func_ty(args: Vec<Ty>, ret: Ty) -> (t: Ty)
     ensures
         t is Func,
         t->Func_0@ == args@,
@@ -106,7 +106,7 @@ fn func_ty(args: Vec<Ty>, ret: Ty) -> (t: Ty)
 }
 
 #[verifier::external_body]
-fn record_ty(row: Row) -> (t: Ty)
+pub(crate) fn record_ty(row: Row) -> (t: Ty)
     ensures
         typ_of(t) == Typ::Record(rw_of(row)),
 {
@@ -114,7 +114,7 @@ fn record_ty(row: Row) -> (t: Ty)
 }
 
 #[verifier::external_body]
-fn variant_ty(row: Row) -> (t: Ty)
+pub(crate) fn variant_ty(row: Row) -> (t: Ty)
     ensures
         typ_of(t) == Typ::Variant(rw_of(row)),
 {
@@ -122,7 +122,7 @@ fn variant_ty(row: Row) -> (t: Ty)
 }
 
 #[verifier::external_body]
-fn rec_ty(binder: TypeVar, body: Ty) -> (t: Ty)
+pub(crate) fn rec_ty(binder: TypeVar, body: Ty) -> (t: Ty)
     ensures
         typ_of(t) == Typ::Rec(binder, Box::new(typ_of(body))),
 {
@@ -130,7 +130,7 @@ fn rec_ty(binder: TypeVar, body: Ty) -> (t: Ty)
 }
 
 #[verifier::external_body]
-fn var_ty(v: TypeVar) -> (t: Ty)
+pub(crate) fn var_ty(v: TypeVar) -> (t: Ty)
     ensures
         typ_of(t) == Typ::Var(v),
 {
@@ -138,7 +138,7 @@ fn var_ty(v: TypeVar) -> (t: Ty)
 }
 
 #[verifier::external_body]
-fn var_row(v: TypeVar) -> (r: Row)
+pub(crate) fn var_row(v: TypeVar) -> (r: Row)
     ensures
         rw_of(r) == Rw::Var(v),
 {
@@ -146,7 +146,7 @@ fn var_row(v: TypeVar) -> (r: Row)
 }
 
 #[verifier::external_body]
-fn empty_row() -> (r: Row)
+pub(crate) fn empty_row() -> (r: Row)
     ensures
         rw_of(r) == Rw::Empty,
 {
@@ -155,7 +155,7 @@ fn empty_row() -> (r: Row)
 
 #[verifier::external_body]
 #[allow(clippy::ptr_arg)]
-fn extend_row(label: &String, field: Ty, method: Ty, at: &Origin, rest: Row) -> (r: Row)
+pub(crate) fn extend_row(label: &String, field: Ty, method: Ty, at: &Origin, rest: Row) -> (r: Row)
     ensures
         rw_of(r) == Rw::Ext(
             label@,
@@ -175,7 +175,7 @@ fn extend_row(label: &String, field: Ty, method: Ty, at: &Origin, rest: Row) -> 
 
 #[verifier::external_body]
 #[allow(clippy::ptr_arg)]
-fn maybe_row(label: &String, pres: TypeVar, field: Ty, method: Ty, rest: Row) -> (r: Row)
+pub(crate) fn maybe_row(label: &String, pres: TypeVar, field: Ty, method: Ty, rest: Row) -> (r: Row)
     ensures
         rw_of(r) == Rw::Maybe(
             label@,
@@ -196,7 +196,7 @@ fn maybe_row(label: &String, pres: TypeVar, field: Ty, method: Ty, rest: Row) ->
 
 /// A copy of a constant type.
 #[verifier::external_body]
-fn copy_const(t: &Ty) -> (r: Ty)
+pub(crate) fn copy_const(t: &Ty) -> (r: Ty)
     requires
         !(t is Var || t is Func || t is Record || t is Variant || t is Rec),
     ensures
