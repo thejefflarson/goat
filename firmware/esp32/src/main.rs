@@ -1,119 +1,22 @@
-//! Runs a compiled goat module under WAMR's fast interpreter on an ESP32-C3 or
-//! ESP32-C6 with esp-hal, no ESP-IDF. The chip's gpio, timer and serial are
-//! `goat_board` natives; the shared driver reports the measured memory budget
-//! over the console.
 #![no_std]
 #![no_main]
 
-use esp_backtrace as _;
 use esp_hal::delay::Delay;
-use esp_hal::gpio::{AnyPin, Level, Output, OutputConfig};
-use esp_hal::main;
-use esp_hal::time::Instant;
-use goat_board::Board;
-use goat_board::driver::{self, Layout};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-const POOL_BYTES: usize = 280 * 1024;
-const OPERAND_STACK_BYTES: u32 = 4096;
-const STACK_PAINT: u8 = 0x5a;
-const PINS: usize = 32;
+#[cfg(not(feature = "probe"))]
+mod goat;
+#[cfg(feature = "probe")]
+mod probe;
 
-static MODULE: &[u8] = include_bytes!(env!("GOAT_WASM_PATH"));
-
-#[repr(align(8))]
-struct Pool([u8; POOL_BYTES]);
-
-static mut POOL: Pool = Pool([0; POOL_BYTES]);
-static mut MODULE_RAM: [u8; MODULE.len()] = [0; MODULE.len()];
-static mut CHIP: Option<Chip> = None;
-
-unsafe extern "C" {
-    static _stack_start: u8;
-    static _stack_end: u8;
-}
-
-struct Chip {
-    delay: Delay,
-    pins: [Option<Output<'static>>; PINS],
-}
-
-impl Board for Chip {
-    fn gpio_write(&mut self, pin: u32, on: bool) {
-        let Some(slot) = self.pins.get_mut(pin as usize) else {
-            return;
-        };
-        // SAFETY: the interpreter is the only code that uses a pin it names.
-        let output = slot.get_or_insert_with(|| {
-            Output::new(
-                unsafe { AnyPin::steal(pin as u8) },
-                Level::Low,
-                OutputConfig::default(),
-            )
-        });
-        output.set_level(if on { Level::High } else { Level::Low });
+/// Prints the panic once a second, because it usually fires in the first
+/// milliseconds, before a host has attached to the USB console to read it.
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    let delay = Delay::new();
+    loop {
+        esp_println::println!("goat: panic: {info}");
+        delay.delay_millis(1000);
     }
-
-    fn delay_ms(&mut self, ms: u32) {
-        self.delay.delay_millis(ms);
-    }
-
-    fn millis(&mut self) -> u32 {
-        Instant::now().duration_since_epoch().as_millis() as u32
-    }
-
-    fn serial_write(&mut self, bytes: &[u8]) {
-        esp_println::Printer::write_bytes(bytes);
-    }
-}
-
-/// Fills the unused part of the stack so `stack_peak` can see how far it grew.
-fn paint_stack() {
-    let bottom = (&raw const _stack_end) as usize;
-    let sp: usize;
-    // SAFETY: reads the stack pointer register.
-    unsafe { core::arch::asm!("mv {}, sp", out(reg) sp) };
-    for at in bottom..sp - 256 {
-        // SAFETY: the stack region below the live frames.
-        unsafe { (at as *mut u8).write_volatile(STACK_PAINT) };
-    }
-}
-
-fn stack_peak() -> usize {
-    let bottom = (&raw const _stack_end) as usize;
-    let top = (&raw const _stack_start) as usize;
-    let mut at = bottom;
-    // SAFETY: reads the region `paint_stack` filled.
-    while at < top && unsafe { (at as *const u8).read_volatile() } == STACK_PAINT {
-        at += 1;
-    }
-    top - at
-}
-
-#[main]
-fn main() -> ! {
-    let _peripherals = esp_hal::init(esp_hal::Config::default());
-    // SAFETY: the only references to these statics, taken once before use.
-    let (chip, pool, module_ram) = unsafe {
-        (
-            (*core::ptr::addr_of_mut!(CHIP)).insert(Chip {
-                delay: Delay::new(),
-                pins: [const { None }; PINS],
-            }),
-            core::slice::from_raw_parts_mut((&raw mut POOL).cast::<u8>(), POOL_BYTES),
-            core::slice::from_raw_parts_mut((&raw mut MODULE_RAM).cast::<u8>(), MODULE.len()),
-        )
-    };
-    paint_stack();
-    driver::run(
-        chip,
-        Layout {
-            module: MODULE,
-            module_ram,
-            pool,
-            stack_peak,
-            operand_stack: OPERAND_STACK_BYTES,
-        },
-    )
 }
