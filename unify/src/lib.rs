@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod budget;
+pub mod cycles;
 pub mod envindex;
 pub mod envtrack;
 pub mod flow;

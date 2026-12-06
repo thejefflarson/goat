@@ -10,3 +10,4 @@ fuzz/out
 /proofs/_differential/
 /verus-toolchain/
 .verus-solver-log/
+/pico-toolchain/

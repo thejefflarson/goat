@@ -1149,3 +1149,85 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   the clause trusts that `Unifier::unify`, in the held-equation sweep (`keep_field_type`) and in
   the unification of two entries' presences, binds a quantified variable only to a constant.
   The README's trust table says so.
+### As built, A4a (held equations: reachability for the cycle cut)
+
+- **Plan for A4.** Held equations (`hold`, `reheld_ty`, `decide_held`, `cut_cycles`, `decide_clashing`)
+  move in slices: (a) the graph walk of `cut_cycles`; (b) the pruning that precedes it, proved to
+  keep every node on a cycle; (c) the equations as data in `unify` (`Held`, `hold`, `reheld_ty` as
+  a renaming that gives each reopened presence its own field, proved like `instantiate`);
+  (d) `decide_held` and the clash grouping, which discharge the quantified-presence-variable clause
+  of `owed` (a decided presence only shrinks what a type ends in).
+- **What moved.** `unify/src/cycles.rs`, inside `verus!`: `reaches(g, from, to)` over adjacency rows
+  is proved equal to `reachable` (a walk of one step or more), with a marked-set loop whose
+  termination is the number of marked nodes, then the stack length. `cut_cycles` in
+  `checker/src/infer.rs` builds the rows from its pruned edges and calls it; the old
+  `Inferer::reaches` is gone. Nothing else changed, so diagnostics are byte-identical.
+- **Trusted.** Nothing new: the caller passes rows whose entries are indices below the row count
+  (`closed`, a precondition checked by construction) and fewer than `u32::MAX` rows (asserted).
+
+### As built, A4b (the pruning before the cycle cut)
+
+- **What moved.** `cyclic(g)` in `unify/src/cycles.rs` returns, for each node, whether it can reach
+  itself, proved equal to `reachable(g, a, a)`. It prunes nodes with no kept successor or no kept
+  predecessor, in at most as many passes as nodes and stopping at the first pass that changes
+  nothing, then walks from each node that stays over the edges between kept nodes. The proof needs
+  only that a node on a cycle is never pruned (its neighbours on the cycle are on cycles too, by
+  concatenating walks) and that a closed walk uses only such nodes, so how far the pruning gets
+  affects speed, not the answer. `cut_cycles` builds one row per equation and calls it, replacing
+  the `BTreeMap` pruning loop; the equations it cuts and their order (ascending) are unchanged.
+- **Cost.** A chain of `n` equations needs about `n` passes (a pass peels the tail, and the
+  head of the next pass), so the worst case stays quadratic as before; real bindings hold a handful.
+- **Follow-up (not done): linear time.** A strongly-connected-components pass (Tarjan or
+  Kosaraju) would make `cyclic` linear in nodes plus edges. The proof is the cost: Tarjan's
+  low-link invariant and Kosaraju's finishing-order argument each need the same
+  marked-set-and-stack machinery as `reaches` plus an argument about components, several times
+  the size of A4a and A4b together. Peeling with a worklist and degree counts would make the
+  pruning linear but leaves the per-node walk quadratic on a long chain between two cycles.
+  Neither is worth it while a binding holds a handful of held equations; revisit if a scale test
+  shows `cut_cycles` in a profile.
+
+### As built, A4c (`reheld_ty`)
+
+- **What moved.** `inst::reheld_ty` and `reheld_row`, inside `verus!`, rename a scheme's type by a
+  `Minted` renaming (the checker's `mapping` is the same table: a variable listed twice goes to
+  the second). Each `Maybe` entry whose presence variable the renaming renames takes a field
+  variable of its own from the store and appends a `HeldEq` (label, presence, own variable,
+  renamed field, renamed rest) to a caller-supplied vector. `Inferer::reheld_ty` calls it, then
+  notes each own variable's origin and calls `hold` on each equation in order; the old recursion
+  is gone.
+- **Specification.** `rh_typ(m, t, n)` (with `rh_args`, `rh_rw`) returns the renamed type, the id
+  after, and the equations, threading the counter in the order the checker mints: the entry's
+  field, its method, its rest, then its own variable. Proved: the result, the next id and the
+  appended equations are `rh_typ`'s; `subst`, `row_subst`, kinds, row kinds, lacks and receiver
+  definitions are untouched (`only_ids`). The counter is `take_id`'s own, saturating at
+  `u32::MAX`, so the statement needs no condition on how many ids are left.
+- **Not proved.** The plan also listed "undoing the replacement of each own variable by its
+  equation's value gives `rn_typ`". Stating it needs a lookup of an equation by its own id, which
+  is unsound for a scheme that mentions an id the store has not seen (such an id can equal an own
+  id), or a positional pairing of equations with entries, which is a second spec of the same
+  traversal. A unit test states it for the shapes the checker builds
+  (`reholding_gives_each_renamed_entry_a_field_and_an_equation_in_the_order_made`); the
+  equivalence run and the checker's held-equation tests cover the rest.
+- **Trusted.** `copy_row` and `copy_label` (`external_body`), in the README table.
+
+### Plan for A4c and A4d (as decided; both are built above)
+
+- **A4c.** `reheld_ty` becomes `inst::reheld_ty(t, m, store, out)` over the renaming `Minted`
+  already holds (the checker's `mapping` is the same renaming: quantified variables zipped with
+  the fresh ones, a variable listed twice renamed to the second). Specification: a spec function
+  `rh_typ(m, t, n)` returns the renamed type, the next free id and the equations, threading the
+  counter in the order the checker mints: a `Maybe` entry's field first, then its method, then its
+  rest, then the entry's own field variable; the equation is `(label, pres', own, field', rest')`.
+  Proved: the result and the equations are `rh_typ`'s; the ids taken are consecutive from the
+  store's next id; the substitution, kinds and lacks tables are untouched; undoing the
+  replacement of each `own` by its equation's value gives `rn_typ(m, t)`. The span and the
+  `Copied::Instance` tag stay in the checker, which fills them in from the returned equations.
+  About the size of A1.
+- **A4d.** Not the whole of `decide_held`: its end is `keep_field_type`, which calls the
+  unverified `Unifier::unify` and reports errors, and `decide_absent`, which binds through the
+  checker. What can be proved is the narrow fact that discharges the quantified-presence clause
+  of `owed`: binding a presence variable to `ABSENT`, `PRESENT` or another variable never
+  un-closes a symbol whose scheme ends in that variable, because the type it ends in only shrinks
+  (`lemma_stable` with the binding classified by what it binds to). A verified `decide_absent`
+  wrapper states that and calls `bind_ty`; the `unify` call and the error reporting stay trusted
+  and go in the README table.
