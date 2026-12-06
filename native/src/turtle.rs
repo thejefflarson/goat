@@ -39,7 +39,7 @@ impl Host for TurtleHost {
         }
         Some(match name {
             "forward" | "back" | "left" | "right" => (vec![Number], Unit),
-            "pen_up" | "pen_down" => (vec![], Unit),
+            "pen-up" | "pen-down" => (vec![], Unit),
             "color" => (vec![Str], Unit),
             _ => return None,
         })
@@ -54,8 +54,8 @@ impl Host for TurtleHost {
             ("back", [HostValue::Number(x)]) => Command::Back(finite(name, *x)?),
             ("left", [HostValue::Number(x)]) => Command::Left(finite(name, *x)?),
             ("right", [HostValue::Number(x)]) => Command::Right(finite(name, *x)?),
-            ("pen_up", []) => Command::PenUp,
-            ("pen_down", []) => Command::PenDown,
+            ("pen-up", []) => Command::PenUp,
+            ("pen-down", []) => Command::PenDown,
             ("color", [HostValue::Str(text)]) => Command::Color(color_name(text)?),
             _ => return Err(format!("bad call to turtle.{name}")),
         };
@@ -241,9 +241,9 @@ mod tests {
     #[test]
     fn a_pen_up_move_draws_nothing_and_color_starts_a_new_stroke() {
         let mut host = TurtleHost::default();
-        call(&mut host, "pen_up", &[]).unwrap();
+        call(&mut host, "pen-up", &[]).unwrap();
         call(&mut host, "forward", &[n(5.0)]).unwrap();
-        call(&mut host, "pen_down", &[]).unwrap();
+        call(&mut host, "pen-down", &[]).unwrap();
         call(&mut host, "color", &[HostValue::Str("red".into())]).unwrap();
         call(&mut host, "forward", &[n(5.0)]).unwrap();
         call(&mut host, "color", &[HostValue::Str("#00f".into())]).unwrap();
@@ -279,14 +279,14 @@ mod tests {
         let mut host = TurtleHost {
             commands: vec![Command::PenUp; MAX_COMMANDS],
         };
-        assert!(call(&mut host, "pen_up", &[]).is_err());
+        assert!(call(&mut host, "pen-up", &[]).is_err());
     }
 
     #[test]
     fn only_the_turtle_commands_are_provided() {
         let host = TurtleHost::default();
         assert_eq!(host.signature("turtle", "color"), Some((vec![Str], Unit)));
-        assert_eq!(host.signature("turtle", "pen_up"), Some((vec![], Unit)));
+        assert_eq!(host.signature("turtle", "pen-up"), Some((vec![], Unit)));
         assert_eq!(host.signature("turtle", "jump"), None);
         assert_eq!(host.signature("other", "forward"), None);
     }

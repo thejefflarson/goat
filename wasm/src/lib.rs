@@ -21,9 +21,9 @@ const PRINT_NUMBER: u32 = 0;
 const PRINT_BOOL: u32 = 1;
 const PRINT_INT: u32 = 2;
 const PRINT_STRING: u32 = 3;
-/// The imports `Write` needs, after `print_number`, `print_bool`, `print_int`
-/// and (for a string root) `print_string`: `write_number`, `write_string`,
-/// `write_end`, `write_int`.
+/// The imports `Write` needs, after `print-number`, `print-bool`, `print-int`
+/// and (for a string root) `print-string`: `write-number`, `write-string`,
+/// `write-end`, `write-int`.
 const WRITE_IMPORTS: u32 = 4;
 const WRITE_NUMBER: u32 = 0;
 const WRITE_STRING: u32 = 1;
@@ -31,7 +31,7 @@ const WRITE_END: u32 = 2;
 const WRITE_INT: u32 = 3;
 const IMMORTAL: i32 = -1;
 /// The widths numbers have where they cross into the host: imports and
-/// `print_number` takes an `f64` and `print_int` an `i64` whatever the
+/// `print-number` takes an `f64` and `print-int` an `i64` whatever the
 /// program's profile, so one host serves every profile and the module converts
 /// at the boundary.
 const HOST_PROFILE: Profile = Profile::Desktop;
@@ -480,17 +480,17 @@ fn emit_module(
     module.section(&shared.types.section());
 
     let mut import_section = ImportSection::new();
-    import_section.import("goat", "print_number", EntityType::Function(print_number));
-    import_section.import("goat", "print_bool", EntityType::Function(print_bool));
-    import_section.import("goat", "print_int", EntityType::Function(print_int));
+    import_section.import("goat", "print-number", EntityType::Function(print_number));
+    import_section.import("goat", "print-bool", EntityType::Function(print_bool));
+    import_section.import("goat", "print-int", EntityType::Function(print_int));
     if prints_string {
-        import_section.import("goat", "print_string", EntityType::Function(print_bool));
+        import_section.import("goat", "print-string", EntityType::Function(print_bool));
     }
     if uses.writes {
-        import_section.import("goat", "write_number", EntityType::Function(print_number));
-        import_section.import("goat", "write_string", EntityType::Function(print_bool));
-        import_section.import("goat", "write_end", EntityType::Function(entry_ty));
-        import_section.import("goat", "write_int", EntityType::Function(print_int));
+        import_section.import("goat", "write-number", EntityType::Function(print_number));
+        import_section.import("goat", "write-string", EntityType::Function(print_bool));
+        import_section.import("goat", "write-end", EntityType::Function(entry_ty));
+        import_section.import("goat", "write-int", EntityType::Function(print_int));
     }
     if let Some(frame_ty) = frame_ty {
         import_section.import("scene", "frame", EntityType::Function(frame_ty));

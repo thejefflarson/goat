@@ -186,8 +186,8 @@ hosted! {
     turtle_back, "turtle", "back"(x: f64) => [number(x)];
     turtle_left, "turtle", "left"(x: f64) => [number(x)];
     turtle_right, "turtle", "right"(x: f64) => [number(x)];
-    turtle_pen_up, "turtle", "pen_up"() => [];
-    turtle_pen_down, "turtle", "pen_down"() => [];
+    turtle_pen_up, "turtle", "pen-up"() => [];
+    turtle_pen_down, "turtle", "pen-down"() => [];
     turtle_color, "turtle", "color"(p: *const u8, n: u64) => [string(p, n)];
 }
 
@@ -342,7 +342,7 @@ mod tests {
                 "scene.begin[]",
                 "frame[1, 0]",
                 "turtle.forward[Number(10.0)]",
-                "turtle.pen_up[]",
+                "turtle.pen-up[]",
                 "turtle.color[Str(\"red\")]",
             ]
         );

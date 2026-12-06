@@ -298,14 +298,14 @@ fn runtime_call(
     let number = || arg().map(|(ty, slot)| as_f64(ty, slot));
     let string = || arg().and_then(|(_, slot)| read_string(api, env, slot as u32));
     match sig.name.as_str() {
-        "print_number" => output.write_line(&goat::format_number(number()?)),
-        "print_bool" => output.write_line(goat::format_bool(int()? != 0)),
-        "print_int" => output.write_line(&int()?.to_string()),
-        "print_string" => output.write_line(&string()?),
-        "write_number" => output.line.push_str(&goat::format_number(number()?)),
-        "write_int" => output.line.push_str(&int()?.to_string()),
-        "write_string" => output.line.push_str(&string()?),
-        "write_end" => output.finish(),
+        "print-number" => output.write_line(&goat::format_number(number()?)),
+        "print-bool" => output.write_line(goat::format_bool(int()? != 0)),
+        "print-int" => output.write_line(&int()?.to_string()),
+        "print-string" => output.write_line(&string()?),
+        "write-number" => output.line.push_str(&goat::format_number(number()?)),
+        "write-int" => output.line.push_str(&int()?.to_string()),
+        "write-string" => output.line.push_str(&string()?),
+        "write-end" => output.finish(),
         "trap" => return Err(string()?),
         other => return Err(format!("unknown runtime import goat.{other}")),
     }

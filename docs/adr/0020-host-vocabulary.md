@@ -445,3 +445,17 @@ a host implements a name it never had to be told the number or the signature of.
 A vocabulary of a new host adds shapes and the host adds the matching handlers;
 neither the compiler's glue nor the frame decoders change. `Vocab::validate`
 now rejects a vocabulary that names more than 255 distinct scene calls.
+
+### Host function names are WIT names (2026-12-06)
+
+A host function's quoted name is spelled as WIT spells it, in kebab-case, so a
+WIT file can describe goat's own hosts and `goat wit` output links against
+them. The goat binding keeps its underscores: `pen_up = foreign "turtle"
+"pen-up" () -> Unit`, and a program still calls `pen_up()`. This covers the
+`turtle` host and the `goat` module's `print-*` and `write-*` imports in the
+wasm, wasmtime, WAMR, board and browser hosts. The native backend's C table
+keeps its identifiers (`turtle_pen_up`), because a C symbol cannot hold a
+dash; the LLVM emitter maps a dashed name to its slot. The exports
+(`goat_entry`, `goat_alloc`, `goat_site`, `goat_live_allocs`) and the `text`
+module's intrinsics (`byte_length` and the like, which the compiler resolves
+and no host implements) keep their names.

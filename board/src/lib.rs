@@ -37,14 +37,14 @@ const fn native(module: &'static CStr, name: &'static CStr, signature: &'static 
 
 /// Grouped by module, because registration is one call per module.
 pub static TABLE: [Native; 13] = [
-    native(c"goat", c"print_number", c"(F)"),
-    native(c"goat", c"print_bool", c"(i)"),
-    native(c"goat", c"print_int", c"(I)"),
-    native(c"goat", c"print_string", c"(i)"),
-    native(c"goat", c"write_number", c"(F)"),
-    native(c"goat", c"write_int", c"(I)"),
-    native(c"goat", c"write_string", c"(i)"),
-    native(c"goat", c"write_end", c"()"),
+    native(c"goat", c"print-number", c"(F)"),
+    native(c"goat", c"print-bool", c"(i)"),
+    native(c"goat", c"print-int", c"(I)"),
+    native(c"goat", c"print-string", c"(i)"),
+    native(c"goat", c"write-number", c"(F)"),
+    native(c"goat", c"write-int", c"(I)"),
+    native(c"goat", c"write-string", c"(i)"),
+    native(c"goat", c"write-end", c"()"),
     native(c"goat", c"trap", c"(i)"),
     native(c"gpio", c"write", c"(Ii)"),
     native(c"timer", c"delay", c"(I)"),

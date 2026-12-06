@@ -11,8 +11,8 @@ left = foreign "turtle" "left" (Number) -> Unit
 
 right = foreign "turtle" "right" (Number) -> Unit
 
-pen_up = foreign "turtle" "pen_up" () -> Unit
+pen_up = foreign "turtle" "pen-up" () -> Unit
 
-pen_down = foreign "turtle" "pen_down" () -> Unit
+pen_down = foreign "turtle" "pen-down" () -> Unit
 
 color = foreign "turtle" "color" (String) -> Unit
