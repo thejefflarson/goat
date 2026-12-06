@@ -195,3 +195,175 @@ fn a_signature_without_a_return_type_does_not_parse() {
     assert!(check("f = foreign \"m\" \"f\" (Number)").is_err());
     assert!(check("f = foreign \"m\" \"f\" Number -> Unit").is_err());
 }
+
+const IMAGE: &str = "image = foreign type \"canvas\" \"image\"\n\
+                     load = foreign \"canvas\" \"load_image\" (String) -> image\n\
+                     draw = foreign \"canvas\" \"draw_image\" (image, Number, Number) -> Unit\n";
+
+#[test]
+fn a_foreign_type_is_the_type_a_foreign_function_returns_and_takes() {
+    assert_eq!(
+        type_of(&format!("{IMAGE}draw(load(\"cat.png\"), 1, 2)")).as_deref(),
+        Ok("Unit")
+    );
+    assert_eq!(
+        type_of(&format!("{IMAGE}load(\"cat.png\")")).as_deref(),
+        Ok("image")
+    );
+    assert_eq!(
+        type_of(&format!("{IMAGE}load")).as_deref(),
+        Ok("(String) -> image")
+    );
+}
+
+#[test]
+fn a_foreign_signature_lowers_to_the_host_name_of_its_type() {
+    let checked = check(&format!("{IMAGE}load")).unwrap();
+    let mut node = &checked.root;
+    let mut found = None;
+    while let ExprKind::Let { value, rest, .. } = &node.kind {
+        if let ExprKind::Foreign { ret, .. } = &value.kind {
+            found = Some(ret.clone());
+            break;
+        }
+        match rest {
+            Some(rest) => node = rest,
+            None => break,
+        }
+    }
+    assert_eq!(found, Some(Boundary::Foreign("canvas.image".to_string())));
+}
+
+#[test]
+fn a_handle_can_be_held_and_passed_through_goat_functions() {
+    let source = format!(
+        "{IMAGE}twice = program(i) do draw(i, 0, 0); draw(i, 1, 1) done\n\
+         twice(load(\"cat.png\"))"
+    );
+    assert_eq!(type_of(&source).as_deref(), Ok("Unit"));
+}
+
+#[test]
+fn two_foreign_types_never_mix() {
+    let source = "image = foreign type \"canvas\" \"image\"\n\
+                  sound = foreign type \"audio\" \"sound\"\n\
+                  load = foreign \"canvas\" \"load_image\" (String) -> image\n\
+                  play = foreign \"audio\" \"play\" (sound) -> Unit\n\
+                  play(load(\"cat.png\"))";
+    let message = error_of(source);
+    assert!(
+        message.contains("image") && message.contains("sound"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_foreign_type_is_not_a_number_or_a_string() {
+    for (use_, other) in [("draw(1, 1, 2)", "Number"), ("draw(\"x\", 1, 2)", "String")] {
+        let message = error_of(&format!("{IMAGE}{use_}"));
+        assert!(
+            message.contains("image") && message.contains(other),
+            "{message}"
+        );
+    }
+    let message = error_of(&format!("{IMAGE}load(load(\"x\"))"));
+    assert!(
+        message.contains("image") && message.contains("String"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_foreign_type_cannot_be_used_as_a_number() {
+    for use_ in [
+        "load(\"x\") + 1",
+        "load(\"x\") * load(\"y\")",
+        "load(\"x\") < load(\"y\")",
+        "load(\"x\") == load(\"y\")",
+        "-load(\"x\")",
+    ] {
+        let source = format!("{IMAGE}{use_}");
+        assert!(check(&source).is_err(), "{source} should not check");
+    }
+}
+
+#[test]
+fn a_foreign_type_has_no_fields_and_cannot_be_spread() {
+    for use_ in [
+        "load(\"x\").width",
+        "{...load(\"x\"), w: 1}",
+        "match load(\"x\") do Link(a, b) then 1 done",
+    ] {
+        let source = format!("{IMAGE}{use_}");
+        assert!(check(&source).is_err(), "{source} should not check");
+    }
+}
+
+#[test]
+fn a_program_cannot_build_a_handle() {
+    for use_ in ["image", "image(1)", "image()", "Image"] {
+        let source = format!("{IMAGE}{use_}");
+        assert!(check(&source).is_err(), "{source} should not check");
+    }
+    let message = error_of(&format!("{IMAGE}image"));
+    assert!(
+        message.contains("`image` is a type the host owns"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_misspelled_foreign_type_is_a_spanned_error_naming_the_declared_one() {
+    let source = "image = foreign type \"canvas\" \"image\"\n\
+                  draw = foreign \"canvas\" \"draw_image\" (imgae, Number) -> Unit";
+    let errors = errors_of(source);
+    assert_eq!(
+        errors[0].message,
+        "foreign functions can't take `imgae` yet; did you mean the foreign type `image`?"
+    );
+    assert_eq!(&source[errors[0].span.start..errors[0].span.end], "imgae");
+}
+
+#[test]
+fn a_foreign_type_is_declared_before_the_signature_that_uses_it() {
+    let source = "load = foreign \"canvas\" \"load_image\" (String) -> image\n\
+                  image = foreign type \"canvas\" \"image\"\n\
+                  load";
+    assert!(error_of(source).contains("`image`"));
+}
+
+#[test]
+fn a_foreign_type_cannot_take_a_built_in_type_name() {
+    let message = error_of("Number = foreign type \"m\" \"n\"\n1");
+    assert!(message.contains("`Number` is already a type"), "{message}");
+}
+
+#[test]
+fn a_foreign_type_names_a_module_and_a_name_in_quotes() {
+    let errors = errors_of("image = foreign type canvas \"image\"\n1");
+    assert_eq!(
+        errors[0].message,
+        "the module of a foreign function must be a string in quotes"
+    );
+}
+
+#[test]
+fn a_value_may_shadow_a_foreign_type() {
+    let source = format!("{IMAGE}image = 1\nimage + 1");
+    assert_eq!(type_of(&source).as_deref(), Ok("Number"));
+}
+
+#[test]
+fn type_is_still_a_name_elsewhere() {
+    assert_eq!(type_of("type = 1 type + 1").as_deref(), Ok("Number"));
+}
+
+#[test]
+fn one_host_name_declared_twice_is_one_type() {
+    let source = "a = foreign type \"canvas\" \"image\"\n\
+                  b = foreign type \"canvas\" \"image\"\n\
+                  load = foreign \"canvas\" \"load_image\" (String) -> a\n\
+                  draw = foreign \"canvas\" \"draw_image\" (b) -> Unit\n\
+                  draw(load(\"cat.png\"))";
+    assert_eq!(type_of(source).as_deref(), Ok("Unit"));
+}

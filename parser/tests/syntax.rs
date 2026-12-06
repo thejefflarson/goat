@@ -301,6 +301,24 @@ fn foreign_declarations() {
 }
 
 #[test]
+fn foreign_type_declarations() {
+    assert_accepts(&[
+        r#"image = foreign type "canvas" "image""#,
+        r#"image = foreign type "canvas" "image"; load = foreign "canvas" "load" (String) -> image"#,
+        r#"type = 1 type + 1"#,
+    ]);
+    assert_rejects(&[
+        r#"image = foreign type "canvas""#,
+        r#"image = foreign type "canvas" "image" (Number) -> Unit"#,
+    ]);
+    assert_eq!(
+        shape(r#"image = foreign type "canvas" "image""#),
+        "goat[expr[declaration[name(\"image\") foreign_decl[foreign_kw(\"foreign\") \
+         foreign_name[string(\"\\\"canvas\\\"\")] foreign_name[string(\"\\\"image\\\"\")]]]]]"
+    );
+}
+
+#[test]
 fn list_literals_and_list_patterns() {
     assert_accepts(&["[]", "[1,]", "[[1], [], [2, 3]]", "[f(1), a + 1]", "[1].x"]);
     assert_rejects(&["[,]", "[1,,2]", "[1", "1]"]);

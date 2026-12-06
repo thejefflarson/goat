@@ -57,7 +57,7 @@ Proof.
   - refine (DFn_params tbl _ typ_Float _ [] typ_Unit _ _).
     + apply DT_name. reflexivity.
     + apply DFt_end. apply DT_name. reflexivity.
-  - apply ht_last; exact I.
+  - apply bht_last; exact I.
 Qed.
 
 (* `(Int, Bool) -> Unit` is one arrow per parameter. *)

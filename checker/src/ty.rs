@@ -11,6 +11,7 @@ impl From<Boundary> for Ty {
             Boundary::Bool => Ty::Bool,
             Boundary::Unit => Ty::Unit,
             Boundary::Str => Ty::Str,
+            Boundary::Foreign(name) => Ty::Foreign(name),
         }
     }
 }

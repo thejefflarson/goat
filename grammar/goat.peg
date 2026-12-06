@@ -113,12 +113,13 @@ field <- name ':' expr@expect
 local <- declaration expr?
 declaration <- name '=' (foreign_decl / value)@expect ';'?
 
-# `forward = foreign "turtle" "forward" (Number) -> Unit`: a function the host
-# provides. The module and name accept any plain operand so lowering can say
+# `image = foreign type "canvas" "image"` declares a type the host owns, for the
+# signatures after it. `forward = foreign "turtle" "forward" (Number) -> Unit`: a
+# function the host provides. The module and name accept any plain operand so lowering can say
 # they must be string literals; the types accept every shape a host interface
 # has so lowering can say which are not supported yet.
 foreign_kw <- 'foreign'
-foreign_decl <- foreign_kw foreign_name foreign_name fn_type
+foreign_decl <- foreign_kw (foreign_name foreign_name fn_type / 'type' foreign_name foreign_name)
 foreign_name <- string / number / boolean / name
 @nest
 fn_type <- '(' (_type_expr (',' _type_expr)* ','?)? ')' '->' _type_expr

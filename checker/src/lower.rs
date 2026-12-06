@@ -606,6 +606,10 @@ struct Lower {
     /// literal claims one as a field. Any left over is a `self` outside a
     /// record.
     unclaimed_methods: HashMap<ExprId, Span>,
+    /// The foreign types in scope by the symbol their declaration binds, each
+    /// as the host's `module.name`. A name is a type in a signature only
+    /// when it resolves to one of these.
+    foreign_types: HashMap<Symbol, String>,
 }
 
 impl Lower {
@@ -1441,6 +1445,16 @@ impl Lower {
         {
             return self.node(span, ExprKind::Builtin(builtin));
         }
+        if let Some(symbol) = self.resolve(&name)
+            && self.foreign_types.contains_key(&symbol)
+        {
+            self.errors.push(GoatError::new(
+                span,
+                format!(
+                    "`{name}` is a type the host owns, not a value; use it in a `foreign` signature"
+                ),
+            ));
+        }
         let symbol = self.resolve(&name).unwrap_or_else(|| {
             let hint = self.similar_tag(&name).map_or_else(String::new, |tag| {
                 format!(", did you mean the tag `{tag}`?")
@@ -1507,7 +1521,16 @@ impl Lower {
             };
             (symbol, self.lower_expr(value_pair))
         } else {
-            let value = if value_pair.is("foreign_decl") {
+            let value = if value_pair.is("foreign_decl") && is_foreign_type(&value_pair) {
+                let symbol = self.bind(&name);
+                let value = self.lower_foreign_type(value_pair, &name, symbol);
+                return Binding {
+                    span,
+                    symbol: Some(symbol),
+                    name,
+                    value,
+                };
+            } else if value_pair.is("foreign_decl") {
                 self.lower_foreign(value_pair)
             } else {
                 self.lower_expr(value_pair)
@@ -1545,6 +1568,25 @@ impl Lower {
         )
     }
 
+    /// `image = foreign type "canvas" "image"` declares no value: it names the
+    /// host's type `canvas.image` for the signatures after it.
+    fn lower_foreign_type(&mut self, pair: Node, name: &str, symbol: Symbol) -> Expr {
+        let span = self.span_of(&pair);
+        let mut inner = pair.children().filter(|p| !p.is("foreign_kw"));
+        let module = self.foreign_name(inner.next().expect("foreign names a module"), "module");
+        let host_name = self.foreign_name(inner.next().expect("foreign names a type"), "name");
+        if Boundary::named(name).is_some() {
+            self.errors.push(GoatError::new(
+                span,
+                format!("`{name}` is already a type; give the foreign type another name"),
+            ));
+        } else {
+            self.foreign_types
+                .insert(symbol, format!("{module}.{host_name}"));
+        }
+        self.node(span, ExprKind::Unit)
+    }
+
     fn foreign_name(&mut self, pair: Node, what: &str) -> String {
         let span = self.span_of(&pair);
         let text = pair.text();
@@ -1561,18 +1603,28 @@ impl Lower {
 
     /// `verb` is "take" for a parameter and "return" for a result.
     fn boundary(&mut self, ty: &Node, verb: &str) -> Boundary {
+        let name = ty.text();
         let (shape, hint) = match ty.kind() {
-            "type_name" => match Boundary::named(ty.text()) {
-                Some(boundary) => return boundary,
-                None => (
-                    format!("`{}`", ty.text()),
-                    "; the types that cross are Number, Int, Bool, Unit and String",
-                ),
-            },
-            "record_type" => ("a record".to_string(), ""),
-            "list_type" => ("a list".to_string(), ""),
-            "fn_type" => ("a function".to_string(), ""),
-            "infer_type" => ("`_`".to_string(), "; write the type out"),
+            "type_name" => {
+                if let Some(boundary) = Boundary::named(name) {
+                    return boundary;
+                }
+                if let Some(foreign) = self
+                    .resolve(name)
+                    .and_then(|symbol| self.foreign_types.get(&symbol))
+                {
+                    return Boundary::Foreign(foreign.clone());
+                }
+                let hint = self.similar_foreign_type(name).map_or_else(
+                    || "; the types that cross are Number, Int, Bool, Unit, String and the foreign types declared before this".to_string(),
+                    |declared| format!("; did you mean the foreign type `{declared}`?"),
+                );
+                (format!("`{name}`"), hint)
+            }
+            "record_type" => ("a record".to_string(), String::new()),
+            "list_type" => ("a list".to_string(), String::new()),
+            "fn_type" => ("a function".to_string(), String::new()),
+            "infer_type" => ("`_`".to_string(), "; write the type out".to_string()),
             other => unreachable!("unexpected type rule {other:?}"),
         };
         self.errors.push(GoatError::new(
@@ -1580,6 +1632,26 @@ impl Lower {
             format!("foreign functions can't {verb} {shape} yet{hint}"),
         ));
         Boundary::Unit
+    }
+
+    /// The foreign type in scope closest to an unknown `name`: the same word in
+    /// another case, or one edit away.
+    fn similar_foreign_type(&self, name: &str) -> Option<&str> {
+        let name: Vec<char> = name.to_lowercase().chars().collect();
+        self.scopes
+            .visible
+            .iter()
+            .filter(|(_, bound)| {
+                bound
+                    .last()
+                    .is_some_and(|(symbol, _)| self.foreign_types.contains_key(symbol))
+            })
+            .map(|(declared, _)| declared.as_str())
+            .filter(|declared| {
+                let declared: Vec<char> = declared.to_lowercase().chars().collect();
+                within_one_edit(&declared, &name) || one_swap_apart(&declared, &name)
+            })
+            .min()
     }
 
     /// Bind every function name in the declaration chain starting at `first`
@@ -2979,6 +3051,19 @@ impl Lower {
             },
         )
     }
+}
+
+/// A `foreign` declaration with no signature declares a type.
+fn is_foreign_type(decl: &Node) -> bool {
+    !decl.children().any(|child| child.is("fn_type"))
+}
+
+/// Whether `a` becomes `b` by swapping two neighbors: `imgae` for `image`.
+fn one_swap_apart(a: &[char], b: &[char]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).position(|(x, y)| x != y).is_some_and(|i| {
+            i + 1 < a.len() && a[i] == b[i + 1] && a[i + 1] == b[i] && a[i + 2..] == b[i + 2..]
+        })
 }
 
 fn within_one_edit(a: &[char], b: &[char]) -> bool {

@@ -1931,8 +1931,8 @@ impl Inferer {
                 }
             }
             ExprKind::Foreign { params, ret, .. } => Ty::func(
-                params.iter().copied().map(Ty::from).collect(),
-                Ty::from(*ret),
+                params.iter().cloned().map(Ty::from).collect(),
+                Ty::from(ret.clone()),
             ),
             ExprKind::Func { params, body } => {
                 // A parameter is not a requirement, so it has no origin.

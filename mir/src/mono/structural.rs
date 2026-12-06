@@ -227,6 +227,7 @@ impl Mono<'_> {
     /// type is a checker error, so it cannot reach here.
     pub(super) fn equal(&mut self, cx: &mut FnCx, ty: &Ty, a: Expr, b: Expr, tail: bool) -> Expr {
         match ty.unfold_head() {
+            Ty::Foreign(_) => unreachable!("lowering a foreign type is rejected before mono"),
             Ty::Int | Ty::Float => Expr::Cmp(CmpOp::Eq, Box::new(a), Box::new(b)),
             Ty::Bool => {
                 let (l, r) = (cx.fresh(MTy::Bool), cx.fresh(MTy::Bool));
@@ -340,6 +341,7 @@ impl Mono<'_> {
     /// itself here and is after every other `Float`, so the order is total.
     fn compare(&mut self, cx: &mut FnCx, ty: &Ty, a: Expr, b: Expr, tail: bool) -> Expr {
         match ty.unfold_head() {
+            Ty::Foreign(_) => unreachable!("lowering a foreign type is rejected before mono"),
             scalar @ (Ty::Int | Ty::Float) => {
                 let mty = if scalar == Ty::Int {
                     MTy::Int
@@ -576,6 +578,7 @@ impl Mono<'_> {
     /// one printed by itself is not.
     pub(super) fn show(&mut self, cx: &mut FnCx, ty: &Ty, value: Expr, nested: bool) -> Expr {
         match ty.unfold_head() {
+            Ty::Foreign(_) => unreachable!("lowering a foreign type is rejected before mono"),
             Ty::Int | Ty::Float => Expr::Write(Write::Number(Box::new(value))),
             Ty::Bool => {
                 let b = cx.fresh(MTy::Bool);
@@ -861,6 +864,7 @@ impl Mono<'_> {
     /// `value`, of type `ty`, as a `Value`.
     fn describe(&mut self, cx: &mut FnCx, ty: &Ty, value: Expr) -> Expr {
         match ty.unfold_head() {
+            Ty::Foreign(_) => unreachable!("lowering a foreign type is rejected before mono"),
             Ty::Int => self.value_of("ValWhole", vec![value]),
             Ty::Float => self.value_of("ValNumber", vec![value]),
             Ty::Bool => self.value_of("ValBool", vec![value]),

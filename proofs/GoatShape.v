@@ -1466,7 +1466,7 @@ Proof.
     rewrite has_rec_rec, has_rec_rec. reflexivity.
 Qed.
 
-Lemma boundary_typ_boundary : forall n P, boundary_typ n = Some P -> boundary P.
+Lemma boundary_typ_boundary : forall n P, boundary_typ n = Some P -> base_boundary P.
 Proof.
   intros n P E.
   unfold boundary_typ in E.
@@ -2581,7 +2581,7 @@ Section Steps.
   Qed.
 
   Lemma boundary_name_den : forall t, boundary_name t = true ->
-    exists P, Den_ty tbl t P /\ boundary P.
+    exists P, Den_ty tbl t P /\ base_boundary P.
   Proof.
     intros t H. unfold boundary_name in H.
     destruct t as [k | r cs]; [ discriminate H | ].
@@ -2597,18 +2597,18 @@ Section Steps.
   Qed.
 
   Lemma host_ty_arrows : forall P Ps R,
-    boundary P -> Forall boundary Ps -> boundary R -> host_ty (arrows (P :: Ps) R).
+    base_boundary P -> Forall base_boundary Ps -> base_boundary R -> base_host_ty (arrows (P :: Ps) R).
   Proof.
     intros P Ps R HP HPs HR. revert P HP.
     induction Ps as [| P2 Ps IH]; intros P HP.
-    - simpl. apply ht_last; assumption.
+    - simpl. apply bht_last; assumption.
     - inversion HPs as [| ? ? H2 Hrest]; subst.
-      simpl. apply ht_more; [ exact HP | ].
+      simpl. apply bht_more; [ exact HP | ].
       exact (IH Hrest P2 H2).
   Qed.
 
   Lemma fn_tail_den : forall n ts, length ts <= n -> fn_tail_ok ts = true ->
-    exists Ps R, Den_fn_tail tbl ts Ps R /\ Forall boundary Ps /\ boundary R.
+    exists Ps R, Den_fn_tail tbl ts Ps R /\ Forall base_boundary Ps /\ base_boundary R.
   Proof.
     induction n as [| n IH]; intros ts Hlen H.
     - destruct ts; [ discriminate H | simpl in Hlen; lia ].
@@ -2636,7 +2636,7 @@ Section Steps.
   Qed.
 
   Lemma fn_ok_den : forall fcs, fn_ok fcs = true ->
-    exists T, Den_fn tbl fcs T /\ host_ty T.
+    exists T, Den_fn tbl fcs T /\ base_host_ty T.
   Proof.
     intros fcs H. unfold fn_ok in H.
     destruct fcs as [| c [| p [| a [| r [| s rest]]]]]; try discriminate H.
@@ -2648,7 +2648,7 @@ Section Steps.
       subst c p a.
       destruct (boundary_name_den r Hr) as (R & Hden & HR).
       exists (typ_Arrow typ_Unit R). split; [ apply DFn_nil; exact Hden | ].
-      apply ht_last; [ exact I | exact HR ].
+      apply bht_last; [ exact I | exact HR ].
     - assert (H' : is_sym "(" c && boundary_name p && fn_tail_ok (a :: r :: s :: rest) = true)
         by exact H.
       apply andb_prop in H' as [H' Htail]. apply andb_prop in H' as [Hc Hp].

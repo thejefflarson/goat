@@ -635,8 +635,16 @@ stepping stone: keep it compatible with WIT's types.
   `String` → `i32` pointer (host reads `[len][bytes]` from exported memory).
   No records, lists, or closures across the boundary yet.
 - **Opaque host objects** (images, sounds): an `i32` handle into a host-side
-  table, typed as an opaque foreign type (`image = foreign type`). Needs a
-  nominal type — first real use of the named-types machinery.
+  table, typed as a nominal foreign type the host names:
+  `image = foreign type "canvas" "image"`, then used in signatures:
+  `load_image = foreign "canvas" "load_image" (String) -> image`. A foreign
+  type is exempt from the no-named-types rule. Different foreign types never
+  unify with each other or with `Number`; a program cannot build, inspect, add,
+  spread or compare one, and a misspelled name in a signature is a spanned error
+  naming the declared one (ADR 0020, "Foreign types"). `goat wit` maps a WIT
+  `resource` to one. Status: the declaration, the type and `goat wit` are built;
+  code generation and the host's release hook (a `<type>-drop` import called
+  when goat drops the last reference) are not, and the compiler says so.
 - **Ownership across the boundary:** pointers passed to the host are borrowed
   for the call. Strings returned by the host are allocated through exported
   `goat_alloc(size) -> ptr` and arrive with rc = 1 (goat owns them).

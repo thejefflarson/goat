@@ -93,7 +93,7 @@ Definition HostBody (Ts : list typ) (e : exp) : Prop := Ts = [] \/ NonRec e.
 
 (* ---- the text parses ---- *)
 
-Lemma star_hdecls : forall Ts P ds r, Forall host_ty Ts ->
+Lemma star_hdecls : forall Ts P ds r, Forall base_host_ty Ts ->
   peg (E_star (E_rule R_declaration)) (flats ds ++ r) (Ok ds r) ->
   peg (E_star (E_rule R_declaration)) (flats (hdecls P Ts ++ ds) ++ r)
       (Ok (hdecls P Ts ++ ds) r).
@@ -127,7 +127,7 @@ Proof.
         | exact (plus_of_star _ _ _ _ _ Hstar) ]).
 Qed.
 
-Lemma host_expr_parses : forall Ts e n, Forall host_ty Ts -> BlkAt [] n e ->
+Lemma host_expr_parses : forall Ts e n, Forall base_host_ty Ts -> BlkAt [] n e ->
   ExprParses (hdecls 0 Ts ++ block [] n e).
 Proof.
   intros Ts e n Hts [Hfin [_ Hstar]].
@@ -172,7 +172,7 @@ Proof.
 Qed.
 
 Lemma goat_parses_host : forall D Ts e,
-  Forall WfGroup D -> Forall host_ty Ts -> StartsApartH D Ts e ->
+  Forall WfGroup D -> Forall base_host_ty Ts -> StartsApartH D Ts e ->
   scoped [] (length Ts) e ->
   peg (E_rule R_goat) (print_host D Ts e) (Ok [print_host_tree D Ts e] []).
 Proof.
@@ -268,7 +268,7 @@ Section HostDen.
 Context {TT : TagTable}.
 
 Lemma host_blkg : forall var_of tbl e, forall Ts P n,
-  n = P + length Ts -> Forall host_ty Ts -> scoped [] n e ->
+  n = P + length Ts -> Forall base_host_ty Ts -> scoped [] n e ->
   BlkG var_of tbl (block [] n e) (inst var_of [] n e) ->
   BlkG var_of tbl (hdecls P Ts ++ block [] n e) (hden var_of P Ts (inst var_of [] n e)).
 Proof.
@@ -302,7 +302,7 @@ Theorem print_parse_roundtrip_host : forall var_of D Ts e,
   host_apart var_of ->
   WfTable D ->
   tags_in D e ->
-  Forall host_ty Ts ->
+  Forall base_host_ty Ts ->
   HostBody Ts e ->
   StartsApartH D Ts e ->
   scoped [] (length Ts) e ->
@@ -389,7 +389,7 @@ Proof.
   refine (print_parse_roundtrip_host var_of [] forward_sig call_forward Hd Hap
             (conj (Forall_nil _) (NoDup_nil _)) _ _ (or_intror I) (or_introl eq_refl) _ _).
   - simpl. tauto.
-  - apply Forall_cons; [ apply ht_last; exact I | apply Forall_nil ].
+  - apply Forall_cons; [ apply bht_last; exact I | apply Forall_nil ].
   - unfold call_forward, forward_sig. simpl. repeat split; first [ lia | exact I | (right; reflexivity) | reflexivity ].
   - intros m Hm. unfold call_forward, forward_sig in Hm. destruct Hm.
 Qed.
@@ -404,7 +404,7 @@ Definition host_sig_at (var_of : string -> termvar) (P0 : nat) : HostSig :=
        then Some (var_of (host_name (nm P)), typ_Arrow typ_Float typ_Unit) else None;
      host_at_ty := fun P y T H =>
        ltac:(cbv beta in H; destruct (Nat.eqb P P0);
-             [ injection H as _ HT; subst T; apply ht_last; exact I | discriminate H ]) |}.
+             [ injection H as _ HT; subst T; apply bht_last; exact I | discriminate H ]) |}.
 
 (* x = 1; f = foreign "m" "n" (Number) -> Unit; f(x) *)
 Definition between (var_of : string -> termvar) : exp :=

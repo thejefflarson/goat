@@ -1953,3 +1953,64 @@ mod plain_fragment {
         assert_eq!(p.escapes, 1);
     }
 }
+
+fn foreign(name: &str) -> Ty {
+    Ty::Foreign(name.to_string())
+}
+
+#[test]
+fn a_foreign_type_unifies_with_itself_and_nothing_else() {
+    let mut u = unifier();
+    u.unify(&foreign("canvas.image"), &foreign("canvas.image"), SPAN);
+    assert!(u.raised.is_empty());
+    for other in [
+        foreign("audio.sound"),
+        Ty::Int,
+        Ty::Float,
+        Ty::Str,
+        Ty::Bool,
+        Ty::Unit,
+        Ty::func(vec![], foreign("canvas.image")),
+        Ty::Record(Row::Empty),
+    ] {
+        let mut u = unifier();
+        u.unify(&foreign("canvas.image"), &other, SPAN);
+        assert!(!u.raised.is_empty(), "{other:?} met a foreign type");
+        let mut u = unifier();
+        u.unify(&other, &foreign("canvas.image"), SPAN);
+        assert!(!u.raised.is_empty(), "{other:?} met a foreign type");
+    }
+}
+
+#[test]
+fn a_variable_takes_a_foreign_type() {
+    let mut u = unifier();
+    u.unify(&Ty::Var(1), &foreign("canvas.image"), SPAN);
+    assert!(u.raised.is_empty());
+    assert_eq!(u.resolve(&Ty::Var(1)), foreign("canvas.image"));
+}
+
+#[test]
+fn a_foreign_type_meets_no_kind_a_number_does() {
+    let image = foreign("canvas.image");
+    for kind in [
+        Kind::Eq,
+        Kind::Numeric,
+        Kind::Ordered,
+        Kind::Literal,
+        Kind::Quot,
+        Kind::Appendable,
+    ] {
+        let mut u = unifier();
+        assert!(u.constrain(&image, Kinds::of(kind)).is_err(), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_foreign_type_prints_as_the_name_a_program_writes() {
+    assert_eq!(foreign("canvas.image").to_string(), "image");
+    assert_eq!(
+        Ty::func(vec![foreign("canvas.image"), Ty::Float], Ty::Unit).to_string(),
+        "(image, Number) -> Unit"
+    );
+}

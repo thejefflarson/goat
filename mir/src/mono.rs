@@ -66,7 +66,7 @@ fn lower(
         labels.extend(checked.vocab.key_tag_names().map(String::from));
     }
     let mut foreign = HashMap::new();
-    collect_foreign(&checked.root, &mut foreign);
+    collect_foreign(&checked.root, &mut foreign)?;
     let prelude = prelude_names(&checked.root);
     let mut m = Mono {
         fuse,
@@ -300,7 +300,11 @@ fn tags_outside(root: &hir::Expr, skip: &HashSet<Symbol>, out: &mut BTreeSet<Str
 }
 
 /// The host function each `foreign` binding names.
-fn collect_foreign(root: &hir::Expr, out: &mut HashMap<Symbol, ForeignFn>) {
+fn collect_foreign(
+    root: &hir::Expr,
+    out: &mut HashMap<Symbol, ForeignFn>,
+) -> Result<(), Vec<GoatError>> {
+    let mut errors = Vec::new();
     for_each_node(root, &mut |e| {
         if let ExprKind::Let { symbol, value, .. } = &e.kind
             && let ExprKind::Foreign {
@@ -310,17 +314,33 @@ fn collect_foreign(root: &hir::Expr, out: &mut HashMap<Symbol, ForeignFn>) {
                 ret,
             } = &value.kind
         {
+            if params
+                .iter()
+                .chain([ret])
+                .any(|b| matches!(b, Boundary::Foreign(_)))
+            {
+                errors.push(GoatError::new(
+                    value.span,
+                    "foreign types are not compiled yet".to_string(),
+                ));
+                return;
+            }
             out.insert(
                 *symbol,
                 ForeignFn {
                     module: module.clone(),
                     name: name.clone(),
-                    params: params.iter().map(|&b| boundary_ty(b)).collect(),
-                    ret: boundary_ty(*ret),
+                    params: params.iter().map(boundary_ty).collect(),
+                    ret: boundary_ty(ret),
                 },
             );
         }
     });
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
 
 /// `e`, of type `ty`, as the `Float` nearest it: the one place an `Int`
@@ -333,13 +353,14 @@ fn widen(e: Expr, ty: &Ty) -> Expr {
     }
 }
 
-fn boundary_ty(b: Boundary) -> MTy {
+fn boundary_ty(b: &Boundary) -> MTy {
     match b {
         Boundary::Number => MTy::Float,
         Boundary::Int => MTy::Int,
         Boundary::Bool => MTy::Bool,
         Boundary::Unit => MTy::Unit,
         Boundary::Str => MTy::Ptr(HeapKind::Str),
+        Boundary::Foreign(_) => unreachable!("lowering rejects a foreign type before this"),
     }
 }
 
@@ -680,6 +701,7 @@ impl Mono<'_> {
 
     fn lower_ty(&mut self, ty: &Ty) -> MTy {
         match ty {
+            Ty::Foreign(_) => unreachable!("lowering a foreign type is rejected before mono"),
             Ty::Int => MTy::Int,
             Ty::Float => MTy::Float,
             Ty::Bool => MTy::Bool,

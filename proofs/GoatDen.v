@@ -1539,7 +1539,7 @@ Section Denotation.
   Inductive Den_foreign : list tree -> typ -> Prop :=
     | DFo : forall kw fcs T,
         Den_fn fcs T ->
-        host_ty T ->
+        base_host_ty T ->
         Den_foreign [Node R_foreign_kw [Leaf kw];
                      Node R_foreign_name [Node R_string [Leaf TStr]];
                      Node R_foreign_name [Node R_string [Leaf TStr]];

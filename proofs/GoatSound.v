@@ -2406,6 +2406,11 @@ Proof.
   - apply T_False; exact Hu.
   - apply T_Unit; exact Hu.
   - apply T_Str; exact Hu.
+  - (* hr_foreign: the one tag of a foreign group, with no payload *)
+    apply (T_Con D G w 0 e_unit nil).
+    + unfold foreign_group in H. rewrite H. simpl. apply Nat.lt_0_succ.
+    + unfold tag_payload. unfold foreign_group in H. rewrite H. simpl.
+      apply T_Unit; exact Hu.
   - apply T_Abs with (L := dom G). intros x Hx.
     unfold open_exp_wrt_exp. rewrite (host_val_open _ _ H).
     apply IHhost_val. solve_uniq.
