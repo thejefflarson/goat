@@ -11,4 +11,3 @@ fuzz/out
 /verus-toolchain/
 .verus-solver-log/
 /pico-toolchain/
-/firmware/*/target/

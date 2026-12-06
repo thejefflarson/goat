@@ -5,12 +5,16 @@
 #![forbid(unsafe_code)]
 
 pub mod budget;
+pub mod cycles;
 pub mod envindex;
+pub mod envtrack;
+pub mod flow;
 pub mod inst;
 pub mod kinds;
 pub mod plain;
 pub mod quantify;
 pub mod req;
+pub mod resolve;
 pub mod span;
 pub mod stats;
 pub mod store;

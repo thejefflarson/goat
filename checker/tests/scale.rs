@@ -181,3 +181,16 @@ fn a_chain_of_sums_ending_in_a_record_scales_linearly() {
         false,
     );
 }
+
+/// Each `{v: x}` is an open, non-lone symbol mentioning the parameter's variable, so the
+/// environment index lists all of them under that one variable (checked at 1,500+ users).
+#[test]
+fn many_bindings_that_share_one_variable_scale_linearly() {
+    assert_scales_linearly(
+        |n| {
+            let bindings = repeated(n, |i| format!("  a{i} = {{v: x}}"));
+            format!("f = fn(x) do\n{bindings}\n  x\ndone\nf(1)")
+        },
+        false,
+    );
+}
