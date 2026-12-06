@@ -15,9 +15,12 @@ program="${1:-$root/examples/blink_feather.goat}"
 out="$root/target/firmware/rp2040"
 goat="${GOAT:-$root/target/debug/goat}"
 
-if [ -d "$root/pico-toolchain/arm/bin" ]; then
-  export PATH="$root/pico-toolchain/arm/bin:$PATH"
-  export PICO_SDK_PATH="${PICO_SDK_PATH:-$root/pico-toolchain/sdk}"
+# The toolchain lives once, in the primary checkout, so every worktree shares it.
+common="$(cd "$root" && git rev-parse --path-format=absolute --git-common-dir)"
+toolchain="${PICO_TOOLCHAIN:-$(dirname "$common")/pico-toolchain}"
+if [ -d "$toolchain/arm/bin" ]; then
+  export PATH="$toolchain/arm/bin:$PATH"
+  export PICO_SDK_PATH="${PICO_SDK_PATH:-$toolchain/sdk}"
 fi
 : "${PICO_SDK_PATH:?set PICO_SDK_PATH to a pico-sdk checkout}"
 

@@ -1,7 +1,7 @@
 /* Runs a compiled goat module under WAMR's fast interpreter on an RP2040.
    The board is a host of the ADR 0015 contract: gpio, timer and serial are
-   registered as natives with the goat Int and Bool as i32 and a String as a
-   pointer to a goat string object. Every cycle reports the measured memory
+   registered as raw natives next to the goat.* runtime imports; an Int is an
+   i64, a Bool an i32 and a String a pointer to a goat string object. Every cycle reports the measured memory
    budget over the USB serial console. */
 #include <stdio.h>
 #include <string.h>
@@ -62,28 +62,134 @@ timer_millis(wasm_exec_env_t env, uint64_t *args)
     args[0] = to_ms_since_boot(get_absolute_time());
 }
 
+/* The bytes of the goat string object at `at`, or NULL if it is out of bounds. */
+static const char *
+goat_string(wasm_exec_env_t env, uint32_t at, uint32_t *len)
+{
+    wasm_module_inst_t inst = wasm_runtime_get_module_inst(env);
+    if (!wasm_runtime_validate_app_addr(inst, at + STR_LEN, 4))
+        return NULL;
+    memcpy(len, wasm_runtime_addr_app_to_native(inst, at + STR_LEN), 4);
+    if (!wasm_runtime_validate_app_addr(inst, at + STR_BYTES, *len))
+        return NULL;
+    return wasm_runtime_addr_app_to_native(inst, at + STR_BYTES);
+}
+
 static void
 serial_print(wasm_exec_env_t env, uint64_t *args)
 {
-    wasm_module_inst_t inst = wasm_runtime_get_module_inst(env);
-    uint32_t at = (uint32_t)args[0];
-    if (!wasm_runtime_validate_app_addr(inst, at + STR_LEN, 4))
-        return;
     uint32_t len;
-    memcpy(&len, wasm_runtime_addr_app_to_native(inst, at + STR_LEN), 4);
-    if (!wasm_runtime_validate_app_addr(inst, at + STR_BYTES, len))
-        return;
-    if (sleeping)
-        printf("goat: %.*s\n", (int)len,
-               (const char *)wasm_runtime_addr_app_to_native(inst, at + STR_BYTES));
+    const char *text = goat_string(env, (uint32_t)args[0], &len);
+    if (text && sleeping)
+        printf("goat: %.*s\n", (int)len, text);
 }
 
-static NativeSymbol gpio_natives[] = { { "write", gpio_write, "(ii)", NULL } };
-static NativeSymbol timer_natives[] = {
-    { "delay", timer_delay, "(i)", NULL },
-    { "millis", timer_millis, "()i", NULL },
+static double
+as_f64(uint64_t slot)
+{
+    double x;
+    memcpy(&x, &slot, sizeof x);
+    return x;
+}
+
+static void
+goat_print_number(wasm_exec_env_t env, uint64_t *args)
+{
+    (void)env;
+    printf("%g\n", as_f64(args[0]));
+}
+
+static void
+goat_print_bool(wasm_exec_env_t env, uint64_t *args)
+{
+    (void)env;
+    printf("%s\n", (uint32_t)args[0] ? "true" : "false");
+}
+
+static void
+goat_print_int(wasm_exec_env_t env, uint64_t *args)
+{
+    (void)env;
+    printf("%lld\n", (long long)args[0]);
+}
+
+static void
+goat_print_string(wasm_exec_env_t env, uint64_t *args)
+{
+    uint32_t len;
+    const char *text = goat_string(env, (uint32_t)args[0], &len);
+    if (text)
+        printf("%.*s\n", (int)len, text);
+}
+
+static void
+goat_write_number(wasm_exec_env_t env, uint64_t *args)
+{
+    (void)env;
+    printf("%g", as_f64(args[0]));
+}
+
+static void
+goat_write_int(wasm_exec_env_t env, uint64_t *args)
+{
+    (void)env;
+    printf("%lld", (long long)args[0]);
+}
+
+static void
+goat_write_string(wasm_exec_env_t env, uint64_t *args)
+{
+    uint32_t len;
+    const char *text = goat_string(env, (uint32_t)args[0], &len);
+    if (text)
+        printf("%.*s", (int)len, text);
+}
+
+static void
+goat_write_end(wasm_exec_env_t env, uint64_t *args)
+{
+    (void)env;
+    (void)args;
+    printf("\n");
+}
+
+static void
+goat_trap(wasm_exec_env_t env, uint64_t *args)
+{
+    static char message[96];
+    uint32_t len;
+    const char *text = goat_string(env, (uint32_t)args[0], &len);
+    snprintf(message, sizeof message, "%.*s", text ? (int)len : 0, text ? text : "");
+    wasm_runtime_set_exception(wasm_runtime_get_module_inst(env), message);
+}
+
+/* One entry per line, each table named <module>_natives. The signature must
+   match the module's import types (i i32, I i64, f f32, F f64), or WAMR leaves
+   the import unlinked; wamr/tests/firmware_natives.rs checks them against
+   compiled modules. */
+static NativeSymbol goat_natives[] = {
+    { "print_number", goat_print_number, "(F)", NULL },
+    { "print_bool", goat_print_bool, "(i)", NULL },
+    { "print_int", goat_print_int, "(I)", NULL },
+    { "print_string", goat_print_string, "(i)", NULL },
+    { "write_number", goat_write_number, "(F)", NULL },
+    { "write_int", goat_write_int, "(I)", NULL },
+    { "write_string", goat_write_string, "(i)", NULL },
+    { "write_end", goat_write_end, "()", NULL },
+    { "trap", goat_trap, "(i)", NULL },
 };
-static NativeSymbol serial_natives[] = { { "print", serial_print, "(i)", NULL } };
+static NativeSymbol gpio_natives[] = {
+    { "write", gpio_write, "(Ii)", NULL },
+};
+static NativeSymbol timer_natives[] = {
+    { "delay", timer_delay, "(I)", NULL },
+    { "millis", timer_millis, "()I", NULL },
+};
+static NativeSymbol serial_natives[] = {
+    { "print", serial_print, "(i)", NULL },
+};
+
+#define NATIVES(table) (sizeof(table) / sizeof((table)[0]))
 
 static uint32_t
 pool_used(void)
@@ -201,9 +307,14 @@ main(void)
         for (;;)
             sleep_ms(1000);
     }
-    wasm_runtime_register_natives_raw("gpio", gpio_natives, 1);
-    wasm_runtime_register_natives_raw("timer", timer_natives, 2);
-    wasm_runtime_register_natives_raw("serial", serial_natives, 1);
+    if (!wasm_runtime_register_natives_raw("goat", goat_natives, NATIVES(goat_natives))
+        || !wasm_runtime_register_natives_raw("gpio", gpio_natives, NATIVES(gpio_natives))
+        || !wasm_runtime_register_natives_raw("timer", timer_natives, NATIVES(timer_natives))
+        || !wasm_runtime_register_natives_raw("serial", serial_natives, NATIVES(serial_natives))) {
+        printf("goat: registering natives failed\n");
+        for (;;)
+            sleep_ms(1000);
+    }
     uint32_t after_init = pool_used();
 
     memcpy(module_bytes, goat_module, sizeof goat_module);

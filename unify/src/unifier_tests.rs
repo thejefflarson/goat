@@ -131,6 +131,51 @@ fn a_row_variable_inside_its_own_record_field_is_a_row_cycle() {
 }
 
 #[test]
+fn a_row_variable_inside_its_own_optional_entry_cuts_the_entry() {
+    let mut u = unifier();
+    let row = maybe("x", 2, Ty::Record(Row::Var(1)), Row::Empty);
+    u.unify_row(&Row::Var(1), &row, SPAN, RowKind::Record);
+    assert!(failures(&mut u).is_empty());
+    assert_eq!(u.resolve(&Ty::Var(2)), ABSENT);
+    assert_eq!(u.forced_absent.len(), 1);
+    assert!(matches!(u.forced_absent[0].why, Forced::Cycle));
+}
+
+#[test]
+fn every_optional_entry_on_the_path_to_the_row_variable_is_cut() {
+    let mut u = unifier();
+    let inner = maybe("y", 3, Ty::Record(Row::Var(1)), Row::Empty);
+    let row = maybe("x", 2, Ty::Record(inner), Row::Empty);
+    u.unify_row(&Row::Var(1), &row, SPAN, RowKind::Record);
+    assert!(failures(&mut u).is_empty());
+    assert_eq!(u.resolve(&Ty::Var(2)), ABSENT);
+    assert_eq!(u.resolve(&Ty::Var(3)), ABSENT);
+}
+
+#[test]
+fn an_optional_entry_off_the_path_is_kept() {
+    let mut u = unifier();
+    let off = maybe("z", 4, Ty::Int, Row::Empty);
+    let row = maybe("x", 2, Ty::Record(Row::Var(1)), off);
+    u.unify_row(&Row::Var(1), &row, SPAN, RowKind::Record);
+    assert!(failures(&mut u).is_empty());
+    assert_eq!(u.resolve(&Ty::Var(2)), ABSENT);
+    assert_eq!(u.resolve(&Ty::Var(4)), Ty::Var(4));
+}
+
+#[test]
+fn an_entry_that_cannot_be_absent_leaves_the_cycle_an_error() {
+    let mut u = unifier();
+    let rest = extend("x", Ty::Int, Row::Empty);
+    let row = maybe("x", 2, Ty::Record(Row::Var(1)), rest);
+    u.unify_row(&Row::Var(1), &row, SPAN, RowKind::Record);
+    assert!(matches!(
+        failures(&mut u)[..],
+        [UnifyFailure::RowCycle(RowKind::Record)]
+    ));
+}
+
+#[test]
 fn the_assumed_set_and_budgets_reset_after_each_unify() {
     let mut u = unifier();
     let one = Ty::Rec(
