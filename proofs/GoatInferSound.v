@@ -33,6 +33,7 @@ Require Import Goat.GoatKnot.
 Require Import Goat.GoatInferKnot.
 Require Import Goat.GoatCoerce.
 Require Import Goat.GoatInferW.
+Require Import Goat.GoatCoParam.
 Require Import Goat.GoatConv.
 Require Import Stdlib.Lists.List.
 From Stdlib Require Import Lia.
@@ -573,12 +574,16 @@ Qed.
 
 (* [e'] is [e] at the slot type [A] it met: the same term when the types are
    equal, and for a function the head coercions [cs] on its result, written
-   under its lambda. *)
+   under its lambda, and, where the slot's parameter is one unrolling from its
+   own, the coercions [cs1] at each use of the parameter. *)
 Inductive mem_co : exp -> exp -> typ -> typ -> Prop :=
  | mc_same : forall e T A, teq T A -> mem_co e e T A
  | mc_abs : forall b X Y X' Y' cs,
      teq X X' -> chain cs Y Y' ->
-     mem_co (e_abs b) (e_abs (coerce cs b)) (typ_Arrow X Y) (typ_Arrow X' Y').
+     mem_co (e_abs b) (e_abs (coerce cs b)) (typ_Arrow X Y) (typ_Arrow X' Y')
+ | mc_par : forall b X Y X' Y' cs1 cs2,
+     lce 1 b -> chain cs1 X' X -> chain cs2 Y Y' ->
+     mem_co (e_abs b) (e_abs (coerce cs2 (param_co cs1 b))) (typ_Arrow X Y) (typ_Arrow X' Y').
 
 Inductive pw_co : fields -> row -> row -> fields -> Prop :=
  | pc_nil : pw_co fs_nil row_Empty row_Empty fs_nil
@@ -594,9 +599,10 @@ Proof.
 Qed.
 
 Lemma mem_co_typing : forall D G e e' T A,
-  mem_co e e' T A -> typing D G e T -> typing D G e' A.
+  (exists S, supp_ok D S) -> mem_co e e' T A -> typing D G e T -> typing D G e' A.
 Proof.
-  intros D G e e' T A H Hty. destruct H as [e T A Ht | b X Y X' Y' cs Hx Hc].
+  intros D G e e' T A [S HS] H Hty.
+  destruct H as [e T A Ht | b X Y X' Y' cs Hx Hc | b X Y X' Y' cs1 cs2 Hlc Hc1 Hc2].
   - eapply T_Conv; eassumption.
   - destruct (abs_inv _ _ _ _ Hty) as (L & T1 & T2 & Hbody & Hteq).
     destruct (teqD_Arrow_inv _ _ _ _ Hteq) as (A1 & B1 & Heq & Ha & Hb).
@@ -607,12 +613,13 @@ Proof.
     unfold open_exp_wrt_exp. rewrite open_coerce.
     eapply coerce_typing; [ exact Hc | ].
     eapply T_ConvD; [ exact (Hbody x Hx0) | exact Hb ].
+  - exact (abs_res_typing _ _ _ _ _ _ _ (param_co_typing _ _ _ _ _ _ _ _ HS Hlc Hc1 Hty) Hc2).
 Qed.
 
 Lemma pw_co_typing : forall D G fs R R' fs',
-  field_typing D G fs R -> pw_co fs R R' fs' -> field_typing D G fs' R'.
+  (exists S, supp_ok D S) -> field_typing D G fs R -> pw_co fs R R' fs' -> field_typing D G fs' R'.
 Proof.
-  intros D G fs R R' fs' Hf Hp. revert Hf.
+  intros D G fs R R' fs' HS Hf Hp. revert Hf.
   induction Hp as [|l e e' T A fs0 R0 R0' fs0' Hm Hp IH]; intros Hf.
   - exact Hf.
   - inversion Hf; subst. eapply FT_cons; [ eapply mem_co_typing; eassumption | apply IH; assumption ].
@@ -621,18 +628,21 @@ Qed.
 Lemma mem_co_ap : forall s e e' T A, OkS s ->
   mem_co e e' T A -> mem_co e e' (apT s T) (apT s A).
 Proof.
-  intros s e e' T A Hs H. destruct H as [e T A Ht | b X Y X' Y' cs Hx Hc].
+  intros s e e' T A Hs H.
+  destruct H as [e T A Ht | b X Y X' Y' cs Hx Hc | b X Y X' Y' cs1 cs2 Hlc Hc1 Hc2].
   - apply mc_same. apply teq_apT. exact Ht.
   - change (mem_co (e_abs b) (e_abs (coerce cs b)) (typ_Arrow (apT s X) (apT s Y)) (typ_Arrow (apT s X') (apT s Y'))).
     apply mc_abs; [ apply teq_apT; exact Hx | apply chain_apT; assumption ].
+  - change (mem_co (e_abs b) (e_abs (coerce cs2 (param_co cs1 b))) (typ_Arrow (apT s X) (apT s Y)) (typ_Arrow (apT s X') (apT s Y'))).
+    apply mc_par; [ exact Hlc | apply chain_apT; assumption | apply chain_apT; assumption ].
 Qed.
 
 Lemma unify_mem_sound : forall f D e T A n s D' n' e',
-  unify_mem f D e T A n = Some (s, D', n', e') -> EvT T -> EvT A ->
+  unify_mem f D e T A n = Some (s, D', n', e') -> EvT T -> EvT A -> lce 0 e ->
   OkS s /\ mem_co e e' (apT s T) (apT s A) /\ GoodU D n s D' n' /\
   erase e' = erase e /\ (lce 0 e -> lce 0 e') /\ (forall b, e = e_abs b -> exists b', e' = e_abs b').
 Proof.
-  intros f D e T A n s D' n' e' H HT HA. unfold unify_mem in H.
+  intros f D e T A n s D' n' e' H HT HA Hlce. unfold unify_mem in H.
   destruct (unify_t f D T A n) as [[[s0 D0] n0]|] eqn:Et.
   - inversion H; subst; clear H.
     destruct ((proj1 (unify_sound f)) _ _ _ _ _ _ _ Et HT HA) as (Hs & Ht & Hg).
@@ -641,21 +651,41 @@ Proof.
   - destruct e as [ | | | | | | b | | | | | | | | | | | | | | | | ]; try discriminate H.
     destruct T as [ | | | | | X Y | | | | | ]; try discriminate H.
     destruct A as [ | | | | | X' Y' | | | | | ]; try discriminate H.
-    destruct (unify_t f D X X' n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate H ].
-    destruct (unify_co f D1 (apT s1 Y) (apT s1 Y') n1) as [[[[s2 D2] cs] n2]|] eqn:E2; [ | discriminate H ].
-    inversion H; subst; clear H.
     destruct (EvT_arrow_inv _ _ HT) as [HX HY]. destruct (EvT_arrow_inv _ _ HA) as [HX' HY'].
-    destruct ((proj1 (unify_sound f)) _ _ _ _ _ _ _ E1 HX HX') as (Hs1 & Hx & Hg1).
-    destruct (unify_co_sound _ _ _ _ _ _ _ _ _ E2 (EvT_ap _ _ Hs1 HY) (EvT_ap _ _ Hs1 HY'))
-      as (Hs2 & Hc & Hg2).
-    refine (conj (OkS_comp _ _ Hs2 Hs1) (conj _ (conj (GoodU_comp _ _ _ _ _ _ _ _ Hg1 Hg2) (conj _ (conj _ _))))).
-    + change (mem_co (e_abs b) (e_abs (coerce cs b))
-                (typ_Arrow (apT (scomp s2 s1) X) (apT (scomp s2 s1) Y))
-                (typ_Arrow (apT (scomp s2 s1) X') (apT (scomp s2 s1) Y'))).
-      rewrite <- !apT_comp. apply mc_abs; [ apply teq_apT; exact Hx | exact Hc ].
-    + cbn [erase]. rewrite erase_coerce. reflexivity.
-    + cbn [lce]. apply lce_coerce.
-    + intros b0 Hb. eexists; reflexivity.
+    destruct (unify_mem_abs f D b X Y X' Y' n) as [[[[s3 D3] n3] e3]|] eqn:Eab.
+    + inversion H; subst; clear H.
+      unfold unify_mem_abs in Eab.
+      destruct (unify_t f D X X' n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate Eab ].
+      destruct (unify_co f D1 (apT s1 Y) (apT s1 Y') n1) as [[[[s2 D2] cs] n2]|] eqn:E2; [ | discriminate Eab ].
+      inversion Eab; subst; clear Eab.
+      destruct ((proj1 (unify_sound f)) _ _ _ _ _ _ _ E1 HX HX') as (Hs1 & Hx & Hg1).
+      destruct (unify_co_sound _ _ _ _ _ _ _ _ _ E2 (EvT_ap _ _ Hs1 HY) (EvT_ap _ _ Hs1 HY'))
+        as (Hs2 & Hc & Hg2).
+      refine (conj (OkS_comp _ _ Hs2 Hs1) (conj _ (conj (GoodU_comp _ _ _ _ _ _ _ _ Hg1 Hg2) (conj _ (conj _ _))))).
+      * change (mem_co (e_abs b) (e_abs (coerce cs b))
+                  (typ_Arrow (apT (scomp s2 s1) X) (apT (scomp s2 s1) Y))
+                  (typ_Arrow (apT (scomp s2 s1) X') (apT (scomp s2 s1) Y'))).
+        rewrite <- !apT_comp. apply mc_abs; [ apply teq_apT; exact Hx | exact Hc ].
+      * cbn [erase]. rewrite erase_coerce. reflexivity.
+      * cbn [lce]. apply lce_coerce.
+      * intros b0 Hb. eexists; reflexivity.
+    + unfold unify_mem_par in H.
+      destruct (unify_co f D X' X n) as [[[[s1 D1] cs1] n1]|] eqn:E1; [ | discriminate H ].
+      destruct (unify_co f D1 (apT s1 Y) (apT s1 Y') n1) as [[[[s2 D2] cs2] n2]|] eqn:E2; [ | discriminate H ].
+      inversion H; subst; clear H.
+      destruct (unify_co_sound _ _ _ _ _ _ _ _ _ E1 HX' HX) as (Hs1 & Hc1 & Hg1).
+      destruct (unify_co_sound _ _ _ _ _ _ _ _ _ E2 (EvT_ap _ _ Hs1 HY) (EvT_ap _ _ Hs1 HY'))
+        as (Hs2 & Hc2 & Hg2).
+      assert (Hb : lce 1 b) by exact Hlce.
+      refine (conj (OkS_comp _ _ Hs2 Hs1) (conj _ (conj (GoodU_comp _ _ _ _ _ _ _ _ Hg1 Hg2) (conj _ (conj _ _))))).
+      * change (mem_co (e_abs b) (e_abs (coerce cs2 (param_co cs1 b)))
+                  (typ_Arrow (apT (scomp s2 s1) X) (apT (scomp s2 s1) Y))
+                  (typ_Arrow (apT (scomp s2 s1) X') (apT (scomp s2 s1) Y'))).
+        rewrite <- !apT_comp. apply mc_par; [ exact Hb | | exact Hc2 ].
+        exact (chain_apT s2 _ _ _ Hs2 Hc1).
+      * cbn [erase]. rewrite erase_coerce, erase_param_co by exact Hb. reflexivity.
+      * cbn [lce]. intros Hb'. apply lce_coerce. apply lce_param_co. exact Hb'.
+      * intros b0 Hb0. eexists; reflexivity.
 Qed.
 
 Lemma pw_co_ap : forall s fs R R' fs', OkS s ->
@@ -667,11 +697,11 @@ Proof.
 Qed.
 
 Lemma unify_grp_sound : forall f D fs R1 R2 n s D' n' fs2,
-  unify_grp f D fs R1 R2 n = Some (s, D', n', fs2) -> EvR R1 -> EvR R2 ->
+  unify_grp f D fs R1 R2 n = Some (s, D', n', fs2) -> EvR R1 -> EvR R2 -> lcef 0 fs ->
   OkS s /\ pw_co fs (apR s R1) (apR s R2) fs2 /\ GoodU D n s D' n' /\
   erase_fields fs2 = erase_fields fs /\ (lcef 0 fs -> lcef 0 fs2) /\ (fn_group fs -> fn_group fs2).
 Proof.
-  induction f as [|f IH]; intros D fs R1 R2 n s D' n' fs2 H H1 H2; [ discriminate | ].
+  induction f as [|f IH]; intros D fs R1 R2 n s D' n' fs2 H H1 H2 Hlcf; [ discriminate | ].
   cbn [unify_grp] in H.
   destruct fs as [|l e rest|l e rest]; destruct R1 as [|r|l1 T R1'|lm Pm Tm Rm];
     destruct R2 as [|r2|l2 A R2'|lm2 Pm2 Tm2 Rm2]; try discriminate H.
@@ -685,8 +715,9 @@ Proof.
     destruct (unify_grp f D1 rest (apR s1 R1') (apR s1 R2') n1) as [[[[s2 D2] n2] rest']|] eqn:E2; [ | discriminate H ].
     inversion H; subst; clear H.
     destruct (EvR_ext_inv _ _ _ H1) as [HT HR1]. destruct (EvR_ext_inv _ _ _ H2) as [HA HR2].
-    destruct (unify_mem_sound _ _ _ _ _ _ _ _ _ _ E1 HT HA) as (Hs1 & Hm & Hg1 & Her1 & Hlc1 & Hab1).
-    destruct (IH _ _ _ _ _ _ _ _ _ E2 (EvR_ap s1 _ Hs1 HR1) (EvR_ap s1 _ Hs1 HR2))
+    cbn [lcef] in Hlcf. destruct Hlcf as [Hlce Hlcr].
+    destruct (unify_mem_sound _ _ _ _ _ _ _ _ _ _ E1 HT HA Hlce) as (Hs1 & Hm & Hg1 & Her1 & Hlc1 & Hab1).
+    destruct (IH _ _ _ _ _ _ _ _ _ E2 (EvR_ap s1 _ Hs1 HR1) (EvR_ap s1 _ Hs1 HR2) Hlcr)
       as (Hs2 & Hp & Hg2 & Her2 & Hlc2 & Hab2).
     refine (conj (OkS_comp _ _ Hs2 Hs1) (conj _ (conj (GoodU_comp _ _ _ _ _ _ _ _ Hg1 Hg2) (conj _ (conj _ _))))).
     + rewrite !apR_Ext. rewrite <- !apT_comp, <- !apR_comp.

@@ -2347,6 +2347,8 @@ Proof.
     apply andb_prop in Hgen. destruct Hgen as [H1 H2].
     apply is_gen_fs_plain. apply is_gen_fs_set; [ exact H2 | exact H1 ].
   - (* st_fold1 *) intros e e' Hstep IH Hgen. simpl in Hgen |- *. exact (IH Hgen).
+  - (* st_unfold1 *) intros e e' Hstep IH Hgen. simpl in Hgen |- *. exact (IH Hgen).
+  - (* st_unfold_fold *) intros v Hv Hgen. simpl in Hgen. exact Hgen.
   - (* st_con1 *) intros w tg e e' Hstep IH Hgen. simpl in Hgen |- *. exact (IH Hgen).
   - (* st_host: the host's value is a syntactic value *)
     intros x T v Hb Hh Hv Hgen. exact (host_val_gen _ _ Hv).
