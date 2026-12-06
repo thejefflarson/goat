@@ -1,0 +1,70 @@
+(* Statement A with its one named hypothesis tied to the program
+   (docs/design/phase7-proof-plan.md, stage 7.8bf, slice S3).
+
+   [StatementA] is the completeness theorem stated over an annotated
+   derivation ([ptyping], GoatLoopsTyping.v): if the rules type a plain closed
+   program, choosing [Sd]/[Sr] at its positions, and every loop presence of the
+   program's own equations is [Bool] under that choice ([CutLoops],
+   GoatLoopFree.v), then W accepts the program at a type of which the
+   derivation's is an instance.  It is a [Definition], not yet a theorem: the
+   induction that proves it is slices S4 and S5.
+
+   [statementA_loopfree] is its corollary for a program with no loop, over
+   plain [typing]: [typing_ptyping] supplies the annotation and
+   [cutloops_of_loopfree] the hypothesis. *)
+
+Require Import Metalib.Metatheory.
+Require Import Goat.Goat_ott.
+Require Import Goat.GoatDefs.
+Require Import Goat.GoatInfer.
+Require Import Goat.GoatInferW.
+Require Import Goat.GoatElab.
+Require Import Goat.GoatCompleteFuel.
+Require Import Goat.GoatLoops.
+Require Import Goat.GoatLoopFree.
+Require Import Goat.GoatLoopsTyping.
+Require Import Goat.GoatLoopsTypingConv.
+
+(* No [fold], no [unfold] and no method field (section 2.2): the program
+   names no recursive type and makes no object. *)
+Fixpoint plain (e : exp) : bool :=
+  match e with
+  | e_fvar_b _ | e_fvar_f _ | e_num _ | e_dec _ | e_true | e_false | e_unit | e_str _ => true
+  | e_abs e1 | e_proj e1 _ | e_tofloat e1 | e_con _ _ e1 | e_restrict e1 _ => plain e1
+  | e_app e1 e2 | e_let e1 e2 | e_bin e1 _ e2 | e_spread e1 _ e2 => plain e1 && plain e2
+  | e_ite e1 e2 e3 => plain e1 && plain e2 && plain e3
+  | e_letrec fs e2 => plain_fields fs && plain e2
+  | e_rec fs => plain_fields fs
+  | e_match _ e1 ars => plain e1 && plain_arms ars
+  | e_fold _ | e_unfold _ => false
+  end
+with plain_fields (fs : fields) : bool :=
+  match fs with
+  | fs_nil => true
+  | fs_cons _ e fs' => plain e && plain_fields fs'
+  | fs_meth _ _ _ => false
+  end
+with plain_arms (ars : arms) : bool :=
+  match ars with
+  | arms_nil => true
+  | arms_else e => plain e
+  | arms_cons _ e ars' => plain e && plain_arms ars'
+  end.
+
+(* W accepts [e] from some fuel on, its elaboration erases to [e], and [T] is
+   an instance of W's type under a substitution that respects the
+   environment's sorts and row kinds. *)
+Definition W_accepts (e : exp) (T : typ) : Prop :=
+  exists D T' e' S, Stable (fun f => infer_closed_elab f e = Some (D, T', e')) /\ erase e' = e /\
+    kres D d_any (sT S) /\ rkres D d_any (sR S) /\ teqD d_any (apT S T') T.
+
+Definition StatementA : Prop :=
+  forall e T Sd Sr, lc_exp e -> plain e = true ->
+    ptyping d_any nil nil nil e T Sd Sr -> CutLoops e Sd Sr -> W_accepts e T.
+
+Corollary statementA_loopfree : StatementA ->
+  forall e T, lc_exp e -> plain e = true -> typing d_any nil e T -> LoopFree e -> W_accepts e T.
+Proof.
+  intros HA e T Hlc Hpl Ht Hl. destruct (typing_ptyping _ _ _ _ Ht) as (Sd & Sr & Hp).
+  exact (HA e T Sd Sr Hlc Hpl Hp (cutloops_of_loopfree e Sd Sr Hl)).
+Qed.

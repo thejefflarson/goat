@@ -412,3 +412,15 @@ Proof.
   rewrite map_app. intros Hc. apply in_app_or in Hc as [Hc|Hc]; [ | contradiction ].
   destruct HA' as [E|E]; rewrite E in Hc; [ destruct Hc | destruct Hc as [Hc|[]]; congruence ].
 Qed.
+
+Lemma pftyping_rename_var : forall D G A x y sc u i fs R Sd Sr,
+  pftyping D ((x ~ sc) ++ G) A u i (open_fields_wrt_exp fs (e_fvar_f x)) R Sd Sr ->
+  x `notin` fv_fields fs -> y `notin` dom G -> y <> x ->
+  ~ In x (map fst A) -> ~ In y (map fst A) ->
+  pftyping D ((y ~ sc) ++ G) A u i (open_fields_wrt_exp fs (e_fvar_f y)) R Sd Sr.
+Proof.
+  intros D G A x y sc u i fs R Sd Sr Hty Hx Hy Hne HxA HyA.
+  pose proof (proj1 (proj2 (ptyping_rename_var_mut x y sc G)) _ _ _ _ _ _ _ _ _ Hty nil eq_refl) as H.
+  simpl in H. rewrite (subst_intro_fields fs x (e_fvar_f y) Hx).
+  rewrite <- (pa_ren_fresh x y A HxA). apply H; [ fsetdec | exact HyA ].
+Qed.

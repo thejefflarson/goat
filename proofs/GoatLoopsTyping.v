@@ -50,7 +50,7 @@ Definition parent_role (r : grole) : Prop := r = ro_ty \/ r = ro_res.
 
 Definition Copy (st : tsub) (sr : rsub) (u0 v : gpath) (Sd : gpos -> typ) (Sr : gpos -> row) : Prop :=
   (forall p r, ~ (p = nil /\ parent_role r) -> Sd (p ++ v, r) = ap_typ st sr (Sd (p ++ u0, r))) /\
-  (forall p r, Sr (p ++ v, r) = ap_row st sr (Sr (p ++ u0, r))).
+  (forall p r, ~ (p = nil /\ parent_role r) -> Sr (p ++ v, r) = ap_row st sr (Sr (p ++ u0, r))).
 
 Definition ext_env (D : denv) (G : ctx) (Tm T1 : typ) (k : sort_fn) (rk : rkind_fn) : denv :=
   extr (ext D (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm G))) k)
@@ -366,8 +366,8 @@ Proof.
     intros w0 Hg. destruct (c w0 Hg) as [Hc1 Hc2]. destruct H as [Hd Hr]. split.
     + intros p r Hpr. rewrite <- (Hd (p ++ u, r)) by (left; apply under_app).
       rewrite <- (Hd (p ++ w0, r)) by exact (Reads_def _ _ _ _ _ _ Hg). apply Hc1, Hpr.
-    + intros p r. rewrite <- (Hr (p ++ u, r)) by (left; apply under_app).
-      rewrite <- (Hr (p ++ w0, r)) by exact (Reads_def _ _ _ _ _ _ Hg). apply Hc2.
+    + intros p r Hpr. rewrite <- (Hr (p ++ u, r)) by (left; apply under_app).
+      rewrite <- (Hr (p ++ w0, r)) by exact (Reads_def _ _ _ _ _ _ Hg). apply Hc2, Hpr.
   - (* P_Obj *)
     apply P_Obj with (Rt := Rt); [ eauto | | assumption | agree_at | unfold at_ty; agree_at ].
     apply (pmeths_local Sd); [ assumption | intros q Hq; apply (proj1 H0); left; exact Hq ].
