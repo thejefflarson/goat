@@ -67,8 +67,11 @@ the schematic Rev 2.0 (https://dl.espressif.com/public/esp32-c3-devkit-rust-2-sc
 | USB D- / D+ | 18 / 19 |
 
 Build with `firmware/esp32/build.sh c3 10 jtag`. `gpio.write` refuses the SPI
-flash and USB pins (c3: 11-19), since driving them hangs the chip or drops the
-console. Each boot stage prints a `goat: stage ...` line (after `goat: pre-init`
+flash, VDD_SPI and USB pins, since driving them hangs the chip or drops the
+console: c3 11-19 (ESP32-C3 datasheet v2.5, sections 2.3.3 and 2.6) and c6 12, 13
+and 24-30 (ESP32-C6 datasheet v1.6, Table 2-4 and Table 2-16 in section 2.6;
+https://www.espressif.com/sites/default/files/documentation/esp32-c6_datasheet_en.pdf).
+Each boot stage prints a `goat: stage ...` line (after `goat: pre-init`
 and `goat: hello`), so the last line seen is where a hang stopped. The link
 fails if the stack left after the static WAMR pool is under 16 KiB (the c3
 leaves about 23 KiB with the 280 KiB pool).

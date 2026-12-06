@@ -20,8 +20,11 @@ const OPERAND_STACK_BYTES: u32 = 4096;
 const STACK_PAINT: u8 = 0x5a;
 const PINS: usize = 32;
 
-/// Pins goat programs may not drive: the SPI flash and the native USB, which
-/// would hang the chip or drop the console.
+/// Pins goat programs may not drive: the SPI flash, VDD_SPI and the native USB,
+/// which would hang the chip or drop the console. From the ESP32-C3 datasheet
+/// v2.5 section 2.3.3 (GPIO11 VDD_SPI, GPIO12-17 flash, GPIO18/19 USB) and
+/// section 2.6; the C6 list is from the ESP32-C6 datasheet v1.6, Table 2-4 and
+/// section 2.6 Table 2-16 (GPIO24-30 flash and VDD_SPI) and section 2.2 (GPIO12/13 USB).
 #[cfg(feature = "c3")]
 const RESERVED_PINS: &[u32] = &[11, 12, 13, 14, 15, 16, 17, 18, 19];
 #[cfg(feature = "c6")]
