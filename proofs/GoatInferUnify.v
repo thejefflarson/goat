@@ -1359,6 +1359,40 @@ Proof.
       apply GoodU_same; [ exact Hs0 | exact Hk0 | exact (le_n _) ].
 Qed.
 
+Lemma is_abs_is_Bool : forall P, is_abs P = true -> P = typ_Bool.
+Proof. intros P H. destruct P; cbn in H; try discriminate. reflexivity. Qed.
+
+Lemma inb_lt : forall r n, inb r n = true -> exists k, k < n /\ r = ea k.
+Proof.
+  intros r n H. unfold inb in H. apply existsb_exists in H as (k & Hk & He).
+  destruct (Atom.eq_dec r (ea k)) as [E|]; [ | discriminate He ].
+  apply in_seq in Hk. exists k. split; [ lia | exact E ].
+Qed.
+
+(* Recording that the tail variable of [R] lacks [l] is a step that changes no type: the
+   environment only gains a lack. *)
+Lemma lack_tail_good : forall D n l R, DOk D n -> Good D n sid (lack_tail D n l R) n.
+Proof.
+  intros D n l R Hd. unfold lack_tail. destruct (row_tail R) as [r|]; [ | exact (Good_id D n Hd) ].
+  destruct (inb r n) eqn:Eb; [ | exact (Good_id D n Hd) ].
+  destruct (inb_lt r n Eb) as (k & Hk & ->).
+  assert (Hd' : DOk (rupd D (ea k) (rk_lack (drk D (ea k)) l)) n).
+  { destruct Hd as [H1 H2]. split.
+    - intros a Ha. cbn [dsort rupd]. exact (H1 a Ha).
+    - intros a Ha. cbn [drk rupd]. destruct (Atom.eq_dec a (ea k)) as [->|Hne].
+      + exfalso. exact (Ha k Hk eq_refl).
+      + exact (H2 a Ha). }
+  assert (Hkr : KR D (rupd D (ea k) (rk_lack (drk D (ea k)) l)) sid).
+  { split.
+    - intros a. cbn [sT sid]. unfold idt. cbn [sat dsort rupd]. apply finer_refl.
+    - intros q. change (sR sid q) with (row_Var q). split.
+      + cbn [rsat drk rupd]. destruct (Atom.eq_dec q (ea k)) as [->|Hne]; [ cbn [rk_sort rk_lack] | ]; apply finer_refl.
+      + intros l' Hl'. cbn [rlacksD drk rupd]. destruct (Atom.eq_dec q (ea k)) as [->|Hne].
+        * cbn [rk_lacks rk_lack]. rewrite Hl'. apply Bool.orb_true_r.
+        * exact Hl'. }
+  exact (conj Hd (conj OkS_id (conj Hd' (conj (le_n n) (conj Hkr Hkr))))).
+Qed.
+
 Lemma unify_tD_sound : forall f,
   (forall D T1 T2 n s D' n', unify_tD f D T1 T2 n = Some (s, D', n') -> DOk D n ->
      EvT T1 -> EvT T2 ->
@@ -1435,7 +1469,10 @@ Proof.
       split; [exact Hs | split; [ apply teqD_Grp; exact Ht | exact Hg ]].
   - intros D R1 R2 n s D' n' H HD H1 H2. cbn [unify_rD] in H.
     assert (Hgen : forall R1 R2, EvR R1 -> EvR R2 -> forall s D' n',
-      (match row_head R1 with
+      (match absent_front D n R1 with
+       | Some (Dq, Rq) => unify_rD f Dq Rq R2 n
+       | None =>
+       match row_head R1 with
        | None => None
        | Some (l, P, T, R1') =>
            match rewrite_row l (side_av R1) D R2 n with
@@ -1465,9 +1502,26 @@ Proof.
                    end
                end
            end
+       end
        end) = Some (s, D', n') ->
       OkS s /\ reqD D' (apR s R1) (apR s R2) /\ GoodU D n s D' n').
     { intros R1' R2' Hg1 Hg2 s' D'' n'' Hg.
+      destruct (absent_front D n R1') as [[Dq Rq]|] eqn:Eab.
+      { destruct (absent_front_inv _ _ _ _ _ Eab) as (la & Pa & Ta & Ra & ER1 & HPa & EDq & ERq & Hlk).
+        subst R1' Rq Dq.
+        destruct (EvR_maybe_inv _ _ _ _ Hg1) as (EPa & ETa & ERa).
+        pose proof (lack_tail_good D n la Ra HD) as GL.
+        assert (HDq : DOk (lack_tail D n la Ra) n) by exact (Good_DOk _ _ _ _ _ GL).
+        destruct (IHr _ _ _ _ _ _ _ Hg HDq ERa Hg2) as (Hs' & Hr' & Hg').
+        pose proof (GoodU_Good _ _ _ _ _ HDq Hg') as G'.
+        split; [ exact Hs' | split; [ | split; [ exact (proj1 Hg') | intros _; exact (Good_lift _ _ _ _ _ _ _ GL G') ] ] ].
+        pose proof (is_abs_is_Bool _ HPa) as ->.
+        change (apR s' (row_Maybe la typ_Bool Ta Ra)) with
+          (row_Maybe la (apT s' typ_Bool) (apT s' Ta) (apR s' Ra)).
+        change (apT s' typ_Bool) with typ_Bool.
+        eapply reqD_trans; [ | exact Hr' ].
+        exact (reqD_drop_abs _ _ _ _ (rlacksD_ap _ _ (sT s') (sR s') la _ (Good_rkres _ _ _ _ _ G') Hlk)). }
+      cbv iota in Hg.
       destruct (row_head R1') as [[[[l P] T] R1'']|] eqn:Eh; [|discriminate].
       destruct (rewrite_row l (side_av R1') D R2' n) as [[[[[[P' T'] R2''] s0] D0] n1]|] eqn:Erw; [|discriminate].
       destruct (unify_tD f D0 (apT s0 P) P' n1) as [[[sp D1] n2]|] eqn:Eu0; [|discriminate].

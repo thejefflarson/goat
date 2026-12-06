@@ -167,7 +167,7 @@ Proof.
     intros [|f] Hf; [ contradiction | ].
     destruct Hf as (Ha & Hb & Hcc).
     exact (unify_rD_rw f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s2 D3 n4
-             Hh Hn1 Hn2 E Ha Hb Hcc).
+             Hh (unit_not_abs Sg P HP) Hn1 Hn2 E Ha Hb Hcc).
   - exact (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _
              (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _ (PkgC_comp DT _ _ _ _ _ _ _ _ _ _ _ Pk0C KA) KB) KC).
 Qed.

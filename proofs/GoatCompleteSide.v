@@ -174,7 +174,7 @@ Qed.
 (* One fuel step of [unify_rD] on two entries, stated so that a proof rewrites
    with it instead of unfolding the fuel-indexed recursion, which [cbn] would
    expand at every inner call. *)
-Lemma unify_rD_maybe_step : forall f D l P T R l' P' T' R' n,
+Lemma unify_rD_maybe_step : forall f D l P T R l' P' T' R' n, is_abs P = false ->
   unify_rD (S f) D (row_Maybe l P T R) (row_Maybe l' P' T' R') n =
   match rewrite_row l (side_av (row_Maybe l P T R)) D (row_Maybe l' P' T' R') n with
   | None => None
@@ -203,7 +203,7 @@ Lemma unify_rD_maybe_step : forall f D l P T R l' P' T' R' n,
           end
       end
   end.
-Proof. reflexivity. Qed.
+Proof. intros f D l P T R l' P' T' R' n Ha. cbn [unify_rD absent_front]. rewrite Ha. reflexivity. Qed.
 
 (* Two entries of one label that a unifier makes absent, with field types that
    clash: [l0^p: Int] against [l0^q: String] is unified by [p := Bool] and
@@ -223,7 +223,7 @@ Proof.
     destruct (Atom.eq_dec q q) as [_ | N]; [ | congruence ].
     eapply req_trans; [ apply req_abs; reflexivity | ].
     apply req_sym. apply req_abs. reflexivity.
-  - rewrite unify_rD_maybe_step. cbn [rewrite_row Nat.eqb]. cbn iota beta.
+  - rewrite unify_rD_maybe_step by reflexivity. cbn [rewrite_row Nat.eqb]. cbn iota beta.
     cbn [unify_tD apT ap_typ sT sid idt]. destruct (Atom.eq_dec p q); [ congruence | ].
     cbn [finer_b d_any dsort]. cbn iota beta.
     unfold absent_clash. cbn.
@@ -249,7 +249,7 @@ Theorem field_blocks_absent : forall (p q a b : atom) n s D' n',
   apT s (typ_Var a) = apT s (typ_Var b).
 Proof.
   intros p q a b n s D' n' Hpq Hab Hap Hbp H.
-  rewrite unify_rD_maybe_step in H.
+  rewrite unify_rD_maybe_step in H by reflexivity.
   cbn [rewrite_row Nat.eqb unify_tD apT ap_typ sT sid idt] in H.
   destruct (Atom.eq_dec p q) as [ | _ ]; [ congruence | ].
   cbn [finer_b d_any dsort] in H. cbn iota beta in H.

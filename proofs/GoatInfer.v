@@ -842,6 +842,45 @@ Definition absent_clash (D : denv) (l : label) (P T T' : typ) (R1 R2 : row) : op
   | _ => None
   end.
 
+(* The kind of a row variable that also lacks [l]. *)
+Definition rk_lack (K : rkind) (l : label) : rkind :=
+  RK (rk_sort K) (fun l' => Nat.eqb l' l || rk_lacks K l').
+
+(* The environment in which the row variable ending [R] lacks [l]: the entry for [l]
+   in front of [R] is absent, so its label is not in the rest. *)
+Definition inb (r : atom) (n : nat) : bool :=
+  existsb (fun k => if Atom.eq_dec r (ea k) then true else false) (seq 0 n).
+
+Definition lack_tail (D : denv) (n : nat) (l : label) (R : row) : denv :=
+  match row_tail R with
+  | Some r => if inb r n then rupd D r (rk_lack (drk D r) l) else D
+  | None => D
+  end.
+
+(* A front entry whose presence is absent is no part of the row: once the rest is known to
+   lack its label (by syntax, or by the lack just recorded on its tail variable) the row is
+   the rest.  The checker peels such an entry the same way. *)
+Definition absent_front (D : denv) (n : nat) (R : row) : option (denv * row) :=
+  match R with
+  | row_Maybe l P _ R' =>
+      if is_abs P then
+        let D1 := lack_tail D n l R' in
+        if rlacksD D1 l R' then Some (D1, R') else None
+      else None
+  | _ => None
+  end.
+
+Lemma absent_front_inv : forall D n R D1 R1, absent_front D n R = Some (D1, R1) ->
+  exists l P T R', R = row_Maybe l P T R' /\ is_abs P = true /\ D1 = lack_tail D n l R' /\ R1 = R' /\
+    rlacksD D1 l R' = true.
+Proof.
+  intros D n R D1 R1 H. unfold absent_front in H.
+  destruct R as [ | | | l P T R']; try discriminate H.
+  destruct (is_abs P) eqn:Ea; [ | discriminate H ]. cbv zeta in H.
+  destruct (rlacksD (lack_tail D n l R') l R') eqn:El; [ | discriminate H ].
+  injection H as <- <-. exists l, P, T, R'. repeat split; first [ reflexivity | assumption ].
+Qed.
+
 (* The unifier W calls.  It is [unify_t] with the conversion of rows read at the
    kinding environment: before two rows are compared each is normalized at the
    environment the comparison runs in ([nfR], GoatDefs.v), which drops an absent
@@ -895,6 +934,9 @@ with unify_rD (f : nat) (D : denv) (R1 R2 : row) (n : nat) {struct f}
       | row_Empty, row_Empty => Some (sid, D, n)
       | row_Empty, row_Maybe _ _ _ _ => unify_rD f' D R2 R1 n
       | _, _ =>
+          match absent_front D n R1 with
+          | Some (D1, R1') => unify_rD f' D1 R1' R2 n
+          | None =>
           match row_head R1 with
           | None => None
           | Some (l, P, T, R1') =>
@@ -925,6 +967,7 @@ with unify_rD (f : nat) (D : denv) (R1 R2 : row) (n : nat) {struct f}
                       end
                   end
               end
+          end
           end
       end
   end.

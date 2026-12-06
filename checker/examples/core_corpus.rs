@@ -2176,6 +2176,8 @@ impl ListGen {
 /// Programs the repository's sources may not hold: let-polymorphism, row
 /// polymorphism, rejections, and calls with several arguments.
 const HANDWRITTEN: &[&str] = &[
+    "f = program(p, q, u, v) do x = {...p, a: u}\n y = {...q, a: v}\n z = if true then p else q done\n m = u + 1\n n = if v then 1 else 2 done\n z done\nf",
+    "f = program(p, q, u, v) do x = {...p, a: u}\n y = {...q, a: v}\n m = u + 1\n n = if v then 1 else 2 done\n z = if true then p else q done\n z done\nf",
     "f = program(x) do y = {...x, a: 1}\n if true then x else y done done\nf",
     "f = program(x) do y = {...x, a: 1}\n z = {...y, a: 2}\n if true then x else z done done\nf",
     "f = program(x, c) do if c then x else {...x, a: 1} done done\nf",
