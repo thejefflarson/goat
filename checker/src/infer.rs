@@ -41,6 +41,7 @@ use crate::ty::{
 };
 use crate::vocab::{Vocab, list};
 use goat_unify::budget::MAX_UNFOLDED_DEPTH;
+use goat_unify::envindex::{Env, EnvIndex};
 use goat_unify::inst;
 use goat_unify::quantify::{self, Withheld};
 use goat_unify::unifier::{
@@ -50,6 +51,16 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// The environment as the index sees it: a symbol counts for a variable when it is bound and
+/// does not quantify the variable itself.
+struct Environment<'a>(&'a HashMap<Symbol, Scheme>);
+
+impl Env for Environment<'_> {
+    fn counts_exec(&self, symbol: u32, var: u32) -> bool {
+        self.0.get(&symbol).is_some_and(|s| !s.vars.contains(&var))
+    }
+}
 
 /// The variables a type may not quantify, as [`Inferer::generalize`] asks for them: a literal's
 /// (unless literals are open), one the environment mentions, one inside a receiver's record, and
@@ -444,14 +455,12 @@ struct Inferer {
     /// [`Inferer::sync_env_vars`] has not indexed yet. It drops a symbol once
     /// its type is closed, which it stays.
     open_env: HashSet<Symbol>,
-    /// The variables each indexed open symbol's resolved type mentions,
-    /// quantified ones included, as of the last sync.
-    open_vars: HashMap<Symbol, Vec<TypeVar>>,
-    /// The inverse of `open_vars`: the open symbols mentioning each variable.
-    /// Generalizing asks about a handful of variables, so it looks them up
-    /// here instead of collecting the whole environment's variables, which
-    /// costs the environment's size at every binding.
-    var_users: HashMap<TypeVar, HashSet<Symbol>>,
+    /// The variables each indexed open symbol's resolved type mentions, quantified ones
+    /// included, as of the last sync, and the inverse: the open symbols mentioning each
+    /// variable. Generalizing asks about a handful of variables, so it looks them up here
+    /// instead of collecting the whole environment's variables, which costs the environment's
+    /// size at every binding.
+    index: EnvIndex,
     /// The `env` symbols whose type is exactly one unbound variable, by that
     /// variable. Such a symbol adds only its variable to the environment's, so
     /// generalizing looks the variable up instead of scanning the symbol.
@@ -1422,14 +1431,10 @@ impl Inferer {
     /// Whether an open environment symbol, other than as a quantified
     /// variable of its own, mentions `var`. Exact after [`Self::sync_env_vars`].
     fn env_mentions(&self, var: TypeVar) -> bool {
-        self.var_users.get(&var).is_some_and(|users| {
-            users
-                .iter()
-                .any(|symbol| self.env.get(symbol).is_some_and(|s| !s.vars.contains(&var)))
-        })
+        self.index.mentions(var, &Environment(&self.env))
     }
 
-    /// Bring `var_users` up to date: index symbols that became open, and
+    /// Bring the index up to date: index symbols that became open, and
     /// re-resolve those mentioning a variable bound since the last sync. A
     /// symbol's free variables change only when one of them is bound, so the
     /// work follows the bindings made, not the size of the environment.
@@ -1443,12 +1448,10 @@ impl Inferer {
             .chain(self.u.store.take_bound_rows());
         self.u.store.forget_new_kinds();
         for var in newly_bound {
-            if let Some(users) = self.var_users.get(&var) {
-                stale.extend(users.iter().copied());
-            }
+            stale.extend(self.index.users_list(var));
         }
         for symbol in stale {
-            self.unindex(&symbol);
+            self.index.unindex(symbol);
             let Some(scheme) = self.env.get(&symbol) else {
                 continue;
             };
@@ -1458,22 +1461,12 @@ impl Inferer {
             if free.iter().all(|v| quantified.contains(v)) {
                 continue;
             }
-            for var in &free {
-                self.var_users.entry(*var).or_default().insert(symbol);
-            }
-            self.open_vars.insert(symbol, free.into_iter().collect());
+            self.index.index(symbol, free.into_iter().collect());
         }
     }
 
     fn unindex(&mut self, symbol: &Symbol) {
-        for var in self.open_vars.remove(symbol).unwrap_or_default() {
-            if let Some(users) = self.var_users.get_mut(&var) {
-                users.remove(symbol);
-                if users.is_empty() {
-                    self.var_users.remove(&var);
-                }
-            }
-        }
+        self.index.unindex(*symbol);
     }
 
     /// Give each function binding in the `Let` chain from `expr` a monomorphic
