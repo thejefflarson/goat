@@ -20,6 +20,13 @@ const OPERAND_STACK_BYTES: u32 = 4096;
 const STACK_PAINT: u8 = 0x5a;
 const PINS: usize = 32;
 
+/// Pins goat programs may not drive: the SPI flash and the native USB, which
+/// would hang the chip or drop the console.
+#[cfg(feature = "c3")]
+const RESERVED_PINS: &[u32] = &[11, 12, 13, 14, 15, 16, 17, 18, 19];
+#[cfg(feature = "c6")]
+const RESERVED_PINS: &[u32] = &[12, 13, 24, 25, 26, 27, 28, 29, 30];
+
 static MODULE: &[u8] = include_bytes!(env!("GOAT_WASM_PATH"));
 
 #[repr(align(8))]
@@ -41,6 +48,9 @@ struct Chip {
 
 impl Board for Chip {
     fn gpio_write(&mut self, pin: u32, on: bool) {
+        if RESERVED_PINS.contains(&pin) {
+            return;
+        }
         let Some(slot) = self.pins.get_mut(pin as usize) else {
             return;
         };
@@ -93,7 +103,14 @@ fn stack_peak() -> usize {
 
 #[main]
 fn main() -> ! {
+    esp_println::println!("goat: pre-init");
     let _peripherals = esp_hal::init(esp_hal::Config::default());
+    esp_println::println!(
+        "goat: hello, stack {} bytes ({:#x}..{:#x})",
+        (&raw const _stack_start) as usize - (&raw const _stack_end) as usize,
+        (&raw const _stack_end) as usize,
+        (&raw const _stack_start) as usize,
+    );
     // SAFETY: the only references to these statics, taken once before use.
     let (chip, pool, module_ram) = unsafe {
         (

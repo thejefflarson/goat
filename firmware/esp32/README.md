@@ -9,7 +9,7 @@ chips through the `c3` and `c6` features; the C3 is RV32IMC, the C6 RV32IMAC.
 
 | | Builds | Runs |
 |---|---|---|
-| ESP32-C3 | yes | under Espressif's QEMU (`qemu.sh`); no board has run it |
+| ESP32-C3 | yes | under Espressif's QEMU (`qemu.sh`); a board has not yet reached the program |
 | ESP32-C6 | yes | not yet; QEMU has no C6 machine, so it needs a board |
 
 ## Build
@@ -52,3 +52,23 @@ runtime and the feature floor in `wamr/csrc/floor.c` is in force. Natives are ra
 (WAMR passes argument slots; no `invokeNative`), because the portable
 `invokeNative_general.c` passes arguments to a typed native in the wrong
 registers on RISC-V.
+
+## Bring-up board: ESP32-C3-DevKit-RUST-2
+
+Chip rev v1.1, 4 MB flash, native USB-Serial-JTAG (no bridge chip). Pinout from
+the schematic Rev 2.0 (https://dl.espressif.com/public/esp32-c3-devkit-rust-2-schematic.pdf):
+
+| Function | GPIO |
+|---|---|
+| User LED D2 (red, active high via 470 ohm) | 10 |
+| WS2812 RGB LED (not a plain GPIO) | 2 |
+| I2C SCL / SDA | 8 / 7 |
+| BOOT button | 9 |
+| USB D- / D+ | 18 / 19 |
+
+Build with `firmware/esp32/build.sh c3 10 jtag`. `gpio.write` refuses the SPI
+flash and USB pins (c3: 11-19), since driving them hangs the chip or drops the
+console. Each boot stage prints a `goat: stage ...` line (after `goat: pre-init`
+and `goat: hello`), so the last line seen is where a hang stopped. The link
+fails if the stack left after the static WAMR pool is under 16 KiB (the c3
+leaves about 23 KiB with the 280 KiB pool).
