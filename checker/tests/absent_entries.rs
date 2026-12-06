@@ -315,3 +315,29 @@ mod two_cycles_sharing_an_entry {
         }
     }
 }
+
+fn cycle_cuts(source: &str) -> usize {
+    check_with_prelude("", source)
+        .unwrap_or_else(|_| panic!("rejected: {source}"))
+        .typed
+        .cycle_cuts
+}
+
+/// The proofs' loop differential reads these counts (`core_corpus --cycles`).
+#[test]
+fn cycle_cuts_count_the_entries_a_self_containing_record_loses() {
+    assert_eq!(
+        cycle_cuts("k = program(s) do {...s, next: s} done\nk({a: 1})"),
+        1
+    );
+    assert_eq!(
+        cycle_cuts("f = program(s) do t = {...s, next: 1}\n t done\nf({a: 1})"),
+        0
+    );
+    assert_eq!(
+        cycle_cuts(
+            "ball = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}\nother = {...ball, again: program(self) do self.x done}\nother.again()"
+        ),
+        0
+    );
+}

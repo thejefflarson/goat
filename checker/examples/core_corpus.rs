@@ -54,6 +54,12 @@
 //!
 //!     cargo run -q -p goat_checker --example core_corpus > corpus.tsv
 //!
+//! With `--cycles` each line starts with one more column, how many entries the
+//! checker decided absent because a record would have to contain itself (`E`
+//! when it rejects the program), which `differential/driver.ml --loops`
+//! compares with the loops of the program's own equations
+//! (`proofs/GoatLoopsDec.v`).
+//!
 //! With `--sources` it writes every source it collected, whether or not it is
 //! in the fragment, one per line as decimal code points: the programs the
 //! lexer's differential test reads (`parser/examples/lex_dump.rs`).
@@ -1348,8 +1354,10 @@ fn is_method(expr: &Expr) -> bool {
 /// or `[x, y]` without declaring the tags itself.
 const LIST_PRELUDE: &str = "tag List = Empty | Link(_, List)\n";
 
-/// The line for `source`, or why it is not a program of the fragment.
-pub fn line(source: &str) -> Result<String, Skip> {
+/// The line for `source`, or why it is not a program of the fragment, and
+/// how many entries the checker cut because a record would have to contain
+/// itself (`E` when it rejects the program).
+fn cycle_line(source: &str) -> Result<(String, String), Skip> {
     let (lowered, prelude) = match lower(source) {
         Ok(lowered) if lowered.errors.is_empty() => (lowered, ""),
         _ => (
@@ -1443,7 +1451,10 @@ pub fn line(source: &str) -> Result<String, Skip> {
         .replace('\\', "\\\\")
         .replace('\n', "\\n")
         .replace('\t', "\\t");
-    Ok(format!("{mode}\t{sexp}\t{verdict}\t{text}"))
+    let cuts = checked
+        .as_ref()
+        .map_or("E".to_string(), |c| c.typed.cycle_cuts.to_string());
+    Ok((format!("{mode}\t{sexp}\t{verdict}\t{text}"), cuts))
 }
 
 /// Every string literal of a Rust source: ordinary and raw, comments skipped.
@@ -2459,6 +2470,28 @@ const HANDWRITTEN: &[&str] = &[
     "program(u) do\n  {b, ...w} = u\n  v = {a: 1, b: w}\n  if true then v else u done\ndone",
     "program(u) do\n  {b, ...w} = u\n  v = {a: 1, b: w}\n  if true then u else v done\ndone",
     "f = program(u) do\n  {b, ...w} = u\n  v = {a: 1, b: w}\n  if true then v else u done\ndone\nf({b: {}, a: 2})",
+    // Records that would have to contain themselves: the checker cuts an entry
+    // (Forced::Cycle), and the loop differential must find the same loops; the
+    // last is a spread onto a record that lacks the label, which has none.
+    "k = program(s) do {...s, next: s} done\nk({a: 1})",
+    "f = program(s, x) do t = {...s, next: x}\n u = if true then x else {w: s} done\n u done\nf",
+    "f = program(s, x) do t = {...s, next: x}\n u = if true then x else program(z) do if true then z else s done done done\n u done\nf",
+    "f = program(s, x) do t = {...s, next: x}\n u = if true then x else s done\n u done\nf",
+    "f = program(s1, s2, x, y) do t1 = {...s1, next: y}\n t2 = {...s2, next: x}\n u = if true then y else s2 done\n v = if true then x else {w: s1} done\n {a: s1, b: s2, c: x, d: y} done\nf",
+    "f = program(s1, s2, x, y) do t1 = {...s1, next: y}\n t2 = {...s2, next: x}\n u = if true then y else s2 done\n v = if true then x else {w: s1} done\n {next, ...q} = s2\n {a: s1, b: s2, c: x, d: y} done\nf",
+    "f = program(s1, s2, x, y) do t1 = {...s1, next: y}\n t2 = {...s2, next: x}\n {next, ...q} = s2\n u = if true then y else s2 done\n v = if true then x else {w: s1} done\n {a: s1, b: s2, c: x, d: y} done\nf",
+    "g = program(s1, s2, x, y) do t2 = {...s2, next: x}\n t1 = {...s1, next: y}\n u = if true then y else s2 done\n v = if true then x else {w: s1} done\n {a: s1, b: s2, c: x, d: y} done\ng",
+    "g = program(s1, s2, x, y) do t1 = {...s1, next: y}\n t2 = {...s2, next: x}\n v = if true then x else {w: s1} done\n u = if true then y else s2 done\n {a: s1, b: s2, c: x, d: y} done\ng",
+    "g = program(s1, s2, x, y) do t2 = {...s2, next: x}\n t1 = {...s1, next: y}\n v = if true then x else {w: s1} done\n u = if true then y else s2 done\n {a: s1, b: s2, c: x, d: y} done\ng",
+    "g = program(s1, s2, s3, x, y) do ta = {...s1, next: y}\n tb = {...s2, next: x}\n tc = {...s3, next: x}\n u = if true then y else {a: s2, b: s3} done\n v = if true then x else {w: s1} done\n {k: s1, l: s2, m: s3, n: x, o: y} done\ng",
+    "g = program(s1, s2, s3, x, y) do ta = {...s1, next: y}\n tc = {...s3, next: x}\n tb = {...s2, next: x}\n u = if true then y else {a: s2, b: s3} done\n v = if true then x else {w: s1} done\n {k: s1, l: s2, m: s3, n: x, o: y} done\ng",
+    "g = program(s1, s2, s3, x, y) do tb = {...s2, next: x}\n ta = {...s1, next: y}\n tc = {...s3, next: x}\n u = if true then y else {a: s2, b: s3} done\n v = if true then x else {w: s1} done\n {k: s1, l: s2, m: s3, n: x, o: y} done\ng",
+    "g = program(s1, s2, s3, x, y) do tb = {...s2, next: x}\n tc = {...s3, next: x}\n ta = {...s1, next: y}\n u = if true then y else {a: s2, b: s3} done\n v = if true then x else {w: s1} done\n {k: s1, l: s2, m: s3, n: x, o: y} done\ng",
+    "g = program(s1, s2, s3, x, y) do tc = {...s3, next: x}\n ta = {...s1, next: y}\n tb = {...s2, next: x}\n u = if true then y else {a: s2, b: s3} done\n v = if true then x else {w: s1} done\n {k: s1, l: s2, m: s3, n: x, o: y} done\ng",
+    "g = program(s1, s2, s3, x, y) do tc = {...s3, next: x}\n tb = {...s2, next: x}\n ta = {...s1, next: y}\n u = if true then y else {a: s2, b: s3} done\n v = if true then x else {w: s1} done\n {k: s1, l: s2, m: s3, n: x, o: y} done\ng",
+    "g = program(s1, s2, s3) do tb = {...s2, next: {w: s1}}\n tc = {...s3, next: {w: s1}}\n ta = {...s1, next: {a: s2, b: s3}}\n {k: s1, l: s2, m: s3} done\ng",
+    "g = program(s1, s2, s3) do tc = {...s3, next: {w: s1}}\n tb = {...s2, next: {w: s1}}\n ta = {...s1, next: {a: s2, b: s3}}\n {k: s1, l: s2, m: s3} done\ng",
+    "ball = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}\n        other = {...ball, again: program(self) do self.x done}\n        other.again()",
 ];
 
 /// One program from generator `kind` (taken modulo the four), every choice
@@ -2592,9 +2625,10 @@ fn main() {
     let mut seen = HashSet::new();
     let mut skipped: BTreeMap<Skip, usize> = BTreeMap::new();
     let mut kept = 0;
+    let cycles = std::env::args().any(|arg| arg == "--cycles");
     for source in &sources {
-        match line(source) {
-            Ok(line) => {
+        match cycle_line(source) {
+            Ok((line, cuts)) => {
                 if seen.insert(
                     line.rsplit_once('\t')
                         .expect("a source column")
@@ -2602,7 +2636,11 @@ fn main() {
                         .to_string(),
                 ) {
                     kept += 1;
-                    println!("{line}");
+                    if cycles {
+                        println!("{cuts}\t{line}");
+                    } else {
+                        println!("{line}");
+                    }
                 }
             }
             Err(skip) => *skipped.entry(skip).or_default() += 1,
