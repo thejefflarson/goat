@@ -13,7 +13,7 @@ use goat::{Boundary, Host, HostValue};
 use wasmparser::ValType;
 
 mod ffi;
-mod imports;
+pub mod imports;
 mod limits;
 
 use ffi::Api;

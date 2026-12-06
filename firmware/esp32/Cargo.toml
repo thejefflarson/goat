@@ -1,0 +1,35 @@
+[package]
+name = "goat_esp32"
+version = "0.1.0"
+authors = ["Jeff Larson <thejefflarson@gmail.com>"]
+edition = "2024"
+build = "build.rs"
+publish = false
+
+# A firmware crate has its own target and lockfile, so it is not part of the
+# compiler workspace.
+[workspace]
+
+[features]
+# Exactly one chip, which also picks the Rust target (see build.sh).
+c3 = ["esp-hal/esp32c3", "esp-println/esp32c3", "esp-backtrace/esp32c3", "esp-bootloader-esp-idf/esp32c3"]
+c6 = ["esp-hal/esp32c6", "esp-println/esp32c6", "esp-backtrace/esp32c6", "esp-bootloader-esp-idf/esp32c6"]
+# The console: USB-Serial-JTAG on a board, UART0 under QEMU. Enable one.
+jtag = ["esp-println/jtag-serial"]
+uart = ["esp-println/uart"]
+
+[dependencies]
+esp-backtrace = { version = "0.20.0", features = ["panic-handler", "println"] }
+esp-bootloader-esp-idf = "0.6.0"
+esp-hal = "1.2.3"
+esp-println = { version = "0.18.0", default-features = false, features = ["critical-section"] }
+goat_board = { version = "0.1.0", path = "../../board", features = ["wamr"] }
+
+[build-dependencies]
+goat_wamr_build = { version = "0.1.0", path = "../wamr-build" }
+
+[profile.release]
+opt-level = "s"
+debug = 1
+lto = true
+codegen-units = 1

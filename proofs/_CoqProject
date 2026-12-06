@@ -48,6 +48,7 @@ GoatGuard.v
 GoatInferKnot.v
 GoatCoerce.v
 GoatClose.v
+GoatCoParam.v
 GoatInferW.v
 GoatInferGuard.v
 GoatInferHost.v
@@ -191,6 +192,9 @@ GoatCompleteBindE.v
 GoatCompletePkgE.v
 GoatCompleteBindN.v
 GoatCompleteProdE.v
+GoatCompleteUnifyE.v
+GoatCompleteCut.v
+GoatCompleteLeafE.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
 GoatCompleteQObj.v

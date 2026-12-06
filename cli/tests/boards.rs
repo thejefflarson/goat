@@ -49,7 +49,7 @@ fn presets_are_whole_pages_of_arena() {
     }
     assert_eq!(budget_pages(EmbeddedLimits::C6), 4);
     assert_eq!(budget_pages(EmbeddedLimits::C3), 4);
-    assert_eq!(budget_pages(EmbeddedLimits::RP2040), 1);
+    assert_eq!(budget_pages(EmbeddedLimits::RP2040), 2);
 }
 
 #[test]

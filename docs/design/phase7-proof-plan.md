@@ -2390,6 +2390,99 @@ Why pair 4 is fine and the others are not. `override_field` holds the equation "
 
 **Remaining after 7.8w.** (3a') the row field occurrence and (3c') the `PkgE` producers, both behind the cut ruling; (3b') `ngc` for programs with groups, behind the decision above; (4) the induction.
 
+*Stage 7.8ac (the cycle cut: every entry on the cycle; `checker/src/infer.rs`, `proofs/GoatInfer.v`, `proofs/GoatCompleteBindN.v`, `proofs/GoatInferUnify.v`, `checker/tests/absent_entries.rs`, `checker/examples/core_corpus.rs`).* The owner ruled on 7.8v's question (2026-12-05): when a type would contain itself through entries that can go absent, **every absent-capable entry on the cycle is cut** ("both absent"). The earlier ruling, "the inner field", is withdrawn: "inner" is ill-defined when two records each sit inside the other, and W's cut then depended on the statement that closed the cycle.
+
+- *Checker.* `decide_held` still applies the held equations of the presences nobody else owns in hold order, and an equation whose field would have to hold itself is still the one that closes the cycle. It now decides absent every entry on the paths from its value back to its field (`decide_cycle_absent`, `cycle_entries`): the entries with an undecided presence that is among the free equations and whose rest lacks the label, together with the closing equation's own entry. An equation whose presence an earlier cut settled is skipped. The diagnostic is unchanged (`Forced::Cycle`, "this record would have to contain itself, which can't be built"), one per cut entry. A single-entry cycle cuts its one entry, as before.
+- *W.* `occ_pres` cuts the presence variable of every entry with a variable presence that has `a` anywhere in its field outside entries already absent (`occ_any`), and recurses into the field as well, so every absent-capable entry on the path to `a` is `Bool`. The set depends on the resolved type only. `occ_ex`, the occurrences that no cut removes (behind neither an absent nor a variable-presence entry), stays and is the hypothesis of `pkg_bind_propE2`; `occ_ex_any` says it implies `occ_any`. `bind_propD_sound` and `bind_prop_nf_inv` are unchanged: they read `occ_pres` as a list of presences (`occ_pres_ftv` has the new case). `nf_noa` takes the new cut list, and `pkg_bind_propE2` keeps its statement; what it assumes of `Sg` (`forall p, In p (occ_pres a T) -> sT Sg p = Bool`) now says that `Sg` cuts every entry on the cycle, which is the unifier W is complete for.
+- *Evidence.* Both orders of the two spreads of 7.8v, with `u` before `v` and with `v` before `u` (the case #847 found W cutting `s1` for), are in `core_corpus.rs`: 0 mismatches, so the extracted W gives the same type and verdict as the checker on every one. In `absent_entries.rs` both orders give the same `g` (neither spread keeps `next`), the four calls of 7.8v pass `next` in either spot and are refused, a symmetric two-spread cycle gives the same type in both orders, and a record that holds itself through two nested optional entries loses both.
+- *Left open.* Two different cycles that share an entry, closed by different equations, are still cut cycle by cycle in hold order.
+
+**Statement A's hypotheses after 7.8ac.** Unchanged from 7.8ab. **Remaining after 7.8ac.** As after 7.8ab, with the cut now fixed: (3a') the row field occurrence, (3c') the `PkgE` producers, (3b') `ngc`, (4) the induction.
+
+*Stage 7.8ai (the cycle cut is joint in the checker; `checker/src/infer.rs`, `checker/tests/absent_entries.rs`, `checker/examples/core_corpus.rs`; no proof change).* 7.8ac left one corner open: two cycles that share an entry, closed by different equations, were cut cycle by cycle in hold order, so once an earlier cut settled the shared entry the later equation's cycle no longer existed and its other entries survived.
+
+- *The program.* `ta = {...s1, next: {a: s2, b: s3}}`, `tb = {...s2, next: {w: s1}}`, `tc = {...s3, next: {w: s1}}` has two cycles through `s1.next`: via `s2.next` and via `s3.next`. Under 7.8ac's rule the entries kept depended on the order of the three spreads (in the form with `x` and `y` as parameters, the checker stopped on the resource limit); `two_cycles_sharing_an_entry` fails on it.
+- *Checker.* `decide_held` now calls `cut_cycles` before applying any equation. Each free equation `p => f = value` with an undecided presence and a variable field points at every equation whose field variable its value reaches (outside entries settled absent); the entries whose equations can reach themselves, which is the union of every cycle, are decided absent when their rest lacks the label. The equations are then applied in hold order, and an equation whose presence was cut is skipped. A cycle the application itself creates is still cut by the single-equation test, as in 7.8ac. All six orders of the three spreads give one type, cut `s1`, `s2` and `s3`, and refuse a call that passes `next` to any of them.
+- *W is not joint.* The differential finds W leaving one entry uncut in four of the six statement orders of the inline form (`ta; tb; tc`, `ta; tc; tb`, `tb; ta; tc`, `tc; ta; tb`: W keeps `s3`'s or `s2`'s `next`). W unifies as the statements run: the first cycle it closes cuts the entries on that path and `s1`'s entry with them, and the second cycle then does not exist in the type W sees. The other two orders, and the same program with `x` and `y` as parameters (the cycles close at `u` and `v`, all six orders), agree. Those four programs are not in `core_corpus.rs`. Making W joint needs a cut of the cycles of all held equations at the generalization, which is a change to `unify_tD` and the lemmas over it, not to `bind_prop_nf`.
+- *Owner decision (2026-12-05).* W stays per-let. Statement A takes one named exception for loops through optional fields, which covers W's order dependence across lets on cycles that share an entry. A joint W was built (`dis` cutting the union of the cycles of its equations, sound and complete) and dropped: `infer`'s `e_let` never hands `dis` the equations of different lets together, so it changed no verdict.
+
+*Stage 7.8aj (the row-variable occurs check cuts optional entries; `unify/src/unifier.rs`, `unify/src/unifier_tests.rs`; no proof change).* W's `bind_row_nf` cuts every variable-presence entry whose field has the row variable `r` at any depth. The checker's `unify_row` variable arm now does the same before it reports a row cycle: when `r` would sit inside the row it is bound to and no recursive type ties the knot, `cut_row_cycle` decides absent every entry on a path to `r` whose presence is undecided and whose rest lacks its label, and the row is bound if `r` no longer occurs in it. An entry that cannot be absent leaves the cycle an error. The unit tests are in `unifier_tests.rs`. I found no source program that reaches this arm: the equations held for optional entries are applied at generalization, after the last unification that could bind a row variable, so the corpus has no program for it.
+
+*Stage 7.8ad (3a' and 3c'; `GoatInfer.v`, `GoatInferUnify.v`, `GoatInferGuard.v`, `GoatCompleteNvU.v`, `GoatCompleteBindE.v`, `GoatCompleteBindN.v`, `GoatCompleteProdE.v`; no Rust change).* The row field occurrence and the `PkgE` producers of the binding leaves, against the cut of 7.8ac. All lemmas are closed; `make ci` is green and the differential gives 0 mismatches.
+
+- *W: the row cut.* `bind_row_nf` decides `cut_vars D r R = abs_vars (drk D r) R ++ rocc_pres_row r R`: the presence variables of the entries for labels the kind of `r` lacks (as before), and the presence variable of every entry with a variable presence that has `r` somewhere in its field (`rocc_any`, any depth, through arrows and records; the tail of the top row is not a field occurrence). It is `occ_pres` with the row variable as the leaf (`frv` for `ftv`, a row-variable leaf `row_Var q` for `q = r`). Nothing else in W changed. Soundness is untouched in substance: `bind_rowD_sound`, `bind_rowD_gsub` and `RS_bind_rowD` read the list `ps` only through `bool_sub_ok`, and `cut_vars_ftv` (every cut variable is a variable of `R`) replaces `abs_vars_ftv`.
+- *Completeness of the row cut (3a', `pkg_bind_rowE3`).* `r` occurs in `R` only in fields behind cut entries (`rocc_ex_row r R = false`, which also says the tail is not `r`), every cut presence is `Bool` under `Sg` (the hypothesis on `rocc_pres_row`, the row form of 7.8ac's "Sg cuts every entry on the cycle"; the `abs_vars` half follows from `KR` and the equation, as before), and `ldR D Sg R`. `bind_row_occ_none` shows `bind_row` refuses (`bs_frv_keep`: deciding presences never removes a row variable), `bind_row_nf_call` reads the call, `nf_norow` (the port of `nf_noa`) takes `r` out of the normal form, `ld_nf` keeps the D-lacks invariant through deciding and normalizing, and the first route (`pkg_bind_rowE`) finishes. The spine case (`pkg_bind_rowE2`, `pkg_bind_rowE2E`) gained the one premise `forall p, In p (rocc_pres_row r R) -> sT Sg p = Bool`, since the extra cut variables are now decided there too; it is vacuous when no field of the spine mentions `r`.
+- *The `PkgE` producers (3c').* `pkg_bind_propE` and `pkg_bind_rowE` (the first routes), `pkg_bind_propE2` (the type second route) and `pkg_bind_rowE2E`/`pkg_bind_rowE3` (the row second routes) all return `PkgE DT D Sg n s D' n' S2`. `kres`/`rkres` of the step come from soundness (`bind_prop_sound`/`bind_row_sound`, `GoodU_Good`), so the leaves take `EvT (typ_Var a)`/`EvT T` (`EvR` for rows): every atom of the bound variable and the type is an inference variable, which the run's types are and which soundness needs anyway. The images meet `ldT`/`ldR` by `ld_close_TD`/`ld_close_RD`: every image of an old atom is a variable, `Float` or `Bool`, except the bound variable's, which is the renamed type read through the step, and `ldT_ap` carries `ldT D Sg T` to it (the step itself supplies `rkres`; the renaming `rho` is replaced by `s` on the atoms of the bound type, which agree). `ld_nf` moves `ldT D Sg T` to the normal form of the type after `bool_sub`, and `PkgE_bs` (moved into `GoatCompleteBindN.v`) is the first half of every second route.
+- *Finding: `pkg_rewriteAD` cannot return `PkgE` on its own.* When the row variable `r` of the second row does not lack the label `l`, the rewrite binds it to `l^p: t; r'` with `r'` fresh and of `r`'s kind, which does not lack `l`. The factorization may read `p` as absent (the `is_abs (apT S2 P')` disjunct of `pkg_rewriteAD`), and then `ldR D0 S2 (l^p: t; r')` asks `rlacksD D0 l (row_Var r')`, which is `rk_lacks (drk D r) l = false`. The invariant is false after this step and becomes true only after the rest unification, which binds `r'` to the front's rest `R1'`; `R1'` lacks `l` at `D` by `ldR D Sg R1` (the front entry of `R1` is absent under `Sg`), the lack survives the later steps by `rlacksD_ap`, and `reqD_rlacksD` moves it to the image of `r'`. So the absent-front arm of the induction has to prove `ldT` of the composite step directly (rewrite, presence unification, field unification, rest unification) and cannot compose `PkgE` stepwise through the rewrite. The other cases of `rw_shapeA` (`s0 = sid`, and `r` lacking `l`, where `r'` lacks `l` in `D0` by `rupd`) are routine and are not stated separately. The present-front arm has no such entry: `pkg_rewriteUD` binds `r` to a present entry, which `ldR` does not constrain.
+- *DECISION NEEDED (statement A): the cut premise is global.* `pkg_bind_propE2` and `pkg_bind_rowE3` take "every cut presence is `Bool` under `Sg`" at the one `(a, T)` or `(r, R)` that the run binds. For the induction that is a premise about the derivation's substitution at every cycle the run meets: the ruling of 7.8ac makes W complete for derivations that cut every entry on a cycle, and a derivation that cuts only one entry (the inner of two nested entries, say) is a valid typing that is not an instance of W's result. So either the typing relation of statement A is restricted to such derivations (a cut rule, as a condition on the presences of `ps`-typed spreads), or statement A takes a named hypothesis `CutAll Sg` of the form `forall a T, a in ftv T -> teqD (sT Sg a) (apT Sg T) -> forall p, In p (occ_pres a T) -> sT Sg p = Bool`, and the same for rows. I took the second, as a local premise of the two lemmas; the owner's "no permanent premises" says it must be discharged by the first. I did not choose.
+- *DECISION NEEDED (checker): the row cut.* The checker's cut is `decide_held`, which reads a field *type* variable that would hold itself (`must_be_absent`, `occurs_deep` on the field variable). A row variable that occurs in a field behind an optional entry is refused by the occurs check in `unify_row`, and W now accepts it (it decides the cut presences `Bool`, normalizes and binds). No program of the 50293-program corpus reaches it, so the differential is unchanged, but the two now disagree on such a program if one exists, and by the rule of #667 the checker is the one to change: `unify_row`'s variable arm must cut the entries on the path to the occurrence as `decide_cycle_absent` does for a type variable. I did not touch the checker (another change owns `infer.rs`).
+
+**Statement A's hypotheses after 7.8ad.** Unchanged for statement A. Local premises of the producers: `EvT`/`EvR` of the bound variable and type (supplied by the run), `ldT`/`ldR` (the invariant the producers now maintain), and the two cut premises above.
+
+**The induction (4): statement and case split (not started).** Statement, at the invariant bundle of 7.8s to 7.8ad:
+
+```
+unify_tD_complete_fullE : forall DT D Sg T1 T2 n,
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> pf T1 -> pf T2 -> atT n T1 -> atT n T2 ->
+  psA Sg T1 -> psA Sg T2 -> af DT Sg T1 -> af DT Sg T2 -> ldT D Sg T1 -> ldT D Sg T2 ->
+  EvT T1 -> EvT T2 -> teqD DT (apT Sg T1) (apT Sg T2) ->
+  exists s D' n' S2, Stable (fun f => unify_tD f D T1 T2 n = Some (s, D', n')) /\ PkgE DT D Sg n s D' n' S2
+```
+
+and `unify_rD_complete_fullE` the same for `reqD` of rows. The measure is the lexicographic `(tsz/rsz of the images, entry count of an absent front)` of 7.8o (ii). Cases of `unify_tD`, with what each consumes:
+
+1. Equal scalars, equal variables: `PkgE_id`.
+2. Two variables of different sorts: `sbT`/`meet_float` steps; `kres` from `KR`, every image is a variable, `ldT` trivial.
+3. A variable against a type (either side): `bind_propD`. `a` not in `ftv T`: `pkg_bind_propE` (needs `na T`, which `ldT` plus normalization gives only after `nfT`: call it on `T` when `na T = false`, else the leaf as is). `a` in `ftv T`: `pkg_bind_propE2` with the cut premise and `occ_ex a T = false`. The remaining `a` in `ftv T` with `occ_ex a T = true` is impossible by size (`bind_prop_occ`-style argument over `tsz`).
+4. Arrow: IH on the arguments, then on `apT s1` of the results; `PkgE_comp`. Consumes the invariants of the images: `pkg_apD_T` (fragment, atoms), `af_pull`, `ldT_ap`, `EvT_ap`, and the arrow `teqD` splitting (`teqD_Arrow` inverted).
+5. Record/Record: `unify_rD` on `nfR D R`/`nfR D R'`. Consumes `nf_ap_teqD` (the rows `teqD` at `DT` are `reqD` of the normal forms), `ld_nf` at `ps = nil`, `af_nf`, `psA_nf`, `pf_nf`.
+6. Group/Group: IH on the contents; `PkgE` unchanged.
+7. Anything else: `teqD` forbids it (`teqD_thead`).
+
+Cases of `unify_rD`:
+
+1. Row variable against a row: `bind_rowD`. `r` not in `frv R`: `pkg_bind_rowE`. `r` the tail of `R` behind absent entries: `pkg_bind_rowE2E`. `r` in a field behind cut entries: `pkg_bind_rowE3`. Same variable: `PkgE_id`.
+2. `Empty` against `Maybe`: swap.
+3. A row with a front entry: `row_head`, `rewrite_row` (present front: `pkg_rewriteUD` and a `PkgE` for a present entry, which is routine; absent front: `pkg_rewriteAD`, with the finding above), then `unify_tD` on the presences (`absent_clash` when the field unification fails and the front is absent), the fields, and `unify_rD` on the normal forms of the rests. Consumes the entry-count measure at an absent front, `rw_factsD`, `PkgD_comp`.
+
+Not started: the induction needs `ldR`/`ldT` pulled back to the rests `apR s1 (apR sp (apR s0 R1'))` (`ldT_ap` again) and the cut premise as `CutAll`.
+
+*Stage 7.8ae (investigation only; no proof or Rust change): the cut-all restriction of the typing relation.* The ruling is that a typing that cuts only one entry of a cycle is not a goat typing, and that the calculus must say so. Reading `typing` (`GoatDefs.v`) shows the restriction is not a local rule.
+
+- *A derivation has no cycle.* Types in `typing` are finite trees. `T_Spread` types `{...e1, l: e2}` from `e1 : {l^P: T | R}` and `e2 : T`, for any `P`; with `P = Bool` the field type `T` is free up to `teqD`, so the derivation breaks what W sees as a cycle by choosing `T` as a finite tree (for example the type of `x` with the absent entry spelled out at any field type). The cycle exists only in W's held equations (`p => f = value`) and in the unifier's occurs check, where an atom stands for a type that must contain itself. So "cuts only one entry" has no meaning in a single node of the derivation: it is a property of how the presences of several spread nodes, instantiated from one generalized scheme, relate.
+- *What a rule would have to say.* For a derivation `d`, take the graph whose nodes are the spread entries `l^P` of `d` with `P` a presence the derivation chose (a generalized presence variable instantiated to `Unit` or `Bool`) and whose edge `a -> b` says the field type of `a` contains, behind `b`'s entry, an occurrence of the type that `b`'s field was chosen equal to. Cut-all says: on every cycle of that graph (cycle in the sense of the equations, not of the finite trees) every node has `P = Bool`. The graph is defined by the equations `e2 : T` of the spread nodes read through the instantiation, so it needs the unifier's variables, which `typing` does not have; stating it in `typing` needs either an auxiliary relation `cuts d` over the derivation's instantiations, or a rule on `T_Let` (the place where a presence variable is generalized and its equations are decided: the checker's `decide_held`).
+- *Consequence for the plan.* Restricting `typing` makes soundness trivially closed (a subrelation), but completeness then has to prove that the conversion from `typing` to `ctyping` (7.8l item 4, which chooses the presence atoms) produces a `Sg` with `forall p, In p (occ_pres a T) -> sT Sg p = Bool` at every bind. That is exactly the premise of `pkg_bind_propE2` and `pkg_bind_rowE3`, so the restriction has to be stated as the *conjunction of that premise over all binds the run meets*, which is `CutAll`. A cleaner route is to put `cuts` on the `T_Let` rule as a condition on the instantiation of the generalized presence variables (decide them `Bool` exactly when the held equations of the let form a cycle through them), which is the checker's behavior and local to one rule.
+- *DECISION NEEDED (owner or architect).* Choose between (a) `cuts` as a side condition on `T_Let`/`T_Letrec` (my recommendation: local, matches `decide_held`, requires defining the held-equation graph of a let body in the declarative setting); (b) an auxiliary relation `cuts d` on derivations used only by statement A (not in `typing`, so the "calculus" is unchanged and `CutAll` is stated on `Sg` of the conversion); or (c) `CutAll Sg` as a named hypothesis of statement A. Rule (a) changes `GoatDefs.v`, so it needs the `proof-gate` and every rule consumer; I have not started it because the shape of the condition (what counts as the equations of a let) is a language-design decision, not a proof detail.
+
+*Ruling on 7.8ae and why it is not yet implemented.* The ruling is (a): at `T_Let`/`T_Letrec`, the equations are the presence-guarded field equalities of the spread nodes in the bound expression whose presence `p` is generalized at this let; equation `E1` points at `E2` when `E1`'s value type contains `E2`'s field variable outside absent entries; every `p` on a cycle is `Bool` (mirroring the checker's `cut_cycles`). Two obstacles stop a closed slice, and both need a decision before work starts.
+
+1. *The condition is about the derivation of the bound expression, not about its type.* The spread nodes, their presences and their field and value types are inside the derivation `typing D' G e1 T1`; a Prop derivation cannot be traversed to produce data. The rule needs either an output index on `typing` and `field_typing` (the set of equations of the derivation, threaded through all 25 rules, touching the 30 files that match on `T_Let`/`T_Letrec` and every inversion), or a parallel judgment that recomputes the equations (which can pair a derivation with equations computed from a different derivation of the same `(e, T)`, so it does not restrict the derivation it is meant to).
+2. *Soundness is not automatically closed.* A subrelation preserves progress and preservation only if it is closed under what their proofs do: substitution of types for atoms (`GoatSubst.v`, `GoatMeta.v`, the instantiation in `T_Var`, the group relabeling files). The cycle graph depends on the instantiation of the presences, so a type substitution that sends a presence on a cycle to `Unit` takes a restricted derivation out of the relation. Every such lemma then needs the side condition to be preserved (or shown irrelevant because it only constrains generalized presences, which a substitution of the context's atoms does not touch). That is provable for substitutions that fix the let's own generalized atoms, but it is a new obligation in each lemma, not a free consequence of restriction.
+
+*DECISION NEEDED (architect).* Confirm the cost (output index on `typing`, preservation of the condition through every substitution and renaming lemma), or choose a cheaper statement of the same rule, for example the condition on the *principal type* of the bound expression (decide `p` on a cycle of the unifier's equations, i.e. `cuts` as a property of `(e1, T1)` computed from W's result rather than from the derivation), which needs no index but ties the calculus to W. I did not start the change.
+
+*Decision on 7.8ae and the slice plan.* The architect confirmed the cost and chose the output-index route: defining the rule through W's principal type would make statement A circular (the rules would say what W says). Slices, each its own PR, 0 admits, differential 0:
+
+- *(i) Thread the equations through `typing`/`field_typing`, no side condition (pure refactor).* Add an output `E : list eqn` (one entry per spread node: the guarding presence, the field variable or type, the value type) to the mutual inductive in `GoatDefs.v`. The existing name `typing D G e T` must keep working for the 30 consumers, so it becomes `exists E, typing_e D G e T E`, with each constructor re-proved as a lemma under the old name, and every `induction`/`inversion` on `typing` moves to `typing_e` (the files that do: `GoatSound.v` (17 rule uses), `GoatSubst.v` (9), `GoatInferRen.v`, `GoatPhase4.v`, `GoatCompleteQAnyRen.v`/`QTyping.v`/`QAnyHead.v`/`Inst.v`/`Nf.v`, the `GoatGroup*` relabeling files, `GoatMeta.v`, `GoatMethods.v`, `GoatSpread.v`, `GoatRowKinds.v`, `GoatInferHeld.v`, `GoatHeldV.v`). Statement A and the closed theorems keep their statements. Estimate: 3 to 5 sessions, mostly mechanical; risk is the places that build a derivation by `eauto` and need the equations existentially.
+- *(ii) The side condition.* At `T_Let` and `T_Letrec`, the equations of the bound derivation whose guarding presence is generalized at this let (free in the bound type, not in the context) form a graph (`E1 -> E2` when `E1`'s value type contains `E2`'s field outside entries decided absent); every presence on a cycle is `Bool`. Then prove the condition preserved by every lemma soundness uses that moves a derivation: substitution of types for atoms, instantiation at `T_Var`, weakening of `D`, the relabeling and renaming files. Where a lemma is false for a substitution that sends a cycle presence to `Unit`, restrict it to substitutions that fix the let's own generalized atoms, and say so at the lemma. Estimate: 5 to 10 sessions; this is the slice that can fail, since a use of a type-substitution lemma that substitutes generalized atoms would need a different argument (for example proving the instance of a cut derivation is cut by the instance's own cycles).
+- *(iii) The conversion from `typing` yields the cut premise.* `ctyping`'s presence atoms (7.8l item 4) are chosen so that `forall p, In p (occ_pres a T) -> sT Sg p = Bool` and its row twin hold at every bind the run makes. Estimate: 3 to 5 sessions.
+- Then (4) the induction, 8 to 15 sessions by the size of 7.8n to 7.8ad.
+
+*Finding on starting (i): the equations index cannot carry the rule.* Before touching `GoatDefs.v` I wrote down what a derivation's equations would be, and the index does not give the checker's graph.
+
+- *Cofinite binders.* An output index `E` on a rule with a cofinite premise (`T_Abs`, `T_Let`, `T_Match`, ...) must be one list for all fresh `x`; `typing D G e T := exists E, typing_e ...` then cannot re-prove `T_Abs` from `forall x notin L, typing ...` (the witnesses may differ per `x`). That part is repairable (a renaming lemma shows the index does not depend on the term variable, so consumers move to `typing_e`), but it makes (i) a rewrite of every consumer, not a carried index.
+- *The checker's graph needs variables a derivation does not have.* In `T_Spread` the new field and the old field are the same type `T` by the rule, so `p => f = v` holds trivially in a derivation: the derivation has already chosen a finite `T` (the value's type with the absent entry spelled out up to `teqD`). A concrete presence `Unit` on a "cycle" makes the infinite type impossible, and a concrete `Bool` breaks it, so *both* entries chosen in a derivation are decided, and a presence generalized at the let (free in the bound type, not in the context) is by construction not on a cycle of finite types. The one-cut derivation of 7.8v (`p1 = Bool`, `p2 = Unit`) therefore passes any side condition of the form "every generalized presence on a cycle is `Bool`": `p2` is not generalized in it, it is fixed `Unit`. The condition that rejects it is not about cycles in the derivation but about *generality*: `p2 = Unit` is a less general instance than the checker's, which keeps `p2` open and cuts it.
+- *What would express it.* (1) Maximal absence: a derivation is a goat typing when no presence it fixes `Unit` could have been `Bool` in some derivation of the same program with the same types elsewhere. That quantifies over derivations and is not local. (2) Constraint-based declarative typing (HM(X) style): the rules generate the equations `p => f = v` over constraint variables and the typing is a solution that cuts every cycle of the generated graph; this is W's structure written as a relation, and is a calculus redesign, not a side condition. (3) State statement A against instances of the most general typing (principal-type completeness), which the architect ruled circular.
+- *DECISION NEEDED (architect and owner).* The index route is not enough; (1) or (2) is needed. I did not start (i): a refactor of 30 files that cannot express the rule would be wasted. I recommend (2) for the final theorem and keeping `typing` as is for T1/T2/T3, with statement A's hypothesis stated as a solution of the generated constraints.
+
+*Stage 7.8af (first slice of (4); `GoatCompleteUnifyE.v`).* `pkg_ldE_T`/`pkg_ldE_R`: `ldT`/`ldR` of the image `apT s T`/`apR s R` from `ldT`/`ldR` of `T`/`R` and the step's `PkgE` (through `ldT_ap`, reading the images of the old atoms off `PkgE`), and `PkgE_comp3` for three composed steps. These are the invariant transfers every case of the induction uses between its two recursive calls (the arrow's argument and result, the row's presence, field and rest). Closed, 0 admits. Remaining for (4): the measure and the case-by-case assembly above, the Var/Var and scalar leaves at `PkgE`, `af` and `EvT` of the images (`af_pull` is at plain `teq`; the `teqD` form is needed), and the absent-front composite.
+
+*Owner decision on 7.8ae and stage 7.8ag (`GoatCompleteCut.v`).* The owner chose option 3: statement A keeps today's `typing` and carries ONE named hypothesis, `CycleCutAll DT Sg`, for programs whose held equations form a cycle through optional entries. It is stated at every binding (`forall a T, a in ftv T -> teqD (sT Sg a) (apT Sg T) -> every p in occ_pres a T is Bool under Sg`, and the row twin through `rocc_pres_row`), so the cut of an entry shared by two cycles, possibly across lets, is a cut of every cycle through it; this is the cross-let case the joint-cut W cannot see in one binding and the checker can. `pkg_bind_propE2_cut`, `pkg_bind_rowE3_cut` and `pkg_bind_rowE2E_cut` replace the local cut premise of the binding leaves by it. It is a permanent hypothesis of statement A by the owner's decision; it is documented in `proofs/README.md` under "Statement A's named hypotheses" and is not an axiom (`check-assumptions` is unchanged). Options 1, 2 and the index route are not pursued.
+
+*Stage 7.8ah (second slice of (4); `GoatCompleteLeafE.v`).* The variable leaves of `unify_tD` at `PkgE` and `teqD DT`: `PkgE_sbT_var` (a variable bound to a variable that is at least as fine; images are variables, `kres` is the sort order), `PkgE_float` (a variable the old substitution sends to `Float`, bound to `Float`; every sort is satisfied by `Float`), and `PkgE_meet` (`meet_float` as two `PkgE_float` steps, with `lit_quot_floatD`, the `teqD` form of the fact that a `Literal` and a `Quot` type that are one type are `Float`). Equal variables and equal scalars are `PkgE_id`. Closed, 0 admits. Remaining for (4): the `teqD` form of `af_pull`, `EvT` of the images, the measure and case assembly, the absent-front composite.
+
+**What remains of 7.8, after 7.8ad.** (4) the induction above, with the absent-front arm's direct `ldT` argument and the statement-level decision on `CutAll`; then everything under "after 7.8o". The checker follow-up for the row cut stands.
+
 **What remains of 7.8, after 7.8q.** The checker question is closed (7.8q); everything under "after 7.8o" stands, with the completeness side of 7.8q's W change listed in 7.8q's status below.
 
 **What remains of 7.8, after 7.8p.** The owner's answer on the three refused pairs, with the checker change if it is to accept them; then everything under "after 7.8o". (Answered in 7.8q.)
@@ -3134,6 +3227,129 @@ unifier's completeness beside the environment-reading one.
 If the spike's result or the cost is bad, ADR 0037's amendment records that
 completeness holds on the plain fragment (statement A) and is measured, not
 proved, for recursive types, as decision 6 accepts. That is owner question 1.
+
+### 6.1 Stage 7.12: the recursive-type refusals of #606
+
+Measured on `origin/main` at 63fe69f1 (`make -C proofs -j1 ci`, then the driver on
+`_differential/corpus.tsv`, 51,736 lines): 5,801 recursive-type programs (modes
+`R` and `K`), 5,786 compared with 0 mismatches, **15 refused**. #606's table counted 11
+when it was written; the corpus has grown and the refusals have moved, so this
+section restates them by cause. Line numbers are lines of that `corpus.tsv`.
+
+| Class | Lines | Count | What W does today |
+| --- | --- | --- | --- |
+| Row knot (`K`): a method `program(self) do {...self, x: ...} done` in a record that also calls it, or a function applied to a record holding itself | 10, 22, 476, 507, 508, 557, 560, 561, 569, 570, 571, 584, 587 | 13 | `unify_kr` refuses a row variable that occurs in the other row (`occR`), so the type that `self` needs (a record whose method returns that record) is never built |
+| A group's payload meets its letrec slot through the plain `unify_t` (`R`) | 86, 87 | 2 | `f = program(xs) do match xs do Next(n) then f(n) done done` needs the slot variable bound to `mu m. Next(m)`; `unify_t` has no knot, and the group arm of `unify_tD` hands its payload to `unify_t` for the same reason (section 6, residuals) |
+
+The issue's 11 programs are not re-identified one for one: its numbering predates the
+corpus's growth, and the driver reports only that a program is refused, not why. The
+causes below come from reading the programs and the unifier, and steps 3 to 5
+are the issue's three changes, unmeasured until step 2 lets the row-knot programs
+reach `coerce_dec` (the issue's own prototype found the row knot alone changes no
+compared count, because `coerce_dec` then refuses a difference below a record with
+an open row).
+
+**Order.**
+
+1. *Slot knots (done).* A letrec member whose parameter meets its slot one
+   unrolling away (lines 86 and 87 of the baseline, and one more row-knot
+   program) is taken to the slot's type by `unify_mem_par` (`GoatInferW.v`):
+   the coercions from the slot's parameter to the member's are written at each
+   use of the parameter (`param_co`, `GoatCoParam.v`), so `erase` is unchanged
+   and the owner's weaker-`erase` change (3a) is not needed here. What makes
+   it sound is one rule change: `is_gen_value` holds of `unfold v` for a value
+   `v`, as it does of `fold v`, so `typing_subst` may put `unfold y` for the
+   parameter. The rules then generalize a `let` whose binding is an `unfold`
+   of a value; only elaborated terms contain one. Counts: refused 15 before,
+   12 after; compared 5,786 before, 5,789 after; 0 mismatches.
+2. *Row knot in `unify_kr` (design; not yet implemented).* The case is
+   `unify_kr (row_Var r) R2` with `occR r R2`, which `bind_row_core` refuses.
+   It reduces to the type knot `bind_k` already proves, with no row binder in
+   the calculus (`mu` binds a type): when every mention of `r` in `R2 = (l: T | r2)`
+   is the tail of one record prefix `S` (a method's `self` and the record
+   `{...self, x: e}` it returns share their prefix), pick a fresh type variable
+   `a` and bind
+   - `a := knot a {S | l: T[{S | r} := a] | r2}`, through `bind_k` (so its guard
+     and sort checks apply), and
+   - `r := (l: T[{S | r} := a] | r2)`.
+   Then `s r` is `(l: T'[K] | r2)` and `s R2` is `(l: T'[unroll K] | r2)` for
+   `K = s a`, which `unroll_row 1` relates, so `unify_k_sound` keeps its
+   statement. What the proof adds beyond `bind_k_sound` is the row half of
+   `bind_row_fin` (the sort pushed onto the fields' type variables, the kind
+   and `lacks` of `r` carried to `r2`, `OkS` for a row image that holds a knot),
+   and the guard invariants of `GoatInferGuard.v` for it; I estimate 600 to 900
+   lines. A prefix that differs between mentions, or a mention as the tail
+   itself, stays refused (an infinite row, not a regular one). Whether the
+   presence-carrying rows (`row_Maybe`) that `{...self, ...}` produces keep a
+   common prefix is the open point; it is checkable on the corpus by printing
+   the two rows at the refusal, which needs the refusal reasons the driver
+   lacks today.
+3. *Deep coercion (change 1 of the issue).* Three designs, in the order I would
+   try them.
+   - A *parameter* below an arrow needs no weaker `erase`: `param_co` (step 1,
+     done) writes the coercion at each use of the parameter, and `unfold y` is a
+     syntactic value (`is_gen_value`), so `typing_subst` applies.
+   - A *record field* does not have that escape. The value to coerce is an
+     arbitrary term `e : {l: T | r}` wanted at `{l: T' | r}`, not a variable the
+     body mentions, and the only term of the wanted type that can be built from
+     `e` is `{...e, l: coerce (e.l)}` (a spread handles the unknown tail `r`).
+     Its `erase` is `{...e, l: e.l}`, not `e`. So this case needs (a) below.
+   - (a) *Write the spread in W, relate through a weaker `erase`.* Analysed in
+     detail; it does not work as a pure change to `erase`. The wrapper
+     `let x = e in {...x, l: C(x.l)}` can be recognized by `erase` (its
+     coercion `C` is nonempty, so no source term matches). But as it evaluates
+     it passes through terms that no `erase` clause can map back to `e`:
+     after `C` has stepped away, `{...v, l: w}` is a spread that a source
+     program can also write, so `erase` must keep it, and the simulation
+     `erase e'` equals the source term at every step fails. The relation
+     between an elaborated and a source term would have to become a
+     bisimulation up to the wrapper rather than the function `erase`, which
+     changes `erase_step`, `erase_traps`, `erase_converse` and every
+     theorem built on them (the T3 corollaries, `GoatDen*`).
+   - (b) is therefore the route: a term form that erases to its argument and
+     whose single step does the rebuilding, so `erase` stays a function and
+     every step of it is a stutter. Cost, measured by grep: `e_unfold` and the
+     term induction scheme occur in 35 proof files; the new form needs a deep
+     coercion descriptor (record field, function argument and result, fold,
+     unfold) with a typing relation `dchain`, a step relation, progress and
+     preservation cases, and an `erase` clause. Estimate 2,000 to 3,000 lines,
+     and it touches `goat.ott` (so `Goat_ott.v` is regenerated), `GoatMeta`,
+     `GoatSound`, `GoatClose`, `GoatElab*`, `GoatDen*` and the statement A
+     `GoatComplete*` files that case on terms. It should be done by one
+     owner of those files at a time.
+   - (c) *A different knot placement* (bind the variable to the unrolled side so
+     no coercion arises). Cheapest if it works, but a variable can meet two
+     different unrollings in one run, so it is not complete; kept only as an
+     optimisation of (a).
+4. *Two mus for one regular tree (`step(ball).x`).* A coinductive equality in
+   `unify_k` with assumed pairs. Its spec must be stronger than `unroll_eq`
+   (no finite `n` relates the two mus), so `unify_k_sound` ends in a new
+   `bisim` relation and `coerce_typing` takes `bisim` where it takes `unroll_eq`.
+   `bisim` is also what statement B's `T_Fold`-through-`T_Obj` equations need.
+5. *A fold around a lambda (change 3 of the issue).* `fn_group` asks each member
+   to be `e_abs`. Admitting `e_fold (e_abs _)` changes `fn_group` (GoatDefs.v),
+   the letrec step rule, `GoatCompleteGrp*` and the checker's own
+   elaboration. Do it last, and only if a program still needs it after step 4.
+
+**Sequencing (owner and coordinator decision, 2026-12-05).** Steps 2 (row knot)
+and 4 (bisim conversion) move no compared count without step 3, and step 3
+needs the new term form of 3(b), a 2,000 to 3,000 line constructor addition
+across about 35 proof files. It is deferred until statement A's induction has
+landed, then runs as one exclusive slice, because it cannot share the
+`GoatComplete*` files with that work. Steps 2 and 4 follow it.
+
+**Rules that change.** None of steps 1, 2, 3(a), 4 changes which programs the
+typing rules accept; they change W and its spec. Step 3(b) and step 5 change the
+rules and say so in their PRs.
+
+**Skip counts.** Refused: 15 before any step; each step's PR states the count
+it leaves (target 0). Nothing moved in the PR that adds this section.
+
+**DECISION NEEDED (owner).** Step 3: (a) weakens "`erase e'` is `e`" to "equal up
+to eta of a coercion lambda", which is the statement the elaboration theorem and
+the source-program reading of T3 rest on. I recommend (a), because it leaves the
+rules and every completeness proof alone, but the weaker statement is a change to
+what the headline theorem says about elaboration, so it is the owner's call.
 
 ## 7. The nightly fuzz differential
 

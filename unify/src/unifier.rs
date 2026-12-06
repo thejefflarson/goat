@@ -1562,6 +1562,69 @@ impl Unifier {
         }
     }
 
+    /// `x` would sit inside the row it is bound to. Decide absent every entry
+    /// on a path from the row to `x` whose presence is undecided and whose rest
+    /// lacks its label; returns whether any was.
+    fn cut_row_cycle(&mut self, x: TypeVar, row: &Row, span: Span) -> bool {
+        let mut cuts = Vec::new();
+        self.row_cuts(x, &self.resolve_row(row), &mut cuts);
+        let cut = !cuts.is_empty();
+        for (pres, label) in cuts {
+            self.forced_absent.push(ForcedAbsent {
+                label,
+                span,
+                why: Forced::Cycle,
+            });
+            self.store.bind_ty(pres, Rc::new(ABSENT));
+        }
+        cut
+    }
+
+    fn row_cuts(&self, x: TypeVar, row: &Row, out: &mut Vec<(TypeVar, String)>) {
+        let mut row = row;
+        loop {
+            match row {
+                Row::Empty | Row::Var(_) => return,
+                Row::Extend { field, rest, .. } => {
+                    self.ty_cuts(x, field, out);
+                    row = rest;
+                }
+                Row::Maybe {
+                    pres,
+                    label,
+                    field,
+                    rest,
+                    ..
+                } => {
+                    match self.resolve(&Ty::Var(*pres)) {
+                        Ty::Var(root) => {
+                            if self.occurs_deep(x, field) && self.row_lacks(rest, label) {
+                                out.push((root, label.clone()));
+                            }
+                            self.ty_cuts(x, field, out);
+                        }
+                        settled if settled != ABSENT => self.ty_cuts(x, field, out),
+                        _ => {}
+                    }
+                    row = rest;
+                }
+            }
+        }
+    }
+
+    fn ty_cuts(&self, x: TypeVar, ty: &Ty, out: &mut Vec<(TypeVar, String)>) {
+        match ty {
+            Ty::Func(args, ret) => {
+                for t in args.iter().chain([&**ret]) {
+                    self.ty_cuts(x, t, out);
+                }
+            }
+            Ty::Record(row) | Ty::Variant(row) => self.row_cuts(x, row, out),
+            Ty::Rec(_, body) => self.ty_cuts(x, body, out),
+            _ => {}
+        }
+    }
+
     pub fn unify_row(&mut self, a: &Row, b: &Row, span: Span, kind: RowKind) {
         match self.peel(a) {
             Peel::Done => {}
@@ -1609,6 +1672,8 @@ impl Unifier {
                         return;
                     }
                     rec
+                } else if self.cut_row_cycle(*x, other, span) && !self.occurs_row_deep(*x, other) {
+                    other.clone()
                 } else {
                     self.raise(span, UnifyFailure::RowCycle(kind));
                     return;

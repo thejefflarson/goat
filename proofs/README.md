@@ -176,7 +176,14 @@ preservation) is B3 (#71).
 | `GoatListExample.v` | List patterns, worked (phase 8, stage 8): a `match` of list arms, a destructuring from a value that is not a literal, one from a literal and a function with a pattern parameter each parse, and T1 applies. |
 | `GoatGapExample.v` | The gaps phase 8 closes, worked: a record pattern as a parameter and a `match` of `true` and `false` with no `else` denote the terms lowering builds, and T1 applies to a program that has each; a match on literals that needs an `else` and a tag payload that names no type are `Reject`. |
 | `GoatAssumptions.v` | `make check-assumptions` fails unless T1, T2, T3, `progress`, `preservation`, `soundness`, `infer_closed_sound`, `infer_closed_host_sound`, `infer_closed_host_not_stuck`, `erase_step`, `erase_traps`, `coerce_typing`, `infer_elab_sound`, `unroll_eqb_sound`, `erase_converse`, `erase_converse_multistep`, `knot_unrolls`, `unify_k_sound`, `coerce_dec_sound`, `unify_co_sound`, `infer_guarded`, `lex_concat`, `step_longest`, `word_boundary`, `parse_text_denotes`, `edits_preserve_tokens` and `edits_preserve_parse` print "Closed under the global context", and `parse_text_denotes_xid` rests on exactly the two Unicode parameters. |
+| `GoatCompleteCut.v` | Stage 7.8ag. `CycleCutAll DT Sg`, the one named hypothesis of statement A about cycles through optional entries (see "Statement A's named hypotheses" below), and the wrappers `pkg_bind_propE2_cut`, `pkg_bind_rowE3_cut`, `pkg_bind_rowE2E_cut` that read the premise of the binding leaves off it. |
 | `_CoqProject`, `Makefile` | Build. |
+
+## Statement A's named hypotheses
+
+Statement A (completeness of the inference algorithm W for `typing`) carries one named hypothesis beyond the program being typable.
+
+**`CycleCutAll DT Sg` (`GoatCompleteCut.v`).** In plain words: some programs build a record that would have to contain itself unless an optional field is absent, for example `t = {...s, next: x}` followed by using `x` as something that holds `s`. A typing may settle such a cycle by making only some of the optional fields on it absent. The language rules (the owner's ruling of 2026-12-05, "both absent") say every optional field on the cycle is absent, and the checker and W both do that, so a typing that cuts only part of a cycle is a valid `typing` that the checker refuses. `CycleCutAll` says the substitution a derivation yields cuts every optional field on every cycle: for each variable it makes equal to a type it occurs in, every presence variable on a path to the occurrence is `Bool`, for type variables and for row variables. It also covers cycles that share an entry across lets, since it is stated at every binding. A program with no such cycle satisfies it with nothing to check. It is a hypothesis, not an axiom: `make check-assumptions` is unaffected. The plan (`docs/design/phase7-proof-plan.md`, stages 7.8ae and 7.8ag) records why the typing relation itself cannot say it.
 
 ## Phase 1: Unit, strings, `if`, and the operators on Int, Float, String, Bool (ADR 0037)
 
@@ -585,6 +592,8 @@ restrict unifies with `{l : a | r}` and returns `{r}`. `infer_sound`,
 differential test compares spread and restrict programs (`differential/README.md`).
 The calculus's syntactic `l # R` holds of a closed row alone; phase 7 stage 7.3b
 extends the algorithm with lacks facts on row variables.
+
+A type that would contain itself through entries that can go absent has every such entry on the cycle cut (owner ruling 2026-12-05). The checker cuts the union of all cycles its held equations close at generalization; W cuts per `let`, so the two agree except across lets on cycles that share an entry, which statement A names as an exception (`docs/design/phase7-proof-plan.md`, stage 7.8ai).
 
 What waits, each its own ticket: the typeset `goat.ott`. The parser fragment now reads spread and rest patterns (the
 section on the parser claim says how).
