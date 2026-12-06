@@ -31,38 +31,11 @@ case "$arch" in
   *) echo "unknown architecture $arch" >&2; exit 2 ;;
 esac
 
-# Mirrors SOURCES in wamr/build.rs, with this directory's platform in place of
-# the posix one.
-sources=(
-  iwasm/common/wasm_application.c
-  iwasm/common/wasm_blocking_op.c
-  iwasm/common/wasm_c_api.c
-  iwasm/common/wasm_exec_env.c
-  iwasm/common/wasm_loader_common.c
-  iwasm/common/wasm_memory.c
-  iwasm/common/wasm_native.c
-  iwasm/common/wasm_runtime_common.c
-  iwasm/common/wasm_shared_memory.c
-  iwasm/common/arch/invokeNative_general.c
-  iwasm/interpreter/wasm_loader.c
-  iwasm/interpreter/wasm_runtime.c
-  iwasm/interpreter/wasm_interp_fast.c
-  shared/mem-alloc/ems/ems_alloc.c
-  shared/mem-alloc/ems/ems_gc.c
-  shared/mem-alloc/ems/ems_hmu.c
-  shared/mem-alloc/ems/ems_kfc.c
-  shared/mem-alloc/mem_alloc.c
-  shared/utils/bh_assert.c
-  shared/utils/bh_bitmap.c
-  shared/utils/bh_common.c
-  shared/utils/bh_hashmap.c
-  shared/utils/bh_leb128.c
-  shared/utils/bh_list.c
-  shared/utils/bh_log.c
-  shared/utils/bh_queue.c
-  shared/utils/bh_vector.c
-  shared/utils/runtime_timer.c
-)
+# The interpreter sources, relative to core/ and shared with firmware/rp2040.
+# They mirror SOURCES in wamr/build.rs, with this directory's platform in place
+# of the posix one.
+sources=()
+while read -r source; do sources+=("$source"); done < "$here/wamr-sources.txt"
 
 # WAMR_BUILD_TAIL_CALL and WAMR_BUILD_BULK_MEMORY default to the floor; the CI
 # negative check sets one to 0 and expects floor.c to reject the build.

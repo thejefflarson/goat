@@ -3491,7 +3491,11 @@ impl Inferer {
         let (kept, free): (Vec<Held>, Vec<Held>) =
             held.into_iter().partition(|h| self.env_mentions(h.pres));
         self.u.held = kept;
+        self.cut_cycles(&free);
         for h in free {
+            if self.u.resolve(&Ty::Var(h.pres)) == ABSENT {
+                continue;
+            }
             if self.must_be_absent(&h) {
                 self.decide_absent(&h);
             } else {
@@ -3499,6 +3503,122 @@ impl Inferer {
             }
         }
         self.sweep_held();
+    }
+
+    /// Decide absent every entry that lies on a cycle the `free` equations
+    /// would close together, before any is applied, so the cut does not depend
+    /// on the order they were held. An equation `p => f = value` points at each
+    /// equation whose field variable its value reaches; the entries to cut are
+    /// the ones whose equations can reach themselves.
+    fn cut_cycles(&mut self, free: &[Held]) {
+        let mut by_field: BTreeMap<TypeVar, Vec<usize>> = BTreeMap::new();
+        for (at, h) in free.iter().enumerate() {
+            if let Ty::Var(field) = self.u.resolve(&h.field)
+                && self.root_pres(h.pres).is_some()
+            {
+                by_field.entry(field).or_default().push(at);
+            }
+        }
+        if by_field.is_empty() {
+            return;
+        }
+        let mut edges: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+        for &at in by_field.values().flatten() {
+            let mut reached = BTreeSet::new();
+            self.reached_fields(&self.u.resolve(&free[at].value), &by_field, &mut reached);
+            edges.insert(at, reached);
+        }
+        loop {
+            let targets: BTreeSet<usize> = edges.values().flatten().copied().collect();
+            let before = edges.len();
+            edges.retain(|at, out| !out.is_empty() && targets.contains(at));
+            for out in edges.values_mut() {
+                out.retain(|to| targets.contains(to));
+            }
+            if edges.len() == before {
+                break;
+            }
+            let alive: BTreeSet<usize> = edges.keys().copied().collect();
+            for out in edges.values_mut() {
+                out.retain(|to| alive.contains(to));
+            }
+        }
+        let cyclic: Vec<usize> = edges
+            .keys()
+            .copied()
+            .filter(|&at| Self::reaches(&edges, at, at))
+            .collect();
+        for at in cyclic {
+            let h = &free[at];
+            if self.u.resolve(&Ty::Var(h.pres)) == ABSENT || !self.u.row_lacks(&h.rest, &h.label) {
+                continue;
+            }
+            self.decide_absent(h);
+        }
+    }
+
+    fn reaches(edges: &BTreeMap<usize, BTreeSet<usize>>, from: usize, to: usize) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![from];
+        while let Some(at) = stack.pop() {
+            for &next in edges.get(&at).into_iter().flatten() {
+                if next == to {
+                    return true;
+                }
+                if seen.insert(next) {
+                    stack.push(next);
+                }
+            }
+        }
+        false
+    }
+
+    /// The equations whose field variable `ty` mentions, outside the entries
+    /// settled absent.
+    fn reached_fields(
+        &self,
+        ty: &Ty,
+        by_field: &BTreeMap<TypeVar, Vec<usize>>,
+        out: &mut BTreeSet<usize>,
+    ) {
+        match ty {
+            Ty::Var(v) => out.extend(by_field.get(v).into_iter().flatten()),
+            Ty::Func(args, ret) => {
+                for t in args.iter().chain([&**ret]) {
+                    self.reached_fields(t, by_field, out);
+                }
+            }
+            Ty::Record(row) | Ty::Variant(row) => {
+                let mut row = row;
+                loop {
+                    match row {
+                        Row::Empty | Row::Var(_) => return,
+                        Row::Extend { field, rest, .. } => {
+                            self.reached_fields(field, by_field, out);
+                            row = rest;
+                        }
+                        Row::Maybe {
+                            pres, field, rest, ..
+                        } => {
+                            if self.u.resolve(&Ty::Var(*pres)) != ABSENT {
+                                self.reached_fields(field, by_field, out);
+                            }
+                            row = rest;
+                        }
+                    }
+                }
+            }
+            Ty::Rec(_, body) => self.reached_fields(body, by_field, out),
+            _ => {}
+        }
+    }
+
+    /// The variable `pres` stands for, if it is still undecided.
+    fn root_pres(&self, pres: TypeVar) -> Option<TypeVar> {
+        match self.u.resolve(&Ty::Var(pres)) {
+            Ty::Var(root) => Some(root),
+            _ => None,
+        }
     }
 
     /// An entry whose field would have to be a type that holds the entry

@@ -22,6 +22,9 @@
 //! - `goat fmt [--check] FILE...`  lay each file out in the one house style
 //!   (ADR 0041), rewriting it in place; with `--check`, change nothing and
 //!   fail if a file is not already formatted.
+//! - `goat wit FILE.wit [--world NAME]`  print the `foreign` declarations for what
+//!   a host's WIT world imports; what cannot cross the boundary yet is listed on
+//!   stderr.
 //!
 //! `build` and `run` take `--target desktop|embedded` (default `desktop`):
 //! `embedded` makes an `Int` an `i32` and a `Float` an `f32`; with it,
@@ -105,9 +108,25 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             run_program(&wasm, &source, parse_out_flag(&args[3..]), timeout)
         }
         Some("fmt") => format_files(&args[2..]),
+        Some("wit") => {
+            let file = args
+                .get(2)
+                .ok_or("usage: goat wit FILE.wit [--world NAME]")?;
+            let world = args[3..]
+                .windows(2)
+                .find(|w| w[0] == "--world")
+                .map(|w| w[1].as_str());
+            let generated = goat_wit::foreign_declarations(&read(file)?, world)
+                .map_err(|e| format!("{file}: {e}"))?;
+            print!("{}", generated.source);
+            for skipped in &generated.unmapped {
+                eprintln!("goat: skipped {}: {}", skipped.path, skipped.reason);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         _ => {
             eprintln!(
-                "usage: goat <check|build|run|fmt> [--native] FILE [-o OUT] [--target desktop|embedded] [--board c6|c3|rp2040] [--timeout MS]"
+                "usage: goat <check|build|run|fmt|wit> [--native] FILE [-o OUT] [--target desktop|embedded] [--board c6|c3|rp2040] [--timeout MS]"
             );
             Ok(ExitCode::FAILURE)
         }
