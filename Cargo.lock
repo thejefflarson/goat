@@ -709,6 +709,7 @@ dependencies = [
  "goat_parser",
  "goat_wamr",
  "goat_wasm",
+ "goat_wit",
  "tempfile",
  "wasm-encoder",
  "wasmtime",
@@ -798,6 +799,15 @@ dependencies = [
  "goat_canvas",
  "goat_checker",
  "goat_parser",
+]
+
+[[package]]
+name = "goat_wit"
+version = "0.1.0"
+dependencies = [
+ "goat_checker",
+ "goat_parser",
+ "wit-parser",
 ]
 
 [[package]]

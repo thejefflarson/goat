@@ -634,3 +634,23 @@ fn fmt_without_a_file_says_how_to_use_it() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("usage: goat fmt"));
 }
+
+#[test]
+fn wit_prints_the_foreign_declarations_of_a_world() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("host.wit");
+    fs::write(
+        &path,
+        "package a:b;\nworld host {\n  import beep: func(times: f64);\n  import blob: func(bytes: list<u8>);\n}\n",
+    )
+    .unwrap();
+    let out = goat(&["wit", path.to_str().unwrap()]);
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("beep = foreign \"host\" \"beep\" (Number) -> Unit"),
+        "{stdout}"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("skipped blob"), "{stderr}");
+}

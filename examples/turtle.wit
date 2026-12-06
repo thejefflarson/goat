@@ -1,0 +1,17 @@
+// A host's WIT. `goat wit examples/turtle.wit` prints the foreign
+// declarations for what the world imports.
+package goat:turtle;
+
+interface turtle {
+    forward: func(distance: f64);
+    back: func(distance: f64);
+    left: func(degrees: f64);
+    right: func(degrees: f64);
+    pen-up: func();
+    pen-down: func();
+    color: func(name: string);
+}
+
+world host {
+    import turtle;
+}

@@ -674,6 +674,7 @@ Fixpoint is_gen_value (e : exp) {struct e} : bool :=
   | e_letrec fs e2 => is_gen_fields fs && is_gen_value e2
   | e_tofloat e1 => is_gen_value e1
   | e_fold e1 => is_gen_value e1
+  | e_unfold e1 => is_gen_value e1
   | e_con _ _ e1 => is_gen_value e1
   | e_spread e1 _ e2 => is_gen_value e1 && is_gen_value e2
   | _ => false

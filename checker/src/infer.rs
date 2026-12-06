@@ -3498,14 +3498,29 @@ impl Inferer {
         let (kept, free): (Vec<Held>, Vec<Held>) =
             held.into_iter().partition(|h| self.env_mentions(h.pres));
         self.u.held = kept;
+        let spans: BTreeMap<TypeVar, Span> = free
+            .iter()
+            .filter_map(|h| Some((self.root_pres(h.pres)?, h.span)))
+            .collect();
         for h in free {
+            if self.u.resolve(&Ty::Var(h.pres)) == ABSENT {
+                continue;
+            }
             if self.must_be_absent(&h) {
-                self.decide_absent(&h);
+                self.decide_cycle_absent(&h, &spans);
             } else {
                 self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied);
             }
         }
         self.sweep_held();
+    }
+
+    /// The variable `pres` stands for, if it is still undecided.
+    fn root_pres(&self, pres: TypeVar) -> Option<TypeVar> {
+        match self.u.resolve(&Ty::Var(pres)) {
+            Ty::Var(root) => Some(root),
+            _ => None,
+        }
     }
 
     /// An entry whose field would have to be a type that holds the entry
@@ -3518,13 +3533,83 @@ impl Inferer {
         self.u.occurs_deep(field, &h.value) && self.u.row_lacks(&h.rest, &h.label)
     }
 
-    fn decide_absent(&mut self, h: &Held) {
-        self.u.forced_absent.push(ForcedAbsent {
-            label: h.label.clone(),
-            span: h.span,
-            why: Forced::Cycle,
-        });
-        self.u.store.bind_ty(h.pres, Rc::new(ABSENT));
+    /// `h` closes a cycle: its field would have to hold itself. Every entry on
+    /// the cycle that nobody else owns and that may go absent is decided
+    /// absent, not just `h`'s, so the verdict does not depend on which of the
+    /// entries came first.
+    fn decide_cycle_absent(&mut self, h: &Held, spans: &BTreeMap<TypeVar, Span>) {
+        let Ty::Var(field) = self.u.resolve(&h.field) else {
+            return;
+        };
+        let mut entries = Vec::new();
+        self.cycle_entries(field, &self.u.resolve(&h.value), &mut entries);
+        let mut cut = vec![(h.pres, h.label.clone(), h.span)];
+        for (pres, label, rest) in entries {
+            if let Some(&span) = spans.get(&pres)
+                && self.u.row_lacks(&rest, &label)
+            {
+                cut.push((pres, label, span));
+            }
+        }
+        for (pres, label, span) in cut {
+            if self.u.resolve(&Ty::Var(pres)) == ABSENT {
+                continue;
+            }
+            self.u.forced_absent.push(ForcedAbsent {
+                label,
+                span,
+                why: Forced::Cycle,
+            });
+            self.u.store.bind_ty(pres, Rc::new(ABSENT));
+        }
+    }
+
+    /// Whether `ty` reaches `target` outside the entries settled absent,
+    /// collecting the undecided entries on the way there.
+    fn cycle_entries(
+        &self,
+        target: TypeVar,
+        ty: &Ty,
+        out: &mut Vec<(TypeVar, String, Row)>,
+    ) -> bool {
+        match ty {
+            Ty::Var(v) => *v == target,
+            Ty::Func(args, ret) => args
+                .iter()
+                .chain([&**ret])
+                .fold(false, |hit, t| self.cycle_entries(target, t, out) | hit),
+            Ty::Record(row) | Ty::Variant(row) => {
+                let mut hit = false;
+                let mut row = row;
+                loop {
+                    match row {
+                        Row::Empty | Row::Var(_) => return hit,
+                        Row::Extend { field, rest, .. } => {
+                            hit |= self.cycle_entries(target, field, out);
+                            row = rest;
+                        }
+                        Row::Maybe {
+                            pres,
+                            label,
+                            field,
+                            rest,
+                            ..
+                        } => {
+                            let settled = self.u.resolve(&Ty::Var(*pres));
+                            if settled != ABSENT && self.cycle_entries(target, field, out) {
+                                hit = true;
+                                if let Ty::Var(root) = settled {
+                                    out.push((root, label.clone(), (**rest).clone()));
+                                }
+                            }
+                            row = rest;
+                        }
+                    }
+                }
+            }
+            Ty::Rec(_, body) => self.cycle_entries(target, body, out),
+            _ => false,
+        }
     }
 
     /// `record` minus `labels`: the record must have each, and the result is
