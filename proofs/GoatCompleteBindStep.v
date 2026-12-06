@@ -361,4 +361,81 @@ Proof.
   exact (teqD_Bool_inv _ _ H).
 Qed.
 
+Lemma bind_sub_pf_at_R : forall n a T R0, pf T -> atT n T -> prf R0 -> atR n R0 ->
+  prf (apR (sbT a T) R0) /\ atR n (apR (sbT a T) R0).
+Proof.
+  intros n a T R0 HT AT H0 A0. split.
+  - refine (proj2 (pf_ap (sbT a T) _ _) R0 H0).
+    + intros x. change (pf (if Atom.eq_dec x a then T else typ_Var x)). destruct (Atom.eq_dec x a); [ exact HT | exact I ].
+    + intros q. exists q. reflexivity.
+  - apply atR_ap.
+    + intros x Hx. change (atT n (if Atom.eq_dec x a then T else typ_Var x)).
+      destruct (Atom.eq_dec x a); [ exact AT | (split; intros y Hy; cbn in Hy; [ apply AtomSetFacts.singleton_iff in Hy; subst y; exact (proj1 A0 x Hx) | fsetdec ]) ].
+    + intros q Hq. change (atR n (row_Var q)). split; intros y Hy; cbn in Hy; [ fsetdec | apply AtomSetFacts.singleton_iff in Hy; subst y; exact (proj2 A0 q Hq) ].
+Qed.
+
+Lemma step_agree_R : forall n n' rho a T R0,
+  RenN n n' rho -> sT rho a = typ_Var a -> old n a -> atR n R0 ->
+  apR (scomp (sbT a (apT rho T)) rho) R0 = apR rho (apR (sbT a T) R0).
+Proof.
+  intros n n' rho a T R0 (Hl & Rt & Rr) Hra Ha A0.
+  symmetry. refine (proj2 (ap_agree (scomp (sbT a (apT rho T)) rho) rho (sbT a T)) R0 _ _).
+  - intros x Hx. change (apT (sbT a (apT rho T)) (sT rho x) = apT rho (if Atom.eq_dec x a then T else typ_Var x)).
+    destruct (Atom.eq_dec x a) as [->|Hne].
+    + rewrite Hra. destruct (Atom.eq_dec a a) as [_|Hn]; [ | exfalso; apply Hn; reflexivity ].
+      change (sT (sbT a (apT rho T)) a = apT rho T). cbn [sT sbT].
+      destruct (Atom.eq_dec a a) as [_|Hn]; [ reflexivity | exfalso; apply Hn; reflexivity ].
+    + change (apT (sbT a (apT rho T)) (sT rho x) = sT rho x).
+      exact (s_other_T n n' rho a T x (conj Hl (conj Rt Rr)) Ha (proj1 A0 x Hx) Hne).
+  - intros q Hq. destruct (Rr q (proj2 A0 q Hq)) as (q' & Eq' & _).
+    change (sR (scomp (sbT a (apT rho T)) rho) q = apR rho (row_Var q)).
+    change (apR (sbT a (apT rho T)) (sR rho q) = sR rho q). rewrite Eq'. reflexivity.
+Qed.
+
+Lemma bind_sub_notin_R : forall a T R0, a `notin` ftv_typ T -> a `notin` ftv_row (apR (sbT a T) R0).
+Proof.
+  intros a T R0 Hna Hin. unfold apR in Hin.
+  destruct (proj2 ftv_ap_mut _ _ _ _ Hin) as [[b [Hb Hab]]|[q [_ Hab]]].
+  - change (a `in` ftv_typ (if Atom.eq_dec b a then T else typ_Var b)) in Hab.
+    destruct (Atom.eq_dec b a) as [->|Hne]; [ exact (Hna Hab) | ].
+    cbn [ftv_typ] in Hab. apply AtomSetFacts.singleton_iff in Hab. exact (Hne Hab).
+  - change (a `in` ftv_row (row_Var q)) in Hab. cbn [ftv_row] in Hab. fsetdec.
+Qed.
+
+
+Lemma bind_sub_at : forall n a T, atT n T ->
+  (forall T0, atT n T0 -> atT n (apT (sbT a T) T0)) /\ (forall R0, atR n R0 -> atR n (apR (sbT a T) R0)).
+Proof.
+  intros n a T AT. split.
+  - intros T0 A0. apply atT_ap.
+    + intros x Hx. change (atT n (if Atom.eq_dec x a then T else typ_Var x)).
+      destruct (Atom.eq_dec x a); [ exact AT | (split; intros y Hy; cbn in Hy; [ apply AtomSetFacts.singleton_iff in Hy; subst y; exact (proj1 A0 x Hx) | fsetdec ]) ].
+    + intros q Hq. change (atR n (row_Var q)). split; intros y Hy; cbn in Hy; [ fsetdec | apply AtomSetFacts.singleton_iff in Hy; subst y; exact (proj2 A0 q Hq) ].
+  - intros R0 A0. apply atR_ap.
+    + intros x Hx. change (atT n (if Atom.eq_dec x a then T else typ_Var x)).
+      destruct (Atom.eq_dec x a); [ exact AT | (split; intros y Hy; cbn in Hy; [ apply AtomSetFacts.singleton_iff in Hy; subst y; exact (proj1 A0 x Hx) | fsetdec ]) ].
+    + intros q Hq. change (atR n (row_Var q)). split; intros y Hy; cbn in Hy; [ fsetdec | apply AtomSetFacts.singleton_iff in Hy; subst y; exact (proj2 A0 q Hq) ].
+Qed.
+
+Lemma bind_shape_T : forall n n' rho a T,
+  RenN n n' rho -> sT rho a = typ_Var a -> old n a -> pf T -> atT n T -> a `notin` ftv_typ T ->
+  BindShape n rho (scomp (sbT a (apT rho T)) rho) (sbT a T).
+Proof.
+  intros n n' rho a T Hrn Hra Ha HT AT Hna.
+  destruct (bind_sub_at n a T AT) as (BT & BR).
+  refine (conj _ (conj _ (conj _ (conj _ (conj _ _))))).
+  - intros T0 H0 A0. exact (bind_sub_pf_at n a T T0 HT AT H0 A0).
+  - intros R0 H0 A0. exact (bind_sub_pf_at_R n a T R0 HT AT H0 A0).
+  - intros T0 A0. exact (step_agree n n' rho a T T0 Hrn Hra Ha A0).
+  - intros R0 A0. exact (step_agree_R n n' rho a T R0 Hrn Hra Ha A0).
+  - intros T0 A0. split.
+    + intros x Hx. assert (Hxa : x <> a) by (intros ->; exact (bind_sub_notin a T T0 Hna Hx)).
+      exact (s_other_T n n' rho a T x Hrn Ha (proj1 (BT T0 A0) x Hx) Hxa).
+    + intros q Hq. exact (s_other_R n n' rho a T q Hrn (proj2 (BT T0 A0) q Hq)).
+  - intros R0 A0. split.
+    + intros x Hx. assert (Hxa : x <> a) by (intros ->; exact (bind_sub_notin_R a T R0 Hna Hx)).
+      exact (s_other_T n n' rho a T x Hrn Ha (proj1 (BR R0 A0) x Hx) Hxa).
+    + intros q Hq. exact (s_other_R n n' rho a T q Hrn (proj2 (BR R0 A0) q Hq)).
+Qed.
+
 End Step.
