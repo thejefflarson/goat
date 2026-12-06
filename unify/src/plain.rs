@@ -1869,6 +1869,20 @@ pub trait Outside {
             final(self).assumed() == old(self).assumed(),
     ;
 
+    /// Called just before `var` is bound to `ty`, which it does not change: where the rest of the
+    /// unifier holds that no variable a scheme quantifies is bound any way the environment
+    /// index does not allow for.
+    fn binding(&mut self, store: &Store, var: TypeVar, ty: &Ty)
+        ensures
+            final(self).assumed() == old(self).assumed(),
+    ;
+
+    /// Called just before the row variable `var` is bound, which it does not change.
+    fn row_binding(&mut self, var: TypeVar)
+        ensures
+            final(self).assumed() == old(self).assumed(),
+    ;
+
     /// Notes that `var` was bound to a type.
     fn note_bound(&mut self, var: TypeVar)
         ensures
@@ -4720,13 +4734,14 @@ fn is_leaf(t: &Ty) -> (r: bool)
 /// presence that is not a variable or `Unit`, or a variable that has kinds, leaves the store as
 /// it was and gives `false`: the entry goes to the rest of the unifier. Like the old code this
 /// takes no budget and no fresh id, and raises no failure.
-fn unify_pres(s: &mut Store, a: &Ty, b: &Ty) -> (ok: bool)
+fn unify_pres<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty) -> (ok: bool)
     requires
         old(s).wf(),
         old(s).now(),
         typ_below(typ_of(*a), old(s).limit()),
         typ_below(typ_of(*b), old(s).limit()),
     ensures
+        final(out).assumed() == old(out).assumed(),
         final(s).wf(),
         final(s).now(),
         final(s).limit() == old(s).limit(),
@@ -4806,6 +4821,7 @@ fn unify_pres(s: &mut Store, a: &Ty, b: &Ty) -> (ok: bool)
         }
     }
     let bound_ty = Rc::new(copy_ty(other));
+    out.binding(s, x, &bound_ty);
     s.bind_ty(x, bound_ty);
     proof {
         s.lemma_row_at_follows_row_subst(&s0);
@@ -4850,12 +4866,13 @@ fn unify_pres(s: &mut Store, a: &Ty, b: &Ty) -> (ok: bool)
 /// Binds a presence that reads as a variable with no kinds to absent (`Bool`), as the old code
 /// does for an entry of uncertain presence that meets a closed end. A presence that is anything
 /// else, or a variable that has kinds, leaves the store as it was and gives `false`.
-fn absent_pres(s: &mut Store, a: &Ty) -> (ok: bool)
+fn absent_pres<O: Outside>(s: &mut Store, out: &mut O, a: &Ty) -> (ok: bool)
     requires
         old(s).wf(),
         old(s).now(),
         typ_below(typ_of(*a), old(s).limit()),
     ensures
+        final(out).assumed() == old(out).assumed(),
         final(s).wf(),
         final(s).now(),
         final(s).limit() == old(s).limit(),
@@ -4901,6 +4918,7 @@ fn absent_pres(s: &mut Store, a: &Ty) -> (ok: bool)
     proof {
         lemma_occ_free_const(&s0, Tgt::Ty(x), Typ::Bool);
     }
+    out.binding(s, x, &Ty::Bool);
     s.bind_ty(x, Rc::new(Ty::Bool));
     proof {
         s.lemma_row_at_follows_row_subst(&s0);
@@ -5043,6 +5061,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
             assert(occ_free(&s0, Tgt::Ty(x), typ_of(*other)));
         }
         let bound_ty = Rc::new(copy_ty(other));
+        out.binding(s, x, &bound_ty);
         s.bind_ty(x, bound_ty);
         proof {
             let tx = if var_first { ta } else { tb };
@@ -5488,6 +5507,7 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
                 reveal_with_fuel(typ_below, 2);
                 assert(rw_below(g, s3.limit()));
             }
+            out.row_binding(*v);
             s.bind_row(*v, grown);
             out.surfaced(*v, first);
             proof {
@@ -5791,7 +5811,7 @@ fn settle_absent<O: Outside>(
         out.escape_row(s, ra, rb, variant);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
-    if !unify_pres(s, &pa, &pb) {
+    if !unify_pres(s, out, &pa, &pb) {
         out.escape_row(s, ra, rb, variant);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
@@ -5800,7 +5820,7 @@ fn settle_absent<O: Outside>(
         lemma_rw_below_mono(rw_of(*ra), s0.limit(), sp.limit());
         lemma_rw_below_mono(rw_of(*rb), s0.limit(), sp.limit());
     }
-    if !absent_pres(s, &pa) {
+    if !absent_pres(s, out, &pa) {
         out.escape_row(s, ra, rb, variant);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
@@ -5933,7 +5953,7 @@ fn unify_entries<O: Outside>(
             reveal_with_fuel(rw_below, 2);
         }
     }
-    if !unify_pres(s, &pa, &pb) {
+    if !unify_pres(s, out, &pa, &pb) {
         out.escape_row(s, ra, rb, variant);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
@@ -6105,7 +6125,7 @@ fn unify_absent<O: Outside>(
     let left = matches!(a_ref, Row::Maybe { .. });
     let entry: &Row = if left { a_ref } else { b_ref };
     let (_, pres, _, _, behind) = entry_parts(entry);
-    if !absent_pres(s, &pres) {
+    if !absent_pres(s, out, &pres) {
         out.escape_row(s, ra, rb, variant);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
@@ -6359,6 +6379,7 @@ fn unify_rows<O: Outside>(
             return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
         let bound_row = Rc::new(copy_row(other));
+        out.row_binding(x);
         s.bind_row(x, bound_row);
         let ghost s_b = *s;
         pass_lacks(s, &x, &lack);
@@ -8505,6 +8526,7 @@ fn bind_record<O: Outside>(
     let _taken = s.take_kinds(&x);
     let ghost s_k = *s;
     let bound_ty = Rc::new(copy_ty(t));
+    out.binding(s, x, &bound_ty);
     s.bind_ty(x, bound_ty);
     out.note_bound(x);
     proof {
@@ -8793,6 +8815,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         }
         let ghost s_k = *s;
         let bound_ty = Rc::new(copy_ty(t));
+        out.binding(s, x, &bound_ty);
         s.bind_ty(x, bound_ty);
         out.note_bound(x);
         proof {

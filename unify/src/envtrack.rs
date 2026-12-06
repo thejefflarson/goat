@@ -532,10 +532,10 @@ pub open spec fn tracked_inv(store: &Store, tr: &EnvTracker) -> bool {
 
 /// What the checker owes a sync beyond that: a symbol not marked open still has the scheme the
 /// last sync read, so the index lists it as it should; a variable a scheme quantifies has been
-/// bound since only to a constant a presence is decided to (`decide_absent` does that, and the
-/// held equations' settling present is the same), or to another variable the scheme quantifies
-/// that the last sync left unbound (two presences made one), which only shrinks what the
-/// scheme's type ends in, up to its quantified variables; and no binder variable a scheme's type looks up as free has been bound (none is,
+/// bound since only to a constant a presence is decided to (`decide_absent`), or to another
+/// variable the scheme quantifies that the last sync left unbound (two presences made one,
+/// `settle_present`), which only shrinks what the scheme's type ends in, up to its quantified
+/// variables; and no binder variable a scheme's type looks up as free has been bound (none is,
 /// while no type mentions a binder outside the recursive type that introduces it).
 pub open spec fn owed<E: Schemes>(store: &Store, env: &E, tr: &EnvTracker) -> bool {
     &&& forall|s: u32| !tr.open@.contains(s) ==> #[trigger] fresh(&tr.snap@, env, &tr.index, s)
@@ -972,8 +972,44 @@ pub fn decide_absent(store: &mut Store, q: TypeVar)
         forall|x: u32|
             nb(old(store), final(store), x) ==> x == q && decided(old(store), final(store), x),
 {
+    decide(store, q, Ty::Bool)
+}
+
+/// Decides the presence variable `q` present: [`decide_absent`] with the other constant.
+pub fn decide_present(store: &mut Store, q: TypeVar)
+    requires
+        old(store).wf(),
+        old(store).now(),
+        q < old(store).limit(),
+    ensures
+        final(store).wf(),
+        final(store).now(),
+        bound(old(store), q) is None,
+        bound(final(store), q) == Some(Typ::Unit),
+        mono(old(store), final(store)),
+        forall|x: u32|
+            nb(old(store), final(store), x) ==> x == q && decided(old(store), final(store), x),
+{
+    decide(store, q, Ty::Unit)
+}
+
+fn decide(store: &mut Store, q: TypeVar, c: Ty)
+    requires
+        old(store).wf(),
+        old(store).now(),
+        q < old(store).limit(),
+        c is Unit || c is Bool,
+    ensures
+        final(store).wf(),
+        final(store).now(),
+        bound(old(store), q) is None,
+        bound(final(store), q) == Some(typ_of(c)),
+        mono(old(store), final(store)),
+        forall|x: u32|
+            nb(old(store), final(store), x) ==> x == q && decided(old(store), final(store), x),
+{
     let ghost s0 = *store;
-    store.bind_ty(q, Rc::new(Ty::Bool));
+    store.bind_ty(q, Rc::new(c));
     proof {
         store.lemma_row_at_follows_row_subst(&s0);
         s0.lemma_typ_at_some(q);
@@ -990,6 +1026,105 @@ pub fn decide_absent(store: &mut Store, q: TypeVar)
                 assert(bound(store, x) == bound(&s0, x));
             }
             assert(rbound(store, x) == rbound(&s0, x));
+        }
+    }
+}
+
+/// Makes the presence variable `q` another presence variable `r` of the same quantified set,
+/// which binds `q` to `r` and nothing else. The checker's unification of two presences (the
+/// sweep's `keep_field_type` and the settling of a held equation present) is this step when both
+/// ends are variables a scheme quantifies; which pair it unifies stays outside. `snap` is the
+/// store at the last sync and `qset` the variables the scheme quantifies: when every variable of
+/// `qset` bound since `snap` was already settled, it still is after this binding, so the clause of
+/// `owed` that `settled_in` states is kept (`r` is unbound in `snap` because it is unbound now and
+/// bindings are never replaced). Binding `q` back to itself or round a circle stops in `bind_ty`.
+#[allow(unused_variables)]
+pub fn settle_present(
+    store: &mut Store,
+    q: TypeVar,
+    r: TypeVar,
+    snap: Ghost<Store>,
+    qset: Ghost<Set<u32>>,
+)
+    requires
+        old(store).wf(),
+        old(store).now(),
+        q < old(store).limit(),
+        r < old(store).limit(),
+        mono(&snap@, old(store)),
+        qset@.contains(q),
+        qset@.contains(r),
+        bound(old(store), r) is None,
+        rbound(old(store), q) is None,
+    ensures
+        final(store).wf(),
+        final(store).now(),
+        bound(old(store), q) is None,
+        bound(final(store), q) == Some(Typ::Var(r)),
+        mono(old(store), final(store)),
+        mono(&snap@, final(store)),
+        forall|x: u32|
+            nb(old(store), final(store), x) ==> x == q && settled(
+                old(store),
+                final(store),
+                x,
+                qset@,
+            ),
+        settled_in(&snap@, old(store), qset@) ==> settled_in(&snap@, final(store), qset@),
+{
+    let ghost s0 = *store;
+    store.bind_ty(q, Rc::new(Ty::Var(r)));
+    proof {
+        store.lemma_row_at_follows_row_subst(&s0);
+        s0.lemma_typ_at_some(q);
+        assert forall|v: u32| #![trigger bound(store, v)]
+            (bound(&s0, v) is Some ==> bound(store, v) == bound(&s0, v)) && (rbound(&s0, v) is Some
+                ==> rbound(store, v) == rbound(&s0, v)) by {
+            s0.lemma_typ_at_some(v);
+            if bound(&s0, v) is Some {
+                assert(v != q);
+            }
+        }
+        assert forall|x: u32| nb(&s0, store, x) implies x == q && settled(&s0, store, x, qset@) by {
+            if x != q {
+                assert(bound(store, x) == bound(&s0, x));
+            }
+            assert(rbound(store, x) == rbound(&s0, x));
+        }
+        assert(mono(&s0, store));
+        assert(mono(&snap@, store)) by {
+            assert forall|v: u32| (bound(&snap@, v) is Some ==> #[trigger] bound(store, v)
+                == bound(&snap@, v)) && (rbound(&snap@, v) is Some ==> rbound(store, v)
+                == rbound(&snap@, v)) by {
+                assert(bound(&snap@, v) is Some ==> bound(&s0, v) == bound(&snap@, v));
+                assert(rbound(&snap@, v) is Some ==> rbound(&s0, v) == rbound(&snap@, v));
+            }
+        }
+        if settled_in(&snap@, &s0, qset@) {
+            assert forall|x: u32| qset@.contains(x) && nb(&snap@, store, x) implies #[trigger] settled(
+                &snap@,
+                store,
+                x,
+                qset@,
+            ) by {
+                if x == q {
+                    assert(bound(&snap@, q) is None);
+                    assert(rbound(&snap@, q) is None);
+                    assert(bound(&snap@, r) is None) by {
+                        if bound(&snap@, r) is Some {
+                            assert(bound(&s0, r) == bound(&snap@, r));
+                        }
+                    }
+                } else {
+                    assert(bound(store, x) == bound(&s0, x));
+                    assert(rbound(store, x) == rbound(&s0, x));
+                    assert(nb(&snap@, &s0, x));
+                    assert(settled(&snap@, &s0, x, qset@));
+                    if let Some(Typ::Var(w)) = bound(&s0, x) {
+                        assert(bound(&snap@, w) is None);
+                    }
+                }
+            }
         }
     }
 }
@@ -1023,6 +1158,82 @@ mod tests {
         assert_eq!(store.bound_ty(&q).map(|t| (**t).clone()), Some(ABSENT));
         assert!(store.bound_ty(&other).is_none());
         assert!(store.bound_row(&q).is_none());
+    }
+
+    #[test]
+    fn settling_a_presence_binds_it_to_the_other_and_nothing_else() {
+        let mut store = Store::new();
+        let q = store.take_id();
+        let r = store.take_id();
+        let other = store.take_id();
+        settle_present(&mut store, q, r, Ghost::assume_new(), Ghost::assume_new());
+        assert_eq!(store.bound_ty(&q).map(|t| (**t).clone()), Some(Ty::Var(r)));
+        assert!(store.bound_ty(&r).is_none());
+        assert!(store.bound_ty(&other).is_none());
+        assert!(store.bound_row(&q).is_none());
+    }
+
+    #[test]
+    #[should_panic]
+    fn settling_a_presence_onto_itself_is_refused() {
+        let mut store = Store::new();
+        let q = store.take_id();
+        settle_present(&mut store, q, q, Ghost::assume_new(), Ghost::assume_new());
+    }
+
+    #[test]
+    #[should_panic]
+    fn settling_a_presence_round_a_circle_is_refused() {
+        let mut store = Store::new();
+        let q = store.take_id();
+        let r = store.take_id();
+        settle_present(&mut store, q, r, Ghost::assume_new(), Ghost::assume_new());
+        settle_present(&mut store, r, q, Ghost::assume_new(), Ghost::assume_new());
+    }
+
+    #[test]
+    fn a_quantified_variable_is_bound_to_a_constant_or_an_unbound_quantified_one() {
+        let mut u = Unifier::default();
+        let (q, r, s, t) = (u.fresh_id(), u.fresh_id(), u.fresh_id(), u.fresh_id());
+        u.quantify(&[q, r, s, t]);
+        u.bind_var(q, Ty::Var(r));
+        u.bind_var(s, crate::ty::ABSENT);
+        u.bind_var(t, crate::ty::PRESENT);
+        assert_eq!(
+            u.store.bound_ty(&q).map(|x| (**x).clone()),
+            Some(Ty::Var(r))
+        );
+        assert!(u.store.bound_ty(&r).is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "quantified")]
+    fn a_quantified_variable_is_not_bound_to_a_variable_outside_the_scheme() {
+        let mut u = Unifier::default();
+        let (q, outside) = (u.fresh_id(), u.fresh_id());
+        u.quantify(&[q]);
+        u.bind_var(q, Ty::Var(outside));
+    }
+
+    #[test]
+    #[should_panic(expected = "quantified")]
+    fn a_quantified_variable_is_not_bound_to_a_type() {
+        let mut u = Unifier::default();
+        let q = u.fresh_id();
+        u.quantify(&[q]);
+        u.bind_var(q, Ty::Int);
+    }
+
+    #[test]
+    fn a_variable_no_scheme_quantifies_any_more_binds_freely() {
+        let mut u = Unifier::default();
+        let q = u.fresh_id();
+        u.quantify(&[q]);
+        u.quantify(&[q]);
+        u.unquantify(&[q]);
+        u.unquantify(&[q]);
+        u.bind_var(q, Ty::Int);
+        assert_eq!(u.store.bound_ty(&q).map(|x| (**x).clone()), Some(Ty::Int));
     }
 
     #[test]

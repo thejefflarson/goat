@@ -1188,6 +1188,36 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   structure (the occurs check proper) with an exception for the receiver's binder, which is not
   in this invariant.
 
+### As built, A4e (settling one presence to another, proved)
+
+- **What was proved.** `envtrack::settle_present(store, q, r, snap, qset)` (verified) binds the quantified
+  presence `q` to `Var(r)`, `r` another variable of `qset` that is unbound now, and nothing else
+  (`nb(old, final, x)` implies `x == q` and `settled(old, final, x, qset)`). With the ghost
+  snapshot `snap` of the last sync, it also proves `settled_in(snap, old, qset)` implies
+  `settled_in(snap, final, qset)`: `r` is unbound in `snap` because bindings are never replaced
+  (`mono`), `q` is unbound in both substitutions by its precondition, and variables bound earlier
+  keep the binding they were settled by. Together with `decide_absent` this is the whole of
+  `owed`'s second clause as a postcondition of verified code. `bind_ty` supplies the rest: a bind of
+  `q` to itself or round a circle stops there (A6e), so no ranking argument is repeated.
+- **Routing.** `Unifier::bind_var` is now the one way the unifier and the checker bind a type
+  variable (`unify_presence`, `unify_method`, the `ABSENT` bindings, `check_take`, the sweep's
+  clash). It sends `Unit` and `Bool` through `decide_present` and `decide_absent` (new, verified
+  with `decide_absent` over a shared private `decide`), a quantified variable bound to a variable
+  through `settle_present`, and refuses a quantified variable bound to anything else. The
+  quantified set is `Unifier::quantified`, a count per variable kept by `bind_env` and
+  `unbind_env`. The refusal and the check that the other variable is quantified and unbound are
+  assertions, the same rule as A6e's acyclicity check: an internal compiler bug, no new
+  diagnostic, no change to any accepted or rejected program. None fires on the workspace suite.
+- **Still trusted.** That `quantified` is the union of the environment's schemes' variables;
+  the ghost snapshot and set handed to `settle_present`, which only the tracker holds. The verified
+  plain unifier's binders (`unify_pres`, `absent_pres`, `settle_absent`'s bind, `bind_record`'s
+  and the two row binds) call the new `Outside::binding` and `Outside::row_binding` before they
+  write; the hooks are specified to change nothing, and `Rest` implements them with the same
+  assertion as `bind_var` (`unify_pres` and `absent_pres` gained an `out` parameter for it). A
+  proof there would thread the quantified set through the contract of `unify_plain`, which this
+  slice does not do, so those writes are asserted, not proved. `checker/src/infer.rs` changes only
+  in who it calls to bind.
+
 ### As built, A4a (held equations: reachability for the cycle cut)
 
 - **Plan for A4.** Held equations (`hold`, `reheld_ty`, `decide_held`, `cut_cycles`, `decide_clashing`)
