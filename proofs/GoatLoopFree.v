@@ -2,8 +2,10 @@
    them (docs/design/phase7-proof-plan.md, 7.8bf as amended, slice S2).
 
    [gsimT ax] is the least congruence on generator terms containing the
-   equations [ax], closed under decomposition of arrows, records and groups
-   and under reading a row by label.  A held triple is live when the rule
+   equations [ax], closed under decomposition of arrows, records and groups,
+   under reading a row by label, and under eta ([sR_eta]: a row is its entry
+   at any label followed by its rest there), which the rewrite step of W
+   needs when it splits a row variable.  A held triple is live when the rule
    equations alone do not make its presence [Bool]; only live triples join
    the equality, and only they can be demanded absent.  A loop presence is
    the presence of a live triple whose field returns to itself through one
@@ -60,7 +62,8 @@ with gsimR : grow -> grow -> Prop :=
   | sR_record : forall R R', gsimT (gt_Record R) (gt_Record R') -> gsimR R R'
   | sR_rest_ext : forall R l l' T, l <> l' -> gsimR (grest (gw_Ext l' T R) l) (gw_Ext l' T (grest R l))
   | sR_rest_maybe : forall R l l' P T, l <> l' ->
-      gsimR (grest (gw_Maybe l' P T R) l) (gw_Maybe l' P T (grest R l)).
+      gsimR (grest (gw_Maybe l' P T R) l) (gw_Maybe l' P T (grest R l))
+  | sR_eta : forall R l, gsimR R (gw_Maybe l (gpres R l) (gfld R l) (grest R l)).
 
 Scheme gsimT_ind' := Induction for gsimT Sort Prop
   with gsimR_ind' := Induction for gsimR Sort Prop.
