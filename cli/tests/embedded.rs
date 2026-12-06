@@ -128,6 +128,7 @@ fn every_example_prints_the_same_on_both_profiles() {
             "circle.goat",
             "whole_numbers.goat",
             "blink.goat",
+            "blink_feather.goat",
         ]
         .iter()
         .any(|f| path.ends_with(f));
