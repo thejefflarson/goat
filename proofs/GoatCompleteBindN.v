@@ -225,6 +225,7 @@ Proof.
   - intros A IHA B IHB H. apply Bool.orb_true_iff in H as [H|H];
       apply Bool.orb_true_iff; [ left; apply IHA, H | right; apply IHB, H ].
   - intros R IH H. exact (IH H).
+  - intros w A IH H. exact (IH H).
   - intros l T IHT R IHR H. apply Bool.orb_true_iff in H as [H|H];
       apply Bool.orb_true_iff; [ left; apply IHT, H | right; apply IHR, H ].
   - intros l P IHP T IHT R IHR H.
@@ -287,11 +288,9 @@ Proof.
     destruct (bool_sub_T_cases ps b) as [E|E]; rewrite E; cbn [nfT ftv_typ]; fsetdec.
   - intros i [].
   - intros B IH [].
-  - (* group: the contents are not normalized, and no variable of them is [a] *)
-    intros w B IH [HB _] PB _ Hex _. cbn [occ_ex ftv_typ] in Hex. apply AtomSetFacts.not_mem_iff in Hex.
+  - intros w B IH [HB _] PB LB Hex Hi. cbn [occ_ex] in Hex.
     change (apT (bool_sub ps) (typ_Grp w B)) with (typ_Grp w (apT (bool_sub ps) B)).
-    cbn [nfT ftv_typ]. intros Hin. apply Hex.
-    exact (bs_ftv_in_T ps B a (proj1 (nf_ftv_sub D) _ a Hin)).
+    cbn [nfT ftv_typ]. exact (IH HB PB LB Hex Hi).
   - intros _ _ _ _ _. cbn [apR ap_row nfR ftv_row]. fsetdec.
   - intros r _ _ _ _ _. change (apR (bool_sub ps) (row_Var r)) with (sR (bool_sub ps) r).
     rewrite bool_sub_R. cbn [nfR ftv_row]. fsetdec.
@@ -483,9 +482,9 @@ Qed.
 
 (* ---- the normalizing route ---- *)
 
-(* The types [bind_prop_nf] reads: an arrow or a record. *)
+(* The types [bind_prop_nf] reads: an arrow, a record or a tag group. *)
 Definition ra (T : typ) : Prop :=
-  match T with typ_Record _ | typ_Arrow _ _ => True | _ => False end.
+  match T with typ_Record _ | typ_Arrow _ _ | typ_Grp _ _ => True | _ => False end.
 
 Lemma bind_prop_nf_ra : forall D a T n, ra T ->
   bind_prop_nf D a T n =

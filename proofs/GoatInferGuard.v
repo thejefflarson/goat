@@ -125,11 +125,23 @@ Proof.
   destruct (mgb T) eqn:Emg; cbn [negb] in H; [ | discriminate ].
   assert (Hlc : lct 0 T) by (apply lcb_lct; exact Elc).
   assert (Hmg : mg T) by (apply mgb_mg; exact Emg).
-  destruct (AtomSetImpl.mem a (ftv_typ T)) eqn:Emem.
-  - destruct (gdb false false a T && sat_b D (D a) (knot a T)) eqn:Eg; [ | discriminate ].
-    inversion H; subst; clear H.
+  assert (Htie : forall T', lct 0 T' -> mg T' -> forall s1 D1 n1,
+            tie_k D a T' n = Some (s1, D1, n1) -> gsub s1).
+  { intros T' Hlc' Hmg' s1 D1 n1 E. unfold tie_k in E.
+    destruct (gdb false false a T' && sat_b D (D a) (knot a T')) eqn:Eg; [ | discriminate ].
+    inversion E; subst; clear E.
     apply Bool.andb_true_iff in Eg as [Hg _].
-    apply gs_sbT; [ apply knot_lc; exact Hlc | apply mg_knot; assumption ].
+    apply gs_sbT; [ apply knot_lc; exact Hlc' | apply mg_knot; assumption ]. }
+  destruct (AtomSetImpl.mem a (ftv_typ T)) eqn:Emem.
+  - destruct (occ_pres a T) as [|p0 ps0] eqn:Eps; [ exact (Htie T Hlc Hmg _ _ _ H) | ].
+    destruct (in_dec Atom.eq_dec a (p0 :: ps0)); [ discriminate | ].
+    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (p0 :: ps0)); [ | discriminate ].
+    destruct (tie_k D a (apT (bool_sub (p0 :: ps0)) T) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+    injection H as <- <- <-.
+    change (gsub (scomp s1 (bool_sub (p0 :: ps0)))).
+    apply gs_comp; [ | exact (gs_bool_sub _) ].
+    refine (Htie _ _ (mg_apT _ _ (gs_bool_sub _) Hmg) _ _ _ E1).
+    apply GoatMu.ap_lc; [ exact (proj1 (gs_bool_sub _)) | exact Hlc ].
   - exact (bind_prop_gsub _ _ _ _ _ _ _ H Hmg).
 Qed.
 

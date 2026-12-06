@@ -114,6 +114,7 @@ Proof.
   - rewrite (rf_occ_pres a _ H). cbn [in_dec forallb bool_sub].
     rewrite apT_id, (rf_nfT D _ H), E. reflexivity.
   - simpl in H. contradiction.
+  - simpl in H. contradiction.
 Qed.
 
 (* A record-free unification run changes no row kind and builds a record-free
