@@ -193,6 +193,7 @@ GoatCompletePkgE.v
 GoatCompleteBindN.v
 GoatCompleteProdE.v
 GoatCompleteUnifyE.v
+GoatCompleteCut.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
 GoatCompleteQObj.v
