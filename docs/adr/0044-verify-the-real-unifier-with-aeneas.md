@@ -1145,10 +1145,49 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   symbol only if the other variable is quantified too, and it can lengthen a chain of bindings
   without a bound the store's `wf` gives (nothing in the store rules out a cycle of bindings). A
   proof needs the unifier's occurs check as a store invariant or a rank on variables, which
-  belongs with verifying the unifier's presence unification into the engine (A6e). Until then
+  belongs with verifying the unifier's presence unification into the engine (A6e, below, gives
+  the invariant and the lemma; the unification itself is A4e). Until then
   the clause trusts that `Unifier::unify`, in the held-equation sweep (`keep_field_type`) and in
   the unification of two entries' presences, binds a quantified variable only to a constant.
   The README's trust table says so.
+### As built, A6e (bindings from variable to variable are acyclic)
+
+- **The invariant.** `Store::wf` gains `acyclic(subst)`: a ranking `rho` of the variables, at most `n`
+  everywhere, that falls along every binding of a type variable to a type variable. Only chains
+  of variables are ranked. A ranking over every mention of a variable inside a bound type is
+  the occurs check proper, and the checker breaks it on purpose: a record literal's receiver is
+  bound to a recursive type whose binder is that very variable. The chains are what
+  `res`, `head_v` and the fuel of `fvr` follow, so they are what termination needs.
+- **How it is kept.** `bind_ty` follows the chain from the variable it binds to (when the type is
+  a variable `y`) and stops when the chain arrives at the variable being bound (`chain_hits`,
+  verified equal to the spec `reach`, then `check_acyclic`, a checked assertion beside
+  `check_unbound`). `lemma_acyclic_bind` builds the new ranking from the old: every variable that
+  reaches the bound variable rises by `rho(y) + 1`. The first design threaded an occurs-free
+  precondition from `occurs_plain` and `bind_record` to each of the seven verified bind sites,
+  and left the unverified callers (`unifier.rs`, `infer.rs`) trusted. The check costs one
+  table read per bind of a variable to an unbound variable, and it covers every caller, so
+  the unverified ones are no longer an assumption of the invariant. **DECISION NEEDED
+  (ratify):** the contract of `bind_ty` has no occurs-free precondition; the check is
+  executable, not a `requires`.
+- **What it buys.** `lemma_shrink` now allows the variables bound since a snapshot to be bound
+  to a variable of the quantified set `q` that the snapshot left unbound (`settled`), not only
+  to a constant (`decided`). With `rho` and `nn` taken from `wf`, a type that was not cut short
+  is not cut short at `nn + 1` more levels, and what it ends in is some of what it ended in or
+  a variable of `q` (`lemma_chain` follows the chain from a settled variable; the head of an
+  entry of uncertain presence ends in a constant or a variable of `q` the same way). `owed`'s
+  second clause now says `settled`, and `lemma_tracked_consistent` uses the larger depth. The
+  trusted clause "`Unifier::unify` binds a quantified variable only to a constant" is replaced by
+  "only to a constant, or to a quantified variable the last sync left unbound".
+- **Still trusted.** That `Unifier::unify` binds a quantified variable only in those two ways
+  (`owed`). A presence variable may still be bound to a variable outside the scheme's
+  quantified set by the checker's trusted code; `owed` would then be false and the sync's
+  entry could go stale. Nothing verified binds a quantified variable to another one yet; A4e
+  (`decide_held` with the settling and the unification of two presences) is where that moves
+  in.
+- **Not done.** `free_through` keeps its fuel. A proved bound would need the ranking over
+  structure (the occurs check proper) with an exception for the receiver's binder, which is not
+  in this invariant.
+
 ### As built, A4a (held equations: reachability for the cycle cut)
 
 - **Plan for A4.** Held equations (`hold`, `reheld_ty`, `decide_held`, `cut_cycles`, `decide_clashing`)

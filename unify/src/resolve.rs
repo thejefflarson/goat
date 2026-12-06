@@ -18,7 +18,7 @@ use vstd::prelude::*;
 verus! {
 
 #[cfg(verus_keep_ghost)]
-use crate::store::{args_of, rw_of, typ_of, Rw, Typ};
+use crate::store::{args_of, ranks, rw_of, typ_of, Rw, Typ};
 #[cfg(verus_keep_ghost)]
 use crate::plain::{bound, lemma_args_of, rbound};
 
@@ -936,25 +936,102 @@ pub open spec fn decided(a: &Store, b: &Store, x: u32) -> bool {
     &&& bound(b, x) == Some(Typ::Unit) || bound(b, x) == Some(Typ::Bool)
 }
 
-/// Deciding the variables bound since `a` makes a head end in a constant, or leaves it alone.
-proof fn lemma_head_shrink(a: &Store, b: &Store, v: u32, shit: bool, k: nat)
+/// `x` is bound since `a`, as `decided` says or to a variable of `q` that `a` left unbound.
+pub open spec fn settled(a: &Store, b: &Store, x: u32, q: Set<u32>) -> bool {
+    &&& rbound(b, x) == rbound(a, x)
+    &&& match bound(b, x) {
+        Some(Typ::Unit) | Some(Typ::Bool) => true,
+        Some(Typ::Var(r)) => q.contains(r) && bound(a, r) is None,
+        _ => false,
+    }
+}
+
+/// Every variable of `q` bound since `a` is settled.
+pub open spec fn settled_in(a: &Store, b: &Store, q: Set<u32>) -> bool {
+    forall|x: u32| q.contains(x) && nb(a, b, x) ==> #[trigger] settled(a, b, x, q)
+}
+
+pub proof fn lemma_decided_settled(a: &Store, b: &Store, x: u32, q: Set<u32>)
+    requires
+        decided(a, b, x),
+    ensures
+        settled(a, b, x, q),
+{
+}
+
+/// A variable `a` left unbound and `b` binds, settled, ends in a constant or a variable of `q`,
+/// within any depth above its rank: the chain from it falls in rank at each step.
+proof fn lemma_chain(
+    a: &Store,
+    b: &Store,
+    x: u32,
+    bd: Set<u32>,
+    j: nat,
+    q: Set<u32>,
+    rho: spec_fn(u32) -> nat,
+    nn: nat,
+)
     requires
         mono(a, b),
+        ranks(&b.subst, rho, nn),
+        settled_in(a, b, q),
+        bound(a, x) is None,
+        bound(b, x) is Some,
+        settled(a, b, x, q),
+        j > rho(x),
+    ensures
+        !short(b, Typ::Var(x), Set::empty(), j),
+        fvr(b, Typ::Var(x), Set::empty(), bd, j).subset_of(q),
+        match head_v(b, x, false, j) {
+            End::Present | End::Absent => true,
+            End::Var(r) => q.contains(r),
+            _ => false,
+        },
+    decreases j,
+{
+    reveal_with_fuel(fvr, 2);
+    reveal_with_fuel(short, 2);
+    reveal_with_fuel(head_v, 2);
+    reveal_with_fuel(head_t, 2);
+    if let Some(Typ::Var(r)) = bound(b, x) {
+        b.lemma_rank_edge(rho, nn, x, r);
+        if bound(b, r) is Some {
+            assert(nb(a, b, r));
+            lemma_chain(a, b, r, bd, (j - 1) as nat, q, rho, nn);
+        }
+    }
+}
+
+/// Deciding the variables bound since `a` makes a head end in a constant, or leaves it alone
+/// or ends it in a variable of `q`.
+proof fn lemma_head_shrink(
+    a: &Store,
+    b: &Store,
+    v: u32,
+    shit: bool,
+    k: nat,
+    q: Set<u32>,
+    rho: spec_fn(u32) -> nat,
+    nn: nat,
+)
+    requires
+        mono(a, b),
+        ranks(&b.subst, rho, nn),
+        settled_in(a, b, q),
         !(head_v(a, v, shit, k) is Short),
         match head_v(a, v, shit, k) {
-            End::Var(w) => nb(a, b, w) ==> decided(a, b, w),
+            End::Var(w) => nb(a, b, w) ==> settled(a, b, w, q),
             _ => true,
         },
     ensures
         match head_v(a, v, shit, k) {
-            End::Present => head_v(b, v, shit, (k + 1) as nat) == End::Present,
-            End::Absent => head_v(b, v, shit, (k + 1) as nat) == End::Absent,
-            End::Var(w) => head_v(b, v, shit, (k + 1) as nat) == End::Var(w) || (nb(a, b, w)
-                && head_v(b, v, shit, (k + 1) as nat) == (if bound(b, w) == Some(Typ::Unit) {
-                End::Present
-            } else {
-                End::Absent
-            })),
+            End::Present => head_v(b, v, shit, (k + nn + 1) as nat) == End::Present,
+            End::Absent => head_v(b, v, shit, (k + nn + 1) as nat) == End::Absent,
+            End::Var(w) => match head_v(b, v, shit, (k + nn + 1) as nat) {
+                End::Present | End::Absent => true,
+                End::Var(w2) => w2 == w || q.contains(w2),
+                _ => false,
+            },
             _ => true,
         },
     decreases k, 0nat,
@@ -963,57 +1040,82 @@ proof fn lemma_head_shrink(a: &Store, b: &Store, v: u32, shit: bool, k: nat)
     if !shit {
         if let Some(u) = bound(a, v) {
             assert(bound(b, v) == bound(a, v));
-            lemma_head_t_shrink(a, b, u, (k - 1) as nat);
+            lemma_head_t_shrink(a, b, u, (k - 1) as nat, q, rho, nn);
         } else {
             if nb(a, b, v) {
                 assert(bound(b, v) is Some);
+                b.lemma_rank_bound(rho, nn, v);
+                lemma_chain(a, b, v, Set::empty(), (k + nn + 1) as nat, q, rho, nn);
             }
         }
     }
 }
 
-proof fn lemma_head_t_shrink(a: &Store, b: &Store, u: Typ, k: nat)
+proof fn lemma_head_t_shrink(
+    a: &Store,
+    b: &Store,
+    u: Typ,
+    k: nat,
+    q: Set<u32>,
+    rho: spec_fn(u32) -> nat,
+    nn: nat,
+)
     requires
         mono(a, b),
+        ranks(&b.subst, rho, nn),
+        settled_in(a, b, q),
         !(head_t(a, u, k) is Short),
         match head_t(a, u, k) {
-            End::Var(w) => nb(a, b, w) ==> decided(a, b, w),
+            End::Var(w) => nb(a, b, w) ==> settled(a, b, w, q),
             _ => true,
         },
     ensures
         match head_t(a, u, k) {
-            End::Present => head_t(b, u, (k + 1) as nat) == End::Present,
-            End::Absent => head_t(b, u, (k + 1) as nat) == End::Absent,
-            End::Var(w) => head_t(b, u, (k + 1) as nat) == End::Var(w) || (nb(a, b, w)
-                && head_t(b, u, (k + 1) as nat) == (if bound(b, w) == Some(Typ::Unit) {
-                End::Present
-            } else {
-                End::Absent
-            })),
+            End::Present => head_t(b, u, (k + nn + 1) as nat) == End::Present,
+            End::Absent => head_t(b, u, (k + nn + 1) as nat) == End::Absent,
+            End::Var(w) => match head_t(b, u, (k + nn + 1) as nat) {
+                End::Present | End::Absent => true,
+                End::Var(w2) => w2 == w || q.contains(w2),
+                _ => false,
+            },
             _ => true,
         },
     decreases k, 1nat,
 {
     reveal_with_fuel(head_t, 2);
     if let Typ::Var(x) = u {
-        lemma_head_shrink(a, b, x, false, k);
+        lemma_head_shrink(a, b, x, false, k, q, rho, nn);
     }
 }
 
-/// Deciding variables only shrinks what a type ends in: with one more level of depth, the
-/// type is still not cut short, and it ends in some of what it ended in. Nothing a type's
+/// Settling variables only shrinks what a type ends in, up to `q`: with `nn + 1` more levels of
+/// depth, the type is still not cut short, and it ends in some of what it ended in or in a
+/// variable of `q`. `rho` ranks the bindings from variable to variable in `b`, by at most `nn`,
+/// so a chain of them from a variable bound since `a` ends within that depth. Nothing a type's
 /// binders look up as free is bound, and each variable it ends in that was bound since is
-/// decided.
-pub proof fn lemma_shrink(a: &Store, b: &Store, t: Typ, sh: Set<u32>, bd: Set<u32>, k: nat)
+/// settled.
+pub proof fn lemma_shrink(
+    a: &Store,
+    b: &Store,
+    t: Typ,
+    sh: Set<u32>,
+    bd: Set<u32>,
+    k: nat,
+    q: Set<u32>,
+    rho: spec_fn(u32) -> nat,
+    nn: nat,
+)
     requires
         mono(a, b),
+        ranks(&b.subst, rho, nn),
+        settled_in(a, b, q),
         !short(a, t, sh, k),
         forall|x: u32|
             nb(a, b, x) ==> !bnd(a, t, sh, bd, k).contains(x) && (fvr(a, t, sh, bd, k).contains(x)
-                ==> decided(a, b, x)),
+                ==> settled(a, b, x, q)),
     ensures
-        !short(b, t, sh, (k + 1) as nat),
-        fvr(b, t, sh, bd, (k + 1) as nat).subset_of(fvr(a, t, sh, bd, k)),
+        !short(b, t, sh, (k + nn + 1) as nat),
+        fvr(b, t, sh, bd, (k + nn + 1) as nat).subset_of(fvr(a, t, sh, bd, k).union(q)),
     decreases k, t, 1nat, 0nat,
 {
     reveal_with_fuel(fvr, 2);
@@ -1024,7 +1126,7 @@ pub proof fn lemma_shrink(a: &Store, b: &Store, t: Typ, sh: Set<u32>, bd: Set<u3
             if !sh.contains(v) {
                 if let Some(u) = bound(a, v) {
                     assert(bound(b, v) == bound(a, v));
-                    lemma_shrink(a, b, u, Set::empty(), bd, (k - 1) as nat);
+                    lemma_shrink(a, b, u, Set::empty(), bd, (k - 1) as nat, q, rho, nn);
                 } else if nb(a, b, v) {
                     assert(!bd.contains(v)) by {
                         if bd.contains(v) {
@@ -1033,25 +1135,38 @@ pub proof fn lemma_shrink(a: &Store, b: &Store, t: Typ, sh: Set<u32>, bd: Set<u3
                     }
                     assert(fvr(a, t, sh, bd, k).contains(v));
                     assert(bound(b, v) is Some);
-                    reveal_with_fuel(fvr, 3);
-                    reveal_with_fuel(short, 3);
+                    b.lemma_rank_bound(rho, nn, v);
+                    lemma_chain(a, b, v, bd, (k + nn + 1) as nat, q, rho, nn);
                 }
             }
         },
         Typ::Func(xs, r) => {
-            lemma_shrink_args(a, b, t, sh, bd, k, xs.len());
-            lemma_shrink(a, b, *r, sh, bd, k);
+            lemma_shrink_args(a, b, t, sh, bd, k, xs.len(), q, rho, nn);
+            lemma_shrink(a, b, *r, sh, bd, k, q, rho, nn);
         },
-        Typ::Record(r) => lemma_shrink_r(a, b, r, sh, bd, k),
-        Typ::Variant(r) => lemma_shrink_r(a, b, r, sh, bd, k),
-        Typ::Rec(c, body) => lemma_shrink(a, b, *body, sh.insert(c), bd.insert(c), k),
+        Typ::Record(r) => lemma_shrink_r(a, b, r, sh, bd, k, q, rho, nn),
+        Typ::Variant(r) => lemma_shrink_r(a, b, r, sh, bd, k, q, rho, nn),
+        Typ::Rec(c, body) => lemma_shrink(a, b, *body, sh.insert(c), bd.insert(c), k, q, rho, nn),
         _ => {},
     }
 }
 
-proof fn lemma_shrink_args(a: &Store, b: &Store, t: Typ, sh: Set<u32>, bd: Set<u32>, k: nat, n: nat)
+proof fn lemma_shrink_args(
+    a: &Store,
+    b: &Store,
+    t: Typ,
+    sh: Set<u32>,
+    bd: Set<u32>,
+    k: nat,
+    n: nat,
+    q: Set<u32>,
+    rho: spec_fn(u32) -> nat,
+    nn: nat,
+)
     requires
         mono(a, b),
+        ranks(&b.subst, rho, nn),
+        settled_in(a, b, q),
         !short_args(a, t, sh, k, n),
         forall|x: u32|
             nb(a, b, x) ==> !bnd_args(a, t, sh, bd, k, n).contains(x) && (fvr_args(
@@ -1061,10 +1176,12 @@ proof fn lemma_shrink_args(a: &Store, b: &Store, t: Typ, sh: Set<u32>, bd: Set<u
                 bd,
                 k,
                 n,
-            ).contains(x) ==> decided(a, b, x)),
+            ).contains(x) ==> settled(a, b, x, q)),
     ensures
-        !short_args(b, t, sh, (k + 1) as nat, n),
-        fvr_args(b, t, sh, bd, (k + 1) as nat, n).subset_of(fvr_args(a, t, sh, bd, k, n)),
+        !short_args(b, t, sh, (k + nn + 1) as nat, n),
+        fvr_args(b, t, sh, bd, (k + nn + 1) as nat, n).subset_of(
+            fvr_args(a, t, sh, bd, k, n).union(q),
+        ),
     decreases k, t, 0nat, n,
 {
     reveal_with_fuel(fvr_args, 2);
@@ -1072,15 +1189,27 @@ proof fn lemma_shrink_args(a: &Store, b: &Store, t: Typ, sh: Set<u32>, bd: Set<u
     reveal_with_fuel(bnd_args, 2);
     if let Typ::Func(xs, _) = t {
         if n > 0 && n <= xs.len() {
-            lemma_shrink_args(a, b, t, sh, bd, k, (n - 1) as nat);
-            lemma_shrink(a, b, xs[(n - 1) as int], sh, bd, k);
+            lemma_shrink_args(a, b, t, sh, bd, k, (n - 1) as nat, q, rho, nn);
+            lemma_shrink(a, b, xs[(n - 1) as int], sh, bd, k, q, rho, nn);
         }
     }
 }
 
-proof fn lemma_shrink_r(a: &Store, b: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>, k: nat)
+proof fn lemma_shrink_r(
+    a: &Store,
+    b: &Store,
+    r: Rw,
+    sh: Set<u32>,
+    bd: Set<u32>,
+    k: nat,
+    q: Set<u32>,
+    rho: spec_fn(u32) -> nat,
+    nn: nat,
+)
     requires
         mono(a, b),
+        ranks(&b.subst, rho, nn),
+        settled_in(a, b, q),
         !short_r(a, r, sh, k),
         forall|x: u32|
             nb(a, b, x) ==> !bnd_r(a, r, sh, bd, k).contains(x) && (fvr_r(
@@ -1089,10 +1218,10 @@ proof fn lemma_shrink_r(a: &Store, b: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>,
                 sh,
                 bd,
                 k,
-            ).contains(x) ==> decided(a, b, x)),
+            ).contains(x) ==> settled(a, b, x, q)),
     ensures
-        !short_r(b, r, sh, (k + 1) as nat),
-        fvr_r(b, r, sh, bd, (k + 1) as nat).subset_of(fvr_r(a, r, sh, bd, k)),
+        !short_r(b, r, sh, (k + nn + 1) as nat),
+        fvr_r(b, r, sh, bd, (k + nn + 1) as nat).subset_of(fvr_r(a, r, sh, bd, k).union(q)),
     decreases k, r, 1nat, 0nat,
 {
     reveal_with_fuel(fvr_r, 2);
@@ -1104,7 +1233,7 @@ proof fn lemma_shrink_r(a: &Store, b: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>,
             assert(bound(b, v) == bound(a, v) || bound(a, v) is None);
             if let Some(u) = rbound(a, v) {
                 assert(rbound(b, v) == rbound(a, v));
-                lemma_shrink_r(a, b, u, Set::empty(), bd, (k - 1) as nat);
+                lemma_shrink_r(a, b, u, Set::empty(), bd, (k - 1) as nat, q, rho, nn);
             } else if nb(a, b, v) {
                 assert(!bd.contains(v)) by {
                     if bd.contains(v) {
@@ -1116,25 +1245,25 @@ proof fn lemma_shrink_r(a: &Store, b: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>,
             }
         },
         Rw::Ext(_, t, m, rest) => {
-            lemma_shrink(a, b, *t, sh, bd, k);
-            lemma_shrink(a, b, *m, sh, bd, k);
-            lemma_shrink_r(a, b, *rest, sh, bd, k);
+            lemma_shrink(a, b, *t, sh, bd, k, q, rho, nn);
+            lemma_shrink(a, b, *m, sh, bd, k, q, rho, nn);
+            lemma_shrink_r(a, b, *rest, sh, bd, k, q, rho, nn);
         },
         Rw::Maybe(_, p, t, m, rest) => {
             if let Typ::Var(pv) = *p {
                 match head_v(a, pv, sh.contains(pv), k) {
                     End::Absent => {
-                        lemma_head_shrink(a, b, pv, sh.contains(pv), k);
-                        lemma_shrink_r(a, b, *rest, sh, bd, k);
+                        lemma_head_shrink(a, b, pv, sh.contains(pv), k, q, rho, nn);
+                        lemma_shrink_r(a, b, *rest, sh, bd, k, q, rho, nn);
                     },
                     End::Present => {
-                        lemma_head_shrink(a, b, pv, sh.contains(pv), k);
-                        lemma_shrink(a, b, *t, sh, bd, k);
-                        lemma_shrink(a, b, *m, sh, bd, k);
-                        lemma_shrink_r(a, b, *rest, sh, bd, k);
+                        lemma_head_shrink(a, b, pv, sh.contains(pv), k, q, rho, nn);
+                        lemma_shrink(a, b, *t, sh, bd, k, q, rho, nn);
+                        lemma_shrink(a, b, *m, sh, bd, k, q, rho, nn);
+                        lemma_shrink_r(a, b, *rest, sh, bd, k, q, rho, nn);
                     },
                     End::Var(w) => {
-                        assert(nb(a, b, w) ==> decided(a, b, w)) by {
+                        assert(nb(a, b, w) ==> settled(a, b, w, q)) by {
                             if nb(a, b, w) {
                                 if bd.contains(w) {
                                     assert(bnd_r(a, r, sh, bd, k).contains(w));
@@ -1143,10 +1272,10 @@ proof fn lemma_shrink_r(a: &Store, b: &Store, r: Rw, sh: Set<u32>, bd: Set<u32>,
                                 }
                             }
                         }
-                        lemma_head_shrink(a, b, pv, sh.contains(pv), k);
-                        lemma_shrink(a, b, *t, sh, bd, k);
-                        lemma_shrink(a, b, *m, sh, bd, k);
-                        lemma_shrink_r(a, b, *rest, sh, bd, k);
+                        lemma_head_shrink(a, b, pv, sh.contains(pv), k, q, rho, nn);
+                        lemma_shrink(a, b, *t, sh, bd, k, q, rho, nn);
+                        lemma_shrink(a, b, *m, sh, bd, k, q, rho, nn);
+                        lemma_shrink_r(a, b, *rest, sh, bd, k, q, rho, nn);
                     },
                     _ => {},
                 }

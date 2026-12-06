@@ -225,6 +225,162 @@ fn with_label(set: Option<&BTreeSet<String>>, label: &String) -> (r: BTreeSet<St
     merged
 }
 
+/// What the substitution table binds `v` to at trail position `h`, read as a `typ`.
+pub open spec fn tt(t: &Table<Rc<Ty>>, v: u32, h: Trail) -> Option<Typ> {
+    match t.reading_at(v, h) {
+        Some(rc) => Some(typ_of(*rc)),
+        None => None,
+    }
+}
+
+/// `z` reaches `x` in exactly `n` steps, each from a variable bound to a variable.
+pub open spec fn chain(t: &Table<Rc<Ty>>, z: u32, x: u32, n: nat) -> bool
+    decreases n,
+{
+    if n == 0 {
+        z == x
+    } else {
+        match tt(t, z, u32::MAX) {
+            Some(Typ::Var(w)) => chain(t, w, x, (n - 1) as nat),
+            _ => false,
+        }
+    }
+}
+
+/// Following bindings from variable to variable, `z` arrives at `x`.
+pub open spec fn reach(t: &Table<Rc<Ty>>, z: u32, x: u32) -> bool {
+    exists|n: nat| chain(t, z, x, n)
+}
+
+/// `rho`, at most `n` everywhere, falls along every binding of a variable to a variable.
+pub open spec fn ranks(t: &Table<Rc<Ty>>, rho: spec_fn(u32) -> nat, n: nat) -> bool {
+    &&& forall|z: u32| #[trigger] rho(z) <= n
+    &&& forall|z: u32|
+        #![trigger tt(t, z, u32::MAX)]
+        match tt(t, z, u32::MAX) {
+            Some(Typ::Var(w)) => rho(z) > rho(w),
+            _ => true,
+        }
+}
+
+/// No chain of variables bound to variables runs in a circle, and the chains have a common
+/// bound on their length.
+pub open spec fn acyclic(t: &Table<Rc<Ty>>) -> bool {
+    exists|rho: spec_fn(u32) -> nat, n: nat| ranks(t, rho, n)
+}
+
+/// Tables that read alike now are acyclic alike.
+pub proof fn lemma_acyclic_by_readings(t0: &Table<Rc<Ty>>, t1: &Table<Rc<Ty>>)
+    requires
+        forall|v: u32| #[trigger] t0.reading_at(v, u32::MAX) == t1.reading_at(v, u32::MAX),
+        acyclic(t0),
+    ensures
+        acyclic(t1),
+{
+    let (rho, n) = choose|rho: spec_fn(u32) -> nat, n: nat| ranks(t0, rho, n);
+    assert(ranks(t1, rho, n)) by {
+        assert forall|z: u32| #![trigger tt(t1, z, u32::MAX)]
+            match tt(t1, z, u32::MAX) {
+                Some(Typ::Var(w)) => rho(z) > rho(w),
+                _ => true,
+            } by {
+            assert(tt(t1, z, u32::MAX) == tt(t0, z, u32::MAX));
+        }
+    }
+}
+
+proof fn lemma_reach_step(t: &Table<Rc<Ty>>, z: u32, w: u32, x: u32)
+    requires
+        tt(t, z, u32::MAX) == Some(Typ::Var(w)),
+        reach(t, w, x),
+    ensures
+        reach(t, z, x),
+{
+    let n = choose|n: nat| chain(t, w, x, n);
+    assert(chain(t, z, x, n + 1));
+}
+
+/// A variable that is not `x` reaches `x` exactly when the variable it is bound to does.
+proof fn lemma_reach_unfold(t: &Table<Rc<Ty>>, z: u32, x: u32)
+    requires
+        z != x,
+    ensures
+        reach(t, z, x) == match tt(t, z, u32::MAX) {
+            Some(Typ::Var(w)) => reach(t, w, x),
+            _ => false,
+        },
+{
+    if reach(t, z, x) {
+        let n = choose|n: nat| chain(t, z, x, n);
+        assert(n > 0);
+        if let Some(Typ::Var(w)) = tt(t, z, u32::MAX) {
+            assert(chain(t, w, x, (n - 1) as nat));
+        }
+    }
+    if let Some(Typ::Var(w)) = tt(t, z, u32::MAX) {
+        if reach(t, w, x) {
+            lemma_reach_step(t, z, w, x);
+        }
+    }
+}
+
+/// Binding `x`, which nothing bound, to a type that no chain from a variable it is the type of
+/// leads back to `x`, keeps the bindings acyclic.
+proof fn lemma_acyclic_bind(t0: &Table<Rc<Ty>>, t1: &Table<Rc<Ty>>, x: u32, new: Typ)
+    requires
+        acyclic(t0),
+        tt(t0, x, u32::MAX) is None,
+        tt(t1, x, u32::MAX) == Some(new),
+        forall|v: u32| v != x ==> #[trigger] tt(t1, v, u32::MAX) == tt(t0, v, u32::MAX),
+        match new {
+            Typ::Var(y) => !reach(t0, y, x),
+            _ => true,
+        },
+    ensures
+        acyclic(t1),
+{
+    let (rho, n) = choose|rho: spec_fn(u32) -> nat, n: nat| ranks(t0, rho, n);
+    match new {
+        Typ::Var(y) => {
+            let b = (rho(y) + 1) as nat;
+            let rho2 = |z: u32| (rho(z) + (if reach(t0, z, x) { b } else { 0nat })) as nat;
+            assert(chain(t0, x, x, 0));
+            assert(ranks(t1, rho2, n + b)) by {
+                assert forall|z: u32| #![trigger tt(t1, z, u32::MAX)]
+                    match tt(t1, z, u32::MAX) {
+                        Some(Typ::Var(w)) => rho2(z) > rho2(w),
+                        _ => true,
+                    } by {
+                    if let Some(Typ::Var(w)) = tt(t1, z, u32::MAX) {
+                        if z == x {
+                            assert(w == y);
+                        } else {
+                            assert(tt(t0, z, u32::MAX) == Some(Typ::Var(w)));
+                            if reach(t0, w, x) {
+                                lemma_reach_step(t0, z, w, x);
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ => {
+            assert(ranks(t1, rho, n)) by {
+                assert forall|z: u32| #![trigger tt(t1, z, u32::MAX)]
+                    match tt(t1, z, u32::MAX) {
+                        Some(Typ::Var(w)) => rho(z) > rho(w),
+                        _ => true,
+                    } by {
+                    if z != x {
+                        assert(tt(t1, z, u32::MAX) == tt(t0, z, u32::MAX));
+                    }
+                }
+            }
+        },
+    }
+}
+
+
 pub struct Store {
     /// The next variable id. Ids stop at `TypeVar::MAX`, where `ids_spent` is raised once and
     /// every later variable aliases it.
@@ -261,6 +417,16 @@ fn check_unbound(bound: bool)
         !bound,
 {
     assert!(!bound, "a bound variable is bound again");
+}
+
+/// Stops unless the variable is bound to something that does not lead back to it through
+/// variables bound to variables: a chain of bindings is never a circle.
+#[verifier::external_body]
+fn check_acyclic(cyclic: bool)
+    ensures
+        !cyclic,
+{
+    assert!(!cyclic, "a variable is bound to a chain that leads back to it");
 }
 
 /// The list without `x`.
@@ -358,8 +524,9 @@ impl Store {
 
     /// Each table is well formed. At every trail position of every table, a variable that holds
     /// a value exists, a stored type or row mentions only variables that exist, and a kind set
-    /// names no number kind with `Appendable`. Ids stop at `u32::MAX`, so that is where they
-    /// are spent.
+    /// names no number kind with `Appendable`. The type variables' bindings from a variable to
+    /// a variable have no cycle (`acyclic`). Ids stop at `u32::MAX`, so that is where they are
+    /// spent.
     pub closed spec fn wf(&self) -> bool {
         &&& self.subst.wf()
         &&& self.row_subst.wf()
@@ -367,6 +534,7 @@ impl Store {
         &&& self.row_kinds.wf()
         &&& self.subst.tracking()
         &&& self.row_subst.tracking()
+        &&& acyclic(&self.subst)
         &&& forall|v: u32| #![trigger self.subst.taken_val(v)]
             self.subst.taken_val(v) is Some ==> self.subst.reading_at(v, u32::MAX)
                 == self.subst.taken_val(v)
@@ -404,10 +572,7 @@ impl Store {
 
     /// What a type variable is bound to at trail position `h`, read as a `typ`.
     pub closed spec fn typ_at(&self, var: u32, h: Trail) -> Option<Typ> {
-        match self.subst.reading_at(var, h) {
-            Some(rc) => Some(typ_of(*rc)),
-            None => None,
-        }
+        tt(&self.subst, var, h)
     }
 
     /// What a row variable is bound to at trail position `h`, read as a `row`.
@@ -534,6 +699,13 @@ impl Store {
         };
         proof {
             assert forall|v: u32, h: Trail| s.subst.reading_at(v, h) is None by {}
+            assert(ranks(&s.subst, |z: u32| 0nat, 0nat)) by {
+                assert forall|z: u32| #![trigger tt(&s.subst, z, u32::MAX)]
+                    match tt(&s.subst, z, u32::MAX) {
+                        Some(Typ::Var(w)) => (|z: u32| 0nat)(z) > (|z: u32| 0nat)(w),
+                        _ => true,
+                    } by {}
+            }
         }
         s
     }
@@ -647,7 +819,52 @@ impl Store {
         }
     }
 
-    /// Binds the type variable `var` to `ty`.
+    /// Whether following bindings from variable to variable leads from `y` to `x`.
+    fn chain_hits(&self, y: u32, x: u32) -> (r: bool)
+        requires
+            self.wf(),
+            self.now(),
+        ensures
+            r == reach(&self.subst, y, x),
+    {
+        let ghost (rho, n) = choose|rho: spec_fn(u32) -> nat, n: nat| ranks(&self.subst, rho, n);
+        let mut cur = y;
+        loop
+            invariant
+                self.wf(),
+                self.now(),
+                ranks(&self.subst, rho, n),
+                reach(&self.subst, y, x) == reach(&self.subst, cur, x),
+            decreases rho(cur),
+        {
+            if cur == x {
+                proof {
+                    assert(chain(&self.subst, cur, x, 0));
+                }
+                return true;
+            }
+            proof {
+                lemma_reach_unfold(&self.subst, cur, x);
+            }
+            let step = self.bound_ty(&cur);
+            match step {
+                None => return false,
+                Some(rc) => {
+                    let inner: &Ty = rc;
+                    match inner {
+                        Ty::Var(w) => {
+                            cur = *w;
+                        },
+                        _ => return false,
+                    }
+                },
+            }
+        }
+    }
+
+    /// Binds the type variable `var` to `ty`. A variable bound to a variable does not lead back
+    /// to itself (a checked assertion, as for a variable bound twice), so the bindings stay
+    /// acyclic.
     pub fn bind_ty(&mut self, var: TypeVar, ty: Rc<Ty>)
         requires
             old(self).wf(),
@@ -673,8 +890,16 @@ impl Store {
             self.subst.lemma_reading_is_at_view(var);
         }
         check_unbound(was_bound);
+        let tref: &Ty = &ty;
+        let cyclic = match tref {
+            Ty::Var(y) => self.chain_hits(*y, var),
+            _ => false,
+        };
+        check_acyclic(cyclic);
+        let ghost bound_typ = typ_of(*tref);
         self.subst.insert(var, ty);
         proof {
+            lemma_acyclic_bind(&old(self).subst, &self.subst, var, bound_typ);
             assert forall|v: u32| #![trigger self.subst.taken_val(v)]
                 self.subst.taken_val(v) is Some implies self.subst.reading_at(v, u32::MAX)
                 == self.subst.taken_val(v) by {
@@ -1145,6 +1370,7 @@ impl Store {
     {
         let list = self.subst.take_newly_bound();
         proof {
+            lemma_acyclic_by_readings(&old(self).subst, &self.subst);
             assert forall|v: u32, h: Trail| #![trigger self.subst.reading_at(v, h)]
                 self.subst.reading_at(v, h) is Some implies v < self.limit() && self.ty_ok(
                 self.subst.reading_at(v, h),
@@ -1422,6 +1648,34 @@ impl Store {
         assert(self.lacks.reading_at(v, u32::MAX) is None);
     }
 
+    /// A binding from a variable to a variable falls in rank.
+    pub proof fn lemma_rank_edge(&self, rho: spec_fn(u32) -> nat, n: nat, z: u32, w: u32)
+        requires
+            ranks(&self.subst, rho, n),
+            self.typ_at(z, u32::MAX) == Some(Typ::Var(w)),
+        ensures
+            rho(z) > rho(w),
+    {
+    }
+
+    /// A rank is at most the bound.
+    pub proof fn lemma_rank_bound(&self, rho: spec_fn(u32) -> nat, n: nat, z: u32)
+        requires
+            ranks(&self.subst, rho, n),
+        ensures
+            rho(z) <= n,
+    {
+    }
+
+    /// The bindings of a well formed store are ranked.
+    pub proof fn lemma_wf_ranks(&self)
+        requires
+            self.wf(),
+        ensures
+            exists|rho: spec_fn(u32) -> nat, n: nat| ranks(&self.subst, rho, n),
+    {
+    }
+
     /// A variable that is bound exists, and what it is bound to mentions only variables that exist.
     pub proof fn lemma_bound_below(&self, v: u32)
         requires
@@ -1557,6 +1811,9 @@ impl Store {
         self.row_subst.view(marks.rows);
         self.kinds.view(marks.kinds);
         self.row_kinds.view(marks.row_kinds);
+        proof {
+            lemma_acyclic_by_readings(&old(self).subst, &self.subst);
+        }
     }
 }
 
@@ -1565,5 +1822,52 @@ impl Store {
 impl Default for Store {
     fn default() -> Self {
         Store::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn store_with_ids(n: u32) -> Store {
+        let mut store = Store::new();
+        for _ in 0..n {
+            store.take_id();
+        }
+        store
+    }
+
+    #[test]
+    fn a_chain_of_variables_bound_to_variables_is_allowed() {
+        let mut store = store_with_ids(4);
+        store.bind_ty(0, Rc::new(Ty::Var(1)));
+        store.bind_ty(1, Rc::new(Ty::Var(2)));
+        store.bind_ty(3, Rc::new(Ty::Var(2)));
+        assert!(matches!(store.bound_ty(&1).map(|t| &**t), Some(Ty::Var(2))));
+    }
+
+    #[test]
+    #[should_panic(expected = "leads back to it")]
+    fn a_variable_bound_to_itself_stops() {
+        let mut store = store_with_ids(1);
+        store.bind_ty(0, Rc::new(Ty::Var(0)));
+    }
+
+    #[test]
+    #[should_panic(expected = "leads back to it")]
+    fn a_variable_bound_to_the_start_of_its_own_chain_stops() {
+        let mut store = store_with_ids(3);
+        store.bind_ty(0, Rc::new(Ty::Var(1)));
+        store.bind_ty(1, Rc::new(Ty::Var(2)));
+        store.bind_ty(2, Rc::new(Ty::Var(0)));
+    }
+
+    #[test]
+    fn a_recursive_type_may_mention_its_own_binder() {
+        let mut store = store_with_ids(1);
+        let rec = Ty::Rec(0, Arc::new(Ty::Func(vec![Ty::Var(0)], Arc::new(Ty::Int))));
+        store.bind_ty(0, Rc::new(rec));
+        assert!(store.bound_ty(&0).is_some());
     }
 }

@@ -16,10 +16,12 @@ use crate::plain::{bound, rbound};
 use crate::resolve::free_through;
 #[cfg(verus_keep_ghost)]
 use crate::resolve::{
-    bnd, decided, lemma_fvr_congr, lemma_fvr_stable, lemma_shrink, lemma_stable, mono, nb,
-    same_bindings, unhit,
+    bnd, decided, lemma_decided_settled, lemma_fvr_congr, lemma_fvr_stable, lemma_shrink,
+    lemma_stable, mono, nb, same_bindings, settled, settled_in, unhit,
 };
 use crate::store::Store;
+#[cfg(verus_keep_ghost)]
+use crate::store::ranks;
 use crate::ty::{Ty, TypeVar};
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -531,16 +533,18 @@ pub open spec fn tracked_inv(store: &Store, tr: &EnvTracker) -> bool {
 /// What the checker owes a sync beyond that: a symbol not marked open still has the scheme the
 /// last sync read, so the index lists it as it should; a variable a scheme quantifies has been
 /// bound since only to a constant a presence is decided to (`decide_absent` does that, and the
-/// held equations' settling present is the same), which only shrinks what the scheme's type
-/// ends in; and no binder variable a scheme's type looks up as free has been bound (none is,
+/// held equations' settling present is the same), or to another variable the scheme quantifies
+/// that the last sync left unbound (two presences made one), which only shrinks what the
+/// scheme's type ends in, up to its quantified variables; and no binder variable a scheme's type looks up as free has been bound (none is,
 /// while no type mentions a binder outside the recursive type that introduces it).
 pub open spec fn owed<E: Schemes>(store: &Store, env: &E, tr: &EnvTracker) -> bool {
     &&& forall|s: u32| !tr.open@.contains(s) ==> #[trigger] fresh(&tr.snap@, env, &tr.index, s)
     &&& forall|s: u32, x: u32|
-        env.has(s) && env.sq(s).contains(x) && nb(&tr.snap@, store, x) ==> decided(
+        env.has(s) && env.sq(s).contains(x) && nb(&tr.snap@, store, x) ==> settled(
             &tr.snap@,
             store,
             x,
+            env.sq(s).to_set(),
         )
     &&& forall|s: u32, k: nat, x: u32|
         env.has(s) && !short(&tr.snap@, env.sty(s), Set::empty(), k) && bnd(
@@ -649,13 +653,46 @@ proof fn lemma_tracked_consistent<E: Schemes>(store: &Store, env: &E, tr: &EnvTr
                     Set::empty(),
                     Set::empty(),
                     k,
-                ).contains(x) && (set.contains(x) ==> decided(snap, store, x)) by {
+                ).contains(x) && (set.contains(x) ==> settled(
+                    snap,
+                    store,
+                    x,
+                    env.sq(s).to_set(),
+                )) by {
                     if set.contains(x) {
                         assert(env.sq(s).contains(x));
                     }
                 }
-                lemma_shrink(snap, store, env.sty(s), Set::empty(), Set::empty(), k);
-                let shrunk = fvr(store, env.sty(s), Set::empty(), Set::empty(), (k + 1) as nat);
+                assert(settled_in(snap, store, env.sq(s).to_set())) by {
+                    assert forall|x: u32| env.sq(s).to_set().contains(x) && nb(
+                        snap,
+                        store,
+                        x,
+                    ) implies #[trigger] settled(snap, store, x, env.sq(s).to_set()) by {
+                        assert(env.sq(s).contains(x));
+                    }
+                }
+                store.lemma_wf_ranks();
+                let (rho, nn) = choose|rho: spec_fn(u32) -> nat, nn: nat|
+                    ranks(&store.subst, rho, nn);
+                lemma_shrink(
+                    snap,
+                    store,
+                    env.sty(s),
+                    Set::empty(),
+                    Set::empty(),
+                    k,
+                    env.sq(s).to_set(),
+                    rho,
+                    nn,
+                );
+                let shrunk = fvr(
+                    store,
+                    env.sty(s),
+                    Set::empty(),
+                    Set::empty(),
+                    (k + nn + 1) as nat,
+                );
                 assert(reads_free(store, env.sty(s), shrunk));
                 assert(shrunk.subset_of(env.sq(s).to_set()));
                 assert(entry(shrunk, env.sq(s)) == Set::<u32>::empty());
@@ -1008,5 +1045,30 @@ mod tests {
         u.resolve(&ty).free_vars(&mut after);
         assert_eq!(before, BTreeSet::from([q, field, rest]));
         assert_eq!(after, BTreeSet::from([rest]));
+    }
+
+    #[test]
+    fn a_type_that_ends_in_a_presence_made_one_with_another_ends_in_the_other() {
+        let mut u = Unifier::default();
+        let q = u.fresh_id();
+        let r = u.fresh_id();
+        let first = u.fresh_id();
+        let second = u.fresh_id();
+        let present = |pres: TypeVar, field: TypeVar| Row::Maybe {
+            label: "a".to_string(),
+            pres,
+            field: Arc::new(Ty::Var(field)),
+            method: Arc::new(PLAIN),
+            rest: Arc::new(Row::Empty),
+        };
+        let ty = Ty::Record(present(q, first));
+        let mut before = BTreeSet::new();
+        u.resolve(&ty).free_vars(&mut before);
+        u.store.bind_ty(q, Rc::new(Ty::Var(r)));
+        u.store.bind_ty(r, Rc::new(Ty::Var(second)));
+        let mut after = BTreeSet::new();
+        u.resolve(&ty).free_vars(&mut after);
+        assert_eq!(before, BTreeSet::from([q, first]));
+        assert_eq!(after, BTreeSet::from([second, first]));
     }
 }
