@@ -21,6 +21,9 @@ uart = ["esp-println/uart"]
 probe = []
 probe-a = ["probe"]
 probe-b = ["probe"]
+probe-c = ["probe-b"]
+# The full firmware, with the LED lit before its first print.
+probe-led = []
 
 [dependencies]
 esp-backtrace = { version = "0.20.0", features = ["panic-handler", "println"] }

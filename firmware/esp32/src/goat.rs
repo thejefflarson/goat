@@ -101,6 +101,13 @@ fn stack_peak() -> usize {
 
 #[main]
 fn main() -> ! {
+    #[cfg(feature = "probe-led")]
+    core::mem::forget(Output::new(
+        // SAFETY: GPIO10 is the DevKit-RUST-2 user LED, used by nothing else.
+        unsafe { AnyPin::steal(10) },
+        Level::High,
+        OutputConfig::default(),
+    ));
     esp_println::println!("goat: pre-init");
     let _peripherals = esp_hal::init(esp_hal::Config::default());
     esp_println::println!(
