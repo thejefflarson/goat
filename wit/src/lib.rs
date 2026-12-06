@@ -7,6 +7,8 @@ use wit_parser::{Function, FunctionKind, Resolve, Type, TypeDefKind, WorldItem, 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Generated {
     /// One `name = foreign "module" "function" (types) -> type` per mapped import.
+    /// `name` is the function's WIT name with `-` written as `_`; `module` and
+    /// `function` are the host's import names, exactly as WIT spells them.
     pub source: String,
     pub unmapped: Vec<Unmapped>,
 }
@@ -107,8 +109,8 @@ impl Generator {
             return Err(format!("`{name}` is already declared by another import"));
         }
         let line = format!(
-            "{name} = foreign \"{}\" \"{name}\" ({}) -> {ret}\n\n",
-            snake(module),
+            "{name} = foreign \"{module}\" \"{}\" ({}) -> {ret}\n\n",
+            function.name,
             params.join(", ")
         );
         self.names.push(name);
@@ -173,7 +175,7 @@ world host {
         let generated = foreign_declarations(TURTLE, None).unwrap();
         for line in [
             "forward = foreign \"turtle\" \"forward\" (Number) -> Unit",
-            "pen_up = foreign \"turtle\" \"pen_up\" () -> Unit",
+            "pen_up = foreign \"turtle\" \"pen-up\" () -> Unit",
             "color = foreign \"turtle\" \"color\" (String) -> Unit",
             "heading = foreign \"turtle\" \"heading\" () -> Number",
             "visible = foreign \"turtle\" \"visible\" () -> Bool",
@@ -187,6 +189,39 @@ world host {
                 generated.source
             );
         }
+    }
+
+    #[test]
+    fn host_names_keep_their_dashes() {
+        let source = "package a:b;\ninterface fine-art { paint-it: func(); }\n\
+                      world big-top { import fine-art; import ring-bell: func(); }";
+        let generated = foreign_declarations(source, None).unwrap();
+        assert!(
+            generated
+                .source
+                .contains("paint_it = foreign \"fine-art\" \"paint-it\" () -> Unit")
+        );
+        assert!(
+            generated
+                .source
+                .contains("ring_bell = foreign \"big-top\" \"ring-bell\" () -> Unit")
+        );
+        check_with_prelude(&generated.source, "paint_it(); ring_bell()").unwrap();
+    }
+
+    #[test]
+    fn names_that_mangle_to_one_goat_name_are_reported() {
+        let source = "package a:b;\n\
+                      interface one { pen-up: func(); }\n\
+                      interface two { pen-up: func(); }\n\
+                      world w { import one; import two; }";
+        let generated = foreign_declarations(source, None).unwrap();
+        assert_eq!(generated.source.matches("= foreign").count(), 1);
+        assert_eq!(generated.unmapped.len(), 1);
+        assert_eq!(
+            generated.unmapped[0].reason,
+            "`pen_up` is already declared by another import"
+        );
     }
 
     #[test]
