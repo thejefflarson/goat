@@ -477,9 +477,10 @@ draw_image = foreign "canvas" "draw_image" (image, Number, Number) -> Unit
 - **Nominal and opaque.** A foreign type is a distinct nullary constructor
   (`Ty::Foreign("canvas.image")` in `unify`). It unifies only with a foreign
   type of the same host name, so two declarations of `"canvas" "image"` are one
-  type and `image` never meets `sound`, `Number` or `String`. It satisfies no
-  sort but `Any`: a program cannot add, order or compare handles, spread one,
-  read a field of one, or match on one. It cannot construct one either, since
+  type and `image` never meets `sound`, `Number` or `String`. It satisfies the
+  sorts `Any` and `Eq` and no other: a program cannot add or order handles,
+  spread one, read a field of one, or match on one, but it can compare two
+  handles of one type with `==` and `!=` (below). It cannot construct one either, since
   the name `image` is a type and using it as a value is an error.
 - **The no-named-types rule does not apply.** Owner decision of 2026-12-05:
   foreign types are exempt. The host names its types; kids still write no type
@@ -508,15 +509,32 @@ draw_image = foreign "canvas" "draw_image" (image, Number, Number) -> Unit
   `base_host_ty`); the new declaration form parses as a `foreign_decl` without
   a signature, which the proofs' shape theorem classifies as rejected.
 
+- **Handles compare for identity** (owner decision, 2026-12-06). `==` and `!=`
+  between two handles of the same foreign type ask whether they are the host's
+  same handle, by comparing the `i32`s. A comparison across two foreign types is
+  a type error, as is any ordering. A record or tag holding handles compares
+  through them.
+
 #### As built
 
 The first slice builds the declaration, the type, the checker's rules and
-`goat wit`. Mono rejects a program whose foreign signatures name a foreign type
-with a spanned "foreign types are not compiled yet", so nothing miscompiles. The
-second slice makes the handle a counted heap object in MIR, calls the drop
-import when it dies, shows `<name>` in `print` and `describe`, and gives the
-hosts the drop import.
+`goat wit`. The second makes a handle a counted MIR heap object,
+`Ptr(Handle(drop))`, holding the host's `i32`. When its count reaches zero every
+backend (wasm, the interpreter, the native backend) calls the `<type>-drop`
+import with that `i32`; the imports are the first entries of `Program::foreign`,
+one per foreign type a declaration names, so a program that declares a foreign
+type needs its host to provide the drop even if it never calls a function of it.
+A foreign call passes a handle argument as the `i32` and wraps a returned one in
+a new counted object, so the host sees one drop for each object it returned: a
+host that returns the same number twice gets two drops and must count. `==` is
+`HandleEq`, a comparison of the two `i32`s. `print` and `describe` show `<image>`,
+the short name.
 
-#### Open question: equality of handles
+A host that does not provide `<type>-drop` fails to link with its usual "provides
+no function" message. The wasmtime host, the WAMR host, the native C ABI
+(`VALUE_FOREIGN`) and the interpreter's `Host` (`HostValue::Foreign`) carry the
+`i32`. The web runtime has no host for foreign functions of any kind.
 
-A foreign type is not `Eq` for now, so `==` on two handles is a checker error. Whether two handles of one type should compare (by handle number) is undecided; it needs mono and every backend to compare the `i32`, and it lets a program learn whether two host objects are the same one.
+A model of an interactive program cannot hold a handle: reload carries a model
+through an image of plain values, and a host's handle is none. Mono reports a
+spanned error for it. This is a limit of the first build, not a decision.

@@ -132,6 +132,7 @@ enum Shape {
     Str,
     Bool,
     Unit,
+    Foreign(String),
     Func(usize),
     Record(Vec<String>),
     Variant(Vec<String>),
@@ -146,7 +147,7 @@ fn split(ty: &Ty) -> (Shape, Vec<Ty>) {
         fields.into_iter().unzip::<_, _, Vec<_>, Vec<_>>()
     };
     match ty {
-        Ty::Foreign(_) => unreachable!("lowering a foreign type is rejected before mono"),
+        Ty::Foreign(name) => (Shape::Foreign(name.clone()), Vec::new()),
         Ty::Int => (Shape::Int, Vec::new()),
         Ty::Float => (Shape::Float, Vec::new()),
         Ty::Str => (Shape::Str, Vec::new()),
@@ -178,6 +179,7 @@ fn build(shape: &Shape, kids: Vec<Ty>) -> Ty {
         Shape::Str => Ty::Str,
         Shape::Bool => Ty::Bool,
         Shape::Unit => Ty::Unit,
+        Shape::Foreign(name) => Ty::Foreign(name.clone()),
         Shape::Func(n) => {
             let mut args = kids;
             let ret = args.split_off(*n);

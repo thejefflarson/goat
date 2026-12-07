@@ -17,6 +17,7 @@ pub enum ErrorKind {
     NotARecord(MTy),
     NotAVariant(MTy),
     NotAString(MTy),
+    NotAHandle(MTy),
     ArityMismatch { expected: usize, found: usize },
     UnboundLocal(Local),
     DuplicateLocal(Local),
@@ -253,6 +254,16 @@ impl<'a> Checker<'a> {
             MTy::Ptr(HeapKind::Str) => Some(()),
             other => {
                 self.err(ErrorKind::NotAString(other));
+                None
+            }
+        }
+    }
+
+    fn borrow_handle(&mut self, local: Local) -> Option<ForeignId> {
+        match self.borrow(local)? {
+            MTy::Ptr(HeapKind::Handle(drop)) => Some(drop),
+            other => {
+                self.err(ErrorKind::NotAHandle(other));
                 None
             }
         }
@@ -642,6 +653,17 @@ impl<'a> Checker<'a> {
                 if a.is_none() || b.is_none() {
                     return Ty::Bad;
                 }
+                Ty::Val(MTy::Bool)
+            }
+            Expr::HandleEq(a, b) => {
+                let (a, b) = (self.borrow_handle(*a), self.borrow_handle(*b));
+                let (Some(a), Some(b)) = (a, b) else {
+                    return Ty::Bad;
+                };
+                self.expect(
+                    Ty::Val(MTy::Ptr(HeapKind::Handle(a))),
+                    MTy::Ptr(HeapKind::Handle(b)),
+                );
                 Ty::Val(MTy::Bool)
             }
             Expr::Addr(x) => self.borrow_ptr(*x).map_or(Ty::Bad, |_| Ty::Val(MTy::Int)),

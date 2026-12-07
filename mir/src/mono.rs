@@ -66,7 +66,8 @@ fn lower(
         labels.extend(checked.vocab.key_tag_names().map(String::from));
     }
     let mut foreign = HashMap::new();
-    collect_foreign(&checked.root, &mut foreign)?;
+    let mut handles = HandleTypes::default();
+    collect_foreign(&checked.root, &mut foreign, &mut handles);
     let prelude = prelude_names(&checked.root);
     let mut m = Mono {
         fuse,
@@ -79,7 +80,8 @@ fn lower(
         var_tys,
         values: generalized_values(checked),
         foreign,
-        imports: Vec::new(),
+        imports: handles.imports,
+        handle_drops: handles.drops,
         foreign_fns: HashMap::new(),
         specs: HashMap::new(),
         out: vec![None],
@@ -129,6 +131,13 @@ fn lower(
     }
     let interactive = if let Some(names) = &names {
         let model = reload::model_ty(&root_ty);
+        if reload::holds_handle(&model) {
+            return Err(vec![GoatError::new(
+                checked.root.span,
+                "a model can't hold a foreign type yet: a reload can't carry the host's handle"
+                    .to_string(),
+            )]);
+        }
         let built = reload::Gen::build(&mut m, names, &model, &mut cx);
         let MTy::Ptr(HeapKind::Record(root_layout)) = ret else {
             unreachable!("an interactive root is a record");
@@ -299,12 +308,48 @@ fn tags_outside(root: &hir::Expr, skip: &HashSet<Symbol>, out: &mut BTreeSet<Str
     uses_skipped
 }
 
+/// The `<type>-drop` import of each foreign type a declaration names, in the
+/// order the imports start with: a handle's count reaching zero calls it.
+#[derive(Default)]
+struct HandleTypes {
+    drops: HashMap<String, ForeignId>,
+    imports: Vec<ForeignFn>,
+}
+
+impl HandleTypes {
+    fn handle(&mut self, qualified: &str) -> MTy {
+        let id = *self.drops.entry(qualified.to_string()).or_insert_with(|| {
+            let id = ForeignId(self.imports.len() as u32);
+            let (module, name) = qualified.rsplit_once('.').unwrap_or(("", qualified));
+            self.imports.push(ForeignFn {
+                module: module.to_string(),
+                name: format!("{name}-drop"),
+                params: vec![MTy::Ptr(HeapKind::Handle(id))],
+                ret: MTy::Unit,
+            });
+            id
+        });
+        MTy::Ptr(HeapKind::Handle(id))
+    }
+
+    fn boundary(&mut self, b: &Boundary) -> MTy {
+        match b {
+            Boundary::Number => MTy::Float,
+            Boundary::Int => MTy::Int,
+            Boundary::Bool => MTy::Bool,
+            Boundary::Unit => MTy::Unit,
+            Boundary::Str => MTy::Ptr(HeapKind::Str),
+            Boundary::Foreign(name) => self.handle(name),
+        }
+    }
+}
+
 /// The host function each `foreign` binding names.
 fn collect_foreign(
     root: &hir::Expr,
     out: &mut HashMap<Symbol, ForeignFn>,
-) -> Result<(), Vec<GoatError>> {
-    let mut errors = Vec::new();
+    handles: &mut HandleTypes,
+) {
     for_each_node(root, &mut |e| {
         if let ExprKind::Let { symbol, value, .. } = &e.kind
             && let ExprKind::Foreign {
@@ -314,33 +359,17 @@ fn collect_foreign(
                 ret,
             } = &value.kind
         {
-            if params
-                .iter()
-                .chain([ret])
-                .any(|b| matches!(b, Boundary::Foreign(_)))
-            {
-                errors.push(GoatError::new(
-                    value.span,
-                    "foreign types are not compiled yet".to_string(),
-                ));
-                return;
-            }
             out.insert(
                 *symbol,
                 ForeignFn {
                     module: module.clone(),
                     name: name.clone(),
-                    params: params.iter().map(boundary_ty).collect(),
-                    ret: boundary_ty(ret),
+                    params: params.iter().map(|b| handles.boundary(b)).collect(),
+                    ret: handles.boundary(ret),
                 },
             );
         }
     });
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors)
-    }
 }
 
 /// `e`, of type `ty`, as the `Float` nearest it: the one place an `Int`
@@ -350,17 +379,6 @@ fn widen(e: Expr, ty: &Ty) -> Expr {
         (Expr::Const(Const::Int(n)), _) => Expr::Const(Const::Float(n as f64)),
         (e, Ty::Int) => Expr::IntToFloat(Box::new(e)),
         (e, _) => e,
-    }
-}
-
-fn boundary_ty(b: &Boundary) -> MTy {
-    match b {
-        Boundary::Number => MTy::Float,
-        Boundary::Int => MTy::Int,
-        Boundary::Bool => MTy::Bool,
-        Boundary::Unit => MTy::Unit,
-        Boundary::Str => MTy::Ptr(HeapKind::Str),
-        Boundary::Foreign(_) => unreachable!("lowering rejects a foreign type before this"),
     }
 }
 
@@ -497,9 +515,12 @@ struct Mono<'a> {
     values: HashMap<Symbol, &'a hir::Expr>,
     /// The host function of each `foreign` binding.
     foreign: HashMap<Symbol, ForeignFn>,
-    /// The host functions the program uses, which become its imports. A
-    /// declaration nothing uses is not here.
+    /// The host functions the program uses, which become its imports: first
+    /// the `<type>-drop` of each foreign type a declaration names, then the
+    /// functions in order of first use. A declaration nothing uses is not here.
     imports: Vec<ForeignFn>,
+    /// The index in `imports` of each foreign type's `<type>-drop`.
+    handle_drops: HashMap<String, ForeignId>,
     /// The function that calls a foreign binding with its own parameters, for
     /// one used as a value.
     foreign_fns: HashMap<Symbol, FuncId>,
@@ -701,7 +722,7 @@ impl Mono<'_> {
 
     fn lower_ty(&mut self, ty: &Ty) -> MTy {
         match ty {
-            Ty::Foreign(_) => unreachable!("lowering a foreign type is rejected before mono"),
+            Ty::Foreign(name) => MTy::Ptr(HeapKind::Handle(self.handle_drops[name])),
             Ty::Int => MTy::Int,
             Ty::Float => MTy::Float,
             Ty::Bool => MTy::Bool,

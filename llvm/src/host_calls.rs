@@ -1,7 +1,7 @@
 //! Host output and foreign calls: what a program does that the table of
 //! `goat_host` functions answers.
 
-use super::heap::{STR_BYTES_AT, STR_LEN_AT};
+use super::heap::{HANDLE_AT, HANDLE_SIZE, STR_BYTES_AT, STR_LEN_AT};
 use super::*;
 
 /// The `goat_host` entries a `scene` or `turtle` foreign function has of its
@@ -13,6 +13,7 @@ const VALUE_NUMBER: u32 = 1;
 const VALUE_INT: u32 = 2;
 const VALUE_BOOL: u32 = 3;
 const VALUE_STR: u32 = 4;
+pub(super) const VALUE_FOREIGN: u32 = 5;
 
 impl FuncLower<'_, '_> {
     /// Loads the table entry `name` and the context pointer the host expects
@@ -192,6 +193,11 @@ impl FuncLower<'_, '_> {
                     let address = self.emit(format!("ptrtoint ptr {bytes} to i64"));
                     (VALUE_STR, address, len)
                 }
+                MTy::Ptr(HeapKind::Handle(_)) => {
+                    let number = self.load_i32_at(value.operand()?, HANDLE_AT);
+                    let wide = self.emit(format!("zext i32 {number} to i64"));
+                    (VALUE_FOREIGN, wide, "0".to_string())
+                }
                 MTy::Ptr(_) => return Err(EmitError::Malformed("foreign argument type")),
             };
             for (field, text) in [
@@ -251,6 +257,17 @@ impl FuncLower<'_, '_> {
                 let made =
                     self.runtime_call(Runtime::StrCopy, "ptr", &format!("ptr {bytes}, i32 {len}"));
                 Val::Op(MTy::Ptr(HeapKind::Str), made)
+            }
+            MTy::Ptr(HeapKind::Handle(_)) => {
+                let wide = word(self, 1);
+                let number = self.emit(format!("trunc i64 {wide} to i32"));
+                let alloc = self.module.need(Runtime::Alloc);
+                let object = self.emit(format!("call ptr {alloc}(ptr %inst, i32 {HANDLE_SIZE})"));
+                let at = self.emit(format!(
+                    "getelementptr inbounds i8, ptr {object}, i64 {HANDLE_AT}"
+                ));
+                self.line(format!("store i32 {number}, ptr {at}"));
+                Val::Op(foreign.ret, object)
             }
             MTy::Ptr(_) => return Err(EmitError::Malformed("foreign result type")),
         })

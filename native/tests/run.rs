@@ -216,3 +216,52 @@ fn a_trapped_instance_is_refused_until_it_is_reset() {
     let run = fine.run_in(&mut fresh, NoHost, HOST_VERSION).unwrap();
     assert_eq!(run.printed, ["42"]);
 }
+
+/// A host that hands out `test.token` handles and records the calls, drops
+/// included.
+#[derive(Default)]
+struct Tokens {
+    log: Vec<String>,
+}
+
+impl Host for Tokens {
+    fn signature(&self, module: &str, name: &str) -> Option<(Vec<Boundary>, Boundary)> {
+        let token = || Boundary::Foreign("test.token".into());
+        match (module, name) {
+            ("test", "open") => Some((vec![], token())),
+            ("test", "number") => Some((vec![token()], Boundary::Number)),
+            ("test", "token-drop") => Some((vec![token()], Boundary::Unit)),
+            _ => None,
+        }
+    }
+
+    fn call(&mut self, _: &str, name: &str, args: &[HostValue]) -> Result<HostValue, String> {
+        self.log.push(format!("{name}{args:?}"));
+        Ok(match (name, args) {
+            ("open", []) => HostValue::Foreign(41),
+            ("number", [HostValue::Foreign(n)]) => HostValue::Number(f64::from(*n)),
+            ("token-drop", [HostValue::Foreign(_)]) => HostValue::Unit,
+            _ => return Err(format!("bad call to test.{name}")),
+        })
+    }
+}
+
+#[test]
+fn a_handle_crosses_the_native_table_and_is_released_once() {
+    need_clang!();
+    let source = "token = foreign type \"test\" \"token\"\n\
+                  open = foreign \"test\" \"open\" () -> token\n\
+                  number = foreign \"test\" \"number\" (token) -> Number\n\
+                  a = open()\nb = open()\nnumber(a) + (if a == b then 1 else 0 done)";
+    let run = library(source).run(Tokens::default()).unwrap();
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.printed, ["42"]);
+    assert_eq!(run.live_allocs, 0);
+    let drops = run
+        .host
+        .log
+        .iter()
+        .filter(|call| call.starts_with("token-drop"))
+        .count();
+    assert_eq!(drops, 2, "{:?}", run.host.log);
+}

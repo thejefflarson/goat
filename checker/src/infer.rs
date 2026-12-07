@@ -2359,7 +2359,19 @@ impl Inferer {
             lhs_ty.clone()
         } else {
             let ty = self.join_operands(operands, None);
-            self.require(&ty, Kind::Eq, op, expr.span);
+            if self.require(&ty, Kind::Eq, op, expr.span)
+                && matches!(op, BinOp::Lt | BinOp::Lte | BinOp::Gt | BinOp::Gte)
+                && matches!(self.u.resolve(&ty), Ty::Foreign(_))
+            {
+                self.errors.push(GoatError::new(
+                    expr.span,
+                    format!(
+                        "`{}` can't order {}s, only compare them with `==` and `!=`",
+                        op.symbol(),
+                        self.u.resolve(&ty)
+                    ),
+                ));
+            }
             Ty::Bool
         }
     }

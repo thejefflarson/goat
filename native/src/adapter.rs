@@ -232,6 +232,7 @@ unsafe extern "C" fn foreign<H: Host>(
             VALUE_INT => HostValue::Int(value.a as i64),
             VALUE_BOOL => HostValue::Bool(value.a != 0),
             VALUE_STR => string(value.a as *const u8, value.b),
+            VALUE_FOREIGN => HostValue::Foreign(value.a as i32),
             tag => a.stop(format!("{module}.{name} was given a value tagged {tag}")),
         });
     }
@@ -250,6 +251,11 @@ unsafe extern "C" fn foreign<H: Host>(
         HostValue::Bool(b) => GoatValue {
             tag: VALUE_BOOL,
             a: u64::from(b),
+            b: 0,
+        },
+        HostValue::Foreign(n) => GoatValue {
+            tag: VALUE_FOREIGN,
+            a: u64::from(n as u32),
             b: 0,
         },
         HostValue::Str(text) => {

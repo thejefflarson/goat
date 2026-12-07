@@ -1042,14 +1042,64 @@ fn a_literal_that_fits_the_profile_stays_a_constant() {
     );
 }
 
+const IMAGE: &str = "image = foreign type \"canvas\" \"image\"\n\
+                     load = foreign \"canvas\" \"load_image\" (String) -> image\n\
+                     size = foreign \"canvas\" \"size\" (image) -> Number\n";
+
 #[test]
-fn a_foreign_type_is_a_spanned_error_until_it_is_compiled() {
-    let src = "image = foreign type \"canvas\" \"image\"\n\
-               load = foreign \"canvas\" \"load_image\" (String) -> image\n\
-               1";
-    let checked = check(src).expect("checks");
-    let errors = mono(&checked).expect_err("not compiled yet");
-    assert_eq!(errors[0].message, "foreign types are not compiled yet");
-    let span = errors[0].span;
-    assert!(src[span.start..span.end].starts_with("foreign \"canvas\" \"load_image\""));
+fn a_foreign_type_lowers_to_a_counted_handle_with_a_drop_import() {
+    let checked = check(&format!("{IMAGE}size(load(\"cat\"))")).expect("checks");
+    let p = mono(&checked).expect("lowers");
+    assert_eq!(verify(&p), Ok(()));
+    let handle = MTy::Ptr(HeapKind::Handle(ForeignId(0)));
+    let named = |name: &str| p.foreign.iter().find(|f| f.name == name).expect(name);
+    assert_eq!(p.foreign[0].module, "canvas");
+    assert_eq!(p.foreign[0].name, "image-drop");
+    assert_eq!(p.foreign[0].params, [handle]);
+    assert_eq!(p.foreign[0].ret, MTy::Unit);
+    assert_eq!(named("load_image").ret, handle);
+    assert_eq!(named("size").params, [handle]);
+}
+
+#[test]
+fn two_foreign_types_each_get_their_own_drop() {
+    let src = format!(
+        "{IMAGE}sound = foreign type \"audio\" \"sound\"\n\
+         hear = foreign \"audio\" \"hear\" (String) -> sound\n\
+         size(load(\"a\")); hear(\"b\"); 0"
+    );
+    let p = mono(&check(&src).expect("checks")).expect("lowers");
+    assert_eq!(verify(&p), Ok(()));
+    let drops: Vec<_> = p
+        .foreign
+        .iter()
+        .filter(|f| f.name.ends_with("-drop"))
+        .map(|f| (f.module.as_str(), f.name.as_str()))
+        .collect();
+    assert_eq!(drops, [("canvas", "image-drop"), ("audio", "sound-drop")]);
+}
+
+#[test]
+fn comparing_two_handles_lowers_to_a_handle_comparison() {
+    let src = format!("{IMAGE}load(\"a\") == load(\"b\")");
+    let p = mono(&check(&src).expect("checks")).expect("lowers");
+    assert_eq!(verify(&p), Ok(()));
+    let mut found = false;
+    for func in &p.funcs {
+        func.body
+            .for_each_node(&mut |e| found |= matches!(e, Expr::HandleEq(..)));
+    }
+    assert!(found, "{p:#?}");
+}
+
+#[test]
+fn a_model_that_holds_a_handle_is_a_spanned_error() {
+    let src = format!(
+        "{IMAGE}init = {{picture: load(\"a\"), n: 0}}\n\
+         update = program(model, event) do match event do Tick(dt) then model done done\n\
+         draw = program(model) do [Circle({{x: 1, y: 1, r: 1, color: \"red\"}})] done"
+    );
+    let checked = goat_checker::check_with_prelude(goat_checker::PRELUDE, &src).expect("checks");
+    let errors = mono(&checked).expect_err("a handle cannot survive a reload");
+    assert!(errors[0].message.contains("can't hold a foreign type"));
 }

@@ -2355,7 +2355,7 @@ pub open spec fn sat_b(sg: Subst, k: Sort, t: Typ, bv: Seq<u32>) -> bool
         Typ::Str => leaf_sat(k, Leaf::Str),
         Typ::Bool => leaf_sat(k, Leaf::Bool),
         Typ::Unit => leaf_sat(k, Leaf::Unit),
-        Typ::Foreign(_) => k == Sort::Any,
+        Typ::Foreign(_) => k == Sort::Any || k == Sort::Eq,
         Typ::Func(_, _) => k == Sort::Any,
         Typ::Record(r) => match k {
             Sort::Any => true,
@@ -2756,6 +2756,7 @@ pub open spec fn ssat_n(s: &Store, k: Sort, t: Typ, d: nat) -> bool
             Typ::Str => leaf_sat(k, Leaf::Str),
             Typ::Bool => leaf_sat(k, Leaf::Bool),
             Typ::Unit => leaf_sat(k, Leaf::Unit),
+            Typ::Foreign(_) => k == Sort::Eq,
             Typ::Record(r) => (k == Sort::Eq || k == Sort::Numeric || k == Sort::Quot) && d > 0
                 && rssat_n(s, k, r, (d - 1) as nat),
             _ => false,

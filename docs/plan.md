@@ -640,11 +640,13 @@ stepping stone: keep it compatible with WIT's types.
   `load_image = foreign "canvas" "load_image" (String) -> image`. A foreign
   type is exempt from the no-named-types rule. Different foreign types never
   unify with each other or with `Number`; a program cannot build, inspect, add,
-  spread or compare one, and a misspelled name in a signature is a spanned error
+  order or spread one, and can only compare two of one type for identity, and a misspelled name in a signature is a spanned error
   naming the declared one (ADR 0020, "Foreign types"). `goat wit` maps a WIT
-  `resource` to one. Status: the declaration, the type and `goat wit` are built;
-  code generation and the host's release hook (a `<type>-drop` import called
-  when goat drops the last reference) are not, and the compiler says so.
+  `resource` to one. Status: built through code generation. A handle is a
+  counted MIR object; its `<type>-drop` import is called when the count reaches
+  zero, on wasm, the interpreter and the native backend; `print` shows `<image>`;
+  `==` compares identity. A model cannot hold one yet (a reload cannot carry the
+  host's handle), and the web runtime has no host that provides foreign types.
 - **Ownership across the boundary:** pointers passed to the host are borrowed
   for the call. Strings returned by the host are allocated through exported
   `goat_alloc(size) -> ptr` and arrive with rc = 1 (goat owns them).

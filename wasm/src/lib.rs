@@ -73,6 +73,7 @@ mod layout {
     pub const STR_LEN: u32 = HEADER;
     pub const STR_BYTES: u32 = STR_LEN + 4;
     pub const TAG: u32 = HEADER;
+    pub const HANDLE: u32 = HEADER;
     pub const PAYLOAD: u32 = (TAG + 4).next_multiple_of(SLOT);
 
     pub fn slot(base: u32, index: usize) -> u32 {
@@ -991,6 +992,8 @@ enum Helper {
     ClosureDrop(FuncId),
     RecordDrop(LayoutId),
     VariantDrop(LayoutId),
+    /// The `drop_fn` of a host handle: tells the host its number.
+    HandleDrop(ForeignId),
     /// `Float` `fmod`, `//` and `%` over `f64`; see `float`.
     Fmod,
     FloorDiv,
@@ -1125,6 +1128,7 @@ impl Shared<'_> {
             HeapKind::Record(l) => Helper::RecordDrop(l),
             HeapKind::Variant(l) | HeapKind::List(l) => Helper::VariantDrop(l),
             HeapKind::Str => Helper::Noop,
+            HeapKind::Handle(drop) => Helper::HandleDrop(drop),
         };
         let function = self.helper(helper);
         Some(self.table_slot(function))
@@ -1257,6 +1261,13 @@ fn helper_body(shared: &mut Shared, helper: Helper) -> Result<Function, EmitErro
             for (ty, offset) in layout_slots(fields, layout::HEADER) {
                 push_child(shared, ty, offset, &mut code)?;
             }
+        }
+        Helper::HandleDrop(drop) => {
+            code.extend([
+                Instruction::LocalGet(object),
+                Instruction::I32Load(memarg(layout::HANDLE, 2)),
+                Instruction::Call(shared.foreign_base + drop.0),
+            ]);
         }
         Helper::VariantDrop(l) => {
             let Some(Layout::Variant(tags)) = shared.program.layouts.get(l.0 as usize) else {
@@ -2300,6 +2311,17 @@ impl<'p> FuncCx<'_, 'p> {
                 self.string_equal(a, b, out);
                 Ok(Some(MTy::Bool))
             }
+            Expr::HandleEq(a, b) => {
+                let (a, b) = (self.handle(*a)?, self.handle(*b)?);
+                out.extend([
+                    Instruction::LocalGet(a),
+                    Instruction::I32Load(memarg(layout::HANDLE, 2)),
+                    Instruction::LocalGet(b),
+                    Instruction::I32Load(memarg(layout::HANDLE, 2)),
+                    Instruction::I32Eq,
+                ]);
+                Ok(Some(MTy::Bool))
+            }
             Expr::StrLen(s) => {
                 let s = self.string(*s)?;
                 out.extend([
@@ -2963,6 +2985,9 @@ impl<'p> FuncCx<'_, 'p> {
             }
             if let Some(index) = index {
                 out.push(Instruction::LocalGet(index));
+                if matches!(ty, MTy::Ptr(HeapKind::Handle(_))) {
+                    out.push(Instruction::I32Load(memarg(layout::HANDLE, 2)));
+                }
                 if self.program.profile == Profile::Embedded {
                     match ty {
                         MTy::Float => out.push(Instruction::F64PromoteF32),
@@ -2973,6 +2998,17 @@ impl<'p> FuncCx<'_, 'p> {
             }
         }
         out.push(Instruction::Call(self.shared.foreign_base + f.0));
+        if let MTy::Ptr(HeapKind::Handle(_)) = foreign.ret {
+            let number = self.scratch(ValType::I32);
+            out.push(Instruction::LocalSet(number));
+            let ptr = self.allocate(layout::object_size(layout::HEADER, 1), out);
+            out.extend([
+                Instruction::LocalGet(ptr),
+                Instruction::LocalGet(number),
+                Instruction::I32Store(memarg(layout::HANDLE, 2)),
+                Instruction::LocalGet(ptr),
+            ]);
+        }
         if self.program.profile == Profile::Embedded {
             match foreign.ret {
                 MTy::Float => out.push(Instruction::F32DemoteF64),
@@ -3113,6 +3149,13 @@ impl<'p> FuncCx<'_, 'p> {
         match self.pointer(x)? {
             (index, HeapKind::Str) => Ok(index),
             _ => Err(EmitError::Malformed("expected a string")),
+        }
+    }
+
+    fn handle(&self, x: Local) -> Result<u32, EmitError> {
+        match self.pointer(x)? {
+            (index, HeapKind::Handle(_)) => Ok(index),
+            _ => Err(EmitError::Malformed("expected a handle")),
         }
     }
 

@@ -279,12 +279,32 @@ fn a_foreign_type_cannot_be_used_as_a_number() {
         "load(\"x\") + 1",
         "load(\"x\") * load(\"y\")",
         "load(\"x\") < load(\"y\")",
-        "load(\"x\") == load(\"y\")",
+        "load(\"x\") <= load(\"y\")",
         "-load(\"x\")",
     ] {
         let source = format!("{IMAGE}{use_}");
         assert!(check(&source).is_err(), "{source} should not check");
     }
+}
+
+#[test]
+fn handles_of_one_foreign_type_compare_for_identity() {
+    for use_ in [
+        "load(\"x\") == load(\"y\")",
+        "load(\"x\") != load(\"y\")",
+        "{a: load(\"x\")} == {a: load(\"y\")}",
+    ] {
+        let source = format!("{IMAGE}{use_}");
+        assert_eq!(type_of(&source).as_deref(), Ok("Bool"), "{source}");
+    }
+}
+
+#[test]
+fn handles_of_different_foreign_types_do_not_compare() {
+    let source = format!(
+        "{IMAGE}sound = foreign type \"audio\" \"sound\"\nhear = foreign \"audio\" \"hear\" (String) -> sound\nload(\"x\") == hear(\"y\")"
+    );
+    assert!(check(&source).is_err(), "{source} should not check");
 }
 
 #[test]
