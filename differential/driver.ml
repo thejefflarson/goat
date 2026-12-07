@@ -593,11 +593,31 @@ let pinned_unify () =
       Row_Ext (nl, rc (Row_Maybe (l, Typ_Var p, Typ_Bool, Row_Var t2)),
         Row_Ext (kl, rc (Row_Maybe (l, Typ_Var z3, Typ_Bool, Row_Var w3)), Row_Var t))) in
   let r2 = Row_Ext (nl, rc (Row_Maybe (l, Typ_Var z2, Typ_Int, Row_Var w2)), Row_Ext (kl, rc (Row_Var r), Row_Var r)) in
-  match unify_rD 5000 d r1 r2 8 with
-  | Some _ -> ()
-  | None ->
-      print_endline "pinned unification: the absent clash of an entry already read absent found no unifier";
-      exit 1
+  (match unify_rD 5000 d r1 r2 8 with
+   | Some _ -> ()
+   | None ->
+       print_endline "pinned unification: the absent clash of an entry already read absent found no unifier";
+       exit 1);
+  (* A cut through an entry whose rest ends in a fresh tail.  With l = 0, k = 1 and t
+     lacking l, {l^p: x, k: { | r} | t} against {k: x | r}: the rewrite binds r to
+     {l^a: b | c}, c with r's kind, and the k fields meet as { | {l^p: x | c}} against x.
+     Binding x cuts the l entry; the cut must record that c lacks l, or the normal form
+     keeps the entry and x still occurs in it.  The unifier is p absent, x = { | t},
+     r = t.  The row twin, with { | u} in place of x, cuts through [bind_row_nf]. *)
+  let l = 0 and k = 1 in
+  let p = ea 0 and t = ea 1 and r = ea 2 and x = ea 3 in
+  let d = { dsort = (fun _ -> K_Any); drk = (fun a -> if Atom.eq_dec a t then lacks_l else any) } in
+  let cut_rows f =
+    (Row_Maybe (l, Typ_Var p, f, Row_Ext (k, Typ_Record (Row_Var r), Row_Var t)), Row_Ext (k, f, Row_Var r)) in
+  List.iter
+    (fun (what, f) ->
+      let r1, r2 = cut_rows f in
+      match unify_rD 500 d r1 r2 8 with
+      | Some _ -> ()
+      | None ->
+          Printf.printf "pinned unification: the %s cut through a fresh tail found no unifier\n" what;
+          exit 1)
+    [ ("type", Typ_Var x); ("row", Typ_Record (Row_Var x)) ]
 
 let () =
   match Array.to_list Sys.argv with

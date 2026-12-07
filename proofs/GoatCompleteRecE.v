@@ -109,7 +109,7 @@ Proof.
   intros D Sg r R n GR Hv HR GK Hlk Hd Hs Hk Hr HRf AR PR FR LR Hev HeR Hsp Hreq.
   destruct (AtomSetImpl.mem r (frv_row R)) eqn:Em; [ assert (Hin : r `in` frv_row R) by (apply AtomSetFacts.mem_iff; exact Em) | assert (Hnot : r `notin` frv_row R) by (intros Hc2; apply AtomSetFacts.mem_iff in Hc2; rewrite Em in Hc2; discriminate Hc2) ].
   - destruct (rocc_ex_row r R) eqn:Ex.
-    + destruct (pkg_bind_rowE2E_loops E ht hr DT Sd Sr Hcut Hub D Sg r R n GR Hv HR GK Hlk Hd Hs Hk HRf PR
+    + destruct (pkg_bind_rowE2E_loops E ht hr DT Sd Sr Hcut Hub D Sg r R n GR Hv HR GK Hlk Hd Hs Hk HRf PR LR
                   (Hsp eq_refl) Hreq) as (s & Eb & Pk & X).
       exists s, D, n, Sg. exact (conj Eb (conj Pk X)).
     + exact (pkg_bind_rowE3_loops E ht hr DT Sd Sr Hcut Hub D Sg r R n GR Hv HR GK Hlk Hd Hs Hk Hr HRf AR PR FR LR

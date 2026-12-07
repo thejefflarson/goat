@@ -48,12 +48,12 @@ Variable DT : denv.
 (* A row variable bound to a row it is the tail of, behind entries for labels its kind
    lacks that the old substitution makes absent ([pkg_bind_rowE2]), at [PkgE]. *)
 Lemma pkg_bind_rowE2E : forall (D : denv) Sg r R n,
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> prf R -> psAr Sg R -> spine_lacks D r R ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> prf R -> psAr Sg R -> ldR D Sg R -> spine_lacks D r R ->
   (forall p, In p (rocc_pres_row r R) -> sT Sg p = typ_Bool) ->
   reqD DT (sR Sg r) (apR Sg R) ->
   exists s, bind_rowD D r R n = Some (s, D, n) /\ PkgF DT D Sg n s D n Sg /\ s = bool_sub (cut_vars D r R).
 Proof.
-  intros D Sg r R n Hd Hs Hk HR PR Hsp Hrp Hreq.
+  intros D Sg r R n Hd Hs Hk HR PR LR Hsp Hrp Hreq.
   set (ps := cut_vars D r R).
   assert (HLK : LK DT (drk D r) (apR Sg R)).
   { apply LK_rkok. exact (rkok_reqD DT _ _ _ Hreq (proj2 Hk r)). }
@@ -67,7 +67,8 @@ Proof.
                 (fun p Hp => in_or_app _ _ _ (or_introl Hp))) as Hnf.
   exists (bool_sub ps). split.
   - unfold bind_rowD. rewrite (bind_row_tail_none D r R n (spine_tail D r R Hsp)).
-    unfold bind_row_nf. fold ps. rewrite Hchk, Hnf.
+    unfold bind_row_nf. fold ps. rewrite Hchk. cbv zeta.
+    rewrite (lack_pres_row_ld D Sg n ps R Hps LR), Hnf.
     destruct (Atom.eq_dec r r) as [_|Hn]; [ reflexivity | exfalso; apply Hn; reflexivity ].
   - exact (conj (PkgF_bs DT D Sg n ps Hd Hs Hk Hps) eq_refl).
 Qed.

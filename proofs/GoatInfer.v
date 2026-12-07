@@ -509,6 +509,49 @@ with rocc_pres_row (r : atom) (R : row) {struct R} : list atom :=
 Definition cut_vars (D : denv) (r : atom) (R : row) : list atom :=
   abs_vars (drk D r) R ++ rocc_pres_row r R.
 
+(* The kind of a row variable that also lacks [l]. *)
+Definition rk_lack (K : rkind) (l : label) : rkind :=
+  RK (rk_sort K) (fun l' => Nat.eqb l' l || rk_lacks K l').
+
+(* The environment in which the row variable ending [R] lacks [l]: the entry for [l]
+   in front of [R] is absent, so its label is not in the rest. *)
+Definition inb (r : atom) (n : nat) : bool :=
+  existsb (fun k => if Atom.eq_dec r (ea k) then true else false) (seq 0 n).
+
+Definition lack_tail (D : denv) (n : nat) (l : label) (R : row) : denv :=
+  match row_tail R with
+  | Some r => if inb r n then rupd D r (rk_lack (drk D r) l) else D
+  | None => D
+  end.
+
+(* Whether the row variable ending [R], if any, lacks [l]. *)
+Definition tail_lacks (D : denv) (l : label) (R : row) : bool :=
+  match row_tail R with
+  | Some r => rk_lacks (drk D r) l
+  | None => true
+  end.
+
+(* Record the lack of its label on the rest of every entry whose presence is one of [ps],
+   unless the rest's tail lacks it already.  Every site where W decides an entry absent records it before it tests a lack or
+   normalizes: an absent entry is no field only when its rest lacks the label, and a rest
+   that ends in the fresh tail of a rewrite lacks it only once that is recorded. *)
+Fixpoint lack_pres (D : denv) (n : nat) (ps : list atom) (T : typ) {struct T} : denv :=
+  match T with
+  | typ_Arrow A B => lack_pres (lack_pres D n ps A) n ps B
+  | typ_Record R => lack_pres_row D n ps R
+  | typ_Grp _ A => lack_pres D n ps A
+  | _ => D
+  end
+with lack_pres_row (D : denv) (n : nat) (ps : list atom) (R : row) {struct R} : denv :=
+  match R with
+  | row_Ext _ T R' => lack_pres_row (lack_pres D n ps T) n ps R'
+  | row_Maybe l (typ_Var p) T R' =>
+      let D1 := if in_dec Atom.eq_dec p ps then if tail_lacks D l R' then D else lack_tail D n l R' else D in
+      lack_pres_row (lack_pres D1 n ps T) n ps R'
+  | row_Maybe _ _ T R' => lack_pres_row (lack_pres D n ps T) n ps R'
+  | _ => D
+  end.
+
 (* The environment-reading bindings, used by [unify_tD]/[unify_rD], which compare
    types up to [teqD]: an entry whose presence is settled absent, and whose rest
    lacks its label, is no part of the type, so an occurrence of the variable in
@@ -518,15 +561,16 @@ Definition cut_vars (D : denv) (r : atom) (R : row) : list atom :=
 Definition bind_row_nf (D : denv) (r : atom) (R : row) (n : nat) : option (sub * denv * nat) :=
   let ps := cut_vars D r R in
   if forallb (fun p => sat_b D (D p) typ_Bool) ps then
-    match nfR D (apR (bool_sub ps) R) with
+    let D1 := lack_pres_row D n ps R in
+    match nfR D1 (apR (bool_sub ps) R) with
     | row_Var q =>
-        if Atom.eq_dec q r then Some (bool_sub ps, D, n)
-        else match bind_row D r (row_Var q) n with
+        if Atom.eq_dec q r then Some (bool_sub ps, D1, n)
+        else match bind_row D1 r (row_Var q) n with
              | Some (s, D', n') => Some (scomp s (bool_sub ps), D', n')
              | None => None
              end
     | R0 =>
-        match bind_row D r R0 n with
+        match bind_row D1 r R0 n with
         | Some (s, D', n') => Some (scomp s (bool_sub ps), D', n')
         | None => None
         end
@@ -611,7 +655,8 @@ Definition bind_prop_nf (D : denv) (a : atom) (T : typ) (n : nat) : option (sub 
       let ps := occ_pres a T in
       if in_dec Atom.eq_dec a ps then None
       else if forallb (fun p => sat_b D (D p) typ_Bool) ps then
-        match bind_prop D a (nfT D (apT (bool_sub ps) T)) n with
+        let D1 := lack_pres D n ps T in
+        match bind_prop D1 a (nfT D1 (apT (bool_sub ps) T)) n with
         | Some (s, D', n') => Some (scomp s (bool_sub ps), D', n')
         | None => None
         end
@@ -622,13 +667,15 @@ Definition bind_prop_nf (D : denv) (a : atom) (T : typ) (n : nat) : option (sub 
 Lemma bind_prop_nf_inv : forall D a T n x, bind_prop_nf D a T n = Some x ->
   exists s1 D1 n1, x = (scomp s1 (bool_sub (occ_pres a T)), D1, n1) /\
     ~ In a (occ_pres a T) /\ forallb (fun p => sat_b D (D p) typ_Bool) (occ_pres a T) = true /\
-    bind_prop D a (nfT D (apT (bool_sub (occ_pres a T)) T)) n = Some (s1, D1, n1).
+    bind_prop (lack_pres D n (occ_pres a T) T) a
+      (nfT (lack_pres D n (occ_pres a T) T) (apT (bool_sub (occ_pres a T)) T)) n = Some (s1, D1, n1).
 Proof.
   intros D a T n x H. unfold bind_prop_nf in H.
   destruct T as [| | | | | A B | R | b | i | B1 | w A1]; try discriminate H;
     (destruct (in_dec Atom.eq_dec a _) as [|Hna]; [ discriminate | ]);
     (destruct (forallb (fun p => sat_b D (D p) typ_Bool) _) eqn:Ef; [ | discriminate ]);
-    (destruct (bind_prop D a _ n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ]);
+    cbv zeta in H;
+    (destruct (bind_prop _ a _ n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ]);
     inversion H; subst; exists s1, D1, n1; repeat split; assumption.
 Qed.
 
@@ -836,21 +883,6 @@ Definition clash (D : denv) (A B : typ) : bool :=
       | Some a, Some b => negb (Nat.eqb a b)
       | _, _ => false
       end
-  end.
-
-(* The kind of a row variable that also lacks [l]. *)
-Definition rk_lack (K : rkind) (l : label) : rkind :=
-  RK (rk_sort K) (fun l' => Nat.eqb l' l || rk_lacks K l').
-
-(* The environment in which the row variable ending [R] lacks [l]: the entry for [l]
-   in front of [R] is absent, so its label is not in the rest. *)
-Definition inb (r : atom) (n : nat) : bool :=
-  existsb (fun k => if Atom.eq_dec r (ea k) then true else false) (seq 0 n).
-
-Definition lack_tail (D : denv) (n : nat) (l : label) (R : row) : denv :=
-  match row_tail R with
-  | Some r => if inb r n then rupd D r (rk_lack (drk D r) l) else D
-  | None => D
   end.
 
 (* A front entry whose presence is absent is no part of the row: once the rest is known to

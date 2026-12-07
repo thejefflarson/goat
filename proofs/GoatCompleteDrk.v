@@ -111,8 +111,8 @@ Proof.
   intros D a T n H. unfold bind_propD.
   destruct (bind_prop D a T n) as [x|] eqn:E; [ reflexivity | ].
   unfold bind_prop_nf. destruct T; try reflexivity.
-  - rewrite (rf_occ_pres a _ H). cbn [in_dec forallb bool_sub].
-    rewrite apT_id, (rf_nfT D _ H), E. reflexivity.
+  - rewrite (rf_occ_pres a _ H). cbn [in_dec forallb bool_sub]. cbv zeta.
+    rewrite lack_pres_nil, apT_id, (rf_nfT D _ H), E. reflexivity.
   - simpl in H. contradiction.
   - simpl in H. contradiction.
 Qed.
