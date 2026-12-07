@@ -234,6 +234,38 @@ Proof.
       exact (IH n P0 T0 R3 s1 D1 n2 Sg E1 Hr LR Ha).
 Qed.
 
+(* The presence of a found entry is the presence on the second row's spine. *)
+Lemma found_nobool : forall l av D R n P' T' R' s0 D0 n1,
+  rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) -> raw l R <> nil -> SpineNoBool R ->
+  is_abs P' = false.
+Proof.
+  intros l av D R. induction R as [ | r | l' T R IH | l' P T R IH ];
+    intros n P' T' R' s0 D0 n1 Er Hr Hsn; cbn [rewrite_row] in Er.
+  - exfalso. exact (Hr eq_refl).
+  - exfalso. exact (Hr eq_refl).
+  - cbn [raw] in Hr. cbn [SpineNoBool] in Hsn. destruct (Nat.eqb l l') eqn:El.
+    + injection Er as <- _ _ _ _ _. reflexivity.
+    + destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s1] D1] n2]|] eqn:E1; [ | discriminate Er ].
+      injection Er as <- _ _ _ _ _. exact (IH n P0 T0 R3 s1 D1 n2 E1 Hr Hsn).
+  - cbn [raw] in Hr. cbn [SpineNoBool] in Hsn. destruct (Nat.eqb l l') eqn:El.
+    + injection Er as <- _ _ _ _ _. exact (proj1 Hsn).
+    + destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s1] D1] n2]|] eqn:E1; [ | discriminate Er ].
+      injection Er as <- _ _ _ _ _. exact (IH n P0 T0 R3 s1 D1 n2 E1 Hr (proj2 Hsn)).
+Qed.
+
+(* A found entry the derivation reads absent has a variable presence when the second row
+   has no [Bool] entry on its spine: the field-succeeds arm needs it, since a [Bool] found
+   entry would make [absent_clash] refuse a failed field call. *)
+Lemma found_var : forall l av D R n P' T' R' s0 D0 n1 Sg,
+  rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) -> raw l R <> nil -> SpineNoBool R ->
+  apT Sg P' = typ_Bool -> exists q, P' = typ_Var q /\ sT Sg q = typ_Bool.
+Proof.
+  intros l av D R n P' T' R' s0 D0 n1 Sg Er Hr Hsn H.
+  pose proof (found_nobool l av D R n P' T' R' s0 D0 n1 Er Hr Hsn) as Hb.
+  destruct P'; try (unfold apT in H; cbn [ap_typ] in H; discriminate H);
+    first [ discriminate Hb | exists a; split; [ reflexivity | exact H ] ].
+Qed.
+
 Section Arm.
 
 Variable DT : denv.
@@ -242,6 +274,29 @@ Variable Sd : gpos -> typ.
 Variable Sr : gpos -> row.
 
 Hypothesis Hub : ~ gsimT (ax_live E) gt_Unit gt_Bool.
+
+(* The entry the rewrite found for an absent front is absent too, and the rests agree. *)
+Lemma found_abs : forall (D : denv) Sg R1 R2 l P T R1' n P' T' R2',
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Bool ->
+  reqD DT (apR Sg R1) (apR Sg R2) -> prf R2 -> atR n R2 -> psAr Sg R2 -> sat DT k_Eq (apT Sg T) ->
+  raw l R2 <> nil -> rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', sid, D, n) ->
+  apT Sg P' = typ_Bool /\ reqD DT (apR Sg R1') (apR Sg R2').
+Proof.
+  intros D Sg R1 R2 l P T R1' n P' T' R2' Hd Hs Hkr Hh HPb Hreq HR2 AR2 PR2 HsatT Hraw Er.
+  assert (HSide : SideOk Sg R1 R2).
+  { intros l0 P0 T0 R0 Hh0 _ Hnil. rewrite Hh in Hh0. injection Hh0 as <- _ _ _.
+    exact (False_ind _ (Hraw Hnil)). }
+  destruct (pkg_rewriteAD DT D Sg R1 R2 l P T R1' n Hd Hs Hkr Hh HPb Hreq HR2 AR2 PR2 HSide HsatT)
+    as (P2 & T2 & R2x & s0x & D0x & n1x & S2 & Erx & Hpk & Hc & HP2 & AP2 & _ & _ & _ & HR2x & AR2x & _ & HRR).
+  rewrite Er in Erx. injection Erx as <- <- <- <- <- <-.
+  split.
+  - pose proof (pkg_facD_T DT Sg n sid D n S2 P' Hpk HP2 AP2) as A. rewrite apT_id in A.
+    assert (HS2 : apT S2 P' = typ_Bool).
+    { destruct Hc as [[H1 _]|H1]; [ exact (teq_Bool_inv _ (teq_sym _ _ H1)) | exact (is_abs_is_Bool _ H1) ]. }
+    rewrite HS2 in A. exact (teqD_Bool_inv _ _ (teqD_sym _ _ _ A)).
+  - pose proof (pkg_facD_R DT Sg n sid D n S2 R2' Hpk HR2x AR2x) as A. rewrite apR_id in A.
+    apply reqD_sym. eapply reqD_trans; [ exact A | exact HRR ].
+Qed.
 
 (* The absent-clash arm, given W's presence call and [absent_clash]'s answer.  The
    derivation reads the front's presence [Bool]; the step is the presence call, the
@@ -256,7 +311,7 @@ Lemma ac_armF : forall v m k, URFL DT E Sd Sr v m k ->
     (apR sp (apR s0 R1')) (apR sp R2') = Some p' ->
   rsz (apR Sg (row_Maybe l (typ_Var p) T R1')) <= m -> rlen (row_Maybe l (typ_Var p) T R1') + rlen R2 <= k ->
   nuR (row_Maybe l (typ_Var p) T R1') R2 <= v ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> SpineNoBool R2 ->
   prf (row_Maybe l (typ_Var p) T R1') -> prf R2 -> atR n (row_Maybe l (typ_Var p) T R1') -> atR n R2 ->
   psAr Sg (row_Maybe l (typ_Var p) T R1') -> psAr Sg R2 ->
   afr DT Sg (row_Maybe l (typ_Var p) T R1') -> afr DT Sg R2 ->
@@ -267,7 +322,7 @@ Lemma ac_armF : forall v m k, URFL DT E Sd Sr v m k ->
     PkgF DT D Sg n s D' n' S2 /\ XR E DT Sd Sr D Sg n s D' S2 (row_Maybe l (typ_Var p) T R1') R2.
 Proof.
   intros v m k IH D Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' Hn2 HPb Er EP Eac Hm Hk Hv
-    Hd Hs Hkr HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
+    Hd Hs Hkr _ HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
   set (R1 := row_Maybe l (typ_Var p) T R1') in *.
   assert (Hh : row_head R1 = Some (l, typ_Var p, T, R1')) by reflexivity.
   assert (Hn1 : forall r, R1 <> row_Var r) by (intros r C; discriminate C).
@@ -302,28 +357,15 @@ Proof.
   pose proof FR1 as FR1c. destruct FR1c as [FP [FT FR1']].
   pose proof LR1 as LR1c. destruct LR1c as [Lab [LT LR1']].
   assert (HsatT : sat DT k_Eq (apT Sg T)) by (apply FP; rewrite HPb'; reflexivity).
-  assert (HSide : SideOk Sg R1 R2).
-  { intros l0 P0 T0 R0 Hh0 _ Hnil. cbn [R1 row_head] in Hh0. injection Hh0 as <- _ _ _.
-    exact (False_ind _ (Hraw Hnil)). }
-  destruct (pkg_rewriteAD DT D Sg R1 R2 l (typ_Var p) T R1' n Hd Hs Hkr Hh HPb' Hreq HR2 AR2 PR2 HSide HsatT)
-    as (P2 & T2 & R2x & s0x & D0x & n1x & S2 & Erx & Hpk & Hc & _ & _ & _ & _ & _ & HR2x & AR2x & _ & HRR).
-  rewrite Er in Erx. injection Erx as <- <- <- <- <- <-.
+  destruct (found_abs D Sg R1 R2 l (typ_Var p) T R1' n (typ_Var q) T' R2' Hd Hs Hkr Hh HPb' Hreq HR2 AR2 PR2 HsatT Hraw Er)
+    as (HqB & HE).
+  change (sT Sg q = typ_Bool) in HqB.
   destruct (rw_factsD DT l (side_av R1) Sg Sg sid D n n (PkgD_id DT Sg D n Hd (DsrtA_DrowW _ _ Hs) Hkr)
               R2 D (typ_Var q) T' R2' (proj1 Hs) Er HR2 AR2 PR2)
     as (F1 & F2 & F3 & F4 & F5 & F6 & F7 & F8).
   pose proof (PkgF_id DT Sg D n Hd Hs Hkr) as K0.
   destruct (rw_ldafF DT l (side_av R1) D Sg Sg sid D n n K0 R2 (typ_Var q) T' R2' Er HR2 AR2 FR2 LR2)
     as (AfT' & LdT' & AfR2' & LdR2' & _).
-  assert (HqB : sT Sg q = typ_Bool).
-  { assert (Oq : old n q) by (apply (proj1 F2); cbn [ftv_typ]; fsetdec).
-    destruct Hpk as (_ & _ & _ & _ & Hx & _).
-    destruct (Hx q Oq) as (_ & _ & _ & Hq). change (teqD DT (sT Sg q) (apT S2 (typ_Var q))) in Hq.
-    assert (HS2 : apT S2 (typ_Var q) = typ_Bool).
-    { destruct Hc as [[H1 _]|H1]; [ exact (teq_Bool_inv _ (teq_sym _ _ H1)) | exact (is_abs_is_Bool _ H1) ]. }
-    rewrite HS2 in Hq. exact (teqD_Bool_inv _ _ (teqD_sym _ _ _ Hq)). }
-  assert (HE : reqD DT (apR Sg R1') (apR Sg R2')).
-  { pose proof (pkg_facD_R DT Sg n sid D n S2 R2' Hpk F6 F7) as A. rewrite apR_id in A.
-    apply reqD_sym. eapply reqD_trans; [ exact A | exact HRR ]. }
   (* the presence call *)
   destruct (pres_triv DT D Sg (typ_Var p) HP0 (or_intror HPb')) as (PsP & AfP & LdP).
   assert (HqB' : apT Sg (typ_Var q) = typ_Bool) by exact HqB.
@@ -401,6 +443,7 @@ Proof.
   - exact Hd1.
   - exact Hs1.
   - exact Hk1.
+  - exact (snb_nf D S3 _ g5').
   - exact n1'.
   - exact n2''.
   - exact n3'.

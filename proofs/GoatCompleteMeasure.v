@@ -65,6 +65,27 @@ Fixpoint rlen (R : row) : nat :=
   | row_Maybe _ _ _ R' => S (rlen R')
   end.
 
+(* No entry on the spine of [R] has the presence [Bool]: W hands its row calls rows it has
+   normalized, and [nfR] drops a [Bool] entry whose rest lacks its label ([snb_nf]). *)
+Fixpoint SpineNoBool (R : row) : Prop :=
+  match R with
+  | row_Ext _ _ R' => SpineNoBool R'
+  | row_Maybe _ P _ R' => is_abs P = false /\ SpineNoBool R'
+  | _ => True
+  end.
+
+Lemma snb_nf : forall D Sg R, ldR D Sg R -> SpineNoBool (nfR D R).
+Proof.
+  intros D Sg R. induction R as [ | q | l0 T R IH | l0 P T R IH ]; intros LR; try exact I.
+  - rewrite nfR_ext. exact (IH (proj2 LR)).
+  - destruct LR as (Hl & _ & LR). rewrite nfR_maybe.
+    destruct (is_abs P) eqn:Ea; cbn [andb].
+    + assert (Hl' : rlacksD D l0 (nfR D R) = true).
+      { rewrite nf_rlacksD. apply Hl. rewrite (is_abs_is_Bool P Ea). reflexivity. }
+      rewrite Hl'. exact (IH LR).
+    + cbn [SpineNoBool]. rewrite nfT_is_abs. exact (conj Ea (IH LR)).
+Qed.
+
 (* ---- a lack on a tail variable ---- *)
 
 Lemma rlacksD_tail_var : forall D S l R r,
@@ -163,7 +184,7 @@ Definition TRI (v m k : nat) : Prop :=
       PkgF DT D Sg n s D' n' S2 /\ XT E DT Sd Sr D Sg n s D' S2 T1 T2) /\
   (forall (D : denv) Sg R1 R2 n,
     Below3 (nuR R1 R2) (rsz (apR Sg R1)) (rlen R1 + rlen R2) v m k -> DOk D n -> DsrtA D Sg -> KR D DT Sg ->
-    prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
+    SpineNoBool R2 -> prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
     afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
     reqD DT (apR Sg R1) (apR Sg R2) ->
     exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\
@@ -171,7 +192,7 @@ Definition TRI (v m k : nat) : Prop :=
 
 Definition URFL (v m k : nat) : Prop := forall (D : denv) Sg R1 R2 n,
   nuR R1 R2 <= v -> (rsz (apR Sg R1) < m \/ (rsz (apR Sg R1) = m /\ rlen R1 + rlen R2 < k)) ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> SpineNoBool R2 ->
   prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
   afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
   reqD DT (apR Sg R1) (apR Sg R2) ->
@@ -187,8 +208,8 @@ Qed.
 
 Lemma URF_URFL : forall v m, URF DT E Sd Sr m -> URFL v m 0.
 Proof.
-  intros v m H D Sg R1 R2 n _ [Hlt|[_ Hk]]; [ | lia ].
-  apply (H D Sg R1 R2 n Hlt).
+  intros v m H D Sg R1 R2 n _ [Hlt|[_ Hk]] Hd Hs Hkr _; [ | lia ].
+  apply (H D Sg R1 R2 n Hlt Hd Hs Hkr).
 Qed.
 
 Lemma ldR_lack_mono : forall (D : denv) n l' R' Sg R, ldR D Sg R -> ldR (lack_tail D n l' R') Sg R.
@@ -201,7 +222,7 @@ Lemma peel_armF : forall v m k, URFL v m k ->
   is_abs P = true -> (forall s, R2 <> row_Var s) ->
   rsz (apR Sg (row_Maybe l P T R1')) <= m -> rlen (row_Maybe l P T R1') + rlen R2 <= k ->
   nuR (row_Maybe l P T R1') R2 <= v ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> SpineNoBool R2 ->
   prf (row_Maybe l P T R1') -> prf R2 -> atR n (row_Maybe l P T R1') -> atR n R2 ->
   psAr Sg (row_Maybe l P T R1') -> psAr Sg R2 ->
   afr DT Sg (row_Maybe l P T R1') -> afr DT Sg R2 ->
@@ -210,7 +231,7 @@ Lemma peel_armF : forall v m k, URFL v m k ->
   exists s D' n' S2, Stable (fun f => unify_rD f D (row_Maybe l P T R1') R2 n = Some (s, D', n')) /\
     PkgF DT D Sg n s D' n' S2 /\ XR E DT Sd Sr D Sg n s D' S2 (row_Maybe l P T R1') R2.
 Proof.
-  intros v m k IH D Sg l P T R1' R2 n Ha Hn2 Hm Hk Hv Hd Hs Hkr HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
+  intros v m k IH D Sg l P T R1' R2 n Ha Hn2 Hm Hk Hv Hd Hs Hkr Hsn HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
   assert (Hnu : nuR R1' R2 <= v) by (eapply Nat.le_trans; [ | exact Hv ]; apply nuR_sub; intros y Hy; cbn [ftv_row frv_row ftv_typ frv_typ] in Hy |- *; clear -Hy; fsetdec).
   destruct (absent_front_of_ld D Sg n l P T R1' Ha LR1) as (D1 & Eaf).
   destruct (absent_front_inv D n _ D1 R1' Eaf) as (l0 & P0 & T0 & R0 & Eq & _ & ED1 & _ & Hl1).
@@ -237,6 +258,7 @@ Proof.
   - exact Hd1.
   - exact Hs1.
   - exact Hk1.
+  - exact Hsn.
   - exact HR1'.
   - exact HR2.
   - exact AR1'.
@@ -294,7 +316,7 @@ Lemma forced_armF : forall v m k, URFL v m k ->
   rewrite_row l (side_av (row_Maybe l (typ_Var p) T R1')) D R2 n = None ->
   rsz (apR Sg (row_Maybe l (typ_Var p) T R1')) <= m -> rlen (row_Maybe l (typ_Var p) T R1') + rlen R2 <= k ->
   nuR (row_Maybe l (typ_Var p) T R1') R2 <= v ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> SpineNoBool R2 ->
   prf (row_Maybe l (typ_Var p) T R1') -> prf R2 -> atR n (row_Maybe l (typ_Var p) T R1') -> atR n R2 ->
   psAr Sg (row_Maybe l (typ_Var p) T R1') -> psAr Sg R2 ->
   afr DT Sg (row_Maybe l (typ_Var p) T R1') -> afr DT Sg R2 ->
@@ -304,7 +326,7 @@ Lemma forced_armF : forall v m k, URFL v m k ->
   exists s D' n' S2, Stable (fun f => unify_rD f D (row_Maybe l (typ_Var p) T R1') R2 n = Some (s, D', n')) /\
     PkgF DT D Sg n s D' n' S2 /\ XR E DT Sd Sr D Sg n s D' S2 (row_Maybe l (typ_Var p) T R1') R2.
 Proof.
-  intros v m k IH D Sg l p T R1' R2 n Hn2 Hrw Hm Hk Hv Hd Hs Hkr HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
+  intros v m k IH D Sg l p T R1' R2 n Hn2 Hrw Hm Hk Hv Hd Hs Hkr _ HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
   assert (Hnu : forall D', nuR (nfR D' (apR (bool_sub (p :: nil)) R1')) (nfR D' (apR (bool_sub (p :: nil)) R2)) <= v).
   { intros D'. eapply Nat.le_trans; [ apply nuR_nf | ]. eapply Nat.le_trans; [ | exact Hv ].
     apply (nuR_prog n n (bool_sub (p :: nil))).
@@ -364,6 +386,7 @@ Proof.
   - exact Hd1.
   - exact Hs1.
   - exact Hk1.
+  - exact (snb_nf D1 Sg _ f5).
   - exact n1'.
   - exact n2'.
   - exact n3'.
@@ -429,14 +452,14 @@ Lemma rw_armF : forall v m k, TRI v m k -> VarLeaf ->
   forall (D : denv) Sg R1 R2 n l P T R1',
   row_head R1 = Some (l, P, T, R1') -> (forall r, R1 <> row_Var r) -> (forall s, R2 <> row_Var s) ->
   apT Sg P = typ_Unit -> rsz (apR Sg R1) <= m -> nuR R1 R2 <= v ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> SpineNoBool R2 ->
   prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
   afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
   reqD DT (apR Sg R1) (apR Sg R2) ->
   exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\
     PkgF DT D Sg n s D' n' S2 /\ XR E DT Sd Sr D Sg n s D' S2 R1 R2.
 Proof.
-  intros v m k IH VL D Sg R1 R2 n l P T R1' Hh Hn1 Hn2 HP Hm Hv Hd Hs Hk
+  intros v m k IH VL D Sg R1 R2 n l P T R1' Hh Hn1 Hn2 HP Hm Hv Hd Hs Hk _
     HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
   destruct (row_frontF DT D Sg n R1 l P T R1' Hh HR1 AR1 PR1 FR1 LR1 ER1 HP)
     as (HPf & HTf & Hr1' & Ap & At & Ar1' & PsT & PsR1' & AfT & AfR1' & LdT & LdR1' & EvTT & EvR1' & EvPP & Hsz).
@@ -519,7 +542,7 @@ Proof.
   assert (mC : rsz (apR S4 (nfR D2 (apR s1 (apR sp (apR s0 R1'))))) < m).
   { rewrite Hszn. rewrite <- (reqD_rsz _ _ _ Hf1). lia. }
   destruct (TRI_URFL v m k IH D2 S4 (nfR D2 (apR s1 (apR sp (apR s0 R1')))) (nfR D2 (apR s1 (apR sp R2'))) n3 HnuC (or_introl mC)
-              Hd2 Hss2 Hk2 n1' n2' n3' n4' n5' n6' n7' n8' n9' n10' n11' n12' hC)
+              Hd2 Hss2 Hk2 (snb_nf D2 S4 _ g5') n1' n2' n3' n4' n5' n6' n7' n8' n9' n10' n11' n12' hC)
     as (s2 & D3 & n4 & S5 & EC & KCF & XC).
   pose proof (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ K01 KBF) as K012.
   exists (scomp s2 (scomp s1 (scomp sp s0))), D3, n4, S5. refine (conj _ (conj _ _)).
