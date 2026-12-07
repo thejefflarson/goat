@@ -75,6 +75,16 @@ pub(super) fn model_ty(root: &Ty) -> Ty {
     }
 }
 
+/// Whether a value of `ty` can hold a host handle, which an image cannot carry.
+pub(super) fn holds_handle(ty: &Ty) -> bool {
+    match ty {
+        Ty::Foreign(_) => true,
+        Ty::Record(row) | Ty::Variant(row) => ground_fields(row).any(|(_, t)| holds_handle(t)),
+        Ty::Rec(_, body) => holds_handle(body),
+        Ty::Func(..) | Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => false,
+    }
+}
+
 enum Kind {
     Int,
     Float,

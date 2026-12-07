@@ -66,6 +66,7 @@ fn every_example_behaves_the_same_with_a_prelude_around_it() {
             "shapes.goat",
             "blink.goat",
             "blink_feather.goat",
+            "foreign_types.goat",
         ]
         .iter()
         .any(|name| path.ends_with(name));

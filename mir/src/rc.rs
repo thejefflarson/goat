@@ -215,7 +215,10 @@ impl<'p> Cx<'p> {
             | Expr::KeepStr(x)
             | Expr::MethodKey(x)
             | Expr::Write(Write::Str(x)) => self.borrow(e.clone(), *x, after),
-            Expr::StrEq(a, b) | Expr::StrByte(a, b) | Expr::StrChar(a, b) => {
+            Expr::StrEq(a, b)
+            | Expr::HandleEq(a, b)
+            | Expr::StrByte(a, b)
+            | Expr::StrChar(a, b) => {
                 let b = self.borrow(Expr::Const(Const::Unit), *b, after);
                 let live: Set = after | &b.uses;
                 let a = self.borrow(Expr::Const(Const::Unit), *a, &live);

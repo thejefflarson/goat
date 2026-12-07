@@ -338,6 +338,8 @@ enum Body {
     /// A string the host returned.
     Text(Vec<u8>),
     Closure(FuncId, Vec<Value>),
+    /// A host handle: its `<type>-drop` import and the host's number.
+    Handle(ForeignId, i32),
 }
 
 struct Obj {
@@ -349,7 +351,7 @@ impl Obj {
     fn children(&self) -> impl Iterator<Item = usize> + '_ {
         let fields: &[Value] = match &self.body {
             Body::Record(f) | Body::Variant(_, f) | Body::Closure(_, f) => f,
-            Body::Str(_) | Body::Text(_) => &[],
+            Body::Str(_) | Body::Text(_) | Body::Handle(..) => &[],
         };
         fields.iter().filter_map(|v| match v {
             Value::Ptr(a) => Some(*a),
@@ -506,6 +508,12 @@ impl<'p> Interp<'p> {
                 let (a, b) = (frame.get(*a)?, frame.get(*b)?);
                 Ok(Value::Bool(self.string_bytes(a)? == self.string_bytes(b)?))
             }
+            Expr::HandleEq(a, b) => {
+                let (a, b) = (frame.get(*a)?, frame.get(*b)?);
+                Ok(Value::Bool(
+                    self.handle_number(a)? == self.handle_number(b)?,
+                ))
+            }
             Expr::StrLen(s) => {
                 let len = self.string_bytes(frame.get(*s)?)?.len();
                 Ok(Value::Int(len as i64))
@@ -632,6 +640,9 @@ impl<'p> Interp<'p> {
                 Value::Int(n) => HostValue::Int(n),
                 Value::Bool(b) => HostValue::Bool(b),
                 Value::Unit => HostValue::Unit,
+                Value::Ptr(addr) if matches!(self.obj(addr)?.body, Body::Handle(..)) => {
+                    HostValue::Foreign(self.handle_number(Value::Ptr(addr))?)
+                }
                 string @ Value::Ptr(_) => {
                     let bytes = self.string_bytes(string)?;
                     HostValue::Str(String::from_utf8_lossy(bytes).into_owned())
@@ -653,9 +664,22 @@ impl<'p> Interp<'p> {
             (MTy::Ptr(HeapKind::Str), HostValue::Str(text)) => {
                 self.alloc(Body::Text(text.into_bytes()), 1)
             }
+            (MTy::Ptr(HeapKind::Handle(drop)), HostValue::Foreign(n)) => {
+                self.alloc(Body::Handle(drop, n), 1)
+            }
             _ => Err(InterpError::Malformed(
                 "host result does not match its type",
             )),
+        }
+    }
+
+    fn handle_number(&self, value: Value) -> Result<i32, InterpError> {
+        match value {
+            Value::Ptr(addr) => match self.obj(addr)?.body {
+                Body::Handle(_, n) => Ok(n),
+                _ => Err(InterpError::Malformed("not a handle")),
+            },
+            _ => Err(InterpError::Malformed("not a handle")),
         }
     }
 
@@ -716,11 +740,26 @@ impl<'p> Interp<'p> {
                     let freed = slot.take().expect("slot checked above");
                     self.live -= 1;
                     work.extend(freed.children());
+                    if let Body::Handle(drop, n) = freed.body {
+                        self.drop_handle(drop, n)?;
+                    }
                 }
                 _ => obj.rc -= 1,
             }
         }
         Ok(())
+    }
+
+    fn drop_handle(&mut self, drop: ForeignId, n: i32) -> Result<(), InterpError> {
+        let foreign = self
+            .program
+            .foreign
+            .get(drop.0 as usize)
+            .ok_or(InterpError::Malformed("unknown foreign function"))?;
+        self.host
+            .call(&foreign.module, &foreign.name, &[HostValue::Foreign(n)])
+            .map(|_| ())
+            .map_err(InterpError::Trap)
     }
 
     #[inline(never)]
@@ -1154,6 +1193,7 @@ impl<'p> Interp<'p> {
                 return self.eval_node(&Expr::StrLit(key), frame, depth);
             }
             Expr::StrEq(..)
+            | Expr::HandleEq(..)
             | Expr::StrLen(_)
             | Expr::StrByte(..)
             | Expr::StrChars(_)

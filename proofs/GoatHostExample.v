@@ -128,6 +128,47 @@ Example two_foreign_types_differ :
   typ_Grp image_group typ_Unit <> typ_Grp ([4; 5], [nil]) typ_Unit.
 Proof. intros H. inversion H. Qed.
 
+(* Handles are comparable.  A foreign group's one tag has no slots, so the
+   spine adds nothing to [Eq] and the group satisfies it at no parameters;
+   `==` and `!=` between two handles of one foreign type are therefore typed at
+   Bool, and the host's answer to each call is the same tag, which compares
+   equal.  Nothing else about a handle is available: it satisfies no number
+   sort ([sat] below) and a handle of another type is a different group. *)
+Lemma foreign_group_eq : forall D w,
+  foreign_group w -> sat D k_Eq (typ_Grp w typ_Unit).
+Proof. intros D w _. exact I. Qed.
+
+Lemma foreign_group_no_number : forall D w,
+  ~ sat D k_Numeric (typ_Grp w typ_Unit).
+Proof. intros D w H. exact H. Qed.
+
+Lemma foreign_group_no_order : forall D w,
+  ~ sat D k_Literal (typ_Grp w typ_Unit).
+Proof. intros D w H. exact H. Qed.
+
+Example two_handles_compare : forall x q r o,
+  kind o = k_cmp ->
+  typing d_any (load_ctx x)
+    (e_bin (e_app (e_fvar_f x) (e_str q)) o (e_app (e_fvar_f x) (e_str r)))
+    typ_Bool.
+Proof.
+  intros x q r o Hk.
+  eapply T_Bin; [ apply load_call_typed | apply load_call_typed | ].
+  apply sig_cmp; [ exact Hk | apply foreign_group_eq; exact image_is_foreign ].
+Qed.
+
+Example two_handles_compare_never_stuck : forall x q r o e',
+  kind o = k_cmp ->
+  @hmultistep (load_ctx x)
+    (e_bin (e_app (e_fvar_f x) (e_str q)) o (e_app (e_fvar_f x) (e_str r))) e' ->
+  value e' \/ (exists e'', @hstep (load_ctx x) e' e'')
+           \/ (exists k, @htraps (load_ctx x) e' k).
+Proof.
+  intros x q r o e' Hk Hms.
+  eapply soundness_host; [ apply load_host_ctx | | exact Hms ].
+  apply two_handles_compare; exact Hk.
+Qed.
+
 Example load_call_never_stuck : forall x q e',
   @hmultistep (load_ctx x) (e_app (e_fvar_f x) (e_str q)) e' ->
   value e' \/ (exists e'', @hstep (load_ctx x) e' e'')

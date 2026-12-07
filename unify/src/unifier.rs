@@ -2363,7 +2363,7 @@ impl Unifier {
                 Kind::Eq | Kind::Numeric | Kind::Ordered | Kind::Literal | Kind::Quot,
             ) => Ok(()),
             (Ty::Str, Kind::Eq | Kind::Appendable) => Ok(()),
-            (Ty::Bool | Ty::Unit, Kind::Eq) => Ok(()),
+            (Ty::Bool | Ty::Unit | Ty::Foreign(_), Kind::Eq) => Ok(()),
             (Ty::Record(row), Kind::Eq | Kind::Numeric | Kind::Quot) => {
                 self.constrain_row(row, kind, bound, Some(row))
             }
@@ -2469,7 +2469,7 @@ impl Unifier {
                 Kind::Eq | Kind::Numeric | Kind::Ordered | Kind::Literal | Kind::Quot,
             ) => false,
             (Ty::Str, Kind::Eq | Kind::Appendable) => false,
-            (Ty::Bool | Ty::Unit, Kind::Eq) => false,
+            (Ty::Bool | Ty::Unit | Ty::Foreign(_), Kind::Eq) => false,
             (Ty::Record(row), Kind::Eq | Kind::Numeric | Kind::Quot) => {
                 self.row_never_meets(&row, kind)
             }

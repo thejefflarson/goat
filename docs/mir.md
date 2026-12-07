@@ -26,7 +26,7 @@ enum MTy {
     Ptr(HeapKind),  // pointer into linear memory to a heap object
 }
 
-enum HeapKind { Record(LayoutId), Variant(LayoutId), Str, Closure(SigId), List(LayoutId) }
+enum HeapKind { Record(LayoutId), Variant(LayoutId), Str, Closure(SigId), List(LayoutId), Handle(ForeignId) }
 ```
 
 - **Numbers** follow [ADR 0001](adr/0001-number-representation.md): MIR carries
@@ -234,6 +234,15 @@ lists must iterate, not recurse.
   the exported `goat_alloc`, which returns a block with `rc = 1`, then writes
   the length (`u32` at offset 8) and the bytes (from offset 12). A string passed
   to the host is read from the same two offsets.
+- **A handle is a counted object holding the host's `i32`.** `Ptr(Handle(drop))`
+  is a heap object (header, then the `i32` at offset 8) that is retained and
+  released like a string. The `ForeignId` names the host's `<type>-drop`
+  import, which every backend calls with the `i32` when the count reaches zero,
+  so the host sees one release per object it returned. A foreign call takes the
+  `i32` from a handle argument (the host never sees the pointer) and wraps the
+  `i32` it returns in a new object with `rc = 1`. `HandleEq(a, b)` compares the
+  two numbers. The `<type>-drop` imports come first in `Program::foreign`, one
+  for each foreign type a declaration names.
 - **`Trap(message)`** is the single runtime-error node — `first([])`, a failed
   bounds check, a stack-overflow guard. A trap aborts with the message; it is
   not catchable in v1. User-facing *static* errors still come only from the
@@ -263,6 +272,7 @@ enum Expr {
     Capture(index),                            // read a closure capture
     StrLit(DataId),
     StrEq(a, b),                               // bytes equal; borrows both strings
+    HandleEq(a, b),                            // same host handle; borrows both
     StrLen(s), StrByte(s, i),                  // UTF-8 byte count; byte at 1-based Int i, traps outside
     StrChars(s), StrChar(s, i),                // code-point count; new rc=1 string of the code point at 1-based i, traps outside
     Write(Number(e) | Str(x) | Lit(data) | End), // host output line; Unit

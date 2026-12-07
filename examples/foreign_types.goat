@@ -1,0 +1,14 @@
+# A type the host owns. `image` names the host's `canvas.image`; a program
+# holds its values without seeing inside, and may compare two of them. The host
+# is told when goat lets go of one. The host supplies the canvas.
+image = foreign type "canvas" "image"
+load = foreign "canvas" "load_image" (String) -> image
+draw = foreign "canvas" "draw_image" (image, Number, Number) -> Unit
+
+cat = load("cat.png")
+again = cat
+other = load("dog.png")
+draw(cat, 10, 20);
+print(cat == again);
+print(cat == other);
+print(cat)

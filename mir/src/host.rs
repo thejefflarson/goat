@@ -15,6 +15,9 @@ pub enum HostValue {
     Bool(bool),
     Unit,
     Str(String),
+    /// The host's own handle to a value of a foreign type: the `i32` it
+    /// returned, handed back unchanged.
+    Foreign(i32),
 }
 
 pub trait Host {

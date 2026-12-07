@@ -1,8 +1,8 @@
 //! The MIR nodes that build, read, share and release heap objects.
 
 use super::heap::{
-    CLOSURE_DROP_AT, RECORD_BASE, STR_BYTES_AT, STR_LEN_AT, TAG_AT, VARIANT_BASE, field_index,
-    size_of,
+    CLOSURE_DROP_AT, HANDLE_AT, RECORD_BASE, STR_BYTES_AT, STR_LEN_AT, TAG_AT, VARIANT_BASE,
+    field_index, size_of,
 };
 use super::*;
 
@@ -19,6 +19,13 @@ impl<'a> FuncLower<'_, 'a> {
         match self.pointer(x)? {
             (operand, HeapKind::Str) => Ok(operand),
             _ => Err(EmitError::Malformed("expected a string")),
+        }
+    }
+
+    pub(crate) fn handle(&self, x: Local) -> Result<String, EmitError> {
+        match self.pointer(x)? {
+            (operand, HeapKind::Handle(_)) => Ok(operand),
+            _ => Err(EmitError::Malformed("expected a handle")),
         }
     }
 
@@ -280,6 +287,15 @@ impl<'a> FuncLower<'_, 'a> {
                 let (a, b) = (self.string(*a)?, self.string(*b)?);
                 let equal = self.module.need(Runtime::StrEq);
                 let same = self.emit(format!("call i1 {equal}(ptr {a}, ptr {b})"));
+                Ok(Some(Val::Op(MTy::Bool, same)))
+            }
+            Expr::HandleEq(a, b) => {
+                let (a, b) = (self.handle(*a)?, self.handle(*b)?);
+                let (a, b) = (
+                    self.load_i32_at(&a, HANDLE_AT),
+                    self.load_i32_at(&b, HANDLE_AT),
+                );
+                let same = self.emit(format!("icmp eq i32 {a}, {b}"));
                 Ok(Some(Val::Op(MTy::Bool, same)))
             }
             Expr::StrLen(s) => {

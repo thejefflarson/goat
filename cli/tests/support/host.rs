@@ -3,12 +3,16 @@
 //! Every call is recorded in `log`, which is how a test sees the order and
 //! count of calls whose result is `Unit`.
 
-use goat::Boundary::{self, Bool, Int, Number, Str, Unit};
+use goat::Boundary::{self, Bool, Foreign, Int, Number, Str, Unit};
 use goat::{Host, HostValue};
+use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub struct TestHost {
     pub log: Vec<String>,
+    /// The `test.token` handles handed out and not yet released.
+    pub tokens: BTreeSet<i32>,
+    next_token: i32,
 }
 
 impl Host for TestHost {
@@ -27,6 +31,9 @@ impl Host for TestHost {
             "greeting" => (vec![], Str),
             "nothing" => (vec![], Str),
             "mix" => (vec![Number, Bool, Str], Number),
+            "open" => (vec![], Foreign("test.token".into())),
+            "number" => (vec![Foreign("test.token".into())], Number),
+            "token-drop" => (vec![Foreign("test.token".into())], Unit),
             _ => return None,
         })
     }
@@ -39,6 +46,7 @@ impl Host for TestHost {
             V::Bool(b) => b.to_string(),
             V::Unit => "unit".into(),
             V::Str(s) => format!("{s:?}"),
+            V::Foreign(n) => format!("handle {n}"),
         };
         let line: Vec<String> = args.iter().map(shown).collect();
         self.log.push(format!("{name}({})", line.join(", ")));
@@ -48,6 +56,18 @@ impl Host for TestHost {
             ("count", []) => V::Int(7),
             ("bump", [V::Int(n)]) => V::Int(n + 1),
             ("negate", [V::Bool(b)]) => V::Bool(!b),
+            ("open", []) => {
+                self.next_token += 1;
+                self.tokens.insert(self.next_token);
+                V::Foreign(self.next_token)
+            }
+            ("number", [V::Foreign(n)]) => V::Number(f64::from(*n)),
+            ("token-drop", [V::Foreign(n)]) => {
+                if !self.tokens.remove(n) {
+                    return Err(format!("token {n} released twice or never handed out"));
+                }
+                V::Unit
+            }
             ("shout", [V::Str(s)]) => V::Str(format!("{}!", s.to_uppercase())),
             ("greeting", []) => V::Str("hello from the host".into()),
             ("nothing", []) => V::Str(String::new()),
