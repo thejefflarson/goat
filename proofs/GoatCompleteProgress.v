@@ -3071,3 +3071,196 @@ Proof.
   { apply nu_sub; intros y Hy; [ clear -Hy P1 P2 | clear -Hy Q1 Q2 ]; fsetdec. }
   unfold nuR at 2. lia.
 Qed.
+
+Lemma nuT_prog : forall n n' s Y1 Y2 X1 X2,
+  Prog n n' s (ftv_row Y1 `union` ftv_row Y2) (frv_row Y1 `union` frv_row Y2) ->
+  ftv_typ X1 `union` ftv_typ X2 [<=] ftv_row Y1 `union` ftv_row Y2 ->
+  frv_typ X1 `union` frv_typ X2 [<=] frv_row Y1 `union` frv_row Y2 ->
+  nuT (apT s X1) (apT s X2) <= nuR Y1 Y2.
+Proof.
+  intros n n' s Y1 Y2 X1 X2 [B [C _]] H1 H2.
+  destruct (Base_apT _ _ _ _ _ X1 B ltac:(intros y Hy; apply H1; clear -Hy; fsetdec) ltac:(intros y Hy; apply H2; clear -Hy; fsetdec))
+    as (_ & P1 & Q1).
+  destruct (Base_apT _ _ _ _ _ X2 B ltac:(intros y Hy; apply H1; clear -Hy; fsetdec) ltac:(intros y Hy; apply H2; clear -Hy; fsetdec))
+    as (_ & P2 & Q2).
+  assert (K : nuT (apT s X1) (apT s X2) <=
+              nu (imgT s (ftv_row Y1 `union` ftv_row Y2) (frv_row Y1 `union` frv_row Y2))
+                 (imgR s (ftv_row Y1 `union` ftv_row Y2) (frv_row Y1 `union` frv_row Y2))).
+  { apply nu_sub; intros y Hy; [ clear -Hy P1 P2 | clear -Hy Q1 Q2 ]; fsetdec. }
+  unfold nuR. lia.
+Qed.
+
+(* ---- the prefix of the rewrite arm: the presence and field calls do not add atoms ---- *)
+
+(* The label found: the field call and the rest call are on images, under the presence
+   call and then the field call, of atoms of the two rows. *)
+Lemma atoms_F : forall f D R1 R2 n l P T R1' P' T' R2' sp D1 n2,
+  row_head R1 = Some (l, P, T, R1') -> DOk D n -> EvR R1 -> EvR R2 -> atR n R1 -> atR n R2 ->
+  ftv_typ P' [<=] ftv_row R2 -> frv_typ P' [<=] frv_row R2 -> ftv_typ T' [<=] ftv_row R2 -> frv_typ T' [<=] frv_row R2 ->
+  ftv_row R2' [<=] ftv_row R2 -> frv_row R2' [<=] frv_row R2 ->
+  unify_tD f D P P' n = Some (sp, D1, n2) ->
+  nuT (apT sp T) (apT sp T') <= nuR R1 R2 /\
+  (forall s1 D2 n3, unify_tD f D1 (apT sp T) (apT sp T') n2 = Some (s1, D2, n3) ->
+   forall Dx, nuR (nfR Dx (apR s1 (apR sp R1'))) (nfR Dx (apR s1 (apR sp R2'))) <= nuR R1 R2).
+Proof.
+  intros f D R1 R2 n l P T R1' P' T' R2' sp D1 n2 Hh Hd ER1 ER2 AR1 AR2 HP1 HP2 HT1 HT2 HR1 HR2 E1.
+  destruct (row_head_facts _ _ _ _ _ Hh) as (G1 & G2 & G3 & G4 & G5 & G6 & _ & _).
+  pose proof (OldS_union n _ _ (proj1 AR1) (proj1 AR2)) as OT.
+  pose proof (OldS_union n _ _ (proj2 AR1) (proj2 AR2)) as OQ.
+  assert (VT : EvS (ftv_row R1 `union` ftv_row R2)).
+  { intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ exact (proj1 ER1 y Hy) | exact (proj1 ER2 y Hy) ]. }
+  assert (VQ : EvS (frv_row R1 `union` frv_row R2)).
+  { intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ exact (proj2 ER1 y Hy) | exact (proj2 ER2 y Hy) ]. }
+  assert (I1 : ftv_typ P [<=] ftv_row R1 `union` ftv_row R2) by (clear -G1; fsetdec).
+  assert (I2 : frv_typ P [<=] frv_row R1 `union` frv_row R2) by (clear -G2; fsetdec).
+  assert (I3 : ftv_typ P' [<=] ftv_row R1 `union` ftv_row R2) by (clear -HP1; fsetdec).
+  assert (I4 : frv_typ P' [<=] frv_row R1 `union` frv_row R2) by (clear -HP2; fsetdec).
+  assert (I5 : ftv_typ T `union` ftv_typ T' [<=] ftv_row R1 `union` ftv_row R2) by (clear -G3 HT1; fsetdec).
+  assert (I6 : frv_typ T `union` frv_typ T' [<=] frv_row R1 `union` frv_row R2) by (clear -G4 HT2; fsetdec).
+  pose proof (EvT_sub P _ _ VT VQ I1 I2) as EP. pose proof (EvT_sub P' _ _ VT VQ I3 I4) as EP'.
+  assert (Pp : Prog n n2 sp (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)).
+  { apply (unify_atoms_progress f D P P' n sp D1 n2 E1 Hd EP EP' (atT_sub n P _ _ OT OQ I1 I2) (atT_sub n P' _ _ OT OQ I3 I4));
+      [ clear -I1 I3; fsetdec | clear -I2 I4; fsetdec | exact OT | exact OQ ]. }
+  split; [ exact (nuT_prog _ _ _ _ _ _ _ Pp I5 I6) | ].
+  intros s1 D2 n3 E2 Dx.
+  destruct (sound_t _ _ _ _ _ _ _ _ E1 Hd EP EP') as (Okp & Hd1 & _).
+  destruct (Base_apT _ _ _ _ _ T (proj1 Pp) ltac:(clear -I5; fsetdec) ltac:(clear -I6; fsetdec)) as (AX1 & S1 & S2).
+  destruct (Base_apT _ _ _ _ _ T' (proj1 Pp) ltac:(clear -I5; fsetdec) ltac:(clear -I6; fsetdec)) as (AX2 & S1' & S2').
+  assert (ET : EvT T) by (apply (EvT_sub T _ _ VT VQ); clear -I5 I6; fsetdec).
+  assert (ET' : EvT T') by (apply (EvT_sub T' _ _ VT VQ); clear -I5 I6; fsetdec).
+  destruct (OldS_img _ _ _ _ _ (proj1 Pp)) as (O1 & O2).
+  assert (P1 : Prog n2 n3 s1 (imgT sp (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
+                             (imgR sp (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))).
+  { apply (unify_atoms_progress f D1 (apT sp T) (apT sp T') n2 s1 D2 n3 E2 Hd1 (EvT_ap _ _ Okp ET) (EvT_ap _ _ Okp ET') AX1 AX2);
+      [ clear -S1 S1'; fsetdec | clear -S2 S2'; fsetdec | exact O1 | exact O2 ]. }
+  pose proof (Prog_chain _ _ _ _ _ _ _ _ _ Pp P1 (fun y H => H) (fun y H => H)) as P01.
+  eapply Nat.le_trans; [ apply nuR_nf | ]. rewrite !apR_comp.
+  apply (nuR_prog _ _ _ _ _ _ _ P01); [ clear -G5 HR1; fsetdec | clear -G6 HR2; fsetdec ].
+Qed.
+
+(* The tail extended with fresh atoms: the rewrite adds three atoms and removes the tail,
+   and the presence and field calls each remove one of the fresh ones. *)
+Lemma atoms_N : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 r,
+  row_head R1 = Some (l, P, T, R1') -> DOk D n -> EvR R1 -> EvR R2 -> atR n R1 -> atR n R2 ->
+  rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) ->
+  unify_tD f D0 (apT s0 P) P' n1 = Some (sp, D1, n2) ->
+  row_tail R2 = Some r ->
+  s0 = sbR r (row_Maybe l (typ_Var (ea n)) (typ_Var (ea (S n))) (row_Var (ea (n + 2)))) ->
+  P' = typ_Var (ea n) -> T' = typ_Var (ea (S n)) -> n1 = n + 3 ->
+  ftv_row R2' [<=] ftv_row (apR s0 R2) -> frv_row R2' [<=] frv_row (apR s0 R2) ->
+  unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3) ->
+  forall Dx, nuR (nfR Dx (apR s1 (apR sp (apR s0 R1')))) (nfR Dx (apR s1 (apR sp R2'))) <= nuR R1 R2.
+Proof.
+  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 r Hh Hd ER1 ER2 AR1 AR2 E0 E1 Et E0' EP'' ET'' En HR1 HR2 E2.
+  assert (Cx : Ctx f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2)
+    by exact (conj (proj1 (unify_progress_aux f)) (conj (proj2 (unify_progress_aux f))
+               (conj Hh (conj Hd (conj ER1 (conj ER2 (conj AR1 (conj AR2 (conj E0 E1))))))))).
+  pose proof (ctx_facts _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx) as Fs. cbv zeta in Fs.
+  destruct Fs as (OT & OQ & VT & VQ & G1 & G2 & G3 & G4 & G5 & G6 & G7 & G8 & EP & ET & ER1' & AP & AT & AR1' &
+                  Ok0 & EP' & ET' & ER2' & Hd0 & Hl0 & Okp & Hd1 & Kp & Ftl & _).
+  clear Cx. subst P' T' n1.
+  assert (Hr : r `in` frv_row R1 `union` frv_row R2) by (apply G8; exact (row_tail_frv R2 r Et)).
+  assert (Fr1 : forall y, y `in` ftv_row (row_Maybe l (typ_Var (ea n)) (typ_Var (ea (S n))) (row_Var (ea (n + 2)))) ->
+                 ~ old n y /\ old (n + 3) y).
+  { intros y Hy. cbn in Hy. apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ | apply AtomSetFacts.union_iff in Hy as [Hy|Hy] ];
+      try (apply AtomSetFacts.singleton_iff in Hy; subst y); try fsetdec;
+      (split; [ apply old_fresh | apply old_ea ]; lia). }
+  assert (Fr2 : forall y, y `in` frv_row (row_Maybe l (typ_Var (ea n)) (typ_Var (ea (S n))) (row_Var (ea (n + 2)))) ->
+                 ~ old n y /\ old (n + 3) y).
+  { intros y Hy. cbn in Hy. apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ fsetdec | apply AtomSetFacts.union_iff in Hy as [Hy|Hy] ];
+      try fsetdec. apply AtomSetFacts.singleton_iff in Hy; subst y. split; [ apply old_fresh | apply old_ea ]; lia. }
+  destruct (Base_sbR n (n + 3) r _ _ _ ltac:(lia) OT OQ Hr Fr1 Fr2) as (B0 & S01 & S02 & S03 & S04).
+  rewrite <- E0' in B0, S01, S02, S03, S04.
+  pose proof (nu_sbR r _ _ _ Hr ltac:(rewrite <- E0'; exact S01) ltac:(rewrite <- E0'; exact S02)) as N0.
+  rewrite <- E0' in N0. pose proof (card_le2 (ea n) (ea (S n))) as K2. pose proof (card_le1 (ea (n + 2))) as K1.
+  cbn [ftv_row frv_row ftv_typ frv_typ] in N0.
+  assert (Hp0 : ea n `in` imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) by (apply S03; cbn; fsetdec).
+  assert (Ha0 : ea (S n) `in` imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) by (apply S03; cbn; fsetdec).
+  assert (Op1 : old (n + 3) (ea n)) by (apply old_ea; lia).
+  assert (Oa1 : old (n + 3) (ea (S n))) by (apply old_ea; lia).
+  assert (Na1 : ~ old n (ea (S n))) by (apply old_fresh; lia).
+  assert (HXp : apT s0 P <> typ_Var (ea n)).
+  { intros E. rewrite E0' in E. apply (proj2 (apT_sbR_shape _ _ P)) in E. subst P.
+    exact (old_fresh n n (le_n n) (OT (ea n) (G1 (ea n) ltac:(cbn; fsetdec)))). }
+  destruct (Base_apT _ _ _ _ _ P B0 G1 G2) as (AXp & SXp1 & SXp2).
+  pose proof (vcall _ _ _ _ _ _ _ _ E1 HXp Op1 AXp) as Vp.
+  pose proof (vcall_rowrd _ _ _ _ _ Vp) as RRp.
+  destruct Vp as (Hlp & _ & _ & Typ & _ & VCp).
+  destruct (OldS_img _ _ _ _ _ B0) as [O1T O1Q].
+  destruct (VCp _ _ O1T O1Q Hp0 SXp1 SXp2) as (Bp & Cp & _).
+  pose proof (AtomSetProperties.remove_cardinal_1 Hp0) as Rp.
+  assert (Gp : Gd l (ea n) (ea (S n)) (ea (n + 2)) (apT s0 P)).
+  { rewrite E0'. apply (proj1 (Gd_s0 l (ea n) (ea (S n)) (ea (n + 2)) r)).
+    - intros Hi. exact (Na1 (OT _ (G1 _ Hi))).
+    - intros Hi. exact (old_fresh n (n + 2) ltac:(lia) (OQ _ (G2 _ Hi))). }
+  assert (Hne : ea n <> ea (S n)) by (intros E; apply ea_inj in E; lia).
+  pose proof (pcall_fix l (ea n) (ea (S n)) (ea (n + 2)) f D0 (apT s0 P) (n + 3) sp D1 n2 E1 Gp Hne Oa1 Op1 AXp) as Fa.
+  change (apT sp (typ_Var (ea (S n)))) with (sT sp (ea (S n))) in E2. rewrite Fa in E2.
+  destruct (Base_apT _ _ _ _ _ T B0 G3 G4) as (_ & ST1 & ST2).
+  destruct (Base_apT _ _ _ _ _ (apT s0 T) Bp ST1 ST2) as (AX' & SX1 & SX2).
+  assert (HX' : apT sp (apT s0 T) <> typ_Var (ea (S n))).
+  { destruct T as [ | | | | | A B | R | y | i | B | w A ]; try (apply apT_nonvar; intros z; rewrite E0'; apply apT_nonvar; intros z' E'; discriminate E').
+    rewrite E0', apT_sbR_var. change (apT sp (typ_Var y)) with (sT sp y). intros E.
+    assert (Oy : old n y) by (apply OT; apply G3; cbn; fsetdec).
+    assert (Hyp : y <> ea n) by (intros ->; exact (old_fresh n n (le_n n) Oy)).
+    destruct (Typ y (ea (S n)) Hyp E) as [E'|[E'|(m & Hm1 & _ & E')]].
+    - subst y. exact (Na1 Oy).
+    - apply ea_inj in E'. lia.
+    - apply ea_inj in E'. lia. }
+  assert (Oa2 : old n2 (ea (S n))) by (apply old_ea; lia).
+  pose proof (vcall _ _ _ _ _ _ _ _ E2 HX' Oa2 AX') as V1.
+  pose proof (vcall_rowrd _ _ _ _ _ V1) as RR1.
+  destruct V1 as (Hl1 & _ & _ & _ & _ & VC1).
+  assert (Ha2 : ea (S n) `in` imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
+                                      (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))).
+  { apply imgT_iff. left. exists (ea (S n)). split; [ exact Ha0 | rewrite Fa; cbn; fsetdec ]. }
+  destruct (OldS_img _ _ _ _ _ Bp) as [O2T O2Q].
+  destruct (VC1 _ _ O2T O2Q Ha2 SX1 SX2) as (B1 & C1 & _).
+  pose proof (AtomSetProperties.remove_cardinal_1 Ha2) as R1c.
+  destruct (seq_count _ _ _ _ _ _ _ _ _ B0 Bp (fun y H => H) (fun y H => H) (fun y H => or_introl H) (fun y H => or_introl H))
+    as (B01 & N01 & I01 & I01' & _).
+  destruct (img_comp sp s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) as [Q1 Q2].
+  destruct (seq_count _ _ _ _ _ _ _ _ _ B01 B1 I01 I01' ltac:(intros y Hy; left; apply Q1; exact Hy) ltac:(intros y Hy; left; apply Q2; exact Hy))
+    as (B012 & N012 & I012 & I012' & _).
+  destruct (sound_t _ _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp (EvT_ap _ _ Ok0 ET)) (EvT_ea (S n))) as (Ok1 & Hd2 & _).
+  destruct (Base_apR3 _ _ _ _ _ _ _ _ _ (apR s0 R1') B0 Bp B1 ltac:(destruct (Base_apR _ _ _ _ _ R1' B0 G5 G6) as (_ & H & _); exact H)
+              ltac:(destruct (Base_apR _ _ _ _ _ R1' B0 G5 G6) as (_ & _ & H); exact H)) as (AX1 & X11 & X12).
+  assert (HR21 : ftv_row R2' [<=] imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)).
+  { intros y Hy. apply HR1 in Hy. apply (proj1 (img_apR s0 R2)) in Hy. exact (proj1 (img_mono s0 _ _ _ _ G7 G8) y Hy). }
+  assert (HR22 : frv_row R2' [<=] imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)).
+  { intros y Hy. apply HR2 in Hy. apply (proj2 (img_apR s0 R2)) in Hy. exact (proj2 (img_mono s0 _ _ _ _ G7 G8) y Hy). }
+  destruct (Base_apR3 _ _ _ _ _ _ _ _ _ R2' B0 Bp B1 HR21 HR22) as (AX2 & X21 & X22).
+  unfold nu in *.
+  assert (a1 : card (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) +
+               card (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) <=
+               card (ftv_row R1 `union` ftv_row R2) + card (frv_row R1 `union` frv_row R2) + 2) by lia.
+  clear N0 K1 K2.
+  assert (a2 : card (imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))) +
+               card (imgR sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))) + 1 <=
+               card (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) +
+               card (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))) by lia.
+  clear Cp Rp.
+  assert (a3 : card (imgT s1 (imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)))
+                              (imgR sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)))) +
+               card (imgR s1 (imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)))
+                              (imgR sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)))) + 1 <=
+               card (imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))) +
+               card (imgR sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)))) by lia.
+  clear C1 R1c.
+  intros Dx.
+  pose proof (proj2 (nf_ftv_sub Dx)) as N1. pose proof (proj2 (nf_frv_sub Dx)) as N2.
+  assert (W1 : ftv_row (nfR Dx (apR s1 (apR sp (apR s0 R1')))) `union` ftv_row (nfR Dx (apR s1 (apR sp R2'))) [<=]
+               imgT s1 (imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
+                               (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)))
+                       (imgR sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
+                               (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))))
+    by (intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ apply X11; apply N1; exact Hy | apply X21; apply N1; exact Hy ]).
+  assert (W2 : frv_row (nfR Dx (apR s1 (apR sp (apR s0 R1')))) `union` frv_row (nfR Dx (apR s1 (apR sp R2'))) [<=]
+               imgR s1 (imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
+                               (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)))
+                       (imgR sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
+                               (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))))
+    by (intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ apply X12; apply N2; exact Hy | apply X22; apply N2; exact Hy ]).
+  pose proof (AtomSetProperties.subset_cardinal W1) as c1. pose proof (AtomSetProperties.subset_cardinal W2) as c2.
+  unfold nuR, nu. clear -a1 a2 a3 c1 c2. lia.
+Qed.
