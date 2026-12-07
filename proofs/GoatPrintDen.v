@@ -782,7 +782,7 @@ Proof.
     { destruct (fvarf_or_not v) as [[y ->] | Hnf].
       - destruct (let_val_host G P y Hv) as (T & Hh).
         rewrite (let_tree_host P y T _ Hh).
-        destruct (foreign_den tbl T (host_at_ty _ _ _ Hh)) as (fc & Hf & Hfc).
+        destruct (foreign_den tbl [] T (incl_nil_l _) (base_named_host_ty [] _ (host_at_ty _ _ _ Hh))) as (fc & Hf & Hfc).
         destruct Hdist as (_ & _ & _ & Hhost).
         destruct (Hhost P y T Hh) as (Hy & _).
         unfold host_decl_semi. rewrite Hf. cbn [inst inst_rec]. rewrite Hy.

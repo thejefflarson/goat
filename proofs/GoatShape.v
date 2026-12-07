@@ -1198,7 +1198,8 @@ Inductive Complete : tree -> Prop :=
    match whose arms mix tag, literal and list patterns, a match on literals that
    needs an `else`, a match with no arm, a tag payload that names no type, and
    a foreign declaration whose module or name is not a string or whose signature
-   is not over the boundary types. *)
+   is not over type names, and a foreign type that takes the name of a boundary
+   type. *)
 Inductive Reject : tree -> Prop :=
   | Rj_spread : forall cs, ~ spread_first cs -> Reject (Node R_record cs)
   | Rj_match : forall cs, ~ arms_agree cs -> Reject (Node R_match_expr cs)
@@ -1206,6 +1207,7 @@ Inductive Reject : tree -> Prop :=
   | Rj_arms : forall cs, ~ has R_arm cs -> Reject (Node R_match_expr cs)
   | Rj_decl : forall cs, ~ Forall (case_ok (decl_group cs)) cs -> Reject (Node R_tag_decl cs)
   | Rj_foreign : forall cs, foreign_ok cs = false -> Reject (Node R_foreign_decl cs)
+  | Rj_type_name : forall cs, decl_type_ok cs = false -> Reject (Node R_declaration cs)
   | Rj_child : forall r cs c, In c cs -> Reject c -> Reject (Node r cs).
 
 Definition accepted_node (r : rule) (cs : list tree) : Prop :=
@@ -1214,6 +1216,7 @@ Definition accepted_node (r : rule) (cs : list tree) : Prop :=
   | R_match_expr => arms_agree cs /\ lit_open cs = false /\ has R_arm cs
   | R_tag_decl => Forall (case_ok (decl_group cs)) cs
   | R_foreign_decl => foreign_ok cs = true
+  | R_declaration => decl_type_ok cs = true
   | _ => True
   end.
 
@@ -1233,7 +1236,7 @@ Definition list_tags_in (tt : tagtab) : Prop :=
 
 (* The names the program resolves exist in the table: the tag of a pattern, and
    the list tags a list literal builds. *)
-Definition known_node (tt : tagtab) (r : rule) (cs : list tree) : Prop :=
+Definition known_node (tt : tagtab) (ft : list string) (r : rule) (cs : list tree) : Prop :=
   match r with
   | R_arm =>
       match cs with
@@ -1243,18 +1246,33 @@ Definition known_node (tt : tagtab) (r : rule) (cs : list tree) : Prop :=
   | R_list => tag_lookup tt "Empty" <> None /\ tag_lookup tt "Link" <> None
   | R_each_loop => list_tags_in tt
   | R_list_pattern => list_tags_in tt
+  | R_foreign_decl =>
+      match cs with
+      | [_; _; _; Node R_fn_type fcs] => Forall (KnownTy ft) fcs
+      | _ => True
+      end
+  | R_declaration =>
+      match cs with
+      | Node R_name [Leaf (TName x)] :: _ :: Node R_foreign_decl c :: _ => is_type_decl c = true -> In x ft
+      | _ => True
+      end
   | _ => True
   end.
 
-Inductive Known (tt : tagtab) : tree -> Prop :=
-  | Kn_leaf : forall k, Known tt (Leaf k)
+Inductive Known (tt : tagtab) (ft : list string) : tree -> Prop :=
+  | Kn_leaf : forall k, Known tt ft (Leaf k)
   | Kn_node : forall r cs,
-      known_node tt r cs -> Forall (Known tt) cs -> Known tt (Node r cs).
+      known_node tt ft r cs -> Forall (Known tt ft) cs -> Known tt ft (Node r cs).
 
 Ltac prove_known :=
   repeat first
     [ apply Forall_nil | apply Forall_cons | apply Kn_leaf
-    | (apply Kn_node; [ exact I | ]) ].
+    | (apply Kn_node;
+       [ first
+           [ exact I
+           | (simpl; repeat first
+                [ apply Forall_nil | apply Forall_cons | exact I | (intros H; discriminate H) ]) ]
+       | ]) ].
 
 Definition valid (t : tree) : Prop :=
   match t with
@@ -1509,7 +1527,7 @@ Section Totality.
         | R_spread =>
             exists c e, cs = [sym "..."; Node R_expr c] /\ Den var_of tbl (Node R_expr c) e
         | R_declaration => exists x v, Den_decl var_of tbl t x v
-        | R_foreign_decl => exists T, Den_foreign tbl cs T
+        | R_foreign_decl => (exists T, Den_foreign tbl cs T) \/ Den_foreign_type cs
         | R_field => exists l e, Den_field var_of tbl t l e
         | R_access => exists l, cs = [sym "."; ident l]
         | R_take => exists l, cs = [sym "::"; ident l]
@@ -2232,7 +2250,10 @@ Proof.
            | left; apply Rj_decl; exact Hns ])
         | (destruct (foreign_ok cs) eqn:Hf;
            [ right; apply Ac_node; [ exact Hf | exact Hall ]
-           | left; apply Rj_foreign; exact Hf ]) ].
+           | left; apply Rj_foreign; exact Hf ])
+        | (destruct (decl_type_ok cs) eqn:Hd;
+           [ right; apply Ac_node; [ exact Hd | exact Hall ]
+           | left; apply Rj_type_name; exact Hd ]) ].
 Qed.
 
 Ltac arms_of_one_kind :=
@@ -2266,7 +2287,7 @@ Ltac acc_all :=
   cbv;
   repeat first
     [ apply Forall_nil | apply Forall_cons | apply Ac_leaf | apply Ac_node ];
-  simpl; try exact I;
+  simpl; try exact I; try reflexivity;
   try first
     [ (split; [ first [ (left; arms_of_one_kind) | (right; left; arms_of_one_kind)
                       | (right; right; arms_of_one_kind) ]
@@ -2288,7 +2309,7 @@ Section Steps.
 
   Definition Step (r : rule) : Prop :=
     forall cs,
-      gen (body r) cs -> complete_node r cs -> known_node tags r cs ->
+      gen (body r) cs -> complete_node r cs -> known_node tags ftys r cs ->
       accepted_node r cs ->
       Forall (TotKind var_of tbl) cs -> TotKind var_of tbl (Node r cs).
 
@@ -2555,9 +2576,21 @@ Section Steps.
         apply D_local with (x := x); assumption.
   Qed.
 
-  Lemma step_declaration : StepO R_declaration.
+  Lemma foreign_type_names : forall x c,
+    known_node tags ftys R_declaration [ident x; sym "="; Node R_foreign_decl c] ->
+    accepted_node R_declaration [ident x; sym "="; Node R_foreign_decl c] ->
+    Den_foreign_type c -> boundary_typ x = None /\ In x ftys.
   Proof.
-    intros cs H _ Hkids.
+    intros x c Hk Ha Hty. simpl in Hk, Ha.
+    inversion Hty; subst. split.
+    - unfold type_decl_name_ok in Ha. simpl in Ha.
+      destruct (boundary_typ x); [ discriminate Ha | reflexivity ].
+    - apply Hk. reflexivity.
+  Qed.
+
+  Lemma step_declaration : Step R_declaration.
+  Proof.
+    intros cs H _ Hk Ha Hkids.
     destruct (shape_declaration cs H) as (x & c & [-> | [-> | [-> | ->]]]);
       rewrite Forall_forall in Hkids; simpl.
     - assert (Hv : TotKind var_of tbl (Node R_value c)) by (apply Hkids; in_list).
@@ -2565,11 +2598,21 @@ Section Steps.
     - assert (Hv : TotKind var_of tbl (Node R_value c)) by (apply Hkids; in_list).
       simpl in Hv; destruct Hv as (v & Hden); exists x, v. apply DD_semi. exact Hden.
     - assert (Hv : TotKind var_of tbl (Node R_foreign_decl c)) by (apply Hkids; in_list).
-      simpl in Hv; destruct Hv as (T & Hden); exists x, (e_fvar_f (var_of (host_name x))).
-      apply (DD_foreign var_of tbl x c T). exact Hden.
+      simpl in Hv; destruct Hv as [(T & Hden) | Hty].
+      + exists x, (e_fvar_f (var_of (host_name x))).
+        apply (DD_foreign var_of tbl x c T). exact Hden.
+      + destruct (foreign_type_names x c Hk Ha Hty) as [Hb Hi].
+        exists x, e_unit. exact (DD_foreign_type var_of tbl x c Hb Hi Hty).
     - assert (Hv : TotKind var_of tbl (Node R_foreign_decl c)) by (apply Hkids; in_list).
-      simpl in Hv; destruct Hv as (T & Hden); exists x, (e_fvar_f (var_of (host_name x))).
-      apply (DD_foreign_semi var_of tbl x c T). exact Hden.
+      simpl in Hv; destruct Hv as [(T & Hden) | Hty].
+      + exists x, (e_fvar_f (var_of (host_name x))).
+        apply (DD_foreign_semi var_of tbl x c T). exact Hden.
+      + assert (Hk' : known_node tags ftys R_declaration [ident x; sym "="; Node R_foreign_decl c])
+          by exact Hk.
+        assert (Ha' : accepted_node R_declaration [ident x; sym "="; Node R_foreign_decl c])
+          by exact Ha.
+        destruct (foreign_type_names x c Hk' Ha' Hty) as [Hb Hi].
+        exists x, e_unit. exact (DD_foreign_type_semi var_of tbl x c Hb Hi Hty).
   Qed.
 
   Lemma is_sym_eq : forall s t, is_sym s t = true -> t = Leaf (TSym s).
@@ -2580,65 +2623,75 @@ Section Steps.
     apply String.eqb_eq in H. subst. reflexivity.
   Qed.
 
-  Lemma boundary_name_den : forall t, boundary_name t = true ->
-    exists P, Den_ty tbl t P /\ base_boundary P.
+  Lemma boundary_name_den : forall t, boundary_name t = true -> KnownTy ftys t ->
+    exists P, Den_ty tbl t P /\ boundary P.
   Proof.
-    intros t H. unfold boundary_name in H.
+    intros t H Hk. unfold boundary_name in H.
     destruct t as [k | r cs]; [ discriminate H | ].
     destruct r; try discriminate H.
     destruct cs as [| c1 rest]; try discriminate H.
     destruct c1 as [k | ? ?]; try discriminate H.
     destruct k as [n | ? | ? | | ?]; try discriminate H.
     destruct rest as [| ? ?]; try discriminate H.
-    destruct (boundary_typ n) as [P | ] eqn:E; [ | discriminate H ].
-    exists P. split.
-    - apply DT_name. exact E.
-    - exact (boundary_typ_boundary n P E).
+    simpl in Hk.
+    destruct (boundary_typ n) as [P | ] eqn:E.
+    - exists P. split.
+      + apply DT_name. exact E.
+      + exact (base_boundary_boundary _ (boundary_typ_boundary n P E)).
+    - exists (typ_Grp (host_group n) typ_Unit). split.
+      + apply DT_foreign; assumption.
+      + exact (host_group_foreign n).
   Qed.
 
   Lemma host_ty_arrows : forall P Ps R,
-    base_boundary P -> Forall base_boundary Ps -> base_boundary R -> base_host_ty (arrows (P :: Ps) R).
+    boundary P -> Forall boundary Ps -> boundary R -> host_ty (arrows (P :: Ps) R).
   Proof.
     intros P Ps R HP HPs HR. revert P HP.
     induction Ps as [| P2 Ps IH]; intros P HP.
-    - simpl. apply bht_last; assumption.
+    - simpl. apply ht_last; assumption.
     - inversion HPs as [| ? ? H2 Hrest]; subst.
-      simpl. apply bht_more; [ exact HP | ].
+      simpl. apply ht_more; [ exact HP | ].
       exact (IH Hrest P2 H2).
   Qed.
 
+  Lemma known_in : forall (ts : list tree) t, Forall (KnownTy ftys) ts -> In t ts -> KnownTy ftys t.
+  Proof. intros ts t H Hin. rewrite Forall_forall in H. exact (H t Hin). Qed.
+
   Lemma fn_tail_den : forall n ts, length ts <= n -> fn_tail_ok ts = true ->
-    exists Ps R, Den_fn_tail tbl ts Ps R /\ Forall base_boundary Ps /\ base_boundary R.
+    Forall (KnownTy ftys) ts ->
+    exists Ps R, Den_fn_tail tbl ts Ps R /\ Forall boundary Ps /\ boundary R.
   Proof.
-    induction n as [| n IH]; intros ts Hlen H.
+    induction n as [| n IH]; intros ts Hlen H HK.
     - destruct ts; [ discriminate H | simpl in Hlen; lia ].
     - destruct ts as [| c [| p [| q [| r [| s rest]]]]]; try discriminate H.
       + simpl in H. rewrite andb_false_r in H. discriminate H.
       + apply andb_prop in H as [H Hr]. apply andb_prop in H as [Hc Ha].
         apply is_sym_eq in Hc. apply is_sym_eq in Ha. subst c p.
-        destruct (boundary_name_den q Hr) as (R & Hden & HR).
+        destruct (boundary_name_den q Hr (known_in _ q HK ltac:(in_list))) as (R & Hden & HR).
         exists [], R. split; [ apply DFt_end; exact Hden | split; [ constructor | exact HR ] ].
       + apply andb_prop in H as [H Hr]. apply andb_prop in H as [H Ha].
         apply andb_prop in H as [Hc Hc2].
         apply is_sym_eq in Hc. apply is_sym_eq in Hc2. apply is_sym_eq in Ha.
         subst c p q.
-        destruct (boundary_name_den r Hr) as (R & Hden & HR).
+        destruct (boundary_name_den r Hr (known_in _ r HK ltac:(in_list))) as (R & Hden & HR).
         exists [], R. split; [ apply DFt_trail; exact Hden | split; [ constructor | exact HR ] ].
       + simpl in H. apply andb_prop in H as [H Htail]. apply andb_prop in H as [Hc Hp].
         apply is_sym_eq in Hc. subst c.
-        destruct (boundary_name_den p Hp) as (P & HdenP & HP).
+        destruct (boundary_name_den p Hp (known_in _ p HK ltac:(in_list))) as (P & HdenP & HP).
         simpl in Hlen.
-        destruct (IH (q :: r :: s :: rest) ltac:(simpl; lia) Htail)
+        assert (HK' : Forall (KnownTy ftys) (q :: r :: s :: rest)).
+        { inversion HK as [| ? ? _ HK1]; subst. inversion HK1 as [| ? ? _ HK2]; subst. exact HK2. }
+        destruct (IH (q :: r :: s :: rest) ltac:(simpl; lia) Htail HK')
           as (Ps & R & Hden & HPs & HR).
         exists (P :: Ps), R. split.
         * apply DFt_more; [ exact HdenP | exact Hden ].
         * split; [ constructor; assumption | exact HR ].
   Qed.
 
-  Lemma fn_ok_den : forall fcs, fn_ok fcs = true ->
-    exists T, Den_fn tbl fcs T /\ base_host_ty T.
+  Lemma fn_ok_den : forall fcs, fn_ok fcs = true -> Forall (KnownTy ftys) fcs ->
+    exists T, Den_fn tbl fcs T /\ host_ty T.
   Proof.
-    intros fcs H. unfold fn_ok in H.
+    intros fcs H HK. unfold fn_ok in H.
     destruct fcs as [| c [| p [| a [| r [| s rest]]]]]; try discriminate H.
     - simpl in H. rewrite andb_false_r in H. discriminate H.
     - simpl in H. rewrite andb_false_r in H. discriminate H.
@@ -2646,15 +2699,17 @@ Section Steps.
       apply andb_prop in H as [Hc Hc1].
       apply is_sym_eq in Hc. apply is_sym_eq in Hc1. apply is_sym_eq in Ha.
       subst c p a.
-      destruct (boundary_name_den r Hr) as (R & Hden & HR).
+      destruct (boundary_name_den r Hr (known_in _ r HK ltac:(in_list))) as (R & Hden & HR).
       exists (typ_Arrow typ_Unit R). split; [ apply DFn_nil; exact Hden | ].
-      apply bht_last; [ exact I | exact HR ].
+      apply ht_last; [ exact I | exact HR ].
     - assert (H' : is_sym "(" c && boundary_name p && fn_tail_ok (a :: r :: s :: rest) = true)
         by exact H.
       apply andb_prop in H' as [H' Htail]. apply andb_prop in H' as [Hc Hp].
       apply is_sym_eq in Hc. subst c.
-      destruct (boundary_name_den p Hp) as (P & HdenP & HP).
-      destruct (fn_tail_den _ _ (le_n _) Htail) as (Ps & R & Hden & HPs & HR).
+      destruct (boundary_name_den p Hp (known_in _ p HK ltac:(in_list))) as (P & HdenP & HP).
+      assert (HK' : Forall (KnownTy ftys) (a :: r :: s :: rest)).
+      { inversion HK as [| ? ? _ HK1]; subst. inversion HK1 as [| ? ? _ HK2]; subst. exact HK2. }
+      destruct (fn_tail_den _ _ (le_n _) Htail HK') as (Ps & R & Hden & HPs & HR).
       exists (arrows (P :: Ps) R). split.
       + apply DFn_params; [ exact HdenP | exact Hden ].
       + apply host_ty_arrows; assumption.
@@ -2697,24 +2752,37 @@ Section Steps.
     exists cs. split; [ reflexivity | exact H ].
   Qed.
 
-  Lemma foreign_ok_den : forall cs, foreign_ok cs = true ->
-    exists T, Den_foreign tbl cs T.
+  Lemma type_word_eq : forall t, type_word t = true -> t = Leaf (TName "type").
   Proof.
-    intros cs H. unfold foreign_ok in H.
+    intros t H. unfold type_word in H.
+    destruct t as [k | ? ?]; [ | discriminate H ].
+    destruct k as [w | ? | ? | | ?]; try discriminate H.
+    apply String.eqb_eq in H. subst. reflexivity.
+  Qed.
+
+  Lemma foreign_ok_den : forall cs, foreign_ok cs = true -> known_node tags ftys R_foreign_decl cs ->
+    (exists T, Den_foreign tbl cs T) \/ Den_foreign_type cs.
+  Proof.
+    intros cs H Hk. unfold foreign_ok in H.
     destruct cs as [| k [| m [| n [| f [| ? ?]]]]]; try discriminate H.
-    apply andb_prop in H as [H Hf]. apply andb_prop in H as [H Hn].
-    apply andb_prop in H as [Hk Hm].
-    destruct (kw_ok_shape k Hk) as (kw & ->).
-    apply string_name_eq in Hm. apply string_name_eq in Hn. subst m n.
-    destruct (fn_type_ok_shape f Hf) as (fcs & -> & Hfn).
-    destruct (fn_ok_den fcs Hfn) as (T & Hden & Hhost).
-    exists T. apply DFo; assumption.
+    apply andb_prop in H as [Hkw H].
+    destruct (kw_ok_shape k Hkw) as (kw & ->).
+    apply orb_prop in H as [H | H].
+    - left. apply andb_prop in H as [H Hf]. apply andb_prop in H as [Hm Hn].
+      apply string_name_eq in Hm. apply string_name_eq in Hn. subst m n.
+      destruct (fn_type_ok_shape f Hf) as (fcs & -> & Hfn).
+      simpl in Hk.
+      destruct (fn_ok_den fcs Hfn Hk) as (T & Hden & Hhost).
+      exists T. apply DFo; assumption.
+    - right. apply andb_prop in H as [H Hf]. apply andb_prop in H as [Hm Hn].
+      apply type_word_eq in Hm. apply string_name_eq in Hn. apply string_name_eq in Hf.
+      subst m n f. apply DFy.
   Qed.
 
   Lemma step_foreign_decl : Step R_foreign_decl.
   Proof.
-    intros cs _ _ _ Hok _. simpl in Hok. simpl.
-    exact (foreign_ok_den cs Hok).
+    intros cs _ _ Hk Hok _. simpl in Hok. simpl.
+    exact (foreign_ok_den cs Hok Hk).
   Qed.
 
   Lemma step_field : StepO R_field.
@@ -3153,7 +3221,7 @@ Section Steps.
         [ exact (lift _ step_number) | exact (lift _ step_name) | exact (lift _ step_boolean)
         | exact (lift _ step_expr) | exact (lift _ step_value) | exact (lift _ step_function)
         | exact (lift _ step_string) | exact (lift _ step_conditional) | exact (lift _ step_negation)
-        | exact step_record | exact (lift _ step_local) | exact (lift _ step_declaration)
+        | exact step_record | exact (lift _ step_local) | exact step_declaration
         | exact (lift _ step_spread) | exact (lift _ step_destructure)
         | exact (lift _ step_field) | exact (lift _ step_access) | exact (lift _ step_take) | exact (lift _ step_call)
         | exact (lift _ step_arguments) | exact (lift _ step_params) | exact (lift _ step_record_pattern)
@@ -3166,9 +3234,9 @@ Section Steps.
   Qed.
 
   Theorem tot : forall t,
-    valid t -> Complete t -> Known tags t -> Accepted t -> TotKind var_of tbl t.
+    valid t -> Complete t -> Known tags ftys t -> Accepted t -> TotKind var_of tbl t.
   Proof.
-    apply (tree_ind' (fun t => valid t -> Complete t -> Known tags t -> Accepted t -> TotKind var_of tbl t)).
+    apply (tree_ind' (fun t => valid t -> Complete t -> Known tags ftys t -> Accepted t -> TotKind var_of tbl t)).
     - intros k _ _ _ _. exact I.
     - intros r cs IH Hvalid Hcomplete Hknown Haccepted.
       destruct (silent r) eqn:Hsilent.

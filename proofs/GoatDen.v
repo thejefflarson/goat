@@ -444,11 +444,39 @@ Fixpoint tag_lookup (tt : tagtab) (x : string) : option (gdecl * nat) :=
   | (y, v) :: rest => if String.eqb x y then Some v else tag_lookup rest x
   end.
 
-Class TagTable := { tags : tagtab }.
+(* The names a program declares as foreign types (`image = foreign type "m"
+   "n"`), which a foreign signature may then name. The module and the name are
+   strings the parse tree does not record, so a foreign type is identified by
+   the name that declares it. *)
+Class TagTable := { tags : tagtab; ftys : list string }.
 
-#[global] Instance no_tags : TagTable := {| tags := [] |}.
+#[global] Instance no_tags : TagTable := {| tags := []; ftys := [] |}.
 
-Definition mk_tags (tt : tagtab) : TagTable := {| tags := tt |}.
+Definition mk_tables (tt : tagtab) (ft : list string) : TagTable := {| tags := tt; ftys := ft |}.
+
+Definition mk_tags (tt : tagtab) : TagTable := mk_tables tt [].
+
+(* The group of the foreign type declared as [n]: one tag with no slots, named
+   apart from every other foreign type by the codes of [n]. *)
+Definition host_group (n : string) : gdecl :=
+  (List.map Ascii.nat_of_ascii (String.list_ascii_of_string n), [nil]).
+
+Lemma host_group_foreign : forall n, foreign_group (host_group n).
+Proof. intros n. reflexivity. Qed.
+
+Lemma host_group_inj : forall m n, host_group m = host_group n -> m = n.
+Proof.
+  intros m n H. unfold host_group in H. injection H as H.
+  assert (Hl : String.list_ascii_of_string m = String.list_ascii_of_string n).
+  { revert H. generalize (String.list_ascii_of_string m) (String.list_ascii_of_string n).
+    intros a b. revert b. induction a as [| x a IH]; intros [| y b] H; try discriminate H.
+    - reflexivity.
+    - simpl in H. injection H as Hxy H. f_equal.
+      + rewrite <- (Ascii.ascii_nat_embedding x), <- (Ascii.ascii_nat_embedding y). f_equal. exact Hxy.
+      + exact (IH b H). }
+  rewrite <- (String.string_of_list_ascii_of_string m), <- (String.string_of_list_ascii_of_string n).
+  f_equal. exact Hl.
+Qed.
 
 (* The slot code of a payload type: 0 the group, 1 to 5 Int, Float (`Number`),
    Bool, Unit, String, and 6 + j the j-th `_` of the declaration. *)
@@ -1268,10 +1296,12 @@ Definition arrows (Ps : list typ) (R : typ) : typ := fold_right typ_Arrow R Ps.
 Definition is_sym (s : string) (t : tree) : bool :=
   match t with Leaf (TSym y) => String.eqb s y | _ => false end.
 
+(* A signature writes each type as a name. The name is a boundary type, or a
+   foreign type declared in the program; resolving it is [KnownTy]'s business,
+   as for the other names a program resolves. *)
 Definition boundary_name (t : tree) : bool :=
   match t with
-  | Node R_type_name [Leaf (TName n)] =>
-      match boundary_typ n with Some _ => true | None => false end
+  | Node R_type_name [Leaf (TName _)] => true
   | _ => false
   end.
 
@@ -1297,17 +1327,49 @@ Definition string_name (t : tree) : bool :=
   match t with Node R_foreign_name [Node R_string [Leaf TStr]] => true | _ => false end.
 
 (* A foreign declaration lowering accepts: a module and a name written as
-   strings, and a signature over the boundary types alone. *)
+   strings, and either a signature written over type names, or the word `type`
+   in place of a signature, which declares a foreign type. *)
 Definition kw_ok (t : tree) : bool :=
   match t with Node R_foreign_kw [Leaf _] => true | _ => false end.
+
+Definition type_word (t : tree) : bool :=
+  match t with Leaf (TName w) => String.eqb w "type" | _ => false end.
 
 Definition fn_type_ok (t : tree) : bool :=
   match t with Node R_fn_type fcs => fn_ok fcs | _ => false end.
 
 Definition foreign_ok (cs : list tree) : bool :=
   match cs with
-  | [k; m; n; f] => kw_ok k && string_name m && string_name n && fn_type_ok f
+  | [k; m; n; f] =>
+      kw_ok k && ((string_name m && string_name n && fn_type_ok f)
+                  || (type_word m && string_name n && string_name f))
   | _ => false
+  end.
+
+(* The foreign declaration that declares a type, and the name it may not take:
+   a boundary type's own. *)
+Definition is_type_decl (cs : list tree) : bool :=
+  match cs with [_; m; _; _] => type_word m | _ => false end.
+
+Definition type_decl_name_ok (x : string) (cs : list tree) : bool :=
+  match boundary_typ x with
+  | Some _ => negb (is_type_decl cs)
+  | None => true
+  end.
+
+Definition decl_type_ok (cs : list tree) : bool :=
+  match cs with
+  | Node R_name [Leaf (TName x)] :: _ :: Node R_foreign_decl c :: _ => type_decl_name_ok x c
+  | _ => true
+  end.
+
+(* The type a signature names resolves: a boundary type, or a declared foreign
+   type. *)
+Definition KnownTy (ft : list string) (t : tree) : Prop :=
+  match t with
+  | Node R_type_name [Leaf (TName n)] =>
+      match boundary_typ n with Some _ => True | None => In n ft end
+  | _ => True
   end.
 
 
@@ -1491,6 +1553,10 @@ Section Denotation.
     | DT_name : forall n T,
         boundary_typ n = Some T ->
         Den_ty (Node R_type_name [Leaf (TName n)]) T
+    | DT_foreign : forall n,
+        boundary_typ n = None ->
+        In n ftys ->
+        Den_ty (Node R_type_name [Leaf (TName n)]) (typ_Grp (host_group n) typ_Unit)
     | DT_fn : forall fcs T,
         Den_fn fcs T ->
         Den_ty (Node R_fn_type fcs) T
@@ -1539,11 +1605,20 @@ Section Denotation.
   Inductive Den_foreign : list tree -> typ -> Prop :=
     | DFo : forall kw fcs T,
         Den_fn fcs T ->
-        base_host_ty T ->
+        host_ty T ->
         Den_foreign [Node R_foreign_kw [Leaf kw];
                      Node R_foreign_name [Node R_string [Leaf TStr]];
                      Node R_foreign_name [Node R_string [Leaf TStr]];
                      Node R_fn_type fcs] T.
+
+  (* A foreign type is no entry: the declaration binds its name to the unit
+     value, and the name is one the program's signatures may use. *)
+  Inductive Den_foreign_type : list tree -> Prop :=
+    | DFy : forall kw,
+        Den_foreign_type
+          [Node R_foreign_kw [Leaf kw]; Leaf (TName "type");
+           Node R_foreign_name [Node R_string [Leaf TStr]];
+           Node R_foreign_name [Node R_string [Leaf TStr]]].
 
 
   Inductive Den : tree -> exp -> Prop :=
@@ -1824,6 +1899,16 @@ Section Denotation.
         Den_foreign fc T ->
         Den_decl (Node R_declaration [ident x; sym "="; Node R_foreign_decl fc; sym ";"]) x
                  (e_fvar_f (var_of (host_name x)))
+    | DD_foreign_type : forall x fc,
+        boundary_typ x = None ->
+        In x ftys ->
+        Den_foreign_type fc ->
+        Den_decl (Node R_declaration [ident x; sym "="; Node R_foreign_decl fc]) x e_unit
+    | DD_foreign_type_semi : forall x fc,
+        boundary_typ x = None ->
+        In x ftys ->
+        Den_foreign_type fc ->
+        Den_decl (Node R_declaration [ident x; sym "="; Node R_foreign_decl fc; sym ";"]) x e_unit
   with Den_block : list tree -> exp -> Prop :=
     | DB_top : forall cs xs gs b,
         Den_blk [] e_unit cs xs gs b ->
@@ -2278,6 +2363,8 @@ Proof.
   - (* decl, with semicolon *) intros x cs v Hv IH. exact IH.
   - (* decl, a foreign function *) intros x fc T Hf. exact I.
   - (* decl, a foreign function with semicolon *) intros x fc T Hf. exact I.
+  - (* decl, a foreign type *) intros x fc Hb Hi Hf. exact I.
+  - (* decl, a foreign type with semicolon *) intros x fc Hb Hi Hf. exact I.
   - (* block, the group around its body *)
     intros cs xs gs b Hblk IH. destruct (IH I) as [IHb IHgs]. exact (lc_wrap_group _ gs b IHb IHgs).
   - (* block, a chain *) intros ctx fin cs e Hmath IH Hfin. split; [ exact IH | apply Forall_nil ].

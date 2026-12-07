@@ -14,7 +14,7 @@ Open Scope list_scope.
 (* The core without tags: the empty table. *)
 Lemma roundtrip_plain : forall var_of e,
   names_distinct var_of -> tags_in [] e -> scoped [] 0 e -> Interned e ->
-  exists t, peg (E_rule R_goat) (print [] e) (Ok [t] []) /\ Den_goat var_of [] t e.
+  exists t, peg (E_rule R_goat) (print [] e) (Ok [t] []) /\ Den_goat_with var_of [] [] t e.
 Proof.
   intros var_of e Hd Ht Hs Hi.
   destruct (print_parse_roundtrip var_of [] e Hd (conj (Forall_nil _) (NoDup_nil _)) Ht
@@ -36,7 +36,7 @@ Qed.
 
 Example sample_roundtrip : forall var_of,
   names_distinct var_of ->
-  exists t, peg (E_rule R_goat) (print [] sample) (Ok [t] []) /\ Den_goat var_of [] t sample.
+  exists t, peg (E_rule R_goat) (print [] sample) (Ok [t] []) /\ Den_goat_with var_of [] [] t sample.
 Proof.
   intros var_of Hdistinct.
   exact (roundtrip_plain var_of sample Hdistinct ltac:(simpl; tauto) sample_scoped sample_interned).
@@ -66,7 +66,7 @@ Proof. intros n Hn. simpl in Hn. destruct Hn. Qed.
 Example sample_operations_roundtrip : forall var_of,
   names_distinct var_of ->
   exists t, peg (E_rule R_goat) (print [] sample_operations) (Ok [t] []) /\
-            Den_goat var_of [] t sample_operations.
+            Den_goat_with var_of [] [] t sample_operations.
 Proof.
   intros var_of Hdistinct.
   exact (roundtrip_plain var_of sample_operations Hdistinct ltac:(simpl; tauto)
@@ -87,7 +87,7 @@ Proof. intros n Hn. simpl in Hn. destruct Hn. Qed.
 Example sample_float_noelse_roundtrip : forall var_of,
   names_distinct var_of ->
   exists t, peg (E_rule R_goat) (print [] sample_float_noelse) (Ok [t] []) /\
-            Den_goat var_of [] t sample_float_noelse.
+            Den_goat_with var_of [] [] t sample_float_noelse.
 Proof.
   intros var_of Hdistinct.
   exact (roundtrip_plain var_of sample_float_noelse Hdistinct ltac:(simpl; tauto)
@@ -114,7 +114,7 @@ Proof. intros n Hn. simpl in Hn. destruct Hn. Qed.
 Example sample_unit_roundtrip : forall var_of,
   names_distinct var_of ->
   exists t, peg (E_rule R_goat) (print [] sample_unit) (Ok [t] []) /\
-            Den_goat var_of [] t sample_unit.
+            Den_goat_with var_of [] [] t sample_unit.
 Proof.
   intros var_of Hdistinct.
   exact (roundtrip_plain var_of sample_unit Hdistinct ltac:(simpl; tauto)
@@ -153,7 +153,7 @@ Proof. intros n Hn. simpl in Hn. destruct Hn. Qed.
 Example sample_group_roundtrip : forall var_of,
   names_distinct var_of ->
   exists t, peg (E_rule R_goat) (print [] sample_group) (Ok [t] []) /\
-            Den_goat var_of [] t sample_group.
+            Den_goat_with var_of [] [] t sample_group.
 Proof.
   intros var_of Hdistinct.
   exact (roundtrip_plain var_of sample_group Hdistinct ltac:(simpl; tauto)
@@ -193,7 +193,7 @@ Proof. intros n Hn. simpl in Hn. destruct Hn. Qed.
 Example sample_late_roundtrip : forall var_of,
   names_distinct var_of ->
   exists t, peg (E_rule R_goat) (print [] sample_late) (Ok [t] []) /\
-            Den_goat var_of [] t sample_late.
+            Den_goat_with var_of [] [] t sample_late.
 Proof.
   intros var_of Hdistinct.
   exact (roundtrip_plain var_of sample_late Hdistinct ltac:(simpl; tauto)
@@ -215,7 +215,7 @@ Qed.
 Example sample_spread_roundtrip : forall var_of,
   names_distinct var_of ->
   exists t, peg (E_rule R_goat) (print [] sample_spread) (Ok [t] []) /\
-            Den_goat var_of [] t sample_spread.
+            Den_goat_with var_of [] [] t sample_spread.
 Proof.
   intros var_of Hdistinct.
   exact (roundtrip_plain var_of sample_spread Hdistinct ltac:(simpl; tauto)

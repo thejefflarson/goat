@@ -52,17 +52,64 @@ Open Scope list_scope.
 Definition host_apart (var_of : string -> termvar) : Prop :=
   forall i k, var_of (host_name (nm i)) <> var_of (nm k).
 
+(* An entry of [Ts] at depth [P] is a foreign function at the arrow [T], or,
+   when [T] is a foreign type's group, the declaration of that type under the
+   name [nm P]: `v_P = foreign type "m" "n";`, which binds the unit value. *)
+Definition is_type_item (T : typ) : bool :=
+  match T with typ_Grp _ _ => true | _ => false end.
+
+Definition hdecl (P : nat) (T : typ) : tree :=
+  if is_type_item T then host_type_decl_semi (nm P) else host_decl_semi (nm P) T.
+
+Definition hval (var_of : string -> termvar) (P : nat) (T : typ) : exp :=
+  if is_type_item T then e_unit else e_fvar_f (var_of (host_name (nm P))).
+
+(* The foreign types the entries declare, by name. *)
+Fixpoint tynames (P : nat) (Ts : list typ) : list string :=
+  match Ts with
+  | [] => []
+  | T :: Ts => (if is_type_item T then [nm P] else []) ++ tynames (S P) Ts
+  end.
+
+(* A type entry is the group of the name it takes; a function's signature
+   names the base types and the foreign types the entries declare. *)
+Fixpoint host_items (ft : list string) (P : nat) (Ts : list typ) : Prop :=
+  match Ts with
+  | [] => True
+  | T :: Ts =>
+      (if is_type_item T then T = typ_Grp (host_group (nm P)) typ_Unit else named_host_ty ft T)
+      /\ host_items ft (S P) Ts
+  end.
+
+Definition HostItems (Ts : list typ) : Prop := host_items (tynames 0 Ts) 0 Ts.
+
 Fixpoint hdecls (P : nat) (Ts : list typ) : list tree :=
   match Ts with
   | [] => []
-  | T :: Ts => host_decl_semi (nm P) T :: hdecls (S P) Ts
+  | T :: Ts => hdecl P T :: hdecls (S P) Ts
   end.
 
 Fixpoint hwrap (var_of : string -> termvar) (P : nat) (Ts : list typ) (e : exp) : exp :=
   match Ts with
   | [] => e
-  | _ :: Ts => e_let (e_fvar_f (var_of (host_name (nm P)))) (hwrap var_of (S P) Ts e)
+  | T :: Ts => e_let (hval var_of P T) (hwrap var_of (S P) Ts e)
   end.
+
+Lemma nm_not_boundary : forall P, boundary_typ (nm P) = None.
+Proof. intros P. reflexivity. Qed.
+
+Lemma inst_rec_hval : forall var_of G k D P T,
+  inst_rec var_of G k D (hval var_of P T) = hval var_of P T.
+Proof. intros. unfold hval. destruct (is_type_item T); reflexivity. Qed.
+
+Lemma close_hval : forall var_of, host_apart var_of -> forall k D P T,
+  close_exp_rec k (var_of (nm D)) (hval var_of P T) = hval var_of P T.
+Proof.
+  intros var_of Hap k D P T. unfold hval. destruct (is_type_item T); [ reflexivity | ].
+  cbn [close_exp_rec].
+  destruct (var_of (host_name (nm P)) == var_of (nm D)) as [Heq | _];
+    [ exfalso; exact (Hap P D Heq) | reflexivity ].
+Qed.
 
 Definition host_block (Ts : list typ) (e : exp) : list tree :=
   hdecls 0 Ts ++ block [] (length Ts) e.
@@ -93,17 +140,20 @@ Definition HostBody (Ts : list typ) (e : exp) : Prop := Ts = [] \/ NonRec e.
 
 (* ---- the text parses ---- *)
 
-Lemma star_hdecls : forall Ts P ds r, Forall base_host_ty Ts ->
+Lemma star_hdecls : forall ft Ts P ds r, host_items ft P Ts ->
   peg (E_star (E_rule R_declaration)) (flats ds ++ r) (Ok ds r) ->
   peg (E_star (E_rule R_declaration)) (flats (hdecls P Ts ++ ds) ++ r)
       (Ok (hdecls P Ts ++ ds) r).
 Proof.
-  induction Ts as [| T Ts IH]; intros P ds r H Hstar.
+  intros ft. induction Ts as [| T Ts IH]; intros P ds r H Hstar.
   - exact Hstar.
-  - inversion H as [| ? ? HT HTs]; subst. cbn [hdecls app]. rewrite flats_cons, <- List.app_assoc.
-    eapply peg_star_cons;
-      [ apply decl_foreign_semi_parse; exact HT
-      | exact (IH _ _ _ HTs Hstar) | reflexivity ].
+  - destruct H as [HT HTs]. cbn [hdecls app]. rewrite flats_cons, <- List.app_assoc.
+    unfold hdecl. destruct (is_type_item T) eqn:Ety; try rewrite Ety in HT.
+    + eapply peg_star_cons;
+        [ apply decl_type_semi_parse | exact (IH _ _ _ HTs Hstar) | reflexivity ].
+    + eapply peg_star_cons;
+        [ apply (decl_foreign_semi_parse ft); exact HT
+        | exact (IH _ _ _ HTs Hstar) | reflexivity ].
 Qed.
 
 Lemma expr_parses_ds : forall ds fin,
@@ -127,14 +177,14 @@ Proof.
         | exact (plus_of_star _ _ _ _ _ Hstar) ]).
 Qed.
 
-Lemma host_expr_parses : forall Ts e n, Forall base_host_ty Ts -> BlkAt [] n e ->
+Lemma host_expr_parses : forall Ts e n, HostItems Ts -> BlkAt [] n e ->
   ExprParses (hdecls 0 Ts ++ block [] n e).
 Proof.
   intros Ts e n Hts [Hfin [_ Hstar]].
   rewrite (block_split e [] n), List.app_assoc.
   apply expr_parses_ds; [ exact Hfin | ].
   intros r Hr.
-  exact (star_hdecls Ts 0 _ _ Hts (Hstar r Hr)).
+  exact (star_hdecls _ Ts 0 _ _ Hts (Hstar r Hr)).
 Qed.
 
 Lemma host_plain : forall Ts e n r, scoped [] n e -> BlkAt [] n e -> Stop r ->
@@ -142,8 +192,9 @@ Lemma host_plain : forall Ts e n r, scoped [] n e -> BlkAt [] n e -> Stop r ->
 Proof.
   intros Ts e n r Hs HB Hr. destruct Ts as [| T Ts].
   - exact (block_plain [] n e r Hs HB Hr).
-  - cbn [hdecls app]. rewrite flats_cons. unfold host_decl_semi. flat_simp.
-    exact (nm_not_foreign _).
+  - cbn [hdecls app]. rewrite flats_cons. unfold hdecl.
+    destruct (is_type_item T); [ unfold host_type_decl_semi | unfold host_decl_semi ];
+      flat_simp; exact (nm_not_foreign _).
 Qed.
 
 (* The program parses: the group declarations, then the expression. *)
@@ -172,7 +223,7 @@ Proof.
 Qed.
 
 Lemma goat_parses_host : forall D Ts e,
-  Forall WfGroup D -> Forall base_host_ty Ts -> StartsApartH D Ts e ->
+  Forall WfGroup D -> HostItems Ts -> StartsApartH D Ts e ->
   scoped [] (length Ts) e ->
   peg (E_rule R_goat) (print_host D Ts e) (Ok [print_host_tree D Ts e] []).
 Proof.
@@ -189,11 +240,10 @@ Qed.
 Lemma occs_hdecls : forall Ts P, occs (hdecls P Ts) = [].
 Proof.
   induction Ts as [| T Ts IH]; intros P; [ reflexivity | ].
-  cbn [hdecls]. rewrite occs_cons, IH.
-  unfold host_decl_semi, foreign_tree, string_name_tree, fn_tree, ty_tree.
-  occ_simp. cbn [lo_head].
-  destruct (sig_params T) as [| Q Qs]; occ_simp; try reflexivity.
-  exact (occs_params Qs).
+  cbn [hdecls]. rewrite occs_cons, IH. unfold hdecl.
+  destruct (is_type_item T).
+  - unfold host_type_decl_semi, foreign_type_tree, string_name_tree. occ_simp. reflexivity.
+  - rewrite occs_host_decl. reflexivity.
 Qed.
 
 Lemma labels_print_host : forall D Ts e,
@@ -212,7 +262,7 @@ Lemma inst_hwrap : forall var_of G Ts P k D e,
 Proof.
   intros var_of G Ts. induction Ts as [| T Ts IH]; intros P k D e.
   - cbn [hwrap length]. rewrite Nat.add_0_r. reflexivity.
-  - cbn [hwrap length inst_rec]. rewrite IH.
+  - cbn [hwrap length inst_rec]. rewrite inst_rec_hval, IH.
     replace (S k + length Ts) with (k + S (length Ts)) by lia. reflexivity.
 Qed.
 
@@ -223,17 +273,15 @@ Proof.
   intros var_of Hap Ts. induction Ts as [| T Ts IH]; intros P k D e.
   - cbn [hwrap length]. rewrite Nat.add_0_r. reflexivity.
   - cbn [hwrap length close_exp_rec].
-    destruct (var_of (host_name (nm P)) == var_of (nm D)) as [Heq | _];
-      [ exfalso; exact (Hap P D Heq) | ].
-    rewrite IH. replace (S k + length Ts) with (k + S (length Ts)) by lia. reflexivity.
+    rewrite (close_hval var_of Hap), IH. replace (S k + length Ts) with (k + S (length Ts)) by lia. reflexivity.
 Qed.
 
 (* What the declarations denote, one binding after another. *)
 Fixpoint hden (var_of : string -> termvar) (P : nat) (Ts : list typ) (X : exp) : exp :=
   match Ts with
   | [] => X
-  | _ :: Ts =>
-      e_let (e_fvar_f (var_of (host_name (nm P))))
+  | T :: Ts =>
+      e_let (hval var_of P T)
             (close_exp (var_of (nm P)) (hden var_of (S P) Ts X))
   end.
 
@@ -245,7 +293,7 @@ Proof.
   - cbn [hden hwrap length] in *. subst n. rewrite Nat.add_0_r. reflexivity.
   - cbn [length] in Hn.
     assert (Hn' : n = S P + length Ts) by lia. clear Hn. subst n.
-    cbn [hden hwrap]. unfold inst at 2. cbn [inst_rec]. f_equal.
+    cbn [hden hwrap]. unfold inst at 2. cbn [inst_rec]. rewrite inst_rec_hval. f_equal.
     rewrite (IH e (S P) _ eq_refl Hs).
     unfold inst. rewrite inst_hwrap. cbn [Nat.add].
     unfold close_exp. rewrite (close_hwrap var_of Hap).
@@ -267,21 +315,31 @@ Qed.
 Section HostDen.
 Context {TT : TagTable}.
 
-Lemma host_blkg : forall var_of tbl e, forall Ts P n,
-  n = P + length Ts -> Forall base_host_ty Ts -> scoped [] n e ->
+Lemma host_blkg : forall var_of tbl e ft, incl ft ftys -> forall Ts P n,
+  n = P + length Ts -> host_items ft P Ts -> incl (tynames P Ts) ft -> scoped [] n e ->
   BlkG var_of tbl (block [] n e) (inst var_of [] n e) ->
   BlkG var_of tbl (hdecls P Ts ++ block [] n e) (hden var_of P Ts (inst var_of [] n e)).
 Proof.
-  intros var_of tbl e Ts. induction Ts as [| T Ts IH]; intros P n Hn Hts Hs Hbody.
+  intros var_of tbl e ft Hft Ts. induction Ts as [| T Ts IH]; intros P n Hn Hts Hnames Hs Hbody.
   - cbn [hdecls hden app length] in *. subst n. rewrite Nat.add_0_r in *. exact Hbody.
   - cbn [length] in Hn. assert (Hn' : n = S P + length Ts) by lia. clear Hn. subst n.
-    inversion Hts as [| ? ? HT HTs]; subst. cbn [hdecls hden app].
+    destruct Hts as [HT HTs]. cbn [hdecls hden app].
+    assert (Hrest : incl (tynames (S P) Ts) ft).
+    { intros y Hy. apply Hnames. cbn [tynames]. apply List.in_or_app. right. exact Hy. }
     intros ctx fin.
-    destruct (foreign_den tbl T HT) as (fc & Hf & Hfc).
-    eapply DK_value.
-    + unfold host_decl_semi. rewrite Hf. apply (DD_foreign_semi var_of tbl (nm P) fc T). exact Hfc.
-    + reflexivity.
-    + exact (IH (S P) _ eq_refl HTs Hs Hbody _ _).
+    unfold hdecl, hval. destruct (is_type_item T) eqn:Ety.
+    + eapply DK_value.
+      * unfold host_type_decl_semi, foreign_type_tree.
+        apply DD_foreign_type_semi; [ apply nm_not_boundary | | apply DFy ].
+        apply Hft. apply Hnames. cbn [tynames]. rewrite Ety. left. reflexivity.
+      * reflexivity.
+      * exact (IH (S P) _ eq_refl HTs Hrest Hs Hbody _ _).
+    + try rewrite Ety in HT.
+      destruct (foreign_den tbl ft T Hft HT) as (fc & Hf & Hfc).
+      eapply DK_value.
+      * unfold host_decl_semi. rewrite Hf. apply (DD_foreign_semi var_of tbl (nm P) fc T). exact Hfc.
+      * reflexivity.
+      * exact (IH (S P) _ eq_refl HTs Hrest Hs Hbody _ _).
 Qed.
 
 End HostDen.
@@ -302,14 +360,14 @@ Theorem print_parse_roundtrip_host : forall var_of D Ts e,
   host_apart var_of ->
   WfTable D ->
   tags_in D e ->
-  Forall base_host_ty Ts ->
+  HostItems Ts ->
   HostBody Ts e ->
   StartsApartH D Ts e ->
   scoped [] (length Ts) e ->
   InternedH (length Ts) e ->
   exists t,
     peg (E_rule R_goat) (print_host D Ts e) (Ok [t] []) /\
-    Den_goat var_of [] t (hwrap var_of 0 Ts e) /\
+    Den_goat_with var_of [] (tynames 0 Ts) t (hwrap var_of 0 Ts e) /\
     declared_groups t = D.
 Proof.
   intros var_of D Ts e Hdistinct Hap Hwft Htags Hts Hbody Hstart Hscoped Hinterned.
@@ -321,13 +379,17 @@ Proof.
     by exact (labels_print_host D Ts e).
   assert (Hlabels : LabelsOK (labels t) (lbls [] (length Ts) e))
     by (rewrite Htable; exact Hinterned).
-  pose proof (clean_tab D Hwf) as CL.
-  assert (HT : @TableOf (mk_tags (tab D)) D)
+  pose proof (clean_tab D Hwf) as CL0.
+  assert (CL : @CleanTags (mk_tables (tab D) (tynames 0 Ts))).
+  { constructor.
+    - intros d. exact (@clean_nm _ CL0 d).
+    - intros d i. exact (@clean_gm _ CL0 d i). }
+  assert (HT : @TableOf (mk_tables (tab D) (tynames 0 Ts)) D)
     by (intros w tg Hin Htg; exact (lookup_cn D w tg Hwft Hin Htg)).
-  pose proof (proj1 (@print_den (mk_tags (tab D)) CL no_host var_of (labels t) Hdistinct D HT)
+  pose proof (proj1 (@print_den (mk_tables (tab D) (tynames 0 Ts)) CL no_host var_of (labels t) Hdistinct D HT)
                 e [] (length Ts) (fun L m H => ltac:(discriminate H)) Hscoped Htags Hlabels)
     as Hbase.
-  assert (Hexpr : @Den (mk_tags (tab D)) var_of (labels t) (Node R_expr (host_block Ts e))
+  assert (Hexpr : @Den (mk_tables (tab D) (tynames 0 Ts)) var_of (labels t) (Node R_expr (host_block Ts e))
                     (hwrap var_of 0 Ts e)).
   { destruct Hbody as [-> | Hnr].
     - assert (Hi : inst var_of [] 0 e = e) by exact (proj1 (inst_closed var_of) e [] 0 Hscoped).
@@ -335,16 +397,17 @@ Proof.
     - rewrite <- (inst_hwrap_closed var_of Ts e Hscoped).
       rewrite <- (hden_inst var_of Hdistinct Hap Ts e 0 (length Ts) eq_refl Hscoped).
       apply D_expr_g. unfold host_block.
-      apply (@host_blkg (mk_tags (tab D)) var_of (labels t) e Ts 0 (length Ts)
-               eq_refl Hts Hscoped).
+      apply (@host_blkg (mk_tables (tab D) (tynames 0 Ts)) var_of (labels t) e
+               (tynames 0 Ts) (fun y Hy => Hy) Ts 0 (length Ts)
+               eq_refl Hts (fun y Hy => Hy) Hscoped).
       exact (proj1 (proj2 Hbase) Hnr). }
-  assert (Hden : Den_goat var_of [] t (hwrap var_of 0 Ts e)).
+  assert (Hden : Den_goat_with var_of [] (tynames 0 Ts) t (hwrap var_of 0 Ts e)).
   { exists (print_decls D), [Node R_expr (host_block Ts e)].
     split; [ reflexivity | split ].
     - unfold print_decls. apply Forall_forall. intros d Hd. apply List.in_map_iff in Hd.
       destruct Hd as (w & <- & _). exists (match tag_decl_tree w with Node _ c => c | _ => [] end).
       reflexivity.
-    - change (@Den_body (mk_tags (tab D)) var_of (labels t) [Node R_expr (host_block Ts e)]
+    - change (@Den_body (mk_tables (tab D) (tynames 0 Ts)) var_of (labels t) [Node R_expr (host_block Ts e)]
                 (hwrap var_of 0 Ts e)).
       apply DBo_some. exact Hexpr. }
   exists t. split; [ exact Hparse | split; [ exact Hden | ] ].
@@ -357,11 +420,11 @@ Corollary print_parse_roundtrip_of_host : forall var_of D e,
   StartsApart D e -> scoped [] 0 e -> Interned e ->
   exists t,
     peg (E_rule R_goat) (print D e) (Ok [t] []) /\
-    Den_goat var_of [] t e /\
+    Den_goat_with var_of [] [] t e /\
     declared_groups t = D.
 Proof.
   intros var_of D e Hd Hap Hw Ht Hs Hsc Hi.
-  exact (print_parse_roundtrip_host var_of D [] e Hd Hap Hw Ht (Forall_nil _)
+  exact (print_parse_roundtrip_host var_of D [] e Hd Hap Hw Ht I
            (or_introl eq_refl) Hs Hsc Hi).
 Qed.
 
@@ -382,16 +445,50 @@ Example call_forward_roundtrip : forall var_of,
   names_distinct var_of -> host_apart var_of ->
   exists t,
     peg (E_rule R_goat) (print_host [] forward_sig call_forward) (Ok [t] []) /\
-    Den_goat var_of [] t (hwrap var_of 0 forward_sig call_forward) /\
+    Den_goat_with var_of [] [] t (hwrap var_of 0 forward_sig call_forward) /\
     declared_groups t = [].
 Proof.
   intros var_of Hd Hap.
   refine (print_parse_roundtrip_host var_of [] forward_sig call_forward Hd Hap
             (conj (Forall_nil _) (NoDup_nil _)) _ _ (or_intror I) (or_introl eq_refl) _ _).
   - simpl. tauto.
-  - apply Forall_cons; [ apply bht_last; exact I | apply Forall_nil ].
+  - unfold HostItems, forward_sig. simpl. split; [ apply nht_last; left; exact I | exact I ].
   - unfold call_forward, forward_sig. simpl. repeat split; first [ lia | exact I | (right; reflexivity) | reflexivity ].
   - intros m Hm. unfold call_forward, forward_sig in Hm. destruct Hm.
+Qed.
+
+(* A foreign type, and a function over it:
+   v0 = foreign type "m" "n"; v1 = foreign "m" "n" (v0) -> v0; v1 *)
+Definition image_group : typ := typ_Grp (host_group (nm 0)) typ_Unit.
+
+Definition load_sig : list typ := [image_group; typ_Arrow image_group image_group].
+
+Definition load : exp := e_fvar_b 0.
+
+Example load_text :
+  print_host [] load_sig load
+  = [TName "v0"; TSym "="; TName "foreign"; TName "type"; TStr; TStr; TSym ";";
+     TName "v1"; TSym "="; TName "foreign"; TStr; TStr; TSym "("; TName "v0"; TSym ")";
+     TSym "->"; TName "v0"; TSym ";"; TName "v1"].
+Proof. vm_compute. reflexivity. Qed.
+
+Example load_roundtrip : forall var_of,
+  names_distinct var_of -> host_apart var_of ->
+  exists t,
+    peg (E_rule R_goat) (print_host [] load_sig load) (Ok [t] []) /\
+    Den_goat_with var_of [] ["v0"] t (hwrap var_of 0 load_sig load) /\
+    declared_groups t = [].
+Proof.
+  intros var_of Hd Hap.
+  refine (print_parse_roundtrip_host var_of [] load_sig load Hd Hap
+            (conj (Forall_nil _) (NoDup_nil _)) _ _ (or_intror I) (or_introl eq_refl) _ _).
+  - simpl. tauto.
+  - unfold HostItems, load_sig, image_group. simpl.
+    assert (Hn : named_boundary ["v0"] (typ_Grp (host_group (nm 0)) typ_Unit)).
+    { right. exists (nm 0). exact (conj eq_refl (conj eq_refl (or_introl eq_refl))). }
+    exact (conj eq_refl (conj (nht_last _ _ _ Hn Hn) I)).
+  - unfold load, load_sig. simpl. repeat split; first [ lia | exact I | (right; reflexivity) | reflexivity ].
+  - intros m Hm. unfold load, load_sig in Hm. destruct Hm.
 Qed.
 
 (* ---- a foreign declaration anywhere a binding goes ---- *)
@@ -422,7 +519,7 @@ Example between_roundtrip : forall var_of,
   @names_distinct (host_sig_at var_of 1) var_of ->
   exists t,
     peg (E_rule R_goat) (@print (host_sig_at var_of 1) [] (between var_of)) (Ok [t] []) /\
-    Den_goat var_of [] t (between var_of).
+    Den_goat_with var_of [] [] t (between var_of).
 Proof.
   intros var_of Hd.
   assert (Hs : @scoped (host_sig_at var_of 1) [] 0 (between var_of)).
@@ -445,7 +542,7 @@ Example inside_roundtrip : forall var_of,
   @names_distinct (host_sig_at var_of 1) var_of ->
   exists t,
     peg (E_rule R_goat) (@print (host_sig_at var_of 1) [] (inside var_of)) (Ok [t] []) /\
-    Den_goat var_of [] t (inside var_of).
+    Den_goat_with var_of [] [] t (inside var_of).
 Proof.
   intros var_of Hd.
   assert (Hs : @scoped (host_sig_at var_of 1) [] 0 (inside var_of)).
