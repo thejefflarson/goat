@@ -192,12 +192,12 @@ Lemma unify_rD_maybe_step : forall f D l P T R l' P' T' R' n, is_abs P = false -
       | Some (sp, D1, n2) =>
           match unify_tD f D1 (apT sp (apT s0 T)) (apT sp T2) n2 with
           | None =>
-              match absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T2)
+              match absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T2)
                       (apR sp (apR s0 R)) (apR sp R2') with
               | None => None
-              | Some p =>
-                  match unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R))))
-                          (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 with
+              | Some (p, D1') =>
+                  match unify_rD f D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R))))
+                          (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 with
                   | None => None
                   | Some (s2, D3, n4) =>
                       Some (scomp s2 (scomp (bool_sub (p :: nil)) (scomp sp s0)), D3, n4)

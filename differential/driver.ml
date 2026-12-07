@@ -560,9 +560,31 @@ let loops path =
     !agree !cut !skipped !bad !out;
   if !bad > 0 || !out > 0 || !cut < pinned_cuts then exit 1
 
+(* Unification problems pinned by hand, each with whether a unifier exists.
+
+   The absent clash after a fresh-tail rewrite: with l = 0, k = 1, the rows
+   {l^p: Int, k^x: { | r} | t} and {k^y: {l^z: Bool | w} | r}, where t and w lack l.
+   Unifying l rewrites r to {l^a: b | c}, c fresh with r's kind; the k fields then
+   meet as {l^a: Int | c} and {l^z: Bool | w}, whose Int and Bool clash.  A unifier
+   decides a absent and gives c the lack of l, so [absent_clash] must record that
+   lack before it tests the rests. *)
+let pinned_unify () =
+  let p = ea 0 and t = ea 1 and r = ea 2 and x = ea 3 and y = ea 4 and z = ea 5 and w = ea 6 in
+  let lacks_l = { rk_sort = K_Any; rk_lacks = (fun l -> l = 0) } in
+  let any = { rk_sort = K_Any; rk_lacks = (fun _ -> false) } in
+  let d = { dsort = (fun _ -> K_Any);
+            drk = (fun a -> if Atom.eq_dec a t || Atom.eq_dec a w then lacks_l else any) } in
+  let r1 = Row_Maybe (0, Typ_Var p, Typ_Int, Row_Maybe (1, Typ_Var x, Typ_Record (Row_Var r), Row_Var t)) in
+  let r2 = Row_Maybe (1, Typ_Var y, Typ_Record (Row_Maybe (0, Typ_Var z, Typ_Bool, Row_Var w)), Row_Var r) in
+  match unify_rD 50 d r1 r2 7 with
+  | Some _ -> ()
+  | None ->
+      print_endline "pinned unification: the absent clash after a fresh-tail rewrite found no unifier";
+      exit 1
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--loops" :: path :: _ -> loops path
   | _ :: "--serve" :: rest -> serve (rest = [ "--plant" ])
-  | _ :: path :: _ -> batch path
-  | _ -> batch "-"
+  | _ :: path :: _ -> pinned_unify (); batch path
+  | _ -> pinned_unify (); batch "-"
