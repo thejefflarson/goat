@@ -13,7 +13,8 @@
 
    [XT]/[XR] are what a unifier call promises for the simulation: for every
    map and presence set under which one generator term simulates both sides
-   of the call, the step it returns is a [Ptw] step. *)
+   of the call, the step it returns is a [Ptw] step.  [SimT]/[SimR] name that
+   premise for one map, for statements that take the map before the step. *)
 
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
@@ -129,6 +130,15 @@ Definition XT (D : denv) (Sg : sub) (n : nat) (s : sub) (D' : denv) (S2 : sub) (
 Definition XR (D : denv) (Sg : sub) (n : nat) (s : sub) (D' : denv) (S2 : sub) (R1 R2 : row) : Prop :=
   forall ht hr PA GR, hsimR E ht hr D DT Sd Sr Sg GR R1 -> hsimR E ht hr D DT Sd Sr Sg GR R2 ->
     PosR PA R1 -> PosR PA R2 -> exists ht' hr' PA', Ptw D PA PA' ht ht' hr hr' n Sg s D' S2.
+
+(* One map and presence set under which one generator term simulates both sides of a call. *)
+Definition SimT (ht : atom -> gty) (hr : atom -> grow) (PA : atom -> Prop) (G : gty) (D : denv) (Sg : sub)
+  (T1 T2 : typ) : Prop :=
+  hsim E ht hr D DT Sd Sr Sg G T1 /\ hsim E ht hr D DT Sd Sr Sg G T2 /\ Pos PA T1 /\ Pos PA T2.
+
+Definition SimR (ht : atom -> gty) (hr : atom -> grow) (PA : atom -> Prop) (GR : grow) (D : denv) (Sg : sub)
+  (R1 R2 : row) : Prop :=
+  hsimR E ht hr D DT Sd Sr Sg GR R1 /\ hsimR E ht hr D DT Sd Sr Sg GR R2 /\ PosR PA R1 /\ PosR PA R2.
 
 Lemma Ptw_ap : forall D PA PA' ht ht' hr hr' n Sg s D' n' S2,
   Ptw D PA PA' ht ht' hr hr' n Sg s D' S2 -> PkgF DT D Sg n s D' n' S2 ->
