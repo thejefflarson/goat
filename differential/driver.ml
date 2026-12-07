@@ -576,10 +576,27 @@ let pinned_unify () =
             drk = (fun a -> if Atom.eq_dec a t || Atom.eq_dec a w then lacks_l else any) } in
   let r1 = Row_Maybe (0, Typ_Var p, Typ_Int, Row_Maybe (1, Typ_Var x, Typ_Record (Row_Var r), Row_Var t)) in
   let r2 = Row_Maybe (1, Typ_Var y, Typ_Record (Row_Maybe (0, Typ_Var z, Typ_Bool, Row_Var w)), Row_Var r) in
-  match unify_rD 50 d r1 r2 7 with
+  (match unify_rD 50 d r1 r2 7 with
+   | Some _ -> ()
+   | None ->
+       print_endline "pinned unification: the absent clash after a fresh-tail rewrite found no unifier";
+       exit 1);
+  (* The presence of the [k] entry's [l] is [Bool] by the time its fields clash: [p] was
+     decided absent inside [n], and [r] carries it into [k]. *)
+  let l = 0 and nl = 2 and kl = 3 in
+  let p = ea 0 and t = ea 1 and r = ea 2 and t2 = ea 3 and w2 = ea 4 and z2 = ea 5 and z3 = ea 6 and w3 = ea 7 in
+  let lk a = List.exists (fun b -> Atom.eq_dec a b) [ t; t2; w2; w3 ] in
+  let d = { dsort = (fun _ -> K_Any); drk = (fun a -> if lk a then lacks_l else any) } in
+  let rc r = Typ_Record r in
+  let r1 =
+    Row_Maybe (l, Typ_Var p, Typ_Int,
+      Row_Ext (nl, rc (Row_Maybe (l, Typ_Var p, Typ_Bool, Row_Var t2)),
+        Row_Ext (kl, rc (Row_Maybe (l, Typ_Var z3, Typ_Bool, Row_Var w3)), Row_Var t))) in
+  let r2 = Row_Ext (nl, rc (Row_Maybe (l, Typ_Var z2, Typ_Int, Row_Var w2)), Row_Ext (kl, rc (Row_Var r), Row_Var r)) in
+  match unify_rD 5000 d r1 r2 8 with
   | Some _ -> ()
   | None ->
-      print_endline "pinned unification: the absent clash after a fresh-tail rewrite found no unifier";
+      print_endline "pinned unification: the absent clash of an entry already read absent found no unifier";
       exit 1
 
 let () =

@@ -71,9 +71,9 @@ Lemma absent_clash_tD_none : forall D m l P T T' R1 R2 p,
   absent_clash D m l P T T' R1 R2 = Some p -> forall g n, unify_tD g D T T' n = None.
 Proof.
   intros D m l P T T' R1 R2 p H g n. unfold absent_clash in H.
-  destruct P; try discriminate H. cbv zeta in H.
-  destruct (clash D T T') eqn:Ec; [ | discriminate H ].
-  exact (clash_unify_tD D T T' Ec g D n eq_refl).
+  destruct P; try discriminate H; cbv zeta in H;
+    destruct (clash D T T') eqn:Ec; [ | discriminate H | | discriminate H ];
+    exact (clash_unify_tD D T T' Ec g D n eq_refl).
 Qed.
 
 (* A scrutinee's value at fuel [f] is its value at fuel [S f], one level at a

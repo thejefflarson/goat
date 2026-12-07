@@ -217,16 +217,16 @@ Proof.
   - rewrite apR_Maybe. cbn [rlen]. rewrite IH. reflexivity.
 Qed.
 
-Lemma unify_rD_ac : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p D1' s2 D3 n4,
+Lemma unify_rD_ac : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 ps D1' s2 D3 n4,
   row_head R1 = Some (l, P, T, R1') -> is_abs P = false -> (forall r, R1 <> row_Var r) -> (forall s, R2 <> row_Var s) ->
   rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) ->
   unify_tD f D0 (apT s0 P) P' n1 = Some (sp, D1, n2) ->
-  absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T') (apR sp (apR s0 R1')) (apR sp R2') = Some (p, D1') ->
-  unify_rD f D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
-    (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 = Some (s2, D3, n4) ->
-  unify_rD (S f) D R1 R2 n = Some (scomp s2 (scomp (bool_sub (p :: nil)) (scomp sp s0)), D3, n4).
+  absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T') (apR sp (apR s0 R1')) (apR sp R2') = Some (ps, D1') ->
+  unify_rD f D1' (nfR D1' (apR (bool_sub ps) (apR sp (apR s0 R1'))))
+    (nfR D1' (apR (bool_sub ps) (apR sp R2'))) n2 = Some (s2, D3, n4) ->
+  unify_rD (S f) D R1 R2 n = Some (scomp s2 (scomp (bool_sub ps) (scomp sp s0)), D3, n4).
 Proof.
-  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p D1' s2 D3 n4 Hh HaP Hn1 Hn2 E E1 Eac E3.
+  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 ps D1' s2 D3 n4 Hh HaP Hn1 Hn2 E E1 Eac E3.
   pose proof (absent_clash_tD_none _ _ _ _ _ _ _ _ _ Eac f n2) as E2.
   destruct R1 as [ | r | l0 T0 R0 | l0 P0 T0 R0 ]; try (exfalso; exact (Hn1 r eq_refl));
     simpl in Hh; try discriminate; inversion Hh; subst;
@@ -331,7 +331,7 @@ Lemma ac_armF : forall v m k, URFLS DT E Sd Sr v m k ->
   (s0 = sid /\ D0 = D /\ n1 = n /\ raw l R2 <> nil /\ S (rlen R2') = rlen R2) ->
   Stable (fun f => unify_tD f D0 (apT s0 (typ_Var p)) P' n1 = Some (sp, D1, n2)) ->
   absent_clash D1 n2 l (apT sp (apT s0 (typ_Var p))) (apT sp (apT s0 T)) (apT sp T')
-    (apR sp (apR s0 R1')) (apR sp R2') = Some (p', D1') ->
+    (apR sp (apR s0 R1')) (apR sp R2') = Some (p' :: nil, D1') ->
   rsz (apR Sg (row_Maybe l (typ_Var p) T R1')) <= m -> rlen (row_Maybe l (typ_Var p) T R1') + rlen R2 <= k ->
   nuR (row_Maybe l (typ_Var p) T R1') R2 <= v ->
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> SpineNoBool R2 ->
@@ -351,7 +351,8 @@ Proof.
   set (R1 := row_Maybe l (typ_Var p) T R1') in *.
   assert (Hh : row_head R1 = Some (l, typ_Var p, T, R1')) by reflexivity.
   assert (Hn1 : forall r, R1 <> row_Var r) by (intros r C; discriminate C).
-  destruct (absent_clash_inv _ _ _ _ _ _ _ _ _ _ Eac) as (Ep' & _ & ED1' & Hl1 & Hl2).
+  pose proof (absent_clash_var _ _ _ _ _ _ _ _ _ _ Eac) as Ep'.
+  destruct (absent_clash_inv _ _ _ _ _ _ _ _ _ _ Eac) as (_ & ED1' & Hl1 & Hl2).
   destruct (rewrite_row_sound _ _ _ _ _ _ _ _ _ _ _ Er ER2) as (Hs0 & EvP' & EvT' & EvR2' & _ & Gu).
   destruct (rw_shapeA DT l (side_av R1) R2 D n P' T' R2' s0 D0 n1 (proj1 Hs) Er) as (_ & _ & _ & Hsh).
   assert (Hs0p : apT s0 (typ_Var p) = typ_Var p).
@@ -558,7 +559,7 @@ Proof.
     refine (conj _ (conj _ _)).
     + eapply Stable_mono; [ | exact (Stable_below _ (Stable_and _ _ (ex_intro _ f0 EP) EC)) ].
       intros [|f] Hf; [ contradiction | ]. destruct Hf as (Ha & Hb).
-      refine (unify_rD_ac f D R1 R2 n l (typ_Var p) T R1' (typ_Var q) T' R2' sid D n sp D n2 p' Dl s2 D3 n4
+      refine (unify_rD_ac f D R1 R2 n l (typ_Var p) T R1' (typ_Var q) T' R2' sid D n sp D n2 (p' :: nil) Dl s2 D3 n4
                 Hh eq_refl Hn1 Hn2 Er _ _ _).
       * rewrite apT_id. exact Ha.
       * rewrite !apT_id, !apR_id. rewrite !apT_id, !apR_id in Eac. exact Eac.
@@ -588,7 +589,7 @@ Lemma ac_dispatch : forall (D : denv) Sg l p T R1' R2 n q T' R2' f sp D1 n2 S3 f
   (teqD DT (apT Sg' (apT sp T)) (apT Sg' (apT sp T')) -> unify_tD (S f') D1 (apT sp T) (apT sp T') n2 <> None) ->
   unify_tD (S f') D1 (apT sp T) (apT sp T') n2 = None ->
   exists p' D1', absent_clash D1 n2 l (apT sp (apT sid (typ_Var p))) (apT sp (apT sid T)) (apT sp T')
-               (apR sp (apR sid R1')) (apR sp R2') = Some (p', D1').
+               (apR sp (apR sid R1')) (apR sp R2') = Some (p' :: nil, D1').
 Proof.
   intros D Sg l p T R1' R2 n q T' R2' f sp D1 n2 S3 f' Sg' V1 V2 Op HPb HqB Hraw Er EP KA LR1 LR2 H4a H4b Hco Hre HF.
   pose proof (unify_vv _ _ _ _ _ _ _ _ EP) as ED1. subst D1.
