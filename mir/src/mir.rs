@@ -16,6 +16,10 @@ pub enum HeapKind {
     Str,
     Closure(SigId),
     List(LayoutId),
+    /// A host's `i32` handle, counted like a string. The `ForeignId` is the
+    /// host's `<type>-drop` import, which the object calls with its handle
+    /// when its count reaches zero.
+    Handle(ForeignId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -164,8 +168,9 @@ pub struct EventCtor {
 }
 
 /// A host function, identified by the import `module` and `name`. Parameters
-/// and result are the boundary types: `Float` (Number), `Bool`, `Unit`, and
-/// `Ptr(Str)`.
+/// and result are the boundary types: `Float` (Number), `Bool`, `Unit`,
+/// `Ptr(Str)` and `Ptr(Handle)`. A handle crosses as the host's `i32`, not as
+/// a pointer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForeignFn {
     pub module: String,
@@ -430,6 +435,9 @@ pub enum Expr {
     StrLit(DataId),
     /// Whether two strings hold the same bytes; borrows both operands.
     StrEq(Local, Local),
+    /// Whether two handles of one foreign type are the host's same handle;
+    /// borrows both operands.
+    HandleEq(Local, Local),
     /// The number of UTF-8 bytes in a string; borrows it.
     StrLen(Local),
     /// The byte (`0..=255`) of a string at a 1-based position held in an `Int`
@@ -490,6 +498,7 @@ impl Expr {
             | Expr::Hollow(_)
             | Expr::StrLit(_)
             | Expr::StrEq(..)
+            | Expr::HandleEq(..)
             | Expr::StrLen(_)
             | Expr::StrByte(..)
             | Expr::StrChars(_)
@@ -558,6 +567,7 @@ impl Expr {
             | Expr::Hollow(_)
             | Expr::StrLit(_)
             | Expr::StrEq(..)
+            | Expr::HandleEq(..)
             | Expr::StrLen(_)
             | Expr::StrByte(..)
             | Expr::StrChars(_)

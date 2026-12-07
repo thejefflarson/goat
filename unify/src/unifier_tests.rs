@@ -1991,10 +1991,11 @@ fn a_variable_takes_a_foreign_type() {
 }
 
 #[test]
-fn a_foreign_type_meets_no_kind_a_number_does() {
+fn a_foreign_type_is_comparable_and_nothing_more() {
     let image = foreign("canvas.image");
+    let mut u = unifier();
+    assert!(u.constrain(&image, Kinds::of(Kind::Eq)).is_ok());
     for kind in [
-        Kind::Eq,
         Kind::Numeric,
         Kind::Ordered,
         Kind::Literal,
@@ -2004,6 +2005,14 @@ fn a_foreign_type_meets_no_kind_a_number_does() {
         let mut u = unifier();
         assert!(u.constrain(&image, Kinds::of(kind)).is_err(), "{kind:?}");
     }
+}
+
+#[test]
+fn a_variable_comparable_then_bound_to_a_foreign_type_stays_clean() {
+    let mut u = unifier();
+    u.constrain(&Ty::Var(1), Kinds::of(Kind::Eq)).unwrap();
+    u.unify(&Ty::Var(1), &foreign("canvas.image"), SPAN);
+    assert!(u.raised.is_empty());
 }
 
 #[test]

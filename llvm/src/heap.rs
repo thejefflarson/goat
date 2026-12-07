@@ -21,6 +21,7 @@
 //! pending list, its `rc` word holds the list link (a heap offset divided by 8)
 //! and the high 24 bits of `pad` hold its drop function's id.
 
+use super::host_calls::VALUE_FOREIGN;
 use super::*;
 
 pub(crate) const RECORD_BASE: usize = 2;
@@ -28,6 +29,8 @@ pub(crate) const VARIANT_BASE: usize = 4;
 pub(crate) const TAG_AT: u32 = 8;
 pub(crate) const STR_LEN_AT: u32 = 8;
 pub(crate) const STR_BYTES_AT: u32 = 12;
+pub(crate) const HANDLE_AT: u32 = 8;
+pub(crate) const HANDLE_SIZE: u32 = 16;
 pub(crate) const CLOSURE_DROP_AT: u32 = 8;
 pub(crate) const CLOSURE_CODE_AT: u32 = 16;
 pub(crate) const CLOSURE_BASE: usize = 5;
@@ -68,6 +71,7 @@ enum DropKind {
     Record(LayoutId),
     Variant(LayoutId),
     Closure(FuncId),
+    Handle(ForeignId),
 }
 
 #[derive(Default)]
@@ -207,6 +211,7 @@ impl<'a> Module<'a> {
             HeapKind::Closure(_) => {
                 return Err(EmitError::Malformed("a closure holds its own drop id"));
             }
+            HeapKind::Handle(drop) => (DropKind::Handle(drop), true),
             HeapKind::Record(l) => match self.program.layouts.get(l.0 as usize) {
                 Some(Layout::Record(tys)) => (DropKind::Record(l), holds_references(tys)),
                 _ => return Err(EmitError::Malformed("record layout")),
@@ -658,6 +663,57 @@ impl<'a> Module<'a> {
         )
     }
 
+    /// Tells the host the number of the handle being dropped, through the
+    /// generic `foreign` entry, as a call to `<type>-drop` does.
+    fn drop_handle(&mut self, body: &mut DropBody, f: ForeignId) -> Result<(), EmitError> {
+        let foreign = self
+            .program
+            .foreign
+            .get(f.0 as usize)
+            .ok_or(EmitError::Malformed("unknown foreign function"))?;
+        let (module, name) = (foreign.module.clone(), foreign.name.clone());
+        let (module, name) = (self.text_constant(&module), self.text_constant(&name));
+        let (host, ctx, slot) = (
+            instance_slot("host"),
+            instance_slot("ctx"),
+            host_slot("foreign"),
+        );
+        body.line(format!(
+            "%number.at = getelementptr inbounds i8, ptr %object, i64 {HANDLE_AT}"
+        ));
+        body.line("%number = load i32, ptr %number.at".to_string());
+        body.line("%wide = zext i32 %number to i64".to_string());
+        body.line("%args = alloca %goat_value".to_string());
+        body.line("%result = alloca %goat_value".to_string());
+        for (field, text) in [
+            (0, format!("i32 {VALUE_FOREIGN}")),
+            (1, "i64 %wide".to_string()),
+            (2, "i64 0".to_string()),
+        ] {
+            body.line(format!(
+                "%field{field} = getelementptr inbounds %goat_value, ptr %args, i32 0, i32 {field}"
+            ));
+            body.line(format!("store {text}, ptr %field{field}"));
+        }
+        body.line(format!(
+            "%host.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 {host}"
+        ));
+        body.line("%host = load ptr, ptr %host.at".to_string());
+        body.line(format!(
+            "%ctx.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 {ctx}"
+        ));
+        body.line("%ctx = load ptr, ptr %ctx.at".to_string());
+        body.line(format!(
+            "%call.at = getelementptr inbounds %goat_host, ptr %host, i32 0, i32 {slot}"
+        ));
+        body.line("%call = load ptr, ptr %call.at".to_string());
+        body.line(format!(
+            "call void %call(ptr %ctx, ptr @goat.text.{}, i64 {}, ptr @goat.text.{}, i64 {}, ptr %args, i64 1, ptr %result) nounwind",
+            module.0, module.1, name.0, name.1
+        ));
+        Ok(())
+    }
+
     /// The drop function `id`: `(inst, object, pending) -> pending` releases
     /// each reference the object holds, pushing a child whose count reaches
     /// zero on the pending list instead of dropping it.
@@ -673,6 +729,7 @@ impl<'a> Module<'a> {
                 let (ty, tys) = self.record_layout(l)?;
                 self.drop_fields(&mut body, &ty, RECORD_BASE, tys)?;
             }
+            DropKind::Handle(f) => self.drop_handle(&mut body, f)?,
             DropKind::Variant(l) => {
                 let Some(Layout::Variant(tags)) = self.program.layouts.get(l.0 as usize) else {
                     return Err(EmitError::Malformed("variant layout"));

@@ -331,11 +331,7 @@ fn foreign_call<H: Host>(
             Boundary::Bool => HostValue::Bool(slot as u32 != 0),
             Boundary::Unit => HostValue::Unit,
             Boundary::Str => HostValue::Str(read_string(api, env, slot as u32)?),
-            Boundary::Foreign(type_name) => {
-                return Err(format!(
-                    "{module}.{name} takes the foreign type {type_name}, which this host does not support yet"
-                ));
-            }
+            Boundary::Foreign(_) => HostValue::Foreign(slot as u32 as i32),
         });
     }
     let returned = host.call(module, name, &values)?;
@@ -345,6 +341,7 @@ fn foreign_call<H: Host>(
         (Boundary::Bool, HostValue::Bool(b), Some(_)) => u64::from(b),
         (Boundary::Unit, HostValue::Unit, None) => return Ok(()),
         (Boundary::Str, HostValue::Str(text), Some(_)) => u64::from(alloc_string(api, env, &text)?),
+        (Boundary::Foreign(_), HostValue::Foreign(n), Some(_)) => u64::from(n as u32),
         _ => {
             return Err(format!(
                 "{module}.{name} returned a value of the wrong type"

@@ -60,6 +60,7 @@ pub const VALUE_NUMBER: u32 = 1;
 pub const VALUE_INT: u32 = 2;
 pub const VALUE_BOOL: u32 = 3;
 pub const VALUE_STR: u32 = 4;
+pub const VALUE_FOREIGN: u32 = 5;
 
 /// An argument or result of a `foreign` call: `a` holds the `f64` bits, the
 /// `i64`, the bool (0 or 1) or the string's pointer, and `b` the string's length.

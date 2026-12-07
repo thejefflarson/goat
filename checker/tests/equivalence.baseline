@@ -276,6 +276,18 @@ let inc: (a) -> a
 type Number
 warning user:106..109 Other: `add` replaces the built-in `add`
 
+== examples/foreign_types.goat
+let image: Unit
+let load: (String) -> image
+let draw: (image, Number, Number) -> Unit
+let cat: image
+let again: image
+let other: image
+let _: Unit
+let _: Unit
+let _: Unit
+type Unit
+
 == examples/function_groups.goat
 let relay: (a) -> a
 let echo: (a) -> a

@@ -169,3 +169,101 @@ fn a_program_run_without_its_host_function_fails_to_link() {
         "{error}"
     );
 }
+
+const TOKENS: &str = "\
+token = foreign type \"test\" \"token\"
+open = foreign \"test\" \"open\" () -> token
+number = foreign \"test\" \"number\" (token) -> Number
+";
+
+fn tokens(body: &str) -> (String, Vec<String>) {
+    run_foreign(&format!("{TOKENS}{body}"))
+}
+
+fn drops(log: &[String]) -> Vec<&String> {
+    log.iter().filter(|l| l.starts_with("token-drop")).collect()
+}
+
+#[test]
+fn a_handle_goes_to_the_host_and_is_released_once_when_goat_lets_go() {
+    let (printed, log) = tokens("t = open()\nprint(number(t))");
+    assert_eq!(printed, "1");
+    assert_eq!(log, ["open()", "number(handle 1)", "token-drop(handle 1)"]);
+}
+
+#[test]
+fn a_handle_nothing_uses_is_still_released() {
+    let (_, log) = tokens("open(); 0");
+    assert_eq!(log, ["open()", "token-drop(handle 1)"]);
+    let (_, log) = tokens("t = open()\n0");
+    assert_eq!(log, ["open()", "token-drop(handle 1)"]);
+}
+
+#[test]
+fn every_handle_made_in_a_loop_is_released_once() {
+    let (_, log) = tokens("repeat 5 times do open() done;\n0");
+    assert_eq!(log.iter().filter(|l| *l == "open()").count(), 5);
+    assert_eq!(drops(&log).len(), 5);
+}
+
+#[test]
+fn handles_of_one_type_compare_for_identity() {
+    let (printed, log) = tokens(
+        "a = open()\nb = open()\nprint(a == a); print(a == b); print(a != b); print(a != a)",
+    );
+    assert_eq!(printed, "true\nfalse\ntrue\nfalse");
+    assert_eq!(drops(&log).len(), 2);
+}
+
+#[test]
+fn a_shared_handle_is_released_after_its_last_reference() {
+    let (printed, log) =
+        tokens("a = open()\nr = {x: a, y: a}\nprint(r.x == r.y); print(number(a))");
+    assert_eq!(printed, "true\n1");
+    assert_eq!(drops(&log), ["token-drop(handle 1)"]);
+}
+
+#[test]
+fn records_holding_handles_compare_by_them() {
+    let (printed, log) = tokens(
+        "a = open()\nb = open()\nprint({h: a, n: 1} == {h: a, n: 1}); print({h: a, n: 1} == {h: b, n: 1})",
+    );
+    assert_eq!(printed, "true\nfalse");
+    assert_eq!(drops(&log).len(), 2);
+}
+
+#[test]
+fn print_shows_the_type_name_never_the_number() {
+    let (printed, log) = tokens("print(open())");
+    assert_eq!(printed, "<token>");
+    assert_eq!(drops(&log).len(), 1);
+    let (printed, _) = tokens("print({h: open(), n: 1})");
+    assert_eq!(printed, "{h: <token>, n: 1}");
+}
+
+#[test]
+fn a_program_that_names_a_foreign_type_imports_its_drop() {
+    let source = format!("{TOKENS}print(number(open()))");
+    let wasm = goat::compile_turtle(&source).expect("compiles");
+    let module = Module::new(&Engine::default(), wasm).expect("valid");
+    let imports: Vec<String> = module
+        .imports()
+        .filter(|i| i.module() == "test")
+        .map(|i| i.name().to_string())
+        .collect();
+    assert!(imports.contains(&"token-drop".to_string()), "{imports:?}");
+}
+
+#[test]
+fn the_foreign_types_example_imports_its_functions_and_the_drop() {
+    let wasm = goat::compile_turtle(include_str!("../../examples/foreign_types.goat"))
+        .expect("the example compiles");
+    let module = Module::new(&Engine::default(), wasm).expect("valid");
+    let mut imports: Vec<String> = module
+        .imports()
+        .filter(|i| i.module() == "canvas")
+        .map(|i| i.name().to_string())
+        .collect();
+    imports.sort();
+    assert_eq!(imports, ["draw_image", "image-drop", "load_image"]);
+}

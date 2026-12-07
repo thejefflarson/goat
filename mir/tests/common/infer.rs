@@ -165,7 +165,7 @@ impl Infer<'_> {
             }
             Expr::Free(_) | Expr::Dup(_) | Expr::Drop(_) => Some(MTy::Unit),
             Expr::StrLit(_) => Some(MTy::Ptr(HeapKind::Str)),
-            Expr::StrEq(..) => Some(MTy::Bool),
+            Expr::StrEq(..) | Expr::HandleEq(..) => Some(MTy::Bool),
             Expr::StrLen(_) | Expr::StrByte(..) | Expr::StrChars(_) => Some(MTy::Int),
             Expr::StrChar(..) | Expr::KeepStr(_) | Expr::MethodKey(_) => {
                 Some(MTy::Ptr(HeapKind::Str))

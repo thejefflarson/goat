@@ -13,7 +13,7 @@ use super::{FnCx, Mono, Subst, payload_fields, positional_fields};
 use crate::canon::{canonical, ground_fields};
 use crate::mir::*;
 use goat_checker::hir::{Builtin, Span};
-use goat_checker::ty::{Row, Ty};
+use goat_checker::ty::{Row, Ty, foreign_short};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Derived {
@@ -227,7 +227,15 @@ impl Mono<'_> {
     /// type is a checker error, so it cannot reach here.
     pub(super) fn equal(&mut self, cx: &mut FnCx, ty: &Ty, a: Expr, b: Expr, tail: bool) -> Expr {
         match ty.unfold_head() {
-            Ty::Foreign(_) => unreachable!("lowering a foreign type is rejected before mono"),
+            Ty::Foreign(_) => {
+                let handle = self.lower_ty(ty);
+                let (l, r) = (cx.fresh(handle), cx.fresh(handle));
+                Expr::Let(
+                    l,
+                    Box::new(a),
+                    Box::new(Expr::Let(r, Box::new(b), Box::new(Expr::HandleEq(l, r)))),
+                )
+            }
             Ty::Int | Ty::Float => Expr::Cmp(CmpOp::Eq, Box::new(a), Box::new(b)),
             Ty::Bool => {
                 let (l, r) = (cx.fresh(MTy::Bool), cx.fresh(MTy::Bool));
@@ -341,7 +349,9 @@ impl Mono<'_> {
     /// itself here and is after every other `Float`, so the order is total.
     fn compare(&mut self, cx: &mut FnCx, ty: &Ty, a: Expr, b: Expr, tail: bool) -> Expr {
         match ty.unfold_head() {
-            Ty::Foreign(_) => unreachable!("lowering a foreign type is rejected before mono"),
+            Ty::Foreign(_) => {
+                Expr::Trap("handles can be compared for identity, not ordered".into())
+            }
             scalar @ (Ty::Int | Ty::Float) => {
                 let mty = if scalar == Ty::Int {
                     MTy::Int
@@ -578,7 +588,11 @@ impl Mono<'_> {
     /// one printed by itself is not.
     pub(super) fn show(&mut self, cx: &mut FnCx, ty: &Ty, value: Expr, nested: bool) -> Expr {
         match ty.unfold_head() {
-            Ty::Foreign(_) => unreachable!("lowering a foreign type is rejected before mono"),
+            Ty::Foreign(name) => {
+                let handle = self.lower_ty(ty);
+                let name = self.text(&format!("<{}>", foreign_short(&name)));
+                Expr::Let(cx.fresh(handle), Box::new(value), Box::new(name))
+            }
             Ty::Int | Ty::Float => Expr::Write(Write::Number(Box::new(value))),
             Ty::Bool => {
                 let b = cx.fresh(MTy::Bool);
@@ -864,7 +878,11 @@ impl Mono<'_> {
     /// `value`, of type `ty`, as a `Value`.
     fn describe(&mut self, cx: &mut FnCx, ty: &Ty, value: Expr) -> Expr {
         match ty.unfold_head() {
-            Ty::Foreign(_) => unreachable!("lowering a foreign type is rejected before mono"),
+            Ty::Foreign(name) => {
+                let handle = self.lower_ty(ty);
+                let tag = self.described_tag(&format!("<{}>", foreign_short(&name)), Vec::new());
+                Expr::Let(cx.fresh(handle), Box::new(value), Box::new(tag))
+            }
             Ty::Int => self.value_of("ValWhole", vec![value]),
             Ty::Float => self.value_of("ValNumber", vec![value]),
             Ty::Bool => self.value_of("ValBool", vec![value]),

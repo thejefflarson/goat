@@ -279,12 +279,32 @@ fn a_foreign_type_cannot_be_used_as_a_number() {
         "load(\"x\") + 1",
         "load(\"x\") * load(\"y\")",
         "load(\"x\") < load(\"y\")",
-        "load(\"x\") == load(\"y\")",
+        "load(\"x\") <= load(\"y\")",
         "-load(\"x\")",
     ] {
         let source = format!("{IMAGE}{use_}");
         assert!(check(&source).is_err(), "{source} should not check");
     }
+}
+
+#[test]
+fn handles_of_one_foreign_type_compare_for_identity() {
+    for use_ in [
+        "load(\"x\") == load(\"y\")",
+        "load(\"x\") != load(\"y\")",
+        "{a: load(\"x\")} == {a: load(\"y\")}",
+    ] {
+        let source = format!("{IMAGE}{use_}");
+        assert_eq!(type_of(&source).as_deref(), Ok("Bool"), "{source}");
+    }
+}
+
+#[test]
+fn handles_of_different_foreign_types_do_not_compare() {
+    let source = format!(
+        "{IMAGE}sound = foreign type \"audio\" \"sound\"\nhear = foreign \"audio\" \"hear\" (String) -> sound\nload(\"x\") == hear(\"y\")"
+    );
+    assert!(check(&source).is_err(), "{source} should not check");
 }
 
 #[test]
@@ -366,4 +386,25 @@ fn one_host_name_declared_twice_is_one_type() {
                   draw = foreign \"canvas\" \"draw_image\" (b) -> Unit\n\
                   draw(load(\"cat.png\"))";
     assert_eq!(type_of(source).as_deref(), Ok("Unit"));
+}
+
+#[test]
+fn a_model_cannot_hold_a_handle() {
+    let source = "image = foreign type \"canvas\" \"image\"\n\
+         load = foreign \"canvas\" \"load_image\" (String) -> image\n\
+         init = {picture: load(\"a\"), n: 0}\n\
+         update = program(model, event) do match event do Tick(dt) then model done done\n\
+         draw = program(model) do [Circle({x: 1, y: 1, r: 1, color: \"red\"})] done";
+    let errors = match check_with_prelude(goat_checker::PRELUDE, source) {
+        Ok(_) => panic!("a model holding a handle should not check"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors[0]
+            .message
+            .starts_with("the model can't hold `image`"),
+        "{}",
+        errors[0].message
+    );
+    assert!(errors[0].span.end > errors[0].span.start);
 }
