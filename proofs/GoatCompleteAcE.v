@@ -14,12 +14,10 @@
    [bool_sub] and the rest call, each a [PkgF] step: [ldaf_absent_composite] is not needed.
 
    [ac_armF] is the arm given the branch is taken; [ac_dispatch] shows it is taken under
-   (H4) and a clash at a scalar head.
+   (H4) and [head_clash] of the two values.
 
-   [clash_of_scalar_clash]: a failed field call between two types whose images under any
-   substitution have different scalar heads is a [clash] in W's sense.  A head clash at an
-   arrow or a record is not: W's [clash] gives a variable no head, and a variable against an
-   arrow or a record fails by its sort or by the occurs check with [clash] false.
+   [clash_of_head_clash]: a failed field call between two types whose images under any
+   substitution are in [head_clash] (different scalar heads) is a [clash] in W's sense.
 
    Axiom- and admit-free. *)
 
@@ -115,30 +113,17 @@ Qed.
 
 (* ---- the clash a failed field call is ---- *)
 
-(* Two types whose outermost constructors are different scalars. *)
-Definition scalar_clash (A B : typ) : Prop :=
-  match thead A, thead B with
-  | Some a, Some b => a <= 4 /\ b <= 4 /\ a <> b
-  | _, _ => False
-  end.
-
-Lemma scalar_clash_head : forall A B, scalar_clash A B -> head_clash A B.
-Proof.
-  intros A B. unfold scalar_clash, head_clash.
-  destruct (thead A), (thead B); tauto.
-Qed.
-
 Definition scalar_of (T : typ) : Prop :=
   T = typ_Int \/ T = typ_Float \/ T = typ_Bool \/ T = typ_Unit \/ T = typ_String.
 
 Ltac sc := repeat (first [ left; reflexivity | right ]); try reflexivity.
 
-Lemma scalar_clash_scalars : forall A B, scalar_clash A B ->
+Lemma head_clash_scalars : forall A B, head_clash A B ->
   scalar_of A /\ scalar_of B /\ head_code A <> head_code B.
 Proof.
-  intros A B H. unfold scalar_clash in H. unfold scalar_of.
+  intros A B H. unfold head_clash in H. unfold scalar_of.
   destruct A; cbn [thead] in H; try contradiction; destruct B; cbn [thead] in H; try contradiction;
-    destruct H as (H1 & H2 & H3); try (exfalso; lia); cbn [head_code];
+    destruct H as (H3 & _); cbn [head_code];
     (split; [ sc | split; [ sc | intros C; apply H3; inversion C; reflexivity ] ]).
 Qed.
 
@@ -176,12 +161,12 @@ Proof.
     (destruct (sat_b D (D a) _) eqn:Es; [ discriminate H | reflexivity ]).
 Qed.
 
-Lemma clash_of_scalar_clash : forall DT f D S F1 F2 V1 V2 n,
-  teqD DT (apT S F1) V1 -> teqD DT (apT S F2) V2 -> scalar_clash V1 V2 ->
+Lemma clash_of_head_clash : forall DT f D S F1 F2 V1 V2 n,
+  teqD DT (apT S F1) V1 -> teqD DT (apT S F2) V2 -> head_clash V1 V2 ->
   unify_tD (Datatypes.S f) D F1 F2 n = None -> clash D F1 F2 = true.
 Proof.
   intros DT f D S F1 F2 V1 V2 n H1 H2 Hc Hu.
-  destruct (scalar_clash_scalars V1 V2 Hc) as (Hv1 & Hv2 & Hne).
+  destruct (head_clash_scalars V1 V2 Hc) as (Hv1 & Hv2 & Hne).
   destruct (img_scalar DT S F1 V1 H1 Hv1) as [-> | (a & ->)];
     destruct (img_scalar DT S F2 V2 H2 Hv2) as [-> | (b & ->)].
   - unfold scalar_of in Hv1, Hv2.
@@ -476,7 +461,7 @@ Lemma ac_dispatch : forall (D : denv) Sg l p T R1' R2 n q T' R2' f sp D1 n2 S3 f
   unify_tD f D (typ_Var p) (typ_Var q) n = Some (sp, D1, n2) -> PkgF DT D Sg n sp D1 n2 S3 ->
   ldR D Sg (row_Maybe l (typ_Var p) T R1') -> ldR D Sg R2 ->
   teqD DT (apT Sg' (apT sp T)) V1 -> teqD DT (apT Sg' (apT sp T')) V2 ->
-  (teqD DT V1 V2 \/ scalar_clash V1 V2) ->
+  (teqD DT V1 V2 \/ head_clash V1 V2) ->
   (teqD DT (apT Sg' (apT sp T)) (apT Sg' (apT sp T')) -> unify_tD (S f') D1 (apT sp T) (apT sp T') n2 <> None) ->
   unify_tD (S f') D1 (apT sp T) (apT sp T') n2 = None ->
   exists p', absent_clash D1 l (apT sp (apT sid (typ_Var p))) (apT sp (apT sid T)) (apT sp T')
@@ -505,7 +490,7 @@ Proof.
   assert (Hcl : clash D (apT sp T) (apT sp T') = true).
   { destruct Hco as [Heq|Hsc].
     - exfalso. apply (Hre (teqD_trans _ _ _ _ H4a (teqD_trans _ _ _ _ Heq (teqD_sym _ _ _ H4b)))). exact HF.
-    - exact (clash_of_scalar_clash DT f' D Sg' _ _ V1 V2 n2 H4a H4b Hsc HF). }
+    - exact (clash_of_head_clash DT f' D Sg' _ _ V1 V2 n2 H4a H4b Hsc HF). }
   assert (Hsat : sat_b D (D p') typ_Bool = true).
   { apply sat_b_iff. pose proof (proj1 Hk3 p') as H. rewrite HS3 in H. exact H. }
   assert (Habp : is_abs (apT Sg (typ_Var p)) = true) by (change (is_abs (sT Sg p) = true); rewrite HPb; reflexivity).
