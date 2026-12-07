@@ -1,10 +1,13 @@
-(* Completeness of algorithm W, stage 7.8ay: the lexicographic measure and the peel arm
-   (docs/design/phase7-proof-plan.md).
+(* Completeness of algorithm W, stages 7.8ay and 7.8bt: the lexicographic measure and the
+   peel arm (docs/design/phase7-proof-plan.md).
 
-   The peel arm of [unify_rD] calls itself on the rest of an absent front, whose [rsz] is
-   the same (an absent entry is not counted), so the induction measures a call by the pair
-   ([rsz] of the first row's image, the number of entries of the two rows).  [URFL m k] is
-   the induction hypothesis for the calls below that pair; [URFL m 0] is the old [URF m].
+   The induction measures a call by the triple ([nuT]/[nuR], the number of atoms of its two
+   inputs; [tsz]/[rsz] of the first input's image; for a row call the number of entries of
+   the two rows, for a type call 0), ordered lexicographically ([Below3]).  [TRI v m k] is
+   the induction hypothesis for every call below the triple.  [URFL v m k] is what the row
+   arms read off it: the calls whose atoms number at most [v] and whose pair is below
+   ([m], [k]).  The peel and forced-absent arms keep [rsz], shorten the rows and do not add
+   atoms ([nuR_sub], [nuR_prog], [nuR_nf]).
 
    [lack_pkg] is the step that records a lack on a tail variable as a [PkgF]: the extension
    is the old substitution, the kind facts are the lack's, and [DsrtA], [ldR] and the
@@ -36,6 +39,7 @@ Require Import Goat.GoatCompletePkgE.
 Require Import Goat.GoatCompleteAfE.
 Require Import Goat.GoatCompleteRewriteD.
 Require Import Goat.GoatCompleteBindN.
+Require Import Goat.GoatCompleteProgress.
 Require Import Goat.GoatCompleteArmE.
 Require Import Goat.GoatCompleteTransE.
 Require Import Goat.GoatCompleteArm2E.
@@ -141,12 +145,26 @@ Proof.
   - intros q _. exact I.
 Qed.
 
-(* The induction hypothesis for row calls below the pair ([m], [k]): a smaller [rsz] of the
-   first row's image, or the same [rsz] and fewer entries in the two rows.  The peel and
-   forced-absent arms keep [rsz] and shorten the rows; the present arm shrinks [rsz], so it
-   needs only [URF]. *)
-Definition URFL (m k : nat) : Prop := forall (D : denv) Sg R1 R2 n,
-  (rsz (apR Sg R1) < m \/ (rsz (apR Sg R1) = m /\ rlen R1 + rlen R2 < k)) ->
+Definition Below3 (a b c v m k : nat) : Prop := a < v \/ (a = v /\ (b < m \/ (b = m /\ c < k))).
+
+Definition TRI (v m k : nat) : Prop :=
+  (forall (D : denv) Sg T1 T2 n,
+    Below3 (nuT T1 T2) (tsz (apT Sg T1)) 0 v m k -> DOk D n -> DsrtA D Sg -> KR D DT Sg ->
+    pf T1 -> pf T2 -> atT n T1 -> atT n T2 -> psA Sg T1 -> psA Sg T2 ->
+    af DT Sg T1 -> af DT Sg T2 -> ldT D Sg T1 -> ldT D Sg T2 -> EvT T1 -> EvT T2 ->
+    teqD DT (apT Sg T1) (apT Sg T2) ->
+    exists s D' n' S2, Stable (fun f => unify_tD f D T1 T2 n = Some (s, D', n')) /\
+      PkgF DT D Sg n s D' n' S2 /\ XT E DT Sd Sr D Sg n s D' S2 T1 T2) /\
+  (forall (D : denv) Sg R1 R2 n,
+    Below3 (nuR R1 R2) (rsz (apR Sg R1)) (rlen R1 + rlen R2) v m k -> DOk D n -> DsrtA D Sg -> KR D DT Sg ->
+    prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
+    afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
+    reqD DT (apR Sg R1) (apR Sg R2) ->
+    exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\
+      PkgF DT D Sg n s D' n' S2 /\ XR E DT Sd Sr D Sg n s D' S2 R1 R2).
+
+Definition URFL (v m k : nat) : Prop := forall (D : denv) Sg R1 R2 n,
+  nuR R1 R2 <= v -> (rsz (apR Sg R1) < m \/ (rsz (apR Sg R1) = m /\ rlen R1 + rlen R2 < k)) ->
   DOk D n -> DsrtA D Sg -> KR D DT Sg ->
   prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
   afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
@@ -154,14 +172,16 @@ Definition URFL (m k : nat) : Prop := forall (D : denv) Sg R1 R2 n,
   exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\
     PkgF DT D Sg n s D' n' S2 /\ XR E DT Sd Sr D Sg n s D' S2 R1 R2.
 
-Lemma URFL_URF : forall m, URFL m 0 -> URF DT E Sd Sr m.
+Lemma TRI_URFL : forall v m k, TRI v m k -> URFL v m k.
 Proof.
-  intros m H D Sg R1 R2 n Hlt. apply (H D Sg R1 R2 n). left. exact Hlt.
+  intros v m k [_ H] D Sg R1 R2 n Hv Hlt. apply (H D Sg R1 R2 n). unfold Below3.
+  destruct (Nat.eq_dec (nuR R1 R2) v) as [->|Hne]; [ right; split; [ reflexivity | ] | left; lia ].
+  destruct Hlt as [Hlt|[-> Hk]]; [ left; exact Hlt | right; split; [ reflexivity | exact Hk ] ].
 Qed.
 
-Lemma URF_URFL : forall m, URF DT E Sd Sr m -> URFL m 0.
+Lemma URF_URFL : forall v m, URF DT E Sd Sr m -> URFL v m 0.
 Proof.
-  intros m H D Sg R1 R2 n [Hlt|[_ Hk]]; [ | lia ].
+  intros v m H D Sg R1 R2 n _ [Hlt|[_ Hk]]; [ | lia ].
   apply (H D Sg R1 R2 n Hlt).
 Qed.
 
@@ -170,10 +190,11 @@ Proof. intros D n l' R' Sg R H. exact (proj2 (ld_lack_mono D n l' R' Sg) R H). Q
 
 (* The peel arm: the first row starts with an entry whose presence is the type [Bool]; the
    call is on the rest, one entry shorter, at the same substitution. *)
-Lemma peel_armF : forall m k, URFL m k ->
+Lemma peel_armF : forall v m k, URFL v m k ->
   forall (D : denv) Sg l P T R1' R2 n,
   is_abs P = true -> (forall s, R2 <> row_Var s) ->
   rsz (apR Sg (row_Maybe l P T R1')) <= m -> rlen (row_Maybe l P T R1') + rlen R2 <= k ->
+  nuR (row_Maybe l P T R1') R2 <= v ->
   DOk D n -> DsrtA D Sg -> KR D DT Sg ->
   prf (row_Maybe l P T R1') -> prf R2 -> atR n (row_Maybe l P T R1') -> atR n R2 ->
   psAr Sg (row_Maybe l P T R1') -> psAr Sg R2 ->
@@ -183,7 +204,8 @@ Lemma peel_armF : forall m k, URFL m k ->
   exists s D' n' S2, Stable (fun f => unify_rD f D (row_Maybe l P T R1') R2 n = Some (s, D', n')) /\
     PkgF DT D Sg n s D' n' S2 /\ XR E DT Sd Sr D Sg n s D' S2 (row_Maybe l P T R1') R2.
 Proof.
-  intros m k IH D Sg l P T R1' R2 n Ha Hn2 Hm Hk Hd Hs Hkr HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
+  intros v m k IH D Sg l P T R1' R2 n Ha Hn2 Hm Hk Hv Hd Hs Hkr HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
+  assert (Hnu : nuR R1' R2 <= v) by (eapply Nat.le_trans; [ | exact Hv ]; apply nuR_sub; intros y Hy; cbn [ftv_row frv_row ftv_typ frv_typ] in Hy |- *; clear -Hy; fsetdec).
   destruct (absent_front_of_ld D Sg n l P T R1' Ha LR1) as (D1 & Eaf).
   destruct (absent_front_inv D n _ D1 R1' Eaf) as (l0 & P0 & T0 & R0 & Eq & _ & ED1 & _ & Hl1).
   injection Eq as <- <- <- <-.
@@ -202,6 +224,7 @@ Proof.
   pose proof (lack_pkg D Sg n l R1' Hd Hs Hkr Hlk) as LP.
   destruct (PkgF_basic DT _ _ _ _ _ _ _ LP) as (Hd1 & Hs1 & Hk1).
   destruct (IH D1 Sg R1' R2 n) as (s & D' & n' & S2 & EU & KU & XU).
+  - exact Hnu.
   - destruct (Nat.eq_dec (rsz (apR Sg R1')) m) as [Heq|Hne].
     + right. split; [ exact Heq | cbn [rlen] in Hk; lia ].
     + left. rewrite apR_Maybe in Hm. cbn [rsz] in Hm. cbv [is_abs] in Hm. simpl in Hm. lia.
@@ -259,11 +282,12 @@ Qed.
    variable the substitution reads [Bool], and no rewrite of the second row is possible (the
    guard blocks it, so the presence is not [Unit]).  The arm records the lack, sets the
    variable to [Bool] and continues on the normal forms of the two rests. *)
-Lemma forced_armF : forall m k, URFL m k ->
+Lemma forced_armF : forall v m k, URFL v m k ->
   forall (D : denv) Sg l p T R1' R2 n,
   (forall s, R2 <> row_Var s) ->
   rewrite_row l (side_av (row_Maybe l (typ_Var p) T R1')) D R2 n = None ->
   rsz (apR Sg (row_Maybe l (typ_Var p) T R1')) <= m -> rlen (row_Maybe l (typ_Var p) T R1') + rlen R2 <= k ->
+  nuR (row_Maybe l (typ_Var p) T R1') R2 <= v ->
   DOk D n -> DsrtA D Sg -> KR D DT Sg ->
   prf (row_Maybe l (typ_Var p) T R1') -> prf R2 -> atR n (row_Maybe l (typ_Var p) T R1') -> atR n R2 ->
   psAr Sg (row_Maybe l (typ_Var p) T R1') -> psAr Sg R2 ->
@@ -274,7 +298,14 @@ Lemma forced_armF : forall m k, URFL m k ->
   exists s D' n' S2, Stable (fun f => unify_rD f D (row_Maybe l (typ_Var p) T R1') R2 n = Some (s, D', n')) /\
     PkgF DT D Sg n s D' n' S2 /\ XR E DT Sd Sr D Sg n s D' S2 (row_Maybe l (typ_Var p) T R1') R2.
 Proof.
-  intros m k IH D Sg l p T R1' R2 n Hn2 Hrw Hm Hk Hd Hs Hkr HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
+  intros v m k IH D Sg l p T R1' R2 n Hn2 Hrw Hm Hk Hv Hd Hs Hkr HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
+  assert (Hnu : forall D', nuR (nfR D' (apR (bool_sub (p :: nil)) R1')) (nfR D' (apR (bool_sub (p :: nil)) R2)) <= v).
+  { intros D'. eapply Nat.le_trans; [ apply nuR_nf | ]. eapply Nat.le_trans; [ | exact Hv ].
+    apply (nuR_prog n n (bool_sub (p :: nil))).
+    - apply Prog_bs; [ intros q [<-|[]]; cbn [ftv_row ftv_typ]; clear; fsetdec
+                     | exact (OldS_union n _ _ (proj1 AR1) (proj1 AR2)) | exact (OldS_union n _ _ (proj2 AR1) (proj2 AR2)) ].
+    - intros y Hy; cbn [ftv_row frv_row ftv_typ frv_typ] in Hy |- *; clear -Hy; fsetdec.
+    - intros y Hy; cbn [ftv_row frv_row ftv_typ frv_typ] in Hy |- *; clear -Hy; fsetdec. }
   assert (HPb : sT Sg p = typ_Bool).
   { destruct PR1 as [PP _]. cbn [psA] in PP. change (apT Sg (typ_Var p)) with (sT Sg p) in PP.
     destruct PP as [Eu|Eb]; [ | exact Eb ].
@@ -314,6 +345,7 @@ Proof.
     as (n1' & n2' & n3' & n4' & n5' & n6' & n7' & n8' & n9' & n10' & n11' & n12' & hC & Hszn).
   destruct (IH D1 Sg (nfR D1 (apR (bool_sub (p :: nil)) R1')) (nfR D1 (apR (bool_sub (p :: nil)) R2)) n)
     as (s2 & D3 & n4 & S5 & EU & KU & XU).
+  - exact (Hnu D1).
   - destruct (Nat.eq_dec (rsz (apR Sg R1')) m) as [Heq|Hne].
     + right. split.
       * rewrite Hszn. rewrite <- (reqD_rsz _ _ _ e6). exact Heq.

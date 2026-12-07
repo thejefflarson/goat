@@ -59,6 +59,7 @@ Require Import Goat.GoatLoopsSimSub.
 Require Import Goat.GoatLoopsPkg.
 Require Import Goat.GoatLoopsRw.
 Require Import Goat.GoatCompleteCtx.
+Require Import Goat.GoatCompleteProgress.
 Require Import Stdlib.micromega.Lia.
 
 (* ---- the rewrite that [absent_clash] can follow ---- *)
@@ -245,7 +246,7 @@ Hypothesis Hub : ~ gsimT (ax_live E) gt_Unit gt_Bool.
    derivation reads the front's presence [Bool]; the step is the presence call, the
    absence decision and the rest call, and the rest call is below the measure because
    the rewrite found the label ([rw_found_or_fresh]). *)
-Lemma ac_armF : forall m k, UTF DT E Sd Sr 2 -> URFL DT E Sd Sr m k ->
+Lemma ac_armF : forall v m k, UTF DT E Sd Sr 2 -> URFL DT E Sd Sr v m k ->
   forall (D : denv) Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p',
   (forall s, R2 <> row_Var s) -> sT Sg p = typ_Bool ->
   rewrite_row l (side_av (row_Maybe l (typ_Var p) T R1')) D R2 n = Some (P', T', R2', s0, D0, n1) ->
@@ -253,6 +254,7 @@ Lemma ac_armF : forall m k, UTF DT E Sd Sr 2 -> URFL DT E Sd Sr m k ->
   absent_clash D1 l (apT sp (apT s0 (typ_Var p))) (apT sp (apT s0 T)) (apT sp T')
     (apR sp (apR s0 R1')) (apR sp R2') = Some p' ->
   rsz (apR Sg (row_Maybe l (typ_Var p) T R1')) <= m -> rlen (row_Maybe l (typ_Var p) T R1') + rlen R2 <= k ->
+  nuR (row_Maybe l (typ_Var p) T R1') R2 <= v ->
   DOk D n -> DsrtA D Sg -> KR D DT Sg ->
   prf (row_Maybe l (typ_Var p) T R1') -> prf R2 -> atR n (row_Maybe l (typ_Var p) T R1') -> atR n R2 ->
   psAr Sg (row_Maybe l (typ_Var p) T R1') -> psAr Sg R2 ->
@@ -263,7 +265,7 @@ Lemma ac_armF : forall m k, UTF DT E Sd Sr 2 -> URFL DT E Sd Sr m k ->
   exists s D' n' S2, Stable (fun f => unify_rD f D (row_Maybe l (typ_Var p) T R1') R2 n = Some (s, D', n')) /\
     PkgF DT D Sg n s D' n' S2 /\ XR E DT Sd Sr D Sg n s D' S2 (row_Maybe l (typ_Var p) T R1') R2.
 Proof.
-  intros m k IHp IH D Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' Hn2 HPb Er EP Eac Hm Hk
+  intros v m k IHp IH D Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' Hn2 HPb Er EP Eac Hm Hk Hv
     Hd Hs Hkr HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
   set (R1 := row_Maybe l (typ_Var p) T R1') in *.
   assert (Hh : row_head R1 = Some (l, typ_Var p, T, R1')) by reflexivity.
@@ -361,8 +363,30 @@ Proof.
     eapply reqD_trans; [ exact e6' | exact g6' ]. }
   destruct (nf_pair DT D S3 n2 _ _ (proj2 Hk1) g1 g1' g2 g2' g3 g3' g4 g4' g5 g5' EvR1c EvR2c HC)
     as (n1' & n2'' & n3' & n4' & n5' & n6' & n7' & n8' & n9' & n10' & n11' & n12' & hC & Hszn).
+  assert (Hnu : nuR (nfR D (apR (bool_sub (p' :: nil)) (apR sp R1'))) (nfR D (apR (bool_sub (p' :: nil)) (apR sp R2'))) <= v).
+  { destruct (rewrite_row_cases _ _ _ _ _ _ _ _ _ _ _ Er) as (W1 & W2 & Cs). rewrite apR_id in W1, W2.
+    assert (Wq : ftv_typ (typ_Var q) [<=] ftv_row R2).
+    { destruct Cs as [(_ & _ & _ & W3 & _)|[(_ & _ & En & _)|[(r & _ & _ & _ & _ & _ & _ & _ & En)|(r & _ & _ & _ & _ & _ & _ & En)]]];
+        [ exact W3 | exfalso; clear -En; lia | exfalso; clear -En; lia | exfalso; clear -En; lia ]. }
+    pose proof (OldS_union n _ _ (proj1 AR1) (proj1 AR2)) as OA. pose proof (OldS_union n _ _ (proj2 AR1) (proj2 AR2)) as OQ.
+    assert (Psp : Prog n n2 sp (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)).
+    { apply (unify_atoms_progress (S f0) D (typ_Var p) (typ_Var q) n sp D n2 EP1 Hd0 EvP EvP' AP F2); [ | | exact OA | exact OQ ].
+      - intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; apply AtomSetFacts.union_iff;
+          [ left; unfold R1; cbn [ftv_row ftv_typ] in Hy |- *; clear -Hy; fsetdec | right; apply Wq; exact Hy ].
+      - intros y Hy; cbn [frv_typ] in Hy; clear -Hy; fsetdec. }
+    destruct (OldS_img _ _ _ _ _ (proj1 Psp)) as (O1 & O2).
+    assert (Pb : Prog n2 n2 (bool_sub (p' :: nil)) (imgT sp (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
+                   (imgR sp (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))).
+    { apply Prog_bs; [ | exact O1 | exact O2 ]. intros x [<-|[]]. apply (proj2 (imgT_iff _ _ _ _)). left. exists p. split.
+      - apply AtomSetFacts.union_iff. left. unfold R1. cbn [ftv_row ftv_typ]. clear. fsetdec.
+      - change (sT sp p) with (apT sp (typ_Var p)). rewrite Ep'. cbn [ftv_typ]. clear. fsetdec. }
+    assert (Pc : Prog n n2 (scomp (bool_sub (p' :: nil)) sp) (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)).
+    { apply (Prog_chain _ _ _ _ _ _ _ _ _ Psp Pb); intros y Hy; exact Hy. }
+    eapply Nat.le_trans; [ apply nuR_nf | ]. eapply Nat.le_trans; [ | exact Hv ].
+    rewrite !apR_comp. apply (nuR_prog _ _ _ _ _ _ _ Pc); [ intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; apply AtomSetFacts.union_iff; [ left; unfold R1; cbn [ftv_row frv_row ftv_typ frv_typ]; clear -Hy; fsetdec | right; apply W1; exact Hy ] | intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; apply AtomSetFacts.union_iff; [ left; unfold R1; cbn [ftv_row frv_row ftv_typ frv_typ]; clear -Hy; fsetdec | right; apply W2; exact Hy ] ]. }
   destruct (IH D S3 (nfR D (apR (bool_sub (p' :: nil)) (apR sp R1'))) (nfR D (apR (bool_sub (p' :: nil)) (apR sp R2'))) n2)
     as (s2 & D3 & n4 & S5 & EC & KC & XC).
+  - exact Hnu.
   - assert (Hsz : rsz (apR S3 (nfR D (apR (bool_sub (p' :: nil)) (apR sp R1')))) = rsz (apR Sg R1')).
     { rewrite Hszn. symmetry. exact (reqD_rsz _ _ _ Hf1). }
     assert (HmR : rsz (apR Sg R1') <= m).
