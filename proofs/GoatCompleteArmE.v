@@ -3,8 +3,8 @@
 
    [UTF m] and [URF m] are the induction hypothesis at measure [m]: the unifier succeeds
    (from some fuel on) on a pair of types, resp. rows, whose first image has size below
-   [m], with the package [PkgF].  The hypotheses are the invariants the packages carry:
-   fragment, atoms, [psA], [af], [ldT], [EvT], the sorts [DsrtA] and [KR], and the old
+   [m], with the package [PkgF] and the simulation's transfer [XT], resp. [XR]
+   (GoatLoopsPkg.v).  The hypotheses are the invariants the packages carry: fragment, atoms, [psA], [af], [ldT], [EvT], the sorts [DsrtA] and [KR], and the old
    substitution's [teqD], resp. [reqD].  The group arm of [unify_tD] calls [unify_tD] on the
    contents, so no plain [unify_t] run accompanies it.
 
@@ -36,8 +36,8 @@ Require Import Goat.GoatCompleteAbsPreds.
 Require Import Goat.GoatCompletePkgD.
 Require Import Goat.GoatCompletePkgE.
 Require Import Goat.GoatCompleteAfE.
-Require Import Goat.GoatCompleteCut.
-Require Import Goat.GoatCompletePkgC.
+Require Import Goat.GoatLoops.
+Require Import Goat.GoatLoopsPkg.
 Require Import Stdlib.micromega.Lia.
 
 Section Induction.
@@ -45,21 +45,25 @@ Section Induction.
 Variable DT : denv.
 
 Section Hyp.
-Variable RC : reach.
+Variable E : geqs.
+Variable Sd : gpos -> typ.
+Variable Sr : gpos -> row.
 
 Definition UTF (m : nat) : Prop := forall (D : denv) Sg T1 T2 n,
-  tsz (apT Sg T1) < m -> DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAt DT RC n Sg ->
+  tsz (apT Sg T1) < m -> DOk D n -> DsrtA D Sg -> KR D DT Sg ->
   pf T1 -> pf T2 -> atT n T1 -> atT n T2 -> psA Sg T1 -> psA Sg T2 ->
   af DT Sg T1 -> af DT Sg T2 -> ldT D Sg T1 -> ldT D Sg T2 -> EvT T1 -> EvT T2 ->
   teqD DT (apT Sg T1) (apT Sg T2) ->
-  exists s D' n' S2, Stable (fun f => unify_tD f D T1 T2 n = Some (s, D', n')) /\ PkgC DT RC D Sg n s D' n' S2.
+  exists s D' n' S2, Stable (fun f => unify_tD f D T1 T2 n = Some (s, D', n')) /\
+    PkgF DT D Sg n s D' n' S2 /\ XT E DT Sd Sr D Sg n s D' S2 T1 T2.
 
 Definition URF (m : nat) : Prop := forall (D : denv) Sg R1 R2 n,
-  rsz (apR Sg R1) < m -> DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAt DT RC n Sg ->
+  rsz (apR Sg R1) < m -> DOk D n -> DsrtA D Sg -> KR D DT Sg ->
   prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
   afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
   reqD DT (apR Sg R1) (apR Sg R2) ->
-  exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\ PkgC DT RC D Sg n s D' n' S2.
+  exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\
+    PkgF DT D Sg n s D' n' S2 /\ XR E DT Sd Sr D Sg n s D' S2 R1 R2.
 
 End Hyp.
 

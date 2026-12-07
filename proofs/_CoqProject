@@ -193,9 +193,7 @@ GoatCompletePkgE.v
 GoatCompleteBindN.v
 GoatCompleteProdE.v
 GoatCompleteUnifyE.v
-GoatCompleteCut.v
 GoatCompleteOccRen.v
-GoatCompleteBindStep.v
 GoatCompleteLeafE.v
 GoatCompleteArrowE.v
 GoatCompleteRecE.v
@@ -207,9 +205,6 @@ GoatCompleteTransE.v
 GoatCompleteRechoose.v
 GoatCompletePeel.v
 GoatCompleteMeasure.v
-GoatCompleteCutAg.v
-GoatCompletePkgC.v
-GoatCompleteBindPkgC.v
 GoatCompleteArm2E.v
 GoatCompleteAfE.v
 GoatCompleteQPoly.v
@@ -249,3 +244,5 @@ GoatLoopsCut.v
 GoatLoopsSim.v
 GoatLoopsSimSub.v
 GoatLoopsBind.v
+GoatLoopsPkg.v
+GoatLoopsLeaf.v
