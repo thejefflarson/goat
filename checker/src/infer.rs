@@ -3469,6 +3469,7 @@ impl Inferer {
         let (kept, free): (Vec<Held>, Vec<Held>) =
             held.into_iter().partition(|h| self.env_mentions(h.pres));
         self.u.held = kept;
+        self.cut_self_holding(&free);
         self.cut_cycles(&free);
         for h in free {
             match self.u.resolve(&Ty::Var(h.pres)) {
@@ -3480,39 +3481,49 @@ impl Inferer {
         self.sweep_held();
     }
 
-    /// Decide absent every entry that lies on a cycle the `free` equations
-    /// would close together, before any is applied, so the cut does not depend
-    /// on the order they were held. An equation `p => f = value` points at each
-    /// equation whose field variable its value reaches; the entries to cut are
-    /// the ones whose equations can reach themselves.
+    /// Decide absent every entry that is an optional step on a loop the `free`
+    /// equations close together, before any is applied, so the cut does not
+    /// depend on the order they were held. The loop is read over the classes
+    /// the equations and the substitution join: an entry's field is one with
+    /// each value, a variable is one with what it is bound to, and a type
+    /// steps into each variable it holds. A step through an entry still
+    /// undecided is optional; cutting the optional steps of every loop lets
+    /// the rest of the loop hold.
     fn cut_cycles(&mut self, free: &[Held]) {
-        let mut by_field: BTreeMap<TypeVar, Vec<usize>> = BTreeMap::new();
-        for (at, h) in free.iter().enumerate() {
-            if let Ty::Var(field) = self.u.resolve(&h.field)
-                && self.root_pres(h.pres).is_some()
-            {
-                by_field.entry(field).or_default().push(at);
-            }
-        }
-        if by_field.is_empty() {
+        let open: Vec<&Held> = free
+            .iter()
+            .filter(|h| self.root_pres(h.pres).is_some())
+            .collect();
+        if open.is_empty() {
             return;
         }
-        assert!(free.len() < u32::MAX as usize);
-        let mut rows: Vec<Vec<u32>> = vec![Vec::new(); free.len()];
-        for &at in by_field.values().flatten() {
-            let mut reached = BTreeSet::new();
-            let value = self.u.resolve(&free[at].value);
-            // A bare variable is an equation between fields, not containment.
-            if !matches!(value, Ty::Var(_)) {
-                self.reached_fields(&value, &by_field, &mut reached);
-            }
-            rows[at] = reached.into_iter().map(|to| to as u32).collect();
+        let mut graph = LoopGraph::default();
+        let mut by_pres: BTreeMap<TypeVar, usize> = BTreeMap::new();
+        for h in &open {
+            let pres = self.root_pres(h.pres).expect("open entries are undecided");
+            let field = self.loop_node(&mut graph, &h.field);
+            let entry = *by_pres.entry(pres).or_insert(field);
+            graph.join(entry, field);
+            let value = self.loop_node(&mut graph, &h.value);
+            graph.join(field, value);
         }
-        let on_cycle = cycles::cyclic(&rows);
-        let cyclic: Vec<usize> = (0..free.len()).filter(|&at| on_cycle[at]).collect();
-        for at in cyclic {
-            let h = &free[at];
+        while let Some(var) = graph.unexpanded.pop() {
+            let at = graph.var(var);
+            let Some(bound) = self.u.subst.get(&var).cloned() else {
+                continue;
+            };
+            match &*bound {
+                Ty::Var(next) => {
+                    let next = graph.var(*next);
+                    graph.join(at, next);
+                }
+                bound => self.loop_steps(&mut graph, at, bound, &mut Vec::new()),
+            }
+        }
+        let cut = graph.optional_on_loops();
+        for h in open {
             if let Some(pres) = self.root_pres(h.pres)
+                && cut.contains(&pres)
                 && self.u.row_lacks(&h.rest, &h.label)
             {
                 self.decide_absent(h, pres);
@@ -3520,43 +3531,66 @@ impl Inferer {
         }
     }
 
-    /// The equations whose field variable `ty` mentions, outside the entries
-    /// settled absent.
-    fn reached_fields(
-        &self,
-        ty: &Ty,
-        by_field: &BTreeMap<TypeVar, Vec<usize>>,
-        out: &mut BTreeSet<usize>,
-    ) {
+    /// The node of `ty` in `graph`: its own when it is a variable, else a new
+    /// one that steps into the variables it holds.
+    fn loop_node(&self, graph: &mut LoopGraph, ty: &Ty) -> usize {
+        if let Ty::Var(var) = ty {
+            return graph.var(*var);
+        }
+        let at = graph.fresh();
+        self.loop_steps(graph, at, ty, &mut Vec::new());
+        at
+    }
+
+    /// Add a step from `from` to each variable `ty` holds, through the
+    /// undecided entries on the way (`via`), outside the entries settled
+    /// absent.
+    fn loop_steps(&self, graph: &mut LoopGraph, from: usize, ty: &Ty, via: &mut Vec<TypeVar>) {
         match ty {
-            Ty::Var(v) => out.extend(by_field.get(v).into_iter().flatten()),
+            Ty::Var(var) => graph.step(from, *var, via),
             Ty::Func(args, ret) => {
                 for t in args.iter().chain([&**ret]) {
-                    self.reached_fields(t, by_field, out);
+                    self.loop_steps(graph, from, t, via);
                 }
             }
-            Ty::Record(row) | Ty::Variant(row) => {
-                let mut row = row;
-                loop {
-                    match row {
-                        Row::Empty | Row::Var(_) => return,
-                        Row::Extend { field, rest, .. } => {
-                            self.reached_fields(field, by_field, out);
-                            row = rest;
-                        }
-                        Row::Maybe {
-                            pres, field, rest, ..
-                        } => {
-                            if self.u.resolve(&Ty::Var(*pres)) != ABSENT {
-                                self.reached_fields(field, by_field, out);
-                            }
-                            row = rest;
-                        }
-                    }
-                }
-            }
-            Ty::Rec(_, body) => self.reached_fields(body, by_field, out),
+            Ty::Record(row) | Ty::Variant(row) => self.loop_row_steps(graph, from, row, via),
+            Ty::Rec(_, body) => self.loop_steps(graph, from, body, via),
             _ => {}
+        }
+    }
+
+    fn loop_row_steps(
+        &self,
+        graph: &mut LoopGraph,
+        from: usize,
+        row: &Row,
+        via: &mut Vec<TypeVar>,
+    ) {
+        match row {
+            Row::Empty => {}
+            Row::Var(var) => {
+                if let Some(bound) = self.u.row_subst.get(var).cloned() {
+                    self.loop_row_steps(graph, from, &bound, via);
+                }
+            }
+            Row::Extend { field, rest, .. } => {
+                self.loop_steps(graph, from, field, via);
+                self.loop_row_steps(graph, from, rest, via);
+            }
+            Row::Maybe {
+                pres, field, rest, ..
+            } => {
+                match self.u.resolve(&Ty::Var(*pres)) {
+                    Ty::Var(open) => {
+                        via.push(open);
+                        self.loop_steps(graph, from, field, via);
+                        via.pop();
+                    }
+                    absent if absent == ABSENT => {}
+                    _ => self.loop_steps(graph, from, field, via),
+                }
+                self.loop_row_steps(graph, from, rest, via);
+            }
         }
     }
 
@@ -3565,6 +3599,33 @@ impl Inferer {
         match self.u.resolve(&Ty::Var(pres)) {
             Ty::Var(root) => Some(root),
             _ => None,
+        }
+    }
+
+    /// Decide absent each entry of `free` whose types, its field and the
+    /// values its equations give it, include a bare variable that another of
+    /// them holds: present, the field would have to hold itself. Testing the
+    /// types in pairs before any is applied keeps the decision the same in
+    /// every statement order. The entry may be absent only when its rest
+    /// lacks the label.
+    fn cut_self_holding(&mut self, free: &[Held]) {
+        let mut groups: BTreeMap<TypeVar, Vec<&Held>> = BTreeMap::new();
+        for h in free {
+            if let Some(pres) = self.root_pres(h.pres) {
+                groups.entry(pres).or_default().push(h);
+            }
+        }
+        for (pres, members) in groups {
+            let mut items: Vec<Ty> = vec![self.u.resolve(&members[0].field)];
+            items.extend(members.iter().map(|h| self.u.resolve(&h.value)));
+            let holds_itself = items.iter().any(|a| {
+                matches!(a, Ty::Var(var) if items
+                    .iter()
+                    .any(|b| b != a && self.u.occurs_deep(*var, b)))
+            });
+            if holds_itself && members.iter().all(|h| self.u.row_lacks(&h.rest, &h.label)) {
+                self.decide_absent(members[0], pres);
+            }
         }
     }
 
@@ -3820,6 +3881,73 @@ fn abstract_receiver(ty: &Ty, receiver: &Ty, binder: TypeVar) -> Ty {
         Ty::Var(binder)
     } else {
         ty.map_children(&|part| abstract_receiver(part, receiver, binder))
+    }
+}
+
+/// The classes a binding's held equations and the substitution join, and the
+/// steps from each class into the variables its types hold.
+#[derive(Default)]
+struct LoopGraph {
+    vars: BTreeMap<TypeVar, usize>,
+    parent: Vec<usize>,
+    steps: Vec<(usize, usize, Vec<TypeVar>)>,
+    unexpanded: Vec<TypeVar>,
+}
+
+impl LoopGraph {
+    fn fresh(&mut self) -> usize {
+        self.parent.push(self.parent.len());
+        self.parent.len() - 1
+    }
+
+    fn var(&mut self, var: TypeVar) -> usize {
+        if let Some(&at) = self.vars.get(&var) {
+            return at;
+        }
+        let at = self.fresh();
+        self.vars.insert(var, at);
+        self.unexpanded.push(var);
+        at
+    }
+
+    fn join(&mut self, a: usize, b: usize) {
+        let (a, b) = (
+            group_root(&mut self.parent, a),
+            group_root(&mut self.parent, b),
+        );
+        self.parent[a] = b;
+    }
+
+    fn step(&mut self, from: usize, to: TypeVar, via: &[TypeVar]) {
+        let to = self.var(to);
+        self.steps.push((from, to, via.to_vec()));
+    }
+
+    /// The undecided entries crossed by a step that lies on a loop.
+    fn optional_on_loops(mut self) -> BTreeSet<TypeVar> {
+        assert!(self.parent.len() < u32::MAX as usize);
+        let steps = std::mem::take(&mut self.steps);
+        let steps: Vec<(u32, u32, Vec<TypeVar>)> = steps
+            .into_iter()
+            .map(|(from, to, via)| {
+                let from = group_root(&mut self.parent, from) as u32;
+                let to = group_root(&mut self.parent, to) as u32;
+                (from, to, via)
+            })
+            .collect();
+        let mut graph: Vec<Vec<u32>> = vec![Vec::new(); self.parent.len()];
+        for (from, to, _) in &steps {
+            graph[*from as usize].push(*to);
+        }
+        let mut crossed: BTreeMap<(u32, u32), BTreeSet<TypeVar>> = BTreeMap::new();
+        for (from, to, via) in steps.into_iter().filter(|(_, _, via)| !via.is_empty()) {
+            crossed.entry((from, to)).or_default().extend(via);
+        }
+        crossed
+            .into_iter()
+            .filter(|&((from, to), _)| from == to || cycles::reaches(&graph, to, from))
+            .flat_map(|(_, via)| via)
+            .collect()
     }
 }
 

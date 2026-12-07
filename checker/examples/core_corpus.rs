@@ -2541,6 +2541,19 @@ const HANDWRITTEN: &[&str] = &[
     "tag Box = Wrap(_)\nf = program(u, w, q) do v0 = {...w, k: q}\n v1 = {...w, k: u}\n v2 = {...q, l: u}\n v3 = {...u, k: 1}\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3} done\nf",
     "tag Box = Wrap(_)\nf = program(u, w, q) do v0 = {...u, k: \"s\"}\n v1 = {...w, l: q}\n {k, ...v2} = w\n v3 = {...v0, k: v2}\n v4 = {...w, k: v0}\n {l, ...v5} = v0\n v6 = if true then v5 else w done\n {l, ...v7} = w\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3, f7: v4, f8: v5, f9: v6, f10: v7} done\nf",
     "tag Box = Wrap(_)\nf = program(u, w, q) do {k, ...v0} = w\n v1 = {...u, l: w}\n v2 = if true then u else u done\n v3 = {...v2, l: q}\n {l, ...v4} = v0\n v5 = {...u, k: w}\n v6 = if true then Wrap(v1) else Wrap(q) done\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3, f7: v4, f8: v5, f9: v6} done\nf",
+    "f = program(u, q) do a = {...q, k: u}\n b = {...q, k: {l: u}}\n q done\nf",
+    "f = program(u, q) do b = {...q, k: {l: u}}\n a = {...q, k: u}\n q done\nf",
+    "f = program(w, q) do a = {...w, k: {m: q}}\n b = {...w, k: q}\n w done\nf",
+    "f = program(w, q) do b = {...w, k: q}\n a = {...w, k: {m: q}}\n w done\nf",
+    "tag Box = Wrap(_)\nf = program(w, q) do v2 = {...w, k: Wrap(q)}\n v3 = {...w, k: q}\n v3 done\nf",
+    "tag Box = Wrap(_)\nf = program(w, q) do v3 = {...w, k: q}\n v2 = {...w, k: Wrap(q)}\n v3 done\nf",
+    "f = program(u, w, q) do v0 = {...w, k: q}\n v1 = {...u, k: v0}\n v2 = {...w, k: u}\n v1 done\nf",
+    "f = program(u, w, q) do v0 = {...w, k: q}\n v2 = {...w, k: u}\n v1 = {...u, k: v0}\n v1 done\nf",
+    "f = program(u, w, q) do v0 = {...w, k: q}\n v1 = {...u, k: v0}\n v2 = {...w, k: u}\n v1 done\nf({k: {k: 1}}, {}, 1)",
+    "f = program(u, w, q) do v0 = {...w, k: q}\n v2 = {...w, k: u}\n v1 = {...u, k: v0}\n v1 done\nf({k: {k: 1}}, {}, 1)",
+    "tag Box = Wrap(_)\nf = program(u, w, q) do v0 = if true then Wrap(u) else Wrap(q) done\n v1 = {...w, l: v0}\n v2 = {...v1, k: v0}\n v3 = {...v1, k: q}\n v3 done\nf",
+    "tag Box = Wrap(_)\nf = program(u, w, q) do v0 = if true then Wrap(u) else Wrap(q) done\n v1 = {...w, l: v0}\n v3 = {...v1, k: q}\n v2 = {...v1, k: v0}\n v3 done\nf",
+    "tag Box = Wrap(_)\nf = program(u, w, q) do v0 = {...w, k: q}\n v2 = {...q, l: u}\n v1 = {...w, k: u}\n v3 = {...u, k: 1}\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3} done\nf",
 ];
 
 /// One program from generator `kind` (taken modulo the four), every choice
