@@ -143,3 +143,45 @@ fn a_present_field_that_holds_its_record_says_so() {
         "this record would have to contain itself, which can't be built"
     );
 }
+
+/// Each error's span, as the source text it covers, and its message.
+fn spanned_errors(source: &str) -> Vec<(&str, String)> {
+    let errors = check_with_prelude("", source).err().unwrap_or_default();
+    errors
+        .iter()
+        .map(|e| {
+            assert!(
+                e.span.start < e.span.end && e.span.end <= source.len(),
+                "{:?} has no span inside the source",
+                e.message
+            );
+            (&source[e.span.start..e.span.end], e.message.clone())
+        })
+        .collect()
+}
+
+#[test]
+fn spreading_a_tag_value_is_refused_at_the_tag_value() {
+    let source = "tag Box = Wrap(_)\nf = program(u, w, q) do v0 = if true then Wrap(u) else Wrap(u) done\n v1 = {...v0, k: u}\n v2 = {...q, l: v1}\n v3 = if true then v0 else v2 done\n {l, ...v4} = q done\nf";
+    let errors = spanned_errors(source);
+    assert_eq!(
+        errors[0],
+        (
+            "v0",
+            "`...` copies a record, but this is `Box(a)`".to_string()
+        )
+    );
+}
+
+#[test]
+fn a_spread_tag_value_stored_in_a_parameter_gets_one_error() {
+    let source = "tag Box = Wrap(_)\nf = program(u, w, q) do v1 = if true then Wrap(w) else Wrap(q) done\n v2 = {...v1, l: true}\n v3 = {...q, l: v2}\n {l, ...v4} = q\n v5 = {...u, l: v3} done\nf";
+    let errors = spanned_errors(source);
+    assert_eq!(
+        errors,
+        [(
+            "v1",
+            "`...` copies a record, but this is `Box(a)`".to_string()
+        )]
+    );
+}
