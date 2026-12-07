@@ -3,11 +3,15 @@
 
    [rw_armF] is the arm that rewrites the second row to present the label of the first
    row's front entry, then unifies the presences, the fields and the rests with the
-   substitution threaded: [pkg_rewriteUF], [rw_ldafF], [row_frontF], [pkg_next_T]/[pkg_next_R],
+   substitution threaded: [rw_ldafF], [row_frontF], [pkg_next_T]/[pkg_next_R],
    [stable_okS_*] and [nf_pair] give each call its hypotheses, the induction hypotheses
-   give each call its step, and [PkgC_comp] composes the four.  [RewriteUC] is
-   [pkg_rewriteUF] at [PkgC], the lift this file takes as a hypothesis: it is the producer
-   lemma still owed (plan 7.8as).
+   give the fields' and the rests' steps, [PkgF_comp] composes the packages and [Ptw_comp]
+   the simulation's transfers.
+
+   [RewriteUC] is the rewrite and the presence call as one step, the producer this file
+   takes as a hypothesis (plan 7.8bl).  They are one step for the simulation: when the
+   front of the first row is a plain field, the rewrite's fresh presence has no held
+   triple of its own until the presence call binds it to [Unit].
 
    Axiom- and admit-free. *)
 
@@ -37,9 +41,12 @@ Require Import Goat.GoatCompleteUnifyE.
 Require Import Goat.GoatCompleteArrowE.
 Require Import Goat.GoatCompleteRwF.
 Require Import Goat.GoatCompleteTransE.
-Require Import Goat.GoatCompleteCut.
-Require Import Goat.GoatCompletePkgC.
 Require Import Goat.GoatCompleteArmE.
+Require Import Goat.GoatLoops.
+Require Import Goat.GoatLoopFree.
+Require Import Goat.GoatLoopsSim.
+Require Import Goat.GoatLoopsSimSub.
+Require Import Goat.GoatLoopsPkg.
 Require Import Stdlib.micromega.Lia.
 
 Lemma teqD_tsz : forall D X Y, teqD D X Y -> tsz X = tsz Y.
@@ -55,7 +62,11 @@ Qed.
 Section Arm.
 
 Variable DT : denv.
-Variable RC : reach.
+Variable E : geqs.
+Variable Sd : gpos -> typ.
+Variable Sr : gpos -> row.
+
+Hypothesis Hub : ~ gsimT (ax_live E) gt_Unit gt_Bool.
 
 Lemma PkgF_basic : forall D Sg n s D' n' S2, PkgF DT D Sg n s D' n' S2 ->
   DOk D' n' /\ DsrtA D' S2 /\ KR D' DT S2.
@@ -77,51 +88,47 @@ Qed.
 
 Definition RewriteUC : Prop := forall (D : denv) Sg R1 R2 l P T R1' n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Unit ->
-  reqD DT (apR Sg R1) (apR Sg R2) -> prf R2 -> atR n R2 -> psAr Sg R2 -> EvR R2 ->
-  exists P' T' R2' s0 D0 n1 S2,
-    rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) /\ PkgC DT RC D Sg n s0 D0 n1 S2 /\
+  reqD DT (apR Sg R1) (apR Sg R2) ->
+  prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
+  afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
+  exists P' T' R2' s0 D0 n1 S2 sp D1 n2 S3,
+    rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) /\ PkgF DT D Sg n s0 D0 n1 S2 /\
     apT S2 P' = typ_Unit /\ pf P' /\ atT n1 P' /\ pf T' /\ atT n1 T' /\ psA S2 T' /\
     prf R2' /\ atR n1 R2' /\ psAr S2 R2' /\
-    teqD DT (apT S2 T') (apT Sg T) /\ reqD DT (apR S2 R2') (apR Sg R1').
+    teqD DT (apT S2 T') (apT Sg T) /\ reqD DT (apR S2 R2') (apR Sg R1') /\
+    Stable (fun f => unify_tD f D0 (apT s0 P) P' n1 = Some (sp, D1, n2)) /\ PkgF DT D0 S2 n1 sp D1 n2 S3 /\
+    (forall ht hr PA GR, hsimR E ht hr D DT Sd Sr Sg GR R1 -> hsimR E ht hr D DT Sd Sr Sg GR R2 ->
+       PosR PA R1 -> PosR PA R2 ->
+       exists ht' hr' PA', Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg (scomp sp s0) D1 S3 /\
+         hsim E ht' hr' D1 DT Sd Sr S3 (gfld GR l) (apT sp T') /\ Pos PA' (apT sp T') /\
+         hsimR E ht' hr' D1 DT Sd Sr S3 (grest GR l) (apR sp R2') /\ PosR PA' (apR sp R2')).
 
-Lemma rw_armF : forall m, UTF DT RC m -> URF DT RC m -> RewriteUC ->
+Lemma rw_armF : forall m, UTF DT E Sd Sr m -> URF DT E Sd Sr m -> RewriteUC ->
   forall (D : denv) Sg R1 R2 n l P T R1',
   row_head R1 = Some (l, P, T, R1') -> (forall r, R1 <> row_Var r) -> (forall s, R2 <> row_Var s) ->
   apT Sg P = typ_Unit -> rsz (apR Sg R1) < S m ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> CycleCutAt DT RC n Sg ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg ->
   prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
   afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
   reqD DT (apR Sg R1) (apR Sg R2) ->
-  exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\ PkgC DT RC D Sg n s D' n' S2.
+  exists s D' n' S2, Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\
+    PkgF DT D Sg n s D' n' S2 /\ XR E DT Sd Sr D Sg n s D' S2 R1 R2.
 Proof.
-  intros m IHt IHr HRW D Sg R1 R2 n l P T R1' Hh Hn1 Hn2 HP Hlt Hd Hs Hk Hc
+  intros m IHt IHr HRW D Sg R1 R2 n l P T R1' Hh Hn1 Hn2 HP Hlt Hd Hs Hk
     HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
   destruct (row_frontF DT D Sg n R1 l P T R1' Hh HR1 AR1 PR1 FR1 LR1 ER1 HP)
     as (HPf & HTf & Hr1' & Ap & At & Ar1' & PsT & PsR1' & AfT & AfR1' & LdT & LdR1' & EvTT & EvR1' & EvPP & Hsz).
-  destruct (pres_triv DT D Sg P HPf (or_introl HP)) as (PsP & AfP & LdP).
-  destruct (HRW D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR2 AR2 PR2 ER2)
-    as (P' & T' & R2' & s0 & D0 & n1 & S2 & E & Pk0C & HPU & F1 & F2 & F3 & F4 & F5 & F6 & F7 & F8 & HTT & HRR).
-  pose proof (PkgC_PkgF DT RC _ _ _ _ _ _ _ Pk0C) as Pk0.
-  pose proof (proj2 Pk0C) as Hcut0.
-  destruct (rewrite_row_sound l (side_av R1) D R2 n P' T' R2' s0 D0 n1 E ER2) as (Hs0 & EP' & ET' & ER2' & _ & _).
-  destruct (rw_ldafF DT l (side_av R1) D Sg S2 s0 D0 n n1 Pk0 R2 P' T' R2' E HR2 AR2 FR2 LR2)
+  destruct (HRW D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2)
+    as (P' & T' & R2' & s0 & D0 & n1 & S2 & sp & D1 & n2 & S3 & E0 & Pk0 & HPU & F1 & F2 & F3 & F4 & F5
+        & F6 & F7 & F8 & HTT & HRR & EA & KAF & XA).
+  destruct (rewrite_row_sound l (side_av R1) D R2 n P' T' R2' s0 D0 n1 E0 ER2) as (Hs0 & EP' & ET' & ER2' & _ & _).
+  destruct (rw_ldafF DT l (side_av R1) D Sg S2 s0 D0 n n1 Pk0 R2 P' T' R2' E0 HR2 AR2 FR2 LR2)
     as (AfT' & LdT' & AfR2' & LdR2' & _).
   destruct (PkgF_basic _ _ _ _ _ _ _ Pk0) as (Hd0 & Hss0 & Hk0).
   pose proof (tsz_pos (apT Sg T)) as Hpos.
-  assert (Hm2 : 2 <= m) by lia.
-  (* the presences *)
-  destruct (pkg_next_T DT D Sg n s0 D0 n1 S2 P Pk0 HPf Ap PsP AfP LdP) as (a1 & a2 & a3 & a4 & a5 & a6).
-  destruct (pres_triv DT D0 S2 P' F1 (or_introl HPU)) as (PsP' & AfP' & LdP').
-  assert (hA : teqD DT (apT S2 (apT s0 P)) (apT S2 P')).
-  { rewrite HPU. eapply teqD_trans; [ apply teqD_sym; exact a6 | ]. rewrite HP. apply teqD_refl. }
-  assert (mA : tsz (apT S2 (apT s0 P)) < m).
-  { rewrite <- (teqD_tsz _ _ _ a6). rewrite HP. simpl. lia. }
-  destruct (IHt D0 S2 (apT s0 P) P' n1 mA Hd0 Hss0 Hk0 (Hcut0 Hc) a1 F1 a2 F2 a3 PsP' a4 AfP' a5 LdP'
-              (EvT_ap s0 P Hs0 EvPP) EP' hA)
-    as (sp & D1 & n2 & S3 & EA & KA).
-  pose proof (PkgC_PkgF DT RC _ _ _ _ _ _ _ KA) as KAF.
   destruct (stable_okS_T D0 (apT s0 P) P' n1 sp D1 n2 EA Hd0 (EvT_ap s0 P Hs0 EvPP) EP') as (Hsp & _).
   destruct (PkgF_basic _ _ _ _ _ _ _ KAF) as (Hd1 & Hss1 & Hk1).
+  pose proof (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ Pk0 KAF) as K01.
   (* the fields *)
   destruct (pkg_next_T DT D Sg n s0 D0 n1 S2 T Pk0 HTf At PsT AfT LdT) as (b1 & b2 & b3 & b4 & b5 & b6).
   assert (hBB : teqD DT (apT S2 (apT s0 T)) (apT S2 T')).
@@ -133,10 +140,9 @@ Proof.
   { rewrite <- (teqD_tsz _ _ _ b7). rewrite <- (teqD_tsz _ _ _ b6). lia. }
   assert (EvB : EvT (apT sp (apT s0 T))) by exact (EvT_ap sp _ Hsp (EvT_ap s0 T Hs0 EvTT)).
   assert (EvB' : EvT (apT sp T')) by exact (EvT_ap sp _ Hsp ET').
-  destruct (IHt D1 S3 (apT sp (apT s0 T)) (apT sp T') n2 mB Hd1 Hss1 Hk1 (proj2 KA (Hcut0 Hc))
+  destruct (IHt D1 S3 (apT sp (apT s0 T)) (apT sp T') n2 mB Hd1 Hss1 Hk1
               c1 c1' c2 c2' c3 c3' c4 c4' c5 c5' EvB EvB' hB)
-    as (s1 & D2 & n3 & S4 & EB & KB).
-  pose proof (PkgC_PkgF DT RC _ _ _ _ _ _ _ KB) as KBF.
+    as (s1 & D2 & n3 & S4 & EB & KBF & XB).
   destruct (stable_okS_T D1 _ _ n2 s1 D2 n3 EB Hd1 EvB EvB') as (Hs1 & _).
   destruct (PkgF_basic _ _ _ _ _ _ _ KBF) as (Hd2 & Hss2 & Hk2).
   (* the rests *)
@@ -160,17 +166,34 @@ Proof.
   assert (mC : rsz (apR S4 (nfR D2 (apR s1 (apR sp (apR s0 R1'))))) < m).
   { rewrite Hszn. rewrite <- (reqD_rsz _ _ _ Hf1). lia. }
   destruct (IHr D2 S4 (nfR D2 (apR s1 (apR sp (apR s0 R1')))) (nfR D2 (apR s1 (apR sp R2'))) n3 mC
-              Hd2 Hss2 Hk2 (proj2 KB (proj2 KA (Hcut0 Hc)))
-              n1' n2' n3' n4' n5' n6' n7' n8' n9' n10' n11' n12' hC)
-    as (s2 & D3 & n4 & S5 & EC & KC).
-  exists (scomp s2 (scomp s1 (scomp sp s0))), D3, n4, S5. split.
+              Hd2 Hss2 Hk2 n1' n2' n3' n4' n5' n6' n7' n8' n9' n10' n11' n12' hC)
+    as (s2 & D3 & n4 & S5 & EC & KCF & XC).
+  pose proof (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ K01 KBF) as K012.
+  exists (scomp s2 (scomp s1 (scomp sp s0))), D3, n4, S5. refine (conj _ (conj _ _)).
   - eapply Stable_mono; [ | exact (Stable_below _ (Stable_and _ _ EA (Stable_and _ _ EB EC))) ].
     intros [|f] Hf; [ contradiction | ].
     destruct Hf as (Ha & Hb & Hcc).
     exact (unify_rD_rw f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s2 D3 n4
-             Hh (unit_not_abs Sg P HP) Hn1 Hn2 E Ha Hb Hcc).
-  - exact (PkgC_comp DT RC _ _ _ _ _ _ _ _ _ _ _
-             (PkgC_comp DT RC _ _ _ _ _ _ _ _ _ _ _ (PkgC_comp DT RC _ _ _ _ _ _ _ _ _ _ _ Pk0C KA) KB) KC).
+             Hh (unit_not_abs Sg P HP) Hn1 Hn2 E0 Ha Hb Hcc).
+  - exact (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ K012 KCF).
+  - intros ht hr PA GR H1 H2 O1 O2.
+    destruct (XA ht hr PA GR H1 H2 O1 O2) as (ht1 & hr1 & PA1 & Pt1 & HT' & OT' & HR2' & OR2').
+    destruct (front_sim E DT Sd Sr ht hr D Sg PA GR R1 l P T R1' Hh (unit_not_abs Sg P HP) H1 O1)
+      as (HT & OT & HR1' & OR1').
+    destruct (Ptw_ap E DT Sd Sr Hub _ _ _ _ _ _ _ _ _ _ _ _ _ Pt1 K01) as [A1T A1R].
+    destruct (A1T T _ HT OT At) as [HTa OTa]. rewrite <- apT_comp in HTa, OTa.
+    destruct (XB ht1 hr1 PA1 (gfld GR l) HTa HT' OTa OT') as (ht2 & hr2 & PA2 & Pt2).
+    destruct (Ptw_ap E DT Sd Sr Hub _ _ _ _ _ _ _ _ _ _ _ _ _ Pt2 KBF) as [_ A2R].
+    destruct (A1R R1' _ HR1' OR1' Ar1') as [HRa ORa]. rewrite <- apR_comp in HRa, ORa.
+    destruct (A2R _ _ HRa ORa f2) as [HRb ORb].
+    destruct (A2R _ _ HR2' OR2' f2') as [HRb' ORb'].
+    pose proof (proj2 (hsim_nf E ht2 hr2 D2 DT Sd Sr S4 Hub) _ _ HRb) as HRc.
+    pose proof (proj2 (hsim_nf E ht2 hr2 D2 DT Sd Sr S4 Hub) _ _ HRb') as HRc'.
+    destruct (XC ht2 hr2 PA2 (grest GR l) HRc HRc' (Pos_nf _ _ _ ORb) (Pos_nf _ _ _ ORb'))
+      as (ht3 & hr3 & PA3 & Pt3).
+    exists ht3, hr3, PA3.
+    exact (Ptw_comp E DT Sd Sr Hub _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+             (Ptw_comp E DT Sd Sr Hub _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Pt1 K01 Pt2 KBF) K012 Pt3 KCF).
 Qed.
 
 End Arm.

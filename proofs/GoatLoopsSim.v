@@ -12,7 +12,10 @@
    weakens what [hsim] asks for, which a pairwise [gsim] of whole images
    would not survive.  A present entry whose presence is a variable names a
    live held triple whose field is the entry's field ([Prov]), with W's
-   choice for the presence the derivation's at that triple.
+   choice for the presence the derivation's at that triple.  [Int] and
+   [Float] ask nothing: a literal's type is a sort, not an equation, and
+   the sort pushes of W turn a variable into [Float] with no equation behind
+   it; the walk never steps through a scalar.
 
    Because each entry continues at the rest of its label, a present entry
    whose label an earlier entry has would need [gpres (grest R l) l], which
@@ -63,8 +66,7 @@ Definition hpres (G GF : gty) (P : typ) : Prop :=
 
 Fixpoint hsim (G : gty) (T : typ) : Prop :=
   match T with
-  | typ_Int => sim G gt_Int
-  | typ_Float => sim G gt_Float
+  | typ_Int | typ_Float => True
   | typ_Bool => sim G gt_Bool
   | typ_Unit => sim G gt_Unit
   | typ_String => sim G gt_String

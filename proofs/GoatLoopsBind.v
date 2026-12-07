@@ -1,6 +1,6 @@
 (* The bind leaves with their cut premise read off the program's loops
    (docs/design/phase7-proof-plan.md, 7.8bf as amended by 7.8bl, slice S4):
-   [cut_sim] and [rcut_sim] (GoatLoopsSim.v) in place of [CycleCutAt]. *)
+   [cut_sim] and [rcut_sim] (GoatLoopsSim.v) supply it. *)
 
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.

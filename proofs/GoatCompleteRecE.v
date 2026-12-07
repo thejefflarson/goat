@@ -38,12 +38,15 @@ Require Import Goat.GoatCompleteAfE.
 Require Import Goat.GoatCompleteBindE.
 Require Import Goat.GoatCompleteBindN.
 Require Import Goat.GoatCompleteProdE.
-Require Import Goat.GoatCompleteCut.
+Require Import Goat.GoatLoops.
+Require Import Goat.GoatLoopFree.
+Require Import Goat.GoatLoopsCut.
+Require Import Goat.GoatLoopsSim.
+Require Import Goat.GoatLoopsBind.
 
 Section Record.
 
 Variable DT : denv.
-Variable RC : reach.
 
 Lemma rec_inv : forall (D : denv) Sg n R R',
   rkres D DT (sR Sg) ->
@@ -79,26 +82,39 @@ End Record.
 
 Section RowVar.
 
+Variable E : geqs.
+Variable ht : atom -> gty.
+Variable hr : atom -> grow.
 Variable DT : denv.
-Variable RC : reach.
+Variable Sd : gpos -> typ.
+Variable Sr : gpos -> row.
 
-(* A row variable bound to a row: the three routes, chosen by where the variable occurs. *)
-Lemma row_var_bind : forall (D : denv) Sg r R n,
-  CycleCutAt DT RC n Sg ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n r -> prf R -> atR n R -> rcR RC n R -> psAr Sg R ->
+Hypothesis Hcut : forall P, loop_pres E P -> gevT Sd Sr P = typ_Bool.
+Hypothesis Hub : ~ gsimT (ax_live E) gt_Unit gt_Bool.
+
+(* A row variable bound to a row: the three routes, chosen by where the variable occurs.
+   The cut routes read their premise off the program's loops through one generator row
+   that simulates both sides (GoatLoopsBind.v). *)
+Lemma row_var_bind : forall (D : denv) Sg r R n GR,
+  hsimR E ht hr D DT Sd Sr Sg GR (row_Var r) -> hsimR E ht hr D DT Sd Sr Sg GR R -> rgokR r R ->
+  (forall l, rk_lacks (drk D r) l = true -> rlacksD D l R = true) ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n r -> prf R -> atR n R -> psAr Sg R ->
   afr DT Sg R -> ldR D Sg R -> EvR (row_Var r) -> EvR R ->
   (rocc_ex_row r R = true -> spine_lacks D r R) ->
   reqD DT (sR Sg r) (apR Sg R) ->
   exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
 Proof.
-  intros D Sg r R n Hc Hd Hs Hk Hr HR AR RR PR FR LR Hev HeR Hsp Hreq.
+  intros D Sg r R n GR Hv HR GK Hlk Hd Hs Hk Hr HRf AR PR FR LR Hev HeR Hsp Hreq.
   destruct (AtomSetImpl.mem r (frv_row R)) eqn:Em; [ assert (Hin : r `in` frv_row R) by (apply AtomSetFacts.mem_iff; exact Em) | assert (Hnot : r `notin` frv_row R) by (intros Hc2; apply AtomSetFacts.mem_iff in Hc2; rewrite Em in Hc2; discriminate Hc2) ].
   - destruct (rocc_ex_row r R) eqn:Ex.
-    + exact (pkg_bind_rowE2E_cut DT RC D Sg r R n Hc Hd Hs Hk Hr HR AR RR PR (Hsp eq_refl) Hreq).
-    + exact (pkg_bind_rowE3_cut DT RC D Sg r R n Hc Hd Hs Hk Hr HR AR RR PR FR LR Hev HeR Ex Hin Hreq).
-  - destruct (pkg_bind_rowE DT D Sg r R n Hd Hs Hk Hr HR AR PR FR LR Hev HeR Hnot Hreq)
-      as (s & D' & n' & S2 & rho & E & Pk & _).
-    exists s, D', n', S2. exact (conj (bind_rowD_of _ _ _ _ _ E) Pk).
+    + destruct (pkg_bind_rowE2E_loops E ht hr DT Sd Sr Hcut Hub D Sg r R n GR Hv HR GK Hlk Hd Hs Hk HRf PR
+                  (Hsp eq_refl) Hreq) as (s & Eb & Pk).
+      exists s, D, n, Sg. exact (conj Eb Pk).
+    + exact (pkg_bind_rowE3_loops E ht hr DT Sd Sr Hcut Hub D Sg r R n GR Hv HR GK Hlk Hd Hs Hk Hr HRf AR PR FR LR
+               Hev HeR Ex Hin Hreq).
+  - destruct (pkg_bind_rowE DT D Sg r R n Hd Hs Hk Hr HRf AR PR FR LR Hev HeR Hnot Hreq)
+      as (s & D' & n' & S2 & rho & Eb & Pk & _).
+    exists s, D', n', S2. exact (conj (bind_rowD_of _ _ _ _ _ Eb) Pk).
 Qed.
 
 End RowVar.

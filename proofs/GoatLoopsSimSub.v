@@ -114,21 +114,21 @@ Qed.
 
 End Agree.
 
-(* The atoms of a type in a type position ([Ot]) and in a presence position
-   ([Op]). *)
-Fixpoint tok (Ot Op : atom -> Prop) (T : typ) : Prop :=
+(* The atoms of a type in a type position ([Ot]), at a row's tail ([Or]) and
+   in a presence position ([Op]). *)
+Fixpoint tok (Ot Or Op : atom -> Prop) (T : typ) : Prop :=
   match T with
   | typ_Var x => Ot x
-  | typ_Arrow A B => tok Ot Op A /\ tok Ot Op B
-  | typ_Record R => rok Ot Op R
-  | typ_Grp _ A => tok Ot Op A
+  | typ_Arrow A B => tok Ot Or Op A /\ tok Ot Or Op B
+  | typ_Record R => rok Ot Or Op R
+  | typ_Grp _ A => tok Ot Or Op A
   | _ => True
   end
-with rok (Ot Op : atom -> Prop) (R : row) : Prop :=
+with rok (Ot Or Op : atom -> Prop) (R : row) : Prop :=
   match R with
-  | row_Var r => Ot r
-  | row_Ext _ T R' => tok Ot Op T /\ rok Ot Op R'
-  | row_Maybe _ P T R' => match P with typ_Var p => Op p | _ => True end /\ tok Ot Op T /\ rok Ot Op R'
+  | row_Var r => Or r
+  | row_Ext _ T R' => tok Ot Or Op T /\ rok Ot Or Op R'
+  | row_Maybe _ P T R' => match P with typ_Var p => Op p | _ => True end /\ tok Ot Or Op T /\ rok Ot Or Op R'
   | row_Empty => True
   end.
 
@@ -142,7 +142,7 @@ Variable ht ht' : atom -> gty.
 Variable hr hr' : atom -> grow.
 Variable D D' : denv.
 Variable Sg S2 s : sub.
-Variable Ot Op : atom -> Prop.
+Variable Ot Or Op : atom -> Prop.
 
 Local Notation sim := (gsimT (ax_live E)).
 Local Notation tr := (sT_trans (ax_live E)).
@@ -162,13 +162,13 @@ Definition PresImg (p : atom) : Prop :=
   exists p', sT s p = typ_Var p' /\ sim (ht p) (ht' p') /\ teqD DT (sT S2 p') (sT Sg p).
 
 Hypothesis Hx : forall x, Ot x -> hs1 (ht x) (sT s x).
-Hypothesis Hq : forall q, Ot q -> hsR1 (hr q) (sR s q).
-Hypothesis Hk : forall q m, Ot q -> rk_lacks (drk D q) m = true -> rlacksD D' m (sR s q) = true.
+Hypothesis Hq : forall q, Or q -> hsR1 (hr q) (sR s q).
+Hypothesis Hk : forall q m, Or q -> rk_lacks (drk D q) m = true -> rlacksD D' m (sR s q) = true.
 Hypothesis Hp : forall p, Op p -> PresImg p.
 
 Lemma hsim_ap :
-  (forall T G, hs0 G T -> tok Ot Op T -> hs1 G (apT s T)) /\
-  (forall R X, hsR0 X R -> rok Ot Op R -> hsR1 X (apR s R)).
+  (forall T G, hs0 G T -> tok Ot Or Op T -> hs1 G (apT s T)) /\
+  (forall R X, hsR0 X R -> rok Ot Or Op R -> hsR1 X (apR s R)).
 Proof.
   apply typ_row_mutind; cbn [hsim hsimR tok rok]; try (intros; exact I);
     try (intros G H _; exact H).
@@ -204,3 +204,58 @@ Proof.
 Qed.
 
 End Sub.
+
+Lemma tok_and : forall (A B C A' B' C' : atom -> Prop),
+  (forall T, tok A B C T -> tok A' B' C' T ->
+     tok (fun x => A x /\ A' x) (fun q => B q /\ B' q) (fun p => C p /\ C' p) T) /\
+  (forall R, rok A B C R -> rok A' B' C' R ->
+     rok (fun x => A x /\ A' x) (fun q => B q /\ B' q) (fun p => C p /\ C' p) R).
+Proof.
+  intros A B C A' B' C'. apply typ_row_mutind; cbn [tok rok]; try (intros; exact I).
+  - intros X IHA Y IHB [H1 H2] [H1' H2']. exact (conj (IHA H1 H1') (IHB H2 H2')).
+  - intros R IH H H'. exact (IH H H').
+  - intros x H H'. exact (conj H H').
+  - intros w X IH H H'. exact (IH H H').
+  - intros r H H'. exact (conj H H').
+  - intros l T IHT R IHR [H1 H2] [H1' H2']. exact (conj (IHT H1 H1') (IHR H2 H2')).
+  - intros l P _ T IHT R IHR (H0 & H1 & H2) (H0' & H1' & H2'). refine (conj _ (conj (IHT H1 H1') (IHR H2 H2'))).
+    destruct P; first [ exact I | exact (conj H0 H0') ].
+Qed.
+
+(* Every atom of the type satisfies the predicate of each position it is in. *)
+Lemma tok_of_ftv : forall (A B C : atom -> Prop),
+  (forall T, (forall x, x `in` ftv_typ T -> A x /\ C x) -> (forall q, q `in` frv_typ T -> B q) -> tok A B C T) /\
+  (forall R, (forall x, x `in` ftv_row R -> A x /\ C x) -> (forall q, q `in` frv_row R -> B q) -> rok A B C R).
+Proof.
+  intros A B C. apply typ_row_mutind; cbn [tok rok ftv_typ frv_typ ftv_row frv_row]; try (intros; exact I).
+  - intros X IHA Y IHB Hx Hq. split; [ apply IHA | apply IHB ]; intros; first [ apply Hx | apply Hq ]; fsetdec.
+  - intros R IH Hx Hq. exact (IH Hx Hq).
+  - intros x Hx _. exact (proj1 (Hx x ltac:(fsetdec))).
+  - intros w X IH Hx Hq. exact (IH Hx Hq).
+  - intros r _ Hq. exact (Hq r ltac:(fsetdec)).
+  - intros l T IHT R IHR Hx Hq. split; [ apply IHT | apply IHR ]; intros; first [ apply Hx | apply Hq ]; fsetdec.
+  - intros l P _ T IHT R IHR Hx Hq. refine (conj _ (conj _ _)).
+    + destruct P; try exact I. cbn [ftv_typ] in Hx. exact (proj2 (Hx a ltac:(fsetdec))).
+    + apply IHT; intros; first [ apply Hx | apply Hq ]; fsetdec.
+    + apply IHR; intros; first [ apply Hx | apply Hq ]; fsetdec.
+Qed.
+
+Definition presok (C : atom -> Prop) (P : typ) : Prop :=
+  match P with typ_Var p => C p | _ => True end.
+
+(* What the image of a type satisfies, from what each atom's image does. *)
+Lemma tok_ap : forall (A B C A' B' C' : atom -> Prop) s,
+  (forall x, A x -> tok A' B' C' (sT s x)) -> (forall q, B q -> rok A' B' C' (sR s q)) ->
+  (forall p, C p -> presok C' (sT s p)) ->
+  (forall T, tok A B C T -> tok A' B' C' (apT s T)) /\ (forall R, rok A B C R -> rok A' B' C' (apR s R)).
+Proof.
+  intros A B C A' B' C' s Hx Hq Hp. apply typ_row_mutind; cbn [tok rok]; try (intros; exact I).
+  - intros X IHA Y IHB [H1 H2]. exact (conj (IHA H1) (IHB H2)).
+  - intros R IH H. exact (IH H).
+  - intros x H. exact (Hx x H).
+  - intros w X IH H. exact (IH H).
+  - intros r H. exact (Hq r H).
+  - intros l T IHT R IHR [H1 H2]. rewrite apR_Ext. exact (conj (IHT H1) (IHR H2)).
+  - intros l P _ T IHT R IHR (H0 & H1 & H2). rewrite apR_Maybe. refine (conj _ (conj (IHT H1) (IHR H2))).
+    destruct P; try exact I. exact (Hp a H0).
+Qed.
