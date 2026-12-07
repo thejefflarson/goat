@@ -80,4 +80,5 @@ Print Assumptions infer_complete_typing_records_any.
 Print Assumptions ptyping_typing.
 Print Assumptions typing_ptyping.
 Print Assumptions statementA_loopfree.
+Print Assumptions statementA_joinfree.
 Print Assumptions parse_text_denotes_xid.

@@ -1,17 +1,21 @@
-(* Statement A with its one named hypothesis tied to the program
-   (docs/design/phase7-proof-plan.md, stage 7.8bf, slice S3).
+(* Statement A with its two named hypotheses tied to the program
+   (docs/design/phase7-proof-plan.md, stages 7.8bf and 7.8bp).
 
    [StatementA] is the completeness theorem stated over an annotated
    derivation ([ptyping], GoatLoopsTyping.v): if the rules type a plain closed
-   program, choosing [Sd]/[Sr] at its positions, and every loop presence of the
-   program's own equations is [Bool] under that choice ([CutLoops],
-   GoatLoopFree.v), then W accepts the program at a type of which the
-   derivation's is an instance.  It is a [Definition], not yet a theorem: the
-   induction that proves it is slices S4 and S5.
+   program, choosing [Sd]/[Sr] at its positions, every loop presence of the
+   program's own equations is [Bool] under that choice ([CutLoops]), and no
+   entry the choice makes absent is joined to another whose value differs from
+   its own only below the head ([HeadClashOnly]; both in GoatLoopFree.v), then
+   W accepts the program at a type of which the derivation's is an instance.
+   It is a [Definition], not yet a theorem: the induction that proves it is
+   slices S4 and S5.
 
-   [statementA_loopfree] is its corollary for a program with no loop, over
-   plain [typing]: [typing_ptyping] supplies the annotation and
-   [cutloops_of_loopfree] the hypothesis. *)
+   [statementA_loopfree] is its corollary over plain [typing] for a program
+   with no loop whose every annotation meets [HeadClashOnly]: [typing_ptyping]
+   supplies the annotation and [cutloops_of_loopfree] the first hypothesis.
+   [headclash_of_joinfree] gives the second for a program in which no two
+   live held triples have fields its equality joins. *)
 
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
@@ -60,11 +64,21 @@ Definition W_accepts (e : exp) (T : typ) : Prop :=
 
 Definition StatementA : Prop :=
   forall e T Sd Sr, lc_exp e -> plain e = true ->
-    ptyping d_any nil nil nil e T Sd Sr -> CutLoops e Sd Sr -> W_accepts e T.
+    ptyping d_any nil nil nil e T Sd Sr -> CutLoops e Sd Sr -> HeadClashOnly e Sd Sr ->
+    W_accepts e T.
 
 Corollary statementA_loopfree : StatementA ->
-  forall e T, lc_exp e -> plain e = true -> typing d_any nil e T -> LoopFree e -> W_accepts e T.
+  forall e T, lc_exp e -> plain e = true -> typing d_any nil e T -> LoopFree e ->
+  (forall Sd Sr, ptyping d_any nil nil nil e T Sd Sr -> HeadClashOnly e Sd Sr) -> W_accepts e T.
 Proof.
-  intros HA e T Hlc Hpl Ht Hl. destruct (typing_ptyping _ _ _ _ Ht) as (Sd & Sr & Hp).
-  exact (HA e T Sd Sr Hlc Hpl Hp (cutloops_of_loopfree e Sd Sr Hl)).
+  intros HA e T Hlc Hpl Ht Hl Hh. destruct (typing_ptyping _ _ _ _ Ht) as (Sd & Sr & Hp).
+  exact (HA e T Sd Sr Hlc Hpl Hp (cutloops_of_loopfree e Sd Sr Hl) (Hh Sd Sr Hp)).
+Qed.
+
+Corollary statementA_joinfree : StatementA ->
+  forall e T, lc_exp e -> plain e = true -> typing d_any nil e T -> LoopFree e -> JoinFree e ->
+  W_accepts e T.
+Proof.
+  intros HA e T Hlc Hpl Ht Hl Hj.
+  exact (statementA_loopfree HA e T Hlc Hpl Ht Hl (fun Sd Sr _ => headclash_of_joinfree e Sd Sr Hj)).
 Qed.

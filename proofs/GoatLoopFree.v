@@ -17,6 +17,7 @@
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
 Require Import Goat.GoatDefs.
+Require Import Goat.GoatConv.
 Require Import Goat.GoatLoops.
 Require Import Stdlib.Lists.List.
 Require Import Stdlib.Relations.Relation_Operators.
@@ -152,6 +153,67 @@ Definition LoopFree (e : exp) : Prop := forall P, ~ loop_pres (cgen_prog e) P.
 
 Lemma cutloops_of_loopfree : forall e Sd Sr, LoopFree e -> CutLoops e Sd Sr.
 Proof. intros e Sd Sr H P HP. exfalso. exact (H P HP). Qed.
+
+(* Two types whose outermost constructors differ, among the scalars, arrows
+   and records.  A group, a variable, a bound index and a [Mu] clash with
+   nothing: the checker and W decide an entry absent on a group of another
+   declaration no more than on a difference below the head. *)
+Definition thead (A : typ) : option nat :=
+  match A with
+  | typ_Int => Some 0
+  | typ_Float => Some 1
+  | typ_Bool => Some 2
+  | typ_Unit => Some 3
+  | typ_String => Some 4
+  | typ_Arrow _ _ => Some 5
+  | typ_Record _ => Some 6
+  | _ => None
+  end.
+
+Definition head_clash (A B : typ) : Prop :=
+  match thead A, thead B with
+  | Some a, Some b => a <> b
+  | _, _ => False
+  end.
+
+(* Statement A's second named hypothesis (owner, 2026-12-07: W and the
+   checker keep refusing this case).  Two live held triples whose fields the
+   program's equality joins are two entries of one label that W may meet.  When
+   the derivation makes the first absent, the values the two spreads hold must
+   have the same type or types with different heads: values whose types agree
+   at the head and differ below it are what neither W nor the checker accepts
+   in an entry both decide absent. *)
+Definition HeadClashOnly (e : exp) (Sd : gpos -> typ) (Sr : gpos -> row) : Prop :=
+  forall P1 F1 V1 P2 F2 V2,
+    In (P1, F1, V1) (held (cgen_prog e)) -> In (P2, F2, V2) (held (cgen_prog e)) ->
+    live (cgen_prog e) P1 -> live (cgen_prog e) P2 -> gsim (cgen_prog e) F1 F2 ->
+    gevT Sd Sr P1 = typ_Bool ->
+    teqD d_any (gevT Sd Sr V1) (gevT Sd Sr V2) \/ head_clash (gevT Sd Sr V1) (gevT Sd Sr V2).
+
+(* No two live held triples have fields the program's equality joins.  It
+   reads the program alone, like [LoopFree]. *)
+Definition JoinFree (e : exp) : Prop :=
+  forall P1 F1 V1 P2 F2 V2,
+    In (P1, F1, V1) (held (cgen_prog e)) -> In (P2, F2, V2) (held (cgen_prog e)) ->
+    live (cgen_prog e) P1 -> live (cgen_prog e) P2 -> gsim (cgen_prog e) F1 F2 ->
+    (P1, F1, V1) = (P2, F2, V2).
+
+Lemma headclash_of_agree : forall e Sd Sr,
+  (forall P1 F1 V1 P2 F2 V2,
+     In (P1, F1, V1) (held (cgen_prog e)) -> In (P2, F2, V2) (held (cgen_prog e)) ->
+     live (cgen_prog e) P1 -> live (cgen_prog e) P2 -> gsim (cgen_prog e) F1 F2 ->
+     gevT Sd Sr P1 = typ_Bool -> teqD d_any (gevT Sd Sr V1) (gevT Sd Sr V2)) ->
+  HeadClashOnly e Sd Sr.
+Proof.
+  intros e Sd Sr H P1 F1 V1 P2 F2 V2 H1 H2 L1 L2 Hs Hb. left. exact (H _ _ _ _ _ _ H1 H2 L1 L2 Hs Hb).
+Qed.
+
+Lemma headclash_of_joinfree : forall e Sd Sr, JoinFree e -> HeadClashOnly e Sd Sr.
+Proof.
+  intros e Sd Sr H. apply headclash_of_agree.
+  intros P1 F1 V1 P2 F2 V2 H1 H2 L1 L2 Hs _.
+  pose proof (H _ _ _ _ _ _ H1 H2 L1 L2 Hs) as E. inversion E; subst. apply teqD_refl.
+Qed.
 
 (* ------------------------------------------------------------------ *)
 (* A program whose equations have a finite solution has no loop.  The    *)
