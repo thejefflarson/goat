@@ -175,7 +175,7 @@ Qed.
    expand at every inner call. *)
 Lemma unify_rD_maybe_step : forall f D l P T R l' P' T' R' n, is_abs P = false ->
   unify_rD (S f) D (row_Maybe l P T R) (row_Maybe l' P' T' R') n =
-  match rewrite_row l (side_av (row_Maybe l P T R)) D (row_Maybe l' P' T' R') n with
+  match rewrite_rowD l (side_av (row_Maybe l P T R)) D R (row_Maybe l' P' T' R') n with
   | None =>
       match absent_forced D n P l R with
       | None => None
@@ -231,7 +231,7 @@ Proof.
     destruct (Atom.eq_dec q q) as [_ | N]; [ | congruence ].
     eapply req_trans; [ apply req_abs; reflexivity | ].
     apply req_sym. apply req_abs. reflexivity.
-  - rewrite unify_rD_maybe_step by reflexivity. cbn [rewrite_row Nat.eqb]. cbn iota beta.
+  - rewrite unify_rD_maybe_step by reflexivity. cbn [rewrite_rowD rewrite_row Nat.eqb]. rewrite lack_rest_closed by reflexivity. cbn iota beta.
     cbn [unify_tD apT ap_typ sT sid idt]. destruct (Atom.eq_dec p q); [ congruence | ].
     cbn [finer_b d_any dsort]. cbn iota beta.
     unfold absent_clash. cbn.
@@ -258,7 +258,8 @@ Theorem field_blocks_absent : forall (p q a b : atom) n s D' n',
 Proof.
   intros p q a b n s D' n' Hpq Hab Hap Hbp H.
   rewrite unify_rD_maybe_step in H by reflexivity.
-  cbn [rewrite_row Nat.eqb unify_tD apT ap_typ sT sid idt] in H.
+  cbn [rewrite_rowD rewrite_row Nat.eqb] in H. rewrite lack_rest_closed in H by reflexivity.
+  cbn [unify_tD apT ap_typ sT sid idt] in H.
   destruct (Atom.eq_dec p q) as [ | _ ]; [ congruence | ].
   cbn [finer_b d_any dsort] in H. cbn iota beta in H.
   cbn [apT ap_typ] in H.

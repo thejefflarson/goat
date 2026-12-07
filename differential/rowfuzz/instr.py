@@ -153,8 +153,15 @@ def mutant_ce(s):
         "let lack_pres d _ _ _ = d\nlet lack_pres_row d _ _ _ = d\n\n(** val bind_row_nf :")
     return s
 
+def undo_fresh_lack(s):
+    # before the partner rest's lack: rewrite_rowD returns rewrite_row's environment
+    return must_replace(s, "(** val rewrite_rowD :", "let lack_rest d _ _ _ _ = d\n\n(** val rewrite_rowD :")
+
+# The older fixes are undone on a W that also lacks the newer one, as it was then: with
+# the partner rest's lack recorded, their pinned examples unify without them.
 base = instrument(src)
-variants = {"cur": base, "m_cc": mutant_cc(base), "m_cd": mutant_cd(base), "m_ce": mutant_ce(base)}
+variants = {"cur": base, "m_cc": undo_fresh_lack(mutant_cc(base)), "m_cd": undo_fresh_lack(mutant_cd(base)),
+            "m_ce": undo_fresh_lack(mutant_ce(base)), "m_fl": undo_fresh_lack(base)}
 for name, text in variants.items():
     os.makedirs(os.path.join(out, name), exist_ok=True)
     open(os.path.join(out, name, "goat_infer.ml"), "w").write(text)

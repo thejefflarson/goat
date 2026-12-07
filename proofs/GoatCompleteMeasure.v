@@ -11,10 +11,8 @@
    forced-absent arms keep [rsz], shorten the rows and do not add atoms ([nuR_sub],
    [nuR_prog], [nuR_nf]).
 
-   [lack_pkg] is the step that records a lack on a tail variable as a [PkgF]: the extension
-   is the old substitution, the kind facts are the lack's, and [DsrtA], [ldR] and the
-   field condition survive (a lack only adds lacks), and the simulation asks less of an
-   environment that lacks more ([hsim_lacks]).  [peel_armF] and [forced_armF] are the
+   [lack_pkg] (GoatCompleteArm2E.v) is the step that records a lack on a tail variable as
+   a [PkgF]; the simulation asks less of an environment that lacks more ([hsim_lacks]).  [peel_armF] and [forced_armF] are the
    arms; [rw_armF] is the present arm, with the field call after a rewrite onto a tail
    taken as the premise [VarLeafS].
 
@@ -88,25 +86,6 @@ Proof.
     + cbn [SpineNoBool]. rewrite nfT_is_abs. exact (conj Ea (IH LR)).
 Qed.
 
-(* ---- a lack on a tail variable ---- *)
-
-Lemma rlacksD_tail_var : forall D S l R r,
-  rlacksD D l (apR S R) = true -> row_tail R = Some r -> rlacksD D l (sR S r) = true.
-Proof.
-  intros D S l R r. induction R as [ | q | l0 T R IH | l0 P T R IH ]; intros H Ht; cbn [row_tail] in Ht;
-    try discriminate Ht.
-  - injection Ht as <-. exact H.
-  - rewrite apR_Ext in H. cbn [rlacksD] in H. apply Bool.andb_true_iff in H as [_ H]. exact (IH H Ht).
-  - rewrite apR_Maybe in H. cbn [rlacksD] in H. destruct (Nat.eqb l l0).
-    + apply Bool.andb_true_iff in H as [_ H]. exact (IH H Ht).
-    + exact (IH H Ht).
-Qed.
-
-Lemma lack_tail_dsort : forall D n l R a, dsort (lack_tail D n l R) a = dsort D a.
-Proof.
-  intros D n l R a. unfold lack_tail. destruct (row_tail R); [ | reflexivity ].
-  destruct (inb _ n); reflexivity.
-Qed.
 
 Section Measure.
 
@@ -117,62 +96,6 @@ Variable Sr : gpos -> row.
 
 Hypothesis Hub : ~ gsimT (ax_live E) gt_Unit gt_Bool.
 
-Lemma KR_lack_tail : forall (D : denv) n l R' Sg,
-  KR D DT Sg -> rlacksD DT l (apR Sg R') = true -> KR (lack_tail D n l R') DT Sg.
-Proof.
-  intros D n l R' Sg Hk Hl. unfold lack_tail.
-  destruct (row_tail R') as [r|] eqn:Ht; [ | exact Hk ].
-  destruct (inb r n) eqn:Eb; [ | exact Hk ].
-  split.
-  - intros a. exact (proj1 Hk a).
-  - intros q. cbn [drk rupd]. destruct (Atom.eq_dec q r) as [->|Hne]; [ | exact (proj2 Hk q) ].
-    destruct (proj2 Hk r) as [Hs Hlk]. split.
-    + exact Hs.
-    + intros l' Hl'. cbn [rk_lacks rk_lack] in Hl'. apply Bool.orb_true_iff in Hl' as [H|H].
-      * apply Nat.eqb_eq in H. subst l'. exact (rlacksD_tail_var DT Sg l R' r Hl Ht).
-      * exact (Hlk l' H).
-Qed.
-
-Lemma DsrtA_lack_tail : forall (D : denv) n l R' Sg, DsrtA D Sg -> DsrtA (lack_tail D n l R') Sg.
-Proof.
-  intros D n l R' Sg [Hr Hn]. unfold lack_tail. destruct (row_tail R') as [r|]; [ | exact (conj Hr Hn) ].
-  destruct (inb r n); [ | exact (conj Hr Hn) ]. split.
-  - intros q. cbn [drk rupd]. destruct (Atom.eq_dec q r) as [->|Hne]; [ | exact (Hr q) ].
-    destruct (Hr r) as [H|H]; [ left | right ]; exact H.
-  - intros y Hy R. exact (Hn y Hy R).
-Qed.
-
-Lemma ld_lack_mono : forall (D : denv) n l' R' Sg,
-  (forall T, ldT D Sg T -> ldT (lack_tail D n l' R') Sg T) /\
-  (forall R, ldR D Sg R -> ldR (lack_tail D n l' R') Sg R).
-Proof.
-  intros D n l' R' Sg. apply typ_row_mutind; cbn [ldT ldR]; try (intros; exact I);
-    try (intros; contradiction).
-  - intros A IHA B IHB [HA HB]. exact (conj (IHA HA) (IHB HB)).
-  - intros R IH H. exact (IH H).
-  - intros w A IH H. exact (IH H).
-  - intros l T IHT R IHR [HT HR]. exact (conj (IHT HT) (IHR HR)).
-  - intros l P IHP T IHT R IHR [HP [HT HR]]. refine (conj _ (conj (IHT HT) (IHR HR))).
-    intros Ha. exact (lack_tail_mono D n l' R' l R (HP Ha)).
-Qed.
-
-(* The step that records the lack, as a package: the substitution is the identity and the
-   extension is the old substitution. *)
-Lemma lack_pkg : forall (D : denv) Sg n l R',
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> rlacksD DT l (apR Sg R') = true ->
-  PkgF DT D Sg n sid (lack_tail D n l R') n Sg.
-Proof.
-  intros D Sg n l R' Hd Hs Hk Hl.
-  pose proof (lack_tail_good D n l R' Hd) as G.
-  pose proof (KR_lack_tail D n l R' Sg Hk Hl) as Hk1.
-  pose proof (DsrtA_lack_tail D n l R' Sg Hs) as Hs1.
-  refine (conj (conj (PkgD_id DT Sg _ n (Good_DOk _ _ _ _ _ G) (DsrtA_DrowW _ _ Hs1) Hk1)
-            (conj (Good_kres _ _ _ _ _ G) (conj (Good_rkres _ _ _ _ _ G) (conj _ _)))) (conj _ (conj _ Hs1))).
-  - intros x _. exact I.
-  - intros q _. exact I.
-  - intros x _. exact I.
-  - intros q _. exact I.
-Qed.
 
 Definition Below3 (a b c v m k : nat) : Prop := a < v \/ (a = v /\ (b < m \/ (b = m /\ c < k))).
 
@@ -243,9 +166,6 @@ Proof.
            (H D Sg R1 R2 n Hlt Hd Hs Hkr HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq) HS).
 Qed.
 
-Lemma ldR_lack_mono : forall (D : denv) n l' R' Sg R, ldR D Sg R -> ldR (lack_tail D n l' R') Sg R.
-Proof. intros D n l' R' Sg R H. exact (proj2 (ld_lack_mono D n l' R' Sg) R H). Qed.
-
 (* The peel arm: the first row starts with an entry whose presence is the type [Bool]; the
    call is on the rest, one entry shorter, at the same substitution. *)
 Lemma peel_armF : forall v m k, URFLS v m k ->
@@ -281,7 +201,7 @@ Proof.
     by exact (rlacksD_ap D DT (sT Sg) (sR Sg) l R1' (proj2 Hkr) (Hlab HabS)).
   assert (HE : reqD DT (apR Sg R1') (apR Sg R2)).
   { eapply reqD_trans; [ | exact Hreq ]. apply reqD_sym. rewrite apR_Maybe. exact (reqD_absD DT l _ _ Hlk). }
-  pose proof (lack_pkg D Sg n l R1' Hd Hs Hkr Hlk) as LP.
+  pose proof (lack_pkg DT D Sg n l R1' Hd Hs Hkr Hlk) as LP.
   destruct (PkgF_basic DT _ _ _ _ _ _ _ LP) as (Hd1 & Hs1 & Hk1).
   destruct H1 as [_ HR]. destruct O1 as (_ & _ & OR).
   assert (Hl : forall r m, rk_lacks (drk D r) m = true -> rk_lacks (drk D1 r) m = true)
@@ -363,6 +283,8 @@ Lemma forced_armF : forall v m k, URFLS v m k ->
 Proof.
   intros v m k IH D Sg l p T R1' R2 n ht hr PA GR Hn2 Hrw Hm Hk Hv Hd Hs Hkr _ HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2
     LR1 LR2 ER1 ER2 Hreq (H1 & H2 & O1 & O2).
+  assert (HrwD : rewrite_rowD l (side_av (row_Maybe l (typ_Var p) T R1')) D R1' R2 n = None)
+    by (unfold rewrite_rowD; rewrite Hrw; reflexivity).
   assert (Hnu : forall D', nuR (nfR D' (apR (bool_sub (p :: nil)) R1')) (nfR D' (apR (bool_sub (p :: nil)) R2)) <= v).
   { intros D'. eapply Nat.le_trans; [ apply nuR_nf | ]. eapply Nat.le_trans; [ | exact Hv ].
     apply (nuR_prog n n (bool_sub (p :: nil))).
@@ -390,7 +312,7 @@ Proof.
   assert (HE : reqD DT (apR Sg R1') (apR Sg R2)).
   { eapply reqD_trans; [ | exact Hreq ]. apply reqD_sym. rewrite apR_Maybe.
     change (apT Sg (typ_Var p)) with (sT Sg p). rewrite HPb. exact (reqD_absD DT l _ _ Hlk). }
-  pose proof (lack_pkg D Sg n l R1' Hd Hs Hkr Hlk) as LP.
+  pose proof (lack_pkg DT D Sg n l R1' Hd Hs Hkr Hlk) as LP.
   destruct (PkgF_basic DT _ _ _ _ _ _ _ LP) as (Hd1 & Hs1 & Hk1).
   assert (Hps : forall q, In q (p :: nil) -> sT Sg q = typ_Bool).
   { intros q [<-|[]]. exact HPb. }
@@ -457,7 +379,7 @@ Proof.
       change (unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) R1')) (nfR D1 (apR (bool_sub (p :: nil)) R2)) n
                 = Some (s2, D3, n4)) in Hf.
       destruct R2 as [ | r2 | l2 T2 R2' | l2 P2 T2 R2']; try exact (False_ind _ (Hn2 r2 eq_refl));
-      cbn [unify_rD absent_front is_abs row_head]; rewrite Hrw, EF;
+      cbn [unify_rD absent_front is_abs row_head]; rewrite HrwD, EF;
         exact (f_equal (fun o : option (sub * denv * nat) => match o with
                           | Some (s2', D3', n4') => Some (scomp s2' (bool_sub (p :: nil)), D3', n4')
                           | None => None end) Hf).
@@ -478,6 +400,14 @@ Definition VarLeafS : Prop := forall (D : denv) Sg X b n ht hr PA G,
   teqD DT (apT Sg X) (apT Sg (typ_Var b)) -> SimT E DT Sd Sr ht hr PA G D Sg X (typ_Var b) ->
   exists s D' n' S2 ht' hr' PA', Stable (fun f => unify_tD f D X (typ_Var b) n = Some (s, D', n')) /\
     PkgF DT D Sg n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg s D' S2.
+
+Lemma ld_lack_rest : forall (D : denv) n l X R' Sg,
+  (forall T, ldT D Sg T -> ldT (lack_rest D n l X R') Sg T) /\
+  (forall R, ldR D Sg R -> ldR (lack_rest D n l X R') Sg R).
+Proof.
+  intros D n l X R' Sg. unfold lack_rest. destruct (rlacksD D l X);
+    [ exact (ld_lack_mono D n l R' Sg) | split; intros; assumption ].
+Qed.
 
 (* The present arm: the first row's front entry is present, the rewrite presents its label in
    the second row, and W unifies the presences, the fields and the rests.  The field is
@@ -501,10 +431,13 @@ Proof.
   pose proof (tsz_pos (apT Sg T)) as Hpos.
   destruct (rewrite_ucF DT E Sd Sr Hub D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2)
     as (P' & T' & R2' & s0 & D0 & n1 & S2 & sp & D1 & n2 & S3 & E0 & Pk0 & HPU & F1 & F2 & F3 & F4 & F5
-        & F6 & F7 & F8 & HTT & HRR & EA & KAF & Sh0 & XA).
-  destruct (rewrite_row_sound l (side_av R1) D R2 n P' T' R2' s0 D0 n1 E0 ER2) as (Hs0 & EP' & ET' & ER2' & _ & _).
-  destruct (rw_ldafF DT l (side_av R1) D Sg S2 s0 D0 n n1 Pk0 R2 P' T' R2' E0 HR2 AR2 FR2 LR2)
+        & F6 & F7 & F8 & HTT & HRR & EA & KAF & Sh0 & XA & (D0r & E0r & Pk0r & ED0r)).
+  destruct (rewrite_rowD_sound l (side_av R1) D R1' R2 n P' T' R2' s0 D0 n1 E0 ER2) as (Hs0 & EP' & ET' & ER2' & _ & _).
+  destruct (rw_ldafF DT l (side_av R1) D Sg S2 s0 D0r n n1 Pk0r R2 P' T' R2' E0r HR2 AR2 FR2 LR2)
     as (AfT' & LdT' & AfR2' & LdR2' & _).
+  apply (proj1 (ld_lack_rest D0r n1 l (apR s0 R1') R2' S2)) in LdT'.
+  apply (proj2 (ld_lack_rest D0r n1 l (apR s0 R1') R2' S2)) in LdR2'.
+  rewrite <- ED0r in LdT', LdR2'.
   destruct (PkgF_basic DT _ _ _ _ _ _ _ Pk0) as (Hd0 & Hss0 & Hk0).
   destruct (stable_okS_T D0 (apT s0 P) P' n1 sp D1 n2 EA Hd0 (EvT_ap s0 P Hs0 EvPP) EP') as (Hsp & _).
   destruct (PkgF_basic DT _ _ _ _ _ _ _ KAF) as (Hd1 & Hss1 & Hk1).
@@ -525,7 +458,7 @@ Proof.
   { rewrite <- (teqD_tsz _ _ _ b7). rewrite <- (teqD_tsz _ _ _ b6). lia. }
   assert (EvB : EvT (apT sp (apT s0 T))) by exact (EvT_ap sp _ Hsp (EvT_ap s0 T Hs0 EvTT)).
   assert (EvB' : EvT (apT sp T')) by exact (EvT_ap sp _ Hsp ET').
-  destruct (rewrite_row_cases _ _ _ _ _ _ _ _ _ _ _ E0) as (W1 & W2 & Cs).
+  destruct (rewrite_rowD_cases _ _ _ _ _ _ _ _ _ _ _ _ E0) as (W1 & W2 & Cs).
   assert (HsP : forall p, P = typ_Var p -> old n p).
   { intros p ->. apply (proj1 Ap). cbn [ftv_typ]. clear. fsetdec. }
   assert (Below : forall X Y, nuT X Y <= v -> tsz (apT S3 X) < m -> Below3 (nuT X Y) (tsz (apT S3 X)) 0 v m k).
@@ -534,9 +467,9 @@ Proof.
                  Stable (fun f => unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3)) /\
                  PkgF DT D1 S3 n2 s1 D2 n3 S4 /\ Ptw E DT Sd Sr D1 PA1 PA2 ht1 ht2 hr1 hr2 n2 S3 s1 D2 S4).
   { destruct Cs as [(Es0 & ED0 & En1 & H1 & H2 & H3 & H4)|[(_ & _ & _ & EQ' & _)|[(r & _ & _ & _ & EQ' & _)|(r & Et & _ & Es0 & EQ' & EU' & _ & En1)]]].
-    - subst s0 D0 n1. destruct EA as (f0 & EA0). pose proof (EA0 f0 (le_n _)) as EA1. rewrite apT_id in EA1.
+    - subst s0 n1. destruct EA as (f0 & EA0). pose proof (EA0 f0 (le_n _)) as EA1. rewrite apT_id in EA1.
       rewrite apR_id in W1, W2.
-      destruct (atoms_F f0 D R1 R2 n l P T R1' P' T' R2' sp D1 n2 Hh Hd ER1 ER2 AR1 AR2 H1 H2 H3 H4 W1 W2 EA1) as (Nf & _).
+      destruct (atoms_F f0 D0 R1 R2 n l P T R1' P' T' R2' sp D1 n2 Hh Hd0 ER1 ER2 AR1 AR2 H1 H2 H3 H4 W1 W2 EA1) as (Nf & _).
       assert (Nf' : nuT (apT sp (apT sid T)) (apT sp T') <= v) by (rewrite apT_id; exact (Nat.le_trans _ _ _ Nf Hv)).
       exact (proj1 IH D1 S3 (apT sp (apT sid T)) (apT sp T') n2 ht1 hr1 PA1 (gfld GR l) (Below _ _ Nf' mB)
                Hd1 Hss1 Hk1 c1 c1' c2 c2' c3 c3' c4 c4' c5 c5' EvB EvB' hB (conj HTa (conj HT' (conj OTa OT')))).
@@ -576,8 +509,8 @@ Proof.
   { destruct (Stable_and _ _ EA EB) as (f0 & EAB). destruct (EAB f0 (le_n _)) as (EA1 & EB1).
     eapply Nat.le_trans; [ | exact Hv ].
     destruct Cs as [(Es0 & ED0 & En1 & H1 & H2 & H3 & H4)|[(_ & _ & _ & EQ' & _)|[(r & _ & _ & _ & EQ' & _)|(r & Et & _ & Es0 & EQ' & EU' & _ & En1)]]].
-    - subst s0 D0 n1. rewrite apT_id in EA1, EB1. rewrite !apR_id in W1, W2 |- *.
-      exact (proj2 (atoms_F f0 D R1 R2 n l P T R1' P' T' R2' sp D1 n2 Hh Hd ER1 ER2 AR1 AR2 H1 H2 H3 H4 W1 W2 EA1) s1 D2 n3 EB1 D2).
+    - subst s0 n1. rewrite apT_id in EA1, EB1. rewrite !apR_id in W1, W2 |- *.
+      exact (proj2 (atoms_F f0 D0 R1 R2 n l P T R1' P' T' R2' sp D1 n2 Hh Hd0 ER1 ER2 AR1 AR2 H1 H2 H3 H4 W1 W2 EA1) s1 D2 n3 EB1 D2).
     - rewrite EQ' in HPU. discriminate HPU.
     - rewrite EQ' in HPU. discriminate HPU.
     - exact (atoms_N f0 D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 r Hh Hd ER1 ER2 AR1 AR2 E0 EA1 Et Es0 EQ' EU' En1 W1 W2 EB1 D2). }

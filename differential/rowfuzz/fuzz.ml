@@ -766,7 +766,13 @@ let pinned () =
   [ ("cc", "7.8cc absent clash after fresh-tail rewrite", ex1);
     ("cd", "7.8cd absent clash of an entry already read absent", ex2);
     ("ce-type", "7.8ce cut through a fresh tail (type)", ex3 (Typ_Var (tv 0)));
-    ("ce-row", "7.8ce cut through a fresh tail (row)", ex3 (Typ_Record (Row_Var (rv 3)))) ]
+    ("ce-row", "7.8ce cut through a fresh tail (row)", ex3 (Typ_Record (Row_Var (rv 3))));
+    (* l = 0, m = 2, s lacks m: the rewrite of s presents l on a fresh tail, which must
+       record that it lacks l (the partner rest is closed) *)
+    ("fl", "fresh tail of a rewrite against a rest lacking l",
+     { lacks = Array.init nr_max (fun i -> if i = 1 then [ 2 ] else []);
+       kind = KR (Row_Maybe (l, Typ_Var p_, Typ_Record (Row_Var (rv 1)), Row_Empty),
+                  Row_Maybe (2, Typ_Var p_, Typ_Var (tv 0), Row_Var (rv 1))) }) ]
 
 let extra () =
   let lk ls = Array.init nr_max (fun i -> List.assoc_opt i ls |> Option.value ~default:[]) in
@@ -829,6 +835,52 @@ let call_witness nl d (t1, t2) top mode =
   ld_mode := saved;
   if !found then `Yes else match r with `Budget -> `Unknown | _ -> `No
 
+(* For each internal call of W's run on [p] (the log [cs4]), which ld forms no witness
+   agreeing with the top-level witness [top] meets. *)
+let preserve_calls ?(examples = Hashtbl.create 1) p top cs4 nowit unknown calls_checked =
+  let nl = nl_of p in
+  let broke = Hashtbl.create 4 in
+  List.iter (fun (d, t1, t2, _) ->
+    incr calls_checked;
+    match call_witness nl d (t1, t2) top None with
+    | `No -> incr nowit;
+      if !nowit <= 4 then Printf.printf "[no agreeing witness] %s\n      top witness: %s\n      call: %s  ~  %s\n" (show p) (show_asg top) (pt t1) (pt t2)
+    | `Unknown -> incr unknown
+    | `Yes ->
+      List.iter (fun (mn, m) ->
+        if not (Hashtbl.mem broke mn) then
+          match call_witness nl d (t1, t2) top (Some m) with
+          | `No ->
+            Hashtbl.replace broke mn ();
+            if not (Hashtbl.mem examples mn) || List.length (Hashtbl.find examples mn) < 3 then
+              Hashtbl.replace examples mn
+                ((Printf.sprintf "%s\n      top witness: %s\n      call: %s  ~  %s"
+                    (show p) (show_asg top) (pt t1) (pt t2))
+                 :: (try Hashtbl.find examples mn with Not_found -> []))
+          | _ -> ()) modes) cs4;
+  broke
+
+let log_calls p =
+  logging := true; calls := [];
+  let _ = run_w p in
+  logging := false;
+  List.rev_map (fun o -> (Obj.obj o : denv * typ * typ * bool)) !calls
+
+(* Whether the full ld holds at every internal call of W's run on [p]. *)
+let calls_verdict p =
+  ld_mode := Full;
+  match run_w p with
+  | None -> "w_none"
+  | Some _ ->
+    let full = { f_ld = true; f_hco = true; f_cut = Some (cuts_of_trace !trace) } in
+    (match oracle ~filt:full p ~strict:false ~ld:false with
+     | `Yes top ->
+       let z = ref 0 in
+       let broke = preserve_calls p top (log_calls p) (ref 0) (ref 0) z in
+       if Hashtbl.mem broke "full" then "ld_broken" else "ld_held"
+     | `No -> "no_witness"
+     | `Unknown -> "unknown")
+
 let preserve_run n =
   let breaks = Hashtbl.create 8 and examples = Hashtbl.create 8 in
   let checked = ref 0 and calls_checked = ref 0 and unknown = ref 0 and nowit = ref 0 in
@@ -845,35 +897,12 @@ let preserve_run n =
         (match oracle ~filt:full p ~strict:false ~ld:false with
          | `Yes top ->
            incr checked;
-           logging := true; calls := [];
-           let _ = run_w p in
-           logging := false;
-           let cs4 = List.rev_map (fun o -> (Obj.obj o : denv * typ * typ * bool)) !calls in
+           let cs4 = log_calls p in
            List.iter (fun (_, _, t2, isr) -> match t2 with
              | Typ_Record r2 when isr -> incr rcalls; if not (snb r2) then incr snb_broken
              | _ -> ()) cs4;
            if List.mem "absent_clash:bool_case" !trace then incr bool_case;
-           let cs = List.map (fun (d, a, b, _) -> (d, a, b)) cs4 in
-           let nl = nl_of p in
-           let broke = Hashtbl.create 4 in
-           List.iter (fun (d, t1, t2) ->
-             incr calls_checked;
-             match call_witness nl d (t1, t2) top None with
-             | `No -> incr nowit;
-               if !nowit <= 4 then Printf.printf "[no agreeing witness] %s\n      top witness: %s\n      call: %s  ~  %s\n" (show p) (show_asg top) (pt t1) (pt t2)
-             | `Unknown -> incr unknown
-             | `Yes ->
-               List.iter (fun (mn, m) ->
-                 if not (Hashtbl.mem broke mn) then
-                   match call_witness nl d (t1, t2) top (Some m) with
-                   | `No ->
-                     Hashtbl.replace broke mn ();
-                     if not (Hashtbl.mem examples mn) || List.length (Hashtbl.find examples mn) < 3 then
-                       Hashtbl.replace examples mn
-                         ((Printf.sprintf "%s\n      top witness: %s\n      call: %s  ~  %s"
-                             (show p) (show_asg top) (pt t1) (pt t2))
-                          :: (try Hashtbl.find examples mn with Not_found -> []))
-                   | _ -> ()) modes) cs;
+           let broke = preserve_calls ~examples p top cs4 nowit unknown calls_checked in
            Hashtbl.iter (fun mn () -> Hashtbl.replace breaks mn (1 + try Hashtbl.find breaks mn with Not_found -> 0)) broke
          | _ -> ())
     end
@@ -895,12 +924,13 @@ let preserve_run n =
 
 let () =
   let seed = ref 1 and n = ref 2000 and mode = ref "fuzz" and quiet = ref false in
-  let only = ref [] and expect = ref "ok_some" in
+  let only = ref [] and expect = ref "ok_some" and at_calls = ref false in
   Arg.parse
     [ ("-seed", Arg.Set_int seed, "seed"); ("-n", Arg.Set_int n, "inputs");
       ("-budget", Arg.Set_int budget, "search nodes per oracle call");
       ("-pinned", Arg.Unit (fun () -> mode := "pinned"), "check the pinned examples");
       ("-only", Arg.String (fun s -> only := String.split_on_char ',' s), "pinned ids to check (default all)");
+      ("-calls", Arg.Set at_calls, "pinned: check the full ld at W's internal calls (verdict ld_held or ld_broken)");
       ("-expect", Arg.Set_string expect, "verdict every checked pinned example must get (default ok_some)");
       ("-noprincipal", Arg.Clear check_principal, "skip principality");
       ("-witnesses", Arg.Set_int max_witnesses, "witnesses per principality check");
@@ -917,10 +947,11 @@ let () =
     let bad = ref 0 in
     List.iter (fun (id, what, p) ->
       let v = classify p in
-      let ok = tag v = !expect in
+      let verdict = if !at_calls then calls_verdict p else tag v in
+      let ok = verdict = !expect in
       if not ok then incr bad;
       Printf.printf "%s %-8s %-50s W=%s  verdict=%s\n    %s\n" (if ok then "ok  " else "FAIL") id what
-        (match run_w p with Some _ -> "Some" | None -> "None") (tag v) (describe p v)) chosen;
+        (match run_w p with Some _ -> "Some" | None -> "None") verdict (describe p v)) chosen;
     if !bad > 0 then Printf.printf "%d pinned example(s) did not get the verdict %s\n" !bad !expect;
     exit (if !bad = 0 then 0 else 1)
   end;

@@ -617,7 +617,21 @@ let pinned_unify () =
       | None ->
           Printf.printf "pinned unification: the %s cut through a fresh tail found no unifier\n" what;
           exit 1)
-    [ ("type", Typ_Var x); ("row", Typ_Record (Row_Var x)) ]
+    [ ("type", Typ_Var x); ("row", Typ_Record (Row_Var x)) ];
+  (* The fresh tail of a rewrite against a rest that lacks the label.  With l = 0,
+     m = 2 and s lacking m, {l^p: { | s}} against {m^p: x | s}: presenting l rewrites
+     s to {l^a: b | c}, and c meets the first row's empty rest, so W records that c
+     lacks l.  The run unified before that lack was recorded too, so this pins only
+     that it still does; differential/rowfuzz checks the lack at the internal calls. *)
+  let p = ea 0 and s = ea 1 and x = ea 2 in
+  let lacks_m = { rk_sort = K_Any; rk_lacks = (fun l -> l = 2) } in
+  let d = { dsort = (fun _ -> K_Any); drk = (fun a -> if Atom.eq_dec a s then lacks_m else any) } in
+  let r1 = Row_Maybe (0, Typ_Var p, Typ_Record (Row_Var s), Row_Empty) in
+  let r2 = Row_Maybe (2, Typ_Var p, Typ_Var x, Row_Var s) in
+  if unify_rD 500 d r1 r2 3 = None then begin
+    print_endline "pinned unification: the fresh tail of a rewrite against a rest lacking l found no unifier";
+    exit 1
+  end
 
 let () =
   match Array.to_list Sys.argv with

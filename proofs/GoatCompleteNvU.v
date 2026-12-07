@@ -382,7 +382,7 @@ Lemma arm_r_core : forall f D av l T R1' R2 n,
   (forall D T1 T2 n, nv T1 -> nv T2 -> RS (unify_t f D T1 T2 n)) ->
   (forall D R1 R2 n, nvr R1 -> nvr R2 -> RS (unify_r f D R1 R2 n)) ->
   nv T -> nvr R1' -> nvr R2 ->
-  RS (match rewrite_row l av D R2 n with
+  RS (match rewrite_rowD l av D R1' R2 n with
       | None => None
       | Some (P', T', R2', s0, D0, n1) =>
           match unify_t f D0 (apT s0 typ_Unit) P' n1 with
@@ -400,7 +400,8 @@ Lemma arm_r_core : forall f D av l T R1' R2 n,
       end).
 Proof.
   intros f D av l T R1' R2 n IHt IHr HT HR1 HR2.
-  destruct (rewrite_row l av D R2 n) as [[[[[[P' T'] R2'] s0] D0] n1]|] eqn:E; [ | exact I ].
+  destruct (rewrite_rowD l av D R1' R2 n) as [[[[[[P' T'] R2'] s0] D0] n1]|] eqn:ED; [ | exact I ].
+  destruct (rewrite_rowD_inv _ _ _ _ _ _ _ _ _ _ _ _ ED) as (D0r & E & _).
   destruct (rewrite_row_nv _ _ _ _ _ _ _ _ _ _ _ HR2 E) as [HT' K].
   pose proof (rewrite_row_pres _ _ _ _ _ _ _ _ _ _ _ HR2 E) as Hp.
   assert (HP' : nv P') by (destruct Hp as [-> | [-> | (p & ->)]]; exact I).
@@ -422,7 +423,7 @@ Lemma arm_rD_core : forall f D av l T R1' R2 n,
   (forall D T1 T2 n, nv T1 -> nv T2 -> RS (unify_tD f D T1 T2 n)) ->
   (forall D R1 R2 n, nvr R1 -> nvr R2 -> RS (unify_rD f D R1 R2 n)) ->
   nv T -> nvr R1' -> nvr R2 ->
-  RS (match rewrite_row l av D R2 n with
+  RS (match rewrite_rowD l av D R1' R2 n with
       | None => None
       | Some (P', T', R2', s0, D0, n1) =>
           match unify_tD f D0 (apT s0 typ_Unit) P' n1 with
@@ -451,7 +452,8 @@ Lemma arm_rD_core : forall f D av l T R1' R2 n,
       end).
 Proof.
   intros f D av l T R1' R2 n IHt IHr HT HR1 HR2.
-  destruct (rewrite_row l av D R2 n) as [[[[[[P' T'] R2'] s0] D0] n1]|] eqn:E; [ | exact I ].
+  destruct (rewrite_rowD l av D R1' R2 n) as [[[[[[P' T'] R2'] s0] D0] n1]|] eqn:ED; [ | exact I ].
+  destruct (rewrite_rowD_inv _ _ _ _ _ _ _ _ _ _ _ _ ED) as (D0r & E & _).
   destruct (rewrite_row_nv _ _ _ _ _ _ _ _ _ _ _ HR2 E) as [HT' K].
   pose proof (rewrite_row_pres _ _ _ _ _ _ _ _ _ _ _ HR2 E) as Hp.
   assert (HP' : nv P') by (destruct Hp as [-> | [-> | (p & ->)]]; exact I).
