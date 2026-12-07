@@ -58,6 +58,7 @@ Require Import Goat.GoatLoopsSim.
 Require Import Goat.GoatLoopsSimSub.
 Require Import Goat.GoatLoopsPkg.
 Require Import Goat.GoatLoopsRw.
+Require Import Goat.GoatLoopsLeaf.
 Require Import Goat.GoatCompleteCtx.
 Require Import Goat.GoatCompleteProgress.
 Require Import Stdlib.micromega.Lia.
@@ -246,7 +247,7 @@ Hypothesis Hub : ~ gsimT (ax_live E) gt_Unit gt_Bool.
    derivation reads the front's presence [Bool]; the step is the presence call, the
    absence decision and the rest call, and the rest call is below the measure because
    the rewrite found the label ([rw_found_or_fresh]). *)
-Lemma ac_armF : forall v m k, UTF DT E Sd Sr 2 -> URFL DT E Sd Sr v m k ->
+Lemma ac_armF : forall v m k, URFL DT E Sd Sr v m k ->
   forall (D : denv) Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p',
   (forall s, R2 <> row_Var s) -> sT Sg p = typ_Bool ->
   rewrite_row l (side_av (row_Maybe l (typ_Var p) T R1')) D R2 n = Some (P', T', R2', s0, D0, n1) ->
@@ -265,7 +266,7 @@ Lemma ac_armF : forall v m k, UTF DT E Sd Sr 2 -> URFL DT E Sd Sr v m k ->
   exists s D' n' S2, Stable (fun f => unify_rD f D (row_Maybe l (typ_Var p) T R1') R2 n = Some (s, D', n')) /\
     PkgF DT D Sg n s D' n' S2 /\ XR E DT Sd Sr D Sg n s D' S2 (row_Maybe l (typ_Var p) T R1') R2.
 Proof.
-  intros v m k IHp IH D Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' Hn2 HPb Er EP Eac Hm Hk Hv
+  intros v m k IH D Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' Hn2 HPb Er EP Eac Hm Hk Hv
     Hd Hs Hkr HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq.
   set (R1 := row_Maybe l (typ_Var p) T R1') in *.
   assert (Hh : row_head R1 = Some (l, typ_Var p, T, R1')) by reflexivity.
@@ -327,10 +328,10 @@ Proof.
   destruct (pres_triv DT D Sg (typ_Var p) HP0 (or_intror HPb')) as (PsP & AfP & LdP).
   assert (HqB' : apT Sg (typ_Var q) = typ_Bool) by exact HqB.
   destruct (pres_triv DT D Sg (typ_Var q) F1 (or_intror HqB')) as (PsQ & AfQ & LdQ).
-  assert (mA : tsz (apT Sg (typ_Var p)) < 2) by (rewrite HPb'; cbn; lia).
-  assert (hA : teqD DT (apT Sg (typ_Var p)) (apT Sg (typ_Var q))) by (rewrite HPb', HqB'; apply teqD_refl).
-  destruct (IHp D Sg (typ_Var p) (typ_Var q) n mA Hd Hs Hkr HP0 F1 AP F2 PsP PsQ AfP AfQ LdP LdQ EvP EvP' hA)
-    as (sp1 & D1 & n2' & S3 & EA & KA & _).
+  assert (hA : teqD DT (sT Sg p) (sT Sg q)) by (rewrite HPb, HqB; apply teqD_refl).
+  assert (Op : old n p) by (apply (proj1 AP); cbn [ftv_typ]; fsetdec).
+  assert (Oq : old n q) by (apply (proj1 F2); cbn [ftv_typ]; fsetdec).
+  destruct (vv_callF DT E Sd Sr Hub D Sg p q n Hd Hs Hkr Op Oq hA) as (sp1 & D1 & n2' & S3 & EA & KA & _).
   assert (Hdet : sp1 = sp /\ D1 = D /\ n2' = n2).
   { destruct EA as (f1 & EA). specialize (EA (Nat.max f1 f0) (Nat.le_max_l _ _)).
     specialize (EP (Nat.max f1 f0) (Nat.le_max_r _ _)). rewrite EP in EA.
