@@ -3136,16 +3136,22 @@ impl Inferer {
             Ty::Var(var) if self.u.self_defs.contains_key(var) => Some(*var),
             _ => None,
         };
-        let tail = self.u.fresh_row();
-        match self.resolve_head(&base_ty) {
+        let tail = match self.resolve_head(&base_ty) {
             Ty::Record(_) | Ty::Var(_) => {
-                self.unify(&base_ty, &Ty::Record(tail.clone()), base.span)
+                let tail = self.u.fresh_row();
+                self.unify(&base_ty, &Ty::Record(tail.clone()), base.span);
+                tail
             }
-            other => self.errors.push(GoatError::new(
-                base.span,
-                format!("`...` copies a record, but this is `{other}`"),
-            )),
-        }
+            other => {
+                self.errors.push(GoatError::new(
+                    base.span,
+                    format!("`...` copies a record, but this is `{other}`"),
+                ));
+                // A fresh row here would be tied to nothing, so a binding of the copy would
+                // quantify it, and a held equation could later bind it.
+                Row::Empty
+            }
+        };
         let field_tys: Vec<(&str, (Ty, Ty), Span)> = fields
             .iter()
             .map(|(label, value)| {
