@@ -560,12 +560,12 @@ Proof.
                | Some (sp, D1, n2) =>
                    match unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 with
                    | None =>
-                       match absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
+                       match absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
                                (apR sp (apR s0 R1')) (apR sp R2') with
                        | None => None
-                       | Some p =>
-                           match unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
-                                   (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 with
+                       | Some (p, D1') =>
+                           match unify_rD f D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
+                                   (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 with
                            | None => None
                            | Some (s2, D3, n4) =>
                                Some (scomp s2 (scomp (bool_sub (p :: nil)) (scomp sp s0)), D3, n4)
@@ -600,10 +600,10 @@ Proof.
                                   (mgr_nfR _ _ (mg_apR _ _ (gs_bool_sub _) Hg2))) (gs_bool_sub (p :: nil))) ].
       destruct (unify_tD f D0 (apT s0 P) P' n1) as [[[sp D1] n2]|] eqn:Eu0; [|discriminate].
       destruct (unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2) as [[[s1 D2] n3]|] eqn:Eu1.
-      2: { destruct (absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
-                       (apR sp (apR s0 R1'')) (apR sp R2'')) as [p|] eqn:Eac; [ | discriminate Hg ].
-           destruct (unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1''))))
-                       (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2''))) n2)
+      2: { destruct (absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
+                       (apR sp (apR s0 R1'')) (apR sp R2'')) as [[p D1']|] eqn:Eac; [ | discriminate Hg ].
+           destruct (unify_rD f D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1''))))
+                       (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2''))) n2)
              as [[[s2 D3] n4]|] eqn:Eu2; [ | discriminate Hg ].
            injection Hg as <- <- <-.
            destruct (row_head_mg _ _ _ _ _ Eh Hg1) as [HP [HT HR1]].

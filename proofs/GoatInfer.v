@@ -838,20 +838,6 @@ Definition clash (D : denv) (A B : typ) : bool :=
       end
   end.
 
-(* Two entries of one label whose presence is still a variable [p], with field
-   types that can never be the same, can only be absent: a present entry would
-   need the two to unify.  They are decided absent when [p]'s sort allows [Bool]
-   and both rests lack the label, so that an absent entry is no field whatever
-   its field type says ([req_abs]).  Field types that could still be the same
-   are unified as before. *)
-Definition absent_clash (D : denv) (l : label) (P T T' : typ) (R1 R2 : row) : option atom :=
-  match P with
-  | typ_Var p =>
-      if clash D T T' && sat_b D (D p) typ_Bool && rlacksD D l R1 && rlacksD D l R2
-      then Some p else None
-  | _ => None
-  end.
-
 (* The kind of a row variable that also lacks [l]. *)
 Definition rk_lack (K : rkind) (l : label) : rkind :=
   RK (rk_sort K) (fun l' => Nat.eqb l' l || rk_lacks K l').
@@ -890,6 +876,28 @@ Proof.
   destruct (rlacksD (lack_tail D n l R') l R') eqn:El; [ | discriminate H ].
   injection H as <- <-. exists l, P, T, R'. repeat split; first [ reflexivity | assumption ].
 Qed.
+
+(* Two entries of one label whose presence is still a variable [p], with field
+   types that can never be the same, can only be absent: a present entry would
+   need the two to unify.  They are decided absent when [p]'s sort allows [Bool]
+   and both rests lack the label, so that an absent entry is no field whatever
+   its field type says ([req_abs]).  An absent entry says its rest lacks the
+   label, so the lack is first recorded on each rest's tail, as [absent_front]
+   and [absent_forced] do: a rest that ends in the fresh tail of a rewrite lacks
+   the label only once that is recorded.  Field types that could still be the
+   same are unified as before. *)
+Definition lack_both (D : denv) (n : nat) (l : label) (R1 R2 : row) : denv :=
+  lack_tail (lack_tail D n l R1) n l R2.
+
+Definition absent_clash (D : denv) (n : nat) (l : label) (P T T' : typ) (R1 R2 : row)
+  : option (atom * denv) :=
+  match P with
+  | typ_Var p =>
+      let D1 := lack_both D n l R1 R2 in
+      if clash D T T' && sat_b D (D p) typ_Bool && rlacksD D1 l R1 && rlacksD D1 l R2
+      then Some (p, D1) else None
+  | _ => None
+  end.
 
 (* A front entry whose presence is the variable [p] and that the guard of [rewrite_row]
    refuses to meet: the second row has no entry for the label and ends in the first row's
@@ -991,12 +999,12 @@ with unify_rD (f : nat) (D : denv) (R1 R2 : row) (n : nat) {struct f}
                   | Some (sp, D1, n2) =>
                       match unify_tD f' D1 (apT sp (apT s0 T)) (apT sp T') n2 with
                       | None =>
-                          match absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
+                          match absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
                                   (apR sp (apR s0 R1')) (apR sp R2') with
                           | None => None
-                          | Some p =>
-                              match unify_rD f' D1 (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
-                                      (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 with
+                          | Some (p, D1') =>
+                              match unify_rD f' D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
+                                      (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 with
                               | None => None
                               | Some (s2, D3, n4) =>
                                   Some (scomp s2 (scomp (bool_sub (p :: nil)) (scomp sp s0)), D3, n4)

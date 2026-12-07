@@ -5,13 +5,12 @@
    the presence call succeeds, the field call fails, [absent_clash] returns [Some p'], and
    the rests are unified after [bool_sub [p']] and [nfR].
 
-   [rw_found_or_fresh]: when [absent_clash] returns [Some], the rewrite found the label in the second
-   row.  A rewrite that binds the tail to a fresh entry leaves a rest ending in a fresh
-   tail with the old tail's kind, which does not lack the label, so [absent_clash]'s lack
-   test fails; a rewrite that yields the presence [Bool] makes the presence call bind the
-   front's variable to [Bool], so the presence [absent_clash] reads is not a variable.  The
-   arm therefore has no fresh atoms, and its package is the composite of the presence call,
-   [bool_sub] and the rest call, each a [PkgF] step: [ldaf_absent_composite] is not needed.
+   [ac_armF] covers a rewrite that found the label in the second row, the case
+   [rw_found_or_fresh] separates from a rewrite onto a fresh tail.  [absent_clash] records the
+   lack on both rests' tails before it tests them, so the rest call runs in that environment:
+   the arm's package is the two recorded lacks ([lack_pkg]), then the presence call,
+   [bool_sub] and the rest call, each a [PkgF] step.  The fresh-tail case, where the
+   recorded lack is what lets [absent_clash] succeed, is a separate arm.
 
    [ac_armF] is the arm given the branch is taken; [ac_dispatch] shows it is taken under
    (H4) and [head_clash] of the two values.
@@ -36,6 +35,7 @@ Require Import Goat.GoatCompleteFuel.
 Require Import Goat.GoatCompleteNvU.
 Require Import Goat.GoatLoopFree.
 Require Import Goat.GoatCompleteMeasure.
+Require Import Goat.GoatCompletePeel.
 Require Import Goat.GoatCompleteBind.
 Require Import Goat.GoatCompleteRfRows.
 Require Import Goat.GoatCompleteSortsA.
@@ -111,6 +111,28 @@ Proof.
   destruct (Atom.eq_dec p q); [ eexists; eexists; reflexivity | ].
   destruct (finer_b (D q) (D p)); [ eexists; eexists; reflexivity | ].
   destruct (finer_b (D p) (D q)); eexists; eexists; reflexivity.
+Qed.
+
+Lemma unify_vv_n : forall f D p q n sp D1 n2,
+  unify_tD f D (typ_Var p) (typ_Var q) n = Some (sp, D1, n2) -> n2 = n.
+Proof.
+  intros [|f] D p q n sp D1 n2 H; [ discriminate H | ]. cbn [unify_tD] in H.
+  destruct (Atom.eq_dec p q); [ injection H as _ _ <-; reflexivity | ].
+  destruct (finer_b (D q) (D p)); [ injection H as _ _ <-; reflexivity | ].
+  destruct (finer_b (D p) (D q)); injection H as _ _ <-; reflexivity.
+Qed.
+
+(* Two presence variables unify by their sorts alone, so an environment with the same sorts
+   gives the same answer. *)
+Lemma unify_vv_env : forall f D D' p q n sp D1 n2, (forall a, dsort D' a = dsort D a) ->
+  unify_tD f D (typ_Var p) (typ_Var q) n = Some (sp, D1, n2) ->
+  unify_tD f D' (typ_Var p) (typ_Var q) n = Some (sp, D', n2).
+Proof.
+  intros [|f] D D' p q n sp D1 n2 Hs H; [ discriminate H | ]. cbn [unify_tD] in H |- *.
+  rewrite !Hs.
+  destruct (Atom.eq_dec p q); [ injection H as <- _ <-; reflexivity | ].
+  destruct (finer_b (D q) (D p)); [ injection H as <- _ <-; reflexivity | ].
+  destruct (finer_b (D p) (D q)); injection H as <- _ <-; reflexivity.
 Qed.
 
 (* ---- the clash a failed field call is ---- *)
@@ -195,17 +217,17 @@ Proof.
   - rewrite apR_Maybe. cbn [rlen]. rewrite IH. reflexivity.
 Qed.
 
-Lemma unify_rD_ac : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p s2 D3 n4,
+Lemma unify_rD_ac : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p D1' s2 D3 n4,
   row_head R1 = Some (l, P, T, R1') -> is_abs P = false -> (forall r, R1 <> row_Var r) -> (forall s, R2 <> row_Var s) ->
   rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) ->
   unify_tD f D0 (apT s0 P) P' n1 = Some (sp, D1, n2) ->
-  absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T') (apR sp (apR s0 R1')) (apR sp R2') = Some p ->
-  unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
-    (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 = Some (s2, D3, n4) ->
+  absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T') (apR sp (apR s0 R1')) (apR sp R2') = Some (p, D1') ->
+  unify_rD f D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
+    (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 = Some (s2, D3, n4) ->
   unify_rD (S f) D R1 R2 n = Some (scomp s2 (scomp (bool_sub (p :: nil)) (scomp sp s0)), D3, n4).
 Proof.
-  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p s2 D3 n4 Hh HaP Hn1 Hn2 E E1 Eac E3.
-  pose proof (absent_clash_tD_none _ _ _ _ _ _ _ _ Eac f n2) as E2.
+  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p D1' s2 D3 n4 Hh HaP Hn1 Hn2 E E1 Eac E3.
+  pose proof (absent_clash_tD_none _ _ _ _ _ _ _ _ _ Eac f n2) as E2.
   destruct R1 as [ | r | l0 T0 R0 | l0 P0 T0 R0 ]; try (exfalso; exact (Hn1 r eq_refl));
     simpl in Hh; try discriminate; inversion Hh; subst;
     destruct R2 as [ | s | l2 T2 R2'' | l2 P2 T2 R2'' ]; try (exfalso; exact (Hn2 s eq_refl));
@@ -298,17 +320,18 @@ Proof.
     apply reqD_sym. eapply reqD_trans; [ exact A | exact HRR ].
 Qed.
 
-(* The absent-clash arm, given W's presence call and [absent_clash]'s answer.  The
-   derivation reads the front's presence [Bool]; the step is the presence call, the
-   absence decision and the rest call, and the rest call is below the measure because
-   the rewrite found the label ([rw_found_or_fresh]). *)
+(* The absent-clash arm after a rewrite that found the label, given W's presence call and
+   [absent_clash]'s answer.  The derivation reads the front's presence [Bool]; the step is
+   the recorded lacks, the presence call, the absence decision and the rest call, and the
+   rest call is below the measure because the rewrite found the label. *)
 Lemma ac_armF : forall v m k, URFLS DT E Sd Sr v m k ->
-  forall (D : denv) Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' ht hr PA GR,
+  forall (D : denv) Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' D1' ht hr PA GR,
   (forall s, R2 <> row_Var s) -> sT Sg p = typ_Bool ->
   rewrite_row l (side_av (row_Maybe l (typ_Var p) T R1')) D R2 n = Some (P', T', R2', s0, D0, n1) ->
+  (s0 = sid /\ D0 = D /\ n1 = n /\ raw l R2 <> nil /\ S (rlen R2') = rlen R2) ->
   Stable (fun f => unify_tD f D0 (apT s0 (typ_Var p)) P' n1 = Some (sp, D1, n2)) ->
-  absent_clash D1 l (apT sp (apT s0 (typ_Var p))) (apT sp (apT s0 T)) (apT sp T')
-    (apR sp (apR s0 R1')) (apR sp R2') = Some p' ->
+  absent_clash D1 n2 l (apT sp (apT s0 (typ_Var p))) (apT sp (apT s0 T)) (apT sp T')
+    (apR sp (apR s0 R1')) (apR sp R2') = Some (p', D1') ->
   rsz (apR Sg (row_Maybe l (typ_Var p) T R1')) <= m -> rlen (row_Maybe l (typ_Var p) T R1') + rlen R2 <= k ->
   nuR (row_Maybe l (typ_Var p) T R1') R2 <= v ->
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> SpineNoBool R2 ->
@@ -323,12 +346,12 @@ Lemma ac_armF : forall v m k, URFLS DT E Sd Sr v m k ->
     Stable (fun f => unify_rD f D (row_Maybe l (typ_Var p) T R1') R2 n = Some (s, D', n')) /\
     PkgF DT D Sg n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg s D' S2.
 Proof.
-  intros v m k IH D Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' ht hr PA GR Hn2 HPb Er EP Eac Hm Hk Hv
+  intros v m k IH D Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' D1' ht hr PA GR Hn2 HPb Er Hfound EP Eac Hm Hk Hv
     Hd Hs Hkr _ HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq (H1 & H2 & O1 & O2).
   set (R1 := row_Maybe l (typ_Var p) T R1') in *.
   assert (Hh : row_head R1 = Some (l, typ_Var p, T, R1')) by reflexivity.
   assert (Hn1 : forall r, R1 <> row_Var r) by (intros r C; discriminate C).
-  destruct (absent_clash_inv _ _ _ _ _ _ _ _ Eac) as (Ep' & _ & Hl1 & Hl2).
+  destruct (absent_clash_inv _ _ _ _ _ _ _ _ _ _ Eac) as (Ep' & _ & ED1' & Hl1 & Hl2).
   destruct (rewrite_row_sound _ _ _ _ _ _ _ _ _ _ _ Er ER2) as (Hs0 & EvP' & EvT' & EvR2' & _ & Gu).
   destruct (rw_shapeA DT l (side_av R1) R2 D n P' T' R2' s0 D0 n1 (proj1 Hs) Er) as (_ & _ & _ & Hsh).
   assert (Hs0p : apT s0 (typ_Var p) = typ_Var p).
@@ -348,9 +371,9 @@ Proof.
   pose proof (pres_call_shape _ _ _ _ _ _ _ _ EP1 (or_intror (ex_intro _ p eq_refl))
                 (or_intror (ex_intro _ q eq_refl)) Hnf) as Sh.
   pose proof (unify_vv _ _ _ _ _ _ _ _ EP1) as ED1. subst D1.
-  destruct (rw_found_or_fresh _ _ _ _ _ _ _ _ _ _ _ sp Er eq_refl (proj1 Sh))
-    as [(-> & -> & -> & Hraw & Hlen) | Hc];
-    [ | rewrite Hl2 in Hc; discriminate Hc ].
+  destruct Hfound as (-> & -> & -> & Hraw & Hlen).
+  pose proof (unify_vv_n _ _ _ _ _ _ _ _ EP1) as En2. rewrite En2 in ED1'.
+  rewrite apR_id in ED1'. unfold lack_both in ED1'.
   (* the rewrite found the label *)
   assert (HPb' : apT Sg (typ_Var p) = typ_Bool) by exact HPb.
   destruct HR1 as [HP0 [HTf HR1']].
@@ -362,6 +385,32 @@ Proof.
   destruct (found_abs D Sg R1 R2 l (typ_Var p) T R1' n (typ_Var q) T' R2' Hd Hs Hkr Hh HPb' Hreq HR2 AR2 PR2 HsatT Hraw Er)
     as (HqB & HE).
   change (sT Sg q = typ_Bool) in HqB.
+  (* the lacks the absence decision records *)
+  assert (Habp : is_abs (apT Sg (typ_Var p)) = true) by (rewrite HPb'; reflexivity).
+  assert (Habq : is_abs (apT Sg (typ_Var q)) = true) by (change (is_abs (sT Sg q) = true); rewrite HqB; reflexivity).
+  pose proof (GoodU_Good _ _ _ _ _ Hd (proj2 (proj2 (proj1 (unify_tD_sound (S f0)) _ _ _ _ _ _ _ EP1 Hd EvP EvP')))) as Gsp.
+  assert (Lk1 : rlacksD DT l (apR Sg (apR sp R1')) = true)
+    by exact (rlacksD_ap D DT (sT Sg) (sR Sg) l _ (proj2 Hkr)
+                (rlacksD_ap D D (sT sp) (sR sp) l R1' (Good_rkres _ _ _ _ _ Gsp) (Lab Habp))).
+  assert (Lk2 : rlacksD DT l (apR Sg (apR sp R2')) = true)
+    by exact (rlacksD_ap D DT (sT Sg) (sR Sg) l _ (proj2 Hkr)
+                (rlacksD_ap D D (sT sp) (sR sp) l R2' (Good_rkres _ _ _ _ _ Gsp)
+                   (rw_found_lacks _ _ _ _ _ _ _ _ _ _ _ Sg Er Hraw LR2 Habq))).
+  pose proof (lack_pkg DT D Sg n l (apR sp R1') Hd Hs Hkr Lk1) as LP1.
+  destruct (PkgF_basic DT _ _ _ _ _ _ _ LP1) as (Hda & Hsa & Hka).
+  pose proof (lack_pkg DT _ Sg n l (apR sp R2') Hda Hsa Hka Lk2) as LP2.
+  pose proof (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ LP1 LP2) as LP.
+  set (Dl := lack_tail (lack_tail D n l (apR sp R1')) n l (apR sp R2')) in *.
+  subst D1'.
+  destruct (PkgF_basic DT _ _ _ _ _ _ _ LP) as (Hdl & Hsl & Hkl).
+  assert (Hlk : forall r m0, rk_lacks (drk D r) m0 = true -> rk_lacks (drk Dl r) m0 = true)
+    by (intros r m0 Hm0; exact (lack_tail_lacks _ n l _ r m0 (lack_tail_lacks D n l _ r m0 Hm0))).
+  assert (Hsort : forall a, dsort Dl a = dsort D a)
+    by (intros a; unfold Dl; rewrite !lack_tail_dsort; reflexivity).
+  assert (LdL : forall R, ldR D Sg R -> ldR Dl Sg R)
+    by (intros R HR; exact (ldR_lack_mono _ n l _ Sg R (ldR_lack_mono D n l _ Sg R HR))).
+  pose proof (proj2 (hsim_lacks E DT Sd Sr ht hr D Dl Sg Hlk) _ _ H1) as H1l.
+  pose proof (proj2 (hsim_lacks E DT Sd Sr ht hr D Dl Sg Hlk) _ _ H2) as H2l.
   destruct (rw_factsD DT l (side_av R1) Sg Sg sid D n n (PkgD_id DT Sg D n Hd (DsrtA_DrowW _ _ Hs) Hkr)
               R2 D (typ_Var q) T' R2' (proj1 Hs) Er HR2 AR2 PR2)
     as (F1 & F2 & F3 & F4 & F5 & F6 & F7 & F8).
@@ -369,36 +418,37 @@ Proof.
   destruct (rw_ldafF DT l (side_av R1) D Sg Sg sid D n n K0 R2 (typ_Var q) T' R2' Er HR2 AR2 FR2 LR2)
     as (AfT' & LdT' & AfR2' & LdR2' & _).
   (* the presence call *)
-  destruct (pres_triv DT D Sg (typ_Var p) HP0 (or_intror HPb')) as (PsP & AfP & LdP).
+  destruct (pres_triv DT Dl Sg (typ_Var p) HP0 (or_intror HPb')) as (PsP & AfP & LdP).
   assert (HqB' : apT Sg (typ_Var q) = typ_Bool) by exact HqB.
-  destruct (pres_triv DT D Sg (typ_Var q) F1 (or_intror HqB')) as (PsQ & AfQ & LdQ).
+  destruct (pres_triv DT Dl Sg (typ_Var q) F1 (or_intror HqB')) as (PsQ & AfQ & LdQ).
   assert (hA : teqD DT (sT Sg p) (sT Sg q)) by (rewrite HPb, HqB; apply teqD_refl).
   assert (Op : old n p) by (apply (proj1 AP); cbn [ftv_typ]; fsetdec).
   assert (Oq : old n q) by (apply (proj1 F2); cbn [ftv_typ]; fsetdec).
-  destruct (vv_callF DT E Sd Sr Hub D Sg p q n Hd Hs Hkr Op Oq hA) as (sp1 & D1 & n2' & S3 & EA & KA & _).
-  assert (Hdet : sp1 = sp /\ D1 = D /\ n2' = n2).
+  destruct (vv_callF DT E Sd Sr Hub Dl Sg p q n Hdl Hsl Hkl Op Oq hA) as (sp1 & D1 & n2' & S3 & EA & KA & _).
+  assert (Hdet : sp1 = sp /\ D1 = Dl /\ n2' = n2).
   { destruct EA as (f1 & EA). specialize (EA (Nat.max f1 f0) (Nat.le_max_l _ _)).
-    specialize (EP (Nat.max f1 f0) (Nat.le_max_r _ _)). rewrite EP in EA.
+    specialize (EP (Nat.max f1 f0) (Nat.le_max_r _ _)).
+    rewrite (unify_vv_env _ _ Dl _ _ _ _ _ _ Hsort EP) in EA.
     injection EA as -> -> ->. repeat split. }
   destruct Hdet as (-> & -> & ->).
   destruct (PkgF_basic DT _ _ _ _ _ _ _ KA) as (Hd1 & Hs1 & Hk1).
-  pose proof (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ K0 KA) as K01.
-  destruct (pkg_next_T DT D Sg n sp D n2 S3 (typ_Var p) KA HP0 AP PsP AfP LdP) as (_ & _ & _ & _ & _ & c6).
+  pose proof (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ (PkgF_id DT Sg Dl n Hdl Hsl Hkl) KA) as K01.
+  destruct (pkg_next_T DT Dl Sg n sp Dl n2 S3 (typ_Var p) KA HP0 AP PsP AfP LdP) as (_ & _ & _ & _ & _ & c6).
   rewrite HPb', Ep' in c6.
   assert (HS3 : sT S3 p' = typ_Bool) by exact (teqD_Bool_inv _ _ c6).
   (* the absence decision *)
   assert (Hps : forall x, In x (p' :: nil) -> sT S3 x = typ_Bool) by (intros x [<-|[]]; exact HS3).
-  pose proof (PkgF_bs DT D S3 n2 (p' :: nil) Hd1 Hs1 Hk1 Hps) as BSF.
+  pose proof (PkgF_bs DT Dl S3 n2 (p' :: nil) Hd1 Hs1 Hk1 Hps) as BSF.
   pose proof (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ K01 BSF) as K012.
   assert (Hevp : ev p') by (apply (ev_var_T p'); rewrite <- Ep'; exact (EvT_ap sp _ (proj1 (proj1 (unify_tD_sound (S f0)) _ _ _ _ _ _ _ EP1 Hd0 EvP EvP')) EvP)).
   assert (Hokb : OkS (bool_sub (p' :: nil)))
     by exact (OkS_comp _ _ OkS_id (OkS_sbT p' typ_Bool Hevp EvT_Bool I)).
   pose proof (proj1 (proj1 (unify_tD_sound (S f0)) _ _ _ _ _ _ _ EP1 Hd0 EvP EvP')) as Hsp.
   (* the rests *)
-  destruct (pkg_next_R DT D Sg n sp D n2 S3 R1' KA HR1' AR1' PR1' FR1' LR1') as (e1 & e2 & e3 & e4 & e5 & e6).
-  destruct (pkg_next_R DT D S3 n2 _ D n2 S3 _ BSF e1 e2 e3 e4 e5) as (g1 & g2 & g3 & g4 & g5 & g6).
-  destruct (pkg_next_R DT D Sg n sp D n2 S3 R2' KA F6 F7 F8 AfR2' LdR2') as (e1' & e2' & e3' & e4' & e5' & e6').
-  destruct (pkg_next_R DT D S3 n2 _ D n2 S3 _ BSF e1' e2' e3' e4' e5') as (g1' & g2' & g3' & g4' & g5' & g6').
+  destruct (pkg_next_R DT Dl Sg n sp Dl n2 S3 R1' KA HR1' AR1' PR1' FR1' (LdL _ LR1')) as (e1 & e2 & e3 & e4 & e5 & e6).
+  destruct (pkg_next_R DT Dl S3 n2 _ Dl n2 S3 _ BSF e1 e2 e3 e4 e5) as (g1 & g2 & g3 & g4 & g5 & g6).
+  destruct (pkg_next_R DT Dl Sg n sp Dl n2 S3 R2' KA F6 F7 F8 AfR2' (LdL _ LdR2')) as (e1' & e2' & e3' & e4' & e5' & e6').
+  destruct (pkg_next_R DT Dl S3 n2 _ Dl n2 S3 _ BSF e1' e2' e3' e4' e5') as (g1' & g2' & g3' & g4' & g5' & g6').
   assert (EvR1c : EvR (apR (bool_sub (p' :: nil)) (apR sp R1'))) by exact (EvR_ap _ _ Hokb (EvR_ap sp _ Hsp EvR1')).
   assert (EvR2c : EvR (apR (bool_sub (p' :: nil)) (apR sp R2'))) by exact (EvR_ap _ _ Hokb (EvR_ap sp _ Hsp EvR2')).
   assert (Hf1 : reqD DT (apR Sg R1') (apR S3 (apR (bool_sub (p' :: nil)) (apR sp R1')))).
@@ -406,9 +456,9 @@ Proof.
   assert (HC : reqD DT (apR S3 (apR (bool_sub (p' :: nil)) (apR sp R1'))) (apR S3 (apR (bool_sub (p' :: nil)) (apR sp R2')))).
   { eapply reqD_trans; [ apply reqD_sym; exact Hf1 | ]. eapply reqD_trans; [ exact HE | ].
     eapply reqD_trans; [ exact e6' | exact g6' ]. }
-  destruct (nf_pair DT D S3 n2 _ _ (proj2 Hk1) g1 g1' g2 g2' g3 g3' g4 g4' g5 g5' EvR1c EvR2c HC)
+  destruct (nf_pair DT Dl S3 n2 _ _ (proj2 Hk1) g1 g1' g2 g2' g3 g3' g4 g4' g5 g5' EvR1c EvR2c HC)
     as (n1' & n2'' & n3' & n4' & n5' & n6' & n7' & n8' & n9' & n10' & n11' & n12' & hC & Hszn).
-  assert (Hnu : nuR (nfR D (apR (bool_sub (p' :: nil)) (apR sp R1'))) (nfR D (apR (bool_sub (p' :: nil)) (apR sp R2'))) <= v).
+  assert (Hnu : nuR (nfR Dl (apR (bool_sub (p' :: nil)) (apR sp R1'))) (nfR Dl (apR (bool_sub (p' :: nil)) (apR sp R2'))) <= v).
   { destruct (rewrite_row_cases _ _ _ _ _ _ _ _ _ _ _ Er) as (W1 & W2 & Cs). rewrite apR_id in W1, W2.
     assert (Wq : ftv_typ (typ_Var q) [<=] ftv_row R2).
     { destruct Cs as [(_ & _ & _ & W3 & _)|[(_ & _ & En & _)|[(r & _ & _ & _ & _ & _ & _ & _ & En)|(r & _ & _ & _ & _ & _ & _ & En)]]];
@@ -430,17 +480,17 @@ Proof.
     eapply Nat.le_trans; [ apply nuR_nf | ]. eapply Nat.le_trans; [ | exact Hv ].
     rewrite !apR_comp. apply (nuR_prog _ _ _ _ _ _ _ Pc); [ intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; apply AtomSetFacts.union_iff; [ left; unfold R1; cbn [ftv_row frv_row ftv_typ frv_typ]; clear -Hy; fsetdec | right; apply W1; exact Hy ] | intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; apply AtomSetFacts.union_iff; [ left; unfold R1; cbn [ftv_row frv_row ftv_typ frv_typ]; clear -Hy; fsetdec | right; apply W2; exact Hy ] ]. }
   (* the simulation of the rest call *)
-  destruct (front_pres E DT Sd Sr ht hr D Sg Hub R1 l (typ_Var p) T R1' GR Hh eq_refl H1) as (Gnb & Ghp).
+  destruct (front_pres E DT Sd Sr ht hr Dl Sg Hub R1 l (typ_Var p) T R1' GR Hh eq_refl H1l) as (Gnb & Ghp).
   pose proof (front_pos _ _ _ R1 l (typ_Var p) T R1' Hh O1) as GPos.
   set (G := gpres GR l) in *.
-  assert (H2' : hsimR E ht hr D DT Sd Sr Sg GR (apR sid (apR sid R2))) by (rewrite !apR_id; exact H2).
+  assert (H2' : hsimR E ht hr Dl DT Sd Sr Sg GR (apR sid (apR sid R2))) by (rewrite !apR_id; exact H2l).
   assert (O2' : PosR PA (apR sid (apR sid R2))) by (rewrite !apR_id; exact O2).
   assert (Has : is_abs (apT sid (typ_Var q)) = false) by (rewrite apT_id; reflexivity).
-  destruct (hsim_rm E DT Sd Sr ht hr D Sg Hub _ _ _ _ _ _ _ _ _ _ _ _ _ Er Has H2') as (_ & Fhp & _ & _).
+  destruct (hsim_rm E DT Sd Sr ht hr Dl Sg Hub _ _ _ _ _ _ _ _ _ _ _ _ _ Er Has H2') as (_ & Fhp & _ & _).
   destruct (rok_rm _ _ _ _ _ _ _ _ _ _ _ _ _ _ sid Er eq_refl O2') as (FPos & _ & _).
   rewrite apT_id in Fhp, FPos.
-  assert (Pt1 : Ptw E DT Sd Sr D PA PA ht ht hr hr n Sg (scomp sp sid) D S3).
-  { refine (Ptw_pres E DT Sd Sr D PA PA ht ht hr hr n Sg _ D n2 S3 sp (typ_Var p) (typ_Var q) G K01 _ Sh
+  assert (Pt1 : Ptw E DT Sd Sr Dl PA PA ht ht hr hr n Sg (scomp sp sid) Dl S3).
+  { refine (Ptw_pres E DT Sd Sr Dl PA PA ht ht hr hr n Sg _ Dl n2 S3 sp (typ_Var p) (typ_Var q) G K01 _ Sh
               (fun _ _ => eq_refl) (fun _ _ => iff_refl _) _ _ _ _).
     - intros y _. reflexivity.
     - intros x _ Hn [Hx|Hx]; injection Hx as <-; [ exact (Hn GPos) | exact (Hn FPos) ].
@@ -458,30 +508,30 @@ Proof.
     - rewrite Ev in Ep'. injection Ep' as <-. destruct Hz as [Hz|Hz]; injection Hz as <-; assumption.
     - discriminate Hu.
     - discriminate Hu. }
-  pose proof (Ptw_bs E DT Sd Sr D PA ht hr n2 S3 (p' :: nil) Hin) as Pt2.
-  destruct (front_sim E DT Sd Sr ht hr D Sg PA GR R1 l (typ_Var p) T R1' Hh eq_refl H1 O1)
+  pose proof (Ptw_bs E DT Sd Sr Dl PA ht hr n2 S3 (p' :: nil) Hin) as Pt2.
+  destruct (front_sim E DT Sd Sr ht hr Dl Sg PA GR R1 l (typ_Var p) T R1' Hh eq_refl H1l O1)
     as (_ & _ & HR1s & OR1s).
   destruct (Ptw_ap E DT Sd Sr Hub _ _ _ _ _ _ _ _ _ _ _ _ _ Pt1 K01) as [_ A1R].
   destruct (Ptw_ap E DT Sd Sr Hub _ _ _ _ _ _ _ _ _ _ _ _ _ Pt2 BSF) as [_ A2R].
   destruct (A1R R1' _ HR1s OR1s AR1') as [HRa ORa]. rewrite <- apR_comp, apR_id in HRa, ORa.
   destruct (A2R _ _ HRa ORa e2) as [HRb ORb].
-  destruct (A1R R2 _ H2 O2 AR2) as [HB OB]. rewrite <- apR_comp in HB, OB.
+  destruct (A1R R2 _ H2l O2 AR2) as [HB OB]. rewrite <- apR_comp in HB, OB.
   assert (Haq : is_abs (apT sp (typ_Var q)) = false) by (rewrite HP'; reflexivity).
-  destruct (hsim_rm E DT Sd Sr ht hr D S3 Hub _ _ _ _ _ _ _ _ _ _ _ _ _ Er Haq HB) as (_ & _ & _ & HR2s).
+  destruct (hsim_rm E DT Sd Sr ht hr Dl S3 Hub _ _ _ _ _ _ _ _ _ _ _ _ _ Er Haq HB) as (_ & _ & _ & HR2s).
   destruct (rok_rm _ _ _ _ _ _ _ _ _ _ _ _ _ _ sp Er eq_refl OB) as (_ & _ & OR2s).
   destruct (A2R _ _ HR2s OR2s e2') as [HRb' ORb'].
-  pose proof (proj2 (hsim_nf E ht hr D DT Sd Sr S3 Hub) _ _ HRb) as HRc.
-  pose proof (proj2 (hsim_nf E ht hr D DT Sd Sr S3 Hub) _ _ HRb') as HRc'.
-  destruct (IH D S3 (nfR D (apR (bool_sub (p' :: nil)) (apR sp R1'))) (nfR D (apR (bool_sub (p' :: nil)) (apR sp R2'))) n2
+  pose proof (proj2 (hsim_nf E ht hr Dl DT Sd Sr S3 Hub) _ _ HRb) as HRc.
+  pose proof (proj2 (hsim_nf E ht hr Dl DT Sd Sr S3 Hub) _ _ HRb') as HRc'.
+  destruct (IH Dl S3 (nfR Dl (apR (bool_sub (p' :: nil)) (apR sp R1'))) (nfR Dl (apR (bool_sub (p' :: nil)) (apR sp R2'))) n2
               ht hr PA (grest GR l))
     as (s2 & D3 & n4 & S5 & ht3 & hr3 & PA3 & EC & KC & Pt3).
   - exact Hnu.
-  - assert (Hsz : rsz (apR S3 (nfR D (apR (bool_sub (p' :: nil)) (apR sp R1')))) = rsz (apR Sg R1')).
+  - assert (Hsz : rsz (apR S3 (nfR Dl (apR (bool_sub (p' :: nil)) (apR sp R1')))) = rsz (apR Sg R1')).
     { rewrite Hszn. symmetry. exact (reqD_rsz _ _ _ Hf1). }
     assert (HmR : rsz (apR Sg R1') <= m).
     { subst R1. rewrite apR_Maybe in Hm. cbn [rsz] in Hm. rewrite HPb' in Hm. cbn [is_abs] in Hm. exact Hm. }
-    pose proof (rlen_nfR_le D (apR (bool_sub (p' :: nil)) (apR sp R1'))) as A1.
-    pose proof (rlen_nfR_le D (apR (bool_sub (p' :: nil)) (apR sp R2'))) as A2.
+    pose proof (rlen_nfR_le Dl (apR (bool_sub (p' :: nil)) (apR sp R1'))) as A1.
+    pose proof (rlen_nfR_le Dl (apR (bool_sub (p' :: nil)) (apR sp R2'))) as A2.
     rewrite rlen_apR_bs, (rlen_apR_fix sp _ (proj1 Sh)) in A1.
     rewrite rlen_apR_bs, (rlen_apR_fix sp _ (proj1 Sh)) in A2.
     subst R1. cbn [rlen] in Hk.
@@ -489,7 +539,7 @@ Proof.
   - exact Hd1.
   - exact Hs1.
   - exact Hk1.
-  - exact (snb_nf D S3 _ g5').
+  - exact (snb_nf Dl S3 _ g5').
   - exact n1'.
   - exact n2''.
   - exact n3'.
@@ -508,14 +558,17 @@ Proof.
     refine (conj _ (conj _ _)).
     + eapply Stable_mono; [ | exact (Stable_below _ (Stable_and _ _ (ex_intro _ f0 EP) EC)) ].
       intros [|f] Hf; [ contradiction | ]. destruct Hf as (Ha & Hb).
-      refine (unify_rD_ac f D R1 R2 n l (typ_Var p) T R1' (typ_Var q) T' R2' sid D n sp D n2 p' s2 D3 n4
+      refine (unify_rD_ac f D R1 R2 n l (typ_Var p) T R1' (typ_Var q) T' R2' sid D n sp D n2 p' Dl s2 D3 n4
                 Hh eq_refl Hn1 Hn2 Er _ _ _).
       * rewrite apT_id. exact Ha.
       * rewrite !apT_id, !apR_id. rewrite !apT_id, !apR_id in Eac. exact Eac.
       * rewrite apR_id. exact Hb.
-    + exact (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ K012 KC).
+    + exact (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ LP K012) KC).
     + exact (Ptw_comp E DT Sd Sr Hub _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-               (Ptw_comp E DT Sd Sr Hub _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Pt1 K01 Pt2 BSF) K012 Pt3 KC).
+               (Ptw_comp E DT Sd Sr Hub _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+                  (Ptw_id E DT Sd Sr D Dl PA ht hr n Sg) LP
+                  (Ptw_comp E DT Sd Sr Hub _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Pt1 K01 Pt2 BSF) K012)
+               (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ LP K012) Pt3 KC).
 Qed.
 
 (* The dispatch of a failed field call after a rewrite that found the label, with the
@@ -534,8 +587,8 @@ Lemma ac_dispatch : forall (D : denv) Sg l p T R1' R2 n q T' R2' f sp D1 n2 S3 f
   (teqD DT V1 V2 \/ head_clash V1 V2) ->
   (teqD DT (apT Sg' (apT sp T)) (apT Sg' (apT sp T')) -> unify_tD (S f') D1 (apT sp T) (apT sp T') n2 <> None) ->
   unify_tD (S f') D1 (apT sp T) (apT sp T') n2 = None ->
-  exists p', absent_clash D1 l (apT sp (apT sid (typ_Var p))) (apT sp (apT sid T)) (apT sp T')
-               (apR sp (apR sid R1')) (apR sp R2') = Some p'.
+  exists p' D1', absent_clash D1 n2 l (apT sp (apT sid (typ_Var p))) (apT sp (apT sid T)) (apT sp T')
+               (apR sp (apR sid R1')) (apR sp R2') = Some (p', D1').
 Proof.
   intros D Sg l p T R1' R2 n q T' R2' f sp D1 n2 S3 f' Sg' V1 V2 Op HPb HqB Hraw Er EP KA LR1 LR2 H4a H4b Hco Hre HF.
   pose proof (unify_vv _ _ _ _ _ _ _ _ EP) as ED1. subst D1.
@@ -554,7 +607,7 @@ Proof.
     assert (Ef : sT (meet_float p q) p = typ_Float).
     { unfold meet_float. cbn. destruct (Atom.eq_dec p p) as [_|C]; [ reflexivity | contradiction ]. }
     rewrite Ef in Hp3. pose proof (teqD_Bool_inv _ _ Hp3) as C. discriminate C. }
-  destruct Ep as (p' & Ep). exists p'.
+  destruct Ep as (p' & Ep). exists p', (lack_both D n2 l (apR sp R1') (apR sp R2')).
   change (apT sp (typ_Var p)) with (sT sp p). rewrite Ep.
   rewrite Ep in Hp3. pose proof (teqD_Bool_inv _ _ Hp3) as HS3. change (sT S3 p' = typ_Bool) in HS3.
   assert (Hcl : clash D (apT sp T) (apT sp T') = true).
@@ -568,7 +621,10 @@ Proof.
   assert (L1 : rlacksD D l (apR sp R1') = true) by exact (rlacksD_ap D D (sT sp) (sR sp) l R1' Hrk (proj1 LR1 Habp)).
   assert (L2 : rlacksD D l (apR sp R2') = true)
     by exact (rlacksD_ap D D (sT sp) (sR sp) l R2' Hrk (rw_found_lacks _ _ _ _ _ _ _ _ _ _ _ Sg Er Hraw LR2 Habq)).
-  unfold absent_clash. rewrite Hcl, Hsat, L1, L2. reflexivity.
+  unfold absent_clash. cbv zeta. rewrite Hcl, Hsat. unfold lack_both.
+  rewrite (lack_tail_mono _ n2 l _ l _ (lack_tail_mono D n2 l _ l _ L1)),
+    (lack_tail_mono _ n2 l _ l _ (lack_tail_mono D n2 l _ l _ L2)).
+  reflexivity.
 Qed.
 
 End Arm.

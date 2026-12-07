@@ -67,11 +67,11 @@ Proof.
   all: try (cbn [head_code Nat.eqb negb] in H; discriminate H).
 Qed.
 
-Lemma absent_clash_tD_none : forall D l P T T' R1 R2 p,
-  absent_clash D l P T T' R1 R2 = Some p -> forall g n, unify_tD g D T T' n = None.
+Lemma absent_clash_tD_none : forall D m l P T T' R1 R2 p,
+  absent_clash D m l P T T' R1 R2 = Some p -> forall g n, unify_tD g D T T' n = None.
 Proof.
-  intros D l P T T' R1 R2 p H g n. unfold absent_clash in H.
-  destruct P; try discriminate H.
+  intros D m l P T T' R1 R2 p H g n. unfold absent_clash in H.
+  destruct P; try discriminate H. cbv zeta in H.
   destruct (clash D T T') eqn:Ec; [ | discriminate H ].
   exact (clash_unify_tD D T T' Ec g D n eq_refl).
 Qed.
@@ -81,8 +81,8 @@ Qed.
 Ltac mono_run IHt IHr :=
   repeat (
     match goal with
-    | E : absent_clash ?D _ _ ?T ?T' _ _ = Some _ |- context [unify_tD ?g ?D ?T ?T' ?n] =>
-        rewrite (absent_clash_tD_none _ _ _ _ _ _ _ _ E g n);
+    | E : absent_clash ?D _ _ _ ?T ?T' _ _ = Some _ |- context [unify_tD ?g ?D ?T ?T' ?n] =>
+        rewrite (absent_clash_tD_none _ _ _ _ _ _ _ _ _ E g n);
         cbv iota beta
     | H : context [match ?x with _ => _ end] |- _ =>
         let E := fresh "E" in

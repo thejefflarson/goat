@@ -1165,19 +1165,20 @@ Proof.
   destruct (Atom.eq_dec p p) as [_|N]; [ reflexivity | congruence ].
 Qed.
 
-Lemma absent_clash_inv : forall D l P T T' R1 R2 p,
-  absent_clash D l P T T' R1 R2 = Some p ->
-  P = typ_Var p /\ sat_b D (D p) typ_Bool = true /\
-  rlacksD D l R1 = true /\ rlacksD D l R2 = true.
+Lemma absent_clash_inv : forall D n l P T T' R1 R2 p D1,
+  absent_clash D n l P T T' R1 R2 = Some (p, D1) ->
+  P = typ_Var p /\ sat_b D (D p) typ_Bool = true /\ D1 = lack_both D n l R1 R2 /\
+  rlacksD D1 l R1 = true /\ rlacksD D1 l R2 = true.
 Proof.
-  intros D l P T T' R1 R2 p H. unfold absent_clash in H.
-  destruct P as [| | | | | | | q | | | ]; try discriminate H.
-  destruct (clash D T T' && sat_b D (D q) typ_Bool && rlacksD D l R1 && rlacksD D l R2) eqn:E;
+  intros D n l P T T' R1 R2 p D1 H. unfold absent_clash in H.
+  destruct P as [| | | | | | | q | | | ]; try discriminate H. cbv zeta in H.
+  destruct (clash D T T' && sat_b D (D q) typ_Bool && rlacksD (lack_both D n l R1 R2) l R1
+            && rlacksD (lack_both D n l R1 R2) l R2) eqn:E;
     [ | discriminate H ].
-  injection H as <-.
+  injection H as <- <-.
   apply Bool.andb_true_iff in E as [E Hr2]. apply Bool.andb_true_iff in E as [E Hr1].
   apply Bool.andb_true_iff in E as [_ Hs].
-  exact (conj eq_refl (conj Hs (conj Hr1 Hr2))).
+  exact (conj eq_refl (conj Hs (conj eq_refl (conj Hr1 Hr2)))).
 Qed.
 
 Lemma reqD_drop_abs : forall D l T C, rlacksD D l C = true ->
@@ -1428,6 +1429,15 @@ Proof.
   exact (conj Hd (conj OkS_id (conj Hd' (conj (le_n n) (conj Hkr Hkr))))).
 Qed.
 
+Lemma lack_both_good : forall D n l R1 R2, DOk D n -> Good D n sid (lack_both D n l R1 R2) n.
+Proof.
+  intros D n l R1 R2 Hd. pose proof (lack_tail_good D n l R1 Hd) as G1.
+  exact (Good_lift _ _ _ _ _ _ _ G1 (lack_tail_good _ n l R2 (Good_DOk _ _ _ _ _ G1))).
+Qed.
+
+Lemma lack_both_sort : forall D n l R1 R2 a, lack_both D n l R1 R2 a = D a.
+Proof. intros D n l R1 R2 a. unfold lack_both. rewrite !lack_tail_sort. reflexivity. Qed.
+
 Lemma unify_tD_sound : forall f,
   (forall D T1 T2 n s D' n', unify_tD f D T1 T2 n = Some (s, D', n') -> DOk D n ->
      EvT T1 -> EvT T2 ->
@@ -1527,12 +1537,12 @@ Proof.
                | Some (sp, D1, n2) =>
                    match unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 with
                    | None =>
-                       match absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
+                       match absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
                                (apR sp (apR s0 R1')) (apR sp R2') with
                        | None => None
-                       | Some p =>
-                           match unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
-                                   (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 with
+                       | Some (p, D1') =>
+                           match unify_rD f D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
+                                   (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 with
                            | None => None
                            | Some (s2, D3, n4) =>
                                Some (scomp s2 (scomp (bool_sub (p :: nil)) (scomp sp s0)), D3, n4)
@@ -1607,39 +1617,47 @@ Proof.
                      (rlacksD_bool_sub _ _ _ _ Hlk))) ].
       destruct (unify_tD f D0 (apT s0 P) P' n1) as [[[sp D1] n2]|] eqn:Eu0; [|discriminate].
       destruct (unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2) as [[[s1 D2] n3]|] eqn:Eu1.
-      2: { destruct (absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
-                       (apR sp (apR s0 R1'')) (apR sp R2'')) as [p|] eqn:Eac; [ | discriminate Hg ].
-           destruct (unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1''))))
-                       (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2''))) n2)
+      2: { destruct (absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
+                       (apR sp (apR s0 R1'')) (apR sp R2'')) as [[p D1']|] eqn:Eac; [ | discriminate Hg ].
+           destruct (unify_rD f D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1''))))
+                       (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2''))) n2)
              as [[[s2 D3] n4]|] eqn:Eu2; [ | discriminate Hg ].
            inversion Hg; subst; clear Hg.
-           destruct (absent_clash_inv _ _ _ _ _ _ _ _ Eac) as (EP & Hsat & Hl1 & Hl2).
+           destruct (absent_clash_inv _ _ _ _ _ _ _ _ _ _ Eac) as (EP & Hsat & ED1' & Hl1 & Hl2).
            destruct (row_head_sound _ _ _ _ _ Eh Hg1) as (HP & HT & HR1' & Hhd).
            destruct (rewrite_row_sound _ _ _ _ _ _ _ _ _ _ _ Erw Hg2) as (Hs0 & HP' & HT' & HR2' & Hrw & Hg0).
            pose proof (GoodU_Good _ _ _ _ _ HD Hg0) as G0.
            destruct (IHt _ _ _ _ _ _ _ Eu0 (Good_DOk _ _ _ _ _ G0) (EvT_ap s0 P Hs0 HP) HP') as (Hsp & Htp & Hgp).
            pose proof (GoodU_Good _ _ _ _ _ (Good_DOk _ _ _ _ _ G0) Hgp) as Gp.
+           pose proof (lack_both_good D1 n2 l (apR sp (apR s0 R1'')) (apR sp R2'') (Good_DOk _ _ _ _ _ Gp)) as GL.
+           rewrite <- ED1' in GL.
+           assert (HD1' : DOk D1' n2) by exact (Good_DOk _ _ _ _ _ GL).
+           assert (Htp' : teqD D1' (apT sp (apT s0 P)) (apT sp P')).
+           { pose proof (lift_teqD _ _ _ _ _ _ _ GL Htp) as H0. rewrite !apT_id in H0. exact H0. }
            assert (Hevp : ev p).
            { apply ev_var_T. rewrite <- EP. exact (EvT_ap sp _ Hsp (EvT_ap s0 P Hs0 HP)). }
-           assert (Hf : forallb (fun q => sat_b D1 (D1 q) typ_Bool) (p :: nil) = true)
-             by (cbn [forallb]; rewrite Hsat; reflexivity).
-           destruct (bool_sub_ok D1 (p :: nil) (fun q Hq => ltac:(destruct Hq as [<-|[]]; exact Hevp)) Hf)
+           assert (Hf : forallb (fun q => sat_b D1' (D1' q) typ_Bool) (p :: nil) = true)
+             by (cbn [forallb];
+                 assert (Eq : sat_b D1' (D1' p) typ_Bool = sat_b D1 (D1 p) typ_Bool)
+                   by (rewrite ED1', lack_both_sort; reflexivity);
+                 rewrite Eq, Hsat; reflexivity).
+           destruct (bool_sub_ok D1' (p :: nil) (fun q Hq => ltac:(destruct Hq as [<-|[]]; exact Hevp)) Hf)
              as (Hsb & Hkb & Hrb).
-           pose proof (Good_unify D1 n2 (bool_sub (p :: nil)) n2 Hsb Hkb (le_n n2) (Good_DOk _ _ _ _ _ Gp)) as Gb.
-           assert (Hgb : GoodU D1 n2 (bool_sub (p :: nil)) D1 n2)
-             by exact (GoodU_same D1 n2 _ n2 Hsb Hkb (le_n n2)).
+           pose proof (Good_unify D1' n2 (bool_sub (p :: nil)) n2 Hsb Hkb (le_n n2) HD1') as Gb.
+           assert (Hgb : GoodU D1 n2 (bool_sub (p :: nil)) D1' n2)
+             by (split; [ exact (le_n n2) | intros _; exact (Good_lift _ _ _ _ _ _ _ GL Gb) ]).
            assert (HR1x : EvR (apR sp (apR s0 R1''))) by exact (EvR_ap sp _ Hsp (EvR_ap s0 R1'' Hs0 HR1')).
            assert (HR2x : EvR (apR sp R2'')) by exact (EvR_ap sp _ Hsp HR2').
-           destruct (IHr _ _ _ _ _ _ _ Eu2 (Good_DOk _ _ _ _ _ Gp)
+           destruct (IHr _ _ _ _ _ _ _ Eu2 HD1'
                        (EvR_nfR _ _ (EvR_ap _ _ Hsb HR1x)) (EvR_nfR _ _ (EvR_ap _ _ Hsb HR2x)))
              as (Hs2 & Hr2' & Hg2').
-           pose proof (GoodU_Good _ _ _ _ _ (Good_DOk _ _ _ _ _ Gp) Hg2') as G2.
+           pose proof (GoodU_Good _ _ _ _ _ HD1' Hg2') as G2.
            pose proof (req_via_nfD _ _ _ _ _ (Good_rkres _ _ _ _ _ G2) Hr2') as Hr2.
            split; [ apply OkS_comp; [ exact Hs2 | apply OkS_comp; [ exact Hsb | apply OkS_comp; auto ] ] | ].
            split; [ | exact (GoodU_comp _ _ _ _ _ _ _ _
                        (GoodU_comp _ _ _ _ _ _ _ _ (GoodU_comp _ _ _ _ _ _ _ _ Hg0 Hgp) Hgb) Hg2') ].
            exact (row_step_reqD_abs s0 sp (bool_sub (p :: nil)) s2 R1' R2' _ _ _ _ _ _ _ _ _ _ _ _ Gb G2
-                    Hhd Hrw EP (bool_sub_one p) Htp Hl1 Hl2 Hr2). }
+                    Hhd Hrw EP (bool_sub_one p) Htp' Hl1 Hl2 Hr2). }
       destruct (unify_rD f D2 (nfR D2 (apR s1 (apR sp (apR s0 R1'')))) (nfR D2 (apR s1 (apR sp R2''))) n3)
         as [[[s2 D3] n4]|] eqn:Eu2; [|discriminate].
       inversion Hg; subst; clear Hg.

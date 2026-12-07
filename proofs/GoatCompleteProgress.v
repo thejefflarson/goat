@@ -1912,10 +1912,10 @@ Proof.
   - intros R1 R2. exact (RenInj_comp s2 s1 A Q R1 (RenInj_sub s2 A' Q' _ _ R2 H1 H2)).
 Qed.
 
-Lemma absent_clash_var : forall D l P T T' R R' p, absent_clash D l P T T' R R' = Some p -> P = typ_Var p.
+Lemma absent_clash_var : forall D m l P T T' R R' p D', absent_clash D m l P T T' R R' = Some (p, D') ->
+  P = typ_Var p.
 Proof.
-  intros D l P T T' R R' p H. unfold absent_clash in H. destruct P; try discriminate H.
-  destruct (clash D T T' && sat_b D (D a) typ_Bool && rlacksD D l R && rlacksD D l R'); [ injection H as <-; reflexivity | discriminate H ].
+  intros D m l P T T' R R' p D' H. destruct (absent_clash_inv _ _ _ _ _ _ _ _ _ _ H) as (E & _). exact E.
 Qed.
 
 Definition Ctx (f : nat) (D : denv) (R1 R2 : row) (n : nat) (l : label) (P T : typ) (R1' : row)
@@ -2006,17 +2006,17 @@ Proof.
   exact (Prog_ext _ _ _ _ _ _ (fun x => eq_refl) (fun q => eq_refl) Pf).
 Qed.
 
-Lemma ac_F : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p s2 D3 n4,
+Lemma ac_F : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p D1' s2 D3 n4,
   Ctx f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 ->
   s0 = sid -> n1 = n ->
   ftv_typ P' [<=] ftv_row R2 -> frv_typ P' [<=] frv_row R2 ->
   ftv_row R2' [<=] ftv_row (apR s0 R2) -> frv_row R2' [<=] frv_row (apR s0 R2) ->
-  absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T') (apR sp (apR s0 R1')) (apR sp R2') = Some p ->
-  unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
-    (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 = Some (s2, D3, n4) ->
+  absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T') (apR sp (apR s0 R1')) (apR sp R2') = Some (p, D1') ->
+  unify_rD f D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
+    (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 = Some (s2, D3, n4) ->
   Prog n n4 (scomp s2 (scomp (bool_sub (p :: nil)) (scomp sp s0))) (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2).
 Proof.
-  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p s2 D3 n4 Cx E0' En HP1 HP2 HR1 HR2 Eac E3.
+  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p D1' s2 D3 n4 Cx E0' En HP1 HP2 HR1 HR2 Eac E3.
   pose proof (ctx_facts _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx) as Fs. cbv zeta in Fs.
   destruct Fs as (OT & OQ & VT & VQ & G1 & G2 & G3 & G4 & G5 & G6 & G7 & G8 & EP & ET & ER1' & AP & AT & AR1' &
                   Ok0 & EP' & ET' & ER2' & Hd0 & Hl0 & Okp & Hd1 & Kp & _ & _).
@@ -2027,7 +2027,9 @@ Proof.
   pose proof (IT _ _ _ _ _ _ _ E1 Hd0 EP EP' AP AP') as Pp.
   assert (Pp' : Prog n n2 sp JT JQ)
     by (apply (Prog_widen _ _ _ _ _ _ _ Pp); [ unfold JT; fsetdec | unfold JQ; fsetdec | exact OT | exact OQ ]).
-  pose proof (absent_clash_var _ _ _ _ _ _ _ _ Eac) as Hp.
+  pose proof (absent_clash_var _ _ _ _ _ _ _ _ _ _ Eac) as Hp.
+  destruct (absent_clash_inv _ _ _ _ _ _ _ _ _ _ Eac) as (_ & _ & ED1' & _).
+  assert (Hd1' : DOk D1' n2) by (rewrite ED1'; exact (Good_DOk _ _ _ _ _ (lack_both_good _ _ l _ _ Hd1))).
   destruct (Base_apT _ _ _ _ _ P (proj1 Pp') G1 G2) as (_ & SP & _).
   assert (Hpi : p `in` imgT sp JT JQ) by (apply SP; rewrite Hp; cbn; fsetdec).
   destruct (OldS_img _ _ _ _ _ (proj1 Pp')) as [O1 O2].
@@ -2039,9 +2041,9 @@ Proof.
   rewrite !apR_comp in E3.
   destruct (Base_apR _ _ _ _ _ R1' (proj1 P01) G5 G6) as (AX1 & X11 & X12).
   destruct (Base_apR _ _ _ _ _ R2' (proj1 P01) ltac:(unfold JT; fsetdec) ltac:(unfold JQ; fsetdec)) as (AX2 & X21 & X22).
-  pose proof (IR _ _ _ _ _ _ _ E3 Hd1 (EvR_nfR _ _ (EvR_ap _ _ Ok01 ER1')) (EvR_nfR _ _ (EvR_ap _ _ Ok01 ER2'))
-                (proj2 (at_nf n2 D1) _ AX1) (proj2 (at_nf n2 D1) _ AX2)) as P2.
-  pose proof (proj2 (nf_ftv_sub D1)) as N1. pose proof (proj2 (nf_frv_sub D1)) as N2.
+  pose proof (IR _ _ _ _ _ _ _ E3 Hd1' (EvR_nfR _ _ (EvR_ap _ _ Ok01 ER1')) (EvR_nfR _ _ (EvR_ap _ _ Ok01 ER2'))
+                (proj2 (at_nf n2 D1') _ AX1) (proj2 (at_nf n2 D1') _ AX2)) as P2.
+  pose proof (proj2 (nf_ftv_sub D1')) as N1. pose proof (proj2 (nf_frv_sub D1')) as N2.
   pose proof (Prog_chain _ _ _ _ _ _ _ _ _ P01 P2
     ltac:(intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ apply X11; apply N1; exact Hy | apply X21; apply N1; exact Hy ])
     ltac:(intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ apply X12; apply N2; exact Hy | apply X22; apply N2; exact Hy ])) as Pf.
@@ -2119,10 +2121,10 @@ Proof.
     [ reflexivity | exact H | discriminate H | (change (typ_Var a = typ_Bool) in H; discriminate H) ].
 Qed.
 
-Lemma ac_bool_imp : forall f D X n s D' n' D1 l T T' R R' p, unify_tD f D X typ_Bool n = Some (s, D', n') ->
-  (forall q, X = typ_Var q -> old n q) -> absent_clash D1 l (apT s X) T T' R R' = Some p -> False.
+Lemma ac_bool_imp : forall f D X n s D' n' D1 m l T T' R R' p D1', unify_tD f D X typ_Bool n = Some (s, D', n') ->
+  (forall q, X = typ_Var q -> old n q) -> absent_clash D1 m l (apT s X) T T' R R' = Some (p, D1') -> False.
 Proof.
-  intros f D X n s D' n' D1 l T T' R R' p E Hq Eac. pose proof (absent_clash_var _ _ _ _ _ _ _ _ Eac) as Hp.
+  intros f D X n s D' n' D1 m l T T' R R' p D1' E Hq Eac. pose proof (absent_clash_var _ _ _ _ _ _ _ _ _ _ Eac) as Hp.
   destruct (pres_bool _ _ _ _ _ _ _ E) as [(-> & -> & _ & _)|(q & -> & Eb)]; [ discriminate Hp | ].
   assert (AB : atT n typ_Bool) by (split; intros y Hy; cbn in Hy; fsetdec).
   destruct (bind_propD_vc _ _ _ _ _ _ _ Eb (Hq q eq_refl) AB) as (_ & _ & _ & _ & Bt & _).
@@ -2245,15 +2247,15 @@ Proof.
   eapply Nat.le_trans; [ exact L3 | ]. eapply Nat.le_trans; [ exact C1 | exact Cp ].
 Qed.
 
-Lemma ac_E : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p,
+Lemma ac_E : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p D1',
   Ctx f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 -> s0 = sid -> P' = typ_Bool ->
-  absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T') (apR sp (apR s0 R1')) (apR sp R2') = Some p -> False.
+  absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T') (apR sp (apR s0 R1')) (apR sp R2') = Some (p, D1') -> False.
 Proof.
-  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p Cx E0' EP'' Eac.
+  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p D1' Cx E0' EP'' Eac.
   pose proof (ctx_facts _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx) as Fs. cbv zeta in Fs.
   destruct Fs as (OT & OQ & _ & _ & G1 & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Hl0 & _).
   destruct Cx as (_ & _ & _ & _ & _ & _ & _ & _ & _ & E1). subst s0 P'. rewrite apT_id in E1, Eac.
-  apply (ac_bool_imp _ _ _ _ _ _ _ _ _ _ _ _ _ _ E1 (fun q Hq => old_le n n1 q Hl0 (OT q ltac:(apply G1; rewrite Hq; cbn; fsetdec))) Eac).
+  apply (ac_bool_imp _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ E1 (fun q Hq => old_le n n1 q Hl0 (OT q ltac:(apply G1; rewrite Hq; cbn; fsetdec))) Eac).
 Qed.
 
 (* ---- the arms on a row rewritten onto its tail ---- *)
@@ -2435,18 +2437,18 @@ Proof.
   - intros E. exfalso. unfold nu in E. clear -E a1 a2 a3 a4. lia.
 Qed.
 
-Lemma ac_N : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p s2 D3 n4 r,
+Lemma ac_N : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p D1' s2 D3 n4 r,
   Ctx f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 ->
   row_tail R2 = Some r -> r `notin` side_av R1 ->
   s0 = sbR r (row_Maybe l (typ_Var (ea n)) (typ_Var (ea (S n))) (row_Var (ea (n + 2)))) ->
   P' = typ_Var (ea n) -> T' = typ_Var (ea (S n)) -> row_tail R2' = Some (ea (n + 2)) -> n1 = n + 3 ->
   ftv_row R2' [<=] ftv_row (apR s0 R2) -> frv_row R2' [<=] frv_row (apR s0 R2) ->
-  absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T') (apR sp (apR s0 R1')) (apR sp R2') = Some p ->
-  unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
-    (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 = Some (s2, D3, n4) ->
+  absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T') (apR sp (apR s0 R1')) (apR sp R2') = Some (p, D1') ->
+  unify_rD f D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
+    (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 = Some (s2, D3, n4) ->
   Prog n n4 (scomp s2 (scomp (bool_sub (p :: nil)) (scomp sp s0))) (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2).
 Proof.
-  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p s2 D3 n4 r Cx Et Hav E0' EP'' ET'' Et' En HR1 HR2 Eac E3.
+  intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 p D1' s2 D3 n4 r Cx Et Hav E0' EP'' ET'' Et' En HR1 HR2 Eac E3.
   pose proof (ctx_facts _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx) as Fs. cbv zeta in Fs.
   destruct Fs as (OT & OQ & VT & VQ & G1 & G2 & G3 & G4 & G5 & G6 & G7 & G8 & EP & ET & ER1' & AP & AT & AR1' &
                   Ok0 & EP' & ET' & ER2' & Hd0 & Hl0 & Okp & Hd1 & Kp & Ftl & _).
@@ -2487,7 +2489,9 @@ Proof.
     - intros Hi. exact (old_fresh n (n + 2) ltac:(lia) (OQ _ (G2 _ Hi))). }
   assert (Hne : ea n <> ea (S n)) by (intros E; apply ea_inj in E; lia).
   pose proof (pcall_fix l (ea n) (ea (S n)) (ea (n + 2)) f D0 (apT s0 P) (n + 3) sp D1 n2 E1 Gp Hne Oa1 Op1 AXp) as Fa.
-  pose proof (absent_clash_var _ _ _ _ _ _ _ _ Eac) as Hp.
+  pose proof (absent_clash_var _ _ _ _ _ _ _ _ _ _ Eac) as Hp.
+  destruct (absent_clash_inv _ _ _ _ _ _ _ _ _ _ Eac) as (_ & _ & ED1' & _).
+  assert (Hd1' : DOk D1' n2) by (rewrite ED1'; exact (Good_DOk _ _ _ _ _ (lack_both_good _ _ l _ _ Hd1))).
   destruct (Base_apT _ _ _ _ _ (apT s0 P) Bp SXp1 SXp2) as (_ & SP1 & _).
   assert (Hpi : p `in` imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
                                 (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)))
@@ -2523,13 +2527,13 @@ Proof.
   assert (HR22 : frv_row R2' [<=] imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)).
   { intros y Hy. apply HR2 in Hy. apply (proj2 (img_apR s0 R2)) in Hy. exact (proj2 (img_mono s0 _ _ _ _ G7 G8) y Hy). }
   destruct (Base_apR3 _ _ _ _ _ _ _ _ _ R2' B0 Bp B1 HR21 HR22) as (AX2 & X21 & X22).
-  pose proof (proj2 (nf_ftv_sub D1)) as N1. pose proof (proj2 (nf_frv_sub D1)) as N2.
-  assert (EX1 : EvR (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1')))))
+  pose proof (proj2 (nf_ftv_sub D1')) as N1. pose proof (proj2 (nf_frv_sub D1')) as N2.
+  assert (EX1 : EvR (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1')))))
     by exact (EvR_nfR _ _ (EvR_ap _ _ Okb (EvR_ap _ _ Okp (EvR_ap _ _ Ok0 ER1')))).
-  assert (EX2 : EvR (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2')))) by exact (EvR_nfR _ _ (EvR_ap _ _ Okb (EvR_ap _ _ Okp ER2'))).
-  pose proof (IR _ _ _ _ _ _ _ E3 Hd1 EX1 EX2 (proj2 (at_nf n2 D1) _ AX1) (proj2 (at_nf n2 D1) _ AX2)) as P2.
-  assert (Ht : row_tail (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1')))) <>
-               row_tail (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2')))).
+  assert (EX2 : EvR (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2')))) by exact (EvR_nfR _ _ (EvR_ap _ _ Okb (EvR_ap _ _ Okp ER2'))).
+  pose proof (IR _ _ _ _ _ _ _ E3 Hd1' EX1 EX2 (proj2 (at_nf n2 D1') _ AX1) (proj2 (at_nf n2 D1') _ AX2)) as P2.
+  assert (Ht : row_tail (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1')))) <>
+               row_tail (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2')))).
   { rewrite !nfR_tail, (apR_comp (bool_sub (p :: nil)) sp (apR s0 R1')), (apR_comp (bool_sub (p :: nil)) sp R2').
     apply (ne_tail (n + 3) n2 (scomp (bool_sub (p :: nil)) sp) _ R2' (ea (n + 2))
              (RowRD_comp _ _ _ _ _ Hlp (le_n n2) RRp (RowRD_id n2 _ (bool_sub_R _))) Et' ltac:(apply old_ea; lia)).
@@ -2537,15 +2541,15 @@ Proof.
     - assert (Ot : old n t) by (apply OQ; apply G6; exact (row_tail_frv R1' t Ht0)).
       split; [ intros ->; exact (old_fresh n (n + 2) ltac:(lia) Ot) | exact (old_le n (n + 3) t ltac:(lia) Ot) ].
     - intros t' Et1 ->. apply Hav. unfold side_av. rewrite <- Ftl, Et1. fsetdec. }
-  pose proof (rest_strict _ _ _ _ _ _ _ _ E3 Hd1 EX1 EX2 Ht (proj2 P2)) as Lt.
+  pose proof (rest_strict _ _ _ _ _ _ _ _ E3 Hd1' EX1 EX2 Ht (proj2 P2)) as Lt.
   destruct (OldS_img _ _ _ _ _ B1) as [O3T O3Q].
-  assert (W1 : ftv_row (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1')))) `union` ftv_row (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2'))) [<=]
+  assert (W1 : ftv_row (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1')))) `union` ftv_row (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) [<=]
                imgT (bool_sub (p :: nil)) (imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
                                (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)))
                        (imgR sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
                                (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))))
     by (intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ apply X11; apply N1; exact Hy | apply X21; apply N1; exact Hy ]).
-  assert (W2 : frv_row (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1')))) `union` frv_row (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2'))) [<=]
+  assert (W2 : frv_row (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1')))) `union` frv_row (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) [<=]
                imgR (bool_sub (p :: nil)) (imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
                                (imgR s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)))
                        (imgR sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
@@ -2823,12 +2827,12 @@ Lemma arm_gen : forall f, PT f -> PR f -> forall D R1 R2 n s D' n',
            | Some (sp, D1, n2) =>
                match unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 with
                | None =>
-                   match absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
+                   match absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
                            (apR sp (apR s0 R1')) (apR sp R2') with
                    | None => None
-                   | Some p =>
-                       match unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
-                               (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 with
+                   | Some (p, D1') =>
+                       match unify_rD f D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
+                               (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 with
                        | None => None
                        | Some (s2, D3, n4) =>
                            Some (scomp s2 (scomp (bool_sub (p :: nil)) (scomp sp s0)), D3, n4)
@@ -2872,18 +2876,18 @@ Proof.
         -- exact (ok_E _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx Es En EP ET HR1 HR2 E2 E3).
         -- exact (ok_L _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx Eaf Et Lk Es EP ET Et' Hl En HR1 HR2 E2 E3).
         -- exact (ok_N _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx Et Hav Es EP ET Et' En HR1 HR2 E2 E3).
-      * destruct (absent_clash D1 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T') (apR sp (apR s0 R1')) (apR sp R2'))
-          as [p|] eqn:Eac; [ | discriminate E ].
-        destruct (unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
-                    (nfR D1 (apR (bool_sub (p :: nil)) (apR sp R2'))) n2) as [[[s2 D3] n4]|] eqn:E3; [ | discriminate E ].
+      * destruct (absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T') (apR sp (apR s0 R1')) (apR sp R2'))
+          as [[p D1']|] eqn:Eac; [ | discriminate E ].
+        destruct (unify_rD f D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
+                    (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) n2) as [[[s2 D3] n4]|] eqn:E3; [ | discriminate E ].
         injection E as <- <- <-.
         destruct Cs as [(Es & _ & En & P1 & P2 & T1 & T2)|[(Es & _ & En & EP & ET)|[(r & Et & Lk & Es & EP & ET & Et' & Hl & En)|(r & Et & Hav & Es & EP & ET & Et' & En)]]].
-        -- exact (ac_F _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx Es En P1 P2 HR1 HR2 Eac E3).
-        -- exfalso. exact (ac_E _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx Es EP Eac).
-        -- exfalso. subst P'. refine (ac_bool_imp _ _ _ _ _ _ _ _ _ _ _ _ _ _ E1 _ Eac).
+        -- exact (ac_F _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx Es En P1 P2 HR1 HR2 Eac E3).
+        -- exfalso. exact (ac_E _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx Es EP Eac).
+        -- exfalso. subst P'. refine (ac_bool_imp _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ E1 _ Eac).
            intros q Eq. rewrite Es in Eq. pose proof (proj2 (apT_sbR_shape _ _ P) q Eq) as ->.
            subst n1. apply (old_le n); [ lia | ]. apply (proj1 AR1). apply F1. cbn. clear. fsetdec.
-        -- exact (ac_N _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx Et Hav Es EP ET Et' En HR1 HR2 Eac E3).
+        -- exact (ac_N _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx Et Hav Es EP ET Et' En HR1 HR2 Eac E3).
     + destruct (absent_forced D n P l R1') as [[p D1]|] eqn:Ef; [ | discriminate E ].
       destruct (absent_forced_inv D n P l R1' p D1 Ef) as (-> & _ & -> & _).
       destruct (unify_rD f (lack_tail D n l R1') (nfR (lack_tail D n l R1') (apR (bool_sub (p :: nil)) R1'))
