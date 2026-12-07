@@ -206,6 +206,7 @@ GoatCompleteRechoose.v
 GoatCompletePeel.v
 GoatCompleteMeasure.v
 GoatCompleteArm2E.v
+GoatCompleteAcE.v
 GoatCompleteAfE.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
