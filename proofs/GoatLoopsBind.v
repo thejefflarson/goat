@@ -74,14 +74,14 @@ Qed.
 (* A type variable bound through the first route, a type it does not occur in. *)
 Lemma pkg_bind_propE_X : forall (D : denv) Sg a T n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
-  af DT Sg T -> na T = true -> ldT D Sg T -> EvT (typ_Var a) -> EvT T ->
+  af DT Sg T -> ldT D Sg T -> EvT (typ_Var a) -> EvT T ->
   (forall v, T <> typ_Var v) -> a `notin` ftv_typ T ->
   teqD DT (sT Sg a) (apT Sg T) ->
   exists s D' n' S2, bind_propD D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
     XT E DT Sd Sr D Sg n s D' S2 (typ_Var a) T.
 Proof.
-  intros D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna LT Hea HeT Hv Hocc Heq.
-  destruct (pkg_bind_propE DT D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna LT Hea HeT Hv Hocc Heq)
+  intros D Sg a T n Hd Hs Hk Ha HT AT PT FT LT Hea HeT Hv Hocc Heq.
+  destruct (pkg_bind_propE DT D Sg a T n Hd Hs Hk Ha HT AT PT FT LT Hea HeT Hv Hocc Heq)
     as (s & D' & n' & S2 & rho & Eb & Pk & Rr & _ & Ra & Es & (f & g & Lf & Lg) & FX).
   exists s, D', n', S2. refine (conj (bind_propD_of _ _ _ _ _ Eb) (conj Pk _)).
   intros ht hr PA G H1 H2 O1 O2. cbn [hsim] in H1. unfold Pos in O1. cbn [tok] in O1.

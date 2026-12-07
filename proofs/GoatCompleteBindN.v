@@ -551,7 +551,6 @@ Proof.
            | intros q Hq; exact (proj2 AT1 q (proj1 (nf_frv_sub D) T1 q Hq)) ]. }
   assert (PT2 : psA Sg T2) by exact (proj1 (psA_nf D Sg) T1 HT1 PT1).
   assert (FT2 : af DT Sg T2) by exact (proj1 (af_nf D Sg (proj2 Hk)) T1 HT1 PT1 FT1).
-  assert (Hna : na T2 = true) by exact (proj1 (na_nf D Sg ps Hps) T HT PT LT).
   assert (Hocc2 : a `notin` ftv_typ T2)
     by exact (proj1 (nf_noa D Sg a ps (proj1 Hne) (proj2 Hne) Hps) T HT PT LT Hex (incl_refl _)).
   assert (Hv : forall v, T2 <> typ_Var v).
@@ -566,7 +565,7 @@ Proof.
     by (intros p Hp; apply (proj1 HeT); exact (occ_pres_ftv _ _ _ Hp)).
   destruct (bool_sub_ok D ps Hevps Hchk) as (Hs0 & _ & _).
   assert (HeT2 : EvT T2) by (apply EvT_nfT; apply EvT_ap; assumption).
-  destruct (pkg_bind_propE DT D Sg a T2 n Hd Hs Hk Ha HT2 AT2 PT2 FT2 Hna LT2 Hea HeT2 Hv Hocc2 Heq2)
+  destruct (pkg_bind_propE DT D Sg a T2 n Hd Hs Hk Ha HT2 AT2 PT2 FT2 LT2 Hea HeT2 Hv Hocc2 Heq2)
     as (s & D' & n' & S2 & rho & E & Pk & Rr & Rs & Ra & Es & LI & FX).
   assert (Hoc : occT a T = true).
   { unfold occT. apply AtomSetFacts.mem_iff in Hin. rewrite Hin. reflexivity. }
