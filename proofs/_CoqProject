@@ -208,6 +208,7 @@ GoatCompletePeel.v
 GoatCompleteMeasure.v
 GoatCompleteArm2E.v
 GoatCompleteAcE.v
+GoatCompleteVarLeaf.v
 GoatCompleteAfE.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v

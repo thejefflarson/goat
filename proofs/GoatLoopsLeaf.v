@@ -174,9 +174,9 @@ Proof.
     exists s D' n' S2, bind_propD D p X n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
       XT E DT Sd Sr D Sg n s D' S2 (typ_Var p) X).
   { intros p X HX Ap Ep Hpx.
-    destruct (pres_scalar D Sg n X HX) as (a1 & a2 & a3 & a4 & a5 & a6 & a7 & a8 & a9).
+    destruct (pres_scalar D Sg n X HX) as (a1 & a2 & a3 & a4 & _ & a6 & a7 & a8 & a9).
     assert (Op : old n p) by (apply (proj1 Ap); cbn; fsetdec).
-    exact (pkg_bind_propE_X E DT Sd Sr Hub D Sg p X n Hd Hs Hk Op a1 a2 a3 a4 a5 a6 Ep a7 a8 (a9 p) Hpx). }
+    exact (pkg_bind_propE_X E DT Sd Sr Hub D Sg p X n Hd Hs Hk Op a1 a2 a3 a4 a6 Ep a7 a8 (a9 p) Hpx). }
   destruct SP as [-> | [-> | (p & ->)]]; destruct SP' as [-> | [-> | (q & ->)]];
     try (exfalso; cbn in Heq; first [ pose proof (teqD_Unit_inv _ _ Heq) as C | pose proof (teqD_Bool_inv _ _ Heq) as C ];
          discriminate C).

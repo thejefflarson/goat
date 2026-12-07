@@ -397,16 +397,16 @@ with frld (D1 : denv) (S : sub) (k : sort) (R : row) {struct R} : Prop :=
 Lemma sat_ren_aux : forall (D2 D1 : denv) Sg ren k,
   (forall T,
      (pf T -> fld D1 Sg k T ->
-        (forall x, x `in` ftv_fld T -> (exists y, sT ren x = typ_Var y /\ finer (D2 y) k) \/ sT ren x = typ_Float) ->
-        (forall q, q `in` frv_fld T -> exists q', sR ren q = row_Var q' /\ finer (rk_sort (drk D2 q')) k) ->
+        (forall x, x `in` ftv_live T -> (exists y, sT ren x = typ_Var y /\ finer (D2 y) k) \/ sT ren x = typ_Float) ->
+        (forall q, q `in` frv_live T -> exists q', sR ren q = row_Var q' /\ finer (rk_sort (drk D2 q')) k) ->
         sat D1 k (apT Sg T) -> sat D2 k (apT ren T)) /\
      (k = k_Eq -> forall w j, spn w j T -> pf T -> fld D1 Sg k T ->
-        (forall x, x `in` ftv_fld T -> (exists y, sT ren x = typ_Var y /\ finer (D2 y) k) \/ sT ren x = typ_Float) ->
-        (forall q, q `in` frv_fld T -> exists q', sR ren q = row_Var q' /\ finer (rk_sort (drk D2 q')) k) ->
+        (forall x, x `in` ftv_live T -> (exists y, sT ren x = typ_Var y /\ finer (D2 y) k) \/ sT ren x = typ_Float) ->
+        (forall q, q `in` frv_live T -> exists q', sR ren q = row_Var q' /\ finer (rk_sort (drk D2 q')) k) ->
         spine_sat D1 w j (apT Sg T) -> spine_sat D2 w j (apT ren T))) /\
   (forall R, prf R -> frld D1 Sg k R ->
-     (forall x, x `in` ftv_fld_row R -> (exists y, sT ren x = typ_Var y /\ finer (D2 y) k) \/ sT ren x = typ_Float) ->
-     (forall q, q `in` frv_fld_row R -> exists q', sR ren q = row_Var q' /\ finer (rk_sort (drk D2 q')) k) ->
+     (forall x, x `in` ftv_live_row R -> (exists y, sT ren x = typ_Var y /\ finer (D2 y) k) \/ sT ren x = typ_Float) ->
+     (forall q, q `in` frv_live_row R -> exists q', sR ren q = row_Var q' /\ finer (rk_sort (drk D2 q')) k) ->
      rsat D1 k (apR Sg R) -> rsat D2 k (apR ren R)).
 Proof.
   intros D2 D1 Sg ren k. unfold apT, apR. apply typ_row_mutind.
@@ -447,14 +447,33 @@ Proof.
         [ intros x Hx; apply Hv; simpl; fsetdec | intros q Hx; apply Hq; simpl; fsetdec ].
     + apply IHR; [ exact HpR | exact HfR | | | exact HsR ];
         [ intros x Hx; apply Hv; simpl; fsetdec | intros q Hx; apply Hq; simpl; fsetdec ].
-  - intros l P IHP T IHT R IHR Hpf Hfld Hv Hq Hs. simpl in Hpf, Hfld, Hs |- *.
+  - intros l P IHP T IHT R IHR Hpf Hfld Hv Hq Hs. simpl in Hpf, Hfld, Hs, Hv, Hq |- *.
     destruct Hpf as [HpP [HpT HpR]]. destruct Hfld as [HeP [HfT HfR]].
-    destruct Hs as [HsP HsR]. split.
-    + right. apply (proj1 IHT); [ exact HpT | exact HfT | | | ];
-        [ intros x Hx; apply Hv; simpl; fsetdec | intros q Hx; apply Hq; simpl; fsetdec | ].
-      destruct HsP as [E|HsT]; [ exact (HeP E) | exact HsT ].
-    + apply IHR; [ exact HpR | exact HfR | | | exact HsR ];
-        [ intros x Hx; apply Hv; simpl; fsetdec | intros q Hx; apply Hq; simpl; fsetdec ].
+    destruct Hs as [HsP HsR].
+    revert Hv Hq. destruct (is_abs P) eqn:Ea; intros Hv Hq.
+    + split.
+      * left. rewrite (is_abs_is_Bool P Ea). reflexivity.
+      * apply IHR; [ exact HpR | exact HfR | exact Hv | exact Hq | exact HsR ].
+    + split.
+      * right. apply (proj1 IHT); [ exact HpT | exact HfT | | | ];
+          [ intros x Hx; apply Hv; fsetdec | intros q Hx; apply Hq; fsetdec | ].
+        destruct HsP as [E|HsT]; [ exact (HeP E) | exact HsT ].
+      * apply IHR; [ exact HpR | exact HfR | | | exact HsR ];
+          [ intros x Hx; apply Hv; fsetdec | intros q Hx; apply Hq; fsetdec ].
+Qed.
+
+Lemma sat_ren_live : forall (D2 D1 : denv) Sg ren k,
+  (forall T, pf T -> fld D1 Sg k T ->
+     (forall x, x `in` ftv_live T -> (exists y, sT ren x = typ_Var y /\ finer (D2 y) k) \/ sT ren x = typ_Float) ->
+     (forall q, q `in` frv_live T -> exists q', sR ren q = row_Var q' /\ finer (rk_sort (drk D2 q')) k) ->
+     sat D1 k (apT Sg T) -> sat D2 k (apT ren T)) /\
+  (forall R, prf R -> frld D1 Sg k R ->
+     (forall x, x `in` ftv_live_row R -> (exists y, sT ren x = typ_Var y /\ finer (D2 y) k) \/ sT ren x = typ_Float) ->
+     (forall q, q `in` frv_live_row R -> exists q', sR ren q = row_Var q' /\ finer (rk_sort (drk D2 q')) k) ->
+     rsat D1 k (apR Sg R) -> rsat D2 k (apR ren R)).
+Proof.
+  intros D2 D1 Sg ren k. destruct (sat_ren_aux D2 D1 Sg ren k) as [Ht Hr].
+  split; [ intros T; exact (proj1 (Ht T)) | exact Hr ].
 Qed.
 
 Lemma sat_ren_mut : forall (D2 D1 : denv) Sg ren k,
@@ -467,8 +486,13 @@ Lemma sat_ren_mut : forall (D2 D1 : denv) Sg ren k,
      (forall q, q `in` frv_fld_row R -> exists q', sR ren q = row_Var q' /\ finer (rk_sort (drk D2 q')) k) ->
      rsat D1 k (apR Sg R) -> rsat D2 k (apR ren R)).
 Proof.
-  intros D2 D1 Sg ren k. destruct (sat_ren_aux D2 D1 Sg ren k) as [Ht Hr].
-  split; [ intros T; exact (proj1 (Ht T)) | exact Hr ].
+  intros D2 D1 Sg ren k. destruct (sat_ren_live D2 D1 Sg ren k) as [Ht Hr]. split.
+  - intros T HT HF Hv Hq. apply (Ht T HT HF).
+    + intros x Hx. exact (Hv x (proj1 (proj1 live_fld_mut T) x Hx)).
+    + intros q Hq'. exact (Hq q (proj2 (proj1 live_fld_mut T) q Hq')).
+  - intros R HR HF Hv Hq. apply (Hr R HR HF).
+    + intros x Hx. exact (Hv x (proj1 (proj2 live_fld_mut R) x Hx)).
+    + intros q Hq'. exact (Hq q (proj2 (proj2 live_fld_mut R) q Hq')).
 Qed.
 
 (* ---- the sort reaches the variables of a type that satisfies it ---- *)
@@ -620,46 +644,45 @@ Section PropX.
 
 Variable bx : bool.
 
-Theorem bind_prop0_sorted_complete : forall (D D1 : denv) Sg a T n,
+Theorem bind_prop0_sorted_completeL : forall (D D1 : denv) Sg a T n,
   DOk D n -> KR D D1 Sg -> old n a -> a `notin` ftv_typ T ->
   (forall b, b `in` ftv_typ T -> old n b) -> (forall q, q `in` frv_typ T -> old n q) ->
   (forall q, q `in` frv_typ T -> cmpb (rk_sort (drk D q)) (D a)) ->
-  pf T -> lcb 0 T = true -> na T = true -> fld D1 Sg (D a) T -> teqX bx D1 (sT Sg a) (apT Sg T) ->
+  pf T -> lcb 0 T = true -> fld D1 Sg (D a) T -> teqX bx D1 (sT Sg a) (apT Sg T) ->
   exists s D' n' S2, bind_prop0 D a T n = Some (s, D', n') /\ KR D' D1 S2 /\
     n <= n' /\ DOk D' n' /\
     (forall x, old n x -> teqX bx D1 (sT Sg x) (apT S2 (sT s x))) /\
     (forall r, old n r -> sR Sg r = apR S2 (sR s r)) /\ Img Sg S2 /\ Cov Sg S2.
 Proof.
-  intros D D1 Sg a T n Hd HK Ha Hna Hot Hoq Hcq Hpf Hlc Hna0 Hfld Heq.
+  intros D D1 Sg a T n Hd HK Ha Hna Hot Hoq Hcq Hpf Hlc Hfld Heq.
   assert (Hsa : sat D1 (D a) (apT Sg T)).
   { apply (sat_teqX bx D1 (D a) (sT Sg a) (apT Sg T) Heq). exact (proj1 HK a). }
   destruct (sat_reach_mut D1 Sg (D a)) as [Hrt _].
   destruct (Hrt T Hpf Hfld Hsa) as [Hreach_t Hreach_r].
-  assert (Holdl : forall b, In b (AtomSetImpl.elements (ftv_fld T)) -> old n b)
-    by (intros b Hb; apply Hot; apply ftv_fld_sub; apply in_elts; exact Hb).
-  assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_fld T)) -> old n q)
-    by (intros q Hq; apply Hoq; apply frv_fld_sub; apply in_elts; exact Hq).
-  assert (Hnl : ~ In a (AtomSetImpl.elements (ftv_fld T))) by (intros H; apply Hna; apply ftv_fld_sub; apply in_elts; exact H).
+  assert (Holdl : forall b, In b (AtomSetImpl.elements (ftv_live T)) -> old n b)
+    by (intros b Hb; apply Hot; apply ftv_live_sub; apply in_elts; exact Hb).
+  assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_live T)) -> old n q)
+    by (intros q Hq; apply Hoq; apply frv_live_sub; apply in_elts; exact Hq).
+  assert (Hnl : ~ In a (AtomSetImpl.elements (ftv_live T))) by (intros H; apply Hna; apply ftv_live_sub; apply in_elts; exact H).
   assert (Hocc : occT a T = false).
   { unfold occT. apply Bool.orb_false_iff. split.
     - apply AtomSetFacts.not_mem_iff. exact Hna.
     - rewrite Hlc. reflexivity. }
   unfold bind_prop0. rewrite Hocc.
-  destruct ((proj1 na_live_mut) T Hna0) as [Hlt Hlr]. rewrite Hlt, Hlr.
-  destruct (push_sort D (D a) (AtomSetImpl.elements (ftv_fld T)) n) as [[sp D1'] n1] eqn:Ep.
+  destruct (push_sort D (D a) (AtomSetImpl.elements (ftv_live T)) n) as [[sp D1'] n1] eqn:Ep.
   destruct (push_sort_facts _ _ _ _ _ _ _ Ep Holdl) as (P1 & P2 & P3 & _ & P5 & _).
   destruct (push_sort_shape _ _ _ _ _ _ _ Ep Holdl) as (P4 & P6).
   pose proof (push_sort_dok _ _ _ _ _ _ _ Ep Hd) as Hd1.
   destruct (push_sort_complete _ _ _ _ Sg D1 Hd HK
-              (fun b Hb => Hreach_t b (proj1 (in_elts _ _) Hb)) Holdl sp D1' n1 Ep)
+              (fun b Hb => Hreach_t b (ftv_live_fld T b (proj1 (in_elts _ _) Hb))) Holdl sp D1' n1 Ep)
     as (S2a & K1 & R1 & F1 & I1).
   rewrite (P5 a Ha). cbn match.
-  destruct (push_sort_r D1' (D a) (AtomSetImpl.elements (frv_fld T)) n1) as [[sr D2] n2] eqn:Er.
-  assert (Holdr1 : forall q, In q (AtomSetImpl.elements (frv_fld T)) -> old n1 q).
+  destruct (push_sort_r D1' (D a) (AtomSetImpl.elements (frv_live T)) n1) as [[sr D2] n2] eqn:Er.
+  assert (Holdr1 : forall q, In q (AtomSetImpl.elements (frv_live T)) -> old n1 q).
   { intros q Hq m Hm. apply (Holdr q Hq). lia. }
   destruct (push_sort_r_facts _ _ _ _ _ _ _ Er Holdr1) as (Q1 & Q2 & Q3 & Q4 & Q5 & Q6 & Q7).
   destruct (push_sort_r_complete _ _ _ (D a) S2a D1 Hd1 K1
-              (fun q Hq => ltac:(rewrite R1; exact (Hreach_r q (proj1 (in_elts _ _) Hq)))) Holdr1
+              (fun q Hq => ltac:(rewrite R1; exact (Hreach_r q (frv_live_fld T q (proj1 (in_elts _ _) Hq))))) Holdr1
               sr D2 n2 Er) as (S2b & K2 & T2 & Rq & RI).
   assert (Hvp : forall x, (exists y, sT sp x = typ_Var y) \/ sT sp x = typ_Float)
     by (intros x; destruct (P4 x) as [(y & E & _)|(E & _)]; [ left; exists y; exact E | right; exact E ]).
@@ -681,14 +704,14 @@ Proof.
   assert (Hsat : sat D2 (D a) T').
   { assert (HD2 : forall y, D2 y = D1' y) by (intros y; change (dsort D2 y = dsort D1' y); rewrite Q3; reflexivity).
     unfold T'. rewrite (apT_comp sr sp T).
-    apply (proj1 (sat_ren_mut D2 D1 Sg (scomp sr sp) (D a)) T Hpf Hfld).
+    apply (proj1 (sat_ren_live D2 D1 Sg (scomp sr sp) (D a)) T Hpf Hfld).
     - intros x Hx. destruct (P6 x (proj2 (in_elts _ _) Hx)) as [(y & Ey & Hf)|Ef].
       + left. exists y. split.
         * change (apT sr (sT sp x) = typ_Var y). rewrite Ey. unfold apT. simpl. apply Q1.
         * rewrite HD2. apply finer_b_iff. exact Hf.
       + right. change (apT sr (sT sp x) = typ_Float). rewrite Ef. reflexivity.
     - intros q Hq. destruct (Q7 q (proj2 (in_elts _ _) Hq)
-                              (ltac:(rewrite (push_sort_drk _ _ _ _ _ _ _ Ep); exact (Hcq q (frv_fld_sub T q Hq))))) as (q' & Eq0 & Hf).
+                              (ltac:(rewrite (push_sort_drk _ _ _ _ _ _ _ Ep); exact (Hcq q (frv_live_sub T q Hq))))) as (q' & Eq0 & Hf).
       exists q'. split.
       + change (apR sr (sR sp q) = row_Var q'). rewrite (P1 q). unfold apR. simpl. exact Eq0.
       + apply finer_b_iff. exact Hf.
@@ -735,6 +758,20 @@ Proof.
     exact E.
   - assert (Hi : Img Sg S2b) by exact (Img_trans _ _ _ I1 (Img_sT _ _ T2)).
     refine (conj Hi (Cov_of_imgs _ _ Hi (RImg_trans _ _ _ (RImg_sR _ _ R1) RI))).
+Qed.
+
+Theorem bind_prop0_sorted_complete : forall (D D1 : denv) Sg a T n,
+  DOk D n -> KR D D1 Sg -> old n a -> a `notin` ftv_typ T ->
+  (forall b, b `in` ftv_typ T -> old n b) -> (forall q, q `in` frv_typ T -> old n q) ->
+  (forall q, q `in` frv_typ T -> cmpb (rk_sort (drk D q)) (D a)) ->
+  pf T -> lcb 0 T = true -> na T = true -> fld D1 Sg (D a) T -> teqX bx D1 (sT Sg a) (apT Sg T) ->
+  exists s D' n' S2, bind_prop0 D a T n = Some (s, D', n') /\ KR D' D1 S2 /\
+    n <= n' /\ DOk D' n' /\
+    (forall x, old n x -> teqX bx D1 (sT Sg x) (apT S2 (sT s x))) /\
+    (forall r, old n r -> sR Sg r = apR S2 (sR s r)) /\ Img Sg S2 /\ Cov Sg S2.
+Proof.
+  intros D D1 Sg a T n Hd HK Ha Hna Hot Hoq Hcq Hpf Hlc _ Hfld Heq.
+  exact (bind_prop0_sorted_completeL D D1 Sg a T n Hd HK Ha Hna Hot Hoq Hcq Hpf Hlc Hfld Heq).
 Qed.
 
 Theorem bind_prop_sorted_complete : forall (D D1 : denv) Sg a T n,

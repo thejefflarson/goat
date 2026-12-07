@@ -274,6 +274,21 @@ Proof. intros R. exact (proj1 ((proj2 live_sub_mut) R)). Qed.
 Lemma frv_live_row_sub : forall R, frv_live_row R [<=] frv_row R.
 Proof. intros R. exact (proj2 ((proj2 live_sub_mut) R)). Qed.
 
+Lemma live_fld_mut :
+  (forall T, ftv_live T [<=] ftv_fld T /\ frv_live T [<=] frv_fld T) /\
+  (forall R, ftv_live_row R [<=] ftv_fld_row R /\ frv_live_row R [<=] frv_fld_row R).
+Proof.
+  apply typ_row_mutind; cbn [ftv_live frv_live ftv_live_row frv_live_row ftv_fld ftv_fld_row frv_fld frv_fld_row];
+    intros; repeat match goal with H : _ /\ _ |- _ => destruct H end;
+    try (match goal with |- context [is_abs ?P] => destruct (is_abs P) end); split; fsetdec.
+Qed.
+
+Lemma ftv_live_fld : forall T, ftv_live T [<=] ftv_fld T.
+Proof. intros T. exact (proj1 (proj1 live_fld_mut T)). Qed.
+
+Lemma frv_live_fld : forall T, frv_live T [<=] frv_fld T.
+Proof. intros T. exact (proj2 (proj1 live_fld_mut T)). Qed.
+
 Lemma bind_prop0_sound : forall D a T n s D' n',
   bind_prop0 D a T n = Some (s, D', n') -> EvT (typ_Var a) -> EvT T ->
   OkS s /\ teq (apT s (typ_Var a)) (apT s T) /\ GoodU D n s D' n'.

@@ -781,6 +781,23 @@ Proof.
     destruct (pres_shape Sg P HP PU) as [->|[v [-> _]]]; reflexivity.
 Qed.
 
+Lemma bind_prop_unfoldL : forall D a T n s D' n',
+  bind_prop0 D a T n = Some (s, D', n') ->
+  exists sp D1 n1 sr,
+    push_sort D (D a) (AtomSetImpl.elements (ftv_live T)) n = (sp, D1, n1) /\
+    push_sort_r D1 (D1 a) (AtomSetImpl.elements (frv_live T)) n1 = (sr, D', n') /\
+    s = scomp (sbT a (apT sr (apT sp T))) (scomp sr sp).
+Proof.
+  intros D a T n s D' n' H. unfold bind_prop0 in H.
+  destruct (occT a T); [ discriminate | ].
+  destruct (push_sort D (D a) (AtomSetImpl.elements (ftv_live T)) n) as [[sp D1] n1] eqn:E1.
+  destruct (push_sort_r D1 (D1 a) (AtomSetImpl.elements (frv_live T)) n1) as [[sr D2] n2] eqn:E2.
+  cbv zeta in H.
+  destruct (occT a (apT sr (apT sp T))); [ discriminate | ].
+  destruct (sat_b D2 (D2 a) (apT sr (apT sp T))); [ | discriminate ].
+  inversion H; subst. exists sp, D1, n1, sr. repeat split; first [ assumption | reflexivity ].
+Qed.
+
 Lemma bind_prop_unfold : forall D a T n s D' n',
   bind_prop0 D a T n = Some (s, D', n') -> na T = true ->
   exists sp D1 n1 sr,

@@ -247,24 +247,24 @@ Qed.
    the field condition comes from [af]. *)
 Lemma pkg_bind_prop_aeE : forall (D : denv) Sg a T n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
-  af DT Sg T -> na T = true -> ldT D Sg T -> EvT (typ_Var a) -> EvT T ->
+  af DT Sg T -> ldT D Sg T -> EvT (typ_Var a) -> EvT T ->
   a `notin` ftv_typ T -> (D a = k_Any \/ D a = k_Eq) -> teqD DT (sT Sg a) (apT Sg T) ->
   exists s D' n' S2 rho, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
     RenN n n' rho /\ RenShape rho /\ sT rho a = typ_Var a /\ s = scomp (sbT a (apT rho T)) rho /\
     (exists f g, LInvT n rho f /\ LInvR n rho g) /\ (forall x, x `notin` ftv_fld T -> sT rho x = typ_Var x).
 Proof.
-  intros D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna LT Hea HeT Hocc HaE Heq.
+  intros D Sg a T n Hd Hs Hk Ha HT AT PT FT LT Hea HeT Hocc HaE Heq.
   assert (Hlc : lcb 0 T = true) by exact (proj1 pf_lcb T HT 0).
   assert (Hfld : fld DT Sg (D a) T) by exact (proj1 (psA_fld DT Sg (D a) HaE) T HT PT FT).
-  destruct (bind_prop0_sorted_complete true D DT Sg a T n Hd Hk Ha Hocc (proj1 AT) (proj2 AT)
-              (fun q _ => cmpb_any_eq _ _ HaE) HT Hlc Hna Hfld Heq)
+  destruct (bind_prop0_sorted_completeL true D DT Sg a T n Hd Hk Ha Hocc (proj1 AT) (proj2 AT)
+              (fun q _ => cmpb_any_eq _ _ HaE) HT Hlc Hfld Heq)
     as (s & D' & n' & S2 & E & Hk' & Hl & Hd' & Fx & Fr & _ & Cv).
-  destruct (bind_prop_unfold D a T n s D' n' E Hna) as (sp & D1 & n1 & sr & Ep & Er & Es).
-  assert (Holdl : forall b, In b (AtomSetImpl.elements (ftv_fld T)) -> old n b)
-    by (intros b Hb; apply (proj1 AT); apply ftv_fld_sub; apply in_elts; exact Hb).
+  destruct (bind_prop_unfoldL D a T n s D' n' E) as (sp & D1 & n1 & sr & Ep & Er & Es).
+  assert (Holdl : forall b, In b (AtomSetImpl.elements (ftv_live T)) -> old n b)
+    by (intros b Hb; apply (proj1 AT); apply ftv_live_sub; apply in_elts; exact Hb).
   assert (R1 : RenN n n1 sp) by exact (RenN_push _ _ _ _ _ _ _ Ep Holdl).
-  assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_fld T)) -> old n1 q).
-  { intros q Hq. exact (old_le n n1 q (proj1 R1) (proj2 AT q (frv_fld_sub T q (proj1 (in_elts _ _) Hq)))). }
+  assert (Holdr : forall q, In q (AtomSetImpl.elements (frv_live T)) -> old n1 q).
+  { intros q Hq. exact (old_le n n1 q (proj1 R1) (proj2 AT q (frv_live_sub T q (proj1 (in_elts _ _) Hq)))). }
   assert (R2 : RenN n1 n' sr) by exact (RenN_push_r _ _ _ _ _ _ _ Er Holdr).
   assert (Rho : RenN n n' (scomp sr sp)) by exact (RenN_comp _ _ _ _ _ R1 R2).
   destruct (push_sort_facts _ _ _ _ _ _ _ Ep Holdl) as (_ & _ & _ & _ & P5 & _).
@@ -315,7 +315,7 @@ Proof.
   assert (FX : forall x, x `notin` ftv_fld T -> sT (scomp sr sp) x = typ_Var x).
   { intros x Hx. destruct (push_sort_facts _ _ _ _ _ _ _ Ep Holdl) as (_ & _ & P3 & _).
     change (apT sr (sT sp x) = typ_Var x). rewrite P3; [ exact (Q1 x) | ].
-    intros Hin. apply Hx. apply in_elts. exact Hin. }
+    intros Hin. apply Hx. apply ftv_live_fld. apply in_elts. exact Hin. }
   exists s, D', n', S2, (scomp sr sp). refine (conj (bind_prop_of0 _ _ _ _ _ E) (conj _ (conj Rho (conj (RenShape_comp _ _ (RenShape_push _ _ _ _ _ _ _ Ep Holdl) (RenShape_push_r _ _ _ _ _ _ _ Er Holdr)) (conj Hrho_a (conj Es (conj LI FX))))))).
   refine (conj (conj (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hrow' HNN)) (conj Hk' (conj Ct (conj Cr Cv))))))
               (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))) (conj Ax (conj Aq (conj Hrow' HNN)))).
@@ -391,21 +391,22 @@ Proof.
 Qed.
 
 (* A variable bound to a type of the fragment with absent entries that is not a variable
-   and does not occur in it.  [na] stays a hypothesis: the recursion's types carry a
-   syntactic [Bool] presence once a presence variable has been decided absent. *)
+   and does not occur in it.  An entry whose presence is the type [Bool] may stay in the
+   type: [bind_prop] pushes the sort only onto the live variables, and the sort does not
+   read such an entry's field. *)
 Lemma pkg_bind_propE : forall (D : denv) Sg a T n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> old n a -> pf T -> atT n T -> psA Sg T ->
-  af DT Sg T -> na T = true -> ldT D Sg T -> EvT (typ_Var a) -> EvT T ->
+  af DT Sg T -> ldT D Sg T -> EvT (typ_Var a) -> EvT T ->
   (forall v, T <> typ_Var v) -> a `notin` ftv_typ T ->
   teqD DT (sT Sg a) (apT Sg T) ->
   exists s D' n' S2 rho, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
     RenN n n' rho /\ RenShape rho /\ sT rho a = typ_Var a /\ s = scomp (sbT a (apT rho T)) rho /\
     (exists f g, LInvT n rho f /\ LInvR n rho g) /\ (forall x, x `notin` ftv_fld T -> sT rho x = typ_Var x).
 Proof.
-  intros D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna LT Hea HeT Hv Hocc Heq.
+  intros D Sg a T n Hd Hs Hk Ha HT AT PT FT LT Hea HeT Hv Hocc Heq.
   destruct (D a) eqn:Eda.
-  - exact (pkg_bind_prop_aeE D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna LT Hea HeT Hocc (or_introl Eda) Heq).
-  - exact (pkg_bind_prop_aeE D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna LT Hea HeT Hocc (or_intror Eda) Heq).
+  - exact (pkg_bind_prop_aeE D Sg a T n Hd Hs Hk Ha HT AT PT FT LT Hea HeT Hocc (or_introl Eda) Heq).
+  - exact (pkg_bind_prop_aeE D Sg a T n Hd Hs Hk Ha HT AT PT FT LT Hea HeT Hocc (or_intror Eda) Heq).
   - exact (pkg_bind_prop_nlE D Sg a T n Hd Hs Hk Ha HT AT PT Hv (or_introl Eda) Heq).
   - exact (pkg_bind_prop_nlE D Sg a T n Hd Hs Hk Ha HT AT PT Hv (or_intror (or_introl Eda)) Heq).
   - exact (pkg_bind_prop_nlE D Sg a T n Hd Hs Hk Ha HT AT PT Hv (or_intror (or_intror Eda)) Heq).
