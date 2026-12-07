@@ -2820,6 +2820,17 @@ By (10), C1 and C5 decide the next slice: build (1) and (6). C2 and C3 did not f
 
 No proof change in this stage. Next: the `unify_atoms_progress` slice, the lexicographic order (atoms, size, length), `pres_callF`, the tail-case field call as a leaf, `found_abs` and `SpineNoBool`.
 
+*As built (stage 7.8bs, `GoatCompleteProgress.v`; item (1) of 7.8br, first half).* `unify_atoms_progress` and its row twin `unify_atoms_progress_r` are proved, about W alone, with no derivation and no new hypothesis. The frame `Φ` of 7.8br is taken as two sets of atoms, `A` (type and presence atoms) and `Q` (row atoms), that hold the inputs' atoms and lie below the supply `n` (`OldS n`). A successful call with result `s` and new supply `n'` gives `Prog n n' s A Q`, which is two parts:
+
+- `Base`: `s` fixes every old atom outside the frame, and every atom of the frame's image is a frame atom or a fresh atom (not below `n`) and lies below `n'`.
+- `Cnt`: `ν` of the image is at most `ν` of the frame, and **strictly lower unless `s` renames the frame's atoms injectively to atoms** (`RenInj`: each type and row atom of the frame goes to an atom, and no two go to the same one). `ν` counts type and row atoms together (`card` of each set, summed).
+
+The architect ruled that this form replaces 7.8br's "strictly fewer unless `s` fixes every input atom". The proved form is the stronger one for the measure: a sort push renames an atom to a fresh atom, which keeps `ν` and fixes nothing, so "fixes every atom" is false there, while `RenInj` holds. It is also the form (2) can use: when `ν` stays equal, the result only renames atoms to atoms, so it does not change the length of a row.
+
+The proof is one induction on fuel (`unify_progress_aux`, `PT f /\ PR f`). `step_t` takes the type arms (arrow by `Prog_chain`, record and group from the row and type hypotheses, a variable against a variable by `rd_prog`, a binding by `vc_prog`); `step_r` takes the row arms, with `arm_gen` for the general arm. `arm_gen` takes the peel and forced arms directly and splits the rewrite arm by `rewrite_row_cases` into four cases (the label found, a row that ends without it, a tail that lacks it, a tail extended with fresh atoms), each with a lemma for the field call succeeding (`ok_F`, `ok_E`, `ok_L`, `ok_N`) and for the absent clash (`ac_F`, `ac_N`; `ac_E` and the lacking tail are contradictory there). The lacking-tail case with the first row's tail equal to the second's is the one place `RenInj` does more than count: if the rest call kept `ν`, its result renames injectively, so the rest of the first row (which keeps an `l`-entry read absent) and the rest of the second (which lacks `l`) stay apart, and `sound_r` refutes the call.
+
+Next: item (2), the triple order (atoms, size, length) in `GoatCompleteMeasure.v` and the arm updates; then `pres_callF` with the tail-case field call as a leaf; then `found_abs` and `SpineNoBool`.
+
 *Names that must not reach statement A, tracked.* Only `CutLoops` and `HeadClashOnly` (7.8bp) may. The open names are: `rocc_ex_row r R = true -> spine_lacks D r R` (option 1 of the spine discussion: proved when the row cases are assembled), and `SideOk`/`FieldAgree` above.
 
 **What remains of 7.8, after 7.8ad.** (4) the induction above, with the absent-front arm's direct `ldT` argument and the statement-level decision on `CutAll`; then everything under "after 7.8o". The checker follow-up for the row cut stands.
