@@ -250,7 +250,8 @@ Lemma pkg_bind_prop_aeE : forall (D : denv) Sg a T n,
   af DT Sg T -> na T = true -> ldT D Sg T -> EvT (typ_Var a) -> EvT T ->
   a `notin` ftv_typ T -> (D a = k_Any \/ D a = k_Eq) -> teqD DT (sT Sg a) (apT Sg T) ->
   exists s D' n' S2 rho, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
-    RenN n n' rho /\ RenShape rho /\ sT rho a = typ_Var a /\ s = scomp (sbT a (apT rho T)) rho.
+    RenN n n' rho /\ RenShape rho /\ sT rho a = typ_Var a /\ s = scomp (sbT a (apT rho T)) rho /\
+    (exists f g, LInvT n rho f /\ LInvR n rho g) /\ (forall x, x `notin` ftv_fld T -> sT rho x = typ_Var x).
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna LT Hea HeT Hocc HaE Heq.
   assert (Hlc : lcb 0 T = true) by exact (proj1 pf_lcb T HT 0).
@@ -304,7 +305,18 @@ Proof.
   assert (Hrho_a : sT (scomp sr sp) a = typ_Var a).
   { change (apT sr (sT sp a) = typ_Var a).
     rewrite (push_sort_keepsA _ _ _ _ _ _ _ Ep a (finer_b_refl _) Ha). exact (Q1 a). }
-  exists s, D', n', S2, (scomp sr sp). refine (conj (bind_prop_of0 _ _ _ _ _ E) (conj _ (conj Rho (conj (RenShape_comp _ _ (RenShape_push _ _ _ _ _ _ _ Ep Holdl) (RenShape_push_r _ _ _ _ _ _ _ Er Holdr)) (conj Hrho_a Es))))).
+  assert (LI : exists f g, LInvT n (scomp sr sp) f /\ LInvR n (scomp sr sp) g).
+  { destruct (push_sort_linv _ _ _ _ _ _ _ Ep Holdl) as (f1 & L1).
+    destruct (push_sort_r_linv _ _ _ _ _ _ _ Er Holdr) as (g2 & L2).
+    destruct (push_sort_facts _ _ _ _ _ _ _ Ep Holdl) as (P1 & _).
+    exists (fun y => f1 y), (fun y => g2 y). split.
+    - exact (LInvT_comp n n1 sp sr f1 (fun y => y) R1 L1 (LInvT_fix n1 sr Q1)).
+    - exact (LInvR_comp n n1 sp sr (fun q => q) g2 R1 (LInvR_fix n sp P1) L2). }
+  assert (FX : forall x, x `notin` ftv_fld T -> sT (scomp sr sp) x = typ_Var x).
+  { intros x Hx. destruct (push_sort_facts _ _ _ _ _ _ _ Ep Holdl) as (_ & _ & P3 & _).
+    change (apT sr (sT sp x) = typ_Var x). rewrite P3; [ exact (Q1 x) | ].
+    intros Hin. apply Hx. apply in_elts. exact Hin. }
+  exists s, D', n', S2, (scomp sr sp). refine (conj (bind_prop_of0 _ _ _ _ _ E) (conj _ (conj Rho (conj (RenShape_comp _ _ (RenShape_push _ _ _ _ _ _ _ Ep Holdl) (RenShape_push_r _ _ _ _ _ _ _ Er Holdr)) (conj Hrho_a (conj Es (conj LI FX))))))).
   refine (conj (conj (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hrow' HNN)) (conj Hk' (conj Ct (conj Cr Cv))))))
               (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))) (conj Ax (conj Aq (conj Hrow' HNN)))).
 Qed.
@@ -316,7 +328,8 @@ Lemma pkg_bind_prop_nlE : forall (D : denv) Sg a T n,
   (forall v, T <> typ_Var v) -> (D a = k_Numeric \/ D a = k_Literal \/ D a = k_Quot) ->
   teqD DT (sT Sg a) (apT Sg T) ->
   exists s D' n' S2 rho, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
-    RenN n n' rho /\ RenShape rho /\ sT rho a = typ_Var a /\ s = scomp (sbT a (apT rho T)) rho.
+    RenN n n' rho /\ RenShape rho /\ sT rho a = typ_Var a /\ s = scomp (sbT a (apT rho T)) rho /\
+    (exists f g, LInvT n rho f /\ LInvR n rho g) /\ (forall x, x `notin` ftv_fld T -> sT rho x = typ_Var x).
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT Hv HaN Heq.
   assert (Hsat : sat DT (D a) (apT Sg T)) by exact (sat_teqD DT (D a) _ _ Heq (proj1 Hk a)).
@@ -337,8 +350,11 @@ Proof.
   assert (Hap : apT (scomp sid sid) T = T)
     by (destruct Hscl as [E|[E|[E|[E|E]]]]; rewrite E; reflexivity).
   exists (scomp (sbT a T) (scomp sid sid)), D, n, Sg, (scomp sid sid).
-  refine (conj (bind_prop_scalar D a T n Hscl Hsb) (conj _ (conj (RenN_comp _ _ _ _ _ (RenN_id n) (RenN_id n)) (conj (RenShape_comp _ _ RenShape_sid RenShape_sid) (conj eq_refl _))))).
+  refine (conj (bind_prop_scalar D a T n Hscl Hsb) (conj _ (conj (RenN_comp _ _ _ _ _ (RenN_id n) (RenN_id n)) (conj (RenShape_comp _ _ RenShape_sid RenShape_sid) (conj eq_refl (conj _ (conj _ _))))))).
   2: { rewrite Hap. reflexivity. }
+  2: { exists (fun y => y), (fun q => q).
+       exact (conj (LInvT_fix n (scomp sid sid) (fun x => eq_refl)) (LInvR_fix n (scomp sid sid) (fun q => eq_refl))). }
+  2: { intros x _. reflexivity. }
   - assert (HPk : PkgD DT Sg n (scomp (sbT a T) (scomp sid sid)) D n Sg).
     { refine (conj (le_n n) (conj Hd (conj (DsrtA_DrowW _ _ Hs) (conj Hk (conj _ (conj _ (Cov_refl Sg))))))).
     + intros x Hx. change (pf (apT (sbT a T) (typ_Var x)) /\ atT n (apT (sbT a T) (typ_Var x)) /\
@@ -383,7 +399,8 @@ Lemma pkg_bind_propE : forall (D : denv) Sg a T n,
   (forall v, T <> typ_Var v) -> a `notin` ftv_typ T ->
   teqD DT (sT Sg a) (apT Sg T) ->
   exists s D' n' S2 rho, bind_prop D a T n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
-    RenN n n' rho /\ RenShape rho /\ sT rho a = typ_Var a /\ s = scomp (sbT a (apT rho T)) rho.
+    RenN n n' rho /\ RenShape rho /\ sT rho a = typ_Var a /\ s = scomp (sbT a (apT rho T)) rho /\
+    (exists f g, LInvT n rho f /\ LInvR n rho g) /\ (forall x, x `notin` ftv_fld T -> sT rho x = typ_Var x).
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT FT Hna LT Hea HeT Hv Hocc Heq.
   destruct (D a) eqn:Eda.
@@ -407,6 +424,18 @@ Proof.
       rewrite (bool_sub_in ps p Hp) in E. discriminate E.
     + fsetdec.
   - rewrite bool_sub_R in Ha. simpl in Ha. fsetdec.
+Qed.
+
+Lemma ftv_fld_rren : forall s, rren s ->
+  (forall T x, x `in` ftv_fld (apT s T) -> x `in` ftv_fld T) /\
+  (forall R x, x `in` ftv_fld_row (apR s R) -> x `in` ftv_fld_row R).
+Proof.
+  intros s [Hs Hr]. unfold apT, apR. apply typ_row_mutind; simpl; intros;
+    try (rewrite Hs in *);
+    try (match goal with H : context [sR s ?r] |- _ => destruct (Hr r) as [? E]; rewrite E in H end);
+    simpl in *;
+    repeat match goal with H : _ `in` union _ _ |- _ => apply AtomSetFacts.union_iff in H; destruct H end;
+    first [ fsetdec | (apply AtomSetFacts.union_iff; first [ left; eauto; fail | right; eauto ]) | eauto ].
 Qed.
 
 Lemma bind_row0_unfold_gen : forall D r R n s D' n',
@@ -549,7 +578,9 @@ Lemma pkg_bind_rowE : forall (D : denv) Sg r R n,
     (forall x, sT s x = sT (scomp (scomp (sbR r (apR rho (apR (bool_sub (abs_vars (drk D r) R)) R))) rho)
                               (bool_sub (abs_vars (drk D r) R))) x) /\
     (forall q, sR s q = sR (scomp (scomp (sbR r (apR rho (apR (bool_sub (abs_vars (drk D r) R)) R))) rho)
-                              (bool_sub (abs_vars (drk D r) R))) q).
+                              (bool_sub (abs_vars (drk D r) R))) q) /\
+    (exists f g, LInvT n rho f /\ LInvR n rho g) /\
+    (forall x, x `notin` ftv_fld_row (apR (bool_sub (abs_vars (drk D r) R)) R) -> sT rho x = typ_Var x).
 Proof.
   intros D Sg r R n Hd Hae Hk Hr HR AR PR FR LR Hev HeR Hnot Hreq.
   assert (Hlc : lcrb 0 R = true) by exact (proj2 pf_lcb R HR 0).
@@ -589,7 +620,8 @@ Proof.
   assert (Hrsr : rren sr) by exact (conj Q1 Q5).
   assert (Hae1 : DrowA D1) by exact (push_sort_r_drowA _ _ _ _ _ _ _ Er (proj1 Hae) (proj1 Hae r)).
   assert (Hcase : exists sq D0 n0, rren sq /\ RenN n1 n0 sq /\ DrowA D0 /\ (forall y, D0 y = D1 y) /\
-            sR sq r = row_Var r /\ bind_row_fin r (apR sr R0) sq D0 n0 = Some (s', D', n')).
+            sR sq r = row_Var r /\ bind_row_fin r (apR sr R0) sq D0 n0 = Some (s', D', n') /\
+            exists gq, LInvR n1 sq gq).
   { assert (Ec0 : bind_row_core D1 r (apR sr R0) n1 = Some (s', D', n')) by exact Ec.
     unfold bind_row_core in Ec0.
     destruct (occR r (apR sr R0)) eqn:Eo; [ discriminate Ec0 | ].
@@ -599,11 +631,13 @@ Proof.
         apply Bool.orb_false_iff in Eo as [Eo _]. apply AtomSetFacts.not_mem_iff in Eo. exact (Eo Hin). }
       exists (sbR q (row_Var (ea n1))), (rupd D1 (ea n1) (rk_join (drk D1 r) (drk D1 q))), (S n1).
       refine (conj (rren_sbR q (ea n1)) (conj (RenN_tail n1 q)
-               (conj (DrowA_rupd _ _ _ Hae1 (DrowA_join D1 r q Hae1)) (conj (fun y => eq_refl) (conj _ Ec0))))).
+               (conj (DrowA_rupd _ _ _ Hae1 (DrowA_join D1 r q Hae1)) (conj (fun y => eq_refl)
+               (conj _ (conj Ec0 (ex_intro _ _ (LInvR_tail n1 q)))))))).
       cbn [sR sbR]. destruct (Atom.eq_dec r q) as [Erq|_]; [ exfalso; exact (Hqr (eq_sym Erq)) | reflexivity ].
     - exists sid, D1, n1.
-      exact (conj rren_sid (conj (RenN_id n1) (conj Hae1 (conj (fun y => eq_refl) (conj eq_refl Ec0))))). }
-  destruct Hcase as (sq & D0 & n0 & Hrsq & Rsq & Hae0 & HD0 & Hsqr & Ef).
+      exact (conj rren_sid (conj (RenN_id n1) (conj Hae1 (conj (fun y => eq_refl) (conj eq_refl
+               (conj Ec0 (ex_intro _ _ (LInvR_fix n1 sid (fun q => eq_refl))))))))). }
+  destruct Hcase as (sq & D0 & n0 & Hrsq & Rsq & Hae0 & HD0 & Hsqr & Ef & gq & Lgq).
   destruct (bind_row_fin_unfold _ _ _ _ _ _ _ _ Ef) as (sp & Epp & Es').
   assert (Holdp : forall c, In c (AtomSetImpl.elements (ftv_fld_row (apR sq (apR sr R0)))) -> old n0 c).
   { intros c Hc. apply in_elts in Hc. apply ftv_fld_row_sub in Hc.
@@ -702,7 +736,25 @@ Proof.
     change (sR (scomp (scomp (sbR r (apR rho R0)) rho) (bool_sub ps)) q)
       with (apR (scomp (sbR r (apR rho R0)) rho) (sR (bool_sub ps) q)).
     rewrite bool_sub_R. reflexivity. }
-  refine (conj _ (conj Rho (conj RS (conj Hrr (conj HR0 (conj AR0 (conj Hnot0 (conj ET ER)))))))).
+  assert (LI : exists f g, LInvT n rho f /\ LInvR n rho g).
+  { destruct (push_sort_linv _ _ _ _ _ _ _ Epp Holdp) as (fp & Lp).
+    destruct (push_sort_r_linv _ _ _ _ _ _ _ Er Holdr) as (g2 & L2).
+    destruct (push_sort_facts _ _ _ _ _ _ _ Epp Holdp) as (P1sp & _).
+    exists (fun y => (fun y => y) ((fun y => (fun y => y) (fp y)) y)),
+           (fun y => (fun q => q) (g2 ((fun y => gq ((fun q => q) y)) y))). split.
+    - refine (LInvT_comp n n1 (scomp sr sid) (scomp sp sq) (fun y => y) _ Rsr' (LInvT_fix n _ _)
+                (LInvT_comp n1 n0 sq sp (fun y => y) fp Rsq (LInvT_fix n1 sq (proj1 Hrsq)) Lp)).
+      intros x. change (apT sr (typ_Var x) = typ_Var x). exact (Q1 x).
+    - exact (LInvR_comp n n1 (scomp sr sid) (scomp sp sq) _ _ Rsr'
+               (LInvR_comp n n sid sr (fun q => q) g2 (RenN_id n) (LInvR_fix n sid (fun q => eq_refl)) L2)
+               (LInvR_comp n1 n0 sq sp gq (fun q => q) Rsq Lgq (LInvR_fix n0 sp P1sp))). }
+  assert (FX : forall x, x `notin` ftv_fld_row R0 -> sT rho x = typ_Var x).
+  { intros x Hx. rewrite Hrho. change (apT sr (typ_Var x)) with (sT sr x). rewrite (proj1 Hrsr x).
+    change (apT sp (sT sq x) = typ_Var x). rewrite (proj1 Hrsq x).
+    destruct (push_sort_facts _ _ _ _ _ _ _ Epp Holdp) as (_ & _ & P3 & _). apply P3.
+    intros Hin. apply in_elts in Hin. apply Hx.
+    exact (proj2 (ftv_fld_rren sr Hrsr) _ x (proj2 (ftv_fld_rren sq Hrsq) _ x Hin)). }
+  refine (conj _ (conj Rho (conj RS (conj Hrr (conj HR0 (conj AR0 (conj Hnot0 (conj ET (conj ER (conj LI FX)))))))))).
   exact (conj (conj (conj Hl (conj Hd' (conj (DsrtA_DrowW _ _ (conj Hae' HNN)) (conj Hk' (conj Ct (conj Cr Cv))))))
               (conj (Good_kres _ _ _ _ _ HG) (conj (Good_rkres _ _ _ _ _ HG) (conj Lx Lq)))) (conj Ax (conj Aq (conj Hae' HNN)))).
 Qed.

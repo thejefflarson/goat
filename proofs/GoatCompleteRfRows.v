@@ -584,6 +584,110 @@ Proof.
     + exists q0. split; [ reflexivity | left; reflexivity ].
 Qed.
 
+(* [f] reads each image variable of an old atom back to the atom: the renaming is
+   injective on the old atoms it sends to variables. *)
+Definition LInvT (n : nat) (rho : sub) (f : atom -> atom) : Prop :=
+  forall x y, old n x -> sT rho x = typ_Var y -> f y = x.
+
+Definition LInvR (n : nat) (rho : sub) (g : atom -> atom) : Prop :=
+  forall q q', old n q -> sR rho q = row_Var q' -> g q' = q.
+
+Lemma LInvT_fix : forall n rho, (forall x, sT rho x = typ_Var x) -> LInvT n rho (fun y => y).
+Proof. intros n rho H x y _ E. rewrite H in E. injection E as ->. reflexivity. Qed.
+
+Lemma LInvR_fix : forall n rho, (forall q, sR rho q = row_Var q) -> LInvR n rho (fun q => q).
+Proof. intros n rho H q q' _ E. rewrite H in E. injection E as ->. reflexivity. Qed.
+
+Lemma LInvT_comp : forall n n1 r1 r2 f1 f2, RenN n n1 r1 -> LInvT n r1 f1 -> LInvT n1 r2 f2 ->
+  LInvT n (scomp r2 r1) (fun y => f1 (f2 y)).
+Proof.
+  intros n n1 r1 r2 f1 f2 (Hl & Rt & _) L1 L2 x y Hx E.
+  change (apT r2 (sT r1 x) = typ_Var y) in E.
+  destruct (Rt x Hx) as [(z & Ez & Hz)|Ef]; rewrite ?Ez, ?Ef in E; [ | discriminate E ].
+  change (sT r2 z = typ_Var y) in E.
+  rewrite (L2 z y (old_ren n n1 x z Hl Hx Hz) E). exact (L1 x z Hx Ez).
+Qed.
+
+Lemma LInvR_comp : forall n n1 r1 r2 g1 g2, RenN n n1 r1 -> LInvR n r1 g1 -> LInvR n1 r2 g2 ->
+  LInvR n (scomp r2 r1) (fun y => g1 (g2 y)).
+Proof.
+  intros n n1 r1 r2 g1 g2 (Hl & _ & Rr) L1 L2 q q' Hq E.
+  change (apR r2 (sR r1 q) = row_Var q') in E.
+  destruct (Rr q Hq) as (z & Ez & Hz). rewrite Ez in E. change (sR r2 z = row_Var q') in E.
+  rewrite (L2 z q' (old_ren n n1 q z Hl Hq Hz) E). exact (L1 q z Hq Ez).
+Qed.
+
+Lemma LInvR_tail : forall n q, LInvR n (sbR q (row_Var (ea n)))
+  (fun y => if Atom.eq_dec y (ea n) then q else y).
+Proof.
+  intros n q q0 q' Hq0 E. cbn [sR sbR] in E. destruct (Atom.eq_dec q0 q) as [->|Hne].
+  - injection E as <-. rewrite dec_same. reflexivity.
+  - injection E as <-. destruct (Atom.eq_dec q0 (ea n)) as [E2|_]; [ | reflexivity ].
+    exfalso. exact (Hq0 n (le_n n) E2).
+Qed.
+
+Lemma push_sort_linv : forall l D k n sp D' n',
+  push_sort D k l n = (sp, D', n') -> (forall c, In c l -> old n c) -> exists f, LInvT n sp f.
+Proof.
+  induction l as [|b l IH]; intros D k n sp D' n' H Hold; cbn [push_sort] in H.
+  - inversion H; subst. exists (fun y => y). exact (LInvT_fix _ sid (fun x => eq_refl)).
+  - destruct (finer_b (D b) k).
+    + exact (IH _ _ _ _ _ _ H (fun c Hc => Hold c (or_intror Hc))).
+    + destruct (finer_b k (D b)).
+      * destruct (push_sort (upd D (ea n) k) k l (S n)) as [[s1 D1] n1] eqn:E1.
+        inversion H; subst; clear H.
+        assert (Hold' : forall c, In c l -> old (S n) c)
+          by (intros c Hc; exact (old_le n (S n) c (le_S n n (le_n n)) (Hold c (or_intror Hc)))).
+        destruct (IH _ _ _ _ _ _ E1 Hold') as (f1 & L1).
+        assert (Hnl : ~ In (ea n) l) by (intros Hin; exact (Hold (ea n) (or_intror Hin) n (le_n n) eq_refl)).
+        destruct (push_sort_facts _ _ _ _ _ _ _ E1 Hold') as (_ & _ & H3 & _).
+        exists (fun y => if Atom.eq_dec y (ea n) then b else f1 y).
+        intros x y Hx E. change (apT s1 (sT (sbT b (typ_Var (ea n))) x) = typ_Var y) in E.
+        cbn [sT sbT] in E. destruct (Atom.eq_dec x b) as [->|Hxb].
+        -- change (sT s1 (ea n) = typ_Var y) in E. rewrite (H3 _ Hnl) in E. injection E as <-.
+           apply dec_same.
+        -- change (sT s1 x = typ_Var y) in E.
+           destruct (push_sort_new _ _ _ _ _ _ _ E1 Hold' x y E) as [->|(m & Hm & _ & ->)].
+           ++ destruct (Atom.eq_dec x (ea n)) as [E2|_]; [ exfalso; exact (Hx n (le_n n) E2) | ].
+              exact (L1 x x (old_le n (S n) x (le_S n n (le_n n)) Hx) E).
+           ++ destruct (Atom.eq_dec (ea m) (ea n)) as [E2|_]; [ apply ea_inj in E2; lia | ].
+              exact (L1 x (ea m) (old_le n (S n) x (le_S n n (le_n n)) Hx) E).
+      * destruct (push_sort D k l n) as [[s1 D1] n1] eqn:E1.
+        inversion H; subst; clear H.
+        destruct (IH _ _ _ _ _ _ E1 (fun c Hc => Hold c (or_intror Hc))) as (f1 & L1).
+        exists f1. intros x y Hx E. change (apT s1 (sT (sbT b typ_Float) x) = typ_Var y) in E.
+        cbn [sT sbT] in E. destruct (Atom.eq_dec x b) as [_|_]; [ discriminate E | exact (L1 x y Hx E) ].
+Qed.
+
+Lemma push_sort_r_linv : forall l D k n sr D' n',
+  push_sort_r D k l n = (sr, D', n') -> (forall c, In c l -> old n c) -> exists g, LInvR n sr g.
+Proof.
+  induction l as [|b l IH]; intros D k n sr D' n' H Hold; cbn [push_sort_r] in H.
+  - inversion H; subst. exists (fun q => q). exact (LInvR_fix _ sid (fun q => eq_refl)).
+  - destruct (finer_b (rk_sort (drk D b)) k).
+    + exact (IH _ _ _ _ _ _ H (fun c Hc => Hold c (or_intror Hc))).
+    + destruct (finer_b k (rk_sort (drk D b))); [ | exact (IH _ _ _ _ _ _ H (fun c Hc => Hold c (or_intror Hc))) ].
+      destruct (push_sort_r (rupd D (ea n) (RK k (rk_lacks (drk D b)))) k l (S n)) as [[s1 D1] n1] eqn:E1.
+      inversion H; subst; clear H.
+      assert (Hold' : forall c, In c l -> old (S n) c)
+        by (intros c Hc; exact (old_le n (S n) c (le_S n n (le_n n)) (Hold c (or_intror Hc)))).
+      destruct (IH _ _ _ _ _ _ E1 Hold') as (g1 & L1).
+      assert (Hnl : ~ In (ea n) l) by (intros Hin; exact (Hold (ea n) (or_intror Hin) n (le_n n) eq_refl)).
+      destruct (push_sort_r_facts _ _ _ _ _ _ _ E1 Hold') as (_ & _ & _ & H4 & _).
+      exists (fun y => if Atom.eq_dec y (ea n) then b else g1 y).
+      intros q q' Hq E. change (apR s1 (sR (sbR b (row_Var (ea n))) q) = row_Var q') in E.
+      cbn [sR sbR] in E. destruct (Atom.eq_dec q b) as [->|Hqb].
+      * change (sR s1 (ea n) = row_Var q') in E. rewrite (H4 _ Hnl) in E. injection E as <-.
+        apply dec_same.
+      * change (sR s1 q = row_Var q') in E.
+        assert (Hq1 : old (S n) q) by exact (old_le n (S n) q (le_S n n (le_n n)) Hq).
+        destruct (push_sort_r_new _ _ _ _ _ _ _ E1 Hold' q q' Hq1 E) as [->|(m & Hm & _ & ->)].
+        -- destruct (Atom.eq_dec q (ea n)) as [E2|_]; [ exfalso; exact (Hq n (le_n n) E2) | ].
+           exact (L1 q q Hq1 E).
+        -- destruct (Atom.eq_dec (ea m) (ea n)) as [E2|_]; [ apply ea_inj in E2; lia | ].
+           exact (L1 q (ea m) Hq1 E).
+Qed.
+
 Lemma atT_V : forall n y, old n y -> atT n (typ_Var y).
 Proof.
   intros n y Hy. split; simpl; intros z Hz; [ | fsetdec ].

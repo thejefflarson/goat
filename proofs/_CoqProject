@@ -246,3 +246,4 @@ GoatLoopsSimSub.v
 GoatLoopsBind.v
 GoatLoopsPkg.v
 GoatLoopsLeaf.v
+GoatLoopsBindPtw.v
