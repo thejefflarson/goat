@@ -2196,6 +2196,17 @@ impl ListGen {
 /// Programs the repository's sources may not hold: let-polymorphism, row
 /// polymorphism, rejections, and calls with several arguments.
 const HANDWRITTEN: &[&str] = &[
+    "f = program(x) do {...x, a: 1} done\nf",
+    "f = program(s) do t = {...{a: 1, b: 2}, a: 3}\n u = if true then t else s done\n u done\nf",
+    "f = program(r, s) do t = {...r, a: 1}\n u = if true then t else s done\n v = {...s, a: 2}\n u done\nf",
+    "f = program(r, s) do t = {...r, a: 1}\n u = if true then s else t done\n {a, ...q} = s\n z = {...q, a: true}\n z done\nf",
+    "f = program(r, s) do u = if true then r else s done\n t = {...r, a: 1}\n {a, ...q} = s\n v = if true then q else {b: 1} done\n t done\nf",
+    "f = program(x) do y = {...x, a: 1}\n z = {...y, a: 2}\n z done\nf",
+    "f = program(x, y) do t = {...x, a: 1}\n u = if true then {...y, a: 2} else t done\n u done\nf",
+    "f = program(x) do {...x, a: 1} done\nf({a: 5, b: true})",
+    "f = program(x) do {...x, a: 1} done\nf({b: true})",
+    "f = program(s) do {a, ...q} = s\n {...q, a: \"x\"} done\nf({a: 1, b: 2})",
+    "f = program(s, r) do {a, ...q} = s\n t = {...q, a: \"x\"}\n u = if true then t else r done\n {...r, a: \"y\"} done\nf",
     "f = program(p, q, u, v) do x = {...p, a: u}\n y = {...q, a: v}\n z = if true then p else q done\n m = u + 1\n n = if v then 1 else 2 done\n z done\nf",
     "f = program(p, q, u, v) do x = {...p, a: u}\n y = {...q, a: v}\n m = u + 1\n n = if v then 1 else 2 done\n z = if true then p else q done\n z done\nf",
     "f = program(x) do y = {...x, a: 1}\n if true then x else y done done\nf",
