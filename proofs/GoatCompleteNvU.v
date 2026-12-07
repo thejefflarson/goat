@@ -431,12 +431,12 @@ Lemma arm_rD_core : forall f D av l T R1' R2 n,
                   match absent_clash D1 n2 l (apT sp (apT s0 typ_Unit)) (apT sp (apT s0 T)) (apT sp T')
                           (apR sp (apR s0 R1')) (apR sp R2') with
                   | None => None
-                  | Some (p, D1') =>
-                      match unify_rD f D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
-                              (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 with
+                  | Some (ps, D1') =>
+                      match unify_rD f D1' (nfR D1' (apR (bool_sub ps) (apR sp (apR s0 R1'))))
+                              (nfR D1' (apR (bool_sub ps) (apR sp R2'))) n2 with
                       | None => None
                       | Some (s2, D3, n4) =>
-                          Some (scomp s2 (scomp (bool_sub (p :: nil)) (scomp sp s0)), D3, n4)
+                          Some (scomp s2 (scomp (bool_sub ps) (scomp sp s0)), D3, n4)
                       end
                   end
               | Some (s1, D2, n3) =>

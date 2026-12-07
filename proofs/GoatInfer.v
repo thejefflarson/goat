@@ -884,18 +884,23 @@ Qed.
    its field type says ([req_abs]).  An absent entry says its rest lacks the
    label, so the lack is first recorded on each rest's tail, as [absent_front]
    and [absent_forced] do: a rest that ends in the fresh tail of a rewrite lacks
-   the label only once that is recorded.  Field types that could still be the
-   same are unified as before. *)
+   the label only once that is recorded.  Two entries already read absent
+   ([Bool]) are dropped the same way, with nothing to substitute: the checker
+   drops such an entry, and the field types of two absent entries need not
+   agree.  Field types that could still be the same are unified as before. *)
 Definition lack_both (D : denv) (n : nat) (l : label) (R1 R2 : row) : denv :=
   lack_tail (lack_tail D n l R1) n l R2.
 
 Definition absent_clash (D : denv) (n : nat) (l : label) (P T T' : typ) (R1 R2 : row)
-  : option (atom * denv) :=
+  : option (list atom * denv) :=
   match P with
   | typ_Var p =>
       let D1 := lack_both D n l R1 R2 in
       if clash D T T' && sat_b D (D p) typ_Bool && rlacksD D1 l R1 && rlacksD D1 l R2
-      then Some (p, D1) else None
+      then Some (p :: nil, D1) else None
+  | typ_Bool =>
+      let D1 := lack_both D n l R1 R2 in
+      if clash D T T' && rlacksD D1 l R1 && rlacksD D1 l R2 then Some (nil, D1) else None
   | _ => None
   end.
 
@@ -1002,12 +1007,12 @@ with unify_rD (f : nat) (D : denv) (R1 R2 : row) (n : nat) {struct f}
                           match absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
                                   (apR sp (apR s0 R1')) (apR sp R2') with
                           | None => None
-                          | Some (p, D1') =>
-                              match unify_rD f' D1' (nfR D1' (apR (bool_sub (p :: nil)) (apR sp (apR s0 R1'))))
-                                      (nfR D1' (apR (bool_sub (p :: nil)) (apR sp R2'))) n2 with
+                          | Some (ps, D1') =>
+                              match unify_rD f' D1' (nfR D1' (apR (bool_sub ps) (apR sp (apR s0 R1'))))
+                                      (nfR D1' (apR (bool_sub ps) (apR sp R2'))) n2 with
                               | None => None
                               | Some (s2, D3, n4) =>
-                                  Some (scomp s2 (scomp (bool_sub (p :: nil)) (scomp sp s0)), D3, n4)
+                                  Some (scomp s2 (scomp (bool_sub ps) (scomp sp s0)), D3, n4)
                               end
                           end
                       | Some (s1, D2, n3) =>
