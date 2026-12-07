@@ -212,3 +212,16 @@ Proof.
   exact (parse_denotes_accepted var_of [] each_program each_ts []
            each_parses each_core each_complete each_known each_accepted).
 Qed.
+
+(* A cut needs a loop, not a shared field. Two spreads of one label write
+   values that are the same field variable, so the equations `p1 => f = v` and
+   `p2 => f = v` mention each other's field without either value holding one:
+   no cycle, nothing is cut, and W keeps the entry optional.
+
+     f = program(s) do w = {...s, b: 2}
+       v = if true then w else {...{...s, a: 1}, b: 3} done
+       v done
+     f({a: 1, b: 5})
+
+   has type {a: Number, b: Number}; the loop differential reports 0 cuts for
+   it and for the siblings in `core_corpus.rs` (HANDWRITTEN). *)

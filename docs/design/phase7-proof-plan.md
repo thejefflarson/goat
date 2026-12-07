@@ -3764,3 +3764,5 @@ above made a verdict depend on unification order (`(program(a) do a / a done)({x
 variable of the sort `Quot`, so `quot_ty` and `float_head` are gone, `sig_quot`
 takes the sort, and the checker's `type_division` joins the operands
 (`join_operands`). See ADR 0012 and ADR 0038 (amendments).
+
+*Spurious cycle cut (checker fix).* The checker cut an entry on a program with no loop: two spreads of one label hold equations whose values are the same field variable, and the cut treated a value that is a bare field variable as reaching its own field. `must_be_absent` (and the reachability graph of `cut_cycles`) now count only a field that sits under a constructor of the value, so a value equal to the field variable is a plain equation. The cut set is still every optional entry on a real loop, independent of statement order. The case is recorded in `GoatLoopExample.v` and pinned in the corpus.
