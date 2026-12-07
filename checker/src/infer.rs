@@ -3473,7 +3473,11 @@ impl Inferer {
         let mut rows: Vec<Vec<u32>> = vec![Vec::new(); free.len()];
         for &at in by_field.values().flatten() {
             let mut reached = BTreeSet::new();
-            self.reached_fields(&self.u.resolve(&free[at].value), &by_field, &mut reached);
+            let value = self.u.resolve(&free[at].value);
+            // A bare variable is an equation between fields, not containment.
+            if !matches!(value, Ty::Var(_)) {
+                self.reached_fields(&value, &by_field, &mut reached);
+            }
             rows[at] = reached.into_iter().map(|to| to as u32).collect();
         }
         let on_cycle = cycles::cyclic(&rows);
@@ -3537,12 +3541,15 @@ impl Inferer {
 
     /// An entry whose field would have to be a type that holds the entry
     /// itself can only be absent, and it may be: its row ends in a variable
-    /// that lacks the label.
+    /// that lacks the label. A value that is the field variable itself is a
+    /// plain equation, not a loop: two spreads of one label write such values.
     fn must_be_absent(&self, h: &Held) -> bool {
         let Ty::Var(field) = self.u.resolve(&h.field) else {
             return false;
         };
-        self.u.occurs_deep(field, &h.value) && self.u.row_lacks(&h.rest, &h.label)
+        self.u.resolve(&h.value) != Ty::Var(field)
+            && self.u.occurs_deep(field, &h.value)
+            && self.u.row_lacks(&h.rest, &h.label)
     }
 
     fn decide_absent(&mut self, h: &Held) {

@@ -341,3 +341,38 @@ fn cycle_cuts_count_the_entries_a_self_containing_record_loses() {
         0
     );
 }
+
+/// Two spreads that write the same label share one field variable, but neither
+/// spread's value holds a field: there is no loop, so nothing is cut.
+mod spreads_sharing_a_field_are_no_cycle {
+    use super::*;
+
+    const BODY: &str =
+        "w = {...s, b: 2}\n v = if true then w else {...{...s, a: 1}, b: 3} done\n v";
+
+    fn f(call: &str) -> String {
+        format!("f = program(s) do {BODY} done\n{call}")
+    }
+
+    #[test]
+    fn accepted_without_a_call() {
+        assert_eq!(cycle_cuts(&f("f")), 0);
+    }
+
+    #[test]
+    fn accepted_at_a_call_that_has_the_field() {
+        assert_eq!(cycle_cuts(&f("f({a: 1, b: 5})")), 0);
+    }
+
+    #[test]
+    fn accepted_in_the_other_branch_order() {
+        let source = "f = program(s) do w = {...s, b: 2}\n v = if true then {...{...s, a: 1}, b: 3} else w done\n v done\nf({a: 1, b: 5})";
+        assert_eq!(cycle_cuts(source), 0);
+    }
+
+    #[test]
+    fn accepted_with_one_spread_less() {
+        let source = "f = program(s) do w = {...s, b: 2}\n v = if true then w else {...s, b: 3} done\n v done\nf({b: 5})";
+        assert_eq!(cycle_cuts(source), 0);
+    }
+}
