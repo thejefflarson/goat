@@ -1352,6 +1352,84 @@ Proof.
     injection E as <- <- <- <- <- <-. exact (IH _ _ _ _ _ _ _ E1).
 Qed.
 
+Lemma rewrite_row_closed : forall l av D R n P' T' R' s0 D0 n1,
+  rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) -> n1 = S n -> row_tail R' = None.
+Proof.
+  intros l av D R. induction R as [ | r | l' T R IH | l' P T R IH ]; intros n P' T' R' s0 D0 n1 E Hn;
+    cbn [rewrite_row] in E.
+  - injection E as <- <- <- <- <- <-. reflexivity.
+  - destruct (AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l)); [ discriminate E | ].
+    destruct (rk_lacks (drk D r) l); injection E as <- <- <- <- <- <-; lia.
+  - destruct (Nat.eqb l l'); [ injection E as <- <- <- <- <- <-; lia | ].
+    destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate E ].
+    injection E as <- <- <- <- <- <-. exact (IH _ _ _ _ _ _ _ E1 Hn).
+  - destruct (Nat.eqb l l'); [ injection E as <- <- <- <- <- <-; lia | ].
+    destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate E ].
+    injection E as <- <- <- <- <- <-. exact (IH _ _ _ _ _ _ _ E1 Hn).
+Qed.
+
+Lemma lack_rest_mono : forall D n l X R' l0 R,
+  rlacksD D l0 R = true -> rlacksD (lack_rest D n l X R') l0 R = true.
+Proof.
+  intros D n l X R' l0 R H. unfold lack_rest. destruct (rlacksD D l X); [ | exact H ].
+  unfold lack_tail. destruct (row_tail R') as [r|]; [ | exact H ]. destruct (inb r n); [ | exact H ].
+  induction R as [ | q | l1 T R IH | l1 P T R IH ].
+  - reflexivity.
+  - cbn [rlacksD] in H |- *. cbn [drk rupd]. destruct (Atom.eq_dec q r) as [->|Hne]; [ | exact H ].
+    cbn [rk_lacks rk_lack]. rewrite H. apply Bool.orb_true_r.
+  - cbn [rlacksD] in H |- *. apply Bool.andb_true_iff in H as [H1 H2]. rewrite H1. exact (IH H2).
+  - cbn [rlacksD] in H |- *. destruct (Nat.eqb l0 l1).
+    + apply Bool.andb_true_iff in H as [H1 H2]. rewrite H1. cbn [andb]. exact (IH H2).
+    + exact (IH H).
+Qed.
+
+Lemma lack_rest_drk : forall D n l X R t, row_tail R <> Some t -> drk (lack_rest D n l X R) t = drk D t.
+Proof.
+  intros D n l X R t H. unfold lack_rest, lack_tail. destruct (rlacksD D l X); [ | reflexivity ].
+  destruct (row_tail R) as [q|]; [ | reflexivity ]. destruct (inb q n); [ | reflexivity ].
+  cbn [drk rupd]. destruct (Atom.eq_dec t q) as [->|_]; [ contradiction | reflexivity ].
+Qed.
+
+(* [rewrite_row_cases] for the rewrite the unifiers run: in the found case the environment
+   may also record that the second row's rest lacks [l]. *)
+Lemma rewrite_rowD_cases : forall l av D R1' R n P' T' R' s0 D0 n1,
+  rewrite_rowD l av D R1' R n = Some (P', T', R', s0, D0, n1) ->
+  ftv_row R' [<=] ftv_row (apR s0 R) /\ frv_row R' [<=] frv_row (apR s0 R) /\
+  ((s0 = sid /\ D0 = lack_rest D n l R1' R' /\ n1 = n /\ ftv_typ P' [<=] ftv_row R /\ frv_typ P' [<=] frv_row R /\
+      ftv_typ T' [<=] ftv_row R /\ frv_typ T' [<=] frv_row R) \/
+   (s0 = sid /\ D0 = D /\ n1 = S n /\ P' = typ_Bool /\ T' = typ_Var (ea n)) \/
+   (exists r, row_tail R = Some r /\ rk_lacks (drk D r) l = true /\
+      s0 = sbR r (row_Maybe l typ_Bool (typ_Var (ea n)) (row_Var (ea (S n)))) /\
+      P' = typ_Bool /\ T' = typ_Var (ea n) /\ row_tail R' = Some (ea (S n)) /\
+      rlacksD D0 l R' = true /\ n1 = n + 2) \/
+   (exists r, row_tail R = Some r /\ r `notin` av /\
+      s0 = sbR r (row_Maybe l (typ_Var (ea n)) (typ_Var (ea (S n))) (row_Var (ea (n + 2)))) /\
+      P' = typ_Var (ea n) /\ T' = typ_Var (ea (S n)) /\ row_tail R' = Some (ea (n + 2)) /\ n1 = n + 3)).
+Proof.
+  intros l av D R1' R n P' T' R' s0 D0 n1 H.
+  destruct (rewrite_rowD_inv _ _ _ _ _ _ _ _ _ _ _ _ H) as (D0' & E & ->).
+  pose proof (rewrite_row_closed _ _ _ _ _ _ _ _ _ _ _ E) as Hc.
+  destruct (rewrite_row_cases _ _ _ _ _ _ _ _ _ _ _ E) as (H1 & H2 & C).
+  refine (conj H1 (conj H2 _)).
+  destruct C as [(-> & -> & -> & F)|[(-> & -> & -> & -> & ->)|[(r & Et & Lk & Es & EP & ET & Et' & Hl & En)|C4]]].
+  - left. rewrite apR_id. exact (conj eq_refl (conj eq_refl (conj eq_refl F))).
+  - right. left. rewrite (lack_rest_closed _ _ _ _ _ (Hc eq_refl)). repeat split.
+  - right. right. left. exists r.
+    exact (conj Et (conj Lk (conj Es (conj EP (conj ET (conj Et' (conj (lack_rest_mono _ _ _ _ _ _ _ Hl) En))))))).
+  - right. right. right. exact C4.
+Qed.
+
+Lemma rewrite_rowD_env : forall l av D R1' R n P' T' R' s0 D0 n1,
+  rewrite_rowD l av D R1' R n = Some (P', T', R', s0, D0, n1) ->
+  (forall a, a <> ea (S n) -> D0 a = D a) /\ (forall t, old n t -> row_tail R' <> Some t -> drk D0 t = drk D t).
+Proof.
+  intros l av D R1' R n P' T' R' s0 D0 n1 H.
+  destruct (rewrite_rowD_inv _ _ _ _ _ _ _ _ _ _ _ _ H) as (D0' & E & ->).
+  destruct (rewrite_row_env _ _ _ _ _ _ _ _ _ _ _ E) as (Ens & Enr). split.
+  - intros a Ha. rewrite lack_rest_sort. exact (Ens a Ha).
+  - intros t Ot Ht. rewrite (lack_rest_drk _ _ _ _ _ _ Ht). exact (Enr t Ot).
+Qed.
+
 Lemma inb_ea : forall k n, k < n -> inb (ea k) n = true.
 Proof.
   intros k n H. unfold inb. apply existsb_exists. exists k. split; [ apply in_seq; lia | ].
@@ -1994,7 +2072,7 @@ Qed.
 Definition Ctx (f : nat) (D : denv) (R1 R2 : row) (n : nat) (l : label) (P T : typ) (R1' : row)
   (P' T' : typ) (R2' : row) (s0 : sub) (D0 : denv) (n1 : nat) (sp : sub) (D1 : denv) (n2 : nat) : Prop :=
   PT f /\ PR f /\ row_head R1 = Some (l, P, T, R1') /\ DOk D n /\ EvR R1 /\ EvR R2 /\ atR n R1 /\ atR n R2 /\
-  rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) /\
+  rewrite_rowD l (side_av R1) D R1' R2 n = Some (P', T', R2', s0, D0, n1) /\
   unify_tD f D0 (apT s0 P) P' n1 = Some (sp, D1, n2).
 
 (* What every arm reads off the context. *)
@@ -2023,7 +2101,7 @@ Proof.
   assert (G3 : ftv_typ T [<=] JT) by (unfold JT; fsetdec). assert (G4 : frv_typ T [<=] JQ) by (unfold JQ; fsetdec).
   assert (G5 : ftv_row R1' [<=] JT) by (unfold JT; fsetdec). assert (G6 : frv_row R1' [<=] JQ) by (unfold JQ; fsetdec).
   assert (G7 : ftv_row R2 [<=] JT) by (unfold JT; fsetdec). assert (G8 : frv_row R2 [<=] JQ) by (unfold JQ; fsetdec).
-  destruct (rewrite_row_sound _ _ _ _ _ _ _ _ _ _ _ E0 ER2) as (Ok0 & EP' & ET' & ER2' & _ & [Hl0 G0]).
+  destruct (rewrite_rowD_sound _ _ _ _ _ _ _ _ _ _ _ _ E0 ER2) as (Ok0 & EP' & ET' & ER2' & _ & [Hl0 G0]).
   destruct (G0 Hd) as (_ & _ & Hd0 & _).
   pose proof (EvT_sub P JT JQ VT VQ G1 G2) as EP. pose proof (EvT_sub T JT JQ VT VQ G3 G4) as ET.
   pose proof (EvR_sub R1' JT JQ VT VQ G5 G6) as ER1'.
@@ -2708,7 +2786,7 @@ Proof.
   destruct Fs as (OT & OQ & _ & _ & G1 & _ & _ & _ & G5 & G6 & _ & _ & _ & _ & _ & _ & _ & _ &
                   _ & _ & _ & _ & _ & _ & _ & _ & _ & Ftl & Fsh).
   destruct Cx as (_ & _ & _ & Hd & _ & _ & _ & _ & E0 & E1). subst P' n1.
-  destruct (rewrite_row_env _ _ _ _ _ _ _ _ _ _ _ E0) as (Ens & Enr).
+  destruct (rewrite_rowD_env _ _ _ _ _ _ _ _ _ _ _ _ E0) as (Ens & Enr).
   assert (Hb0 : D0 (ea n) = k_Any).
   { rewrite (Ens (ea n) ltac:(intros C; apply ea_inj in C; lia)). exact (fresh_any D n Hd). }
   assert (Hq0 : forall q, apT s0 P = typ_Var q -> q <> ea n).
@@ -2746,7 +2824,7 @@ Proof.
       rewrite ED1'. unfold lack_both, lack_tail. rewrite Tl1, Tl2, Et1, (inb_old t n (n + 3) Ot ltac:(lia)).
       destruct (inb (ea (n + 2)) (n + 3)); destruct (inb t n); cbn [drk rupd];
         repeat match goal with |- context [Atom.eq_dec ?x ?y] => destruct (Atom.eq_dec x y); try contradiction end;
-        rewrite ?(Enr t Ot); reflexivity. }
+        rewrite ?(Enr t Ot ltac:(rewrite Et'; intros C; injection C as C; exact (Hne (eq_sym C)))); reflexivity. }
   rewrite <- apR_comp, Hl in Hc. discriminate Hc.
 Qed.
 
@@ -2992,7 +3070,7 @@ Lemma arm_gen : forall f, PT f -> PR f -> forall D R1 R2 n s D' n',
    match row_head R1 with
    | None => None
    | Some (l, P, T, R1') =>
-       match rewrite_row l (side_av R1) D R2 n with
+       match rewrite_rowD l (side_av R1) D R1' R2 n with
        | None =>
            match absent_forced D n P l R1' with
            | None => None
@@ -3044,11 +3122,11 @@ Proof.
     apply (Prog_widen _ _ _ _ _ _ _ (IR _ _ _ _ _ _ _ E Hd1 ER1' ER2 AR1' AR2)); [ intros y Hy; cbn; clear -Hy; fsetdec | intros y Hy; cbn; clear -Hy; fsetdec | exact OT | exact OQ ].
   - destruct (row_head R1) as [[[[l P] T] R1']|] eqn:Eh; [ | discriminate E ].
     destruct (row_head_facts _ _ _ _ _ Eh) as (F1 & F2 & F3 & F4 & F5 & F6 & Ftl & Fsh).
-    destruct (rewrite_row l (side_av R1) D R2 n) as [[[[[[P' T'] R2'] s0] D0] n1]|] eqn:E0.
+    destruct (rewrite_rowD l (side_av R1) D R1' R2 n) as [[[[[[P' T'] R2'] s0] D0] n1]|] eqn:E0.
     + destruct (unify_tD f D0 (apT s0 P) P' n1) as [[[sp D1] n2]|] eqn:E1; [ | discriminate E ].
       assert (Cx : Ctx f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2)
         by exact (conj IT (conj IR (conj Eh (conj Hd (conj ER1 (conj ER2 (conj AR1 (conj AR2 (conj E0 E1))))))))).
-      destruct (rewrite_row_cases _ _ _ _ _ _ _ _ _ _ _ E0) as (HR1 & HR2 & Cs).
+      destruct (rewrite_rowD_cases _ _ _ _ _ _ _ _ _ _ _ _ E0) as (HR1 & HR2 & Cs).
       destruct (unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2) as [[[s1 D2] n3]|] eqn:E2.
       * destruct (unify_rD f D2 (nfR D2 (apR s1 (apR sp (apR s0 R1')))) (nfR D2 (apR s1 (apR sp R2'))) n3)
           as [[[s2 D3] n4]|] eqn:E3; [ | discriminate E ].
@@ -3067,7 +3145,7 @@ Proof.
         -- exact (ac_F _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx Es En P1 P2 HR1 HR2 Eac E3).
         -- exfalso. exact (ac_E _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Cx Es ED EP ET Eac).
         -- exfalso. subst P' T'. refine (ac_fresh _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ E1 _ _ Eac).
-           ++ destruct (rewrite_row_env _ _ _ _ _ _ _ _ _ _ _ E0) as (Ens & _).
+           ++ destruct (rewrite_rowD_env _ _ _ _ _ _ _ _ _ _ _ _ E0) as (Ens & _).
               rewrite (Ens (ea n) ltac:(intros C; apply ea_inj in C; lia)). exact (fresh_any D n Hd).
            ++ intros q Eq ->. rewrite Es in Eq. pose proof (proj2 (apT_sbR_shape _ _ P) _ Eq) as ->.
               exact (old_fresh n n (le_n n) (proj1 AR1 _ (F1 (ea n) ltac:(cbn; clear; fsetdec)))).
@@ -3332,7 +3410,7 @@ Qed.
    and the presence and field calls each remove one of the fresh ones. *)
 Lemma atoms_N : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 r,
   row_head R1 = Some (l, P, T, R1') -> DOk D n -> EvR R1 -> EvR R2 -> atR n R1 -> atR n R2 ->
-  rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) ->
+  rewrite_rowD l (side_av R1) D R1' R2 n = Some (P', T', R2', s0, D0, n1) ->
   unify_tD f D0 (apT s0 P) P' n1 = Some (sp, D1, n2) ->
   row_tail R2 = Some r ->
   s0 = sbR r (row_Maybe l (typ_Var (ea n)) (typ_Var (ea (S n))) (row_Var (ea (n + 2)))) ->

@@ -348,6 +348,21 @@ Proof.
     left. split; [ exact Hap | ]. destruct Hp as [[_ H]|H]; [ left; exact H | right; exact H ].
 Qed.
 
+(* ---- a lack on a tail variable ---- *)
+
+Lemma rlacksD_tail_var : forall D S l R r,
+  rlacksD D l (apR S R) = true -> row_tail R = Some r -> rlacksD D l (sR S r) = true.
+Proof.
+  intros D S l R r. induction R as [ | q | l0 T R IH | l0 P T R IH ]; intros H Ht; cbn [row_tail] in Ht;
+    try discriminate Ht.
+  - injection Ht as <-. exact H.
+  - rewrite apR_Ext in H. cbn [rlacksD] in H. apply Bool.andb_true_iff in H as [_ H]. exact (IH H Ht).
+  - rewrite apR_Maybe in H. cbn [rlacksD] in H. destruct (Nat.eqb l l0).
+    + apply Bool.andb_true_iff in H as [_ H]. exact (IH H Ht).
+    + exact (IH H Ht).
+Qed.
+
+
 Section Sorted.
 
 Variable DT : denv.
@@ -1250,6 +1265,36 @@ Proof.
       refine (conj I1 (conj I2 (conj I3 (conj I4 (conj I5 (conj (conj A1P (conj A1T I6)) (conj (atR_maybe_mk _ _ _ _ _ A2P A2T I7) (conj A3P (conj A3T I8))))))))).
 Qed.
 
+Lemma KR_lack_tail : forall (D : denv) n l R' Sg,
+  KR D DT Sg -> rlacksD DT l (apR Sg R') = true -> KR (lack_tail D n l R') DT Sg.
+Proof.
+  intros D n l R' Sg Hk Hl. unfold lack_tail.
+  destruct (row_tail R') as [r|] eqn:Ht; [ | exact Hk ].
+  destruct (inb r n) eqn:Eb; [ | exact Hk ].
+  split.
+  - intros a. exact (proj1 Hk a).
+  - intros q. cbn [drk rupd]. destruct (Atom.eq_dec q r) as [->|Hne]; [ | exact (proj2 Hk q) ].
+    destruct (proj2 Hk r) as [Hs Hlk]. split.
+    + exact Hs.
+    + intros l' Hl'. cbn [rk_lacks rk_lack] in Hl'. apply Bool.orb_true_iff in Hl' as [H|H].
+      * apply Nat.eqb_eq in H. subst l'. exact (rlacksD_tail_var DT Sg l R' r Hl Ht).
+      * exact (Hlk l' H).
+Qed.
+
+Lemma Pkg_lack_rest : forall Sg n s D0 n1 S2 l X R',
+  Pkg Sg n s D0 n1 S2 -> (rlacksD D0 l X = true -> rlacksD DT l (apR S2 R') = true) ->
+  Pkg Sg n s (lack_rest D0 n1 l X R') n1 S2.
+Proof.
+  intros Sg n s D0 n1 S2 l X R' (Hl & Hd & Ht & Hk & Hx & Hq & Cv) H.
+  unfold lack_rest. destruct (rlacksD D0 l X) eqn:E;
+    [ | exact (conj Hl (conj Hd (conj Ht (conj Hk (conj Hx (conj Hq Cv)))))) ].
+  refine (conj Hl (conj (Good_DOk _ _ _ _ _ (lack_tail_good D0 n1 l R' Hd))
+            (conj _ (conj (KR_lack_tail D0 n1 l R' S2 Hk (H eq_refl)) (conj Hx (conj Hq Cv)))))).
+  intros r. unfold lack_tail. destruct (row_tail R') as [q|]; [ | exact (Ht r) ].
+  destruct (inb q n1); [ | exact (Ht r) ]. cbn [drk rupd].
+  destruct (Atom.eq_dec r q) as [->|_]; [ cbn [rk_lack rk_sort]; exact (Ht q) | exact (Ht r) ].
+Qed.
+
 Lemma pkg_rewrite : forall (D : denv) Sg R1 R2 l P T R1' n,
   DOk D n -> DrowW D -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Unit ->
   req (apR Sg R1) (apR Sg R2) -> prf R2 -> atR n R2 -> psr Sg R2 ->
@@ -1297,6 +1342,32 @@ Proof.
   destruct (rw_facts l (side_av R1) Sg S2 s0 D0 n n1 Hpk R2 D P' T' R2' Ht E HR AR PR)
     as (F1 & F2 & F3 & F4 & F5 & F6 & F7 & F8).
   exists P', T', R2', s0, D0, n1, S2. exact (conj E (conj Hpk (conj HPU (conj F1 (conj F2 (conj F3 (conj F4 (conj F5 (conj F6 (conj F7 (conj F8 (conj HTT HRR)))))))))))).
+Qed.
+
+(* [pkg_rewrite] for the rewrite the unifiers run, which also records that the second
+   row's rest lacks [l] when the first row's rest does. *)
+Lemma pkg_rewriteL : forall (D : denv) Sg R1 R2 l P T R1' n,
+  DOk D n -> DrowW D -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Unit ->
+  req (apR Sg R1) (apR Sg R2) -> prf R2 -> atR n R2 -> psr Sg R2 -> atR n R1' ->
+  exists P' T' R2' s0 D0 n1 S2,
+    rewrite_rowD l (side_av R1) D R1' R2 n = Some (P', T', R2', s0, D0, n1) /\ Pkg Sg n s0 D0 n1 S2 /\
+    apT S2 P' = typ_Unit /\ pf P' /\ atT n1 P' /\ pf T' /\ atT n1 T' /\ ps S2 T' /\
+    prf R2' /\ atR n1 R2' /\ psr S2 R2' /\
+    teq (apT S2 T') (apT Sg T) /\ req (apR S2 R2') (apR Sg R1').
+Proof.
+  intros D Sg R1 R2 l P T R1' n Hd Ht Hk Hh HP Hreq HR AR PR AR1.
+  destruct (pkg_rewrite D Sg R1 R2 l P T R1' n Hd Ht Hk Hh HP Hreq HR AR PR)
+    as (P' & T' & R2' & s0 & D0 & n1 & S2 & E & K0 & Rest).
+  assert (HRR : req (apR S2 R2') (apR Sg R1')) by (decompose record Rest; assumption).
+  exists P', T', R2', s0, (lack_rest D0 n1 l (apR s0 R1') R2'), n1, S2.
+  refine (conj _ (conj _ Rest)); [ unfold rewrite_rowD; rewrite E; reflexivity | ].
+  apply Pkg_lack_rest; [ exact K0 | intros Hl ].
+  pose proof (pkg_fac_R Sg n s0 D0 n1 S2 R1' K0 AR1) as Hf.
+  destruct K0 as (_ & _ & _ & Hk0 & _).
+  pose proof (rlacksD_ap D0 DT (sT S2) (sR S2) l _ (proj2 Hk0) Hl) as H1.
+  change (ap_row (sT S2) (sR S2) (apR s0 R1')) with (apR S2 (apR s0 R1')) in H1.
+  rewrite <- (req_rlacksD _ _ Hf) in H1.
+  rewrite (req_rlacksD _ _ HRR). exact H1.
 Qed.
 
 (* ---- the induction ---- *)
@@ -1471,7 +1542,7 @@ Qed.
 
 Lemma unify_r_rw : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s2 D3 n4,
   row_head R1 = Some (l, P, T, R1') -> (forall r, R1 <> row_Var r) -> (forall s, R2 <> row_Var s) ->
-  rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) ->
+  rewrite_rowD l (side_av R1) D R1' R2 n = Some (P', T', R2', s0, D0, n1) ->
   unify_t f D0 (apT s0 P) P' n1 = Some (sp, D1, n2) ->
   unify_t f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3) ->
   unify_r f D2 (drop_abs (apR s1 (apR sp (apR s0 R1')))) (drop_abs (apR s1 (apR sp R2'))) n3 = Some (s2, D3, n4) ->
@@ -1493,7 +1564,7 @@ Qed.
 
 Lemma unify_rD_rw : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s2 D3 n4,
   row_head R1 = Some (l, P, T, R1') -> is_abs P = false -> (forall r, R1 <> row_Var r) -> (forall s, R2 <> row_Var s) ->
-  rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) ->
+  rewrite_rowD l (side_av R1) D R1' R2 n = Some (P', T', R2', s0, D0, n1) ->
   unify_tD f D0 (apT s0 P) P' n1 = Some (sp, D1, n2) ->
   unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3) ->
   unify_rD f D2 (nfR D2 (apR s1 (apR sp (apR s0 R1')))) (nfR D2 (apR s1 (apR sp R2'))) n3 = Some (s2, D3, n4) ->
@@ -1520,7 +1591,7 @@ Proof.
   intros m IHt IHr Sg D R1 R2 n l P T R1' Hh Hn1 Hn2 Hlt Hd Ht Hk HR1 HR2 AR1 AR2 PR1 PR2 Hreq.
   destruct (row_front Sg n R1 l P T R1' Hh HR1 AR1 PR1)
     as (HP & Pp & Pt & Pr1' & Ap & At & Ar1' & Pst & Psr1' & Hsz).
-  destruct (pkg_rewrite D Sg R1 R2 l P T R1' n Hd Ht Hk Hh HP Hreq HR2 AR2 PR2)
+  destruct (pkg_rewriteL D Sg R1 R2 l P T R1' n Hd Ht Hk Hh HP Hreq HR2 AR2 PR2 Ar1')
     as (P' & T' & R2' & s0 & D0 & n1 & S2 & E & K0 & HPU & Pp' & Ap' & Pt' & At' & Pst' & Pr2' & Ar2' & Psr2' & HT'eq & HR'eq).
   pose proof (tsz_pos (apT Sg T)) as Hpos.
   assert (Hm2 : tsz (apT Sg T) + rsz (apR Sg R1') < m) by lia.

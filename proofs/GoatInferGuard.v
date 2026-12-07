@@ -390,7 +390,7 @@ Proof.
       (match row_head R1 with
        | None => None
        | Some (l, P, T, R1') =>
-           match rewrite_row l (side_av R1) D R2 n with
+           match rewrite_rowD l (side_av R1) D R1' R2 n with
            | None => None
            | Some (P', T', R2', s0, D0, n1) =>
                match unify_t f D0 (apT s0 P) P' n1 with
@@ -409,7 +409,8 @@ Proof.
        end) = Some (s, D', n') -> gsub s).
     { intros R1' R2' Hg1 Hg2 s' D'' n'' Hg.
       destruct (row_head R1') as [[[[l P] T] R1'']|] eqn:Eh; [|discriminate].
-      destruct (rewrite_row l (side_av R1') D R2' n) as [[[[[[P' T'] R2''] s0] D0] n1]|] eqn:Erw; [|discriminate].
+      destruct (rewrite_rowD l (side_av R1') D R1'' R2' n) as [[[[[[P' T'] R2''] s0] D0] n1]|] eqn:ErwD; [|discriminate].
+      destruct (rewrite_rowD_inv _ _ _ _ _ _ _ _ _ _ _ _ ErwD) as (D0r & Erw & _).
       destruct (unify_t f D0 (apT s0 P) P' n1) as [[[sp D1] n2]|] eqn:Eu0; [|discriminate].
       destruct (unify_t f D1 (apT sp (apT s0 T)) (apT sp T') n2) as [[[s1 D2] n3]|] eqn:Eu1; [|discriminate].
       destruct (unify_r f D2 (drop_abs (apR s1 (apR sp (apR s0 R1'')))) (drop_abs (apR s1 (apR sp R2''))) n3)
@@ -543,7 +544,7 @@ Proof.
        match row_head R1 with
        | None => None
        | Some (l, P, T, R1') =>
-           match rewrite_row l (side_av R1) D R2 n with
+           match rewrite_rowD l (side_av R1) D R1' R2 n with
            | None =>
                match absent_forced D n P l R1' with
                | None => None
@@ -588,7 +589,7 @@ Proof.
         exact (IHr _ _ _ _ _ _ _ Hg HRa Hg2). }
       cbv iota in Hg.
       destruct (row_head R1') as [[[[l P] T] R1'']|] eqn:Eh; [|discriminate].
-      destruct (rewrite_row l (side_av R1') D R2' n) as [[[[[[P' T'] R2''] s0] D0] n1]|] eqn:Erw;
+      destruct (rewrite_rowD l (side_av R1') D R1'' R2' n) as [[[[[[P' T'] R2''] s0] D0] n1]|] eqn:ErwD;
         [ | cbv iota in Hg;
             destruct (absent_forced D n P l R1'') as [[p Dq]|] eqn:Eaf; [ | discriminate Hg ];
             destruct (unify_rD f Dq (nfR Dq (apR (bool_sub (p :: nil)) R1''))
@@ -598,6 +599,7 @@ Proof.
             destruct (row_head_mg _ _ _ _ _ Eh Hg1) as (_ & _ & HR1x);
             exact (gs_comp _ _ (IHr _ _ _ _ _ _ _ Eu2 (mgr_nfR _ _ (mg_apR _ _ (gs_bool_sub _) HR1x))
                                   (mgr_nfR _ _ (mg_apR _ _ (gs_bool_sub _) Hg2))) (gs_bool_sub (p :: nil))) ].
+      destruct (rewrite_rowD_inv _ _ _ _ _ _ _ _ _ _ _ _ ErwD) as (D0r & Erw & _).
       destruct (unify_tD f D0 (apT s0 P) P' n1) as [[[sp D1] n2]|] eqn:Eu0; [|discriminate].
       destruct (unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2) as [[[s1 D2] n3]|] eqn:Eu1.
       2: { destruct (absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')

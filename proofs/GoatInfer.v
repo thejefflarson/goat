@@ -770,6 +770,43 @@ Definition row_head (R : row) : option (label * typ * typ * row) :=
   | _ => None
   end.
 
+(* [rewrite_row] with one more lack recorded: once the second row presents [l], its
+   rest [R2'] is unified with the first row's rest [R1'] on every path that follows,
+   so when [R1'] lacks [l], so must [R2'].  The lack cannot be recorded on the fresh
+   tail unconditionally, since a tail that meets no such rest may still receive an
+   [l] entry (Leijen's scoped labels). *)
+Definition lack_rest (D : denv) (n : nat) (l : label) (R1' R2' : row) : denv :=
+  if rlacksD D l R1' then lack_tail D n l R2' else D.
+
+Definition rewrite_rowD (l : label) (av : atoms) (D : denv) (R1' R2 : row) (n : nat)
+  : option (typ * typ * row * sub * denv * nat) :=
+  match rewrite_row l av D R2 n with
+  | Some (P', T', R2', s0, D0, n1) => Some (P', T', R2', s0, lack_rest D0 n1 l (apR s0 R1') R2', n1)
+  | None => None
+  end.
+
+Lemma rewrite_rowD_inv : forall l av D R1' R2 n P' T' R2' s0 D0' n1,
+  rewrite_rowD l av D R1' R2 n = Some (P', T', R2', s0, D0', n1) ->
+  exists D0, rewrite_row l av D R2 n = Some (P', T', R2', s0, D0, n1) /\
+    D0' = lack_rest D0 n1 l (apR s0 R1') R2'.
+Proof.
+  intros l av D R1' R2 n P' T' R2' s0 D0' n1 H. unfold rewrite_rowD in H.
+  destruct (rewrite_row l av D R2 n) as [[[[[[P0 T0] R0] s1] D0] n0]|]; [ | discriminate H ].
+  injection H as <- <- <- <- <- <-. exists D0. split; reflexivity.
+Qed.
+
+Lemma lack_rest_closed : forall D n l R1 R2, row_tail R2 = None -> lack_rest D n l R1 R2 = D.
+Proof.
+  intros D n l R1 R2 H. unfold lack_rest, lack_tail. rewrite H. destruct (rlacksD D l R1); reflexivity.
+Qed.
+
+Lemma rewrite_rowD_none : forall l av D R1' R2 n,
+  rewrite_rowD l av D R1' R2 n = None -> rewrite_row l av D R2 n = None.
+Proof.
+  intros l av D R1' R2 n H. unfold rewrite_rowD in H.
+  destruct (rewrite_row l av D R2 n) as [[[[[[P0 T0] R0] s1] D0] n0]|]; [ discriminate H | reflexivity ].
+Qed.
+
 (* An entry whose presence is [Bool] is no field when nothing after it has the
    label ([req_abs]), whatever its field type says: two rows that differ only
    in such an entry are one row.  The unifier drops them before comparing, so
@@ -832,7 +869,7 @@ with unify_r (f : nat) (D : denv) (R1 R2 : row) (n : nat) {struct f}
           match row_head R1 with
           | None => None
           | Some (l, P, T, R1') =>
-              match rewrite_row l (side_av R1) D R2 n with
+              match rewrite_rowD l (side_av R1) D R1' R2 n with
               | None => None
               | Some (P', T', R2', s0, D0, n1) =>
                   match unify_t f' D0 (apT s0 P) P' n1 with
@@ -1019,7 +1056,7 @@ with unify_rD (f : nat) (D : denv) (R1 R2 : row) (n : nat) {struct f}
           match row_head R1 with
           | None => None
           | Some (l, P, T, R1') =>
-              match rewrite_row l (side_av R1) D R2 n with
+              match rewrite_rowD l (side_av R1) D R1' R2 n with
               | None =>
                   match absent_forced D n P l R1' with
                   | None => None

@@ -172,6 +172,16 @@ Proof.
   - rewrite (IHR H E). rewrite apT_id. reflexivity.
 Qed.
 
+Lemma cext_tail : forall R, cext R -> row_tail R = None.
+Proof. intros R. induction R; simpl; tauto. Qed.
+
+Lemma rewrite_rowD_found : forall l av D R1' R n T', cext R -> get_l l R = Some T' ->
+  rewrite_rowD l av D R1' R n = Some (typ_Unit, T', rm_l l R, sid, D, n).
+Proof.
+  intros l av D R1' R n T' H E. unfold rewrite_rowD. rewrite (rewrite_row_found l av D R n T' H E).
+  rewrite lack_rest_closed; [ reflexivity | exact (cext_tail _ (cext_rm l R H)) ].
+Qed.
+
 (* ---- the field list of an image ---- *)
 
 Lemma pi_apR_ext : forall S l T R, pi l (apR S (row_Ext l T R)) = apT S T :: pi l (apR S R).
