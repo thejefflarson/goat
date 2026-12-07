@@ -209,6 +209,7 @@ GoatCompleteMeasure.v
 GoatCompleteArm2E.v
 GoatCompleteAcE.v
 GoatCompleteVarLeaf.v
+GoatCompleteFsE.v
 GoatCompleteAfE.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
