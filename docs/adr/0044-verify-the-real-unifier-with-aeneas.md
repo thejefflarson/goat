@@ -1285,6 +1285,10 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   pruning linear but leaves the per-node walk quadratic on a long chain between two cycles.
   Neither is worth it while a binding holds a handful of held equations; revisit if a scale test
   shows `cut_cycles` in a profile.
+- **2026-12-07: `cyclic` removed (#968).** `cut_cycles` now builds a `LoopGraph` over the classes
+  of type variables the held equations and the substitution join (#967) and calls `reaches` once
+  per step that crosses an undecided entry, so `cyclic` and the lemmas only it used are gone from
+  `unify/src/cycles.rs`. The linear-time follow-up above no longer applies.
 
 ### As built, A4c (`reheld_ty`)
 
