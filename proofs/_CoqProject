@@ -247,3 +247,4 @@ GoatLoopsBind.v
 GoatLoopsPkg.v
 GoatLoopsLeaf.v
 GoatLoopsBindPtw.v
+GoatLoopsRw.v
