@@ -247,14 +247,15 @@ Proof.
   - rewrite <- E. exact (RS_bind_row D r R n HR).
   - unfold bind_row_nf.
     destruct (forallb (fun p => sat_b D (D p) typ_Bool) (cut_vars D r R)); [ | exact I ].
-    assert (HR0 : nvr (nfR D (apR (bool_sub (cut_vars D r R)) R)))
-      by exact (proj2 (nf_nv D) _ (nv_apR _ _ (NvS_bool_sub _) HR)).
-    remember (nfR D (apR (bool_sub (cut_vars D r R)) R)) as R0 eqn:EN. clear EN.
+    cbv zeta. set (DL := lack_pres_row D n (cut_vars D r R) R).
+    assert (HR0 : nvr (nfR DL (apR (bool_sub (cut_vars D r R)) R)))
+      by exact (proj2 (nf_nv DL) _ (nv_apR _ _ (NvS_bool_sub _) HR)).
+    remember (nfR DL (apR (bool_sub (cut_vars D r R)) R)) as R0 eqn:EN. clear EN.
     destruct R0 as [| q | l T R' | l P T R'].
-    + exact (RS_after_bool_sub D r _ _ n HR0).
-    + destruct (Atom.eq_dec q r) as [->|Hne]; [ exact (NvS_bool_sub _) | exact (RS_after_bool_sub D r _ _ n HR0) ].
-    + exact (RS_after_bool_sub D r _ _ n HR0).
-    + exact (RS_after_bool_sub D r _ _ n HR0).
+    + exact (RS_after_bool_sub DL r _ _ n HR0).
+    + destruct (Atom.eq_dec q r) as [->|Hne]; [ exact (NvS_bool_sub _) | exact (RS_after_bool_sub DL r _ _ n HR0) ].
+    + exact (RS_after_bool_sub DL r _ _ n HR0).
+    + exact (RS_after_bool_sub DL r _ _ n HR0).
 Qed.
 
 Lemma RS_bind_propD : forall D a T n, nv T -> RS (bind_propD D a T n).
@@ -265,8 +266,9 @@ Proof.
   - destruct (bind_prop_nf D a T n) as [[[s D'] n']|] eqn:E1; [ | exact I ].
     destruct (bind_prop_nf_inv _ _ _ _ _ E1) as (s1 & D1 & n1 & Ex & _ & _ & E2).
     injection Ex as Es _ _. rewrite Es.
-    pose proof (RS_bind_prop D a (nfT D (apT (bool_sub (occ_pres a T)) T)) n
-                  (proj1 (nf_nv D) _ (nv_apT _ _ (NvS_bool_sub _) HT))) as H.
+    pose proof (RS_bind_prop (lack_pres D n (occ_pres a T) T) a
+                  (nfT (lack_pres D n (occ_pres a T) T) (apT (bool_sub (occ_pres a T)) T)) n
+                  (proj1 (nf_nv _) _ (nv_apT _ _ (NvS_bool_sub _) HT))) as H.
     rewrite E2 in H.
     exact (NvS_scomp _ _ H (NvS_bool_sub _)).
 Qed.

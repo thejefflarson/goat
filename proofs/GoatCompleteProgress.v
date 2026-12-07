@@ -981,10 +981,10 @@ Proof.
   intros D b T n s D' n' H Ob AT.
   destruct (bind_prop_nf_inv D b T n _ H) as (s1 & D1 & n1 & Ex & Nin & _ & E1).
   injection Ex as Es ED En. subst s D' n'.
-  apply (VC_bs n n1 (occ_pres b T) b T (nfT D (apT (bool_sub (occ_pres b T)) T)) s1 (occ_pres_ftv b T) Nin Ob).
-  - apply (proj1 (nf_ftv_sub D)).
-  - apply (proj1 (nf_frv_sub D)).
-  - apply (bind_prop_vc D b _ n s1 D1 n1 E1 Ob). apply (proj1 (at_nf n D)). apply atT_bs. exact AT.
+  apply (VC_bs n n1 (occ_pres b T) b T (nfT (lack_pres D n (occ_pres b T) T) (apT (bool_sub (occ_pres b T)) T)) s1 (occ_pres_ftv b T) Nin Ob).
+  - apply (proj1 (nf_ftv_sub _)).
+  - apply (proj1 (nf_frv_sub _)).
+  - apply (bind_prop_vc _ b _ n s1 D1 n1 E1 Ob). apply (proj1 (at_nf n _)). apply atT_bs. exact AT.
 Qed.
 
 Lemma bind_propD_vc : forall D b T n s D' n', bind_propD D b T n = Some (s, D', n') -> old n b -> atT n T ->
@@ -1125,25 +1125,26 @@ Lemma bind_row_nf_vcr : forall D r R n s D' n', bind_row_nf D r R n = Some (s, D
 Proof.
   intros D r R n s D' n' H Or AR. unfold bind_row_nf in H. cbv zeta in H.
   destruct (forallb (fun p => sat_b D (D p) typ_Bool) (cut_vars D r R)); [ | discriminate H ].
+  set (DL := lack_pres_row D n (cut_vars D r R) R) in H.
   assert (Hps : forall p, In p (cut_vars D r R) -> p `in` ftv_row R) by exact (cut_vars_ftv D r R).
-  assert (AN : atR n (nfR D (apR (bool_sub (cut_vars D r R)) R)))
-    by exact (proj2 (at_nf n D) _ (atR_bs n _ R AR)).
-  pose proof (proj2 (nf_ftv_sub D) (apR (bool_sub (cut_vars D r R)) R)) as N1.
-  pose proof (proj2 (nf_frv_sub D) (apR (bool_sub (cut_vars D r R)) R)) as N2.
-  revert H AN N1 N2. generalize (nfR D (apR (bool_sub (cut_vars D r R)) R)). intros N H AN N1 N2.
-  assert (K : forall s1 D1 n1, bind_row D r N n = Some (s1, D1, n1) ->
+  assert (AN : atR n (nfR DL (apR (bool_sub (cut_vars D r R)) R)))
+    by exact (proj2 (at_nf n DL) _ (atR_bs n _ R AR)).
+  pose proof (proj2 (nf_ftv_sub DL) (apR (bool_sub (cut_vars D r R)) R)) as N1.
+  pose proof (proj2 (nf_frv_sub DL) (apR (bool_sub (cut_vars D r R)) R)) as N2.
+  revert H AN N1 N2. generalize (nfR DL (apR (bool_sub (cut_vars D r R)) R)). intros N H AN N1 N2.
+  assert (K : forall s1 D1 n1, bind_row DL r N n = Some (s1, D1, n1) ->
                 VCR n n1 (scomp s1 (bool_sub (cut_vars D r R))) r R).
-  { intros s1 D1 n1 E1. exact (VCR_bs n n1 _ r R N s1 Hps Or N1 N2 (bind_row_vcr D r N n s1 D1 n1 E1 Or AN)). }
+  { intros s1 D1 n1 E1. exact (VCR_bs n n1 _ r R N s1 Hps Or N1 N2 (bind_row_vcr DL r N n s1 D1 n1 E1 Or AN)). }
   destruct N as [ | q | l0 T0 R0 | l0 P0 T0 R0 ].
-  - destruct (bind_row D r row_Empty n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate H ].
+  - destruct (bind_row DL r row_Empty n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate H ].
     injection H as <- <- <-. exact (K _ _ _ eq_refl).
   - destruct (Atom.eq_dec q r) as [->|Hne].
     + injection H as <- <- <-. exact (VCR_bs_only n _ r R Hps).
-    + destruct (bind_row D r (row_Var q) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate H ].
+    + destruct (bind_row DL r (row_Var q) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate H ].
       injection H as <- <- <-. exact (K _ _ _ eq_refl).
-  - destruct (bind_row D r (row_Ext l0 T0 R0) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate H ].
+  - destruct (bind_row DL r (row_Ext l0 T0 R0) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate H ].
     injection H as <- <- <-. exact (K _ _ _ eq_refl).
-  - destruct (bind_row D r (row_Maybe l0 P0 T0 R0) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate H ].
+  - destruct (bind_row DL r (row_Maybe l0 P0 T0 R0) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate H ].
     injection H as <- <- <-. exact (K _ _ _ eq_refl).
 Qed.
 
@@ -1631,11 +1632,11 @@ Proof.
   - destruct (bind_prop_nf_inv D p0 X n _ E) as (s1 & D1 & n1 & Ex & Nin & _ & E2).
     injection Ex as Es ED En. subst s D' n'.
     assert (Na' : ~ In a0 (occ_pres p0 X)) by exact (proj1 (Gd_occ lg p0 a0 r0 p0 Hne) X G).
-    assert (GZ : Gd lg p0 a0 r0 (nfT D (apT (bool_sub (occ_pres p0 X)) X)))
-      by exact (proj1 (Gd_nf lg p0 a0 r0 D) _ (proj1 (Gd_bs lg p0 a0 r0 _ Nin Na') X G)).
+    assert (GZ : Gd lg p0 a0 r0 (nfT (lack_pres D n (occ_pres p0 X) X) (apT (bool_sub (occ_pres p0 X)) X)))
+      by exact (proj1 (Gd_nf lg p0 a0 r0 _) _ (proj1 (Gd_bs lg p0 a0 r0 _ Nin Na') X G)).
     pose proof (bind_prop_occ _ _ _ _ _ _ _ E2) as Np.
     destruct (proj1 (Gd_noa lg p0 a0 r0) _ GZ Np) as [Na _].
-    destruct (bind_prop_vc _ _ _ _ _ _ _ E2 Op (proj1 (at_nf n D) _ (atT_bs n _ X AX))) as (_ & _ & Fx & _).
+    destruct (bind_prop_vc _ _ _ _ _ _ _ E2 Op (proj1 (at_nf n _) _ (atT_bs n _ X AX))) as (_ & _ & Fx & _).
     rewrite sT_comp, (bool_sub_out _ a0 Na'). change (sT s1 a0 = typ_Var a0).
     exact (Fx a0 Oa (fun E => Hne (eq_sym E)) Na).
 Qed.

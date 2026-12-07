@@ -476,22 +476,22 @@ Proof.
   - inversion H; subst; clear H. exact (bind_row_gsub _ _ _ _ _ _ _ E0 HR).
   - unfold bind_row_nf in H.
     destruct (forallb (fun p => sat_b D (D p) typ_Bool) (cut_vars D r R)); [ | discriminate ].
-    set (ps := cut_vars D r R) in *.
-    assert (HR0 : mgr (nfR D (apR (bool_sub ps) R))) by (apply mgr_nfR; exact (mg_apR _ _ (gs_bool_sub _) HR)).
-    remember (nfR D (apR (bool_sub ps) R)) as R0 eqn:EN. clear EN.
+    set (ps := cut_vars D r R) in *. cbv zeta in H. set (DL := lack_pres_row D n ps R) in *.
+    assert (HR0 : mgr (nfR DL (apR (bool_sub ps) R))) by (apply mgr_nfR; exact (mg_apR _ _ (gs_bool_sub _) HR)).
+    remember (nfR DL (apR (bool_sub ps) R)) as R0 eqn:EN. clear EN.
     destruct R0 as [| q | l T R' | l P T R'].
-    + destruct (bind_row D r row_Empty n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+    + destruct (bind_row DL r row_Empty n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
       inversion H; subst; clear H.
       exact (gs_comp _ _ (bind_row_gsub _ _ _ _ _ _ _ E1 HR0) (gs_bool_sub _)).
     + destruct (Atom.eq_dec q r) as [->|Hne].
       * inversion H; subst; clear H. exact (gs_bool_sub _).
-      * destruct (bind_row D r (row_Var q) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+      * destruct (bind_row DL r (row_Var q) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
         inversion H; subst; clear H.
         exact (gs_comp _ _ (bind_row_gsub _ _ _ _ _ _ _ E1 HR0) (gs_bool_sub _)).
-    + destruct (bind_row D r (row_Ext l T R') n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+    + destruct (bind_row DL r (row_Ext l T R') n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
       inversion H; subst; clear H.
       exact (gs_comp _ _ (bind_row_gsub _ _ _ _ _ _ _ E1 HR0) (gs_bool_sub _)).
-    + destruct (bind_row D r (row_Maybe l P T R') n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+    + destruct (bind_row DL r (row_Maybe l P T R') n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
       inversion H; subst; clear H.
       exact (gs_comp _ _ (bind_row_gsub _ _ _ _ _ _ _ E1 HR0) (gs_bool_sub _)).
 Qed.

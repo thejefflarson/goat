@@ -1291,98 +1291,6 @@ Proof.
     [ exact (abs_vars_ftv _ _ _ H) | exact (rocc_pres_row_ftv _ _ _ H) ].
 Qed.
 
-Lemma bind_row_nf_after : forall D r ps R R0 n s1 D' n',
-  (forall p, In p ps -> ev p) -> forallb (fun p => sat_b D (D p) typ_Bool) ps = true -> DOk D n ->
-  EvR (row_Var r) -> reqD D (apR (bool_sub ps) R) R0 -> EvR R0 ->
-  bind_row D r R0 n = Some (s1, D', n') ->
-  OkS (scomp s1 (bool_sub ps)) /\
-  reqD D' (apR (scomp s1 (bool_sub ps)) (row_Var r)) (apR (scomp s1 (bool_sub ps)) R) /\
-  GoodU D n (scomp s1 (bool_sub ps)) D' n'.
-Proof.
-  intros D r ps R R0 n s1 D' n' Hps Hf HD Hr Hq HR0 E.
-  destruct (bool_sub_ok D ps Hps Hf) as (Hs0 & Hk0 & Hr0).
-  destruct (bind_row_sound _ _ _ _ _ _ _ E Hr HR0) as (Hs1 & Hreq & Hg1).
-  pose proof (GoodU_Good _ _ _ _ _ HD Hg1) as G1.
-  assert (Hna : apR (bool_sub ps) (row_Var r) = row_Var r)
-    by (change (apR (bool_sub ps) (row_Var r)) with (sR (bool_sub ps) r); apply bool_sub_rfix).
-  refine (conj (OkS_comp _ _ Hs1 Hs0) (conj _ _)).
-  - rewrite <- !apR_comp, Hna.
-    eapply reqD_trans; [ exact (req_reqD _ _ _ Hreq) | ].
-    exact (lift_reqD _ _ _ _ _ _ _ G1 (reqD_sym _ _ _ Hq)).
-  - eapply GoodU_comp; [ | exact Hg1 ].
-    apply GoodU_same; [ exact Hs0 | exact Hk0 | exact (le_n _) ].
-Qed.
-
-Lemma bind_rowD_sound : forall D r R n s D' n',
-  bind_rowD D r R n = Some (s, D', n') -> DOk D n -> EvR (row_Var r) -> EvR R ->
-  OkS s /\ reqD D' (apR s (row_Var r)) (apR s R) /\ GoodU D n s D' n'.
-Proof.
-  intros D r R n s D' n' H HD Hr HR. unfold bind_rowD in H.
-  destruct (bind_row D r R n) as [x|] eqn:E0.
-  - inversion H; subst; clear H.
-    destruct (bind_row_sound _ _ _ _ _ _ _ E0 Hr HR) as (Hs & Hq & Hg).
-    exact (conj Hs (conj (req_reqD _ _ _ Hq) Hg)).
-  - unfold bind_row_nf in H.
-    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (cut_vars D r R)) eqn:Ef; [ | discriminate ].
-    set (ps := cut_vars D r R) in *.
-    assert (Hps : forall p, In p ps -> ev p)
-      by (intros p Hp; apply (proj1 HR); exact (cut_vars_ftv _ _ _ _ Hp)).
-    destruct (bool_sub_ok D ps Hps Ef) as (Hs0 & Hk0 & Hr0).
-    assert (HR1 : EvR (apR (bool_sub ps) R)) by (apply EvR_ap; assumption).
-    assert (HR0 : EvR (nfR D (apR (bool_sub ps) R))) by (apply EvR_nfR; exact HR1).
-    assert (Hq : reqD D (apR (bool_sub ps) R) (nfR D (apR (bool_sub ps) R))) by apply reqD_nf.
-    remember (nfR D (apR (bool_sub ps) R)) as R0 eqn:EN. clear EN.
-    destruct R0 as [| q | l T R' | l P T R'].
-    + destruct (bind_row D r row_Empty n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
-      inversion H; subst; clear H.
-      exact (bind_row_nf_after D r ps R _ n s1 D' n' Hps Ef HD Hr Hq HR0 E1).
-    + destruct (Atom.eq_dec q r) as [->|Hne].
-      * inversion H; subst; clear H.
-        refine (conj Hs0 (conj _ (GoodU_same _ _ _ _ Hs0 Hk0 (le_n _)))).
-        assert (Hna : apR (bool_sub ps) (row_Var r) = row_Var r)
-          by (change (apR (bool_sub ps) (row_Var r)) with (sR (bool_sub ps) r); apply bool_sub_rfix).
-        rewrite Hna. apply reqD_sym. exact Hq.
-      * destruct (bind_row D r (row_Var q) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
-        inversion H; subst; clear H.
-        exact (bind_row_nf_after D r ps R _ n s1 D' n' Hps Ef HD Hr Hq HR0 E1).
-    + destruct (bind_row D r (row_Ext l T R') n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
-      inversion H; subst; clear H.
-      exact (bind_row_nf_after D r ps R _ n s1 D' n' Hps Ef HD Hr Hq HR0 E1).
-    + destruct (bind_row D r (row_Maybe l P T R') n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
-      inversion H; subst; clear H.
-      exact (bind_row_nf_after D r ps R _ n s1 D' n' Hps Ef HD Hr Hq HR0 E1).
-Qed.
-
-Lemma bind_propD_sound : forall D a T n s D' n',
-  bind_propD D a T n = Some (s, D', n') -> DOk D n -> EvT (typ_Var a) -> EvT T ->
-  OkS s /\ teqD D' (apT s (typ_Var a)) (apT s T) /\ GoodU D n s D' n'.
-Proof.
-  intros D a T n s D' n' H HD Ha HT. unfold bind_propD in H.
-  destruct (bind_prop D a T n) as [x|] eqn:E0.
-  - inversion H; subst; clear H.
-    destruct (bind_prop_sound _ _ _ _ _ _ _ E0 Ha HT) as (Hs & Ht & Hg).
-    exact (conj Hs (conj (teq_teqD _ _ _ Ht) Hg)).
-  - destruct (bind_prop_nf_inv _ _ _ _ _ H) as (s1 & D1 & n1 & Ex & Hna & Ef & E1).
-    inversion Ex; subst; clear Ex H.
-    set (ps := occ_pres a T) in *.
-    assert (Hps : forall p, In p ps -> ev p)
-      by (intros p Hp; apply (proj1 HT); exact (occ_pres_ftv _ _ _ Hp)).
-    destruct (bool_sub_ok D ps Hps Ef) as (Hs0 & Hk0 & Hr0).
-    assert (HT0 : EvT (nfT D (apT (bool_sub ps) T)))
-      by (apply EvT_nfT; apply EvT_ap; assumption).
-    destruct (bind_prop_sound _ _ _ _ _ _ _ E1 Ha HT0) as (Hs1 & Ht1 & Hg1).
-    pose proof (GoodU_Good _ _ _ _ _ HD Hg1) as G1.
-    assert (Hfix : apT (bool_sub ps) (typ_Var a) = typ_Var a)
-      by (change (apT (bool_sub ps) (typ_Var a)) with (sT (bool_sub ps) a); apply bool_sub_fix; exact Hna).
-    refine (conj (OkS_comp _ _ Hs1 Hs0) (conj _ _)).
-    + rewrite <- !apT_comp, Hfix.
-      eapply teqD_trans; [ exact (teq_teqD _ _ _ Ht1) | ].
-      apply teqD_sym.
-      exact (lift_teqD _ _ _ _ _ _ _ G1 (teqD_nf D (apT (bool_sub ps) T))).
-    + eapply GoodU_comp; [ | exact Hg1 ].
-      apply GoodU_same; [ exact Hs0 | exact Hk0 | exact (le_n _) ].
-Qed.
-
 Lemma is_abs_is_Bool : forall P, is_abs P = true -> P = typ_Bool.
 Proof. intros P H. destruct P; cbn in H; try discriminate. reflexivity. Qed.
 
@@ -1444,6 +1352,250 @@ Qed.
 
 Lemma lack_both_sort : forall D n l R1 R2 a, lack_both D n l R1 R2 a = D a.
 Proof. intros D n l R1 R2 a. unfold lack_both. rewrite !lack_tail_sort. reflexivity. Qed.
+
+(* The entries [lack_pres] records a lack for satisfy [C] (their label and rest). *)
+Fixpoint cutC (C : label -> row -> Prop) (ps : list atom) (T : typ) {struct T} : Prop :=
+  match T with
+  | typ_Arrow A B => cutC C ps A /\ cutC C ps B
+  | typ_Record R => cutC_row C ps R
+  | typ_Grp _ A => cutC C ps A
+  | _ => True
+  end
+with cutC_row (C : label -> row -> Prop) (ps : list atom) (R : row) {struct R} : Prop :=
+  match R with
+  | row_Ext _ T R' => cutC C ps T /\ cutC_row C ps R'
+  | row_Maybe l P T R' =>
+      (forall p, P = typ_Var p -> In p ps -> C l R') /\ cutC C ps T /\ cutC_row C ps R'
+  | _ => True
+  end.
+
+(* A relation between environments that holds of the identity, composes, and holds of
+   each recorded lack holds of [lack_pres]. *)
+Lemma lack_pres_ind : forall (Q : denv -> denv -> Prop) (C : label -> row -> Prop) n ps,
+  (forall D, Q D D) -> (forall D1 D2 D3, Q D1 D2 -> Q D2 D3 -> Q D1 D3) ->
+  (forall D l R, C l R -> tail_lacks D l R = false -> Q D (lack_tail D n l R)) ->
+  (forall T D, cutC C ps T -> Q D (lack_pres D n ps T)) /\
+  (forall R D, cutC_row C ps R -> Q D (lack_pres_row D n ps R)).
+Proof.
+  intros Q C n ps Hid Htr Hst. apply typ_row_mutind; cbn [lack_pres lack_pres_row cutC cutC_row].
+  1-5: intros; apply Hid.
+  - intros A IHA B IHB D [HA HB]. exact (Htr _ _ _ (IHA D HA) (IHB _ HB)).
+  - intros R IH D H. exact (IH D H).
+  - intros; apply Hid.
+  - intros; apply Hid.
+  - intros; apply Hid.
+  - intros w A IH D H. exact (IH D H).
+  - intros; apply Hid.
+  - intros; apply Hid.
+  - intros l T IHT R IHR D [HT HR]. exact (Htr _ _ _ (IHT D HT) (IHR _ HR)).
+  - intros l P IHP T IHT R IHR D [HC [HT HR]].
+    assert (Hd1 : forall D1, Q D D1 -> Q D (lack_pres_row (lack_pres D1 n ps T) n ps R))
+      by (intros D1 H1; exact (Htr _ _ _ H1 (Htr _ _ _ (IHT D1 HT) (IHR _ HR)))).
+    destruct P as [ | | | | | A B | R0 | p | i | B | w A ]; try exact (Hd1 D (Hid D)).
+    destruct (in_dec Atom.eq_dec p ps) as [Hin|_]; [ | exact (Hd1 D (Hid D)) ].
+    destruct (tail_lacks D l R) eqn:El; [ exact (Hd1 D (Hid D)) | ].
+    exact (Hd1 _ (Hst D l R (HC p eq_refl Hin) El)).
+Qed.
+
+Lemma cutC_true : forall ps,
+  (forall T, cutC (fun _ _ => True) ps T) /\ (forall R, cutC_row (fun _ _ => True) ps R).
+Proof.
+  intros ps. apply typ_row_mutind; cbn [cutC cutC_row]; intros; try exact I; try tauto.
+Qed.
+
+Lemma cutC_nil : forall (C : label -> row -> Prop),
+  (forall T, cutC C nil T) /\ (forall R, cutC_row C nil R).
+Proof.
+  intros C. apply typ_row_mutind; cbn [cutC cutC_row]; intros; try exact I; try tauto.
+  refine (conj (fun _ _ (H : In _ nil) => match H with end) (conj _ _)); assumption.
+Qed.
+
+Lemma lack_pres_nil : forall D n T, lack_pres D n nil T = D.
+Proof.
+  intros D n T.
+  exact (proj1 (lack_pres_ind (fun D1 D2 => D2 = D1) (fun _ _ => False) n nil
+                  (fun _ => eq_refl) (fun _ _ _ H1 H2 => eq_trans H2 H1) (fun _ _ _ (H : False) _ => match H with end))
+           T D (proj1 (cutC_nil _) T)).
+Qed.
+
+(* Where the tail of every cut entry's rest already lacks its label at [D], nothing is
+   recorded. *)
+Lemma lack_pres_keep : forall D0 n ps,
+  (forall T, cutC (fun l R => tail_lacks D0 l R = true) ps T -> lack_pres D0 n ps T = D0) /\
+  (forall R, cutC_row (fun l R => tail_lacks D0 l R = true) ps R -> lack_pres_row D0 n ps R = D0).
+Proof.
+  intros D0 n ps.
+  destruct (lack_pres_ind (fun D1 D2 => D1 = D0 -> D2 = D0) (fun l R => tail_lacks D0 l R = true) n ps
+              (fun _ H => H) (fun _ _ _ H12 H23 H => H23 (H12 H))) as [HT HR].
+  - intros D l R Hl Hf ->. rewrite Hl in Hf. discriminate Hf.
+  - exact (conj (fun T H => HT T D0 H eq_refl) (fun R H => HR R D0 H eq_refl)).
+Qed.
+
+Lemma lack_pres_good : forall D n ps T, DOk D n -> Good D n sid (lack_pres D n ps T) n.
+Proof.
+  intros D n ps T Hd.
+  refine (proj1 (lack_pres_ind (fun D1 D2 => DOk D1 n -> Good D1 n sid D2 n) (fun _ _ => True) n ps
+                   _ _ _) T D (proj1 (cutC_true ps) T) Hd).
+  - exact (fun D1 H => Good_id D1 n H).
+  - intros D1 D2 D3 H12 H23 H1. pose proof (H12 H1) as G.
+    exact (Good_lift _ _ _ _ _ _ _ G (H23 (Good_DOk _ _ _ _ _ G))).
+  - intros D1 l R _ _ H1. exact (lack_tail_good D1 n l R H1).
+Qed.
+
+Lemma lack_pres_row_good : forall D n ps R, DOk D n -> Good D n sid (lack_pres_row D n ps R) n.
+Proof.
+  intros D n ps R Hd.
+  refine (proj2 (lack_pres_ind (fun D1 D2 => DOk D1 n -> Good D1 n sid D2 n) (fun _ _ => True) n ps
+                   _ _ _) R D (proj2 (cutC_true ps) R) Hd).
+  - exact (fun D1 H => Good_id D1 n H).
+  - intros D1 D2 D3 H12 H23 H1. pose proof (H12 H1) as G.
+    exact (Good_lift _ _ _ _ _ _ _ G (H23 (Good_DOk _ _ _ _ _ G))).
+  - intros D1 l R0 _ _ H1. exact (lack_tail_good D1 n l R0 H1).
+Qed.
+
+Lemma lack_pres_sort : forall D n ps T a, lack_pres D n ps T a = D a.
+Proof.
+  intros D n ps T a.
+  refine (proj1 (lack_pres_ind (fun D1 D2 => D2 a = D1 a) (fun _ _ => True) n ps _ _ _) T D
+            (proj1 (cutC_true ps) T)).
+  - reflexivity.
+  - intros D1 D2 D3 H12 H23. congruence.
+  - intros D1 l R _ _. exact (lack_tail_sort D1 n l R a).
+Qed.
+
+Lemma lack_pres_row_sort : forall D n ps R a, lack_pres_row D n ps R a = D a.
+Proof.
+  intros D n ps R a.
+  refine (proj2 (lack_pres_ind (fun D1 D2 => D2 a = D1 a) (fun _ _ => True) n ps _ _ _) R D
+            (proj2 (cutC_true ps) R)).
+  - reflexivity.
+  - intros D1 D2 D3 H12 H23. congruence.
+  - intros D1 l R0 _ _. exact (lack_tail_sort D1 n l R0 a).
+Qed.
+
+(* The sort check of a list of presences reads only sorts, which recording a lack keeps. *)
+Lemma forallb_sat_sort : forall (D D1 : denv) ps, (forall a, D1 a = D a) ->
+  forallb (fun p => sat_b D (D p) typ_Bool) ps = true ->
+  forallb (fun p => sat_b D1 (D1 p) typ_Bool) ps = true.
+Proof.
+  intros D D1 ps Hs H. rewrite forallb_forall in H |- *. intros p Hp.
+  rewrite Hs. specialize (H p Hp). destruct (D p); exact H.
+Qed.
+
+Lemma bind_row_nf_after : forall D r ps R R0 n s1 D' n',
+  (forall p, In p ps -> ev p) -> forallb (fun p => sat_b D (D p) typ_Bool) ps = true -> DOk D n ->
+  EvR (row_Var r) -> reqD D (apR (bool_sub ps) R) R0 -> EvR R0 ->
+  bind_row D r R0 n = Some (s1, D', n') ->
+  OkS (scomp s1 (bool_sub ps)) /\
+  reqD D' (apR (scomp s1 (bool_sub ps)) (row_Var r)) (apR (scomp s1 (bool_sub ps)) R) /\
+  GoodU D n (scomp s1 (bool_sub ps)) D' n'.
+Proof.
+  intros D r ps R R0 n s1 D' n' Hps Hf HD Hr Hq HR0 E.
+  destruct (bool_sub_ok D ps Hps Hf) as (Hs0 & Hk0 & Hr0).
+  destruct (bind_row_sound _ _ _ _ _ _ _ E Hr HR0) as (Hs1 & Hreq & Hg1).
+  pose proof (GoodU_Good _ _ _ _ _ HD Hg1) as G1.
+  assert (Hna : apR (bool_sub ps) (row_Var r) = row_Var r)
+    by (change (apR (bool_sub ps) (row_Var r)) with (sR (bool_sub ps) r); apply bool_sub_rfix).
+  refine (conj (OkS_comp _ _ Hs1 Hs0) (conj _ _)).
+  - rewrite <- !apR_comp, Hna.
+    eapply reqD_trans; [ exact (req_reqD _ _ _ Hreq) | ].
+    exact (lift_reqD _ _ _ _ _ _ _ G1 (reqD_sym _ _ _ Hq)).
+  - eapply GoodU_comp; [ | exact Hg1 ].
+    apply GoodU_same; [ exact Hs0 | exact Hk0 | exact (le_n _) ].
+Qed.
+
+Lemma bind_rowD_sound : forall D r R n s D' n',
+  bind_rowD D r R n = Some (s, D', n') -> DOk D n -> EvR (row_Var r) -> EvR R ->
+  OkS s /\ reqD D' (apR s (row_Var r)) (apR s R) /\ GoodU D n s D' n'.
+Proof.
+  intros D r R n s D' n' H HD Hr HR. unfold bind_rowD in H.
+  destruct (bind_row D r R n) as [x|] eqn:E0.
+  - inversion H; subst; clear H.
+    destruct (bind_row_sound _ _ _ _ _ _ _ E0 Hr HR) as (Hs & Hq & Hg).
+    exact (conj Hs (conj (req_reqD _ _ _ Hq) Hg)).
+  - unfold bind_row_nf in H.
+    destruct (forallb (fun p => sat_b D (D p) typ_Bool) (cut_vars D r R)) eqn:Ef; [ | discriminate ].
+    set (ps := cut_vars D r R) in *.
+    assert (Hps : forall p, In p ps -> ev p)
+      by (intros p Hp; apply (proj1 HR); exact (cut_vars_ftv _ _ _ _ Hp)).
+    cbv zeta in H. set (DL := lack_pres_row D n ps R) in *.
+    pose proof (lack_pres_row_good D n ps R HD) as GL. fold DL in GL.
+    pose proof (Good_DOk _ _ _ _ _ GL) as HDL.
+    pose proof (forallb_sat_sort D DL ps (lack_pres_row_sort D n ps R) Ef) as EfL.
+    assert (Lift : forall s0 D0 n0, OkS s0 /\ reqD D0 (apR s0 (row_Var r)) (apR s0 R) /\ GoodU DL n s0 D0 n0 ->
+              OkS s0 /\ reqD D0 (apR s0 (row_Var r)) (apR s0 R) /\ GoodU D n s0 D0 n0).
+    { intros s0 D0 n0 (Hs & Hq & [Hl Hg]).
+      exact (conj Hs (conj Hq (conj Hl (fun _ => Good_lift _ _ _ _ _ _ _ GL (Hg HDL))))). }
+    destruct (bool_sub_ok DL ps Hps EfL) as (Hs0 & Hk0 & Hr0).
+    assert (HR1 : EvR (apR (bool_sub ps) R)) by (apply EvR_ap; assumption).
+    assert (HR0 : EvR (nfR DL (apR (bool_sub ps) R))) by (apply EvR_nfR; exact HR1).
+    assert (Hq : reqD DL (apR (bool_sub ps) R) (nfR DL (apR (bool_sub ps) R))) by apply reqD_nf.
+    remember (nfR DL (apR (bool_sub ps) R)) as R0 eqn:EN. clear EN.
+    destruct R0 as [| q | l T R' | l P T R'].
+    + destruct (bind_row DL r row_Empty n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+      inversion H; subst; clear H. apply Lift.
+      exact (bind_row_nf_after DL r ps R _ n s1 D' n' Hps EfL HDL Hr Hq HR0 E1).
+    + destruct (Atom.eq_dec q r) as [->|Hne].
+      * inversion H; subst; clear H. apply Lift.
+        refine (conj Hs0 (conj _ (GoodU_same _ _ _ _ Hs0 Hk0 (le_n _)))).
+        assert (Hna : apR (bool_sub ps) (row_Var r) = row_Var r)
+          by (change (apR (bool_sub ps) (row_Var r)) with (sR (bool_sub ps) r); apply bool_sub_rfix).
+        rewrite Hna. apply reqD_sym. exact Hq.
+      * destruct (bind_row DL r (row_Var q) n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+        inversion H; subst; clear H. apply Lift.
+        exact (bind_row_nf_after DL r ps R _ n s1 D' n' Hps EfL HDL Hr Hq HR0 E1).
+    + destruct (bind_row DL r (row_Ext l T R') n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+      inversion H; subst; clear H. apply Lift.
+      exact (bind_row_nf_after DL r ps R _ n s1 D' n' Hps EfL HDL Hr Hq HR0 E1).
+    + destruct (bind_row DL r (row_Maybe l P T R') n) as [[[s1 D1] n1]|] eqn:E1; [ | discriminate ].
+      inversion H; subst; clear H. apply Lift.
+      exact (bind_row_nf_after DL r ps R _ n s1 D' n' Hps EfL HDL Hr Hq HR0 E1).
+Qed.
+
+Lemma bind_propD_sound : forall D a T n s D' n',
+  bind_propD D a T n = Some (s, D', n') -> DOk D n -> EvT (typ_Var a) -> EvT T ->
+  OkS s /\ teqD D' (apT s (typ_Var a)) (apT s T) /\ GoodU D n s D' n'.
+Proof.
+  intros D a T n s D' n' H HD Ha HT. unfold bind_propD in H.
+  destruct (bind_prop D a T n) as [x|] eqn:E0.
+  - inversion H; subst; clear H.
+    destruct (bind_prop_sound _ _ _ _ _ _ _ E0 Ha HT) as (Hs & Ht & Hg).
+    exact (conj Hs (conj (teq_teqD _ _ _ Ht) Hg)).
+  - destruct (bind_prop_nf_inv _ _ _ _ _ H) as (s1 & D1 & n1 & Ex & Hna & Ef & E1).
+    inversion Ex; subst; clear Ex H.
+    set (ps := occ_pres a T) in *.
+    assert (Hps : forall p, In p ps -> ev p)
+      by (intros p Hp; apply (proj1 HT); exact (occ_pres_ftv _ _ _ Hp)).
+    set (DL := lack_pres D n ps T) in *.
+    pose proof (lack_pres_good D n ps T HD) as GL. fold DL in GL.
+    pose proof (Good_DOk _ _ _ _ _ GL) as HDL.
+    pose proof (forallb_sat_sort D DL ps (lack_pres_sort D n ps T) Ef) as EfL.
+    destruct (bool_sub_ok DL ps Hps EfL) as (Hs0 & Hk0 & Hr0).
+    assert (HT0 : EvT (nfT DL (apT (bool_sub ps) T)))
+      by (apply EvT_nfT; apply EvT_ap; assumption).
+    destruct (bind_prop_sound _ _ _ _ _ _ _ E1 Ha HT0) as (Hs1 & Ht1 & Hg1).
+    pose proof (GoodU_Good _ _ _ _ _ HDL Hg1) as G1.
+    assert (Hfix : apT (bool_sub ps) (typ_Var a) = typ_Var a)
+      by (change (apT (bool_sub ps) (typ_Var a)) with (sT (bool_sub ps) a); apply bool_sub_fix; exact Hna).
+    refine (conj (OkS_comp _ _ Hs1 Hs0) (conj _ _)).
+    + rewrite <- !apT_comp, Hfix.
+      eapply teqD_trans; [ exact (teq_teqD _ _ _ Ht1) | ].
+      apply teqD_sym.
+      exact (lift_teqD _ _ _ _ _ _ _ G1 (teqD_nf DL (apT (bool_sub ps) T))).
+    + assert (Hg : GoodU DL n (scomp s1 (bool_sub ps)) D1 n1).
+      { eapply GoodU_comp; [ | exact Hg1 ].
+        apply GoodU_same; [ exact Hs0 | exact Hk0 | exact (le_n _) ]. }
+      destruct Hg as [Hl Hg]. exact (conj Hl (fun _ => Good_lift _ _ _ _ _ _ _ GL (Hg HDL))).
+Qed.
+
+Lemma rlacksD_tail_lacks : forall D l R, rlacksD D l R = true -> tail_lacks D l R = true.
+Proof.
+  intros D l R. unfold tail_lacks. induction R as [ | r | l' T R IH | l' P T R IH ]; cbn [rlacksD row_tail]; intros H.
+  - reflexivity.
+  - exact H.
+  - apply Bool.andb_true_iff in H as [_ H]. exact (IH H).
+  - destruct (Nat.eqb l l'); [ apply Bool.andb_true_iff in H as [_ H] | ]; exact (IH H).
+Qed.
 
 (* What both cases of [absent_clash_inv] give: [bool_sub ps] reads the presence
    absent and is a good substitution at [D]. *)

@@ -213,13 +213,13 @@ Qed.
 Lemma pkg_bind_rowE2E_loops : forall (D : denv) Sg r R n GR,
   hsimR E ht hr D DT Sd Sr Sg GR (row_Var r) -> hsimR E ht hr D DT Sd Sr Sg GR R -> rgokR r R ->
   (forall l, rk_lacks (drk D r) l = true -> rlacksD D l R = true) ->
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> prf R -> psAr Sg R -> spine_lacks D r R ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> prf R -> psAr Sg R -> ldR D Sg R -> spine_lacks D r R ->
   reqD DT (sR Sg r) (apR Sg R) ->
   exists s, bind_rowD D r R n = Some (s, D, n) /\ PkgF DT D Sg n s D n Sg /\
     XR E DT Sd Sr D Sg n s D Sg (row_Var r) R.
 Proof.
-  intros D Sg r R n GR Hv HR GR' Hlk Hd Hs Hk HRf PsR Hsp Hreq.
-  destruct (pkg_bind_rowE2E DT D Sg r R n Hd Hs Hk HRf PsR Hsp
+  intros D Sg r R n GR Hv HR GR' Hlk Hd Hs Hk HRf PsR LR Hsp Hreq.
+  destruct (pkg_bind_rowE2E DT D Sg r R n Hd Hs Hk HRf PsR LR Hsp
               (rcut_sim E ht hr D DT Sd Sr Sg Hub r R GR Hcut Hv HR GR' Hlk) Hreq) as (s & Eb & Pk & ->).
   exists (bool_sub (cut_vars D r R)). refine (conj Eb (conj Pk _)).
   exact (XR_bs E DT Sd Sr D Sg n _ (row_Var r) R

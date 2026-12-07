@@ -490,12 +490,36 @@ Lemma bind_prop_nf_ra : forall D a T n, ra T ->
   bind_prop_nf D a T n =
     if in_dec Atom.eq_dec a (occ_pres a T) then None
     else if forallb (fun p => sat_b D (D p) typ_Bool) (occ_pres a T) then
-      match bind_prop D a (nfT D (apT (bool_sub (occ_pres a T)) T)) n with
+      match bind_prop (lack_pres D n (occ_pres a T) T) a
+              (nfT (lack_pres D n (occ_pres a T) T) (apT (bool_sub (occ_pres a T)) T)) n with
       | Some (s, D', n') => Some (scomp s (bool_sub (occ_pres a T)), D', n')
       | None => None
       end
     else None.
 Proof. intros D a T n H. destruct T; try contradiction; reflexivity. Qed.
+
+(* The cut entries' rests lack their labels at [D] when the D-lacks invariant holds and the
+   cut presences are absent under [Sg]. *)
+Lemma cutC_ld : forall (D : denv) Sg ps, (forall p, In p ps -> sT Sg p = typ_Bool) ->
+  (forall T, ldT D Sg T -> cutC (fun l R => tail_lacks D l R = true) ps T) /\
+  (forall R, ldR D Sg R -> cutC_row (fun l R => tail_lacks D l R = true) ps R).
+Proof.
+  intros D Sg ps Hps. apply typ_row_mutind; cbn [ldT ldR cutC cutC_row]; intros; try exact I; try tauto.
+  destruct H2 as [HP [HT HR]]. refine (conj _ (conj (H0 HT) (H1 HR))).
+  intros p -> Hin. apply rlacksD_tail_lacks, HP. change (is_abs (sT Sg p) = true). rewrite (Hps p Hin). reflexivity.
+Qed.
+
+Lemma lack_pres_ld : forall (D : denv) Sg n ps T, (forall p, In p ps -> sT Sg p = typ_Bool) ->
+  ldT D Sg T -> lack_pres D n ps T = D.
+Proof.
+  intros D Sg n ps T Hps H. exact (proj1 (lack_pres_keep D n ps) T (proj1 (cutC_ld D Sg ps Hps) T H)).
+Qed.
+
+Lemma lack_pres_row_ld : forall (D : denv) Sg n ps R, (forall p, In p ps -> sT Sg p = typ_Bool) ->
+  ldR D Sg R -> lack_pres_row D n ps R = D.
+Proof.
+  intros D Sg n ps R Hps H. exact (proj2 (lack_pres_keep D n ps) R (proj2 (cutC_ld D Sg ps Hps) R H)).
+Qed.
 
 (* A variable bound to a type it occurs in only behind entries [Sg] makes absent: [bind_prop]
    refuses, and [bind_prop_nf] decides the cut presence variables [Bool] ([occ_pres]),
@@ -575,7 +599,8 @@ Proof.
   refine (conj _ (conj _ (conj Rr (conj Rs (conj Ra (conj HT2 (conj AT2 (conj Hocc2 _)))))))).
   - unfold bind_propD. rewrite H1, (bind_prop_nf_ra D a T n HRA).
     destruct (in_dec Atom.eq_dec a (occ_pres a T)) as [Hc|_]; [ contradiction | ].
-    fold ps. rewrite Hchk. change (nfT D (apT (bool_sub ps) T)) with T2. rewrite E. reflexivity.
+    fold ps. rewrite Hchk, (lack_pres_ld D Sg n ps T Hps LT).
+    change (nfT D (apT (bool_sub ps) T)) with T2. rewrite E. reflexivity.
   - exact (PkgF_comp DT D Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgF_bs D Sg n ps Hd Hs Hk Hps) Pk).
   - refine (conj _ (conj LI FX)). rewrite Es. reflexivity.
 Qed.
@@ -697,12 +722,12 @@ Qed.
    decides the presence variables [Bool], after which the entries are no part of the row
    and the row is the variable itself. *)
 Lemma pkg_bind_rowE2 : forall (D : denv) Sg r R n,
-  DOk D n -> DsrtA D Sg -> KR D DT Sg -> prf R -> psAr Sg R -> spine_lacks D r R ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> prf R -> psAr Sg R -> ldR D Sg R -> spine_lacks D r R ->
   (forall p, In p (rocc_pres_row r R) -> sT Sg p = typ_Bool) ->
   reqD DT (sR Sg r) (apR Sg R) ->
   exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgD DT Sg n s D' n' S2.
 Proof.
-  intros D Sg r R n Hd Hs Hk HR PR Hsp Hrp Hreq.
+  intros D Sg r R n Hd Hs Hk HR PR LR Hsp Hrp Hreq.
   set (ps := cut_vars D r R).
   assert (HLK : LK DT (drk D r) (apR Sg R)).
   { apply LK_rkok. exact (rkok_reqD DT _ _ _ Hreq (proj2 Hk r)). }
@@ -716,7 +741,8 @@ Proof.
                 (fun p Hp => in_or_app _ _ _ (or_introl Hp))) as Hnf.
   exists (bool_sub ps), D, n, Sg. split.
   - unfold bind_rowD. rewrite (bind_row_tail_none D r R n (spine_tail D r R Hsp)).
-    unfold bind_row_nf. fold ps. rewrite Hchk, Hnf.
+    unfold bind_row_nf. fold ps. rewrite Hchk. cbv zeta.
+    rewrite (lack_pres_row_ld D Sg n ps R Hps LR), Hnf.
     destruct (Atom.eq_dec r r) as [_|Hn]; [ reflexivity | exfalso; apply Hn; reflexivity ].
   - exact (PkgD_bs D Sg n ps Hd Hs Hk Hps).
 Qed.
@@ -928,6 +954,7 @@ Qed.
    itself, [bind_row_nf] binds the normal form. *)
 Lemma bind_row_nf_call : forall D r R n R0,
   forallb (fun p => sat_b D (D p) typ_Bool) (cut_vars D r R) = true ->
+  lack_pres_row D n (cut_vars D r R) R = D ->
   nfR D (apR (bool_sub (cut_vars D r R)) R) = R0 -> R0 <> row_Var r ->
   bind_row_nf D r R n =
     match bind_row D r R0 n with
@@ -935,7 +962,7 @@ Lemma bind_row_nf_call : forall D r R n R0,
     | None => None
     end.
 Proof.
-  intros D r R n R0 Hchk HN Hne. unfold bind_row_nf. cbv zeta. rewrite Hchk, HN.
+  intros D r R n R0 Hchk HL HN Hne. unfold bind_row_nf. rewrite Hchk. cbv zeta. rewrite HL, HN.
   destruct R0 as [| q | l T R' | l P T R']; try reflexivity.
   destruct (Atom.eq_dec q r) as [->|Hqr]; [ exfalso; apply Hne; reflexivity | reflexivity ].
 Qed.
@@ -1019,7 +1046,8 @@ Proof.
   exists (scomp s (bool_sub ps)), D', n', S2, rho.
   refine (conj _ (conj _ (conj Rr (conj Rs (conj Rrr _))))).
   - unfold bind_rowD. rewrite (bind_row_occ_none D r R n Hin).
-    rewrite (bind_row_nf_call D r R n R2 Hchk eq_refl Hne). rewrite E. reflexivity.
+    rewrite (bind_row_nf_call D r R n R2 Hchk (lack_pres_row_ld D Sg n ps R Hps LR) eq_refl Hne).
+    rewrite E. reflexivity.
   - exact (PkgF_comp DT D Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgF_bs D Sg n ps Hd Hs Hk Hps) Pk).
   - cbv zeta. fold ps R1 R2. refine (conj P0 (conj A0 (conj N0 _))).
     set (A := scomp (sbR r (apR rho (apR (bool_sub (abs_vars (drk D r) R2)) R2))) rho).
