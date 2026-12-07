@@ -2535,6 +2535,12 @@ const HANDWRITTEN: &[&str] = &[
     "f = program(p, q) do x = {...p, a: {b: 1}}\n y = {...q, a: {b: 2.5}}\n z = if true then p else q done\n z done\nf",
     "f = program(p, q) do x = {...p, a: 1}\n y = {...q, a: {b: true}}\n z = if true then p else q done\n z done\nf",
     "tag A = X(_)\ntag B = Y(_)\nf = program(p, q) do x = {...p, a: X(1)}\n y = {...q, a: Y(1)}\n z = if true then p else q done\n z done\nf",
+    "f = program(u, w, q) do v0 = {...q, l: w}\n v1 = {...w, k: w}\n v2 = if true then q else u done\n v3 = {...v2, l: q}\n v4 = {...v0, k: true}\n v6 = {...v3, l: v4} done\nf",
+    "f = program(u, w, q) do v0 = {...u, l: w}\n v1 = {...v0, k: w}\n {l, ...v2} = v0\n {k, ...v3} = u\n v4 = if true then v2 else u done\n {k, ...v5} = q\n v6 = if true then v0 else u done\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3, f7: v4, f8: v5, f9: v6} done\nf",
+    "f = program(u, w, q) do v0 = {...q, k: u}\n v1 = {...w, l: u}\n {l, ...v2} = u\n v3 = {...q, k: v1}\n {k, ...v4} = u\n {k, ...v5} = v0\n v6 = {...w, k: v0}\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3, f7: v4, f8: v5, f9: v6} done\nf",
+    "tag Box = Wrap(_)\nf = program(u, w, q) do v0 = {...w, k: q}\n v1 = {...w, k: u}\n v2 = {...q, l: u}\n v3 = {...u, k: 1}\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3} done\nf",
+    "tag Box = Wrap(_)\nf = program(u, w, q) do v0 = {...u, k: \"s\"}\n v1 = {...w, l: q}\n {k, ...v2} = w\n v3 = {...v0, k: v2}\n v4 = {...w, k: v0}\n {l, ...v5} = v0\n v6 = if true then v5 else w done\n {l, ...v7} = w\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3, f7: v4, f8: v5, f9: v6, f10: v7} done\nf",
+    "tag Box = Wrap(_)\nf = program(u, w, q) do {k, ...v0} = w\n v1 = {...u, l: w}\n v2 = if true then u else u done\n v3 = {...v2, l: q}\n {l, ...v4} = v0\n v5 = {...u, k: w}\n v6 = if true then Wrap(v1) else Wrap(q) done\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3, f7: v4, f8: v5, f9: v6} done\nf",
 ];
 
 /// One program from generator `kind` (taken modulo the four), every choice
