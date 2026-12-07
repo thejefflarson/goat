@@ -49,6 +49,8 @@ Require Import Goat.GoatLoopsSim.
 Require Import Goat.GoatLoopsSimSub.
 Require Import Goat.GoatLoopsPkg.
 Require Import Goat.GoatLoopsRw.
+Require Import Goat.GoatLoopsLeaf.
+Require Import Goat.GoatCompleteProgress.
 Require Import Stdlib.micromega.Lia.
 
 Lemma teqD_tsz : forall D X Y, teqD D X Y -> tsz X = tsz Y.
@@ -88,12 +90,11 @@ Proof.
           (pkg_facD_R DT Sg n s D' n' S2 R (PkgF_PkgD DT _ _ _ _ _ _ _ Pk) HR AR)))))).
 Qed.
 
-(* The rewrite and the presence call as one step.  The presence call's package comes from
-   the induction hypothesis; its step binds presence variables only ([pres_call_shape]),
+(* The rewrite and the presence call as one step.  The presence call is a leaf
+   ([pres_callF]); its step binds presence variables only ([pres_call_shape]),
    so the composite keeps the simulation at a map that reads the rewrite's fresh
    presence and field through the generator row at the label ([Ptw_pres]). *)
-Lemma rewrite_ucF : forall m, UTF DT E Sd Sr m -> 2 <= m ->
-  forall (D : denv) Sg R1 R2 l P T R1' n,
+Lemma rewrite_ucF : forall (D : denv) Sg R1 R2 l P T R1' n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Unit ->
   reqD DT (apR Sg R1) (apR Sg R2) ->
   prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
@@ -110,7 +111,7 @@ Lemma rewrite_ucF : forall m, UTF DT E Sd Sr m -> 2 <= m ->
          hsim E ht' hr' D1 DT Sd Sr S3 (gfld GR l) (apT sp T') /\ Pos PA' (apT sp T') /\
          hsimR E ht' hr' D1 DT Sd Sr S3 (grest GR l) (apR sp R2') /\ PosR PA' (apR sp R2')).
 Proof.
-  intros m IHt Hm D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2.
+  intros D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2.
   destruct (row_frontF DT D Sg n R1 l P T R1' Hh HR1 AR1 PR1 FR1 LR1 ER1 HP)
     as (HPf & _ & _ & Ap & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & EvPP & _).
   destruct (pres_triv DT D Sg P HPf (or_introl HP)) as (PsP & AfP & LdP).
@@ -122,10 +123,19 @@ Proof.
   destruct (pres_triv DT D0 S2 P' F1 (or_introl HPU)) as (PsP' & AfP' & LdP').
   assert (hA : teqD DT (apT S2 (apT s0 P)) (apT S2 P')).
   { rewrite HPU. eapply teqD_trans; [ apply teqD_sym; exact a6 | ]. rewrite HP. apply teqD_refl. }
-  assert (mA : tsz (apT S2 (apT s0 P)) < m).
-  { rewrite <- (teqD_tsz _ _ _ a6). rewrite HP. simpl. lia. }
-  destruct (IHt D0 S2 (apT s0 P) P' n1 mA Hd0 Hss0 Hk0 a1 F1 a2 F2 a3 PsP' a4 AfP' a5 LdP'
-              (EvT_ap s0 P Hs0 EvPP) EP' hA)
+  assert (ShP : P = typ_Unit \/ exists p, P = typ_Var p).
+  { destruct P; try discriminate HP; [ left; reflexivity | right; eexists; reflexivity ]. }
+  assert (ShP' : P' = typ_Unit \/ exists q, P' = typ_Var q).
+  { destruct P'; try discriminate HPU; [ left; reflexivity | right; eexists; reflexivity ]. }
+  assert (HsP0 : apT s0 P = P).
+  { destruct (rewrite_row_cases _ _ _ _ _ _ _ _ _ _ _ E0) as (_ & _ & Cs).
+    destruct Cs as [(-> & _)|[(-> & _)|[(r & _ & _ & -> & _)|(r & _ & _ & -> & _)]]];
+      try apply apT_id; destruct ShP as [-> | (p & ->)]; reflexivity. }
+  assert (SP : PresSh (apT s0 P)).
+  { rewrite HsP0. destruct ShP as [-> | (p & ->)]; [ left; reflexivity | right; right; exists p; reflexivity ]. }
+  assert (SP' : PresSh P').
+  { destruct ShP' as [-> | (q & ->)]; [ left; reflexivity | right; right; exists q; reflexivity ]. }
+  destruct (pres_callF DT E Sd Sr Hub D0 S2 (apT s0 P) P' n1 SP SP' Hd0 Hss0 Hk0 a2 F2 (EvT_ap s0 P Hs0 EvPP) EP' hA)
     as (sp & D1 & n2 & S3 & EA & KA & _).
   exists P', T', R2', s0, D0, n1, S2, sp, D1, n2, S3.
   refine (conj E0 (conj Pk0 (conj HPU (conj F1 (conj F2 (conj F3 (conj F4 (conj F5 (conj F6 (conj F7
@@ -146,10 +156,6 @@ Proof.
     destruct (hsim_rm E DT Sd Sr ht' hr' D1 S3 Hub _ _ _ _ _ _ _ _ _ _ _ _ _ E0 Ha3 HB) as (_ & _ & HT' & HR').
     destruct (rok_rm _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ E0 Ha2 OB) as (_ & OT' & OR').
     exact (conj HT' (conj OT' (conj HR' OR'))). }
-  assert (ShP : P = typ_Unit \/ exists p, P = typ_Var p).
-  { destruct P; try discriminate HP; [ left; reflexivity | right; eexists; reflexivity ]. }
-  assert (ShP' : P' = typ_Unit \/ exists q, P' = typ_Var q).
-  { destruct P'; try discriminate HPU; [ left; reflexivity | right; eexists; reflexivity ]. }
   assert (Hnf : forall q, P' = typ_Var q -> sT sp q <> typ_Float).
   { intros q -> Hf. change (apT S3 (sT sp q) = typ_Unit) in HU3. rewrite Hf in HU3. discriminate HU3. }
   destruct (front_pres E DT Sd Sr ht hr D Sg Hub R1 l P T R1' GR Hh (unit_not_abs Sg P HP) H1) as (Gnb & Ghp).
@@ -280,8 +286,7 @@ Proof.
   destruct (row_frontF DT D Sg n R1 l P T R1' Hh HR1 AR1 PR1 FR1 LR1 ER1 HP)
     as (HPf & HTf & Hr1' & Ap & At & Ar1' & PsT & PsR1' & AfT & AfR1' & LdT & LdR1' & EvTT & EvR1' & EvPP & Hsz).
   pose proof (tsz_pos (apT Sg T)) as Hpos.
-  assert (Hm2 : 2 <= m) by lia.
-  destruct (rewrite_ucF m IHt Hm2 D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2)
+  destruct (rewrite_ucF D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2)
     as (P' & T' & R2' & s0 & D0 & n1 & S2 & sp & D1 & n2 & S3 & E0 & Pk0 & HPU & F1 & F2 & F3 & F4 & F5
         & F6 & F7 & F8 & HTT & HRR & EA & KAF & XA).
   destruct (rewrite_row_sound l (side_av R1) D R2 n P' T' R2' s0 D0 n1 E0 ER2) as (Hs0 & EP' & ET' & ER2' & _ & _).
