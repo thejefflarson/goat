@@ -109,7 +109,7 @@ Theorem print_parse_roundtrip : forall `{HS : HostSig} var_of D e,
   Interned e ->
   exists t,
     peg (E_rule R_goat) (print D e) (Ok [t] []) /\
-    Den_goat var_of [] t e /\
+    Den_goat_with var_of [] [] t e /\
     declared_groups t = D.
 Proof.
   intros HS var_of D e Hdistinct Hwft Htags Hstart Hscoped Hinterned.
@@ -132,7 +132,7 @@ Proof.
     by exact (proj1 (inst_closed var_of) e [] 0 Hscoped).
   assert (Hexpr : @Den (mk_tags (tab D)) var_of (labels t) (Node R_expr (block [] 0 e)) e)
     by (rewrite <- Hinst at 2; exact Hexpr0).
-  assert (Hden : Den_goat var_of [] t e).
+  assert (Hden : Den_goat_with var_of [] [] t e).
   { exists (print_decls D), [Node R_expr (block [] 0 e)].
     split; [ reflexivity | split ].
     - unfold print_decls. apply Forall_forall. intros d Hd. apply List.in_map_iff in Hd.

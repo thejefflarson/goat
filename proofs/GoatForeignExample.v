@@ -57,7 +57,7 @@ Proof.
   - refine (DFn_params tbl _ typ_Float _ [] typ_Unit _ _).
     + apply DT_name. reflexivity.
     + apply DFt_end. apply DT_name. reflexivity.
-  - apply bht_last; exact I.
+  - apply ht_last; exact I.
 Qed.
 
 (* `(Int, Bool) -> Unit` is one arrow per parameter. *)
@@ -190,3 +190,78 @@ Proof.
   eexists. eapply DT_list; [ reflexivity | reflexivity | ].
   apply DT_name. reflexivity.
 Qed.
+
+(* A foreign type, worked: `image = foreign type "m" "n"` declares a type the
+   host owns, and a signature after it names it.
+
+     image = foreign type "m" "n";
+     load = foreign "m" "n" (String) -> image;
+     load *)
+Definition image_toks : list tok :=
+  [TName "image"; TSym "="; TName "foreign"; TName "type"; TStr; TStr; TSym ";";
+   TName "load"; TSym "="; TName "foreign"; TStr; TStr; TSym "(";
+   TName "String"; TSym ")"; TSym "->"; TName "image"; TSym ";";
+   TName "load"].
+
+Definition string_name_node : tree := Node R_foreign_name [Node R_string [Leaf TStr]].
+
+Definition image_decl : list tree :=
+  [Node R_foreign_kw [Leaf (TName "foreign")]; Leaf (TName "type");
+   string_name_node; string_name_node].
+
+Definition load_foreign : list tree :=
+  [Node R_foreign_kw [Leaf (TName "foreign")]; string_name_node; string_name_node;
+   Node R_fn_type [sym "("; type_name_tree "String"; sym ")"; sym "->"; type_name_tree "image"]].
+
+Definition image_tree : tree :=
+  Node R_goat
+    [Node R_expr
+       [Node R_declaration [ident "image"; sym "="; Node R_foreign_decl image_decl; sym ";"];
+        Node R_declaration [ident "load"; sym "="; Node R_foreign_decl load_foreign; sym ";"];
+        ident "load"]].
+
+Example image_parses : peg (E_rule R_goat) image_toks (Ok [image_tree] []).
+Proof. apply (run_sound 600). vm_compute. reflexivity. Qed.
+
+Lemma image_core : Forall core_tree [image_tree].
+Proof.
+  repeat first
+    [ apply Forall_nil | apply Forall_cons | apply Core_leaf
+    | (apply Core_node; [ reflexivity | ]) ].
+Qed.
+
+Lemma image_complete : Forall Complete [image_tree].
+Proof.
+  repeat first
+    [ apply Forall_nil | apply Forall_cons | apply Cp_leaf | apply Cp_node ];
+    simpl; try exact I.
+Qed.
+
+(* The program declares `image`, so the signature that names it is one the
+   program's names resolve. *)
+Lemma image_known : Forall (goat_known []) [image_tree].
+Proof.
+  apply Forall_cons; [ | apply Forall_nil ].
+  unfold image_tree; simpl; prove_known.
+  all: first [ (intros _; left; reflexivity) | (unfold type_name_tree; simpl; left; reflexivity) | exact I ].
+Qed.
+
+Lemma image_accepted : Forall Accepted [image_tree].
+Proof.
+  repeat first
+    [ apply Forall_nil | apply Forall_cons | apply Ac_leaf | apply Ac_node ];
+    simpl; try exact I; try reflexivity.
+Qed.
+
+Example image_denotes_lc : forall var_of,
+  exists t e, [image_tree] = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+Proof.
+  intros var_of.
+  exact (parse_denotes_accepted var_of [] image_toks [image_tree] []
+           image_parses image_core image_complete image_known image_accepted).
+Qed.
+
+(* A foreign type may not take a boundary type's name. *)
+Example a_boundary_name_is_no_type_name :
+  Reject (Node R_declaration [ident "Number"; sym "="; Node R_foreign_decl image_decl]).
+Proof. apply Rj_type_name. reflexivity. Qed.

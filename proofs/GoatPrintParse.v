@@ -288,7 +288,7 @@ Proof.
     destruct (fvarf_or_not v) as [[y ->] | Hnf].
     + destruct (let_val_host G n y Hv) as (T & Hh). rewrite (let_tree_host n y T _ Hh).
       eapply peg_star_cons;
-        [ apply decl_foreign_semi_parse; exact (host_at_ty _ _ _ Hh)
+        [ apply (decl_foreign_semi_parse []); exact (base_named_host_ty [] _ (host_at_ty _ _ _ Hh))
         | exact (Hstar r Hr) | reflexivity ].
     + rewrite (let_tree_plain n v _ Hnf).
       eapply peg_star_cons;

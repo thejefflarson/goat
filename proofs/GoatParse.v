@@ -48,19 +48,42 @@ Fixpoint nub_from (seen l : list string) : list string :=
    a label's index is the number lowering gives it. *)
 Definition labels (t : tree) : list string := nub_from [] (label_occurrences t).
 
+(* The names a program declares as foreign types, in source order: a declaration
+   whose value is `foreign type`, at any depth. *)
+Fixpoint type_declarations (t : tree) : list string :=
+  match t with
+  | Leaf _ => []
+  | Node r cs =>
+      match r, cs with
+      | R_declaration, Node R_name [Leaf (TName x)] :: _ :: Node R_foreign_decl c :: _ =>
+          if is_type_decl c then [x] else []
+      | _, _ => []
+      end
+      ++ (fix go (l : list tree) : list string :=
+            match l with
+            | [] => []
+            | c :: l' => type_declarations c ++ go l'
+            end) cs
+  end.
+
 (* The program is its tag declarations, read first into a table that follows the
    prelude's, and its expression if it has one, read with that table: a program
    with none is the unit value. *)
-Definition Den_goat (var_of : string -> termvar) (ptbl : tagtab) (t : tree) (e : exp) : Prop :=
+Definition Den_goat_with (var_of : string -> termvar) (ptbl : tagtab) (ft : list string)
+  (t : tree) (e : exp) : Prop :=
   exists decls bs,
     t = Node R_goat (decls ++ bs)
     /\ Forall (fun d => exists c, d = Node R_tag_decl c) decls
-    /\ @Den_body (mk_tags (ptbl ++ flat_map decl_entries decls)) var_of (labels t) bs e.
+    /\ @Den_body (mk_tables (ptbl ++ flat_map decl_entries decls) ft) var_of (labels t) bs e.
+
+(* The foreign types a signature may name are the ones the program declares. *)
+Definition Den_goat (var_of : string -> termvar) (ptbl : tagtab) (t : tree) (e : exp) : Prop :=
+  Den_goat_with var_of ptbl (type_declarations t) t e.
 
 (* The names the program resolves are in that table. *)
 Definition goat_known (ptbl : tagtab) (t : tree) : Prop :=
   match t with
-  | Node R_goat cs => Forall (Known (ptbl ++ flat_map decl_entries cs)) cs
+  | Node R_goat cs => Forall (Known (ptbl ++ flat_map decl_entries cs) (type_declarations t)) cs
   | _ => True
   end.
 
@@ -96,23 +119,23 @@ Proof.
     destruct Hbs as [-> | (cb & ->)]; simpl; rewrite ?app_nil_r; reflexivity. }
   rewrite Htt in Hknown_goat.
   apply Forall_app in Hknown_goat as [_ Hknown_bs].
-  assert (Hden : exists e, @Den_body (mk_tags tt) var_of (labels t) bs e /\ lc e).
+  assert (Hden : exists e, @Den_body (mk_tables tt (type_declarations t)) var_of (labels t) bs e /\ lc e).
   { destruct Hbs as [-> | (cb & ->)].
     - exists e_unit. split; [ apply DBo_none | exact I ].
     - inversion Hvalid_bs as [| ? ? Hvalid_expr _]; subst.
       inversion Hcomplete_bs as [| ? ? Hcomplete_expr _]; subst.
       inversion Hknown_bs as [| ? ? Hknown_expr _]; subst.
       inversion Haccepted_bs as [| ? ? Haccepted_expr _]; subst.
-      assert (Hkind : TotKind (TT := mk_tags tt) var_of (labels t) (Node R_expr cb))
-        by exact (@tot (mk_tags tt) var_of (labels t) _ Hvalid_expr Hcomplete_expr
+      assert (Hkind : TotKind (TT := mk_tables tt (type_declarations t)) var_of (labels t) (Node R_expr cb))
+        by exact (@tot (mk_tables tt (type_declarations t)) var_of (labels t) _ Hvalid_expr Hcomplete_expr
                     Hknown_expr Haccepted_expr).
       simpl in Hkind. destruct Hkind as (e & Hd).
       exists e. split; [ apply DBo_some; exact Hd | ].
-      exact (proj1 (@den_lc (mk_tags tt) var_of (labels t)) _ _ Hd). }
+      exact (proj1 (@den_lc (mk_tables tt (type_declarations t)) var_of (labels t)) _ _ Hd). }
   destruct Hden as (e & Hbody_den & Hlc).
   assert (Hlc_exp : lc_exp e) by exact (lc_lc_exp e Hlc).
   exists t, e. repeat split; try assumption.
-  exists decls, bs. repeat split; assumption.
+  unfold Den_goat, Den_goat_with. exists decls, bs. repeat split; assumption.
 Qed.
 
 (* T1: a parse tree is one lowering reports, or denotes a locally closed term. *)
