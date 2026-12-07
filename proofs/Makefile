@@ -115,6 +115,8 @@ differential: coq
 	@$(call phase,differential: loops)
 	$(CORPUS) -- --cycles > $(DIFF_DIR)/cycles.tsv
 	$(DIFF_DIR)/driver --loops $(DIFF_DIR)/cycles.tsv
+	@$(call phase,differential: row fuzzer)
+	../differential/rowfuzz/run.sh $(DIFF_DIR)/goat_infer.ml $(DIFF_DIR)/rowfuzz
 	@$(call phase,differential: extract lexer)
 	cd $(DIFF_DIR) && rocq compile -R .. Goat ../GoatLexExtract.v
 	cp ../differential/lex_driver.ml $(DIFF_DIR)/
