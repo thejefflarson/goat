@@ -2529,6 +2529,12 @@ const HANDWRITTEN: &[&str] = &[
     "f = program(s, x) do t = {...s, next: x}\n u = if true then x else [s] done\n u done\nf({}, [])",
     "f = program(s, x) do t = {...s, next: x}\n u = if true then x else [s] done\n u done\nf({a: 1}, [{a: 1}])",
     "tag Two = Pair(_, _)\nf = program(s, x) do t = {...s, next: x}\n u = if true then x else Pair(1, s) done\n u done\nf",
+    "f = program(p, q) do x = {...p, a: {b: 1}}\n y = {...q, a: {b: true}}\n z = if true then p else q done\n z done\nf",
+    "f = program(p, q) do x = {...p, a: {b: 1}}\n y = {...q, a: {c: true}}\n z = if true then p else q done\n z done\nf",
+    "f = program(p, q) do x = {...p, a: {b: 1}}\n y = {...q, a: {b: 2}}\n z = if true then p else q done\n z done\nf",
+    "f = program(p, q) do x = {...p, a: {b: 1}}\n y = {...q, a: {b: 2.5}}\n z = if true then p else q done\n z done\nf",
+    "f = program(p, q) do x = {...p, a: 1}\n y = {...q, a: {b: true}}\n z = if true then p else q done\n z done\nf",
+    "tag A = X(_)\ntag B = Y(_)\nf = program(p, q) do x = {...p, a: X(1)}\n y = {...q, a: Y(1)}\n z = if true then p else q done\n z done\nf",
 ];
 
 /// One program from generator `kind` (taken modulo the four), every choice
