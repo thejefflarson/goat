@@ -131,13 +131,10 @@ fn lower(
     }
     let interactive = if let Some(names) = &names {
         let model = reload::model_ty(&root_ty);
-        if reload::holds_handle(&model) {
-            return Err(vec![GoatError::new(
-                checked.root.span,
-                "a model can't hold a foreign type yet: a reload can't carry the host's handle"
-                    .to_string(),
-            )]);
-        }
+        assert!(
+            !reload::holds_handle(&model),
+            "the checker rejects a model that holds a foreign type"
+        );
         let built = reload::Gen::build(&mut m, names, &model, &mut cx);
         let MTy::Ptr(HeapKind::Record(root_layout)) = ret else {
             unreachable!("an interactive root is a record");

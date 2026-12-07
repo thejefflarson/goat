@@ -1091,15 +1091,3 @@ fn comparing_two_handles_lowers_to_a_handle_comparison() {
     }
     assert!(found, "{p:#?}");
 }
-
-#[test]
-fn a_model_that_holds_a_handle_is_a_spanned_error() {
-    let src = format!(
-        "{IMAGE}init = {{picture: load(\"a\"), n: 0}}\n\
-         update = program(model, event) do match event do Tick(dt) then model done done\n\
-         draw = program(model) do [Circle({{x: 1, y: 1, r: 1, color: \"red\"}})] done"
-    );
-    let checked = goat_checker::check_with_prelude(goat_checker::PRELUDE, &src).expect("checks");
-    let errors = mono(&checked).expect_err("a handle cannot survive a reload");
-    assert!(errors[0].message.contains("can't hold a foreign type"));
-}

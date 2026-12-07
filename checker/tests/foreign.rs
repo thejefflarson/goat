@@ -387,3 +387,24 @@ fn one_host_name_declared_twice_is_one_type() {
                   draw(load(\"cat.png\"))";
     assert_eq!(type_of(source).as_deref(), Ok("Unit"));
 }
+
+#[test]
+fn a_model_cannot_hold_a_handle() {
+    let source = "image = foreign type \"canvas\" \"image\"\n\
+         load = foreign \"canvas\" \"load_image\" (String) -> image\n\
+         init = {picture: load(\"a\"), n: 0}\n\
+         update = program(model, event) do match event do Tick(dt) then model done done\n\
+         draw = program(model) do [Circle({x: 1, y: 1, r: 1, color: \"red\"})] done";
+    let errors = match check_with_prelude(goat_checker::PRELUDE, source) {
+        Ok(_) => panic!("a model holding a handle should not check"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors[0]
+            .message
+            .starts_with("the model can't hold `image`"),
+        "{}",
+        errors[0].message
+    );
+    assert!(errors[0].span.end > errors[0].span.start);
+}

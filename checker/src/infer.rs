@@ -1506,6 +1506,16 @@ impl Inferer {
             ),
         }
 
+        if let Some(handle) = foreign_inside(&self.u.finish(&model)) {
+            self.contract_error(
+                &contract.init,
+                format!(
+                    "the model can't hold `{handle}`: it belongs to the host, and a program that reloads can't keep it. \
+                     Ask the host for it again when you need it."
+                ),
+            );
+        }
+
         if let Some(function) = self.u.finish(&model).find_plain_func() {
             let function = self.u.shown(function);
             self.contract_error(
@@ -3837,6 +3847,16 @@ fn has_open_entry(ty: &Ty, vars: &BTreeSet<TypeVar>) -> bool {
         Ty::Record(row) | Ty::Variant(row) => in_row(row, vars),
         Ty::Rec(_, body) => has_open_entry(body, vars),
         _ => false,
+    }
+}
+
+/// The name of a foreign type held anywhere inside `ty`, outside any function.
+fn foreign_inside(ty: &Ty) -> Option<String> {
+    match ty {
+        Ty::Foreign(_) => Some(ty.to_string()),
+        Ty::Record(row) | Ty::Variant(row) => row.fields().find_map(foreign_inside),
+        Ty::Rec(_, body) => foreign_inside(body),
+        Ty::Func(..) | Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => None,
     }
 }
 
