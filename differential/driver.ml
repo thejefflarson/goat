@@ -599,11 +599,11 @@ let pinned_unify () =
        print_endline "pinned unification: the absent clash of an entry already read absent found no unifier";
        exit 1);
   (* A cut through an entry whose rest ends in a fresh tail.  With l = 0, k = 1 and t
-     lacking l, {l^p: x, k: {| r} | t} against {k: x | r}: the rewrite binds r to
-     {l^a: b | c}, c with r's kind, and the k fields meet as {| {l^p: x | c}} against x.
+     lacking l, {l^p: x, k: { | r} | t} against {k: x | r}: the rewrite binds r to
+     {l^a: b | c}, c with r's kind, and the k fields meet as { | {l^p: x | c}} against x.
      Binding x cuts the l entry; the cut must record that c lacks l, or the normal form
-     keeps the entry and x still occurs in it.  The unifier is p absent, x = {| t},
-     r = t.  The row twin, with {| u} in place of x, cuts through [bind_row_nf]. *)
+     keeps the entry and x still occurs in it.  The unifier is p absent, x = { | t},
+     r = t.  The row twin, with { | u} in place of x, cuts through [bind_row_nf]. *)
   let l = 0 and k = 1 in
   let p = ea 0 and t = ea 1 and r = ea 2 and x = ea 3 in
   let d = { dsort = (fun _ -> K_Any); drk = (fun a -> if Atom.eq_dec a t then lacks_l else any) } in
