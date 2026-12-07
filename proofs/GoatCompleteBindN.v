@@ -511,7 +511,9 @@ Lemma pkg_bind_propE2 : forall (D : denv) Sg a T n,
     RenN n n' rho /\ RenShape rho /\ sT rho a = typ_Var a /\
     pf (nfT D (apT (bool_sub (occ_pres a T)) T)) /\ atT n (nfT D (apT (bool_sub (occ_pres a T)) T)) /\
     a `notin` ftv_typ (nfT D (apT (bool_sub (occ_pres a T)) T)) /\
-    s = scomp (scomp (sbT a (apT rho (nfT D (apT (bool_sub (occ_pres a T)) T)))) rho) (bool_sub (occ_pres a T)).
+    s = scomp (scomp (sbT a (apT rho (nfT D (apT (bool_sub (occ_pres a T)) T)))) rho) (bool_sub (occ_pres a T)) /\
+    (exists f g, LInvT n rho f /\ LInvR n rho g) /\
+    (forall x, x `notin` ftv_fld (nfT D (apT (bool_sub (occ_pres a T)) T)) -> sT rho x = typ_Var x).
 Proof.
   intros D Sg a T n Hd Hs Hk Ha HT AT PT FT LT HRA Hea HeT Hex Hps Hin Heq.
   set (ps := occ_pres a T) in *.
@@ -565,7 +567,7 @@ Proof.
   destruct (bool_sub_ok D ps Hevps Hchk) as (Hs0 & _ & _).
   assert (HeT2 : EvT T2) by (apply EvT_nfT; apply EvT_ap; assumption).
   destruct (pkg_bind_propE DT D Sg a T2 n Hd Hs Hk Ha HT2 AT2 PT2 FT2 Hna LT2 Hea HeT2 Hv Hocc2 Heq2)
-    as (s & D' & n' & S2 & rho & E & Pk & Rr & Rs & Ra & Es).
+    as (s & D' & n' & S2 & rho & E & Pk & Rr & Rs & Ra & Es & LI & FX).
   assert (Hoc : occT a T = true).
   { unfold occT. apply AtomSetFacts.mem_iff in Hin. rewrite Hin. reflexivity. }
   assert (H0 : bind_prop0 D a T n = None) by (unfold bind_prop0; rewrite Hoc; reflexivity).
@@ -576,7 +578,7 @@ Proof.
     destruct (in_dec Atom.eq_dec a (occ_pres a T)) as [Hc|_]; [ contradiction | ].
     fold ps. rewrite Hchk. change (nfT D (apT (bool_sub ps) T)) with T2. rewrite E. reflexivity.
   - exact (PkgF_comp DT D Sg n (bool_sub ps) D n Sg s D' n' S2 (PkgF_bs D Sg n ps Hd Hs Hk Hps) Pk).
-  - rewrite Es. reflexivity.
+  - refine (conj _ (conj LI FX)). rewrite Es. reflexivity.
 Qed.
 
 (* ---- a row variable that is the tail of its own row ---- *)
@@ -958,7 +960,9 @@ Lemma pkg_bind_rowE3 : forall (D : denv) Sg r R n,
     prf (apR (bool_sub (abs_vars (drk D r) R2)) R2) /\ atR n (apR (bool_sub (abs_vars (drk D r) R2)) R2) /\
     r `notin` frv_row (apR (bool_sub (abs_vars (drk D r) R2)) R2) /\
     (forall x, sT s x = sT (scomp (scomp (sbR r (apR rho (apR (bool_sub (abs_vars (drk D r) R2)) R2))) rho) b) x) /\
-    (forall q, sR s q = sR (scomp (scomp (sbR r (apR rho (apR (bool_sub (abs_vars (drk D r) R2)) R2))) rho) b) q).
+    (forall q, sR s q = sR (scomp (scomp (sbR r (apR rho (apR (bool_sub (abs_vars (drk D r) R2)) R2))) rho) b) q) /\
+    (exists f g, LInvT n rho f /\ LInvR n rho g) /\
+    (forall x, x `notin` ftv_fld_row (apR (bool_sub (abs_vars (drk D r) R2)) R2) -> sT rho x = typ_Var x).
 Proof.
   intros D Sg r R n Hd Hs Hk Hr HR AR PR FR LR Hev HeR Hex Hrp Hin Hreq.
   set (ps := cut_vars D r R).
@@ -1012,7 +1016,7 @@ Proof.
       by exact (proj2 (ap_agree Sg Sg (bool_sub ps)) R (fun x _ => A0t x) (fun q _ => A0r q)).
     rewrite <- Hag. exact (reqD_sym _ _ _ (proj2 (nf_ap_teqD D Sg (proj2 Hk)) R1)). }
   destruct (pkg_bind_rowE DT D Sg r R2 n Hd Hs Hk Hr HR2 AR2 PR2 FR2 LR2 Hev HeR2 Hocc2 Heq2)
-    as (s & D' & n' & S2 & rho & E & Pk & Rr & Rs & Rrr & P0 & A0 & N0 & ET & ER).
+    as (s & D' & n' & S2 & rho & E & Pk & Rr & Rs & Rrr & P0 & A0 & N0 & ET & ER & LI & FX).
   exists (scomp s (bool_sub ps)), D', n', S2, rho.
   refine (conj _ (conj _ (conj Rr (conj Rs (conj Rrr _))))).
   - unfold bind_rowD. rewrite (bind_row_occ_none D r R n Hin).
@@ -1024,7 +1028,7 @@ Proof.
     { intros Y. rewrite (apT_comp A). unfold apT. apply (proj1 GoatSubst.ap_ext_mut).
       - intros x _. exact (ET x).
       - intros q _. exact (ER q). }
-    split.
+    refine (conj _ (conj _ (conj LI FX))).
     + intros x. change (apT s (sT (bool_sub ps) x) =
                         apT A (apT (bool_sub (abs_vars (drk D r) R2)) (sT (bool_sub ps) x))).
       exact (EA _).

@@ -42,6 +42,7 @@ Require Import Goat.GoatLoops.
 Require Import Goat.GoatLoopFree.
 Require Import Goat.GoatLoopsCut.
 Require Import Goat.GoatLoopsSim.
+Require Import Goat.GoatLoopsPkg.
 Require Import Goat.GoatLoopsBind.
 
 Section Record.
@@ -102,19 +103,18 @@ Lemma row_var_bind : forall (D : denv) Sg r R n GR,
   afr DT Sg R -> ldR D Sg R -> EvR (row_Var r) -> EvR R ->
   (rocc_ex_row r R = true -> spine_lacks D r R) ->
   reqD DT (sR Sg r) (apR Sg R) ->
-  exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2.
+  exists s D' n' S2, bind_rowD D r R n = Some (s, D', n') /\ PkgF DT D Sg n s D' n' S2 /\
+    XR E DT Sd Sr D Sg n s D' S2 (row_Var r) R.
 Proof.
   intros D Sg r R n GR Hv HR GK Hlk Hd Hs Hk Hr HRf AR PR FR LR Hev HeR Hsp Hreq.
   destruct (AtomSetImpl.mem r (frv_row R)) eqn:Em; [ assert (Hin : r `in` frv_row R) by (apply AtomSetFacts.mem_iff; exact Em) | assert (Hnot : r `notin` frv_row R) by (intros Hc2; apply AtomSetFacts.mem_iff in Hc2; rewrite Em in Hc2; discriminate Hc2) ].
   - destruct (rocc_ex_row r R) eqn:Ex.
     + destruct (pkg_bind_rowE2E_loops E ht hr DT Sd Sr Hcut Hub D Sg r R n GR Hv HR GK Hlk Hd Hs Hk HRf PR
-                  (Hsp eq_refl) Hreq) as (s & Eb & Pk).
-      exists s, D, n, Sg. exact (conj Eb Pk).
+                  (Hsp eq_refl) Hreq) as (s & Eb & Pk & X).
+      exists s, D, n, Sg. exact (conj Eb (conj Pk X)).
     + exact (pkg_bind_rowE3_loops E ht hr DT Sd Sr Hcut Hub D Sg r R n GR Hv HR GK Hlk Hd Hs Hk Hr HRf AR PR FR LR
                Hev HeR Ex Hin Hreq).
-  - destruct (pkg_bind_rowE DT D Sg r R n Hd Hs Hk Hr HRf AR PR FR LR Hev HeR Hnot Hreq)
-      as (s & D' & n' & S2 & rho & Eb & Pk & _).
-    exists s, D', n', S2. exact (conj (bind_rowD_of _ _ _ _ _ Eb) Pk).
+  - exact (pkg_bind_rowE_X E DT Sd Sr Hub D Sg r R n Hd Hs Hk Hr HRf AR PR FR LR Hev HeR Hnot Hreq).
 Qed.
 
 End RowVar.
