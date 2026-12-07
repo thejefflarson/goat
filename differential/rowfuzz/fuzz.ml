@@ -1,0 +1,969 @@
+(* Row-level fuzzer for the extracted W (unify_tD / unify_rD).
+
+   For random small inputs it runs W, and independently decides unifiability by
+   brute force over ground instantiations drawn from a small finite universe,
+   comparing under the calculus's equality (teq of nfT normal forms, Ott req
+   rules: per-label entry lists in order, Unit presence = present entry, Bool
+   presence = absent entry whose field is irrelevant (req_absf), absent entries
+   dropped only when the rest lacks the label (req_abs / nfR)).
+
+   Categories:
+     UNSOUND        W returns Some but apply(s) T1, apply(s) T2 are not teqD at D'
+                    (or s breaks a recorded lack of an input row variable)
+     INCOMPLETE     W returns None but a ground unifier exists that satisfies the
+                    completeness premises on the input (KR lacks, psA, ld)
+     INCOMPLETE_STRICT  as INCOMPLETE, and the unifier also matches the fields of
+                    every absent entry that survives normalization (so the refusal
+                    cannot be a HeadClashOnly case)
+     NOLD           W returns None, a ground unifier exists, but every one breaks
+                    ld on the input (outside the theorem's premises)
+     NONPRINCIPAL   W returns Some, and some in-premise ground unifier is not an
+                    instance of W's answer (observed on the inputs)
+*)
+
+open Goat_infer
+
+(* ---------------- atoms and names ---------------- *)
+
+let np_max = 4 and nt_max = 2 and nr_max = 6
+let pres k = ea k
+let tv k = ea (np_max + k)
+let rv k = ea (np_max + nt_max + k)
+let n_atoms = np_max + nt_max + nr_max
+let atom_index a = (a - 1) / 2
+let rv_index a = if a mod 2 = 1 then atom_index a - np_max - nt_max else -1
+
+let name a =
+  let i = atom_index a in
+  if a mod 2 = 0 then Printf.sprintf "o%d" i
+  else if i < np_max then [| "p"; "q"; "z"; "v" |].(i)
+  else if i < np_max + nt_max then [| "x"; "y" |].(i - np_max)
+  else if i < n_atoms then [| "r"; "s"; "t"; "u"; "w"; "c" |].(i - np_max - nt_max)
+  else Printf.sprintf "a%d" i
+
+let lname l = match l with 0 -> "l" | 1 -> "k" | 2 -> "m" | n -> Printf.sprintf "l%d" n
+
+let rec pt = function
+  | Typ_Int -> "Int" | Typ_Bool -> "Bool" | Typ_Unit -> "Unit" | Typ_Float -> "Float"
+  | Typ_String -> "String" | Typ_Var a -> name a
+  | Typ_Arrow (a, b) -> "(" ^ pt a ^ " -> " ^ pt b ^ ")"
+  | Typ_Record r -> pr r
+  | _ -> "?"
+and pr r =
+  let rec go acc = function
+    | Row_Empty -> (List.rev acc, "")
+    | Row_Var a -> (List.rev acc, name a)
+    | Row_Ext (l, t, r') -> go ((lname l ^ ": " ^ pt t) :: acc) r'
+    | Row_Maybe (l, p, t, r') -> go ((lname l ^ "^" ^ pt p ^ ": " ^ pt t) :: acc) r'
+  in
+  let ents, tail = go [] r in
+  "{" ^ String.concat ", " ents ^ (if tail = "" then "" else "| " ^ tail) ^ "}"
+  |> fun s -> if ents <> [] && tail <> "" then
+      "{" ^ String.concat ", " ents ^ " | " ^ tail ^ "}" else s
+
+(* ---------------- problems ---------------- *)
+
+type kind = KR of row * row | KT of typ * typ
+type prob = { lacks : int list array; (* per row var index *) kind : kind }
+
+let mk_d lacks =
+  { dsort = (fun _ -> K_Any);
+    drk = (fun a ->
+      let i = rv_index a in
+      if i >= 0 && i < Array.length lacks then
+        { rk_sort = K_Any; rk_lacks = (fun l -> List.mem l lacks.(i)) }
+      else rk_any) }
+
+let sides p = match p.kind with
+  | KR (r1, r2) -> (Typ_Record r1, Typ_Record r2)
+  | KT (t1, t2) -> (t1, t2)
+
+let show p =
+  let ls = ref [] in
+  Array.iteri (fun i ls_ -> if ls_ <> [] then
+    ls := Printf.sprintf "%s lacks %s" (name (rv i)) (String.concat "," (List.map lname ls_)) :: !ls) p.lacks;
+  let d = if !ls = [] then "no lacks" else String.concat "; " (List.rev !ls) in
+  match p.kind with
+  | KR (r1, r2) -> Printf.sprintf "unify_rD  %s  ~  %s   [%s]" (pr r1) (pr r2) d
+  | KT (t1, t2) -> Printf.sprintf "unify_tD  %s  ~  %s   [%s]" (pt t1) (pt t2) d
+
+(* ---------------- running W ---------------- *)
+
+let fuel = 4000
+
+let run_w p =
+  trace := [];
+  let d = mk_d p.lacks in
+  match p.kind with
+  | KR (r1, r2) -> unify_rD fuel d r1 r2 n_atoms
+  | KT (t1, t2) -> unify_tD fuel d t1 t2 n_atoms
+
+(* ---------------- canonical forms ---------------- *)
+
+type cty = CInt | CBool | CUnit | CFloat | CStr | CArr of cty * cty | CRec of crow | CVar of int | CMisc
+and crow = { ents : (int * cent list) list; tail : ctail }
+and cent = EP of cty | EA of cty option | EM of int * cty
+and ctail = TE | TV of int
+
+let rec canon strict t = match t with
+  | Typ_Int -> CInt | Typ_Bool -> CBool | Typ_Unit -> CUnit | Typ_Float -> CFloat
+  | Typ_String -> CStr | Typ_Var a -> CVar a
+  | Typ_Arrow (a, b) -> CArr (canon strict a, canon strict b)
+  | Typ_Record r -> CRec (canon_r strict r)
+  | _ -> CMisc
+and canon_r strict r =
+  let tbl = Hashtbl.create 4 in
+  let add l e = Hashtbl.replace tbl l (e :: (try Hashtbl.find tbl l with Not_found -> [])) in
+  let rec go = function
+    | Row_Empty -> TE
+    | Row_Var a -> TV a
+    | Row_Ext (l, t, r') -> add l (EP (canon strict t)); go r'
+    | Row_Maybe (l, p, t, r') ->
+      (match p with
+       | Typ_Unit -> add l (EP (canon strict t))
+       | Typ_Bool -> add l (EA (if strict then Some (canon strict t) else None))
+       | Typ_Var a -> add l (EM (a, canon strict t))
+       | _ -> add l (EM (-1, canon strict t)));
+      go r'
+  in
+  let tail = go r in
+  let ents = Hashtbl.fold (fun l es acc -> (l, List.rev es) :: acc) tbl [] in
+  let strip es =
+    if tail <> TE then es
+    else
+      let rec drop = function EA _ :: rest -> drop rest | x -> x in
+      List.rev (drop (List.rev es))
+  in
+  let ents = List.filter_map (fun (l, es) -> match strip es with [] -> None | es -> Some (l, es)) ents in
+  { ents = List.sort compare ents; tail }
+
+let canon_at strict d t = canon strict (nfT d t)
+
+(* false only when no ground completion can make the two equal *)
+let rec poss a b = match a, b with
+  | CVar _, _ | _, CVar _ -> true
+  | CArr (a1, a2), CArr (b1, b2) -> poss a1 b1 && poss a2 b2
+  | CRec r1, CRec r2 -> poss_r r1 r2
+  | _ -> a = b
+and poss_r r1 r2 =
+  let has_m = List.exists (function EM _ -> true | _ -> false) in
+  let ent_poss x y = match x, y with
+    | EP x, EP y -> poss x y
+    | EA (Some x), EA (Some y) -> poss x y
+    | EA _, EA _ -> true
+    | _ -> false in
+  if r1.tail <> TE && r2.tail <> TE then true
+  else if r1.tail <> TE || r2.tail <> TE then begin
+    let (c, o) = if r1.tail = TE then (r1, r2) else (r2, r1) in
+    List.for_all (fun (l, b) ->
+      let a = try List.assoc l c.ents with Not_found -> [] in
+      if has_m a || has_m b then true
+      else
+        let b' = List.rev (let rec drop = function EA _ :: r -> drop r | x -> x in drop (List.rev b)) in
+        let rec pre x y = match x, y with
+          | [], _ -> true
+          | _, [] -> false
+          | e :: x', f :: y' -> ent_poss e f && pre x' y' in
+        pre b' a) o.ents
+  end
+  else
+    let labels = List.sort_uniq compare (List.map fst r1.ents @ List.map fst r2.ents) in
+    List.for_all (fun l ->
+      let get r = try List.assoc l r.ents with Not_found -> [] in
+      let a = get r1 and b = get r2 in
+      let has_m = List.exists (function EM _ -> true | _ -> false) in
+      if has_m a || has_m b then true
+      else List.length a = List.length b
+           && List.for_all2 (fun x y -> match x, y with
+                | EP x, EP y -> poss x y
+                | EA (Some x), EA (Some y) -> poss x y
+                | EA _, EA _ -> true
+                | _ -> false) a b) labels
+
+(* ---------------- variables ---------------- *)
+
+let rec vars_t (ps, ts, rs) = function
+  | Typ_Var a -> (ps, a :: ts, rs)
+  | Typ_Arrow (a, b) -> vars_t (vars_t (ps, ts, rs) a) b
+  | Typ_Record r -> vars_r (ps, ts, rs) r
+  | _ -> (ps, ts, rs)
+and vars_r acc = function
+  | Row_Empty -> acc
+  | Row_Var a -> let (ps, ts, rs) = acc in (ps, ts, a :: rs)
+  | Row_Ext (_, t, r) -> vars_r (vars_t acc t) r
+  | Row_Maybe (_, p, t, r) ->
+    let acc = match p with
+      | Typ_Var a -> let (ps, ts, rs) = acc in (a :: ps, ts, rs)
+      | _ -> vars_t acc p in
+    vars_r (vars_t acc t) r
+
+let uniq l = List.sort_uniq compare l
+
+(* ---------------- universes ---------------- *)
+
+let field_u = [ Typ_Int; Typ_Bool; Typ_Record Row_Empty ]
+
+let rows_u nl =
+  let rec go l =
+    if l < 0 then [ Row_Empty ]
+    else
+      let rest = go (l - 1) in
+      List.concat_map (fun r -> r :: List.map (fun f -> Row_Ext (l, f, r)) field_u) rest
+  in
+  go (nl - 1)
+
+let row_lacks_ground lacks r = List.for_all (fun l -> rlacksD d_any l r) lacks
+
+let typ_u nl = Typ_Int :: Typ_Bool :: List.map (fun r -> Typ_Record r) (rows_u nl)
+
+(* ---------------- HeadClashOnly filter ---------------- *)
+
+(* A ground unifier is HCO-clean when every pair of entries that line up (same label,
+   same position in the label's list on the two sides, recursively through present
+   fields) and are both absent has teq-equal fields or a scalar head clash.  Pairs the
+   calculus drops are not exempt, so the filter is conservative. *)
+let scalar_head = function
+  | Typ_Int -> Some 0 | Typ_Float -> Some 1 | Typ_Bool -> Some 2 | Typ_Unit -> Some 3
+  | Typ_String -> Some 4 | _ -> None
+
+let head_clash a b = match scalar_head a, scalar_head b with
+  | Some x, Some y -> x <> y && not ((x = 0 && y = 1) || (x = 1 && y = 0))
+  | _ -> false
+
+let groups r =
+  let tbl = Hashtbl.create 4 in
+  let add l e = Hashtbl.replace tbl l (e :: (try Hashtbl.find tbl l with Not_found -> [])) in
+  let rec go = function
+    | Row_Ext (l, t, r') -> add l (`P t); go r'
+    | Row_Maybe (l, Typ_Bool, t, r') -> add l (`A t); go r'
+    | Row_Maybe (l, _, t, r') -> add l (`P t); go r'
+    | _ -> () in
+  go r;
+  Hashtbl.fold (fun l es acc -> (l, List.rev es) :: acc) tbl []
+
+let rec hco a b = match a, b with
+  | Typ_Arrow (a1, a2), Typ_Arrow (b1, b2) -> hco a1 b1 && hco a2 b2
+  | Typ_Record r1, Typ_Record r2 ->
+    let g2 = groups r2 in
+    List.for_all (fun (l, xs) -> match List.assoc_opt l g2 with None -> true | Some ys -> hco_pairs xs ys) (groups r1)
+  | _ -> true
+and hco_pairs xs ys = match xs, ys with
+  | `P a :: xs', `P b :: ys' -> hco a b && hco_pairs xs' ys'
+  | `A a :: xs', `A b :: ys' ->
+    (canon false (nfT d_any a) = canon false (nfT d_any b) || head_clash a b) && hco_pairs xs' ys'
+  | _ :: xs', _ :: ys' -> hco_pairs xs' ys'
+  | _ -> true
+
+(* ---------------- search ---------------- *)
+
+exception Budget
+exception Stop
+
+type assign = { ta : (int * typ) list; ra : (int * row) list }
+
+let mk_sub asg =
+  { sT = (fun a -> try List.assoc a asg.ta with Not_found -> Typ_Var a);
+    sR = (fun a -> try List.assoc a asg.ra with Not_found -> Row_Var a) }
+
+type var_dom = VT of int * typ list | VR of int * row list
+
+(* pairs: (lhs, rhs) types, both under the substitution; d: env for nf *)
+let search ~strict ~budget ~d ~(pairs : (typ * typ) list) ~(doms : var_dom list) ~on_found =
+  let nodes = ref 0 in
+  let tick () = incr nodes; if !nodes > budget then raise Budget in
+  let ext asg = function
+    | VT (v, _), `T x -> { asg with ta = (v, x) :: asg.ta }
+    | VR (v, _), `R x -> { asg with ra = (v, x) :: asg.ra }
+    | _ -> assert false in
+  let values = function VT (_, l) -> List.map (fun x -> `T x) l | VR (_, l) -> List.map (fun x -> `R x) l in
+  let with_values dv vs = match dv with
+    | VT (v, _) -> VT (v, List.map (function `T x -> x | _ -> assert false) vs)
+    | VR (v, _) -> VR (v, List.map (function `R x -> x | _ -> assert false) vs) in
+  let consistent asg =
+    tick ();
+    let s = mk_sub asg in
+    List.for_all (fun (a, b) -> poss (canon_at strict d (apT s a)) (canon_at strict d (apT s b))) pairs in
+  let equal asg =
+    let s = mk_sub asg in
+    List.for_all (fun (a, b) -> canon_at strict d (apT s a) = canon_at strict d (apT s b)) pairs in
+  (* forward checking with smallest-domain-first ordering *)
+  let rec go asg doms =
+    match doms with
+    | [] -> if equal asg && on_found asg then raise Stop
+    | _ ->
+      let filtered =
+        List.map (fun dv -> (dv, List.filter (fun x -> consistent (ext asg (dv, x))) (values dv))) doms in
+      if List.exists (fun (_, vs) -> vs = []) filtered then ()
+      else begin
+        let sorted = List.stable_sort (fun (_, a) (_, b) -> compare (List.length a) (List.length b)) filtered in
+        match sorted with
+        | (dv, vs) :: rest ->
+          let rest = List.map (fun (dv', vs') -> with_values dv' vs') rest in
+          List.iter (fun x -> go (ext asg (dv, x)) rest) vs
+        | [] -> ()
+      end
+  in
+  try go { ta = []; ra = [] } doms; `Done with Stop -> `Stopped | Budget -> `Budget
+
+(* ld on the input: for each Maybe entry whose rest does not lack its label at D,
+   the entry may not be read absent *)
+let ld_constraints d (t1, t2) =
+  let bad = ref false and forced = ref [] in
+  let rec gt = function
+    | Typ_Arrow (a, b) -> gt a; gt b
+    | Typ_Record r -> gr r
+    | _ -> ()
+  and gr = function
+    | Row_Ext (_, t, r) -> gt t; gr r
+    | Row_Maybe (l, p, t, r) ->
+      if not (rlacksD d l r) then
+        (match p with Typ_Bool -> bad := true | Typ_Var a -> forced := a :: !forced | _ -> ());
+      gt t; gr r
+    | _ -> ()
+  in
+  gt t1; gt t2;
+  (!bad, uniq !forced)
+
+let nl_of p =
+  let m = ref 1 in
+  let rec gt = function
+    | Typ_Arrow (a, b) -> gt a; gt b | Typ_Record r -> gr r | _ -> ()
+  and gr = function
+    | Row_Ext (l, t, r) -> m := max !m (l + 1); gt t; gr r
+    | Row_Maybe (l, pp, t, r) -> m := max !m (l + 1); gt pp; gt t; gr r
+    | _ -> ()
+  in
+  let (a, b) = sides p in gt a; gt b;
+  Array.iter (List.iter (fun l -> m := max !m (l + 1))) p.lacks;
+  !m
+
+let input_doms p ~ld =
+  let (t1, t2) = sides p in
+  let d = mk_d p.lacks in
+  let (ps, ts, rs) = vars_t (vars_t ([], [], []) t1) t2 in
+  let ps = uniq ps and ts = uniq ts and rs = uniq rs in
+  let (_, forced) = ld_constraints d (t1, t2) in
+  let nl = nl_of p in
+  let ru = rows_u nl and tu = typ_u nl in
+  let pd a = if ld && List.mem a forced then [ Typ_Unit ] else [ Typ_Unit; Typ_Bool ] in
+  let rd a =
+    let k = d.drk a in
+    let lk = List.filter k.rk_lacks (List.init nl (fun i -> i)) in
+    List.filter (row_lacks_ground lk) ru in
+  let ts = List.filter (fun a -> not (List.mem a ps)) ts in
+  List.map (fun a -> VT (a, pd a)) ps @ List.map (fun a -> VR (a, rd a)) rs @ List.map (fun a -> VT (a, tu)) ts
+
+let budget = ref 400_000
+
+(* is there a ground unifier? *)
+(* ---------------- the theorem's other premises, as witness filters ---------------- *)
+
+let pres_val a pp = match pp with
+  | Typ_Var v -> (try List.assoc v a.ta with Not_found -> pp)
+  | _ -> pp
+
+(* variables occurring outside the fields of entries the witness reads absent *)
+let rec live_t a acc = function
+  | Typ_Var v -> v :: acc
+  | Typ_Arrow (x, y) -> live_t a (live_t a acc x) y
+  | Typ_Record r -> live_r a acc r
+  | _ -> acc
+and live_r a acc = function
+  | Row_Var v -> v :: acc
+  | Row_Ext (_, t, r) -> live_r a (live_t a acc t) r
+  | Row_Maybe (_, pp, t, r) ->
+    let acc = match pp with Typ_Var v -> v :: acc | _ -> acc in
+    if pres_val a pp = Typ_Bool then live_r a acc r else live_r a (live_t a acc t) r
+  | Row_Empty -> acc
+
+let all_vars t = let (ps, ts, rs) = vars_t ([], [], []) t in ps @ ts @ rs
+
+(* FsW's clash half: two explicit entries that line up, both read absent, whose fields
+   disagree under the witness must have fields whose variables occur only in absent
+   fields (AO). *)
+let fsw_ok p a =
+  let (t1, t2) = sides p in
+  let live = live_t a (live_t a [] t1) t2 in
+  let g = mk_sub a in
+  let grp r =
+    let tbl = Hashtbl.create 4 in
+    let add l e = Hashtbl.replace tbl l (e :: (try Hashtbl.find tbl l with Not_found -> [])) in
+    let rec go = function
+      | Row_Ext (l, t, r') -> add l (`P t); go r'
+      | Row_Maybe (l, pp, t, r') -> add l (if pres_val a pp = Typ_Bool then `A t else `P t); go r'
+      | _ -> () in
+    go r;
+    Hashtbl.fold (fun l es acc -> (l, List.rev es) :: acc) tbl [] in
+  let rec walk x y = match x, y with
+    | Typ_Arrow (x1, x2), Typ_Arrow (y1, y2) -> walk x1 y1 && walk x2 y2
+    | Typ_Record r1, Typ_Record r2 ->
+      let g2 = grp r2 in
+      List.for_all (fun (l, xs) -> match List.assoc_opt l g2 with
+        | None -> true
+        | Some ys ->
+          let rec zip xs ys = match xs, ys with
+            | `P f1 :: xs', `P f2 :: ys' -> walk f1 f2 && zip xs' ys'
+            | `A f1 :: xs', `A f2 :: ys' ->
+              (canon false (nfT d_any (apT g f1)) = canon false (nfT d_any (apT g f2))
+               || List.for_all (fun v -> not (List.mem v live)) (all_vars f1 @ all_vars f2))
+              && zip xs' ys'
+            | _ :: xs', _ :: ys' -> zip xs' ys'
+            | _ -> true in
+          zip xs ys) (grp r1)
+    | _ -> true in
+  walk t1 t2
+
+(* CutLoops proxy: every presence W met on a cut path (all entries whose field holds the
+   occurring variable, nested ones included) is read absent *)
+let cutloops_ok cuts a =
+  List.for_all (fun c -> match List.assoc_opt c a.ta with Some Typ_Unit -> false | _ -> true) cuts
+
+(* The D-lacks invariant on the input, read through the witness.  Full is ldR as built
+   (every entry the witness reads absent, in any field, has a rest that lacks its label
+   at W's D).  Tail is 7.8cd's up-to-tail form (the rest's spine has no l entry but
+   literal Bool ones, and the witness's image of the rest lacks l).  Chain drops the
+   syntactic spine condition: the image of the rest lacks l, so spine entries of l
+   whose presence is a variable read absent are allowed.  Tail and Chain do not enter
+   the field of an entry read absent. *)
+type ldmode = Full | Tail | Chain | Split_tail | Split_chain
+let ld_mode = ref Full
+
+let rec ld_ok_at d (t1, t2) a =
+  let g = mk_sub a in
+  let absent pp = pres_val a pp = Typ_Bool in
+  let rec spine_bool l = function
+    | Row_Ext (l', _, r) -> l <> l' && spine_bool l r
+    | Row_Maybe (l', pp, _, r) -> (l <> l' || pp = Typ_Bool) && spine_bool l r
+    | _ -> true in
+  let image_lacks l r = rlacksD d_any l (apR g r) in
+  let rec gt = function
+    | Typ_Arrow (x, y) -> gt x && gt y
+    | Typ_Record r -> gr r
+    | _ -> true
+  and gr = function
+    | Row_Ext (_, t, r) -> gt t && gr r
+    | Row_Maybe (l, pp, t, r) ->
+      let abs = absent pp in
+      let here = (not abs) || (match !ld_mode with
+        | Full -> rlacksD d l r
+        | Tail -> spine_bool l r && image_lacks l r
+        | Chain -> image_lacks l r
+        | Split_tail -> if pp = Typ_Bool then rlacksD d l r else spine_bool l r && image_lacks l r
+        | Split_chain -> if pp = Typ_Bool then rlacksD d l r else image_lacks l r) in
+      here && (if abs && !ld_mode <> Full then true else gt t) && gr r
+    | _ -> true in
+  gt t1 && gt t2
+
+and ld_ok p a = ld_ok_at (mk_d p.lacks) (sides p) a
+
+type filt = { f_ld : bool; f_hco : bool; f_cut : int list option }
+let no_filt = { f_ld = false; f_hco = false; f_cut = None }
+
+let admissible p f a =
+  let (t1, t2) = sides p in
+  let g = mk_sub a in
+  (not f.f_ld || ld_ok p a)
+  && (not f.f_hco || (hco (apT g t1) (apT g t2) && fsw_ok p a))
+  && (match f.f_cut with None -> true | Some cuts -> cutloops_ok cuts a)
+
+let oracle ?(filt = no_filt) p ~strict ~ld =
+  let (t1, t2) = sides p in
+  let found = ref None in
+  let r = search ~strict ~budget:!budget ~d:d_any ~pairs:[ (t1, t2) ] ~doms:(input_doms p ~ld)
+      ~on_found:(fun a -> if admissible p filt a then (found := Some a; true) else false) in
+  match r, !found with
+  | _, Some a -> `Yes a
+  | `Budget, None -> `Unknown
+  | _, None -> `No
+
+let cuts_of_trace tr =
+  List.concat_map (fun s ->
+    if String.length s > 4 && String.sub s 0 4 = "cut:" then
+      String.split_on_char ',' (String.sub s 4 (String.length s - 4))
+      |> List.filter (( <> ) "") |> List.map int_of_string
+    else []) tr
+
+(* ---------------- soundness of W's answer ---------------- *)
+
+let sound p (s, d') =
+  let (t1, t2) = sides p in
+  let ok_eq = canon_at false d' (apT s t1) = canon_at false d' (apT s t2) in
+  let d = mk_d p.lacks in
+  let (_, _, rs) = vars_t (vars_t ([], [], []) t1) t2 in
+  let nl = nl_of p in
+  let ok_k = List.for_all (fun r ->
+    List.for_all (fun l -> not ((d.drk r).rk_lacks l) || rlacksD d' l (s.sR r)) (List.init nl (fun i -> i)))
+    (uniq rs) in
+  ok_eq && ok_k
+
+(* ---------------- principality ---------------- *)
+
+(* does the ground witness asg factor through W's s?  search sigma' on the variables
+   of s(T1), s(T2), respecting D' lacks, with sigma'(s Ti) = asg(Ti) on the inputs *)
+let factors p (s, d') asg =
+  let (t1, t2) = sides p in
+  let g = mk_sub asg in
+  let g1 = apT g t1 and g2 = apT g t2 in
+  let w1 = apT s t1 and w2 = apT s t2 in
+  let (ps, ts, rs) = vars_t (vars_t ([], [], []) w1) w2 in
+  let ps = uniq ps and ts = uniq ts and rs = uniq rs in
+  let nl = nl_of p in
+  let ru = rows_u nl and tu = typ_u nl in
+  let rd a =
+    let k = d'.drk a in
+    let lk = List.filter k.rk_lacks (List.init nl (fun i -> i)) in
+    List.filter (row_lacks_ground lk) ru in
+  let both = List.filter (fun a -> List.mem a ts) ps in
+  let ps = List.filter (fun a -> not (List.mem a both)) ps in
+  let ts = List.filter (fun a -> not (List.mem a both)) ts in
+  let doms = List.map (fun a -> VT (a, [ Typ_Unit; Typ_Bool ])) ps @ List.map (fun a -> VR (a, rd a)) rs
+             @ List.map (fun a -> VT (a, Typ_Unit :: tu)) both @ List.map (fun a -> VT (a, tu)) ts in
+  let found = ref false in
+  let r = search ~strict:false ~budget:!budget ~d:d_any ~pairs:[ (w1, g1); (w2, g2) ] ~doms
+      ~on_found:(fun _ -> found := true; true) in
+  if !found then `Yes else match r with `Budget -> `Unknown | _ -> `No
+
+let max_witnesses = ref 30
+
+let principal p sd filt =
+  let (t1, t2) = sides p in
+  let bad = ref None and unknown = ref false and count = ref 0 in
+  let _ = search ~strict:false ~budget:!budget ~d:d_any ~pairs:[ (t1, t2) ] ~doms:(input_doms p ~ld:false)
+      ~on_found:(fun a ->
+        if not (admissible p filt a) then false else begin
+        incr count;
+        (match factors p sd a with
+         | `No -> bad := Some a
+         | `Unknown -> unknown := true
+         | `Yes -> ());
+        !bad <> None || !count >= !max_witnesses end) in
+  match !bad with Some a -> `Bad a | None -> if !unknown then `Unknown else `Ok
+
+let show_asg a =
+  String.concat ", "
+    (List.map (fun (v, t) -> name v ^ " = " ^ pt t) (List.rev a.ta)
+     @ List.map (fun (v, r) -> name v ^ " = " ^ pr r) (List.rev a.ra))
+
+(* ---------------- classification ---------------- *)
+
+type verdict =
+  | Ok_some | Ok_none | Unknown
+  | Unsound
+  | Incomplete of assign | Excl_hco of assign | Excl_cut of assign | Nold of assign
+  | Nonprincipal of assign
+  | Out_of_fragment
+
+let tag = function
+  | Ok_some -> "ok_some" | Ok_none -> "ok_none" | Unknown -> "unknown" | Unsound -> "UNSOUND"
+  | Incomplete _ -> "INCOMPLETE" | Excl_hco _ -> "excluded_hco_fsw" | Excl_cut _ -> "excluded_cutloops"
+  | Nold _ -> "nold" | Nonprincipal _ -> "NONPRINCIPAL" | Out_of_fragment -> "out_of_fragment"
+
+let check_principal = ref true
+
+(* SpineNoBool R2 at a top-level row call *)
+let rec snb = function
+  | Row_Ext (_, _, r) -> snb r
+  | Row_Maybe (_, p, _, r) -> p <> Typ_Bool && snb r
+  | _ -> true
+
+let in_fragment p = !ld_mode <> Full || (match p.kind with KR (_, r2) -> snb r2 | KT _ -> true)
+
+let classify p =
+  if not (in_fragment p) then Out_of_fragment
+  else
+    let res = run_w p in
+    let saved = !trace in
+    let cuts = cuts_of_trace saved in
+    let full = { f_ld = true; f_hco = true; f_cut = Some cuts } in
+    let v =
+      match res with
+      | Some ((s, d'), _) ->
+        if not (sound p (s, d')) then Unsound
+        else if !check_principal then
+          (match principal p (s, d') full with `Bad a -> Nonprincipal a | `Unknown -> Ok_some | `Ok -> Ok_some)
+        else Ok_some
+      | None ->
+        (match oracle p ~strict:false ~ld:false with
+         | `No -> Ok_none
+         | `Unknown -> Unknown
+         | `Yes a0 ->
+           (match oracle ~filt:{ no_filt with f_ld = true } p ~strict:false ~ld:false with
+            | `No -> Nold a0
+            | `Unknown -> Unknown
+            | `Yes a1 ->
+              (match oracle ~filt:full p ~strict:false ~ld:false with
+               | `Yes a -> Incomplete a
+               | `Unknown -> Unknown
+               | `No ->
+                 (match oracle ~filt:{ full with f_hco = false } p ~strict:false ~ld:false with
+                  | `Yes a -> Excl_hco a
+                  | _ -> Excl_cut a1))))
+    in
+    trace := saved; v
+
+let same_cat a b = tag a = tag b
+
+(* ---------------- generator ---------------- *)
+
+type gcfg = { nl : int; np : int; nt : int; nr : int; depth : int; maxent : int }
+
+let gen_cfg () =
+  { nl = 2 + Random.int 2; np = 1 + Random.int 2; nt = 1 + Random.int 2; nr = 1 + Random.int 3;
+    depth = 1 + Random.int 2; maxent = 2 + Random.int 2 }
+
+let gen_pres c = match Random.int 10 with
+  | 0 | 1 -> Typ_Unit | 2 -> Typ_Bool | _ -> Typ_Var (pres (Random.int c.np))
+
+let rec gen_typ c depth = match Random.int 10 with
+  | 0 | 1 -> Typ_Int
+  | 2 -> Typ_Bool
+  | 3 | 4 -> Typ_Var (tv (Random.int c.nt))
+  | _ -> if depth > 0 then Typ_Record (gen_row c (depth - 1)) else Typ_Int
+and gen_row c depth =
+  let k = Random.int (c.maxent + 1) in
+  let tail = if Random.int 10 < 3 then Row_Empty else Row_Var (rv (Random.int c.nr)) in
+  let rec build i = if i = 0 then tail else
+      let l = Random.int c.nl in
+      let r = build (i - 1) in
+      if Random.int 10 < 4 then Row_Ext (l, gen_typ c depth, r)
+      else Row_Maybe (l, gen_pres c, gen_typ c depth, r)
+  in
+  build k
+
+let gen () =
+  let c = gen_cfg () in
+  let lacks = Array.init nr_max (fun i ->
+    if i >= c.nr then [] else List.filter (fun _ -> Random.int 100 < 35) (List.init c.nl (fun l -> l))) in
+  let kind =
+    if Random.int 4 = 0 then
+      let g () = if Random.int 5 = 0 then Typ_Var (tv (Random.int c.nt)) else Typ_Record (gen_row c c.depth) in
+      KT (g (), g ())
+    else KR (gen_row c c.depth, gen_row c c.depth)
+  in
+  { lacks; kind }
+
+(* ---------------- shrinking ---------------- *)
+
+let rec shr_t t = match t with
+  | Typ_Record r ->
+    Typ_Int :: List.map (fun r' -> Typ_Record r') (shr_r r)
+  | Typ_Var _ -> [ Typ_Int ]
+  | Typ_Bool -> [ Typ_Int ]
+  | _ -> []
+and shr_r r = match r with
+  | Row_Empty -> []
+  | Row_Var _ -> [ Row_Empty ]
+  | Row_Ext (l, t, r') ->
+    r' :: List.map (fun t' -> Row_Ext (l, t', r')) (shr_t t)
+    @ List.map (fun r'' -> Row_Ext (l, t, r'')) (shr_r r')
+    @ (if l > 0 then [ Row_Ext (l - 1, t, r') ] else [])
+  | Row_Maybe (l, p, t, r') ->
+    r' :: Row_Ext (l, t, r')
+    :: (match p with Typ_Var _ -> [ Row_Maybe (l, Typ_Bool, t, r') ] | _ -> [])
+    @ List.map (fun t' -> Row_Maybe (l, p, t', r')) (shr_t t)
+    @ List.map (fun r'' -> Row_Maybe (l, p, t, r'')) (shr_r r')
+    @ (if l > 0 then [ Row_Maybe (l - 1, p, t, r') ] else [])
+
+(* rename variable a to b everywhere *)
+let rename_all a b p =
+  let s = { sT = (fun x -> if x = a then Typ_Var b else Typ_Var x);
+            sR = (fun x -> if x = a then Row_Var b else Row_Var x) } in
+  let kind = match p.kind with
+    | KR (r1, r2) -> KR (apR s r1, apR s r2)
+    | KT (t1, t2) -> KT (apT s t1, apT s t2) in
+  { p with kind }
+
+let shrinks p =
+  let kinds = match p.kind with
+    | KR (r1, r2) ->
+      List.map (fun r -> KR (r, r2)) (shr_r r1) @ List.map (fun r -> KR (r1, r)) (shr_r r2)
+    | KT (t1, t2) ->
+      (match t1, t2 with Typ_Record r1, Typ_Record r2 -> [ KR (r1, r2) ] | _ -> [])
+      @ List.map (fun t -> KT (t, t2)) (shr_t t1) @ List.map (fun t -> KT (t1, t)) (shr_t t2) in
+  let from_kinds = List.map (fun kind -> { p with kind }) kinds in
+  let from_lacks = List.concat (List.mapi (fun i ls ->
+      List.map (fun l -> let a = Array.copy p.lacks in a.(i) <- List.filter (( <> ) l) ls; { p with lacks = a }) ls)
+      (Array.to_list p.lacks)) in
+  let renames =
+    (List.concat_map (fun (n, f) -> List.concat (List.init n (fun i -> List.init i (fun j -> (f i, f j))))) [ (np_max, pres); (nt_max, tv); (nr_max, rv) ])
+    |> List.filter_map (fun (a, b) ->
+        let (t1, t2) = sides p in
+        let (ps, ts, rs) = vars_t (vars_t ([], [], []) t1) t2 in
+        if List.mem a (ps @ ts @ rs) then
+          let q = rename_all a b p in
+          let ia = rv_index a and ib = rv_index b in
+          let lacks = Array.copy q.lacks in
+          if ia >= 0 && ib >= 0 then (lacks.(ib) <- uniq (lacks.(ib) @ lacks.(ia)); lacks.(ia) <- []);
+          Some { q with lacks }
+        else None) in
+  from_kinds @ from_lacks @ renames
+
+let size p =
+  let rec st = function Typ_Record r -> 1 + sr r | Typ_Var _ -> 2 | Typ_Bool -> 2 | _ -> 1
+  and sr = function Row_Empty -> 0 | Row_Var _ -> 1 | Row_Ext (l, t, r) -> 2 + l + st t + sr r
+                  | Row_Maybe (l, pp, t, r) -> 3 + l + (if pp = Typ_Bool then 0 else 1) + st t + sr r in
+  let (a, b) = sides p in
+  st a + st b + Array.fold_left (fun acc l -> acc + List.length l) 0 p.lacks
+
+let minimize p v =
+  let cur = ref p and curv = ref v in
+  let improved = ref true in
+  while !improved do
+    improved := false;
+    (try
+       List.iter (fun q ->
+         if size q < size !cur then begin
+           let vq = classify q in
+           if same_cat vq !curv then (cur := q; curv := vq; improved := true; raise Exit)
+         end) (shrinks !cur)
+     with Exit -> ())
+  done;
+  (!cur, !curv)
+
+(* ---------------- reporting ---------------- *)
+
+let cause () =
+  (* the trace is newest first *)
+  match !trace with
+  | [] -> "structural mismatch (no wrapped primitive refused)"
+  | _ -> String.concat " <- " (List.filter (fun s -> not (String.ends_with ~suffix:":some" s)) !trace)
+
+let describe p v =
+  let _ = run_w p in
+  let c = cause () in
+  let w = match v with
+    | Incomplete a | Excl_hco a | Excl_cut a | Nold a | Nonprincipal a -> "  witness: " ^ show_asg a
+    | _ -> "" in
+  Printf.sprintf "%s\n    %s\n    W trace: %s" (show p) w c
+
+(* ---------------- pinned examples ---------------- *)
+
+let pinned () =
+  let lk ls = Array.init nr_max (fun i -> if List.mem i ls then [ 0 ] else []) in
+  let l = 0 and k = 1 in
+  (* driver ex 1: p, x, y, z presences; t, w lack l *)
+  let p_ = pres 0 and x = pres 1 and y = pres 2 and z = pres 3 in
+  let r = rv 0 and t = rv 2 and w = rv 4 in
+  let ex1 =
+    { lacks = lk [ 2; 4 ];
+      kind = KR (Row_Maybe (l, Typ_Var p_, Typ_Int, Row_Maybe (k, Typ_Var x, Typ_Record (Row_Var r), Row_Var t)),
+                 Row_Maybe (k, Typ_Var y, Typ_Record (Row_Maybe (l, Typ_Var z, Typ_Bool, Row_Var w)), Row_Var r)) } in
+  (* driver ex 2: l = 0, n = 2, k = 3; t, t2, w2, w3 lack l *)
+  let nl_ = 2 and kl = 3 in
+  let z2 = pres 1 and z3 = pres 2 in
+  let t2 = rv 1 and w2 = rv 3 and w3 = rv 4 in
+  let rc rr = Typ_Record rr in
+  let ex2 =
+    { lacks = lk [ 1; 2; 3; 4 ];
+      kind = KR (Row_Maybe (l, Typ_Var p_, Typ_Int,
+                   Row_Ext (nl_, rc (Row_Maybe (l, Typ_Var p_, Typ_Bool, Row_Var t2)),
+                     Row_Ext (kl, rc (Row_Maybe (l, Typ_Var z3, Typ_Bool, Row_Var w3)), Row_Var t))),
+                 Row_Ext (nl_, rc (Row_Maybe (l, Typ_Var z2, Typ_Int, Row_Var w2)),
+                   Row_Ext (kl, rc (Row_Var r), Row_Var r))) } in
+  let ex3 f =
+    { lacks = lk [ 2 ];
+      kind = KR (Row_Maybe (l, Typ_Var p_, f, Row_Ext (k, Typ_Record (Row_Var r), Row_Var t)), Row_Ext (k, f, Row_Var r)) } in
+  [ ("cc", "7.8cc absent clash after fresh-tail rewrite", ex1);
+    ("cd", "7.8cd absent clash of an entry already read absent", ex2);
+    ("ce-type", "7.8ce cut through a fresh tail (type)", ex3 (Typ_Var (tv 0)));
+    ("ce-row", "7.8ce cut through a fresh tail (row)", ex3 (Typ_Record (Row_Var (rv 3)))) ]
+
+let extra () =
+  let lk ls = Array.init nr_max (fun i -> List.assoc_opt i ls |> Option.value ~default:[]) in
+  let l = 0 and k = 1 and m = 2 in
+  let p_ = pres 0 and q = pres 1 and r = rv 0 in
+  [ ("np1", { lacks = lk [ (0, [ k ]) ];
+      kind = KR (Row_Maybe (k, Typ_Var q, Typ_Record (Row_Maybe (l, Typ_Var p_,
+                   Typ_Record (Row_Maybe (l, Typ_Var p_, Typ_Int, Row_Var r)), Row_Empty)), Row_Var r), Row_Var r) });
+    ("inc1", { lacks = lk [];
+      kind = KR (Row_Var r, Row_Maybe (l, Typ_Var p_, Typ_Record (Row_Maybe (m, Typ_Var q, Typ_Record (Row_Var r), Row_Var r)),
+                   Row_Ext (m, Typ_Int, Row_Empty))) }) ]
+
+let show_result p =
+  match run_w p with
+  | None -> "W = None"
+  | Some ((s, d'), n') ->
+    let (t1, t2) = sides p in
+    let (ps, ts, rs) = vars_t (vars_t ([], [], []) t1) t2 in
+    let ims = List.map (fun a -> name a ^ " := " ^ pt (s.sT a)) (uniq (ps @ ts))
+              @ List.map (fun a -> name a ^ " := " ^ pr (s.sR a)) (uniq rs) in
+    let (ps', ts', rs') = vars_t (vars_t ([], [], []) (apT s t1)) (apT s t2) in
+    let lk = List.filter_map (fun a ->
+        let ls = List.filter (d'.drk a).rk_lacks [ 0; 1; 2; 3 ] in
+        if ls = [] then None else Some (name a ^ " lacks " ^ String.concat "," (List.map lname ls))) (uniq rs') in
+    ignore ps'; ignore ts';
+    Printf.sprintf "W = Some: %s\n      D' lacks: %s\n      s T1 = %s\n      s T2 = %s" (String.concat ", " ims)
+      (String.concat "; " lk) (pt (apT s t1)) (pt (apT s t2))
+
+(* ---------------- preservation at W's internal calls ---------------- *)
+
+let modes = [ ("full", Full); ("tail", Tail); ("chain", Chain); ("split_tail", Split_tail); ("split_chain", Split_chain) ]
+
+let call_budget = ref 60_000
+
+(* Does the internal call (d, t1, t2) have a witness that agrees with the top-level
+   witness on the input variables still free in it and satisfies the ld form? *)
+let call_witness nl d (t1, t2) top mode =
+  let (ps, ts, rs) = vars_t (vars_t ([], [], []) t1) t2 in
+  let ps = uniq ps and ts = uniq ts and rs = uniq rs in
+  let ts = List.filter (fun a -> not (List.mem a ps)) ts in
+  let ru = rows_u nl and tu = typ_u nl in
+  let fixed_t a = List.assoc_opt a top.ta and fixed_r a = List.assoc_opt a top.ra in
+  let rd a = match fixed_r a with
+    | Some r -> [ r ]
+    | None ->
+      let k = d.drk a in
+      List.filter (row_lacks_ground (List.filter k.rk_lacks (List.init nl (fun i -> i)))) ru in
+  let doms =
+    List.map (fun a -> VT (a, match fixed_t a with Some v -> [ v ] | None -> [ Typ_Unit; Typ_Bool ])) ps
+    @ List.map (fun a -> VR (a, rd a)) rs
+    @ List.map (fun a -> VT (a, match fixed_t a with Some v -> [ v ] | None -> Typ_Unit :: tu)) ts in
+  let saved = !ld_mode in
+  let found = ref false in
+  let r = search ~strict:false ~budget:!call_budget ~d:d_any ~pairs:[ (t1, t2) ] ~doms
+      ~on_found:(fun a ->
+        let ok = match mode with
+          | None -> true
+          | Some m -> ld_mode := m; let b = ld_ok_at d (t1, t2) a in ld_mode := saved; b in
+        if ok then (found := true; true) else false) in
+  ld_mode := saved;
+  if !found then `Yes else match r with `Budget -> `Unknown | _ -> `No
+
+let preserve_run n =
+  let breaks = Hashtbl.create 8 and examples = Hashtbl.create 8 in
+  let checked = ref 0 and calls_checked = ref 0 and unknown = ref 0 and nowit = ref 0 in
+  let rcalls = ref 0 and snb_broken = ref 0 and bool_case = ref 0 in
+  for _ = 1 to n do
+    let p = gen () in
+    ld_mode := Full;
+    if in_fragment p then begin
+      match run_w p with
+      | None -> ()
+      | Some ((s, d'), _) ->
+        let cuts = cuts_of_trace !trace in
+        let full = { f_ld = true; f_hco = true; f_cut = Some cuts } in
+        (match oracle ~filt:full p ~strict:false ~ld:false with
+         | `Yes top ->
+           incr checked;
+           logging := true; calls := [];
+           let _ = run_w p in
+           logging := false;
+           let cs4 = List.rev_map (fun o -> (Obj.obj o : denv * typ * typ * bool)) !calls in
+           List.iter (fun (_, _, t2, isr) -> match t2 with
+             | Typ_Record r2 when isr -> incr rcalls; if not (snb r2) then incr snb_broken
+             | _ -> ()) cs4;
+           if List.mem "absent_clash:bool_case" !trace then incr bool_case;
+           let cs = List.map (fun (d, a, b, _) -> (d, a, b)) cs4 in
+           let nl = nl_of p in
+           let broke = Hashtbl.create 4 in
+           List.iter (fun (d, t1, t2) ->
+             incr calls_checked;
+             match call_witness nl d (t1, t2) top None with
+             | `No -> incr nowit;
+               if !nowit <= 4 then Printf.printf "[no agreeing witness] %s\n      top witness: %s\n      call: %s  ~  %s\n" (show p) (show_asg top) (pt t1) (pt t2)
+             | `Unknown -> incr unknown
+             | `Yes ->
+               List.iter (fun (mn, m) ->
+                 if not (Hashtbl.mem broke mn) then
+                   match call_witness nl d (t1, t2) top (Some m) with
+                   | `No ->
+                     Hashtbl.replace broke mn ();
+                     if not (Hashtbl.mem examples mn) || List.length (Hashtbl.find examples mn) < 3 then
+                       Hashtbl.replace examples mn
+                         ((Printf.sprintf "%s\n      top witness: %s\n      call: %s  ~  %s"
+                             (show p) (show_asg top) (pt t1) (pt t2))
+                          :: (try Hashtbl.find examples mn with Not_found -> []))
+                   | _ -> ()) modes) cs;
+           Hashtbl.iter (fun mn () -> Hashtbl.replace breaks mn (1 + try Hashtbl.find breaks mn with Not_found -> 0)) broke
+         | _ -> ())
+    end
+  done;
+  Printf.printf "inputs with a top-level witness: %d, internal calls checked: %d (no agreeing witness: %d, budget: %d)\n"
+    !checked !calls_checked !nowit !unknown;
+  Printf.printf "row calls: %d, with a Bool entry on the second row's spine: %d; runs through absent_clash's Bool case: %d\n"
+    !rcalls !snb_broken !bool_case;
+  List.iter (fun (mn, _) ->
+    Printf.printf "  ld %-12s broken at some internal call in %d inputs\n" mn
+      (try Hashtbl.find breaks mn with Not_found -> 0)) modes;
+  List.iter (fun (mn, _) ->
+    match Hashtbl.find_opt examples mn with
+    | Some l -> Printf.printf "\n[%s breaks]\n" mn; List.iter (fun e -> Printf.printf "  %s\n" e) (List.rev l)
+    | None -> ()) modes;
+  !checked > 0 && not (Hashtbl.mem breaks "full")
+
+(* ---------------- main ---------------- *)
+
+let () =
+  let seed = ref 1 and n = ref 2000 and mode = ref "fuzz" and quiet = ref false in
+  let only = ref [] and expect = ref "ok_some" in
+  Arg.parse
+    [ ("-seed", Arg.Set_int seed, "seed"); ("-n", Arg.Set_int n, "inputs");
+      ("-budget", Arg.Set_int budget, "search nodes per oracle call");
+      ("-pinned", Arg.Unit (fun () -> mode := "pinned"), "check the pinned examples");
+      ("-only", Arg.String (fun s -> only := String.split_on_char ',' s), "pinned ids to check (default all)");
+      ("-expect", Arg.Set_string expect, "verdict every checked pinned example must get (default ok_some)");
+      ("-noprincipal", Arg.Clear check_principal, "skip principality");
+      ("-witnesses", Arg.Set_int max_witnesses, "witnesses per principality check");
+      ("-q", Arg.Set quiet, "only the summary");
+      ("-ld", Arg.String (fun m -> ld_mode := (match m with "full" -> Full | "tail" -> Tail | "chain" -> Chain
+                                                | "split_tail" -> Split_tail | "split_chain" -> Split_chain
+                                                | _ -> failwith "ld: full|tail|chain")), "ld form taken as premise");
+      ("-extra", Arg.Unit (fun () -> mode := "extra"), "run the extra cases");
+      ("-preserve", Arg.Unit (fun () -> mode := "preserve"), "check which ld forms hold at W's internal calls") ]
+    (fun _ -> ()) "fuzz";
+  if !mode = "pinned" then begin
+    let chosen = List.filter (fun (id, _, _) -> !only = [] || List.mem id !only) (pinned ()) in
+    if !only <> [] && List.length chosen <> List.length !only then failwith "-only: unknown pinned id";
+    let bad = ref 0 in
+    List.iter (fun (id, what, p) ->
+      let v = classify p in
+      let ok = tag v = !expect in
+      if not ok then incr bad;
+      Printf.printf "%s %-8s %-50s W=%s  verdict=%s\n    %s\n" (if ok then "ok  " else "FAIL") id what
+        (match run_w p with Some _ -> "Some" | None -> "None") (tag v) (describe p v)) chosen;
+    if !bad > 0 then Printf.printf "%d pinned example(s) did not get the verdict %s\n" !bad !expect;
+    exit (if !bad = 0 then 0 else 1)
+  end;
+  if !mode = "extra" then begin
+    List.iter (fun (what, p) ->
+      let v = classify p in
+      Printf.printf "%s  verdict=%s\n    %s\n    %s\n" what (tag v) (describe p v) (show_result p)) (extra ());
+    exit 0
+  end;
+  Random.init !seed;
+  if !mode = "preserve" then exit (if preserve_run !n then 0 else 1);
+  let counts = Hashtbl.create 8 in
+  let bump k = Hashtbl.replace counts k (1 + try Hashtbl.find counts k with Not_found -> 0) in
+  let found = ref [] in
+  for _ = 1 to !n do
+    let p = gen () in
+    let v = classify p in
+    bump (tag v);
+    (match v with
+     | Unsound | Incomplete _ | Excl_hco _ | Excl_cut _ | Nold _ | Nonprincipal _ ->
+       let (m, mv) = minimize p v in
+       found := (m, mv) :: !found
+     | _ -> ())
+  done;
+  Printf.printf "seed %d, %d inputs, budget %d, ld %s\n" !seed !n !budget
+    (match !ld_mode with Full -> "full" | Tail -> "tail" | Chain -> "chain"
+                         | Split_tail -> "split_tail" | Split_chain -> "split_chain");
+  Hashtbl.iter (fun k c -> Printf.printf "  %-20s %d\n" k c) counts;
+  (* group minimized failures by category and printed form *)
+  let seen = Hashtbl.create 16 in
+  List.iter (fun (m, mv) ->
+    let key = tag mv ^ "|" ^ show m in
+    if not (Hashtbl.mem seen key) then begin
+      Hashtbl.replace seen key ();
+      let extra =
+        if !ld_mode = Chain || !ld_mode = Split_chain then begin
+          let saved = !ld_mode in
+          ld_mode := (if saved = Chain then Tail else Split_tail);
+          let v2 = classify m in
+          ld_mode := saved;
+          if tag v2 = tag mv then "" else " [needs a chain: " ^ tag v2 ^ " under the spine-Bool form]"
+        end else "" in
+      if not !quiet then Printf.printf "\n[%s]%s %s\n" (tag mv) extra (describe m mv)
+    end) (List.rev !found);
+  let bad = List.exists (fun (_, v) -> match v with Unsound | Incomplete _ | Nonprincipal _ -> true | _ -> false) !found in
+  exit (if bad then 1 else 0)
