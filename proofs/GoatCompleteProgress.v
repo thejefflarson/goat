@@ -3028,3 +3028,46 @@ Proof.
   intros f D R1 R2 n s D' n' E Hd E1 E2 A1 A2 A Q HA HQ OA OQ.
   exact (Prog_widen _ _ _ _ _ _ _ (proj2 (unify_progress_aux f) D R1 R2 n s D' n' E Hd E1 E2 A1 A2) HA HQ OA OQ).
 Qed.
+
+(* ---- the atom count of a pair of rows, for the induction's order (7.8br item (2)) ---- *)
+
+Definition nuR (R1 R2 : row) : nat := nu (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2).
+Definition nuT (T1 T2 : typ) : nat := nu (ftv_typ T1 `union` ftv_typ T2) (frv_typ T1 `union` frv_typ T2).
+
+Lemma nu_sub : forall A Q A' Q', A [<=] A' -> Q [<=] Q' -> nu A Q <= nu A' Q'.
+Proof.
+  intros A Q A' Q' H1 H2. unfold nu.
+  pose proof (AtomSetProperties.subset_cardinal H1). pose proof (AtomSetProperties.subset_cardinal H2). lia.
+Qed.
+
+Lemma nuR_sub : forall X1 X2 Y1 Y2,
+  ftv_row X1 `union` ftv_row X2 [<=] ftv_row Y1 `union` ftv_row Y2 ->
+  frv_row X1 `union` frv_row X2 [<=] frv_row Y1 `union` frv_row Y2 -> nuR X1 X2 <= nuR Y1 Y2.
+Proof. intros X1 X2 Y1 Y2 H1 H2. exact (nu_sub _ _ _ _ H1 H2). Qed.
+
+Lemma nuR_nf : forall D X1 X2, nuR (nfR D X1) (nfR D X2) <= nuR X1 X2.
+Proof.
+  intros D X1 X2. pose proof (proj2 (nf_ftv_sub D) X1) as A1. pose proof (proj2 (nf_ftv_sub D) X2) as A2.
+  pose proof (proj2 (nf_frv_sub D) X1) as B1. pose proof (proj2 (nf_frv_sub D) X2) as B2.
+  apply nuR_sub; intros y Hy; [ clear -Hy A1 A2 | clear -Hy B1 B2 ]; fsetdec.
+Qed.
+
+(* The images under a result of the unifier of rows whose atoms the frame holds count no
+   more atoms than the frame. *)
+Lemma nuR_prog : forall n n' s Y1 Y2 X1 X2,
+  Prog n n' s (ftv_row Y1 `union` ftv_row Y2) (frv_row Y1 `union` frv_row Y2) ->
+  ftv_row X1 `union` ftv_row X2 [<=] ftv_row Y1 `union` ftv_row Y2 ->
+  frv_row X1 `union` frv_row X2 [<=] frv_row Y1 `union` frv_row Y2 ->
+  nuR (apR s X1) (apR s X2) <= nuR Y1 Y2.
+Proof.
+  intros n n' s Y1 Y2 X1 X2 [B [C _]] H1 H2.
+  destruct (Base_apR _ _ _ _ _ X1 B ltac:(intros y Hy; apply H1; clear -Hy; fsetdec) ltac:(intros y Hy; apply H2; clear -Hy; fsetdec))
+    as (_ & P1 & Q1).
+  destruct (Base_apR _ _ _ _ _ X2 B ltac:(intros y Hy; apply H1; clear -Hy; fsetdec) ltac:(intros y Hy; apply H2; clear -Hy; fsetdec))
+    as (_ & P2 & Q2).
+  assert (K : nuR (apR s X1) (apR s X2) <=
+              nu (imgT s (ftv_row Y1 `union` ftv_row Y2) (frv_row Y1 `union` frv_row Y2))
+                 (imgR s (ftv_row Y1 `union` ftv_row Y2) (frv_row Y1 `union` frv_row Y2))).
+  { apply nu_sub; intros y Hy; [ clear -Hy P1 P2 | clear -Hy Q1 Q2 ]; fsetdec. }
+  unfold nuR at 2. lia.
+Qed.
