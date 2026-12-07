@@ -1822,7 +1822,7 @@ impl Unifier {
                         self.unify_row(rest, &b_rest, span, kind);
                     }
                     Ok(None) => {
-                        self.bind_var(*pres, ABSENT);
+                        self.unify_presence(&Ty::Var(*pres), &ABSENT, span);
                         self.unify_row(rest, b, span, kind);
                     }
                 },
@@ -1863,7 +1863,7 @@ impl Unifier {
                 },
             },
             (Row::Empty, Row::Maybe { pres, rest, .. }) => {
-                self.bind_var(*pres, ABSENT);
+                self.unify_presence(&Ty::Var(*pres), &ABSENT, span);
                 self.unify_row(&Row::Empty, rest, span, kind);
             }
             (Row::Empty, Row::Extend { label, .. }) => {

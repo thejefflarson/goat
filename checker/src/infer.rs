@@ -3379,6 +3379,15 @@ impl Inferer {
                     _ => {}
                 }
             }
+            // Applying an equation can settle a presence already set aside in `open`; deciding
+            // it absent then would bind it twice, so the next pass sorts it again first.
+            if open
+                .iter()
+                .any(|h| self.u.resolve(&Ty::Var(h.pres)) != Ty::Var(h.pres))
+            {
+                self.u.held = open;
+                continue;
+            }
             progressed |= self.decide_clashing(&mut open);
             self.u.held = open;
             if !progressed {
@@ -3462,13 +3471,10 @@ impl Inferer {
         self.u.held = kept;
         self.cut_cycles(&free);
         for h in free {
-            if self.u.resolve(&Ty::Var(h.pres)) == ABSENT {
-                continue;
-            }
-            if self.must_be_absent(&h) {
-                self.decide_absent(&h);
-            } else {
-                self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied);
+            match self.u.resolve(&Ty::Var(h.pres)) {
+                absent if absent == ABSENT => {}
+                Ty::Var(pres) if self.must_be_absent(&h) => self.decide_absent(&h, pres),
+                _ => self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied),
             }
         }
         self.sweep_held();
@@ -3506,10 +3512,11 @@ impl Inferer {
         let cyclic: Vec<usize> = (0..free.len()).filter(|&at| on_cycle[at]).collect();
         for at in cyclic {
             let h = &free[at];
-            if self.u.resolve(&Ty::Var(h.pres)) == ABSENT || !self.u.row_lacks(&h.rest, &h.label) {
-                continue;
+            if let Some(pres) = self.root_pres(h.pres)
+                && self.u.row_lacks(&h.rest, &h.label)
+            {
+                self.decide_absent(h, pres);
             }
-            self.decide_absent(h);
         }
     }
 
@@ -3574,13 +3581,14 @@ impl Inferer {
             && self.u.row_lacks(&h.rest, &h.label)
     }
 
-    fn decide_absent(&mut self, h: &Held) {
+    /// Decide `h`'s entry absent through `pres`, the undecided variable its presence resolves to.
+    fn decide_absent(&mut self, h: &Held, pres: TypeVar) {
         self.u.forced_absent.push(ForcedAbsent {
             label: h.label.clone(),
             span: h.span,
             why: Forced::Cycle,
         });
-        envtrack::decide_absent(&mut self.u.store, h.pres);
+        envtrack::decide_absent(&mut self.u.store, pres);
     }
 
     /// `record` minus `labels`: the record must have each, and the result is
