@@ -258,6 +258,10 @@ Definition callee_of (G : Grp) (P : nat) (f : exp) (b : list tree) : list tree :
 
 (* ---- the foreign declaration the printer writes ---- *)
 
+(* The name a foreign type's group was made from ([host_group], GoatDen.v). *)
+Definition foreign_word (w : gdecl) : string :=
+  String.string_of_list_ascii (List.map Ascii.ascii_of_nat (fst w)).
+
 Definition boundary_word (T : typ) : string :=
   match T with
   | typ_Float => "Number"
@@ -265,6 +269,7 @@ Definition boundary_word (T : typ) : string :=
   | typ_Bool => "Bool"
   | typ_Unit => "Unit"
   | typ_String => "String"
+  | typ_Grp w typ_Unit => foreign_word w
   | _ => ""
   end.
 
@@ -298,6 +303,18 @@ Definition foreign_tree (T : typ) : tree :=
 
 Definition host_decl_semi (x : string) (T : typ) : tree :=
   Node R_declaration [ident x; sym "="; foreign_tree T; sym ";"].
+
+(* `x = foreign type "m" "n";` declares the foreign type [x]. *)
+Definition foreign_type_tree : tree :=
+  Node R_foreign_decl
+    [Node R_foreign_kw [Leaf (TName "foreign")]; Leaf (TName "type");
+     string_name_tree; string_name_tree].
+
+Definition host_type_decl (x : string) : tree :=
+  Node R_declaration [ident x; sym "="; foreign_type_tree].
+
+Definition host_type_decl_semi (x : string) : tree :=
+  Node R_declaration [ident x; sym "="; foreign_type_tree; sym ";"].
 
 (* The host signature at a binding depth: a binding at depth [P] whose value is
    the free variable [y] is the foreign declaration of the type [T] when the

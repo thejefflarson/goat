@@ -169,6 +169,28 @@ final claim.
   `make differential` types a foreign program in a context with one entry per
   declaration (`infer_closed_host`), which is how the corpus now compares its 12
   foreign programs.
+- **A foreign type is a declaration, and a signature may name it** (amendment,
+  foreign types). `image = foreign type "canvas" "image"` parses as a
+  `foreign_decl` whose second child is the word `type`; `foreign_ok` accepts it
+  when the module and the name are strings, and `Den_decl` binds `image` to the
+  unit value, as lowering does (`lower_foreign_type`). The names a program
+  declares this way form the foreign-type table `ftys` of the `TagTable` that
+  `Den` runs under, beside the tags and for the same reason: `Den_ty` reads a
+  type name that is no boundary type as `typ_Grp (host_group n) typ_Unit` when
+  `n` is in the table, the calculus's foreign type (a group of one tag with no
+  slots, `foreign_group`). The parse tree does not keep the module and name
+  strings, so the proofs identify a foreign type by its declared name where the
+  checker identifies it by `module.name`; no theorem here depends on the
+  difference. Resolving a name is a precondition of totality, as for a tag:
+  `Known` requires each type a signature names to be a boundary type or in the
+  table, and requires a declared type's name to be in the table;
+  `type_declarations` reads the table off the whole tree, at any depth, which is
+  looser than lowering (declared before, in scope). A foreign type that takes a
+  boundary type's name is `Reject` (`Rj_type_name`). The printer writes a type
+  declaration and a signature that names one, and `print_foreign_roundtrip`,
+  `print_foreign_type_roundtrip` and `print_parse_roundtrip_host` cover them.
+  Lowering also rejects a foreign type's name used as a value; the proofs do not
+  classify that.
 - **T1 is a dichotomy over text.** For a source that `lex` turns into a token
   stream the PEG parses, the tree either is one lowering reports (`Reject`) or
   denotes a locally closed term. `Reject` is a record whose spread is not first or
@@ -181,8 +203,8 @@ final claim.
   `x`, and `match e do done` was a type error from the checker), a `match` on literals with no `else` that does not name both
   `true` and `false` ("needs an `else`"), and a tag payload that names no type
   ("a tag payload can't be `Foo`"), and a `foreign` declaration whose module or
-  name is not a string, or whose signature leaves the boundary types ("foreign
-  functions can't take a record yet"; `checker/tests/foreign.rs` and
+  name is not a string, or whose signature leaves the boundary types and the
+  declared foreign types ("foreign functions can't take a record yet"; `checker/tests/foreign.rs` and
   `core_roundtrip.rs` hold both directions). One signature lowering does not
   report is `(_)`: it reaches an `unreachable!` in `boundary`, a checker defect
   outside this change; the model rejects it. Two gaps are now read by `Den`: a record

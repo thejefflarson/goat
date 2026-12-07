@@ -59,7 +59,7 @@ const RULES: &[(&str, &str)] = &[
     ("local", "e_let"),
     ("declaration", "e_let"),
     ("foreign_kw", "e_fvar"),
-    ("foreign_decl", "e_fvar"),
+    ("foreign_decl", "e_fvar|e_unit"),
     ("foreign_name", "e_fvar"),
     ("fn_type", "e_fvar"),
     ("_type_expr", "e_con"),

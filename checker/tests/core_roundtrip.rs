@@ -1525,9 +1525,11 @@ fn lowering_rejects_a_record_the_core_allows() {
     assert!(errors.iter().any(|e| e.message.contains("duplicate field")));
 }
 
-/// The proofs' `foreign_ok`: a module and a name written as strings and a
-/// signature over the boundary types alone. Lowering reports every other
-/// foreign declaration and accepts these, spread commas and all.
+/// The proofs' `foreign_ok`: a module and a name written as strings and either
+/// a signature over type names or the word `type`, which declares a foreign
+/// type. The proofs resolve a signature's names against the boundary types and
+/// the foreign types the program declares. Lowering reports every other foreign
+/// declaration and accepts these, spread commas and all.
 #[test]
 fn lowering_accepts_exactly_the_foreign_declarations_the_proofs_accept() {
     for source in [
@@ -1535,6 +1537,10 @@ fn lowering_accepts_exactly_the_foreign_declarations_the_proofs_accept() {
         "f = foreign \"m\" \"f\" (Number) -> Int",
         "f = foreign \"m\" \"f\" (Number, Bool,) -> String",
         "f = foreign \"m\" \"f\" (Int, Bool, Unit, String) -> Number; f",
+        "image = foreign type \"canvas\" \"image\"",
+        "image = foreign type \"canvas\" \"image\"; 1",
+        "image = foreign type \"c\" \"i\"; f = foreign \"c\" \"f\" (image, Int,) -> image; 1",
+        "image = foreign type \"c\" \"i\"; f = foreign \"c\" \"f\" (image) -> image; g = program(x) do image = foreign type \"c\" \"j\"; h = foreign \"c\" \"h\" (image) -> Unit; 1 done; 1",
     ] {
         let errors = lower(source).expect("parses").errors;
         assert!(errors.is_empty(), "{source}: {errors:?}");
@@ -1547,6 +1553,11 @@ fn lowering_accepts_exactly_the_foreign_declarations_the_proofs_accept() {
         "f = foreign \"m\" \"f\" ({x: Number}) -> Unit",
         "f = foreign \"m\" \"f\" (Number) -> [Number]",
         "f = foreign \"m\" \"f\" ((Number) -> Unit) -> Unit",
+        "f = foreign \"m\" \"f\" (image) -> Unit",
+        "image = foreign type \"c\" \"i\"; f = foreign \"c\" \"f\" (imge) -> Unit",
+        "image = foreign type m \"i\"",
+        "image = foreign type \"c\" 3",
+        "Number = foreign type \"c\" \"i\"",
     ] {
         let errors = lower(source).expect("parses").errors;
         assert!(!errors.is_empty(), "{source} should be reported");
