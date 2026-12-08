@@ -142,8 +142,12 @@ Proof.
 Qed.
 
 (* The field call of [unify_rD], which runs on the normal forms of the two fields. *)
+Lemma Below3_nf : forall (D : denv) X Y t v m k, Below3 (nuT X Y) t 0 v m k ->
+  Below3 (nuT (nfT D X) (nfT D Y)) t 0 v m k.
+Proof. intros D X Y t v m k H. pose proof (nuT_nf D X Y). unfold Below3 in *. lia. Qed.
+
 Lemma tris_fnf : forall v m k, TRIS v m k -> forall (D : denv) Sg T1 T2 n ht hr PA G,
-  Below3 (nuT T1 T2) (tsz (apT Sg T1)) 0 v m k -> DOk D n -> DsrtA D Sg -> KR D DT Sg ->
+  Below3 (nuT (nfT D T1) (nfT D T2)) (tsz (apT Sg T1)) 0 v m k -> DOk D n -> DsrtA D Sg -> KR D DT Sg ->
   pf T1 -> pf T2 -> atT n T1 -> atT n T2 -> psA Sg T1 -> psA Sg T2 ->
   af DT Sg T1 -> af DT Sg T2 -> ldT D Sg T1 -> ldT D Sg T2 -> EvT T1 -> EvT T2 ->
   teqD DT (apT Sg T1) (apT Sg T2) -> SimT E DT Sd Sr ht hr PA G D Sg T1 T2 ->
@@ -154,7 +158,7 @@ Proof.
   destruct (nf_pairT DT D Sg n T1 T2 (proj2 Hk) H1 H2 A1 A2 P1 P2 F1 F2 L1 L2 E1 E2 Heq)
     as (n1 & n2 & n3 & n4 & n5 & n6 & n7 & n8 & n9 & n10 & n11 & n12 & hC & Hsz).
   apply (proj1 IH D Sg (nfT D T1) (nfT D T2) n ht hr PA G); try assumption.
-  - pose proof (nuT_nf D T1 T2) as Hnu. rewrite Hsz. unfold Below3 in *. lia.
+  - rewrite Hsz. exact Hb.
   - exact (SimT_nf ht hr PA G D Sg T1 T2 HS).
 Qed.
 
@@ -512,7 +516,7 @@ Proof.
       rewrite apR_id in W1, W2.
       destruct (atoms_F f0 D0 R1 R2 n l P T R1' P' T' R2' sp D1 n2 Hh Hd0 ER1 ER2 AR1 AR2 H1 H2 H3 H4 W1 W2 EA1) as (Nf & _).
       assert (Nf' : nuT (apT sp (apT sid T)) (apT sp T') <= v) by (rewrite apT_id; exact (Nat.le_trans _ _ _ Nf Hv)).
-      exact (tris_fnf v m k IH D1 S3 (apT sp (apT sid T)) (apT sp T') n2 ht1 hr1 PA1 (gfld GR l) (Below _ _ Nf' mB)
+      exact (tris_fnf v m k IH D1 S3 (apT sp (apT sid T)) (apT sp T') n2 ht1 hr1 PA1 (gfld GR l) (Below3_nf D1 _ _ _ _ _ _ (Below _ _ Nf' mB))
                Hd1 Hss1 Hk1 c1 c1' c2 c2' c3 c3' c4 c4' c5 c5' EvB EvB' hB (conj HTa (conj HT' (conj OTa OT')))).
     - rewrite EQ' in HPU. discriminate HPU.
     - rewrite EQ' in HPU. discriminate HPU.
@@ -526,7 +530,7 @@ Proof.
       exact (vl_fnf D1 S3 (apT sp (apT s0 T)) (ea (S n)) n2 ht1 hr1 PA1 (gfld GR l) VL Hd1 Hss1 Hk1
                c1 c1' c2 c2' c3 c3' c4 c4' c5 c5' EvB EvB' hB (conj HTa (conj HT' (conj OTa OT')))). }
   destruct FB as (s1 & D2 & n3 & S4 & ht2 & hr2 & PA2 & EB & KBF & Pt2).
-  destruct (stable_okS_T D1 _ _ n2 s1 D2 n3 EB Hd1 EvB EvB') as (Hs1 & _).
+  destruct (stable_okS_T D1 _ _ n2 s1 D2 n3 EB Hd1 (EvT_nfT _ _ EvB) (EvT_nfT _ _ EvB')) as (Hs1 & _).
   destruct (PkgF_basic DT _ _ _ _ _ _ _ KBF) as (Hd2 & Hss2 & Hk2).
   (* the rests *)
   destruct (pkg_next_R DT D Sg n s0 D0 n1 S2 R1' Pk0 Hr1' Ar1' PsR1' AfR1' LdR1') as (e1 & e2 & e3 & e4 & e5 & e6).

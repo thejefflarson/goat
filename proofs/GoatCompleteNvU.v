@@ -462,7 +462,8 @@ Proof.
   destruct (K sp Hsp (proj2 (unify_pres_unit P' Hp) _ _ _ _ _ _ E1)) as [K1 K2].
   assert (HA : nv (apT sp (apT s0 T))) by (rewrite apT_comp; exact (nv_apT _ _ K1 HT)).
   destruct (unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2) as [[[s1 D2] n3]|] eqn:E2.
-  - pose proof (IHt D1 _ _ n2 HA (nv_apT _ _ Hsp HT')) as Hs1. rewrite E2 in Hs1. cbn in Hs1.
+  - pose proof (IHt D1 _ _ n2 (proj1 (nf_nv D1) _ HA) (proj1 (nf_nv D1) _ (nv_apT _ _ Hsp HT'))) as Hs1.
+    rewrite E2 in Hs1. cbn in Hs1.
     assert (HB : nvr (apR sp (apR s0 R1'))) by (rewrite apR_comp; exact (nv_apR _ _ K1 HR1)).
     pose proof (IHr D2 (nfR D2 (apR s1 (apR sp (apR s0 R1')))) (nfR D2 (apR s1 (apR sp R2'))) n3
                   (proj2 (nf_nv D2) _ (nv_apR _ _ Hs1 HB)) (proj2 (nf_nv D2) _ (nv_apR _ _ Hs1 K2))) as Hs2.

@@ -3332,6 +3332,19 @@ Proof.
   exact (Prog_widen _ _ _ _ _ _ _ (proj1 (unify_progress_aux f) D T1 T2 n s D' n' E Hd E1 E2 A1 A2) HA HQ OA OQ).
 Qed.
 
+Lemma unify_atoms_progress_nf : forall f D T1 T2 n s D' n',
+  unify_tD f D (nfT D T1) (nfT D T2) n = Some (s, D', n') -> DOk D n -> EvT T1 -> EvT T2 -> atT n T1 -> atT n T2 ->
+  forall A Q, ftv_typ T1 `union` ftv_typ T2 [<=] A -> frv_typ T1 `union` frv_typ T2 [<=] Q -> OldS n A -> OldS n Q ->
+  Prog n n' s A Q.
+Proof.
+  intros f D T1 T2 n s D' n' E Hd E1 E2 A1 A2 A Q HA HQ OA OQ.
+  pose proof (proj1 (nf_ftv_sub D) T1) as N1. pose proof (proj1 (nf_ftv_sub D) T2) as N1'.
+  pose proof (proj1 (nf_frv_sub D) T1) as N2. pose proof (proj1 (nf_frv_sub D) T2) as N2'.
+  apply (unify_atoms_progress f D _ _ n s D' n' E Hd (EvT_nfT _ _ E1) (EvT_nfT _ _ E2)
+           (proj1 (at_nf n D) _ A1) (proj1 (at_nf n D) _ A2));
+    [ clear -HA N1 N1'; fsetdec | clear -HQ N2 N2'; fsetdec | exact OA | exact OQ ].
+Qed.
+
 Theorem unify_atoms_progress_r : forall f D R1 R2 n s D' n',
   unify_rD f D R1 R2 n = Some (s, D', n') -> DOk D n -> EvR R1 -> EvR R2 -> atR n R1 -> atR n R2 ->
   forall A Q, ftv_row R1 `union` ftv_row R2 [<=] A -> frv_row R1 `union` frv_row R2 [<=] Q -> OldS n A -> OldS n Q ->
@@ -3419,7 +3432,7 @@ Lemma atoms_F : forall f D R1 R2 n l P T R1' P' T' R2' sp D1 n2,
   ftv_row R2' [<=] ftv_row R2 -> frv_row R2' [<=] frv_row R2 ->
   unify_tD f D P P' n = Some (sp, D1, n2) ->
   nuT (apT sp T) (apT sp T') <= nuR R1 R2 /\
-  (forall s1 D2 n3, unify_tD f D1 (apT sp T) (apT sp T') n2 = Some (s1, D2, n3) ->
+  (forall s1 D2 n3, unify_tD f D1 (nfT D1 (apT sp T)) (nfT D1 (apT sp T')) n2 = Some (s1, D2, n3) ->
    forall Dx, nuR (nfR Dx (apR s1 (apR sp R1'))) (nfR Dx (apR s1 (apR sp R2'))) <= nuR R1 R2).
 Proof.
   intros f D R1 R2 n l P T R1' P' T' R2' sp D1 n2 Hh Hd ER1 ER2 AR1 AR2 HP1 HP2 HT1 HT2 HR1 HR2 E1.
@@ -3450,8 +3463,11 @@ Proof.
   destruct (OldS_img _ _ _ _ _ (proj1 Pp)) as (O1 & O2).
   assert (P1 : Prog n2 n3 s1 (imgT sp (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
                              (imgR sp (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))).
-  { apply (unify_atoms_progress f D1 (apT sp T) (apT sp T') n2 s1 D2 n3 E2 Hd1 (EvT_ap _ _ Okp ET) (EvT_ap _ _ Okp ET') AX1 AX2);
-      [ clear -S1 S1'; fsetdec | clear -S2 S2'; fsetdec | exact O1 | exact O2 ]. }
+  { pose proof (proj1 (nf_ftv_sub D1) (apT sp T)) as N1. pose proof (proj1 (nf_ftv_sub D1) (apT sp T')) as N1'.
+    pose proof (proj1 (nf_frv_sub D1) (apT sp T)) as N2. pose proof (proj1 (nf_frv_sub D1) (apT sp T')) as N2'.
+    apply (unify_atoms_progress f D1 _ _ n2 s1 D2 n3 E2 Hd1 (EvT_nfT _ _ (EvT_ap _ _ Okp ET)) (EvT_nfT _ _ (EvT_ap _ _ Okp ET'))
+             (proj1 (at_nf n2 D1) _ AX1) (proj1 (at_nf n2 D1) _ AX2));
+      [ clear -S1 S1' N1 N1'; fsetdec | clear -S2 S2' N2 N2'; fsetdec | exact O1 | exact O2 ]. }
   pose proof (Prog_chain _ _ _ _ _ _ _ _ _ Pp P1 (fun y H => H) (fun y H => H)) as P01.
   eapply Nat.le_trans; [ apply nuR_nf | ]. rewrite !apR_comp.
   apply (nuR_prog _ _ _ _ _ _ _ P01); [ clear -G5 HR1; fsetdec | clear -G6 HR2; fsetdec ].
