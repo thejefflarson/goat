@@ -631,7 +631,32 @@ let pinned_unify () =
   if unify_rD 500 d r1 r2 3 = None then begin
     print_endline "pinned unification: the fresh tail of a rewrite against a rest lacking l found no unifier";
     exit 1
-  end
+  end;
+  (* A cut entry's field is dead, so a cut records no lack for the entries nested in it.
+     With l = 0, k = 1, m = 2: { | r} against {l^p: {m^q: { | r} | r}, m: Int} cuts p and
+     q; a lack of m on r would refuse the binding r := {m: Int} of the unifier p, q
+     absent.  And {k^q: {l^p: {l^p: Int | r}} | r} against { | r}, with r lacking k,
+     must not leave r lacking l, which the unifier q absent, r = {l: Int} refutes. *)
+  let p = ea 0 and q = ea 1 and r = ea 2 in
+  let d = { dsort = (fun _ -> K_Any); drk = (fun _ -> any) } in
+  let r2 = Row_Maybe (0, Typ_Var p, Typ_Record (Row_Maybe (2, Typ_Var q, Typ_Record (Row_Var r), Row_Var r)),
+                      Row_Ext (2, Typ_Int, Row_Empty)) in
+  if unify_rD 500 d (Row_Var r) r2 3 = None then begin
+    print_endline "pinned unification: a lack recorded inside a cut field refused the binding";
+    exit 1
+  end;
+  let lacks_k = { rk_sort = K_Any; rk_lacks = (fun l -> l = 1) } in
+  let d = { dsort = (fun _ -> K_Any); drk = (fun a -> if Atom.eq_dec a r then lacks_k else any) } in
+  let r1 = Row_Maybe (1, Typ_Var q, Typ_Record (Row_Maybe (0, Typ_Var p,
+             Typ_Record (Row_Maybe (0, Typ_Var p, Typ_Int, Row_Var r)), Row_Empty)), Row_Var r) in
+  match unify_rD 500 d r1 (Row_Var r) 3 with
+  | Some ((s, d'), _) when not (rlacksD d' 0 (s.sR r)) -> ()
+  | Some _ ->
+      print_endline "pinned unification: a cut recorded a lack inside its dead field";
+      exit 1
+  | None ->
+      print_endline "pinned unification: the cut field's lack example found no unifier";
+      exit 1
 
 let () =
   match Array.to_list Sys.argv with

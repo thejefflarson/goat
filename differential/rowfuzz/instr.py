@@ -153,6 +153,22 @@ def mutant_ce(s):
         "let lack_pres d _ _ _ = d\nlet lack_pres_row d _ _ _ = d\n\n(** val bind_row_nf :")
     return s
 
+def mutant_dv(s):
+    # before 7.8ch: lack_pres enters the field of a cut entry and of one already Bool
+    return must_replace(s, "(** val bind_row_nf :", """let rec lack_pres d n0 ps = function
+| Typ_Arrow (a, b) -> lack_pres (lack_pres d n0 ps a) n0 ps b
+| Typ_Record r -> lack_pres_row d n0 ps r
+| Typ_Grp (_, a) -> lack_pres d n0 ps a
+| _ -> d
+and lack_pres_row d n0 ps = function
+| Row_Ext (_, t0, r') -> lack_pres_row (lack_pres d n0 ps t0) n0 ps r'
+| Row_Maybe (l, Typ_Var p, t0, r') when in_dec Atom.eq_dec p ps ->
+  lack_pres_row (lack_pres (if tail_lacks d l r' then d else lack_tail d n0 l r') n0 ps t0) n0 ps r'
+| Row_Maybe (_, _, t0, r') -> lack_pres_row (lack_pres d n0 ps t0) n0 ps r'
+| _ -> d
+
+(** val bind_row_nf :""")
+
 def undo_fresh_lack(s):
     # before the partner rest's lack: rewrite_rowD returns rewrite_row's environment
     return must_replace(s, "(** val rewrite_rowD :", "let lack_rest d _ _ _ _ = d\n\n(** val rewrite_rowD :")
@@ -161,7 +177,7 @@ def undo_fresh_lack(s):
 # the partner rest's lack recorded, their pinned examples unify without them.
 base = instrument(src)
 variants = {"cur": base, "m_cc": undo_fresh_lack(mutant_cc(base)), "m_cd": undo_fresh_lack(mutant_cd(base)),
-            "m_ce": undo_fresh_lack(mutant_ce(base)), "m_fl": undo_fresh_lack(base)}
+            "m_ce": undo_fresh_lack(mutant_ce(base)), "m_fl": undo_fresh_lack(base), "m_dv": mutant_dv(base)}
 for name, text in variants.items():
     os.makedirs(os.path.join(out, name), exist_ok=True)
     open(os.path.join(out, name, "goat_infer.ml"), "w").write(text)
