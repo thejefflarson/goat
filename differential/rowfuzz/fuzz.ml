@@ -1006,11 +1006,13 @@ let rec first_entry l = function
   | Row_Maybe (l', pp, t, r) -> if l = l' then Some (pp, t) else first_entry l r
   | _ -> None
 
-(* The found case with one presence atom on both entries, and that atom in a field. *)
-let fs_site r1 r2 = match r1 with
+(* The found case with one presence atom on both entries, and that atom in a field as W's
+   field call receives it ([fs_field_view], defined by instr.py: nfT at the call's
+   environment, or the field itself in the mutant that predates stage 7.8co). *)
+let fs_site d r1 r2 = match r1 with
   | Row_Maybe (l, Typ_Var a, t, _) ->
     (match first_entry l r2 with
-     | Some (Typ_Var b, t') when a = b && (pocc a t || pocc a t') -> Some a
+     | Some (Typ_Var b, t') when a = b && (pocc a (fs_field_view d t) || pocc a (fs_field_view d t')) -> Some a
      | _ -> None)
   | _ -> None
 
@@ -1043,7 +1045,7 @@ let presnest_one p =
     if not (field_class_ok d [ a; b ]) then fc := true;
     match a, b with
     | Typ_Record r1, Typ_Record r2 when isr ->
-      (match fs_site r1 r2 with
+      (match fs_site d r1 r2 with
        | Some x -> sites := (d, a, b, x, site_witness nl d (a, b) x) :: !sites
        | None -> ())
     | _ -> ()) cs;

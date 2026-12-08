@@ -85,4 +85,36 @@ Proof.
   exact (reqD_sym _ _ _ (proj2 (nf_ap_teqD DT D Sg Hr) R')).
 Qed.
 
+(* The field call of [unify_rD] on the normal forms of two types. *)
+Lemma nf_pairT : forall (D : denv) Sg n T T',
+  rkres D DT (sR Sg) ->
+  pf T -> pf T' -> atT n T -> atT n T' -> psA Sg T -> psA Sg T' ->
+  af DT Sg T -> af DT Sg T' -> ldT D Sg T -> ldT D Sg T' -> EvT T -> EvT T' ->
+  teqD DT (apT Sg T) (apT Sg T') ->
+  pf (nfT D T) /\ pf (nfT D T') /\ atT n (nfT D T) /\ atT n (nfT D T') /\
+  psA Sg (nfT D T) /\ psA Sg (nfT D T') /\ af DT Sg (nfT D T) /\ af DT Sg (nfT D T') /\
+  ldT D Sg (nfT D T) /\ ldT D Sg (nfT D T') /\ EvT (nfT D T) /\ EvT (nfT D T') /\
+  teqD DT (apT Sg (nfT D T)) (apT Sg (nfT D T')) /\ tsz (apT Sg (nfT D T)) = tsz (apT Sg T).
+Proof.
+  intros D Sg n T T' Hr HT HT' AT AT' PT PT' FT FT' LT LT' ET ET' H.
+  assert (Hld : forall X, pf X -> psA Sg X -> ldT D Sg X -> ldT D Sg (nfT D X)).
+  { intros X HX PX LX.
+    pose proof (proj1 (ld_nf D Sg nil (fun p Hp => match Hp with end)) X HX PX LX) as L.
+    change (bool_sub nil) with sid in L. rewrite apT_id in L. exact L. }
+  assert (Hat : forall X, atT n X -> atT n (nfT D X)).
+  { intros X [A1 A2]. split; [ intros x Hx; exact (A1 x (proj1 (nf_ftv_sub D) X x Hx))
+                              | intros q Hq; exact (A2 q (proj1 (nf_frv_sub D) X q Hq)) ]. }
+  assert (Hsz : tsz (apT Sg (nfT D T)) = tsz (apT Sg T)).
+  { rewrite <- (proj1 (nf_sz DT) (apT Sg (nfT D T))), <- (proj1 (nf_sz DT) (apT Sg T)).
+    exact (teq_tsz _ _ (proj1 (nf_ap_teqD DT D Sg Hr) T)). }
+  refine (conj (proj1 (pf_nf D) T HT) (conj (proj1 (pf_nf D) T' HT') (conj (Hat T AT) (conj (Hat T' AT')
+    (conj (proj1 (psA_nf D Sg) T HT PT) (conj (proj1 (psA_nf D Sg) T' HT' PT')
+    (conj (proj1 (af_nf DT D Sg Hr) T HT PT FT) (conj (proj1 (af_nf DT D Sg Hr) T' HT' PT' FT')
+    (conj (Hld T HT PT LT) (conj (Hld T' HT' PT' LT') (conj (EvT_nfT D T ET) (conj (EvT_nfT D T' ET')
+    (conj _ Hsz))))))))))))).
+  eapply teqD_trans; [ exact (proj1 (nf_ap_teqD DT D Sg Hr) T) | ].
+  eapply teqD_trans; [ exact H | ].
+  exact (teqD_sym _ _ _ (proj1 (nf_ap_teqD DT D Sg Hr) T')).
+Qed.
+
 End Pair.

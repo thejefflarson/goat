@@ -79,7 +79,7 @@ Lemma atoms_B : forall f R1 R2 n l p T R1' R2' s0 D0 n1 sp D1 n2 s1 D2 n3,
       s0 = sbR r (row_Maybe l typ_Bool (typ_Var (ea n)) (row_Var (ea (S n)))) /\ n1 = n + 2)) ->
   ftv_row R2' [<=] ftv_row (apR s0 R2) -> frv_row R2' [<=] frv_row (apR s0 R2) ->
   unify_tD f D0 (typ_Var p) typ_Bool n1 = Some (sp, D1, n2) ->
-  unify_tD f D1 (apT sp (apT s0 T)) (apT sp (typ_Var (ea n))) n2 = Some (s1, D2, n3) ->
+  unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp (typ_Var (ea n)))) n2 = Some (s1, D2, n3) ->
   forall Dx, nuR (nfR Dx (apR s1 (apR sp (apR s0 R1')))) (nfR Dx (apR s1 (apR sp R2'))) < nuR R1 R2.
 Proof.
   intros f R1 R2 n l p T R1' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 Hh AR1 AR2 Cs HR1 HR2 E1 E2 Dx.
@@ -181,7 +181,7 @@ Proof.
     destruct (Atom.eq_dec y p) as [->|Hy]; [ rewrite Spp; discriminate | rewrite (Spy y Hy) ].
     intros C. injection C as ->. exact (old_fresh n n (le_n n) Oy). }
   assert (AX : atT n1 (apT sp (apT s0 T))) by (split; intros y Hy; [ apply OA1; apply X1 | apply OQ1; apply X2 ]; exact Hy).
-  destruct (vcall _ _ _ _ _ _ _ _ E2 HX (k4 _ k2) AX) as (_ & _ & _ & _ & _ & VC).
+  destruct (vcall_nf _ _ _ _ _ _ _ _ E2 HX (k4 _ k2) AX) as (_ & _ & _ & _ & _ & VC).
   destruct (VC A1 Q1 OA1 OQ1 m3 X1 X2) as (B1 & C1 & _).
   destruct (img_mono sp _ _ _ _ F1 F2) as (MR1 & MR2). destruct (img_mono sp _ _ _ _ F3 F4) as (MR3 & MR4).
   destruct (img_apR sp (apR s0 R1')) as (J1 & J2). destruct (img_apR sp R2') as (J3 & J4).
@@ -424,10 +424,10 @@ Proof.
   assert (HTb : hsim E ht' hr' D0 DT Sd Sr S3 (gfld GR l) (typ_Var (ea n))).
   { cbn [hsim]. unfold ht'. rewrite dec_same. apply sT_refl. }
   assert (OTb : Pos PA' (typ_Var (ea n))) by (unfold Pos; cbn [tok]; unfold PA'; intros (_ & C); exact (N0 C)).
-  destruct (VL D0 S3 (apT sp (apT s0 T)) (ea n) n1 ht' hr' PA' (gfld GR l) Hd1 Hs1 Hk1
+  destruct (vl_fnf DT E Sd Sr Hub D0 S3 (apT sp (apT s0 T)) (ea n) n1 ht' hr' PA' (gfld GR l) VL Hd1 Hs1 Hk1
               b1 c1 b2 c2 b3 c3 b4 c4 b5 c5 EvX (EvT_ea n) hB (conj HTa (conj HTb (conj OTa OTb))))
     as (s1 & D2 & n3 & S4 & ht2 & hr2 & PA2 & EB & KB & Pt2).
-  destruct (stable_okS_T D0 _ _ n1 s1 D2 n3 EB Hd1 EvX (EvT_ea n)) as (Hs1' & _).
+  destruct (stable_okS_T D0 _ _ n1 s1 D2 n3 EB Hd1 (EvT_nfT _ _ EvX) (EvT_nfT _ _ (EvT_ea n))) as (Hs1' & _).
   destruct (PkgF_basic DT _ _ _ _ _ _ _ KB) as (Hd2 & Hss2 & Hk2).
   pose proof (PkgF_comp DT _ _ _ _ _ _ _ _ _ _ _ K01 KB) as K012.
   (* the rests *)

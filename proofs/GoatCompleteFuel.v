@@ -76,6 +76,18 @@ Proof.
     exact (clash_unify_tD D T T' Ec g D n eq_refl).
 Qed.
 
+Lemma clash_nfT : forall D D' A B, clash D (nfT D' A) (nfT D' B) = clash D A B.
+Proof. intros D D' A B. destruct A, B; reflexivity. Qed.
+
+Lemma absent_clash_tD_none_nf : forall D m l P T T' R1 R2 p,
+  absent_clash D m l P T T' R1 R2 = Some p -> forall g n, unify_tD g D (nfT D T) (nfT D T') n = None.
+Proof.
+  intros D m l P T T' R1 R2 p H g n. unfold absent_clash in H.
+  destruct P; try discriminate H; cbv zeta in H;
+    destruct (clash D T T') eqn:Ec; [ | discriminate H | | discriminate H ];
+    rewrite <- (clash_nfT D D) in Ec; exact (clash_unify_tD D _ _ Ec g D n eq_refl).
+Qed.
+
 (* A scrutinee's value at fuel [f] is its value at fuel [S f], one level at a
    time; [mono_run] walks the two unfoldings together. *)
 Ltac mono_run IHt IHr :=
@@ -83,6 +95,9 @@ Ltac mono_run IHt IHr :=
     match goal with
     | E : absent_clash ?D _ _ _ ?T ?T' _ _ = Some _ |- context [unify_tD ?g ?D ?T ?T' ?n] =>
         rewrite (absent_clash_tD_none _ _ _ _ _ _ _ _ _ E g n);
+        cbv iota beta
+    | E : absent_clash ?D _ _ _ ?T ?T' _ _ = Some _ |- context [unify_tD ?g ?D (nfT ?D ?T) (nfT ?D ?T') ?n] =>
+        rewrite (absent_clash_tD_none_nf _ _ _ _ _ _ _ _ _ E g n);
         cbv iota beta
     | H : context [match ?x with _ => _ end] |- _ =>
         let E := fresh "E" in

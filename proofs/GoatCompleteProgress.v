@@ -1804,6 +1804,10 @@ Proof.
   destruct (Hg Hd) as (_ & _ & Hd' & _ & _ & Hk). exact (conj Ho (conj Hd' Hk)).
 Qed.
 
+Lemma sound_t_nf : forall f D T1 T2 n s D' n', unify_tD f D (nfT D T1) (nfT D T2) n = Some (s, D', n') ->
+  DOk D n -> EvT T1 -> EvT T2 -> OkS s /\ DOk D' n' /\ KR D D' s.
+Proof. intros f D T1 T2 n s D' n' E Hd H1 H2. exact (sound_t _ _ _ _ _ _ _ _ E Hd (EvT_nfT _ _ H1) (EvT_nfT _ _ H2)). Qed.
+
 Lemma sound_r : forall f D R1 R2 n s D' n', unify_rD f D R1 R2 n = Some (s, D', n') -> DOk D n -> EvR R1 -> EvR R2 ->
   OkS s /\ DOk D' n' /\ KR D D' s /\ reqD D' (apR s R1) (apR s R2).
 Proof.
@@ -2018,6 +2022,25 @@ Definition PR (f : nat) : Prop := forall D R1 R2 n s D' n',
   unify_rD f D R1 R2 n = Some (s, D', n') -> DOk D n -> EvR R1 -> EvR R2 -> atR n R1 -> atR n R2 ->
   Prog n n' s (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2).
 
+(* The field call of [unify_rD] runs on normal forms, whose atoms are among the fields'. *)
+Lemma IT_nf : forall f, PT f -> forall D X Y n s D' n',
+  unify_tD f D (nfT D X) (nfT D Y) n = Some (s, D', n') -> DOk D n -> EvT X -> EvT Y -> atT n X -> atT n Y ->
+  Prog n n' s (ftv_typ X `union` ftv_typ Y) (frv_typ X `union` frv_typ Y).
+Proof.
+  intros f IT D X Y n s D' n' E Hd EX EY AX AY.
+  pose proof (IT _ _ _ _ _ _ _ E Hd (EvT_nfT _ _ EX) (EvT_nfT _ _ EY)
+                (proj1 (at_nf n D) _ AX) (proj1 (at_nf n D) _ AY)) as P.
+  pose proof (proj1 (nf_ftv_sub D) X) as A1. pose proof (proj1 (nf_ftv_sub D) Y) as A2.
+  pose proof (proj1 (nf_frv_sub D) X) as B1. pose proof (proj1 (nf_frv_sub D) Y) as B2.
+  apply (Prog_widen _ _ _ _ _ _ _ P).
+  - clear -A1 A2. intros y Hy. apply AtomSetFacts.union_iff in Hy as [Hy|Hy];
+      apply AtomSetFacts.union_iff; [ left; apply A1 | right; apply A2 ]; exact Hy.
+  - clear -B1 B2. intros y Hy. apply AtomSetFacts.union_iff in Hy as [Hy|Hy];
+      apply AtomSetFacts.union_iff; [ left; apply B1 | right; apply B2 ]; exact Hy.
+  - intros y Hy. apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ exact (proj1 AX y Hy) | exact (proj1 AY y Hy) ].
+  - intros y Hy. apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ exact (proj2 AX y Hy) | exact (proj2 AY y Hy) ].
+Qed.
+
 Lemma Prog_lower : forall n n1 n2 s A Q, n <= n1 -> Prog n1 n2 s A Q -> Prog n n2 s A Q.
 Proof.
   intros n n1 n2 s A Q Hl [(Hl1 & Fx & Fq & Ft & Fr) C]. refine (conj (conj (Nat.le_trans _ _ _ Hl Hl1) (conj _ (conj _ (conj _ _)))) C).
@@ -2122,7 +2145,7 @@ Lemma ok_F : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s
   s0 = sid -> n1 = n ->
   ftv_typ P' [<=] ftv_row R2 -> frv_typ P' [<=] frv_row R2 -> ftv_typ T' [<=] ftv_row R2 -> frv_typ T' [<=] frv_row R2 ->
   ftv_row R2' [<=] ftv_row (apR s0 R2) -> frv_row R2' [<=] frv_row (apR s0 R2) ->
-  unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3) ->
+  unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2 = Some (s1, D2, n3) ->
   unify_rD f D2 (nfR D2 (apR s1 (apR sp (apR s0 R1')))) (nfR D2 (apR s1 (apR sp R2'))) n3 = Some (s2, D3, n4) ->
   Prog n n4 (scomp s2 (scomp s1 (scomp sp s0))) (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2).
 Proof.
@@ -2140,10 +2163,10 @@ Proof.
     by (apply (Prog_widen _ _ _ _ _ _ _ Pp); [ unfold JT; fsetdec | unfold JQ; fsetdec | exact OT | exact OQ ]).
   destruct (Base_apT _ _ _ _ _ T (proj1 Pp') G3 G4) as (AT1 & S1 & S2).
   destruct (Base_apT _ _ _ _ _ T' (proj1 Pp') ltac:(unfold JT; fsetdec) ltac:(unfold JQ; fsetdec)) as (AT1' & S1' & S2').
-  pose proof (IT _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp ET) (EvT_ap _ _ Okp ET') AT1 AT1') as P1.
+  pose proof (IT_nf _ IT _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp ET) (EvT_ap _ _ Okp ET') AT1 AT1') as P1.
   pose proof (Prog_chain _ _ _ _ _ _ _ _ _ Pp' P1 ltac:(intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ apply S1 | apply S1' ]; exact Hy)
                 ltac:(intros y Hy; apply AtomSetFacts.union_iff in Hy as [Hy|Hy]; [ apply S2 | apply S2' ]; exact Hy)) as P01.
-  destruct (sound_t _ _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp ET) (EvT_ap _ _ Okp ET')) as (Ok1 & Hd2 & _).
+  destruct (sound_t_nf _ _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp ET) (EvT_ap _ _ Okp ET')) as (Ok1 & Hd2 & _).
   rewrite !apR_comp in E3.
   destruct (Base_apR _ _ _ _ _ R1' (proj1 P01) G5 G6) as (AX1 & X11 & X12).
   destruct (Base_apR _ _ _ _ _ R2' (proj1 P01) ltac:(unfold JT; fsetdec) ltac:(unfold JQ; fsetdec)) as (AX2 & X21 & X22).
@@ -2255,6 +2278,27 @@ Proof.
   exfalso. exact (Ht (ren_tails f D X Y n s D' n' E Hd EX EY (C2 Eq))).
 Qed.
 
+Lemma VCall_sub : forall n n' s b X X', VCall n n' s b X' ->
+  ftv_typ X' [<=] ftv_typ X -> frv_typ X' [<=] frv_typ X -> VCall n n' s b X.
+Proof.
+  intros n n' s b X X' (Hl & R & I & T & F & B) H1 H2.
+  refine (conj Hl (conj R (conj I (conj T (conj _ _))))).
+  - intros x Ox Hb Hx. apply (F x Ox Hb). intros Hi. exact (Hx (H1 x Hi)).
+  - intros A Q OA OQ Hb HA HQ. apply (B A Q OA OQ Hb); [ clear -H1 HA | clear -H2 HQ ]; fsetdec.
+Qed.
+
+Lemma nfT_var_inv : forall D X b, nfT D X = typ_Var b -> X = typ_Var b.
+Proof. intros D X b H. destruct X; cbn [nfT] in H; congruence. Qed.
+
+(* The field call meets a fresh variable on normal forms. *)
+Lemma vcall_nf : forall f D X b n s D' n', unify_tD f D (nfT D X) (nfT D (typ_Var b)) n = Some (s, D', n') ->
+  X <> typ_Var b -> old n b -> atT n X -> VCall n n' s b X.
+Proof.
+  intros f D X b n s D' n' E Hne Ob AX.
+  apply (VCall_sub _ _ _ _ X (nfT D X)); [ | exact (proj1 (nf_ftv_sub D) X) | exact (proj1 (nf_frv_sub D) X) ].
+  exact (vcall _ _ _ _ _ _ _ _ E (fun H => Hne (nfT_var_inv D X b H)) Ob (proj1 (at_nf n D) _ AX)).
+Qed.
+
 Lemma vcall_rowrd : forall n n' s b X, VCall n n' s b X -> RowRD n n' s.
 Proof. intros n n' s b X (_ & R & I & _). exact (conj R I). Qed.
 
@@ -2364,7 +2408,7 @@ Lemma ok_E : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s
   Ctx f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 ->
   s0 = sid -> n1 = S n -> P' = typ_Bool -> T' = typ_Var (ea n) ->
   ftv_row R2' [<=] ftv_row (apR s0 R2) -> frv_row R2' [<=] frv_row (apR s0 R2) ->
-  unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3) ->
+  unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2 = Some (s1, D2, n3) ->
   unify_rD f D2 (nfR D2 (apR s1 (apR sp (apR s0 R1')))) (nfR D2 (apR s1 (apR sp R2'))) n3 = Some (s2, D3, n4) ->
   Prog n n4 (scomp s2 (scomp s1 (scomp sp s0))) (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2).
 Proof.
@@ -2397,7 +2441,7 @@ Proof.
   assert (Hl1 : S n <= n2) by exact (proj1 (proj1 Pp)).
   assert (Oa2 : old n2 (ea n)) by (apply old_ea; lia).
   assert (HX : apT sp T <> typ_Var (ea n)) by (intros E; apply NaJ; apply SX1; rewrite E; cbn; fsetdec).
-  pose proof (vcall _ _ _ _ _ _ _ _ E2 HX Oa2 AX) as V1.
+  pose proof (vcall_nf _ _ _ _ _ _ _ _ E2 HX Oa2 AX) as V1.
   destruct V1 as (_ & _ & _ & _ & _ & VC1).
   assert (OA2 : OldS n2 (AtomSetImpl.add (ea n) J1T)) by (intros y Hy; apply AtomSetFacts.add_iff in Hy as [<-|Hy]; [ exact Oa2 | exact (O1T y Hy) ]).
   destruct (VC1 (AtomSetImpl.add (ea n) J1T) J1Q OA2 O1Q ltac:(fsetdec) ltac:(intros y Hy; apply SX1 in Hy; fsetdec) SX2) as (B1 & C1 & C1e).
@@ -2406,7 +2450,7 @@ Proof.
   destruct (seq_count n n2 n3 sp s1 JT JQ (AtomSetImpl.add (ea n) J1T) J1Q (proj1 Pp0) B1 ltac:(intros y Hy; fsetdec) (fun y H => H)
               ltac:(intros y Hy; apply AtomSetFacts.add_iff in Hy as [<-|Hy]; [ right; exact Na | left; exact Hy ])
               (fun y H => or_introl H)) as (B01 & N01 & _ & _ & _).
-  destruct (sound_t _ _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp ET) (EvT_ea n)) as (Ok1 & Hd2 & _).
+  destruct (sound_t_nf _ _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp ET) (EvT_ea n)) as (Ok1 & Hd2 & _).
   rewrite !apR_comp in E3.
   destruct (Base_apR _ _ _ _ _ R1' B01 G5 G6) as (AX1 & X11 & X12).
   destruct (Base_apR _ _ _ _ _ R2' B01 ltac:(unfold JT; fsetdec) ltac:(unfold JQ; fsetdec)) as (AX2 & X21 & X22).
@@ -2505,7 +2549,7 @@ Lemma ok_N : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s
   s0 = sbR r (row_Maybe l (typ_Var (ea n)) (typ_Var (ea (S n))) (row_Var (ea (n + 2)))) ->
   P' = typ_Var (ea n) -> T' = typ_Var (ea (S n)) -> row_tail R2' = Some (ea (n + 2)) -> n1 = n + 3 ->
   ftv_row R2' [<=] ftv_row (apR s0 R2) -> frv_row R2' [<=] frv_row (apR s0 R2) ->
-  unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3) ->
+  unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2 = Some (s1, D2, n3) ->
   unify_rD f D2 (nfR D2 (apR s1 (apR sp (apR s0 R1')))) (nfR D2 (apR s1 (apR sp R2'))) n3 = Some (s2, D3, n4) ->
   Prog n n4 (scomp s2 (scomp s1 (scomp sp s0))) (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2).
 Proof.
@@ -2563,7 +2607,7 @@ Proof.
     - apply ea_inj in E'. lia.
     - apply ea_inj in E'. lia. }
   assert (Oa2 : old n2 (ea (S n))) by (apply old_ea; lia).
-  pose proof (vcall _ _ _ _ _ _ _ _ E2 HX' Oa2 AX') as V1.
+  pose proof (vcall_nf _ _ _ _ _ _ _ _ E2 HX' Oa2 AX') as V1.
   pose proof (vcall_rowrd _ _ _ _ _ V1) as RR1.
   destruct V1 as (Hl1 & _ & _ & _ & _ & VC1).
   assert (Ha2 : ea (S n) `in` imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
@@ -2577,7 +2621,7 @@ Proof.
   destruct (img_comp sp s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) as [Q1 Q2].
   destruct (seq_count _ _ _ _ _ _ _ _ _ B01 B1 I01 I01' ltac:(intros y Hy; left; apply Q1; exact Hy) ltac:(intros y Hy; left; apply Q2; exact Hy))
     as (B012 & N012 & I012 & I012' & _).
-  destruct (sound_t _ _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp (EvT_ap _ _ Ok0 ET)) (EvT_ea (S n))) as (Ok1 & Hd2 & _).
+  destruct (sound_t_nf _ _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp (EvT_ap _ _ Ok0 ET)) (EvT_ea (S n))) as (Ok1 & Hd2 & _).
   destruct (Base_apR3 _ _ _ _ _ _ _ _ _ (apR s0 R1') B0 Bp B1 ltac:(destruct (Base_apR _ _ _ _ _ R1' B0 G5 G6) as (_ & H & _); exact H)
               ltac:(destruct (Base_apR _ _ _ _ _ R1' B0 G5 G6) as (_ & _ & H); exact H)) as (AX1 & X11 & X12).
   assert (HR21 : ftv_row R2' [<=] imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)).
@@ -2850,7 +2894,7 @@ Lemma ok_L : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s
   s0 = sbR r (row_Maybe l typ_Bool (typ_Var (ea n)) (row_Var (ea (S n)))) ->
   P' = typ_Bool -> T' = typ_Var (ea n) -> row_tail R2' = Some (ea (S n)) -> rlacksD D0 l R2' = true -> n1 = n + 2 ->
   ftv_row R2' [<=] ftv_row (apR s0 R2) -> frv_row R2' [<=] frv_row (apR s0 R2) ->
-  unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3) ->
+  unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2 = Some (s1, D2, n3) ->
   unify_rD f D2 (nfR D2 (apR s1 (apR sp (apR s0 R1')))) (nfR D2 (apR s1 (apR sp R2'))) n3 = Some (s2, D3, n4) ->
   Prog n n4 (scomp s2 (scomp s1 (scomp sp s0))) (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2).
 Proof.
@@ -2918,7 +2962,7 @@ Proof.
     rewrite E0', apT_sbR_var. change (apT sp (typ_Var y)) with (sT sp y). apply Nva. apply OT. apply G3. cbn. fsetdec. }
   assert (Hl2' : n + 2 <= n2) by exact (proj1 Bp).
   assert (Oa2 : old n2 (ea n)) by (apply old_ea; lia).
-  pose proof (vcall _ _ _ _ _ _ _ _ E2 HX' Oa2 AX') as V1.
+  pose proof (vcall_nf _ _ _ _ _ _ _ _ E2 HX' Oa2 AX') as V1.
   pose proof (vcall_rowrd _ _ _ _ _ V1) as RR1.
   destruct V1 as (Hl1 & _ & _ & _ & _ & VC1).
   assert (Ha2 : ea n `in` imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
@@ -2932,7 +2976,7 @@ Proof.
   destruct (img_comp sp s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) as [Q1 Q2].
   destruct (seq_count _ _ _ _ _ _ _ _ _ B01 B1 I01 I01' ltac:(intros y Hy; left; apply Q1; exact Hy) ltac:(intros y Hy; left; apply Q2; exact Hy))
     as (B012 & _ & I012 & I012' & _).
-  destruct (sound_t _ _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp (EvT_ap _ _ Ok0 ET)) (EvT_ea n)) as (Ok1 & Hd2 & K12).
+  destruct (sound_t_nf _ _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp (EvT_ap _ _ Ok0 ET)) (EvT_ea n)) as (Ok1 & Hd2 & K12).
   destruct (Base_apR3 _ _ _ _ _ _ _ _ _ (apR s0 R1') B0 Bp B1 ltac:(destruct (Base_apR _ _ _ _ _ R1' B0 G5 G6) as (_ & H & _); exact H)
               ltac:(destruct (Base_apR _ _ _ _ _ R1' B0 G5 G6) as (_ & _ & H); exact H)) as (AX1 & X11 & X12).
   assert (HR21 : ftv_row R2' [<=] imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)).
@@ -3085,7 +3129,7 @@ Lemma arm_gen : forall f, PT f -> PR f -> forall D R1 R2 n s D' n',
            match unify_tD f D0 (apT s0 P) P' n1 with
            | None => None
            | Some (sp, D1, n2) =>
-               match unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 with
+               match unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2 with
                | None =>
                    match absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
                            (apR sp (apR s0 R1')) (apR sp R2') with
@@ -3127,7 +3171,7 @@ Proof.
       assert (Cx : Ctx f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2)
         by exact (conj IT (conj IR (conj Eh (conj Hd (conj ER1 (conj ER2 (conj AR1 (conj AR2 (conj E0 E1))))))))).
       destruct (rewrite_rowD_cases _ _ _ _ _ _ _ _ _ _ _ _ E0) as (HR1 & HR2 & Cs).
-      destruct (unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2) as [[[s1 D2] n3]|] eqn:E2.
+      destruct (unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2) as [[[s1 D2] n3]|] eqn:E2.
       * destruct (unify_rD f D2 (nfR D2 (apR s1 (apR sp (apR s0 R1')))) (nfR D2 (apR s1 (apR sp R2'))) n3)
           as [[[s2 D3] n4]|] eqn:E3; [ | discriminate E ].
         injection E as <- <- <-.
@@ -3288,6 +3332,19 @@ Proof.
   exact (Prog_widen _ _ _ _ _ _ _ (proj1 (unify_progress_aux f) D T1 T2 n s D' n' E Hd E1 E2 A1 A2) HA HQ OA OQ).
 Qed.
 
+Lemma unify_atoms_progress_nf : forall f D T1 T2 n s D' n',
+  unify_tD f D (nfT D T1) (nfT D T2) n = Some (s, D', n') -> DOk D n -> EvT T1 -> EvT T2 -> atT n T1 -> atT n T2 ->
+  forall A Q, ftv_typ T1 `union` ftv_typ T2 [<=] A -> frv_typ T1 `union` frv_typ T2 [<=] Q -> OldS n A -> OldS n Q ->
+  Prog n n' s A Q.
+Proof.
+  intros f D T1 T2 n s D' n' E Hd E1 E2 A1 A2 A Q HA HQ OA OQ.
+  pose proof (proj1 (nf_ftv_sub D) T1) as N1. pose proof (proj1 (nf_ftv_sub D) T2) as N1'.
+  pose proof (proj1 (nf_frv_sub D) T1) as N2. pose proof (proj1 (nf_frv_sub D) T2) as N2'.
+  apply (unify_atoms_progress f D _ _ n s D' n' E Hd (EvT_nfT _ _ E1) (EvT_nfT _ _ E2)
+           (proj1 (at_nf n D) _ A1) (proj1 (at_nf n D) _ A2));
+    [ clear -HA N1 N1'; fsetdec | clear -HQ N2 N2'; fsetdec | exact OA | exact OQ ].
+Qed.
+
 Theorem unify_atoms_progress_r : forall f D R1 R2 n s D' n',
   unify_rD f D R1 R2 n = Some (s, D', n') -> DOk D n -> EvR R1 -> EvR R2 -> atR n R1 -> atR n R2 ->
   forall A Q, ftv_row R1 `union` ftv_row R2 [<=] A -> frv_row R1 `union` frv_row R2 [<=] Q -> OldS n A -> OldS n Q ->
@@ -3318,6 +3375,13 @@ Proof.
   intros D X1 X2. pose proof (proj2 (nf_ftv_sub D) X1) as A1. pose proof (proj2 (nf_ftv_sub D) X2) as A2.
   pose proof (proj2 (nf_frv_sub D) X1) as B1. pose proof (proj2 (nf_frv_sub D) X2) as B2.
   apply nuR_sub; intros y Hy; [ clear -Hy A1 A2 | clear -Hy B1 B2 ]; fsetdec.
+Qed.
+
+Lemma nuT_nf : forall D X1 X2, nuT (nfT D X1) (nfT D X2) <= nuT X1 X2.
+Proof.
+  intros D X1 X2. pose proof (proj1 (nf_ftv_sub D) X1) as A1. pose proof (proj1 (nf_ftv_sub D) X2) as A2.
+  pose proof (proj1 (nf_frv_sub D) X1) as B1. pose proof (proj1 (nf_frv_sub D) X2) as B2.
+  apply nu_sub; intros y Hy; [ clear -Hy A1 A2 | clear -Hy B1 B2 ]; fsetdec.
 Qed.
 
 (* The images under a result of the unifier of rows whose atoms the frame holds count no
@@ -3368,7 +3432,7 @@ Lemma atoms_F : forall f D R1 R2 n l P T R1' P' T' R2' sp D1 n2,
   ftv_row R2' [<=] ftv_row R2 -> frv_row R2' [<=] frv_row R2 ->
   unify_tD f D P P' n = Some (sp, D1, n2) ->
   nuT (apT sp T) (apT sp T') <= nuR R1 R2 /\
-  (forall s1 D2 n3, unify_tD f D1 (apT sp T) (apT sp T') n2 = Some (s1, D2, n3) ->
+  (forall s1 D2 n3, unify_tD f D1 (nfT D1 (apT sp T)) (nfT D1 (apT sp T')) n2 = Some (s1, D2, n3) ->
    forall Dx, nuR (nfR Dx (apR s1 (apR sp R1'))) (nfR Dx (apR s1 (apR sp R2'))) <= nuR R1 R2).
 Proof.
   intros f D R1 R2 n l P T R1' P' T' R2' sp D1 n2 Hh Hd ER1 ER2 AR1 AR2 HP1 HP2 HT1 HT2 HR1 HR2 E1.
@@ -3399,8 +3463,11 @@ Proof.
   destruct (OldS_img _ _ _ _ _ (proj1 Pp)) as (O1 & O2).
   assert (P1 : Prog n2 n3 s1 (imgT sp (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
                              (imgR sp (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))).
-  { apply (unify_atoms_progress f D1 (apT sp T) (apT sp T') n2 s1 D2 n3 E2 Hd1 (EvT_ap _ _ Okp ET) (EvT_ap _ _ Okp ET') AX1 AX2);
-      [ clear -S1 S1'; fsetdec | clear -S2 S2'; fsetdec | exact O1 | exact O2 ]. }
+  { pose proof (proj1 (nf_ftv_sub D1) (apT sp T)) as N1. pose proof (proj1 (nf_ftv_sub D1) (apT sp T')) as N1'.
+    pose proof (proj1 (nf_frv_sub D1) (apT sp T)) as N2. pose proof (proj1 (nf_frv_sub D1) (apT sp T')) as N2'.
+    apply (unify_atoms_progress f D1 _ _ n2 s1 D2 n3 E2 Hd1 (EvT_nfT _ _ (EvT_ap _ _ Okp ET)) (EvT_nfT _ _ (EvT_ap _ _ Okp ET'))
+             (proj1 (at_nf n2 D1) _ AX1) (proj1 (at_nf n2 D1) _ AX2));
+      [ clear -S1 S1' N1 N1'; fsetdec | clear -S2 S2' N2 N2'; fsetdec | exact O1 | exact O2 ]. }
   pose proof (Prog_chain _ _ _ _ _ _ _ _ _ Pp P1 (fun y H => H) (fun y H => H)) as P01.
   eapply Nat.le_trans; [ apply nuR_nf | ]. rewrite !apR_comp.
   apply (nuR_prog _ _ _ _ _ _ _ P01); [ clear -G5 HR1; fsetdec | clear -G6 HR2; fsetdec ].
@@ -3416,7 +3483,7 @@ Lemma atoms_N : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n
   s0 = sbR r (row_Maybe l (typ_Var (ea n)) (typ_Var (ea (S n))) (row_Var (ea (n + 2)))) ->
   P' = typ_Var (ea n) -> T' = typ_Var (ea (S n)) -> n1 = n + 3 ->
   ftv_row R2' [<=] ftv_row (apR s0 R2) -> frv_row R2' [<=] frv_row (apR s0 R2) ->
-  unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3) ->
+  unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2 = Some (s1, D2, n3) ->
   forall Dx, nuR (nfR Dx (apR s1 (apR sp (apR s0 R1')))) (nfR Dx (apR s1 (apR sp R2'))) <= nuR R1 R2.
 Proof.
   intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 r Hh Hd ER1 ER2 AR1 AR2 E0 E1 Et E0' EP'' ET'' En HR1 HR2 E2.
@@ -3476,7 +3543,7 @@ Proof.
     - apply ea_inj in E'. lia.
     - apply ea_inj in E'. lia. }
   assert (Oa2 : old n2 (ea (S n))) by (apply old_ea; lia).
-  pose proof (vcall _ _ _ _ _ _ _ _ E2 HX' Oa2 AX') as V1.
+  pose proof (vcall_nf _ _ _ _ _ _ _ _ E2 HX' Oa2 AX') as V1.
   pose proof (vcall_rowrd _ _ _ _ _ V1) as RR1.
   destruct V1 as (Hl1 & _ & _ & _ & _ & VC1).
   assert (Ha2 : ea (S n) `in` imgT sp (imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2))
@@ -3490,7 +3557,7 @@ Proof.
   destruct (img_comp sp s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)) as [Q1 Q2].
   destruct (seq_count _ _ _ _ _ _ _ _ _ B01 B1 I01 I01' ltac:(intros y Hy; left; apply Q1; exact Hy) ltac:(intros y Hy; left; apply Q2; exact Hy))
     as (B012 & N012 & I012 & I012' & _).
-  destruct (sound_t _ _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp (EvT_ap _ _ Ok0 ET)) (EvT_ea (S n))) as (Ok1 & Hd2 & _).
+  destruct (sound_t_nf _ _ _ _ _ _ _ _ E2 Hd1 (EvT_ap _ _ Okp (EvT_ap _ _ Ok0 ET)) (EvT_ea (S n))) as (Ok1 & Hd2 & _).
   destruct (Base_apR3 _ _ _ _ _ _ _ _ _ (apR s0 R1') B0 Bp B1 ltac:(destruct (Base_apR _ _ _ _ _ R1' B0 G5 G6) as (_ & H & _); exact H)
               ltac:(destruct (Base_apR _ _ _ _ _ R1' B0 G5 G6) as (_ & _ & H); exact H)) as (AX1 & X11 & X12).
   assert (HR21 : ftv_row R2' [<=] imgT s0 (ftv_row R1 `union` ftv_row R2) (frv_row R1 `union` frv_row R2)).

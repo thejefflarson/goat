@@ -256,7 +256,7 @@ Lemma unify_rD_ac : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 ps 
   unify_rD (S f) D R1 R2 n = Some (scomp s2 (scomp (bool_sub ps) (scomp sp s0)), D3, n4).
 Proof.
   intros f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 ps D1' s2 D3 n4 Hh HaP Hn1 Hn2 E E1 Eac E3.
-  pose proof (absent_clash_tD_none _ _ _ _ _ _ _ _ _ Eac f n2) as E2.
+  pose proof (absent_clash_tD_none_nf _ _ _ _ _ _ _ _ _ Eac f n2) as E2.
   destruct R1 as [ | r | l0 T0 R0 | l0 P0 T0 R0 ]; try (exfalso; exact (Hn1 r eq_refl));
     simpl in Hh; try discriminate; inversion Hh; subst;
     destruct R2 as [ | s | l2 T2 R2'' | l2 P2 T2 R2'' ]; try (exfalso; exact (Hn2 s eq_refl));

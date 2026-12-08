@@ -559,7 +559,7 @@ Proof.
                match unify_tD f D0 (apT s0 P) P' n1 with
                | None => None
                | Some (sp, D1, n2) =>
-                   match unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 with
+                   match unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2 with
                    | None =>
                        match absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
                                (apR sp (apR s0 R1')) (apR sp R2') with
@@ -601,7 +601,7 @@ Proof.
                                   (mgr_nfR _ _ (mg_apR _ _ (gs_bool_sub _) Hg2))) (gs_bool_sub (p :: nil))) ].
       destruct (rewrite_rowD_inv _ _ _ _ _ _ _ _ _ _ _ _ ErwD) as (D0r & Erw & _).
       destruct (unify_tD f D0 (apT s0 P) P' n1) as [[[sp D1] n2]|] eqn:Eu0; [|discriminate].
-      destruct (unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2) as [[[s1 D2] n3]|] eqn:Eu1.
+      destruct (unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2) as [[[s1 D2] n3]|] eqn:Eu1.
       2: { destruct (absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
                        (apR sp (apR s0 R1'')) (apR sp R2'')) as [[ps D1']|] eqn:Eac; [ | discriminate Hg ].
            destruct (unify_rD f D1' (nfR D1' (apR (bool_sub ps) (apR sp (apR s0 R1''))))
@@ -624,7 +624,7 @@ Proof.
       destruct (rewrite_row_mg _ _ _ _ _ _ _ _ _ _ _ Erw Hg2) as [M0 [M1 M2]].
       pose proof (rewrite_row_gsub _ _ _ _ _ _ _ _ _ _ _ Erw) as S0.
       pose proof (IHt _ _ _ _ _ _ _ Eu0 (mg_apT _ _ S0 HP) M0) as Sp.
-      pose proof (IHt _ _ _ _ _ _ _ Eu1 (mg_apT _ _ Sp (mg_apT _ _ S0 HT)) (mg_apT _ _ Sp M1)) as S1.
+      pose proof (IHt _ _ _ _ _ _ _ Eu1 (mg_nfT _ _ (mg_apT _ _ Sp (mg_apT _ _ S0 HT))) (mg_nfT _ _ (mg_apT _ _ Sp M1))) as S1.
       pose proof (IHr _ _ _ _ _ _ _ Eu2
                     (mgr_nfR _ _ (mg_apR _ _ S1 (mg_apR _ _ Sp (mg_apR _ _ S0 HR1))))
                     (mgr_nfR _ _ (mg_apR _ _ S1 (mg_apR _ _ Sp M2)))) as S2.

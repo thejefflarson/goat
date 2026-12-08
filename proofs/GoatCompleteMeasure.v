@@ -133,6 +133,35 @@ Proof.
   destruct Hlt as [Hlt|[-> Hk]]; [ left; exact Hlt | right; split; [ reflexivity | exact Hk ] ].
 Qed.
 
+Lemma SimT_nf : forall ht hr PA G D Sg T1 T2, SimT E DT Sd Sr ht hr PA G D Sg T1 T2 ->
+  SimT E DT Sd Sr ht hr PA G D Sg (nfT D T1) (nfT D T2).
+Proof.
+  intros ht hr PA G D Sg T1 T2 (H1 & H2 & O1 & O2).
+  exact (conj (proj1 (hsim_nf E ht hr D DT Sd Sr Sg Hub) _ _ H1)
+          (conj (proj1 (hsim_nf E ht hr D DT Sd Sr Sg Hub) _ _ H2) (conj (Pos_nfT _ _ _ O1) (Pos_nfT _ _ _ O2)))).
+Qed.
+
+(* The field call of [unify_rD], which runs on the normal forms of the two fields. *)
+Lemma Below3_nf : forall (D : denv) X Y t v m k, Below3 (nuT X Y) t 0 v m k ->
+  Below3 (nuT (nfT D X) (nfT D Y)) t 0 v m k.
+Proof. intros D X Y t v m k H. pose proof (nuT_nf D X Y). unfold Below3 in *. lia. Qed.
+
+Lemma tris_fnf : forall v m k, TRIS v m k -> forall (D : denv) Sg T1 T2 n ht hr PA G,
+  Below3 (nuT (nfT D T1) (nfT D T2)) (tsz (apT Sg T1)) 0 v m k -> DOk D n -> DsrtA D Sg -> KR D DT Sg ->
+  pf T1 -> pf T2 -> atT n T1 -> atT n T2 -> psA Sg T1 -> psA Sg T2 ->
+  af DT Sg T1 -> af DT Sg T2 -> ldT D Sg T1 -> ldT D Sg T2 -> EvT T1 -> EvT T2 ->
+  teqD DT (apT Sg T1) (apT Sg T2) -> SimT E DT Sd Sr ht hr PA G D Sg T1 T2 ->
+  exists s D' n' S2 ht' hr' PA', Stable (fun f => unify_tD f D (nfT D T1) (nfT D T2) n = Some (s, D', n')) /\
+    PkgF DT D Sg n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg s D' S2.
+Proof.
+  intros v m k IH D Sg T1 T2 n ht hr PA G Hb Hd Hs Hk H1 H2 A1 A2 P1 P2 F1 F2 L1 L2 E1 E2 Heq HS.
+  destruct (nf_pairT DT D Sg n T1 T2 (proj2 Hk) H1 H2 A1 A2 P1 P2 F1 F2 L1 L2 E1 E2 Heq)
+    as (n1 & n2 & n3 & n4 & n5 & n6 & n7 & n8 & n9 & n10 & n11 & n12 & hC & Hsz).
+  apply (proj1 IH D Sg (nfT D T1) (nfT D T2) n ht hr PA G); try assumption.
+  - rewrite Hsz. exact Hb.
+  - exact (SimT_nf ht hr PA G D Sg T1 T2 HS).
+Qed.
+
 (* A step that promises [Ptw] for every simulating map gives it at the one map in hand. *)
 Lemma xt_use : forall (D : denv) Sg T1 T2 n ht hr PA G,
   (exists s D' n' S2, Stable (fun f => unify_tD f D T1 T2 n = Some (s, D', n')) /\
@@ -401,6 +430,22 @@ Definition VarLeafS : Prop := forall (D : denv) Sg X b n ht hr PA G,
   exists s D' n' S2 ht' hr' PA', Stable (fun f => unify_tD f D X (typ_Var b) n = Some (s, D', n')) /\
     PkgF DT D Sg n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg s D' S2.
 
+Lemma vl_fnf : forall (D : denv) Sg X b n ht hr PA G, VarLeafS ->
+  DOk D n -> DsrtA D Sg -> KR D DT Sg ->
+  pf X -> pf (typ_Var b) -> atT n X -> atT n (typ_Var b) -> psA Sg X -> psA Sg (typ_Var b) ->
+  af DT Sg X -> af DT Sg (typ_Var b) -> ldT D Sg X -> ldT D Sg (typ_Var b) -> EvT X -> EvT (typ_Var b) ->
+  teqD DT (apT Sg X) (apT Sg (typ_Var b)) -> SimT E DT Sd Sr ht hr PA G D Sg X (typ_Var b) ->
+  exists s D' n' S2 ht' hr' PA', Stable (fun f => unify_tD f D (nfT D X) (nfT D (typ_Var b)) n = Some (s, D', n')) /\
+    PkgF DT D Sg n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg s D' S2.
+Proof.
+  intros D Sg X b n ht hr PA G VL Hd Hs Hk H1 H2 A1 A2 P1 P2 F1 F2 L1 L2 E1 E2 Heq HS.
+  destruct (nf_pairT DT D Sg n X (typ_Var b) (proj2 Hk) H1 H2 A1 A2 P1 P2 F1 F2 L1 L2 E1 E2 Heq)
+    as (n1 & _ & n3 & _ & n5 & _ & n7 & _ & n9 & _ & n11 & _ & hC & _).
+  pose proof (SimT_nf ht hr PA G D Sg X (typ_Var b) HS) as HS'.
+  cbn [nfT] in hC, HS' |- *.
+  exact (VL D Sg (nfT D X) b n ht hr PA G Hd Hs Hk n1 H2 n3 A2 n5 P2 n7 F2 n9 L2 n11 E2 hC HS').
+Qed.
+
 Lemma ld_lack_rest : forall (D : denv) n l X R' Sg,
   (forall T, ldT D Sg T -> ldT (lack_rest D n l X R') Sg T) /\
   (forall R, ldR D Sg R -> ldR (lack_rest D n l X R') Sg R).
@@ -464,14 +509,14 @@ Proof.
   assert (Below : forall X Y, nuT X Y <= v -> tsz (apT S3 X) < m -> Below3 (nuT X Y) (tsz (apT S3 X)) 0 v m k).
   { intros X Y H1 H2. unfold Below3. destruct (Nat.eq_dec (nuT X Y) v) as [Ev|Ne]; [ right; split; [ exact Ev | left; exact H2 ] | left; lia ]. }
   assert (FB : exists s1 D2 n3 S4 ht2 hr2 PA2,
-                 Stable (fun f => unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3)) /\
+                 Stable (fun f => unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2 = Some (s1, D2, n3)) /\
                  PkgF DT D1 S3 n2 s1 D2 n3 S4 /\ Ptw E DT Sd Sr D1 PA1 PA2 ht1 ht2 hr1 hr2 n2 S3 s1 D2 S4).
   { destruct Cs as [(Es0 & ED0 & En1 & H1 & H2 & H3 & H4)|[(_ & _ & _ & EQ' & _)|[(r & _ & _ & _ & EQ' & _)|(r & Et & _ & Es0 & EQ' & EU' & _ & En1)]]].
     - subst s0 n1. destruct EA as (f0 & EA0). pose proof (EA0 f0 (le_n _)) as EA1. rewrite apT_id in EA1.
       rewrite apR_id in W1, W2.
       destruct (atoms_F f0 D0 R1 R2 n l P T R1' P' T' R2' sp D1 n2 Hh Hd0 ER1 ER2 AR1 AR2 H1 H2 H3 H4 W1 W2 EA1) as (Nf & _).
       assert (Nf' : nuT (apT sp (apT sid T)) (apT sp T') <= v) by (rewrite apT_id; exact (Nat.le_trans _ _ _ Nf Hv)).
-      exact (proj1 IH D1 S3 (apT sp (apT sid T)) (apT sp T') n2 ht1 hr1 PA1 (gfld GR l) (Below _ _ Nf' mB)
+      exact (tris_fnf v m k IH D1 S3 (apT sp (apT sid T)) (apT sp T') n2 ht1 hr1 PA1 (gfld GR l) (Below3_nf D1 _ _ _ _ _ _ (Below _ _ Nf' mB))
                Hd1 Hss1 Hk1 c1 c1' c2 c2' c3 c3' c4 c4' c5 c5' EvB EvB' hB (conj HTa (conj HT' (conj OTa OT')))).
     - rewrite EQ' in HPU. discriminate HPU.
     - rewrite EQ' in HPU. discriminate HPU.
@@ -482,10 +527,10 @@ Proof.
           exact (old_fresh n (S n) ltac:(lia) (HsP _ Hi)).
         - exfalso. rewrite EQ' in Hi. injection Hi as Hi. apply ea_inj in Hi. lia. }
       rewrite Fa in c1', c2', c3', c4', c5', EvB', hB, HT', OT' |- *.
-      exact (VL D1 S3 (apT sp (apT s0 T)) (ea (S n)) n2 ht1 hr1 PA1 (gfld GR l) Hd1 Hss1 Hk1
+      exact (vl_fnf D1 S3 (apT sp (apT s0 T)) (ea (S n)) n2 ht1 hr1 PA1 (gfld GR l) VL Hd1 Hss1 Hk1
                c1 c1' c2 c2' c3 c3' c4 c4' c5 c5' EvB EvB' hB (conj HTa (conj HT' (conj OTa OT')))). }
   destruct FB as (s1 & D2 & n3 & S4 & ht2 & hr2 & PA2 & EB & KBF & Pt2).
-  destruct (stable_okS_T D1 _ _ n2 s1 D2 n3 EB Hd1 EvB EvB') as (Hs1 & _).
+  destruct (stable_okS_T D1 _ _ n2 s1 D2 n3 EB Hd1 (EvT_nfT _ _ EvB) (EvT_nfT _ _ EvB')) as (Hs1 & _).
   destruct (PkgF_basic DT _ _ _ _ _ _ _ KBF) as (Hd2 & Hss2 & Hk2).
   (* the rests *)
   destruct (pkg_next_R DT D Sg n s0 D0 n1 S2 R1' Pk0 Hr1' Ar1' PsR1' AfR1' LdR1') as (e1 & e2 & e3 & e4 & e5 & e6).

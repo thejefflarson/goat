@@ -1074,7 +1074,9 @@ with unify_rD (f : nat) (D : denv) (R1 R2 : row) (n : nat) {struct f}
                   match unify_tD f' D0 (apT s0 P) P' n1 with
                   | None => None
                   | Some (sp, D1, n2) =>
-                      match unify_tD f' D1 (apT sp (apT s0 T)) (apT sp T') n2 with
+                      (* On normal forms, so that a presence atom inside an entry already settled
+                         absent is gone before the call (the checker drops such entries too). *)
+                      match unify_tD f' D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2 with
                       | None =>
                           match absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
                                   (apR sp (apR s0 R1')) (apR sp R2') with

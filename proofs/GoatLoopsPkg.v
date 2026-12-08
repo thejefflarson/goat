@@ -71,6 +71,9 @@ Proof.
     + cbn [rok]. refine (conj _ (conj (IHT H1) (IHR H2))). destruct P; exact H0.
 Qed.
 
+Lemma Pos_nfT : forall PA D T, Pos PA T -> Pos PA (nfT D T).
+Proof. intros PA D T H. exact (proj1 (tok_nf _ _ _ D) T H). Qed.
+
 Lemma Pos_nf : forall PA D R, PosR PA R -> PosR PA (nfR D R).
 Proof. intros PA D R H. exact (proj2 (tok_nf _ _ _ D) R H). Qed.
 

@@ -1566,7 +1566,7 @@ Lemma unify_rD_rw : forall f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 
   row_head R1 = Some (l, P, T, R1') -> is_abs P = false -> (forall r, R1 <> row_Var r) -> (forall s, R2 <> row_Var s) ->
   rewrite_rowD l (side_av R1) D R1' R2 n = Some (P', T', R2', s0, D0, n1) ->
   unify_tD f D0 (apT s0 P) P' n1 = Some (sp, D1, n2) ->
-  unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3) ->
+  unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2 = Some (s1, D2, n3) ->
   unify_rD f D2 (nfR D2 (apR s1 (apR sp (apR s0 R1')))) (nfR D2 (apR s1 (apR sp R2'))) n3 = Some (s2, D3, n4) ->
   unify_rD (S f) D R1 R2 n = Some (scomp s2 (scomp s1 (scomp sp s0)), D3, n4).
 Proof.
@@ -1650,7 +1650,11 @@ Proof.
     { eapply Stable_mono; [ | exact EC ]. intros f [Hu1 Hu2].
       rewrite (proj2 (ps_nf D2 S4) _ G1 G3), (proj2 (ps_nf D2 S4) _ G1' G3').
       rewrite (drop_abs_ps S4 _ G1 G3), (drop_abs_ps S4 _ G1' G3'). exact (conj Hu1 Hu2). }
-    eapply Stable_mono; [ | exact (Stable_below _ (Stable_and _ _ EA (Stable_and _ _ EB EC'))) ].
+    assert (EB' : Stable (fun f => unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2 = Some (s1, D2, n3) /\
+                                  unify_t f D1 (apT sp (apT s0 T)) (apT sp T') n2 = Some (s1, D2, n3))).
+    { eapply Stable_mono; [ | exact EB ]. intros f [Hu1 Hu2].
+      rewrite (proj1 (ps_nf D1 S3) _ C1 C3), (proj1 (ps_nf D1 S3) _ C1' C3'). exact (conj Hu1 Hu2). }
+    eapply Stable_mono; [ | exact (Stable_below _ (Stable_and _ _ EA (Stable_and _ _ EB' EC'))) ].
     intros [|f] Hf; [ contradiction | ].
     destruct Hf as ((Ha1 & Ha2) & (Hb1 & Hb2) & (Hc1 & Hc2)). split.
     + exact (unify_rD_rw f D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 s2 D3 n4

@@ -1203,6 +1203,15 @@ Lemma lift_reqD : forall D n s D' n' R R', Good D n s D' n' -> reqD D R R' ->
   reqD D' (apR s R) (apR s R').
 Proof. intros D n s D' n' R R' G H. exact (reqD_ap D D' (sT s) (sR s) R R' (Good_rkres _ _ _ _ _ G) H). Qed.
 
+Lemma teq_via_nfD : forall D D' s T T', rkres D D' (sR s) ->
+  teqD D' (apT s (nfT D T)) (apT s (nfT D T')) -> teqD D' (apT s T) (apT s T').
+Proof.
+  intros D D' s T T' Hk H.
+  eapply teqD_trans; [ exact (proj1 (teqD_ap_nf_mut D D' (sT s) (sR s) Hk) T) | ].
+  eapply teqD_trans; [ exact H | ].
+  apply teqD_sym. exact (proj1 (teqD_ap_nf_mut D D' (sT s) (sR s) Hk) T').
+Qed.
+
 Lemma req_via_nfD : forall D D' s R R', rkres D D' (sR s) ->
   reqD D' (apR s (nfR D R)) (apR s (nfR D R')) -> reqD D' (apR s R) (apR s R').
 Proof.
@@ -1746,7 +1755,7 @@ Proof.
                match unify_tD f D0 (apT s0 P) P' n1 with
                | None => None
                | Some (sp, D1, n2) =>
-                   match unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2 with
+                   match unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2 with
                    | None =>
                        match absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
                                (apR sp (apR s0 R1')) (apR sp R2') with
@@ -1827,7 +1836,7 @@ Proof.
             exact (reqD_drop_abs _ _ _ _ (rlacksD_ap _ _ (sT s2) (sR s2) l _ (Good_rkres _ _ _ _ _ G2)
                      (rlacksD_bool_sub _ _ _ _ Hlk))) ].
       destruct (unify_tD f D0 (apT s0 P) P' n1) as [[[sp D1] n2]|] eqn:Eu0; [|discriminate].
-      destruct (unify_tD f D1 (apT sp (apT s0 T)) (apT sp T') n2) as [[[s1 D2] n3]|] eqn:Eu1.
+      destruct (unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2) as [[[s1 D2] n3]|] eqn:Eu1.
       2: { destruct (absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T')
                        (apR sp (apR s0 R1'')) (apR sp R2'')) as [[ps D1']|] eqn:Eac; [ | discriminate Hg ].
            destruct (unify_rD f D1' (nfR D1' (apR (bool_sub ps) (apR sp (apR s0 R1''))))
@@ -1872,9 +1881,10 @@ Proof.
       destruct (IHt _ _ _ _ _ _ _ Eu0 (Good_DOk _ _ _ _ _ G0) (EvT_ap s0 P Hs0 HP) HP') as (Hsp & Htp & Hgp).
       pose proof (GoodU_Good _ _ _ _ _ (Good_DOk _ _ _ _ _ G0) Hgp) as Gp.
       destruct (IHt _ _ _ _ _ _ _ Eu1 (Good_DOk _ _ _ _ _ Gp)
-                  (EvT_ap sp _ Hsp (EvT_ap s0 T Hs0 HT)) (EvT_ap sp T' Hsp HT'))
-        as (Hs1 & Ht1 & Hg1').
+                  (EvT_nfT _ _ (EvT_ap sp _ Hsp (EvT_ap s0 T Hs0 HT))) (EvT_nfT _ _ (EvT_ap sp T' Hsp HT')))
+        as (Hs1 & Ht1n & Hg1').
       pose proof (GoodU_Good _ _ _ _ _ (Good_DOk _ _ _ _ _ Gp) Hg1') as G1.
+      pose proof (teq_via_nfD _ _ _ _ _ (Good_rkres _ _ _ _ _ G1) Ht1n) as Ht1.
       destruct (IHr _ _ _ _ _ _ _ Eu2 (Good_DOk _ _ _ _ _ G1)
                   (EvR_nfR _ _ (EvR_ap s1 _ Hs1 (EvR_ap sp _ Hsp (EvR_ap s0 R1'' Hs0 HR1'))))
                   (EvR_nfR _ _ (EvR_ap s1 _ Hs1 (EvR_ap sp _ Hsp HR2')))) as (Hs2 & Hr2' & Hg2').
