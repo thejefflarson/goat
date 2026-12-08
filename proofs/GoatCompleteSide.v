@@ -190,7 +190,7 @@ Lemma unify_rD_maybe_step : forall f D l P T R l' P' T' R' n, is_abs P = false -
       match unify_tD f D0 (apT s0 P) P2 n1 with
       | None => None
       | Some (sp, D1, n2) =>
-          match unify_tD f D1 (apT sp (apT s0 T)) (apT sp T2) n2 with
+          match unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T2)) n2 with
           | None =>
               match absent_clash D1 n2 l (apT sp (apT s0 P)) (apT sp (apT s0 T)) (apT sp T2)
                       (apR sp (apR s0 R)) (apR sp R2') with
@@ -264,7 +264,7 @@ Proof.
   cbn [finer_b d_any dsort] in H. cbn iota beta in H.
   cbn [apT ap_typ] in H.
   rewrite (sbT_ne p (typ_Var q) a Hap), (sbT_ne p (typ_Var q) b Hbp) in H.
-  cbn iota beta in H.
+  cbn [nfT] in H. cbn iota beta in H.
   destruct (Atom.eq_dec a b) as [ | _ ]; [ congruence | ].
   cbn [finer_b d_any dsort] in H. cbn iota beta in H.
   cbn [apR ap_row nfR] in H. cbn [unify_rD] in H. cbn iota beta in H.

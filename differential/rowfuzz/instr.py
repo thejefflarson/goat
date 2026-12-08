@@ -173,11 +173,24 @@ def undo_fresh_lack(s):
     # before the partner rest's lack: rewrite_rowD returns rewrite_row's environment
     return must_replace(s, "(** val rewrite_rowD :", "let lack_rest d _ _ _ _ = d\n\n(** val rewrite_rowD :")
 
+FIELD_NF = "unify_tD f' d1 (nfT d1 (apT sp (apT s0 t0))) (nfT d1 (apT sp t')) n2"
+FIELD_RAW = "unify_tD f' d1 (apT sp (apT s0 t0)) (apT sp t') n2"
+
+def field_view(s, nf):
+    # what the fuzzer's FsPresOut check reads as the field call's inputs
+    return s + "\nlet fs_field_view d t = " + ("nfT d t" if nf else "ignore d; t") + "\n"
+
+def mutant_fcd(s):
+    # before 7.8co: the field call of unify_rD gets the fields as they stand
+    return field_view(must_replace(s, FIELD_NF, FIELD_RAW, count=2), False)
+
 # The older fixes are undone on a W that also lacks the newer one, as it was then: with
 # the partner rest's lack recorded, their pinned examples unify without them.
-base = instrument(src)
+inst = instrument(src)
+base = field_view(inst, True)
 variants = {"cur": base, "m_cc": undo_fresh_lack(mutant_cc(base)), "m_cd": undo_fresh_lack(mutant_cd(base)),
-            "m_ce": undo_fresh_lack(mutant_ce(base)), "m_fl": undo_fresh_lack(base), "m_dv": mutant_dv(base)}
+            "m_ce": undo_fresh_lack(mutant_ce(base)), "m_fl": undo_fresh_lack(base), "m_dv": mutant_dv(base),
+            "m_fcd": mutant_fcd(inst)}
 for name, text in variants.items():
     os.makedirs(os.path.join(out, name), exist_ok=True)
     open(os.path.join(out, name, "goat_infer.ml"), "w").write(text)

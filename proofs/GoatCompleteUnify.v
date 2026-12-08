@@ -500,8 +500,9 @@ Proof.
       { apply Res_comp; [ apply Res_comp; [ apply Res_comp; apply Res_sid | exact Hr1 ] | exact Hr2 ]. }
       assert (E0 : Stable (fun f => unify_tD f D (apT sid typ_Unit) typ_Unit n = Some (sid, D, n))).
       { exists 1. intros [|f] Hf; [ lia | ]. rewrite apT_id. reflexivity. }
-      assert (E1' : Stable (fun f => unify_tD f D (apT sid (apT sid T)) (apT sid T') n = Some (s1, D, n))).
-      { eapply Stable_mono; [ | exact E1 ]. intros f Hf. rewrite !apT_id. exact Hf. }
+      assert (E1' : Stable (fun f => unify_tD f D (nfT D (apT sid (apT sid T))) (nfT D (apT sid T')) n = Some (s1, D, n))).
+      { eapply Stable_mono; [ | exact E1 ]. intros f Hf. rewrite !apT_id.
+        rewrite (proj1 (nf_cp b D) _ CT), (proj1 (nf_cp b D) _ CT'). exact Hf. }
       assert (E3' : Stable (fun f => unify_rD f D (nfR D (apR s1 (apR sid (apR sid R1'))))
                                        (nfR D (apR s1 (apR sid (rm_l l R2)))) n = Some (s2, D, n))).
       { eapply Stable_mono; [ | exact E3 ]. intros f Hf. rewrite !apR_id.
