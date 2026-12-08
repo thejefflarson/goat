@@ -101,12 +101,14 @@ End Rechoose.
 
 (* The set form (stage 7.8ca): [AO] is a finite set of atoms (type, presence and row atoms
    alike), each occurring in [T] only below an entry the derivation reads absent and whose
-   rest lacks the label.  [ReAgree AO Sg Sg'] says [Sg'] differs from [Sg] at most on [AO].
+   rest lacks the label.  [ReAgree AO Sg Sg'] says [Sg'] differs from [Sg] at most at the
+   type atoms of [AO].  A re-choice never moves a row atom, so [AoR] asks nothing of a row
+   variable: otherwise every old atom left alone by a step would have to miss the later set.
    [AO] is a finite set rather than a predicate so that a re-choice can be defined by cases
    on membership without classical logic. *)
 
 Definition ReAgree (AO : atoms) (Sg Sg' : sub) : Prop :=
-  (forall x, x `notin` AO -> sT Sg' x = sT Sg x) /\ (forall q, q `notin` AO -> sR Sg' q = sR Sg q).
+  (forall x, x `notin` AO -> sT Sg' x = sT Sg x) /\ (forall q, sR Sg' q = sR Sg q).
 
 Lemma ReAgree_refl : forall AO Sg, ReAgree AO Sg Sg.
 Proof. intros AO Sg. split; reflexivity. Qed.
@@ -118,14 +120,14 @@ Lemma ReAgree_trans : forall AO Sg S1 S2, ReAgree AO Sg S1 -> ReAgree AO S1 S2 -
 Proof.
   intros AO Sg S1 S2 [Ht1 Hr1] [Ht2 Hr2]. split.
   - intros x Hx. rewrite (Ht2 x Hx). exact (Ht1 x Hx).
-  - intros q Hq. rewrite (Hr2 q Hq). exact (Hr1 q Hq).
+  - intros q. rewrite (Hr2 q). exact (Hr1 q).
 Qed.
 
 Lemma ReAgree_mono : forall AO AO' Sg Sg', AO [<=] AO' -> ReAgree AO Sg Sg' -> ReAgree AO' Sg Sg'.
 Proof.
   intros AO AO' Sg Sg' Hs [Ht Hr]. split.
   - intros x Hx. apply Ht. intros C. exact (Hx (Hs x C)).
-  - intros q Hq. apply Hr. intros C. exact (Hq (Hs q C)).
+  - exact Hr.
 Qed.
 
 Section Ao.
@@ -146,7 +148,7 @@ Fixpoint Ao (T : typ) {struct T} : Prop :=
 with AoR (R : row) {struct R} : Prop :=
   match R with
   | row_Empty => True
-  | row_Var q => q `notin` AO
+  | row_Var _ => True
   | row_Ext _ T R' => Ao T /\ AoR R'
   | row_Maybe l P T R' =>
       Ao P /\ ((is_abs (apT Sg P) = true /\ rlacksD DT l (apR Sg R') = true) \/ Ao T) /\ AoR R'
@@ -159,7 +161,7 @@ Lemma ao_same : forall T, AoL T -> apT Sg' T = apT Sg T.
 Proof.
   intros T H. unfold apT. apply ap_typ_ext.
   - intros x Hx. apply (proj1 Hre). intros C. exact (proj1 (H x C) Hx).
-  - intros q Hq. apply (proj2 Hre). intros C. exact (proj2 (H q C) Hq).
+  - intros q _. apply (proj2 Hre).
 Qed.
 
 Lemma ao_teqD :
@@ -178,7 +180,7 @@ Proof.
   - intros w A IH H. change (teqD DT (typ_Grp w (apT Sg A)) (typ_Grp w (apT Sg' A))).
     exact (teqD_Grp _ _ _ _ (IH H)).
   - intros _. apply reqD_refl.
-  - intros q H. change (reqD DT (sR Sg q) (sR Sg' q)). rewrite (proj2 Hre q H). apply reqD_refl.
+  - intros q _. change (reqD DT (sR Sg q) (sR Sg' q)). rewrite (proj2 Hre q). apply reqD_refl.
   - intros l T IHT R IHR [HT HR]. rewrite !apR_Ext. exact (reqD_ext _ _ _ _ _ _ (IHT HT) (IHR HR)).
   - intros l P IHP T IHT R IHR [HP [Hc HR]]. rewrite !apR_Maybe.
     pose proof (IHP HP) as EP.
@@ -212,7 +214,7 @@ Proof.
   - intros R IH H. exact (IH H).
   - intros w A IH H. exact (IH H).
   - intros _. exact I.
-  - intros q H C. exact (H (Hs q C)).
+  - intros q _. exact I.
   - intros l T IHT R IHR [HT HR]. exact (conj (IHT HT) (IHR HR)).
   - intros l P IHP T IHT R IHR [HP [Hc HR]]. refine (conj (IHP HP) (conj _ (IHR HR))).
     destruct Hc as [Hc|HT]; [ left; exact Hc | right; exact (IHT HT) ].
