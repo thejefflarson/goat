@@ -105,9 +105,10 @@ Qed.
 (* The step that rewrites the second row to present the label of an absent front, with
    the rows equal up to [reqD]: [S2] reads the rewritten entry as the front's, or both
    are absent; the rests are [reqD]. *)
-Lemma pkg_rewriteAD : forall (D : denv) Sg R1 R2 l P T R1' n,
+Lemma pkg_rewriteAD_of : forall (D : denv) Sg R1 R2 l P T R1' n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Bool ->
-  reqD DT (apR Sg R1) (apR Sg R2) -> prf R2 -> atR n R2 -> psAr Sg R2 -> SideOk Sg R1 R2 ->
+  reqD DT (apR Sg R1) (apR Sg R2) -> prf R2 -> atR n R2 -> psAr Sg R2 ->
+  rewrite_row l (side_av R1) D R2 n <> None ->
   sat DT k_Eq (apT Sg T) ->
   exists P' T' R2' s0 D0 n1 S2,
     rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) /\ PkgD DT Sg n s0 D0 n1 S2 /\
@@ -116,14 +117,7 @@ Lemma pkg_rewriteAD : forall (D : denv) Sg R1 R2 l P T R1' n,
     prf R2' /\ atR n1 R2' /\ psAr S2 R2' /\ reqD DT (apR S2 R2') (apR Sg R1') /\
     DsrtA D0 S2 /\ (raw l R2 = nil -> apT S2 T' = apT Sg T).
 Proof.
-  intros D Sg R1 R2 l P T R1' n Hd Ht Hk Hh HP Hreq HR AR PR HS HsatT.
-  assert (Hnn : rewrite_row l (side_av R1) D R2 n <> None).
-  { apply rewrite_row_total. intros Hnil r Hr. unfold side_av.
-    destruct (row_tail R1) as [q|] eqn:Hq.
-    - destruct (Atom.eq_dec q r) as [->|Hne].
-      + exfalso. exact (HS l P T R1' Hh HP Hnil r Hq Hr).
-      + apply AtomSetFacts.not_mem_iff. intros Hin. apply Hne. fsetdec.
-    - apply AtomSetFacts.not_mem_iff. intros Hin. fsetdec. }
+  intros D Sg R1 R2 l P T R1' n Hd Ht Hk Hh HP Hreq HR AR PR Hnn HsatT.
   destruct (rewrite_row l (side_av R1) D R2 n) as [[[[[[P' T'] R2'] s0] D0] n1] | ] eqn:E;
     [ | contradiction ].
   assert (Hfront : reqD DT (apR Sg R2) (row_Maybe l typ_Bool (apT Sg T) (apR Sg R1'))).
@@ -189,6 +183,27 @@ Proof.
     as (F1 & F2 & F3 & F4 & F5 & F6 & F7 & F8).
   exists P', T', R2', s0, D0, n1, S2.
   exact (conj eq_refl (conj Hpk (conj Hc (conj F1 (conj F2 (conj F3 (conj F4 (conj F5 (conj F6 (conj F7 (conj F8 (conj Hr (conj Ht0 HTr))))))))))))).
+Qed.
+
+Lemma pkg_rewriteAD : forall (D : denv) Sg R1 R2 l P T R1' n,
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Bool ->
+  reqD DT (apR Sg R1) (apR Sg R2) -> prf R2 -> atR n R2 -> psAr Sg R2 -> SideOk Sg R1 R2 ->
+  sat DT k_Eq (apT Sg T) ->
+  exists P' T' R2' s0 D0 n1 S2,
+    rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) /\ PkgD DT Sg n s0 D0 n1 S2 /\
+    ((teq (apT S2 P') typ_Bool /\ teqD DT (apT S2 T') (apT Sg T)) \/ is_abs (apT S2 P') = true) /\
+    pf P' /\ atT n1 P' /\ pf T' /\ atT n1 T' /\ psA S2 T' /\
+    prf R2' /\ atR n1 R2' /\ psAr S2 R2' /\ reqD DT (apR S2 R2') (apR Sg R1') /\
+    DsrtA D0 S2 /\ (raw l R2 = nil -> apT S2 T' = apT Sg T).
+Proof.
+  intros D Sg R1 R2 l P T R1' n Hd Ht Hk Hh HP Hreq HR AR PR HS HsatT.
+  apply (pkg_rewriteAD_of D Sg R1 R2 l P T R1' n Hd Ht Hk Hh HP Hreq HR AR PR); [ | exact HsatT ].
+  apply rewrite_row_total. intros Hnil r Hr. unfold side_av.
+  destruct (row_tail R1) as [q|] eqn:Hq.
+  - destruct (Atom.eq_dec q r) as [->|Hne].
+    + exfalso. exact (HS l P T R1' Hh HP Hnil r Hq Hr).
+    + apply AtomSetFacts.not_mem_iff. intros Hin. apply Hne. fsetdec.
+  - apply AtomSetFacts.not_mem_iff. intros Hin. fsetdec.
 Qed.
 
 End Sorted.

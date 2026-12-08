@@ -210,6 +210,7 @@ GoatCompleteArm2E.v
 GoatCompleteAcE.v
 GoatCompleteVarLeaf.v
 GoatCompleteFsE.v
+GoatCompleteFsB.v
 GoatCompleteAfE.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
