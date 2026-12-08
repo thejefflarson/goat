@@ -39,6 +39,7 @@ Require Import Stdlib.micromega.Lia.
 Import ListNotations.
 
 Require Import Goat.GoatCompleteBindA.
+Require Import Goat.GoatRowNf.
 Require Import Goat.GoatCompleteRewriteD.
 Require Import Goat.GoatCompletePkgD.
 
@@ -112,7 +113,8 @@ Lemma pkg_rewriteAD : forall (D : denv) Sg R1 R2 l P T R1' n,
     rewrite_row l (side_av R1) D R2 n = Some (P', T', R2', s0, D0, n1) /\ PkgD DT Sg n s0 D0 n1 S2 /\
     ((teq (apT S2 P') typ_Bool /\ teqD DT (apT S2 T') (apT Sg T)) \/ is_abs (apT S2 P') = true) /\
     pf P' /\ atT n1 P' /\ pf T' /\ atT n1 T' /\ psA S2 T' /\
-    prf R2' /\ atR n1 R2' /\ psAr S2 R2' /\ reqD DT (apR S2 R2') (apR Sg R1').
+    prf R2' /\ atR n1 R2' /\ psAr S2 R2' /\ reqD DT (apR S2 R2') (apR Sg R1') /\
+    DsrtA D0 S2 /\ (raw l R2 = nil -> apT S2 T' = apT Sg T).
 Proof.
   intros D Sg R1 R2 l P T R1' n Hd Ht Hk Hh HP Hreq HR AR PR HS HsatT.
   assert (Hnn : rewrite_row l (side_av R1) D R2 n <> None).
@@ -138,7 +140,7 @@ Proof.
     by (intros E0 F0 HB; exact (Bnd_apT E0 F0 Sg T HB)).
   destruct (rewrite_row_frontAD l (side_av R1) R2 D n DT Sg (apT Sg T) (apR Sg R1') Hd Hk (proj1 AR) (proj2 AR)
               Hfront HF HT0 HR P' T' R2' s0 D0 n1 E)
-    as (S2 & HK2 & Hn & Hd2 & Hf1 & Hf2 & Hr & Hc & HCov).
+    as (S2 & HK2 & Hn & Hd2 & Hf1 & Hf2 & Hr & Hc & HCov & HTr).
   destruct (rw_shapeA DT l (side_av R1) R2 D n P' T' R2' s0 D0 n1 (proj1 Ht) E) as (_ & Hrow0 & Hnum & Hsh).
   assert (Hsx : forall x, sT s0 x = typ_Var x).
   { intros x. destruct Hsh as [-> | [(r & _ & _ & _ & _ & ->) | (r & _ & _ & _ & _ & ->)]]; reflexivity. }
@@ -186,7 +188,7 @@ Proof.
   destruct (rw_factsD l (side_av R1) Sg S2 s0 D0 n n1 Hpk R2 D P' T' R2' (proj1 Ht) E HR AR PR)
     as (F1 & F2 & F3 & F4 & F5 & F6 & F7 & F8).
   exists P', T', R2', s0, D0, n1, S2.
-  exact (conj eq_refl (conj Hpk (conj Hc (conj F1 (conj F2 (conj F3 (conj F4 (conj F5 (conj F6 (conj F7 (conj F8 Hr))))))))))).
+  exact (conj eq_refl (conj Hpk (conj Hc (conj F1 (conj F2 (conj F3 (conj F4 (conj F5 (conj F6 (conj F7 (conj F8 (conj Hr (conj Ht0 HTr))))))))))))).
 Qed.
 
 End Sorted.
