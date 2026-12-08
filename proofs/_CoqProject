@@ -212,6 +212,7 @@ GoatCompleteVarLeaf.v
 GoatCompleteFsE.v
 GoatCompleteFsB.v
 GoatCompleteClash.v
+GoatCompleteURFS.v
 GoatCompleteAfE.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v

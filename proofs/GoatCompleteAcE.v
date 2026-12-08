@@ -168,6 +168,13 @@ Proof.
     unfold apT in E; cbn [ap_typ] in E; try discriminate E; reflexivity.
 Qed.
 
+(* So the normal form keeps it. *)
+Lemma nfT_img_scalar : forall DT D S F V, teqD DT (apT S F) V -> scalar_of V -> nfT D F = F.
+Proof.
+  intros DT D S F V H Hv. destruct (img_scalar DT S F V H Hv) as [-> | (a & ->)]; [ | reflexivity ].
+  destruct Hv as [->|[->|[->|[->| ->]]]]; reflexivity.
+Qed.
+
 Lemma occT_scalar : forall a X, scalar_of X -> occT a X = false.
 Proof.
   intros a X Hx. unfold scalar_of in Hx.
@@ -938,10 +945,9 @@ Qed.
 
 (* The dispatch of a failed field call after a rewrite that found the label, with the
    front and the found entry both read absent and the found entry's presence a variable.
-   [Sg'], [V1] and [V2] are what the carried invariant (H4) supplies: one re-choice that
-   reads each field as the value its held triple holds.  [Hre] is the field-succeeds
-   route at that re-choice ([UTF] at [Sg'], owed with (H4)).  When the values agree, the
-   field call succeeds, against [HF]; when they clash at a scalar head, [absent_clash]
+   [V1] and [V2] are scalars of different heads that the fields read as under some [Sg']
+   (the presence call's extension, at the arm), so each field is that scalar or a variable,
+   which the normal form keeps; the failed call is then a [clash], and [absent_clash]
    decides the presence absent.  The presence call runs after the lack [rewrite_rowD]
    records on [R2']. *)
 Lemma ac_dispatch : forall (D : denv) Sg l p T R1' R2 n q T' R2' f sp D1 n2 S3 f' Sg' V1 V2,
@@ -950,14 +956,12 @@ Lemma ac_dispatch : forall (D : denv) Sg l p T R1' R2 n q T' R2' f sp D1 n2 S3 f
   unify_tD f (lack_tail D n l R2') (typ_Var p) (typ_Var q) n = Some (sp, D1, n2) ->
   PkgF DT (lack_tail D n l R2') Sg n sp D1 n2 S3 ->
   ldR D Sg (row_Maybe l (typ_Var p) T R1') -> ldR D Sg R2 ->
-  teqD DT (apT Sg' (apT sp T)) V1 -> teqD DT (apT Sg' (apT sp T')) V2 ->
-  (teqD DT V1 V2 \/ head_clash V1 V2) ->
-  (teqD DT (apT Sg' (apT sp T)) (apT Sg' (apT sp T')) -> unify_tD (S f') D1 (apT sp T) (apT sp T') n2 <> None) ->
-  unify_tD (S f') D1 (apT sp T) (apT sp T') n2 = None ->
+  teqD DT (apT Sg' (apT sp T)) V1 -> teqD DT (apT Sg' (apT sp T')) V2 -> head_clash V1 V2 ->
+  unify_tD (S f') D1 (nfT D1 (apT sp T)) (nfT D1 (apT sp T')) n2 = None ->
   exists p' D1', absent_clash D1 n2 l (apT sp (apT sid (typ_Var p))) (apT sp (apT sid T)) (apT sp T')
                (apR sp (apR sid R1')) (apR sp R2') = Some (p' :: nil, D1').
 Proof.
-  intros D Sg l p T R1' R2 n q T' R2' f sp D1 n2 S3 f' Sg' V1 V2 Op HPb HqB Hraw Er EP KA LR1 LR2 H4a H4b Hco Hre HF.
+  intros D Sg l p T R1' R2 n q T' R2' f sp D1 n2 S3 f' Sg' V1 V2 Op HPb HqB Hraw Er EP KA LR1 LR2 H4a H4b Hco HF.
   remember (lack_tail D n l R2') as D0 eqn:ED0.
   pose proof (unify_vv _ _ _ _ _ _ _ _ EP) as ED1. subst D1.
   rewrite !apT_id, !apR_id.
@@ -979,9 +983,9 @@ Proof.
   change (apT sp (typ_Var p)) with (sT sp p). rewrite Ep.
   rewrite Ep in Hp3. pose proof (teqD_Bool_inv _ _ Hp3) as HS3. change (sT S3 p' = typ_Bool) in HS3.
   assert (Hcl : clash D0 (apT sp T) (apT sp T') = true).
-  { destruct Hco as [Heq|Hsc].
-    - exfalso. apply (Hre (teqD_trans _ _ _ _ H4a (teqD_trans _ _ _ _ Heq (teqD_sym _ _ _ H4b)))). exact HF.
-    - exact (clash_of_head_clash DT f' D0 Sg' _ _ V1 V2 n2 H4a H4b Hsc HF). }
+  { destruct (head_clash_scalars V1 V2 Hco) as (Hv1 & Hv2 & _).
+    rewrite (nfT_img_scalar DT D0 Sg' _ V1 H4a Hv1), (nfT_img_scalar DT D0 Sg' _ V2 H4b Hv2) in HF.
+    exact (clash_of_head_clash DT f' D0 Sg' _ _ V1 V2 n2 H4a H4b Hco HF). }
   assert (Hsat : sat_b D0 (D0 p') typ_Bool = true).
   { apply sat_b_iff. pose proof (proj1 Hk3 p') as H. rewrite HS3 in H. exact H. }
   assert (Habp : is_abs (apT Sg (typ_Var p)) = true) by (change (is_abs (sT Sg p) = true); rewrite HPb; reflexivity).
