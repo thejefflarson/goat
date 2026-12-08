@@ -17,6 +17,7 @@
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
 Require Import Goat.GoatRows.
+Require Import Goat.GoatRowNf.
 Require Import Goat.GoatDefs.
 Require Import Goat.GoatConv.
 Require Import Goat.GoatInfer.
@@ -73,16 +74,17 @@ Proof.
       cbn [ftv_row frv_row] in H1, H2; split; fsetdec.
 Qed.
 
-(* A step whose images of the atoms outside [AO] avoid [AO] keeps [Ao]: an atom of [AO]
-   sits only in fields read absent, and the step keeps those entries read absent. *)
-Lemma Ao_ap : forall DT AO Sg n s D' n' S2, PkgD DT Sg n s D' n' S2 ->
-  (forall y, y `notin` AO -> AoL AO (sT s y)) ->
-  (forall q x, x `in` AO -> x `notin` ftv_row (sR s q) /\ x `notin` frv_row (sR s q)) ->
-  (forall T, pf T -> atT n T -> Ao DT AO Sg T -> Ao DT AO S2 (apT s T)) /\
-  (forall R, prf R -> atR n R -> AoR DT AO Sg R -> AoR DT AO S2 (apR s R)).
+(* A step whose images of the old atoms outside [AO] avoid [AO'] carries [Ao] at [AO] to [Ao]
+   at [AO']: an atom of [AO] sits only in fields read absent, and the step keeps those entries
+   read absent.  [AO'] may be smaller than [AO] when the step moves atoms of [AO]. *)
+Lemma Ao_ap : forall DT AO AO' Sg n s D' n' S2, PkgD DT Sg n s D' n' S2 ->
+  (forall y, old n y -> y `notin` AO -> AoL AO' (sT s y)) ->
+  (forall q, old n q -> AoR DT AO' S2 (sR s q)) ->
+  (forall T, pf T -> atT n T -> Ao DT AO Sg T -> Ao DT AO' S2 (apT s T)) /\
+  (forall R, prf R -> atR n R -> AoR DT AO Sg R -> AoR DT AO' S2 (apR s R)).
 Proof.
-  intros DT AO Sg n s D' n' S2 Pk Hy Hq.
-  assert (Lf : forall T, AoL AO T -> Ao DT AO S2 T) by (intros T H; exact (proj1 (Ao_disj DT AO S2) T H)).
+  intros DT AO AO' Sg n s D' n' S2 Pk Hy Hq.
+  assert (Lf : forall T, AoL AO' T -> Ao DT AO' S2 T) by (intros T H; exact (proj1 (Ao_disj DT AO' S2) T H)).
   assert (At : forall A B, ftv_typ A [<=] ftv_typ B -> frv_typ A [<=] frv_typ B -> atT n B -> atT n A).
   { intros A B Hf Hr [A1 A2]. split; intros z Hz; [ apply A1; apply Hf | apply A2; apply Hr ]; exact Hz. }
   assert (AtR : forall A B, ftv_row A [<=] ftv_row B -> frv_row A [<=] frv_row B -> atR n B -> atR n A).
@@ -90,32 +92,105 @@ Proof.
   assert (AtTR : forall A B, ftv_typ A [<=] ftv_row B -> frv_typ A [<=] frv_row B -> atR n B -> atT n A).
   { intros A B Hf Hr [A1 A2]. split; intros z Hz; [ apply A1; apply Hf | apply A2; apply Hr ]; exact Hz. }
   apply typ_row_mutind; cbn [Ao AoR pf prf].
-  1-5: intros _ _ H; exact H.
+  1-5: intros _ _ _; apply Lf; intros z _; split; cbn; fsetdec.
   - intros A IHA B IHB [PA PB] Ha [HA HB].
-    change (Ao DT AO S2 (apT s A) /\ Ao DT AO S2 (apT s B)).
+    change (Ao DT AO' S2 (apT s A) /\ Ao DT AO' S2 (apT s B)).
     split; [ apply IHA | apply IHB ]; try assumption; (eapply At; [ | | exact Ha ]); cbn [ftv_typ frv_typ]; fsetdec.
   - intros R IH HP Ha H. exact (IH HP Ha H).
-  - intros x _ _ H. apply Lf. apply Hy. intros C. destruct (H x C) as [C1 _]. cbn [ftv_typ] in C1. fsetdec.
+  - intros x _ Ha H. apply Lf. apply Hy; [ apply (proj1 Ha); cbn [ftv_typ]; fsetdec | ].
+    intros C. destruct (H x C) as [C1 _]. cbn [ftv_typ] in C1. fsetdec.
   - intros i C _ _. contradiction.
   - intros B _ C _ _. contradiction.
   - intros w A IH [HP _] Ha H. exact (IH HP Ha H).
   - intros _ _ _. exact I.
-  - intros q _ _ _. exact (proj2 (Ao_disj DT AO S2) _ (fun x Hx => Hq q x Hx)).
+  - intros q _ Ha _. apply Hq. apply (proj2 Ha). cbn [frv_row]. fsetdec.
   - intros l T IHT R IHR [PT PR] Ha [HT HR].
-    change (Ao DT AO S2 (apT s T) /\ AoR DT AO S2 (apR s R)).
+    change (Ao DT AO' S2 (apT s T) /\ AoR DT AO' S2 (apR s R)).
     split; [ apply IHT | apply IHR ]; try assumption;
       [ eapply AtTR; [ | | exact Ha ] | eapply AtR; [ | | exact Ha ] ]; cbn [ftv_row frv_row]; fsetdec.
   - intros l P IHP T IHT R IHR (PP & PT & PR) Ha (HP & Hc & HR).
     assert (AP : atT n P) by (eapply AtTR; [ | | exact Ha ]; cbn [ftv_row frv_row]; fsetdec).
     assert (AT : atT n T) by (eapply AtTR; [ | | exact Ha ]; cbn [ftv_row frv_row]; fsetdec).
     assert (AR : atR n R) by (eapply AtR; [ | | exact Ha ]; cbn [ftv_row frv_row]; fsetdec).
-    change (Ao DT AO S2 (apT s P) /\
-      ((is_abs (apT S2 (apT s P)) = true /\ rlacksD DT l (apR S2 (apR s R)) = true) \/ Ao DT AO S2 (apT s T)) /\
-      AoR DT AO S2 (apR s R)).
+    change (Ao DT AO' S2 (apT s P) /\
+      ((is_abs (apT S2 (apT s P)) = true /\ rlacksD DT l (apR S2 (apR s R)) = true) \/ Ao DT AO' S2 (apT s T)) /\
+      AoR DT AO' S2 (apR s R)).
     refine (conj (IHP PP AP HP) (conj _ (IHR PR AR HR))).
     destruct Hc as [[Hab Hl]|HT]; [ left | right; exact (IHT PT AT HT) ].
     rewrite <- (teqD_is_abs _ _ _ (pkg_facD_T DT Sg n s D' n' S2 P Pk PP AP)).
     rewrite <- (reqD_rlacksD _ _ _ l (pkg_facD_R DT Sg n s D' n' S2 R Pk PR AR)). exact (conj Hab Hl).
+Qed.
+
+(* A re-choice on [AO] keeps [Ao] at [AO] where no atom of [AO] is a presence. *)
+Lemma Ao_re : forall DT AO S0 S1, ReAgree AO S0 S1 ->
+  (forall T, NoPres AO T -> pf T -> psA S0 T -> Ao DT AO S0 T -> Ao DT AO S1 T) /\
+  (forall R, NoPresR AO R -> prf R -> psAr S0 R -> AoR DT AO S0 R -> AoR DT AO S1 R).
+Proof.
+  intros DT AO S0 S1 Hre.
+  apply typ_row_mutind; cbn [NoPres NoPresR tok rok pf prf psA psAr Ao AoR]; try (intros; assumption).
+  - intros A IHA B IHB [OA OB] [FA FB] [PA PB] [HA HB]. exact (conj (IHA OA FA PA HA) (IHB OB FB PB HB)).
+  - intros R IH O F P H. exact (IH O F P H).
+  - intros w A IH O [F _] P H. exact (IH O F P H).
+  - intros l T IHT R IHR [OT OR] [FT FR] [PT PR] [HT HR]. exact (conj (IHT OT FT PT HT) (IHR OR FR PR HR)).
+  - intros l P _ T IHT R IHR (OP & OT & OR) (FP & FT & FR) (PP & PT & PR) (HP & Hc & HR).
+    refine (conj _ (conj _ (IHR OR FR PR HR))).
+    { destruct (presA_shape S0 P FP PP) as [->|[->|(v & -> & _)]]; exact HP. }
+    destruct Hc as [[Hab Hl]|HT]; [ left | right; exact (IHT OT FT PT HT) ].
+    split.
+    + assert (E : is_abs (apT S1 P) = is_abs (apT S0 P)).
+      { destruct P; try reflexivity. change (is_abs (sT S1 a) = is_abs (sT S0 a)). rewrite (proj1 Hre a OP).
+        reflexivity. }
+      rewrite E. exact Hab.
+    + rewrite <- (reqD_rlacksD _ _ _ l (proj2 (ao_teqD DT AO S0 S1 Hre) R HR)). exact Hl.
+Qed.
+
+Lemma is_abs_nf : forall D S P, is_abs (apT S (nfT D P)) = is_abs (apT S P).
+Proof. intros D S P. destruct P; reflexivity. Qed.
+
+(* The normal form drops only entries, and reads each rest's lacks alike. *)
+Lemma Ao_nf : forall DT AO (D : denv) S, rkres D DT (sR S) ->
+  (forall T, Ao DT AO S T -> Ao DT AO S (nfT D T)) /\ (forall R, AoR DT AO S R -> AoR DT AO S (nfR D R)).
+Proof.
+  intros DT AO D S Hr. apply typ_row_mutind; cbn [nfT nfR Ao AoR]; try (intros; assumption).
+  - intros A IHA B IHB [HA HB]. exact (conj (IHA HA) (IHB HB)).
+  - intros R IH H. exact (IH H).
+  - intros w A IH H. exact (IH H).
+  - intros l T IHT R IHR [HT HR]. exact (conj (IHT HT) (IHR HR)).
+  - intros l P IHP T IHT R IHR (HP & Hc & HR).
+    destruct (is_abs P && rlacksD D l (nfR D R)); [ exact (IHR HR) | ].
+    cbn [AoR]. refine (conj (IHP HP) (conj _ (IHR HR))).
+    destruct Hc as [[Hab Hl]|HT]; [ left | right; exact (IHT HT) ].
+    rewrite is_abs_nf, (reqD_rlacksD _ _ _ l (proj2 (nf_ap_teqD DT D S Hr) R)). exact (conj Hab Hl).
+Qed.
+
+(* A rewrite that finds its label removes one entry, which keeps [Ao] of the rest. *)
+Lemma Ao_rw : forall DT AO S l av D R n P' T' R' D0 n1,
+  rewrite_row l av D R n = Some (P', T', R', sid, D0, n1) -> raw l R <> nil -> AoR DT AO S R ->
+  AoR DT AO S R' /\ (forall l2, l2 <> l -> rlacksD DT l2 (apR S R) = true -> rlacksD DT l2 (apR S R') = true).
+Proof.
+  intros DT AO S l av D R. induction R as [ | r | l' T R IH | l' P T R IH ];
+    intros n P' T' R' D0 n1 E Hr HA; cbn [rewrite_row raw] in E, Hr.
+  - exfalso. exact (Hr eq_refl).
+  - exfalso. exact (Hr eq_refl).
+  - destruct HA as [HT HR]. destruct (Nat.eqb l l') eqn:Ell.
+    + apply Nat.eqb_eq in Ell. subst l'. inversion E; subst. refine (conj HR _).
+      intros l2 _ H. rewrite apR_Ext in H. cbn [rlacksD] in H. apply Bool.andb_true_iff in H as [_ H]. exact H.
+    + destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate E ].
+      inversion E; subst. destruct (IH _ _ _ _ _ _ E1 Hr HR) as [I1 I2].
+      rewrite apT_id. refine (conj (conj HT I1) _). intros l2 Hne H. rewrite apR_Ext in H |- *.
+      cbn [rlacksD] in H |- *. apply Bool.andb_true_iff in H as [H1 H2]. rewrite H1. exact (I2 l2 Hne H2).
+  - destruct HA as (HP & Hc & HR). destruct (Nat.eqb l l') eqn:Ell.
+    + apply Nat.eqb_eq in Ell. subst l'. inversion E; subst. refine (conj HR _).
+      intros l2 Hne H. rewrite apR_Maybe in H. cbn [rlacksD] in H.
+      destruct (Nat.eqb l2 l) eqn:E2; [ apply Nat.eqb_eq in E2; contradiction | exact H ].
+    + destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate E ].
+      inversion E; subst. destruct (IH _ _ _ _ _ _ E1 Hr HR) as [I1 I2].
+      assert (Hne : l' <> l) by (intros C; subst; rewrite Nat.eqb_refl in Ell; discriminate Ell).
+      rewrite !apT_id. refine (conj (conj HP (conj _ I1)) _).
+      * destruct Hc as [[Hab Hl]|HT]; [ left; exact (conj Hab (I2 l' Hne Hl)) | right; exact HT ].
+      * intros l2 Hne2 H. rewrite apR_Maybe in H |- *. cbn [rlacksD] in H |- *.
+        destruct (Nat.eqb l2 l'); [ apply Bool.andb_true_iff in H as [H1 H2]; rewrite H1; exact (I2 l2 Hne2 H2)
+                                 | exact (I2 l2 Hne2 H) ].
 Qed.
 
 (* [Pos] keeps every atom outside the presence set off presence positions. *)
@@ -153,6 +228,12 @@ Proof.
     + intros r q Hq. rewrite Hr in Hq. exact (B4 r q Hq).
 Qed.
 
+Lemma scomp_assocT : forall s3 s2 s1 x, sT (scomp (scomp s3 s2) s1) x = sT (scomp s3 (scomp s2 s1)) x.
+Proof. intros s3 s2 s1 x. change (apT (scomp s3 s2) (sT s1 x) = apT s3 (apT s2 (sT s1 x))). rewrite apT_comp. reflexivity. Qed.
+
+Lemma scomp_assocR : forall s3 s2 s1 q, sR (scomp (scomp s3 s2) s1) q = sR (scomp s3 (scomp s2 s1)) q.
+Proof. intros s3 s2 s1 q. change (apR (scomp s3 s2) (sR s1 q) = apR s3 (apR s2 (sR s1 q))). rewrite apR_comp. reflexivity. Qed.
+
 Section TrisA.
 
 Variable DT : denv.
@@ -168,6 +249,17 @@ Proof.
   intros D PA PA' ht ht' hr hr' n Sg Sg' s D' S2 Ht (Px & Pq & Pp). refine (conj Px (conj Pq _)).
   intros p Op Hp. destruct (Pp p Op Hp) as [Hi Ho]. refine (conj _ Ho). unfold PresImg in *. rewrite Ht in Hi.
   exact Hi.
+Qed.
+
+(* [Ptw] reads its step only atom by atom. *)
+Lemma Ptw_ext : forall D PA PA' ht ht' hr hr' n Sg s s' D' S2,
+  (forall x, sT s' x = sT s x) -> (forall q, sR s' q = sR s q) ->
+  Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg s D' S2 -> Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg s' D' S2.
+Proof.
+  intros D PA PA' ht ht' hr hr' n Sg s s' D' S2 Et Er (Px & Pq & Pp). refine (conj _ (conj _ _)).
+  - intros x Ox Hn. rewrite Et. exact (Px x Ox Hn).
+  - intros q Oq. rewrite Er. exact (Pq q Oq).
+  - intros p Op Hp. unfold PresImg. rewrite Et. exact (Pp p Op Hp).
 Qed.
 
 (* The simulation reads a substitution only at the presence atoms ([Prov]). *)
