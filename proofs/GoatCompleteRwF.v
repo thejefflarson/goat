@@ -35,14 +35,14 @@ Section Walk.
 
 Variable DT : denv.
 
-Lemma rw_ldafF : forall l av (D : denv) Sg S2 s0 D0 n n1, PkgF DT D Sg n s0 D0 n1 S2 ->
-  forall R P' T' R', rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) ->
+Lemma rw_ldafFD : forall l av (D : denv) Sg S2 s0 D0 n n1, PkgF DT D Sg n s0 D0 n1 S2 ->
+  forall R P' T' R' D0r, rewrite_row l av D R n = Some (P', T', R', s0, D0r, n1) ->
     prf R -> atR n R -> afr DT Sg R -> ldR D Sg R ->
     af DT S2 T' /\ ldT D0 S2 T' /\ afr DT S2 R' /\ ldR D0 S2 R' /\
     (forall l2, l2 <> l -> rlacksD D0 l2 (apR s0 R) = true -> rlacksD D0 l2 R' = true).
 Proof.
   intros l av D Sg S2 s0 D0 n n1 Pk.
-  induction R as [ | r | l' T R IH | l' P T R IH ]; intros P' T' R' E HR AR FR LR;
+  induction R as [ | r | l' T R IH | l' P T R IH ]; intros P' T' R' D0r E HR AR FR LR;
     cbn [rewrite_row] in E.
   - inversion E; subst. exact (conj I (conj I (conj I (conj I (fun l2 _ _ => eq_refl))))).
   - destruct (AtomSetImpl.mem r av && negb (rk_lacks (drk D r) l)); [ discriminate | ]. cbn zeta in E.
@@ -52,7 +52,7 @@ Proof.
       rewrite dec_same in Hl2; cbn [rlacksD] in Hl2;
       (destruct (Nat.eqb l2 l) eqn:Eq; [ apply Nat.eqb_eq in Eq; exfalso; exact (Hne Eq) | exact Hl2 ]).
   - destruct (Nat.eqb l l') eqn:Ell.
-    + injection E as H1 H2 H3 H4 H5 H6; subst P' T' R' s0 D0 n1.
+    + injection E as H1 H2 H3 H4 H5 H6; subst P' T' R' s0 D0r n1.
       destruct HR as [HT HR']. destruct (atR_ext_inv DT _ _ _ _ AR) as [AT AR'].
       destruct FR as [FT FR']. destruct LR as [LT LR'].
       pose proof (pkg_afF_T DT _ Sg _ sid _ _ S2 T Pk HT AT FT) as A. rewrite apT_id in A.
@@ -62,17 +62,17 @@ Proof.
       refine (conj A (conj L (conj B (conj M _)))). intros l2 _ H. rewrite apR_id in H.
       cbn [rlacksD] in H. apply Bool.andb_true_iff in H as [_ H]. exact H.
     + destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate ].
-      injection E as H1 H2 H3 H4 H5 H6; subst P' T' R' s0 D0 n1.
+      injection E as H1 H2 H3 H4 H5 H6; subst P' T' R' s0 D0r n1.
       destruct HR as [HT HR']. destruct (atR_ext_inv DT _ _ _ _ AR) as [AT AR'].
       destruct FR as [FT FR']. destruct LR as [LT LR'].
-      destruct (IH _ _ _ eq_refl HR' AR' FR' LR') as (I1 & I2 & I3 & I4 & I5).
+      destruct (IH _ _ _ _ eq_refl HR' AR' FR' LR') as (I1 & I2 & I3 & I4 & I5).
       refine (conj I1 (conj I2 (conj (conj (pkg_afF_T DT _ Sg _ s _ _ S2 T Pk HT AT FT) I3)
                                    (conj (conj (pkg_ldE_T DT _ Sg _ s _ _ S2 T (proj1 Pk) HT AT LT) I4) _)))).
       intros l2 Hne Hl2. change (apR s (row_Ext l' T R)) with (row_Ext l' (apT s T) (apR s R)) in Hl2.
       cbn [rlacksD] in Hl2 |- *. apply Bool.andb_true_iff in Hl2 as [H7 H8]. rewrite H7.
       exact (I5 l2 Hne H8).
   - destruct (Nat.eqb l l') eqn:Ell.
-    + injection E as H1 H2 H3 H4 H5 H6; subst P' T' R' s0 D0 n1.
+    + injection E as H1 H2 H3 H4 H5 H6; subst P' T' R' s0 D0r n1.
       destruct HR as [HP [HT HR']]. destruct (atR_maybe_inv DT _ _ _ _ _ AR) as [AP [AT AR']].
       destruct FR as [FP [FT FR']]. destruct LR as [LP [LT LR']].
       pose proof (pkg_afF_T DT _ Sg _ sid _ _ S2 T Pk HT AT FT) as A. rewrite apT_id in A.
@@ -82,10 +82,10 @@ Proof.
       refine (conj A (conj L (conj B (conj M _)))). intros l2 _ H. rewrite apR_id in H.
       cbn [rlacksD] in H. destruct (Nat.eqb l2 l'); [ apply Bool.andb_true_iff in H as [_ H]; exact H | exact H ].
     + destruct (rewrite_row l av D R n) as [[[[[[P0 T0] R3] s] D1] n2]|] eqn:E1; [ | discriminate ].
-      injection E as H1 H2 H3 H4 H5 H6; subst P' T' R' s0 D0 n1.
+      injection E as H1 H2 H3 H4 H5 H6; subst P' T' R' s0 D0r n1.
       destruct HR as [HP [HT HR']]. destruct (atR_maybe_inv DT _ _ _ _ _ AR) as [AP [AT AR']].
       destruct FR as [FP [FT FR']]. destruct LR as [LP [LT LR']].
-      destruct (IH _ _ _ eq_refl HR' AR' FR' LR') as (I1 & I2 & I3 & I4 & I5).
+      destruct (IH _ _ _ _ eq_refl HR' AR' FR' LR') as (I1 & I2 & I3 & I4 & I5).
       destruct (pkg_afF_R DT _ Sg _ s _ _ S2 (row_Maybe l' P T R) Pk (conj HP (conj HT HR')) AR (conj FP (conj FT FR')))
         as (A1P & A1T & _).
       destruct (pkg_ldE_R DT _ Sg _ s _ _ S2 (row_Maybe l' P T R) (proj1 Pk) (conj HP (conj HT HR')) AR
@@ -97,6 +97,18 @@ Proof.
       cbn [rlacksD] in Hl2 |- *. destruct (Nat.eqb l2 l');
         [ apply Bool.andb_true_iff in Hl2 as [H7 H8]; rewrite H7; cbn [andb]; exact (I5 l2 Hne H8)
         | exact (I5 l2 Hne Hl2) ].
+Qed.
+
+(* [rw_ldafFD] reads the images at the package's environment, which may record more lacks
+   than the raw rewrite's (the lack [rewrite_rowD] adds). *)
+Lemma rw_ldafF : forall l av (D : denv) Sg S2 s0 D0 n n1, PkgF DT D Sg n s0 D0 n1 S2 ->
+  forall R P' T' R', rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) ->
+    prf R -> atR n R -> afr DT Sg R -> ldR D Sg R ->
+    af DT S2 T' /\ ldT D0 S2 T' /\ afr DT S2 R' /\ ldR D0 S2 R' /\
+    (forall l2, l2 <> l -> rlacksD D0 l2 (apR s0 R) = true -> rlacksD D0 l2 R' = true).
+Proof.
+  intros l av D Sg S2 s0 D0 n n1 Pk R P' T' R' E.
+  exact (rw_ldafFD l av D Sg S2 s0 D0 n n1 Pk R P' T' R' D0 E).
 Qed.
 
 End Walk.
