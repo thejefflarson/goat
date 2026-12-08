@@ -45,3 +45,4 @@ step "OneLabel and FieldClass at W's internal calls, and FsPresOut (stage 7.8cl)
 "$work/cur/fuzz" -presnest -onelabel -seed 1 -n 20000
 "$work/cur/fuzz" -presnest -onelabel -fieldclass -seed 1 -n 20000
 "$work/cur/fuzz" -pinned -fpo -only fpo -expect fpo_absent
+"$work/cur/fuzz" -pinned -fpo -only fcd -expect fpo_absent_fc

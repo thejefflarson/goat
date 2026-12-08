@@ -791,7 +791,16 @@ let pinned () =
      { lacks = Array.init nr_max (fun i -> if i = 1 then [ l ] else []);
        kind = KR (Row_Ext (k, Typ_Var (tv 0), Row_Maybe (l, Typ_Var p_, Typ_Var (tv 0), Row_Var (rv 1))),
                   Row_Ext (k, Typ_Record (Row_Maybe (l, Typ_Var p_, Typ_Int, Row_Var (rv 1))),
-                           Row_Maybe (l, Typ_Var p_, Typ_Var (tv 1), Row_Var (rv 1)))) }) ]
+                           Row_Maybe (l, Typ_Var p_, Typ_Var (tv 1), Row_Var (rv 1)))) });
+    (* m = 2: FieldClass holds (the front's field normalizes to {} once its m^Bool entry is
+       dropped, and so do the other two fields of p), yet p sits in the front's field, inside
+       that dead entry, and a unifier reads the front absent *)
+    ("fcd", "FieldClass holds and FsPresOut fails through a dead field",
+     { lacks = Array.make nr_max [];
+       kind = KR (Row_Maybe (l, Typ_Var p_,
+                    Typ_Record (Row_Maybe (2, Typ_Bool, Typ_Record (Row_Maybe (l, Typ_Var p_, Typ_Record Row_Empty, Row_Empty)),
+                                           Row_Empty)), Row_Empty),
+                  Row_Maybe (l, Typ_Var p_, Typ_Record Row_Empty, Row_Empty)) }) ]
 
 let show_result p =
   match run_w p with
@@ -936,9 +945,11 @@ let preserve_run n =
    field holds the entry's own presence atom) and reports, at every internal call,
    whether PresNest and OneLabel (each presence atom governs entries of one label) still
    hold, and every internal row call where FsPresOut fails.  OneLabel alone does not
-   give FsPresOut (pinned example fpo).  FieldClass does: all entries one presence atom
-   governs have fields equal up to teqD at the call's environment, so no such entry
-   sits inside the field of another. *)
+   give FsPresOut (pinned example fpo).  FieldClass (all entries one presence atom governs
+   have fields equal up to teqD at the call's environment) keeps PresNest at W's internal
+   calls, but alone it does not give FsPresOut: teqD drops a dead entry, so an entry of
+   the atom may sit inside a dead entry of another's field (pinned example fcd, stage
+   7.8cn). *)
 
 let rec pocc a = function
   | Typ_Var b -> a = b
@@ -1039,11 +1050,14 @@ let presnest_one p =
   (List.length cs, !nest, !one, !fc, List.rev !sites)
 
 (* The verdict on a pinned example: fpo_absent when some internal row call breaks
-   FsPresOut with a unifier of the call reading the front absent. *)
+   FsPresOut with a unifier of the call reading the front absent, with the suffix _fc when
+   the input meets FieldClass. *)
 let fpo_verdict p =
   let (_, _, _, _, sites) = presnest_one p in
-  if List.exists (fun (_, _, _, _, w) -> w = `Yes) sites then "fpo_absent"
-  else if sites <> [] then "fpo_present" else "fpo_held"
+  let (t1, t2) = sides p in
+  let fc = if field_class_ok (mk_d p.lacks) [ t1; t2 ] then "_fc" else "" in
+  (if List.exists (fun (_, _, _, _, w) -> w = `Yes) sites then "fpo_absent"
+   else if sites <> [] then "fpo_present" else "fpo_held") ^ fc
 
 let presnest_run n one_top fc_top =
   let tops = ref 0 and calls = ref 0 and nest_br = ref 0 and one_br = ref 0 and fc_br = ref 0 in
