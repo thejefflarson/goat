@@ -189,7 +189,7 @@ Definition ReOk (DT : denv) (AO : atoms) (D : denv) (Sg Sg' : sub) : Prop :=
   KR D DT Sg'.
 
 Lemma ReOk_ReAgree : forall DT AO D Sg Sg', ReOk DT AO D Sg Sg' -> ReAgree AO Sg Sg'.
-Proof. intros DT AO D Sg Sg' (Ht & Hr & _ & _). split; [ exact Ht | intros q _; apply Hr ]. Qed.
+Proof. intros DT AO D Sg Sg' (Ht & Hr & _ & _). exact (conj Ht Hr). Qed.
 
 Lemma ReOk_refl : forall DT AO D Sg, KR D DT Sg -> ReOk DT AO D Sg Sg.
 Proof. intros DT AO D Sg Hk. refine (conj (fun _ _ => eq_refl) (conj (fun _ => eq_refl) (conj _ Hk))). intros; left; reflexivity. Qed.

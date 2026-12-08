@@ -213,6 +213,7 @@ GoatCompleteFsE.v
 GoatCompleteFsB.v
 GoatCompleteClash.v
 GoatCompleteURFS.v
+GoatCompleteTrisA.v
 GoatCompleteAfE.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
