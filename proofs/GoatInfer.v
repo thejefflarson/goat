@@ -534,7 +534,9 @@ Definition tail_lacks (D : denv) (l : label) (R : row) : bool :=
 (* Record the lack of its label on the rest of every entry whose presence is one of [ps],
    unless the rest's tail lacks it already.  Every site where W decides an entry absent records it before it tests a lack or
    normalizes: an absent entry is no field only when its rest lacks the label, and a rest
-   that ends in the fresh tail of a rewrite lacks it only once that is recorded. *)
+   that ends in the fresh tail of a rewrite lacks it only once that is recorded.  The field
+   of a cut entry, or of one already [Bool], is skipped: it is dead, and a lack recorded
+   for an entry nested there could refuse a binding that a unifier makes. *)
 Fixpoint lack_pres (D : denv) (n : nat) (ps : list atom) (T : typ) {struct T} : denv :=
   match T with
   | typ_Arrow A B => lack_pres (lack_pres D n ps A) n ps B
@@ -546,8 +548,9 @@ with lack_pres_row (D : denv) (n : nat) (ps : list atom) (R : row) {struct R} : 
   match R with
   | row_Ext _ T R' => lack_pres_row (lack_pres D n ps T) n ps R'
   | row_Maybe l (typ_Var p) T R' =>
-      let D1 := if in_dec Atom.eq_dec p ps then if tail_lacks D l R' then D else lack_tail D n l R' else D in
-      lack_pres_row (lack_pres D1 n ps T) n ps R'
+      if in_dec Atom.eq_dec p ps then lack_pres_row (if tail_lacks D l R' then D else lack_tail D n l R') n ps R'
+      else lack_pres_row (lack_pres D n ps T) n ps R'
+  | row_Maybe _ typ_Bool _ R' => lack_pres_row D n ps R'
   | row_Maybe _ _ T R' => lack_pres_row (lack_pres D n ps T) n ps R'
   | _ => D
   end.

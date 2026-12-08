@@ -1,8 +1,8 @@
 #!/bin/sh
 # usage: run.sh <extracted goat_infer.ml> <work dir>
 #
-# Builds the row fuzzer against the extracted W and against four mutants of it
-# that undo the fixes of plan stages 7.8cc, 7.8cd, 7.8ce and 7.8cg, then runs the
+# Builds the row fuzzer against the extracted W and against five mutants of it
+# that undo the fixes of plan stages 7.8cc, 7.8cd, 7.8ce, 7.8cg and 7.8ch, then runs the
 # checks of stage 7.8cf. The mutant runs keep the oracle from going blind: each
 # mutant must fail on its own pinned example.
 set -eu
@@ -12,7 +12,7 @@ work=$2
 rm -rf "$work"
 mkdir -p "$work"
 python3 "$here/instr.py" "$src" "$work"
-for v in cur m_cc m_cd m_ce m_fl; do
+for v in cur m_cc m_cd m_ce m_fl m_dv; do
   cp "$here/fuzz.ml" "$work/$v/"
   (cd "$work/$v" && ocamlfind ocamlopt -w -a -package unix -linkpkg goat_infer.ml fuzz.ml -o fuzz)
 done
@@ -20,13 +20,16 @@ done
 step() { printf -- '--- rowfuzz: %s\n' "$1"; }
 
 step "pinned examples on W"
-"$work/cur/fuzz" -pinned
+"$work/cur/fuzz" -pinned -only cc,cd,ce-type,ce-row,fl
+"$work/cur/fuzz" -pinned -only dv-inc,dv-np -ld tail
 
 step "mutant self-test"
 "$work/m_cc/fuzz" -pinned -only cc -expect INCOMPLETE
 # The oracle needs a larger search budget to find this example's unifier.
 "$work/m_cd/fuzz" -pinned -only cd -expect INCOMPLETE -budget 2000000
 "$work/m_ce/fuzz" -pinned -only ce-type,ce-row -expect INCOMPLETE
+"$work/m_dv/fuzz" -pinned -only dv-inc -ld tail -expect INCOMPLETE
+"$work/m_dv/fuzz" -pinned -only dv-np -ld tail -expect NONPRINCIPAL
 
 step "random inputs under the full ld"
 "$work/cur/fuzz" -seed 1 -n 20000 -ld full -q

@@ -1425,9 +1425,10 @@ Proof.
     assert (Hd1 : forall D1, Q D D1 -> Q D (lack_pres_row (lack_pres D1 n ps T) n ps R))
       by (intros D1 H1; exact (Htr _ _ _ H1 (Htr _ _ _ (IHT D1 HT) (IHR _ HR)))).
     destruct P as [ | | | | | A B | R0 | p | i | B | w A ]; try exact (Hd1 D (Hid D)).
-    destruct (in_dec Atom.eq_dec p ps) as [Hin|_]; [ | exact (Hd1 D (Hid D)) ].
-    destruct (tail_lacks D l R) eqn:El; [ exact (Hd1 D (Hid D)) | ].
-    exact (Hd1 _ (Hst D l R (HC p eq_refl Hin) El)).
+    + exact (IHR D HR).
+    + destruct (in_dec Atom.eq_dec p ps) as [Hin|_]; [ | exact (Hd1 D (Hid D)) ].
+      destruct (tail_lacks D l R) eqn:El; [ exact (IHR D HR) | ].
+      exact (Htr _ _ _ (Hst D l R (HC p eq_refl Hin) El) (IHR _ HR)).
 Qed.
 
 Lemma cutC_true : forall ps,

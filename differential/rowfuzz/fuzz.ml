@@ -772,18 +772,18 @@ let pinned () =
     ("fl", "fresh tail of a rewrite against a rest lacking l",
      { lacks = Array.init nr_max (fun i -> if i = 1 then [ 2 ] else []);
        kind = KR (Row_Maybe (l, Typ_Var p_, Typ_Record (Row_Var (rv 1)), Row_Empty),
-                  Row_Maybe (2, Typ_Var p_, Typ_Var (tv 0), Row_Var (rv 1))) }) ]
-
-let extra () =
-  let lk ls = Array.init nr_max (fun i -> List.assoc_opt i ls |> Option.value ~default:[]) in
-  let l = 0 and k = 1 and m = 2 in
-  let p_ = pres 0 and q = pres 1 and r = rv 0 in
-  [ ("np1", { lacks = lk [ (0, [ k ]) ];
-      kind = KR (Row_Maybe (k, Typ_Var q, Typ_Record (Row_Maybe (l, Typ_Var p_,
-                   Typ_Record (Row_Maybe (l, Typ_Var p_, Typ_Int, Row_Var r)), Row_Empty)), Row_Var r), Row_Var r) });
-    ("inc1", { lacks = lk [];
-      kind = KR (Row_Var r, Row_Maybe (l, Typ_Var p_, Typ_Record (Row_Maybe (m, Typ_Var q, Typ_Record (Row_Var r), Row_Var r)),
-                   Row_Ext (m, Typ_Int, Row_Empty))) }) ]
+                  Row_Maybe (2, Typ_Var p_, Typ_Var (tv 0), Row_Var (rv 1))) });
+    (* m = 2: a cut entry's field is dead, so W must not record the lacks of the entries
+       nested in it.  The full ld enters dead fields too and excludes the unifiers these
+       two need, so they are checked under -ld tail. *)
+    ("dv-inc", "no lack recorded inside a cut field (refusal)",
+     { lacks = Array.make nr_max [];
+       kind = KR (Row_Var r, Row_Maybe (l, Typ_Var p_, Typ_Record (Row_Maybe (2, Typ_Var x, Typ_Record (Row_Var r), Row_Var r)),
+                                         Row_Ext (2, Typ_Int, Row_Empty))) });
+    ("dv-np", "no lack recorded inside a cut field (lost unifier)",
+     { lacks = Array.init nr_max (fun i -> if i = 0 then [ k ] else []);
+       kind = KR (Row_Maybe (k, Typ_Var x, Typ_Record (Row_Maybe (l, Typ_Var p_,
+                    Typ_Record (Row_Maybe (l, Typ_Var p_, Typ_Int, Row_Var r)), Row_Empty)), Row_Var r), Row_Var r) }) ]
 
 let show_result p =
   match run_w p with
@@ -938,7 +938,6 @@ let () =
       ("-ld", Arg.String (fun m -> ld_mode := (match m with "full" -> Full | "tail" -> Tail | "chain" -> Chain
                                                 | "split_tail" -> Split_tail | "split_chain" -> Split_chain
                                                 | _ -> failwith "ld: full|tail|chain")), "ld form taken as premise");
-      ("-extra", Arg.Unit (fun () -> mode := "extra"), "run the extra cases");
       ("-preserve", Arg.Unit (fun () -> mode := "preserve"), "check which ld forms hold at W's internal calls") ]
     (fun _ -> ()) "fuzz";
   if !mode = "pinned" then begin
@@ -950,16 +949,10 @@ let () =
       let verdict = if !at_calls then calls_verdict p else tag v in
       let ok = verdict = !expect in
       if not ok then incr bad;
-      Printf.printf "%s %-8s %-50s W=%s  verdict=%s\n    %s\n" (if ok then "ok  " else "FAIL") id what
-        (match run_w p with Some _ -> "Some" | None -> "None") verdict (describe p v)) chosen;
+      Printf.printf "%s %-8s %-50s verdict=%s\n    %s\n    %s\n" (if ok then "ok  " else "FAIL") id what
+        verdict (describe p v) (show_result p)) chosen;
     if !bad > 0 then Printf.printf "%d pinned example(s) did not get the verdict %s\n" !bad !expect;
     exit (if !bad = 0 then 0 else 1)
-  end;
-  if !mode = "extra" then begin
-    List.iter (fun (what, p) ->
-      let v = classify p in
-      Printf.printf "%s  verdict=%s\n    %s\n    %s\n" what (tag v) (describe p v) (show_result p)) (extra ());
-    exit 0
   end;
   Random.init !seed;
   if !mode = "preserve" then exit (if preserve_run !n then 0 else 1);
