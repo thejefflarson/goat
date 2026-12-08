@@ -309,7 +309,7 @@ Proof.
   { intros l0 P0 T0 R0 Hh0 _ Hnil. rewrite Hh in Hh0. injection Hh0 as <- _ _ _.
     exact (False_ind _ (Hraw Hnil)). }
   destruct (pkg_rewriteAD DT D Sg R1 R2 l P T R1' n Hd Hs Hkr Hh HPb Hreq HR2 AR2 PR2 HSide HsatT)
-    as (P2 & T2 & R2x & s0x & D0x & n1x & S2 & Erx & Hpk & Hc & HP2 & AP2 & _ & _ & _ & HR2x & AR2x & _ & HRR).
+    as (P2 & T2 & R2x & s0x & D0x & n1x & S2 & Erx & Hpk & Hc & HP2 & AP2 & _ & _ & _ & HR2x & AR2x & _ & HRR & _).
   rewrite Er in Erx. injection Erx as <- <- <- <- <- <-.
   split.
   - pose proof (pkg_facD_T DT Sg n sid D n S2 P' Hpk HP2 AP2) as A. rewrite apT_id in A.

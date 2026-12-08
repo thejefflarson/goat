@@ -350,7 +350,7 @@ Lemma rewrite_row_var_absentZ : forall l av D n r D1 Sg T0 Z R0,
     KR D0 D1 S2 /\ n <= n1 /\
     (forall x, (forall m, n <= m -> x <> ea m) -> sT Sg x = apT S2 (sT s0 x)) /\
     (forall q, (forall m, n <= m -> q <> ea m) -> reqD D1 (sR Sg q) (apR S2 (sR s0 q))) /\
-    reqD D1 (sR Sg r) (row_Maybe l (apT S2 P') (apT S2 T') (apR S2 R')) /\ Cov Sg S2.
+    reqD D1 (sR Sg r) (row_Maybe l (apT S2 P') (apT S2 T') (apR S2 R')) /\ Cov Sg S2 /\ apT S2 T' = T0.
 Proof.
   intros l av D n r D1 Sg T0 Z R0 Hd HK Hav Hreq HZ Hrk HZB Hfield HT0.
   set (Sg' := srupd Sg r Z).
@@ -366,7 +366,7 @@ Proof.
               (req_trans _ _ _ HreqS (req_sym _ _ Hq)) (fun H _ => Hfield H))
     as (P' & T' & R' & s0 & D0 & n1 & S2 & E & K & Hn & HP' & HT' & HR' & F1 & F2 & Hb).
   exists P', T', R', s0, D0, n1, S2.
-  refine (conj E (conj K (conj Hn (conj _ (conj _ (conj _ _)))))).
+  refine (conj E (conj K (conj Hn (conj _ (conj _ (conj _ (conj _ HT'))))))).
   - intros x Hx. exact (F1 x Hx).
   - intros q Hq'. pose proof (F2 q Hq') as F.
     destruct (Atom.eq_dec q r) as [->|Hne].
@@ -403,7 +403,8 @@ Theorem rewrite_row_specAD : forall l av R D n D1 Sg T0,
   exists S2, KR D0 D1 S2 /\ n <= n1 /\ DOk D0 n1 /\
     (forall x, old n x -> teq (sT Sg x) (apT S2 (sT s0 x))) /\
     (forall q, old n q -> reqD D1 (sR Sg q) (apR S2 (sR s0 q))) /\
-    reqD D1 (apR Sg R) (row_Maybe l (apT S2 P') (apT S2 T') (apR S2 R')) /\ Cov Sg S2.
+    reqD D1 (apR Sg R) (row_Maybe l (apT S2 P') (apT S2 T') (apR S2 R')) /\ Cov Sg S2 /\
+    (raw l R = nil -> apT S2 T' = T0).
 Proof.
   intros l av R. induction R as [ | r | l' T' R IHR | l' P1 T' R IHR ];
     intros D n D1 Sg T0 Hd HK Hx Hq HA HF HT0 HR P' T1 R' s0 D0 n1 E.
@@ -423,8 +424,9 @@ Proof.
     + intros q _. cbn [sR sid idr apR ap_row S2 supd]. apply reqD_refl.
     + cbn [apR ap_row apT ap_typ sT S2 supd]. rewrite dec_same.
       apply reqD_sym. apply reqD_absD. reflexivity.
-    + intros E0 F0 HB. destruct (HT0 E0 F0 HB) as [HE HFr].
-      exact (Bnd_supd E0 F0 Sg (ea n) T0 HB HE HFr).
+    + split; [ intros E0 F0 HB; destruct (HT0 E0 F0 HB) as [HE HFr];
+               exact (Bnd_supd E0 F0 Sg (ea n) T0 HB HE HFr) | ].
+      intros _. cbn [apT ap_typ sT S2 supd]. rewrite dec_same. reflexivity.
   - destruct (rewrite_row_var_av _ _ _ _ _ _ E) as (av' & Hm & E').
     cbn [apR ap_row] in HA.
     assert (HZex : exists Z R0, req Z (row_Maybe l typ_Bool T0 R0) /\ reqD D1 (sR Sg r) Z /\
@@ -452,7 +454,7 @@ Proof.
     destruct HZex as (Z & R0 & Hreq & HZ & Hrk & HZB).
     destruct (rewrite_row_var_absentZ l av' D n r D1 Sg T0 Z R0 Hd HK Hm Hreq HZ Hrk HZB
                 (HF r ltac:(simpl; fsetdec)) HT0)
-      as (P1 & T2 & R1 & s1 & D2 & n2 & S2 & E2 & HK2 & Hn & Hs1 & Hs2 & Hinv & Hcov).
+      as (P1 & T2 & R1 & s1 & D2 & n2 & S2 & E2 & HK2 & Hn & Hs1 & Hs2 & Hinv & Hcov & HT2).
     rewrite E2 in E'. inversion E'; subst P1 T2 R1 s1 D2 n2. clear E'.
     exists S2. fin5.
     + exact HK2.
@@ -464,13 +466,14 @@ Proof.
     + intros x Hxo. rewrite (Hs1 x Hxo). apply teq_refl.
     + intros q Hqo. exact (Hs2 q Hqo).
     + cbn [apR ap_row]. exact Hinv.
-    + exact Hcov.
+    + exact (conj Hcov (fun _ => HT2)).
   - cbn [rewrite_row] in E. destruct (Nat.eqb l l') eqn:Ell.
     + apply Nat.eqb_eq in Ell. subst l'. inversion E; subst. clear E.
-      exists Sg. fin5; try assumption; try apply le_n; try apply Cov_refl.
+      exists Sg. fin5; try assumption; try apply le_n.
       * intros x _. cbn [sT sid idt apT ap_typ]. apply teq_refl.
       * intros q _. cbn [sR sid idr apR ap_row]. apply reqD_refl.
       * cbn [apR ap_row apT ap_typ]. apply req_reqD. apply req_sym. apply req_pre.
+      * refine (conj (Cov_refl _) _). cbn [raw]. rewrite Nat.eqb_refl. discriminate.
     + apply Nat.eqb_neq in Ell.
       destruct (rewrite_row l av D R n) as [[[[[[P0 T1'] R3] s] D2] n2] | ] eqn:E1;
         [ | discriminate ].
@@ -489,12 +492,14 @@ Proof.
           [ intros x Hx'; apply teq_teqD; apply Hf1; apply Hx; simpl; fsetdec
           | intros q Hq'; apply Hf2; apply Hq; simpl; fsetdec ]. }
       apply req_reqD. apply req_sym. apply req_swap_em. exact Ell.
+      refine (conj (proj1 HCov) _). cbn [raw]. rewrite (proj2 (Nat.eqb_neq l l') Ell). exact (proj2 HCov).
   - cbn [rewrite_row] in E. destruct (Nat.eqb l l') eqn:Ell.
     + apply Nat.eqb_eq in Ell. subst l'. inversion E; subst. clear E.
-      exists Sg. fin5; try assumption; try apply le_n; try apply Cov_refl.
+      exists Sg. fin5; try assumption; try apply le_n.
       * intros x _. cbn [sT sid idt apT ap_typ]. apply teq_refl.
       * intros q _. cbn [sR sid idr apR ap_row]. apply reqD_refl.
       * cbn [apR ap_row]. apply reqD_refl.
+      * refine (conj (Cov_refl _) _). cbn [raw]. rewrite Nat.eqb_refl. discriminate.
     + apply Nat.eqb_neq in Ell.
       destruct (rewrite_row l av D R n) as [[[[[[P0 T1'] R3] s] D2] n2] | ] eqn:E1;
         [ | discriminate ].
@@ -516,6 +521,7 @@ Proof.
             [ intros x Hx'; apply teq_teqD; apply Hf1; apply Hx; simpl; fsetdec
             | intros q Hq'; apply Hf2; apply Hq; simpl; fsetdec ]. }
       apply req_reqD. apply req_sym. apply req_swap_mm. exact Ell.
+      refine (conj (proj1 HCov) _). cbn [raw]. rewrite (proj2 (Nat.eqb_neq l l') Ell). exact (proj2 HCov).
 Qed.
 
 (* What the unifier reads off the walk at an absent front. *)
@@ -531,14 +537,15 @@ Corollary rewrite_row_frontAD : forall l av R D n D1 Sg T0 R0,
     (forall x, old n x -> teq (sT Sg x) (apT S2 (sT s0 x))) /\
     (forall q, old n q -> reqD D1 (sR Sg q) (apR S2 (sR s0 q))) /\
     reqD D1 (apR S2 R') R0 /\
-    ((teq (apT S2 P') typ_Bool /\ teqD D1 (apT S2 T') T0) \/ is_abs (apT S2 P') = true) /\ Cov Sg S2.
+    ((teq (apT S2 P') typ_Bool /\ teqD D1 (apT S2 T') T0) \/ is_abs (apT S2 P') = true) /\ Cov Sg S2 /\
+    (raw l R = nil -> apT S2 T' = T0).
 Proof.
   intros l av R D n D1 Sg T0 R0 Hd HK Hx Hq Hreq HF HT0 HR P' T' R' s0 D0 n1 E.
   destruct (rewrite_row_specAD l av R D n D1 Sg T0 Hd HK Hx Hq (AbsD_of_reqD _ _ _ _ _ Hreq) HF HT0 HR
               P' T' R' s0 D0 n1 E)
-    as (S2 & HK2 & Hn & Hd2 & Hf1 & Hf2 & Hinv & HCov).
+    as (S2 & HK2 & Hn & Hd2 & Hf1 & Hf2 & Hinv & HCov & HTr).
   destruct (reqD_maybe_inv _ _ _ _ _ _ _ _ (reqD_trans _ _ _ _ (reqD_sym _ _ _ Hinv) Hreq)) as [Hr Hc].
-  exists S2. refine (conj HK2 (conj Hn (conj Hd2 (conj Hf1 (conj Hf2 (conj Hr (conj _ HCov))))))).
+  exists S2. refine (conj HK2 (conj Hn (conj Hd2 (conj Hf1 (conj Hf2 (conj Hr (conj _ (conj HCov HTr)))))))).
   destruct Hc as [[Hp Ht] | [Hp _]]; [ | right; exact Hp ].
   left. refine (conj _ Ht). rewrite (teqD_Bool_inv _ _ (teqD_sym _ _ _ Hp)). apply teq_refl.
 Qed.
