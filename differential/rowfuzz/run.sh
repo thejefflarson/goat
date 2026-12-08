@@ -3,7 +3,7 @@
 #
 # Builds the row fuzzer against the extracted W and against five mutants of it
 # that undo the fixes of plan stages 7.8cc, 7.8cd, 7.8ce, 7.8cg and 7.8ch, then runs the
-# checks of stage 7.8cf. The mutant runs keep the oracle from going blind: each
+# checks of stages 7.8cf and 7.8cl. The mutant runs keep the oracle from going blind: each
 # mutant must fail on its own pinned example.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,7 +20,7 @@ done
 step() { printf -- '--- rowfuzz: %s\n' "$1"; }
 
 step "pinned examples on W"
-"$work/cur/fuzz" -pinned -only cc,cd,ce-type,ce-row,fl
+"$work/cur/fuzz" -pinned -only cc,cd,ce-type,ce-row,fl,fpo
 "$work/cur/fuzz" -pinned -only dv-inc,dv-np -ld tail
 
 step "mutant self-test"
@@ -40,3 +40,8 @@ step "the full ld at W's internal calls on the fresh-tail example"
 
 step "the full ld at W's internal calls on random inputs"
 "$work/cur/fuzz" -preserve -seed 1 -n 20000
+
+step "OneLabel and FieldClass at W's internal calls, and FsPresOut (stage 7.8cl)"
+"$work/cur/fuzz" -presnest -onelabel -seed 1 -n 20000
+"$work/cur/fuzz" -presnest -onelabel -fieldclass -seed 1 -n 20000
+"$work/cur/fuzz" -pinned -fpo -only fpo -expect fpo_absent

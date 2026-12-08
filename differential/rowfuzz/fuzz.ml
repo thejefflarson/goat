@@ -783,7 +783,15 @@ let pinned () =
     ("dv-np", "no lack recorded inside a cut field (lost unifier)",
      { lacks = Array.init nr_max (fun i -> if i = 0 then [ k ] else []);
        kind = KR (Row_Maybe (k, Typ_Var x, Typ_Record (Row_Maybe (l, Typ_Var p_,
-                    Typ_Record (Row_Maybe (l, Typ_Var p_, Typ_Int, Row_Var r)), Row_Empty)), Row_Var r), Row_Var r) }) ]
+                    Typ_Record (Row_Maybe (l, Typ_Var p_, Typ_Int, Row_Var r)), Row_Empty)), Row_Var r), Row_Var r) });
+    (* stage 7.8cl: the k call binds x to a type holding p, so the rest call's front
+       l^p has p in its own field, the found entry has p too, and a unifier meeting the
+       premises reads p absent (p = Bool, x = y = s = {}) *)
+    ("fpo", "FsPresOut fails inside the unifier's premises",
+     { lacks = Array.init nr_max (fun i -> if i = 1 then [ l ] else []);
+       kind = KR (Row_Ext (k, Typ_Var (tv 0), Row_Maybe (l, Typ_Var p_, Typ_Var (tv 0), Row_Var (rv 1))),
+                  Row_Ext (k, Typ_Record (Row_Maybe (l, Typ_Var p_, Typ_Int, Row_Var (rv 1))),
+                           Row_Maybe (l, Typ_Var p_, Typ_Var (tv 1), Row_Var (rv 1)))) }) ]
 
 let show_result p =
   match run_w p with
@@ -920,16 +928,168 @@ let preserve_run n =
     | None -> ()) modes;
   !checked > 0 && not (Hashtbl.mem breaks "full")
 
+(* ---------------- FsPresOut: a presence atom inside the fields of its entries ---------------- *)
+
+(* Plan stage 7.8cl.  FsPresOut is the premise of the field-succeeds arm that, when the
+   front entry l^p and the entry rewrite_row finds both have the presence atom p, p
+   occurs in neither field.  -presnest runs W on inputs that meet PresNest (no entry's
+   field holds the entry's own presence atom) and reports, at every internal call,
+   whether PresNest and OneLabel (each presence atom governs entries of one label) still
+   hold, and every internal row call where FsPresOut fails.  OneLabel alone does not
+   give FsPresOut (pinned example fpo).  FieldClass does: all entries one presence atom
+   governs have fields equal up to teqD at the call's environment, so no such entry
+   sits inside the field of another. *)
+
+let rec pocc a = function
+  | Typ_Var b -> a = b
+  | Typ_Arrow (x, y) -> pocc a x || pocc a y
+  | Typ_Record r -> pocc_r a r
+  | _ -> false
+and pocc_r a = function
+  | Row_Ext (_, t, r) -> pocc a t || pocc_r a r
+  | Row_Maybe (_, pp, t, r) -> pocc a pp || pocc a t || pocc_r a r
+  | _ -> false
+
+let rec nest_ok_t = function
+  | Typ_Arrow (x, y) -> nest_ok_t x && nest_ok_t y
+  | Typ_Record r -> nest_ok_r r
+  | _ -> true
+and nest_ok_r = function
+  | Row_Ext (_, t, r) -> nest_ok_t t && nest_ok_r r
+  | Row_Maybe (_, Typ_Var a, t, r) -> not (pocc a t) && nest_ok_t t && nest_ok_r r
+  | Row_Maybe (_, _, t, r) -> nest_ok_t t && nest_ok_r r
+  | _ -> true
+
+let pres_labels ts =
+  let acc = ref [] in
+  let rec gt = function Typ_Arrow (x, y) -> gt x; gt y | Typ_Record r -> gr r | _ -> ()
+  and gr = function
+    | Row_Ext (_, t, r) -> gt t; gr r
+    | Row_Maybe (l, Typ_Var a, t, r) -> acc := (a, l) :: !acc; gt t; gr r
+    | Row_Maybe (_, _, t, r) -> gt t; gr r
+    | _ -> () in
+  List.iter gt ts; uniq !acc
+
+let one_label_ok ts =
+  let rec go = function
+    | (a, l) :: ((a', l') :: _ as rest) -> (a <> a' || l = l') && go rest
+    | _ -> true in
+  go (pres_labels ts)
+
+let field_class_ok d ts =
+  let acc = ref [] in
+  let rec gt = function Typ_Arrow (x, y) -> gt x; gt y | Typ_Record r -> gr r | _ -> ()
+  and gr = function
+    | Row_Ext (_, t, r) -> gt t; gr r
+    | Row_Maybe (_, Typ_Var a, t, r) -> acc := (a, canon_at false d t) :: !acc; gt t; gr r
+    | Row_Maybe (_, _, t, r) -> gt t; gr r
+    | _ -> () in
+  List.iter gt ts;
+  let rec go = function
+    | (a, _) :: ((a', _) :: _ as rest) -> a <> a' && go rest
+    | _ -> true in
+  go (List.sort_uniq compare !acc)
+
+let rec first_entry l = function
+  | Row_Ext (l', t, r) -> if l = l' then Some (Typ_Unit, t) else first_entry l r
+  | Row_Maybe (l', pp, t, r) -> if l = l' then Some (pp, t) else first_entry l r
+  | _ -> None
+
+(* The found case with one presence atom on both entries, and that atom in a field. *)
+let fs_site r1 r2 = match r1 with
+  | Row_Maybe (l, Typ_Var a, t, _) ->
+    (match first_entry l r2 with
+     | Some (Typ_Var b, t') when a = b && (pocc a t || pocc a t') -> Some a
+     | _ -> None)
+  | _ -> None
+
+(* Can a ground unifier of the call read [a] absent and meet the full ld there? *)
+let site_witness nl d (t1, t2) a =
+  let (ps, ts, rs) = vars_t (vars_t ([], [], []) t1) t2 in
+  let ps = uniq ps and ts = uniq ts and rs = uniq rs in
+  let ts = List.filter (fun x -> not (List.mem x ps)) ts in
+  let ru = rows_u nl and tu = typ_u nl in
+  let rd x = List.filter (row_lacks_ground (List.filter (d.drk x).rk_lacks (List.init nl (fun i -> i)))) ru in
+  let doms =
+    List.map (fun x -> VT (x, if x = a then [ Typ_Bool ] else [ Typ_Unit; Typ_Bool ])) ps
+    @ List.map (fun x -> VR (x, rd x)) rs
+    @ List.map (fun x -> VT (x, Typ_Unit :: tu)) ts in
+  let saved = !ld_mode in
+  ld_mode := Full;
+  let found = ref false in
+  let r = search ~strict:false ~budget:!call_budget ~d:d_any ~pairs:[ (t1, t2) ] ~doms
+      ~on_found:(fun w -> if ld_ok_at d (t1, t2) w then (found := true; true) else false) in
+  ld_mode := saved;
+  if !found then `Yes else match r with `Budget -> `Unknown | _ -> `No
+
+let presnest_one p =
+  let cs = log_calls p in
+  let nl = nl_of p in
+  let nest = ref false and one = ref false and fc = ref false and sites = ref [] in
+  List.iter (fun (d, a, b, isr) ->
+    if not (nest_ok_t a && nest_ok_t b) then nest := true;
+    if not (one_label_ok [ a; b ]) then one := true;
+    if not (field_class_ok d [ a; b ]) then fc := true;
+    match a, b with
+    | Typ_Record r1, Typ_Record r2 when isr ->
+      (match fs_site r1 r2 with
+       | Some x -> sites := (d, a, b, x, site_witness nl d (a, b) x) :: !sites
+       | None -> ())
+    | _ -> ()) cs;
+  (List.length cs, !nest, !one, !fc, List.rev !sites)
+
+(* The verdict on a pinned example: fpo_absent when some internal row call breaks
+   FsPresOut with a unifier of the call reading the front absent. *)
+let fpo_verdict p =
+  let (_, _, _, _, sites) = presnest_one p in
+  if List.exists (fun (_, _, _, _, w) -> w = `Yes) sites then "fpo_absent"
+  else if sites <> [] then "fpo_present" else "fpo_held"
+
+let presnest_run n one_top fc_top =
+  let tops = ref 0 and calls = ref 0 and nest_br = ref 0 and one_br = ref 0 and fc_br = ref 0 in
+  let site_in = ref 0 and site_abs = ref 0 and shown = ref 0 in
+  for _ = 1 to n do
+    let p = gen () in
+    let (t1, t2) = sides p in
+    if nest_ok_t t1 && nest_ok_t t2 && ((not one_top) || one_label_ok [ t1; t2 ])
+       && ((not fc_top) || field_class_ok (mk_d p.lacks) [ t1; t2 ]) then begin
+      incr tops;
+      let (k, nest, one, fc, sites) = presnest_one p in
+      calls := !calls + k;
+      if nest then incr nest_br;
+      if one then incr one_br;
+      if fc then incr fc_br;
+      if sites <> [] then incr site_in;
+      if List.exists (fun (_, _, _, _, w) -> w = `Yes) sites then incr site_abs;
+      List.iter (fun (_, a, b, x, w) ->
+        if !shown < 6 then begin
+          incr shown;
+          Printf.printf "[FsPresOut fails] %s\n      call: %s  ~  %s\n      atom %s; a unifier of the call reads it absent: %s\n"
+            (show p) (pt a) (pt b) (name x)
+            (match w with `Yes -> "yes" | `No -> "no" | `Unknown -> "unknown")
+        end) sites
+    end
+  done;
+  Printf.printf "inputs meeting PresNest%s%s: %d, internal calls: %d\n"
+    (if one_top then ", OneLabel" else "") (if fc_top then ", FieldClass" else "") !tops !calls;
+  Printf.printf "  inputs where PresNest breaks at an internal call: %d\n" !nest_br;
+  Printf.printf "  inputs where OneLabel breaks at an internal call: %d\n" !one_br;
+  Printf.printf "  inputs where FieldClass breaks at an internal call: %d\n" !fc_br;
+  Printf.printf "  inputs with an internal row call where FsPresOut fails: %d (the front can be read absent there: %d)\n"
+    !site_in !site_abs;
+  !tops > 0 && !one_br = 0 && ((not fc_top) || (!fc_br = 0 && !site_in = 0))
+
 (* ---------------- main ---------------- *)
 
 let () =
   let seed = ref 1 and n = ref 2000 and mode = ref "fuzz" and quiet = ref false in
-  let only = ref [] and expect = ref "ok_some" and at_calls = ref false in
+  let only = ref [] and expect = ref "ok_some" and at_calls = ref false and one_top = ref false and at_fpo = ref false and fc_top = ref false in
   Arg.parse
     [ ("-seed", Arg.Set_int seed, "seed"); ("-n", Arg.Set_int n, "inputs");
       ("-budget", Arg.Set_int budget, "search nodes per oracle call");
       ("-pinned", Arg.Unit (fun () -> mode := "pinned"), "check the pinned examples");
       ("-only", Arg.String (fun s -> only := String.split_on_char ',' s), "pinned ids to check (default all)");
+      ("-fpo", Arg.Set at_fpo, "pinned: check FsPresOut at W's internal calls (verdict fpo_held, fpo_present or fpo_absent)");
       ("-calls", Arg.Set at_calls, "pinned: check the full ld at W's internal calls (verdict ld_held or ld_broken)");
       ("-expect", Arg.Set_string expect, "verdict every checked pinned example must get (default ok_some)");
       ("-noprincipal", Arg.Clear check_principal, "skip principality");
@@ -938,7 +1098,10 @@ let () =
       ("-ld", Arg.String (fun m -> ld_mode := (match m with "full" -> Full | "tail" -> Tail | "chain" -> Chain
                                                 | "split_tail" -> Split_tail | "split_chain" -> Split_chain
                                                 | _ -> failwith "ld: full|tail|chain")), "ld form taken as premise");
-      ("-preserve", Arg.Unit (fun () -> mode := "preserve"), "check which ld forms hold at W's internal calls") ]
+      ("-preserve", Arg.Unit (fun () -> mode := "preserve"), "check which ld forms hold at W's internal calls");
+      ("-presnest", Arg.Unit (fun () -> mode := "presnest"), "check FsPresOut at W's internal calls (stage 7.8cl)");
+      ("-onelabel", Arg.Set one_top, "presnest: also require OneLabel of the input");
+      ("-fieldclass", Arg.Set fc_top, "presnest: also require FieldClass of the input") ]
     (fun _ -> ()) "fuzz";
   if !mode = "pinned" then begin
     let chosen = List.filter (fun (id, _, _) -> !only = [] || List.mem id !only) (pinned ()) in
@@ -946,7 +1109,7 @@ let () =
     let bad = ref 0 in
     List.iter (fun (id, what, p) ->
       let v = classify p in
-      let verdict = if !at_calls then calls_verdict p else tag v in
+      let verdict = if !at_calls then calls_verdict p else if !at_fpo then fpo_verdict p else tag v in
       let ok = verdict = !expect in
       if not ok then incr bad;
       Printf.printf "%s %-8s %-50s verdict=%s\n    %s\n    %s\n" (if ok then "ok  " else "FAIL") id what
@@ -956,6 +1119,7 @@ let () =
   end;
   Random.init !seed;
   if !mode = "preserve" then exit (if preserve_run !n then 0 else 1);
+  if !mode = "presnest" then exit (if presnest_run !n !one_top !fc_top then 0 else 1);
   let counts = Hashtbl.create 8 in
   let bump k = Hashtbl.replace counts k (1 + try Hashtbl.find counts k with Not_found -> 0) in
   let found = ref [] in

@@ -206,10 +206,10 @@ Qed.
 (* [pkg_rewriteAD] for the rewrite the unifiers run, at [PkgF].  The front's rest lacks
    [l] ([ldR] of an absent front), so [rewrite_rowD] records that [R2'] lacks it too; on
    a fresh tail that recorded lack is what makes the bound tail's entry meet [ldR]. *)
-Lemma pkg_rewriteAF : forall (D : denv) Sg R1 R2 l P T R1' n,
+Lemma pkg_rewriteAF_of : forall (D : denv) Sg R1 R2 l P T R1' n,
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Bool ->
   reqD DT (apR Sg R1) (apR Sg R2) -> prf R1 -> atR n R1 -> prf R2 -> atR n R2 -> psAr Sg R2 ->
-  SideOk Sg R1 R2 -> sat DT k_Eq (apT Sg T) -> ldR D Sg R1 -> EvR R2 ->
+  rewrite_row l (side_av R1) D R2 n <> None -> sat DT k_Eq (apT Sg T) -> ldR D Sg R1 -> EvR R2 ->
   exists P' T' R2' s0 D0 n1 S2,
     rewrite_rowD l (side_av R1) D R1' R2 n = Some (P', T', R2', s0, D0, n1) /\ PkgF DT D Sg n s0 D0 n1 S2 /\
     ((teq (apT S2 P') typ_Bool /\ teqD DT (apT S2 T') (apT Sg T)) \/ is_abs (apT S2 P') = true) /\
@@ -217,8 +217,8 @@ Lemma pkg_rewriteAF : forall (D : denv) Sg R1 R2 l P T R1' n,
     prf R2' /\ atR n1 R2' /\ psAr S2 R2' /\ reqD DT (apR S2 R2') (apR Sg R1') /\
     (raw l R2 = nil -> apT S2 T' = apT Sg T).
 Proof.
-  intros D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR1 AR1 HR2 AR2 PR2 HS HsatT LR1 ER2.
-  destruct (pkg_rewriteAD DT D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR2 AR2 PR2 HS HsatT)
+  intros D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR1 AR1 HR2 AR2 PR2 Hnn HsatT LR1 ER2.
+  destruct (pkg_rewriteAD_of DT D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR2 AR2 PR2 Hnn HsatT)
     as (P' & T' & R2' & s0 & D0r & n1 & S2 & Er & Pk & Hc & F1 & F2 & F3 & F4 & F5 & F6 & F7 & F8 & HRR & Hs2 & HTr).
   assert (Fr : prf R1' /\ atR n R1' /\ rlacksD D l R1' = true).
   { destruct R1 as [ | | l0 T0 R0 | l0 P0 T0 R0 ]; cbn [row_head] in Hh; try discriminate Hh;
@@ -274,6 +274,23 @@ Proof.
   exists P', T', R2', s0, D0, n1, S2.
   exact (conj ED (conj Pk1 (conj Hc (conj F1 (conj F2 (conj F3 (conj F4 (conj F5 (conj F6 (conj F7
     (conj F8 (conj HRR HTr)))))))))))).
+Qed.
+
+Lemma pkg_rewriteAF : forall (D : denv) Sg R1 R2 l P T R1' n,
+  DOk D n -> DsrtA D Sg -> KR D DT Sg -> row_head R1 = Some (l, P, T, R1') -> apT Sg P = typ_Bool ->
+  reqD DT (apR Sg R1) (apR Sg R2) -> prf R1 -> atR n R1 -> prf R2 -> atR n R2 -> psAr Sg R2 ->
+  SideOk Sg R1 R2 -> sat DT k_Eq (apT Sg T) -> ldR D Sg R1 -> EvR R2 ->
+  exists P' T' R2' s0 D0 n1 S2,
+    rewrite_rowD l (side_av R1) D R1' R2 n = Some (P', T', R2', s0, D0, n1) /\ PkgF DT D Sg n s0 D0 n1 S2 /\
+    ((teq (apT S2 P') typ_Bool /\ teqD DT (apT S2 T') (apT Sg T)) \/ is_abs (apT S2 P') = true) /\
+    pf P' /\ atT n1 P' /\ pf T' /\ atT n1 T' /\ psA S2 T' /\
+    prf R2' /\ atR n1 R2' /\ psAr S2 R2' /\ reqD DT (apR S2 R2') (apR Sg R1') /\
+    (raw l R2 = nil -> apT S2 T' = apT Sg T).
+Proof.
+  intros D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR1 AR1 HR2 AR2 PR2 HS HsatT LR1 ER2.
+  refine (pkg_rewriteAF_of D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR1 AR1 HR2 AR2 PR2 _ HsatT LR1 ER2).
+  destruct (pkg_rewriteAD DT D Sg R1 R2 l P T R1' n Hd Hs Hk Hh HP Hreq HR2 AR2 PR2 HS HsatT) as (P' & T' & R2' & s0 & D0 & n1 & S2 & Er & _).
+  rewrite Er. discriminate.
 Qed.
 
 (* The rewrite and the presence call as one step.  The presence call is a leaf
