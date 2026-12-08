@@ -214,6 +214,7 @@ GoatCompleteFsB.v
 GoatCompleteClash.v
 GoatCompleteURFS.v
 GoatCompleteTrisA.v
+GoatCompleteClashArm.v
 GoatCompleteAfE.v
 GoatCompleteQPoly.v
 GoatCompleteQPlain.v
