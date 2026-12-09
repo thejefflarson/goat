@@ -18,7 +18,8 @@
 
    The premises that are not statement A's are internal, and each is per call:
    - [RowVarAt]: the cut routes' premises of [row_var_bind] ([rgokR], the kind's lacks for
-     [rcut_sim], and the spine), at the variable leaves only.
+     [rcut_sim], and [rgexR], which the spine premise needs inside tag groups), at the
+     variable leaves only.
    - [FsWAt]: (H4s) with [HeadClashOnly], at the found rewrite only; in the clash case
      also that the two fields' atoms lie in [AO].
 
@@ -82,6 +83,7 @@ Require Import Goat.GoatCompleteFsE.
 Require Import Goat.GoatCompleteFcStep.
 Require Import Goat.GoatCompleteFcLeaf.
 Require Import Goat.GoatCompleteFcArm.
+Require Import Goat.GoatCompleteSpine.
 
 (* A call between two scalars or variables is a leaf: its answer does not depend on fuel. *)
 Lemma leaf_fuel : forall f D X1 X2 n, ScalSh X1 -> ScalSh X2 ->
@@ -127,10 +129,9 @@ Proof.
   exists Sg, s, D', n', S2, ht', hr', PA'. exact (conj (ReOk_refl DT AO D Sg Hk) (conj St (conj Pk (conj Pt Fc)))).
 Qed.
 
-(* The cut routes' premises of [row_var_bind]. *)
+(* The cut routes' premises of [row_var_bind] that the equation does not give. *)
 Definition RvOk (D : denv) (r : atom) (R : row) : Prop :=
-  rgokR r R /\ (forall l, rk_lacks (drk D r) l = true -> rlacksD D l R = true) /\
-  (rocc_ex_row r R = true -> spine_lacks D r R).
+  rgokR r R /\ (forall l, rk_lacks (drk D r) l = true -> rlacksD D l R = true) /\ rgexR r R.
 
 Definition RowVarAt (D : denv) (R1 R2 : row) : Prop :=
   (forall r, R1 = row_Var r -> RvOk D r R2) /\
@@ -340,7 +341,8 @@ Lemma var_leafF : forall (D : denv) Sg r R n ht hr PA GR Cf, RvOk D r R ->
   exists s D' n' S2 ht' hr' PA', bind_rowD D r R n = Some (s, D', n') /\
     PkgF DT D Sg n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg s D' S2 /\ FcStep PA n Cf s D'.
 Proof.
-  intros D Sg r R n ht hr PA GR Cf (Gk & Lk & Sp) Hd Hs Hkr Ar HR AR PR FR LR Ev ER Hreq H1 H2 O1 O2 Fc.
+  intros D Sg r R n ht hr PA GR Cf (Gk & Lk & Gx) Hd Hs Hkr Ar HR AR PR FR LR Ev ER Hreq H1 H2 O1 O2 Fc.
+  pose proof (spine_of_req DT D Sg r R HR PR LR Gx Hreq) as Sp.
   assert (Or : old n r) by (apply (proj2 Ar); cbn [frv_row]; fsetdec).
   destruct (row_var_bind E ht hr DT Sd Sr Hcut Hub D Sg r R n GR H1 H2 Gk Lk Hd Hs Hkr Or HR AR PR FR LR Ev ER Sp Hreq)
     as (s & D' & n' & S2 & Eb & Pk & XU).
