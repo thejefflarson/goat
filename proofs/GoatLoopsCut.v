@@ -159,7 +159,7 @@ Fixpoint rgokT (r : atom) (T : typ) : Prop :=
   match T with
   | typ_Arrow A B => rgokT r A /\ rgokT r B
   | typ_Record R => rgokR r R
-  | typ_Grp _ A => AtomSetImpl.mem r (frv_typ A) = true -> rocc_g r A = true
+  | typ_Grp _ A => rgokT r A
   | typ_Mu _ => AtomSetImpl.mem r (frv_typ T) = false
   | _ => True
   end
@@ -182,7 +182,7 @@ Proof.
     + rewrite (IHB H GB). apply Bool.orb_true_r.
   - intros R IH H G. exact (IH H G).
   - intros B _ H G. rewrite H in G. discriminate G.
-  - intros w A _ H G. exact (G H).
+  - intros w A IH H G. exact (IH H G).
   - intros H _. discriminate H.
   - intros q H _. apply AtomSetFacts.mem_iff in H. cbn in H. apply AtomSetFacts.singleton_iff in H.
     subst q. destruct (Atom.eq_dec r r) as [_|n]; [ reflexivity | contradiction ].

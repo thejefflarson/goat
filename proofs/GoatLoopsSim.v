@@ -314,6 +314,8 @@ Proof.
     destruct (IH GR GR H HR (Rd_refl GR) K) as (l & Z0 & GF & F & Hn & _ & Hz & W & En).
     exists GF, F. refine (conj _ En). refine (walk_l E _ _ _ _ (sT_sym _ _ _ Hg)).
     exact (t_rt E _ _ _ (t_step _ _ _ _ (st_fld _ _ _ GR l (sT_refl _ _) Hz Hn)) W).
+  - intros w A IH G H (GA & Hg & HA) K. destruct (IH GA H HA K) as (GF & F & W & En). exists GF, F.
+    refine (conj _ En). exact (t_trans _ _ _ _ _ (t_step _ _ _ _ (st_grp _ _ _ w GA Hg (sT_refl _ _))) W).
   - intros l T IHT R IHR X GR H (Hp & HT & HR) Hrd [KT KR]. apply in_app_or in H as [H|H].
     + destruct (IHT _ H HT KT) as (GF & F & W & En).
       pose proof (unit_not_bool _ Hp) as Hnb. destruct (Rd_at X GR l Hrd Hnb) as [Ep Ef].
