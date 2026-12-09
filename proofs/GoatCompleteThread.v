@@ -57,6 +57,10 @@ Require Import Goat.GoatCompleteClash.
 Require Import Goat.GoatCompleteVarLeaf.
 Require Import Goat.GoatCompleteRechoose.
 Require Import Goat.GoatCompleteTrisA.
+Require Import Goat.GoatCompleteFsE.
+Require Import Goat.GoatCompleteFcStep.
+Require Import Goat.GoatCompleteFcLeaf.
+Require Import Goat.GoatCompleteFcArm.
 Require Import Goat.GoatCompleteClashArm.
 Require Import Goat.GoatCompleteTransE.
 Require Import Goat.GoatLoopsSimSub.
@@ -231,7 +235,7 @@ Qed.
 
 (* [peel_armF] at a re-choice set: the rest call re-chooses on [AOk AO Sg sid]. *)
 Lemma peel_armA : forall v m k, URFLSA DT E Sd Sr v m k ->
-  forall AO (D : denv) Sg l P T R1' R2 n ht hr PA GR,
+  forall AO (D : denv) Sg l P T R1' R2 n ht hr PA GR Cf,
   (forall x, x `in` AO -> old n x) -> (forall x, x `in` AO -> ~ PA x) ->
   AoR DT AO Sg (row_Maybe l P T R1') -> AoR DT AO Sg R2 ->
   is_abs P = true -> (forall s, R2 <> row_Var s) ->
@@ -243,13 +247,13 @@ Lemma peel_armA : forall v m k, URFLSA DT E Sd Sr v m k ->
   afr DT Sg (row_Maybe l P T R1') -> afr DT Sg R2 ->
   ldR D Sg (row_Maybe l P T R1') -> ldR D Sg R2 -> EvR (row_Maybe l P T R1') -> EvR R2 ->
   reqD DT (apR Sg (row_Maybe l P T R1')) (apR Sg R2) ->
-  SimR E DT Sd Sr ht hr PA GR D Sg (row_Maybe l P T R1') R2 ->
+  SimR E DT Sd Sr ht hr PA GR D Sg (row_Maybe l P T R1') R2 -> FcR D Cf (row_Maybe l P T R1') -> FcR D Cf R2 ->
   exists Sg' s D' n' S2 ht' hr' PA', ReOk DT AO D Sg Sg' /\
     Stable (fun f => unify_rD f D (row_Maybe l P T R1') R2 n = Some (s, D', n')) /\
-    PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2.
+    PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2 /\ FcStep PA n Cf s D'.
 Proof.
-  intros v m k IH AO D Sg l P T R1' R2 n ht hr PA GR HAo HAp AoR1 AoR2 Ha Hn2 Hm Hk Hv Hd Hs Hkr Hsn HR1 HR2
-    AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq (H1 & H2 & O1 & O2).
+  intros v m k IH AO D Sg l P T R1' R2 n ht hr PA GR Cf HAo HAp AoR1 AoR2 Ha Hn2 Hm Hk Hv Hd Hs Hkr Hsn HR1 HR2
+    AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq (H1 & H2 & O1 & O2) Fc1 Fc2.
   assert (Hnu : nuR R1' R2 <= v) by (eapply Nat.le_trans; [ | exact Hv ]; apply nuR_sub; intros y Hy; cbn [ftv_row frv_row ftv_typ frv_typ] in Hy |- *; clear -Hy; fsetdec).
   destruct (absent_front_of_ld D Sg n l P T R1' Ha LR1) as (D1 & Eaf).
   destruct (absent_front_inv D n _ D1 R1' Eaf) as (l0 & P0 & T0 & R0 & Eq & _ & ED1 & _ & Hl1).
@@ -279,7 +283,9 @@ Proof.
   set (AOs := AOk AO Sg sid empty empty).
   destruct (AOk_sid AO D Sg n D1 PA ht hr LP HAo HAp) as (St & HAo1 & HAp1).
   pose proof (proj2 (Ao_mono DT AO AOs Sg (AOk_sub _ _ _ _ _))) as Am.
-  destruct (IH AOs D1 Sg R1' R2 n ht hr PA GR) as (Sg1 & s & D' & n' & S2 & ht' & hr' & PA' & Ro & EU & KU & Pt).
+  assert (Fm : forall R, FcR D Cf R -> FcR D1 Cf R).
+  { destruct LP as ((_ & _ & Rk & _) & _). exact (proj2 (FcT_mono D D1 Cf Rk)). }
+  destruct (IH AOs D1 Sg R1' R2 n ht hr PA GR Cf) as (Sg1 & s & D' & n' & S2 & ht' & hr' & PA' & Ro & EU & KU & Pt & Fc).
   - exact Hnu.
   - destruct (Nat.eq_dec (rsz (apR Sg R1')) m) as [Heq|Hne].
     + right. split; [ exact Heq | cbn [rlen] in Hk; lia ].
@@ -306,9 +312,11 @@ Proof.
   - exact ER2.
   - exact HE.
   - exact (conj HRg (conj H2' (conj OR O2))).
+  - exact (Fm _ (proj2 (proj2 Fc1))).
+  - exact (Fm _ Fc2).
   - destruct (pull_step DT E Sd Sr Hub D Sg n sid D1 n Sg AO AOs PA PA PA' ht ht ht' hr hr hr' Sg1 s D' n' S2
                 Hkr LP (Ptw_id E DT Sd Sr D D1 PA ht hr n Sg) St HAp HAp1 Ro KU Pt) as (Sg2 & Ro2 & Pk2 & Pt2).
-    exists Sg2, s, D', n', S2, ht', hr', PA'. refine (conj Ro2 (conj _ (conj _ _))).
+    exists Sg2, s, D', n', S2, ht', hr', PA'. refine (conj Ro2 (conj _ (conj _ (conj _ Fc)))).
     + eapply Stable_mono; [ | exact (Stable_below _ EU) ].
       intros [|f] Hf; [ contradiction | ]. cbn [Below] in Hf.
       destruct R2 as [ | r2 | l2 T2 R2' | l2 P2 T2 R2']; try exact (False_ind _ (Hn2 r2 eq_refl)).
@@ -319,7 +327,7 @@ Qed.
 
 (* [forced_armF] at a re-choice set. *)
 Lemma forced_armA : forall v m k, URFLSA DT E Sd Sr v m k ->
-  forall AO (D : denv) Sg l p T R1' R2 n ht hr PA GR,
+  forall AO (D : denv) Sg l p T R1' R2 n ht hr PA GR Cf,
   (forall x, x `in` AO -> old n x) -> (forall x, x `in` AO -> ~ PA x) ->
   AoR DT AO Sg (row_Maybe l (typ_Var p) T R1') -> AoR DT AO Sg R2 ->
   (forall s, R2 <> row_Var s) ->
@@ -334,12 +342,13 @@ Lemma forced_armA : forall v m k, URFLSA DT E Sd Sr v m k ->
   EvR (row_Maybe l (typ_Var p) T R1') -> EvR R2 ->
   reqD DT (apR Sg (row_Maybe l (typ_Var p) T R1')) (apR Sg R2) ->
   SimR E DT Sd Sr ht hr PA GR D Sg (row_Maybe l (typ_Var p) T R1') R2 ->
+  FcR D Cf (row_Maybe l (typ_Var p) T R1') -> FcR D Cf R2 ->
   exists Sg' s D' n' S2 ht' hr' PA', ReOk DT AO D Sg Sg' /\
     Stable (fun f => unify_rD f D (row_Maybe l (typ_Var p) T R1') R2 n = Some (s, D', n')) /\
-    PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2.
+    PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2 /\ FcStep PA n Cf s D'.
 Proof.
-  intros v m k IH AO D Sg l p T R1' R2 n ht hr PA GR HAo HAp AoR1 AoR2 Hn2 Hrw Hm Hk Hv Hd Hs Hkr _ HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2
-    LR1 LR2 ER1 ER2 Hreq (H1 & H2 & O1 & O2).
+  intros v m k IH AO D Sg l p T R1' R2 n ht hr PA GR Cf HAo HAp AoR1 AoR2 Hn2 Hrw Hm Hk Hv Hd Hs Hkr _ HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2
+    LR1 LR2 ER1 ER2 Hreq (H1 & H2 & O1 & O2) Fc1 Fc2.
   assert (HrwD : rewrite_rowD l (side_av (row_Maybe l (typ_Var p) T R1')) D R1' R2 n = None)
     by (unfold rewrite_rowD; rewrite Hrw; reflexivity).
   assert (Hnu : forall D', nuR (nfR D' (apR (bool_sub (p :: nil)) R1')) (nfR D' (apR (bool_sub (p :: nil)) R2)) <= v).
@@ -418,8 +427,11 @@ Proof.
   destruct (Ao_ap DT AO AO1 Sg n (bool_sub (p :: nil)) D1 n Sg (PkgF_PkgD DT _ _ _ _ _ _ _ Kst) Hy Hq) as [_ ApR].
   pose proof (proj2 (Ao_nf DT AO1 D1 Sg (proj2 Hk1)) _ (ApR R1' HR1' AR1' (proj2 (proj2 AoR1)))) as AoN1.
   pose proof (proj2 (Ao_nf DT AO1 D1 Sg (proj2 Hk1)) _ (ApR R2 HR2 AR2 AoR2)) as AoN2.
-  destruct (IH AO1 D1 Sg (nfR D1 (apR (bool_sub (p :: nil)) R1')) (nfR D1 (apR (bool_sub (p :: nil)) R2)) n ht hr PA GR)
-    as (Sg1 & s2 & D3 & n4 & S5 & ht' & hr' & PA' & Ro & EU & KU & Pt).
+  set (C1 := fun b => apT (bool_sub (p :: nil)) (Cf b)).
+  assert (Fb : forall R, PosR PA R -> FcR D Cf R -> FcR D1 C1 (nfR D1 (apR (bool_sub (p :: nil)) R))).
+  { destruct LP as ((_ & _ & Rk & _) & _). exact (proj2 (fc_bool D D1 Cf PA (p :: nil) Rk)). }
+  destruct (IH AO1 D1 Sg (nfR D1 (apR (bool_sub (p :: nil)) R1')) (nfR D1 (apR (bool_sub (p :: nil)) R2)) n ht hr PA GR C1)
+    as (Sg1 & s2 & D3 & n4 & S5 & ht' & hr' & PA' & Ro & EU & KU & Pt & (C3 & W2)).
   - exact (Hnu D1).
   - destruct (Nat.eq_dec (rsz (apR Sg R1')) m) as [Heq|Hne].
     + right. split.
@@ -452,9 +464,14 @@ Proof.
   - exact n12'.
   - exact hC.
   - exact (conj Hnf1 (conj Hnf2 (conj (Pos_nf _ _ _ Ob1) (Pos_nf _ _ _ Ob2)))).
+  - exact (Fb _ OR (proj2 (proj2 Fc1))).
+  - exact (Fb _ O2 Fc2).
   - destruct (pull_step DT E Sd Sr Hub D Sg n (bool_sub (p :: nil)) D1 n Sg AO AO1 PA PA PA' ht ht ht' hr hr hr' Sg1 s2 D3 n4 S5
                 Hkr Kst Pst St HAp HAp1 Ro KU Pt) as (Sg2 & Ro2 & Pk2 & Pt2).
-    exists Sg2, (scomp s2 (bool_sub (p :: nil))), D3, n4, S5, ht', hr', PA'. refine (conj Ro2 (conj _ (conj Pk2 Pt2))).
+    pose proof (FcStepW_seq E DT Sd Sr D Sg n _ D1 n Sg Sg1 s2 D3 n4 S5 PA PA ht ht hr hr Cf C1 C3 Kst Pst KU
+                  (FcLeaf_W PA Cf _ D1 n (FcLeaf_bool PA Cf (p :: nil) D1)) W2) as Fs.
+    exists Sg2, (scomp s2 (bool_sub (p :: nil))), D3, n4, S5, ht', hr', PA'.
+    refine (conj Ro2 (conj _ (conj Pk2 (conj Pt2 (ex_intro _ C3 Fs))))).
     eapply Stable_mono; [ | exact (Stable_below _ EU) ].
     intros [|f] Hf; [ contradiction | ]. cbn [Below] in Hf.
     change (unify_rD f D1 (nfR D1 (apR (bool_sub (p :: nil)) R1')) (nfR D1 (apR (bool_sub (p :: nil)) R2)) n
@@ -468,7 +485,7 @@ Qed.
 
 (* [ac_armF] at a re-choice set. *)
 Lemma ac_armA : forall v m k, URFLSA DT E Sd Sr v m k ->
-  forall AO (D : denv) Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' D1' ht hr PA GR,
+  forall AO (D : denv) Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' D1' ht hr PA GR Cf,
   (forall x, x `in` AO -> old n x) -> (forall x, x `in` AO -> ~ PA x) ->
   AoR DT AO Sg (row_Maybe l (typ_Var p) T R1') -> AoR DT AO Sg R2 ->
   (forall s, R2 <> row_Var s) -> sT Sg p = typ_Bool ->
@@ -487,12 +504,13 @@ Lemma ac_armA : forall v m k, URFLSA DT E Sd Sr v m k ->
   EvR (row_Maybe l (typ_Var p) T R1') -> EvR R2 ->
   reqD DT (apR Sg (row_Maybe l (typ_Var p) T R1')) (apR Sg R2) ->
   SimR E DT Sd Sr ht hr PA GR D Sg (row_Maybe l (typ_Var p) T R1') R2 ->
+  FcR D Cf (row_Maybe l (typ_Var p) T R1') -> FcR D Cf R2 ->
   exists Sg' s D' n' S2 ht' hr' PA', ReOk DT AO D Sg Sg' /\
     Stable (fun f => unify_rD f D (row_Maybe l (typ_Var p) T R1') R2 n = Some (s, D', n')) /\
-    PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2.
+    PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2 /\ FcStep PA n Cf s D'.
 Proof.
-  intros v m k IH AO D Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' D1' ht hr PA GR HAo HAp AoR1 AoR2 Hn2 HPb Er Hfound EP Eac Hm Hk Hv
-    Hd Hs Hkr _ HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq (H1 & H2 & O1 & O2).
+  intros v m k IH AO D Sg l p T R1' R2 n P' T' R2' s0 D0 n1 sp D1 n2 p' D1' ht hr PA GR Cf HAo HAp AoR1 AoR2 Hn2 HPb Er Hfound EP Eac Hm Hk Hv
+    Hd Hs Hkr _ HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq (H1 & H2 & O1 & O2) Fc1 Fc2.
   set (R1 := row_Maybe l (typ_Var p) T R1') in *.
   assert (Hh : row_head R1 = Some (l, typ_Var p, T, R1')) by reflexivity.
   assert (Hn1 : forall r, R1 <> row_Var r) by (intros r C; discriminate C).
@@ -702,9 +720,29 @@ Proof.
   unfold s1 in Ar1, Ar2. rewrite <- apR_comp in Ar1, Ar2.
   pose proof (proj2 (Ao_nf DT AO1 Dl S3 (proj2 Hk1)) _ Ar1) as AoN1.
   pose proof (proj2 (Ao_nf DT AO1 Dl S3 (proj2 Hk1)) _ Ar2) as AoN2.
+  (* the step before the rest call sends [p] and [q] to [Bool] and fixes every other atom *)
+  assert (Fl : FcLeaf PA Cf s1 Dl).
+  { apply FcLeaf_flat; [ | intros q0; change (apR (bool_sub (p' :: nil)) (sR sp q0) = row_Var q0);
+                           rewrite (proj1 Sh q0); exact (bool_sub_R _ q0) ].
+    intros y. change (apT (bool_sub (p' :: nil)) (sT sp y) = typ_Var y \/
+                      apT (bool_sub (p' :: nil)) (sT sp y) = typ_Unit \/ apT (bool_sub (p' :: nil)) (sT sp y) = typ_Bool).
+    assert (Hfy : sT sp y = typ_Var y \/ sT sp y = typ_Var p').
+    { destruct (Atom.eq_dec y p) as [->|Hyp]; [ right; exact Ep' | ].
+      destruct (Atom.eq_dec y q) as [->|Hyq]; [ right; exact HP' | left ].
+      destruct (proj1 (proj2 Sh) y) as [Evy|[[Hi|Hi] _]]; [ exact Evy | injection Hi as ->; contradiction
+                                                         | injection Hi as ->; contradiction ]. }
+    assert (Hb : forall z, apT (bool_sub (p' :: nil)) (typ_Var z) = sT (bool_sub (p' :: nil)) z) by reflexivity.
+    destruct Hfy as [Evy|Evy]; rewrite Evy, Hb.
+    - destruct (bool_sub_T_cases (p' :: nil) y) as [Eb1|Eb1]; rewrite Eb1; [ left | right; right ]; reflexivity.
+    - rewrite (bool_sub_in (p' :: nil) p' (or_introl eq_refl)). right; right; reflexivity. }
+  assert (Rkl : rkres D Dl (sR s1)).
+  { destruct LP as ((_ & _ & Rk & _) & _). intros r. change (rkok Dl (drk D r) (apR (bool_sub (p' :: nil)) (sR sp r))).
+    rewrite (proj1 Sh r). change (rkok Dl (drk D r) (sR (bool_sub (p' :: nil)) r)). rewrite bool_sub_R. exact (Rk r). }
+  pose proof (proj2 (FcLeaf_ap PA Cf s1 D Dl Fl Rkl)) as Fa.
+  assert (Ec : forall R, apR s1 R = apR (bool_sub (p' :: nil)) (apR sp R)) by (intros R; unfold s1; rewrite apR_comp; reflexivity).
   destruct (IH AO1 Dl S3 (nfR Dl (apR (bool_sub (p' :: nil)) (apR sp R1'))) (nfR Dl (apR (bool_sub (p' :: nil)) (apR sp R2'))) n2
-              ht hr PA (grest GR l))
-    as (Sg1 & s2 & D3 & n4 & S5 & ht3 & hr3 & PA3 & Ro & EC & KC & Pt3).
+              ht hr PA (grest GR l) (fun b => apT s1 (Cf b)))
+    as (Sg1 & s2 & D3 & n4 & S5 & ht3 & hr3 & PA3 & Ro & EC & KC & Pt3 & (C3 & Wr)).
   - exact Hnu.
   - assert (Hsz : rsz (apR S3 (nfR Dl (apR (bool_sub (p' :: nil)) (apR sp R1')))) = rsz (apR Sg R1')).
     { rewrite Hszn. symmetry. exact (reqD_rsz _ _ _ Hf1). }
@@ -738,10 +776,16 @@ Proof.
   - exact n12'.
   - exact hC.
   - exact (conj HRc (conj HRc' (conj (Pos_nf _ _ _ ORb) (Pos_nf _ _ _ ORb')))).
+  - rewrite <- Ec. exact (Fa _ OR1s (proj2 (proj2 Fc1))).
+  - rewrite <- Ec. destruct (rok_rm _ _ _ _ _ _ _ _ _ _ _ _ _ _ sid Err eq_refl O2') as (_ & _ & OR2i).
+    rewrite apR_id in OR2i. exact (Fa _ OR2i (fc_rw_rest D Cf l _ D R2 n _ _ R2' D n Err Hraw Fc2)).
   - destruct (pull_step DT E Sd Sr Hub D Sg n s1 Dl n2 S3 AO AO1 PA PA PA3 ht ht ht3 hr hr hr3 Sg1 s2 D3 n4 S5
                 Hkr Kst Pst St HAp HAp1 Ro KC Pt3) as (Sg2 & Ro2 & Pk2 & Pt2').
+    pose proof (FcStepW_seq E DT Sd Sr D Sg n s1 Dl n2 S3 Sg1 s2 D3 n4 S5 PA PA ht ht hr hr Cf _ C3 Kst Pst KC
+                  (FcLeaf_W PA Cf s1 Dl n Fl) Wr) as Fs.
     exists Sg2, (scomp s2 (scomp (bool_sub (p' :: nil)) (scomp sp sid))), D3, n4, S5, ht3, hr3, PA3.
-    refine (conj Ro2 (conj _ (conj _ _))).
+    refine (conj Ro2 (conj _ (conj _ (conj _ (ex_intro _ C3 (FcStepW_ext _ _ _ _ _ _ _ _ _ Fs)))))).
+    4,5: intros; unfold s1; rewrite ?scomp_assocT, ?scomp_assocR; reflexivity.
     + eapply Stable_mono; [ | exact (Stable_below _ (Stable_and _ _ (ex_intro _ f0 EP) EC)) ].
       intros [|f] Hf; [ contradiction | ]. destruct Hf as (Ha & Hb).
       refine (unify_rD_ac f D R1 R2 n l (typ_Var p) T R1' (typ_Var q) T' R2' sid _ n sp _ n2 (p' :: nil) Dl s2 D3 n4
