@@ -190,6 +190,7 @@ GoatCompleteArmAD.v
 GoatCompleteBindD.v
 GoatCompleteBindE.v
 GoatCompletePkgE.v
+GoatCompleteLdO.v
 GoatCompleteBindN.v
 GoatCompleteProgress.v
 GoatCompleteProdE.v

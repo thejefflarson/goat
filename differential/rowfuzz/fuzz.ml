@@ -434,6 +434,8 @@ let cutloops_ok cuts a =
 type ldmode = Full | Tail | Chain | Split_tail | Split_chain | Live | Live_b | Full_oa
 let ld_mode = ref Full
 let oa_fixed : int list option ref = ref None
+(* -oa_all: take every presence atom as skipped, so full_oa reads BoolLacks alone (stage 7.8de) *)
+let oa_all = ref false
 let all_pres t1 t2 = let (ps, _, _) = vars_t (vars_t ([], [], []) t1) t2 in ps
 
 (* The ld form the induction takes as its premise, at the top level and at W's internal
@@ -454,7 +456,7 @@ let rec ld_ok_at d (t1, t2) a =
     | Row_Maybe (l', pp, _, r) -> (l <> l' || pp = Typ_Bool) && spine_bool l r
     | _ -> true in
   let image_lacks l r = rlacksD d_any l (apR g r) in
-  let live = if !ld_mode = Full_oa && !oa_fixed = None then live_t a (live_t a [] t1) t2 else [] in
+  let live = if !ld_mode = Full_oa && !oa_fixed = None && not !oa_all then live_t a (live_t a [] t1) t2 else [] in
   let dead_only = function
     | Typ_Var v -> (match !oa_fixed with Some o -> List.mem v o | None -> not (List.mem v live))
     | _ -> false in
@@ -861,6 +863,19 @@ let pinned () =
     (* stage 7.8dd: a literal Bool entry inside the field of an entry read absent, whose rest
        does not lack its label, stops W's cut; Live does not look there and admits the
        unifier q = Bool, x = s = {}, so Live is too weak as a premise *)
+    (* stage 7.8de: v read absent puts p in the re-choice set O, and W binds p := q, a
+       presence of a live entry; the image of p's entry is held only because the rest s
+       is unified with t, which lacks k *)
+    ("ol", "an O atom bound to a live atom",
+     let fk pr rr = Typ_Record (Row_Maybe (k, Typ_Var pr, Typ_Int, Row_Var rr)) in
+     { lacks = Array.init nr_max (fun i -> if i = 2 then [ k ] else []);
+       kind = KR (Row_Maybe (l, Typ_Var z, fk p_ (rv 1), Row_Ext (2, fk x (rv 2), Row_Empty)),
+                  Row_Maybe (l, Typ_Var z, fk x (rv 2), Row_Ext (2, fk x (rv 2), Row_Empty))) });
+    (* stage 7.8de: with p in O, full_oa is BoolLacks alone and admits p = Bool, r = {};
+       W cannot cut p, since D does not say r lacks l, so O cannot be arbitrary *)
+    ("oa", "a live presence in O",
+     { lacks = Array.make nr_max [];
+       kind = KR (Row_Maybe (l, Typ_Var p_, Typ_Int, Row_Var (rv 0)), Row_Var (rv 0)) });
     ("lv", "a literal Bool chain inside a dead field",
      { lacks = Array.make nr_max [];
        kind = KT (Typ_Var (tv 0),
@@ -1642,6 +1657,7 @@ let () =
     [ ("-seed", Arg.Set_int seed, "seed"); ("-n", Arg.Set_int n, "inputs");
       ("-budget", Arg.Set_int budget, "search nodes per oracle call");
       ("-pinned", Arg.Unit (fun () -> mode := "pinned"), "check the pinned examples");
+      ("-oa_all", Arg.Set oa_all, "full_oa: skip every presence atom (BoolLacks alone)");
       ("-only", Arg.String (fun s -> only := String.split_on_char ',' s), "pinned ids to check (default all)");
       ("-fpo", Arg.Set at_fpo, "pinned: check FsPresOut at W's internal calls (verdict fpo_held, fpo_present or fpo_absent)");
       ("-calls", Arg.Set at_calls, "pinned: check the full ld at W's internal calls (verdict ld_held or ld_broken)");
