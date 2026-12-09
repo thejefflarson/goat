@@ -434,8 +434,13 @@ let cutloops_ok cuts a =
 type ldmode = Full | Tail | Chain | Split_tail | Split_chain | Live | Live_b | Full_oa
 let ld_mode = ref Full
 let oa_fixed : int list option ref = ref None
-(* -oa_all: take every presence atom as skipped, so full_oa reads BoolLacks alone (stage 7.8de) *)
+(* -oa_all: take every presence atom as skipped, so full_oa reads BoolLacks alone (stage 7.8de).
+   -oa_rand: take as skipped the presence atoms [pres k] whose bit k is set in [oa_mask], drawn
+   per input, so the skipped set need not be the top-level re-choice set (stage 7.8df). *)
 let oa_all = ref false
+let oa_rand = ref false
+let oa_mask = ref 0
+let in_mask v = let i = atom_index v in i < np_max && !oa_mask land (1 lsl i) <> 0
 let all_pres t1 t2 = let (ps, _, _) = vars_t (vars_t ([], [], []) t1) t2 in ps
 
 (* The ld form the induction takes as its premise, at the top level and at W's internal
@@ -456,7 +461,10 @@ let rec ld_ok_at d (t1, t2) a =
     | Row_Maybe (l', pp, _, r) -> (l <> l' || pp = Typ_Bool) && spine_bool l r
     | _ -> true in
   let image_lacks l r = rlacksD d_any l (apR g r) in
-  let live = if !ld_mode = Full_oa && !oa_fixed = None && not !oa_all then live_t a (live_t a [] t1) t2 else [] in
+  let live =
+    if !ld_mode <> Full_oa || !oa_fixed <> None || !oa_all then []
+    else if !oa_rand then List.filter (fun v -> not (in_mask v)) (all_pres t1 t2)
+    else live_t a (live_t a [] t1) t2 in
   let dead_only = function
     | Typ_Var v -> (match !oa_fixed with Some o -> List.mem v o | None -> not (List.mem v live))
     | _ -> false in
@@ -493,6 +501,27 @@ let rec ld_ok_at d (t1, t2) a =
 
 and ld_ok p a = ld_ok_at (mk_d p.lacks) (sides p) a
 
+(* The skipped set full_oa reads for the input (t1, t2) under the witness a. *)
+let cur_o (t1, t2) a = match !oa_fixed with
+  | Some o -> o
+  | None ->
+    if !oa_all then uniq (all_pres t1 t2)
+    else if !oa_rand then List.filter in_mask (uniq (all_pres t1 t2))
+    else oa_of (t1, t2) a
+
+(* Candidate (a) of stage 7.8df, -rechoose: every re-choice of the atoms of O that occur in
+   (t1, t2), each to Unit or to Bool, keeps the witness a unifier.  O has at most np_max
+   atoms, so the re-choices are enumerated. *)
+let rechoose_req = ref false
+let rechoosable o (t1, t2) a =
+  let ps = List.filter (fun v -> List.mem v o) (uniq (all_pres t1 t2)) in
+  let rest = List.filter (fun (v, _) -> not (List.mem v ps)) a.ta in
+  let check bits =
+    let ta = List.mapi (fun i v -> (v, if bits land (1 lsl i) <> 0 then Typ_Bool else Typ_Unit)) ps @ rest in
+    let g = mk_sub { a with ta } in
+    canon_at false d_any (apT g t1) = canon_at false d_any (apT g t2) in
+  List.for_all check (List.init (1 lsl List.length ps) (fun b -> b))
+
 type filt = { f_ld : bool; f_hco : bool; f_cut : int list option }
 let no_filt = { f_ld = false; f_hco = false; f_cut = None }
 
@@ -506,7 +535,7 @@ let loop_filter : (assign -> bool) ref = ref (fun _ -> true)
 let admissible p f a =
   let (t1, t2) = sides p in
   let g = mk_sub a in
-  (not f.f_ld || ld_ok p a)
+  (not f.f_ld || (ld_ok p a && ((not !rechoose_req) || rechoosable (cur_o (t1, t2) a) (t1, t2) a)))
   && (not f.f_hco || (hco (apT g t1) (apT g t2) && fsw_ok p a))
   && (match f.f_cut with
       | None -> true
@@ -680,7 +709,7 @@ and gen_row c depth =
   in
   build k
 
-let gen () =
+let gen_std () =
   let c = gen_cfg () in
   let lacks = Array.init nr_max (fun i ->
     if i >= c.nr then [] else List.filter (fun _ -> Random.int 100 < 35) (List.init c.nl (fun l -> l))) in
@@ -691,6 +720,26 @@ let gen () =
     else KR (gen_row c c.depth, gen_row c c.depth)
   in
   { lacks; kind }
+
+(* -olgen (stage 7.8df): {l^v: F1, k: F2 | t} ~ {l^q: F2, k: F2 | t}, or F1 and F2 swapped,
+   where F1 is F2 with p renamed to z and its row variables to fresh ones, or an independent
+   row over z.  With v and q read absent, z is in O and occurs only in the dead field F1, and
+   W's field call binds it against F2's p, which is live under k.  The two l entries have
+   different presences, so that FieldClass does not ask F1 and F2 to agree. *)
+let ol_gen = ref false
+let gen_ol () =
+  let c = { (gen_cfg ()) with np = 1 } in
+  let lacks = Array.init nr_max (fun _ -> List.filter (fun _ -> Random.int 100 < 35) (List.init c.nl (fun l -> l))) in
+  let ren = { sT = (fun x -> if x = pres 0 then Typ_Var (pres 2) else Typ_Var x);
+              sR = (fun x -> let i = rv_index x in if i >= 0 && i < 3 then Row_Var (rv (i + 3)) else Row_Var x) } in
+  let f2 = gen_row c c.depth in
+  let f1 = apR ren (if Random.int 3 = 0 then gen_row c c.depth else f2) in
+  let tl = if Random.bool () then Row_Empty else Row_Var (rv (Random.int c.nr)) in
+  let side pv a = Row_Maybe (0, Typ_Var (pres pv), Typ_Record a, Row_Ext (1, Typ_Record f2, tl)) in
+  let (a, b) = if Random.bool () then (f1, f2) else (f2, f1) in
+  { lacks; kind = KR (side 3 a, side 1 b) }
+
+let gen () = if !ol_gen then gen_ol () else gen_std ()
 
 (* ---------------- shrinking ---------------- *)
 
@@ -876,6 +925,35 @@ let pinned () =
     ("oa", "a live presence in O",
      { lacks = Array.make nr_max [];
        kind = KR (Row_Maybe (l, Typ_Var p_, Typ_Int, Row_Var (rv 0)), Row_Var (rv 0)) });
+    (* stage 7.8df: with v and q read absent, z is in O; W binds z := p, a live atom the
+       witness reads absent, and then calls {m^p: Int | w} ~ s with w lacking nothing, so
+       full_oa breaks at an internal call input at every agreeing witness *)
+    ("ol2", "an O entry whose atom W binds to a live absent atom",
+     let m = 2 in
+     let f2 = Typ_Record (Row_Maybe (k, Typ_Var p_, Typ_Int, Row_Var (rv 1))) in
+     { lacks = Array.init nr_max (fun i -> if i = 0 then [ l; k; m ] else if i = 1 then [ k; m ] else []);
+       kind = KR (Row_Maybe (l, Typ_Var y, Typ_Record (Row_Maybe (k, Typ_Var z, Typ_Int, Row_Maybe (m, Typ_Var z, Typ_Int, Row_Var (rv 4)))),
+                             Row_Ext (k, f2, Row_Var (rv 0))),
+                  Row_Maybe (l, Typ_Var x, f2, Row_Ext (k, f2, Row_Var (rv 0)))) });
+    (* stage 7.8df, from -olgen: the l entries are read absent and dropped, and so are the
+       m entries inside their fields, so the witness leaves s free; W unifies the fields
+       anyway and binds s := {}.  HeadClashOnly compares the two l fields after
+       normalization, which drops the m entries, so it does not exclude the witness *)
+    ("np1", "a live row variable inside a nested dead field",
+     let m = 2 and e = Typ_Record Row_Empty in
+     let fld pr t = Typ_Record (Row_Ext (k, e, Row_Maybe (m, Typ_Var pr, t, Row_Empty))) in
+     let rest = Row_Ext (k, Typ_Record (Row_Ext (k, e, Row_Empty)), Row_Var (rv 1)) in
+     { lacks = Array.init nr_max (fun i -> if i = 1 then [ l ] else []);
+       kind = KR (Row_Maybe (l, Typ_Var z, fld p_ (Typ_Record (Row_Var (rv 1))), rest),
+                  Row_Maybe (l, Typ_Var x, fld y e, rest)) });
+    (* stage 7.8df, from -olgen without FieldClass: W's occurs check on x ~ {l: x}, inside
+       fields of entries the witness reads absent *)
+    ("ic1", "an occurs check inside nested dead fields",
+     let f pr t = Typ_Record (Row_Maybe (l, Typ_Var pr, t, Row_Empty)) in
+     let xv = Typ_Var (tv 0) in
+     { lacks = Array.make nr_max [];
+       kind = KR (Row_Maybe (l, Typ_Var z, f p_ (Typ_Record (Row_Ext (l, xv, Row_Empty))), Row_Ext (k, Typ_Record Row_Empty, Row_Empty)),
+                  Row_Maybe (l, Typ_Var x, f y xv, Row_Ext (k, Typ_Record Row_Empty, Row_Empty))) });
     ("lv", "a literal Bool chain inside a dead field",
      { lacks = Array.make nr_max [];
        kind = KT (Typ_Var (tv 0),
@@ -934,7 +1012,11 @@ let call_witness nl d (t1, t2) top mode =
       ~on_found:(fun a ->
         let ok = match mode with
           | None -> true
-          | Some m -> ld_mode := m; let b = ld_ok_at d (t1, t2) a in ld_mode := saved; b in
+          | Some m ->
+            ld_mode := m;
+            let b = ld_ok_at d (t1, t2) a
+                    && (m <> Full_oa || (not !rechoose_req) || rechoosable (cur_o (t1, t2) a) (t1, t2) a) in
+            ld_mode := saved; b in
         if ok then (found := true; true) else false) in
   ld_mode := saved;
   if !found then `Yes else match r with `Budget -> `Unknown | _ -> `No
@@ -1007,7 +1089,7 @@ let calls_verdict p =
     if !loop_cut then !set_loop_filter p;
     (match oracle ~filt:full p ~strict:false ~ld:false with
      | `Yes top ->
-       oa_fixed := Some (oa_of (sides p) top);
+       oa_fixed := Some (cur_o (sides p) top);
        let z = ref 0 in
        let cs = log_calls p in
        let broke = preserve_calls p top cs (ref 0) (ref 0) z in
@@ -1017,6 +1099,7 @@ let calls_verdict p =
      | `No -> "no_witness"
      | `Unknown -> "unknown")
 
+let img_o = ref 0 and img_live = ref 0 and img_fresh = ref 0 and img_bool = ref 0 and img_other = ref 0
 let preserve_run n =
   let bl_br = ref 0 in
   let breaks = Hashtbl.create 8 and examples = Hashtbl.create 8 in
@@ -1025,6 +1108,7 @@ let preserve_run n =
   for _ = 1 to n do
     let p = gen () in
     oa_fixed := None;
+    oa_mask := Random.int (1 lsl np_max);
     ld_mode := !prem;
     if in_fragment p && ((not !fc_req) || !fc_input p) then begin
       match run_w p with
@@ -1036,7 +1120,17 @@ let preserve_run n =
         (match oracle ~filt:full p ~strict:false ~ld:false with
          | `Yes top ->
            incr checked;
-           oa_fixed := Some (oa_of (sides p) top);
+           let o = cur_o (sides p) top in
+           oa_fixed := Some o;
+           let (t1_, t2_) = sides p in
+           let olds = uniq (all_pres t1_ t2_) in
+           List.iter (fun v -> match s.sT v with
+             | Typ_Var w when w = v || List.mem w o -> incr img_o
+             | Typ_Var w when List.mem w olds -> incr img_live;
+               if !img_live <= 2 then Printf.printf "[O atom bound to a live atom] %s  %s := %s\n" (show p) (name v) (pt (s.sT v))
+             | Typ_Var _ -> incr img_fresh
+             | Typ_Bool -> incr img_bool
+             | _ -> incr img_other) o;
            let cs4 = log_calls p in
            List.iter (fun (_, _, t2, isr) -> match t2 with
              | Typ_Record r2 when isr -> incr rcalls; if not (snb r2) then incr snb_broken
@@ -1058,6 +1152,8 @@ let preserve_run n =
   Printf.printf "row calls: %d, with a Bool entry on the second row's spine: %d; runs through absent_clash's Bool case: %d\n"
     !rcalls !snb_broken !bool_case;
   Printf.printf "  BoolLacks broken at some internal call in %d inputs\n" !bl_br;
+  Printf.printf "  atoms of O under W's answer: in O %d, a live atom %d, fresh %d, Bool %d, other %d\n"
+    !img_o !img_live !img_fresh !img_bool !img_other;
   List.iter (fun (mn, _) ->
     Printf.printf "  ld %-12s broken at some internal call in %d inputs\n" mn
       (try Hashtbl.find breaks mn with Not_found -> 0)) modes;
@@ -1486,6 +1582,7 @@ let steps_run n =
   for _ = 1 to n do
     let p = gen () in
     oa_fixed := None;
+    oa_mask := Random.int (1 lsl np_max);
     ld_mode := !prem;
     if in_fragment p && ((not !fc_req) || !fc_input p) then
       match run_w p with
@@ -1658,6 +1755,9 @@ let () =
       ("-budget", Arg.Set_int budget, "search nodes per oracle call");
       ("-pinned", Arg.Unit (fun () -> mode := "pinned"), "check the pinned examples");
       ("-oa_all", Arg.Set oa_all, "full_oa: skip every presence atom (BoolLacks alone)");
+      ("-oa_rand", Arg.Set oa_rand, "full_oa: skip a random set of presence atoms, drawn per input");
+      ("-rechoose", Arg.Set rechoose_req, "full_oa: also ask that every re-choice of O keep the witness a unifier");
+      ("-olgen", Arg.Set ol_gen, "generate inputs whose dead field W binds against a live one");
       ("-only", Arg.String (fun s -> only := String.split_on_char ',' s), "pinned ids to check (default all)");
       ("-fpo", Arg.Set at_fpo, "pinned: check FsPresOut at W's internal calls (verdict fpo_held, fpo_present or fpo_absent)");
       ("-calls", Arg.Set at_calls, "pinned: check the full ld at W's internal calls (verdict ld_held or ld_broken)");
@@ -1713,6 +1813,7 @@ let () =
   let found = ref [] in
   for _ = 1 to !n do
     let p = gen () in
+    oa_mask := Random.int (1 lsl np_max);
     let (t1, t2) = sides p in
     if !fc_top && not (field_class_ok (mk_d p.lacks) [ t1; t2 ]) then bump "no_fieldclass" else
     if !one_top && not (one_label_ok [ t1; t2 ]) then bump "no_onelabel" else
