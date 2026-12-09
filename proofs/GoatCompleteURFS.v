@@ -5,7 +5,7 @@
    concludes for a row call whose pair is at most ([v], [m], [k]) at a re-choice of [Sg]
    on [AO].  It dispatches on W's own case split: the variable leaves ([row_var_bind]),
    [Empty] against [Empty], [Empty] against an optional entry (the call swapped, at the
-   same triple), an absent front ([peel_armA]), a present front ([rw_armF]), and a front
+   same triple), an absent front ([peel_armA]), a present front ([rw_armA]), and a front
    whose presence is a variable the derivation reads [Bool]: no rewrite ([forced_armA]),
    a rewrite that ends without the label ([fs_armB]), onto a fresh tail ([fs_armN]), or
    that finds it.  In the found case [FsWAt] gives the two fields' values: when they
@@ -13,7 +13,8 @@
    either it fails, so [absent_clash] decides the presence absent ([ac_dispatch],
    [ac_armA]), or it succeeds, which is [clash_armF], the arm whose leaf re-chooses.
    The [...A] arms and [clash_armF] pass a re-choice set to their rest call
-   ([GoatCompleteThread.v]); the others still conclude at [Sg] itself ([RConcl_of0]).
+   ([GoatCompleteThread.v], [GoatCompleteThreadF.v]); the others still conclude at [Sg]
+   itself ([RConcl_of0]).
 
    The premises that are not statement A's are internal, and each is per call:
    - [RowVarAt]: the cut routes' premises of [row_var_bind] ([rgokR], the kind's lacks for
@@ -72,6 +73,7 @@ Require Import Goat.GoatCompleteRechoose.
 Require Import Goat.GoatCompleteTrisA.
 Require Import Goat.GoatCompleteClashArm.
 Require Import Goat.GoatCompleteThread.
+Require Import Goat.GoatCompleteThreadF.
 
 (* A rewrite that does not find the label draws a fresh atom. *)
 Lemma rewrite_row_raw_nil : forall l av D R n P' T' R' s0 D0 n1,
@@ -318,11 +320,11 @@ Proof.
   intros v m k IHA AO D Sg R1 R2 n ht hr PA GR De Cl HAo HAp AoR1 AoR2 FW HF1 HF2 Hn1 He1 Hn2 Hv Hm Hk
     Hd Hs Hkr Hsn HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq HS.
   pose proof (varleafS DT E Sd Sr Hcut Hub) as VL.
-  pose proof (TRISA_TRIS DT E Sd Sr v m k IHA) as IH.
   destruct R1 as [ | r | l T R1' | l P T R1' ].
   - exfalso. exact (He1 eq_refl).
   - exfalso. exact (Hn1 r eq_refl).
-  - apply (RConcl_of0 AO D Sg _ _ n ht hr PA Hkr). exact (rw_armF DT E Sd Sr Hub v m k IH VL D Sg (row_Ext l T R1') R2 n l typ_Unit T R1' ht hr PA GR eq_refl Hn1 Hn2 eq_refl
+  - exact (rw_armA DT E Sd Sr Hub v m k IHA VL AO D Sg (row_Ext l T R1') R2 n l typ_Unit T R1' ht hr PA GR
+             HAo HAp AoR1 AoR2 eq_refl Hn1 Hn2 eq_refl
              Hm Hv Hd Hs Hkr Hsn HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq HS).
   - destruct (is_abs P) eqn:Ea.
     + exact (peel_armA DT E Sd Sr Hub v m k (TRISA_URFLSA DT E Sd Sr v m k IHA) AO D Sg l P T R1' R2 n ht hr PA GR
@@ -330,8 +332,8 @@ Proof.
     + assert (Hh : row_head (row_Maybe l P T R1') = Some (l, P, T, R1')) by reflexivity.
       assert (Pres : forall P0, apT Sg P0 = typ_Unit -> P0 = P ->
                 RConcl AO D Sg (row_Maybe l P T R1') R2 n ht hr PA).
-      { intros P0 HP0 ->. apply (RConcl_of0 AO D Sg _ _ n ht hr PA Hkr). 
-        exact (rw_armF DT E Sd Sr Hub v m k IH VL D Sg _ R2 n l P T R1' ht hr PA GR Hh Hn1 Hn2 HP0
+      { intros P0 HP0 ->.
+        exact (rw_armA DT E Sd Sr Hub v m k IHA VL AO D Sg _ R2 n l P T R1' ht hr PA GR HAo HAp AoR1 AoR2 Hh Hn1 Hn2 HP0
                  Hm Hv Hd Hs Hkr Hsn HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq HS). }
       destruct (presA_shape Sg P (proj1 HR1) (proj1 PR1)) as [->|[->|(a & -> & [Ha|Ha])]].
       * exact (Pres typ_Unit eq_refl eq_refl).
