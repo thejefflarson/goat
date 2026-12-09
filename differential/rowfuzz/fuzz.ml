@@ -423,9 +423,10 @@ let cutloops_ok cuts a =
    at W's D).  Tail is 7.8cd's up-to-tail form (the rest's spine has no l entry but
    literal Bool ones, and the witness's image of the rest lacks l).  Chain drops the
    syntactic spine condition: the image of the rest lacks l, so spine entries of l
-   whose presence is a variable read absent are allowed.  Tail and Chain do not enter
+   whose presence is a variable read absent are allowed.  Live is Full that does not enter
+   the field of an entry read absent (stage 7.8db).  Tail, Chain and Live do not enter
    the field of an entry read absent. *)
-type ldmode = Full | Tail | Chain | Split_tail | Split_chain
+type ldmode = Full | Tail | Chain | Split_tail | Split_chain | Live
 let ld_mode = ref Full
 
 let rec ld_ok_at d (t1, t2) a =
@@ -449,7 +450,8 @@ let rec ld_ok_at d (t1, t2) a =
         | Tail -> spine_bool l r && image_lacks l r
         | Chain -> image_lacks l r
         | Split_tail -> if pp = Typ_Bool then rlacksD d l r else spine_bool l r && image_lacks l r
-        | Split_chain -> if pp = Typ_Bool then rlacksD d l r else image_lacks l r) in
+        | Split_chain -> if pp = Typ_Bool then rlacksD d l r else image_lacks l r
+        | Live -> rlacksD d l r) in
       here && (if abs && !ld_mode <> Full then true else gt t) && gr r
     | _ -> true in
   gt t1 && gt t2
@@ -459,12 +461,21 @@ and ld_ok p a = ld_ok_at (mk_d p.lacks) (sides p) a
 type filt = { f_ld : bool; f_hco : bool; f_cut : int list option }
 let no_filt = { f_ld = false; f_hco = false; f_cut = None }
 
+(* -loopcut replaces the CutLoops proxy [cutloops_ok] (every presence W cuts is read
+   absent) by the loops [cut_sim] and [rcut_sim] close (stage 7.8db, [loop_cuts]): the
+   proxy also reads absent the presences W cuts below an entry the bound row variable's
+   kind lacks, where no generator loop closes.  [loop_filter] is set per input. *)
+let loop_cut = ref false
+let loop_filter : (assign -> bool) ref = ref (fun _ -> true)
+
 let admissible p f a =
   let (t1, t2) = sides p in
   let g = mk_sub a in
   (not f.f_ld || ld_ok p a)
   && (not f.f_hco || (hco (apT g t1) (apT g t2) && fsw_ok p a))
-  && (match f.f_cut with None -> true | Some cuts -> cutloops_ok cuts a)
+  && (match f.f_cut with
+      | None -> true
+      | Some cuts -> if !loop_cut then !loop_filter a else cutloops_ok cuts a)
 
 let oracle ?(filt = no_filt) p ~strict ~ld =
   let (t1, t2) = sides p in
@@ -800,7 +811,16 @@ let pinned () =
        kind = KR (Row_Maybe (l, Typ_Var p_,
                     Typ_Record (Row_Maybe (2, Typ_Bool, Typ_Record (Row_Maybe (l, Typ_Var p_, Typ_Record Row_Empty, Row_Empty)),
                                            Row_Empty)), Row_Empty),
-                  Row_Maybe (l, Typ_Var p_, Typ_Record Row_Empty, Row_Empty)) }) ]
+                  Row_Maybe (l, Typ_Var p_, Typ_Record Row_Empty, Row_Empty)) });
+    (* hkd2's row (the -steppinned example) in two fields: the first field call cuts p below
+       the absent l entry, whose inner k entry's rest s does not lack k; W normalizes that
+       entry away before the second field call, so the full ld holds there *)
+    ("hkd3", "a cut below an absent entry, then a second call on its image",
+     let x = Typ_Record (Row_Maybe (l, Typ_Var z, Typ_Record (Row_Maybe (k, Typ_Var p_, Typ_Record (Row_Var r), Row_Var (rv 1))),
+                                    Row_Var t)) in
+     { lacks = lk [ 0; 2 ];
+       kind = KR (Row_Ext (2, Typ_Record (Row_Var r), Row_Ext (3, Typ_Record (Row_Var r), Row_Empty)),
+                  Row_Ext (2, x, Row_Ext (3, x, Row_Empty))) }) ]
 
 let show_result p =
   match run_w p with
@@ -820,7 +840,7 @@ let show_result p =
 
 (* ---------------- preservation at W's internal calls ---------------- *)
 
-let modes = [ ("full", Full); ("tail", Tail); ("chain", Chain); ("split_tail", Split_tail); ("split_chain", Split_chain) ]
+let modes = [ ("full", Full); ("tail", Tail); ("chain", Chain); ("split_tail", Split_tail); ("split_chain", Split_chain); ("live", Live) ]
 
 let call_budget = ref 60_000
 
@@ -891,12 +911,15 @@ let log_calls_n p =
   List.rev_map (fun o -> (Obj.obj o : denv * typ * typ * bool * int)) !calls
 
 (* Whether the full ld holds at every internal call of W's run on [p]. *)
+let set_loop_filter : (prob -> unit) ref = ref (fun _ -> ())
+
 let calls_verdict p =
   ld_mode := Full;
   match run_w p with
   | None -> "w_none"
   | Some _ ->
     let full = { f_ld = true; f_hco = true; f_cut = Some (cuts_of_trace !trace) } in
+    if !loop_cut then !set_loop_filter p;
     (match oracle ~filt:full p ~strict:false ~ld:false with
      | `Yes top ->
        let z = ref 0 in
@@ -918,6 +941,7 @@ let preserve_run n =
       | Some ((s, d'), _) ->
         let cuts = cuts_of_trace !trace in
         let full = { f_ld = true; f_hco = true; f_cut = Some cuts } in
+        if !loop_cut then !set_loop_filter p;
         (match oracle ~filt:full p ~strict:false ~ld:false with
          | `Yes top ->
            incr checked;
@@ -1181,7 +1205,7 @@ let fsw_site d r1 r2 n0 = match r1, r2 with
 
 (* Up to [k] witnesses of the call that agree with [top] on the variables still free in it,
    meet the full ld, and pass [pre]. *)
-let call_witnesses nl d (t1, t2) top pre k =
+let call_witnesses ?(free_pres = false) nl d (t1, t2) top pre k =
   let (ps, ts, rs) = vars_t (vars_t ([], [], []) t1) t2 in
   let ps = uniq ps and ts = uniq ts and rs = uniq rs in
   let ts = List.filter (fun a -> not (List.mem a ps)) ts in
@@ -1191,7 +1215,7 @@ let call_witnesses nl d (t1, t2) top pre k =
     | Some r -> [ r ]
     | None -> List.filter (row_lacks_ground (List.filter (d.drk a).rk_lacks (List.init nl (fun i -> i)))) ru in
   let doms =
-    List.map (fun a -> VT (a, match fixed_t a with Some v -> [ v ] | None -> [ Typ_Unit; Typ_Bool ])) ps
+    List.map (fun a -> VT (a, match fixed_t a with Some v when not free_pres -> [ v ] | _ -> [ Typ_Unit; Typ_Bool ])) ps
     @ List.map (fun a -> VR (a, rd a)) rs
     @ List.map (fun a -> VT (a, match fixed_t a with Some v -> [ v ] | None -> Typ_Unit :: tu)) ts in
   let saved = !ld_mode in
@@ -1257,10 +1281,100 @@ let hco_joined (t1, t2) (s : sub0) a =
     end) es) es;
   !ok
 
+(* HkD's cuts (stage 7.8db, slice 3 of 7.8cw).  At a variable leaf, every presence atom W
+   cuts must be read Bool by the derivation or sit only below entries it reads absent, where
+   the leaf can re-choose it.  The witnesses leave presence atoms free and take CutLoops in
+   the form the restated simulation can use: [loop_cuts] are the presences [rcut_sim] and
+   [cut_sim] still read Bool, those of an entry whose field holds the bound variable,
+   reached through entries the witness reads present, and for a row leaf at an outermost
+   label the variable's kind does not lack.  Only calls that meet FieldClass, a premise of
+   TRISA, are checked: without it a cut atom can govern a live entry whose field does not
+   hold the variable. *)
+let rec occ_var v = function
+  | Typ_Var x -> x = v
+  | Typ_Arrow (x, y) -> occ_var v x || occ_var v y
+  | Typ_Record r -> occ_var_row v r
+  | _ -> false
+and occ_var_row v = function
+  | Row_Var q -> q = v
+  | Row_Ext (_, t, r) -> occ_var v t || occ_var_row v r
+  | Row_Maybe (_, pp, t, r) -> (not (is_abs pp) && occ_var v t) || occ_var_row v r
+  | Row_Empty -> false
+
+let loop_cuts w d v t1 t2 =
+  let acc = ref [] in
+  let rec gt live = function
+    | Typ_Arrow (x, y) -> gt live x; gt live y
+    | Typ_Record r -> gr live r
+    | _ -> ()
+  and gr live = function
+    | Row_Ext (_, t, r) -> gt live t; gr live r
+    | Row_Maybe (l, pp, t, r) -> entry live pp t; gr live r
+    | _ -> ()
+  and entry live pp t =
+    (match pp with Typ_Var c when live && occ_var v t -> acc := c :: !acc | _ -> ());
+    if not (is_abs pp) then gt (live && pres_val w pp <> Typ_Bool) t in
+  let rec outer = function
+    | Row_Ext (_, t, r) -> gt true t; outer r
+    | Row_Maybe (l, pp, t, r) -> if not ((d.drk v).rk_lacks l) then entry true pp t; outer r
+    | _ -> () in
+  (match t1, t2 with
+   | Typ_Record (Row_Var _), Typ_Record rr | Typ_Record rr, Typ_Record (Row_Var _) -> outer rr
+   | Typ_Var _, t | t, Typ_Var _ -> gt true t
+   | _ -> ());
+  !acc
+
+(* The bound variable of a leaf, its row flag, and the presence atoms W's answer cuts. *)
+let leaf_cuts d t1 t2 isr n0 =
+  let site = match isr, t1, t2 with
+    | true, Typ_Record r1, Typ_Record r2 -> (match rv_site r1 r2 with Some (r, _) -> Some r | None -> None)
+    | false, Typ_Var a, t | false, t, Typ_Var a -> (match t with Typ_Var _ -> None | _ -> Some a)
+    | _ -> None in
+  match site with
+  | None -> None
+  | Some v ->
+    (match rerun d t1 t2 isr n0 with
+     | None -> None
+     | Some ((s, _), _) ->
+       let (ps, _, _) = vars_t (vars_t ([], [], []) t1) t2 in
+       Some (v, List.filter (fun c -> s.sT c = Typ_Bool) (uniq ps)))
+
+(* [`Held] when every cut is read Bool or sits only below entries read absent at every
+   witness, [`Rechosen] when also some witness reads a cut present, [`Broken] otherwise. *)
+let hkd_at nl d (t1, t2) v cuts top =
+  if not (field_class_ok d [ t1; t2 ]) then `None else
+  let pre w = List.for_all (fun c -> pres_val w (Typ_Var c) = Typ_Bool) (loop_cuts w d v t1 t2) in
+  match call_witnesses ~free_pres:true nl d (t1, t2) top pre 8 with
+  | ([], _) -> `None
+  | (ws, _) ->
+    let res w =
+      let live = live_t w (live_t w [] t1) t2 in
+      let r = List.fold_left (fun acc c ->
+        if acc = `Broken then acc
+        else if pres_val w (Typ_Var c) = Typ_Bool then acc
+        else if List.mem c live then `Broken
+        else `Rechosen) `Held cuts in
+      if r <> `Rechosen then r
+      else
+        (* the re-choice reads every cut absent; it must still meet ld and unify the call *)
+        let w' = { w with ta = List.map (fun c -> (c, Typ_Bool)) cuts
+                               @ List.filter (fun (a, _) -> not (List.mem a cuts)) w.ta } in
+        let g = mk_sub w' in
+        if not (ld_ok_at d (t1, t2) w') then `Broken_ld
+        else if canon_at false d (apT g t1) <> canon_at false d (apT g t2) then `Broken_eq
+        else `Rechosen in
+    List.fold_left (fun acc w -> match acc, res w with
+      | (`Broken | `Broken_ld | `Broken_eq), _ -> acc
+      | _, ((`Broken | `Broken_ld | `Broken_eq) as b) -> b
+      | `Rechosen, _ | _, `Rechosen -> `Rechosen
+      | _ -> `Held) `Held ws
+
 let steps_run n =
   let tops = ref 0 and calls_n = ref 0 in
   let fc_in = ref 0 and fc_br = ref 0 and fc_j = ref 0 in
   let rv_n = ref 0 and hk_br = ref 0 and sp_br = ref 0 in
+  let hkd_n = [| ref 0; ref 0 |] and hkd_re = [| ref 0; ref 0 |] and hkd_br = [| ref 0; ref 0 |] in
+  let hkd_ld = [| ref 0; ref 0 |] in
   let fs_n = ref 0 and fs_rel = ref 0 and fs_ok = ref 0 and fs_bud = ref 0 in
   let fs_live = ref 0 and fs_neither = ref 0 and sa_n = ref 0 and sa_br = ref 0 and sa_at = ref 0 in
   let shown = Hashtbl.create 8 in
@@ -1276,6 +1390,7 @@ let steps_run n =
       | Some ((s, _), _) ->
         let cuts = cuts_of_trace !trace in
         let full = { f_ld = true; f_hco = true; f_cut = Some cuts } in
+        if !loop_cut then !set_loop_filter p;
         let (t1, t2) = sides p in
         let top = ref None in
         let _ = search ~strict:false ~budget:!budget ~d:d_any ~pairs:[ (t1, t2) ] ~doms:(input_doms p ~ld:false)
@@ -1294,6 +1409,17 @@ let steps_run n =
               | `Held -> incr fc_in
               | `Held_joined -> incr fc_in; incr fc_j
               | `Broken -> incr fc_in; incr fc_br; show_once "FcStep broken" (ctx ()));
+             (match leaf_cuts d a b isr n0 with
+              | Some (v, (_ :: _ as cuts)) ->
+                let i = if isr then 0 else 1 in
+                (match hkd_at nl d (a, b) v cuts top with
+                 | `None -> ()
+                 | `Held -> incr hkd_n.(i)
+                 | `Rechosen -> incr hkd_n.(i); incr hkd_re.(i)
+                 | `Broken -> incr hkd_n.(i); incr hkd_br.(i); show_once "HkD: a cut read present at a live position" (ctx ())
+                 | `Broken_ld -> incr hkd_n.(i); incr hkd_re.(i); incr hkd_ld.(i); show_once "HkD: the re-choice breaks the full ld" (ctx ())
+                 | `Broken_eq -> incr hkd_n.(i); incr hkd_br.(i); show_once "HkD: the re-choice does not unify the call" (ctx ()))
+              | _ -> ());
              (match call_witnesses nl d (a, b) top (fun _ -> true) 8 with
               | ([], _) -> ()
               | (ws, _) ->
@@ -1332,7 +1458,11 @@ let steps_run n =
   Printf.printf "  RowVarAt: variable leaves: %d, Hk fails: %d, spine premise fails: %d\n" !rv_n !hk_br !sp_br;
   Printf.printf "  FsWAt: found sites: %d, with a witness reading the front absent: %d, held: %d, clash with a live atom: %d, neither: %d (budget: %d)\n"
     !fs_n !fs_rel !fs_ok !fs_live !fs_neither !fs_bud;
+  Array.iteri (fun i what ->
+    Printf.printf "  HkD's cuts at %s leaves that cut and have a witness: %d, a cut only below absent entries and read present: %d (the re-choice breaks the full ld: %d), broken: %d\n"
+      what !(hkd_n.(i)) !(hkd_re.(i)) !(hkd_ld.(i)) !(hkd_br.(i))) [| "row"; "type" |];
   !tops > 0 && !fc_br = 0 && !sa_br = 0 && !sp_br = 0 && !fs_live = 0 && !fs_neither = 0
+  && !(hkd_br.(0)) = 0 && !(hkd_br.(1)) = 0
 
 (* Pinned verdicts for -steps: [fcstep_held] or [fcstep_broken] over every internal call; for a
    top-level variable leaf, [hk_held] or [hk_fails], with [_cut_unit] when a witness meeting ld
@@ -1361,6 +1491,31 @@ let rv_verdict p =
      | _ -> "not_a_leaf")
   | KT _ -> "not_a_leaf"
 
+(* Pinned verdict for HkD's cuts over every leaf of W's run: [hkd_held], [hkd_rechosen]
+   (some witness reads a cut present, and it sits only below entries read absent) or
+   [hkd_broken]. *)
+let () = set_loop_filter := fun p ->
+  let leaves = List.filter_map (fun (d, a, b, isr, n0) ->
+    match leaf_cuts d a b isr n0 with Some (v, _) -> Some (d, v, a, b) | None -> None) (log_calls_n p) in
+  loop_filter := fun w -> List.for_all (fun (d, v, a, b) ->
+    List.for_all (fun c -> not (List.mem_assoc c w.ta) || pres_val w (Typ_Var c) = Typ_Bool) (loop_cuts w d v a b)) leaves
+
+let hkd_verdict p =
+  match oracle ~filt:{ no_filt with f_ld = true; f_hco = true } p ~strict:false ~ld:false with
+  | `Yes top ->
+    let nl = nl_of p in
+    List.fold_left (fun acc (d, a, b, isr, n0) ->
+      match leaf_cuts d a b isr n0 with
+      | Some (v, (_ :: _ as cuts)) ->
+        (match acc, hkd_at nl d (a, b) v cuts top with
+         | "hkd_broken", _ | _, `Broken -> "hkd_broken"
+         | "hkd_broken_ld", _ | _, `Broken_ld -> "hkd_broken_ld"
+         | "hkd_broken_eq", _ | _, `Broken_eq -> "hkd_broken_eq"
+         | "hkd_rechosen", _ | _, `Rechosen -> "hkd_rechosen"
+         | _ -> "hkd_held")
+      | _ -> acc) "hkd_held" (log_calls_n p)
+  | _ -> "no_witness"
+
 let step_pinned () =
   let l = 0 and k = 1 and m = 2 in
   let p_ = pres 0 and q_ = pres 1 and z = pres 2 in
@@ -1379,6 +1534,11 @@ let step_pinned () =
     ("hkd", "a cut presence below an entry the bound variable lacks",
      { lacks = lk (fun i -> if i = 0 || i = 2 then [ l ] else []);
        kind = KR (Row_Var r, Row_Maybe (l, Typ_Var z, Typ_Record (Row_Maybe (k, Typ_Var p_, Typ_Record (Row_Var r), Row_Empty)),
+                                        Row_Var t)) });
+    (* hkd with the inner rest a row variable that does not lack k: ld forces p present *)
+    ("hkd2", "a cut presence below an absent entry, whose rest does not lack its label",
+     { lacks = lk (fun i -> if i = 0 || i = 2 then [ l ] else []);
+       kind = KR (Row_Var r, Row_Maybe (l, Typ_Var z, Typ_Record (Row_Maybe (k, Typ_Var p_, Typ_Record (Row_Var r), Row_Var s_)),
                                         Row_Var t)) }) ]
 
 (* ---------------- main ---------------- *)
@@ -1398,13 +1558,14 @@ let () =
       ("-witnesses", Arg.Set_int max_witnesses, "witnesses per principality check");
       ("-q", Arg.Set quiet, "only the summary");
       ("-ld", Arg.String (fun m -> ld_mode := (match m with "full" -> Full | "tail" -> Tail | "chain" -> Chain
-                                                | "split_tail" -> Split_tail | "split_chain" -> Split_chain
+                                                | "split_tail" -> Split_tail | "split_chain" -> Split_chain | "live" -> Live
                                                 | _ -> failwith "ld: full|tail|chain")), "ld form taken as premise");
       ("-preserve", Arg.Unit (fun () -> mode := "preserve"), "check which ld forms hold at W's internal calls");
       ("-presnest", Arg.Unit (fun () -> mode := "presnest"), "check FsPresOut at W's internal calls (stage 7.8cl)");
       ("-steps", Arg.Unit (fun () -> mode := "steps"), "check the step conditions of TRISA's carried premises (stage 7.8cw)");
       ("-steppinned", Arg.String (fun v -> mode := "steppinned"; step_kind := v),
-       "fc|rv: the pinned examples of stage 7.8cw, verdict from FcStep or RowVarAt");
+       "fc|rv|hkd: the pinned examples of stage 7.8cw, verdict from FcStep, RowVarAt or HkD's cuts");
+      ("-loopcut", Arg.Set loop_cut, "preserve, steps: take CutLoops as the loops cut_sim and rcut_sim close (stage 7.8db)");
       ("-onelabel", Arg.Set one_top, "presnest: also require OneLabel of the input");
       ("-fieldclass", Arg.Set fc_top, "presnest: also require FieldClass of the input") ]
     (fun _ -> ()) "fuzz";
@@ -1413,7 +1574,7 @@ let () =
     if !only <> [] && List.length chosen <> List.length !only then failwith "-only: unknown pinned id";
     let bad = ref 0 in
     List.iter (fun (id, what, p) ->
-      let verdict = if !step_kind = "fc" then fcstep_verdict p else rv_verdict p in
+      let verdict = match !step_kind with "fc" -> fcstep_verdict p | "hkd" -> hkd_verdict p | _ -> rv_verdict p in
       let ok = verdict = !expect in
       if not ok then incr bad;
       Printf.printf "%s %-8s %-50s verdict=%s\n    %s\n    %s\n" (if ok then "ok  " else "FAIL") id what verdict
@@ -1453,7 +1614,7 @@ let () =
   done;
   Printf.printf "seed %d, %d inputs, budget %d, ld %s\n" !seed !n !budget
     (match !ld_mode with Full -> "full" | Tail -> "tail" | Chain -> "chain"
-                         | Split_tail -> "split_tail" | Split_chain -> "split_chain");
+                         | Split_tail -> "split_tail" | Split_chain -> "split_chain" | Live -> "live");
   Hashtbl.iter (fun k c -> Printf.printf "  %-20s %d\n" k c) counts;
   (* group minimized failures by category and printed form *)
   let seen = Hashtbl.create 16 in
