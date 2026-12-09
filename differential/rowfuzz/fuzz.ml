@@ -881,7 +881,14 @@ let log_calls p =
   logging := true; calls := [];
   let _ = run_w p in
   logging := false;
-  List.rev_map (fun o -> (Obj.obj o : denv * typ * typ * bool)) !calls
+  List.rev_map (fun o -> let (d, a, b, isr, _) = (Obj.obj o : denv * typ * typ * bool * int) in (d, a, b, isr)) !calls
+
+(* The same log with each call's fresh-atom counter, so that a call can be rerun alone. *)
+let log_calls_n p =
+  logging := true; calls := [];
+  let _ = run_w p in
+  logging := false;
+  List.rev_map (fun o -> (Obj.obj o : denv * typ * typ * bool * int)) !calls
 
 (* Whether the full ld holds at every internal call of W's run on [p]. *)
 let calls_verdict p =
@@ -1095,10 +1102,289 @@ let presnest_run n one_top fc_top =
     !site_in !site_abs;
   !tops > 0 && !one_br = 0 && ((not fc_top) || (!fc_br = 0 && !site_in = 0))
 
+(* ---------------- the step conditions of TRISA's carried premises (stage 7.8cw) ---------------- *)
+
+(* -steps runs W on inputs that have a top-level witness meeting the full filter and checks,
+   at every internal call, the three per-call premises of URFS in the forms the plan doc
+   gives TRISA (stage 7.8cw):
+   - FcStep: a call whose inputs meet FieldClass at its environment, rerun alone, returns
+     [s, d'] under which the classes move to [d']: every presence atom of the inputs that [s]
+     maps to a variable [b], with its class's image, and every entry of the images of the
+     inputs and of their variables, agree on one field for [b] at [d'].
+   - RowVarAt at a variable leaf: the kind's lacks before the cut (Hk, as row_var_bind takes
+     it) and the spine premise.
+   - FsWAt at a found rewrite: among the call's witnesses that agree with the top-level one
+     and read the front absent, the two fields agree, or clash at a scalar head with their
+     atoms dead (in no input outside a field read absent). *)
+
+let entries_of ts =
+  let acc = ref [] in
+  let rec gt = function Typ_Arrow (x, y) -> gt x; gt y | Typ_Record r -> gr r | _ -> ()
+  and gr = function
+    | Row_Ext (_, t, r) -> gt t; gr r
+    | Row_Maybe (_, Typ_Var a, t, r) -> acc := (a, t) :: !acc; gt t; gr r
+    | Row_Maybe (_, _, t, r) -> gt t; gr r
+    | _ -> () in
+  List.iter gt ts; List.rev !acc
+
+let rerun d t1 t2 isr n0 = match isr, t1, t2 with
+  | true, Typ_Record r1, Typ_Record r2 -> unify_rD fuel d r1 r2 n0
+  | _ -> unify_tD fuel d t1 t2 n0
+
+let fc_step d t1 t2 isr n0 =
+  if not (field_class_ok d [ t1; t2 ]) then `Skip
+  else match rerun d t1 t2 isr n0 with
+    | None -> `Skip
+    | Some ((s, d'), _) ->
+      let (ps, ts, rs) = vars_t (vars_t ([], [], []) t1) t2 in
+      let moved = List.filter_map (fun (a, c) -> match s.sT a with Typ_Var b -> Some (b, apT s c) | _ -> None)
+          (entries_of [ t1; t2 ]) in
+      let imgs = apT s t1 :: apT s t2 :: List.map s.sT (uniq (ps @ ts))
+                 @ List.map (fun r -> Typ_Record (s.sR r)) (uniq rs) in
+      let keyed = uniq (List.map (fun (b, x) -> (b, canon_at false d' x)) (moved @ entries_of imgs)) in
+      let rec one = function (b, _) :: ((b', _) :: _ as rest) -> b <> b' && one rest | _ -> true in
+      let srcs = List.map fst (moved @ entries_of imgs) in
+      let joined = List.length (uniq srcs) < List.length srcs in
+      if not (one keyed) then `Broken else if joined then `Held_joined else `Held
+
+let rec rocc_ex r = function
+  | Typ_Arrow (a, b) -> rocc_ex r a || rocc_ex r b
+  | Typ_Record rr -> rocc_ex_row r rr
+  | _ -> false
+and rocc_ex_row r = function
+  | Row_Var q -> q = r
+  | Row_Ext (_, t, r') -> rocc_ex r t || rocc_ex_row r r'
+  | Row_Maybe (_, Typ_Var _, _, r') -> rocc_ex_row r r'
+  | Row_Maybe (_, pp, t, r') -> (not (is_abs pp) && rocc_ex r t) || rocc_ex_row r r'
+  | Row_Empty -> false
+
+let rec spine_lacks d r = function
+  | Row_Var q -> q = r
+  | Row_Maybe (l, _, _, r') | Row_Ext (l, _, r') -> (d.drk r).rk_lacks l && spine_lacks d r r'
+  | Row_Empty -> false
+
+(* RowVarAt's variable and row at a call, if it is a variable leaf. *)
+let rv_site r1 r2 = match r1, r2 with
+  | Row_Var r, _ -> Some (r, r2)
+  | _, Row_Var s -> Some (s, r1)
+  | _ -> None
+
+let rv_hk nl d r rr = List.for_all (fun l -> not ((d.drk r).rk_lacks l) || rlacksD d l rr) (List.init nl (fun i -> i))
+let rv_spine d r rr = not (rocc_ex_row r rr) || spine_lacks d r rr
+
+let fsw_site d r1 r2 n0 = match r1, r2 with
+  | Row_Maybe (l, Typ_Var p, t, _), (Row_Ext _ | Row_Maybe _) when first_entry l r2 <> None ->
+    (match rewrite_row l (side_av r1) d r2 n0 with
+     | Some (((((Typ_Var q, t'), _), _), _), n1) when n1 = n0 -> Some (p, t, q, t')
+     | _ -> None)
+  | _ -> None
+
+(* Up to [k] witnesses of the call that agree with [top] on the variables still free in it,
+   meet the full ld, and pass [pre]. *)
+let call_witnesses nl d (t1, t2) top pre k =
+  let (ps, ts, rs) = vars_t (vars_t ([], [], []) t1) t2 in
+  let ps = uniq ps and ts = uniq ts and rs = uniq rs in
+  let ts = List.filter (fun a -> not (List.mem a ps)) ts in
+  let ru = rows_u nl and tu = typ_u nl in
+  let fixed_t a = List.assoc_opt a top.ta and fixed_r a = List.assoc_opt a top.ra in
+  let rd a = match fixed_r a with
+    | Some r -> [ r ]
+    | None -> List.filter (row_lacks_ground (List.filter (d.drk a).rk_lacks (List.init nl (fun i -> i)))) ru in
+  let doms =
+    List.map (fun a -> VT (a, match fixed_t a with Some v -> [ v ] | None -> [ Typ_Unit; Typ_Bool ])) ps
+    @ List.map (fun a -> VR (a, rd a)) rs
+    @ List.map (fun a -> VT (a, match fixed_t a with Some v -> [ v ] | None -> Typ_Unit :: tu)) ts in
+  let saved = !ld_mode in
+  ld_mode := Full;
+  let found = ref [] in
+  let r = search ~strict:false ~budget:!call_budget ~d:d_any ~pairs:[ (t1, t2) ] ~doms
+      ~on_found:(fun w -> if ld_ok_at d (t1, t2) w && pre w then (found := w :: !found; List.length !found >= k) else false) in
+  ld_mode := saved;
+  (!found, r = `Budget)
+
+let values_agree v1 v2 = canon false (nfT d_any v1) = canon false (nfT d_any v2)
+
+(* FsWAt at one witness: [`Agree], [`Clash_dead], [`Clash_live] (a scalar clash with an atom
+   of the fields live in the call), or [`Neither]. *)
+let fsw_at (t1, t2) w (t, t') =
+  let g = mk_sub w in
+  let v1 = apT g t and v2 = apT g t' in
+  if values_agree v1 v2 then `Agree
+  else if head_clash v1 v2 then
+    let live = live_t w (live_t w [] t1) t2 in
+    let (ps, _, _) = vars_t (vars_t ([], [], []) t1) t2 in
+    if List.for_all (fun v -> not (List.mem v live) && not (List.mem v ps)) (all_vars t @ all_vars t') then `Clash_dead
+    else `Clash_live
+  else `Neither
+
+(* ScalAO, the AO half of FsWAt as a premise over the whole call: the atoms of every field of
+   an entry read absent whose value is a scalar are dead (in no input outside a field read
+   absent, and not presence atoms). *)
+let scal_ao_at (t1, t2) w =
+  let g = mk_sub w in
+  let live = live_t w (live_t w [] t1) t2 in
+  let (ps, _, _) = vars_t (vars_t ([], [], []) t1) t2 in
+  let dead v = not (List.mem v live) && not (List.mem v ps) in
+  let ok = ref true and atoms = ref false in
+  let rec gt = function Typ_Arrow (x, y) -> gt x; gt y | Typ_Record r -> gr r | _ -> ()
+  and gr = function
+    | Row_Ext (_, t, r) -> gt t; gr r
+    | Row_Maybe (_, pp, t, r) ->
+      if pres_val w pp = Typ_Bool && scalar_head (apT g t) <> None then begin
+        if all_vars t <> [] then atoms := true;
+        if not (List.for_all dead (all_vars t)) then ok := false
+      end;
+      gt t; gr r
+    | _ -> () in
+  gt t1; gt t2; (!ok, !atoms)
+
+let scal_ao ts w = fst (scal_ao_at ts w)
+
+(* The class proxy for HeadClashOnly on the top-level witness: two entries of the inputs
+   whose presences W's answer maps to one variable, both read absent, have fields that agree
+   or clash at a scalar head. *)
+let hco_joined (t1, t2) (s : sub0) a =
+  let es = Array.of_list (entries_of [ t1; t2 ]) in
+  let g = mk_sub a in
+  let absent x = pres_val a (Typ_Var x) = Typ_Bool in
+  (* an atom W cuts or makes present keeps its own class *)
+  let key x = match s.sT x with Typ_Var b -> b | _ -> x in
+  let ok = ref true in
+  Array.iteri (fun i (x, f) -> Array.iteri (fun j (y, f') ->
+    if i < j && absent x && absent y && key x = key y then begin
+      let v1 = apT g f and v2 = apT g f' in
+      if not (values_agree v1 v2 || head_clash v1 v2) then ok := false
+    end) es) es;
+  !ok
+
+let steps_run n =
+  let tops = ref 0 and calls_n = ref 0 in
+  let fc_in = ref 0 and fc_br = ref 0 and fc_j = ref 0 in
+  let rv_n = ref 0 and hk_br = ref 0 and sp_br = ref 0 in
+  let fs_n = ref 0 and fs_rel = ref 0 and fs_ok = ref 0 and fs_bud = ref 0 in
+  let fs_live = ref 0 and fs_neither = ref 0 and sa_n = ref 0 and sa_br = ref 0 and sa_at = ref 0 in
+  let shown = Hashtbl.create 8 in
+  let show_once key msg =
+    let c = try Hashtbl.find shown key with Not_found -> 0 in
+    if c < 3 then (Hashtbl.replace shown key (c + 1); Printf.printf "[%s] %s\n" key msg) in
+  for _ = 1 to n do
+    let p = gen () in
+    ld_mode := Full;
+    if in_fragment p then
+      match run_w p with
+      | None -> ()
+      | Some ((s, _), _) ->
+        let cuts = cuts_of_trace !trace in
+        let full = { f_ld = true; f_hco = true; f_cut = Some cuts } in
+        let (t1, t2) = sides p in
+        let top = ref None in
+        let _ = search ~strict:false ~budget:!budget ~d:d_any ~pairs:[ (t1, t2) ] ~doms:(input_doms p ~ld:false)
+            ~on_found:(fun a -> if admissible p full a && hco_joined (t1, t2) s a && scal_ao (t1, t2) a
+                         then (top := Some a; true) else false) in
+        (match !top with
+         | None -> ()
+         | Some top ->
+           incr tops;
+           let nl = nl_of p in
+           List.iter (fun (d, a, b, isr, n0) ->
+             incr calls_n;
+             let ctx () = Printf.sprintf "%s\n      top witness: %s\n      call: %s  ~  %s" (show p) (show_asg top) (pt a) (pt b) in
+             (match fc_step d a b isr n0 with
+              | `Skip -> ()
+              | `Held -> incr fc_in
+              | `Held_joined -> incr fc_in; incr fc_j
+              | `Broken -> incr fc_in; incr fc_br; show_once "FcStep broken" (ctx ()));
+             (match call_witnesses nl d (a, b) top (fun _ -> true) 8 with
+              | ([], _) -> ()
+              | (ws, _) ->
+                incr sa_n;
+                if List.exists (fun w -> snd (scal_ao_at (a, b) w)) ws then incr sa_at;
+                if not (List.exists (scal_ao (a, b)) ws) then (incr sa_br; show_once "ScalAO broken" (ctx ())));
+             match isr, a, b with
+             | true, Typ_Record r1, Typ_Record r2 ->
+               (match rv_site r1 r2 with
+                | Some (r, rr) ->
+                  incr rv_n;
+                  if not (rv_hk nl d r rr) then (incr hk_br; show_once "Hk fails at a variable leaf" (ctx ()));
+                  if not (rv_spine d r rr) then (incr sp_br; show_once "spine premise fails" (ctx ()))
+                | None -> ());
+               (match fsw_site d r1 r2 n0 with
+                | Some (pa, t, _, t') ->
+                  incr fs_n;
+                  let (ws, bud) = call_witnesses nl d (a, b) top
+                      (fun w -> pres_val w (Typ_Var pa) = Typ_Bool) 8 in
+                  if bud then incr fs_bud;
+                  if ws <> [] then begin
+                    incr fs_rel;
+                    let vs = List.map (fun w -> fsw_at (a, b) w (t, t')) ws in
+                    if List.exists (fun v -> v = `Agree || v = `Clash_dead) vs then incr fs_ok
+                    else if List.mem `Clash_live vs then (incr fs_live; show_once "FsWAt: clash with a live atom" (ctx ()))
+                    else (incr fs_neither; show_once "FsWAt: fields neither agree nor clash" (ctx ()))
+                  end
+                | None -> ())
+             | _ -> ()) (log_calls_n p))
+  done;
+  Printf.printf "inputs with a top-level witness (full filter, joined HeadClashOnly, ScalAO): %d, internal calls: %d\n" !tops !calls_n;
+  Printf.printf "  FcStep: calls meeting FieldClass that W answers: %d (a class with two sources after the call: %d), broken: %d\n"
+    !fc_in !fc_j !fc_br;
+  Printf.printf "  ScalAO: calls with an agreeing witness: %d (an absent scalar field with an atom: %d), broken: %d\n"
+    !sa_n !sa_at !sa_br;
+  Printf.printf "  RowVarAt: variable leaves: %d, Hk fails: %d, spine premise fails: %d\n" !rv_n !hk_br !sp_br;
+  Printf.printf "  FsWAt: found sites: %d, with a witness reading the front absent: %d, held: %d, clash with a live atom: %d, neither: %d (budget: %d)\n"
+    !fs_n !fs_rel !fs_ok !fs_live !fs_neither !fs_bud;
+  !tops > 0 && !fc_br = 0 && !sa_br = 0 && !sp_br = 0 && !fs_live = 0 && !fs_neither = 0
+
+(* Pinned verdicts for -steps: [fcstep_held] or [fcstep_broken] over every internal call; for a
+   top-level variable leaf, [hk_held] or [hk_fails], with [_cut_unit] when a witness meeting ld
+   and HeadClashOnly (but not the CutLoops proxy) reads a presence W cuts as present. *)
+let fcstep_verdict p =
+  if List.exists (fun (d, a, b, isr, n0) -> fc_step d a b isr n0 = `Broken) (log_calls_n p) then "fcstep_broken"
+  else "fcstep_held"
+
+let rv_verdict p =
+  let d = mk_d p.lacks in
+  match p.kind with
+  | KR (r1, r2) ->
+    (match rv_site r1 r2, run_w p with
+     | Some (r, rr), Some _ ->
+       let cuts = cut_vars d r rr in
+       let hk = if rv_hk (nl_of p) d r rr then "hk_held" else "hk_fails" in
+       let unit_cut a = List.exists (fun c -> pres_val a (Typ_Var c) = Typ_Unit) cuts in
+       (match oracle ~filt:{ no_filt with f_ld = true; f_hco = true } p ~strict:false ~ld:false with
+        | `Yes _ ->
+          let found = ref false in
+          let _ = search ~strict:false ~budget:!budget ~d:d_any ~pairs:[ sides p ] ~doms:(input_doms p ~ld:false)
+              ~on_found:(fun a -> if admissible p { no_filt with f_ld = true; f_hco = true } a && unit_cut a
+                          then (found := true; true) else false) in
+          hk ^ (if !found then "_cut_unit" else "")
+        | _ -> hk)
+     | _ -> "not_a_leaf")
+  | KT _ -> "not_a_leaf"
+
+let step_pinned () =
+  let l = 0 and k = 1 and m = 2 in
+  let p_ = pres 0 and q_ = pres 1 and z = pres 2 in
+  let r = rv 0 and s_ = rv 1 and t = rv 2 in
+  let lk f = Array.init nr_max f in
+  [ (* the presence call joins p and q, whose classes Int and x the field call makes equal *)
+    ("fcs", "FcStep across the presence and field calls",
+     { lacks = Array.make nr_max [];
+       kind = KR (Row_Maybe (l, Typ_Var p_, Typ_Int, Row_Var r), Row_Maybe (l, Typ_Var q_, Typ_Var (tv 0), Row_Var s_)) });
+    (* r lacks l, so the bind cuts p first: the kind's lacks before the cut fail *)
+    ("hk", "Hk fails at a variable leaf W binds",
+     { lacks = lk (fun i -> if i = 0 then [ l ] else []);
+       kind = KR (Row_Maybe (l, Typ_Var p_, Typ_Record (Row_Ext (m, Typ_Int, Row_Empty)), Row_Var r), Row_Var r) });
+    (* r lacks l: W cuts z (the entry r lacks) and p (on the path to r inside z's field);
+       the derivation reads z absent and may read p present *)
+    ("hkd", "a cut presence below an entry the bound variable lacks",
+     { lacks = lk (fun i -> if i = 0 || i = 2 then [ l ] else []);
+       kind = KR (Row_Var r, Row_Maybe (l, Typ_Var z, Typ_Record (Row_Maybe (k, Typ_Var p_, Typ_Record (Row_Var r), Row_Empty)),
+                                        Row_Var t)) }) ]
+
 (* ---------------- main ---------------- *)
 
 let () =
-  let seed = ref 1 and n = ref 2000 and mode = ref "fuzz" and quiet = ref false in
+  let seed = ref 1 and n = ref 2000 and mode = ref "fuzz" and quiet = ref false and step_kind = ref "" in
   let only = ref [] and expect = ref "ok_some" and at_calls = ref false and one_top = ref false and at_fpo = ref false and fc_top = ref false in
   Arg.parse
     [ ("-seed", Arg.Set_int seed, "seed"); ("-n", Arg.Set_int n, "inputs");
@@ -1116,9 +1402,24 @@ let () =
                                                 | _ -> failwith "ld: full|tail|chain")), "ld form taken as premise");
       ("-preserve", Arg.Unit (fun () -> mode := "preserve"), "check which ld forms hold at W's internal calls");
       ("-presnest", Arg.Unit (fun () -> mode := "presnest"), "check FsPresOut at W's internal calls (stage 7.8cl)");
+      ("-steps", Arg.Unit (fun () -> mode := "steps"), "check the step conditions of TRISA's carried premises (stage 7.8cw)");
+      ("-steppinned", Arg.String (fun v -> mode := "steppinned"; step_kind := v),
+       "fc|rv: the pinned examples of stage 7.8cw, verdict from FcStep or RowVarAt");
       ("-onelabel", Arg.Set one_top, "presnest: also require OneLabel of the input");
       ("-fieldclass", Arg.Set fc_top, "presnest: also require FieldClass of the input") ]
     (fun _ -> ()) "fuzz";
+  if !mode = "steppinned" then begin
+    let chosen = List.filter (fun (id, _, _) -> !only = [] || List.mem id !only) (step_pinned ()) in
+    if !only <> [] && List.length chosen <> List.length !only then failwith "-only: unknown pinned id";
+    let bad = ref 0 in
+    List.iter (fun (id, what, p) ->
+      let verdict = if !step_kind = "fc" then fcstep_verdict p else rv_verdict p in
+      let ok = verdict = !expect in
+      if not ok then incr bad;
+      Printf.printf "%s %-8s %-50s verdict=%s\n    %s\n    %s\n" (if ok then "ok  " else "FAIL") id what verdict
+        (show p) (show_result p)) chosen;
+    exit (if !bad = 0 then 0 else 1)
+  end;
   if !mode = "pinned" then begin
     let chosen = List.filter (fun (id, _, _) -> !only = [] || List.mem id !only) (pinned ()) in
     if !only <> [] && List.length chosen <> List.length !only then failwith "-only: unknown pinned id";
@@ -1136,6 +1437,7 @@ let () =
   Random.init !seed;
   if !mode = "preserve" then exit (if preserve_run !n then 0 else 1);
   if !mode = "presnest" then exit (if presnest_run !n !one_top !fc_top then 0 else 1);
+  if !mode = "steps" then exit (if steps_run !n then 0 else 1);
   let counts = Hashtbl.create 8 in
   let bump k = Hashtbl.replace counts k (1 + try Hashtbl.find counts k with Not_found -> 0) in
   let found = ref [] in

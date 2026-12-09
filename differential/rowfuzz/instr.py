@@ -110,9 +110,9 @@ def instrument(s):
   res
 """)
     s = must_replace(s, "let rec unify_tD f d t1 t2 n0 =\n",
-        "let rec unify_tD f d t1 t2 n0 =\n  if !logging then calls := Obj.repr (d, t1, t2, false) :: !calls;\n")
+        "let rec unify_tD f d t1 t2 n0 =\n  if !logging then calls := Obj.repr (d, t1, t2, false, n0) :: !calls;\n")
     s = must_replace(s, "and unify_rD f d r1 r2 n0 =\n",
-        "and unify_rD f d r1 r2 n0 =\n  if !logging then calls := Obj.repr (d, Typ_Record r1, Typ_Record r2, true) :: !calls;\n")
+        "and unify_rD f d r1 r2 n0 =\n  if !logging then calls := Obj.repr (d, Typ_Record r1, Typ_Record r2, true, n0) :: !calls;\n")
     s = must_replace(s, "(** val bind_prop_nf :", MAXCUT + "\n(** val bind_prop_nf :")
     s = must_replace(s, "(** val bind_row_nf :", MAXCUT_R + "\n(** val bind_row_nf :")
     s = wrap(s, "let bind_prop_nf d a t0 n0 =", "let bind_prop_nf_raw d a t0 n0 =", "(** val bind_propD :",
@@ -187,13 +187,19 @@ def mutant_fcd(s):
     assert k == 2, ("field call", k)
     return field_view(s, False)
 
+def mutant_fcs(s):
+    # the field call skipped: the presence call joins two classes the field call never makes equal
+    s, k = FIELD_NF.subn("(Some ((sid, d1), n2))", s)
+    assert k == 2, ("field call", k)
+    return s
+
 # The older fixes are undone on a W that also lacks the newer one, as it was then: with
 # the partner rest's lack recorded, their pinned examples unify without them.
 inst = instrument(src)
 base = field_view(inst, True)
 variants = {"cur": base, "m_cc": undo_fresh_lack(mutant_cc(base)), "m_cd": undo_fresh_lack(mutant_cd(base)),
             "m_ce": undo_fresh_lack(mutant_ce(base)), "m_fl": undo_fresh_lack(base), "m_dv": mutant_dv(base),
-            "m_fcd": mutant_fcd(inst)}
+            "m_fcd": mutant_fcd(inst), "m_fcs": mutant_fcs(base)}
 for name, text in variants.items():
     os.makedirs(os.path.join(out, name), exist_ok=True)
     open(os.path.join(out, name, "goat_infer.ml"), "w").write(text)
