@@ -57,3 +57,11 @@ step "TRISA's carried premises at W's internal calls (stage 7.8cw)"
 # Hk, the kind's lacks before the cut, is refuted: W cuts first.
 "$work/cur/fuzz" -steppinned rv -only hk -expect hk_fails
 "$work/cur/fuzz" -steppinned rv -only hkd -expect hk_fails_cut_unit
+
+step "HkD's cuts at W's variable leaves (stage 7.8db)"
+# The -steps run above checks them on random inputs.  hkd: the cut p sits only below an
+# entry read absent, so the leaf can re-choose it.  hkd2: there the re-choice breaks the
+# full ld, which enters the field of an entry read absent.
+"$work/cur/fuzz" -steppinned hkd -only hkd -expect hkd_rechosen
+"$work/cur/fuzz" -steppinned hkd -only hkd2 -expect hkd_broken_ld
+"$work/cur/fuzz" -pinned -calls -loopcut -only hkd3 -expect ld_held
