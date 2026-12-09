@@ -3,7 +3,7 @@
 #
 # Builds the row fuzzer against the extracted W and against six mutants of it
 # that undo the fixes of plan stages 7.8cc, 7.8cd, 7.8ce, 7.8cg, 7.8ch and 7.8co, and one
-# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl, 7.8cw, 7.8dd and 7.8de. The mutant
+# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl, 7.8cw, 7.8dd, 7.8de and 7.8df. The mutant
 # runs keep the oracle from going blind: each mutant must fail on its own pinned example.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -92,3 +92,17 @@ step "the re-choice set O as a premise (stage 7.8de)"
 # W binds an atom of O to the presence of a live entry; full_oa still holds at its calls.
 "$work/cur/fuzz" -pinned -ld full_oa -only ol
 "$work/cur/fuzz" -pinned -calls -ld full_oa -only ol -expect ld_held
+
+step "candidates for the premise on O (stage 7.8df)"
+# (a): every re-choice of O's atoms keeps the witness a unifier. It excludes oa, and W is
+# complete under it with O every presence atom, or a random set, on both generators.
+"$work/cur/fuzz" -pinned -ld full_oa -oa_all -rechoose -only oa -expect nold
+"$work/cur/fuzz" -ld full_oa -fieldclass -rechoose -oa_all -seed 1 -n 20000 -q
+"$work/cur/fuzz" -ld full_oa -fieldclass -rechoose -oa_rand -olgen -budget 20000 -seed 1 -n 500 -q
+# Neither (a) nor (a') survives: W binds an atom of O to a live atom read absent, and the
+# next call's input breaks full_oa at every witness that agrees with the top-level one.
+"$work/cur/fuzz" -pinned -calls -ld full_oa -only ol2 -expect ld_broken
+# Found by -olgen under the full ld: W unifies the fields of entries nested inside a dead
+# field, which HeadClashOnly's comparison after normalization does not see.
+"$work/cur/fuzz" -pinned -ld full -only np1 -expect NONPRINCIPAL
+"$work/cur/fuzz" -pinned -ld full -only ic1 -expect INCOMPLETE
