@@ -425,9 +425,16 @@ let cutloops_ok cuts a =
    syntactic spine condition: the image of the rest lacks l, so spine entries of l
    whose presence is a variable read absent are allowed.  Live is Full that does not enter
    the field of an entry read absent (stage 7.8db).  Tail, Chain and Live do not enter
-   the field of an entry read absent. *)
-type ldmode = Full | Tail | Chain | Split_tail | Split_chain | Live
+   the field of an entry read absent.  Live_b is Live that, inside such a field, still asks
+   it of every entry whose presence is literally Bool (stage 7.8dd).  Full_oa is Full that
+   skips an entry whose presence is a variable occurring only in fields of entries read
+   absent, the atoms a re-choice may change (stage 7.8dd). *)
+type ldmode = Full | Tail | Chain | Split_tail | Split_chain | Live | Live_b | Full_oa
 let ld_mode = ref Full
+
+(* The ld form the induction takes as its premise, at the top level and at W's internal
+   calls; -ld sets it. *)
+let prem = ref Full
 
 let rec ld_ok_at d (t1, t2) a =
   let g = mk_sub a in
@@ -437,12 +444,17 @@ let rec ld_ok_at d (t1, t2) a =
     | Row_Maybe (l', pp, _, r) -> (l <> l' || pp = Typ_Bool) && spine_bool l r
     | _ -> true in
   let image_lacks l r = rlacksD d_any l (apR g r) in
+  let live = if !ld_mode = Full_oa then live_t a (live_t a [] t1) t2 else [] in
+  let dead_only = function Typ_Var v -> not (List.mem v live) | _ -> false in
   let rec gt = function
     | Typ_Arrow (x, y) -> gt x && gt y
     | Typ_Record r -> gr r
     | _ -> true
   and gr = function
     | Row_Ext (_, t, r) -> gt t && gr r
+    | Row_Maybe (l, pp, t, r) when !ld_mode = Live_b ->
+      let abs = absent pp in
+      ((not abs) || rlacksD d l r) && (if abs then gb t else gt t) && gr r
     | Row_Maybe (l, pp, t, r) ->
       let abs = absent pp in
       let here = (not abs) || (match !ld_mode with
@@ -451,8 +463,17 @@ let rec ld_ok_at d (t1, t2) a =
         | Chain -> image_lacks l r
         | Split_tail -> if pp = Typ_Bool then rlacksD d l r else spine_bool l r && image_lacks l r
         | Split_chain -> if pp = Typ_Bool then rlacksD d l r else image_lacks l r
-        | Live -> rlacksD d l r) in
-      here && (if abs && !ld_mode <> Full then true else gt t) && gr r
+        | Live | Live_b -> rlacksD d l r
+        | Full_oa -> dead_only pp || rlacksD d l r) in
+      here && (if abs && !ld_mode <> Full && !ld_mode <> Full_oa then true else gt t) && gr r
+    | _ -> true
+  and gb = function
+    | Typ_Arrow (x, y) -> gb x && gb y
+    | Typ_Record r -> gbr r
+    | _ -> true
+  and gbr = function
+    | Row_Ext (_, t, r) -> gb t && gbr r
+    | Row_Maybe (l, pp, t, r) -> (pp <> Typ_Bool || rlacksD d l r) && gb t && gbr r
     | _ -> true in
   gt t1 && gt t2
 
@@ -577,7 +598,11 @@ let rec snb = function
   | Row_Maybe (_, p, _, r) -> p <> Typ_Bool && snb r
   | _ -> true
 
-let in_fragment p = !ld_mode <> Full || (match p.kind with KR (_, r2) -> snb r2 | KT _ -> true)
+(* SpineNoBool of the second row is a top-level premise beside the full ld and the forms
+   that keep its spine condition. *)
+let in_fragment p =
+  (match !ld_mode with Full | Live | Live_b | Full_oa -> false | _ -> true)
+  || (match p.kind with KR (_, r2) -> snb r2 | KT _ -> true)
 
 let classify p =
   if not (in_fragment p) then Out_of_fragment
@@ -840,7 +865,14 @@ let show_result p =
 
 (* ---------------- preservation at W's internal calls ---------------- *)
 
-let modes = [ ("full", Full); ("tail", Tail); ("chain", Chain); ("split_tail", Split_tail); ("split_chain", Split_chain); ("live", Live) ]
+let modes = [ ("full", Full); ("tail", Tail); ("chain", Chain); ("split_tail", Split_tail); ("split_chain", Split_chain); ("live", Live); ("live_b", Live_b); ("full_oa", Full_oa) ]
+
+let prem_name () = fst (List.find (fun (_, m) -> m = !prem) modes)
+
+(* -fieldclass also restricts -preserve and -steps to inputs that meet FieldClass, a premise
+   TRISA carries; set once [field_class_ok] is defined. *)
+let fc_req = ref false
+let fc_input : (prob -> bool) ref = ref (fun _ -> true)
 
 let call_budget = ref 60_000
 
@@ -914,7 +946,7 @@ let log_calls_n p =
 let set_loop_filter : (prob -> unit) ref = ref (fun _ -> ())
 
 let calls_verdict p =
-  ld_mode := Full;
+  ld_mode := !prem;
   match run_w p with
   | None -> "w_none"
   | Some _ ->
@@ -924,7 +956,7 @@ let calls_verdict p =
      | `Yes top ->
        let z = ref 0 in
        let broke = preserve_calls p top (log_calls p) (ref 0) (ref 0) z in
-       if Hashtbl.mem broke "full" then "ld_broken" else "ld_held"
+       if Hashtbl.mem broke (prem_name ()) then "ld_broken" else "ld_held"
      | `No -> "no_witness"
      | `Unknown -> "unknown")
 
@@ -934,8 +966,8 @@ let preserve_run n =
   let rcalls = ref 0 and snb_broken = ref 0 and bool_case = ref 0 in
   for _ = 1 to n do
     let p = gen () in
-    ld_mode := Full;
-    if in_fragment p then begin
+    ld_mode := !prem;
+    if in_fragment p && ((not !fc_req) || !fc_input p) then begin
       match run_w p with
       | None -> ()
       | Some ((s, d'), _) ->
@@ -966,7 +998,7 @@ let preserve_run n =
     match Hashtbl.find_opt examples mn with
     | Some l -> Printf.printf "\n[%s breaks]\n" mn; List.iter (fun e -> Printf.printf "  %s\n" e) (List.rev l)
     | None -> ()) modes;
-  !checked > 0 && not (Hashtbl.mem breaks "full")
+  !checked > 0 && not (Hashtbl.mem breaks (prem_name ()))
 
 (* ---------------- FsPresOut: a presence atom inside the fields of its entries ---------------- *)
 
@@ -1032,6 +1064,8 @@ let field_class_ok d ts =
     | _ -> true in
   go (List.sort_uniq compare !acc)
 
+let () = fc_input := fun p -> let (t1, t2) = sides p in field_class_ok (mk_d p.lacks) [ t1; t2 ]
+
 let rec first_entry l = function
   | Row_Ext (l', t, r) -> if l = l' then Some (Typ_Unit, t) else first_entry l r
   | Row_Maybe (l', pp, t, r) -> if l = l' then Some (pp, t) else first_entry l r
@@ -1059,7 +1093,7 @@ let site_witness nl d (t1, t2) a =
     @ List.map (fun x -> VR (x, rd x)) rs
     @ List.map (fun x -> VT (x, Typ_Unit :: tu)) ts in
   let saved = !ld_mode in
-  ld_mode := Full;
+  ld_mode := !prem;
   let found = ref false in
   let r = search ~strict:false ~budget:!call_budget ~d:d_any ~pairs:[ (t1, t2) ] ~doms
       ~on_found:(fun w -> if ld_ok_at d (t1, t2) w then (found := true; true) else false) in
@@ -1219,7 +1253,7 @@ let call_witnesses ?(free_pres = false) nl d (t1, t2) top pre k =
     @ List.map (fun a -> VR (a, rd a)) rs
     @ List.map (fun a -> VT (a, match fixed_t a with Some v -> [ v ] | None -> Typ_Unit :: tu)) ts in
   let saved = !ld_mode in
-  ld_mode := Full;
+  ld_mode := !prem;
   let found = ref [] in
   let r = search ~strict:false ~budget:!call_budget ~d:d_any ~pairs:[ (t1, t2) ] ~doms
       ~on_found:(fun w -> if ld_ok_at d (t1, t2) w && pre w then (found := w :: !found; List.length !found >= k) else false) in
@@ -1383,8 +1417,8 @@ let steps_run n =
     if c < 3 then (Hashtbl.replace shown key (c + 1); Printf.printf "[%s] %s\n" key msg) in
   for _ = 1 to n do
     let p = gen () in
-    ld_mode := Full;
-    if in_fragment p then
+    ld_mode := !prem;
+    if in_fragment p && ((not !fc_req) || !fc_input p) then
       match run_w p with
       | None -> ()
       | Some ((s, _), _) ->
@@ -1417,7 +1451,7 @@ let steps_run n =
                  | `Held -> incr hkd_n.(i)
                  | `Rechosen -> incr hkd_n.(i); incr hkd_re.(i)
                  | `Broken -> incr hkd_n.(i); incr hkd_br.(i); show_once "HkD: a cut read present at a live position" (ctx ())
-                 | `Broken_ld -> incr hkd_n.(i); incr hkd_re.(i); incr hkd_ld.(i); show_once "HkD: the re-choice breaks the full ld" (ctx ())
+                 | `Broken_ld -> incr hkd_n.(i); incr hkd_re.(i); incr hkd_ld.(i); show_once "HkD: the re-choice breaks the premise ld" (ctx ())
                  | `Broken_eq -> incr hkd_n.(i); incr hkd_br.(i); show_once "HkD: the re-choice does not unify the call" (ctx ()))
               | _ -> ());
              (match call_witnesses nl d (a, b) top (fun _ -> true) 8 with
@@ -1459,10 +1493,11 @@ let steps_run n =
   Printf.printf "  FsWAt: found sites: %d, with a witness reading the front absent: %d, held: %d, clash with a live atom: %d, neither: %d (budget: %d)\n"
     !fs_n !fs_rel !fs_ok !fs_live !fs_neither !fs_bud;
   Array.iteri (fun i what ->
-    Printf.printf "  HkD's cuts at %s leaves that cut and have a witness: %d, a cut only below absent entries and read present: %d (the re-choice breaks the full ld: %d), broken: %d\n"
+    Printf.printf "  HkD's cuts at %s leaves that cut and have a witness: %d, a cut only below absent entries and read present: %d (the re-choice breaks the premise ld: %d), broken: %d\n"
       what !(hkd_n.(i)) !(hkd_re.(i)) !(hkd_ld.(i)) !(hkd_br.(i))) [| "row"; "type" |];
   !tops > 0 && !fc_br = 0 && !sa_br = 0 && !sp_br = 0 && !fs_live = 0 && !fs_neither = 0
   && !(hkd_br.(0)) = 0 && !(hkd_br.(1)) = 0
+  && (!prem = Full || (!(hkd_ld.(0)) = 0 && !(hkd_ld.(1)) = 0))
 
 (* Pinned verdicts for -steps: [fcstep_held] or [fcstep_broken] over every internal call; for a
    top-level variable leaf, [hk_held] or [hk_fails], with [_cut_unit] when a witness meeting ld
@@ -1557,17 +1592,18 @@ let () =
       ("-noprincipal", Arg.Clear check_principal, "skip principality");
       ("-witnesses", Arg.Set_int max_witnesses, "witnesses per principality check");
       ("-q", Arg.Set quiet, "only the summary");
-      ("-ld", Arg.String (fun m -> ld_mode := (match m with "full" -> Full | "tail" -> Tail | "chain" -> Chain
-                                                | "split_tail" -> Split_tail | "split_chain" -> Split_chain | "live" -> Live
-                                                | _ -> failwith "ld: full|tail|chain")), "ld form taken as premise");
+      ("-ld", Arg.String (fun m -> ld_mode := (match List.assoc_opt m modes with
+                                                | Some f -> f
+                                                | None -> failwith "ld: full|tail|chain|split_tail|split_chain|live|live_b|full_oa");
+                                     prem := !ld_mode), "ld form taken as premise");
       ("-preserve", Arg.Unit (fun () -> mode := "preserve"), "check which ld forms hold at W's internal calls");
       ("-presnest", Arg.Unit (fun () -> mode := "presnest"), "check FsPresOut at W's internal calls (stage 7.8cl)");
       ("-steps", Arg.Unit (fun () -> mode := "steps"), "check the step conditions of TRISA's carried premises (stage 7.8cw)");
       ("-steppinned", Arg.String (fun v -> mode := "steppinned"; step_kind := v),
        "fc|rv|hkd: the pinned examples of stage 7.8cw, verdict from FcStep, RowVarAt or HkD's cuts");
       ("-loopcut", Arg.Set loop_cut, "preserve, steps: take CutLoops as the loops cut_sim and rcut_sim close (stage 7.8db)");
-      ("-onelabel", Arg.Set one_top, "presnest: also require OneLabel of the input");
-      ("-fieldclass", Arg.Set fc_top, "presnest: also require FieldClass of the input") ]
+      ("-onelabel", Arg.Set one_top, "presnest and random inputs: also require OneLabel of the input");
+      ("-fieldclass", Arg.Unit (fun () -> fc_top := true; fc_req := true), "presnest, preserve, steps and random inputs: also require FieldClass of the input") ]
     (fun _ -> ()) "fuzz";
   if !mode = "steppinned" then begin
     let chosen = List.filter (fun (id, _, _) -> !only = [] || List.mem id !only) (step_pinned ()) in
@@ -1604,6 +1640,9 @@ let () =
   let found = ref [] in
   for _ = 1 to !n do
     let p = gen () in
+    let (t1, t2) = sides p in
+    if !fc_top && not (field_class_ok (mk_d p.lacks) [ t1; t2 ]) then bump "no_fieldclass" else
+    if !one_top && not (one_label_ok [ t1; t2 ]) then bump "no_onelabel" else
     let v = classify p in
     bump (tag v);
     (match v with
@@ -1612,9 +1651,7 @@ let () =
        found := (m, mv) :: !found
      | _ -> ())
   done;
-  Printf.printf "seed %d, %d inputs, budget %d, ld %s\n" !seed !n !budget
-    (match !ld_mode with Full -> "full" | Tail -> "tail" | Chain -> "chain"
-                         | Split_tail -> "split_tail" | Split_chain -> "split_chain" | Live -> "live");
+  Printf.printf "seed %d, %d inputs, budget %d, ld %s\n" !seed !n !budget (prem_name ());
   Hashtbl.iter (fun k c -> Printf.printf "  %-20s %d\n" k c) counts;
   (* group minimized failures by category and printed form *)
   let seen = Hashtbl.create 16 in
