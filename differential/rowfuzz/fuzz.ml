@@ -428,13 +428,23 @@ let cutloops_ok cuts a =
    the field of an entry read absent.  Live_b is Live that, inside such a field, still asks
    it of every entry whose presence is literally Bool (stage 7.8dd).  Full_oa is Full that
    skips an entry whose presence is a variable occurring only in fields of entries read
-   absent, the atoms a re-choice may change (stage 7.8dd). *)
+   absent, the atoms a re-choice may change (stage 7.8dd).  That set is fixed at the
+   top-level input and its witness ([oa_fixed]) and kept at W's internal calls, where a
+   field call can bring such a field to the top. *)
 type ldmode = Full | Tail | Chain | Split_tail | Split_chain | Live | Live_b | Full_oa
 let ld_mode = ref Full
+let oa_fixed : int list option ref = ref None
+let all_pres t1 t2 = let (ps, _, _) = vars_t (vars_t ([], [], []) t1) t2 in ps
 
 (* The ld form the induction takes as its premise, at the top level and at W's internal
    calls; -ld sets it. *)
 let prem = ref Full
+
+(* The re-choice set of a top-level input under its witness [a]: the presence atoms that
+   occur only in fields of entries [a] reads absent. *)
+let oa_of (t1, t2) a =
+  let live = live_t a (live_t a [] t1) t2 in
+  List.filter (fun v -> not (List.mem v live)) (all_pres t1 t2)
 
 let rec ld_ok_at d (t1, t2) a =
   let g = mk_sub a in
@@ -444,8 +454,10 @@ let rec ld_ok_at d (t1, t2) a =
     | Row_Maybe (l', pp, _, r) -> (l <> l' || pp = Typ_Bool) && spine_bool l r
     | _ -> true in
   let image_lacks l r = rlacksD d_any l (apR g r) in
-  let live = if !ld_mode = Full_oa then live_t a (live_t a [] t1) t2 else [] in
-  let dead_only = function Typ_Var v -> not (List.mem v live) | _ -> false in
+  let live = if !ld_mode = Full_oa && !oa_fixed = None then live_t a (live_t a [] t1) t2 else [] in
+  let dead_only = function
+    | Typ_Var v -> (match !oa_fixed with Some o -> List.mem v o | None -> not (List.mem v live))
+    | _ -> false in
   let rec gt = function
     | Typ_Arrow (x, y) -> gt x && gt y
     | Typ_Record r -> gr r
@@ -845,7 +857,15 @@ let pinned () =
                                     Row_Var t)) in
      { lacks = lk [ 0; 2 ];
        kind = KR (Row_Ext (2, Typ_Record (Row_Var r), Row_Ext (3, Typ_Record (Row_Var r), Row_Empty)),
-                  Row_Ext (2, x, Row_Ext (3, x, Row_Empty))) }) ]
+                  Row_Ext (2, x, Row_Ext (3, x, Row_Empty))) });
+    (* stage 7.8dd: a literal Bool entry inside the field of an entry read absent, whose rest
+       does not lack its label, stops W's cut; Live does not look there and admits the
+       unifier q = Bool, x = s = {}, so Live is too weak as a premise *)
+    ("lv", "a literal Bool chain inside a dead field",
+     { lacks = Array.make nr_max [];
+       kind = KT (Typ_Var (tv 0),
+                  Typ_Record (Row_Maybe (l, Typ_Var x, Typ_Record (Row_Maybe (l, Typ_Bool, Typ_Var (tv 0), Row_Var (rv 1))),
+                                         Row_Empty))) }) ]
 
 let show_result p =
   match run_w p with
@@ -945,8 +965,26 @@ let log_calls_n p =
 (* Whether the full ld holds at every internal call of W's run on [p]. *)
 let set_loop_filter : (prob -> unit) ref = ref (fun _ -> ())
 
+(* BoolLacks (stage 7.8dd): every entry whose presence is literally Bool, at any depth and in
+   the field of an entry read absent too, has a rest that lacks its label at the call's
+   environment.  It reads no witness.  full_oa skips only entries whose presence is a
+   variable, so it implies BoolLacks of the top-level input; W must keep it at every
+   internal call, which is what lets the re-choice of full_oa's skipped atoms stand once W
+   turns them into literal Bool. *)
+let bool_lacks_ok d ts =
+  let rec gt = function
+    | Typ_Arrow (x, y) -> gt x && gt y
+    | Typ_Record r -> gr r
+    | _ -> true
+  and gr = function
+    | Row_Ext (_, t, r) -> gt t && gr r
+    | Row_Maybe (l, pp, t, r) -> (pp <> Typ_Bool || rlacksD d l r) && gt t && gr r
+    | _ -> true in
+  List.for_all gt ts
+
 let calls_verdict p =
   ld_mode := !prem;
+  oa_fixed := None;
   match run_w p with
   | None -> "w_none"
   | Some _ ->
@@ -954,18 +992,24 @@ let calls_verdict p =
     if !loop_cut then !set_loop_filter p;
     (match oracle ~filt:full p ~strict:false ~ld:false with
      | `Yes top ->
+       oa_fixed := Some (oa_of (sides p) top);
        let z = ref 0 in
-       let broke = preserve_calls p top (log_calls p) (ref 0) (ref 0) z in
-       if Hashtbl.mem broke (prem_name ()) then "ld_broken" else "ld_held"
+       let cs = log_calls p in
+       let broke = preserve_calls p top cs (ref 0) (ref 0) z in
+       if Hashtbl.mem broke (prem_name ()) then "ld_broken"
+       else if List.exists (fun (d, a, b, _) -> not (bool_lacks_ok d [ a; b ])) cs then "boollacks_broken"
+       else "ld_held"
      | `No -> "no_witness"
      | `Unknown -> "unknown")
 
 let preserve_run n =
+  let bl_br = ref 0 in
   let breaks = Hashtbl.create 8 and examples = Hashtbl.create 8 in
   let checked = ref 0 and calls_checked = ref 0 and unknown = ref 0 and nowit = ref 0 in
   let rcalls = ref 0 and snb_broken = ref 0 and bool_case = ref 0 in
   for _ = 1 to n do
     let p = gen () in
+    oa_fixed := None;
     ld_mode := !prem;
     if in_fragment p && ((not !fc_req) || !fc_input p) then begin
       match run_w p with
@@ -977,11 +1021,18 @@ let preserve_run n =
         (match oracle ~filt:full p ~strict:false ~ld:false with
          | `Yes top ->
            incr checked;
+           oa_fixed := Some (oa_of (sides p) top);
            let cs4 = log_calls p in
            List.iter (fun (_, _, t2, isr) -> match t2 with
              | Typ_Record r2 when isr -> incr rcalls; if not (snb r2) then incr snb_broken
              | _ -> ()) cs4;
            if List.mem "absent_clash:bool_case" !trace then incr bool_case;
+           (match List.find_opt (fun (d, a, b, _) -> not (bool_lacks_ok d [ a; b ])) cs4 with
+            | Some (_, a, b, _) ->
+              incr bl_br;
+              if !bl_br <= 3 then
+                Printf.printf "[BoolLacks broken] %s\n      top witness: %s\n      call: %s  ~  %s\n" (show p) (show_asg top) (pt a) (pt b)
+            | None -> ());
            let broke = preserve_calls ~examples p top cs4 nowit unknown calls_checked in
            Hashtbl.iter (fun mn () -> Hashtbl.replace breaks mn (1 + try Hashtbl.find breaks mn with Not_found -> 0)) broke
          | _ -> ())
@@ -991,6 +1042,7 @@ let preserve_run n =
     !checked !calls_checked !nowit !unknown;
   Printf.printf "row calls: %d, with a Bool entry on the second row's spine: %d; runs through absent_clash's Bool case: %d\n"
     !rcalls !snb_broken !bool_case;
+  Printf.printf "  BoolLacks broken at some internal call in %d inputs\n" !bl_br;
   List.iter (fun (mn, _) ->
     Printf.printf "  ld %-12s broken at some internal call in %d inputs\n" mn
       (try Hashtbl.find breaks mn with Not_found -> 0)) modes;
@@ -998,7 +1050,7 @@ let preserve_run n =
     match Hashtbl.find_opt examples mn with
     | Some l -> Printf.printf "\n[%s breaks]\n" mn; List.iter (fun e -> Printf.printf "  %s\n" e) (List.rev l)
     | None -> ()) modes;
-  !checked > 0 && not (Hashtbl.mem breaks (prem_name ()))
+  !checked > 0 && not (Hashtbl.mem breaks (prem_name ())) && (!prem <> Full_oa || !bl_br = 0)
 
 (* ---------------- FsPresOut: a presence atom inside the fields of its entries ---------------- *)
 
@@ -1417,6 +1469,7 @@ let steps_run n =
     if c < 3 then (Hashtbl.replace shown key (c + 1); Printf.printf "[%s] %s\n" key msg) in
   for _ = 1 to n do
     let p = gen () in
+    oa_fixed := None;
     ld_mode := !prem;
     if in_fragment p && ((not !fc_req) || !fc_input p) then
       match run_w p with
@@ -1434,6 +1487,7 @@ let steps_run n =
          | None -> ()
          | Some top ->
            incr tops;
+           oa_fixed := Some (oa_of (t1, t2) top);
            let nl = nl_of p in
            List.iter (fun (d, a, b, isr, n0) ->
              incr calls_n;
@@ -1536,8 +1590,10 @@ let () = set_loop_filter := fun p ->
     List.for_all (fun c -> not (List.mem_assoc c w.ta) || pres_val w (Typ_Var c) = Typ_Bool) (loop_cuts w d v a b)) leaves
 
 let hkd_verdict p =
+  oa_fixed := None;
   match oracle ~filt:{ no_filt with f_ld = true; f_hco = true } p ~strict:false ~ld:false with
   | `Yes top ->
+    oa_fixed := Some (oa_of (sides p) top);
     let nl = nl_of p in
     List.fold_left (fun acc (d, a, b, isr, n0) ->
       match leaf_cuts d a b isr n0 with

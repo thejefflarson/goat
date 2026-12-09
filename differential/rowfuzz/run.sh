@@ -3,7 +3,7 @@
 #
 # Builds the row fuzzer against the extracted W and against six mutants of it
 # that undo the fixes of plan stages 7.8cc, 7.8cd, 7.8ce, 7.8cg, 7.8ch and 7.8co, and one
-# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl and 7.8cw. The mutant
+# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl, 7.8cw and 7.8dd. The mutant
 # runs keep the oracle from going blind: each mutant must fail on its own pinned example.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -65,3 +65,21 @@ step "HkD's cuts at W's variable leaves (stage 7.8db)"
 "$work/cur/fuzz" -steppinned hkd -only hkd -expect hkd_rechosen
 "$work/cur/fuzz" -steppinned hkd -only hkd2 -expect hkd_broken_ld
 "$work/cur/fuzz" -pinned -calls -loopcut -only hkd3 -expect ld_held
+
+step "full_oa, the ld the induction carries, and BoolLacks (stage 7.8dd)"
+# full_oa is the full ld less the entries whose presence is a variable occurring only in
+# fields of entries read absent.  Live, which does not enter those fields at all, is too
+# weak as a premise: W refuses lv, which has a Live witness.
+"$work/cur/fuzz" -pinned -ld live -only lv -expect INCOMPLETE
+"$work/cur/fuzz" -pinned -ld full_oa -only lv -expect nold
+# full_oa admits the unifiers dv-inc and dv-np need, which the full ld excludes.
+"$work/cur/fuzz" -pinned -ld full_oa -only dv-inc,dv-np
+"$work/m_dv/fuzz" -pinned -ld full_oa -only dv-inc -expect INCOMPLETE
+"$work/m_dv/fuzz" -pinned -ld full_oa -only dv-np -expect NONPRINCIPAL
+"$work/cur/fuzz" -ld full_oa -fieldclass -seed 1 -n 20000 -q
+# -preserve also checks BoolLacks: every literal Bool entry's rest lacks its label.
+"$work/cur/fuzz" -preserve -fieldclass -ld full_oa -seed 1 -n 20000
+"$work/cur/fuzz" -preserve -loopcut -fieldclass -ld full_oa -seed 1 -n 20000
+"$work/cur/fuzz" -steps -loopcut -fieldclass -ld full_oa -seed 1 -n 20000
+"$work/cur/fuzz" -steppinned hkd -ld full_oa -only hkd,hkd2 -expect hkd_rechosen
+"$work/cur/fuzz" -pinned -calls -loopcut -ld full_oa -only hkd3 -expect ld_held
