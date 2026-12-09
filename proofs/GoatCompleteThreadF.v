@@ -160,10 +160,15 @@ Proof.
   - exact (SimT_nf DT E Sd Sr Hub ht hr PA G D Sg T1 T2 HS).
 Qed.
 
+Lemma Below3_le_lt : forall a b c v m k, a <= v -> b < m -> Below3 a b c v m k.
+Proof.
+  intros a b c v m k Ha Hb. unfold Below3. destruct (Nat.eq_dec a v) as [->|Ne]; [ right; split; [ reflexivity | left; exact Hb ] | left; lia ].
+Qed.
+
 (* After a field call that re-chose its base [S] on [AO] to [Sg'], the rest call goes through
-   [URFLSA] at the set the field call passes on, and its re-choice is pulled back to one of
+   [TRISA] at the set the field call passes on, and its re-choice is pulled back to one of
    [S] on [AO]. *)
-Lemma rest_afterA : forall v m k, URFLSA DT E Sd Sr v m k ->
+Lemma rest_afterA : forall v m k, TRISA DT E Sd Sr v m k ->
   forall AO (D1 : denv) S n1 PA1 ht1 hr1 GR Y1 Y2 Sg' s1 D2 n2 S4 ht2 hr2 PA2 A2 Q2,
   (forall x, x `in` AO -> old n1 x) -> (forall x, x `in` AO -> ~ PA1 x) ->
   ReOk DT AO D1 S Sg' -> PkgF DT D1 Sg' n1 s1 D2 n2 S4 ->
@@ -173,14 +178,14 @@ Lemma rest_afterA : forall v m k, URFLSA DT E Sd Sr v m k ->
   AoR DT AO S Y1 -> AoR DT AO S Y2 ->
   hsimR E ht1 hr1 D1 DT Sd Sr S GR Y1 -> hsimR E ht1 hr1 D1 DT Sd Sr S GR Y2 -> PosR PA1 Y1 -> PosR PA1 Y2 ->
   reqD DT (apR S Y1) (apR S Y2) ->
-  nuR (nfR D2 (apR s1 Y1)) (nfR D2 (apR s1 Y2)) <= v ->
-  (rsz (apR S Y1) < m \/ (rsz (apR S Y1) = m /\ rlen (nfR D2 (apR s1 Y1)) + rlen (nfR D2 (apR s1 Y2)) < k)) ->
+  Below3 (nuR (nfR D2 (apR s1 Y1)) (nfR D2 (apR s1 Y2))) (rsz (apR S Y1))
+    (rlen (nfR D2 (apR s1 Y1)) + rlen (nfR D2 (apR s1 Y2))) v m k ->
   exists Sg'' s2 D3 n3 S5 ht3 hr3 PA3, ReOk DT AO D1 S Sg'' /\
     Stable (fun f => unify_rD f D2 (nfR D2 (apR s1 Y1)) (nfR D2 (apR s1 Y2)) n2 = Some (s2, D3, n3)) /\
     PkgF DT D1 Sg'' n1 (scomp s2 s1) D3 n3 S5 /\ Ptw E DT Sd Sr D1 PA1 PA3 ht1 ht3 hr1 hr3 n1 Sg'' (scomp s2 s1) D3 S5.
 Proof.
-  intros v m k IHL AO D1 S n1 PA1 ht1 hr1 GR Y1 Y2 Sg' s1 D2 n2 S4 ht2 hr2 PA2 A2 Q2 HAo HAp Ro KB Pt2 Bs Hs1
-    PY1 PY2 AY1 AY2 SY1 SY2 FY1 FY2 LY1 LY2 EY1 EY2 AoY1 AoY2 HY1 HY2 OY1 OY2 Hreq Hnu Hlt.
+  intros v m k IHA AO D1 S n1 PA1 ht1 hr1 GR Y1 Y2 Sg' s1 D2 n2 S4 ht2 hr2 PA2 A2 Q2 HAo HAp Ro KB Pt2 Bs Hs1
+    PY1 PY2 AY1 AY2 SY1 SY2 FY1 FY2 LY1 LY2 EY1 EY2 AoY1 AoY2 HY1 HY2 OY1 OY2 Hreq Hb.
   pose proof (ReOk_ReAgree _ _ _ _ _ Ro) as Ra.
   pose proof Ro as (Rt & Rr & Rc & Rk).
   pose proof (ReOk_sc _ _ _ _ _ Ro) as Rs.
@@ -220,8 +225,8 @@ Proof.
   pose proof (proj2 (hsim_nf E ht2 hr2 D2 DT Sd Sr S4 Hub) _ _ HRb') as HRc'.
   assert (Hsz : rsz (apR S4 (nfR D2 (apR s1 Y1))) = rsz (apR S Y1)).
   { rewrite Hszn. symmetry. exact (reqD_rsz _ _ _ Hf1). }
-  destruct (IHL _ D2 S4 (nfR D2 (apR s1 Y1)) (nfR D2 (apR s1 Y2)) n2 ht2 hr2 PA2 GR Hnu
-              ltac:(rewrite Hsz; exact Hlt) HAo2 HAp2 AoN1 AoN2 Hd2 Hss2 Hk2 (snb_nf D2 S4 _ g5')
+  destruct (proj2 IHA _ D2 S4 (nfR D2 (apR s1 Y1)) (nfR D2 (apR s1 Y2)) n2 ht2 hr2 PA2 GR
+              ltac:(rewrite Hsz; exact Hb) HAo2 HAp2 AoN1 AoN2 Hd2 Hss2 Hk2 (snb_nf D2 S4 _ g5')
               n1' n2' n3' n4' n5' n6' n7' n8' n9' n10' n11' n12' hC
               (conj HRc (conj HRc' (conj (Pos_nf _ _ _ ORb) (Pos_nf _ _ _ ORb')))))
     as (Sg4 & s2 & D3 & n3 & S5 & ht3 & hr3 & PA3 & Ro2 & EC & KC & Pt3).
@@ -250,7 +255,6 @@ Lemma rw_armA : forall v m k, TRISA DT E Sd Sr v m k -> VarLeafS DT E Sd Sr ->
 Proof.
   intros v m k IHA VL AO D Sg R1 R2 n l P T R1' ht hr PA GR HAo HAp AoR1 AoR2 Hh Hn1 Hn2 HP Hm Hv Hd Hs Hk _
     HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq (G1 & G2 & Q1 & Q2).
-  pose proof (TRISA_URFLSA DT E Sd Sr v m k IHA) as IHL.
   destruct (row_frontF DT D Sg n R1 l P T R1' Hh HR1 AR1 PR1 FR1 LR1 ER1 HP)
     as (HPf & HTf & Hr1' & Ap & At & Ar1' & PsT & PsR1' & AfT & AfR1' & LdT & LdR1' & EvTT & EvR1' & EvPP & Hsz).
   pose proof (tsz_pos (apT Sg T)) as Hpos.
@@ -388,11 +392,11 @@ Proof.
     - exact (atoms_N _ D R1 R2 n l P T R1' P' T' R2' s0 D0 n1 sp D1 n2 s1 D2 n3 r Hh Hd ER1 ER2 AR1 AR2 E0 EA2 Et Es0 EQ' EU' En1 W1 W2 EB1 D2). }
   assert (mC : rsz (apR S3 (apR sp (apR s0 R1'))) < m).
   { rewrite <- (reqD_rsz _ _ _ f6), <- (reqD_rsz _ _ _ e6). lia. }
-  destruct (rest_afterA v m k IHL AOf D1 S3 n2 PA1 ht1 hr1 (grest GR l) (apR sp (apR s0 R1')) (apR sp R2')
+  destruct (rest_afterA v m k IHA AOf D1 S3 n2 PA1 ht1 hr1 (grest GR l) (apR sp (apR s0 R1')) (apR sp R2')
               Sg3 s1 D2 n3 S4 ht2 hr2 PA2 _ _ HAo1 HAp1 Ro3 KBF Pt2 Bl1 Hs1
               f1 f1' f2 f2' f3 f3' f4 f4' f5 f5'
               (EvR_ap sp _ Hsp (EvR_ap s0 R1' Hs0 EvR1')) (EvR_ap sp _ Hsp ER2') AoRa AoR2'a
-              HRa HR2' ORa OR2' HE3 HnuC (or_introl mC))
+              HRa HR2' ORa OR2' HE3 (Below3_le_lt _ _ _ v m k HnuC mC))
     as (Sg4 & s2 & D3 & n4 & S5 & ht3 & hr3 & PA3 & Ro4 & EC & KC & Pt3).
   destruct (pull_step DT E Sd Sr Hub D Sg n (scomp sp s0) D1 n2 S3 AO AOf PA PA1 PA3 ht ht1 ht3 hr hr1 hr3 Sg4 _ D3 n4 S5
               Hk K01 Pt1 St HAp HAp1 Ro4 KC Pt3) as (Sg5 & Ro5 & Pk5 & Pt5).
