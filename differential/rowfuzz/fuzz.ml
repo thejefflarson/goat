@@ -1260,6 +1260,7 @@ let fc_step d t1 t2 isr n0 =
 let rec rocc_ex r = function
   | Typ_Arrow (a, b) -> rocc_ex r a || rocc_ex r b
   | Typ_Record rr -> rocc_ex_row r rr
+  | Typ_Grp (_, a) -> rocc_ex r a
   | _ -> false
 and rocc_ex_row r = function
   | Row_Var q -> q = r

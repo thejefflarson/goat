@@ -79,6 +79,7 @@ Proof.
   intros A B C r. apply typ_row_mutind; cbn [rocc_pres rocc_pres_row tok rok]; try (intros; contradiction).
   - intros X IHA Y IHB p Hp [O1 O2]. apply in_app_or in Hp as [Hp|Hp]; [ exact (IHA p Hp O1) | exact (IHB p Hp O2) ].
   - intros R IH p Hp O. exact (IH p Hp O).
+  - intros w X IH p Hp O. exact (IH p Hp O).
   - intros l T IHT R IHR p Hp [O1 O2]. apply in_app_or in Hp as [Hp|Hp]; [ exact (IHT p Hp O1) | exact (IHR p Hp O2) ].
   - intros l P _ T IHT R IHR p Hp (O0 & O1 & O2).
     destruct P as [| | | | | | | q | | | ]; cbn [rocc_pres_row is_abs] in Hp;

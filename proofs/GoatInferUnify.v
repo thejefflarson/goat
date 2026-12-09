@@ -1360,6 +1360,7 @@ Proof.
   - intros A IHA B IHB p Hp. apply in_app_or in Hp as [Hp|Hp];
       [ apply IHA in Hp | apply IHB in Hp ]; fsetdec.
   - intros R IH p Hp. exact (IH p Hp).
+  - intros w A IH p Hp. exact (IH p Hp).
   - intros l T IHT R IHR p Hp. apply in_app_or in Hp as [Hp|Hp];
       [ apply IHT in Hp | apply IHR in Hp ]; fsetdec.
   - intros l P IHP T IHT R IHR p Hp.

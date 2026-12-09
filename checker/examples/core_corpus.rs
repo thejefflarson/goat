@@ -2557,6 +2557,9 @@ const HANDWRITTEN: &[&str] = &[
     "tag Box = Wrap(_)\nf = program(u, w, q) do v0 = if true then Wrap(u) else Wrap(u) done\n v1 = {...v0, k: u}\n v2 = {...q, l: v1}\n v3 = if true then v0 else v2 done\n {l, ...v4} = q done\nf",
     "tag Box = Wrap(_)\nf = program(u, w, q) do v1 = if true then Wrap(w) else Wrap(q) done\n v2 = {...v1, l: true}\n v3 = {...q, l: v2}\n {l, ...v4} = q\n v5 = {...u, l: v3} done\nf",
     "tag Box = Wrap(_)\nf = program(u) do v0 = Wrap(u)\n v1 = {...v0, k: u}\n v1 done\nf",
+    // A row variable bound to a row that holds it inside a list: the row cut
+    // must enter the list's argument, or W refuses a program the checker types.
+    "f = program(s, y, z) do\n {x0, ...rest} = s\n {a: {...y, k: rest}, b: {...z, j: rest}, c: {...z, j: {m: [y]}}}\ndone\nf",
 ];
 
 /// One program from generator `kind` (taken modulo the four), every choice

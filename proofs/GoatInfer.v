@@ -476,6 +476,7 @@ Fixpoint rocc_any (r : atom) (T : typ) {struct T} : bool :=
   match T with
   | typ_Arrow A B => rocc_any r A || rocc_any r B
   | typ_Record R => rocc_any_row r R
+  | typ_Grp _ A => rocc_any r A
   | _ => AtomSetImpl.mem r (frv_typ T)
   end
 with rocc_any_row (r : atom) (R : row) {struct R} : bool :=
@@ -492,6 +493,7 @@ Fixpoint rocc_pres (r : atom) (T : typ) {struct T} : list atom :=
   match T with
   | typ_Arrow A B => rocc_pres r A ++ rocc_pres r B
   | typ_Record R => rocc_pres_row r R
+  | typ_Grp _ A => rocc_pres r A
   | _ => nil
   end
 with rocc_pres_row (r : atom) (R : row) {struct R} : list atom :=

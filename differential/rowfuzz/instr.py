@@ -32,6 +32,7 @@ MAXCUT_R = """
 let rec rocc_pres_max r = function
   | Typ_Arrow (x, y) -> rocc_pres_max r x @ rocc_pres_max r y
   | Typ_Record r0 -> rocc_pres_row_max r r0
+  | Typ_Grp (_, x) -> rocc_pres_max r x
   | _ -> []
 and rocc_pres_row_max r = function
   | Row_Ext (_, t, r') -> rocc_pres_max r t @ rocc_pres_row_max r r'
