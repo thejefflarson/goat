@@ -214,6 +214,7 @@ GoatCompleteFcStep.v
 GoatCompleteFcLeaf.v
 GoatCompleteFsB.v
 GoatCompleteClash.v
+GoatCompleteFcArm.v
 GoatCompleteURFS.v
 GoatCompleteTrisA.v
 GoatCompleteClashArm.v

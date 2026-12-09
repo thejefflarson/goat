@@ -4,8 +4,8 @@
    [TRISA v m k] is [TRIS v m k] at a finite set [AO] of atoms the caller allows to be
    re-chosen: old atoms, none a presence atom of the map, each occurring in the two inputs
    only below entries read absent ([Ao]).  It concludes at a re-choice [Sg'] of [Sg] on [AO]
-   ([ReOk]).  At [AO = empty] a re-choice is [Sg] itself, so [TRISA] gives [TRIS]
-   ([TRISA_TRIS]); the arms proved at [TRIS] keep their proofs.
+   ([ReOk]).  It also takes FieldClass of both inputs at a class map [C] and concludes
+   FieldClass's step condition [FcStep] (7.8cw), which is about W's answer alone.
 
    [Ptw_pull] is the twin of [PkgF_pull] for the simulation: [hsim] reads a substitution only
    at presence atoms ([hsim_re]), and [AoStep] keeps the later set off presence positions.
@@ -57,6 +57,8 @@ Require Import Goat.GoatCompleteSorts.
 Require Import Goat.GoatCompleteRechoose.
 Require Import Goat.GoatCompleteMeasure.
 Require Import Goat.GoatCompleteClash.
+Require Import Goat.GoatCompleteFsE.
+Require Import Goat.GoatCompleteFcStep.
 
 Lemma Ao_disj : forall DT AO Sg,
   (forall T, (forall x, x `in` AO -> x `notin` ftv_typ T /\ x `notin` frv_typ T) -> Ao DT AO Sg T) /\
@@ -320,70 +322,44 @@ Qed.
 
 (* The induction hypothesis at a re-choice set [AO]. *)
 Definition TRISA (v m k : nat) : Prop :=
-  (forall AO (D : denv) Sg T1 T2 n ht hr PA G,
+  (forall AO (D : denv) Sg T1 T2 n ht hr PA G C,
     Below3 (nuT T1 T2) (tsz (apT Sg T1)) 0 v m k ->
     (forall x, x `in` AO -> old n x) -> (forall x, x `in` AO -> ~ PA x) -> Ao DT AO Sg T1 -> Ao DT AO Sg T2 ->
     DOk D n -> DsrtA D Sg -> KR D DT Sg ->
     pf T1 -> pf T2 -> atT n T1 -> atT n T2 -> psA Sg T1 -> psA Sg T2 ->
     af DT Sg T1 -> af DT Sg T2 -> ldT D Sg T1 -> ldT D Sg T2 -> EvT T1 -> EvT T2 ->
-    teqD DT (apT Sg T1) (apT Sg T2) -> SimT E DT Sd Sr ht hr PA G D Sg T1 T2 ->
+    teqD DT (apT Sg T1) (apT Sg T2) -> SimT E DT Sd Sr ht hr PA G D Sg T1 T2 -> FcT D C T1 -> FcT D C T2 ->
     exists Sg' s D' n' S2 ht' hr' PA', ReOk DT AO D Sg Sg' /\
       Stable (fun f => unify_tD f D T1 T2 n = Some (s, D', n')) /\
-      PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2) /\
-  (forall AO (D : denv) Sg R1 R2 n ht hr PA GR,
+      PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2 /\ FcStep PA n C s D') /\
+  (forall AO (D : denv) Sg R1 R2 n ht hr PA GR C,
     Below3 (nuR R1 R2) (rsz (apR Sg R1)) (rlen R1 + rlen R2) v m k ->
     (forall x, x `in` AO -> old n x) -> (forall x, x `in` AO -> ~ PA x) -> AoR DT AO Sg R1 -> AoR DT AO Sg R2 ->
     DOk D n -> DsrtA D Sg -> KR D DT Sg ->
     SpineNoBool R2 -> prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
     afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
-    reqD DT (apR Sg R1) (apR Sg R2) -> SimR E DT Sd Sr ht hr PA GR D Sg R1 R2 ->
+    reqD DT (apR Sg R1) (apR Sg R2) -> SimR E DT Sd Sr ht hr PA GR D Sg R1 R2 -> FcR D C R1 -> FcR D C R2 ->
     exists Sg' s D' n' S2 ht' hr' PA', ReOk DT AO D Sg Sg' /\
       Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\
-      PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2).
+      PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2 /\ FcStep PA n C s D').
 
-Definition URFLSA (v m k : nat) : Prop := forall AO (D : denv) Sg R1 R2 n ht hr PA GR,
+Definition URFLSA (v m k : nat) : Prop := forall AO (D : denv) Sg R1 R2 n ht hr PA GR C,
   nuR R1 R2 <= v -> (rsz (apR Sg R1) < m \/ (rsz (apR Sg R1) = m /\ rlen R1 + rlen R2 < k)) ->
   (forall x, x `in` AO -> old n x) -> (forall x, x `in` AO -> ~ PA x) -> AoR DT AO Sg R1 -> AoR DT AO Sg R2 ->
   DOk D n -> DsrtA D Sg -> KR D DT Sg -> SpineNoBool R2 ->
   prf R1 -> prf R2 -> atR n R1 -> atR n R2 -> psAr Sg R1 -> psAr Sg R2 ->
   afr DT Sg R1 -> afr DT Sg R2 -> ldR D Sg R1 -> ldR D Sg R2 -> EvR R1 -> EvR R2 ->
-  reqD DT (apR Sg R1) (apR Sg R2) -> SimR E DT Sd Sr ht hr PA GR D Sg R1 R2 ->
+  reqD DT (apR Sg R1) (apR Sg R2) -> SimR E DT Sd Sr ht hr PA GR D Sg R1 R2 -> FcR D C R1 -> FcR D C R2 ->
   exists Sg' s D' n' S2 ht' hr' PA', ReOk DT AO D Sg Sg' /\
     Stable (fun f => unify_rD f D R1 R2 n = Some (s, D', n')) /\
-    PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2.
+    PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2 /\ FcStep PA n C s D'.
 
 Lemma TRISA_URFLSA : forall v m k, TRISA v m k -> URFLSA v m k.
 Proof.
-  intros v m k [_ H] AO D Sg R1 R2 n ht hr PA GR Hv Hlt. apply (H AO D Sg R1 R2 n ht hr PA GR). unfold Below3.
+  intros v m k [_ H] AO D Sg R1 R2 n ht hr PA GR C Hv Hlt. apply (H AO D Sg R1 R2 n ht hr PA GR C). unfold Below3.
   destruct (PeanoNat.Nat.eq_dec (nuR R1 R2) v) as [->|Hne]; [ right; split; [ reflexivity | ] | left ].
   - destruct Hlt as [Hlt|[-> Hk]]; [ left; exact Hlt | right; split; [ reflexivity | exact Hk ] ].
   - lia.
-Qed.
-
-(* At the empty set a re-choice is the substitution itself. *)
-Lemma TRISA_TRIS : forall v m k, TRISA v m k -> TRIS DT E Sd Sr v m k.
-Proof.
-  intros v m k [HT HR].
-  assert (O0 : forall n x, x `in` empty -> old n x) by (intros n x C; exfalso; fsetdec).
-  assert (P0 : forall (PA : atom -> Prop) x, x `in` empty -> ~ PA x) by (intros PA x C; exfalso; fsetdec).
-  assert (A0 : forall Sg, (forall T, Ao DT empty Sg T) /\ (forall R, AoR DT empty Sg R)).
-  { intros Sg. split; [ intros T; apply (proj1 (Ao_disj DT empty Sg)) | intros R; apply (proj2 (Ao_disj DT empty Sg)) ];
-      intros x C; exfalso; fsetdec. }
-  split.
-  - intros D Sg T1 T2 n ht hr PA G Hb Hd Hs Hk H1 H2 A1 A2 P1 P2 F1 F2 L1 L2 E1 E2 Heq HS.
-    destruct (HT empty D Sg T1 T2 n ht hr PA G Hb (O0 n) (P0 PA) (proj1 (A0 Sg) T1) (proj1 (A0 Sg) T2)
-                Hd Hs Hk H1 H2 A1 A2 P1 P2 F1 F2 L1 L2 E1 E2 Heq HS)
-      as (Sg' & s & D' & n' & S2 & ht' & hr' & PA' & Ro & St & Pk & Pt).
-    destruct (ReOk_empty _ _ _ _ Ro) as [Et Er].
-    exists s, D', n', S2, ht', hr', PA'.
-    exact (conj St (conj (PkgF_base DT D Sg Sg' n s D' n' S2 Et Er Pk) (Ptw_base _ _ _ _ _ _ _ _ Sg Sg' _ _ _ Et Pt))).
-  - intros D Sg R1 R2 n ht hr PA GR Hb Hd Hs Hk Hsn H1 H2 A1 A2 P1 P2 F1 F2 L1 L2 E1 E2 Heq HS.
-    destruct (HR empty D Sg R1 R2 n ht hr PA GR Hb (O0 n) (P0 PA) (proj2 (A0 Sg) R1) (proj2 (A0 Sg) R2)
-                Hd Hs Hk Hsn H1 H2 A1 A2 P1 P2 F1 F2 L1 L2 E1 E2 Heq HS)
-      as (Sg' & s & D' & n' & S2 & ht' & hr' & PA' & Ro & St & Pk & Pt).
-    destruct (ReOk_empty _ _ _ _ Ro) as [Et Er].
-    exists s, D', n', S2, ht', hr', PA'.
-    exact (conj St (conj (PkgF_base DT D Sg Sg' n s D' n' S2 Et Er Pk) (Ptw_base _ _ _ _ _ _ _ _ Sg Sg' _ _ _ Et Pt))).
 Qed.
 
 End TrisA.

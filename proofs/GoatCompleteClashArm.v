@@ -67,6 +67,11 @@ Require Import Goat.GoatCompleteFsE.
 Require Import Goat.GoatCompleteRechoose.
 Require Import Goat.GoatCompleteClash.
 Require Import Goat.GoatCompleteTrisA.
+Require Import Goat.GoatCompleteFsE.
+Require Import Goat.GoatCompleteFcStep.
+Require Import Goat.GoatCompleteFcLeaf.
+Require Import Goat.GoatCompleteFcArm.
+Require Import Goat.GoatSubst.
 
 Lemma scalsh_img : forall DT S F V, teqD DT (apT S F) V -> scalar_of V -> ScalSh F.
 Proof.
@@ -106,7 +111,7 @@ Hypothesis Hub : ~ gsimT (ax_live E) gt_Unit gt_Bool.
 
 (* The found case whose fields clash at scalar heads while W's field call succeeds. *)
 Lemma clash_armF : forall v m k, TRISA DT E Sd Sr v m k ->
-  forall AO (D : denv) Sg l p T R1' R2 n q T' R2' ht hr PA GR V1 V2 fc spc D1c n2c xc,
+  forall AO (D : denv) Sg l p T R1' R2 n q T' R2' ht hr PA GR V1 V2 fc spc D1c n2c xc Cf,
   (forall x, x `in` AO -> old n x) -> (forall x, x `in` AO -> ~ PA x) ->
   AoR DT AO Sg (row_Maybe l (typ_Var p) T R1') -> AoR DT AO Sg R2 ->
   (forall a, a `in` ftv_typ T `union` ftv_typ T' -> a `in` AO) ->
@@ -126,13 +131,14 @@ Lemma clash_armF : forall v m k, TRISA DT E Sd Sr v m k ->
   EvR (row_Maybe l (typ_Var p) T R1') -> EvR R2 ->
   reqD DT (apR Sg (row_Maybe l (typ_Var p) T R1')) (apR Sg R2) ->
   SimR E DT Sd Sr ht hr PA GR D Sg (row_Maybe l (typ_Var p) T R1') R2 ->
+  FcR D Cf (row_Maybe l (typ_Var p) T R1') -> FcR D Cf R2 ->
   exists Sg' s D' n' S2 ht' hr' PA', ReOk DT AO D Sg Sg' /\
     Stable (fun f => unify_rD f D (row_Maybe l (typ_Var p) T R1') R2 n = Some (s, D', n')) /\
-    PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2.
+    PkgF DT D Sg' n s D' n' S2 /\ Ptw E DT Sd Sr D PA PA' ht ht' hr hr' n Sg' s D' S2 /\ FcStep PA n Cf s D'.
 Proof.
-  intros v m k IHA AO D Sg l p T R1' R2 n q T' R2' ht hr PA GR V1 V2 fc spc D1c n2c xc HAo HAp AoR1 AoR2 HAf
+  intros v m k IHA AO D Sg l p T R1' R2 n q T' R2' ht hr PA GR V1 V2 fc spc D1c n2c xc Cf HAo HAp AoR1 AoR2 HAf
     Hn2 HPb Er Hraw HV1 HV2 Hcl EP EF Hm Hk Hv
-    Hd Hs Hkr _ HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq (H1 & H2 & O1 & O2).
+    Hd Hs Hkr _ HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq (H1 & H2 & O1 & O2) Fc1 Fc2.
   set (R1 := row_Maybe l (typ_Var p) T R1') in *.
   assert (Hh : row_head R1 = Some (l, typ_Var p, T, R1')) by reflexivity.
   assert (Hn1 : forall r, R1 <> row_Var r) by (intros r C; discriminate C).
@@ -197,6 +203,8 @@ Proof.
       rewrite Ev in Hteq |- *; pose proof (teqD_Var_inv _ _ _ Hteq) as Eq; rewrite Eq;
       (split; [ reflexivity | eexists; reflexivity ]). }
   destruct Epq as (Epq & zq & Ezq).
+  pose proof (pshape_join p q sp zq Sh Epq Ezq) as Jn.
+  pose proof (unify_vv_n _ _ _ _ _ _ _ _ EA0) as En2.
   (* the simulation after the presence call *)
   destruct (front_pres E DT Sd Sr ht hr Dz Sg Hub R1 l (typ_Var p) T R1' GR Hh eq_refl H1z) as (Gnb & Ghp).
   pose proof (front_pos _ _ _ R1 l (typ_Var p) T R1' Hh O1) as GPos.
@@ -224,6 +232,16 @@ Proof.
   destruct (Ptw_ap E DT Sd Sr Hub _ _ _ _ _ _ _ _ _ _ _ _ _ Pt1 K01) as [A1T A1R].
   destruct (A1T T _ HTs OTs AT) as [HTa OTa]. rewrite <- apT_comp, apT_id in HTa, OTa.
   destruct (A1T T' _ FhT FTpos F4) as [HTa' OTa']. rewrite <- apT_comp, apT_id in HTa', OTa'.
+  (* FieldClass: the presence call joins [p] and [q] *)
+  assert (Rkz : rkres D Dz idr) by (destruct LP0 as ((_ & _ & Rk & _) & _); exact Rk).
+  pose proof (FcT_mono D Dz Cf Rkz) as [FmT FmR].
+  destruct (fc_found D Cf l _ D R2 n q T' R2' sid D n Er Hraw Fc2) as (CT' & FT').
+  destruct (fc_join_arm Dz Cf Sg PA PA n sp p q zq T T' Jn GPos FPos Op Oq
+              (fun a Oa Pa => proj2 (proj2 (proj2 Pt1) a Oa Pa)) (fun x Ox Px => proj2 (proj1 Pt1 x Ox Px))
+              HTf PT LTz OTs (FmT _ (proj1 (proj2 Fc1))) (teqD_mono D Dz _ _ Rkz (proj1 Fc1 p eq_refl))
+              F3 F5 LdTz' FTpos (FmT _ FT') (teqD_mono D Dz _ _ Rkz CT'))
+    as (Kj & _ & _ & Jc).
+  set (Cj := joinC sp Cf zq Kj) in *.
   (* the field call *)
   destruct (pkg_next_T DT Dz Sg n sp Dz n2 S3 T KA HTf AT PT FT LTz) as (b1 & b2 & b3 & b4 & b5 & b6).
   destruct (pkg_next_T DT Dz Sg n sp Dz n2 S3 T' KA F3 F4 F5 AfT' LdTz') as (c1 & c2 & c3 & c4 & c5 & c6).
@@ -300,10 +318,22 @@ Proof.
         cbn [ftv_typ] in Hx. assert (x = a) as -> by fsetdec. change (teqD DT (sT S3 a) V2) in H4b.
         rewrite (scalar_teqD _ _ _ H4b Hv2). exact Hv2. }
     destruct (Rs x Hl) as [Ex|Sx]; [ rewrite Ex; exact S3x | exact Sx ]. }
+  pose proof (fc_scal_leaf _ Dz T T' n2 s1 D2 n3 Cj PA Sh1 Sh2 EF Hd1 EvTT EvT' b2 c2 OTa OTa') as Fl.
   assert (EBn : Stable (fun f => unify_tD f Dz (nfT Dz (apT sp T)) (nfT Dz (apT sp T')) n2 = Some (s1, D2, n3)))
     by (rewrite EsT, EsT', Nf1, Nf2; exact EB).
   destruct (stable_okS_T Dz _ _ n2 s1 D2 n3 EBn Hd1 (EvT_nfT _ _ EvB) (EvT_nfT _ _ EvB')) as (Hs1' & _).
   destruct (PkgF_basic DT _ _ _ _ _ _ _ KBF) as (Hd2 & Hss2 & Hk2).
+  assert (Rk1 : rkres Dz D2 (sR s1)) by (destruct KBF as ((_ & _ & Rk & _) & _); exact Rk).
+  assert (Kr1 : kres Dz D2 (sT s1)) by (destruct KBF as ((_ & Kr & _ & _) & _); exact Kr).
+  assert (Meet1 : teqD D2 (apT s1 (nfT Dz (apT sp T))) (apT s1 (nfT Dz (apT sp T')))).
+  { rewrite EsT, EsT', Nf1, Nf2. destruct EBn as (fb & EBb).
+    rewrite EsT, EsT', Nf1, Nf2 in EBb.
+    exact (proj1 (proj2 (proj1 (unify_tD_sound fb) _ _ _ _ _ _ _ (EBb fb (le_n _)) Hd1 EvTT EvT'))). }
+  pose proof (FcLeaf_W PA Cj s1 D2 n2 Fl) as Wl1. rewrite En2 in Wl1.
+  pose proof (Jc s1 D2 _ Rk1 Meet1 Wl1) as Wf.
+  assert (RkC : rkres Dz D2 (sR (scomp s1 sp))).
+  { intros q0. change (rkok D2 (drk Dz q0) (apR s1 (sR sp q0))). rewrite (proj1 Sh q0). exact (Rk1 q0). }
+  pose proof (proj2 (FcT_ap Dz D2 Cf _ (scomp s1 sp) PA n RkC Wf)) as FaR.
   (* what the leaf moves *)
   destruct EBn as (f1 & EB1). pose proof (EB1 (Nat.max f0 f1) (Nat.le_max_r _ _)) as EB0.
   destruct (sound_t _ _ _ _ _ _ _ _ EA0 Hdz EvP EvP') as (_ & Hd0' & _).
@@ -445,13 +475,20 @@ Proof.
   destruct (A2R _ _ HR2s' OR2s e2') as [HRb' ORb'].
   pose proof (proj2 (hsim_nf E ht2 hr2 D2 DT Sd Sr S4 Hub) _ _ HRb) as HRc.
   pose proof (proj2 (hsim_nf E ht2 hr2 D2 DT Sd Sr S4 Hub) _ _ HRb') as HRc'.
+  destruct (rok_rm _ _ _ _ _ _ _ _ _ _ _ _ _ _ sid Er eq_refl O2') as (_ & _ & OR2i). rewrite apR_id in OR2i.
+  assert (FcN : forall Y, PosR PA Y -> atR n Y -> FcR Dz Cf Y -> FcR D2 (fun b => apT s1 (Cj b)) (nfR D2 (apR s1 (apR sp Y)))).
+  { intros Y OY AY FY. apply (proj2 (FcT_nf D2 _)). rewrite apR_comp. exact (FaR Y OY AY FY). }
   destruct (proj2 IHA AO2 D2 S4 (nfR D2 (apR s1 (apR sp R1'))) (nfR D2 (apR s1 (apR sp R2'))) n3
-              ht2 hr2 PA2 (grest GR l) Bl
+              ht2 hr2 PA2 (grest GR l) (fun b => apT s1 (Cj b)) Bl
               (fun x Hx => old_le n2 n3 x Le23 (Old2 x (proj1 (InA2 x Hx)))) HAp2 AoN1 AoN2
               Hd2 Hss2 Hk2 (snb_nf D2 S4 _ g5')
               n1' n2' n3' n4' n5' n6' n7' n8' n9' n10' n11' n12' hC
-              (conj HRc (conj HRc' (conj (Pos_nf _ _ _ ORb) (Pos_nf _ _ _ ORb')))))
-    as (Sg4 & s2 & D3 & n4 & S5 & ht3 & hr3 & PA3 & Ro2 & EC & KC & Pt3).
+              (conj HRc (conj HRc' (conj (Pos_nf _ _ _ ORb) (Pos_nf _ _ _ ORb'))))
+              (FcN _ OR1s AR1' (FmR _ (proj2 (proj2 Fc1))))
+              (FcN _ OR2i F7 (FmR _ (fc_rw_rest D Cf l _ D R2 n _ _ R2' D n Er Hraw Fc2))))
+    as (Sg4 & s2 & D3 & n4 & S5 & ht3 & hr3 & PA3 & Ro2 & EC & KC & Pt3 & (C3 & Wr)).
+  pose proof (FcStepW_seq E DT Sd Sr Dz S3' n2 s1 D2 n3 S4 Sg4 s2 D3 n4 S5 PA PA2 ht ht2 hr hr2 Cj _ C3 KBF Pt2 KC (FcLeaf_W PA Cj s1 D2 n2 Fl) Wr)
+    as W12.
   (* pull back through the leaf, then through the presence call *)
   destruct (pull_step DT E Sd Sr Hub Dz S3' n2 s1 D2 n3 S4 AOl AO2 PA PA2 PA3 ht ht2 ht3 hr hr2 hr3 Sg4 s2 D3 n4 S5
               Rk3 KBF Pt2 St1 HApl HAp2 Ro2 KC Pt3) as (Sg5 & Ro5 & Pk5 & Pt5).
@@ -470,8 +507,15 @@ Proof.
     - intros q0 _. change (sR (scomp (scomp sp sid) sid) q0) with (sR sp q0). rewrite (proj1 Sh q0). exact I. }
   destruct (pull_step DT E Sd Sr Hub D Sg n _ Dz n2 S3 AO AOl PA PA PA3 ht ht ht3 hr hr hr3 Sg5 _ D3 n4 S5
               Hkr Kpre Ptpre St2 HAp HApl Ro35 Pk5 Pt5) as (Sg6 & Ro6 & Pk6 & Pt6).
+  rewrite En2 in W12.
+  assert (Rk2 : rkres Dz D3 (sR (scomp s2 s1))).
+  { destruct KC as ((_ & Kr & Rk & _) & _). exact (rkres_comp Dz D2 D3 s1 s2 Rk1 Kr Rk). }
+  assert (Meet2 : teqD D3 (apT (scomp s2 s1) (nfT Dz (apT sp T))) (apT (scomp s2 s1) (nfT Dz (apT sp T')))).
+  { rewrite <- !apT_comp. destruct KC as ((_ & _ & Rk & _) & _). exact (teqD_ap D2 D3 (sT s2) (sR s2) _ _ Rk Meet1). }
+  pose proof (Jc _ D3 C3 Rk2 Meet2 W12) as Wall.
   exists Sg6, (scomp s2 (scomp s1 (scomp sp sid))), D3, n4, S5, ht3, hr3, PA3.
-  refine (conj Ro6 (conj _ (conj _ _))).
+  refine (conj Ro6 (conj _ (conj _ (conj _ (ex_intro _ C3 (FcStepW_ext _ _ _ _ _ _ _ _ _ Wall)))))).
+  4,5: intros; rewrite ?scomp_assocT, ?scomp_assocR; reflexivity.
   - eapply Stable_mono;
       [ | exact (Stable_below _ (Stable_and _ _ (ex_intro _ f0 EA) (Stable_and _ _ (ex_intro _ f1 EB1) EC))) ].
     intros [|f] Hf; [ contradiction | ]. destruct Hf as (Ha & Hb & Hcc).
