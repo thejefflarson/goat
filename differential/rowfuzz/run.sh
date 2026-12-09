@@ -3,7 +3,7 @@
 #
 # Builds the row fuzzer against the extracted W and against six mutants of it
 # that undo the fixes of plan stages 7.8cc, 7.8cd, 7.8ce, 7.8cg, 7.8ch and 7.8co, and one
-# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl, 7.8cw and 7.8dd. The mutant
+# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl, 7.8cw, 7.8dd and 7.8de. The mutant
 # runs keep the oracle from going blind: each mutant must fail on its own pinned example.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -83,3 +83,12 @@ step "full_oa, the ld the induction carries, and BoolLacks (stage 7.8dd)"
 "$work/cur/fuzz" -steps -loopcut -fieldclass -ld full_oa -seed 1 -n 20000
 "$work/cur/fuzz" -steppinned hkd -ld full_oa -only hkd,hkd2 -expect hkd_rechosen
 "$work/cur/fuzz" -pinned -calls -loopcut -ld full_oa -only hkd3 -expect ld_held
+
+step "the re-choice set O as a premise (stage 7.8de)"
+# O cannot be arbitrary: with every presence atom skipped, full_oa is BoolLacks alone and
+# admits oa's unifier, which W cannot reach.
+"$work/cur/fuzz" -pinned -ld full_oa -oa_all -only oa -expect INCOMPLETE
+"$work/cur/fuzz" -pinned -ld full_oa -only oa -expect nold
+# W binds an atom of O to the presence of a live entry; full_oa still holds at its calls.
+"$work/cur/fuzz" -pinned -ld full_oa -only ol
+"$work/cur/fuzz" -pinned -calls -ld full_oa -only ol -expect ld_held
