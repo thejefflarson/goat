@@ -9,19 +9,19 @@
    whose presence is a variable the derivation reads [Bool]: no rewrite ([forced_armA]),
    a rewrite that ends without the label ([fs_armBA]), onto a fresh tail ([fs_armNA]), or
    that finds it.  In the found case [FsWAt] gives the two fields' values: when they
-   agree, [fs_agreeF]; when they clash at a scalar head, the field call is a leaf, and
+   agree, [fs_agreeA]; when they clash at a scalar head, the field call is a leaf, and
    either it fails, so [absent_clash] decides the presence absent ([ac_dispatch],
    [ac_armA]), or it succeeds, which is [clash_armF], the arm whose leaf re-chooses.
-   The [...A] arms and [clash_armF] pass a re-choice set to their rest call
-   ([GoatCompleteThread.v], [GoatCompleteThreadF.v], [GoatCompleteThreadB.v]); [fs_agreeF]
-   and the leaves still conclude at [Sg] itself ([RConcl_of0]).
+   The [...A] arms and [clash_armF] pass a re-choice set to their recursive calls
+   ([GoatCompleteThread.v], [GoatCompleteThreadF.v], [GoatCompleteThreadB.v]); only the
+   leaves, which make no recursive call, conclude at [Sg] itself ([RConcl_of0]).
 
    The premises that are not statement A's are internal, and each is per call:
    - [RowVarAt]: the cut routes' premises of [row_var_bind] ([rgokR], the kind's lacks for
      [rcut_sim], and the spine), at the variable leaves only.
    - [FsWAt]: (H4s) with [HeadClashOnly], at the found rewrite only; in the clash case
      also that the two fields' atoms lie in [AO].
-   - FieldClass of both rows ([FcR]), which [fs_agreeF] reads.
+   - FieldClass of both rows ([FcR]), which [fs_agreeA] reads.
 
    Axiom- and admit-free. *)
 
@@ -156,7 +156,7 @@ Definition FsWAt (AO : atoms) (D : denv) (Sg : sub) (R1 R2 : row) (n : nat) : Pr
   exists V1 V2, teqD DT (apT Sg T) V1 /\ teqD DT (apT Sg T') V2 /\
     (teqD DT V1 V2 \/ (head_clash V1 V2 /\ forall a, a `in` ftv_typ T `union` ftv_typ T' -> a `in` AO)).
 
-(* The found case.  When the values agree, [fs_agreeF]; when they clash, the field call is a
+(* The found case.  When the values agree, [fs_agreeA]; when they clash, the field call is a
    leaf, so it fails at every fuel or succeeds at every fuel. *)
 Lemma found_armF : forall v m k, TRISA DT E Sd Sr v m k ->
   forall AO (D : denv) Sg l p T R1' R2 n q T' R2' ht hr PA GR (De : denv) Cl,
@@ -183,11 +183,10 @@ Proof.
     Hd Hs Hkr Hsn HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq HS.
   set (R1 := row_Maybe l (typ_Var p) T R1') in *.
   assert (Fd : FoundAt D Sg R1 R2 n l p T R1' q T' R2') by exact (conj eq_refl (conj HPb (conj Er Hraw))).
-  pose proof (TRISA_TRIS DT E Sd Sr v m k IHA) as IH.
   destruct (FW l p T R1' q T' R2' Fd) as (V1 & V2 & HV1 & HV2 & [Hag|(Hcl & Hin)]).
-  { apply (RConcl_of0 AO D Sg _ _ n ht hr PA Hkr). exact (fs_agreeF DT E Sd Sr Hub v m k IH D Sg l p T R1' R2 n q T' R2' ht hr PA GR De Cl Hn2 HPb Er Hraw HF1 HF2
-             (teqD_trans _ _ _ _ HV1 (teqD_trans _ _ _ _ Hag (teqD_sym _ _ _ HV2))) Hm Hk Hv Hd Hs Hkr Hsn
-             HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq HS). }
+  { exact (fs_agreeA DT E Sd Sr Hub v m k IHA AO D Sg l p T R1' R2 n q T' R2' ht hr PA GR De Cl HAo HAp AoR1 AoR2
+             Hn2 HPb Er Hraw HF1 HF2 (teqD_trans _ _ _ _ HV1 (teqD_trans _ _ _ _ Hag (teqD_sym _ _ _ HV2)))
+             Hm Hk Hv Hd Hs Hkr Hsn HR1 HR2 AR1 AR2 PR1 PR2 FR1 FR2 LR1 LR2 ER1 ER2 Hreq HS). }
   assert (Hh : row_head R1 = Some (l, typ_Var p, T, R1')) by reflexivity.
   assert (HPb' : apT Sg (typ_Var p) = typ_Bool) by exact HPb.
   pose proof HR1 as HR1c. destruct HR1c as [_ [HTf _]].
