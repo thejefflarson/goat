@@ -2,9 +2,9 @@
 # usage: run.sh <extracted goat_infer.ml> <work dir>
 #
 # Builds the row fuzzer against the extracted W and against six mutants of it
-# that undo the fixes of plan stages 7.8cc, 7.8cd, 7.8ce, 7.8cg, 7.8ch and 7.8co, then runs the
-# checks of stages 7.8cf and 7.8cl. The mutant runs keep the oracle from going blind: each
-# mutant must fail on its own pinned example.
+# that undo the fixes of plan stages 7.8cc, 7.8cd, 7.8ce, 7.8cg, 7.8ch and 7.8co, and one
+# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl and 7.8cw. The mutant
+# runs keep the oracle from going blind: each mutant must fail on its own pinned example.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 src=$1
@@ -12,7 +12,7 @@ work=$2
 rm -rf "$work"
 mkdir -p "$work"
 python3 "$here/instr.py" "$src" "$work"
-for v in cur m_cc m_cd m_ce m_fl m_dv m_fcd; do
+for v in cur m_cc m_cd m_ce m_fl m_dv m_fcd m_fcs; do
   cp "$here/fuzz.ml" "$work/$v/"
   (cd "$work/$v" && ocamlfind ocamlopt -w -a -package unix -linkpkg goat_infer.ml fuzz.ml -o fuzz)
 done
@@ -49,3 +49,11 @@ step "OneLabel and FieldClass at W's internal calls, and FsPresOut (stage 7.8cl)
 step "the field call on normal forms (stage 7.8co)"
 "$work/cur/fuzz" -pinned -fpo -only fcd -expect fpo_held_fc
 "$work/m_fcd/fuzz" -pinned -fpo -only fcd -expect fpo_absent_fc
+
+step "TRISA's carried premises at W's internal calls (stage 7.8cw)"
+"$work/cur/fuzz" -steps -seed 1 -n 20000
+"$work/cur/fuzz" -steppinned fc -only fcs -expect fcstep_held
+"$work/m_fcs/fuzz" -steppinned fc -only fcs -expect fcstep_broken
+# Hk, the kind's lacks before the cut, is refuted: W cuts first.
+"$work/cur/fuzz" -steppinned rv -only hk -expect hk_fails
+"$work/cur/fuzz" -steppinned rv -only hkd -expect hk_fails_cut_unit
