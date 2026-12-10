@@ -573,8 +573,18 @@ impl<'a> Extent<'a> {
                     size.over(below);
                 }
             }
-            Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. } => {
+            Row::Extend { field, rest, .. } => {
                 size.over(self.ty(field, depth + 1)?);
+                size.over(self.row(rest, depth + 1)?);
+            }
+            Row::Maybe {
+                pres, field, rest, ..
+            } => {
+                // An absent entry is no part of the type, and the loop cut leaves its
+                // field pointing back at the row it was cut from.
+                if self.inf.resolve(&Ty::Var(*pres)) != ABSENT {
+                    size.over(self.ty(field, depth + 1)?);
+                }
                 size.over(self.row(rest, depth + 1)?);
             }
             Row::Empty => {}
