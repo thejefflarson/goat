@@ -1456,6 +1456,11 @@ fn cycle_line(source: &str) -> Result<(String, String), Skip> {
     } else {
         'N'
     };
+    let guard = if EXPECT_ACCEPT.contains(&source) {
+        "!"
+    } else {
+        ""
+    };
     let text = source
         .replace('\\', "\\\\")
         .replace('\n', "\\n")
@@ -1463,7 +1468,7 @@ fn cycle_line(source: &str) -> Result<(String, String), Skip> {
     let cuts = checked
         .as_ref()
         .map_or("E".to_string(), |c| c.typed.cycle_cuts.to_string());
-    Ok((format!("{mode}\t{sexp}\t{verdict}\t{text}"), cuts))
+    Ok((format!("{mode}{guard}\t{sexp}\t{verdict}\t{text}"), cuts))
 }
 
 /// Every string literal of a Rust source: ordinary and raw, comments skipped.
@@ -2193,6 +2198,13 @@ impl ListGen {
     }
 }
 
+/// Programs the algorithm must accept even though they are mode `K` (whose
+/// refusals the differential otherwise only counts); a `!` after the mode marks them.
+const EXPECT_ACCEPT: &[&str] = &[ROW_CUT_IN_LIST];
+/// A row variable bound to a row that holds it inside a list: the row cut
+/// must enter the list's argument, or W refuses a program the checker types.
+const ROW_CUT_IN_LIST: &str = "f = program(s, y, z) do\n {x0, ...rest} = s\n {a: {...y, k: rest}, b: {...z, j: rest}, c: {...z, j: {m: [y]}}}\ndone\nf";
+
 /// Programs the repository's sources may not hold: let-polymorphism, row
 /// polymorphism, rejections, and calls with several arguments.
 const HANDWRITTEN: &[&str] = &[
@@ -2558,9 +2570,7 @@ const HANDWRITTEN: &[&str] = &[
     "tag Box = Wrap(_)\nf = program(u, w, q) do v0 = if true then Wrap(u) else Wrap(u) done\n v1 = {...v0, k: u}\n v2 = {...q, l: v1}\n v3 = if true then v0 else v2 done\n {l, ...v4} = q done\nf",
     "tag Box = Wrap(_)\nf = program(u, w, q) do v1 = if true then Wrap(w) else Wrap(q) done\n v2 = {...v1, l: true}\n v3 = {...q, l: v2}\n {l, ...v4} = q\n v5 = {...u, l: v3} done\nf",
     "tag Box = Wrap(_)\nf = program(u) do v0 = Wrap(u)\n v1 = {...v0, k: u}\n v1 done\nf",
-    // A row variable bound to a row that holds it inside a list: the row cut
-    // must enter the list's argument, or W refuses a program the checker types.
-    "f = program(s, y, z) do\n {x0, ...rest} = s\n {a: {...y, k: rest}, b: {...z, j: rest}, c: {...z, j: {m: [y]}}}\ndone\nf",
+    ROW_CUT_IN_LIST,
 ];
 
 /// One program from generator `kind` (taken modulo the four), every choice
