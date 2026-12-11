@@ -194,6 +194,7 @@ GoatCompleteLdO.v
 GoatCompleteBindN.v
 GoatCompleteProgress.v
 GoatCompleteProdE.v
+GoatCompleteCutRe.v
 GoatCompleteUnifyE.v
 GoatCompleteOccRen.v
 GoatCompleteLeafE.v

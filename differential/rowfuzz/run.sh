@@ -3,7 +3,7 @@
 #
 # Builds the row fuzzer against the extracted W and against six mutants of it
 # that undo the fixes of plan stages 7.8cc, 7.8cd, 7.8ce, 7.8cg, 7.8ch and 7.8co, and one
-# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl, 7.8cw, 7.8dd, 7.8de, 7.8df and 7.8dh. The mutant
+# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl, 7.8cw, 7.8dd, 7.8de, 7.8df, 7.8dh and 7.8di. The mutant
 # runs keep the oracle from going blind: each mutant must fail on its own pinned example.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -119,3 +119,10 @@ step "HeadClashOnly as a congruence, and the form of ld the induction carries (s
 "$work/cur/fuzz" -olgen -budget 20000 -ld full -fieldclass -seed 1 -n 300 -q
 "$work/cur/fuzz" -olgen -budget 20000 -preserve -loopcut -fieldclass -ld full -seed 1 -n 300
 "$work/cur/fuzz" -olgen -budget 20000 -steps -loopcut -fieldclass -ld full -seed 1 -n 300
+
+step "stage 7.8di: the cut premise at the leaves, and the full ld after a re-choice"
+# The -steps runs above check the leaves' syntactic cut premise (hid_check).  hkd4: W is
+# complete and principal, but a cut atom the leaf re-chooses also sits under an absent
+# entry the leaf does not cut, so the full ld breaks at the next call at every witness.
+"$work/cur/fuzz" -pinned -ld full -loopcut -only hkd4
+"$work/cur/fuzz" -pinned -calls -ld full -loopcut -only hkd4 -expect ld_broken

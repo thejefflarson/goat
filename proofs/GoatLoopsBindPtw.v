@@ -105,17 +105,6 @@ Proof.
     [ exact (abs_vars_tok A B C _ R p Hp O) | exact (proj2 (rocc_pres_tok A B C r) R p Hp O) ].
 Qed.
 
-Lemma bs_ftv_out_T : forall ps p T, In p ps -> p `notin` ftv_typ (apT (bool_sub ps) T).
-Proof.
-  intros ps p T Hp Hin. unfold apT in Hin.
-  destruct (proj1 ftv_ap_mut T _ _ p Hin) as [[b [Hb Ha]]|[q [Hq Ha]]].
-  - destruct (bool_sub_T_cases ps b) as [E|E]; rewrite E in Ha; simpl in Ha.
-    + apply AtomSetFacts.singleton_iff in Ha. subst b.
-      rewrite (bool_sub_in ps p Hp) in E. discriminate E.
-    + fsetdec.
-  - rewrite bool_sub_R in Ha. simpl in Ha. fsetdec.
-Qed.
-
 (* ---- the absence decision before a bind ---- *)
 
 (* [b] decides some presence atoms absent and fixes every other atom. *)

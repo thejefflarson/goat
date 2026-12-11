@@ -934,6 +934,17 @@ let pinned () =
     (* stage 7.8df: with v and q read absent, z is in O; W binds z := p, a live atom the
        witness reads absent, and then calls {m^p: Int | w} ~ s with w lacking nothing, so
        full_oa breaks at an internal call input at every agreeing witness *)
+    (* stage 7.8di: the leaf l: r ~ {m^v: {l^p: {| r} | s} | t} cuts v and p, and p is read
+       present (s lacks nothing, so the full ld forces it); p also sits in the k field under
+       m^q, which the leaf does not cut, so the k call's input has l^Bool with rest s inside
+       the field of an entry read absent, and the full ld breaks there at every witness *)
+    ("hkd4", "a re-chosen cut also hidden by an absent entry the leaf does not cut",
+     let m = 2 in
+     let r0 = rv 0 and s0 = rv 1 and t0 = rv 2 and u0 = rv 3 in
+     let f = Typ_Record (Row_Maybe (l, Typ_Var p_, Typ_Record (Row_Var r0), Row_Var s0)) in
+     { lacks = Array.init nr_max (fun i -> if i = 0 || i = 2 || i = 3 then [ m ] else []);
+       kind = KR (Row_Ext (l, Typ_Record (Row_Var r0), Row_Ext (k, Typ_Record (Row_Maybe (m, Typ_Var x, f, Row_Var u0)), Row_Empty)),
+                  Row_Ext (l, Typ_Record (Row_Maybe (m, Typ_Var z, f, Row_Var t0)), Row_Ext (k, Typ_Record (Row_Var u0), Row_Empty))) });
     ("ol2", "an O entry whose atom W binds to a live absent atom",
      let m = 2 in
      let f2 = Typ_Record (Row_Maybe (k, Typ_Var p_, Typ_Int, Row_Var (rv 1))) in
@@ -1583,6 +1594,54 @@ let img_ld_at nl d (t1, t2) isr n0 w ~skip =
 let img_n = ref 0 and img_br = [| ref 0; ref 0 |] and img_unk = [| ref 0; ref 0 |]
 let img_shown = ref 0
 
+(* Stage 7.8di: the bind leaves' cut premise as the proofs state it.  Every atom of the
+   leaf's cut set [ps] (W's [occ_pres] or [cut_vars]) that a witness reads present must
+   occur in the bound type only inside the field of an entry whose presence is literal
+   [Bool] or a variable of [ps]: the entries [lack_pres] skips and [nfT] drops. *)
+let rec vis_t ps acc = function
+  | Typ_Var v -> v :: acc
+  | Typ_Arrow (x, y) -> vis_t ps (vis_t ps acc x) y
+  | Typ_Record r -> vis_r ps acc r
+  | Typ_Grp (_, x) -> vis_t ps acc x
+  | _ -> acc
+and vis_r ps acc = function
+  | Row_Var v -> v :: acc
+  | Row_Ext (_, t, r) -> vis_r ps (vis_t ps acc t) r
+  | Row_Maybe (_, pp, t, r) ->
+    let acc = match pp with Typ_Var v -> v :: acc | _ -> acc in
+    let cut = match pp with Typ_Bool -> true | Typ_Var v -> List.mem v ps | _ -> false in
+    if cut then vis_r ps acc r else vis_r ps (vis_t ps acc t) r
+  | Row_Empty -> acc
+
+let leaf_ps d (t1, t2) v isr =
+  if isr then match t1, t2 with
+    | Typ_Record r1, Typ_Record r2 ->
+      (match rv_site r1 r2 with Some (r, rr) -> Some (cut_vars d r rr, Typ_Record rr) | None -> None)
+    | _ -> None
+  else
+    let t = if t1 = Typ_Var v then t2 else t1 in
+    match t with Typ_Record _ | Typ_Arrow _ | Typ_Grp _ -> Some (occ_pres v t, t) | _ -> None
+
+let hid_n = ref 0 and hid_br = ref 0 and hid_shown = ref 0
+
+let hid_check d (t1, t2) v isr w =
+  match leaf_ps d (t1, t2) v isr with
+  | None -> ()
+  | Some (ps, t) ->
+    let vis = vis_t ps [] t in
+    List.iter (fun c ->
+      if pres_val w (Typ_Var c) <> Typ_Bool then begin
+        incr hid_n;
+        if List.mem c vis then begin
+          incr hid_br;
+          if !hid_shown < 4 then begin
+            incr hid_shown;
+            Printf.printf "[cut premise: a cut read present outside every cut or Bool entry] call: %s  ~  %s\n      witness: %s\n"
+              (pt t1) (pt t2) (show_asg w)
+          end
+        end
+      end) (uniq ps)
+
 (* [`Held] when every cut is read Bool or sits only below entries read absent at every
    witness, [`Rechosen] when also some witness reads a cut present, [`Broken] otherwise.
    With [leaf], each re-chosen witness also gets the image check of (ii) and (iii). *)
@@ -1593,6 +1652,7 @@ let hkd_at ?leaf nl d (t1, t2) v cuts top =
   | ([], _) -> `None
   | (ws, _) ->
     let res w =
+      (match leaf with Some (isr, _) -> hid_check d (t1, t2) v isr w | None -> ());
       let live = live_t w (live_t w [] t1) t2 in
       let r = List.fold_left (fun acc c ->
         if acc = `Broken then acc
@@ -1727,7 +1787,8 @@ let steps_run n =
       what !(hkd_n.(i)) !(hkd_re.(i)) !(hkd_ld.(i)) !(hkd_br.(i))) [| "row"; "type" |];
   Printf.printf "  re-chosen leaf witnesses: %d; no extension meets the full ld at the leaf's images: (ii) %d, (iii) %d (budget: %d, %d)\n"
     !img_n !(img_br.(0)) !(img_br.(1)) !(img_unk.(0)) !(img_unk.(1));
-  !tops > 0 && !fc_br = 0 && !sa_br = 0 && !sp_br = 0 && !fs_live = 0 && !fs_neither = 0
+  Printf.printf "  cut premise (7.8di): cuts read present: %d, outside every cut or Bool entry: %d\n" !hid_n !hid_br;
+  !tops > 0 && !hid_br = 0 && !fc_br = 0 && !sa_br = 0 && !sp_br = 0 && !fs_live = 0 && !fs_neither = 0
   && !(hkd_br.(0)) = 0 && !(hkd_br.(1)) = 0
   && (if !prem = Full then !(img_br.(0)) = 0 else !(hkd_ld.(0)) = 0 && !(hkd_ld.(1)) = 0)
 
