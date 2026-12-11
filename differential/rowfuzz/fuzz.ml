@@ -934,10 +934,11 @@ let pinned () =
     (* stage 7.8df: with v and q read absent, z is in O; W binds z := p, a live atom the
        witness reads absent, and then calls {m^p: Int | w} ~ s with w lacking nothing, so
        full_oa breaks at an internal call input at every agreeing witness *)
-    (* stage 7.8di: the leaf l: r ~ {m^v: {l^p: {| r} | s} | t} cuts v and p, and p is read
-       present (s lacks nothing, so the full ld forces it); p also sits in the k field under
-       m^q, which the leaf does not cut, so the k call's input has l^Bool with rest s inside
-       the field of an entry read absent, and the full ld breaks there at every witness *)
+    (* stage 7.8di: the l leaf binds r to a row holding m^v whose field holds l^p over r,
+       and cuts v and p; p is read present (s lacks nothing, so the full ld forces it).  p
+       also sits in the k field under m^q, which the leaf does not cut, so the k call's
+       input has l^Bool with rest s inside the field of an entry read absent, and the full
+       ld breaks there at every witness *)
     ("hkd4", "a re-chosen cut also hidden by an absent entry the leaf does not cut",
      let m = 2 in
      let r0 = rv 0 and s0 = rv 1 and t0 = rv 2 and u0 = rv 3 in
