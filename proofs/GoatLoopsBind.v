@@ -32,6 +32,7 @@ Require Import Goat.GoatLoopsSim.
 Require Import Goat.GoatLoopsSimSub.
 Require Import Goat.GoatLoopsPkg.
 Require Import Goat.GoatLoopsBindPtw.
+Require Import Goat.GoatCompleteCutRe.
 Require Import Goat.GoatCompleteBindE.
 Require Import Goat.GoatCompleteBindRow.
 Require Import Stdlib.Lists.List.
