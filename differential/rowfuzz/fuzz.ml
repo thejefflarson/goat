@@ -380,6 +380,19 @@ and live_r a acc = function
 
 let all_vars t = let (ps, ts, rs) = vars_t ([], [], []) t in ps @ ts @ rs
 
+(* every occurrence of a variable, with repetition *)
+let rec all_vars_list = function
+  | Typ_Var v -> [ v ]
+  | Typ_Arrow (x, y) -> all_vars_list x @ all_vars_list y
+  | Typ_Record r -> all_vars_row r
+  | Typ_Grp (_, x) -> all_vars_list x
+  | _ -> []
+and all_vars_row = function
+  | Row_Var v -> [ v ]
+  | Row_Ext (_, t, r) -> all_vars_list t @ all_vars_row r
+  | Row_Maybe (_, pp, t, r) -> all_vars_list pp @ all_vars_list t @ all_vars_row r
+  | Row_Empty -> []
+
 (* FsW's clash half: two explicit entries that line up, both read absent, whose fields
    disagree under the witness must have fields whose variables occur only in absent
    fields (AO). *)
@@ -436,7 +449,7 @@ let cutloops_ok cuts a =
    (stage 7.8dh): Split_chain that enters the fields of entries read absent, so an entry
    whose presence is a variable read absent needs D's lack or the witness's image of its
    rest to lack its label, and a literal Bool entry needs D's lack. *)
-type ldmode = Full | Tail | Chain | Split_tail | Split_chain | Live | Live_b | Full_oa | Il
+type ldmode = Full | Tail | Chain | Split_tail | Split_chain | Live | Live_b | Full_oa | Il | Fx | Fx2 | Fx3 | Fx4
 let ld_mode = ref Full
 let oa_fixed : int list option ref = ref None
 (* -oa_all: take every presence atom as skipped, so full_oa reads BoolLacks alone (stage 7.8de).
@@ -473,12 +486,35 @@ let rec ld_ok_at d (t1, t2) a =
   let dead_only = function
     | Typ_Var v -> (match !oa_fixed with Some o -> List.mem v o | None -> not (List.mem v live))
     | _ -> false in
+  (* Stage 7.8dj: [dead] holds inside the field of an entry the witness reads absent.  Fx
+     exempts a literal Bool entry there from its lack when no atom of its field occurs in
+     the call outside fields of entries read absent; Fx2 when no atom of its field occurs
+     anywhere else in the call; Fx3 unless the call binds a variable that occurs in its
+     field; Fx4 as Fx3, and also when an entry read absent around it is one the leaf's cut
+     set (W's occ_pres or cut_vars) takes. *)
+  let dead = ref false and encl = ref [] in
+  let all_occ = all_vars_list t1 @ all_vars_list t2 in
+  let live_all = live_t a (live_t a [] t1) t2 in
+  let free_field t =
+    let vs = uniq (all_vars t) in
+    if !ld_mode = Fx then List.for_all (fun v -> not (List.mem v live_all)) vs
+    else if !ld_mode = Fx3 || !ld_mode = Fx4 then
+      let (bound, cuts) = match t1, t2 with
+        | Typ_Var b, t | t, Typ_Var b -> ([ b ], occ_pres b t)
+        | Typ_Record (Row_Var b), Typ_Record rr | Typ_Record rr, Typ_Record (Row_Var b) -> ([ b ], cut_vars d b rr)
+        | _ -> ([], []) in
+      List.for_all (fun v -> not (List.mem v bound)) vs
+      || (!ld_mode = Fx4 && List.exists (function Typ_Var c -> List.mem c cuts | _ -> false) !encl)
+    else let inside = all_vars_list t in
+      List.for_all (fun v -> List.length (List.filter (( = ) v) all_occ) = List.length (List.filter (( = ) v) inside)) vs in
   let rec gt = function
     | Typ_Arrow (x, y) -> gt x && gt y
     | Typ_Record r -> gr r
     | _ -> true
   and gr = function
     | Row_Ext (_, t, r) -> gt t && gr r
+    | Row_Maybe (l, Typ_Bool, t, r) when !dead && (!ld_mode = Fx || !ld_mode = Fx2 || !ld_mode = Fx3 || !ld_mode = Fx4) ->
+      (rlacksD d l r || free_field t) && gt t && gr r
     | Row_Maybe (l, pp, t, r) when !ld_mode = Live_b ->
       let abs = absent pp in
       ((not abs) || rlacksD d l r) && (if abs then gb t else gt t) && gr r
@@ -492,8 +528,11 @@ let rec ld_ok_at d (t1, t2) a =
         | Split_chain -> if pp = Typ_Bool then rlacksD d l r else image_lacks l r
         | Live | Live_b -> rlacksD d l r
         | Full_oa -> dead_only pp || rlacksD d l r
+        | Fx | Fx2 | Fx3 | Fx4 -> rlacksD d l r
         | Il -> rlacksD d l r || (pp <> Typ_Bool && image_lacks l r)) in
-      here && (if abs && !ld_mode <> Full && !ld_mode <> Full_oa && !ld_mode <> Il then true else gt t) && gr r
+      here && (if abs && !ld_mode <> Full && !ld_mode <> Full_oa && !ld_mode <> Il && !ld_mode <> Fx && !ld_mode <> Fx2 && !ld_mode <> Fx3 && !ld_mode <> Fx4 then true
+               else if abs then (let sv = !dead and se = !encl in dead := true; encl := pp :: se;
+                                 let b = gt t in dead := sv; encl := se; b) else gt t) && gr r
     | _ -> true
   and gb = function
     | Typ_Arrow (x, y) -> gb x && gb y
@@ -745,7 +784,36 @@ let gen_ol () =
   let (a, b) = if Random.bool () then (f1, f2) else (f2, f1) in
   { lacks; kind = KR (side 3 a, side 1 b) }
 
-let gen () = if !ol_gen then gen_ol () else gen_std ()
+(* -hkdgen (stage 7.8dj): one cut atom under two absent entries, as in hkd4.  A leaf
+   r ~ {m^v: F | t} (r, t lacking m) cuts v and the presences on the path to r inside F; F,
+   or a variant sharing its presence atoms, also sits in another field under an entry m^q
+   that the leaf does not cut.  Labels, the shape of F, the lacks and the field order vary. *)
+let hkd_gen = ref false
+let gen_hkd () =
+  let c = { (gen_cfg ()) with nl = 3; np = 2; nr = 4 } in
+  let perm = let a = [| 0; 1; 2 |] in
+    for i = 2 downto 1 do let j = Random.int (i + 1) in let x = a.(i) in a.(i) <- a.(j); a.(j) <- x done; a in
+  let l = perm.(0) and k = perm.(1) and m = perm.(2) in
+  let r = rv 0 and s0 = rv 1 and t0 = rv 2 and u0 = rv 3 in
+  let pv () = if Random.int 4 = 0 then Typ_Var (pres 1) else Typ_Var (pres 0) in
+  let rest () = match Random.int 4 with 0 -> Row_Empty | 1 -> Row_Var s0 | 2 -> Row_Var (rv (Random.int 4)) | _ -> gen_row c 0 in
+  let inner () = match Random.int 3 with
+    | 0 -> Typ_Record (Row_Var r)
+    | 1 -> Typ_Record (Row_Maybe (k, pv (), Typ_Record (Row_Var r), rest ()))
+    | _ -> Typ_Record (Row_Ext (k, Typ_Record (Row_Var r), rest ())) in
+  let f () = Typ_Record (Row_Maybe (l, pv (), inner (), rest ())) in
+  let f1 = f () in
+  let f2 = if Random.int 3 = 0 then f () else f1 in
+  let lacks = Array.init nr_max (fun i ->
+    let base = List.filter (fun _ -> Random.int 100 < 25) [ 0; 1; 2 ] in
+    if (i = 0 || i = 2 || i = 3) && Random.int 5 > 0 then uniq (m :: base) else base) in
+  let hide = match Random.int 4 with 0 -> Typ_Bool | 1 -> Typ_Var (pres 3) | _ -> Typ_Var (pres 2) in
+  let a1 = Row_Ext (l, Typ_Record (Row_Var r), Row_Ext (k, Typ_Record (Row_Maybe (m, hide, f2, Row_Var u0)), Row_Empty)) in
+  let a2 = Row_Ext (l, Typ_Record (Row_Maybe (m, Typ_Var (pres 3), f1, Row_Var t0)), Row_Ext (k, Typ_Record (Row_Var u0), Row_Empty)) in
+  let (a1, a2) = if Random.bool () then (a1, a2) else (a2, a1) in
+  { lacks; kind = KR (a1, a2) }
+
+let gen () = if !hkd_gen then gen_hkd () else if !ol_gen then gen_ol () else gen_std ()
 
 (* ---------------- shrinking ---------------- *)
 
@@ -972,6 +1040,13 @@ let pinned () =
      { lacks = Array.make nr_max [];
        kind = KR (Row_Maybe (l, Typ_Var z, f p_ (Typ_Record (Row_Ext (l, xv, Row_Empty))), Row_Ext (k, Typ_Record Row_Empty, Row_Empty)),
                   Row_Maybe (l, Typ_Var x, f y xv, Row_Ext (k, Typ_Record Row_Empty, Row_Empty))) });
+    (* stage 7.8dj: lv one field down, so the call that holds the dead literal Bool entry
+       binds no variable; Fx3 and Fx4 exempt the entry there, and W reaches lv's leaf *)
+    ("lvr", "lv as the field of a record",
+     { lacks = Array.make nr_max [];
+       kind = KR (Row_Ext (k, Typ_Var (tv 0), Row_Empty),
+                  Row_Ext (k, Typ_Record (Row_Maybe (l, Typ_Var x, Typ_Record (Row_Maybe (l, Typ_Bool, Typ_Var (tv 0), Row_Var (rv 1))),
+                                                     Row_Empty)), Row_Empty)) });
     ("lv", "a literal Bool chain inside a dead field",
      { lacks = Array.make nr_max [];
        kind = KT (Typ_Var (tv 0),
@@ -996,7 +1071,7 @@ let show_result p =
 
 (* ---------------- preservation at W's internal calls ---------------- *)
 
-let modes = [ ("full", Full); ("tail", Tail); ("chain", Chain); ("split_tail", Split_tail); ("split_chain", Split_chain); ("live", Live); ("live_b", Live_b); ("full_oa", Full_oa); ("il", Il) ]
+let modes = [ ("full", Full); ("tail", Tail); ("chain", Chain); ("split_tail", Split_tail); ("split_chain", Split_chain); ("live", Live); ("live_b", Live_b); ("full_oa", Full_oa); ("il", Il); ("fx", Fx); ("fx2", Fx2); ("fx3", Fx3); ("fx4", Fx4) ]
 
 let prem_name () = fst (List.find (fun (_, m) -> m = !prem) modes)
 
@@ -1112,7 +1187,7 @@ let calls_verdict p =
        let cs = log_calls p in
        let broke = preserve_calls p top cs (ref 0) (ref 0) z in
        if Hashtbl.mem broke (prem_name ()) then "ld_broken"
-       else if List.exists (fun (d, a, b, _) -> not (bool_lacks_ok d [ a; b ])) cs then "boollacks_broken"
+       else if !prem <> Fx && !prem <> Fx2 && !prem <> Fx3 && !prem <> Fx4 && List.exists (fun (d, a, b, _) -> not (bool_lacks_ok d [ a; b ])) cs then "boollacks_broken"
        else "ld_held"
      | `No -> "no_witness"
      | `Unknown -> "unknown")
@@ -1888,6 +1963,7 @@ let () =
       ("-oa_all", Arg.Set oa_all, "full_oa: skip every presence atom (BoolLacks alone)");
       ("-oa_rand", Arg.Set oa_rand, "full_oa: skip a random set of presence atoms, drawn per input");
       ("-rechoose", Arg.Set rechoose_req, "full_oa: also ask that every re-choice of O keep the witness a unifier");
+      ("-hkdgen", Arg.Set hkd_gen, "generate inputs with one cut atom under two absent entries (stage 7.8dj)");
       ("-olgen", Arg.Set ol_gen, "generate inputs whose dead field W binds against a live one");
       ("-only", Arg.String (fun s -> only := String.split_on_char ',' s), "pinned ids to check (default all)");
       ("-fpo", Arg.Set at_fpo, "pinned: check FsPresOut at W's internal calls (verdict fpo_held, fpo_present or fpo_absent)");
