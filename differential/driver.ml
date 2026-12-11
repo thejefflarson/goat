@@ -403,6 +403,7 @@ type outcome =
   | Differs of string * string
 
 let judge mode sexp verdict =
+  let mode = String.sub mode 0 1 in
   let solved =
     match parse_sexp sexp with
     | List [ Atom "host"; List hosts; body ] ->
@@ -438,6 +439,10 @@ let split_line line =
   | mode :: sexp :: verdict :: source -> (mode, sexp, verdict, String.concat "" source)
   | _ -> failwith "not MODE<TAB>SEXP<TAB>VERDICT<TAB>SOURCE"
 
+(* The row-in-recursive-type (`K`) lines the algorithm refuses: a ceiling, so a
+   new refusal fails the run.  A line the corpus marks `K!` must be accepted. *)
+let known_row_knot_refusals = 12
+
 let batch path =
   let ic = if path = "-" then stdin else open_in path in
   let unary = ref 0 and curried = ref 0 and skipped = ref 0 and bad = ref 0 in
@@ -459,6 +464,10 @@ let batch path =
        | Skipped _ -> incr skipped
        | Refused m ->
            incr (if m = 'K' then row_knots else rec_refused);
+           if String.length mode > 1 then begin
+             incr bad;
+             Printf.printf "EXPECTED ACCEPT, W refuses line %d\n" !line_no
+           end;
            Printf.printf "refused line %d: %s\n" !line_no
              (if String.length source > 100 then String.sub source 0 100 ^ "..." else source)
        | Differs (_, ours) ->
@@ -472,6 +481,10 @@ let batch path =
     "programs compared: %d (one-parameter: %d, curried accepts: %d), skipped: %d, \
      recursive-type programs: %d (compared: %d, refused: %d, of which marked K (a row inside a recursive type): %d), mismatches: %d\n"
     (!unary + !curried + !rec_compared) !unary !curried !skipped !recursive !rec_compared (!rec_refused + !row_knots) !row_knots !bad;
+  if !row_knots > known_row_knot_refusals then begin
+    Printf.printf "W refuses %d K lines, more than the known %d\n" !row_knots known_row_knot_refusals;
+    bad := !bad + 1
+  end;
   if !bad > 0 || !unary + !curried = 0 then exit 1
 
 (* `--serve` reads one corpus line per input line and answers each with one
