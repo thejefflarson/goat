@@ -3,7 +3,7 @@
 #
 # Builds the row fuzzer against the extracted W and against six mutants of it
 # that undo the fixes of plan stages 7.8cc, 7.8cd, 7.8ce, 7.8cg, 7.8ch and 7.8co, and one
-# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl, 7.8cw, 7.8dd, 7.8de and 7.8df. The mutant
+# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl, 7.8cw, 7.8dd, 7.8de, 7.8df and 7.8dh. The mutant
 # runs keep the oracle from going blind: each mutant must fail on its own pinned example.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -102,7 +102,20 @@ step "candidates for the premise on O (stage 7.8df)"
 # Neither (a) nor (a') survives: W binds an atom of O to a live atom read absent, and the
 # next call's input breaks full_oa at every witness that agrees with the top-level one.
 "$work/cur/fuzz" -pinned -calls -ld full_oa -only ol2 -expect ld_broken
+
+step "HeadClashOnly as a congruence, and the form of ld the induction carries (stage 7.8dh)"
 # Found by -olgen under the full ld: W unifies the fields of entries nested inside a dead
-# field, which HeadClashOnly's comparison after normalization does not see.
-"$work/cur/fuzz" -pinned -ld full -only np1 -expect NONPRINCIPAL
-"$work/cur/fuzz" -pinned -ld full -only ic1 -expect INCOMPLETE
+# field.  gsim joins those nested entries too, so HeadClashOnly excludes both witnesses.
+"$work/cur/fuzz" -pinned -ld full -only np1 -expect ok_some
+"$work/cur/fuzz" -pinned -ld full -only ic1 -expect excluded_hco_fsw
+# The image-lacks form, which holds at ol2's call, is too weak as a premise: it admits oa.
+"$work/cur/fuzz" -pinned -calls -ld il -only ol2 -expect ld_held
+"$work/cur/fuzz" -pinned -ld il -only oa -expect INCOMPLETE
+# Option (ii): the full ld at every call, and the HkD re-choice only in the bind leaves'
+# conclusion.  -steps fails if no extension of a re-chosen leaf witness meets the full ld
+# at the leaf's images; -preserve checks the full ld at the calls after a cut.
+"$work/cur/fuzz" -pinned -calls -ld full -only ol2 -expect no_witness
+"$work/cur/fuzz" -steppinned hkd -ld full -only hkd2 -expect hkd_broken_ld
+"$work/cur/fuzz" -olgen -budget 20000 -ld full -fieldclass -seed 1 -n 300 -q
+"$work/cur/fuzz" -olgen -budget 20000 -preserve -loopcut -fieldclass -ld full -seed 1 -n 300
+"$work/cur/fuzz" -olgen -budget 20000 -steps -loopcut -fieldclass -ld full -seed 1 -n 300

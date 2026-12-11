@@ -219,9 +219,11 @@ let typ_u nl = Typ_Int :: Typ_Bool :: List.map (fun r -> Typ_Record r) (rows_u n
 (* ---------------- HeadClashOnly filter ---------------- *)
 
 (* A ground unifier is HCO-clean when every pair of entries that line up (same label,
-   same position in the label's list on the two sides, recursively through present
-   fields) and are both absent has teq-equal fields or a scalar head clash.  Pairs the
-   calculus drops are not exempt, so the filter is conservative. *)
+   same position in the label's list on the two sides) and of which one is absent has
+   teq-equal fields or a scalar head clash.  Lining up is gsim's congruence: it reaches
+   the entries nested in the fields of every pair that lines up, at any depth, whatever
+   the outer presences, so the walk enters absent fields too (stage 7.8dh; np1, ic1).
+   Pairs the calculus drops are not exempt, so the filter is conservative. *)
 let scalar_head = function
   | Typ_Int -> Some 0 | Typ_Float -> Some 1 | Typ_Bool -> Some 2 | Typ_Unit -> Some 3
   | Typ_String -> Some 4 | _ -> None
@@ -249,9 +251,9 @@ let rec hco a b = match a, b with
   | _ -> true
 and hco_pairs xs ys = match xs, ys with
   | `P a :: xs', `P b :: ys' -> hco a b && hco_pairs xs' ys'
-  | `A a :: xs', `A b :: ys' ->
-    (canon false (nfT d_any a) = canon false (nfT d_any b) || head_clash a b) && hco_pairs xs' ys'
-  | _ :: xs', _ :: ys' -> hco_pairs xs' ys'
+  | (`A a | `P a) :: xs', (`A b | `P b) :: ys' ->
+    (canon false (nfT d_any a) = canon false (nfT d_any b) || head_clash a b)
+    && hco a b && hco_pairs xs' ys'
   | _ -> true
 
 (* ---------------- search ---------------- *)
@@ -430,8 +432,11 @@ let cutloops_ok cuts a =
    skips an entry whose presence is a variable occurring only in fields of entries read
    absent, the atoms a re-choice may change (stage 7.8dd).  That set is fixed at the
    top-level input and its witness ([oa_fixed]) and kept at W's internal calls, where a
-   field call can bring such a field to the top. *)
-type ldmode = Full | Tail | Chain | Split_tail | Split_chain | Live | Live_b | Full_oa
+   field call can bring such a field to the top.  Il is the image-lacks form at every call
+   (stage 7.8dh): Split_chain that enters the fields of entries read absent, so an entry
+   whose presence is a variable read absent needs D's lack or the witness's image of its
+   rest to lack its label, and a literal Bool entry needs D's lack. *)
+type ldmode = Full | Tail | Chain | Split_tail | Split_chain | Live | Live_b | Full_oa | Il
 let ld_mode = ref Full
 let oa_fixed : int list option ref = ref None
 (* -oa_all: take every presence atom as skipped, so full_oa reads BoolLacks alone (stage 7.8de).
@@ -486,8 +491,9 @@ let rec ld_ok_at d (t1, t2) a =
         | Split_tail -> if pp = Typ_Bool then rlacksD d l r else spine_bool l r && image_lacks l r
         | Split_chain -> if pp = Typ_Bool then rlacksD d l r else image_lacks l r
         | Live | Live_b -> rlacksD d l r
-        | Full_oa -> dead_only pp || rlacksD d l r) in
-      here && (if abs && !ld_mode <> Full && !ld_mode <> Full_oa then true else gt t) && gr r
+        | Full_oa -> dead_only pp || rlacksD d l r
+        | Il -> rlacksD d l r || (pp <> Typ_Bool && image_lacks l r)) in
+      here && (if abs && !ld_mode <> Full && !ld_mode <> Full_oa && !ld_mode <> Il then true else gt t) && gr r
     | _ -> true
   and gb = function
     | Typ_Arrow (x, y) -> gb x && gb y
@@ -644,7 +650,7 @@ let rec snb = function
 (* SpineNoBool of the second row is a top-level premise beside the full ld and the forms
    that keep its spine condition. *)
 let in_fragment p =
-  (match !ld_mode with Full | Live | Live_b | Full_oa -> false | _ -> true)
+  (match !ld_mode with Full | Live | Live_b | Full_oa | Il -> false | _ -> true)
   || (match p.kind with KR (_, r2) -> snb r2 | KT _ -> true)
 
 let classify p =
@@ -978,7 +984,7 @@ let show_result p =
 
 (* ---------------- preservation at W's internal calls ---------------- *)
 
-let modes = [ ("full", Full); ("tail", Tail); ("chain", Chain); ("split_tail", Split_tail); ("split_chain", Split_chain); ("live", Live); ("live_b", Live_b); ("full_oa", Full_oa) ]
+let modes = [ ("full", Full); ("tail", Tail); ("chain", Chain); ("split_tail", Split_tail); ("split_chain", Split_chain); ("live", Live); ("live_b", Live_b); ("full_oa", Full_oa); ("il", Il) ]
 
 let prem_name () = fst (List.find (fun (_, m) -> m = !prem) modes)
 
@@ -1537,9 +1543,50 @@ let leaf_cuts d t1 t2 isr n0 =
        let (ps, _, _) = vars_t (vars_t ([], [], []) t1) t2 in
        Some (v, List.filter (fun c -> s.sT c = Typ_Bool) (uniq ps)))
 
+(* Options (ii) and (iii) of stage 7.8db (stage 7.8dh).  Both keep the full ld as the
+   premise of every call and ask nothing of the re-chosen witness at the leaf's input; what
+   they ask is the leaf's conclusion: PkgE's ldT D' S2 of the images of the call's atoms,
+   at an extension S2 that factors the witness through W's answer.  (ii) factors the
+   re-choice w' (the cuts read Bool) at every atom; (iii), form (B), lets PkgF skip the
+   atoms that sit only below entries w reads absent, so S2 need not factor those.  The
+   result: [`Held], [`Broken] (no such S2 meets the full ld at d') or [`Unknown]. *)
+let img_ld_at nl d (t1, t2) isr n0 w ~skip =
+  match rerun d t1 t2 isr n0 with
+  | None -> `Unknown
+  | Some ((s, d'), _) ->
+    let (ps, ts, rs) = vars_t (vars_t ([], [], []) t1) t2 in
+    let olds = uniq (ps @ ts) and rows = uniq rs in
+    let g = mk_sub w in
+    let keep x = not (List.mem x skip) in
+    let pairs =
+      List.filter_map (fun x -> if keep x then Some (s.sT x, apT g (Typ_Var x)) else None) olds
+      @ List.filter_map (fun r -> if keep r then Some (Typ_Record (s.sR r), Typ_Record (apR g (Row_Var r))) else None) rows in
+    let imgs = List.map s.sT olds @ List.map (fun r -> Typ_Record (s.sR r)) rows in
+    let (ips, its, irs) = List.fold_left vars_t ([], [], []) imgs in
+    let ips = uniq ips and its = uniq its and irs = uniq irs in
+    let both = List.filter (fun a -> List.mem a its) ips in
+    let ips = List.filter (fun a -> not (List.mem a both)) ips in
+    let its = List.filter (fun a -> not (List.mem a both)) its in
+    let ru = rows_u nl and tu = typ_u nl in
+    let rd a = List.filter (row_lacks_ground (List.filter (d'.drk a).rk_lacks (List.init nl (fun i -> i)))) ru in
+    let doms = List.map (fun a -> VT (a, [ Typ_Unit; Typ_Bool ])) ips @ List.map (fun a -> VR (a, rd a)) irs
+               @ List.map (fun a -> VT (a, Typ_Unit :: tu)) both @ List.map (fun a -> VT (a, tu)) its in
+    let saved = !ld_mode in
+    ld_mode := Full;
+    let found = ref false in
+    let ld_imgs s2 = List.for_all (fun t -> ld_ok_at d' (t, Typ_Int) s2) imgs in
+    let r = search ~strict:false ~budget:!call_budget ~d:d_any ~pairs ~doms
+        ~on_found:(fun s2 -> if ld_imgs s2 then (found := true; true) else false) in
+    ld_mode := saved;
+    if !found then `Held else match r with `Budget -> `Unknown | _ -> `Broken
+
+let img_n = ref 0 and img_br = [| ref 0; ref 0 |] and img_unk = [| ref 0; ref 0 |]
+let img_shown = ref 0
+
 (* [`Held] when every cut is read Bool or sits only below entries read absent at every
-   witness, [`Rechosen] when also some witness reads a cut present, [`Broken] otherwise. *)
-let hkd_at nl d (t1, t2) v cuts top =
+   witness, [`Rechosen] when also some witness reads a cut present, [`Broken] otherwise.
+   With [leaf], each re-chosen witness also gets the image check of (ii) and (iii). *)
+let hkd_at ?leaf nl d (t1, t2) v cuts top =
   if not (field_class_ok d [ t1; t2 ]) then `None else
   let pre w = List.for_all (fun c -> pres_val w (Typ_Var c) = Typ_Bool) (loop_cuts w d v t1 t2) in
   match call_witnesses ~free_pres:true nl d (t1, t2) top pre 8 with
@@ -1558,6 +1605,22 @@ let hkd_at nl d (t1, t2) v cuts top =
         let w' = { w with ta = List.map (fun c -> (c, Typ_Bool)) cuts
                                @ List.filter (fun (a, _) -> not (List.mem a cuts)) w.ta } in
         let g = mk_sub w' in
+        (match leaf with
+         | None -> ()
+         | Some (isr, n0) ->
+           incr img_n;
+           let below = oa_of (t1, t2) w in
+           List.iteri (fun i (tgt, skip) ->
+             match img_ld_at nl d (t1, t2) isr n0 tgt ~skip with
+             | `Held -> ()
+             | `Unknown -> incr img_unk.(i)
+             | `Broken ->
+               incr img_br.(i);
+               if !img_shown < 4 then begin
+                 incr img_shown;
+                 Printf.printf "[%s: no extension meets ld at the leaf's images] call: %s  ~  %s\n      witness: %s\n"
+                   (if i = 0 then "(ii)" else "(iii)") (pt t1) (pt t2) (show_asg w)
+               end) [ (w', []); (w, below) ]);
         if not (ld_ok_at d (t1, t2) w') then `Broken_ld
         else if canon_at false d (apT g t1) <> canon_at false d (apT g t2) then `Broken_eq
         else `Rechosen in
@@ -1613,7 +1676,7 @@ let steps_run n =
              (match leaf_cuts d a b isr n0 with
               | Some (v, (_ :: _ as cuts)) ->
                 let i = if isr then 0 else 1 in
-                (match hkd_at nl d (a, b) v cuts top with
+                (match hkd_at ~leaf:(isr, n0) nl d (a, b) v cuts top with
                  | `None -> ()
                  | `Held -> incr hkd_n.(i)
                  | `Rechosen -> incr hkd_n.(i); incr hkd_re.(i)
@@ -1662,9 +1725,11 @@ let steps_run n =
   Array.iteri (fun i what ->
     Printf.printf "  HkD's cuts at %s leaves that cut and have a witness: %d, a cut only below absent entries and read present: %d (the re-choice breaks the premise ld: %d), broken: %d\n"
       what !(hkd_n.(i)) !(hkd_re.(i)) !(hkd_ld.(i)) !(hkd_br.(i))) [| "row"; "type" |];
+  Printf.printf "  re-chosen leaf witnesses: %d; no extension meets the full ld at the leaf's images: (ii) %d, (iii) %d (budget: %d, %d)\n"
+    !img_n !(img_br.(0)) !(img_br.(1)) !(img_unk.(0)) !(img_unk.(1));
   !tops > 0 && !fc_br = 0 && !sa_br = 0 && !sp_br = 0 && !fs_live = 0 && !fs_neither = 0
   && !(hkd_br.(0)) = 0 && !(hkd_br.(1)) = 0
-  && (!prem = Full || (!(hkd_ld.(0)) = 0 && !(hkd_ld.(1)) = 0))
+  && (if !prem = Full then !(img_br.(0)) = 0 else !(hkd_ld.(0)) = 0 && !(hkd_ld.(1)) = 0)
 
 (* Pinned verdicts for -steps: [fcstep_held] or [fcstep_broken] over every internal call; for a
    top-level variable leaf, [hk_held] or [hk_fails], with [_cut_unit] when a witness meeting ld
@@ -1695,7 +1760,8 @@ let rv_verdict p =
 
 (* Pinned verdict for HkD's cuts over every leaf of W's run: [hkd_held], [hkd_rechosen]
    (some witness reads a cut present, and it sits only below entries read absent) or
-   [hkd_broken]. *)
+   [hkd_broken], with the suffix [_images_broken] when option (ii)'s image check fails at a
+   re-chosen leaf. *)
 let () = set_loop_filter := fun p ->
   let leaves = List.filter_map (fun (d, a, b, isr, n0) ->
     match leaf_cuts d a b isr n0 with Some (v, _) -> Some (d, v, a, b) | None -> None) (log_calls_n p) in
@@ -1708,16 +1774,19 @@ let hkd_verdict p =
   | `Yes top ->
     oa_fixed := Some (oa_of (sides p) top);
     let nl = nl_of p in
-    List.fold_left (fun acc (d, a, b, isr, n0) ->
+    img_br.(0) := 0;
+    let v = List.fold_left (fun acc (d, a, b, isr, n0) ->
       match leaf_cuts d a b isr n0 with
       | Some (v, (_ :: _ as cuts)) ->
-        (match acc, hkd_at nl d (a, b) v cuts top with
+        (match acc, hkd_at ~leaf:(isr, n0) nl d (a, b) v cuts top with
          | "hkd_broken", _ | _, `Broken -> "hkd_broken"
          | "hkd_broken_ld", _ | _, `Broken_ld -> "hkd_broken_ld"
          | "hkd_broken_eq", _ | _, `Broken_eq -> "hkd_broken_eq"
          | "hkd_rechosen", _ | _, `Rechosen -> "hkd_rechosen"
          | _ -> "hkd_held")
-      | _ -> acc) "hkd_held" (log_calls_n p)
+      | _ -> acc) "hkd_held" (log_calls_n p) in
+    (* option (ii)'s image check at the re-chosen leaves *)
+    if !(img_br.(0)) > 0 then v ^ "_images_broken" else v
   | _ -> "no_witness"
 
 let step_pinned () =
@@ -1767,7 +1836,7 @@ let () =
       ("-q", Arg.Set quiet, "only the summary");
       ("-ld", Arg.String (fun m -> ld_mode := (match List.assoc_opt m modes with
                                                 | Some f -> f
-                                                | None -> failwith "ld: full|tail|chain|split_tail|split_chain|live|live_b|full_oa");
+                                                | None -> failwith "ld: full|tail|chain|split_tail|split_chain|live|live_b|full_oa|il");
                                      prem := !ld_mode), "ld form taken as premise");
       ("-preserve", Arg.Unit (fun () -> mode := "preserve"), "check which ld forms hold at W's internal calls");
       ("-presnest", Arg.Unit (fun () -> mode := "presnest"), "check FsPresOut at W's internal calls (stage 7.8cl)");
