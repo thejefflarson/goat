@@ -781,7 +781,7 @@ dependencies = [
  "goat_board",
  "goat_wasm",
  "wasm-encoder",
- "wasmparser 0.263.0",
+ "wasmparser 0.264.0",
 ]
 
 [[package]]
@@ -791,7 +791,7 @@ dependencies = [
  "goat_checker",
  "goat_mir",
  "wasm-encoder",
- "wasmparser 0.263.0",
+ "wasmparser 0.264.0",
  "wasmprinter 0.264.0",
 ]
 
@@ -1702,8 +1702,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
 dependencies = [
  "bitflags",
+ "hashbrown 0.17.1",
  "indexmap",
  "semver",
+ "serde",
 ]
 
 [[package]]
