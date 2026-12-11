@@ -27,17 +27,6 @@ Open Scope list_scope.
 
 (* ---- the types a signature names ---- *)
 
-(* A base boundary type, or a foreign type the program declares in [ft]. *)
-Definition named_boundary (ft : list string) (T : typ) : Prop :=
-  base_boundary T \/
-  exists n, T = typ_Grp (host_group n) typ_Unit /\ boundary_typ n = None /\ In n ft.
-
-Inductive named_host_ty (ft : list string) : typ -> Prop :=
-  | nht_last : forall P R, named_boundary ft P -> named_boundary ft R ->
-      named_host_ty ft (typ_Arrow P R)
-  | nht_more : forall P R, named_boundary ft P -> named_host_ty ft R ->
-      named_host_ty ft (typ_Arrow P R).
-
 Lemma base_named_boundary : forall ft T, base_boundary T -> named_boundary ft T.
 Proof. intros ft T H. left. exact H. Qed.
 

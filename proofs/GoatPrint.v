@@ -316,18 +316,38 @@ Definition host_type_decl (x : string) : tree :=
 Definition host_type_decl_semi (x : string) : tree :=
   Node R_declaration [ident x; sym "="; foreign_type_tree; sym ";"].
 
+(* A base boundary type, or a foreign type the program declares in [ft]. *)
+Definition named_boundary (ft : list string) (T : typ) : Prop :=
+  base_boundary T \/
+  exists n, T = typ_Grp (host_group n) typ_Unit /\ boundary_typ n = None /\ In n ft.
+
+Inductive named_host_ty (ft : list string) : typ -> Prop :=
+  | nht_last : forall P R, named_boundary ft P -> named_boundary ft R ->
+      named_host_ty ft (typ_Arrow P R)
+  | nht_more : forall P R, named_boundary ft P -> named_host_ty ft R ->
+      named_host_ty ft (typ_Arrow P R).
+
 (* The host signature at a binding depth: a binding at depth [P] whose value is
    the free variable [y] is the foreign declaration of the type [T] when the
-   oracle says [host_at P = Some (y, T)]. The default oracle names none, which
-   is the closed fragment. *)
+   oracle says [host_at P = Some (y, T)], and a binding of the unit value is the
+   declaration of the foreign type [nm P] when [host_types P] holds. A
+   signature names the base types and the foreign types in [host_ft], the types
+   [host_types] declares, wherever it declares them. The default oracle names
+   none, which is the closed fragment. *)
 Class HostSig : Type := {
   host_at : nat -> option (termvar * typ);
-  host_at_ty : forall P y T, host_at P = Some (y, T) -> base_host_ty T
+  host_types : nat -> bool;
+  host_ft : list string;
+  host_at_ty : forall P y T, host_at P = Some (y, T) -> named_host_ty host_ft T;
+  host_types_ft : forall P, host_types P = true -> In (nm P) host_ft
 }.
 
 #[export] Instance no_host : HostSig := {
   host_at := fun _ => None;
-  host_at_ty := fun P y T H => ltac:(discriminate H)
+  host_types := fun _ => false;
+  host_ft := [];
+  host_at_ty := fun P y T H => ltac:(discriminate H);
+  host_types_ft := fun P H => ltac:(discriminate H)
 }.
 
 Definition decl_named (x : string) (v : list tree) : tree :=
@@ -375,6 +395,8 @@ Definition let_tree (P : nat) (v : exp) (bv : list tree) : tree :=
       | Some (_, T) => host_decl_semi (nm P) T
       | None => decl_tree P (as_value v bv)
       end
+  | e_unit =>
+      if host_types P then host_type_decl_semi (nm P) else decl_tree P (as_value v bv)
   | _ => decl_tree P (as_value v bv)
   end.
 
@@ -653,6 +675,7 @@ Fixpoint scoped (G : Grp) (n : nat) (e : exp) {struct e} : Prop :=
   | e_let v b =>
       match v with
       | e_fvar_f y => exists T, host_at n = Some (y, T)
+      | e_unit => host_types n = true
       | _ => scoped G n v
       end /\ scoped G (S n) b /\ (NonRec b \/ LateGroup b)
   | e_rec fs => scoped_fields G n fs
@@ -699,6 +722,7 @@ with scoped_arms (G : Grp) (n : nat) (w : gdecl) (ars : arms) {struct ars} : Pro
 Definition let_val_scoped (G : Grp) (n : nat) (v : exp) : Prop :=
   match v with
   | e_fvar_f y => exists T, host_at n = Some (y, T)
+  | e_unit => host_types n = true
   | _ => scoped G n v
   end.
 
@@ -708,9 +732,12 @@ Proof.
   left. eexists. reflexivity.
 Qed.
 
-Lemma let_val_plain : forall G n a, (forall y, a <> e_fvar_f y) -> let_val_scoped G n a -> scoped G n a.
+Lemma let_val_plain : forall G n a, (forall y, a <> e_fvar_f y) ->
+  (a = e_unit -> host_types n = false) -> let_val_scoped G n a -> scoped G n a.
 Proof.
-  intros G n a Hn H. destruct a; try exact H. exfalso. exact (Hn _ eq_refl).
+  intros G n a Hn Hu H. destruct a; try exact H.
+  - exfalso. exact (Hn _ eq_refl).
+  - exfalso. cbn in H. rewrite (Hu eq_refl) in H. discriminate H.
 Qed.
 
 Lemma let_val_host : forall G n y, let_val_scoped G n (e_fvar_f y) -> exists T, host_at n = Some (y, T).
@@ -720,12 +747,42 @@ Lemma let_tree_decl : forall P v bv, exists cs, let_tree P v bv = Node R_declara
 Proof.
   intros P v bv. unfold let_tree, decl_tree, decl_named, host_decl_semi.
   destruct v; try (eexists; reflexivity).
-  destruct (host_at P) as [[? ?] |]; eexists; reflexivity.
+  - destruct (host_at P) as [[? ?] |]; eexists; reflexivity.
+  - destruct (host_types P); eexists; reflexivity.
+Qed.
+
+Lemma nm_not_boundary : forall P, boundary_typ (nm P) = None.
+Proof. intros P. reflexivity. Qed.
+
+(* How a binding at depth [P] is written: a host function, a foreign type
+   declaration, or an ordinary value. *)
+Inductive LetKind (P : nat) (v : exp) : Prop :=
+  | LK_fun : forall y, v = e_fvar_f y -> LetKind P v
+  | LK_type : v = e_unit -> host_types P = true -> LetKind P v
+  | LK_plain : (forall y, v <> e_fvar_f y) -> (v = e_unit -> host_types P = false) ->
+      LetKind P v.
+
+Lemma let_kind : forall P v, LetKind P v.
+Proof.
+  intros P v. destruct (fvarf_or_not v) as [[y Hy] | Hnf]; [ exact (LK_fun P v y Hy) | ].
+  destruct v; try (apply LK_plain; [ exact Hnf | intros H; discriminate H ]).
+  destruct (host_types P) eqn:Ht.
+  - exact (LK_type P _ eq_refl Ht).
+  - apply LK_plain; [ exact Hnf | intros _; exact Ht ].
 Qed.
 
 Lemma let_tree_plain : forall P v bv, (forall y, v <> e_fvar_f y) ->
+  (v = e_unit -> host_types P = false) ->
   let_tree P v bv = decl_tree P (as_value v bv).
-Proof. intros P v bv H. destruct v; try reflexivity. exfalso. exact (H _ eq_refl). Qed.
+Proof.
+  intros P v bv H Hu. destruct v; try reflexivity.
+  - exfalso. exact (H _ eq_refl).
+  - cbn [let_tree]. rewrite (Hu eq_refl). reflexivity.
+Qed.
+
+Lemma let_tree_type : forall P bv, host_types P = true ->
+  let_tree P e_unit bv = host_type_decl_semi (nm P).
+Proof. intros P bv H. cbn [let_tree]. rewrite H. reflexivity. Qed.
 
 Lemma let_tree_host : forall P y T bv, host_at P = Some (y, T) ->
   let_tree P (e_fvar_f y) bv = host_decl_semi (nm P) T.

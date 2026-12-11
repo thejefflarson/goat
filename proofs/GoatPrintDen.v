@@ -408,9 +408,10 @@ Qed.
 
 Lemma let_not_fn : forall G P v, is_fn_decl (let_tree P v (block G P v)) = false.
 Proof.
-  intros G P v. destruct (fvarf_or_not v) as [[y ->] | Hnf].
+  intros G P v. destruct (let_kind P v) as [y -> | -> Hty | Hnf Hu].
   - unfold let_tree. destruct (host_at P) as [[? ?] |]; [ reflexivity | exact (value_not_fn G P _) ].
-  - rewrite (let_tree_plain P v _ Hnf). exact (value_not_fn G P v).
+  - rewrite (let_tree_type P _ Hty). reflexivity.
+  - rewrite (let_tree_plain P v _ Hnf Hu). exact (value_not_fn G P v).
 Qed.
 
 (* A printed block that is not a group does not open with a function
@@ -679,7 +680,8 @@ Qed.
 
 (* ---- the main lemma ---- *)
 
-Lemma print_den : forall var_of tbl, names_distinct var_of -> forall D, TableOf D ->
+Lemma print_den : forall var_of tbl, names_distinct var_of -> incl host_ft ftys ->
+  forall D, TableOf D ->
   (forall e, PD var_of tbl D e) /\
   (forall fs,
      (forall G P, GOK G P -> scoped_fields G P fs -> tags_in_fields D fs ->
@@ -696,7 +698,7 @@ Lemma print_den : forall var_of tbl, names_distinct var_of -> forall D, TableOf 
      (forall tg b rest, ars = arms_cons tg b rest ->
         Den_arm var_of tbl (arm_node G P w tg b) w tg (inst_rec var_of G 1 P b))).
 Proof.
-  intros var_of tbl Hdist D HD.
+  intros var_of tbl Hdist Hft D HD.
   apply exp_fields_mutind_chain; unfold PD.
   - (* bound index *)
     intros i G P HG Hs Ht Hl.
@@ -779,16 +781,19 @@ Proof.
     destruct (IHb G (S P) (gok_S G P HG) Hb Htb (labelsok_app_r _ _ _ Hl))
       as [_ [Hbb [_ [_ Hlb]]]].
     assert (Hdecl : Den_decl var_of tbl (let_tree P v (block G P v)) (nm P) (inst var_of G P v)).
-    { destruct (fvarf_or_not v) as [[y ->] | Hnf].
+    { destruct (let_kind P v) as [y -> | -> Hty | Hnf Hu].
       - destruct (let_val_host G P y Hv) as (T & Hh).
         rewrite (let_tree_host P y T _ Hh).
-        destruct (foreign_den tbl [] T (incl_nil_l _) (base_named_host_ty [] _ (host_at_ty _ _ _ Hh))) as (fc & Hf & Hfc).
+        destruct (foreign_den tbl host_ft T Hft (host_at_ty _ _ _ Hh)) as (fc & Hf & Hfc).
         destruct Hdist as (_ & _ & _ & Hhost).
         destruct (Hhost P y T Hh) as (Hy & _).
         unfold host_decl_semi. rewrite Hf. cbn [inst inst_rec]. rewrite Hy.
         exact (DD_foreign_semi var_of tbl (nm P) fc T Hfc).
-      - rewrite (let_tree_plain P v _ Hnf).
-        destruct (IHv G P HG (let_val_plain G P v Hnf Hv) Htv (labelsok_app_l _ _ _ Hl))
+      - rewrite (let_tree_type P _ Hty). cbn [inst inst_rec].
+        unfold host_type_decl_semi, foreign_type_tree.
+        apply DD_foreign_type_semi; [ apply nm_not_boundary | exact (Hft _ (host_types_ft P Hty)) | apply DFy ].
+      - rewrite (let_tree_plain P v _ Hnf Hu).
+        destruct (IHv G P HG (let_val_plain G P v Hnf Hu Hv) Htv (labelsok_app_l _ _ _ Hl))
           as [Hev [_ [Hmv _]]].
         assert (Hval : Den_math var_of tbl (as_value v (block G P v)) (inst var_of G P v)).
         { destruct v; cbn [as_value];

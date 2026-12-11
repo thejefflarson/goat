@@ -285,14 +285,17 @@ Proof.
     destruct (IHb G (S n) Hb) as [Hfin [Hch Hstar]].
     split; [ exact Hfin | split; [ exact Hch | ] ].
     intros r Hr. cbn [decls fin]. rewrite flats_cons, <- app_assoc.
-    destruct (fvarf_or_not v) as [[y ->] | Hnf].
+    destruct (let_kind n v) as [y -> | -> Hty | Hnf Hu].
     + destruct (let_val_host G n y Hv) as (T & Hh). rewrite (let_tree_host n y T _ Hh).
       eapply peg_star_cons;
-        [ apply (decl_foreign_semi_parse []); exact (base_named_host_ty [] _ (host_at_ty _ _ _ Hh))
+        [ apply (decl_foreign_semi_parse host_ft); exact (host_at_ty _ _ _ Hh)
         | exact (Hstar r Hr) | reflexivity ].
-    + rewrite (let_tree_plain n v _ Hnf).
+    + rewrite (let_tree_type n _ Hty).
       eapply peg_star_cons;
-        [ apply decl_parses; exact (value_fin _ _ _ (IHv G n (let_val_plain G n v Hnf Hv)))
+        [ apply decl_type_semi_parse | exact (Hstar r Hr) | reflexivity ].
+    + rewrite (let_tree_plain n v _ Hnf Hu).
+      eapply peg_star_cons;
+        [ apply decl_parses; exact (value_fin _ _ _ (IHv G n (let_val_plain G n v Hnf Hu Hv)))
         | exact (Hstar r Hr) | reflexivity ].
   - (* recursive group *)
     intros fs [IHfs IHgrp] b IHb G n [Hlen [Hgrp [Hb Hnr]]].
