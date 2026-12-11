@@ -838,8 +838,15 @@ name resolution the totality theorem assumes, as it does for a tag; a foreign ty
 named like a boundary type is `Reject` (`Rj_type_name`, `decl_type_ok`).
 `type_declarations` reads the table off a whole program, at any depth, so a
 signature may name a type the table lists wherever the type is declared; the
-checker is stricter (declared before, in scope), and a use of a type's name as a
-value is a checker diagnostic the proofs do not classify.
+checker is stricter (declared before, in scope). A use of a type's name as a
+value is `Reject` (`Rj_value_use`): `ValueUse ts t` says `t` holds an operand
+name that the nearest binding declares as a foreign type, where a block's
+bindings scope over the siblings after them (`after`) and a function's
+parameters, a destructuring's pattern, a match arm's labels and a loop variable
+shadow the name inside the whole construct (`binders`), so a use in such a
+construct's own value is unflagged. `a_type_used_as_a_value_is_rejected`,
+`a_parameter_shadows_the_type` and `a_rebinding_shadows_the_type` in
+`GoatForeignExample.v` work it.
 `GoatPrintForeign.v` prints an entry as a declaration and `print_foreign_roundtrip`
 shows it parses back and denotes the entry, over base types and declared foreign
 types; `print_foreign_type_roundtrip` does the same for a type declaration.
