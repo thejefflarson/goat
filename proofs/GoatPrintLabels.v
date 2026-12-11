@@ -116,6 +116,11 @@ Proof.
   exact (occs_params Qs).
 Qed.
 
+Lemma occs_host_type_decl : forall x, label_occurrences (host_type_decl_semi x) = [].
+Proof.
+  intros x. unfold host_type_decl_semi, foreign_type_tree, string_name_tree. occ_simp. reflexivity.
+Qed.
+
 Lemma occs_block :
   (forall e G P, occs (block G P e) = List.map lname (lbls G P e)) /\
   (forall fs, (forall G P, occs (field_trees G P fs) = List.map lname (lbls_fields G P fs)
@@ -145,11 +150,13 @@ Proof.
     + unfold call_unit_tree. occ_simp. cbn [lbls List.map]. rewrite ?List.app_nil_r. reflexivity.
     + unfold call_tree. occ_simp. rewrite IHa. reflexivity.
   - intros v IHv b IHb G P. cbn [block lbls].
-    destruct (fvarf_or_not v) as [[y ->] | Hnf].
+    destruct (let_kind P v) as [y -> | -> Hty | Hnf Hu].
     + unfold let_tree. destruct (host_at P) as [[? T] |].
       * rewrite occs_cons, occs_host_decl, List.map_app, IHb. reflexivity.
       * unfold decl_tree, decl_named. rewrite List.map_app. occ_simp. rewrite IHb. reflexivity.
-    + rewrite (let_tree_plain P v _ Hnf). unfold decl_tree, decl_named.
+    + rewrite (let_tree_type P _ Hty), occs_cons, occs_host_type_decl, List.map_app, IHb.
+      reflexivity.
+    + rewrite (let_tree_plain P v _ Hnf Hu). unfold decl_tree, decl_named.
       rewrite List.map_app. occ_simp.
       rewrite IHb.
       destruct v; cbn [as_value]; first

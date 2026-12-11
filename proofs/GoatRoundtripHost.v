@@ -95,9 +95,6 @@ Fixpoint hwrap (var_of : string -> termvar) (P : nat) (Ts : list typ) (e : exp) 
   | T :: Ts => e_let (hval var_of P T) (hwrap var_of (S P) Ts e)
   end.
 
-Lemma nm_not_boundary : forall P, boundary_typ (nm P) = None.
-Proof. intros P. reflexivity. Qed.
-
 Lemma inst_rec_hval : forall var_of G k D P T,
   inst_rec var_of G k D (hval var_of P T) = hval var_of P T.
 Proof. intros. unfold hval. destruct (is_type_item T); reflexivity. Qed.
@@ -386,7 +383,7 @@ Proof.
     - intros d i. exact (@clean_gm _ CL0 d i). }
   assert (HT : @TableOf (mk_tables (tab D) (tynames 0 Ts)) D)
     by (intros w tg Hin Htg; exact (lookup_cn D w tg Hwft Hin Htg)).
-  pose proof (proj1 (@print_den (mk_tables (tab D) (tynames 0 Ts)) CL no_host var_of (labels t) Hdistinct D HT)
+  pose proof (proj1 (@print_den (mk_tables (tab D) (tynames 0 Ts)) CL no_host var_of (labels t) Hdistinct (incl_nil_l _) D HT)
                 e [] (length Ts) (fun L m H => ltac:(discriminate H)) Hscoped Htags Hlabels)
     as Hbase.
   assert (Hexpr : @Den (mk_tables (tab D) (tynames 0 Ts)) var_of (labels t) (Node R_expr (host_block Ts e))
@@ -499,9 +496,13 @@ Definition host_sig_at (var_of : string -> termvar) (P0 : nat) : HostSig :=
   {| host_at := fun P =>
        if Nat.eqb P P0
        then Some (var_of (host_name (nm P)), typ_Arrow typ_Float typ_Unit) else None;
+     host_types := fun _ => false;
+     host_ft := [];
      host_at_ty := fun P y T H =>
        ltac:(cbv beta in H; destruct (Nat.eqb P P0);
-             [ injection H as _ HT; subst T; apply bht_last; exact I | discriminate H ]) |}.
+             [ injection H as _ HT; subst T; apply base_named_host_ty; apply bht_last; exact I
+             | discriminate H ]);
+     host_types_ft := fun P H => ltac:(discriminate H) |}.
 
 (* x = 1; f = foreign "m" "n" (Number) -> Unit; f(x) *)
 Definition between (var_of : string -> termvar) : exp :=
@@ -552,6 +553,63 @@ Proof.
   assert (Ht : tags_in [] (inside var_of)) by (unfold inside; cbn; tauto).
   assert (Hi : Interned (inside var_of)) by (intros m Hm; destruct Hm).
   destruct (@print_parse_roundtrip (host_sig_at var_of 1) var_of [] (inside var_of) Hd
+              (conj (Forall_nil _) (NoDup_nil _)) Ht (or_introl eq_refl) Hs Hi)
+    as (t & H1 & H2 & _).
+  exists t. split; assumption.
+Qed.
+
+(* ---- a foreign type declared at a binding, and a function that names it ---- *)
+
+Definition type_group (P0 : nat) : typ := typ_Grp (host_group (nm P0)) typ_Unit.
+
+(* The oracle that declares the foreign type `nm P0` at depth [P0] and, at the
+   next depth, a function from that type to itself. *)
+Definition host_sig_img (var_of : string -> termvar) (P0 : nat) : HostSig :=
+  {| host_at := fun P =>
+       if Nat.eqb P (S P0)
+       then Some (var_of (host_name (nm P)), typ_Arrow (type_group P0) (type_group P0))
+       else None;
+     host_types := fun P => Nat.eqb P P0;
+     host_ft := [nm P0];
+     host_at_ty := fun P y T H =>
+       ltac:(cbv beta in H; destruct (Nat.eqb P (S P0));
+             [ injection H as _ HT; subst T; apply nht_last;
+               (right; exists (nm P0); split; [ reflexivity | split; [ apply nm_not_boundary | left; reflexivity ] ])
+             | discriminate H ]);
+     host_types_ft := fun P H =>
+       ltac:(cbv beta in H; apply Nat.eqb_eq in H; subst P; left; reflexivity) |}.
+
+(* v0 = foreign type "m" "n"; v1 = foreign "m" "n" (v0) -> v0; v1 *)
+Definition image_head (var_of : string -> termvar) : exp :=
+  e_let e_unit (e_let (e_fvar_f (var_of (host_name (nm 1)))) (e_fvar_b 0)).
+
+Example image_head_text : forall var_of,
+  @print (host_sig_img var_of 0) [] (image_head var_of)
+  = [TName "v0"; TSym "="; TName "foreign"; TName "type"; TStr; TStr; TSym ";";
+     TName "v1"; TSym "="; TName "foreign"; TStr; TStr; TSym "("; TName "v0"; TSym ")";
+     TSym "->"; TName "v0"; TSym ";"; TName "v1"].
+Proof. intros var_of. vm_compute. reflexivity. Qed.
+
+(* program(a) do v1 = foreign type "m" "n"; v2 = foreign "m" "n" (v1) -> v1; v2(v1) done:
+   both declarations are inside a function body. *)
+Definition image_inside (var_of : string -> termvar) : exp :=
+  e_abs (e_let e_unit (e_let (e_fvar_f (var_of (host_name (nm 2))))
+                         (e_app (e_fvar_b 0) (e_fvar_b 1)))).
+
+Example image_inside_roundtrip : forall var_of,
+  @names_distinct (host_sig_img var_of 1) var_of ->
+  exists t,
+    peg (E_rule R_goat) (@print (host_sig_img var_of 1) [] (image_inside var_of)) (Ok [t] []) /\
+    Den_goat_with var_of [] [nm 1] t (image_inside var_of).
+Proof.
+  intros var_of Hd.
+  assert (Hs : @scoped (host_sig_img var_of 1) [] 0 (image_inside var_of)).
+  { unfold image_inside. cbn. right. repeat split;
+      try (exists (typ_Arrow (type_group 1) (type_group 1)); reflexivity);
+      first [ lia | exact I | (right; reflexivity) | (right; split; [ lia | reflexivity ]) | reflexivity ]. }
+  assert (Ht : tags_in [] (image_inside var_of)) by (unfold image_inside; cbn; tauto).
+  assert (Hi : Interned (image_inside var_of)) by (intros m Hm; destruct Hm).
+  destruct (@print_parse_roundtrip (host_sig_img var_of 1) var_of [] (image_inside var_of) Hd
               (conj (Forall_nil _) (NoDup_nil _)) Ht (or_introl eq_refl) Hs Hi)
     as (t & H1 & H2 & _).
   exists t. split; assumption.

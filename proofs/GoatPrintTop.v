@@ -28,9 +28,10 @@ Context {HS : HostSig}.
 Lemma let_tree_named : forall P v bv,
   exists cs, let_tree P v bv = Node R_declaration (ident (nm P) :: cs).
 Proof.
-  intros P v bv. unfold let_tree, decl_tree, decl_named, host_decl_semi.
+  intros P v bv. unfold let_tree, decl_tree, decl_named, host_decl_semi, host_type_decl_semi.
   destruct v; try (eexists; reflexivity).
-  destruct (host_at P) as [[? ?] |]; eexists; reflexivity.
+  - destruct (host_at P) as [[? ?] |]; eexists; reflexivity.
+  - destruct (host_types P); eexists; reflexivity.
 Qed.
 
 (* The program's first token starts neither a tag declaration nor anything
@@ -129,9 +130,10 @@ Proof.
     rewrite (IHb G k Hb). reflexivity.
   - intros a IHa b IHb G k (Ha & Hb & _). cbn [inst_rec].
     rewrite (IHb G (S k) Hb).
-    destruct (fvarf_or_not a) as [[y ->] | Hnf].
+    destruct (let_kind k a) as [y -> | -> Hty | Hnf Hu].
     + reflexivity.
-    + rewrite (IHa G k (let_val_plain G k a Hnf Ha)). reflexivity.
+    + reflexivity.
+    + rewrite (IHa G k (let_val_plain G k a Hnf Hu Ha)). reflexivity.
   - intros fs IHfs b IHb G k (Hlen & Hgrp & Hb & _). cbn [inst_rec].
     rewrite Nat.add_0_r.
     rewrite (IHfs _ (S k) (scoped_group_fields _ _ _ _ Hgrp)), (IHb _ (S k) Hb). reflexivity.

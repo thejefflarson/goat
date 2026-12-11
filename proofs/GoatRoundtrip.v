@@ -109,7 +109,7 @@ Theorem print_parse_roundtrip : forall `{HS : HostSig} var_of D e,
   Interned e ->
   exists t,
     peg (E_rule R_goat) (print D e) (Ok [t] []) /\
-    Den_goat_with var_of [] [] t e /\
+    Den_goat_with var_of [] host_ft t e /\
     declared_groups t = D.
 Proof.
   intros HS var_of D e Hdistinct Hwft Htags Hstart Hscoped Hinterned.
@@ -121,24 +121,28 @@ Proof.
     by exact (labels_print D e).
   assert (Hlabels : LabelsOK (labels t) (lbls [] 0 e))
     by (rewrite Htable; exact Hinterned).
-  pose proof (clean_tab D Hwf) as CL.
-  assert (HT : @TableOf (mk_tags (tab D)) D)
+  pose proof (clean_tab D Hwf) as CL0.
+  assert (CL : @CleanTags (mk_tables (tab D) host_ft)).
+  { constructor.
+    - intros d. exact (@clean_nm _ CL0 d).
+    - intros d i. exact (@clean_gm _ CL0 d i). }
+  assert (HT : @TableOf (mk_tables (tab D) host_ft) D)
     by (intros w tg Hin Htg; exact (lookup_cn D w tg Hwft Hin Htg)).
-  assert (Hexpr0 : @Den (mk_tags (tab D)) var_of (labels t)
+  assert (Hexpr0 : @Den (mk_tables (tab D) host_ft) var_of (labels t)
                      (Node R_expr (block [] 0 e)) (inst var_of [] 0 e))
-    by exact (proj1 (proj1 (@print_den (mk_tags (tab D)) CL HS var_of (labels t) Hdistinct D HT)
+    by exact (proj1 (proj1 (@print_den (mk_tables (tab D) host_ft) CL HS var_of (labels t) Hdistinct (fun y Hy => Hy) D HT)
                        e [] 0 (fun L m H => ltac:(discriminate H)) Hscoped Htags Hlabels)).
   assert (Hinst : inst var_of [] 0 e = e)
     by exact (proj1 (inst_closed var_of) e [] 0 Hscoped).
-  assert (Hexpr : @Den (mk_tags (tab D)) var_of (labels t) (Node R_expr (block [] 0 e)) e)
+  assert (Hexpr : @Den (mk_tables (tab D) host_ft) var_of (labels t) (Node R_expr (block [] 0 e)) e)
     by (rewrite <- Hinst at 2; exact Hexpr0).
-  assert (Hden : Den_goat_with var_of [] [] t e).
+  assert (Hden : Den_goat_with var_of [] host_ft t e).
   { exists (print_decls D), [Node R_expr (block [] 0 e)].
     split; [ reflexivity | split ].
     - unfold print_decls. apply Forall_forall. intros d Hd. apply List.in_map_iff in Hd.
       destruct Hd as (w & <- & _). exists (match tag_decl_tree w with Node _ c => c | _ => [] end).
       reflexivity.
-    - change (@Den_body (mk_tags (tab D)) var_of (labels t) [Node R_expr (block [] 0 e)] e).
+    - change (@Den_body (mk_tables (tab D) host_ft) var_of (labels t) [Node R_expr (block [] 0 e)] e).
       apply DBo_some. exact Hexpr. }
   exists t. split; [ exact Hparse | split; [ exact Hden | exact (declared_print D e Hwf) ] ].
 Qed.

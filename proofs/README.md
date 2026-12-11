@@ -1670,7 +1670,15 @@ declaration of the type `T`. `scoped` admits such a binding
 (`let_tree`), and `names_distinct` gains a clause that `y` is
 `var_of (host_name (nm P))` and no binder name. The foreign declaration may then
 stand anywhere a binding does, between bindings or inside a function body
-(`between_roundtrip`, `inside_roundtrip` in `GoatRoundtripHost.v`). The default
+(`between_roundtrip`, `inside_roundtrip` in `GoatRoundtripHost.v`).
+`host_types P = true` makes the binding of the unit value at depth `P` the
+declaration `v_P = foreign type "m" "n";` of the foreign type `nm P`
+(`let_tree`, `let_kind`; `scoped` admits the unit value there), and `host_ft`
+lists those types: `host_at_ty` says a signature the oracle gives is a
+`named_host_ty host_ft`, so a function may name a foreign type declared at
+any depth. `print_den` takes `incl host_ft ftys` and `print_parse_roundtrip`
+denotes under the table `host_ft`. `image_inside_roundtrip` declares a type and
+a function over it inside a function body. The default
 instance `no_host` names no declaration and is the closed fragment, so the
 closed theorem is the same theorem at that instance.
 
