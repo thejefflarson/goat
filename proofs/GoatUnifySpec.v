@@ -98,6 +98,32 @@ Definition NNA (D : denv) (S : sub) : Prop :=
 (* What the sorts of the environment ask of a substitution, beyond [KR]. *)
 Definition DsrtA (D : denv) (S : sub) : Prop := DrowA D /\ NNA D S.
 
+(* ---- the shape of the inputs ---- *)
+
+(* The labels along a row's spine, an entry of uncertain presence included. *)
+Fixpoint spine (R : row) {struct R} : list label :=
+  match R with
+  | row_Empty | row_Var _ => nil
+  | row_Ext l _ R' => l :: spine R'
+  | row_Maybe l _ _ R' => l :: spine R'
+  end.
+
+(* No label repeats on any record spine of [T]; a row's rest may be any variable.  It is read
+   syntactically, with no [D], and a field's type is checked with a fresh spine. *)
+Fixpoint nodupT (T : typ) {struct T} : Prop :=
+  match T with
+  | typ_Arrow A B => nodupT A /\ nodupT B
+  | typ_Record R => NoDup (spine R) /\ nodupR R
+  | typ_Grp _ A => nodupT A
+  | _ => True
+  end
+with nodupR (R : row) {struct R} : Prop :=
+  match R with
+  | row_Ext _ T R' => nodupT T /\ nodupR R'
+  | row_Maybe _ _ T R' => nodupT T /\ nodupR R'
+  | _ => True
+  end.
+
 (* ---- rows agree ---- *)
 
 (* The entries of one label, in order, each with whether its presence reads [Bool], and its field. *)
@@ -188,6 +214,7 @@ Definition UnifierMostGeneral : Prop :=
   forall (D : denv) Sg T1 T2 n,
     DOk D n -> DsrtA D Sg -> KR D d_any Sg ->
     pf T1 -> pf T2 -> atT n T1 -> atT n T2 ->
+    nodupT T1 -> nodupT T2 ->
     psA Sg T1 -> psA Sg T2 ->
     ldT D Sg T1 -> ldT D Sg T2 ->
     af d_any Sg T1 -> af d_any Sg T2 ->

@@ -23,7 +23,7 @@ use crate::store::{Rw, Typ};
 #[cfg(verus_keep_ghost)]
 use crate::req::{
     kall, kr_all, kt, kt_eq, lemma_kall_clash, lemma_kall_func, lemma_kall_refl, lemma_kall_rows,
-    lemma_kall_sym, lemma_kall_trans, lemma_kr_all_cons, lemma_kr_all_end, lemma_kr_all_find,
+    lemma_kall_sym, lemma_kall_trans, lemma_kr_all_abs, lemma_kr_all_cons, lemma_kr_all_end, lemma_kr_all_find,
     lemma_kr_all_refl, lemma_kr_all_sym, lemma_kr_all_trans, lemma_kt_args_at, lemma_rperm_end,
     lemma_rperm_find, lemma_rfind_cols, rcols, rlacks_t, rfind_t, rperm, rtail, cols_rel, lemma_kall_via,
     lemma_kr_all_via, lemma_kt_refl, lemma_kt_sym, lemma_kt_args_all, lemma_rperm_refl, lemma_rperm_sym,
@@ -3180,30 +3180,110 @@ pub open spec fn rows_agree(sg: Subst, a: Typ, b: Typ) -> bool {
     exists|n: nat| ag_n(n, apply(sg, a), apply(sg, b))
 }
 
-/// Every record row of `t`, a field's row included, is well formed: each entry's rest lacks its
-/// label, read through the row bindings of the store (`rwf_rd`). Neither `pf` nor `ldT` of the
-/// calculus says it, so it is a premise on the inputs of a run.
-pub open spec fn rwf_ty(s: &Store, t: Typ) -> bool
+/// The labels along a row's spine, an entry of uncertain presence included (`spine` of
+/// `GoatUnifySpec.v`).
+pub open spec fn spine(r: Rw) -> Seq<Seq<char>>
+    decreases r,
+{
+    match r {
+        Rw::Ext(l, _, _, rest) => seq![l].add(spine(*rest)),
+        Rw::Maybe(l, _, _, _, rest) => seq![l].add(spine(*rest)),
+        _ => Seq::empty(),
+    }
+}
+
+/// `nodupT` of `GoatUnifySpec.v`, the premise on the run's inputs: no label repeats on any record
+/// spine of `t`, a row's rest may be any variable, and a field's type is checked with a fresh
+/// spine. It is read syntactically, with no store and no lacks. A variant's row is read as a
+/// record's.
+pub open spec fn rows_nodup(t: Typ) -> bool
     decreases t, 1nat, 0nat,
 {
     match t {
         Typ::Func(xs, r) => {
-            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] rwf_ty(s, xs[i])
-            &&& rwf_ty(s, *r)
+            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] rows_nodup(xs[i])
+            &&& rows_nodup(*r)
         },
-        Typ::Record(r) => rows_wf(s, r) && rwf_fields(s, r),
-        Typ::Variant(r) => rows_wf(s, r) && rwf_fields(s, r),
+        Typ::Record(r) => spine(r).no_duplicates() && nodup_fields(r),
+        Typ::Variant(r) => spine(r).no_duplicates() && nodup_fields(r),
         _ => true,
     }
 }
 
-pub open spec fn rwf_fields(s: &Store, r: Rw) -> bool
+pub open spec fn nodup_fields(r: Rw) -> bool
     decreases r, 1nat, 0nat,
 {
     match r {
-        Rw::Ext(_, t, _, rest) => rwf_ty(s, *t) && rwf_fields(s, *rest),
-        Rw::Maybe(_, _, t, _, rest) => rwf_ty(s, *t) && rwf_fields(s, *rest),
+        Rw::Ext(_, t, _, rest) => rows_nodup(*t) && nodup_fields(*rest),
+        Rw::Maybe(_, _, t, _, rest) => rows_nodup(*t) && nodup_fields(*rest),
         _ => true,
+    }
+}
+
+/// `RowsAgree` does not pass from a variable to what the store binds it to. Let `v` be bound to
+/// the record `{l: Int | rho}`, `rho` lack `l`, and `sg` send `v` to `{l: Int}` and `rho` to a
+/// row with an absent `l` of `Bool`; `respects` holds, since `{l: Int}` and `{l: Int, l absent}`
+/// are related. Against `{l: Int | sigma}`, where `sigma` goes to an absent `l` of `Int`, the
+/// two rows agree at `v` (the shorter list ends the pairing) and disagree at the binding's
+/// target (two absent entries of one label with fields `Bool` and `Int`), though `sg` unifies
+/// them. The inputs are free of duplicate labels (`rows_nodup`).
+proof fn example_rows_agree_not_through_binding()
+    ensures
+        ({
+            let l = "l"@;
+            let at_v = Typ::Record(Rw::Ext(l, Box::new(Typ::Int), Box::new(Typ::Unit), Box::new(Rw::Empty)));
+            let dead_bool = Rw::Maybe(l, Box::new(Typ::Bool), Box::new(Typ::Bool), Box::new(Typ::Unit), Box::new(Rw::Empty));
+            let dead_int = Rw::Maybe(l, Box::new(Typ::Bool), Box::new(Typ::Int), Box::new(Typ::Unit), Box::new(Rw::Empty));
+            let at_u = Typ::Record(Rw::Ext(l, Box::new(Typ::Int), Box::new(Typ::Unit), Box::new(dead_bool)));
+            let at_q = Typ::Record(Rw::Ext(l, Box::new(Typ::Int), Box::new(Typ::Unit), Box::new(dead_int)));
+            &&& kall(at_v, at_u)
+            &&& kall(at_v, at_q)
+            &&& ag_n(1, at_v, at_q)
+            &&& forall|n: nat| !ag_n(n, at_u, at_q)
+        }),
+{
+    let l = "l"@;
+    let e = Rw::Empty;
+    let dead_bool = Rw::Maybe(l, Box::new(Typ::Bool), Box::new(Typ::Bool), Box::new(Typ::Unit), Box::new(e));
+    let dead_int = Rw::Maybe(l, Box::new(Typ::Bool), Box::new(Typ::Int), Box::new(Typ::Unit), Box::new(e));
+    let rv = Rw::Ext(l, Box::new(Typ::Int), Box::new(Typ::Unit), Box::new(e));
+    let ru = Rw::Ext(l, Box::new(Typ::Int), Box::new(Typ::Unit), Box::new(dead_bool));
+    let rq = Rw::Ext(l, Box::new(Typ::Int), Box::new(Typ::Unit), Box::new(dead_int));
+    lemma_kr_all_abs(l, Typ::Bool, Typ::Unit, e);
+    lemma_kr_all_abs(l, Typ::Int, Typ::Unit, e);
+    lemma_kr_all_sym(dead_bool, e);
+    lemma_kr_all_sym(dead_int, e);
+    lemma_kall_refl(Typ::Int);
+    lemma_kall_refl(Typ::Unit);
+    lemma_kr_all_cons(l, Typ::Int, Typ::Unit, e, Typ::Int, Typ::Unit, dead_bool);
+    lemma_kr_all_cons(l, Typ::Int, Typ::Unit, e, Typ::Int, Typ::Unit, dead_int);
+    lemma_kall_rows(rv, ru);
+    lemma_kall_rows(rv, rq);
+    reveal_with_fuel(rents, 3);
+    reveal_with_fuel(ag_l, 3);
+    reveal_with_fuel(ag_n, 2);
+    reveal_with_fuel(ag_l_eq, 2);
+    assert forall|m: Seq<char>| #[trigger] ag_l_eq(0)(rents(rv, m), rents(rq, m)) by {
+        if m == l {
+            assert(rents(rv, m) =~= seq![(false, Typ::Int)]);
+            assert(rents(rq, m) =~= seq![(false, Typ::Int), (true, Typ::Int)]);
+        } else {
+            assert(rents(rv, m) =~= Seq::<(bool, Typ)>::empty());
+        }
+    }
+    lemma_ag_record(0, rv, rq);
+    assert forall|n: nat| !ag_n(n, Typ::Record(ru), Typ::Record(rq)) by {
+        if ag_n(n, Typ::Record(ru), Typ::Record(rq)) {
+            assert(n > 0);
+            let k = (n - 1) as nat;
+            lemma_ag_record(k, ru, rq);
+            assert(k + 1 == n);
+            lemma_ag_rows_at(k, ru, rq, l);
+            assert(rents(ru, l) =~= seq![(false, Typ::Int), (true, Typ::Bool)]);
+            assert(rents(rq, l) =~= seq![(false, Typ::Int), (true, Typ::Int)]);
+            lemma_kall_clash(Typ::Bool, Typ::Int);
+            assert(false);
+        }
     }
 }
 
