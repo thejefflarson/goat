@@ -1026,7 +1026,7 @@ already taken. `kinds.rs` has a unit test that checks the same over every kind s
 types. Before and after: 3,133 record pairs, 3,132 kept plain; `Receivers` 29, `Rec` 3,
 `TyVarKinds` 5, `TyVarOccurs` 3, every other escape 0. What changed is what each escape claims.
 
-Verus: 673 verified, 0 errors.
+Verus: 675 verified, 0 errors.
 
 What is left, by cause:
 
