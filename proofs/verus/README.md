@@ -992,9 +992,36 @@ so the presence of a live entry is a live occurrence. The method flag (the extra
 Checked: `statementA_loopfree` and `statementA_joinfree` still close with the stronger conclusion
 (nothing destructures it). `example_dead_only_live_presence` and `example_dead_only_in_dead_field`
 pin the two sides of the definition, and `lemma_dead_avoids` says an atom a type does not mention
-(`typ_avoids`) is dead-only in it. The frame that a per-atom union needs (`kall` of the images
-under `re_b(sg, ps)` and `sg` depends on the atoms of `ps` that occur in a type, and with the
-conjunct each is dead there) is still owed, where the next step first needs it.
+(`typ_avoids`) is dead-only in it.
+
+#### As built, V3c, the dead-only frame
+
+`lemma_dead_frame`: when every atom of `qs` is dead-only in `t` under `sg`, `t`'s images under
+`re_b(sg, ps ∪ qs)` and `re_b(sg, ps)` are the same type (`kall`). It goes through `kt` and
+`rperm` (`lemma_kt_dead`, `lemma_rperm_dead`): the two substitutions differ only at the atoms of
+`qs` and both read `Bool` wherever `sg` does (`frame_ok`), so every presence reads the same, and
+an entry whose presence reads `Bool` is not compared by `erel`, which is where a re-chosen atom
+may stand. An atom that `sg` already reads `Bool` changes nothing, so the walk starts at
+`d = false` over the others.
+
+It asks two more things of `t`:
+
+- `ps_a(sg, t)`: a presence is then a variable, `Unit` or `Bool`, and a variable that `dead_t`
+  keeps a re-chosen atom out of reads the same under both. Without it a presence could be a
+  record with a dead field of its own, which `rcols` compares by `==`. It is premise 2.
+- `flags_leaf(t)`: every method flag is a leaf (`METHOD`, `PLAIN` or a flag variable). `erel`
+  compares a live entry's flag, `ps_a` says nothing of flags, and the calculus has none. This is
+  a new premise, and the threading owes it of `full(s, a)`: a flag variable is bound only to a
+  flag.
+
+The compositions step 2 needs: `lemma_re_keeps_dead` (a re-choice that keeps `t` keeps it when
+it grows by atoms dead-only in `t`), `lemma_re_keeps_parts_dead` (two parts whose re-choices are
+dead-only in each other: the union keeps both, even when an atom occurs in both), and
+`lemma_re_keeps_seq` (a re-choice against `re_b(sg, ps1)` after one against `sg` is the
+re-choice of the union, by `lemma_re_b_union`).
+
+`dead_t`'s quantifier over a function's arguments is triggered on `xs[i]`, as `typ_avoids` is; on
+the recursive call it never fired from outside.
 
 #### As built, V4a (closed rows that lack a label)
 
@@ -1591,7 +1618,7 @@ reads both sides.
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
 | success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; an escape is refuted (`r.refuted` on a non-plain run, V4d) or outside `in_fragment` | V4, item 4 |
 | (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
-| conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim. `re_keeps(sg, ps, t)` is one input's half; `lemma_re_keeps_avoid` and `lemma_re_keeps_parts` give the frame of a re-choice (see "The re-choice across the parts of a call"). The dead-only conjunct (every atom of `ps` occurs in `full(s, a)` and `full(s, b)` only where `sg` reads it dead: `deadT`/`deadOnly` in `GoatUnifySpec.v`, `dead_t`/`dead_rw`/`dead_only` here) is part of the conclusion in both, so the parts of a call that share a presence atom are joined atom by atom | V3c |
+| conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim. `re_keeps(sg, ps, t)` is one input's half; `lemma_re_keeps_avoid` and `lemma_re_keeps_parts` give the frame of a re-choice (see "The re-choice across the parts of a call"). The dead-only conjunct (every atom of `ps` occurs in `full(s, a)` and `full(s, b)` only where `sg` reads it dead: `deadT`/`deadOnly` in `GoatUnifySpec.v`, `dead_t`/`dead_rw`/`dead_only` here) is part of the conclusion in both, so the parts of a call that share a presence atom are joined atom by atom (`lemma_dead_frame`, `lemma_re_keeps_parts_dead`, `lemma_re_keeps_seq`; the frame also asks `ps_a` and `flags_leaf`) | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
 | conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable | V3 (agreement up to the re-choice) |
 | conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | none | V3 |
