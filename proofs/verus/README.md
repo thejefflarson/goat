@@ -874,6 +874,78 @@ bound only to presence types.
   a precondition of `close_rec`; the proof of `close_typ` does not need it, a reading of the
   result as `Rec` binding every occurrence does, and no lemma states that reading yet.
 
+## The gap above the unifier (V6)
+
+ADR 0044's amendment of 2026-12-11 (stage V6) asks for an inventory of what `checker/src/infer.rs`
+does around the unifier that no Verus theorem covers, and of what Coq W does in its place. Coq
+W is `proofs/GoatInferW.v` (the algorithm) with `GoatHeld.v` (`dis`, the discharge of held
+equations) and `GoatCoerce.v`. The *W differential* is `make -C proofs differential`
+(`differential/driver.ml`): it runs the extracted W on every program of
+`checker/examples/core_corpus.rs` (50,370 compared, 0 mismatches on `main` when this was written)
+and compares acceptance and the type up to renaming. Its `--loops` run compares the number of
+entries the checker decided absent for a loop (`Forced::Cycle`) with `loops_count` of
+`GoatLoopsDec.v` (30,807 programs agree, 43 of them with a cut). It compares verdicts, not the
+sequence of `unify` calls and not error messages. No counter says how many corpus programs reach
+each function below. "Exercised" means the corpus has programs that must go through it (spreads
+onto records of three labels, `let`s of functions, recursive groups, numeric widening), not that
+its branches are counted.
+
+This section lists; it verifies nothing. Whether to verify any of it is decided after V5 (#1023).
+
+**Pending change.** PR #1029 (R1″) rewrites `decide_held`: a strict present run at each
+generalizing `let`, recursive group or end of program, tried first on a unifier that holds only the
+slice of the store it can reach, and, if the run fails, every free presence decided absent. The
+trial is a second, unverified use of `Unifier::unify`, on a copy. The PR also adds a skip-list to
+the W differential for the programs on which W's per-`let` runs and R1″ disagree (#1000's program
+and 7.8bp's forms; 8 corpus verdicts change). The rows below describe `decide_held` as it is on
+`main` (`66799d38`). When #1029 merges, its `decide_held` replaces this one and the skip-list names
+the programs the differential stops comparing.
+
+| Piece (`infer.rs`) | What it does | What Coq W does instead | W differential | Verus |
+| --- | --- | --- | --- | --- |
+| `decide_held` (with `sweep_held`, `decide_clashing`, `cut_self_holding`, `cut_cycles`, `must_be_absent`, `clashing_pair`, `LoopGraph`) | at a binding that generalizes, a recursive group or the end of the program: applies the equations whose presence settled present, drops those settled absent, decides absent the presences whose equations clash, hold themselves or lie on a loop, then unifies the rest (`keep_field_type`) | `dis` (`GoatHeld.v`) walks the equations in list order. A `Bool` presence is skipped. Otherwise it unifies the equation's field with its value (`unify_tD`). If that fails and the presence is a variable, `decides_bool` decides it `Bool` only when the pair clashes, the sort allows `Bool` and the rest lacks the label, or the requirement is an absent one; otherwise `dis` fails. There is no counterpart of the loop cuts: statement A assumes `CutLoops` (`GoatLoopFree.v`). A `let` of a value runs `dis` on the equations the context does not own, and runs the owned ones twice (`let_absent`, `let_present`) | exercised; `--loops` compares the count of loop cuts | none for the selection, the grouping or the order. Verified pieces it calls: `cycles::reaches` (the reachability `cut_cycles` asks), and `envtrack::decide_absent`, `decide_present` and `settle_present` through `Unifier::bind_var` (a decided presence only shrinks what a type ends in; `decide_clashing` binds `ABSENT` through the same route) |
+| `keep_field_type` | unifies an override's old field type with the new one (`Inferer::unify`), then replaces a mismatch of two fully known types with a message about the kept field | the discharge of one equation in `dis`: `unify_tD` of `h_fld` and `h_val`. W has no messages | exercised for acceptance and type (spreads of records). The rewrite of the message is not compared | only through `unify_plain` on the plain fragment; its escapes are old code |
+| callers of `decide_absent` | `decide_held` (through `must_be_absent`), `cut_self_holding`, `cut_cycles`: each picks the presence and records a `ForcedAbsent` for the diagnostic, then calls `envtrack::decide_absent` | `decides_bool` in `dis` (above), or `absent_req` for an owned equation of a `let` | exercised; `--loops` counts the `Forced::Cycle` ones | `envtrack::decide_absent` is verified (binds the presence to `Bool` and nothing else; `mono`, `wf`). Which presence is picked, the `row_lacks` condition on the rests (`Unifier::row_lacks`) and the `ForcedAbsent` record are not |
+| `settle` (with `Deferred`, `generalize_members`) | a union-find over the pending members of a recursive block. A group is the members that mention each other, directly or through a third, among those not yet generalized. It generalizes the group when all are inferred | `e_letrec` with `is_fn_group`: the group is the `letrec` the program writes, inferred whole, `dis` on its equations, one `gen_ren` | exercised: the corpus writes each group as one `letrec`, placed after the last binding its members mention (`core_corpus.rs`), so the checker's grouping must agree with the writer's for the types to match | `quantify::quantify_group` (every member sees one withheld set) and `rec::close_rec` (A6f). The grouping itself is not |
+| `solve_flows` (with `unify_flows_without_numbers`, `flow_end`, `solve_all_flows`) | numeric widening (ADR 0040): unifies every flow whose end is not a number or a variable, then binds each variable to the join of what flows in, joins the undecided ones, and reports a `Float` that would become an `Int` | no flows. Numerals have sort `Literal`; `unify_coD`, `coerce` and `param_co` insert `float(e)` where a number widens | exercised: the reader inserts coercions from the checker's node types, so the places the checker widens must be the places W coerces | `flow::solve_values`: the least assignment and the narrowing flows, from lists of ends. Not verified: collecting the flows, `flow_end`, the order, and the four `Inferer::unify` sites it makes (two in `unify_flows_without_numbers`, two in `solve_flows`) |
+| `carry` | keeps with a scheme the held equations whose presence the environment owns and that mention its quantified variables, and whether its type has entries to re-open; a use of the symbol holds them again | no carrying. `let_absent` puts a requirement `absent_req` on the result for each owned equation, `let_present` unifies them, and a use of a scheme re-opens its quantified presences (`inst_pres`, `rh_t`) | exercised by `let`s of functions that spread onto an unknown record and are used twice | `inst::reheld_ty` (A4c) renames a scheme's type and makes the equations of its re-opened entries. Which equations `carry` keeps (`mentions`) and `has_open_entry` are not |
+| the order of `unify` calls | `infer.rs` walks the program, defers flows to the binding, sweeps held equations after each binding, and unifies in the order it meets expressions | W's own recursion (`infer`): sub-terms left to right, `unify_coD` at the use, `dis` at the `let` | tied only through the verdict and the type. A statement-order dependence of the checker (#1000: accepted in 6 of 24 orders) was invisible to it. R1″ adds `checker/tests/order_fuzz.rs`, which permutes statements | none. Each call is verified alone, when it stays plain; nothing relates two calls |
+
+### Every unverified `unify` call from `infer.rs`
+
+`Inferer::unify` and `Inferer::unify_method` forward to `Unifier::unify` and
+`Unifier::unify_method`. `Unifier::unify` runs `plain::unify_plain` first, which Verus proves, so
+a call is verified only when the whole pair stays in the plain fragment. A pair that leaves it goes
+to the old code (`unify_node`, `unify_row`, `unify_selves`, `unify_through`, `constrain_row`),
+which is unverified and counts here as unverified. `stats::Escape` names the reasons: for rows
+`VarConstrained`, `VarOccurs`, `Presence`, `LabelsDiffer`, `ClosedAgainstEntry`, `MethodFlags`,
+`Other`; for types `Receivers`, `Variant`, `Rec`, `TyVarKinds`, `TyVarOccurs`, `FuelOrLost`.
+`Unifier::unify_method` lies outside `verus!`: it binds a method-flag variable or raises
+`MethodFlag`. The sites, at `66799d38`:
+
+| Function | Lines | Pair unified |
+| --- | --- | --- |
+| `unify_use` | 883 | an operand's type against what its context needs; called for a unary operand (1912), an `if` condition (1972), a binary operator's right side (2397, 2540) and a callee (2605) |
+| `check_shapes`, `unify_vocab`, `unify_contract` | 1567, 1621, 1638 | host contract and vocabulary checks against their declared types |
+| `infer_binding` | 1771, 1781 | a binding's value against the seed its recursion or group gave it |
+| `infer_kind` | 1980, 1985, 2031 | the two branches of an `if`; a `then` against `Unit`; a record against the entry a field access demands |
+| `unify_flows_without_numbers`, `solve_flows` | 2143, 2163, 2208, 2212 | a flow that is plain unification; a variable against `Int` or `Float`; two variables joined |
+| `construct_grouped`, `unify_fields` | 2244, 2274, 2284, 2295 | a tag's payload against its group's slot; each field of a positional payload |
+| `infer_app` | 2610 | a hole against a receiver |
+| `require_float_fields` | 2794 | a field type against `Float` |
+| `infer_record`, `settle_updater`, `tie_methods` | 3017, 3046, 3090 | a field slot against its value; an updater's slot; a method's receiver |
+| `infer_spread`, `override_field` | 3142, 3293 | a base against a record tail; a record variable against the `Maybe` entry a spread opens |
+| `keep_field_type` | 3318, 3322 | an override's old and new field types (also reached from `override_field`, `sweep_held` and `decide_held`) |
+| `infer_restrict` | 3676 | a record against the entries a restriction removes |
+| `infer_match`, `constrain_arm`, `join_branch` | 3695, 3716, 3822, 3854 | a scrutinee against an open or a whole variant; an arm against its pattern; the arms' types with each other |
+| `unify_method` sites: `misused_field_message`, `override_field` | 2665, 3207, 3241 | a method flag against `METHOD` or an entry's flag |
+
+Other writes from `infer.rs` into the unifier that bypass `unify_plain`: `Unifier::constrain`
+(`require`, `require_number`, the slot kinds at 2511; sorts, in `unifier.rs`, unverified),
+`Unifier::lack` (3280, 3678: labels a row variable may not have) and `Unifier::bind_var` (1389,
+2868, and `decide_clashing`; a presence constant reaches the verified `envtrack` step, any other
+binding goes to `Store::bind_ty`). The rest of `Unifier` stays in the trusted table.
+
 ## Trusted assumptions
 
 Everything the proofs rest on beyond the Verus kernel:
@@ -913,6 +985,8 @@ Everything the proofs rest on beyond the Verus kernel:
 | finite store at entry | `Unifier::unify_ty`, the checker | the store is finite (`fin`) when a top-level unification starts. A plain call keeps it (proved), the old code is trusted to keep it with its occurs check and knot tying, and the checker's own `bind_ty` calls are trusted to bind only where the occurs check passed. The theorem is an implication, so a store that is not finite voids only the finiteness claim, not the other claims |
 | entry preconditions | `Unifier::unify_ty`, the checker | the types handed to `unify` mention only variables that exist (`typ_below`), the checker's own writes through `Store::bind_ty`, `bind_row`, `set_kinds`, `set_row_kinds`, `define_self` and `ban_labels` meet those operations' `requires` (a variable below `limit`, a stored type whose variables exist, a conflict-free kind set), and `Store::now` holds while the checker unifies (`view` is used to render messages, then `view_now`). Rust does not check a `requires` when unverified code calls it. An entry check in `unify_ty` would not retire this: Verus cannot see `unify_ty`, so the check would stand on an unverified walk of the type (records and rows included) paid on every call, for no gain in what is proved |
 | the rest of `Unifier` | `unifier.rs` | unverified. The checker no longer writes the store except through the `Store` operations above (`DerefMut` is gone), so `wf` cannot be bypassed by a direct field write, but the operations' preconditions are the caller's |
+| the checker above the unifier: `decide_held` and its helpers, `keep_field_type`, the callers of `decide_absent`, `settle`, `solve_flows`'s collection, `carry`'s selection, and the order of `unify` calls | `infer.rs` | unverified, and tied to Coq W only by the W differential. Which equations are decided absent or unified, which members form a group, which flows exist, which equations a scheme carries and the sequence of calls are what the checker chooses. The Verus theorems state what each verified step does once chosen (`decide_absent`, `reaches`, `solve_values`, `reheld_ty`, `quantify_group`, `close_rec`). "The gap above the unifier (V6)" lists each piece and its Coq counterpart |
+| every `Inferer::unify` and `unify_method` site, and `Unifier::constrain`, `lack` and `unify_method` | `infer.rs`, `unifier.rs` | each call is verified only when `unify_plain` keeps the whole pair; a pair that escapes runs old, unverified code. The sites are listed in "The gap above the unifier (V6)" |
 | the abstraction map | `store.rs` | restates `typ` and `row` of `goat.ott` by hand (table below); nothing machine-checks it against Rocq |
 
 ## Relation to the Rocq calculus
