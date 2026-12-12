@@ -929,6 +929,26 @@ four have exactly the old values, so nothing that Rust runs, and nothing in a cl
 - Not done: the variant versions (no `lemma_full_variant` yet), and the direction that builds a
   premise on the substituted type from the premises on the leaves (step 2).
 
+#### As built, V3c, the dead-only conjunct
+
+The coordinator's decision of 2026-12-12 made explicit what `reB` always meant: a re-choice changes
+only atoms that `Sg` reads dead in the two inputs. Conclusion 1 of `UnifierMostGeneral` gained
+`forall p, In p ps -> deadOnly Sg p T1 /\ deadOnly Sg p T2`, and `re_choice` gained the same on
+`full(s, a)` and `full(s, b)`.
+
+`deadT Sg p d T` reads `T` itself (not `apT Sg T`: `reB` changes the atoms that stand in `T`, not the
+atoms inside the images `Sg` gives its variables). An occurrence of `p` is allowed when the walk is
+inside a dead place `d`: the field of an entry whose presence `apT Sg P` is `Bool`, or the whole
+type when `sT Sg p` is `Bool` already. A `Maybe`'s presence position is not inside its own field,
+so the presence of a live entry is a live occurrence. The method flag (the extra type of `Ext` and
+`Maybe` in Verus) is walked as a type at the surrounding `d`; it is a constant in every use.
+
+Checked: `statementA_loopfree` and `statementA_joinfree` still close with the stronger conclusion
+(nothing destructures it). `example_dead_only_live_presence` and `example_dead_only_in_dead_field`
+pin the two sides of the definition. The frame that a per-atom union needs (`kall` of the images
+under `re_b(sg, ps)` and `sg` depends on the atoms of `ps` that occur in a type, and with the
+conjunct each is dead there) is still owed, where the next step first needs it.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
@@ -1524,7 +1544,7 @@ reads both sides.
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
 | success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; an escape is refuted (`r.refuted` on a non-plain run, V4d) or outside `in_fragment` | V4, item 4 |
 | (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
-| conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim | V3c |
+| conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim. The dead-only conjunct (every atom of `ps` occurs in `full(s, a)` and `full(s, b)` only where `sg` reads it dead: `deadT`/`deadOnly` in `GoatUnifySpec.v`, `dead_t`/`dead_rw`/`dead_only` here) is part of the conclusion in both | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
 | conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable | V3 (agreement up to the re-choice) |
 | conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | none | V3 |

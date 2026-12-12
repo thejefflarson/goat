@@ -13463,14 +13463,59 @@ pub open spec fn pres_r(p: u32, r: Rw) -> bool
     }
 }
 
+/// Every occurrence of `p` in `t` is where `sg` reads it dead (`deadT` of `GoatUnifySpec.v`): inside
+/// a field of an entry whose presence `sg` reads `Bool`, or where `sg` reads `p` itself as `Bool`.
+/// `d` says the walk is already inside such a place. The walk is over `t` itself, not
+/// `apply(sg, t)`: `re_b` changes the atoms that stand in `t`, not those inside the images `sg`
+/// gives its variables.
+pub open spec fn dead_t(sg: Subst, p: u32, d: bool, t: Typ) -> bool
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Var(v) => v == p ==> d,
+        Typ::Func(xs, r) => {
+            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] dead_t(sg, p, d, xs[i])
+            &&& dead_t(sg, p, d, *r)
+        },
+        Typ::Record(r) => dead_rw(sg, p, d, r),
+        Typ::Variant(r) => dead_rw(sg, p, d, r),
+        _ => true,
+    }
+}
+
+pub open spec fn dead_rw(sg: Subst, p: u32, d: bool, r: Rw) -> bool
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, m, rest) => {
+            dead_t(sg, p, d, *t) && dead_t(sg, p, d, *m) && dead_rw(sg, p, d, *rest)
+        },
+        Rw::Maybe(_, q, t, m, rest) => {
+            &&& dead_t(sg, p, d, *q)
+            &&& dead_t(sg, p, d || apply(sg, *q) == Typ::Bool, *t)
+            &&& dead_t(sg, p, d, *m)
+            &&& dead_rw(sg, p, d, *rest)
+        },
+        _ => true,
+    }
+}
+
+pub open spec fn dead_only(sg: Subst, p: u32, t: Typ) -> bool {
+    dead_t(sg, p, (sg.ty)(p) == Typ::Bool, t)
+}
+
 /// `ps` is a re-choice of presence atoms of the two inputs of a call, with the store's bindings
 /// applied, and `re_b(sg, ps)` makes each of them the same type as `sg` does (the first two
-/// conclusions of `UnifierMostGeneral`). Equality is up to the re-choice: `sg` itself need not
-/// agree with the result of the call.
+/// conclusions of `UnifierMostGeneral`). Every atom of `ps` occurs in the inputs only where `sg`
+/// reads it dead, which is what lets the re-choices of the parts of a call be joined atom by atom.
+/// Equality is up to the re-choice: `sg` itself need not agree with the result of the call.
 pub open spec fn re_choice(s: &Store, sg: Subst, ps: Set<u32>, a: Typ, b: Typ) -> bool {
     &&& forall|p: u32|
         #![trigger ps.contains(p)]
         ps.contains(p) ==> pres_t(p, full(s, a)) || pres_t(p, full(s, b))
+    &&& forall|p: u32|
+        #![trigger ps.contains(p)]
+        ps.contains(p) ==> dead_only(sg, p, full(s, a)) && dead_only(sg, p, full(s, b))
     &&& kall(apply(re_b(sg, ps), full(s, a)), apply(sg, full(s, a)))
     &&& kall(apply(re_b(sg, ps), full(s, b)), apply(sg, full(s, b)))
 }
@@ -13490,6 +13535,55 @@ proof fn lemma_re_b_empty(sg: Subst)
         re_b(sg, Set::empty()) == sg,
 {
     assert(re_b(sg, Set::empty()).ty =~= sg.ty);
+}
+
+/// The presence atom of a live entry is not dead-only unless `sg` reads it `Bool`: the re-choice
+/// of such an atom would kill the entry.
+proof fn example_dead_only_live_presence(sg: Subst, p: u32, l: Seq<char>)
+    requires
+        (sg.ty)(p) != Typ::Bool,
+    ensures
+        !dead_only(
+            sg,
+            p,
+            Typ::Record(
+                Rw::Maybe(
+                    l,
+                    Box::new(Typ::Var(p)),
+                    Box::new(Typ::Int),
+                    Box::new(Typ::Unit),
+                    Box::new(Rw::Empty),
+                ),
+            ),
+        ),
+{
+    reveal_with_fuel(dead_t, 4);
+    reveal_with_fuel(dead_rw, 4);
+}
+
+/// An atom that occurs inside the field of an entry that `sg` reads absent is dead-only, whatever
+/// `sg` makes of the atom.
+proof fn example_dead_only_in_dead_field(sg: Subst, p: u32, q: u32, l: Seq<char>)
+    requires
+        (sg.ty)(q) == Typ::Bool,
+        p != q,
+    ensures
+        dead_only(
+            sg,
+            p,
+            Typ::Record(
+                Rw::Maybe(
+                    l,
+                    Box::new(Typ::Var(q)),
+                    Box::new(Typ::Var(p)),
+                    Box::new(Typ::Unit),
+                    Box::new(Rw::Empty),
+                ),
+            ),
+        ),
+{
+    reveal_with_fuel(dead_t, 4);
+    reveal_with_fuel(dead_rw, 4);
 }
 
 /// The empty set is a re-choice of any pair.
