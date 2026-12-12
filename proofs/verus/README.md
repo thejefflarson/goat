@@ -1023,6 +1023,41 @@ re-choice of the union, by `lemma_re_b_union`).
 `dead_t`'s quantifier over a function's arguments is triggered on `xs[i]`, as `typ_avoids` is; on
 the recursive call it never fired from outside.
 
+#### As built, V3c, the premises carried across a call
+
+A call's premises are stated on `full(s, x)`. After a call that left the store `s2`, the next
+sub-call reads its inputs as `full(s2, x)`. `lemma_prem_carry` takes `ps_a` and `ld_t` from
+`full(s, x)` under `sg` to `full(s2, x)` under `sg2`, given `carries(s, s2, sg, sg2, lim)`, the
+Verus side of `PkgD`'s `psA` and `PkgE`'s `ldT` for the old variables (below `lim`):
+
+- each old variable `v` reads in `s2` as a type whose image under `sg2` is `(sg.ty)(v)` up to
+  `req`, and that meets `ps_a` and `ld_t` under `sg2`;
+- each old row variable reads in `s2` as a row that meets `psr_a` and `ldr_d`, and that lacks, as
+  `rl_d` reads it in `s2`, every label the variable lacked in `s`.
+
+The proof is two pieces:
+
+- `lemma_full_full`: `full(s2, full(s, x)) == full(s2, x)` when `s2` extends `s`
+  (`lemma_reads_ext_full`: a reading in `s` reads on in `s2` at the depth `x` itself does).
+- `lemma_carry_t`, `lemma_carry_rw`, `lemma_carry_rl`: the premises on any type below `lim` pass to
+  its `full` in `s2`. A presence under `ps_a` is a variable, `Unit` or `Bool`. For a variable,
+  `kall` with `Unit` or `Bool` is equality (`lemma_kall_pres`), so the presence reads the same
+  and `ld_t`'s lack is asked in the same places.
+
+Also added: `lemma_full_variant`, `rw_fin` (a row has a reading) with `lemma_row_fin` and
+`lemma_rest_fin`, and `lemma_full_leaf` and `lemma_full_rw_leaf`.
+
+Not carried yet:
+
+- `af_t`. Its field condition is `sat_b` at `Eq` of `apply(sg, t)`, and `apply(sg2, full(s2, t))`
+  is only `kall`-equal to it, so the step needs `sat_b` to be invariant under `kall` (through
+  `rcols`: a live entry's field is compared, a dead one's is not). That lemma does not exist yet.
+- `rows_nodup`, which stays a premise on the inputs as given (V3b).
+- `rows_agree`, which does not pass across a binding (`example_rows_agree_not_through_binding`)
+  and is asked of each call's own pair.
+
+`carries` is not yet a conclusion of `unify_plain`; establishing it is part of step 2.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
@@ -1621,7 +1656,7 @@ reads both sides.
 | conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim. `re_keeps(sg, ps, t)` is one input's half; `lemma_re_keeps_avoid` and `lemma_re_keeps_parts` give the frame of a re-choice (see "The re-choice across the parts of a call"). The dead-only conjunct (every atom of `ps` occurs in `full(s, a)` and `full(s, b)` only where `sg` reads it dead: `deadT`/`deadOnly` in `GoatUnifySpec.v`, `dead_t`/`dead_rw`/`dead_only` here) is part of the conclusion in both, so the parts of a call that share a presence atom are joined atom by atom (`lemma_dead_frame`, `lemma_re_keeps_parts_dead`, `lemma_re_keeps_seq`; the frame also asks `ps_a` and `flags_leaf`) | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
 | conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable | V3 (agreement up to the re-choice) |
-| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | none | V3 |
+| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT` and the lacks), used by `lemma_prem_carry` to move premises 2 and 3 to the next sub-call; not yet a conclusion of `unify_plain`; `af` not yet carried | V3c |
 
 The premises `DOk D n` and `DsrtA D Sg` are not in the amendment's list of six; they are the
 environment conditions `unify_tD_complete_full` has (`DOk`, `DrowW`) and `PkgF` carries
