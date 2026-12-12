@@ -2989,13 +2989,10 @@ pub open spec fn respects(sg: Subst, s: &Store) -> bool {
 /// arrows take one argument and its entries carry no method flag, so a flag is not asked about,
 /// and a variant's row is read as a record's.
 pub open spec fn ps_a(sg: Subst, t: Typ) -> bool
-    decreases t, 1nat, 0nat,
+    decreases t, 2nat, 0nat,
 {
     match t {
-        Typ::Func(xs, r) => {
-            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] ps_a(sg, xs[i])
-            &&& ps_a(sg, *r)
-        },
+        Typ::Func(xs, r) => ps_args(sg, t, 0) && ps_a(sg, *r),
         Typ::Record(r) => psr_a(sg, r),
         Typ::Variant(r) => psr_a(sg, r),
         _ => true,
@@ -3003,7 +3000,7 @@ pub open spec fn ps_a(sg: Subst, t: Typ) -> bool
 }
 
 pub open spec fn psr_a(sg: Subst, r: Rw) -> bool
-    decreases r, 1nat, 0nat,
+    decreases r, 2nat, 0nat,
 {
     match r {
         Rw::Ext(_, t, _, rest) => ps_a(sg, *t) && psr_a(sg, *rest),
@@ -3037,13 +3034,10 @@ pub open spec fn rl_d(s: &Store, r: Rw, l: Seq<char>) -> bool
 /// `ldT D Sg t` of `GoatUnifySpec.v`: every entry `sg` makes absent has a rest that lacks its
 /// label (the side condition of `req_abs`), the lack read from the store as `D` gives it.
 pub open spec fn ld_t(s: &Store, sg: Subst, t: Typ) -> bool
-    decreases t, 1nat, 0nat,
+    decreases t, 2nat, 0nat,
 {
     match t {
-        Typ::Func(xs, r) => {
-            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] ld_t(s, sg, xs[i])
-            &&& ld_t(s, sg, *r)
-        },
+        Typ::Func(xs, r) => ld_args(s, sg, t, 0) && ld_t(s, sg, *r),
         Typ::Record(r) => ldr_d(s, sg, r),
         Typ::Variant(r) => ldr_d(s, sg, r),
         _ => true,
@@ -3051,7 +3045,7 @@ pub open spec fn ld_t(s: &Store, sg: Subst, t: Typ) -> bool
 }
 
 pub open spec fn ldr_d(s: &Store, sg: Subst, r: Rw) -> bool
-    decreases r, 1nat, 0nat,
+    decreases r, 2nat, 0nat,
 {
     match r {
         Rw::Ext(_, t, _, rest) => ld_t(s, sg, *t) && ldr_d(s, sg, *rest),
@@ -3067,13 +3061,10 @@ pub open spec fn ldr_d(s: &Store, sg: Subst, r: Rw) -> bool
 /// `af d_any Sg t` of `GoatUnifySpec.v`: the field of an entry `sg` makes absent satisfies `Eq`,
 /// the most a row's kind asks in the fragment, at the sorts `sg` gives its variables.
 pub open spec fn af_t(sg: Subst, t: Typ) -> bool
-    decreases t, 1nat, 0nat,
+    decreases t, 2nat, 0nat,
 {
     match t {
-        Typ::Func(xs, r) => {
-            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] af_t(sg, xs[i])
-            &&& af_t(sg, *r)
-        },
+        Typ::Func(xs, r) => af_args(sg, t, 0) && af_t(sg, *r),
         Typ::Record(r) => afr_t(sg, r),
         Typ::Variant(r) => afr_t(sg, r),
         _ => true,
@@ -3081,7 +3072,7 @@ pub open spec fn af_t(sg: Subst, t: Typ) -> bool
 }
 
 pub open spec fn afr_t(sg: Subst, r: Rw) -> bool
-    decreases r, 1nat, 0nat,
+    decreases r, 2nat, 0nat,
 {
     match r {
         Rw::Ext(_, t, _, rest) => af_t(sg, *t) && afr_t(sg, *rest),
@@ -3198,13 +3189,10 @@ pub open spec fn spine(r: Rw) -> Seq<Seq<char>>
 /// spine. It is read syntactically, with no store and no lacks. A variant's row is read as a
 /// record's.
 pub open spec fn rows_nodup(t: Typ) -> bool
-    decreases t, 1nat, 0nat,
+    decreases t, 2nat, 0nat,
 {
     match t {
-        Typ::Func(xs, r) => {
-            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] rows_nodup(xs[i])
-            &&& rows_nodup(*r)
-        },
+        Typ::Func(xs, r) => nodup_args(t, 0) && rows_nodup(*r),
         Typ::Record(r) => spine(r).no_duplicates() && nodup_fields(r),
         Typ::Variant(r) => spine(r).no_duplicates() && nodup_fields(r),
         _ => true,
@@ -3212,13 +3200,229 @@ pub open spec fn rows_nodup(t: Typ) -> bool
 }
 
 pub open spec fn nodup_fields(r: Rw) -> bool
-    decreases r, 1nat, 0nat,
+    decreases r, 2nat, 0nat,
 {
     match r {
         Rw::Ext(_, t, _, rest) => rows_nodup(*t) && nodup_fields(*rest),
         Rw::Maybe(_, _, t, _, rest) => rows_nodup(*t) && nodup_fields(*rest),
         _ => true,
     }
+}
+
+/// The arguments of the function `t` from the `i`-th on satisfy `ps_a`. The arguments are read by
+/// a recursion on the index, not by a `forall` triggered on a call of `ps_a` inside its own
+/// body: such a quantifier never fires from outside (`lemma_ps_func` is how a caller uses it).
+pub open spec fn ps_args(sg: Subst, t: Typ, i: nat) -> bool
+    decreases t, 1nat, (if t is Func {
+        (t->Func_0.len() - i) as nat
+    } else {
+        0nat
+    }),
+{
+    match t {
+        Typ::Func(xs, _) => if i < xs.len() {
+            ps_a(sg, xs[i as int]) && ps_args(sg, t, i + 1)
+        } else {
+            true
+        },
+        _ => true,
+    }
+}
+
+proof fn lemma_ps_args(sg: Subst, xs: Seq<Typ>, r: Typ, i: nat)
+    ensures
+        ps_args(sg, Typ::Func(xs, Box::new(r)), i) <==> forall|j: int|
+            i <= j < xs.len() ==> #[trigger] ps_a(sg, xs[j]),
+    decreases (xs.len() - i) as nat,
+{
+    reveal_with_fuel(ps_args, 2);
+    let t = Typ::Func(xs, Box::new(r));
+    if i < xs.len() {
+        lemma_ps_args(sg, xs, r, i + 1);
+        assert(ps_args(sg, t, i) == (ps_a(sg, xs[i as int]) && ps_args(sg, t, i + 1)));
+        if ps_args(sg, t, i) {
+            assert forall|j: int| i <= j < xs.len() implies #[trigger] ps_a(sg, xs[j]) by {
+                if j > i {
+                    assert(i + 1 <= j);
+                }
+            }
+        }
+        if forall|j: int| i <= j < xs.len() ==> #[trigger] ps_a(sg, xs[j]) {
+            assert(ps_a(sg, xs[i as int]));
+            assert(forall|j: int| i + 1 <= j < xs.len() ==> #[trigger] ps_a(sg, xs[j]));
+        }
+    }
+}
+
+/// A function satisfies `ps_a` when its arguments and result do, and only then.
+pub proof fn lemma_ps_func(sg: Subst, xs: Seq<Typ>, r: Typ)
+    ensures
+        ps_a(sg, Typ::Func(xs, Box::new(r))) <==> ((forall|i: int|
+            0 <= i < xs.len() ==> #[trigger] ps_a(sg, xs[i])) && ps_a(sg, r)),
+{
+    lemma_ps_args(sg, xs, r, 0);
+}
+
+/// The arguments of the function `t` from the `i`-th on satisfy `ld_t`. The arguments are read by
+/// a recursion on the index, not by a `forall` triggered on a call of `ld_t` inside its own
+/// body: such a quantifier never fires from outside (`lemma_ld_func` is how a caller uses it).
+pub open spec fn ld_args(s: &Store, sg: Subst, t: Typ, i: nat) -> bool
+    decreases t, 1nat, (if t is Func {
+        (t->Func_0.len() - i) as nat
+    } else {
+        0nat
+    }),
+{
+    match t {
+        Typ::Func(xs, _) => if i < xs.len() {
+            ld_t(s, sg, xs[i as int]) && ld_args(s, sg, t, i + 1)
+        } else {
+            true
+        },
+        _ => true,
+    }
+}
+
+proof fn lemma_ld_args(s: &Store, sg: Subst, xs: Seq<Typ>, r: Typ, i: nat)
+    ensures
+        ld_args(s, sg, Typ::Func(xs, Box::new(r)), i) <==> forall|j: int|
+            i <= j < xs.len() ==> #[trigger] ld_t(s, sg, xs[j]),
+    decreases (xs.len() - i) as nat,
+{
+    reveal_with_fuel(ld_args, 2);
+    let t = Typ::Func(xs, Box::new(r));
+    if i < xs.len() {
+        lemma_ld_args(s, sg, xs, r, i + 1);
+        assert(ld_args(s, sg, t, i) == (ld_t(s, sg, xs[i as int]) && ld_args(s, sg, t, i + 1)));
+        if ld_args(s, sg, t, i) {
+            assert forall|j: int| i <= j < xs.len() implies #[trigger] ld_t(s, sg, xs[j]) by {
+                if j > i {
+                    assert(i + 1 <= j);
+                }
+            }
+        }
+        if forall|j: int| i <= j < xs.len() ==> #[trigger] ld_t(s, sg, xs[j]) {
+            assert(ld_t(s, sg, xs[i as int]));
+            assert(forall|j: int| i + 1 <= j < xs.len() ==> #[trigger] ld_t(s, sg, xs[j]));
+        }
+    }
+}
+
+/// A function satisfies `ld_t` when its arguments and result do, and only then.
+pub proof fn lemma_ld_func(s: &Store, sg: Subst, xs: Seq<Typ>, r: Typ)
+    ensures
+        ld_t(s, sg, Typ::Func(xs, Box::new(r))) <==> ((forall|i: int|
+            0 <= i < xs.len() ==> #[trigger] ld_t(s, sg, xs[i])) && ld_t(s, sg, r)),
+{
+    lemma_ld_args(s, sg, xs, r, 0);
+}
+
+/// The arguments of the function `t` from the `i`-th on satisfy `af_t`. The arguments are read by
+/// a recursion on the index, not by a `forall` triggered on a call of `af_t` inside its own
+/// body: such a quantifier never fires from outside (`lemma_af_func` is how a caller uses it).
+pub open spec fn af_args(sg: Subst, t: Typ, i: nat) -> bool
+    decreases t, 1nat, (if t is Func {
+        (t->Func_0.len() - i) as nat
+    } else {
+        0nat
+    }),
+{
+    match t {
+        Typ::Func(xs, _) => if i < xs.len() {
+            af_t(sg, xs[i as int]) && af_args(sg, t, i + 1)
+        } else {
+            true
+        },
+        _ => true,
+    }
+}
+
+proof fn lemma_af_args(sg: Subst, xs: Seq<Typ>, r: Typ, i: nat)
+    ensures
+        af_args(sg, Typ::Func(xs, Box::new(r)), i) <==> forall|j: int|
+            i <= j < xs.len() ==> #[trigger] af_t(sg, xs[j]),
+    decreases (xs.len() - i) as nat,
+{
+    reveal_with_fuel(af_args, 2);
+    let t = Typ::Func(xs, Box::new(r));
+    if i < xs.len() {
+        lemma_af_args(sg, xs, r, i + 1);
+        assert(af_args(sg, t, i) == (af_t(sg, xs[i as int]) && af_args(sg, t, i + 1)));
+        if af_args(sg, t, i) {
+            assert forall|j: int| i <= j < xs.len() implies #[trigger] af_t(sg, xs[j]) by {
+                if j > i {
+                    assert(i + 1 <= j);
+                }
+            }
+        }
+        if forall|j: int| i <= j < xs.len() ==> #[trigger] af_t(sg, xs[j]) {
+            assert(af_t(sg, xs[i as int]));
+            assert(forall|j: int| i + 1 <= j < xs.len() ==> #[trigger] af_t(sg, xs[j]));
+        }
+    }
+}
+
+/// A function satisfies `af_t` when its arguments and result do, and only then.
+pub proof fn lemma_af_func(sg: Subst, xs: Seq<Typ>, r: Typ)
+    ensures
+        af_t(sg, Typ::Func(xs, Box::new(r))) <==> ((forall|i: int|
+            0 <= i < xs.len() ==> #[trigger] af_t(sg, xs[i])) && af_t(sg, r)),
+{
+    lemma_af_args(sg, xs, r, 0);
+}
+
+/// The arguments of the function `t` from the `i`-th on satisfy `rows_nodup`. The arguments are read by
+/// a recursion on the index, not by a `forall` triggered on a call of `rows_nodup` inside its own
+/// body: such a quantifier never fires from outside (`lemma_nodup_func` is how a caller uses it).
+pub open spec fn nodup_args(t: Typ, i: nat) -> bool
+    decreases t, 1nat, (if t is Func {
+        (t->Func_0.len() - i) as nat
+    } else {
+        0nat
+    }),
+{
+    match t {
+        Typ::Func(xs, _) => if i < xs.len() {
+            rows_nodup(xs[i as int]) && nodup_args(t, i + 1)
+        } else {
+            true
+        },
+        _ => true,
+    }
+}
+
+proof fn lemma_nodup_args(xs: Seq<Typ>, r: Typ, i: nat)
+    ensures
+        nodup_args(Typ::Func(xs, Box::new(r)), i) <==> forall|j: int|
+            i <= j < xs.len() ==> #[trigger] rows_nodup(xs[j]),
+    decreases (xs.len() - i) as nat,
+{
+    reveal_with_fuel(nodup_args, 2);
+    let t = Typ::Func(xs, Box::new(r));
+    if i < xs.len() {
+        lemma_nodup_args(xs, r, i + 1);
+        assert(nodup_args(t, i) == (rows_nodup(xs[i as int]) && nodup_args(t, i + 1)));
+        if nodup_args(t, i) {
+            assert forall|j: int| i <= j < xs.len() implies #[trigger] rows_nodup(xs[j]) by {
+                if j > i {
+                    assert(i + 1 <= j);
+                }
+            }
+        }
+        if forall|j: int| i <= j < xs.len() ==> #[trigger] rows_nodup(xs[j]) {
+            assert(rows_nodup(xs[i as int]));
+            assert(forall|j: int| i + 1 <= j < xs.len() ==> #[trigger] rows_nodup(xs[j]));
+        }
+    }
+}
+
+/// A function satisfies `rows_nodup` when its arguments and result do, and only then.
+pub proof fn lemma_nodup_func(xs: Seq<Typ>, r: Typ)
+    ensures
+        rows_nodup(Typ::Func(xs, Box::new(r))) <==> ((forall|i: int|
+            0 <= i < xs.len() ==> #[trigger] rows_nodup(xs[i])) && rows_nodup(r)),
+{
+    lemma_nodup_args(xs, r, 0);
 }
 
 /// `RowsAgree` does not pass from a variable to what the store binds it to. Let `v` be bound to
@@ -12421,6 +12625,100 @@ pub open spec fn prem_pair(s: &Store, sg: Subst, a: Typ, b: Typ) -> bool {
     &&& prem_one(s, sg, a)
     &&& prem_one(s, sg, b)
     &&& rows_agree(sg, full(s, a), full(s, b))
+}
+
+/// Premises 2 to 4 on a row, with the store's bindings applied.
+pub open spec fn prem_rw(s: &Store, sg: Subst, r: Rw) -> bool {
+    &&& psr_a(sg, full_rw(s, r))
+    &&& ldr_d(s, sg, full_rw(s, r))
+    &&& afr_t(sg, full_rw(s, r))
+}
+
+/// The premises on a function are the premises on its arguments and its result.
+pub proof fn lemma_prem_one_func(s: &Store, sg: Subst, t: Typ, xs: Seq<Typ>, r: Typ)
+    requires
+        fin(s),
+        res(s, t) == Some(Typ::Func(xs, Box::new(r))),
+    ensures
+        prem_one(s, sg, t) <==> ((forall|i: int|
+            0 <= i < xs.len() ==> #[trigger] prem_one(s, sg, xs[i])) && prem_one(s, sg, r)),
+{
+    lemma_full_func(s, t, xs, r);
+    let us = full(s, t)->Func_0;
+    let ur = *full(s, t)->Func_1;
+    assert(full(s, t) == Typ::Func(us, Box::new(ur)));
+    lemma_ps_func(sg, us, ur);
+    lemma_ld_func(s, sg, us, ur);
+    lemma_af_func(sg, us, ur);
+    if (forall|i: int| 0 <= i < xs.len() ==> #[trigger] prem_one(s, sg, xs[i]))
+        && prem_one(s, sg, r) {
+        assert forall|i: int| 0 <= i < us.len() implies #[trigger] ps_a(sg, us[i]) by {
+            assert(prem_one(s, sg, xs[i]));
+        }
+        assert forall|i: int| 0 <= i < us.len() implies #[trigger] ld_t(s, sg, us[i]) by {
+            assert(prem_one(s, sg, xs[i]));
+        }
+        assert forall|i: int| 0 <= i < us.len() implies #[trigger] af_t(sg, us[i]) by {
+            assert(prem_one(s, sg, xs[i]));
+        }
+    }
+    if prem_one(s, sg, t) {
+        assert forall|i: int| 0 <= i < xs.len() implies #[trigger] prem_one(s, sg, xs[i]) by {
+            assert(ps_a(sg, us[i]));
+            assert(ld_t(s, sg, us[i]));
+            assert(af_t(sg, us[i]));
+        }
+    }
+}
+
+/// The premises on a record are the premises on its row.
+pub proof fn lemma_prem_one_record(s: &Store, sg: Subst, t: Typ, ra: Rw)
+    requires
+        fin(s),
+        res(s, t) == Some(Typ::Record(ra)),
+    ensures
+        prem_one(s, sg, t) <==> prem_rw(s, sg, ra),
+{
+    lemma_full_record(s, t, ra);
+}
+
+/// The premises on a row that reads to an extension are the premises on its field and its rest.
+pub proof fn lemma_prem_rw_ext(s: &Store, sg: Subst, r: Rw, l: Seq<char>, t: Typ, f: Typ, rest: Rw)
+    requires
+        exists|u: Rw| is_full_rw(s, r, u),
+        rres(s, r) == Some(Rw::Ext(l, Box::new(t), Box::new(f), Box::new(rest))),
+    ensures
+        prem_rw(s, sg, r) <==> (prem_one(s, sg, t) && prem_rw(s, sg, rest)),
+{
+    lemma_full_rw_ext(s, r, l, t, f, rest);
+}
+
+/// The same for an entry of uncertain presence: its presence is `Unit` or `Bool` under `sg`, and
+/// when `Bool` its rest lacks the label (`rl_d`) and its field satisfies `Eq`.
+pub proof fn lemma_prem_rw_maybe(
+    s: &Store,
+    sg: Subst,
+    r: Rw,
+    l: Seq<char>,
+    p: Typ,
+    t: Typ,
+    f: Typ,
+    rest: Rw,
+)
+    requires
+        exists|u: Rw| is_full_rw(s, r, u),
+        rres(s, r) == Some(Rw::Maybe(l, Box::new(p), Box::new(t), Box::new(f), Box::new(rest))),
+    ensures
+        prem_rw(s, sg, r) <==> ({
+            let pp = apply(sg, full(s, p));
+            &&& pp == Typ::Unit || pp == Typ::Bool
+            &&& pp == Typ::Bool ==> rl_d(s, full_rw(s, rest), l)
+            &&& pp == Typ::Bool ==> sat_b(sg, Sort::Eq, apply(sg, full(s, t)), Seq::empty())
+            &&& prem_one(s, sg, t)
+            &&& prem_rw(s, sg, rest)
+        }),
+{
+    lemma_full_rw_maybe(s, r, l, p, t, f, rest);
 }
 
 /// `sg` with the presence atoms of `ps` read `Bool` (`reB` of `GoatUnifySpec.v`); the sorts of the
