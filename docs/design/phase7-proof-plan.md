@@ -1,5 +1,13 @@
 # Phase 7 proof plan: the inference algorithm is complete, and a nightly fuzzer tests it (design pass)
 
+> **2026-12-11: the row induction stops.** The owner decided that Coq no longer proves W's
+> unifier complete on rows with entries of uncertain presence. Statement A takes that step as a
+> named hypothesis, `UnifierMostGeneral`, and the Verus proofs of the real unifier carry it. The
+> 7.8 stages from 7.8l on that build the row induction (`TRIS`/`TRISA`, `URFS`, `ld`, the
+> re-choice, `FieldClass`, the loop simulation) are history from here; stage 7.8dg's questions on
+> R1′ stay open with the owner. What stays, what is deleted and the remaining Verus stages are in
+> [ADR 0044, amendment 2026-12-11](../adr/0044-verify-the-real-unifier-with-aeneas.md#amendment-2026-12-11-coq-stops-at-the-row-unifier-verus-carries-it).
+
 Status: DRAFT for the architect, with owner questions in section 9. Issue #456,
 part of #435, governed by ADR 0037 (decisions 2 and 6, and the amendments), ADR
 0038 (sorts) and the decision recorded on #456 (2026-11-14): no immediately
