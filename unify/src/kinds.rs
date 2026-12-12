@@ -152,6 +152,36 @@ impl Kinds {
             != self.ordered)
     }
 
+    /// The set names `Appendable`.
+    pub closed spec fn is_app(self) -> bool {
+        self.appendable
+    }
+
+    /// Whether the set names `Appendable`.
+    pub fn appendable(self) -> (r: bool)
+        ensures
+            r == self.is_app(),
+    {
+        self.appendable
+    }
+
+    /// What a field of a record or tag payload must satisfy when the whole does: everything but
+    /// `Appendable`, which is about the whole's shape. The sort ignores `Appendable`.
+    pub fn for_fields(self) -> (r: Kinds)
+        ensures
+            r.sort() == self.sort(),
+            self.conflict_free() ==> r.conflict_free(),
+    {
+        Kinds {
+            eq: self.eq,
+            appendable: false,
+            numeric: self.numeric,
+            ordered: self.ordered,
+            literal: self.literal,
+            quot: self.quot,
+        }
+    }
+
     /// Whether the variable is a whole-number literal's type, which falls back to `Int` if
     /// nothing makes it `Float`.
     pub fn is_literal(self) -> (r: bool)
@@ -265,19 +295,6 @@ impl Kinds {
     /// Whether a scalar this variable becomes is a `Float`, not an `Int`.
     pub fn is_quot(self) -> bool {
         self.quot
-    }
-
-    pub fn appendable(self) -> bool {
-        self.appendable
-    }
-
-    /// What a field of a record or tag payload must satisfy when the whole
-    /// does: everything but `Appendable`, which is about the whole's shape.
-    pub fn for_fields(self) -> Kinds {
-        Kinds {
-            appendable: false,
-            ..self
-        }
     }
 }
 
