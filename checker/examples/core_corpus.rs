@@ -2571,6 +2571,17 @@ const HANDWRITTEN: &[&str] = &[
     "tag Box = Wrap(_)\nf = program(u, w, q) do v1 = if true then Wrap(w) else Wrap(q) done\n v2 = {...v1, l: true}\n v3 = {...q, l: v2}\n {l, ...v4} = q\n v5 = {...u, l: v3} done\nf",
     "tag Box = Wrap(_)\nf = program(u) do v0 = Wrap(u)\n v1 = {...v0, k: u}\n v1 done\nf",
     ROW_CUT_IN_LIST,
+    "f = program(r) do p = r.p\n a = r.a\n b = r.b\n x = r.x\n t1 = {...a, l: {l: x}}\n t2 = {...b, l: x}\n t3 = {...p, l: a}\n t4 = {...p, l: b}\n x done\nf",
+    "f = program(r) do p = r.p\n a = r.a\n b = r.b\n x = r.x\n t4 = {...p, l: b}\n t3 = {...p, l: a}\n t2 = {...b, l: x}\n t1 = {...a, l: {l: x}}\n x done\nf",
+    "f = program(r) do p = r.p\n a = r.a\n b = r.b\n x = r.x\n t2 = {...b, l: x}\n t4 = {...p, l: b}\n t1 = {...a, l: {l: x}}\n t3 = {...p, l: a}\n x done\nf",
+    "f = program(r) do p = r.p\n a = r.a\n b = r.b\n x = r.x\n t = {g1: {...a, l: {l: x}}, g2: {...b, l: x}, g3: {...p, l: a}, g4: {...p, l: b}}\n x done\nf",
+    "f = program(p, q, c, x) do t1 = {...q, l: {l: x}}\n t2 = {...p, l: c}\n t3 = {...q, l: c}\n t4 = {...p, l: x}\n x done\nf",
+    "f = program(p, q, c, x) do t4 = {...p, l: x}\n t3 = {...q, l: c}\n t2 = {...p, l: c}\n t1 = {...q, l: {l: x}}\n x done\nf",
+    "f = program(u, q) do a = {...q, k: {l: 1}}\n b = {...q, k: {l: true}}\n q done\nf",
+    "f = program(u, q) do b = {...q, k: {l: true}}\n a = {...q, k: {l: 1}}\n q done\nf",
+    "f = program(u, q) do x = u.l\n a = {...q, k: u}\n b = {...q, k: {l: u}}\n q done\nf",
+    "f = program(u, q) do a = {...q, k: {l: 1}}\n b = {...q, k: {l: true}}\n q done\nf({k: {l: 1}}, {k: {l: true}})",
+    "f = program(p, q) do x = {...p, a: {n: 1, s: \"a\"}}\n y = {...q, a: {n: \"b\", s: 2}}\n r = if true then p else q done\n t = p.a\n t done\n1",
 ];
 
 /// One program from generator `kind` (taken modulo the four), every choice

@@ -1977,3 +1977,18 @@ rebuilt on it. `Live P` and `Avoid` become `LiveG E F` over type atoms and row v
 where predicates `E` and `F` on the atoms an image mentions replace the allowed set of
 images `P`: the extension renames (`Cov`) but invents no atom, so a bound on atoms survives
 a step where "record-free" does not.
+
+## Held equations: R1'' in the checker, W's per-let runs differ (issue 1000)
+
+The checker decides the held equations of the presences a `let` frees by R1'' (ADR 0033,
+2026-12-11 amendment): a strict present run, then all those presences absent when it fails.
+Coq W (`GoatInferW.v`) is no longer the reference for this behaviour (ADR 0044, 2026-12-11
+amendment). Its per-`let` runs differ from R1'': an absent run first, a present run when the
+presences do not all end `Bool`, and `keep_absent` when the present run fails. W
+decides at each owned `let`, the checker at the `let` where the presence becomes free, and W
+has no loop cut before applying the equations. So the two disagree on programs where the
+choice shows, such as issue 1000's (W accepts at two incomparable types depending on order,
+the checker at one) and the forms of 7.8bp (W refused or accepted differently). The
+differential skips the programs where the two disagree, each with a named reason. The
+statements proved of W (statement A and the held-equation soundness) are about W and are
+unchanged.

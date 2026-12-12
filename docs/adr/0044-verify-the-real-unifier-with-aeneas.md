@@ -100,8 +100,11 @@ friction, where Verus proved more code with fewer workarounds.
   still builds for `wasm32-unknown-unknown`.
 - **D2. Proofs claim error-free calls.** A theorem says what holds on `Ok`. Error values carry
   no soundness claim beyond `wf` and `extends`.
-- **D3. Trail store.** Bindings live in a store with a trail that `rollback` rewinds. The
-  `wf` invariant ties each binding to its trail entry, which makes `resolve` terminate.
+- **D3. Trail store.** Bindings live in a store with a trail: each write takes the next
+  position and nothing is deleted, so the store can be read as it stood at an earlier mark.
+  The store has no rollback. The checker's held-equation decision (ADR 0033, 2026-12-11
+  amendment) tries a run on a unifier holding only the slice it can reach instead. The `wf`
+  invariant ties each binding to its trail entry, which makes `resolve` terminate.
 - **D4. Outside the first theorems.** Knots (`mu`), receivers and methods are in the code and
   keep `wf`, but the first soundness theorems cover the base-and-function fragment only.
   Rows are verified for bounds, termination and `wf`, not yet for soundness.

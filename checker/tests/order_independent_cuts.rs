@@ -86,37 +86,62 @@ mod a_value_holds_another {
     }
 }
 
-/// Two optional entries whose values differ only below the top stay refused.
+/// Two optional entries whose values differ only below the top cannot both
+/// hold, so the `let` that frees them decides them absent together, in either
+/// order and whenever a field is read.
 mod values_that_differ_below_the_top {
     use super::*;
 
     #[test]
     fn a_field_read_before_the_spreads() {
-        refused_alike(
+        let ty = accepted_alike(
             "f = program(u, q) do x = u.l\n ",
             "a = {...q, k: u}",
             "b = {...q, k: {l: u}}",
             " q done\nf",
         );
+        assert_eq!(ty, "({l: a, …}, {…}) -> {…}");
     }
 
     #[test]
     fn a_field_read_after_the_spreads() {
-        refused_alike(
+        let ty = accepted_alike(
             "f = program(u, q) do ",
             "a = {...q, k: u}",
             "b = {...q, k: {l: u}}",
             " x = u.l\n q done\nf",
         );
+        assert_eq!(ty, "({l: a, …}, {…}) -> {…}");
     }
 
     #[test]
     fn two_scalars_under_one_label() {
-        refused_alike(
+        let ty = accepted_alike(
             "f = program(u, q) do ",
             "a = {...q, k: {l: 1}}",
             "b = {...q, k: {l: true}}",
             " q done\nf",
+        );
+        assert_eq!(ty, "(a, {…}) -> {…}");
+    }
+
+    #[test]
+    fn a_call_that_needs_the_field_is_refused() {
+        refused_alike(
+            "f = program(u, q) do ",
+            "a = {...q, k: {l: 1}}",
+            "b = {...q, k: {l: true}}",
+            " q done\nf({k: {l: 1}}, {k: {l: true}})",
+        );
+    }
+
+    #[test]
+    fn a_read_of_the_field_is_refused() {
+        refused_alike(
+            "f = program(u, q) do ",
+            "a = {...q, k: {l: 1}}",
+            "b = {...q, k: {l: true}}",
+            " y = q.k\n q done\nf",
         );
     }
 }
