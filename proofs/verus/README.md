@@ -1136,7 +1136,48 @@ reading as a record whose flag is a function.
 The other binding paths keep flags leaves: `unify_flag` binds to a leaf (`is_leaf`), `unify_pres`
 to a presence, `absent_pres` to `Bool`, and a row binding binds no type variable (the grown row of
 `surface` takes a fresh flag variable). So `flags_leaf` cannot be added to `carries` as a fact the
-call establishes; it needs a premise that rules the shape out, a decision for the coordinator.
+call establishes; it needs a premise that rules the shape out. The flag discipline, next, is that
+premise.
+
+#### As built, V3c, the flag discipline
+
+The premise that rules out `example_flag_bound_off_leaf` is a sort discipline: a set `fs` of flag
+variables, disjoint from the variables that stand at a type or a presence. The calculus has no
+flags, so the premise has no Rocq twin; it is an input premise of the Verus statement beside
+`ps_a`, `ld_t` and `af_t` (the D5 table below).
+
+- `fd_t(fs, t)`, `fd_rw` and `fd_flag`: in `t`, read at a type position, every method flag is a
+  constant or a variable of `fs`, and every variable at a type or a presence is not in `fs`.
+  `flag_disc(s, fs, a, b)` asks it of `full(s, a)` and `full(s, b)`.
+- `fd_carries(s, s2, fs, fs2, lim)`: each old variable that `s` leaves free reads in `s2` by its
+  sort under `fs2` (`fd_var`: a flag variable as a flag, any other as a type), and each old row
+  variable as a row under the discipline. `carries` gains it, and with it the two parameters `fs`
+  and `fs2`.
+- Each binding path keeps it:
+  - `lemma_fd_bind`: a bind of a type variable to a target of the variable's sort, with `fs`
+    unchanged. The bind arm and `bind_record` bind a variable that stands at a type, so the
+    discipline keeps it out of `fs`; `unify_flag` binds a flag variable to the other flag, a
+    leaf; `unify_pres` and `absent_pres` bind a presence to `Unit`, `Bool` or a presence variable.
+  - `lemma_fd_bind_row`: a bind of a row variable, under any `fs2` that agrees with `fs` below the
+    old limit. `lemma_fd_grown` is `surface`'s grown row: its fresh flag variable joins `fs2` and
+    its fresh field variable does not.
+- `lemma_fd_carries_trans` composes two calls. It asks that what each old variable reads as after
+  the first call lie below the second call's limit, which is stated as a premise for now.
+- `lemma_fd_carry_t` takes the discipline from a type to its reading in a later store, and
+  `lemma_prem_carry` now carries it with premises 2 to 4.
+- `lemma_fd_flags_leaf` and `lemma_fd_carries_flags_leaf` give the `flags_leaf` that
+  `lemma_apply_full` and the frame lemmas ask, from the discipline. `lemma_carries_bind` asks
+  `!fs.contains(x)` and `fd_t(fs, full(s0, tt))` in place of `flags_leaf(full(s0, tt))`.
+
+The checker keeps the two sorts apart, so the inputs it hands the unifier meet the discipline
+(read 2026-12-12). A flag position holds `METHOD` or `PLAIN`, a variable minted by `fresh()` at
+that flag position (`infer.rs`'s field access, `infer_restrict` and a record pattern;
+`Unifier::surface`'s grown entry), or a flag copied from another flag position (a spread's
+override, `tie_methods`). Instantiation renames each quantified variable to its own fresh one,
+and `Unifier::unify_method` and `check_take` bind a flag variable only to a flag. No path puts a
+variable minted for a flag at a type.
+
+The discipline is not yet a conclusion of `unify_plain`; it is wired in with step 2.
 
 #### As built, V4a (closed rows that lack a label)
 
@@ -1730,13 +1771,14 @@ reads both sides.
 | premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), in `prem_one`, carried across a call by `lemma_prem_carry` (`lemma_sat_kall`: `sat_b` is invariant under `kall`), not yet asked | V3c |
 | premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), `prem_pair` asks it of the two `full`s, not yet asked by `unify_plain`. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding | V3c |
 | premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), not yet asked by `unify_plain` | threading, with V3c (see "As built, V3b, second part") |
+| (no Coq premise) the flag discipline `fd`: flag variables and type variables are disjoint | none: the calculus has no method flags | `flag_disc` (`fd_t`, `fd_rw`, `fd_flag` of `full(s, a)` and `full(s, b)`, over a set `fs` of flag variables), carried by `fd_carries` inside `carries`; the checker meets it (see "As built, V3c, the flag discipline"); not yet asked by `unify_plain` | V3c |
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
 | success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; an escape is refuted (`r.refuted` on a non-plain run, V4d) or outside `in_fragment` | V4, item 4 |
 | (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
 | conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim. `re_keeps(sg, ps, t)` is one input's half; `lemma_re_keeps_avoid` and `lemma_re_keeps_parts` give the frame of a re-choice (see "The re-choice across the parts of a call"). The dead-only conjunct (every atom of `ps` occurs in `full(s, a)` and `full(s, b)` only where `sg` reads it dead: `deadT`/`deadOnly` in `GoatUnifySpec.v`, `dead_t`/`dead_rw`/`dead_only` here) is part of the conclusion in both, so the parts of a call that share a presence atom are joined atom by atom (`lemma_dead_frame`, `lemma_re_keeps_parts_dead`, `lemma_re_keeps_seq`; the frame also asks `ps_a` and `flags_leaf`) | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
 | conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable; `lemma_apply_full` (a respecting `sg` makes `t` and `full(s, t)` equal up to `req`, under `ps_a` and `flags_leaf` of the reading) and `lemma_carries_bind` (step 2's bind case), not yet wired in | V3 (agreement up to the re-choice) |
-| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT`, `af` and the lacks, of the old variables `s` leaves free), used by `lemma_prem_carry` to move premises 2 to 4 to the next sub-call; not yet a conclusion of `unify_plain`. `flags_leaf` of what an old variable reads as is not carried by a call (`example_flag_bound_off_leaf`), so composing `carries` waits on a premise that rules that out | V3c |
+| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT`, `af` and the lacks, of the old variables `s` leaves free), used by `lemma_prem_carry` to move premises 2 to 4 to the next sub-call; not yet a conclusion of `unify_plain`. `flags_leaf` of what an old variable reads as is not carried by a call without the flag discipline (`example_flag_bound_off_leaf`); `carries` carries the discipline (`fd_carries`), which gives it (`lemma_fd_carries_flags_leaf`) | V3c |
 
 The premises `DOk D n` and `DsrtA D Sg` are not in the amendment's list of six; they are the
 environment conditions `unify_tD_complete_full` has (`DOk`, `DrowW`) and `PkgF` carries
