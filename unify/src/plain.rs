@@ -12136,6 +12136,374 @@ pub open spec fn reads_args(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat) -> bo
     }
 }
 
+/// `u` is `t` with the store's bindings applied, read to some depth (`t`'s finite reading).
+pub open spec fn is_full(s: &Store, t: Typ, u: Typ) -> bool {
+    exists|n: nat| reads(s, t, u, n)
+}
+
+/// The same for a row.
+pub open spec fn is_full_rw(s: &Store, r: Rw, u: Rw) -> bool {
+    exists|n: nat| reads_rw(s, r, u, n)
+}
+
+/// `t` with every binding of the store applied, the type Coq's W hands to `unify_tD`. The premises
+/// `ps_a`, `ld_t`, `af_t` and `rows_agree` are asked of it, not of `t`: none of them passes from a
+/// variable to what the store binds it to (`example_rows_agree_not_through_binding`). It is
+/// meaningful when `fin(s)`, which gives `t` a reading (`lemma_full_reads`); its parts are the
+/// `full` of the parts of `t` (`lemma_full_func`, `lemma_full_record`, `lemma_full_rw_ext`).
+pub open spec fn full(s: &Store, t: Typ) -> Typ {
+    choose|u: Typ| is_full(s, t, u)
+}
+
+/// `full` of a row.
+pub open spec fn full_rw(s: &Store, r: Rw) -> Rw {
+    choose|u: Rw| is_full_rw(s, r, u)
+}
+
+proof fn lemma_reads_unique(s: &Store, t: Typ, u: Typ, n: nat, v: Typ, m: nat)
+    requires
+        reads(s, t, u, n),
+        reads(s, t, v, m),
+    ensures
+        u == v,
+    decreases n, 1nat,
+{
+    reveal_with_fuel(reads, 2);
+    match res(s, t) {
+        Some(Typ::Func(xs, r)) => {
+            if let (Typ::Func(us, ur), Typ::Func(vs, vr)) = (u, v) {
+                lemma_reads_args_unique(s, xs, us, (n - 1) as nat, vs, (m - 1) as nat);
+                lemma_reads_unique(s, *r, *ur, (n - 1) as nat, *vr, (m - 1) as nat);
+            }
+        },
+        Some(Typ::Record(ra)) => {
+            if let (Typ::Record(ua), Typ::Record(va)) = (u, v) {
+                lemma_reads_rw_unique(s, ra, ua, (n - 1) as nat, va, (m - 1) as nat);
+            }
+        },
+        Some(Typ::Variant(ra)) => {
+            if let (Typ::Variant(ua), Typ::Variant(va)) = (u, v) {
+                lemma_reads_rw_unique(s, ra, ua, (n - 1) as nat, va, (m - 1) as nat);
+            }
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_reads_rw_unique(s: &Store, ra: Rw, ua: Rw, n: nat, va: Rw, m: nat)
+    requires
+        reads_rw(s, ra, ua, n),
+        reads_rw(s, ra, va, m),
+    ensures
+        ua == va,
+    decreases n, 2nat,
+{
+    reveal_with_fuel(reads_rw, 2);
+    match rres(s, ra) {
+        Some(Rw::Ext(l1, t, f1, r1)) => {
+            if let (Rw::Ext(_, u, f2, r2), Rw::Ext(_, v, f3, r3)) = (ua, va) {
+                lemma_reads_unique(s, *t, *u, (n - 1) as nat, *v, (m - 1) as nat);
+                lemma_reads_unique(s, *f1, *f2, (n - 1) as nat, *f3, (m - 1) as nat);
+                lemma_reads_rw_unique(s, *r1, *r2, (n - 1) as nat, *r3, (m - 1) as nat);
+            }
+        },
+        Some(Rw::Maybe(l1, p1, t, f1, r1)) => {
+            if let (Rw::Maybe(_, p2, u, f2, r2), Rw::Maybe(_, p3, v, f3, r3)) = (ua, va) {
+                lemma_reads_unique(s, *p1, *p2, (n - 1) as nat, *p3, (m - 1) as nat);
+                lemma_reads_unique(s, *t, *u, (n - 1) as nat, *v, (m - 1) as nat);
+                lemma_reads_unique(s, *f1, *f2, (n - 1) as nat, *f3, (m - 1) as nat);
+                lemma_reads_rw_unique(s, *r1, *r2, (n - 1) as nat, *r3, (m - 1) as nat);
+            }
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_reads_args_unique(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat, vs: Seq<Typ>, m: nat)
+    requires
+        reads_args(s, xs, us, n),
+        reads_args(s, xs, vs, m),
+    ensures
+        us == vs,
+    decreases n, 2nat, xs.len(),
+{
+    reveal_with_fuel(reads_args, 2);
+    if xs.len() > 0 {
+        lemma_reads_unique(s, xs[0], us[0], n, vs[0], m);
+        lemma_reads_args_unique(
+            s,
+            xs.drop_first(),
+            us.drop_first(),
+            n,
+            vs.drop_first(),
+            m,
+        );
+        assert forall|i: int| 0 <= i < us.len() implies us[i] == vs[i] by {
+            if i > 0 {
+                assert(us.drop_first()[i - 1] == vs.drop_first()[i - 1]);
+            }
+        }
+        assert(us =~= vs);
+    }
+}
+
+/// A reading of `t` is `full(s, t)`.
+proof fn lemma_full_is(s: &Store, t: Typ, u: Typ, n: nat)
+    requires
+        reads(s, t, u, n),
+    ensures
+        full(s, t) == u,
+{
+    assert(is_full(s, t, u));
+    let w = full(s, t);
+    let m = choose|m: nat| reads(s, t, w, m);
+    lemma_reads_unique(s, t, w, m, u, n);
+}
+
+proof fn lemma_full_rw_is(s: &Store, r: Rw, u: Rw, n: nat)
+    requires
+        reads_rw(s, r, u, n),
+    ensures
+        full_rw(s, r) == u,
+{
+    assert(is_full_rw(s, r, u));
+    let w = full_rw(s, r);
+    let m = choose|m: nat| reads_rw(s, r, w, m);
+    lemma_reads_rw_unique(s, r, w, m, u, n);
+}
+
+/// In a finite store `t` has a reading, and `full(s, t)` is it.
+proof fn lemma_full_reads(s: &Store, t: Typ)
+    requires
+        fin(s),
+    ensures
+        exists|n: nat| reads(s, t, full(s, t), n),
+{
+    assert(has_reading(s, t));
+    let (n, u) = choose|n: nat, u: Typ| reads(s, t, u, n);
+    assert(is_full(s, t, u));
+}
+
+/// `full` of a function is a function of the `full` of its parts.
+pub proof fn lemma_full_func(s: &Store, t: Typ, xs: Seq<Typ>, r: Typ)
+    requires
+        fin(s),
+        res(s, t) == Some(Typ::Func(xs, Box::new(r))),
+    ensures
+        full(s, t) is Func,
+        full(s, t)->Func_0.len() == xs.len(),
+        forall|i: int|
+            0 <= i < xs.len() ==> #[trigger] full(s, t)->Func_0[i] == full(s, xs[i]),
+        *full(s, t)->Func_1 == full(s, r),
+{
+    lemma_full_reads(s, t);
+    let n = choose|n: nat| reads(s, t, full(s, t), n);
+    reveal_with_fuel(reads, 2);
+    match full(s, t) {
+        Typ::Func(us, ur) => {
+            assert(n > 0);
+            assert forall|i: int| 0 <= i < xs.len() implies #[trigger] us[i] == full(
+                s,
+                xs[i],
+            ) by {
+                lemma_reads_args_at(s, xs, us, (n - 1) as nat, i);
+                lemma_full_is(s, xs[i], us[i], (n - 1) as nat);
+            }
+            lemma_full_is(s, r, *ur, (n - 1) as nat);
+        },
+        _ => {
+            assert(false);
+        },
+    }
+}
+
+/// `full` of a record is a record, of the `full` of its row.
+pub proof fn lemma_full_record(s: &Store, t: Typ, ra: Rw)
+    requires
+        fin(s),
+        res(s, t) == Some(Typ::Record(ra)),
+    ensures
+        full(s, t) is Record,
+        full(s, t)->Record_0 == full_rw(s, ra),
+{
+    lemma_full_reads(s, t);
+    let n = choose|n: nat| reads(s, t, full(s, t), n);
+    reveal_with_fuel(reads, 2);
+    match full(s, t) {
+        Typ::Record(ua) => {
+            assert(n > 0);
+            lemma_full_rw_is(s, ra, ua, (n - 1) as nat);
+        },
+        _ => {
+            assert(false);
+        },
+    }
+}
+
+/// `full` of a row that reads to an extension is the extension of the `full` of its parts, when
+/// the row has a finite reading.
+pub proof fn lemma_full_rw_ext(s: &Store, r: Rw, l: Seq<char>, t: Typ, f: Typ, rest: Rw)
+    requires
+        exists|u: Rw| is_full_rw(s, r, u),
+        rres(s, r) == Some(Rw::Ext(l, Box::new(t), Box::new(f), Box::new(rest))),
+    ensures
+        full_rw(s, r) is Ext,
+        full_rw(s, r)->Ext_0 == l,
+        *full_rw(s, r)->Ext_1 == full(s, t),
+        *full_rw(s, r)->Ext_2 == full(s, f),
+        *full_rw(s, r)->Ext_3 == full_rw(s, rest),
+{
+    let u0 = choose|u: Rw| is_full_rw(s, r, u);
+    let n = choose|n: nat| reads_rw(s, r, u0, n);
+    lemma_full_rw_is(s, r, u0, n);
+    reveal_with_fuel(reads_rw, 2);
+    match u0 {
+        Rw::Ext(_, tu, fu, ru) => {
+            assert(n > 0);
+            lemma_full_is(s, t, *tu, (n - 1) as nat);
+            lemma_full_is(s, f, *fu, (n - 1) as nat);
+            lemma_full_rw_is(s, rest, *ru, (n - 1) as nat);
+        },
+        _ => {
+            assert(false);
+        },
+    }
+}
+
+/// `full` of a row that reads to an entry of uncertain presence, likewise.
+pub proof fn lemma_full_rw_maybe(
+    s: &Store,
+    r: Rw,
+    l: Seq<char>,
+    p: Typ,
+    t: Typ,
+    f: Typ,
+    rest: Rw,
+)
+    requires
+        exists|u: Rw| is_full_rw(s, r, u),
+        rres(s, r) == Some(Rw::Maybe(l, Box::new(p), Box::new(t), Box::new(f), Box::new(rest))),
+    ensures
+        full_rw(s, r) is Maybe,
+        full_rw(s, r)->Maybe_0 == l,
+        *full_rw(s, r)->Maybe_1 == full(s, p),
+        *full_rw(s, r)->Maybe_2 == full(s, t),
+        *full_rw(s, r)->Maybe_3 == full(s, f),
+        *full_rw(s, r)->Maybe_4 == full_rw(s, rest),
+{
+    let u0 = choose|u: Rw| is_full_rw(s, r, u);
+    let n = choose|n: nat| reads_rw(s, r, u0, n);
+    lemma_full_rw_is(s, r, u0, n);
+    reveal_with_fuel(reads_rw, 2);
+    match u0 {
+        Rw::Maybe(_, pu, tu, fu, ru) => {
+            assert(n > 0);
+            lemma_full_is(s, p, *pu, (n - 1) as nat);
+            lemma_full_is(s, t, *tu, (n - 1) as nat);
+            lemma_full_is(s, f, *fu, (n - 1) as nat);
+            lemma_full_rw_is(s, rest, *ru, (n - 1) as nat);
+        },
+        _ => {
+            assert(false);
+        },
+    }
+}
+
+/// Premises 2 to 4 of `UnifierMostGeneral` on one input: `psA`, `ldT` and `af` of `full(s, t)`.
+pub open spec fn prem_one(s: &Store, sg: Subst, t: Typ) -> bool {
+    &&& ps_a(sg, full(s, t))
+    &&& ld_t(s, sg, full(s, t))
+    &&& af_t(sg, full(s, t))
+}
+
+/// Premises 2 to 5 on the two inputs of a call, with the store's bindings applied.
+pub open spec fn prem_pair(s: &Store, sg: Subst, a: Typ, b: Typ) -> bool {
+    &&& prem_one(s, sg, a)
+    &&& prem_one(s, sg, b)
+    &&& rows_agree(sg, full(s, a), full(s, b))
+}
+
+/// `sg` with the presence atoms of `ps` read `Bool` (`reB` of `GoatUnifySpec.v`); the sorts of the
+/// variables are as `sg` has them.
+pub open spec fn re_b(sg: Subst, ps: Set<u32>) -> Subst {
+    Sub {
+        ty: |x: u32|
+            if ps.contains(x) {
+                Typ::Bool
+            } else {
+                (sg.ty)(x)
+            },
+        row: sg.row,
+        tsort: sg.tsort,
+        rsort: sg.rsort,
+    }
+}
+
+/// `p` is the presence variable of an entry of uncertain presence of `t`, at any depth through
+/// functions and rows (`presT` of `GoatUnifySpec.v`; a variant's row is read as a record's).
+pub open spec fn pres_t(p: u32, t: Typ) -> bool
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Func(xs, r) => {
+            ||| exists|i: int| 0 <= i < xs.len() && #[trigger] pres_t(p, xs[i])
+            ||| pres_t(p, *r)
+        },
+        Typ::Record(r) => pres_r(p, r),
+        Typ::Variant(r) => pres_r(p, r),
+        _ => false,
+    }
+}
+
+pub open spec fn pres_r(p: u32, r: Rw) -> bool
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, _, rest) => pres_t(p, *t) || pres_r(p, *rest),
+        Rw::Maybe(_, q, t, _, rest) => *q == Typ::Var(p) || pres_t(p, *t) || pres_r(p, *rest),
+        _ => false,
+    }
+}
+
+/// `ps` is a re-choice of presence atoms of the two inputs of a call, with the store's bindings
+/// applied, and `re_b(sg, ps)` makes each of them the same type as `sg` does (the first two
+/// conclusions of `UnifierMostGeneral`). Equality is up to the re-choice: `sg` itself need not
+/// agree with the result of the call.
+pub open spec fn re_choice(s: &Store, sg: Subst, ps: Set<u32>, a: Typ, b: Typ) -> bool {
+    &&& forall|p: u32|
+        #![trigger ps.contains(p)]
+        ps.contains(p) ==> pres_t(p, full(s, a)) || pres_t(p, full(s, b))
+    &&& kall(apply(re_b(sg, ps), full(s, a)), apply(sg, full(s, a)))
+    &&& kall(apply(re_b(sg, ps), full(s, b)), apply(sg, full(s, b)))
+}
+
+/// `re_b` changes only the atoms of the set.
+proof fn lemma_re_b_at(sg: Subst, ps: Set<u32>, v: u32)
+    ensures
+        !ps.contains(v) ==> sub_ty(re_b(sg, ps), v) == sub_ty(sg, v),
+        ps.contains(v) ==> sub_ty(re_b(sg, ps), v) == Typ::Bool,
+        sub_row(re_b(sg, ps), v) == sub_row(sg, v),
+{
+}
+
+/// The empty re-choice is `sg`.
+proof fn lemma_re_b_empty(sg: Subst)
+    ensures
+        re_b(sg, Set::empty()) == sg,
+{
+    assert(re_b(sg, Set::empty()).ty =~= sg.ty);
+}
+
+/// The empty set is a re-choice of any pair.
+proof fn lemma_re_choice_empty(s: &Store, sg: Subst, a: Typ, b: Typ)
+    ensures
+        re_choice(s, sg, Set::empty(), a, b),
+{
+    lemma_re_b_empty(sg);
+    lemma_kall_refl(apply(sg, full(s, a)));
+    lemma_kall_refl(apply(sg, full(s, b)));
+}
+
 /// The type has no recursive type and no entry of uncertain presence in it.
 pub open spec fn rec_free(t: Typ) -> bool
     decreases t,
