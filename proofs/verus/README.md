@@ -802,6 +802,14 @@ The test now asserts both counts are 0. The other escapes there, with the cause 
 
 #### Open for V4
 
+Decision (owner's coordinator, 2026-12-11): statement A's lemma has the form
+`respects(sg, s0) && unifies(sg, a, b) && fragment && enough fuel and limits ==> r.plain`, which is
+premise 6 of `UnifierMostGeneral`. Every escape that remains on an error path owes a refutation at
+its own site (no respecting substitution unifies the pair), carried up by a ghost `blocked`
+postcondition on non-plain runs. The lift needs the runs before it to be `!unclaimed`, so it waits
+for V3 to read `Maybe` through `apply`. Order: the two `Presence` pairs (`surface` on a kinded row
+variable, with `af`), the mirrored order, the refutations that do not need `Maybe`, then the lemma.
+
 Corpus escapes that remain, by cause (`plain_coverage`, same 3,133 pairs):
 
 | escape | count | cause | on statement A's fragment? |
