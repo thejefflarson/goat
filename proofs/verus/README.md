@@ -906,6 +906,39 @@ since `eqv_rw`'s arm for an entry against an extension finds the extension's lab
 row, and nothing yet produces that from `eqv_rw` of the rests. The run is `unclaimed`, as every
 run that holds an entry of uncertain presence.
 
+#### As built, V4c (`surface` on a kinded row variable)
+
+The Var arm of plain `surface` used to give up on a row variable with row kinds. It now grows one
+as `Unifier::surface_resolved` does, when `maybe_ok` is set:
+
+- it returns `None` when `maybe_ok` is unset, or when the kinds are appendable and the label is no
+  list tag (`list_tag`, an `external_body` call of `is_list_tag`, in the trusted table);
+- otherwise it grows the row as for an unkinded variable, then gives the fresh field the kinds
+  `for_fields` (the kinds without `Appendable`) and the fresh rest the kinds of the variable. The
+  grown variable keeps its kinds, as in the old code (`take_row_kinds` is not called).
+
+`Kinds::for_fields` and `appendable` moved into the `verus!` block: `for_fields(k).sort() ==
+k.sort()` (the sort ignores `Appendable`) and it keeps `conflict_free`, which `set_kinds` and
+`set_row_kinds` require.
+
+`good` is proved directly (`lemma_good_kinded_grow`), not through `lemma_good_of_plain`, which
+needs the variable's row sort to be `Any`. The bound variable is bound to the entry whose field is
+a variable of sort `k.sort()` and whose rest is a row variable of row sort `k.sort()`, so the entry
+satisfies `rssat` of `k.sort()` at depth 2; the two fresh variables are above the old limit, where
+the sorts were `Any`, so every sort only got finer. `set_kinds` and `set_row_kinds` keep the
+tables, `lacks` and the limit, so `lacks_kept`, `fin`, `binds_wf`, `rl_ex`, `rows_wf` and `rfind_m`
+carry over from the unkinded proof.
+
+Substitutions: `lemma_grow_respects` assumes the kinds tables are unchanged, so the `respects`
+postcondition is proved for an unkinded variable only. A kinded variable is grown only when
+`maybe_ok` is set, and the `respects` claim is guarded by `!maybe_ok`. The full claim, for the
+`af` obligation (`rsat_b` on a `Maybe` is `p == Bool || sat_b(t)`), is V3c's debt (#1021): the
+extension of a substitution to the fresh field and rest must satisfy the kinds they now carry.
+
+`plain_coverage` reports `Presence` 0 (it was 2); the test asserts it. Pairs: `Ext{y} | Empty`
+against `Maybe{x} | r`, `r` with row kinds, through `unify_swap_maybe`, `unify_absent`,
+`unify_rows(Empty, Var r')`.
+
 #### Open for V4
 
 Decision (owner's coordinator, 2026-12-11): statement A's lemma has the form
@@ -913,8 +946,7 @@ Decision (owner's coordinator, 2026-12-11): statement A's lemma has the form
 premise 6 of `UnifierMostGeneral`. Every escape that remains on an error path owes a refutation at
 its own site (no respecting substitution unifies the pair), carried up by a ghost `blocked`
 postcondition on non-plain runs. The lift needs the runs before it to be `!unclaimed`, so it waits
-for V3 to read `Maybe` through `apply`. Order: the two `Presence` pairs (`surface` on a kinded row
-variable, with `af`), the mirrored order, the refutations that do not need `Maybe`, then the lemma.
+for V3 to read `Maybe` through `apply`. Order: the two `Presence` pairs (done, "As built, V4c"), the mirrored order, the refutations that do not need `Maybe`, then the lemma.
 
 Corpus escapes that remain, by cause (`plain_coverage`, same 3,133 pairs):
 
@@ -924,12 +956,11 @@ Corpus escapes that remain, by cause (`plain_coverage`, same 3,133 pairs):
 | `Rec` | 3 | a recursive type against a variable | no, recursive |
 | `TyVarKinds` | 5 | a kinded variable against `Bool` or a variable (the violation path, above), and one record against a kinded variable | the violation path is outside it once refuted; not yet |
 | `TyVarOccurs` | 3 | the occurs check hit: the old code ties a recursive knot or reports a cycle | no: a type that contains itself needs a recursive type |
-| `Presence` | 2 | `Ext{y} \| Empty` against `Maybe{x} \| r`, `r` with row kinds | yes: needs `surface` on a kinded row variable and the `af` obligation |
+| `Presence` | 0 | was 2, `Ext{y} \| Empty` against `Maybe{x} \| r`, `r` with row kinds | closed by V4c; the `respects` claim for the grown kinded variable is V3c's |
 
 Not yet moved or refuted: the kinded-variable violation path, `constrain_row`'s held path (the
 row-kinds branch of the row-variable arm, which `check_row` refuses when a field can never meet
-the kind), a row variable against a row with a `Maybe` entry when the variable has kinds, the two
-`Presence` pairs, and the mirrored order when the other row ends in an open row variable (see "As
+the kind), a row variable against a row with a `Maybe` entry when the variable has kinds, the mirrored order when the other row ends in an open row variable (see "As
 built, V4b"). Each needs
 either a verified path or a refutation at its escape, and the lemma itself needs the fuel and
 resource limits (`fuel == 0`, `Head::Lost`, the work counters, `too_complex`) stated as hypotheses.
@@ -1193,6 +1224,7 @@ Everything the proofs rest on beyond the Verus kernel:
 | `#[verifier::external_derive]` on `Ty`, `Row`, `Origin`, `Kinds`, `Span`, `FileId`, `Marks` | `ty.rs`, `kinds.rs`, `span.rs`, `store.rs` | the derived `Clone`, `PartialEq`, `Hash` and `Debug` are ordinary Rust and carry no spec; the proofs never call them on `Ty` or `Row`. `Table::remove` relies on `V::clone` only through vstd's `cloned` |
 | `Table::iter`, `Default for Table`, `Default for Store` | `table.rs`, `store.rs` (outside `verus!`) | unverified; `iter` reads through `get` |
 | `copy_ty` | `plain.rs` (`external_body`) | `Ty::clone` returns a type that reads as the original (`typ_of(r) == typ_of(*t)`); the derived `Clone` copies every field |
+| `list_tag` | `plain.rs` (`external_body`) | returns `is_list_tag(label)`; it has no `ensures`, so the proofs read it as an arbitrary answer and rely only on the old code's check for agreement |
 | `same_label` | `plain.rs` (`external_body`) | `String`'s `==` returns whether the two labels are equal as character sequences (`a@ == b@`) |
 | `Outside::method_flag` | `plain.rs` (trait), `unifier.rs` | raises the `MethodFlag` failure for a label; it leaves the store as it was (`Rest::with` swaps the store in and out) |
 | `copy_row` | `plain.rs` (`external_body`) | `Row::clone` returns a row that reads as the original (`rw_of(r) == rw_of(*t)`), as `copy_ty` does for types |

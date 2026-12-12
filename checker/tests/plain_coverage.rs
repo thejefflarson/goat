@@ -60,6 +60,12 @@ fn the_corpus_reports_how_much_record_traffic_stays_plain() {
                 "{why:?} escapes: a closed row's missing label is raised plain"
             );
         }
+        if matches!(why, Escape::Presence) {
+            assert_eq!(
+                count, 0,
+                "{why:?} escapes: a kinded row variable grows for an entry of uncertain presence"
+            );
+        }
     }
     assert!(rows > 0);
 }

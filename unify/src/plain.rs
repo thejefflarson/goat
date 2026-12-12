@@ -5,6 +5,7 @@
 //! `eqv` below says when two types read as the same type under the store's substitution; see
 //! `proofs/verus/README.md` for how it restates `teq` of `goat.ott`.
 
+use crate::kinds::is_list_tag;
 use crate::store::Store;
 use crate::ty::{Origin, Row, Ty, TypeVar};
 use std::rc::Rc;
@@ -6840,6 +6841,91 @@ proof fn lemma_grow_respects(
     }
 }
 
+/// Whether `label` is a tag a list is built from.
+#[verifier::external_body]
+fn list_tag(label: &str) -> (r: bool) {
+    is_list_tag(label)
+}
+
+/// Growing the row variable `v`, whose kinds `k` go to the fresh field (without `Appendable`) and
+/// the fresh rest, is `good`: `v` is bound to an entry whose field and rest read as satisfying the
+/// sort `v` had, and the two fresh variables took sorts of that sort over `Any`.
+proof fn lemma_good_kinded_grow(s0: &Store, s: &Store, v: u32, first: u32, l: Seq<char>, k: Kinds)
+    requires
+        s0.wf(),
+        s.wf(),
+        extends(s0, s),
+        lacks_grow(s0, s),
+        first as int == s0.limit(),
+        v < s0.limit(),
+        s.limit() == s0.limit() + 3,
+        first + 3 < u32::MAX,
+        forall|w: u32| #[trigger] bound(s, w) == bound(s0, w),
+        forall|w: u32| w != v ==> #[trigger] rbound(s, w) == rbound(s0, w),
+        rbound(s0, v) is None,
+        rbound(s, v) == Some(
+            Rw::Ext(
+                l,
+                Box::new(Typ::Var(first)),
+                Box::new(Typ::Var((first + 2) as u32)),
+                Box::new(Rw::Var((first + 1) as u32)),
+            ),
+        ),
+        s0.row_sort_at(v, u32::MAX) == k.sort(),
+        s.sort_at(first, u32::MAX) == k.sort(),
+        s.row_sort_at((first + 1) as u32, u32::MAX) == k.sort(),
+        forall|w: u32| w != first ==> #[trigger] s.sort_at(w, u32::MAX) == s0.sort_at(w, u32::MAX),
+        forall|w: u32|
+            w != first + 1 ==> #[trigger] s.row_sort_at(w, u32::MAX) == s0.row_sort_at(
+                w,
+                u32::MAX,
+            ),
+    ensures
+        good(s0, s),
+{
+    let ks = k.sort();
+    let g = Rw::Ext(
+        l,
+        Box::new(Typ::Var(first)),
+        Box::new(Typ::Var((first + 2) as u32)),
+        Box::new(Rw::Var((first + 1) as u32)),
+    );
+    s0.lemma_unbound_above(first);
+    s0.lemma_unbound_above((first + 1) as u32);
+    assert forall|w: u32| #![trigger bound(s, w)]
+        bound(s, w) is None implies finer(s.sort_at(w, u32::MAX), s0.sort_at(w, u32::MAX)) by {
+        if w == first {
+            assert(s0.sort_at(w, u32::MAX) == Sort::Any);
+        }
+    }
+    assert forall|w: u32| #![trigger rbound(s, w)]
+        rbound(s, w) is None implies finer(
+        s.row_sort_at(w, u32::MAX),
+        s0.row_sort_at(w, u32::MAX),
+    ) by {
+        if w == first + 1 {
+            assert(s0.row_sort_at(w, u32::MAX) == Sort::Any);
+        }
+    }
+    assert forall|w: u32| #![trigger rbound(s, w)]
+        rbound(s0, w) is None && rbound(s, w) is Some implies rssat(
+        s,
+        s0.row_sort_at(w, u32::MAX),
+        rbound(s, w)->Some_0,
+    ) by {
+        assert(w == v);
+        reveal(rssat);
+        reveal_with_fuel(ssat_n, 2);
+        reveal_with_fuel(rssat_n, 3);
+        assert(bound(s, first) is None);
+        assert(rbound(s, (first + 1) as u32) is None);
+        lemma_rres_of_stuck(s, g);
+        lemma_res_of_stuck(s, Typ::Var(first));
+        lemma_rres_of_stuck(s, Rw::Var((first + 1) as u32));
+        assert(rssat_n(s, ks, g, 2));
+    }
+}
+
 /// Finds `label` in the entries of `row`, as `Unifier::surface` does for a field known to be
 /// present: the field's type, its method flag and the row without it, the entries ahead of it
 /// kept. A row that ends in an unkinded row variable that does not lack `label` is grown there
@@ -7058,7 +7144,15 @@ fn surface<O: Outside>(
                 assert(rw_of(*cur) == Rw::Var(*v));
                 assert(is_rstuck(&s0, Rw::Var(*v)));
             }
-            if !grow || !s.row_unkinded(v) || s.lacks_has(v, label) {
+            let ks = s.row_kinds_of(v);
+            if !grow || s.lacks_has(v, label) {
+                return None;
+            }
+            let refused = match ks {
+                Some(k) => !maybe_ok || (k.appendable() && !list_tag(label.as_str())),
+                None => false,
+            };
+            if refused {
                 return None;
             }
             let first = match s.take_three_ids() {
@@ -7088,7 +7182,30 @@ fn surface<O: Outside>(
             out.row_binding(*v);
             s.bind_row(*v, grown);
             out.surfaced(*v, first);
+            let ghost s4 = *s;
+            if let Some(k) = ks {
+                s.set_kinds(first, k.for_fields());
+                let ghost s5 = *s;
+                s.set_row_kinds(first + 1, k);
+                proof {
+                    assert forall|w: u32| #![trigger s.sort_at(w, u32::MAX)]
+                        w != first implies s.sort_at(w, u32::MAX) == s0.sort_at(w, u32::MAX) by {
+                        s0.lemma_sorts_follow_kinds(&s4, w, u32::MAX);
+                        s5.lemma_sorts_follow_kinds(&*s, w, u32::MAX);
+                    }
+                    s5.lemma_sorts_follow_kinds(&*s, first, u32::MAX);
+                    assert forall|w: u32| #![trigger s.row_sort_at(w, u32::MAX)]
+                        w != first + 1 implies s.row_sort_at(w, u32::MAX) == s0.row_sort_at(
+                        w,
+                        u32::MAX,
+                    ) by {
+                        s0.lemma_row_sorts_follow_row_kinds(&s5, w, u32::MAX);
+                    }
+                }
+            }
             proof {
+                s4.lemma_typ_at_follows_subst(&*s);
+                s4.lemma_row_at_follows_row_subst(&*s);
                 s0.lemma_unbound_above(first);
                 s0.lemma_unbound_above((first + 1) as u32);
                 s0.lemma_unbound_above((first + 2) as u32);
@@ -7115,19 +7232,23 @@ fn surface<O: Outside>(
                         assert(s3.lacks_at(w, u32::MAX, l));
                     }
                 }
-                assert forall|w: u32| #![trigger rbound(&*s, w)]
-                    rbound(&s0, w) is None && rbound(&*s, w) is Some implies s0.row_sort_at(
-                    w,
-                    u32::MAX,
-                ) == Sort::Any by {
-                    assert(w == *v);
+                if ks is None {
+                    assert(s.kinds == s0.kinds);
+                    assert(s.row_kinds == s0.row_kinds);
+                    assert forall|w: u32| #![trigger rbound(&*s, w)]
+                        rbound(&s0, w) is None && rbound(&*s, w) is Some implies s0.row_sort_at(
+                        w,
+                        u32::MAX,
+                    ) == Sort::Any by {
+                        assert(w == *v);
+                    }
+                    assert forall|w: u32| #![trigger bound(&*s, w)]
+                        bound(&s0, w) is None && bound(&*s, w) is Some implies s0.sort_at(
+                        w,
+                        u32::MAX,
+                    ) == Sort::Any by {}
+                    lemma_good_of_plain(&s0, &*s);
                 }
-                assert forall|w: u32| #![trigger bound(&*s, w)]
-                    bound(&s0, w) is None && bound(&*s, w) is Some implies s0.sort_at(
-                    w,
-                    u32::MAX,
-                ) == Sort::Any by {}
-                lemma_good_of_plain(&s0, &*s);
                 if fin(&s0) {
                     assert(occ_free_rw(&s0, Tgt::Row(*v), g)) by {
                         assert forall|u: Rw, n: nat| #[trigger] reads_rw(&s0, g, u, n) implies
@@ -7162,8 +7283,9 @@ fn surface<O: Outside>(
                 ));
                 assert(rbound(&*s, *v) == Some(g));
                 assert(*v < s0.limit());
-                assert(s.kinds == s0.kinds);
-                assert(s.row_kinds == s0.row_kinds);
+                if ks is Some {
+                    lemma_good_kinded_grow(&s0, &*s, *v, first, label@, ks->Some_0);
+                }
                 assert forall|w: u32, l2: Seq<char>|
                     #[trigger] s.lacks_at(w, u32::MAX, l2) == (s0.lacks_at(w, u32::MAX, l2) || (w
                         == first + 1 && (s0.lacks_at(*v, u32::MAX, l2) || l2 == label@))) by {
@@ -7174,8 +7296,10 @@ fn surface<O: Outside>(
                     assert(s3.lacks_at(w, u32::MAX, l2) == s.lacks_at(w, u32::MAX, l2));
                 }
                 assert forall|sg: Subst|
-                    respects(sg, &s0) && rfind_t(apply_rw(sg, rw_of(*row)), label@) is Some
-                        implies exists|sg2: Subst|
+                    ks is None && respects(sg, &s0) && rfind_t(
+                        apply_rw(sg, rw_of(*row)),
+                        label@,
+                    ) is Some implies exists|sg2: Subst|
                     #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
                     lemma_apply_rres(sg, &s0, rw_of(*row), rw_of(*cur));
                     assert(apply_rw(sg, Rw::Var(*v)) == (sg.row)(*v));
