@@ -606,8 +606,11 @@ let same_cat a b = tag a = tag b
 
 type gcfg = { nl : int; np : int; nt : int; nr : int; depth : int; maxent : int }
 
+(* -sharedpres: every entry that has a presence variable has the same one, so the entries of a call share it. *)
+let shared_pres = ref false
+
 let gen_cfg () =
-  { nl = 2 + Random.int 2; np = 1 + Random.int 2; nt = 1 + Random.int 2; nr = 1 + Random.int 3;
+  { nl = 2 + Random.int 2; np = (if !shared_pres then 1 else 1 + Random.int 2); nt = 1 + Random.int 2; nr = 1 + Random.int 3;
     depth = 1 + Random.int 2; maxent = 2 + Random.int 2 }
 
 let gen_pres c = match Random.int 10 with
@@ -805,6 +808,15 @@ let pinned () =
      { lacks = Array.make nr_max [];
        kind = KR (Row_Maybe (l, Typ_Var z, f p_ (Typ_Record (Row_Ext (l, xv, Row_Empty))), Row_Ext (k, Typ_Record Row_Empty, Row_Empty)),
                   Row_Maybe (l, Typ_Var x, f y xv, Row_Ext (k, Typ_Record Row_Empty, Row_Empty))) });
+    (* one presence in two entries of a call: p sits in the k entries' fields and in the l
+       entry.  A unifier that reads x and y absent and p present exists, and W refuses.  The
+       witness is outside the class: the k fields disagree under it and p occurs in the live l
+       entry, which FsW's AO clause rules out. *)
+    ("sp1", "a presence shared by a dead field and a live entry",
+     let fld pr = Typ_Record (Row_Maybe (2, pr, Typ_Int, Row_Empty)) in
+     { lacks = Array.make nr_max [];
+       kind = KR (Row_Maybe (k, Typ_Var x, fld (Typ_Var p_), Row_Maybe (l, Typ_Var p_, Typ_Int, Row_Empty)),
+                  Row_Maybe (k, Typ_Var y, fld Typ_Bool, Row_Ext (l, Typ_Int, Row_Empty))) });
     (* a literal Bool entry without its lack inside a dead field: W's forced-absent rewrite
        unifies that field with a fresh variable *)
     ("fe1", "a dead field W unifies with a fresh variable",
@@ -839,6 +851,7 @@ let () =
       ("-pinned", Arg.Unit (fun () -> mode := "pinned"), "check the pinned examples");
       ("-only", Arg.String (fun s -> only := String.split_on_char ',' s), "pinned ids to check (default all)");
       ("-expect", Arg.Set_string expect, "verdict every checked pinned example must get (default ok_some)");
+      ("-sharedpres", Arg.Set shared_pres, "one presence variable for every entry that has a variable");
       ("-agree", Arg.Set agree_only, "hco without the scalar-clash disjunct (RowsAgree)");
       ("-noprincipal", Arg.Clear check_principal, "skip principality");
       ("-witnesses", Arg.Set_int max_witnesses, "witnesses per principality check");
