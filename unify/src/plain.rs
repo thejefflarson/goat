@@ -2264,14 +2264,16 @@ pub open spec fn lacks_grow(old: &Store, new: &Store) -> bool {
         old.lacks_at(v, u32::MAX, l) ==> new.lacks_at(v, u32::MAX, l)
 }
 
-/// The row has no entry labeled `l`, and ends in `Empty` or in a row variable that lacks `l`
-/// (`rlacks` of `Goat_ott.v`, with a row variable's lacks set read from the store).
+/// The row has no entry labeled `l` and ends in `Empty` (`rlacks` of `Goat_ott.v` under `d_any`,
+/// where a row variable lacks nothing, as `KR D d_any` reads the image of a substitution). A row
+/// variable's lacks set in the store is not consulted: a substitution's image that ends in a row
+/// variable keeps the entries `kr_all` keeps. `s` is unused.
 pub open spec fn rl(s: &Store, r: Rw, l: Seq<char>) -> bool
     decreases r,
 {
     match r {
         Rw::Empty => true,
-        Rw::Var(w) => s.lacks_at(w, u32::MAX, l),
+        Rw::Var(_) => false,
         Rw::Ext(l2, _, _, rest) => l != l2 && rl(s, *rest, l),
         Rw::Maybe(l2, p, _, _, rest) => if l != l2 {
             rl(s, *rest, l)
@@ -2979,6 +2981,435 @@ pub open spec fn respects(sg: Subst, s: &Store) -> bool {
         s.lacks_at(v, u32::MAX, l) ==> rl(s, (sg.row)(v), l)
     &&& forall|v: u32| #![trigger rwf(s, (sg.row)(v))] rwf(s, (sg.row)(v))
     &&& sorted_by(sg, s)
+}
+
+/// `psA` of `GoatUnifySpec.v`: the presence of every entry of `t`, under `sg`, is `Unit` or
+/// `Bool`. Presences are compared with `==`, which is `teq` on `Unit` and `Bool`. The calculus's
+/// arrows take one argument and its entries carry no method flag, so a flag is not asked about,
+/// and a variant's row is read as a record's.
+pub open spec fn ps_a(sg: Subst, t: Typ) -> bool
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Func(xs, r) => {
+            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] ps_a(sg, xs[i])
+            &&& ps_a(sg, *r)
+        },
+        Typ::Record(r) => psr_a(sg, r),
+        Typ::Variant(r) => psr_a(sg, r),
+        _ => true,
+    }
+}
+
+pub open spec fn psr_a(sg: Subst, r: Rw) -> bool
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, _, rest) => ps_a(sg, *t) && psr_a(sg, *rest),
+        Rw::Maybe(_, p, t, _, rest) => {
+            &&& apply(sg, *p) == Typ::Unit || apply(sg, *p) == Typ::Bool
+            &&& ps_a(sg, *t)
+            &&& psr_a(sg, *rest)
+        },
+        _ => true,
+    }
+}
+
+/// `rlacksD D l r` of `GoatDefs.v`, with the lacks set of a row variable read from the store: an
+/// entry of `r` labeled `l` is absent with the same property behind it, and `r` ends in `Empty`
+/// or in a row variable that lacks `l`.
+pub open spec fn rl_d(s: &Store, r: Rw, l: Seq<char>) -> bool
+    decreases r,
+{
+    match r {
+        Rw::Empty => true,
+        Rw::Var(w) => s.lacks_at(w, u32::MAX, l),
+        Rw::Ext(l2, _, _, rest) => l != l2 && rl_d(s, *rest, l),
+        Rw::Maybe(l2, p, _, _, rest) => if l != l2 {
+            rl_d(s, *rest, l)
+        } else {
+            *p == Typ::Bool && rl_d(s, *rest, l)
+        },
+    }
+}
+
+/// `ldT D Sg t` of `GoatUnifySpec.v`: every entry `sg` makes absent has a rest that lacks its
+/// label (the side condition of `req_abs`), the lack read from the store as `D` gives it.
+pub open spec fn ld_t(s: &Store, sg: Subst, t: Typ) -> bool
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Func(xs, r) => {
+            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] ld_t(s, sg, xs[i])
+            &&& ld_t(s, sg, *r)
+        },
+        Typ::Record(r) => ldr_d(s, sg, r),
+        Typ::Variant(r) => ldr_d(s, sg, r),
+        _ => true,
+    }
+}
+
+pub open spec fn ldr_d(s: &Store, sg: Subst, r: Rw) -> bool
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, _, rest) => ld_t(s, sg, *t) && ldr_d(s, sg, *rest),
+        Rw::Maybe(l, p, t, _, rest) => {
+            &&& apply(sg, *p) == Typ::Bool ==> rl_d(s, *rest, l)
+            &&& ld_t(s, sg, *t)
+            &&& ldr_d(s, sg, *rest)
+        },
+        _ => true,
+    }
+}
+
+/// `af d_any Sg t` of `GoatUnifySpec.v`: the field of an entry `sg` makes absent satisfies `Eq`,
+/// the most a row's kind asks in the fragment, at the sorts `sg` gives its variables.
+pub open spec fn af_t(sg: Subst, t: Typ) -> bool
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Func(xs, r) => {
+            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] af_t(sg, xs[i])
+            &&& af_t(sg, *r)
+        },
+        Typ::Record(r) => afr_t(sg, r),
+        Typ::Variant(r) => afr_t(sg, r),
+        _ => true,
+    }
+}
+
+pub open spec fn afr_t(sg: Subst, r: Rw) -> bool
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, _, rest) => af_t(sg, *t) && afr_t(sg, *rest),
+        Rw::Maybe(_, p, t, _, rest) => {
+            &&& apply(sg, *p) == Typ::Bool ==> sat_b(sg, Sort::Eq, apply(sg, *t), Seq::empty())
+            &&& af_t(sg, *t)
+            &&& afr_t(sg, *rest)
+        },
+        _ => true,
+    }
+}
+
+/// The entries of `r` labeled `l`, in order, each with whether its presence is `Bool`, and its
+/// field (`rents` of `GoatUnifySpec.v`).
+pub open spec fn rents(r: Rw, l: Seq<char>) -> Seq<(bool, Typ)>
+    decreases r,
+{
+    match r {
+        Rw::Ext(l2, t, _, rest) => if l2 == l {
+            seq![(false, *t)].add(rents(*rest, l))
+        } else {
+            rents(*rest, l)
+        },
+        Rw::Maybe(l2, p, t, _, rest) => if l2 == l {
+            seq![(*p == Typ::Bool, *t)].add(rents(*rest, l))
+        } else {
+            rents(*rest, l)
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// `AgT` of `GoatUnifySpec.v` by a derivation of depth `n`: the entries of one label that the
+/// rows' alignment pairs (the k-th entry of the label on each side), at any depth, have equal
+/// fields (`kall`) whenever one of the pair reads absent. Two functions or two records are
+/// related only through their parts; any other pair is related (`AgOther`).
+pub open spec fn ag_n(n: nat, a: Typ, b: Typ) -> bool
+    decreases n, 1nat, 0nat,
+{
+    if a is Func && b is Func {
+        n > 0 && ag_args((n - 1) as nat, a->Func_0, b->Func_0) && ag_n(
+            (n - 1) as nat,
+            *a->Func_1,
+            *b->Func_1,
+        )
+    } else if a is Record && b is Record {
+        n > 0 && ag_rows(ag_l_eq((n - 1) as nat), a->Record_0, b->Record_0)
+    } else {
+        true
+    }
+}
+
+/// `ag_l` at depth `n`, as a relation to hand to `ag_rows`; going through a function value keeps
+/// the quantifier in `ag_rows` out of the recursion, as `kt_eq` does for `rperm`.
+pub open spec fn ag_l_eq(n: nat) -> spec_fn(Seq<(bool, Typ)>, Seq<(bool, Typ)>) -> bool
+    decreases n, 3nat,
+{
+    |xs: Seq<(bool, Typ)>, ys: Seq<(bool, Typ)>| ag_l(n, xs, ys)
+}
+
+/// The entries of every label of the two rows are related by `eq`.
+pub open spec fn ag_rows(
+    eq: spec_fn(Seq<(bool, Typ)>, Seq<(bool, Typ)>) -> bool,
+    r1: Rw,
+    r2: Rw,
+) -> bool {
+    forall|l: Seq<char>| #[trigger] eq(rents(r1, l), rents(r2, l))
+}
+
+pub open spec fn ag_args(n: nat, xs: Seq<Typ>, ys: Seq<Typ>) -> bool
+    decreases n, 2nat, xs.len(),
+{
+    if xs.len() != ys.len() {
+        false
+    } else if xs.len() == 0 {
+        true
+    } else {
+        ag_n(n, xs[0], ys[0]) && ag_args(n, xs.drop_first(), ys.drop_first())
+    }
+}
+
+/// `AgL`: the k-th entries of the two lists agree, as far as the shorter list reaches.
+pub open spec fn ag_l(n: nat, xs: Seq<(bool, Typ)>, ys: Seq<(bool, Typ)>) -> bool
+    decreases n, 2nat, xs.len(),
+{
+    if xs.len() == 0 || ys.len() == 0 {
+        true
+    } else {
+        &&& (xs[0].0 || ys[0].0) ==> kall(xs[0].1, ys[0].1)
+        &&& ag_n(n, xs[0].1, ys[0].1)
+        &&& ag_l(n, xs.drop_first(), ys.drop_first())
+    }
+}
+
+/// `RowsAgree Sg a b`: `a` and `b`, with `sg` applied, agree to some depth.
+pub open spec fn rows_agree(sg: Subst, a: Typ, b: Typ) -> bool {
+    exists|n: nat| ag_n(n, apply(sg, a), apply(sg, b))
+}
+
+/// Every record row of `t`, a field's row included, is well formed: each entry's rest lacks its
+/// label, read through the row bindings of the store (`rwf_rd`). Neither `pf` nor `ldT` of the
+/// calculus says it, so it is a premise on the inputs of a run.
+pub open spec fn rwf_ty(s: &Store, t: Typ) -> bool
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Func(xs, r) => {
+            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] rwf_ty(s, xs[i])
+            &&& rwf_ty(s, *r)
+        },
+        Typ::Record(r) => rows_wf(s, r) && rwf_fields(s, r),
+        Typ::Variant(r) => rows_wf(s, r) && rwf_fields(s, r),
+        _ => true,
+    }
+}
+
+pub open spec fn rwf_fields(s: &Store, r: Rw) -> bool
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, _, rest) => rwf_ty(s, *t) && rwf_fields(s, *rest),
+        Rw::Maybe(_, _, t, _, rest) => rwf_ty(s, *t) && rwf_fields(s, *rest),
+        _ => true,
+    }
+}
+
+/// `respects` reads a lack as `KR D d_any` does: the image of a row variable that has a lacks set
+/// is not a row that ends in a row variable, whatever lacks set the store gives that variable.
+proof fn lemma_respects_lack_syntactic(sg: Subst, s: &Store, v: u32, w: u32, l: Seq<char>)
+    requires
+        respects(sg, s),
+        s.lacks_at(v, u32::MAX, l),
+    ensures
+        (sg.row)(v) != Rw::Var(w),
+{
+}
+
+/// Rows that agree agree label by label.
+proof fn lemma_ag_rows_at(n: nat, r1: Rw, r2: Rw, l: Seq<char>)
+    requires
+        ag_rows(ag_l_eq(n), r1, r2),
+    ensures
+        ag_l(n, rents(r1, l), rents(r2, l)),
+{
+    assert(ag_l_eq(n)(rents(r1, l), rents(r2, l)));
+    reveal_with_fuel(ag_l_eq, 2);
+}
+
+/// Two records agree to depth `n + 1` when their rows agree to depth `n`.
+proof fn lemma_ag_record(n: nat, r1: Rw, r2: Rw)
+    ensures
+        ag_n(n + 1, Typ::Record(r1), Typ::Record(r2)) <==> ag_rows(ag_l_eq(n), r1, r2),
+{
+    reveal_with_fuel(ag_n, 2);
+    assert(((n + 1) - 1) as nat == n);
+}
+
+/// `RowsAgree` asks nothing of two present entries' fields (`rowsagree_live_free`).
+proof fn example_rows_agree_live_free()
+    ensures
+        ag_n(
+            1,
+            Typ::Record(
+                Rw::Ext("l"@, Box::new(Typ::Int), Box::new(Typ::Unit), Box::new(Rw::Empty)),
+            ),
+            Typ::Record(
+                Rw::Ext("l"@, Box::new(Typ::Bool), Box::new(Typ::Unit), Box::new(Rw::Empty)),
+            ),
+        ),
+{
+    let r1 = Rw::Ext("l"@, Box::new(Typ::Int), Box::new(Typ::Unit), Box::new(Rw::Empty));
+    let r2 = Rw::Ext("l"@, Box::new(Typ::Bool), Box::new(Typ::Unit), Box::new(Rw::Empty));
+    reveal_with_fuel(rents, 2);
+    reveal_with_fuel(ag_l, 3);
+    reveal_with_fuel(ag_l_eq, 2);
+    reveal_with_fuel(ag_n, 2);
+    assert forall|l: Seq<char>| #[trigger] ag_l_eq(0)(rents(r1, l), rents(r2, l)) by {
+        if l == "l"@ {
+            assert(rents(r1, l) =~= seq![(false, Typ::Int)]);
+            assert(rents(r2, l) =~= seq![(false, Typ::Bool)]);
+        } else {
+            assert(rents(r1, l) =~= Seq::<(bool, Typ)>::empty());
+        }
+    }
+    lemma_ag_record(0, r1, r2);
+}
+
+/// `RowsAgree` rejects a dead field that disagrees with the entry it is paired with
+/// (`rowsagree_rejects_dead_clash`).
+proof fn example_rows_agree_rejects_dead_clash(n: nat)
+    ensures
+        !ag_n(
+            n,
+            Typ::Record(
+                Rw::Maybe(
+                    "l"@,
+                    Box::new(Typ::Bool),
+                    Box::new(Typ::Int),
+                    Box::new(Typ::Unit),
+                    Box::new(Rw::Empty),
+                ),
+            ),
+            Typ::Record(
+                Rw::Maybe(
+                    "l"@,
+                    Box::new(Typ::Bool),
+                    Box::new(Typ::Bool),
+                    Box::new(Typ::Unit),
+                    Box::new(Rw::Empty),
+                ),
+            ),
+        ),
+{
+    let r1 = Rw::Maybe(
+        "l"@,
+        Box::new(Typ::Bool),
+        Box::new(Typ::Int),
+        Box::new(Typ::Unit),
+        Box::new(Rw::Empty),
+    );
+    let r2 = Rw::Maybe(
+        "l"@,
+        Box::new(Typ::Bool),
+        Box::new(Typ::Bool),
+        Box::new(Typ::Unit),
+        Box::new(Rw::Empty),
+    );
+    reveal_with_fuel(ag_n, 2);
+    reveal_with_fuel(rents, 2);
+    reveal_with_fuel(ag_l, 2);
+    let l = "l"@;
+    assert(rents(r1, l) =~= seq![(true, Typ::Int)]);
+    assert(rents(r2, l) =~= seq![(true, Typ::Bool)]);
+    lemma_kall_clash(Typ::Int, Typ::Bool);
+    if ag_n(n, Typ::Record(r1), Typ::Record(r2)) {
+        assert(n > 0);
+        let m = (n - 1) as nat;
+        lemma_ag_record(m, r1, r2);
+        assert(m + 1 == n);
+        lemma_ag_rows_at(m, r1, r2, l);
+        assert(false);
+    }
+}
+
+/// `RowsAgree` accepts a dead field that agrees with its pair (`rowsagree_accepts_dead_agreement`).
+proof fn example_rows_agree_accepts_dead_agreement()
+    ensures
+        ag_n(
+            1,
+            Typ::Record(
+                Rw::Maybe(
+                    "l"@,
+                    Box::new(Typ::Bool),
+                    Box::new(Typ::Int),
+                    Box::new(Typ::Unit),
+                    Box::new(Rw::Empty),
+                ),
+            ),
+            Typ::Record(
+                Rw::Ext("l"@, Box::new(Typ::Int), Box::new(Typ::Unit), Box::new(Rw::Empty)),
+            ),
+        ),
+{
+    let r1 = Rw::Maybe(
+        "l"@,
+        Box::new(Typ::Bool),
+        Box::new(Typ::Int),
+        Box::new(Typ::Unit),
+        Box::new(Rw::Empty),
+    );
+    let r2 = Rw::Ext("l"@, Box::new(Typ::Int), Box::new(Typ::Unit), Box::new(Rw::Empty));
+    reveal_with_fuel(rents, 2);
+    reveal_with_fuel(ag_l, 3);
+    reveal_with_fuel(ag_l_eq, 2);
+    reveal_with_fuel(ag_n, 2);
+    assert forall|l: Seq<char>| #[trigger] ag_l_eq(0)(rents(r1, l), rents(r2, l)) by {
+        if l == "l"@ {
+            assert(rents(r1, l) =~= seq![(true, Typ::Int)]);
+            assert(rents(r2, l) =~= seq![(false, Typ::Int)]);
+            lemma_kall_refl(Typ::Int);
+        } else {
+            assert(rents(r1, l) =~= Seq::<(bool, Typ)>::empty());
+        }
+    }
+    lemma_ag_record(0, r1, r2);
+}
+
+/// `psA` rejects a presence that is neither `Unit` nor `Bool`, and `ldT` an absent entry whose
+/// rest does not lack its label.
+proof fn example_ps_ld(sg: Subst, s: &Store)
+    requires
+        forall|v: u32| #[trigger] (sg.ty)(v) == Typ::Int,
+    ensures
+        !ps_a(
+            sg,
+            Typ::Record(
+                Rw::Maybe(
+                    "l"@,
+                    Box::new(Typ::Var(0)),
+                    Box::new(Typ::Int),
+                    Box::new(Typ::Unit),
+                    Box::new(Rw::Empty),
+                ),
+            ),
+        ),
+        !ld_t(
+            s,
+            sg,
+            Typ::Record(
+                Rw::Maybe(
+                    "l"@,
+                    Box::new(Typ::Bool),
+                    Box::new(Typ::Int),
+                    Box::new(Typ::Unit),
+                    Box::new(Rw::Ext(
+                        "l"@,
+                        Box::new(Typ::Int),
+                        Box::new(Typ::Unit),
+                        Box::new(Rw::Empty),
+                    )),
+                ),
+            ),
+        ),
+{
+    reveal_with_fuel(ps_a, 2);
+    reveal_with_fuel(psr_a, 2);
+    reveal_with_fuel(ld_t, 2);
+    reveal_with_fuel(ldr_d, 2);
+    reveal_with_fuel(rl_d, 2);
 }
 
 pub open spec fn sub_ty(sg: Subst, v: u32) -> Typ {

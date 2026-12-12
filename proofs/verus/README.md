@@ -803,6 +803,37 @@ What this changed in `plain.rs`:
   `req_empty`, `req_var`, `req_head` and `req_swap` only. The five rules above are stated on
   `kr_all` directly.
 
+#### As built, V3b, first part (the spec predicates, and `respects` reads a lack syntactically)
+
+`rl`, the lack that `respects` asks of the image of a row variable (and `rwf` of a row's entries),
+no longer reads the store: a row variable lacks nothing, and a row that ends in one lacks no
+label. That is `rlacks` of `Goat_ott.v` under `d_any`, which `KR D d_any` asks of `sg`
+(`rkok`). Before, an image that ended in `Var(w)`, where the store gave `w` the label, was
+accepted by `respects`, while `kr_all` keeps an absent entry that ends in a variable. No proof
+changed: `rl` already had no other reader of the store (`lemma_respects_lack_syntactic` states
+the result). The store's own reading, which `ldT` needs, is `rl_d`.
+
+Spec functions added, each a restatement of the Coq text named in the D5 table; none is used by
+`respects` or `unify_plain` yet (V3b, second part):
+
+- `ps_a`, `psr_a` (`psA`), `ld_t`, `ldr_d`, `rl_d` (`ldT`, `rlacksD`), `af_t`, `afr_t` (`af`).
+  They read a variant's row as a record's and ignore a method flag, as the calculus has neither.
+  Presences are compared with `==`, which is `teq` on `Unit` and `Bool`, the two presences `psA`
+  allows. `af_t` reads `sat_b` at the sorts `sg` gives its variables, as `respects` does for
+  `sat`.
+- `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `ag_l_eq`, `rents` (`RowsAgree`, `AgT`,
+  `AgL`, `rents`). `AgT` is inductive, so `ag_n` is indexed by the depth of the derivation and
+  `rows_agree` asks for some depth. The quantifier over labels sits in `ag_rows`, which takes
+  `ag_l` as a function value (`ag_l_eq`), as `rperm` takes `kt_eq`: a quantifier whose trigger is
+  a call in its own recursion never fires at the fuel the caller asks for. The entries `AgL` pairs are the k-th of each side; a pair with a dead side asks
+  `kall` (`teqD d_any`) of its fields. Two functions of different arity are not related (the
+  calculus has none). The three examples at the end of `GoatUnifySpec.v` are proved as
+  `example_rows_agree_*`.
+- `rwf_ty`, `rwf_fields`: the type-level `rows_wf` the run's inputs need (every record row,
+  nested ones included, has each entry's rest lacking its label, read through the row bindings).
+  Neither `pf` nor `ldT` implies it, and the calculus has no kinding judgment for rows that
+  does. It is not part of `UnifierMostGeneral` yet: see the open decision in the D5 table.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
@@ -1246,7 +1277,7 @@ it restates; the table below is what the reviewer checks.
 | `Store::typ_at`, `row_at` | `tsub`, `rsub` (`GoatDefs.v`) | the substitution at a trail position, partial where the calculus is total (an unbound variable is `None`, not the identity) |
 | `Store::sort_at`, `row_sort_at` | `dsort`, `rk_sort` (`denv`, `rkind` in `GoatDefs.v`) | the sort map at a trail position, `Any` outside its support |
 | `Store::lacks_at` | `rk_lacks` (`GoatDefs.v`) | the labels a row variable lacks, at a trail position |
-| `rl`, `lacks_grow`, `respects` (lacks clause), `tail_goal` (`plain.rs`) | `rlacks`, `rlacksD`, `LK` (`GoatDefs.v`, `Goat_ott.v`) | a substituted row has no entry of the label and ends in `Empty` or a row variable that lacks it; a substitution gives each lacking variable such a row. `rlacksD` of `GoatDefs.v` reads a variable's lacks set from the kind environment `D`, as `rl` reads it from the store; `rl` treats a `Maybe` entry as `rlacks` does (the label must differ), not as `rlacksD` does (an absent entry is dropped), which P4b revisits (still open: see "Entries of uncertain presence"). The bound row lacks the labels of the variable bound to it, read through the store, as `lacks_kept` (see "Absent entries (P4b, second part)") |
+| `rl`, `lacks_grow`, `respects` (lacks clause), `tail_goal` (`plain.rs`) | `rlacks`, `rlacksD`, `LK` (`GoatDefs.v`, `Goat_ott.v`) | a substituted row has no entry of the label and ends in `Empty`; a substitution gives each lacking variable such a row, so a row variable lacks nothing in `rl`, as `rlacks` has it under `d_any` (V3b). `rl_d` reads a variable's lacks set from the store, as `rlacksD` of `GoatDefs.v` reads it from the kind environment `D`, and is what `ld_t` uses. `rl` treats a `Maybe` entry of the label as an absent entry with `rlacks_t` behind it (V3a). The bound row lacks the labels of the variable bound to it, read through the store, as `lacks_kept` (see "Absent entries (P4b, second part)") |
 | `rl_rd`, `rl_ex`, `closed_rd`, `closed_ex`, `lacks_kept`, `rebind_keeps` (`plain.rs`) | `rlacksD`, `req_abs` (`GoatDefs.v`) | `rl_rd` reads a row through its row variables' bindings, dropping an entry that reads absent (`gone`), and lacks a label when no entry of it is left and the row ends in `Empty` or an unbound row variable that lacks it; `closed_rd` is the same ending in `Empty` only; `lacks_kept` is `absent_lacks`: a bound row variable's binding lacks what the variable lacked. The calculus has the strict `rlacks` (a `Maybe` entry of the label is not allowed), which `rl_rd` relaxes to an entry that reads absent, so that a row that `eqv_rw` reads as `Empty` counts. `req_abs` itself is still not stated: nothing here says the entries other than the one `unify_absent` binds keep a rest that lacks their label (V2) |
 | `rwf_rd`, `rows_wf`, `binds_wf`, `rebind_wf` (`plain.rs`) | `rlacksD` on each entry, `row_Maybe`, `req_abs` (`GoatDefs.v`) | every entry on the spine of a row, read through the row bindings, has a row behind it that lacks its label, whatever its presence; every bound row variable is bound to such a row. The calculus builds rows this way; the unifier proves it kept, for `surface` and for the entries `settle_absent` and `unify_absent` bind, and takes it of the rows it is given |
 | `pres_in`, `kept`, `gone`, `rest_of` (`plain.rs`) | `row_Maybe`, `req_abs` (`GoatDefs.v`), `PRESENT` | a presence that reads as `Unit` makes its entry the extension it stands for; one that reads as `Bool` (absent) is dropped by `eqv_rw`, a level per entry, on the presence alone: `req_abs` also needs the row behind the entry to lack its label, which is `absent_lacks`, not yet proved ("Absent entries (P4b, second part)"); `settle_absent` binds it for two entries whose rests `row_lacks` has checked |
@@ -1267,13 +1298,14 @@ reads both sides.
 | `UnifierMostGeneral` part | Coq text (`GoatUnifySpec.v`) | Verus spec fn today | Until |
 | --- | --- | --- | --- |
 | input shape: `pf`, `atT n`, `DOk D n` | `pf`, `atT` (`GoatCompleteRfRows.v`), `DOk` (`GoatInferSort.v`) | `typ_below`, `rw_below`, `Store::wf` | nothing |
-| premise 1, `KR D d_any Sg` | `KR` (`GoatInferSort.v`): `kres`, `rkres` | `respects`: sorts (`sat_b`, `rsat_b`) and lacks (`rl`) | nothing |
+| premise 1, `KR D d_any Sg` | `KR` (`GoatInferSort.v`): `kres`, `rkres` | `respects`: sorts (`sat_b`, `rsat_b`) and lacks (`rl`: syntactic, a row variable lacks nothing, as `rkok d_any` reads it) | nothing |
 | `DsrtA D Sg` (row sorts `Any` or `Eq`, no `Numeric` or `Quot` atom sent to a record) | `DsrtA`, `DrowA`, `NNA` | none | V3 |
-| premise 2, `psA Sg Ti` | `psA`, `psAr` | none | V3 |
-| premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `rwf` on row-variable images only; `rl` reads a `Maybe` entry as `rlacks` does, not as `rlacksD` | V1, V3 |
-| premise 4, `af d_any Sg Ti` | `af`, `afr` | none | V3 |
-| premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | none | V3 |
-| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3b: `unifies` under `psA` (V3a done) |
+| premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`, not yet asked by `respects` or `unify_plain`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable) | V3b, second part |
+| premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), not yet asked by `respects` or `unify_plain`; `rwf` on row-variable images, with `rl` read as `rlacks` | V3b, second part |
+| premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), not yet asked | V3b, second part |
+| premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), not yet asked | V3b, second part |
+| (no Coq premise) type-level `rows_wf` of the inputs | none: `pf` and `ldT` do not imply it | `rwf_ty`, `rwf_fields` (with `rows_wf`), not yet asked | DECISION NEEDED: add to `UnifierMostGeneral` or show W supplies it |
+| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3b, second part: `unifies` under `psA` (V3a done) |
 | success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape | V4 |
 | conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | none | V3 |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
