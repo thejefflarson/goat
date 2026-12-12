@@ -29,6 +29,7 @@ Require Import Goat.GoatCompleteBind.
 Require Import Goat.GoatCompleteRfRows.
 Require Import Goat.GoatCompletePsA.
 Require Import Goat.GoatCompletePsAUnify.
+Require Import Goat.GoatUnifySpec.
 Require Import Goat.GoatCompleteRewriteD.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
@@ -69,15 +70,7 @@ Section Sorted.
 
 Variable DT : denv.
 
-Definition PkgD (Sg : sub) (n : nat) (s : sub) (D' : denv) (n' : nat) (S2 : sub) : Prop :=
-  n <= n' /\ DOk D' n' /\ DrowW D' /\ KR D' DT S2 /\
-  (forall x, old n x -> pf (sT s x) /\ atT n' (sT s x) /\ psA S2 (sT s x) /\
-     teqD DT (sT Sg x) (apT S2 (sT s x))) /\
-  (forall q, old n q -> prf (sR s q) /\ atR n' (sR s q) /\ psAr S2 (sR s q) /\
-     reqD DT (sR Sg q) (apR S2 (sR s q))) /\
-  Cov Sg S2.
-
-Lemma PkgA_PkgD : forall Sg n s D' n' S2, PkgA DT Sg n s D' n' S2 -> PkgD Sg n s D' n' S2.
+Lemma PkgA_PkgD : forall Sg n s D' n' S2, PkgA DT Sg n s D' n' S2 -> PkgD DT Sg n s D' n' S2.
 Proof.
   intros Sg n s D' n' S2 (Hl & Hd & Ht & Hk & Hx & Hq & Cv).
   refine (conj Hl (conj Hd (conj Ht (conj Hk (conj _ (conj _ Cv)))))).
@@ -85,12 +78,12 @@ Proof.
   - intros q Hoq. destruct (Hq q Hoq) as (A & B & C & E). exact (conj A (conj B (conj C (req_reqD DT _ _ E)))).
 Qed.
 
-Lemma PkgD_id : forall Sg D n, DOk D n -> DrowW D -> KR D DT Sg -> PkgD Sg n sid D n Sg.
+Lemma PkgD_id : forall Sg D n, DOk D n -> DrowW D -> KR D DT Sg -> PkgD DT Sg n sid D n Sg.
 Proof.
   intros Sg D n Hd Ht Hk. exact (PkgA_PkgD _ _ _ _ _ _ (PkgA_id DT Sg D n Hd Ht Hk)).
 Qed.
 
-Lemma pkg_apD_T : forall Sg n s D' n' S2 T, PkgD Sg n s D' n' S2 -> pf T -> atT n T -> psA Sg T ->
+Lemma pkg_apD_T : forall Sg n s D' n' S2 T, PkgD DT Sg n s D' n' S2 -> pf T -> atT n T -> psA Sg T ->
   pf (apT s T) /\ atT n' (apT s T) /\ psA S2 (apT s T).
 Proof.
   intros Sg n s D' n' S2 T (Hl & Hd & Ht & Hk & Hx & Hq & _) HT [A1 A2] PT.
@@ -104,7 +97,7 @@ Proof.
       | intros q Hq'; exact (proj1 (proj2 (proj2 (Hq q (A2 q Hq'))))) ].
 Qed.
 
-Lemma pkg_apD_R : forall Sg n s D' n' S2 R, PkgD Sg n s D' n' S2 -> prf R -> atR n R -> psAr Sg R ->
+Lemma pkg_apD_R : forall Sg n s D' n' S2 R, PkgD DT Sg n s D' n' S2 -> prf R -> atR n R -> psAr Sg R ->
   prf (apR s R) /\ atR n' (apR s R) /\ psAr S2 (apR s R).
 Proof.
   intros Sg n s D' n' S2 R (Hl & Hd & Ht & Hk & Hx & Hq & _) HR [A1 A2] PR.
@@ -119,7 +112,7 @@ Proof.
 Qed.
 
 (* The factorization of a type. *)
-Lemma pkg_facD_T : forall Sg n s D' n' S2 T, PkgD Sg n s D' n' S2 -> pf T -> atT n T ->
+Lemma pkg_facD_T : forall Sg n s D' n' S2 T, PkgD DT Sg n s D' n' S2 -> pf T -> atT n T ->
   teqD DT (apT Sg T) (apT S2 (apT s T)).
 Proof.
   intros Sg n s D' n' S2 T (Hl & Hd & Ht & Hk & Hx & Hq & _) HT [A1 A2].
@@ -128,7 +121,7 @@ Proof.
   - intros q Hq'. exact (proj2 (proj2 (proj2 (Hq q (A2 q Hq'))))).
 Qed.
 
-Lemma pkg_facD_R : forall Sg n s D' n' S2 R, PkgD Sg n s D' n' S2 -> prf R -> atR n R ->
+Lemma pkg_facD_R : forall Sg n s D' n' S2 R, PkgD DT Sg n s D' n' S2 -> prf R -> atR n R ->
   reqD DT (apR Sg R) (apR S2 (apR s R)).
 Proof.
   intros Sg n s D' n' S2 R (Hl & Hd & Ht & Hk & Hx & Hq & _) HR [A1 A2].
@@ -139,8 +132,8 @@ Qed.
 
 (* Two steps compose. *)
 Lemma PkgD_comp : forall Sg n s1 D1 n1 S2 s2 D2 n2 S3,
-  PkgD Sg n s1 D1 n1 S2 -> PkgD S2 n1 s2 D2 n2 S3 ->
-  PkgD Sg n (scomp s2 s1) D2 n2 S3.
+  PkgD DT Sg n s1 D1 n1 S2 -> PkgD DT S2 n1 s2 D2 n2 S3 ->
+  PkgD DT Sg n (scomp s2 s1) D2 n2 S3.
 Proof.
   intros Sg n s1 D1 n1 S2 s2 D2 n2 S3 P1 P2.
   destruct P1 as (Hl1 & Hd1 & Ht1 & Hk1 & Hx1 & Hq1 & Cv1).

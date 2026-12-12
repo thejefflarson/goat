@@ -42,6 +42,7 @@ Require Import Goat.GoatCompleteRfRows.
 Require Import Goat.GoatCompleteSortsA.
 Require Import Goat.GoatCompletePsA.
 Require Import Goat.GoatCompletePsAUnify.
+Require Import Goat.GoatUnifySpec.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
@@ -315,22 +316,6 @@ Proof.
 Qed.
 
 (* ---- the field of an absent entry ([fld]'s first half) ---- *)
-
-(* An entry [S] makes absent keeps a field of the sort the row's kind asks, which is
-   [Eq] at the most (the kinds in the fragment are [Any] and [Eq]). *)
-Fixpoint af (DT : denv) (S : sub) (T : typ) {struct T} : Prop :=
-  match T with
-  | typ_Arrow A B => af DT S A /\ af DT S B
-  | typ_Record R => afr DT S R
-  | typ_Grp _ A => af DT S A
-  | _ => True
-  end
-with afr (DT : denv) (S : sub) (R : row) {struct R} : Prop :=
-  match R with
-  | row_Ext _ T R' => af DT S T /\ afr DT S R'
-  | row_Maybe _ P T R' => (is_abs (apT S P) = true -> sat DT k_Eq (apT S T)) /\ af DT S T /\ afr DT S R'
-  | _ => True
-  end.
 
 Lemma ps_af : forall DT S,
   (forall T, ps S T -> af DT S T) /\ (forall R, psr S R -> afr DT S R).

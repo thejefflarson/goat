@@ -944,6 +944,36 @@ it restates; the table below is what the reviewer checks.
 | `Store::wf`, `limit` | `supp_ok` (`GoatDefs.v`), loosely | the store's support is inside the variables handed out |
 | `Table::reading_at`, `reading`, `holds`, `write_ensures` | none (store semantics) | specify the table, not the calculus |
 
+### The audit of `UnifierMostGeneral` (D5, stage C1)
+
+Statement A takes `UnifierMostGeneral` (`GoatUnifySpec.v`) as a hypothesis, and the Verus
+theorem for `Unifier::unify` is meant to restate it (ADR 0044, amendment 2026-12-11, stages V3
+to V5). One row per premise and conclusion names the Verus spec function that states it today.
+"none" means no spec function exists yet; the stage that adds it is in the last column. As
+with every row of the table above, nothing machine-checks the correspondence, and the reviewer
+reads both sides.
+
+| `UnifierMostGeneral` part | Coq text (`GoatUnifySpec.v`) | Verus spec fn today | Until |
+| --- | --- | --- | --- |
+| input shape: `pf`, `atT n`, `DOk D n` | `pf`, `atT` (`GoatCompleteRfRows.v`), `DOk` (`GoatInferSort.v`) | `typ_below`, `rw_below`, `Store::wf` | nothing |
+| premise 1, `KR D d_any Sg` | `KR` (`GoatInferSort.v`): `kres`, `rkres` | `respects`: sorts (`sat_b`, `rsat_b`) and lacks (`rl`) | nothing |
+| `DsrtA D Sg` (row sorts `Any` or `Eq`, no `Numeric` or `Quot` atom sent to a record) | `DsrtA`, `DrowA`, `NNA` | none | V3 |
+| premise 2, `psA Sg Ti` | `psA`, `psAr` | none | V3 |
+| premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `rwf` on row-variable images only; `rl` reads a `Maybe` entry as `rlacks` does, not as `rlacksD` | V1, V3 |
+| premise 4, `af d_any Sg Ti` | `af`, `afr` | none | V3 |
+| premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | none | V3 |
+| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`, `teq_req`), with a `Maybe` read as the end of a row | V3 (`req_pre`, `req_abs`, `req_absf` in `req.rs`) |
+| success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape | V4 |
+| conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | none | V3 |
+| conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
+| conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable | V3 (agreement up to the re-choice) |
+| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | none | V3 |
+
+The premises `DOk D n` and `DsrtA D Sg` are not in the amendment's list of six; they are the
+environment conditions `unify_tD_complete_full` has (`DOk`, `DrowW`) and `PkgF` carries
+(`DsrtA`). Premise 5 is the Coq text that `differential/rowfuzz -agree` tests: `hco` without its
+scalar-clash disjunct.
+
 ## P4b design: absent entries (settled before P4a, for P4b to start from)
 
 Phase 7 of the Rocq development (stages 7.8m to 7.8o, `docs/design/phase7-proof-plan.md`) stopped

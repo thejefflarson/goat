@@ -177,19 +177,18 @@ Definition head_clash (A B : typ) : Prop :=
   | _, _ => False
   end.
 
-(* Statement A's second named hypothesis (owner, 2026-12-07: W and the
-   checker keep refusing this case).  Two live held triples whose fields the
-   program's equality joins are two entries of one label that W may meet.  When
-   the derivation makes the first absent, the values the two spreads hold must
-   have the same type or types with different heads: values whose types agree
-   at the head and differ below it are what neither W nor the checker accepts
-   in an entry both decide absent. *)
-Definition HeadClashOnly (e : exp) (Sd : gpos -> typ) (Sr : gpos -> row) : Prop :=
+(* Statement A's second named hypothesis, about the program and the
+   derivation's annotation and never W's run.  Two live held triples whose
+   fields the program's equality joins are two entries of one label that W may
+   meet.  When the derivation makes the first absent, the values the two
+   spreads hold must have [teqD]-equal types: a program the rules type with a
+   dead field holding [Int] against [String] has no principal type. *)
+Definition JoinAgree (e : exp) (Sd : gpos -> typ) (Sr : gpos -> row) : Prop :=
   forall P1 F1 V1 P2 F2 V2,
     In (P1, F1, V1) (held (cgen_prog e)) -> In (P2, F2, V2) (held (cgen_prog e)) ->
     live (cgen_prog e) P1 -> live (cgen_prog e) P2 -> gsim (cgen_prog e) F1 F2 ->
     gevT Sd Sr P1 = typ_Bool ->
-    teqD d_any (gevT Sd Sr V1) (gevT Sd Sr V2) \/ head_clash (gevT Sd Sr V1) (gevT Sd Sr V2).
+    teqD d_any (gevT Sd Sr V1) (gevT Sd Sr V2).
 
 (* No two live held triples have fields the program's equality joins.  It
    reads the program alone, like [LoopFree]. *)
@@ -199,20 +198,9 @@ Definition JoinFree (e : exp) : Prop :=
     live (cgen_prog e) P1 -> live (cgen_prog e) P2 -> gsim (cgen_prog e) F1 F2 ->
     (P1, F1, V1) = (P2, F2, V2).
 
-Lemma headclash_of_agree : forall e Sd Sr,
-  (forall P1 F1 V1 P2 F2 V2,
-     In (P1, F1, V1) (held (cgen_prog e)) -> In (P2, F2, V2) (held (cgen_prog e)) ->
-     live (cgen_prog e) P1 -> live (cgen_prog e) P2 -> gsim (cgen_prog e) F1 F2 ->
-     gevT Sd Sr P1 = typ_Bool -> teqD d_any (gevT Sd Sr V1) (gevT Sd Sr V2)) ->
-  HeadClashOnly e Sd Sr.
+Lemma joinagree_of_joinfree : forall e Sd Sr, JoinFree e -> JoinAgree e Sd Sr.
 Proof.
-  intros e Sd Sr H P1 F1 V1 P2 F2 V2 H1 H2 L1 L2 Hs Hb. left. exact (H _ _ _ _ _ _ H1 H2 L1 L2 Hs Hb).
-Qed.
-
-Lemma headclash_of_joinfree : forall e Sd Sr, JoinFree e -> HeadClashOnly e Sd Sr.
-Proof.
-  intros e Sd Sr H. apply headclash_of_agree.
-  intros P1 F1 V1 P2 F2 V2 H1 H2 L1 L2 Hs _.
+  intros e Sd Sr H P1 F1 V1 P2 F2 V2 H1 H2 L1 L2 Hs _.
   pose proof (H _ _ _ _ _ _ H1 H2 L1 L2 Hs) as E. inversion E; subst. apply teqD_refl.
 Qed.
 

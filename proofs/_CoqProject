@@ -73,6 +73,7 @@ GoatCompleteOcc.v
 GoatCompleteUnifyPlain.v
 GoatCompleteRf.v
 GoatCompleteRfRows.v
+GoatUnifySpec.v
 GoatCompleteCore.v
 GoatCompleteFresh.v
 GoatCompleteNf.v

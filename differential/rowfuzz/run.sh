@@ -34,6 +34,11 @@ step "mutant self-test"
 step "random inputs under the full ld"
 "$work/cur/fuzz" -seed 1 -n 20000 -ld full -q
 
+step "RowsAgree: hco without the scalar-clash disjunct (ADR 0044, amendment 2026-12-11)"
+for seed in 1 2 3 4 5 6 7; do
+  "$work/cur/fuzz" -seed "$seed" -n 20000 -ld full -agree -q
+done
+
 step "the full ld at W's internal calls on the fresh-tail example"
 "$work/cur/fuzz" -pinned -calls -only fl -expect ld_held
 "$work/m_fl/fuzz" -pinned -calls -only fl -expect ld_broken

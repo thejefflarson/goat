@@ -18,6 +18,7 @@
 
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
+Require Import Goat.GoatUnifySpec.
 Require Import Goat.GoatRows.
 Require Import Goat.GoatDefs.
 Require Import Goat.GoatConv.

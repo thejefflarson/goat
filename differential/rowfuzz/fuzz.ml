@@ -243,6 +243,9 @@ let groups r =
   go r;
   Hashtbl.fold (fun l es acc -> (l, List.rev es) :: acc) tbl []
 
+(* -agree: the class of ADR 0044's RowsAgree, hco with no scalar-clash disjunct. *)
+let agree_only = ref false
+
 let rec hco a b = match a, b with
   | Typ_Arrow (a1, a2), Typ_Arrow (b1, b2) -> hco a1 b1 && hco a2 b2
   | Typ_Record r1, Typ_Record r2 ->
@@ -252,7 +255,7 @@ let rec hco a b = match a, b with
 and hco_pairs xs ys = match xs, ys with
   | `P a :: xs', `P b :: ys' -> hco a b && hco_pairs xs' ys'
   | (`A a | `P a) :: xs', (`A b | `P b) :: ys' ->
-    (canon false (nfT d_any a) = canon false (nfT d_any b) || head_clash a b)
+    (canon false (nfT d_any a) = canon false (nfT d_any b) || ((not !agree_only) && head_clash a b))
     && hco a b && hco_pairs xs' ys'
   | _ -> true
 
@@ -1893,6 +1896,7 @@ let () =
       ("-fpo", Arg.Set at_fpo, "pinned: check FsPresOut at W's internal calls (verdict fpo_held, fpo_present or fpo_absent)");
       ("-calls", Arg.Set at_calls, "pinned: check the full ld at W's internal calls (verdict ld_held or ld_broken)");
       ("-expect", Arg.Set_string expect, "verdict every checked pinned example must get (default ok_some)");
+      ("-agree", Arg.Set agree_only, "hco without the scalar-clash disjunct (RowsAgree)");
       ("-noprincipal", Arg.Clear check_principal, "skip principality");
       ("-witnesses", Arg.Set_int max_witnesses, "witnesses per principality check");
       ("-q", Arg.Set quiet, "only the summary");

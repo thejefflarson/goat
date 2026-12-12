@@ -33,21 +33,7 @@ Require Import Goat.GoatCompleteRfRows.
 Require Import Goat.GoatCompletePsA.
 Require Import Goat.GoatCompletePsAUnify.
 Require Import Goat.GoatCompletePkgD.
-
-Fixpoint ldT (D : denv) (S : sub) (T : typ) {struct T} : Prop :=
-  match T with
-  | typ_Arrow A B => ldT D S A /\ ldT D S B
-  | typ_Record R => ldR D S R
-  | typ_Grp _ A => ldT D S A
-  | _ => True
-  end
-with ldR (D : denv) (S : sub) (R : row) {struct R} : Prop :=
-  match R with
-  | row_Ext _ T R' => ldT D S T /\ ldR D S R'
-  | row_Maybe l P T R' =>
-      (is_abs (apT S P) = true -> rlacksD D l R' = true) /\ ldT D S T /\ ldR D S R'
-  | _ => True
-  end.
+Require Import Goat.GoatUnifySpec.
 
 Lemma teqD_is_abs : forall D X Y, teqD D X Y -> is_abs X = is_abs Y.
 Proof.
@@ -102,14 +88,10 @@ Proof.
     + apply IHR; [ exact HR | exact LR | intros x Hx'; apply Hx; fsetdec | intros q Hq'; apply Hq; fsetdec ].
 Qed.
 
-Definition PkgE (D : denv) (Sg : sub) (n : nat) (s : sub) (D' : denv) (n' : nat) (S2 : sub) : Prop :=
-  PkgD DT Sg n s D' n' S2 /\ kres D D' (sT s) /\ rkres D D' (sR s) /\
-  (forall x, old n x -> ldT D' S2 (sT s x)) /\ (forall q, old n q -> ldR D' S2 (sR s q)).
-
-Lemma PkgE_PkgD : forall D Sg n s D' n' S2, PkgE D Sg n s D' n' S2 -> PkgD DT Sg n s D' n' S2.
+Lemma PkgE_PkgD : forall D Sg n s D' n' S2, PkgE DT D Sg n s D' n' S2 -> PkgD DT Sg n s D' n' S2.
 Proof. intros D Sg n s D' n' S2 H. exact (proj1 H). Qed.
 
-Lemma PkgE_id : forall Sg D n, DOk D n -> DrowW D -> KR D DT Sg -> PkgE D Sg n sid D n Sg.
+Lemma PkgE_id : forall Sg D n, DOk D n -> DrowW D -> KR D DT Sg -> PkgE DT D Sg n sid D n Sg.
 Proof.
   intros Sg D n Hd Ht Hk.
   exact (conj (PkgD_id DT Sg D n Hd Ht Hk) (conj (kres_id D) (conj (rkres_id D)
@@ -117,8 +99,8 @@ Proof.
 Qed.
 
 Lemma PkgE_comp : forall D0 Sg n s1 D1 n1 S2 s2 D2 n2 S3,
-  PkgE D0 Sg n s1 D1 n1 S2 -> PkgE D1 S2 n1 s2 D2 n2 S3 ->
-  PkgE D0 Sg n (scomp s2 s1) D2 n2 S3.
+  PkgE DT D0 Sg n s1 D1 n1 S2 -> PkgE DT D1 S2 n1 s2 D2 n2 S3 ->
+  PkgE DT D0 Sg n (scomp s2 s1) D2 n2 S3.
 Proof.
   intros D0 Sg n s1 D1 n1 S2 s2 D2 n2 S3 P1 P2.
   destruct P1 as (P1 & K1 & R1 & L1x & L1q).
