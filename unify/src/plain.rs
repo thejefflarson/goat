@@ -1990,7 +1990,8 @@ pub trait Outside {
     ;
 
     /// Unifies a pair of record rows the plain fragment does not cover, by the rest of the
-    /// unifier, from this pair on. It may write any table, and leaves the store well formed.
+    /// unifier, from this pair on. It may write any table, and leaves the store well formed. A
+    /// store with `lacks_kept` still has it (trusted: see the README).
     fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row, variant: bool)
         requires
             old(store).wf(),
@@ -2001,10 +2002,12 @@ pub trait Outside {
             final(store).wf(),
             final(store).now(),
             final(store).limit() >= old(store).limit(),
+            lacks_kept(&*old(store)) ==> lacks_kept(&*final(store)),
     ;
 
     /// Unifies a pair the plain fragment does not cover, by the rest of the unifier. It may
-    /// write any table, and leaves the store well formed.
+    /// write any table, and leaves the store well formed. A store with `lacks_kept` still has it
+    /// (trusted: see the README).
     fn escape(&mut self, store: &mut Store, a: &Ty, b: &Ty)
         requires
             old(store).wf(),
@@ -2015,6 +2018,7 @@ pub trait Outside {
             final(store).wf(),
             final(store).now(),
             final(store).limit() >= old(store).limit(),
+            lacks_kept(&*old(store)) ==> lacks_kept(&*final(store)),
     ;
 }
 
@@ -2091,6 +2095,262 @@ proof fn lemma_rl_kr(s: &Store, ra: Rw, rb: Rw, l: Seq<char>)
     assert(cols_rel(kt_eq(0), rcols(ra, l), rcols(rb, l)));
     lemma_rl_cols(s, ra, l);
     lemma_rl_cols(s, rb, l);
+}
+
+/// `r`, read through the row bindings and with its absent entries dropped, has no entry labeled
+/// `l` and ends in `Empty` or in an unbound row variable that lacks `l`. `n` bounds the bindings
+/// followed.
+pub open spec fn rl_rd(s: &Store, r: Rw, l: Seq<char>, n: nat) -> bool
+    decreases n, r,
+{
+    match r {
+        Rw::Empty => true,
+        Rw::Var(w) => match rbound(s, w) {
+            Some(b) => n > 0 && rl_rd(s, b, l, (n - 1) as nat),
+            None => s.lacks_at(w, u32::MAX, l),
+        },
+        Rw::Ext(l2, _, _, rest) => l != l2 && rl_rd(s, *rest, l, n),
+        Rw::Maybe(l2, _, _, _, rest) => (l != l2 || gone(s, r)) && rl_rd(s, *rest, l, n),
+    }
+}
+
+pub open spec fn rl_ex(s: &Store, r: Rw, l: Seq<char>) -> bool {
+    exists|n: nat| rl_rd(s, r, l, n)
+}
+
+/// `r`, read through the row bindings and with its absent entries dropped, is `Empty`.
+pub open spec fn closed_rd(s: &Store, r: Rw, n: nat) -> bool
+    decreases n, r,
+{
+    match r {
+        Rw::Empty => true,
+        Rw::Var(w) => match rbound(s, w) {
+            Some(b) => n > 0 && closed_rd(s, b, (n - 1) as nat),
+            None => false,
+        },
+        Rw::Ext(..) => false,
+        Rw::Maybe(_, _, _, _, rest) => gone(s, r) && closed_rd(s, *rest, n),
+    }
+}
+
+pub open spec fn closed_ex(s: &Store, r: Rw) -> bool {
+    exists|n: nat| closed_rd(s, r, n)
+}
+
+/// A row variable's binding lacks every label the variable lacks (`absent_lacks` of the README):
+/// `lack_tail` checks it when a row variable is bound, and passes the labels on to the variable
+/// the row ends in.
+pub open spec fn lacks_kept(s: &Store) -> bool {
+    forall|v: u32, l: Seq<char>|
+        #![trigger s.lacks_at(v, u32::MAX, l)]
+        s.lacks_at(v, u32::MAX, l) && rbound(s, v) is Some ==> rl_ex(s, rbound(s, v)->Some_0, l)
+}
+
+/// Every row variable bound between `s` and `s2` that lacked `l` in `s` is bound to a row that
+/// lacks `l` in `s2`.
+pub open spec fn rebind_keeps(s: &Store, s2: &Store) -> bool {
+    forall|w: u32, l: Seq<char>|
+        #![trigger s.lacks_at(w, u32::MAX, l)]
+        s.lacks_at(w, u32::MAX, l) && rbound(s, w) is None && rbound(s2, w) is Some ==> rl_ex(
+            s2,
+            rbound(s2, w)->Some_0,
+            l,
+        )
+}
+
+proof fn lemma_closed_rl(s: &Store, r: Rw, l: Seq<char>, n: nat)
+    requires
+        closed_rd(s, r, n),
+    ensures
+        rl_rd(s, r, l, n),
+    decreases n, r,
+{
+    match r {
+        Rw::Var(w) => {
+            if let Some(b) = rbound(s, w) {
+                lemma_closed_rl(s, b, l, (n - 1) as nat);
+            }
+        },
+        Rw::Maybe(_, _, _, _, rest) => lemma_closed_rl(s, *rest, l, n),
+        _ => {},
+    }
+}
+
+proof fn lemma_closed_rres_k(s: &Store, s2: &Store, r: Rw, k: nat, n: nat)
+    requires
+        extends(s, s2),
+        rsettles(s, r, k),
+        closed_rd(s2, rres_k(s, r, k), n),
+    ensures
+        closed_ex(s2, r),
+    decreases k,
+{
+    if k > 0 {
+        if let Rw::Var(v) = r {
+            if let Some(u) = rbound(s, v) {
+                lemma_closed_rres_k(s, s2, u, (k - 1) as nat, n);
+                let m = choose|m: nat| closed_rd(s2, u, m);
+                assert(rbound(s2, v) == Some(u));
+                assert(closed_rd(s2, r, m + 1));
+            }
+        }
+    }
+}
+
+/// A row that reads as `t` in `s` reads as closed in a store that extends `s` and reads `t` as
+/// closed.
+proof fn lemma_closed_of_rres(s: &Store, s2: &Store, r: Rw, t: Rw, n: nat)
+    requires
+        extends(s, s2),
+        rres(s, r) == Some(t),
+        closed_rd(s2, t, n),
+    ensures
+        closed_ex(s2, r),
+{
+    assert(exists|k: nat| rsettles(s, r, k));
+    let k = choose|k: nat| rsettles(s, r, k);
+    lemma_closed_rres_k(s, s2, r, k, n);
+}
+
+/// A row that lacks `l` in `s` lacks it in a store that binds more row variables, as long as each
+/// newly bound variable that lacked `l` is bound to a row that lacks it (`rebind_keeps`).
+proof fn lemma_rl_persist(s: &Store, s2: &Store, r: Rw, l: Seq<char>, n: nat)
+    requires
+        extends(s, s2),
+        lacks_grow(s, s2),
+        rebind_keeps(s, s2),
+        rl_rd(s, r, l, n),
+    ensures
+        rl_ex(s2, r, l),
+    decreases n, r,
+{
+    match r {
+        Rw::Empty => {
+            assert(rl_rd(s2, r, l, 0));
+        },
+        Rw::Var(w) => match rbound(s, w) {
+            Some(b) => {
+                lemma_rl_persist(s, s2, b, l, (n - 1) as nat);
+                let m = choose|m: nat| rl_rd(s2, b, l, m);
+                assert(rbound(s2, w) == Some(b));
+                assert(rl_rd(s2, r, l, m + 1));
+            },
+            None => {
+                assert(s2.lacks_at(w, u32::MAX, l));
+                match rbound(s2, w) {
+                    Some(b2) => {
+                        let m = choose|m: nat| rl_rd(s2, b2, l, m);
+                        assert(rl_rd(s2, r, l, m + 1));
+                    },
+                    None => {
+                        assert(rl_rd(s2, r, l, 0));
+                    },
+                }
+            },
+        },
+        Rw::Ext(_, _, _, rest) => {
+            lemma_rl_persist(s, s2, *rest, l, n);
+            let m = choose|m: nat| rl_rd(s2, *rest, l, m);
+            assert(rl_rd(s2, r, l, m));
+        },
+        Rw::Maybe(_, _, _, _, rest) => {
+            lemma_rl_persist(s, s2, *rest, l, n);
+            let m = choose|m: nat| rl_rd(s2, *rest, l, m);
+            if gone(s, r) {
+                lemma_gone_ext(s, s2, r);
+            }
+            assert(rl_rd(s2, r, l, m));
+        },
+    }
+}
+
+/// A step that binds no row variable and gives no bound row variable a label keeps `lacks_kept`.
+proof fn lemma_kept_nobind(s0: &Store, s1: &Store)
+    requires
+        lacks_kept(s0),
+        extends(s0, s1),
+        lacks_grow(s0, s1),
+        forall|v: u32| #[trigger] rbound(s1, v) == rbound(s0, v),
+        forall|v: u32, l: Seq<char>|
+            #[trigger] s1.lacks_at(v, u32::MAX, l) && !s0.lacks_at(v, u32::MAX, l) ==> rbound(
+                s0,
+                v,
+            ) is None,
+    ensures
+        lacks_kept(s1),
+{
+    assert forall|v: u32, l: Seq<char>| #![trigger s1.lacks_at(v, u32::MAX, l)]
+        s1.lacks_at(v, u32::MAX, l) && rbound(s1, v) is Some implies rl_ex(
+        s1,
+        rbound(s1, v)->Some_0,
+        l,
+    ) by {
+        assert(s0.lacks_at(v, u32::MAX, l));
+        let n = choose|n: nat| rl_rd(s0, rbound(s0, v)->Some_0, l, n);
+        lemma_rl_persist(s0, s1, rbound(s0, v)->Some_0, l, n);
+    }
+}
+
+/// A step that writes neither the row bindings nor the lacks sets keeps `lacks_kept`.
+proof fn lemma_kept_same_rows(s0: &Store, s1: &Store)
+    requires
+        lacks_kept(s0),
+        extends(s0, s1),
+        s0.row_subst == s1.row_subst,
+        s0.lacks == s1.lacks,
+    ensures
+        lacks_kept(s1),
+{
+    s0.lemma_row_at_follows_row_subst(s1);
+    lemma_lacks_same_grow(s0, s1);
+    s0.lemma_lacks_at_follows_lacks(s1);
+    lemma_kept_nobind(s0, s1);
+}
+
+/// A step that binds the row variable `x`, and gives labels only to variables unbound before,
+/// keeps `lacks_kept` when the row `x` is bound to lacks every label `x` lacks afterwards.
+proof fn lemma_kept_bind(s0: &Store, s1: &Store, x: u32)
+    requires
+        lacks_kept(s0),
+        rbound(s0, x) is None,
+        rbound(s1, x) is Some,
+        forall|v: u32| v != x ==> #[trigger] rbound(s1, v) == rbound(s0, v),
+        extends(s0, s1),
+        lacks_grow(s0, s1),
+        forall|v: u32, l: Seq<char>|
+            #[trigger] s1.lacks_at(v, u32::MAX, l) && !s0.lacks_at(v, u32::MAX, l) ==> rbound(
+                s0,
+                v,
+            ) is None,
+        forall|l: Seq<char>|
+            #[trigger] s1.lacks_at(x, u32::MAX, l) ==> rl_ex(s1, rbound(s1, x)->Some_0, l),
+    ensures
+        lacks_kept(s1),
+{
+    assert forall|w: u32, l: Seq<char>| #![trigger s0.lacks_at(w, u32::MAX, l)]
+        s0.lacks_at(w, u32::MAX, l) && rbound(s0, w) is None && rbound(s1, w) is Some implies rl_ex(
+        s1,
+        rbound(s1, w)->Some_0,
+        l,
+    ) by {
+        if w != x {
+            assert(rbound(s1, w) == rbound(s0, w));
+        }
+        assert(s1.lacks_at(w, u32::MAX, l));
+    }
+    assert(rebind_keeps(s0, s1));
+    assert forall|v: u32, l: Seq<char>| #![trigger s1.lacks_at(v, u32::MAX, l)]
+        s1.lacks_at(v, u32::MAX, l) && rbound(s1, v) is Some implies rl_ex(
+        s1,
+        rbound(s1, v)->Some_0,
+        l,
+    ) by {
+        if v != x {
+            assert(s0.lacks_at(v, u32::MAX, l));
+            let n = choose|n: nat| rl_rd(s0, rbound(s0, v)->Some_0, l, n);
+            lemma_rl_persist(s0, s1, rbound(s0, v)->Some_0, l, n);
+        }
+    }
 }
 
 proof fn lemma_extends_trans(a: &Store, b: &Store, c: &Store)
@@ -4160,6 +4420,11 @@ fn lack_tail(s: &Store, x: &TypeVar, row: &Row, depth: u32, work: &mut u32) -> (
             ),
             _ => true,
         },
+        forall|s2: Store, l: Seq<char>|
+            #![trigger rl_ex(&s2, rw_of(*row), l)]
+            !(r is Hit) && s.lacks_at(*x, u32::MAX, l) && extends(s, &s2) && lacks_grow(s, &s2) && (r
+                is Tail ==> s2.lacks_at(r->Tail_0, u32::MAX, l) && rbound(&s2, r->Tail_0) is None)
+                ==> rl_ex(&s2, rw_of(*row), l),
     decreases depth, 0nat,
 {
     let mut cur: &Row = row;
@@ -4170,10 +4435,27 @@ fn lack_tail(s: &Store, x: &TypeVar, row: &Row, depth: u32, work: &mut u32) -> (
             depth > 0,
             rw_below(rw_of(*cur), s.limit()),
             forall|u: u32| tail_goal(s, rw_of(*cur), u) ==> tail_goal(s, rw_of(*row), u),
+            forall|s2: Store, l: Seq<char>|
+                #![trigger rl_ex(&s2, rw_of(*row), l)]
+                s.lacks_at(*x, u32::MAX, l) && extends(s, &s2) && lacks_grow(s, &s2) && rl_ex(
+                    &s2,
+                    rw_of(*cur),
+                    l,
+                ) ==> rl_ex(&s2, rw_of(*row), l),
         decreases rw_of(*cur),
     {
         match cur {
-            Row::Empty => return Lack::Closed,
+            Row::Empty => {
+                proof {
+                    assert forall|s2: Store, l: Seq<char>|
+                        s.lacks_at(*x, u32::MAX, l) && extends(s, &s2) && lacks_grow(s, &s2)
+                            implies #[trigger] rl_ex(&s2, rw_of(*row), l) by {
+                        assert(rw_of(*cur) == Rw::Empty);
+                        assert(rl_rd(&s2, Rw::Empty, l, 0));
+                    }
+                }
+                return Lack::Closed;
+            },
             Row::Var(v) => match s.bound_row(v) {
                 None => {
                     proof {
@@ -4186,6 +4468,12 @@ fn lack_tail(s: &Store, x: &TypeVar, row: &Row, depth: u32, work: &mut u32) -> (
                         ) by {
                             assert(rw_of(*cur) == Rw::Var(*v));
                         }
+                        assert forall|s2: Store, l: Seq<char>|
+                            s.lacks_at(*x, u32::MAX, l) && extends(s, &s2) && lacks_grow(s, &s2)
+                                && s2.lacks_at(*v, u32::MAX, l) && rbound(&s2, *v) is None
+                                implies #[trigger] rl_ex(&s2, rw_of(*row), l) by {
+                            assert(rl_rd(&s2, rw_of(*cur), l, 0));
+                        }
                     }
                     return Lack::Tail(*v);
                 },
@@ -4196,6 +4484,25 @@ fn lack_tail(s: &Store, x: &TypeVar, row: &Row, depth: u32, work: &mut u32) -> (
                     *work -= 1;
                     let inner: &Row = rc;
                     let found = lack_tail(s, x, inner, depth - 1, work);
+                    proof {
+                        assert forall|s2: Store, l: Seq<char>|
+                            !(found is Hit) && s.lacks_at(*x, u32::MAX, l) && extends(s, &s2)
+                                && lacks_grow(s, &s2) && (found is Tail ==> s2.lacks_at(
+                                found->Tail_0,
+                                u32::MAX,
+                                l,
+                            ) && rbound(&s2, found->Tail_0) is None) implies #[trigger] rl_ex(
+                            &s2,
+                            rw_of(*row),
+                            l,
+                        ) by {
+                            assert(rl_ex(&s2, rw_of(*inner), l));
+                            let m = choose|m: nat| rl_rd(&s2, rw_of(*inner), l, m);
+                            assert(rbound(&s2, *v) == Some(rw_of(*inner)));
+                            assert(rw_of(*cur) == Rw::Var(*v));
+                            assert(rl_rd(&s2, rw_of(*cur), l, m + 1));
+                        }
+                    }
                     if matches!(found, Lack::Tail(_)) {
                         proof {
                             let u = found->Tail_0;
@@ -4228,6 +4535,17 @@ fn lack_tail(s: &Store, x: &TypeVar, row: &Row, depth: u32, work: &mut u32) -> (
                         Box::new(typ_of(**_method)),
                         Box::new(rw_of(*next)),
                     ));
+                    assert forall|s2: Store, l: Seq<char>|
+                        s.lacks_at(*x, u32::MAX, l) && extends(s, &s2) && lacks_grow(s, &s2)
+                            && rl_ex(&s2, rw_of(*next), l) implies #[trigger] rl_ex(
+                        &s2,
+                        rw_of(*row),
+                        l,
+                    ) by {
+                        let m = choose|m: nat| rl_rd(&s2, rw_of(*next), l, m);
+                        assert(label@ != l);
+                        assert(rl_rd(&s2, rw_of(*cur), l, m));
+                    }
                     assert forall|u: u32|
                         tail_goal(s, rw_of(*next), u) implies tail_goal(s, rw_of(*cur), u) by {
                         assert forall|sg: Subst, l: Seq<char>|
@@ -4747,6 +5065,8 @@ fn unify_pres<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty) -> (ok: bo
         final(s).wf(),
         final(s).now(),
         final(s).limit() == old(s).limit(),
+        final(s).row_subst == old(s).row_subst,
+        final(s).lacks == old(s).lacks,
         !ok ==> *final(s) == *old(s),
         ok ==> good(&*old(s), &*final(s)),
         ok ==> res(&*final(s), typ_of(*a)) is Some && res(&*final(s), typ_of(*a)) == res(
@@ -4878,6 +5198,8 @@ fn absent_pres<O: Outside>(s: &mut Store, out: &mut O, a: &Ty) -> (ok: bool)
         final(s).wf(),
         final(s).now(),
         final(s).limit() == old(s).limit(),
+        final(s).row_subst == old(s).row_subst,
+        final(s).lacks == old(s).lacks,
         !ok ==> *final(s) == *old(s),
         ok ==> good(&*old(s), &*final(s)),
         ok ==> res(&*final(s), typ_of(*a)) == Some(Typ::Bool),
@@ -4973,6 +5295,8 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         final(s).wf(),
         final(s).now(),
         final(s).limit() >= old(s).limit(),
+        final(s).row_subst == old(s).row_subst,
+        final(s).lacks == old(s).lacks,
         !r.plain ==> *final(s) == *old(s),
         final(out).assumed() == old(out).assumed(),
         r.plain ==> good(&*old(s), &*final(s)),
@@ -5378,6 +5702,7 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
         final(out).assumed() == old(out).assumed(),
         r is None ==> *final(s) == *old(s),
         final(s).limit() == old(s).limit() ==> *final(s) == *old(s),
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         r is Some ==> good(&*old(s), &*final(s)),
         r is Some ==> (fin(&*old(s)) ==> fin(&*final(s))),
         r is Some ==> typ_below(typ_of(r->Some_0.0), final(s).limit()),
@@ -5649,6 +5974,25 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
                     lemma_grow_respects(sg, sg2, &s0, &*s, *v, first, label@, ft, fm, fr);
                 }
             }
+            proof {
+                if lacks_kept(&s0) {
+                    let t = (first + 1) as u32;
+                    assert(rbound(&s0, t) is None);
+                    assert(rbound(&*s, t) is None);
+                    assert forall|l: Seq<char>| #[trigger] s.lacks_at(*v, u32::MAX, l) implies rl_ex(
+                        &*s,
+                        g,
+                        l,
+                    ) by {
+                        assert(s0.lacks_at(*v, u32::MAX, l));
+                        assert(l != label@);
+                        assert(s.lacks_at(t, u32::MAX, l));
+                        reveal_with_fuel(rl_rd, 3);
+                        assert(rl_rd(&*s, g, l, 0));
+                    }
+                    lemma_kept_bind(&s0, &*s, *v);
+                }
+            }
             Some((var_ty(first), var_ty(first + 2), var_row(first + 1)))
         },
         _ => None,
@@ -5802,6 +6146,7 @@ fn settle_absent<O: Outside>(
             rw_of(*rb),
         ),
         r.plain ==> r.unclaimed,
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
     decreases fuel, 1nat, spine, 0nat,
 {
@@ -5829,12 +6174,20 @@ fn settle_absent<O: Outside>(
     proof {
         lemma_rw_below_mono(rw_of(*ra), s0.limit(), sp.limit());
         lemma_rw_below_mono(rw_of(*rb), s0.limit(), sp.limit());
+        if lacks_kept(&s0) {
+            lemma_kept_same_rows(&s0, &sp);
+        }
     }
     if !absent_pres(s, out, &pa) {
         out.escape_row(s, ra, rb, variant);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
     let ghost sq = *s;
+    proof {
+        if lacks_kept(&sp) {
+            lemma_kept_same_rows(&sp, &sq);
+        }
+    }
     out.forced_absent(s, la.as_str(), fa, fb);
     let ghost ea = out.assumed();
     proof {
@@ -5936,6 +6289,7 @@ fn unify_entries<O: Outside>(
             rw_of(*rb),
         ),
         r.plain ==> r.unclaimed,
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
     decreases fuel, 1nat, spine, 1nat,
 {
@@ -5971,6 +6325,9 @@ fn unify_entries<O: Outside>(
     proof {
         lemma_typ_below_mono(typ_of(*ma), s0.limit(), sp.limit());
         lemma_typ_below_mono(typ_of(*mb), s0.limit(), sp.limit());
+        if lacks_kept(&s0) {
+            lemma_kept_same_rows(&s0, &sp);
+        }
     }
     let dflt = Origin::default();
     let at_a: &Origin = match a_ref {
@@ -5992,6 +6349,9 @@ fn unify_entries<O: Outside>(
     proof {
         lemma_typ_below_mono(typ_of(*fa), s0.limit(), s1.limit());
         lemma_typ_below_mono(typ_of(*fb), s0.limit(), s1.limit());
+        if lacks_kept(&sp) {
+            lemma_kept_same_rows(&sp, &s1);
+        }
     }
     let c = unify_plain(s, out, fa, fb, fuel - 1);
     let ghost ec = out.assumed();
@@ -6123,6 +6483,20 @@ fn unify_absent<O: Outside>(
             rw_of(*rb),
         ),
         r.plain ==> r.unclaimed,
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
+        r.plain && r.clean ==> closed_ex(&*final(s), rw_of(*ra)) && closed_ex(
+            &*final(s),
+            rw_of(*rb),
+        ),
+        r.plain && r.clean ==> {
+            let h = if a_ref is Maybe {
+                rw_of(*a_ref)
+            } else {
+                rw_of(*b_ref)
+            };
+            &&& gone(&*final(s), h)
+            &&& rl_ex(&*final(s), rest_of(h), h->Maybe_0)
+        },
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
     decreases fuel, 1nat, spine, 0nat,
 {
@@ -6145,6 +6519,16 @@ fn unify_absent<O: Outside>(
         lemma_rw_below_mono(rw_of(*ra), s0.limit(), sp.limit());
         lemma_rw_below_mono(rw_of(*rb), s0.limit(), sp.limit());
         lemma_rw_below_mono(rw_of(*behind), s0.limit(), sp.limit());
+        if lacks_kept(&s0) {
+            lemma_kept_same_rows(&s0, &sp);
+        }
+        let (closed_ref, closed_row) = if left {
+            (b_ref, rb)
+        } else {
+            (a_ref, ra)
+        };
+        lemma_rres_ext(&s0, &sp, rw_of(*closed_row), rw_of(*closed_ref));
+        lemma_rres_of_stuck(&sp, rw_of(*closed_ref));
     }
     let d = if left {
         unify_rows(s, out, behind, rb, variant, fuel, spine - 1)
@@ -6155,6 +6539,25 @@ fn unify_absent<O: Outside>(
         if d.plain {
             lemma_good_trans(&s0, &sp, s);
             if d.clean {
+                let h = if left {
+                    rw_of(*a_ref)
+                } else {
+                    rw_of(*b_ref)
+                };
+                assert(rest_of(h) == rw_of(*behind));
+                assert(gone(&sp, h));
+                lemma_gone_ext(&sp, s, h);
+                let m = choose|m: nat| closed_rd(&*s, rw_of(*behind), m);
+                assert(closed_rd(&*s, h, m));
+                lemma_closed_rl(&*s, rw_of(*behind), h->Maybe_0, m);
+                lemma_closed_of_rres(&s0, &*s, if left { rw_of(*ra) } else { rw_of(*rb) }, h, m);
+                lemma_closed_of_rres(
+                    &s0,
+                    &*s,
+                    if left { rw_of(*rb) } else { rw_of(*ra) },
+                    Rw::Empty,
+                    0,
+                );
                 let ed = out.assumed();
                 let (rest_a, rest_b) = if left {
                     (rw_of(*behind), rw_of(*rb))
@@ -6236,6 +6639,14 @@ fn unify_rows<O: Outside>(
         r.plain && !r.unclaimed && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies_rw(sg, rw_of(*ra), rw_of(*rb)),
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
+        r.plain && r.clean && (rres(&*old(s), rw_of(*ra)) == Some(Rw::Empty) || rres(
+            &*old(s),
+            rw_of(*rb),
+        ) == Some(Rw::Empty)) ==> closed_ex(&*final(s), rw_of(*ra)) && closed_ex(
+            &*final(s),
+            rw_of(*rb),
+        ),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
     decreases fuel, 1nat, spine, 2nat,
 {
@@ -6346,6 +6757,14 @@ fn unify_rows<O: Outside>(
         if !out.within_row_budget(s, other) {
             let ghost s_full = *s;
             pass_lacks(s, &x, &lack);
+            proof {
+                if lacks_kept(&s0) {
+                    assert(s_full == s0);
+                    if lack is Tail {
+                        lemma_kept_nobind(&s0, &*s);
+                    }
+                }
+            }
             out.too_complex(s);
             proof {
                 if let Lack::Tail(u) = lack {
@@ -6388,11 +6807,19 @@ fn unify_rows<O: Outside>(
             out.escape_row(s, ra, rb, variant);
             return Run { clean: false, plain: false, refuted: false, unclaimed: false };
         }
+        proof {
+            assert(*s == s0);
+        }
+        if matches!(lack, Lack::Tail(u) if u == x) {
+            out.escape_row(s, ra, rb, variant);
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+        }
         let bound_row = Rc::new(copy_row(other));
         out.row_binding(x);
         s.bind_row(x, bound_row);
         let ghost s_b = *s;
         pass_lacks(s, &x, &lack);
+        let ghost s_f = *s;
         proof {
             let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
             let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
@@ -6486,6 +6913,27 @@ fn unify_rows<O: Outside>(
                 assert(respects(sg, &*s));
             }
         }
+        proof {
+            assert(rbound(&s_f, x) == Some(rw_of(*other)));
+            s0.lemma_lacks_at_follows_lacks(&s_b);
+            if lacks_kept(&s0) {
+                assert forall|l: Seq<char>| #[trigger] s_f.lacks_at(x, u32::MAX, l) implies rl_ex(
+                    &s_f,
+                    rbound(&s_f, x)->Some_0,
+                    l,
+                ) by {
+                    assert(s0.lacks_at(x, u32::MAX, l));
+                    assert(extends(&s0, &s_f));
+                    assert(lacks_grow(&s0, &s_f));
+                    if let Lack::Tail(u) = lack {
+                        assert(s_f.lacks_at(u, u32::MAX, l));
+                        assert(rbound(&s_f, u) is None);
+                    }
+                    assert(rl_ex(&s_f, rw_of(*other), l));
+                }
+                lemma_kept_bind(&s0, &s_f, x);
+            }
+        }
         if let Some(k) = kxo {
             let ghost s_pl = *s;
             proof {
@@ -6494,6 +6942,12 @@ fn unify_rows<O: Outside>(
                 assert(rbound(&s_pl, x) == Some(rw_of(*other)));
             }
             if !push_bound_row(s, k, x, other) {
+                proof {
+                    lemma_same_tables(&s_pl, &*s);
+                    if lacks_kept(&s_pl) {
+                        lemma_kept_same_rows(&s_pl, &*s);
+                    }
+                }
                 out.escape_row(s, ra, rb, variant);
                 return Run { clean: false, plain: false, refuted: false, unclaimed: false };
             }
@@ -6513,6 +6967,25 @@ fn unify_rows<O: Outside>(
                     assert(respects(sg, &s_pl));
                     assert(respects(sg, &*s));
                 }
+                if lacks_kept(&s_f) {
+                    lemma_kept_same_rows(&s_f, &*s);
+                }
+            }
+        }
+        proof {
+            let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
+            let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
+            assert(s.row_subst == s_f.row_subst);
+            s_f.lemma_row_at_follows_row_subst(&*s);
+            assert(extends(&s_f, &*s));
+            lemma_extends_trans(&s0, &s_f, &*s);
+            if rres(&s0, ro) == Some(Rw::Empty) {
+                assert(rw_of(*other) == Rw::Empty);
+                assert(rbound(&*s, x) == Some(Rw::Empty));
+                reveal_with_fuel(closed_rd, 2);
+                assert(closed_rd(&*s, Rw::Var(x), 1));
+                lemma_closed_of_rres(&s0, &*s, rx, Rw::Var(x), 1);
+                lemma_closed_of_rres(&s0, &*s, ro, Rw::Empty, 0);
             }
         }
         return Run { clean: true, plain: true, refuted: false, unclaimed: false };
@@ -6525,6 +6998,8 @@ fn unify_rows<O: Outside>(
                     lemma_eqv_rw_of_res_eq(&s0, rw_of(*ra), rw_of(*rb), n);
                 }
                 lemma_gives_rw_of_all(&s0, out.assumed(), rw_of(*ra), rw_of(*rb));
+                lemma_closed_of_rres(&s0, &s0, rw_of(*ra), Rw::Empty, 0);
+                lemma_closed_of_rres(&s0, &s0, rw_of(*rb), Rw::Empty, 0);
             }
             Run { clean: true, plain: true, refuted: false, unclaimed: false }
         },
@@ -6586,6 +7061,9 @@ fn unify_rows<O: Outside>(
                 proof {
                     lemma_typ_below_mono(typ_of(*fa), ss.limit(), s1.limit());
                     lemma_typ_below_mono(typ_of(fb), ss.limit(), s1.limit());
+                    if lacks_kept(&ss) {
+                        lemma_kept_same_rows(&ss, &s1);
+                    }
                 }
                 let c = unify_plain(s, out, fa, &fb, fuel - 1);
                 let ghost ec = out.assumed();
@@ -6849,6 +7327,9 @@ fn unify_rows<O: Outside>(
             proof {
                 lemma_typ_below_mono(typ_of(*fa), s0.limit(), s1.limit());
                 lemma_typ_below_mono(typ_of(*fb), s0.limit(), s1.limit());
+                if lacks_kept(&s0) {
+                    lemma_kept_same_rows(&s0, &s1);
+                }
             }
             let c = unify_plain(s, out, fa, fb, fuel - 1);
             let ghost ec = out.assumed();
@@ -8150,6 +8631,9 @@ fn push_bound_row(s: &mut Store, k: Kinds, x: TypeVar, other: &Row) -> (go: bool
         final(s).wf(),
         final(s).now(),
         final(s).limit() == old(s).limit(),
+        final(s).subst == old(s).subst,
+        final(s).row_subst == old(s).row_subst,
+        final(s).lacks == old(s).lacks,
         go ==> rows_pushed(&*old(s), &*final(s), x, rw_of(*other)),
         go && fin(&*old(s)) ==> fin(&*final(s)),
 {
@@ -8437,6 +8921,7 @@ fn refuse_scalar<O: Outside>(
         r.plain && !r.unclaimed && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
 {
     let ghost s0 = *s;
@@ -8514,6 +8999,7 @@ fn bind_record<O: Outside>(
         r.plain && !r.unclaimed && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
 {
     let ghost s0 = *s;
@@ -8528,6 +9014,12 @@ fn bind_record<O: Outside>(
         row,
         OCCURS_DEPTH,
     ) {
+        proof {
+            lemma_same_tables(&s0, &*s);
+            if lacks_kept(&s0) {
+                lemma_kept_same_rows(&s0, &*s);
+            }
+        }
         out.escape(s, a, b);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false };
     }
@@ -8581,6 +9073,9 @@ fn bind_record<O: Outside>(
         lemma_rebinds_grows(&s0, s, x);
         lemma_lacks_same_grow(&s0, s);
         s0.lemma_lacks_at_follows_lacks(s);
+        if lacks_kept(&s0) {
+            lemma_kept_same_rows(&s0, &*s);
+        }
         lemma_res_stuck(&s0, tt, typ_of(*t));
         assert forall|v: u32| v != x implies #[trigger] s.sort_at(v, u32::MAX) == s_p.sort_at(
             v,
@@ -8683,6 +9178,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         r.plain && !r.unclaimed && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
     decreases fuel, 2nat,
 {
@@ -8848,6 +9344,9 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             lemma_rebinds_grows(&s0, s, x);
             lemma_lacks_same_grow(&s0, s);
             s0.lemma_lacks_at_follows_lacks(s);
+            if lacks_kept(&s0) {
+                lemma_kept_same_rows(&s0, &*s);
+            }
             lemma_kind_step_keeps(&s0, &s_k, s, x, ytgt);
             lemma_res_stuck(&s0, tt, typ_of(*t));
             lemma_ssat_step(&s0, s, x, ytgt, typ_of(*t));
@@ -8959,6 +9458,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     s.wf(),
                     s.now(),
                     s.limit() >= s0.limit(),
+                    lacks_kept(&s0) ==> lacks_kept(s),
                     run.plain ==> good(&s0, s),
                     fin(&s0) && run.plain ==> fin(s),
                     res(&s0, tp) == Some(typ_of(*p)),
