@@ -183,6 +183,30 @@ with presR (p : atom) (R : row) {struct R} : Prop :=
   | _ => False
   end.
 
+(* Every occurrence of [p] in [T] is where [Sg] reads it dead: inside a field of an entry whose
+   presence [Sg] reads [Bool], or where [Sg] reads [p] itself as [Bool].  [d] says the walk is
+   already inside such a place.  The walk is over [T] itself, not [apT Sg T], because [reB] changes
+   the atoms that stand in [T], not those inside the images [Sg] gives its variables. *)
+Fixpoint deadT (Sg : sub) (p : atom) (d : Prop) (T : typ) {struct T} : Prop :=
+  match T with
+  | typ_Var q => q = p -> d
+  | typ_Arrow A B => deadT Sg p d A /\ deadT Sg p d B
+  | typ_Record R => deadR Sg p d R
+  | typ_Grp _ A => deadT Sg p d A
+  | typ_Mu A => deadT Sg p d A
+  | _ => True
+  end
+with deadR (Sg : sub) (p : atom) (d : Prop) (R : row) {struct R} : Prop :=
+  match R with
+  | row_Ext _ T R' => deadT Sg p d T /\ deadR Sg p d R'
+  | row_Maybe _ P T R' =>
+      deadT Sg p d P /\ deadT Sg p (d \/ is_abs (apT Sg P) = true) T /\ deadR Sg p d R'
+  | _ => True
+  end.
+
+Definition deadOnly (Sg : sub) (p : atom) (T : typ) : Prop :=
+  deadT Sg p (sT Sg p = typ_Bool) T.
+
 (* ---- the package of a step ---- *)
 
 Definition PkgD (DT : denv) (Sg : sub) (n : nat) (s : sub) (D' : denv) (n' : nat) (S2 : sub) : Prop :=
@@ -223,6 +247,7 @@ Definition UnifierMostGeneral : Prop :=
     exists s D' n' S2 ps,
       Stable (fun f => unify_tD f D T1 T2 n = Some (s, D', n')) /\
       (forall p, In p ps -> presT p T1 \/ presT p T2) /\
+      (forall p, In p ps -> deadOnly Sg p T1 /\ deadOnly Sg p T2) /\
       teqD d_any (apT (reB Sg ps) T1) (apT Sg T1) /\
       teqD d_any (apT (reB Sg ps) T2) (apT Sg T2) /\
       PkgF d_any D (reB Sg ps) n s D' n' S2.
