@@ -154,29 +154,6 @@ Definition LoopFree (e : exp) : Prop := forall P, ~ loop_pres (cgen_prog e) P.
 Lemma cutloops_of_loopfree : forall e Sd Sr, LoopFree e -> CutLoops e Sd Sr.
 Proof. intros e Sd Sr H P HP. exfalso. exact (H P HP). Qed.
 
-(* Two types whose outermost constructors are different scalars, other than
-   [Int] against [Float].  Only scalars: W's [clash] gives a variable a head
-   only against a scalar its sort refuses, so a field that is a variable in W
-   against an arrow or a record fails the field call without a clash, and the
-   derivation cannot see which fields are variables in W.  [Int] against
-   [Float] is not a clash: a literal's type in W is a [Literal] variable that
-   unifies with [Float], while [typing] gives the literal [Int]. *)
-Definition thead (A : typ) : option nat :=
-  match A with
-  | typ_Int => Some 0
-  | typ_Float => Some 1
-  | typ_Bool => Some 2
-  | typ_Unit => Some 3
-  | typ_String => Some 4
-  | _ => None
-  end.
-
-Definition head_clash (A B : typ) : Prop :=
-  match thead A, thead B with
-  | Some a, Some b => a <> b /\ ~ (a <= 1 /\ b <= 1)
-  | _, _ => False
-  end.
-
 (* Statement A's second named hypothesis, about the program and the
    derivation's annotation and never W's run.  Two live held triples whose
    fields the program's equality joins are two entries of one label that W may
