@@ -15315,6 +15315,228 @@ pub proof fn lemma_fd_carries_trans(
     }
 }
 
+/// The image of a type under `sg` and the image of its reading in a later store under `sg2` are
+/// equal up to `req`, given what the call carries for the variables in it: `lemma_apply_reads`
+/// across a call. Its presences are `Unit` or `Bool` under `sg` and its flags are leaves, for the
+/// reasons `lemma_apply_reads` gives.
+proof fn lemma_carry_kall(
+    s: &Store,
+    s2: &Store,
+    fs: Set<u32>,
+    fs2: Set<u32>,
+    sg: Subst,
+    sg2: Subst,
+    lim: int,
+    t: Typ,
+)
+    requires
+        fin(s2),
+        carries(s, s2, fs, fs2, sg, sg2, lim),
+        typ_below(t, lim),
+        free_t(s, t),
+        ps_a(sg, t),
+        flags_leaf(t),
+    ensures
+        kall(apply(sg, t), apply(sg2, full(s2, t))),
+    decreases t, 1nat,
+{
+    match t {
+        Typ::Var(v) => {},
+        Typ::Func(xs, r) => {
+            lemma_res_of_stuck(s2, t);
+            lemma_full_func(s2, t, xs, *r);
+            let u = full(s2, t);
+            let (us, ur) = (u->Func_0, *u->Func_1);
+            assert(u == Typ::Func(us, Box::new(ur)));
+            lemma_ps_func(sg, xs, *r);
+            let (at, au) = (apply(sg, t), apply(sg2, u));
+            assert forall|i: int| 0 <= i < xs.len() implies #[trigger] kall(
+                at->Func_0[i],
+                au->Func_0[i],
+            ) by {
+                assert(typ_below(xs[i], lim));
+                assert(free_t(s, xs[i]));
+                assert(flags_leaf(xs[i]));
+                lemma_carry_kall(s, s2, fs, fs2, sg, sg2, lim, xs[i]);
+            }
+            lemma_carry_kall(s, s2, fs, fs2, sg, sg2, lim, *r);
+            lemma_kall_func(at->Func_0, *at->Func_1, au->Func_0, *au->Func_1);
+        },
+        Typ::Record(r) => {
+            lemma_res_of_stuck(s2, t);
+            lemma_full_record(s2, t, r);
+            lemma_row_fin(s2, t);
+            lemma_carry_kall_rw(s, s2, fs, fs2, sg, sg2, lim, r);
+            lemma_kall_rows(apply_rw(sg, r), apply_rw(sg2, full_rw(s2, r)));
+        },
+        Typ::Variant(r) => {
+            lemma_res_of_stuck(s2, t);
+            lemma_full_variant(s2, t, r);
+            lemma_row_fin(s2, t);
+            lemma_carry_kall_rw(s, s2, fs, fs2, sg, sg2, lim, r);
+            lemma_kall_rows(apply_rw(sg, r), apply_rw(sg2, full_rw(s2, r)));
+        },
+        _ => {
+            lemma_full_leaf(s2, t);
+            lemma_kall_refl(t);
+        },
+    }
+}
+
+proof fn lemma_carry_kall_rw(
+    s: &Store,
+    s2: &Store,
+    fs: Set<u32>,
+    fs2: Set<u32>,
+    sg: Subst,
+    sg2: Subst,
+    lim: int,
+    r: Rw,
+)
+    requires
+        fin(s2),
+        carries(s, s2, fs, fs2, sg, sg2, lim),
+        rw_below(r, lim),
+        free_rw(s, r),
+        rw_fin(s2, r),
+        psr_a(sg, r),
+        flags_leaf_rw(r),
+    ensures
+        kr_all(apply_rw(sg, r), apply_rw(sg2, full_rw(s2, r))),
+    decreases r, 1nat,
+{
+    match r {
+        Rw::Ext(l, t, f, rest) => {
+            lemma_rres_of_stuck(s2, r);
+            lemma_full_rw_ext(s2, r, l, *t, *f, *rest);
+            lemma_rest_fin(s2, r);
+            lemma_carry_kall(s, s2, fs, fs2, sg, sg2, lim, *t);
+            lemma_carry_kall(s, s2, fs, fs2, sg, sg2, lim, *f);
+            lemma_carry_kall_rw(s, s2, fs, fs2, sg, sg2, lim, *rest);
+            lemma_kr_all_cons(
+                l,
+                apply(sg, *t),
+                apply(sg, *f),
+                apply_rw(sg, *rest),
+                apply(sg2, full(s2, *t)),
+                apply(sg2, full(s2, *f)),
+                apply_rw(sg2, full_rw(s2, *rest)),
+            );
+        },
+        Rw::Maybe(l, q, t, f, rest) => {
+            lemma_rres_of_stuck(s2, r);
+            lemma_full_rw_maybe(s2, r, l, *q, *t, *f, *rest);
+            lemma_rest_fin(s2, r);
+            lemma_carry_pres(s, s2, fs, fs2, sg, sg2, lim, *q);
+            let pp = apply(sg, *q);
+            lemma_carry_kall(s, s2, fs, fs2, sg, sg2, lim, *t);
+            lemma_carry_kall(s, s2, fs, fs2, sg, sg2, lim, *f);
+            lemma_carry_kall_rw(s, s2, fs, fs2, sg, sg2, lim, *rest);
+            lemma_kr_all_cons_maybe(
+                l,
+                pp,
+                apply(sg, *t),
+                apply(sg, *f),
+                apply_rw(sg, *rest),
+                apply(sg2, full(s2, *t)),
+                apply(sg2, full(s2, *f)),
+                apply_rw(sg2, full_rw(s2, *rest)),
+            );
+        },
+        Rw::Var(w) => {},
+        Rw::Empty => {
+            lemma_full_rw_leaf(s2, r);
+            lemma_kr_all_refl(r);
+        },
+    }
+}
+
+/// What two calls in sequence carry composes: an old variable of the first reads, after the
+/// first, as a type the second carries on (`lemma_carry_t`, `lemma_carry_kall`), and its reading
+/// after the second is that type's (`lemma_full_full`). The flags of what it reads as after the
+/// first are leaves by the discipline the first carries, which `lemma_carry_kall` needs.
+pub proof fn lemma_carries_trans(
+    s0: &Store,
+    s1: &Store,
+    s2: &Store,
+    fs: Set<u32>,
+    fs1: Set<u32>,
+    fs2: Set<u32>,
+    sg: Subst,
+    sg1: Subst,
+    sg2: Subst,
+    lim: int,
+    lim1: int,
+)
+    requires
+        fin(s1),
+        fin(s2),
+        extends(s1, s2),
+        carries(s0, s1, fs, fs1, sg, sg1, lim),
+        carries(s1, s2, fs1, fs2, sg1, sg2, lim1),
+        forall|v: u32|
+            #![trigger full(s1, Typ::Var(v))]
+            v < lim && bound(s0, v) is None ==> typ_below(full(s1, Typ::Var(v)), lim1),
+        forall|w: u32|
+            #![trigger full_rw(s1, Rw::Var(w))]
+            w < lim && rbound(s0, w) is None ==> rw_below(full_rw(s1, Rw::Var(w)), lim1),
+    ensures
+        carries(s0, s2, fs, fs2, sg, sg2, lim),
+{
+    lemma_fd_carries_trans(s0, s1, s2, fs, fs1, fs2, lim, lim1);
+    assert forall|v: u32|
+        #![trigger full(s2, Typ::Var(v))]
+        v < lim && bound(s0, v) is None implies {
+        &&& kall((sg.ty)(v), apply(sg2, full(s2, Typ::Var(v))))
+        &&& ps_a(sg2, full(s2, Typ::Var(v)))
+        &&& ld_t(s2, sg2, full(s2, Typ::Var(v)))
+        &&& af_t(sg2, full(s2, Typ::Var(v)))
+    } by {
+        let x = Typ::Var(v);
+        let u1 = full(s1, x);
+        assert(typ_below(u1, lim1));
+        lemma_fd_carries_flags_leaf(s0, s1, fs, fs1, lim, v);
+        lemma_full_free(s1, x);
+        lemma_full_full(s1, s2, x);
+        lemma_carry_t(s1, s2, fs1, fs2, sg1, sg2, lim1, u1);
+        lemma_carry_kall(s1, s2, fs1, fs2, sg1, sg2, lim1, u1);
+        lemma_kall_trans((sg.ty)(v), apply(sg1, u1), apply(sg2, full(s2, x)));
+    }
+    assert forall|w: u32|
+        #![trigger full_rw(s2, Rw::Var(w))]
+        w < lim && rbound(s0, w) is None implies {
+        &&& kr_all((sg.row)(w), apply_rw(sg2, full_rw(s2, Rw::Var(w))))
+        &&& psr_a(sg2, full_rw(s2, Rw::Var(w)))
+        &&& ldr_d(s2, sg2, full_rw(s2, Rw::Var(w)))
+        &&& afr_t(sg2, full_rw(s2, Rw::Var(w)))
+    } by {
+        let r = Rw::Var(w);
+        let u1 = full_rw(s1, r);
+        assert(rw_below(u1, lim1));
+        assert(fd_rw(fs1, u1));
+        lemma_fd_flags_leaf_rw(fs1, u1);
+        lemma_full_rw_full(s1, s2, r);
+        lemma_carry_rw(s1, s2, fs1, fs2, sg1, sg2, lim1, u1);
+        lemma_carry_kall_rw(s1, s2, fs1, fs2, sg1, sg2, lim1, u1);
+        lemma_kr_all_trans((sg.row)(w), apply_rw(sg1, u1), apply_rw(sg2, full_rw(s2, r)));
+    }
+    assert forall|w: u32, l: Seq<char>|
+        #![trigger s0.lacks_at(w, u32::MAX, l)]
+        w < lim && rbound(s0, w) is None && s0.lacks_at(w, u32::MAX, l) implies rl_d(
+        s2,
+        full_rw(s2, Rw::Var(w)),
+        l,
+    ) by {
+        let r = Rw::Var(w);
+        let u1 = full_rw(s1, r);
+        assert(full_rw(s1, r) == u1);
+        assert(rw_below(u1, lim1));
+        assert(rl_d(s1, u1, l));
+        lemma_full_rw_full(s1, s2, r);
+        lemma_carry_rl(s1, s2, fs1, fs2, sg1, sg2, lim1, u1, l);
+    }
+}
+
 /// `sg` with the presence atoms of `ps` read `Bool` (`reB` of `GoatUnifySpec.v`); the sorts of the
 /// variables are as `sg` has them.
 pub open spec fn re_b(sg: Subst, ps: Set<u32>) -> Subst {
