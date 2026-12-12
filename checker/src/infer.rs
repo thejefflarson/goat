@@ -45,6 +45,7 @@ use goat_unify::cycles;
 use goat_unify::envindex::Env;
 use goat_unify::envtrack::{self, EnvTracker, Schemes};
 use goat_unify::inst;
+use goat_unify::kinds::Leaf;
 use goat_unify::quantify::{self, Withheld};
 use goat_unify::rec;
 use goat_unify::table::Table;
@@ -3461,10 +3462,13 @@ impl Inferer {
     }
 
     /// Decide what the held equations of presences still open mean at a
-    /// binding that generalizes: a presence the environment does not mention
-    /// is treated as possibly present, so its equations are unified together
-    /// (an equation that cannot hold is an error). The environment's own
-    /// presences keep theirs for a later statement.
+    /// binding that generalizes (ADR 0033, 2026-12-11 amendment). A presence
+    /// the environment does not mention is first treated as possibly present:
+    /// its equations are unified together, and the run fails if one cannot
+    /// hold or applying them decides a presence absent, which would depend on
+    /// the order they were applied in. When it fails, none of it is kept and
+    /// every such presence is decided absent instead. The
+    /// environment's own presences keep their equations for a later statement.
     fn decide_held(&mut self) {
         self.sweep_held();
         if self.u.held.is_empty() {
@@ -3475,16 +3479,193 @@ impl Inferer {
         let (kept, free): (Vec<Held>, Vec<Held>) =
             held.into_iter().partition(|h| self.env_mentions(h.pres));
         self.u.held = kept;
-        self.cut_self_holding(&free);
-        self.cut_cycles(&free);
-        for h in free {
-            match self.u.resolve(&Ty::Var(h.pres)) {
-                absent if absent == ABSENT => {}
-                Ty::Var(pres) if self.must_be_absent(&h) => self.decide_absent(&h, pres),
-                _ => self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied),
-            }
+        if !free.is_empty() {
+            self.decide_free(&free);
         }
         self.sweep_held();
+    }
+
+    /// Decide the held equations of presences this `let` frees: all present
+    /// when the run that unifies them holds, else all absent. A failed run
+    /// would leave its bindings behind, so the run is tried first on a copy of
+    /// the part of the state it can reach ([`Self::reachable_unifier`]) and
+    /// made for real only once it is known to hold. When the presences cannot
+    /// all be absent the run is made for real at once, and its errors stand.
+    fn decide_free(&mut self, free: &[Held]) {
+        if self.cannot_fail(free) || !self.all_may_be_absent(free) || self.run_holds(free) {
+            self.present_run(free);
+        } else {
+            self.decide_all_absent(free);
+        }
+    }
+
+    /// Whether the present run of `free` cannot fail: each equation's field is
+    /// an unconstrained variable that no value mentions and no other equation
+    /// shares, so applying it only binds that variable. Checking more than a
+    /// few equations costs more than trying the run, so a larger `let` is
+    /// always tried.
+    fn cannot_fail(&self, free: &[Held]) -> bool {
+        const MOST: usize = 32;
+        if free.len() > MOST {
+            return false;
+        }
+        let mut fields = BTreeSet::new();
+        let mut values = Vec::new();
+        for h in free {
+            let Ty::Var(field) = self.u.resolve(&h.field) else {
+                return false;
+            };
+            let plain = self.u.kinds_of(&field).is_none() && !self.u.self_defs.contains_key(&field);
+            if !plain || !fields.insert(field) {
+                return false;
+            }
+            values.push(self.u.resolve(&h.value));
+        }
+        !values
+            .iter()
+            .any(|value| fields.iter().any(|&field| self.u.occurs_deep(field, value)))
+    }
+
+    /// The presences of `free` by the variable each still resolves to.
+    fn open_groups<'a>(&self, free: &'a [Held]) -> BTreeMap<TypeVar, Vec<&'a Held>> {
+        let mut groups: BTreeMap<TypeVar, Vec<&Held>> = BTreeMap::new();
+        for h in free {
+            if let Some(pres) = self.root_pres(h.pres) {
+                groups.entry(pres).or_default().push(h);
+            }
+        }
+        groups
+    }
+
+    /// Whether every presence of `free` may be decided absent: its sort allows
+    /// `Bool` and each rest lacks the label.
+    fn all_may_be_absent(&self, free: &[Held]) -> bool {
+        self.open_groups(free).iter().all(|(&pres, members)| {
+            self.u
+                .kinds_of(&pres)
+                .is_none_or(|kinds| kinds.allows(Leaf::Bool))
+                && members.iter().all(|h| self.u.row_lacks(&h.rest, &h.label))
+        })
+    }
+
+    /// Whether the present run of `free` holds, found on a copy of the state
+    /// the run reaches: the real state is left as it was.
+    fn run_holds(&mut self, free: &[Held]) -> bool {
+        let before = self.errors.len();
+        let mut trial = self.reachable_unifier(free);
+        std::mem::swap(&mut self.u, &mut trial);
+        let holds = self.present_run(free);
+        std::mem::swap(&mut self.u, &mut trial);
+        self.errors.truncate(before);
+        holds
+    }
+
+    /// A unifier holding what the equations of `free` can read or change: the
+    /// bindings, kinds, banned labels and receiver definitions of each variable
+    /// they reach, through the bindings, and the equations still held for the
+    /// presences they reach. Unification only visits such variables, so a run
+    /// on it ends as it would on the whole state.
+    fn reachable_unifier(&self, free: &[Held]) -> Unifier {
+        let real = &self.u;
+        let mut reached: BTreeSet<TypeVar> = BTreeSet::new();
+        let mut todo: BTreeSet<TypeVar> = BTreeSet::new();
+        let hold_vars = |h: &Held, out: &mut BTreeSet<TypeVar>| {
+            out.insert(h.pres);
+            h.field.free_vars(out);
+            h.value.free_vars(out);
+            h.rest.free_vars(out);
+        };
+        for h in free {
+            hold_vars(h, &mut todo);
+        }
+        let mut kept: Vec<&Held> = Vec::new();
+        let mut waiting: Vec<&Held> = real.held.iter().collect();
+        loop {
+            while let Some(var) = todo.pop_first() {
+                if !reached.insert(var) {
+                    continue;
+                }
+                if let Some(ty) = real.subst.get(&var).or_else(|| real.self_defs.get(&var)) {
+                    ty.free_vars(&mut todo);
+                }
+                if let Some(row) = real.row_subst.get(&var) {
+                    row.free_vars(&mut todo);
+                }
+            }
+            let (now, later): (Vec<&Held>, Vec<&Held>) = waiting
+                .into_iter()
+                .partition(|h| matches!(real.resolve(&Ty::Var(h.pres)), Ty::Var(root) if reached.contains(&root)));
+            waiting = later;
+            if now.is_empty() {
+                break;
+            }
+            for h in &now {
+                hold_vars(h, &mut todo);
+            }
+            kept.extend(now);
+        }
+        let mut copy = Unifier::default();
+        copy.store.skip_ids_to(real.store.next);
+        copy.sort_site = real.sort_site;
+        copy.held = kept.into_iter().cloned().collect();
+        for &var in &reached {
+            if let Some(ty) = real.subst.get(&var) {
+                copy.store.bind_ty(var, ty.clone());
+            }
+            if let Some(row) = real.row_subst.get(&var) {
+                copy.store.bind_row(var, row.clone());
+            }
+            if let Some(kinds) = real.kinds.get(&var) {
+                copy.store.set_kinds(var, *kinds);
+            }
+            if let Some(kinds) = real.row_kinds.get(&var) {
+                copy.store.set_row_kinds(var, *kinds);
+            }
+            if let Some(labels) = real.lacks.get(&var) {
+                copy.store.ban_labels(var, labels.clone());
+            }
+            if let Some(ty) = real.self_defs.get(&var) {
+                copy.store.define_self(var, ty.clone());
+            }
+        }
+        copy
+    }
+
+    /// Unify the equations of the `free` presences together. It holds when no
+    /// unification fails and no presence still open after the loop cuts
+    /// (decided before any equation is applied) ends absent.
+    fn present_run(&mut self, free: &[Held]) -> bool {
+        let before = self.errors.len();
+        self.cut_self_holding(free);
+        self.cut_cycles(free);
+        let open: BTreeSet<TypeVar> = free.iter().filter_map(|h| self.root_pres(h.pres)).collect();
+        for h in free {
+            if self.u.resolve(&Ty::Var(h.pres)) != ABSENT {
+                self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied);
+            }
+        }
+        self.errors.len() == before
+            && open
+                .iter()
+                .all(|&pres| self.u.resolve(&Ty::Var(pres)) != ABSENT)
+    }
+
+    /// Decide every presence of `free` absent, naming two values of its
+    /// equations that disagree for the message a later use of the field gets.
+    fn decide_all_absent(&mut self, free: &[Held]) {
+        for (pres, members) in self.open_groups(free) {
+            let values: Vec<Ty> = members.iter().map(|h| self.u.resolve(&h.value)).collect();
+            let why = match values.iter().find_map(|a| {
+                values
+                    .iter()
+                    .find(|&b| b != a)
+                    .map(|b| (self.u.shown(a), self.u.shown(b)))
+            }) {
+                Some((a, b)) => Forced::Clash { a, b },
+                None => Forced::Cycle,
+            };
+            self.decide_absent(members[0], pres, why);
+        }
     }
 
     /// Decide absent every entry that is an optional step on a loop the `free`
@@ -3532,16 +3713,21 @@ impl Inferer {
                 && cut.contains(&pres)
                 && self.u.row_lacks(&h.rest, &h.label)
             {
-                self.decide_absent(h, pres);
+                self.decide_absent(h, pres, Forced::Cycle);
             }
         }
     }
 
-    /// The node of `ty` in `graph`: its own when it is a variable, else a new
+    /// The node of `ty` in `graph`: its own when it is a variable (or a record that is only
+    /// an open row variable), else a new
     /// one that steps into the variables it holds.
     fn loop_node(&self, graph: &mut LoopGraph, ty: &Ty) -> usize {
-        if let Ty::Var(var) = ty {
-            return graph.var(*var);
+        match ty {
+            Ty::Var(var) => return graph.var(*var),
+            Ty::Record(Row::Var(var)) if !self.u.row_subst.contains_key(var) => {
+                return graph.var(*var);
+            }
+            _ => {}
         }
         let at = graph.fresh();
         self.loop_steps(graph, at, ty, &mut Vec::new());
@@ -3574,11 +3760,10 @@ impl Inferer {
     ) {
         match row {
             Row::Empty => {}
-            Row::Var(var) => {
-                if let Some(bound) = self.u.row_subst.get(var).cloned() {
-                    self.loop_row_steps(graph, from, &bound, via);
-                }
-            }
+            Row::Var(var) => match self.u.row_subst.get(var).cloned() {
+                Some(bound) => self.loop_row_steps(graph, from, &bound, via),
+                None => graph.step(from, *var, via),
+            },
             Row::Extend { field, rest, .. } => {
                 self.loop_steps(graph, from, field, via);
                 self.loop_row_steps(graph, from, rest, via);
@@ -3630,30 +3815,17 @@ impl Inferer {
                     .any(|b| b != a && self.u.occurs_deep(*var, b)))
             });
             if holds_itself && members.iter().all(|h| self.u.row_lacks(&h.rest, &h.label)) {
-                self.decide_absent(members[0], pres);
+                self.decide_absent(members[0], pres, Forced::Cycle);
             }
         }
     }
 
-    /// An entry whose field would have to be a type that holds the entry
-    /// itself can only be absent, and it may be: its row ends in a variable
-    /// that lacks the label. A value that is the field variable itself is a
-    /// plain equation, not a loop: two spreads of one label write such values.
-    fn must_be_absent(&self, h: &Held) -> bool {
-        let Ty::Var(field) = self.u.resolve(&h.field) else {
-            return false;
-        };
-        self.u.resolve(&h.value) != Ty::Var(field)
-            && self.u.occurs_deep(field, &h.value)
-            && self.u.row_lacks(&h.rest, &h.label)
-    }
-
     /// Decide `h`'s entry absent through `pres`, the undecided variable its presence resolves to.
-    fn decide_absent(&mut self, h: &Held, pres: TypeVar) {
+    fn decide_absent(&mut self, h: &Held, pres: TypeVar, why: Forced) {
         self.u.forced_absent.push(ForcedAbsent {
             label: h.label.clone(),
             span: h.span,
-            why: Forced::Cycle,
+            why,
         });
         envtrack::decide_absent(&mut self.u.store, pres);
     }

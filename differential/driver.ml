@@ -403,6 +403,7 @@ type outcome =
   | Differs of string * string
 
 let judge mode sexp verdict =
+  if String.length mode > 1 && mode.[1] = '~' then Skipped mode.[0] else
   let mode = String.sub mode 0 1 in
   let solved =
     match parse_sexp sexp with
@@ -549,8 +550,9 @@ let loops path =
   (try
      while true do
        match String.split_on_char '\t' (input_line ic) with
-       | cuts :: _ :: sexp :: _ :: source ->
-           if cuts = "E" || (String.length sexp >= 5 && String.sub sexp 0 5 = "(host") then incr skipped
+       | cuts :: mode :: sexp :: _ :: source ->
+           let r1_marked = String.length mode > 1 && (mode.[1] = '~' || mode.[1] = '^') in
+           if cuts = "E" || r1_marked || (String.length sexp >= 5 && String.sub sexp 0 5 = "(host") then incr skipped
            else begin
              let e = exp_of (parse_sexp sexp) in
              if loops_fuel_out e then begin

@@ -1458,6 +1458,10 @@ fn cycle_line(source: &str) -> Result<(String, String), Skip> {
     };
     let guard = if EXPECT_ACCEPT.contains(&source) {
         "!"
+    } else if R1_DIFFERS.contains(&source) {
+        "~"
+    } else if R1_FALLBACK_LOOPS.contains(&source) {
+        "^"
     } else {
         ""
     };
@@ -2198,6 +2202,28 @@ impl ListGen {
     }
 }
 
+/// Programs the checker accepts under R1'' (ADR 0033, 2026-12-11 amendment) that W types
+/// differently: the checker decides all the presences a `let` frees together, at that `let`, and
+/// W's per-let runs (ADR 0044, 2026-12-11 amendment) choose by statement order. The driver
+/// skips a line marked `~` in both comparisons. Issue 1000's four spreads in three orders, the second family of
+/// 7.8dg in two, and two generated programs.
+const R1_DIFFERS: &[&str] = &[
+    "f = program(r) do p = r.p\n a = r.a\n b = r.b\n x = r.x\n t1 = {...a, l: {l: x}}\n t2 = {...b, l: x}\n t3 = {...p, l: a}\n t4 = {...p, l: b}\n x done\nf",
+    "f = program(r) do p = r.p\n a = r.a\n b = r.b\n x = r.x\n t4 = {...p, l: b}\n t3 = {...p, l: a}\n t2 = {...b, l: x}\n t1 = {...a, l: {l: x}}\n x done\nf",
+    "f = program(r) do p = r.p\n a = r.a\n b = r.b\n x = r.x\n t2 = {...b, l: x}\n t4 = {...p, l: b}\n t1 = {...a, l: {l: x}}\n t3 = {...p, l: a}\n x done\nf",
+    "f = program(p, q, c, x) do t1 = {...q, l: {l: x}}\n t2 = {...p, l: c}\n t3 = {...q, l: c}\n t4 = {...p, l: x}\n x done\nf",
+    "f = program(p, q, c, x) do t4 = {...p, l: x}\n t3 = {...q, l: c}\n t2 = {...p, l: c}\n t1 = {...q, l: {l: x}}\n x done\nf",
+    "f = program(u, w, q) do v0 = {...q, k: u}\n v1 = {...w, l: u}\n {l, ...v2} = u\n v3 = {...q, k: v1}\n {k, ...v4} = u\n {k, ...v5} = v0\n v6 = {...w, k: v0}\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3, f7: v4, f8: v5, f9: v6} done\nf",
+    "tag Box = Wrap(_)\nf = program(u, w, q) do {k, ...v0} = w\n v1 = {...u, l: w}\n v2 = if true then u else u done\n v3 = {...v2, l: q}\n {l, ...v4} = v0\n v5 = {...u, k: w}\n v6 = if true then Wrap(v1) else Wrap(q) done\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3, f7: v4, f8: v5, f9: v6} done\nf",
+];
+
+/// Programs R1'' accepts by deciding the presences a `let` frees all absent, because their
+/// equations loop, where W agrees on the type. The fallback records the reason as a clash, not a
+/// cycle cut, so the loop differential's count of cuts is 0 while W finds the loop; the driver
+/// skips a line marked `^` there only.
+const R1_FALLBACK_LOOPS: &[&str] =
+    &["f = program(u, q) do x = u.l\n a = {...q, k: u}\n b = {...q, k: {l: u}}\n q done\nf"];
+
 /// Programs the algorithm must accept even though they are mode `K` (whose
 /// refusals the differential otherwise only counts); a `!` after the mode marks them.
 const EXPECT_ACCEPT: &[&str] = &[ROW_CUT_IN_LIST];
@@ -2571,6 +2597,17 @@ const HANDWRITTEN: &[&str] = &[
     "tag Box = Wrap(_)\nf = program(u, w, q) do v1 = if true then Wrap(w) else Wrap(q) done\n v2 = {...v1, l: true}\n v3 = {...q, l: v2}\n {l, ...v4} = q\n v5 = {...u, l: v3} done\nf",
     "tag Box = Wrap(_)\nf = program(u) do v0 = Wrap(u)\n v1 = {...v0, k: u}\n v1 done\nf",
     ROW_CUT_IN_LIST,
+    "f = program(r) do p = r.p\n a = r.a\n b = r.b\n x = r.x\n t1 = {...a, l: {l: x}}\n t2 = {...b, l: x}\n t3 = {...p, l: a}\n t4 = {...p, l: b}\n x done\nf",
+    "f = program(r) do p = r.p\n a = r.a\n b = r.b\n x = r.x\n t4 = {...p, l: b}\n t3 = {...p, l: a}\n t2 = {...b, l: x}\n t1 = {...a, l: {l: x}}\n x done\nf",
+    "f = program(r) do p = r.p\n a = r.a\n b = r.b\n x = r.x\n t2 = {...b, l: x}\n t4 = {...p, l: b}\n t1 = {...a, l: {l: x}}\n t3 = {...p, l: a}\n x done\nf",
+    "f = program(r) do p = r.p\n a = r.a\n b = r.b\n x = r.x\n t = {g1: {...a, l: {l: x}}, g2: {...b, l: x}, g3: {...p, l: a}, g4: {...p, l: b}}\n x done\nf",
+    "f = program(p, q, c, x) do t1 = {...q, l: {l: x}}\n t2 = {...p, l: c}\n t3 = {...q, l: c}\n t4 = {...p, l: x}\n x done\nf",
+    "f = program(p, q, c, x) do t4 = {...p, l: x}\n t3 = {...q, l: c}\n t2 = {...p, l: c}\n t1 = {...q, l: {l: x}}\n x done\nf",
+    "f = program(u, q) do a = {...q, k: {l: 1}}\n b = {...q, k: {l: true}}\n q done\nf",
+    "f = program(u, q) do b = {...q, k: {l: true}}\n a = {...q, k: {l: 1}}\n q done\nf",
+    "f = program(u, q) do x = u.l\n a = {...q, k: u}\n b = {...q, k: {l: u}}\n q done\nf",
+    "f = program(u, q) do a = {...q, k: {l: 1}}\n b = {...q, k: {l: true}}\n q done\nf({k: {l: 1}}, {k: {l: true}})",
+    "f = program(p, q) do x = {...p, a: {n: 1, s: \"a\"}}\n y = {...q, a: {n: \"b\", s: 2}}\n r = if true then p else q done\n t = p.a\n t done\n1",
 ];
 
 /// One program from generator `kind` (taken modulo the four), every choice

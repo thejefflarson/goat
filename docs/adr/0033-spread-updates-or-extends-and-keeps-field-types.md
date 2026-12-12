@@ -424,3 +424,58 @@ monomorphic. A program that needs that, or one with two such `let`s whose
 presences end differently, is a W gap in the README's known class (the checker
 accepts, W refuses). Closing it needs the soundness statement over contexts
 realized at the solution (`proofs/README.md`, "Held equations", step 5).
+
+## Amendment (2026-12-11, issues 1000 and 667): rule 4 becomes R1''
+
+Rule 4 decided a free presence "possibly present" and refused when its equations
+failed. On the program of issue 1000 (four spreads whose values cannot all hold)
+the checker accepted 6 of the 24 statement orders and refused 18, which breaks
+the rule that a verdict does not depend on statement order. Owner decision
+2026-12-11: replace rule 4 with R1'', a rule that decides all the presences a
+`let` frees together and never re-infers the code after it.
+
+R1'' replaces rule 4. At a generalizing `let`, a recursive group, or the end of
+the program (`decide_held`), take the presences the environment does not mention
+and that are still open, the *free* presences:
+
+1. **Strict present run.** Decide the free presences as before: `cut_self_holding`
+   and `cut_cycles` first, each made on the state before any equation is
+   applied. Then unify the remaining equations. The run fails if a
+   unification fails, or if applying the equations decides any free presence
+   absent. A presence the pre-cuts decided is exempt, because those decisions do
+   not depend on the order the equations are applied in. `cut_cycles` now reads an
+   open row variable as a variable of its loop graph, so a row that would have to
+   contain itself through an optional entry is cut before the equations, not by the
+   unifier part way through.
+2. **Fallback.** If the present run fails, nothing it did is kept, and every free
+   presence of that `let` is decided absent, which needs its sort to allow `Bool`
+   and each rest to lack the label. If that is impossible, the present run is made
+   for real and its error stands.
+3. **Error.** When the fallback is impossible the error is the present run's, with
+   its span.
+4. **No re-inference.** The code after the `let` is not inferred again.
+
+The checker has no rollback (the store only keeps its history and reads at a
+mark), so the present run is tried first on a unifier that holds only what the
+equations can reach (their variables, followed through the bindings, with those
+variables' kinds, banned labels and receiver definitions, and the equations still
+held for the presences they reach) and made for real only when it holds. Unifying
+visits only variables of the types it is given, so the trial ends as the real run
+does. A `let` whose equations each bind a variable nothing else mentions cannot
+fail and skips the trial.
+
+Why the verdict does not depend on order: the choice is over the set of presences
+that become free at the `let`, which statement order inside the bound term does not
+change, and it is all or nothing; the one step of the present run that depended on
+the order equations were applied in (a presence decided absent during the run) now
+fails the run, and the loop cuts that used to happen there are made before it.
+Checked on issue 1000 and a second family of its shape in all 24 orders, and by
+fuzzing 400 groups of four spreads, joins and reads in all 24 orders for two
+generators: no group varies in verdict or type (`checker/tests/order_fuzz.rs`).
+
+Consequences. Every program the checker accepted keeps its type (one prints
+without a `mu` binder whose body never mentions it). Programs refused only because
+their equations cannot all hold, such as two spreads of one label whose values
+differ below the top, are accepted with that label absent; a read or a call that
+needs the field is still refused. Issue 999 stays refused. Algorithm W's per-let
+runs differ from this rule (`proofs/README.md`).

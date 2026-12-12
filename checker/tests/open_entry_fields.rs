@@ -142,11 +142,13 @@ fn a_function_field_against_a_numeral_is_absent() {
     assert!(checks(&swapped));
 }
 
-/// Two types no head tells apart, so nothing decides the field absent: the
-/// equations are unified together and cannot hold. The verdict is the same in
-/// either spread order and with the field read first or last.
+/// Two types no head tells apart, so nothing decides the field absent before
+/// the `let` that frees it: its equations are unified together, cannot hold,
+/// and the field is decided absent in both records. The verdict is the same in
+/// either spread order. A read of the field makes it present, and then the
+/// equations are refused, whether the read comes first or last.
 #[test]
-fn jointly_conflicting_fields_are_refused_in_every_order() {
+fn jointly_conflicting_fields_are_absent_unless_read() {
     let a = "x = {...p, a: {n: 1, s: \"a\"}}\n";
     let b = "y = {...q, a: {n: \"b\", s: 2}}\n";
     for spreads in [format!("{a} {b}"), format!("{b} {a}")] {
@@ -155,7 +157,7 @@ fn jointly_conflicting_fields_are_refused_in_every_order() {
         let read_last = program(&format!(
             "{spreads} r = if true then p else q done\n t = p.a\n t"
         ));
-        assert!(!checks(&plain), "{plain}");
+        assert!(checks(&plain), "{plain}");
         assert!(!checks(&read_first), "{read_first}");
         assert!(!checks(&read_last), "{read_last}");
     }

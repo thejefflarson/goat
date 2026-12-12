@@ -194,3 +194,16 @@ fn many_bindings_that_share_one_variable_scale_linearly() {
         false,
     );
 }
+
+/// Each function spreads onto its parameter, so each `let` that generalizes frees a held
+/// equation and sets a checkpoint of the unifier's state first.
+#[test]
+fn many_functions_that_spread_onto_a_parameter_scale_linearly() {
+    assert_scales_linearly(
+        |n| {
+            let functions = repeated(n, |i| format!("f{i} = fn(r) do {{...r, a: {i}}} done"));
+            format!("{functions}\nf0({{a: 1}})")
+        },
+        false,
+    );
+}
