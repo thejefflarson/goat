@@ -1162,7 +1162,7 @@ flags, so the premise has no Rocq twin; it is an input premise of the Verus stat
     old limit. `lemma_fd_grown` is `surface`'s grown row: its fresh flag variable joins `fs2` and
     its fresh field variable does not.
 - `lemma_fd_carries_trans` composes two calls. It asks that what each old variable reads as after
-  the first call lie below the second call's limit, which is stated as a premise for now.
+  the first call lie below the second call's limit, which `lemma_full_vars_below` gives (below).
 - `lemma_fd_carry_t` takes the discipline from a type to its reading in a later store, and
   `lemma_prem_carry` now carries it with premises 2 to 4.
 - `lemma_fd_flags_leaf` and `lemma_fd_carries_flags_leaf` give the `flags_leaf` that
@@ -1196,8 +1196,27 @@ extends `s1`. For an old variable `v`, let `u1 = full(s1, v)`:
   `kall((sg.ty)(v), apply(sg1, u1))`, it gives the `kall` conjunct.
 - `lemma_fd_carries_trans` composes the discipline.
 
-Like `lemma_fd_carries_trans`, it asks that every old variable's reading after the first call lie
-below `lim1`; wiring step 2 supplies it from the store's limit.
+Like `lemma_fd_carries_trans`, it needs every old variable's reading after the first call to lie
+below `lim1`. Both lemmas ask only that `s1` be well formed, with `lim <= s1.limit() <= lim1`, and
+derive the rest with `lemma_full_vars_below`.
+
+#### As built, V3c, `full` stays below the limit
+
+`lemma_full_below`: in a well-formed finite store, `full(s, t)` is below any limit `lim` that `t`
+and the store's own variables (`s.limit() <= lim`) are below; `lemma_full_rw_below` is the same for
+a row with a reading. The store binds only variables below its limit, to types below it
+(`Store::lemma_bound_below`), so a chain of bindings stays below (`lemma_res_k_below`,
+`lemma_rres_k_below`), and the proof walks the reading (`lemma_reads_below` and its row and
+argument forms). `lemma_full_vars_below` states it for the old variables of a call, in the form
+the two `trans` lemmas use.
+
+#### As built, V3c, step 2 stated, and its bind case
+
+`mg_step(s0, s, fs, sg, a, b)` is step 2 for one call from `s0` to `s`: some re-choice `ps` of the
+inputs' presence atoms (`re_choice`) and some `sg2` that respects `s`, agrees with `re_b(sg, ps)`
+below the old limit, and carries the premises and the flag discipline from `s0` to `s` (`carries`,
+with some `fs2`). `lemma_mg_bind` proves it for `unify_plain`'s bind arm: the re-choice is empty
+and `sg` is its own witness (`lemma_carries_bind`). Neither is wired into `unify_plain` yet.
 
 #### As built, V4a (closed rows that lack a label)
 
