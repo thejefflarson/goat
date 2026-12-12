@@ -878,6 +878,39 @@ that `sg2` agrees with `sg` below the old limit, and from `PkgF`'s statement tha
 the old atoms still meet the premises. That is V3c's `PkgF` work, so V3c and the threading are
 one piece.
 
+#### As built, V3c, first part (`full`, the premises on it, the re-choice)
+
+The definitions the threading needs, with no change to `respects` or `unify_plain` yet. All sit
+beside `reads` in `plain.rs`.
+
+- `full(s, t)` is `t` with the store's bindings applied: the `choose` of `is_full(s, t, u)`, which
+  says `u` is a finite reading of `t` (`reads` to some depth). It is what Coq's W hands to
+  `unify_tD` (W applies its substitution first). `lemma_reads_unique` (with `_rw_` and `_args_`)
+  says a type has at most one reading, so `full` is a function; `lemma_full_reads` gives one in a
+  `fin` store.
+- `full` of a function or record is built from `full` of its parts: `lemma_full_func`,
+  `lemma_full_record`, `lemma_full_rw_ext` and `lemma_full_rw_maybe` (the last two need the row to
+  have a reading, which a record in a finite store gives).
+- `prem_one(s, sg, t)` is `ps_a`, `ld_t` and `af_t` of `full(s, t)`; `prem_pair` adds `rows_agree`
+  of the two `full`s. Neither is asked by `respects` or `unify_plain` yet. `rows_nodup` stays an
+  input premise, as decided (V3b); it is stated on the inputs as given, and Coq states `nodupT`
+  of the type W passes, which is `full`. See the D5 table.
+- Not done: handing `prem_one` of a function to its parts. `ps_a`, `ld_t`, `af_t` (and `rows_nodup`)
+  read a function's arguments with a `forall` triggered on a call of the function itself, so a lemma
+  `ps_a(sg, Func(xs, r)) ==> forall i. ps_a(sg, xs[i])` is not provable: the unfolded body mentions
+  the call at a lower fuel, and the trigger never fires (a one-line lemma with
+  `reveal_with_fuel(ps_a, 2)` fails). The fix is the one `rows_agree` took: index the three by a depth (`ps_n(n, ..)`,
+  `ps_a = exists n. ps_n(n, ..)`) and take the argument quantifier through a function value. The next
+  session does that before it threads the premises.
+- The re-choice is `re_b(sg, ps)` (`reB Sg ps`: the atoms of `ps` read `Bool`, rows and sorts as in
+  `sg`) with `pres_t`, `pres_r` (`presT`: `p` is the presence variable of an entry of uncertain
+  presence, through functions, records and rows). `re_choice(s, sg, ps, a, b)` is conclusion 1 of
+  `UnifierMostGeneral`: every atom of `ps` is a presence atom of `full(s, a)` or `full(s, b)`, and
+  `re_b(sg, ps)` and `sg` make each `full` the same type (`kall`). `lemma_re_b_empty` and
+  `lemma_re_choice_empty` check the definition on the empty set. The claims of V3c are stated up to
+  this re-choice, never pointwise: the extension of the substitution agrees with `re_b(sg, ps)`
+  below the old limit, for some `ps`, and not with `sg`.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
@@ -1376,14 +1409,14 @@ reads both sides.
 | input shape: `pf`, `atT n`, `DOk D n` | `pf`, `atT` (`GoatCompleteRfRows.v`), `DOk` (`GoatInferSort.v`) | `typ_below`, `rw_below`, `Store::wf` | nothing |
 | premise 1, `KR D d_any Sg` | `KR` (`GoatInferSort.v`): `kres`, `rkres` | `respects`: sorts (`sat_b`, `rsat_b`) and lacks (`rl`: syntactic, a row variable lacks nothing, as `rkok d_any` reads it) | nothing |
 | `DsrtA D Sg` (row sorts `Any` or `Eq`, no `Numeric` or `Quot` atom sent to a record) | `DsrtA`, `DrowA`, `NNA` | none | V3 |
-| premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`, not yet asked by `respects` or `unify_plain`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable). It must be asked of the inputs with the store's bindings applied, not as given | V3c |
-| premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), not yet asked by `respects` or `unify_plain`; `rwf` on row-variable images, with `rl` read as `rlacks`. Asked of the inputs with bindings applied | V3c |
-| premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), not yet asked; bindings applied | V3c |
-| premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), not yet asked. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding, so it is asked of the inputs with bindings applied | V3c |
+| premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`; `prem_one` asks it of `full(s, t)` (V3c, first part), not yet asked by `respects` or `unify_plain`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable) | V3c |
+| premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), `prem_one` asks it of `full(s, t)`, not yet asked by `respects` or `unify_plain`; `rwf` on row-variable images, with `rl` read as `rlacks` | V3c |
+| premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), in `prem_one`, not yet asked | V3c |
+| premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), `prem_pair` asks it of the two `full`s, not yet asked by `unify_plain`. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding | V3c |
 | premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), not yet asked by `unify_plain` | threading, with V3c (see "As built, V3b, second part") |
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
 | success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape | V4 |
-| conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | none | V3 |
+| conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
 | conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable | V3 (agreement up to the re-choice) |
 | conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | none | V3 |
