@@ -13298,6 +13298,427 @@ pub proof fn lemma_full_free(s: &Store, t: Typ)
     lemma_reads_free(s, t, full(s, t), n);
 }
 
+/// A type with no bound variable reads as itself.
+proof fn lemma_reads_free_self(s: &Store, u: Typ, w: Typ, n: nat)
+    requires
+        reads(s, u, w, n),
+        free_t(s, u),
+    ensures
+        w == u,
+    decreases n, 1nat,
+{
+    reveal_with_fuel(reads, 2);
+    lemma_res_of_stuck(s, u);
+    match (u, w) {
+        (Typ::Func(xs, r), Typ::Func(ws, wr)) => {
+            assert forall|i: int| 0 <= i < xs.len() implies #[trigger] ws[i] == xs[i] by {
+                lemma_reads_args_free_self(s, xs, ws, (n - 1) as nat, i);
+            }
+            lemma_reads_free_self(s, *r, *wr, (n - 1) as nat);
+            assert(ws =~= xs);
+        },
+        (Typ::Record(ra), Typ::Record(wa)) => {
+            lemma_reads_rw_free_self(s, ra, wa, (n - 1) as nat);
+        },
+        (Typ::Variant(ra), Typ::Variant(wa)) => {
+            lemma_reads_rw_free_self(s, ra, wa, (n - 1) as nat);
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_reads_args_free_self(s: &Store, xs: Seq<Typ>, ws: Seq<Typ>, n: nat, i: int)
+    requires
+        reads_args(s, xs, ws, n),
+        forall|j: int| 0 <= j < xs.len() ==> free_t(s, #[trigger] xs[j]),
+        0 <= i < xs.len(),
+    ensures
+        ws.len() == xs.len(),
+        ws[i] == xs[i],
+    decreases n, 2nat, xs.len(),
+{
+    reveal_with_fuel(reads_args, 2);
+    if i == 0 {
+        lemma_reads_free_self(s, xs[0], ws[0], n);
+    } else {
+        assert(free_t(s, xs[i]));
+        assert(xs.drop_first()[i - 1] == xs[i]);
+        lemma_reads_args_free_self(s, xs.drop_first(), ws.drop_first(), n, i - 1);
+    }
+}
+
+proof fn lemma_reads_rw_free_self(s: &Store, r: Rw, w: Rw, n: nat)
+    requires
+        reads_rw(s, r, w, n),
+        free_rw(s, r),
+    ensures
+        w == r,
+    decreases n, 2nat,
+{
+    reveal_with_fuel(reads_rw, 2);
+    lemma_rres_of_stuck(s, r);
+    match (r, w) {
+        (Rw::Ext(_, t, f, r1), Rw::Ext(_, wt, wf, wr)) => {
+            lemma_reads_free_self(s, *t, *wt, (n - 1) as nat);
+            lemma_reads_free_self(s, *f, *wf, (n - 1) as nat);
+            lemma_reads_rw_free_self(s, *r1, *wr, (n - 1) as nat);
+        },
+        (Rw::Maybe(_, p, t, f, r1), Rw::Maybe(_, wp, wt, wf, wr)) => {
+            lemma_reads_free_self(s, *p, *wp, (n - 1) as nat);
+            lemma_reads_free_self(s, *t, *wt, (n - 1) as nat);
+            lemma_reads_free_self(s, *f, *wf, (n - 1) as nat);
+            lemma_reads_rw_free_self(s, *r1, *wr, (n - 1) as nat);
+        },
+        _ => {},
+    }
+}
+
+/// A type with no bound variable is its own `full`.
+pub proof fn lemma_full_self(s: &Store, u: Typ)
+    requires
+        fin(s),
+        free_t(s, u),
+    ensures
+        full(s, u) == u,
+{
+    lemma_full_reads(s, u);
+    let n = choose|n: nat| reads(s, u, full(s, u), n);
+    lemma_reads_free_self(s, u, full(s, u), n);
+}
+
+/// Two rows that start with entries of one label and one presence are related when their rests
+/// are, and, unless the presence is `Bool`, their fields and flags.
+proof fn lemma_kr_all_cons_maybe(
+    l: Seq<char>,
+    p: Typ,
+    t1: Typ,
+    m1: Typ,
+    r1: Rw,
+    t2: Typ,
+    m2: Typ,
+    r2: Rw,
+)
+    requires
+        kr_all(r1, r2),
+        p == Typ::Bool || (kall(t1, t2) && kall(m1, m2)),
+    ensures
+        kr_all(
+            Rw::Maybe(l, Box::new(p), Box::new(t1), Box::new(m1), Box::new(r1)),
+            Rw::Maybe(l, Box::new(p), Box::new(t2), Box::new(m2), Box::new(r2)),
+        ),
+{
+    assert forall|n: nat|
+        #[trigger] rperm(
+            kt_eq(n),
+            Rw::Maybe(l, Box::new(p), Box::new(t1), Box::new(m1), Box::new(r1)),
+            Rw::Maybe(l, Box::new(p), Box::new(t2), Box::new(m2), Box::new(r2)),
+        ) by {
+        assert(rperm(kt_eq(n), r1, r2));
+        if p != Typ::Bool {
+            assert(kt(n, t1, t2));
+            assert(kt(n, m1, m2));
+        }
+        lemma_rperm_cons_maybe(kt_eq(n), l, p, t1, m1, r1, t2, m2, r2);
+    }
+}
+
+/// Under a substitution that respects the store, a type and its reading have images equal up to
+/// `req`, when the reading's presences are `Unit` or `Bool` under it and its flags are leaves: a
+/// presence `kall`-equal to `Unit` or `Bool` is that presence, which `rcols` compares by `==`.
+proof fn lemma_apply_reads(sg: Subst, s: &Store, t: Typ, u: Typ, n: nat)
+    requires
+        respects(sg, s),
+        reads(s, t, u, n),
+        ps_a(sg, u),
+        flags_leaf(u),
+    ensures
+        kall(apply(sg, t), apply(sg, u)),
+    decreases n, 1nat,
+{
+    reveal_with_fuel(reads, 2);
+    let h = res(s, t)->Some_0;
+    lemma_apply_res(sg, s, t, h);
+    match (h, u) {
+        (Typ::Func(xs, r), Typ::Func(us, ur)) => {
+            lemma_ps_func(sg, us, *ur);
+            let (ah, au) = (apply(sg, h), apply(sg, u));
+            assert forall|i: int| 0 <= i < xs.len() implies #[trigger] kall(
+                ah->Func_0[i],
+                au->Func_0[i],
+            ) by {
+                lemma_reads_args_apply(sg, s, xs, us, (n - 1) as nat, i);
+            }
+            lemma_reads_args_apply(sg, s, xs, us, (n - 1) as nat, 0);
+            lemma_apply_reads(sg, s, *r, *ur, (n - 1) as nat);
+            lemma_kall_func(ah->Func_0, *ah->Func_1, au->Func_0, *au->Func_1);
+            lemma_kall_trans(apply(sg, t), ah, au);
+        },
+        (Typ::Record(ra), Typ::Record(ua)) => {
+            lemma_apply_reads_rw(sg, s, ra, ua, (n - 1) as nat);
+            lemma_kall_rows(apply_rw(sg, ra), apply_rw(sg, ua));
+            lemma_kall_trans(apply(sg, t), apply(sg, h), apply(sg, u));
+        },
+        (Typ::Variant(ra), Typ::Variant(ua)) => {
+            lemma_apply_reads_rw(sg, s, ra, ua, (n - 1) as nat);
+            lemma_kall_rows(apply_rw(sg, ra), apply_rw(sg, ua));
+            lemma_kall_trans(apply(sg, t), apply(sg, h), apply(sg, u));
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_reads_args_apply(sg: Subst, s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat, i: int)
+    requires
+        respects(sg, s),
+        reads_args(s, xs, us, n),
+        forall|j: int| 0 <= j < us.len() ==> ps_a(sg, #[trigger] us[j]),
+        forall|j: int| 0 <= j < us.len() ==> flags_leaf(#[trigger] us[j]),
+        0 <= i,
+    ensures
+        xs.len() == us.len(),
+        i < xs.len() ==> kall(apply(sg, xs[i]), apply(sg, us[i])),
+    decreases n, 2nat, xs.len(),
+{
+    reveal_with_fuel(reads_args, 2);
+    if xs.len() > 0 {
+        assert(ps_a(sg, us[0]) && flags_leaf(us[0]));
+        if i == 0 {
+            lemma_apply_reads(sg, s, xs[0], us[0], n);
+        } else if i < xs.len() {
+            assert forall|j: int| 0 <= j < us.drop_first().len() implies ps_a(
+                sg,
+                #[trigger] us.drop_first()[j],
+            ) && flags_leaf(us.drop_first()[j]) by {
+                assert(us.drop_first()[j] == us[j + 1]);
+            }
+            lemma_reads_args_apply(sg, s, xs.drop_first(), us.drop_first(), n, i - 1);
+        } else {
+            lemma_reads_args_apply(sg, s, xs.drop_first(), us.drop_first(), n, 0);
+        }
+    }
+}
+
+proof fn lemma_apply_reads_rw(sg: Subst, s: &Store, r: Rw, u: Rw, n: nat)
+    requires
+        respects(sg, s),
+        reads_rw(s, r, u, n),
+        psr_a(sg, u),
+        flags_leaf_rw(u),
+    ensures
+        kr_all(apply_rw(sg, r), apply_rw(sg, u)),
+    decreases n, 2nat,
+{
+    reveal_with_fuel(reads_rw, 2);
+    let h = rres(s, r)->Some_0;
+    lemma_apply_rres(sg, s, r, h);
+    match (h, u) {
+        (Rw::Ext(l, t, f, r1), Rw::Ext(_, ut, uf, ur)) => {
+            lemma_apply_reads(sg, s, *t, *ut, (n - 1) as nat);
+            lemma_apply_reads(sg, s, *f, *uf, (n - 1) as nat);
+            lemma_apply_reads_rw(sg, s, *r1, *ur, (n - 1) as nat);
+            lemma_kr_all_cons(
+                l,
+                apply(sg, *t),
+                apply(sg, *f),
+                apply_rw(sg, *r1),
+                apply(sg, *ut),
+                apply(sg, *uf),
+                apply_rw(sg, *ur),
+            );
+            lemma_kr_all_trans(apply_rw(sg, r), apply_rw(sg, h), apply_rw(sg, u));
+        },
+        (Rw::Maybe(l, p, t, f, r1), Rw::Maybe(_, up, ut, uf, ur)) => {
+            lemma_apply_reads(sg, s, *p, *up, (n - 1) as nat);
+            lemma_kall_sym(apply(sg, *p), apply(sg, *up));
+            lemma_kall_pres(apply(sg, *up), apply(sg, *p));
+            let pp = apply(sg, *up);
+            if pp != Typ::Bool {
+                lemma_apply_reads(sg, s, *t, *ut, (n - 1) as nat);
+                lemma_apply_reads(sg, s, *f, *uf, (n - 1) as nat);
+            }
+            lemma_apply_reads_rw(sg, s, *r1, *ur, (n - 1) as nat);
+            lemma_kr_all_cons_maybe(
+                l,
+                pp,
+                apply(sg, *t),
+                apply(sg, *f),
+                apply_rw(sg, *r1),
+                apply(sg, *ut),
+                apply(sg, *uf),
+                apply_rw(sg, *ur),
+            );
+            lemma_kr_all_trans(apply_rw(sg, r), apply_rw(sg, h), apply_rw(sg, u));
+        },
+        _ => {},
+    }
+}
+
+/// `apply(sg, t)` and `apply(sg, full(s, t))` are equal up to `req` when `sg` respects the store,
+/// under the presence and flag conditions of `lemma_apply_reads`.
+pub proof fn lemma_apply_full(sg: Subst, s: &Store, t: Typ)
+    requires
+        fin(s),
+        respects(sg, s),
+        ps_a(sg, full(s, t)),
+        flags_leaf(full(s, t)),
+    ensures
+        kall(apply(sg, t), apply(sg, full(s, t))),
+{
+    lemma_full_reads(s, t);
+    let n = choose|n: nat| reads(s, t, full(s, t), n);
+    lemma_apply_reads(sg, s, t, full(s, t), n);
+}
+
+/// What a bind of `x` to `tt` carries, with the substitution unchanged: `x` now reads as what
+/// `tt` read as (the occurs check keeps `x` out of it), so its premises are those of `tt`'s side;
+/// every other old variable `s0` left free is still free.
+pub proof fn lemma_carries_bind(s0: &Store, s: &Store, sg: Subst, lim: int, x: u32, tt: Typ)
+    requires
+        fin(s0),
+        fin(s),
+        bnd_ok(s0, s, Tgt::Ty(x), tt, Rw::Empty),
+        lacks_grow(s0, s),
+        respects(sg, s),
+        prem_one(s0, sg, tt),
+        flags_leaf(full(s0, tt)),
+    ensures
+        carries(s0, s, sg, sg, lim),
+{
+    let u = full(s0, tt);
+    lemma_full_reads(s0, tt);
+    let n = choose|n: nat| reads(s0, tt, u, n);
+    assert(leaf_free(u, Tgt::Ty(x)));
+    lemma_reads_bind(s0, s, Tgt::Ty(x), tt, u, n);
+    lemma_full_is(s, tt, u, n);
+    lemma_res_step(s, x, tt);
+    lemma_full_res_eq(s, Typ::Var(x), tt);
+    lemma_ld_mono(s0, s, sg, u);
+    assert forall|v: u32|
+        #![trigger full(s, Typ::Var(v))]
+        v < lim && bound(s0, v) is None implies {
+        &&& kall((sg.ty)(v), apply(sg, full(s, Typ::Var(v))))
+        &&& ps_a(sg, full(s, Typ::Var(v)))
+        &&& ld_t(s, sg, full(s, Typ::Var(v)))
+        &&& af_t(sg, full(s, Typ::Var(v)))
+    } by {
+        if v == x {
+            assert(kall((sg.ty)(x), apply(sg, tt)));
+            lemma_apply_full(sg, s, tt);
+            lemma_kall_trans((sg.ty)(x), apply(sg, tt), apply(sg, u));
+        } else {
+            assert(leaf_free(Typ::Var(v), Tgt::Ty(x)));
+            assert(bound(s, v) == bound(s0, v));
+            lemma_full_leaf(s, Typ::Var(v));
+            lemma_kall_refl((sg.ty)(v));
+        }
+    }
+    assert forall|w: u32|
+        #![trigger full_rw(s, Rw::Var(w))]
+        w < lim && rbound(s0, w) is None implies {
+        &&& kr_all((sg.row)(w), apply_rw(sg, full_rw(s, Rw::Var(w))))
+        &&& psr_a(sg, full_rw(s, Rw::Var(w)))
+        &&& ldr_d(s, sg, full_rw(s, Rw::Var(w)))
+        &&& afr_t(sg, full_rw(s, Rw::Var(w)))
+    } by {
+        assert(leaf_free_rw(Rw::Var(w), Tgt::Ty(x)));
+        assert(rbound(s, w) == rbound(s0, w));
+        lemma_full_rw_leaf(s, Rw::Var(w));
+        lemma_kr_all_refl((sg.row)(w));
+    }
+    assert forall|w: u32, l: Seq<char>|
+        #![trigger s0.lacks_at(w, u32::MAX, l)]
+        w < lim && rbound(s0, w) is None && s0.lacks_at(w, u32::MAX, l) implies rl_d(
+        s,
+        full_rw(s, Rw::Var(w)),
+        l,
+    ) by {
+        assert(leaf_free_rw(Rw::Var(w), Tgt::Ty(x)));
+        assert(rbound(s, w) == rbound(s0, w));
+        lemma_full_rw_leaf(s, Rw::Var(w));
+        assert(s.lacks_at(w, u32::MAX, l));
+    }
+}
+
+/// Two types the store resolves alike have one `full`.
+pub proof fn lemma_full_res_eq(s: &Store, t: Typ, t2: Typ)
+    requires
+        fin(s),
+        res(s, t) == res(s, t2),
+    ensures
+        full(s, t) == full(s, t2),
+{
+    lemma_full_reads(s, t2);
+    let n = choose|n: nat| reads(s, t2, full(s, t2), n);
+    lemma_reads_of_res_eq(s, t, t2, full(s, t2), n);
+    lemma_full_is(s, t, full(s, t2), n);
+}
+
+proof fn lemma_rl_d_mono(s: &Store, s2: &Store, r: Rw, l: Seq<char>)
+    requires
+        lacks_grow(s, s2),
+        rl_d(s, r, l),
+    ensures
+        rl_d(s2, r, l),
+    decreases r,
+{
+    match r {
+        Rw::Ext(_, _, _, rest) => lemma_rl_d_mono(s, s2, *rest, l),
+        Rw::Maybe(_, _, _, _, rest) => lemma_rl_d_mono(s, s2, *rest, l),
+        Rw::Var(w) => {
+            assert(s2.lacks_at(w, u32::MAX, l));
+        },
+        Rw::Empty => {},
+    }
+}
+
+/// `ld_t` holds on in a store whose lacks sets only grew.
+proof fn lemma_ld_mono(s: &Store, s2: &Store, sg: Subst, t: Typ)
+    requires
+        lacks_grow(s, s2),
+        ld_t(s, sg, t),
+    ensures
+        ld_t(s2, sg, t),
+    decreases t, 1nat,
+{
+    match t {
+        Typ::Func(xs, r) => {
+            lemma_ld_func(s, sg, xs, *r);
+            assert forall|i: int| 0 <= i < xs.len() implies #[trigger] ld_t(s2, sg, xs[i]) by {
+                lemma_ld_mono(s, s2, sg, xs[i]);
+            }
+            lemma_ld_mono(s, s2, sg, *r);
+            lemma_ld_func(s2, sg, xs, *r);
+        },
+        Typ::Record(r) => lemma_ldr_mono(s, s2, sg, r),
+        Typ::Variant(r) => lemma_ldr_mono(s, s2, sg, r),
+        _ => {},
+    }
+}
+
+proof fn lemma_ldr_mono(s: &Store, s2: &Store, sg: Subst, r: Rw)
+    requires
+        lacks_grow(s, s2),
+        ldr_d(s, sg, r),
+    ensures
+        ldr_d(s2, sg, r),
+    decreases r, 1nat,
+{
+    match r {
+        Rw::Ext(_, t, _, rest) => {
+            lemma_ld_mono(s, s2, sg, *t);
+            lemma_ldr_mono(s, s2, sg, *rest);
+        },
+        Rw::Maybe(l, p, t, _, rest) => {
+            if apply(sg, *p) == Typ::Bool {
+                lemma_rl_d_mono(s, s2, *rest, l);
+            }
+            lemma_ld_mono(s, s2, sg, *t);
+            lemma_ldr_mono(s, s2, sg, *rest);
+        },
+        _ => {},
+    }
+}
+
 /// `full` of a function is a function of the `full` of its parts.
 pub proof fn lemma_full_func(s: &Store, t: Typ, xs: Seq<Typ>, r: Typ)
     requires

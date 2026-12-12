@@ -1081,6 +1081,43 @@ Not carried yet:
   variable `apply` reads in `t` is free in `s`), and `lemma_full_free` gives it of `full(s, x)`
   (`lemma_reads_free`).
 
+#### As built, V3c, step 2: the bind case and the factoring through `full`
+
+Interim lemmas for the `respects` claim in `unify_plain`, not yet wired in:
+
+- `lemma_apply_full`: when `sg` respects `s`, `apply(sg, t)` and `apply(sg, full(s, t))` are equal
+  up to `req` (`lemma_apply_reads` walks the reading). It asks `ps_a(sg, full(s, t))` and
+  `flags_leaf(full(s, t))`. The first is needed because `rcols` compares presences by `==`, and
+  a presence `kall`-equal to `Unit` or `Bool` is that presence (`lemma_kall_pres`), while one
+  `kall`-equal to a record need not be the same record. The second is needed because `ps_a` does
+  not look inside a flag, so a flag that is not a leaf could hold a presence of any kind.
+  `lemma_kr_all_cons_maybe` is the `kr_all` form of `lemma_rperm_cons_maybe`.
+- `lemma_carries_bind`: a bind of `x` to `tt` (`bnd_ok`) carries, with `sg` unchanged, from `s0`
+  to the new store, given `respects(sg, s)`, `prem_one(s0, sg, tt)` and `flags_leaf(full(s0,
+  tt))`. The occurs check (`occ_free` in `bnd_ok`) keeps `x` out of `full(s0, tt)`, so `x` now
+  reads as exactly that (`lemma_reads_bind`, `lemma_res_step`, `lemma_full_res_eq`), and its
+  premises are those of `tt`'s side. Every other old variable `s0` left free is still free and
+  reads as itself.
+- `lemma_full_self` (a type with no bound variable is its own `full`, by `lemma_reads_free_self`),
+  `lemma_full_res_eq`, and `lemma_ld_mono` (`ld_t` holds on when lacks sets only grow).
+
+What step 2 still owes, and the obstacle found:
+
+- Joining two sub-calls needs `carries` to compose: `carries(s0, s1, sg, sg1, lim)` and
+  `carries(s1, s2, sg1, sg2, lim1)` give `carries(s0, s2, sg, sg2, lim)`. For a variable `v` that
+  the first call bound, the `kall` conjunct needs `apply(sg1, full(s1, v))` and
+  `apply(sg2, full(s2, v))` equal up to `req`, which is the congruence `lemma_apply_reads` proves
+  for a respecting substitution, here across a call. That congruence needs
+  `flags_leaf(full(s1, v))` for the same reason `lemma_apply_full` does, and `carries` does not
+  say it. Adding `flags_leaf` of what each old variable reads as to `carries` is not enough on
+  its own: carrying it further asks that a flag variable read as a leaf in the later store,
+  which is the "flag variables bind only to flags" invariant the ticket names. It is a fact about
+  where a variable occurs, not about one variable's reading, so it is stated per call: the next
+  piece is a conclusion of `unify_plain` that `flags_leaf(full(s2, x))` follows from
+  `flags_leaf(full(s0, x))` for every `x` below the old limit. `unify_flag` binds a flag variable
+  to the other flag, which is a leaf when both inputs' flags are; whether any other path binds a
+  variable that stands in a flag position is not yet checked.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
@@ -1678,7 +1715,7 @@ reads both sides.
 | (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
 | conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim. `re_keeps(sg, ps, t)` is one input's half; `lemma_re_keeps_avoid` and `lemma_re_keeps_parts` give the frame of a re-choice (see "The re-choice across the parts of a call"). The dead-only conjunct (every atom of `ps` occurs in `full(s, a)` and `full(s, b)` only where `sg` reads it dead: `deadT`/`deadOnly` in `GoatUnifySpec.v`, `dead_t`/`dead_rw`/`dead_only` here) is part of the conclusion in both, so the parts of a call that share a presence atom are joined atom by atom (`lemma_dead_frame`, `lemma_re_keeps_parts_dead`, `lemma_re_keeps_seq`; the frame also asks `ps_a` and `flags_leaf`) | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
-| conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable | V3 (agreement up to the re-choice) |
+| conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable; `lemma_apply_full` (a respecting `sg` makes `t` and `full(s, t)` equal up to `req`, under `ps_a` and `flags_leaf` of the reading) and `lemma_carries_bind` (step 2's bind case), not yet wired in | V3 (agreement up to the re-choice) |
 | conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT`, `af` and the lacks, of the old variables `s` leaves free), used by `lemma_prem_carry` to move premises 2 to 4 to the next sub-call; not yet a conclusion of `unify_plain` | V3c |
 
 The premises `DOk D n` and `DsrtA D Sg` are not in the amendment's list of six; they are the
