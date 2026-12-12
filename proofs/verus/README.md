@@ -814,7 +814,7 @@ changed: `rl` already had no other reader of the store (`lemma_respects_lack_syn
 the result). The store's own reading, which `ldT` needs, is `rl_d`.
 
 Spec functions added, each a restatement of the Coq text named in the D5 table; none is used by
-`respects` or `unify_plain` yet (V3b, second part):
+`respects` or `unify_plain` yet (V3c, see "As built, V3b, second part"):
 
 - `ps_a`, `psr_a` (`psA`), `ld_t`, `ldr_d`, `rl_d` (`ldT`, `rlacksD`), `af_t`, `afr_t` (`af`).
   They read a variant's row as a record's and ignore a method flag, as the calculus has neither.
@@ -829,10 +829,54 @@ Spec functions added, each a restatement of the Coq text named in the D5 table; 
   `kall` (`teqD d_any`) of its fields. Two functions of different arity are not related (the
   calculus has none). The three examples at the end of `GoatUnifySpec.v` are proved as
   `example_rows_agree_*`.
-- `rwf_ty`, `rwf_fields`: the type-level `rows_wf` the run's inputs need (every record row,
-  nested ones included, has each entry's rest lacking its label, read through the row bindings).
-  Neither `pf` nor `ldT` implies it, and the calculus has no kinding judgment for rows that
-  does. It is not part of `UnifierMostGeneral` yet: see the open decision in the D5 table.
+- `rwf_ty`, `rwf_fields`: removed in V3b, second part (see below). `nodupT` replaced them.
+
+#### As built, V3b, second part (`nodupT`, and what the threading needs)
+
+The premise on the run's inputs is `nodupT`, not the type-level `rows_wf`. Measured on the
+extracted W, `rows_wf` read with `rlacksD` is false at W's calls (`fn(r) r.0` builds `{0:a | r5}`
+with a fresh `r5` that lacks nothing; 57% of sampled programs), while `nodupT` held at all 328,278
+`unify_tD`/`unify_rD` calls on every fifth program, with 0 violations.
+
+- Coq: `spine`, `nodupT` and `nodupR` in `GoatUnifySpec.v`, and `nodupT T1 -> nodupT T2 ->` in
+  `UnifierMostGeneral`. The owed obligation and the measurement are in `proofs/README.md` and in
+  ADR 0044's amendment of 2026-12-12.
+- Verus: `spine`, `rows_nodup` and `nodup_fields`, with `spine(r).no_duplicates()` at each record
+  (a variant's row is read as a record's). `rwf_ty` and `rwf_fields` are gone. `rows_nodup` is
+  not yet asked by `unify_plain`: see the next item.
+
+**Not done: threading `ps_a`, `ld_t`, `af_t` and `rows_agree` through `respects` and the `ensures`
+of `unify_plain`.** The transfer across a binding that the ticket suspected is false, and it is
+mechanized as `example_rows_agree_not_through_binding`:
+
+- The store binds `v` to `{l: Int | rho}` and `rho` lacks `l`. `sg` sends `v` to `{l: Int}` and
+  `rho` to `{l absent: Bool}`. Then `respects` holds: `{l: Int}` and `{l: Int, l absent: Bool}`
+  are `kall`-related by `req_abs`, and `rl` lets an absent entry stand where a lack is asked.
+- The other input is `{l: Int | sigma}` where `sigma` lacks `l` and `sg` sends it to
+  `{l absent: Int}`. Both inputs are `nodupT`.
+- `rows_agree(sg, v, other)` holds: the lists of `l` are `[live Int]` and `[live Int, dead Int]`,
+  and the pairing stops at the shorter. `unifies` holds by `req_abs`.
+- At the binding's target the lists are `[live Int, dead Bool]` and `[live Int, dead Int]`. The
+  second pair is two dead entries, so `AgDead` asks `kall(Bool, Int)`, which fails. No depth
+  works: `forall n. !ag_n(n, ..)`.
+
+So `rows_agree(sg, a, b)` on the inputs as given does not give `rows_agree` on the resolved
+heads the recursive calls see, and the recursive `ensures` would be vacuous for this `sg`. The
+outer claim is still true there (`sg` itself respects the final store, as `req_absf` makes two
+absent entries equal whatever their fields), so the counterexample refutes the proof route, not
+the unifier. `ps_a` and `ld_t` have the same shape: `ps_a` reads a variable as true, so it says
+nothing of the presences in what the variable is bound to.
+
+What the threading needs instead, left for the next session. In Coq, W applies its substitution
+before it calls `unify_tD`, so `psA`, `ldT`, `af` and `RowsAgree` are about the inputs with every
+binding applied. The Verus premises should be stated the same way, on `full(s, t)`, the type with
+every binding of the store applied (a spec fn that does not exist yet), and each recursive call
+asks them of its sub-pair's `full`. That avoids a transfer lemma, since `full` of a function or
+a record is made of `full` of its parts. The cost is that a binding made by one sub-call changes
+`full` of the next sub-pair, so the premise has to be re-derived after each call from the claim
+that `sg2` agrees with `sg` below the old limit, and from `PkgF`'s statement that the images of
+the old atoms still meet the premises. That is V3c's `PkgF` work, so V3c and the threading are
+one piece.
 
 #### As built, V4a (closed rows that lack a label)
 
@@ -1398,12 +1442,12 @@ reads both sides.
 | input shape: `pf`, `atT n`, `DOk D n` | `pf`, `atT` (`GoatCompleteRfRows.v`), `DOk` (`GoatInferSort.v`) | `typ_below`, `rw_below`, `Store::wf` | nothing |
 | premise 1, `KR D d_any Sg` | `KR` (`GoatInferSort.v`): `kres`, `rkres` | `respects`: sorts (`sat_b`, `rsat_b`) and lacks (`rl`: syntactic, a row variable lacks nothing, as `rkok d_any` reads it) | nothing |
 | `DsrtA D Sg` (row sorts `Any` or `Eq`, no `Numeric` or `Quot` atom sent to a record) | `DsrtA`, `DrowA`, `NNA` | none | V3 |
-| premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`, not yet asked by `respects` or `unify_plain`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable) | V3b, second part |
-| premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), not yet asked by `respects` or `unify_plain`; `rwf` on row-variable images, with `rl` read as `rlacks` | V3b, second part |
-| premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), not yet asked | V3b, second part |
-| premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), not yet asked | V3b, second part |
-| (no Coq premise) type-level `rows_wf` of the inputs | none: `pf` and `ldT` do not imply it | `rwf_ty`, `rwf_fields` (with `rows_wf`), not yet asked | DECISION NEEDED: add to `UnifierMostGeneral` or show W supplies it |
-| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3b, second part: `unifies` under `psA` (V3a done) |
+| premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`, not yet asked by `respects` or `unify_plain`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable). It must be asked of the inputs with the store's bindings applied, not as given | V3c |
+| premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), not yet asked by `respects` or `unify_plain`; `rwf` on row-variable images, with `rl` read as `rlacks`. Asked of the inputs with bindings applied | V3c |
+| premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), not yet asked; bindings applied | V3c |
+| premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), not yet asked. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding, so it is asked of the inputs with bindings applied | V3c |
+| premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), not yet asked by `unify_plain` | threading, with V3c (see "As built, V3b, second part") |
+| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
 | success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; an escape is refuted (`r.refuted` on a non-plain run, V4d) or outside `in_fragment` | V4, item 4 |
 | (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable` | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
 | conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | none | V3 |

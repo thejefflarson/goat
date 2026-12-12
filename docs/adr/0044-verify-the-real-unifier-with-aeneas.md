@@ -1630,3 +1630,27 @@ the 57 files and records the last commit that builds them (1 session); **C3** sc
   a retry in the checker). The checker's verdict on #1000's program depends on statement order
   (accepted in 6 of 24 orders), which breaks the owner's rule in #667. That is a checker bug
   whatever the proofs say, and this amendment does not decide it.
+
+### Amendment 2026-12-12: `nodupT` is a premise of `UnifierMostGeneral`
+
+Decided by the coordinator after measuring the extracted W. `UnifierMostGeneral` gains the
+premises `nodupT T1` and `nodupT T2` (`GoatUnifySpec.v`): no label repeats on any record spine of
+the type, a row's rest may be any variable, and a field's type is checked with a fresh spine. It
+is read syntactically, with no `D`.
+
+- **Why not `rows_wf`.** The strong premise, read as `rlacksD D` on every record row, is false at
+  W's calls. `fn(r) r.0` is the smallest case: `E_proj` builds `{0:a | r5}` with a fresh `r5` that
+  lacks nothing. It failed in 57% of the sampled programs.
+- **Evidence for `nodupT`.** It held at all 328,278 `unify_tD` and `unify_rD` calls on a 20%
+  sample of the corpus (every fifth program), with 0 violations.
+- **The owed obligation.** A future proof of `StatementA` owes `nodupT` of both inputs at every
+  `unify_tD` call. Until it is proved, the measurement is the evidence.
+- **What Verus asks.** `rows_nodup` of `unify/src/plain.rs` restates it, with
+  `spine(r).no_duplicates()` at each record, and replaces the type-level `rwf_ty` as the premise
+  on the run's inputs. The store's own lacks invariants (`lacks_kept`, `binds_wf`) carry the rest.
+- **Finding for V3b.** The premises `psA`, `ldT`, `af` and `RowsAgree` are on the inputs with
+  every binding applied (W applies its substitution before it calls `unify_tD`), while the Rust
+  unifier meets the inputs unresolved. `RowsAgree` does not pass from a variable to what the
+  store binds it to (`example_rows_agree_not_through_binding`), so Verus states these premises on
+  the inputs with the store's bindings applied, not on the inputs as given. See
+  `proofs/verus/README.md`, "As built, V3b, second part".

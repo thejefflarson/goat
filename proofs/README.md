@@ -181,6 +181,11 @@ hypothesis, `UnifierMostGeneral` (`GoatUnifySpec.v`): the shape of `unify_tD_com
 widened from witnesses that read every entry present to witnesses that read each entry present or
 absent. The Verus proofs of the real unifier carry it (the audit table of `UnifierMostGeneral` in
 `proofs/verus/README.md`), and `differential/rowfuzz -agree` tests its class `RowsAgree`.
+`UnifierMostGeneral` also asks `nodupT` of both inputs (no label repeats on any record spine; ADR 0044,
+amendment 2026-12-12). A proof of `StatementA` owes it at every `unify_tD` call. The evidence until then
+is a measurement of the extracted W: 0 violations at all 328,278 `unify_tD`/`unify_rD` calls on every fifth
+program of the corpus. The stronger `rows_wf` is false at W's calls (`fn(r) r.0` builds `{0:a | r5}` with
+a fresh `r5` that lacks nothing).
 `StatementA`, `statementA_loopfree` and `statementA_joinfree` take it as a premise, so they print
 as closed under `make check-assumptions`. `HeadClashOnly` is now `JoinAgree`, its form without
 the scalar-clash disjunct, and `CutLoops` stays. The predicates the hypothesis needs (`psA`, `ldT`,
