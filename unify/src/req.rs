@@ -2,7 +2,12 @@
 //!
 //! `kt` is equality of finished types to `n` levels with the entries of every record or variant
 //! row matched up to reordering (`rperm`): two rows are related when they end alike and, for each
-//! label, the entries with that label, in order, are related pairwise. Unlike the unifier's own
+//! label, the entries with that label, in order, are related pairwise. An entry of uncertain
+//! presence reads as the calculus's `req` reads it (`Goat_ott.v`): with presence `Unit` it is an
+//! extension (`req_pre`); with presence `Bool` it is no entry when the row behind it, read the
+//! same way, lacks its label and ends in `Empty` (`req_abs`), and otherwise an entry whose field
+//! and flag are free (`req_absf`); with any other presence it is an entry of its own. Entries of
+//! different labels swap (`req_swap_em`, `req_swap_mm`). Unlike the unifier's own
 //! `teq_to` (`plain.rs`), whose swap rule spends a level on every entry, it is reflexive,
 //! symmetric and transitive at each depth (`lemma_kt_refl`, `lemma_kt_sym`, `lemma_kt_trans`),
 //! and `rperm` can be taken apart a label at a time (`lemma_rperm_find`).
@@ -14,7 +19,9 @@ verus! {
 #[cfg(verus_keep_ghost)]
 use crate::store::{Rw, Typ};
 
-/// `rfind_k` on a finished row: the first entry labeled `l`, with the entries ahead of it kept.
+/// `rfind_k` on a finished row: the first entry labeled `l`, with the entries ahead of it kept,
+/// when that entry reads as an extension. An entry of uncertain presence ahead of it is kept as
+/// it is; one with the label that does not read as an extension ends the search.
 pub open spec fn rfind_t(r: Rw, l: Seq<char>) -> Option<(Typ, Typ, Rw)>
     decreases r,
 {
@@ -27,45 +34,73 @@ pub open spec fn rfind_t(r: Rw, l: Seq<char>) -> Option<(Typ, Typ, Rw)>
                 None => None,
             }
         },
+        Rw::Maybe(l2, p, t, m, rest) => if l2 == l && *p == Typ::Unit {
+            Some((*t, *m, *rest))
+        } else if l2 == l {
+            None
+        } else {
+            match rfind_t(*rest, l) {
+                Some((ft, fm, fr)) => Some((ft, fm, Rw::Maybe(l2, p, t, m, Box::new(fr)))),
+                None => None,
+            }
+        },
         _ => None,
     }
 }
 
-/// The field and flag of each entry of the row labeled `l`, in order, among the entries before
-/// the row ends (in a variable, `Empty` or an entry of uncertain presence).
-pub open spec fn rcols(r: Rw, l: Seq<char>) -> Seq<(Typ, Typ)>
-    decreases r,
-{
-    match r {
-        Rw::Ext(l2, t, m, rest) => if l2 == l {
-            seq![(*t, *m)].add(rcols(*rest, l))
-        } else {
-            rcols(*rest, l)
-        },
-        _ => Seq::empty(),
-    }
-}
-
-/// What the row ends in.
+/// What the row ends in: `Empty` or a row variable.
 pub open spec fn rtail(r: Rw) -> Rw
     decreases r,
 {
     match r {
         Rw::Ext(_, _, _, rest) => rtail(*rest),
+        Rw::Maybe(_, _, _, _, rest) => rtail(*rest),
         _ => r,
     }
 }
 
-/// The two lists have one length and `eq` relates them pairwise, field and flag.
+/// The presence, field and flag of each entry of the row labeled `l` that reads as an entry, in
+/// order. An extension has presence `Unit`.
+pub open spec fn rcols(r: Rw, l: Seq<char>) -> Seq<(Typ, Typ, Typ)>
+    decreases r,
+{
+    match r {
+        Rw::Ext(l2, t, m, rest) => if l2 == l {
+            seq![(Typ::Unit, *t, *m)].add(rcols(*rest, l))
+        } else {
+            rcols(*rest, l)
+        },
+        Rw::Maybe(l2, p, t, m, rest) => if l2 != l {
+            rcols(*rest, l)
+        } else if *p == Typ::Bool && rcols(*rest, l).len() == 0 && rtail(*rest) == Rw::Empty {
+            Seq::empty()
+        } else {
+            seq![(*p, *t, *m)].add(rcols(*rest, l))
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// The row has no entry that reads as one labeled `l` and ends in `Empty`.
+pub open spec fn rlacks_t(r: Rw, l: Seq<char>) -> bool {
+    rcols(r, l).len() == 0 && rtail(r) == Rw::Empty
+}
+
+/// Two entries have the same presence and, unless it is `Bool`, related fields and flags.
+pub open spec fn erel(eq: spec_fn(Typ, Typ) -> bool, a: (Typ, Typ, Typ), b: (Typ, Typ, Typ)) -> bool {
+    a.0 == b.0 && (a.0 == Typ::Bool || (eq(a.1, b.1) && eq(a.2, b.2)))
+}
+
+/// The two lists have one length and `eq` relates them pairwise (`erel`).
 pub open spec fn cols_rel(
     eq: spec_fn(Typ, Typ) -> bool,
-    p: Seq<(Typ, Typ)>,
-    q: Seq<(Typ, Typ)>,
+    p: Seq<(Typ, Typ, Typ)>,
+    q: Seq<(Typ, Typ, Typ)>,
 ) -> bool {
     &&& p.len() == q.len()
     &&& forall|i: int|
         #![trigger p[i], q[i]]
-        0 <= i < p.len() ==> eq(p[i].0, q[i].0) && eq(p[i].1, q[i].1)
+        0 <= i < p.len() ==> erel(eq, p[i], q[i])
 }
 
 /// The rows end alike and, label by label, their entries are related by `eq`.
@@ -78,65 +113,97 @@ pub proof fn lemma_rfind_cols(r: Rw, l: Seq<char>)
     ensures
         match rfind_t(r, l) {
             Some((ft, fm, fr)) => {
-                &&& r is Ext
                 &&& rcols(r, l).len() > 0
-                &&& rcols(r, l)[0] == (ft, fm)
+                &&& rcols(r, l)[0] == (Typ::Unit, ft, fm)
                 &&& rcols(fr, l) == rcols(r, l).drop_first()
                 &&& forall|l2: Seq<char>| l2 != l ==> #[trigger] rcols(fr, l2) == rcols(r, l2)
                 &&& rtail(fr) == rtail(r)
             },
-            None => rcols(r, l).len() == 0,
+            None => rcols(r, l).len() == 0 || rcols(r, l)[0].0 != Typ::Unit,
         },
     decreases r,
 {
-    if let Rw::Ext(l2, t, m, rest) = r {
-        if l2 == l {
-            assert(rcols(r, l) == seq![(*t, *m)].add(rcols(*rest, l)));
-            assert(rcols(*rest, l) =~= rcols(r, l).drop_first());
-            assert forall|l3: Seq<char>| l3 != l implies #[trigger] rcols(*rest, l3) == rcols(
-                r,
-                l3,
-            ) by {}
-        } else {
-            lemma_rfind_cols(*rest, l);
-            if let Some((ft, fm, fr)) = rfind_t(*rest, l) {
-                let nr = Rw::Ext(l2, t, m, Box::new(fr));
-                assert(rcols(nr, l) == rcols(fr, l));
-                assert(rcols(r, l) == rcols(*rest, l));
-                assert forall|l3: Seq<char>| l3 != l implies #[trigger] rcols(nr, l3) == rcols(
+    match r {
+        Rw::Ext(l2, t, m, rest) => {
+            if l2 == l {
+                assert(rcols(r, l) == seq![(Typ::Unit, *t, *m)].add(rcols(*rest, l)));
+                assert(rcols(*rest, l) =~= rcols(r, l).drop_first());
+                assert forall|l3: Seq<char>| l3 != l implies #[trigger] rcols(*rest, l3) == rcols(
                     r,
                     l3,
-                ) by {
-                    assert(rcols(fr, l3) == rcols(*rest, l3));
-                    if l2 == l3 {
-                        assert(rcols(nr, l3) == seq![(*t, *m)].add(rcols(fr, l3)));
-                        assert(rcols(r, l3) == seq![(*t, *m)].add(rcols(*rest, l3)));
+                ) by {}
+            } else {
+                lemma_rfind_cols(*rest, l);
+                if let Some((ft, fm, fr)) = rfind_t(*rest, l) {
+                    let nr = Rw::Ext(l2, t, m, Box::new(fr));
+                    assert(rcols(nr, l) == rcols(fr, l));
+                    assert(rcols(r, l) == rcols(*rest, l));
+                    assert forall|l3: Seq<char>| l3 != l implies #[trigger] rcols(nr, l3) == rcols(
+                        r,
+                        l3,
+                    ) by {
+                        assert(rcols(fr, l3) == rcols(*rest, l3));
+                        if l2 == l3 {
+                            assert(rcols(nr, l3) == seq![(Typ::Unit, *t, *m)].add(rcols(fr, l3)));
+                            assert(rcols(r, l3) == seq![(Typ::Unit, *t, *m)].add(rcols(*rest, l3)));
+                        }
                     }
                 }
             }
-        }
+        },
+        Rw::Maybe(l2, p, t, m, rest) => {
+            if l2 == l {
+                if *p == Typ::Unit {
+                    assert(rcols(r, l) == seq![(Typ::Unit, *t, *m)].add(rcols(*rest, l)));
+                    assert(rcols(*rest, l) =~= rcols(r, l).drop_first());
+                    assert forall|l3: Seq<char>| l3 != l implies #[trigger] rcols(
+                        *rest,
+                        l3,
+                    ) == rcols(r, l3) by {}
+                }
+            } else {
+                lemma_rfind_cols(*rest, l);
+                if let Some((ft, fm, fr)) = rfind_t(*rest, l) {
+                    let nr = Rw::Maybe(l2, p, t, m, Box::new(fr));
+                    assert(rcols(nr, l) == rcols(fr, l));
+                    assert(rcols(r, l) == rcols(*rest, l));
+                    assert forall|l3: Seq<char>| l3 != l implies #[trigger] rcols(nr, l3) == rcols(
+                        r,
+                        l3,
+                    ) by {
+                        assert(rcols(fr, l3) == rcols(*rest, l3));
+                        assert(rtail(fr) == rtail(*rest));
+                    }
+                }
+            }
+        },
+        _ => {},
     }
 }
 
-pub proof fn lemma_cols_at(eq: spec_fn(Typ, Typ) -> bool, p: Seq<(Typ, Typ)>, q: Seq<(Typ, Typ)>, i: int)
+pub proof fn lemma_cols_at(
+    eq: spec_fn(Typ, Typ) -> bool,
+    p: Seq<(Typ, Typ, Typ)>,
+    q: Seq<(Typ, Typ, Typ)>,
+    i: int,
+)
     requires
         cols_rel(eq, p, q),
         0 <= i < p.len(),
     ensures
-        eq(p[i].0, q[i].0),
-        eq(p[i].1, q[i].1),
+        erel(eq, p[i], q[i]),
 {
 }
 
-proof fn lemma_cols_refl(eq: spec_fn(Typ, Typ) -> bool, p: Seq<(Typ, Typ)>)
+proof fn lemma_cols_refl(eq: spec_fn(Typ, Typ) -> bool, p: Seq<(Typ, Typ, Typ)>)
     requires
         forall|a: Typ| #[trigger] eq(a, a),
     ensures
         cols_rel(eq, p, p),
 {
-    assert forall|i: int| #![trigger p[i]] 0 <= i < p.len() implies eq(p[i].0, p[i].0) && eq(p[i].1, p[i].1) by {
-        assert(eq(p[i].0, p[i].0));
+    assert forall|i: int| #![trigger p[i]] 0 <= i < p.len() implies erel(eq, p[i], p[i]) by {
         assert(eq(p[i].1, p[i].1));
+        assert(eq(p[i].2, p[i].2));
     }
 }
 
@@ -161,8 +228,8 @@ pub proof fn lemma_rperm_sym(eq: spec_fn(Typ, Typ) -> bool, ra: Rw, rb: Rw)
     assert forall|l: Seq<char>| #[trigger] cols_rel(eq, rcols(rb, l), rcols(ra, l)) by {
         assert(cols_rel(eq, rcols(ra, l), rcols(rb, l)));
         let (p, q) = (rcols(ra, l), rcols(rb, l));
-        assert forall|i: int| #![trigger q[i], p[i]] 0 <= i < q.len() implies eq(q[i].0, p[i].0) && eq(q[i].1, p[i].1) by {
-            assert(eq(p[i].0, q[i].0) && eq(p[i].1, q[i].1));
+        assert forall|i: int| #![trigger q[i], p[i]] 0 <= i < q.len() implies erel(eq, q[i], p[i]) by {
+            assert(erel(eq, p[i], q[i]));
         }
     }
 }
@@ -181,16 +248,21 @@ pub proof fn lemma_rperm_trans(eq: spec_fn(Typ, Typ) -> bool, ra: Rw, rb: Rw, rc
         assert(cols_rel(eq, rcols(ra, l), rcols(rb, l)));
         assert(cols_rel(eq, rcols(rb, l), rcols(rc, l)));
         let (p, q, r) = (rcols(ra, l), rcols(rb, l), rcols(rc, l));
-        assert forall|i: int| #![trigger p[i], r[i]] 0 <= i < p.len() implies eq(p[i].0, r[i].0) && eq(p[i].1, r[i].1) by {
-            assert(eq(p[i].0, q[i].0) && eq(q[i].0, r[i].0));
-            assert(eq(p[i].1, q[i].1) && eq(q[i].1, r[i].1));
+        assert forall|i: int| #![trigger p[i], r[i]] 0 <= i < p.len() implies erel(eq, p[i], r[i]) by {
+            assert(erel(eq, p[i], q[i]));
+            assert(erel(eq, q[i], r[i]));
+            if p[i].0 != Typ::Bool {
+                assert(eq(p[i].1, q[i].1) && eq(q[i].1, r[i].1));
+                assert(eq(p[i].2, q[i].2) && eq(q[i].2, r[i].2));
+            }
         }
     }
 }
 
 /// A row that starts with an entry is related to another when the other has an entry with that
-/// label, the two entries are related, and the rest of the first is related to what is left of
-/// the other once its first entry with the label is taken out.
+/// label that reads as an extension and comes first among the entries with it, the two entries are
+/// related, and the rest of the first is related to what is left of the other once that entry is
+/// taken out.
 pub proof fn lemma_rperm_find(
     eq: spec_fn(Typ, Typ) -> bool,
     l: Seq<char>,
@@ -207,14 +279,15 @@ pub proof fn lemma_rperm_find(
 {
     let ra = Rw::Ext(l, Box::new(t), Box::new(m), Box::new(r1));
     lemma_rfind_cols(rb, l);
-    assert(rcols(ra, l) == seq![(t, m)].add(rcols(r1, l)));
+    assert(rcols(ra, l) == seq![(Typ::Unit, t, m)].add(rcols(r1, l)));
     assert(rtail(ra) == rtail(r1));
     if rperm(eq, ra, rb) {
         assert(cols_rel(eq, rcols(ra, l), rcols(rb, l)));
         let (p, q) = (rcols(ra, l), rcols(rb, l));
         assert(p.len() > 0);
+        assert(p[0] == (Typ::Unit, t, m));
+        lemma_cols_at(eq, p, q, 0);
         if let Some((ft, fm, fr)) = rfind_t(rb, l) {
-            lemma_cols_at(eq, p, q, 0);
             assert forall|l2: Seq<char>| #[trigger] cols_rel(
                 eq,
                 rcols(r1, l2),
@@ -224,7 +297,7 @@ pub proof fn lemma_rperm_find(
                 if l2 == l {
                     let (c1, c2) = (rcols(r1, l), rcols(fr, l));
                     assert(c2 == q.drop_first());
-                    assert forall|i: int| #![trigger c1[i], c2[i]] 0 <= i < c1.len() implies eq(c1[i].0, c2[i].0) && eq(c1[i].1, c2[i].1) by {
+                    assert forall|i: int| #![trigger c1[i], c2[i]] 0 <= i < c1.len() implies erel(eq, c1[i], c2[i]) by {
                         assert(p[i + 1] == c1[i]);
                         assert(q[i + 1] == c2[i]);
                         lemma_cols_at(eq, p, q, i + 1);
@@ -247,12 +320,12 @@ pub proof fn lemma_rperm_find(
                 if l2 == l {
                     let (p, q) = (rcols(ra, l), rcols(rb, l));
                     let (c1, c2) = (rcols(r1, l), rcols(fr, l));
-                    assert(q == seq![(ft, fm)].add(c2)) by {
+                    assert(q == seq![(Typ::Unit, ft, fm)].add(c2)) by {
                         assert(q.drop_first() == c2);
-                        assert(q[0] == (ft, fm));
+                        assert(q[0] == (Typ::Unit, ft, fm));
                         assert(q =~= seq![q[0]].add(q.drop_first()));
                     }
-                    assert forall|i: int| #![trigger p[i], q[i]] 0 <= i < p.len() implies eq(p[i].0, q[i].0) && eq(p[i].1, q[i].1) by {
+                    assert forall|i: int| #![trigger p[i], q[i]] 0 <= i < p.len() implies erel(eq, p[i], q[i]) by {
                         if i > 0 {
                             assert(p[i] == c1[i - 1]);
                             assert(q[i] == c2[i - 1]);
@@ -701,32 +774,226 @@ pub proof fn lemma_kr_all_find(l: Seq<char>, t: Typ, m: Typ, r1: Rw, rb: Rw)
     }
 }
 
-/// A row that is not an entry is related only to itself.
+/// A row that is `Empty` or a row variable is related only to a row that ends in it and has no
+/// entry that reads as one.
 pub proof fn lemma_rperm_end(eq: spec_fn(Typ, Typ) -> bool, ra: Rw, rb: Rw)
     requires
-        !(ra is Ext),
+        ra is Empty || ra is Var,
         rperm(eq, ra, rb),
     ensures
-        ra == rb,
+        rtail(rb) == ra,
+        forall|l: Seq<char>| #[trigger] rcols(rb, l).len() == 0,
 {
-    if let Rw::Ext(l, t, m, rest) = rb {
-        assert(rcols(rb, l) == seq![(*t, *m)].add(rcols(*rest, l)));
-        assert(rcols(ra, l).len() == 0);
+    assert forall|l: Seq<char>| #[trigger] rcols(rb, l).len() == 0 by {
         assert(cols_rel(eq, rcols(ra, l), rcols(rb, l)));
     }
 }
 
 pub proof fn lemma_kr_all_end(ra: Rw, rb: Rw)
     requires
-        !(ra is Ext),
+        ra is Empty || ra is Var,
         kr_all(ra, rb),
     ensures
-        ra == rb,
+        rtail(rb) == ra,
+        forall|l: Seq<char>| #[trigger] rcols(rb, l).len() == 0,
 {
     assert(rperm(kt_eq(0), ra, rb));
     lemma_rperm_end(kt_eq(0), ra, rb);
 }
 
+/// Rows that end alike and have the same entries label by label are related.
+proof fn lemma_kr_all_of_cols(ra: Rw, rb: Rw)
+    requires
+        rtail(ra) == rtail(rb),
+        forall|l: Seq<char>| #[trigger] rcols(ra, l) == rcols(rb, l),
+    ensures
+        kr_all(ra, rb),
+{
+    assert forall|n: nat| #[trigger] rperm(kt_eq(n), ra, rb) by {
+        assert forall|a: Typ| #[trigger] kt_eq(n)(a, a) by {
+            lemma_kt_refl(n, a);
+        }
+        assert forall|l: Seq<char>| #[trigger] cols_rel(kt_eq(n), rcols(ra, l), rcols(rb, l)) by {
+            assert(rcols(ra, l) == rcols(rb, l));
+            lemma_cols_refl(kt_eq(n), rcols(ra, l));
+        }
+    }
+}
+
+/// `req_pre`: an entry whose presence is `Unit` is an extension.
+pub proof fn lemma_kr_all_pre(l: Seq<char>, t: Typ, m: Typ, r: Rw)
+    ensures
+        kr_all(
+            Rw::Maybe(l, Box::new(Typ::Unit), Box::new(t), Box::new(m), Box::new(r)),
+            Rw::Ext(l, Box::new(t), Box::new(m), Box::new(r)),
+        ),
+{
+    let (ra, rb) = (
+        Rw::Maybe(l, Box::new(Typ::Unit), Box::new(t), Box::new(m), Box::new(r)),
+        Rw::Ext(l, Box::new(t), Box::new(m), Box::new(r)),
+    );
+    assert forall|l2: Seq<char>| #[trigger] rcols(ra, l2) == rcols(rb, l2) by {}
+    lemma_kr_all_of_cols(ra, rb);
+}
+
+/// `req_abs`: an entry whose presence is `Bool` is no entry when the row behind it lacks its
+/// label.
+pub proof fn lemma_kr_all_abs(l: Seq<char>, t: Typ, m: Typ, r: Rw)
+    requires
+        rcols(r, l).len() == 0,
+        rtail(r) == Rw::Empty,
+    ensures
+        kr_all(Rw::Maybe(l, Box::new(Typ::Bool), Box::new(t), Box::new(m), Box::new(r)), r),
+{
+    let ra = Rw::Maybe(l, Box::new(Typ::Bool), Box::new(t), Box::new(m), Box::new(r));
+    assert forall|l2: Seq<char>| #[trigger] rcols(ra, l2) == rcols(r, l2) by {
+        if l2 == l {
+            assert(rcols(ra, l2) =~= rcols(r, l2));
+        }
+    }
+    lemma_kr_all_of_cols(ra, r);
+}
+
+/// `req_absf`: two absent entries with one label and one rest are related whatever their fields.
+pub proof fn lemma_kr_all_absf(l: Seq<char>, t: Typ, m: Typ, t2: Typ, m2: Typ, r: Rw)
+    ensures
+        kr_all(
+            Rw::Maybe(l, Box::new(Typ::Bool), Box::new(t), Box::new(m), Box::new(r)),
+            Rw::Maybe(l, Box::new(Typ::Bool), Box::new(t2), Box::new(m2), Box::new(r)),
+        ),
+{
+    let (ra, rb) = (
+        Rw::Maybe(l, Box::new(Typ::Bool), Box::new(t), Box::new(m), Box::new(r)),
+        Rw::Maybe(l, Box::new(Typ::Bool), Box::new(t2), Box::new(m2), Box::new(r)),
+    );
+    assert forall|n: nat| #[trigger] rperm(kt_eq(n), ra, rb) by {
+        assert forall|a: Typ| #[trigger] kt_eq(n)(a, a) by {
+            lemma_kt_refl(n, a);
+        }
+        assert forall|l2: Seq<char>| #[trigger] cols_rel(kt_eq(n), rcols(ra, l2), rcols(rb, l2)) by {
+            let (p, q) = (rcols(ra, l2), rcols(rb, l2));
+            assert(p.len() == q.len());
+            assert forall|i: int| #![trigger p[i], q[i]] 0 <= i < p.len() implies erel(
+                kt_eq(n),
+                p[i],
+                q[i],
+            ) by {
+                if l2 == l && i == 0 {
+                    assert(p[0].0 == Typ::Bool && q[0].0 == Typ::Bool);
+                } else {
+                    assert(p[i] == q[i]);
+                    assert(kt_eq(n)(p[i].1, p[i].1));
+                    assert(kt_eq(n)(p[i].2, p[i].2));
+                }
+            }
+        }
+    }
+}
+
+/// `req_swap_em`: an entry of uncertain presence swaps with an extension of another label.
+pub proof fn lemma_kr_all_swap_em(
+    l: Seq<char>,
+    p: Typ,
+    t: Typ,
+    m: Typ,
+    l2: Seq<char>,
+    t2: Typ,
+    m2: Typ,
+    r: Rw,
+)
+    requires
+        l != l2,
+    ensures
+        kr_all(
+            Rw::Maybe(
+                l,
+                Box::new(p),
+                Box::new(t),
+                Box::new(m),
+                Box::new(Rw::Ext(l2, Box::new(t2), Box::new(m2), Box::new(r))),
+            ),
+            Rw::Ext(
+                l2,
+                Box::new(t2),
+                Box::new(m2),
+                Box::new(Rw::Maybe(l, Box::new(p), Box::new(t), Box::new(m), Box::new(r))),
+            ),
+        ),
+{
+    let ra = Rw::Maybe(
+        l,
+        Box::new(p),
+        Box::new(t),
+        Box::new(m),
+        Box::new(Rw::Ext(l2, Box::new(t2), Box::new(m2), Box::new(r))),
+    );
+    let rb = Rw::Ext(
+        l2,
+        Box::new(t2),
+        Box::new(m2),
+        Box::new(Rw::Maybe(l, Box::new(p), Box::new(t), Box::new(m), Box::new(r))),
+    );
+    reveal_with_fuel(rcols, 3);
+    reveal_with_fuel(rtail, 3);
+    assert forall|l3: Seq<char>| #[trigger] rcols(ra, l3) == rcols(rb, l3) by {
+        reveal_with_fuel(rcols, 3);
+    }
+    lemma_kr_all_of_cols(ra, rb);
+}
+
+/// `req_swap_mm`: two entries of uncertain presence with different labels swap.
+pub proof fn lemma_kr_all_swap_mm(
+    l: Seq<char>,
+    p: Typ,
+    t: Typ,
+    m: Typ,
+    l2: Seq<char>,
+    p2: Typ,
+    t2: Typ,
+    m2: Typ,
+    r: Rw,
+)
+    requires
+        l != l2,
+    ensures
+        kr_all(
+            Rw::Maybe(
+                l,
+                Box::new(p),
+                Box::new(t),
+                Box::new(m),
+                Box::new(Rw::Maybe(l2, Box::new(p2), Box::new(t2), Box::new(m2), Box::new(r))),
+            ),
+            Rw::Maybe(
+                l2,
+                Box::new(p2),
+                Box::new(t2),
+                Box::new(m2),
+                Box::new(Rw::Maybe(l, Box::new(p), Box::new(t), Box::new(m), Box::new(r))),
+            ),
+        ),
+{
+    let ra = Rw::Maybe(
+        l,
+        Box::new(p),
+        Box::new(t),
+        Box::new(m),
+        Box::new(Rw::Maybe(l2, Box::new(p2), Box::new(t2), Box::new(m2), Box::new(r))),
+    );
+    let rb = Rw::Maybe(
+        l2,
+        Box::new(p2),
+        Box::new(t2),
+        Box::new(m2),
+        Box::new(Rw::Maybe(l, Box::new(p), Box::new(t), Box::new(m), Box::new(r))),
+    );
+    reveal_with_fuel(rcols, 3);
+    reveal_with_fuel(rtail, 3);
+    assert forall|l3: Seq<char>| #[trigger] rcols(ra, l3) == rcols(rb, l3) by {
+        reveal_with_fuel(rcols, 3);
+    }
+    lemma_kr_all_of_cols(ra, rb);
+}
 
 /// Two types related to what they read as are related exactly when those are.
 pub proof fn lemma_kall_via(u: Typ, v: Typ, hu: Typ, hv: Typ)

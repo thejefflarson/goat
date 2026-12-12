@@ -160,10 +160,13 @@ does not. Soundness (`gives`), `good`, `fin` and well-formedness hold of every p
 without a recursive type.
 
 Up to `req` means: two rows are related (`rperm`, in `req.rs`) when they end alike (the first
-row variable, `Empty` or entry of uncertain presence, which must be the same) and, for each
-label, the entries with that label, in order, are related pairwise, field and method flag. This
-is `req` of the calculus on finished terms: `kall` is `teq_req` (`lemma_kall_teq_req`,
-`lemma_teq_req_kall`), the relation `teq_to` of the D5 table to every depth, and, unlike
+row variable or `Empty`, which must be the same) and, for each label, the entries with that
+label, in order, are related pairwise, field and method flag. An entry of uncertain presence is
+read as `req` reads it (V3a, "As built, V3a" below): present as an extension, absent as no entry
+when the row behind it lacks the label, absent with free field and flag otherwise. This is `req`
+of the calculus on finished terms: on terms with no entry of uncertain presence `kall` is
+`teq_req` (`lemma_kall_teq_req`, `lemma_teq_req_kall`, which now ask `rec_free`), the relation
+`teq_to` of the D5 table to every depth, and, unlike
 `teq_to` at one depth, it is reflexive, symmetric and transitive (`lemma_kt_refl`,
 `lemma_kt_sym`, `lemma_kt_trans`), so `lemma_req_trans` derives `req_trans` for it. Taking a
 row apart one label at a time (`lemma_rperm_find`, `lemma_kr_all_find`, `lemma_kr_all_cons`)
@@ -608,9 +611,10 @@ only for a row with no entry of uncertain presence (P5c), and `unify_pres` write
 resolves when it reads, so nothing has to be preserved.
 
 What is proved is soundness, `good`, `fin`, `wf` and `now`. The run's `unclaimed` flag is true on any
-`unify_entries` path, so the most-general and refutation claims leave it out: `req.rs` reads a
-`Maybe` as the end of a row, which is the wrong reading of one whose presence `sg` makes present
-or absent. `rec_free_rw` is false for a `Maybe`, so `lemma_finite_unifier` and
+`unify_entries` path, so the most-general and refutation claims leave it out. `req.rs` now reads a
+`Maybe` as `req` does (V3a), but the arms that unify entries are not yet proved against that
+reading, and `respects` does not yet ask the premises `psA`, `ldT`, `af` and `RowsAgree` (V3b, V3c).
+`rec_free_rw` is false for a `Maybe`, so `lemma_finite_unifier` and
 `lemma_reads_agree` do not speak of readings that hold one.
 
 ### Absent entries (P4b, second part)
@@ -751,10 +755,53 @@ Not done, in the order the next step would take them:
 2. `surface` of a row variable that has row kinds still returns none (the fresh field has to take
    the kinds, which needs the `af` obligation of "P4b design" first); the two "row escape,
    presence" pairs left in the equivalence corpus are of this shape (see "As built, V2" below).
-3. `req.rs` with `Maybe` read through `apply` (`Maybe(Unit)` as an extension, `Maybe(Bool)` as
-   dropped), to bring most-general and refuted back for runs that hold an entry of uncertain
-   presence. Until then `unclaimed` is true on every such run. It depends on 1: `apply` can drop
-   an entry as `req_abs` does only where the rest lacks the label.
+3. Most-general and refuted for runs that hold an entry of uncertain presence. `req.rs` now reads
+   `Maybe` through `apply` (V3a, "As built, V3a" below); `unclaimed` stays true on every such run
+   until the arms are proved against it (V3c). It depends on 1: `apply` can drop an entry as
+   `req_abs` does only where the rest lacks the label.
+
+#### As built, V3a (`req.rs` reads an entry of uncertain presence as `req` does)
+
+`rcols`, `rtail`, `rfind_t`, `rperm` and `kr_all` no longer take a `Maybe` as the end of a row.
+
+- `rtail` walks through a `Maybe`: a row ends in `Empty` or a row variable.
+- `rcols(r, l)` lists the entries of `r` labeled `l` as (presence, field, flag), an extension with
+  presence `Unit`. A `Maybe` with presence `Unit` is such an entry too (`req_pre`). A `Maybe` with
+  presence `Bool` is no entry when `rcols` of its rest is empty and its rest ends in `Empty`
+  (`req_abs`, with `rlacks` read as the calculus reads it under `d_any`: a row variable lacks
+  nothing); otherwise it is an entry with presence `Bool`. Any other presence is an entry of its
+  own. The test reads the rest as `rcols` reads it, so it is bottom-up, as `nfR` in `GoatDefs.v`.
+- `erel` relates two entries when their presences are the same and, unless that presence is
+  `Bool`, their fields and flags are related (`req_absf`: an absent entry's field and flag are
+  free). Presences are compared with `==`, not with `teq`: the two agree on `Unit`, `Bool` and a
+  variable, which are the presences `psA` lets through (V3b).
+- Entries of different labels do not constrain each other, which is `req_swap`, `req_swap_em`
+  and `req_swap_mm`.
+- `rfind_t(r, l)` finds the first entry labeled `l` only when it reads as an extension. An entry
+  of uncertain presence ahead of it, with another label, is kept in the row that is left. A `Maybe`
+  with the label that is not `Unit` ends the search (`None`), whether it reads as an entry or
+  not. `lemma_rfind_cols` and `lemma_rperm_find` carry this, and `lemma_kr_all_find` and
+  `lemma_kr_all_cons` keep their statements.
+- `lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em` and `_swap_mm` state the five rules of
+  `Goat_ott.v` for `kr_all`. `lemma_kr_all_end` now says a row related to `Empty` or a variable
+  ends in it and has no entry that reads as one, since a row that is not itself an end can read as one.
+
+What this changed in `plain.rs`:
+
+- `rl` reads a `Maybe` with the row's label as `rlacks` of the normal form does: it lacks the
+  label when its presence is `Bool` and `rlacks_t` of its rest holds, and holds an entry
+  otherwise. `lemma_rl_kr` needs this (`kr_all` rows lack the same labels). `rwf` now asks of a
+  `Maybe` what it asks of an extension (its rest lacks the label and is itself `rwf`), which is
+  the row half of the type-level `rows_wf` that V3b adds.
+- `lemma_rl_remove`, `lemma_rwf_find`, `lemma_rsat_find`, `lemma_rfind_len` and `lemma_rwf_mono`
+  carry the `Maybe` case; `lemma_rl_maybe_rest` is new.
+- `surface` claims the most-general step only when `!maybe_ok`. Under the new reading a row
+  that passes a `Maybe` has an `rfind_t` the proof no longer makes vacuous, and the claim for such a
+  row is V3c's.
+- The `teq_to` mirror (`lemma_kt_teq_to`, `lemma_kall_teq_req`, `lemma_req_trans`) asks `rec_free`
+  of its types: `teq_to` has no rule for an entry of uncertain presence, so it is the twin of
+  `req_empty`, `req_var`, `req_head` and `req_swap` only. The five rules above are stated on
+  `kr_all` directly.
 
 #### As built, V4a (closed rows that lack a label)
 
@@ -1165,7 +1212,7 @@ it restates; the table below is what the reviewer checks.
 | --- | --- | --- |
 | `teq` (`plain.rs`) | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow`, `teq_rec` (`goat.ott`) | structural equality on the fragment; reflexivity on variables; a record is equal to one with the same fields in the same order. `unifies` no longer uses it: it uses `kall`, below |
 | `teq_to`, `req_to`, `req_swap_to`, `teq_req` (`plain.rs`), `rfind_t` (`req.rs`) | `teq_arrow`, `teq_rec`, `req_empty`, `req_var`, `req_head`, `req_swap`, closed under `req_sym` and `req_trans` (`goat.ott`) | the finished-term twin of `eqv`: the same shape with rows equal up to `req`, to `n` levels; `teq_req` is every level. `lemma_reads_agree` and `lemma_finite_unifier` conclude it. Every derivation of `req` from `req_empty`, `req_var`, `req_head` and `req_swap` is a `teq_req`, because `teq_req` has those rules and is closed under symmetry and transitivity (`lemma_kall_sym`, `lemma_kall_trans`, through `lemma_teq_req_kall`), so `teq_req` is `req` on finished terms, and `lemma_req_trans` is `req_trans` derived. What is not checked is the correspondence of the rules themselves with `goat.ott`, which this table is |
-| `kt`, `kt_args`, `kall`, `rperm`, `rcols`, `rtail`, `kr_all` (`req.rs`) | the same rules as `teq_req` | `kt` is `teq_to` with the rows of records and variants matched up to reordering label by label (`rperm`: the same end, and the entries of each label, in order, related pairwise) instead of by the swap rule, which spends a level on every entry. It is an equivalence at every depth (`lemma_kt_refl`, `lemma_kt_sym`, `lemma_kt_trans`), `kall` is every depth, and `kall` is `teq_req` (`lemma_kall_teq_req` for `kall` implies `teq_req`, `lemma_teq_req_kall` for the converse). A row that starts with an entry is related to another exactly when the other has an entry with that label, the entries are related and the rests are (`lemma_kr_all_find`, `lemma_rperm_find`) |
+| `kt`, `kt_args`, `kall`, `rperm`, `rcols`, `rtail`, `erel`, `rfind_t`, `kr_all` (`req.rs`) | the same rules as `teq_req`, and `req_pre`, `req_abs`, `req_absf`, `req_swap_em`, `req_swap_mm` (`goat.ott`), which `teq_req` has no rule for | `kt` is `teq_to` with the rows of records and variants matched up to reordering label by label (`rperm`: the same end, and the entries of each label, in order, related pairwise) instead of by the swap rule, which spends a level on every entry. It is an equivalence at every depth (`lemma_kt_refl`, `lemma_kt_sym`, `lemma_kt_trans`), `kall` is every depth, and on terms with no entry of uncertain presence (`rec_free`) `kall` is `teq_req` (`lemma_kall_teq_req` for `kall` implies `teq_req`, `lemma_teq_req_kall` for the converse). An entry of uncertain presence reads by its presence: `Unit` is an extension, `Bool` is no entry when the normal form of the rest lacks the label and ends in `Empty` (with `rlacks` under `d_any`: a row variable lacks nothing, as `teqD d_any` has it), and otherwise has a free field and flag; the five rules are `lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`. Presences are compared with `==`, not `teq`, which differ only for a presence `psA` excludes. A row that starts with an entry is related to another exactly when the other has an entry with that label, the entries are related and the rests are (`lemma_kr_all_find`, `lemma_rperm_find`) |
 | `curry` (`plain.rs`) | `typ_Arrow` | the n-ary `Func` of `Typ` as Rocq's arrows folded right; a nullary function is an arrow from `Unit` |
 | `res`, `res_k`, `is_stuck` | `tsub` (`GoatDefs.v`), followed to a fixed point | the end of a chain of bindings; a chain that never ends is `None`, where `tsub` is total |
 | `eqv`, `eqv_args`, `sound` | `teq` under `tsub`, `unroll_eq` (`GoatDefs.v`) | two types read through the substitution agree to every depth (records through `eqv_rw`); a chain with no end agrees with anything. A recursive head against a constructor or another recursive head is replaced by its unfolding, one level down (`unroll_eq`'s `UE_unfold`, `UE_fold` and its congruence rules, each unfolding paid for by a level). `sound` is equality of the possibly infinite unfoldings, to every depth, so it contains `unroll_eq n` for every `n` (a derivation of `unroll_eq` is a finite unfolding that the two types share) and is larger: `unroll_eq` has no coinduction rule, so two types that only an assumed pair can equate (`μa. Int -> a` and `μb. Int -> Int -> b`) are `sound` and not `unroll_eq`. That inclusion is argued, not proved; Rocq's incompleteness on recursive types is the issue it inherits |
@@ -1226,7 +1273,7 @@ reads both sides.
 | premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `rwf` on row-variable images only; `rl` reads a `Maybe` entry as `rlacks` does, not as `rlacksD` | V1, V3 |
 | premise 4, `af d_any Sg Ti` | `af`, `afr` | none | V3 |
 | premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | none | V3 |
-| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`, `teq_req`), with a `Maybe` read as the end of a row | V3 (`req_pre`, `req_abs`, `req_absf` in `req.rs`) |
+| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3b: `unifies` under `psA` (V3a done) |
 | success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape | V4 |
 | conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | none | V3 |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
