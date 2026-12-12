@@ -997,6 +997,41 @@ mod plain_fragment {
     }
 
     #[test]
+    fn an_extension_finds_its_label_past_an_entry_of_uncertain_presence() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let closed = Ty::Record(extend("y", Ty::Int, Row::Empty));
+        let open = Ty::Record(maybe("x", 5, Ty::Int, Row::Var(7)));
+        let run = unify_plain(&mut s, &mut p, &closed, &open, 8);
+        assert!(run.plain && run.clean && run.unclaimed);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Bool);
+        let grown = row_of(&s, 7).expect("the row variable grew");
+        assert!(matches!(grown, Row::Extend { ref label, .. } if label == "y"));
+    }
+
+    #[test]
+    fn an_extension_whose_label_is_behind_an_entry_of_uncertain_presence_unifies_the_field() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let closed = Ty::Record(extend("y", Ty::Var(1), Row::Empty));
+        let open = Ty::Record(maybe("x", 5, Ty::Int, extend("y", Ty::Int, Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &closed, &open, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(read(&s, &Ty::Var(1)), Ty::Int);
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Bool);
+    }
+
+    #[test]
+    fn an_extension_does_not_pass_a_row_variable_that_lacks_its_label() {
+        let (mut s, mut p) = (store(), Probe::default());
+        ban(&mut s, 7, &["y"]);
+        let closed = Ty::Record(extend("y", Ty::Int, Row::Empty));
+        let open = Ty::Record(maybe("x", 5, Ty::Int, Row::Var(7)));
+        let run = unify_plain(&mut s, &mut p, &closed, &open, 8);
+        assert!(!run.plain);
+        assert_eq!(p.row_escapes, 1);
+    }
+
+    #[test]
     fn two_entries_whose_fields_clash_are_both_decided_absent() {
         let (mut s, mut p) = (store(), Probe::default());
         p.clashing_fields = true;

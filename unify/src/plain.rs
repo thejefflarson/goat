@@ -272,6 +272,38 @@ pub open spec fn rfind_k(s: &Store, r: Rw, l: Seq<char>, k: nat) -> Option<(Typ,
     }
 }
 
+/// `rfind_k`, passing entries of uncertain presence with other labels: an entry of the label that
+/// has uncertain presence is not found.
+pub open spec fn rfind_m(s: &Store, r: Rw, l: Seq<char>, k: nat) -> Option<(Typ, Typ, Rw)>
+    decreases k,
+{
+    if k == 0 {
+        None
+    } else {
+        match rres(s, r) {
+            Some(Rw::Ext(l2, t, m, rest)) => if l2 == l {
+                Some((*t, *m, *rest))
+            } else {
+                match rfind_m(s, *rest, l, (k - 1) as nat) {
+                    Some((ft, fm, fr)) => Some((ft, fm, Rw::Ext(l2, t, m, Box::new(fr)))),
+                    None => None,
+                }
+            },
+            Some(Rw::Maybe(l2, p, t, m, rest)) => if l2 == l {
+                None
+            } else {
+                match rfind_m(s, *rest, l, (k - 1) as nat) {
+                    Some((ft, fm, fr)) => Some(
+                        (ft, fm, Rw::Maybe(l2, p, t, m, Box::new(fr))),
+                    ),
+                    None => None,
+                }
+            },
+            _ => None,
+        }
+    }
+}
+
 /// The presence `p` reads as present (`Unit`).
 pub open spec fn pres_in(s: &Store, p: Typ) -> bool {
     res(s, p) == Some(Typ::Unit)
@@ -362,6 +394,12 @@ pub open spec fn eqv_rw(s: &Store, ra: Rw, rb: Rw, n: nat) -> bool
                             (n - 1) as nat,
                         ) && eqv_rw(s, *r1, *r2, (n - 1) as nat)
                     },
+                    (Rw::Ext(l1, t, m1, r1), Rw::Maybe(..)) => {
+                        eqv_swap(s, l1, *t, *m1, *r1, rb, (n - 1) as nat)
+                    },
+                    (Rw::Maybe(..), Rw::Ext(l2, u, m2, r2)) => {
+                        eqv_swap(s, l2, *u, *m2, *r2, ra, (n - 1) as nat)
+                    },
                     (kx, ky) => kx == ky,
                 }
             },
@@ -376,13 +414,13 @@ pub open spec fn eqv_swap(s: &Store, l: Seq<char>, t: Typ, m: Typ, r: Rw, other:
     decreases n, 3nat,
 {
     exists|k: nat|
-        #![trigger rfind_k(s, other, l, k)]
-        rfind_k(s, other, l, k) is Some && eqv(s, t, rfind_k(s, other, l, k)->Some_0.0, n) && eqv(
+        #![trigger rfind_m(s, other, l, k)]
+        rfind_m(s, other, l, k) is Some && eqv(s, t, rfind_m(s, other, l, k)->Some_0.0, n) && eqv(
             s,
             m,
-            rfind_k(s, other, l, k)->Some_0.1,
+            rfind_m(s, other, l, k)->Some_0.1,
             n,
-        ) && eqv_rw(s, r, rfind_k(s, other, l, k)->Some_0.2, n)
+        ) && eqv_rw(s, r, rfind_m(s, other, l, k)->Some_0.2, n)
 }
 
 /// The two argument lists have one length and read as the same types pairwise.
@@ -812,6 +850,99 @@ proof fn lemma_args_sym(s: &Store, xs: Seq<Typ>, ys: Seq<Typ>, n: nat)
     lemma_args_all(s, ys, xs, n);
 }
 
+/// An extension at the head of `ra` (a present entry of uncertain presence counts) whose label is
+/// found in `rb`, passing only entries with other labels, makes the rows equal: `rb` may open with
+/// an absent entry, which is dropped, or with one of uncertain presence, which `eqv_rw` leaves to
+/// the swap.
+proof fn lemma_swap_head_l(s: &Store, ra: Rw, rb: Rw, l: Seq<char>, t: Typ, m: Typ, r: Rw, n: nat)
+    requires
+        n > 0,
+        rres(s, ra) is Some,
+        !gone(s, rres(s, ra)->Some_0),
+        kept(s, rres(s, ra)->Some_0) == Rw::Ext(l, Box::new(t), Box::new(m), Box::new(r)),
+        eqv_swap(s, l, t, m, r, rb, (n - 1) as nat),
+    ensures
+        eqv_rw(s, ra, rb, n),
+    decreases n,
+{
+    reveal_with_fuel(eqv_rw, 2);
+    reveal_with_fuel(rfind_m, 2);
+    let k = choose|k: nat|
+        #![trigger rfind_m(s, rb, l, k)]
+        rfind_m(s, rb, l, k) is Some && eqv(s, t, rfind_m(s, rb, l, k)->Some_0.0, (n - 1) as nat)
+            && eqv(s, m, rfind_m(s, rb, l, k)->Some_0.1, (n - 1) as nat) && eqv_rw(
+            s,
+            r,
+            rfind_m(s, rb, l, k)->Some_0.2,
+            (n - 1) as nat,
+        );
+    let hb = rres(s, rb)->Some_0;
+    if gone(s, hb) {
+        if n > 1 {
+            if let Rw::Maybe(l2, p, t2, m2, rest) = hb {
+                let f = rfind_m(s, *rest, l, (k - 1) as nat)->Some_0;
+                lemma_eqv_mono(s, t, f.0, (n - 2) as nat);
+                lemma_eqv_mono(s, m, f.1, (n - 2) as nat);
+                let mrow = Rw::Maybe(l2, p, t2, m2, Box::new(f.2));
+                assert(rfind_m(s, rb, l, k)->Some_0.2 == mrow);
+                lemma_rres_of_stuck(s, mrow);
+                lemma_drop_right(s, r, mrow, (n - 1) as nat);
+                assert(eqv_swap(s, l, t, m, r, *rest, (n - 2) as nat));
+                lemma_swap_head_l(s, ra, *rest, l, t, m, r, (n - 1) as nat);
+            }
+        }
+        lemma_drop_right(s, ra, rb, n);
+    }
+}
+
+/// The same with the extension at the head of `rb` and the row it is found in on the left.
+proof fn lemma_swap_head_r(s: &Store, ra: Rw, rb: Rw, l: Seq<char>, t: Typ, m: Typ, r: Rw, n: nat)
+    requires
+        n > 0,
+        rres(s, rb) is Some,
+        !gone(s, rres(s, rb)->Some_0),
+        kept(s, rres(s, rb)->Some_0) == Rw::Ext(l, Box::new(t), Box::new(m), Box::new(r)),
+        eqv_swap(s, l, t, m, r, ra, (n - 1) as nat),
+    ensures
+        eqv_rw(s, ra, rb, n),
+    decreases n,
+{
+    reveal_with_fuel(eqv_rw, 2);
+    reveal_with_fuel(rfind_m, 2);
+    let k = choose|k: nat|
+        #![trigger rfind_m(s, ra, l, k)]
+        rfind_m(s, ra, l, k) is Some && eqv(s, t, rfind_m(s, ra, l, k)->Some_0.0, (n - 1) as nat)
+            && eqv(s, m, rfind_m(s, ra, l, k)->Some_0.1, (n - 1) as nat) && eqv_rw(
+            s,
+            r,
+            rfind_m(s, ra, l, k)->Some_0.2,
+            (n - 1) as nat,
+        );
+    let ha = rres(s, ra)->Some_0;
+    if gone(s, ha) {
+        if n > 1 {
+            if let Rw::Maybe(l2, p, t2, m2, rest) = ha {
+                let f = rfind_m(s, *rest, l, (k - 1) as nat)->Some_0;
+                lemma_eqv_mono(s, t, f.0, (n - 2) as nat);
+                lemma_eqv_mono(s, m, f.1, (n - 2) as nat);
+                let mrow = Rw::Maybe(l2, p, t2, m2, Box::new(f.2));
+                assert(rfind_m(s, ra, l, k)->Some_0.2 == mrow);
+                lemma_rres_of_stuck(s, mrow);
+                lemma_drop_right(s, r, mrow, (n - 1) as nat);
+                assert(eqv_swap(s, l, t, m, r, *rest, (n - 2) as nat));
+                lemma_swap_head_r(s, *rest, rb, l, t, m, r, (n - 1) as nat);
+            }
+        }
+    } else if let Rw::Ext(l1, t1, m1, r1) = kept(s, ha) {
+        if l1 == l {
+            let f = rfind_m(s, ra, l, k)->Some_0;
+            lemma_eqv_sym(s, t, f.0, (n - 1) as nat);
+            lemma_eqv_sym(s, m, f.1, (n - 1) as nat);
+            lemma_eqv_rw_sym(s, r, f.2, (n - 1) as nat);
+        }
+    }
+}
+
 proof fn lemma_eqv_rw_sym(s: &Store, ra: Rw, rb: Rw, n: nat)
     requires
         eqv_rw(s, ra, rb, n),
@@ -927,19 +1058,19 @@ proof fn lemma_eqv_swap_mono(s: &Store, l: Seq<char>, t: Typ, m: Typ, r: Rw, oth
     decreases n, 4nat,
 {
     let k = choose|k: nat|
-        #![trigger rfind_k(s, other, l, k)]
-        rfind_k(s, other, l, k) is Some && eqv(s, t, rfind_k(s, other, l, k)->Some_0.0, n + 1)
-            && eqv(s, m, rfind_k(s, other, l, k)->Some_0.1, n + 1) && eqv_rw(
+        #![trigger rfind_m(s, other, l, k)]
+        rfind_m(s, other, l, k) is Some && eqv(s, t, rfind_m(s, other, l, k)->Some_0.0, n + 1)
+            && eqv(s, m, rfind_m(s, other, l, k)->Some_0.1, n + 1) && eqv_rw(
             s,
             r,
-            rfind_k(s, other, l, k)->Some_0.2,
+            rfind_m(s, other, l, k)->Some_0.2,
             n + 1,
         );
-    let f = rfind_k(s, other, l, k)->Some_0;
+    let f = rfind_m(s, other, l, k)->Some_0;
     lemma_eqv_mono(s, t, f.0, n);
     lemma_eqv_mono(s, m, f.1, n);
     lemma_eqv_rw_mono(s, r, f.2, n);
-    assert(rfind_k(s, other, l, k) is Some && eqv(s, t, f.0, n) && eqv(s, m, f.1, n) && eqv_rw(
+    assert(rfind_m(s, other, l, k) is Some && eqv(s, t, f.0, n) && eqv(s, m, f.1, n) && eqv_rw(
         s,
         r,
         f.2,
@@ -983,9 +1114,42 @@ proof fn lemma_eqv_rw_mono(s: &Store, ra: Rw, rb: Rw, n: nat)
                             lemma_eqv_rw_mono(s, *r1, *r2, (n - 1) as nat);
                         }
                     },
+                    (Rw::Ext(l1, t, m1, r1), Rw::Maybe(..)) => {
+                        lemma_eqv_swap_mono(s, l1, *t, *m1, *r1, rb, (n - 1) as nat);
+                    },
+                    (Rw::Maybe(..), Rw::Ext(l2, u, m2, r2)) => {
+                        lemma_eqv_swap_mono(s, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                    },
                     _ => {},
                 }
             }
+        }
+    }
+}
+
+/// An entry found in a row is found, the same, in a store that extends it.
+proof fn lemma_rfind_m_ext(s: &Store, s2: &Store, r: Rw, l: Seq<char>, k: nat)
+    requires
+        extends(s, s2),
+        rfind_m(s, r, l, k) is Some,
+    ensures
+        rfind_m(s2, r, l, k) == rfind_m(s, r, l, k),
+    decreases k,
+{
+    if let Some(Rw::Ext(l2, t, m, rest)) = rres(s, r) {
+        lemma_rres_ext(s, s2, r, Rw::Ext(l2, t, m, rest));
+        lemma_rres_stuck(s, r, Rw::Ext(l2, t, m, rest));
+        lemma_rres_of_stuck(s2, Rw::Ext(l2, t, m, rest));
+        if l2 != l {
+            lemma_rfind_m_ext(s, s2, *rest, l, (k - 1) as nat);
+        }
+    }
+    if let Some(Rw::Maybe(l2, p, t, m, rest)) = rres(s, r) {
+        lemma_rres_ext(s, s2, r, Rw::Maybe(l2, p, t, m, rest));
+        lemma_rres_stuck(s, r, Rw::Maybe(l2, p, t, m, rest));
+        lemma_rres_of_stuck(s2, Rw::Maybe(l2, p, t, m, rest));
+        if l2 != l {
+            lemma_rfind_m_ext(s, s2, *rest, l, (k - 1) as nat);
         }
     }
 }
@@ -1009,6 +1173,21 @@ proof fn lemma_rfind_ext(s: &Store, s2: &Store, r: Rw, l: Seq<char>, k: nat)
     }
 }
 
+/// An entry `rfind_k` finds, `rfind_m` finds the same.
+proof fn lemma_rfind_k_m(s: &Store, r: Rw, l: Seq<char>, k: nat)
+    requires
+        rfind_k(s, r, l, k) is Some,
+    ensures
+        rfind_m(s, r, l, k) == rfind_k(s, r, l, k),
+    decreases k,
+{
+    if let Some(Rw::Ext(l2, t, m, rest)) = rres(s, r) {
+        if l2 != l {
+            lemma_rfind_k_m(s, *rest, l, (k - 1) as nat);
+        }
+    }
+}
+
 proof fn lemma_eqv_swap_ext(
     s: &Store,
     s2: &Store,
@@ -1027,19 +1206,19 @@ proof fn lemma_eqv_swap_ext(
     decreases n, 4nat,
 {
     let k = choose|k: nat|
-        #![trigger rfind_k(s, other, l, k)]
-        rfind_k(s, other, l, k) is Some && eqv(s, t, rfind_k(s, other, l, k)->Some_0.0, n) && eqv(
+        #![trigger rfind_m(s, other, l, k)]
+        rfind_m(s, other, l, k) is Some && eqv(s, t, rfind_m(s, other, l, k)->Some_0.0, n) && eqv(
             s,
             m,
-            rfind_k(s, other, l, k)->Some_0.1,
+            rfind_m(s, other, l, k)->Some_0.1,
             n,
-        ) && eqv_rw(s, r, rfind_k(s, other, l, k)->Some_0.2, n);
-    lemma_rfind_ext(s, s2, other, l, k);
-    let f = rfind_k(s, other, l, k)->Some_0;
+        ) && eqv_rw(s, r, rfind_m(s, other, l, k)->Some_0.2, n);
+    lemma_rfind_m_ext(s, s2, other, l, k);
+    let f = rfind_m(s, other, l, k)->Some_0;
     lemma_eqv_ext(s, s2, t, f.0, n);
     lemma_eqv_ext(s, s2, m, f.1, n);
     lemma_eqv_rw_ext(s, s2, r, f.2, n);
-    assert(rfind_k(s2, other, l, k) is Some && eqv(s2, t, f.0, n) && eqv(s2, m, f.1, n) && eqv_rw(
+    assert(rfind_m(s2, other, l, k) is Some && eqv(s2, t, f.0, n) && eqv(s2, m, f.1, n) && eqv_rw(
         s2,
         r,
         f.2,
@@ -1162,6 +1341,14 @@ proof fn lemma_eqv_rw_ext(s: &Store, s2: &Store, ra: Rw, rb: Rw, n: nat)
                                 } else {
                                     lemma_eqv_rw_of_res_eq(s2, ra, rb, n);
                                 }
+                            },
+                            (Rw::Ext(l1, t, m1, r1), Rw::Maybe(..)) => {
+                                lemma_eqv_swap_ext(s, s2, l1, *t, *m1, *r1, rb, (n - 1) as nat);
+                                lemma_swap_head_l(s2, ra, rb, l1, *t, *m1, *r1, n);
+                            },
+                            (Rw::Maybe(..), Rw::Ext(l2, u, m2, r2)) => {
+                                lemma_eqv_swap_ext(s, s2, l2, *u, *m2, *r2, ra, (n - 1) as nat);
+                                lemma_swap_head_r(s2, ra, rb, l2, *u, *m2, *r2, n);
                             },
                             _ => {
                                 assert(kept(s, ha) == kept(s, hb));
@@ -1752,6 +1939,28 @@ fn kept_entry(label: &String, field: &Ty, method: &Ty, at: &Origin, rest: Row) -
         field: std::sync::Arc::new(field.clone()),
         method: std::sync::Arc::new(method.clone()),
         at: *at,
+        rest: std::sync::Arc::new(rest),
+    }
+}
+
+/// A row that reads as `r`, with the entry of uncertain presence kept.
+#[verifier::external_body]
+#[allow(clippy::ptr_arg)]
+fn kept_maybe(label: &String, pres: TypeVar, field: &Ty, method: &Ty, rest: Row) -> (r: Row)
+    ensures
+        rw_of(r) == Rw::Maybe(
+            label@,
+            Box::new(Typ::Var(pres)),
+            Box::new(typ_of(*field)),
+            Box::new(typ_of(*method)),
+            Box::new(rw_of(rest)),
+        ),
+{
+    Row::Maybe {
+        label: label.clone(),
+        pres,
+        field: std::sync::Arc::new(field.clone()),
+        method: std::sync::Arc::new(method.clone()),
         rest: std::sync::Arc::new(rest),
     }
 }
@@ -5656,6 +5865,15 @@ proof fn lemma_rfind_of_res_eq(s: &Store, r1: Rw, r2: Rw, l: Seq<char>, k: nat)
     reveal_with_fuel(rfind_k, 2);
 }
 
+proof fn lemma_rfind_m_of_res_eq(s: &Store, r1: Rw, r2: Rw, l: Seq<char>, k: nat)
+    requires
+        rres(s, r1) == rres(s, r2),
+    ensures
+        rfind_m(s, r1, l, k) == rfind_m(s, r2, l, k),
+{
+    reveal_with_fuel(rfind_m, 2);
+}
+
 /// Growing the row variable `v` with an entry `l` on the fresh ids `first` to `first + 2` (the field,
 /// what follows, the flag) keeps a substitution that gives `v` a row with an entry `l` respecting
 /// the store, once it gives the fresh ids what the entry and the rest of that row are.
@@ -5849,8 +6067,14 @@ proof fn lemma_grow_respects(
 /// that follows lacks what the grown one lacks and `label`. Any other row, or one that is too
 /// long or too near the end of the ids, leaves the store as it was and gives `None`.
 #[allow(clippy::question_mark)]
-fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, depth: u32) -> (r:
-    Option<(Ty, Ty, Row)>)
+fn surface<O: Outside>(
+    s: &mut Store,
+    out: &mut O,
+    label: &String,
+    row: &Row,
+    depth: u32,
+    maybe_ok: bool,
+) -> (r: Option<(Ty, Ty, Row)>)
     requires
         old(s).wf(),
         old(s).now(),
@@ -5869,6 +6093,10 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
         r is Some ==> typ_below(typ_of(r->Some_0.1), final(s).limit()),
         r is Some ==> rw_below(rw_of(r->Some_0.2), final(s).limit()),
         r is Some ==> exists|k: nat|
+            rfind_m(&*final(s), rw_of(*row), label@, k) == Some(
+                (typ_of(r->Some_0.0), typ_of(r->Some_0.1), rw_of(r->Some_0.2)),
+            ),
+        r is Some && !maybe_ok ==> exists|k: nat|
             rfind_k(&*final(s), rw_of(*row), label@, k) == Some(
                 (typ_of(r->Some_0.0), typ_of(r->Some_0.1), rw_of(r->Some_0.2)),
             ),
@@ -5901,6 +6129,7 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
         assert(rw_below(rw_of(*cur), s0.limit()));
         lemma_rres_stuck(&s0, rw_of(*row), rw_of(*cur));
         reveal_with_fuel(rfind_k, 2);
+        reveal_with_fuel(rfind_m, 2);
     }
     match cur {
         Row::Extend { label: l2, field, method, at, rest } => {
@@ -5923,6 +6152,9 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
                     assert(rfind_k(&s0, rw_of(*row), label@, 1) == Some(
                         (typ_of(f), typ_of(m), rw_of(r)),
                     ));
+                    assert(rfind_m(&s0, rw_of(*row), label@, 1) == Some(
+                        (typ_of(f), typ_of(m), rw_of(r)),
+                    ));
                     assert forall|sg: Subst|
                         respects(sg, &s0) && rfind_t(apply_rw(sg, rw_of(*row)), label@) is Some
                             implies exists|sg2: Subst|
@@ -5933,7 +6165,7 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
                 Some((f, m, r))
             } else {
                 let ghost s_pre = *s;
-                match surface(s, out, label, rr, depth - 1) {
+                match surface(s, out, label, rr, depth - 1, maybe_ok) {
                     None => None,
                     Some((f, m, r)) => {
                         let ghost inner_row = rw_of(r);
@@ -5955,15 +6187,24 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
                                 assert(rfind_t(apply_rw(sg, rw_of(*rr)), label@) is Some);
                             }
                             lemma_rw_below_mono(rw_of(*cur), s0.limit(), s.limit());
-                            let k = choose|k: nat|
-                                rfind_k(&*s, rw_of(*rr), label@, k) == Some(
-                                    (typ_of(f), typ_of(m), inner_row),
-                                );
                             lemma_rres_ext(&s0, &*s, rw_of(*row), rw_of(*cur));
                             lemma_rres_of_stuck(&*s, rw_of(*cur));
-                            assert(rfind_k(&*s, rw_of(*row), label@, k + 1) == Some(
+                            let km = choose|k: nat|
+                                rfind_m(&*s, rw_of(*rr), label@, k) == Some(
+                                    (typ_of(f), typ_of(m), inner_row),
+                                );
+                            assert(rfind_m(&*s, rw_of(*row), label@, km + 1) == Some(
                                 (typ_of(f), typ_of(m), rw_of(built)),
                             ));
+                            if !maybe_ok {
+                                let k = choose|k: nat|
+                                    rfind_k(&*s, rw_of(*rr), label@, k) == Some(
+                                        (typ_of(f), typ_of(m), inner_row),
+                                    );
+                                assert(rfind_k(&*s, rw_of(*row), label@, k + 1) == Some(
+                                    (typ_of(f), typ_of(m), rw_of(built)),
+                                ));
+                            }
                         }
                         Some((f, m, built))
                     },
@@ -6074,6 +6315,9 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
                 assert(rfind_k(&*s, rw_of(*row), label@, 1) == Some(
                     (Typ::Var(first), Typ::Var((first + 2) as u32), Rw::Var((first + 1) as u32)),
                 ));
+                assert(rfind_m(&*s, rw_of(*row), label@, 1) == Some(
+                    (Typ::Var(first), Typ::Var((first + 2) as u32), Rw::Var((first + 1) as u32)),
+                ));
                 assert(rbound(&*s, *v) == Some(g));
                 assert(*v < s0.limit());
                 assert(s.kinds == s0.kinds);
@@ -6154,6 +6398,59 @@ fn surface<O: Outside>(s: &mut Store, out: &mut O, label: &String, row: &Row, de
                 }
             }
             Some((var_ty(first), var_ty(first + 2), var_row(first + 1)))
+        },
+        Row::Maybe { label: l2, pres, field, method, rest } => {
+            if !maybe_ok || same_label(l2, label) {
+                return None;
+            }
+            let fr: &Ty = field;
+            let mr: &Ty = method;
+            let rr: &Row = rest;
+            proof {
+                assert(rw_of(*cur) == Rw::Maybe(
+                    l2@,
+                    Box::new(Typ::Var(*pres)),
+                    Box::new(typ_of(*fr)),
+                    Box::new(typ_of(*mr)),
+                    Box::new(rw_of(*rr)),
+                ));
+            }
+            let ghost s_pre = *s;
+            match surface(s, out, label, rr, depth - 1, maybe_ok) {
+                None => None,
+                Some((f, m, r)) => {
+                    let ghost inner_row = rw_of(r);
+                    let built = kept_maybe(l2, *pres, fr, mr, r);
+                    proof {
+                        assert(s_pre == s0);
+                        assert forall|sg: Subst|
+                            respects(sg, &s0) && rfind_t(
+                                apply_rw(sg, rw_of(*row)),
+                                label@,
+                            ) is Some implies exists|sg2: Subst|
+                            #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
+                            lemma_apply_rres(sg, &s0, rw_of(*row), rw_of(*cur));
+                            lemma_rfind_some_kr(
+                                apply_rw(sg, rw_of(*row)),
+                                apply_rw(sg, rw_of(*cur)),
+                                label@,
+                            );
+                            assert(false);
+                        }
+                        lemma_rw_below_mono(rw_of(*cur), s0.limit(), s.limit());
+                        lemma_rres_ext(&s0, &*s, rw_of(*row), rw_of(*cur));
+                        lemma_rres_of_stuck(&*s, rw_of(*cur));
+                        let km = choose|k: nat|
+                            rfind_m(&*s, rw_of(*rr), label@, k) == Some(
+                                (typ_of(f), typ_of(m), inner_row),
+                            );
+                        assert(rfind_m(&*s, rw_of(*row), label@, km + 1) == Some(
+                            (typ_of(f), typ_of(m), rw_of(built)),
+                        ));
+                    }
+                    Some((f, m, built))
+                },
+            }
         },
         _ => None,
     }
@@ -6587,6 +6884,188 @@ fn unify_entries<O: Outside>(
                                 lemma_drop_right(&sf, rw_of(*na), rw_of(*rb), m);
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+    Run {
+        clean: e.clean && c.clean && d.clean,
+        plain: c.plain && d.plain,
+        refuted: e.refuted || c.refuted || d.refuted,
+        unclaimed: true,
+    }
+}
+
+/// Unifies an extension with an entry of uncertain presence that has another label, as
+/// `Unifier::unify_row` does for an extension: the label is found in the other row, past the entry
+/// (`surface` grows the row variable the other row ends in when it is not there), the flags and
+/// fields are unified, and so are the rows without the entry. No claim about substitutions is made
+/// for a run that took this path: it is `unclaimed`.
+#[verifier::rlimit(200)]
+#[allow(clippy::too_many_arguments)]
+fn unify_swap_maybe<O: Outside>(
+    s: &mut Store,
+    out: &mut O,
+    ra: &Row,
+    rb: &Row,
+    a_ref: &Row,
+    b_ref: &Row,
+    variant: bool,
+    fuel: u32,
+    spine: u32,
+) -> (r: Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        fuel > 0,
+        spine > 0,
+        rw_below(rw_of(*ra), old(s).limit()),
+        rw_below(rw_of(*rb), old(s).limit()),
+        rw_below(rw_of(*a_ref), old(s).limit()),
+        rw_below(rw_of(*b_ref), old(s).limit()),
+        rres(&*old(s), rw_of(*ra)) == Some(rw_of(*a_ref)),
+        rres(&*old(s), rw_of(*rb)) == Some(rw_of(*b_ref)),
+        a_ref is Extend,
+        b_ref is Maybe,
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        r.plain ==> good(&*old(s), &*final(s)),
+        r.plain && r.clean ==> gives_rw(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            rw_of(*ra),
+            rw_of(*rb),
+        ),
+        r.plain ==> r.unclaimed,
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
+        fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+    decreases fuel, 1nat, spine, 1nat,
+{
+    let ghost s0 = *s;
+    proof {
+        lemma_good_refl(&s0);
+        lemma_extends_refl(&s0);
+    }
+    let (l1, _, fa, ma, na) = entry_parts(a_ref);
+    if !out.within_row_budget(s, b_ref) {
+        out.too_complex(s);
+        return Run { clean: false, plain: true, refuted: false, unclaimed: true };
+    }
+    let ghost ea = out.assumed();
+    let (fb, mb, b_rest): (Ty, Ty, Row) = match surface(s, out, l1, b_ref, ROW_SPINE, true) {
+        None => {
+            out.escape_row(s, ra, rb, variant);
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+        },
+        Some(found) => found,
+    };
+    let ghost ss = *s;
+    proof {
+        reveal_with_fuel(rw_below, 2);
+        lemma_typ_below_mono(typ_of(*fa), s0.limit(), ss.limit());
+        lemma_typ_below_mono(typ_of(*ma), s0.limit(), ss.limit());
+        lemma_rw_below_mono(rw_of(*na), s0.limit(), ss.limit());
+    }
+    let first = out.entry_start();
+    let e = unify_flag(s, out, l1.as_str(), ma, &mb);
+    if !e.plain {
+        proof {
+            lemma_rw_below_mono(rw_of(*ra), s0.limit(), s.limit());
+            lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
+        }
+        out.escape_row(s, ra, rb, variant);
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+    }
+    let ghost s1 = *s;
+    proof {
+        lemma_typ_below_mono(typ_of(*fa), ss.limit(), s1.limit());
+        lemma_typ_below_mono(typ_of(fb), ss.limit(), s1.limit());
+        if lacks_kept(&ss) {
+            lemma_kept_same_rows(&ss, &s1);
+        }
+    }
+    let c = unify_plain(s, out, fa, &fb, fuel - 1);
+    let ghost ec = out.assumed();
+    let dflt = Origin::default();
+    let at_a: &Origin = match a_ref {
+        Row::Extend { at, .. } => at,
+        _ => &dflt,
+    };
+    out.entry_done(first, at_a, &dflt);
+    let ghost s2 = *s;
+    proof {
+        lemma_rw_below_mono(rw_of(*na), ss.limit(), s2.limit());
+        lemma_rw_below_mono(rw_of(b_rest), ss.limit(), s2.limit());
+    }
+    let d = unify_rows(s, out, na, &b_rest, variant, fuel, spine - 1);
+    proof {
+        if c.plain && d.plain {
+            lemma_good_trans(&s0, &ss, &s1);
+            lemma_good_trans(&s0, &s1, &s2);
+            lemma_good_trans(&s0, &s2, s);
+            if fin(&s0) {
+                assert(fin(&ss));
+                assert(fin(&s1));
+                assert(fin(&s2));
+            }
+            if e.clean && c.clean && d.clean {
+                let ed = out.assumed();
+                assert forall|sf: Store, n: nat|
+                    extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv_rw(
+                    &sf,
+                    rw_of(*ra),
+                    rw_of(*rb),
+                    n,
+                ) && hyp(&sf, ed, n) by {
+                    reveal_with_fuel(eqv_rw, 2);
+                    lemma_extends_trans(&ss, &s1, &sf);
+                    lemma_extends_trans(&s1, s, &sf);
+                    lemma_extends_trans(&s2, s, &sf);
+                    lemma_extends_trans(&ss, s, &sf);
+                    lemma_extends_trans(&s0, &ss, &sf);
+                    lemma_extends_trans(&s0, s, &sf);
+                    lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(mb), n);
+                    lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(fb), n);
+                    lemma_gives_rw_use(s, &sf, ec, ed, rw_of(*na), rw_of(b_rest), n);
+                    if n > 0 {
+                        let m = (n - 1) as nat;
+                        lemma_hyp_mono(&sf, ea, m);
+                        lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(mb), m);
+                        lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(fb), m);
+                        lemma_gives_rw_use(s, &sf, ec, ed, rw_of(*na), rw_of(b_rest), m);
+                        lemma_rres_ext(&s0, &sf, rw_of(*ra), rw_of(*a_ref));
+                        lemma_rres_ext(&s0, &sf, rw_of(*rb), rw_of(*b_ref));
+                        lemma_rres_of_stuck(&sf, rw_of(*a_ref));
+                        lemma_rres_of_stuck(&sf, rw_of(*b_ref));
+                        let k = choose|k: nat|
+                            rfind_m(&ss, rw_of(*b_ref), l1@, k) == Some(
+                                (typ_of(fb), typ_of(mb), rw_of(b_rest)),
+                            );
+                        lemma_rfind_m_ext(&ss, &sf, rw_of(*b_ref), l1@, k);
+                        lemma_rfind_m_of_res_eq(&sf, rw_of(*rb), rw_of(*b_ref), l1@, k);
+                        assert(eqv_swap(
+                            &sf,
+                            l1@,
+                            typ_of(*fa),
+                            typ_of(*ma),
+                            rw_of(*na),
+                            rw_of(*rb),
+                            m,
+                        ));
+                        lemma_swap_head_l(
+                            &sf,
+                            rw_of(*ra),
+                            rw_of(*rb),
+                            l1@,
+                            typ_of(*fa),
+                            typ_of(*ma),
+                            rw_of(*na),
+                            n,
+                        );
                     }
                 }
             }
@@ -7194,6 +7673,7 @@ fn unify_rows<O: Outside>(
                     l1,
                     b_ref,
                     ROW_SPINE,
+                    false,
                 ) {
                     None => {
                         out.escape_row(s, ra, rb, variant);
@@ -7295,6 +7775,7 @@ fn unify_rows<O: Outside>(
                                         );
                                     lemma_rfind_ext(&ss, &sf, rw_of(*b_ref), l1@, k);
                                     lemma_rfind_of_res_eq(&sf, rw_of(*rb), rw_of(*b_ref), l1@, k);
+                                    lemma_rfind_k_m(&sf, rw_of(*rb), l1@, k);
                                     assert(eqv_swap(
                                         &sf,
                                         l1@,
@@ -7622,6 +8103,12 @@ fn unify_rows<O: Outside>(
                 refuted: e.refuted || c.refuted || d.refuted,
                 unclaimed: c.unclaimed || d.unclaimed,
             }
+        },
+        (Row::Extend { label: l1, .. }, Row::Maybe { label: l2, .. }) if !same_label(l1, l2) => {
+            proof {
+                reveal_with_fuel(rw_below, 2);
+            }
+            unify_swap_maybe(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
         },
         (Row::Maybe { .. }, Row::Maybe { .. })
         | (Row::Maybe { .. }, Row::Extend { .. })
@@ -9312,7 +9799,7 @@ fn bind_record<O: Outside>(
     Run { clean: true, plain: true, refuted: false, unclaimed: false }
 }
 
-#[verifier::rlimit(400)]
+#[verifier::rlimit(1000)]
 #[verifier::spinoff_prover]
 pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel: u32) -> (r: Run)
     requires
@@ -10887,6 +11374,27 @@ proof fn lemma_reads_agree_at(
     }
 }
 
+/// A row that reads as a row with no entry of uncertain presence has none ahead of the entry
+/// `rfind_m` finds, so `rfind_k` finds the same.
+proof fn lemma_rfind_m_k(s: &Store, rb: Rw, ub: Rw, l: Seq<char>, k: nat, m: nat)
+    requires
+        reads_rw(s, rb, ub, m),
+        rec_free_rw(ub),
+        rfind_m(s, rb, l, k) is Some,
+    ensures
+        rfind_k(s, rb, l, k) == rfind_m(s, rb, l, k),
+    decreases k,
+{
+    reveal_with_fuel(reads_rw, 2);
+    if let Some(Rw::Ext(l2, t, f, rest)) = rres(s, rb) {
+        if l2 != l {
+            if let Rw::Ext(_, _, _, ur) = ub {
+                lemma_rfind_m_k(s, *rest, *ur, l, (k - 1) as nat, (m - 1) as nat);
+            }
+        }
+    }
+}
+
 /// The entry that `rfind_k` finds in a row is the entry `rfind_t` finds in what the row reads
 /// as, and the row without it reads as the reading without it.
 proof fn lemma_reads_rw_find(s: &Store, rb: Rw, ub: Rw, l: Seq<char>, k: nat, m: nat)
@@ -10968,18 +11476,19 @@ proof fn lemma_reads_rw_agree(
                     lemma_reads_rw_agree(s, *r1, *r2, *ru, *rv, n1, n2, n3, g1);
                 } else if eqv_swap(s, l1, *t, *f1, *r1, rb, n3) {
                     let k = choose|k: nat|
-                        #![trigger rfind_k(s, rb, l1, k)]
-                        rfind_k(s, rb, l1, k) is Some && eqv(
+                        #![trigger rfind_m(s, rb, l1, k)]
+                        rfind_m(s, rb, l1, k) is Some && eqv(
                             s,
                             *t,
-                            rfind_k(s, rb, l1, k)->Some_0.0,
+                            rfind_m(s, rb, l1, k)->Some_0.0,
                             n3,
-                        ) && eqv(s, *f1, rfind_k(s, rb, l1, k)->Some_0.1, n3) && eqv_rw(
+                        ) && eqv(s, *f1, rfind_m(s, rb, l1, k)->Some_0.1, n3) && eqv_rw(
                             s,
                             *r1,
-                            rfind_k(s, rb, l1, k)->Some_0.2,
+                            rfind_m(s, rb, l1, k)->Some_0.2,
                             n3,
                         );
+                    lemma_rfind_m_k(s, rb, ub, l1, k, m2);
                     lemma_reads_rw_find(s, rb, ub, l1, k, m2);
                     assert(rec_free_rw(ub));
                     let f = rfind_k(s, rb, l1, k)->Some_0;
@@ -10989,18 +11498,19 @@ proof fn lemma_reads_rw_agree(
                     lemma_reads_rw_agree(s, *r1, f.2, *ru, w.2, n1, m2, n3, g1);
                 } else {
                     let k = choose|k: nat|
-                        #![trigger rfind_k(s, ra, l2, k)]
-                        rfind_k(s, ra, l2, k) is Some && eqv(
+                        #![trigger rfind_m(s, ra, l2, k)]
+                        rfind_m(s, ra, l2, k) is Some && eqv(
                             s,
                             *u,
-                            rfind_k(s, ra, l2, k)->Some_0.0,
+                            rfind_m(s, ra, l2, k)->Some_0.0,
                             n3,
-                        ) && eqv(s, *f2, rfind_k(s, ra, l2, k)->Some_0.1, n3) && eqv_rw(
+                        ) && eqv(s, *f2, rfind_m(s, ra, l2, k)->Some_0.1, n3) && eqv_rw(
                             s,
                             *r2,
-                            rfind_k(s, ra, l2, k)->Some_0.2,
+                            rfind_m(s, ra, l2, k)->Some_0.2,
                             n3,
                         );
+                    lemma_rfind_m_k(s, ra, ua, l2, k, m1);
                     lemma_reads_rw_find(s, ra, ua, l2, k, m1);
                     let f = rfind_k(s, ra, l2, k)->Some_0;
                     let w = rfind_t(ua, l2)->Some_0;
