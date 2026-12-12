@@ -911,6 +911,52 @@ beside `reads` in `plain.rs`.
   this re-choice, never pointwise: the extension of the substitution agrees with `re_b(sg, ps)`
   below the old limit, for some `ps`, and not with `sg`.
 
+#### The re-choice across the parts of a call (frame, and what it does not give)
+
+The question: a call with two parts (a function's arguments, a record's entries) gets `ps1` from
+part 1 against `sg`, and `ps2` from part 2 against `sg2`, where `sg2` agrees with
+`re_b(sg, ps1)` below the limit. The whole call needs `re_b(sg, ps1 ∪ ps2)` to make the whole
+inputs the same types as `sg` does.
+
+What was checked. `differential/rowfuzz` decides, for a ground `sg` in the class, whether W's
+answer factors `sg` exactly, with no re-choice. 20,000 draws on each of 7 seeds in the
+`-agree` class, and 7 more with `-sharedpres` (one presence variable for every entry that has
+one), gave no `UNSOUND`, `INCOMPLETE` or `NONPRINCIPAL`; the full counts are in the PR. So for a
+ground `sg`, `ps = {}` works on all of these, and no counterexample to conclusion 1 turned up.
+The oracle has no arrows and no non-ground `sg`, which is where a re-choice is not empty.
+
+What does not compose. The re-choice of part 1 is known to keep part 1's input types
+(`re_keeps(sg, ps1, t)` for `t` in part 1) and nothing more. Part 2's claim is about
+`full(s1, A2)` under `sg2`, which relates to `re_b(sg, ps1)` applied to the original `A2`; no
+fact says `re_b(sg, ps1)` keeps `A2` as `sg` does. It fails exactly when an atom `p` of `ps1`
+occurs in `A2` where `sg` reads it live. The class is meant to exclude that case through the `af`
+premise (a variable of a dead field whose entries disagree under the witness must occur only in
+dead fields of the two whole inputs), and `sp1` in rowfuzz pins the shape:
+`{k^x: {m^p: Int}, l^p: Int} ~ {k^y: {m^Bool: Int}, l: Int}` with `p = Unit`, `x = y = Bool` is a
+unifier, W refuses it, and the oracle's verdict is `excluded_hco_fsw`: the witness fails the
+`hco`/`FsW` filter (by the code, `FsW`'s `AO` clause, since `p` occurs in the live `l` entry; the
+verdict does not separate the two), so it is outside the class.
+
+So the per-part route needs one more fact per atom, that `p` occurs in the whole inputs only
+where `sg` reads it dead (inside a dead entry, or read `Bool` already). A re-choice of atoms like
+that keeps every type they occur in, and the union over the parts is the union of the atoms.
+That fact is the `af` premise of the whole call; the Coq conclusion does not say it of `ps`. It
+is not proved here and is the thing for the Coq side to state (an extra conjunct of conclusion 1,
+`forall p, In p ps -> p occurs in T1 or T2 only where Sg reads it dead`) or for V3c to derive from
+`af`.
+
+Proved here:
+
+- `typ_avoids(t, ps)`: no variable of `ps` occurs where `apply` reads `t`.
+- `lemma_apply_re_b_avoid`: `apply(re_b(sg, ps ∪ qs), t) == apply(re_b(sg, ps), t)` when `t`
+  avoids `qs`. This is the frame: what a re-choice does to a type depends on the atoms that
+  occur in it.
+- `re_keeps(sg, ps, t)`: `kall(apply(re_b(sg, ps), t), apply(sg, t))`, one input's half of
+  `re_choice`. `lemma_re_keeps_avoid` grows `ps` by atoms `t` avoids.
+- `lemma_re_keeps_parts`: two parts that mention disjoint atoms; each part's re-choice is a
+  re-choice of both.
+- `lemma_re_b_union`: `re_b(re_b(sg, ps), qs) == re_b(sg, ps ∪ qs)`.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
@@ -1416,7 +1462,7 @@ reads both sides.
 | premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), not yet asked by `unify_plain` | threading, with V3c (see "As built, V3b, second part") |
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
 | success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape | V4 |
-| conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim | V3c |
+| conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim. `re_keeps(sg, ps, t)` is one input's half; `lemma_re_keeps_avoid` and `lemma_re_keeps_parts` give the frame of a re-choice (see "The re-choice across the parts of a call"). The parts of a call that share a presence atom are not covered | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
 | conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable | V3 (agreement up to the re-choice) |
 | conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | none | V3 |
