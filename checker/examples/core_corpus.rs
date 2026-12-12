@@ -2608,6 +2608,8 @@ const HANDWRITTEN: &[&str] = &[
     "f = program(u, q) do x = u.l\n a = {...q, k: u}\n b = {...q, k: {l: u}}\n q done\nf",
     "f = program(u, q) do a = {...q, k: {l: 1}}\n b = {...q, k: {l: true}}\n q done\nf({k: {l: 1}}, {k: {l: true}})",
     "f = program(p, q) do x = {...p, a: {n: 1, s: \"a\"}}\n y = {...q, a: {n: \"b\", s: 2}}\n r = if true then p else q done\n t = p.a\n t done\n1",
+    "f = program(u, q) do v0 = {...q, k: q}\n v1 = {...q, k: u}\n v2 = {...u, k: v0}\n v2 done\nf",
+    "f = program(u, q) do v0 = {...q, k: q}\n v1 = {...q, k: u}\n v2 = {...u, k: v0}\n v2 done\nf({k: {k: {}}}, {})",
 ];
 
 /// One program from generator `kind` (taken modulo the four), every choice
