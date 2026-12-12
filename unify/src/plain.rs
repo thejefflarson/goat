@@ -11584,8 +11584,8 @@ pub open spec fn no_rec_rw(r: Rw) -> bool
     }
 }
 
-/// The store half of statement A's fragment: no variable carries `Appendable`, or `Ordered` with a
-/// kind that has a sort (`Kinds::fragment`), no row variable carries a kind a record cannot take
+/// The store half of statement A's fragment: no variable carries `Appendable`
+/// (`Kinds::fragment`), no row variable carries a kind a record cannot take
 /// (`Kinds::fits`), no variable is a receiver, and no binding holds a recursive type.
 pub open spec fn frag_store(s: &Store) -> bool {
     &&& forall|v: u32|
