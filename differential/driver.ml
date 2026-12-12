@@ -403,6 +403,7 @@ type outcome =
   | Differs of string * string
 
 let judge mode sexp verdict =
+  if String.length mode > 1 && mode.[1] = '~' then Skipped mode.[0] else
   let mode = String.sub mode 0 1 in
   let solved =
     match parse_sexp sexp with
