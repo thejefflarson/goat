@@ -464,7 +464,7 @@ The theorem holds for it as for functions, with `eqv_rw` for `eqv` and `unifies_
   with the same label are equal when their fields read the same (`eqv`) and their rests are
   equal, each one level down, as a constructor is; two extensions with different labels are
   equal when one's label is in the other row, behind entries with other labels, and its field
-  and the rows without that entry are equal (`eqv_swap`, with `rfind_k` finding the entry); an
+  and the rows without that entry are equal (`eqv_swap`, with `rfind_m` finding the entry); an
   entry of uncertain presence whose presence reads as absent is dropped, one level per dropped
   entry (the left row's first); any other pair of heads is equal when it is the same row, so an
   unbound row variable equals only itself. `eqv` calls it for two records, one level down.
@@ -686,6 +686,35 @@ The binding of a row variable to such a row is now plain: the six corpus pairs o
 against a `Maybe` front no longer escape, and four type-variable occurs escapes went with them
 (`plain_coverage`: presence 8 to 2, type variable occurs 7 to 3).
 
+#### As built, V2 (the swap case)
+
+An extension against an entry of uncertain presence with another label (`Ext{y} | Empty` against
+`Maybe{x} | r`) is now plain (`unify_swap_maybe`, called from `unify_rows`), as the old code's
+`Extend` arm does it: `surface` finds the extension's label in the other row, past the entry, and
+the flags, the fields and the rows without the entry are unified. What changed in the proofs:
+
+- `surface` takes `maybe_ok` and, when it is set, walks and grows through an entry of uncertain
+  presence whose label is not the one asked for (a `Maybe` with that label still escapes). The
+  `Ext`/`Ext` arm passes `false`, so its proofs are as before; the run reports `rfind_m`, not
+  `rfind_k`, when it passed an entry.
+- `rfind_m` is `rfind_k` passing such entries, and `eqv_swap` finds through `rfind_m`. `lemma_rfind_k_m`
+  says `rfind_m` agrees where `rfind_k` finds, and `lemma_rfind_m_k` says the converse for a row that
+  reads as one with no entry of uncertain presence, which is what `lemma_reads_rw_agree` needs.
+  `rfind_k` stays Ext-only because `lemma_rfind_apply` and `lemma_reads_rw_find` are false past a
+  `Maybe` (`rperm` takes the tail of a row that ends in a `Maybe` as it is).
+- `eqv_rw` has two arms for an extension against an entry of uncertain presence that is still open
+  (the swap, `eqv_swap` on the entry's row). `lemma_eqv_rw_sym` needed nothing (the arm reads the
+  same from either side), `lemma_eqv_rw_mono` and `lemma_eqv_rw_ext` carry the arm, and
+  `lemma_swap_head_l` and `_r` show that a swap found in the other row, passing entries, makes the rows
+  equal, whether the entry at the head of the other row is dropped, open or present.
+- The run is `unclaimed`, as every run that holds an entry of uncertain presence.
+
+What is left, and why. `plain_coverage` counts 2 "row escape, presence" on the equivalence corpus, both
+`Ext{y} | Empty` against `Maybe{x} | Var r` where `r` has row kinds (`Some`, not appendable): `surface`
+returns none on a row variable with kinds. They go with the `af` obligation. The mirrored order
+(an entry of uncertain presence on the left, an extension on the right) is not plain either: it
+escapes, as it did, and no pair in the corpus has that order.
+
 Not done, in the order the next step would take them:
 
 1. A presence variable shared by entries in other rows also makes them absent when it is bound,
@@ -693,13 +722,9 @@ Not done, in the order the next step would take them:
    rest's lack from being undone by a later bind, and `unify_absent` proves the claim for the
    entry it binds, but nothing yet states the claim for the other entries that read the same
    presence variable. That is the part with no statement (V2).
-2. `surface` returning none on a row that is not `Empty` (an entry whose label the other row's
-   front does not have) still escapes. That needs `surface` to walk and grow through `Maybe`
-   entries and `rfind_k` to pass a `Maybe` entry with another label (which adds a swap case to
-   `eqv_rw` and to `eqv_swap`, and so to `lemma_eqv_rw_of_res_eq`, `_sym`, `_mono` and `_ext`).
-   `occurs_row_plain` and `lack_tail` now walk `Maybe` entries (V2a, below); what is left is the
-   swap case (V2b). On the equivalence corpus `plain_coverage` counts 2 "row escape, presence",
-   both of this shape (a closed `Ext` row against a `Maybe` front with another label), down from 8.
+2. `surface` of a row variable that has row kinds still returns none (the fresh field has to take
+   the kinds, which needs the `af` obligation of "P4b design" first); the two "row escape,
+   presence" pairs left in the equivalence corpus are of this shape (see "As built, V2" below).
 3. `req.rs` with `Maybe` read through `apply` (`Maybe(Unit)` as an extension, `Maybe(Bool)` as
    dropped), to bring most-general and refuted back for runs that hold an entry of uncertain
    presence. Until then `unclaimed` is true on every such run. It depends on 1: `apply` can drop
@@ -891,7 +916,7 @@ Everything the proofs rest on beyond the Verus kernel:
 | `copy_row` | `plain.rs` (`external_body`) | `Row::clone` returns a row that reads as the original (`rw_of(r) == rw_of(*t)`), as `copy_ty` does for types |
 | `Outside::within_row_budget`, `Outside::escape_row` | `plain.rs` (trait), `unifier.rs` | `within_row_budget` leaves the store as it was. `escape_row`, which runs `Unifier::unify_row` on the rest of a row pair, leaves the store well formed (`wf`), read as of now, with `limit` no smaller; nothing else is assumed of it, as of `escape` |
 | `Outside::escape_row`, `Outside::escape`: `lacks_kept` | `plain.rs` (trait), `unifier.rs` | a run that starts from a store with `lacks_kept` ends in one: every row variable that is bound and lacks `l` is bound to a row that reads as lacking `l`. The old code keeps it where it binds a row variable: `Unifier::unify_row` calls `Unifier::lack` with the labels `x` lacks on the row before `bind_row` (the labels go to the unbound end of the resolved spine through `Store::ban_labels`, and a `Maybe` entry of such a label is bound absent with its rest checked for the label too, which is why `rl_rd` drops absent entries). `Unifier::lack_resolved` is the code to audit. The contract is an implication, so a store that starts without the invariant voids only the claims that use it |
-| `kept_entry`, `grown_row`, `var_ty`, `var_row` | `plain.rs` (`external_body`) | build a row or type from parts and read as their specs say: `kept_entry` an `Extend` of the label, field, flag and rest it is given (`at` is not read by `rw_of`), `grown_row` the entry `surface` binds a row variable to (the field and flag are the variables `first` and `first + 2`, what follows is the row variable `first + 1`) |
+| `kept_entry`, `kept_maybe`, `grown_row`, `var_ty`, `var_row` | `plain.rs` (`external_body`) | build a row or type from parts and read as their specs say: `kept_entry` an `Extend` of the label, field, flag and rest it is given (`at` is not read by `rw_of`), `kept_maybe` a `Maybe` of those and the presence variable, `grown_row` the entry `surface` binds a row variable to (the field and flag are the variables `first` and `first + 2`, what follows is the row variable `first + 1`) |
 | `func_ty`, `record_ty`, `variant_ty`, `rec_ty`, `var_ty`, `var_row`, `empty_row`, `extend_row`, `maybe_row`, `copy_const` | `inst.rs` (`external_body`) | build a type or row from parts and read as their specs say, as `kept_entry` and `grown_row` do |
 | `Unquantifiable` (`Withheld::is_withheld`) | `infer.rs` | answers `holds(v)` and never changes an answer. What is verified of it: the environment part (`EnvTracker::mentioned`, proved equal to "some symbol's type ends in `v` without quantifying it"). The literal test is `Store::is_literal`, verified against the kinds table. The receiver-record set is `envtrack::receiver_vars`, verified against `Store::self_defs` (via `Store::receivers`, which `Store::wf` keeps covering every definition). What is not: the memo of answers |
 | `copy_row`, `copy_label` | `inst.rs` (`external_body`) | `Row::clone` reads as the original (`rw_of`), `String::clone` has the same characters. They copy the remainder and label an equation of `reheld_ty` keeps |
@@ -952,6 +977,7 @@ it restates; the table below is what the reviewer checks.
 | `apply_rw`, `unifies_rw` (`plain.rs`) | `rsub`, `tsub` (`GoatDefs.v`), `req` (`goat.ott`) | applies `sg` to each field of an `Ext` or `Maybe` entry in place and replaces a row variable by the row `sg` gives it, as `rsub` does. Two rows are made the same when the results are `req`-equal (`kr_all`), so a substitution that equates two records only through `req_swap` counts |
 | `rbound`, `rres`, `rres_k`, `is_rstuck` | `rsub` (`GoatDefs.v`), followed to a fixed point | the end of a chain of row bindings; a chain that never ends is `None`, where `rsub` is total |
 | `eqv_rw`, `eqv_swap`, `rfind_k` (`plain.rs`) | `req_empty`, `req_var`, `req_head`, `req_swap`, `req_sym` (`goat.ott`) | after reading both rows through the row substitution: the same label and equal fields and rests (`req_head`), or the head entry of one is the first entry with its label in the other, behind entries with other labels, and the fields and the rows without it are equal (`req_swap` moves the entries ahead of it past it; either row may be the one whose head is found, which is `req_sym`), or the same row. A sufficient condition for `req`: `req_trans` is not a rule of it, and the unifier never needs it, but the finished-term twin it implies (`lemma_reads_agree`) is `req` (see `teq_req` above). Each entry takes a level, which only changes the depth at which a claim is read, since `sound` is for every depth |
+| `rfind_m`, `lemma_swap_head_l`, `_r` (`plain.rs`) | `req_swap` (`goat.ott`) | `rfind_k` that also passes an entry of uncertain presence with another label; `eqv_swap` finds through it, so `eqv_rw` of an extension against an open entry of uncertain presence is the swap of the extension into the other row. `rfind_k` itself stays Ext-only |
 | `reads_rw` (`plain.rs`) | `tsub`, `rsub` (`GoatDefs.v`) | a row read through the row substitution, entry by entry, an entry of uncertain presence as an extension with its presence read too; a row that is neither reads as itself, so an unbound row variable is rigid. `lemma_factors` now needs `rec_free` of the reading, which excludes a `Maybe`: `req.rs` still reads one as the end of its row (V3) |
 | `leaf_free`, `leaf_free_rw`, `Tgt` (`plain.rs`) | `Ftv_typ`, `Frv_typ` (`GoatDefs.v`) | the target, a type variable or a row variable, shows in no leaf of the type or row |
 | `unifies`, `respects`, `agree` | `tsub`, `teq`, `req`, `kres`, `rkres` | the substitution makes the two types `teq_req` (`kall`), rows up to `req` wherever they sit; it extends the store's bindings up to `req`, and each variable's image is `req`-equal to a type that satisfies its sort (`sorted_by`, which makes the sort clause independent of the order of entries without a proof that `sat` respects `req`), as `kres` and `rkres` say of a substitution. `agree(sg, sg2, lim)` says `sg2` gives every variable below `lim` the image `sg` does and has the same sorts: the extension of a unifier to the ids a call took. No Rocq statement of most-generality for the plain fragment exists to compare with (`GoatCompleteUnify.v` has the Rocq W's) |
