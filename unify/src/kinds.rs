@@ -127,8 +127,7 @@ impl Kinds {
     pub fn allows(self, l: Leaf) -> (r: bool)
         ensures
             r ==> leaf_sat(self.sort(), l),
-            !r && self.fragment() ==> self.rules_out_leaf(l) || (self.only_scalar() && (l is Str
-                || l is Bool || l is Unit)),
+            !r && self.fragment() ==> self.rules_out_leaf(l) || self.ordered_refuses(l),
     {
         let number = matches!(l, Leaf::Int | Leaf::Float);
         (!self.appendable || matches!(l, Leaf::Str)) && (!(self.numeric || self.ordered
@@ -141,7 +140,7 @@ impl Kinds {
         ensures
             r == self.fits(),
             r ==> self.sort() != Sort::Literal,
-            !r && self.fragment() ==> self.rules_out_record() || self.only_scalar(),
+            !r && self.fragment() ==> self.rules_out_record() || self.record_unseen_by_sort(),
     {
         !self.appendable && !self.ordered && !self.literal
     }
@@ -170,6 +169,17 @@ impl Kinds {
         self.eq || self.numeric || self.literal || self.quot
     }
 
+    /// `Ordered` refuses a constructor that is not a number, which its reading as `Any` lets through.
+    pub closed spec fn ordered_refuses(self, l: Leaf) -> bool {
+        self.ordered && (l is Str || l is Bool || l is Unit)
+    }
+
+    /// `fits_record` refuses a record for `Ordered`, or for `Literal` with `Quot`, though the sort
+    /// of the set (`Any`, `Eq`, `Numeric` or `Quot`) lets it through.
+    pub closed spec fn record_unseen_by_sort(self) -> bool {
+        self.ordered || (self.literal && self.quot)
+    }
+
     /// The sort of the set rules out a record, which `Literal` does.
     pub closed spec fn rules_out_record(self) -> bool {
         self.literal && !self.quot
@@ -183,12 +193,12 @@ impl Kinds {
         self.literal && !self.quot
     }
 
-    /// The set is inside statement A's fragment: no `Appendable`, which the sorts leave out, and
-    /// `Ordered` only alone or with `Literal`, since `Ordered` with another kind has the sort of
-    /// the other and `fits_record` and `allows` refuse what the sort lets through.
+    /// The set is inside statement A's fragment: no `Appendable`, which the sorts leave out.
+    /// `Ordered` reads as `Any` and `sort` prefers `Quot` to `Literal`, so a refusal that only
+    /// `Ordered` or `Literal` with `Quot` explains (`allows`, `fits_record`) is named in the
+    /// ensures there and is not a refutation.
     pub closed spec fn fragment(self) -> bool {
-        !self.appendable && (!self.ordered || self.literal || (!self.eq && !self.numeric
-            && !self.quot)) && !(self.literal && self.quot)
+        !self.appendable
     }
 
     /// Whether a record can satisfy every kind in the set, as a spec.
@@ -399,8 +409,40 @@ mod tests {
 
     fn in_fragment(k: Kinds) -> bool {
         !k.appendable
-            && (!k.ordered || k.literal || (!k.eq && !k.numeric && !k.quot))
-            && !(k.literal && k.quot)
+    }
+
+    fn kinds(spec: &str) -> Kinds {
+        spec.chars().fold(Kinds::default(), |k, c| match c {
+            'E' => k.with(Kind::Eq),
+            'N' => k.with(Kind::Numeric),
+            'O' => k.with(Kind::Ordered),
+            'L' => k.with(Kind::Literal),
+            'Q' => k.with(Kind::Quot),
+            _ => unreachable!(),
+        })
+    }
+
+    #[test]
+    fn a_merge_of_fragment_sets_fails_only_when_a_literal_meets_quot() {
+        for a in conflict_free_sets().filter(|k| in_fragment(*k)) {
+            for b in conflict_free_sets().filter(|k| in_fragment(*k)) {
+                let literal_meets_quot =
+                    (a.literal && !a.quot && b.quot) || (b.literal && !b.quot && a.quot);
+                assert_eq!(
+                    a.merge(Some(b)).is_none(),
+                    literal_meets_quot,
+                    "{a:?} {b:?}"
+                );
+            }
+        }
+        for (a, b) in [
+            ("NOL", "NOQ"),
+            ("NOQ", "NOL"),
+            ("NOQ", "OL"),
+            ("OL", "NOLQ"),
+        ] {
+            assert!(kinds(a).merge(Some(kinds(b))).is_none(), "{a} {b}");
+        }
     }
 
     #[test]
@@ -414,18 +456,18 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_in_the_fragment_is_a_refutation_or_a_scalar_kind() {
+    fn a_refusal_in_the_fragment_is_a_refutation_or_one_the_sorts_do_not_carry() {
         for k in conflict_free_sets().filter(|k| in_fragment(*k)) {
             for l in LEAVES {
                 let non_number = matches!(l, Leaf::Str | Leaf::Bool | Leaf::Unit);
                 assert!(
-                    k.allows(l) || k.refutes_leaf(l) || (k.scalar_only() && non_number),
+                    k.allows(l) || k.refutes_leaf(l) || (k.ordered && non_number),
                     "{k:?} {}",
                     l as u8
                 );
             }
             assert!(
-                k.fits_record() || k.refutes_record() || k.scalar_only(),
+                k.fits_record() || k.refutes_record() || k.ordered || (k.literal && k.quot),
                 "{k:?}"
             );
         }

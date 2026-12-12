@@ -1064,14 +1064,22 @@ do not become plain; the refutation shows that no respecting `sg` reaches them.
 
 Not a refutation, a fragment exclusion. `frag_store` and `in_fragment` (spec functions in
 `plain.rs`) define statement A's fragment once: no recursive type in either input or in a bound
-type (`no_rec`), no receiver (`self_defs` empty), no variable with `Appendable`, or with `Ordered`
-next to a kind that has a sort, or with `Literal` and `Quot` together (`Kinds::fragment`), and no
-row variable with row kinds a record cannot take (`Kinds::fits`). Two escapes assert that the
+type (`no_rec`), no receiver (`self_defs` empty), no variable with `Appendable`
+(`Kinds::fragment`), and no row variable with row kinds a record cannot take (`Kinds::fits`).
+The variable half was narrower until V4e. A measurement of the real checker over `core_corpus`
+(59,797 sources) found it builds `Numeric`+`Ordered` (`--3`, 26,773 programs), `Eq`+`Ordered`
+(`1 < 2`, 11,865) and `Numeric`+`Ordered`+`Literal`+`Quot` (`7 / 2`, 2,293) from inputs inside
+it, so it is stated at the sorts, as the calculus reads kinds: `Ordered` has no sort and reads
+as `Any` (P5), and `sort` prefers `Quot` to `Literal`. Two escapes assert that the
 fragment fails there, in the proof body: `is_receiver_head` (`Receivers`, `assert(!frag_store)`)
 and `!kinds_fit` in `unify_rows` (the row kinds name `Appendable`, `Ordered` or `Literal`).
 `Kinds::allows` and `Kinds::fits_record` ensure that inside the fragment a refusal is a
-refutation (`rules_out_leaf`, `rules_out_record`) or a scalar kind, which `refuse_scalar` has
-already taken. `kinds.rs` has a unit test that checks the same over every kind set.
+refutation (`rules_out_leaf`, `rules_out_record`) or one the sorts do not carry: `Ordered` against
+a string, boolean or unit, `Ordered` or `Literal` with `Quot` against a record. Those are not
+refutations: a respecting `sg` can bind the variable to such a type, since `Ordered` reads as
+`Any` and `Quot` is satisfied by a record. `refuse_scalar` has already taken `Ordered` alone and
+`Literal` alone. The final lemma has to say what it does with the rest: this is DECISION NEEDED
+(see "What is left" below). `kinds.rs` has a unit test that checks the same over every kind set.
 
 `plain_coverage` is unchanged, as it must be: no run changes what the unifier accepts, rejects or
 types. Before and after: 3,133 record pairs, 3,132 kept plain; `Receivers` 29, `Rec` 3,
@@ -1085,10 +1093,24 @@ What is left, by cause:
   type). No proof is asked for; the occurs walk's budget (`OCCURS_WORK`, `OCCURS_DEPTH`) is a
   limit the final lemma assumes.
 - `push_kinds`, a kinded variable against a variable whose kinds do not merge (`Kinds::merge`
-  returns `None`): a conflict with `Appendable` is outside the fragment, but `Literal` against
-  `Quot` is not, and a respecting `sg` can give both `Float`. DECISION NEEDED: this escape is not
-  refutable by the sorts, so either the old code's refusal is wrong against the calculus or
-  `UnifierMostGeneral` excludes the pair; the owner's coordinator should say which.
+  returns `None`): a conflict with `Appendable` is outside the fragment, and over fragment sets
+  `merge` fails exactly when a `Literal` set without `Quot` meets a set with `Quot` (a unit test
+  in `kinds.rs` checks it over all pairs). The checker does not refuse these: `add_kind` fails
+  only on `Appendable`, so it joins the sets (`NOL` with `NOQ` gives `NOLQ`, sort `Quot`), and
+  `goat check` accepts `f = program(x) do y = x / 2; 0 + x done; 0 + f(3)`, `(program(a) do a / a
+  done)(3)` and `f = program(a, b) do a / b done; f(1, 2)` as `Number`. The measurement saw
+  `NOL`+`NOQ` 33, `NOQ`+`NOL` 994, `NOQ`+`OL` 149, `OL`+`NOLQ` 83. So the escape is plain's own
+  (`merge` gives up because no sort of `GoatDefs.v` is finer than both), and it is not a checker
+  over-rejection and not refutable: a respecting `sg` gives both `Float`. DECISION NEEDED: the
+  final lemma either takes the join plain (the sort at the bound variable moves from `Literal`
+  to `Quot`, which is not `finer`, so `binds_sorted` and `lemma_good_trans` need a case that
+  uses `sg` agreeing with the bind) or excludes the pair as a fragment hypothesis.
+- `Kinds::allows` and `Kinds::fits_record` refuse what the sorts let through: `Ordered` with `Eq`
+  against a string, boolean or unit (`1 < 2` builds `Eq`+`Ordered`; the variable is then
+  bound to `"a"`), and `Ordered` or `Literal` with `Quot` against a record. These are not
+  refutations, and the calculus without `Ordered` accepts them. DECISION NEEDED: `respects`
+  either also reads `Ordered` (and `Literal` with `Quot` as `Float`), which `GoatDefs.v` does not,
+  or the final lemma excludes the pair from `plain`.
 - `push_kinds`, a kinded variable against `Foreign` or a variant: `Eq` lets both through, so the
   escape is not refutable and the pair must be taken plain or excluded.
 - `check_row`, a row variable whose row kinds do not merge with the kinds, a `Lost` walk, and a
@@ -1098,8 +1120,9 @@ What is left, by cause:
   an entry of uncertain presence for it, which a respecting `sg` can make absent (V3c).
 - The mirrored order with an open row variable (V4b), which must become plain.
 - The final lemma (item 4), which needs the limits as hypotheses and the fragment kept through each
-  plain step: `frag_store` is not preserved by `merge` of two kinds sets (`Ordered` with `Eq`), so
-  the lemma either assumes the checker never builds one or reads the kinds as sorts only.
+  plain step: with the fragment stated at the sorts, `Kinds::merge` of two fragment sets stays in
+  it (the only refusal is `Literal` meeting `Quot`, above), so `frag_store` is kept by the
+  variable half; the row half (`Kinds::fits`) is not measured.
 
 #### Open for V4
 
@@ -1414,7 +1437,7 @@ Everything the proofs rest on beyond the Verus kernel:
 | the rest of `Unifier` | `unifier.rs` | unverified. The checker no longer writes the store except through the `Store` operations above (`DerefMut` is gone), so `wf` cannot be bypassed by a direct field write, but the operations' preconditions are the caller's |
 | the checker above the unifier: `decide_held` and its helpers (including the trial run on the reachable slice), `keep_field_type`, the callers of `decide_absent`, `settle`, `solve_flows`'s collection, `carry`'s selection, and the order of `unify` calls | `infer.rs` | unverified, and tied to Coq W only by the W differential. Which equations are decided absent or unified, which members form a group, which flows exist, which equations a scheme carries and the sequence of calls are what the checker chooses. The Verus theorems state what each verified step does once chosen (`decide_absent`, `reaches`, `solve_values`, `reheld_ty`, `quantify_group`, `close_rec`). "The gap above the unifier (V6)" lists each piece and its Coq counterpart |
 | every `Inferer::unify` and `unify_method` site, and `Unifier::constrain`, `lack` and `unify_method` | `infer.rs`, `unifier.rs` | each call is verified only when `unify_plain` keeps the whole pair; a pair that escapes runs old, unverified code. The sites are listed in "The gap above the unifier (V6)" |
-| the fragment (`in_fragment`) as a hypothesis of statement A | `plain.rs` | nothing proves that the checker's stores stay inside `frag_store` (no `Appendable`, no receiver, row kinds a record takes). `kinds` merges can leave it (`Ordered` with `Eq`). The final lemma takes it as a hypothesis, so a store outside it voids only the claims that use it |
+| the fragment (`in_fragment`) as a hypothesis of statement A | `plain.rs` | nothing proves that the checker's stores stay inside `frag_store` (no `Appendable`, no receiver, row kinds a record takes). `kinds` merges stay inside the variable half (`Kinds::fragment` is `!appendable`), but nothing measures the row half. The final lemma takes it as a hypothesis, so a store outside it voids only the claims that use it |
 | the abstraction map | `store.rs` | restates `typ` and `row` of `goat.ott` by hand (table below); nothing machine-checks it against Rocq |
 
 ## Relation to the Rocq calculus
@@ -1500,7 +1523,7 @@ reads both sides.
 | premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), not yet asked by `unify_plain` | threading, with V3c (see "As built, V3b, second part") |
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
 | success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; an escape is refuted (`r.refuted` on a non-plain run, V4d) or outside `in_fragment` | V4, item 4 |
-| (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable` | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
+| (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
 | conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
 | conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable | V3 (agreement up to the re-choice) |
