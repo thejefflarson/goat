@@ -13189,6 +13189,222 @@ proof fn lemma_full_reads(s: &Store, t: Typ)
     assert(is_full(s, t, u));
 }
 
+/// A chain of bindings from a type below `lim` stays below it: the store binds only variables it
+/// has made, to types over them (`Store::lemma_bound_below`).
+proof fn lemma_res_k_below(s: &Store, t: Typ, k: nat, lim: int)
+    requires
+        s.wf(),
+        s.limit() <= lim,
+        typ_below(t, lim),
+    ensures
+        typ_below(res_k(s, t, k), lim),
+    decreases k,
+{
+    if k > 0 {
+        if let Typ::Var(v) = t {
+            if let Some(u) = bound(s, v) {
+                s.lemma_bound_below(v);
+                lemma_typ_below_mono(u, s.limit(), lim);
+                lemma_res_k_below(s, u, (k - 1) as nat, lim);
+            }
+        }
+    }
+}
+
+proof fn lemma_rres_k_below(s: &Store, r: Rw, k: nat, lim: int)
+    requires
+        s.wf(),
+        s.limit() <= lim,
+        rw_below(r, lim),
+    ensures
+        rw_below(rres_k(s, r, k), lim),
+    decreases k,
+{
+    if k > 0 {
+        if let Rw::Var(v) = r {
+            if let Some(u) = rbound(s, v) {
+                s.lemma_bound_below(v);
+                lemma_rw_below_mono(u, s.limit(), lim);
+                lemma_rres_k_below(s, u, (k - 1) as nat, lim);
+            }
+        }
+    }
+}
+
+proof fn lemma_res_below(s: &Store, t: Typ, lim: int)
+    requires
+        s.wf(),
+        s.limit() <= lim,
+        typ_below(t, lim),
+        res(s, t) is Some,
+    ensures
+        typ_below(res(s, t)->Some_0, lim),
+{
+    lemma_res_k_below(s, t, choose|k: nat| settles(s, t, k), lim);
+}
+
+proof fn lemma_rres_below(s: &Store, r: Rw, lim: int)
+    requires
+        s.wf(),
+        s.limit() <= lim,
+        rw_below(r, lim),
+        rres(s, r) is Some,
+    ensures
+        rw_below(rres(s, r)->Some_0, lim),
+{
+    lemma_rres_k_below(s, r, choose|k: nat| rsettles(s, r, k), lim);
+}
+
+proof fn lemma_reads_below(s: &Store, t: Typ, u: Typ, n: nat, lim: int)
+    requires
+        s.wf(),
+        s.limit() <= lim,
+        typ_below(t, lim),
+        reads(s, t, u, n),
+    ensures
+        typ_below(u, lim),
+    decreases n, 1nat,
+{
+    lemma_res_below(s, t, lim);
+    match res(s, t) {
+        Some(Typ::Func(xs, r)) => {
+            if let Typ::Func(us, ur) = u {
+                lemma_reads_args_below(s, xs, us, (n - 1) as nat, lim);
+                lemma_reads_below(s, *r, *ur, (n - 1) as nat, lim);
+            }
+        },
+        Some(Typ::Record(ra)) => {
+            if let Typ::Record(ua) = u {
+                lemma_reads_rw_below(s, ra, ua, (n - 1) as nat, lim);
+            }
+        },
+        Some(Typ::Variant(ra)) => {
+            if let Typ::Variant(ua) = u {
+                lemma_reads_rw_below(s, ra, ua, (n - 1) as nat, lim);
+            }
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_reads_rw_below(s: &Store, ra: Rw, ua: Rw, n: nat, lim: int)
+    requires
+        s.wf(),
+        s.limit() <= lim,
+        rw_below(ra, lim),
+        reads_rw(s, ra, ua, n),
+    ensures
+        rw_below(ua, lim),
+    decreases n, 2nat,
+{
+    lemma_rres_below(s, ra, lim);
+    match rres(s, ra) {
+        Some(Rw::Ext(_, t, f1, r1)) => {
+            if let Rw::Ext(_, u, f2, r2) = ua {
+                lemma_reads_below(s, *t, *u, (n - 1) as nat, lim);
+                lemma_reads_below(s, *f1, *f2, (n - 1) as nat, lim);
+                lemma_reads_rw_below(s, *r1, *r2, (n - 1) as nat, lim);
+            }
+        },
+        Some(Rw::Maybe(_, p1, t, f1, r1)) => {
+            if let Rw::Maybe(_, p2, u, f2, r2) = ua {
+                lemma_reads_below(s, *p1, *p2, (n - 1) as nat, lim);
+                lemma_reads_below(s, *t, *u, (n - 1) as nat, lim);
+                lemma_reads_below(s, *f1, *f2, (n - 1) as nat, lim);
+                lemma_reads_rw_below(s, *r1, *r2, (n - 1) as nat, lim);
+            }
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_reads_args_below(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat, lim: int)
+    requires
+        s.wf(),
+        s.limit() <= lim,
+        forall|i: int| 0 <= i < xs.len() ==> typ_below(#[trigger] xs[i], lim),
+        reads_args(s, xs, us, n),
+    ensures
+        forall|i: int| 0 <= i < us.len() ==> typ_below(#[trigger] us[i], lim),
+    decreases n, 2nat, xs.len(),
+{
+    if xs.len() > 0 {
+        lemma_reads_below(s, xs[0], us[0], n, lim);
+        assert forall|i: int| 0 <= i < xs.len() - 1 implies typ_below(
+            #[trigger] xs.drop_first()[i],
+            lim,
+        ) by {
+            assert(xs.drop_first()[i] == xs[i + 1]);
+        }
+        lemma_reads_args_below(s, xs.drop_first(), us.drop_first(), n, lim);
+        assert forall|i: int| 0 <= i < us.len() implies typ_below(#[trigger] us[i], lim) by {
+            if i > 0 {
+                assert(us[i] == us.drop_first()[i - 1]);
+            }
+        }
+    }
+}
+
+/// `full` stays below a limit the store's variables are below.
+pub proof fn lemma_full_below(s: &Store, t: Typ, lim: int)
+    requires
+        s.wf(),
+        fin(s),
+        s.limit() <= lim,
+        typ_below(t, lim),
+    ensures
+        typ_below(full(s, t), lim),
+{
+    lemma_full_reads(s, t);
+    lemma_reads_below(s, t, full(s, t), choose|n: nat| reads(s, t, full(s, t), n), lim);
+}
+
+pub proof fn lemma_full_rw_below(s: &Store, r: Rw, lim: int)
+    requires
+        s.wf(),
+        rw_fin(s, r),
+        s.limit() <= lim,
+        rw_below(r, lim),
+    ensures
+        rw_below(full_rw(s, r), lim),
+{
+    let u = choose|u: Rw| is_full_rw(s, r, u);
+    let n = choose|n: nat| reads_rw(s, r, u, n);
+    lemma_full_rw_is(s, r, u, n);
+    lemma_reads_rw_below(s, r, u, n, lim);
+}
+
+/// What the old variables of a call read as after it is below the store's limit, the `lim1` that
+/// `lemma_carries_trans` asks of the next call.
+pub proof fn lemma_full_vars_below(s0: &Store, s1: &Store, lim: int, lim1: int)
+    requires
+        s1.wf(),
+        fin(s1),
+        lim <= s1.limit(),
+        s1.limit() <= lim1,
+    ensures
+        forall|v: u32|
+            #![trigger full(s1, Typ::Var(v))]
+            v < lim && bound(s0, v) is None ==> typ_below(full(s1, Typ::Var(v)), lim1),
+        forall|w: u32|
+            #![trigger full_rw(s1, Rw::Var(w))]
+            w < lim && rbound(s0, w) is None ==> rw_below(full_rw(s1, Rw::Var(w)), lim1),
+{
+    assert forall|v: u32|
+        #![trigger full(s1, Typ::Var(v))]
+        v < lim && bound(s0, v) is None implies typ_below(full(s1, Typ::Var(v)), lim1) by {
+        lemma_full_below(s1, Typ::Var(v), lim1);
+    }
+    assert forall|w: u32|
+        #![trigger full_rw(s1, Rw::Var(w))]
+        w < lim && rbound(s0, w) is None implies rw_below(full_rw(s1, Rw::Var(w)), lim1) by {
+        let t = Typ::Record(Rw::Var(w));
+        lemma_res_of_stuck(s1, t);
+        lemma_row_fin(s1, t);
+        lemma_full_rw_below(s1, Rw::Var(w), lim1);
+    }
+}
+
 /// Every variable `apply` reads in `t` is one the store leaves free.
 pub open spec fn free_t(s: &Store, t: Typ) -> bool
     decreases t, 1nat, 0nat,
@@ -15279,15 +15495,13 @@ pub proof fn lemma_fd_carries_trans(
         extends(s1, s2),
         fd_carries(s0, s1, fs, fs1, lim),
         fd_carries(s1, s2, fs1, fs2, lim1),
-        forall|v: u32|
-            #![trigger full(s1, Typ::Var(v))]
-            v < lim && bound(s0, v) is None ==> typ_below(full(s1, Typ::Var(v)), lim1),
-        forall|w: u32|
-            #![trigger full_rw(s1, Rw::Var(w))]
-            w < lim && rbound(s0, w) is None ==> rw_below(full_rw(s1, Rw::Var(w)), lim1),
+        s1.wf(),
+        lim <= s1.limit(),
+        s1.limit() <= lim1,
     ensures
         fd_carries(s0, s2, fs, fs2, lim),
 {
+    lemma_full_vars_below(s0, s1, lim, lim1);
     assert forall|v: u32|
         #![trigger full(s2, Typ::Var(v))]
         v < lim && bound(s0, v) is None implies fd_var(fs, fs2, v, full(s2, Typ::Var(v))) by {
@@ -15549,15 +15763,13 @@ pub proof fn lemma_carries_trans(
         extends(s1, s2),
         carries(s0, s1, fs, fs1, sg, sg1, lim),
         carries(s1, s2, fs1, fs2, sg1, sg2, lim1),
-        forall|v: u32|
-            #![trigger full(s1, Typ::Var(v))]
-            v < lim && bound(s0, v) is None ==> typ_below(full(s1, Typ::Var(v)), lim1),
-        forall|w: u32|
-            #![trigger full_rw(s1, Rw::Var(w))]
-            w < lim && rbound(s0, w) is None ==> rw_below(full_rw(s1, Rw::Var(w)), lim1),
+        s1.wf(),
+        lim <= s1.limit(),
+        s1.limit() <= lim1,
     ensures
         carries(s0, s2, fs, fs2, sg, sg2, lim),
 {
+    lemma_full_vars_below(s0, s1, lim, lim1);
     lemma_fd_carries_trans(s0, s1, s2, fs, fs1, fs2, lim, lim1);
     assert forall|v: u32|
         #![trigger full(s2, Typ::Var(v))]
