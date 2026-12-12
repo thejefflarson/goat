@@ -28,6 +28,7 @@ use crate::req::{
     lemma_kr_all_refl, lemma_kr_all_sym, lemma_kr_all_trans, lemma_kt_args_at, lemma_rperm_end,
     lemma_rperm_find, lemma_rfind_cols, rcols, rlacks_t, rfind_t, rperm, rtail, cols_rel, lemma_kall_via,
     lemma_kr_all_via, lemma_kt_refl, lemma_kt_sym, lemma_kt_args_all, lemma_rperm_refl, lemma_rperm_sym,
+    erel, lemma_cols_at,
 };
 
 /// What the store binds `v` to now.
@@ -13474,7 +13475,7 @@ pub open spec fn dead_t(sg: Subst, p: u32, d: bool, t: Typ) -> bool
     match t {
         Typ::Var(v) => v == p ==> d,
         Typ::Func(xs, r) => {
-            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] dead_t(sg, p, d, xs[i])
+            &&& forall|i: int| 0 <= i < xs.len() ==> dead_t(sg, p, d, #[trigger] xs[i])
             &&& dead_t(sg, p, d, *r)
         },
         Typ::Record(r) => dead_rw(sg, p, d, r),
@@ -13767,6 +13768,369 @@ proof fn lemma_re_b_union(sg: Subst, ps: Set<u32>, qs: Set<u32>)
         re_b(re_b(sg, ps), qs) == re_b(sg, ps.union(qs)),
 {
     assert(re_b(re_b(sg, ps), qs).ty =~= re_b(sg, ps.union(qs)).ty);
+}
+
+/// Not a function, record, variant or recursive type: a variable or a constant.
+pub open spec fn leaf_t(t: Typ) -> bool {
+    !(t is Func || t is Record || t is Variant || t is Rec)
+}
+
+/// Every method flag of `t` is a leaf (`METHOD`, `PLAIN` or a flag variable). The calculus has no
+/// flags; this is what lets a flag be compared by `==` where `dead_t` keeps a re-chosen atom out.
+pub open spec fn flags_leaf(t: Typ) -> bool
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Func(xs, r) => (forall|i: int| 0 <= i < xs.len() ==> flags_leaf(#[trigger] xs[i]))
+            && flags_leaf(*r),
+        Typ::Record(r) | Typ::Variant(r) => flags_leaf_rw(r),
+        _ => true,
+    }
+}
+
+pub open spec fn flags_leaf_rw(r: Rw) -> bool
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, m, rest) => leaf_t(*m) && flags_leaf(*t) && flags_leaf_rw(*rest),
+        Rw::Maybe(_, _, t, m, rest) => leaf_t(*m) && flags_leaf(*t) && flags_leaf_rw(*rest),
+        _ => true,
+    }
+}
+
+/// `sg1` and `sg2` differ only at the atoms of `qs`, and both read `Bool` wherever `sg` does: what
+/// `re_b(sg, ps ∪ qs)` and `re_b(sg, ps)` are to each other.
+pub open spec fn frame_ok(sg: Subst, sg1: Subst, sg2: Subst, qs: Set<u32>) -> bool {
+    &&& sg1.row == sg2.row
+    &&& forall|v: u32| #![trigger (sg1.ty)(v), (sg2.ty)(v)]
+        !qs.contains(v) ==> (sg1.ty)(v) == (sg2.ty)(v)
+    &&& forall|v: u32| #![trigger (sg.ty)(v)]
+        (sg.ty)(v) == Typ::Bool ==> (sg1.ty)(v) == Typ::Bool && (sg2.ty)(v) == Typ::Bool
+}
+
+/// No atom of `qs` stands where `sg` reads it live in `t`.
+pub open spec fn dead_all(sg: Subst, qs: Set<u32>, t: Typ) -> bool {
+    forall|p: u32| #![trigger qs.contains(p)] qs.contains(p) ==> dead_t(sg, p, false, t)
+}
+
+pub open spec fn dead_all_rw(sg: Subst, qs: Set<u32>, r: Rw) -> bool {
+    forall|p: u32| #![trigger qs.contains(p)] qs.contains(p) ==> dead_rw(sg, p, false, r)
+}
+
+/// A leaf that no atom of `qs` reaches live reads the same under two substitutions that differ
+/// only at `qs`.
+proof fn lemma_leaf_same(sg: Subst, sg1: Subst, sg2: Subst, qs: Set<u32>, t: Typ)
+    requires
+        frame_ok(sg, sg1, sg2, qs),
+        leaf_t(t),
+        dead_all(sg, qs, t),
+    ensures
+        apply(sg1, t) == apply(sg2, t),
+{
+    if let Typ::Var(v) = t {
+        if qs.contains(v) {
+            assert(dead_t(sg, v, false, t));
+        }
+        assert((sg1.ty)(v) == (sg2.ty)(v));
+    }
+}
+
+/// A row related to another stays related when both gain an entry in front whose presences are
+/// the same and whose fields and flags are related unless the presence is `Bool`.
+proof fn lemma_rperm_cons_maybe(
+    eq: spec_fn(Typ, Typ) -> bool,
+    l: Seq<char>,
+    p: Typ,
+    t1: Typ,
+    m1: Typ,
+    r1: Rw,
+    t2: Typ,
+    m2: Typ,
+    r2: Rw,
+)
+    requires
+        rperm(eq, r1, r2),
+        p == Typ::Bool || (eq(t1, t2) && eq(m1, m2)),
+    ensures
+        rperm(
+            eq,
+            Rw::Maybe(l, Box::new(p), Box::new(t1), Box::new(m1), Box::new(r1)),
+            Rw::Maybe(l, Box::new(p), Box::new(t2), Box::new(m2), Box::new(r2)),
+        ),
+{
+    let a = Rw::Maybe(l, Box::new(p), Box::new(t1), Box::new(m1), Box::new(r1));
+    let b = Rw::Maybe(l, Box::new(p), Box::new(t2), Box::new(m2), Box::new(r2));
+    assert(rtail(a) == rtail(r1) && rtail(b) == rtail(r2));
+    assert forall|l2: Seq<char>| #[trigger] cols_rel(eq, rcols(a, l2), rcols(b, l2)) by {
+        assert(cols_rel(eq, rcols(r1, l2), rcols(r2, l2)));
+        if l2 == l {
+            let (c1, c2) = (rcols(r1, l), rcols(r2, l));
+            if !(p == Typ::Bool && c1.len() == 0 && rtail(r1) == Rw::Empty) {
+                let (x, y) = (rcols(a, l), rcols(b, l));
+                assert(x == seq![(p, t1, m1)].add(c1));
+                assert(y == seq![(p, t2, m2)].add(c2));
+                assert forall|i: int| #![trigger x[i], y[i]] 0 <= i < x.len() implies erel(
+                    eq,
+                    x[i],
+                    y[i],
+                ) by {
+                    if i > 0 {
+                        assert(x[i] == c1[i - 1]);
+                        assert(y[i] == c2[i - 1]);
+                        lemma_cols_at(eq, c1, c2, i - 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The same for an extension.
+proof fn lemma_rperm_cons_ext(
+    eq: spec_fn(Typ, Typ) -> bool,
+    l: Seq<char>,
+    t1: Typ,
+    m1: Typ,
+    r1: Rw,
+    t2: Typ,
+    m2: Typ,
+    r2: Rw,
+)
+    requires
+        rperm(eq, r1, r2),
+        eq(t1, t2),
+        eq(m1, m2),
+    ensures
+        rperm(
+            eq,
+            Rw::Ext(l, Box::new(t1), Box::new(m1), Box::new(r1)),
+            Rw::Ext(l, Box::new(t2), Box::new(m2), Box::new(r2)),
+        ),
+{
+    lemma_rperm_find(eq, l, t1, m1, r1, Rw::Ext(l, Box::new(t2), Box::new(m2), Box::new(r2)));
+}
+
+/// The frame at one depth: under two substitutions that differ only at atoms `qs` that occur in
+/// `t` only inside fields `sg` reads absent, `t` reads as types equal to `n` levels. The presences
+/// of `t` are leaves (`ps_a`), so they read the same, and a field they make absent is not compared.
+proof fn lemma_kt_dead(sg: Subst, sg1: Subst, sg2: Subst, qs: Set<u32>, n: nat, t: Typ)
+    requires
+        frame_ok(sg, sg1, sg2, qs),
+        ps_a(sg, t),
+        flags_leaf(t),
+        dead_all(sg, qs, t),
+    ensures
+        kt(n, apply(sg1, t), apply(sg2, t)),
+    decreases t, 1nat, 0nat,
+{
+    reveal_with_fuel(kt, 2);
+    match t {
+        Typ::Func(xs, r) => {
+            if n > 0 {
+                lemma_ps_func(sg, xs, *r);
+                let (a1, a2) = (apply(sg1, t), apply(sg2, t));
+                assert forall|i: int| 0 <= i < xs.len() implies #[trigger] kt(
+                    (n - 1) as nat,
+                    a1->Func_0[i],
+                    a2->Func_0[i],
+                ) by {
+                    assert(flags_leaf(xs[i]));
+                    assert forall|p: u32| qs.contains(p) implies dead_t(sg, p, false, xs[i]) by {
+                        assert(dead_t(sg, p, false, t));
+                    }
+                    lemma_kt_dead(sg, sg1, sg2, qs, (n - 1) as nat, xs[i]);
+                }
+                assert forall|p: u32| qs.contains(p) implies dead_t(sg, p, false, *r) by {
+                    assert(dead_t(sg, p, false, t));
+                }
+                lemma_kt_dead(sg, sg1, sg2, qs, (n - 1) as nat, *r);
+                lemma_kt_args_all((n - 1) as nat, a1->Func_0, a2->Func_0);
+            }
+        },
+        Typ::Record(r) => {
+            if n > 0 {
+                lemma_rperm_dead(sg, sg1, sg2, qs, (n - 1) as nat, r);
+            }
+        },
+        Typ::Variant(r) => {
+            if n > 0 {
+                lemma_rperm_dead(sg, sg1, sg2, qs, (n - 1) as nat, r);
+            }
+        },
+        Typ::Var(v) => {
+            lemma_leaf_same(sg, sg1, sg2, qs, t);
+            lemma_kt_refl(n, apply(sg1, t));
+        },
+        _ => {
+            lemma_kt_refl(n, apply(sg1, t));
+        },
+    }
+}
+
+proof fn lemma_rperm_dead(sg: Subst, sg1: Subst, sg2: Subst, qs: Set<u32>, n: nat, r: Rw)
+    requires
+        frame_ok(sg, sg1, sg2, qs),
+        psr_a(sg, r),
+        flags_leaf_rw(r),
+        dead_all_rw(sg, qs, r),
+    ensures
+        rperm(kt_eq(n), apply_rw(sg1, r), apply_rw(sg2, r)),
+    decreases r, 1nat, 0nat,
+{
+    let eq = kt_eq(n);
+    match r {
+        Rw::Ext(l, t, m, rest) => {
+            assert forall|p: u32| qs.contains(p) implies dead_t(sg, p, false, *t) && dead_t(
+                sg,
+                p,
+                false,
+                *m,
+            ) && dead_rw(sg, p, false, *rest) by {
+                assert(dead_rw(sg, p, false, r));
+            }
+            lemma_kt_dead(sg, sg1, sg2, qs, n, *t);
+            lemma_leaf_same(sg, sg1, sg2, qs, *m);
+            lemma_kt_refl(n, apply(sg1, *m));
+            lemma_rperm_dead(sg, sg1, sg2, qs, n, *rest);
+            lemma_rperm_cons_ext(
+                eq,
+                l,
+                apply(sg1, *t),
+                apply(sg1, *m),
+                apply_rw(sg1, *rest),
+                apply(sg2, *t),
+                apply(sg2, *m),
+                apply_rw(sg2, *rest),
+            );
+        },
+        Rw::Maybe(l, q, t, m, rest) => {
+            let dq = apply(sg, *q) == Typ::Bool;
+            assert forall|p: u32| qs.contains(p) implies dead_t(sg, p, false, *q) && dead_t(
+                sg,
+                p,
+                dq,
+                *t,
+            ) && dead_t(sg, p, false, *m) && dead_rw(sg, p, false, *rest) by {
+                assert(dead_rw(sg, p, false, r));
+            }
+            assert(leaf_t(*q));
+            lemma_leaf_same(sg, sg1, sg2, qs, *q);
+            let pp = apply(sg1, *q);
+            if dq {
+                if let Typ::Var(v) = *q {
+                    assert((sg.ty)(v) == Typ::Bool);
+                }
+                assert(pp == Typ::Bool);
+            } else {
+                lemma_kt_dead(sg, sg1, sg2, qs, n, *t);
+            }
+            lemma_leaf_same(sg, sg1, sg2, qs, *m);
+            lemma_kt_refl(n, apply(sg1, *m));
+            lemma_rperm_dead(sg, sg1, sg2, qs, n, *rest);
+            lemma_rperm_cons_maybe(
+                eq,
+                l,
+                pp,
+                apply(sg1, *t),
+                apply(sg1, *m),
+                apply_rw(sg1, *rest),
+                apply(sg2, *t),
+                apply(sg2, *m),
+                apply_rw(sg2, *rest),
+            );
+        },
+        _ => {
+            assert forall|a: Typ| #[trigger] eq(a, a) by {
+                lemma_kt_refl(n, a);
+            }
+            lemma_rperm_refl(eq, apply_rw(sg1, r));
+        },
+    }
+}
+
+/// The dead-only frame: re-choosing more atoms, each dead-only in `t`, leaves `t` the same type
+/// up to `req`. This is what joins the re-choices of the parts of a call atom by atom, where
+/// `lemma_apply_re_b_avoid` covers only atoms `t` does not mention at all.
+pub proof fn lemma_dead_frame(sg: Subst, ps: Set<u32>, qs: Set<u32>, t: Typ)
+    requires
+        ps_a(sg, t),
+        flags_leaf(t),
+        forall|p: u32| #![trigger qs.contains(p)] qs.contains(p) ==> dead_only(sg, p, t),
+    ensures
+        kall(apply(re_b(sg, ps.union(qs)), t), apply(re_b(sg, ps), t)),
+{
+    let (sg1, sg2) = (re_b(sg, ps.union(qs)), re_b(sg, ps));
+    let live = qs.filter(|p: u32| (sg.ty)(p) != Typ::Bool);
+    assert forall|v: u32| #![trigger (sg1.ty)(v), (sg2.ty)(v)]
+        !live.contains(v) implies (sg1.ty)(v) == (sg2.ty)(v) by {
+        lemma_re_b_at(sg, ps.union(qs), v);
+        lemma_re_b_at(sg, ps, v);
+    }
+    assert forall|v: u32| #![trigger (sg.ty)(v)]
+        (sg.ty)(v) == Typ::Bool implies (sg1.ty)(v) == Typ::Bool && (sg2.ty)(v) == Typ::Bool by {
+        lemma_re_b_at(sg, ps.union(qs), v);
+        lemma_re_b_at(sg, ps, v);
+    }
+    assert forall|p: u32| live.contains(p) implies dead_t(sg, p, false, t) by {
+        assert(dead_only(sg, p, t));
+    }
+    assert forall|n: nat| #[trigger] kt(n, apply(sg1, t), apply(sg2, t)) by {
+        lemma_kt_dead(sg, sg1, sg2, live, n, t);
+    }
+}
+
+/// A re-choice that keeps `t` keeps it when it grows by atoms that are dead-only in `t`.
+pub proof fn lemma_re_keeps_dead(sg: Subst, ps: Set<u32>, qs: Set<u32>, t: Typ)
+    requires
+        re_keeps(sg, ps, t),
+        ps_a(sg, t),
+        flags_leaf(t),
+        forall|p: u32| #![trigger qs.contains(p)] qs.contains(p) ==> dead_only(sg, p, t),
+    ensures
+        re_keeps(sg, ps.union(qs), t),
+{
+    lemma_dead_frame(sg, ps, qs, t);
+    lemma_kall_trans(apply(re_b(sg, ps.union(qs)), t), apply(re_b(sg, ps), t), apply(sg, t));
+}
+
+/// The re-choices of two parts of a call, each dead-only in the other part: their union keeps
+/// both parts. Unlike `lemma_re_keeps_parts`, an atom may occur in both parts.
+pub proof fn lemma_re_keeps_parts_dead(
+    sg: Subst,
+    ps1: Set<u32>,
+    ps2: Set<u32>,
+    t1: Typ,
+    t2: Typ,
+)
+    requires
+        re_keeps(sg, ps1, t1),
+        re_keeps(sg, ps2, t2),
+        ps_a(sg, t1),
+        ps_a(sg, t2),
+        flags_leaf(t1),
+        flags_leaf(t2),
+        forall|p: u32| #![trigger ps2.contains(p)] ps2.contains(p) ==> dead_only(sg, p, t1),
+        forall|p: u32| #![trigger ps1.contains(p)] ps1.contains(p) ==> dead_only(sg, p, t2),
+    ensures
+        re_keeps(sg, ps1.union(ps2), t1),
+        re_keeps(sg, ps1.union(ps2), t2),
+{
+    lemma_re_keeps_dead(sg, ps1, ps2, t1);
+    lemma_re_keeps_dead(sg, ps2, ps1, t2);
+    assert(ps2.union(ps1) =~= ps1.union(ps2));
+}
+
+/// A re-choice made against `re_b(sg, ps1)`, after one made against `sg`, is the re-choice of the
+/// union against `sg`.
+pub proof fn lemma_re_keeps_seq(sg: Subst, ps1: Set<u32>, ps2: Set<u32>, t: Typ)
+    requires
+        re_keeps(sg, ps1, t),
+        re_keeps(re_b(sg, ps1), ps2, t),
+    ensures
+        re_keeps(sg, ps1.union(ps2), t),
+{
+    lemma_re_b_union(sg, ps1, ps2);
+    lemma_kall_trans(apply(re_b(sg, ps1.union(ps2)), t), apply(re_b(sg, ps1), t), apply(sg, t));
 }
 
 /// The type has no recursive type and no entry of uncertain presence in it.
