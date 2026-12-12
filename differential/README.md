@@ -45,16 +45,19 @@ record that lacks the label, which has none), and the driver fails if fewer than
 
 ## The row fuzzer
 
-`rowfuzz/` checks the extracted row unifier (`unify_tD`/`unify_rD`) on small
-random inputs against an oracle that decides by brute force whether a ground
-unifier exists (plan stage 7.8cf). `instr.py` writes an instrumented copy of the
-extracted `goat_infer.ml`, and three mutants that each undo one past fix (stages
-7.8cc, 7.8cd, 7.8ce). `run.sh` builds `fuzz.ml` against each and checks that:
+`rowfuzz/` tests `UnifierMostGeneral` (`proofs/GoatUnifySpec.v`) of the extracted row
+unifier (`unify_tD`/`unify_rD`) at the top level, on small random inputs, against an
+oracle that decides by brute force whether a ground unifier in the admissibility class
+exists (plan stage 7.8cf). `instr.py` writes an instrumented copy of the extracted
+`goat_infer.ml`, and three mutants that each undo one past fix (stages 7.8cc, 7.8cd,
+7.8ce). `run.sh` builds `fuzz.ml` against each and checks that:
 
-- W unifies the four pinned examples of those fixes;
+- W unifies the pinned examples of those fixes, and refuses the one (`ic1`) that the
+  admissibility class excludes;
 - each mutant is reported `INCOMPLETE` on its own example, so the oracle cannot
   go blind unnoticed;
-- 20,000 random inputs, under the full `ld` premise, give no `UNSOUND`,
+- seven seeds of 20,000 random inputs, under the full `ld` premise and `RowsAgree`
+  (`-agree`: `hco` without its scalar-clash disjunct), give no `UNSOUND`,
   `INCOMPLETE` or `NONPRINCIPAL`.
 
 A clean run is evidence only up to the oracle's universe: closed rows with at
