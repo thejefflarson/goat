@@ -675,6 +675,17 @@ is bound. Two things close that gap, both proved.
   row reads as `Empty` and the call is plain and clean, both read as closed afterwards. The claim
   is structural, not an `eqv` one, so it does not depend on the assumed pairs.
 
+Row variables bound to rows with entries of uncertain presence (V2a). `reads_rw` reads a `Maybe`
+entry as an `Ext`, presence variable included, so `occ_free_rw` sees an occurrence behind the entry
+(a cycle through the rest of the row would otherwise pass the check, since the old `reads_rw` read
+a `Maybe` as itself). `lemma_reads_rw_mono`, `_bind`, `lemma_fin_rw` and `lemma_occ_free_rw_maybe`
+carry the new case; `lemma_factors` and `lemma_factors_rw` gain `rec_free`, since `rperm` takes the
+tail of a row that ends in a `Maybe` as is. `occurs_row_plain` and `lack_tail` walk the entry
+(`lack_tail` still answers `Hit` for a label the variable lacks, which the old code binds absent).
+The binding of a row variable to such a row is now plain: the six corpus pairs of a row variable
+against a `Maybe` front no longer escape, and four type-variable occurs escapes went with them
+(`plain_coverage`: presence 8 to 2, type variable occurs 7 to 3).
+
 Not done, in the order the next step would take them:
 
 1. A presence variable shared by entries in other rows also makes them absent when it is bound,
@@ -684,9 +695,11 @@ Not done, in the order the next step would take them:
    presence variable. That is the part with no statement (V2).
 2. `surface` returning none on a row that is not `Empty` (an entry whose label the other row's
    front does not have) still escapes. That needs `surface` to walk and grow through `Maybe`
-   entries, `rfind_k` to pass a `Maybe` entry with another label (which adds a swap case to
-   `eqv_rw` and to `eqv_swap`, and so to `lemma_eqv_rw_of_res_eq`, `_sym`, `_mono` and `_ext`), and
-   `occurs_row_plain` and `lack_tail` to walk `Maybe` entries instead of answering "hit".
+   entries and `rfind_k` to pass a `Maybe` entry with another label (which adds a swap case to
+   `eqv_rw` and to `eqv_swap`, and so to `lemma_eqv_rw_of_res_eq`, `_sym`, `_mono` and `_ext`).
+   `occurs_row_plain` and `lack_tail` now walk `Maybe` entries (V2a, below); what is left is the
+   swap case (V2b). On the equivalence corpus `plain_coverage` counts 2 "row escape, presence",
+   both of this shape (a closed `Ext` row against a `Maybe` front with another label), down from 8.
 3. `req.rs` with `Maybe` read through `apply` (`Maybe(Unit)` as an extension, `Maybe(Bool)` as
    dropped), to bring most-general and refuted back for runs that hold an entry of uncertain
    presence. Until then `unclaimed` is true on every such run. It depends on 1: `apply` can drop
@@ -939,12 +952,12 @@ it restates; the table below is what the reviewer checks.
 | `apply_rw`, `unifies_rw` (`plain.rs`) | `rsub`, `tsub` (`GoatDefs.v`), `req` (`goat.ott`) | applies `sg` to each field of an `Ext` or `Maybe` entry in place and replaces a row variable by the row `sg` gives it, as `rsub` does. Two rows are made the same when the results are `req`-equal (`kr_all`), so a substitution that equates two records only through `req_swap` counts |
 | `rbound`, `rres`, `rres_k`, `is_rstuck` | `rsub` (`GoatDefs.v`), followed to a fixed point | the end of a chain of row bindings; a chain that never ends is `None`, where `rsub` is total |
 | `eqv_rw`, `eqv_swap`, `rfind_k` (`plain.rs`) | `req_empty`, `req_var`, `req_head`, `req_swap`, `req_sym` (`goat.ott`) | after reading both rows through the row substitution: the same label and equal fields and rests (`req_head`), or the head entry of one is the first entry with its label in the other, behind entries with other labels, and the fields and the rows without it are equal (`req_swap` moves the entries ahead of it past it; either row may be the one whose head is found, which is `req_sym`), or the same row. A sufficient condition for `req`: `req_trans` is not a rule of it, and the unifier never needs it, but the finished-term twin it implies (`lemma_reads_agree`) is `req` (see `teq_req` above). Each entry takes a level, which only changes the depth at which a claim is read, since `sound` is for every depth |
-| `reads_rw` (`plain.rs`) | `tsub`, `rsub` (`GoatDefs.v`) | a row read through the row substitution, entry by entry; a row that is not an extension reads as itself, so an unbound row variable is rigid |
+| `reads_rw` (`plain.rs`) | `tsub`, `rsub` (`GoatDefs.v`) | a row read through the row substitution, entry by entry, an entry of uncertain presence as an extension with its presence read too; a row that is neither reads as itself, so an unbound row variable is rigid. `lemma_factors` now needs `rec_free` of the reading, which excludes a `Maybe`: `req.rs` still reads one as the end of its row (V3) |
 | `leaf_free`, `leaf_free_rw`, `Tgt` (`plain.rs`) | `Ftv_typ`, `Frv_typ` (`GoatDefs.v`) | the target, a type variable or a row variable, shows in no leaf of the type or row |
 | `unifies`, `respects`, `agree` | `tsub`, `teq`, `req`, `kres`, `rkres` | the substitution makes the two types `teq_req` (`kall`), rows up to `req` wherever they sit; it extends the store's bindings up to `req`, and each variable's image is `req`-equal to a type that satisfies its sort (`sorted_by`, which makes the sort clause independent of the order of entries without a proof that `sat` respects `req`), as `kres` and `rkres` say of a substitution. `agree(sg, sg2, lim)` says `sg2` gives every variable below `lim` the image `sg` does and has the same sorts: the extension of a unifier to the ids a call took. No Rocq statement of most-generality for the plain fragment exists to compare with (`GoatCompleteUnify.v` has the Rocq W's) |
 | `rwf` (`plain.rs`) | the kinding of rows (`rlacks` on the rest of each entry, `GoatDefs.v`) | a row has no entry that shares a label with a later entry, and none is followed by a row variable that does not lack its label. A substitution that `respects` a store gives every row variable such a row. Without it the most-general claim fails for a call that grows a row (`surface`) with a substitution that gives the grown variable an image with two entries of the label |
 | `fin`, `has_reading`, `occ_free`, `occ_free_rw`, `grows`, `bnd_ok`, `rebinds`, `rrebinds` | `Ftv_typ`, `Frv_typ` and `tsub`, `rsub` terminating | every type reads as a finite type; no finite reading of a type or row ends in the target; the store differs in one bound variable, of either kind |
-| `occurs_plain`, `occurs_row_plain` (code) | `Ftv_typ`, `Frv_typ` (occurs check) | the verified plain occurs check, through functions, the fields and tail of records, and both substitutions; `false` implies `occ_free` or `occ_free_rw` |
+| `occurs_plain`, `occurs_row_plain` (code) | `Ftv_typ`, `Frv_typ` (occurs check) | the verified plain occurs check, through functions, the fields (and presence variables) and tail of records, and both substitutions; `false` implies `occ_free` or `occ_free_rw` |
 | `row_head`, `RHead` (code) | `rsub` | follows the row substitution from a row to an extension, `Empty` or an unbound row variable; the row twin of `head` |
 | `Typ`, `Rw` (`store.rs`) | `typ`, `row` (`Goat_ott.v`) | a function keeps its arguments together (Rocq curries); `Variant` has no Rocq constructor (Rocq models tags with `typ_Grp`), and the checker's row unification treats it as a record, so the proofs do too; an `Ext` entry carries its method flag, which `row_Ext` does not (ADR 0034); a `mu` binder is a named variable (Rocq uses `typ_Bvar`); `Float`, `Bool`, `Unit`, `String` are `typ_Float`, `typ_Bool`, `typ_Unit`, `typ_String` |
 | `typ_of`, `args_of`, `rw_of` | `typ_Var`, `typ_Arrow`, `typ_Record`, `typ_Mu`, `row_Empty`, `row_Var`, `row_Ext`, `row_Maybe` | an `Extend` entry's method flag is kept after the field, where `row_Ext` has none (ADR 0034), and a `Maybe` entry's flag is erased; a `Maybe` entry's presence variable becomes `row_Maybe`'s first type, as a `typ_Var`; `Origin` is dropped |

@@ -3513,6 +3513,12 @@ proof fn lemma_reads_rw_mono(s: &Store, ra: Rw, ua: Rw, n: nat, m: nat)
         lemma_reads_mono(s, *f1, *f2, (n - 1) as nat, (m - 1) as nat);
         lemma_reads_rw_mono(s, *r1, *r2, (n - 1) as nat, (m - 1) as nat);
     }
+    if let (Some(Rw::Maybe(l1, p1, t, f1, r1)), Rw::Maybe(l2, p2, u, f2, r2)) = (rres(s, ra), ua) {
+        lemma_reads_mono(s, *p1, *p2, (n - 1) as nat, (m - 1) as nat);
+        lemma_reads_mono(s, *t, *u, (n - 1) as nat, (m - 1) as nat);
+        lemma_reads_mono(s, *f1, *f2, (n - 1) as nat, (m - 1) as nat);
+        lemma_reads_rw_mono(s, *r1, *r2, (n - 1) as nat, (m - 1) as nat);
+    }
 }
 
 /// Two rows that read to the same head read the same.
@@ -3656,6 +3662,12 @@ proof fn lemma_reads_rw_bind(s: &Store, s2: &Store, g: Tgt, ra: Rw, ua: Rw, n: n
     }
     lemma_rres_of_stuck(s2, h);
     if let (Rw::Ext(l1, t, f1, r1), Rw::Ext(l2, u, f2, r2)) = (h, ua) {
+        lemma_reads_bind(s, s2, g, *t, *u, (n - 1) as nat);
+        lemma_reads_bind(s, s2, g, *f1, *f2, (n - 1) as nat);
+        lemma_reads_rw_bind(s, s2, g, *r1, *r2, (n - 1) as nat);
+    }
+    if let (Rw::Maybe(l1, p1, t, f1, r1), Rw::Maybe(l2, p2, u, f2, r2)) = (h, ua) {
+        lemma_reads_bind(s, s2, g, *p1, *p2, (n - 1) as nat);
         lemma_reads_bind(s, s2, g, *t, *u, (n - 1) as nat);
         lemma_reads_bind(s, s2, g, *f1, *f2, (n - 1) as nat);
         lemma_reads_rw_bind(s, s2, g, *r1, *r2, (n - 1) as nat);
@@ -3883,6 +3895,36 @@ proof fn lemma_fin_rw(s: &Store, s2: &Store, g: Tgt, tt: Typ, rr: Rw, ra: Rw, ua
             lemma_reads_mono(s2, *f1, vf, mf, m);
             lemma_reads_rw_mono(s2, *r1, v2, m2, m);
             let va = Rw::Ext(l1, Box::new(v1), Box::new(vf), Box::new(v2));
+            assert(reads_rw(s2, ra, va, m + 1));
+        } else if let (Rw::Maybe(l1, p1, t, f1, r1), Rw::Maybe(l2, p2, u, f2, r2)) = (h, ua) {
+            lemma_fin_reads(s, s2, g, tt, rr, *p1, *p2, (n - 1) as nat);
+            lemma_fin_reads(s, s2, g, tt, rr, *t, *u, (n - 1) as nat);
+            lemma_fin_reads(s, s2, g, tt, rr, *f1, *f2, (n - 1) as nat);
+            lemma_fin_rw(s, s2, g, tt, rr, *r1, *r2, (n - 1) as nat);
+            let (mp, vp) = choose|m: nat, v: Typ| reads(s2, *p1, v, m);
+            let (m1, v1) = choose|m: nat, v: Typ| reads(s2, *t, v, m);
+            let (mf, vf) = choose|m: nat, v: Typ| reads(s2, *f1, v, m);
+            let (m2, v2) = choose|m: nat, v: Rw| reads_rw(s2, *r1, v, m);
+            let m = if mp > m1 && mp > mf && mp > m2 {
+                mp
+            } else if m1 > mf && m1 > m2 {
+                m1
+            } else if mf > m2 {
+                mf
+            } else {
+                m2
+            };
+            lemma_reads_mono(s2, *p1, vp, mp, m);
+            lemma_reads_mono(s2, *t, v1, m1, m);
+            lemma_reads_mono(s2, *f1, vf, mf, m);
+            lemma_reads_rw_mono(s2, *r1, v2, m2, m);
+            let va = Rw::Maybe(
+                l1,
+                Box::new(vp),
+                Box::new(v1),
+                Box::new(vf),
+                Box::new(v2),
+            );
             assert(reads_rw(s2, ra, va, m + 1));
         } else {
             assert(reads_rw(s2, ra, h, 0nat));
@@ -4159,6 +4201,40 @@ proof fn lemma_occ_free_rw_ext(s: &Store, g: Tgt, l: Seq<char>, t: Typ, f: Typ, 
     }
 }
 
+proof fn lemma_occ_free_rw_maybe(
+    s: &Store,
+    g: Tgt,
+    l: Seq<char>,
+    p: Typ,
+    t: Typ,
+    f: Typ,
+    rest: Rw,
+)
+    requires
+        occ_free(s, g, p),
+        occ_free(s, g, t),
+        occ_free(s, g, f),
+        occ_free_rw(s, g, rest),
+    ensures
+        occ_free_rw(
+            s,
+            g,
+            Rw::Maybe(l, Box::new(p), Box::new(t), Box::new(f), Box::new(rest)),
+        ),
+{
+    let r = Rw::Maybe(l, Box::new(p), Box::new(t), Box::new(f), Box::new(rest));
+    lemma_rres_of_stuck(s, r);
+    assert forall|u: Rw, n: nat| #[trigger] reads_rw(s, r, u, n) implies leaf_free_rw(u, g) by {
+        reveal_with_fuel(reads_rw, 2);
+        if let Rw::Maybe(l2, pu, tu, fu, ru) = u {
+            assert(reads(s, p, *pu, (n - 1) as nat));
+            assert(reads(s, t, *tu, (n - 1) as nat));
+            assert(reads(s, f, *fu, (n - 1) as nat));
+            assert(reads_rw(s, rest, *ru, (n - 1) as nat));
+        }
+    }
+}
+
 /// Whether the type variable `x`, or the row variable `x` when `row_t`, shows in the type `t`,
 /// as the plain fragment reads it: followed through both substitutions, through functions and
 /// records. The answer is `true` too when `t` leaves the fragment or is bigger than the
@@ -4275,7 +4351,8 @@ fn occurs_plain(s: &Store, x: TypeVar, row_t: bool, t: &Ty, depth: u32, work: &m
 }
 
 /// The same for a row: its fields and its tail, which is followed through the row
-/// substitution. An entry of uncertain presence gives `true`.
+/// substitution. An entry of uncertain presence is walked like an extension, its presence variable
+/// included.
 fn occurs_row_plain(
     s: &Store,
     x: TypeVar,
@@ -4378,14 +4455,58 @@ fn occurs_row_plain(
                 }
                 cur = next;
             },
-            Row::Maybe { .. } => return true,
+            Row::Maybe { label: _label, pres, field, method, rest } => {
+                if *work == 0 {
+                    return true;
+                }
+                *work -= 1;
+                let pt = Ty::Var(*pres);
+                if occurs_plain(s, x, row_t, &pt, depth - 1, work) {
+                    return true;
+                }
+                let f: &Ty = field;
+                if occurs_plain(s, x, row_t, f, depth - 1, work) {
+                    return true;
+                }
+                let fl: &Ty = method;
+                if occurs_plain(s, x, row_t, fl, depth - 1, work) {
+                    return true;
+                }
+                let next: &Row = rest;
+                proof {
+                    assert(rw_of(*cur) == Rw::Maybe(
+                        _label@,
+                        Box::new(typ_of(pt)),
+                        Box::new(typ_of(**field)),
+                        Box::new(typ_of(**method)),
+                        Box::new(rw_of(*next)),
+                    ));
+                    reveal_with_fuel(leaf_free_rw, 2);
+                    assert(leaf_free_rw(rw_of(*cur), tgt(x, row_t)) ==> leaf_free_rw(
+                        rw_of(*next),
+                        tgt(x, row_t),
+                    ));
+                    if occ_free_rw(s, tgt(x, row_t), rw_of(*next)) {
+                        lemma_occ_free_rw_maybe(
+                            s,
+                            tgt(x, row_t),
+                            _label@,
+                            typ_of(pt),
+                            typ_of(*f),
+                            typ_of(*fl),
+                            rw_of(*next),
+                        );
+                    }
+                }
+                cur = next;
+            },
         }
     }
 }
 
 /// Where the labels a row variable lacks end up when it is bound to a row.
 pub enum Lack {
-    /// A label the variable lacks, or an entry of uncertain presence, shows on the row's spine,
+    /// A label the variable lacks shows on the row's spine,
     /// or the walk spent its budget: the rest of the unifier sees to the pair.
     Hit,
     /// The row ends in `Empty`.
@@ -4561,7 +4682,46 @@ fn lack_tail(s: &Store, x: &TypeVar, row: &Row, depth: u32, work: &mut u32) -> (
                 }
                 cur = next;
             },
-            Row::Maybe { .. } => return Lack::Hit,
+            Row::Maybe { label, pres: _pres, field: _field, method: _method, rest } => {
+                if *work == 0 || s.lacks_has(x, label) {
+                    return Lack::Hit;
+                }
+                *work -= 1;
+                let next: &Row = rest;
+                proof {
+                    assert(rw_of(*cur) == Rw::Maybe(
+                        label@,
+                        Box::new(Typ::Var(*_pres)),
+                        Box::new(typ_of(**_field)),
+                        Box::new(typ_of(**_method)),
+                        Box::new(rw_of(*next)),
+                    ));
+                    assert forall|s2: Store, l: Seq<char>|
+                        s.lacks_at(*x, u32::MAX, l) && extends(s, &s2) && lacks_grow(s, &s2)
+                            && rl_ex(&s2, rw_of(*next), l) implies #[trigger] rl_ex(
+                        &s2,
+                        rw_of(*row),
+                        l,
+                    ) by {
+                        let m = choose|m: nat| rl_rd(&s2, rw_of(*next), l, m);
+                        assert(label@ != l);
+                        assert(rl_rd(&s2, rw_of(*cur), l, m));
+                    }
+                    assert forall|u: u32|
+                        tail_goal(s, rw_of(*next), u) implies tail_goal(s, rw_of(*cur), u) by {
+                        assert forall|sg: Subst, l: Seq<char>|
+                            #![trigger rl(s, apply_rw(sg, rw_of(*cur)), l)]
+                            respects(sg, s) && rl(s, apply_rw(sg, rw_of(*cur)), l) implies rl(
+                            s,
+                            (sg.row)(u),
+                            l,
+                        ) by {
+                            assert(rl(s, apply_rw(sg, rw_of(*next)), l));
+                        }
+                    }
+                }
+                cur = next;
+            },
         }
     }
 }
@@ -9152,7 +9312,8 @@ fn bind_record<O: Outside>(
     Run { clean: true, plain: true, refuted: false, unclaimed: false }
 }
 
-#[verifier::rlimit(100)]
+#[verifier::rlimit(400)]
+#[verifier::spinoff_prover]
 pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel: u32) -> (r: Run)
     requires
         old(s).wf(),
@@ -10038,6 +10199,17 @@ pub open spec fn reads_rw(s: &Store, ra: Rw, ua: Rw, n: nat) -> bool
             },
             _ => false,
         },
+        Some(Rw::Maybe(l1, p1, t, f1, r1)) => match ua {
+            Rw::Maybe(l2, p2, u, f2, r2) => {
+                n > 0 && l1 == l2 && reads(s, *p1, *p2, (n - 1) as nat) && reads(
+                    s,
+                    *t,
+                    *u,
+                    (n - 1) as nat,
+                ) && reads(s, *f1, *f2, (n - 1) as nat) && reads_rw(s, *r1, *r2, (n - 1) as nat)
+            },
+            _ => false,
+        },
         Some(h) => ua == h,
         None => false,
     }
@@ -10866,6 +11038,7 @@ pub proof fn lemma_factors(sg: Subst, s: &Store, t: Typ, u: Typ, n: nat)
     requires
         respects(sg, s),
         reads(s, t, u, n),
+        rec_free(u),
     ensures
         kall(apply(sg, t), apply(sg, u)),
     decreases n, 1nat,
@@ -10900,6 +11073,7 @@ proof fn lemma_factors_rw(sg: Subst, s: &Store, ra: Rw, ua: Rw, n: nat)
     requires
         respects(sg, s),
         reads_rw(s, ra, ua, n),
+        rec_free_rw(ua),
     ensures
         kr_all(apply_rw(sg, ra), apply_rw(sg, ua)),
     decreases n, 2nat,
