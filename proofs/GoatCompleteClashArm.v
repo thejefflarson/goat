@@ -22,6 +22,7 @@
 Require Import Metalib.Metatheory.
 Require Import Stdlib.micromega.Lia.
 Require Import Goat.Goat_ott.
+Require Import Goat.GoatUnifySpec.
 Require Import Goat.GoatRows.
 Require Import Goat.GoatRowNf.
 Require Import Goat.GoatDefs.

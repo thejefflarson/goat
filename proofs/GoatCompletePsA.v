@@ -21,20 +21,7 @@ Require Import Goat.GoatConv.
 Require Import Goat.GoatInfer.
 Require Import Goat.GoatCompleteBind.
 Require Import Goat.GoatCompleteRfRows.
-
-Fixpoint psA (S : sub) (T : typ) {struct T} : Prop :=
-  match T with
-  | typ_Arrow A B => psA S A /\ psA S B
-  | typ_Record R => psAr S R
-  | typ_Grp _ A => psA S A
-  | _ => True
-  end
-with psAr (S : sub) (R : row) {struct R} : Prop :=
-  match R with
-  | row_Ext _ T R' => psA S T /\ psAr S R'
-  | row_Maybe _ P T R' => (apT S P = typ_Unit \/ apT S P = typ_Bool) /\ psA S T /\ psAr S R'
-  | _ => True
-  end.
+Require Import Goat.GoatUnifySpec.
 
 Lemma ps_psA : forall S,
   (forall T, ps S T -> psA S T) /\ (forall R, psr S R -> psAr S R).

@@ -19,31 +19,11 @@ Require Import Goat.GoatInferUnify.
 Require Import Goat.GoatCompleteSorts.
 Require Import Goat.GoatCompleteBind.
 Require Import Goat.GoatCompleteRfRows.
+Require Import Goat.GoatUnifySpec.
 Require Import Stdlib.Arith.Arith.
 Require Import Stdlib.micromega.Lia.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
-
-(* The row kinds keep their lacks sets and their sorts are [Any] or [Eq]: a row
-   variable's sort is pushed onto the presence variables of the rows it is bound to,
-   and a presence variable's image [Unit] satisfies exactly these two sorts.  This is
-   the Numeric presence hypothesis, on the rows: a row of sort [Numeric] or [Literal]
-   is not in the fragment. *)
-Definition DrowA (D : denv) : Prop :=
-  forall r, rk_sort (drk D r) = k_Any \/ rk_sort (drk D r) = k_Eq.
-
-(* The sorts whose variables [NNA] keeps off records. *)
-
-(* A type variable of sort [Numeric] or [Quot] is not sent to a record.  A record is
-   [Numeric] or [Quot] only through its fields, and the presence variables of its
-   entries would be pushed to that sort by [bind_prop], where [Unit] does not satisfy
-   it.  Record division, which [/] allows on records, is outside the fragment: a
-   [Quot] atom is never sent to a record. *)
-Definition NNA (D : denv) (S : sub) : Prop :=
-  forall y, NQ (D y) -> forall R, sT S y <> typ_Record R.
-
-(* What the sorts of the environment ask of a substitution, beyond [KR]. *)
-Definition DsrtA (D : denv) (S : sub) : Prop := DrowA D /\ NNA D S.
 
 Lemma DrowA_rupd : forall D a K, DrowA D -> (rk_sort K = k_Any \/ rk_sort K = k_Eq) -> DrowA (rupd D a K).
 Proof.

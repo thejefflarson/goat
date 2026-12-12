@@ -35,6 +35,7 @@ Require Import Goat.GoatCompleteBindRow.
 Require Import Goat.GoatCompleteOcc.
 Require Import Goat.GoatCompleteRf.
 Require Import Goat.GoatCompleteRfRows.
+Require Import Goat.GoatUnifySpec.
 Require Import Goat.GoatCompleteSortsA.
 Require Import Goat.GoatCompletePsA.
 Require Import Goat.GoatCompletePsAUnify.
@@ -147,9 +148,6 @@ Proof. intros [C|(p & C & _)]; discriminate C. Qed.
 End Inv.
 
 (* ---- the re-choice ---- *)
-
-Definition reB (Sg : sub) (ps : list atom) : sub :=
-  Sub (fun x => if in_dec Atom.eq_dec x ps then typ_Bool else sT Sg x) (sR Sg).
 
 Lemma reB_in : forall Sg ps x, In x ps -> sT (reB Sg ps) x = typ_Bool.
 Proof. intros Sg ps x H. cbn [reB sT]. destruct (in_dec Atom.eq_dec x ps); [ reflexivity | contradiction ]. Qed.
