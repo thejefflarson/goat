@@ -52,13 +52,15 @@ exists (plan stage 7.8cf). `instr.py` writes an instrumented copy of the extract
 `goat_infer.ml`, and three mutants that each undo one past fix (stages 7.8cc, 7.8cd,
 7.8ce). `run.sh` builds `fuzz.ml` against each and checks that:
 
-- W unifies the pinned examples of those fixes, and refuses the one (`ic1`) that the
-  admissibility class excludes;
+- W unifies the pinned examples of those fixes, and refuses the two (`ic1`, `sp1`) that the
+  admissibility class excludes (`sp1`: a presence shared by a dead field and a live entry);
 - each mutant is reported `INCOMPLETE` on its own example, so the oracle cannot
   go blind unnoticed;
 - seven seeds of 20,000 random inputs, under the full `ld` premise and `RowsAgree`
   (`-agree`: `hco` without its scalar-clash disjunct), give no `UNSOUND`,
-  `INCOMPLETE` or `NONPRINCIPAL`.
+  `INCOMPLETE` or `NONPRINCIPAL`;
+- seven more seeds with `-sharedpres` (one presence variable for every entry that has a
+  variable, so the entries of a call share it), the same.
 
 A clean run is evidence only up to the oracle's universe: closed rows with at
 most one entry per label, fields `Int`, `Bool` or `{}`, and no arrows or groups.

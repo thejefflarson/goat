@@ -23,7 +23,7 @@ step() { printf -- '--- rowfuzz: %s\n' "$1"; }
 
 step "pinned examples on W"
 "$work/cur/fuzz" -pinned -only cc,cd,ce-type,ce-row,fl,fpo,np1,fe1
-"$work/cur/fuzz" -pinned -only ic1 -expect excluded_hco_fsw
+"$work/cur/fuzz" -pinned -only ic1,sp1 -expect excluded_hco_fsw
 
 step "mutant self-test"
 "$work/m_cc/fuzz" -pinned -only cc -expect INCOMPLETE
@@ -34,4 +34,9 @@ step "mutant self-test"
 step "random inputs, RowsAgree class (hco without the scalar-clash disjunct)"
 for seed in 1 2 3 4 5 6 7; do
   "$work/cur/fuzz" -seed "$seed" -n 20000 -agree -q
+done
+
+step "random inputs, one presence variable shared by every entry that has one"
+for seed in 11 12 13 14 15 16 17; do
+  "$work/cur/fuzz" -seed "$seed" -n 20000 -agree -sharedpres -q
 done

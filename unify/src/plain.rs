@@ -13596,6 +13596,135 @@ proof fn lemma_re_choice_empty(s: &Store, sg: Subst, a: Typ, b: Typ)
     lemma_kall_refl(apply(sg, full(s, b)));
 }
 
+/// No variable of `ps` occurs where `apply` reads the type (it does not read a recursive type).
+pub open spec fn typ_avoids(t: Typ, ps: Set<u32>) -> bool
+    decreases t,
+{
+    match t {
+        Typ::Func(xs, r) => (forall|i: int|
+            0 <= i < xs.len() ==> typ_avoids(#[trigger] xs[i], ps)) && typ_avoids(*r, ps),
+        Typ::Record(r) | Typ::Variant(r) => rw_avoids(r, ps),
+        Typ::Var(v) => !ps.contains(v),
+        _ => true,
+    }
+}
+
+pub open spec fn rw_avoids(r: Rw, ps: Set<u32>) -> bool
+    decreases r,
+{
+    match r {
+        Rw::Ext(_, t, m, rest) => typ_avoids(*t, ps) && typ_avoids(*m, ps) && rw_avoids(*rest, ps),
+        Rw::Maybe(_, p, t, m, rest) => {
+            typ_avoids(*p, ps) && typ_avoids(*t, ps) && typ_avoids(*m, ps) && rw_avoids(*rest, ps)
+        },
+        _ => true,
+    }
+}
+
+/// Reading the atoms of `ps` as `Bool` leaves the type `t` the same type as `sg` makes it: one
+/// input's half of `re_choice`.
+pub open spec fn re_keeps(sg: Subst, ps: Set<u32>, t: Typ) -> bool {
+    kall(apply(re_b(sg, ps), t), apply(sg, t))
+}
+
+/// Re-choosing atoms that a type does not mention changes nothing in it.
+proof fn lemma_apply_re_b_avoid(sg: Subst, ps: Set<u32>, qs: Set<u32>, t: Typ)
+    requires
+        typ_avoids(t, qs),
+    ensures
+        apply(re_b(sg, ps.union(qs)), t) == apply(re_b(sg, ps), t),
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Func(xs, r) => {
+            assert forall|i: int| 0 <= i < xs.len() implies apply(re_b(sg, ps.union(qs)), xs[i])
+                == apply(re_b(sg, ps), xs[i]) by {
+                lemma_apply_re_b_avoid(sg, ps, qs, xs[i]);
+            }
+            lemma_apply_re_b_avoid(sg, ps, qs, *r);
+            assert(apply(re_b(sg, ps.union(qs)), t)->Func_0 =~= apply(
+                re_b(sg, ps),
+                t,
+            )->Func_0);
+        },
+        Typ::Record(r) => lemma_apply_rw_re_b_avoid(sg, ps, qs, r),
+        Typ::Variant(r) => lemma_apply_rw_re_b_avoid(sg, ps, qs, r),
+        Typ::Var(v) => {
+            lemma_re_b_at(sg, ps.union(qs), v);
+            lemma_re_b_at(sg, ps, v);
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_apply_rw_re_b_avoid(sg: Subst, ps: Set<u32>, qs: Set<u32>, r: Rw)
+    requires
+        rw_avoids(r, qs),
+    ensures
+        apply_rw(re_b(sg, ps.union(qs)), r) == apply_rw(re_b(sg, ps), r),
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, m, rest) => {
+            lemma_apply_re_b_avoid(sg, ps, qs, *t);
+            lemma_apply_re_b_avoid(sg, ps, qs, *m);
+            lemma_apply_rw_re_b_avoid(sg, ps, qs, *rest);
+        },
+        Rw::Maybe(_, p, t, m, rest) => {
+            lemma_apply_re_b_avoid(sg, ps, qs, *p);
+            lemma_apply_re_b_avoid(sg, ps, qs, *t);
+            lemma_apply_re_b_avoid(sg, ps, qs, *m);
+            lemma_apply_rw_re_b_avoid(sg, ps, qs, *rest);
+        },
+        _ => {},
+    }
+}
+
+/// The frame of a re-choice: what `re_b(sg, ps)` makes of `t` depends only on the atoms of `ps`
+/// that occur in `t`, so a re-choice that keeps `t` keeps it when it grows by atoms `t` lacks.
+proof fn lemma_re_keeps_avoid(sg: Subst, ps: Set<u32>, qs: Set<u32>, t: Typ)
+    requires
+        re_keeps(sg, ps, t),
+        typ_avoids(t, qs),
+    ensures
+        re_keeps(sg, ps.union(qs), t),
+{
+    lemma_apply_re_b_avoid(sg, ps, qs, t);
+}
+
+/// Two parts of a call that mention disjoint presence atoms: each part's re-choice, taken for
+/// that part alone, is a re-choice of the whole. A presence atom that both parts mention is not
+/// covered, and it needs more than the parts say: the part that re-reads it keeps its own types,
+/// and nothing says it keeps the other part's.
+proof fn lemma_re_keeps_parts(
+    sg: Subst,
+    ps1: Set<u32>,
+    ps2: Set<u32>,
+    t1: Typ,
+    t2: Typ,
+)
+    requires
+        re_keeps(sg, ps1, t1),
+        re_keeps(sg, ps2, t2),
+        typ_avoids(t1, ps2),
+        typ_avoids(t2, ps1),
+    ensures
+        re_keeps(sg, ps1.union(ps2), t1),
+        re_keeps(sg, ps1.union(ps2), t2),
+{
+    lemma_re_keeps_avoid(sg, ps1, ps2, t1);
+    lemma_re_keeps_avoid(sg, ps2, ps1, t2);
+    assert(ps2.union(ps1) =~= ps1.union(ps2));
+}
+
+/// Re-choosing twice is re-choosing the union.
+proof fn lemma_re_b_union(sg: Subst, ps: Set<u32>, qs: Set<u32>)
+    ensures
+        re_b(re_b(sg, ps), qs) == re_b(sg, ps.union(qs)),
+{
+    assert(re_b(re_b(sg, ps), qs).ty =~= re_b(sg, ps.union(qs)).ty);
+}
+
 /// The type has no recursive type and no entry of uncertain presence in it.
 pub open spec fn rec_free(t: Typ) -> bool
     decreases t,
