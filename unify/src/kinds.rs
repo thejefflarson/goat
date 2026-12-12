@@ -127,6 +127,8 @@ impl Kinds {
     pub fn allows(self, l: Leaf) -> (r: bool)
         ensures
             r ==> leaf_sat(self.sort(), l),
+            !r && self.fragment() ==> self.rules_out_leaf(l) || (self.only_scalar() && (l is Str
+                || l is Bool || l is Unit)),
     {
         let number = matches!(l, Leaf::Int | Leaf::Float);
         (!self.appendable || matches!(l, Leaf::Str)) && (!(self.numeric || self.ordered
@@ -138,8 +140,60 @@ impl Kinds {
     pub fn fits_record(self) -> (r: bool)
         ensures
             r ==> self.sort() != Sort::Literal,
+            !r && self.fragment() ==> self.rules_out_record() || self.only_scalar(),
     {
         !self.appendable && !self.ordered && !self.literal
+    }
+
+    /// The sort of the set rules out the constructor: no type that satisfies the sort is that
+    /// constructor. `Eq` rules out nothing here, and `Appendable` and `Ordered` have no sort.
+    pub closed spec fn rules_out_leaf(self, l: Leaf) -> bool {
+        (self.quot && !(l is Float)) || ((self.literal || self.numeric) && (l is Str || l is Bool
+            || l is Unit))
+    }
+
+    pub fn refutes_leaf(self, l: Leaf) -> (r: bool)
+        ensures
+            r == self.rules_out_leaf(l),
+            r ==> !leaf_sat(self.sort(), l),
+    {
+        let non_number = matches!(l, Leaf::Str | Leaf::Bool | Leaf::Unit);
+        (self.quot && !matches!(l, Leaf::Float)) || ((self.literal || self.numeric) && non_number)
+    }
+
+    /// Whether the sort of the set rules out a function, which only `Any` lets through.
+    pub fn refutes_func(self) -> (r: bool)
+        ensures
+            r ==> self.sort() != Sort::Any,
+    {
+        self.eq || self.numeric || self.literal || self.quot
+    }
+
+    /// The sort of the set rules out a record, which `Literal` does.
+    pub closed spec fn rules_out_record(self) -> bool {
+        self.literal && !self.quot
+    }
+
+    pub fn refutes_record(self) -> (r: bool)
+        ensures
+            r == self.rules_out_record(),
+            r ==> self.sort() == Sort::Literal,
+    {
+        self.literal && !self.quot
+    }
+
+    /// The set is inside statement A's fragment: no `Appendable`, which the sorts leave out, and
+    /// `Ordered` only alone or with `Literal`, since `Ordered` with another kind has the sort of
+    /// the other and `fits_record` and `allows` refuse what the sort lets through.
+    pub closed spec fn fragment(self) -> bool {
+        !self.appendable && (!self.ordered || self.literal || (!self.eq && !self.numeric
+            && !self.quot)) && !(self.literal && self.quot)
+    }
+
+    /// `scalar_only` as a spec.
+    pub closed spec fn only_scalar(self) -> bool {
+        !self.eq && !self.appendable && !self.numeric && !self.quot && (self.literal
+            != self.ordered)
     }
 
     /// Whether the set is `Literal` alone or `Ordered` alone, which the unifier refuses to bind
@@ -147,6 +201,7 @@ impl Kinds {
     pub fn scalar_only(self) -> (r: bool)
         ensures
             r ==> self.sort() == Sort::Literal || self.sort() == Sort::Any,
+            r == self.only_scalar(),
     {
         !self.eq && !self.appendable && !self.numeric && !self.quot && (self.literal
             != self.ordered)

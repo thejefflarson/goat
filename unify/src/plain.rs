@@ -10819,6 +10819,105 @@ fn violates_scalar(t: &Ty) -> (r: bool)
     !matches!(t, Ty::Var(_) | Ty::Int | Ty::Float)
 }
 
+/// The sort rules out the head of `t`: a constructor with no parts that does not satisfy it, a
+/// function under any sort but `Any`, or a record under `Literal`.
+pub open spec fn sort_blocks(k: Sort, t: Typ) -> bool {
+    match t {
+        Typ::Int | Typ::Float | Typ::Str | Typ::Bool | Typ::Unit => !leaf_ok(k, t),
+        Typ::Func(_, _) => k != Sort::Any,
+        Typ::Record(_) => k == Sort::Literal,
+        _ => false,
+    }
+}
+
+proof fn lemma_sort_clash(sg: Subst, k: Sort, u: Typ, t: Typ)
+    requires
+        kall(u, apply(sg, t)),
+        sat_b(sg, k, u, Seq::empty()),
+        sort_blocks(k, t),
+    ensures
+        false,
+{
+    match t {
+        Typ::Func(_, _) => {
+            if !(u is Func) {
+                lemma_kall_clash(u, apply(sg, t));
+            }
+        },
+        Typ::Record(_) => {
+            if !(u is Record) {
+                lemma_kall_clash(u, apply(sg, t));
+            }
+        },
+        _ => {
+            assert(apply(sg, t) == t);
+            if u != t {
+                lemma_kall_clash(u, t);
+            }
+        },
+    }
+}
+
+/// A variable whose sort rules out the head of what it meets cannot be made the same as it by a
+/// substitution that respects the store.
+proof fn lemma_sort_unify_false(sg: Subst, s0: &Store, ta: Typ, tb: Typ, x: u32, t: Typ)
+    requires
+        respects(sg, s0),
+        unifies(sg, ta, tb),
+        sort_blocks(s0.sort_at(x, u32::MAX), t),
+        res(s0, ta) == Some(Typ::Var(x)) && res(s0, tb) == Some(t) || res(s0, tb) == Some(
+            Typ::Var(x),
+        ) && res(s0, ta) == Some(t),
+    ensures
+        false,
+{
+    let var_first = res(s0, ta) == Some(Typ::Var(x));
+    let (tx, tt) = if var_first {
+        (ta, tb)
+    } else {
+        (tb, ta)
+    };
+    lemma_unify_var(sg, s0, ta, tb, tx, tt, x, t, var_first);
+    let k = s0.sort_at(x, u32::MAX);
+    let tx0 = choose|u: Typ| kall((sg.ty)(x), u) && sat_b(sg, k, u, Seq::empty());
+    lemma_kall_sym((sg.ty)(x), tx0);
+    lemma_kall_trans(tx0, (sg.ty)(x), apply(sg, t));
+    lemma_sort_clash(sg, k, tx0, t);
+}
+
+/// Whether the kinds of `x` rule out the head of `t`, which `push_kinds` and `bind_record` refuse.
+fn kinds_block(s: &Store, x: &TypeVar, t: &Ty) -> (r: bool)
+    requires
+        s.wf(),
+        s.now(),
+    ensures
+        r ==> sort_blocks(s.sort_at(*x, u32::MAX), typ_of(*t)),
+{
+    match s.kinds_of(x) {
+        None => false,
+        Some(k) => match t {
+            Ty::Func(..) => k.refutes_func(),
+            Ty::Record(_) => k.refutes_record(),
+            _ => match leaf_of(t) {
+                Some(l) => {
+                    let r = k.refutes_leaf(l);
+                    proof {
+                        match l {
+                            Leaf::Int => {},
+                            Leaf::Float => {},
+                            Leaf::Str => {},
+                            Leaf::Bool => {},
+                            Leaf::Unit => {},
+                        }
+                    }
+                    r
+                },
+                None => false,
+            },
+        },
+    }
+}
+
 /// A constructor that is not a number satisfies no `Literal`, up to `req`.
 proof fn lemma_literal_refutes(sg: Subst, tx: Typ, v: Typ, bv: Seq<u32>)
     requires
@@ -10907,7 +11006,7 @@ fn refuse_scalar<O: Outside>(
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> exists|sg2: Subst|
                 #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
-        r.plain && !r.unclaimed && r.refuted ==> forall|sg: Subst|
+        !r.unclaimed && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
@@ -10985,7 +11084,7 @@ fn bind_record<O: Outside>(
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> exists|sg2: Subst|
                 #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
-        r.plain && !r.unclaimed && r.refuted ==> forall|sg: Subst|
+        !r.unclaimed && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
@@ -10996,7 +11095,36 @@ fn bind_record<O: Outside>(
     proof {
         lemma_agree_self();
     }
-    if !k.fits_record() || !check_row(s, k, x, row, OCCURS_DEPTH) || !push_row(
+    if !k.fits_record() {
+        let literal = k.refutes_record();
+        proof {
+            lemma_good_refl(&s0);
+            if lacks_kept(&s0) {
+                lemma_kept_same_rows(&s0, &*s);
+            }
+            if literal {
+                assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
+                    sg,
+                    typ_of(*a),
+                    typ_of(*b),
+                ) by {
+                    if unifies(sg, typ_of(*a), typ_of(*b)) {
+                        lemma_sort_unify_false(
+                            sg,
+                            &s0,
+                            typ_of(*a),
+                            typ_of(*b),
+                            x,
+                            typ_of(*t),
+                        );
+                    }
+                }
+            }
+        }
+        out.escape(s, a, b);
+        return Run { clean: false, plain: false, refuted: literal, unclaimed: false };
+    }
+    if !check_row(s, k, x, row, OCCURS_DEPTH) || !push_row(
         s,
         k,
         x,
@@ -11165,7 +11293,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> exists|sg2: Subst|
                 #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
-        r.plain && !r.unclaimed && r.refuted ==> forall|sg: Subst|
+        !r.unclaimed && r.refuted ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
@@ -11300,8 +11428,36 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             }
         }
         if !push_kinds(s, x, t) {
+            let blocked = kinds_block(s, &x, t);
+            proof {
+                let tx = if var_first { tp } else { tq };
+                let tt = if var_first { tq } else { tp };
+                assert(res(&s0, tx) == Some(Typ::Var(x)));
+                assert(res(&s0, tt) == Some(typ_of(*t)));
+                assert(tx == typ_of(*a) || tx == typ_of(*b));
+                assert(tt == typ_of(*a) || tt == typ_of(*b));
+                assert(*s == s0);
+                if blocked {
+                    assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
+                        sg,
+                        typ_of(*a),
+                        typ_of(*b),
+                    ) by {
+                        if unifies(sg, typ_of(*a), typ_of(*b)) {
+                            lemma_sort_unify_false(
+                                sg,
+                                &s0,
+                                typ_of(*a),
+                                typ_of(*b),
+                                x,
+                                typ_of(*t),
+                            );
+                        }
+                    }
+                }
+            }
             out.escape(s, a, b);
-            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+            return Run { clean: false, plain: false, refuted: blocked, unclaimed: false };
         }
         let ghost ytgt: Option<u32> = ty_var(*t);
         proof {
@@ -11457,7 +11613,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                         #![trigger respects(sg, &s0)]
                         respects(sg, &s0) && unifies(sg, tp, tq) ==> exists|sg2: Subst|
                             #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()),
-                    run.plain && !run.unclaimed && run.refuted ==> forall|sg: Subst|
+                    !run.unclaimed && run.refuted ==> forall|sg: Subst|
                         #![trigger respects(sg, &s0)]
                         respects(sg, &s0) ==> !unifies(sg, tp, tq),
                     run.plain && run.clean ==> forall|sf: Store, n: nat|
@@ -11520,7 +11676,8 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     }
                 }
                 proof {
-                    if run.plain && c.plain && !run.unclaimed && !c.unclaimed {
+                    if run.plain && !run.unclaimed && !c.unclaimed {
+                        if c.plain {
                         assert forall|sg: Subst|
                             respects(sg, &s0) && unifies(sg, tp, tq) implies exists|sg2: Subst|
                             #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()) by {
@@ -11541,6 +11698,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                                 s_prev.limit(),
                                 s0.limit(),
                             );
+                        }
                         }
                         if c.refuted {
                             assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
@@ -11582,7 +11740,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 run = Run {
                     clean: run.clean && c.clean,
                     plain: run.plain && c.plain,
-                    refuted: run.refuted || c.refuted,
+                    refuted: run.refuted || (run.plain && c.refuted),
                     unclaimed: run.unclaimed || c.unclaimed,
                 };
                 i += 1;
@@ -11664,7 +11822,8 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 }
             }
             proof {
-                if run.plain && c.plain && !run.unclaimed && !c.unclaimed {
+                if run.plain && !run.unclaimed && !c.unclaimed {
+                    if c.plain {
                     assert forall|sg: Subst|
                         respects(sg, &s0) && unifies(sg, tp, tq) implies exists|sg2: Subst|
                         #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()) by {
@@ -11684,6 +11843,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                             s_prev.limit(),
                             s0.limit(),
                         );
+                    }
                     }
                     if c.refuted {
                         assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
@@ -11706,7 +11866,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             Run {
                 clean: run.clean && c.clean,
                 plain: run.plain && c.plain,
-                refuted: run.refuted || c.refuted,
+                refuted: run.refuted || (run.plain && c.refuted),
                 unclaimed: run.unclaimed || c.unclaimed,
             }
         },
@@ -11757,7 +11917,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     }
                 }
             }
-            c
+            Run { clean: c.clean, plain: c.plain, refuted: c.plain && c.refuted, unclaimed: c.unclaimed }
         },
         (Ty::Variant(ra), Ty::Variant(rb)) => {
             proof {
@@ -11806,7 +11966,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     }
                 }
             }
-            c
+            Run { clean: c.clean, plain: c.plain, refuted: c.plain && c.refuted, unclaimed: c.unclaimed }
         },
         (Ty::Rec(..), _) | (_, Ty::Rec(..)) => {
             proof {
