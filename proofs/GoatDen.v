@@ -445,16 +445,24 @@ Fixpoint tag_lookup (tt : tagtab) (x : string) : option (gdecl * nat) :=
   end.
 
 (* The names a program declares as foreign types (`image = foreign type "m"
-   "n"`), which a foreign signature may then name. The module and the name are
-   strings the parse tree does not record, so a foreign type is identified by
-   the name that declares it. *)
-Class TagTable := { tags : tagtab; ftys : list string }.
+   "n"`), which a foreign signature may then name. A foreign type is identified
+   by its host name, the module and the name together: [fcanon] sends each
+   declared name to the first name that declares the same host name, so two
+   declarations of one host name are one type. *)
+Class TagTable := { tags : tagtab; ftys : list string; fcanon : string -> string }.
 
-#[global] Instance no_tags : TagTable := {| tags := []; ftys := [] |}.
+#[global] Instance no_tags : TagTable := {| tags := []; ftys := []; fcanon := fun n => n |}.
 
-Definition mk_tables (tt : tagtab) (ft : list string) : TagTable := {| tags := tt; ftys := ft |}.
+Definition mk_tables_c (tt : tagtab) (ft : list string) (canon : string -> string) : TagTable :=
+  {| tags := tt; ftys := ft; fcanon := canon |}.
+
+Definition mk_tables (tt : tagtab) (ft : list string) : TagTable := mk_tables_c tt ft (fun n => n).
 
 Definition mk_tags (tt : tagtab) : TagTable := mk_tables tt [].
+
+(* The foreign type names [ft] the table lists, each its own type. *)
+Definition FtsOk `{TT : TagTable} (ft : list string) : Prop :=
+  incl ft ftys /\ forall n, In n ft -> fcanon n = n.
 
 (* The group of the foreign type declared as [n]: one tag with no slots, named
    apart from every other foreign type by the codes of [n]. *)
@@ -1324,7 +1332,7 @@ Definition fn_ok (fcs : list tree) : bool :=
   end.
 
 Definition string_name (t : tree) : bool :=
-  match t with Node R_foreign_name [Node R_string [Leaf TStr]] => true | _ => false end.
+  match t with Node R_foreign_name [Node R_string [Leaf (TStr _)]] => true | _ => false end.
 
 (* A foreign declaration lowering accepts: a module and a name written as
    strings, and either a signature written over type names, or the word `type`
@@ -1556,7 +1564,7 @@ Section Denotation.
     | DT_foreign : forall n,
         boundary_typ n = None ->
         In n ftys ->
-        Den_ty (Node R_type_name [Leaf (TName n)]) (typ_Grp (host_group n) typ_Unit)
+        Den_ty (Node R_type_name [Leaf (TName n)]) (typ_Grp (host_group (fcanon n)) typ_Unit)
     | DT_fn : forall fcs T,
         Den_fn fcs T ->
         Den_ty (Node R_fn_type fcs) T
@@ -1603,22 +1611,22 @@ Section Denotation.
   (* A foreign declaration is a context entry: the function's curried arrow
      type, which is a type the host can implement. *)
   Inductive Den_foreign : list tree -> typ -> Prop :=
-    | DFo : forall kw fcs T,
+    | DFo : forall kw m n fcs T,
         Den_fn fcs T ->
         host_ty T ->
         Den_foreign [Node R_foreign_kw [Leaf kw];
-                     Node R_foreign_name [Node R_string [Leaf TStr]];
-                     Node R_foreign_name [Node R_string [Leaf TStr]];
+                     Node R_foreign_name [Node R_string [Leaf (TStr m)]];
+                     Node R_foreign_name [Node R_string [Leaf (TStr n)]];
                      Node R_fn_type fcs] T.
 
   (* A foreign type is no entry: the declaration binds its name to the unit
      value, and the name is one the program's signatures may use. *)
   Inductive Den_foreign_type : list tree -> Prop :=
-    | DFy : forall kw,
+    | DFy : forall kw m n,
         Den_foreign_type
           [Node R_foreign_kw [Leaf kw]; Leaf (TName "type");
-           Node R_foreign_name [Node R_string [Leaf TStr]];
-           Node R_foreign_name [Node R_string [Leaf TStr]]].
+           Node R_foreign_name [Node R_string [Leaf (TStr m)]];
+           Node R_foreign_name [Node R_string [Leaf (TStr n)]]].
 
 
   Inductive Den : tree -> exp -> Prop :=
@@ -1703,8 +1711,8 @@ Section Denotation.
         Den_decl d x v ->
         is_fn_decl d = true ->
         Den (Node R_local [d]) (fn_place (var_of x) v (e_fvar_f (var_of x)))
-    | D_str : forall q,
-        Den (Node R_string [Leaf TStr]) (e_str q)
+    | D_str : forall q s,
+        Den (Node R_string [Leaf (TStr s)]) (e_str q)
     | D_cond : forall cs1 cs2 cs3 e1 e2 e3,
         Den (Node R_expr cs1) e1 ->
         Den (Node R_expr cs2) e2 ->
@@ -2289,7 +2297,7 @@ Proof.
   - (* local function, no body: its value *)
     intros d x v Hd IHd _.
     exact (lc_fn_place (var_of x) v (e_fvar_f (var_of x)) IHd I).
-  - (* string *) intros q. exact I.
+  - (* string *) intros q s. exact I.
   - (* conditional *)
     intros cs1 cs2 cs3 e1 e2 e3 H1 IH1 H2 IH2 H3 IH3. exact (conj IH1 (conj IH2 IH3)).
   - (* conditional, no else: the missing branch is the unit value *)

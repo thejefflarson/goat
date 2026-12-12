@@ -178,10 +178,15 @@ final claim.
   `Den` runs under, beside the tags and for the same reason: `Den_ty` reads a
   type name that is no boundary type as `typ_Grp (host_group n) typ_Unit` when
   `n` is in the table, the calculus's foreign type (a group of one tag with no
-  slots, `foreign_group`). The parse tree does not keep the module and name
-  strings, so the proofs identify a foreign type by its declared name where the
-  checker identifies it by `module.name`; no theorem here depends on the
-  difference. Resolving a name is a precondition of totality, as for a tag:
+  slots, `foreign_group`). A string token carries its decoded
+  text (`to_tok`, `unescape`), so the tree keeps the module and the name, and a
+  foreign type is identified as the checker does, by its host name
+  `module.name`: `type_decls` reads each declaration's name and host name off the
+  tree, and `canon_of` sends a declared name to the first name with the same host
+  name (`fcanon` in the `TagTable`), so `Den_ty` reads two declarations of one host
+  name as one type and two names in one module as two
+  (`one_host_name_is_one_type`, `two_names_in_one_module_are_two_types`;
+  `checker/tests/foreign.rs` holds the checker side). Resolving a name is a precondition of totality, as for a tag:
   `Known` requires each type a signature names to be a boundary type or in the
   table, and requires a declared type's name to be in the table;
   `type_declarations` reads the table off the whole tree, at any depth, which is
@@ -197,8 +202,8 @@ final claim.
   pattern, a match arm's labels and a loop variable shadow the name inside the
   whole construct, so a use in the value of such a construct is left unflagged
   (the proofs reject less than lowering there, which the one-way `Reject` allows).
-  `checker/tests/core_roundtrip.rs` holds both directions. One gap remains open:
-  the identity above. A signature naming a declared type is covered at any binder
+  `checker/tests/core_roundtrip.rs` holds both directions. Nothing remains open.
+  A signature naming a declared type is covered at any binder
   depth by the print round trip (`HostSig`, `host_ft`, `host_types`), not only
   at the head of the program.
 - **T1 is a dichotomy over text.** For a source that `lex` turns into a token

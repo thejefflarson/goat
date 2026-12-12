@@ -315,7 +315,7 @@ Proof.
     intros G n Hs. destruct Hs.
   - (* string *)
     intros q G n Hs. apply blk_chain; [ exact I | ].
-    exact (chain_prim _ prim_string).
+    exact (chain_prim _ (prim_string _)).
   - (* conditional *)
     intros c IHc a IHa b IHb G n [Hc [Ha Hb]]. apply blk_chain; [ exact I | ].
     destruct (block_ite_cases G n c a b) as [(-> & E) | (Hne & E)]; rewrite E.

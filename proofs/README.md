@@ -828,12 +828,18 @@ types and the foreign types the program declares. `x = foreign type "m" "n"`
 declares a foreign type: `Den_foreign_type` reads it, `Den_decl` binds `x` to the
 unit value (`DD_foreign_type`), and `x` joins `ftys`, the foreign-type table of
 the `TagTable` that `Den` runs under (as the tags do), so `Den_ty` reads the name
-`x` in a signature as the type `typ_Grp (host_group x) typ_Unit`. `host_group x`
-is the group whose name is the codes of `x` and whose one tag has no slots, so
-two declared names are two types and every one is a `foreign_group`. The parse
-tree does not keep the module and name strings, so the proofs identify a foreign
-type by its declared name, where the checker's `foreign_types` identifies it by
-`module.name`. A name that no declaration supplies is not `Known` (`KnownTy`), a
+`x` in a signature as the type `typ_Grp (host_group (fcanon x)) typ_Unit`.
+`host_group c` is the group whose name is the codes of `c` and whose one tag has
+no slots, so every one is a `foreign_group`. A string token carries its decoded
+text (`to_tok`, `unescape`), so the tree keeps the module and the name, and a
+foreign type is identified by its host name `module.name`, as the checker's
+`foreign_types` does: `type_decls` reads each declaration's name and host name
+off the tree and `canon_of` sends a declared name to the first name with the same
+host name (`fcanon`, a field of the `TagTable`). Two declarations of one host name
+are therefore one type and two names in one module are two
+(`one_host_name_is_one_type`, `two_names_in_one_module_are_two_types` in
+`GoatForeignExample.v`). The printer's programs give each declared type its own
+host name, so `fcanon` is the identity there (`FtsOk`). A name that no declaration supplies is not `Known` (`KnownTy`), a
 name resolution the totality theorem assumes, as it does for a tag; a foreign type
 named like a boundary type is `Reject` (`Rj_type_name`, `decl_type_ok`).
 `type_declarations` reads the table off a whole program, at any depth, so a

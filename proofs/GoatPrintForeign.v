@@ -208,16 +208,17 @@ Qed.
 
 (* ---- the declaration denotes the entry ---- *)
 
-Lemma ty_den : forall `{TT : TagTable} tbl ft T, incl ft ftys -> named_boundary ft T ->
+Lemma ty_den : forall `{TT : TagTable} tbl ft T, FtsOk ft -> named_boundary ft T ->
   Den_ty tbl (ty_tree T) T.
 Proof.
   intros TT tbl ft T Hincl [H | (n & -> & Hn & Hin)].
   - unfold ty_tree. apply DT_name. exact (boundary_word_typ T H).
   - unfold ty_tree. cbn [boundary_word]. rewrite foreign_word_host_group.
-    apply DT_foreign; [ exact Hn | exact (Hincl n Hin) ].
+    assert (E : host_group n = host_group (fcanon n)) by (rewrite (proj2 Hincl n Hin); reflexivity).
+    rewrite E. apply DT_foreign; [ exact Hn | exact (proj1 Hincl n Hin) ].
 Qed.
 
-Lemma tail_den : forall `{TT : TagTable} tbl ft Ps R, incl ft ftys ->
+Lemma tail_den : forall `{TT : TagTable} tbl ft Ps R, FtsOk ft ->
   Forall (named_boundary ft) Ps -> named_boundary ft R ->
   Den_fn_tail tbl (more_params Ps ++ [sym ")"; sym "->"; ty_tree R]) Ps R.
 Proof.
@@ -227,7 +228,7 @@ Proof.
     apply DFt_more; [ exact (ty_den tbl ft P Hincl H1) | exact (IH H2) ].
 Qed.
 
-Lemma foreign_den : forall `{TT : TagTable} tbl ft T, incl ft ftys -> named_host_ty ft T ->
+Lemma foreign_den : forall `{TT : TagTable} tbl ft T, FtsOk ft -> named_host_ty ft T ->
   exists fc, foreign_tree T = Node R_foreign_decl fc /\ Den_foreign tbl fc T.
 Proof.
   intros TT tbl ft T Hincl H.
@@ -242,7 +243,7 @@ Qed.
 (* T3 for a foreign declaration: the entry [T] is written as a declaration that
    parses back, and denotes [T] and the host constant that [T] types. *)
 Theorem print_foreign_roundtrip : forall `{TT : TagTable} var_of tbl ft x T r,
-  incl ft ftys -> named_host_ty ft T -> NotSemi r ->
+  FtsOk ft -> named_host_ty ft T -> NotSemi r ->
   peg (E_rule R_declaration) (flat (host_decl_tree x T) ++ r) (Ok [host_decl_tree x T] r)
   /\ Den_decl var_of tbl (host_decl_tree x T) x (e_fvar_f (var_of (host_name x)))
   /\ exists fc, foreign_tree T = Node R_foreign_decl fc /\ Den_foreign tbl fc T.
@@ -258,32 +259,34 @@ Qed.
    the unit value, with [x] among the program's foreign types, so that a
    signature naming [x] denotes the host type with that group. *)
 Theorem print_foreign_type_roundtrip : forall `{TT : TagTable} var_of tbl x r,
-  boundary_typ x = None -> In x ftys -> NotSemi r ->
+  boundary_typ x = None -> In x ftys -> fcanon x = x -> NotSemi r ->
   peg (E_rule R_declaration) (flat (host_type_decl x) ++ r) (Ok [host_type_decl x] r)
   /\ Den_decl var_of tbl (host_type_decl x) x e_unit
   /\ Den_ty tbl (Node R_type_name [Leaf (TName x)]) (typ_Grp (host_group x) typ_Unit).
 Proof.
-  intros TT var_of tbl x r Hb Hi Hr. split; [ exact (decl_type_parse x r Hr) | split ].
+  intros TT var_of tbl x r Hb Hi Hc Hr. split; [ exact (decl_type_parse x r Hr) | split ].
   - unfold host_type_decl, foreign_type_tree. apply DD_foreign_type; [ exact Hb | exact Hi | ].
     apply DFy.
-  - apply DT_foreign; assumption.
+  - assert (E : host_group x = host_group (fcanon x)) by (rewrite Hc; reflexivity).
+    rewrite E. apply DT_foreign; assumption.
 Qed.
 
 (* A signature that names a declared type is the entry the context holds: the
    declaration `f = foreign "m" "n" (x) -> x` for the type [x] declared in the
    program parses back and denotes the arrow at the group of [x]. *)
 Example foreign_signature_names_a_type : forall `{TT : TagTable} var_of tbl x r,
-  boundary_typ x = None -> In x ftys -> NotSemi r ->
+  boundary_typ x = None -> In x ftys -> fcanon x = x -> NotSemi r ->
   let T := typ_Arrow (typ_Grp (host_group x) typ_Unit) (typ_Grp (host_group x) typ_Unit) in
   peg (E_rule R_declaration) (flat (host_decl_tree "f" T) ++ r) (Ok [host_decl_tree "f" T] r)
   /\ Den_decl var_of tbl (host_decl_tree "f" T) "f" (e_fvar_f (var_of (host_name "f"))).
 Proof.
-  intros TT var_of tbl x r Hb Hi Hr T.
+  intros TT var_of tbl x r Hb Hi Hc Hr T.
   assert (HT : named_host_ty [x] T).
   { assert (Hx : named_boundary [x] (typ_Grp (host_group x) typ_Unit)).
     { right. exists x. exact (conj eq_refl (conj Hb (or_introl eq_refl))). }
     exact (nht_last _ _ _ Hx Hx). }
-  destruct (print_foreign_roundtrip var_of tbl [x] "f" T r
-              ltac:(intros y [<- | []]; exact Hi) HT Hr) as (Hp & Hd & _).
+  assert (HF : FtsOk [x]).
+  { split; intros y [<- | []]; [ exact Hi | exact Hc ]. }
+  destruct (print_foreign_roundtrip var_of tbl [x] "f" T r HF HT Hr) as (Hp & Hd & _).
   split; assumption.
 Qed.

@@ -680,7 +680,7 @@ Qed.
 
 (* ---- the main lemma ---- *)
 
-Lemma print_den : forall var_of tbl, names_distinct var_of -> incl host_ft ftys ->
+Lemma print_den : forall var_of tbl, names_distinct var_of -> FtsOk host_ft ->
   forall D, TableOf D ->
   (forall e, PD var_of tbl D e) /\
   (forall fs,
@@ -791,7 +791,7 @@ Proof.
         exact (DD_foreign_semi var_of tbl (nm P) fc T Hfc).
       - rewrite (let_tree_type P _ Hty). cbn [inst inst_rec].
         unfold host_type_decl_semi, foreign_type_tree.
-        apply DD_foreign_type_semi; [ apply nm_not_boundary | exact (Hft _ (host_types_ft P Hty)) | apply DFy ].
+        apply DD_foreign_type_semi; [ apply nm_not_boundary | exact (proj1 Hft _ (host_types_ft P Hty)) | apply DFy ].
       - rewrite (let_tree_plain P v _ Hnf Hu).
         destruct (IHv G P HG (let_val_plain G P v Hnf Hu Hv) Htv (labelsok_app_l _ _ _ Hl))
           as [Hev [_ [Hmv _]]].

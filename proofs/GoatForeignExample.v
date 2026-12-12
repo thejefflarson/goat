@@ -23,7 +23,7 @@ Open Scope list_scope.
 (* forward = foreign "turtle" "forward" (Number) -> Unit
    forward(10) *)
 Definition forward_toks : list tok :=
-  [TName "forward"; TSym "="; TName "foreign"; TStr; TStr; TSym "(";
+  [TName "forward"; TSym "="; TName "foreign"; TStr ""; TStr ""; TSym "(";
    TName "Number"; TSym ")"; TSym "->"; TName "Unit";
    TName "forward"; TSym "("; TNum 10; TSym ")"].
 
@@ -31,8 +31,8 @@ Definition type_name_tree (n : string) : tree := Node R_type_name [Leaf (TName n
 
 Definition forward_foreign : list tree :=
   [Node R_foreign_kw [Leaf (TName "foreign")];
-   Node R_foreign_name [Node R_string [Leaf TStr]];
-   Node R_foreign_name [Node R_string [Leaf TStr]];
+   Node R_foreign_name [Node R_string [Leaf (TStr "")]];
+   Node R_foreign_name [Node R_string [Leaf (TStr "")]];
    Node R_fn_type [sym "("; type_name_tree "Number"; sym ")"; sym "->"; type_name_tree "Unit"]].
 
 Definition forward_call : list tree :=
@@ -141,8 +141,8 @@ Qed.
 Example a_record_parameter_is_reported :
   Reject (Node R_foreign_decl
             [Node R_foreign_kw [Leaf (TName "foreign")];
-             Node R_foreign_name [Node R_string [Leaf TStr]];
-             Node R_foreign_name [Node R_string [Leaf TStr]];
+             Node R_foreign_name [Node R_string [Leaf (TStr "")]];
+             Node R_foreign_name [Node R_string [Leaf (TStr "")]];
              Node R_fn_type [sym "("; Node R_record_type [sym "{"; sym "}"]; sym ")"; sym "->";
                              type_name_tree "Unit"]]).
 Proof. apply Rj_foreign. reflexivity. Qed.
@@ -152,7 +152,7 @@ Example a_module_name_is_reported :
   Reject (Node R_foreign_decl
             [Node R_foreign_kw [Leaf (TName "foreign")];
              Node R_foreign_name [Node R_name [Leaf (TName "turtle")]];
-             Node R_foreign_name [Node R_string [Leaf TStr]];
+             Node R_foreign_name [Node R_string [Leaf (TStr "")]];
              Node R_fn_type [sym "("; type_name_tree "Number"; sym ")"; sym "->";
                              type_name_tree "Unit"]]).
 Proof. apply Rj_foreign. reflexivity. Qed.
@@ -198,12 +198,12 @@ Qed.
      load = foreign "m" "n" (String) -> image;
      load *)
 Definition image_toks : list tok :=
-  [TName "image"; TSym "="; TName "foreign"; TName "type"; TStr; TStr; TSym ";";
-   TName "load"; TSym "="; TName "foreign"; TStr; TStr; TSym "(";
+  [TName "image"; TSym "="; TName "foreign"; TName "type"; TStr ""; TStr ""; TSym ";";
+   TName "load"; TSym "="; TName "foreign"; TStr ""; TStr ""; TSym "(";
    TName "String"; TSym ")"; TSym "->"; TName "image"; TSym ";";
    TName "load"].
 
-Definition string_name_node : tree := Node R_foreign_name [Node R_string [Leaf TStr]].
+Definition string_name_node : tree := Node R_foreign_name [Node R_string [Leaf (TStr "")]].
 
 Definition image_decl : list tree :=
   [Node R_foreign_kw [Leaf (TName "foreign")]; Leaf (TName "type");
@@ -315,3 +315,53 @@ Definition rebound_tree : tree :=
 
 Example a_rebinding_shadows_the_type : ~ ValueUse [] rebound_tree.
 Proof. no_use. Qed.
+
+(* A foreign type is identified by its host name, the module and the name
+   together: two declarations of one host name are one type, and two names in
+   one module are two.
+
+     a = foreign type "m" "n"; b = foreign type "m" "n"; c = foreign type "m" "k"; a *)
+Definition host_name_node (s : string) : tree :=
+  Node R_foreign_name [Node R_string [Leaf (TStr s)]].
+
+Definition type_decl_node (x m n : string) : tree :=
+  Node R_declaration
+    [ident x; sym "=";
+     Node R_foreign_decl
+       [Node R_foreign_kw [Leaf (TName "foreign")]; Leaf (TName "type");
+        host_name_node m; host_name_node n];
+     sym ";"].
+
+Definition identity_tree : tree :=
+  Node R_goat
+    [Node R_expr
+       [type_decl_node "a" "m" "n"; type_decl_node "b" "m" "n"; type_decl_node "c" "m" "k";
+        ident "a"]].
+
+Example host_names_of_declarations :
+  type_decls identity_tree = [("a", "m.n"); ("b", "m.n"); ("c", "m.k")].
+Proof. vm_compute. reflexivity. Qed.
+
+Definition identity_table : TagTable :=
+  mk_tables_c [] (type_declarations identity_tree) (canon_of (type_decls identity_tree)).
+
+Example one_host_name_is_one_type :
+  @Den_ty identity_table [] (type_name_tree "a") (typ_Grp (host_group "a") typ_Unit)
+  /\ @Den_ty identity_table [] (type_name_tree "b") (typ_Grp (host_group "a") typ_Unit).
+Proof.
+  split.
+  - assert (E : host_group "a" = host_group (@fcanon identity_table "a"))
+      by (vm_compute; reflexivity).
+    rewrite E. apply DT_foreign; [ reflexivity | vm_compute; tauto ].
+  - assert (E : host_group "a" = host_group (@fcanon identity_table "b"))
+      by (vm_compute; reflexivity).
+    rewrite E. apply DT_foreign; [ reflexivity | vm_compute; tauto ].
+Qed.
+
+Example two_names_in_one_module_are_two_types :
+  @Den_ty identity_table [] (type_name_tree "c") (typ_Grp (host_group "c") typ_Unit).
+Proof.
+  assert (E : host_group "c" = host_group (@fcanon identity_table "c"))
+    by (vm_compute; reflexivity).
+  rewrite E. apply DT_foreign; [ reflexivity | vm_compute; tauto ].
+Qed.
