@@ -25,7 +25,7 @@ use crate::req::{
     kall, kr_all, kt, kt_eq, lemma_kall_clash, lemma_kall_func, lemma_kall_refl, lemma_kall_rows,
     lemma_kall_sym, lemma_kall_trans, lemma_kr_all_cons, lemma_kr_all_end, lemma_kr_all_find,
     lemma_kr_all_refl, lemma_kr_all_sym, lemma_kr_all_trans, lemma_kt_args_at, lemma_rperm_end,
-    lemma_rperm_find, lemma_rfind_cols, rcols, rfind_t, rperm, rtail, cols_rel, lemma_kall_via,
+    lemma_rperm_find, lemma_rfind_cols, rcols, rlacks_t, rfind_t, rperm, rtail, cols_rel, lemma_kall_via,
     lemma_kr_all_via, lemma_kt_refl, lemma_kt_sym, lemma_kt_args_all, lemma_rperm_refl, lemma_rperm_sym,
 };
 
@@ -2257,7 +2257,11 @@ pub open spec fn rl(s: &Store, r: Rw, l: Seq<char>) -> bool
         Rw::Empty => true,
         Rw::Var(w) => s.lacks_at(w, u32::MAX, l),
         Rw::Ext(l2, _, _, rest) => l != l2 && rl(s, *rest, l),
-        Rw::Maybe(l2, _, _, _, rest) => l != l2 && rl(s, *rest, l),
+        Rw::Maybe(l2, p, _, _, rest) => if l != l2 {
+            rl(s, *rest, l)
+        } else {
+            *p == Typ::Bool && rlacks_t(*rest, l)
+        },
     }
 }
 
@@ -2271,7 +2275,9 @@ proof fn lemma_rl_mono(s: &Store, s2: &Store, r: Rw, l: Seq<char>)
 {
     match r {
         Rw::Ext(_, _, _, rest) => lemma_rl_mono(s, s2, *rest, l),
-        Rw::Maybe(_, _, _, _, rest) => lemma_rl_mono(s, s2, *rest, l),
+        Rw::Maybe(l2, _, _, _, rest) => if l != l2 {
+            lemma_rl_mono(s, s2, *rest, l)
+        },
         _ => {},
     }
 }
@@ -2285,7 +2291,7 @@ proof fn lemma_rl_cols(s: &Store, r: Rw, l: Seq<char>)
         Rw::Ext(l2, t, m, rest) => {
             lemma_rl_cols(s, *rest, l);
             if l2 == l {
-                assert(rcols(r, l) == seq![(*t, *m)].add(rcols(*rest, l)));
+                assert(rcols(r, l) == seq![(Typ::Unit, *t, *m)].add(rcols(*rest, l)));
             }
         },
         Rw::Maybe(_, _, _, _, rest) => lemma_rl_cols(s, *rest, l),
@@ -2940,6 +2946,7 @@ pub open spec fn rwf(s: &Store, r: Rw) -> bool
 {
     match r {
         Rw::Ext(l, _, _, rest) => rl(s, *rest, l) && rwf(s, *rest),
+        Rw::Maybe(l, _, _, _, rest) => rl(s, *rest, l) && rwf(s, *rest),
         _ => true,
     }
 }
@@ -3070,9 +3077,16 @@ proof fn lemma_rwf_mono(s: &Store, s2: &Store, r: Rw)
         rwf(s2, r),
     decreases r,
 {
-    if let Rw::Ext(l, _, _, rest) = r {
-        lemma_rl_mono(s, s2, *rest, l);
-        lemma_rwf_mono(s, s2, *rest);
+    match r {
+        Rw::Ext(l, _, _, rest) => {
+            lemma_rl_mono(s, s2, *rest, l);
+            lemma_rwf_mono(s, s2, *rest);
+        },
+        Rw::Maybe(l, _, _, _, rest) => {
+            lemma_rl_mono(s, s2, *rest, l);
+            lemma_rwf_mono(s, s2, *rest);
+        },
+        _ => {},
     }
 }
 
@@ -3229,6 +3243,21 @@ proof fn lemma_rfind_some_kr(x: Rw, y: Rw, l: Seq<char>)
     assert(cols_rel(kt_eq(0), rcols(x, l), rcols(y, l)));
 }
 
+/// A row that lacks a label has a rest that lacks it.
+proof fn lemma_rl_maybe_rest(s: &Store, r: Rw, l: Seq<char>)
+    requires
+        r is Maybe,
+        rl(s, r, l),
+    ensures
+        rl(s, *r->Maybe_4, l),
+{
+    if let Rw::Maybe(l2, p, _, _, rest) = r {
+        if l == l2 {
+            lemma_rl_cols(s, *rest, l);
+        }
+    }
+}
+
 /// Taking an entry out of a row keeps what the row lacks.
 proof fn lemma_rl_remove(s: &Store, r: Rw, l: Seq<char>, l2: Seq<char>)
     requires
@@ -3238,10 +3267,25 @@ proof fn lemma_rl_remove(s: &Store, r: Rw, l: Seq<char>, l2: Seq<char>)
         rl(s, rfind_t(r, l)->Some_0.2, l2),
     decreases r,
 {
-    if let Rw::Ext(l3, _, _, rest) = r {
-        if l3 != l {
+    match r {
+        Rw::Ext(l3, _, _, rest) => if l3 != l {
             lemma_rl_remove(s, *rest, l, l2);
-        }
+        },
+        Rw::Maybe(l3, p, _, _, rest) => if l3 == l {
+            if l2 == l {
+                assert(false);
+            } else {
+                assert(rl(s, *rest, l2));
+            }
+        } else {
+            lemma_rfind_cols(*rest, l);
+            if l3 != l2 {
+                lemma_rl_remove(s, *rest, l, l2);
+            } else {
+                lemma_rfind_cols(*rest, l);
+            }
+        },
+        _ => {},
     }
 }
 
@@ -3256,11 +3300,16 @@ proof fn lemma_rwf_find(s: &Store, r: Rw, l: Seq<char>)
         rwf(s, rfind_t(r, l)->Some_0.2),
     decreases r,
 {
-    if let Rw::Ext(l2, t, m, rest) = r {
-        if l2 != l {
+    match r {
+        Rw::Ext(l2, t, m, rest) => if l2 != l {
             lemma_rwf_find(s, *rest, l);
             lemma_rl_remove(s, *rest, l, l2);
-        }
+        },
+        Rw::Maybe(l2, p, t, m, rest) => if l2 != l {
+            lemma_rwf_find(s, *rest, l);
+            lemma_rl_remove(s, *rest, l, l2);
+        },
+        _ => {},
     }
 }
 
@@ -5208,6 +5257,7 @@ fn lack_tail(s: &Store, x: &TypeVar, row: &Row, depth: u32, work: &mut u32) -> (
                             (sg.row)(u),
                             l,
                         ) by {
+                            lemma_rl_maybe_rest(s, apply_rw(sg, rw_of(*cur)), l);
                             assert(rl(s, apply_rw(sg, rw_of(*next)), l));
                         }
                     }
@@ -6395,7 +6445,7 @@ fn surface<O: Outside>(
             &*final(s),
             rw_of(r->Some_0.2),
         ),
-        r is Some ==> forall|sg: Subst|
+        r is Some && !maybe_ok ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) && rfind_t(apply_rw(sg, rw_of(*row)), label@) is Some
                 ==> exists|sg2: Subst|
@@ -6485,7 +6535,7 @@ fn surface<O: Outside>(
                         proof {
                             assert(s_pre == s0);
                             assert forall|sg: Subst|
-                                respects(sg, &s0) && rfind_t(
+                                !maybe_ok && respects(sg, &s0) && rfind_t(
                                     apply_rw(sg, rw_of(*row)),
                                     label@,
                                 ) is Some implies exists|sg2: Subst|
@@ -6800,17 +6850,11 @@ fn surface<O: Outside>(
                     proof {
                         assert(s_pre == s0);
                         assert forall|sg: Subst|
-                            respects(sg, &s0) && rfind_t(
+                            !maybe_ok && respects(sg, &s0) && rfind_t(
                                 apply_rw(sg, rw_of(*row)),
                                 label@,
                             ) is Some implies exists|sg2: Subst|
                             #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
-                            lemma_apply_rres(sg, &s0, rw_of(*row), rw_of(*cur));
-                            lemma_rfind_some_kr(
-                                apply_rw(sg, rw_of(*row)),
-                                apply_rw(sg, rw_of(*cur)),
-                                label@,
-                            );
                             assert(false);
                         }
                         lemma_rw_below_mono(rw_of(*cur), s0.limit(), s.limit());
@@ -9116,10 +9160,14 @@ proof fn lemma_rsat_find(sg: Subst, k: Sort, rb: Rw, l: Seq<char>, bv: Seq<u32>)
         rsat_b(sg, k, rfind_t(rb, l)->Some_0.2, bv),
     decreases rb,
 {
-    if let Rw::Ext(l2, t, m, rest) = rb {
-        if l2 != l {
+    match rb {
+        Rw::Ext(l2, t, m, rest) => if l2 != l {
             lemma_rsat_find(sg, k, *rest, l, bv);
-        }
+        },
+        Rw::Maybe(l2, p, t, m, rest) => if l2 != l {
+            lemma_rsat_find(sg, k, *rest, l, bv);
+        },
+        _ => {},
     }
 }
 
@@ -11298,6 +11346,8 @@ proof fn lemma_teq_args_all(xs: Seq<Typ>, ys: Seq<Typ>, n: nat)
 /// Rows related up to reordering to `n - 1` levels (`rperm`) satisfy `req_to` to `n` levels.
 proof fn lemma_rperm_req_to(n: nat, ra: Rw, rb: Rw, k: nat)
     requires
+        rec_free_rw(ra),
+        rec_free_rw(rb),
         n > 0,
         rperm(kt_eq((n - 1) as nat), ra, rb),
         k <= n,
@@ -11313,6 +11363,7 @@ proof fn lemma_rperm_req_to(n: nat, ra: Rw, rb: Rw, k: nat)
                 lemma_rperm_find(kt_eq(m), l, *t, *m1, *r1, rb);
                 lemma_rfind_cols(rb, l);
                 if let Some((ft, fm, fr)) = rfind_t(rb, l) {
+                    lemma_rec_free_find(rb, l);
                     lemma_kt_teq_to(m, *t, ft, (k - 1) as nat);
                     lemma_kt_teq_to(m, *m1, fm, (k - 1) as nat);
                     lemma_rperm_req_to(n, *r1, fr, (k - 1) as nat);
@@ -11323,7 +11374,29 @@ proof fn lemma_rperm_req_to(n: nat, ra: Rw, rb: Rw, k: nat)
                     }
                 }
             },
-            _ => lemma_rperm_end(kt_eq(m), ra, rb),
+            _ => {
+                lemma_rperm_end(kt_eq(m), ra, rb);
+                if let Rw::Ext(l, ..) = rb {
+                    assert(rcols(rb, l).len() > 0);
+                }
+            },
+        }
+    }
+}
+
+proof fn lemma_rec_free_find(r: Rw, l: Seq<char>)
+    requires
+        rec_free_rw(r),
+        rfind_t(r, l) is Some,
+    ensures
+        rec_free(rfind_t(r, l)->Some_0.0),
+        rec_free(rfind_t(r, l)->Some_0.1),
+        rec_free_rw(rfind_t(r, l)->Some_0.2),
+    decreases r,
+{
+    if let Rw::Ext(l2, _, _, rest) = r {
+        if l2 != l {
+            lemma_rec_free_find(*rest, l);
         }
     }
 }
@@ -11331,6 +11404,8 @@ proof fn lemma_rperm_req_to(n: nat, ra: Rw, rb: Rw, k: nat)
 /// Types related to `n` levels up to reordering satisfy `teq_to` to every depth up to `n`.
 proof fn lemma_kt_teq_to(n: nat, u: Typ, v: Typ, k: nat)
     requires
+        rec_free(u),
+        rec_free(v),
         kt(n, u, v),
         k <= n,
     ensures
@@ -11364,6 +11439,8 @@ proof fn lemma_kt_teq_to(n: nat, u: Typ, v: Typ, k: nat)
 /// Types related to every depth up to reordering are `teq_req`.
 pub proof fn lemma_kall_teq_req(u: Typ, v: Typ)
     requires
+        rec_free(u),
+        rec_free(v),
         kall(u, v),
     ensures
         teq_req(u, v),
@@ -11485,6 +11562,7 @@ pub open spec fn rlen(r: Rw) -> nat
 {
     match r {
         Rw::Ext(_, _, _, rest) => 1 + rlen(*rest),
+        Rw::Maybe(_, _, _, _, rest) => 1 + rlen(*rest),
         _ => 0,
     }
 }
@@ -11492,15 +11570,19 @@ pub open spec fn rlen(r: Rw) -> nat
 proof fn lemma_rfind_len(r: Rw, l: Seq<char>)
     ensures
         match rfind_t(r, l) {
-            Some((_, _, fr)) => r is Ext && rlen(fr) + 1 == rlen(r),
+            Some((_, _, fr)) => (r is Ext || r is Maybe) && rlen(fr) + 1 == rlen(r),
             None => true,
         },
     decreases r,
 {
-    if let Rw::Ext(l2, _, _, rest) = r {
-        if l2 != l {
+    match r {
+        Rw::Ext(l2, _, _, rest) => if l2 != l {
             lemma_rfind_len(*rest, l);
-        }
+        },
+        Rw::Maybe(l2, _, _, _, rest) => if l2 != l {
+            lemma_rfind_len(*rest, l);
+        },
+        _ => {},
     }
 }
 
@@ -11662,6 +11744,9 @@ pub proof fn lemma_teq_req_kall(u: Typ, v: Typ)
 
 pub proof fn lemma_req_trans(u: Typ, v: Typ, w: Typ)
     requires
+        rec_free(u),
+        rec_free(v),
+        rec_free(w),
         teq_req(u, v),
         teq_req(v, w),
     ensures
