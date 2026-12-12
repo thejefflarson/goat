@@ -991,7 +991,8 @@ so the presence of a live entry is a live occurrence. The method flag (the extra
 
 Checked: `statementA_loopfree` and `statementA_joinfree` still close with the stronger conclusion
 (nothing destructures it). `example_dead_only_live_presence` and `example_dead_only_in_dead_field`
-pin the two sides of the definition. The frame that a per-atom union needs (`kall` of the images
+pin the two sides of the definition, and `lemma_dead_avoids` says an atom a type does not mention
+(`typ_avoids`) is dead-only in it. The frame that a per-atom union needs (`kall` of the images
 under `re_b(sg, ps)` and `sg` depends on the atoms of `ps` that occur in a type, and with the
 conjunct each is dead there) is still owed, where the next step first needs it.
 

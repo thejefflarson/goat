@@ -13621,6 +13621,50 @@ pub open spec fn rw_avoids(r: Rw, ps: Set<u32>) -> bool
     }
 }
 
+/// An atom that a type does not mention occurs in it only where `sg` reads it dead.
+proof fn lemma_dead_avoids(sg: Subst, p: u32, d: bool, t: Typ)
+    requires
+        typ_avoids(t, Set::empty().insert(p)),
+    ensures
+        dead_t(sg, p, d, t),
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Func(xs, r) => {
+            assert forall|i: int| 0 <= i < xs.len() implies dead_t(sg, p, d, xs[i]) by {
+                lemma_dead_avoids(sg, p, d, xs[i]);
+            }
+            lemma_dead_avoids(sg, p, d, *r);
+        },
+        Typ::Record(r) => lemma_dead_rw_avoids(sg, p, d, r),
+        Typ::Variant(r) => lemma_dead_rw_avoids(sg, p, d, r),
+        _ => {},
+    }
+}
+
+proof fn lemma_dead_rw_avoids(sg: Subst, p: u32, d: bool, r: Rw)
+    requires
+        rw_avoids(r, Set::empty().insert(p)),
+    ensures
+        dead_rw(sg, p, d, r),
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, m, rest) => {
+            lemma_dead_avoids(sg, p, d, *t);
+            lemma_dead_avoids(sg, p, d, *m);
+            lemma_dead_rw_avoids(sg, p, d, *rest);
+        },
+        Rw::Maybe(_, q, t, m, rest) => {
+            lemma_dead_avoids(sg, p, d, *q);
+            lemma_dead_avoids(sg, p, d || apply(sg, *q) == Typ::Bool, *t);
+            lemma_dead_avoids(sg, p, d, *m);
+            lemma_dead_rw_avoids(sg, p, d, *rest);
+        },
+        _ => {},
+    }
+}
+
 /// Reading the atoms of `ps` as `Bool` leaves the type `t` the same type as `sg` makes it: one
 /// input's half of `re_choice`.
 pub open spec fn re_keeps(sg: Subst, ps: Set<u32>, t: Typ) -> bool {
