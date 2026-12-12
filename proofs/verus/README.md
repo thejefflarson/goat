@@ -1034,6 +1034,73 @@ extension of a substitution to the fresh field and rest must satisfy the kinds t
 against `Maybe{x} | r`, `r` with row kinds, through `unify_swap_maybe`, `unify_absent`,
 `unify_rows(Empty, Var r')`.
 
+#### As built, V4d (refutations on the error paths)
+
+`Run::refuted` used to be a claim of plain runs only. It now reads: no substitution that respects
+the store unifies the pair, for any run that is not `unclaimed`, plain or not. A non-plain run is
+one whose escape the proof has shown to be a refusal the calculus agrees with. The runs before an
+escape stay plain, so a compound call carries the claim up with the `agree` machinery it already
+has for a plain refutation, and a run that is not plain carries it only from an earlier step that
+was: `refuted: run.refuted || (run.plain && c.refuted)` in the argument loop of a function type,
+and `e.refuted || c.refuted || (c.plain && d.refuted)` in the two extension arms of `unify_rows`.
+After an escape the store is only well formed, so nothing after it can be carried. `unify_rows`
+and `unify_plain` state the claim with `!r.unclaimed && r.refuted`; the functions that handle an
+entry of uncertain presence return `unclaimed` when plain, and say `(r.plain || r.refuted) ==>
+r.unclaimed`, so they claim nothing new.
+
+Refuted at the escape (all four sort through `sorted_by`: a respecting substitution gives the
+variable an image `t` with `kall(sg x, t)` and `sat_b(sort, t)`, and the pair makes `sg x` the same
+as the other side, which `lemma_sort_clash` shows cannot be):
+
+| escape site | refuted when | proof |
+| --- | --- | --- |
+| `unify_plain`, `push_kinds` returns `false` (`TyVarKinds`, the violation path) | the kinds of the variable rule out the head of the other side: `Kinds::refutes_leaf` (`Quot` against a type but `Float`, `Numeric`, `Literal` against `Str`, `Bool`, `Unit`) or `Kinds::refutes_func` (any sort but `Any` against a function). `kinds_block` decides it, `sort_blocks` states it | `lemma_sort_unify_false` |
+| `bind_record`, `!fits_record` | the sort is `Literal` (`Kinds::refutes_record`), which no record satisfies | `lemma_sort_unify_false` |
+| `bind_record`, `check_row` returns `false`: `constrain_row`'s held path | a field on the record's spine is a constructor the sort rules out (`row_blocks`) | `lemma_row_cons_sat` per entry, then `lemma_sort_clash`; `lemma_row_blocks_false` |
+| `unify_rows`, `lack_tail` returns `Clash` (new case of `Lack`, split from `Hit`) | an extension on the spine of the other row has a label the row variable lacks. `lack_tail` ensures that no respecting `sg` makes the other row lack that label, and `sg x` lacks it | `lemma_rl_kr` |
+
+The old code binds the kinded variable before it raises the violation, so these stay escapes and
+do not become plain; the refutation shows that no respecting `sg` reaches them.
+
+Not a refutation, a fragment exclusion. `frag_store` and `in_fragment` (spec functions in
+`plain.rs`) define statement A's fragment once: no recursive type in either input or in a bound
+type (`no_rec`), no receiver (`self_defs` empty), no variable with `Appendable`, or with `Ordered`
+next to a kind that has a sort, or with `Literal` and `Quot` together (`Kinds::fragment`), and no
+row variable with row kinds a record cannot take (`Kinds::fits`). Two escapes assert that the
+fragment fails there, in the proof body: `is_receiver_head` (`Receivers`, `assert(!frag_store)`)
+and `!kinds_fit` in `unify_rows` (the row kinds name `Appendable`, `Ordered` or `Literal`).
+`Kinds::allows` and `Kinds::fits_record` ensure that inside the fragment a refusal is a
+refutation (`rules_out_leaf`, `rules_out_record`) or a scalar kind, which `refuse_scalar` has
+already taken. `kinds.rs` has a unit test that checks the same over every kind set.
+
+`plain_coverage` is unchanged, as it must be: no run changes what the unifier accepts, rejects or
+types. Before and after: 3,133 record pairs, 3,132 kept plain; `Receivers` 29, `Rec` 3,
+`TyVarKinds` 5, `TyVarOccurs` 3, every other escape 0. What changed is what each escape claims.
+
+Verus: 675 verified, 0 errors.
+
+What is left, by cause:
+
+- `TyVarOccurs` and `Rec`: outside the fragment (a type that contains itself needs a recursive
+  type). No proof is asked for; the occurs walk's budget (`OCCURS_WORK`, `OCCURS_DEPTH`) is a
+  limit the final lemma assumes.
+- `push_kinds`, a kinded variable against a variable whose kinds do not merge (`Kinds::merge`
+  returns `None`): a conflict with `Appendable` is outside the fragment, but `Literal` against
+  `Quot` is not, and a respecting `sg` can give both `Float`. DECISION NEEDED: this escape is not
+  refutable by the sorts, so either the old code's refusal is wrong against the calculus or
+  `UnifierMostGeneral` excludes the pair; the owner's coordinator should say which.
+- `push_kinds`, a kinded variable against `Foreign` or a variant: `Eq` lets both through, so the
+  escape is not refutable and the pair must be taken plain or excluded.
+- `check_row`, a row variable whose row kinds do not merge with the kinds, a `Lost` walk, and a
+  spine that ran out; `push_row`, which gives up on an entry of uncertain presence: not refutable.
+  The entry case waits for V3c, which reads `Maybe` through `apply`.
+- `lack_tail`, `Hit`: the walk spent its budget (a limit), or the label is lacked and the row has
+  an entry of uncertain presence for it, which a respecting `sg` can make absent (V3c).
+- The mirrored order with an open row variable (V4b), which must become plain.
+- The final lemma (item 4), which needs the limits as hypotheses and the fragment kept through each
+  plain step: `frag_store` is not preserved by `merge` of two kinds sets (`Ordered` with `Eq`), so
+  the lemma either assumes the checker never builds one or reads the kinds as sorts only.
+
 #### Open for V4
 
 Decision (owner's coordinator, 2026-12-11): statement A's lemma has the form
@@ -1049,13 +1116,11 @@ Corpus escapes that remain, by cause (`plain_coverage`, same 3,133 pairs):
 | --- | --- | --- | --- |
 | `Receivers` | 29 | a receiver variable (`self_defs`) | no, a receiver |
 | `Rec` | 3 | a recursive type against a variable | no, recursive |
-| `TyVarKinds` | 5 | a kinded variable against `Bool` or a variable (the violation path, above), and one record against a kinded variable | the violation path is outside it once refuted; not yet |
+| `TyVarKinds` | 5 | a kinded variable against `Bool` or a variable (the violation path, above), and one record against a kinded variable | the violation path is refuted at its site (V4d), the merge of two kinded variables is not |
 | `TyVarOccurs` | 3 | the occurs check hit: the old code ties a recursive knot or reports a cycle | no: a type that contains itself needs a recursive type |
 | `Presence` | 0 | was 2, `Ext{y} \| Empty` against `Maybe{x} \| r`, `r` with row kinds | closed by V4c; the `respects` claim for the grown kinded variable is V3c's |
 
-Not yet moved or refuted: the kinded-variable violation path, `constrain_row`'s held path (the
-row-kinds branch of the row-variable arm, which `check_row` refuses when a field can never meet
-the kind), a row variable against a row with a `Maybe` entry when the variable has kinds, the mirrored order when the other row ends in an open row variable (see "As
+Not yet moved or refuted (the rest is in "As built, V4d"): a row variable against a row with a `Maybe` entry when the variable has kinds, the mirrored order when the other row ends in an open row variable (see "As
 built, V4b"). Each needs
 either a verified path or a refutation at its escape, and the lemma itself needs the fuel and
 resource limits (`fuel == 0`, `Head::Lost`, the work counters, `too_complex`) stated as hypotheses.
@@ -1349,6 +1414,7 @@ Everything the proofs rest on beyond the Verus kernel:
 | the rest of `Unifier` | `unifier.rs` | unverified. The checker no longer writes the store except through the `Store` operations above (`DerefMut` is gone), so `wf` cannot be bypassed by a direct field write, but the operations' preconditions are the caller's |
 | the checker above the unifier: `decide_held` and its helpers (including the trial run on the reachable slice), `keep_field_type`, the callers of `decide_absent`, `settle`, `solve_flows`'s collection, `carry`'s selection, and the order of `unify` calls | `infer.rs` | unverified, and tied to Coq W only by the W differential. Which equations are decided absent or unified, which members form a group, which flows exist, which equations a scheme carries and the sequence of calls are what the checker chooses. The Verus theorems state what each verified step does once chosen (`decide_absent`, `reaches`, `solve_values`, `reheld_ty`, `quantify_group`, `close_rec`). "The gap above the unifier (V6)" lists each piece and its Coq counterpart |
 | every `Inferer::unify` and `unify_method` site, and `Unifier::constrain`, `lack` and `unify_method` | `infer.rs`, `unifier.rs` | each call is verified only when `unify_plain` keeps the whole pair; a pair that escapes runs old, unverified code. The sites are listed in "The gap above the unifier (V6)" |
+| the fragment (`in_fragment`) as a hypothesis of statement A | `plain.rs` | nothing proves that the checker's stores stay inside `frag_store` (no `Appendable`, no receiver, row kinds a record takes). `kinds` merges can leave it (`Ordered` with `Eq`). The final lemma takes it as a hypothesis, so a store outside it voids only the claims that use it |
 | the abstraction map | `store.rs` | restates `typ` and `row` of `goat.ott` by hand (table below); nothing machine-checks it against Rocq |
 
 ## Relation to the Rocq calculus
@@ -1433,7 +1499,8 @@ reads both sides.
 | premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), `prem_pair` asks it of the two `full`s, not yet asked by `unify_plain`. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding | V3c |
 | premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), not yet asked by `unify_plain` | threading, with V3c (see "As built, V3b, second part") |
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
-| success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape | V4 |
+| success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; an escape is refuted (`r.refuted` on a non-plain run, V4d) or outside `in_fragment` | V4, item 4 |
+| (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable` | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
 | conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
 | conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable | V3 (agreement up to the re-choice) |
