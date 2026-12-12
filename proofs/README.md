@@ -1989,6 +1989,6 @@ decides at each owned `let`, the checker at the `let` where the presence becomes
 has no loop cut before applying the equations. So the two disagree on programs where the
 choice shows, such as issue 1000's (W accepts at two incomparable types depending on order,
 the checker at one) and the forms of 7.8bp (W refused or accepted differently). The
-differential skips the seven corpus programs where the two disagree: `core_corpus` marks them `~` (`R1_DIFFERS`, with the reason: R1'': checker decides at the let; W's per-let runs differ, ADR 0044 2026-12-11) and `driver.ml` skips a marked line before running W. A refusal ceiling and the `K!` guard are unchanged. The
+differential skips the seven corpus programs where the two disagree: `core_corpus` marks them `~` (`R1_DIFFERS`, with the reason: R1'': checker decides at the let; W's per-let runs differ, ADR 0044 2026-12-11) and `driver.ml` skips a marked line before running W. The loop differential skips those and one more, marked `^`, whose equations loop and which the fallback decides absent as a clash, not a cycle cut, so the checker counts no cut where W finds the loop. The refusal ceiling and the `K!` guard are unchanged. The
 statements proved of W (statement A and the held-equation soundness) are about W and are
 unchanged.

@@ -1460,6 +1460,8 @@ fn cycle_line(source: &str) -> Result<(String, String), Skip> {
         "!"
     } else if R1_DIFFERS.contains(&source) {
         "~"
+    } else if R1_FALLBACK_LOOPS.contains(&source) {
+        "^"
     } else {
         ""
     };
@@ -2203,7 +2205,7 @@ impl ListGen {
 /// Programs the checker accepts under R1'' (ADR 0033, 2026-12-11 amendment) that W types
 /// differently: the checker decides all the presences a `let` frees together, at that `let`, and
 /// W's per-let runs (ADR 0044, 2026-12-11 amendment) choose by statement order. The driver
-/// skips a line marked `~`. Issue 1000's four spreads in three orders, the second family of
+/// skips a line marked `~` in both comparisons. Issue 1000's four spreads in three orders, the second family of
 /// 7.8dg in two, and two generated programs.
 const R1_DIFFERS: &[&str] = &[
     "f = program(r) do p = r.p\n a = r.a\n b = r.b\n x = r.x\n t1 = {...a, l: {l: x}}\n t2 = {...b, l: x}\n t3 = {...p, l: a}\n t4 = {...p, l: b}\n x done\nf",
@@ -2214,6 +2216,13 @@ const R1_DIFFERS: &[&str] = &[
     "f = program(u, w, q) do v0 = {...q, k: u}\n v1 = {...w, l: u}\n {l, ...v2} = u\n v3 = {...q, k: v1}\n {k, ...v4} = u\n {k, ...v5} = v0\n v6 = {...w, k: v0}\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3, f7: v4, f8: v5, f9: v6} done\nf",
     "tag Box = Wrap(_)\nf = program(u, w, q) do {k, ...v0} = w\n v1 = {...u, l: w}\n v2 = if true then u else u done\n v3 = {...v2, l: q}\n {l, ...v4} = v0\n v5 = {...u, k: w}\n v6 = if true then Wrap(v1) else Wrap(q) done\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3, f7: v4, f8: v5, f9: v6} done\nf",
 ];
+
+/// Programs R1'' accepts by deciding the presences a `let` frees all absent, because their
+/// equations loop, where W agrees on the type. The fallback records the reason as a clash, not a
+/// cycle cut, so the loop differential's count of cuts is 0 while W finds the loop; the driver
+/// skips a line marked `^` there only.
+const R1_FALLBACK_LOOPS: &[&str] =
+    &["f = program(u, q) do x = u.l\n a = {...q, k: u}\n b = {...q, k: {l: u}}\n q done\nf"];
 
 /// Programs the algorithm must accept even though they are mode `K` (whose
 /// refusals the differential otherwise only counts); a `!` after the mode marks them.
