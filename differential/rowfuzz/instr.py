@@ -194,6 +194,28 @@ def mutant_fcs(s):
     assert k == 2, ("field call", k)
     return s
 
+ERASE = """
+let rec eraseT t = match t with
+| Typ_Arrow (a, b) -> Typ_Arrow (eraseT a, eraseT b)
+| Typ_Record r -> Typ_Record (eraseR r)
+| Typ_Grp (w, a) -> Typ_Grp (w, eraseT a)
+| _ -> t
+and eraseR r = match r with
+| Row_Ext (l, t, r') -> Row_Ext (l, eraseT t, eraseR r')
+| Row_Maybe (l, p, t, r') -> Row_Maybe (l, p, (if is_abs p then Typ_Unit else eraseT t), eraseR r')
+| _ -> r
+"""
+
+def erased(s):
+    # stage 7.8dj: the bindings read their type with the field of every entry whose presence
+    # is literally Bool erased, so W's occurs check skips what its cut walks skip.  The
+    # conversion needs no change: req_absf already ignores such a field.
+    s = must_replace(s, "(** val bind_prop0 :", ERASE + "\n(** val bind_prop0 :")
+    for head, v, f in [("let bind_prop0 d a t0 n0 =\n", "t0", "eraseT"), ("let bind_row0 d r r0 n0 =\n", "r0", "eraseR"),
+                       ("let bind_prop d a t0 n0 =\n", "t0", "eraseT"), ("let bind_row d r r0 n0 =\n", "r0", "eraseR")]:
+        s = must_replace(s, head, head + "  let %s = %s %s in\n" % (v, f, v))
+    return s
+
 # The older fixes are undone on a W that also lacks the newer one, as it was then: with
 # the partner rest's lack recorded, their pinned examples unify without them.
 inst = instrument(src)
@@ -201,6 +223,7 @@ base = field_view(inst, True)
 variants = {"cur": base, "m_cc": undo_fresh_lack(mutant_cc(base)), "m_cd": undo_fresh_lack(mutant_cd(base)),
             "m_ce": undo_fresh_lack(mutant_ce(base)), "m_fl": undo_fresh_lack(base), "m_dv": mutant_dv(base),
             "m_fcd": mutant_fcd(inst), "m_fcs": mutant_fcs(base)}
+variants["er"] = erased(base)
 for name, text in variants.items():
     os.makedirs(os.path.join(out, name), exist_ok=True)
     open(os.path.join(out, name, "goat_infer.ml"), "w").write(text)

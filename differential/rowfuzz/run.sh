@@ -3,7 +3,7 @@
 #
 # Builds the row fuzzer against the extracted W and against six mutants of it
 # that undo the fixes of plan stages 7.8cc, 7.8cd, 7.8ce, 7.8cg, 7.8ch and 7.8co, and one
-# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl, 7.8cw, 7.8dd, 7.8de, 7.8df, 7.8dh and 7.8di. The mutant
+# that skips the field call, then runs the checks of stages 7.8cf, 7.8cl, 7.8cw, 7.8dd, 7.8de, 7.8df, 7.8dh, 7.8di and 7.8dj. The mutant
 # runs keep the oracle from going blind: each mutant must fail on its own pinned example.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -12,7 +12,7 @@ work=$2
 rm -rf "$work"
 mkdir -p "$work"
 python3 "$here/instr.py" "$src" "$work"
-for v in cur m_cc m_cd m_ce m_fl m_dv m_fcd m_fcs; do
+for v in cur m_cc m_cd m_ce m_fl m_dv m_fcd m_fcs er; do
   cp "$here/fuzz.ml" "$work/$v/"
   (cd "$work/$v" && ocamlfind ocamlopt -w -a -package unix -linkpkg goat_infer.ml fuzz.ml -o fuzz)
 done
@@ -126,3 +126,14 @@ step "stage 7.8di: the cut premise at the leaves, and the full ld after a re-cho
 # entry the leaf does not cut, so the full ld breaks at the next call at every witness.
 "$work/cur/fuzz" -pinned -ld full -loopcut -only hkd4
 "$work/cur/fuzz" -pinned -calls -ld full -loopcut -only hkd4 -expect ld_broken
+
+step "stage 7.8dj: W's bindings skip the field of a literally absent entry"
+# W with that skip (the er variant of instr.py) is complete on lv and lvr, which W refuses,
+# and on hkd4, and fe (the full ld less the lack of a literal Bool entry inside a dead
+# field) holds at their internal calls.  fe1: fe is still not kept, because W unifies a
+# dead field with a fresh variable.  fx3 and fx4 admit lvr, which W refuses.
+"$work/er/fuzz" -pinned -ld fe -loopcut -fieldclass -only lv,lvr,hkd4
+"$work/er/fuzz" -pinned -calls -ld fe -loopcut -fieldclass -only hkd4,lvr -expect ld_held
+"$work/er/fuzz" -pinned -calls -ld fe -only fe1 -expect ld_broken
+"$work/cur/fuzz" -pinned -ld fx3 -loopcut -fieldclass -only lvr -expect INCOMPLETE
+"$work/cur/fuzz" -pinned -ld fx4 -loopcut -fieldclass -only lvr -expect INCOMPLETE
