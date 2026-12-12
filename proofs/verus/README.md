@@ -715,13 +715,39 @@ returns none on a row variable with kinds. They go with the `af` obligation. The
 (an entry of uncertain presence on the left, an extension on the right) is not plain either: it
 escapes, as it did, and no pair in the corpus has that order.
 
+#### As built, V1b (presence variables shared by entries, `settle_absent`)
+
+A presence variable that `absent_pres` binds to `Bool` makes absent every entry that reads it, in
+rows the call never looked at. The calculus drops such an entry only when the row behind it lacks the
+label (`req_abs`), so those rows must already have that shape. The store has no list of entries to
+state it over, so it is a property of a row: `rows_wf(s, r)` says every entry on the spine of `r`,
+read through the row bindings, has a row behind it that lacks its label (`rl_ex`), and does not
+depend on any presence. What is proved:
+
+- `lemma_rwf_persist`, `lemma_rows_wf_good`: a row that is well formed stays so through a step
+  that is `good`, keeps `lacks_kept` and binds only well formed rows (`rebind_wf`), whatever
+  presence it binds. So binding a presence variable to `Bool` leaves every well formed row's absent
+  entries with a lacking rest. `lemma_wf_gone_lacks` states that for the head entry of a row.
+- `binds_wf(s)`: every bound row variable is bound to a well formed row. `surface` keeps it
+  (`lemma_binds_wf_step`: the row it grows a variable into ends in a variable that lacks the label),
+  and gives a well formed row behind the entry it found when the row it searched was well formed (it
+  also keeps what the other labels lacked, `rl_ex`, which `lemma_rl_to_rres` carries through
+  `rres`).
+- `settle_absent` proves, for a plain run, that both entries read absent and that the rows behind them
+  lack their labels in the final store: `row_lacks` now says `rl_ex` of what it checked, and
+  `lemma_rl_stays` carries it through the run (it needs `lacks_kept`, which every write keeps).
+
+The limit: `rows_wf` is about the spine of a row. `unify_rows` binds a row variable to whatever row
+the pair holds, and a field's own record meets `unify_plain` with a row nobody told the unifier is
+well formed, so `binds_wf` is kept by `surface` only; keeping it through `unify_rows` and
+`unify_plain` needs a well formedness of types (`rows_wf` of each record in a type) as a premise of
+the run, which is what V3 states about its inputs. The old code is not assumed to keep it either.
+
 Not done, in the order the next step would take them:
 
-1. A presence variable shared by entries in other rows also makes them absent when it is bound,
-   so their rests must lack the label too. `lacks_kept` (below) is the invariant that keeps a
-   rest's lack from being undone by a later bind, and `unify_absent` proves the claim for the
-   entry it binds, but nothing yet states the claim for the other entries that read the same
-   presence variable. That is the part with no statement (V2).
+1. Closed by V1b for the part the unifier can state (see "As built, V1b"). What it does not cover is
+   the part that needs the checker: that every row handed to the unifier, and every record in a
+   field, is well formed to begin with.
 2. `surface` of a row variable that has row kinds still returns none (the fresh field has to take
    the kinds, which needs the `af` obligation of "P4b design" first); the two "row escape,
    presence" pairs left in the equivalence corpus are of this shape (see "As built, V2" below).
@@ -1138,6 +1164,7 @@ it restates; the table below is what the reviewer checks.
 | `Store::lacks_at` | `rk_lacks` (`GoatDefs.v`) | the labels a row variable lacks, at a trail position |
 | `rl`, `lacks_grow`, `respects` (lacks clause), `tail_goal` (`plain.rs`) | `rlacks`, `rlacksD`, `LK` (`GoatDefs.v`, `Goat_ott.v`) | a substituted row has no entry of the label and ends in `Empty` or a row variable that lacks it; a substitution gives each lacking variable such a row. `rlacksD` of `GoatDefs.v` reads a variable's lacks set from the kind environment `D`, as `rl` reads it from the store; `rl` treats a `Maybe` entry as `rlacks` does (the label must differ), not as `rlacksD` does (an absent entry is dropped), which P4b revisits (still open: see "Entries of uncertain presence"). The bound row lacks the labels of the variable bound to it, read through the store, as `lacks_kept` (see "Absent entries (P4b, second part)") |
 | `rl_rd`, `rl_ex`, `closed_rd`, `closed_ex`, `lacks_kept`, `rebind_keeps` (`plain.rs`) | `rlacksD`, `req_abs` (`GoatDefs.v`) | `rl_rd` reads a row through its row variables' bindings, dropping an entry that reads absent (`gone`), and lacks a label when no entry of it is left and the row ends in `Empty` or an unbound row variable that lacks it; `closed_rd` is the same ending in `Empty` only; `lacks_kept` is `absent_lacks`: a bound row variable's binding lacks what the variable lacked. The calculus has the strict `rlacks` (a `Maybe` entry of the label is not allowed), which `rl_rd` relaxes to an entry that reads absent, so that a row that `eqv_rw` reads as `Empty` counts. `req_abs` itself is still not stated: nothing here says the entries other than the one `unify_absent` binds keep a rest that lacks their label (V2) |
+| `rwf_rd`, `rows_wf`, `binds_wf`, `rebind_wf` (`plain.rs`) | `rlacksD` on each entry, `row_Maybe`, `req_abs` (`GoatDefs.v`) | every entry on the spine of a row, read through the row bindings, has a row behind it that lacks its label, whatever its presence; every bound row variable is bound to such a row. The calculus builds rows this way; the unifier proves it kept, for `surface` and for the entries `settle_absent` and `unify_absent` bind, and takes it of the rows it is given |
 | `pres_in`, `kept`, `gone`, `rest_of` (`plain.rs`) | `row_Maybe`, `req_abs` (`GoatDefs.v`), `PRESENT` | a presence that reads as `Unit` makes its entry the extension it stands for; one that reads as `Bool` (absent) is dropped by `eqv_rw`, a level per entry, on the presence alone: `req_abs` also needs the row behind the entry to lack its label, which is `absent_lacks`, not yet proved ("Absent entries (P4b, second part)"); `settle_absent` binds it for two entries whose rests `row_lacks` has checked |
 | `eqv_rw` (Maybe cases), `unify_pres`, `unify_entries`, `absent_pres`, `unify_absent` (`plain.rs`) | `rsat` for `row_Maybe`, `unify_presence` in the old code | the `Maybe` entry's presence variable binds only to a presence: `Unit`, or another presence variable; the Rocq `rsat` for `row_Maybe` (`P = Bool \/ sat D k T`) is the one `rsat_b` states |
 | `Tgt::None` (`plain.rs`) | none | "no variable": a store that agrees with another on every binding, for `lemma_fin_bind` |
