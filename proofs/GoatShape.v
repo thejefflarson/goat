@@ -47,8 +47,8 @@ Inductive gen : pexpr -> list tree -> Prop :=
       gen (E_term T_number) [Leaf (TNum n)]
   | G_decimal : forall d,
       gen (E_term T_number) [Leaf (TDec d)]
-  | G_string :
-      gen (E_term T_string) [Leaf TStr]
+  | G_string : forall s,
+      gen (E_term T_string) [Leaf (TStr s)]
   | G_eoi :
       gen (E_term T_eoi) []
   | G_node : forall r cs,
@@ -635,8 +635,8 @@ Proof.
     split; [ reflexivity | split; [ exact Hsm | split; [ exact Hbodyp | exact (gen_loop_body tsb Hb) ] ] ].
 Qed.
 
-Lemma shape_string : forall cs, gen (body R_string) cs -> cs = [Leaf TStr].
-Proof. intros cs H. simpl in H. inversion H. reflexivity. Qed.
+Lemma shape_string : forall cs, gen (body R_string) cs -> exists s, cs = [Leaf (TStr s)].
+Proof. intros cs H. simpl in H. inversion H. eexists. reflexivity. Qed.
 
 Lemma shape_conditional : forall cs,
   gen (body R_conditional) cs ->
@@ -2454,7 +2454,7 @@ Section Steps.
 
   Lemma step_string : StepO R_string.
   Proof.
-    intros cs H _ _. pose proof (shape_string cs H) as ->.
+    intros cs H _ _. destruct (shape_string cs H) as (s & ->).
     simpl. exists (e_str []). apply D_str.
   Qed.
 
@@ -2704,9 +2704,9 @@ Section Steps.
     - exists P. split.
       + apply DT_name. exact E.
       + exact (base_boundary_boundary _ (boundary_typ_boundary n P E)).
-    - exists (typ_Grp (host_group n) typ_Unit). split.
+    - exists (typ_Grp (host_group (fcanon n)) typ_Unit). split.
       + apply DT_foreign; assumption.
-      + exact (host_group_foreign n).
+      + exact (host_group_foreign (fcanon n)).
   Qed.
 
   Lemma host_ty_arrows : forall P Ps R,
@@ -2782,7 +2782,7 @@ Section Steps.
   Qed.
 
   Lemma string_name_eq : forall t, string_name t = true ->
-    t = Node R_foreign_name [Node R_string [Leaf TStr]].
+    exists s, t = Node R_foreign_name [Node R_string [Leaf (TStr s)]].
   Proof.
     intros t H. unfold string_name in H.
     destruct t as [? | r cs]; try discriminate H.
@@ -2795,7 +2795,7 @@ Section Steps.
     destruct tk; try discriminate H.
     destruct tl2; try discriminate H.
     destruct tl; try discriminate H.
-    reflexivity.
+    eexists. reflexivity.
   Qed.
 
   Lemma kw_ok_shape : forall k, kw_ok k = true -> exists kw, k = Node R_foreign_kw [Leaf kw].
@@ -2835,14 +2835,15 @@ Section Steps.
     destruct (kw_ok_shape k Hkw) as (kw & ->).
     apply orb_prop in H as [H | H].
     - left. apply andb_prop in H as [H Hf]. apply andb_prop in H as [Hm Hn].
-      apply string_name_eq in Hm. apply string_name_eq in Hn. subst m n.
+      destruct (string_name_eq m Hm) as (s1 & ->). destruct (string_name_eq n Hn) as (s2 & ->).
       destruct (fn_type_ok_shape f Hf) as (fcs & -> & Hfn).
       simpl in Hk.
       destruct (fn_ok_den fcs Hfn Hk) as (T & Hden & Hhost).
       exists T. apply DFo; assumption.
     - right. apply andb_prop in H as [H Hf]. apply andb_prop in H as [Hm Hn].
-      apply type_word_eq in Hm. apply string_name_eq in Hn. apply string_name_eq in Hf.
-      subst m n f. apply DFy.
+      apply type_word_eq in Hm. subst m.
+      destruct (string_name_eq n Hn) as (s1 & ->). destruct (string_name_eq f Hf) as (s2 & ->).
+      apply DFy.
   Qed.
 
   Lemma step_foreign_decl : Step R_foreign_decl.

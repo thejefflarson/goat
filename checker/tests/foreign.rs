@@ -408,3 +408,23 @@ fn a_model_cannot_hold_a_handle() {
     );
     assert!(errors[0].span.end > errors[0].span.start);
 }
+
+#[test]
+fn two_declarations_of_one_host_name_are_one_type() {
+    let declarations = "a = foreign type \"canvas\" \"image\"\n\
+                        b = foreign type \"canvas\" \"image\"\n\
+                        make = foreign \"canvas\" \"make\" () -> a\n\
+                        show = foreign \"canvas\" \"show\" (b) -> Unit\n";
+    let source = format!("{declarations}show(make())");
+    assert!(check(&source).is_ok(), "{:?}", check(&source).err());
+}
+
+#[test]
+fn the_same_name_in_another_module_is_another_type() {
+    let source = "a = foreign type \"canvas\" \"image\"\n\
+                  b = foreign type \"audio\" \"image\"\n\
+                  make = foreign \"canvas\" \"make\" () -> a\n\
+                  show = foreign \"audio\" \"show\" (b) -> Unit\n\
+                  show(make())";
+    assert!(check(source).is_err(), "{source} should not check");
+}

@@ -14,7 +14,7 @@ Inductive tok : Type :=
   | TName (s : string)
   | TNum (n : nat)
   | TDec (d : nat)
-  | TStr
+  | TStr (s : string)
   | TSym (s : string).
 
 Inductive tree : Type :=
@@ -36,7 +36,7 @@ Definition accepts (t : terminal) (k : tok) : bool :=
   | T_name, TName _ => true
   | T_number, TNum _ => true
   | T_number, TDec _ => true
-  | T_string, TStr => true
+  | T_string, TStr _ => true
   | _, _ => false
   end.
 

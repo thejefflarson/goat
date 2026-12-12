@@ -40,14 +40,14 @@ let tok_of word =
   match word.[0] with
   | 'I' -> Goat_parse.TName (chars text)
   | 'N' -> Goat_parse.TNum 0
-  | 'S' -> Goat_parse.TStr
+  | 'S' -> Goat_parse.TStr (chars text)
   | 'Y' -> Goat_parse.TSym (chars text)
   | _ -> failwith ("unreadable token: " ^ word)
 
 let tok_text = function
   | Goat_parse.TName cs -> "I" ^ escape (string_of_chars cs)
   | TNum _ | TDec _ -> "N"
-  | TStr -> "S"
+  | TStr _ -> "S"
   | TSym cs -> "Y" ^ escape (string_of_chars cs)
 
 let rec tree_text buf = function

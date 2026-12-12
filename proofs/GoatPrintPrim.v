@@ -95,9 +95,9 @@ Proof.
   - intros r. unfold call_tree. flat_simp. rewrite <- ?app_assoc. pok ltac:(eapply Hb; constructor).
 Qed.
 
-Lemma prim_string : PrimOK [Node R_string [Leaf TStr]].
+Lemma prim_string : forall s, PrimOK [Node R_string [Leaf (TStr s)]].
 Proof.
-  intros r Hne. flat_simp. refine (conj _ (conj _ _)).
+  intros s r Hne. flat_simp. refine (conj _ (conj _ _)).
   - exact I.
   - exact I.
   - pok nope.

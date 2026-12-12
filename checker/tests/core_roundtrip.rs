@@ -1169,7 +1169,7 @@ fn coq_tokens(source: &str) -> String {
                     Some((whole, _)) => format!("TDec {whole}"),
                     None => format!("TNum {text}"),
                 },
-                TokenKind::String => "TStr".into(),
+                TokenKind::String => "TStr \"\"".into(),
                 TokenKind::Keyword
                 | TokenKind::Literal
                 | TokenKind::Operator

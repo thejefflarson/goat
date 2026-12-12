@@ -55,13 +55,36 @@ Fixpoint digits_value (l : list nat) (acc : nat) : nat :=
   | c :: l' => digits_value l' (acc * 10 + (c - 48))
   end.
 
+(* The text of a string literal as lowering reads it: the quotes dropped and the
+   escapes for a quote, a backslash, a newline and a tab decoded. Lowering reports any other escape, so
+   the proofs drop it. *)
+Fixpoint unescape (l : list nat) : list nat :=
+  match l with
+  | [] => []
+  | c :: r =>
+      if c =? 92 then
+        match r with
+        | [] => []
+        | d :: r' =>
+            if d =? 34 then 34 :: unescape r'
+            else if d =? 92 then 92 :: unescape r'
+            else if d =? 110 then 10 :: unescape r'
+            else if d =? 116 then 9 :: unescape r'
+            else unescape r'
+        end
+      else c :: unescape r
+  end.
+
+Definition string_text (l : list nat) : list nat := unescape (List.removelast (List.tl l)).
+
 (* The token the parser reads for a lexed token; trivia and unknown code points
-   are not parser tokens. *)
+   are not parser tokens. A string token carries its decoded text, which names a
+   foreign type's module and host name. *)
 Definition to_tok (t : token) : tok :=
   match kd t with
   | KName => TName (str_of (tx t))
   | KNumber => if all_digits (tx t) then TNum (digits_value (tx t) 0) else TDec 0
-  | KString => TStr
+  | KString => TStr (str_of (string_text (tx t)))
   | _ => TSym (str_of (tx t))
   end.
 

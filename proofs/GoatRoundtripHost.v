@@ -312,7 +312,7 @@ Qed.
 Section HostDen.
 Context {TT : TagTable}.
 
-Lemma host_blkg : forall var_of tbl e ft, incl ft ftys -> forall Ts P n,
+Lemma host_blkg : forall var_of tbl e ft, FtsOk ft -> forall Ts P n,
   n = P + length Ts -> host_items ft P Ts -> incl (tynames P Ts) ft -> scoped [] n e ->
   BlkG var_of tbl (block [] n e) (inst var_of [] n e) ->
   BlkG var_of tbl (hdecls P Ts ++ block [] n e) (hden var_of P Ts (inst var_of [] n e)).
@@ -328,7 +328,7 @@ Proof.
     + eapply DK_value.
       * unfold host_type_decl_semi, foreign_type_tree.
         apply DD_foreign_type_semi; [ apply nm_not_boundary | | apply DFy ].
-        apply Hft. apply Hnames. cbn [tynames]. rewrite Ety. left. reflexivity.
+        apply (proj1 Hft). apply Hnames. cbn [tynames]. rewrite Ety. left. reflexivity.
       * reflexivity.
       * exact (IH (S P) _ eq_refl HTs Hrest Hs Hbody _ _).
     + try rewrite Ety in HT.
@@ -383,7 +383,7 @@ Proof.
     - intros d i. exact (@clean_gm _ CL0 d i). }
   assert (HT : @TableOf (mk_tables (tab D) (tynames 0 Ts)) D)
     by (intros w tg Hin Htg; exact (lookup_cn D w tg Hwft Hin Htg)).
-  pose proof (proj1 (@print_den (mk_tables (tab D) (tynames 0 Ts)) CL no_host var_of (labels t) Hdistinct (incl_nil_l _) D HT)
+  pose proof (proj1 (@print_den (mk_tables (tab D) (tynames 0 Ts)) CL no_host var_of (labels t) Hdistinct (conj (incl_nil_l _) (fun n H => False_ind _ H)) D HT)
                 e [] (length Ts) (fun L m H => ltac:(discriminate H)) Hscoped Htags Hlabels)
     as Hbase.
   assert (Hexpr : @Den (mk_tables (tab D) (tynames 0 Ts)) var_of (labels t) (Node R_expr (host_block Ts e))
@@ -395,7 +395,7 @@ Proof.
       rewrite <- (hden_inst var_of Hdistinct Hap Ts e 0 (length Ts) eq_refl Hscoped).
       apply D_expr_g. unfold host_block.
       apply (@host_blkg (mk_tables (tab D) (tynames 0 Ts)) var_of (labels t) e
-               (tynames 0 Ts) (fun y Hy => Hy) Ts 0 (length Ts)
+               (tynames 0 Ts) (conj (fun y Hy => Hy) (fun n _ => eq_refl)) Ts 0 (length Ts)
                eq_refl Hts (fun y Hy => Hy) Hscoped).
       exact (proj1 (proj2 Hbase) Hnr). }
   assert (Hden : Den_goat_with var_of [] (tynames 0 Ts) t (hwrap var_of 0 Ts e)).
@@ -434,7 +434,7 @@ Definition call_forward : exp := e_app (e_fvar_b 0) (e_num (z_of_nat 10)).
 
 Example call_forward_text :
   print_host [] forward_sig call_forward
-  = [TName "v0"; TSym "="; TName "foreign"; TStr; TStr; TSym "("; TName "Number"; TSym ")";
+  = [TName "v0"; TSym "="; TName "foreign"; TStr ""; TStr ""; TSym "("; TName "Number"; TSym ")";
      TSym "->"; TName "Unit"; TSym ";"; TName "v0"; TSym "("; TNum 10; TSym ")"].
 Proof. vm_compute. reflexivity. Qed.
 
@@ -464,8 +464,8 @@ Definition load : exp := e_fvar_b 0.
 
 Example load_text :
   print_host [] load_sig load
-  = [TName "v0"; TSym "="; TName "foreign"; TName "type"; TStr; TStr; TSym ";";
-     TName "v1"; TSym "="; TName "foreign"; TStr; TStr; TSym "("; TName "v0"; TSym ")";
+  = [TName "v0"; TSym "="; TName "foreign"; TName "type"; TStr ""; TStr "v0"; TSym ";";
+     TName "v1"; TSym "="; TName "foreign"; TStr ""; TStr ""; TSym "("; TName "v0"; TSym ")";
      TSym "->"; TName "v0"; TSym ";"; TName "v1"].
 Proof. vm_compute. reflexivity. Qed.
 
@@ -512,7 +512,7 @@ Definition between (var_of : string -> termvar) : exp :=
 Example between_text : forall var_of,
   @print (host_sig_at var_of 1) [] (between var_of)
   = [TName "v0"; TSym "="; TNum 1; TSym ";";
-     TName "v1"; TSym "="; TName "foreign"; TStr; TStr; TSym "("; TName "Number"; TSym ")";
+     TName "v1"; TSym "="; TName "foreign"; TStr ""; TStr ""; TSym "("; TName "Number"; TSym ")";
      TSym "->"; TName "Unit"; TSym ";"; TName "v1"; TSym "("; TName "v0"; TSym ")"].
 Proof. intros var_of. vm_compute. reflexivity. Qed.
 
@@ -585,8 +585,8 @@ Definition image_head (var_of : string -> termvar) : exp :=
 
 Example image_head_text : forall var_of,
   @print (host_sig_img var_of 0) [] (image_head var_of)
-  = [TName "v0"; TSym "="; TName "foreign"; TName "type"; TStr; TStr; TSym ";";
-     TName "v1"; TSym "="; TName "foreign"; TStr; TStr; TSym "("; TName "v0"; TSym ")";
+  = [TName "v0"; TSym "="; TName "foreign"; TName "type"; TStr ""; TStr "v0"; TSym ";";
+     TName "v1"; TSym "="; TName "foreign"; TStr ""; TStr ""; TSym "("; TName "v0"; TSym ")";
      TSym "->"; TName "v0"; TSym ";"; TName "v1"].
 Proof. intros var_of. vm_compute. reflexivity. Qed.
 

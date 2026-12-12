@@ -48,37 +48,70 @@ Fixpoint nub_from (seen l : list string) : list string :=
    a label's index is the number lowering gives it. *)
 Definition labels (t : tree) : list string := nub_from [] (label_occurrences t).
 
-(* The names a program declares as foreign types, in source order: a declaration
-   whose value is `foreign type`, at any depth. *)
-Fixpoint type_declarations (t : tree) : list string :=
+(* The host name `module.name` a foreign type declaration spells, joined as
+   lowering joins them. The strings are the decoded text of the two literals;
+   a literal that is no string leaves the declaration `Reject`ed, and gets the
+   empty name here. *)
+Definition string_of_name (t : tree) : string :=
+  match t with Node R_foreign_name [Node R_string [Leaf (TStr s)]] => s | _ => "" end.
+
+Definition decl_host_name (c : list tree) : string :=
+  match c with
+  | [_; _; m; n] => (string_of_name m ++ "." ++ string_of_name n)%string
+  | _ => ""
+  end.
+
+(* The foreign types a program declares, in source order, each with its host
+   name: a declaration whose value is `foreign type`, at any depth. *)
+Fixpoint type_decls (t : tree) : list (string * string) :=
   match t with
   | Leaf _ => []
   | Node r cs =>
       match r, cs with
       | R_declaration, Node R_name [Leaf (TName x)] :: _ :: Node R_foreign_decl c :: _ =>
-          if is_type_decl c then [x] else []
+          if is_type_decl c then [(x, decl_host_name c)] else []
       | _, _ => []
       end
-      ++ (fix go (l : list tree) : list string :=
+      ++ (fix go (l : list tree) : list (string * string) :=
             match l with
             | [] => []
-            | c :: l' => type_declarations c ++ go l'
+            | c :: l' => type_decls c ++ go l'
             end) cs
+  end.
+
+Definition type_declarations (t : tree) : list string := List.map fst (type_decls t).
+
+(* A declared name stands for the first name that declares the same host name:
+   two declarations of one host name are one type. *)
+Definition canon_of (ds : list (string * string)) (x : string) : string :=
+  match List.find (fun d => String.eqb (fst d) x) ds with
+  | Some (_, k) =>
+      match List.find (fun d => String.eqb (snd d) k) ds with
+      | Some (c, _) => c
+      | None => x
+      end
+  | None => x
   end.
 
 (* The program is its tag declarations, read first into a table that follows the
    prelude's, and its expression if it has one, read with that table: a program
    with none is the unit value. *)
-Definition Den_goat_with (var_of : string -> termvar) (ptbl : tagtab) (ft : list string)
-  (t : tree) (e : exp) : Prop :=
+Definition Den_goat_canon (var_of : string -> termvar) (ptbl : tagtab) (ft : list string)
+  (canon : string -> string) (t : tree) (e : exp) : Prop :=
   exists decls bs,
     t = Node R_goat (decls ++ bs)
     /\ Forall (fun d => exists c, d = Node R_tag_decl c) decls
-    /\ @Den_body (mk_tables (ptbl ++ flat_map decl_entries decls) ft) var_of (labels t) bs e.
+    /\ @Den_body (mk_tables_c (ptbl ++ flat_map decl_entries decls) ft canon) var_of (labels t) bs e.
 
-(* The foreign types a signature may name are the ones the program declares. *)
+(* The foreign types the program declares, each its own type. *)
+Definition Den_goat_with (var_of : string -> termvar) (ptbl : tagtab) (ft : list string)
+  (t : tree) (e : exp) : Prop :=
+  Den_goat_canon var_of ptbl ft (fun n => n) t e.
+
+(* The foreign types a signature may name are the ones the program declares,
+   and two declarations of one host name are one type. *)
 Definition Den_goat (var_of : string -> termvar) (ptbl : tagtab) (t : tree) (e : exp) : Prop :=
-  Den_goat_with var_of ptbl (type_declarations t) t e.
+  Den_goat_canon var_of ptbl (type_declarations t) (canon_of (type_decls t)) t e.
 
 (* The names the program resolves are in that table. *)
 Definition goat_known (ptbl : tagtab) (t : tree) : Prop :=
@@ -119,23 +152,23 @@ Proof.
     destruct Hbs as [-> | (cb & ->)]; simpl; rewrite ?app_nil_r; reflexivity. }
   rewrite Htt in Hknown_goat.
   apply Forall_app in Hknown_goat as [_ Hknown_bs].
-  assert (Hden : exists e, @Den_body (mk_tables tt (type_declarations t)) var_of (labels t) bs e /\ lc e).
+  assert (Hden : exists e, @Den_body (mk_tables_c tt (type_declarations t) (canon_of (type_decls t))) var_of (labels t) bs e /\ lc e).
   { destruct Hbs as [-> | (cb & ->)].
     - exists e_unit. split; [ apply DBo_none | exact I ].
     - inversion Hvalid_bs as [| ? ? Hvalid_expr _]; subst.
       inversion Hcomplete_bs as [| ? ? Hcomplete_expr _]; subst.
       inversion Hknown_bs as [| ? ? Hknown_expr _]; subst.
       inversion Haccepted_bs as [| ? ? Haccepted_expr _]; subst.
-      assert (Hkind : TotKind (TT := mk_tables tt (type_declarations t)) var_of (labels t) (Node R_expr cb))
-        by exact (@tot (mk_tables tt (type_declarations t)) var_of (labels t) _ Hvalid_expr Hcomplete_expr
+      assert (Hkind : TotKind (TT := mk_tables_c tt (type_declarations t) (canon_of (type_decls t))) var_of (labels t) (Node R_expr cb))
+        by exact (@tot (mk_tables_c tt (type_declarations t) (canon_of (type_decls t))) var_of (labels t) _ Hvalid_expr Hcomplete_expr
                     Hknown_expr Haccepted_expr).
       simpl in Hkind. destruct Hkind as (e & Hd).
       exists e. split; [ apply DBo_some; exact Hd | ].
-      exact (proj1 (@den_lc (mk_tables tt (type_declarations t)) var_of (labels t)) _ _ Hd). }
+      exact (proj1 (@den_lc (mk_tables_c tt (type_declarations t) (canon_of (type_decls t))) var_of (labels t)) _ _ Hd). }
   destruct Hden as (e & Hbody_den & Hlc).
   assert (Hlc_exp : lc_exp e) by exact (lc_lc_exp e Hlc).
   exists t, e. repeat split; try assumption.
-  unfold Den_goat, Den_goat_with. exists decls, bs. repeat split; assumption.
+  unfold Den_goat, Den_goat_canon. exists decls, bs. repeat split; assumption.
 Qed.
 
 (* T1: a parse tree is one lowering reports, or denotes a locally closed term. *)

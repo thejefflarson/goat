@@ -295,26 +295,26 @@ Definition fn_tree (T : typ) : tree :=
     | [] => []
     end.
 
-Definition string_name_tree : tree := Node R_foreign_name [Node R_string [Leaf TStr]].
+Definition string_name_tree (s : string) : tree := Node R_foreign_name [Node R_string [Leaf (TStr s)]].
 
 Definition foreign_tree (T : typ) : tree :=
   Node R_foreign_decl
-    [Node R_foreign_kw [Leaf (TName "foreign")]; string_name_tree; string_name_tree; fn_tree T].
+    [Node R_foreign_kw [Leaf (TName "foreign")]; string_name_tree ""; string_name_tree ""; fn_tree T].
 
 Definition host_decl_semi (x : string) (T : typ) : tree :=
   Node R_declaration [ident x; sym "="; foreign_tree T; sym ";"].
 
 (* `x = foreign type "m" "n";` declares the foreign type [x]. *)
-Definition foreign_type_tree : tree :=
+Definition foreign_type_tree (x : string) : tree :=
   Node R_foreign_decl
     [Node R_foreign_kw [Leaf (TName "foreign")]; Leaf (TName "type");
-     string_name_tree; string_name_tree].
+     string_name_tree ""; string_name_tree x].
 
 Definition host_type_decl (x : string) : tree :=
-  Node R_declaration [ident x; sym "="; foreign_type_tree].
+  Node R_declaration [ident x; sym "="; foreign_type_tree x].
 
 Definition host_type_decl_semi (x : string) : tree :=
-  Node R_declaration [ident x; sym "="; foreign_type_tree; sym ";"].
+  Node R_declaration [ident x; sym "="; foreign_type_tree x; sym ";"].
 
 (* A base boundary type, or a foreign type the program declares in [ft]. *)
 Definition named_boundary (ft : list string) (T : typ) : Prop :=
@@ -443,7 +443,7 @@ Fixpoint block (G : Grp) (P : nat) (e : exp) {struct e} : list tree :=
                           ++ arm_trees G P w ars ++ [sym "done"])]
   | e_letrec fs b =>
       member_trees ((P, flen fs) :: G) P 0 fs ++ block ((P, flen fs) :: G) (S P) b
-  | e_str _ => [Node R_string [Leaf TStr]]
+  | e_str _ => [Node R_string [Leaf (TStr "")]]
   | e_ite c a e_unit => [cond_tree_noelse (block G P c) (block G P a)]
   | e_ite c a b => [cond_tree (block G P c) (block G P a) (block G P b)]
   | e_bin a o b => as_binop a (block G P a) ++ op_tree o :: as_binop b (block G P b)

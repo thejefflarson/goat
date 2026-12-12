@@ -233,7 +233,7 @@ Qed.
 
 (* if 1 < 2 then "s" else 3 + 4 done: a conditional, a string and two operations. *)
 Definition conditional_program : list tok :=
-  [TSym "if"; TNum 1; TSym "<"; TNum 2; TSym "then"; TStr; TSym "else";
+  [TSym "if"; TNum 1; TSym "<"; TNum 2; TSym "then"; TStr ""; TSym "else";
    TNum 3; TSym "+"; TNum 4; TSym "done"].
 
 Definition conditional_tree : tree :=
@@ -244,7 +244,7 @@ Definition conditional_tree : tree :=
            Node R_expr
              [Node R_number [Leaf (TNum 1)]; Node R_lt [sym "<"];
               Node R_number [Leaf (TNum 2)]];
-           sym "then"; Node R_expr [Node R_string [Leaf TStr]]; sym "else";
+           sym "then"; Node R_expr [Node R_string [Leaf (TStr "")]]; sym "else";
            Node R_expr
              [Node R_number [Leaf (TNum 3)]; Node R_plus [sym "+"];
               Node R_number [Leaf (TNum 4)]];
