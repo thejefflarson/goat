@@ -449,7 +449,7 @@ let cutloops_ok cuts a =
    (stage 7.8dh): Split_chain that enters the fields of entries read absent, so an entry
    whose presence is a variable read absent needs D's lack or the witness's image of its
    rest to lack its label, and a literal Bool entry needs D's lack. *)
-type ldmode = Full | Tail | Chain | Split_tail | Split_chain | Live | Live_b | Full_oa | Il | Fx | Fx2 | Fx3 | Fx4
+type ldmode = Full | Tail | Chain | Split_tail | Split_chain | Live | Live_b | Full_oa | Il | Fx | Fx2 | Fx3 | Fx4 | Fe
 let ld_mode = ref Full
 let oa_fixed : int list option ref = ref None
 (* -oa_all: take every presence atom as skipped, so full_oa reads BoolLacks alone (stage 7.8de).
@@ -491,13 +491,14 @@ let rec ld_ok_at d (t1, t2) a =
      the call outside fields of entries read absent; Fx2 when no atom of its field occurs
      anywhere else in the call; Fx3 unless the call binds a variable that occurs in its
      field; Fx4 as Fx3, and also when an entry read absent around it is one the leaf's cut
-     set (W's occ_pres or cut_vars) takes. *)
+     set (W's occ_pres or cut_vars) takes; Fe always (stage 7.8dj, under erasure). *)
   let dead = ref false and encl = ref [] in
   let all_occ = all_vars_list t1 @ all_vars_list t2 in
   let live_all = live_t a (live_t a [] t1) t2 in
   let free_field t =
     let vs = uniq (all_vars t) in
-    if !ld_mode = Fx then List.for_all (fun v -> not (List.mem v live_all)) vs
+    if !ld_mode = Fe then true
+    else if !ld_mode = Fx then List.for_all (fun v -> not (List.mem v live_all)) vs
     else if !ld_mode = Fx3 || !ld_mode = Fx4 then
       let (bound, cuts) = match t1, t2 with
         | Typ_Var b, t | t, Typ_Var b -> ([ b ], occ_pres b t)
@@ -513,7 +514,7 @@ let rec ld_ok_at d (t1, t2) a =
     | _ -> true
   and gr = function
     | Row_Ext (_, t, r) -> gt t && gr r
-    | Row_Maybe (l, Typ_Bool, t, r) when !dead && (!ld_mode = Fx || !ld_mode = Fx2 || !ld_mode = Fx3 || !ld_mode = Fx4) ->
+    | Row_Maybe (l, Typ_Bool, t, r) when !dead && (!ld_mode = Fx || !ld_mode = Fx2 || !ld_mode = Fx3 || !ld_mode = Fx4 || !ld_mode = Fe) ->
       (rlacksD d l r || free_field t) && gt t && gr r
     | Row_Maybe (l, pp, t, r) when !ld_mode = Live_b ->
       let abs = absent pp in
@@ -528,9 +529,9 @@ let rec ld_ok_at d (t1, t2) a =
         | Split_chain -> if pp = Typ_Bool then rlacksD d l r else image_lacks l r
         | Live | Live_b -> rlacksD d l r
         | Full_oa -> dead_only pp || rlacksD d l r
-        | Fx | Fx2 | Fx3 | Fx4 -> rlacksD d l r
+        | Fx | Fx2 | Fx3 | Fx4 | Fe -> rlacksD d l r
         | Il -> rlacksD d l r || (pp <> Typ_Bool && image_lacks l r)) in
-      here && (if abs && !ld_mode <> Full && !ld_mode <> Full_oa && !ld_mode <> Il && !ld_mode <> Fx && !ld_mode <> Fx2 && !ld_mode <> Fx3 && !ld_mode <> Fx4 then true
+      here && (if abs && !ld_mode <> Full && !ld_mode <> Full_oa && !ld_mode <> Il && !ld_mode <> Fx && !ld_mode <> Fx2 && !ld_mode <> Fx3 && !ld_mode <> Fx4 && !ld_mode <> Fe then true
                else if abs then (let sv = !dead and se = !encl in dead := true; encl := pp :: se;
                                  let b = gt t in dead := sv; encl := se; b) else gt t) && gr r
     | _ -> true
@@ -689,7 +690,7 @@ let rec snb = function
 (* SpineNoBool of the second row is a top-level premise beside the full ld and the forms
    that keep its spine condition. *)
 let in_fragment p =
-  (match !ld_mode with Full | Live | Live_b | Full_oa | Il -> false | _ -> true)
+  (match !ld_mode with Full | Live | Live_b | Full_oa | Il | Fx | Fx2 | Fx3 | Fx4 | Fe -> false | _ -> true)
   || (match p.kind with KR (_, r2) -> snb r2 | KT _ -> true)
 
 let classify p =
@@ -1042,6 +1043,13 @@ let pinned () =
                   Row_Maybe (l, Typ_Var x, f y xv, Row_Ext (k, Typ_Record Row_Empty, Row_Empty))) });
     (* stage 7.8dj: lv one field down, so the call that holds the dead literal Bool entry
        binds no variable; Fx3 and Fx4 exempt the entry there, and W reaches lv's leaf *)
+    (* stage 7.8dj: fe admits a literal Bool entry without its lack inside a dead field,
+       and W's forced-absent rewrite unifies that field with a fresh variable, so the
+       entry reaches the top of a call where fe asks the lack (seed 1, -ld fe) *)
+    ("fe1", "a dead field W unifies with a fresh variable",
+     { lacks = Array.make nr_max [];
+       kind = KR (Row_Maybe (k, Typ_Var x, Typ_Record (Row_Maybe (2, Typ_Bool, Typ_Int, Row_Var (rv 0))), Row_Empty),
+                  Row_Empty) });
     ("lvr", "lv as the field of a record",
      { lacks = Array.make nr_max [];
        kind = KR (Row_Ext (k, Typ_Var (tv 0), Row_Empty),
@@ -1071,7 +1079,7 @@ let show_result p =
 
 (* ---------------- preservation at W's internal calls ---------------- *)
 
-let modes = [ ("full", Full); ("tail", Tail); ("chain", Chain); ("split_tail", Split_tail); ("split_chain", Split_chain); ("live", Live); ("live_b", Live_b); ("full_oa", Full_oa); ("il", Il); ("fx", Fx); ("fx2", Fx2); ("fx3", Fx3); ("fx4", Fx4) ]
+let modes = [ ("full", Full); ("tail", Tail); ("chain", Chain); ("split_tail", Split_tail); ("split_chain", Split_chain); ("live", Live); ("live_b", Live_b); ("full_oa", Full_oa); ("il", Il); ("fx", Fx); ("fx2", Fx2); ("fx3", Fx3); ("fx4", Fx4); ("fe", Fe) ]
 
 let prem_name () = fst (List.find (fun (_, m) -> m = !prem) modes)
 
@@ -1187,7 +1195,7 @@ let calls_verdict p =
        let cs = log_calls p in
        let broke = preserve_calls p top cs (ref 0) (ref 0) z in
        if Hashtbl.mem broke (prem_name ()) then "ld_broken"
-       else if !prem <> Fx && !prem <> Fx2 && !prem <> Fx3 && !prem <> Fx4 && List.exists (fun (d, a, b, _) -> not (bool_lacks_ok d [ a; b ])) cs then "boollacks_broken"
+       else if !prem <> Fx && !prem <> Fx2 && !prem <> Fx3 && !prem <> Fx4 && !prem <> Fe && List.exists (fun (d, a, b, _) -> not (bool_lacks_ok d [ a; b ])) cs then "boollacks_broken"
        else "ld_held"
      | `No -> "no_witness"
      | `Unknown -> "unknown")
