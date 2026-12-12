@@ -139,6 +139,7 @@ impl Kinds {
     /// asked of its fields, the others cannot.
     pub fn fits_record(self) -> (r: bool)
         ensures
+            r == self.fits(),
             r ==> self.sort() != Sort::Literal,
             !r && self.fragment() ==> self.rules_out_record() || self.only_scalar(),
     {
@@ -188,6 +189,11 @@ impl Kinds {
     pub closed spec fn fragment(self) -> bool {
         !self.appendable && (!self.ordered || self.literal || (!self.eq && !self.numeric
             && !self.quot)) && !(self.literal && self.quot)
+    }
+
+    /// Whether a record can satisfy every kind in the set, as a spec.
+    pub closed spec fn fits(self) -> bool {
+        !self.appendable && !self.ordered && !self.literal
     }
 
     /// `scalar_only` as a spec.
@@ -370,4 +376,58 @@ pub struct Violation {
 pub enum Offender {
     Type(Ty),
     Both,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LEAVES: [Leaf; 5] = [Leaf::Int, Leaf::Float, Leaf::Str, Leaf::Bool, Leaf::Unit];
+
+    fn conflict_free_sets() -> impl Iterator<Item = Kinds> {
+        (0..64u32)
+            .map(|bits| Kinds {
+                eq: bits & 1 != 0,
+                appendable: bits & 2 != 0,
+                numeric: bits & 4 != 0,
+                ordered: bits & 8 != 0,
+                literal: bits & 16 != 0,
+                quot: bits & 32 != 0,
+            })
+            .filter(|k| !k.conflicts())
+    }
+
+    fn in_fragment(k: Kinds) -> bool {
+        !k.appendable
+            && (!k.ordered || k.literal || (!k.eq && !k.numeric && !k.quot))
+            && !(k.literal && k.quot)
+    }
+
+    #[test]
+    fn a_refutation_is_a_refusal() {
+        for k in conflict_free_sets() {
+            for l in LEAVES {
+                assert!(!k.refutes_leaf(l) || !k.allows(l), "{k:?} {}", l as u8);
+            }
+            assert!(!k.refutes_record() || !k.fits_record(), "{k:?}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_in_the_fragment_is_a_refutation_or_a_scalar_kind() {
+        for k in conflict_free_sets().filter(|k| in_fragment(*k)) {
+            for l in LEAVES {
+                let non_number = matches!(l, Leaf::Str | Leaf::Bool | Leaf::Unit);
+                assert!(
+                    k.allows(l) || k.refutes_leaf(l) || (k.scalar_only() && non_number),
+                    "{k:?} {}",
+                    l as u8
+                );
+            }
+            assert!(
+                k.fits_record() || k.refutes_record() || k.scalar_only(),
+                "{k:?}"
+            );
+        }
+    }
 }
