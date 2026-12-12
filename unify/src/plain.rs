@@ -13639,6 +13639,65 @@ pub proof fn lemma_carries_bind(s0: &Store, s: &Store, sg: Subst, lim: int, x: u
     }
 }
 
+/// A call can give an old type a flag that is not a leaf, so `flags_leaf(full(s0, x))` does not
+/// carry to `full(s, x)`. Nothing keeps a variable that stands in a flag position out of a type
+/// position: `unify_plain` on `f ~ () -> Int` takes its bind arm (no kinds, the occurs check
+/// passes) and binds `f` to the function, and the record `{l^f: Int}`, flag `f`, then reads with
+/// the function as its flag. No premise of the class rules this out: `ps_a`, `ld_t`, `af_t`,
+/// `rows_agree` and `rows_nodup` do not read a flag, and `f` and `() -> Int` are leaves and
+/// functions of leaves. `bind_record` binds a variable to a record the same way; `unify_flag`,
+/// `unify_pres` and `absent_pres` bind only to a leaf, and a row binding binds no type variable.
+proof fn example_flag_bound_off_leaf(s0: &Store, s: &Store, f: u32)
+    requires
+        fin(s0),
+        fin(s),
+        bnd_ok(s0, s, Tgt::Ty(f), Typ::Func(Seq::empty(), Box::new(Typ::Int)), Rw::Empty),
+    ensures
+        ({
+            let fun = Typ::Func(Seq::empty(), Box::new(Typ::Int));
+            let x = Typ::Record(
+                Rw::Ext("l"@, Box::new(Typ::Int), Box::new(Typ::Var(f)), Box::new(Rw::Empty)),
+            );
+            &&& full(s0, x) == x
+            &&& flags_leaf(full(s0, x))
+            &&& full(s, x) == Typ::Record(
+                Rw::Ext("l"@, Box::new(Typ::Int), Box::new(fun), Box::new(Rw::Empty)),
+            )
+            &&& !flags_leaf(full(s, x))
+        }),
+{
+    let fun = Typ::Func(Seq::empty(), Box::new(Typ::Int));
+    let ra = Rw::Ext("l"@, Box::new(Typ::Int), Box::new(Typ::Var(f)), Box::new(Rw::Empty));
+    let x = Typ::Record(ra);
+    assert(free_t(s0, Typ::Var(f)));
+    assert(free_t(s0, Typ::Int));
+    assert(free_rw(s0, Rw::Empty));
+    assert(free_rw(s0, ra));
+    lemma_full_self(s0, x);
+    lemma_res_of_stuck(s, x);
+    lemma_full_record(s, x, ra);
+    lemma_row_fin(s, x);
+    lemma_rres_of_stuck(s, ra);
+    lemma_full_rw_ext(s, ra, "l"@, Typ::Int, Typ::Var(f), Rw::Empty);
+    lemma_full_self(s, Typ::Int);
+    lemma_res_step(s, f, fun);
+    lemma_full_res_eq(s, Typ::Var(f), fun);
+    assert(free_t(s, Typ::Int));
+    assert(free_t(s, fun));
+    lemma_full_self(s, fun);
+    lemma_rres_of_stuck(s, Rw::Empty);
+    lemma_full_rw_leaf(s, Rw::Empty);
+    assert(full_rw(s, ra) == Rw::Ext("l"@, Box::new(Typ::Int), Box::new(fun), Box::new(Rw::Empty)));
+    assert(flags_leaf(Typ::Int));
+    assert(flags_leaf_rw(Rw::Empty));
+    assert(flags_leaf_rw(ra));
+    assert(flags_leaf(x));
+    assert(!leaf_t(fun));
+    let rs = Rw::Ext("l"@, Box::new(Typ::Int), Box::new(fun), Box::new(Rw::Empty));
+    assert(full(s, x) == Typ::Record(rs));
+    assert(!flags_leaf_rw(rs));
+}
+
 /// Two types the store resolves alike have one `full`.
 pub proof fn lemma_full_res_eq(s: &Store, t: Typ, t2: Typ)
     requires
