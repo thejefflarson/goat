@@ -1179,6 +1179,26 @@ variable minted for a flag at a type.
 
 The discipline is not yet a conclusion of `unify_plain`; it is wired in with step 2.
 
+#### As built, V3c, `carries` composes
+
+`lemma_carries_trans`: `carries(s0, s1, fs, fs1, sg, sg1, lim)` and
+`carries(s1, s2, fs1, fs2, sg1, sg2, lim1)` give `carries(s0, s2, fs, fs2, sg, sg2, lim)`, when `s2`
+extends `s1`. For an old variable `v`, let `u1 = full(s1, v)`:
+
+- `lemma_full_full` (and `lemma_full_rw_full` for a row variable, through a record) makes
+  `full(s2, u1)` the variable's reading after both calls.
+- `lemma_carry_t` (and `lemma_carry_rw`, `lemma_carry_rl`) moves `ps_a`, `ld_t`, `af_t` and the
+  lacks from `u1` under `sg1` to that reading under `sg2`.
+- `lemma_carry_kall` (and `lemma_carry_kall_rw`) is `lemma_apply_reads` across a call: the images
+  of `u1` under `sg1` and of `full(s2, u1)` under `sg2` are equal up to `req`. It asks
+  `flags_leaf(u1)`, which the first call's discipline gives (`lemma_fd_carries_flags_leaf`), and
+  `ps_a(sg1, u1)`, which presences need (`lemma_carry_pres`). Chained with the first call's
+  `kall((sg.ty)(v), apply(sg1, u1))`, it gives the `kall` conjunct.
+- `lemma_fd_carries_trans` composes the discipline.
+
+Like `lemma_fd_carries_trans`, it asks that every old variable's reading after the first call lie
+below `lim1`; wiring step 2 supplies it from the store's limit.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
@@ -1778,7 +1798,7 @@ reads both sides.
 | conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim. `re_keeps(sg, ps, t)` is one input's half; `lemma_re_keeps_avoid` and `lemma_re_keeps_parts` give the frame of a re-choice (see "The re-choice across the parts of a call"). The dead-only conjunct (every atom of `ps` occurs in `full(s, a)` and `full(s, b)` only where `sg` reads it dead: `deadT`/`deadOnly` in `GoatUnifySpec.v`, `dead_t`/`dead_rw`/`dead_only` here) is part of the conclusion in both, so the parts of a call that share a presence atom are joined atom by atom (`lemma_dead_frame`, `lemma_re_keeps_parts_dead`, `lemma_re_keeps_seq`; the frame also asks `ps_a` and `flags_leaf`) | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
 | conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable; `lemma_apply_full` (a respecting `sg` makes `t` and `full(s, t)` equal up to `req`, under `ps_a` and `flags_leaf` of the reading) and `lemma_carries_bind` (step 2's bind case), not yet wired in | V3 (agreement up to the re-choice) |
-| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT`, `af` and the lacks, of the old variables `s` leaves free), used by `lemma_prem_carry` to move premises 2 to 4 to the next sub-call; not yet a conclusion of `unify_plain`. `flags_leaf` of what an old variable reads as is not carried by a call without the flag discipline (`example_flag_bound_off_leaf`); `carries` carries the discipline (`fd_carries`), which gives it (`lemma_fd_carries_flags_leaf`) | V3c |
+| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT`, `af` and the lacks, of the old variables `s` leaves free), used by `lemma_prem_carry` to move premises 2 to 4 to the next sub-call, and composed by `lemma_carries_trans`; not yet a conclusion of `unify_plain`. `flags_leaf` of what an old variable reads as is not carried by a call without the flag discipline (`example_flag_bound_off_leaf`); `carries` carries the discipline (`fd_carries`), which gives it (`lemma_fd_carries_flags_leaf`) | V3c |
 
 The premises `DOk D n` and `DsrtA D Sg` are not in the amendment's list of six; they are the
 environment conditions `unify_tD_complete_full` has (`DOk`, `DrowW`) and `PkgF` carries
