@@ -846,14 +846,37 @@ mod plain_fragment {
     }
 
     #[test]
-    fn a_field_of_uncertain_presence_in_the_row_a_lacking_variable_meets_is_left_to_the_rest() {
+    fn a_field_of_uncertain_presence_the_lacking_variable_does_not_lack_is_bound_plain() {
         let (mut s, mut p) = (store(), Probe::default());
         ban(&mut s, 7, &["z"]);
         let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
         let uncertain = Ty::Record(extend("x", Ty::Int, maybe("y", 5, Ty::Int, Row::Empty)));
         let run = unify_plain(&mut s, &mut p, &open, &uncertain, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(p.row_escapes, 0);
+        assert!(row_of(&s, 7).is_some());
+    }
+
+    #[test]
+    fn a_field_of_uncertain_presence_with_a_label_the_variable_lacks_is_left_to_the_rest() {
+        let (mut s, mut p) = (store(), Probe::default());
+        ban(&mut s, 7, &["y"]);
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let uncertain = Ty::Record(extend("x", Ty::Int, maybe("y", 5, Ty::Int, Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &open, &uncertain, 8);
         assert!(!run.plain);
         assert_eq!(p.row_escapes, 1);
+    }
+
+    #[test]
+    fn a_row_variable_does_not_bind_to_a_row_that_holds_it_behind_an_uncertain_entry() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let open = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+        let cyclic = Ty::Record(extend("x", Ty::Int, maybe("y", 5, Ty::Int, Row::Var(7))));
+        let run = unify_plain(&mut s, &mut p, &open, &cyclic, 8);
+        assert!(!run.plain);
+        assert_eq!(p.row_escapes, 1);
+        assert_eq!(row_of(&s, 7), None);
     }
 
     #[test]
