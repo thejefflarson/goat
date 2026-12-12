@@ -15451,6 +15451,81 @@ proof fn lemma_carry_kall_rw(
     }
 }
 
+/// Step 2 of `UnifierMostGeneral` for a call from `s0` to `s` on `a` and `b`, under a `sg` that
+/// unifies them: a re-choice `ps` of presence atoms of the inputs, and a `sg2` that respects `s`,
+/// agrees with `re_b(sg, ps)` on the old variables, and with it carries the premises and the flag
+/// discipline from `s0` to `s`.
+pub open spec fn mg_step(s0: &Store, s: &Store, fs: Set<u32>, sg: Subst, a: Typ, b: Typ) -> bool {
+    exists|ps: Set<u32>, sg2: Subst, fs2: Set<u32>|
+        #![trigger re_choice(s0, sg, ps, a, b), respects(sg2, s), carries(
+            s0,
+            s,
+            fs,
+            fs2,
+            re_b(sg, ps),
+            sg2,
+            s0.limit(),
+        )]
+        {
+            &&& re_choice(s0, sg, ps, a, b)
+            &&& respects(sg2, s)
+            &&& agree(re_b(sg, ps), sg2, s0.limit())
+            &&& carries(s0, s, fs, fs2, re_b(sg, ps), sg2, s0.limit())
+        }
+}
+
+/// Step 2 in `unify_plain`'s bind arm: `tx` reads as the free variable `x` and `tt0` as `tt`, and
+/// the bind of `x` to `tt` makes `s`. The re-choice is empty and `sg` itself is the witness; the
+/// discipline on `tx` keeps `x` out of `fs`.
+pub proof fn lemma_mg_bind(
+    s0: &Store,
+    s: &Store,
+    fs: Set<u32>,
+    sg: Subst,
+    a: Typ,
+    b: Typ,
+    tx: Typ,
+    tt0: Typ,
+    x: u32,
+    tt: Typ,
+)
+    requires
+        fin(s0),
+        fin(s),
+        res(s0, tx) == Some(Typ::Var(x)),
+        res(s0, tt0) == Some(tt),
+        bnd_ok(s0, s, Tgt::Ty(x), tt, Rw::Empty),
+        lacks_grow(s0, s),
+        respects(sg, s),
+        prem_one(s0, sg, tt0),
+        fd_t(fs, full(s0, tx)),
+        fd_t(fs, full(s0, tt0)),
+    ensures
+        mg_step(s0, s, fs, sg, a, b),
+{
+    lemma_res_stuck(s0, tx, Typ::Var(x));
+    lemma_res_of_stuck(s0, Typ::Var(x));
+    lemma_full_res_eq(s0, tx, Typ::Var(x));
+    lemma_full_leaf(s0, Typ::Var(x));
+    lemma_res_stuck(s0, tt0, tt);
+    lemma_res_of_stuck(s0, tt);
+    lemma_full_res_eq(s0, tt0, tt);
+    lemma_carries_bind(s0, s, fs, sg, s0.limit(), x, tt);
+    lemma_re_choice_empty(s0, sg, a, b);
+    lemma_re_b_empty(sg);
+    lemma_agree_refl(sg, s0.limit());
+    let ps = Set::<u32>::empty();
+    assert(re_choice(s0, sg, ps, a, b) && respects(sg, s) && carries(
+        s0,
+        s,
+        fs,
+        fs,
+        re_b(sg, ps),
+        sg,
+        s0.limit(),
+    ));
+}
+
 /// What two calls in sequence carry composes: an old variable of the first reads, after the
 /// first, as a type the second carries on (`lemma_carry_t`, `lemma_carry_kall`), and its reading
 /// after the second is that type's (`lemma_full_full`). The flags of what it reads as after the
