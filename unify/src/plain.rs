@@ -13189,6 +13189,115 @@ proof fn lemma_full_reads(s: &Store, t: Typ)
     assert(is_full(s, t, u));
 }
 
+/// Every variable `apply` reads in `t` is one the store leaves free.
+pub open spec fn free_t(s: &Store, t: Typ) -> bool
+    decreases t, 1nat, 0nat,
+{
+    match t {
+        Typ::Var(v) => bound(s, v) is None,
+        Typ::Func(xs, r) => (forall|i: int| 0 <= i < xs.len() ==> free_t(s, #[trigger] xs[i]))
+            && free_t(s, *r),
+        Typ::Record(r) | Typ::Variant(r) => free_rw(s, r),
+        _ => true,
+    }
+}
+
+pub open spec fn free_rw(s: &Store, r: Rw) -> bool
+    decreases r, 1nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, f, rest) => free_t(s, *t) && free_t(s, *f) && free_rw(s, *rest),
+        Rw::Maybe(_, p, t, f, rest) => free_t(s, *p) && free_t(s, *t) && free_t(s, *f) && free_rw(
+            s,
+            *rest,
+        ),
+        Rw::Var(w) => rbound(s, w) is None,
+        Rw::Empty => true,
+    }
+}
+
+/// A reading leaves no bound variable behind.
+proof fn lemma_reads_free(s: &Store, t: Typ, u: Typ, n: nat)
+    requires
+        reads(s, t, u, n),
+    ensures
+        free_t(s, u),
+    decreases n, 1nat,
+{
+    reveal_with_fuel(reads, 2);
+    let h = res(s, t)->Some_0;
+    lemma_res_stuck(s, t, h);
+    match (h, u) {
+        (Typ::Func(xs, r), Typ::Func(us, ur)) => {
+            assert forall|i: int| 0 <= i < us.len() implies free_t(s, #[trigger] us[i]) by {
+                lemma_reads_args_free(s, xs, us, (n - 1) as nat, i);
+            }
+            lemma_reads_free(s, *r, *ur, (n - 1) as nat);
+        },
+        (Typ::Record(ra), Typ::Record(ua)) => {
+            lemma_reads_rw_free(s, ra, ua, (n - 1) as nat);
+        },
+        (Typ::Variant(ra), Typ::Variant(ua)) => {
+            lemma_reads_rw_free(s, ra, ua, (n - 1) as nat);
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_reads_args_free(s: &Store, xs: Seq<Typ>, us: Seq<Typ>, n: nat, i: int)
+    requires
+        reads_args(s, xs, us, n),
+        0 <= i < us.len(),
+    ensures
+        free_t(s, us[i]),
+    decreases n, 2nat, xs.len(),
+{
+    reveal_with_fuel(reads_args, 2);
+    if i == 0 {
+        lemma_reads_free(s, xs[0], us[0], n);
+    } else {
+        lemma_reads_args_free(s, xs.drop_first(), us.drop_first(), n, i - 1);
+    }
+}
+
+proof fn lemma_reads_rw_free(s: &Store, r: Rw, u: Rw, n: nat)
+    requires
+        reads_rw(s, r, u, n),
+    ensures
+        free_rw(s, u),
+    decreases n, 2nat,
+{
+    reveal_with_fuel(reads_rw, 2);
+    let h = rres(s, r)->Some_0;
+    lemma_rres_stuck(s, r, h);
+    match (h, u) {
+        (Rw::Ext(_, t, f, r1), Rw::Ext(_, ut, uf, ur)) => {
+            lemma_reads_free(s, *t, *ut, (n - 1) as nat);
+            lemma_reads_free(s, *f, *uf, (n - 1) as nat);
+            lemma_reads_rw_free(s, *r1, *ur, (n - 1) as nat);
+        },
+        (Rw::Maybe(_, p, t, f, r1), Rw::Maybe(_, up, ut, uf, ur)) => {
+            lemma_reads_free(s, *p, *up, (n - 1) as nat);
+            lemma_reads_free(s, *t, *ut, (n - 1) as nat);
+            lemma_reads_free(s, *f, *uf, (n - 1) as nat);
+            lemma_reads_rw_free(s, *r1, *ur, (n - 1) as nat);
+        },
+        _ => {},
+    }
+}
+
+/// `full(s, t)` leaves no bound variable behind.
+pub proof fn lemma_full_free(s: &Store, t: Typ)
+    requires
+        fin(s),
+    ensures
+        free_t(s, full(s, t)),
+{
+    lemma_full_reads(s, t);
+    let n = choose|n: nat| reads(s, t, full(s, t), n);
+    lemma_reads_free(s, t, full(s, t), n);
+}
+
 /// `full` of a function is a function of the `full` of its parts.
 pub proof fn lemma_full_func(s: &Store, t: Typ, xs: Seq<Typ>, r: Typ)
     requires
@@ -13670,24 +13779,229 @@ proof fn lemma_kall_pres(u: Typ, w: Typ)
     assert(kt(1, u, w));
 }
 
-/// What a call hands on, for premises 2 and 3 (`PkgD`'s `psA` and `PkgE`'s `ldT` of
-/// `GoatUnifySpec.v`): each old variable reads in `s2` as a type whose image under `sg2` is, up to
-/// `req`, its image under `sg`, and meets `ps_a` and `ld_t` there; each old row variable reads as
-/// a row that meets them and lacks, read in `s2`, what the variable lacked in `s`.
+/// What `rsat_b` asks of the row variable a row ends in.
+pub open spec fn tail_sat(sg: Subst, k: Sort, r: Rw) -> bool {
+    match rtail(r) {
+        Rw::Var(v) => finer((sg.rsort)(v), k),
+        _ => true,
+    }
+}
+
+/// Every entry of `r` that `rcols` reads, unless its presence is `Bool`, has a field that
+/// satisfies `k`.
+pub open spec fn cols_sat(sg: Subst, k: Sort, r: Rw, bv: Seq<u32>) -> bool {
+    forall|l: Seq<char>, i: int|
+        #![trigger rcols(r, l)[i]]
+        0 <= i < rcols(r, l).len() && rcols(r, l)[i].0 != Typ::Bool ==> sat_b(
+            sg,
+            k,
+            rcols(r, l)[i].1,
+            bv,
+        )
+}
+
+proof fn lemma_rsat_tail(sg: Subst, k: Sort, r: Rw, bv: Seq<u32>)
+    requires
+        rsat_b(sg, k, r, bv),
+    ensures
+        tail_sat(sg, k, r),
+    decreases r,
+{
+    match r {
+        Rw::Ext(_, _, _, rest) => lemma_rsat_tail(sg, k, *rest, bv),
+        Rw::Maybe(_, _, _, _, rest) => lemma_rsat_tail(sg, k, *rest, bv),
+        _ => {},
+    }
+}
+
+/// `rsat_b` read through `rcols`: a row satisfies `k` when every entry `rcols` reads, unless
+/// its presence is `Bool`, has a field that does, and its row variable does.
+proof fn lemma_rsat_of_cols(sg: Subst, k: Sort, r: Rw, bv: Seq<u32>)
+    requires
+        cols_sat(sg, k, r, bv),
+        tail_sat(sg, k, r),
+    ensures
+        rsat_b(sg, k, r, bv),
+    decreases r,
+{
+    match r {
+        Rw::Ext(l2, t, m, rest) => {
+            assert(rcols(r, l2)[0] == (Typ::Unit, *t, *m));
+            assert forall|l: Seq<char>, i: int|
+                #![trigger rcols(*rest, l)[i]]
+                0 <= i < rcols(*rest, l).len() && rcols(*rest, l)[i].0 != Typ::Bool implies sat_b(
+                sg,
+                k,
+                rcols(*rest, l)[i].1,
+                bv,
+            ) by {
+                if l == l2 {
+                    assert(rcols(r, l)[i + 1] == rcols(*rest, l)[i]);
+                } else {
+                    assert(rcols(r, l) == rcols(*rest, l));
+                }
+            }
+            lemma_rsat_of_cols(sg, k, *rest, bv);
+        },
+        Rw::Maybe(l2, p, t, m, rest) => {
+            let dropped = *p == Typ::Bool && rcols(*rest, l2).len() == 0 && rtail(*rest)
+                == Rw::Empty;
+            if !dropped {
+                assert(rcols(r, l2)[0] == (*p, *t, *m));
+            }
+            assert forall|l: Seq<char>, i: int|
+                #![trigger rcols(*rest, l)[i]]
+                0 <= i < rcols(*rest, l).len() && rcols(*rest, l)[i].0 != Typ::Bool implies sat_b(
+                sg,
+                k,
+                rcols(*rest, l)[i].1,
+                bv,
+            ) by {
+                if l == l2 {
+                    assert(rcols(r, l)[i + 1] == rcols(*rest, l)[i]);
+                } else {
+                    assert(rcols(r, l) == rcols(*rest, l));
+                }
+            }
+            lemma_rsat_of_cols(sg, k, *rest, bv);
+        },
+        _ => {},
+    }
+}
+
+/// An entry `rcols` reads from a row that satisfies `k`, unless its presence is `Bool`, has a
+/// field whose `kall`-equals satisfy `k`.
+proof fn lemma_cols_sat_kall(sg: Subst, k: Sort, r: Rw, bv: Seq<u32>, l: Seq<char>, i: int, w: Typ)
+    requires
+        rsat_b(sg, k, r, bv),
+        0 <= i < rcols(r, l).len(),
+        rcols(r, l)[i].0 != Typ::Bool,
+        kall(rcols(r, l)[i].1, w),
+    ensures
+        sat_b(sg, k, w, bv),
+    decreases r, 0nat,
+{
+    match r {
+        Rw::Ext(l2, t, m, rest) => {
+            if l2 == l {
+                if i == 0 {
+                    lemma_sat_kall(sg, k, *t, w, bv);
+                } else {
+                    assert(rcols(r, l)[i] == rcols(*rest, l)[i - 1]);
+                    lemma_cols_sat_kall(sg, k, *rest, bv, l, i - 1, w);
+                }
+            } else {
+                lemma_cols_sat_kall(sg, k, *rest, bv, l, i, w);
+            }
+        },
+        Rw::Maybe(l2, p, t, m, rest) => {
+            if l2 == l {
+                if i == 0 {
+                    assert(rcols(r, l)[0] == (*p, *t, *m));
+                    lemma_sat_kall(sg, k, *t, w, bv);
+                } else {
+                    assert(rcols(r, l)[i] == rcols(*rest, l)[i - 1]);
+                    lemma_cols_sat_kall(sg, k, *rest, bv, l, i - 1, w);
+                }
+            } else {
+                lemma_cols_sat_kall(sg, k, *rest, bv, l, i, w);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// A row related by `kr_all` to one that satisfies `k` satisfies it.
+pub proof fn lemma_rsat_kall(sg: Subst, k: Sort, ra: Rw, rb: Rw, bv: Seq<u32>)
+    requires
+        rsat_b(sg, k, ra, bv),
+        kr_all(ra, rb),
+    ensures
+        rsat_b(sg, k, rb, bv),
+    decreases ra, 1nat,
+{
+    assert(rperm(kt_eq(0), ra, rb));
+    lemma_rsat_tail(sg, k, ra, bv);
+    assert forall|l: Seq<char>, i: int|
+        #![trigger rcols(rb, l)[i]]
+        0 <= i < rcols(rb, l).len() && rcols(rb, l)[i].0 != Typ::Bool implies sat_b(
+        sg,
+        k,
+        rcols(rb, l)[i].1,
+        bv,
+    ) by {
+        let (ca, cb) = (rcols(ra, l), rcols(rb, l));
+        assert(cols_rel(kt_eq(0), ca, cb));
+        assert(erel(kt_eq(0), ca[i], cb[i]));
+        assert forall|n: nat| #[trigger] kt(n, ca[i].1, cb[i].1) by {
+            assert(rperm(kt_eq(n), ra, rb));
+            assert(cols_rel(kt_eq(n), ca, cb));
+            assert(erel(kt_eq(n), ca[i], cb[i]));
+        }
+        lemma_cols_sat_kall(sg, k, ra, bv, l, i, cb[i].1);
+    }
+    lemma_rsat_of_cols(sg, k, rb, bv);
+}
+
+/// A type related by `kall` to one that satisfies `k` satisfies it: `sat_b` reads a live
+/// entry's field, which `kall` relates, and not a dead one's.
+pub proof fn lemma_sat_kall(sg: Subst, k: Sort, u: Typ, v: Typ, bv: Seq<u32>)
+    requires
+        sat_b(sg, k, u, bv),
+        kall(u, v),
+    ensures
+        sat_b(sg, k, v, bv),
+    decreases u, 2nat,
+{
+    assert(kt(1, u, v));
+    match (u, v) {
+        (Typ::Record(ra), Typ::Record(rb)) => {
+            lemma_kall_rows(ra, rb);
+            if k != Sort::Any && k != Sort::Literal {
+                lemma_rsat_kall(sg, k, ra, rb, bv);
+            }
+        },
+        (Typ::Variant(ra), Typ::Variant(rb)) => {
+            lemma_kall_rows(ra, rb);
+            if k == Sort::Eq {
+                lemma_rsat_kall(sg, k, ra, rb, bv);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// What a call hands on, for premises 2 to 4 (`PkgD`'s `psA`, `PkgE`'s `ldT` and `PkgF`'s `af`
+/// of `GoatUnifySpec.v`): each old variable that `s` leaves free reads in `s2` as a type whose image under `sg2` is, up
+/// to `req`, its image under `sg`, and meets `ps_a`, `ld_t` and `af_t` there; each old row
+/// variable reads as a row that meets them, whose image is the variable's up to `req`, and that
+/// lacks, read in `s2`, what the variable lacked in `s`. The sorts are `sg`'s.
 pub open spec fn carries(s: &Store, s2: &Store, sg: Subst, sg2: Subst, lim: int) -> bool {
+    &&& sg2.tsort == sg.tsort
+    &&& sg2.rsort == sg.rsort
     &&& forall|v: u32|
         #![trigger full(s2, Typ::Var(v))]
-        v < lim ==> {
+        v < lim && bound(s, v) is None ==> {
             &&& kall((sg.ty)(v), apply(sg2, full(s2, Typ::Var(v))))
             &&& ps_a(sg2, full(s2, Typ::Var(v)))
             &&& ld_t(s2, sg2, full(s2, Typ::Var(v)))
+            &&& af_t(sg2, full(s2, Typ::Var(v)))
         }
     &&& forall|w: u32|
         #![trigger full_rw(s2, Rw::Var(w))]
-        w < lim ==> psr_a(sg2, full_rw(s2, Rw::Var(w))) && ldr_d(s2, sg2, full_rw(s2, Rw::Var(w)))
+        w < lim && rbound(s, w) is None ==> {
+            &&& kr_all((sg.row)(w), apply_rw(sg2, full_rw(s2, Rw::Var(w))))
+            &&& psr_a(sg2, full_rw(s2, Rw::Var(w)))
+            &&& ldr_d(s2, sg2, full_rw(s2, Rw::Var(w)))
+            &&& afr_t(sg2, full_rw(s2, Rw::Var(w)))
+        }
     &&& forall|w: u32, l: Seq<char>|
         #![trigger s.lacks_at(w, u32::MAX, l)]
-        w < lim && s.lacks_at(w, u32::MAX, l) ==> rl_d(s2, full_rw(s2, Rw::Var(w)), l)
+        w < lim && rbound(s, w) is None && s.lacks_at(w, u32::MAX, l) ==> rl_d(
+            s2,
+            full_rw(s2, Rw::Var(w)),
+            l,
+        )
 }
 
 /// `rl_d` passes from a row to its reading in a later store.
@@ -13695,6 +14009,7 @@ proof fn lemma_carry_rl(s: &Store, s2: &Store, sg: Subst, sg2: Subst, lim: int, 
     requires
         carries(s, s2, sg, sg2, lim),
         rw_below(r, lim),
+        free_rw(s, r),
         rw_fin(s2, r),
         rl_d(s, r, l),
     ensures
@@ -13724,18 +14039,149 @@ proof fn lemma_carry_rl(s: &Store, s2: &Store, sg: Subst, sg2: Subst, lim: int, 
     }
 }
 
-/// Premises 2 and 3 pass from a type to its reading in a later store, given what the call
+/// A sort that the image of `t` under `sg` satisfies, the image of its reading in a later store
+/// under `sg2` satisfies, given what the call carries.
+proof fn lemma_sat_carry(
+    s: &Store,
+    s2: &Store,
+    sg: Subst,
+    sg2: Subst,
+    lim: int,
+    k: Sort,
+    t: Typ,
+    bv: Seq<u32>,
+)
+    requires
+        fin(s2),
+        carries(s, s2, sg, sg2, lim),
+        typ_below(t, lim),
+        free_t(s, t),
+        ps_a(sg, t),
+        sat_b(sg, k, apply(sg, t), bv),
+    ensures
+        sat_b(sg2, k, apply(sg2, full(s2, t)), bv),
+    decreases t, 1nat,
+{
+    match t {
+        Typ::Var(v) => {
+            let w = apply(sg2, full(s2, t));
+            lemma_sat_kall(sg, k, (sg.ty)(v), w, bv);
+            lemma_sat_agree(sg, sg2, k, w, bv);
+        },
+        Typ::Func(xs, r) => {
+            lemma_res_of_stuck(s2, t);
+            lemma_full_func(s2, t, xs, *r);
+        },
+        Typ::Record(r) => {
+            lemma_res_of_stuck(s2, t);
+            lemma_full_record(s2, t, r);
+            lemma_row_fin(s2, t);
+            if k != Sort::Any && k != Sort::Literal {
+                lemma_rsat_carry(s, s2, sg, sg2, lim, k, r, bv);
+            }
+        },
+        Typ::Variant(r) => {
+            lemma_res_of_stuck(s2, t);
+            lemma_full_variant(s2, t, r);
+            lemma_row_fin(s2, t);
+            if k == Sort::Eq {
+                lemma_rsat_carry(s, s2, sg, sg2, lim, k, r, bv);
+            }
+        },
+        _ => {
+            lemma_full_leaf(s2, t);
+            lemma_sat_agree(sg, sg2, k, t, bv);
+        },
+    }
+}
+
+proof fn lemma_rsat_carry(
+    s: &Store,
+    s2: &Store,
+    sg: Subst,
+    sg2: Subst,
+    lim: int,
+    k: Sort,
+    r: Rw,
+    bv: Seq<u32>,
+)
+    requires
+        fin(s2),
+        carries(s, s2, sg, sg2, lim),
+        rw_below(r, lim),
+        free_rw(s, r),
+        rw_fin(s2, r),
+        psr_a(sg, r),
+        rsat_b(sg, k, apply_rw(sg, r), bv),
+    ensures
+        rsat_b(sg2, k, apply_rw(sg2, full_rw(s2, r)), bv),
+    decreases r, 1nat,
+{
+    match r {
+        Rw::Ext(l, t, f, rest) => {
+            lemma_rres_of_stuck(s2, r);
+            lemma_full_rw_ext(s2, r, l, *t, *f, *rest);
+            lemma_rest_fin(s2, r);
+            lemma_sat_carry(s, s2, sg, sg2, lim, k, *t, bv);
+            lemma_rsat_carry(s, s2, sg, sg2, lim, k, *rest, bv);
+        },
+        Rw::Maybe(l, q, t, f, rest) => {
+            lemma_rres_of_stuck(s2, r);
+            lemma_full_rw_maybe(s2, r, l, *q, *t, *f, *rest);
+            lemma_rest_fin(s2, r);
+            lemma_carry_pres(s, s2, sg, sg2, lim, *q);
+            if apply(sg, *q) != Typ::Bool {
+                lemma_sat_carry(s, s2, sg, sg2, lim, k, *t, bv);
+            }
+            lemma_rsat_carry(s, s2, sg, sg2, lim, k, *rest, bv);
+        },
+        Rw::Var(w) => {
+            let u = apply_rw(sg2, full_rw(s2, r));
+            lemma_rsat_kall(sg, k, (sg.row)(w), u, bv);
+            lemma_rsat_agree(sg, sg2, k, u, bv);
+        },
+        Rw::Empty => {
+            lemma_full_rw_leaf(s2, r);
+        },
+    }
+}
+
+/// A presence `ps_a` allows reads the same in a later store.
+proof fn lemma_carry_pres(s: &Store, s2: &Store, sg: Subst, sg2: Subst, lim: int, q: Typ)
+    requires
+        carries(s, s2, sg, sg2, lim),
+        typ_below(q, lim),
+        free_t(s, q),
+        apply(sg, q) == Typ::Unit || apply(sg, q) == Typ::Bool,
+    ensures
+        apply(sg2, full(s2, q)) == apply(sg, q),
+{
+    match q {
+        Typ::Var(v) => {
+            assert(v < lim);
+            lemma_kall_pres(apply(sg, q), apply(sg2, full(s2, q)));
+        },
+        _ => {
+            lemma_full_leaf(s2, q);
+        },
+    }
+}
+
+/// Premises 2 to 4 pass from a type to its reading in a later store, given what the call
 /// carries for the variables in it.
 proof fn lemma_carry_t(s: &Store, s2: &Store, sg: Subst, sg2: Subst, lim: int, t: Typ)
     requires
         fin(s2),
         carries(s, s2, sg, sg2, lim),
         typ_below(t, lim),
+        free_t(s, t),
         ps_a(sg, t),
         ld_t(s, sg, t),
+        af_t(sg, t),
     ensures
         ps_a(sg2, full(s2, t)),
         ld_t(s2, sg2, full(s2, t)),
+        af_t(sg2, full(s2, t)),
     decreases t, 1nat,
 {
     match t {
@@ -13748,14 +14194,19 @@ proof fn lemma_carry_t(s: &Store, s2: &Store, sg: Subst, sg2: Subst, lim: int, t
             assert(u == Typ::Func(us, Box::new(ur)));
             lemma_ps_func(sg, xs, *r);
             lemma_ld_func(s, sg, xs, *r);
+            lemma_af_func(sg, xs, *r);
             assert forall|i: int| #![trigger us[i]]
-                0 <= i < us.len() implies ps_a(sg2, us[i]) && ld_t(s2, sg2, us[i]) by {
+                0 <= i < us.len() implies ps_a(sg2, us[i]) && ld_t(s2, sg2, us[i]) && af_t(
+                sg2,
+                us[i],
+            ) by {
                 assert(typ_below(xs[i], lim));
                 lemma_carry_t(s, s2, sg, sg2, lim, xs[i]);
             }
             lemma_carry_t(s, s2, sg, sg2, lim, *r);
             lemma_ps_func(sg2, us, ur);
             lemma_ld_func(s2, sg2, us, ur);
+            lemma_af_func(sg2, us, ur);
         },
         Typ::Record(r) => {
             lemma_res_of_stuck(s2, t);
@@ -13780,12 +14231,15 @@ proof fn lemma_carry_rw(s: &Store, s2: &Store, sg: Subst, sg2: Subst, lim: int, 
         fin(s2),
         carries(s, s2, sg, sg2, lim),
         rw_below(r, lim),
+        free_rw(s, r),
         rw_fin(s2, r),
         psr_a(sg, r),
         ldr_d(s, sg, r),
+        afr_t(sg, r),
     ensures
         psr_a(sg2, full_rw(s2, r)),
         ldr_d(s2, sg2, full_rw(s2, r)),
+        afr_t(sg2, full_rw(s2, r)),
     decreases r, 1nat,
 {
     match r {
@@ -13803,20 +14257,10 @@ proof fn lemma_carry_rw(s: &Store, s2: &Store, sg: Subst, sg2: Subst, lim: int, 
             lemma_carry_t(s, s2, sg, sg2, lim, *t);
             lemma_carry_rw(s, s2, sg, sg2, lim, *rest);
             let pq = apply(sg, *q);
-            match *q {
-                Typ::Var(v) => {
-                    assert(full(s2, Typ::Var(v)) == full(s2, *q));
-                    assert(typ_below(*q, lim));
-                    assert(v < lim);
-                    lemma_kall_pres(pq, apply(sg2, full(s2, *q)));
-                },
-                _ => {
-                    lemma_full_leaf(s2, *q);
-                },
-            }
-            assert(apply(sg2, full(s2, *q)) == pq);
+            lemma_carry_pres(s, s2, sg, sg2, lim, *q);
             if pq == Typ::Bool {
                 lemma_carry_rl(s, s2, sg, sg2, lim, *rest, l);
+                lemma_sat_carry(s, s2, sg, sg2, lim, Sort::Eq, *t, Seq::empty());
             }
         },
         Rw::Var(w) => {},
@@ -13826,8 +14270,8 @@ proof fn lemma_carry_rw(s: &Store, s2: &Store, sg: Subst, sg2: Subst, lim: int, 
     }
 }
 
-/// Premises 2 and 3 on an input, read in the store a call started from, pass to the input read in
-/// the store it left, given what the call carries for the old variables (`PkgD`, `PkgE`).
+/// Premises 2 to 4 on an input, read in the store a call started from, pass to the input read in
+/// the store it left, given what the call carries for the old variables (`PkgD`, `PkgE`, `PkgF`).
 /// `rows_agree` does not pass this way (`example_rows_agree_not_through_binding`): it is asked
 /// of each call's own pair.
 pub proof fn lemma_prem_carry(s: &Store, s2: &Store, sg: Subst, sg2: Subst, lim: int, x: Typ)
@@ -13837,12 +14281,11 @@ pub proof fn lemma_prem_carry(s: &Store, s2: &Store, sg: Subst, sg2: Subst, lim:
         extends(s, s2),
         carries(s, s2, sg, sg2, lim),
         typ_below(full(s, x), lim),
-        ps_a(sg, full(s, x)),
-        ld_t(s, sg, full(s, x)),
+        prem_one(s, sg, x),
     ensures
-        ps_a(sg2, full(s2, x)),
-        ld_t(s2, sg2, full(s2, x)),
+        prem_one(s2, sg2, x),
 {
+    lemma_full_free(s, x);
     lemma_carry_t(s, s2, sg, sg2, lim, full(s, x));
     lemma_full_full(s, s2, x);
 }

@@ -1049,14 +1049,37 @@ Also added: `lemma_full_variant`, `rw_fin` (a row has a reading) with `lemma_row
 
 Not carried yet:
 
-- `af_t`. Its field condition is `sat_b` at `Eq` of `apply(sg, t)`, and `apply(sg2, full(s2, t))`
-  is only `kall`-equal to it, so the step needs `sat_b` to be invariant under `kall` (through
-  `rcols`: a live entry's field is compared, a dead one's is not). That lemma does not exist yet.
 - `rows_nodup`, which stays a premise on the inputs as given (V3b).
 - `rows_agree`, which does not pass across a binding (`example_rows_agree_not_through_binding`)
   and is asked of each call's own pair.
 
 `carries` is not yet a conclusion of `unify_plain`; establishing it is part of step 2.
+
+#### As built, V3c, `af` carried
+
+`lemma_prem_carry` now carries all of `prem_one` (premises 2 to 4) from `full(s, x)` to
+`full(s2, x)`.
+
+- `lemma_sat_kall`: a type `kall`-equal to one that satisfies a sort satisfies it
+  (`lemma_rsat_kall` for rows). It goes through `rcols`: `rsat_b` holds exactly when every entry
+  `rcols` reads, unless its presence is `Bool`, has a field that satisfies the sort (`cols_sat`),
+  and the row variable does (`tail_sat`); `lemma_rsat_of_cols` and `lemma_rsat_tail` are the two
+  directions used. `rperm` pairs the `i`-th entries of a label and relates their fields unless
+  the presence is `Bool`. The measure is the catch the ticket named: a field `rcols` returns is
+  not a syntactic subterm, so the step from a row to a field is `lemma_cols_sat_kall`, which
+  walks the row itself to the `i`-th entry of the label and calls `lemma_sat_kall` on the field
+  it finds there. No depth bound was needed.
+- `lemma_sat_carry` and `lemma_rsat_carry`: a sort that `apply(sg, t)` satisfies,
+  `apply(sg2, full(s2, t))` satisfies. They walk `t`; at a variable they use `lemma_sat_kall`, and
+  at a row variable `lemma_rsat_kall`. `lemma_carry_pres` is the presence step that `ps_a` gives.
+- `carries` gained four things: the sorts of `sg2` are those of `sg` (`sat_b` reads them); each
+  old row variable's image is `(sg.row)(w)` up to `req` (`kr_all`), as a type variable's already
+  was; and `af_t`, `afr_t` on what the old variables read as.
+- `carries` now speaks only of the old variables that `s` leaves free (`bound(s, v) is None`,
+  `rbound(s, w) is None`). For a variable `s` binds, `ps_a` of what it reads as is not a premise
+  of anything, so no call could establish it. The carry lemmas ask `free_t(s, t)` (every
+  variable `apply` reads in `t` is free in `s`), and `lemma_full_free` gives it of `full(s, x)`
+  (`lemma_reads_free`).
 
 #### As built, V4a (closed rows that lack a label)
 
@@ -1647,7 +1670,7 @@ reads both sides.
 | `DsrtA D Sg` (row sorts `Any` or `Eq`, no `Numeric` or `Quot` atom sent to a record) | `DsrtA`, `DrowA`, `NNA` | none | V3 |
 | premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`, `ps_args` (an index recursion over a function's arguments, `lemma_ps_func`); `prem_one` asks it of `full(s, t)` (V3c, first part), `lemma_prem_one_func` hands it to the parts (second part), not yet asked by `respects` or `unify_plain`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable) | V3c |
 | premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), `prem_one` asks it of `full(s, t)`, not yet asked by `respects` or `unify_plain`; `rwf` on row-variable images, with `rl` read as `rlacks` | V3c |
-| premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), in `prem_one`, not yet asked | V3c |
+| premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), in `prem_one`, carried across a call by `lemma_prem_carry` (`lemma_sat_kall`: `sat_b` is invariant under `kall`), not yet asked | V3c |
 | premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), `prem_pair` asks it of the two `full`s, not yet asked by `unify_plain`. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding | V3c |
 | premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), not yet asked by `unify_plain` | threading, with V3c (see "As built, V3b, second part") |
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
@@ -1656,7 +1679,7 @@ reads both sides.
 | conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim. `re_keeps(sg, ps, t)` is one input's half; `lemma_re_keeps_avoid` and `lemma_re_keeps_parts` give the frame of a re-choice (see "The re-choice across the parts of a call"). The dead-only conjunct (every atom of `ps` occurs in `full(s, a)` and `full(s, b)` only where `sg` reads it dead: `deadT`/`deadOnly` in `GoatUnifySpec.v`, `dead_t`/`dead_rw`/`dead_only` here) is part of the conclusion in both, so the parts of a call that share a presence atom are joined atom by atom (`lemma_dead_frame`, `lemma_re_keeps_parts_dead`, `lemma_re_keeps_seq`; the frame also asks `ps_a` and `flags_leaf`) | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
 | conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable | V3 (agreement up to the re-choice) |
-| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT` and the lacks), used by `lemma_prem_carry` to move premises 2 and 3 to the next sub-call; not yet a conclusion of `unify_plain`; `af` not yet carried | V3c |
+| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT`, `af` and the lacks, of the old variables `s` leaves free), used by `lemma_prem_carry` to move premises 2 to 4 to the next sub-call; not yet a conclusion of `unify_plain` | V3c |
 
 The premises `DOk D n` and `DsrtA D Sg` are not in the amendment's list of six; they are the
 environment conditions `unify_tD_complete_full` has (`DOk`, `DrowW`) and `PkgF` carries
