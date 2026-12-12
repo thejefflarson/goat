@@ -895,13 +895,7 @@ beside `reads` in `plain.rs`.
   of the two `full`s. Neither is asked by `respects` or `unify_plain` yet. `rows_nodup` stays an
   input premise, as decided (V3b); it is stated on the inputs as given, and Coq states `nodupT`
   of the type W passes, which is `full`. See the D5 table.
-- Not done: handing `prem_one` of a function to its parts. `ps_a`, `ld_t`, `af_t` (and `rows_nodup`)
-  read a function's arguments with a `forall` triggered on a call of the function itself, so a lemma
-  `ps_a(sg, Func(xs, r)) ==> forall i. ps_a(sg, xs[i])` is not provable: the unfolded body mentions
-  the call at a lower fuel, and the trigger never fires (a one-line lemma with
-  `reveal_with_fuel(ps_a, 2)` fails). The fix is the one `rows_agree` took: index the three by a depth (`ps_n(n, ..)`,
-  `ps_a = exists n. ps_n(n, ..)`) and take the argument quantifier through a function value. The next
-  session does that before it threads the premises.
+- Handing `prem_one` of a function to its parts came in the second part (below).
 - The re-choice is `re_b(sg, ps)` (`reB Sg ps`: the atoms of `ps` read `Bool`, rows and sorts as in
   `sg`) with `pres_t`, `pres_r` (`presT`: `p` is the presence variable of an entry of uncertain
   presence, through functions, records and rows). `re_choice(s, sg, ps, a, b)` is conclusion 1 of
@@ -910,6 +904,30 @@ beside `reads` in `plain.rs`.
   `lemma_re_choice_empty` check the definition on the empty set. The claims of V3c are stated up to
   this re-choice, never pointwise: the extension of the substitution agrees with `re_b(sg, ps)`
   below the old limit, for some `ps`, and not with `sg`.
+
+#### As built, V3c, second part (the premises read through a function)
+
+`ps_a`, `ld_t`, `af_t` and `rows_nodup` read a function's arguments by a recursion on the index
+(`ps_args(sg, t, i)`, `ld_args`, `af_args`, `nodup_args`: argument `i`, then the rest), not by a
+`forall` triggered on a call of the function being defined. The `forall` could not be used from
+outside, because a trigger on a call inside its own recursion does not fire. The ticket named
+the depth-indexed device of `ag_rows` (`x = exists n. x_n(n, ..)`); it is not needed here and
+would cost something later. Rows are already structural, so a depth would exist only to carry the
+quantifier, and a premise stated as `exists n` cannot be rebuilt from the premises of its parts
+without taking a common depth (a `max` over a sequence, and a monotonicity lemma). The index
+recursion keeps each premise a plain recursive function, with the same meaning as before: the
+four have exactly the old values, so nothing that Rust runs, and nothing in a claim, changes.
+
+- `lemma_ps_func`, `lemma_ld_func`, `lemma_af_func`, `lemma_nodup_func`: the premise on a function
+  holds exactly when it holds on every argument and on the result (`<==>`, so both directions).
+- `lemma_prem_one_func`: `prem_one` of a type that reads to a function is `prem_one` of its
+  arguments and result (through `lemma_full_func`). `lemma_prem_one_record` hands a record to its
+  row, and `prem_rw` (the three premises on `full_rw(s, r)`) goes through a row with
+  `lemma_prem_rw_ext` and `lemma_prem_rw_maybe` (through `lemma_full_rw_ext` and
+  `lemma_full_rw_maybe`). The `Maybe` lemma states the presence condition of each premise on
+  `apply(sg, full(s, p))`.
+- Not done: the variant versions (no `lemma_full_variant` yet), and the direction that builds a
+  premise on the substituted type from the premises on the leaves (step 2).
 
 #### As built, V4a (closed rows that lack a label)
 
@@ -1409,7 +1427,7 @@ reads both sides.
 | input shape: `pf`, `atT n`, `DOk D n` | `pf`, `atT` (`GoatCompleteRfRows.v`), `DOk` (`GoatInferSort.v`) | `typ_below`, `rw_below`, `Store::wf` | nothing |
 | premise 1, `KR D d_any Sg` | `KR` (`GoatInferSort.v`): `kres`, `rkres` | `respects`: sorts (`sat_b`, `rsat_b`) and lacks (`rl`: syntactic, a row variable lacks nothing, as `rkok d_any` reads it) | nothing |
 | `DsrtA D Sg` (row sorts `Any` or `Eq`, no `Numeric` or `Quot` atom sent to a record) | `DsrtA`, `DrowA`, `NNA` | none | V3 |
-| premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`; `prem_one` asks it of `full(s, t)` (V3c, first part), not yet asked by `respects` or `unify_plain`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable) | V3c |
+| premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`, `ps_args` (an index recursion over a function's arguments, `lemma_ps_func`); `prem_one` asks it of `full(s, t)` (V3c, first part), `lemma_prem_one_func` hands it to the parts (second part), not yet asked by `respects` or `unify_plain`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable) | V3c |
 | premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), `prem_one` asks it of `full(s, t)`, not yet asked by `respects` or `unify_plain`; `rwf` on row-variable images, with `rl` read as `rlacks` | V3c |
 | premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), in `prem_one`, not yet asked | V3c |
 | premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), `prem_pair` asks it of the two `full`s, not yet asked by `unify_plain`. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding | V3c |
