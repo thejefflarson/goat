@@ -2134,6 +2134,22 @@ pub trait Outside {
             final(self).assumed() == old(self).assumed(),
     ;
 
+    /// Raises the failure of `label`, an entry of the open side `a`, which the closed row `b`
+    /// does not have (`UnifyFailure::Unexpected`). `variant` says which kind of row the two are.
+    fn unexpected_label(&mut self, store: &mut Store, label: &str, a: &Row, b: &Row, variant: bool)
+        ensures
+            *final(store) == *old(store),
+            final(self).assumed() == old(self).assumed(),
+    ;
+
+    /// Raises the failure of `label`, an entry of `b` that the closed row `a` does not have
+    /// (`UnifyFailure::Missing`).
+    fn missing_label(&mut self, store: &mut Store, label: &str, a: &Row, b: &Row, variant: bool)
+        ensures
+            *final(store) == *old(store),
+            final(self).assumed() == old(self).assumed(),
+    ;
+
     /// Whether `row` is small enough to bind a row variable to.
     fn within_row_budget(&mut self, store: &mut Store, row: &Row) -> bool
         ensures
@@ -7676,6 +7692,10 @@ fn unify_rows<O: Outside>(
                     false,
                 ) {
                     None => {
+                        if row_lacks(s, b_ref, l1, ROW_SPINE) {
+                            out.unexpected_label(s, l1, a_ref, b_ref, variant);
+                            return Run { clean: false, plain: true, refuted: false, unclaimed: true };
+                        }
                         out.escape_row(s, ra, rb, variant);
                         return Run { clean: false, plain: false, refuted: false, unclaimed: false };
                     },
@@ -8120,6 +8140,14 @@ fn unify_rows<O: Outside>(
         },
         (Row::Maybe { .. }, Row::Empty) | (Row::Empty, Row::Maybe { .. }) => {
             unify_absent(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
+        },
+        (Row::Extend { label, .. }, Row::Empty) => {
+            out.unexpected_label(s, label, a_ref, b_ref, variant);
+            Run { clean: false, plain: true, refuted: false, unclaimed: true }
+        },
+        (Row::Empty, Row::Extend { label, .. }) => {
+            out.missing_label(s, label, a_ref, b_ref, variant);
+            Run { clean: false, plain: true, refuted: false, unclaimed: true }
         },
         _ => {
             out.escape_row(s, ra, rb, variant);

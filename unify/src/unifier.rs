@@ -32,6 +32,14 @@ struct Rest<'u> {
     span: Span,
 }
 
+fn row_kind(variant: bool) -> RowKind {
+    if variant {
+        RowKind::Variant
+    } else {
+        RowKind::Record
+    }
+}
+
 impl Rest<'_> {
     fn with<T>(&mut self, store: &mut Store, f: impl FnOnce(&mut Unifier) -> T) -> T {
         std::mem::swap(&mut self.unifier.store, store);
@@ -106,6 +114,33 @@ impl Outside for Rest<'_> {
         self.with(store, |u| u.raise(span, failure));
     }
 
+    fn unexpected_label(
+        &mut self,
+        store: &mut Store,
+        label: &str,
+        a: &Row,
+        b: &Row,
+        variant: bool,
+    ) {
+        let failure = UnifyFailure::Unexpected {
+            kind: row_kind(variant),
+            label: label.to_string(),
+            rows: [a.clone(), b.clone()],
+        };
+        let span = self.span;
+        self.with(store, |u| u.raise(span, failure));
+    }
+
+    fn missing_label(&mut self, store: &mut Store, label: &str, a: &Row, b: &Row, variant: bool) {
+        let failure = UnifyFailure::Missing {
+            kind: row_kind(variant),
+            label: label.to_string(),
+            rows: [a.clone(), b.clone()],
+        };
+        let span = self.span;
+        self.with(store, |u| u.raise(span, failure));
+    }
+
     fn within_row_budget(&mut self, store: &mut Store, row: &Row) -> bool {
         self.with(store, |u| {
             u.spend_on_row(row, &Budget::for_unfolding()).is_some()
@@ -148,11 +183,7 @@ impl Outside for Rest<'_> {
 
     fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row, variant: bool) {
         let span = self.span;
-        let kind = if variant {
-            RowKind::Variant
-        } else {
-            RowKind::Record
-        };
+        let kind = row_kind(variant);
         self.with(store, |u| {
             if cfg!(debug_assertions) {
                 stats::row_escaped(u.escape_reason(a, b));

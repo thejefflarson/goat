@@ -450,6 +450,8 @@ mod plain_fragment {
         grown: Vec<(TypeVar, TypeVar)>,
         clashing_fields: bool,
         forced: Vec<String>,
+        unexpected: Vec<String>,
+        missing: Vec<String>,
     }
 
     impl Default for Probe {
@@ -472,6 +474,8 @@ mod plain_fragment {
                 grown: Vec::new(),
                 clashing_fields: false,
                 forced: Vec::new(),
+                unexpected: Vec::new(),
+                missing: Vec::new(),
             }
         }
     }
@@ -521,6 +525,12 @@ mod plain_fragment {
         fn escape_row(&mut self, _: &mut Store, _: &Row, _: &Row, variant: bool) {
             self.row_escapes += 1;
             self.variant_escapes += usize::from(variant);
+        }
+        fn unexpected_label(&mut self, _: &mut Store, label: &str, _: &Row, _: &Row, _: bool) {
+            self.unexpected.push(label.to_string());
+        }
+        fn missing_label(&mut self, _: &mut Store, label: &str, _: &Row, _: &Row, _: bool) {
+            self.missing.push(label.to_string());
         }
         fn surfaced(&mut self, grown: TypeVar, first: TypeVar) {
             self.grown.push((grown, first));
@@ -991,8 +1001,9 @@ mod plain_fragment {
         let maybe = Ty::Record(maybe("x", 5, Ty::Int, extend("y", Ty::Int, Row::Empty)));
         let closed = Ty::Record(Row::Empty);
         let run = unify_plain(&mut s, &mut p, &maybe, &closed, 8);
-        assert!(!run.plain);
-        assert_eq!((p.escapes, p.row_escapes), (0, 1));
+        assert!(run.plain && !run.clean);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(p.unexpected, ["y"]);
         assert_eq!(read(&s, &Ty::Var(5)), Ty::Bool);
     }
 
@@ -1122,7 +1133,7 @@ mod plain_fragment {
     }
 
     #[test]
-    fn rows_whose_labels_do_not_match_are_left_to_the_rest_of_the_unifier() {
+    fn closed_rows_whose_labels_do_not_match_raise_the_failure_of_the_missing_label() {
         let closed = |ls: &[&str]| {
             Ty::Record(
                 ls.iter()
@@ -1130,15 +1141,17 @@ mod plain_fragment {
                     .fold(Row::Empty, |rest, l| extend(l, Ty::Int, rest)),
             )
         };
-        for (a, b, entries) in [
-            (closed(&["x"]), closed(&["x", "y"]), 1),
-            (closed(&["x", "y"]), closed(&["x"]), 1),
-            (closed(&["x"]), closed(&["z"]), 0),
+        for (a, b, entries, unexpected, missing) in [
+            (closed(&["x"]), closed(&["x", "y"]), 1, &[][..], &["y"][..]),
+            (closed(&["x", "y"]), closed(&["x"]), 1, &["y"][..], &[][..]),
+            (closed(&["x"]), closed(&["z"]), 0, &["x"][..], &[][..]),
         ] {
             let (mut s, mut p) = (store(), Probe::default());
             let run = unify_plain(&mut s, &mut p, &a, &b, 8);
-            assert!(!run.plain);
-            assert_eq!((p.escapes, p.row_escapes, p.entries), (0, 1, entries));
+            assert!(run.plain && !run.clean && run.unclaimed);
+            assert_eq!((p.escapes, p.row_escapes, p.entries), (0, 0, entries));
+            assert_eq!(p.unexpected, unexpected);
+            assert_eq!(p.missing, missing);
         }
     }
 
@@ -1177,18 +1190,29 @@ mod plain_fragment {
     }
 
     #[test]
-    fn surfacing_leaves_a_tail_that_lacks_the_label_to_the_rest_of_the_unifier() {
+    fn a_tail_that_lacks_the_label_raises_the_failure_of_the_missing_label() {
         let a = Ty::Record(extend("x", Ty::Int, extend("y", Ty::Int, Row::Empty)));
         let b = Ty::Record(extend("y", Ty::Int, Row::Var(8)));
-        let mut lacking = store();
-        ban(&mut lacking, 8, &["x"]);
+        let (mut s, mut p) = (store(), Probe::default());
+        ban(&mut s, 8, &["x"]);
+        let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+        assert!(run.plain && !run.clean);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(p.unexpected, ["x"]);
+        assert_eq!(row_of(&s, 8), None);
+    }
+
+    #[test]
+    fn surfacing_leaves_a_kinded_tail_or_the_end_of_the_ids_to_the_rest_of_the_unifier() {
+        let a = Ty::Record(extend("x", Ty::Int, extend("y", Ty::Int, Row::Empty)));
+        let b = Ty::Record(extend("y", Ty::Int, Row::Var(8)));
         let mut kinded = store();
         kinded.set_row_kinds(8, Kinds::of(Kind::Eq));
         let near_the_end = Store {
             next: u32::MAX - 4,
             ..Store::new()
         };
-        for mut s in [lacking, kinded, near_the_end] {
+        for mut s in [kinded, near_the_end] {
             let mut p = Probe::default();
             let run = unify_plain(&mut s, &mut p, &a, &b, 8);
             assert!(!run.plain);
@@ -1378,7 +1402,7 @@ mod plain_fragment {
     }
 
     #[test]
-    fn variants_that_differ_in_tags_are_left_to_the_rest_as_a_variant_row() {
+    fn variants_that_differ_in_tags_raise_the_failure_of_the_missing_tag() {
         let tags = |ls: &[&str]| {
             Ty::Variant(
                 ls.iter()
@@ -1388,8 +1412,9 @@ mod plain_fragment {
         };
         let (mut s, mut p) = (store(), Probe::default());
         let run = unify_plain(&mut s, &mut p, &tags(&["a"]), &tags(&["b"]), 8);
-        assert!(!run.plain);
-        assert_eq!((p.row_escapes, p.variant_escapes), (1, 1));
+        assert!(run.plain && !run.clean);
+        assert_eq!((p.row_escapes, p.variant_escapes), (0, 0));
+        assert_eq!(p.unexpected, ["a"]);
     }
 
     #[test]

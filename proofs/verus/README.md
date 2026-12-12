@@ -730,6 +730,69 @@ Not done, in the order the next step would take them:
    presence. Until then `unclaimed` is true on every such run. It depends on 1: `apply` can drop
    an entry as `req_abs` does only where the rest lacks the label.
 
+#### As built, V4a (closed rows that lack a label)
+
+`unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
+does not have. Three arms now raise the failure and return a plain run:
+
+- `(Extend, Empty)` raises `Unexpected` for the extension's label, as the old `unify_row` does
+  after `surface` finds nothing in the empty row.
+- `(Empty, Extend)` raises `Missing` for the entry's label.
+- `(Extend, Extend)` with different labels, where `surface` of the first label in the other row
+  gave `None`, asks `row_lacks` (the walk that `settle_absent` uses) whether the other row has no
+  such entry and ends in `Empty` or in a row variable that lacks the label. When it does, the old
+  `surface` returns `None` as well, so the old code would raise `Unexpected`; the arm raises it.
+  Any other `None` (a kinded tail, a walk that ran out, the end of the ids) still escapes.
+
+The failures come through two new `Outside` methods, `unexpected_label` and `missing_label`, that
+leave the store as it was (trusted table). They carry the rows the old code held at that point,
+which are the heads `row_head` returned, and `variant` picks the `RowKind`. The run is
+`clean: false, plain: true, refuted: false, unclaimed: true`: the store is untouched, so `good` is
+`lemma_good_refl`, and the claims about substitutions and refutation are left out. A refutation
+(`req` of an extension against a row that lacks the label) is the one thing V5 would add.
+
+Why the other failure paths stay escapes. A failure that the old code raises *after* it has
+written the store cannot be a plain run, because `good` says every bound variable satisfies the
+sort it had. A kinded variable `x` of sort `Numeric` or `Eq` against `Bool` or a function is bound
+to it by the old code (`Unifier::unify_node` binds, then raises the violation), which leaves
+`binds_sorted` false. Only `refuse_scalar` (the scalar kinds) leaves the variable unbound, and so
+stays plain. The way to put those into statement A's lemma is not to move them but to show they
+cannot occur there: `UnifierMostGeneral` assumes a substitution that respects the sorts and
+unifies the pair, and at each such escape no such substitution exists (the same fact `refuted`
+states, for a plain run). The lemma then reads `respects(sg, s0) && unifies(sg, a, b) && fragment
+==> r.plain`, and each remaining escape owes a refutation at its site. That statement is the next
+step (see "Open for V4").
+
+`plain_coverage` on the equivalence corpus, before and after (3,133 record pairs):
+
+| escape | before | after |
+| --- | --- | --- |
+| `LabelsDiffer` | 4 | 0 |
+| `ClosedAgainstEntry` | 1 | 0 |
+| kept plain | 3,126 | 3,131 |
+
+The test now asserts both counts are 0. The other escapes there, with the cause of each, are in
+"Open for V4" below.
+
+#### Open for V4
+
+Corpus escapes that remain, by cause (`plain_coverage`, same 3,133 pairs):
+
+| escape | count | cause | on statement A's fragment? |
+| --- | --- | --- | --- |
+| `Receivers` | 29 | a receiver variable (`self_defs`) | no, a receiver |
+| `Rec` | 3 | a recursive type against a variable | no, recursive |
+| `TyVarKinds` | 5 | a kinded variable against `Bool` or a variable (the violation path, above), and one record against a kinded variable | the violation path is outside it once refuted; not yet |
+| `TyVarOccurs` | 3 | the occurs check hit: the old code ties a recursive knot or reports a cycle | no: a type that contains itself needs a recursive type |
+| `Presence` | 2 | `Ext{y} \| Empty` against `Maybe{x} \| r`, `r` with row kinds | yes: needs `surface` on a kinded row variable and the `af` obligation |
+
+Not yet moved or refuted: the kinded-variable violation path, `constrain_row`'s held path (the
+row-kinds branch of the row-variable arm, which `check_row` refuses when a field can never meet
+the kind), a row variable against a row with a `Maybe` entry when the variable has kinds, the two
+`Presence` pairs, and the mirrored order (`Maybe` on the left, `Ext` on the right). Each needs
+either a verified path or a refutation at its escape, and the lemma itself needs the fuel and
+resource limits (`fuel == 0`, `Head::Lost`, the work counters, `too_complex`) stated as hypotheses.
+
 ### Receivers (P6a)
 
 While a record literal with methods is inferred, `Store::self_defs` maps a receiver variable to the
@@ -1012,7 +1075,7 @@ Everything the proofs rest on beyond the Verus kernel:
 | `Outside::note_rows` | `plain.rs` (trait), `unifier.rs` | counts a record pair for the debug-only coverage statistics (`stats.rs`); it takes no store |
 | `Store::now` over the row tables | `store.rs`, the checker | the row substitution, the row kinds and the lacks table are read as they stand now, as the type tables are. `view` rolls the first two back for rendering and `view_now` restores them; `lacks` is never rolled back |
 | `Outside::entry_start`, `entry_done` | `plain.rs` (trait), `unifier.rs` | read and write the raised-failure log (`settled`, the element note); they take no store, so they cannot change it |
-| `Outside` and its implementation `Rest` | `plain.rs` (trait), `unifier.rs` (outside `verus!`) | `within_budget`, `too_complex`, `clash`, `not_number` (P5b) and `arity` leave the store as it was (`Rest::with` swaps it in for the call and swaps it back). `escape`, which runs the old `unify_node`, leaves the store well formed (`wf`), read as of now, with `limit` no smaller. Nothing else is assumed of `escape`: it may rebind a variable, change kinds, or take ids, so a call that escaped claims no soundness |
+| `Outside` and its implementation `Rest` | `plain.rs` (trait), `unifier.rs` (outside `verus!`) | `within_budget`, `too_complex`, `clash`, `not_number` (P5b), `arity`, `unexpected_label` and `missing_label` (V4a) leave the store as it was (`Rest::with` swaps it in for the call and swaps it back). `escape`, which runs the old `unify_node`, leaves the store well formed (`wf`), read as of now, with `limit` no smaller. Nothing else is assumed of `escape`: it may rebind a variable, change kinds, or take ids, so a call that escaped claims no soundness |
 | finite store at entry | `Unifier::unify_ty`, the checker | the store is finite (`fin`) when a top-level unification starts. A plain call keeps it (proved), the old code is trusted to keep it with its occurs check and knot tying, and the checker's own `bind_ty` calls are trusted to bind only where the occurs check passed. The theorem is an implication, so a store that is not finite voids only the finiteness claim, not the other claims |
 | entry preconditions | `Unifier::unify_ty`, the checker | the types handed to `unify` mention only variables that exist (`typ_below`), the checker's own writes through `Store::bind_ty`, `bind_row`, `set_kinds`, `set_row_kinds`, `define_self` and `ban_labels` meet those operations' `requires` (a variable below `limit`, a stored type whose variables exist, a conflict-free kind set), and `Store::now` holds while the checker unifies (`view` is used to render messages, then `view_now`). Rust does not check a `requires` when unverified code calls it. An entry check in `unify_ty` would not retire this: Verus cannot see `unify_ty`, so the check would stand on an unverified walk of the type (records and rows included) paid on every call, for no gain in what is proved |
 | the rest of `Unifier` | `unifier.rs` | unverified. The checker no longer writes the store except through the `Store` operations above (`DerefMut` is gone), so `wf` cannot be bypassed by a direct field write, but the operations' preconditions are the caller's |

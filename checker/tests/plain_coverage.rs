@@ -3,7 +3,7 @@
 //! against those it handed to `Unifier::unify_row`. Run with `--no-capture` to see the numbers.
 
 use goat_checker::check;
-use goat_unify::stats;
+use goat_unify::stats::{self, Escape};
 use std::path::{Path, PathBuf};
 
 const ROOTS: [&str; 5] = [
@@ -50,8 +50,16 @@ fn the_corpus_reports_how_much_record_traffic_stays_plain() {
     }
     let (rows, plain, escapes) = stats::snapshot();
     println!("record pairs: {rows}, kept plain: {plain}");
-    for (why, count) in escapes {
+    for (why, count) in &escapes {
         println!("  escape {why:?}: {count}");
+    }
+    for (why, count) in escapes {
+        if matches!(why, Escape::LabelsDiffer | Escape::ClosedAgainstEntry) {
+            assert_eq!(
+                count, 0,
+                "{why:?} escapes: a closed row's missing label is raised plain"
+            );
+        }
     }
     assert!(rows > 0);
 }
