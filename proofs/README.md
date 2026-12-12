@@ -186,6 +186,20 @@ preservation) is B3 (#71).
 
 ## Statement A's named hypotheses
 
+**2026-12-11: the row unifier is delegated (ADR 0044, amendment 2026-12-11).** Coq no longer
+proves that W's unifier is complete on rows with entries of uncertain presence (a field `l^p: T`
+that exists only if its presence `p` is `Unit`). Statement A will take that step as a third named
+hypothesis, `UnifierMostGeneral`: the shape of `unify_tD_complete_full` (`GoatCompleteRfRows.v`),
+widened from witnesses that read every entry present to witnesses that read each entry present or
+absent. The Verus proofs of the real unifier carry it. `HeadClashOnly` becomes `JoinAgree`, its
+form without the scalar-clash disjunct, and `CutLoops` stays. Until stage C1 of the amendment
+lands, the files below still state the old form. Stage C2 then deletes 57 files (22,392 lines)
+that only the row induction uses: the `TRIS`/`TRISA`/`URFS` induction and its arms, the `psA`,
+`af`, `ld` and package predicates, the bind leaves on the absent route, and the loop simulation
+(`GoatLoopsSim.v`, `GoatLoopsSimSub.v`, `GoatLoopsBind*.v`, `GoatLoopsCut.v`, `GoatLoopsLeaf.v`,
+`GoatLoopsPkg.v`, `GoatLoopsRw.v`). The amendment lists every file; nothing that stays imports
+them, and a trial build without them passes `make coq check-assumptions`.
+
 Statement A (completeness of the inference algorithm W for `typing`) carries two named hypotheses beyond the program being typable: `CutLoops` and `HeadClashOnly`.
 
 **`CutLoops` (`GoatLoopFree.v`, `GoatLoopsStatement.v`).** In plain words: some programs build a record that would have to contain itself unless an optional field is absent, for example `t = {...s, next: x}` followed by using `x` as something that holds `s`. A typing may settle such a loop by making only some of the optional fields on it absent. The language rules (the owner's ruling of 2026-12-05, "both absent") say every optional field on the loop is absent, and the checker and W both do that, so a typing that cuts only part of a loop is a valid `typing` that the checker refuses. `CutLoops` says the derivation makes absent every presence of the program's own loops: the held equations `p => field = value` of its spreads whose field reaches itself. A program with no loop through optional fields satisfies it with nothing to check. It is a hypothesis, not an axiom: `make check-assumptions` is unaffected. The plan (`docs/design/phase7-proof-plan.md`, stages 7.8ae, 7.8ag and 7.8bf) records why the typing relation itself cannot say it. The bind leaves read their premise off it through the simulation (`GoatLoopsSim.v`), and the unifier induction carries the simulation (`GoatLoopsPkg.v`); the earlier hypothesis over every substitution, `CycleCutAll`, is gone. `StatementA` also assumes `plain e` (no `fold`, `unfold` or method field). That is a restriction the final theorem must drop, because the owner chose full statement A; the plan (stage 7.8bj) records how.
@@ -1256,6 +1270,11 @@ entry of uncertain presence is involved, and keeps the store finite. Not covered
 receivers and methods (`unify_selves`, `(r.f)(x)`) and presence beyond soundness (#756). The gate
 is the `verus` check; the `no-semantics-change` waiver does not apply to `unify/**`
 (ADR 0037, 2026-12-03 amendment).
+
+Since 2026-12-11 the Verus side also owns the completeness of unification on rows with entries of
+uncertain presence, which Phase 7 delegates as `UnifierMostGeneral`. Stages V1 to V5 of ADR 0044's
+2026-12-11 amendment bring the Verus theorem up to that hypothesis; until V5 lands it is assumed in
+Coq and tested by `differential/rowfuzz`, not proved anywhere.
 
 ## Rank-2 inference is not part of the language
 

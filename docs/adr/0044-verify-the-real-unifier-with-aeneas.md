@@ -1,6 +1,8 @@
 # ADR 0044 — Verify the real checker with Aeneas, starting with the unifier
 
 - Status: accepted (2026-11-30). Step 2 is gated on the spike's go criteria.
+  Amended 2026-12-01 (Verus replaces Aeneas) and 2026-12-11 (Phase 7 delegates the row
+  unifier's completeness to Verus; see the last amendment).
 - Amends: [ADR 0037](0037-the-proofs-cover-the-whole-language.md) decision 6
   (the Rust checker is tied to the proofs by testing). Once step 2 lands, the
   unifier is tied by proof.
@@ -1335,3 +1337,293 @@ Total: 26 to 39 sessions, against the 80 to 150 of the idea doc and the 150 to 4
   (`lemma_stable` with the binding classified by what it binds to). A verified `decide_absent`
   wrapper states that and calls `bind_ty`; the `unify` call and the error reporting stay trusted
   and go in the README table.
+
+## Amendment 2026-12-11: Coq stops at the row unifier; Verus carries it
+
+Status: decided by the owner, 2026-12-11. Recorded by the architect, who also made the
+sub-decisions marked **Decided (architect)** below; each of those is reversible by a later
+amendment.
+
+### Decision
+
+**Phase 7 stops the Coq proof that W's unifier is complete over rows with entries of uncertain
+presence.** An *entry of uncertain presence* is `l^p: T`, a field that exists only if its presence
+`p` is `Unit` (present) and not if it is `Bool` (absent); a *dead field* is the field of an entry
+read absent. Statement A, the completeness theorem for W (`docs/design/phase7-proof-plan.md`,
+section 2.2), is restated so that the unifier's behaviour on such rows is a named hypothesis,
+`UnifierMostGeneral`, which Coq does not prove. The Verus proofs of the real unifier
+(`unify/src/*.rs`) carry that part, which is what decision D8 of the 2026-12-01 amendment said
+would happen.
+
+This supersedes the owner's 2026-12-03 choice to finish statement A in Coq, and with it the rule
+"no permanent premises" (stage 7.8p) for this one hypothesis. It does not change decision 2 of
+ADR 0037 (W must infer principal types); it changes how that is evidenced.
+
+**Why.** Stages 7.8l to 7.8di spent several weeks on the row induction: the induction over
+`TRIS`/`TRISA`, the `ld` invariant (an absent entry's rest lacks its label), re-choosing presences
+at a cut, `FieldClass`, and the loop simulation. Each round produced new counterexamples (most
+recently `hkd4` in 7.8di, and 7.8dj's finding, PR #1014, that no form of `ld` W keeps has been
+found) and new questions for the owner. The difficulty is real, not an artefact of Coq: unification
+with presence variables is not unitary in general. `{l^p: a | r}` against `{l^q: b | r}` has two
+incomparable families of solutions (`p = q`, `a = b`, or `p = q = Bool` with `a`, `b` free), so
+"most general" only holds over a restricted class of substitutions, and finding that class while
+also carrying it through every internal call is where each round broke.
+
+### (a) What Coq keeps, and how statement A is restated
+
+**W soundness stays whole.** `infer_closed_sound`, `infer_elab_sound`, `infer_guarded`,
+`unify_k_sound`, `unify_co_sound` and the rest of `make check-assumptions` are untouched. Soundness
+never depended on the row induction.
+
+**These closed completeness theorems still stand**, with no new hypothesis:
+
+| Theorem | File | What it says |
+| --- | --- | --- |
+| `infer_complete_core_plain`, `infer_complete_core_poly` | `GoatCompleteQPlain.v`, `GoatCompleteQPoly.v` | W is complete on record-free programs, monomorphic and with polymorphic `let` |
+| `infer_complete_records_poly`, `infer_complete_typing_records`, `infer_complete_typing_records_any` | `GoatCompleteQPoly.v`, `GoatCompleteQAnyHead.v` | W is complete on the records fragment (rows with present entries) |
+| `unify_tD_complete_full`, `unify_rD_complete_full` | `GoatCompleteRfRows.v` | W's unifier is most general on `pf` types whose every entry the witness reads present (`ps`) |
+| `unify_tD_complete`, `unify_t_complete` and the 7.6 lemmas | `GoatCompleteUnify.v`, `GoatCompleteUnifyPlain.v` | the unifier on closed rows |
+| `typing_ptyping`, `ptyping_typing`, `statementA_loopfree`, `statementA_joinfree` | `GoatLoopsTyping*.v`, `GoatLoopsStatement.v` | the annotated derivation and the corollaries of the statement (restated with it, below) |
+
+So the hypothesis is needed only where an entry may be read absent: on every input that
+`unify_tD_complete_full` covers, Coq already proves what `UnifierMostGeneral` assumes.
+
+**The hypothesis.** Statement A becomes
+
+```
+Definition StatementA : Prop :=
+  UnifierMostGeneral ->
+  forall e T Sd Sr, lc_exp e -> plain e = true ->
+    ptyping d_any nil nil nil e T Sd Sr -> CutLoops e Sd Sr -> JoinAgree e Sd Sr ->
+    W_accepts e T.
+```
+
+and `UnifierMostGeneral` is `unify_tD_complete_full` with the restriction to present entries
+replaced by an admissibility class. In words, for every environment `D`, supply `n` and witness
+substitution `Sg`, and all `pf` inputs `T1`, `T2` whose atoms are below `n`:
+
+- **if** (premises, all at the input)
+  1. `KR D d_any Sg`: `Sg` respects the sorts (`kres`, through `sat`) and row kinds (`rkres`:
+     sorts and lacks sets) that `D` gives;
+  2. `psA Sg Ti`: every presence of an entry of `Ti` is sent to `Unit` or `Bool`;
+  3. `ldT D Sg Ti`: every entry `Sg` reads absent has a rest that lacks its label (the side
+     condition of the calculus's `req_abs`);
+  4. `af d_any Sg Ti`: the field of an entry `Sg` reads absent satisfies the sort its row asks
+     (`Eq` at most);
+  5. `RowsAgree Sg T1 T2`: two entries with one label that the rows' alignment pairs, at least
+     one read absent, have `teqD`-equal fields under `Sg`. This is the agree half of the old
+     `HeadClashOnly` proxy (`hco` in `differential/rowfuzz`) with the scalar-clash half dropped;
+  6. `teqD d_any (apT Sg T1) (apT Sg T2)`: `Sg` unifies the inputs, rows up to `req`, which
+     includes `req_pre` (a present entry is a field), `req_abs` (an absent entry whose rest lacks
+     the label is no field) and `req_absf` (two absent entries of one label are equal whatever
+     their fields);
+- **then** `unify_tD` succeeds from some fuel on with `(s, D', n')`, and there is a substitution
+  `S2` and a re-choice `Sg'` of `Sg` such that
+  1. `Sg'` differs from `Sg` only on presence atoms that occur only inside dead fields of the
+     inputs (stage 7.8di's `reB`), so `teqD d_any (apT Sg' Ti) (apT Sg Ti)`;
+  2. `kres D D' (sT s)` and `rkres D D' (sR s)`: the result only refines the environment;
+  3. `KR D' d_any S2`, and for every atom `x` below `n`,
+     `teqD d_any (sT Sg' x) (apT S2 (sT s x))` (rows: `reqD` on `sR`): `Sg'` factors through `s`;
+  4. the images `sT s x` and `sR s q` of the old atoms meet premises 2 to 4 at `S2` and `D'`, so
+     that the next call made by W's expression-level walk meets them too (`PkgF` of
+     `GoatCompleteAfE.v`, without its simulation part).
+
+`JoinAgree e Sd Sr` replaces `HeadClashOnly` and is its (S1) form from stage 7.8dg: when the
+derivation reads an entry absent and the program's own equations join it to another entry of the
+same label, the two values have `teqD`-equal types. It stays a statement about the program and
+the derivation's annotation, never about W's run. It is needed whatever the unifier does: stage
+7.8dg's finding 4 is a program that the rules type with a dead field holding `Int` against
+`String`, and that has no principal type, so a statement A without it is false.
+
+`CutLoops` stays as it is. Its consumer inside the row induction (the bind leaves, through
+`GoatLoopsSim.v`) goes, but statement A needs it for truth: the rules accept a typing that cuts
+only part of a loop, which W and the checker refuse ("both absent", 2026-12-05).
+
+- **Decided (architect): the hypothesis is about Coq's own `unify_tD`, not a parameter.**
+  Making W take its unifier as an argument would let statement A quantify over every unifier
+  that meets the specification, which is cleaner, but `unify_tD` is called by name from
+  `GoatInferW.v` and unfolded throughout the soundness proofs, so the refactor touches most of W's
+  soundness for no change in what is believed. The cost of the choice: the Verus theorem is about
+  the Rust unifier, not about `unify_tD`, so it does not discharge the Coq hypothesis by
+  implication. The chain of evidence is: Coq proves "W is complete if its unifier is most
+  general on admissible inputs"; Verus proves the Rust unifier is most general on the same class,
+  restated by hand and audited through the D5 table; and `UnifierMostGeneral` of `unify_tD` is
+  tested directly by `differential/rowfuzz` (part (d)). Coq W and the checker stay tied by the
+  whole-program differential, as ADR 0037 decision 6 says.
+- **The audit.** When the hypothesis lands in Coq (stage C1 below), the D5 table in
+  `proofs/verus/README.md` MUST gain one row per premise and conclusion, naming the Verus spec
+  function that restates it. Today's state of each:
+
+  | `UnifierMostGeneral` part | Verus today | Missing until |
+  | --- | --- | --- |
+  | premise 1, `KR` | `respects`: sorts (`sat_b`, `rsat_b`) and lacks (`rl`) | nothing |
+  | premise 2, `psA` | none | V3 |
+  | premise 3, `ldT` | `rwf` on row-variable images only | V1, V3 |
+  | premise 4, `af` | none | V3 |
+  | premise 5, `RowsAgree` | none | V3 |
+  | premise 6, `teqD` | `unifies` (`kall`, `teq_req`), with a `Maybe` read as the end of a row | V3 (`req_pre`, `req_abs`, `req_absf` in `req.rs`) |
+  | success | `r.plain && !r.refuted`, no escape | V4 |
+  | conclusions 1 and 3 | `agree`, `respects(final)`, `lemma_factors`, per variable | V3 (agreement up to a re-choice of presences in dead fields) |
+  | conclusion 2 | `good` (`sorts_ok`, `binds_sorted`) | nothing |
+  | conclusion 4 | none | V3 |
+
+### (b) What leaves `proofs/`
+
+**Decided (architect): delete, do not archive in place.** 57 files and 22,392 lines (21.5% of
+the 103,910 lines of `proofs/*.v`) go. They are the row induction and the machinery only it uses.
+Nothing outside the 57 imports any of them, so the rest still builds: with the 57 taken out of
+`_CoqProject` and moved out of the directory, `make coq check-assumptions` passed in a trial on
+`b5e82eda` (all 210 remaining files, and every theorem `GoatAssumptions.v` checks still closed).
+Left in place unbuilt, the files would stop compiling silently as the definitions they read move
+on, so keeping them keeps nothing usable; `git` keeps them, and the README records the last
+commit that builds them. The deletion is its own PR (stage C2), after the restatement (C1), which
+first moves the four predicates the hypothesis needs (`psA`, `ldT`, `af`, `PkgF`'s package) into
+a kept file. This PR deletes nothing.
+
+"Imported by" counts the files that `Require` the file; every importer is itself in this table.
+
+| Group | Files | Lines | Why it goes |
+| --- | --- | --- | --- |
+| The row induction | 32 | 13,959 | `TRIS`/`TRISA` and `URFS` with every arm of `unify_rD` on rows with absent entries |
+| The absent fragment's predicates and packages | 8 | 1,497 | `psA`, `af`, `ld`, `PkgD`/`PkgE`/`PkgF`; the four the hypothesis needs move first (C1) |
+| Bind leaves on the absent route | 9 | 4,782 | cuts, re-choice and `rewrite_rowD` for absent entries |
+| Loop simulation | 8 | 2,154 | gives the bind leaves their cut premise from `CutLoops` (slice S4) |
+
+| File | Lines | Imported by | File | Lines | Imported by |
+| --- | --- | --- | --- | --- | --- |
+| `GoatCompleteProgress.v` | 3715 | 12 | `GoatCompleteArmAD.v` | 209 | 9 |
+| `GoatCompleteBindN.v` | 1070 | 23 | `GoatCompleteSortsA.v` | 178 | 37 |
+| `GoatCompleteAcE.v` | 1004 | 9 | `GoatCompletePsAUnify.v` | 176 | 33 |
+| `GoatCompleteThreadB.v` | 977 | 1 | `GoatCompletePkgD.v` | 163 | 37 |
+| `GoatCompleteCutRe.v` | 849 | 1 | `GoatCompletePkgE.v` | 147 | 37 |
+| `GoatCompleteThread.v` | 800 | 3 | `GoatCompleteLeafE.v` | 138 | 1 |
+| `GoatCompleteBindA.v` | 785 | 13 | `GoatCompleteAfE.v` | 132 | 30 |
+| `GoatCompleteBindE.v` | 763 | 6 | `GoatCompleteVarLeaf.v` | 125 | 4 |
+| `GoatCompleteFcLeaf.v` | 664 | 6 | `GoatCompleteRecE.v` | 120 | 4 |
+| `GoatCompleteMeasure.v` | 588 | 10 | `GoatCompleteTransE.v` | 120 | 10 |
+| `GoatCompleteFcArm.v` | 553 | 5 | `GoatCompleteRwF.v` | 114 | 10 |
+| `GoatCompleteRewriteD.v` | 551 | 16 | `GoatCompletePsA.v` | 112 | 40 |
+| `GoatCompleteThreadF.v` | 548 | 2 | `GoatCompleteArmE.v` | 101 | 11 |
+| `GoatCompleteClashArm.v` | 531 | 4 | `GoatCompleteArmD.v` | 100 | 1 |
+| `GoatCompleteClash.v` | 498 | 7 | `GoatCompleteArrowE.v` | 100 | 13 |
+| `GoatCompleteAbsPreds.v` | 494 | 32 | `GoatCompleteLdO.v` | 95 | 0 |
+| `GoatCompleteArm2E.v` | 492 | 11 | `GoatCompleteSpine.v` | 93 | 1 |
+| `GoatCompleteURFS.v` | 429 | 0 | `GoatCompleteAbsE.v` | 90 | 0 |
+| `GoatLoopsSim.v` | 384 | 22 | `GoatCompleteRwE.v` | 85 | 6 |
+| `GoatCompleteTrisA.v` | 365 | 5 | `GoatCompleteProdE.v` | 76 | 2 |
+| `GoatCompleteFcStep.v` | 354 | 8 | `GoatCompletePeel.v` | 72 | 8 |
+| `GoatLoopsBindPtw.v` | 336 | 1 | `GoatCompleteBindD.v` | 61 | 0 |
+| `GoatLoopsRw.v` | 326 | 11 | `GoatCompleteUnifyE.v` | 59 | 8 |
+| `GoatCompleteOccRen.v` | 319 | 0 | `GoatLoopsBind.v` | 230 | 8 |
+| `GoatCompleteFsB.v` | 304 | 4 | `GoatLoopsPkg.v` | 222 | 22 |
+| `GoatLoopsSimSub.v` | 261 | 19 | `GoatLoopsLeaf.v` | 198 | 11 |
+| `GoatCompleteRewriteA.v` | 246 | 5 | `GoatLoopsCut.v` | 197 | 8 |
+| `GoatCompleteFsE.v` | 232 | 10 | `GoatCompleteRechoose.v` | 221 | 7 |
+| `GoatCompleteArmA.v` | 220 | 0 | | | |
+
+What stays, by group (line counts of `b5e82eda`):
+
+| Group | Files | Lines | Examples |
+| --- | --- | --- | --- |
+| The calculus and its metatheory (type soundness) | 50 | 21,195 | `Goat_ott.v`, `GoatDefs.v`, `GoatRows.v`, `GoatSubst.v`, `GoatMeta.v`, `GoatSound.v`, `GoatPresence.v`, `GoatGroup*.v`, the `Phase*` and `*Example` files |
+| W and its soundness | 33 | 14,351 | `GoatInfer*.v`, `GoatHeld*.v`, `GoatKnot.v`, `GoatCoerce.v`, `GoatElab*.v`, `GoatUnroll*.v`, `GoatExtract.v` |
+| Expression-level completeness, which will use the hypothesis | 87 | 29,037 | the 84 `GoatComplete*`/`GoatLoop*` files the closed theorems need, plus `GoatCompleteSpn.v`, `GoatCompleteUnifyPlain.v` and `GoatLoopsDecOk.v`, which nothing imports but which are closed and not about absent entries |
+| Parser, lexer and printer | 43 | 16,851 | `GoatLex*.v`, `GoatPeg*.v`, `GoatParse.v`, `GoatShape.v`, `GoatDen*.v`, `GoatPrint*.v`, `GoatRoundtrip*.v` |
+| The assumptions gate | 1 | 84 | `GoatAssumptions.v` |
+
+Some files that stay were built for the per-`let` runs (`GoatCompleteLet*.v`) and may change if the
+owner adopts R1′ (stage 7.8dg); that is independent of this amendment.
+
+### (c) The Verus work before the hypothesis is discharged
+
+Stages, in order. "Sessions" counts one agent session of the kind P2 to P5c took. V1 and V2 can
+run in parallel; V6 is independent of the rest.
+
+1. **V1. `absent_lacks`: the store keeps lacks through bindings (1 to 3 sessions).** A store
+   invariant that a bound row variable's binding lacks every label the variable lacked, kept by
+   `bind_row` (through `lack_tail`), by `surface`'s grown variable, and assumed of `escape_row`
+   (a new row in the trusted table). With it, `unify_absent` proves the structural claim that the
+   row behind an entry made absent against a closed end reads as that end. *Done when* `wf` (or a
+   new invariant beside it) states the lacks clause, every verified write keeps it, and the README's
+   "Not done" item 1 under "Absent entries (P4b, second part)" is closed.
+2. **V2. `surface` and the walks through entries of uncertain presence (3 to 4 sessions).**
+   `surface` walks and grows through `Maybe` entries; `rfind_k` passes a `Maybe` entry of another
+   label (a swap case in `eqv_rw` and `eqv_swap`, and in `lemma_eqv_rw_of_res_eq`, `_sym`, `_mono`,
+   `_ext`); `occurs_row_plain` and `lack_tail` walk `Maybe` entries instead of answering "hit".
+   *Done when* `plain_coverage` shows 0 "row escape, presence" on the equivalence corpus, or each
+   remaining one is named with its reason in the As-built section.
+3. **V3. Most general and refuted for runs with entries of uncertain presence (5 to 8 sessions;
+   the stage to doubt).** `req.rs` reads a `Maybe` through `apply` as the calculus does (`req_pre`,
+   `req_abs` where the rest lacks the label, `req_absf`); `respects` gains the Verus forms of
+   premises 2 to 5 of `UnifierMostGeneral`; `Run::unclaimed` is no longer set by a `Maybe` run,
+   except a run through `settle_absent` (two dead fields that clash), whose claim stays withheld
+   because premise 5 excludes it. The lesson of 7.8db to 7.8di carries over and MUST shape the
+   statement: a witness may read present a presence the code cuts when it sits only inside a dead
+   field, so the extension `sg2` agrees with `sg` up to a re-choice of such presences (conclusion
+   1), not variable by variable. *Done when* the most-general and refutation ensures of
+   `unify_plain` hold for `Maybe` runs under the extended `respects`, and the D5 table has the rows
+   listed in part (a).
+4. **V4. No escape on statement A's fragment (3 to 5 sessions).** Statement A's programs are
+   plain: no recursive type, no receiver, no method. The escapes that remain inside that fragment
+   are a kinded variable against a function (the `Eq`/`Numeric` error path), an entry whose
+   presence has kinds, the held-equation path of `constrain_row`, a row variable against a row
+   holding a `Maybe` entry, and differing labels left after V2. Each either moves into the kernel
+   or gets a proof that it is reached only outside the fragment. *Done when* a Verus lemma states
+   that a call whose inputs are free of recursive types, receivers and `Appendable` kinds is
+   `r.plain`, and `plain_coverage` agrees on the corpus.
+5. **V5. One theorem at the entry point, audited (1 to 2 sessions).** `Unifier::unify` gets a
+   single `ensures` that restates `UnifierMostGeneral` part by part, and the D5 table maps each
+   part to its Coq source. *Done when* the audit table is complete and a reviewer has checked it
+   against the Coq text from stage C1.
+6. **V6. The gap between the checker's unifier and Coq W above the unifier (1 session to
+   inventory; 5 to 8 to verify).** Verus covers `unify_plain`, instantiation, generalization, the
+   environment index and the cycle cut's reachability. It does not cover what `infer.rs` does with
+   held equations: `decide_held`, `keep_field_type` (which calls the unverified `Unifier::unify`),
+   `decide_absent`'s callers, `settle`, `solve_flows` and `carry`, nor the order in which
+   `infer.rs` issues `unify` calls. Coq W models these steps as `dis` and the per-`let` runs, and
+   the two are tied only by the differential. **Decided (architect):** inventory first (each step,
+   what Coq W does in its place, and whether the differential exercises it, added to the trusted
+   table), and leave verification of `decide_held` (the rest of A4d) to be decided after V5 with
+   that inventory in hand.
+
+Total for V1 to V5: 13 to 22 sessions. Until V5 lands, `UnifierMostGeneral` is assumed in Coq and
+tested by rowfuzz, not proved anywhere.
+
+The Coq side has three stages: **C1** restates statement A as above, moves `psA`, `ldT`, `af` and
+the package into a kept file, renames `HeadClashOnly` to `JoinAgree` in its (S1) form, and checks
+premise 5's exact Coq text against rowfuzz's `hco` before merge (2 to 3 sessions); **C2** deletes
+the 57 files and records the last commit that builds them (1 session); **C3** scales rowfuzz back
+(part (d), 1 to 2 sessions).
+
+### (d) What becomes moot, and what happens to the test harnesses
+
+- **(S1) against (S2) for `HeadClashOnly` (7.8dg, owner question 2).** (S2) existed to keep W's
+  absent-clash arm, a unifier step, inside statement A. That arm is now inside the delegated
+  hypothesis, so the choice no longer bears on the proof. Finding 4 still needs a restriction at
+  the program level, and (S1)'s form is taken as `JoinAgree` (part (a)). **Decided (architect).**
+- **The `hkd4`/`lvr` calculus change ("erase dead fields in nf", approved earlier on 2026-12-11).**
+  Never needed: the calculus already ignores the field of an entry that is literally absent
+  (`req_absf`: `l^Bool: T; R` equals `l^Bool: T'; R`). It is withdrawn because the rules already
+  behave this way, not because of the switch to Verus.
+- **Stage 7.8dj's W repair (PR #1014).** W's occurs check reads dead fields that its cut walks
+  skip; erasing those fields at the bindings fixes W's wrong rejections of `lv` and `lvr`. With W
+  no longer the reference for the unifier, the repair is optional: a possible follow-up that
+  narrows a W-versus-checker difference, not a requirement for statement A.
+- **The `ld` work in rowfuzz** (`-preserve`, `-steps`, `-calls`, the `ld` forms and the `-olgen`
+  internal-call checks). It served the internal invariant of the Coq induction, which is gone.
+- **Issue #992 (the loop-count mismatch on a called program).** Not moot, but no longer on
+  Phase 7's path: `CutLoops` stays in statement A, so whether `loops_count` decides loops as the
+  checker cuts them still matters to the evidence for that hypothesis. It stops blocking anything
+  and stays open as a differential bug.
+- **The W differential (`differential/driver.ml`, `make -C proofs differential`): kept whole.** It
+  is the only tie between Coq W and the checker (ADR 0037 decision 6), including `--loops`, which
+  checks the decision procedure behind `CutLoops`.
+- **rowfuzz (`differential/rowfuzz`): scaled back** to one job: test `UnifierMostGeneral` of
+  `unify_tD` at the top level (`ok_some`, `INCOMPLETE`, `NONPRINCIPAL`, `UNSOUND`, with the
+  admissibility class as the witness filter), and keep its pinned examples as regression lines.
+  The internal-call modes go. It MAY also drive the Rust unifier through a small harness so the
+  same oracle checks the code Verus proves, while V3 is in progress.
+- **Still live and with the owner:** stage 7.8dg's questions 1 and 3 (R1′ for #999 and #1000, and
+  a retry in the checker). The checker's verdict on #1000's program depends on statement order
+  (accepted in 6 of 24 orders), which breaks the owner's rule in #667. That is a checker bug
+  whatever the proofs say, and this amendment does not decide it.
