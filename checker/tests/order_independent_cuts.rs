@@ -242,3 +242,24 @@ fn every_order_of_three_spreads_agrees() {
         }
     }
 }
+
+/// An entry whose only loop ran through an entry already decided absent stays open.
+mod a_cut_entry_closes_the_loop {
+    use super::*;
+
+    const SPREADS: &str = "f = program(u, q) do v0 = {...q, k: q}\n v1 = {...q, k: u}\n v2 = {...u, k: v0}\n v2 done\nf";
+
+    #[test]
+    fn the_inner_entry_stays_open() {
+        assert_eq!(
+            verdict(SPREADS),
+            Ok("({k: {k: {…}, …}, …}, {…}) -> {k: {k: {…}, …}, …}".into())
+        );
+    }
+
+    #[test]
+    fn a_call_that_needs_the_entry_is_accepted() {
+        let call = format!("{SPREADS}({{k: {{k: {{}}}}}}, {{}})");
+        assert_eq!(verdict(&call), Ok("{k: {k: {}}}".into()));
+    }
+}
