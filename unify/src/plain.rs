@@ -2474,6 +2474,204 @@ proof fn lemma_rl_persist(s: &Store, s2: &Store, r: Rw, l: Seq<char>, n: nat)
 }
 
 /// A step that binds no row variable and gives no bound row variable a label keeps `lacks_kept`.
+/// A store that lacks at least what `s` did and keeps `lacks_kept` binds each variable that lacked
+/// `l` to a row that lacks it.
+proof fn lemma_rebind_keeps_of_kept(s: &Store, s2: &Store)
+    requires
+        lacks_grow(s, s2),
+        lacks_kept(s2),
+    ensures
+        rebind_keeps(s, s2),
+{
+    assert forall|w: u32, l: Seq<char>| #![trigger s.lacks_at(w, u32::MAX, l)]
+        s.lacks_at(w, u32::MAX, l) && rbound(s, w) is None && rbound(s2, w) is Some implies rl_ex(
+        s2,
+        rbound(s2, w)->Some_0,
+        l,
+    ) by {
+        assert(s2.lacks_at(w, u32::MAX, l));
+    }
+}
+
+/// A row that lacks `l` still does after any step that keeps what the variables lacked.
+proof fn lemma_rl_stays(s: &Store, s2: &Store, r: Rw, l: Seq<char>)
+    requires
+        extends(s, s2),
+        lacks_grow(s, s2),
+        lacks_kept(s2),
+        rl_ex(s, r, l),
+    ensures
+        rl_ex(s2, r, l),
+{
+    lemma_rebind_keeps_of_kept(s, s2);
+    let n = choose|n: nat| rl_rd(s, r, l, n);
+    lemma_rl_persist(s, s2, r, l, n);
+}
+
+/// The bindings stay well formed through a step that binds well formed rows.
+proof fn lemma_binds_wf_step(s: &Store, s2: &Store)
+    requires
+        binds_wf(s),
+        extends(s, s2),
+        lacks_grow(s, s2),
+        rebind_keeps(s, s2),
+        rebind_wf(s, s2),
+    ensures
+        binds_wf(s2),
+{
+    assert forall|v: u32| #![trigger rbound(s2, v)]
+        rbound(s2, v) is Some implies rows_wf(s2, rbound(s2, v)->Some_0) by {
+        if rbound(s, v) is Some {
+            assert(rbound(s2, v) == rbound(s, v));
+            let n = choose|n: nat| rwf_rd(s, rbound(s, v)->Some_0, n);
+            lemma_rwf_persist(s, s2, rbound(s, v)->Some_0, n);
+        }
+    }
+}
+
+proof fn lemma_rl_rres_down(s: &Store, r: Rw, l: Seq<char>, k: nat, n: nat)
+    requires
+        rsettles(s, r, k),
+        rl_rd(s, r, l, n),
+    ensures
+        rl_ex(s, rres_k(s, r, k), l),
+    decreases k,
+{
+    if k > 0 {
+        if let Rw::Var(v) = r {
+            if let Some(u) = rbound(s, v) {
+                lemma_rl_rres_down(s, u, l, (k - 1) as nat, (n - 1) as nat);
+            } else {
+                assert(rl_rd(s, rres_k(s, r, k), l, n));
+            }
+        } else {
+            assert(rl_rd(s, rres_k(s, r, k), l, n));
+        }
+    } else {
+        assert(rl_rd(s, rres_k(s, r, k), l, n));
+    }
+}
+
+/// What a row reads as lacks `l` when the row does.
+proof fn lemma_rl_to_rres(s: &Store, r: Rw, t: Rw, l: Seq<char>)
+    requires
+        rres(s, r) == Some(t),
+        rl_ex(s, r, l),
+    ensures
+        rl_ex(s, t, l),
+{
+    assert(exists|k: nat| rsettles(s, r, k));
+    let k = choose|k: nat| rsettles(s, r, k);
+    let n = choose|n: nat| rl_rd(s, r, l, n);
+    lemma_rl_rres_down(s, r, l, k, n);
+}
+
+proof fn lemma_rwf_rres_down(s: &Store, r: Rw, k: nat, n: nat)
+    requires
+        rsettles(s, r, k),
+        rwf_rd(s, r, n),
+    ensures
+        rows_wf(s, rres_k(s, r, k)),
+    decreases k,
+{
+    if k > 0 {
+        if let Rw::Var(v) = r {
+            if let Some(u) = rbound(s, v) {
+                lemma_rwf_rres_down(s, u, (k - 1) as nat, (n - 1) as nat);
+            } else {
+                assert(rwf_rd(s, rres_k(s, r, k), n));
+            }
+        } else {
+            assert(rwf_rd(s, rres_k(s, r, k), n));
+        }
+    } else {
+        assert(rwf_rd(s, rres_k(s, r, k), n));
+    }
+}
+
+/// What a row reads as is well formed when the row is.
+proof fn lemma_rwf_to_rres(s: &Store, r: Rw, t: Rw)
+    requires
+        rres(s, r) == Some(t),
+        rows_wf(s, r),
+    ensures
+        rows_wf(s, t),
+{
+    assert(exists|k: nat| rsettles(s, r, k));
+    let k = choose|k: nat| rsettles(s, r, k);
+    let n = choose|n: nat| rwf_rd(s, r, n);
+    lemma_rwf_rres_down(s, r, k, n);
+}
+
+/// A row that is well formed stays so through a step that keeps the invariants.
+proof fn lemma_rows_wf_good(s: &Store, s2: &Store, r: Rw)
+    requires
+        rows_wf(s, r),
+        good(s, s2),
+        lacks_kept(s2),
+        rebind_wf(s, s2),
+    ensures
+        rows_wf(s2, r),
+{
+    lemma_rebind_keeps_of_kept(s, s2);
+    let n = choose|n: nat| rwf_rd(s, r, n);
+    lemma_rwf_persist(s, s2, r, n);
+}
+
+/// In a row that is well formed, the entry at the head that reads as absent has a row behind it that
+/// lacks its label, in any store a step later that keeps the invariants. This is `req_abs` for
+/// every entry that reads a presence variable `unify_absent` or `settle_absent` bound.
+proof fn lemma_wf_gone_lacks(s: &Store, s2: &Store, r: Rw, h: Rw)
+    requires
+        rows_wf(s, r),
+        good(s, s2),
+        lacks_kept(s2),
+        rebind_wf(s, s2),
+        rres(s, r) == Some(h),
+        h is Maybe,
+        gone(s2, h),
+    ensures
+        rl_ex(s2, rest_of(h), h->Maybe_0),
+{
+    lemma_rwf_to_rres(s, r, h);
+    reveal_with_fuel(rwf_rd, 2);
+    let n = choose|n: nat| rwf_rd(s, h, n);
+    assert(rl_ex(s, rest_of(h), h->Maybe_0));
+    lemma_rl_stays(s, s2, rest_of(h), h->Maybe_0);
+}
+
+proof fn lemma_rl_rres_k(s: &Store, r: Rw, l: Seq<char>, k: nat, n: nat)
+    requires
+        rsettles(s, r, k),
+        rl_rd(s, rres_k(s, r, k), l, n),
+    ensures
+        rl_ex(s, r, l),
+    decreases k,
+{
+    if k > 0 {
+        if let Rw::Var(v) = r {
+            if let Some(u) = rbound(s, v) {
+                lemma_rl_rres_k(s, u, l, (k - 1) as nat, n);
+                let m = choose|m: nat| rl_rd(s, u, l, m);
+                assert(rl_rd(s, r, l, m + 1));
+            }
+        }
+    }
+}
+
+/// A row that reads as `t` lacks `l` when `t` does.
+proof fn lemma_rl_of_rres(s: &Store, r: Rw, t: Rw, l: Seq<char>, n: nat)
+    requires
+        rres(s, r) == Some(t),
+        rl_rd(s, t, l, n),
+    ensures
+        rl_ex(s, r, l),
+{
+    assert(exists|k: nat| rsettles(s, r, k));
+    let k = choose|k: nat| rsettles(s, r, k);
+    lemma_rl_rres_k(s, r, l, k, n);
+}
+
 proof fn lemma_kept_nobind(s0: &Store, s1: &Store)
     requires
         lacks_kept(s0),
@@ -2497,6 +2695,91 @@ proof fn lemma_kept_nobind(s0: &Store, s1: &Store)
         assert(s0.lacks_at(v, u32::MAX, l));
         let n = choose|n: nat| rl_rd(s0, rbound(s0, v)->Some_0, l, n);
         lemma_rl_persist(s0, s1, rbound(s0, v)->Some_0, l, n);
+    }
+}
+
+/// Every entry of the row `r`, read through the row bindings, has a row behind it that lacks its
+/// label (`rlacks` in the calculus's well-formed rows; an entry that reads absent is dropped by
+/// `eqv_rw`, and this is what makes that drop `req_abs`). It is a claim about the spine of `r`: a
+/// record in a field is a row of its own.
+pub open spec fn rwf_rd(s: &Store, r: Rw, n: nat) -> bool
+    decreases n, r,
+{
+    match r {
+        Rw::Empty => true,
+        Rw::Var(w) => match rbound(s, w) {
+            Some(b) => n > 0 && rwf_rd(s, b, (n - 1) as nat),
+            None => true,
+        },
+        Rw::Ext(l, _, _, rest) => rl_ex(s, *rest, l) && rwf_rd(s, *rest, n),
+        Rw::Maybe(l, _, _, _, rest) => rl_ex(s, *rest, l) && rwf_rd(s, *rest, n),
+    }
+}
+
+pub open spec fn rows_wf(s: &Store, r: Rw) -> bool {
+    exists|n: nat| rwf_rd(s, r, n)
+}
+
+/// Every row variable that is bound is bound to a row that is well formed.
+pub open spec fn binds_wf(s: &Store) -> bool {
+    forall|v: u32| #![trigger rbound(s, v)] rbound(s, v) is Some ==> rows_wf(s, rbound(s, v)->Some_0)
+}
+
+/// Every row variable bound between `s` and `s2` is bound to a well formed row.
+pub open spec fn rebind_wf(s: &Store, s2: &Store) -> bool {
+    forall|w: u32|
+        #![trigger rbound(s2, w)]
+        rbound(s, w) is None && rbound(s2, w) is Some ==> rows_wf(s2, rbound(s2, w)->Some_0)
+}
+
+/// A row that is well formed stays so in a store that binds more row variables, when each one it
+/// binds is bound to a well formed row (`rebind_wf`) and lacks what it lacked (`rebind_keeps`).
+proof fn lemma_rwf_persist(s: &Store, s2: &Store, r: Rw, n: nat)
+    requires
+        extends(s, s2),
+        lacks_grow(s, s2),
+        rebind_keeps(s, s2),
+        rebind_wf(s, s2),
+        rwf_rd(s, r, n),
+    ensures
+        rows_wf(s2, r),
+    decreases n, r,
+{
+    match r {
+        Rw::Empty => {
+            assert(rwf_rd(s2, r, 0));
+        },
+        Rw::Var(w) => match rbound(s, w) {
+            Some(b) => {
+                lemma_rwf_persist(s, s2, b, (n - 1) as nat);
+                let m = choose|m: nat| rwf_rd(s2, b, m);
+                assert(rbound(s2, w) == Some(b));
+                assert(rwf_rd(s2, r, m + 1));
+            },
+            None => match rbound(s2, w) {
+                Some(b2) => {
+                    let m = choose|m: nat| rwf_rd(s2, b2, m);
+                    assert(rwf_rd(s2, r, m + 1));
+                },
+                None => {
+                    assert(rwf_rd(s2, r, 0));
+                },
+            },
+        },
+        Rw::Ext(l, _, _, rest) => {
+            let k = choose|k: nat| rl_rd(s, *rest, l, k);
+            lemma_rl_persist(s, s2, *rest, l, k);
+            lemma_rwf_persist(s, s2, *rest, n);
+            let m = choose|m: nat| rwf_rd(s2, *rest, m);
+            assert(rwf_rd(s2, r, m));
+        },
+        Rw::Maybe(l, _, _, _, rest) => {
+            let k = choose|k: nat| rl_rd(s, *rest, l, k);
+            lemma_rl_persist(s, s2, *rest, l, k);
+            lemma_rwf_persist(s, s2, *rest, n);
+            let m = choose|m: nat| rwf_rd(s2, *rest, m);
+            assert(rwf_rd(s2, r, m));
+        },
     }
 }
 
@@ -6100,6 +6383,18 @@ fn surface<O: Outside>(
             rfind_k(&*final(s), rw_of(*row), label@, k) == Some(
                 (typ_of(r->Some_0.0), typ_of(r->Some_0.1), rw_of(r->Some_0.2)),
             ),
+        lacks_kept(&*old(s)) && binds_wf(&*old(s)) ==> binds_wf(&*final(s)),
+        lacks_kept(&*old(s)) && r is Some ==> forall|l: Seq<char>|
+            #![trigger rl_ex(&*final(s), rw_of(r->Some_0.2), l)]
+            l != label@ && rl_ex(&*old(s), rw_of(*row), l) ==> rl_ex(
+                &*final(s),
+                rw_of(r->Some_0.2),
+                l,
+            ),
+        lacks_kept(&*old(s)) && r is Some && rows_wf(&*old(s), rw_of(*row)) ==> rows_wf(
+            &*final(s),
+            rw_of(r->Some_0.2),
+        ),
         r is Some ==> forall|sg: Subst|
             #![trigger respects(sg, &*old(s))]
             respects(sg, &*old(s)) && rfind_t(apply_rw(sg, rw_of(*row)), label@) is Some
@@ -6161,6 +6456,23 @@ fn surface<O: Outside>(
                         #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
                         lemma_agree_refl(sg, s0.limit());
                     }
+                    if lacks_kept(&s0) {
+                        assert forall|l: Seq<char>|
+                            l != label@ && rl_ex(&s0, rw_of(*row), l) implies #[trigger] rl_ex(
+                            &*s,
+                            rw_of(r),
+                            l,
+                        ) by {
+                            lemma_rl_to_rres(&s0, rw_of(*row), rw_of(*cur), l);
+                            let n = choose|n: nat| rl_rd(&s0, rw_of(*cur), l, n);
+                            assert(rl_rd(&s0, rw_of(r), l, n));
+                        }
+                        if rows_wf(&s0, rw_of(*row)) {
+                            lemma_rwf_to_rres(&s0, rw_of(*row), rw_of(*cur));
+                            let n = choose|n: nat| rwf_rd(&s0, rw_of(*cur), n);
+                            assert(rwf_rd(&s0, rw_of(r), n));
+                        }
+                    }
                 }
                 Some((f, m, r))
             } else {
@@ -6204,6 +6516,36 @@ fn surface<O: Outside>(
                                 assert(rfind_k(&*s, rw_of(*row), label@, k + 1) == Some(
                                     (typ_of(f), typ_of(m), rw_of(built)),
                                 ));
+                            }
+                            if lacks_kept(&s0) {
+                                assert forall|l: Seq<char>|
+                                    l != label@ && rl_ex(&s0, rw_of(*row), l) implies #[trigger] rl_ex(
+                                    &*s,
+                                    rw_of(built),
+                                    l,
+                                ) by {
+                                    lemma_rl_to_rres(&s0, rw_of(*row), rw_of(*cur), l);
+                                    let n = choose|n: nat| rl_rd(&s0, rw_of(*cur), l, n);
+                                    assert(l != l2@);
+                                    assert(rl_rd(&s0, rw_of(*rr), l, n));
+                                    assert(rl_ex(&s0, rw_of(*rr), l));
+                                    assert(rl_ex(&*s, inner_row, l));
+                                    let m2 = choose|m2: nat| rl_rd(&*s, inner_row, l, m2);
+                                    assert(rl_rd(&*s, rw_of(built), l, m2));
+                                }
+                                if rows_wf(&s0, rw_of(*row)) {
+                                    lemma_rwf_to_rres(&s0, rw_of(*row), rw_of(*cur));
+                                    let n = choose|n: nat| rwf_rd(&s0, rw_of(*cur), n);
+                                    reveal_with_fuel(rwf_rd, 2);
+                                    assert(rl_ex(&s0, rw_of(*rr), l2@));
+                                    assert(rwf_rd(&s0, rw_of(*rr), n));
+                                    assert(rows_wf(&s0, rw_of(*rr)));
+                                    assert(rl_ex(&*s, inner_row, l2@));
+                                    assert(rows_wf(&*s, inner_row));
+                                    let m3 = choose|m3: nat| rwf_rd(&*s, inner_row, m3);
+                                    let m4 = choose|m4: nat| rl_rd(&*s, inner_row, l2@, m4);
+                                    assert(rwf_rd(&*s, rw_of(built), m3));
+                                }
                             }
                         }
                         Some((f, m, built))
@@ -6395,6 +6737,40 @@ fn surface<O: Outside>(
                         assert(rl_rd(&*s, g, l, 0));
                     }
                     lemma_kept_bind(&s0, &*s, *v);
+                    assert forall|l: Seq<char>|
+                        l != label@ && rl_ex(&s0, rw_of(*row), l) implies #[trigger] rl_ex(
+                        &*s,
+                        Rw::Var(t),
+                        l,
+                    ) by {
+                        lemma_rl_to_rres(&s0, rw_of(*row), rw_of(*cur), l);
+                        let n = choose|n: nat| rl_rd(&s0, rw_of(*cur), l, n);
+                        assert(s0.lacks_at(*v, u32::MAX, l));
+                        assert(s.lacks_at(t, u32::MAX, l));
+                        assert(rl_rd(&*s, Rw::Var(t), l, 0));
+                    }
+                    assert(rl_ex(&*s, Rw::Var(t), label@)) by {
+                        assert(rl_rd(&*s, Rw::Var(t), label@, 0));
+                    }
+                    assert(rwf_rd(&*s, Rw::Var(t), 0));
+                    assert(rows_wf(&*s, Rw::Var(t)));
+                    assert(rwf_rd(&*s, g, 0)) by {
+                        reveal_with_fuel(rwf_rd, 3);
+                    }
+                    assert(rebind_wf(&s0, &*s)) by {
+                        assert forall|w: u32| #![trigger rbound(&*s, w)]
+                            rbound(&s0, w) is None && rbound(&*s, w) is Some implies rows_wf(
+                            &*s,
+                            rbound(&*s, w)->Some_0,
+                        ) by {
+                            assert(w == *v);
+                            assert(rbound(&*s, *v) == Some(g));
+                        }
+                    }
+                    lemma_rebind_keeps_of_kept(&s0, &*s);
+                    if binds_wf(&s0) {
+                        lemma_binds_wf_step(&s0, &*s);
+                    }
                 }
             }
             Some((var_ty(first), var_ty(first + 2), var_row(first + 1)))
@@ -6447,6 +6823,40 @@ fn surface<O: Outside>(
                         assert(rfind_m(&*s, rw_of(*row), label@, km + 1) == Some(
                             (typ_of(f), typ_of(m), rw_of(built)),
                         ));
+                        if lacks_kept(&s0) {
+                            assert forall|l: Seq<char>|
+                                l != label@ && rl_ex(&s0, rw_of(*row), l) implies #[trigger] rl_ex(
+                                &*s,
+                                rw_of(built),
+                                l,
+                            ) by {
+                                lemma_rl_to_rres(&s0, rw_of(*row), rw_of(*cur), l);
+                                let n = choose|n: nat| rl_rd(&s0, rw_of(*cur), l, n);
+                                assert(rl_rd(&s0, rw_of(*rr), l, n));
+                                assert(rl_ex(&s0, rw_of(*rr), l));
+                                assert(rl_ex(&*s, inner_row, l));
+                                let m2 = choose|m2: nat| rl_rd(&*s, inner_row, l, m2);
+                                if l == l2@ {
+                                    assert(gone(&s0, rw_of(*cur)));
+                                    lemma_gone_ext(&s0, &*s, rw_of(*cur));
+                                    assert(gone(&*s, rw_of(built)));
+                                }
+                                assert(rl_rd(&*s, rw_of(built), l, m2));
+                            }
+                            if rows_wf(&s0, rw_of(*row)) {
+                                lemma_rwf_to_rres(&s0, rw_of(*row), rw_of(*cur));
+                                let n = choose|n: nat| rwf_rd(&s0, rw_of(*cur), n);
+                                reveal_with_fuel(rwf_rd, 2);
+                                assert(rl_ex(&s0, rw_of(*rr), l2@));
+                                assert(rwf_rd(&s0, rw_of(*rr), n));
+                                assert(rows_wf(&s0, rw_of(*rr)));
+                                assert(rl_ex(&*s, inner_row, l2@));
+                                assert(rows_wf(&*s, inner_row));
+                                let m3 = choose|m3: nat| rwf_rd(&*s, inner_row, m3);
+                                let m4 = choose|m4: nat| rl_rd(&*s, inner_row, l2@, m4);
+                                assert(rwf_rd(&*s, rw_of(built), m3));
+                            }
+                        }
                     }
                     Some((f, m, built))
                 },
@@ -6536,6 +6946,8 @@ fn row_lacks(s: &Store, row: &Row, label: &String, depth: u32) -> (r: bool)
     requires
         s.wf(),
         s.now(),
+    ensures
+        r ==> rl_ex(s, rw_of(*row), label@),
     decreases depth,
 {
     if depth == 0 {
@@ -6549,12 +6961,37 @@ fn row_lacks(s: &Store, row: &Row, label: &String, depth: u32) -> (r: bool)
         RHead::Shared(rc) => rc,
         RHead::Itself => row,
     };
+    proof {
+        assert(rres(s, rw_of(*row)) == Some(rw_of(*cur)));
+        lemma_rres_stuck(s, rw_of(*row), rw_of(*cur));
+        reveal_with_fuel(rl_rd, 2);
+    }
     match cur {
-        Row::Empty => true,
-        Row::Var(v) => s.lacks_has(v, label),
+        Row::Empty => {
+            proof {
+                lemma_rl_of_rres(s, rw_of(*row), rw_of(*cur), label@, 0);
+            }
+            true
+        },
+        Row::Var(v) => {
+            let r = s.lacks_has(v, label);
+            proof {
+                if r {
+                    lemma_rl_of_rres(s, rw_of(*row), rw_of(*cur), label@, 0);
+                }
+            }
+            r
+        },
         Row::Extend { label: l, rest, .. } | Row::Maybe { label: l, rest, .. } => {
             let rr: &Row = rest;
-            !same_label(l, label) && row_lacks(s, rr, label, depth - 1)
+            let r = !same_label(l, label) && row_lacks(s, rr, label, depth - 1);
+            proof {
+                if r {
+                    let n = choose|n: nat| rl_rd(s, rw_of(*rr), label@, n);
+                    lemma_rl_of_rres(s, rw_of(*row), rw_of(*cur), label@, n);
+                }
+            }
+            r
         },
     }
 }
@@ -6604,6 +7041,13 @@ fn settle_absent<O: Outside>(
         ),
         r.plain ==> r.unclaimed,
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
+        lacks_kept(&*old(s)) && r.plain ==> {
+            let (ha, hb) = (rw_of(*a_ref), rw_of(*b_ref));
+            &&& gone(&*final(s), ha)
+            &&& gone(&*final(s), hb)
+            &&& rl_ex(&*final(s), rest_of(ha), ha->Maybe_0)
+            &&& rl_ex(&*final(s), rest_of(hb), hb->Maybe_0)
+        },
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
     decreases fuel, 1nat, spine, 0nat,
 {
@@ -6658,6 +7102,17 @@ fn settle_absent<O: Outside>(
     proof {
         if d.plain {
             lemma_good_trans(&s0, &sq, s);
+            if lacks_kept(&s0) {
+                let (ha, hb) = (rw_of(*a_ref), rw_of(*b_ref));
+                assert(rest_of(ha) == rw_of(*na));
+                assert(rest_of(hb) == rw_of(*nb));
+                assert(la@ == lb@);
+                lemma_rl_stays(&s0, &*s, rw_of(*na), la@);
+                lemma_rl_stays(&s0, &*s, rw_of(*nb), lb@);
+                lemma_res_ext(&sq, &*s, typ_of(pa), Typ::Bool);
+                lemma_res_ext(&sq, &*s, typ_of(pb), Typ::Bool);
+                lemma_res_of_stuck(&*s, Typ::Bool);
+            }
             if d.clean {
                 let ed = out.assumed();
                 let (ta, tb) = (typ_of(pa), typ_of(pb));
