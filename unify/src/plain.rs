@@ -6414,7 +6414,8 @@ proof fn lemma_grow_respects(
 /// kept. A row that ends in an unkinded row variable that does not lack `label` is grown there
 /// with the entry, on three fresh ids (the field, what follows, the flag), and the variable
 /// that follows lacks what the grown one lacks and `label`. Any other row, or one that is too
-/// long or too near the end of the ids, leaves the store as it was and gives `None`.
+/// long or too near the end of the ids, leaves the store as it was and gives `None`. With `grow`
+/// unset a row variable is never grown, so the store is always as it was.
 #[allow(clippy::question_mark)]
 fn surface<O: Outside>(
     s: &mut Store,
@@ -6423,6 +6424,7 @@ fn surface<O: Outside>(
     row: &Row,
     depth: u32,
     maybe_ok: bool,
+    grow: bool,
 ) -> (r: Option<(Ty, Ty, Row)>)
     requires
         old(s).wf(),
@@ -6434,6 +6436,7 @@ fn surface<O: Outside>(
         final(s).limit() >= old(s).limit(),
         final(out).assumed() == old(out).assumed(),
         r is None ==> *final(s) == *old(s),
+        !grow ==> *final(s) == *old(s),
         final(s).limit() == old(s).limit() ==> *final(s) == *old(s),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         r is Some ==> good(&*old(s), &*final(s)),
@@ -6543,7 +6546,7 @@ fn surface<O: Outside>(
                 Some((f, m, r))
             } else {
                 let ghost s_pre = *s;
-                match surface(s, out, label, rr, depth - 1, maybe_ok) {
+                match surface(s, out, label, rr, depth - 1, maybe_ok, grow) {
                     None => None,
                     Some((f, m, r)) => {
                         let ghost inner_row = rw_of(r);
@@ -6624,7 +6627,7 @@ fn surface<O: Outside>(
                 assert(rw_of(*cur) == Rw::Var(*v));
                 assert(is_rstuck(&s0, Rw::Var(*v)));
             }
-            if !s.row_unkinded(v) || s.lacks_has(v, label) {
+            if !grow || !s.row_unkinded(v) || s.lacks_has(v, label) {
                 return None;
             }
             let first = match s.take_three_ids() {
@@ -6858,7 +6861,7 @@ fn surface<O: Outside>(
                 ));
             }
             let ghost s_pre = *s;
-            match surface(s, out, label, rr, depth - 1, maybe_ok) {
+            match surface(s, out, label, rr, depth - 1, maybe_ok, grow) {
                 None => None,
                 Some((f, m, r)) => {
                     let ghost inner_row = rw_of(r);
@@ -7471,7 +7474,7 @@ fn unify_swap_maybe<O: Outside>(
         return Run { clean: false, plain: true, refuted: false, unclaimed: true };
     }
     let ghost ea = out.assumed();
-    let (fb, mb, b_rest): (Ty, Ty, Row) = match surface(s, out, l1, b_ref, ROW_SPINE, true) {
+    let (fb, mb, b_rest): (Ty, Ty, Row) = match surface(s, out, l1, b_ref, ROW_SPINE, true, true) {
         None => {
             out.escape_row(s, ra, rb, variant);
             return Run { clean: false, plain: false, refuted: false, unclaimed: false };
@@ -7591,6 +7594,252 @@ fn unify_swap_maybe<O: Outside>(
         plain: c.plain && d.plain,
         refuted: e.refuted || c.refuted || d.refuted,
         unclaimed: true,
+    }
+}
+
+/// Unifies an entry of uncertain presence with an extension that has another label, as
+/// `Unifier::unify_row` does for an entry: its label is looked for in the other row, past the
+/// extension. A label found there makes the entry present, and the flags, the fields and the rows
+/// without the entry are unified. A row that has no such label and ends in `Empty` or in a row
+/// variable that lacks it makes the entry absent, and the rest of the entry meets the other row.
+/// A row that would have to grow (the old code grows it with an entry of uncertain presence, which
+/// `eqv_rw` cannot find again) goes to the rest of the unifier. No claim about substitutions is
+/// made for a run that took this path: it is `unclaimed`.
+#[verifier::rlimit(200)]
+#[allow(clippy::too_many_arguments)]
+fn unify_mirror<O: Outside>(
+    s: &mut Store,
+    out: &mut O,
+    ra: &Row,
+    rb: &Row,
+    a_ref: &Row,
+    b_ref: &Row,
+    variant: bool,
+    fuel: u32,
+    spine: u32,
+) -> (r: Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        fuel > 0,
+        spine > 0,
+        rw_below(rw_of(*ra), old(s).limit()),
+        rw_below(rw_of(*rb), old(s).limit()),
+        rw_below(rw_of(*a_ref), old(s).limit()),
+        rw_below(rw_of(*b_ref), old(s).limit()),
+        rres(&*old(s), rw_of(*ra)) == Some(rw_of(*a_ref)),
+        rres(&*old(s), rw_of(*rb)) == Some(rw_of(*b_ref)),
+        a_ref is Maybe,
+        b_ref is Extend,
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        r.plain ==> good(&*old(s), &*final(s)),
+        r.plain && r.clean ==> gives_rw(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            rw_of(*ra),
+            rw_of(*rb),
+        ),
+        r.plain ==> r.unclaimed,
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
+        fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+    decreases fuel, 1nat, spine, 1nat,
+{
+    let ghost s0 = *s;
+    proof {
+        lemma_good_refl(&s0);
+        lemma_extends_refl(&s0);
+        reveal_with_fuel(rw_below, 2);
+    }
+    let (l1, pa, fa, ma, na) = entry_parts(a_ref);
+    if !out.within_row_budget(s, b_ref) {
+        out.too_complex(s);
+        return Run { clean: false, plain: true, refuted: false, unclaimed: true };
+    }
+    let ghost ea = out.assumed();
+    match surface(s, out, l1, b_ref, ROW_SPINE, true, false) {
+        None => {
+            if !row_lacks(s, b_ref, l1, ROW_SPINE) || !absent_pres(s, out, &pa) {
+                out.escape_row(s, ra, rb, variant);
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+            }
+            let ghost sp = *s;
+            proof {
+                lemma_rw_below_mono(rw_of(*ra), s0.limit(), sp.limit());
+                lemma_rw_below_mono(rw_of(*rb), s0.limit(), sp.limit());
+                lemma_rw_below_mono(rw_of(*na), s0.limit(), sp.limit());
+                if lacks_kept(&s0) {
+                    lemma_kept_same_rows(&s0, &sp);
+                }
+                lemma_rres_ext(&s0, &sp, rw_of(*rb), rw_of(*b_ref));
+                lemma_rres_of_stuck(&sp, rw_of(*b_ref));
+            }
+            let d = unify_rows(s, out, na, rb, variant, fuel, spine - 1);
+            proof {
+                if d.plain {
+                    lemma_good_trans(&s0, &sp, s);
+                    if d.clean {
+                        let ed = out.assumed();
+                        assert forall|sf: Store, n: nat|
+                            extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv_rw(
+                            &sf,
+                            rw_of(*ra),
+                            rw_of(*rb),
+                            n,
+                        ) && hyp(&sf, ed, n) by {
+                            reveal_with_fuel(eqv_rw, 2);
+                            lemma_extends_trans(&sp, s, &sf);
+                            lemma_extends_trans(&s0, s, &sf);
+                            lemma_gives_rw_use(s, &sf, ea, ed, rw_of(*na), rw_of(*rb), n);
+                            if n > 0 {
+                                let m = (n - 1) as nat;
+                                lemma_hyp_mono(&sf, ea, m);
+                                lemma_gives_rw_use(s, &sf, ea, ed, rw_of(*na), rw_of(*rb), m);
+                                lemma_rres_ext(&s0, &sf, rw_of(*ra), rw_of(*a_ref));
+                                lemma_rres_ext(&s0, &sf, rw_of(*rb), rw_of(*b_ref));
+                                lemma_rres_of_stuck(&sf, rw_of(*a_ref));
+                                lemma_rres_of_stuck(&sf, rw_of(*b_ref));
+                                let tp = typ_of(pa);
+                                lemma_res_ext(&sp, &sf, tp, Typ::Bool);
+                                lemma_res_of_stuck(&sf, Typ::Bool);
+                            }
+                        }
+                    }
+                    if fin(&s0) {
+                        assert(fin(&sp));
+                    }
+                }
+            }
+            Run { clean: d.clean, plain: d.plain, refuted: d.refuted, unclaimed: true }
+        },
+        Some((fb, mb, b_rest)) => {
+            let ghost ss = *s;
+            proof {
+                assert(ss == s0);
+                lemma_typ_below_mono(typ_of(*fa), s0.limit(), ss.limit());
+                lemma_typ_below_mono(typ_of(*ma), s0.limit(), ss.limit());
+                lemma_rw_below_mono(rw_of(*na), s0.limit(), ss.limit());
+            }
+            if !unify_pres(s, out, &pa, &Ty::Unit) {
+                out.escape_row(s, ra, rb, variant);
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+            }
+            let ghost sp = *s;
+            proof {
+                lemma_typ_below_mono(typ_of(*ma), ss.limit(), sp.limit());
+                lemma_typ_below_mono(typ_of(mb), ss.limit(), sp.limit());
+                if lacks_kept(&ss) {
+                    lemma_kept_same_rows(&ss, &sp);
+                }
+            }
+            let e = unify_flag(s, out, l1.as_str(), ma, &mb);
+            if !e.plain {
+                proof {
+                    lemma_rw_below_mono(rw_of(*ra), s0.limit(), s.limit());
+                    lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
+                }
+                out.escape_row(s, ra, rb, variant);
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+            }
+            let ghost s1 = *s;
+            proof {
+                lemma_typ_below_mono(typ_of(*fa), sp.limit(), s1.limit());
+                lemma_typ_below_mono(typ_of(fb), sp.limit(), s1.limit());
+                if lacks_kept(&sp) {
+                    lemma_kept_same_rows(&sp, &s1);
+                }
+            }
+            let c = unify_plain(s, out, fa, &fb, fuel - 1);
+            let ghost ec = out.assumed();
+            let ghost s2 = *s;
+            proof {
+                lemma_rw_below_mono(rw_of(*na), ss.limit(), s2.limit());
+                lemma_rw_below_mono(rw_of(b_rest), ss.limit(), s2.limit());
+            }
+            let d = unify_rows(s, out, na, &b_rest, variant, fuel, spine - 1);
+            proof {
+                if c.plain && d.plain {
+                    lemma_good_trans(&s0, &sp, &s1);
+                    lemma_good_trans(&s0, &s1, &s2);
+                    lemma_good_trans(&s0, &s2, s);
+                    if fin(&s0) {
+                        assert(fin(&sp));
+                        assert(fin(&s1));
+                        assert(fin(&s2));
+                    }
+                    if e.clean && c.clean && d.clean {
+                        let ed = out.assumed();
+                        let ta = typ_of(pa);
+                        assert forall|sf: Store, n: nat|
+                            extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv_rw(
+                            &sf,
+                            rw_of(*ra),
+                            rw_of(*rb),
+                            n,
+                        ) && hyp(&sf, ed, n) by {
+                            reveal_with_fuel(eqv_rw, 2);
+                            lemma_extends_trans(&sp, &s1, &sf);
+                            lemma_extends_trans(&s1, s, &sf);
+                            lemma_extends_trans(&s2, s, &sf);
+                            lemma_extends_trans(&sp, s, &sf);
+                            lemma_extends_trans(&s0, &sp, &sf);
+                            lemma_extends_trans(&s0, s, &sf);
+                            lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(mb), n);
+                            lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(fb), n);
+                            lemma_gives_rw_use(s, &sf, ec, ed, rw_of(*na), rw_of(b_rest), n);
+                            if n > 0 {
+                                let m = (n - 1) as nat;
+                                lemma_hyp_mono(&sf, ea, m);
+                                lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(mb), m);
+                                lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(fb), m);
+                                lemma_gives_rw_use(s, &sf, ec, ed, rw_of(*na), rw_of(b_rest), m);
+                                lemma_rres_ext(&s0, &sf, rw_of(*ra), rw_of(*a_ref));
+                                lemma_rres_ext(&s0, &sf, rw_of(*rb), rw_of(*b_ref));
+                                lemma_rres_of_stuck(&sf, rw_of(*a_ref));
+                                lemma_rres_of_stuck(&sf, rw_of(*b_ref));
+                                lemma_res_of_stuck(&sp, Typ::Unit);
+                                lemma_res_ext(&sp, &sf, ta, Typ::Unit);
+                                lemma_res_of_stuck(&sf, Typ::Unit);
+                                let k = choose|k: nat|
+                                    rfind_m(&ss, rw_of(*b_ref), l1@, k) == Some(
+                                        (typ_of(fb), typ_of(mb), rw_of(b_rest)),
+                                    );
+                                lemma_rfind_m_ext(&ss, &sf, rw_of(*b_ref), l1@, k);
+                                lemma_rfind_m_of_res_eq(&sf, rw_of(*rb), rw_of(*b_ref), l1@, k);
+                                assert(eqv_swap(
+                                    &sf,
+                                    l1@,
+                                    typ_of(*fa),
+                                    typ_of(*ma),
+                                    rw_of(*na),
+                                    rw_of(*rb),
+                                    m,
+                                ));
+                                lemma_swap_head_l(
+                                    &sf,
+                                    rw_of(*ra),
+                                    rw_of(*rb),
+                                    l1@,
+                                    typ_of(*fa),
+                                    typ_of(*ma),
+                                    rw_of(*na),
+                                    n,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            Run {
+                clean: e.clean && c.clean && d.clean,
+                plain: c.plain && d.plain,
+                refuted: e.refuted || c.refuted || d.refuted,
+                unclaimed: true,
+            }
+        },
     }
 }
 
@@ -8189,6 +8438,7 @@ fn unify_rows<O: Outside>(
                     b_ref,
                     ROW_SPINE,
                     false,
+                    true,
                 ) {
                     None => {
                         if row_lacks(s, b_ref, l1, ROW_SPINE) {
@@ -8628,6 +8878,12 @@ fn unify_rows<O: Outside>(
                 reveal_with_fuel(rw_below, 2);
             }
             unify_swap_maybe(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
+        },
+        (Row::Maybe { label: l1, .. }, Row::Extend { label: l2, .. }) if !same_label(l1, l2) => {
+            proof {
+                reveal_with_fuel(rw_below, 2);
+            }
+            unify_mirror(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
         },
         (Row::Maybe { .. }, Row::Maybe { .. })
         | (Row::Maybe { .. }, Row::Extend { .. })

@@ -716,8 +716,8 @@ the flags, the fields and the rows without the entry are unified. What changed i
 What is left, and why. `plain_coverage` counts 2 "row escape, presence" on the equivalence corpus, both
 `Ext{y} | Empty` against `Maybe{x} | Var r` where `r` has row kinds (`Some`, not appendable): `surface`
 returns none on a row variable with kinds. They go with the `af` obligation. The mirrored order
-(an entry of uncertain presence on the left, an extension on the right) is not plain either: it
-escapes, as it did, and no pair in the corpus has that order.
+(an entry of uncertain presence on the left, an extension on the right) is taken up in "As built,
+V4b".
 
 #### As built, V1b (presence variables shared by entries, `settle_absent`)
 
@@ -847,6 +847,34 @@ step (see "Open for V4").
 The test now asserts both counts are 0. The other escapes there, with the cause of each, are in
 "Open for V4" below.
 
+#### As built, V4b (the mirrored order)
+
+An entry of uncertain presence against an extension with another label (`Maybe{x} | r` against
+`Ext{y} | s`) is plain for two of the three outcomes of the old `Unifier::unify_row`, which looks
+the entry's label up in the other row (`unify_mirror`, called from `unify_rows`):
+
+- `surface` finds the label as an extension, past entries with other labels. The entry becomes
+  present (`unify_pres` against `Unit`, so `kept` reads it as the extension), and the flags, the
+  fields and the rows without the entry are unified. `must_be_absent` cannot hold, because the
+  found presence is `PRESENT`, so no `settle_absent`. The equality claim is `lemma_swap_head_l`
+  again, with the entry as the head of `ra` and `rfind_m` on `rb`.
+- `surface` finds nothing and `row_lacks` says the other row has no entry of the label and ends
+  in `Empty` or a row variable that lacks it, which is when the old `surface` gives `None`. The
+  presence is bound absent (`absent_pres`) and the row behind the entry meets the other row.
+  `eqv_rw` drops the entry (`gone`) in every extension of the final store, so the claim is the
+  recursive call's.
+
+The third outcome stays an escape: the other row ends in an open row variable, so the old `surface`
+grows it with an entry of uncertain presence on fresh ids (`optional`), and a presence that is
+fresh and open afterwards. `surface` takes a `grow` flag for this: with it unset a row variable
+is never grown and the store is untouched, which is how `unify_mirror` finds out, before it
+writes anything, that it would have to. Taking this outcome plain needs `rfind_m` to find an
+entry of uncertain presence whose presence reads as present (it passes entries of the label
+today) and a lemma that takes an equal pair of rows apart at a label found as such an entry,
+since `eqv_rw`'s arm for an entry against an extension finds the extension's label in the entry's
+row, and nothing yet produces that from `eqv_rw` of the rests. The run is `unclaimed`, as every
+run that holds an entry of uncertain presence.
+
 #### Open for V4
 
 Decision (owner's coordinator, 2026-12-11): statement A's lemma has the form
@@ -870,7 +898,8 @@ Corpus escapes that remain, by cause (`plain_coverage`, same 3,133 pairs):
 Not yet moved or refuted: the kinded-variable violation path, `constrain_row`'s held path (the
 row-kinds branch of the row-variable arm, which `check_row` refuses when a field can never meet
 the kind), a row variable against a row with a `Maybe` entry when the variable has kinds, the two
-`Presence` pairs, and the mirrored order (`Maybe` on the left, `Ext` on the right). Each needs
+`Presence` pairs, and the mirrored order when the other row ends in an open row variable (see "As
+built, V4b"). Each needs
 either a verified path or a refutation at its escape, and the lemma itself needs the fuel and
 resource limits (`fuel == 0`, `Head::Lost`, the work counters, `too_complex`) stated as hypotheses.
 

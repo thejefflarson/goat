@@ -1043,6 +1043,80 @@ mod plain_fragment {
     }
 
     #[test]
+    fn an_entry_of_uncertain_presence_finds_its_label_past_an_extension() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let open = Ty::Record(maybe("x", 5, Ty::Int, extend("y", Ty::Var(1), Row::Empty)));
+        let closed = Ty::Record(extend("y", Ty::Int, extend("x", Ty::Var(2), Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
+        assert!(run.plain && run.clean && run.unclaimed);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Unit);
+        assert_eq!(read(&s, &Ty::Var(1)), Ty::Int);
+        assert_eq!(read(&s, &Ty::Var(2)), Ty::Int);
+    }
+
+    #[test]
+    fn an_entry_of_uncertain_presence_whose_label_the_extensions_lack_is_absent() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let open = Ty::Record(maybe("x", 5, Ty::Int, extend("y", Ty::Var(1), Row::Empty)));
+        let closed = Ty::Record(extend("y", Ty::Int, Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
+        assert!(run.plain && run.clean && run.unclaimed);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Bool);
+        assert_eq!(read(&s, &Ty::Var(1)), Ty::Int);
+    }
+
+    #[test]
+    fn an_absent_entry_that_meets_an_extension_leaves_the_missing_label_to_the_rest() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let open = Ty::Record(maybe("x", 5, Ty::Int, Row::Empty));
+        let closed = Ty::Record(extend("y", Ty::Int, Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
+        assert!(run.plain && !run.clean);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(p.missing, ["y"]);
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Bool);
+    }
+
+    #[test]
+    fn an_entry_of_uncertain_presence_is_absent_against_a_tail_that_lacks_its_label() {
+        let (mut s, mut p) = (store(), Probe::default());
+        ban(&mut s, 7, &["x"]);
+        let open = Ty::Record(maybe("x", 5, Ty::Int, Row::Var(8)));
+        let closed = Ty::Record(extend("y", Ty::Int, Row::Var(7)));
+        let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
+        assert!(run.plain && run.clean && run.unclaimed);
+        assert_eq!((p.escapes, p.row_escapes), (0, 0));
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Bool);
+        assert!(matches!(row_of(&s, 8), Some(Row::Extend { ref label, .. }) if label == "y"));
+    }
+
+    #[test]
+    fn an_entry_of_uncertain_presence_does_not_grow_the_tail_it_would_have_to_grow() {
+        let (mut s, mut p) = (store(), Probe::default());
+        let open = Ty::Record(maybe("x", 5, Ty::Int, Row::Empty));
+        let closed = Ty::Record(extend("y", Ty::Int, Row::Var(7)));
+        let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
+        assert!(!run.plain);
+        assert_eq!((p.escapes, p.row_escapes), (0, 1));
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Var(5));
+        assert_eq!(row_of(&s, 7), None);
+    }
+
+    #[test]
+    fn an_entry_of_uncertain_presence_with_kinds_against_an_extension_is_left_to_the_rest() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(5, Kinds::default().with(Kind::Numeric));
+        let open = Ty::Record(maybe("x", 5, Ty::Int, Row::Empty));
+        let closed = Ty::Record(extend("y", Ty::Int, Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &open, &closed, 8);
+        assert!(!run.plain);
+        assert_eq!((p.escapes, p.row_escapes), (0, 1));
+        assert_eq!(read(&s, &Ty::Var(5)), Ty::Var(5));
+    }
+
+    #[test]
     fn two_entries_whose_fields_clash_are_both_decided_absent() {
         let (mut s, mut p) = (store(), Probe::default());
         p.clashing_fields = true;
