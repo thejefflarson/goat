@@ -1210,6 +1210,14 @@ a row with a reading. The store binds only variables below its limit, to types b
 argument forms). `lemma_full_vars_below` states it for the old variables of a call, in the form
 the two `trans` lemmas use.
 
+#### As built, V3c, step 2 stated, and its bind case
+
+`mg_step(s0, s, fs, sg, a, b)` is step 2 for one call from `s0` to `s`: some re-choice `ps` of the
+inputs' presence atoms (`re_choice`) and some `sg2` that respects `s`, agrees with `re_b(sg, ps)`
+below the old limit, and carries the premises and the flag discipline from `s0` to `s` (`carries`,
+with some `fs2`). `lemma_mg_bind` proves it for `unify_plain`'s bind arm: the re-choice is empty
+and `sg` is its own witness (`lemma_carries_bind`). Neither is wired into `unify_plain` yet.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
