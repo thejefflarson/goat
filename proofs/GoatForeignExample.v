@@ -265,3 +265,53 @@ Qed.
 Example a_boundary_name_is_no_type_name :
   Reject (Node R_declaration [ident "Number"; sym "="; Node R_foreign_decl image_decl]).
 Proof. apply Rj_type_name. reflexivity. Qed.
+
+(* A foreign type's name used as a value is a diagnostic: `image = foreign type
+   "m" "n"; image`. *)
+Definition image_decl_semi : tree :=
+  Node R_declaration [ident "image"; sym "="; Node R_foreign_decl image_decl; sym ";"].
+
+Definition image_use_tree : tree :=
+  Node R_goat [Node R_expr [image_decl_semi; ident "image"]].
+
+Example a_type_used_as_a_value_is_rejected : Reject image_use_tree.
+Proof.
+  apply Rj_value_use. apply VU_node. apply UK_in. apply VU_node.
+  apply UK_next. cbn. apply UK_name; [ reflexivity | left; reflexivity ].
+Qed.
+
+(* The name read inside a function whose parameter is `image` is the
+   parameter, so only the use after it is the type. *)
+Definition shadow_param_tree : tree :=
+  Node R_goat
+    [Node R_expr
+       [image_decl_semi;
+        Node R_declaration
+          [ident "f"; sym "=";
+           Node R_value [Node R_function [sym "program"; sym "("; Node R_params [ident "image"];
+                                          sym ")"; sym "do"; Node R_expr [ident "image"];
+                                          sym "done"]];
+           sym ";"];
+        Node R_number [Leaf (TNum 0)]]].
+
+Ltac no_use :=
+  intros H;
+  repeat match goal with
+  | H : ValueUse _ _ |- _ => inversion H; subst; clear H
+  | H : UseKids _ _ _ |- _ => inversion H; subst; clear H
+  end;
+  cbn in *; try discriminate; try contradiction.
+
+Example a_parameter_shadows_the_type : ~ ValueUse [] shadow_param_tree.
+Proof. no_use. Qed.
+
+(* A later binding of the same name shadows the type for what follows. *)
+Definition rebound_tree : tree :=
+  Node R_goat
+    [Node R_expr
+       [image_decl_semi;
+        Node R_declaration [ident "image"; sym "="; Node R_value [Node R_number [Leaf (TNum 1)]]; sym ";"];
+        ident "image"]].
+
+Example a_rebinding_shadows_the_type : ~ ValueUse [] rebound_tree.
+Proof. no_use. Qed.

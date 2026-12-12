@@ -222,10 +222,11 @@ Proof.
   - (* let *)
     intros a IHa b IHb G k HD (Ha & Hb & _). simpl.
     rewrite (IHb G (S k) HD Hb).
-    destruct (fvarf_or_not a) as [[y ->] | Hnf].
+    destruct (let_kind (k + S D) a) as [y -> | -> Hty | Hnf Hu].
     + destruct (let_val_host G _ _ Ha) as (T & Hh). cbn [inst_rec].
       rewrite (close_fvar_ne k _ _ (proj1 (proj2 (Hhost _ _ _ Hh)) D)). reflexivity.
-    + rewrite (IHa G k HD (let_val_plain G _ _ Hnf Ha)). reflexivity.
+    + reflexivity.
+    + rewrite (IHa G k HD (let_val_plain G _ _ Hnf Hu Ha)). reflexivity.
   - (* recursive group *)
     intros fs IHfs b IHb G k HD (Hlen & Hgrp & Hb & _).
     assert (HD' : grp_size ((k + S D, flen fs) :: G) D = None).
@@ -397,10 +398,11 @@ Proof.
   - (* let *)
     intros a IHa b IHb G k HD (Ha & Hb & _). simpl.
     rewrite (IHb G (S k) HD Hb).
-    destruct (fvarf_or_not a) as [[y ->] | Hnf].
+    destruct (let_kind (k + S D) a) as [y -> | -> Hty | Hnf Hu].
     + destruct (let_val_host G _ _ Ha) as (T & Hh). cbn [inst_rec bind_group_rec].
       rewrite (index_in_gnames_host var_of D y (proj2 (proj2 (Hhost _ _ _ Hh))) n 0). reflexivity.
-    + rewrite (IHa G k HD (let_val_plain G _ _ Hnf Ha)). reflexivity.
+    + reflexivity.
+    + rewrite (IHa G k HD (let_val_plain G _ _ Hnf Hu Ha)). reflexivity.
   - (* recursive group *)
     intros fs IHfs b IHb G k HD (Hlen & Hgrp & Hb & _).
     assert (HD' : grp_size ((k + S D, flen fs) :: G) D = Some n).

@@ -189,8 +189,18 @@ final claim.
   boundary type's name is `Reject` (`Rj_type_name`). The printer writes a type
   declaration and a signature that names one, and `print_foreign_roundtrip`,
   `print_foreign_type_roundtrip` and `print_parse_roundtrip_host` cover them.
-  Lowering also rejects a foreign type's name used as a value; the proofs do not
-  classify that.
+  Lowering also rejects a foreign type's name used as a value, and the proofs
+  classify that as `Reject` (`Rj_value_use`, `ValueUse` in `GoatShape.v`): a name
+  that is an operand of an expression, a binding's value or a negation, and that
+  the nearest binding of the name declares as a foreign type. A block's bindings
+  scope over the siblings after them; a function's parameters, a destructuring's
+  pattern, a match arm's labels and a loop variable shadow the name inside the
+  whole construct, so a use in the value of such a construct is left unflagged
+  (the proofs reject less than lowering there, which the one-way `Reject` allows).
+  `checker/tests/core_roundtrip.rs` holds both directions. One gap remains open:
+  the identity above. A signature naming a declared type is covered at any binder
+  depth by the print round trip (`HostSig`, `host_ft`, `host_types`), not only
+  at the head of the program.
 - **T1 is a dichotomy over text.** For a source that `lex` turns into a token
   stream the PEG parses, the tree either is one lowering reports (`Reject`) or
   denotes a locally closed term. `Reject` is a record whose spread is not first or
@@ -303,8 +313,11 @@ final claim.
   term after the declarations is not a recursive group. More generally
   `print_parse_roundtrip` takes a host-signature oracle (`HostSig`): a binding
   at depth `P` whose value is a free variable is printed as a foreign
-  declaration of the type the oracle gives, anywhere a binding goes, and the
-  default oracle is the closed fragment. A recursive group straight after a
+  declaration of the type the oracle gives, anywhere a binding goes, and a
+  binding of the unit value at a depth the oracle marks (`host_types`) is the
+  declaration `v_P = foreign type "m" "n";` of the foreign type `nm P`. A
+  signature the oracle gives may name the base types and those declared types
+  (`host_ft`), at any binder depth. The default oracle is the closed fragment. A recursive group straight after a
   binding (foreign or not) is covered when it stays late: some member uses the
   binding and the members form one run (`LateGroup`); a group that does not use
   the binding denotes a group ahead of it, so it is outside T3.

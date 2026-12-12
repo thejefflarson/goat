@@ -838,8 +838,15 @@ name resolution the totality theorem assumes, as it does for a tag; a foreign ty
 named like a boundary type is `Reject` (`Rj_type_name`, `decl_type_ok`).
 `type_declarations` reads the table off a whole program, at any depth, so a
 signature may name a type the table lists wherever the type is declared; the
-checker is stricter (declared before, in scope), and a use of a type's name as a
-value is a checker diagnostic the proofs do not classify.
+checker is stricter (declared before, in scope). A use of a type's name as a
+value is `Reject` (`Rj_value_use`): `ValueUse ts t` says `t` holds an operand
+name that the nearest binding declares as a foreign type, where a block's
+bindings scope over the siblings after them (`after`) and a function's
+parameters, a destructuring's pattern, a match arm's labels and a loop variable
+shadow the name inside the whole construct (`binders`), so a use in such a
+construct's own value is unflagged. `a_type_used_as_a_value_is_rejected`,
+`a_parameter_shadows_the_type` and `a_rebinding_shadows_the_type` in
+`GoatForeignExample.v` work it.
 `GoatPrintForeign.v` prints an entry as a declaration and `print_foreign_roundtrip`
 shows it parses back and denotes the entry, over base types and declared foreign
 types; `print_foreign_type_roundtrip` does the same for a type declaration.
@@ -1670,7 +1677,15 @@ declaration of the type `T`. `scoped` admits such a binding
 (`let_tree`), and `names_distinct` gains a clause that `y` is
 `var_of (host_name (nm P))` and no binder name. The foreign declaration may then
 stand anywhere a binding does, between bindings or inside a function body
-(`between_roundtrip`, `inside_roundtrip` in `GoatRoundtripHost.v`). The default
+(`between_roundtrip`, `inside_roundtrip` in `GoatRoundtripHost.v`).
+`host_types P = true` makes the binding of the unit value at depth `P` the
+declaration `v_P = foreign type "m" "n";` of the foreign type `nm P`
+(`let_tree`, `let_kind`; `scoped` admits the unit value there), and `host_ft`
+lists those types: `host_at_ty` says a signature the oracle gives is a
+`named_host_ty host_ft`, so a function may name a foreign type declared at
+any depth. `print_den` takes `incl host_ft ftys` and `print_parse_roundtrip`
+denotes under the table `host_ft`. `image_inside_roundtrip` declares a type and
+a function over it inside a function body. The default
 instance `no_host` names no declaration and is the closed fragment, so the
 closed theorem is the same theorem at that instance.
 

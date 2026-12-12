@@ -1193,13 +1193,78 @@ Inductive Complete : tree -> Prop :=
   | Cp_node : forall r cs,
       complete_node r cs -> Forall Complete cs -> Complete (Node r cs).
 
+(* ---- a foreign type's name used as a value ---- *)
+
+(* `image = foreign type "m" "n"` binds `image` to a type the host owns, and
+   lowering reports each use of that binding as a value ("`image` is a type the
+   host owns, not a value"). A use is a name that is an operand of an expression,
+   a binding's value or a negation, and that the nearest binding of its name
+   declares as a foreign type. [ValueUse ts t]: [t] holds a use, where [ts] are
+   the names bound to a foreign type in scope. A block's bindings scope over the
+   siblings after them ([after]); a function's parameters, a destructuring's
+   pattern, a match arm's labels and a loop's variable shadow a name inside the
+   whole construct, which leaves a use in their own value unflagged (the proofs
+   reject less than lowering there, and the dichotomy only needs [Reject] to be
+   a shape lowering reports). *)
+Fixpoint tree_names (t : tree) : list string :=
+  match t with
+  | Leaf _ => []
+  | Node R_name [Leaf (TName y)] => [y]
+  | Node _ cs => (fix go (l : list tree) : list string :=
+                    match l with [] => [] | c :: l' => tree_names c ++ go l' end) cs
+  end.
+
+Definition pattern_rule (r : rule) : bool :=
+  match r with
+  | R_params | R_record_pattern | R_list_pattern | R_pattern | R_labels | R_rest_binding => true
+  | _ => false
+  end.
+
+Definition pattern_names (c : tree) : list string :=
+  match c with Node r _ => if pattern_rule r then tree_names c else [] | Leaf _ => [] end.
+
+Definition loop_var (c : tree) : list string :=
+  match c with Node R_name [Leaf (TName y)] => [y] | _ => [] end.
+
+Definition binders (r : rule) (cs : list tree) : list string :=
+  match r with
+  | R_function | R_destructure | R_arm => List.flat_map pattern_names cs
+  | R_count_loop | R_each_loop => List.flat_map (fun c => pattern_names c ++ loop_var c) cs
+  | R_declaration => match cs with c :: _ => loop_var c | [] => [] end
+  | _ => []
+  end.
+
+Definition shadow (bs ts : list string) : list string :=
+  List.filter (fun y => negb (List.existsb (String.eqb y) bs)) ts.
+
+(* The names bound to a foreign type after the sibling [c]. *)
+Definition after (c : tree) (ts : list string) : list string :=
+  match c with
+  | Node R_declaration (Node R_name [Leaf (TName x)] :: _ :: Node R_foreign_decl [_; Leaf (TName w); _; _] :: _) =>
+      if String.eqb w "type" then x :: shadow [x] ts else shadow [x] ts
+  | Node R_declaration (Node R_name [Leaf (TName x)] :: _) => shadow [x] ts
+  | _ => ts
+  end.
+
+Definition value_parent (r : rule) : bool :=
+  match r with R_expr | R_value | R_negation => true | _ => false end.
+
+Inductive ValueUse : list string -> tree -> Prop :=
+  | VU_node : forall ts r cs,
+      UseKids r (shadow (binders r cs) ts) cs -> ValueUse ts (Node r cs)
+with UseKids : rule -> list string -> list tree -> Prop :=
+  | UK_name : forall r ts y rest, value_parent r = true -> In y ts ->
+      UseKids r ts (Node R_name [Leaf (TName y)] :: rest)
+  | UK_in : forall r ts c rest, ValueUse ts c -> UseKids r ts (c :: rest)
+  | UK_next : forall r ts c rest, UseKids r (after c ts) rest -> UseKids r ts (c :: rest).
+
 (* The shapes of a parse tree that lowering reports as a diagnostic, so that
    no term is denoted: a record whose spread is not first, or has a second, a
    match whose arms mix tag, literal and list patterns, a match on literals that
    needs an `else`, a match with no arm, a tag payload that names no type, and
    a foreign declaration whose module or name is not a string or whose signature
-   is not over type names, and a foreign type that takes the name of a boundary
-   type. *)
+   is not over type names, a foreign type that takes the name of a boundary
+   type, and a foreign type's name used as a value. *)
 Inductive Reject : tree -> Prop :=
   | Rj_spread : forall cs, ~ spread_first cs -> Reject (Node R_record cs)
   | Rj_match : forall cs, ~ arms_agree cs -> Reject (Node R_match_expr cs)
@@ -1208,6 +1273,7 @@ Inductive Reject : tree -> Prop :=
   | Rj_decl : forall cs, ~ Forall (case_ok (decl_group cs)) cs -> Reject (Node R_tag_decl cs)
   | Rj_foreign : forall cs, foreign_ok cs = false -> Reject (Node R_foreign_decl cs)
   | Rj_type_name : forall cs, decl_type_ok cs = false -> Reject (Node R_declaration cs)
+  | Rj_value_use : forall t, ValueUse [] t -> Reject t
   | Rj_child : forall r cs c, In c cs -> Reject c -> Reject (Node r cs).
 
 Definition accepted_node (r : rule) (cs : list tree) : Prop :=

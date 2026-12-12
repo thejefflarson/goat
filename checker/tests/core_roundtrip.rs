@@ -1564,6 +1564,62 @@ fn lowering_accepts_exactly_the_foreign_declarations_the_proofs_accept() {
     }
 }
 
+/// The proofs' `ValueUse`: a name that the nearest binding declares as a
+/// foreign type, read as a value. A parameter, a later binding, a destructuring
+/// pattern, a match arm's label and a loop variable each shadow it, and a use
+/// before the declaration is no use of it.
+#[test]
+fn lowering_reports_a_foreign_type_read_as_a_value_unless_shadowed() {
+    const IMAGE: &str = "image = foreign type \"c\" \"i\"; ";
+    for use_ in [
+        "image",
+        "image(1)",
+        "f = program(a) do image done; 0",
+        "g = program(a) do x = foreign type \"c\" \"j\"; x done; 0",
+        "if true then image else 0 done",
+        "-image",
+        "y = image; 0",
+    ] {
+        let source = format!("{IMAGE}{use_}");
+        let errors = lower(&source).expect("parses").errors;
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("is a type the host owns")),
+            "{source} should be reported"
+        );
+    }
+    for use_ in [
+        "f = program(image) do image done; 0",
+        "image = 1; image",
+        "{image} = {image: 1}; image",
+        "match 1 do Link(image, b) then image else 0 done",
+        "for image from 1 to 2 do image done",
+        "for image in [1] do image done",
+    ] {
+        let source = format!("tag Link = Link(Number, Number)\n{IMAGE}{use_}");
+        let errors = lower(&source).expect("parses").errors;
+        assert!(
+            !errors
+                .iter()
+                .any(|e| e.message.contains("is a type the host owns")),
+            "{source}: {errors:?}"
+        );
+    }
+    let before = lower("image = 1; image = foreign type \"c\" \"i\"; 0").expect("parses");
+    assert!(before.errors.is_empty(), "{:?}", before.errors);
+    let early =
+        lower("f = program(a) do image done; image = foreign type \"c\" \"i\"; 0").expect("parses");
+    assert!(
+        !early
+            .errors
+            .iter()
+            .any(|e| e.message.contains("is a type the host owns")),
+        "{:?}",
+        early.errors
+    );
+}
+
 #[test]
 fn the_generated_terms_use_every_operator_string_and_conditional() {
     #[derive(Default)]
