@@ -188,23 +188,26 @@ preservation) is B3 (#71).
 
 **2026-12-11: the row unifier is delegated (ADR 0044, amendment 2026-12-11).** Coq no longer
 proves that W's unifier is complete on rows with entries of uncertain presence (a field `l^p: T`
-that exists only if its presence `p` is `Unit`). Statement A will take that step as a third named
-hypothesis, `UnifierMostGeneral`: the shape of `unify_tD_complete_full` (`GoatCompleteRfRows.v`),
+that exists only if its presence `p` is `Unit`). Statement A takes that step as a third named
+hypothesis, `UnifierMostGeneral` (`GoatUnifySpec.v`): the shape of `unify_tD_complete_full` (`GoatCompleteRfRows.v`),
 widened from witnesses that read every entry present to witnesses that read each entry present or
-absent. The Verus proofs of the real unifier carry it. `HeadClashOnly` becomes `JoinAgree`, its
-form without the scalar-clash disjunct, and `CutLoops` stays. Until stage C1 of the amendment
-lands, the files below still state the old form. Stage C2 then deletes 57 files (22,392 lines)
+absent. The Verus proofs of the real unifier carry it (the audit table of `UnifierMostGeneral` in
+`proofs/verus/README.md`), and `differential/rowfuzz -agree` tests its class `RowsAgree`.
+`StatementA`, `statementA_loopfree` and `statementA_joinfree` take it as a premise, so they print
+as closed under `make check-assumptions`. `HeadClashOnly` is now `JoinAgree`, its form without
+the scalar-clash disjunct, and `CutLoops` stays. The predicates the hypothesis needs (`psA`, `ldT`,
+`af` and the package `PkgF`) live in the kept `GoatUnifySpec.v`. Stage C2 deletes 57 files (22,392 lines)
 that only the row induction uses: the `TRIS`/`TRISA`/`URFS` induction and its arms, the `psA`,
 `af`, `ld` and package predicates, the bind leaves on the absent route, and the loop simulation
 (`GoatLoopsSim.v`, `GoatLoopsSimSub.v`, `GoatLoopsBind*.v`, `GoatLoopsCut.v`, `GoatLoopsLeaf.v`,
 `GoatLoopsPkg.v`, `GoatLoopsRw.v`). The amendment lists every file; nothing that stays imports
 them, and a trial build without them passes `make coq check-assumptions`.
 
-Statement A (completeness of the inference algorithm W for `typing`) carries two named hypotheses beyond the program being typable: `CutLoops` and `HeadClashOnly`.
+Statement A (completeness of the inference algorithm W for `typing`) carries two named hypotheses beyond the program being typable, `CutLoops` and `JoinAgree`, and takes `UnifierMostGeneral` as a premise.
 
 **`CutLoops` (`GoatLoopFree.v`, `GoatLoopsStatement.v`).** In plain words: some programs build a record that would have to contain itself unless an optional field is absent, for example `t = {...s, next: x}` followed by using `x` as something that holds `s`. A typing may settle such a loop by making only some of the optional fields on it absent. The language rules (the owner's ruling of 2026-12-05, "both absent") say every optional field on the loop is absent, and the checker and W both do that, so a typing that cuts only part of a loop is a valid `typing` that the checker refuses. `CutLoops` says the derivation makes absent every presence of the program's own loops: the held equations `p => field = value` of its spreads whose field reaches itself. A program with no loop through optional fields satisfies it with nothing to check. It is a hypothesis, not an axiom: `make check-assumptions` is unaffected. The plan (`docs/design/phase7-proof-plan.md`, stages 7.8ae, 7.8ag and 7.8bf) records why the typing relation itself cannot say it. The bind leaves read their premise off it through the simulation (`GoatLoopsSim.v`), and the unifier induction carries the simulation (`GoatLoopsPkg.v`); the earlier hypothesis over every substitution, `CycleCutAll`, is gone. `StatementA` also assumes `plain e` (no `fold`, `unfold` or method field). That is a restriction the final theorem must drop, because the owner chose full statement A; the plan (stage 7.8bj) records how.
 
-**`HeadClashOnly` (`GoatLoopFree.v`, `GoatLoopsStatement.v`).** In plain words: when a typing makes an optional field absent, and the program's own equations make it the same field as another optional field of the same label, the values the two spreads would put there must have the same type, or two different scalar types other than `Int` against `Float` (a number against a boolean). Values that differ at a non-scalar head, such as a number against a record or a function against a boolean, are outside statement A too (narrowed in stage 7.8bq: W's field call can fail on them without the head clash W tests for, when a field is a variable in W). The language refuses values that agree outside and differ inside: in `x = {...p, a: {b: 1}}`, `y = {...q, a: {b: true}}`, `z = if true then p else q done`, a typing makes both `a` entries absent, but the checker and W both refuse the program, because they decide an open entry absent after its two field types fail to unify only when the types clash at the head. The owner chose on 2026-12-07 to keep refusing it, so statement A says nothing about a typing that relies on it. It is stated over the program's held equations, their equality and the derivation's annotation, never over W's run. `JoinFree` (no two live held triples have fields the program's equality joins) implies it for every annotation (`headclash_of_joinfree`), and `statementA_joinfree` is the corollary for a program that is `LoopFree` and `JoinFree`. It is conservative where `typing` gives a literal `Int` and W lets it become `Float` (`1` against `2.5`, and `{b: 1}` against `{b: 2.5}`): statement A is silent there, never wrong. The plan records the decision and what the proof still needs in stage 7.8bp.
+**`JoinAgree` (`GoatLoopFree.v`, `GoatLoopsStatement.v`).** In plain words: when a typing makes an optional field absent, and the program's own equations make it the same field as another optional field of the same label, the values the two spreads would put there must have `teqD`-equal types. A program the rules type with a dead field holding `Int` against `String` has no principal type, so statement A without this is false. It is stated over the program's held equations, their equality and the derivation's annotation, never over W's run. `JoinFree` (no two live held triples have fields the program's equality joins) implies it for every annotation (`joinagree_of_joinfree`), and `statementA_joinfree` is the corollary for a program that is `LoopFree` and `JoinFree`. It replaces `HeadClashOnly`, which also let two fields clash at a scalar head; that case is now inside `UnifierMostGeneral`.
 
 ## Phase 1: Unit, strings, `if`, and the operators on Int, Float, String, Bool (ADR 0037)
 
