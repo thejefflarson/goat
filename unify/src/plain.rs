@@ -3088,19 +3088,19 @@ pub open spec fn afr_t(sg: Subst, r: Rw) -> bool
     }
 }
 
-/// The entries of `r` labeled `l`, in order, each with whether its presence is `Bool`, and its
-/// field (`rents` of `GoatUnifySpec.v`).
-pub open spec fn rents(r: Rw, l: Seq<char>) -> Seq<(bool, Typ)>
+/// The entries of `r` labeled `l`, in order, each with whether its presence is `Bool`, its field
+/// and its flag (`rents` of `GoatUnifySpec.v`, which has no flags).
+pub open spec fn rents(r: Rw, l: Seq<char>) -> Seq<(bool, Typ, Typ)>
     decreases r,
 {
     match r {
-        Rw::Ext(l2, t, _, rest) => if l2 == l {
-            seq![(false, *t)].add(rents(*rest, l))
+        Rw::Ext(l2, t, f, rest) => if l2 == l {
+            seq![(false, *t, *f)].add(rents(*rest, l))
         } else {
             rents(*rest, l)
         },
-        Rw::Maybe(l2, p, t, _, rest) => if l2 == l {
-            seq![(*p == Typ::Bool, *t)].add(rents(*rest, l))
+        Rw::Maybe(l2, p, t, f, rest) => if l2 == l {
+            seq![(*p == Typ::Bool, *t, *f)].add(rents(*rest, l))
         } else {
             rents(*rest, l)
         },
@@ -3110,8 +3110,10 @@ pub open spec fn rents(r: Rw, l: Seq<char>) -> Seq<(bool, Typ)>
 
 /// `AgT` of `GoatUnifySpec.v` by a derivation of depth `n`: the entries of one label that the
 /// rows' alignment pairs (the k-th entry of the label on each side), at any depth, have equal
-/// fields (`kall`) whenever one of the pair reads absent. Two functions or two records are
-/// related only through their parts; any other pair is related (`AgOther`).
+/// fields and equal flags (`kall`) whenever one of the pair reads absent. The calculus has no
+/// flags; a dead entry's flag, like its field, carries no meaning, and the unifier unifies both.
+/// Two functions or two records are related only through their parts; any other pair is related
+/// (`AgOther`).
 pub open spec fn ag_n(n: nat, a: Typ, b: Typ) -> bool
     decreases n, 1nat, 0nat,
 {
@@ -3130,15 +3132,15 @@ pub open spec fn ag_n(n: nat, a: Typ, b: Typ) -> bool
 
 /// `ag_l` at depth `n`, as a relation to hand to `ag_rows`; going through a function value keeps
 /// the quantifier in `ag_rows` out of the recursion, as `kt_eq` does for `rperm`.
-pub open spec fn ag_l_eq(n: nat) -> spec_fn(Seq<(bool, Typ)>, Seq<(bool, Typ)>) -> bool
+pub open spec fn ag_l_eq(n: nat) -> spec_fn(Seq<(bool, Typ, Typ)>, Seq<(bool, Typ, Typ)>) -> bool
     decreases n, 3nat,
 {
-    |xs: Seq<(bool, Typ)>, ys: Seq<(bool, Typ)>| ag_l(n, xs, ys)
+    |xs: Seq<(bool, Typ, Typ)>, ys: Seq<(bool, Typ, Typ)>| ag_l(n, xs, ys)
 }
 
 /// The entries of every label of the two rows are related by `eq`.
 pub open spec fn ag_rows(
-    eq: spec_fn(Seq<(bool, Typ)>, Seq<(bool, Typ)>) -> bool,
+    eq: spec_fn(Seq<(bool, Typ, Typ)>, Seq<(bool, Typ, Typ)>) -> bool,
     r1: Rw,
     r2: Rw,
 ) -> bool {
@@ -3158,13 +3160,13 @@ pub open spec fn ag_args(n: nat, xs: Seq<Typ>, ys: Seq<Typ>) -> bool
 }
 
 /// `AgL`: the k-th entries of the two lists agree, as far as the shorter list reaches.
-pub open spec fn ag_l(n: nat, xs: Seq<(bool, Typ)>, ys: Seq<(bool, Typ)>) -> bool
+pub open spec fn ag_l(n: nat, xs: Seq<(bool, Typ, Typ)>, ys: Seq<(bool, Typ, Typ)>) -> bool
     decreases n, 2nat, xs.len(),
 {
     if xs.len() == 0 || ys.len() == 0 {
         true
     } else {
-        &&& (xs[0].0 || ys[0].0) ==> kall(xs[0].1, ys[0].1)
+        &&& (xs[0].0 || ys[0].0) ==> kall(xs[0].1, ys[0].1) && kall(xs[0].2, ys[0].2)
         &&& ag_n(n, xs[0].1, ys[0].1)
         &&& ag_l(n, xs.drop_first(), ys.drop_first())
     }
@@ -3473,10 +3475,10 @@ proof fn example_rows_agree_not_through_binding()
     reveal_with_fuel(ag_l_eq, 2);
     assert forall|m: Seq<char>| #[trigger] ag_l_eq(0)(rents(rv, m), rents(rq, m)) by {
         if m == l {
-            assert(rents(rv, m) =~= seq![(false, Typ::Int)]);
-            assert(rents(rq, m) =~= seq![(false, Typ::Int), (true, Typ::Int)]);
+            assert(rents(rv, m) =~= seq![(false, Typ::Int, Typ::Unit)]);
+            assert(rents(rq, m) =~= seq![(false, Typ::Int, Typ::Unit), (true, Typ::Int, Typ::Unit)]);
         } else {
-            assert(rents(rv, m) =~= Seq::<(bool, Typ)>::empty());
+            assert(rents(rv, m) =~= Seq::<(bool, Typ, Typ)>::empty());
         }
     }
     lemma_ag_record(0, rv, rq);
@@ -3487,8 +3489,8 @@ proof fn example_rows_agree_not_through_binding()
             lemma_ag_record(k, ru, rq);
             assert(k + 1 == n);
             lemma_ag_rows_at(k, ru, rq, l);
-            assert(rents(ru, l) =~= seq![(false, Typ::Int), (true, Typ::Bool)]);
-            assert(rents(rq, l) =~= seq![(false, Typ::Int), (true, Typ::Int)]);
+            assert(rents(ru, l) =~= seq![(false, Typ::Int, Typ::Unit), (true, Typ::Bool, Typ::Unit)]);
+            assert(rents(rq, l) =~= seq![(false, Typ::Int, Typ::Unit), (true, Typ::Int, Typ::Unit)]);
             lemma_kall_clash(Typ::Bool, Typ::Int);
             assert(false);
         }
@@ -3547,10 +3549,10 @@ proof fn example_rows_agree_live_free()
     reveal_with_fuel(ag_n, 2);
     assert forall|l: Seq<char>| #[trigger] ag_l_eq(0)(rents(r1, l), rents(r2, l)) by {
         if l == "l"@ {
-            assert(rents(r1, l) =~= seq![(false, Typ::Int)]);
-            assert(rents(r2, l) =~= seq![(false, Typ::Bool)]);
+            assert(rents(r1, l) =~= seq![(false, Typ::Int, Typ::Unit)]);
+            assert(rents(r2, l) =~= seq![(false, Typ::Bool, Typ::Unit)]);
         } else {
-            assert(rents(r1, l) =~= Seq::<(bool, Typ)>::empty());
+            assert(rents(r1, l) =~= Seq::<(bool, Typ, Typ)>::empty());
         }
     }
     lemma_ag_record(0, r1, r2);
@@ -3600,8 +3602,8 @@ proof fn example_rows_agree_rejects_dead_clash(n: nat)
     reveal_with_fuel(rents, 2);
     reveal_with_fuel(ag_l, 2);
     let l = "l"@;
-    assert(rents(r1, l) =~= seq![(true, Typ::Int)]);
-    assert(rents(r2, l) =~= seq![(true, Typ::Bool)]);
+    assert(rents(r1, l) =~= seq![(true, Typ::Int, Typ::Unit)]);
+    assert(rents(r2, l) =~= seq![(true, Typ::Bool, Typ::Unit)]);
     lemma_kall_clash(Typ::Int, Typ::Bool);
     if ag_n(n, Typ::Record(r1), Typ::Record(r2)) {
         assert(n > 0);
@@ -3646,11 +3648,12 @@ proof fn example_rows_agree_accepts_dead_agreement()
     reveal_with_fuel(ag_n, 2);
     assert forall|l: Seq<char>| #[trigger] ag_l_eq(0)(rents(r1, l), rents(r2, l)) by {
         if l == "l"@ {
-            assert(rents(r1, l) =~= seq![(true, Typ::Int)]);
-            assert(rents(r2, l) =~= seq![(false, Typ::Int)]);
+            assert(rents(r1, l) =~= seq![(true, Typ::Int, Typ::Unit)]);
+            assert(rents(r2, l) =~= seq![(false, Typ::Int, Typ::Unit)]);
             lemma_kall_refl(Typ::Int);
+            lemma_kall_refl(Typ::Unit);
         } else {
-            assert(rents(r1, l) =~= Seq::<(bool, Typ)>::empty());
+            assert(rents(r1, l) =~= Seq::<(bool, Typ, Typ)>::empty());
         }
     }
     lemma_ag_record(0, r1, r2);
@@ -18302,15 +18305,13 @@ pub open spec fn ent_xf(s: &Store, h: Rw) -> bool {
 }
 
 /// Two entries of uncertain presence for which `unify_entries` claims step 2: the field and rest of
-/// each are in the class `xf_t`, the flags read alike, and one field reads as an open variable, so
-/// the fields are unified and not settled absent. Flags that read differently are left out: when
-/// `sg` reads both entries absent, nothing makes their flags the same, and `unify_flag` binds one.
+/// each are in the class `xf_t`, and one field reads as an open variable, so the fields are
+/// unified and not settled absent.
 pub open spec fn mm_ok(s: &Store, ha: Rw, hb: Rw) -> bool {
     &&& ha is Maybe
     &&& hb is Maybe
     &&& ent_xf(s, ha)
     &&& ent_xf(s, hb)
-    &&& full(s, *ha->Maybe_3) == full(s, *hb->Maybe_3)
     &&& open_t(s, *ha->Maybe_2) || open_t(s, *hb->Maybe_2)
 }
 
@@ -18622,7 +18623,7 @@ proof fn lemma_kr_maybes(
 }
 
 /// Two records that agree and start with entries of one label, one of which reads absent: the
-/// fields are the same (`AgDead`).
+/// fields are the same, and so are the flags (`AgDead`).
 proof fn lemma_ag_dead_head(
     n: nat,
     l: Seq<char>,
@@ -18644,6 +18645,7 @@ proof fn lemma_ag_dead_head(
         p1 == Typ::Bool || p2 == Typ::Bool,
     ensures
         kall(t1, t2),
+        kall(m1, m2),
 {
     let ra = Rw::Maybe(l, Box::new(p1), Box::new(t1), Box::new(m1), Box::new(r1));
     let rb = Rw::Maybe(l, Box::new(p2), Box::new(t2), Box::new(m2), Box::new(r2));
@@ -18654,10 +18656,10 @@ proof fn lemma_ag_dead_head(
     assert(k + 1 == n);
     lemma_ag_rows_at(k, ra, rb, l);
     let (xs, ys) = (rents(ra, l), rents(rb, l));
-    assert(xs == seq![(p1 == Typ::Bool, t1)].add(rents(r1, l)));
-    assert(ys == seq![(p2 == Typ::Bool, t2)].add(rents(r2, l)));
-    assert(xs[0] == (p1 == Typ::Bool, t1));
-    assert(ys[0] == (p2 == Typ::Bool, t2));
+    assert(xs == seq![(p1 == Typ::Bool, t1, m1)].add(rents(r1, l)));
+    assert(ys == seq![(p2 == Typ::Bool, t2, m2)].add(rents(r2, l)));
+    assert(xs[0] == (p1 == Typ::Bool, t1, m1));
+    assert(ys[0] == (p2 == Typ::Bool, t2, m2));
     assert(ag_l(k, xs, ys));
 }
 
@@ -18926,8 +18928,8 @@ proof fn lemma_mm_side(s0: &Store, fs: Set<u32>, sg: Subst, r: Rw, h: Rw)
 }
 
 /// The `unifies` half of `lemma_mm_pre`: the presences are the same under `sg`, and so are the
-/// entries read as extensions. The rests are by `unifies`; the fields by `unifies` when present
-/// and by `rows_agree` when absent; the flags because they read alike.
+/// entries read as extensions. The rests are by `unifies`; the fields and flags by `unifies` when
+/// present and by `rows_agree` when absent.
 proof fn lemma_mm_unifies(s0: &Store, fs: Set<u32>, sg: Subst, ra: Rw, rb: Rw, ha: Rw, hb: Rw)
     requires
         fin(s0),
@@ -18936,13 +18938,13 @@ proof fn lemma_mm_unifies(s0: &Store, fs: Set<u32>, sg: Subst, ra: Rw, rb: Rw, h
         ha is Maybe,
         hb is Maybe,
         ha->Maybe_0 == hb->Maybe_0,
-        full(s0, *ha->Maybe_3) == full(s0, *hb->Maybe_3),
         mg_pre(s0, fs, sg, Typ::Record(ra), Typ::Record(rb)),
         prem_one(s0, sg, *ha->Maybe_2),
         prem_one(s0, sg, *hb->Maybe_2),
         fd_t(fs, full(s0, *ha->Maybe_2)),
         fd_t(fs, full(s0, *hb->Maybe_2)),
         fd_flag(fs, full(s0, *ha->Maybe_3)),
+        fd_flag(fs, full(s0, *hb->Maybe_3)),
         apply(sg, *ha->Maybe_1) == apply(sg, full(s0, *ha->Maybe_1)),
         apply(sg, *hb->Maybe_1) == apply(sg, full(s0, *hb->Maybe_1)),
     ensures
@@ -18965,12 +18967,6 @@ proof fn lemma_mm_unifies(s0: &Store, fs: Set<u32>, sg: Subst, ra: Rw, rb: Rw, h
     let (qq, gg, m2, n2) = (apply(sg, pb), apply(sg, fb), apply(sg, mb), apply_rw(sg, nb));
     lemma_kr_maybes(l, pp, ff, mm, nn, qq, gg, m2, n2);
     lemma_kall_refl(pp);
-    let fm = full(s0, ma);
-    assert(ps_a(sg, fm) && flags_leaf(fm));
-    lemma_apply_full(sg, s0, ma);
-    lemma_apply_full(sg, s0, mb);
-    lemma_kall_sym(apply(sg, mb), apply(sg, fm));
-    lemma_kall_trans(mm, apply(sg, fm), m2);
     if pp == Typ::Bool {
         let (xa, xb) = (full(s0, Typ::Record(ra)), full(s0, Typ::Record(rb)));
         lemma_res_of_stuck(s0, Typ::Record(ra));
@@ -19036,13 +19032,20 @@ proof fn lemma_mm_unifies(s0: &Store, fs: Set<u32>, sg: Subst, ra: Rw, rb: Rw, h
         lemma_kall_trans(ff, ffa, ffb);
         lemma_kall_sym(gg, ffb);
         lemma_kall_trans(ff, ffb, gg);
+        let (fma, fmb) = (full(s0, ma), full(s0, mb));
+        assert(ps_a(sg, fma) && flags_leaf(fma));
+        assert(ps_a(sg, fmb) && flags_leaf(fmb));
+        lemma_apply_full(sg, s0, ma);
+        lemma_apply_full(sg, s0, mb);
+        lemma_kall_trans(mm, apply(sg, fma), apply(sg, fmb));
+        lemma_kall_sym(m2, apply(sg, fmb));
+        lemma_kall_trans(mm, apply(sg, fmb), m2);
     }
     lemma_kr_all_cons(l, ff, mm, nn, gg, m2, n2);
     lemma_kall_rows(apply_rw(sg, as_ext(ha)), apply_rw(sg, as_ext(hb)));
 }
 
-/// What `mm_v` asks of the parts, from what `mg_pre` gives of the records, when the flags read
-/// alike.
+/// What `mm_v` asks of the parts, from what `mg_pre` gives of the records.
 proof fn lemma_mm_pre(s0: &Store, ra: Rw, rb: Rw, ha: Rw, hb: Rw)
     requires
         fin(s0),
@@ -19051,7 +19054,6 @@ proof fn lemma_mm_pre(s0: &Store, ra: Rw, rb: Rw, ha: Rw, hb: Rw)
         ha is Maybe,
         hb is Maybe,
         ha->Maybe_0 == hb->Maybe_0,
-        full(s0, *ha->Maybe_3) == full(s0, *hb->Maybe_3),
     ensures
         forall|fs: Set<u32>, sg: Subst|
             #![trigger mg_pre(s0, fs, sg, Typ::Record(ra), Typ::Record(rb))]
