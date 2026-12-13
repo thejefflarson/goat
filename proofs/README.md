@@ -1785,8 +1785,14 @@ it compiled afterwards, so a fresh worktree rebuilds only the files that differ.
 `cache.sh` does the work; the cache is `.coq-cache/` at the root of the main
 checkout (gitignored, shared by all worktrees), or `$GOAT_COQ_CACHE`.
 
-A file's key is the SHA-256 of the Rocq version, the `_CoqProject` flags, the
-file's text and the keys of the files it `Require`s (from `rocq dep`). Editing a
+A file's key is the SHA-256 of the Rocq version, a digest of every library `.vo`
+installed under `rocq c -where` (Corelib, Stdlib, Metalib and the rest), the
+`_CoqProject` flags, the file's text and the keys of the files it `Require`s
+(from `rocq dep`). The library digest is there because a library can be rebuilt
+at the same version with different digests; Rocq then rejects every `.vo`
+compiled against the old one ("makes inconsistent assumptions over library"),
+and a key on the version alone would keep restoring them. Hashing the roughly
+85 MB of installed `.vo` files adds under a second to each `cache.sh` call. Editing a
 file therefore changes the key of everything downstream and nothing else: with
 `GoatSubst.v` edited, 60 of 221 files still hit. `save` skips a file whose `.vo`
 is older than its source or a dependency. Entries are copied into a scratch

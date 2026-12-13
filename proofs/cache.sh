@@ -8,11 +8,13 @@
 #                             restored for DAYS days (default 30)
 #   cache.sh status           say how many files the cache would restore
 #
-# Each .v file has a key: the hash of the Rocq version, the _CoqProject flags,
-# the file's text and the keys of the files it Requires. A changed file or
-# dependency therefore changes the key of everything downstream, and a stale
-# .vo is never restored. Rocq also refuses to load a .vo whose dependencies'
-# digests differ, which backstops the key. See README.md, "Compiled-proof cache".
+# Each .v file has a key: the hash of the Rocq version, a digest of every
+# installed library .vo (Corelib, Stdlib, Metalib, ...), the _CoqProject flags,
+# the file's text and the keys of the files it Requires. A changed file,
+# dependency or library therefore changes the key of everything downstream, and
+# a stale .vo is never restored. Rocq also refuses to load a .vo whose
+# dependencies' digests differ, which backstops the key. See README.md,
+# "Compiled-proof cache".
 #
 # The cache lives at $GOAT_COQ_CACHE, by default .coq-cache/ at the root of the
 # main checkout (gitignored), so every worktree of the repository shares it.
@@ -55,10 +57,26 @@ def project():
     return flags, files
 
 
+def stdlib_digest():
+    # Every installed .vo, not only the ones we load: a rebuilt Corelib keeps its
+    # version string but changes its digests, and Rocq then refuses our .vo files.
+    where = subprocess.run([rocq, "c", "-where"], capture_output=True, text=True, check=True).stdout.strip()
+    h = hashlib.sha256()
+    for root, dirs, names in os.walk(where):
+        dirs.sort()
+        for name in sorted(names):
+            if name.endswith(".vo"):
+                path = os.path.join(root, name)
+                h.update(os.path.relpath(path, where).encode())
+                h.update(sha(open(path, "rb").read()).encode())
+    return h.hexdigest()
+
+
 def keys():
     """Return (order, deps, key) with files in dependency order."""
     flags, files = project()
     version = subprocess.run([rocq, "--version"], capture_output=True, text=True, check=True).stdout
+    version += stdlib_digest()
     out = subprocess.run([rocq, "dep", "-R", ".", "Goat"] + files,
                          capture_output=True, text=True, check=True).stdout
     deps = {f[:-2]: [] for f in files}
