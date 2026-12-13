@@ -1264,6 +1264,22 @@ field on `Run` cost `unify_plain` 184,632,304 with no wiring; wired, it cost 227
 
 `unify_rows` does not change; Z3's count for it moves with the rest of the file.
 
+#### As built, V3c, the row arms split out
+
+The record and variant arms of `unify_plain` are one function, `unify_row_arm`, with
+`unify_plain`'s ensures over `a` and `b` less the `mg_arm` conjunct, which those arms never meet
+(neither input reads as a variable). `variant` picks the kind of row. Measured on CI as above:
+
+| function | gated by `mg_arm` | row arms split out |
+| --- | --- | --- |
+| `unify_plain` | 3,225,120 | 2,007,914 |
+| `unify_funcs` | 1,056,704 | 1,056,704 |
+| `unify_rec` | 731,757 | 731,757 |
+| `bind_record` | 1,662,247 | 1,662,247 |
+| `bind_var` | | 235,033 |
+| `unify_row_arm` | | below 276,923 (not in the 40 largest) |
+| `unify_rows` | 209,569,634 | 209,569,634 |
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
