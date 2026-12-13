@@ -1404,6 +1404,63 @@ Every other new function is below 196,905. Before the extension arms were split 
 claim wired in, `unify_rows` took 579,391,737 (records only) and 560,790,250 (records and
 variants): most of its count was the two extension arms, not the rest of the function.
 
+#### As built, V3c, step 2 for rows with a tail variable
+
+The class `xf_t` now admits a record or variant whose row ends in a row variable as well as in
+the empty row. Every entry is still of certain presence (`Ext`). `xf_keeps` gained a row half:
+every old row variable that `s` leaves free reads in `s2` as a row in the class.
+
+- The row-variable arm of `unify_rows` is its own function, `unify_row_var`, with `unify_rows`'
+  ensures. On a clean bind of `x` to the row `h` that the other side resolves to,
+  `lemma_mg_bind_row_arm` gives `mg_out`. The re-choice is empty and `sg` is its own witness:
+  `lemma_carries_bind_row` is `lemma_carries_bind` for a row. It sits on `lemma_fd_bind_row` and
+  `lemma_full_rw_bind`: `x` now reads as `h` read before, and so does `h`, since the occurs check
+  keeps `x` out of that reading. Its premises are those of `h` (`prem_rw`, through
+  `lemma_prem_one_record`). What `x` lacked, `h` lacks in the final store: `lack_tail`'s `rl_ex`,
+  with `pass_lacks` giving the tail variable the lacks, and `lemma_rl_full` reads that as `rl_d`
+  of `h`'s reading. Kinds need nothing more: `push_bound_row` changes no binding, and `respects`
+  of the final store was already proved.
+- `surface` hands on `grow_out(s0, s, row, l)` (opaque) for a row in the class. The old variables
+  keep the class, and every `sg` that respects `s0` and has `l` in the row's image has a witness
+  (`grow_wit`: respects `s`, agrees below the old limit, carries). When the row is grown,
+  `lemma_grow_out_grown` builds the witness from what `sg`'s image of the variable has at `l` (the
+  same `Sub` that `surface` already built for `respects`). The fresh flag variable joins the flag
+  set (`lemma_fd_grown`, which now also gives the grown row's reading). The fresh rest variable
+  lacks what the grown one lacked, so `rl_d` holds. `lemma_grow_out_past` steps over an entry of
+  another label, and `lemma_grow_out_refl` covers a store that is unchanged.
+- `unify_ext_swap` states its claim from the store `ss` after `surface`, not from `s0`.
+  `lemma_mg_mid_grow` carries the pair from `s0` to `ss` (the first row's head has `l`, so the
+  second row's image has it). The flag, field and rest lemmas run unchanged from `ss`.
+  `lemma_mg_out_seq` joins `s0` to `ss` and `ss` to the end, through `lemma_xf_part_self` (a pair
+  in the class is a part of itself) and `lemma_mg_part_step`.
+- `unify_ext_same`, `unify_row_arm`, `unify_plain`, `bind_record` and the function arm needed no
+  change. `lemma_xf_rows_head` now rules out only the `Maybe` arms.
+
+The decision on `rows_agree`: it still needs no replacement. `mg_pre_xf` leaves it out, and the
+proof closes without it for this class. An image under `sg` can now hold absent entries, inside
+what `sg` gives a row variable. No arm compares them. A row bind takes `sg` as its own witness,
+and a grown row takes the entry that `rfind_t` finds in `sg`'s image, which is present.
+
+Not covered: entries of uncertain presence (the `Maybe` arms) and recursive types. Measured on CI
+as above:
+
+| function | closed rows | tail variables |
+| --- | --- | --- |
+| `unify_plain` | 3,812,107 | 3,811,843 |
+| `unify_funcs` | 1,120,789 | 1,137,178 |
+| `unify_rec` | 528,478 | 528,476 |
+| `bind_record` | 1,653,083 | 1,581,366 |
+| `unify_flag` | 885,656 | 857,441 |
+| `surface` | 5,396,339 | 4,747,424 |
+| `unify_rows` | 4,645,787 | 855,685 |
+| `unify_row_var` | | 1,162,684 |
+| `unify_ext_swap` | 4,246,943 | 3,037,660 |
+| `unify_ext_same` | 1,520,393 | 1,470,939 |
+| `lemma_mg_func_step` | 330,210 | 332,350 |
+| `lemma_rfind_xf` | 302,096 | 299,949 |
+
+Every new lemma is below 217,307 (not in the 40 largest).
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
