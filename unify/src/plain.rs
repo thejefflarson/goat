@@ -3088,19 +3088,19 @@ pub open spec fn afr_t(sg: Subst, r: Rw) -> bool
     }
 }
 
-/// The entries of `r` labeled `l`, in order, each with whether its presence is `Bool`, and its
-/// field (`rents` of `GoatUnifySpec.v`).
-pub open spec fn rents(r: Rw, l: Seq<char>) -> Seq<(bool, Typ)>
+/// The entries of `r` labeled `l`, in order, each with whether its presence is `Bool`, its field
+/// and its flag (`rents` of `GoatUnifySpec.v`, which has no flags).
+pub open spec fn rents(r: Rw, l: Seq<char>) -> Seq<(bool, Typ, Typ)>
     decreases r,
 {
     match r {
-        Rw::Ext(l2, t, _, rest) => if l2 == l {
-            seq![(false, *t)].add(rents(*rest, l))
+        Rw::Ext(l2, t, f, rest) => if l2 == l {
+            seq![(false, *t, *f)].add(rents(*rest, l))
         } else {
             rents(*rest, l)
         },
-        Rw::Maybe(l2, p, t, _, rest) => if l2 == l {
-            seq![(*p == Typ::Bool, *t)].add(rents(*rest, l))
+        Rw::Maybe(l2, p, t, f, rest) => if l2 == l {
+            seq![(*p == Typ::Bool, *t, *f)].add(rents(*rest, l))
         } else {
             rents(*rest, l)
         },
@@ -3110,8 +3110,10 @@ pub open spec fn rents(r: Rw, l: Seq<char>) -> Seq<(bool, Typ)>
 
 /// `AgT` of `GoatUnifySpec.v` by a derivation of depth `n`: the entries of one label that the
 /// rows' alignment pairs (the k-th entry of the label on each side), at any depth, have equal
-/// fields (`kall`) whenever one of the pair reads absent. Two functions or two records are
-/// related only through their parts; any other pair is related (`AgOther`).
+/// fields and equal flags (`kall`) whenever one of the pair reads absent. The calculus has no
+/// flags; a dead entry's flag, like its field, carries no meaning, and the unifier unifies both.
+/// Two functions or two records are related only through their parts; any other pair is related
+/// (`AgOther`).
 pub open spec fn ag_n(n: nat, a: Typ, b: Typ) -> bool
     decreases n, 1nat, 0nat,
 {
@@ -3130,15 +3132,15 @@ pub open spec fn ag_n(n: nat, a: Typ, b: Typ) -> bool
 
 /// `ag_l` at depth `n`, as a relation to hand to `ag_rows`; going through a function value keeps
 /// the quantifier in `ag_rows` out of the recursion, as `kt_eq` does for `rperm`.
-pub open spec fn ag_l_eq(n: nat) -> spec_fn(Seq<(bool, Typ)>, Seq<(bool, Typ)>) -> bool
+pub open spec fn ag_l_eq(n: nat) -> spec_fn(Seq<(bool, Typ, Typ)>, Seq<(bool, Typ, Typ)>) -> bool
     decreases n, 3nat,
 {
-    |xs: Seq<(bool, Typ)>, ys: Seq<(bool, Typ)>| ag_l(n, xs, ys)
+    |xs: Seq<(bool, Typ, Typ)>, ys: Seq<(bool, Typ, Typ)>| ag_l(n, xs, ys)
 }
 
 /// The entries of every label of the two rows are related by `eq`.
 pub open spec fn ag_rows(
-    eq: spec_fn(Seq<(bool, Typ)>, Seq<(bool, Typ)>) -> bool,
+    eq: spec_fn(Seq<(bool, Typ, Typ)>, Seq<(bool, Typ, Typ)>) -> bool,
     r1: Rw,
     r2: Rw,
 ) -> bool {
@@ -3158,13 +3160,13 @@ pub open spec fn ag_args(n: nat, xs: Seq<Typ>, ys: Seq<Typ>) -> bool
 }
 
 /// `AgL`: the k-th entries of the two lists agree, as far as the shorter list reaches.
-pub open spec fn ag_l(n: nat, xs: Seq<(bool, Typ)>, ys: Seq<(bool, Typ)>) -> bool
+pub open spec fn ag_l(n: nat, xs: Seq<(bool, Typ, Typ)>, ys: Seq<(bool, Typ, Typ)>) -> bool
     decreases n, 2nat, xs.len(),
 {
     if xs.len() == 0 || ys.len() == 0 {
         true
     } else {
-        &&& (xs[0].0 || ys[0].0) ==> kall(xs[0].1, ys[0].1)
+        &&& (xs[0].0 || ys[0].0) ==> kall(xs[0].1, ys[0].1) && kall(xs[0].2, ys[0].2)
         &&& ag_n(n, xs[0].1, ys[0].1)
         &&& ag_l(n, xs.drop_first(), ys.drop_first())
     }
@@ -3473,10 +3475,10 @@ proof fn example_rows_agree_not_through_binding()
     reveal_with_fuel(ag_l_eq, 2);
     assert forall|m: Seq<char>| #[trigger] ag_l_eq(0)(rents(rv, m), rents(rq, m)) by {
         if m == l {
-            assert(rents(rv, m) =~= seq![(false, Typ::Int)]);
-            assert(rents(rq, m) =~= seq![(false, Typ::Int), (true, Typ::Int)]);
+            assert(rents(rv, m) =~= seq![(false, Typ::Int, Typ::Unit)]);
+            assert(rents(rq, m) =~= seq![(false, Typ::Int, Typ::Unit), (true, Typ::Int, Typ::Unit)]);
         } else {
-            assert(rents(rv, m) =~= Seq::<(bool, Typ)>::empty());
+            assert(rents(rv, m) =~= Seq::<(bool, Typ, Typ)>::empty());
         }
     }
     lemma_ag_record(0, rv, rq);
@@ -3487,8 +3489,8 @@ proof fn example_rows_agree_not_through_binding()
             lemma_ag_record(k, ru, rq);
             assert(k + 1 == n);
             lemma_ag_rows_at(k, ru, rq, l);
-            assert(rents(ru, l) =~= seq![(false, Typ::Int), (true, Typ::Bool)]);
-            assert(rents(rq, l) =~= seq![(false, Typ::Int), (true, Typ::Int)]);
+            assert(rents(ru, l) =~= seq![(false, Typ::Int, Typ::Unit), (true, Typ::Bool, Typ::Unit)]);
+            assert(rents(rq, l) =~= seq![(false, Typ::Int, Typ::Unit), (true, Typ::Int, Typ::Unit)]);
             lemma_kall_clash(Typ::Bool, Typ::Int);
             assert(false);
         }
@@ -3547,10 +3549,10 @@ proof fn example_rows_agree_live_free()
     reveal_with_fuel(ag_n, 2);
     assert forall|l: Seq<char>| #[trigger] ag_l_eq(0)(rents(r1, l), rents(r2, l)) by {
         if l == "l"@ {
-            assert(rents(r1, l) =~= seq![(false, Typ::Int)]);
-            assert(rents(r2, l) =~= seq![(false, Typ::Bool)]);
+            assert(rents(r1, l) =~= seq![(false, Typ::Int, Typ::Unit)]);
+            assert(rents(r2, l) =~= seq![(false, Typ::Bool, Typ::Unit)]);
         } else {
-            assert(rents(r1, l) =~= Seq::<(bool, Typ)>::empty());
+            assert(rents(r1, l) =~= Seq::<(bool, Typ, Typ)>::empty());
         }
     }
     lemma_ag_record(0, r1, r2);
@@ -3600,8 +3602,8 @@ proof fn example_rows_agree_rejects_dead_clash(n: nat)
     reveal_with_fuel(rents, 2);
     reveal_with_fuel(ag_l, 2);
     let l = "l"@;
-    assert(rents(r1, l) =~= seq![(true, Typ::Int)]);
-    assert(rents(r2, l) =~= seq![(true, Typ::Bool)]);
+    assert(rents(r1, l) =~= seq![(true, Typ::Int, Typ::Unit)]);
+    assert(rents(r2, l) =~= seq![(true, Typ::Bool, Typ::Unit)]);
     lemma_kall_clash(Typ::Int, Typ::Bool);
     if ag_n(n, Typ::Record(r1), Typ::Record(r2)) {
         assert(n > 0);
@@ -3646,11 +3648,12 @@ proof fn example_rows_agree_accepts_dead_agreement()
     reveal_with_fuel(ag_n, 2);
     assert forall|l: Seq<char>| #[trigger] ag_l_eq(0)(rents(r1, l), rents(r2, l)) by {
         if l == "l"@ {
-            assert(rents(r1, l) =~= seq![(true, Typ::Int)]);
-            assert(rents(r2, l) =~= seq![(false, Typ::Int)]);
+            assert(rents(r1, l) =~= seq![(true, Typ::Int, Typ::Unit)]);
+            assert(rents(r2, l) =~= seq![(false, Typ::Int, Typ::Unit)]);
             lemma_kall_refl(Typ::Int);
+            lemma_kall_refl(Typ::Unit);
         } else {
-            assert(rents(r1, l) =~= Seq::<(bool, Typ)>::empty());
+            assert(rents(r1, l) =~= Seq::<(bool, Typ, Typ)>::empty());
         }
     }
     lemma_ag_record(0, r1, r2);
@@ -7384,7 +7387,9 @@ fn surface<O: Outside>(
             rfind_m(&*final(s), rw_of(*row), label@, k) == Some(
                 (typ_of(r->Some_0.0), typ_of(r->Some_0.1), rw_of(r->Some_0.2)),
             ),
-        r is Some && !maybe_ok ==> exists|k: nat|
+        r is Some && (!maybe_ok || !grow && fin(&*old(s)) && xf_t(
+            full(&*old(s), Typ::Record(rw_of(*row))),
+        )) ==> exists|k: nat|
             rfind_k(&*final(s), rw_of(*row), label@, k) == Some(
                 (typ_of(r->Some_0.0), typ_of(r->Some_0.1), rw_of(r->Some_0.2)),
             ),
@@ -7532,7 +7537,9 @@ fn surface<O: Outside>(
                             assert(rfind_m(&*s, rw_of(*row), label@, km + 1) == Some(
                                 (typ_of(f), typ_of(m), rw_of(built)),
                             ));
-                            if !maybe_ok {
+                            if !maybe_ok || !grow && fin(&s0) && xf_t(
+                                full(&s0, Typ::Record(rw_of(*row))),
+                            ) {
                                 let k = choose|k: nat|
                                     rfind_k(&*s, rw_of(*rr), label@, k) == Some(
                                         (typ_of(f), typ_of(m), inner_row),
@@ -8760,15 +8767,24 @@ fn unify_mirror<O: Outside>(
         (r.plain || r.refuted) ==> r.unclaimed,
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+        r.plain && r.clean && fin(&*old(s)) && ent_xf(&*old(s), rw_of(*a_ref)) && xf_t(
+            full(&*old(s), Typ::Record(rw_of(*rb))),
+        ) ==> mg_res(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
+    let ghost (xa, xb) = (Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb)));
+    let ghost admitted = fin(&s0) && ent_xf(&s0, rw_of(*a_ref)) && xf_t(full(&s0, xb));
     proof {
         lemma_good_refl(&s0);
         lemma_extends_refl(&s0);
         reveal_with_fuel(rw_below, 2);
+        if admitted {
+            lemma_xf_rows_head(&s0, rw_of(*rb), rw_of(*b_ref));
+        }
     }
     let (l1, pa, fa, ma, na) = entry_parts(a_ref);
+    let ghost rna = Typ::Record(rw_of(*na));
     if !out.within_row_budget(s, b_ref) {
         out.too_complex(s);
         return Run { clean: false, plain: true, refuted: false, unclaimed: true };
@@ -8782,6 +8798,18 @@ fn unify_mirror<O: Outside>(
             }
             let ghost sp = *s;
             proof {
+                if admitted {
+                    lemma_mirror_absent_parts(
+                        &s0,
+                        rw_of(*ra),
+                        rw_of(*rb),
+                        rw_of(*a_ref),
+                        rw_of(*b_ref),
+                    );
+                    lemma_mg_mid_start(&s0, xa, xb);
+                    lemma_mg_pres_step(&s0, &s0, &sp, xa, xb, typ_of(pa), Typ::Bool);
+                    lemma_mg_part_sub(&s0, &sp, xa, xb, rna, xb);
+                }
                 lemma_rw_below_mono(rw_of(*ra), s0.limit(), sp.limit());
                 lemma_rw_below_mono(rw_of(*rb), s0.limit(), sp.limit());
                 lemma_rw_below_mono(rw_of(*na), s0.limit(), sp.limit());
@@ -8795,6 +8823,10 @@ fn unify_mirror<O: Outside>(
             proof {
                 if d.plain {
                     lemma_good_trans(&s0, &sp, s);
+                    if d.clean && admitted {
+                        lemma_mg_part_step(&s0, &sp, s, xa, xb, rna, xb);
+                        lemma_mg_mid_res(&s0, s, xa, xb);
+                    }
                     if d.clean {
                         let ed = out.assumed();
                         assert forall|sf: Store, n: nat|
@@ -8831,8 +8863,27 @@ fn unify_mirror<O: Outside>(
         },
         Some((fb, mb, b_rest)) => {
             let ghost ss = *s;
+            let ghost rnb = Typ::Record(rw_of(b_rest));
             proof {
                 assert(ss == s0);
+                if admitted {
+                    let k = choose|k: nat|
+                        rfind_k(&s0, rw_of(*b_ref), l1@, k) == Some(
+                            (typ_of(fb), typ_of(mb), rw_of(b_rest)),
+                        );
+                    lemma_mirror_found_parts(
+                        &s0,
+                        rw_of(*ra),
+                        rw_of(*rb),
+                        rw_of(*a_ref),
+                        rw_of(*b_ref),
+                        k,
+                        typ_of(fb),
+                        typ_of(mb),
+                        rw_of(b_rest),
+                    );
+                    lemma_mg_mid_start(&s0, xa, xb);
+                }
                 lemma_typ_below_mono(typ_of(*fa), s0.limit(), ss.limit());
                 lemma_typ_below_mono(typ_of(*ma), s0.limit(), ss.limit());
                 lemma_rw_below_mono(rw_of(*na), s0.limit(), ss.limit());
@@ -8843,6 +8894,9 @@ fn unify_mirror<O: Outside>(
             }
             let ghost sp = *s;
             proof {
+                if admitted {
+                    lemma_mg_pres_step(&s0, &s0, &sp, xa, xb, typ_of(pa), Typ::Unit);
+                }
                 lemma_typ_below_mono(typ_of(*ma), ss.limit(), sp.limit());
                 lemma_typ_below_mono(typ_of(mb), ss.limit(), sp.limit());
                 if lacks_kept(&ss) {
@@ -8860,6 +8914,11 @@ fn unify_mirror<O: Outside>(
             }
             let ghost s1 = *s;
             proof {
+                if admitted && e.clean {
+                    lemma_mg_flag_step(&s0, &sp, &s1, xa, xb, typ_of(*ma), typ_of(mb));
+                    lemma_extends_trans(&s0, &sp, &s1);
+                    lemma_mg_part_sub(&s0, &s1, xa, xb, typ_of(*fa), typ_of(fb));
+                }
                 lemma_typ_below_mono(typ_of(*fa), sp.limit(), s1.limit());
                 lemma_typ_below_mono(typ_of(fb), sp.limit(), s1.limit());
                 if lacks_kept(&sp) {
@@ -8872,9 +8931,27 @@ fn unify_mirror<O: Outside>(
             proof {
                 lemma_rw_below_mono(rw_of(*na), ss.limit(), s2.limit());
                 lemma_rw_below_mono(rw_of(b_rest), ss.limit(), s2.limit());
+                if admitted && e.clean && c.plain && c.clean {
+                    lemma_xf_rows_field(
+                        &s0,
+                        &s1,
+                        &s2,
+                        xa,
+                        xb,
+                        typ_of(*fa),
+                        typ_of(fb),
+                        rna,
+                        rnb,
+                    );
+                }
             }
             let d = unify_rows(s, out, na, &b_rest, variant, fuel, spine - 1);
             proof {
+                if admitted && e.clean && c.plain && c.clean && d.plain && d.clean {
+                    lemma_extends_trans(&s0, &s1, &s2);
+                    lemma_mg_part_step(&s0, &s2, s, xa, xb, rna, rnb);
+                    lemma_mg_mid_res(&s0, s, xa, xb);
+                }
                 if c.plain && d.plain {
                     lemma_good_trans(&s0, &sp, &s1);
                     lemma_good_trans(&s0, &s1, &s2);
@@ -18302,15 +18379,13 @@ pub open spec fn ent_xf(s: &Store, h: Rw) -> bool {
 }
 
 /// Two entries of uncertain presence for which `unify_entries` claims step 2: the field and rest of
-/// each are in the class `xf_t`, the flags read alike, and one field reads as an open variable, so
-/// the fields are unified and not settled absent. Flags that read differently are left out: when
-/// `sg` reads both entries absent, nothing makes their flags the same, and `unify_flag` binds one.
+/// each are in the class `xf_t`, and one field reads as an open variable, so the fields are
+/// unified and not settled absent.
 pub open spec fn mm_ok(s: &Store, ha: Rw, hb: Rw) -> bool {
     &&& ha is Maybe
     &&& hb is Maybe
     &&& ent_xf(s, ha)
     &&& ent_xf(s, hb)
-    &&& full(s, *ha->Maybe_3) == full(s, *hb->Maybe_3)
     &&& open_t(s, *ha->Maybe_2) || open_t(s, *hb->Maybe_2)
 }
 
@@ -18622,7 +18697,7 @@ proof fn lemma_kr_maybes(
 }
 
 /// Two records that agree and start with entries of one label, one of which reads absent: the
-/// fields are the same (`AgDead`).
+/// fields are the same, and so are the flags (`AgDead`).
 proof fn lemma_ag_dead_head(
     n: nat,
     l: Seq<char>,
@@ -18644,6 +18719,7 @@ proof fn lemma_ag_dead_head(
         p1 == Typ::Bool || p2 == Typ::Bool,
     ensures
         kall(t1, t2),
+        kall(m1, m2),
 {
     let ra = Rw::Maybe(l, Box::new(p1), Box::new(t1), Box::new(m1), Box::new(r1));
     let rb = Rw::Maybe(l, Box::new(p2), Box::new(t2), Box::new(m2), Box::new(r2));
@@ -18654,10 +18730,10 @@ proof fn lemma_ag_dead_head(
     assert(k + 1 == n);
     lemma_ag_rows_at(k, ra, rb, l);
     let (xs, ys) = (rents(ra, l), rents(rb, l));
-    assert(xs == seq![(p1 == Typ::Bool, t1)].add(rents(r1, l)));
-    assert(ys == seq![(p2 == Typ::Bool, t2)].add(rents(r2, l)));
-    assert(xs[0] == (p1 == Typ::Bool, t1));
-    assert(ys[0] == (p2 == Typ::Bool, t2));
+    assert(xs == seq![(p1 == Typ::Bool, t1, m1)].add(rents(r1, l)));
+    assert(ys == seq![(p2 == Typ::Bool, t2, m2)].add(rents(r2, l)));
+    assert(xs[0] == (p1 == Typ::Bool, t1, m1));
+    assert(ys[0] == (p2 == Typ::Bool, t2, m2));
     assert(ag_l(k, xs, ys));
 }
 
@@ -18926,8 +19002,8 @@ proof fn lemma_mm_side(s0: &Store, fs: Set<u32>, sg: Subst, r: Rw, h: Rw)
 }
 
 /// The `unifies` half of `lemma_mm_pre`: the presences are the same under `sg`, and so are the
-/// entries read as extensions. The rests are by `unifies`; the fields by `unifies` when present
-/// and by `rows_agree` when absent; the flags because they read alike.
+/// entries read as extensions. The rests are by `unifies`; the fields and flags by `unifies` when
+/// present and by `rows_agree` when absent.
 proof fn lemma_mm_unifies(s0: &Store, fs: Set<u32>, sg: Subst, ra: Rw, rb: Rw, ha: Rw, hb: Rw)
     requires
         fin(s0),
@@ -18936,13 +19012,13 @@ proof fn lemma_mm_unifies(s0: &Store, fs: Set<u32>, sg: Subst, ra: Rw, rb: Rw, h
         ha is Maybe,
         hb is Maybe,
         ha->Maybe_0 == hb->Maybe_0,
-        full(s0, *ha->Maybe_3) == full(s0, *hb->Maybe_3),
         mg_pre(s0, fs, sg, Typ::Record(ra), Typ::Record(rb)),
         prem_one(s0, sg, *ha->Maybe_2),
         prem_one(s0, sg, *hb->Maybe_2),
         fd_t(fs, full(s0, *ha->Maybe_2)),
         fd_t(fs, full(s0, *hb->Maybe_2)),
         fd_flag(fs, full(s0, *ha->Maybe_3)),
+        fd_flag(fs, full(s0, *hb->Maybe_3)),
         apply(sg, *ha->Maybe_1) == apply(sg, full(s0, *ha->Maybe_1)),
         apply(sg, *hb->Maybe_1) == apply(sg, full(s0, *hb->Maybe_1)),
     ensures
@@ -18965,12 +19041,6 @@ proof fn lemma_mm_unifies(s0: &Store, fs: Set<u32>, sg: Subst, ra: Rw, rb: Rw, h
     let (qq, gg, m2, n2) = (apply(sg, pb), apply(sg, fb), apply(sg, mb), apply_rw(sg, nb));
     lemma_kr_maybes(l, pp, ff, mm, nn, qq, gg, m2, n2);
     lemma_kall_refl(pp);
-    let fm = full(s0, ma);
-    assert(ps_a(sg, fm) && flags_leaf(fm));
-    lemma_apply_full(sg, s0, ma);
-    lemma_apply_full(sg, s0, mb);
-    lemma_kall_sym(apply(sg, mb), apply(sg, fm));
-    lemma_kall_trans(mm, apply(sg, fm), m2);
     if pp == Typ::Bool {
         let (xa, xb) = (full(s0, Typ::Record(ra)), full(s0, Typ::Record(rb)));
         lemma_res_of_stuck(s0, Typ::Record(ra));
@@ -19036,13 +19106,20 @@ proof fn lemma_mm_unifies(s0: &Store, fs: Set<u32>, sg: Subst, ra: Rw, rb: Rw, h
         lemma_kall_trans(ff, ffa, ffb);
         lemma_kall_sym(gg, ffb);
         lemma_kall_trans(ff, ffb, gg);
+        let (fma, fmb) = (full(s0, ma), full(s0, mb));
+        assert(ps_a(sg, fma) && flags_leaf(fma));
+        assert(ps_a(sg, fmb) && flags_leaf(fmb));
+        lemma_apply_full(sg, s0, ma);
+        lemma_apply_full(sg, s0, mb);
+        lemma_kall_trans(mm, apply(sg, fma), apply(sg, fmb));
+        lemma_kall_sym(m2, apply(sg, fmb));
+        lemma_kall_trans(mm, apply(sg, fmb), m2);
     }
     lemma_kr_all_cons(l, ff, mm, nn, gg, m2, n2);
     lemma_kall_rows(apply_rw(sg, as_ext(ha)), apply_rw(sg, as_ext(hb)));
 }
 
-/// What `mm_v` asks of the parts, from what `mg_pre` gives of the records, when the flags read
-/// alike.
+/// What `mm_v` asks of the parts, from what `mg_pre` gives of the records.
 proof fn lemma_mm_pre(s0: &Store, ra: Rw, rb: Rw, ha: Rw, hb: Rw)
     requires
         fin(s0),
@@ -19051,7 +19128,6 @@ proof fn lemma_mm_pre(s0: &Store, ra: Rw, rb: Rw, ha: Rw, hb: Rw)
         ha is Maybe,
         hb is Maybe,
         ha->Maybe_0 == hb->Maybe_0,
-        full(s0, *ha->Maybe_3) == full(s0, *hb->Maybe_3),
     ensures
         forall|fs: Set<u32>, sg: Subst|
             #![trigger mg_pre(s0, fs, sg, Typ::Record(ra), Typ::Record(rb))]
@@ -19126,6 +19202,239 @@ proof fn lemma_mm_res(s0: &Store, s: &Store, a: Typ, b: Typ, va: Typ, vb: Typ)
             };
         lemma_mg_step_empty(s0, s, fs, fs2, sg, sg2, a, b);
     }
+}
+
+/// The record of an entry read as an extension is in the class `xf_t` when its field and rest are.
+proof fn lemma_ent_xf_ext(s0: &Store, h: Rw)
+    requires
+        fin(s0),
+        h is Maybe,
+        ent_xf(s0, h),
+    ensures
+        xf_t(full(s0, Typ::Record(as_ext(h)))),
+{
+    let e = as_ext(h);
+    let (l, f, m, n) = (h->Maybe_0, *h->Maybe_2, *h->Maybe_3, *h->Maybe_4);
+    let (te, tn) = (Typ::Record(e), Typ::Record(n));
+    lemma_rres_of_stuck(s0, e);
+    lemma_res_of_stuck(s0, te);
+    lemma_full_record(s0, te, e);
+    lemma_row_fin(s0, te);
+    lemma_full_rw_ext(s0, e, l, f, m, n);
+    lemma_res_of_stuck(s0, tn);
+    lemma_full_record(s0, tn, n);
+    assert(e == Rw::Ext(l, Box::new(f), Box::new(m), Box::new(n)));
+    assert(xf_t(full(s0, f)));
+    assert(xf_t(full(s0, tn)));
+    assert(xf_rw(full_rw(s0, n)));
+    assert(full_rw(s0, e) == Rw::Ext(
+        l,
+        Box::new(full(s0, f)),
+        Box::new(full(s0, m)),
+        Box::new(full_rw(s0, n)),
+    ));
+    assert(xf_rw(full_rw(s0, e)));
+}
+
+/// The image of a row in the class `xf_t` that lacks `l`, as `rl_d` reads it, lacks `l` under a
+/// substitution that respects the store.
+proof fn lemma_rl_apply(sg: Subst, s: &Store, r: Rw, l: Seq<char>)
+    requires
+        respects(sg, s),
+        xf_rw(r),
+        rl_d(s, r, l),
+    ensures
+        rl(s, apply_rw(sg, r), l),
+    decreases r,
+{
+    if let Rw::Ext(_, _, _, rest) = r {
+        lemma_rl_apply(sg, s, *rest, l);
+    }
+}
+
+/// The parts of a pair of records, the first resolving to an entry of uncertain presence and the
+/// second to a row in the class `xf_t` that lacks its label: every `sg` that makes the records the
+/// same reads the entry absent, and the record of the row behind it, against the second record,
+/// is a part of the pair.
+proof fn lemma_mirror_absent_parts(s0: &Store, ra: Rw, rb: Rw, ha: Rw, hb: Rw)
+    requires
+        fin(s0),
+        ha is Maybe,
+        rres(s0, ra) == Some(ha),
+        rres(s0, rb) == Some(hb),
+        rl_ex(s0, hb, ha->Maybe_0),
+        rw_below(ha, s0.limit()),
+        rw_below(rb, s0.limit()),
+        xf_t(full(s0, Typ::Record(*ha->Maybe_4))),
+        xf_t(full(s0, Typ::Record(rb))),
+    ensures
+        pres_part(s0, Typ::Record(ra), Typ::Record(rb), *ha->Maybe_1, Typ::Bool),
+        xf_part(
+            s0,
+            Typ::Record(ra),
+            Typ::Record(rb),
+            Typ::Record(*ha->Maybe_4),
+            Typ::Record(rb),
+        ),
+{
+    let (ta, tb) = (Typ::Record(ra), Typ::Record(rb));
+    let (l, p, f, m, n) = (ha->Maybe_0, *ha->Maybe_1, *ha->Maybe_2, *ha->Maybe_3, *ha->Maybe_4);
+    let tn = Typ::Record(n);
+    reveal_with_fuel(rw_below, 2);
+    lemma_xf_rows_head(s0, rb, hb);
+    let th = Typ::Record(hb);
+    lemma_rres_stuck(s0, rb, hb);
+    lemma_rres_of_stuck(s0, hb);
+    lemma_res_of_stuck(s0, th);
+    lemma_full_record(s0, th, hb);
+    lemma_row_fin(s0, th);
+    let k = choose|k: nat| rl_rd(s0, hb, l, k);
+    lemma_rl_full(s0, hb, l, k);
+    lemma_res_of_stuck(s0, tb);
+    lemma_full_record(s0, tb, rb);
+    lemma_row_fin(s0, tb);
+    lemma_full_rw_res_eq(s0, hb, rb);
+    let fr = full_rw(s0, rb);
+    assert(xf_rw(fr) && rl_d(s0, fr, l));
+    lemma_res_of_stuck(s0, Typ::Bool);
+    lemma_full_leaf(s0, Typ::Bool);
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_xf(s0, fs, sg, ta, tb)]
+        mg_pre_xf(s0, fs, sg, ta, tb) implies {
+        &&& unifies(sg, p, Typ::Bool)
+        &&& unifies(sg, tn, tb)
+        &&& prem_one(s0, sg, tn)
+        &&& prem_one(s0, sg, tb)
+        &&& fd_t(fs, full(s0, p))
+        &&& fd_t(fs, full(s0, Typ::Bool))
+        &&& fd_t(fs, full(s0, tn))
+        &&& fd_t(fs, full(s0, tb))
+    } by {
+        reveal(mg_pre_xf);
+        lemma_entry_side(s0, sg, fs, ra, ha);
+        let (aa, ab, ah) = (apply_rw(sg, ra), apply_rw(sg, rb), apply_rw(sg, ha));
+        lemma_kall_rows(aa, ab);
+        lemma_apply_rres(sg, s0, ra, ha);
+        lemma_kr_all_sym(aa, ah);
+        lemma_kr_all_trans(ah, aa, ab);
+        lemma_rl_apply(sg, s0, fr, l);
+        lemma_fd_flags_leaf(fs, full(s0, tb));
+        lemma_apply_full(sg, s0, tb);
+        assert(apply(sg, tb) == Typ::Record(ab));
+        assert(apply(sg, full(s0, tb)) == Typ::Record(apply_rw(sg, fr)));
+        lemma_kall_rows(ab, apply_rw(sg, fr));
+        lemma_rl_kr(s0, ab, apply_rw(sg, fr), l);
+        lemma_rl_kr(s0, ah, ab, l);
+        let (pp, ff, mm, nn) = (apply(sg, p), apply(sg, f), apply(sg, m), apply_rw(sg, n));
+        assert(ah == Rw::Maybe(l, Box::new(pp), Box::new(ff), Box::new(mm), Box::new(nn)));
+        assert(pp == Typ::Bool && rlacks_t(nn, l));
+        lemma_kall_refl(Typ::Bool);
+        lemma_kr_all_abs(l, ff, mm, nn);
+        lemma_kr_all_sym(ah, nn);
+        lemma_kr_all_trans(nn, ah, ab);
+        assert(apply(sg, tn) == Typ::Record(nn));
+        lemma_kall_rows(nn, ab);
+        assert(prem_one(s0, sg, ta) && fd_t(fs, full(s0, ta)));
+    }
+    assert(typ_below(p, s0.limit()));
+    assert(typ_below(Typ::Bool, s0.limit()));
+    assert(typ_below(tn, s0.limit()));
+    assert(typ_below(tb, s0.limit()));
+}
+
+/// The parts of a pair of records, the first resolving to an entry of uncertain presence and the
+/// second to a row in the class `xf_t` in which `rfind_k` finds an entry of its label: every `sg`
+/// that makes the records the same reads the entry present, so the presence against `Unit`, the
+/// flags, the fields and the records of the rows without the entries are parts of the pair.
+proof fn lemma_mirror_found_parts(
+    s0: &Store,
+    ra: Rw,
+    rb: Rw,
+    ha: Rw,
+    hb: Rw,
+    k: nat,
+    fb: Typ,
+    mb: Typ,
+    nb: Rw,
+)
+    requires
+        fin(s0),
+        ha is Maybe,
+        rres(s0, ra) == Some(ha),
+        rres(s0, rb) == Some(hb),
+        rfind_k(s0, hb, ha->Maybe_0, k) == Some((fb, mb, nb)),
+        rw_below(ha, s0.limit()),
+        typ_below(fb, s0.limit()),
+        typ_below(mb, s0.limit()),
+        rw_below(nb, s0.limit()),
+        ent_xf(s0, ha),
+        xf_t(full(s0, Typ::Record(rb))),
+    ensures
+        pres_part(s0, Typ::Record(ra), Typ::Record(rb), *ha->Maybe_1, Typ::Unit),
+        flag_part(s0, Typ::Record(ra), Typ::Record(rb), *ha->Maybe_3, mb),
+        xf_part(s0, Typ::Record(ra), Typ::Record(rb), *ha->Maybe_2, fb),
+        xf_part(
+            s0,
+            Typ::Record(ra),
+            Typ::Record(rb),
+            Typ::Record(*ha->Maybe_4),
+            Typ::Record(nb),
+        ),
+{
+    let (ta, tb) = (Typ::Record(ra), Typ::Record(rb));
+    let (l, p, f, m, n) = (ha->Maybe_0, *ha->Maybe_1, *ha->Maybe_2, *ha->Maybe_3, *ha->Maybe_4);
+    let e = as_ext(ha);
+    let te = Typ::Record(e);
+    reveal_with_fuel(rw_below, 2);
+    lemma_rres_of_stuck(s0, e);
+    lemma_ent_xf_ext(s0, ha);
+    assert(xf_in(s0, te, tb));
+    lemma_rres_stuck(s0, rb, hb);
+    lemma_rres_of_stuck(s0, hb);
+    lemma_res_of_stuck(s0, Typ::Unit);
+    lemma_full_leaf(s0, Typ::Unit);
+    lemma_xf_rows_parts(s0, e, rb, l, f, m, n, hb, k, fb, mb, nb);
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_xf(s0, fs, sg, ta, tb)]
+        mg_pre_xf(s0, fs, sg, ta, tb) implies {
+        &&& mg_pre_xf(s0, fs, sg, te, tb)
+        &&& unifies(sg, p, Typ::Unit)
+        &&& fd_t(fs, full(s0, p))
+        &&& fd_t(fs, full(s0, Typ::Unit))
+    } by {
+        reveal(mg_pre_xf);
+        lemma_mm_side(s0, fs, sg, ra, ha);
+        let (aa, ab) = (apply_rw(sg, ra), apply_rw(sg, rb));
+        let (ah, bh, ae) = (apply_rw(sg, ha), apply_rw(sg, hb), apply_rw(sg, e));
+        lemma_kall_rows(aa, ab);
+        lemma_apply_rres(sg, s0, ra, ha);
+        lemma_apply_rres(sg, s0, rb, hb);
+        lemma_rfind_apply(sg, s0, hb, l, k);
+        let hf = Rw::Ext(
+            l,
+            Box::new(apply(sg, fb)),
+            Box::new(apply(sg, mb)),
+            Box::new(apply_rw(sg, nb)),
+        );
+        lemma_kr_all_sym(aa, ah);
+        lemma_kr_all_trans(ah, aa, ab);
+        lemma_kr_all_trans(ah, ab, bh);
+        lemma_kr_all_trans(ah, bh, hf);
+        let (pp, ff, mm, nn) = (apply(sg, p), apply(sg, f), apply(sg, m), apply_rw(sg, n));
+        assert(ah == Rw::Maybe(l, Box::new(pp), Box::new(ff), Box::new(mm), Box::new(nn)));
+        lemma_kr_maybe_ext(l, pp, ff, mm, nn, apply(sg, fb), apply(sg, mb), apply_rw(sg, nb));
+        lemma_kr_all_pre(l, ff, mm, nn);
+        assert(ae == Rw::Ext(l, Box::new(ff), Box::new(mm), Box::new(nn)));
+        lemma_kr_all_sym(ah, ae);
+        lemma_kr_all_trans(ae, ah, ab);
+        lemma_kall_rows(ae, ab);
+        lemma_kall_refl(Typ::Unit);
+    }
+    lemma_part_weaken(s0, te, tb, ta, tb, m, mb);
+    lemma_part_weaken(s0, te, tb, ta, tb, f, fb);
+    lemma_part_weaken(s0, te, tb, ta, tb, Typ::Record(n), Typ::Record(nb));
+    assert(typ_below(p, s0.limit()));
+    assert(typ_below(Typ::Unit, s0.limit()));
 }
 
 /// Two heads that no substitution makes the same: constructors that differ, or two `Foreign`
