@@ -12813,6 +12813,114 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
     Run { clean: true, plain: true, refuted: false, unclaimed: false }
 }
 
+/// The record and variant arms of `unify_plain`: `p` and `q` are both records, or both variants,
+/// of `ra` and `rb`.
+#[verifier::rlimit(1000)]
+#[verifier::spinoff_prover]
+#[allow(unused_variables, clippy::too_many_arguments)]
+fn unify_row_arm<O: Outside>(
+    s: &mut Store,
+    out: &mut O,
+    a: &Ty,
+    b: &Ty,
+    p: &Ty,
+    q: &Ty,
+    ra: &Row,
+    rb: &Row,
+    variant: bool,
+    fuel: u32,
+) -> (done: Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        fuel > 0,
+        res(&*old(s), typ_of(*a)) == Some(typ_of(*p)),
+        res(&*old(s), typ_of(*b)) == Some(typ_of(*q)),
+        typ_below(typ_of(*p), old(s).limit()),
+        typ_below(typ_of(*q), old(s).limit()),
+        variant ==> *p == Ty::Variant(*ra) && *q == Ty::Variant(*rb),
+        !variant ==> *p == Ty::Record(*ra) && *q == Ty::Record(*rb),
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        done.plain ==> good(&*old(s), &*final(s)),
+        done.plain && done.clean ==> gives(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            typ_of(*a),
+            typ_of(*b),
+        ),
+        done.plain && !done.unclaimed ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> exists|sg2: Subst|
+                #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
+        !done.unclaimed && done.refuted ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
+        fin(&*old(s)) && done.plain ==> fin(&*final(s)),
+    decreases fuel, 1nat, ROW_SPINE + 1, 0nat,
+{
+    let ghost s0 = *s;
+    let ghost ea = out.assumed();
+    let ghost (tp, tq) = (typ_of(*a), typ_of(*b));
+    proof {
+        lemma_agree_self();
+        lemma_good_refl(&s0);
+        if variant {
+            assert(typ_of(*p) == Typ::Variant(rw_of(*ra)));
+            assert(typ_of(*q) == Typ::Variant(rw_of(*rb)));
+        } else {
+            assert(typ_of(*p) == Typ::Record(rw_of(*ra)));
+            assert(typ_of(*q) == Typ::Record(rw_of(*rb)));
+        }
+    }
+    let c = unify_rows(s, out, ra, rb, variant, fuel, ROW_SPINE);
+    out.note_rows(c.plain);
+    proof {
+        if c.plain {
+            lemma_res_ext(&s0, s, tp, typ_of(*p));
+            lemma_res_ext(&s0, s, tq, typ_of(*q));
+            lemma_res_of_stuck(s, typ_of(*p));
+            lemma_res_of_stuck(s, typ_of(*q));
+            if c.clean {
+                lemma_gives_of_rows(
+                    &s0,
+                    s,
+                    ea,
+                    out.assumed(),
+                    tp,
+                    tq,
+                    typ_of(*p),
+                    typ_of(*q),
+                    rw_of(*ra),
+                    rw_of(*rb),
+                );
+            }
+        }
+        if !c.unclaimed {
+            assert forall|sg: Subst| respects(sg, &s0) && unifies(sg, tp, tq) implies unifies_rw(
+                sg,
+                rw_of(*ra),
+                rw_of(*rb),
+            ) by {
+                lemma_apply_res(sg, &s0, tp, typ_of(*p));
+                lemma_apply_res(sg, &s0, tq, typ_of(*q));
+                lemma_kall_via(
+                    apply(sg, tp),
+                    apply(sg, tq),
+                    apply(sg, typ_of(*p)),
+                    apply(sg, typ_of(*q)),
+                );
+                lemma_kall_rows(apply_rw(sg, rw_of(*ra)), apply_rw(sg, rw_of(*rb)));
+            }
+        }
+    }
+    Run { clean: c.clean, plain: c.plain, refuted: c.refuted, unclaimed: c.unclaimed }
+}
+
 #[verifier::rlimit(1000)]
 #[verifier::spinoff_prover]
 pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel: u32) -> (r: Run)
@@ -13021,100 +13129,14 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         (Ty::Record(ra), Ty::Record(rb)) => {
             proof {
                 assert(!swap);
-                assert(typ_of(*p) == Typ::Record(rw_of(*ra)));
-                assert(typ_of(*q) == Typ::Record(rw_of(*rb)));
             }
-            let c = unify_rows(s, out, ra, rb, false, fuel, ROW_SPINE);
-            out.note_rows(c.plain);
-            proof {
-                if c.plain {
-                    lemma_res_ext(&s0, s, tp, typ_of(*p));
-                    lemma_res_ext(&s0, s, tq, typ_of(*q));
-                    lemma_res_of_stuck(s, typ_of(*p));
-                    lemma_res_of_stuck(s, typ_of(*q));
-                    if c.clean {
-                        lemma_gives_of_rows(
-                            &s0,
-                            s,
-                            ea,
-                            out.assumed(),
-                            tp,
-                            tq,
-                            typ_of(*p),
-                            typ_of(*q),
-                            rw_of(*ra),
-                            rw_of(*rb),
-                        );
-                    }
-                }
-                if !c.unclaimed {
-                    assert forall|sg: Subst| respects(sg, &s0) && unifies(sg, tp, tq) implies unifies_rw(
-                        sg,
-                        rw_of(*ra),
-                        rw_of(*rb),
-                    ) by {
-                        lemma_apply_res(sg, &s0, tp, typ_of(*p));
-                        lemma_apply_res(sg, &s0, tq, typ_of(*q));
-                        lemma_kall_via(
-                            apply(sg, tp),
-                            apply(sg, tq),
-                            apply(sg, typ_of(*p)),
-                            apply(sg, typ_of(*q)),
-                        );
-                        lemma_kall_rows(apply_rw(sg, rw_of(*ra)), apply_rw(sg, rw_of(*rb)));
-                    }
-                    }
-            }
-            Run { clean: c.clean, plain: c.plain, refuted: c.refuted, unclaimed: c.unclaimed }
+            unify_row_arm(s, out, a, b, p, q, ra, rb, false, fuel)
         },
         (Ty::Variant(ra), Ty::Variant(rb)) => {
             proof {
                 assert(!swap);
-                assert(typ_of(*p) == Typ::Variant(rw_of(*ra)));
-                assert(typ_of(*q) == Typ::Variant(rw_of(*rb)));
             }
-            let c = unify_rows(s, out, ra, rb, true, fuel, ROW_SPINE);
-            out.note_rows(c.plain);
-            proof {
-                if c.plain {
-                    lemma_res_ext(&s0, s, tp, typ_of(*p));
-                    lemma_res_ext(&s0, s, tq, typ_of(*q));
-                    lemma_res_of_stuck(s, typ_of(*p));
-                    lemma_res_of_stuck(s, typ_of(*q));
-                    if c.clean {
-                        lemma_gives_of_rows(
-                            &s0,
-                            s,
-                            ea,
-                            out.assumed(),
-                            tp,
-                            tq,
-                            typ_of(*p),
-                            typ_of(*q),
-                            rw_of(*ra),
-                            rw_of(*rb),
-                        );
-                    }
-                }
-                if !c.unclaimed {
-                    assert forall|sg: Subst| respects(sg, &s0) && unifies(sg, tp, tq) implies unifies_rw(
-                        sg,
-                        rw_of(*ra),
-                        rw_of(*rb),
-                    ) by {
-                        lemma_apply_res(sg, &s0, tp, typ_of(*p));
-                        lemma_apply_res(sg, &s0, tq, typ_of(*q));
-                        lemma_kall_via(
-                            apply(sg, tp),
-                            apply(sg, tq),
-                            apply(sg, typ_of(*p)),
-                            apply(sg, typ_of(*q)),
-                        );
-                        lemma_kall_rows(apply_rw(sg, rw_of(*ra)), apply_rw(sg, rw_of(*rb)));
-                    }
-                    }
-            }
-            Run { clean: c.clean, plain: c.plain, refuted: c.refuted, unclaimed: c.unclaimed }
+            unify_row_arm(s, out, a, b, p, q, ra, rb, true, fuel)
         },
         (Ty::Rec(..), _) | (_, Ty::Rec(..)) => {
             proof {
