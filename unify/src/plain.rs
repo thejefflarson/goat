@@ -19223,6 +19223,17 @@ proof fn lemma_ent_xf_ext(s0: &Store, h: Rw)
     lemma_full_rw_ext(s0, e, l, f, m, n);
     lemma_res_of_stuck(s0, tn);
     lemma_full_record(s0, tn, n);
+    assert(e == Rw::Ext(l, Box::new(f), Box::new(m), Box::new(n)));
+    assert(xf_t(full(s0, f)));
+    assert(xf_t(full(s0, tn)));
+    assert(xf_rw(full_rw(s0, n)));
+    assert(full_rw(s0, e) == Rw::Ext(
+        l,
+        Box::new(full(s0, f)),
+        Box::new(full(s0, m)),
+        Box::new(full_rw(s0, n)),
+    ));
+    assert(xf_rw(full_rw(s0, e)));
 }
 
 /// The image of a row in the class `xf_t` that lacks `l`, as `rl_d` reads it, lacks `l` under a

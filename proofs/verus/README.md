@@ -826,7 +826,7 @@ Spec functions added, each a restatement of the Coq text named in the D5 table; 
   `rows_agree` asks for some depth. The quantifier over labels sits in `ag_rows`, which takes
   `ag_l` as a function value (`ag_l_eq`), as `rperm` takes `kt_eq`: a quantifier whose trigger is
   a call in its own recursion never fires at the fuel the caller asks for. The entries `AgL` pairs are the k-th of each side; a pair with a dead side asks
-  `kall` (`teqD d_any`) of its fields. Two functions of different arity are not related (the
+  `kall` (`teqD d_any`) of its fields, and of its flags (V3c; the calculus has no flags). Two functions of different arity are not related (the
   calculus has none). The three examples at the end of `GoatUnifySpec.v` are proved as
   `example_rows_agree_*`.
 - `rwf_ty`, `rwf_fields`: removed in V3b, second part (see below). `nodupT` replaced them.
@@ -1562,7 +1562,8 @@ Two findings:
   `p = q = Bool` and `f = METHOD`, `sg` is a unifier, `unify_flag` binds `f` to `PLAIN`, and no
   re-choice changes `f`. So `mm_ok` asks that the flags read alike. Lifting that condition needs a
   change to the statement: a flag clause in `rows_agree`, or a re-choice that also covers the
-  flags of dead entries. The calculus has no flags, so neither has a Rocq twin.
+  flags of dead entries. The calculus has no flags, so neither has a Rocq twin. The flag clause
+  was taken ("As built, V3c, the mirror arm, and flags in `AgDead`").
 - `fields_clash`. It is sound for the checker's kinds: a head clash, two variables whose joined
   kinds conflict (`Numeric`, `Ordered` or `Literal` with `Appendable`), and a variable whose
   kinds a type's shape never meets each rule out every substitution that meets the kinds. The
@@ -1590,6 +1591,73 @@ wiring both arms into `unify_rows` under a class that admits `Maybe`. Measured o
 | `unify_rows` | 863,463 | 885,696 |
 
 Every other new lemma is below 278,424 (not in the 40 largest).
+
+#### As built, V3c, the mirror arm, and flags in `AgDead`
+
+Flags in `AgDead`. `rows_agree`'s dead-entry clause now constrains flags as it constrains fields:
+`rents` lists each entry's flag beside its field, and `ag_l` asks, for a pair of entries with a
+dead side, `kall` of the flags as well as of the fields. A dead entry's flag, like its field,
+carries no meaning, and the unifier unifies both, so this is the premise shape the statement
+already used for fields. It changes no checker verdict, since `rows_agree` is a premise of the
+Verus statement and nothing that runs reads it, and no Rocq statement, since the calculus has no
+flags. The four `example_rows_agree_*` lemmas verify unchanged in substance (their flags are all
+`Unit`).
+
+With the clause, `unify_entries` on two entries of uncertain presence no longer asks that the
+flags read alike. `mm_ok` lost that conjunct, and `lemma_mm_pre` its requirement.
+`lemma_ag_dead_head` now also gives `kall` of the two flags when one entry reads absent, and
+`lemma_mm_unifies` reads the flags from it in that case and from `lemma_kr_maybes` otherwise.
+The counterexample of the last section, `{l^p: y @f} ~ {l^q: y}` with `p = q = Bool` and
+`f = METHOD`, is no longer in the class: `AgDead` asks `kall(METHOD, PLAIN)`.
+
+The mirror arm. `unify_mirror` (an entry of uncertain presence against an extension of another
+label) ensures `mg_res` on a clean run when the field and the rest of the entry are in the class
+`xf_t` (`ent_xf`) and so is the other record. It needs nothing in place of `rows_agree`:
+`unifies` alone fixes the entry's presence under `sg`, as for `unify_absent`.
+
+- Found (`surface` finds the label in the other row). The entry is present under every `sg` the
+  pair admits: `lemma_rfind_apply` puts the found entry at the head of the other row's image, and
+  `lemma_kr_maybe_ext` reads the presence as `Unit`. So `sg` makes the entry, read as an
+  extension, the same as the other record (`lemma_kr_all_pre`), and the parts of that pair are
+  those of the extension arm (`lemma_xf_rows_parts`), handed to the inputs by
+  `lemma_part_weaken`. `lemma_mirror_found_parts` states it. `surface` now ensures `rfind_k` of
+  what it finds also when it may pass entries of uncertain presence but does not grow, on a row
+  in the class (`!grow` and `xf_t`): such a row has no entry of uncertain presence, and an
+  ungrown row variable ends the search.
+- Not found, and the other row lacks the label (`row_lacks`). The entry is absent: the other
+  row's reading lacks the label as `rl_d` reads it (`lemma_rl_full`), so its image lacks it
+  (`lemma_rl_apply`, through `respects`' lacks clause), and so does the entry's side
+  (`lemma_rl_kr`), which reads the presence as `Bool` with a rest that lacks the label. The rest
+  then meets the other record (`lemma_kr_all_abs`). `lemma_mirror_absent_parts` states it.
+
+Each path threads `mg_mid` over the inputs themselves, as `unify_absent` does, and closes with
+`lemma_mg_mid_res`. The re-choice is empty.
+
+The swap arm. `unify_swap_maybe` (an extension against an entry of uncertain presence of another
+label) is not proved. After the flags and fields it unifies the extension's rest with the other
+row less the found entry, and that row still holds the entry of uncertain presence. `unify_rows`
+claims step 2 only for rows in the class `xf_t`, so the arm has no claim on its last sub-call
+until the class admits `Maybe` and every arm `unify_rows` dispatches to is proved for it. The
+same holds for `surface`'s growth past an entry of uncertain presence: `grow_out` is stated only
+for `!maybe_ok`, and a `maybe_ok` growth of a kinded row variable (`set_kinds`,
+`set_row_kinds`) is not covered by `lemma_grow_out_grown`.
+
+Not covered: the swap arm, kinded growth, and wiring the `Maybe` arms into `unify_rows` under a
+class that admits `Maybe`. Measured on CI as above:
+
+| function | two of uncertain presence | mirror arm |
+| --- | --- | --- |
+| `unify_entries` | 5,820,133 | 6,251,558 |
+| `surface` | 4,747,424 | 6,318,324 |
+| `unify_mirror` | below 278,424 | 4,439,221 |
+| `unify_plain` | 3,780,817 | 3,780,817 |
+| `settle_absent` | 1,864,845 | 2,518,952 |
+| `unify_rows` | 885,696 | 888,055 |
+| `lemma_mm_unifies` | | 548,135 |
+| `lemma_mirror_found_parts` | | 430,825 |
+
+Every other new lemma is below 321,661 (not in the 40 largest). `unify_mirror` was below the
+40 largest before.
 
 #### As built, V4a (closed rows that lack a label)
 
@@ -2181,7 +2249,7 @@ reads both sides.
 | premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`, `ps_args` (an index recursion over a function's arguments, `lemma_ps_func`); `prem_one` asks it of `full(s, t)` (V3c, first part), `lemma_prem_one_func` hands it to the parts (second part), not yet asked by `respects` or `unify_plain`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable) | V3c |
 | premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), `prem_one` asks it of `full(s, t)`, not yet asked by `respects` or `unify_plain`; `rwf` on row-variable images, with `rl` read as `rlacks` | V3c |
 | premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), in `prem_one`, carried across a call by `lemma_prem_carry` (`lemma_sat_kall`: `sat_b` is invariant under `kall`), not yet asked | V3c |
-| premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), `prem_pair` asks it of the two `full`s, not yet asked by `unify_plain`. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding | V3c |
+| premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), `prem_pair` asks it of the two `full`s, not yet asked by `unify_plain`. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding. `ag_l` also asks a dead pair's flags to agree, which has no Coq twin: the calculus has no flags (see "As built, V3c, the mirror arm, and flags in `AgDead`") | V3c |
 | premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), not yet asked by `unify_plain` | threading, with V3c (see "As built, V3b, second part") |
 | (no Coq premise) the flag discipline `fd`: flag variables and type variables are disjoint | none: the calculus has no method flags | `flag_disc` (`fd_t`, `fd_rw`, `fd_flag` of `full(s, a)` and `full(s, b)`, over a set `fs` of flag variables), carried by `fd_carries` inside `carries`; the checker meets it (see "As built, V3c, the flag discipline"); not yet asked by `unify_plain` | V3c |
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
