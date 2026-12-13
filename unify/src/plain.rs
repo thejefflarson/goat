@@ -9919,12 +9919,12 @@ let sg_c = choose|sg_c: Subst|
                             }
                         }
 }
-return Run {
+            Run {
                 clean: e.clean && c.clean && d.clean,
                 plain: c.plain && d.plain,
                 refuted: e.refuted || c.refuted || (c.plain && d.refuted),
                 unclaimed: c.unclaimed || d.unclaimed,
-            };
+            }
         },
         _ => {
             proof {
