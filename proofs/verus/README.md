@@ -1496,6 +1496,18 @@ unifies them.
 Not covered: the swap and mirror arms (`unify_swap_maybe`, `unify_mirror`), two entries of
 uncertain presence, and wiring the two arms into `unify_rows` under a class that admits `Maybe`.
 That class has to keep every arm it lets through proved, so it waits for the other three.
+Measured on CI as above:
+
+| function | tail variables | extension or closed end |
+| --- | --- | --- |
+| `unify_entries` | 2,249,253 | 3,974,634 |
+| `unify_absent` | 516,774 | 717,795 |
+| `unify_pres` | 422,281 | 628,142 |
+| `lemma_absent_parts` | | 484,734 |
+| `unify_plain` | 3,811,843 | 3,811,843 |
+| `unify_rows` | 855,685 | 863,463 |
+
+Every other new lemma is below 307,575 (not in the 40 largest).
 
 #### As built, V4a (closed rows that lack a label)
 
