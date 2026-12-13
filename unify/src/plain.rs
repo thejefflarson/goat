@@ -25,6 +25,7 @@ use crate::store::{Rw, Typ};
 use crate::req::{
     kall, kr_all, kt, kt_eq, lemma_kall_clash, lemma_kall_func, lemma_kall_refl, lemma_kall_rows,
     lemma_kall_sym, lemma_kall_trans, lemma_kr_all_abs, lemma_kr_all_cons, lemma_kr_all_end, lemma_kr_all_find,
+    lemma_kr_all_pre,
     lemma_kr_all_refl, lemma_kr_all_sym, lemma_kr_all_trans, lemma_kt_args_at, lemma_rperm_end,
     lemma_rperm_find, lemma_rfind_cols, rcols, rlacks_t, rfind_t, rperm, rtail, cols_rel, lemma_kall_via,
     lemma_kr_all_via, lemma_kt_refl, lemma_kt_sym, lemma_kt_args_all, lemma_rperm_refl, lemma_rperm_sym,
@@ -8225,8 +8226,9 @@ fn settle_absent<O: Outside>(
 /// `Unifier::unify_row` does: the presences, the flags, the fields, then the rows behind them.
 /// `a_ref` and `b_ref` are what `ra` and `rb` read as. Two entries of uncertain presence whose
 /// fields could clash (which would make both absent), a presence that is not a variable or `Unit`,
-/// and a flag or presence variable with kinds, are handed to `Unifier::unify_row`. No claim about
-/// substitutions is made for a run that took this path: it is `unclaimed`.
+/// and a flag or presence variable with kinds, are handed to `Unifier::unify_row`. The run is
+/// `unclaimed`; step 2 (`mg_res`) is claimed when one entry is an extension and the parts are in
+/// the class `xf_t`.
 #[verifier::rlimit(100)]
 #[allow(clippy::too_many_arguments)]
 fn unify_entries<O: Outside>(
@@ -8269,9 +8271,19 @@ fn unify_entries<O: Outside>(
         (r.plain || r.refuted) ==> r.unclaimed,
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+        r.plain && r.clean && !(a_ref is Maybe && b_ref is Maybe) && fin(&*old(s)) && ent_xf(
+            &*old(s),
+            rw_of(*a_ref),
+        ) && ent_xf(&*old(s), rw_of(*b_ref)) ==> mg_res(
+            &*old(s),
+            &*final(s),
+            Typ::Record(rw_of(*ra)),
+            Typ::Record(rw_of(*rb)),
+        ),
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
+    let ghost (xa, xb) = (Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb)));
     proof {
         lemma_good_refl(&s0);
         lemma_extends_refl(&s0);
@@ -8286,6 +8298,18 @@ fn unify_entries<O: Outside>(
     let b_maybe = matches!(b_ref, Row::Maybe { .. });
     if a_maybe && b_maybe && !(is_open_var(s, fa) || is_open_var(s, fb)) {
         return settle_absent(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine);
+    }
+    let ghost (rna, rnb) = (Typ::Record(rw_of(*na)), Typ::Record(rw_of(*nb)));
+    let ghost admitted = !(a_maybe && b_maybe) && fin(&s0) && ent_xf(&s0, rw_of(*a_ref)) && ent_xf(
+        &s0,
+        rw_of(*b_ref),
+    );
+    proof {
+        if admitted {
+            lemma_entries_parts(&s0, rw_of(*ra), rw_of(*rb), rw_of(*a_ref), rw_of(*b_ref));
+            assert(pres_of(rw_of(*a_ref)) == typ_of(pa));
+            assert(pres_of(rw_of(*b_ref)) == typ_of(pb));
+        }
     }
     proof {
         if a_ref is Maybe {
@@ -8305,6 +8329,10 @@ fn unify_entries<O: Outside>(
         lemma_typ_below_mono(typ_of(*mb), s0.limit(), sp.limit());
         if lacks_kept(&s0) {
             lemma_kept_same_rows(&s0, &sp);
+        }
+        if admitted {
+            lemma_mg_mid_start(&s0, xa, xb);
+            lemma_mg_pres_step(&s0, &s0, &sp, xa, xb, typ_of(pa), typ_of(pb));
         }
     }
     let dflt = Origin::default();
@@ -8330,6 +8358,11 @@ fn unify_entries<O: Outside>(
         if lacks_kept(&sp) {
             lemma_kept_same_rows(&sp, &s1);
         }
+        if admitted && e.clean {
+            lemma_mg_flag_step(&s0, &sp, &s1, xa, xb, typ_of(*ma), typ_of(*mb));
+            lemma_extends_trans(&s0, &sp, &s1);
+            lemma_mg_part_sub(&s0, &s1, xa, xb, typ_of(*fa), typ_of(*fb));
+        }
     }
     let c = unify_plain(s, out, fa, fb, fuel - 1);
     let ghost ec = out.assumed();
@@ -8340,8 +8373,28 @@ fn unify_entries<O: Outside>(
     proof {
         lemma_rw_below_mono(rw_of(*na), s0.limit(), s2.limit());
         lemma_rw_below_mono(rw_of(*nb), s0.limit(), s2.limit());
+        if admitted && e.clean && c.plain && c.clean {
+            lemma_xf_rows_field(
+                &s0,
+                &s1,
+                &s2,
+                xa,
+                xb,
+                typ_of(*fa),
+                typ_of(*fb),
+                rna,
+                rnb,
+            );
+        }
     }
     let d = unify_rows(s, out, na, nb, variant, fuel, spine - 1);
+    proof {
+        if admitted && e.clean && c.plain && c.clean && d.plain && d.clean {
+            lemma_extends_trans(&s0, &s1, &s2);
+            lemma_mg_part_step(&s0, &s2, s, xa, xb, rna, rnb);
+            lemma_mg_mid_res(&s0, s, xa, xb);
+        }
+    }
     proof {
         if c.plain && d.plain {
             lemma_good_trans(&s0, &sp, &s1);
@@ -8850,7 +8903,8 @@ fn unify_mirror<O: Outside>(
 /// `Unifier::unify_row` does: the entry is absent, and the row behind it meets the closed end.
 /// `a_ref` and `b_ref` are what `ra` and `rb` read as, one of them the entry and the other the
 /// closed end. A presence that is not a variable with no kinds is handed to
-/// `Unifier::unify_row`. No claim about substitutions is made for a run that took this path.
+/// `Unifier::unify_row`. The run is `unclaimed`; step 2 (`mg_res`) is claimed when the record of
+/// the row behind the entry is in the class `xf_t`.
 #[verifier::rlimit(100)]
 #[allow(clippy::too_many_arguments)]
 fn unify_absent<O: Outside>(
@@ -18164,6 +18218,232 @@ proof fn lemma_absent_parts(s0: &Store, ra: Rw, rb: Rw, h: Rw, left: bool)
     assert(typ_below(tc, s0.limit()));
     assert(xf_rw(Rw::Empty));
     assert(xf_t(full(s0, tc)));
+}
+
+/// The presence of an entry: `Unit` for an extension.
+pub open spec fn pres_of(h: Rw) -> Typ {
+    match h {
+        Rw::Maybe(_, p, _, _, _) => *p,
+        _ => Typ::Unit,
+    }
+}
+
+/// The extension with the parts of an entry.
+pub open spec fn as_ext(h: Rw) -> Rw {
+    match h {
+        Rw::Maybe(l, _, t, m, rest) => Rw::Ext(l, t, m, rest),
+        _ => h,
+    }
+}
+
+/// The field of the entry `h`, and the record of the row behind it, read through a finite store,
+/// are in the class `xf_t`.
+pub open spec fn ent_xf(s: &Store, h: Rw) -> bool {
+    &&& xf_t(full(s, *as_ext(h)->Ext_1))
+    &&& xf_t(full(s, Typ::Record(*as_ext(h)->Ext_3)))
+}
+
+/// An entry of uncertain presence related to an extension of its label is present.
+proof fn lemma_kr_maybe_ext(l: Seq<char>, p: Typ, t: Typ, m: Typ, r: Rw, u: Typ, m2: Typ, r2: Rw)
+    requires
+        kr_all(
+            Rw::Maybe(l, Box::new(p), Box::new(t), Box::new(m), Box::new(r)),
+            Rw::Ext(l, Box::new(u), Box::new(m2), Box::new(r2)),
+        ),
+    ensures
+        p == Typ::Unit,
+{
+    let ra = Rw::Maybe(l, Box::new(p), Box::new(t), Box::new(m), Box::new(r));
+    let rb = Rw::Ext(l, Box::new(u), Box::new(m2), Box::new(r2));
+    assert(rperm(kt_eq(0), ra, rb));
+    assert(cols_rel(kt_eq(0), rcols(ra, l), rcols(rb, l)));
+    let q = rcols(rb, l);
+    assert(q == seq![(Typ::Unit, u, m2)].add(rcols(r2, l)));
+    assert(q[0] == (Typ::Unit, u, m2));
+    let pz = rcols(ra, l);
+    assert(pz.len() == q.len());
+    assert(pz == seq![(p, t, m)].add(rcols(r, l)));
+    assert(pz[0] == (p, t, m));
+    assert(erel(kt_eq(0), pz[0], q[0]));
+}
+
+/// The parts of the entry `h` that the record of `r` resolves to: its premises and its discipline
+/// are on the field, the flag, the presence and the record of the row behind it.
+proof fn lemma_entry_side(s0: &Store, sg: Subst, fs: Set<u32>, r: Rw, h: Rw)
+    requires
+        fin(s0),
+        rres(s0, r) == Some(h),
+        h is Ext || h is Maybe,
+    ensures
+        prem_one(s0, sg, Typ::Record(r)) ==> prem_one(s0, sg, *as_ext(h)->Ext_1) && prem_one(
+            s0,
+            sg,
+            Typ::Record(*as_ext(h)->Ext_3),
+        ),
+        fd_t(fs, full(s0, Typ::Record(r))) ==> {
+            &&& fd_t(fs, full(s0, *as_ext(h)->Ext_1))
+            &&& fd_flag(fs, full(s0, *as_ext(h)->Ext_2))
+            &&& fd_t(fs, full(s0, Typ::Record(*as_ext(h)->Ext_3)))
+            &&& fd_t(fs, full(s0, pres_of(h)))
+        },
+{
+    let t = Typ::Record(r);
+    let e = as_ext(h);
+    let (l, f, m, n) = (e->Ext_0, *e->Ext_1, *e->Ext_2, *e->Ext_3);
+    let tn = Typ::Record(n);
+    lemma_res_of_stuck(s0, t);
+    lemma_full_record(s0, t, r);
+    lemma_row_fin(s0, t);
+    lemma_prem_one_record(s0, sg, t, r);
+    lemma_rest_fin(s0, r);
+    lemma_res_of_stuck(s0, tn);
+    lemma_full_record(s0, tn, n);
+    lemma_prem_one_record(s0, sg, tn, n);
+    lemma_res_of_stuck(s0, Typ::Unit);
+    lemma_full_leaf(s0, Typ::Unit);
+    if h is Maybe {
+        let p = *h->Maybe_1;
+        lemma_full_rw_maybe(s0, r, l, p, f, m, n);
+        lemma_prem_rw_maybe(s0, sg, r, l, p, f, m, n);
+    } else {
+        lemma_full_rw_ext(s0, r, l, f, m, n);
+        lemma_prem_rw_ext(s0, sg, r, l, f, m, n);
+    }
+    if fd_t(fs, full(s0, t)) {
+        assert(fd_rw(fs, full_rw(s0, r)));
+    }
+}
+
+/// The parts of a pair of records that resolve to entries of one label, at most one of them of
+/// uncertain presence: every `sg` that makes the records the same reads that entry as present, and
+/// the presences, the flags, the fields and the records of the rows behind the entries are parts.
+proof fn lemma_entries_parts(s0: &Store, ra: Rw, rb: Rw, ha: Rw, hb: Rw)
+    requires
+        fin(s0),
+        rres(s0, ra) == Some(ha),
+        rres(s0, rb) == Some(hb),
+        ha is Ext || ha is Maybe,
+        hb is Ext || hb is Maybe,
+        !(ha is Maybe && hb is Maybe),
+        as_ext(ha)->Ext_0 == as_ext(hb)->Ext_0,
+        rw_below(ha, s0.limit()),
+        rw_below(hb, s0.limit()),
+        ent_xf(s0, ha),
+        ent_xf(s0, hb),
+    ensures
+        pres_part(s0, Typ::Record(ra), Typ::Record(rb), pres_of(ha), pres_of(hb)),
+        flag_part(s0, Typ::Record(ra), Typ::Record(rb), *as_ext(ha)->Ext_2, *as_ext(hb)->Ext_2),
+        xf_part(s0, Typ::Record(ra), Typ::Record(rb), *as_ext(ha)->Ext_1, *as_ext(hb)->Ext_1),
+        xf_part(
+            s0,
+            Typ::Record(ra),
+            Typ::Record(rb),
+            Typ::Record(*as_ext(ha)->Ext_3),
+            Typ::Record(*as_ext(hb)->Ext_3),
+        ),
+{
+    let (ta, tb) = (Typ::Record(ra), Typ::Record(rb));
+    let (ea, eb) = (as_ext(ha), as_ext(hb));
+    let l = ea->Ext_0;
+    reveal_with_fuel(rw_below, 2);
+    assert(typ_below(pres_of(ha), s0.limit()));
+    assert(typ_below(pres_of(hb), s0.limit()));
+    assert(rw_below(*ea->Ext_3, s0.limit()));
+    assert(rw_below(*eb->Ext_3, s0.limit()));
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_xf(s0, fs, sg, ta, tb)]
+        mg_pre_xf(s0, fs, sg, ta, tb) implies {
+        &&& unifies(sg, pres_of(ha), pres_of(hb))
+        &&& unifies(sg, *ea->Ext_1, *eb->Ext_1)
+        &&& unifies(sg, *ea->Ext_2, *eb->Ext_2)
+        &&& unifies(sg, Typ::Record(*ea->Ext_3), Typ::Record(*eb->Ext_3))
+        &&& prem_one(s0, sg, *ea->Ext_1)
+        &&& prem_one(s0, sg, *eb->Ext_1)
+        &&& prem_one(s0, sg, Typ::Record(*ea->Ext_3))
+        &&& prem_one(s0, sg, Typ::Record(*eb->Ext_3))
+        &&& fd_t(fs, full(s0, pres_of(ha)))
+        &&& fd_t(fs, full(s0, pres_of(hb)))
+        &&& fd_t(fs, full(s0, *ea->Ext_1))
+        &&& fd_t(fs, full(s0, *eb->Ext_1))
+        &&& fd_flag(fs, full(s0, *ea->Ext_2))
+        &&& fd_flag(fs, full(s0, *eb->Ext_2))
+        &&& fd_t(fs, full(s0, Typ::Record(*ea->Ext_3)))
+        &&& fd_t(fs, full(s0, Typ::Record(*eb->Ext_3)))
+    } by {
+        reveal(mg_pre_xf);
+        lemma_entry_side(s0, sg, fs, ra, ha);
+        lemma_entry_side(s0, sg, fs, rb, hb);
+        let (aa, ab) = (apply_rw(sg, ra), apply_rw(sg, rb));
+        let (ah, bh) = (apply_rw(sg, ha), apply_rw(sg, hb));
+        let (ae, be) = (apply_rw(sg, ea), apply_rw(sg, eb));
+        lemma_kall_rows(aa, ab);
+        lemma_apply_rres(sg, s0, ra, ha);
+        lemma_apply_rres(sg, s0, rb, hb);
+        lemma_kr_all_sym(aa, ah);
+        lemma_kr_all_trans(ah, aa, ab);
+        lemma_kr_all_trans(ah, ab, bh);
+        if ha is Maybe {
+            lemma_kr_maybe_ext(
+                l,
+                apply(sg, *ha->Maybe_1),
+                apply(sg, *ha->Maybe_2),
+                apply(sg, *ha->Maybe_3),
+                apply_rw(sg, *ha->Maybe_4),
+                apply(sg, *hb->Ext_1),
+                apply(sg, *hb->Ext_2),
+                apply_rw(sg, *hb->Ext_3),
+            );
+            lemma_kr_all_pre(
+                l,
+                apply(sg, *ha->Maybe_2),
+                apply(sg, *ha->Maybe_3),
+                apply_rw(sg, *ha->Maybe_4),
+            );
+        } else {
+            lemma_kr_all_refl(ah);
+        }
+        assert(kr_all(ah, ae));
+        lemma_kr_all_sym(ah, bh);
+        if hb is Maybe {
+            lemma_kr_maybe_ext(
+                l,
+                apply(sg, *hb->Maybe_1),
+                apply(sg, *hb->Maybe_2),
+                apply(sg, *hb->Maybe_3),
+                apply_rw(sg, *hb->Maybe_4),
+                apply(sg, *ha->Ext_1),
+                apply(sg, *ha->Ext_2),
+                apply_rw(sg, *ha->Ext_3),
+            );
+            lemma_kr_all_pre(
+                l,
+                apply(sg, *hb->Maybe_2),
+                apply(sg, *hb->Maybe_3),
+                apply_rw(sg, *hb->Maybe_4),
+            );
+        } else {
+            lemma_kr_all_refl(bh);
+        }
+        assert(kr_all(bh, be));
+        lemma_kr_all_sym(ah, ae);
+        lemma_kr_all_trans(ae, ah, bh);
+        lemma_kr_all_trans(ae, bh, be);
+        lemma_kr_all_cons(
+            l,
+            apply(sg, *ea->Ext_1),
+            apply(sg, *ea->Ext_2),
+            apply_rw(sg, *ea->Ext_3),
+            apply(sg, *eb->Ext_1),
+            apply(sg, *eb->Ext_2),
+            apply_rw(sg, *eb->Ext_3),
+        );
+        lemma_kall_rows(apply_rw(sg, *ea->Ext_3), apply_rw(sg, *eb->Ext_3));
+        assert(apply(sg, pres_of(ha)) == Typ::Unit);
+        assert(apply(sg, pres_of(hb)) == Typ::Unit);
+        lemma_kall_refl(Typ::Unit);
+        assert(prem_one(s0, sg, ta) && prem_one(s0, sg, tb));
+        assert(fd_t(fs, full(s0, ta)) && fd_t(fs, full(s0, tb)));
+    }
 }
 
 /// Two rows that resolve alike have one `full_rw`.

@@ -1461,6 +1461,42 @@ as above:
 
 Every new lemma is below 217,307 (not in the 40 largest).
 
+#### As built, V3c, step 2 for an entry of uncertain presence against an extension or a closed end
+
+Two of the `Maybe` arms now prove step 2 on their own, before the class `xf_t` admits `Maybe`:
+`unify_absent` (an entry of uncertain presence against the empty row) and `unify_entries` when
+exactly one of the two entries has uncertain presence. Each ensures `mg_res` (opaque: `mg_call`,
+`mg_call_xf` and `xf_keeps`, which is `mg_out` without the `xf_in` guard) on a clean run whose
+sub-pairs are in the class: the field and the record of the row behind each entry (`ent_xf`), or
+the record behind the entry for `unify_absent`. `unify_rows` does not state it yet, so `mg_arm` is
+unchanged.
+
+The decision on `rows_agree`: these two arms need nothing in its place, and `mg_pre_xf` serves
+them as it is. `rows_agree` constrains only the fields of entries that `sg` reads absent. In both
+arms `unifies` alone fixes the entry's presence under `sg`. Against an extension of its label the
+entry is present (`lemma_kr_maybe_ext`: the extension is the first of the label's entries on its
+side, so the entry is the first on the other, and `erel` makes their presences equal, `Unit`).
+Against the empty row it is absent with a closed rest (`lemma_kr_all_end`, then `req_abs`). So the
+re-choice is empty and `sg` is its own witness for the presence bind. Two entries of uncertain
+presence (`unify_entries` on `(Maybe, Maybe)` and `settle_absent`) are where `rows_agree` is
+needed: when `sg` reads both absent, only `AgDead` makes their fields the same, and the unifier
+unifies them.
+
+- `pres_out` is `flag_out` for a presence bind, with the discipline read as a type (`fd_t`), since
+  a presence variable is not a flag variable. `unify_pres` and `absent_pres` ensure it:
+  `lemma_mg_pres_bind` is `lemma_mg_flag_bind` with `respects` proved as `unify_flag` proves it,
+  and `lemma_pres_out_refl` covers the runs that bind nothing.
+- `pres_part` is `flag_part` for the presences, and `lemma_mg_pres_step` carries `mg_mid` across a
+  presence bind as `lemma_mg_flag_step` does across a flag.
+- `lemma_absent_parts` and `lemma_entries_parts` give the parts. `lemma_entry_side` hands the
+  premises and the discipline of a record to the parts of the entry it resolves to (`as_ext`,
+  `pres_of`; an extension's presence is `Unit`).
+- `lemma_mg_mid_res` closes an arm whose inputs are not in the class.
+
+Not covered: the swap and mirror arms (`unify_swap_maybe`, `unify_mirror`), two entries of
+uncertain presence, and wiring the two arms into `unify_rows` under a class that admits `Maybe`.
+That class has to keep every arm it lets through proved, so it waits for the other three.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
