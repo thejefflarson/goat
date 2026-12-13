@@ -7321,7 +7321,8 @@ fn surface<O: Outside>(
         r is None ==> *final(s) == *old(s),
         !grow ==> *final(s) == *old(s),
         final(s).limit() == old(s).limit() ==> *final(s) == *old(s),
-        fin(&*old(s)) && xf_t(full(&*old(s), Typ::Record(rw_of(*row)))) ==> *final(s) == *old(s),
+        r is Some && !maybe_ok && fin(&*old(s)) && xf_t(full(&*old(s), Typ::Record(rw_of(*row))))
+            ==> grow_out(&*old(s), &*final(s), rw_of(*row), label@),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         r is Some ==> good(&*old(s), &*final(s)),
         r is Some ==> (fin(&*old(s)) ==> fin(&*final(s))),
@@ -7397,6 +7398,7 @@ fn surface<O: Outside>(
                 let m = copy_ty(mr);
                 let r = copy_row(rr);
                 proof {
+                    lemma_grow_out_refl(&s0, rw_of(*row), label@);
                     assert(rfind_k(&s0, rw_of(*row), label@, 1) == Some(
                         (typ_of(f), typ_of(m), rw_of(r)),
                     ));
@@ -7443,6 +7445,18 @@ fn surface<O: Outside>(
                         let built = kept_entry(l2, fr, mr, at, r);
                         proof {
                             assert(s_pre == s0);
+                            if !maybe_ok && fin(&s0) && xf_t(full(&s0, Typ::Record(rw_of(*row)))) {
+                                lemma_grow_out_past(
+                                    &s0,
+                                    &*s,
+                                    rw_of(*row),
+                                    l2@,
+                                    typ_of(*fr),
+                                    typ_of(*mr),
+                                    rw_of(*rr),
+                                    label@,
+                                );
+                            }
                             assert forall|sg: Subst|
                                 !maybe_ok && respects(sg, &s0) && rfind_t(
                                     apply_rw(sg, rw_of(*row)),
@@ -7718,6 +7732,10 @@ fn surface<O: Outside>(
                             sub_row(sg, w)
                         } by {}
                     lemma_grow_respects(sg, sg2, &s0, &*s, *v, first, label@, ft, fm, fr);
+                }
+                if ks is None && fin(&s0) {
+                    assert(!s0.lacks_at(*v, u32::MAX, label@));
+                    lemma_grow_out_grown(&s0, &*s, rw_of(*row), *v, first, label@);
                 }
             }
             proof {
@@ -9038,341 +9056,7 @@ fn unify_rows<O: Outside>(
         }
     }
     if matches!(a_ref, Row::Var(_)) || matches!(b_ref, Row::Var(_)) {
-        match (a_ref, b_ref) {
-            (Row::Var(x), Row::Var(y)) if *x == *y => {
-                proof {
-                    assert(rw_of(*a_ref) == rw_of(*b_ref));
-                    assert forall|n: nat| #[trigger] eqv_rw(&s0, rw_of(*ra), rw_of(*rb), n) by {
-                        lemma_eqv_rw_of_res_eq(&s0, rw_of(*ra), rw_of(*rb), n);
-                    }
-                    lemma_gives_rw_of_all(&s0, out.assumed(), rw_of(*ra), rw_of(*rb));
-                }
-                return Run { clean: true, plain: true, refuted: false, unclaimed: false };
-            },
-            _ => {},
-        }
-        let (x, other): (TypeVar, &Row) = match a_ref {
-            Row::Var(x) => (*x, b_ref),
-            _ => match b_ref {
-                Row::Var(x) => (*x, a_ref),
-                _ => (0, a_ref),
-            },
-        };
-        let ghost var_first = a_ref is Var;
-        proof {
-            let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
-            let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
-            assert(rres(&s0, rx) == Some(Rw::Var(x)));
-            assert(rres(&s0, ro) == Some(rw_of(*other)));
-            lemma_rres_stuck(&s0, rx, Rw::Var(x));
-        }
-        let kxo = s.row_kinds_of(&x);
-        let kinds_fit = match kxo {
-            Some(k) => k.fits_record(),
-            None => true,
-        };
-        if !kinds_fit {
-            proof {
-                assert(!frag_store(&s0));
-            }
-            out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
-        }
-        let mut lack_work = OCCURS_WORK;
-        let lack = lack_tail(s, &x, other, OCCURS_DEPTH, &mut lack_work);
-        if matches!(lack, Lack::Clash) {
-            proof {
-                let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
-                let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
-                assert(*s == s0);
-                assert forall|sg: Subst| respects(sg, &s0) implies !unifies_rw(
-                    sg,
-                    rw_of(*ra),
-                    rw_of(*rb),
-                ) by {
-                    if unifies_rw(sg, rw_of(*ra), rw_of(*rb)) {
-                        lemma_unify_rvar(
-                            sg,
-                            &s0,
-                            rw_of(*ra),
-                            rw_of(*rb),
-                            rx,
-                            ro,
-                            x,
-                            rw_of(*other),
-                            var_first,
-                        );
-                        let l = choose|l: Seq<char>|
-                            s0.lacks_at(x, u32::MAX, l) && forall|sg2: Subst|
-                                respects(sg2, &s0) ==> !rl(&s0, apply_rw(sg2, rw_of(*other)), l);
-                        lemma_rl_kr(&s0, (sg.row)(x), apply_rw(sg, rw_of(*other)), l);
-                    }
-                }
-            }
-            out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: true, unclaimed: false };
-        }
-        if matches!(lack, Lack::Hit) {
-            out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
-        }
-        proof {
-            let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
-            let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
-            assert(rw_of(*if var_first { a_ref } else { b_ref }) == Rw::Var(x));
-            assert forall|sg: Subst|
-                respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies kr_all(
-                (sg.row)(x),
-                apply_rw(sg, rw_of(*other)),
-            ) by {
-                lemma_unify_rvar(
-                    sg,
-                    &s0,
-                    rw_of(*ra),
-                    rw_of(*rb),
-                    rx,
-                    ro,
-                    x,
-                    rw_of(*other),
-                    var_first,
-                );
-            }
-        }
-        if !out.within_row_budget(s, other) {
-            let ghost s_full = *s;
-            pass_lacks(s, &x, &lack);
-            proof {
-                if lacks_kept(&s0) {
-                    assert(s_full == s0);
-                    if lack is Tail {
-                        lemma_kept_nobind(&s0, &*s);
-                    }
-                }
-            }
-            out.too_complex(s);
-            proof {
-                if let Lack::Tail(u) = lack {
-                    assert forall|sg: Subst|
-                        respects(sg, &s_full) && unifies_rw(
-                            sg,
-                            rw_of(*ra),
-                            rw_of(*rb),
-                        ) implies #[trigger] respects(sg, s) by {
-                        lemma_inherit_respects(sg, &s_full, s, x, u, rw_of(*other));
-                    }
-                    assert forall|sg: Subst|
-                        respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies exists|
-                        sg2: Subst,
-                    | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
-                        assert(s_full == s0);
-                        assert(respects(sg, &*s));
-                    }
-                } else {
-                    assert forall|sg: Subst|
-                        respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies exists|
-                        sg2: Subst,
-                    | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
-                        assert(*s == s0);
-                    }
-                }
-            }
-            return Run { clean: false, plain: true, refuted: false, unclaimed: false };
-        }
-        let mut work = OCCURS_WORK;
-        if occurs_row_plain(s, x, true, other, OCCURS_DEPTH, &mut work) {
-            out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
-        }
-        let pushable = match kxo {
-            Some(k) => check_row(s, k, u32::MAX, other, OCCURS_DEPTH),
-            None => true,
-        };
-        if !pushable {
-            out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
-        }
-        proof {
-            assert(*s == s0);
-        }
-        if matches!(lack, Lack::Tail(u) if u == x) {
-            out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
-        }
-        let bound_row = Rc::new(copy_row(other));
-        out.row_binding(x);
-        s.bind_row(x, bound_row);
-        let ghost s_b = *s;
-        pass_lacks(s, &x, &lack);
-        let ghost s_f = *s;
-        proof {
-            let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
-            let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
-            s_b.lemma_typ_at_follows_subst(&s0);
-            assert forall|v: u32| #[trigger] bound(&s_b, v) == bound(&s0, v) by {}
-            assert forall|v: u32| #![trigger rbound(&s_b, v)] rbound(&s0, v) is Some implies rbound(
-                &s_b,
-                v,
-            ) == rbound(&s0, v) by {
-                assert(v != x);
-            }
-            assert forall|v: u32| v != x implies #[trigger] rbound(&s_b, v) == rbound(&s0, v) by {}
-            assert(rrebinds(&s0, &s_b, x));
-            lemma_rrebinds_grows(&s0, &s_b, x);
-            assert(extends(&s0, &s_b));
-            lemma_bind_row_sound(&s0, &s_b, rx, ro, x, rw_of(*other));
-            lemma_lacks_same_grow(&s0, &s_b);
-            assert forall|v: u32| #![trigger rbound(&s_b, v)]
-                rbound(&s0, v) is None && rbound(&s_b, v) is Some && kxo is None implies s0.row_sort_at(
-                v,
-                u32::MAX,
-            ) == Sort::Any by {
-                assert(v == x);
-            }
-            assert forall|v: u32| #![trigger bound(&s_b, v)]
-                bound(&s0, v) is None && bound(&s_b, v) is Some implies s0.sort_at(
-                v,
-                u32::MAX,
-            ) == Sort::Any by {}
-            if kxo is None {
-                lemma_good_of_plain(&s0, &s_b);
-                lemma_good_trans(&s0, &s_b, s);
-            }
-            if fin(&s0) {
-                assert(occ_free_rw(&s0, Tgt::Row(x), rw_of(*other)));
-                lemma_fin_bind(&s0, &s_b, Tgt::Row(x), Typ::Unit, rw_of(*other));
-            }
-            assert(extends(&s_b, s));
-            assert forall|n: nat| #[trigger] eqv_rw(s, rw_of(*ra), rw_of(*rb), n) by {
-                if !var_first {
-                    lemma_eqv_rw_sym(&s_b, rx, ro, n);
-                }
-                lemma_eqv_rw_ext(&s_b, s, rw_of(*ra), rw_of(*rb), n);
-            }
-            lemma_gives_rw_of_all(s, out.assumed(), rw_of(*ra), rw_of(*rb));
-            assert forall|sg: Subst|
-                respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies #[trigger] respects(
-                sg,
-                s,
-            ) by {
-                lemma_unify_rvar(
-                    sg,
-                    &s0,
-                    rw_of(*ra),
-                    rw_of(*rb),
-                    rx,
-                    ro,
-                    x,
-                    rw_of(*other),
-                    var_first,
-                );
-                assert forall|v: u32, u: Typ| #![trigger bound(&s_b, v), apply(sg, u)]
-                    bound(&s_b, v) == Some(u) implies kall((sg.ty)(v), apply(sg, u)) by {
-                    assert(bound(&s0, v) == Some(u));
-                }
-                assert forall|v: u32, u: Rw| #![trigger rbound(&s_b, v), apply_rw(sg, u)]
-                    rbound(&s_b, v) == Some(u) implies kr_all((sg.row)(v), apply_rw(sg, u)) by {
-                    if v != x {
-                        assert(rbound(&s0, v) == Some(u));
-                    }
-                }
-                s0.lemma_lacks_at_follows_lacks(&s_b);
-                lemma_sorted_by_kinds(sg, &s0, &s_b);
-                lemma_respects_rwf(sg, &s0, &s_b);
-                assert forall|v: u32, l: Seq<char>| #![trigger s_b.lacks_at(v, u32::MAX, l)]
-                    s_b.lacks_at(v, u32::MAX, l) implies rl(&s_b, (sg.row)(v), l) by {
-                    lemma_rl_mono(&s0, &s_b, (sg.row)(v), l);
-                }
-                assert(respects(sg, &s_b));
-                if let Lack::Tail(u) = lack {
-                    lemma_tail_goal_ext(&s0, &s_b, rw_of(*other), u);
-                    lemma_inherit_respects(sg, &s_b, s, x, u, rw_of(*other));
-                } else {
-                    assert(*s == s_b);
-                }
-            }
-            assert forall|sg: Subst|
-                respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies exists|
-                sg2: Subst,
-            | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
-                assert(respects(sg, &*s));
-            }
-        }
-        proof {
-            assert(rbound(&s_f, x) == Some(rw_of(*other)));
-            s0.lemma_lacks_at_follows_lacks(&s_b);
-            if lacks_kept(&s0) {
-                assert forall|l: Seq<char>| #[trigger] s_f.lacks_at(x, u32::MAX, l) implies rl_ex(
-                    &s_f,
-                    rbound(&s_f, x)->Some_0,
-                    l,
-                ) by {
-                    assert(s0.lacks_at(x, u32::MAX, l));
-                    assert(extends(&s0, &s_f));
-                    assert(lacks_grow(&s0, &s_f));
-                    if let Lack::Tail(u) = lack {
-                        assert(s_f.lacks_at(u, u32::MAX, l));
-                        assert(rbound(&s_f, u) is None);
-                    }
-                    assert(rl_ex(&s_f, rw_of(*other), l));
-                }
-                lemma_kept_bind(&s0, &s_f, x);
-            }
-        }
-        if let Some(k) = kxo {
-            let ghost s_pl = *s;
-            proof {
-                assert(s_pl.row_kinds == s0.row_kinds);
-                s0.lemma_row_sorts_follow_row_kinds(&s_pl, x, u32::MAX);
-                assert(rbound(&s_pl, x) == Some(rw_of(*other)));
-            }
-            if !push_bound_row(s, k, x, other) {
-                proof {
-                    lemma_same_tables(&s_pl, &*s);
-                    if lacks_kept(&s_pl) {
-                        lemma_kept_same_rows(&s_pl, &*s);
-                    }
-                }
-                out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false, unclaimed: false };
-            }
-            proof {
-                let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
-                let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
-                lemma_good_rowbind(&s0, &s_pl, &*s, x, rw_of(*other));
-                assert(extends(&s_pl, &*s));
-                assert forall|n: nat| #[trigger] eqv_rw(&*s, rw_of(*ra), rw_of(*rb), n) by {
-                    lemma_eqv_rw_ext(&s_pl, &*s, rw_of(*ra), rw_of(*rb), n);
-                }
-                lemma_gives_rw_of_all(&*s, out.assumed(), rw_of(*ra), rw_of(*rb));
-                assert forall|sg: Subst|
-                    respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies exists|
-                    sg2: Subst,
-                | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
-                    assert(respects(sg, &s_pl));
-                    assert(respects(sg, &*s));
-                }
-                if lacks_kept(&s_f) {
-                    lemma_kept_same_rows(&s_f, &*s);
-                }
-            }
-        }
-        proof {
-            let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
-            let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
-            assert(s.row_subst == s_f.row_subst);
-            s_f.lemma_row_at_follows_row_subst(&*s);
-            assert(extends(&s_f, &*s));
-            lemma_extends_trans(&s0, &s_f, &*s);
-            if rres(&s0, ro) == Some(Rw::Empty) {
-                assert(rw_of(*other) == Rw::Empty);
-                assert(rbound(&*s, x) == Some(Rw::Empty));
-                reveal_with_fuel(closed_rd, 2);
-                assert(closed_rd(&*s, Rw::Var(x), 1));
-                lemma_closed_of_rres(&s0, &*s, rx, Rw::Var(x), 1);
-                lemma_closed_of_rres(&s0, &*s, ro, Rw::Empty, 0);
-            }
-        }
-        return Run { clean: true, plain: true, refuted: false, unclaimed: false };
+        return unify_row_var(s, out, ra, rb, a_ref, b_ref, variant);
     }
     match (a_ref, b_ref) {
         (Row::Empty, Row::Empty) => {
@@ -9431,6 +9115,456 @@ fn unify_rows<O: Outside>(
             Run { clean: false, plain: false, refuted: false, unclaimed: false }
         },
     }
+}
+
+/// `unify_rows` when either row resolves to a row variable: the variable is bound to the other
+/// row, which must not mention it and must lack what it lacks, with its lacks and kinds passed on.
+#[verifier::rlimit(500)]
+#[verifier::spinoff_prover]
+#[allow(unused_variables, clippy::too_many_arguments)]
+fn unify_row_var<O: Outside>(
+    s: &mut Store,
+    out: &mut O,
+    ra: &Row,
+    rb: &Row,
+    a_ref: &Row,
+    b_ref: &Row,
+    variant: bool,
+) -> (r: Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        rw_below(rw_of(*ra), old(s).limit()),
+        rw_below(rw_of(*rb), old(s).limit()),
+        rw_below(rw_of(*a_ref), old(s).limit()),
+        rw_below(rw_of(*b_ref), old(s).limit()),
+        rres(&*old(s), rw_of(*ra)) == Some(rw_of(*a_ref)),
+        rres(&*old(s), rw_of(*rb)) == Some(rw_of(*b_ref)),
+        a_ref is Var || b_ref is Var,
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        r.plain ==> good(&*old(s), &*final(s)),
+        r.plain && r.clean ==> gives_rw(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            rw_of(*ra),
+            rw_of(*rb),
+        ),
+        r.plain && !r.unclaimed ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) ==> exists|
+                sg2: Subst,
+            |
+                #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
+        !r.unclaimed && r.refuted ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) ==> !unifies_rw(sg, rw_of(*ra), rw_of(*rb)),
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
+        r.plain && r.clean && (rres(&*old(s), rw_of(*ra)) == Some(Rw::Empty) || rres(
+            &*old(s),
+            rw_of(*rb),
+        ) == Some(Rw::Empty)) ==> closed_ex(&*final(s), rw_of(*ra)) && closed_ex(
+            &*final(s),
+            rw_of(*rb),
+        ),
+        fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+        r.plain && r.clean && xf_in(
+            &*old(s),
+            Typ::Record(rw_of(*ra)),
+            Typ::Record(rw_of(*rb)),
+        ) ==> mg_out(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
+{
+    let ghost s0 = *s;
+    let ghost (xa, xb) = (Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb)));
+    proof {
+        lemma_good_refl(&s0);
+        lemma_agree_self();
+        lemma_rres_stuck(&s0, rw_of(*ra), rw_of(*a_ref));
+        lemma_rres_stuck(&s0, rw_of(*rb), rw_of(*b_ref));
+        assert forall|sg: Subst| respects(sg, &s0) implies kr_all(
+            apply_rw(sg, rw_of(*ra)),
+            apply_rw(sg, rw_of(*a_ref)),
+        ) && kr_all(apply_rw(sg, rw_of(*rb)), apply_rw(sg, rw_of(*b_ref))) by {
+            lemma_apply_rres(sg, &s0, rw_of(*ra), rw_of(*a_ref));
+            lemma_apply_rres(sg, &s0, rw_of(*rb), rw_of(*b_ref));
+        }
+    }
+    match (a_ref, b_ref) {
+        (Row::Var(x), Row::Var(y)) if *x == *y => {
+            proof {
+                assert(rw_of(*a_ref) == rw_of(*b_ref));
+                assert forall|n: nat| #[trigger] eqv_rw(&s0, rw_of(*ra), rw_of(*rb), n) by {
+                    lemma_eqv_rw_of_res_eq(&s0, rw_of(*ra), rw_of(*rb), n);
+                }
+                lemma_gives_rw_of_all(&s0, out.assumed(), rw_of(*ra), rw_of(*rb));
+                lemma_mg_refl(&s0, xa, xb);
+            }
+            return Run { clean: true, plain: true, refuted: false, unclaimed: false };
+        },
+        _ => {},
+    }
+    let (x, other): (TypeVar, &Row) = match a_ref {
+        Row::Var(x) => (*x, b_ref),
+        _ => match b_ref {
+            Row::Var(x) => (*x, a_ref),
+            _ => (0, a_ref),
+        },
+    };
+    let ghost var_first = a_ref is Var;
+    proof {
+        let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
+        let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
+        assert(rres(&s0, rx) == Some(Rw::Var(x)));
+        assert(rres(&s0, ro) == Some(rw_of(*other)));
+        lemma_rres_stuck(&s0, rx, Rw::Var(x));
+    }
+    let kxo = s.row_kinds_of(&x);
+    let kinds_fit = match kxo {
+        Some(k) => k.fits_record(),
+        None => true,
+    };
+    if !kinds_fit {
+        proof {
+            assert(!frag_store(&s0));
+        }
+        out.escape_row(s, ra, rb, variant);
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+    }
+    let mut lack_work = OCCURS_WORK;
+    let lack = lack_tail(s, &x, other, OCCURS_DEPTH, &mut lack_work);
+    if matches!(lack, Lack::Clash) {
+        proof {
+            let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
+            let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
+            assert(*s == s0);
+            assert forall|sg: Subst| respects(sg, &s0) implies !unifies_rw(
+                sg,
+                rw_of(*ra),
+                rw_of(*rb),
+            ) by {
+                if unifies_rw(sg, rw_of(*ra), rw_of(*rb)) {
+                    lemma_unify_rvar(
+                        sg,
+                        &s0,
+                        rw_of(*ra),
+                        rw_of(*rb),
+                        rx,
+                        ro,
+                        x,
+                        rw_of(*other),
+                        var_first,
+                    );
+                    let l = choose|l: Seq<char>|
+                        s0.lacks_at(x, u32::MAX, l) && forall|sg2: Subst|
+                            respects(sg2, &s0) ==> !rl(&s0, apply_rw(sg2, rw_of(*other)), l);
+                    lemma_rl_kr(&s0, (sg.row)(x), apply_rw(sg, rw_of(*other)), l);
+                }
+            }
+        }
+        out.escape_row(s, ra, rb, variant);
+        return Run { clean: false, plain: false, refuted: true, unclaimed: false };
+    }
+    if matches!(lack, Lack::Hit) {
+        out.escape_row(s, ra, rb, variant);
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+    }
+    proof {
+        let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
+        let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
+        assert(rw_of(*if var_first { a_ref } else { b_ref }) == Rw::Var(x));
+        assert forall|sg: Subst|
+            respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies kr_all(
+            (sg.row)(x),
+            apply_rw(sg, rw_of(*other)),
+        ) by {
+            lemma_unify_rvar(
+                sg,
+                &s0,
+                rw_of(*ra),
+                rw_of(*rb),
+                rx,
+                ro,
+                x,
+                rw_of(*other),
+                var_first,
+            );
+        }
+    }
+    if !out.within_row_budget(s, other) {
+        let ghost s_full = *s;
+        pass_lacks(s, &x, &lack);
+        proof {
+            if lacks_kept(&s0) {
+                assert(s_full == s0);
+                if lack is Tail {
+                    lemma_kept_nobind(&s0, &*s);
+                }
+            }
+        }
+        out.too_complex(s);
+        proof {
+            if let Lack::Tail(u) = lack {
+                assert forall|sg: Subst|
+                    respects(sg, &s_full) && unifies_rw(
+                        sg,
+                        rw_of(*ra),
+                        rw_of(*rb),
+                    ) implies #[trigger] respects(sg, s) by {
+                    lemma_inherit_respects(sg, &s_full, s, x, u, rw_of(*other));
+                }
+                assert forall|sg: Subst|
+                    respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies exists|
+                    sg2: Subst,
+                | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
+                    assert(s_full == s0);
+                    assert(respects(sg, &*s));
+                }
+            } else {
+                assert forall|sg: Subst|
+                    respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies exists|
+                    sg2: Subst,
+                | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
+                    assert(*s == s0);
+                }
+            }
+        }
+        return Run { clean: false, plain: true, refuted: false, unclaimed: false };
+    }
+    let mut work = OCCURS_WORK;
+    if occurs_row_plain(s, x, true, other, OCCURS_DEPTH, &mut work) {
+        out.escape_row(s, ra, rb, variant);
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+    }
+    let pushable = match kxo {
+        Some(k) => check_row(s, k, u32::MAX, other, OCCURS_DEPTH),
+        None => true,
+    };
+    if !pushable {
+        out.escape_row(s, ra, rb, variant);
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+    }
+    proof {
+        assert(*s == s0);
+    }
+    if matches!(lack, Lack::Tail(u) if u == x) {
+        out.escape_row(s, ra, rb, variant);
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+    }
+    let bound_row = Rc::new(copy_row(other));
+    out.row_binding(x);
+    s.bind_row(x, bound_row);
+    let ghost s_b = *s;
+    pass_lacks(s, &x, &lack);
+    let ghost s_f = *s;
+    proof {
+        let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
+        let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
+        s_b.lemma_typ_at_follows_subst(&s0);
+        assert forall|v: u32| #[trigger] bound(&s_b, v) == bound(&s0, v) by {}
+        assert forall|v: u32| #![trigger rbound(&s_b, v)] rbound(&s0, v) is Some implies rbound(
+            &s_b,
+            v,
+        ) == rbound(&s0, v) by {
+            assert(v != x);
+        }
+        assert forall|v: u32| v != x implies #[trigger] rbound(&s_b, v) == rbound(&s0, v) by {}
+        assert(rrebinds(&s0, &s_b, x));
+        lemma_rrebinds_grows(&s0, &s_b, x);
+        assert(extends(&s0, &s_b));
+        lemma_bind_row_sound(&s0, &s_b, rx, ro, x, rw_of(*other));
+        lemma_lacks_same_grow(&s0, &s_b);
+        assert forall|v: u32| #![trigger rbound(&s_b, v)]
+            rbound(&s0, v) is None && rbound(&s_b, v) is Some && kxo is None implies s0.row_sort_at(
+            v,
+            u32::MAX,
+        ) == Sort::Any by {
+            assert(v == x);
+        }
+        assert forall|v: u32| #![trigger bound(&s_b, v)]
+            bound(&s0, v) is None && bound(&s_b, v) is Some implies s0.sort_at(
+            v,
+            u32::MAX,
+        ) == Sort::Any by {}
+        if kxo is None {
+            lemma_good_of_plain(&s0, &s_b);
+            lemma_good_trans(&s0, &s_b, s);
+        }
+        if fin(&s0) {
+            assert(occ_free_rw(&s0, Tgt::Row(x), rw_of(*other)));
+            lemma_fin_bind(&s0, &s_b, Tgt::Row(x), Typ::Unit, rw_of(*other));
+        }
+        assert(extends(&s_b, s));
+        assert forall|n: nat| #[trigger] eqv_rw(s, rw_of(*ra), rw_of(*rb), n) by {
+            if !var_first {
+                lemma_eqv_rw_sym(&s_b, rx, ro, n);
+            }
+            lemma_eqv_rw_ext(&s_b, s, rw_of(*ra), rw_of(*rb), n);
+        }
+        lemma_gives_rw_of_all(s, out.assumed(), rw_of(*ra), rw_of(*rb));
+        assert forall|sg: Subst|
+            respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies #[trigger] respects(
+            sg,
+            s,
+        ) by {
+            lemma_unify_rvar(
+                sg,
+                &s0,
+                rw_of(*ra),
+                rw_of(*rb),
+                rx,
+                ro,
+                x,
+                rw_of(*other),
+                var_first,
+            );
+            assert forall|v: u32, u: Typ| #![trigger bound(&s_b, v), apply(sg, u)]
+                bound(&s_b, v) == Some(u) implies kall((sg.ty)(v), apply(sg, u)) by {
+                assert(bound(&s0, v) == Some(u));
+            }
+            assert forall|v: u32, u: Rw| #![trigger rbound(&s_b, v), apply_rw(sg, u)]
+                rbound(&s_b, v) == Some(u) implies kr_all((sg.row)(v), apply_rw(sg, u)) by {
+                if v != x {
+                    assert(rbound(&s0, v) == Some(u));
+                }
+            }
+            s0.lemma_lacks_at_follows_lacks(&s_b);
+            lemma_sorted_by_kinds(sg, &s0, &s_b);
+            lemma_respects_rwf(sg, &s0, &s_b);
+            assert forall|v: u32, l: Seq<char>| #![trigger s_b.lacks_at(v, u32::MAX, l)]
+                s_b.lacks_at(v, u32::MAX, l) implies rl(&s_b, (sg.row)(v), l) by {
+                lemma_rl_mono(&s0, &s_b, (sg.row)(v), l);
+            }
+            assert(respects(sg, &s_b));
+            if let Lack::Tail(u) = lack {
+                lemma_tail_goal_ext(&s0, &s_b, rw_of(*other), u);
+                lemma_inherit_respects(sg, &s_b, s, x, u, rw_of(*other));
+            } else {
+                assert(*s == s_b);
+            }
+        }
+        assert forall|sg: Subst|
+            respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies exists|
+            sg2: Subst,
+        | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
+            assert(respects(sg, &*s));
+        }
+    }
+    proof {
+        assert(rbound(&s_f, x) == Some(rw_of(*other)));
+        s0.lemma_lacks_at_follows_lacks(&s_b);
+        if lacks_kept(&s0) {
+            assert forall|l: Seq<char>| #[trigger] s_f.lacks_at(x, u32::MAX, l) implies rl_ex(
+                &s_f,
+                rbound(&s_f, x)->Some_0,
+                l,
+            ) by {
+                assert(s0.lacks_at(x, u32::MAX, l));
+                assert(extends(&s0, &s_f));
+                assert(lacks_grow(&s0, &s_f));
+                if let Lack::Tail(u) = lack {
+                    assert(s_f.lacks_at(u, u32::MAX, l));
+                    assert(rbound(&s_f, u) is None);
+                }
+                assert(rl_ex(&s_f, rw_of(*other), l));
+            }
+            lemma_kept_bind(&s0, &s_f, x);
+        }
+    }
+    if let Some(k) = kxo {
+        let ghost s_pl = *s;
+        proof {
+            assert(s_pl.row_kinds == s0.row_kinds);
+            s0.lemma_row_sorts_follow_row_kinds(&s_pl, x, u32::MAX);
+            assert(rbound(&s_pl, x) == Some(rw_of(*other)));
+        }
+        if !push_bound_row(s, k, x, other) {
+            proof {
+                lemma_same_tables(&s_pl, &*s);
+                if lacks_kept(&s_pl) {
+                    lemma_kept_same_rows(&s_pl, &*s);
+                }
+            }
+            out.escape_row(s, ra, rb, variant);
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false };
+        }
+        proof {
+            let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
+            let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
+            lemma_good_rowbind(&s0, &s_pl, &*s, x, rw_of(*other));
+            assert(extends(&s_pl, &*s));
+            assert forall|n: nat| #[trigger] eqv_rw(&*s, rw_of(*ra), rw_of(*rb), n) by {
+                lemma_eqv_rw_ext(&s_pl, &*s, rw_of(*ra), rw_of(*rb), n);
+            }
+            lemma_gives_rw_of_all(&*s, out.assumed(), rw_of(*ra), rw_of(*rb));
+            assert forall|sg: Subst|
+                respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies exists|
+                sg2: Subst,
+            | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
+                assert(respects(sg, &s_pl));
+                assert(respects(sg, &*s));
+            }
+            if lacks_kept(&s_f) {
+                lemma_kept_same_rows(&s_f, &*s);
+            }
+        }
+    }
+    proof {
+        let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
+        let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
+        assert(s.row_subst == s_f.row_subst);
+        s_f.lemma_row_at_follows_row_subst(&*s);
+        assert(extends(&s_f, &*s));
+        lemma_extends_trans(&s0, &s_f, &*s);
+        if rres(&s0, ro) == Some(Rw::Empty) {
+            assert(rw_of(*other) == Rw::Empty);
+            assert(rbound(&*s, x) == Some(Rw::Empty));
+            reveal_with_fuel(closed_rd, 2);
+            assert(closed_rd(&*s, Rw::Var(x), 1));
+            lemma_closed_of_rres(&s0, &*s, rx, Rw::Var(x), 1);
+            lemma_closed_of_rres(&s0, &*s, ro, Rw::Empty, 0);
+        }
+        if xf_in(&s0, xa, xb) {
+            s.lemma_typ_at_follows_subst(&s_f);
+            assert forall|v: u32| #[trigger] bound(&*s, v) == bound(&s_b, v) by {}
+            assert forall|v: u32| #[trigger] rbound(&*s, v) == rbound(&s_b, v) by {}
+            assert(bnd_ok(&s0, &*s, Tgt::Row(x), Typ::Unit, rw_of(*other)));
+            assert(lacks_grow(&s0, &*s));
+            assert forall|sg: Subst|
+                #![trigger respects(sg, &s0)]
+                respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies respects(
+                sg,
+                &*s,
+            ) by {
+                assert(respects(sg, &s_f));
+            }
+            assert forall|l: Seq<char>| #[trigger] s0.lacks_at(x, u32::MAX, l) implies rl_ex(
+                &*s,
+                rw_of(*other),
+                l,
+            ) by {
+                if let Lack::Tail(u) = lack {
+                    assert(s_f.lacks_at(u, u32::MAX, l));
+                    assert(s.lacks_at(u, u32::MAX, l));
+                    assert(rbound(&*s, u) == rbound(&s0, u));
+                }
+            }
+            lemma_mg_bind_row_arm(
+                &s0,
+                &*s,
+                rw_of(*ra),
+                rw_of(*rb),
+                rx,
+                ro,
+                x,
+                rw_of(*other),
+                var_first,
+            );
+        }
+    }
+    Run { clean: true, plain: true, refuted: false, unclaimed: false }
 }
 
 /// `unify_rows` on two extensions whose labels differ: `surface` finds the first's label in the
@@ -9554,6 +9688,25 @@ fn unify_ext_swap<O: Outside>(
                 lemma_typ_below_mono(typ_of(*fa), s0.limit(), ss.limit());
                 lemma_typ_below_mono(typ_of(*ma), s0.limit(), ss.limit());
                 lemma_rw_below_mono(rw_of(*na), s0.limit(), ss.limit());
+                if xf_in(&s0, xa, xb) {
+                    lemma_mg_mid_grow(
+                        &s0,
+                        &ss,
+                        rw_of(*ra),
+                        rw_of(*rb),
+                        l1@,
+                        typ_of(*fa),
+                        typ_of(*ma),
+                        rw_of(*na),
+                        rw_of(*b_ref),
+                    );
+                    lemma_xf_part_self(&s0, xa, xb);
+                    lemma_mg_part_sub(&s0, &ss, xa, xb, xa, xb);
+                    lemma_rres_ext(&s0, &ss, rw_of(*ra), rw_of(*a_ref));
+                    lemma_rres_ext(&s0, &ss, rw_of(*rb), rw_of(*b_ref));
+                    lemma_rres_of_stuck(&ss, rw_of(*a_ref));
+                    lemma_rres_of_stuck(&ss, rw_of(*b_ref));
+                }
             }
             let first = out.entry_start();
             let e = unify_flag(s, out, l1.as_str(), ma, &mb);
@@ -9574,7 +9727,7 @@ fn unify_ext_swap<O: Outside>(
                 }
                 if e.clean && xf_in(&s0, xa, xb) {
                     lemma_xf_rows_flag(
-                        &s0,
+                        &ss,
                         &s1,
                         rw_of(*ra),
                         rw_of(*rb),
@@ -9598,7 +9751,7 @@ fn unify_ext_swap<O: Outside>(
                 lemma_rw_below_mono(rw_of(b_rest), ss.limit(), s2.limit());
                 if e.clean && c.plain && c.clean && xf_in(&s0, xa, xb) {
                     lemma_xf_rows_field(
-                        &s0,
+                        &ss,
                         &s1,
                         &s2,
                         xa,
@@ -9613,9 +9766,9 @@ fn unify_ext_swap<O: Outside>(
             let d = unify_rows(s, out, na, &b_rest, variant, fuel, spine - 1);
             proof {
                 if e.clean && c.plain && c.clean && d.plain && d.clean && xf_in(&s0, xa, xb) {
-                    lemma_extends_trans(&s0, &s1, &s2);
+                    lemma_extends_trans(&ss, &s1, &s2);
                     lemma_xf_rows_rest(
-                        &s0,
+                        &ss,
                         &s2,
                         s,
                         xa,
@@ -9623,6 +9776,8 @@ fn unify_ext_swap<O: Outside>(
                         Typ::Record(rw_of(*na)),
                         Typ::Record(rw_of(b_rest)),
                     );
+                    lemma_extends_trans(&ss, &s2, s);
+                    lemma_mg_out_seq(&s0, &ss, s, xa, xb);
                 }
             }
             proof {
@@ -15995,6 +16150,12 @@ pub proof fn lemma_fd_grown(
         ),
     ensures
         fd_carries(s0, s, fs, fs.remove(first).insert((first + 2) as u32), lim),
+        full_rw(s, Rw::Var(w)) == Rw::Ext(
+            l,
+            Box::new(Typ::Var(first)),
+            Box::new(Typ::Var((first + 2) as u32)),
+            Box::new(Rw::Var((first + 1) as u32)),
+        ),
 {
     let rr = Rw::Ext(
         l,
@@ -16395,8 +16556,9 @@ pub open spec fn mg_arm(s: &Store, a: Typ, b: Typ) -> bool {
     ||| xf_in(s, a, b)
 }
 
-/// `t` has no recursive type in it, and every record and variant in it is closed and has only
-/// entries of certain presence (`xf_rw`). A flag is not asked about.
+/// `t` has no recursive type in it, and every record and variant in it has only entries of
+/// certain presence (`xf_rw`), ending in the empty row or a row variable. A flag is not asked
+/// about.
 pub open spec fn xf_t(t: Typ) -> bool
     decreases t, 1nat, 0nat,
 {
@@ -16415,8 +16577,8 @@ pub open spec fn xf_rw(r: Rw) -> bool
 {
     match r {
         Rw::Ext(_, t, _, rest) => xf_t(*t) && xf_rw(*rest),
-        Rw::Empty => true,
-        _ => false,
+        Rw::Maybe(..) => false,
+        _ => true,
     }
 }
 
@@ -16427,11 +16589,15 @@ pub open spec fn xf_in(s: &Store, a: Typ, b: Typ) -> bool {
     &&& xf_t(full(s, b))
 }
 
-/// Every old variable that `s` leaves free reads in `s2` as a type in the class `xf_t`.
+/// Every old variable that `s` leaves free reads in `s2` as a type in the class `xf_t`, and every
+/// old row variable as a row in it.
 pub open spec fn xf_keeps(s: &Store, s2: &Store) -> bool {
-    forall|v: u32|
+    &&& forall|v: u32|
         #![trigger full(s2, Typ::Var(v))]
         v < s.limit() && bound(s, v) is None ==> xf_t(full(s2, Typ::Var(v)))
+    &&& forall|w: u32|
+        #![trigger full_rw(s2, Rw::Var(w))]
+        w < s.limit() && rbound(s, w) is None ==> xf_rw(full_rw(s2, Rw::Var(w)))
 }
 
 /// `mg_pre` without `rows_agree` and `rows_nodup`. The parts of a call do not inherit
@@ -16463,6 +16629,240 @@ pub open spec fn mg_call_xf(s0: &Store, s: &Store, a: Typ, b: Typ) -> bool {
 pub open spec fn mg_out(s0: &Store, s: &Store, a: Typ, b: Typ) -> bool {
     &&& mg_call(s0, s, a, b)
     &&& xf_in(s0, a, b) ==> mg_call_xf(s0, s, a, b) && xf_keeps(s0, s)
+}
+
+/// `sg2` respects `s`, agrees with `sg` below the old limit, and with it carries from `s0`.
+pub open spec fn grow_wit(s0: &Store, s: &Store, fs: Set<u32>, sg: Subst) -> bool {
+    exists|sg2: Subst, fs2: Set<u32>|
+        #![trigger carries(s0, s, fs, fs2, sg, sg2, s0.limit())]
+        {
+            &&& respects(sg2, s)
+            &&& agree(sg, sg2, s0.limit())
+            &&& carries(s0, s, fs, fs2, sg, sg2, s0.limit())
+        }
+}
+
+/// What `surface` hands on from a row in the class `xf_t` in which it finds `l`, growing the row's
+/// variable if it must: the old variables keep the class, and every `sg` that respects `s0` and
+/// has `l` in the row's image has a witness in `s`.
+#[verifier::opaque]
+pub open spec fn grow_out(s0: &Store, s: &Store, row: Rw, l: Seq<char>) -> bool {
+    &&& xf_keeps(s0, s)
+    &&& forall|fs: Set<u32>, sg: Subst|
+        #![trigger grow_wit(s0, s, fs, sg)]
+        respects(sg, s0) && rfind_t(apply_rw(sg, row), l) is Some ==> grow_wit(s0, s, fs, sg)
+}
+
+/// `surface` past an entry of another label: what it hands on from the rest it hands on from the
+/// row, since a row whose image has `l` has a rest whose image has it.
+proof fn lemma_grow_out_past(
+    s0: &Store,
+    s: &Store,
+    row: Rw,
+    l2: Seq<char>,
+    f: Typ,
+    m: Typ,
+    rr: Rw,
+    l: Seq<char>,
+)
+    requires
+        rres(s0, row) == Some(Rw::Ext(l2, Box::new(f), Box::new(m), Box::new(rr))),
+        l2 != l,
+        grow_out(s0, s, rr, l),
+    ensures
+        grow_out(s0, s, row, l),
+{
+    reveal(grow_out);
+    let cur = Rw::Ext(l2, Box::new(f), Box::new(m), Box::new(rr));
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger grow_wit(s0, s, fs, sg)]
+        respects(sg, s0) && rfind_t(apply_rw(sg, row), l) is Some implies grow_wit(
+        s0,
+        s,
+        fs,
+        sg,
+    ) by {
+        lemma_apply_rres(sg, s0, row, cur);
+        lemma_rfind_some_kr(apply_rw(sg, row), apply_rw(sg, cur), l);
+        assert(rfind_t(apply_rw(sg, rr), l) is Some);
+    }
+}
+
+/// `surface`'s growth of the unkinded row variable `v`, which the row resolves to, by an entry of
+/// `l` on the fresh ids `first`, `first + 1` and `first + 2`. The witness gives the fresh field, flag
+/// and rest what the image of `v` has at `l`; the fresh flag variable joins the flag variables.
+proof fn lemma_grow_out_grown(s0: &Store, s: &Store, row: Rw, v: u32, first: u32, l: Seq<char>)
+    requires
+        s0.wf(),
+        fin(s0),
+        fin(s),
+        first as int == s0.limit(),
+        first + 3 < u32::MAX,
+        v < s0.limit(),
+        rres(s0, row) == Some(Rw::Var(v)),
+        !s0.lacks_at(v, u32::MAX, l),
+        forall|w: u32| #[trigger] bound(s, w) == bound(s0, w),
+        forall|w: u32| w != v ==> #[trigger] rbound(s, w) == rbound(s0, w),
+        bnd_ok(
+            s0,
+            s,
+            Tgt::Row(v),
+            Typ::Unit,
+            Rw::Ext(
+                l,
+                Box::new(Typ::Var(first)),
+                Box::new(Typ::Var((first + 2) as u32)),
+                Box::new(Rw::Var((first + 1) as u32)),
+            ),
+        ),
+        forall|w: u32, l2: Seq<char>|
+            #[trigger] s.lacks_at(w, u32::MAX, l2) == (s0.lacks_at(w, u32::MAX, l2) || (w == first
+                + 1 && (s0.lacks_at(v, u32::MAX, l2) || l2 == l))),
+        s.kinds == s0.kinds,
+        s.row_kinds == s0.row_kinds,
+    ensures
+        grow_out(s0, s, row, l),
+{
+    reveal(grow_out);
+    let lim = s0.limit();
+    let g = Rw::Ext(
+        l,
+        Box::new(Typ::Var(first)),
+        Box::new(Typ::Var((first + 2) as u32)),
+        Box::new(Rw::Var((first + 1) as u32)),
+    );
+    s0.lemma_unbound_above(first);
+    s0.lemma_unbound_above((first + 1) as u32);
+    s0.lemma_unbound_above((first + 2) as u32);
+    lemma_fd_grown(s0, s, Set::empty(), lim, v, first, l);
+    assert(full_rw(s, Rw::Var(v)) == g);
+    assert forall|x: u32|
+        #![trigger full(s, Typ::Var(x))]
+        x < lim && bound(s0, x) is None implies full(s, Typ::Var(x)) == Typ::Var(x) by {
+        lemma_full_leaf(s, Typ::Var(x));
+    }
+    assert forall|w: u32|
+        #![trigger full_rw(s, Rw::Var(w))]
+        w < lim && rbound(s0, w) is None && w != v implies full_rw(s, Rw::Var(w)) == Rw::Var(w) by {
+        lemma_full_rw_leaf(s, Rw::Var(w));
+    }
+    assert(xf_rw(g)) by {
+        reveal_with_fuel(xf_rw, 2);
+    }
+    assert(xf_keeps(s0, s));
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger grow_wit(s0, s, fs, sg)]
+        respects(sg, s0) && rfind_t(apply_rw(sg, row), l) is Some implies grow_wit(
+        s0,
+        s,
+        fs,
+        sg,
+    ) by {
+        lemma_apply_rres(sg, s0, row, Rw::Var(v));
+        lemma_rfind_some_kr(apply_rw(sg, row), (sg.row)(v), l);
+        let (ft, fm, fr) = rfind_t((sg.row)(v), l)->Some_0;
+        let sg2 = Sub {
+            ty: |w: u32|
+                if w == first {
+                    ft
+                } else if w == first + 2 {
+                    fm
+                } else {
+                    (sg.ty)(w)
+                },
+            row: |w: u32|
+                if w == first + 1 {
+                    fr
+                } else {
+                    (sg.row)(w)
+                },
+            tsort: sg.tsort,
+            rsort: sg.rsort,
+        };
+        assert forall|w: u32|
+            #[trigger] sub_ty(sg2, w) == if w == first {
+                ft
+            } else if w == first + 2 {
+                fm
+            } else {
+                sub_ty(sg, w)
+            } by {}
+        assert forall|w: u32|
+            #[trigger] sub_row(sg2, w) == if w == first + 1 {
+                fr
+            } else {
+                sub_row(sg, w)
+            } by {}
+        assert(rbound(s, v) == Some(g));
+        lemma_grow_respects(sg, sg2, s0, s, v, first, l, ft, fm, fr);
+        assert(agree(sg, sg2, lim));
+        let fs2 = fs.remove(first).insert((first + 2) as u32);
+        lemma_fd_grown(s0, s, fs, lim, v, first, l);
+        assert forall|x: u32|
+            #![trigger full(s, Typ::Var(x))]
+            x < lim && bound(s0, x) is None implies {
+            &&& kall((sg.ty)(x), apply(sg2, full(s, Typ::Var(x))))
+            &&& ps_a(sg2, full(s, Typ::Var(x)))
+            &&& ld_t(s, sg2, full(s, Typ::Var(x)))
+            &&& af_t(sg2, full(s, Typ::Var(x)))
+        } by {
+            assert(sub_ty(sg2, x) == sub_ty(sg, x));
+            lemma_kall_refl((sg.ty)(x));
+        }
+        assert forall|w: u32|
+            #![trigger full_rw(s, Rw::Var(w))]
+            w < lim && rbound(s0, w) is None implies {
+            &&& kr_all((sg.row)(w), apply_rw(sg2, full_rw(s, Rw::Var(w))))
+            &&& psr_a(sg2, full_rw(s, Rw::Var(w)))
+            &&& ldr_d(s, sg2, full_rw(s, Rw::Var(w)))
+            &&& afr_t(sg2, full_rw(s, Rw::Var(w)))
+        } by {
+            assert(sub_row(sg2, w) == sub_row(sg, w));
+            if w == v {
+                assert(kr_all((sg2.row)(v), apply_rw(sg2, g)));
+                reveal_with_fuel(psr_a, 2);
+                reveal_with_fuel(ldr_d, 2);
+                reveal_with_fuel(afr_t, 2);
+            } else {
+                lemma_kr_all_refl((sg.row)(w));
+            }
+        }
+        assert forall|w: u32, l2: Seq<char>|
+            #![trigger s0.lacks_at(w, u32::MAX, l2)]
+            w < lim && rbound(s0, w) is None && s0.lacks_at(w, u32::MAX, l2) implies rl_d(
+            s,
+            full_rw(s, Rw::Var(w)),
+            l2,
+        ) by {
+            assert(s.lacks_at(w, u32::MAX, l2));
+            if w == v {
+                assert(l2 != l);
+                assert(s.lacks_at((first + 1) as u32, u32::MAX, l2));
+                reveal_with_fuel(rl_d, 2);
+            }
+        }
+        assert(carries(s0, s, fs, fs2, sg, sg2, lim));
+    }
+}
+
+/// A `surface` that leaves the store as it was.
+proof fn lemma_grow_out_refl(s0: &Store, row: Rw, l: Seq<char>)
+    ensures
+        grow_out(s0, s0, row, l),
+{
+    reveal(grow_out);
+    lemma_xf_keeps_refl(s0);
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger grow_wit(s0, s0, fs, sg)]
+        respects(sg, s0) && rfind_t(apply_rw(sg, row), l) is Some implies grow_wit(
+        s0,
+        s0,
+        fs,
+        sg,
+    ) by {
+        lemma_carries_refl(s0, fs, sg, s0.limit());
+        lemma_agree_refl(sg, s0.limit());
+    }
 }
 
 /// The function or record arm part way through: under every `fs` and `sg` that `mg_pre_xf` admits
@@ -16534,6 +16934,11 @@ proof fn lemma_xf_keeps_refl(s0: &Store)
         #![trigger full(s0, Typ::Var(v))]
         v < s0.limit() && bound(s0, v) is None implies xf_t(full(s0, Typ::Var(v))) by {
         lemma_full_leaf(s0, Typ::Var(v));
+    }
+    assert forall|w: u32|
+        #![trigger full_rw(s0, Rw::Var(w))]
+        w < s0.limit() && rbound(s0, w) is None implies xf_rw(full_rw(s0, Rw::Var(w))) by {
+        lemma_full_rw_leaf(s0, Rw::Var(w));
     }
 }
 
@@ -16664,6 +17069,7 @@ proof fn lemma_xf_carry_rw(s: &Store, s2: &Store, r: Rw)
             lemma_xf_carry(s, s2, *t);
             lemma_xf_carry_rw(s, s2, *rest);
         },
+        Rw::Var(w) => {},
         _ => {
             lemma_full_rw_leaf(s2, r);
         },
@@ -16756,6 +17162,13 @@ proof fn lemma_xf_keeps_bind(s0: &Store, s: &Store, x: u32, tt: Typ)
             assert(bound(s, v) == bound(s0, v));
             lemma_full_leaf(s, Typ::Var(v));
         }
+    }
+    assert forall|w: u32|
+        #![trigger full_rw(s, Rw::Var(w))]
+        w < s0.limit() && rbound(s0, w) is None implies xf_rw(full_rw(s, Rw::Var(w))) by {
+        assert(leaf_free_rw(Rw::Var(w), Tgt::Ty(x)));
+        assert(rbound(s, w) == rbound(s0, w));
+        lemma_full_rw_leaf(s, Rw::Var(w));
     }
 }
 
@@ -16875,16 +17288,7 @@ proof fn lemma_mg_func_step(
     lemma_func_parts(p, lim0);
     lemma_func_parts(q, lim0);
     let (xt, yt) = (args_of(p, n), args_of(q, n));
-    lemma_full_vars_below(s0, s1, lim0, lim1);
-    assert forall|w: u32|
-        #![trigger full(s2, Typ::Var(w))]
-        w < lim0 && bound(s0, w) is None implies xf_t(full(s2, Typ::Var(w))) by {
-        let x = Typ::Var(w);
-        assert(xf_t(full(s1, x)));
-        lemma_full_free(s1, x);
-        lemma_full_full(s1, s2, x);
-        lemma_xf_carry(s1, s2, full(s1, x));
-    }
+    lemma_xf_keeps_trans(s0, s1, s2);
     reveal(mg_mid);
     assert forall|fs: Set<u32>, sg: Subst|
         #![trigger mg_pre_xf(s0, fs, sg, tp, tq)]
@@ -17013,6 +17417,14 @@ proof fn lemma_xf_keeps_trans(s0: &Store, s1: &Store, s2: &Store)
         lemma_full_free(s1, x);
         lemma_full_full(s1, s2, x);
         lemma_xf_carry(s1, s2, full(s1, x));
+    }
+    assert forall|w: u32|
+        #![trigger full_rw(s2, Rw::Var(w))]
+        w < s0.limit() && rbound(s0, w) is None implies xf_rw(full_rw(s2, Rw::Var(w))) by {
+        let x = Rw::Var(w);
+        assert(xf_rw(full_rw(s1, x)));
+        lemma_full_rw_full(s1, s2, x);
+        lemma_xf_carry_rw(s1, s2, full_rw(s1, x));
     }
 }
 
@@ -17382,14 +17794,14 @@ proof fn lemma_xf_rest(s: &Store, r: Rw)
 }
 
 /// A record in the class `xf_t`, read through a finite store, has a row that resolves to an entry
-/// of certain presence or to the empty row, and that head is in the class too.
+/// of certain presence, the empty row or a row variable, and that head is in the class too.
 proof fn lemma_xf_rows_head(s: &Store, r: Rw, h: Rw)
     requires
         fin(s),
         xf_t(full(s, Typ::Record(r))),
         rres(s, r) == Some(h),
     ensures
-        h is Ext || h is Empty,
+        !(h is Maybe),
         xf_t(full(s, Typ::Record(h))),
 {
     let t = Typ::Record(r);
@@ -17401,10 +17813,8 @@ proof fn lemma_xf_rows_head(s: &Store, r: Rw, h: Rw)
     lemma_full_rw_is(s, r, u0, n);
     assert(reads_rw(s, r, u0, n));
     assert(xf_rw(u0));
-    match h {
-        Rw::Var(_) => assert(u0 == h),
-        Rw::Maybe(..) => assert(u0 is Maybe),
-        _ => {},
+    if h is Maybe {
+        assert(u0 is Maybe);
     }
     lemma_rres_stuck(s, r, h);
     lemma_rres_of_stuck(s, h);
@@ -17688,6 +18098,341 @@ proof fn lemma_xf_rows_field(
     lemma_mg_part_step(s0, s1, s2, ta, tb, fa, fb);
     lemma_extends_trans(s0, s1, s2);
     lemma_mg_part_sub(s0, s2, ta, tb, na, nb);
+}
+
+/// A bind of the row variable `w` to `rr`: `w` now reads as `rr` read before, and so does `rr`, since
+/// the occurs check keeps `w` out of that reading.
+proof fn lemma_full_rw_bind(s0: &Store, s: &Store, w: u32, rr: Rw)
+    requires
+        fin(s0),
+        fin(s),
+        bnd_ok(s0, s, Tgt::Row(w), Typ::Unit, rr),
+    ensures
+        full_rw(s, Rw::Var(w)) == full_rw(s0, rr),
+        full_rw(s, rr) == full_rw(s0, rr),
+{
+    let ur = full_rw(s0, rr);
+    lemma_res_of_stuck(s0, Typ::Record(rr));
+    lemma_row_fin(s0, Typ::Record(rr));
+    let n = choose|n: nat| reads_rw(s0, rr, ur, n);
+    assert(leaf_free_rw(ur, Tgt::Row(w)));
+    lemma_reads_rw_bind(s0, s, Tgt::Row(w), rr, ur, n);
+    lemma_full_rw_is(s, rr, ur, n);
+    lemma_rres_step(s, w, rr);
+    assert(reads_rw(s, Rw::Var(w), ur, n));
+    lemma_full_rw_is(s, Rw::Var(w), ur, n);
+}
+
+/// A row that lacks `l` through the bindings, read in the class `xf_t`, lacks it as `rl_d` reads
+/// its reading.
+proof fn lemma_rl_full(s: &Store, r: Rw, l: Seq<char>, n: nat)
+    requires
+        fin(s),
+        rl_rd(s, r, l, n),
+        xf_rw(full_rw(s, r)),
+    ensures
+        rl_d(s, full_rw(s, r), l),
+    decreases n, r,
+{
+    lemma_res_of_stuck(s, Typ::Record(r));
+    lemma_row_fin(s, Typ::Record(r));
+    match r {
+        Rw::Var(w) => {
+            match rbound(s, w) {
+                Some(b) => {
+                    lemma_rres_step(s, w, b);
+                    lemma_res_of_stuck(s, Typ::Record(b));
+                    lemma_row_fin(s, Typ::Record(b));
+                    lemma_full_rw_res_eq(s, r, b);
+                    lemma_rl_full(s, b, l, (n - 1) as nat);
+                },
+                None => lemma_full_rw_leaf(s, r),
+            }
+        },
+        Rw::Ext(l2, t, m, rest) => {
+            lemma_rres_of_stuck(s, r);
+            lemma_full_rw_ext(s, r, l2, *t, *m, *rest);
+            lemma_rl_full(s, *rest, l, n);
+        },
+        Rw::Maybe(l2, p, t, m, rest) => {
+            lemma_rres_of_stuck(s, r);
+            lemma_full_rw_maybe(s, r, l2, *p, *t, *m, *rest);
+        },
+        Rw::Empty => lemma_full_rw_leaf(s, r),
+    }
+}
+
+/// What a bind of the row variable `x` to `rr` carries, with the substitution unchanged: `x` now
+/// reads as what `rr` read as, so its premises are those of `rr`, and it lacks what it lacked as
+/// `rr` does in `s`; every other old variable is still free.
+pub proof fn lemma_carries_bind_row(
+    s0: &Store,
+    s: &Store,
+    fs: Set<u32>,
+    sg: Subst,
+    lim: int,
+    x: u32,
+    rr: Rw,
+)
+    requires
+        fin(s0),
+        fin(s),
+        bnd_ok(s0, s, Tgt::Row(x), Typ::Unit, rr),
+        lacks_grow(s0, s),
+        respects(sg, s0),
+        kr_all((sg.row)(x), apply_rw(sg, rr)),
+        prem_rw(s0, sg, rr),
+        fd_rw(fs, full_rw(s0, rr)),
+        forall|l: Seq<char>|
+            #![trigger s0.lacks_at(x, u32::MAX, l)]
+            s0.lacks_at(x, u32::MAX, l) ==> rl_d(s, full_rw(s0, rr), l),
+    ensures
+        carries(s0, s, fs, fs, sg, sg, lim),
+{
+    lemma_fd_bind_row(s0, s, fs, fs, lim, x, rr);
+    let ur = full_rw(s0, rr);
+    let t = Typ::Record(rr);
+    lemma_res_of_stuck(s0, t);
+    lemma_full_record(s0, t, rr);
+    lemma_fd_flags_leaf(fs, Typ::Record(ur));
+    lemma_apply_full(sg, s0, t);
+    lemma_kall_rows(apply_rw(sg, rr), apply_rw(sg, ur));
+    lemma_kr_all_trans((sg.row)(x), apply_rw(sg, rr), apply_rw(sg, ur));
+    lemma_ldr_mono(s0, s, sg, ur);
+    assert forall|v: u32|
+        #![trigger full(s, Typ::Var(v))]
+        v < lim && bound(s0, v) is None implies {
+        &&& kall((sg.ty)(v), apply(sg, full(s, Typ::Var(v))))
+        &&& ps_a(sg, full(s, Typ::Var(v)))
+        &&& ld_t(s, sg, full(s, Typ::Var(v)))
+        &&& af_t(sg, full(s, Typ::Var(v)))
+    } by {
+        assert(leaf_free(Typ::Var(v), Tgt::Row(x)));
+        assert(bound(s, v) == bound(s0, v));
+        lemma_full_leaf(s, Typ::Var(v));
+        lemma_kall_refl((sg.ty)(v));
+    }
+    assert forall|w: u32|
+        #![trigger full_rw(s, Rw::Var(w))]
+        w < lim && rbound(s0, w) is None implies {
+        &&& kr_all((sg.row)(w), apply_rw(sg, full_rw(s, Rw::Var(w))))
+        &&& psr_a(sg, full_rw(s, Rw::Var(w)))
+        &&& ldr_d(s, sg, full_rw(s, Rw::Var(w)))
+        &&& afr_t(sg, full_rw(s, Rw::Var(w)))
+    } by {
+        if w != x {
+            assert(leaf_free_rw(Rw::Var(w), Tgt::Row(x)));
+            assert(rbound(s, w) == rbound(s0, w));
+            lemma_full_rw_leaf(s, Rw::Var(w));
+            lemma_kr_all_refl((sg.row)(w));
+        }
+    }
+    assert forall|w: u32, l: Seq<char>|
+        #![trigger s0.lacks_at(w, u32::MAX, l)]
+        w < lim && rbound(s0, w) is None && s0.lacks_at(w, u32::MAX, l) implies rl_d(
+        s,
+        full_rw(s, Rw::Var(w)),
+        l,
+    ) by {
+        if w != x {
+            assert(leaf_free_rw(Rw::Var(w), Tgt::Row(x)));
+            assert(rbound(s, w) == rbound(s0, w));
+            lemma_full_rw_leaf(s, Rw::Var(w));
+            assert(s.lacks_at(w, u32::MAX, l));
+        }
+    }
+}
+
+/// Step 2 in `unify_row_var`'s bind of `x` to the row `h` the other side resolves to, for inputs in
+/// the class `xf_t`: the re-choice is empty and `sg` is its own witness.
+proof fn lemma_mg_bind_row_arm(
+    s0: &Store,
+    s: &Store,
+    ra: Rw,
+    rb: Rw,
+    rx: Rw,
+    ro: Rw,
+    x: u32,
+    h: Rw,
+    var_first: bool,
+)
+    requires
+        var_first ==> rx == ra && ro == rb,
+        !var_first ==> rx == rb && ro == ra,
+        rres(s0, rx) == Some(Rw::Var(x)),
+        rres(s0, ro) == Some(h),
+        bnd_ok(s0, s, Tgt::Row(x), Typ::Unit, h),
+        lacks_grow(s0, s),
+        fin(s0) ==> fin(s),
+        xf_in(s0, Typ::Record(ra), Typ::Record(rb)),
+        forall|sg: Subst|
+            #![trigger respects(sg, s0)]
+            respects(sg, s0) && unifies_rw(sg, ra, rb) ==> respects(sg, s),
+        forall|l: Seq<char>|
+            #![trigger s0.lacks_at(x, u32::MAX, l)]
+            s0.lacks_at(x, u32::MAX, l) ==> rl_ex(s, h, l),
+    ensures
+        mg_out(s0, s, Typ::Record(ra), Typ::Record(rb)),
+{
+    let (ta, tb) = (Typ::Record(ra), Typ::Record(rb));
+    let to = Typ::Record(ro);
+    lemma_rres_stuck(s0, ro, h);
+    lemma_rres_of_stuck(s0, h);
+    lemma_res_of_stuck(s0, to);
+    lemma_row_fin(s0, to);
+    lemma_res_of_stuck(s0, Typ::Record(h));
+    lemma_row_fin(s0, Typ::Record(h));
+    lemma_full_rw_res_eq(s0, ro, h);
+    lemma_full_record(s0, to, ro);
+    let uh = full_rw(s0, h);
+    assert(xf_t(full(s0, to)));
+    assert(xf_rw(uh));
+    lemma_full_rw_bind(s0, s, x, h);
+    assert forall|l: Seq<char>|
+        #![trigger s0.lacks_at(x, u32::MAX, l)]
+        s0.lacks_at(x, u32::MAX, l) implies rl_d(s, uh, l) by {
+        let n = choose|n: nat| rl_rd(s, h, l, n);
+        lemma_rl_full(s, h, l, n);
+    }
+    assert(xf_keeps(s0, s)) by {
+        assert forall|v: u32|
+            #![trigger full(s, Typ::Var(v))]
+            v < s0.limit() && bound(s0, v) is None implies xf_t(full(s, Typ::Var(v))) by {
+            assert(leaf_free(Typ::Var(v), Tgt::Row(x)));
+            assert(bound(s, v) == bound(s0, v));
+            lemma_full_leaf(s, Typ::Var(v));
+        }
+        assert forall|w: u32|
+            #![trigger full_rw(s, Rw::Var(w))]
+            w < s0.limit() && rbound(s0, w) is None implies xf_rw(full_rw(s, Rw::Var(w))) by {
+            if w != x {
+                assert(leaf_free_rw(Rw::Var(w), Tgt::Row(x)));
+                assert(rbound(s, w) == rbound(s0, w));
+                lemma_full_rw_leaf(s, Rw::Var(w));
+            }
+        }
+    }
+    reveal(mg_out);
+    reveal(mg_call);
+    reveal(mg_call_xf);
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_xf(s0, fs, sg, ta, tb)]
+        mg_pre_xf(s0, fs, sg, ta, tb) implies mg_step(s0, s, fs, sg, ta, tb) by {
+        reveal(mg_pre_xf);
+        assert(apply(sg, ta) == Typ::Record(apply_rw(sg, ra)));
+        assert(apply(sg, tb) == Typ::Record(apply_rw(sg, rb)));
+        lemma_kall_rows(apply_rw(sg, ra), apply_rw(sg, rb));
+        lemma_unify_rvar(sg, s0, ra, rb, rx, ro, x, h, var_first);
+        assert(respects(sg, s));
+        lemma_prem_one_record(s0, sg, to, ro);
+        assert(prem_one(s0, sg, to));
+        assert(prem_rw(s0, sg, h));
+        assert(fd_t(fs, full(s0, to)));
+        assert(fd_rw(fs, uh));
+        lemma_carries_bind_row(s0, s, fs, sg, s0.limit(), x, h);
+        lemma_agree_refl(sg, s0.limit());
+        lemma_mg_step_empty(s0, s, fs, fs, sg, sg, ta, tb);
+    }
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre(s0, fs, sg, ta, tb)]
+        mg_pre(s0, fs, sg, ta, tb) implies mg_step(s0, s, fs, sg, ta, tb) by {
+        reveal(mg_pre);
+        reveal(mg_pre_xf);
+        assert(mg_pre_xf(s0, fs, sg, ta, tb));
+    }
+}
+
+/// A pair in the class is a part of itself.
+proof fn lemma_xf_part_self(s0: &Store, a: Typ, b: Typ)
+    requires
+        typ_below(a, s0.limit()),
+        typ_below(b, s0.limit()),
+        xf_in(s0, a, b),
+    ensures
+        xf_part(s0, a, b, a, b),
+{
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_xf(s0, fs, sg, a, b)]
+        mg_pre_xf(s0, fs, sg, a, b) implies {
+        &&& unifies(sg, a, b)
+        &&& prem_one(s0, sg, a)
+        &&& prem_one(s0, sg, b)
+        &&& fd_t(fs, full(s0, a))
+        &&& fd_t(fs, full(s0, b))
+    } by {
+        reveal(mg_pre_xf);
+    }
+}
+
+/// The swap arm's `surface` on the second row, from `s0` to `ss`: every `sg` that `mg_pre_xf`
+/// admits for the pair has `l` in the second row's image, since the first row's head has it, so
+/// `surface`'s witness carries the pair part way.
+proof fn lemma_mg_mid_grow(
+    s0: &Store,
+    ss: &Store,
+    ra: Rw,
+    rb: Rw,
+    l: Seq<char>,
+    fa: Typ,
+    ma: Typ,
+    na: Rw,
+    hb: Rw,
+)
+    requires
+        rres(s0, ra) == Some(Rw::Ext(l, Box::new(fa), Box::new(ma), Box::new(na))),
+        rres(s0, rb) == Some(hb),
+        grow_out(s0, ss, hb, l),
+    ensures
+        mg_mid(s0, ss, Typ::Record(ra), Typ::Record(rb)),
+        xf_keeps(s0, ss),
+{
+    let (ta, tb) = (Typ::Record(ra), Typ::Record(rb));
+    let ha = Rw::Ext(l, Box::new(fa), Box::new(ma), Box::new(na));
+    reveal(grow_out);
+    reveal(mg_mid);
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_xf(s0, fs, sg, ta, tb)]
+        mg_pre_xf(s0, fs, sg, ta, tb) implies grow_wit(s0, ss, fs, sg) by {
+        reveal(mg_pre_xf);
+        assert(apply(sg, ta) == Typ::Record(apply_rw(sg, ra)));
+        assert(apply(sg, tb) == Typ::Record(apply_rw(sg, rb)));
+        lemma_kall_rows(apply_rw(sg, ra), apply_rw(sg, rb));
+        lemma_apply_rres(sg, s0, ra, ha);
+        lemma_apply_rres(sg, s0, rb, hb);
+        lemma_kr_all_via(
+            apply_rw(sg, ra),
+            apply_rw(sg, rb),
+            apply_rw(sg, ha),
+            apply_rw(sg, hb),
+        );
+        lemma_kr_all_find(l, apply(sg, fa), apply(sg, ma), apply_rw(sg, na), apply_rw(sg, hb));
+    }
+}
+
+/// A call that runs part way on the pair and then runs on the pair again from where it stopped:
+/// step 2 for the whole.
+proof fn lemma_mg_out_seq(s0: &Store, ss: &Store, s: &Store, a: Typ, b: Typ)
+    requires
+        s0.wf(),
+        ss.wf(),
+        fin(s0),
+        fin(ss),
+        fin(s),
+        extends(s0, ss),
+        extends(ss, s),
+        s0.limit() <= ss.limit(),
+        typ_below(a, s0.limit()),
+        typ_below(b, s0.limit()),
+        xf_in(s0, a, b),
+        mg_mid(s0, ss, a, b),
+        xf_keeps(s0, ss),
+        mg_out(ss, s, a, b),
+    ensures
+        mg_out(s0, s, a, b),
+{
+    lemma_xf_part_self(s0, a, b);
+    lemma_mg_part_step(s0, ss, s, a, b, a, b);
+    lemma_mg_mid_done(s0, s, a, b);
 }
 
 /// The record arm at its end: step 2 for the pair.
