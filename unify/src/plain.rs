@@ -12644,6 +12644,171 @@ fn unify_rec<O: Outside>(
     }
 }
 
+/// Binds `x` to `t`, which carries no kinds a record would need, once `x` is known not to occur
+/// in `t`: `x`'s kinds pass to `t`, or the pair goes to the old code when they cannot.
+#[verifier::rlimit(1000)]
+#[verifier::spinoff_prover]
+fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, t: &Ty) -> (r: Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        typ_below(typ_of(*a), old(s).limit()),
+        typ_below(typ_of(*b), old(s).limit()),
+        typ_below(typ_of(*t), old(s).limit()),
+        x < old(s).limit(),
+        occ_free(&*old(s), Tgt::Ty(x), typ_of(*t)),
+        res(&*old(s), typ_of(*a)) == Some(Typ::Var(x)) && res(&*old(s), typ_of(*b)) == Some(
+            typ_of(*t),
+        ) || res(&*old(s), typ_of(*b)) == Some(Typ::Var(x)) && res(&*old(s), typ_of(*a)) == Some(
+            typ_of(*t),
+        ),
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        r.plain ==> good(&*old(s), &*final(s)),
+        r.plain && r.clean ==> gives(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            typ_of(*a),
+            typ_of(*b),
+        ),
+        r.plain && !r.unclaimed ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> exists|sg2: Subst|
+                #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
+        !r.unclaimed && r.refuted ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
+        fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+{
+    let ghost s0 = *s;
+    let ghost ea = out.assumed();
+    let ghost (ta, tb) = (typ_of(*a), typ_of(*b));
+    let ghost x_first = res(&s0, ta) == Some(Typ::Var(x)) && res(&s0, tb) == Some(typ_of(*t));
+    let ghost (tx, tt) = if x_first { (ta, tb) } else { (tb, ta) };
+    proof {
+        lemma_agree_self();
+    }
+    if !push_kinds(s, x, t) {
+        let blocked = kinds_block(s, &x, t);
+        proof {
+            assert(res(&s0, tx) == Some(Typ::Var(x)));
+            assert(res(&s0, tt) == Some(typ_of(*t)));
+            assert(tx == typ_of(*a) || tx == typ_of(*b));
+            assert(tt == typ_of(*a) || tt == typ_of(*b));
+            assert(*s == s0);
+            if blocked {
+                assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
+                    sg,
+                    typ_of(*a),
+                    typ_of(*b),
+                ) by {
+                    if unifies(sg, typ_of(*a), typ_of(*b)) {
+                        lemma_sort_unify_false(
+                            sg,
+                            &s0,
+                            typ_of(*a),
+                            typ_of(*b),
+                            x,
+                            typ_of(*t),
+                        );
+                    }
+                }
+            }
+        }
+        out.escape(s, a, b);
+        return Run { clean: false, plain: false, refuted: blocked, unclaimed: false };
+    }
+    let ghost ytgt: Option<u32> = ty_var(*t);
+    proof {
+        assert(s.subst == s0.subst);
+        assert(s.row_subst == s0.row_subst);
+        assert(s.lacks == s0.lacks);
+    }
+    let ghost s_k = *s;
+    let bound_ty = Rc::new(copy_ty(t));
+    out.binding(s, x, &bound_ty);
+    s.bind_ty(x, bound_ty);
+    out.note_bound(x);
+    proof {
+        s_k.lemma_typ_at_follows_subst(&s0);
+        s.lemma_row_at_follows_row_subst(&s0);
+        assert forall|v: u32| #![trigger rbound(s, v)] rbound(&s0, v) is Some implies rbound(
+            s,
+            v,
+        ) == rbound(&s0, v) by {}
+        lemma_bind_sound(&s0, s, tx, tt, x, typ_of(*t));
+        if !x_first {
+            lemma_sound_sym(s, tx, tt);
+        }
+        lemma_gives_of_sound(s, ea, typ_of(*a), typ_of(*b));
+        s.lemma_row_at_follows_row_subst(&s0);
+        assert forall|v: u32| #[trigger] rbound(s, v) == rbound(&s0, v) by {}
+        assert(rebinds(&s0, s, x));
+        lemma_rebinds_grows(&s0, s, x);
+        lemma_lacks_same_grow(&s0, s);
+        s0.lemma_lacks_at_follows_lacks(s);
+        if lacks_kept(&s0) {
+            lemma_kept_same_rows(&s0, &*s);
+        }
+        lemma_kind_step_keeps(&s0, &s_k, s, x, ytgt);
+        lemma_res_stuck(&s0, tt, typ_of(*t));
+        lemma_ssat_step(&s0, s, x, ytgt, typ_of(*t));
+        lemma_good_of_step(&s0, s, x, ytgt, typ_of(*t));
+        if fin(&s0) {
+            lemma_fin_bind(&s0, s, Tgt::Ty(x), typ_of(*t), Rw::Empty);
+        }
+        assert forall|sg: Subst|
+            respects(sg, &s0) && unifies(sg, typ_of(*a), typ_of(*b)) implies #[trigger] respects(
+            sg,
+            s,
+        ) by {
+            lemma_unify_var(
+                sg,
+                &s0,
+                typ_of(*a),
+                typ_of(*b),
+                tx,
+                tt,
+                x,
+                typ_of(*t),
+                x_first,
+            );
+            if let Some(w) = ytgt {
+                assert(typ_of(*t) == Typ::Var(w));
+                assert(apply(sg, Typ::Var(w)) == (sg.ty)(w));
+                lemma_kall_sym((sg.ty)(x), (sg.ty)(w));
+            }
+            lemma_sorted_step(sg, &s0, s, x, ytgt);
+            lemma_respects_rwf(sg, &s0, s);
+            assert forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
+                bound(s, v) == Some(u) implies kall((sg.ty)(v), apply(sg, u)) by {
+                if v != x {
+                    assert(bound(s, v) == bound(&s0, v));
+                }
+            }
+            assert forall|v: u32, u: Rw| #![trigger rbound(s, v), apply_rw(sg, u)]
+                rbound(s, v) == Some(u) implies kr_all((sg.row)(v), apply_rw(sg, u)) by {
+                assert(rbound(s, v) == rbound(&s0, v));
+            }
+            assert forall|v: u32, l: Seq<char>| #![trigger s.lacks_at(v, u32::MAX, l)]
+                s.lacks_at(v, u32::MAX, l) implies rl(s, (sg.row)(v), l) by {
+                lemma_rl_mono(&s0, s, (sg.row)(v), l);
+            }
+        }
+        assert forall|sg: Subst|
+            respects(sg, &s0) && unifies(sg, typ_of(*a), typ_of(*b)) implies exists|
+            sg2: Subst,
+        | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
+            assert(respects(sg, &*s));
+        }
+    }
+    Run { clean: true, plain: true, refuted: false, unclaimed: false }
+}
+
 #[verifier::rlimit(1000)]
 #[verifier::spinoff_prover]
 pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel: u32) -> (r: Run)
@@ -12807,125 +12972,15 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 return bind_record(s, out, a, b, x, t, row, k);
             }
         }
-        if !push_kinds(s, x, t) {
-            let blocked = kinds_block(s, &x, t);
-            proof {
-                let tx = if var_first { tp } else { tq };
-                let tt = if var_first { tq } else { tp };
-                assert(res(&s0, tx) == Some(Typ::Var(x)));
-                assert(res(&s0, tt) == Some(typ_of(*t)));
-                assert(tx == typ_of(*a) || tx == typ_of(*b));
-                assert(tt == typ_of(*a) || tt == typ_of(*b));
-                assert(*s == s0);
-                if blocked {
-                    assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
-                        sg,
-                        typ_of(*a),
-                        typ_of(*b),
-                    ) by {
-                        if unifies(sg, typ_of(*a), typ_of(*b)) {
-                            lemma_sort_unify_false(
-                                sg,
-                                &s0,
-                                typ_of(*a),
-                                typ_of(*b),
-                                x,
-                                typ_of(*t),
-                            );
-                        }
-                    }
-                }
-            }
-            out.escape(s, a, b);
-            return Run { clean: false, plain: false, refuted: blocked, unclaimed: false };
-        }
-        let ghost ytgt: Option<u32> = ty_var(*t);
-        proof {
-            assert(s.subst == s0.subst);
-            assert(s.row_subst == s0.row_subst);
-            assert(s.lacks == s0.lacks);
-        }
-        let ghost s_k = *s;
-        let bound_ty = Rc::new(copy_ty(t));
-        out.binding(s, x, &bound_ty);
-        s.bind_ty(x, bound_ty);
-        out.note_bound(x);
         proof {
             let tx = if var_first { tp } else { tq };
             let tt = if var_first { tq } else { tp };
-            s_k.lemma_typ_at_follows_subst(&s0);
-            s.lemma_row_at_follows_row_subst(&s0);
-            assert forall|v: u32| #![trigger rbound(s, v)] rbound(&s0, v) is Some implies rbound(
-                s,
-                v,
-            ) == rbound(&s0, v) by {}
-            lemma_bind_sound(&s0, s, tx, tt, x, typ_of(*t));
-            if var_first == swap {
-                lemma_sound_sym(s, tx, tt);
-            }
-            lemma_gives_of_sound(s, ea, typ_of(*a), typ_of(*b));
-            s.lemma_row_at_follows_row_subst(&s0);
-            assert forall|v: u32| #[trigger] rbound(s, v) == rbound(&s0, v) by {}
-            assert(rebinds(&s0, s, x));
-            lemma_rebinds_grows(&s0, s, x);
-            lemma_lacks_same_grow(&s0, s);
-            s0.lemma_lacks_at_follows_lacks(s);
-            if lacks_kept(&s0) {
-                lemma_kept_same_rows(&s0, &*s);
-            }
-            lemma_kind_step_keeps(&s0, &s_k, s, x, ytgt);
-            lemma_res_stuck(&s0, tt, typ_of(*t));
-            lemma_ssat_step(&s0, s, x, ytgt, typ_of(*t));
-            lemma_good_of_step(&s0, s, x, ytgt, typ_of(*t));
-            if fin(&s0) {
-                lemma_fin_bind(&s0, s, Tgt::Ty(x), typ_of(*t), Rw::Empty);
-            }
-            assert forall|sg: Subst|
-                respects(sg, &s0) && unifies(sg, typ_of(*a), typ_of(*b)) implies #[trigger] respects(
-                sg,
-                s,
-            ) by {
-                lemma_unify_var(
-                    sg,
-                    &s0,
-                    typ_of(*a),
-                    typ_of(*b),
-                    tx,
-                    tt,
-                    x,
-                    typ_of(*t),
-                    var_first != swap,
-                );
-                if let Some(w) = ytgt {
-                    assert(typ_of(*t) == Typ::Var(w));
-                    assert(apply(sg, Typ::Var(w)) == (sg.ty)(w));
-                    lemma_kall_sym((sg.ty)(x), (sg.ty)(w));
-                }
-                lemma_sorted_step(sg, &s0, s, x, ytgt);
-                lemma_respects_rwf(sg, &s0, s);
-                assert forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
-                    bound(s, v) == Some(u) implies kall((sg.ty)(v), apply(sg, u)) by {
-                    if v != x {
-                        assert(bound(s, v) == bound(&s0, v));
-                    }
-                }
-                assert forall|v: u32, u: Rw| #![trigger rbound(s, v), apply_rw(sg, u)]
-                    rbound(s, v) == Some(u) implies kr_all((sg.row)(v), apply_rw(sg, u)) by {
-                    assert(rbound(s, v) == rbound(&s0, v));
-                }
-                assert forall|v: u32, l: Seq<char>| #![trigger s.lacks_at(v, u32::MAX, l)]
-                    s.lacks_at(v, u32::MAX, l) implies rl(s, (sg.row)(v), l) by {
-                    lemma_rl_mono(&s0, s, (sg.row)(v), l);
-                }
-            }
-            assert forall|sg: Subst|
-                respects(sg, &s0) && unifies(sg, typ_of(*a), typ_of(*b)) implies exists|
-                sg2: Subst,
-            | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
-                assert(respects(sg, &*s));
-            }
+            assert(res(&s0, tx) == Some(Typ::Var(x)));
+            assert(res(&s0, tt) == Some(typ_of(*t)));
+            assert(tx == typ_of(*a) || tx == typ_of(*b));
+            assert(tt == typ_of(*a) || tt == typ_of(*b));
         }
-        return Run { clean: true, plain: true, refuted: false, unclaimed: false };
+        return bind_var(s, out, a, b, x, t);
     }
     match (p, q) {
         (Ty::Int, Ty::Int) | (Ty::Float, Ty::Float) | (Ty::Str, Ty::Str) | (Ty::Bool, Ty::Bool) | (
