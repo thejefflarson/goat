@@ -1280,6 +1280,62 @@ The record and variant arms of `unify_plain` are one function, `unify_row_arm`, 
 | `unify_row_arm` | | below 276,923 (not in the 40 largest) |
 | `unify_rows` | 209,569,634 | 209,569,634 |
 
+#### As built, V3c, step 2 for function pairs with no rows
+
+`mg_arm` now also admits a pair whose inputs, read through a finite store, have no record,
+variant or recursive type in them (`rf_t` of both `full`s, `rf_in`). A clean run on such a pair
+takes only the bind arm, the function arm and the arms that leave the store as it was. The
+function arm's sub-pairs are such pairs too, provided no binding puts a row into what an old
+variable reads as. So the claim `unify_plain` makes on an admitted pair is `mg_out`, which is
+`mg_call` and, when the inputs have no rows, two more facts:
+
+- `mg_call_rf`: step 2 under `mg_pre_rf`, which is `mg_pre` without `rows_agree` and
+  `rows_nodup`. The parts of a call do not inherit `rows_agree`
+  (`example_rows_agree_not_through_binding`), and on types with no rows no arm asks either.
+  `mg_call_rf` implies `mg_call`.
+- `rf_keeps`: every old variable the store left free reads in the new store with no rows.
+
+Each arm proves it:
+
+- `bind_var`, through `lemma_mg_bind_arm`. The bind proof asked only `prem_one` and the flag
+  discipline, so it serves `mg_pre_rf` unchanged. `lemma_rf_keeps_bind` gives `rf_keeps`: the bound
+  variable reads as the target's reading, and every other old variable reads as itself.
+- The constant arms and a variable against itself, through `lemma_mg_refl`: `sg` is its own
+  witness (`lemma_carries_refl`).
+- `unify_funcs` ensures `mg_out` whenever its run is clean and `rf_in` holds. The loop carries
+  `mg_mid` (opaque): under every `fs` and `sg` that `mg_pre_rf` admits for the whole pair, some
+  `sg2` respects the current store, agrees with `sg` below the old limit, and carries from the
+  start. `lemma_mg_func_sub` shows that the `k`-th sub-pair (`fn_sub`) is admitted in the store
+  where its call starts. `lemma_mg_func_step` hands the whole pair's premises to the sub-pair
+  (`lemma_prem_one_func`, the flag discipline through `full`, `lemma_prem_carry`). It reads the
+  sub-call's `mg_step` with an empty re-choice, because a type with no rows has no presence atom
+  (`lemma_rf_no_pres`). It joins the two calls with `lemma_carries_trans` and
+  `lemma_agree_trans`. `lemma_mg_func_done` closes the loop.
+- The record, variant and recursive arms and `bind_record` are never admitted:
+  `lemma_rf_head` shows that a type resolving to one of those has a row in its reading.
+
+`pres_t` reads a function's arguments by a recursion on the index (`pres_args`), as `ps_a` does.
+With an `exists` triggered on `pres_t` inside its own body, Z3 never unfolded `pres_t` of a
+function from outside, even at fuel 2. The meaning is unchanged.
+
+Not covered: any pair with a row anywhere, so the re-choice of a sub-call is still never
+non-empty here. The re-choices join only when each part's atoms are dead in the other parts
+(see "The re-choice across the parts of a call"), and records need `rows_agree` on each
+sub-pair. Measured on CI as above:
+
+| function | row arms split out | function pairs |
+| --- | --- | --- |
+| `unify_plain` | 2,007,914 | 5,295,330 |
+| `unify_funcs` | 1,056,704 | 1,114,125 |
+| `unify_rec` | 731,757 | 528,633 |
+| `bind_record` | 1,662,247 | 1,677,149 |
+| `bind_var` | 235,033 | 235,033 |
+| `lemma_mg_func_step` | | 331,622 |
+| `unify_rows` | 209,569,634 | 267,493,109 |
+
+`unify_rows` is not edited. Its count moves with the rest of the file; it is at 18% of its limit
+of 1,500,000,000.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row

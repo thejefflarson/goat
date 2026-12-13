@@ -12140,6 +12140,12 @@ fn unify_funcs<O: Outside>(
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && done.plain ==> fin(&*final(s)),
+        done.plain && done.clean && rf_in(&*old(s), typ_of(*a), typ_of(*b)) ==> mg_out(
+            &*old(s),
+            &*final(s),
+            typ_of(*a),
+            typ_of(*b),
+        ),
     decreases fuel, 1nat,
 {
     let ghost s0 = *s;
@@ -12181,6 +12187,7 @@ fn unify_funcs<O: Outside>(
         lemma_func_parts(*q, s0.limit());
         assert(*p == Ty::Func(*xs, *r));
         assert(*q == Ty::Func(*ys, *q2));
+        lemma_mg_mid_start(&s0, tp, tq);
     }
     while i < n
         invariant
@@ -12194,6 +12201,11 @@ fn unify_funcs<O: Outside>(
             lacks_kept(&s0) ==> lacks_kept(s),
             run.plain ==> good(&s0, s),
             fin(&s0) && run.plain ==> fin(s),
+            s0.wf(),
+            run.plain && run.clean && rf_in(&s0, tp, tq) ==> mg_mid(&s0, s, tp, tq) && rf_keeps(
+                &s0,
+                s,
+            ),
             res(&s0, tp) == Some(typ_of(*p)),
             res(&s0, tq) == Some(typ_of(*q)),
             run.plain && !run.unclaimed ==> forall|sg: Subst|
@@ -12231,9 +12243,18 @@ fn unify_funcs<O: Outside>(
             assert(typ_below(typ_of(xs@[ii]), s0.limit()));
             lemma_typ_below_mono(typ_of(ys@[i as int]), s0.limit(), s.limit());
             lemma_typ_below_mono(typ_of(xs@[i as int]), s0.limit(), s.limit());
+            if run.plain && run.clean && rf_in(&s0, tp, tq) {
+                lemma_mg_func_sub(&s0, s, tp, tq, *p, *q, ii);
+            }
         }
         let ghost e_prev = out.assumed();
         let c = unify_plain(s, out, &ys[i], &xs[i], fuel - 1);
+        proof {
+            if run.plain && run.clean && c.plain && c.clean && rf_in(&s0, tp, tq) {
+                lemma_good_trans(&s0, &s_prev, s);
+                lemma_mg_func_step(&s0, &s_prev, s, tp, tq, *p, *q, i as int);
+            }
+        }
         proof {
             if run.plain && c.plain {
                 lemma_good_trans(&s0, &s_prev, s);
@@ -12338,9 +12359,19 @@ fn unify_funcs<O: Outside>(
         lemma_func_parts(*q, s0.limit());
         lemma_typ_below_mono(ret_typ(*p), s0.limit(), s.limit());
         lemma_typ_below_mono(ret_typ(*q), s0.limit(), s.limit());
+        if run.plain && run.clean && rf_in(&s0, tp, tq) {
+            lemma_mg_func_sub(&s0, s, tp, tq, *p, *q, n as int);
+        }
     }
     let ghost e_prev = out.assumed();
     let c = unify_plain(s, out, r, q2, fuel - 1);
+    proof {
+        if run.plain && run.clean && c.plain && c.clean && rf_in(&s0, tp, tq) {
+            lemma_good_trans(&s0, &s_prev, s);
+            lemma_mg_func_step(&s0, &s_prev, s, tp, tq, *p, *q, n as int);
+            lemma_mg_func_done(&s0, s, tp, tq);
+        }
+    }
     proof {
         if run.plain && c.plain {
             lemma_good_trans(&s0, &s_prev, s);
@@ -12685,7 +12716,7 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
-        r.plain && r.clean ==> mg_call(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
+        r.plain && r.clean ==> mg_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -12950,7 +12981,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
-        r.plain && r.clean && mg_arm(&*old(s), typ_of(*a), typ_of(*b)) ==> mg_call(
+        r.plain && r.clean && mg_arm(&*old(s), typ_of(*a), typ_of(*b)) ==> mg_out(
             &*old(s),
             &*final(s),
             typ_of(*a),
@@ -13026,6 +13057,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     lemma_sound_sym(&s0, tp, tq);
                 }
                 lemma_gives_of_sound(&s0, ea, typ_of(*a), typ_of(*b));
+                lemma_mg_refl(&s0, typ_of(*a), typ_of(*b));
             }
             return Run { clean: true, plain: true, refuted: false, unclaimed: false };
         },
@@ -13086,6 +13118,9 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     assert(typ_of(*t) == Typ::Record(rw_of(*row)));
                     assert(tx == typ_of(*a) || tx == typ_of(*b));
                     assert(tt == typ_of(*a) || tt == typ_of(*b));
+                    if fin(&s0) {
+                        lemma_rf_head(&s0, tt, typ_of(*t));
+                    }
                 }
                 return bind_record(s, out, a, b, x, t, row, k);
             }
@@ -13109,6 +13144,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 assert(typ_of(*p) == typ_of(*q));
                 lemma_sound_of_res_eq(&s0, tp, tq);
                 lemma_gives_of_sound(&s0, ea, typ_of(*a), typ_of(*b));
+                lemma_mg_refl(&s0, typ_of(*a), typ_of(*b));
             }
             Run { clean: true, plain: true, refuted: false, unclaimed: false }
         },
@@ -13117,6 +13153,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                 assert(typ_of(*p) == typ_of(*q));
                 lemma_sound_of_res_eq(&s0, tp, tq);
                 lemma_gives_of_sound(&s0, ea, typ_of(*a), typ_of(*b));
+                lemma_mg_refl(&s0, typ_of(*a), typ_of(*b));
             }
             Run { clean: true, plain: true, refuted: false, unclaimed: false }
         },
@@ -13129,18 +13166,31 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         (Ty::Record(ra), Ty::Record(rb)) => {
             proof {
                 assert(!swap);
+                if fin(&s0) {
+                    lemma_rf_head(&s0, tp, typ_of(*p));
+                }
             }
             unify_row_arm(s, out, a, b, p, q, ra, rb, false, fuel)
         },
         (Ty::Variant(ra), Ty::Variant(rb)) => {
             proof {
                 assert(!swap);
+                if fin(&s0) {
+                    lemma_rf_head(&s0, tp, typ_of(*p));
+                }
             }
             unify_row_arm(s, out, a, b, p, q, ra, rb, true, fuel)
         },
         (Ty::Rec(..), _) | (_, Ty::Rec(..)) => {
             proof {
                 assert(!swap);
+                if fin(&s0) {
+                    if p is Rec {
+                        lemma_rf_head(&s0, tp, typ_of(*p));
+                    } else {
+                        lemma_rf_head(&s0, tq, typ_of(*q));
+                    }
+                }
             }
             unify_rec(s, out, a, b, p, q, fuel)
         },
@@ -16006,24 +16056,573 @@ pub proof fn lemma_mg_bind_arm(
             #![trigger respects(sg, s0)]
             respects(sg, s0) && unifies(sg, a, b) ==> respects(sg, s),
     ensures
-        mg_call(s0, s, a, b),
+        mg_out(s0, s, a, b),
 {
+    reveal(mg_out);
     reveal(mg_call);
+    reveal(mg_call_rf);
     assert forall|fs: Set<u32>, sg: Subst|
         #![trigger mg_pre(s0, fs, sg, a, b)]
         mg_pre(s0, fs, sg, a, b) implies mg_step(s0, s, fs, sg, a, b) by {
         reveal(mg_pre);
         lemma_mg_bind(s0, s, fs, sg, a, b, tx, tt0, x, tt);
     }
+    if rf_in(s0, a, b) {
+        assert forall|fs: Set<u32>, sg: Subst|
+            #![trigger mg_pre_rf(s0, fs, sg, a, b)]
+            mg_pre_rf(s0, fs, sg, a, b) implies mg_step(s0, s, fs, sg, a, b) by {
+            reveal(mg_pre_rf);
+            lemma_mg_bind(s0, s, fs, sg, a, b, tx, tt0, x, tt);
+        }
+        lemma_res_stuck(s0, tt0, tt);
+        lemma_res_of_stuck(s0, tt);
+        lemma_full_res_eq(s0, tt0, tt);
+        lemma_rf_keeps_bind(s0, s, x, tt);
+    }
 }
 
 /// The pairs whose step 2 `unify_plain` states: one side reads as a variable and the other as
-/// neither that variable nor a record, so a clean run on them is `bind_var`'s.
+/// neither that variable nor a record, so a clean run on them is `bind_var`'s; or neither input
+/// has a row (`rf_in`), so a clean run on them takes only the bind, function and constant arms.
 pub open spec fn mg_arm(s: &Store, a: Typ, b: Typ) -> bool {
-    match (res(s, a), res(s, b)) {
+    ||| match (res(s, a), res(s, b)) {
         (Some(Typ::Var(x)), Some(t)) => t != Typ::Var(x) && !(t is Record),
         (Some(t), Some(Typ::Var(x))) => t != Typ::Var(x) && !(t is Record),
         _ => false,
+    }
+    ||| rf_in(s, a, b)
+}
+
+/// `t` has no record, variant or recursive type in it.
+pub open spec fn rf_t(t: Typ) -> bool
+    decreases t,
+{
+    match t {
+        Typ::Func(xs, r) => (forall|i: int| 0 <= i < xs.len() ==> rf_t(#[trigger] xs[i])) && rf_t(
+            *r,
+        ),
+        Typ::Record(_) | Typ::Variant(_) | Typ::Rec(..) => false,
+        _ => true,
+    }
+}
+
+/// The inputs of a call, read through a finite store, have no rows.
+pub open spec fn rf_in(s: &Store, a: Typ, b: Typ) -> bool {
+    &&& fin(s)
+    &&& rf_t(full(s, a))
+    &&& rf_t(full(s, b))
+}
+
+/// Every old variable that `s` leaves free reads in `s2` as a type with no rows.
+pub open spec fn rf_keeps(s: &Store, s2: &Store) -> bool {
+    forall|v: u32|
+        #![trigger full(s2, Typ::Var(v))]
+        v < s.limit() && bound(s, v) is None ==> rf_t(full(s2, Typ::Var(v)))
+}
+
+/// `mg_pre` without `rows_agree` and `rows_nodup`. The parts of a call do not inherit
+/// `rows_agree` (`example_rows_agree_not_through_binding`), and on inputs with no rows no arm
+/// asks either.
+#[verifier::opaque]
+pub open spec fn mg_pre_rf(s0: &Store, fs: Set<u32>, sg: Subst, a: Typ, b: Typ) -> bool {
+    &&& respects(sg, s0)
+    &&& unifies(sg, a, b)
+    &&& fin(s0)
+    &&& flag_disc(s0, fs, a, b)
+    &&& prem_one(s0, sg, a)
+    &&& prem_one(s0, sg, b)
+}
+
+/// `mg_call` under `mg_pre_rf`.
+#[verifier::opaque]
+pub open spec fn mg_call_rf(s0: &Store, s: &Store, a: Typ, b: Typ) -> bool {
+    forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_rf(s0, fs, sg, a, b)]
+        mg_pre_rf(s0, fs, sg, a, b) ==> mg_step(s0, s, fs, sg, a, b)
+}
+
+/// What `unify_plain` states of a clean run on a pair `mg_arm` admits: step 2, and, when the
+/// inputs have no rows, step 2 under `mg_pre_rf` and no rows in what the old variables read as.
+/// The second part is what lets the function arm hand its premises to each sub-pair.
+#[verifier::opaque]
+pub open spec fn mg_out(s0: &Store, s: &Store, a: Typ, b: Typ) -> bool {
+    &&& mg_call(s0, s, a, b)
+    &&& rf_in(s0, a, b) ==> mg_call_rf(s0, s, a, b) && rf_keeps(s0, s)
+}
+
+/// The function arm part way through: under every `fs` and `sg` that `mg_pre_rf` admits for the
+/// whole pair, some `sg2` respects `s`, agrees with `sg` below the old limit, and carries the
+/// premises from `s0`. The re-choice is empty, since a type with no rows has no presence atom.
+#[verifier::opaque]
+pub open spec fn mg_mid(s0: &Store, s: &Store, a: Typ, b: Typ) -> bool {
+    forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_rf(s0, fs, sg, a, b)]
+        mg_pre_rf(s0, fs, sg, a, b) ==> exists|sg2: Subst, fs2: Set<u32>|
+            #![trigger carries(s0, s, fs, fs2, sg, sg2, s0.limit())]
+            {
+                &&& respects(sg2, s)
+                &&& agree(sg, sg2, s0.limit())
+                &&& carries(s0, s, fs, fs2, sg, sg2, s0.limit())
+            }
+}
+
+/// The `k`-th pair `unify_funcs` hands to `unify_plain`: an argument of `q` against the same
+/// argument of `p`, or, at `k` equal to the arity, the results.
+pub open spec fn fn_sub(p: Ty, q: Ty, k: int) -> (Typ, Typ) {
+    if k < p->Func_0@.len() {
+        (typ_of(q->Func_0@[k]), typ_of(p->Func_0@[k]))
+    } else {
+        (ret_typ(p), ret_typ(q))
+    }
+}
+
+/// A call that changes nothing carries everything, with `sg` as its own witness.
+proof fn lemma_carries_refl(s0: &Store, fs: Set<u32>, sg: Subst, lim: int)
+    ensures
+        carries(s0, s0, fs, fs, sg, sg, lim),
+{
+    assert forall|v: u32|
+        #![trigger full(s0, Typ::Var(v))]
+        v < lim && bound(s0, v) is None implies full(s0, Typ::Var(v)) == Typ::Var(v) && kall(
+        (sg.ty)(v),
+        apply(sg, Typ::Var(v)),
+    ) by {
+        lemma_full_leaf(s0, Typ::Var(v));
+        lemma_kall_refl((sg.ty)(v));
+    }
+    assert forall|w: u32|
+        #![trigger full_rw(s0, Rw::Var(w))]
+        w < lim && rbound(s0, w) is None implies full_rw(s0, Rw::Var(w)) == Rw::Var(w) && kr_all(
+        (sg.row)(w),
+        apply_rw(sg, Rw::Var(w)),
+    ) by {
+        lemma_full_rw_leaf(s0, Rw::Var(w));
+        lemma_kr_all_refl((sg.row)(w));
+    }
+    assert forall|w: u32, l: Seq<char>|
+        #![trigger s0.lacks_at(w, u32::MAX, l)]
+        w < lim && rbound(s0, w) is None && s0.lacks_at(w, u32::MAX, l) implies rl_d(
+        s0,
+        full_rw(s0, Rw::Var(w)),
+        l,
+    ) by {
+        lemma_full_rw_leaf(s0, Rw::Var(w));
+    }
+}
+
+proof fn lemma_rf_keeps_refl(s0: &Store)
+    ensures
+        rf_keeps(s0, s0),
+{
+    assert forall|v: u32|
+        #![trigger full(s0, Typ::Var(v))]
+        v < s0.limit() && bound(s0, v) is None implies rf_t(full(s0, Typ::Var(v))) by {
+        lemma_full_leaf(s0, Typ::Var(v));
+    }
+}
+
+/// `mg_step` with the empty re-choice.
+proof fn lemma_mg_step_empty(
+    s0: &Store,
+    s: &Store,
+    fs: Set<u32>,
+    fs2: Set<u32>,
+    sg: Subst,
+    sg2: Subst,
+    a: Typ,
+    b: Typ,
+)
+    requires
+        respects(sg2, s),
+        agree(sg, sg2, s0.limit()),
+        carries(s0, s, fs, fs2, sg, sg2, s0.limit()),
+    ensures
+        mg_step(s0, s, fs, sg, a, b),
+{
+    reveal(mg_step);
+    lemma_re_choice_empty(s0, sg, a, b);
+    lemma_re_b_empty(sg);
+    let ps = Set::<u32>::empty();
+    assert(re_choice(s0, sg, ps, a, b) && respects(sg2, s) && carries(
+        s0,
+        s,
+        fs,
+        fs2,
+        re_b(sg, ps),
+        sg2,
+        s0.limit(),
+    ));
+}
+
+/// A clean run that leaves the store as it was: `unify_plain`'s constant arms and a variable
+/// against itself.
+pub proof fn lemma_mg_refl(s0: &Store, a: Typ, b: Typ)
+    ensures
+        mg_out(s0, s0, a, b),
+{
+    reveal(mg_out);
+    reveal(mg_call);
+    reveal(mg_call_rf);
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre(s0, fs, sg, a, b)]
+        mg_pre(s0, fs, sg, a, b) implies mg_step(s0, s0, fs, sg, a, b) by {
+        reveal(mg_pre);
+        lemma_carries_refl(s0, fs, sg, s0.limit());
+        lemma_agree_refl(sg, s0.limit());
+        lemma_mg_step_empty(s0, s0, fs, fs, sg, sg, a, b);
+    }
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_rf(s0, fs, sg, a, b)]
+        mg_pre_rf(s0, fs, sg, a, b) implies mg_step(s0, s0, fs, sg, a, b) by {
+        reveal(mg_pre_rf);
+        lemma_carries_refl(s0, fs, sg, s0.limit());
+        lemma_agree_refl(sg, s0.limit());
+        lemma_mg_step_empty(s0, s0, fs, fs, sg, sg, a, b);
+    }
+    lemma_rf_keeps_refl(s0);
+}
+
+/// No rows in `t`, and none in what its variables read as in `s2`: none in `full(s2, t)`.
+proof fn lemma_rf_carry(s: &Store, s2: &Store, t: Typ)
+    requires
+        fin(s2),
+        rf_keeps(s, s2),
+        rf_t(t),
+        free_t(s, t),
+        typ_below(t, s.limit()),
+    ensures
+        rf_t(full(s2, t)),
+    decreases t,
+{
+    match t {
+        Typ::Var(v) => {},
+        Typ::Func(xs, r) => {
+            lemma_res_of_stuck(s2, t);
+            lemma_full_func(s2, t, xs, *r);
+            let u = full(s2, t);
+            let (us, ur) = (u->Func_0, *u->Func_1);
+            assert(u == Typ::Func(us, Box::new(ur)));
+            assert forall|i: int| #![trigger us[i]] 0 <= i < us.len() implies rf_t(us[i]) by {
+                assert(typ_below(xs[i], s.limit()));
+                assert(free_t(s, xs[i]));
+                assert(rf_t(xs[i]));
+                lemma_rf_carry(s, s2, xs[i]);
+            }
+            lemma_rf_carry(s, s2, *r);
+        },
+        _ => {
+            lemma_full_leaf(s2, t);
+        },
+    }
+}
+
+/// A type with no rows has no presence atom.
+proof fn lemma_rf_no_pres(p: u32, t: Typ)
+    requires
+        rf_t(t),
+    ensures
+        !pres_t(p, t),
+    decreases t, 2nat, 0nat,
+{
+    if let Typ::Func(_, r) = t {
+        lemma_rf_no_pres_args(p, t, 0);
+        lemma_rf_no_pres(p, *r);
+    }
+}
+
+proof fn lemma_rf_no_pres_args(p: u32, t: Typ, i: nat)
+    requires
+        rf_t(t),
+        t is Func,
+    ensures
+        !pres_args(p, t, i),
+    decreases t, 1nat, (t->Func_0.len() - i) as nat,
+{
+    if i < t->Func_0.len() {
+        let x = t->Func_0[i as int];
+        assert(rf_t(x));
+        lemma_rf_no_pres(p, x);
+        lemma_rf_no_pres_args(p, t, i + 1);
+    }
+}
+
+/// A type that resolves to a record, a variant or a recursive type has a row in its reading.
+pub proof fn lemma_rf_head(s: &Store, t: Typ, h: Typ)
+    requires
+        fin(s),
+        res(s, t) == Some(h),
+        h is Record || h is Variant || h is Rec,
+    ensures
+        !rf_t(full(s, t)),
+{
+    match h {
+        Typ::Record(ra) => lemma_full_record(s, t, ra),
+        Typ::Variant(ra) => lemma_full_variant(s, t, ra),
+        _ => {
+            lemma_full_reads(s, t);
+            let n = choose|n: nat| reads(s, t, full(s, t), n);
+            assert(full(s, t) == h);
+        },
+    }
+}
+
+/// The bind of `x` to `tt`, which has no rows: no old variable reads with a row after it.
+proof fn lemma_rf_keeps_bind(s0: &Store, s: &Store, x: u32, tt: Typ)
+    requires
+        fin(s0),
+        fin(s),
+        bnd_ok(s0, s, Tgt::Ty(x), tt, Rw::Empty),
+        rf_t(full(s0, tt)),
+    ensures
+        rf_keeps(s0, s),
+{
+    let u = full(s0, tt);
+    lemma_full_reads(s0, tt);
+    let n = choose|n: nat| reads(s0, tt, u, n);
+    assert(leaf_free(u, Tgt::Ty(x)));
+    lemma_reads_bind(s0, s, Tgt::Ty(x), tt, u, n);
+    lemma_full_is(s, tt, u, n);
+    lemma_res_step(s, x, tt);
+    lemma_full_res_eq(s, Typ::Var(x), tt);
+    assert forall|v: u32|
+        #![trigger full(s, Typ::Var(v))]
+        v < s0.limit() && bound(s0, v) is None implies rf_t(full(s, Typ::Var(v))) by {
+        if v != x {
+            assert(bound(s, v) == bound(s0, v));
+            lemma_full_leaf(s, Typ::Var(v));
+        }
+    }
+}
+
+/// The function arm starts with the store as it was.
+proof fn lemma_mg_mid_start(s0: &Store, a: Typ, b: Typ)
+    ensures
+        mg_mid(s0, s0, a, b),
+        rf_keeps(s0, s0),
+{
+    reveal(mg_mid);
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_rf(s0, fs, sg, a, b)]
+        mg_pre_rf(s0, fs, sg, a, b) implies exists|sg2: Subst, fs2: Set<u32>|
+        #![trigger carries(s0, s0, fs, fs2, sg, sg2, s0.limit())]
+        {
+            &&& respects(sg2, s0)
+            &&& agree(sg, sg2, s0.limit())
+            &&& carries(s0, s0, fs, fs2, sg, sg2, s0.limit())
+        } by {
+        reveal(mg_pre_rf);
+        lemma_carries_refl(s0, fs, sg, s0.limit());
+        lemma_agree_refl(sg, s0.limit());
+    }
+    lemma_rf_keeps_refl(s0);
+}
+
+/// The `k`-th sub-pair of a function pair with no rows, read in a later store whose old
+/// variables read with no rows: below the old limit, and with no rows itself.
+proof fn lemma_mg_func_sub(s0: &Store, s1: &Store, tp: Typ, tq: Typ, p: Ty, q: Ty, k: int)
+    requires
+        s0.wf(),
+        fin(s1),
+        extends(s0, s1),
+        p is Func,
+        q is Func,
+        p->Func_0@.len() == q->Func_0@.len(),
+        0 <= k <= p->Func_0@.len(),
+        res(s0, tp) == Some(typ_of(p)),
+        res(s0, tq) == Some(typ_of(q)),
+        typ_below(typ_of(p), s0.limit()),
+        typ_below(typ_of(q), s0.limit()),
+        rf_in(s0, tp, tq),
+        rf_keeps(s0, s1),
+    ensures
+        typ_below(fn_sub(p, q, k).0, s0.limit()),
+        typ_below(fn_sub(p, q, k).1, s0.limit()),
+        rf_t(full(s0, fn_sub(p, q, k).0)),
+        rf_t(full(s0, fn_sub(p, q, k).1)),
+        rf_in(s1, fn_sub(p, q, k).0, fn_sub(p, q, k).1),
+{
+    let (u, v) = fn_sub(p, q, k);
+    let n = p->Func_0@.len();
+    lemma_func_parts(p, s0.limit());
+    lemma_func_parts(q, s0.limit());
+    let (xt, yt) = (args_of(p, n), args_of(q, n));
+    lemma_full_func(s0, tp, xt, ret_typ(p));
+    lemma_full_func(s0, tq, yt, ret_typ(q));
+    let (fp, fq) = (full(s0, tp), full(s0, tq));
+    assert(fp == Typ::Func(fp->Func_0, fp->Func_1));
+    assert(fq == Typ::Func(fq->Func_0, fq->Func_1));
+    if k < n {
+        assert(rf_t(fq->Func_0[k]));
+        assert(rf_t(fp->Func_0[k]));
+    }
+    lemma_full_free(s0, u);
+    lemma_full_free(s0, v);
+    lemma_full_below(s0, u, s0.limit());
+    lemma_full_below(s0, v, s0.limit());
+    lemma_full_full(s0, s1, u);
+    lemma_full_full(s0, s1, v);
+    lemma_rf_carry(s0, s1, full(s0, u));
+    lemma_rf_carry(s0, s1, full(s0, v));
+}
+
+/// One sub-call of the function arm: `mg_mid` and `rf_keeps` pass from `s1` to `s2`.
+proof fn lemma_mg_func_step(
+    s0: &Store,
+    s1: &Store,
+    s2: &Store,
+    tp: Typ,
+    tq: Typ,
+    p: Ty,
+    q: Ty,
+    k: int,
+)
+    requires
+        s0.wf(),
+        s1.wf(),
+        fin(s1),
+        fin(s2),
+        extends(s0, s1),
+        extends(s1, s2),
+        s0.limit() <= s1.limit(),
+        p is Func,
+        q is Func,
+        p->Func_0@.len() == q->Func_0@.len(),
+        0 <= k <= p->Func_0@.len(),
+        res(s0, tp) == Some(typ_of(p)),
+        res(s0, tq) == Some(typ_of(q)),
+        typ_below(typ_of(p), s0.limit()),
+        typ_below(typ_of(q), s0.limit()),
+        rf_in(s0, tp, tq),
+        rf_keeps(s0, s1),
+        mg_mid(s0, s1, tp, tq),
+        mg_out(s1, s2, fn_sub(p, q, k).0, fn_sub(p, q, k).1),
+    ensures
+        mg_mid(s0, s2, tp, tq),
+        rf_keeps(s0, s2),
+{
+    let (u, v) = fn_sub(p, q, k);
+    let n = p->Func_0@.len();
+    let lim0 = s0.limit();
+    let lim1 = s1.limit();
+    lemma_mg_func_sub(s0, s1, tp, tq, p, q, k);
+    reveal(mg_out);
+    assert(mg_call_rf(s1, s2, u, v) && rf_keeps(s1, s2));
+    lemma_func_parts(p, lim0);
+    lemma_func_parts(q, lim0);
+    let (xt, yt) = (args_of(p, n), args_of(q, n));
+    lemma_full_vars_below(s0, s1, lim0, lim1);
+    assert forall|w: u32|
+        #![trigger full(s2, Typ::Var(w))]
+        w < lim0 && bound(s0, w) is None implies rf_t(full(s2, Typ::Var(w))) by {
+        let x = Typ::Var(w);
+        assert(rf_t(full(s1, x)));
+        lemma_full_free(s1, x);
+        lemma_full_full(s1, s2, x);
+        lemma_rf_carry(s1, s2, full(s1, x));
+    }
+    reveal(mg_mid);
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_rf(s0, fs, sg, tp, tq)]
+        mg_pre_rf(s0, fs, sg, tp, tq) implies exists|sg2: Subst, fs2: Set<u32>|
+        #![trigger carries(s0, s2, fs, fs2, sg, sg2, lim0)]
+        {
+            &&& respects(sg2, s2)
+            &&& agree(sg, sg2, lim0)
+            &&& carries(s0, s2, fs, fs2, sg, sg2, lim0)
+        } by {
+        reveal(mg_pre_rf);
+        let (sg1, fs1) = choose|sg1: Subst, fs1: Set<u32>|
+            {
+                &&& respects(sg1, s1)
+                &&& agree(sg, sg1, lim0)
+                &&& carries(s0, s1, fs, fs1, sg, sg1, lim0)
+            };
+        lemma_func_unifies(sg, s0, tp, tq, p, q);
+        assert(unifies(sg, u, v));
+        lemma_apply_agree(sg, sg1, lim0, u);
+        lemma_apply_agree(sg, sg1, lim0, v);
+        lemma_full_func(s0, tp, xt, ret_typ(p));
+        lemma_full_func(s0, tq, yt, ret_typ(q));
+        lemma_prem_one_func(s0, sg, tp, xt, ret_typ(p));
+        lemma_prem_one_func(s0, sg, tq, yt, ret_typ(q));
+        let (fp, fq) = (full(s0, tp), full(s0, tq));
+        assert(fp == Typ::Func(fp->Func_0, fp->Func_1));
+        assert(fq == Typ::Func(fq->Func_0, fq->Func_1));
+        if k < n {
+            assert(fd_t(fs, fq->Func_0[k]));
+            assert(fd_t(fs, fp->Func_0[k]));
+            assert(prem_one(s0, sg, yt[k]));
+            assert(prem_one(s0, sg, xt[k]));
+        }
+        assert(fd_t(fs, full(s0, u)) && fd_t(fs, full(s0, v)));
+        assert(prem_one(s0, sg, u) && prem_one(s0, sg, v));
+        lemma_full_below(s0, u, lim0);
+        lemma_full_below(s0, v, lim0);
+        lemma_prem_carry(s0, s1, fs, fs1, sg, sg1, lim0, u);
+        lemma_prem_carry(s0, s1, fs, fs1, sg, sg1, lim0, v);
+        assert(mg_pre_rf(s1, fs1, sg1, u, v));
+        reveal(mg_call_rf);
+        assert(mg_step(s1, s2, fs1, sg1, u, v));
+        reveal(mg_step);
+        let (ps, sg2, fs2) = choose|ps: Set<u32>, sg2: Subst, fs2: Set<u32>|
+            {
+                &&& re_choice(s1, sg1, ps, u, v)
+                &&& respects(sg2, s2)
+                &&& agree(re_b(sg1, ps), sg2, lim1)
+                &&& carries(s1, s2, fs1, fs2, re_b(sg1, ps), sg2, lim1)
+            };
+        assert forall|a: u32| !ps.contains(a) by {
+            if ps.contains(a) {
+                lemma_rf_no_pres(a, full(s1, u));
+                lemma_rf_no_pres(a, full(s1, v));
+            }
+        }
+        assert(ps =~= Set::<u32>::empty());
+        lemma_re_b_empty(sg1);
+        lemma_carries_trans(s0, s1, s2, fs, fs1, fs2, sg, sg1, sg2, lim0, lim1);
+        lemma_agree_trans(sg, sg1, sg2, lim0, lim1, lim0);
+        assert(respects(sg2, s2) && agree(sg, sg2, lim0) && carries(
+            s0,
+            s2,
+            fs,
+            fs2,
+            sg,
+            sg2,
+            lim0,
+        ));
+    }
+}
+
+/// The function arm at its end: `mg_mid` gives step 2 with the empty re-choice.
+proof fn lemma_mg_func_done(s0: &Store, s: &Store, a: Typ, b: Typ)
+    requires
+        rf_in(s0, a, b),
+        mg_mid(s0, s, a, b),
+        rf_keeps(s0, s),
+    ensures
+        mg_out(s0, s, a, b),
+{
+    reveal(mg_out);
+    reveal(mg_call);
+    reveal(mg_call_rf);
+    reveal(mg_mid);
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_rf(s0, fs, sg, a, b)]
+        mg_pre_rf(s0, fs, sg, a, b) implies mg_step(s0, s, fs, sg, a, b) by {
+        let (sg2, fs2) = choose|sg2: Subst, fs2: Set<u32>|
+            {
+                &&& respects(sg2, s)
+                &&& agree(sg, sg2, s0.limit())
+                &&& carries(s0, s, fs, fs2, sg, sg2, s0.limit())
+            };
+        lemma_mg_step_empty(s0, s, fs, fs2, sg, sg2, a, b);
+    }
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre(s0, fs, sg, a, b)]
+        mg_pre(s0, fs, sg, a, b) implies mg_step(s0, s, fs, sg, a, b) by {
+        reveal(mg_pre);
+        reveal(mg_pre_rf);
+        assert(mg_pre_rf(s0, fs, sg, a, b));
     }
 }
 
@@ -16130,21 +16729,38 @@ pub open spec fn re_b(sg: Subst, ps: Set<u32>) -> Subst {
 /// `p` is the presence variable of an entry of uncertain presence of `t`, at any depth through
 /// functions and rows (`presT` of `GoatUnifySpec.v`; a variant's row is read as a record's).
 pub open spec fn pres_t(p: u32, t: Typ) -> bool
-    decreases t, 1nat, 0nat,
+    decreases t, 2nat, 0nat,
 {
     match t {
-        Typ::Func(xs, r) => {
-            ||| exists|i: int| 0 <= i < xs.len() && #[trigger] pres_t(p, xs[i])
-            ||| pres_t(p, *r)
-        },
+        Typ::Func(_, r) => pres_args(p, t, 0) || pres_t(p, *r),
         Typ::Record(r) => pres_r(p, r),
         Typ::Variant(r) => pres_r(p, r),
         _ => false,
     }
 }
 
+/// `pres_t` of some argument of the function `t` from the `i`-th on, read by a recursion on the
+/// index as `ps_args` is: an `exists` triggered on a call of `pres_t` inside its own body never
+/// fires from outside.
+pub open spec fn pres_args(p: u32, t: Typ, i: nat) -> bool
+    decreases t, 1nat, (if t is Func {
+        (t->Func_0.len() - i) as nat
+    } else {
+        0nat
+    }),
+{
+    match t {
+        Typ::Func(xs, _) => if i < xs.len() {
+            pres_t(p, xs[i as int]) || pres_args(p, t, i + 1)
+        } else {
+            false
+        },
+        _ => false,
+    }
+}
+
 pub open spec fn pres_r(p: u32, r: Rw) -> bool
-    decreases r, 1nat, 0nat,
+    decreases r, 2nat, 0nat,
 {
     match r {
         Rw::Ext(_, t, _, rest) => pres_t(p, *t) || pres_r(p, *rest),
