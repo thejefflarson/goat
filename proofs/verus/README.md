@@ -1509,6 +1509,88 @@ Measured on CI as above:
 
 Every other new lemma is below 307,575 (not in the 40 largest).
 
+#### As built, V3c, step 2 for two entries of uncertain presence
+
+`unify_entries` on two entries of uncertain presence, and `settle_absent`, now prove step 2 on
+their own, still before the class `xf_t` admits `Maybe`. They ensure `mg_res_ag` (opaque:
+`mg_call` and `xf_keeps`), not `mg_res`. `mg_call_xf` is false of such a call. Under `mg_pre_xf`,
+which leaves out `rows_agree`, `{l^p: y} ~ {l^q: Int}` with `p = q = Bool` and `y = Bool` is a
+unifier; the unifier binds `y` to `Int`, and no re-choice changes `y`, since `y` is not a
+presence atom.
+
+The arm claims step 2 when its condition holds (`mm_ok` for the unified path, `settle_ok` for the
+settled one):
+
+- `mm_ok`: the field and rest of each entry are in the class `xf_t`, one field reads as an open
+  variable (`open_t`, what `is_open_var` finds), and the flags read alike in the store.
+- `settle_ok`: the fields' heads clash (`clash_t`), and the records behind the entries are in the
+  class `xf_t`.
+
+How the arm is threaded. The parts lemmas and `mg_mid` quantify over `mg_pre_xf` of one pair.
+For these arms that pair is a stand-in, `vpair(us) ~ vpair(vs)`: the function from the parts to
+`Unit`. `mg_pre_xf` of two `vpair`s is `part_ok` of each pair of arguments (`lemma_vpair`), so a
+part of the stand-in is an argument of it (`lemma_vpair_part`), and a part of a smaller pair
+passes to it (`lemma_part_weaken`). For `unify_entries` the arguments are the entry read as an
+extension and the presence (`mm_v`); `lemma_entries_parts` on the extensions gives the flag,
+field and rest. For `settle_absent` they are the presences, the first presence against `Bool`,
+and the rests (`settle_v`). `lemma_mm_pre` and `lemma_settle_pre` show that `mg_pre` of the
+inputs gives `mg_pre_xf` of the stand-in. The existing step lemmas then run unchanged, and
+`lemma_mm_res` turns `mg_mid` of the stand-in into `mg_res_ag` of the inputs.
+
+What `mg_pre` gives, for any `sg` it admits:
+
+- `lemma_kr_maybes`: two related rows that start with entries of uncertain presence of one label
+  have the same presence under `sg`, related rests, and, unless that presence is `Bool`, related
+  fields and flags. An entry that `rcols` drops (absent, with nothing of its label after it and a
+  closed end) is dropped on both sides or on neither.
+- When both read absent, `lemma_ag_dead_head` reads `AgDead` of `rows_agree` at the head label:
+  the fields are the same.
+
+The decision on the rest's agreement. `rows_agree` is read once, at the call's own pair, before
+anything is bound. No sub-pair asks for it, because every sub-pair is in the class `xf_t`, where
+`mg_pre_xf` serves (the decision recorded for closed rows). Carrying `rows_agree` of the rests
+across the field call was not taken. `carries` relates what an old variable reads as only up to
+`kall`. `kall` ignores absent entries and `ag_n` reads them, so agreement does not pass along a
+`kall` (`example_rows_agree_not_through_binding` is exactly that case). When the class admits
+`Maybe` in a rest, the dead-only conjunct (`dead_t`, `lemma_dead_frame`) is the route left to
+try.
+
+Two findings:
+
+- Flags. Nothing makes the flags of two absent entries the same: `erel` compares a flag only when
+  the presence is not `Bool`, and `rows_agree` reads fields only. With `{l^p: y @f} ~ {l^q: y}`,
+  `p = q = Bool` and `f = METHOD`, `sg` is a unifier, `unify_flag` binds `f` to `PLAIN`, and no
+  re-choice changes `f`. So `mm_ok` asks that the flags read alike. Lifting that condition needs a
+  change to the statement: a flag clause in `rows_agree`, or a re-choice that also covers the
+  flags of dead entries. The calculus has no flags, so neither has a Rocq twin.
+- `fields_clash`. It is sound for the checker's kinds: a head clash, two variables whose joined
+  kinds conflict (`Numeric`, `Ordered` or `Literal` with `Appendable`), and a variable whose
+  kinds a type's shape never meets each rule out every substitution that meets the kinds. The
+  model is coarser (`Appendable` and `Ordered` stay at sort `Any`, as P5 records). With `v`
+  `Appendable`, `fields_clash(v, Int)` holds, while in the model `p = q = Unit` and `v = Int` is a
+  unifier, so step 2 is false there. So `settle_ok` takes only the head clash (`clash_t`,
+  `lemma_clash_sound`), which is `fields_clash` exactly when neither field reads as a variable.
+  The checker's verdict is not affected.
+
+`is_open_var` now ensures what it finds. `head`'s `Lost` case ensures that `t` does not settle
+within `u32::MAX` bindings, and `Store::is_unkinded` that it reads the kinds table.
+
+Not covered: the swap and mirror arms, flags that read differently, a clash through kinds, and
+wiring both arms into `unify_rows` under a class that admits `Maybe`. Measured on CI as above:
+
+| function | extension or closed end | two of uncertain presence |
+| --- | --- | --- |
+| `unify_entries` | 3,974,634 | 5,820,133 |
+| `settle_absent` | | 1,864,845 |
+| `unify_absent` | 717,795 | 657,137 |
+| `unify_pres` | 628,142 | 625,825 |
+| `lemma_absent_parts` | 484,734 | 483,881 |
+| `lemma_settle_one` | | 377,429 |
+| `unify_plain` | 3,811,843 | 3,780,817 |
+| `unify_rows` | 863,463 | 885,696 |
+
+Every other new lemma is below 278,424 (not in the 40 largest).
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row

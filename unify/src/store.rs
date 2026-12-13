@@ -1703,6 +1703,7 @@ impl Store {
             self.now(),
         ensures
             r ==> self.sort_at(*var, u32::MAX) == Sort::Any,
+            r == (self.kinds.reading_at(*var, u32::MAX) is None),
     {
         let r = !self.kinds.contains_key(var);
         proof {
