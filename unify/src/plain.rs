@@ -1751,7 +1751,7 @@ pub fn head(s: &Store, t: &Ty) -> (r: Head)
                 typ_of(*rc),
                 s.limit(),
             ),
-            Head::Lost => true,
+            Head::Lost => !settles(s, typ_of(*t), u32::MAX as nat),
         },
 {
     match t {
@@ -1775,6 +1775,7 @@ pub fn head(s: &Store, t: &Ty) -> (r: Head)
                         s.now(),
                         res_k(s, typ_of(*t), (steps + 1) as nat) == typ_of(*cur),
                         typ_below(typ_of(*cur), s.limit()),
+                        !settles(s, typ_of(*t), steps as nat),
                     decreases u32::MAX - steps,
                 {
                     match &*cur {
@@ -7979,6 +7980,9 @@ fn is_open_var(s: &Store, t: &Ty) -> (r: bool)
     requires
         s.wf(),
         s.now(),
+    ensures
+        r ==> res(s, typ_of(*t)) matches Some(Typ::Var(_)),
+        open_t(s, typ_of(*t)) ==> r,
 {
     match head(s, t) {
         Head::Lost => false,
@@ -7991,6 +7995,12 @@ fn is_open_var(s: &Store, t: &Ty) -> (r: bool)
             _ => false,
         },
     }
+}
+
+/// `t` reads, within `u32::MAX` bindings, as a variable with no kinds (what `is_open_var` finds).
+pub open spec fn open_t(s: &Store, t: Typ) -> bool {
+    &&& settles(s, t, u32::MAX as nat)
+    &&& res(s, t) matches Some(Typ::Var(v)) && s.kinds.reading_at(v, u32::MAX) is None
 }
 
 /// Whether the presence reads as a variable.
