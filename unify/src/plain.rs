@@ -12089,6 +12089,561 @@ fn bind_record<O: Outside>(
     Run { clean: true, plain: true, refuted: false, unclaimed: false }
 }
 
+/// `unify_plain` on `a` and `b`, which resolve to the functions `p` and `q`: the arguments pair
+/// by pair, then the results.
+#[verifier::rlimit(1000)]
+#[verifier::spinoff_prover]
+#[allow(clippy::too_many_arguments)]
+fn unify_funcs<O: Outside>(
+    s: &mut Store,
+    out: &mut O,
+    a: &Ty,
+    b: &Ty,
+    p: &Ty,
+    q: &Ty,
+    xs: &Vec<Ty>,
+    r: &std::sync::Arc<Ty>,
+    ys: &Vec<Ty>,
+    q2: &std::sync::Arc<Ty>,
+    fuel: u32,
+) -> (done: Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        fuel > 0,
+        res(&*old(s), typ_of(*a)) == Some(typ_of(*p)),
+        res(&*old(s), typ_of(*b)) == Some(typ_of(*q)),
+        typ_below(typ_of(*p), old(s).limit()),
+        typ_below(typ_of(*q), old(s).limit()),
+        *p == Ty::Func(*xs, *r),
+        *q == Ty::Func(*ys, *q2),
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        done.plain ==> good(&*old(s), &*final(s)),
+        done.plain && done.clean ==> gives(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            typ_of(*a),
+            typ_of(*b),
+        ),
+        done.plain && !done.unclaimed ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> exists|sg2: Subst|
+                #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
+        !done.unclaimed && done.refuted ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
+        fin(&*old(s)) && done.plain ==> fin(&*final(s)),
+    decreases fuel, 1nat,
+{
+    let ghost s0 = *s;
+    let ghost ea = out.assumed();
+    let ghost (tp, tq) = (typ_of(*a), typ_of(*b));
+    proof {
+        lemma_agree_self();
+        lemma_good_refl(&s0);
+        assert forall|sg: Subst| respects(sg, &s0) implies kall(
+            apply(sg, tp),
+            apply(sg, typ_of(*p)),
+        ) && kall(apply(sg, tq), apply(sg, typ_of(*q))) by {
+            lemma_apply_res(sg, &s0, tp, typ_of(*p));
+            lemma_apply_res(sg, &s0, tq, typ_of(*q));
+        }
+    }
+    if xs.len() != ys.len() {
+        out.arity(s, p, q);
+        proof {
+            lemma_func_parts(*p, s0.limit());
+            lemma_func_parts(*q, s0.limit());
+            assert forall|sg: Subst| respects(sg, &s0) implies !unifies(sg, tp, tq) by {
+                lemma_func_apply_len(sg, typ_of(*p), typ_of(*q));
+                lemma_kall_via(
+                    apply(sg, tp),
+                    apply(sg, tq),
+                    apply(sg, typ_of(*p)),
+                    apply(sg, typ_of(*q)),
+                );
+            }
+        }
+        return Run { clean: false, plain: true, refuted: true, unclaimed: false };
+    }
+    let n = xs.len();
+    let mut i: usize = 0;
+    let mut run = Run { clean: true, plain: true, refuted: false, unclaimed: false };
+    proof {
+        lemma_func_parts(*p, s0.limit());
+        lemma_func_parts(*q, s0.limit());
+        assert(*p == Ty::Func(*xs, *r));
+        assert(*q == Ty::Func(*ys, *q2));
+    }
+    while i < n
+        invariant
+            fuel > 0,
+            n == xs@.len(),
+            n == ys@.len(),
+            i <= n,
+            s.wf(),
+            s.now(),
+            s.limit() >= s0.limit(),
+            lacks_kept(&s0) ==> lacks_kept(s),
+            run.plain ==> good(&s0, s),
+            fin(&s0) && run.plain ==> fin(s),
+            res(&s0, tp) == Some(typ_of(*p)),
+            res(&s0, tq) == Some(typ_of(*q)),
+            run.plain && !run.unclaimed ==> forall|sg: Subst|
+                #![trigger respects(sg, &s0)]
+                respects(sg, &s0) && unifies(sg, tp, tq) ==> exists|sg2: Subst|
+                    #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()),
+            !run.unclaimed && run.refuted ==> forall|sg: Subst|
+                #![trigger respects(sg, &s0)]
+                respects(sg, &s0) ==> !unifies(sg, tp, tq),
+            run.plain && run.clean ==> forall|sf: Store, n: nat|
+                #![trigger hyp(&sf, ea, n)]
+                extends(s, &sf) && hyp(&sf, ea, n) ==> (forall|j: int|
+                    0 <= j < i ==> #[trigger] eqv(
+                        &sf,
+                        typ_of(ys@[j]),
+                        typ_of(xs@[j]),
+                        n,
+                    )) && hyp(&sf, out.assumed(), n),
+            *p == Ty::Func(*xs, *r),
+            *q == Ty::Func(*ys, *q2),
+            typ_below(typ_of(*p), s0.limit()),
+            typ_below(typ_of(*q), s0.limit()),
+        decreases n - i,
+    {
+        let ghost s_prev = *s;
+        proof {
+            lemma_func_parts(*p, s0.limit());
+            lemma_func_parts(*q, s0.limit());
+            assert(p->Func_0@ == xs@);
+            assert(q->Func_0@ == ys@);
+            let ii = i as int;
+            assert(args_of(*p, n as nat)[ii] == typ_of(p->Func_0@[ii]));
+            assert(args_of(*q, n as nat)[ii] == typ_of(q->Func_0@[ii]));
+            assert(typ_below(typ_of(ys@[ii]), s0.limit()));
+            assert(typ_below(typ_of(xs@[ii]), s0.limit()));
+            lemma_typ_below_mono(typ_of(ys@[i as int]), s0.limit(), s.limit());
+            lemma_typ_below_mono(typ_of(xs@[i as int]), s0.limit(), s.limit());
+        }
+        let ghost e_prev = out.assumed();
+        let c = unify_plain(s, out, &ys[i], &xs[i], fuel - 1);
+        proof {
+            if run.plain && c.plain {
+                lemma_good_trans(&s0, &s_prev, s);
+                if run.clean && c.clean {
+                    assert forall|sf: Store, n: nat|
+                        extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies (forall|
+                            j: int,
+                        |
+                            0 <= j < i + 1 ==> #[trigger] eqv(
+                                &sf,
+                                typ_of(ys@[j]),
+                                typ_of(xs@[j]),
+                                n,
+                            )) && hyp(&sf, out.assumed(), n) by {
+                        lemma_extends_trans(&s_prev, s, &sf);
+                        lemma_gives_use(
+                            s,
+                            &sf,
+                            e_prev,
+                            out.assumed(),
+                            typ_of(ys@[i as int]),
+                            typ_of(xs@[i as int]),
+                            n,
+                        );
+                    }
+                }
+            }
+        }
+        proof {
+            if run.plain && !run.unclaimed && !c.unclaimed {
+                if c.plain {
+                assert forall|sg: Subst|
+                    respects(sg, &s0) && unifies(sg, tp, tq) implies exists|sg2: Subst|
+                    #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()) by {
+                    lemma_func_unifies(sg, &s0, tp, tq, *p, *q);
+                    assert(unifies(sg, typ_of(ys@[i as int]), typ_of(xs@[i as int])));
+                    let sg1 = choose|sg1: Subst|
+                        respects(sg1, &s_prev) && agree(sg, sg1, s0.limit());
+                    lemma_apply_agree(sg, sg1, s0.limit(), typ_of(ys@[i as int]));
+                    lemma_apply_agree(sg, sg1, s0.limit(), typ_of(xs@[i as int]));
+                    assert(unifies(sg1, typ_of(ys@[i as int]), typ_of(xs@[i as int])));
+                    let sg3 = choose|sg3: Subst|
+                        respects(sg3, s) && agree(sg1, sg3, s_prev.limit());
+                    lemma_agree_trans(
+                        sg,
+                        sg1,
+                        sg3,
+                        s0.limit(),
+                        s_prev.limit(),
+                        s0.limit(),
+                    );
+                }
+                }
+                if c.refuted {
+                    assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
+                        sg,
+                        tp,
+                        tq,
+                    ) by {
+                        if unifies(sg, tp, tq) {
+                            lemma_func_unifies(sg, &s0, tp, tq, *p, *q);
+                            assert(unifies(
+                                sg,
+                                typ_of(ys@[i as int]),
+                                typ_of(xs@[i as int]),
+                            ));
+                            let sg1 = choose|sg1: Subst|
+                                respects(sg1, &s_prev) && agree(sg, sg1, s0.limit());
+                            lemma_apply_agree(
+                                sg,
+                                sg1,
+                                s0.limit(),
+                                typ_of(ys@[i as int]),
+                            );
+                            lemma_apply_agree(
+                                sg,
+                                sg1,
+                                s0.limit(),
+                                typ_of(xs@[i as int]),
+                            );
+                            assert(unifies(
+                                sg1,
+                                typ_of(ys@[i as int]),
+                                typ_of(xs@[i as int]),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        run = Run {
+            clean: run.clean && c.clean,
+            plain: run.plain && c.plain,
+            refuted: run.refuted || (run.plain && c.refuted),
+            unclaimed: run.unclaimed || c.unclaimed,
+        };
+        i += 1;
+    }
+    let ghost s_prev = *s;
+    proof {
+        lemma_func_parts(*p, s0.limit());
+        lemma_func_parts(*q, s0.limit());
+        lemma_typ_below_mono(ret_typ(*p), s0.limit(), s.limit());
+        lemma_typ_below_mono(ret_typ(*q), s0.limit(), s.limit());
+    }
+    let ghost e_prev = out.assumed();
+    let c = unify_plain(s, out, r, q2, fuel - 1);
+    proof {
+        if run.plain && c.plain {
+            lemma_good_trans(&s0, &s_prev, s);
+            if run.clean && c.clean {
+                let xt = args_of(*p, n as nat);
+                let yt = args_of(*q, n as nat);
+                assert(typ_of(*p) == Typ::Func(xt, Box::new(ret_typ(*p))));
+                assert(typ_of(*q) == Typ::Func(yt, Box::new(ret_typ(*q))));
+                assert forall|sf: Store, m: nat|
+                    extends(s, &sf) && #[trigger] hyp(&sf, ea, m) implies eqv(
+                    &sf,
+                    typ_of(*a),
+                    typ_of(*b),
+                    m,
+                ) && hyp(&sf, out.assumed(), m) by {
+                    lemma_extends_trans(&s_prev, s, &sf);
+                    lemma_extends_trans(&s0, s, &sf);
+                    lemma_gives_use(
+                        s,
+                        &sf,
+                        e_prev,
+                        out.assumed(),
+                        ret_typ(*p),
+                        ret_typ(*q),
+                        m,
+                    );
+                    if m > 0 {
+                        let k = (m - 1) as nat;
+                        lemma_hyp_mono(&sf, ea, k);
+                        lemma_gives_use(
+                            s,
+                            &sf,
+                            e_prev,
+                            out.assumed(),
+                            ret_typ(*p),
+                            ret_typ(*q),
+                            k,
+                        );
+                        lemma_res_ext(&s0, &sf, tp, typ_of(*p));
+                        lemma_res_ext(&s0, &sf, tq, typ_of(*q));
+                        lemma_res_of_stuck(&sf, typ_of(*p));
+                        lemma_res_of_stuck(&sf, typ_of(*q));
+                        assert forall|j: int|
+                            0 <= j < xt.len() implies #[trigger] eqv(
+                            &sf,
+                            yt[j],
+                            xt[j],
+                            k,
+                        ) by {
+                            assert(yt[j] == typ_of(ys@[j]));
+                            assert(xt[j] == typ_of(xs@[j]));
+                        }
+                        lemma_eqv_func_at(
+                            &sf,
+                            tp,
+                            tq,
+                            xt,
+                            Box::new(ret_typ(*p)),
+                            yt,
+                            Box::new(ret_typ(*q)),
+                            m,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    proof {
+        if run.plain && !run.unclaimed && !c.unclaimed {
+            if c.plain {
+            assert forall|sg: Subst|
+                respects(sg, &s0) && unifies(sg, tp, tq) implies exists|sg2: Subst|
+                #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()) by {
+                lemma_func_unifies(sg, &s0, tp, tq, *p, *q);
+                let sg1 = choose|sg1: Subst|
+                    respects(sg1, &s_prev) && agree(sg, sg1, s0.limit());
+                lemma_apply_agree(sg, sg1, s0.limit(), ret_typ(*p));
+                lemma_apply_agree(sg, sg1, s0.limit(), ret_typ(*q));
+                assert(unifies(sg1, ret_typ(*p), ret_typ(*q)));
+                let sg3 = choose|sg3: Subst|
+                    respects(sg3, s) && agree(sg1, sg3, s_prev.limit());
+                lemma_agree_trans(
+                    sg,
+                    sg1,
+                    sg3,
+                    s0.limit(),
+                    s_prev.limit(),
+                    s0.limit(),
+                );
+            }
+            }
+            if c.refuted {
+                assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
+                    sg,
+                    tp,
+                    tq,
+                ) by {
+                    if unifies(sg, tp, tq) {
+                        lemma_func_unifies(sg, &s0, tp, tq, *p, *q);
+                        let sg1 = choose|sg1: Subst|
+                            respects(sg1, &s_prev) && agree(sg, sg1, s0.limit());
+                        lemma_apply_agree(sg, sg1, s0.limit(), ret_typ(*p));
+                        lemma_apply_agree(sg, sg1, s0.limit(), ret_typ(*q));
+                        assert(unifies(sg1, ret_typ(*p), ret_typ(*q)));
+                    }
+                }
+            }
+        }
+    }
+    Run {
+        clean: run.clean && c.clean,
+        plain: run.plain && c.plain,
+        refuted: run.refuted || (run.plain && c.refuted),
+        unclaimed: run.unclaimed || c.unclaimed,
+    }
+}
+
+/// `unify_plain` on `a` and `b`, which resolve to `p` and `q`, at least one of them recursive:
+/// the pair is assumed equal while their unfoldings are unified.
+#[verifier::rlimit(1000)]
+#[verifier::spinoff_prover]
+#[allow(clippy::too_many_arguments)]
+fn unify_rec<O: Outside>(
+    s: &mut Store,
+    out: &mut O,
+    a: &Ty,
+    b: &Ty,
+    p: &Ty,
+    q: &Ty,
+    fuel: u32,
+) -> (done: Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        fuel > 0,
+        res(&*old(s), typ_of(*a)) == Some(typ_of(*p)),
+        res(&*old(s), typ_of(*b)) == Some(typ_of(*q)),
+        typ_below(typ_of(*p), old(s).limit()),
+        typ_below(typ_of(*q), old(s).limit()),
+        *p is Rec || *q is Rec,
+        !(*p is Var) && !(*q is Var),
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        done.plain ==> good(&*old(s), &*final(s)),
+        done.plain && done.clean ==> gives(
+            &*final(s),
+            old(out).assumed(),
+            final(out).assumed(),
+            typ_of(*a),
+            typ_of(*b),
+        ),
+        done.plain && !done.unclaimed ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> exists|sg2: Subst|
+                #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
+        !done.unclaimed && done.refuted ==> forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
+        fin(&*old(s)) && done.plain ==> fin(&*final(s)),
+    decreases fuel, 1nat,
+{
+    let ghost s0 = *s;
+    let ghost ea = out.assumed();
+    let ghost (tp, tq) = (typ_of(*a), typ_of(*b));
+    proof {
+        lemma_agree_self();
+        lemma_good_refl(&s0);
+        assert forall|sg: Subst| respects(sg, &s0) implies kall(
+            apply(sg, tp),
+            apply(sg, typ_of(*p)),
+        ) && kall(apply(sg, tq), apply(sg, typ_of(*q))) by {
+            lemma_apply_res(sg, &s0, tp, typ_of(*p));
+            lemma_apply_res(sg, &s0, tq, typ_of(*q));
+        }
+    }
+    match out.assume(p, q) {
+        Assume::Same => {
+            proof {
+                assert(typ_of(*p) == typ_of(*q));
+                lemma_sound_of_res_eq(&s0, tp, tq);
+                lemma_gives_of_sound(&s0, ea, tp, tq);
+                lemma_good_refl(&s0);
+            }
+            Run { clean: true, plain: true, refuted: false, unclaimed: true }
+        },
+        Assume::TooMany => {
+            out.too_complex(s);
+            proof {
+                lemma_good_refl(&s0);
+            }
+            Run { clean: false, plain: true, refuted: false, unclaimed: true }
+        },
+        Assume::Hit => {
+            proof {
+                lemma_good_refl(&s0);
+                let pair = (typ_of(*p), typ_of(*q));
+                assert(ea.contains(pair));
+                assert forall|sf: Store, n: nat|
+                    extends(&s0, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv(
+                    &sf,
+                    tp,
+                    tq,
+                    n,
+                ) && hyp(&sf, ea, n) by {
+                    reveal_with_fuel(eqv, 2);
+                    assert(eqv(&sf, pair.0, pair.1, n));
+                    if n > 0 {
+                        lemma_res_ext(&s0, &sf, tp, typ_of(*p));
+                        lemma_res_ext(&s0, &sf, tq, typ_of(*q));
+                        lemma_res_stuck(&s0, tp, typ_of(*p));
+                        lemma_res_stuck(&s0, tq, typ_of(*q));
+                        lemma_res_of_stuck(&sf, typ_of(*p));
+                        lemma_res_of_stuck(&sf, typ_of(*q));
+                    }
+                }
+            }
+            Run { clean: true, plain: true, refuted: false, unclaimed: true }
+        },
+        Assume::New => {
+            if !out.within_budget(s, p) || !out.within_budget(s, q) {
+                out.too_complex(s);
+                proof {
+                    lemma_good_refl(&s0);
+                }
+                return Run { clean: false, plain: true, refuted: false, unclaimed: true };
+            }
+            let pu = unfold_head(p);
+            let qu = unfold_head(q);
+            proof {
+                lemma_open_head_below(typ_of(*p), s0.limit());
+                lemma_open_head_below(typ_of(*q), s0.limit());
+                assert(*s == s0);
+            }
+            let c = unify_plain(s, out, &pu, &qu, fuel - 1);
+            proof {
+                if c.plain && c.clean {
+                    let hp = typ_of(*p);
+                    let hq = typ_of(*q);
+                    lemma_res_stuck(&s0, tp, hp);
+                    lemma_res_stuck(&s0, tq, hq);
+                    assert forall|sf: Store, n: nat|
+                        extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv(
+                        &sf,
+                        tp,
+                        tq,
+                        n,
+                    ) && hyp(&sf, out.assumed(), n) by {
+                        lemma_extends_trans(&s0, s, &sf);
+                        lemma_res_ext(&s0, &sf, tp, hp);
+                        lemma_res_ext(&s0, &sf, tq, hq);
+                        lemma_res_of_stuck(&sf, hp);
+                        lemma_res_of_stuck(&sf, hq);
+                        assert forall|m: nat|
+                            #![trigger hyp(&sf, ea.insert((hp, hq)), m)]
+                            hyp(&sf, ea.insert((hp, hq)), m) implies eqv(
+                            &sf,
+                            open_head(hp),
+                            open_head(hq),
+                            m,
+                        ) && hyp(&sf, out.assumed(), m) by {
+                            lemma_gives_use(
+                                s,
+                                &sf,
+                                ea.insert((hp, hq)),
+                                out.assumed(),
+                                typ_of(pu),
+                                typ_of(qu),
+                                m,
+                            );
+                        }
+                        lemma_rec_levels(&sf, ea, out.assumed(), hp, hq, n);
+                        assert(hyp(&sf, ea.insert((hp, hq)), n)) by {
+                            assert forall|pr: (Typ, Typ)|
+                                #[trigger] ea.insert((hp, hq)).contains(pr) implies eqv(
+                                &sf,
+                                pr.0,
+                                pr.1,
+                                n,
+                            ) by {
+                                if pr != (hp, hq) {
+                                    assert(ea.contains(pr));
+                                }
+                            }
+                        }
+                        lemma_gives_use(
+                            s,
+                            &sf,
+                            ea.insert((hp, hq)),
+                            out.assumed(),
+                            typ_of(pu),
+                            typ_of(qu),
+                            n,
+                        );
+                        reveal_with_fuel(eqv, 2);
+                    }
+                }
+            }
+            Run { clean: c.clean, plain: c.plain, refuted: c.refuted, unclaimed: true }
+        },
+    }
+}
+
 #[verifier::rlimit(1000)]
 #[verifier::spinoff_prover]
 pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel: u32) -> (r: Run)
@@ -12393,307 +12948,10 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             Run { clean: true, plain: true, refuted: false, unclaimed: false }
         },
         (Ty::Func(xs, r), Ty::Func(ys, q2)) => {
-            if xs.len() != ys.len() {
-                out.arity(s, p, q);
-                proof {
-                    lemma_func_parts(*p, s0.limit());
-                    lemma_func_parts(*q, s0.limit());
-                    assert forall|sg: Subst| respects(sg, &s0) implies !unifies(sg, tp, tq) by {
-                        lemma_func_apply_len(sg, typ_of(*p), typ_of(*q));
-                        lemma_kall_via(
-                            apply(sg, tp),
-                            apply(sg, tq),
-                            apply(sg, typ_of(*p)),
-                            apply(sg, typ_of(*q)),
-                        );
-                    }
-                }
-                return Run { clean: false, plain: true, refuted: true, unclaimed: false };
-            }
-            let n = xs.len();
-            let mut i: usize = 0;
-            let mut run = Run { clean: true, plain: true, refuted: false, unclaimed: false };
             proof {
-                lemma_func_parts(*p, s0.limit());
-                lemma_func_parts(*q, s0.limit());
-                assert(*p == Ty::Func(*xs, *r));
-                assert(*q == Ty::Func(*ys, *q2));
                 assert(!swap);
             }
-            while i < n
-                invariant
-                    fuel > 0,
-                    n == xs@.len(),
-                    n == ys@.len(),
-                    i <= n,
-                    s.wf(),
-                    s.now(),
-                    s.limit() >= s0.limit(),
-                    lacks_kept(&s0) ==> lacks_kept(s),
-                    run.plain ==> good(&s0, s),
-                    fin(&s0) && run.plain ==> fin(s),
-                    res(&s0, tp) == Some(typ_of(*p)),
-                    res(&s0, tq) == Some(typ_of(*q)),
-                    run.plain && !run.unclaimed ==> forall|sg: Subst|
-                        #![trigger respects(sg, &s0)]
-                        respects(sg, &s0) && unifies(sg, tp, tq) ==> exists|sg2: Subst|
-                            #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()),
-                    !run.unclaimed && run.refuted ==> forall|sg: Subst|
-                        #![trigger respects(sg, &s0)]
-                        respects(sg, &s0) ==> !unifies(sg, tp, tq),
-                    run.plain && run.clean ==> forall|sf: Store, n: nat|
-                        #![trigger hyp(&sf, ea, n)]
-                        extends(s, &sf) && hyp(&sf, ea, n) ==> (forall|j: int|
-                            0 <= j < i ==> #[trigger] eqv(
-                                &sf,
-                                typ_of(ys@[j]),
-                                typ_of(xs@[j]),
-                                n,
-                            )) && hyp(&sf, out.assumed(), n),
-                    *p == Ty::Func(*xs, *r),
-                    *q == Ty::Func(*ys, *q2),
-                    typ_below(typ_of(*p), s0.limit()),
-                    typ_below(typ_of(*q), s0.limit()),
-                decreases n - i,
-            {
-                let ghost s_prev = *s;
-                proof {
-                    lemma_func_parts(*p, s0.limit());
-                    lemma_func_parts(*q, s0.limit());
-                    assert(p->Func_0@ == xs@);
-                    assert(q->Func_0@ == ys@);
-                    let ii = i as int;
-                    assert(args_of(*p, n as nat)[ii] == typ_of(p->Func_0@[ii]));
-                    assert(args_of(*q, n as nat)[ii] == typ_of(q->Func_0@[ii]));
-                    assert(typ_below(typ_of(ys@[ii]), s0.limit()));
-                    assert(typ_below(typ_of(xs@[ii]), s0.limit()));
-                    lemma_typ_below_mono(typ_of(ys@[i as int]), s0.limit(), s.limit());
-                    lemma_typ_below_mono(typ_of(xs@[i as int]), s0.limit(), s.limit());
-                }
-                let ghost e_prev = out.assumed();
-                let c = unify_plain(s, out, &ys[i], &xs[i], fuel - 1);
-                proof {
-                    if run.plain && c.plain {
-                        lemma_good_trans(&s0, &s_prev, s);
-                        if run.clean && c.clean {
-                            assert forall|sf: Store, n: nat|
-                                extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies (forall|
-                                    j: int,
-                                |
-                                    0 <= j < i + 1 ==> #[trigger] eqv(
-                                        &sf,
-                                        typ_of(ys@[j]),
-                                        typ_of(xs@[j]),
-                                        n,
-                                    )) && hyp(&sf, out.assumed(), n) by {
-                                lemma_extends_trans(&s_prev, s, &sf);
-                                lemma_gives_use(
-                                    s,
-                                    &sf,
-                                    e_prev,
-                                    out.assumed(),
-                                    typ_of(ys@[i as int]),
-                                    typ_of(xs@[i as int]),
-                                    n,
-                                );
-                            }
-                        }
-                    }
-                }
-                proof {
-                    if run.plain && !run.unclaimed && !c.unclaimed {
-                        if c.plain {
-                        assert forall|sg: Subst|
-                            respects(sg, &s0) && unifies(sg, tp, tq) implies exists|sg2: Subst|
-                            #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()) by {
-                            lemma_func_unifies(sg, &s0, tp, tq, *p, *q);
-                            assert(unifies(sg, typ_of(ys@[i as int]), typ_of(xs@[i as int])));
-                            let sg1 = choose|sg1: Subst|
-                                respects(sg1, &s_prev) && agree(sg, sg1, s0.limit());
-                            lemma_apply_agree(sg, sg1, s0.limit(), typ_of(ys@[i as int]));
-                            lemma_apply_agree(sg, sg1, s0.limit(), typ_of(xs@[i as int]));
-                            assert(unifies(sg1, typ_of(ys@[i as int]), typ_of(xs@[i as int])));
-                            let sg3 = choose|sg3: Subst|
-                                respects(sg3, s) && agree(sg1, sg3, s_prev.limit());
-                            lemma_agree_trans(
-                                sg,
-                                sg1,
-                                sg3,
-                                s0.limit(),
-                                s_prev.limit(),
-                                s0.limit(),
-                            );
-                        }
-                        }
-                        if c.refuted {
-                            assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
-                                sg,
-                                tp,
-                                tq,
-                            ) by {
-                                if unifies(sg, tp, tq) {
-                                    lemma_func_unifies(sg, &s0, tp, tq, *p, *q);
-                                    assert(unifies(
-                                        sg,
-                                        typ_of(ys@[i as int]),
-                                        typ_of(xs@[i as int]),
-                                    ));
-                                    let sg1 = choose|sg1: Subst|
-                                        respects(sg1, &s_prev) && agree(sg, sg1, s0.limit());
-                                    lemma_apply_agree(
-                                        sg,
-                                        sg1,
-                                        s0.limit(),
-                                        typ_of(ys@[i as int]),
-                                    );
-                                    lemma_apply_agree(
-                                        sg,
-                                        sg1,
-                                        s0.limit(),
-                                        typ_of(xs@[i as int]),
-                                    );
-                                    assert(unifies(
-                                        sg1,
-                                        typ_of(ys@[i as int]),
-                                        typ_of(xs@[i as int]),
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-                run = Run {
-                    clean: run.clean && c.clean,
-                    plain: run.plain && c.plain,
-                    refuted: run.refuted || (run.plain && c.refuted),
-                    unclaimed: run.unclaimed || c.unclaimed,
-                };
-                i += 1;
-            }
-            let ghost s_prev = *s;
-            proof {
-                lemma_func_parts(*p, s0.limit());
-                lemma_func_parts(*q, s0.limit());
-                lemma_typ_below_mono(ret_typ(*p), s0.limit(), s.limit());
-                lemma_typ_below_mono(ret_typ(*q), s0.limit(), s.limit());
-            }
-            let ghost e_prev = out.assumed();
-            let c = unify_plain(s, out, r, q2, fuel - 1);
-            proof {
-                if run.plain && c.plain {
-                    lemma_good_trans(&s0, &s_prev, s);
-                    if run.clean && c.clean {
-                        let xt = args_of(*p, n as nat);
-                        let yt = args_of(*q, n as nat);
-                        assert(typ_of(*p) == Typ::Func(xt, Box::new(ret_typ(*p))));
-                        assert(typ_of(*q) == Typ::Func(yt, Box::new(ret_typ(*q))));
-                        assert forall|sf: Store, m: nat|
-                            extends(s, &sf) && #[trigger] hyp(&sf, ea, m) implies eqv(
-                            &sf,
-                            typ_of(*a),
-                            typ_of(*b),
-                            m,
-                        ) && hyp(&sf, out.assumed(), m) by {
-                            lemma_extends_trans(&s_prev, s, &sf);
-                            lemma_extends_trans(&s0, s, &sf);
-                            lemma_gives_use(
-                                s,
-                                &sf,
-                                e_prev,
-                                out.assumed(),
-                                ret_typ(*p),
-                                ret_typ(*q),
-                                m,
-                            );
-                            if m > 0 {
-                                let k = (m - 1) as nat;
-                                lemma_hyp_mono(&sf, ea, k);
-                                lemma_gives_use(
-                                    s,
-                                    &sf,
-                                    e_prev,
-                                    out.assumed(),
-                                    ret_typ(*p),
-                                    ret_typ(*q),
-                                    k,
-                                );
-                                lemma_res_ext(&s0, &sf, tp, typ_of(*p));
-                                lemma_res_ext(&s0, &sf, tq, typ_of(*q));
-                                lemma_res_of_stuck(&sf, typ_of(*p));
-                                lemma_res_of_stuck(&sf, typ_of(*q));
-                                assert forall|j: int|
-                                    0 <= j < xt.len() implies #[trigger] eqv(
-                                    &sf,
-                                    yt[j],
-                                    xt[j],
-                                    k,
-                                ) by {
-                                    assert(yt[j] == typ_of(ys@[j]));
-                                    assert(xt[j] == typ_of(xs@[j]));
-                                }
-                                lemma_eqv_func_at(
-                                    &sf,
-                                    tp,
-                                    tq,
-                                    xt,
-                                    Box::new(ret_typ(*p)),
-                                    yt,
-                                    Box::new(ret_typ(*q)),
-                                    m,
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            proof {
-                if run.plain && !run.unclaimed && !c.unclaimed {
-                    if c.plain {
-                    assert forall|sg: Subst|
-                        respects(sg, &s0) && unifies(sg, tp, tq) implies exists|sg2: Subst|
-                        #[trigger] respects(sg2, s) && agree(sg, sg2, s0.limit()) by {
-                        lemma_func_unifies(sg, &s0, tp, tq, *p, *q);
-                        let sg1 = choose|sg1: Subst|
-                            respects(sg1, &s_prev) && agree(sg, sg1, s0.limit());
-                        lemma_apply_agree(sg, sg1, s0.limit(), ret_typ(*p));
-                        lemma_apply_agree(sg, sg1, s0.limit(), ret_typ(*q));
-                        assert(unifies(sg1, ret_typ(*p), ret_typ(*q)));
-                        let sg3 = choose|sg3: Subst|
-                            respects(sg3, s) && agree(sg1, sg3, s_prev.limit());
-                        lemma_agree_trans(
-                            sg,
-                            sg1,
-                            sg3,
-                            s0.limit(),
-                            s_prev.limit(),
-                            s0.limit(),
-                        );
-                    }
-                    }
-                    if c.refuted {
-                        assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
-                            sg,
-                            tp,
-                            tq,
-                        ) by {
-                            if unifies(sg, tp, tq) {
-                                lemma_func_unifies(sg, &s0, tp, tq, *p, *q);
-                                let sg1 = choose|sg1: Subst|
-                                    respects(sg1, &s_prev) && agree(sg, sg1, s0.limit());
-                                lemma_apply_agree(sg, sg1, s0.limit(), ret_typ(*p));
-                                lemma_apply_agree(sg, sg1, s0.limit(), ret_typ(*q));
-                                assert(unifies(sg1, ret_typ(*p), ret_typ(*q)));
-                            }
-                        }
-                    }
-                }
-            }
-            Run {
-                clean: run.clean && c.clean,
-                plain: run.plain && c.plain,
-                refuted: run.refuted || (run.plain && c.refuted),
-                unclaimed: run.unclaimed || c.unclaimed,
-            }
+            unify_funcs(s, out, a, b, p, q, xs, r, ys, q2, fuel)
         },
         (Ty::Record(ra), Ty::Record(rb)) => {
             proof {
@@ -12796,133 +13054,8 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         (Ty::Rec(..), _) | (_, Ty::Rec(..)) => {
             proof {
                 assert(!swap);
-                assert(!(p is Var) && !(q is Var));
             }
-            match out.assume(p, q) {
-                Assume::Same => {
-                    proof {
-                        assert(typ_of(*p) == typ_of(*q));
-                        lemma_sound_of_res_eq(&s0, tp, tq);
-                        lemma_gives_of_sound(&s0, ea, tp, tq);
-                        lemma_good_refl(&s0);
-                    }
-                    Run { clean: true, plain: true, refuted: false, unclaimed: true }
-                },
-                Assume::TooMany => {
-                    out.too_complex(s);
-                    proof {
-                        lemma_good_refl(&s0);
-                    }
-                    Run { clean: false, plain: true, refuted: false, unclaimed: true }
-                },
-                Assume::Hit => {
-                    proof {
-                        lemma_good_refl(&s0);
-                        let pair = (typ_of(*p), typ_of(*q));
-                        assert(ea.contains(pair));
-                        assert forall|sf: Store, n: nat|
-                            extends(&s0, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv(
-                            &sf,
-                            tp,
-                            tq,
-                            n,
-                        ) && hyp(&sf, ea, n) by {
-                            reveal_with_fuel(eqv, 2);
-                            assert(eqv(&sf, pair.0, pair.1, n));
-                            if n > 0 {
-                                lemma_res_ext(&s0, &sf, tp, typ_of(*p));
-                                lemma_res_ext(&s0, &sf, tq, typ_of(*q));
-                                lemma_res_stuck(&s0, tp, typ_of(*p));
-                                lemma_res_stuck(&s0, tq, typ_of(*q));
-                                lemma_res_of_stuck(&sf, typ_of(*p));
-                                lemma_res_of_stuck(&sf, typ_of(*q));
-                            }
-                        }
-                    }
-                    Run { clean: true, plain: true, refuted: false, unclaimed: true }
-                },
-                Assume::New => {
-                    if !out.within_budget(s, p) || !out.within_budget(s, q) {
-                        out.too_complex(s);
-                        proof {
-                            lemma_good_refl(&s0);
-                        }
-                        return Run { clean: false, plain: true, refuted: false, unclaimed: true };
-                    }
-                    let pu = unfold_head(p);
-                    let qu = unfold_head(q);
-                    proof {
-                        lemma_open_head_below(typ_of(*p), s0.limit());
-                        lemma_open_head_below(typ_of(*q), s0.limit());
-                        assert(*s == s0);
-                    }
-                    let c = unify_plain(s, out, &pu, &qu, fuel - 1);
-                    proof {
-                        if c.plain && c.clean {
-                            let hp = typ_of(*p);
-                            let hq = typ_of(*q);
-                            lemma_res_stuck(&s0, tp, hp);
-                            lemma_res_stuck(&s0, tq, hq);
-                            assert forall|sf: Store, n: nat|
-                                extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv(
-                                &sf,
-                                tp,
-                                tq,
-                                n,
-                            ) && hyp(&sf, out.assumed(), n) by {
-                                lemma_extends_trans(&s0, s, &sf);
-                                lemma_res_ext(&s0, &sf, tp, hp);
-                                lemma_res_ext(&s0, &sf, tq, hq);
-                                lemma_res_of_stuck(&sf, hp);
-                                lemma_res_of_stuck(&sf, hq);
-                                assert forall|m: nat|
-                                    #![trigger hyp(&sf, ea.insert((hp, hq)), m)]
-                                    hyp(&sf, ea.insert((hp, hq)), m) implies eqv(
-                                    &sf,
-                                    open_head(hp),
-                                    open_head(hq),
-                                    m,
-                                ) && hyp(&sf, out.assumed(), m) by {
-                                    lemma_gives_use(
-                                        s,
-                                        &sf,
-                                        ea.insert((hp, hq)),
-                                        out.assumed(),
-                                        typ_of(pu),
-                                        typ_of(qu),
-                                        m,
-                                    );
-                                }
-                                lemma_rec_levels(&sf, ea, out.assumed(), hp, hq, n);
-                                assert(hyp(&sf, ea.insert((hp, hq)), n)) by {
-                                    assert forall|pr: (Typ, Typ)|
-                                        #[trigger] ea.insert((hp, hq)).contains(pr) implies eqv(
-                                        &sf,
-                                        pr.0,
-                                        pr.1,
-                                        n,
-                                    ) by {
-                                        if pr != (hp, hq) {
-                                            assert(ea.contains(pr));
-                                        }
-                                    }
-                                }
-                                lemma_gives_use(
-                                    s,
-                                    &sf,
-                                    ea.insert((hp, hq)),
-                                    out.assumed(),
-                                    typ_of(pu),
-                                    typ_of(qu),
-                                    n,
-                                );
-                                reveal_with_fuel(eqv, 2);
-                            }
-                        }
-                    }
-                    Run { clean: c.clean, plain: c.plain, refuted: c.refuted, unclaimed: true }
-                },
-            }
+            unify_rec(s, out, a, b, p, q, fuel)
         },
         _ => {
             proof {
