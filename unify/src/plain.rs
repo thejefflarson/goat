@@ -12093,7 +12093,8 @@ fn bind_record<O: Outside>(
 /// by pair, then the results.
 #[verifier::rlimit(1000)]
 #[verifier::spinoff_prover]
-#[allow(clippy::too_many_arguments)]
+// `xs` and `ys` are `&Vec` because the requires equate them with the vectors inside `p` and `q`.
+#[allow(unused_variables, clippy::too_many_arguments, clippy::ptr_arg)]
 fn unify_funcs<O: Outside>(
     s: &mut Store,
     out: &mut O,
@@ -12460,7 +12461,7 @@ fn unify_funcs<O: Outside>(
 /// the pair is assumed equal while their unfoldings are unified.
 #[verifier::rlimit(1000)]
 #[verifier::spinoff_prover]
-#[allow(clippy::too_many_arguments)]
+#[allow(unused_variables, clippy::too_many_arguments)]
 fn unify_rec<O: Outside>(
     s: &mut Store,
     out: &mut O,

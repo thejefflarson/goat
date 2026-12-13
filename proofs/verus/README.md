@@ -1218,6 +1218,25 @@ below the old limit, and carries the premises and the flag discipline from `s0` 
 with some `fs2`). `lemma_mg_bind` proves it for `unify_plain`'s bind arm: the re-choice is empty
 and `sg` is its own witness (`lemma_carries_bind`). Neither is wired into `unify_plain` yet.
 
+#### As built, V3c, `unify_plain` split by arm
+
+Three arms of `unify_plain` are their own functions, each with `unify_plain`'s ensures over `a`
+and `b`: `unify_funcs` (two functions, with the loop over the arguments), `unify_rec` (a recursive
+type at either head) and `bind_var` (the bind once the occurs check passes, beside `bind_record`).
+Each takes what `unify_plain` knew at that arm as requires: `a` and `b` resolve to `p` and `q`, or
+one of them to `x` and the other to `t`. The code runs the same steps in the same order. Verus checks
+a function's body as one query, so a body that holds every arm makes Z3 carry all of their facts
+at once; the split is what leaves room to wire step 2 in. Measured on CI (`verus` job, `--time-expanded --output-json`, whole crate):
+
+| function | before: time | before: rlimit | after: time | after: rlimit |
+| --- | --- | --- | --- | --- |
+| `unify_plain` | 318.8 s | 1,231,302,181 | 2.1 s | 5,104,255 |
+| `unify_funcs` | | | 0.3 s | 951,118 |
+| `unify_rec` | | | 0.2 s | 564,724 |
+| `bind_var` | | | 0.1 s | 230,289 |
+
+Seconds vary with the runner's load; the rlimit counts are Z3's resource units and do not.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
