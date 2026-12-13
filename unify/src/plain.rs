@@ -13010,7 +13010,7 @@ fn unify_row_arm<O: Outside>(
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && done.plain ==> fin(&*final(s)),
-        done.plain && done.clean && !variant && xf_in(&*old(s), typ_of(*a), typ_of(*b)) ==> mg_out(
+        done.plain && done.clean && xf_in(&*old(s), typ_of(*a), typ_of(*b)) ==> mg_out(
             &*old(s),
             &*final(s),
             typ_of(*a),
@@ -13030,18 +13030,21 @@ fn unify_row_arm<O: Outside>(
         } else {
             assert(typ_of(*p) == Typ::Record(rw_of(*ra)));
             assert(typ_of(*q) == Typ::Record(rw_of(*rb)));
-            lemma_res_of_stuck(&s0, typ_of(*p));
-            lemma_res_of_stuck(&s0, typ_of(*q));
-            if fin(&s0) {
-                lemma_full_res_eq(&s0, tp, typ_of(*p));
-                lemma_full_res_eq(&s0, tq, typ_of(*q));
-            }
+        }
+        lemma_res_of_stuck(&s0, typ_of(*p));
+        lemma_res_of_stuck(&s0, typ_of(*q));
+        if fin(&s0) {
+            lemma_full_res_eq(&s0, tp, typ_of(*p));
+            lemma_full_res_eq(&s0, tq, typ_of(*q));
         }
     }
     let c = unify_rows(s, out, ra, rb, variant, fuel, ROW_SPINE);
     out.note_rows(c.plain);
     proof {
-        if c.plain && c.clean && !variant && xf_in(&s0, tp, tq) {
+        if c.plain && c.clean && xf_in(&s0, tp, tq) {
+            if variant {
+                lemma_mg_out_variant(&s0, s, rw_of(*ra), rw_of(*rb));
+            }
             lemma_mg_out_res(&s0, s, tp, tq, typ_of(*p), typ_of(*q));
         }
     }
@@ -13304,9 +13307,6 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         (Ty::Variant(ra), Ty::Variant(rb)) => {
             proof {
                 assert(!swap);
-                if fin(&s0) {
-                    lemma_xf_head(&s0, tp, typ_of(*p));
-                }
             }
             unify_row_arm(s, out, a, b, p, q, ra, rb, true, fuel)
         },
@@ -16211,8 +16211,8 @@ pub proof fn lemma_mg_bind_arm(
 
 /// The pairs whose step 2 `unify_plain` states: one side reads as a variable and the other as
 /// neither that variable nor a record, so a clean run on them is `bind_var`'s; or both inputs
-/// read with only closed records of entries of certain presence (`xf_in`), so a clean run on them
-/// takes only the bind, function, record and constant arms.
+/// read with only closed records and variants of entries of certain presence (`xf_in`), so a
+/// clean run on them takes only the bind, function, row and constant arms.
 pub open spec fn mg_arm(s: &Store, a: Typ, b: Typ) -> bool {
     ||| match (res(s, a), res(s, b)) {
         (Some(Typ::Var(x)), Some(t)) => t != Typ::Var(x) && !(t is Record),
@@ -16222,7 +16222,7 @@ pub open spec fn mg_arm(s: &Store, a: Typ, b: Typ) -> bool {
     ||| xf_in(s, a, b)
 }
 
-/// `t` has no variant or recursive type in it, and every record in it is closed and has only
+/// `t` has no recursive type in it, and every record and variant in it is closed and has only
 /// entries of certain presence (`xf_rw`). A flag is not asked about.
 pub open spec fn xf_t(t: Typ) -> bool
     decreases t, 1nat, 0nat,
@@ -16231,8 +16231,8 @@ pub open spec fn xf_t(t: Typ) -> bool
         Typ::Func(xs, r) => (forall|i: int| 0 <= i < xs.len() ==> xf_t(#[trigger] xs[i])) && xf_t(
             *r,
         ),
-        Typ::Record(r) => xf_rw(r),
-        Typ::Variant(_) | Typ::Rec(..) => false,
+        Typ::Record(r) | Typ::Variant(r) => xf_rw(r),
+        Typ::Rec(..) => false,
         _ => true,
     }
 }
@@ -16459,6 +16459,12 @@ proof fn lemma_xf_carry(s: &Store, s2: &Store, t: Typ)
             lemma_row_fin(s2, t);
             lemma_xf_carry_rw(s, s2, r);
         },
+        Typ::Variant(r) => {
+            lemma_res_of_stuck(s2, t);
+            lemma_full_variant(s2, t, r);
+            lemma_row_fin(s2, t);
+            lemma_xf_carry_rw(s, s2, r);
+        },
         _ => {
             lemma_full_leaf(s2, t);
         },
@@ -16504,7 +16510,7 @@ proof fn lemma_xf_no_pres(p: u32, t: Typ)
             lemma_xf_no_pres_args(p, t, 0);
             lemma_xf_no_pres(p, *r);
         },
-        Typ::Record(r) => lemma_xf_no_pres_rw(p, r),
+        Typ::Record(r) | Typ::Variant(r) => lemma_xf_no_pres_rw(p, r),
         _ => {},
     }
 }
@@ -16538,23 +16544,18 @@ proof fn lemma_xf_no_pres_args(p: u32, t: Typ, i: nat)
     }
 }
 
-/// A type that resolves to a variant or a recursive type is not in the class `xf_t`.
+/// A type that resolves to a recursive type is not in the class `xf_t`.
 pub proof fn lemma_xf_head(s: &Store, t: Typ, h: Typ)
     requires
         fin(s),
         res(s, t) == Some(h),
-        h is Variant || h is Rec,
+        h is Rec,
     ensures
         !xf_t(full(s, t)),
 {
-    match h {
-        Typ::Variant(ra) => lemma_full_variant(s, t, ra),
-        _ => {
-            lemma_full_reads(s, t);
-            let n = choose|n: nat| reads(s, t, full(s, t), n);
-            assert(full(s, t) == h);
-        },
-    }
+    lemma_full_reads(s, t);
+    let n = choose|n: nat| reads(s, t, full(s, t), n);
+    assert(full(s, t) == h);
 }
 
 /// The bind of `x` to `tt`, in the class `xf_t`: every old variable reads in the class after it.
@@ -17592,6 +17593,87 @@ pub proof fn lemma_mg_out_res(s0: &Store, s: &Store, a: Typ, b: Typ, a2: Typ, b2
             assert(mg_pre_xf(s0, fs, sg, a2, b2));
             lemma_mg_step_res(s0, s, fs, sg, a, b, a2, b2);
         }
+    }
+}
+
+/// A pair of variants has step 2 when the pair of records of the same rows has it: every premise,
+/// `unifies` and the class read a variant's row as a record's, and the re-choice is empty.
+proof fn lemma_mg_out_variant(s0: &Store, s: &Store, ra: Rw, rb: Rw)
+    requires
+        xf_in(s0, Typ::Variant(ra), Typ::Variant(rb)),
+        xf_in(s0, Typ::Record(ra), Typ::Record(rb)) ==> mg_out(
+            s0,
+            s,
+            Typ::Record(ra),
+            Typ::Record(rb),
+        ),
+    ensures
+        mg_out(s0, s, Typ::Variant(ra), Typ::Variant(rb)),
+{
+    let (va, vb, ta, tb) = (
+        Typ::Variant(ra),
+        Typ::Variant(rb),
+        Typ::Record(ra),
+        Typ::Record(rb),
+    );
+    lemma_res_of_stuck(s0, va);
+    lemma_res_of_stuck(s0, vb);
+    lemma_res_of_stuck(s0, ta);
+    lemma_res_of_stuck(s0, tb);
+    lemma_full_variant(s0, va, ra);
+    lemma_full_variant(s0, vb, rb);
+    lemma_full_record(s0, ta, ra);
+    lemma_full_record(s0, tb, rb);
+    let (fa, fb) = (full_rw(s0, ra), full_rw(s0, rb));
+    assert(full(s0, va) == Typ::Variant(fa) && full(s0, ta) == Typ::Record(fa));
+    assert(full(s0, vb) == Typ::Variant(fb) && full(s0, tb) == Typ::Record(fb));
+    assert(xf_in(s0, ta, tb));
+    reveal(mg_out);
+    reveal(mg_call);
+    reveal(mg_call_xf);
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre_xf(s0, fs, sg, va, vb)]
+        mg_pre_xf(s0, fs, sg, va, vb) implies mg_step(s0, s, fs, sg, va, vb) by {
+        reveal(mg_pre_xf);
+        assert(apply(sg, va) == Typ::Variant(apply_rw(sg, ra)));
+        assert(apply(sg, vb) == Typ::Variant(apply_rw(sg, rb)));
+        assert(apply(sg, ta) == Typ::Record(apply_rw(sg, ra)));
+        assert(apply(sg, tb) == Typ::Record(apply_rw(sg, rb)));
+        lemma_kall_rows(apply_rw(sg, ra), apply_rw(sg, rb));
+        assert(ps_a(sg, full(s0, ta)) == ps_a(sg, full(s0, va)));
+        assert(ps_a(sg, full(s0, tb)) == ps_a(sg, full(s0, vb)));
+        assert(ld_t(s0, sg, full(s0, ta)) == ld_t(s0, sg, full(s0, va)));
+        assert(ld_t(s0, sg, full(s0, tb)) == ld_t(s0, sg, full(s0, vb)));
+        assert(af_t(sg, full(s0, ta)) == af_t(sg, full(s0, va)));
+        assert(af_t(sg, full(s0, tb)) == af_t(sg, full(s0, vb)));
+        assert(fd_t(fs, full(s0, ta)) == fd_t(fs, full(s0, va)));
+        assert(fd_t(fs, full(s0, tb)) == fd_t(fs, full(s0, vb)));
+        assert(mg_pre_xf(s0, fs, sg, ta, tb));
+        assert(mg_step(s0, s, fs, sg, ta, tb));
+        reveal(mg_step);
+        let (ps, sg2, fs2) = choose|ps: Set<u32>, sg2: Subst, fs2: Set<u32>|
+            {
+                &&& re_choice(s0, sg, ps, ta, tb)
+                &&& respects(sg2, s)
+                &&& agree(re_b(sg, ps), sg2, s0.limit())
+                &&& carries(s0, s, fs, fs2, re_b(sg, ps), sg2, s0.limit())
+            };
+        assert forall|p: u32| !ps.contains(p) by {
+            if ps.contains(p) {
+                lemma_xf_no_pres(p, full(s0, ta));
+                lemma_xf_no_pres(p, full(s0, tb));
+            }
+        }
+        assert(ps =~= Set::<u32>::empty());
+        lemma_re_b_empty(sg);
+        lemma_mg_step_empty(s0, s, fs, fs2, sg, sg2, va, vb);
+    }
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre(s0, fs, sg, va, vb)]
+        mg_pre(s0, fs, sg, va, vb) implies mg_step(s0, s, fs, sg, va, vb) by {
+        reveal(mg_pre);
+        reveal(mg_pre_xf);
+        assert(mg_pre_xf(s0, fs, sg, va, vb));
     }
 }
 
