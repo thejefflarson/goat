@@ -1336,6 +1336,74 @@ sub-pair. Measured on CI as above:
 `unify_rows` is not edited. Its count moves with the rest of the file; it is at 18% of its limit
 of 1,500,000,000.
 
+#### As built, V3c, step 2 for closed rows of present entries
+
+The class `mg_arm` admits grows from "no rows" to `xf_t`: no recursive type, and every record and
+variant closed (its row ends in the empty row) with only entries of certain presence (`Ext`, no
+`Maybe`). A flag is not asked about. The names follow the class: `rf_t`, `rf_in`, `rf_keeps`,
+`mg_pre_rf` and `mg_call_rf` are now `xf_t`, `xf_in`, `xf_keeps`, `mg_pre_xf` and `mg_call_xf`,
+and `lemma_mg_func_done` is `lemma_mg_mid_done`.
+
+The decision on `rows_agree`: the class needs nothing in its place, so `mg_arm` stays a predicate on
+the store and the inputs. `rows_agree` constrains only the fields of entries a substitution reads
+absent. Every entry of an input in the class is present, so `unifies` alone (through `rperm`)
+pairs each entry's field with the other side's, and `mg_pre_xf`, which leaves out `rows_agree` and
+`rows_nodup`, serves records as it serves functions. An absent entry can still sit inside what `sg`
+gives a variable, but no arm compares it: the arms compare only the entries of the inputs
+themselves. `rows_nodup` is not needed either: `lemma_unify_rows_swap` takes the first entry of the
+label off both sides, which keeps the pairing whatever the duplicates.
+
+The class is closed under a clean run: with no row variable no row is bound, and `surface` never
+grows a row (it now ensures the store is unchanged on a row in the class). The bindings are of type
+variables (`bind_var`, `bind_record`), whose targets are in the class, and of flag variables
+(`unify_flag`), whose targets are leaves.
+
+- `unify_rows` ensures `mg_out` of the two rows as records whenever its run is clean and the
+  records are in the class. `lemma_xf_rows_head` rules out the row-variable and `Maybe` arms (a row
+  in the class resolves to an extension or the empty row); the empty pair is `lemma_mg_refl`.
+- The two extension arms are their own functions, `unify_ext_same` (one label) and
+  `unify_ext_swap` (labels that differ, through `surface`), each with `unify_rows`' ensures. They
+  carry `mg_mid` across the flags, the fields and the rests: `lemma_xf_rows_flag`,
+  `lemma_xf_rows_field` and `lemma_xf_rows_rest`.
+- The parts: `xf_part` (a pair of types below the limit, in the class, made the same and meeting
+  the premises and the discipline under every `fs` and `sg` that `mg_pre_xf` admits for the whole
+  pair) and `flag_part` (the same for flags). `lemma_xf_rows_parts` gives them for the fields, the
+  flags and the records of the rows without the entries, through `lemma_rfind_xf` (what `rfind_k`
+  finds in a row in the class, and the premises on it) and `lemma_unify_rows_swap`.
+  `lemma_mg_part_sub` and `lemma_mg_part_step` are the function arm's sub-pair and step with the
+  part's facts abstracted; `lemma_mg_func_sub` and `lemma_mg_func_step` are unchanged.
+- `unify_flag` ensures `flag_out`: every `sg` that respects the store, makes the flags the same
+  and reads them as flags is its own witness, and the class is kept (`lemma_mg_flag_bind`,
+  `lemma_flag_out_refl`). `lemma_mg_flag_step` carries `mg_mid` across it, with
+  `lemma_fd_flag_carry` for the flags' discipline in the later store. `lemma_carries_bind` now asks
+  `fd_var` (the target reads by the variable's sort) and `flags_leaf` of the target in place of
+  `!fs.contains(x)` and `fd_t`, so it serves a flag bind too.
+- `bind_record` ensures `mg_out` through `lemma_mg_bind_arm`, as `bind_var` does.
+- `unify_row_arm` ensures `mg_out` on a clean run in the class: `lemma_mg_out_res` reads `mg_out`
+  through the store (a pair that resolves to the two records has their `mg_out`), and
+  `lemma_mg_out_variant` takes a pair of records to the pair of variants of the same rows.
+
+Not covered: rows with a row variable (row binds, lacks, kinds on rows, `surface` growing a row),
+entries of uncertain presence, and recursive types (`lemma_xf_head`). Measured on CI as above:
+
+| function | function pairs | closed rows |
+| --- | --- | --- |
+| `unify_plain` | 5,295,330 | 3,812,107 |
+| `unify_funcs` | 1,114,125 | 1,120,789 |
+| `unify_rec` | 528,633 | 528,478 |
+| `bind_record` | 1,677,149 | 1,653,083 |
+| `unify_flag` | | 885,656 |
+| `surface` | | 5,396,339 |
+| `unify_rows` | 267,493,109 | 4,645,787 |
+| `unify_ext_swap` | | 4,246,943 |
+| `unify_ext_same` | | 1,520,393 |
+| `lemma_mg_func_step` | 331,622 | 330,210 |
+| `lemma_rfind_xf` | | 302,096 |
+
+Every other new function is below 196,905. Before the extension arms were split out, with the
+claim wired in, `unify_rows` took 579,391,737 (records only) and 560,790,250 (records and
+variants): most of its count was the two extension arms, not the rest of the function.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
