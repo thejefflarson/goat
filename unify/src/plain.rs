@@ -11801,6 +11801,7 @@ fn refuse_scalar<O: Outside>(
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+        !r.clean,
 {
     let ghost s0 = *s;
     proof {
@@ -12684,6 +12685,7 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+        r.plain && r.clean ==> mg_call(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -12806,6 +12808,7 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
         | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
             assert(respects(sg, &*s));
         }
+        lemma_mg_bind_arm(&s0, s, ta, tb, tx, tt, x, typ_of(*t));
     }
     Run { clean: true, plain: true, refuted: false, unclaimed: false }
 }
@@ -12839,6 +12842,12 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+        r.plain && r.clean && mg_arm(&*old(s), typ_of(*a), typ_of(*b)) ==> mg_call(
+            &*old(s),
+            &*final(s),
+            typ_of(*a),
+            typ_of(*b),
+        ),
     decreases fuel, 2nat,
 {
     let ghost s0 = *s;
@@ -15858,6 +15867,7 @@ proof fn lemma_carry_kall_rw(
 /// unifies them: a re-choice `ps` of presence atoms of the inputs, and a `sg2` that respects `s`,
 /// agrees with `re_b(sg, ps)` on the old variables, and with it carries the premises and the flag
 /// discipline from `s0` to `s`.
+#[verifier::opaque]
 pub open spec fn mg_step(s0: &Store, s: &Store, fs: Set<u32>, sg: Subst, a: Typ, b: Typ) -> bool {
     exists|ps: Set<u32>, sg2: Subst, fs2: Set<u32>|
         #![trigger re_choice(s0, sg, ps, a, b), respects(sg2, s), carries(
@@ -15906,6 +15916,7 @@ pub proof fn lemma_mg_bind(
     ensures
         mg_step(s0, s, fs, sg, a, b),
 {
+    reveal(mg_step);
     lemma_res_stuck(s0, tx, Typ::Var(x));
     lemma_res_of_stuck(s0, Typ::Var(x));
     lemma_full_res_eq(s0, tx, Typ::Var(x));
@@ -15927,6 +15938,71 @@ pub proof fn lemma_mg_bind(
         sg,
         s0.limit(),
     ));
+}
+
+/// What step 2 asks of a call's inputs: `sg` respects the store and unifies them, the store is
+/// finite, and the flag discipline, premises 2 to 5 and `rows_nodup` hold of their readings.
+#[verifier::opaque]
+pub open spec fn mg_pre(s0: &Store, fs: Set<u32>, sg: Subst, a: Typ, b: Typ) -> bool {
+    &&& respects(sg, s0)
+    &&& unifies(sg, a, b)
+    &&& fin(s0)
+    &&& flag_disc(s0, fs, a, b)
+    &&& prem_pair(s0, sg, a, b)
+    &&& rows_nodup(full(s0, a))
+    &&& rows_nodup(full(s0, b))
+}
+
+/// Step 2 for a call from `s0` to `s` on `a` and `b`, under every `fs` and `sg` its premises admit.
+/// Opaque so that `unify_plain` and `bind_var`, which state it, do not unfold it.
+#[verifier::opaque]
+pub open spec fn mg_call(s0: &Store, s: &Store, a: Typ, b: Typ) -> bool {
+    forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre(s0, fs, sg, a, b)]
+        mg_pre(s0, fs, sg, a, b) ==> mg_step(s0, s, fs, sg, a, b)
+}
+
+/// `lemma_mg_bind` for every `fs` and `sg` that `unify_plain`'s claim covers.
+pub proof fn lemma_mg_bind_arm(
+    s0: &Store,
+    s: &Store,
+    a: Typ,
+    b: Typ,
+    tx: Typ,
+    tt0: Typ,
+    x: u32,
+    tt: Typ,
+)
+    requires
+        tx == a && tt0 == b || tx == b && tt0 == a,
+        res(s0, tx) == Some(Typ::Var(x)),
+        res(s0, tt0) == Some(tt),
+        bnd_ok(s0, s, Tgt::Ty(x), tt, Rw::Empty),
+        lacks_grow(s0, s),
+        fin(s0) ==> fin(s),
+        forall|sg: Subst|
+            #![trigger respects(sg, s0)]
+            respects(sg, s0) && unifies(sg, a, b) ==> respects(sg, s),
+    ensures
+        mg_call(s0, s, a, b),
+{
+    reveal(mg_call);
+    assert forall|fs: Set<u32>, sg: Subst|
+        #![trigger mg_pre(s0, fs, sg, a, b)]
+        mg_pre(s0, fs, sg, a, b) implies mg_step(s0, s, fs, sg, a, b) by {
+        reveal(mg_pre);
+        lemma_mg_bind(s0, s, fs, sg, a, b, tx, tt0, x, tt);
+    }
+}
+
+/// The pairs whose step 2 `unify_plain` states: one side reads as a variable and the other as
+/// neither that variable nor a record, so a clean run on them is `bind_var`'s.
+pub open spec fn mg_arm(s: &Store, a: Typ, b: Typ) -> bool {
+    match (res(s, a), res(s, b)) {
+        (Some(Typ::Var(x)), Some(t)) => t != Typ::Var(x) && !(t is Record),
+        (Some(t), Some(Typ::Var(x))) => t != Typ::Var(x) && !(t is Record),
+        _ => false,
+    }
 }
 
 /// What two calls in sequence carry composes: an old variable of the first reads, after the

@@ -1216,7 +1216,8 @@ the two `trans` lemmas use.
 inputs' presence atoms (`re_choice`) and some `sg2` that respects `s`, agrees with `re_b(sg, ps)`
 below the old limit, and carries the premises and the flag discipline from `s0` to `s` (`carries`,
 with some `fs2`). `lemma_mg_bind` proves it for `unify_plain`'s bind arm: the re-choice is empty
-and `sg` is its own witness (`lemma_carries_bind`). Neither is wired into `unify_plain` yet.
+and `sg` is its own witness (`lemma_carries_bind`). "As built, V3c, step 2 wired into the bind
+arm" wires it in.
 
 #### As built, V3c, `unify_plain` split by arm
 
@@ -1236,6 +1237,32 @@ at once; the split is what leaves room to wire step 2 in. Measured on CI (`verus
 | `bind_var` | | | 0.1 s | 230,289 |
 
 Seconds vary with the runner's load; the rlimit counts are Z3's resource units and do not.
+
+#### As built, V3c, step 2 wired into the bind arm
+
+`mg_call(s0, s, a, b)` is step 2 for a call: `mg_step` under every `fs` and `sg` that `mg_pre`
+admits (`sg` respects `s0` and unifies the inputs, the store is finite, and the flag discipline,
+premises 2 to 5 and `rows_nodup` hold of their readings). `bind_var` ensures it on every clean
+plain run, through `lemma_mg_bind_arm`. `unify_plain` ensures it when its run is clean and plain
+and `mg_arm` holds of the inputs: one side reads as a variable and the other as neither that
+variable nor a record, so a clean run on them is `bind_var`'s. `refuse_scalar` now says it never
+runs clean. As each later arm is proved, `mg_arm` widens, until it is `true` and goes.
+`mg_step`, `mg_pre` and `mg_call` are opaque, so `unify_plain` does not unfold them.
+
+`mg_arm` replaces a flag on the run. A flag cost far more than the claim it carried. A `Ghost<bool>`
+field on `Run` cost `unify_plain` 184,632,304 with no wiring; wired, it cost 227,880,489, and
+`unify_rows` ran out at 1,500,000,000. A flag returned beside `Run`, as `(Run, Ghost<bool>)` or
+`(Run, bool)`, cost `unify_plain` 118,876,435 to 129,241,175. Measured on CI as above:
+
+| function | split | gated by `mg_arm` |
+| --- | --- | --- |
+| `unify_plain` | 5,104,255 | 3,225,120 |
+| `unify_funcs` | 951,118 | 1,056,704 |
+| `unify_rec` | 564,724 | 731,757 |
+| `bind_record` | 1,638,354 | 1,662,247 |
+| `unify_rows` | 169,150,113 | 209,569,634 |
+
+`unify_rows` does not change; Z3's count for it moves with the rest of the file.
 
 #### As built, V4a (closed rows that lack a label)
 
