@@ -1837,6 +1837,29 @@ is among the 40 largest (all below 296,244). Measured on CI as above, against th
 | `lemma_fin_rw` | 3,294,122 | 2,977,173 |
 | `bind_record` | 1,802,066 | 2,008,068 |
 
+#### Open, V3c: a re-choice cannot reach a bound copy
+
+The counterexample (#1021, `example_rechoice_misses_bound_copy`). Step 2 (`mg_step` under
+`mg_pre`) is false for inputs with an entry of uncertain presence once the store binds an old
+variable to a type that mentions a re-chosen atom. Take the inputs of the first counterexample,
+`T1 = {a: v, b: v}` and `T2 = {a: {l^r: y}, b: {l^q: Bool}}`, a store `s0` that binds an old
+variable `x` to `y`, and `sg = {v ↦ {}, r, q ↦ Bool, y, x ↦ Int}`. `sg` respects `s0` and
+unifies the inputs (`example_presence_rechoice_misses_dead_field`), `rows_agree` passes as
+before, and `meets_agree` passes at the re-choice `cx_with(sg, y, Bool)`
+(`example_meets_agree_dead_field_var`, which enumerates every pair the inputs meet through
+`lemma_meets_in`). The unifier binds `y := Bool`. `x` stands in neither input, so every re-choice
+keeps `sg`'s image of it, `Int`; `agree` then fixes `sg2(x) = Int`, while `respects` of the final
+store reads `x` as `y` and `y` as `Bool`. No `sg2` exists, whatever the re-choice does at `y`.
+
+The gap is between `re_at` and `agree`. `re_at` lets a re-choice change only atoms that stand in
+the inputs' readings, and those readings have no bound variable in them; `agree` asks the
+re-choice's images of every old variable below the limit, bound ones included. Coq's
+`UnifierMostGeneral` has no prior store, so the same witness reaches it only one level up, as an
+environment type that mentions `y` live. The statement is unchanged pending the owner's decision.
+
+Nothing in `main` claims step 2 on these inputs: `unify_plain` claims it only for `mg_arm` pairs,
+whose re-choice is `sg` itself.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
