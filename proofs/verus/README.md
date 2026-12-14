@@ -2006,7 +2006,7 @@ operand the checker now types `Float` (it was a variable, which the reader leave
 coercion that hides from W that the operand must be a `Float`, and W typed two programs
 `Number` where the checker says `Float`. The extracted W agrees with the checker on all 50,382
 compared programs of the new corpus (`differential/driver.ml`, 0 mismatches), whose terms differ
-from the old corpus on 2,565 lines. `cargo nextest run` passes with no snapshot changed.
+from the old corpus on 2,560 lines. `cargo nextest run` passes with no snapshot changed.
 
 A single variable that takes both kinds one at a time through `add_kind` (`7 / 2`) still keeps
 the set `NOLQ`, which `sort` reads as `Quot`; this slice does not change that path.
