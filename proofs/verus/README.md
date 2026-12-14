@@ -2159,7 +2159,8 @@ being pushed is `Quot` (it is the last kind `Kinds::iter` gives), and pushes `w`
 What goat accepts is unchanged, and so are the types. Over `core_corpus` (51,862 lines) the output
 is byte-identical to `main`'s, with and without `--cycles`; the checker gives up 4 fewer pairs
 with a kinded variable to the old code (8,858 to 8,854, counted where `Unifier` classifies an
-escape). The extracted W agrees with the checker (`make -C proofs differential`, RESULT). `cargo
+escape). The extracted W agrees with the checker on all 50,382 compared programs and on the 30,818
+accepted programs of the loop differential (`make -C proofs differential`, 0 mismatches each). `cargo
 nextest run` passes with no snapshot changed.
 
 `plain_coverage` is unchanged (3,133 record pairs, 3,132 kept plain, `TyVarKinds` 4): the
