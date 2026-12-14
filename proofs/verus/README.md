@@ -2219,7 +2219,9 @@ was measured by counting each `Store::set_row_kinds` on `core_corpus`: 24,530 wr
 fit (22,227 empty sets, 2,072 `Numeric`, 148 `Eq`, 83 `Eq` with `Numeric`; none with
 `Appendable`, `Ordered` or `Literal`). The equivalence corpus writes 15, all empty.
 
-Verus: 917 verified, 0 errors.
+Verus: 922 verified, 0 errors (with #1073 merged in). `example_rechoice_reaches_bound_copy` (V3c) runs
+in its own prover context (`spinoff_prover`): with this slice's functions in the module context the
+solver no longer found `dead_only(sg, y, t1)`.
 
 #### Open for V4
 
