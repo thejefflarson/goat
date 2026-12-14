@@ -2429,6 +2429,35 @@ the site.)
 Verus: 934 verified, 0 errors (with #1075 merged in). `surface` runs in its own prover context (`spinoff_prover`): with
 the new postcondition the module context ran out of rlimit.
 
+#### As built, V4j (`bind_var`'s `Open` retired)
+
+`bind_var` no longer writes `Gap::Open`. Its refusal branch writes `None` or `Ordered` when the
+refusal is a refutation or an `Ordered` refusal, and `Gap::Left` otherwise, which is proved
+unreachable inside the fragment. `push_kinds` now ensures `push_refused` when it gives `false`
+and both variables' kinds are in the fragment (`frag_kinds`): a variable against itself, two
+kinded variables whose kinds meet only at `Float`, a record, variant or recursive type against a
+kinded variable, or a head that `kind_blocks` (the refutation `kinds_block` computes, now an
+`ensures` of it) or `ordered_refuses_ty` names. Each leftover case is excluded at the site:
+
+- a variable against itself: `occ_free` of the bound type (`reads` at depth 0 reads the stuck
+  variable as itself);
+- two variables whose kinds meet at `Float`: `float_join` takes them first. `float_join` ensures
+  `no_float_meet` when it gives `None`, and `bind_var` requires `bind_only`, which `unify_plain`
+  establishes from that and from the order of its arms (`bind_record` takes a record or variant
+  against a kinded variable first). `bind_join`'s two calls pass `Float`, for which `bind_only`
+  holds;
+- a recursive type: `lemma_res_no_rec`;
+- a function against a kinded variable: `Unifier::constrain_kind` accepts a function only when the
+  set is empty, so `push_kinds` takes that case (`Kinds::takes_func`) and `Kinds::ordered_refuses_func`
+  names the other fragment case, `Ordered`, as `Gap::Ordered` (`ordered_refuses_ty` gains `Func`).
+  A fragment set that is not empty and does not rule out a function has `Ordered`
+  (`Kinds::takes_func` ensures it). `Kinds::rules_out_func` is the `refutes_func` spec.
+
+Behaviour changes in one place: an empty kind set stored for a variable that meets a function is
+now taken on the plain path, where it used to escape; the old unifier accepts it too, and the
+checker stores no empty set. `kinds.rs` has a unit test of the new refusal split over every kind
+set. Verus: 935 verified, 0 errors.
+
 #### Open for V4
 
 Statement A's lemma is stated and proved ("As built, V4i"); what is left is to empty its gaps.
@@ -2442,20 +2471,28 @@ needs a recursive type). `Ordered` stays by decision (D5). The rest, by arm:
 - `Maybe`: the arms that hold an entry of uncertain presence, whose refutations claim nothing,
   and `lack_tail`'s `Hit`. V3 stopped before those runs were claimed ("As built, V3d"), so this
   stays a named hypothesis: the Maybe-row gap.
-- `Open`, each an escape inside the fragment that is neither moved nor refuted:
-  - `unify_ext_swap`: `surface` gives `None` on a row variable with row kinds (it is called
-    with `maybe_ok` unset), or on a spent walk or the end of the ids;
-  - `unify_row_var`: `check_row` refuses for a row variable with row kinds, or `push_bound_row`
-    refuses;
-  - `bind_fields`: `check_row` refuses and `row_blocks` does not refute (an entry of uncertain
-    presence, a spent walk, a field `Ordered` refuses, row kinds that do not merge), or
-    `push_row` refuses after `check_row` took the row;
-  - `bind_var`: `push_kinds` refuses with no refutation, no `Ordered` and inside the fragment:
-    an empty kind set against a function (the checker stores no empty set), or a `Literal` and
-    a `Quot` set that `float_join` did not take (it takes every pair in the fragment, but
-    `bind_var` does not know it was called after it);
-  - `unify_flag`: a method flag that is not a variable or a constant, or a flag variable with
-    kinds.
+- `Open`, each an escape inside the fragment that is neither moved nor refuted (`bind_var`'s is
+  retired, "As built, V4j"). What each one needs:
+  - `unify_ext_swap`: `surface` gives `None` on a row variable with row kinds when `maybe_ok` is
+    unset, though the old `surface_resolved` grows it. Growing it plain needs the `respects`
+    postcondition for a kinded variable (`lemma_grow_respects` assumes the kinds tables are
+    unchanged: the fresh field and rest must satisfy the sort they now carry, from `rsat_b` of the
+    row the substitution gives the variable, as `lemma_row_cons_sat` does), and `grow_out`,
+    `rfind_k` and `lemma_grow_out_grown` for it too, which are all guarded by `ks is None`. The
+    other `None` causes (a spent walk, the end of the ids) are `Limit`, and a label the variable
+    lacks is the caller's `unexpected_label`;
+  - `unify_row_var`: `check_row` refuses a row for the variable's row kinds, or `push_bound_row`
+    refuses after it took the row. `check_row` has no ensures: it mirrors `push_row` and
+    `push_field` by shape, and no lemma says that a row it takes is one `push_row` takes. It also
+    refuses a field that is a record, variant or function with an empty set (`allows_head` gives
+    `None`), which `Unifier::constrain_kind` takes by recursing into the row;
+  - `bind_fields`: the same two sites (`check_row` refuses and `row_blocks` does not refute,
+    `push_row` refuses after `check_row` took the row);
+  - `unify_flag` (three sites): a flag variable against a flag that is not a leaf, a flag variable
+    with kinds, and a pair of flags of which neither is a variable and one is not a leaf. The old
+    `unify_method` calls the low-level `Unifier::bind_var`, which checks no kinds and no occurs, so
+    a plain bind would not be the old store's, and `flags_leaf` is not an invariant of a call (a
+    flag variable that is also a field can be bound to a function).
 
 Corpus escapes (`plain_coverage`, 3,133 record pairs): 32 outside the fragment, 3 refuted,
 4 `Cycle` ("As built, V4i"); none in a gap this list names.
@@ -2837,7 +2874,7 @@ reads both sides.
 | premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), asked by `mg_pre` | done on `mg_arm` (V3d); the rest is the gap |
 | (no Coq premise) the flag discipline `fd`: flag variables and type variables are disjoint | none: the calculus has no method flags | `flag_disc` (`fd_t`, `fd_rw`, `fd_flag` of `full(s, a)` and `full(s, b)`, over a set `fs` of flag variables), carried by `fd_carries` inside `carries`; the checker meets it (see "As built, V3c, the flag discipline"); asked by `mg_pre` | done on `mg_arm` (V3d); the rest is the gap |
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | done on `mg_arm` (V3d); the rest is the gap |
-| success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; `plain_on_fragment` (V4i): under `respects`, `unifies` and `in_fragment`, a run with no `Gap` among `Limit`, `Cycle`, `Ordered`, `Maybe`, `Mirror`, `Open` is plain | `Maybe`, `Mirror`, `Open` emptied (V3c, V4b, "Open for V4") |
+| success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; `plain_on_fragment` (V4i): under `respects`, `unifies` and `in_fragment`, a run with no `Gap` among `Limit`, `Cycle`, `Ordered`, `Maybe`, `Mirror`, `Open` is plain | `Maybe`, `Mirror`, `Open` emptied (V3c, V4b, "Open for V4"); `Open` lost `bind_var` (V4j) |
 | (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits`. The checker types a list as a recursive type, so `no_rec` leaves out list programs, which `plain e` keeps (V3d) | the final lemma assumes it of the first store and pair; every plain step keeps it (V4i), so no later step leaves it |
 | conclusion 1, the re-choice `Sg'` at atoms dead-only in both inputs (amendment 2026-12-14), with `teqD` images | `ReChoice`, `occT`, `deadT`, `deadOnly` | `re_at`, `same_at`, `occ_t`, `occ_args`, `occ_rw`, `dead_t`, `dead_rw`, `dead_only`, `re_free`, `re_bound`, `re_at_s`, `re_choice` (of the two `full`s), in `mg_step` as `exists sg1`: at every atom `sg1` gives `sg`'s type and row images, or the atom stands in `full(s, a)` or `full(s, b)` and every occurrence, as a type or a row variable, is inside a field `sg` reads absent, or (Verus only, amendment 2026-12-14, third part) the atom is bound in the store and `sg1` reads it as its binding's reading, which has such an atom; and `kall` of the images under `sg1` and `sg`. Same atoms as Coq, except that `occ_t` and `dead_t` also walk a method flag (the calculus has none) and neither enters a recursive type (outside the fragment). Every arm closes with `sg1 = sg`. `lemma_dead_frame`, `lemma_re_keeps_parts_dead` and `lemma_re_keeps_seq` give the frame and the composition of re-choices for any images (see "As built, V3c, the re-choice widened to dead-only atoms") | done on `mg_arm` (V3d); the rest is the gap |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |

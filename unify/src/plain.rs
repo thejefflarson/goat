@@ -4368,7 +4368,8 @@ fn leaf_of(t: &Ty) -> (r: Option<Leaf>)
     ensures
         match r {
             Some(l) => typ_of(*t) == leaf_typ(l),
-            None => true,
+            None => !(typ_of(*t) is Int || typ_of(*t) is Float || typ_of(*t) is Str
+                || typ_of(*t) is Bool || typ_of(*t) is Unit),
         },
         *t == Ty::Float ==> r == Some(Leaf::Float),
 {
@@ -4388,6 +4389,10 @@ fn allows_head(k: Kinds, t: &Ty) -> (r: Option<bool>)
     ensures
         r == Some(true) ==> leaf_ok(k.sort(), typ_of(*t)),
         *t == Ty::Float && !k.is_app() ==> r == Some(true),
+        r is None ==> typ_of(*t) is Var || typ_of(*t) is Func || typ_of(*t) is Record
+            || typ_of(*t) is Variant || typ_of(*t) is Rec,
+        r == Some(false) && k.fragment() ==> kind_blocks(Some(k), typ_of(*t))
+            || ordered_refuses_ty(k, typ_of(*t)),
 {
     match t {
         Ty::Foreign(_) => Some(k.asks_only_eq()),
@@ -12712,6 +12717,10 @@ fn push_kinds(s: &mut Store, x: TypeVar, t: &Ty) -> (go: bool)
         ),
         *t == Ty::Float && float_ok(&*old(s), x) ==> go,
         frag_store(&*old(s)) && go ==> frag_store(&*final(s)),
+        !go && frag_kinds(&*old(s), x) && (ty_var(*t) is Some ==> frag_kinds(
+            &*old(s),
+            ty_var(*t)->Some_0,
+        )) ==> push_refused(&*old(s), x, typ_of(*t)),
 {
     let ghost s0 = *s;
     let kx = s.kinds_of(&x);
@@ -12746,8 +12755,28 @@ fn push_kinds(s: &mut Store, x: TypeVar, t: &Ty) -> (go: bool)
                 None => false,
             }
         },
+        Ty::Func(..) => {
+            if !k.takes_func() {
+                return false;
+            }
+            s.take_kinds(&x);
+            proof {
+                if frag_store(&s0) {
+                    lemma_frag_kinds(&s0, &*s);
+                }
+            }
+            true
+        },
         _ => {
-            if allows_head(k, t) != Some(true) {
+            let ah = allows_head(k, t);
+            if ah != Some(true) {
+                proof {
+                    assert(kx == Some(k));
+                    assert(s.kinds.reading_at(x, u32::MAX) == Some(k));
+                    assert(frag_kinds(&s0, x) ==> k.fragment());
+                    assert(!(typ_of(*t) is Var) && !(typ_of(*t) is Func));
+                    assert(ah is None || ah == Some(false));
+                }
                 return false;
             }
             s.take_kinds(&x);
@@ -13019,10 +13048,62 @@ pub open spec fn frag_kinds(s: &Store, v: u32) -> bool {
     s.kinds.reading_at(v, u32::MAX) is Some ==> s.kinds.reading_at(v, u32::MAX)->Some_0.fragment()
 }
 
+/// The sort of the kinds `kx` rules out the head of `t`: what `kinds_block` decides.
+pub open spec fn kind_blocks(kx: Option<Kinds>, t: Typ) -> bool {
+    match kx {
+        None => false,
+        Some(k) => match t {
+            Typ::Func(..) => k.rules_out_func(),
+            Typ::Record(_) => k.rules_out_record(),
+            Typ::Foreign(_) | Typ::Variant(_) => k.rules_out_eq_types(),
+            Typ::Int => k.rules_out_leaf(Leaf::Int),
+            Typ::Float => k.rules_out_leaf(Leaf::Float),
+            Typ::Str => k.rules_out_leaf(Leaf::Str),
+            Typ::Bool => k.rules_out_leaf(Leaf::Bool),
+            Typ::Unit => k.rules_out_leaf(Leaf::Unit),
+            _ => false,
+        },
+    }
+}
+
+/// Why `push_kinds` of `x` against `t` refuses: a variable against itself, two variables whose
+/// kinds meet only at `Float`, a record, variant or recursive type against a kinded variable
+/// (which `bind_record` takes), or a head the kinds rule out or `Ordered` refuses.
+pub open spec fn push_refused(s: &Store, x: u32, t: Typ) -> bool {
+    match s.kinds.reading_at(x, u32::MAX) {
+        None => t == Typ::Var(x),
+        Some(k) => match t {
+            Typ::Var(y) => y == x || k.meet_at_float_spec(s.kinds.reading_at(y, u32::MAX)),
+            Typ::Record(_) | Typ::Variant(_) | Typ::Rec(..) => true,
+            _ => kind_blocks(Some(k), t) || ordered_refuses_ty(k, t),
+        },
+    }
+}
+
+/// Two variables whose kinds meet at `Float` are not the pair: `float_join` takes those.
+pub open spec fn no_float_meet(s: &Store, x: u32, t: Typ) -> bool {
+    match t {
+        Typ::Var(y) => match s.kinds.reading_at(x, u32::MAX) {
+            Some(k) => y == x || !k.meet_at_float_spec(s.kinds.reading_at(y, u32::MAX)),
+            None => true,
+        },
+        _ => true,
+    }
+}
+
+/// `float_join` and `bind_record` have taken the pairs `bind_var` cannot: two variables whose
+/// kinds meet at `Float`, a record or a variant against a kinded variable.
+pub open spec fn bind_only(s: &Store, x: u32, t: Typ) -> bool {
+    no_float_meet(s, x, t) && ((t is Record || t is Variant) ==> s.kinds.reading_at(x, u32::MAX) is None)
+}
+
 /// `Ordered` refuses `t` where its reading as `Any` lets it through (D5): a string, a boolean or
-/// unit, a foreign type or a variant, or a record, which `Literal` with `Quot` refuses as well.
+/// unit, a function, a foreign type or a variant, or a record, which `Literal` with `Quot` refuses as well.
 pub open spec fn ordered_refuses_ty(k: Kinds, t: Typ) -> bool {
     match t {
+        Typ::Int => k.ordered_refuses(Leaf::Int),
+        Typ::Float => k.ordered_refuses(Leaf::Float),
+        Typ::Func(..) => k.ordered_refuses_func(),
         Typ::Str => k.ordered_refuses(Leaf::Str),
         Typ::Bool => k.ordered_refuses(Leaf::Bool),
         Typ::Unit => k.ordered_refuses(Leaf::Unit),
@@ -13112,6 +13193,7 @@ fn kinds_block(s: &Store, x: &TypeVar, t: &Ty) -> (r: bool)
         s.now(),
     ensures
         r ==> sort_blocks(s.sort_at(*x, u32::MAX), typ_of(*t)),
+        r == kind_blocks(s.kinds.reading_at(*x, u32::MAX), typ_of(*t)),
 {
     match s.kinds_of(x) {
         None => false,
@@ -14919,6 +15001,7 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
         ) || res(&*old(s), typ_of(*b)) == Some(Typ::Var(x)) && res(&*old(s), typ_of(*a)) == Some(
             typ_of(*t),
         ),
+        bind_only(&*old(s), x, typ_of(*t)),
     ensures
         final(s).wf(),
         final(s).now(),
@@ -15005,8 +15088,21 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
         } else if kx is Some && ordered_refuses_ty(kx->Some_0, typ_of(*t)) {
             Gap::Ordered
         } else {
-            Gap::Open
+            Gap::Left
         };
+        proof {
+            if gap == Gap::Left && in_fragment(&s0, ta, tb) {
+                lemma_res_no_rec(&s0, tt);
+                lemma_res_stuck(&s0, tx, Typ::Var(x));
+                lemma_res_of_stuck(&s0, Typ::Var(x));
+                assert(reads(&s0, typ_of(*t), typ_of(*t), 0nat));
+                if typ_of(*t) == Typ::Var(x) {
+                    assert(leaf_free(typ_of(*t), Tgt::Ty(x)));
+                }
+                assert(push_refused(&s0, x, typ_of(*t)));
+                assert(false);
+            }
+        }
         return Run { clean: false, plain: false, refuted: blocked, unclaimed: false, gap: Ghost(gap) };
     }
     let ghost ytgt: Option<u32> = ty_var(*t);
@@ -15238,7 +15334,7 @@ fn float_join(s: &Store, x: TypeVar, t: &Ty) -> (r: Option<(TypeVar, TypeVar)>)
                 &&& s.sort_at(q, u32::MAX) == Sort::Quot
                 &&& s.sort_at(l, u32::MAX) == Sort::Literal
             },
-            None => true,
+            None => no_float_meet(s, x, typ_of(*t)),
         },
 {
     match (t, s.kinds_of(&x)) {
@@ -15720,6 +15816,9 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         }
         if let Some((q, l)) = float_join(s, x, t) {
             return bind_join(s, out, a, b, q, l);
+        }
+        proof {
+            assert(bind_only(&s0, x, typ_of(*t)));
         }
         return bind_var(s, out, a, b, x, t);
     }
