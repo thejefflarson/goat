@@ -9571,6 +9571,7 @@ fn unify_rows<O: Outside>(
             Typ::Record(rw_of(*ra)),
             Typ::Record(rw_of(*rb)),
         ) ==> mg_out(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> excused(r),
     decreases fuel, 1nat, spine, 2nat,
 {
     let ghost s0 = *s;
@@ -9581,13 +9582,13 @@ fn unify_rows<O: Outside>(
     }
     if spine == 0 {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Limit) };
     }
     let ha = row_head(s, ra);
     let hb = row_head(s, rb);
     if matches!(ha, RHead::Lost) || matches!(hb, RHead::Lost) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Limit) };
     }
     let a_ref: &Row = match &ha {
         RHead::Shared(rc) => rc,
@@ -9673,7 +9674,7 @@ fn unify_rows<O: Outside>(
         },
         _ => {
             out.escape_row(s, ra, rb, variant);
-            Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) }
+            Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Open) }
         },
     }
 }
@@ -9737,6 +9738,7 @@ fn unify_row_var<O: Outside>(
             Typ::Record(rw_of(*ra)),
             Typ::Record(rw_of(*rb)),
         ) ==> mg_out(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> excused(r),
 {
     let ghost s0 = *s;
     let ghost (xa, xb) = (Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb)));
@@ -9830,7 +9832,7 @@ fn unify_row_var<O: Outside>(
     }
     if matches!(lack, Lack::Hit) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     proof {
         let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
@@ -9897,7 +9899,7 @@ fn unify_row_var<O: Outside>(
     let mut work = OCCURS_WORK;
     if occurs_row_plain(s, x, true, other, OCCURS_DEPTH, &mut work) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Cycle) };
     }
     let pushable = match kxo {
         Some(k) => check_row(s, k, u32::MAX, other, OCCURS_DEPTH, false),
@@ -9905,14 +9907,14 @@ fn unify_row_var<O: Outside>(
     };
     if !pushable {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Open) };
     }
     proof {
         assert(*s == s0);
     }
     if matches!(lack, Lack::Tail(u) if u == x) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Cycle) };
     }
     let bound_row = Rc::new(copy_row(other));
     out.row_binding(x);
@@ -10049,7 +10051,7 @@ fn unify_row_var<O: Outside>(
                 }
             }
             out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Open) };
         }
         proof {
             let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
@@ -10186,6 +10188,7 @@ fn unify_ext_swap<O: Outside>(
             Typ::Record(rw_of(*ra)),
             Typ::Record(rw_of(*rb)),
         ) ==> mg_out(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
+        excused(r),
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
@@ -10240,7 +10243,7 @@ fn unify_ext_swap<O: Outside>(
                         return Run { clean: false, plain: true, refuted: false, unclaimed: true, gap: Ghost(Gap::None) };
                     }
                     out.escape_row(s, ra, rb, variant);
-                    return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+                    return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Open) };
                 },
                 Some(found) => found,
             };
@@ -10277,7 +10280,7 @@ fn unify_ext_swap<O: Outside>(
                     lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
                 }
                 out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(e.gap@) };
             }
             let ghost s1 = *s;
             proof {
@@ -10560,7 +10563,7 @@ fn unify_ext_swap<O: Outside>(
                 }
             }
             proof {
-if !(c.plain && d.plain) && !c.unclaimed && !d.unclaimed && (e.refuted || c.refuted
+if !(c.plain && d.plain) && !c.unclaimed && (!c.plain || !d.unclaimed) && (e.refuted || c.refuted
  || (c.plain && d.refuted)) {
                         let k = choose|k: nat|
                             rfind_k(&ss, rw_of(*b_ref), l1@, k) == Some(
@@ -10639,8 +10642,8 @@ let sg_c = choose|sg_c: Subst|
                 clean: e.clean && c.clean && d.clean,
                 plain: c.plain && d.plain,
                 refuted: e.refuted || c.refuted || (c.plain && d.refuted),
-                unclaimed: c.unclaimed || d.unclaimed,
-                gap: Ghost(Gap::None),
+                unclaimed: c.unclaimed || (c.plain && d.unclaimed),
+                gap: Ghost(if !c.plain { gap_after(false, c) } else { gap_after(c.unclaimed, d) }),
             }
         },
         _ => {
@@ -10709,6 +10712,7 @@ fn unify_ext_same<O: Outside>(
             Typ::Record(rw_of(*ra)),
             Typ::Record(rw_of(*rb)),
         ) ==> mg_out(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
+        excused(r),
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
@@ -10751,7 +10755,7 @@ fn unify_ext_same<O: Outside>(
             let e = unify_flag(s, out, l1.as_str(), ma, mb);
             if !e.plain {
                 out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(e.gap@) };
             }
             let ghost s1 = *s;
             proof {
@@ -10931,7 +10935,7 @@ fn unify_ext_same<O: Outside>(
                 }
             }
             proof {
-if !(c.plain && d.plain) && !c.unclaimed && !d.unclaimed && (e.refuted || c.refuted
+if !(c.plain && d.plain) && !c.unclaimed && (!c.plain || !d.unclaimed) && (e.refuted || c.refuted
  || (c.plain && d.refuted)) {
 
                             assert forall|sg: Subst| respects(sg, &s0) implies !unifies_rw(
@@ -10973,8 +10977,8 @@ Run {
                 clean: e.clean && c.clean && d.clean,
                 plain: c.plain && d.plain,
                 refuted: e.refuted || c.refuted || (c.plain && d.refuted),
-                unclaimed: c.unclaimed || d.unclaimed,
-                gap: Ghost(Gap::None),
+                unclaimed: c.unclaimed || (c.plain && d.unclaimed),
+                gap: Ghost(if !c.plain { gap_after(false, c) } else { gap_after(c.unclaimed, d) }),
             }
         },
         _ => {
@@ -14092,7 +14096,7 @@ fn unify_funcs<O: Outside>(
             clean: run.clean && c.clean,
             plain: run.plain && c.plain,
             refuted: run.refuted || (run.plain && c.refuted),
-            unclaimed: run.unclaimed || c.unclaimed,
+            unclaimed: run.unclaimed || (run.plain && c.unclaimed),
             gap: Ghost(Gap::None),
         };
         i += 1;
@@ -14229,7 +14233,7 @@ fn unify_funcs<O: Outside>(
         clean: run.clean && c.clean,
         plain: run.plain && c.plain,
         refuted: run.refuted || (run.plain && c.refuted),
-        unclaimed: run.unclaimed || c.unclaimed,
+        unclaimed: run.unclaimed || (run.plain && c.unclaimed),
         gap: Ghost(Gap::None),
     }
 }
