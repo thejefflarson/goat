@@ -13765,6 +13765,36 @@ proof fn lemma_mg_join_step(
     ));
 }
 
+/// The `Quot` and the `Literal` variable, in that order, when `x` and the variable `t` meet at
+/// `Float`.
+fn float_join(s: &Store, x: TypeVar, t: &Ty) -> (r: Option<(TypeVar, TypeVar)>)
+    requires
+        s.wf(),
+        s.now(),
+    ensures
+        match r {
+            Some((q, l)) => {
+                &&& q != l
+                &&& q == x && *t == Ty::Var(l) || l == x && *t == Ty::Var(q)
+                &&& float_ok(s, q)
+                &&& s.sort_at(q, u32::MAX) == Sort::Quot
+                &&& s.sort_at(l, u32::MAX) == Sort::Literal
+            },
+            None => true,
+        },
+{
+    match (t, s.kinds_of(&x)) {
+        (Ty::Var(y), Some(k)) if *y != x && k.meet_at_float(s.kinds_of(y)) => {
+            if k.has_literal_sort() {
+                Some((*y, x))
+            } else {
+                Some((x, *y))
+            }
+        },
+        _ => None,
+    }
+}
+
 /// Binds a `Quot` variable `q` and a `Literal` variable `l`, which `a` and `b` read as, to
 /// `Float`, the one type that satisfies both sorts. `q` goes first: the sort `Literal` that `l`
 /// still has afterwards is what shows its kinds accept `Float`.
@@ -14203,17 +14233,8 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             assert(tx == typ_of(*a) || tx == typ_of(*b));
             assert(tt == typ_of(*a) || tt == typ_of(*b));
         }
-        if let Ty::Var(y) = t {
-            if let Some(k) = s.kinds_of(&x) {
-                if *y != x && k.meet_at_float(s.kinds_of(y)) {
-                    let (q, l) = if k.has_literal_sort() {
-                        (*y, x)
-                    } else {
-                        (x, *y)
-                    };
-                    return bind_join(s, out, a, b, q, l);
-                }
-            }
+        if let Some((q, l)) = float_join(s, x, t) {
+            return bind_join(s, out, a, b, q, l);
         }
         return bind_var(s, out, a, b, x, t);
     }

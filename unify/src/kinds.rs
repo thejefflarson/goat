@@ -487,6 +487,7 @@ mod tests {
                     literal_meets_quot,
                     "{a:?} {b:?}"
                 );
+                assert_eq!(a.meet_at_float(Some(b)), literal_meets_quot, "{a:?} {b:?}");
             }
         }
         for (a, b) in [
