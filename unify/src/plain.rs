@@ -6454,6 +6454,7 @@ fn pass_lacks(s: &mut Store, x: &TypeVar, lack: &Lack)
             #[trigger] final(s).lacks_at(v, u32::MAX, l) == (old(s).lacks_at(v, u32::MAX, l) || (v
                 == lack->Tail_0 && old(s).lacks_at(*x, u32::MAX, l))),
         !(lack is Tail) ==> *final(s) == *old(s),
+        frag_store(&*old(s)) ==> frag_store(&*final(s)),
 {
     let ghost s0 = *s;
     proof {
@@ -6463,6 +6464,9 @@ fn pass_lacks(s: &mut Store, x: &TypeVar, lack: &Lack)
     if let Lack::Tail(u) = lack {
         s.inherit_lacks(x, *u);
         proof {
+            if frag_store(&s0) {
+                lemma_frag_lacks(&s0, s);
+            }
             s.lemma_typ_at_follows_subst(&s0);
             s.lemma_row_at_follows_row_subst(&s0);
             assert forall|v: u32| #[trigger] bound(s, v) == bound(&s0, v) by {}
@@ -7645,6 +7649,7 @@ proof fn lemma_good_kinded_grow(s0: &Store, s: &Store, v: u32, first: u32, l: Se
 /// that follows lacks what the grown one lacks and `label`. Any other row, or one that is too
 /// long or too near the end of the ids, leaves the store as it was and gives `None`. With `grow`
 /// unset a row variable is never grown, so the store is always as it was.
+#[verifier::spinoff_prover]
 #[allow(clippy::question_mark)]
 fn surface<O: Outside>(
     s: &mut Store,
@@ -7702,6 +7707,7 @@ fn surface<O: Outside>(
             respects(sg, &*old(s)) && rfind_t(apply_rw(sg, rw_of(*row)), label@) is Some
                 ==> exists|sg2: Subst|
                 #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
+        frag_store(&*old(s)) && no_rec_rw(rw_of(*row)) && r is Some ==> frag_store(&*final(s)) && no_rec(typ_of(r->Some_0.0)) && no_rec(typ_of(r->Some_0.1)) && no_rec_rw(rw_of(r->Some_0.2)),
     decreases depth,
 {
     let ghost s0 = *s;
@@ -7722,6 +7728,9 @@ fn surface<O: Outside>(
         _ => row,
     };
     proof {
+        if frag_store(&s0) && no_rec_rw(rw_of(*row)) {
+            lemma_rres_no_rec(&s0, rw_of(*row));
+        }
         assert(rres(&s0, rw_of(*row)) == Some(rw_of(*cur)));
         assert(rw_below(rw_of(*cur), s0.limit()));
         lemma_rres_stuck(&s0, rw_of(*row), rw_of(*cur));
@@ -7923,10 +7932,28 @@ fn surface<O: Outside>(
             s.bind_row(*v, grown);
             out.surfaced(*v, first);
             let ghost s4 = *s;
+            proof {
+                if frag_store(&s0) {
+                    lemma_frag_lacks(&s0, &s1);
+                    lemma_frag_lacks(&s1, &s2);
+                    lemma_frag_lacks(&s2, &s3);
+                    assert(no_rec_rw(g)) by {
+                        reveal_with_fuel(no_rec_rw, 2);
+                    }
+                    lemma_frag_bind_row(&s3, &s4, *v, g);
+                }
+            }
             if let Some(k) = ks {
                 s.set_kinds(first, k.for_fields());
                 let ghost s5 = *s;
                 s.set_row_kinds(first + 1, k);
+                proof {
+                    if frag_store(&s0) {
+                        assert(s0.row_kinds.reading_at(*v, u32::MAX) == Some(k));
+                        lemma_frag_kinds(&s4, &s5);
+                        lemma_frag_row_kinds(&s5, &*s);
+                    }
+                }
                 proof {
                     assert forall|w: u32| #![trigger s.sort_at(w, u32::MAX)]
                         w != first implies s.sort_at(w, u32::MAX) == s0.sort_at(w, u32::MAX) by {
