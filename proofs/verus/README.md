@@ -2034,8 +2034,8 @@ refutation (`rules_out_leaf`, `rules_out_record`) or one the sorts do not carry:
 a string, boolean or unit, `Ordered` or `Literal` with `Quot` against a record. Those are not
 refutations: a respecting `sg` can bind the variable to such a type, since `Ordered` reads as
 `Any` and `Quot` is satisfied by a record. `refuse_scalar` has already taken `Ordered` alone and
-`Literal` alone. The final lemma has to say what it does with the rest: this is DECISION NEEDED
-(see "What is left" below). `kinds.rs` has a unit test that checks the same over every kind set.
+`Literal` alone. The final lemma excludes the rest as a named hypothesis (`Gap::Ordered`, see
+"As built, V4i"). `kinds.rs` has a unit test that checks the same over every kind set.
 
 `plain_coverage` is unchanged, as it must be: no run changes what the unifier accepts, rejects or
 types. Before and after: 3,133 record pairs, 3,132 kept plain; `Receivers` 29, `Rec` 3,
@@ -2057,16 +2057,19 @@ What is left, by cause:
   done)(3)` and `f = program(a, b) do a / b done; f(1, 2)` as `Number`. The measurement saw
   `NOL`+`NOQ` 33, `NOQ`+`NOL` 994, `NOQ`+`OL` 149, `OL`+`NOLQ` 83. So the escape is plain's own
   (`merge` gives up because no sort of `GoatDefs.v` is finer than both), and it is not a checker
-  over-rejection and not refutable: a respecting `sg` gives both `Float`. DECISION NEEDED: the
-  final lemma either takes the join plain (the sort at the bound variable moves from `Literal`
-  to `Quot`, which is not `finer`, so `binds_sorted` and `lemma_good_trans` need a case that
-  uses `sg` agreeing with the bind) or excludes the pair as a fragment hypothesis.
+  over-rejection and not refutable: a respecting `sg` gives both `Float`. Decided: the join is
+  taken plain, at `Float` (V4g, V4h).
 - `Kinds::allows` and `Kinds::fits_record` refuse what the sorts let through: `Ordered` with `Eq`
   against a string, boolean or unit (`1 < 2` builds `Eq`+`Ordered`; the variable is then
   bound to `"a"`), and `Ordered` or `Literal` with `Quot` against a record. These are not
-  refutations, and the calculus without `Ordered` accepts them. DECISION NEEDED: `respects`
-  either also reads `Ordered` (and `Literal` with `Quot` as `Float`), which `GoatDefs.v` does not,
-  or the final lemma excludes the pair from `plain`.
+  refutations, and the calculus without `Ordered` accepts them. Decided (coordinator,
+  2026-12-14): the final lemma excludes these pairs from its fragment as a named hypothesis
+  (`Gap::Ordered`), and `respects` does not read `Ordered`. The reason: `respects` restates the
+  sorts of `GoatDefs.v`, which has no `Ordered`, and a Verus spec that read it would no longer
+  line up with the Coq calculus it stands for. No program the rules type is lost: comparisons
+  ask only `Eq` in the checker and in the rules (`sig_cmp`), and `Ordered` comes only from
+  arithmetic next to a numeral, where the rules already fix the type to `Int` or `Float`
+  (#1048).
 - `push_kinds`, a kinded variable against `Foreign` or a variant: taken plain under `Eq`, refuted
   under `Numeric`, `Literal` or `Quot`, and under `Ordered` with `Eq` a refusal the sorts do not
   carry (see "As built, V4f").
@@ -2223,29 +2226,117 @@ Verus: 922 verified, 0 errors (with #1073 merged in). `example_rechoice_reaches_
 in its own prover context (`spinoff_prover`): with this slice's functions in the module context the
 solver no longer found `dead_only(sg, y, t1)`.
 
+#### As built, V4i (statement A's lemma)
+
+`unify_plain` now ensures `plain_on_fragment(old(s), a, b, r)`:
+
+```
+forall|sg: Subst|
+    respects(sg, s0) && unifies(sg, a, b) && in_fragment(s0, a, b) && r.gap@ != Gap::Limit
+        && r.gap@ != Gap::Cycle && r.gap@ != Gap::Ordered && r.gap@ != Gap::Maybe
+        && r.gap@ != Gap::Mirror && r.gap@ != Gap::Open ==> r.plain
+```
+
+This is premise 6 of `UnifierMostGeneral` with the fragment and the limits as hypotheses. Each
+hypothesis is a value of a ghost field, `Run::gap`, that the escape writes where it gives up:
+
+| `Gap` | where it is written |
+| --- | --- |
+| `Limit` | `fuel == 0`; `Head::Lost` (in `unify_plain`, `unify_flag`, `unify_rows`); a spent spine in `unify_rows` |
+| `Cycle` | the occurs walk hit the variable or spent `OCCURS_WORK` or `OCCURS_DEPTH` (`occurs_plain` does not tell the two apart): `unify_plain`, `bind_record`, `unify_flag`, `unify_row_var` (also a row that ends in the variable itself) |
+| `Ordered` | `Ordered` (or `Literal` with `Quot`, against a record) refuses what its reading as `Any` lets through: `bind_var` (`ordered_refuses_ty`) and `bind_fields` |
+| `Maybe` | V3c's gap (#1021): every non-plain run of `settle_absent`, `unify_entries`, `unify_swap_maybe`, `unify_mirror` and `unify_absent` (their refutations claim nothing, the run is `unclaimed`), and `lack_tail`'s `Hit` (a lacked label held by an entry of uncertain presence, or a spent walk) |
+| `Mirror` | `unify_mirror`, when the other row has no entry of the label and `row_lacks` says it does not end in `Empty` or a lacking variable: the third outcome of V4b |
+| `Open` | an arm not yet moved or refuted, listed in "Open for V4" |
+
+The decision on `Ordered` (coordinator, 2026-12-14) is the `Gap::Ordered` row: the pairs
+`Kinds::allows`, `Kinds::fits_record` and `Kinds::asks_only_eq` refuse and the sorts let through
+are excluded by a named hypothesis, and `respects` is not changed. `respects` restates the sorts
+of `GoatDefs.v`, which has no `Ordered`; a Verus spec that read `Ordered` would no longer line up
+with the Coq calculus it stands for. No program the rules type is lost (#1048).
+
+How it is proved. Every function that returns a `Run` now ensures `excused(r)`: the run is plain,
+refuted with a claim (`r.refuted && !r.unclaimed`), or has a gap. The functions with an escape
+whose cause is outside the fragment (`unify_plain` for a receiver, `unify_row_var` for row kinds
+a record cannot take, `bind_var` and `bind_fields` for `Appendable`, `unify_rec` and the
+`Rec` arm for a recursive type) state it under `in_fragment` of their own inputs, and prove the
+fragment fails at that site. A compound run takes its gap from its first part that is not plain
+(`gap_after`), and names it `Gap::Left` when that part was outside the fragment at its own store,
+or `Gap::Maybe` when an earlier part was unclaimed and so its refutation claims nothing for the
+whole. `unify_plain`'s refutation claim then rules out the refuted case under `respects` and
+`unifies`, which leaves the gaps.
+
+`Gap::Left` is not a hypothesis, because every function also ensures, under `in_fragment` of its
+inputs, that a plain run leaves `frag_store` true and that its gap is not `Left`. So `frag_store` is
+kept through each plain step, both halves, proved rather than measured:
+
+- the variable half: `Kinds::merge` of two fragment sets is a fragment set, and when it gives
+  `None` the sets meet at `Float` (`meet_at_float_spec`; this was a unit test), which V4g and
+  V4h bind; `take_kinds` only removes; `surface` gives a grown field `for_fields(k)`, which has no
+  `Appendable`;
+- the row half: `Kinds::merge` of two sets that `fits` is a set that `fits`, `push_row` writes
+  only such a merge (its kinds passed `fits_record` or `asks_only_eq`), and `surface` gives a
+  grown rest the kinds of a row variable of the store, which fit;
+- the bindings: a type or row bound is the reading of an input (`lemma_res_no_rec`,
+  `lemma_rres_no_rec`: in a fragment store a type with no recursive type resolves to one with
+  none), a grown row of fresh variables, `Bool`, `Unit` or `Float`;
+- receivers: no plain step writes `self_defs` (the store's writers now say so).
+
+The per-write lemmas are `lemma_frag_kinds`, `lemma_frag_row_kinds`, `lemma_frag_bind`,
+`lemma_frag_bind_row` and `lemma_frag_lacks`. The measurement of `Store::set_row_kinds` on
+`core_corpus` (V4h) agrees with the row half and is no longer needed as a hypothesis.
+
+One combinator changed, in `unify_funcs`, `unify_ext_swap` and `unify_ext_same`: a part that
+runs after a part that was not plain no longer makes the whole unclaimed
+(`unclaimed: run.unclaimed || (run.plain && c.unclaimed)`). The claim it keeps is the earlier
+part's refutation, which holds on the first store whatever the later parts did; without the
+change an entry of uncertain presence after a refuted argument would drop that refutation.
+
+Two escapes were split so each writes one gap: `unify_flag`'s `occurs_plain(..) ||
+!is_unkinded(x)` and `unify_mirror`'s `!row_lacks(..) || !absent_pres(..)`. Each makes the same
+calls in the same order and escapes the same way, so what goat accepts is unchanged; the run
+fields other than `gap` are unchanged everywhere, and `cargo nextest run` passes with no
+snapshot changed. `unify_rows`' last match arm is unreachable (proved).
+
+`plain_coverage` (the equivalence corpus, 3,133 record pairs, 3,132 kept plain) is unchanged:
+`Receivers` 29 and `Rec` 3 are outside the fragment, `TyVarOccurs` 3 is `Gap::Cycle`, and
+`TyVarKinds` 4 is the violation path, refuted at its site (V4d). Every pair in the fragment that
+escapes is refuted or hit the occurs check; none has `Gap::Open`, `Gap::Mirror`, `Gap::Maybe`,
+`Gap::Ordered` or `Gap::Limit`. The counts are per escape reason as `Unifier` classifies it, not a
+run of the ghost `gap`, which a normal build erases.
+
+Verus: 933 verified, 0 errors. `surface` runs in its own prover context (`spinoff_prover`): with
+the new postcondition the module context ran out of rlimit.
+
 #### Open for V4
 
-Decision (owner's coordinator, 2026-12-11): statement A's lemma has the form
-`respects(sg, s0) && unifies(sg, a, b) && fragment && enough fuel and limits ==> r.plain`, which is
-premise 6 of `UnifierMostGeneral`. Every escape that remains on an error path owes a refutation at
-its own site (no respecting substitution unifies the pair), carried up by a ghost `blocked`
-postcondition on non-plain runs. The lift needs the runs before it to be `!unclaimed`, so it waits
-for V3 to read `Maybe` through `apply`. Order: the two `Presence` pairs (done, "As built, V4c"), the mirrored order, the refutations that do not need `Maybe`, then the lemma.
+Statement A's lemma is stated and proved ("As built, V4i"); what is left is to empty its gaps.
+`Limit` and `Cycle` stay hypotheses by design (a resource bound, and a type that contains itself
+needs a recursive type). `Ordered` stays by decision (D5). The rest, by arm:
 
-Corpus escapes that remain, by cause (`plain_coverage`, same 3,133 pairs):
+- `Mirror`: the mirrored order against a row that ends in an open row variable (V4b). It needs
+  `surface` with `optional`, `rfind_m` finding an entry whose presence reads as present, and a
+  lemma that takes two equal rows apart at an entry of uncertain presence (#1022, decision of
+  2026-12-12).
+- `Maybe`: the arms that hold an entry of uncertain presence, whose refutations claim nothing
+  until V3 reads `Maybe` through `apply` (V3c, #1021), and `lack_tail`'s `Hit`.
+- `Open`, each an escape inside the fragment that is neither moved nor refuted:
+  - `unify_ext_swap`: `surface` gives `None` on a row variable with row kinds (it is called
+    with `maybe_ok` unset), or on a spent walk or the end of the ids;
+  - `unify_row_var`: `check_row` refuses for a row variable with row kinds, or `push_bound_row`
+    refuses;
+  - `bind_fields`: `check_row` refuses and `row_blocks` does not refute (an entry of uncertain
+    presence, a spent walk, a field `Ordered` refuses, row kinds that do not merge), or
+    `push_row` refuses after `check_row` took the row;
+  - `bind_var`: `push_kinds` refuses with no refutation, no `Ordered` and inside the fragment:
+    an empty kind set against a function (the checker stores no empty set), or a `Literal` and
+    a `Quot` set that `float_join` did not take (it takes every pair in the fragment, but
+    `bind_var` does not know it was called after it);
+  - `unify_flag`: a method flag that is not a variable or a constant, or a flag variable with
+    kinds.
 
-| escape | count | cause | on statement A's fragment? |
-| --- | --- | --- | --- |
-| `Receivers` | 29 | a receiver variable (`self_defs`) | no, a receiver |
-| `Rec` | 3 | a recursive type against a variable | no, recursive |
-| `TyVarKinds` | 4 | a kinded variable against `Bool` (the violation path, above), and one record against a kinded variable | the violation path is refuted at its site (V4d); the `Literal`-`Quot` merge (was 5) is plain since V4g |
-| `TyVarOccurs` | 3 | the occurs check hit: the old code ties a recursive knot or reports a cycle | no: a type that contains itself needs a recursive type |
-| `Presence` | 0 | was 2, `Ext{y} \| Empty` against `Maybe{x} \| r`, `r` with row kinds | closed by V4c; the `respects` claim for the grown kinded variable is V3c's |
-
-Not yet moved or refuted (the rest is in "As built, V4d"): a row variable against a row with a `Maybe` entry when the variable has kinds, the mirrored order when the other row ends in an open row variable (see "As
-built, V4b"). Each needs
-either a verified path or a refutation at its escape, and the lemma itself needs the fuel and
-resource limits (`fuel == 0`, `Head::Lost`, the work counters, `too_complex`) stated as hypotheses.
+Corpus escapes (`plain_coverage`, 3,133 record pairs): `Receivers` 29 and `Rec` 3 (outside the
+fragment), `TyVarOccurs` 3 (`Cycle`), `TyVarKinds` 4 (refuted, V4d); every other reason 0.
 
 ### Receivers (P6a)
 
@@ -2623,8 +2714,8 @@ reads both sides.
 | premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), not yet asked by `unify_plain` | threading, with V3c (see "As built, V3b, second part") |
 | (no Coq premise) the flag discipline `fd`: flag variables and type variables are disjoint | none: the calculus has no method flags | `flag_disc` (`fd_t`, `fd_rw`, `fd_flag` of `full(s, a)` and `full(s, b)`, over a set `fs` of flag variables), carried by `fd_carries` inside `carries`; the checker meets it (see "As built, V3c, the flag discipline"); not yet asked by `unify_plain` | V3c |
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
-| success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; an escape is refuted (`r.refuted` on a non-plain run, V4d) or outside `in_fragment` | V4, item 4 |
-| (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
+| success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; `plain_on_fragment` (V4i): under `respects`, `unifies` and `in_fragment`, a run with no `Gap` among `Limit`, `Cycle`, `Ordered`, `Maybe`, `Mirror`, `Open` is plain | `Maybe`, `Mirror`, `Open` emptied (V3c, V4b, "Open for V4") |
+| (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it of the first store and pair; every plain step keeps it (V4i), so no later step leaves it |
 | conclusion 1, the re-choice `Sg'` at atoms dead-only in both inputs (amendment 2026-12-14), with `teqD` images | `ReChoice`, `occT`, `deadT`, `deadOnly` | `re_at`, `same_at`, `occ_t`, `occ_args`, `occ_rw`, `dead_t`, `dead_rw`, `dead_only`, `re_free`, `re_bound`, `re_at_s`, `re_choice` (of the two `full`s), in `mg_step` as `exists sg1`: at every atom `sg1` gives `sg`'s type and row images, or the atom stands in `full(s, a)` or `full(s, b)` and every occurrence, as a type or a row variable, is inside a field `sg` reads absent, or (Verus only, amendment 2026-12-14, third part) the atom is bound in the store and `sg1` reads it as its binding's reading, which has such an atom; and `kall` of the images under `sg1` and `sg`. Same atoms as Coq, except that `occ_t` and `dead_t` also walk a method flag (the calculus has none) and neither enters a recursive type (outside the fragment). Every arm closes with `sg1 = sg`. `lemma_dead_frame`, `lemma_re_keeps_parts_dead` and `lemma_re_keeps_seq` give the frame and the composition of re-choices for any images (see "As built, V3c, the re-choice widened to dead-only atoms") | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
 | conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` (of `Sg'`) | `agree(sg1, sg2, ..)` and `respects(sg2, s)` in `mg_step`, `lemma_factors`, per variable; `lemma_apply_full` (a respecting `sg` makes `t` and `full(s, t)` equal up to `req`, under `ps_a` and `flags_leaf` of the reading) and `lemma_carries_bind` (step 2's bind case) | V3 (the arms that hold entries of uncertain presence) |
