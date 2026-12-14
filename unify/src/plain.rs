@@ -7173,6 +7173,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         r.plain && r.clean ==> flag_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
         !r.plain ==> r.gap@ != Gap::None,
         frag_store(&*old(s)) && r.plain ==> frag_store(&*final(s)),
+        r.gap@ != Gap::Left,
 {
     let ghost s0 = *s;
     proof {
@@ -8455,6 +8456,8 @@ fn settle_absent<O: Outside>(
         r.plain && r.clean && fin(&*old(s)) && settle_ok(&*old(s), rw_of(*a_ref), rw_of(*b_ref))
             ==> mg_res_ag(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
         excused(r),
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> r.gap@ != Gap::Left,
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) && r.plain ==> frag_store(&*final(s)),
     decreases fuel, 1nat, spine, 0nat,
 {
     let ghost s0 = *s;
@@ -8649,6 +8652,8 @@ fn unify_entries<O: Outside>(
         r.plain && r.clean && fin(&*old(s)) && (mm_ok(&*old(s), rw_of(*a_ref), rw_of(*b_ref))
             || settle_ok(&*old(s), rw_of(*a_ref), rw_of(*b_ref))) ==> mg_res_ag(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
         excused(r),
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> r.gap@ != Gap::Left,
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) && r.plain ==> frag_store(&*final(s)),
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
@@ -8905,6 +8910,8 @@ fn unify_swap_maybe<O: Outside>(
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
         excused(r),
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> r.gap@ != Gap::Left,
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) && r.plain ==> frag_store(&*final(s)),
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
@@ -9095,6 +9102,8 @@ fn unify_mirror<O: Outside>(
             full(&*old(s), Typ::Record(rw_of(*rb))),
         ) ==> mg_res(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
         excused(r),
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> r.gap@ != Gap::Left,
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) && r.plain ==> frag_store(&*final(s)),
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
@@ -9438,6 +9447,8 @@ fn unify_absent<O: Outside>(
             ),
         ) ==> mg_res(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
         excused(r),
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> r.gap@ != Gap::Left,
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) && r.plain ==> frag_store(&*final(s)),
     decreases fuel, 1nat, spine, 0nat,
 {
     let ghost s0 = *s;
@@ -9617,6 +9628,8 @@ fn unify_rows<O: Outside>(
             Typ::Record(rw_of(*rb)),
         ) ==> mg_out(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
         in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> excused(r),
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> r.gap@ != Gap::Left,
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) && r.plain ==> frag_store(&*final(s)),
     decreases fuel, 1nat, spine, 2nat,
 {
     let ghost s0 = *s;
@@ -9788,6 +9801,7 @@ fn unify_row_var<O: Outside>(
         ) ==> mg_out(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
         in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> excused(r),
         in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) && r.plain ==> frag_store(&*final(s)),
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> r.gap@ != Gap::Left,
 {
     let ghost s0 = *s;
     let ghost (xa, xb) = (Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb)));
@@ -10251,6 +10265,8 @@ fn unify_ext_swap<O: Outside>(
             Typ::Record(rw_of(*rb)),
         ) ==> mg_out(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
         excused(r),
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> r.gap@ != Gap::Left,
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) && r.plain ==> frag_store(&*final(s)),
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
@@ -10290,6 +10306,12 @@ fn unify_ext_swap<O: Outside>(
                 return Run { clean: false, plain: true, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
             }
             let ghost ea = out.assumed();
+            proof {
+                if in_fragment(&s0, xa, xb) {
+                    lemma_rres_no_rec(&s0, rw_of(*ra));
+                    lemma_rres_no_rec(&s0, rw_of(*rb));
+                }
+            }
             let (fb, mb, b_rest): (Ty, Ty, Row) = match surface(
                 s,
                 out,
@@ -10335,6 +10357,11 @@ fn unify_ext_swap<O: Outside>(
                 }
             }
             let first = out.entry_start();
+            proof {
+                if in_fragment(&s0, xa, xb) {
+                    assert(frag_store(&ss) && no_rec(typ_of(*ma)) && no_rec(typ_of(mb)));
+                }
+            }
             let e = unify_flag(s, out, l1.as_str(), ma, &mb);
             if !e.plain {
                 proof {
@@ -10368,6 +10395,11 @@ fn unify_ext_swap<O: Outside>(
                     );
                 }
             }
+            proof {
+                if in_fragment(&s0, xa, xb) {
+                    assert(in_fragment(&s1, typ_of(*fa), typ_of(fb)));
+                }
+            }
             let c = unify_plain(s, out, fa, &fb, fuel - 1);
             let ghost ec = out.assumed();
             out.entry_done(first, at1, &Origin::default());
@@ -10387,6 +10419,11 @@ fn unify_ext_swap<O: Outside>(
                         Typ::Record(rw_of(*na)),
                         Typ::Record(rw_of(b_rest)),
                     );
+                }
+            }
+            proof {
+                if in_fragment(&s0, xa, xb) && c.plain {
+                    assert(in_fragment(&s2, Typ::Record(rw_of(*na)), Typ::Record(rw_of(b_rest))));
                 }
             }
             let d = unify_rows(s, out, na, &b_rest, variant, fuel, spine - 1);
@@ -10775,6 +10812,8 @@ fn unify_ext_same<O: Outside>(
             Typ::Record(rw_of(*rb)),
         ) ==> mg_out(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
         excused(r),
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> r.gap@ != Gap::Left,
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) && r.plain ==> frag_store(&*final(s)),
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
@@ -10814,6 +10853,12 @@ fn unify_ext_same<O: Outside>(
             }
             let ghost ea = out.assumed();
             let first = out.entry_start();
+            proof {
+                if in_fragment(&s0, xa, xb) {
+                    lemma_rres_no_rec(&s0, rw_of(*ra));
+                    lemma_rres_no_rec(&s0, rw_of(*rb));
+                }
+            }
             let e = unify_flag(s, out, l1.as_str(), ma, mb);
             if !e.plain {
                 out.escape_row(s, ra, rb, variant);
@@ -10844,6 +10889,11 @@ fn unify_ext_same<O: Outside>(
                     );
                 }
             }
+            proof {
+                if in_fragment(&s0, xa, xb) {
+                    assert(in_fragment(&s1, typ_of(*fa), typ_of(*fb)));
+                }
+            }
             let c = unify_plain(s, out, fa, fb, fuel - 1);
             let ghost ec = out.assumed();
             out.entry_done(first, at1, at2);
@@ -10863,6 +10913,11 @@ fn unify_ext_same<O: Outside>(
                         Typ::Record(rw_of(*na)),
                         Typ::Record(rw_of(*nb)),
                     );
+                }
+            }
+            proof {
+                if in_fragment(&s0, xa, xb) && c.plain {
+                    assert(in_fragment(&s2, Typ::Record(rw_of(*na)), Typ::Record(rw_of(*nb))));
                 }
             }
             let d = unify_rows(s, out, na, nb, variant, fuel, spine - 1);
@@ -12801,6 +12856,17 @@ proof fn lemma_rres_no_rec(s: &Store, r: Rw)
     lemma_rres_k_no_rec(s, r, choose|k: nat| rsettles(s, r, k));
 }
 
+proof fn lemma_no_rec_arg(t: Typ, i: int)
+    requires
+        no_rec(t),
+        t is Func,
+        0 <= i < t->Func_0.len(),
+    ensures
+        no_rec(t->Func_0[i]),
+        no_rec(*t->Func_1),
+{
+}
+
 /// A write of type-variable kinds inside the fragment keeps `frag_store`.
 proof fn lemma_frag_kinds(s0: &Store, s1: &Store)
     requires
@@ -13139,6 +13205,7 @@ fn refuse_scalar<O: Outside>(
         !r.clean,
         excused(r),
         r.plain && *final(s) == *old(s),
+        r.gap@ != Gap::Left,
 {
     let ghost s0 = *s;
     proof {
@@ -13650,6 +13717,7 @@ fn bind_record<O: Outside>(
         r.plain && r.clean ==> mg_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
         k.fragment() ==> excused(r),
         in_fragment(&*old(s), typ_of(*a), typ_of(*b)) && r.plain ==> frag_store(&*final(s)),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> r.gap@ != Gap::Left,
 {
     if variant || !k.fits_record() || !k.has_quot_sort() || check_row(
         s,
@@ -13917,6 +13985,7 @@ fn bind_fields<O: Outside>(
             ),
         k.fragment() ==> excused(r),
         in_fragment(&*old(s), typ_of(*a), typ_of(*b)) && r.plain ==> frag_store(&*final(s)),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> r.gap@ != Gap::Left,
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -14217,6 +14286,8 @@ fn unify_funcs<O: Outside>(
             typ_of(*b),
         ),
         excused(done),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> done.gap@ != Gap::Left,
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) && done.plain ==> frag_store(&*final(s)),
     decreases fuel, 1nat,
 {
     let ghost s0 = *s;
@@ -14259,6 +14330,10 @@ fn unify_funcs<O: Outside>(
         assert(*p == Ty::Func(*xs, *r));
         assert(*q == Ty::Func(*ys, *q2));
         lemma_mg_mid_start(&s0, tp, tq);
+        if in_fragment(&s0, tp, tq) {
+            lemma_res_no_rec(&s0, tp);
+            lemma_res_no_rec(&s0, tq);
+        }
     }
     while i < n
         invariant
@@ -14274,6 +14349,9 @@ fn unify_funcs<O: Outside>(
             fin(&s0) && run.plain ==> fin(s),
             s0.wf(),
             excused(run),
+            in_fragment(&s0, tp, tq) ==> no_rec(typ_of(*p)) && no_rec(typ_of(*q)),
+            in_fragment(&s0, tp, tq) && run.plain ==> frag_store(s),
+            in_fragment(&s0, tp, tq) ==> run.gap@ != Gap::Left,
             run.plain && run.clean && xf_in(&s0, tp, tq) ==> mg_mid(&s0, s, tp, tq) && xf_keeps(
                 &s0,
                 s,
@@ -14320,6 +14398,20 @@ fn unify_funcs<O: Outside>(
             }
         }
         let ghost e_prev = out.assumed();
+        proof {
+            if in_fragment(&s0, tp, tq) {
+                let ii = i as int;
+                lemma_func_parts(*p, s0.limit());
+                lemma_func_parts(*q, s0.limit());
+                let pa = args_of(*p, p->Func_0@.len());
+                let qa = args_of(*q, q->Func_0@.len());
+                assert(0 <= ii < pa.len() && 0 <= ii < qa.len());
+                lemma_no_rec_arg(typ_of(*p), ii);
+                lemma_no_rec_arg(typ_of(*q), ii);
+                assert(pa[ii] == typ_of(xs@[ii]));
+                assert(qa[ii] == typ_of(ys@[ii]));
+            }
+        }
         let c = unify_plain(s, out, &ys[i], &xs[i], fuel - 1);
         proof {
             if run.plain && run.clean && c.plain && c.clean && xf_in(&s0, tp, tq) {
@@ -14443,6 +14535,12 @@ fn unify_funcs<O: Outside>(
         }
     }
     let ghost e_prev = out.assumed();
+    proof {
+        if in_fragment(&s0, tp, tq) {
+            assert(no_rec(ret_typ(*p)));
+            assert(no_rec(ret_typ(*q)));
+        }
+    }
     let c = unify_plain(s, out, r, q2, fuel - 1);
     proof {
         if run.plain && run.clean && c.plain && c.clean && xf_in(&s0, tp, tq) {
@@ -14621,6 +14719,8 @@ fn unify_rec<O: Outside>(
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && done.plain ==> fin(&*final(s)),
         in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> excused(done),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> done.gap@ != Gap::Left,
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) && done.plain ==> frag_store(&*final(s)),
     decreases fuel, 1nat,
 {
     let ghost s0 = *s;
@@ -14827,6 +14927,7 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
             ),
         in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> excused(r),
         in_fragment(&*old(s), typ_of(*a), typ_of(*b)) && r.plain ==> frag_store(&*final(s)),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> r.gap@ != Gap::Left,
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -15162,6 +15263,7 @@ fn bind_join<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, q: TypeVar,
         mg_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
         excused(r),
         frag_store(&*old(s)) && r.plain ==> frag_store(&*final(s)),
+        r.gap@ != Gap::Left,
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -15310,6 +15412,8 @@ fn unify_row_arm<O: Outside>(
             typ_of(*b),
         ),
         in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> excused(done),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> done.gap@ != Gap::Left,
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) && done.plain ==> frag_store(&*final(s)),
     decreases fuel, 1nat, ROW_SPINE + 1, 0nat,
 {
     let ghost s0 = *s;
@@ -15435,6 +15539,8 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         ),
         in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> excused(r),
         plain_on_fragment(&*old(s), typ_of(*a), typ_of(*b), r),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> r.gap@ != Gap::Left,
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) && r.plain ==> frag_store(&*final(s)),
     decreases fuel, 2nat,
 {
     let ghost s0 = *s;
