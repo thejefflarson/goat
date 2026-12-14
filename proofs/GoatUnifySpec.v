@@ -295,8 +295,9 @@ Example rechoice_dead_field_var : forall Sg v r q y,
                 (row_Ext 1 (typ_Record (row_Maybe 2 (typ_Var q) typ_Bool row_Empty)) row_Empty))).
 Proof.
   intros Sg v r q y Hv Hr Hq HSr p. destruct (Atom.eq_dec p y) as [-> | Hp].
-  - right. unfold deadOnly. simpl. try rewrite HSr.
+  - right. unfold deadOnly. simpl.
     split; [ right; left; right; left; reflexivity | ].
-    split; repeat split; intros; subst; try contradiction; try (right; reflexivity); auto.
+    split; repeat split; intros; subst; try contradiction; auto.
+    right. unfold apT. simpl. rewrite HSr. reflexivity.
   - left. simpl. destruct (Atom.eq_dec p y); [ contradiction | split; reflexivity ].
 Qed.
