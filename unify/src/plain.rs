@@ -22676,6 +22676,7 @@ proof fn example_meets_agree_dead_field_var(s: &Store, sg: Subst, v: u32, r: u32
 /// store `s` reads `x` as `y`, so `agree` and `respects(_, s)` both fix the re-choice's image of
 /// `x`. The re-choice `sx` that reads `y` as `Bool` reads `x` as `Bool` too (`re_bound`), and meets
 /// the binding clauses of `respects(_, s)` at `x` and `y`.
+#[verifier::spinoff_prover]
 proof fn example_rechoice_reaches_bound_copy(
     sg: Subst,
     s0: &Store,
