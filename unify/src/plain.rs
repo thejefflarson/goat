@@ -4112,7 +4112,7 @@ proof fn lemma_leaf_ok_of(k: Sort, l: Leaf)
 {
 }
 
-/// A constructor with no parts that satisfies `k`.
+/// A constructor with no parts, or a foreign type, that satisfies `k`.
 pub open spec fn leaf_ok(k: Sort, t: Typ) -> bool {
     match t {
         Typ::Int => leaf_sat(k, Leaf::Int),
@@ -4120,6 +4120,7 @@ pub open spec fn leaf_ok(k: Sort, t: Typ) -> bool {
         Typ::Str => leaf_sat(k, Leaf::Str),
         Typ::Bool => leaf_sat(k, Leaf::Bool),
         Typ::Unit => leaf_sat(k, Leaf::Unit),
+        Typ::Foreign(_) => k == Sort::Any || k == Sort::Eq,
         _ => false,
     }
 }
@@ -4138,6 +4139,29 @@ fn leaf_of(t: &Ty) -> (r: Option<Leaf>)
         Ty::Bool => Some(Leaf::Bool),
         Ty::Unit => Some(Leaf::Unit),
         _ => None,
+    }
+}
+
+/// Whether the kinds `k` accept `t`, a constructor with no parts or a foreign type, as
+/// `Unifier::constrain` decides it, or `None` for any other type.
+fn allows_head(k: Kinds, t: &Ty) -> (r: Option<bool>)
+    ensures
+        r == Some(true) ==> leaf_ok(k.sort(), typ_of(*t)),
+{
+    match t {
+        Ty::Foreign(_) => Some(k.allows_foreign()),
+        _ => match leaf_of(t) {
+            Some(l) => {
+                let ok = k.allows(l);
+                proof {
+                    if ok {
+                        lemma_leaf_ok_of(k.sort(), l);
+                    }
+                }
+                Some(ok)
+            },
+            None => None,
+        },
     }
 }
 
@@ -11551,20 +11575,16 @@ fn push_field(s: &mut Store, k: Kinds, x: TypeVar, f: &Ty) -> (go: bool)
                 None => false,
             }
         },
-        _ => match leaf_of(hr) {
-            Some(l) => {
-                if !k.allows(l) {
-                    return false;
-                }
-                proof {
-                    lemma_leaf_ok_of(k.sort(), l);
-                    let sq = seq![typ_of(*f)];
-                    assert(sq[0] == typ_of(*f));
-                    assert(field_ok(&s0, k.sort(), typ_of(*f)));
-                }
-                true
-            },
-            None => false,
+        _ => {
+            if allows_head(k, hr) != Some(true) {
+                return false;
+            }
+            proof {
+                let sq = seq![typ_of(*f)];
+                assert(sq[0] == typ_of(*f));
+                assert(field_ok(&s0, k.sort(), typ_of(*f)));
+            }
+            true
         },
     }
 }
@@ -11587,10 +11607,7 @@ fn check_field(s: &Store, k: Kinds, x: TypeVar, f: &Ty) -> (go: bool)
     };
     match hr {
         Ty::Var(w) => *w != x && !s.is_receiver(w) && k.merge(s.kinds_of(w)).is_some(),
-        _ => match leaf_of(hr) {
-            Some(l) => k.allows(l),
-            None => false,
-        },
+        _ => allows_head(k, hr) == Some(true),
     }
 }
 
@@ -11736,6 +11753,7 @@ fn row_blocks(s: &Store, k: Kinds, row: &Row, spine: u32) -> (r: bool)
             }
             let here = match hr {
                 Ty::Func(..) => k.refutes_func(),
+                Ty::Foreign(_) => k.refutes_foreign(),
                 _ => match leaf_of(hr) {
                     Some(l) => {
                         let b = k.refutes_leaf(l);
@@ -12196,8 +12214,8 @@ fn push_bound_row(s: &mut Store, k: Kinds, x: TypeVar, other: &Row) -> (go: bool
 }
 
 /// The kinds step of binding the kinded variable `x` to `t`, which `Unifier::constrain` does for
-/// a type with no parts or a variable, and gives up on (`false`, nothing written) for any other:
-/// `x` loses its kinds, and a variable it is bound to takes them on.
+/// a type with no parts, a foreign type or a variable, and gives up on (`false`, nothing written)
+/// for any other: `x` loses its kinds, and a variable it is bound to takes them on.
 fn push_kinds(s: &mut Store, x: TypeVar, t: &Ty) -> (go: bool)
     requires
         old(s).wf(),
@@ -12244,18 +12262,12 @@ fn push_kinds(s: &mut Store, x: TypeVar, t: &Ty) -> (go: bool)
                 None => false,
             }
         },
-        _ => match leaf_of(t) {
-            Some(l) => {
-                if !k.allows(l) {
-                    return false;
-                }
-                proof {
-                    lemma_leaf_ok_of(s0.sort_at(x, u32::MAX), l);
-                }
-                s.take_kinds(&x);
-                true
-            },
-            None => false,
+        _ => {
+            if allows_head(k, t) != Some(true) {
+                return false;
+            }
+            s.take_kinds(&x);
+            true
         },
     }
 }
@@ -12328,11 +12340,11 @@ pub open spec fn in_fragment(s: &Store, a: Typ, b: Typ) -> bool {
     frag_store(s) && no_rec(a) && no_rec(b)
 }
 
-/// The sort rules out the head of `t`: a constructor with no parts that does not satisfy it, a
-/// function under any sort but `Any`, or a record under `Literal`.
+/// The sort rules out the head of `t`: a constructor with no parts or a foreign type that does not
+/// satisfy it, a function under any sort but `Any`, or a record under `Literal`.
 pub open spec fn sort_blocks(k: Sort, t: Typ) -> bool {
     match t {
-        Typ::Int | Typ::Float | Typ::Str | Typ::Bool | Typ::Unit => !leaf_ok(k, t),
+        Typ::Int | Typ::Float | Typ::Str | Typ::Bool | Typ::Unit | Typ::Foreign(_) => !leaf_ok(k, t),
         Typ::Func(_, _) => k != Sort::Any,
         Typ::Record(_) => k == Sort::Literal,
         _ => false,
@@ -12407,6 +12419,7 @@ fn kinds_block(s: &Store, x: &TypeVar, t: &Ty) -> (r: bool)
         Some(k) => match t {
             Ty::Func(..) => k.refutes_func(),
             Ty::Record(_) => k.refutes_record(),
+            Ty::Foreign(_) => k.refutes_foreign(),
             _ => match leaf_of(t) {
                 Some(l) => {
                     let r = k.refutes_leaf(l);
