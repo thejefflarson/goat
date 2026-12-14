@@ -91,8 +91,8 @@ old code does, with the row kind carried only to the rest of the unifier.
 (`Unifier::unify_node`, the unchanged old code) through `Outside::escape` whenever the pair
 leaves the fragment. The pair leaves it when:
 
-- the variable to bind has kinds and the type it meets is not a constructor with no parts or a
-  variable (a kinded variable against a function, a record, a variant or a recursive type), or
+- the variable to bind has kinds and the type it meets is not a constructor with no parts, a
+  foreign type, a variable, a record or a variant (V4f, below), or
   those kinds do not fit (P5, below), or the occurs check hits (which ties a knot or raises a
   cycle). The check is `occurs_plain`, verified: it walks the type through both substitutions, through
   functions, through the body of a recursive type, and through the fields, method flags and tail
@@ -367,7 +367,7 @@ variable at the tail adds a row kind, which P5c below takes), an entry
 of uncertain presence (`Unifier::constrain_row` binds its presence variable to `ABSENT` when the
 field can never meet the kind, and `held_offender` reads the `held` spreads; neither is modelled,
 so such a record escapes), a nested record, variant or recursive field (the walk is flat), and a
-variant under `Eq` or a list under `Appendable`.
+list under `Appendable`. A variant under `Eq` takes the same walk (V4f).
 
 **A scalar kind against a type that is not a number** (`refuse_scalar`). When the variable's kinds
 are `Literal` alone or `Ordered` alone and the other side is a string, boolean, unit, function,
@@ -1921,8 +1921,9 @@ What is left, by cause:
   refutations, and the calculus without `Ordered` accepts them. DECISION NEEDED: `respects`
   either also reads `Ordered` (and `Literal` with `Quot` as `Float`), which `GoatDefs.v` does not,
   or the final lemma excludes the pair from `plain`.
-- `push_kinds`, a kinded variable against `Foreign` or a variant: `Eq` lets both through, so the
-  escape is not refutable and the pair must be taken plain or excluded.
+- `push_kinds`, a kinded variable against `Foreign` or a variant: taken plain under `Eq`, refuted
+  under `Numeric`, `Literal` or `Quot`, and under `Ordered` with `Eq` a refusal the sorts do not
+  carry (see "As built, V4f").
 - `check_row`, a row variable whose row kinds do not merge with the kinds, a `Lost` walk, and a
   spine that ran out; `push_row`, which gives up on an entry of uncertain presence: not refutable.
   The entry case waits for V3c, which reads `Maybe` through `apply`.
@@ -1933,6 +1934,35 @@ What is left, by cause:
   plain step: with the fragment stated at the sorts, `Kinds::merge` of two fragment sets stays in
   it (the only refusal is `Literal` meeting `Quot`, above), so `frag_store` is kept by the
   variable half; the row half (`Kinds::fits`) is not measured.
+
+#### As built, V4f (a kinded variable against a foreign type or a variant)
+
+`Unifier::constrain` lets a foreign type and a variant meet `Eq` and nothing else: a foreign type
+needs no more, and a variant pushes `Eq` into its fields and its row variable, as a record does
+(`constrain_row` with no `whole`, so no held path). `Kinds::asks_only_eq` is that test, and both
+now stay plain when it holds:
+
+- a foreign type is one more case of `allows_head` (with the leaves), which `push_kinds`,
+  `push_field` and `check_field` share. So a foreign field of a record under `Eq` is plain too.
+  `leaf_ok` gains `Foreign` at `Any` and `Eq`, which `ssat_n` already read it as.
+- a variant goes through `bind_record` with `variant` set: the gate is `asks_only_eq` in place of
+  `fits_record`, then the same `check_row`, `push_row` and bind. `ssat_n` reads a variant as
+  satisfying `Eq` when its row does, as `sat_b` does, and `lemma_ssat_record`,
+  `lemma_sorted_pushed` and `lemma_row_blocks_false` take `row_typ(variant, r)`.
+
+The refusals are refuted where the sorts carry them: `sort_blocks` rules out a foreign type and a
+variant at `Numeric`, `Literal` and `Quot` (`Kinds::refutes_eq_types`), in `kinds_block` and in
+`row_blocks`, so a variant under `Eq` with a function field is refuted as a record is. `Ordered` with
+`Eq` against either is refused and not refuted, the same D5 hypothesis as `Ordered` against a
+string. The differential test (`the_plain_kinds_step_leaves_what_the_rest_of_the_unifier_leaves`)
+covers a foreign type, a foreign field and five variants against every kind set it tries.
+
+`plain_coverage` is unchanged (3,133 pairs, 3,132 plain, `TyVarKinds` 5): no corpus pair is a
+kinded variable against a foreign type or a variant.
+
+Measured on CI as above: `bind_record` 2,770,883 (1,802,066 at `e0adaf17`, the V3c
+measurement), `unify_plain` 2,034,331, `row_blocks` 535,548, `push_field` 208,214; the other
+functions this section edits are not among the 40 largest.
 
 #### Open for V4
 
@@ -2280,7 +2310,7 @@ it restates; the table below is what the reviewer checks.
 | `extends`, `good`, `sorts_ok`, `rsorts_ok`, `binds_sorted`, `binds_only_any` | `tsub`, `rsub` growing; `dsort`, `rk_sort`, `rk_lacks` (`GoatDefs.v`) | both substitutions only grow, every label a row variable lacked it still lacks (`lacks_grow`), no unbound variable's sort, type or row, got coarser (`finer`), each type variable bound reads as satisfying its old sort (`ssat`), and each row variable bound has a row that satisfies its old sort (`rssat`, P5c) (`binds_only_any` is the shape most steps establish, with every sort `Any`, which `lemma_good_of_plain` turns into `good`) |
 | `finer`, `leaf_sat` (`kinds.rs`) | `finer`, and the `typ_Int`, `typ_Float`, `typ_String`, `typ_Bool`, `typ_Unit` arms of `sat` (`GoatDefs.v`) | `finer` is the relation of `GoatDefs.v` (`finer_refl`, `finer_any`, `finer_lit`, `finer_numeric_eq`, `finer_quot_numeric`, `finer_quot_eq`) written as a boolean; `leaf_sat` is `sat` at a constructor with no parts: `Int` is any sort but `Quot`, `Float` any, `String`, `Bool` and `Unit` `Any` or `Eq` |
 | `sat_b`, `rsat_b`, `sorted_by` (`plain.rs`) | `sat`, `rsat`, `kres`, `rkres` (`GoatDefs.v`) | `sat` over `Typ` with the target environment in `Sub` (`tsort`, `rsort`) for `D'`. A `Variant` is `Any`, and `Eq` when its row is, since the checker treats it as a record (Rocq has `typ_Grp`, `spine_sat`, which is `Eq` when the group's parameters are; not restated). A `Maybe` entry is `(P = typ_Bool \/ sat D k T)`, with `ABSENT = Bool`. A function is `Any` only. A `Rec` binder counts as `Eq` in its body, as `typ_Bvar` does |
-| `ssat` (`plain.rs`) | `sat` (`GoatDefs.v`), conservatively | a read type satisfies a sort: a variable the store leaves alone is at least as fine as it, a constructor with no parts satisfies it, a record satisfies `Eq`, `Numeric` or `Quot` when each field does and its row ends in `Empty` or a row variable of a finer sort (P5b), any other constructor satisfies only `Any`. It implies `sat` (it is false where `sat` is true of a variant, a function, a recursive type or a record with an entry of uncertain presence under a sort above `Any`) |
+| `ssat` (`plain.rs`) | `sat` (`GoatDefs.v`), conservatively | a read type satisfies a sort: a variable the store leaves alone is at least as fine as it, a constructor with no parts satisfies it, a record satisfies `Eq`, `Numeric` or `Quot` when each field does and its row ends in `Empty` or a row variable of a finer sort (P5b), a variant satisfies `Eq` on the same terms and a foreign type satisfies `Eq` (V4f), any other constructor satisfies only `Any`. It implies `sat` (it is false where `sat` is true of a function, a recursive type or a record with an entry of uncertain presence under a sort above `Any`) |
 | `rssat`, `rssat_n`, `row_pushed`, `rows_pushed` | `rsat` (`GoatDefs.v`), conservatively; the kinds step of `Unifier::constrain_row` for the code | `rssat` is `ssat` for a row: every entry's field satisfies the sort and the row variable it ends in is at least as fine; an entry of uncertain presence is read as satisfying only `Any`. It implies `rsat`. `row_pushed` and `rows_pushed` state what the kinds step left, checked against the old code by the unit tests |
 | `kind_step`, `Kinds::merge`, `Kinds::allows` | `kres` (`GoatDefs.v`) for the bind; `Unifier::constrain` for the code | the kinds step of a bind (above); `allows` and `merge` mirror `constrain_kind` and `add_kind` for a constructor and a variable, and the unit tests compare them with the old code |
 | `Sub`, `Subst`, `apply` (`plain.rs`) | `tsub`, `rsub`, `dsort`, `drk` (`GoatDefs.v`) | a substitution as a pair of maps, from type variables to types and from row variables to rows, applied once; a recursive type is a constant, where `tsub` goes inside; a variant is applied through its row as a record is. It also holds the sorts of the variables its images mention, which is the `D'` of `kres` |

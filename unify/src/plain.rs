@@ -4112,7 +4112,7 @@ proof fn lemma_leaf_ok_of(k: Sort, l: Leaf)
 {
 }
 
-/// A constructor with no parts that satisfies `k`.
+/// A constructor with no parts, or a foreign type, that satisfies `k`.
 pub open spec fn leaf_ok(k: Sort, t: Typ) -> bool {
     match t {
         Typ::Int => leaf_sat(k, Leaf::Int),
@@ -4120,6 +4120,7 @@ pub open spec fn leaf_ok(k: Sort, t: Typ) -> bool {
         Typ::Str => leaf_sat(k, Leaf::Str),
         Typ::Bool => leaf_sat(k, Leaf::Bool),
         Typ::Unit => leaf_sat(k, Leaf::Unit),
+        Typ::Foreign(_) => k == Sort::Any || k == Sort::Eq,
         _ => false,
     }
 }
@@ -4138,6 +4139,29 @@ fn leaf_of(t: &Ty) -> (r: Option<Leaf>)
         Ty::Bool => Some(Leaf::Bool),
         Ty::Unit => Some(Leaf::Unit),
         _ => None,
+    }
+}
+
+/// Whether the kinds `k` accept `t`, a constructor with no parts or a foreign type, as
+/// `Unifier::constrain` decides it, or `None` for any other type.
+fn allows_head(k: Kinds, t: &Ty) -> (r: Option<bool>)
+    ensures
+        r == Some(true) ==> leaf_ok(k.sort(), typ_of(*t)),
+{
+    match t {
+        Ty::Foreign(_) => Some(k.asks_only_eq()),
+        _ => match leaf_of(t) {
+            Some(l) => {
+                let ok = k.allows(l);
+                proof {
+                    if ok {
+                        lemma_leaf_ok_of(k.sort(), l);
+                    }
+                }
+                Some(ok)
+            },
+            None => None,
+        },
     }
 }
 
@@ -4281,8 +4305,9 @@ pub open spec fn sorts_ok(old: &Store, new: &Store) -> bool {
 
 /// The sort `k` holds of what `t` reads as, with `d` levels of record fields to look into: a
 /// variable the store leaves alone is at least as fine as `k`, a constructor with no parts
-/// satisfies it, a record satisfies a sort of `sat` that asks of its fields when each field and the
-/// row's end satisfy it, and any other constructor is read as satisfying only `Any`.
+/// satisfies it, a record satisfies a sort of `sat` that asks of its fields (and a variant `Eq`)
+/// when each field and the row's end satisfy it, and any other constructor is read as satisfying
+/// only `Any`.
 pub open spec fn ssat_n(s: &Store, k: Sort, t: Typ, d: nat) -> bool
     decreases d,
 {
@@ -4298,6 +4323,7 @@ pub open spec fn ssat_n(s: &Store, k: Sort, t: Typ, d: nat) -> bool
             Typ::Foreign(_) => k == Sort::Eq,
             Typ::Record(r) => (k == Sort::Eq || k == Sort::Numeric || k == Sort::Quot) && d > 0
                 && rssat_n(s, k, r, (d - 1) as nat),
+            Typ::Variant(r) => k == Sort::Eq && d > 0 && rssat_n(s, k, r, (d - 1) as nat),
             _ => false,
         },
     }
@@ -4398,8 +4424,11 @@ proof fn lemma_ssat_n_mono(s: &Store, k: Sort, t: Typ, d: nat, e: nat)
     decreases d,
 {
     if k != Sort::Any {
-        if let Some(Typ::Record(r)) = res(s, t) {
-            lemma_rssat_n_mono(s, k, r, (d - 1) as nat, (e - 1) as nat);
+        match res(s, t) {
+            Some(Typ::Record(r)) | Some(Typ::Variant(r)) => {
+                lemma_rssat_n_mono(s, k, r, (d - 1) as nat, (e - 1) as nat);
+            },
+            _ => {},
         }
     }
 }
@@ -4436,7 +4465,7 @@ proof fn lemma_ssat_n_finer(s: &Store, a: Sort, b: Sort, t: Typ, d: nat)
                 Typ::Str => lemma_leaf_sat_finer(a, b, Leaf::Str),
                 Typ::Bool => lemma_leaf_sat_finer(a, b, Leaf::Bool),
                 Typ::Unit => lemma_leaf_sat_finer(a, b, Leaf::Unit),
-                Typ::Record(r) => lemma_rssat_n_finer(s, a, b, r, (d - 1) as nat),
+                Typ::Record(r) | Typ::Variant(r) => lemma_rssat_n_finer(s, a, b, r, (d - 1) as nat),
                 _ => {},
             },
         }
@@ -4544,7 +4573,7 @@ proof fn lemma_ssat_n_ext(old: &Store, new: &Store, k: Sort, t: Typ, d: nat)
                             assert(ssat_n(new, k, t, e));
                         },
                     },
-                    Typ::Record(r) => {
+                    Typ::Record(r) | Typ::Variant(r) => {
                         lemma_res_of_stuck(new, h);
                         let e = lemma_rssat_n_ext(old, new, k, r, (d - 1) as nat);
                         assert(ssat_n(new, k, t, e + 1));
@@ -11202,23 +11231,34 @@ proof fn lemma_entries_rssat(s: &Store, k: Sort, r: Rw, fs: Seq<Typ>, e: Rw)
 }
 
 /// A record whose fields are the entries `fs` satisfies `ks` when each field does.
-proof fn lemma_ssat_record(s: &Store, ks: Sort, r: Rw, fs: Seq<Typ>, e: Rw)
+/// A record, or a variant when `variant` is set.
+pub open spec fn row_typ(variant: bool, r: Rw) -> Typ {
+    if variant {
+        Typ::Variant(r)
+    } else {
+        Typ::Record(r)
+    }
+}
+
+proof fn lemma_ssat_record(s: &Store, ks: Sort, variant: bool, r: Rw, fs: Seq<Typ>, e: Rw)
     requires
         ks != Sort::Literal,
+        variant ==> ks == Sort::Any || ks == Sort::Eq,
         tail_end(e),
         end_ok(s, ks, e),
         entries(s, r, fs, e),
         forall|j: int| 0 <= j < fs.len() ==> field_ok(s, ks, #[trigger] fs[j]),
     ensures
-        ssat(s, ks, Typ::Record(r)),
+        ssat(s, ks, row_typ(variant, r)),
 {
     reveal(ssat);
+    let t = row_typ(variant, r);
     if ks == Sort::Any {
-        assert(ssat_n(s, ks, Typ::Record(r), 0nat));
+        assert(ssat_n(s, ks, t, 0nat));
     } else {
-        lemma_res_of_stuck(s, Typ::Record(r));
+        lemma_res_of_stuck(s, t);
         lemma_entries_rssat(s, ks, r, fs, e);
-        assert(ssat_n(s, ks, Typ::Record(r), fs.len() + 1));
+        assert(ssat_n(s, ks, t, fs.len() + 1));
     }
 }
 
@@ -11375,13 +11415,15 @@ proof fn lemma_sorted_pushed_core(
     }
 }
 
-/// `lemma_sorted_pushed_core` for the variable `x` the record is bound to: `x`'s image satisfies
-/// its sort and is, up to `req`, the record.
+/// `lemma_sorted_pushed_core` for the variable `x` the record or variant is bound to: `x`'s image
+/// satisfies its sort and is, up to `req`, the record or variant.
+#[allow(clippy::too_many_arguments)]
 proof fn lemma_sorted_pushed(
     sg: Subst,
     s0: &Store,
     s: &Store,
     x: u32,
+    variant: bool,
     rw: Rw,
     fs: Seq<Typ>,
     e: Rw,
@@ -11394,7 +11436,7 @@ proof fn lemma_sorted_pushed(
         entries(s0, rw, fs, e),
         pushed(s0, s, s0.sort_at(x, u32::MAX), x, fs),
         row_pushed(s0, s, s0.sort_at(x, u32::MAX), e),
-        kall((sg.ty)(x), Typ::Record(apply_rw(sg, rw))),
+        kall((sg.ty)(x), row_typ(variant, apply_rw(sg, rw))),
     ensures
         forall|v: u32|
             #![trigger s.sort_at(v, u32::MAX)]
@@ -11410,14 +11452,18 @@ proof fn lemma_sorted_pushed(
         lemma_sorted_pushed_core(sg, s0, s, x, ks, rw, fs, e, rw);
     } else {
         let tx = choose|t: Typ| kall((sg.ty)(x), t) && sat_b(sg, ks, t, Seq::empty());
-        lemma_kall_sym((sg.ty)(x), Typ::Record(apply_rw(sg, rw)));
-        lemma_kall_trans(Typ::Record(apply_rw(sg, rw)), (sg.ty)(x), tx);
-        if !(tx is Record) {
-            lemma_kall_clash(Typ::Record(apply_rw(sg, rw)), tx);
+        let tr = row_typ(variant, apply_rw(sg, rw));
+        lemma_kall_sym((sg.ty)(x), tr);
+        lemma_kall_trans(tr, (sg.ty)(x), tx);
+        if variant && !(tx is Variant) || !variant && !(tx is Record) {
+            lemma_kall_clash(tr, tx);
         }
-        if let Typ::Record(rb) = tx {
-            lemma_kall_rows(apply_rw(sg, rw), rb);
-            lemma_sorted_pushed_core(sg, s0, s, x, ks, rw, fs, e, rb);
+        match tx {
+            Typ::Record(rb) | Typ::Variant(rb) => {
+                lemma_kall_rows(apply_rw(sg, rw), rb);
+                lemma_sorted_pushed_core(sg, s0, s, x, ks, rw, fs, e, rb);
+            },
+            _ => {},
         }
     }
 }
@@ -11551,20 +11597,16 @@ fn push_field(s: &mut Store, k: Kinds, x: TypeVar, f: &Ty) -> (go: bool)
                 None => false,
             }
         },
-        _ => match leaf_of(hr) {
-            Some(l) => {
-                if !k.allows(l) {
-                    return false;
-                }
-                proof {
-                    lemma_leaf_ok_of(k.sort(), l);
-                    let sq = seq![typ_of(*f)];
-                    assert(sq[0] == typ_of(*f));
-                    assert(field_ok(&s0, k.sort(), typ_of(*f)));
-                }
-                true
-            },
-            None => false,
+        _ => {
+            if allows_head(k, hr) != Some(true) {
+                return false;
+            }
+            proof {
+                let sq = seq![typ_of(*f)];
+                assert(sq[0] == typ_of(*f));
+                assert(field_ok(&s0, k.sort(), typ_of(*f)));
+            }
+            true
         },
     }
 }
@@ -11587,10 +11629,7 @@ fn check_field(s: &Store, k: Kinds, x: TypeVar, f: &Ty) -> (go: bool)
     };
     match hr {
         Ty::Var(w) => *w != x && !s.is_receiver(w) && k.merge(s.kinds_of(w)).is_some(),
-        _ => match leaf_of(hr) {
-            Some(l) => k.allows(l),
-            None => false,
-        },
+        _ => allows_head(k, hr) == Some(true),
     }
 }
 
@@ -11628,21 +11667,24 @@ proof fn lemma_row_cons_sat(
     assert(kr_all(apply_rw(sg, rest), found.2) && rsat_b(sg, ks, found.2, Seq::empty()));
 }
 
-/// A variable of sort `ks` that meets a record whose row no row that satisfies `ks` is the same as,
-/// up to `req`, cannot be made the same as it.
+/// A variable of sort `ks` that meets a record or variant whose row no row that satisfies `ks` is
+/// the same as, up to `req`, cannot be made the same as it.
 proof fn lemma_row_blocks_false(
     sg: Subst,
     s0: &Store,
     ta: Typ,
     tb: Typ,
     x: u32,
+    variant: bool,
     row: Rw,
 )
     requires
         respects(sg, s0),
         unifies(sg, ta, tb),
-        res(s0, ta) == Some(Typ::Var(x)) && res(s0, tb) == Some(Typ::Record(row)) || res(s0, tb)
-            == Some(Typ::Var(x)) && res(s0, ta) == Some(Typ::Record(row)),
+        res(s0, ta) == Some(Typ::Var(x)) && res(s0, tb) == Some(row_typ(variant, row)) || res(
+            s0,
+            tb,
+        ) == Some(Typ::Var(x)) && res(s0, ta) == Some(row_typ(variant, row)),
         forall|sg2: Subst, rb: Rw|
             #![trigger kr_all(apply_rw(sg2, row), rb)]
             respects(sg2, s0) && kr_all(apply_rw(sg2, row), rb) && rsat_b(
@@ -11660,22 +11702,27 @@ proof fn lemma_row_blocks_false(
     } else {
         (tb, ta)
     };
-    lemma_unify_var(sg, s0, ta, tb, tx, tt, x, Typ::Record(row), var_first);
+    let tr = row_typ(variant, row);
+    lemma_unify_var(sg, s0, ta, tb, tx, tt, x, tr, var_first);
     let k = s0.sort_at(x, u32::MAX);
     let tx0 = choose|u: Typ| kall((sg.ty)(x), u) && sat_b(sg, k, u, Seq::empty());
     lemma_kall_sym((sg.ty)(x), tx0);
-    lemma_kall_trans(tx0, (sg.ty)(x), apply(sg, Typ::Record(row)));
+    lemma_kall_trans(tx0, (sg.ty)(x), apply(sg, tr));
     let arow = apply_rw(sg, row);
-    assert(apply(sg, Typ::Record(row)) == Typ::Record(arow));
-    if let Typ::Record(rb) = tx0 {
-        lemma_kall_rows(rb, arow);
-        lemma_kr_all_sym(rb, arow);
-        if k == Sort::Any {
-            lemma_rsat_any(sg, rb, Seq::empty());
-        }
-        assert(kr_all(arow, rb) && rsat_b(sg, k, rb, Seq::empty()));
-    } else {
-        lemma_kall_clash(tx0, Typ::Record(arow));
+    assert(apply(sg, tr) == row_typ(variant, arow));
+    if variant && !(tx0 is Variant) || !variant && !(tx0 is Record) {
+        lemma_kall_clash(tx0, row_typ(variant, arow));
+    }
+    match tx0 {
+        Typ::Record(rb) | Typ::Variant(rb) => {
+            lemma_kall_rows(rb, arow);
+            lemma_kr_all_sym(rb, arow);
+            if k == Sort::Any {
+                lemma_rsat_any(sg, rb, Seq::empty());
+            }
+            assert(kr_all(arow, rb) && rsat_b(sg, k, rb, Seq::empty()));
+        },
+        _ => {},
     }
 }
 
@@ -11736,6 +11783,7 @@ fn row_blocks(s: &Store, k: Kinds, row: &Row, spine: u32) -> (r: bool)
             }
             let here = match hr {
                 Ty::Func(..) => k.refutes_func(),
+                Ty::Foreign(_) | Ty::Variant(_) => k.refutes_eq_types(),
                 _ => match leaf_of(hr) {
                     Some(l) => {
                         let b = k.refutes_leaf(l);
@@ -12196,8 +12244,8 @@ fn push_bound_row(s: &mut Store, k: Kinds, x: TypeVar, other: &Row) -> (go: bool
 }
 
 /// The kinds step of binding the kinded variable `x` to `t`, which `Unifier::constrain` does for
-/// a type with no parts or a variable, and gives up on (`false`, nothing written) for any other:
-/// `x` loses its kinds, and a variable it is bound to takes them on.
+/// a type with no parts, a foreign type or a variable, and gives up on (`false`, nothing written)
+/// for any other: `x` loses its kinds, and a variable it is bound to takes them on.
 fn push_kinds(s: &mut Store, x: TypeVar, t: &Ty) -> (go: bool)
     requires
         old(s).wf(),
@@ -12244,18 +12292,12 @@ fn push_kinds(s: &mut Store, x: TypeVar, t: &Ty) -> (go: bool)
                 None => false,
             }
         },
-        _ => match leaf_of(t) {
-            Some(l) => {
-                if !k.allows(l) {
-                    return false;
-                }
-                proof {
-                    lemma_leaf_ok_of(s0.sort_at(x, u32::MAX), l);
-                }
-                s.take_kinds(&x);
-                true
-            },
-            None => false,
+        _ => {
+            if allows_head(k, t) != Some(true) {
+                return false;
+            }
+            s.take_kinds(&x);
+            true
         },
     }
 }
@@ -12328,13 +12370,15 @@ pub open spec fn in_fragment(s: &Store, a: Typ, b: Typ) -> bool {
     frag_store(s) && no_rec(a) && no_rec(b)
 }
 
-/// The sort rules out the head of `t`: a constructor with no parts that does not satisfy it, a
-/// function under any sort but `Any`, or a record under `Literal`.
+/// The sort rules out the head of `t`: a constructor with no parts or a foreign type that does not
+/// satisfy it, a function under any sort but `Any`, a record under `Literal`, or a variant under a
+/// sort that asks more than `Eq`.
 pub open spec fn sort_blocks(k: Sort, t: Typ) -> bool {
     match t {
-        Typ::Int | Typ::Float | Typ::Str | Typ::Bool | Typ::Unit => !leaf_ok(k, t),
+        Typ::Int | Typ::Float | Typ::Str | Typ::Bool | Typ::Unit | Typ::Foreign(_) => !leaf_ok(k, t),
         Typ::Func(_, _) => k != Sort::Any,
         Typ::Record(_) => k == Sort::Literal,
+        Typ::Variant(_) => k != Sort::Any && k != Sort::Eq,
         _ => false,
     }
 }
@@ -12355,6 +12399,11 @@ proof fn lemma_sort_clash(sg: Subst, k: Sort, u: Typ, t: Typ)
         },
         Typ::Record(_) => {
             if !(u is Record) {
+                lemma_kall_clash(u, apply(sg, t));
+            }
+        },
+        Typ::Variant(_) => {
+            if !(u is Variant) {
                 lemma_kall_clash(u, apply(sg, t));
             }
         },
@@ -12407,6 +12456,7 @@ fn kinds_block(s: &Store, x: &TypeVar, t: &Ty) -> (r: bool)
         Some(k) => match t {
             Ty::Func(..) => k.refutes_func(),
             Ty::Record(_) => k.refutes_record(),
+            Ty::Foreign(_) | Ty::Variant(_) => k.refutes_eq_types(),
             _ => match leaf_of(t) {
                 Some(l) => {
                     let r = k.refutes_leaf(l);
@@ -12549,8 +12599,9 @@ fn refuse_scalar<O: Outside>(
     Run { clean: false, plain: true, refuted: literal, unclaimed: false }
 }
 
-/// Binds the kinded variable `x` to a record: each field takes on the kinds of `x`, and `x` loses
-/// them. A record the walk of its fields gives up on goes to the old code.
+/// Binds the kinded variable `x` to a record, or to a variant when `variant` is set: each field
+/// takes on the kinds of `x`, and `x` loses them. One the walk of its fields gives up on goes to
+/// the old code.
 #[verifier::rlimit(100)]
 #[allow(clippy::too_many_arguments)]
 fn bind_record<O: Outside>(
@@ -12562,6 +12613,7 @@ fn bind_record<O: Outside>(
     t: &Ty,
     row: &Row,
     k: Kinds,
+    variant: bool,
 ) -> (r: Run)
     requires
         old(s).wf(),
@@ -12570,7 +12622,7 @@ fn bind_record<O: Outside>(
         typ_below(typ_of(*b), old(s).limit()),
         typ_below(typ_of(*t), old(s).limit()),
         x < old(s).limit(),
-        typ_of(*t) == Typ::Record(rw_of(*row)),
+        typ_of(*t) == row_typ(variant, rw_of(*row)),
         old(s).sort_at(x, u32::MAX) == k.sort(),
         occ_free(&*old(s), Tgt::Ty(x), typ_of(*t)),
         res(&*old(s), typ_of(*a)) == Some(Typ::Var(x)) && res(&*old(s), typ_of(*b)) == Some(
@@ -12606,14 +12658,23 @@ fn bind_record<O: Outside>(
     proof {
         lemma_agree_self();
     }
-    if !k.fits_record() {
-        let literal = k.refutes_record();
+    let fits = if variant {
+        k.asks_only_eq()
+    } else {
+        k.fits_record()
+    };
+    if !fits {
+        let blocked = if variant {
+            k.refutes_eq_types()
+        } else {
+            k.refutes_record()
+        };
         proof {
             lemma_good_refl(&s0);
             if lacks_kept(&s0) {
                 lemma_kept_same_rows(&s0, &*s);
             }
-            if literal {
+            if blocked {
                 assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
                     sg,
                     typ_of(*a),
@@ -12633,7 +12694,7 @@ fn bind_record<O: Outside>(
             }
         }
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: literal, unclaimed: false };
+        return Run { clean: false, plain: false, refuted: blocked, unclaimed: false };
     }
     if !check_row(s, k, x, row, OCCURS_DEPTH) {
         let held = row_blocks(s, k, row, OCCURS_DEPTH);
@@ -12649,13 +12710,13 @@ fn bind_record<O: Outside>(
                     typ_of(*b),
                 ) by {
                     if unifies(sg, typ_of(*a), typ_of(*b)) {
-                        assert(typ_of(*t) == Typ::Record(rw_of(*row)));
                         lemma_row_blocks_false(
                             sg,
                             &s0,
                             typ_of(*a),
                             typ_of(*b),
                             x,
+                            variant,
                             rw_of(*row),
                         );
                     }
@@ -12698,7 +12759,7 @@ fn bind_record<O: Outside>(
         let rw = rw_of(*row);
         let ks = s0.sort_at(x, u32::MAX);
         assert(ks == k.sort());
-        assert(typ_of(*t) == Typ::Record(rw));
+        assert(typ_of(*t) == row_typ(variant, rw));
         let (fs, e) = choose|fs: Seq<Typ>, e: Rw|
             tail_end(e) && entries(&s_p, rw, fs, e) && pushed(&s0, &s_p, ks, x, fs) && row_pushed(
                 &s0,
@@ -12755,7 +12816,7 @@ fn bind_record<O: Outside>(
             s0.row_sort_at(v, u32::MAX),
         ) by {
         }
-        lemma_ssat_record(s, ks, rw, fs, e);
+        lemma_ssat_record(s, ks, variant, rw, fs, e);
         lemma_good_of_rec(&s0, s, x, typ_of(*t));
         if fin(&s0) {
             lemma_fin_bind(&s0, s, Tgt::Ty(x), typ_of(*t), Rw::Empty);
@@ -12763,8 +12824,8 @@ fn bind_record<O: Outside>(
         assert forall|sg: Subst|
             respects(sg, &s0) && unifies(sg, ta, tb) implies #[trigger] respects(sg, s) by {
             lemma_unify_var(sg, &s0, ta, tb, tx, tt, x, typ_of(*t), var_first);
-            assert(apply(sg, typ_of(*t)) == Typ::Record(apply_rw(sg, rw)));
-            lemma_sorted_pushed(sg, &s0, &s_p, x, rw, fs, e);
+            assert(apply(sg, typ_of(*t)) == row_typ(variant, apply_rw(sg, rw)));
+            lemma_sorted_pushed(sg, &s0, &s_p, x, variant, rw, fs, e);
             assert forall|v: u32| #![trigger s.sort_at(v, u32::MAX)]
                 exists|t: Typ|
                     kall((sg.ty)(v), t) && sat_b(sg, s.sort_at(v, u32::MAX), t, Seq::empty()) by {
@@ -13848,19 +13909,20 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             },
             _ => {},
         }
-        if let Ty::Record(row) = t {
+        if let Ty::Record(row) | Ty::Variant(row) = t {
             let ko = s.kinds_of(&x);
             if let Some(k) = ko {
+                let variant = matches!(t, Ty::Variant(_));
                 proof {
                     let tx = if var_first { tp } else { tq };
                     let tt = if var_first { tq } else { tp };
                     assert(res(&s0, tx) == Some(Typ::Var(x)));
                     assert(res(&s0, tt) == Some(typ_of(*t)));
-                    assert(typ_of(*t) == Typ::Record(rw_of(*row)));
+                    assert(typ_of(*t) == row_typ(variant, rw_of(*row)));
                     assert(tx == typ_of(*a) || tx == typ_of(*b));
                     assert(tt == typ_of(*a) || tt == typ_of(*b));
                 }
-                return bind_record(s, out, a, b, x, t, row, k);
+                return bind_record(s, out, a, b, x, t, row, k, variant);
             }
         }
         proof {

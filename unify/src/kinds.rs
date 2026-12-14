@@ -161,6 +161,34 @@ impl Kinds {
         (self.quot && !matches!(l, Leaf::Float)) || ((self.literal || self.numeric) && non_number)
     }
 
+    /// Whether the set asks nothing but `Eq`, the one kind a foreign type or a variant can meet.
+    pub fn asks_only_eq(self) -> (r: bool)
+        ensures
+            r ==> self.sort() == Sort::Any || self.sort() == Sort::Eq,
+            !r && self.fragment() ==> self.rules_out_eq_types() || self.ordered_refuses_eq_types(),
+    {
+        !self.appendable && !self.numeric && !self.ordered && !self.literal && !self.quot
+    }
+
+    /// The sort of the set rules out a foreign type and a variant: it is `Numeric`, `Literal` or
+    /// `Quot`.
+    pub closed spec fn rules_out_eq_types(self) -> bool {
+        self.numeric || self.literal || self.quot
+    }
+
+    /// `Ordered` refuses a foreign type and a variant, which its reading as `Any` lets through.
+    pub closed spec fn ordered_refuses_eq_types(self) -> bool {
+        self.ordered
+    }
+
+    pub fn refutes_eq_types(self) -> (r: bool)
+        ensures
+            r == self.rules_out_eq_types(),
+            r ==> self.sort() != Sort::Any && self.sort() != Sort::Eq,
+    {
+        self.numeric || self.literal || self.quot
+    }
+
     /// Whether the sort of the set rules out a function, which only `Any` lets through.
     pub fn refutes_func(self) -> (r: bool)
         ensures
@@ -468,6 +496,10 @@ mod tests {
             }
             assert!(
                 k.fits_record() || k.refutes_record() || k.ordered || (k.literal && k.quot),
+                "{k:?}"
+            );
+            assert!(
+                k.asks_only_eq() || k.refutes_eq_types() || k.ordered,
                 "{k:?}"
             );
         }
