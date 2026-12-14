@@ -9787,6 +9787,7 @@ fn unify_row_var<O: Outside>(
             Typ::Record(rw_of(*rb)),
         ) ==> mg_out(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
         in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) ==> excused(r),
+        in_fragment(&*old(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) && r.plain ==> frag_store(&*final(s)),
 {
     let ghost s0 = *s;
     let ghost (xa, xb) = (Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb)));
@@ -9970,6 +9971,19 @@ fn unify_row_var<O: Outside>(
     let ghost s_b = *s;
     pass_lacks(s, &x, &lack);
     let ghost s_f = *s;
+    proof {
+        if in_fragment(&s0, xa, xb) {
+            let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
+            assert(rres(&s0, ro) == Some(rw_of(*other)));
+            lemma_rres_no_rec(&s0, ro);
+            s_b.lemma_typ_at_follows_subst(&s0);
+            lemma_frag_bind_row(&s0, &s_b, x, rw_of(*other));
+            if let Some(k) = kxo {
+                assert(s0.row_kinds.reading_at(x, u32::MAX) == Some(k));
+                assert(k.fits());
+            }
+        }
+    }
     proof {
         let rx = if var_first { rw_of(*ra) } else { rw_of(*rb) };
         let ro = if var_first { rw_of(*rb) } else { rw_of(*ra) };
