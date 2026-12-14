@@ -1475,6 +1475,16 @@ impl Unifier {
         }
     }
 
+    fn meet_at_float(&self, x: TypeVar, y: TypeVar) -> bool {
+        let receiver = |v: TypeVar| self.self_def(&Ty::Var(v)).is_some();
+        !receiver(x)
+            && !receiver(y)
+            && self
+                .store
+                .kinds_of(&x)
+                .is_some_and(|k| k.meet_at_float(self.store.kinds_of(&y)))
+    }
+
     fn unify_node(&mut self, a: &Ty, b: &Ty, span: Span) {
         let (a_held, b_held) = (self.head(a), self.head(b));
         let (mut a, mut b): (&Ty, &Ty) = (&a_held, &b_held);
@@ -1490,6 +1500,12 @@ impl Unifier {
         }
         match (a, b) {
             (Ty::Var(x), Ty::Var(y)) if x == y => {}
+            (Ty::Var(x), Ty::Var(y)) if self.meet_at_float(*x, *y) => {
+                let quot_first = self.store.kinds_of(x).is_some_and(|k| k.is_quot());
+                let (q, l) = if quot_first { (*x, *y) } else { (*y, *x) };
+                self.unify_node(&Ty::Var(q), &Ty::Float, span);
+                self.unify_node(&Ty::Var(l), &Ty::Float, span);
+            }
             (Ty::Var(x), t) | (t, Ty::Var(x)) => {
                 if !self.within_unfold_budget(t) {
                     self.report_too_complex(span);

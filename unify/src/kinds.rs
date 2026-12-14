@@ -128,6 +128,7 @@ impl Kinds {
         ensures
             r ==> leaf_sat(self.sort(), l),
             !r && self.fragment() ==> self.rules_out_leaf(l) || self.ordered_refuses(l),
+            l is Float && !self.is_app() ==> r,
     {
         let number = matches!(l, Leaf::Int | Leaf::Float);
         (!self.appendable || matches!(l, Leaf::Str)) && (!(self.numeric || self.ordered
@@ -301,6 +302,31 @@ impl Kinds {
             r == (self.sort() == Sort::Literal),
     {
         self.literal && !self.quot
+    }
+
+    /// Whether one set reads as `Literal` and the other as `Quot`, neither with `Appendable`.
+    /// No sort is finer than both, and `Float` is the one type that satisfies both, so the two
+    /// variables meet at `Float` (`meet_float` in `GoatInfer.v`).
+    pub fn meet_at_float(self, other: Option<Kinds>) -> (r: bool)
+        ensures
+            r ==> other is Some && !self.is_app() && !other->Some_0.is_app(),
+            r ==> (self.sort() == Sort::Literal && other->Some_0.sort() == Sort::Quot) || (
+            self.sort() == Sort::Quot && other->Some_0.sort() == Sort::Literal),
+    {
+        match other {
+            Some(o) => !self.appendable && !o.appendable && ((self.literal && !self.quot && o.quot)
+                || (self.quot && o.literal && !o.quot)),
+            None => false,
+        }
+    }
+
+    pub proof fn lemma_literal_not_app(self)
+        requires
+            self.sort() == Sort::Literal,
+            self.conflict_free(),
+        ensures
+            !self.is_app(),
+    {
     }
 
     /// The set with the kinds of both, as `constrain` builds it by adding one kind at a time, or

@@ -620,6 +620,20 @@ impl Store {
     {
     }
 
+    /// A variable of sort `Literal` carries no `Appendable`.
+    pub proof fn lemma_literal_not_app(&self, var: u32)
+        requires
+            self.wf(),
+            self.sort_at(var, u32::MAX) == Sort::Literal,
+        ensures
+            self.kinds.reading_at(var, u32::MAX) is Some,
+            !self.kinds.reading_at(var, u32::MAX)->Some_0.is_app(),
+    {
+        let k = self.kinds.reading_at(var, u32::MAX)->Some_0;
+        assert(self.kinds_ok(self.kinds.reading_at(var, u32::MAX)));
+        k.lemma_literal_not_app();
+    }
+
     /// Equal row kind tables give equal row sorts.
     pub proof fn lemma_row_sorts_follow_row_kinds(&self, other: &Store, var: u32, h: Trail)
         requires

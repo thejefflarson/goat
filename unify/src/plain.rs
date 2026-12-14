@@ -4131,6 +4131,7 @@ fn leaf_of(t: &Ty) -> (r: Option<Leaf>)
             Some(l) => typ_of(*t) == leaf_typ(l),
             None => true,
         },
+        *t == Ty::Float ==> r == Some(Leaf::Float),
 {
     match t {
         Ty::Int => Some(Leaf::Int),
@@ -4147,6 +4148,7 @@ fn leaf_of(t: &Ty) -> (r: Option<Leaf>)
 fn allows_head(k: Kinds, t: &Ty) -> (r: Option<bool>)
     ensures
         r == Some(true) ==> leaf_ok(k.sort(), typ_of(*t)),
+        *t == Ty::Float && !k.is_app() ==> r == Some(true),
 {
     match t {
         Ty::Foreign(_) => Some(k.asks_only_eq()),
@@ -12243,6 +12245,14 @@ fn push_bound_row(s: &mut Store, k: Kinds, x: TypeVar, other: &Row) -> (go: bool
     true
 }
 
+/// `x` carries no `Appendable`, so its kinds accept `Float`.
+pub open spec fn float_ok(s: &Store, x: u32) -> bool {
+    match s.kinds.reading_at(x, u32::MAX) {
+        Some(k) => !k.is_app(),
+        None => true,
+    }
+}
+
 /// The kinds step of binding the kinded variable `x` to `t`, which `Unifier::constrain` does for
 /// a type with no parts, a foreign type or a variable, and gives up on (`false`, nothing written)
 /// for any other: `x` loses its kinds, and a variable it is bound to takes them on.
@@ -12265,6 +12275,7 @@ fn push_kinds(s: &mut Store, x: TypeVar, t: &Ty) -> (go: bool)
             old(s).sort_at(x, u32::MAX),
             typ_of(*t),
         ),
+        *t == Ty::Float && float_ok(&*old(s), x) ==> go,
 {
     let ghost s0 = *s;
     let kx = s.kinds_of(&x);
@@ -13499,6 +13510,15 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
         r.plain && r.clean ==> mg_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
+        *t == Ty::Float && float_ok(&*old(s), x) ==> r.plain && r.clean && !r.unclaimed,
+        r.plain && r.clean ==> bnd_ok(&*old(s), &*final(s), Tgt::Ty(x), typ_of(*t), Rw::Empty)
+            && lacks_grow(&*old(s), &*final(s)),
+        r.plain && r.clean ==> forall|sg: Subst|
+            #![trigger respects(sg, &*final(s))]
+            respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> respects(
+                sg,
+                &*final(s),
+            ),
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -13622,6 +13642,256 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
             assert(respects(sg, &*s));
         }
         lemma_mg_bind_arm(&s0, s, ta, tb, tx, tt, x, typ_of(*t));
+    }
+    Run { clean: true, plain: true, refuted: false, unclaimed: false }
+}
+
+/// `Literal` and `Quot` are satisfied together only by `Float`: an image related to a type of
+/// each sort is related to `Float`.
+proof fn lemma_literal_quot_float(sg: Subst, u: Typ, tl: Typ, tq: Typ)
+    requires
+        kall(u, tl),
+        kall(u, tq),
+        sat_b(sg, Sort::Literal, tl, Seq::empty()),
+        sat_b(sg, Sort::Quot, tq, Seq::empty()),
+    ensures
+        kall(u, Typ::Float),
+{
+    lemma_kall_sym(u, tl);
+    lemma_kall_trans(tl, u, tq);
+    if tl != tq {
+        lemma_kall_clash(tl, tq);
+    }
+}
+
+/// A substitution that respects the store and unifies a `Quot` variable `q` with a `Literal`
+/// variable `l` gives both an image related to `Float`.
+proof fn lemma_join_float(sg: Subst, s0: &Store, a: Typ, b: Typ, q: u32, l: u32)
+    requires
+        respects(sg, s0),
+        unifies(sg, a, b),
+        res(s0, a) == Some(Typ::Var(q)) && res(s0, b) == Some(Typ::Var(l)) || res(s0, a) == Some(
+            Typ::Var(l),
+        ) && res(s0, b) == Some(Typ::Var(q)),
+        s0.sort_at(q, u32::MAX) == Sort::Quot,
+        s0.sort_at(l, u32::MAX) == Sort::Literal,
+    ensures
+        kall((sg.ty)(q), Typ::Float),
+        kall((sg.ty)(l), Typ::Float),
+{
+    let (tq0, tl0) = if res(s0, a) == Some(Typ::Var(q)) && res(s0, b) == Some(Typ::Var(l)) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    lemma_apply_res(sg, s0, tq0, Typ::Var(q));
+    lemma_apply_res(sg, s0, tl0, Typ::Var(l));
+    assert(kall(apply(sg, tq0), apply(sg, tl0))) by {
+        if tq0 != a {
+            lemma_kall_sym(apply(sg, a), apply(sg, b));
+        }
+    }
+    lemma_kall_sym(apply(sg, tq0), (sg.ty)(q));
+    lemma_kall_trans((sg.ty)(q), apply(sg, tq0), apply(sg, tl0));
+    lemma_kall_trans((sg.ty)(q), apply(sg, tl0), (sg.ty)(l));
+    assert(s0.sort_at(q, u32::MAX) == Sort::Quot);
+    assert(s0.sort_at(l, u32::MAX) == Sort::Literal);
+    let tq = choose|t: Typ|
+        kall((sg.ty)(q), t) && sat_b(sg, s0.sort_at(q, u32::MAX), t, Seq::empty());
+    let tl = choose|t: Typ|
+        kall((sg.ty)(l), t) && sat_b(sg, s0.sort_at(l, u32::MAX), t, Seq::empty());
+    lemma_kall_trans((sg.ty)(q), (sg.ty)(l), tl);
+    lemma_literal_quot_float(sg, (sg.ty)(q), tl, tq);
+    lemma_kall_sym((sg.ty)(q), (sg.ty)(l));
+    lemma_kall_trans((sg.ty)(l), (sg.ty)(q), Typ::Float);
+}
+
+/// Step 2 of `bind_join`: `sg` is its own witness, and carries across both binds.
+proof fn lemma_mg_join_step(
+    s0: &Store,
+    s1: &Store,
+    s2: &Store,
+    fs: Set<u32>,
+    sg: Subst,
+    a: Typ,
+    b: Typ,
+    q: u32,
+    l: u32,
+)
+    requires
+        s1.wf(),
+        fin(s0),
+        fin(s1),
+        fin(s2),
+        s0.limit() <= s1.limit(),
+        res(s0, a) == Some(Typ::Var(q)) && res(s0, b) == Some(Typ::Var(l)) || res(s0, a) == Some(
+            Typ::Var(l),
+        ) && res(s0, b) == Some(Typ::Var(q)),
+        flag_disc(s0, fs, a, b),
+        bnd_ok(s0, s1, Tgt::Ty(q), Typ::Float, Rw::Empty),
+        bnd_ok(s1, s2, Tgt::Ty(l), Typ::Float, Rw::Empty),
+        lacks_grow(s0, s1),
+        lacks_grow(s1, s2),
+        respects(sg, s1),
+        respects(sg, s2),
+    ensures
+        mg_step(s0, s2, fs, sg, a, b),
+{
+    reveal(mg_step);
+    lemma_res_stuck(s0, a, res(s0, a)->Some_0);
+    lemma_res_stuck(s0, b, res(s0, b)->Some_0);
+    lemma_res_of_stuck(s0, Typ::Var(q));
+    lemma_res_of_stuck(s0, Typ::Var(l));
+    lemma_full_res_eq(s0, a, res(s0, a)->Some_0);
+    lemma_full_res_eq(s0, b, res(s0, b)->Some_0);
+    lemma_full_leaf(s0, Typ::Var(q));
+    lemma_full_leaf(s0, Typ::Var(l));
+    assert(!fs.contains(q) && !fs.contains(l));
+    lemma_full_leaf(s0, Typ::Float);
+    lemma_full_leaf(s1, Typ::Float);
+    lemma_carries_bind(s0, s1, fs, sg, s0.limit(), q, Typ::Float);
+    lemma_carries_bind(s1, s2, fs, sg, s1.limit(), l, Typ::Float);
+    lemma_carries_trans(s0, s1, s2, fs, fs, fs, sg, sg, sg, s0.limit(), s1.limit());
+    lemma_re_choice_empty(s0, sg, a, b);
+    lemma_agree_refl(sg, s0.limit());
+    assert(re_choice(s0, sg, sg, a, b) && respects(sg, s2) && carries(
+        s0,
+        s2,
+        fs,
+        fs,
+        sg,
+        sg,
+        s0.limit(),
+    ));
+}
+
+/// Binds a `Quot` variable `q` and a `Literal` variable `l`, which `a` and `b` read as, to
+/// `Float`, the one type that satisfies both sorts. `q` goes first: the sort `Literal` that `l`
+/// still has afterwards is what shows its kinds accept `Float`.
+#[verifier::rlimit(1000)]
+#[verifier::spinoff_prover]
+#[allow(unused_variables)]
+fn bind_join<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, q: TypeVar, l: TypeVar) -> (r:
+    Run)
+    requires
+        old(s).wf(),
+        old(s).now(),
+        typ_below(typ_of(*a), old(s).limit()),
+        typ_below(typ_of(*b), old(s).limit()),
+        q < old(s).limit(),
+        l < old(s).limit(),
+        q != l,
+        res(&*old(s), typ_of(*a)) == Some(Typ::Var(q)) && res(&*old(s), typ_of(*b)) == Some(
+            Typ::Var(l),
+        ) || res(&*old(s), typ_of(*a)) == Some(Typ::Var(l)) && res(&*old(s), typ_of(*b)) == Some(
+            Typ::Var(q),
+        ),
+        float_ok(&*old(s), q),
+        old(s).sort_at(q, u32::MAX) == Sort::Quot,
+        old(s).sort_at(l, u32::MAX) == Sort::Literal,
+    ensures
+        final(s).wf(),
+        final(s).now(),
+        final(s).limit() >= old(s).limit(),
+        r.plain && r.clean && !r.unclaimed && !r.refuted,
+        good(&*old(s), &*final(s)),
+        gives(&*final(s), old(out).assumed(), final(out).assumed(), typ_of(*a), typ_of(*b)),
+        forall|sg: Subst|
+            #![trigger respects(sg, &*old(s))]
+            respects(sg, &*old(s)) && unifies(sg, typ_of(*a), typ_of(*b)) ==> exists|sg2: Subst|
+                #[trigger] respects(sg2, &*final(s)) && agree(sg, sg2, old(s).limit()),
+        lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
+        fin(&*old(s)) ==> fin(&*final(s)),
+        mg_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
+{
+    let ghost s0 = *s;
+    let ghost ea = out.assumed();
+    let ghost (ta, tb) = (typ_of(*a), typ_of(*b));
+    proof {
+        lemma_agree_self();
+        lemma_res_stuck(&s0, ta, res(&s0, ta)->Some_0);
+        lemma_res_stuck(&s0, tb, res(&s0, tb)->Some_0);
+        lemma_res_of_stuck(&s0, Typ::Var(q));
+        lemma_res_of_stuck(&s0, Typ::Float);
+        lemma_occ_free_const(&s0, Tgt::Ty(q), Typ::Float);
+    }
+    let vq = Ty::Var(q);
+    let vl = Ty::Var(l);
+    let r1 = bind_var(s, out, &vq, &Ty::Float, q, &Ty::Float);
+    let ghost s1 = *s;
+    let ghost ea1 = out.assumed();
+    proof {
+        assert(bound(&s1, l) is None);
+        assert(finer(s1.sort_at(l, u32::MAX), s0.sort_at(l, u32::MAX)));
+        s1.lemma_literal_not_app(l);
+        lemma_res_of_stuck(&s1, Typ::Var(l));
+        lemma_res_of_stuck(&s1, Typ::Float);
+        lemma_occ_free_const(&s1, Tgt::Ty(l), Typ::Float);
+    }
+    let r2 = bind_var(s, out, &vl, &Ty::Float, l, &Ty::Float);
+    proof {
+        let s2 = *s;
+        let ea2 = out.assumed();
+        lemma_good_trans(&s0, &s1, &s2);
+        lemma_extends_trans(&s0, &s1, &s2);
+        assert(bound(&s2, q) == Some(Typ::Float));
+        assert(bound(&s2, l) == Some(Typ::Float));
+        lemma_res_of_stuck(&s2, Typ::Float);
+        lemma_res_step(&s2, q, Typ::Float);
+        lemma_res_step(&s2, l, Typ::Float);
+        lemma_res_ext(&s0, &s2, ta, res(&s0, ta)->Some_0);
+        lemma_res_ext(&s0, &s2, tb, res(&s0, tb)->Some_0);
+        lemma_sound_of_res_eq(&s2, ta, tb);
+        assert forall|sf: Store, n: nat|
+            #![trigger hyp(&sf, ea, n)]
+            extends(&s2, &sf) && hyp(&sf, ea, n) implies eqv(&sf, ta, tb, n) && hyp(
+            &sf,
+            ea2,
+            n,
+        ) by {
+            lemma_eqv_ext(&s2, &sf, ta, tb, n);
+            lemma_extends_trans(&s1, &s2, &sf);
+            assert(hyp(&sf, ea1, n));
+        }
+        assert forall|sg: Subst|
+            respects(sg, &s0) && unifies(sg, ta, tb) implies #[trigger] respects(sg, &s2) by {
+            lemma_join_float(sg, &s0, ta, tb, q, l);
+            assert(respects(sg, &s1));
+        }
+        assert forall|sg: Subst|
+            #![trigger respects(sg, &s0)]
+            respects(sg, &s0) && unifies(sg, ta, tb) implies exists|sg2: Subst|
+                #[trigger] respects(sg2, &s2) && agree(sg, sg2, s0.limit()) by {
+            assert(respects(sg, &s2));
+        }
+        reveal(mg_out);
+        reveal(mg_call);
+        reveal(mg_call_xf);
+        assert forall|fs: Set<u32>, sg: Subst|
+            #![trigger mg_pre(&s0, fs, sg, ta, tb)]
+            mg_pre(&s0, fs, sg, ta, tb) implies mg_step(&s0, &s2, fs, sg, ta, tb) by {
+            reveal(mg_pre);
+            assert(respects(sg, &s2));
+            lemma_join_float(sg, &s0, ta, tb, q, l);
+            assert(respects(sg, &s1));
+            lemma_mg_join_step(&s0, &s1, &s2, fs, sg, ta, tb, q, l);
+        }
+        if xf_in(&s0, ta, tb) {
+            assert forall|fs: Set<u32>, sg: Subst|
+                #![trigger mg_pre_xf(&s0, fs, sg, ta, tb)]
+                mg_pre_xf(&s0, fs, sg, ta, tb) implies mg_step(&s0, &s2, fs, sg, ta, tb) by {
+                reveal(mg_pre_xf);
+                assert(respects(sg, &s2));
+                lemma_join_float(sg, &s0, ta, tb, q, l);
+                assert(respects(sg, &s1));
+                lemma_mg_join_step(&s0, &s1, &s2, fs, sg, ta, tb, q, l);
+            }
+            lemma_full_leaf(&s0, Typ::Float);
+            lemma_full_leaf(&s1, Typ::Float);
+            lemma_xf_keeps_bind(&s0, &s1, q, Typ::Float);
+            lemma_xf_keeps_bind(&s1, &s2, l, Typ::Float);
+            lemma_xf_keeps_trans(&s0, &s1, &s2);
+        }
     }
     Run { clean: true, plain: true, refuted: false, unclaimed: false }
 }
@@ -13932,6 +14202,18 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             assert(res(&s0, tt) == Some(typ_of(*t)));
             assert(tx == typ_of(*a) || tx == typ_of(*b));
             assert(tt == typ_of(*a) || tt == typ_of(*b));
+        }
+        if let Ty::Var(y) = t {
+            if let Some(k) = s.kinds_of(&x) {
+                if *y != x && k.meet_at_float(s.kinds_of(y)) {
+                    let (q, l) = if k.has_literal_sort() {
+                        (*y, x)
+                    } else {
+                        (x, *y)
+                    };
+                    return bind_join(s, out, a, b, q, l);
+                }
+            }
         }
         return bind_var(s, out, a, b, x, t);
     }
