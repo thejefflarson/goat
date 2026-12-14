@@ -191,12 +191,32 @@ impl Kinds {
         self.numeric || self.literal || self.quot
     }
 
-    /// Whether the sort of the set rules out a function, which only `Any` lets through.
+    /// The sort of the set rules out a function, which only `Any` lets through.
+    pub closed spec fn rules_out_func(self) -> bool {
+        self.eq || self.numeric || self.literal || self.quot
+    }
+
+    /// `Ordered` refuses a function, which its reading as `Any` lets through.
+    pub closed spec fn ordered_refuses_func(self) -> bool {
+        self.ordered
+    }
+
     pub fn refutes_func(self) -> (r: bool)
         ensures
+            r == self.rules_out_func(),
             r ==> self.sort() != Sort::Any,
     {
         self.eq || self.numeric || self.literal || self.quot
+    }
+
+    /// Whether the set asks nothing, so that `Unifier::constrain` accepts a function.
+    pub fn takes_func(self) -> (r: bool)
+        ensures
+            r ==> self.sort() == Sort::Any,
+            !r && self.fragment() ==> self.rules_out_func() || self.ordered_refuses_func(),
+    {
+        !self.appendable && !self.eq && !self.numeric && !self.ordered && !self.literal
+            && !self.quot
     }
 
     /// `Ordered` refuses a constructor that is not a number, which its reading as `Any` lets through.
@@ -560,6 +580,7 @@ mod tests {
                 k.asks_only_eq() || k.refutes_eq_types() || k.ordered,
                 "{k:?}"
             );
+            assert!(k.takes_func() || k.refutes_func() || k.ordered, "{k:?}");
         }
     }
 }
