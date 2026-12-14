@@ -2426,7 +2426,7 @@ So on the corpus every escape inside the fragment is refuted or `Cycle`; none is
 `Receivers` 29, `Rec` 3, `TyVarKinds` 4 and `TyVarOccurs` 3, which sorts by the heads rather than
 the site.)
 
-Verus: 933 verified, 0 errors. `surface` runs in its own prover context (`spinoff_prover`): with
+Verus: 934 verified, 0 errors (with #1075 merged in). `surface` runs in its own prover context (`spinoff_prover`): with
 the new postcondition the module context ran out of rlimit.
 
 #### Open for V4
