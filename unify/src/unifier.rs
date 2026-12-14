@@ -406,6 +406,18 @@ pub fn pair_hash(a: &Ty, b: &Ty) -> u64 {
 
 /// A type seen through the substitution: borrowed when nothing was bound, or
 /// the shared type a variable is bound to.
+/// A reading past this many nodes is counted as outside the class rather than walked on.
+const READING_NODES: usize = 1 << 16;
+
+#[derive(Default)]
+struct Reading {
+    vars: HashSet<TypeVar>,
+    rows: HashSet<TypeVar>,
+    nodes: usize,
+    maybe: bool,
+    rec: bool,
+}
+
 pub enum Head<'a> {
     Borrowed(&'a Ty),
     Shared(Rc<Ty>),
@@ -1052,6 +1064,9 @@ impl Unifier {
     /// Unify `a` with `b`, raising each failure at `span`. The caller writes
     /// the failures it finds in [`Unifier::raised`].
     pub fn unify(&mut self, a: &Ty, b: &Ty, span: Span) {
+        if stats::classing_calls() {
+            stats::call_classed(self.call_class(a, b));
+        }
         self.unify_ty(a, b, span);
         self.assumed.clear();
         self.knots.reset();
@@ -1426,6 +1441,78 @@ impl Unifier {
         };
         plain::unify_plain(&mut store, &mut rest, a, b, PLAIN_FUEL);
         self.store = store;
+    }
+
+    /// Where a call stands against `plain::mg_arm`, the class `unify_plain`'s most-general claim
+    /// covers: a variable against a type that is neither it nor a record, or two inputs whose
+    /// readings hold no entry of uncertain presence and no recursive type.
+    fn call_class(&self, a: &Ty, b: &Ty) -> stats::CallClass {
+        let (ha, hb) = (self.head(a), self.head(b));
+        let binds =
+            |x: &Ty, t: &Ty| matches!(x, Ty::Var(_)) && x != t && !matches!(t, Ty::Record(_));
+        if binds(&ha, &hb) || binds(&hb, &ha) {
+            return stats::CallClass::Covered;
+        }
+        let mut seen = Reading::default();
+        self.read_ty(a, &mut seen);
+        self.read_ty(b, &mut seen);
+        if seen.maybe {
+            stats::CallClass::Maybe
+        } else if seen.nodes > READING_NODES {
+            stats::CallClass::Large
+        } else if seen.rec {
+            stats::CallClass::Rec
+        } else {
+            stats::CallClass::Covered
+        }
+    }
+
+    fn read_ty(&self, ty: &Ty, seen: &mut Reading) {
+        seen.nodes += 1;
+        if seen.maybe || seen.nodes > READING_NODES {
+            return;
+        }
+        match ty {
+            Ty::Var(v) => {
+                if seen.vars.insert(*v)
+                    && let Some(bound) = self.subst.get(v).cloned()
+                {
+                    self.read_ty(&bound, seen);
+                }
+            }
+            Ty::Func(args, ret) => {
+                args.iter().for_each(|arg| self.read_ty(arg, seen));
+                self.read_ty(ret, seen);
+            }
+            Ty::Record(row) | Ty::Variant(row) => self.read_row(row, seen),
+            Ty::Rec(..) => seen.rec = true,
+            _ => {}
+        }
+    }
+
+    fn read_row(&self, row: &Row, seen: &mut Reading) {
+        seen.nodes += 1;
+        match row {
+            Row::Var(v) => {
+                if seen.rows.insert(*v)
+                    && let Some(bound) = self.row_subst.get(v).cloned()
+                {
+                    self.read_row(&bound, seen);
+                }
+            }
+            Row::Extend {
+                field,
+                method,
+                rest,
+                ..
+            } => {
+                self.read_ty(field, seen);
+                self.read_ty(method, seen);
+                self.read_row(rest, seen);
+            }
+            Row::Maybe { .. } => seen.maybe = true,
+            Row::Empty => {}
+        }
     }
 
     /// Why [`plain::unify_plain`] gave the pair up, for [`stats`].

@@ -7,8 +7,11 @@
    entry's rest lacks its label ([ldT]), its field has the sort its row asks ([af]), the
    entries the rows' alignment pairs agree in their fields when one is read absent ([RowsAgree]),
    so do the entries that meet only through a shared variable, up to a re-choice
-   ([MeetsAgree]), and the witness unifies the inputs ([teqD]).  The Verus proofs of the real
-   unifier carry the claim (proofs/verus/README.md, the D5 table).
+   ([MeetsAgree]), and the witness unifies the inputs ([teqD]).  It splits in two
+   ([unifier_most_general_of_parts]).  The Verus proofs of the real unifier restate the part on
+   inputs with no entry of uncertain presence and no tag group, or a variable against a
+   non-record ([UnifierMostGeneralCertain]; proofs/verus/README.md, the D5 table).  The rest
+   ([UnifierMostGeneralUncertain]) is proved nowhere.
 
    The predicates and the package [PkgF] live here so that they outlive the row
    induction that first used them.
@@ -317,9 +320,10 @@ Definition PkgF (DT : denv) (D : denv) (Sg : sub) (n : nat) (s : sub) (D' : denv
    admissibility class, and its conclusion up to a re-choice [Sg'] of [Sg] at atoms that matter
    only inside dead fields.  [PkgF] says [Sg'] factors through the step, the step only refines
    the environment, and the images of the old atoms meet the premises again at [S2] and [D'], so
-   the next call meets them too.  [DOk] and [DsrtA] are premises because [PkgF] carries them. *)
-Definition UnifierMostGeneral : Prop :=
-  forall (D : denv) Sg T1 T2 n,
+   the next call meets them too.  [DOk] and [DsrtA] are premises because [PkgF] carries them.
+   [C] restricts the inputs. *)
+Definition UnifierMostGeneralOn (C : typ -> typ -> Prop) : Prop :=
+  forall (D : denv) Sg T1 T2 n, C T1 T2 ->
     DOk D n -> DsrtA D Sg -> KR D d_any Sg ->
     pf T1 -> pf T2 -> atT n T1 -> atT n T2 ->
     nodupT T1 -> nodupT T2 ->
@@ -334,6 +338,73 @@ Definition UnifierMostGeneral : Prop :=
       teqD d_any (apT Sg' T1) (apT Sg T1) /\
       teqD d_any (apT Sg' T2) (apT Sg T2) /\
       PkgF d_any D Sg' n s D' n' S2.
+
+Definition UnifierMostGeneral : Prop := UnifierMostGeneralOn (fun _ _ => True).
+
+(* ---- the part the Verus theorem restates, and the part nothing proves ---- *)
+
+(* [T] holds no entry of uncertain presence, no tag group and no recursive type.  It is the
+   Verus class [xf_t] (unify/src/plain.rs) read over Rocq's types; a tag group is excluded whole,
+   since the checker writes one as a variant or, when it is recursive, as a recursive type, and
+   no audit row maps [typ_Grp] to either. *)
+Fixpoint certainT (T : typ) {struct T} : bool :=
+  match T with
+  | typ_Arrow A B => certainT A && certainT B
+  | typ_Record R => certainR R
+  | typ_Grp _ _ | typ_Mu _ => false
+  | _ => true
+  end
+with certainR (R : row) {struct R} : bool :=
+  match R with
+  | row_Ext _ T R' => certainT T && certainR R'
+  | row_Maybe _ _ _ _ => false
+  | _ => true
+  end.
+
+(* [X] is a variable and [T] is neither that variable nor a record: the first disjunct of the
+   Verus [mg_arm]. *)
+Definition bindsTo (X T : typ) : bool :=
+  match X, T with
+  | typ_Var x, typ_Var y => if Atom.eq_dec x y then false else true
+  | typ_Var _, typ_Record _ => false
+  | typ_Var _, _ => true
+  | _, _ => false
+  end.
+
+(* The inputs whose step the Verus theorem restates ([most_general], [mg_arm]). *)
+Definition verusClass (T1 T2 : typ) : bool :=
+  bindsTo T1 T2 || bindsTo T2 T1 || (certainT T1 && certainT T2).
+
+(* What the Verus theorem carries, through the audit of proofs/verus/README.md. *)
+Definition UnifierMostGeneralCertain : Prop :=
+  UnifierMostGeneralOn (fun T1 T2 => verusClass T1 T2 = true).
+
+(* The gap (ADR 0044, amendment 2026-12-14, fourth part): two inputs, neither a variable against
+   a non-record, one of which holds an entry of uncertain presence or a tag group.  Neither Rocq
+   nor Verus proves it; [differential/rowfuzz] tests it. *)
+Definition UnifierMostGeneralUncertain : Prop :=
+  UnifierMostGeneralOn (fun T1 T2 => verusClass T1 T2 = false).
+
+Lemma unifier_most_general_of_parts :
+  UnifierMostGeneralCertain -> UnifierMostGeneralUncertain -> UnifierMostGeneral.
+Proof.
+  unfold UnifierMostGeneral, UnifierMostGeneralCertain, UnifierMostGeneralUncertain,
+    UnifierMostGeneralOn.
+  intros HC HU D Sg T1 T2 n _.
+  destruct (verusClass T1 T2) eqn:Hc; [ exact (HC D Sg T1 T2 n Hc) | exact (HU D Sg T1 T2 n Hc) ].
+Qed.
+
+(* The gap is not empty: an entry of uncertain presence against an extension of its label. *)
+Example uncertain_entry_in_gap : forall p a,
+  verusClass (typ_Record (row_Maybe 0 (typ_Var p) (typ_Var a) row_Empty))
+             (typ_Record (row_Ext 0 typ_Int row_Empty)) = false.
+Proof. reflexivity. Qed.
+
+(* A variable against a type holding such an entry is in the Verus class: the bind arm. *)
+Example uncertain_entry_bound : forall x p a,
+  verusClass (typ_Var x) (typ_Arrow (typ_Record (row_Maybe 0 (typ_Var p) (typ_Var a) row_Empty)) typ_Int)
+  = true.
+Proof. reflexivity. Qed.
 
 (* [RowsAgree] asks nothing of two present entries' fields and rejects a dead field that
    disagrees with the entry it is paired with. *)
