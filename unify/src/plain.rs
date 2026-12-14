@@ -12805,12 +12805,12 @@ fn refuse_scalar<O: Outside>(
 
 /// Under `sg`, the row is, up to `req`, a row whose entries satisfy `Quot`.
 pub open spec fn quot_row(sg: Subst, r: Rw) -> bool {
-    exists|rb: Rw| kr_all(apply_rw(sg, r), rb) && rsat_b(sg, Sort::Quot, rb, Seq::empty())
+    exists|rb: Rw| #[trigger] kr_all(apply_rw(sg, r), rb) && rsat_b(sg, Sort::Quot, rb, Seq::empty())
 }
 
 /// Under `sg`, the field is, up to `req`, a type that satisfies `Quot`.
 pub open spec fn quot_field(sg: Subst, f: Typ) -> bool {
-    exists|u: Typ| kall(apply(sg, f), u) && sat_b(sg, Sort::Quot, u, Seq::empty())
+    exists|u: Typ| #[trigger] kall(apply(sg, f), u) && sat_b(sg, Sort::Quot, u, Seq::empty())
 }
 
 /// What `float_field` and `float_fields` leave for the variable `x` they do not bind.
@@ -13082,6 +13082,7 @@ fn float_fields<O: Outside>(s: &mut Store, out: &mut O, k: Kinds, x: TypeVar, ro
                 Box::new(rw_of(*next)),
             ));
         }
+        let ghost hrw = rw_of(*r);
         float_field(s, out, k, x, f);
         let ghost s1 = *s;
         let ghost ea1 = out.assumed();
@@ -13099,13 +13100,27 @@ fn float_fields<O: Outside>(s: &mut Store, out: &mut O, k: Kinds, x: TypeVar, ro
                 lemma_extends_trans(&s1, &s2, &sf);
                 assert(hyp(&sf, ea1, n));
             }
-            let (l, tf, tm, tn) = (_label@, typ_of(*f), typ_of(**_method), rw_of(*next));
             assert forall|sg: Subst|
                 #![trigger respects(sg, &s2)]
                 respects(sg, &s0) && quot_row(sg, rw_of(*row)) implies respects(sg, &s2) by {
                 let rb = choose|rb: Rw|
-                    kr_all(apply_rw(sg, rw_of(*row)), rb) && rsat_b(sg, Sort::Quot, rb, Seq::empty());
-                lemma_row_cons_sat(sg, &s0, Sort::Quot, rw_of(*row), l, tf, tm, tn, rb);
+                    #[trigger] kr_all(apply_rw(sg, rw_of(*row)), rb) && rsat_b(
+                        sg,
+                        Sort::Quot,
+                        rb,
+                        Seq::empty(),
+                    );
+                lemma_row_cons_sat(
+                    sg,
+                    &s0,
+                    Sort::Quot,
+                    rw_of(*row),
+                    hrw->Ext_0,
+                    *hrw->Ext_1,
+                    *hrw->Ext_2,
+                    *hrw->Ext_3,
+                    rb,
+                );
                 assert(respects(sg, &s1));
             }
             assert forall|fs: Set<u32>, sg: Subst|
@@ -13120,8 +13135,23 @@ fn float_fields<O: Outside>(s: &mut Store, out: &mut O, k: Kinds, x: TypeVar, ro
                 s0.limit(),
             ) by {
                 let rb = choose|rb: Rw|
-                    kr_all(apply_rw(sg, rw_of(*row)), rb) && rsat_b(sg, Sort::Quot, rb, Seq::empty());
-                lemma_row_cons_sat(sg, &s0, Sort::Quot, rw_of(*row), l, tf, tm, tn, rb);
+                    #[trigger] kr_all(apply_rw(sg, rw_of(*row)), rb) && rsat_b(
+                        sg,
+                        Sort::Quot,
+                        rb,
+                        Seq::empty(),
+                    );
+                lemma_row_cons_sat(
+                    sg,
+                    &s0,
+                    Sort::Quot,
+                    rw_of(*row),
+                    hrw->Ext_0,
+                    *hrw->Ext_1,
+                    *hrw->Ext_2,
+                    *hrw->Ext_3,
+                    rb,
+                );
                 assert(respects(sg, &s1));
                 assert(carries(&s0, &s1, fs, fs, sg, sg, s0.limit()));
                 assert(carries(&s1, &s2, fs, fs, sg, sg, s1.limit()));
@@ -13148,6 +13178,7 @@ proof fn lemma_mg_float_bind(
     tt: Typ,
 )
     requires
+        s0.wf(),
         s1.wf(),
         fin(s0),
         fin(s1),
@@ -13251,7 +13282,14 @@ fn bind_record<O: Outside>(
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
         r.plain && r.clean ==> mg_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
 {
-    if variant || !k.fits_record() || check_row(s, k, x, row, OCCURS_DEPTH, false) || !check_row(
+    if variant || !k.fits_record() || !k.has_quot_sort() || check_row(
+        s,
+        k,
+        x,
+        row,
+        OCCURS_DEPTH,
+        false,
+    ) || !check_row(
         s,
         k,
         x,
@@ -13273,6 +13311,11 @@ fn bind_record<O: Outside>(
     float_fields(s, out, k, x, row, OCCURS_DEPTH);
     let ghost s1 = *s;
     let ghost ea1 = out.assumed();
+    proof {
+        lemma_typ_below_mono(ta, s0.limit(), s1.limit());
+        lemma_typ_below_mono(tb, s0.limit(), s1.limit());
+        lemma_typ_below_mono(typ_of(*t), s0.limit(), s1.limit());
+    }
     let mut work = OCCURS_WORK;
     if occurs_plain(s, x, false, t, OCCURS_DEPTH, &mut work) {
         out.escape(s, a, b);
@@ -13280,9 +13323,6 @@ fn bind_record<O: Outside>(
     }
     proof {
         assert(occ_free(&s1, Tgt::Ty(x), typ_of(*t)));
-        lemma_typ_below_mono(ta, s0.limit(), s1.limit());
-        lemma_typ_below_mono(tb, s0.limit(), s1.limit());
-        lemma_typ_below_mono(typ_of(*t), s0.limit(), s1.limit());
         let tx = if res(&s0, ta) == Some(Typ::Var(x)) { ta } else { tb };
         let tt = if res(&s0, ta) == Some(Typ::Var(x)) { tb } else { ta };
         lemma_res_ext(&s0, &s1, tx, Typ::Var(x));

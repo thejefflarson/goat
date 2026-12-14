@@ -304,6 +304,14 @@ impl Kinds {
         self.literal && !self.quot
     }
 
+    /// Whether the set reads as sort `Quot`.
+    pub fn has_quot_sort(self) -> (r: bool)
+        ensures
+            r == (self.sort() == Sort::Quot),
+    {
+        self.quot
+    }
+
     /// Whether one set reads as `Literal` and the other as `Quot`, neither with `Appendable`.
     /// No sort is finer than both, and `Float` is the one type that satisfies both, so the two
     /// variables meet at `Float` (`meet_float` in `GoatInfer.v`).
