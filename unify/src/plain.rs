@@ -21239,11 +21239,45 @@ pub open spec fn re_at(sg: Subst, sg1: Subst, a: Typ, b: Typ) -> bool {
         ))
 }
 
+/// `p` stands in `a` or `b` and `sg` reads it dead in both: a re-choice may give it any image.
+pub open spec fn re_free(sg: Subst, p: u32, a: Typ, b: Typ) -> bool {
+    (occ_t(p, a) || occ_t(p, b)) && dead_only(sg, p, a) && dead_only(sg, p, b)
+}
+
+/// `p` is bound in `s` to a type whose reading has an atom `re_free` on `a` and `b`, and `sg1`
+/// reads `p` as that reading: a bound copy follows the re-choice. Without it `agree`, which
+/// covers bound old variables, would pin `p` to `sg`'s image while the re-choice moves what `p`
+/// is bound to (`example_rechoice_reaches_bound_copy`).
+pub open spec fn re_bound(s: &Store, sg: Subst, sg1: Subst, a: Typ, b: Typ, p: u32) -> bool {
+    ||| {
+        &&& bound(s, p) is Some
+        &&& sub_row(sg1, p) == sub_row(sg, p)
+        &&& sub_ty(sg1, p) == apply(sg1, full(s, Typ::Var(p)))
+        &&& exists|q: u32| #[trigger] occ_t(q, full(s, Typ::Var(p))) && re_free(sg, q, a, b)
+    }
+    ||| {
+        &&& rbound(s, p) is Some
+        &&& sub_ty(sg1, p) == sub_ty(sg, p)
+        &&& sub_row(sg1, p) == apply_rw(sg1, full_rw(s, Rw::Var(p)))
+        &&& exists|q: u32| #[trigger] occ_rw(q, full_rw(s, Rw::Var(p))) && re_free(sg, q, a, b)
+    }
+}
+
+/// `re_at` on the readings `a` and `b` through `s`, with the bound variables of `s` free to
+/// follow (`re_bound`).
+pub open spec fn re_at_s(s: &Store, sg: Subst, sg1: Subst, a: Typ, b: Typ) -> bool {
+    &&& sg1.tsort == sg.tsort
+    &&& sg1.rsort == sg.rsort
+    &&& forall|p: u32|
+        #![trigger same_at(sg, sg1, p)]
+        same_at(sg, sg1, p) || re_free(sg, p, a, b) || re_bound(s, sg, sg1, a, b, p)
+}
+
 /// Conclusion 1 of `UnifierMostGeneral` for the two inputs of a call, with the store's bindings
 /// applied: `sg1` is a re-choice of `sg` on them, and makes each the same type as `sg` does.
 /// Equality is up to the re-choice: `sg` itself need not agree with the result of the call.
 pub open spec fn re_choice(s: &Store, sg: Subst, sg1: Subst, a: Typ, b: Typ) -> bool {
-    &&& re_at(sg, sg1, full(s, a), full(s, b))
+    &&& re_at_s(s, sg, sg1, full(s, a), full(s, b))
     &&& kall(apply(sg1, full(s, a)), apply(sg, full(s, a)))
     &&& kall(apply(sg1, full(s, b)), apply(sg, full(s, b)))
 }
@@ -21709,6 +21743,340 @@ proof fn example_meets_agree_excludes_live_copy(
     }
 }
 
+/// Every pair the inputs meet is in `p`, when `p` holds of the inputs and is closed under one step.
+proof fn lemma_meets_in(
+    s: &Store,
+    n: nat,
+    t1: Typ,
+    t2: Typ,
+    a: Typ,
+    b: Typ,
+    p: spec_fn(Typ, Typ) -> bool,
+)
+    requires
+        p(t1, t2),
+        forall|x: Typ, y: Typ| #[trigger] meets_from(s, p, x, y) ==> p(x, y),
+        meets(s, n, t1, t2, a, b),
+    ensures
+        p(a, b),
+    decreases n,
+{
+    if !(a == t1 && b == t2) {
+        let m = meets_eq(s, (n - 1) as nat, t1, t2);
+        assert forall|x: Typ, y: Typ| #[trigger] m(x, y) implies p(x, y) by {
+            lemma_meets_in(s, (n - 1) as nat, t1, t2, x, y, p);
+        }
+        lemma_meets_from_mono(s, m, p, a, b);
+    }
+}
+
+proof fn lemma_meets_from_mono(
+    s: &Store,
+    m: spec_fn(Typ, Typ) -> bool,
+    p: spec_fn(Typ, Typ) -> bool,
+    a: Typ,
+    b: Typ,
+)
+    requires
+        meets_from(s, m, a, b),
+        forall|x: Typ, y: Typ| #[trigger] m(x, y) ==> p(x, y),
+    ensures
+        meets_from(s, p, a, b),
+{
+    if exists|j: Typ| junction(j) && #[trigger] m(a, j) && m(j, b) {
+        let j = choose|j: Typ| junction(j) && #[trigger] m(a, j) && m(j, b);
+        assert(p(a, j) && p(j, b));
+    }
+    if exists|c: Typ, d: Typ| #[trigger] m(c, d) && meet_part(s, c, d, a, b) {
+        let (c, d) = choose|c: Typ, d: Typ| #[trigger] m(c, d) && meet_part(s, c, d, a, b);
+        assert(p(c, d));
+    }
+}
+
+/// The pairs `{a: v, b: v}` and `{a: {l^r: y}, b: {l^q: Bool}}` meet: the inputs, the fields of
+/// each label against `v`, the two `l` entries against each other through `v`, their fields
+/// against each other through `y`, and the flags.
+pub open spec fn cx_bound_pairs(v: u32, r: u32, q: u32, y: u32) -> spec_fn(Typ, Typ) -> bool {
+    let (tv, ty, u, bl) = (Typ::Var(v), Typ::Var(y), Typ::Unit, Typ::Bool);
+    let (ma, mb) = (cx_maybe(Typ::Var(r), ty), cx_maybe(Typ::Var(q), bl));
+    let (t1, t2) = (cx_rec(tv, tv), cx_rec(ma, mb));
+    |a: Typ, b: Typ|
+        {
+            ||| a == t1 && b == t2
+            ||| a == t2 && b == t1
+            ||| a == tv && (b == ma || b == mb)
+            ||| b == tv && (a == ma || a == mb)
+            ||| a == u && b == u
+            ||| (a == ma || a == mb) && (b == ma || b == mb)
+            ||| (a == ty || a == bl) && (b == ty || b == bl)
+        }
+}
+
+proof fn lemma_cx_bound_closed(s: &Store, v: u32, r: u32, q: u32, y: u32, a: Typ, b: Typ)
+    requires
+        v != r && v != q && v != y && r != q && r != y && q != y,
+        meets_from(s, cx_bound_pairs(v, r, q, y), a, b),
+    ensures
+        cx_bound_pairs(v, r, q, y)(a, b),
+{
+    let p = cx_bound_pairs(v, r, q, y);
+    let (tv, ty, u, bl, e) = (Typ::Var(v), Typ::Var(y), Typ::Unit, Typ::Bool, Rw::Empty);
+    let (ma, mb) = (cx_maybe(Typ::Var(r), ty), cx_maybe(Typ::Var(q), bl));
+    let (t1, t2) = (cx_rec(tv, tv), cx_rec(ma, mb));
+    let l = "l"@;
+    let mr = Rw::Maybe(l, Box::new(Typ::Var(r)), Box::new(ty), Box::new(u), Box::new(e));
+    let mq = Rw::Maybe(l, Box::new(Typ::Var(q)), Box::new(bl), Box::new(u), Box::new(e));
+    let rb1 = Rw::Ext("b"@, Box::new(tv), Box::new(u), Box::new(e));
+    let rb2 = Rw::Ext("b"@, Box::new(mb), Box::new(u), Box::new(e));
+    let r1 = Rw::Ext("a"@, Box::new(tv), Box::new(u), Box::new(rb1));
+    let r2 = Rw::Ext("a"@, Box::new(ma), Box::new(u), Box::new(rb2));
+    assert(t1 == Typ::Record(r1) && t2 == Typ::Record(r2));
+    assert(ma == Typ::Record(mr) && mb == Typ::Record(mq));
+    assert(ma != mb);
+    reveal_with_fuel(row_tail, 3);
+    reveal_with_fuel(rents, 3);
+    if exists|j: Typ| junction(j) && #[trigger] p(a, j) && p(j, b) {
+        let j = choose|j: Typ| junction(j) && #[trigger] p(a, j) && p(j, b);
+        assert(j == tv || j == ty);
+    }
+    if exists|c: Typ, d: Typ| #[trigger] p(c, d) && meet_part(s, c, d, a, b) {
+        let (c, d) = choose|c: Typ, d: Typ| #[trigger] p(c, d) && meet_part(s, c, d, a, b);
+        assert(c is Record && d is Record);
+        let (rc, rd) = (c->Record_0, d->Record_0);
+        assert(row_part(s, c, rc, rd, a, b));
+        assert(row_tail(rc) == e);
+        let (lb, k) = choose|lb: Seq<char>, k: int|
+            0 <= k < rents(rc, lb).len() && k < rents(rd, lb).len() && {
+                ||| a == #[trigger] rents(rc, lb)[k].1 && b == rents(rd, lb)[k].1
+                ||| a == rents(rc, lb)[k].2 && b == rents(rd, lb)[k].2
+            };
+        if c == t1 || c == t2 {
+            assert(d == t1 || d == t2);
+            if lb == "a"@ {
+                assert(rents(r1, lb) =~= seq![(false, tv, u)]);
+                assert(rents(r2, lb) =~= seq![(false, ma, u)]);
+            } else if lb == "b"@ {
+                assert(rents(r1, lb) =~= seq![(false, tv, u)]);
+                assert(rents(r2, lb) =~= seq![(false, mb, u)]);
+            } else {
+                assert(rents(r1, lb) =~= Seq::<(bool, Typ, Typ)>::empty());
+            }
+        } else {
+            assert(c == ma || c == mb);
+            assert(d == ma || d == mb);
+            if lb == l {
+                assert(rents(mr, lb) =~= seq![(false, ty, u)]);
+                assert(rents(mq, lb) =~= seq![(false, bl, u)]);
+            } else {
+                assert(rents(mr, lb) =~= Seq::<(bool, Typ, Typ)>::empty());
+                assert(rents(mq, lb) =~= Seq::<(bool, Typ, Typ)>::empty());
+            }
+        }
+    }
+}
+
+/// The inputs of #1021's first counterexample, `{a: v, b: v}` against
+/// `{a: {l^r: y}, b: {l^q: Bool}}`, meet `meets_agree` at the re-choice that reads `y` as `Bool`.
+proof fn example_meets_agree_dead_field_var(s: &Store, sg: Subst, v: u32, r: u32, q: u32, y: u32)
+    requires
+        v != r && v != q && v != y && r != q && r != y && q != y,
+        (sg.ty)(v) == Typ::Record(Rw::Empty),
+        (sg.ty)(r) == Typ::Bool,
+        (sg.ty)(q) == Typ::Bool,
+    ensures
+        meets_agree(
+            s,
+            sg,
+            cx_rec(Typ::Var(v), Typ::Var(v)),
+            cx_rec(cx_maybe(Typ::Var(r), Typ::Var(y)), cx_maybe(Typ::Var(q), Typ::Bool)),
+        ),
+{
+    let p = cx_bound_pairs(v, r, q, y);
+    let (tv, ty, u, bl, e) = (Typ::Var(v), Typ::Var(y), Typ::Unit, Typ::Bool, Rw::Empty);
+    let (ma, mb) = (cx_maybe(Typ::Var(r), ty), cx_maybe(Typ::Var(q), bl));
+    let (t1, t2) = (cx_rec(tv, tv), cx_rec(ma, mb));
+    let sy = cx_with(sg, y, bl);
+    example_rechoice_dead_field_var(sg, v, r, q, y);
+    assert forall|x: Typ, z: Typ| #[trigger] meets_from(s, p, x, z) implies p(x, z) by {
+        lemma_cx_bound_closed(s, v, r, q, y, x, z);
+    }
+    let mm = Rw::Maybe("l"@, Box::new(bl), Box::new(bl), Box::new(u), Box::new(e));
+    let (te, tm) = (Typ::Record(e), Typ::Record(mm));
+    reveal_with_fuel(apply, 3);
+    reveal_with_fuel(apply_rw, 3);
+    assert(sub_ty(sy, v) == te && sub_ty(sy, r) == bl && sub_ty(sy, q) == bl && sub_ty(sy, y)
+        == bl);
+    assert(apply(sy, tv) == te);
+    assert(apply(sy, ma) == tm);
+    assert(apply(sy, mb) == tm);
+    let rb1 = Rw::Ext("b"@, Box::new(te), Box::new(u), Box::new(e));
+    let rb2 = Rw::Ext("b"@, Box::new(tm), Box::new(u), Box::new(e));
+    let r1 = Rw::Ext("a"@, Box::new(te), Box::new(u), Box::new(rb1));
+    let r2 = Rw::Ext("a"@, Box::new(tm), Box::new(u), Box::new(rb2));
+    assert(apply(sy, t1) == Typ::Record(r1));
+    assert(apply_rw(sy, Rw::Ext("b"@, Box::new(mb), Box::new(u), Box::new(e))) == rb2);
+    assert(apply(sy, t2) == Typ::Record(r2));
+    reveal_with_fuel(rents, 3);
+    reveal_with_fuel(ag_l, 3);
+    reveal_with_fuel(ag_l_eq, 2);
+    reveal_with_fuel(ag_n, 2);
+    lemma_kall_refl(bl);
+    lemma_kall_refl(u);
+    assert forall|m: Seq<char>| #[trigger] ag_l_eq(0)(rents(e, m), rents(mm, m)) by {
+        assert(rents(e, m) =~= Seq::<(bool, Typ, Typ)>::empty());
+    }
+    assert forall|m: Seq<char>| #[trigger] ag_l_eq(0)(rents(mm, m), rents(e, m)) by {
+        assert(rents(e, m) =~= Seq::<(bool, Typ, Typ)>::empty());
+    }
+    assert forall|m: Seq<char>| #[trigger] ag_l_eq(0)(rents(mm, m), rents(mm, m)) by {
+        if m == "l"@ {
+            assert(rents(mm, m) =~= seq![(true, bl, u)]);
+        } else {
+            assert(rents(mm, m) =~= Seq::<(bool, Typ, Typ)>::empty());
+        }
+    }
+    lemma_ag_record(0, e, mm);
+    lemma_ag_record(0, mm, e);
+    lemma_ag_record(0, mm, mm);
+    assert forall|m: Seq<char>| #[trigger] ag_l_eq(1)(rents(r1, m), rents(r2, m)) by {
+        if m == "a"@ || m == "b"@ {
+            assert(rents(r1, m) =~= seq![(false, te, u)]);
+            assert(rents(r2, m) =~= seq![(false, tm, u)]);
+        } else {
+            assert(rents(r1, m) =~= Seq::<(bool, Typ, Typ)>::empty());
+        }
+    }
+    assert forall|m: Seq<char>| #[trigger] ag_l_eq(1)(rents(r2, m), rents(r1, m)) by {
+        if m == "a"@ || m == "b"@ {
+            assert(rents(r1, m) =~= seq![(false, te, u)]);
+            assert(rents(r2, m) =~= seq![(false, tm, u)]);
+        } else {
+            assert(rents(r1, m) =~= Seq::<(bool, Typ, Typ)>::empty());
+        }
+    }
+    lemma_ag_record(1, r1, r2);
+    lemma_ag_record(1, r2, r1);
+    assert forall|n: nat, a: Typ, b: Typ| #[trigger] meets(s, n, t1, t2, a, b) implies rows_agree(
+        sy,
+        a,
+        b,
+    ) by {
+        lemma_meets_in(s, n, t1, t2, a, b, p);
+        if a == t1 && b == t2 {
+            assert(ag_n(2, apply(sy, a), apply(sy, b)));
+        } else if a == t2 && b == t1 {
+            assert(ag_n(2, apply(sy, a), apply(sy, b)));
+        } else {
+            assert(ag_n(1, apply(sy, a), apply(sy, b)));
+        }
+    }
+    assert(re_at(sg, sy, t1, t2) && meets_ag(s, sy, t1, t2));
+}
+
+/// The inputs of `example_meets_agree_dead_field_var` on a store `s0` that binds an old variable
+/// `x` to `y`, with `sg` reading `x` as `Int`. The unifier binds `y` to `Bool`, and the final
+/// store `s` reads `x` as `y`, so `agree` and `respects(_, s)` both fix the re-choice's image of
+/// `x`. The re-choice `sx` that reads `y` as `Bool` reads `x` as `Bool` too (`re_bound`), and meets
+/// the binding clauses of `respects(_, s)` at `x` and `y`.
+proof fn example_rechoice_reaches_bound_copy(
+    sg: Subst,
+    s0: &Store,
+    s: &Store,
+    a: Typ,
+    b: Typ,
+    v: u32,
+    r: u32,
+    q: u32,
+    y: u32,
+    x: u32,
+)
+    requires
+        v != r && v != q && v != y && r != q && r != y && q != y,
+        x != v && x != r && x != q && x != y,
+        (sg.ty)(r) == Typ::Bool,
+        (sg.ty)(q) == Typ::Bool,
+        (sg.ty)(x) == Typ::Int,
+        full(s0, a) == cx_rec(Typ::Var(v), Typ::Var(v)),
+        full(s0, b) == cx_rec(cx_maybe(Typ::Var(r), Typ::Var(y)), cx_maybe(Typ::Var(q), Typ::Bool)),
+        bound(s0, x) is Some,
+        full(s0, Typ::Var(x)) == Typ::Var(y),
+        bound(s, x) == Some(Typ::Var(y)),
+        bound(s, y) == Some(Typ::Bool),
+    ensures
+        ({
+            let sx = cx_with(cx_with(sg, y, Typ::Bool), x, Typ::Bool);
+            &&& re_choice(s0, sg, sx, a, b)
+            &&& kall(sub_ty(sx, x), apply(sx, bound(s, x)->Some_0))
+            &&& kall(sub_ty(sx, y), apply(sx, bound(s, y)->Some_0))
+        }),
+{
+    let (tv, ty, bl) = (Typ::Var(v), Typ::Var(y), Typ::Bool);
+    let (ma, mb) = (cx_maybe(Typ::Var(r), ty), cx_maybe(Typ::Var(q), bl));
+    let (t1, t2) = (cx_rec(tv, tv), cx_rec(ma, mb));
+    let sy = cx_with(sg, y, bl);
+    let sx = cx_with(sy, x, bl);
+    reveal_with_fuel(occ_t, 3);
+    reveal_with_fuel(occ_rw, 3);
+    reveal_with_fuel(occ_args, 2);
+    reveal_with_fuel(dead_t, 3);
+    reveal_with_fuel(dead_rw, 3);
+    assert(occ_t(y, ma));
+    assert(occ_t(y, t2));
+    assert(dead_only(sg, y, ma));
+    assert(dead_only(sg, y, mb));
+    assert(dead_only(sg, y, t2));
+    assert(dead_only(sg, y, t1));
+    assert(re_free(sg, y, t1, t2));
+    assert(dead_only(sg, x, ma));
+    assert(dead_only(sg, x, mb));
+    assert(dead_only(sg, x, t2));
+    assert(dead_only(sg, x, t1));
+    assert(occ_t(y, full(s0, Typ::Var(x))));
+    assert(apply(sx, full(s0, Typ::Var(x))) == bl);
+    assert(re_bound(s0, sg, sx, t1, t2, x));
+    assert forall|p: u32| #![trigger same_at(sg, sx, p)]
+        same_at(sg, sx, p) || re_free(sg, p, t1, t2) || re_bound(s0, sg, sx, t1, t2, p) by {
+        if p != y && p != x {
+            assert(sub_ty(sx, p) == sub_ty(sg, p));
+        }
+    }
+    assert(re_at_s(s0, sg, sx, t1, t2));
+    assert forall|p: u32| #![trigger same_at(sg, sx, p)] same_at(sg, sx, p) || dead_only(sg, p, t1) by {
+        if p != y && p != x {
+            assert(sub_ty(sx, p) == sub_ty(sg, p));
+        }
+    }
+    assert forall|p: u32| #![trigger same_at(sg, sx, p)] same_at(sg, sx, p) || dead_only(sg, p, t2) by {
+        if p != y && p != x {
+            assert(sub_ty(sx, p) == sub_ty(sg, p));
+        }
+    }
+    reveal_with_fuel(ps_a, 3);
+    reveal_with_fuel(psr_a, 3);
+    reveal_with_fuel(flags_leaf, 3);
+    reveal_with_fuel(flags_leaf_rw, 3);
+    let (e, u) = (Rw::Empty, Typ::Unit);
+    let ra = Rw::Maybe("l"@, Box::new(Typ::Var(r)), Box::new(ty), Box::new(u), Box::new(e));
+    let rb = Rw::Maybe("l"@, Box::new(Typ::Var(q)), Box::new(bl), Box::new(u), Box::new(e));
+    let r1b = Rw::Ext("b"@, Box::new(tv), Box::new(u), Box::new(e));
+    let r2b = Rw::Ext("b"@, Box::new(mb), Box::new(u), Box::new(e));
+    assert(ma == Typ::Record(ra) && mb == Typ::Record(rb));
+    assert(t1 == Typ::Record(Rw::Ext("a"@, Box::new(tv), Box::new(u), Box::new(r1b))));
+    assert(t2 == Typ::Record(Rw::Ext("a"@, Box::new(ma), Box::new(u), Box::new(r2b))));
+    assert(apply(sg, Typ::Var(r)) == bl && apply(sg, Typ::Var(q)) == bl);
+    assert(psr_a(sg, ra) && psr_a(sg, rb));
+    assert(ps_a(sg, ma) && ps_a(sg, mb));
+    assert(psr_a(sg, r2b) && psr_a(sg, r1b));
+    assert(ps_a(sg, t2) && ps_a(sg, t1));
+    assert(flags_leaf_rw(ra) && flags_leaf_rw(rb));
+    assert(flags_leaf(ma) && flags_leaf(mb));
+    assert(flags_leaf_rw(r2b) && flags_leaf_rw(r1b));
+    assert(flags_leaf(t2) && flags_leaf(t1));
+    lemma_dead_frame(sg, sx, t1);
+    lemma_dead_frame(sg, sx, t2);
+    lemma_kall_refl(bl);
+}
+
 /// `sg` is a re-choice of itself on any pair.
 proof fn lemma_re_choice_empty(s: &Store, sg: Subst, a: Typ, b: Typ)
     ensures
@@ -21731,10 +22099,15 @@ pub proof fn lemma_re_choice_xf(s: &Store, sg: Subst, sg1: Subst, a: Typ, b: Typ
         sg1 == sg,
 {
     let (fa, fb) = (full(s, a), full(s, b));
-    assert forall|p: u32| #[trigger] same_at(sg, sg1, p) by {
-        if !same_at(sg, sg1, p) {
+    assert forall|p: u32| !#[trigger] re_free(sg, p, fa, fb) by {
+        if dead_only(sg, p, fa) && dead_only(sg, p, fb) {
             lemma_xf_dead_no_occ(sg, p, fa);
             lemma_xf_dead_no_occ(sg, p, fb);
+        }
+    }
+    assert forall|p: u32| #[trigger] same_at(sg, sg1, p) by {
+        if !same_at(sg, sg1, p) {
+            assert(!re_free(sg, p, fa, fb));
         }
     }
     assert forall|p: u32| #[trigger] (sg1.ty)(p) == (sg.ty)(p) by {
