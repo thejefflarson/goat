@@ -1739,6 +1739,94 @@ at `8b3960c0`, the largest moves are in functions it does not edit:
 | `lemma_fin_rw` | 2,342,431 | 3,294,122 |
 | `bind_record` | 2,211,643 | 1,802,066 |
 
+#### As built, V3c, entries that meet through a variable agree
+
+The counterexample (#1021, `example_rechoice_misses_live_copy`). Take `T1 = {a: v, b: v, c: y}`
+and `T2 = {a: {l^r: y}, b: {l^q: Int}, c: w}`, and the witness `sg = {v ↦ {}, r, q ↦ Bool,
+y, w ↦ Bool}`. It meets every premise, `rows_agree` included: the two `l` entries sit in
+different fields of `T2` and meet only once `v` is bound, so `AgDead` never pairs them. The
+unifier binds `v := {l^r: y}`, `r := q`, `y := Int` and `w := Int`. `y` stands live in the `c`
+entry, so the dead-only re-choice cannot reach it, and step 2 fails. Coq's W fails the same way:
+`differential/rowfuzz` reports the pinned `lc1` (the same shape with `c: Bool` on the right)
+`INCOMPLETE` under `-agree`.
+
+The decision (owner, 2026-12-14): the unifier is right, since an optional field keeps one type
+whether or not it is present. The agreement premise is strengthened so that entries that meet
+through a shared variable agree too, stated over the inputs, the lacks and `sg`, not over the
+run.
+
+The premise, in both developments:
+
+| | Coq (`GoatUnifySpec.v`) | Verus (`plain.rs`) |
+| --- | --- | --- |
+| the pairs the inputs meet | `Meets D T1 T2 A B`, an inductive | `meets(s, n, t1, t2, a, b)`, by depth, through `meets_eq` and `meets_from` |
+| one decomposition step | `MeArrowL`, `MeArrowR`, `MeEntry`, `MeTail` | `meet_part`, `row_part` (fields and flags; variants too) |
+| meeting through a variable | `MeJunction` with `junction` | the `junction` disjunct of `meets_from` |
+| a row variable against the rest | `rtail`, `rless`, `rdrop`, `rkeep`, `covered` | `row_tail`, `rw_less`, `rw_drop`, `rw_keep`, `covered` |
+| the premise | `MeetsAgree D Sg T1 T2`: some `Sg'` with `ReChoice Sg Sg' T1 T2` makes `AgT` hold of every pair that meets | `meets_agree(s, sg, t1, t2)`: some `sg1` with `re_at` makes `rows_agree` hold of every pair (`meets_ag`); `mg_pre` asks it of the two `full`s |
+
+`UnifierMostGeneral` takes `MeetsAgree D Sg T1 T2` beside `RowsAgree Sg T1 T2`, and `mg_pre`
+takes `meets_agree` beside `prem_pair`'s `rows_agree`. `RowsAgree` stays: every existing arm
+reads it, and it is about `sg` itself, where `MeetsAgree` is about a re-choice of it.
+
+Four points of the definition go past the decision's wording. Each came from a witness of an
+input W accepts that a plainer form excluded (`differential/rowfuzz -meetscount`):
+
+- Only a variable, or a record or variant whose row is a variable, is a junction. Two copies of
+  one ground type are not, since the unifier keeps no state for them: `{a: {}, b: {}}` against
+  `{a: {l^r: y}, b: {l^q: Int}}` unifies with `y` left free.
+- A row variable meets the other row less the first row's entries only when `covered` holds:
+  each label of the first row has as many entries in the second, or the second's end is closed
+  or lacks the label. Otherwise both row variables meet rows that end in one fresh variable, and
+  no pair of the inputs names it. `{l^p: Bool, m: Int | s} ~ {m: Int | r}` sends `s` to a row
+  that shares only its tail with `r`, not to `r`.
+- The rest a row variable meets drops the labels it lacks (`rkeep`, `rw_keep`): the unifier
+  settles such an entry absent and hands it to no one.
+- The agreement is asked of a re-choice of `sg`, not of `sg`. A witness that differs from an
+  agreeing one only at atoms dead-only in both inputs is the same witness for the theorem, and
+  `{k^q: x, l: {k^p: Int, l^p: x} | s} ~ {l: {| r} | r}` with `s` lacking `k` and `x = Bool`
+  is such a case: `x` stands only in dead fields, and W binds it to `Int`. So the earlier
+  counterexample (`example_presence_rechoice_misses_dead_field`, `y = Int` in a dead field) stays
+  in the class, and conclusion 1's re-choice (`example_rechoice_dead_field_var`) still carries it.
+
+Pinned. `example_meets_agree_excludes_live_copy` (Coq `meetsagree_excludes_live_copy`): the two
+`l` entries both meet `v`, so they meet each other; `r`, `q` and `y` each stand where `sg` reads
+them live, so every re-choice keeps them, and `{l^Bool: Bool}` against `{l^Bool: Int}` fails
+`AgDead`. `lemma_meets_sym`, `lemma_meets_part`, `lemma_meets_junction` and `lemma_meets_step`
+build a derivation one step at a time. A trigger on `meets` inside its own recursion does not
+fire, so the quantifiers sit in the non-recursive `meets_from`, reached through `meets_eq`, as
+`ag_l_eq` does for `ag_rows`.
+
+Non-vacuity (`differential/rowfuzz -agree -meetscount`, against W extracted from `main` at
+`e0adaf17`). For each random input in the fragment, up to 30 witnesses of the class without
+`MeetsAgree` (full `ld`, `RowsAgree` with `FsW`, the cut filter), and how many meet it:
+
+| draws | inputs W accepts that have a class witness | witnesses | meet `MeetsAgree` | inputs that lose every witness |
+| --- | --- | --- | --- | --- |
+| seeds 1 to 7, 20,000 each | 32,309 | 205,561 | 205,560 | 1 |
+| seeds 11 to 17 with `-sharedpres` | 31,546 | 193,088 | 193,088 | 0 |
+
+No input that W refuses had a class witness under either class. The one input that loses its
+witness is `{m: {| r} | r} ~ {k^p: Bool, m^q: {m^p: Int, k^p: Int, l: Int}, l^q: Int}` with
+`q = Unit`, `p = Bool`, `r = {l: Int}`: the two `k` entries meet through `r`, both read absent,
+with fields `Bool` and `Int`. W settles two dead entries whose fields' heads clash instead of
+failing; `RowsAgree` leaves out `hco`'s scalar-clash disjunct, so it would exclude the same pair
+if the inputs paired it syntactically. `MeetsAgree` inherits that choice. The classification
+itself (`-agree -meets`, the same 14 seeds) gives the same counts as `-agree` on seeds 1 to 7
+and no `UNSOUND`, `INCOMPLETE` or `NONPRINCIPAL` on any seed.
+
+What the fuzzer does not show. Its generator draws two type variables and up to six row
+variables, so shared-variable shapes like `lc1` are rare; none turned up at random in the 280,000
+draws behind the earlier `-agree` runs. The witnesses come from the oracle's ground universe, not
+from typing derivations of corpus programs: the checker corpus yields no witness, and a witness
+read off W's own answer says little, since W unifies the pairs that meet (up to the head-clash
+settling above). A proof of `StatementA` owes `MeetsAgree` at each `unify_tD` call, as it owes
+`RowsAgree`. The nearest program-level premise is `JoinAgree` (`GoatLoopFree.v`); whether it
+gives `MeetsAgree` is not checked.
+
+Nothing else changed: every arm re-verifies with the conjunct added (`mg_pre` is consumed, never
+established), and `statementA_loopfree` and `statementA_joinfree` close unchanged.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
@@ -2330,6 +2418,7 @@ reads both sides.
 | premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), `prem_one` asks it of `full(s, t)`, not yet asked by `respects` or `unify_plain`; `rwf` on row-variable images, with `rl` read as `rlacks` | V3c |
 | premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), in `prem_one`, carried across a call by `lemma_prem_carry` (`lemma_sat_kall`: `sat_b` is invariant under `kall`), not yet asked | V3c |
 | premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), `prem_pair` asks it of the two `full`s, not yet asked by `unify_plain`. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding. `ag_l` also asks a dead pair's flags to agree, which has no Coq twin: the calculus has no flags (see "As built, V3c, the mirror arm, and flags in `AgDead`") | V3c |
+| premise 5b, `MeetsAgree D Sg T1 T2` (amendment 2026-12-14, second part) | `MeetsAgree`, `Meets`, `junction`, `covered`, `rtail`, `rless`, `rdrop`, `rkeep` | `meets_agree`, `meets_ag`, `meets`, `meets_eq`, `meets_from`, `meet_part`, `row_part`, `junction`, `covered`, `row_tail`, `rw_less`, `rw_drop`, `rw_keep`; `mg_pre` asks it of the two `full`s with the store's lacks. `meet_part` also pairs flags and enters variants, which the calculus does not have (see "As built, V3c, entries that meet through a variable agree") | V3c |
 | premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), not yet asked by `unify_plain` | threading, with V3c (see "As built, V3b, second part") |
 | (no Coq premise) the flag discipline `fd`: flag variables and type variables are disjoint | none: the calculus has no method flags | `flag_disc` (`fd_t`, `fd_rw`, `fd_flag` of `full(s, a)` and `full(s, b)`, over a set `fs` of flag variables), carried by `fd_carries` inside `carries`; the checker meets it (see "As built, V3c, the flag discipline"); not yet asked by `unify_plain` | V3c |
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |

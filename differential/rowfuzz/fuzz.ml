@@ -452,6 +452,99 @@ let ld_ok_at d (t1, t2) a =
 
 let ld_ok p a = ld_ok_at (mk_d p.lacks) (sides p) a
 
+(* -meets: MeetsAgree of GoatUnifySpec.v.  The pairs the inputs meet are (T1, T2) closed under
+   symmetry, the parts of two arrows, the k-th fields of one label in two rows, a row's variable
+   against the other row less the first row's entries and those of labels the variable lacks (when
+   the other row takes every entry of the first, [covered]), and meeting through a variable or a record
+   of a row variable.  Every such pair must pass hco (with no scalar-clash disjunct) under some
+   re-choice of the witness at the atoms it reads only in dead fields. *)
+let meets_on = ref false
+
+let rec rents_raw l = function
+  | Row_Ext (l', t, r) -> if l = l' then t :: rents_raw l r else rents_raw l r
+  | Row_Maybe (l', _, t, r) -> if l = l' then t :: rents_raw l r else rents_raw l r
+  | _ -> []
+
+let rec labels_r acc = function
+  | Row_Ext (l, _, r) | Row_Maybe (l, _, _, r) -> labels_r (l :: acc) r
+  | _ -> acc
+
+let rec rtail = function Row_Ext (_, _, r) | Row_Maybe (_, _, _, r) -> rtail r | r -> r
+
+let rec rless l = function
+  | Row_Ext (l', t, r) -> if l = l' then r else Row_Ext (l', t, rless l r)
+  | Row_Maybe (l', p, t, r) -> if l = l' then r else Row_Maybe (l', p, t, rless l r)
+  | r -> r
+
+let rec rdrop r1 r2 = match r1 with
+  | Row_Ext (l, _, r) | Row_Maybe (l, _, _, r) -> rdrop r (rless l r2)
+  | _ -> r2
+
+(* [R] less the entries whose label [q] lacks at [d]: W settles such an entry absent and does not
+   hand it to [q]. *)
+let rec rkeep d q = function
+  | Row_Ext (l, t, r) -> if (d.drk q).rk_lacks l then rkeep d q r else Row_Ext (l, t, rkeep d q r)
+  | Row_Maybe (l, p, t, r) -> if (d.drk q).rk_lacks l then rkeep d q r else Row_Maybe (l, p, t, rkeep d q r)
+  | r -> r
+
+(* Every entry of [r1] has a partner in [r2], or [r2]'s end takes none of it: then [r1]'s row
+   variable meets exactly [r2] less [r1]'s entries.  Otherwise both row variables meet rows that
+   end in one fresh variable, which no pair of the inputs names. *)
+let covered d r1 r2 =
+  List.for_all (fun l ->
+    List.length (rents_raw l r1) <= List.length (rents_raw l r2)
+    || (match rtail r2 with Row_Empty -> true | Row_Var q -> (d.drk q).rk_lacks l | _ -> false))
+    (labels_r [] r1)
+
+let junction = function Typ_Var _ | Typ_Record (Row_Var _) -> true | _ -> false
+
+let meets_pairs d t1 t2 =
+  let tbl = Hashtbl.create 64 in
+  let work = Queue.create () in
+  let add a b = if not (Hashtbl.mem tbl (a, b)) then (Hashtbl.replace tbl (a, b) (); Queue.add (a, b) work) in
+  add t1 t2;
+  while not (Queue.is_empty work) do
+    let (a, b) = Queue.pop work in
+    add b a;
+    (match a, b with
+     | Typ_Arrow (a1, a2), Typ_Arrow (b1, b2) -> add a1 b1; add a2 b2
+     | Typ_Record r1, Typ_Record r2 ->
+       List.iter (fun l ->
+         let rec zip xs ys = match xs, ys with x :: xs', y :: ys' -> add x y; zip xs' ys' | _ -> () in
+         zip (rents_raw l r1) (rents_raw l r2)) (uniq (labels_r [] r1));
+       (match rtail r1 with
+        | Row_Var q when covered d r1 r2 -> add (Typ_Record (Row_Var q)) (Typ_Record (rkeep d q (rdrop r1 r2)))
+        | _ -> ())
+     | _ -> ());
+    let now = Hashtbl.fold (fun k () acc -> k :: acc) tbl [] in
+    if junction b then List.iter (fun (x, c) -> if x = b then add a c) now;
+    if junction a then List.iter (fun (x, c) -> if c = a then add x b) now
+  done;
+  Hashtbl.fold (fun k () acc -> k :: acc) tbl []
+
+(* Some re-choice of the witness at its dead-only atoms (ReChoice) makes every pair agree. *)
+let meets_ok p a =
+  let (t1, t2) = sides p in
+  let d = mk_d p.lacks in
+  let pairs = meets_pairs d t1 t2 in
+  let live = live_t a (live_t a [] t1) t2 in
+  let dead = uniq (List.filter (fun v -> not (List.mem v live)) (all_vars t1 @ all_vars t2)) in
+  let doms = List.filter (function VT (v, _) | VR (v, _) -> List.mem v dead) (input_doms p ~ld:false) in
+  let keep = { ta = List.filter (fun (v, _) -> not (List.mem v dead)) a.ta;
+               ra = List.filter (fun (v, _) -> not (List.mem v dead)) a.ra } in
+  let saved = !agree_only in
+  agree_only := true;
+  let agrees b =
+    let g = mk_sub { ta = b.ta @ keep.ta; ra = b.ra @ keep.ra } in
+    List.for_all (fun (x, y) -> hco (apT g x) (apT g y)) pairs in
+  let ok = agrees { ta = List.filter (fun (v, _) -> List.mem v dead) a.ta;
+                    ra = List.filter (fun (v, _) -> List.mem v dead) a.ra }
+           || (match search ~strict:false ~budget:!budget ~d:d_any ~pairs:[] ~doms ~on_found:agrees with
+               | `Stopped -> true
+               | _ -> false) in
+  agree_only := saved;
+  ok
+
 type filt = { f_ld : bool; f_hco : bool; f_cut : int list option }
 let no_filt = { f_ld = false; f_hco = false; f_cut = None }
 
@@ -459,7 +552,7 @@ let admissible p f a =
   let (t1, t2) = sides p in
   let g = mk_sub a in
   (not f.f_ld || ld_ok p a)
-  && (not f.f_hco || (hco (apT g t1) (apT g t2) && fsw_ok p a))
+  && (not f.f_hco || (hco (apT g t1) (apT g t2) && fsw_ok p a && ((not !meets_on) || meets_ok p a)))
   && (match f.f_cut with None -> true | Some cuts -> cutloops_ok cuts a)
 
 let oracle ?(filt = no_filt) p ~strict ~ld =
@@ -822,7 +915,16 @@ let pinned () =
     ("fe1", "a dead field W unifies with a fresh variable",
      { lacks = Array.make nr_max [];
        kind = KR (Row_Maybe (k, Typ_Var x, Typ_Record (Row_Maybe (2, Typ_Bool, Typ_Int, Row_Var (rv 0))), Row_Empty),
-                  Row_Empty) }) ]
+                  Row_Empty) });
+    (* #1021: x faces both l entries, so W binds x to the first and unifies the second with it,
+       y := Int, and the c entries then clash.  The witness x = {}, p = q = Bool, y = Bool drops
+       both l entries, so RowsAgree never pairs them; MeetsAgree pairs them through x. *)
+    ("lc1", "two dead entries that meet only through a variable",
+     let xv = Typ_Var (tv 0) and yv = Typ_Var (tv 1) in
+     let mb pr t = Typ_Record (Row_Maybe (3, Typ_Var pr, t, Row_Empty)) in
+     { lacks = Array.make nr_max [];
+       kind = KT (Typ_Record (Row_Ext (0, xv, Row_Ext (1, xv, Row_Ext (2, yv, Row_Empty)))),
+                  Typ_Record (Row_Ext (0, mb p_ yv, Row_Ext (1, mb x Typ_Int, Row_Ext (2, Typ_Bool, Row_Empty))))) }) ]
 
 let show_result p =
   match run_w p with
@@ -853,6 +955,9 @@ let () =
       ("-expect", Arg.Set_string expect, "verdict every checked pinned example must get (default ok_some)");
       ("-sharedpres", Arg.Set shared_pres, "one presence variable for every entry that has a variable");
       ("-agree", Arg.Set agree_only, "hco without the scalar-clash disjunct (RowsAgree)");
+      ("-meets", Arg.Set meets_on, "the class also asks MeetsAgree");
+      ("-meetscount", Arg.Unit (fun () -> mode := "meetscount"),
+       "count the class's witnesses that meet MeetsAgree");
       ("-noprincipal", Arg.Clear check_principal, "skip principality");
       ("-witnesses", Arg.Set_int max_witnesses, "witnesses per principality check");
       ("-q", Arg.Set quiet, "only the summary") ]
@@ -870,6 +975,43 @@ let () =
         verdict (describe p v) (show_result p)) chosen;
     if !bad > 0 then Printf.printf "%d pinned example(s) did not get the verdict %s\n" !bad !expect;
     exit (if !bad = 0 then 0 else 1)
+  end;
+  if !mode = "meetscount" then begin
+    (* Per input in the fragment: up to -witnesses witnesses of the class without MeetsAgree, and
+       how many of them meet it, split by whether W accepts the input. *)
+    Random.init !seed;
+    let wit = Array.make 2 0 and okw = Array.make 2 0 and inputs = Array.make 2 0
+    and none = Array.make 2 0 and some_out = Array.make 2 0 in
+    for _ = 1 to !n do
+      let p = gen_std () in
+      if in_fragment p then begin
+        let res = run_w p in
+        let cuts = cuts_of_trace !trace in
+        let i = match res with Some _ -> 0 | None -> 1 in
+        let filt = { f_ld = true; f_hco = true; f_cut = Some cuts } in
+        let (t1, t2) = sides p in
+        let tot = ref 0 and ok = ref 0 in
+        meets_on := false;
+        (try
+           ignore (search ~strict:false ~budget:!budget ~d:d_any ~pairs:[ (t1, t2) ] ~doms:(input_doms p ~ld:false)
+             ~on_found:(fun a ->
+               if not (admissible p filt a) then false
+               else (incr tot; if meets_ok p a then incr ok; !tot >= !max_witnesses)))
+         with Budget -> ());
+        if !tot > 0 then begin
+          inputs.(i) <- inputs.(i) + 1;
+          wit.(i) <- wit.(i) + !tot;
+          okw.(i) <- okw.(i) + !ok;
+          if !ok = 0 then none.(i) <- none.(i) + 1
+          else if !ok < !tot then some_out.(i) <- some_out.(i) + 1
+        end
+      end
+    done;
+    Printf.printf "seed %d, %d inputs, budget %d, up to %d witnesses each\n" !seed !n !budget !max_witnesses;
+    List.iter (fun (i, what) ->
+      Printf.printf "  W %s: %d inputs with a witness in the class, %d witnesses, %d meet MeetsAgree; %d inputs lose every witness, %d lose some\n"
+        what inputs.(i) wit.(i) okw.(i) none.(i) some_out.(i)) [ (0, "accepts"); (1, "refuses") ];
+    exit 0
   end;
   Random.init !seed;
   let counts = Hashtbl.create 8 in

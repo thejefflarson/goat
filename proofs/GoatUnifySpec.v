@@ -5,9 +5,10 @@
    (GoatCompleteRfRows.v) with its premise that every entry is read present widened to an
    admissibility class: the witness reads each entry present or absent ([psA]), an absent
    entry's rest lacks its label ([ldT]), its field has the sort its row asks ([af]), the
-   entries the rows' alignment pairs agree in their fields when one is read absent
-   ([RowsAgree]), and the witness unifies the inputs ([teqD]).  The Verus proofs of the
-   real unifier carry the claim (proofs/verus/README.md, the D5 table).
+   entries the rows' alignment pairs agree in their fields when one is read absent ([RowsAgree]),
+   so do the entries that meet only through a shared variable, up to a re-choice
+   ([MeetsAgree]), and the witness unifies the inputs ([teqD]).  The Verus proofs of the real
+   unifier carry the claim (proofs/verus/README.md, the D5 table).
 
    The predicates and the package [PkgF] live here so that they outlive the row
    induction that first used them.
@@ -162,6 +163,77 @@ with AgL : list (bool * typ) -> list (bool * typ) -> Prop :=
    disjunct. *)
 Definition RowsAgree (Sg : sub) (T1 T2 : typ) : Prop := AgT (apT Sg T1) (apT Sg T2).
 
+(* ---- the pairs the inputs meet ---- *)
+
+Fixpoint rtail (R : row) {struct R} : row :=
+  match R with
+  | row_Ext _ _ R' => rtail R'
+  | row_Maybe _ _ _ R' => rtail R'
+  | _ => R
+  end.
+
+(* [R] less its first entry labeled [l]. *)
+Fixpoint rless (l : label) (R : row) {struct R} : row :=
+  match R with
+  | row_Ext l' T R' => if Nat.eqb l l' then R' else row_Ext l' T (rless l R')
+  | row_Maybe l' P T R' => if Nat.eqb l l' then R' else row_Maybe l' P T (rless l R')
+  | _ => R
+  end.
+
+(* [R2] less one entry of each label for each entry of [R1]. *)
+Fixpoint rdrop (R1 R2 : row) {struct R1} : row :=
+  match R1 with
+  | row_Ext l _ R1' => rdrop R1' (rless l R2)
+  | row_Maybe l _ _ R1' => rdrop R1' (rless l R2)
+  | _ => R2
+  end.
+
+(* [R] less the entries whose label [D] says [q] lacks: W settles such an entry absent and does
+   not hand it to [q]. *)
+Fixpoint rkeep (D : denv) (q : atom) (R : row) {struct R} : row :=
+  match R with
+  | row_Ext l T R' => if rk_lacks (drk D q) l then rkeep D q R' else row_Ext l T (rkeep D q R')
+  | row_Maybe l P T R' => if rk_lacks (drk D q) l then rkeep D q R' else row_Maybe l P T (rkeep D q R')
+  | _ => R
+  end.
+
+(* Every entry of [R1] has a partner in [R2], or [R2]'s end takes none of it.  Then [R1]'s row
+   variable meets exactly [R2] less [R1]'s entries; otherwise both row variables meet rows that
+   end in one fresh variable, which no pair of the inputs names. *)
+Definition covered (D : denv) (R1 R2 : row) : Prop :=
+  forall l, length (rents l R1) <= length (rents l R2) \/ rtail R2 = row_Empty \/
+            exists q, rtail R2 = row_Var q /\ rk_lacks (drk D q) l = true.
+
+(* Two types that meet a junction meet each other: W binds it to the first and unifies the
+   second with that binding. *)
+Definition junction (T : typ) : Prop :=
+  match T with
+  | typ_Var _ => True
+  | typ_Record (row_Var _) => True
+  | _ => False
+  end.
+
+(* [Meets D T1 T2 A B]: unifying [T1] with [T2] unifies [A] with [B], read over the inputs and
+   [D]'s lacks alone, not over [Sg] or W's run.  The k-th entries of one label in two rows meet,
+   live or dead, and a row's variable meets the other row less the entries the first row lists
+   and the labels the variable lacks.  A tag group and a recursive type are not entered, as [AgT]
+   does not enter them. *)
+Inductive Meets (D : denv) (T1 T2 : typ) : typ -> typ -> Prop :=
+  | MeTop : Meets D T1 T2 T1 T2
+  | MeSym : forall A B, Meets D T1 T2 A B -> Meets D T1 T2 B A
+  | MeJunction : forall A J B, junction J -> Meets D T1 T2 A J -> Meets D T1 T2 J B -> Meets D T1 T2 A B
+  | MeArrowL : forall A1 A2 B1 B2,
+      Meets D T1 T2 (typ_Arrow A1 A2) (typ_Arrow B1 B2) -> Meets D T1 T2 A1 B1
+  | MeArrowR : forall A1 A2 B1 B2,
+      Meets D T1 T2 (typ_Arrow A1 A2) (typ_Arrow B1 B2) -> Meets D T1 T2 A2 B2
+  | MeEntry : forall R1 R2 l k b1 A b2 B,
+      Meets D T1 T2 (typ_Record R1) (typ_Record R2) ->
+      nth_error (rents l R1) k = Some (b1, A) -> nth_error (rents l R2) k = Some (b2, B) ->
+      Meets D T1 T2 A B
+  | MeTail : forall R1 R2 q,
+      Meets D T1 T2 (typ_Record R1) (typ_Record R2) -> rtail R1 = row_Var q -> covered D R1 R2 ->
+      Meets D T1 T2 (typ_Record (row_Var q)) (typ_Record (rkeep D q (rdrop R1 R2))).
+
 (* ---- the re-choice ---- *)
 
 (* [p] stands in [T], as a type or a row variable. *)
@@ -212,6 +284,14 @@ Definition ReChoice (Sg Sg' : sub) (T1 T2 : typ) : Prop :=
   forall p, (sT Sg' p = sT Sg p /\ sR Sg' p = sR Sg p) \/
             ((occT p T1 \/ occT p T2) /\ deadOnly Sg p T1 /\ deadOnly Sg p T2).
 
+(* Some re-choice of [Sg] makes every pair the inputs meet agree.  An optional field keeps one type
+   whether or not it is present, so two entries that meet through a shared variable agree even
+   where [Sg]'s image of the variable drops them; the re-choice lets a witness differ from an
+   agreeing one at atoms it reads only in dead fields (ADR 0044, amendment 2026-12-14, second
+   part). *)
+Definition MeetsAgree (D : denv) (Sg : sub) (T1 T2 : typ) : Prop :=
+  exists Sg', ReChoice Sg Sg' T1 T2 /\ forall A B, Meets D T1 T2 A B -> AgT (apT Sg' A) (apT Sg' B).
+
 (* ---- the package of a step ---- *)
 
 Definition PkgD (DT : denv) (Sg : sub) (n : nat) (s : sub) (D' : denv) (n' : nat) (S2 : sub) : Prop :=
@@ -246,7 +326,7 @@ Definition UnifierMostGeneral : Prop :=
     psA Sg T1 -> psA Sg T2 ->
     ldT D Sg T1 -> ldT D Sg T2 ->
     af d_any Sg T1 -> af d_any Sg T2 ->
-    RowsAgree Sg T1 T2 ->
+    RowsAgree Sg T1 T2 -> MeetsAgree D Sg T1 T2 ->
     teqD d_any (apT Sg T1) (apT Sg T2) ->
     exists s D' n' S2 Sg',
       Stable (fun f => unify_tD f D T1 T2 n = Some (s, D', n')) /\
@@ -300,4 +380,42 @@ Proof.
     split; repeat split; intros; subst; try contradiction; auto.
     right. unfold apT. simpl. rewrite HSr. reflexivity.
   - left. simpl. destruct (Atom.eq_dec p y); [ contradiction | split; reflexivity ].
+Qed.
+
+(* The counterexample of #1021 against [{a: v, b: v, c: y}]: the two [l] entries both meet [v],
+   so they meet each other, and [Sg] reads both absent with fields [Bool] and [Int].  No
+   re-choice helps, since [r], [q] and [y] each stand where [Sg] reads them live.  [RowsAgree]
+   admits [Sg]; [MeetsAgree] excludes it. *)
+Example meetsagree_excludes_live_copy : forall D Sg v r q y w,
+  sT Sg r = typ_Bool -> sT Sg q = typ_Bool -> sT Sg y = typ_Bool ->
+  ~ MeetsAgree D Sg
+    (typ_Record (row_Ext 0 (typ_Var v) (row_Ext 1 (typ_Var v) (row_Ext 2 (typ_Var y) row_Empty))))
+    (typ_Record (row_Ext 0 (typ_Record (row_Maybe 3 (typ_Var r) (typ_Var y) row_Empty))
+                (row_Ext 1 (typ_Record (row_Maybe 3 (typ_Var q) typ_Int row_Empty))
+                (row_Ext 2 (typ_Var w) row_Empty)))).
+Proof.
+  intros D Sg v r q y w HSr HSq HSy (Sg' & Hre & H).
+  assert (Hlive : forall p, (p = r \/ p = q \/ p = y) -> sT Sg' p = sT Sg p).
+  { intros p Hp. destruct (Hre p) as [[Hs _] | (_ & Hd1 & Hd2)]; [ exact Hs | exfalso ].
+    unfold deadOnly in Hd1, Hd2. simpl in Hd1, Hd2.
+    destruct Hp as [-> | [-> | ->]]; decompose [and] Hd1; decompose [and] Hd2;
+      match goal with Hx : ?x = ?x -> False |- _ => exact (Hx eq_refl) end. }
+  pose (A := typ_Record (row_Maybe 3 (typ_Var r) (typ_Var y) row_Empty)).
+  pose (B := typ_Record (row_Maybe 3 (typ_Var q) typ_Int row_Empty)).
+  pose (R1 := row_Ext 0 (typ_Var v) (row_Ext 1 (typ_Var v) (row_Ext 2 (typ_Var y) row_Empty))).
+  pose (R2 := row_Ext 0 A (row_Ext 1 B (row_Ext 2 (typ_Var w) row_Empty))).
+  assert (Ha : Meets D (typ_Record R1) (typ_Record R2) (typ_Var v) A)
+    by exact (MeEntry _ _ _ R1 R2 0 0 false (typ_Var v) false A (MeTop _ _ _) eq_refl eq_refl).
+  assert (Hb : Meets D (typ_Record R1) (typ_Record R2) (typ_Var v) B)
+    by exact (MeEntry _ _ _ R1 R2 1 0 false (typ_Var v) false B (MeTop _ _ _) eq_refl eq_refl).
+  assert (Hab : Meets D (typ_Record R1) (typ_Record R2) A B)
+    by exact (MeJunction _ _ _ A (typ_Var v) B I (MeSym _ _ _ _ _ Ha) Hb).
+  specialize (H A B Hab). unfold A, B, apT in H. simpl in H.
+  rewrite (Hlive r (or_introl eq_refl)), (Hlive q (or_intror (or_introl eq_refl))),
+    (Hlive y (or_intror (or_intror eq_refl))), HSr, HSq, HSy in H.
+  inversion H as [ | R3 R4 Hl | A' B' Hs ]; subst.
+  - specialize (Hl 3). simpl in Hl.
+    inversion Hl; subst;
+      match goal with Heq : teqD _ _ _ |- _ => apply teqD_thead in Heq; simpl in Heq; discriminate Heq end.
+  - exact Hs.
 Qed.
