@@ -1654,3 +1654,22 @@ is read syntactically, with no `D`.
   store binds it to (`example_rows_agree_not_through_binding`), so Verus states these premises on
   the inputs with the store's bindings applied, not on the inputs as given. See
   `proofs/verus/README.md`, "As built, V3b, second part".
+
+### Amendment 2026-12-14: the re-choice ranges over dead-only atoms
+
+Decided by the owner ("ignore dead-only vars", #1021). Conclusion 1 of `UnifierMostGeneral`
+re-chose only presence atoms, to `Bool`, and that is false for rows that hold entries of
+uncertain presence: against `{a: v, b: v}`, the input `{a: {l^r: y}, b: {l^q: Bool}}` has the
+witness `v = {}`, `r = q = Bool`, `y = Int`, and the unifier binds `y := Bool`, an atom no
+re-choice of presences reaches.
+
+- **The statement.** The re-chosen `Sg'` gives every atom the images `Sg` gives it, as a type and
+  as a row variable, except at atoms that stand in `T1` or `T2` and occur in both only inside
+  fields `Sg` reads absent (`ReChoice`, `occT` and `deadOnly` of `GoatUnifySpec.v`); there it may
+  give any image. `deadT` walks row variables too, since the same counterexample with a row
+  variable in place of `y` holds, and starts outside any dead place. This is the 2026-12-11
+  decision that absent fields' types are ignored, applied to the re-choice.
+- **What changes.** No checker verdict. `StatementA` and its corollaries take the hypothesis as
+  before. Verus states the same re-choice (`re_at`, `re_choice`, `mg_step` in
+  `unify/src/plain.rs`); see `proofs/verus/README.md`, "As built, V3c, the re-choice widened to
+  dead-only atoms".

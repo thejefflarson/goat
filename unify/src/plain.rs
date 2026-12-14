@@ -20775,6 +20775,103 @@ proof fn example_dead_only_in_dead_field(sg: Subst, p: u32, q: u32, l: Seq<char>
     reveal_with_fuel(dead_rw, 4);
 }
 
+/// A record of two plain fields `a` and `b`.
+pub open spec fn cx_rec(ta: Typ, tb: Typ) -> Typ {
+    Typ::Record(
+        Rw::Ext(
+            "a"@,
+            Box::new(ta),
+            Box::new(Typ::Unit),
+            Box::new(Rw::Ext("b"@, Box::new(tb), Box::new(Typ::Unit), Box::new(Rw::Empty))),
+        ),
+    )
+}
+
+/// The closed record `{l^p: t}` of one entry of uncertain presence.
+pub open spec fn cx_maybe(p: Typ, t: Typ) -> Typ {
+    Typ::Record(Rw::Maybe("l"@, Box::new(p), Box::new(t), Box::new(Typ::Unit), Box::new(Rw::Empty)))
+}
+
+/// The counterexample of #1021 to step 2 with a re-choice of presence atoms. The unifier takes
+/// `{a: v, b: v}` against `{a: {l^r: y}, b: {l^q: Bool}}` to a store that binds `v` to
+/// `{l^r: y}`, `r` to `q` and `y` to `Bool`. `sg` sends `v` to `{}`, `r` and `q` to `Bool` and `y`
+/// to `Int`, and unifies the two. `y` is no presence atom of either input, so every re-choice of
+/// presence atoms keeps `y` at `Int`, and no `sg2` agrees with it at `y` and respects the store.
+proof fn example_presence_rechoice_misses_dead_field(
+    sg: Subst,
+    ps: Set<u32>,
+    s: &Store,
+    sg2: Subst,
+    v: u32,
+    r: u32,
+    q: u32,
+    y: u32,
+)
+    requires
+        v != r && v != q && v != y && r != q && r != y && q != y,
+        (sg.ty)(v) == Typ::Record(Rw::Empty),
+        (sg.ty)(r) == Typ::Bool,
+        (sg.ty)(q) == Typ::Bool,
+        (sg.ty)(y) == Typ::Int,
+        forall|p: u32|
+            #![trigger ps.contains(p)]
+            ps.contains(p) ==> pres_t(p, cx_rec(Typ::Var(v), Typ::Var(v))) || pres_t(
+                p,
+                cx_rec(cx_maybe(Typ::Var(r), Typ::Var(y)), cx_maybe(Typ::Var(q), Typ::Bool)),
+            ),
+        bound(s, y) == Some(Typ::Bool),
+        respects(sg2, s),
+    ensures
+        unifies(
+            sg,
+            cx_rec(Typ::Var(v), Typ::Var(v)),
+            cx_rec(cx_maybe(Typ::Var(r), Typ::Var(y)), cx_maybe(Typ::Var(q), Typ::Bool)),
+        ),
+        !agree(re_b(sg, ps), sg2, y as int + 1),
+{
+    let e = Rw::Empty;
+    let (l, u) = ("l"@, Typ::Unit);
+    let ma = Rw::Maybe(l, Box::new(Typ::Bool), Box::new(Typ::Int), Box::new(u), Box::new(e));
+    let mb = Rw::Maybe(l, Box::new(Typ::Bool), Box::new(Typ::Bool), Box::new(u), Box::new(e));
+    let t2 = cx_rec(cx_maybe(Typ::Var(r), Typ::Var(y)), cx_maybe(Typ::Var(q), Typ::Bool));
+    reveal_with_fuel(apply, 3);
+    reveal_with_fuel(apply_rw, 3);
+    assert(apply(sg, cx_maybe(Typ::Var(r), Typ::Var(y))) == Typ::Record(ma));
+    assert(apply(sg, cx_maybe(Typ::Var(q), Typ::Bool)) == Typ::Record(mb));
+    assert(apply(sg, cx_rec(Typ::Var(v), Typ::Var(v))) == cx_rec(Typ::Record(e), Typ::Record(e)));
+    assert(apply(sg, t2) == cx_rec(Typ::Record(ma), Typ::Record(mb)));
+    lemma_kr_all_abs(l, Typ::Int, u, e);
+    lemma_kr_all_abs(l, Typ::Bool, u, e);
+    lemma_kr_all_sym(ma, e);
+    lemma_kr_all_sym(mb, e);
+    lemma_kall_rows(e, ma);
+    lemma_kall_rows(e, mb);
+    lemma_kall_refl(u);
+    lemma_kr_all_refl(e);
+    let rb1 = Rw::Ext("b"@, Box::new(Typ::Record(e)), Box::new(u), Box::new(e));
+    let rb2 = Rw::Ext("b"@, Box::new(Typ::Record(mb)), Box::new(u), Box::new(e));
+    lemma_kr_all_cons("b"@, Typ::Record(e), u, e, Typ::Record(mb), u, e);
+    lemma_kr_all_cons("a"@, Typ::Record(e), u, rb1, Typ::Record(ma), u, rb2);
+    lemma_kall_rows(
+        Rw::Ext("a"@, Box::new(Typ::Record(e)), Box::new(u), Box::new(rb1)),
+        Rw::Ext("a"@, Box::new(Typ::Record(ma)), Box::new(u), Box::new(rb2)),
+    );
+    reveal_with_fuel(pres_t, 3);
+    reveal_with_fuel(pres_r, 3);
+    let rv = Rw::Ext("b"@, Box::new(Typ::Var(v)), Box::new(u), Box::new(e));
+    assert(!pres_r(y, rv));
+    assert(!pres_r(y, Rw::Ext("a"@, Box::new(Typ::Var(v)), Box::new(u), Box::new(rv))));
+    assert(!pres_t(y, cx_maybe(Typ::Var(r), Typ::Var(y))));
+    assert(!pres_t(y, cx_maybe(Typ::Var(q), Typ::Bool)));
+    assert(!pres_t(y, cx_rec(Typ::Var(v), Typ::Var(v))));
+    assert(!pres_t(y, t2));
+    assert(!ps.contains(y));
+    assert(sub_ty(re_b(sg, ps), y) == Typ::Int);
+    assert(apply(sg2, Typ::Bool) == Typ::Bool);
+    assert(kall(sub_ty(sg2, y), Typ::Bool));
+    lemma_kall_clash(Typ::Int, Typ::Bool);
+}
+
 /// The empty set is a re-choice of any pair.
 proof fn lemma_re_choice_empty(s: &Store, sg: Subst, a: Typ, b: Typ)
     ensures
