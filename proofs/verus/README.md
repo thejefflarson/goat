@@ -1825,7 +1825,17 @@ settling above). A proof of `StatementA` owes `MeetsAgree` at each `unify_tD` ca
 gives `MeetsAgree` is not checked.
 
 Nothing else changed: every arm re-verifies with the conjunct added (`mg_pre` is consumed, never
-established), and `statementA_loopfree` and `statementA_joinfree` close unchanged.
+established), and `statementA_loopfree` and `statementA_joinfree` close unchanged. No new function
+is among the 40 largest (all below 296,244). Measured on CI as above, against the last section:
+
+| function | re-choice widened | meets agree |
+| --- | --- | --- |
+| `surface` | 12,396,601 | 5,754,492 |
+| `unify_entries` | 5,686,321 | 5,322,962 |
+| `unify_mirror` | 6,011,889 | 3,285,857 |
+| `unify_plain` | 3,780,817 | 3,780,817 |
+| `lemma_fin_rw` | 3,294,122 | 2,977,173 |
+| `bind_record` | 1,802,066 | 2,008,068 |
 
 #### As built, V4a (closed rows that lack a label)
 
