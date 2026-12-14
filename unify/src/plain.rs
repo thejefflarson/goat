@@ -12466,6 +12466,7 @@ fn push_bound_row(s: &mut Store, k: Kinds, x: TypeVar, other: &Row) -> (go: bool
         final(s).lacks == old(s).lacks,
         go ==> rows_pushed(&*old(s), &*final(s), x, rw_of(*other)),
         go && fin(&*old(s)) ==> fin(&*final(s)),
+        frag_store(&*old(s)) && k.fits() && go ==> frag_store(&*final(s)),
 {
     let ghost s0 = *s;
     if !push_row(s, k, u32::MAX, other, OCCURS_DEPTH) {
@@ -12473,6 +12474,11 @@ fn push_bound_row(s: &mut Store, k: Kinds, x: TypeVar, other: &Row) -> (go: bool
     }
     let ghost s_p = *s;
     let _t = s.take_row_kinds(&x);
+    proof {
+        if frag_store(&s0) && k.fits() {
+            lemma_frag_row_kinds(&s_p, s);
+        }
+    }
     proof {
         let ks = s0.row_sort_at(x, u32::MAX);
         let rw = rw_of(*other);
@@ -13118,6 +13124,7 @@ fn refuse_scalar<O: Outside>(
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
         !r.clean,
         excused(r),
+        r.plain && *final(s) == *old(s),
 {
     let ghost s0 = *s;
     proof {
@@ -13258,6 +13265,7 @@ fn float_field<O: Outside>(s: &mut Store, out: &mut O, k: Kinds, x: TypeVar, f: 
                 sg,
                 old(s).limit(),
             ),
+        frag_store(&*old(s)) ==> frag_store(&*final(s)),
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -13389,6 +13397,7 @@ fn float_fields<O: Outside>(s: &mut Store, out: &mut O, k: Kinds, x: TypeVar, ro
                 sg,
                 old(s).limit(),
             ),
+        frag_store(&*old(s)) ==> frag_store(&*final(s)),
     decreases spine,
 {
     let ghost s0 = *s;
@@ -13626,6 +13635,7 @@ fn bind_record<O: Outside>(
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
         r.plain && r.clean ==> mg_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
         k.fragment() ==> excused(r),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) && r.plain ==> frag_store(&*final(s)),
 {
     if variant || !k.fits_record() || !k.has_quot_sort() || check_row(
         s,
@@ -13892,6 +13902,7 @@ fn bind_fields<O: Outside>(
                 &*final(s),
             ),
         k.fragment() ==> excused(r),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) && r.plain ==> frag_store(&*final(s)),
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -14000,6 +14011,19 @@ fn bind_fields<O: Outside>(
     out.binding(s, x, &bound_ty);
     s.bind_ty(x, bound_ty);
     out.note_bound(x);
+    proof {
+        if in_fragment(&s0, typ_of(*a), typ_of(*b)) {
+            let tt = if res(&s0, typ_of(*a)) == Some(Typ::Var(x)) {
+                typ_of(*b)
+            } else {
+                typ_of(*a)
+            };
+            lemma_res_no_rec(&s0, tt);
+            lemma_frag_kinds(&s_p, &s_k);
+            s.lemma_row_at_follows_row_subst(&s_k);
+            lemma_frag_bind(&s_k, s, x, typ_of(*t));
+        }
+    }
     proof {
         let ta = typ_of(*a);
         let tb = typ_of(*b);
@@ -15123,6 +15147,7 @@ fn bind_join<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, q: TypeVar,
         fin(&*old(s)) ==> fin(&*final(s)),
         mg_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
         excused(r),
+        frag_store(&*old(s)) && r.plain ==> frag_store(&*final(s)),
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
