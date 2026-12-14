@@ -2030,8 +2030,9 @@ What is left, by cause:
 - The mirrored order with an open row variable (V4b), which must become plain.
 - The final lemma (item 4), which needs the limits as hypotheses and the fragment kept through each
   plain step: with the fragment stated at the sorts, `Kinds::merge` of two fragment sets stays in
-  it (the only refusal is `Literal` meeting `Quot`, which V4g binds to `Float`), so `frag_store`
-  is kept by the variable half; the row half (`Kinds::fits`) is not measured.
+  it (the only refusal is `Literal` meeting `Quot`, which V4g binds to `Float`, and V4h too for
+  a record's field), so `frag_store` is kept by the variable half; the row half (`Kinds::fits`)
+  held on every row-kinds write of `core_corpus` ("As built, V4h").
 
 #### As built, V4f (a kinded variable against a foreign type or a variant)
 
@@ -2110,6 +2111,66 @@ A single variable that takes both kinds one at a time through `add_kind` (`7 / 2
 the set `NOLQ`, which `sort` reads as `Quot`; this slice does not change that path.
 
 `plain_coverage`: `TyVarKinds` 5 to 4 (3,133 record pairs, 3,132 kept plain, as before).
+
+#### As built, V4h (a `Literal` field of a `Quot` record meets at `Float`)
+
+The meeting V4g binds at `Float` also happens one level down: a variable `x` of sort `Quot` meets
+a record whose field is a variable `w` of sort `Literal`. `push_field` asks `Kinds::merge` for
+`w`'s new kinds, `merge` gives `None`, and the pair escaped. On `core_corpus` that is 4 pairs.
+`bind_record` now handles it before the kinds step:
+
+- `check_row` takes a flag `float`. With it set, `check_field` also accepts a field that is a
+  variable (not `x`, not a receiver) whose kinds meet `x`'s at `Float` (`Kinds::meet_at_float`).
+  `bind_record` takes the new path only for a record, when `x` reads as `Quot`
+  (`Kinds::has_quot_sort`) and fits a record, and `check_row` refuses the row without the flag and
+  takes it with the flag. So a record with another field that fails still escapes with nothing
+  written. Every other record goes straight to the kinds step, which is now `bind_fields`
+  (the old `bind_record`, unchanged apart from three more postconditions).
+- `float_fields` walks the row and, for each such field, runs `bind_var` of `w` to `Float`
+  (`float_field`). `bind_var`'s `float_ok` case keeps the bind clean, and `bind_var` now also
+  states `kind_step`, so `x`'s sort and binding are kept (`floated`).
+- The occurs check runs again on the store the binds left: `bind_fields` needs `occ_free` there,
+  and binding `w` to `Float` cannot make `x` occur. A hit escapes.
+- `bind_fields` then pushes the kinds into the fields, which now read as `Float`, and binds `x`.
+
+The proof: a `sg` that respects the store and unifies `x` with the record gives the row an image
+whose entries satisfy `Quot` (`lemma_quot_row`, `quot_row`). `lemma_row_cons_sat` takes that
+entry by entry down the row, and for a field that reads as `w`, `lemma_float_of_quot` reads the
+image of `w` as a type of sort `Literal` (from `respects`) and one of sort `Quot` (from the row),
+so `lemma_literal_quot_float` relates it to `Float`. `sg` therefore unifies `w` with `Float`, and
+`bind_var` keeps it respecting. `good` keeps its shape: each bind is an ordinary leaf bind, and
+`lemma_good_trans` joins them with `bind_fields`'s. Step 2 is `lemma_mg_float_bind`: `sg` is its own
+witness, `lemma_carries_bind` for each field's bind composes with `lemma_carries_trans`, and
+`lemma_prem_carry` takes the record's premises from the first store to the store after the binds
+for the bind of `x`. `bind_fields` now states the bind (`bnd_ok`, `lacks_grow`) and that `sg`
+stays respecting, which `lemma_mg_float_out` needs, because `bind_fields`'s own `mg_out` asks
+`mg_pre` of the store after the binds, and `rows_agree` does not pass through a bind.
+`xf_keeps` composes the same way.
+
+`Unifier::constrain_row` makes the same binds, so both paths agree: for an entry of certain
+presence, `constrain_field` binds a field that is a `Literal` variable to `Float` when the kind
+being pushed is `Quot` (it is the last kind `Kinds::iter` gives), and pushes `w` onto `bound`, as
+`float_field`'s `note_bound` does. Before the change it added `Quot` to `w`'s kinds, which gives
+`NOLQ`, the same set V4g describes, which only `Float` satisfies. The differential test
+(`the_plain_kinds_step_leaves_what_the_rest_of_the_unifier_leaves`) has three more records: a
+`Literal` field with an open row, one after another field, and one beside a `Str` field that
+`Quot` refuses.
+
+What goat accepts is unchanged, and so are the types. Over `core_corpus` (51,862 lines) the output
+is byte-identical to `main`'s, with and without `--cycles`; the checker gives up 4 fewer pairs
+with a kinded variable to the old code (8,858 to 8,854, counted where `Unifier` classifies an
+escape). The extracted W agrees with the checker (`make -C proofs differential`, RESULT). `cargo
+nextest run` passes with no snapshot changed.
+
+`plain_coverage` is unchanged (3,133 record pairs, 3,132 kept plain, `TyVarKinds` 4): the
+equivalence corpus has no such record.
+
+The row half of the final lemma (`frag_store` asks `Kinds::fits` of every row variable's kinds)
+was measured by counting each `Store::set_row_kinds` on `core_corpus`: 24,530 writes, all of which
+fit (22,227 empty sets, 2,072 `Numeric`, 148 `Eq`, 83 `Eq` with `Numeric`; none with
+`Appendable`, `Ordered` or `Literal`). The equivalence corpus writes 15, all empty.
+
+Verus: 917 verified, 0 errors.
 
 #### Open for V4
 

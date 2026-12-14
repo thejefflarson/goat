@@ -12930,15 +12930,15 @@ fn float_field<O: Outside>(s: &mut Store, out: &mut O, k: Kinds, x: TypeVar, f: 
         Head::Shared(rc) => rc,
         Head::Itself => f,
         Head::Lost => {
-            return ;
+            return;
         },
     };
     proof {
         assert(res(&s0, typ_of(*f)) == Some(typ_of(*hr)));
         assert(typ_below(typ_of(*hr), s0.limit()));
     }
-    if let Ty::Var(w) = hr {
-        if *w != x && !s.is_receiver(w) && k.meet_at_float(s.kinds_of(w)) {
+    match hr {
+        Ty::Var(w) if *w != x && !s.is_receiver(w) && k.meet_at_float(s.kinds_of(w)) => {
             let w = *w;
             proof {
                 assert(typ_of(*hr) == Typ::Var(w));
@@ -12988,7 +12988,8 @@ fn float_field<O: Outside>(s: &mut Store, out: &mut O, k: Kinds, x: TypeVar, f: 
                     lemma_carries_bind(&s0, &s1, fs, sg, s0.limit(), w, Typ::Float);
                 }
             }
-        }
+        },
+        _ => {},
     }
 }
 
@@ -13057,14 +13058,14 @@ fn float_fields<O: Outside>(s: &mut Store, out: &mut O, k: Kinds, x: TypeVar, ro
         }
     }
     if spine == 0 {
-        return ;
+        return;
     }
     let hd = row_head(s, row);
     let r: &Row = match &hd {
         RHead::Shared(rc) => rc,
         RHead::Itself => row,
         RHead::Lost => {
-            return ;
+            return;
         },
     };
     proof {
