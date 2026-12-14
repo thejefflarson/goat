@@ -1703,3 +1703,19 @@ binds `y := Int`, and `y` stands live in `c`. The unifier is right and the premi
   before; a proof of `StatementA` owes `MeetsAgree` at each call, as it owes `RowsAgree`. Verus
   states it as `meets_agree` in `mg_pre` (`unify/src/plain.rs`); see `proofs/verus/README.md`,
   "As built, V3c, entries that meet through a variable agree".
+
+### Amendment 2026-12-14, third part: a re-choice re-reads bound variables
+
+Decided by the owner (#1021). With the two parts above, Verus's step 2 is still false once the
+store before the call binds an old variable to a type that mentions a re-chosen atom: on the
+first part's inputs, a store with `x := y` and the witness `x = y = Int`. The unifier binds
+`y := Bool`, so the final store reads `x` as `Bool`, while the re-choice could change only atoms
+that stand in the inputs' readings and so kept `x` at `Int`, the image `agree` then demanded.
+
+- **The statement.** In Verus, the re-choice may also move a variable bound in the store before
+  the call, when the reading of its binding mentions an atom the re-choice may change, and it
+  then reads the variable as that reading under the re-choice (`re_bound`, `re_at_s`,
+  `re_choice` in `unify/src/plain.rs`): bound copies follow their binding.
+- **What changes.** No checker verdict, and no Rocq statement: `UnifierMostGeneral` has no prior
+  store, so its re-choice never meets a bound variable. See `proofs/verus/README.md`, "As built,
+  V3c, a re-choice re-reads bound copies".

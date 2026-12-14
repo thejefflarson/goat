@@ -1837,6 +1837,54 @@ is among the 40 largest (all below 296,244). Measured on CI as above, against th
 | `lemma_fin_rw` | 3,294,122 | 2,977,173 |
 | `bind_record` | 1,802,066 | 2,008,068 |
 
+#### As built, V3c, a re-choice re-reads bound copies
+
+The counterexample (#1021). Step 2 (`mg_step` under `mg_pre`) was false for inputs with an entry
+of uncertain presence once the store binds an old variable to a type that mentions a re-chosen
+atom. Take the inputs of the first counterexample, `T1 = {a: v, b: v}` and
+`T2 = {a: {l^r: y}, b: {l^q: Bool}}`, a store `s0` that binds an old variable `x` to `y`, and
+`sg = {v ↦ {}, r, q ↦ Bool, y, x ↦ Int}`. `sg` respects `s0` and unifies the inputs,
+`rows_agree` passes, and `meets_agree` passes at the re-choice that reads `y` as `Bool`
+(`example_meets_agree_dead_field_var`, which enumerates every pair the inputs meet through
+`lemma_meets_in`). The unifier binds `y := Bool`. `x` stands in neither input's reading, so the
+old re-choice (`re_at`) kept `sg`'s image of it, `Int`; `agree`, which covers every old variable
+below the limit, bound ones included, then fixed `sg2(x) = Int`, while `respects` of the final
+store reads `x` as `y` and `y` as `Bool`.
+
+The decision (owner, 2026-12-14): the re-choice re-reads bound variables. It is Verus-side only:
+Coq's `UnifierMostGeneral` has no prior store, so its re-choice never meets a bound variable, and
+no checker verdict changes.
+
+| | before | now |
+| --- | --- | --- |
+| an atom the re-choice may change | `re_at`'s disjunct: stands in a reading, dead-only in both | `re_free(sg, p, a, b)`, the same disjunct named |
+| a bound copy | kept at `sg`'s image | `re_bound(s, sg, sg1, a, b, p)`: `p` is bound in `s` (as a type or a row variable), the reading of its binding (`full(s, Var(p))`) has an atom `re_free` on the inputs, `sg1` reads `p` as that reading under `sg1`, and keeps `sg`'s image of `p` in the other sort |
+| the re-choice of a call | `re_at` of the two `full`s | `re_at_s(s, sg, sg1, a, b)`: the sorts of `sg`, and at every atom `same_at`, `re_free` or `re_bound` |
+
+`re_choice` is `re_at_s` of the two `full`s with `kall` of their images, as before. `re_at` stays,
+unchanged, for `meets_agree` (whose readings have no bound variable) and for the composition
+lemmas `lemma_re_keeps_parts_dead` and `lemma_re_keeps_seq`.
+
+Two points of the definition go past the decision's wording:
+
+- A bound copy may move only when its binding's reading has a re-choosable atom. Without that,
+  a re-choice on inputs in the class `xf_t` could still move a bound copy to a type only `kall`
+  to `sg`'s image, and `lemma_re_choice_xf`, which reads such a re-choice as `sg` itself for the
+  function, variant and record arms, would fail.
+- The moved image is the reading under `sg1`, compared with `==`, not up to `kall`: `agree` is
+  `==`, so this is the image any `sg2` must give the copy. An unmoved bound copy whose binding's
+  reading has no `re_free` atom reads, under `sg1`, as its binding up to `kall` already, since `sg` respects the
+  store.
+
+Pinned. `example_rechoice_reaches_bound_copy` takes the store's readings as premises and shows
+that `sx`, `sg` with `y` and `x` read as `Bool`, is a re-choice of `sg` on the inputs (`re_bound`
+at `x`, through `y`) and meets the binding clauses of `respects` of the final store at `x` and
+`y`, the two clauses no re-choice met before.
+
+Every arm re-verifies with the new `re_choice`: each closes with `sg` itself
+(`lemma_re_choice_empty`) or reads a sub-call's re-choice as `sg` through `lemma_re_choice_xf`,
+which now also rules out `re_bound` in the class `xf_t`, since there no atom is `re_free`.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
@@ -2575,7 +2623,7 @@ reads both sides.
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
 | success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; an escape is refuted (`r.refuted` on a non-plain run, V4d) or outside `in_fragment` | V4, item 4 |
 | (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
-| conclusion 1, the re-choice `Sg'` at atoms dead-only in both inputs (amendment 2026-12-14), with `teqD` images | `ReChoice`, `occT`, `deadT`, `deadOnly` | `re_at`, `same_at`, `occ_t`, `occ_args`, `occ_rw`, `dead_t`, `dead_rw`, `dead_only`, `re_choice` (of the two `full`s), in `mg_step` as `exists sg1`: at every atom `sg1` gives `sg`'s type and row images, or the atom stands in `full(s, a)` or `full(s, b)` and every occurrence, as a type or a row variable, is inside a field `sg` reads absent; and `kall` of the images under `sg1` and `sg`. Same atoms as Coq, except that `occ_t` and `dead_t` also walk a method flag (the calculus has none) and neither enters a recursive type (outside the fragment). Every arm closes with `sg1 = sg`. `lemma_dead_frame`, `lemma_re_keeps_parts_dead` and `lemma_re_keeps_seq` give the frame and the composition of re-choices for any images (see "As built, V3c, the re-choice widened to dead-only atoms") | V3c |
+| conclusion 1, the re-choice `Sg'` at atoms dead-only in both inputs (amendment 2026-12-14), with `teqD` images | `ReChoice`, `occT`, `deadT`, `deadOnly` | `re_at`, `same_at`, `occ_t`, `occ_args`, `occ_rw`, `dead_t`, `dead_rw`, `dead_only`, `re_free`, `re_bound`, `re_at_s`, `re_choice` (of the two `full`s), in `mg_step` as `exists sg1`: at every atom `sg1` gives `sg`'s type and row images, or the atom stands in `full(s, a)` or `full(s, b)` and every occurrence, as a type or a row variable, is inside a field `sg` reads absent, or (Verus only, amendment 2026-12-14, third part) the atom is bound in the store and `sg1` reads it as its binding's reading, which has such an atom; and `kall` of the images under `sg1` and `sg`. Same atoms as Coq, except that `occ_t` and `dead_t` also walk a method flag (the calculus has none) and neither enters a recursive type (outside the fragment). Every arm closes with `sg1 = sg`. `lemma_dead_frame`, `lemma_re_keeps_parts_dead` and `lemma_re_keeps_seq` give the frame and the composition of re-choices for any images (see "As built, V3c, the re-choice widened to dead-only atoms") | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
 | conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` (of `Sg'`) | `agree(sg1, sg2, ..)` and `respects(sg2, s)` in `mg_step`, `lemma_factors`, per variable; `lemma_apply_full` (a respecting `sg` makes `t` and `full(s, t)` equal up to `req`, under `ps_a` and `flags_leaf` of the reading) and `lemma_carries_bind` (step 2's bind case) | V3 (the arms that hold entries of uncertain presence) |
 | conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT`, `af` and the lacks, of the old variables `s` leaves free), used by `lemma_prem_carry` to move premises 2 to 4 to the next sub-call, and composed by `lemma_carries_trans`; not yet a conclusion of `unify_plain`. `flags_leaf` of what an old variable reads as is not carried by a call without the flag discipline (`example_flag_bound_off_leaf`); `carries` carries the discipline (`fd_carries`), which gives it (`lemma_fd_carries_flags_leaf`) | V3c |
