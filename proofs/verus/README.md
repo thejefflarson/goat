@@ -1728,6 +1728,17 @@ The dead-only lemmas, restated for any images:
 `y` read `Bool` is a re-choice and keeps both inputs (through `lemma_dead_frame`). Coq's
 `rechoice_dead_field_var` checks the `ReChoice` half.
 
+No function this section edits is among the 40 largest. Measured on CI as above, against `main`
+at `8b3960c0`, the largest moves are in functions it does not edit:
+
+| function | `main` | re-choice widened |
+| --- | --- | --- |
+| `surface` | 6,318,324 | 12,396,601 |
+| `unify_entries` | 11,097,918 | 5,686,321 |
+| `unify_mirror` | 5,228,593 | 6,011,889 |
+| `lemma_fin_rw` | 2,342,431 | 3,294,122 |
+| `bind_record` | 2,211,643 | 1,802,066 |
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
