@@ -2076,8 +2076,8 @@ pub enum Gap {
     Mirror,
     /// An arm not yet moved into the plain fragment or refuted at its site.
     Open,
-    /// A part of the run met a store or a pair outside the fragment, which the lemma assumes
-    /// does not happen when the first store and pair are inside it.
+    /// A part of the run met a store or a pair outside the fragment. No run that starts inside
+    /// the fragment has it: every plain step keeps `frag_store`.
     Left,
 }
 
@@ -15524,12 +15524,14 @@ fn unify_row_arm<O: Outside>(
 
 /// Statement A on its fragment (premise 6 of `UnifierMostGeneral`): when a substitution that
 /// respects the store unifies the pair, the pair and the store are in the fragment, and the run
-/// gave up for none of the reasons `Gap` names, the run is plain.
+/// hit none of the limits and gaps below, the run is plain. `Gap::Left` is not a hypothesis:
+/// every plain step keeps the fragment, so a run that starts inside it never leaves it.
 pub open spec fn plain_on_fragment(s0: &Store, a: Typ, b: Typ, r: Run) -> bool {
     forall|sg: Subst|
         #![trigger respects(sg, s0)]
-        respects(sg, s0) && unifies(sg, a, b) && in_fragment(s0, a, b) && r.gap@ == Gap::None
-            ==> r.plain
+        respects(sg, s0) && unifies(sg, a, b) && in_fragment(s0, a, b) && r.gap@ != Gap::Limit
+            && r.gap@ != Gap::Cycle && r.gap@ != Gap::Ordered && r.gap@ != Gap::Maybe && r.gap@
+            != Gap::Mirror && r.gap@ != Gap::Open ==> r.plain
 }
 
 #[verifier::rlimit(1000)]
