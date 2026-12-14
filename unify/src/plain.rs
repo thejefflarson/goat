@@ -8462,6 +8462,12 @@ fn settle_absent<O: Outside>(
 {
     let ghost s0 = *s;
     proof {
+        if in_fragment(&s0, Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) {
+            lemma_rres_no_rec(&s0, rw_of(*ra));
+            lemma_rres_no_rec(&s0, rw_of(*rb));
+        }
+    }
+    proof {
         lemma_good_refl(&s0);
         lemma_extends_refl(&s0);
         reveal_with_fuel(rw_below, 2);
@@ -8657,6 +8663,12 @@ fn unify_entries<O: Outside>(
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
+    proof {
+        if in_fragment(&s0, Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) {
+            lemma_rres_no_rec(&s0, rw_of(*ra));
+            lemma_rres_no_rec(&s0, rw_of(*rb));
+        }
+    }
     let ghost (xa, xb) = (Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb)));
     proof {
         lemma_good_refl(&s0);
@@ -8916,6 +8928,12 @@ fn unify_swap_maybe<O: Outside>(
 {
     let ghost s0 = *s;
     proof {
+        if in_fragment(&s0, Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) {
+            lemma_rres_no_rec(&s0, rw_of(*ra));
+            lemma_rres_no_rec(&s0, rw_of(*rb));
+        }
+    }
+    proof {
         lemma_good_refl(&s0);
         lemma_extends_refl(&s0);
     }
@@ -9107,6 +9125,12 @@ fn unify_mirror<O: Outside>(
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
+    proof {
+        if in_fragment(&s0, Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) {
+            lemma_rres_no_rec(&s0, rw_of(*ra));
+            lemma_rres_no_rec(&s0, rw_of(*rb));
+        }
+    }
     let ghost (xa, xb) = (Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb)));
     let ghost admitted = fin(&s0) && ent_xf(&s0, rw_of(*a_ref)) && xf_t(full(&s0, xb));
     proof {
@@ -9452,6 +9476,12 @@ fn unify_absent<O: Outside>(
     decreases fuel, 1nat, spine, 0nat,
 {
     let ghost s0 = *s;
+    proof {
+        if in_fragment(&s0, Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))) {
+            lemma_rres_no_rec(&s0, rw_of(*ra));
+            lemma_rres_no_rec(&s0, rw_of(*rb));
+        }
+    }
     let ghost (xa, xb) = (Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb)));
     proof {
         lemma_good_refl(&s0);
