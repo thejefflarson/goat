@@ -360,6 +360,18 @@ fn a_scalar_stays_a_number_after_a_mismatch() {
 }
 
 #[test]
+fn a_literal_field_of_a_record_asked_for_quot_is_bound_to_float() {
+    let mut u = unifier();
+    assert!(u.constrain(&Ty::Var(5), Kinds::of(Kind::Literal)).is_ok());
+    let record = Ty::Record(extend("x", Ty::Var(5), extend("y", Ty::Var(6), Row::Empty)));
+    assert!(u.constrain(&record, Kinds::of(Kind::Quot)).is_ok());
+    assert_eq!(u.resolve(&Ty::Var(5)), Ty::Float);
+    assert!(u.kinds.get(&5).is_none());
+    assert!(u.kinds.get(&6).is_some_and(|k| k.is_quot()));
+    assert_eq!(u.bound, [5]);
+}
+
+#[test]
 fn a_record_that_may_not_have_a_function_field_forces_an_open_entry_absent() {
     let mut u = unifier();
     u.sort_site = Some((SPAN, Some("==")));
@@ -1886,6 +1898,34 @@ mod plain_fragment {
     }
 
     #[test]
+    fn a_literal_field_meets_a_quot_record_at_float() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Quot));
+        s.set_kinds(2, number_kinds(true, false));
+        let record = Ty::Record(extend("x", Ty::Var(2), extend("y", Ty::Float, Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &record, 8);
+        assert!(run.plain && run.clean && !run.unclaimed && !run.refuted);
+        assert_eq!(p.escapes, 0);
+        assert_eq!(read(&s, &Ty::Var(2)), Ty::Float);
+        assert_eq!((s.kinds_of(&1), s.kinds_of(&2)), (None, None));
+        assert_eq!(p.bound, [2, 1]);
+    }
+
+    #[test]
+    fn a_literal_field_beside_one_quot_refuses_is_left_alone() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Quot));
+        s.set_kinds(2, number_kinds(true, false));
+        let record = Ty::Record(extend("x", Ty::Var(2), extend("y", Ty::Str, Row::Empty)));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &record, 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+        assert_eq!(read(&s, &Ty::Var(2)), Ty::Var(2));
+        assert_eq!(s.kinds_of(&2), Some(number_kinds(true, false)));
+        assert!(p.bound.is_empty());
+    }
+
+    #[test]
     fn a_literal_variable_meets_a_quot_variable_with_appendable_in_the_rest() {
         let (mut s, mut p) = (store(), Probe::default());
         s.set_kinds(1, Kinds::of(Kind::Literal));
@@ -1926,6 +1966,13 @@ mod plain_fragment {
             Ty::Record(extend("x", Ty::Str, Row::Empty)),
             Ty::Record(extend("x", Ty::Var(3), Row::Var(7))),
             Ty::Record(extend("x", Ty::Var(2), Row::Empty)),
+            Ty::Record(extend(
+                "x",
+                Ty::Var(2),
+                extend("y", Ty::Var(3), Row::Var(7)),
+            )),
+            Ty::Record(extend("x", Ty::Var(3), extend("y", Ty::Var(2), Row::Empty))),
+            Ty::Record(extend("x", Ty::Var(2), extend("y", Ty::Str, Row::Empty))),
             Ty::Record(extend("x", Ty::Foreign("Canvas".into()), Row::Empty)),
             Ty::Foreign("Canvas".into()),
             Ty::Variant(extend("a", Ty::Var(3), Row::Empty)),
