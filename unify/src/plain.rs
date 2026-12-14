@@ -2076,6 +2076,30 @@ pub enum Gap {
     Mirror,
     /// An arm not yet moved into the plain fragment or refuted at its site.
     Open,
+    /// A part of the run met a store or a pair outside the fragment, which the lemma assumes
+    /// does not happen when the first store and pair are inside it.
+    Left,
+}
+
+/// A run that is not plain was refuted, or gave up for a reason in its `gap`.
+pub open spec fn excused(r: Run) -> bool {
+    r.plain || (r.refuted && !r.unclaimed) || r.gap@ != Gap::None
+}
+
+/// The gap of a run whose first part that is not plain is `c`, when `lost` says an earlier part
+/// was unclaimed: a refutation of `c` then claims nothing for the whole.
+pub open spec fn gap_after(lost: bool, c: Run) -> Gap {
+    if c.plain {
+        Gap::None
+    } else if c.gap@ != Gap::None {
+        c.gap@
+    } else if !(c.refuted && !c.unclaimed) {
+        Gap::Left
+    } else if lost {
+        Gap::Maybe
+    } else {
+        Gap::None
+    }
 }
 
 /// What [`Outside::assume`] did with a pair of recursive types.
@@ -7131,6 +7155,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
         r.plain && r.clean ==> flag_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
+        !r.plain ==> r.gap@ != Gap::None,
 {
     let ghost s0 = *s;
     proof {
@@ -7140,7 +7165,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
     let ha = head(s, a);
     let hb = head(s, b);
     if matches!(ha, Head::Lost) || matches!(hb, Head::Lost) {
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Limit) };
     }
     let a_ref: &Ty = match &ha {
         Head::Shared(rc) => rc,
@@ -7185,7 +7210,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         };
         let ghost var_first = a_ref is Var;
         if !is_leaf(other) {
-            return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Open) };
         }
         proof {
             let tx = if var_first { ta } else { tb };
@@ -7195,8 +7220,11 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
             lemma_res_stuck(&s0, tx, Typ::Var(x));
         }
         let mut work = OCCURS_WORK;
-        if occurs_plain(s, x, false, other, OCCURS_DEPTH, &mut work) || !s.is_unkinded(&x) {
-            return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        if occurs_plain(s, x, false, other, OCCURS_DEPTH, &mut work) {
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Cycle) };
+        }
+        if !s.is_unkinded(&x) {
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Open) };
         }
         proof {
             assert(occ_free(&s0, Tgt::Ty(x), typ_of(*other)));
@@ -7283,7 +7311,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         },
         _ => {
             if !is_leaf(a_ref) || !is_leaf(b_ref) {
-                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Open) };
             }
             out.method_flag(s, label);
             proof {
@@ -8381,6 +8409,7 @@ fn settle_absent<O: Outside>(
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
         r.plain && r.clean && fin(&*old(s)) && settle_ok(&*old(s), rw_of(*a_ref), rw_of(*b_ref))
             ==> mg_res_ag(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
+        excused(r),
     decreases fuel, 1nat, spine, 0nat,
 {
     let ghost s0 = *s;
@@ -8408,11 +8437,11 @@ fn settle_absent<O: Outside>(
         fb,
     ) || !row_lacks(s, na, la, ROW_SPINE) || !row_lacks(s, nb, lb, ROW_SPINE) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     if !unify_pres(s, out, &pa, &pb) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     let ghost sp = *s;
     proof {
@@ -8428,7 +8457,7 @@ fn settle_absent<O: Outside>(
     }
     if !absent_pres(s, out, &pa) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     let ghost sq = *s;
     proof {
@@ -8510,7 +8539,7 @@ fn settle_absent<O: Outside>(
             }
         }
     }
-    Run { clean: d.clean, plain: d.plain, refuted: d.refuted, unclaimed: true, gap: Ghost(Gap::None) }
+    Run { clean: d.clean, plain: d.plain, refuted: d.refuted, unclaimed: true, gap: Ghost(gap_after(true, d)) }
 }
 
 /// Unifies two entries with one label, at least one of which has uncertain presence, as
@@ -8574,6 +8603,7 @@ fn unify_entries<O: Outside>(
         ),
         r.plain && r.clean && fin(&*old(s)) && (mm_ok(&*old(s), rw_of(*a_ref), rw_of(*b_ref))
             || settle_ok(&*old(s), rw_of(*a_ref), rw_of(*b_ref))) ==> mg_res_ag(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
+        excused(r),
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
@@ -8586,7 +8616,7 @@ fn unify_entries<O: Outside>(
     let (lb, pb, fb, mb, nb) = entry_parts(b_ref);
     if !same_label(la, lb) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     let a_maybe = matches!(a_ref, Row::Maybe { .. });
     let b_maybe = matches!(b_ref, Row::Maybe { .. });
@@ -8628,7 +8658,7 @@ fn unify_entries<O: Outside>(
     }
     if !unify_pres(s, out, &pa, &pb) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     let ghost sp = *s;
     proof {
@@ -8656,7 +8686,7 @@ fn unify_entries<O: Outside>(
             lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
         }
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(e.gap@) };
     }
     let ghost s1 = *s;
     proof {
@@ -8779,7 +8809,7 @@ fn unify_entries<O: Outside>(
         plain: c.plain && d.plain,
         refuted: e.refuted || c.refuted || d.refuted,
         unclaimed: true,
-        gap: Ghost(Gap::None),
+        gap: Ghost(if !c.plain { gap_after(true, c) } else { gap_after(true, d) }),
     }
 }
 
@@ -8829,6 +8859,7 @@ fn unify_swap_maybe<O: Outside>(
         (r.plain || r.refuted) ==> r.unclaimed,
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
+        excused(r),
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
@@ -8845,7 +8876,7 @@ fn unify_swap_maybe<O: Outside>(
     let (fb, mb, b_rest): (Ty, Ty, Row) = match surface(s, out, l1, b_ref, ROW_SPINE, true, true) {
         None => {
             out.escape_row(s, ra, rb, variant);
-            return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
         },
         Some(found) => found,
     };
@@ -8864,7 +8895,7 @@ fn unify_swap_maybe<O: Outside>(
             lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
         }
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(e.gap@) };
     }
     let ghost s1 = *s;
     proof {
@@ -8962,7 +8993,7 @@ fn unify_swap_maybe<O: Outside>(
         plain: c.plain && d.plain,
         refuted: e.refuted || c.refuted || d.refuted,
         unclaimed: true,
-        gap: Ghost(Gap::None),
+        gap: Ghost(if !c.plain { gap_after(true, c) } else { gap_after(true, d) }),
     }
 }
 
@@ -9018,6 +9049,7 @@ fn unify_mirror<O: Outside>(
         r.plain && r.clean && fin(&*old(s)) && ent_xf(&*old(s), rw_of(*a_ref)) && xf_t(
             full(&*old(s), Typ::Record(rw_of(*rb))),
         ) ==> mg_res(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
+        excused(r),
     decreases fuel, 1nat, spine, 1nat,
 {
     let ghost s0 = *s;
@@ -9040,9 +9072,13 @@ fn unify_mirror<O: Outside>(
     let ghost ea = out.assumed();
     match surface(s, out, l1, b_ref, ROW_SPINE, true, false) {
         None => {
-            if !row_lacks(s, b_ref, l1, ROW_SPINE) || !absent_pres(s, out, &pa) {
+            if !row_lacks(s, b_ref, l1, ROW_SPINE) {
                 out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Mirror) };
+            }
+            if !absent_pres(s, out, &pa) {
+                out.escape_row(s, ra, rb, variant);
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
             }
             let ghost sp = *s;
             proof {
@@ -9107,7 +9143,7 @@ fn unify_mirror<O: Outside>(
                     }
                 }
             }
-            Run { clean: d.clean, plain: d.plain, refuted: d.refuted, unclaimed: true, gap: Ghost(Gap::None) }
+            Run { clean: d.clean, plain: d.plain, refuted: d.refuted, unclaimed: true, gap: Ghost(gap_after(true, d)) }
         },
         Some((fb, mb, b_rest)) => {
             let ghost ss = *s;
@@ -9138,7 +9174,7 @@ fn unify_mirror<O: Outside>(
             }
             if !unify_pres(s, out, &pa, &Ty::Unit) {
                 out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
             }
             let ghost sp = *s;
             proof {
@@ -9158,7 +9194,7 @@ fn unify_mirror<O: Outside>(
                     lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
                 }
                 out.escape_row(s, ra, rb, variant);
-                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+                return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(e.gap@) };
             }
             let ghost s1 = *s;
             proof {
@@ -9277,7 +9313,7 @@ fn unify_mirror<O: Outside>(
                 plain: c.plain && d.plain,
                 refuted: e.refuted || c.refuted || d.refuted,
                 unclaimed: true,
-                gap: Ghost(Gap::None),
+                gap: Ghost(if !c.plain { gap_after(true, c) } else { gap_after(true, d) }),
             }
         },
     }
@@ -9356,6 +9392,7 @@ fn unify_absent<O: Outside>(
                 ),
             ),
         ) ==> mg_res(&*old(s), &*final(s), Typ::Record(rw_of(*ra)), Typ::Record(rw_of(*rb))),
+        excused(r),
     decreases fuel, 1nat, spine, 0nat,
 {
     let ghost s0 = *s;
@@ -9381,7 +9418,7 @@ fn unify_absent<O: Outside>(
     }
     if !absent_pres(s, out, &pres) {
         out.escape_row(s, ra, rb, variant);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     let ghost sp = *s;
     let ghost ea = out.assumed();
@@ -9475,7 +9512,7 @@ fn unify_absent<O: Outside>(
             }
         }
     }
-    Run { clean: d.clean, plain: d.plain, refuted: d.refuted, unclaimed: true, gap: Ghost(Gap::None) }
+    Run { clean: d.clean, plain: d.plain, refuted: d.refuted, unclaimed: true, gap: Ghost(gap_after(true, d)) }
 }
 
 /// Unifies two rows as `Unifier::unify_row` does, entry by entry and field against field: a
