@@ -1673,3 +1673,33 @@ re-choice of presences reaches.
   before. Verus states the same re-choice (`re_at`, `re_choice`, `mg_step` in
   `unify/src/plain.rs`); see `proofs/verus/README.md`, "As built, V3c, the re-choice widened to
   dead-only atoms".
+
+### Amendment 2026-12-14, second part: entries that meet through a variable agree
+
+Decided by the owner (#1021): "an optional field keeps one type whether or not it's present."
+With the dead-only re-choice, step 2 is still false: against `{a: v, b: v, c: y}`, the input
+`{a: {l^r: y}, b: {l^q: Int}, c: w}` has the witness `v = {}`, `r = q = Bool`, `y = w = Bool`,
+which meets `RowsAgree` because the two `l` entries meet only once `v` is bound. The unifier
+binds `y := Int`, and `y` stands live in `c`. The unifier is right and the premise is too weak.
+
+- **The statement.** `UnifierMostGeneral` gains `MeetsAgree D Sg T1 T2` beside `RowsAgree`
+  (`GoatUnifySpec.v`). `Meets D T1 T2` is the least relation on types that holds of `(T1, T2)`
+  and is closed under symmetry, the parts of two arrows, the k-th fields of one label in two
+  rows, a row variable against the other row less the first row's entries and less the labels
+  the variable lacks in `D` (only when the other row takes every entry of the first, `covered`),
+  and meeting through a junction: a variable, or a record whose row is a variable. `MeetsAgree`
+  asks that some `Sg'` with `ReChoice Sg Sg' T1 T2` make `AgT` hold of every pair that meets.
+- **Why this form.** It is stated over the inputs, `D` and `Sg`, never over W's run, so the
+  premise is not circular. Each refinement past "entries facing one variable" removes an
+  exclusion of a witness of an input W accepts, found by `differential/rowfuzz -meetscount`:
+  ground types are not junctions (W keeps no state for them), `covered` and `rkeep` follow what
+  W does with a row variable's rest, and the re-choice keeps witnesses that differ from an
+  agreeing one only in dead fields (so the first part's counterexample stays in the class).
+- **Evidence it is not vacuous.** Of 398,649 class witnesses of 63,855 random inputs W accepts
+  (14 seeds of 20,000), 398,648 meet it; the one exception is a dead pair whose fields' heads
+  clash, which `RowsAgree` already excludes when the pair is syntactic. Random classification
+  under the stronger class gives the same verdicts as before and no `INCOMPLETE`.
+- **What changes.** No checker verdict. `StatementA` and its corollaries take the hypothesis as
+  before; a proof of `StatementA` owes `MeetsAgree` at each call, as it owes `RowsAgree`. Verus
+  states it as `meets_agree` in `mg_pre` (`unify/src/plain.rs`); see `proofs/verus/README.md`,
+  "As built, V3c, entries that meet through a variable agree".

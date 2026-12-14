@@ -24,6 +24,9 @@ step() { printf -- '--- rowfuzz: %s\n' "$1"; }
 step "pinned examples on W"
 "$work/cur/fuzz" -pinned -only cc,cd,ce-type,ce-row,fl,fpo,np1,fe1
 "$work/cur/fuzz" -pinned -only ic1,sp1 -expect excluded_hco_fsw
+# RowsAgree admits lc1's witness and W refuses it; MeetsAgree excludes the witness.
+"$work/cur/fuzz" -pinned -only lc1 -agree -expect INCOMPLETE
+"$work/cur/fuzz" -pinned -only lc1 -agree -meets -expect excluded_hco_fsw
 
 step "mutant self-test"
 "$work/m_cc/fuzz" -pinned -only cc -expect INCOMPLETE
@@ -40,3 +43,6 @@ step "random inputs, one presence variable shared by every entry that has one"
 for seed in 11 12 13 14 15 16 17; do
   "$work/cur/fuzz" -seed "$seed" -n 20000 -agree -sharedpres -q
 done
+
+step "random inputs, the class's witnesses that meet MeetsAgree"
+"$work/cur/fuzz" -seed 1 -n 20000 -agree -meetscount

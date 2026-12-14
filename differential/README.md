@@ -60,7 +60,12 @@ exists (plan stage 7.8cf). `instr.py` writes an instrumented copy of the extract
   (`-agree`: `hco` without its scalar-clash disjunct), give no `UNSOUND`,
   `INCOMPLETE` or `NONPRINCIPAL`;
 - seven more seeds with `-sharedpres` (one presence variable for every entry that has a
-  variable, so the entries of a call share it), the same.
+  variable, so the entries of a call share it), the same;
+- `lc1`, two dead entries that meet only through a shared variable, is `INCOMPLETE` under
+  `-agree` and excluded under `-agree -meets` (`MeetsAgree`, the class since ADR 0044's
+  2026-12-14 amendment, second part);
+- `-meetscount` reports, for one seed, how many of the class's witnesses also meet
+  `MeetsAgree` (the premise's non-vacuity check; it does not fail the run).
 
 A clean run is evidence only up to the oracle's universe: closed rows with at
 most one entry per label, fields `Int`, `Bool` or `{}`, and no arrows or groups.
