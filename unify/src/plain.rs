@@ -12644,6 +12644,81 @@ pub open spec fn in_fragment(s: &Store, a: Typ, b: Typ) -> bool {
     frag_store(s) && no_rec(a) && no_rec(b)
 }
 
+proof fn lemma_res_k_no_rec(s: &Store, t: Typ, k: nat)
+    requires
+        frag_store(s),
+        no_rec(t),
+    ensures
+        no_rec(res_k(s, t, k)),
+    decreases k,
+{
+    if k > 0 {
+        if let Typ::Var(v) = t {
+            if let Some(u) = bound(s, v) {
+                lemma_res_k_no_rec(s, u, (k - 1) as nat);
+            }
+        }
+    }
+}
+
+/// In a store of the fragment, a type with no recursive type resolves to one with none.
+proof fn lemma_res_no_rec(s: &Store, t: Typ)
+    requires
+        frag_store(s),
+        no_rec(t),
+        res(s, t) is Some,
+    ensures
+        no_rec(res(s, t)->Some_0),
+{
+    lemma_res_k_no_rec(s, t, choose|k: nat| settles(s, t, k));
+}
+
+proof fn lemma_rres_k_no_rec(s: &Store, r: Rw, k: nat)
+    requires
+        frag_store(s),
+        no_rec_rw(r),
+    ensures
+        no_rec_rw(rres_k(s, r, k)),
+    decreases k,
+{
+    if k > 0 {
+        if let Rw::Var(v) = r {
+            if let Some(u) = rbound(s, v) {
+                lemma_rres_k_no_rec(s, u, (k - 1) as nat);
+            }
+        }
+    }
+}
+
+proof fn lemma_rres_no_rec(s: &Store, r: Rw)
+    requires
+        frag_store(s),
+        no_rec_rw(r),
+        rres(s, r) is Some,
+    ensures
+        no_rec_rw(rres(s, r)->Some_0),
+{
+    lemma_rres_k_no_rec(s, r, choose|k: nat| rsettles(s, r, k));
+}
+
+/// The kinds of `v`, if it has any, are inside the fragment.
+pub open spec fn frag_kinds(s: &Store, v: u32) -> bool {
+    s.kinds.reading_at(v, u32::MAX) is Some ==> s.kinds.reading_at(v, u32::MAX)->Some_0.fragment()
+}
+
+/// `Ordered` refuses `t` where its reading as `Any` lets it through (D5): a string, a boolean or
+/// unit, a foreign type or a variant, or a record, which `Literal` with `Quot` refuses as well.
+pub open spec fn ordered_refuses_ty(k: Kinds, t: Typ) -> bool {
+    match t {
+        Typ::Str => k.ordered_refuses(Leaf::Str),
+        Typ::Bool => k.ordered_refuses(Leaf::Bool),
+        Typ::Unit => k.ordered_refuses(Leaf::Unit),
+        Typ::Foreign(_) | Typ::Variant(_) => k.ordered_refuses_eq_types(),
+        Typ::Record(_) => k.record_unseen_by_sort(),
+        _ => false,
+    }
+}
+
 /// The sort rules out the head of `t`: a constructor with no parts or a foreign type that does not
 /// satisfy it, a function under any sort but `Any`, a record under `Literal`, or a variant under a
 /// sort that asks more than `Eq`.
@@ -12845,6 +12920,7 @@ fn refuse_scalar<O: Outside>(
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
         !r.clean,
+        excused(r),
 {
     let ghost s0 = *s;
     proof {
@@ -13352,6 +13428,7 @@ fn bind_record<O: Outside>(
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
         r.plain && r.clean ==> mg_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
+        k.fragment() ==> excused(r),
 {
     if variant || !k.fits_record() || !k.has_quot_sort() || check_row(
         s,
@@ -13390,7 +13467,7 @@ fn bind_record<O: Outside>(
     let mut work = OCCURS_WORK;
     if occurs_plain(s, x, false, t, OCCURS_DEPTH, &mut work) {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Cycle) };
     }
     proof {
         assert(occ_free(&s1, Tgt::Ty(x), typ_of(*t)));
@@ -13617,6 +13694,7 @@ fn bind_fields<O: Outside>(
                 sg,
                 &*final(s),
             ),
+        k.fragment() ==> excused(r),
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -13659,7 +13737,12 @@ fn bind_fields<O: Outside>(
             }
         }
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: blocked, unclaimed: false, gap: Ghost(Gap::None) };
+        let ghost gap = if blocked || !k.fragment() {
+            Gap::None
+        } else {
+            Gap::Ordered
+        };
+        return Run { clean: false, plain: false, refuted: blocked, unclaimed: false, gap: Ghost(gap) };
     }
     if !check_row(s, k, x, row, OCCURS_DEPTH, false) {
         let held = row_blocks(s, k, row, OCCURS_DEPTH);
@@ -13689,7 +13772,12 @@ fn bind_fields<O: Outside>(
             }
         }
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: held, unclaimed: false, gap: Ghost(Gap::None) };
+        let ghost gap = if held {
+            Gap::None
+        } else {
+            Gap::Open
+        };
+        return Run { clean: false, plain: false, refuted: held, unclaimed: false, gap: Ghost(gap) };
     }
     if !push_row(
         s,
@@ -13705,7 +13793,7 @@ fn bind_fields<O: Outside>(
             }
         }
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Open) };
     }
     let ghost s_p = *s;
     let _kx = s.kinds_of(&x);
@@ -13893,6 +13981,7 @@ fn unify_funcs<O: Outside>(
             typ_of(*a),
             typ_of(*b),
         ),
+        excused(done),
     decreases fuel, 1nat,
 {
     let ghost s0 = *s;
@@ -13949,6 +14038,7 @@ fn unify_funcs<O: Outside>(
             run.plain ==> good(&s0, s),
             fin(&s0) && run.plain ==> fin(s),
             s0.wf(),
+            excused(run),
             run.plain && run.clean && xf_in(&s0, tp, tq) ==> mg_mid(&s0, s, tp, tq) && xf_keeps(
                 &s0,
                 s,
@@ -14097,7 +14187,13 @@ fn unify_funcs<O: Outside>(
             plain: run.plain && c.plain,
             refuted: run.refuted || (run.plain && c.refuted),
             unclaimed: run.unclaimed || (run.plain && c.unclaimed),
-            gap: Ghost(Gap::None),
+            gap: Ghost(
+                if !run.plain {
+                    run.gap@
+                } else {
+                    gap_after(run.unclaimed, c)
+                },
+            ),
         };
         i += 1;
     }
@@ -14234,7 +14330,13 @@ fn unify_funcs<O: Outside>(
         plain: run.plain && c.plain,
         refuted: run.refuted || (run.plain && c.refuted),
         unclaimed: run.unclaimed || (run.plain && c.unclaimed),
-        gap: Ghost(Gap::None),
+        gap: Ghost(
+            if !run.plain {
+                run.gap@
+            } else {
+                gap_after(run.unclaimed, c)
+            },
+        ),
     }
 }
 
@@ -14283,11 +14385,19 @@ fn unify_rec<O: Outside>(
             respects(sg, &*old(s)) ==> !unifies(sg, typ_of(*a), typ_of(*b)),
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) && done.plain ==> fin(&*final(s)),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> excused(done),
     decreases fuel, 1nat,
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
     let ghost (tp, tq) = (typ_of(*a), typ_of(*b));
+    proof {
+        if in_fragment(&s0, tp, tq) {
+            lemma_res_no_rec(&s0, tp);
+            lemma_res_no_rec(&s0, tq);
+        }
+        assert(!in_fragment(&s0, tp, tq));
+    }
     proof {
         lemma_agree_self();
         lemma_good_refl(&s0);
@@ -14480,6 +14590,7 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
                 sg,
                 &*final(s),
             ),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> excused(r),
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -14517,7 +14628,19 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
             }
         }
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: blocked, unclaimed: false, gap: Ghost(Gap::None) };
+        let ghost kx = s0.kinds.reading_at(x, u32::MAX);
+        let ghost outside = !frag_kinds(&s0, x) || (ty_var(*t) is Some && !frag_kinds(
+            &s0,
+            ty_var(*t)->Some_0,
+        ));
+        let ghost gap = if blocked || outside {
+            Gap::None
+        } else if kx is Some && ordered_refuses_ty(kx->Some_0, typ_of(*t)) {
+            Gap::Ordered
+        } else {
+            Gap::Open
+        };
+        return Run { clean: false, plain: false, refuted: blocked, unclaimed: false, gap: Ghost(gap) };
     }
     let ghost ytgt: Option<u32> = ty_var(*t);
     proof {
@@ -14794,6 +14917,7 @@ fn bind_join<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, q: TypeVar,
         lacks_kept(&*old(s)) ==> lacks_kept(&*final(s)),
         fin(&*old(s)) ==> fin(&*final(s)),
         mg_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
+        excused(r),
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -14941,6 +15065,7 @@ fn unify_row_arm<O: Outside>(
             typ_of(*a),
             typ_of(*b),
         ),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> excused(done),
     decreases fuel, 1nat, ROW_SPINE + 1, 0nat,
 {
     let ghost s0 = *s;
@@ -14961,6 +15086,10 @@ fn unify_row_arm<O: Outside>(
         if fin(&s0) {
             lemma_full_res_eq(&s0, tp, typ_of(*p));
             lemma_full_res_eq(&s0, tq, typ_of(*q));
+        }
+        if in_fragment(&s0, tp, tq) {
+            lemma_res_no_rec(&s0, tp);
+            lemma_res_no_rec(&s0, tq);
         }
     }
     let c = unify_rows(s, out, ra, rb, variant, fuel, ROW_SPINE);
@@ -15012,7 +15141,17 @@ fn unify_row_arm<O: Outside>(
             }
         }
     }
-    Run { clean: c.clean, plain: c.plain, refuted: c.refuted, unclaimed: c.unclaimed, gap: Ghost(Gap::None) }
+    Run { clean: c.clean, plain: c.plain, refuted: c.refuted, unclaimed: c.unclaimed, gap: c.gap }
+}
+
+/// Statement A on its fragment (premise 6 of `UnifierMostGeneral`): when a substitution that
+/// respects the store unifies the pair, the pair and the store are in the fragment, and the run
+/// gave up for none of the reasons `Gap` names, the run is plain.
+pub open spec fn plain_on_fragment(s0: &Store, a: Typ, b: Typ, r: Run) -> bool {
+    forall|sg: Subst|
+        #![trigger respects(sg, s0)]
+        respects(sg, s0) && unifies(sg, a, b) && in_fragment(s0, a, b) && r.gap@ == Gap::None
+            ==> r.plain
 }
 
 #[verifier::rlimit(1000)]
@@ -15050,6 +15189,8 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             typ_of(*a),
             typ_of(*b),
         ),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> excused(r),
+        plain_on_fragment(&*old(s), typ_of(*a), typ_of(*b), r),
     decreases fuel, 2nat,
 {
     let ghost s0 = *s;
@@ -15059,13 +15200,13 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
     let ghost ea = out.assumed();
     if fuel == 0 {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Limit) };
     }
     let ha = head(s, a);
     let hb = head(s, b);
     if matches!(ha, Head::Lost) || matches!(hb, Head::Lost) {
         out.escape(s, a, b);
-        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+        return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Limit) };
     }
     let a_ref: &Ty = match &ha {
         Head::Shared(rc) => rc,
@@ -15150,7 +15291,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         let mut work = OCCURS_WORK;
         if occurs_plain(s, x, false, t, OCCURS_DEPTH, &mut work) {
             out.escape(s, a, b);
-            return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
+            return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Cycle) };
         }
         proof {
             assert(occ_free(&s0, Tgt::Ty(x), typ_of(*t)));
@@ -15182,6 +15323,7 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
                     assert(typ_of(*t) == row_typ(variant, rw_of(*row)));
                     assert(tx == typ_of(*a) || tx == typ_of(*b));
                     assert(tt == typ_of(*a) || tt == typ_of(*b));
+                    assert(frag_store(&s0) ==> k.fragment());
                 }
                 return bind_record(s, out, a, b, x, t, row, k, variant);
             }
