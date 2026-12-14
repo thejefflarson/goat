@@ -2472,10 +2472,40 @@ impl Unifier {
                 self.bind_var(pres, ABSENT);
                 self.constrain_row(&rest, kind, bound, whole)
             }
-            Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. } => {
+            Row::Extend { field, rest, .. } => {
+                self.constrain_field(&field, kind, bound)?;
+                self.constrain_row(&rest, kind, bound, whole)
+            }
+            Row::Maybe { field, rest, .. } => {
                 self.constrain_kind(&field, kind, bound)?;
                 self.constrain_row(&rest, kind, bound, whole)
             }
+        }
+    }
+
+    /// A field that is a `Literal` variable meets `Quot` at `Float`, as two variables do in
+    /// `unify_node`. The plain unifier's `float_fields` makes the same binds.
+    fn constrain_field(
+        &mut self,
+        field: &Ty,
+        kind: Kind,
+        bound: &mut Vec<TypeVar>,
+    ) -> Result<(), Violation> {
+        match self.resolve(field) {
+            Ty::Var(w)
+                if !bound.contains(&w)
+                    && self.self_def(&Ty::Var(w)).is_none()
+                    && self
+                        .store
+                        .kinds_of(&w)
+                        .is_some_and(|k| k.meet_at_float(Some(Kinds::of(kind)))) =>
+            {
+                self.store.take_kinds(&w);
+                self.bind_var(w, Ty::Float);
+                self.bound.push(w);
+                Ok(())
+            }
+            _ => self.constrain_kind(field, kind, bound),
         }
     }
 
