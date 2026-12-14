@@ -1659,6 +1659,75 @@ class that admits `Maybe`. Measured on CI as above:
 Every other new lemma is below 321,661 (not in the 40 largest). `unify_mirror` was below the
 40 largest before.
 
+#### As built, V3c, the re-choice widened to dead-only atoms
+
+The counterexample (#1021). Step 2 with a re-choice of presence atoms is false for rows that hold
+entries of uncertain presence. Take `T1 = {a: v, b: v}` and `T2 = {a: {l^r: y}, b: {l^q: Bool}}`,
+and the witness `sg = {v ↦ {}, r ↦ Bool, q ↦ Bool, y ↦ Int}`. It meets every premise of `mg_pre`
+and of `UnifierMostGeneral`: both `l` entries read absent with a closed rest, so `req_abs` drops
+them and `sg` unifies the inputs, and `rows_agree` passes because each `l` entry of `T2` is paired
+with the empty record `sg` gives `v` (`AgNilL`). The unifier binds `v := {l^r: y}`, then
+`r := q` and `y := Bool`. `y` is no presence atom, so no re-choice `re_b(sg, ps)` changes it;
+`agree` then needs `sg2(y) = Int`, and `respects` of the final store needs `Bool`. Coq's `PkgD`
+fails the same way, at `teqD (sT Sg y) (apT S2 (sT s y))`.
+`example_presence_rechoice_misses_dead_field` pins it: under any `sg1` that differs from `sg`
+only at presence atoms of the inputs, `sg` unifies the two and no `sg2` that respects a store
+binding `y` to `Bool` agrees with `sg1` at `y`.
+
+The decision (owner, 2026-12-14): ignore dead-only variables. The re-choice may change any atom
+that is dead-only in both inputs under `Sg`, to any image. This is the 2026-12-11 decision that
+absent fields' types are ignored, applied to the re-choice. No checker verdict changes; only the
+statement does.
+
+The new re-choice, in both developments:
+
+| | Coq (`GoatUnifySpec.v`) | Verus (`plain.rs`) |
+| --- | --- | --- |
+| the atom stands in the type, as a type or a row variable | `occT`, `occR` | `occ_t`, `occ_args`, `occ_rw` (a flag included) |
+| every occurrence is inside a field read absent | `deadT`, `deadR`, now also at `row_Var` | `dead_t`, `dead_rw`, now also at `Rw::Var` |
+| dead-only | `deadOnly Sg p T := deadT Sg p False T` | `dead_only(sg, p, t) := dead_t(sg, p, false, t)` |
+| the re-choice | `ReChoice Sg Sg' T1 T2`: at every atom `p`, `Sg'` gives `sT` and `sR` the images `Sg` gives, or `p` stands in `T1` or `T2` and is dead-only in both | `re_at(sg, sg1, a, b)` (with `same_at`), and the sorts of `sg` |
+| conclusion 1 | `exists ... Sg', ... ReChoice Sg Sg' T1 T2 /\ teqD (apT Sg' Ti) (apT Sg Ti) /\ PkgF ... Sg' ...` | `re_choice(s, sg, sg1, a, b)`: `re_at` of the two `full`s and `kall` of their images; `mg_step` has `exists sg1, sg2, fs2` with `agree(sg1, sg2, ..)` and `carries(.., sg1, sg2, ..)` |
+
+Three points of the definition go past the decision's wording. Each is needed for the statement
+to hold or for re-choices to compose:
+
+- Row variables count. The same counterexample with `y` replaced by a row variable,
+  `{a: {l^r: {| rho}}, b: {l^q: {}}}` with `sg(rho) = {x: Int}`, makes the unifier bind
+  `rho := Empty`. So `deadT` and `dead_rw` walk row variables, and the re-choice may change `sR`.
+- The walk starts at `d = False`. The old `deadOnly` started at "`Sg` reads `p` as `Bool`", which
+  is harmless when the only new image is `Bool`. With any image it would let a re-choice revive an
+  absent entry by changing its live presence, and the frame lemmas below would fail.
+- A re-chosen atom must stand in an input (`occT`), as `presT` asked before. An atom that stands
+  in neither is dead-only for nothing, and allowing it would let a sub-call's re-choice change
+  atoms its caller relies on; `lemma_re_choice_xf` uses it to read the re-choice of a call in the
+  class `xf_t` as `sg` itself.
+
+`reB`, `presT` (Coq) and `re_b` with its lemmas (Verus) are gone. `pres_t` stays for the
+counterexample.
+
+Every existing arm closes with the empty re-choice, `sg` itself (`lemma_re_choice_empty`). The
+function arm and the variant arm read a sub-call's re-choice as `sg` itself through
+`lemma_re_choice_xf`: in the class `xf_t` a type has no entry of uncertain presence, so with leaf
+flags an atom dead from the top does not stand in it (`lemma_xf_dead_no_occ`).
+
+The dead-only lemmas, restated for any images:
+
+- `lemma_dead_frame(sg, sg1, t)`: if `sg1` differs from `sg` only at atoms dead-only in `t`, then
+  `re_keeps(sg, sg1, t)` (`kall` of the images), under `ps_a` and `flags_leaf`. `lemma_kt_dead` and
+  `lemma_rperm_dead` compare `sg1` with `sg` directly (`off_dead`); a row variable is a leaf of the
+  walk, so a re-chosen one stands only inside a field read absent.
+- `lemma_re_keeps_parts_dead(sg, sg1, sg2, t1, t2)`: two re-choices on the inputs join atom by atom
+  (`re_join`: `sg1`'s images where it re-chooses, `sg2`'s elsewhere), and the join is a re-choice
+  that keeps both inputs. An atom may be re-chosen by both.
+- `lemma_re_keeps_seq(sg, sg1, sg2, a, b)`: a re-choice against a re-choice is a re-choice against
+  `sg`. `lemma_dead_re` is why: a re-choice changes no presence at a live place, so it reads the
+  same atoms dead.
+
+`example_rechoice_dead_field_var` shows the counterexample meets the new conclusion 1: `sg` with
+`y` read `Bool` is a re-choice and keeps both inputs (through `lemma_dead_frame`). Coq's
+`rechoice_dead_field_var` checks the `ReChoice` half.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
@@ -2255,9 +2324,9 @@ reads both sides.
 | premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
 | success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; an escape is refuted (`r.refuted` on a non-plain run, V4d) or outside `in_fragment` | V4, item 4 |
 | (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
-| conclusion 1, the re-choice `reB Sg ps` of presence atoms that occur in the inputs, with `teqD` images | `reB`, `presT` | `re_b`, `pres_t`, `pres_r`, `re_choice` (V3c, first part): `ps` holds presence atoms of `full(s, a)` or `full(s, b)`, and `kall` of the `apply` images under `re_b(sg, ps)` and `sg`. Same atoms as Coq: `presT` reads a `Maybe`'s presence as `P = typ_Var p`, `pres_r` as `*q == Typ::Var(p)`; both go through functions, records and fields, a variant's row as a record's. Not yet in a claim. `re_keeps(sg, ps, t)` is one input's half; `lemma_re_keeps_avoid` and `lemma_re_keeps_parts` give the frame of a re-choice (see "The re-choice across the parts of a call"). The dead-only conjunct (every atom of `ps` occurs in `full(s, a)` and `full(s, b)` only where `sg` reads it dead: `deadT`/`deadOnly` in `GoatUnifySpec.v`, `dead_t`/`dead_rw`/`dead_only` here) is part of the conclusion in both, so the parts of a call that share a presence atom are joined atom by atom (`lemma_dead_frame`, `lemma_re_keeps_parts_dead`, `lemma_re_keeps_seq`; the frame also asks `ps_a` and `flags_leaf`) | V3c |
+| conclusion 1, the re-choice `Sg'` at atoms dead-only in both inputs (amendment 2026-12-14), with `teqD` images | `ReChoice`, `occT`, `deadT`, `deadOnly` | `re_at`, `same_at`, `occ_t`, `occ_args`, `occ_rw`, `dead_t`, `dead_rw`, `dead_only`, `re_choice` (of the two `full`s), in `mg_step` as `exists sg1`: at every atom `sg1` gives `sg`'s type and row images, or the atom stands in `full(s, a)` or `full(s, b)` and every occurrence, as a type or a row variable, is inside a field `sg` reads absent; and `kall` of the images under `sg1` and `sg`. Same atoms as Coq, except that `occ_t` and `dead_t` also walk a method flag (the calculus has none) and neither enters a recursive type (outside the fragment). Every arm closes with `sg1 = sg`. `lemma_dead_frame`, `lemma_re_keeps_parts_dead` and `lemma_re_keeps_seq` give the frame and the composition of re-choices for any images (see "As built, V3c, the re-choice widened to dead-only atoms") | V3c |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
-| conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` | `agree`, `respects(final)`, `lemma_factors`, per variable; `lemma_apply_full` (a respecting `sg` makes `t` and `full(s, t)` equal up to `req`, under `ps_a` and `flags_leaf` of the reading) and `lemma_carries_bind` (step 2's bind case), not yet wired in | V3 (agreement up to the re-choice) |
+| conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` (of `Sg'`) | `agree(sg1, sg2, ..)` and `respects(sg2, s)` in `mg_step`, `lemma_factors`, per variable; `lemma_apply_full` (a respecting `sg` makes `t` and `full(s, t)` equal up to `req`, under `ps_a` and `flags_leaf` of the reading) and `lemma_carries_bind` (step 2's bind case) | V3 (the arms that hold entries of uncertain presence) |
 | conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT`, `af` and the lacks, of the old variables `s` leaves free), used by `lemma_prem_carry` to move premises 2 to 4 to the next sub-call, and composed by `lemma_carries_trans`; not yet a conclusion of `unify_plain`. `flags_leaf` of what an old variable reads as is not carried by a call without the flag discipline (`example_flag_bound_off_leaf`); `carries` carries the discipline (`fd_carries`), which gives it (`lemma_fd_carries_flags_leaf`) | V3c |
 
 The premises `DOk D n` and `DsrtA D Sg` are not in the amendment's list of six; they are the
