@@ -187,15 +187,27 @@ amendment 2026-12-12). A proof of `StatementA` owes it at every `unify_tD` call.
 is a measurement of the extracted W: 0 violations at all 328,278 `unify_tD`/`unify_rD` calls on every fifth
 program of the corpus. The stronger `rows_wf` is false at W's calls (`fn(r) r.0` builds `{0:a | r5}` with
 a fresh `r5` that lacks nothing).
-`StatementA`, `statementA_loopfree` and `statementA_joinfree` take it as a premise, so they print
-as closed under `make check-assumptions`. `HeadClashOnly` is now `JoinAgree`, its form without
+**2026-12-14: the hypothesis is split where the Verus proof stops (ADR 0044, amendment
+2026-12-14, fourth part).** `UnifierMostGeneral` is `UnifierMostGeneralOn` with no restriction, and
+`unifier_most_general_of_parts` builds it from two parts. `UnifierMostGeneralCertain` restricts
+the inputs to `verusClass`: a variable against a type that is neither it nor a record, or two
+types with no entry of uncertain presence, no tag group and no recursive type (`certainT`). That
+is the class the Verus theorem `most_general` restates (`mg_arm`, `unify/src/plain.rs`).
+`UnifierMostGeneralUncertain` is the rest: unifying rows that hold an entry of uncertain presence,
+or types with tag groups. Nothing proves it; `differential/rowfuzz` tests it. Statement A is not
+covered unconditionally for a program whose run reaches such a call. On the checker, 4,801 of the
+51,862 programs of the differential corpus make one (1,199 of them accepted), and 6,533 more make
+a call kept out of the class only by a recursive type, which is how the checker types a list.
+`StatementA` takes `UnifierMostGeneral` as a premise; `statementA_loopfree` and
+`statementA_joinfree` take the two parts as separate premises, so they print as closed under
+`make check-assumptions`. `HeadClashOnly` is now `JoinAgree`, its form without
 the scalar-clash disjunct, and `CutLoops` stays. The predicates the hypothesis needs (`psA`, `ldT`,
 `af` and the package `PkgF`) live in the kept `GoatUnifySpec.v`. The 57 files (22,392 lines) that
 only the row induction used are deleted: the `TRIS`/`TRISA`/`URFS` induction and its arms, the bind
 leaves on the absent route, and the loop simulation. The last commit that builds them is
 `351df872` (`git checkout 351df872 -- proofs/`); ADR 0044's amendment of 2026-12-11 lists every file.
 
-Statement A (completeness of the inference algorithm W for `typing`) carries two named hypotheses beyond the program being typable, `CutLoops` and `JoinAgree`, and takes `UnifierMostGeneral` as a premise.
+Statement A (completeness of the inference algorithm W for `typing`) carries two named hypotheses beyond the program being typable, `CutLoops` and `JoinAgree`, and takes `UnifierMostGeneral` as a premise; its corollaries take that premise as `UnifierMostGeneralCertain` and `UnifierMostGeneralUncertain`.
 
 **`CutLoops` (`GoatLoopFree.v`, `GoatLoopsStatement.v`).** In plain words: some programs build a record that would have to contain itself unless an optional field is absent, for example `t = {...s, next: x}` followed by using `x` as something that holds `s`. A typing may settle such a loop by making only some of the optional fields on it absent. The language rules (the owner's ruling of 2026-12-05, "both absent") say every optional field on the loop is absent, and the checker and W both do that, so a typing that cuts only part of a loop is a valid `typing` that the checker refuses. `CutLoops` says the derivation makes absent every presence of the program's own loops: the held equations `p => field = value` of its spreads whose field reaches itself. A program with no loop through optional fields satisfies it with nothing to check. It is a hypothesis, not an axiom: `make check-assumptions` is unaffected. The plan (`docs/design/phase7-proof-plan.md`, stages 7.8ae, 7.8ag and 7.8bf) records why the typing relation itself cannot say it. The earlier hypothesis over every substitution, `CycleCutAll`, is gone. `StatementA` also assumes `plain e` (no `fold`, `unfold` or method field). That is a restriction the final theorem must drop, because the owner chose full statement A; the plan (stage 7.8bj) records how.
 
@@ -1273,9 +1285,12 @@ is the `verus` check; the `no-semantics-change` waiver does not apply to `unify/
 (ADR 0037, 2026-12-03 amendment).
 
 Since 2026-12-11 the Verus side also owns the completeness of unification on rows with entries of
-uncertain presence, which Phase 7 delegates as `UnifierMostGeneral`. Stages V1 to V5 of ADR 0044's
-2026-12-11 amendment bring the Verus theorem up to that hypothesis; until V5 lands it is assumed in
-Coq and tested by `differential/rowfuzz`, not proved anywhere.
+uncertain presence, which Phase 7 delegates as `UnifierMostGeneral`. V3 stopped on 2026-12-14 with
+the most-general claim proved on `mg_arm` only (`most_general`), which Rocq names
+`UnifierMostGeneralCertain`. Rows holding entries of uncertain presence reached through
+`unify_rows` are not covered (`UnifierMostGeneralUncertain`), and the success conclusion waits for
+V4. Until then the rest is assumed in Coq and tested by `differential/rowfuzz`, not proved
+anywhere.
 
 ## Rank-2 inference is not part of the language
 

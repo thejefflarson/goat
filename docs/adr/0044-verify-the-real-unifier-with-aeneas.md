@@ -1719,3 +1719,60 @@ that stand in the inputs' readings and so kept `x` at `Int`, the image `agree` t
 - **What changes.** No checker verdict, and no Rocq statement: `UnifierMostGeneral` has no prior
   store, so its re-choice never meets a bound variable. See `proofs/verus/README.md`, "As built,
   V3c, a re-choice re-reads bound copies".
+
+### Amendment 2026-12-14, fourth part: V3 stops, and the gap is named
+
+Decided by the owner (#1021): V3 ships what is proved. Rows that hold entries of uncertain
+presence, reached through `unify_rows`, are a documented gap, and the widening of the Verus class
+to them (`xm_t`) is not attempted.
+
+- **What Verus proves.** `unify_plain` ensures, on a clean plain run whose inputs `mg_arm` admits,
+  `mg_out`, which `lemma_most_general` reads as `most_general` (`unify/src/plain.rs`): under every
+  premise of `UnifierMostGeneral` as Verus states it, some re-choice of the witness extends to a
+  substitution that respects the final store and carries the premises on. `mg_arm` is a variable
+  against a type that is neither it nor a record, or two inputs whose readings hold no entry of
+  uncertain presence and no recursive type (`xf_t`). Four arms that meet an entry of uncertain
+  presence prove the same claim on their own (`unify_absent`, `unify_entries` in both its cases,
+  `settle_absent`, `unify_mirror`), but `unify_rows` reaches none of them under the claim.
+  `unify_swap_maybe` is unproved.
+- **The Rocq statement.** `UnifierMostGeneral` becomes `UnifierMostGeneralOn (fun _ _ => True)`.
+  `UnifierMostGeneralCertain` restricts it to `verusClass T1 T2 = true`: `bindsTo` either way, or
+  `certainT` of both (no `row_Maybe`, no `typ_Grp`, no `typ_Mu`). A tag group is excluded whole
+  because no audit row maps `typ_Grp` to the checker's variants or recursive types.
+  `UnifierMostGeneralUncertain` is the complement, and nothing proves it. On inputs `certainT`
+  admits, every entry is present, which is the premise of `unify_tD_complete_full`; so for Coq's
+  own `unify_tD` most of `UnifierMostGeneralCertain` is already a Coq theorem up to the shape of
+  its package (not derived here), and what Verus adds on that class is evidence about the Rust
+  unifier. The new content `UnifierMostGeneral` was introduced for, witnesses that read an entry
+  absent, sits almost entirely in the gap.
+  `unifier_most_general_of_parts` gives `UnifierMostGeneral` from the two, and
+  `statementA_loopfree` and `statementA_joinfree` take them as separate premises, so the gap shows
+  in their statements. `StatementA` is unchanged.
+- **Why a split and not a program-level exception.** An exception beside `CutLoops` and
+  `JoinAgree` would have to say which of W's `unify_tD` calls a program makes, which is a fact
+  about W's run. Those two are stated over the program and its derivation, never over W's run, and
+  this one would not be. The split keeps the gap where it is, at the unifier. It excludes the
+  calls the Verus theorem does not restate, up to the by-hand mapping of the D5 table, which
+  leaves a tag group out whole. It is not vacuous: `uncertain_entry_in_gap` and
+  `uncertain_entry_bound` pin one input on each side.
+- **How much it leaves out (checker, 2026-12-14, `core_corpus -- --maybe-calls`).** Of the 51,862
+  programs of the differential corpus, 4,801 (9.3%) make a top-level `unify` call outside `mg_arm`
+  because a reading holds an entry of uncertain presence, and the checker accepts 1,199 of them.
+  Of the 82,044 sources collected, 5,079 do. Of 833,286 top-level calls, 15,500 are of that kind.
+  Coq W makes more such calls than the checker, since its `rewrite_row` grows a row with a
+  `row_Maybe` where `surface` grows an extension; that was not measured.
+- **A second gap found while measuring.** 6,533 more programs (12.6%) make a call that only a
+  recursive type keeps out of `mg_arm` (56,405 calls). The checker types a list as a recursive
+  type (`vocab::list`), and statement A's `plain e` does not exclude lists, so the D5 row reading
+  statement A's fragment as non-recursive is wrong for list programs. This is recorded, not
+  decided.
+- **The audit.** `DsrtA` has no Verus restatement. As a premise it is not needed. As part of
+  `PkgF`'s conclusion (`DsrtA D' S2`) it is not stated of the extension. The success conclusion
+  is V4's. Every other row of the D5 table is restated on `mg_arm`.
+- **What finishing it would take.** A class `xm_t` that admits `Maybe` entries, with `xm_keeps`;
+  `mg_out` split for it; the central lemma that threads the meets premise from a row pair to its
+  sub-pairs; all eight `unify_rows` arms under `xm_t`, `unify_swap_maybe` included; `grow_out`
+  for a growth past an entry of uncertain presence; `mg_arm` widened to `xm_t`; kinded growth
+  (`surface` with `maybe_ok`, whose `respects` claim is guarded by `!maybe_ok`); and `unclaimed`
+  no longer set by a `Maybe` run except through `settle_absent`, which also gives those runs the
+  refutation claim. See `proofs/verus/README.md`, "As built, V3d".
