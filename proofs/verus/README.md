@@ -283,10 +283,10 @@ kinds step is `push_kinds`, which has two cases and escapes (writing nothing) fo
    the pair escapes before anything is written.
 2. **The variable meets another variable `y`.** `y` takes on the kinds of both (`Kinds::merge`, a
    field-wise union, which is what `constrain` builds by adding one kind at a time). The pair
-   escapes when the union conflicts (`Numeric`, `Ordered` or `Literal` with `Appendable`) or when
-   one side's sort is `Literal` and the union is `Quot`, since no sort of `GoatDefs.v` is finer
-   than both (`Literal` is `Int` or `Float`, `Quot` is `Float` or a record of such; the
-   `GoatDefs.v` chain has no meet of the two).
+   escapes when the union conflicts (`Numeric`, `Ordered` or `Literal` with `Appendable`). When
+   one side's sort is `Literal` and the other's `Quot`, no sort of `GoatDefs.v` is finer than
+   both (`Literal` is `Int` or `Float`, `Quot` is `Float` or a record of such), and both
+   variables are bound to `Float` instead ("As built, V4g").
 
 `kind_step(old, final, x, y)` is what the step leaves: `x` has sort `Any`, no other variable's
 sort changes, and `y`, the variable `x` is bound to, gets a sort that is one of the two it had
@@ -1902,7 +1902,7 @@ What is left, by cause:
 - `TyVarOccurs` and `Rec`: outside the fragment (a type that contains itself needs a recursive
   type). No proof is asked for; the occurs walk's budget (`OCCURS_WORK`, `OCCURS_DEPTH`) is a
   limit the final lemma assumes.
-- `push_kinds`, a kinded variable against a variable whose kinds do not merge (`Kinds::merge`
+- (Taken plain by V4g, below.) `push_kinds`, a kinded variable against a variable whose kinds do not merge (`Kinds::merge`
   returns `None`): a conflict with `Appendable` is outside the fragment, and over fragment sets
   `merge` fails exactly when a `Literal` set without `Quot` meets a set with `Quot` (a unit test
   in `kinds.rs` checks it over all pairs). The checker does not refuse these: `add_kind` fails
@@ -1932,8 +1932,8 @@ What is left, by cause:
 - The mirrored order with an open row variable (V4b), which must become plain.
 - The final lemma (item 4), which needs the limits as hypotheses and the fragment kept through each
   plain step: with the fragment stated at the sorts, `Kinds::merge` of two fragment sets stays in
-  it (the only refusal is `Literal` meeting `Quot`, above), so `frag_store` is kept by the
-  variable half; the row half (`Kinds::fits`) is not measured.
+  it (the only refusal is `Literal` meeting `Quot`, which V4g binds to `Float`), so `frag_store`
+  is kept by the variable half; the row half (`Kinds::fits`) is not measured.
 
 #### As built, V4f (a kinded variable against a foreign type or a variant)
 
@@ -1964,6 +1964,55 @@ Measured on CI as above: `bind_record` 2,770,883 (1,802,066 at `e0adaf17`, the V
 measurement), `unify_plain` 2,034,331, `row_blocks` 535,548, `push_field` 208,214; the other
 functions this section edits are not among the 40 largest.
 
+#### As built, V4g (a `Literal` and a `Quot` variable meet at `Float`)
+
+When a variable of sort `Literal` meets one of sort `Quot` (`NOL` against `NOQ`, as in
+`f = program(x) do y = x / 2; 0 + x done`), `Kinds::merge` gives `None`: no sort is finer than
+both, so no kinds the merged variable could keep would leave `good` true. Both sides now bind the
+two variables to `Float`, the one type that satisfies both sorts, as W does (`meet_float` in
+`GoatInfer.v`, whose comment says the two "meet at `Float`"):
+
+- `Kinds::meet_at_float` decides the case: one set reads as `Literal`, the other as `Quot`, and
+  neither names `Appendable` (a conflict with `Appendable` is outside the fragment and still
+  escapes). Over fragment sets it holds exactly when `merge` fails (unit test in `kinds.rs`).
+- `float_join` names the `Quot` variable `q` and the `Literal` one `l`, and `bind_join` runs
+  `bind_var` twice: `q` to `Float`, then `l` to `Float`. `q` goes first because `l` keeps sort
+  `Literal` across the first bind (`sorts_ok`), and a `Literal` set has no `Appendable`
+  (`Store::lemma_literal_not_app`), which is what `push_kinds` needs to accept `Float`
+  (`float_ok`). `Unifier::unify_node` does the same two binds in the same order, so the stores and
+  `bound` agree (`the_plain_kinds_step_leaves_what_the_rest_of_the_unifier_leaves` now has `NOL`,
+  `NOQ` and `NOLQ` among its kind sets).
+- `bind_var` now also states, for a clean run, `bnd_ok`, `lacks_grow`, and that a substitution
+  that respects the old store and unifies the pair respects the new one (the same `sg`, which its
+  proof already showed); and that a bind to `Float` of a variable with `float_ok` is clean.
+
+`good` is unchanged: each bind is an ordinary leaf bind, and `lemma_good_trans` joins them. The
+most-general claim is `lemma_literal_quot_float`: a type that satisfies `Literal` is `Int`,
+`Float` or a variable of sort `Literal`, one that satisfies `Quot` is `Float`, a record or a
+variable of sort `Quot`, and two types related up to `req` with no record, function or variant
+between them are equal (`lemma_kall_clash`), so a respecting `sg` that unifies `q` and `l` gives
+both an image related to `Float` (`lemma_join_float`). `sg` then unifies each variable with
+`Float`, so each `bind_var` keeps it respecting, and `sg` is its own witness. Step 2
+(`lemma_mg_join_step`) composes `lemma_carries_bind` for the two binds with `lemma_carries_trans`;
+`q` and `l` are not flag variables because `flag_disc` reads them as types. `xf_keeps` composes
+the same way (`lemma_xf_keeps_bind`, `lemma_xf_keeps_trans`).
+
+What programs goat accepts is unchanged, and so are the types: `Float` prints as `Number`, and
+the variable `NOLQ` the old code kept could only ever be a `Float` (it is a `Literal`, which no
+record satisfies, and a `Quot`, which `Int` does not). Over `core_corpus` (51,862 lines) every
+verdict is the same. The reader (`checker/examples/core_corpus.rs`) wrote `float(e)` on both
+operands of every `/`; it now writes it only on an operand that is not a `Float`. Without that, an
+operand the checker now types `Float` (it was a variable, which the reader leaves bare) got a
+coercion that hides from W that the operand must be a `Float`, and W typed two programs
+`Number` where the checker says `Float`. The extracted W agrees with the checker on all 50,382
+compared programs of the new corpus (`differential/driver.ml`, 0 mismatches), whose terms differ
+from the old corpus on 2,565 lines. `cargo nextest run` passes with no snapshot changed.
+
+A single variable that takes both kinds one at a time through `add_kind` (`7 / 2`) still keeps
+the set `NOLQ`, which `sort` reads as `Quot`; this slice does not change that path.
+
+`plain_coverage`: `TyVarKinds` 5 to 4 (3,133 record pairs, 3,132 kept plain, as before).
+
 #### Open for V4
 
 Decision (owner's coordinator, 2026-12-11): statement A's lemma has the form
@@ -1979,7 +2028,7 @@ Corpus escapes that remain, by cause (`plain_coverage`, same 3,133 pairs):
 | --- | --- | --- | --- |
 | `Receivers` | 29 | a receiver variable (`self_defs`) | no, a receiver |
 | `Rec` | 3 | a recursive type against a variable | no, recursive |
-| `TyVarKinds` | 5 | a kinded variable against `Bool` or a variable (the violation path, above), and one record against a kinded variable | the violation path is refuted at its site (V4d), the merge of two kinded variables is not |
+| `TyVarKinds` | 4 | a kinded variable against `Bool` (the violation path, above), and one record against a kinded variable | the violation path is refuted at its site (V4d); the `Literal`-`Quot` merge (was 5) is plain since V4g |
 | `TyVarOccurs` | 3 | the occurs check hit: the old code ties a recursive knot or reports a cycle | no: a type that contains itself needs a recursive type |
 | `Presence` | 0 | was 2, `Ext{y} \| Empty` against `Maybe{x} \| r`, `r` with row kinds | closed by V4c; the `respects` claim for the grown kinded variable is V3c's |
 
