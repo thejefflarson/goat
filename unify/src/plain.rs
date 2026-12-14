@@ -6863,6 +6863,7 @@ fn unify_pres<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty) -> (ok: bo
         ),
         fin(&*old(s)) && ok ==> fin(&*final(s)),
         ok ==> pres_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
+        frag_store(&*old(s)) && ok ==> frag_store(&*final(s)),
 {
     let ghost s0 = *s;
     proof {
@@ -6935,6 +6936,11 @@ fn unify_pres<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty) -> (ok: bo
     let bound_ty = Rc::new(copy_ty(other));
     out.binding(s, x, &bound_ty);
     s.bind_ty(x, bound_ty);
+    proof {
+        if frag_store(&s0) {
+            lemma_frag_bind(&s0, s, x, typ_of(*other));
+        }
+    }
     proof {
         s.lemma_row_at_follows_row_subst(&s0);
         assert forall|v: u32| #![trigger rbound(s, v)] rbound(&s0, v) is Some implies rbound(
@@ -7021,6 +7027,7 @@ fn absent_pres<O: Outside>(s: &mut Store, out: &mut O, a: &Ty) -> (ok: bool)
             ),
         fin(&*old(s)) && ok ==> fin(&*final(s)),
         ok ==> pres_out(&*old(s), &*final(s), typ_of(*a), Typ::Bool),
+        frag_store(&*old(s)) && ok ==> frag_store(&*final(s)),
 {
     let ghost s0 = *s;
     proof {
@@ -7056,6 +7063,11 @@ fn absent_pres<O: Outside>(s: &mut Store, out: &mut O, a: &Ty) -> (ok: bool)
     }
     out.binding(s, x, &Ty::Bool);
     s.bind_ty(x, Rc::new(Ty::Bool));
+    proof {
+        if frag_store(&s0) {
+            lemma_frag_bind(&s0, s, x, Typ::Bool);
+        }
+    }
     proof {
         s.lemma_row_at_follows_row_subst(&s0);
         assert forall|v: u32| #![trigger rbound(s, v)] rbound(&s0, v) is Some implies rbound(
@@ -7156,6 +7168,7 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         fin(&*old(s)) && r.plain ==> fin(&*final(s)),
         r.plain && r.clean ==> flag_out(&*old(s), &*final(s), typ_of(*a), typ_of(*b)),
         !r.plain ==> r.gap@ != Gap::None,
+        frag_store(&*old(s)) && r.plain ==> frag_store(&*final(s)),
 {
     let ghost s0 = *s;
     proof {
@@ -7232,6 +7245,11 @@ fn unify_flag<O: Outside>(s: &mut Store, out: &mut O, label: &str, a: &Ty, b: &T
         let bound_ty = Rc::new(copy_ty(other));
         out.binding(s, x, &bound_ty);
         s.bind_ty(x, bound_ty);
+        proof {
+            if frag_store(&s0) {
+                lemma_frag_bind(&s0, s, x, typ_of(*other));
+            }
+        }
         proof {
             let tx = if var_first { ta } else { tb };
             let tt = if var_first { tb } else { ta };
@@ -12542,6 +12560,7 @@ fn push_kinds(s: &mut Store, x: TypeVar, t: &Ty) -> (go: bool)
             typ_of(*t),
         ),
         *t == Ty::Float && float_ok(&*old(s), x) ==> go,
+        frag_store(&*old(s)) && go ==> frag_store(&*final(s)),
 {
     let ghost s0 = *s;
     let kx = s.kinds_of(&x);
@@ -12563,7 +12582,14 @@ fn push_kinds(s: &mut Store, x: TypeVar, t: &Ty) -> (go: bool)
             match merged {
                 Some(m) => {
                     s.take_kinds(&x);
+                    let ghost s1 = *s;
                     s.set_kinds(*y, m);
+                    proof {
+                        if frag_store(&s0) {
+                            lemma_frag_kinds(&s0, &s1);
+                            lemma_frag_kinds(&s1, &*s);
+                        }
+                    }
                     true
                 },
                 None => false,
@@ -12574,6 +12600,11 @@ fn push_kinds(s: &mut Store, x: TypeVar, t: &Ty) -> (go: bool)
                 return false;
             }
             s.take_kinds(&x);
+            proof {
+                if frag_store(&s0) {
+                    lemma_frag_kinds(&s0, &*s);
+                }
+            }
             true
         },
     }
@@ -12702,6 +12733,123 @@ proof fn lemma_rres_no_rec(s: &Store, r: Rw)
         no_rec_rw(rres(s, r)->Some_0),
 {
     lemma_rres_k_no_rec(s, r, choose|k: nat| rsettles(s, r, k));
+}
+
+/// A write of type-variable kinds inside the fragment keeps `frag_store`.
+proof fn lemma_frag_kinds(s0: &Store, s1: &Store)
+    requires
+        frag_store(s0),
+        s1.subst == s0.subst,
+        s1.row_subst == s0.row_subst,
+        s1.row_kinds == s0.row_kinds,
+        s1.self_defs == s0.self_defs,
+        forall|v: u32|
+            #![trigger s1.kinds.reading_at(v, u32::MAX)]
+            s1.kinds.reading_at(v, u32::MAX) is Some ==> s1.kinds.reading_at(v, u32::MAX)
+                == s0.kinds.reading_at(v, u32::MAX) || s1.kinds.reading_at(
+                v,
+                u32::MAX,
+            )->Some_0.fragment(),
+    ensures
+        frag_store(s1),
+{
+    assert forall|v: u32, u: Typ| #![trigger bound(s1, v), no_rec(u)] bound(s1, v) == Some(u)
+        implies no_rec(u) by {
+        s1.lemma_typ_at_follows_subst(s0);
+        assert(bound(s1, v) == bound(s0, v));
+    }
+    assert forall|v: u32, u: Rw| #![trigger rbound(s1, v), no_rec_rw(u)] rbound(s1, v) == Some(u)
+        implies no_rec_rw(u) by {
+        s1.lemma_row_at_follows_row_subst(s0);
+        assert(rbound(s1, v) == rbound(s0, v));
+    }
+}
+
+/// A write of row-variable kinds a record can take keeps `frag_store`.
+proof fn lemma_frag_row_kinds(s0: &Store, s1: &Store)
+    requires
+        frag_store(s0),
+        s1.subst == s0.subst,
+        s1.row_subst == s0.row_subst,
+        s1.kinds == s0.kinds,
+        s1.self_defs == s0.self_defs,
+        forall|v: u32|
+            #![trigger s1.row_kinds.reading_at(v, u32::MAX)]
+            s1.row_kinds.reading_at(v, u32::MAX) is Some ==> s1.row_kinds.reading_at(v, u32::MAX)
+                == s0.row_kinds.reading_at(v, u32::MAX) || s1.row_kinds.reading_at(
+                v,
+                u32::MAX,
+            )->Some_0.fits(),
+    ensures
+        frag_store(s1),
+{
+    assert forall|v: u32, u: Typ| #![trigger bound(s1, v), no_rec(u)] bound(s1, v) == Some(u)
+        implies no_rec(u) by {
+        s1.lemma_typ_at_follows_subst(s0);
+        assert(bound(s1, v) == bound(s0, v));
+    }
+    assert forall|v: u32, u: Rw| #![trigger rbound(s1, v), no_rec_rw(u)] rbound(s1, v) == Some(u)
+        implies no_rec_rw(u) by {
+        s1.lemma_row_at_follows_row_subst(s0);
+        assert(rbound(s1, v) == rbound(s0, v));
+    }
+}
+
+/// A bind to a type with no recursive type in it keeps `frag_store`.
+proof fn lemma_frag_bind(s0: &Store, s1: &Store, x: u32, t: Typ)
+    requires
+        frag_store(s0),
+        no_rec(t),
+        s1.row_subst == s0.row_subst,
+        s1.kinds == s0.kinds,
+        s1.row_kinds == s0.row_kinds,
+        s1.self_defs == s0.self_defs,
+        bound(s1, x) == Some(t),
+        forall|v: u32| v != x ==> #[trigger] bound(s1, v) == bound(s0, v),
+    ensures
+        frag_store(s1),
+{
+    assert forall|v: u32, u: Rw| #![trigger rbound(s1, v), no_rec_rw(u)] rbound(s1, v) == Some(u)
+        implies no_rec_rw(u) by {
+        s1.lemma_row_at_follows_row_subst(s0);
+        assert(rbound(s1, v) == rbound(s0, v));
+    }
+}
+
+/// A bind of a row variable to a row with no recursive type in it keeps `frag_store`.
+proof fn lemma_frag_bind_row(s0: &Store, s1: &Store, x: u32, r: Rw)
+    requires
+        frag_store(s0),
+        no_rec_rw(r),
+        s1.subst == s0.subst,
+        s1.kinds == s0.kinds,
+        s1.row_kinds == s0.row_kinds,
+        s1.self_defs == s0.self_defs,
+        rbound(s1, x) == Some(r),
+        forall|v: u32| v != x ==> #[trigger] rbound(s1, v) == rbound(s0, v),
+    ensures
+        frag_store(s1),
+{
+    assert forall|v: u32, u: Typ| #![trigger bound(s1, v), no_rec(u)] bound(s1, v) == Some(u)
+        implies no_rec(u) by {
+        s1.lemma_typ_at_follows_subst(s0);
+        assert(bound(s1, v) == bound(s0, v));
+    }
+}
+
+/// A write of the lacks sets alone keeps `frag_store`.
+proof fn lemma_frag_lacks(s0: &Store, s1: &Store)
+    requires
+        frag_store(s0),
+        s1.subst == s0.subst,
+        s1.row_subst == s0.row_subst,
+        s1.kinds == s0.kinds,
+        s1.row_kinds == s0.row_kinds,
+        s1.self_defs == s0.self_defs,
+    ensures
+        frag_store(s1),
+{
+    lemma_frag_kinds(s0, s1);
 }
 
 /// The kinds of `v`, if it has any, are inside the fragment.
@@ -14594,6 +14742,7 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
                 &*final(s),
             ),
         in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> excused(r),
+        in_fragment(&*old(s), typ_of(*a), typ_of(*b)) && r.plain ==> frag_store(&*final(s)),
 {
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -14656,6 +14805,13 @@ fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x: TypeVar, 
     out.binding(s, x, &bound_ty);
     s.bind_ty(x, bound_ty);
     out.note_bound(x);
+    proof {
+        if in_fragment(&s0, ta, tb) {
+            lemma_res_no_rec(&s0, tt);
+            s.lemma_row_at_follows_row_subst(&s_k);
+            lemma_frag_bind(&s_k, s, x, typ_of(*t));
+        }
+    }
     proof {
         s_k.lemma_typ_at_follows_subst(&s0);
         s.lemma_row_at_follows_row_subst(&s0);

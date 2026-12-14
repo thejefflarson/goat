@@ -271,6 +271,8 @@ impl Kinds {
         ensures
             r.sort() == self.sort(),
             self.conflict_free() ==> r.conflict_free(),
+            r.fragment(),
+            self.fits() ==> r.fits(),
     {
         Kinds {
             eq: self.eq,
@@ -315,8 +317,17 @@ impl Kinds {
     /// Whether one set reads as `Literal` and the other as `Quot`, neither with `Appendable`.
     /// No sort is finer than both, and `Float` is the one type that satisfies both, so the two
     /// variables meet at `Float` (`meet_float` in `GoatInfer.v`).
+    pub closed spec fn meet_at_float_spec(self, other: Option<Kinds>) -> bool {
+        match other {
+            Some(o) => !self.appendable && !o.appendable && ((self.literal && !self.quot && o.quot)
+                || (self.quot && o.literal && !o.quot)),
+            None => false,
+        }
+    }
+
     pub fn meet_at_float(self, other: Option<Kinds>) -> (r: bool)
         ensures
+            r == self.meet_at_float_spec(other),
             r ==> other is Some && !self.is_app() && !other->Some_0.is_app(),
             r ==> (self.sort() == Sort::Literal && other->Some_0.sort() == Sort::Quot) || (
             self.sort() == Sort::Quot && other->Some_0.sort() == Sort::Literal),
@@ -348,8 +359,11 @@ impl Kinds {
                     &&& u.sort() == self.sort() || u.sort() == opt_sort(other)
                     &&& finer(u.sort(), self.sort())
                     &&& finer(u.sort(), opt_sort(other))
+                    &&& self.fragment() && (other is None || other->Some_0.fragment()) ==> u.fragment()
+                    &&& self.fits() && (other is None || other->Some_0.fits()) ==> u.fits()
                 },
-                None => true,
+                None => self.fragment() && (other is None || other->Some_0.fragment())
+                    ==> self.meet_at_float_spec(other),
             },
     {
         let (oe, oa, on, oo, ol, oq) = match other {

@@ -902,6 +902,7 @@ impl Store {
             final(self).row_kinds == old(self).row_kinds,
             final(self).lacks == old(self).lacks,
             final(self).now() == old(self).now(),
+            final(self).self_defs == old(self).self_defs,
     {
         let was_bound = self.subst.contains_key(&var);
         proof {
@@ -958,6 +959,7 @@ impl Store {
             final(self).row_kinds == old(self).row_kinds,
             final(self).lacks == old(self).lacks,
             final(self).now() == old(self).now(),
+            final(self).self_defs == old(self).self_defs,
     {
         let was_bound = self.row_subst.contains_key(&var);
         proof {
@@ -1074,6 +1076,7 @@ impl Store {
             final(self).lacks == old(self).lacks,
             final(self).now() == old(self).now(),
             final(self).next_id() == old(self).next_id(),
+            final(self).self_defs == old(self).self_defs,
     {
         self.kinds.insert(var, kinds);
         proof {
@@ -1110,6 +1113,7 @@ impl Store {
             final(self).lacks == old(self).lacks,
             final(self).now() == old(self).now(),
             final(self).next_id() == old(self).next_id(),
+            final(self).self_defs == old(self).self_defs,
     {
         self.row_kinds.insert(var, kinds);
         proof {
@@ -1162,12 +1166,25 @@ impl Store {
             final(self).row_kinds == old(self).row_kinds,
             final(self).lacks == old(self).lacks,
             final(self).now() == old(self).now(),
+            final(self).self_defs == old(self).self_defs,
+            forall|v: u32| #![trigger final(self).kinds.reading_at(v, u32::MAX)]
+                final(self).kinds.reading_at(v, u32::MAX) is Some ==> final(self).kinds.reading_at(
+                    v,
+                    u32::MAX,
+                ) == old(self).kinds.reading_at(v, u32::MAX),
     {
         proof {
             self.kinds.lemma_reading_is_at_view(*var);
         }
         let r = self.kinds.remove(var);
         proof {
+            assert forall|v: u32| #![trigger self.kinds.reading_at(v, u32::MAX)]
+                self.kinds.reading_at(v, u32::MAX) is Some implies self.kinds.reading_at(v, u32::MAX)
+                == old(self).kinds.reading_at(v, u32::MAX) by {
+                if r is Some && v == *var && u32::MAX > old(self).kinds.trail_pos() {
+                    assert(self.kinds.reading_at(v, u32::MAX) is None);
+                }
+            }
             if r is Some {
                 assert forall|v: u32, h: Trail| #![trigger self.kinds.reading_at(v, h)]
                     self.kinds.reading_at(v, h) is Some implies v < self.limit() && self.kinds_ok(
@@ -1202,12 +1219,26 @@ impl Store {
             final(self).kinds == old(self).kinds,
             final(self).lacks == old(self).lacks,
             final(self).now() == old(self).now(),
+            final(self).self_defs == old(self).self_defs,
+            forall|v: u32| #![trigger final(self).row_kinds.reading_at(v, u32::MAX)]
+                final(self).row_kinds.reading_at(v, u32::MAX) is Some
+                    ==> final(self).row_kinds.reading_at(v, u32::MAX)
+                    == old(self).row_kinds.reading_at(v, u32::MAX),
     {
         proof {
             self.row_kinds.lemma_reading_is_at_view(*var);
         }
         let r = self.row_kinds.remove(var);
         proof {
+            assert forall|v: u32| #![trigger self.row_kinds.reading_at(v, u32::MAX)]
+                self.row_kinds.reading_at(v, u32::MAX) is Some implies self.row_kinds.reading_at(
+                v,
+                u32::MAX,
+            ) == old(self).row_kinds.reading_at(v, u32::MAX) by {
+                if r is Some && v == *var && u32::MAX > old(self).row_kinds.trail_pos() {
+                    assert(self.row_kinds.reading_at(v, u32::MAX) is None);
+                }
+            }
             if r is Some {
                 assert forall|v: u32, h: Trail| #![trigger self.row_kinds.reading_at(v, h)]
                     self.row_kinds.reading_at(v, h) is Some implies v < self.limit()
@@ -1555,6 +1586,7 @@ impl Store {
                     l,
                 ) || (v == to && old(self).lacks_at(*from, u32::MAX, l))),
             final(self).next_id() == old(self).next_id(),
+            final(self).self_defs == old(self).self_defs,
     {
         proof {
             self.lacks.lemma_reading_is_at_view(*from);
@@ -1598,6 +1630,7 @@ impl Store {
                     u32::MAX,
                     l,
                 ) || (v == var && l == label@)),
+            final(self).self_defs == old(self).self_defs,
     {
         proof {
             self.lacks.lemma_reading_is_at_view(var);
