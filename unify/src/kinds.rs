@@ -161,28 +161,29 @@ impl Kinds {
         (self.quot && !matches!(l, Leaf::Float)) || ((self.literal || self.numeric) && non_number)
     }
 
-    /// Whether every kind in the set accepts a foreign type, which only `Eq` does.
-    pub fn allows_foreign(self) -> (r: bool)
+    /// Whether the set asks nothing but `Eq`, the one kind a foreign type or a variant can meet.
+    pub fn asks_only_eq(self) -> (r: bool)
         ensures
             r ==> self.sort() == Sort::Any || self.sort() == Sort::Eq,
-            !r && self.fragment() ==> self.rules_out_foreign() || self.ordered_refuses_foreign(),
+            !r && self.fragment() ==> self.rules_out_eq_types() || self.ordered_refuses_eq_types(),
     {
         !self.appendable && !self.numeric && !self.ordered && !self.literal && !self.quot
     }
 
-    /// The sort of the set rules out a foreign type: it is `Numeric`, `Literal` or `Quot`.
-    pub closed spec fn rules_out_foreign(self) -> bool {
+    /// The sort of the set rules out a foreign type and a variant: it is `Numeric`, `Literal` or
+    /// `Quot`.
+    pub closed spec fn rules_out_eq_types(self) -> bool {
         self.numeric || self.literal || self.quot
     }
 
-    /// `Ordered` refuses a foreign type, which its reading as `Any` lets through.
-    pub closed spec fn ordered_refuses_foreign(self) -> bool {
+    /// `Ordered` refuses a foreign type and a variant, which its reading as `Any` lets through.
+    pub closed spec fn ordered_refuses_eq_types(self) -> bool {
         self.ordered
     }
 
-    pub fn refutes_foreign(self) -> (r: bool)
+    pub fn refutes_eq_types(self) -> (r: bool)
         ensures
-            r == self.rules_out_foreign(),
+            r == self.rules_out_eq_types(),
             r ==> self.sort() != Sort::Any && self.sort() != Sort::Eq,
     {
         self.numeric || self.literal || self.quot
