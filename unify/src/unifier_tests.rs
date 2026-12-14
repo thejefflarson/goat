@@ -1900,7 +1900,7 @@ mod plain_fragment {
     #[test]
     fn a_literal_field_meets_a_quot_record_at_float() {
         let (mut s, mut p) = (store(), Probe::default());
-        s.set_kinds(1, number_kinds(false, true));
+        s.set_kinds(1, Kinds::of(Kind::Quot));
         s.set_kinds(2, number_kinds(true, false));
         let record = Ty::Record(extend("x", Ty::Var(2), extend("y", Ty::Float, Row::Empty)));
         let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &record, 8);
@@ -1914,7 +1914,7 @@ mod plain_fragment {
     #[test]
     fn a_literal_field_beside_one_quot_refuses_is_left_alone() {
         let (mut s, mut p) = (store(), Probe::default());
-        s.set_kinds(1, number_kinds(false, true));
+        s.set_kinds(1, Kinds::of(Kind::Quot));
         s.set_kinds(2, number_kinds(true, false));
         let record = Ty::Record(extend("x", Ty::Var(2), extend("y", Ty::Str, Row::Empty)));
         let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &record, 8);
