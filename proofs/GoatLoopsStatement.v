@@ -8,7 +8,13 @@
    equations join them to ([JoinAgree]; both in GoatLoopFree.v), then W accepts the program at a
    type of which the derivation's is an instance, if W's unifier is most general on the
    admissibility class ([UnifierMostGeneral], GoatUnifySpec.v).  It is a [Definition], not yet
-   a theorem.
+   a theorem.  The corollaries take the hypothesis in its two parts: the part the Verus theorem
+   restates ([UnifierMostGeneralCertain]) and the part nothing proves, unifications of rows that
+   hold an entry of uncertain presence or of tag groups ([UnifierMostGeneralUncertain]).  A
+   proof of [StatementA] uses the hypothesis only at W's own [unify_tD] calls, so a program none
+   of whose calls is in the second part's class would rest on the first part alone; that is not
+   stated here, since it is a fact about W's run.  How many programs make a call outside the
+   Verus class is counted on the checker in ADR 0044, amendment 2026-12-14, fourth part.
 
    [statementA_loopfree] is its corollary over plain [typing] for a program with no loop whose
    every annotation meets [JoinAgree]: [typing_ptyping] supplies the annotation and
@@ -67,18 +73,22 @@ Definition StatementA : Prop :=
     ptyping d_any nil nil nil e T Sd Sr -> CutLoops e Sd Sr -> JoinAgree e Sd Sr ->
     W_accepts e T.
 
-Corollary statementA_loopfree : StatementA -> UnifierMostGeneral ->
+Corollary statementA_loopfree :
+  StatementA -> UnifierMostGeneralCertain -> UnifierMostGeneralUncertain ->
   forall e T, lc_exp e -> plain e = true -> typing d_any nil e T -> LoopFree e ->
   (forall Sd Sr, ptyping d_any nil nil nil e T Sd Sr -> JoinAgree e Sd Sr) -> W_accepts e T.
 Proof.
-  intros HA HU e T Hlc Hpl Ht Hl Hh. destruct (typing_ptyping _ _ _ _ Ht) as (Sd & Sr & Hp).
-  exact (HA HU e T Sd Sr Hlc Hpl Hp (cutloops_of_loopfree e Sd Sr Hl) (Hh Sd Sr Hp)).
+  intros HA HC HU e T Hlc Hpl Ht Hl Hh. destruct (typing_ptyping _ _ _ _ Ht) as (Sd & Sr & Hp).
+  exact (HA (unifier_most_general_of_parts HC HU) e T Sd Sr Hlc Hpl Hp
+           (cutloops_of_loopfree e Sd Sr Hl) (Hh Sd Sr Hp)).
 Qed.
 
-Corollary statementA_joinfree : StatementA -> UnifierMostGeneral ->
+Corollary statementA_joinfree :
+  StatementA -> UnifierMostGeneralCertain -> UnifierMostGeneralUncertain ->
   forall e T, lc_exp e -> plain e = true -> typing d_any nil e T -> LoopFree e -> JoinFree e ->
   W_accepts e T.
 Proof.
-  intros HA HU e T Hlc Hpl Ht Hl Hj.
-  exact (statementA_loopfree HA HU e T Hlc Hpl Ht Hl (fun Sd Sr _ => joinagree_of_joinfree e Sd Sr Hj)).
+  intros HA HC HU e T Hlc Hpl Ht Hl Hj.
+  exact (statementA_loopfree HA HC HU e T Hlc Hpl Ht Hl
+           (fun Sd Sr _ => joinagree_of_joinfree e Sd Sr Hj)).
 Qed.

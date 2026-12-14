@@ -60,6 +60,10 @@
 //! compares with the loops of the program's own equations
 //! (`proofs/GoatLoopsDec.v`).
 //!
+//! With `--maybe-calls` it also counts, on stderr, the programs whose check makes a `unify` call
+//! outside the class `unify_plain`'s most-general claim covers because a reading holds an entry
+//! of uncertain presence (`goat_unify::stats::CallClass`).
+//!
 //! With `--sources` it writes every source it collected, whether or not it is
 //! in the fragment, one per line as decimal code points: the programs the
 //! lexer's differential test reads (`parser/examples/lex_dump.rs`).
@@ -70,6 +74,7 @@ use goat_checker::hir::{BinOp, Boundary, Expr, ExprId, ExprKind, MatchArm, Symbo
 use goat_checker::lower::{Lowered, lower, lower_with_prelude};
 use goat_checker::ty::{Group, Row, Ty, TypeVar};
 use goat_checker::{Checked, ErrorKind};
+use goat_unify::stats::{CallClass, calls};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
@@ -2751,8 +2756,18 @@ fn main() {
     let mut skipped: BTreeMap<Skip, usize> = BTreeMap::new();
     let mut kept = 0;
     let cycles = std::env::args().any(|arg| arg == "--cycles");
+    let maybe_calls = std::env::args().any(|arg| arg == "--maybe-calls");
+    if maybe_calls {
+        goat_unify::stats::class_calls();
+    }
+    let (mut reaching, mut kept_reaching, mut kept_rec, mut accepted_reaching) = (0, 0, 0, 0);
     for source in &sources {
-        match cycle_line(source) {
+        let before = (calls(CallClass::Maybe), calls(CallClass::Rec));
+        let line = cycle_line(source);
+        let reached = calls(CallClass::Maybe) > before.0;
+        let rec_only = !reached && calls(CallClass::Rec) > before.1;
+        reaching += usize::from(reached);
+        match line {
             Ok((line, cuts)) => {
                 if seen.insert(
                     line.rsplit_once('\t')
@@ -2761,6 +2776,9 @@ fn main() {
                         .to_string(),
                 ) {
                     kept += 1;
+                    kept_reaching += usize::from(reached);
+                    accepted_reaching += usize::from(reached && line.contains("\tOK "));
+                    kept_rec += usize::from(rec_only);
                     if cycles {
                         println!("{cuts}\t{line}");
                     } else {
@@ -2772,6 +2790,23 @@ fn main() {
         }
     }
     eprintln!("corpus: {kept} programs written");
+    if maybe_calls {
+        eprintln!(
+            "corpus: {} sources, {reaching} of them make a unify call outside mg_arm with an entry \
+             of uncertain presence; of the {kept} written, {kept_reaching} ({accepted_reaching} \
+             accepted), and {kept_rec} more make one with a recursive type and none with such an \
+             entry",
+            sources.len()
+        );
+        eprintln!(
+            "corpus: unify calls: {} in mg_arm; outside it, {} with an entry of uncertain \
+             presence, {} with a recursive type, {} too large to read",
+            calls(CallClass::Covered),
+            calls(CallClass::Maybe),
+            calls(CallClass::Rec),
+            calls(CallClass::Large)
+        );
+    }
     for (skip, n) in skipped {
         eprintln!("corpus: skipped {n:>6}  {}", skip.describe());
     }

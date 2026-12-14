@@ -3,7 +3,7 @@
 //! against those it handed to `Unifier::unify_row`. Run with `--no-capture` to see the numbers.
 
 use goat_checker::check;
-use goat_unify::stats::{self, Escape};
+use goat_unify::stats::{self, CallClass, Escape};
 use std::path::{Path, PathBuf};
 
 const ROOTS: [&str; 5] = [
@@ -39,7 +39,11 @@ fn corpus() -> Vec<PathBuf> {
 #[test]
 #[cfg(debug_assertions)]
 fn the_corpus_reports_how_much_record_traffic_stays_plain() {
+    stats::class_calls();
+    let mut programs = 0;
+    let mut reaching_maybe = Vec::new();
     for path in corpus() {
+        let before = stats::calls(CallClass::Maybe);
         let source = std::fs::read_to_string(&path).unwrap();
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -47,9 +51,32 @@ fn the_corpus_reports_how_much_record_traffic_stays_plain() {
             .unwrap()
             .join()
             .unwrap();
+        programs += 1;
+        if stats::calls(CallClass::Maybe) > before {
+            reaching_maybe.push(path);
+        }
     }
     let (rows, plain, escapes) = stats::snapshot();
     println!("record pairs: {rows}, kept plain: {plain}");
+    let (covered, maybe) = (
+        stats::calls(CallClass::Covered),
+        stats::calls(CallClass::Maybe),
+    );
+    println!(
+        "top-level unify calls: {covered} in mg_arm; outside it, {maybe} with an entry of \
+         uncertain presence, {} with a recursive type, {} too large to read",
+        stats::calls(CallClass::Rec),
+        stats::calls(CallClass::Large)
+    );
+    println!(
+        "programs: {programs}, of which {} make a call outside mg_arm with an entry of uncertain \
+         presence",
+        reaching_maybe.len()
+    );
+    for path in &reaching_maybe {
+        println!("  {}", path.display());
+    }
+    assert!(covered > 0 && maybe > 0);
     for (why, count) in &escapes {
         println!("  escape {why:?}: {count}");
     }
