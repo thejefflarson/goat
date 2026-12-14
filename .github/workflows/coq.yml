@@ -56,7 +56,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          relevant='^(proofs/|differential/|checker/|prelude/|parser/|examples/|docs/llm\.md$|grammar/goat\.peg$|\.github/workflows/coq\.yml$)'
+          relevant='^(proofs/|differential/|checker/|unify/|prelude/|parser/|examples/|docs/llm\.md$|grammar/goat\.peg$|\.github/workflows/coq\.yml$)'
           if [ "$EVENT" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           elif git diff --name-only "$BASE...$HEAD" | grep -Eq "$relevant"; then
