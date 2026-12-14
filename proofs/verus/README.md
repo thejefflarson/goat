@@ -2298,12 +2298,21 @@ calls in the same order and escapes the same way, so what goat accepts is unchan
 fields other than `gap` are unchanged everywhere, and `cargo nextest run` passes with no
 snapshot changed. `unify_rows`' last match arm is unreachable (proved).
 
-`plain_coverage` (the equivalence corpus, 3,133 record pairs, 3,132 kept plain) is unchanged:
-`Receivers` 29 and `Rec` 3 are outside the fragment, `TyVarOccurs` 3 is `Gap::Cycle`, and
-`TyVarKinds` 4 is the violation path, refuted at its site (V4d). Every pair in the fragment that
-escapes is refuted or hit the occurs check; none has `Gap::Open`, `Gap::Mirror`, `Gap::Maybe`,
-`Gap::Ordered` or `Gap::Limit`. The counts are per escape reason as `Unifier` classifies it, not a
-run of the ghost `gap`, which a normal build erases.
+`plain_coverage` (the equivalence corpus, 3,133 record pairs, 3,132 kept plain) is unchanged.
+To check that every pair in the fragment is plain or excused, the escapes were counted by site
+once, with a temporary print at each `Outside::escape` (not committed): 42 escapes, at three
+sites.
+
+| site | count | `gap` |
+| --- | --- | --- |
+| `unify_plain`, a receiver | 29 | outside the fragment |
+| `bind_var`, `push_kinds` refuses | 6: 3 against a recursive type (outside the fragment), 3 a `Numeric` set against `Bool` (`blocked`, refuted) | `None` |
+| `unify_plain`, the occurs walk | 4 | `Cycle` |
+
+So on the corpus every escape inside the fragment is refuted or `Cycle`; none is `Limit`,
+`Ordered`, `Maybe`, `Mirror` or `Open`. (`Unifier`'s own classification reports the same 42 as
+`Receivers` 29, `Rec` 3, `TyVarKinds` 4 and `TyVarOccurs` 3, which sorts by the heads rather than
+the site.)
 
 Verus: 933 verified, 0 errors. `surface` runs in its own prover context (`spinoff_prover`): with
 the new postcondition the module context ran out of rlimit.
@@ -2335,8 +2344,8 @@ needs a recursive type). `Ordered` stays by decision (D5). The rest, by arm:
   - `unify_flag`: a method flag that is not a variable or a constant, or a flag variable with
     kinds.
 
-Corpus escapes (`plain_coverage`, 3,133 record pairs): `Receivers` 29 and `Rec` 3 (outside the
-fragment), `TyVarOccurs` 3 (`Cycle`), `TyVarKinds` 4 (refuted, V4d); every other reason 0.
+Corpus escapes (`plain_coverage`, 3,133 record pairs): 32 outside the fragment, 3 refuted,
+4 `Cycle` ("As built, V4i"); none in a gap this list names.
 
 ### Receivers (P6a)
 
