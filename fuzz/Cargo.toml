@@ -11,6 +11,7 @@ goat_cli = { path = "../cli" }
 goat_mir = { path = "../mir" }
 goat_native = { path = "../native" }
 goat_parser = { path = "../parser" }
+goat_unify = { path = "../unify" }
 goat_wamr = { path = "../wamr" }
 
 [dev-dependencies.goat_checker]

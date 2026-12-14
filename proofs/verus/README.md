@@ -151,7 +151,13 @@ lack its label):
   that are equal up to `req` (`teq_req`), when neither reading holds a recursive type
   (`rec_free`).
 
-`r.unclaimed` says the claims below are withheld from the call: it unfolded a recursive pair or
+- if `r.plain && r.clean && mg_arm(old, a, b)`: the most-general claim of `UnifierMostGeneral`,
+  under its premises and up to its re-choice, with the premises carried to the next call
+  (`mg_out`, read without anything opaque as `most_general` by `lemma_most_general`). `mg_arm` is
+  a variable against a non-record, or two inputs whose readings hold no entry of uncertain
+  presence and no recursive type ("As built, V3d" below).
+
+`r.unclaimed` says the claims that ask `!r.unclaimed` are withheld from the call: it unfolded a recursive pair or
 met one again, or it unified an entry of uncertain presence (`req.rs` reads a `Maybe` as the end
 of a row, which is the wrong reading once the presence is decided). The most-general and
 refutation claims, and `lemma_finite_unifier`'s equality of readings, are restricted to runs and
@@ -211,7 +217,9 @@ What the theorem does not say:
   the store well formed (see the table of trusted assumptions); it may rebind, change kinds and
   take ids.
 - Anything about substitutions (most general, refuted) for a run that unified an entry of
-  uncertain presence (P4b, "Entries of uncertain presence" below): such a run is `unclaimed`.
+  uncertain presence (P4b, "Entries of uncertain presence" below): such a run is `unclaimed`,
+  and `mg_arm` excludes its inputs unless one of them is a variable against a non-record. This is
+  the gap V3 leaves ("As built, V3d").
   An entry whose presence is already decided absent, a pair of entries with different
   labels, an entry whose presence has kinds, a row variable against a row holding an entry of
   uncertain presence, and two entries whose fields could clash also escape.
@@ -1885,6 +1893,110 @@ Every arm re-verifies with the new `re_choice`: each closes with `sg` itself
 (`lemma_re_choice_empty`) or reads a sub-call's re-choice as `sg` through `lemma_re_choice_xf`,
 which now also rules out `re_bound` in the class `xf_t`, since there no atom is `re_free`.
 
+#### As built, V3d: what V3 proves, and the gap it leaves (#1021)
+
+V3 stops here (owner, 2026-12-14). It ships what is proved and names the rest.
+
+**The theorem.** `unify_plain` ensures
+`r.plain && r.clean && mg_arm(old(s), a, b) ==> mg_out(old(s), final(s), a, b)`, and
+`lemma_most_general` reads `mg_out` as `most_general(s0, s, a, b)`, which has nothing opaque in it:
+
+> for every flag set `fs` and every substitution `sg` such that `sg` respects `s0` and unifies `a`
+> and `b`, `s0` is finite, and the flag discipline (`flag_disc`), premises 2 to 5 (`prem_pair`:
+> `ps_a`, `ld_t`, `af_t`, `rows_agree`), `meets_agree` and `rows_nodup` hold of the inputs'
+> readings `full(s0, a)` and `full(s0, b)`, there are a re-choice `sg1` of `sg` on the inputs
+> (`re_choice`), an `sg2` that respects `s` and agrees with `sg1` below `s0.limit()`, and a flag
+> set `fs2`, such that `carries(s0, s, fs, fs2, sg1, sg2, s0.limit())`.
+
+`mg_arm(s0, a, b)` is the class the theorem covers. It holds when
+
+- one input reads as a variable `x` and the other as a type that is neither `x` nor a record (the
+  bind arm; the type may hold anything, entries of uncertain presence included), or
+- both readings are in `xf_t`: no recursive type, and every record and variant, at any depth,
+  has only entries of certain presence (`Ext`) and ends in the empty row or a row variable.
+
+Every run on such a pair takes only arms that are proved: the bind arm (`bind_var`,
+`bind_record`), the function arm, the constant arms, and the record and variant arms through
+`unify_rows`' extension, row-variable and empty arms, with `surface` growing an unkinded row
+variable. Each arm closes with the empty re-choice, `sg1 = sg`.
+
+**Proved on their own, not reached through `unify_rows`.** Four arms that meet an entry of
+uncertain presence prove step 2 when their sub-pairs are in `xf_t`. `unify_rows` does not
+dispatch to them under a claim, because the rest of a row that holds such an entry is not in
+`xf_t`, so no row pair with an entry of uncertain presence is covered by the theorem above:
+
+| arm | claim on a clean plain run | condition |
+| --- | --- | --- |
+| `unify_absent` (an entry against the empty row) | `mg_res` | `xf_t` of the record behind the entry |
+| `unify_entries`, one entry of uncertain presence | `mg_res` | `ent_xf` of both entries |
+| `unify_entries`, two entries of uncertain presence | `mg_res_ag` | `mm_ok` (fields and rests in `xf_t`, one field an open variable) or `settle_ok` |
+| `settle_absent` | `mg_res_ag` | `settle_ok` (the fields' heads clash, the rests in `xf_t`) |
+| `unify_mirror` (an entry against an extension of another label) | `mg_res` | `ent_xf` of the entry and `xf_t` of the other record |
+
+`unify_swap_maybe` (an extension against an entry of uncertain presence of another label) has no
+claim.
+
+**The gap.** Not covered, by the theorem or by anything else:
+
+- the most-general claim for any pair whose readings hold an entry of uncertain presence, other
+  than a variable against a non-record: rows holding `Maybe` entries reached through `unify_rows`
+  (the class this note calls `xm_t`);
+- the refutation claim for the same runs: they are still `unclaimed`, so
+  `!r.unclaimed && r.refuted ==> ...` says nothing of them;
+- pairs with a recursive type, which were never in the class (`rec_free`).
+
+In Rocq the hypothesis is split to match (`GoatUnifySpec.v`): `UnifierMostGeneralCertain` is
+`UnifierMostGeneral` restricted to `verusClass T1 T2 = true` (a variable against a non-record, or
+both inputs free of `row_Maybe`, tag groups and recursive types), which is what this theorem
+restates through the D5 table; `UnifierMostGeneralUncertain` is the rest, which nothing proves.
+`unifier_most_general_of_parts` puts them together, and `statementA_loopfree` and
+`statementA_joinfree` take the two as separate premises. A tag group is excluded whole on the
+Rocq side because no row of the D5 table maps `typ_Grp` to a variant or a recursive type.
+
+**How much of the corpus reaches it.** `core_corpus -- --maybe-calls` classes every top-level
+`Unifier::unify` call by `mg_arm`, reading through the store as `full` does (a decided entry of
+uncertain presence still counts). Measured 2026-12-14 on `main` at `b7318aa2` plus this change,
+debug build:
+
+| | count |
+| --- | --- |
+| sources collected | 82,044 |
+| sources with a call outside `mg_arm` because of an entry of uncertain presence | 5,079 (6.2%) |
+| programs written to the differential corpus (in the calculus's fragment, deduplicated) | 51,862 |
+| of those, with such a call | 4,801 (9.3%), of which the checker accepts 1,199 |
+| of those, with a call outside `mg_arm` because of a recursive type and none of the first kind | 6,533 (12.6%) |
+| top-level calls: in `mg_arm` / outside, uncertain presence / outside, recursive type | 761,381 / 15,500 / 56,405 |
+
+`plain_coverage` reports the same split on its smaller corpus (86 files): 5 of them make such a
+call (`examples/spread_update.goat` and four `equivalence/reject_*` programs). The count is of
+the checker's calls, not Coq W's. W grows a row with an entry of uncertain presence
+(`rewrite_row` builds `row_Maybe` with a fresh presence) where `surface` grows an extension, so W's
+own calls meet `row_Maybe` more often, and on W the Rocq class covers fewer calls than the Rust
+count suggests. That was not measured.
+
+The recursive-type count is a second gap on statement A's own fragment. `plain e` excludes
+`fold`, `unfold` and methods, not tags or lists, and the checker types a list as a recursive type
+(`vocab::list`: `μb. [Empty, Link: {0: item, 1: b}]`), where Rocq has a tag group. The D5 row
+"the fragment of statement A's inputs" reads that fragment as non-recursive, which it is not for
+list programs: 6,533 of the written programs make a call that only a recursive type keeps out of
+`mg_arm`.
+
+**What finishing it would take** (the `xm_t` brief, not started):
+
+1. A class `xm_t` that admits `Maybe` entries, with `xm_keeps` (the old variables keep it).
+2. `mg_out` split for it, as `mg_res` and `mg_res_ag` already split it for the arms.
+3. The central lemma: the meets premise (`meets_agree`, `rows_agree` at the call's own pair)
+   threaded from a row pair to its sub-pairs. It does not pass along a binding
+   (`example_rows_agree_not_through_binding`); the dead-only re-choice and `lemma_dead_frame` are
+   the route left.
+4. All eight `unify_rows` arms proved under `xm_t`, `unify_swap_maybe` included.
+5. `grow_out` for a `surface` that grows past an entry of uncertain presence.
+6. `mg_arm` widened to `xm_t`.
+7. Kinded growth: `surface` on a kinded row variable (`maybe_ok`, V4c), whose `respects` claim
+   is guarded by `!maybe_ok`.
+8. `Run::unclaimed` no longer set by a `Maybe` run except through `settle_absent`, which also
+   gives the refutation claim for those runs.
+
 #### As built, V4a (closed rows that lack a label)
 
 `unify_rows` no longer hands a pair to the old code when the failure is a label that a closed row
@@ -2229,8 +2341,8 @@ Decision (owner's coordinator, 2026-12-11): statement A's lemma has the form
 `respects(sg, s0) && unifies(sg, a, b) && fragment && enough fuel and limits ==> r.plain`, which is
 premise 6 of `UnifierMostGeneral`. Every escape that remains on an error path owes a refutation at
 its own site (no respecting substitution unifies the pair), carried up by a ghost `blocked`
-postcondition on non-plain runs. The lift needs the runs before it to be `!unclaimed`, so it waits
-for V3 to read `Maybe` through `apply`. Order: the two `Presence` pairs (done, "As built, V4c"), the mirrored order, the refutations that do not need `Maybe`, then the lemma.
+postcondition on non-plain runs. The lift needs the runs before it to be `!unclaimed`. V3 stopped
+before `Maybe` runs were claimed ("As built, V3d"), so the lift can rest only on pairs in `mg_arm`. Order: the two `Presence` pairs (done, "As built, V4c"), the mirrored order, the refutations that do not need `Maybe`, then the lemma.
 
 Corpus escapes that remain, by cause (`plain_coverage`, same 3,133 pairs):
 
@@ -2613,22 +2725,23 @@ reads both sides.
 | `UnifierMostGeneral` part | Coq text (`GoatUnifySpec.v`) | Verus spec fn today | Until |
 | --- | --- | --- | --- |
 | input shape: `pf`, `atT n`, `DOk D n` | `pf`, `atT` (`GoatCompleteRfRows.v`), `DOk` (`GoatInferSort.v`) | `typ_below`, `rw_below`, `Store::wf` | nothing |
+| the class of the inputs (amendment 2026-12-14, fourth part) | `UnifierMostGeneralOn C`; `UnifierMostGeneralCertain` at `verusClass` (`certainT`, `bindsTo`), `UnifierMostGeneralUncertain` at its complement | `mg_arm` (`xf_in`: `xf_t`, `xf_rw` of the two `full`s; or `res` of one side a variable and of the other neither it nor a record). `certainT` also excludes `typ_Grp` and `typ_Mu`; `xf_t` excludes `Rec` and admits `Variant` | done; `UnifierMostGeneralUncertain` is not covered (V3d) |
 | premise 1, `KR D d_any Sg` | `KR` (`GoatInferSort.v`): `kres`, `rkres` | `respects`: sorts (`sat_b`, `rsat_b`) and lacks (`rl`: syntactic, a row variable lacks nothing, as `rkok d_any` reads it) | nothing |
-| `DsrtA D Sg` (row sorts `Any` or `Eq`, no `Numeric` or `Quot` atom sent to a record) | `DsrtA`, `DrowA`, `NNA` | none | V3 |
-| premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`, `ps_args` (an index recursion over a function's arguments, `lemma_ps_func`); `prem_one` asks it of `full(s, t)` (V3c, first part), `lemma_prem_one_func` hands it to the parts (second part), not yet asked by `respects` or `unify_plain`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable) | V3c |
-| premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), `prem_one` asks it of `full(s, t)`, not yet asked by `respects` or `unify_plain`; `rwf` on row-variable images, with `rl` read as `rlacks` | V3c |
-| premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), in `prem_one`, carried across a call by `lemma_prem_carry` (`lemma_sat_kall`: `sat_b` is invariant under `kall`), not yet asked | V3c |
-| premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), `prem_pair` asks it of the two `full`s, not yet asked by `unify_plain`. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding. `ag_l` also asks a dead pair's flags to agree, which has no Coq twin: the calculus has no flags (see "As built, V3c, the mirror arm, and flags in `AgDead`") | V3c |
-| premise 5b, `MeetsAgree D Sg T1 T2` (amendment 2026-12-14, second part) | `MeetsAgree`, `Meets`, `junction`, `covered`, `rtail`, `rless`, `rdrop`, `rkeep` | `meets_agree`, `meets_ag`, `meets`, `meets_eq`, `meets_from`, `meet_part`, `row_part`, `junction`, `covered`, `row_tail`, `rw_less`, `rw_drop`, `rw_keep`; `mg_pre` asks it of the two `full`s with the store's lacks. `meet_part` also pairs flags and enters variants, which the calculus does not have (see "As built, V3c, entries that meet through a variable agree") | V3c |
-| premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), not yet asked by `unify_plain` | threading, with V3c (see "As built, V3b, second part") |
-| (no Coq premise) the flag discipline `fd`: flag variables and type variables are disjoint | none: the calculus has no method flags | `flag_disc` (`fd_t`, `fd_rw`, `fd_flag` of `full(s, a)` and `full(s, b)`, over a set `fs` of flag variables), carried by `fd_carries` inside `carries`; the checker meets it (see "As built, V3c, the flag discipline"); not yet asked by `unify_plain` | V3c |
-| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | V3c: `unifies` under `psA` (V3a done) |
+| `DsrtA D Sg` (row sorts `Any` or `Eq`, no `Numeric` or `Quot` atom sent to a record) | `DsrtA`, `DrowA`, `NNA` | none. As a premise it is not needed: `most_general` holds without it. As a conclusion (`PkgF`'s `DsrtA D' S2`) it is not restated: `carries` does not say it of `sg2` | open (conclusion half) |
+| premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`, `ps_args` (an index recursion over a function's arguments, `lemma_ps_func`); `prem_one` asks it of `full(s, t)` (V3c, first part), `lemma_prem_one_func` hands it to the parts (second part), asked by `mg_pre`, so by `most_general`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable) | done on `mg_arm` (V3d); the rest is the gap |
+| premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), `prem_one` asks it of `full(s, t)`, asked by `mg_pre`, so by `most_general`; `rwf` on row-variable images, with `rl` read as `rlacks` | done on `mg_arm` (V3d); the rest is the gap |
+| premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), in `prem_one`, carried across a call by `lemma_prem_carry` (`lemma_sat_kall`: `sat_b` is invariant under `kall`), asked by `mg_pre` | done on `mg_arm` (V3d); the rest is the gap |
+| premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), `prem_pair` asks it of the two `full`s, asked by `mg_pre`. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding. `ag_l` also asks a dead pair's flags to agree, which has no Coq twin: the calculus has no flags (see "As built, V3c, the mirror arm, and flags in `AgDead`") | done on `mg_arm` (V3d); the rest is the gap |
+| premise 5b, `MeetsAgree D Sg T1 T2` (amendment 2026-12-14, second part) | `MeetsAgree`, `Meets`, `junction`, `covered`, `rtail`, `rless`, `rdrop`, `rkeep` | `meets_agree`, `meets_ag`, `meets`, `meets_eq`, `meets_from`, `meet_part`, `row_part`, `junction`, `covered`, `row_tail`, `rw_less`, `rw_drop`, `rw_keep`; `mg_pre` asks it of the two `full`s with the store's lacks. `meet_part` also pairs flags and enters variants, which the calculus does not have (see "As built, V3c, entries that meet through a variable agree") | done on `mg_arm` (V3d); the rest is the gap |
+| premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), asked by `mg_pre` | done on `mg_arm` (V3d); the rest is the gap |
+| (no Coq premise) the flag discipline `fd`: flag variables and type variables are disjoint | none: the calculus has no method flags | `flag_disc` (`fd_t`, `fd_rw`, `fd_flag` of `full(s, a)` and `full(s, b)`, over a set `fs` of flag variables), carried by `fd_carries` inside `carries`; the checker meets it (see "As built, V3c, the flag discipline"); asked by `mg_pre` | done on `mg_arm` (V3d); the rest is the gap |
+| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | done on `mg_arm` (V3d); the rest is the gap |
 | success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; an escape is refuted (`r.refuted` on a non-plain run, V4d) or outside `in_fragment` | V4, item 4 |
-| (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits` | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
-| conclusion 1, the re-choice `Sg'` at atoms dead-only in both inputs (amendment 2026-12-14), with `teqD` images | `ReChoice`, `occT`, `deadT`, `deadOnly` | `re_at`, `same_at`, `occ_t`, `occ_args`, `occ_rw`, `dead_t`, `dead_rw`, `dead_only`, `re_free`, `re_bound`, `re_at_s`, `re_choice` (of the two `full`s), in `mg_step` as `exists sg1`: at every atom `sg1` gives `sg`'s type and row images, or the atom stands in `full(s, a)` or `full(s, b)` and every occurrence, as a type or a row variable, is inside a field `sg` reads absent, or (Verus only, amendment 2026-12-14, third part) the atom is bound in the store and `sg1` reads it as its binding's reading, which has such an atom; and `kall` of the images under `sg1` and `sg`. Same atoms as Coq, except that `occ_t` and `dead_t` also walk a method flag (the calculus has none) and neither enters a recursive type (outside the fragment). Every arm closes with `sg1 = sg`. `lemma_dead_frame`, `lemma_re_keeps_parts_dead` and `lemma_re_keeps_seq` give the frame and the composition of re-choices for any images (see "As built, V3c, the re-choice widened to dead-only atoms") | V3c |
+| (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits`. The checker types a list as a recursive type, so `no_rec` leaves out list programs, which `plain e` keeps (V3d) | the final lemma assumes it; V4d proves the receiver and row-kinds escapes outside it |
+| conclusion 1, the re-choice `Sg'` at atoms dead-only in both inputs (amendment 2026-12-14), with `teqD` images | `ReChoice`, `occT`, `deadT`, `deadOnly` | `re_at`, `same_at`, `occ_t`, `occ_args`, `occ_rw`, `dead_t`, `dead_rw`, `dead_only`, `re_free`, `re_bound`, `re_at_s`, `re_choice` (of the two `full`s), in `mg_step` as `exists sg1`: at every atom `sg1` gives `sg`'s type and row images, or the atom stands in `full(s, a)` or `full(s, b)` and every occurrence, as a type or a row variable, is inside a field `sg` reads absent, or (Verus only, amendment 2026-12-14, third part) the atom is bound in the store and `sg1` reads it as its binding's reading, which has such an atom; and `kall` of the images under `sg1` and `sg`. Same atoms as Coq, except that `occ_t` and `dead_t` also walk a method flag (the calculus has none) and neither enters a recursive type (outside the fragment). Every arm closes with `sg1 = sg`. `lemma_dead_frame`, `lemma_re_keeps_parts_dead` and `lemma_re_keeps_seq` give the frame and the composition of re-choices for any images (see "As built, V3c, the re-choice widened to dead-only atoms") | done on `mg_arm` (V3d); the rest is the gap |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
-| conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` (of `Sg'`) | `agree(sg1, sg2, ..)` and `respects(sg2, s)` in `mg_step`, `lemma_factors`, per variable; `lemma_apply_full` (a respecting `sg` makes `t` and `full(s, t)` equal up to `req`, under `ps_a` and `flags_leaf` of the reading) and `lemma_carries_bind` (step 2's bind case) | V3 (the arms that hold entries of uncertain presence) |
-| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT`, `af` and the lacks, of the old variables `s` leaves free), used by `lemma_prem_carry` to move premises 2 to 4 to the next sub-call, and composed by `lemma_carries_trans`; not yet a conclusion of `unify_plain`. `flags_leaf` of what an old variable reads as is not carried by a call without the flag discipline (`example_flag_bound_off_leaf`); `carries` carries the discipline (`fd_carries`), which gives it (`lemma_fd_carries_flags_leaf`) | V3c |
+| conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` (of `Sg'`) | `agree(sg1, sg2, ..)` and `respects(sg2, s)` in `mg_step`, `lemma_factors`, per variable; `lemma_apply_full` (a respecting `sg` makes `t` and `full(s, t)` equal up to `req`, under `ps_a` and `flags_leaf` of the reading) and `lemma_carries_bind` (step 2's bind case) | done on `mg_arm` (V3d); the rest is the gap |
+| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT`, `af` and the lacks, of the old variables `s` leaves free), used by `lemma_prem_carry` to move premises 2 to 4 to the next sub-call, and composed by `lemma_carries_trans`; a conclusion of `unify_plain` through `mg_step` (`most_general`), except `DsrtA` (row above). `flags_leaf` of what an old variable reads as is not carried by a call without the flag discipline (`example_flag_bound_off_leaf`); `carries` carries the discipline (`fd_carries`), which gives it (`lemma_fd_carries_flags_leaf`) | done on `mg_arm` (V3d); the rest is the gap |
 
 The premises `DOk D n` and `DsrtA D Sg` are not in the amendment's list of six; they are the
 environment conditions `unify_tD_complete_full` has (`DOk`, `DrowW`) and `PkgF` carries
