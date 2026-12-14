@@ -20912,6 +20912,157 @@ proof fn example_rechoice_dead_field_var(sg: Subst, v: u32, r: u32, q: u32, y: u
     lemma_dead_frame(sg, sy, t2);
 }
 
+/// The record `{a: ta, b: tb, c: tc}` of three plain fields.
+pub open spec fn cx_rec3(ta: Typ, tb: Typ, tc: Typ) -> Typ {
+    let u = Typ::Unit;
+    Typ::Record(
+        Rw::Ext(
+            "a"@,
+            Box::new(ta),
+            Box::new(u),
+            Box::new(
+                Rw::Ext(
+                    "b"@,
+                    Box::new(tb),
+                    Box::new(u),
+                    Box::new(Rw::Ext("c"@, Box::new(tc), Box::new(u), Box::new(Rw::Empty))),
+                ),
+            ),
+        ),
+    )
+}
+
+/// A counterexample to step 2 with the re-choice over dead-only atoms. The unifier takes
+/// `{a: v, b: v, c: y}` against `{a: {l^r: y}, b: {l^q: Int}, c: w}` cleanly to a store that
+/// binds `v` to `{l^r: y}`, `r` to `q`, `y` to `Int` and `w` to `Int`. `sg` sends `v` to `{}`,
+/// `r` and `q` to `Bool` and `y` and `w` to `Bool`; it unifies the two and the rows agree, since
+/// the two `l` entries are never paired in the inputs' images. `y` stands live in the `c` entry of
+/// the first input, so it is not dead-only and every re-choice keeps it at `Bool`, and no `sg2`
+/// agrees with it at `y` and respects the store.
+proof fn example_rechoice_misses_live_copy(
+    sg: Subst,
+    sg1: Subst,
+    s: &Store,
+    sg2: Subst,
+    v: u32,
+    r: u32,
+    q: u32,
+    y: u32,
+    w: u32,
+)
+    requires
+        v != r && v != q && v != y && v != w && r != q && r != y && r != w && q != y && q != w && y
+            != w,
+        (sg.ty)(v) == Typ::Record(Rw::Empty),
+        (sg.ty)(r) == Typ::Bool,
+        (sg.ty)(q) == Typ::Bool,
+        (sg.ty)(y) == Typ::Bool,
+        (sg.ty)(w) == Typ::Bool,
+        re_at(
+            sg,
+            sg1,
+            cx_rec3(Typ::Var(v), Typ::Var(v), Typ::Var(y)),
+            cx_rec3(cx_maybe(Typ::Var(r), Typ::Var(y)), cx_maybe(Typ::Var(q), Typ::Int), Typ::Var(w)),
+        ),
+        bound(s, y) == Some(Typ::Int),
+        respects(sg2, s),
+    ensures
+        unifies(
+            sg,
+            cx_rec3(Typ::Var(v), Typ::Var(v), Typ::Var(y)),
+            cx_rec3(cx_maybe(Typ::Var(r), Typ::Var(y)), cx_maybe(Typ::Var(q), Typ::Int), Typ::Var(w)),
+        ),
+        rows_agree(
+            sg,
+            cx_rec3(Typ::Var(v), Typ::Var(v), Typ::Var(y)),
+            cx_rec3(cx_maybe(Typ::Var(r), Typ::Var(y)), cx_maybe(Typ::Var(q), Typ::Int), Typ::Var(w)),
+        ),
+        !agree(sg1, sg2, y as int + 1),
+{
+    let e = Rw::Empty;
+    let (l, u, bl) = ("l"@, Typ::Unit, Typ::Bool);
+    let t1 = cx_rec3(Typ::Var(v), Typ::Var(v), Typ::Var(y));
+    let t2 = cx_rec3(cx_maybe(Typ::Var(r), Typ::Var(y)), cx_maybe(Typ::Var(q), Typ::Int), Typ::Var(w));
+    let ma = Rw::Maybe(l, Box::new(bl), Box::new(bl), Box::new(u), Box::new(e));
+    let mb = Rw::Maybe(l, Box::new(bl), Box::new(Typ::Int), Box::new(u), Box::new(e));
+    let (te, ta, tb) = (Typ::Record(e), Typ::Record(ma), Typ::Record(mb));
+    reveal_with_fuel(apply, 4);
+    reveal_with_fuel(apply_rw, 4);
+    assert(apply(sg, cx_maybe(Typ::Var(r), Typ::Var(y))) == ta);
+    assert(apply(sg, cx_maybe(Typ::Var(q), Typ::Int)) == tb);
+    assert(apply(sg, t1) == cx_rec3(te, te, bl));
+    let rw2 = Rw::Ext("c"@, Box::new(Typ::Var(w)), Box::new(u), Box::new(e));
+    let rw1 = Rw::Ext("b"@, Box::new(cx_maybe(Typ::Var(q), Typ::Int)), Box::new(u), Box::new(rw2));
+    assert(apply_rw(sg, rw2) == Rw::Ext("c"@, Box::new(bl), Box::new(u), Box::new(e)));
+    assert(apply_rw(sg, rw1) == Rw::Ext(
+        "b"@,
+        Box::new(tb),
+        Box::new(u),
+        Box::new(Rw::Ext("c"@, Box::new(bl), Box::new(u), Box::new(e))),
+    ));
+    assert(apply(sg, t2) == cx_rec3(ta, tb, bl));
+    lemma_kr_all_abs(l, bl, u, e);
+    lemma_kr_all_abs(l, Typ::Int, u, e);
+    lemma_kr_all_sym(ma, e);
+    lemma_kr_all_sym(mb, e);
+    lemma_kall_rows(e, ma);
+    lemma_kall_rows(e, mb);
+    lemma_kall_refl(u);
+    lemma_kall_refl(bl);
+    lemma_kr_all_refl(e);
+    let rc = Rw::Ext("c"@, Box::new(bl), Box::new(u), Box::new(e));
+    let rb1 = Rw::Ext("b"@, Box::new(te), Box::new(u), Box::new(rc));
+    let rb2 = Rw::Ext("b"@, Box::new(tb), Box::new(u), Box::new(rc));
+    let ra1 = Rw::Ext("a"@, Box::new(te), Box::new(u), Box::new(rb1));
+    let ra2 = Rw::Ext("a"@, Box::new(ta), Box::new(u), Box::new(rb2));
+    lemma_kr_all_cons("c"@, bl, u, e, bl, u, e);
+    lemma_kr_all_cons("b"@, te, u, rc, tb, u, rc);
+    lemma_kr_all_cons("a"@, te, u, rb1, ta, u, rb2);
+    lemma_kall_rows(ra1, ra2);
+    reveal_with_fuel(rents, 4);
+    reveal_with_fuel(ag_l, 3);
+    reveal_with_fuel(ag_l_eq, 2);
+    reveal_with_fuel(ag_n, 2);
+    assert forall|m: Seq<char>| #[trigger] ag_l_eq(0)(rents(e, m), rents(ma, m)) by {
+        assert(rents(e, m) =~= Seq::<(bool, Typ, Typ)>::empty());
+    }
+    assert forall|m: Seq<char>| #[trigger] ag_l_eq(0)(rents(e, m), rents(mb, m)) by {
+        assert(rents(e, m) =~= Seq::<(bool, Typ, Typ)>::empty());
+    }
+    lemma_ag_record(0, e, ma);
+    lemma_ag_record(0, e, mb);
+    assert(ag_n(1, bl, bl));
+    assert forall|m: Seq<char>| #[trigger] ag_l_eq(1)(rents(ra1, m), rents(ra2, m)) by {
+        if m == "a"@ {
+            assert(rents(ra1, m) =~= seq![(false, te, u)]);
+            assert(rents(ra2, m) =~= seq![(false, ta, u)]);
+        } else if m == "b"@ {
+            assert(rents(ra1, m) =~= seq![(false, te, u)]);
+            assert(rents(ra2, m) =~= seq![(false, tb, u)]);
+        } else if m == "c"@ {
+            assert(rents(ra1, m) =~= seq![(false, bl, u)]);
+            assert(rents(ra2, m) =~= seq![(false, bl, u)]);
+        } else {
+            assert(rents(ra1, m) =~= Seq::<(bool, Typ, Typ)>::empty());
+        }
+    }
+    lemma_ag_record(1, ra1, ra2);
+    assert(ag_n(2, apply(sg, t1), apply(sg, t2)));
+    reveal_with_fuel(dead_t, 2);
+    reveal_with_fuel(dead_rw, 4);
+    let ry = Rw::Ext("c"@, Box::new(Typ::Var(y)), Box::new(u), Box::new(e));
+    let ry1 = Rw::Ext("b"@, Box::new(Typ::Var(v)), Box::new(u), Box::new(ry));
+    assert(!dead_t(sg, y, false, Typ::Var(y)));
+    assert(!dead_rw(sg, y, false, ry));
+    assert(!dead_rw(sg, y, false, ry1));
+    assert(t1 == Typ::Record(Rw::Ext("a"@, Box::new(Typ::Var(v)), Box::new(u), Box::new(ry1))));
+    assert(!dead_only(sg, y, t1));
+    assert(same_at(sg, sg1, y));
+    assert(apply(sg2, Typ::Int) == Typ::Int);
+    assert(kall(sub_ty(sg2, y), Typ::Int));
+    lemma_kall_clash(bl, Typ::Int);
+}
+
 /// `sg` is a re-choice of itself on any pair.
 proof fn lemma_re_choice_empty(s: &Store, sg: Subst, a: Typ, b: Typ)
     ensures
