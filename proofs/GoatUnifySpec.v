@@ -164,28 +164,27 @@ Definition RowsAgree (Sg : sub) (T1 T2 : typ) : Prop := AgT (apT Sg T1) (apT Sg 
 
 (* ---- the re-choice ---- *)
 
-(* [Sg] with the atoms of [ps] read [Bool]. *)
-Definition reB (Sg : sub) (ps : list atom) : sub :=
-  Sub (fun x => if in_dec Atom.eq_dec x ps then typ_Bool else sT Sg x) (sR Sg).
-
-(* [p] is the presence of an entry of [T]. *)
-Fixpoint presT (p : atom) (T : typ) {struct T} : Prop :=
+(* [p] stands in [T], as a type or a row variable. *)
+Fixpoint occT (p : atom) (T : typ) {struct T} : Prop :=
   match T with
-  | typ_Arrow A B => presT p A \/ presT p B
-  | typ_Record R => presR p R
-  | typ_Grp _ A => presT p A
+  | typ_Var q => q = p
+  | typ_Arrow A B => occT p A \/ occT p B
+  | typ_Record R => occR p R
+  | typ_Grp _ A => occT p A
+  | typ_Mu A => occT p A
   | _ => False
   end
-with presR (p : atom) (R : row) {struct R} : Prop :=
+with occR (p : atom) (R : row) {struct R} : Prop :=
   match R with
-  | row_Ext _ T R' => presT p T \/ presR p R'
-  | row_Maybe _ P T R' => P = typ_Var p \/ presT p T \/ presR p R'
-  | _ => False
+  | row_Empty => False
+  | row_Var q => q = p
+  | row_Ext _ T R' => occT p T \/ occR p R'
+  | row_Maybe _ P T R' => occT p P \/ occT p T \/ occR p R'
   end.
 
-(* Every occurrence of [p] in [T] is where [Sg] reads it dead: inside a field of an entry whose
-   presence [Sg] reads [Bool], or where [Sg] reads [p] itself as [Bool].  [d] says the walk is
-   already inside such a place.  The walk is over [T] itself, not [apT Sg T], because [reB] changes
+(* Every occurrence of [p] in [T], as a type or a row variable, is where [Sg] reads it dead:
+   inside a field of an entry whose presence [Sg] reads [Bool].  [d] says the walk is already
+   inside such a place.  The walk is over [T] itself, not [apT Sg T], because a re-choice changes
    the atoms that stand in [T], not those inside the images [Sg] gives its variables. *)
 Fixpoint deadT (Sg : sub) (p : atom) (d : Prop) (T : typ) {struct T} : Prop :=
   match T with
@@ -198,14 +197,20 @@ Fixpoint deadT (Sg : sub) (p : atom) (d : Prop) (T : typ) {struct T} : Prop :=
   end
 with deadR (Sg : sub) (p : atom) (d : Prop) (R : row) {struct R} : Prop :=
   match R with
+  | row_Var q => q = p -> d
   | row_Ext _ T R' => deadT Sg p d T /\ deadR Sg p d R'
   | row_Maybe _ P T R' =>
       deadT Sg p d P /\ deadT Sg p (d \/ is_abs (apT Sg P) = true) T /\ deadR Sg p d R'
   | _ => True
   end.
 
-Definition deadOnly (Sg : sub) (p : atom) (T : typ) : Prop :=
-  deadT Sg p (sT Sg p = typ_Bool) T.
+Definition deadOnly (Sg : sub) (p : atom) (T : typ) : Prop := deadT Sg p False T.
+
+(* [Sg'] is [Sg] with any images at atoms that stand in [T1] or [T2] and only where [Sg] reads
+   them dead (ADR 0044, amendment 2026-12-14). *)
+Definition ReChoice (Sg Sg' : sub) (T1 T2 : typ) : Prop :=
+  forall p, (sT Sg' p = sT Sg p /\ sR Sg' p = sR Sg p) \/
+            ((occT p T1 \/ occT p T2) /\ deadOnly Sg p T1 /\ deadOnly Sg p T2).
 
 (* ---- the package of a step ---- *)
 
@@ -229,11 +234,10 @@ Definition PkgF (DT : denv) (D : denv) (Sg : sub) (n : nat) (s : sub) (D' : denv
 (* ---- the hypothesis ---- *)
 
 (* [unify_tD_complete_full] with the premise that [Sg] reads every entry present widened to the
-   admissibility class, and its conclusion up to a re-choice [Sg'] of [Sg] on presence atoms that
-   matter only inside dead fields.  [PkgF] says [Sg'] factors through the step, the step only
-   refines the environment, and the images of the old atoms meet the premises again at [S2] and
-   [D'], so the next call meets them too.  [DOk] and [DsrtA] are premises because [PkgF]
-   carries them. *)
+   admissibility class, and its conclusion up to a re-choice [Sg'] of [Sg] at atoms that matter
+   only inside dead fields.  [PkgF] says [Sg'] factors through the step, the step only refines
+   the environment, and the images of the old atoms meet the premises again at [S2] and [D'], so
+   the next call meets them too.  [DOk] and [DsrtA] are premises because [PkgF] carries them. *)
 Definition UnifierMostGeneral : Prop :=
   forall (D : denv) Sg T1 T2 n,
     DOk D n -> DsrtA D Sg -> KR D d_any Sg ->
@@ -244,13 +248,12 @@ Definition UnifierMostGeneral : Prop :=
     af d_any Sg T1 -> af d_any Sg T2 ->
     RowsAgree Sg T1 T2 ->
     teqD d_any (apT Sg T1) (apT Sg T2) ->
-    exists s D' n' S2 ps,
+    exists s D' n' S2 Sg',
       Stable (fun f => unify_tD f D T1 T2 n = Some (s, D', n')) /\
-      (forall p, In p ps -> presT p T1 \/ presT p T2) /\
-      (forall p, In p ps -> deadOnly Sg p T1 /\ deadOnly Sg p T2) /\
-      teqD d_any (apT (reB Sg ps) T1) (apT Sg T1) /\
-      teqD d_any (apT (reB Sg ps) T2) (apT Sg T2) /\
-      PkgF d_any D (reB Sg ps) n s D' n' S2.
+      ReChoice Sg Sg' T1 T2 /\
+      teqD d_any (apT Sg' T1) (apT Sg T1) /\
+      teqD d_any (apT Sg' T2) (apT Sg T2) /\
+      PkgF d_any D Sg' n s D' n' S2.
 
 (* [RowsAgree] asks nothing of two present entries' fields and rejects a dead field that
    disagrees with the entry it is paired with. *)
@@ -279,4 +282,22 @@ Proof.
   unfold RowsAgree, apT. simpl. apply AgRecord. intros l. simpl. destruct (Nat.eqb l 0).
   - apply AgDeadL; [ apply teqD_refl | apply AgOther; exact I | apply AgNilL ].
   - apply AgNilL.
+Qed.
+
+(* The counterexample of #1021, against [{a: v, b: v}]: [y] is no presence atom, the unifier binds
+   it to [Bool], and [Sg] reads it [Int] inside a field [Sg] reads absent.  [Sg] with [y] read
+   [Bool] is a re-choice. *)
+Example rechoice_dead_field_var : forall Sg v r q y,
+  v <> y -> r <> y -> q <> y -> sT Sg r = typ_Bool ->
+  ReChoice Sg (Sub (fun x => if Atom.eq_dec x y then typ_Bool else sT Sg x) (sR Sg))
+    (typ_Record (row_Ext 0 (typ_Var v) (row_Ext 1 (typ_Var v) row_Empty)))
+    (typ_Record (row_Ext 0 (typ_Record (row_Maybe 2 (typ_Var r) (typ_Var y) row_Empty))
+                (row_Ext 1 (typ_Record (row_Maybe 2 (typ_Var q) typ_Bool row_Empty)) row_Empty))).
+Proof.
+  intros Sg v r q y Hv Hr Hq HSr p. destruct (Atom.eq_dec p y) as [-> | Hp].
+  - right. unfold deadOnly. simpl.
+    split; [ right; left; right; left; reflexivity | ].
+    split; repeat split; intros; subst; try contradiction; auto.
+    right. unfold apT. simpl. rewrite HSr. reflexivity.
+  - left. simpl. destruct (Atom.eq_dec p y); [ contradiction | split; reflexivity ].
 Qed.

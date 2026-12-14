@@ -179,7 +179,8 @@ proves that W's unifier is complete on rows with entries of uncertain presence (
 that exists only if its presence `p` is `Unit`). Statement A takes that step as a third named
 hypothesis, `UnifierMostGeneral` (`GoatUnifySpec.v`): the shape of `unify_tD_complete_full` (`GoatCompleteRfRows.v`),
 widened from witnesses that read every entry present to witnesses that read each entry present or
-absent. The Verus proofs of the real unifier carry it (the audit table of `UnifierMostGeneral` in
+absent, and with its conclusion up to a re-choice of the witness at atoms that occur in both inputs only
+inside absent fields (`ReChoice`; ADR 0044, amendment 2026-12-14). The Verus proofs of the real unifier carry it (the audit table of `UnifierMostGeneral` in
 `proofs/verus/README.md`), and `differential/rowfuzz -agree` tests its class `RowsAgree`.
 `UnifierMostGeneral` also asks `nodupT` of both inputs (no label repeats on any record spine; ADR 0044,
 amendment 2026-12-12). A proof of `StatementA` owes it at every `unify_tD` call. The evidence until then
