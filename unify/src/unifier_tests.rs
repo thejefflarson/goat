@@ -1655,20 +1655,16 @@ mod plain_fragment {
     }
 
     #[test]
-    fn kinds_that_conflict_or_have_no_sort_in_common_are_left_to_the_rest_of_the_unifier() {
-        for (older, newer) in [
-            (Kinds::of(Kind::Appendable), Kinds::of(Kind::Numeric)),
-            (Kinds::of(Kind::Literal), Kinds::of(Kind::Quot)),
-        ] {
-            let (mut s, mut p) = (store(), Probe::default());
-            s.set_kinds(1, older);
-            s.set_kinds(2, newer);
-            let run = unify_plain(&mut s, &mut p, &Ty::Var(2), &Ty::Var(1), 8);
-            assert!(!run.plain, "{older:?} with {newer:?}");
-            assert_eq!(p.escapes, 1);
-            assert_eq!(s.kinds.get(&1), Some(&older));
-            assert_eq!(s.kinds.get(&2), Some(&newer));
-        }
+    fn kinds_that_conflict_are_left_to_the_rest_of_the_unifier() {
+        let (older, newer) = (Kinds::of(Kind::Appendable), Kinds::of(Kind::Numeric));
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, older);
+        s.set_kinds(2, newer);
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(2), &Ty::Var(1), 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+        assert_eq!(s.kinds.get(&1), Some(&older));
+        assert_eq!(s.kinds.get(&2), Some(&newer));
     }
 
     fn numbers_record() -> Ty {
@@ -1858,6 +1854,48 @@ mod plain_fragment {
         assert_eq!((p.not_numbers, p.escapes), (0, 1));
     }
 
+    fn number_kinds(literal: bool, quot: bool) -> Kinds {
+        let k = Kinds::of(Kind::Numeric).with(Kind::Ordered);
+        let k = if literal { k.with(Kind::Literal) } else { k };
+        if quot { k.with(Kind::Quot) } else { k }
+    }
+
+    #[test]
+    fn a_literal_variable_and_a_quot_variable_meet_at_float() {
+        let (literal, quot) = (number_kinds(true, false), number_kinds(false, true));
+        for (k1, k2) in [(literal, quot), (quot, literal)] {
+            for flip in [false, true] {
+                let (mut s, mut p) = (store(), Probe::default());
+                s.set_kinds(1, k1);
+                s.set_kinds(2, k2);
+                let (a, b) = if flip {
+                    (Ty::Var(2), Ty::Var(1))
+                } else {
+                    (Ty::Var(1), Ty::Var(2))
+                };
+                let run = unify_plain(&mut s, &mut p, &a, &b, 8);
+                assert!(run.plain && run.clean && !run.unclaimed && !run.refuted);
+                assert_eq!(p.escapes, 0);
+                assert_eq!(read(&s, &Ty::Var(1)), Ty::Float);
+                assert_eq!(read(&s, &Ty::Var(2)), Ty::Float);
+                assert_eq!((s.kinds_of(&1), s.kinds_of(&2)), (None, None));
+                let quot_var = if k1 == quot { 1 } else { 2 };
+                assert_eq!(p.bound, [quot_var, 3 - quot_var]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_literal_variable_meets_a_quot_variable_with_appendable_in_the_rest() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Literal));
+        s.set_kinds(2, Kinds::of(Kind::Quot).with(Kind::Appendable));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &Ty::Var(2), 8);
+        assert!(!run.plain);
+        assert_eq!(p.escapes, 1);
+        assert_eq!(read(&s, &Ty::Var(1)), Ty::Var(1));
+    }
+
     #[test]
     fn the_plain_kinds_step_leaves_what_the_rest_of_the_unifier_leaves() {
         let kinds = [
@@ -1870,6 +1908,9 @@ mod plain_fragment {
             Some(Kinds::of(Kind::Quot)),
             Some(Kinds::of(Kind::Eq).with(Kind::Numeric)),
             Some(Kinds::of(Kind::Literal).with(Kind::Eq)),
+            Some(number_kinds(true, false)),
+            Some(number_kinds(false, true)),
+            Some(number_kinds(true, true)),
         ];
         let others = [
             Ty::Int,

@@ -31,7 +31,7 @@
 //!
 //! The calculus has no implicit Int-to-Float widening: elaboration writes
 //! `float(e)` where the checker accepts an Int for a Float (an operand beside a
-//! Float operand, each operand of `/`, an argument to a Float parameter, a
+//! Float operand, each operand of `/` that is not a Float, an argument to a Float parameter, a
 //! branch of an `if` whose result is a Float, a numeral inside a comparison). A numeral the checker settled as a Float
 //! elsewhere is written bare, which the calculus types at `Float`. This reader
 //! inserts the coercions from the checker's node types, so the differential test
@@ -1012,7 +1012,14 @@ impl Reader<'_> {
                         );
                         match (op, x, y) {
                             (BinOp::Div, Ty::Record(_), _) | (BinOp::Div, _, Ty::Record(_)) => {}
-                            (BinOp::Div, ..) => (a, b) = (to_float(a), to_float(b)),
+                            (BinOp::Div, x, y) => {
+                                if x != Ty::Float {
+                                    a = to_float(a);
+                                }
+                                if y != Ty::Float {
+                                    b = to_float(b);
+                                }
+                            }
                             (_, Ty::Int, Ty::Int)
                                 if !comparison && self.node_ty(expr) == Some(&Ty::Float) =>
                             {
