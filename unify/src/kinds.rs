@@ -166,6 +166,7 @@ impl Kinds {
     pub fn asks_only_eq(self) -> (r: bool)
         ensures
             r ==> self.sort() == Sort::Any || self.sort() == Sort::Eq,
+            r ==> self.fits(),
             !r && self.fragment() ==> self.rules_out_eq_types() || self.ordered_refuses_eq_types(),
     {
         !self.appendable && !self.numeric && !self.ordered && !self.literal && !self.quot
@@ -233,6 +234,14 @@ impl Kinds {
     /// Whether a record can satisfy every kind in the set, as a spec.
     pub closed spec fn fits(self) -> bool {
         !self.appendable && !self.ordered && !self.literal
+    }
+
+    pub proof fn lemma_fits_fragment(self)
+        requires
+            self.fits(),
+        ensures
+            self.fragment(),
+    {
     }
 
     /// `scalar_only` as a spec.

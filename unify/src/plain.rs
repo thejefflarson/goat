@@ -11858,6 +11858,8 @@ fn push_field(s: &mut Store, k: Kinds, x: TypeVar, f: &Ty) -> (go: bool)
         final(s).row_kinds == old(s).row_kinds,
         final(s).sort_at(x, u32::MAX) == old(s).sort_at(x, u32::MAX),
         go ==> pushed(&*old(s), &*final(s), k.sort(), x, seq![typ_of(*f)]),
+        final(s).self_defs == old(s).self_defs,
+        frag_store(&*old(s)) && k.fragment() && go ==> frag_store(&*final(s)),
 {
     let ghost s0 = *s;
     let h = head(s, f);
@@ -11885,6 +11887,11 @@ fn push_field(s: &mut Store, k: Kinds, x: TypeVar, f: &Ty) -> (go: bool)
             match merged {
                 Some(m) => {
                     s.set_kinds(*w, m);
+                    proof {
+                        if frag_store(&s0) && k.fragment() {
+                            lemma_frag_kinds(&s0, s);
+                        }
+                    }
                     proof {
                         lemma_same_tables(&s0, s);
                         lemma_res_same(&s0, s, typ_of(*f));
@@ -12250,6 +12257,8 @@ fn push_row(s: &mut Store, k: Kinds, x: TypeVar, row: &Row, spine: u32) -> (go: 
                 x,
                 fs,
             ) && row_pushed(&*old(s), &*final(s), k.sort(), e),
+        final(s).self_defs == old(s).self_defs,
+        frag_store(&*old(s)) && k.fits() && go ==> frag_store(&*final(s)),
     decreases spine,
 {
     if spine == 0 {
@@ -12284,6 +12293,11 @@ fn push_row(s: &mut Store, k: Kinds, x: TypeVar, row: &Row, spine: u32) -> (go: 
                 Some(m) => {
                     s.set_row_kinds(*rv, m);
                     proof {
+                        if frag_store(&s0) && k.fits() {
+                            lemma_frag_row_kinds(&s0, s);
+                        }
+                    }
+                    proof {
                         let fs: Seq<Typ> = Seq::empty();
                         lemma_same_tables(&s0, s);
                         lemma_rres_same(&s0, s, rw_of(*row));
@@ -12312,6 +12326,11 @@ fn push_row(s: &mut Store, k: Kinds, x: TypeVar, row: &Row, spine: u32) -> (go: 
                     Box::new(typ_of(**_method)),
                     Box::new(rw_of(*next)),
                 ));
+            }
+            proof {
+                if k.fits() {
+                    k.lemma_fits_fragment();
+                }
             }
             if !push_field(s, k, x, f) {
                 return false;
