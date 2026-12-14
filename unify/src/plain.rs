@@ -9673,8 +9673,11 @@ fn unify_rows<O: Outside>(
             Run { clean: false, plain: true, refuted: false, unclaimed: true, gap: Ghost(Gap::None) }
         },
         _ => {
+            proof {
+                assert(false);
+            }
             out.escape_row(s, ra, rb, variant);
-            Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Open) }
+            Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) }
         },
     }
 }
