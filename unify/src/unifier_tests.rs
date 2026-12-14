@@ -1623,7 +1623,11 @@ mod plain_fragment {
             (Kinds::of(Kind::Numeric), Ty::Str),
             (Kinds::of(Kind::Eq), func(vec![Ty::Int], Ty::Int)),
             (Kinds::of(Kind::Appendable), Ty::Int),
-            (Kinds::of(Kind::Eq), Ty::Variant(Row::Empty)),
+            (Kinds::of(Kind::Appendable), Ty::Variant(Row::Empty)),
+            (
+                Kinds::of(Kind::Ordered).with(Kind::Eq),
+                Ty::Foreign("Canvas".into()),
+            ),
         ] {
             let (mut s, mut p) = (store(), Probe::default());
             s.set_kinds(1, kinds);
@@ -1797,6 +1801,55 @@ mod plain_fragment {
     }
 
     #[test]
+    fn an_eq_variable_binds_to_a_foreign_type_and_to_a_variant_whose_fields_take_eq() {
+        let foreign = Ty::Foreign("Canvas".into());
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Eq));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &foreign, 8);
+        assert!(run.plain && run.clean);
+        assert_eq!(read(&s, &Ty::Var(1)), foreign);
+        assert_eq!(s.kinds_of(&1), None);
+
+        let tags = Ty::Variant(extend("a", Ty::Var(2), extend("b", foreign, Row::Var(7))));
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Eq));
+        let run = unify_plain(&mut s, &mut p, &tags, &Ty::Var(1), 8);
+        assert!(run.plain && run.clean && !run.unclaimed);
+        assert_eq!(p.escapes, 0);
+        assert_eq!(read(&s, &Ty::Var(1)), tags);
+        assert_eq!(s.kinds_of(&1), None);
+        assert_eq!(s.kinds_of(&2), Some(Kinds::of(Kind::Eq)));
+        assert_eq!(s.row_kinds_of(&7), Some(Kinds::of(Kind::Eq)));
+    }
+
+    #[test]
+    fn a_number_variable_against_a_foreign_type_or_a_variant_is_refuted() {
+        let others = [
+            Ty::Foreign("Canvas".into()),
+            Ty::Variant(extend("a", Ty::Int, Row::Empty)),
+        ];
+        for kind in [Kind::Numeric, Kind::Quot] {
+            for other in &others {
+                let (mut s, mut p) = (store(), Probe::default());
+                s.set_kinds(1, Kinds::of(kind));
+                let run = unify_plain(&mut s, &mut p, &Ty::Var(1), other, 8);
+                assert!(!run.plain && run.refuted, "{kind:?} {other:?}");
+                assert_eq!(p.escapes, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn an_eq_variable_against_a_variant_with_a_function_field_is_refuted() {
+        let (mut s, mut p) = (store(), Probe::default());
+        s.set_kinds(1, Kinds::of(Kind::Eq));
+        let tags = Ty::Variant(extend("a", func(vec![Ty::Int], Ty::Int), Row::Empty));
+        let run = unify_plain(&mut s, &mut p, &Ty::Var(1), &tags, 8);
+        assert!(!run.plain && run.refuted);
+        assert_eq!(p.escapes, 1);
+    }
+
+    #[test]
     fn kinds_that_do_something_before_failing_are_left_to_the_rest() {
         let (mut s, mut p) = (store(), Probe::default());
         s.set_kinds(1, Kinds::of(Kind::Literal).with(Kind::Eq));
@@ -1832,7 +1885,14 @@ mod plain_fragment {
             Ty::Record(extend("x", Ty::Str, Row::Empty)),
             Ty::Record(extend("x", Ty::Var(3), Row::Var(7))),
             Ty::Record(extend("x", Ty::Var(2), Row::Empty)),
+            Ty::Record(extend("x", Ty::Foreign("Canvas".into()), Row::Empty)),
+            Ty::Foreign("Canvas".into()),
             Ty::Variant(extend("a", Ty::Var(3), Row::Empty)),
+            Ty::Variant(extend("a", Ty::Var(3), Row::Var(7))),
+            Ty::Variant(extend("a", Ty::Int, extend("b", Ty::Var(4), Row::Empty))),
+            Ty::Variant(extend("a", Ty::Foreign("Canvas".into()), Row::Empty)),
+            Ty::Variant(extend("a", Ty::Var(2), Row::Empty)),
+            Ty::Variant(extend("a", func(vec![Ty::Int], Ty::Int), Row::Empty)),
         ];
         let tails = [
             None,

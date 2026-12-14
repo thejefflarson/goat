@@ -498,6 +498,10 @@ mod tests {
                 k.fits_record() || k.refutes_record() || k.ordered || (k.literal && k.quot),
                 "{k:?}"
             );
+            assert!(
+                k.asks_only_eq() || k.refutes_eq_types() || k.ordered,
+                "{k:?}"
+            );
         }
     }
 }
