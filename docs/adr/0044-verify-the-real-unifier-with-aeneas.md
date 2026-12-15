@@ -1776,3 +1776,25 @@ to them (`xm_t`) is not attempted.
   (`surface` with `maybe_ok`, whose `respects` claim is guarded by `!maybe_ok`); and `unclaimed`
   no longer set by a `Maybe` run except through `settle_absent`, which also gives those runs the
   refutation claim. See `proofs/verus/README.md`, "As built, V3d".
+
+### Amendment 2026-12-14, fifth part: the Verus proof work winds down
+
+Decision (owner, 2026-12-14): V4 (#1022) closes with its gaps named, V5 (#1023) is not done, and
+the leftover proof work moves to one follow-up issue. This overrides the 2026-12-12 decision that
+the mirrored order must become plain before V4 closes.
+
+- **What stands.** `plain_on_fragment` (V4i, V4j) says a run on statement A's fragment is `plain`
+  unless `Run.gap` names why. The fragment is kept through every plain step (`frag_store`).
+  `UnifierMostGeneralCertain` holds on V3's class; `UnifierMostGeneralUncertain` is the named gap
+  (fourth part, above).
+- **What is left, and why it waits.** `Mirror` and nine `Open` sites (a row variable with row
+  kinds in `unify_ext_swap`, `unify_row_var` and `bind_fields`; three `unify_flag` sites), the
+  `Maybe` arms, lists (recursive types, 12.6% of the corpus programs), and V5's entry-point
+  restatement. None of the `Mirror` or `Open` sites is reached by any of the 51,862 corpus
+  programs. Each needs a real extension of the proof, `Mirror` about as large as V3. The three
+  `unify_flag` sites also need a choice: the old `unify_method` binds a flag variable through the
+  low-level `bind_var`, which checks no kinds and no occurs, so either the fragment gains a
+  flag-variable invariant or the plain path mirrors that unchecked bind.
+- **Why stop here.** The remaining sites protect inputs the corpus never produces, and the
+  differential (`proofs/_differential/`) and the fuzzers keep checking the shipped unifier
+  against Coq W on everything the corpus does produce.

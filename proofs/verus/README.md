@@ -2460,7 +2460,8 @@ set. Verus: 935 verified, 0 errors.
 
 #### Open for V4
 
-Statement A's lemma is stated and proved ("As built, V4i"); what is left is to empty its gaps.
+The proof work stopped here (ADR 0044, amendment 2026-12-14, fifth part); what follows is the
+follow-up's scope. Statement A's lemma is stated and proved ("As built, V4i"); what is left is to empty its gaps.
 `Limit` and `Cycle` stay hypotheses by design (a resource bound, and a type that contains itself
 needs a recursive type). `Ordered` stays by decision (D5). The rest, by arm:
 
