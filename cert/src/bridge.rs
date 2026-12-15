@@ -857,6 +857,68 @@ pub proof fn lemma_record(d: Denv, g: Ctx, fs: SFields, r: SRow)
     assert(valid(dv, d, g, SExp::Rec(Box::new(fs)), STyp::Record(Box::new(r))));
 }
 
+/// Reading fields through the binder stack keeps which are methods, so the receiver check
+/// reads the same.
+pub proof fn lemma_meths_op(rs: SRow, fs: SFields, k: nat, sc: Seq<Atom>, r: SRow)
+    ensures
+        meths_shared(rs, op_fields(fs, k, sc), r) == meths_shared(rs, fs, r),
+    decreases fs,
+{
+    match fs {
+        SFields::Nil => {},
+        SFields::Cons(_, _, rest) | SFields::Meth(_, _, rest) => {
+            if let SRow::Ext(_, _, r2) = r {
+                lemma_meths_op(rs, *rest, k, sc, *r2);
+            }
+        },
+    }
+}
+
+pub proof fn lemma_obj(d: Denv, g: Ctx, fs: SFields, r: SRow, rt: SRow)
+    requires
+        derivable_fields(d, g, fs, r),
+        meths_shared(row_tail_with(r, rt), fs, r),
+        fs_labels(fs).no_duplicates(),
+    ensures
+        derivable(d, g, SExp::Rec(Box::new(fs)), STyp::Record(Box::new(r))),
+{
+    let pf = choose|p: FDeriv| valid_fields(p, d, g, fs, r);
+    let dv = Deriv::V_Obj { rt, pf: Box::new(pf) };
+    assert(valid(dv, d, g, SExp::Rec(Box::new(fs)), STyp::Record(Box::new(r))));
+}
+
+pub proof fn lemma_fold(d: Denv, g: Ctx, e1: SExp, b: STyp)
+    requires
+        lct(0, STyp::Mu(Box::new(b))),
+        guarded(b),
+        derivable(d, g, e1, open_typ(0, STyp::Mu(Box::new(b)), b)),
+    ensures
+        derivable(d, g, SExp::Fold(Box::new(e1)), STyp::Mu(Box::new(b))),
+{
+    let p1 = choose|p: Deriv| valid(p, d, g, e1, open_typ(0, STyp::Mu(Box::new(b)), b));
+    let dv = Deriv::V_Fold { p1: Box::new(p1) };
+    assert(valid(dv, d, g, SExp::Fold(Box::new(e1)), STyp::Mu(Box::new(b))));
+}
+
+pub proof fn lemma_unfold(d: Denv, g: Ctx, e1: SExp, b: STyp)
+    requires
+        lct(0, STyp::Mu(Box::new(b))),
+        guarded(b),
+        derivable(d, g, e1, STyp::Mu(Box::new(b))),
+    ensures
+        derivable(d, g, SExp::Unfold(Box::new(e1)), open_typ(0, STyp::Mu(Box::new(b)), b)),
+{
+    let p1 = choose|p: Deriv| valid(p, d, g, e1, STyp::Mu(Box::new(b)));
+    let dv = Deriv::V_Unfold { b, p1: Box::new(p1) };
+    assert(valid(
+        dv,
+        d,
+        g,
+        SExp::Unfold(Box::new(e1)),
+        open_typ(0, STyp::Mu(Box::new(b)), b),
+    ));
+}
+
 pub proof fn lemma_letrec(
     d: Denv,
     g: Ctx,

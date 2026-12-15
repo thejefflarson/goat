@@ -652,64 +652,124 @@ pub fn spine(ts: &[Typ]) -> (r: Typ)
     r
 }
 
-} // verus!
-
 /// `open_typ k u t`: puts `u` for the index `k` of `t` and lowers the indices above it, so
-/// `open_typ(0, Mu(b), b)` is the unrolling of `Mu(b)`.
-pub fn open_typ(k: u32, u: &Typ, t: &Typ) -> Typ {
+/// `open_typ(0, Mu(b), b)` is the unrolling of `Mu(b)`. `None` only when a nested `mu` would take
+/// the index past `u32::MAX`.
+pub fn open_typ(k: u32, u: &Typ, t: &Typ) -> (r: Option<Typ>)
+    ensures
+        r is Some ==> r->Some_0@ == spec::open_typ(k as nat, u@, t@),
+    decreases t,
+{
     match t {
-        Typ::Arrow(a, b) => Typ::arrow(open_typ(k, u, a), open_typ(k, u, b)),
-        Typ::Record(r) => Typ::record(open_row(k, u, r)),
-        Typ::Bvar(n) => match n.cmp(&k) {
-            std::cmp::Ordering::Less => t.clone(),
-            std::cmp::Ordering::Equal => u.clone(),
-            std::cmp::Ordering::Greater => Typ::Bvar(n - 1),
+        Typ::Arrow(a, b) => {
+            let Some(x) = open_typ(k, u, a) else {
+                return None;
+            };
+            let Some(y) = open_typ(k, u, b) else {
+                return None;
+            };
+            Some(Typ::arrow(x, y))
         },
-        Typ::Mu(b) => Typ::mu(open_typ(k + 1, u, b)),
-        Typ::Grp(w, a) => Typ::grp(w, open_typ(k, u, a)),
-        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::String | Typ::Var(_) => t.clone(),
+        Typ::Record(r) => match open_row(k, u, r) {
+            Some(x) => Some(Typ::record(x)),
+            None => None,
+        },
+        Typ::Bvar(n) => if *n < k {
+            Some(t.clone())
+        } else if *n == k {
+            Some(u.clone())
+        } else {
+            Some(Typ::Bvar(*n - 1))
+        },
+        Typ::Mu(b) => {
+            if k == u32::MAX {
+                return None;
+            }
+            match open_typ(k + 1, u, b) {
+                Some(x) => Some(Typ::mu(x)),
+                None => None,
+            }
+        },
+        Typ::Grp(w, a) => match open_typ(k, u, a) {
+            Some(x) => Some(Typ::grp(w, x)),
+            None => None,
+        },
+        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::String | Typ::Var(_) => Some(
+            t.clone(),
+        ),
     }
 }
 
-pub fn open_row(k: u32, u: &Typ, r: &Row) -> Row {
+pub fn open_row(k: u32, u: &Typ, r: &Row) -> (x: Option<Row>)
+    ensures
+        x is Some ==> x->Some_0@ == spec::open_row(k as nat, u@, r@),
+    decreases r,
+{
     match r {
-        Row::Empty | Row::Var(_) => r.clone(),
-        Row::Ext(l, t, rest) => Row::ext(*l, open_typ(k, u, t), open_row(k, u, rest)),
-        Row::Maybe(l, p, t, rest) => Row::maybe(
-            *l,
-            open_typ(k, u, p),
-            open_typ(k, u, t),
-            open_row(k, u, rest),
-        ),
+        Row::Empty | Row::Var(_) => Some(r.clone()),
+        Row::Ext(l, t, rest) => {
+            let Some(t2) = open_typ(k, u, t) else {
+                return None;
+            };
+            let Some(rest2) = open_row(k, u, rest) else {
+                return None;
+            };
+            Some(Row::ext(*l, t2, rest2))
+        },
+        Row::Maybe(l, p, t, rest) => {
+            let Some(p2) = open_typ(k, u, p) else {
+                return None;
+            };
+            let Some(t2) = open_typ(k, u, t) else {
+                return None;
+            };
+            let Some(rest2) = open_row(k, u, rest) else {
+                return None;
+            };
+            Some(Row::maybe(*l, p2, t2, rest2))
+        },
     }
 }
 
 /// Every mention of the index `k` sits under a record field and under a function type (ADR 0032);
 /// `r` and `f` record whether the traversal has passed one of each.
-fn gd(r: bool, f: bool, k: u32, t: &Typ) -> bool {
+fn gd(r: bool, f: bool, k: u32, t: &Typ) -> (out: bool)
+    ensures
+        out ==> spec::gd(r, f, k as nat, t@),
+    decreases t,
+{
     match t {
         Typ::Arrow(a, b) => gd(r, true, k, a) && gd(r, true, k, b),
         Typ::Record(row) => gdr(true, f, k, row),
         Typ::Bvar(n) => *n != k || (r && f),
-        Typ::Mu(b) => gd(r, f, k + 1, b),
+        Typ::Mu(b) => k < u32::MAX && gd(r, f, k + 1, b),
         Typ::Grp(_, a) => gd(true, true, k, a),
         Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::String | Typ::Var(_) => true,
     }
 }
 
-fn gdr(r: bool, f: bool, k: u32, row: &Row) -> bool {
+fn gdr(r: bool, f: bool, k: u32, row: &Row) -> (out: bool)
+    ensures
+        out ==> spec::gdr(r, f, k as nat, row@),
+    decreases row,
+{
     match row {
         Row::Empty | Row::Var(_) => true,
         Row::Ext(_, t, rest) => gd(r, f, k, t) && gdr(r, f, k, rest),
         Row::Maybe(_, p, t, rest) => {
             gd(r, f, k, p) && (is_abs(p) || gd(r, f, k, t)) && gdr(r, f, k, rest)
-        }
+        },
     }
 }
 
-pub fn guarded(b: &Typ) -> bool {
+pub fn guarded(b: &Typ) -> (r: bool)
+    ensures
+        r ==> spec::guarded(b@),
+{
     gd(false, false, 0, b)
 }
+
+} // verus!
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BopKind {

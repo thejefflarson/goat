@@ -9,7 +9,6 @@ use crate::syntax::*;
 #[cfg(verus_keep_ghost)]
 use crate::{spec, view::*};
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -1028,6 +1027,58 @@ pub fn tag_payload(w: &Group, ts: &[Typ], tg: u32) -> (r: Typ)
     }
 }
 
+/// The row with `rt` for its empty tail (`row_tail_with`).
+pub fn row_tail_with(r: &Row, rt: &Row) -> (x: Row)
+    ensures
+        x@ == spec::row_tail_with(r@, rt@),
+    decreases r,
+{
+    match r {
+        Row::Empty => rt.clone(),
+        Row::Var(_) => r.clone(),
+        Row::Ext(l, t, rest) => Row::ext(*l, (**t).clone(), row_tail_with(rest, rt)),
+        Row::Maybe(l, p, t, rest) => {
+            Row::maybe(*l, (**p).clone(), (**t).clone(), row_tail_with(rest, rt))
+        },
+    }
+}
+
+/// `unroll_receiver`: `t` is a function from the receiver after at most `fuel` unrollings of a
+/// leading `mu`. `unroll_eq` relates its argument by `teq`, not `teqD`.
+pub fn meth_receiver(fuel: u32, t: &Typ, rs: &Row) -> (r: bool)
+    ensures
+        r ==> spec::unroll_receiver(fuel as nat, t@, rs@),
+{
+    let mut cur = t.clone();
+    let mut n = fuel;
+    loop
+        invariant
+            spec::unroll_receiver(n as nat, cur@, rs@) ==> spec::unroll_receiver(
+                fuel as nat,
+                t@,
+                rs@,
+            ),
+        decreases n,
+    {
+        match &cur {
+            Typ::Arrow(a, _) => return teq(a, &Typ::record(rs.clone())),
+            Typ::Mu(b) => {
+                if n == 0 {
+                    return false;
+                }
+                match open_typ(0, &cur, b) {
+                    Some(next) => {
+                        cur = next;
+                        n -= 1;
+                    },
+                    None => return false,
+                }
+            },
+            _ => return false,
+        }
+    }
+}
+
 } // verus!
 
 impl Denv {
@@ -1038,32 +1089,6 @@ impl Denv {
             .find(|(b, _)| *b == r)
             .map_or_else(RKind::any, |(_, k)| k.clone())
     }
-}
-
-/// The row with `rt` for its empty tail (`row_tail_with`).
-pub fn row_tail_with(r: &Row, rt: &Row) -> Row {
-    match r {
-        Row::Empty => rt.clone(),
-        Row::Var(_) => r.clone(),
-        Row::Ext(l, t, rest) => Row::Ext(*l, t.clone(), Arc::new(row_tail_with(rest, rt))),
-        Row::Maybe(l, p, t, rest) => {
-            Row::Maybe(*l, p.clone(), t.clone(), Arc::new(row_tail_with(rest, rt)))
-        }
-    }
-}
-
-/// `exists Rr, unroll_eq n T (Arrow (Record Rs) Rr)`: `T` is a function from the receiver after at
-/// most `n` unrollings of a leading `mu`. `unroll_eq` relates its argument by `teq`, not `teqD`.
-pub fn meth_receiver(fuel: u32, t: &Typ, rs: &Row) -> bool {
-    let mut cur = t.clone();
-    for _ in 0..=fuel {
-        match &cur {
-            Typ::Arrow(a, _) => return teq(a, &Typ::record(rs.clone())),
-            Typ::Mu(b) => cur = open_typ(0, &cur, b),
-            _ => return false,
-        }
-    }
-    false
 }
 
 // ---------------------------------------------------------------------------------------------

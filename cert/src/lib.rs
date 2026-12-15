@@ -7,11 +7,14 @@
 //! what is proved and what is still pending.
 #![forbid(unsafe_code)]
 // The verified functions take `&Vec` and `&Exp` owners so their specifications can name the vector
-// and the term that holds it, which is also why a field walk carries both owners.
+// and the term that holds it, which is also why a field walk carries both owners. Verus does not
+// read `?` or `Option::map` on an `Option`, so `open_typ` spells them out.
 #![allow(
     clippy::ptr_arg,
     clippy::only_used_in_recursion,
-    clippy::too_many_arguments
+    clippy::too_many_arguments,
+    clippy::question_mark,
+    clippy::manual_map
 )]
 
 #[cfg(verus_keep_ghost)]
