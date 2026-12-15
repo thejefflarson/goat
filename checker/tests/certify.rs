@@ -29,9 +29,26 @@ fn programs_without_a_builtin_certify() {
 }
 
 #[test]
-fn a_program_the_prelude_shows_needs_describe_and_has_no_rule() {
-    let failure = certified("tag Color = Red | Green\nRed").unwrap_err();
-    assert!(matches!(failure, Failure::Gap(_)), "{failure}");
+fn programs_that_print_certify() {
+    for source in [
+        "print(1)",
+        "print({x: 1, y: [2, 3]})",
+        "tag Color = Red | Green\nRed",
+        "tag Shape = Disc(Number) | Block(Int, Int)\nprint(Block(1, 2))",
+        "describe([1, 2])",
+    ] {
+        if let Err(failure) = certified(source) {
+            panic!("{source:?} does not certify: {failure}");
+        }
+    }
+}
+
+#[test]
+fn a_tag_with_a_payload_of_a_compound_type_is_a_group_parameter() {
+    let source = "tag Pair = Both([Int]) | Neither\nmatch Both([1]) do Both(xs) then xs Neither then [] done";
+    if let Err(failure) = certified(source) {
+        panic!("{source:?} does not certify: {failure}");
+    }
 }
 
 #[test]
@@ -61,4 +78,4 @@ fn the_examples_certify_by_count() {
 }
 
 /// accepted, certified, no rule or recursive type, and any other failure.
-const PINNED_EXAMPLES: (usize, usize, usize, usize) = (36, 15, 21, 0);
+const PINNED_EXAMPLES: (usize, usize, usize, usize) = (36, 26, 10, 0);

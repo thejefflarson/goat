@@ -151,14 +151,28 @@ a program that reaches them verifies, whether or not its own source names them.
 
 | outcome | programs |
 |---|---:|
-| accepted | 32,424 |
-| certified | 23,733 |
-| no rule: a tag payload with no slot (the prelude's `Value` group behind `print` and `describe`) | 8,639 |
-| recursive type (a recursive type the group form cannot absorb, or a method's receiver) | 36 |
-| no rule: operands of an operator with no signature | 7 |
-| no rule: a `match` arm the reader cannot write | 6 |
-| no rule: host tag, large numeral, unplaced block group | 3 |
+| accepted | 32,416 |
+| certified | 32,282 |
+| recursive type (a recursive type the group form cannot absorb, or a method's receiver) | 69 |
+| no rule: host tag | 29 |
+| no rule: operands of an operator with no signature | 18 |
+| no rule: a `match` arm the reader cannot write | 10 |
+| no rule: large numeral | 4 |
+| no rule: a rest pattern with no fields | 2 |
+| no rule: an unplaced block group | 1 |
+| certificate gap: a group parameter that occurs only inside a compound slot | 1 |
 | the verifier rejected the certificate | 0 |
+
+S1's `describe` change. S2's run of this table had 23,733 certified and 8,639 failing on "a tag
+payload with no slot" (its accepted count was 32,424; the corpus here has 8 fewer accepted
+programs, a difference not investigated). The 8,639 were the prelude's `Value` group behind `print` and
+`describe`. The gap was in the exporter, not the calculus. A slot code names a group
+parameter, so a slot whose type has no code of its own (`[Value]`, a record) is declared as a
+further implicit parameter of the group, after the declared ones, and each use applies the group
+to the slot's type there. `Value`'s parameters then mention `Value`, which the certificate writes
+as a `mu`; a `Con` at a `mu` type is a `fold` of the `Con` and a `match` on one is on an `unfold`
+of the scrutinee (`V_Fold`, `V_Unfold`). `describe` is `fun _ -> trap`, a term of type `a -> Value`
+for every `a`, as a trap is certified as `diverge` (#1089). No rule changed.
 
 A group's own recursion is written by the group type, so a list is not a `mu` and list programs
 certify.

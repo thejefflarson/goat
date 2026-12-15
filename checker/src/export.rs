@@ -84,7 +84,8 @@ fn group_sexp((name, tags): &GroupDecl, out: &mut String) {
 }
 
 /// The calculus's slot code of a payload type: 0 the group itself, 1 to 5 Int,
-/// Float, Bool, Unit, String, and 6 + j the group's `j`th `_`.
+/// Float, Bool, Unit, String, and 6 + j the group's `j`th `_`. Any other type has
+/// no code of its own.
 fn slot_code(ty: &Ty, group: &Group) -> Option<usize> {
     match ty {
         Ty::Int => Some(1),
@@ -128,20 +129,37 @@ fn positional_fields(row: &Row) -> Option<Vec<&Ty>> {
         .collect()
 }
 
-/// The slot codes of each tag of `group`. A bare tag has none, a tag with one
-/// value has one, and a tag with several has one for each positional field.
-/// `None` when a payload is a type the calculus has no slot for.
-fn group_slots(group: &Group) -> Option<Vec<Vec<usize>>> {
+/// The slot types of a tag's payload: none for a bare tag, one for a single
+/// value, one for each positional field of several.
+fn payload_slots(payload: &Ty) -> Vec<&Ty> {
+    match payload {
+        Ty::Unit => Vec::new(),
+        Ty::Record(row) => positional_fields(row).unwrap_or_else(|| vec![payload]),
+        single => vec![single],
+    }
+}
+
+/// The slot codes of each tag of `group`. A slot of a type the calculus has no
+/// code for (a list, a record) becomes a further parameter of the group, after the
+/// declared ones, numbered in the order of the tags; its type is read off each use.
+/// `None` for such a slot when `extend` is false, which is the differential's reading.
+fn group_slots(group: &Group, extend: bool) -> Option<Vec<Vec<usize>>> {
+    let mut extra = group.params;
     group
         .tags
         .iter()
-        .map(|(_, payload)| match payload {
-            Ty::Unit => Some(Vec::new()),
-            Ty::Record(row) => positional_fields(row)?
+        .map(|(_, payload)| {
+            payload_slots(payload)
                 .into_iter()
-                .map(|field| slot_code(field, group))
-                .collect(),
-            single => Some(vec![slot_code(single, group)?]),
+                .map(|slot| match slot_code(slot, group) {
+                    Some(code) => Some(code),
+                    None if extend => {
+                        extra += 1;
+                        Some(6 + extra - 1)
+                    }
+                    None => None,
+                })
+                .collect()
         })
         .collect()
 }
@@ -701,7 +719,7 @@ impl Reader<'_> {
     /// `group` as the calculus declares it: numbered by first use, so two
     /// groups of one shape stay two.
     fn group_decl(&mut self, group: &Arc<Group>) -> Option<GroupDecl> {
-        let Some(slots) = group_slots(group) else {
+        let Some(slots) = group_slots(group, self.certify) else {
             self.stuck.get_or_insert("a tag payload with no slot");
             return None;
         };
@@ -1102,9 +1120,8 @@ impl Reader<'_> {
                     Some(Core::Restrict(Box::new(record), self.label(label)))
                 })
             }
-            ExprKind::Builtin(Builtin::Describe) => {
-                self.stuck = Some("describe");
-                None
+            ExprKind::Builtin(Builtin::Describe) if self.certify => {
+                Some(Core::Abs(Box::new(self.diverge())))
             }
             ExprKind::Tag { group: None, .. } => {
                 self.stuck = Some("a host tag");
@@ -1161,6 +1178,25 @@ pub fn read_params<'a>(pattern: &Ty, actual: &'a Ty, params: &mut [Option<&'a Ty
     }
 }
 
+/// The types at a use of a tag's slots that have no code of their own, in the
+/// order `group_slots` numbers them as further parameters.
+fn uncoded_slots<'a>(group: &Group, pattern: &Ty, actual: &'a Ty) -> Vec<&'a Ty> {
+    let uses: Vec<&Ty> = match pattern {
+        Ty::Unit => Vec::new(),
+        Ty::Record(row) if positional_fields(row).is_some() => match actual {
+            Ty::Record(given) => positional_fields(given).unwrap_or_default(),
+            _ => Vec::new(),
+        },
+        _ => vec![actual],
+    };
+    payload_slots(pattern)
+        .into_iter()
+        .zip(uses)
+        .filter(|(slot, _)| slot_code(slot, group).is_none())
+        .map(|(_, used)| used)
+        .collect()
+}
+
 // ---------------------------------------------------------------------------------------------
 // The certificate (ADR 0045)
 // ---------------------------------------------------------------------------------------------
@@ -1172,7 +1208,7 @@ use goat_cert::cert::{ArmDeriv, Cert, Deriv};
 use goat_cert::env::{
     CRKind, CSort, Denv, Scheme as CScheme, Sort, gen_env, rlacks_d, rm, tag_payload,
 };
-use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label};
+use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label, open_typ};
 use goat_cert::{CertError, check};
 use std::collections::BTreeSet;
 
@@ -1597,8 +1633,8 @@ impl<'a> Exporter<'a> {
     }
 
     fn gdecl(&self, at: usize) -> R<cx::Group> {
-        let slots =
-            group_slots(&self.groups[at]).ok_or(Failure::Gap("a tag payload with no slot"))?;
+        let slots = group_slots(&self.groups[at], true)
+            .ok_or(Failure::Gap("a tag payload with no slot"))?;
         Ok(Arc::new(group_decl_of(&(at, slots))))
     }
 
@@ -1610,15 +1646,18 @@ impl<'a> Exporter<'a> {
             .ok_or(Failure::Gap("a variant no declared group has"))?;
         let group = self.groups[at].clone();
         let mut params = vec![None; group.params];
+        let mut coded = Vec::new();
         for (tag, pattern) in &group.tags {
             let Some((_, actual)) = tags.iter().find(|(l, _)| l == tag) else {
                 return internal("a group tag is missing");
             };
             read_params(pattern, actual, &mut params);
+            coded.extend(uncoded_slots(&group, pattern, actual));
         }
-        let Some(params) = params.into_iter().collect::<Option<Vec<_>>>() else {
+        let Some(mut params) = params.into_iter().collect::<Option<Vec<_>>>() else {
             return internal("a group parameter has no type");
         };
+        params.extend(coded);
         let knot = binder.filter(|b| {
             params.iter().any(|p| {
                 let mut free = BTreeSet::new();
@@ -2205,6 +2244,14 @@ impl<'a> Exporter<'a> {
         slots: &[Core],
         want: Option<&CTyp>,
     ) -> R<Out> {
+        if let Some(mu @ CTyp::Mu(body)) = want {
+            let (e, dv, _) = self.con(d, decl, tag, slots, Some(&open_typ(0, mu, body)))?;
+            let deriv = Deriv::Fold {
+                body: (**body).clone(),
+                inner: bx(dv),
+            };
+            return Ok((Exp::Fold(bx(e)), deriv, mu.clone()));
+        }
         let w = self.group_of(decl);
         let ts = match want {
             Some(CTyp::Grp(w2, spine)) if *w2 == w => unspine(spine),
@@ -2246,7 +2293,16 @@ impl<'a> Exporter<'a> {
         want: Option<&CTyp>,
     ) -> R<Out> {
         let w = self.group_of(decl);
-        let (se, sd, st) = self.go(d, scrutinee, None)?;
+        let (mut se, mut sd, mut st) = self.go(d, scrutinee, None)?;
+        if let CTyp::Mu(body) = &st {
+            let unrolled = open_typ(0, &st, body);
+            sd = Deriv::Unfold {
+                body: (**body).clone(),
+                inner: bx(sd),
+            };
+            se = Exp::Unfold(bx(se));
+            st = unrolled;
+        }
         let ts = match &st {
             CTyp::Grp(w2, spine) if *w2 == w => unspine(spine),
             _ => return internal("a scrutinee is not at its group's type"),
