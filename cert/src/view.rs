@@ -260,6 +260,42 @@ pub open spec fn last_rk(l: Seq<(u32, RKind)>, r: nat) -> spec::RKind
     }
 }
 
+pub proof fn lemma_last_sort_push(l: Seq<(u32, Sort)>, p: (u32, Sort), a: nat)
+    ensures
+        last_sort(l.push(p), a) == if p.0 as nat == a {
+            p.1@
+        } else {
+            last_sort(l, a)
+        },
+{
+    assert(l.push(p).drop_last() =~= l);
+}
+
+pub proof fn lemma_last_rk_push(l: Seq<(u32, RKind)>, p: (u32, RKind), r: nat)
+    ensures
+        last_rk(l.push(p), r) == if p.0 as nat == r {
+            p.1@
+        } else {
+            last_rk(l, r)
+        },
+{
+    assert(l.push(p).drop_last() =~= l);
+}
+
+/// Lists that agree entry by entry, by atom and by the view of the kind, read alike.
+pub proof fn lemma_last_rk_ext(l: Seq<(u32, RKind)>, m: Seq<(u32, RKind)>, r: nat)
+    requires
+        l.len() == m.len(),
+        forall|k: int| 0 <= k < l.len() ==> l[k].0 == m[k].0 && l[k].1@ == m[k].1@,
+    ensures
+        last_rk(l, r) == last_rk(m, r),
+    decreases l.len(),
+{
+    if l.len() > 0 {
+        lemma_last_rk_ext(l.drop_last(), m.drop_last(), r);
+    }
+}
+
 impl View for Denv {
     type V = spec::Denv;
 

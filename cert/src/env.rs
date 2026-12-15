@@ -515,16 +515,52 @@ pub fn rkok_list(d: &Denv, rk: &CRKind, r: Atom, row: &Row) -> (x: bool)
     rkok(d, &k, row)
 }
 
-} // verus!
-
-impl Denv {
-    pub fn rkind(&self, r: Atom) -> RKind {
-        self.rks
-            .iter()
-            .rev()
-            .find(|(b, _)| *b == r)
-            .map_or_else(RKind::any, |(_, k)| k.clone())
+pub fn clone_csort(ks: &CSort) -> (r: CSort)
+    ensures
+        csort_view(r@) == csort_view(ks@),
+{
+    let mut r = Vec::new();
+    let mut i = 0;
+    while i < ks.len()
+        invariant
+            i <= ks.len(),
+            r@ == ks@.subrange(0, i as int),
+        decreases ks.len() - i,
+    {
+        r.push(ks[i]);
+        proof {
+            assert(ks@.subrange(0, i as int + 1) =~= ks@.subrange(0, i as int).push(ks@[i as int]));
+        }
+        i += 1;
     }
+    proof {
+        assert(r@ =~= ks@);
+    }
+    r
+}
+
+pub fn clone_crkind(rks: &CRKind) -> (r: CRKind)
+    ensures
+        crkind_view(r@) == crkind_view(rks@),
+{
+    let mut r: CRKind = Vec::new();
+    let mut i = 0;
+    while i < rks.len()
+        invariant
+            i <= rks.len(),
+            r@.len() == i,
+            forall|j: int|
+                0 <= j < i ==> r@[j].0 == rks@[j].0 && r@[j].1.0 == rks@[j].1.0 && r@[j].1.1@
+                    == rks@[j].1.1@,
+        decreases rks.len() - i,
+    {
+        r.push((rks[i].0, (rks[i].1.0, rks[i].1.1.clone())));
+        i += 1;
+    }
+    proof {
+        assert(crkind_view(r@) =~= crkind_view(rks@));
+    }
+    r
 }
 
 /// `gen_env D Vt Vr ks rks`: `D` with the quantified variables at the chosen sorts and kinds.
@@ -534,28 +570,210 @@ pub fn gen_env(
     vr: &BTreeSet<Atom>,
     ks: &CSort,
     rks: &CRKind,
-) -> Denv {
-    let mut out = d.clone();
-    for &a in vt {
-        out.sorts.push((a, sortfn(ks, a)));
+) -> (r: Denv)
+    ensures
+        r@ == spec::gen_env(
+            d@,
+            nat_set(vt@),
+            nat_set(vr@),
+            csort_view(ks@),
+            crkind_view(rks@),
+        ),
+{
+    broadcast use Set::lemma_map_contains;
+
+    let mut sorts = Vec::new();
+    let mut j = 0;
+    while j < d.sorts.len()
+        invariant
+            j <= d.sorts.len(),
+            sorts@ == d.sorts@.subrange(0, j as int),
+        decreases d.sorts.len() - j,
+    {
+        sorts.push(d.sorts[j]);
+        proof {
+            assert(d.sorts@.subrange(0, j as int + 1) =~= d.sorts@.subrange(0, j as int).push(d.sorts@[j as int]));
+        }
+        j += 1;
     }
-    for &r in vr {
-        out.rks.push((r, rkfn(rks, r)));
+    let mut rk_list: Vec<(Atom, RKind)> = Vec::new();
+    let mut j = 0;
+    while j < d.rks.len()
+        invariant
+            j <= d.rks.len(),
+            rk_list@.len() == j,
+            forall|k: int|
+                0 <= k < j ==> rk_list@[k].0 == d.rks@[k].0 && rk_list@[k].1@ == d.rks@[k].1@,
+        decreases d.rks.len() - j,
+    {
+        let k = RKind { sort: d.rks[j].1.sort, lacks: d.rks[j].1.lacks.clone() };
+        rk_list.push((d.rks[j].0, k));
+        j += 1;
+    }
+    proof {
+        assert(sorts@ =~= d.sorts@);
+        assert forall|a: nat| last_rk(rk_list@, a) == last_rk(d.rks@, a) by {
+            lemma_last_rk_ext(rk_list@, d.rks@, a);
+        }
+    }
+    let ts = set_items(vt);
+    let mut i = 0;
+    while i < ts.len()
+        invariant
+            i <= ts.len(),
+            forall|a: nat|
+                #[trigger] last_sort(sorts@, a) == if exists|j: int|
+                    0 <= j < i && #[trigger] ts@[j] as nat == a {
+                    spec::sortfn_of(csort_view(ks@), a)
+                } else {
+                    last_sort(d.sorts@, a)
+                },
+        decreases ts.len() - i,
+    {
+        let a = ts[i];
+        let k = sortfn(ks, a);
+        let ghost before = sorts@;
+        sorts.push((a, k));
+        proof {
+            assert forall|b: nat| #[trigger] last_sort(sorts@, b) == if exists|j: int|
+                0 <= j < i + 1 && #[trigger] ts@[j] as nat == b {
+                spec::sortfn_of(csort_view(ks@), b)
+            } else {
+                last_sort(d.sorts@, b)
+            } by {
+                lemma_last_sort_push(before, (a, k), b);
+                if b == a as nat {
+                    assert(ts@[i as int] as nat == b);
+                } else {
+                    if exists|j: int| 0 <= j < i + 1 && #[trigger] ts@[j] as nat == b {
+                        let j = choose|j: int| 0 <= j < i + 1 && #[trigger] ts@[j] as nat == b;
+                        assert(j < i);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    let rs = set_items(vr);
+    let mut i = 0;
+    while i < rs.len()
+        invariant
+            i <= rs.len(),
+            forall|a: nat|
+                #[trigger] last_rk(rk_list@, a) == if exists|j: int|
+                    0 <= j < i && #[trigger] rs@[j] as nat == a {
+                    spec::rkfn_of(crkind_view(rks@), a)
+                } else {
+                    last_rk(d.rks@, a)
+                },
+        decreases rs.len() - i,
+    {
+        let a = rs[i];
+        let k = rkfn(rks, a);
+        let ghost before = rk_list@;
+        rk_list.push((a, k));
+        proof {
+            assert forall|b: nat| #[trigger] last_rk(rk_list@, b) == if exists|j: int|
+                0 <= j < i + 1 && #[trigger] rs@[j] as nat == b {
+                spec::rkfn_of(crkind_view(rks@), b)
+            } else {
+                last_rk(d.rks@, b)
+            } by {
+                lemma_last_rk_push(before, (a, k), b);
+                if b == a as nat {
+                    assert(rs@[i as int] as nat == b);
+                } else {
+                    if exists|j: int| 0 <= j < i + 1 && #[trigger] rs@[j] as nat == b {
+                        let j = choose|j: int| 0 <= j < i + 1 && #[trigger] rs@[j] as nat == b;
+                        assert(j < i);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    let out = Denv { sorts, rks: rk_list };
+    proof {
+        let g = spec::gen_env(d@, nat_set(vt@), nat_set(vr@), csort_view(ks@), crkind_view(rks@));
+        assert forall|a: nat| out@.sorts[a] == g.sorts[a] by {
+            if nat_set(vt@).contains(a) {
+                let x = choose|x: u32| vt@.contains(x) && x as nat == a;
+                assert(ts@.contains(x));
+                let j = choose|j: int| 0 <= j < ts@.len() && ts@[j] == x;
+                assert(exists|j: int| 0 <= j < ts@.len() && #[trigger] ts@[j] as nat == a);
+            } else {
+                if exists|j: int| 0 <= j < ts@.len() && #[trigger] ts@[j] as nat == a {
+                    let j = choose|j: int| 0 <= j < ts@.len() && #[trigger] ts@[j] as nat == a;
+                    assert(ts@.contains(ts@[j]));
+                    assert(vt@.contains(ts@[j]));
+                    assert(nat_set(vt@).contains(ts@[j] as nat));
+                }
+            }
+        }
+        assert forall|a: nat| out@.rks[a] == g.rks[a] by {
+            if nat_set(vr@).contains(a) {
+                let x = choose|x: u32| vr@.contains(x) && x as nat == a;
+                assert(rs@.contains(x));
+                let j = choose|j: int| 0 <= j < rs@.len() && rs@[j] == x;
+                assert(exists|j: int| 0 <= j < rs@.len() && #[trigger] rs@[j] as nat == a);
+            } else {
+                if exists|j: int| 0 <= j < rs@.len() && #[trigger] rs@[j] as nat == a {
+                    let j = choose|j: int| 0 <= j < rs@.len() && #[trigger] rs@[j] as nat == a;
+                    assert(rs@.contains(rs@[j]));
+                    assert(vr@.contains(rs@[j]));
+                    assert(nat_set(vr@).contains(rs@[j] as nat));
+                }
+            }
+        }
+        assert(out@.sorts =~= g.sorts);
+        assert(out@.rks =~= g.rks);
     }
     out
 }
 
 impl Scheme {
-    pub fn ftv(&self, out: &mut BTreeSet<Atom>) {
-        let mut vars = BTreeSet::new();
+    pub fn ftv(&self, out: &mut BTreeSet<Atom>)
+        ensures
+            nat_set(final(out)@) == nat_set(old(out)@).union(spec::ftv_sch(self@)),
+    {
+        let mut vars = set_new();
         ftv_typ(&self.body, &mut vars);
-        out.extend(vars.difference(&self.tq));
+        set_add_minus(out, &vars, &self.tq);
+        proof {
+            lemma_nat_set_empty();
+            lemma_nat_set_union(old(out)@, vars@.difference(self.tq@));
+            lemma_nat_set_difference(vars@, self.tq@);
+            assert(nat_set(vars@) =~= spec::ftv_typ(self.body@));
+            assert(nat_set(final(out)@) =~= nat_set(old(out)@).union(spec::ftv_sch(self@)));
+        }
     }
 
-    pub fn frv(&self, out: &mut BTreeSet<Atom>) {
-        let mut vars = BTreeSet::new();
+    pub fn frv(&self, out: &mut BTreeSet<Atom>)
+        ensures
+            nat_set(final(out)@) == nat_set(old(out)@).union(spec::frv_sch(self@)),
+    {
+        let mut vars = set_new();
         frv_typ(&self.body, &mut vars);
-        out.extend(vars.difference(&self.rq));
+        set_add_minus(out, &vars, &self.rq);
+        proof {
+            lemma_nat_set_empty();
+            lemma_nat_set_union(old(out)@, vars@.difference(self.rq@));
+            lemma_nat_set_difference(vars@, self.rq@);
+            assert(nat_set(vars@) =~= spec::frv_typ(self.body@));
+            assert(nat_set(final(out)@) =~= nat_set(old(out)@).union(spec::frv_sch(self@)));
+        }
+    }
+}
+
+} // verus!
+
+impl Denv {
+    pub fn rkind(&self, r: Atom) -> RKind {
+        self.rks
+            .iter()
+            .rev()
+            .find(|(b, _)| *b == r)
+            .map_or_else(RKind::any, |(_, k)| k.clone())
     }
 }
 

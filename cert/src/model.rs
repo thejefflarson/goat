@@ -47,6 +47,36 @@ pub proof fn lemma_nat_set_empty()
     assert(nat_set(Set::<u32>::empty()) =~= Set::<nat>::empty());
 }
 
+pub proof fn lemma_nat_set_difference(s: Set<u32>, t: Set<u32>)
+    ensures
+        nat_set(s.difference(t)) == nat_set(s).difference(nat_set(t)),
+{
+    broadcast use Set::lemma_map_contains;
+
+    assert forall|a: nat| nat_set(s.difference(t)).contains(a) <==> nat_set(s).difference(
+        nat_set(t),
+    ).contains(a) by {
+        if nat_set(s.difference(t)).contains(a) {
+            let x = choose|x: u32| s.difference(t).contains(x) && x as nat == a;
+            assert(nat_set(s).contains((|x: u32| x as nat)(x)));
+            if nat_set(t).contains(a) {
+                let y = choose|y: u32| t.contains(y) && y as nat == a;
+                assert(x == y);
+            }
+        }
+        if nat_set(s).difference(nat_set(t)).contains(a) {
+            let x = choose|x: u32| s.contains(x) && x as nat == a;
+            assert(s.difference(t).contains(x)) by {
+                if t.contains(x) {
+                    assert(nat_set(t).contains((|x: u32| x as nat)(x)));
+                }
+            }
+            assert(nat_set(s.difference(t)).contains((|x: u32| x as nat)(x)));
+        }
+    }
+    assert(nat_set(s.difference(t)) =~= nat_set(s).difference(nat_set(t)));
+}
+
 #[verifier::external_body]
 pub fn set_new() -> (s: BTreeSet<u32>)
     ensures
@@ -87,6 +117,58 @@ pub fn set_items(s: &BTreeSet<u32>) -> (v: Vec<u32>)
         forall|a: u32| #[trigger] v@.contains(a) <==> s@.contains(a),
 {
     s.iter().copied().collect()
+}
+
+/// Adds the members of `vars` that `minus` lacks.
+pub fn set_add_minus(out: &mut BTreeSet<u32>, vars: &BTreeSet<u32>, minus: &BTreeSet<u32>)
+    ensures
+        final(out)@ == old(out)@.union(vars@.difference(minus@)),
+{
+    let items = set_items(vars);
+    let ghost start = out@;
+    let mut i = 0;
+    while i < items.len()
+        invariant
+            i <= items.len(),
+            start == old(out)@,
+            forall|a: u32|
+                #[trigger] out@.contains(a) <==> start.contains(a) || (items@.subrange(0, i as int).contains(a)
+                    && !minus@.contains(a)),
+        decreases items.len() - i,
+    {
+        let a = items[i];
+        let ghost before = out@;
+        if !set_contains(minus, a) {
+            set_insert(out, a);
+        }
+        proof {
+            let pre = items@.subrange(0, i as int);
+            let post = items@.subrange(0, i as int + 1);
+            assert(post =~= pre.push(a));
+            assert forall|b: u32| #[trigger] out@.contains(b) <==> start.contains(b) || (post.contains(b)
+                && !minus@.contains(b)) by {
+                if b == a {
+                    assert(post[i as int] == a);
+                    assert(post.contains(a));
+                }
+                if post.contains(b) && b != a {
+                    assert(pre.contains(b));
+                }
+                if pre.contains(b) {
+                    assert(post.contains(b));
+                }
+            }
+        }
+        i += 1;
+    }
+    proof {
+        assert(items@.subrange(0, items.len() as int) =~= items@);
+        assert forall|a: u32| #[trigger] out@.contains(a) <==> start.contains(a) || (vars@.contains(a)
+            && !minus@.contains(a)) by {
+            assert(items@.contains(a) <==> vars@.contains(a));
+        }
+        assert(out@ =~= start.union(vars@.difference(minus@)));
+    }
 }
 
 } // verus!
