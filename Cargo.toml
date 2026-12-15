@@ -16,6 +16,7 @@ members = [
     "detect",
     "wit",
     "unify",
+    "cert",
     "hosts/apple/engine",
 ]
 
