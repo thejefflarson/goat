@@ -133,7 +133,8 @@ atom is fresh for the opened body because the term is closed over the host names
 | `V_Let` (generalization) | proved | `Checker::infer`, with `Ctx::ftv`/`frv`, `quantified`, `lit_pinned`, `gen_env`, `lemma_let_gen` |
 | `V_ToFloat`, `V_Bin` | proved | `Checker::infer`, `bin_sig` |
 | `V_Conv` (`teq_d`) | proved | `Checker::infer`, with `env::teq_d`, `nf_typ`, `canon_typ`, `lemma_conv` |
-| `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict` | S4(c) pending | `Checker::pending_records` |
+| `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict` | proved | `Checker::infer_records`, with `infer_fields_from`, `rm`, `rlacks_d`, `fn_group_from`, `lemma_letrec` |
+| `VF_nil`, `VF_cons`, `VF_meth` (`vfield_typing`) | proved | `Checker::infer_fields_from`, `derivable_fields`, `lemma_fields_nil`, `lemma_fields_cons`, `lemma_fields_meth`; `V_Obj` (S4e) reuses the walk |
 | `V_Con`, `V_Match` | S4(d) pending | `Checker::pending_tags` |
 | `V_Obj`, `V_Fold`, `V_Unfold` | S4(e) pending | `Checker::pending_objects` |
 
@@ -150,7 +151,7 @@ Everything outside this table is proved or checked by Verus.
 
 | Item | What is assumed |
 | --- | --- |
-| `Checker::pending_records`, `pending_tags`, `pending_objects` | The rules in the table above satisfy the postcondition of `infer`. |
+| `Checker::pending_tags`, `pending_objects` | The rules in the table above satisfy the postcondition of `infer`. |
 | `model::set_new`, `set_insert`, `set_contains`, `set_clone`, `set_items` | `BTreeSet<u32>` does what its documentation says, stated against vstd's `Set` view. (`set_add_minus`, which `V_Let`'s generalization uses, is built from them and proved.) |
 | `fail`, `host_ty_ok` | `fail` returns `Err`; `host_ty_ok` has no postcondition (an extra rejection, never relied on). |
 | `ExCertError` | The error type is opaque to Verus. |
@@ -167,5 +168,11 @@ Everything outside this table is proved or checked by Verus.
   replaces `==` in the checker: Verus has no specification for the derived `Clone` or `PartialEq` of a
   recursive type.
 - `nf_typ`, `canon_typ` and `teq_d` moved inside `verus!`. `canon_row` inserts each entry into the canonical rest (`ins`, a stable insertion sort) where it called `sort_by_key`; the result is the same row. `rlacks_d` now ensures equality with the specification, not only the forward implication, since `nf_row` branches on it.
+- `rm` moved inside `verus!` with a postcondition equal to `rmf`; its `?` became a `match`. Field
+  walks (`infer_fields_from`) recurse over the field index in place of `Iterator::zip`, and `Letrec`
+  binds `p` and `q` with `enter`/`leave` in place of the `binder` closure. The shape checks
+  (`fn_group_from`, `no_methods_from`, `labels_distinct_from`) are recursions over the field list that
+  each ensure the specification's predicate. `infer` hands the six record rules to `infer_records`, so
+  neither function carries every rule's proof. No program is accepted or rejected differently.
 - `Exp::closed_over` takes the list of host names instead of a closure.
 - A depth counter that would pass `u32::MAX` rejects instead of wrapping.
