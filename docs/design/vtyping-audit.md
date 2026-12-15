@@ -75,7 +75,7 @@
 | `finer` (inductive) | `finer` | The six constructors as one disjunction. |
 | `rlacksD`, `rkok` | `rlacks_d`, `rkok` | |
 | `nfT`, `nfR` | `nf_typ`, `nf_row` | |
-| `teq` (inductive, with `trans` and `sym`) | `teq` | **Decision procedure, not the relation.** Equal canonical forms: rows sorted by label (stable), a present `Maybe` written as the field, congruence under every type constructor. It accepts only pairs `teq` relates (`req_swap`, `req_swap_em`, `req_swap_mm`, `req_pre`, congruence) and not all of them (it ignores `req_absf`). That the canonical form is sound is a lemma not yet written in Rocq; see the finding below. |
+| `teq` (inductive, with `trans` and `sym`) | `teq` | **Decision procedure, not the relation.** Equal canonical forms: rows sorted by label (stable), a present `Maybe` written as the field, congruence under every type constructor. It accepts only pairs `teq` relates (`req_swap`, `req_swap_em`, `req_swap_mm`, `req_pre`, congruence) and not all of them (it ignores `req_absf`). `canon_teq` in `proofs/GoatCanon.v` proves equal canonical forms are `teq`, over a Rocq `canon_typ`/`canon_row` that mirror the Verus spec clause for clause. |
 | `teqD D T T'` | `teq_d` | `teq` of the two `nf`s, as in Coq. |
 | `unroll_eq`, `unroll_row`, `meths_shared` | `unroll_receiver`, `meths_shared` | `exists n, unroll_receiver n T Rs` is `T` after at most `n` unrollings of a leading `mu`, a function from the receiver up to `teq`. It implies `exists n Rr, unroll_eq n T (Arrow (Record Rs) Rr)` (`UE_unfold`, `UE_trans`, `UE_arrow`, `UE_teq`) and is not equivalent: `unroll_eq` can unroll inside the argument and the result. |
 | `bin_sig` (inductive) | `bin_sig` | `sig_ring`, `sig_whole`, `sig_quot`, `sig_cmp` as one disjunction; `kind o` as `kind_ring`, `kind_whole`, `kind_cmp`. |
@@ -107,9 +107,10 @@
    `teq`; `a_method_receiver_is_compared_by_teq_not_by_the_kinding_environment` in
    `cert/tests/vtyping.rs` fails without the change. No premise of a Rocq file changed.
 2. **`teq` and `unroll_eq` are relations in Rocq and decision procedures in Verus.** The audit
-   rows above say which direction holds. Closing the gap needs two Rocq lemmas: a pair with equal
-   canonical forms is `teq`, and `unroll_receiver` implies `unroll_eq`. Until they exist, the chain
-   from `check` to `typing` has that one unproved link on each side condition.
+   rows above say which direction holds. Two Rocq lemmas close the gap. `canon_teq` (S4b,
+   `proofs/GoatCanon.v`) proves a pair with equal canonical forms is `teq`. The other, `unroll_receiver`
+   implies `unroll_eq`, is S4(e) and still unproved; until it lands the chain from `check` to `typing`
+   has that one unproved link, on the method receiver.
 
 ## S4: the executable checker against this specification
 
@@ -131,7 +132,7 @@ atom is fresh for the opened body because the term is closed over the host names
 | `V_Abs`, `V_App`, `V_If`, `V_LetMono` | proved | `Checker::infer` |
 | `V_Let` (generalization) | proved | `Checker::infer`, with `Ctx::ftv`/`frv`, `quantified`, `lit_pinned`, `gen_env`, `lemma_let_gen` |
 | `V_ToFloat`, `V_Bin` | proved | `Checker::infer`, `bin_sig` |
-| `V_Conv` (`teq_d`) | S4(b) pending | `Checker::pending_conv` |
+| `V_Conv` (`teq_d`) | proved | `Checker::infer`, with `env::teq_d`, `nf_typ`, `canon_typ`, `lemma_conv` |
 | `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict` | S4(c) pending | `Checker::pending_records` |
 | `V_Con`, `V_Match` | S4(d) pending | `Checker::pending_tags` |
 | `V_Obj`, `V_Fold`, `V_Unfold` | S4(e) pending | `Checker::pending_objects` |
@@ -149,11 +150,11 @@ Everything outside this table is proved or checked by Verus.
 
 | Item | What is assumed |
 | --- | --- |
-| `Checker::pending_conv`, `pending_records`, `pending_tags`, `pending_objects` | The rules in the table above satisfy the postcondition of `infer`. |
+| `Checker::pending_records`, `pending_tags`, `pending_objects` | The rules in the table above satisfy the postcondition of `infer`. |
 | `model::set_new`, `set_insert`, `set_contains`, `set_clone`, `set_items` | `BTreeSet<u32>` does what its documentation says, stated against vstd's `Set` view. (`set_add_minus`, which `V_Let`'s generalization uses, is built from them and proved.) |
 | `fail`, `host_ty_ok` | `fail` returns `Err`; `host_ty_ok` has no postcondition (an extra rejection, never relied on). |
 | `ExCertError` | The error type is opaque to Verus. |
-| teq bridge (S4b) | `teq_d` decides what `spec::teq_d` decides: the pending `V_Conv`, plus the two Rocq lemmas in the S3 scope note. |
+| teq bridge | None for `teq_d`: the exec `teq_d` is proved equal to `spec::teq_d` (which is itself the canonical-form decision, not the Rocq relation), and `canon_teq` in Rocq connects that decision to `teq`. The one link left is `unroll_receiver` implies `unroll_eq` (S4e). |
 
 ### What the proof changed in the executable code
 
@@ -165,5 +166,6 @@ Everything outside this table is proved or checked by Verus.
 - `Typ` and `Row` implement `Clone` by hand (an `Arc` clone per child, as the derive did) and `Typ::same`
   replaces `==` in the checker: Verus has no specification for the derived `Clone` or `PartialEq` of a
   recursive type.
+- `nf_typ`, `canon_typ` and `teq_d` moved inside `verus!`. `canon_row` inserts each entry into the canonical rest (`ins`, a stable insertion sort) where it called `sort_by_key`; the result is the same row. `rlacks_d` now ensures equality with the specification, not only the forward implication, since `nf_row` branches on it.
 - `Exp::closed_over` takes the list of host names instead of a closure.
 - A depth counter that would pass `u32::MAX` rejects instead of wrapping.

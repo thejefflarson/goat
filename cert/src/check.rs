@@ -595,10 +595,17 @@ impl Checker {
             final(self).ctx@ == old(self).ctx@,
             final(self).scope@ == old(self).scope@,
             r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
-        decreases e,
+        decreases e, dv,
     {
         match (e, dv) {
-            (_, Deriv::Conv { .. }) => self.pending_conv(d, e, dv),
+            (_, Deriv::Conv { to: target, inner: sub }) => {
+                let t = self.infer(d, e, sub)?;
+                ensure(teq_d(d, &t, target), "V_Conv", "the types are not convertible")?;
+                proof {
+                    lemma_conv(d@, self.ctx@, op(e@, 0, self.sc()), t@, (*target)@);
+                }
+                Ok(target.clone())
+            },
             (Exp::Bvar(_) | Exp::Fvar(_), Deriv::Var { cs, cr }) => {
                 let x = self.atom_of(e, "V_Var")?;
                 let Some(s) = self.ctx.get(x) else {
@@ -897,26 +904,6 @@ impl Checker {
             | (Exp::Unfold(_), Deriv::Unfold { .. }) => self.pending_objects(d, e, dv),
             _ => fail("vtyping", "the derivation does not fit the term"),
         }
-    }
-
-    /// `V_Conv`: a conversion up to `teqD`; proved with the decision procedure (S4b).
-    #[verifier::external_body]
-    fn pending_conv(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
-        requires
-            old(self).inv(),
-            closed(e@, old(self).scope.len() as nat, old(self).hosts@),
-        ensures
-            final(self).hosts == old(self).hosts,
-            final(self).ctx@ == old(self).ctx@,
-            final(self).scope@ == old(self).scope@,
-            r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
-    {
-        let Deriv::Conv { to: target, inner: sub } = dv else {
-            return fail("vtyping", "the derivation does not fit the term");
-        };
-        let t = self.infer(d, e, sub)?;
-        ensure(teq_d(d, &t, target), "V_Conv", "the types are not convertible")?;
-        Ok(target.clone())
     }
 
     /// `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict`: records, projection, restriction, spread and presence (S4c).

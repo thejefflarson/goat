@@ -426,7 +426,7 @@ fn spine_sat(d: &Denv, w: &Gdecl, j: u32, a: &Typ) -> (r: bool)
 /// absent entry is no field.
 pub fn rlacks_d(d: &Denv, l: Label, r: &Row) -> (x: bool)
     ensures
-        x ==> spec::rlacks_d(d@, l as nat, r@),
+        x == spec::rlacks_d(d@, l as nat, r@),
     decreases r,
 {
     match r {
@@ -765,6 +765,144 @@ impl Scheme {
     }
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// Conversion
+// ---------------------------------------------------------------------------------------------
+
+/// `nfT D T`: drops, from every row of `T` outside a `mu`, each absent entry whose rest `D` says
+/// lacks its label (such an entry is no field).
+pub fn nf_typ(d: &Denv, t: &Typ) -> (r: Typ)
+    ensures
+        r@ == spec::nf_typ(d@, t@),
+    decreases t,
+{
+    match t {
+        Typ::Arrow(a, b) => Typ::arrow(nf_typ(d, a), nf_typ(d, b)),
+        Typ::Record(r) => Typ::record(nf_row(d, r)),
+        Typ::Grp(w, a) => Typ::grp(w, nf_typ(d, a)),
+        _ => t.clone(),
+    }
+}
+
+pub fn nf_row(d: &Denv, r: &Row) -> (x: Row)
+    ensures
+        x@ == spec::nf_row(d@, r@),
+    decreases r,
+{
+    match r {
+        Row::Empty | Row::Var(_) => r.clone(),
+        Row::Ext(l, t, rest) => Row::ext(*l, nf_typ(d, t), nf_row(d, rest)),
+        Row::Maybe(l, p, t, rest) => {
+            let rest = nf_row(d, rest);
+            if is_abs(p) && rlacks_d(d, *l, &rest) {
+                rest
+            } else {
+                Row::maybe(*l, nf_typ(d, p), nf_typ(d, t), rest)
+            }
+        },
+    }
+}
+
+/// A row entry as the canonical form reads it.
+pub enum Entry {
+    Ext(Label, Typ),
+    Maybe(Label, Typ, Typ),
+}
+
+fn entry_row(e: Entry, rest: Row) -> (x: Row)
+    ensures
+        x@ == spec::entry_row(e@, rest@),
+{
+    match e {
+        Entry::Ext(l, t) => Row::ext(l, t, rest),
+        Entry::Maybe(l, p, t) => Row::maybe(l, p, t, rest),
+    }
+}
+
+/// Puts `e` ahead of the first entry of `r` whose label is not smaller, so equal labels keep
+/// their order.
+fn ins(e: Entry, r: &Row) -> (x: Row)
+    ensures
+        x@ == spec::ins(e@, r@),
+    decreases r,
+{
+    let label = match &e {
+        Entry::Ext(l, _) | Entry::Maybe(l, ..) => *l,
+    };
+    match r {
+        Row::Ext(l2, t, rest) => if *l2 < label {
+            Row::ext(*l2, (**t).clone(), ins(e, rest))
+        } else {
+            entry_row(e, r.clone())
+        },
+        Row::Maybe(l2, p, t, rest) => if *l2 < label {
+            Row::maybe(*l2, (**p).clone(), (**t).clone(), ins(e, rest))
+        } else {
+            entry_row(e, r.clone())
+        },
+        _ => entry_row(e, r.clone()),
+    }
+}
+
+/// A canonical form under `teq`: each row's entries in label order (adjacent entries of distinct
+/// labels swap, `req_swap`, `req_swap_em`, `req_swap_mm`; equal labels keep their order), and a
+/// present `Maybe` entry written as the field it is (`req_pre`).
+fn canon_typ(t: &Typ) -> (x: Typ)
+    ensures
+        x@ == spec::canon_typ(t@),
+    decreases t,
+{
+    match t {
+        Typ::Arrow(a, b) => Typ::arrow(canon_typ(a), canon_typ(b)),
+        Typ::Record(r) => Typ::record(canon_row(r)),
+        Typ::Mu(b) => Typ::mu(canon_typ(b)),
+        Typ::Grp(w, a) => Typ::grp(w, canon_typ(a)),
+        _ => t.clone(),
+    }
+}
+
+fn canon_row(r: &Row) -> (x: Row)
+    ensures
+        x@ == spec::canon_row(r@),
+    decreases r,
+{
+    match r {
+        Row::Ext(l, t, rest) => {
+            let t2 = canon_typ(t);
+            ins(Entry::Ext(*l, t2), &canon_row(rest))
+        },
+        Row::Maybe(l, p, t, rest) => {
+            let p2 = canon_typ(p);
+            let t2 = canon_typ(t);
+            let rest2 = canon_row(rest);
+            if is_unit(&p2) {
+                ins(Entry::Ext(*l, t2), &rest2)
+            } else {
+                ins(Entry::Maybe(*l, p2, t2), &rest2)
+            }
+        },
+        _ => r.clone(),
+    }
+}
+
+/// `teq`, decided soundly and not completely: equal canonical forms, which accepts every pair
+/// `teq` relates by reordering rows, presence rewrites and congruence.
+pub fn teq(t: &Typ, t2: &Typ) -> (r: bool)
+    ensures
+        r == spec::teq(t@, t2@),
+{
+    t.same(t2) || canon_typ(t).same(&canon_typ(t2))
+}
+
+/// `teqD D T T'`: `teq` of the two normal forms.
+pub fn teq_d(d: &Denv, t: &Typ, t2: &Typ) -> (r: bool)
+    ensures
+        r == spec::teq_d(d@, t@, t2@),
+{
+    teq(&nf_typ(d, t), &nf_typ(d, t2))
+}
+
 } // verus!
 
 impl Denv {
@@ -811,95 +949,6 @@ pub fn row_tail_with(r: &Row, rt: &Row) -> Row {
             Row::Maybe(*l, p.clone(), t.clone(), Arc::new(row_tail_with(rest, rt)))
         }
     }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Conversion
-// ---------------------------------------------------------------------------------------------
-
-/// `nfT D T`: drops, from every row of `T` outside a `mu`, each absent entry whose rest `D` says
-/// lacks its label (such an entry is no field).
-pub fn nf_typ(d: &Denv, t: &Typ) -> Typ {
-    match t {
-        Typ::Arrow(a, b) => Typ::arrow(nf_typ(d, a), nf_typ(d, b)),
-        Typ::Record(r) => Typ::record(nf_row(d, r)),
-        Typ::Grp(w, a) => Typ::grp(w, nf_typ(d, a)),
-        _ => t.clone(),
-    }
-}
-
-pub fn nf_row(d: &Denv, r: &Row) -> Row {
-    match r {
-        Row::Empty | Row::Var(_) => r.clone(),
-        Row::Ext(l, t, rest) => Row::ext(*l, nf_typ(d, t), nf_row(d, rest)),
-        Row::Maybe(l, p, t, rest) => {
-            let rest = nf_row(d, rest);
-            if is_abs(p) && rlacks_d(d, *l, &rest) {
-                rest
-            } else {
-                Row::maybe(*l, nf_typ(d, p), nf_typ(d, t), rest)
-            }
-        }
-    }
-}
-
-/// A canonical form under `teq`: each row's entries in label order (adjacent entries of distinct
-/// labels swap, `req_swap`, `req_swap_em`, `req_swap_mm`; equal labels keep their order), and a
-/// present `Maybe` entry written as the field it is (`req_pre`).
-fn canon_typ(t: &Typ) -> Typ {
-    match t {
-        Typ::Arrow(a, b) => Typ::arrow(canon_typ(a), canon_typ(b)),
-        Typ::Record(r) => Typ::record(canon_row(r)),
-        Typ::Mu(b) => Typ::mu(canon_typ(b)),
-        Typ::Grp(w, a) => Typ::grp(w, canon_typ(a)),
-        _ => t.clone(),
-    }
-}
-
-fn canon_row(r: &Row) -> Row {
-    enum Entry {
-        Ext(Label, Typ),
-        Maybe(Label, Typ, Typ),
-    }
-    let mut entries = Vec::new();
-    let mut at = r;
-    let tail = loop {
-        match at {
-            Row::Empty | Row::Var(_) => break at.clone(),
-            Row::Ext(l, t, rest) => {
-                entries.push(Entry::Ext(*l, canon_typ(t)));
-                at = rest;
-            }
-            Row::Maybe(l, p, t, rest) => {
-                let (p, t) = (canon_typ(p), canon_typ(t));
-                entries.push(if is_unit(&p) {
-                    Entry::Ext(*l, t)
-                } else {
-                    Entry::Maybe(*l, p, t)
-                });
-                at = rest;
-            }
-        }
-    };
-    let label = |e: &Entry| match e {
-        Entry::Ext(l, _) | Entry::Maybe(l, ..) => *l,
-    };
-    entries.sort_by_key(label);
-    entries.into_iter().rev().fold(tail, |rest, e| match e {
-        Entry::Ext(l, t) => Row::ext(l, t, rest),
-        Entry::Maybe(l, p, t) => Row::maybe(l, p, t, rest),
-    })
-}
-
-/// `teq`, decided soundly and not completely: equal canonical forms, which accepts every pair
-/// `teq` relates by reordering rows, presence rewrites and congruence.
-pub fn teq(t: &Typ, t2: &Typ) -> bool {
-    t == t2 || canon_typ(t) == canon_typ(t2)
-}
-
-/// `teqD D T T'`: `teq` of the two normal forms.
-pub fn teq_d(d: &Denv, t: &Typ, t2: &Typ) -> bool {
-    teq(&nf_typ(d, t), &nf_typ(d, t2))
 }
 
 /// `exists Rr, unroll_eq n T (Arrow (Record Rs) Rr)`: `T` is a function from the receiver after at
