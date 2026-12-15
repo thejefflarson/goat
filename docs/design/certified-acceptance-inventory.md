@@ -152,16 +152,16 @@ a program that reaches them verifies, whether or not its own source names them.
 | outcome | programs |
 |---|---:|
 | accepted | 32,416 |
-| certified | 32,282 |
+| certified | 32,319 |
 | recursive type (a recursive type the group form cannot absorb, or a method's receiver) | 69 |
-| no rule: host tag | 29 |
 | no rule: operands of an operator with no signature | 18 |
-| no rule: a `match` arm the reader cannot write | 10 |
+| no rule: a `match` arm the reader cannot write | 1 |
 | no rule: large numeral | 4 |
 | no rule: a rest pattern with no fields | 2 |
 | no rule: an unplaced block group | 1 |
 | certificate gap: a group parameter that occurs only inside a compound slot | 1 |
-| the verifier rejected the certificate | 0 |
+| open variant used at two tag sets (verifier rejects: `V_Conv`) | 1 |
+| the verifier rejected the certificate, any other reason | 0 |
 
 S1's `describe` change. S2's run of this table had 23,733 certified and 8,639 failing on "a tag
 payload with no slot" (its accepted count was 32,424; the corpus here has 8 fewer accepted
@@ -176,3 +176,15 @@ for every `a`, as a trap is certified as `diverge` (#1089). No rule changed.
 
 A group's own recursion is written by the group type, so a list is not a `mu` and list programs
 certify.
+
+S1's host tags. A tag with no declared group (`Circle`, `Tick`, `Line`, the host's vocabulary) is
+typed by the checker as an open variant row. The exporter declares one closed group for all of a
+program's host tags, a parameter per tag that has a payload, and writes every open variant type
+as that group (the row variable is dropped; a tag the type does not name takes `Unit`). A `match`
+on host tags that does not name every tag of the group gets an `else` that is a `trap`, which the
+calculus types at any type, so the checker's "handle a subset" reading stays a total `match`. No
+rule changed: the calculus still has no open variant. The exporter's seam grows by this reading.
+One program fails: a host tag value used at two different tag sets (a `match` on `[Tick]` and
+another on `[Tick | PointerUp]` of the same value), which needs subsumption or row polymorphism over
+variants, so a calculus rule. Of the 29 programs that failed on a host tag, 28 now certify; 9 of the 10 that failed on an
+unwritable `match` arm also certify, since they matched host tags.

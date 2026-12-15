@@ -3,7 +3,9 @@
 //! built over the same term.
 
 use crate::captures::for_each_node;
-use crate::hir::{BinOp, Boundary, Builtin, Expr, ExprId, ExprKind, MatchArm, Symbol};
+use crate::hir::{
+    BinOp, Boundary, Builtin, Expr, ExprId, ExprKind, MatchArm, PatternPayload, Symbol,
+};
 use crate::ty::{Group, Row, Ty, TypeVar};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
@@ -408,6 +410,9 @@ pub struct Reader<'a> {
     pub empty_rest: bool,
     /// The tag groups read so far; a group's position is its name.
     pub groups: Vec<Arc<Group>>,
+    /// For a certificate, the one group of every tag the host provides (a `Tag` or a match arm
+    /// with no declared group), at position 0 of `groups`.
+    host_group: Option<Arc<Group>>,
     /// The type of each foreign function read so far, as the driver writes it:
     /// the context the program is typed in.
     pub hosts: Vec<String>,
@@ -490,6 +495,7 @@ impl<'a> Reader<'a> {
             in_comparison: 0,
             empty_rest: false,
             groups: Vec::new(),
+            host_group: None,
             hosts: Vec::new(),
             certify,
             host_sigs: Vec::new(),
@@ -500,6 +506,55 @@ impl<'a> Reader<'a> {
 }
 
 impl Reader<'_> {
+    /// Declares the group of the host's tags: each tag that has no declared group in `root`,
+    /// with one parameter for its payload when some use gives it one. A host tag is open in the
+    /// checker (any other tag may join it) and a certificate has no open variants, so the
+    /// certificate types it at this closed group, and a `match` on it that does not name every
+    /// tag gets an `else` that traps.
+    pub fn declare_host_group(&mut self, root: &Expr) {
+        let mut tags: BTreeMap<String, bool> = BTreeMap::new();
+        for_each_node(root, &mut |e| match &e.kind {
+            ExprKind::Tag {
+                name,
+                payload,
+                group: None,
+            } => {
+                *tags.entry(name.clone()).or_default() |= payload.is_some();
+            }
+            ExprKind::Match { arms, .. } => {
+                for arm in arms.iter().filter(|a| a.pattern.group.is_none()) {
+                    let payload = !matches!(arm.pattern.payload, PatternPayload::None);
+                    *tags.entry(arm.pattern.tag.clone()).or_default() |= payload;
+                }
+            }
+            _ => {}
+        });
+        if tags.is_empty() {
+            return;
+        }
+        let mut params = 0;
+        let tags = tags
+            .into_iter()
+            .map(|(name, payload)| {
+                let slot = if payload {
+                    params += 1;
+                    Ty::Var(Group::SELF - params as TypeVar)
+                } else {
+                    Ty::Unit
+                };
+                (name, slot)
+            })
+            .collect();
+        let group = Arc::new(Group {
+            name: String::new(),
+            tags,
+            recursive: false,
+            params,
+        });
+        self.groups.insert(0, group.clone());
+        self.host_group = Some(group);
+    }
+
     fn label(&mut self, name: &str) -> usize {
         match self.labels.iter().position(|l| l == name) {
             Some(at) => at,
@@ -786,18 +841,18 @@ impl Reader<'_> {
         arms: &[MatchArm],
         else_branch: Option<&Expr>,
     ) -> Option<Core> {
-        let group = arms.first()?.pattern.group.as_ref()?;
+        let group = match &arms.first()?.pattern.group {
+            Some(group) => group.clone(),
+            None => self.host_group.clone()?,
+        };
+        let group = &group;
         let decl = self.group_decl(group)?;
         let slots = &decl.1;
         let scrutinee = self.read(scrutinee)?;
         let mut read = Vec::new();
         for arm in arms {
-            if !arm
-                .pattern
-                .group
-                .as_ref()
-                .is_some_and(|g| Arc::ptr_eq(g, group))
-            {
+            let arm_group = arm.pattern.group.as_ref().or(self.host_group.as_ref());
+            if !arm_group.is_some_and(|g| Arc::ptr_eq(g, group)) {
                 return None;
             }
             let tag = group.tags.iter().position(|(n, _)| *n == arm.pattern.tag)?;
@@ -825,6 +880,14 @@ impl Reader<'_> {
                 ..
             }) => Some(Box::new(self.diverge())),
             Some(body) => Some(Box::new(self.read(body)?)),
+            None if self
+                .host_group
+                .as_ref()
+                .is_some_and(|h| Arc::ptr_eq(h, group))
+                && (0..group.tags.len()).any(|t| !read.iter().any(|(at, _)| *at == t)) =>
+            {
+                Some(Box::new(self.diverge()))
+            }
             None => None,
         };
         Some(Core::Match(decl, Box::new(scrutinee), read, otherwise))
@@ -1123,9 +1186,16 @@ impl Reader<'_> {
             ExprKind::Builtin(Builtin::Describe) if self.certify => {
                 Some(Core::Abs(Box::new(self.diverge())))
             }
-            ExprKind::Tag { group: None, .. } => {
-                self.stuck = Some("a host tag");
-                None
+            ExprKind::Tag {
+                name,
+                payload,
+                group: None,
+            } => {
+                let Some(host) = self.host_group.clone() else {
+                    self.stuck = Some("a host tag");
+                    return None;
+                };
+                self.tag(name, payload.as_deref(), &host)
             }
             _ => None,
         }
@@ -1156,6 +1226,20 @@ pub fn closed_fields(row: &Row) -> Option<Vec<(&str, &Ty)>> {
             _ => return None,
         }
     }
+}
+
+/// The tags of a variant row, whatever it ends in.
+fn tags_before_tail(row: &Row) -> Vec<(&str, &Ty)> {
+    let mut fields = Vec::new();
+    let mut at = row;
+    while let Row::Extend {
+        label, field, rest, ..
+    } = at
+    {
+        fields.push((label.as_str(), &**field));
+        at = rest;
+    }
+    fields
 }
 
 /// The parts of `actual` that stand where `pattern`, a tag's payload type in a
@@ -1263,6 +1347,8 @@ struct Exporter<'a> {
     typed: &'a Typed,
     labels: Vec<String>,
     groups: Vec<Arc<Group>>,
+    /// Whether `groups[0]` is the group of the host's tags.
+    has_host_group: bool,
     foreign: Vec<String>,
     hosts: Vec<(Atom, CTyp)>,
     next: Atom,
@@ -1632,6 +1718,13 @@ impl<'a> Exporter<'a> {
         Some(self.groups.len() - 1)
     }
 
+    /// The host's tag group, when it has every tag of `tags`.
+    fn host_group_of(&self, tags: &[(&str, &Ty)]) -> Option<usize> {
+        let host = self.groups.first().filter(|_| self.has_host_group)?;
+        let has = |t: &str| host.tags.iter().any(|(n, _)| n == t);
+        tags.iter().all(|(t, _)| has(t)).then_some(0)
+    }
+
     fn gdecl(&self, at: usize) -> R<cx::Group> {
         let slots = group_slots(&self.groups[at], true)
             .ok_or(Failure::Gap("a tag payload with no slot"))?;
@@ -1640,21 +1733,36 @@ impl<'a> Exporter<'a> {
 
     /// A variant of a declared group, as the group applied to the types in its parameter slots.
     fn variant(&mut self, row: &Row, binder: Option<TypeVar>) -> R<CTyp> {
-        let tags = closed_fields(row).ok_or(Failure::Gap("an open variant type"))?;
-        let at = self
-            .group_index(&tags)
+        let closed = closed_fields(row);
+        let tags = closed
+            .clone()
+            .or_else(|| self.has_host_group.then(|| tags_before_tail(row)))
+            .ok_or(Failure::Gap("an open variant type"))?;
+        let declared = closed.and_then(|_| self.group_index(&tags));
+        let at = declared
+            .or_else(|| self.host_group_of(&tags))
             .ok_or(Failure::Gap("a variant no declared group has"))?;
+        let host = self.has_host_group && at == 0;
         let group = self.groups[at].clone();
         let mut params = vec![None; group.params];
         let mut coded = Vec::new();
         for (tag, pattern) in &group.tags {
             let Some((_, actual)) = tags.iter().find(|(l, _)| l == tag) else {
+                if host {
+                    continue;
+                }
                 return internal("a group tag is missing");
             };
             read_params(pattern, actual, &mut params);
             coded.extend(uncoded_slots(&group, pattern, actual));
         }
-        let Some(mut params) = params.into_iter().collect::<Option<Vec<_>>>() else {
+        let unit = Ty::Unit;
+        let params = if host {
+            Some(params.into_iter().map(|p| p.unwrap_or(&unit)).collect())
+        } else {
+            params.into_iter().collect::<Option<Vec<_>>>()
+        };
+        let Some(mut params) = params else {
             return internal("a group parameter has no type");
         };
         params.extend(coded);
@@ -2398,6 +2506,7 @@ fn run(
         typed,
         labels: reader.labels.clone(),
         groups: reader.groups.clone(),
+        has_host_group: reader.host_group.is_some(),
         foreign: Vec::new(),
         hosts: Vec::new(),
         next: 0,
@@ -2444,6 +2553,7 @@ fn run(
 pub fn export(checked: &Checked) -> R<(Cert, bool)> {
     let types = &checked.typed.node_types;
     let mut reader = Reader::new(Some(types), true);
+    reader.declare_host_group(&checked.root);
     let Some(mut core) = reader.read(&checked.root) else {
         return Err(Failure::Gap(
             reader
