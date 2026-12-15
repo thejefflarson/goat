@@ -1798,3 +1798,19 @@ the mirrored order must become plain before V4 closes.
 - **Why stop here.** The remaining sites protect inputs the corpus never produces, and the
   differential (`proofs/_differential/`) and the fuzzers keep checking the shipped unifier
   against Coq W on everything the corpus does produce.
+
+### Amendment 2026-12-14, sixth part: loops through an open row (#992)
+
+Decision (owner, 2026-12-14): the "both absent" loop rule does not apply to a loop through an
+optional entry whose rest is an open row, meaning a row bound to a parameter that no entry lacks.
+The checker keeps accepting these programs and gives the entry a recursive type where it cannot
+cut, so no verdict changes. `LoopFree`, `CutLoops` and `loops_count` stay as they are:
+`CutLoops` is a hypothesis of statement A, not a claim about the checker, so a program whose
+loop only an open row could cut sits outside the theorem, not against it.
+
+- **The two programs of the issue no longer disagree.** Run on `main` of this date, the checker
+  counts one cycle cut on each called program, and `driver --loops` agrees with `loops_count`
+  with no skip. The uncalled `f` agrees too. Both called programs are now in `core_corpus`
+  (`HANDWRITTEN`), so the loop differential keeps comparing them.
+- **If a program does meet the open-row case,** the differential skips it the way it skips the
+  fallback's programs (a `^` mark in `core_corpus`); the loop count's wider reading is not a bug.

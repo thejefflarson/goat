@@ -2246,6 +2246,8 @@ const ROW_CUT_IN_LIST: &str = "f = program(s, y, z) do\n {x0, ...rest} = s\n {a:
 /// Programs the repository's sources may not hold: let-polymorphism, row
 /// polymorphism, rejections, and calls with several arguments.
 const HANDWRITTEN: &[&str] = &[
+    "f = program(s, y, z) do\n {x0, ...rest} = s\n {a: {...y, k: rest}, b: {...z, j: rest}, c: {...z, j: {m: [y]}}}\ndone\nf({x0: 1, m: [{}]}, {}, {j: {m: [{}]}})",
+    "f = program(s, y, z) do\n {x0, ...rest} = s\n {a: {...y, k: rest}, b: {...z, j: rest}, c: {...z, j: {m: [y]}}}\ndone\nf({x0: 1, m: [{}]}, {}, {})",
     "f = program(s, y, z) do {x0, ...rest} = s\n {a: {...y, k: rest}, b: {...z, j: rest}, c: {...z, j: {m: y}}} done\nf",
     "f = program(x) do {...x, a: 1} done\nf",
     "f = program(s) do t = {...{a: 1, b: 2}, a: 3}\n u = if true then t else s done\n u done\nf",
