@@ -622,14 +622,37 @@ fn closed_arms_from(owner: &Exp, ars: &Arms, i: usize, depth: u32, names: &Vec<A
     }
 }
 
-} // verus!
-
 /// `spine Ts` is `(T0) -> (T1) -> ... -> Unit`, how a group's implicit parameters sit in its type.
-pub fn spine(ts: &[Typ]) -> Typ {
-    ts.iter()
-        .rev()
-        .fold(Typ::Unit, |rest, t| Typ::arrow(t.clone(), rest))
+pub fn spine(ts: &[Typ]) -> (r: Typ)
+    ensures
+        r@ == spec::spine(typs_view(ts@)),
+{
+    let mut r = Typ::Unit;
+    let mut i = ts.len();
+    proof {
+        assert(typs_view(ts@).skip(i as int) =~= Seq::<spec::STyp>::empty());
+    }
+    while i > 0
+        invariant
+            i <= ts.len(),
+            r@ == spec::spine(typs_view(ts@).skip(i as int)),
+        decreases i,
+    {
+        i -= 1;
+        proof {
+            let s = typs_view(ts@).skip(i as int);
+            assert(s.drop_first() =~= typs_view(ts@).skip(i as int + 1));
+            assert(s[0] == ts@[i as int]@);
+        }
+        r = Typ::arrow(ts[i].clone(), r);
+    }
+    proof {
+        assert(typs_view(ts@).skip(0) =~= typs_view(ts@));
+    }
+    r
 }
+
+} // verus!
 
 /// `open_typ k u t`: puts `u` for the index `k` of `t` and lowers the indices above it, so
 /// `open_typ(0, Mu(b), b)` is the unrolling of `Mu(b)`.

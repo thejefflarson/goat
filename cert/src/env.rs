@@ -943,6 +943,91 @@ pub fn rm(l: Label, r: &Row) -> (x: Option<(Typ, Row)>)
     }
 }
 
+/// The slot labels of a tag fit a `Label`.
+pub open spec fn tag_fits(w: Gdecl, tg: u32) -> bool {
+    (tg as usize) >= w.tags@.len() || w.tags@[tg as int]@.len() <= u32::MAX
+}
+
+pub fn tag_fits_chk(w: &Gdecl, tg: u32) -> (r: bool)
+    ensures
+        r == tag_fits(*w, tg),
+{
+    (tg as usize) >= w.tags.len() || w.tags[tg as usize].len() <= u32::MAX as usize
+}
+
+fn slot_ty(w: &Group, ts: &[Typ], c: u32) -> (r: Typ)
+    ensures
+        r@ == spec::slot_ty((**w)@, typs_view(ts@), c as nat),
+{
+    match c {
+        0 => Typ::grp(w, spine(ts)),
+        1 => Typ::Int,
+        2 => Typ::Float,
+        3 => Typ::Bool,
+        4 => Typ::Unit,
+        5 => Typ::String,
+        _ => {
+            let k = (c - 6) as usize;
+            if k < ts.len() {
+                ts[k].clone()
+            } else {
+                Typ::Unit
+            }
+        },
+    }
+}
+
+/// The slots `cs[j..]` as a closed row labelled by position.
+fn slots_from(w: &Group, ts: &[Typ], cs: &Vec<u32>, j: usize) -> (r: Row)
+    requires
+        j <= cs.len() <= u32::MAX,
+    ensures
+        r@ == spec::slots_row(
+            (**w)@,
+            typs_view(ts@),
+            j as nat,
+            slots_view(cs@).skip(j as int),
+        ),
+    decreases cs.len() - j,
+{
+    if j == cs.len() {
+        proof {
+            assert(slots_view(cs@).skip(j as int) =~= Seq::<nat>::empty());
+        }
+        return Row::Empty;
+    }
+    let rest = slots_from(w, ts, cs, j + 1);
+    proof {
+        let s = slots_view(cs@).skip(j as int);
+        assert(s.drop_first() =~= slots_view(cs@).skip(j as int + 1));
+        assert(s[0] == cs@[j as int] as nat);
+    }
+    Row::ext(j as u32, slot_ty(w, ts, cs[j]), rest)
+}
+
+/// The payload type of tag `tg` of `w` at the parameters `ts`: `Unit` for a bare tag, otherwise
+/// the closed record of its slots labelled by position; a tag outside the group has `Unit`.
+pub fn tag_payload(w: &Group, ts: &[Typ], tg: u32) -> (r: Typ)
+    requires
+        tag_fits(**w, tg),
+    ensures
+        r@ == spec::tag_payload((**w)@, typs_view(ts@), tg as nat),
+{
+    if (tg as usize) < w.tags.len() {
+        let cs = &w.tags[tg as usize];
+        if cs.is_empty() {
+            Typ::Unit
+        } else {
+            proof {
+                assert(slots_view(cs@).skip(0) =~= slots_view(cs@));
+            }
+            Typ::record(slots_from(w, ts, cs, 0))
+        }
+    } else {
+        Typ::Unit
+    }
+}
+
 } // verus!
 
 impl Denv {
@@ -984,46 +1069,6 @@ pub fn meth_receiver(fuel: u32, t: &Typ, rs: &Row) -> bool {
 // ---------------------------------------------------------------------------------------------
 // Tag groups
 // ---------------------------------------------------------------------------------------------
-
-fn slot_ty(w: &Group, ts: &[Typ], c: u32) -> Typ {
-    match c {
-        0 => Typ::grp(w, spine(ts)),
-        1 => Typ::Int,
-        2 => Typ::Float,
-        3 => Typ::Bool,
-        4 => Typ::Unit,
-        5 => Typ::String,
-        _ => ts.get((c - 6) as usize).cloned().unwrap_or(Typ::Unit),
-    }
-}
-
-/// The payload type of tag `tg` of `w` at the parameters `ts`: `Unit` for a bare tag, otherwise
-/// the closed record of its slots labelled by position; a tag outside the group has `Unit`.
-pub fn tag_payload(w: &Group, ts: &[Typ], tg: u32) -> Typ {
-    match w.tags.get(tg as usize) {
-        Some(cs) if !cs.is_empty() => {
-            let row = cs
-                .iter()
-                .enumerate()
-                .rev()
-                .fold(Row::Empty, |rest, (i, c)| {
-                    Row::ext(i as Label, slot_ty(w, ts, *c), rest)
-                });
-            Typ::record(row)
-        }
-        _ => Typ::Unit,
-    }
-}
-
-/// A well-formed match names each tag at most once, only tags of its group, and either has an
-/// else or names them all.
-pub fn arms_wf(w: &Gdecl, arms: &Arms) -> bool {
-    let idx: Vec<u32> = arms.cases.iter().map(|(tg, _)| *tg).collect();
-    let distinct = idx.iter().enumerate().all(|(i, t)| !idx[..i].contains(t));
-    distinct
-        && idx.iter().all(|t| (*t as usize) < w.tags.len())
-        && (arms.default.is_some() || (0..w.tags.len() as u32).all(|t| idx.contains(&t)))
-}
 
 /// A foreign type is a group of one tag with no slots.
 fn foreign_group(w: &Gdecl) -> bool {
