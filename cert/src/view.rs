@@ -340,6 +340,10 @@ impl View for Scheme {
     }
 }
 
+pub open spec fn typs_view(v: Seq<Typ>) -> Seq<spec::STyp> {
+    Seq::new(v.len(), |i: int| v[i]@)
+}
+
 pub open spec fn inst_view(v: Seq<(u32, Typ)>) -> Seq<(nat, spec::STyp)> {
     Seq::new(v.len(), |i: int| (v[i].0 as nat, v[i].1@))
 }

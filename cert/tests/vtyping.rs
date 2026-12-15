@@ -637,3 +637,266 @@ fn a_recursive_group_of_a_non_function_is_rejected() {
     };
     rejected(&no_host(exp, Typ::Unit, deriv), "V_Letrec");
 }
+
+/// `Some(1)` at the group `option_int`, with the payload record and its derivation.
+fn some_cert(payload: Exp, payload_deriv: Deriv, tag: u32) -> Cert {
+    let w = option_int();
+    let exp = Exp::Con(w.clone(), tag, bx(payload));
+    let deriv = Deriv::Con {
+        ts: vec![],
+        inner: bx(payload_deriv),
+    };
+    no_host(exp, Typ::grp(&w, Typ::Unit), deriv)
+}
+
+#[test]
+fn a_constructor_applied_to_its_payload() {
+    let payload = Exp::Rec(vec![field(0, Exp::Num(1))]);
+    let deriv = Deriv::Record(vec![Deriv::Num(Typ::Int)]);
+    assert_eq!(check(&some_cert(payload, deriv, 1)), Ok(()));
+}
+
+#[test]
+fn a_bare_constructor_has_the_unit_payload() {
+    assert_eq!(check(&some_cert(Exp::Unit, Deriv::Unit, 0)), Ok(()));
+}
+
+#[test]
+fn a_constructor_of_a_tag_outside_the_group_is_rejected() {
+    rejected(&some_cert(Exp::Unit, Deriv::Unit, 2), "V_Con");
+}
+
+#[test]
+fn a_constructor_with_too_many_slots_is_rejected() {
+    let payload = Exp::Rec(vec![field(0, Exp::Num(1)), field(1, Exp::Num(2))]);
+    let deriv = Deriv::Record(vec![Deriv::Num(Typ::Int), Deriv::Num(Typ::Int)]);
+    rejected(&some_cert(payload, deriv, 1), "V_Con");
+}
+
+#[test]
+fn a_constructor_with_a_payload_of_the_wrong_type_is_rejected() {
+    let payload = Exp::Rec(vec![field(0, Exp::True)]);
+    let deriv = Deriv::Record(vec![Deriv::True]);
+    rejected(&some_cert(payload, deriv, 1), "V_Con");
+}
+
+#[test]
+fn a_bare_tag_given_a_payload_is_rejected() {
+    let payload = Exp::Rec(vec![field(0, Exp::Num(1))]);
+    let deriv = Deriv::Record(vec![Deriv::Num(Typ::Int)]);
+    rejected(&some_cert(payload, deriv, 0), "V_Con");
+}
+
+/// A group whose one tag holds a group parameter (slot 6), at the parameter `Bool`.
+#[test]
+fn a_constructor_reads_a_group_parameter_from_its_type_arguments() {
+    let w = Arc::new(Gdecl {
+        name: 7,
+        tags: vec![vec![6]],
+    });
+    let exp = Exp::Con(w.clone(), 0, bx(Exp::Rec(vec![field(0, Exp::True)])));
+    let ts = vec![Typ::Bool];
+    let ty = Typ::grp(&w, Typ::arrow(Typ::Bool, Typ::Unit));
+    let ok = Deriv::Con {
+        ts: ts.clone(),
+        inner: bx(Deriv::Record(vec![Deriv::True])),
+    };
+    assert_eq!(check(&no_host(exp.clone(), ty, ok)), Ok(()));
+    let wrong = Deriv::Con {
+        ts: vec![Typ::Int],
+        inner: bx(Deriv::Record(vec![Deriv::True])),
+    };
+    rejected(
+        &no_host(exp, Typ::grp(&w, Typ::arrow(Typ::Int, Typ::Unit)), wrong),
+        "V_Con",
+    );
+}
+
+/// `match None { None -> 0, Some(v) -> v.0 }` with each part replaced in turn.
+struct OptionMatch {
+    cases: Vec<(u32, Exp)>,
+    default: Option<Box<Exp>>,
+    arms: Vec<ArmDeriv>,
+    default_deriv: Option<Box<Deriv>>,
+    result: Typ,
+}
+
+fn arm(x: Atom, body: Deriv) -> ArmDeriv {
+    ArmDeriv { x, body }
+}
+
+impl OptionMatch {
+    fn new() -> Self {
+        OptionMatch {
+            cases: vec![(0, Exp::Num(0)), (1, Exp::Proj(bx(Exp::Bvar(0)), 0))],
+            default: None,
+            arms: vec![
+                arm(XA, Deriv::Num(Typ::Int)),
+                arm(XI, Deriv::Proj(bx(var()))),
+            ],
+            default_deriv: None,
+            result: Typ::Int,
+        }
+    }
+
+    fn cert(self) -> Cert {
+        let w = option_int();
+        let exp = Exp::Match(
+            w.clone(),
+            bx(Exp::Con(w, 0, bx(Exp::Unit))),
+            Arms {
+                cases: self.cases,
+                default: self.default,
+            },
+        );
+        let deriv = Deriv::Match {
+            ts: vec![],
+            result: self.result.clone(),
+            scrutinee: bx(Deriv::Con {
+                ts: vec![],
+                inner: bx(Deriv::Unit),
+            }),
+            arms: self.arms,
+            default: self.default_deriv,
+        };
+        no_host(exp, self.result, deriv)
+    }
+}
+
+#[test]
+fn a_match_accepts_the_arms_of_its_group() {
+    assert_eq!(check(&OptionMatch::new().cert()), Ok(()));
+}
+
+#[test]
+fn a_match_with_an_else_may_omit_a_tag() {
+    let mut m = OptionMatch::new();
+    m.cases.truncate(1);
+    m.arms.truncate(1);
+    m.default = Some(bx(Exp::Num(9)));
+    m.default_deriv = Some(bx(Deriv::Num(Typ::Int)));
+    assert_eq!(check(&m.cert()), Ok(()));
+}
+
+#[test]
+fn a_match_of_only_an_else_is_accepted() {
+    let mut m = OptionMatch::new();
+    m.cases.clear();
+    m.arms.clear();
+    m.default = Some(bx(Exp::Num(9)));
+    m.default_deriv = Some(bx(Deriv::Num(Typ::Int)));
+    assert_eq!(check(&m.cert()), Ok(()));
+}
+
+#[test]
+fn a_match_with_no_arms_and_no_else_is_rejected() {
+    let mut m = OptionMatch::new();
+    m.cases.clear();
+    m.arms.clear();
+    rejected(&m.cert(), "V_Match");
+}
+
+#[test]
+fn a_match_naming_a_tag_twice_is_rejected() {
+    let mut m = OptionMatch::new();
+    m.cases[1].0 = 0;
+    m.cases[1].1 = Exp::Num(1);
+    m.arms[1] = arm(XI, Deriv::Num(Typ::Int));
+    rejected(&m.cert(), "V_Match");
+}
+
+#[test]
+fn a_match_naming_a_tag_outside_the_group_is_rejected() {
+    let mut m = OptionMatch::new();
+    m.cases[1].0 = 2;
+    m.cases[1].1 = Exp::Num(1);
+    m.arms[1] = arm(XI, Deriv::Num(Typ::Int));
+    m.default = Some(bx(Exp::Num(9)));
+    m.default_deriv = Some(bx(Deriv::Num(Typ::Int)));
+    rejected(&m.cert(), "V_Match");
+}
+
+#[test]
+fn a_match_arm_of_another_type_is_rejected() {
+    let mut m = OptionMatch::new();
+    m.cases[0].1 = Exp::True;
+    m.arms[0] = arm(XA, Deriv::True);
+    rejected(&m.cert(), "VA_cons");
+}
+
+#[test]
+fn a_match_else_of_another_type_is_rejected() {
+    let mut m = OptionMatch::new();
+    m.cases.truncate(1);
+    m.arms.truncate(1);
+    m.default = Some(bx(Exp::True));
+    m.default_deriv = Some(bx(Deriv::True));
+    rejected(&m.cert(), "VA_else");
+}
+
+#[test]
+fn a_match_else_without_its_derivation_is_rejected() {
+    let mut m = OptionMatch::new();
+    m.cases.truncate(1);
+    m.arms.truncate(1);
+    m.default = Some(bx(Exp::Num(9)));
+    rejected(&m.cert(), "V_Match");
+}
+
+#[test]
+fn a_match_with_a_missing_arm_derivation_is_rejected() {
+    let mut m = OptionMatch::new();
+    m.arms.pop();
+    rejected(&m.cert(), "V_Match");
+}
+
+#[test]
+fn a_match_with_an_extra_arm_derivation_is_rejected() {
+    let mut m = OptionMatch::new();
+    m.arms.push(arm(XA + 10, Deriv::Num(Typ::Int)));
+    rejected(&m.cert(), "V_Match");
+}
+
+#[test]
+fn sibling_match_arms_may_open_at_the_same_atom() {
+    let mut m = OptionMatch::new();
+    m.cases[1].1 = Exp::Num(1);
+    m.arms[1] = arm(XA, Deriv::Num(Typ::Int));
+    assert_eq!(check(&m.cert()), Ok(()));
+}
+
+#[test]
+fn a_binder_inside_an_arm_may_not_reuse_the_arms_atom() {
+    let mut m = OptionMatch::new();
+    m.result = Typ::arrow(Typ::Int, Typ::Int);
+    m.cases[0].1 = Exp::Abs(bx(Exp::Bvar(0)));
+    m.cases[1].1 = Exp::Abs(bx(Exp::Bvar(0)));
+    let id = |x| Deriv::Abs {
+        x,
+        t1: Typ::Int,
+        body: bx(var()),
+    };
+    m.arms = vec![arm(XA, id(XI)), arm(XA, id(XA))];
+    rejected(&m.cert(), "V_Abs");
+}
+
+#[test]
+fn a_match_scrutinee_that_is_not_the_group_is_rejected() {
+    let w = option_int();
+    let exp = Exp::Match(
+        w,
+        bx(Exp::Unit),
+        Arms {
+            cases: vec![],
+            default: Some(bx(Exp::Num(9))),
+        },
+    );
+    let deriv = Deriv::Match {
+        ts: vec![],
+        result: Typ::Int,
+        scrutinee: bx(Deriv::Unit),
+        arms: vec![],
+        default: Some(bx(Deriv::Num(Typ::Int))),
+    };
+    rejected(&no_host(exp, Typ::Int, deriv), "V_Match");
+}

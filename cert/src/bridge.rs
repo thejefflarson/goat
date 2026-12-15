@@ -907,6 +907,108 @@ pub proof fn lemma_letrec(
     assert(valid(dv, d, g, SExp::Letrec(Box::new(fs), Box::new(e2)), t));
 }
 
+/// `varms D G w Ts T ars` has some derivation.
+pub open spec fn derivable_arms(
+    d: Denv,
+    g: Ctx,
+    w: SGdecl,
+    ts: Seq<STyp>,
+    t: STyp,
+    ars: SArms,
+) -> bool {
+    exists|pa: ADeriv| valid_arms(pa, d, g, w, ts, t, ars)
+}
+
+pub proof fn lemma_arms_nil(d: Denv, g: Ctx, w: SGdecl, ts: Seq<STyp>, t: STyp)
+    ensures
+        derivable_arms(d, g, w, ts, t, SArms::Nil),
+{
+    assert(valid_arms(ADeriv::VA_nil, d, g, w, ts, t, SArms::Nil));
+}
+
+pub proof fn lemma_arms_else(d: Denv, g: Ctx, w: SGdecl, ts: Seq<STyp>, t: STyp, e: SExp)
+    requires
+        derivable(d, g, e, t),
+    ensures
+        derivable_arms(d, g, w, ts, t, SArms::Else(Box::new(e))),
+{
+    let p1 = choose|p: Deriv| valid(p, d, g, e, t);
+    let pa = ADeriv::VA_else { p1: Box::new(p1) };
+    assert(valid_arms(pa, d, g, w, ts, t, SArms::Else(Box::new(e))));
+}
+
+pub proof fn lemma_arms_cons(
+    d: Denv,
+    g: Ctx,
+    w: SGdecl,
+    ts: Seq<STyp>,
+    t: STyp,
+    tg: nat,
+    e: SExp,
+    rest: SArms,
+    x: Atom,
+)
+    requires
+        fresh(x, g, fv_exp(e)),
+        derivable(d, cons_ctx(x, sch_mono(tag_payload(w, ts, tg)), g), open_exp(e, 0, x), t),
+        derivable_arms(d, g, w, ts, t, rest),
+    ensures
+        derivable_arms(d, g, w, ts, t, SArms::Cons(tg, Box::new(e), Box::new(rest))),
+{
+    let p1 = choose|p: Deriv|
+        valid(p, d, cons_ctx(x, sch_mono(tag_payload(w, ts, tg)), g), open_exp(e, 0, x), t);
+    let p2 = choose|p: ADeriv| valid_arms(p, d, g, w, ts, t, rest);
+    let pa = ADeriv::VA_cons { x, p1: Box::new(p1), p2: Box::new(p2) };
+    assert(valid_arms(pa, d, g, w, ts, t, SArms::Cons(tg, Box::new(e), Box::new(rest))));
+}
+
+pub proof fn lemma_con(d: Denv, g: Ctx, w: SGdecl, tg: nat, e1: SExp, ts: Seq<STyp>)
+    requires
+        tg < w.tags.len(),
+        derivable(d, g, e1, tag_payload(w, ts, tg)),
+    ensures
+        derivable(d, g, SExp::Con(w, tg, Box::new(e1)), STyp::Grp(w, Box::new(spine(ts)))),
+{
+    let p1 = choose|p: Deriv| valid(p, d, g, e1, tag_payload(w, ts, tg));
+    let dv = Deriv::V_Con { ts, p1: Box::new(p1) };
+    assert(valid(dv, d, g, SExp::Con(w, tg, Box::new(e1)), STyp::Grp(w, Box::new(spine(ts)))));
+}
+
+pub proof fn lemma_match(
+    d: Denv,
+    g: Ctx,
+    w: SGdecl,
+    e1: SExp,
+    ars: SArms,
+    ts: Seq<STyp>,
+    t: STyp,
+)
+    requires
+        derivable(d, g, e1, STyp::Grp(w, Box::new(spine(ts)))),
+        arms_wf(w, ars),
+        derivable_arms(d, g, w, ts, t, ars),
+    ensures
+        derivable(d, g, SExp::Match(w, Box::new(e1), Box::new(ars)), t),
+{
+    let p1 = choose|p: Deriv| valid(p, d, g, e1, STyp::Grp(w, Box::new(spine(ts))));
+    let pa = choose|p: ADeriv| valid_arms(p, d, g, w, ts, t, ars);
+    let dv = Deriv::V_Match { ts, p1: Box::new(p1), pa: Box::new(pa) };
+    assert(valid(dv, d, g, SExp::Match(w, Box::new(e1), Box::new(ars)), t));
+}
+
+/// Reading arms through the binder stack keeps which tags they name and whether they end in an else.
+pub proof fn lemma_op_arms_shape(ars: SArms, k: nat, sc: Seq<Atom>)
+    ensures
+        arms_idx(op_arms(ars, k, sc)) == arms_idx(ars),
+        arms_has_else(op_arms(ars, k, sc)) == arms_has_else(ars),
+    decreases ars,
+{
+    match ars {
+        SArms::Cons(_, _, rest) => lemma_op_arms_shape(*rest, k, sc),
+        _ => {},
+    }
+}
+
 /// The context of the first `n` host names, in the order the checker pushes them.
 pub open spec fn host_ctx(h: Seq<(u32, STyp)>, n: nat) -> Ctx
     decreases n,

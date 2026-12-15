@@ -135,7 +135,8 @@ atom is fresh for the opened body because the term is closed over the host names
 | `V_Conv` (`teq_d`) | proved | `Checker::infer`, with `env::teq_d`, `nf_typ`, `canon_typ`, `lemma_conv` |
 | `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict` | proved | `Checker::infer_records`, with `infer_fields_from`, `rm`, `rlacks_d`, `fn_group_from`, `lemma_letrec` |
 | `VF_nil`, `VF_cons`, `VF_meth` (`vfield_typing`) | proved | `Checker::infer_fields_from`, `derivable_fields`, `lemma_fields_nil`, `lemma_fields_cons`, `lemma_fields_meth`; `V_Obj` (S4e) reuses the walk |
-| `V_Con`, `V_Match` | S4(d) pending | `Checker::pending_tags` |
+| `V_Con`, `V_Match` | proved | `Checker::infer_tags`, with `tag_payload`, `slot_ty`, `slots_from`, `spine`, `arms_wf_from`, `lemma_con`, `lemma_match` |
+| `VA_nil`, `VA_else`, `VA_cons` (`varms`) | proved | `Checker::infer_arms_from`, `derivable_arms`, `lemma_arms_nil`, `lemma_arms_else`, `lemma_arms_cons`, `lemma_op_arms_shape` |
 | `V_Obj`, `V_Fold`, `V_Unfold` | S4(e) pending | `Checker::pending_objects` |
 
 The exec `Deriv` has no `V_Diverge`/`V_Trap` constructors, and neither does `vtyping`; there is
@@ -151,7 +152,7 @@ Everything outside this table is proved or checked by Verus.
 
 | Item | What is assumed |
 | --- | --- |
-| `Checker::pending_tags`, `pending_objects` | The rules in the table above satisfy the postcondition of `infer`. |
+| `Checker::pending_objects` | The rules in the table above satisfy the postcondition of `infer`. |
 | `model::set_new`, `set_insert`, `set_contains`, `set_clone`, `set_items` | `BTreeSet<u32>` does what its documentation says, stated against vstd's `Set` view. (`set_add_minus`, which `V_Let`'s generalization uses, is built from them and proved.) |
 | `fail`, `host_ty_ok` | `fail` returns `Err`; `host_ty_ok` has no postcondition (an extra rejection, never relied on). |
 | `ExCertError` | The error type is opaque to Verus. |
@@ -176,3 +177,11 @@ Everything outside this table is proved or checked by Verus.
   neither function carries every rule's proof. No program is accepted or rejected differently.
 - `Exp::closed_over` takes the list of host names instead of a closure.
 - A depth counter that would pass `u32::MAX` rejects instead of wrapping.
+- `spine`, `slot_ty` and `tag_payload` moved inside `verus!`, each ensuring the specification's
+  function. `tag_payload` labels slots by position in a `u32`, so it requires the tag to have at most
+  `u32::MAX` slots (`tag_fits`); `V_Con` and each arm reject a tag with more (`tag_fits_chk`), which
+  no program reaches. `arms_wf` became `arms_wf_from`, which ensures the specification's `arms_wf` and
+  compares tags pairwise. `varms` recurses over the arm index (`infer_arms_from`) where it iterated
+  with `zip` and the `binder` closure, which is gone: each arm binds with `enter`/`leave`. An extra
+  arm derivation is rejected where the walk ends, as an extra field derivation is. No program is
+  accepted or rejected differently.
