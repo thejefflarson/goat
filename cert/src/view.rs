@@ -213,6 +213,17 @@ impl View for Exp {
     }
 }
 
+impl View for Entry {
+    type V = spec::Entry;
+
+    open spec fn view(&self) -> spec::Entry {
+        match *self {
+            Entry::Ext(l, t) => spec::Entry::Ext(l as nat, t@),
+            Entry::Maybe(l, p, t) => spec::Entry::Maybe(l as nat, p@, t@),
+        }
+    }
+}
+
 impl View for Sort {
     type V = spec::Sort;
 

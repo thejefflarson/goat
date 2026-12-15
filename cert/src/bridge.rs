@@ -437,6 +437,18 @@ pub proof fn lemma_if(d: Denv, g: Ctx, e1: SExp, e2: SExp, e3: SExp, t: STyp)
     assert(valid(dv, d, g, SExp::Ite(Box::new(e1), Box::new(e2), Box::new(e3)), t));
 }
 
+pub proof fn lemma_conv(d: Denv, g: Ctx, e: SExp, t0: STyp, t: STyp)
+    requires
+        derivable(d, g, e, t0),
+        teq_d(d, t0, t),
+    ensures
+        derivable(d, g, e, t),
+{
+    let p1 = choose|p: Deriv| valid(p, d, g, e, t0);
+    let dv = Deriv::V_Conv { t0, p1: Box::new(p1) };
+    assert(valid(dv, d, g, e, t));
+}
+
 pub proof fn lemma_let_mono(d: Denv, g: Ctx, e1: SExp, e2: SExp, t1: STyp, t: STyp, x: Atom)
     requires
         derivable(d, g, e1, t1),
