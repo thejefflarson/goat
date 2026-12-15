@@ -631,6 +631,282 @@ pub proof fn lemma_bin(d: Denv, g: Ctx, e1: SExp, e2: SExp, o: Bop, a: STyp, b: 
     assert(valid(dv, d, g, SExp::Bin(Box::new(e1), o, Box::new(e2)), t));
 }
 
+/// `vfield_typing D G fs R` has some derivation.
+pub open spec fn derivable_fields(d: Denv, g: Ctx, fs: SFields, r: SRow) -> bool {
+    exists|pf: FDeriv| valid_fields(pf, d, g, fs, r)
+}
+
+pub proof fn lemma_fields_nil(d: Denv, g: Ctx)
+    requires
+        uniq(g),
+    ensures
+        derivable_fields(d, g, SFields::Nil, SRow::Empty),
+{
+    assert(valid_fields(FDeriv::VF_nil, d, g, SFields::Nil, SRow::Empty));
+}
+
+pub proof fn lemma_fields_cons(d: Denv, g: Ctx, l: Label, e: SExp, rest: SFields, t: STyp, r: SRow)
+    requires
+        derivable(d, g, e, t),
+        derivable_fields(d, g, rest, r),
+    ensures
+        derivable_fields(
+            d,
+            g,
+            SFields::Cons(l, Box::new(e), Box::new(rest)),
+            SRow::Ext(l, Box::new(t), Box::new(r)),
+        ),
+{
+    let p1 = choose|p: Deriv| valid(p, d, g, e, t);
+    let p2 = choose|p: FDeriv| valid_fields(p, d, g, rest, r);
+    let pf = FDeriv::VF_cons { p1: Box::new(p1), p2: Box::new(p2) };
+    assert(valid_fields(
+        pf,
+        d,
+        g,
+        SFields::Cons(l, Box::new(e), Box::new(rest)),
+        SRow::Ext(l, Box::new(t), Box::new(r)),
+    ));
+}
+
+pub proof fn lemma_fields_meth(d: Denv, g: Ctx, l: Label, e: SExp, rest: SFields, t: STyp, r: SRow)
+    requires
+        derivable(d, g, e, t),
+        derivable_fields(d, g, rest, r),
+    ensures
+        derivable_fields(
+            d,
+            g,
+            SFields::Meth(l, Box::new(e), Box::new(rest)),
+            SRow::Ext(l, Box::new(t), Box::new(r)),
+        ),
+{
+    let p1 = choose|p: Deriv| valid(p, d, g, e, t);
+    let p2 = choose|p: FDeriv| valid_fields(p, d, g, rest, r);
+    let pf = FDeriv::VF_meth { p1: Box::new(p1), p2: Box::new(p2) };
+    assert(valid_fields(
+        pf,
+        d,
+        g,
+        SFields::Meth(l, Box::new(e), Box::new(rest)),
+        SRow::Ext(l, Box::new(t), Box::new(r)),
+    ));
+}
+
+pub proof fn lemma_op_abs(e: SExp, k: nat, sc: Seq<Atom>)
+    ensures
+        (op(e, k, sc) is Abs) == (e is Abs),
+{
+    match e {
+        SExp::Bvar(_) => {},
+        _ => {},
+    }
+}
+
+/// Reading fields through the binder stack keeps what a record or a recursive group needs of them.
+pub proof fn lemma_op_fields_shape(fs: SFields, k: nat, sc: Seq<Atom>)
+    ensures
+        no_meth(op_fields(fs, k, sc)) == no_meth(fs),
+        fs_labels(op_fields(fs, k, sc)) == fs_labels(fs),
+        fn_group(op_fields(fs, k, sc)) == fn_group(fs),
+    decreases fs,
+{
+    match fs {
+        SFields::Nil => {},
+        SFields::Cons(_, e, rest) | SFields::Meth(_, e, rest) => {
+            lemma_op_fields_shape(*rest, k, sc);
+            lemma_op_abs(*e, k, sc);
+        },
+    }
+}
+
+pub proof fn lemma_fresh_binder_fields(
+    fs: SFields,
+    k: nat,
+    g: Ctx,
+    sc: Seq<Atom>,
+    hosts: Set<Atom>,
+    x: Atom,
+)
+    requires
+        closed_fields(fs, k + sc.len(), hosts),
+        hosts.subset_of(dom(g)),
+        forall|i: int| 0 <= i < sc.len() ==> dom(g).contains(#[trigger] sc[i]),
+        !dom(g).contains(x),
+    ensures
+        fresh(x, g, fv_fields(op_fields(fs, k, sc))),
+{
+    broadcast use Seq::to_set_ensures;
+
+    lemma_fv_op_fields(fs, k, sc, hosts);
+    assert(!fv_fields(op_fields(fs, k, sc)).contains(x)) by {
+        if fv_fields(op_fields(fs, k, sc)).contains(x) {
+            assert(hosts.union(sc.to_set()).contains(x));
+            if sc.contains(x) {
+                let i = choose|i: int| 0 <= i < sc.len() && sc[i] == x;
+                assert(dom(g).contains(sc[i]));
+            }
+        }
+    }
+}
+
+pub proof fn lemma_proj(d: Denv, g: Ctx, e1: SExp, l: Label, t: STyp, r: SRow)
+    requires
+        derivable(d, g, e1, STyp::Record(Box::new(SRow::Ext(l, Box::new(t), Box::new(r))))),
+    ensures
+        derivable(d, g, SExp::Proj(Box::new(e1), l), t),
+{
+    let p1 = choose|p: Deriv|
+        valid(p, d, g, e1, STyp::Record(Box::new(SRow::Ext(l, Box::new(t), Box::new(r)))));
+    let dv = Deriv::V_Proj { r, p1: Box::new(p1) };
+    assert(valid(dv, d, g, SExp::Proj(Box::new(e1), l), t));
+}
+
+pub proof fn lemma_spread(
+    d: Denv,
+    g: Ctx,
+    e1: SExp,
+    l: Label,
+    e2: SExp,
+    pp: STyp,
+    t: STyp,
+    rr: SRow,
+)
+    requires
+        derivable(
+            d,
+            g,
+            e1,
+            STyp::Record(Box::new(SRow::Maybe(l, Box::new(pp), Box::new(t), Box::new(rr)))),
+        ),
+        derivable(d, g, e2, t),
+    ensures
+        derivable(
+            d,
+            g,
+            SExp::Spread(Box::new(e1), l, Box::new(e2)),
+            STyp::Record(Box::new(SRow::Ext(l, Box::new(t), Box::new(rr)))),
+        ),
+{
+    let p1 = choose|p: Deriv|
+        valid(
+            p,
+            d,
+            g,
+            e1,
+            STyp::Record(Box::new(SRow::Maybe(l, Box::new(pp), Box::new(t), Box::new(rr)))),
+        );
+    let p2 = choose|p: Deriv| valid(p, d, g, e2, t);
+    let dv = Deriv::V_Spread { pp, p1: Box::new(p1), p2: Box::new(p2) };
+    assert(valid(
+        dv,
+        d,
+        g,
+        SExp::Spread(Box::new(e1), l, Box::new(e2)),
+        STyp::Record(Box::new(SRow::Ext(l, Box::new(t), Box::new(rr)))),
+    ));
+}
+
+pub proof fn lemma_spread_l(d: Denv, g: Ctx, e1: SExp, l: Label, e2: SExp, r: SRow, v: STyp)
+    requires
+        derivable(d, g, e1, STyp::Record(Box::new(r))),
+        rlacks_d(d, l, r),
+        derivable(d, g, e2, v),
+    ensures
+        derivable(
+            d,
+            g,
+            SExp::Spread(Box::new(e1), l, Box::new(e2)),
+            STyp::Record(Box::new(SRow::Ext(l, Box::new(v), Box::new(r)))),
+        ),
+{
+    let p1 = choose|p: Deriv| valid(p, d, g, e1, STyp::Record(Box::new(r)));
+    let p2 = choose|p: Deriv| valid(p, d, g, e2, v);
+    let dv = Deriv::V_SpreadL { p1: Box::new(p1), p2: Box::new(p2) };
+    assert(valid(
+        dv,
+        d,
+        g,
+        SExp::Spread(Box::new(e1), l, Box::new(e2)),
+        STyp::Record(Box::new(SRow::Ext(l, Box::new(v), Box::new(r)))),
+    ));
+}
+
+pub proof fn lemma_restrict(d: Denv, g: Ctx, e1: SExp, l: Label, r0: SRow, t: STyp, r: SRow)
+    requires
+        derivable(d, g, e1, STyp::Record(Box::new(r0))),
+        rm(l, r0, t, r),
+    ensures
+        derivable(d, g, SExp::Restrict(Box::new(e1), l), STyp::Record(Box::new(r))),
+{
+    let p1 = choose|p: Deriv| valid(p, d, g, e1, STyp::Record(Box::new(r0)));
+    let dv = Deriv::V_Restrict { r0, t, p1: Box::new(p1) };
+    assert(valid(dv, d, g, SExp::Restrict(Box::new(e1), l), STyp::Record(Box::new(r))));
+}
+
+pub proof fn lemma_record(d: Denv, g: Ctx, fs: SFields, r: SRow)
+    requires
+        derivable_fields(d, g, fs, r),
+        no_meth(fs),
+        fs_labels(fs).no_duplicates(),
+    ensures
+        derivable(d, g, SExp::Rec(Box::new(fs)), STyp::Record(Box::new(r))),
+{
+    let pf = choose|p: FDeriv| valid_fields(p, d, g, fs, r);
+    let dv = Deriv::V_Record { pf: Box::new(pf) };
+    assert(valid(dv, d, g, SExp::Rec(Box::new(fs)), STyp::Record(Box::new(r))));
+}
+
+pub proof fn lemma_letrec(
+    d: Denv,
+    g: Ctx,
+    fs: SFields,
+    e2: SExp,
+    t: STyp,
+    r: SRow,
+    vt: Set<Atom>,
+    vr: Set<Atom>,
+    ks: Seq<(Atom, Sort)>,
+    rks: Seq<(Atom, (Sort, Seq<Label>))>,
+    p: Atom,
+    q: Atom,
+)
+    requires
+        fn_group(fs),
+        vt == ftv_typ(STyp::Record(Box::new(r))).difference(ftv_ctx(g)),
+        vr == frv_typ(STyp::Record(Box::new(r))).difference(frv_ctx(g)),
+        fresh(p, g, fv_fields(fs)),
+        derivable_fields(
+            gen_env(d, vt, vr, ks, rks),
+            cons_ctx(p, sch_mono(STyp::Record(Box::new(r))), g),
+            open_fields(fs, 0, p),
+            r,
+        ),
+        fresh(q, g, fv_exp(e2)),
+        derivable(
+            d,
+            cons_ctx(q, gen_sch(g, STyp::Record(Box::new(r)), ks, rks), g),
+            open_exp(e2, 0, q),
+            t,
+        ),
+    ensures
+        derivable(d, g, SExp::Letrec(Box::new(fs), Box::new(e2)), t),
+{
+    let rec = STyp::Record(Box::new(r));
+    let pf = choose|pf: FDeriv|
+        valid_fields(
+            pf,
+            gen_env(d, vt, vr, ks, rks),
+            cons_ctx(p, sch_mono(rec), g),
+            open_fields(fs, 0, p),
+            r,
+        );
+    let p2 = choose|p2: Deriv|
+        valid(p2, d, cons_ctx(q, gen_sch(g, rec, ks, rks), g), open_exp(e2, 0, q), t);
+    let dv = Deriv::V_Letrec { r, vt, vr, ks, rks, p, q, pf: Box::new(pf), p2: Box::new(p2) };
+    assert(valid(dv, d, g, SExp::Letrec(Box::new(fs), Box::new(e2)), t));
+}
+
 /// The context of the first `n` host names, in the order the checker pushes them.
 pub open spec fn host_ctx(h: Seq<(u32, STyp)>, n: nat) -> Ctx
     decreases n,

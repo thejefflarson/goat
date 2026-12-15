@@ -903,6 +903,46 @@ pub fn teq_d(d: &Denv, t: &Typ, t2: &Typ) -> (r: bool)
     teq(&nf_typ(d, t), &nf_typ(d, t2))
 }
 
+/// `rm l R T R'`: the first field `l` of `R` is `T`, and `R'` is `R` without it. A `Maybe` entry
+/// is a present `l` only when its presence is `Unit`.
+#[allow(clippy::manual_map)]
+pub fn rm(l: Label, r: &Row) -> (x: Option<(Typ, Row)>)
+    ensures
+        match x {
+            Some((t, rest)) => spec::rmf(l as nat, r@) == Some((t@, rest@)),
+            None => spec::rmf(l as nat, r@) == None::<(spec::STyp, spec::SRow)>,
+        },
+    decreases r,
+{
+    match r {
+        Row::Empty | Row::Var(_) => None,
+        Row::Ext(l2, t, rest) => {
+            if l == *l2 {
+                Some(((**t).clone(), (**rest).clone()))
+            } else {
+                match rm(l, rest) {
+                    Some((t0, r0)) => Some((t0, Row::ext(*l2, (**t).clone(), r0))),
+                    None => None,
+                }
+            }
+        },
+        Row::Maybe(l2, p, t, rest) => {
+            if l == *l2 {
+                if is_unit(p) {
+                    Some(((**t).clone(), (**rest).clone()))
+                } else {
+                    None
+                }
+            } else {
+                match rm(l, rest) {
+                    Some((t0, r0)) => Some((t0, Row::maybe(*l2, (**p).clone(), (**t).clone(), r0))),
+                    None => None,
+                }
+            }
+        },
+    }
+}
+
 } // verus!
 
 impl Denv {
@@ -912,30 +952,6 @@ impl Denv {
             .rev()
             .find(|(b, _)| *b == r)
             .map_or_else(RKind::any, |(_, k)| k.clone())
-    }
-}
-
-/// `rm l R T R'`: the first field `l` of `R` is `T`, and `R'` is `R` without it. A `Maybe` entry
-/// is a present `l` only when its presence is `Unit`.
-pub fn rm(l: Label, r: &Row) -> Option<(Typ, Row)> {
-    match r {
-        Row::Empty | Row::Var(_) => None,
-        Row::Ext(l2, t, rest) => {
-            if l == *l2 {
-                Some(((**t).clone(), (**rest).clone()))
-            } else {
-                let (t0, r0) = rm(l, rest)?;
-                Some((t0, Row::ext(*l2, (**t).clone(), r0)))
-            }
-        }
-        Row::Maybe(l2, p, t, rest) => {
-            if l == *l2 {
-                is_unit(p).then(|| ((**t).clone(), (**rest).clone()))
-            } else {
-                let (t0, r0) = rm(l, rest)?;
-                Some((t0, Row::maybe(*l2, (**p).clone(), (**t).clone(), r0)))
-            }
-        }
     }
 }
 

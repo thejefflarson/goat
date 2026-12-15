@@ -496,3 +496,144 @@ fn a_fold_unfolds_back() {
     );
     assert_eq!(check(&cert), Ok(()));
 }
+
+fn unit_record() -> Exp {
+    Exp::Rec(vec![field(L0, Exp::Unit), field(L1, Exp::True)])
+}
+
+fn unit_record_deriv() -> Deriv {
+    Deriv::Record(vec![Deriv::Unit, Deriv::True])
+}
+
+#[test]
+fn a_projection_reads_the_first_field_of_a_row() {
+    let exp = Exp::Proj(bx(unit_record()), L0);
+    let deriv = Deriv::Proj(bx(unit_record_deriv()));
+    assert_eq!(check(&no_host(exp, Typ::Unit, deriv)), Ok(()));
+}
+
+#[test]
+fn a_projection_of_a_later_field_is_rejected() {
+    let exp = Exp::Proj(bx(unit_record()), L1);
+    let deriv = Deriv::Proj(bx(unit_record_deriv()));
+    rejected(&no_host(exp, Typ::Bool, deriv), "V_Proj");
+}
+
+#[test]
+fn a_projection_of_a_non_record_is_rejected() {
+    let exp = Exp::Proj(bx(Exp::Unit), L0);
+    rejected(
+        &no_host(exp, Typ::Unit, Deriv::Proj(bx(Deriv::Unit))),
+        "V_Proj",
+    );
+}
+
+#[test]
+fn a_restriction_drops_a_field_wherever_it_sits() {
+    let exp = Exp::Restrict(bx(unit_record()), L1);
+    let ty = Typ::record(Row::ext(L0, Typ::Unit, Row::Empty));
+    let deriv = Deriv::Restrict(bx(unit_record_deriv()));
+    assert_eq!(check(&no_host(exp, ty, deriv)), Ok(()));
+}
+
+#[test]
+fn a_restriction_of_a_missing_field_is_rejected() {
+    let exp = Exp::Restrict(bx(unit_record()), 9);
+    let ty = Typ::record(Row::ext(L0, Typ::Unit, Row::ext(L1, Typ::Bool, Row::Empty)));
+    let deriv = Deriv::Restrict(bx(unit_record_deriv()));
+    rejected(&no_host(exp, ty, deriv), "V_Restrict");
+}
+
+/// `{} with l0 := 1` read at `{l0 ^ P: Int}`, where the spread rule needs `P` to be the entry's
+/// presence: the base is `{}` converted to a record whose `l0` is a `Maybe` entry of presence
+/// `pres`.
+fn maybe_spread_cert(entry: Typ, value: Exp, value_deriv: Deriv) -> Cert {
+    let base = Typ::record(Row::maybe(L0, Typ::Bool, entry.clone(), Row::Empty));
+    let exp = Exp::Spread(bx(Exp::Rec(vec![])), L0, bx(value));
+    let ty = Typ::record(Row::ext(L0, entry, Row::Empty));
+    let deriv = Deriv::Spread(
+        bx(Deriv::Conv {
+            to: base,
+            inner: bx(Deriv::Record(vec![])),
+        }),
+        bx(value_deriv),
+    );
+    no_host(exp, ty, deriv)
+}
+
+#[test]
+fn a_spread_fills_a_maybe_entry() {
+    let cert = maybe_spread_cert(Typ::Int, Exp::Num(1), Deriv::Num(Typ::Int));
+    assert_eq!(check(&cert), Ok(()));
+}
+
+#[test]
+fn a_spread_value_of_another_type_is_rejected() {
+    let cert = maybe_spread_cert(Typ::Int, Exp::True, Deriv::True);
+    rejected(&cert, "V_Spread");
+}
+
+#[test]
+fn a_record_repeating_a_label_is_rejected() {
+    let exp = Exp::Rec(vec![field(L0, Exp::Unit), field(L0, Exp::True)]);
+    let ty = Typ::record(Row::ext(L0, Typ::Unit, Row::ext(L0, Typ::Bool, Row::Empty)));
+    rejected(
+        &no_host(exp, ty, Deriv::Record(vec![Deriv::Unit, Deriv::True])),
+        "V_Record",
+    );
+}
+
+#[test]
+fn a_record_with_a_method_field_is_rejected() {
+    let exp = Exp::Rec(vec![Field {
+        label: L0,
+        value: Exp::Unit,
+        method: true,
+    }]);
+    let ty = Typ::record(Row::ext(L0, Typ::Unit, Row::Empty));
+    rejected(
+        &no_host(exp, ty, Deriv::Record(vec![Deriv::Unit])),
+        "V_Record",
+    );
+}
+
+#[test]
+fn a_record_with_a_missing_field_derivation_is_rejected() {
+    let ty = Typ::record(Row::ext(L0, Typ::Unit, Row::Empty));
+    rejected(
+        &no_host(
+            Exp::Rec(vec![field(L0, Exp::Unit)]),
+            ty,
+            Deriv::Record(vec![]),
+        ),
+        "V_Record",
+    );
+}
+
+#[test]
+fn a_recursive_group_of_a_row_the_fields_do_not_have_is_rejected() {
+    let mut cert = trap_cert(Typ::Int);
+    if let Deriv::Letrec { row, .. } = &mut cert.deriv {
+        *row = Row::ext(
+            L0,
+            Typ::arrow(Typ::Unit, Typ::Int),
+            Row::ext(L1, Typ::Bool, Row::Empty),
+        );
+    }
+    rejected(&cert, "V_Letrec");
+}
+
+#[test]
+fn a_recursive_group_of_a_non_function_is_rejected() {
+    let exp = Exp::Letrec(vec![field(L0, Exp::Unit)], bx(Exp::Unit));
+    let deriv = Deriv::Letrec {
+        row: Row::ext(L0, Typ::Unit, Row::Empty),
+        ks: vec![],
+        rks: vec![],
+        p: 1,
+        q: 2,
+        fields: vec![Deriv::Unit],
+        body: bx(Deriv::Unit),
+    };
+    rejected(&no_host(exp, Typ::Unit, deriv), "V_Letrec");
+}
