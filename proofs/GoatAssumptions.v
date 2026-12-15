@@ -36,6 +36,7 @@ Require Import Goat.GoatCompleteQAnyHead.
 Require Import Goat.GoatLoopsTyping.
 Require Import Goat.GoatLoopsTypingConv.
 Require Import Goat.GoatLoopsStatement.
+Require Import Goat.GoatVTyping.
 
 Print Assumptions peg_deterministic.
 Print Assumptions parse_denotes_lc.
@@ -81,4 +82,5 @@ Print Assumptions ptyping_typing.
 Print Assumptions typing_ptyping.
 Print Assumptions statementA_loopfree.
 Print Assumptions statementA_joinfree.
+Print Assumptions vtyping_sound.
 Print Assumptions parse_text_denotes_xid.
