@@ -515,3 +515,7 @@ gates the `unify/**` part.
 [ADR 0045](0045-certified-acceptance.md) adds a conversion under which a recursive type equals its
 unfolding, beside `T_Fold` and `T_Unfold`, which stay. Decision 3's calculus is no longer only
 iso-recursive, and decision 2's completeness theorem for the Rust checker is deferred.
+
+The design and re-proof plan are in `docs/design/equi-recursive-conversion.md`: the conversion
+is a new relation beside `teq` (not an edit of it), added to `typing` as one rule, so every
+existing derivation stays valid.
