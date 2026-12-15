@@ -693,6 +693,9 @@ dependencies = [
 [[package]]
 name = "goat_cert"
 version = "0.1.0"
+dependencies = [
+ "vstd",
+]
 
 [[package]]
 name = "goat_checker"

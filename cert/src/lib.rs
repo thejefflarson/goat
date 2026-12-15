@@ -2,14 +2,25 @@
 //! calculus in `proofs/goat_ln.ott` and a derivation of `vtyping` (`proofs/GoatVTyping.v`) for
 //! it; `check` re-checks the derivation rule for rule. This crate builds for
 //! `wasm32-unknown-unknown`: no native dependencies.
+//!
+//! The checker is verified against `spec.rs` (ADR 0045): see `docs/design/vtyping-audit.md` for
+//! what is proved and what is still pending.
 #![forbid(unsafe_code)]
+// The verified functions take `&Vec` and `&Exp` owners so their specifications can name the vector
+// and the term that holds it.
+#![allow(clippy::ptr_arg, clippy::only_used_in_recursion)]
 
+#[cfg(verus_keep_ghost)]
+pub mod bridge;
 pub mod cert;
 pub mod check;
 pub mod env;
+pub mod model;
 #[cfg(verus_keep_ghost)]
 pub mod spec;
 pub mod syntax;
+#[cfg(verus_keep_ghost)]
+pub mod view;
 
 pub use cert::{ArmDeriv, Cert, CertError, Deriv};
 pub use check::check;

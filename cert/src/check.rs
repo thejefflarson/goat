@@ -1,79 +1,131 @@
-//! The unverified certificate checker: `check` follows `vtyping` rule for rule. A derivation
-//! node is read against the term node it types, the conclusion type of each premise is computed
-//! and compared with the shape the rule expects, and the rule's side conditions are decided.
-//! `typing` quantifies over every fresh atom for a binder where `vtyping` opens at the one atom
-//! the certificate names; a bound variable is resolved through the stack of those atoms, which
-//! is the same as opening the body there.
+//! The certificate checker: `check` follows `vtyping` rule for rule, and is verified against
+//! `spec.rs` where it says so. A derivation node is read against the term node it types, the
+//! conclusion type of each premise is computed and compared with the shape the rule expects, and
+//! the rule's side conditions are decided. `typing` quantifies over every fresh atom for a binder
+//! where `vtyping` opens at the one atom the certificate names; a bound variable is resolved
+//! through the stack of those atoms, which is the same as opening the body there (`bridge::op`).
+//!
+//! `infer` is proved sound for the rules it handles itself: whenever it returns a type, the
+//! judgement has a derivation in `spec::valid`. The other rules sit in `pending_*` functions
+//! whose bodies Verus does not read, each stating the same postcondition; they are the rules of
+//! the later proof steps, listed in `docs/design/vtyping-audit.md`.
 
 use crate::cert::{ArmDeriv, Cert, CertError, Deriv};
 use crate::env::*;
+use crate::model::*;
 use crate::syntax::*;
-use std::collections::{BTreeSet, HashMap};
+#[cfg(verus_keep_ghost)]
+use crate::{bridge::*, spec, view::*};
+use std::collections::BTreeSet;
 use std::sync::Arc;
+use vstd::prelude::*;
 
-type Res<T> = Result<T, CertError>;
+verus! {
 
-fn fail<T>(rule: &'static str, why: &'static str) -> Res<T> {
+pub type Res<T> = Result<T, CertError>;
+
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[allow(dead_code)]
+pub struct ExCertError(CertError);
+
+#[verifier::external_body]
+fn fail<T>(rule: &'static str, why: &'static str) -> (r: Res<T>)
+    ensures
+        r is Err,
+{
     Err(CertError { rule, why })
 }
 
-fn ensure(ok: bool, rule: &'static str, why: &'static str) -> Res<()> {
-    if ok { Ok(()) } else { fail(rule, why) }
-}
-
-/// The typing context. Every extension checks that the name is new, so it stays `uniq`.
-#[derive(Default)]
-struct Ctx {
-    entries: Vec<(Atom, Arc<Scheme>)>,
-    index: HashMap<Atom, usize>,
-}
-
-impl Ctx {
-    fn push(&mut self, x: Atom, s: Scheme) -> bool {
-        if self.index.contains_key(&x) {
-            return false;
-        }
-        self.index.insert(x, self.entries.len());
-        self.entries.push((x, Arc::new(s)));
-        true
-    }
-
-    fn pop(&mut self) {
-        if let Some((x, _)) = self.entries.pop() {
-            self.index.remove(&x);
-        }
-    }
-
-    fn get(&self, x: Atom) -> Option<Arc<Scheme>> {
-        self.index.get(&x).map(|&i| self.entries[i].1.clone())
-    }
-
-    fn ftv(&self) -> BTreeSet<Atom> {
-        let mut out = BTreeSet::new();
-        for (_, s) in &self.entries {
-            s.ftv(&mut out);
-        }
-        out
-    }
-
-    fn frv(&self) -> BTreeSet<Atom> {
-        let mut out = BTreeSet::new();
-        for (_, s) in &self.entries {
-            s.frv(&mut out);
-        }
-        out
+fn ensure(ok: bool, rule: &'static str, why: &'static str) -> (r: Res<()>)
+    ensures
+        r is Ok ==> ok,
+{
+    if ok {
+        Ok(())
+    } else {
+        fail(rule, why)
     }
 }
 
-fn first<A>(l: &[(Atom, A)], a: Atom) -> Option<&A> {
-    l.iter().find(|(b, _)| *b == a).map(|(_, v)| v)
+/// The first entry for `a` in an instantiation, if any.
+fn first_typ(cs: &Vec<(Atom, Typ)>, a: Atom) -> (r: Option<Typ>)
+    ensures
+        match r {
+            Some(t) => spec::lookup(inst_view(cs@), a as nat) == Some(t@),
+            None => spec::lookup(inst_view(cs@), a as nat) == None::<spec::STyp>,
+        },
+{
+    proof {
+        assert(inst_view(cs@).skip(0) =~= inst_view(cs@));
+    }
+    let mut i = 0;
+    while i < cs.len()
+        invariant
+            i <= cs.len(),
+            forall|j: int| 0 <= j < i ==> cs@[j].0 != a,
+        decreases cs.len() - i,
+    {
+        if cs[i].0 == a {
+            proof {
+                lemma_lookup_skip(inst_view(cs@), a as nat, i as int);
+                let l = inst_view(cs@).skip(i as int);
+                assert(l[0] == (a as nat, cs@[i as int].1@));
+            }
+            return Some(cs[i].1.clone());
+        }
+        i += 1;
+    }
+    proof {
+        lemma_lookup_skip(inst_view(cs@), a as nat, cs@.len() as int);
+        assert(inst_view(cs@).skip(cs@.len() as int) =~= Seq::<(nat, spec::STyp)>::empty());
+    }
+    None
+}
+
+fn first_row(cr: &Vec<(Atom, Row)>, a: Atom) -> (r: Option<Row>)
+    ensures
+        match r {
+            Some(t) => spec::lookup(rinst_view(cr@), a as nat) == Some(t@),
+            None => spec::lookup(rinst_view(cr@), a as nat) == None::<spec::SRow>,
+        },
+{
+    let mut i = 0;
+    while i < cr.len()
+        invariant
+            i <= cr.len(),
+            forall|j: int| 0 <= j < i ==> cr@[j].0 != a,
+        decreases cr.len() - i,
+    {
+        if cr[i].0 == a {
+            proof {
+                lemma_lookup_skip(rinst_view(cr@), a as nat, i as int);
+                let l = rinst_view(cr@).skip(i as int);
+                assert(l[0] == (a as nat, cr@[i as int].1@));
+            }
+            return Some(cr[i].1.clone());
+        }
+        i += 1;
+    }
+    proof {
+        lemma_lookup_skip(rinst_view(cr@), a as nat, cr@.len() as int);
+        assert(rinst_view(cr@).skip(cr@.len() as int) =~= Seq::<(nat, spec::SRow)>::empty());
+    }
+    None
 }
 
 /// Simultaneous substitution of the instantiation `cs`, `cr` (the first entry for a variable
 /// wins; other variables stay).
-fn ap_typ(cs: &[(Atom, Typ)], cr: &[(Atom, Row)], t: &Typ) -> Typ {
+fn ap_typ(cs: &Vec<(Atom, Typ)>, cr: &Vec<(Atom, Row)>, t: &Typ) -> (r: Typ)
+    ensures
+        r@ == spec::ap_typ(inst_view(cs@), rinst_view(cr@), t@),
+    decreases t,
+{
     match t {
-        Typ::Var(a) => first(cs, *a).cloned().unwrap_or_else(|| t.clone()),
+        Typ::Var(a) => match first_typ(cs, *a) {
+            Some(t2) => t2,
+            None => Typ::Var(*a),
+        },
         Typ::Arrow(a, b) => Typ::arrow(ap_typ(cs, cr, a), ap_typ(cs, cr, b)),
         Typ::Record(r) => Typ::record(ap_row(cs, cr, r)),
         Typ::Mu(b) => Typ::mu(ap_typ(cs, cr, b)),
@@ -82,10 +134,17 @@ fn ap_typ(cs: &[(Atom, Typ)], cr: &[(Atom, Row)], t: &Typ) -> Typ {
     }
 }
 
-fn ap_row(cs: &[(Atom, Typ)], cr: &[(Atom, Row)], r: &Row) -> Row {
+fn ap_row(cs: &Vec<(Atom, Typ)>, cr: &Vec<(Atom, Row)>, r: &Row) -> (x: Row)
+    ensures
+        x@ == spec::ap_row(inst_view(cs@), rinst_view(cr@), r@),
+    decreases r,
+{
     match r {
         Row::Empty => Row::Empty,
-        Row::Var(v) => first(cr, *v).cloned().unwrap_or_else(|| r.clone()),
+        Row::Var(v) => match first_row(cr, *v) {
+            Some(row) => row,
+            None => Row::Var(*v),
+        },
         Row::Ext(l, t, rest) => Row::ext(*l, ap_typ(cs, cr, t), ap_row(cs, cr, rest)),
         Row::Maybe(l, p, t, rest) => Row::maybe(
             *l,
@@ -98,104 +157,325 @@ fn ap_row(cs: &[(Atom, Typ)], cr: &[(Atom, Row)], r: &Row) -> Row {
 
 /// `vinst D s cs cr`: the maps move only quantified variables, each image has its variable's
 /// sort or row kind and is locally closed.
-fn vinst(d: &Denv, s: &Scheme, cs: &[(Atom, Typ)], cr: &[(Atom, Row)]) -> bool {
-    cs.iter().all(|(a, t)| s.tq.contains(a) && lct(0, t))
-        && cr.iter().all(|(r, row)| s.rq.contains(r) && lcr(0, row))
-        && s.tq.iter().all(|&a| {
-            let t = first(cs, a).cloned().unwrap_or(Typ::Var(a));
-            sat(d, sortfn(&s.sk, a), &t)
-        })
-        && s.rq.iter().all(|&r| {
-            let row = first(cr, r).cloned().unwrap_or(Row::Var(r));
-            rkok_list(d, &s.rk, r, &row)
-        })
+fn vinst(d: &Denv, s: &Scheme, cs: &Vec<(Atom, Typ)>, cr: &Vec<(Atom, Row)>) -> (r: bool)
+    ensures
+        r ==> spec::vinst(d@, s@, inst_view(cs@), rinst_view(cr@)),
+{
+    let mut i = 0;
+    while i < cs.len()
+        invariant
+            i <= cs.len(),
+            forall|j: int| 0 <= j < i ==> s@.tq.contains(inst_view(cs@)[j].0),
+            forall|j: int| 0 <= j < i ==> spec::lct(0, inst_view(cs@)[j].1),
+        decreases cs.len() - i,
+    {
+        if !(set_contains(&s.tq, cs[i].0) && lct(0, &cs[i].1)) {
+            return false;
+        }
+        proof {
+            lemma_nat_set_contains(s.tq@, cs@[i as int].0);
+        }
+        i += 1;
+    }
+    let mut i = 0;
+    while i < cr.len()
+        invariant
+            i <= cr.len(),
+            forall|j: int| 0 <= j < i ==> s@.rq.contains(rinst_view(cr@)[j].0),
+            forall|j: int| 0 <= j < i ==> spec::lcr(0, rinst_view(cr@)[j].1),
+        decreases cr.len() - i,
+    {
+        if !(set_contains(&s.rq, cr[i].0) && lcr(0, &cr[i].1)) {
+            return false;
+        }
+        proof {
+            lemma_nat_set_contains(s.rq@, cr@[i as int].0);
+        }
+        i += 1;
+    }
+    let ts = set_items(&s.tq);
+    let mut i = 0;
+    while i < ts.len()
+        invariant
+            i <= ts.len(),
+            forall|j: int| 0 <= j < i ==> spec::sat(
+                d@,
+                spec::sortfn_of(s@.sk, ts@[j] as nat),
+                spec::tsub_of(inst_view(cs@), ts@[j] as nat),
+            ),
+        decreases ts.len() - i,
+    {
+        let a = ts[i];
+        let t = match first_typ(cs, a) {
+            Some(t) => t,
+            None => Typ::Var(a),
+        };
+        let k = sortfn(&s.sk, a);
+        if !sat(d, k, &t) {
+            return false;
+        }
+        i += 1;
+    }
+    let rs = set_items(&s.rq);
+    let mut i = 0;
+    while i < rs.len()
+        invariant
+            i <= rs.len(),
+            forall|j: int| 0 <= j < i ==> spec::rkok(
+                d@,
+                spec::rkfn_of(s@.rk, rs@[j] as nat),
+                spec::rsub_of(rinst_view(cr@), rs@[j] as nat),
+            ),
+        decreases rs.len() - i,
+    {
+        let r = rs[i];
+        let row = match first_row(cr, r) {
+            Some(row) => row,
+            None => Row::Var(r),
+        };
+        if !rkok_list(d, &s.rk, r, &row) {
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert forall|a: nat| s@.tq.contains(a) implies spec::sat(
+            d@,
+            spec::sortfn_of(s@.sk, a),
+            spec::tsub_of(inst_view(cs@), a),
+        ) by {
+            broadcast use Set::lemma_map_contains;
+
+            let x = choose|x: u32| s.tq@.contains(x) && x as nat == a;
+            let j = choose|j: int| 0 <= j < ts@.len() && ts@[j] == x;
+            assert(ts@.contains(x));
+        }
+        assert forall|a: nat| s@.rq.contains(a) implies spec::rkok(
+            d@,
+            spec::rkfn_of(s@.rk, a),
+            spec::rsub_of(rinst_view(cr@), a),
+        ) by {
+            broadcast use Set::lemma_map_contains;
+
+            let x = choose|x: u32| s.rq@.contains(x) && x as nat == a;
+            let j = choose|j: int| 0 <= j < rs@.len() && rs@[j] == x;
+            assert(rs@.contains(x));
+        }
+    }
+    true
 }
 
-/// `lit_pinned e V k`: unless the term is a function or a numeral, no quantified variable has
-/// the sort `Literal`.
-fn lit_pinned(e: &Exp, vt: &BTreeSet<Atom>, ks: &CSort) -> bool {
-    let_open(e) || vt.iter().all(|&a| sortfn(ks, a) != Sort::Literal)
+/// The typing context. Every extension checks that the name is new, so it stays `uniq`: the
+/// newest entry is last.
+#[cfg_attr(not(verus_keep_ghost), derive(Default))]
+pub struct Ctx {
+    pub entries: Vec<(Atom, Arc<Scheme>)>,
 }
 
-fn labels_distinct(fs: &[Field]) -> bool {
-    fs.iter()
-        .enumerate()
-        .all(|(i, f)| !fs[..i].iter().any(|g| g.label == f.label))
+impl Ctx {
+    pub fn new() -> (c: Ctx)
+        ensures
+            c@ == Seq::<(nat, spec::SScheme)>::empty(),
+    {
+        let c = Ctx { entries: Vec::new() };
+        proof {
+            assert(c@ =~= Seq::<(nat, spec::SScheme)>::empty());
+        }
+        c
+    }
+
+    pub fn has(&self, x: Atom) -> (r: bool)
+        ensures
+            r == spec::dom(self@).contains(x as nat),
+    {
+        let mut i = 0;
+        while i < self.entries.len()
+            invariant
+                i <= self.entries.len(),
+                forall|j: int| 0 <= j < i ==> self.entries@[j].0 != x,
+            decreases self.entries.len() - i,
+        {
+            if self.entries[i].0 == x {
+                proof {
+                    lemma_dom_contains(self@, x as nat);
+                    let k = self.entries.len() - 1 - i;
+                    assert(self@[k as int].0 == x as nat);
+                }
+                return true;
+            }
+            i += 1;
+        }
+        proof {
+            lemma_dom_contains(self@, x as nat);
+        }
+        false
+    }
+
+    pub fn push(&mut self, x: Atom, s: Scheme) -> (r: bool)
+        ensures
+            r ==> final(self)@ == spec::cons_ctx(x as nat, s@, old(self)@),
+            r ==> !spec::dom(old(self)@).contains(x as nat),
+            !r ==> final(self)@ == old(self)@,
+    {
+        if self.has(x) {
+            return false;
+        }
+        self.entries.push((x, Arc::new(s)));
+        proof {
+            assert(self@ =~= spec::cons_ctx(x as nat, s@, old(self)@));
+        }
+        true
+    }
+
+    pub fn pop(&mut self)
+        requires
+            old(self)@.len() > 0,
+        ensures
+            final(self)@ == old(self)@.drop_first(),
+    {
+        let _ = self.entries.pop();
+        proof {
+            assert(self@ =~= old(self)@.drop_first());
+        }
+    }
+
+    pub fn get(&self, x: Atom) -> (r: Option<Arc<Scheme>>)
+        ensures
+            match r {
+                Some(s) => spec::binds(x as nat, (*s)@, self@),
+                None => !spec::dom(self@).contains(x as nat),
+            },
+    {
+        let mut i = self.entries.len();
+        while i > 0
+            invariant
+                i <= self.entries.len(),
+                forall|j: int| i <= j < self.entries.len() ==> self.entries@[j].0 != x,
+            decreases i,
+        {
+            i -= 1;
+            if self.entries[i].0 == x {
+                proof {
+                    let k = self.entries.len() - 1 - i;
+                    assert(self@[k as int] == (x as nat, (*self.entries@[i as int].1)@));
+                }
+                return Some(Arc::clone(&self.entries[i].1));
+            }
+        }
+        proof {
+            lemma_dom_contains(self@, x as nat);
+        }
+        None
+    }
 }
 
-/// `fn_group`: functions under distinct labels.
-fn fn_group(fs: &[Field]) -> bool {
-    labels_distinct(fs)
-        && fs
-            .iter()
-            .all(|f| !f.method && matches!(f.value, Exp::Abs(_)))
-}
-
-/// What a match's arms share: the group, its parameters and the result type.
-struct MatchAt<'a> {
-    w: &'a Group,
-    ts: &'a [Typ],
-    result: &'a Typ,
-}
-
-struct Checker {
-    ctx: Ctx,
+pub struct Checker {
+    pub ctx: Ctx,
     /// The atoms the enclosing binders opened at, innermost last.
-    scope: Vec<Atom>,
+    pub scope: Vec<Atom>,
+    /// The free names the term may mention beyond its binders: the host names.
+    pub hosts: Ghost<Set<nat>>,
 }
 
 impl Checker {
-    fn atom_of(&self, e: &Exp, rule: &'static str) -> Res<Atom> {
+    pub open spec fn sc(&self) -> Seq<nat> {
+        self.scope@.map_values(|a: u32| a as nat)
+    }
+
+    /// The context has no repeated name, and holds every host name and every binder's atom.
+    pub open spec fn inv(&self) -> bool {
+        &&& spec::uniq(self.ctx@)
+        &&& self.hosts@.subset_of(spec::dom(self.ctx@))
+        &&& forall|i: int| 0 <= i < self.scope@.len() ==> spec::dom(self.ctx@).contains(self.sc()[i])
+    }
+
+    /// The atom a variable term stands for: a free name, or the binder an index reaches.
+    fn atom_of(&self, e: &Exp, rule: &'static str) -> (r: Res<Atom>)
+        requires
+            closed(e@, self.scope.len() as nat, self.hosts@),
+        ensures
+            r is Ok ==> op(e@, 0, self.sc()) == spec::SExp::Fvar(r->Ok_0 as nat),
+    {
         match e {
             Exp::Fvar(a) => Ok(*a),
-            Exp::Bvar(i) => match self.scope.len().checked_sub(*i as usize + 1) {
-                Some(at) => Ok(self.scope[at]),
-                None => fail(rule, "a bound variable has no binder"),
+            Exp::Bvar(i) => {
+                if (*i as usize) < self.scope.len() {
+                    let at = self.scope.len() - 1 - *i as usize;
+                    Ok(self.scope[at])
+                } else {
+                    fail(rule, "a bound variable has no binder")
+                }
             },
             _ => fail(rule, "not a variable"),
         }
     }
 
-    /// Runs `body` with `x` bound at `s`, and as the innermost binder: the premise
-    /// `x notin dom G` and the opening of the body at `x`.
-    fn binder<R>(
-        &mut self,
-        rule: &'static str,
-        x: Atom,
-        s: Scheme,
-        body: impl FnOnce(&mut Self) -> Res<R>,
-    ) -> Res<R> {
-        ensure(self.ctx.push(x, s), rule, "the binder's atom is not fresh")?;
+    /// Opens a binder at `x`: the premise `x notin dom G` and the opening of the body at `x`.
+    fn enter(&mut self, rule: &'static str, x: Atom, s: Scheme) -> (r: Res<()>)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).hosts == old(self).hosts,
+            match r {
+                Ok(_) => {
+                    &&& final(self).ctx@ == spec::cons_ctx(x as nat, s@, old(self).ctx@)
+                    &&& final(self).sc() == old(self).sc().push(x as nat)
+                    &&& final(self).scope@ == old(self).scope@.push(x)
+                    &&& final(self).scope.len() == old(self).scope.len() + 1
+                    &&& !spec::dom(old(self).ctx@).contains(x as nat)
+                    &&& final(self).inv()
+                },
+                Err(_) => final(self).ctx@ == old(self).ctx@ && final(self).scope@ == old(self).scope@,
+            },
+    {
+        let ghost g = self.ctx@;
+        let ghost sc0 = self.sc();
+        if !self.ctx.push(x, s) {
+            return fail(rule, "the binder's atom is not fresh");
+        }
         self.scope.push(x);
-        let out = body(self);
-        self.scope.pop();
+        proof {
+            lemma_dom_cons(x as nat, s@, g);
+            lemma_uniq_cons(x as nat, s@, g);
+            assert(self.sc() =~= sc0.push(x as nat));
+            assert forall|i: int| 0 <= i < self.scope@.len() implies spec::dom(self.ctx@).contains(
+                #[trigger] self.sc()[i],
+            ) by {
+                if i < sc0.len() {
+                    assert(self.sc()[i] == sc0[i]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self)
+        requires
+            old(self).ctx@.len() > 0,
+            old(self).scope.len() > 0,
+        ensures
+            final(self).hosts == old(self).hosts,
+            final(self).ctx@ == old(self).ctx@.drop_first(),
+            final(self).scope@ == old(self).scope@.drop_last(),
+    {
         self.ctx.pop();
-        out
+        let _ = self.scope.pop();
     }
 
-    /// The variables of `t` that are free in neither `pin` nor the context.
-    fn quantified(&self, t: &Typ, pin: Option<&Typ>) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
-        let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
-        ftv_typ(t, &mut vt);
-        frv_typ(t, &mut vr);
-        let (mut bound_t, mut bound_r) = (self.ctx.ftv(), self.ctx.frv());
-        if let Some(pin) = pin {
-            ftv_typ(pin, &mut bound_t);
-            frv_typ(pin, &mut bound_r);
-        }
-        (
-            vt.difference(&bound_t).copied().collect(),
-            vr.difference(&bound_r).copied().collect(),
-        )
-    }
-
-    fn infer(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> Res<Typ> {
-        if let Deriv::Conv { to, inner } = dv {
-            let t = self.infer(d, e, inner)?;
-            ensure(teq_d(d, &t, to), "V_Conv", "the types are not convertible")?;
-            return Ok(to.clone());
-        }
+    /// `vtyping`: the type of `e` at `dv` in the context, if `dv` derives it.
+    pub fn infer(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
+        requires
+            old(self).inv(),
+            closed(e@, old(self).scope.len() as nat, old(self).hosts@),
+        ensures
+            final(self).hosts == old(self).hosts,
+            final(self).ctx@ == old(self).ctx@,
+            final(self).scope@ == old(self).scope@,
+            r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
+        decreases e,
+    {
         match (e, dv) {
+            (_, Deriv::Conv { .. }) => self.pending_conv(d, e, dv),
             (Exp::Bvar(_) | Exp::Fvar(_), Deriv::Var { cs, cr }) => {
                 let x = self.atom_of(e, "V_Var")?;
                 let Some(s) = self.ctx.get(x) else {
@@ -206,38 +486,276 @@ impl Checker {
                     "V_Var",
                     "the instantiation is not one of the scheme",
                 )?;
-                Ok(ap_typ(cs, cr, &s.body))
-            }
+                let t = ap_typ(cs, cr, &s.body);
+                proof {
+                    lemma_var(
+                        d@,
+                        self.ctx@,
+                        x as nat,
+                        (*s)@,
+                        inst_view(cs@),
+                        rinst_view(cr@),
+                    );
+                }
+                Ok(t)
+            },
             (Exp::Num(_), Deriv::Num(t)) => {
                 ensure(
                     sat(d, Sort::Literal, t),
                     "V_Num",
                     "the type is not a Literal",
                 )?;
+                proof {
+                    lemma_const(
+                        d@,
+                        self.ctx@,
+                        op(e@, 0, self.sc()),
+                        t@,
+                        spec::Deriv::V_Num,
+                    );
+                }
                 Ok(t.clone())
-            }
-            (Exp::Dec, Deriv::Dec) => Ok(Typ::Float),
-            (Exp::True, Deriv::True) | (Exp::False, Deriv::False) => Ok(Typ::Bool),
-            (Exp::Unit, Deriv::Unit) => Ok(Typ::Unit),
-            (Exp::Str(_), Deriv::Str) => Ok(Typ::String),
+            },
+            (Exp::ToFloat(e1), Deriv::ToFloat(d1)) => {
+                let a = self.infer(d, e1, d1)?;
+                ensure(
+                    sat(d, Sort::Literal, &a),
+                    "V_ToFloat",
+                    "the operand is not a Literal",
+                )?;
+                proof {
+                    lemma_to_float(d@, self.ctx@, op(exp_view(**e1), 0, self.sc()), a@);
+                }
+                Ok(Typ::Float)
+            },
+            (Exp::Bin(a, o, b), Deriv::Bin(ad, bd)) => {
+                let ta = self.infer(d, a, ad)?;
+                let tb = self.infer(d, b, bd)?;
+                match bin_sig(d, *o, &ta, &tb) {
+                    Some(r) => {
+                        proof {
+                            let sc = self.sc();
+                            lemma_bin(
+                                d@,
+                                self.ctx@,
+                                op(exp_view(**a), 0, sc),
+                                op(exp_view(**b), 0, sc),
+                                o@,
+                                ta@,
+                                tb@,
+                                r@,
+                            );
+                        }
+                        Ok(r)
+                    },
+                    None => fail("V_Bin", "no signature of the operator fits"),
+                }
+            },
+            (Exp::Dec, Deriv::Dec) => {
+                proof {
+                    lemma_const(
+                        d@,
+                        self.ctx@,
+                        op(e@, 0, self.sc()),
+                        spec::STyp::Float,
+                        spec::Deriv::V_Dec,
+                    );
+                }
+                Ok(Typ::Float)
+            },
+            (Exp::True, Deriv::True) => {
+                proof {
+                    lemma_const(
+                        d@,
+                        self.ctx@,
+                        op(e@, 0, self.sc()),
+                        spec::STyp::Bool,
+                        spec::Deriv::V_True,
+                    );
+                }
+                Ok(Typ::Bool)
+            },
+            (Exp::False, Deriv::False) => {
+                proof {
+                    lemma_const(
+                        d@,
+                        self.ctx@,
+                        op(e@, 0, self.sc()),
+                        spec::STyp::Bool,
+                        spec::Deriv::V_False,
+                    );
+                }
+                Ok(Typ::Bool)
+            },
+            (Exp::Unit, Deriv::Unit) => {
+                proof {
+                    lemma_const(
+                        d@,
+                        self.ctx@,
+                        op(e@, 0, self.sc()),
+                        spec::STyp::Unit,
+                        spec::Deriv::V_Unit,
+                    );
+                }
+                Ok(Typ::Unit)
+            },
+            (Exp::Str(_), Deriv::Str) => {
+                proof {
+                    lemma_const(
+                        d@,
+                        self.ctx@,
+                        op(e@, 0, self.sc()),
+                        spec::STyp::String,
+                        spec::Deriv::V_Str,
+                    );
+                }
+                Ok(Typ::String)
+            },
             (Exp::Abs(body), Deriv::Abs { x, t1, body: bd }) => {
-                let t2 = self.binder("V_Abs", *x, Scheme::mono(t1.clone()), |s| {
-                    s.infer(d, body, bd)
-                })?;
+                let ghost g = self.ctx@;
+                let ghost sc = self.sc();
+                let ghost scv = self.scope@;
+                let ghost hosts = self.hosts@;
+                self.enter("V_Abs", *x, Scheme::mono(t1.clone()))?;
+                let r = self.infer(d, body, bd);
+                self.leave();
+                proof {
+                    assert(spec::cons_ctx(*x as nat, spec::sch_mono(t1@), g).drop_first() =~= g);
+                    assert(scv.push(*x).drop_last() =~= scv);
+                }
+                let t2 = r?;
+                proof {
+                    let b = exp_view(**body);
+                    lemma_open_op(b, 0, sc, *x as nat);
+                    lemma_fresh_binder(b, 1, g, sc, hosts, *x as nat);
+                    lemma_abs(d@, g, op(b, 1, sc), t1@, t2@, *x as nat);
+                }
                 Ok(Typ::arrow(t1.clone(), t2))
-            }
+            },
             (Exp::App(f, a), Deriv::App(fd, ad)) => {
-                let Typ::Arrow(t1, t2) = self.infer(d, f, fd)? else {
+                let tf = self.infer(d, f, fd)?;
+                let ghost tfv = tf@;
+                let Typ::Arrow(t1, t2) = tf else {
                     return fail("V_App", "the callee is not a function");
                 };
                 let arg = self.infer(d, a, ad)?;
                 ensure(
-                    arg == *t1,
+                    arg.same(&t1),
                     "V_App",
                     "the argument's type is not the parameter's",
                 )?;
+                proof {
+                    let sc = self.sc();
+                    lemma_app(
+                        d@,
+                        self.ctx@,
+                        op(exp_view(**f), 0, sc),
+                        op(exp_view(**a), 0, sc),
+                        (*t1)@,
+                        (*t2)@,
+                    );
+                }
                 Ok((*t2).clone())
-            }
+            },
+            (Exp::Ite(c, a, b), Deriv::If(cd, ad, bd)) => {
+                let tc = self.infer(d, c, cd)?;
+                ensure(tc.same(&Typ::Bool), "V_If", "the condition is not a Bool")?;
+                let ta = self.infer(d, a, ad)?;
+                let tb = self.infer(d, b, bd)?;
+                ensure(ta.same(&tb), "V_If", "the branches differ")?;
+                proof {
+                    let sc = self.sc();
+                    lemma_if(
+                        d@,
+                        self.ctx@,
+                        op(exp_view(**c), 0, sc),
+                        op(exp_view(**a), 0, sc),
+                        op(exp_view(**b), 0, sc),
+                        ta@,
+                    );
+                }
+                Ok(ta)
+            },
+            (Exp::Let(e1, e2), Deriv::LetMono { x, value, body }) => {
+                let ghost g = self.ctx@;
+                let ghost sc = self.sc();
+                let ghost scv = self.scope@;
+                let ghost hosts = self.hosts@;
+                let t1 = self.infer(d, e1, value)?;
+                self.enter("V_LetMono", *x, Scheme::mono(t1.clone()))?;
+                let r = self.infer(d, e2, body);
+                self.leave();
+                proof {
+                    assert(spec::cons_ctx(*x as nat, spec::sch_mono(t1@), g).drop_first() =~= g);
+                    assert(scv.push(*x).drop_last() =~= scv);
+                }
+                let t = r?;
+                proof {
+                    let b = exp_view(**e2);
+                    lemma_open_op(b, 0, sc, *x as nat);
+                    lemma_fresh_binder(b, 1, g, sc, hosts, *x as nat);
+                    lemma_let_mono(
+                        d@,
+                        g,
+                        op(exp_view(**e1), 0, sc),
+                        op(b, 1, sc),
+                        t1@,
+                        t@,
+                        *x as nat,
+                    );
+                }
+                Ok(t)
+            },
+            (Exp::Let(..), Deriv::Let { .. }) => self.pending_gen(d, e, dv),
+            (Exp::Letrec(..), Deriv::Letrec { .. })
+            | (Exp::Rec(_), Deriv::Record(_))
+            | (Exp::Proj(..), Deriv::Proj(_))
+            | (Exp::Spread(..), Deriv::Spread(..))
+            | (Exp::Spread(..), Deriv::SpreadL(..))
+            | (Exp::Restrict(..), Deriv::Restrict(_)) => self.pending_records(d, e, dv),
+            (Exp::Con(..), Deriv::Con { .. }) | (Exp::Match(..), Deriv::Match { .. }) => {
+                self.pending_tags(d, e, dv)
+            },
+            (Exp::Rec(_), Deriv::Obj { .. })
+            | (Exp::Fold(_), Deriv::Fold { .. })
+            | (Exp::Unfold(_), Deriv::Unfold { .. }) => self.pending_objects(d, e, dv),
+            _ => fail("vtyping", "the derivation does not fit the term"),
+        }
+    }
+
+    /// `V_Conv`: a conversion up to `teqD`; proved with the decision procedure (S4b).
+    #[verifier::external_body]
+    fn pending_conv(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
+        requires
+            old(self).inv(),
+            closed(e@, old(self).scope.len() as nat, old(self).hosts@),
+        ensures
+            final(self).hosts == old(self).hosts,
+            final(self).ctx@ == old(self).ctx@,
+            final(self).scope@ == old(self).scope@,
+            r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
+    {
+        let Deriv::Conv { to: target, inner: sub } = dv else {
+            return fail("vtyping", "the derivation does not fit the term");
+        };
+        let t = self.infer(d, e, sub)?;
+        ensure(teq_d(d, &t, target), "V_Conv", "the types are not convertible")?;
+        Ok(target.clone())
+    }
+
+    /// `V_Let`: generalization (the rest of S4a).
+    #[verifier::external_body]
+    fn pending_gen(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
+        requires
+            old(self).inv(),
+            closed(e@, old(self).scope.len() as nat, old(self).hosts@),
+        ensures
+            final(self).hosts == old(self).hosts,
+            final(self).ctx@ == old(self).ctx@,
+            final(self).scope@ == old(self).scope@,
+            r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
+    {
+        match (e, dv) {
             (
                 Exp::Let(e1, e2),
                 Deriv::Let {
@@ -273,10 +791,23 @@ impl Checker {
                 };
                 self.binder("V_Let", *x, scheme, |s| s.infer(d, e2, body))
             }
-            (Exp::Let(e1, e2), Deriv::LetMono { x, value, body }) => {
-                let t1 = self.infer(d, e1, value)?;
-                self.binder("V_LetMono", *x, Scheme::mono(t1), |s| s.infer(d, e2, body))
-            }
+            _ => fail("vtyping", "the derivation does not fit the term"),
+        }
+    }
+
+    /// `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict`: records, projection, restriction, spread and presence (S4c).
+    #[verifier::external_body]
+    fn pending_records(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
+        requires
+            old(self).inv(),
+            closed(e@, old(self).scope.len() as nat, old(self).hosts@),
+        ensures
+            final(self).hosts == old(self).hosts,
+            final(self).ctx@ == old(self).ctx@,
+            final(self).scope@ == old(self).scope@,
+            r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
+    {
+        match (e, dv) {
             (
                 Exp::Letrec(fs, e2),
                 Deriv::Letrec {
@@ -324,30 +855,6 @@ impl Checker {
                 let row = self.infer_fields("V_Record", d, fs, fields)?;
                 Ok(Typ::record(row))
             }
-            (Exp::Rec(fs), Deriv::Obj { rt, fuel, fields }) => {
-                ensure(labels_distinct(fs), "V_Obj", "a label repeats")?;
-                let row = self.infer_fields("V_Obj", d, fs, fields)?;
-                let shared = row_tail_with(&row, rt);
-                let methods = fs.iter().filter(|f| f.method).count();
-                ensure(methods == fuel.len(), "V_Obj", "a method has no fuel")?;
-                let mut fuel = fuel.iter();
-                let mut at = &row;
-                for f in fs {
-                    let (Row::Ext(_, t, rest) | Row::Maybe(_, _, t, rest)) = at else {
-                        return fail("V_Obj", "the row is shorter than the fields");
-                    };
-                    if f.method {
-                        let n = fuel.next().copied().unwrap_or(0);
-                        ensure(
-                            meth_receiver(n, t, &shared),
-                            "V_Obj",
-                            "a method does not take the shared receiver",
-                        )?;
-                    }
-                    at = rest;
-                }
-                Ok(Typ::record(row))
-            }
             (Exp::Proj(e1, l), Deriv::Proj(d1)) => {
                 let Typ::Record(r) = self.infer(d, e1, d1)? else {
                     return fail("V_Proj", "not a record");
@@ -355,31 +862,6 @@ impl Checker {
                 match &*r {
                     Row::Ext(l2, t, _) if l2 == l => Ok((**t).clone()),
                     _ => fail("V_Proj", "the field is not the row's first entry"),
-                }
-            }
-            (Exp::Ite(c, a, b), Deriv::If(cd, ad, bd)) => {
-                let tc = self.infer(d, c, cd)?;
-                ensure(tc == Typ::Bool, "V_If", "the condition is not a Bool")?;
-                let ta = self.infer(d, a, ad)?;
-                let tb = self.infer(d, b, bd)?;
-                ensure(ta == tb, "V_If", "the branches differ")?;
-                Ok(ta)
-            }
-            (Exp::ToFloat(e1), Deriv::ToFloat(d1)) => {
-                let a = self.infer(d, e1, d1)?;
-                ensure(
-                    sat(d, Sort::Literal, &a),
-                    "V_ToFloat",
-                    "the operand is not a Literal",
-                )?;
-                Ok(Typ::Float)
-            }
-            (Exp::Bin(a, o, b), Deriv::Bin(ad, bd)) => {
-                let ta = self.infer(d, a, ad)?;
-                let tb = self.infer(d, b, bd)?;
-                match bin_sig(d, *o, &ta, &tb) {
-                    Some(r) => Ok(r),
-                    None => fail("V_Bin", "no signature of the operator fits"),
                 }
             }
             (Exp::Spread(e1, l, e2), Deriv::Spread(d1, d2)) => {
@@ -415,32 +897,23 @@ impl Checker {
                     None => fail("V_Restrict", "the row has no such field"),
                 }
             }
-            (Exp::Fold(e1), Deriv::Fold { body, inner }) => {
-                let mu = Typ::mu(body.clone());
-                ensure(
-                    lct(0, &mu) && guarded(body),
-                    "V_Fold",
-                    "the recursive type is not guarded",
-                )?;
-                let t = self.infer(d, e1, inner)?;
-                ensure(
-                    t == open_typ(0, &mu, body),
-                    "V_Fold",
-                    "the operand is not the unrolling",
-                )?;
-                Ok(mu)
-            }
-            (Exp::Unfold(e1), Deriv::Unfold { body, inner }) => {
-                let mu = Typ::mu(body.clone());
-                ensure(
-                    lct(0, &mu) && guarded(body),
-                    "V_Unfold",
-                    "the recursive type is not guarded",
-                )?;
-                let t = self.infer(d, e1, inner)?;
-                ensure(t == mu, "V_Unfold", "the operand is not the recursive type")?;
-                Ok(open_typ(0, &mu, body))
-            }
+            _ => fail("vtyping", "the derivation does not fit the term"),
+        }
+    }
+
+    /// `V_Con`, `V_Match`: tags, groups and match (S4d).
+    #[verifier::external_body]
+    fn pending_tags(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
+        requires
+            old(self).inv(),
+            closed(e@, old(self).scope.len() as nat, old(self).hosts@),
+        ensures
+            final(self).hosts == old(self).hosts,
+            final(self).ctx@ == old(self).ctx@,
+            final(self).scope@ == old(self).scope@,
+            r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
+    {
+        match (e, dv) {
             (Exp::Con(w, tg, e1), Deriv::Con { ts, inner }) => {
                 ensure(
                     (*tg as usize) < w.tags.len(),
@@ -478,6 +951,245 @@ impl Checker {
             }
             _ => fail("vtyping", "the derivation does not fit the term"),
         }
+    }
+
+    /// `V_Obj`, `V_Fold`, `V_Unfold`: objects and recursive types (S4e).
+    #[verifier::external_body]
+    fn pending_objects(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
+        requires
+            old(self).inv(),
+            closed(e@, old(self).scope.len() as nat, old(self).hosts@),
+        ensures
+            final(self).hosts == old(self).hosts,
+            final(self).ctx@ == old(self).ctx@,
+            final(self).scope@ == old(self).scope@,
+            r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
+    {
+        match (e, dv) {
+            (Exp::Rec(fs), Deriv::Obj { rt, fuel, fields }) => {
+                ensure(labels_distinct(fs), "V_Obj", "a label repeats")?;
+                let row = self.infer_fields("V_Obj", d, fs, fields)?;
+                let shared = row_tail_with(&row, rt);
+                let methods = fs.iter().filter(|f| f.method).count();
+                ensure(methods == fuel.len(), "V_Obj", "a method has no fuel")?;
+                let mut fuel = fuel.iter();
+                let mut at = &row;
+                for f in fs {
+                    let (Row::Ext(_, t, rest) | Row::Maybe(_, _, t, rest)) = at else {
+                        return fail("V_Obj", "the row is shorter than the fields");
+                    };
+                    if f.method {
+                        let n = fuel.next().copied().unwrap_or(0);
+                        ensure(
+                            meth_receiver(n, t, &shared),
+                            "V_Obj",
+                            "a method does not take the shared receiver",
+                        )?;
+                    }
+                    at = rest;
+                }
+                Ok(Typ::record(row))
+            }
+            (Exp::Fold(e1), Deriv::Fold { body, inner }) => {
+                let mu = Typ::mu(body.clone());
+                ensure(
+                    lct(0, &mu) && guarded(body),
+                    "V_Fold",
+                    "the recursive type is not guarded",
+                )?;
+                let t = self.infer(d, e1, inner)?;
+                ensure(
+                    t == open_typ(0, &mu, body),
+                    "V_Fold",
+                    "the operand is not the unrolling",
+                )?;
+                Ok(mu)
+            }
+            (Exp::Unfold(e1), Deriv::Unfold { body, inner }) => {
+                let mu = Typ::mu(body.clone());
+                ensure(
+                    lct(0, &mu) && guarded(body),
+                    "V_Unfold",
+                    "the recursive type is not guarded",
+                )?;
+                let t = self.infer(d, e1, inner)?;
+                ensure(t == mu, "V_Unfold", "the operand is not the recursive type")?;
+                Ok(open_typ(0, &mu, body))
+            }
+            _ => fail("vtyping", "the derivation does not fit the term"),
+        }
+    }
+
+}
+
+
+
+/// Verifies `cert`: the host names are at host types and distinct, the term is closed over them,
+/// and the derivation concludes the certificate's type in the context of the host names.
+pub fn check(cert: &Cert) -> (r: Result<(), CertError>)
+    ensures
+        r is Ok ==> derivable(
+            spec::d_any(),
+            host_ctx(host_view(cert.host@), cert.host.len() as nat),
+            cert.exp@,
+            cert.ty@,
+        ),
+{
+    let mut checker = Checker { ctx: Ctx::new(), scope: Vec::new(), hosts: Ghost(Set::empty()) };
+    let mut names: Vec<Atom> = Vec::new();
+    let ghost hv = host_view(cert.host@);
+    let mut i = 0;
+    while i < cert.host.len()
+        invariant
+            i <= cert.host.len(),
+            names.len() == i,
+            checker.ctx@ == host_ctx(hv, i as nat),
+            spec::uniq(checker.ctx@),
+            forall|j: int| 0 <= j < i ==> spec::dom(checker.ctx@).contains(#[trigger] names@[j] as nat),
+            hv == host_view(cert.host@),
+            checker.scope@.len() == 0,
+        decreases cert.host.len() - i,
+    {
+        let (x, t) = &cert.host[i];
+        ensure(host_ty_ok(t), "host", "a host name is not at a host type")?;
+        let ghost g = checker.ctx@;
+        let ghost names0 = names@;
+        ensure(
+            checker.ctx.push(*x, Scheme::mono(t.clone())),
+            "host",
+            "a host name repeats",
+        )?;
+        names.push(*x);
+        proof {
+            lemma_dom_cons(*x as nat, spec::sch_mono(t@), g);
+            lemma_uniq_cons(*x as nat, spec::sch_mono(t@), g);
+            assert(hv[i as int] == (*x, t@));
+            assert(names@ == names0.push(*x));
+            assert forall|j: int| 0 <= j < i + 1 implies spec::dom(checker.ctx@).contains(
+                #[trigger] names@[j] as nat,
+            ) by {
+                if j < i {
+                    assert(names@[j] == names0[j]);
+                }
+            }
+        }
+        i += 1;
+    }
+    checker.hosts = Ghost(atoms(names@));
+    proof {
+        broadcast use Seq::to_set_ensures;
+
+        assert forall|a: nat| atoms(names@).contains(a) implies spec::dom(checker.ctx@).contains(a) by {
+            let m = Seq::new(names@.len(), |k: int| names@[k] as nat);
+            assert(m.contains(a));
+            let k = choose|k: int| 0 <= k < m.len() && m[k] == a;
+            assert(spec::dom(checker.ctx@).contains(names@[k] as nat));
+        }
+        assert(checker.scope@ =~= Seq::<u32>::empty());
+    }
+    ensure(
+        cert.exp.closed_over(0, &names),
+        "program",
+        "the term is not closed over the host names",
+    )?;
+    let d0 = Denv::new();
+    let t = checker.infer(&d0, &cert.exp, &cert.deriv)?;
+    ensure(
+        t.same(&cert.ty),
+        "program",
+        "the derivation concludes another type",
+    )?;
+    proof {
+        assert(checker.sc() =~= Seq::<nat>::empty());
+        lemma_op_empty(cert.exp@, 0);
+    }
+    Ok(())
+}
+
+#[verifier::external_body]
+fn host_ty_ok(t: &Typ) -> bool {
+    host_ty(t)
+}
+
+} // verus!
+
+impl Ctx {
+    fn ftv(&self) -> BTreeSet<Atom> {
+        let mut out = BTreeSet::new();
+        for (_, s) in &self.entries {
+            s.ftv(&mut out);
+        }
+        out
+    }
+
+    fn frv(&self) -> BTreeSet<Atom> {
+        let mut out = BTreeSet::new();
+        for (_, s) in &self.entries {
+            s.frv(&mut out);
+        }
+        out
+    }
+}
+
+/// `lit_pinned e V k`: unless the term is a function or a numeral, no quantified variable has
+/// the sort `Literal`.
+fn lit_pinned(e: &Exp, vt: &BTreeSet<Atom>, ks: &CSort) -> bool {
+    let_open(e) || vt.iter().all(|&a| sortfn(ks, a) != Sort::Literal)
+}
+
+fn labels_distinct(fs: &[Field]) -> bool {
+    fs.iter()
+        .enumerate()
+        .all(|(i, f)| !fs[..i].iter().any(|g| g.label == f.label))
+}
+
+/// `fn_group`: functions under distinct labels.
+fn fn_group(fs: &[Field]) -> bool {
+    labels_distinct(fs)
+        && fs
+            .iter()
+            .all(|f| !f.method && matches!(f.value, Exp::Abs(_)))
+}
+
+/// What a match's arms share: the group, its parameters and the result type.
+struct MatchAt<'a> {
+    w: &'a Group,
+    ts: &'a [Typ],
+    result: &'a Typ,
+}
+
+impl Checker {
+    /// Runs `body` with `x` bound at `s`, and as the innermost binder: the premise
+    /// `x notin dom G` and the opening of the body at `x`.
+    fn binder<R>(
+        &mut self,
+        rule: &'static str,
+        x: Atom,
+        s: Scheme,
+        body: impl FnOnce(&mut Self) -> Res<R>,
+    ) -> Res<R> {
+        ensure(self.ctx.push(x, s), rule, "the binder's atom is not fresh")?;
+        self.scope.push(x);
+        let out = body(self);
+        self.scope.pop();
+        self.ctx.pop();
+        out
+    }
+
+    /// The variables of `t` that are free in neither `pin` nor the context.
+    fn quantified(&self, t: &Typ, pin: Option<&Typ>) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
+        let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
+        ftv_typ(t, &mut vt);
+        frv_typ(t, &mut vr);
+        let (mut bound_t, mut bound_r) = (self.ctx.ftv(), self.ctx.frv());
+        if let Some(pin) = pin {
+            ftv_typ(pin, &mut bound_t);
+            frv_typ(pin, &mut bound_r);
+        }
+        (
+            vt.difference(&bound_t).copied().collect(),
+            vr.difference(&bound_r).copied().collect(),
+        )
     }
 
     /// `vfield_typing`: the fields, each at its derivation, and the row they build.
@@ -536,33 +1248,4 @@ impl Checker {
             _ => fail("V_Match", "the else and its derivation disagree"),
         }
     }
-}
-
-/// Verifies `cert`: the host names are at host types and distinct, the term is closed over them,
-/// and the derivation concludes the certificate's type in the context of the host names.
-pub fn check(cert: &Cert) -> Result<(), CertError> {
-    let mut checker = Checker {
-        ctx: Ctx::default(),
-        scope: Vec::new(),
-    };
-    for (x, t) in &cert.host {
-        ensure(host_ty(t), "host", "a host name is not at a host type")?;
-        ensure(
-            checker.ctx.push(*x, Scheme::mono(t.clone())),
-            "host",
-            "a host name repeats",
-        )?;
-    }
-    let names = |a: Atom| checker.ctx.index.contains_key(&a);
-    ensure(
-        cert.exp.closed_over(0, &names),
-        "program",
-        "the term is not closed over the host names",
-    )?;
-    let t = checker.infer(&Denv::default(), &cert.exp, &cert.deriv)?;
-    ensure(
-        t == cert.ty,
-        "program",
-        "the derivation concludes another type",
-    )
 }
