@@ -1,0 +1,446 @@
+//! Certificates for `vtyping`: the two of `proofs/GoatVTypingExample.v`, certificates for the
+//! constructs the checker lowers to (a trap, a host call, a tag group, a method literal), and
+//! forged ones that must fail.
+
+use goat_cert::env::Sort;
+use goat_cert::syntax::*;
+use goat_cert::{ArmDeriv, Cert, Deriv, check};
+use std::sync::Arc;
+
+const TA: Atom = 1;
+const XA: Atom = 2;
+const XI: Atom = 3;
+const L0: Label = 0;
+const L1: Label = 1;
+
+fn bx<T>(t: T) -> Box<T> {
+    Box::new(t)
+}
+
+fn field(label: Label, value: Exp) -> Field {
+    Field {
+        label,
+        value,
+        method: false,
+    }
+}
+
+fn var() -> Deriv {
+    Deriv::Var {
+        cs: vec![],
+        cr: vec![],
+    }
+}
+
+fn var_at((a, t): (Atom, Typ)) -> Deriv {
+    Deriv::Var {
+        cs: vec![(a, t)],
+        cr: vec![],
+    }
+}
+
+fn app(f: Deriv, a: Deriv) -> Deriv {
+    Deriv::App(bx(f), bx(a))
+}
+
+fn no_host(exp: Exp, ty: Typ, deriv: Deriv) -> Cert {
+    Cert {
+        host: vec![],
+        exp,
+        ty,
+        deriv,
+    }
+}
+
+fn row2(a: Typ, b: Typ) -> Row {
+    Row::ext(L0, a, Row::ext(L1, b, Row::Empty))
+}
+
+fn rejected(cert: &Cert, rule: &str) {
+    match check(cert) {
+        Ok(()) => panic!("a forged certificate verified"),
+        Err(e) => assert_eq!(e.rule, rule, "{e}"),
+    }
+}
+
+/// `let id = program(a) do a done in {l0: id(true), l1: id(())}`
+fn id_cert(at_true: (Atom, Typ), at_unit: (Atom, Typ)) -> Cert {
+    let id_ty = Typ::arrow(Typ::Var(TA), Typ::Var(TA));
+    let exp = Exp::Let(
+        bx(Exp::Abs(bx(Exp::Bvar(0)))),
+        bx(Exp::Rec(vec![
+            field(L0, Exp::App(bx(Exp::Bvar(0)), bx(Exp::True))),
+            field(L1, Exp::App(bx(Exp::Bvar(0)), bx(Exp::Unit))),
+        ])),
+    );
+    let deriv = Deriv::Let {
+        t1: id_ty,
+        tm: Typ::Unit,
+        ks: vec![],
+        rks: vec![],
+        x: XI,
+        value: bx(Deriv::Abs {
+            x: XA,
+            t1: Typ::Var(TA),
+            body: bx(var()),
+        }),
+        body: bx(Deriv::Record(vec![
+            app(var_at(at_true), Deriv::True),
+            app(var_at(at_unit), Deriv::Unit),
+        ])),
+    };
+    no_host(exp, Typ::record(row2(Typ::Bool, Typ::Unit)), deriv)
+}
+
+#[test]
+fn let_polymorphism() {
+    assert_eq!(check(&id_cert((TA, Typ::Bool), (TA, Typ::Unit))), Ok(()));
+}
+
+#[test]
+fn a_wrong_instantiation_is_rejected() {
+    rejected(&id_cert((TA, Typ::Unit), (TA, Typ::Unit)), "V_App");
+}
+
+#[test]
+fn an_instantiation_of_a_variable_the_scheme_does_not_quantify_is_rejected() {
+    rejected(&id_cert((99, Typ::Bool), (TA, Typ::Unit)), "V_Var");
+}
+
+#[test]
+fn a_wrong_conclusion_is_rejected() {
+    let mut cert = id_cert((TA, Typ::Bool), (TA, Typ::Unit));
+    cert.ty = Typ::record(row2(Typ::Unit, Typ::Bool));
+    rejected(&cert, "program");
+}
+
+#[test]
+fn a_monomorphic_let_cannot_be_used_at_two_types() {
+    let mut cert = id_cert((TA, Typ::Bool), (TA, Typ::Unit));
+    let Deriv::Let { body, .. } = cert.deriv else {
+        unreachable!()
+    };
+    cert.deriv = Deriv::LetMono {
+        x: XI,
+        value: bx(Deriv::Abs {
+            x: XA,
+            t1: Typ::Var(TA),
+            body: bx(var()),
+        }),
+        body,
+    };
+    rejected(&cert, "V_Var");
+}
+
+/// `{l1: true} with l0 := 1`, read at the row `[l1; l0]`.
+fn spread_cert() -> Cert {
+    let exp = Exp::Spread(
+        bx(Exp::Rec(vec![field(L1, Exp::True)])),
+        L0,
+        bx(Exp::Num(1)),
+    );
+    let ty = Typ::record(Row::ext(L1, Typ::Bool, Row::ext(L0, Typ::Int, Row::Empty)));
+    let deriv = Deriv::Conv {
+        to: ty.clone(),
+        inner: bx(Deriv::SpreadL(
+            bx(Deriv::Record(vec![Deriv::True])),
+            bx(Deriv::Num(Typ::Int)),
+        )),
+    };
+    no_host(exp, ty, deriv)
+}
+
+#[test]
+fn a_spread_converts_by_reordering_its_row() {
+    assert_eq!(check(&spread_cert()), Ok(()));
+}
+
+#[test]
+fn a_conversion_to_a_different_row_is_rejected() {
+    let mut cert = spread_cert();
+    let ty = Typ::record(Row::ext(L1, Typ::Unit, Row::ext(L0, Typ::Int, Row::Empty)));
+    cert.deriv = Deriv::Conv {
+        to: ty.clone(),
+        inner: match cert.deriv {
+            Deriv::Conv { inner, .. } => inner,
+            _ => unreachable!(),
+        },
+    };
+    cert.ty = ty;
+    rejected(&cert, "V_Conv");
+}
+
+/// `let f = program(p) do {...p, l0: 1} done in ()`, where `p`'s row variable lacks `l0` only if
+/// the generalization says so.
+fn lack_cert(lacks: Vec<Label>) -> Cert {
+    const R: Atom = 7;
+    let param = Typ::record(Row::Var(R));
+    let result = Typ::record(Row::ext(L0, Typ::Int, Row::Var(R)));
+    let exp = Exp::Let(
+        bx(Exp::Abs(bx(Exp::Spread(
+            bx(Exp::Bvar(0)),
+            L0,
+            bx(Exp::Num(1)),
+        )))),
+        bx(Exp::Unit),
+    );
+    let deriv = Deriv::Let {
+        t1: Typ::arrow(param.clone(), result),
+        tm: Typ::Unit,
+        ks: vec![],
+        rks: vec![(R, (Sort::Any, lacks))],
+        x: XI,
+        value: bx(Deriv::Abs {
+            x: XA,
+            t1: param,
+            body: bx(Deriv::SpreadL(bx(var()), bx(Deriv::Num(Typ::Int)))),
+        }),
+        body: bx(Deriv::Unit),
+    };
+    no_host(exp, Typ::Unit, deriv)
+}
+
+#[test]
+fn a_spread_adds_a_field_to_a_row_that_lacks_it() {
+    assert_eq!(check(&lack_cert(vec![L0])), Ok(()));
+}
+
+#[test]
+fn dropping_a_lack_is_rejected() {
+    rejected(&lack_cert(vec![]), "V_SpreadL");
+}
+
+/// `{}` read at a record with an absent `l0` entry: the entry is no field when its presence is
+/// `Bool` and the rest lacks `l0`, and a field when it is `Unit`.
+fn presence_cert(presence: Typ) -> Cert {
+    let ty = Typ::record(Row::maybe(L0, presence, Typ::Int, Row::Empty));
+    let deriv = Deriv::Conv {
+        to: ty.clone(),
+        inner: bx(Deriv::Record(vec![])),
+    };
+    no_host(Exp::Rec(vec![]), ty, deriv)
+}
+
+#[test]
+fn an_absent_entry_is_no_field() {
+    assert_eq!(check(&presence_cert(Typ::Bool)), Ok(()));
+}
+
+#[test]
+fn flipping_a_presence_is_rejected() {
+    rejected(&presence_cert(Typ::Unit), "V_Conv");
+}
+
+/// A trap at type `t`: `letrec f = program(x) do f(x) done in f()`.
+fn trap_cert(t: Typ) -> Cert {
+    let call = |depth| Exp::Proj(bx(Exp::Bvar(depth)), L0);
+    let exp = Exp::Letrec(
+        vec![field(
+            L0,
+            Exp::Abs(bx(Exp::App(bx(call(1)), bx(Exp::Bvar(0))))),
+        )],
+        bx(Exp::App(bx(call(0)), bx(Exp::Unit))),
+    );
+    let row = Row::ext(L0, Typ::arrow(Typ::Unit, t.clone()), Row::Empty);
+    let deriv = Deriv::Letrec {
+        row,
+        ks: vec![],
+        rks: vec![],
+        p: 1,
+        q: 2,
+        fields: vec![Deriv::Abs {
+            x: 3,
+            t1: Typ::Unit,
+            body: bx(app(Deriv::Proj(bx(var())), var())),
+        }],
+        body: bx(app(Deriv::Proj(bx(var())), Deriv::Unit)),
+    };
+    no_host(exp, t, deriv)
+}
+
+#[test]
+fn a_trap_has_every_type() {
+    assert_eq!(check(&trap_cert(Typ::Int)), Ok(()));
+    assert_eq!(check(&trap_cert(Typ::Var(5))), Ok(()));
+    assert_eq!(
+        check(&trap_cert(Typ::record(Row::ext(
+            L0,
+            Typ::Bool,
+            Row::Var(6)
+        )))),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_trap_at_the_wrong_type_is_rejected() {
+    let mut cert = trap_cert(Typ::Int);
+    cert.ty = Typ::Bool;
+    rejected(&cert, "program");
+}
+
+fn host_cert(host_ty: Typ) -> Cert {
+    Cert {
+        host: vec![(10, host_ty)],
+        exp: Exp::App(bx(Exp::Fvar(10)), bx(Exp::Str(b"hi".to_vec()))),
+        ty: Typ::Unit,
+        deriv: app(var(), Deriv::Str),
+    }
+}
+
+#[test]
+fn a_write_builtin_is_a_host_name() {
+    assert_eq!(
+        check(&host_cert(Typ::arrow(Typ::String, Typ::Unit))),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_host_name_must_be_at_a_host_type() {
+    let not_host = Typ::arrow(Typ::arrow(Typ::Int, Typ::Int), Typ::Unit);
+    rejected(&host_cert(not_host), "host");
+}
+
+#[test]
+fn a_name_outside_the_host_is_rejected() {
+    let mut cert = host_cert(Typ::arrow(Typ::String, Typ::Unit));
+    cert.exp = Exp::App(bx(Exp::Fvar(11)), bx(Exp::Str(vec![])));
+    rejected(&cert, "program");
+}
+
+fn option_int() -> Group {
+    Arc::new(Gdecl {
+        name: 0,
+        tags: vec![vec![], vec![1]],
+    })
+}
+
+/// `match Some(1) { None -> 0, Some(v) -> v.0 }`
+fn match_cert(arm_for_none: bool) -> Cert {
+    let w = option_int();
+    let payload = Exp::Rec(vec![field(0, Exp::Num(1))]);
+    let cases = vec![(0, Exp::Num(0)), (1, Exp::Proj(bx(Exp::Bvar(0)), 0))];
+    let cases = if arm_for_none {
+        cases
+    } else {
+        cases[1..].to_vec()
+    };
+    let exp = Exp::Match(
+        w.clone(),
+        bx(Exp::Con(w.clone(), 1, bx(payload))),
+        Arms {
+            cases,
+            default: None,
+        },
+    );
+    let mut arms = vec![ArmDeriv {
+        x: XA,
+        body: Deriv::Num(Typ::Int),
+    }];
+    arms.push(ArmDeriv {
+        x: XI,
+        body: Deriv::Proj(bx(var())),
+    });
+    if !arm_for_none {
+        arms.remove(0);
+    }
+    let deriv = Deriv::Match {
+        ts: vec![],
+        result: Typ::Int,
+        scrutinee: bx(Deriv::Con {
+            ts: vec![],
+            inner: bx(Deriv::Record(vec![Deriv::Num(Typ::Int)])),
+        }),
+        arms,
+        default: None,
+    };
+    no_host(exp, Typ::Int, deriv)
+}
+
+#[test]
+fn a_match_over_a_declared_group() {
+    assert_eq!(check(&match_cert(true)), Ok(()));
+}
+
+#[test]
+fn a_match_that_misses_a_tag_is_rejected() {
+    rejected(&match_cert(false), "V_Match");
+}
+
+/// `{m: program(self) do 1 done}`: a method of a literal takes the whole literal, which is a
+/// recursive type, so the field is folded and its receiver is read after one unrolling.
+fn obj_cert(fuel: u32) -> Cert {
+    let body = Typ::arrow(
+        Typ::record(Row::ext(L0, Typ::Bvar(0), Row::Empty)),
+        Typ::Int,
+    );
+    let mu = Typ::mu(body.clone());
+    let receiver = Typ::record(Row::ext(L0, mu.clone(), Row::Empty));
+    let exp = Exp::Rec(vec![Field {
+        label: L0,
+        value: Exp::Fold(bx(Exp::Abs(bx(Exp::Num(1))))),
+        method: true,
+    }]);
+    let deriv = Deriv::Obj {
+        rt: Row::Empty,
+        fuel: vec![fuel],
+        fields: vec![Deriv::Fold {
+            body,
+            inner: bx(Deriv::Abs {
+                x: XA,
+                t1: receiver,
+                body: bx(Deriv::Num(Typ::Int)),
+            }),
+        }],
+    };
+    no_host(exp, Typ::record(Row::ext(L0, mu, Row::Empty)), deriv)
+}
+
+#[test]
+fn a_method_literal_shares_one_receiver() {
+    assert_eq!(check(&obj_cert(1)), Ok(()));
+}
+
+#[test]
+fn a_method_without_the_fuel_to_unroll_is_rejected() {
+    rejected(&obj_cert(0), "V_Obj");
+}
+
+#[test]
+fn an_unguarded_recursive_type_does_not_fold() {
+    let body = Typ::Bvar(0);
+    let cert = no_host(
+        Exp::Fold(bx(Exp::Unit)),
+        Typ::mu(body.clone()),
+        Deriv::Fold {
+            body,
+            inner: bx(Deriv::Unit),
+        },
+    );
+    rejected(&cert, "V_Fold");
+}
+
+#[test]
+fn a_derivation_that_does_not_fit_its_term_is_rejected() {
+    rejected(&no_host(Exp::True, Typ::Bool, Deriv::False), "vtyping");
+}
+
+#[test]
+fn a_fold_unfolds_back() {
+    let body = Typ::record(Row::ext(L0, Typ::Unit, Row::Empty));
+    let rec = Exp::Rec(vec![field(L0, Exp::Unit)]);
+    let folded = Deriv::Fold {
+        body: body.clone(),
+        inner: bx(Deriv::Record(vec![Deriv::Unit])),
+    };
+    let cert = no_host(
+        Exp::Unfold(bx(Exp::Fold(bx(rec)))),
+        body.clone(),
+        Deriv::Unfold {
+            body,
+            inner: bx(folded),
+        },
+    );
+    assert_eq!(check(&cert), Ok(()));
+}
