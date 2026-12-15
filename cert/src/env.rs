@@ -336,20 +336,24 @@ fn canon_row(r: &Row) -> Row {
     })
 }
 
-/// `teqD D T T'`: `teq` of the two normal forms. It decides soundly and not completely: the
-/// normal forms are compared as canonical terms, which accepts every pair `teq` relates by
-/// reordering rows, presence rewrites and congruence.
-pub fn teq_d(d: &Denv, t: &Typ, t2: &Typ) -> bool {
-    t == t2 || canon_typ(&nf_typ(d, t)) == canon_typ(&nf_typ(d, t2))
+/// `teq`, decided soundly and not completely: equal canonical forms, which accepts every pair
+/// `teq` relates by reordering rows, presence rewrites and congruence.
+pub fn teq(t: &Typ, t2: &Typ) -> bool {
+    t == t2 || canon_typ(t) == canon_typ(t2)
 }
 
-/// `unroll_eq n T (Arrow (Record Rs) Rr)` for some `Rr`: `T` is a function from the receiver
-/// after at most `n` unrollings of a leading `mu`. The argument is compared up to `teqD`.
-pub fn meth_receiver(d: &Denv, fuel: u32, t: &Typ, rs: &Row) -> bool {
+/// `teqD D T T'`: `teq` of the two normal forms.
+pub fn teq_d(d: &Denv, t: &Typ, t2: &Typ) -> bool {
+    teq(&nf_typ(d, t), &nf_typ(d, t2))
+}
+
+/// `exists Rr, unroll_eq n T (Arrow (Record Rs) Rr)`: `T` is a function from the receiver after at
+/// most `n` unrollings of a leading `mu`. `unroll_eq` relates its argument by `teq`, not `teqD`.
+pub fn meth_receiver(fuel: u32, t: &Typ, rs: &Row) -> bool {
     let mut cur = t.clone();
     for _ in 0..=fuel {
         match &cur {
-            Typ::Arrow(a, _) => return teq_d(d, a, &Typ::record(rs.clone())),
+            Typ::Arrow(a, _) => return teq(a, &Typ::record(rs.clone())),
             Typ::Mu(b) => cur = open_typ(0, &cur, b),
             _ => return false,
         }

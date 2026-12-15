@@ -407,6 +407,58 @@ fn a_method_without_the_fuel_to_unroll_is_rejected() {
     rejected(&obj_cert(0), "V_Obj");
 }
 
+/// `let o = {m: program(self) do 1 done} in ()`, the receiver read as `{l1 ^ Bool: Int; m: o; r}`
+/// where the generalized row variable `r` lacks `l1` in the kinding environment. `teq` alone does
+/// not drop that absent entry, so the receiver is not the shared row `{m: o; r}`.
+fn receiver_under_lacks_cert() -> Cert {
+    let r = Row::Var(7);
+    let receiver_in = |inner: Typ| {
+        Typ::record(Row::maybe(
+            L1,
+            Typ::Bool,
+            Typ::Int,
+            Row::ext(L0, inner, r.clone()),
+        ))
+    };
+    let body = Typ::arrow(receiver_in(Typ::Bvar(0)), Typ::Int);
+    let mu = Typ::mu(body.clone());
+    let exp = Exp::Let(
+        bx(Exp::Rec(vec![Field {
+            label: L0,
+            value: Exp::Fold(bx(Exp::Abs(bx(Exp::Num(1))))),
+            method: true,
+        }])),
+        bx(Exp::Unit),
+    );
+    let obj = Deriv::Obj {
+        rt: Row::Var(7),
+        fuel: vec![1],
+        fields: vec![Deriv::Fold {
+            body,
+            inner: bx(Deriv::Abs {
+                x: XA,
+                t1: receiver_in(mu.clone()),
+                body: bx(Deriv::Num(Typ::Int)),
+            }),
+        }],
+    };
+    let deriv = Deriv::Let {
+        t1: Typ::record(Row::ext(L0, mu, Row::Empty)),
+        tm: Typ::Unit,
+        ks: vec![],
+        rks: vec![(7, (Sort::Any, vec![L1]))],
+        x: XI,
+        value: bx(obj),
+        body: bx(Deriv::Unit),
+    };
+    no_host(exp, Typ::Unit, deriv)
+}
+
+#[test]
+fn a_method_receiver_is_compared_by_teq_not_by_the_kinding_environment() {
+    rejected(&receiver_under_lacks_cert(), "V_Obj");
+}
+
 #[test]
 fn an_unguarded_recursive_type_does_not_fold() {
     let body = Typ::Bvar(0);

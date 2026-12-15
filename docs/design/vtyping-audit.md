@@ -1,0 +1,112 @@
+# `vtyping` in Verus: the audit table
+
+`cert/src/spec.rs` transcribes `vtyping`, `vfield_typing` and `varms` of `proofs/GoatVTyping.v`
+(ADR 0045, decision 2) into a Verus specification. Verus verifies the crate with
+`proofs/verus/run.sh cert`; a normal `cargo build` does not compile the module (it sits behind
+`cfg(verus_keep_ghost)`).
+
+## How to read the transcription
+
+- **One variant per constructor, under the Coq name.** `Deriv` is `vtyping` (26 constructors),
+  `FDeriv` is `vfield_typing` (3), `ADeriv` is `varms` (3). The audit has 32 rows.
+- **The judgement is passed down.** `valid(dv, D, G, e, T)` says that `dv` derives
+  `vtyping D G e T`. A variant carries only the constructor variables its conclusion does not
+  fix; the rest are read off `e` and `T` by pattern. This is what Coq's
+  `forall D G e T ... ->` quantification says, with the unification Coq does implicitly made
+  explicit. The tables list the premises in the order Coq writes them; `valid` states them as one
+  conjunction.
+- **Opening a binder.** Coq opens a body at an atom with `open_exp_wrt_exp e (e_fvar_f x)`; `valid`
+  uses `open_exp(e, 0, x)`, and the freshness premise `x notin dom G union fv_exp e` is
+  `fresh(x, G, fv_exp(e))`.
+- **Types.** `STyp`, `SRow`, `SExp`, `SFields`, `SArms` mirror `Typ`, `Row`, `Exp`, `Field` list and
+  `Arms` of `cert/src/syntax.rs` constructor for constructor (the Coq lists `fields` and `arms` are
+  cons-lists, as in `goat_ln.ott`). Atoms, labels and indices are `nat`, a `Num` is an `int`.
+  `Denv` is a pair of total `IMap`s (Coq's `denv`). `SScheme` keeps `sk` and `rk` as the lists
+  `csort` and `crkind` that `sortfn_of` and `rkfn_of` read, as `Scheme` does in `env.rs`.
+- **For the executable checker (S4).** Each exec type has a spec twin of the same shape:
+  `Typ`/`STyp`, `Row`/`SRow`, `Exp`/`SExp`, `Group`/`SGdecl`, `Scheme`/`SScheme`, `Denv`/`Denv`,
+  `Sort`/`Sort`, `Bop`/`Bop`, `cert::Deriv`/`Deriv`. The exec `Deriv` is term-shaped and omits the
+  types a rule reads off its premises; the spec `Deriv` is the same tree with the conclusion
+  passed down. The view functions from exec to spec belong to the proof that `check` implements
+  `valid`.
+
+## Constructors
+
+| Coq constructor | Coq premises | Verus variant (fields) | Verus premises | Notes |
+| --- | --- | --- | --- | --- |
+| `V_Var` | `uniq G`; `binds x s G`; `vinst D s cs cr` | `V_Var { s, cs, cr }` | `e = Fvar x`; `uniq(G)`; `binds(x, s, G)`; `vinst(D, s, cs, cr)`; `T = ap_typ(cs, cr, s.body)` | `x` is read off `e`. |
+| `V_Num` | `uniq G`; `sat D k_Literal T` | `V_Num` | `e = Num _`; `uniq(G)`; `sat(D, Literal, T)` | |
+| `V_Dec` | `uniq G` | `V_Dec` | `e = Dec _`; `uniq(G)`; `T = Float` | |
+| `V_True` | `uniq G` | `V_True` | `e = True`; `uniq(G)`; `T = Bool` | |
+| `V_False` | `uniq G` | `V_False` | `e = False`; `uniq(G)`; `T = Bool` | |
+| `V_Abs` | `x notin dom G union fv_exp e`; body at `(x ~ sch_mono T1) ++ G` | `V_Abs { x, p1 }` | `e = Abs b`, `T = Arrow(T1, T2)`; `fresh(x, G, fv b)`; `valid(p1, D, (x ~ mono T1) ++ G, open(b, 0, x), T2)` | `T1`, `T2` read off `T`. |
+| `V_App` | `e1 : Arrow T1 T2`; `e2 : T1` | `V_App { t1, p1, p2 }` | `e = App(e1, e2)`; `valid(p1, .., e1, Arrow(t1, T))`; `valid(p2, .., e2, t1)` | `T1` is a field; `T2` is `T`. |
+| `V_Let` | `is_gen_value e1`; `Vt [=] diff (ftv T1) (ftv_ctx (pin_ctx Tm G))`; `Vr [=]` the same for row variables; `lit_pinned e1 Vt (sortfn_of ks)`; `e1 : T1` in `gen_env D Vt Vr ks rks`; `x notin dom G union fv_exp e2`; body at `(x ~ gen (pin_ctx Tm G) T1 (sortfn_of ks) (rkfn_of rks)) ++ G` | `V_Let { t1, tm, vt, vr, ks, rks, x, p1, p2 }` | the same, in the same order, with `gen_env`, `pin_ctx` and `gen_sch` | `[=]` is `==` on `Set` (extensional in vstd). `pin_ctx` binds the atom 0: `ftv_ctx` never reads names. |
+| `V_LetMono` | `e1 : T1`; `x notin dom G union fv_exp e2`; body at `(x ~ sch_mono T1) ++ G` | `V_LetMono { t1, x, p1, p2 }` | the same | |
+| `V_Letrec` | `fn_group fs`; `Vt [=] diff (ftv (Record R)) (ftv_ctx G)`; `Vr [=]` likewise; `p notin dom G union fv_fields fs`; `vfield_typing` of the fields opened at `p`, in `gen_env D Vt Vr ks rks` and `(p ~ sch_mono (Record R)) ++ G`; `q notin dom G union fv_exp e2`; body at `(q ~ gen G (Record R) ..) ++ G` | `V_Letrec { r, vt, vr, ks, rks, p, q, pf, p2 }` | the same | `r` is Coq's `R`. |
+| `V_Record` | `vfield_typing D G fs R`; `no_meth fs = true`; `NoDup (fs_labels fs)` | `V_Record { pf }` | `e = Rec fs`, `T = Record R`; the same three | `NoDup` is `Seq::no_duplicates`. |
+| `V_Obj` | `vfield_typing D G fs R`; `meths_shared (row_tail_with R Rt) fs R`; `NoDup (fs_labels fs)` | `V_Obj { rt, pf }` | the same | `meths_shared` reads a decision procedure for `unroll_eq`; see "Side conditions". |
+| `V_Proj` | `e : Record (row_Ext l T R)` | `V_Proj { r, p1 }` | `e = Proj(e1, l)`; `valid(p1, .., e1, Record(Ext(l, T, r)))` | `R` is the field `r`. |
+| `V_Conv` | `e : T`; `teqD D T T'` | `V_Conv { t0, p1 }` | `valid(p1, .., e, t0)`; `teq_d(D, t0, T)` | `T` is `t0`, `T'` is the conclusion. `teq_d` is a decision procedure; see "Side conditions". |
+| `V_Unit` | `uniq G` | `V_Unit` | `e = Unit`; `uniq(G)`; `T = Unit` | |
+| `V_Str` | `uniq G` | `V_Str` | `e = Str _`; `uniq(G)`; `T = String` | |
+| `V_If` | `e1 : Bool`; `e2 : T`; `e3 : T` | `V_If { p1, p2, p3 }` | the same | |
+| `V_ToFloat` | `e : A`; `sat D k_Literal A` | `V_ToFloat { a, p1 }` | `e = ToFloat e1`; `valid(p1, .., e1, a)`; `sat(D, Literal, a)`; `T = Float` | |
+| `V_Bin` | `e1 : A`; `e2 : B`; `bin_sig D o A B R` | `V_Bin { a, b, p1, p2 }` | the same, `R` is `T` | `bin_sig` is the disjunction of the four `sig_*` constructors. |
+| `V_Spread` | `e1 : Record (row_Maybe l P T R)`; `e2 : T` | `V_Spread { pp, p1, p2 }` | `e = Spread(e1, l, e2)`, `T = Record(Ext(l, T', R))`; `valid(p1, .., e1, Record(Maybe(l, pp, T', R)))`; `valid(p2, .., e2, T')` | `P` is the field `pp`. |
+| `V_SpreadL` | `e1 : Record R`; `rlacksD D l R = true`; `e2 : T` | `V_SpreadL { p1, p2 }` | `e = Spread(e1, l, e2)`, `T = Record(Ext(l, T', R))`; the same three | |
+| `V_Restrict` | `e : Record R0`; `rm l R0 T R` | `V_Restrict { r0, t, p1 }` | `e = Restrict(e1, l)`, `T = Record R`; `valid(p1, .., e1, Record r0)`; `rm(l, r0, t, R)` | `rm` is `rmf l R0 = Some (T, R)`. |
+| `V_Fold` | `lct 0 (typ_Mu B)`; `guarded B`; `e : open_typ 0 (typ_Mu B) B` | `V_Fold { p1 }` | `e = Fold e1`, `T = Mu B`; the same three | `B` read off `T`. |
+| `V_Unfold` | `lct 0 (typ_Mu B)`; `guarded B`; `e : typ_Mu B` | `V_Unfold { b, p1 }` | `e = Unfold e1`; the same three; `T = open_typ 0 (Mu b) b` | `B` is the field `b`: the conclusion does not determine it. |
+| `V_Con` | `tg < length (gtags w)`; `e : tag_payload w Ts tg` | `V_Con { ts, p1 }` | `e = Con(w, tg, e1)`; the same; `T = Grp(w, spine ts)` | |
+| `V_Match` | `e : typ_Grp w (spine Ts)`; `arms_wf w ars`; `varms D G w Ts T ars` | `V_Match { ts, p1, pa }` | `e = Match(w, e1, ars)`; the same | |
+| `VF_nil` | `uniq G` | `VF_nil` | `uniq(G)`; `fs = Nil`; `R = Empty` | |
+| `VF_cons` | `e : T`; `vfield_typing D G fs R` | `VF_cons { p1, p2 }` | `fs = Cons(l, e, fs')`, `R = Ext(l, T, R')`; both premises | |
+| `VF_meth` | `e : T`; `vfield_typing D G fs R` | `VF_meth { p1, p2 }` | `fs = Meth(l, e, fs')`, `R = Ext(l, T, R')`; both premises | |
+| `VA_nil` | none | `VA_nil` | `ars = Nil` | |
+| `VA_else` | `e : T` | `VA_else { p1 }` | `ars = Else e`; `valid(p1, D, G, e, T)` | |
+| `VA_cons` | `x notin dom G union fv_exp e`; body at `(x ~ sch_mono (tag_payload w Ts tg)) ++ G`; `varms` of the rest | `VA_cons { x, p1, p2 }` | `ars = Cons(tg, e, ars')`; the same | An arm binds its payload as index 0 of its body; the else binds nothing (`open_arms`). |
+
+## Side conditions
+
+| Coq | Verus | Notes |
+| --- | --- | --- |
+| `sat`, `rsat`, `spine_sat` | `sat`, `rsat`, `spine_sat` | Same cases, same order. |
+| `finer` (inductive) | `finer` | The six constructors as one disjunction. |
+| `rlacksD`, `rkok` | `rlacks_d`, `rkok` | |
+| `nfT`, `nfR` | `nf_typ`, `nf_row` | |
+| `teq` (inductive, with `trans` and `sym`) | `teq` | **Decision procedure, not the relation.** Equal canonical forms: rows sorted by label (stable), a present `Maybe` written as the field, congruence under every type constructor. It accepts only pairs `teq` relates (`req_swap`, `req_swap_em`, `req_swap_mm`, `req_pre`, congruence) and not all of them (it ignores `req_absf`). That the canonical form is sound is a lemma not yet written in Rocq; see the finding below. |
+| `teqD D T T'` | `teq_d` | `teq` of the two `nf`s, as in Coq. |
+| `unroll_eq`, `unroll_row`, `meths_shared` | `unroll_receiver`, `meths_shared` | `exists n, unroll_receiver n T Rs` is `T` after at most `n` unrollings of a leading `mu`, a function from the receiver up to `teq`. It implies `exists n Rr, unroll_eq n T (Arrow (Record Rs) Rr)` (`UE_unfold`, `UE_trans`, `UE_arrow`, `UE_teq`) and is not equivalent: `unroll_eq` can unroll inside the argument and the result. |
+| `bin_sig` (inductive) | `bin_sig` | `sig_ring`, `sig_whole`, `sig_quot`, `sig_cmp` as one disjunction; `kind o` as `kind_ring`, `kind_whole`, `kind_cmp`. |
+| `rm` / `rmf` | `rm` / `rmf` | |
+| `row_tail_with` | `row_tail_with` | |
+| `tag_payload`, `payload_ty`, `slots_row`, `slot_ty`, `spine` | the same | `nth (c - 6) Ts typ_Unit` is `ts[c - 6]` when in range, else `Unit`. |
+| `arms_wf` | `arms_wf` | `arms_idx`, `arms_default <> None` as `arms_has_else`. |
+| `is_gen_value`, `let_open`, `lit_pinned` | the same | |
+| `fn_group`, `no_meth`, `fs_labels` | the same | `fn_group` is a recursion; `fg_cons` has no method case. |
+| `vinst` | `vinst` | `Forall` as `forall i`. |
+| `gen_env`, `ext`, `extr`, `sortfn_of`, `rkfn_of` | `gen_env`, `sortfn_of`, `rkfn_of` | `gen_env` builds the two total maps in one step; `rk_lacks` reads a `Seq` where Coq's is `existsb`. |
+| `gen`, `pin_ctx`, `ftv_ctx`, `frv_ctx`, `dom`, `uniq`, `binds` | `gen_sch`, `pin_ctx`, `ftv_ctx`, `frv_ctx`, `dom`, `uniq`, `binds` | `ftv_ctx`, `frv_ctx`, `dom` are the same recursions over the list. |
+| `ap_typ (tsub_of cs) (rsub_of cr)` | `ap_typ cs cr` | The lookups are inlined at `Var` and at the row variable. |
+| `open_typ`, `lct`, `gd`, `guarded` | the same | |
+| `open_exp_wrt_exp`, `fv_exp` | `open_exp`, `fv_exp` | Only the opening at a free atom is needed. |
+
+## Sanity proofs
+
+`example_unit` and `example_identity_applied` in `spec.rs` prove that `valid` accepts a derivation of
+`()` and of `(program(x) do x done)(())`, and refuses a derivation that does not fit its term.
+
+## Findings
+
+1. **The executable checker accepted a method receiver that `vtyping` does not.** `meth_receiver`
+   compared the receiver up to `teqD`, with the kinding environment, where `unroll_eq` compares it
+   up to `teq` (`UE_teq`). A receiver carrying an absent entry `l ^ Bool: T` over a row variable
+   that `D` says lacks `l` equalled the shared row for the checker and does not for Rocq (`req_abs`
+   asks the syntactic `l # R`, which a row variable never meets). The checker now compares up to
+   `teq`; `a_method_receiver_is_compared_by_teq_not_by_the_kinding_environment` in
+   `cert/tests/vtyping.rs` fails without the change. No premise of a Rocq file changed.
+2. **`teq` and `unroll_eq` are relations in Rocq and decision procedures in Verus.** The audit
+   rows above say which direction holds. Closing the gap needs two Rocq lemmas: a pair with equal
+   canonical forms is `teq`, and `unroll_receiver` implies `unroll_eq`. Until they exist, the chain
+   from `check` to `typing` has that one unproved link on each side condition.

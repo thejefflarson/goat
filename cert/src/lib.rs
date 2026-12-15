@@ -7,6 +7,8 @@
 pub mod cert;
 pub mod check;
 pub mod env;
+#[cfg(verus_keep_ghost)]
+pub mod spec;
 pub mod syntax;
 
 pub use cert::{ArmDeriv, Cert, CertError, Deriv};

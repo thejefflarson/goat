@@ -339,7 +339,7 @@ impl Checker {
                     if f.method {
                         let n = fuel.next().copied().unwrap_or(0);
                         ensure(
-                            meth_receiver(d, n, t, &shared),
+                            meth_receiver(n, t, &shared),
                             "V_Obj",
                             "a method does not take the shared receiver",
                         )?;

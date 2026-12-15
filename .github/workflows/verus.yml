@@ -1,12 +1,13 @@
 name: Verus
 
-# Verifies the inline Verus proofs in unify/src/lib.rs with the pinned release
-# in proofs/verus/PINS (ADR 0044, 2026-12-01 amendment, D6 and D7).
+# Verifies the inline Verus proofs in unify/src/lib.rs and the Verus specification in
+# cert/src/spec.rs with the pinned release in proofs/verus/PINS (ADR 0044, 2026-12-01 amendment,
+# D6 and D7; ADR 0045).
 #
 # Trigger: every PR and push to main, so the `verus` check always reports and
 # can be required in branch protection. The job diffs the changed files itself
 # and skips the verification, still succeeding, when nothing it depends on
-# changed (unify/, proofs/verus/, Cargo.lock, this workflow). Manual dispatch
+# changed (unify/, cert/, proofs/verus/, Cargo.lock, this workflow). Manual dispatch
 # verifies regardless. There is no schedule on purpose.
 
 on:
@@ -40,7 +41,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          relevant='^(unify/|proofs/verus/|Cargo\.lock$|\.github/workflows/verus\.yml$)'
+          relevant='^(unify/|cert/|proofs/verus/|Cargo\.lock$|\.github/workflows/verus\.yml$)'
           if [ "$EVENT" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "verify=true" >> "$GITHUB_OUTPUT"
           elif git diff --name-only "$BASE...$HEAD" | grep -Eq "$relevant"; then
@@ -94,14 +95,16 @@ jobs:
       # The pod has a 6Gi limit and the kernel kills the whole pod when it is
       # exceeded, so the peak resident size over verus and its children (Z3) is
       # printed. The image has no /usr/bin/time.
-      - name: Verify unify/src/lib.rs
+      - name: Verify unify and cert
         if: steps.changes.outputs.verify == 'true'
         run: |
           python3 - <<'PY'
           import resource, subprocess, sys, time
-          t = time.time()
-          rc = subprocess.call(["proofs/verus/run.sh", "--time"])
-          peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-          print(f"verus: elapsed {time.time() - t:.1f} s, peak resident {peak / 1024:.0f} MiB (largest process)")
+          rc = 0
+          for crate in ("unify", "cert"):
+              t = time.time()
+              rc = subprocess.call(["proofs/verus/run.sh", crate, "--time"]) or rc
+              peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+              print(f"verus {crate}: elapsed {time.time() - t:.1f} s, peak resident so far {peak / 1024:.0f} MiB (largest process)")
           sys.exit(rc)
           PY
