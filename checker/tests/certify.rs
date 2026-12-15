@@ -52,6 +52,30 @@ fn a_tag_with_a_payload_of_a_compound_type_is_a_group_parameter() {
 }
 
 #[test]
+fn host_tags_certify() {
+    for source in [
+        "Circle",
+        "Circle(5)",
+        "x = Circle\nmatch Tick(1) do Tick(r) then r done",
+        "match Tick(1) do Tick(r) then r PointerUp(p) then p.x else 0 done",
+        "Line({x1: 0, y1: 0, x2: 1, y2: 1})",
+        "Line(1, 2, 3, 4, \"red\")",
+        "[Line({x1: 0, y1: 0, x2: 1, y2: 1, color: \"red\"})]",
+        "draw = program(model) do [Line({x1: 0, y1: 0, x2: model.x, y2: 0, color: \"red\"})] done",
+    ] {
+        if let Err(failure) = certified(source) {
+            panic!("{source:?} does not certify: {failure}");
+        }
+    }
+}
+
+#[test]
+fn an_open_variant_used_at_two_tag_sets_does_not_certify() {
+    let source = "s = Tick(5)\nnarrow = program(v) do match v do Tick(r) then r done done\nwide = program(v) do match v do Tick(r) then r PointerUp(p) then p.x done done\nnarrow(s) + wide(s)";
+    assert!(matches!(certified(source), Err(Failure::Verify(_))));
+}
+
+#[test]
 fn the_examples_certify_by_count() {
     let mut dir: Vec<_> =
         std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples"))
@@ -78,4 +102,4 @@ fn the_examples_certify_by_count() {
 }
 
 /// accepted, certified, no rule or recursive type, and any other failure.
-const PINNED_EXAMPLES: (usize, usize, usize, usize) = (36, 26, 10, 0);
+const PINNED_EXAMPLES: (usize, usize, usize, usize) = (36, 29, 7, 0);
