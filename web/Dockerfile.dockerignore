@@ -4,6 +4,7 @@
 !parser
 !checker
 !unify
+!cert
 !mir
 !wasm
 !llvm
