@@ -142,3 +142,23 @@ all.
 A program is certified together with the prelude definitions it reaches (the checker prunes the
 rest). So the builtins, `trap` and `foreign` nodes above need a rule or a host environment before
 a program that reaches them verifies, whether or not its own source names them.
+
+## 4. Result of the exporter (S2)
+
+`checker/src/export.rs` builds a certificate from `Checked` and `goat_cert::check` verifies it.
+`core_corpus --certify` runs every accepted source of section 3 through both (the shipped
+`check`, full prelude). Units: distinct accepted programs.
+
+| outcome | programs |
+|---|---:|
+| accepted | 32,424 |
+| certified | 23,733 |
+| no rule: a tag payload with no slot (the prelude's `Value` group behind `print` and `describe`) | 8,639 |
+| recursive type (a recursive type the group form cannot absorb, or a method's receiver) | 36 |
+| no rule: operands of an operator with no signature | 7 |
+| no rule: a `match` arm the reader cannot write | 6 |
+| no rule: host tag, large numeral, unplaced block group | 3 |
+| the verifier rejected the certificate | 0 |
+
+A group's own recursion is written by the group type, so a list is not a `mu` and list programs
+certify.

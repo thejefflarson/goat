@@ -3,6 +3,7 @@
 
 pub mod captures;
 pub mod error;
+pub mod export;
 pub mod flow;
 pub mod hir;
 pub mod infer;
@@ -82,7 +83,9 @@ pub fn check_with_vocab(
     vocab: &Vocab,
     source: &str,
 ) -> Result<Checked, Vec<GoatError>> {
-    check_pruning(prelude, vocab, source, true)
+    let checked = check_pruning(prelude, vocab, source, true)?;
+    export::shadow(&checked);
+    Ok(checked)
 }
 
 /// [`check_with_vocab`], inferring the whole prelude unless `prune`. A

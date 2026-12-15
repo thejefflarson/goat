@@ -6,6 +6,7 @@ edition = "2024"
 
 
 [dependencies]
+goat_cert = { version = "0.1.0", path = "../cert" }
 goat_parser = { path = "../parser" }
 goat_unify = { version = "0.1.0", path = "../unify" }
 

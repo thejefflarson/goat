@@ -153,6 +153,13 @@ pub struct Typed {
     /// The type variables, left free in a generalized function, that can only
     /// be `Int` or `Float`. Where nothing instantiates one, it reads as `Int`.
     pub number_vars: HashSet<TypeVar>,
+    /// The constraints of every type variable that has any, and of every row variable, as the
+    /// store held them when inference ended; a certificate states the sort of each variable
+    /// it generalizes.
+    pub var_kinds: HashMap<TypeVar, Kinds>,
+    pub row_var_kinds: HashMap<TypeVar, Kinds>,
+    /// The labels each row variable must never gain.
+    pub row_lacks: HashMap<TypeVar, BTreeSet<String>>,
     /// Diagnostics that do not stop compilation.
     pub warnings: Vec<GoatError>,
     /// The named groups, which call their types by name in [`Typed::show`].
@@ -382,6 +389,14 @@ fn infer_with_variable_markers(
         .filter(|(_, kinds)| kinds.is_scalar())
         .map(|(var, _)| var)
         .collect();
+    let var_kinds = inf.u.kinds.iter().map(|(v, k)| (v, *k)).collect();
+    let row_var_kinds = inf.u.row_kinds.iter().map(|(v, k)| (v, *k)).collect();
+    let row_lacks = inf
+        .u
+        .lacks
+        .iter()
+        .map(|(v, labels)| (v, labels.clone()))
+        .collect();
     let cycle_cuts = inf
         .u
         .forced_absent
@@ -394,6 +409,9 @@ fn infer_with_variable_markers(
         schemes,
         binder_types,
         number_vars,
+        var_kinds,
+        row_var_kinds,
+        row_lacks,
         warnings,
         groups: Vec::new(),
         cycle_cuts,
