@@ -8,6 +8,8 @@ Require Import Goat.Goat_ott.
 Require Import Goat.GoatProofs.
 Require Import Goat.GoatDefs.
 Require Import Goat.GoatMeta.
+Require Import Goat.GoatMu.
+Require Import Goat.GoatSubst.
 From Stdlib Require Import Lia.
 Require Export Goat.GoatLit.
 Require Import Goat.GoatNum.
@@ -844,6 +846,43 @@ Definition diverge : exp :=
 
 Lemma lc_diverge : lc diverge.
 Proof. unfold lc, diverge. simpl. repeat split; lia. Qed.
+
+(* [diverge] has every type, in every context and kinding environment: the
+   group's one function takes a [Unit] and returns the result type, and the
+   body calls it. *)
+Lemma typing_diverge : forall D G T, uniq G -> typing D G diverge T.
+Proof.
+  intros D G T HG. unfold diverge.
+  set (R := row_Ext 0 (typ_Arrow typ_Unit T) row_Empty).
+  apply T_Letrec with (L := dom G) (R := R) (k := fun _ => k_Any) (rk := rk_triv).
+  - repeat constructor. intros H. simpl in H. contradiction.
+  - intros p Hp.
+    unfold open_fields_wrt_exp. cbn [open_fields_wrt_exp_rec open_exp_wrt_exp_rec].
+    eapply FT_cons; [ | apply FT_nil; solve_uniq ].
+    apply T_Abs with (L := dom G `union` {{p}}). intros x Hx.
+    cbn [open_exp_wrt_exp open_exp_wrt_exp_rec].
+    eapply T_App.
+    + eapply T_Proj.
+      apply T_Var with (s := sch_mono (typ_Record R));
+        [ solve_uniq | apply binds_cons_3; apply binds_cons_2; reflexivity
+        | apply inst_mono_self ].
+    + apply T_Var with (s := sch_mono typ_Unit);
+        [ solve_uniq | apply binds_cons_2; reflexivity | apply inst_mono_self ].
+  - intros p Hp.
+    cbn [open_exp_wrt_exp open_exp_wrt_exp_rec].
+    eapply T_App.
+    + eapply T_Proj.
+      apply T_Var with (s := gen G (typ_Record R) (fun _ => k_Any) rk_triv);
+        [ solve_uniq | apply binds_cons_2; reflexivity | ].
+      exists idt, idr. split; [ | split; [ | split; [ | split; [ | split ] ] ] ].
+      * intros a Ha. reflexivity.
+      * intros r Hr. reflexivity.
+      * symmetry. apply ap_typ_pointwise_id; reflexivity.
+      * intros a Ha. apply sat_any.
+      * intros r Hr. split; [ apply finer_any | intros l Hl; discriminate Hl ].
+      * apply lc_sub_id.
+    + apply T_Unit. solve_uniq.
+Qed.
 
 Definition lr_fv (rows : list lrow) : atoms :=
   fold_right (fun r acc => fv_exp (lr_body r) `union` acc) empty rows.

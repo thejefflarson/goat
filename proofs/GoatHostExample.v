@@ -13,6 +13,7 @@ Require Import Goat.GoatDefs.
 Require Import Goat.GoatSubst.
 Require Import Goat.GoatMeta.
 Require Import Goat.GoatSound.
+Require Import Goat.GoatDen.
 
 (* `forward = foreign "turtle" "forward" (Number) -> Unit` *)
 Definition forward_ctx (x : atom) : ctx :=
@@ -176,4 +177,49 @@ Example load_call_never_stuck : forall x q e',
 Proof.
   intros x q e' Hms.
   eapply soundness_host; [ apply load_host_ctx | apply load_call_typed | exact Hms ].
+Qed.
+
+(* The write builtins are host names.  The checker types `write_text` at
+   `(String) -> Unit`, `write_number` at `(Float) -> Unit`, `write_whole` at
+   `(Int) -> Unit` and `end_line` at `(Unit) -> Unit`; each is a boundary
+   arrow, so a context entry of that type is a `foreign` declaration and the
+   host's answer is `()` or a trap. *)
+Definition builtin_ctx (a b c d : atom) : ctx :=
+  [(a, sch_mono (typ_Arrow typ_String typ_Unit));
+   (b, sch_mono (typ_Arrow typ_Float typ_Unit));
+   (c, sch_mono (typ_Arrow typ_Int typ_Unit));
+   (d, sch_mono (typ_Arrow typ_Unit typ_Unit))].
+
+Lemma builtin_host_ctx : forall a b c d, host_ctx (builtin_ctx a b c d).
+Proof.
+  intros a b c d y s Hb. cbn in Hb.
+  destruct Hb as [E | [E | [E | [E | []]]]]; inversion E; subst;
+    (eexists; split; [ reflexivity | apply ht_last; exact I ]).
+Qed.
+
+Example write_then_end_line_typed : forall a b c d q,
+  uniq (builtin_ctx a b c d) ->
+  typing d_any (builtin_ctx a b c d)
+    (e_app (e_fvar_f d) (e_app (e_fvar_f a) (e_str q))) typ_Unit.
+Proof.
+  intros a b c d q Hu.
+  eapply T_App.
+  - apply T_Var with (s := sch_mono (typ_Arrow typ_Unit typ_Unit));
+      [ exact Hu | cbn; auto 10 | apply inst_mono_self ].
+  - eapply T_App.
+    + apply T_Var with (s := sch_mono (typ_Arrow typ_String typ_Unit));
+        [ exact Hu | cbn; auto 10 | apply inst_mono_self ].
+    + apply T_Str. exact Hu.
+Qed.
+
+(* `trap` is a term of every type that never returns ([diverge]): the checker's
+   `trap` and the `Trap` that lowering writes into a failable destructure are
+   typed at whatever type the context wants. *)
+Example trap_in_a_branch : forall G,
+  uniq G -> typing d_any G (e_ite e_true diverge (e_num 1)) typ_Int.
+Proof.
+  intros G HG. apply T_If.
+  - apply T_True. exact HG.
+  - apply typing_diverge. exact HG.
+  - apply T_Num; [ exact HG | exact I ].
 Qed.

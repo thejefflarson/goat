@@ -150,7 +150,7 @@ preservation) is B3 (#71).
 | `GoatExample.v` | A fuel-bounded PEG interpreter, sound for the relation, parsing small programs; T1 applied to three of them, the recursive-group program `countdown` shown to denote the `GoatPhase2.v` term that types as an `Int`, and a rest pattern shown to denote two restricts. |
 | `GoatTagExample.v` | Tags, `match` and lists, worked (phase 8, stage 4): the tables the `tag` declarations of GoatPhase3.v's `list_g`, `level` and `shot` build, a list literal shown to denote the term GoatPhase3.v types as a list of Int, and T1 applied to a program that declares a tag and matches on it. |
 | `GoatLoopExample.v` | Loops, worked (phase 8, stage 5): `repeat`, `for ... from ... to` and `for ... in` each shown to denote the tail-recursive term of `GoatDen.v` (`counted`, `each_term`), and T1 applied to a program that runs each. |
-| `GoatHostExample.v` | Foreign host calls, worked (phase 6b): a `forward = foreign ... (Number) -> Unit` context entry, the call `forward(10)` typed at `Unit`, run to `()` by `st_host`, `st_app1` and `st_beta`, trapped by `tr_host`, and never stuck by `soundness_host`; a two-parameter type is a `host_ty` and a record parameter is not. |
+| `GoatHostExample.v` | Foreign host calls, worked (phase 6b): a `forward = foreign ... (Number) -> Unit` context entry, the call `forward(10)` typed at `Unit`, run to `()` by `st_host`, `st_app1` and `st_beta`, trapped by `tr_host`, and never stuck by `soundness_host`; a two-parameter type is a `host_ty` and a record parameter is not. It also types the four write builtins as host names (`builtin_ctx`: `(String) -> Unit`, `(Float) -> Unit`, `(Int) -> Unit`, `(Unit) -> Unit`, all `host_ty`), and a `trap` as `diverge` in a branch (`typing_diverge`, `GoatDen.v`). |
 | `GoatBlockExample.v` | The block, worked (phase 8, stage 6): an empty program, a program that ends in a binding, `a; b`, `program()`, `f()`, and a function written after a value it uses, each shown to denote a locally closed term. |
 | `GoatGroupExample.v` | Function groups, worked (phase 8, group placement): two functions that name each other are one group, hoisted when neither uses a value (`DK_group_hoist`) and placed after the value one of them uses otherwise (`DK_group_late`). |
 | `GoatGroupSplit.v` | Group placement, the member side of split/merge (phase 8). `typing_drop_closed`: a derivation under a binding whose scheme has no free variable does not use the binding when the term does not mention it; `typing_drop_mono` (a mono binding is `mono_below_closed` such a scheme, by `ctx_le`). `group_member_apart`: in a `T_Letrec` premise over `A ++ [l, m] ++ B`, a member `m` that does not mention the group's name is typed in the context the group sits in, at the type its row gives it; `group_member_joined` is the converse (weakening). `fs_app`, `row_app`, `field_typing_app_inv` split a run of fields and its row. |
@@ -256,11 +256,11 @@ closed" below.
 
 What the model leaves out, each checked against `goat check` and `goat run`
 (`docs/semantics.md` section 9): the embedded target's 32-bit `Int`, IEEE
-rounding, infinities and NaN (a `Float` is opaque), the `trap()` builtin, the
+rounding, infinities and NaN (a `Float` is opaque), the run-time halt of the `trap()` builtin (it types as `diverge`, `typing_diverge`, which never returns; a halting trap has no term), the
 builtins `describe` (one constant of type `forall a. a -> Value`, with no typing
 rule of its own: `Value` is a prelude tag group, so it is the tags-and-match
 fragment) and `write_text`, `write_number`, `write_whole` and `end_line` (each a
-monomorphic constant into `Unit`; `print` is prelude code over them, ADR 0012's
+monomorphic constant into `Unit`, so a host name, `builtin_ctx` in `GoatHostExample.v`; `print` is prelude code over them, ADR 0012's
 2026-12-03 amendment), which the differential corpus skips as a builtin,
 IEEE behavior inside a compound (a `Float`
 inside a record or tag relates to every result, so a NaN's place in the order is not
