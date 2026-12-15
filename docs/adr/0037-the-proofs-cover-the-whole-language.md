@@ -509,3 +509,9 @@ The gate follows. A PR that changes `unify/**` must pass the `verus` check
 a file whose code is the proved artifact. The label still waives the Coq-gated paths (grammar,
 `checker/src/{infer,lower,ty}.rs`, prelude) in a PR that also changes `unify/**`; `verus` alone
 gates the `unify/**` part.
+
+## Amendment 2026-12-14: the calculus gains an equi-recursive conversion
+
+[ADR 0045](0045-certified-acceptance.md) adds a conversion under which a recursive type equals its
+unfolding, beside `T_Fold` and `T_Unfold`, which stay. Decision 3's calculus is no longer only
+iso-recursive, and decision 2's completeness theorem for the Rust checker is deferred.

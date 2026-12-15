@@ -1779,6 +1779,9 @@ to them (`xm_t`) is not attempted.
 
 ### Amendment 2026-12-14, fifth part: the Verus proof work winds down
 
+Superseded by [ADR 0045](0045-certified-acceptance.md), which replaces the leftover proof work with
+certified acceptance.
+
 Decision (owner, 2026-12-14): V4 (#1022) closes with its gaps named, V5 (#1023) is not done, and
 the leftover proof work moves to one follow-up issue. This overrides the 2026-12-12 decision that
 the mirrored order must become plain before V4 closes.

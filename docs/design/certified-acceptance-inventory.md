@@ -1,0 +1,144 @@
+# Certified acceptance: the HIR-to-rule inventory
+
+Companion to [ADR 0045](../adr/0045-certified-acceptance.md). It answers three questions before
+any certificate code exists: which typing rule would type each HIR node, which fields of the
+checker's output fill which fields of the certificate, and how many accepted programs would meet a
+node with no rule.
+
+The rules are the constructors of `typing` and `field_typing` in `proofs/GoatDefs.v`. The HIR is
+`checker/src/hir.rs`. A "rule" below means a constructor of `typing`. "Elaboration" means the
+exporter (ADR 0045, decision 6) rewrites the node into the calculus's single-binder, curried form
+before a rule applies.
+
+## 1. HIR node to typing rule
+
+| HIR node (`ExprKind`) | Rule | Notes |
+|---|---|---|
+| `Unit` | `T_Unit` | |
+| `Int(n)` | `T_Num` | Typed at any type satisfying sort `Literal`. Where the checker widens it to `Float`, the exporter writes `e_tofloat` (`T_ToFloat`), as the corpus writer already does. |
+| `Float(x)` | `T_Dec` | |
+| `Str(s)` | `T_Str` | |
+| `Bool(b)` | `T_True`, `T_False` | |
+| `Var` | `T_Var` | Needs the instantiation of the scheme (section 2). |
+| `Func { params, body }` | `T_Abs` | Elaboration: an n-ary function is n nested `e_abs`; a zero-parameter function takes a `Unit`. |
+| `App { callee, args }` | `T_App` | Elaboration: n arguments are n nested `e_app`; no arguments applies to `Unit`. |
+| `If` | `T_If` | An `if` with no `else` has `Unit` as its else branch. |
+| `And`, `Or`, `Not` | `T_If` | Derived forms: `a and b` is `if a then b else false`, and so on (core_corpus's reader already writes them so). |
+| `Let` with a syntactic value | `T_Let` | Generalizes (`is_gen_value`, the checker's `is_syntactic_value`), with `lit_pinned` for sort `Literal` variables. |
+| `Let` with any other value | `T_LetMono` | |
+| `Let` of a function group | `T_Letrec` | The checker's recursive blocks; the exporter groups them as core_corpus does. |
+| `Let` with no `rest` | the value itself | The trailing form `name = value` is the value. |
+| `Bin` arithmetic (`+ - *`) | `T_Bin`, `sig_ring` | Sort `Numeric`, records of numbers included. |
+| `Bin` `/` | `T_Bin`, `sig_quot` | Sort `Quot`. |
+| `Bin` `//`, `%` | `T_Bin`, `sig_whole` | |
+| `Bin` `< <= > >= == !=` | `T_Bin`, `sig_cmp` | Sort `Eq` on both sides (ADR 0036: structural ordering reuses `Eq`). The *typing* of ordering has a rule; its *evaluation* on records and tags is the semantics's, not the typing rules'. |
+| `Record` | `T_Record` | Distinct labels (`NoDup`). |
+| `Record` with a method field | `T_Obj`, `FT_meth` | `meths_shared`: one receiver for the literal's methods. |
+| `Spread` | `T_Spread`, `T_SpreadL` | `T_Spread` reads a `Maybe` entry; `T_SpreadL` uses a lacks fact. |
+| `Restrict` | `T_Restrict` | |
+| `Field` | `T_Proj` | |
+| `Tag` with a declared group | `T_Con` | The group is a `gdecl`; a multi-argument payload is a record labelled `"0"`, `"1"`, ... |
+| `Match` with declared-group arms | `T_Match` | `PatternPayload::Whole` is the arm's variable; `Fields` is that variable projected (`T_Proj`); `None` binds nothing. `else` is `arms_default`. |
+
+### Nodes with no rule
+
+These cannot be certified until a rule or a host environment exists. The last column is the count
+from section 3, over accepted programs.
+
+| HIR node | Why no rule | Accepted programs using it |
+|---|---|---:|
+| `Builtin(Describe)` | `(a) -> Value` for every `a`; mono derives it per type. The calculus has no `Value` type and no type-indexed term. | 14 |
+| `Builtin(WriteText, WriteNumber, WriteWhole, EndLine)` | Effectful host-style functions with fixed types; no constant in the calculus. | 9 |
+| `Builtin(Trap)` and `Trap(msg)` | `trap` has any type. `typing` has no trap term. Lowering also writes a `Trap` into the `else` of a list-pattern destructure that may fail (`lower.rs`, the `too_long` and `too_short` messages), so ordinary list code reaches it. | 4,149 |
+| `Foreign { .. }` | `GoatDefs.v` defines `host_ty` (the boundary types a host function may have), but no expression form for a foreign function. core_corpus passes them as a host context (`(host ...)`). | 29 |
+| `Tag` or a `match` arm with `group: None` | A host tag, or a tag the list sugar leaves open. `T_Con` and `T_Match` need a declared `gdecl`. The checker types it as an open `Ty::Variant` row, which has no counterpart in the calculus. | 38 |
+| `Interactive` contract (`init`, `update`, `draw` and the host's decoders) | Lowering ends the root chain with a synthetic record of the three values. The record is typed by `T_Record`, but the *check* that `update`'s event type and `draw`'s result fit the host vocabulary is done in `check_contract` and is not a typing rule. | 4 |
+
+### Type-level gaps
+
+| Construct | Status | Accepted programs with a node of this type |
+|---|---|---:|
+| Recursive type (`Ty::Rec`) on a node | `typing` has `T_Fold` and `T_Unfold` only. The checker's types are equi-recursive, and no node carries a fold. ADR 0045, decision 5, adds a conversion. Every list type is one, so any program using a list has such a node (the edge cases are #606's). | 14,682 |
+| Open variant type (`Ty::Variant` with a row variable) | An undeclared tag constructs one. `typ_Grp` has no open form. | 34 |
+| `Kind::Appendable` | The checker defines it and only a unit test constrains with it; no accepted program reaches it (`join` is a prelude function). Nothing to certify. | not reachable |
+| Structural `Ordered` | There is no `Ordered` sort in `GoatDefs.v` (`sort` has `Any`, `Eq`, `Numeric`, `Literal`, `Quot`). The checker's `Kind::Ordered` reads as `Any` in the sorts (`unify/src/kinds.rs`), and `/` is typed by `Quot`. So it needs no rule of its own, but the exporter must not emit it as a sort. | not a rule gap |
+
+Inference-only concepts that never appear in a certificate, because the exporter resolves them:
+flows (Int-to-Float widening decisions, which become `e_tofloat`), held equations (which end as
+ordinary types), `DotCall` and `Take` side tables (a dot call is a projection, `T_Proj`, applied by `T_App`
+to the receiver and the arguments, ADR 0031), and the budget-driven `Forced::Cycle` absences.
+
+## 2. `Typed` and the store, mapped to certificate fields
+
+`Typed` is in `checker/src/infer.rs`. The store is `goat_unify::store::Store`
+(`unify/src/store.rs`), reached as `inf.u` inside `infer_program`.
+
+| Source | Certificate field | Available at the end of inference? |
+|---|---|---|
+| `Typed::node_types: HashMap<ExprId, Ty>` | The type of every node. | Yes. Variables are finished (resolved), but a node inside a generalized binding still mentions the scheme's quantified variables. |
+| `Typed::root_ty` | The program's type. | Yes. |
+| `Typed::schemes: HashMap<Symbol, Scheme>`, `Scheme { vars, ty }` | The quantified variables and body of each generalizing `let` (`gen` in `GoatDefs.v`). | Yes, but `vars` mixes type variables and row variables in one list (both are `TypeVar`), with no sorts. |
+| `Typed::binder_types` | The type of each `match` pattern binder (`tag_payload w Ts tg`). | Yes. |
+| `Typed::number_vars: HashSet<TypeVar>` | Variables of sort `Numeric` or finer left free in a generalized function. | Yes. A strict subset of what the certificate needs. |
+| Store `kinds: Table<Kinds>` | `dsort`: each type variable's sort. | **No.** Dropped when `infer_program` returns, except for `number_vars`. `Kinds` also holds `Appendable` and `Ordered`, which have no sort (section 1). |
+| Store `row_kinds: Table<Kinds>` | `rk_sort` of each row variable's `rkind`. | **No.** Dropped. |
+| Store `lacks: Table<BTreeSet<String>>` | `rk_lacks` of each row variable. | **No.** Dropped. |
+| Store `subst`, `row_subst` | Not needed: the certificate carries finished types. | Dropped, correctly. |
+| Store `self_defs`, `receivers` | The receiver of a method literal (`T_Obj`'s `meths_shared`). | **No.** Dropped; the exporter reconstructs the shared receiver from the record literal. |
+| Instantiation of a scheme at a `Var` use | `inst D T s`'s witness: one type per quantified variable. | **Not recorded.** The node type of a `Var` is the instantiated body; the witness is recovered by matching `Scheme::ty` against it. |
+| `Typed::groups`, `Checked::tag_ranks`, `tag_groups` | The `gdecl` environment of `T_Con` and `T_Match`. | Yes. |
+| `Typed::warnings`, `cycle_cuts` | Not part of a certificate. | n/a |
+| `Checked::captures` | Not part of a certificate (closure conversion is later). | n/a |
+| `Checked::interactive` | The contract (section 1). | Yes. |
+
+What S2 has to add, in summary: the sort, row kind and lacks of every variable that appears in a
+certificate (including each scheme's quantified ones), kept per variable instead of reduced to
+`number_vars`. One representation fact matters: type variables and row variables share the id
+space `TypeVar`, and flag variables (the method marker on a field) share it too. The certificate
+separates them by position in the type; the checker does not separate them by id. ADR 0045 makes
+flag variables a separate pool, but only if phase C resumes.
+
+## 3. Coverage: how many accepted programs meet a node with no rule
+
+Measured with `cargo run --release -p goat_checker --example core_corpus -- --coverage`, at the
+commit that adds this document on top of `830a87b7` (main, 2026-12-14). Each source is run through
+the shipped `check` (full prelude, turtle vocabulary). A program counts when it is accepted and, in
+its own (non-prelude) nodes or in any node's type, uses a construct of section 1. The prelude's
+nodes are not counted against a program, because the verifier would have to certify them too:
+they are counted once, below.
+
+Units: programs, deduplicated by source text within each row. The "all" row adds the rows, so a
+program that appears in two rows (an example that is also a string literal in a test) counts
+twice.
+
+| source | distinct | accepted | uses a construct with no rule | the same, ignoring recursive types |
+|---|---:|---:|---:|---:|
+| examples/ | 36 | 36 | 25 | 7 |
+| docs/llm.md code blocks | 39 | 39 | 22 | 3 |
+| string literals of checker/ and parser/ Rust | 3690 | 782 | 434 | 95 |
+| handwritten corpus programs | 354 | 273 | 186 | 0 |
+| generated programs | 55739 | 31330 | 14034 | 4133 |
+| all (per-source rows may repeat a program) | 59858 | 32460 | 14701 | 4238 |
+
+Reading the table:
+
+- **Ignoring recursive types, 4,238 of 32,460 accepted programs (13%)** use a construct with no
+  rule. Counting recursive types, 14,701 (45%) do, so the equi-recursive conversion (ADR 0045,
+  decision 5) is the single largest item.
+- **Hand-written programs** (examples, `docs/llm.md`, the checker's and parser's string literals,
+  and the corpus's hand-written list) are the ones a person wrote to show something. They are
+  the better guide to a kid's program than the generated ones.
+- **Generated programs** are produced by core_corpus's generators at three fixed seeds. Most of
+  them use no builtin, so the row is dominated by the recursive-type construct (a list literal).
+- **Test programs of the checker** are the "string literals of checker/ and parser/ Rust" row:
+  every string literal in the checker's and parser's sources and tests, filtered to those that
+  parse and check. Of 3,690 distinct literals, the rest are not programs or are rejected by
+  design (a diagnostics test).
+
+The same run counts the prelude (stdlib, turtle vocabulary, turtle keys), which lowers to 1,382
+HIR nodes: 1 `describe`, 20 write builtins, 11 `trap` and 13 `foreign` nodes have no rule, 45 in
+all.
+
+A program is certified together with the prelude definitions it reaches (the checker prunes the
+rest). So the builtins, `trap` and `foreign` nodes above need a rule or a host environment before
+a program that reaches them verifies, whether or not its own source names them.
