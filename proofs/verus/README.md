@@ -25,11 +25,12 @@ and the real `Ty`.
 
     proofs/verus/install.sh   # once: Verus + its rustc, pinned in PINS
     proofs/verus/run.sh       # verify the crate (add --time for a breakdown)
+    proofs/verus/run.sh cert  # verify cert/src/spec.rs, the vtyping specification (ADR 0045)
 
 ## CI
 
-`.github/workflows/verus.yml` (job `verus`, self-hosted `goat-runners`) runs `run.sh` on a PR or
-push to main that changes `unify/**`, `proofs/verus/**`, `Cargo.lock` or the workflow, and on
+`.github/workflows/verus.yml` (job `verus`, self-hosted `goat-runners`) runs `run.sh` (and `run.sh cert`) on a PR or
+push to main that changes `unify/**`, `cert/**`, `proofs/verus/**`, `Cargo.lock` or the workflow, and on
 manual dispatch. Any other PR skips the work and reports success, so the check can be required.
 There is no schedule. The Verus release is cached on the hash of `PINS`; the rustc comes from
 rustup on the pod.
