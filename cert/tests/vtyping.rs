@@ -900,3 +900,130 @@ fn a_match_scrutinee_that_is_not_the_group_is_rejected() {
     };
     rejected(&no_host(exp, Typ::Int, deriv), "V_Match");
 }
+
+fn method_field(label: Label, value: Exp) -> Field {
+    Field {
+        label,
+        value,
+        method: true,
+    }
+}
+
+fn obj(rt: Row, fuel: Vec<u32>, fields: Vec<Deriv>) -> Deriv {
+    Deriv::Obj { rt, fuel, fields }
+}
+
+#[test]
+fn an_object_of_plain_fields_needs_no_fuel() {
+    let cert = no_host(
+        Exp::Rec(vec![field(L0, Exp::Unit)]),
+        Typ::record(Row::ext(L0, Typ::Unit, Row::Empty)),
+        obj(Row::Empty, vec![], vec![Deriv::Unit]),
+    );
+    assert_eq!(check(&cert), Ok(()));
+}
+
+#[test]
+fn an_object_repeating_a_label_is_rejected() {
+    let cert = no_host(
+        Exp::Rec(vec![field(L0, Exp::Unit), field(L0, Exp::Unit)]),
+        Typ::record(row2(Typ::Unit, Typ::Unit)),
+        obj(Row::Empty, vec![], vec![Deriv::Unit, Deriv::Unit]),
+    );
+    rejected(&cert, "V_Obj");
+}
+
+#[test]
+fn a_method_that_is_not_a_function_is_rejected() {
+    let cert = no_host(
+        Exp::Rec(vec![method_field(L0, Exp::Unit)]),
+        Typ::record(Row::ext(L0, Typ::Unit, Row::Empty)),
+        obj(Row::Empty, vec![0], vec![Deriv::Unit]),
+    );
+    rejected(&cert, "V_Obj");
+}
+
+#[test]
+fn a_method_whose_receiver_is_another_record_is_rejected() {
+    let other = Typ::record(Row::ext(L1, Typ::Unit, Row::Empty));
+    let body = Typ::arrow(other.clone(), Typ::Int);
+    let cert = no_host(
+        Exp::Rec(vec![method_field(L0, Exp::Abs(bx(Exp::Num(1))))]),
+        Typ::record(Row::ext(L0, body, Row::Empty)),
+        obj(
+            Row::Empty,
+            vec![0],
+            vec![Deriv::Abs {
+                x: XA,
+                t1: other,
+                body: bx(Deriv::Num(Typ::Int)),
+            }],
+        ),
+    );
+    rejected(&cert, "V_Obj");
+}
+
+#[test]
+fn a_surplus_fuel_entry_is_rejected() {
+    let mut cert = obj_cert(1);
+    let Deriv::Obj { fuel, .. } = &mut cert.deriv else {
+        unreachable!()
+    };
+    fuel.push(1);
+    rejected(&cert, "V_Obj");
+}
+
+#[test]
+fn a_receiver_unrolls_with_fuel_to_spare() {
+    assert_eq!(check(&obj_cert(5)), Ok(()));
+}
+
+fn fold_body() -> Typ {
+    Typ::record(Row::ext(L0, Typ::Unit, Row::Empty))
+}
+
+#[test]
+fn a_fold_of_something_that_is_not_the_unrolling_is_rejected() {
+    let body = fold_body();
+    let cert = no_host(
+        Exp::Fold(bx(Exp::Unit)),
+        Typ::mu(body.clone()),
+        Deriv::Fold {
+            body,
+            inner: bx(Deriv::Unit),
+        },
+    );
+    rejected(&cert, "V_Fold");
+}
+
+#[test]
+fn an_unfold_of_something_that_is_not_the_recursive_type_is_rejected() {
+    let body = fold_body();
+    let cert = no_host(
+        Exp::Unfold(bx(Exp::Unit)),
+        body.clone(),
+        Deriv::Unfold {
+            body,
+            inner: bx(Deriv::Unit),
+        },
+    );
+    rejected(&cert, "V_Unfold");
+}
+
+#[test]
+fn an_unfold_of_an_unguarded_recursive_type_is_rejected() {
+    let body = Typ::Bvar(0);
+    let mu = Typ::mu(body.clone());
+    let cert = no_host(
+        Exp::Unfold(bx(Exp::Fold(bx(Exp::Unit)))),
+        mu.clone(),
+        Deriv::Unfold {
+            body: body.clone(),
+            inner: bx(Deriv::Fold {
+                body,
+                inner: bx(Deriv::Unit),
+            }),
+        },
+    );
+    rejected(&cert, "V_Unfold");
+}

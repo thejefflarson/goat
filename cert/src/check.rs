@@ -5,10 +5,8 @@
 //! where `vtyping` opens at the one atom the certificate names; a bound variable is resolved
 //! through the stack of those atoms, which is the same as opening the body there (`bridge::op`).
 //!
-//! `infer` is proved sound for the rules it handles itself: whenever it returns a type, the
-//! judgement has a derivation in `spec::valid`. The other rules sit in `pending_objects`, whose
-//! body Verus does not read; it states the same postcondition and holds the rules of the last
-//! proof step, listed in `docs/design/vtyping-audit.md`.
+//! `infer` is proved sound: whenever it returns a type, the judgement has a derivation in
+//! `spec::valid`.
 
 use crate::cert::{ArmDeriv, Cert, CertError, Deriv};
 use crate::env::*;
@@ -901,7 +899,7 @@ impl Checker {
             },
             (Exp::Rec(_), Deriv::Obj { .. })
             | (Exp::Fold(_), Deriv::Fold { .. })
-            | (Exp::Unfold(_), Deriv::Unfold { .. }) => self.pending_objects(d, e, dv),
+            | (Exp::Unfold(_), Deriv::Unfold { .. }) => self.infer_objects(d, e, dv),
             _ => fail("vtyping", "the derivation does not fit the term"),
         }
     }
@@ -1386,9 +1384,8 @@ impl Checker {
         Ok(())
     }
 
-    /// `V_Obj`, `V_Fold`, `V_Unfold`: objects and recursive types (S4e).
-    #[verifier::external_body]
-    fn pending_objects(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
+    /// `V_Obj`, `V_Fold`, `V_Unfold`.
+    fn infer_objects(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
         requires
             old(self).inv(),
             closed(e@, old(self).scope.len() as nat, old(self).hosts@),
@@ -1397,32 +1394,32 @@ impl Checker {
             final(self).ctx@ == old(self).ctx@,
             final(self).scope@ == old(self).scope@,
             r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
+        decreases e, dv, 2nat, 0nat,
     {
         match (e, dv) {
             (Exp::Rec(fs), Deriv::Obj { rt, fuel, fields }) => {
-                ensure(labels_distinct(fs), "V_Obj", "a label repeats")?;
+                ensure(labels_distinct_from(e, fs, 0), "V_Obj", "a label repeats")?;
                 let row = self.infer_fields_from("V_Obj", d, e, dv, fs, fields, 0)?;
                 let shared = row_tail_with(&row, rt);
-                let methods = fs.iter().filter(|f| f.method).count();
-                ensure(methods == fuel.len(), "V_Obj", "a method has no fuel")?;
-                let mut fuel = fuel.iter();
-                let mut at = &row;
-                for f in fs {
-                    let (Row::Ext(_, t, rest) | Row::Maybe(_, _, t, rest)) = at else {
-                        return fail("V_Obj", "the row is shorter than the fields");
-                    };
-                    if f.method {
-                        let n = fuel.next().copied().unwrap_or(0);
-                        ensure(
-                            meth_receiver(n, t, &shared),
-                            "V_Obj",
-                            "a method does not take the shared receiver",
-                        )?;
-                    }
-                    at = rest;
+                ensure(
+                    methods_from(fs, 0) == fuel.len(),
+                    "V_Obj",
+                    "a method has no fuel",
+                )?;
+                ensure(
+                    meths_from(e, fs, 0, &row, &shared, fuel, 0),
+                    "V_Obj",
+                    "a method does not take the shared receiver",
+                )?;
+                proof {
+                    let fsv = fields_view(*e, *fs, 0);
+                    let sc = self.sc();
+                    lemma_op_fields_shape(fsv, 0, sc);
+                    lemma_meths_op(shared@, fsv, 0, sc, row@);
+                    lemma_obj(d@, self.ctx@, op_fields(fsv, 0, sc), row@, rt@);
                 }
                 Ok(Typ::record(row))
-            }
+            },
             (Exp::Fold(e1), Deriv::Fold { body, inner }) => {
                 let mu = Typ::mu(body.clone());
                 ensure(
@@ -1431,13 +1428,15 @@ impl Checker {
                     "the recursive type is not guarded",
                 )?;
                 let t = self.infer(d, e1, inner)?;
-                ensure(
-                    t == open_typ(0, &mu, body),
-                    "V_Fold",
-                    "the operand is not the unrolling",
-                )?;
+                let Some(unrolled) = open_typ(0, &mu, body) else {
+                    return fail("V_Fold", "the recursive type is nested too deeply");
+                };
+                ensure(t.same(&unrolled), "V_Fold", "the operand is not the unrolling")?;
+                proof {
+                    lemma_fold(d@, self.ctx@, op(exp_view(**e1), 0, self.sc()), body@);
+                }
                 Ok(mu)
-            }
+            },
             (Exp::Unfold(e1), Deriv::Unfold { body, inner }) => {
                 let mu = Typ::mu(body.clone());
                 ensure(
@@ -1446,9 +1445,15 @@ impl Checker {
                     "the recursive type is not guarded",
                 )?;
                 let t = self.infer(d, e1, inner)?;
-                ensure(t == mu, "V_Unfold", "the operand is not the recursive type")?;
-                Ok(open_typ(0, &mu, body))
-            }
+                ensure(t.same(&mu), "V_Unfold", "the operand is not the recursive type")?;
+                let Some(unrolled) = open_typ(0, &mu, body) else {
+                    return fail("V_Unfold", "the recursive type is nested too deeply");
+                };
+                proof {
+                    lemma_unfold(d@, self.ctx@, op(exp_view(**e1), 0, self.sc()), body@);
+                }
+                Ok(unrolled)
+            },
             _ => fail("vtyping", "the derivation does not fit the term"),
         }
     }
@@ -1776,15 +1781,75 @@ fn lit_pinned(e: &Exp, vt: &BTreeSet<Atom>, ks: &CSort) -> (r: bool)
     true
 }
 
+/// The number of methods among the fields from the `i`th on.
+fn methods_from(fs: &Vec<Field>, i: usize) -> (n: usize)
+    requires
+        i <= fs.len(),
+    ensures
+        n <= fs.len() - i,
+    decreases fs.len() - i,
+{
+    if i == fs.len() {
+        return 0;
+    }
+    (if fs[i].method {
+        1
+    } else {
+        0
+    }) + methods_from(fs, i + 1)
+}
+
+/// `meths_shared` from the `i`th field on, the `j`th fuel entry going to the next method.
+fn meths_from(
+    owner: &Exp,
+    fs: &Vec<Field>,
+    i: usize,
+    at: &Row,
+    shared: &Row,
+    fuel: &Vec<u32>,
+    j: usize,
+) -> (r: bool)
+    requires
+        decreases_to!(*owner => *fs),
+        i <= fs.len(),
+        j <= i,
+    ensures
+        r ==> spec::meths_shared(shared@, fields_view(*owner, *fs, i as nat), at@),
+    decreases fs.len() - i,
+{
+    if i == fs.len() {
+        return matches!(at, Row::Empty);
+    }
+    let Row::Ext(l, t, rest) = at else {
+        return false;
+    };
+    if *l != fs[i].label {
+        return false;
+    }
+    if fs[i].method {
+        let n = if j < fuel.len() {
+            fuel[j]
+        } else {
+            0
+        };
+        if !meth_receiver(n, t, shared) {
+            return false;
+        }
+        if !meths_from(owner, fs, i + 1, rest, shared, fuel, j + 1) {
+            return false;
+        }
+        proof {
+            assert(spec::unroll_receiver(n as nat, (**t)@, shared@));
+        }
+        true
+    } else {
+        meths_from(owner, fs, i + 1, rest, shared, fuel, j)
+    }
+}
+
 #[verifier::external_body]
 fn host_ty_ok(t: &Typ) -> bool {
     host_ty(t)
 }
 
 } // verus!
-
-fn labels_distinct(fs: &[Field]) -> bool {
-    fs.iter()
-        .enumerate()
-        .all(|(i, f)| !fs[..i].iter().any(|g| g.label == f.label))
-}

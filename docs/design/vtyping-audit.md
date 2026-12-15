@@ -106,11 +106,9 @@
    asks the syntactic `l # R`, which a row variable never meets). The checker now compares up to
    `teq`; `a_method_receiver_is_compared_by_teq_not_by_the_kinding_environment` in
    `cert/tests/vtyping.rs` fails without the change. No premise of a Rocq file changed.
-2. **`teq` and `unroll_eq` are relations in Rocq and decision procedures in Verus.** The audit
-   rows above say which direction holds. Two Rocq lemmas close the gap. `canon_teq` (S4b,
-   `proofs/GoatCanon.v`) proves a pair with equal canonical forms is `teq`. The other, `unroll_receiver`
-   implies `unroll_eq`, is S4(e) and still unproved; until it lands the chain from `check` to `typing`
-   has that one unproved link, on the method receiver.
+2. **`teq` and `unroll_eq` are relations in Rocq and decision procedures in Verus.** Two Rocq lemmas close the
+   gap: `canon_teq` (`proofs/GoatCanon.v`) and `unroll_receiver_unroll_eq` (`proofs/GoatUnroll.v`). The
+   second is not an equivalence: `unroll_eq` can also unroll inside the argument and the result.
 
 ## S4: the executable checker against this specification
 
@@ -134,29 +132,43 @@ atom is fresh for the opened body because the term is closed over the host names
 | `V_ToFloat`, `V_Bin` | proved | `Checker::infer`, `bin_sig` |
 | `V_Conv` (`teq_d`) | proved | `Checker::infer`, with `env::teq_d`, `nf_typ`, `canon_typ`, `lemma_conv` |
 | `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict` | proved | `Checker::infer_records`, with `infer_fields_from`, `rm`, `rlacks_d`, `fn_group_from`, `lemma_letrec` |
-| `VF_nil`, `VF_cons`, `VF_meth` (`vfield_typing`) | proved | `Checker::infer_fields_from`, `derivable_fields`, `lemma_fields_nil`, `lemma_fields_cons`, `lemma_fields_meth`; `V_Obj` (S4e) reuses the walk |
+| `VF_nil`, `VF_cons`, `VF_meth` (`vfield_typing`) | proved | `Checker::infer_fields_from`, `derivable_fields`, `lemma_fields_nil`, `lemma_fields_cons`, `lemma_fields_meth`; `V_Obj` reuses the walk |
 | `V_Con`, `V_Match` | proved | `Checker::infer_tags`, with `tag_payload`, `slot_ty`, `slots_from`, `spine`, `arms_wf_from`, `lemma_con`, `lemma_match` |
 | `VA_nil`, `VA_else`, `VA_cons` (`varms`) | proved | `Checker::infer_arms_from`, `derivable_arms`, `lemma_arms_nil`, `lemma_arms_else`, `lemma_arms_cons`, `lemma_op_arms_shape` |
-| `V_Obj`, `V_Fold`, `V_Unfold` | S4(e) pending | `Checker::pending_objects` |
+| `V_Obj`, `V_Fold`, `V_Unfold` | proved | `Checker::infer_objects`, with `meths_from`, `meth_receiver`, `row_tail_with`, `open_typ`, `guarded`, `lemma_obj`, `lemma_fold`, `lemma_unfold`, `lemma_meths_op` |
 
 The exec `Deriv` has no `V_Diverge`/`V_Trap` constructors, and neither does `vtyping`; there is
 nothing to prove for them.
 
-A pending function is `external_body` with the same requires and ensures as `infer`: it states what
-its rule must establish and Verus does not read its body. Each later step replaces one by moving its
-rules into `infer` with proofs.
+### The chain from `check` to `typing`
+
+1. `check(cert)` returning `Ok` implies `derivable(d_any, host_ctx(cert.host), cert.exp, cert.ty)`: some
+   `spec::Deriv` satisfies `valid` (Verus, `check`'s postcondition, from `infer` rule by rule).
+2. `valid` is `vtyping` of `proofs/GoatVTyping.v`, transcribed constructor for constructor (the tables
+   above), with two side conditions decided where Rocq states relations:
+   - `teq`: equal canonical forms imply `teq` (`canon_teq`, `proofs/GoatCanon.v`).
+   - `unroll_eq` on a method receiver: `unroll_receiver n T Rs` implies
+     `unroll_eq n T (Arrow (Record Rs) Rr)` for some `Rr` (`unroll_receiver_unroll_eq`,
+     `proofs/GoatUnroll.v`), which gives `meths_shared`.
+3. `vtyping` implies `typing` (`GoatVTyping.v`).
+
+Each link is proved. The Verus links rest only on the trusted base below.
 
 ### Trusted base
 
-Everything outside this table is proved or checked by Verus.
+Everything outside this table is proved or checked by Verus. No `assume`, `admit` or `axiom` appears
+in `cert/`; the only unverified bodies are these `external_body` items.
 
 | Item | What is assumed |
 | --- | --- |
-| `Checker::pending_objects` | The rules in the table above satisfy the postcondition of `infer`. |
 | `model::set_new`, `set_insert`, `set_contains`, `set_clone`, `set_items` | `BTreeSet<u32>` does what its documentation says, stated against vstd's `Set` view. (`set_add_minus`, which `V_Let`'s generalization uses, is built from them and proved.) |
-| `fail`, `host_ty_ok` | `fail` returns `Err`; `host_ty_ok` has no postcondition (an extra rejection, never relied on). |
-| `ExCertError` | The error type is opaque to Verus. |
-| teq bridge | None for `teq_d`: the exec `teq_d` is proved equal to `spec::teq_d` (which is itself the canonical-form decision, not the Rocq relation), and `canon_teq` in Rocq connects that decision to `teq`. The one link left is `unroll_receiver` implies `unroll_eq` (S4e). |
+| `check::fail` | Builds a `CertError` and returns `Err`; the postcondition is `r is Err`. |
+| `ExCertError` | The error type is opaque to Verus; nothing is proved about its fields. |
+| `check::host_ty_ok` | Has no postcondition, and the theorem does not need one. `check`'s conclusion speaks of `host_ctx`, which reads the names and types as given; `host_ty_ok` only rejects a host entry whose type is not a curried arrow over boundary types, so it narrows what `check` accepts and no proof relies on it. |
+
+There is no `teq` or `unroll_eq` link in the base: both bridge lemmas are proved in Rocq
+(`canon_teq`, `unroll_receiver_unroll_eq`), and neither adds a premise or an axiom. The Rocq files
+are not in `GoatAssumptions.v`; `Print Assumptions` on each reports "Closed under the global context".
 
 ### What the proof changed in the executable code
 
@@ -185,3 +197,10 @@ Everything outside this table is proved or checked by Verus.
   with `zip` and the `binder` closure, which is gone: each arm binds with `enter`/`leave`. An extra
   arm derivation is rejected where the walk ends, as an extra field derivation is. No program is
   accepted or rejected differently.
+- `open_typ`, `open_row`, `gd`, `gdr` and `guarded` moved inside `verus!`, each ensuring the
+  specification's function. `open_typ` returns `None` where a nested `mu` would take the index past
+  `u32::MAX`, and `gd` rejects there; neither is reachable. `meth_receiver` is a loop over the fuel
+  with `unroll_receiver` as its postcondition, and `row_tail_with` ensures the specification's.
+  `V_Obj` walks the fields and the row together (`meths_from`) and also checks each row label equals
+  its field's and the row ends empty, which the field walk already guarantees. No program is accepted
+  or rejected differently.

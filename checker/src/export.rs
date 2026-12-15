@@ -2353,7 +2353,10 @@ impl<'a> Exporter<'a> {
         want: Option<&CTyp>,
     ) -> R<Out> {
         if let Some(mu @ CTyp::Mu(body)) = want {
-            let (e, dv, _) = self.con(d, decl, tag, slots, Some(&open_typ(0, mu, body)))?;
+            let Some(unrolled) = open_typ(0, mu, body) else {
+                return internal("a recursive type is nested too deeply");
+            };
+            let (e, dv, _) = self.con(d, decl, tag, slots, Some(&unrolled))?;
             let deriv = Deriv::Fold {
                 body: (**body).clone(),
                 inner: bx(dv),
@@ -2403,7 +2406,9 @@ impl<'a> Exporter<'a> {
         let w = self.group_of(decl);
         let (mut se, mut sd, mut st) = self.go(d, scrutinee, None)?;
         if let CTyp::Mu(body) = &st {
-            let unrolled = open_typ(0, &st, body);
+            let Some(unrolled) = open_typ(0, &st, body) else {
+                return internal("a recursive type is nested too deeply");
+            };
             sd = Deriv::Unfold {
                 body: (**body).clone(),
                 inner: bx(sd),
