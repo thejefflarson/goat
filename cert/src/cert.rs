@@ -5,10 +5,13 @@
 
 use crate::env::{CRKind, CSort};
 use crate::syntax::*;
+use vstd::prelude::*;
+
+verus! {
 
 /// A derivation node. Each variant is the `vtyping` constructor of the same name; the fields are
 /// that constructor's data, and a type the rule can read off its premises is not repeated.
-#[derive(Clone, Debug)]
+#[cfg_attr(not(verus_keep_ghost), derive(Clone, Debug))]
 pub enum Deriv {
     /// `V_Var`: the instantiation of the scheme's quantified variables.
     Var {
@@ -108,7 +111,7 @@ pub enum Deriv {
 }
 
 /// `VA_cons`: the atom the arm's payload binder opens at, and the arm's body.
-#[derive(Clone, Debug)]
+#[cfg_attr(not(verus_keep_ghost), derive(Clone, Debug))]
 pub struct ArmDeriv {
     pub x: Atom,
     pub body: Deriv,
@@ -116,13 +119,15 @@ pub struct ArmDeriv {
 
 /// A program and the evidence that it is well typed: the host names it may call (each at a type
 /// the host can implement), the term, its type, and the derivation.
-#[derive(Clone, Debug)]
+#[cfg_attr(not(verus_keep_ghost), derive(Clone, Debug))]
 pub struct Cert {
     pub host: Vec<(Atom, Typ)>,
     pub exp: Exp,
     pub ty: Typ,
     pub deriv: Deriv,
 }
+
+} // verus!
 
 /// Why a certificate did not verify: the rule that failed and the condition it could not meet.
 #[derive(Clone, Debug, PartialEq, Eq)]

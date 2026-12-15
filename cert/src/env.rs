@@ -1,9 +1,18 @@
 //! Sorts, kinding environments, schemes, and the decidable side conditions of `vtyping`
 //! (`proofs/GoatDefs.v`): `sat`, `rlacksD`, `rkok`, `bin_sig`, `rm`, conversion, tag payloads.
+//!
+//! The types sit inside `verus!` so the verified checker can name them; `view.rs` gives each its
+//! twin in `spec.rs`. The decision procedures are plain Rust until their rules are verified.
 
+use crate::model::*;
 use crate::syntax::*;
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(verus_keep_ghost)]
+use crate::{spec, view::*};
+use std::collections::BTreeSet;
 use std::sync::Arc;
+use vstd::prelude::*;
+
+verus! {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
@@ -14,6 +23,78 @@ pub enum Sort {
     Quot,
 }
 
+/// A row variable's kind: the sort its fields must satisfy, and the labels it lacks.
+#[derive(Clone)]
+#[cfg_attr(not(verus_keep_ghost), derive(Debug, PartialEq, Eq))]
+pub struct RKind {
+    pub sort: Sort,
+    pub lacks: Vec<Label>,
+}
+
+/// A kinding environment: a total map that is `Any` outside a finite support. A later entry for
+/// an atom overrides an earlier one.
+#[derive(Clone)]
+#[cfg_attr(not(verus_keep_ghost), derive(Debug, Default))]
+pub struct Denv {
+    pub sorts: Vec<(Atom, Sort)>,
+    pub rks: Vec<(Atom, RKind)>,
+}
+
+impl Denv {
+    pub fn new() -> (r: Denv)
+        ensures
+            r@ == spec::d_any(),
+    {
+        let r = Denv { sorts: Vec::new(), rks: Vec::new() };
+        proof {
+            assert(r@.sorts =~= spec::d_any().sorts);
+            assert(r@.rks =~= spec::d_any().rks);
+        }
+        r
+    }
+}
+
+/// `csort`, `crkind`: the sorts and row kinds a generalization chooses, as lists whose first
+/// entry for a variable wins and whose other variables are `Any`.
+pub type CSort = Vec<(Atom, Sort)>;
+
+pub type CRKind = Vec<(Atom, (Sort, Vec<Label>))>;
+
+/// A type scheme: quantified type and row variables over a body, with the sort and row kind of
+/// each quantified variable (`Any` where absent).
+#[derive(Clone)]
+#[cfg_attr(not(verus_keep_ghost), derive(Debug))]
+pub struct Scheme {
+    pub tq: BTreeSet<Atom>,
+    pub rq: BTreeSet<Atom>,
+    pub body: Typ,
+    pub sk: CSort,
+    pub rk: CRKind,
+}
+
+impl Scheme {
+    pub fn mono(t: Typ) -> (s: Scheme)
+        ensures
+            s@ == spec::sch_mono(t@),
+    {
+        let s = Scheme {
+            tq: set_new(),
+            rq: set_new(),
+            body: t,
+            sk: Vec::new(),
+            rk: Vec::new(),
+        };
+        proof {
+            lemma_nat_set_empty();
+            assert(s@.sk =~= spec::sch_mono(t@).sk);
+            assert(s@.rk =~= spec::sch_mono(t@).rk);
+        }
+        s
+    }
+}
+
+} // verus!
+
 /// A variable of sort `k'` may stand wherever one of sort `k` is asked.
 pub fn finer(k1: Sort, k: Sort) -> bool {
     k1 == k
@@ -23,51 +104,48 @@ pub fn finer(k1: Sort, k: Sort) -> bool {
         || (k1 == Sort::Quot && matches!(k, Sort::Numeric | Sort::Eq))
 }
 
-/// A row variable's kind: the sort its fields must satisfy, and the labels it lacks.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RKind {
-    pub sort: Sort,
-    pub lacks: BTreeSet<Label>,
-}
-
 impl RKind {
     pub fn any() -> RKind {
         RKind {
             sort: Sort::Any,
-            lacks: BTreeSet::new(),
+            lacks: Vec::new(),
         }
     }
 }
 
-/// A kinding environment: a total map that is `Any` outside a finite support.
-#[derive(Clone, Debug, Default)]
-pub struct Denv {
-    sorts: BTreeMap<Atom, Sort>,
-    rks: BTreeMap<Atom, RKind>,
-}
-
 impl Denv {
     pub fn sort(&self, a: Atom) -> Sort {
-        self.sorts.get(&a).copied().unwrap_or(Sort::Any)
+        self.sorts
+            .iter()
+            .rev()
+            .find(|(b, _)| *b == a)
+            .map_or(Sort::Any, |(_, k)| *k)
     }
 
     pub fn rkind(&self, r: Atom) -> RKind {
-        self.rks.get(&r).cloned().unwrap_or_else(RKind::any)
+        self.rks
+            .iter()
+            .rev()
+            .find(|(b, _)| *b == r)
+            .map_or_else(RKind::any, |(_, k)| k.clone())
     }
 
     fn rk_sort(&self, r: Atom) -> Sort {
-        self.rks.get(&r).map_or(Sort::Any, |k| k.sort)
+        self.rks
+            .iter()
+            .rev()
+            .find(|(b, _)| *b == r)
+            .map_or(Sort::Any, |(_, k)| k.sort)
     }
 
     fn rk_lacks(&self, r: Atom, l: Label) -> bool {
-        self.rks.get(&r).is_some_and(|k| k.lacks.contains(&l))
+        self.rks
+            .iter()
+            .rev()
+            .find(|(b, _)| *b == r)
+            .is_some_and(|(_, k)| k.lacks.contains(&l))
     }
 }
-
-/// `csort`, `crkind`: the sorts and row kinds a generalization chooses, as lists whose first
-/// entry for a variable wins and whose other variables are `Any`.
-pub type CSort = Vec<(Atom, Sort)>;
-pub type CRKind = Vec<(Atom, (Sort, Vec<Label>))>;
 
 fn first<A>(l: &[(Atom, A)], a: Atom) -> Option<&A> {
     l.iter().find(|(b, _)| *b == a).map(|(_, v)| v)
@@ -81,7 +159,7 @@ fn rkfn(rks: &CRKind, r: Atom) -> RKind {
     match first(rks, r) {
         Some((sort, lacks)) => RKind {
             sort: *sort,
-            lacks: lacks.iter().copied().collect(),
+            lacks: lacks.clone(),
         },
         None => RKind::any(),
     }
@@ -97,36 +175,15 @@ pub fn gen_env(
 ) -> Denv {
     let mut out = d.clone();
     for &a in vt {
-        out.sorts.insert(a, sortfn(ks, a));
+        out.sorts.push((a, sortfn(ks, a)));
     }
     for &r in vr {
-        out.rks.insert(r, rkfn(rks, r));
+        out.rks.push((r, rkfn(rks, r)));
     }
     out
 }
 
-/// A type scheme: quantified type and row variables over a body, with the sort and row kind of
-/// each quantified variable (`Any` where absent).
-#[derive(Clone, Debug)]
-pub struct Scheme {
-    pub tq: BTreeSet<Atom>,
-    pub rq: BTreeSet<Atom>,
-    pub body: Typ,
-    pub sk: CSort,
-    pub rk: CRKind,
-}
-
 impl Scheme {
-    pub fn mono(t: Typ) -> Scheme {
-        Scheme {
-            tq: BTreeSet::new(),
-            rq: BTreeSet::new(),
-            body: t,
-            sk: Vec::new(),
-            rk: Vec::new(),
-        }
-    }
-
     pub fn ftv(&self, out: &mut BTreeSet<Atom>) {
         let mut vars = BTreeSet::new();
         ftv_typ(&self.body, &mut vars);
