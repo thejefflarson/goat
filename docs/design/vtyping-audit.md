@@ -110,3 +110,60 @@
    rows above say which direction holds. Closing the gap needs two Rocq lemmas: a pair with equal
    canonical forms is `teq`, and `unroll_receiver` implies `unroll_eq`. Until they exist, the chain
    from `check` to `typing` has that one unproved link on each side condition.
+
+## S4: the executable checker against this specification
+
+`cert/src/check.rs`, `env.rs`, `syntax.rs` and `cert.rs` keep the checker's types and its core inside
+`verus!`, and `proofs/verus/run.sh cert` verifies them. The theorem is `check`'s postcondition: when
+`check(cert)` is `Ok`, `derivable(d_any, host_ctx(cert.host), cert.exp, cert.ty)`, that is, some
+`spec::Deriv` satisfies `valid` for the term and type in the context of the host names. `infer` states
+the same for each subterm: when it returns a type, `valid` has a derivation for `op(e, 0, scope)` in
+the context, where `op` (in `bridge.rs`) reads an index through the stack of atoms the enclosing
+binders opened at, which is what opening the body at those atoms yields (`lemma_open_op`). A binder's
+atom is fresh for the opened body because the term is closed over the host names and the scope
+(`lemma_fv_op`, `lemma_fresh_binder`).
+
+### Rules
+
+| Rule | Status | Where |
+| --- | --- | --- |
+| `V_Var` (with `vinst`), `V_Num`, `V_Dec`, `V_True`, `V_False`, `V_Unit`, `V_Str` | proved | `Checker::infer` |
+| `V_Abs`, `V_App`, `V_If`, `V_LetMono` | proved | `Checker::infer` |
+| `V_ToFloat`, `V_Bin` | proved | `Checker::infer`, `bin_sig` |
+| `V_Let` (generalization) | S4(a) pending | `Checker::pending_gen` |
+| `V_Conv` (`teq_d`) | S4(b) pending | `Checker::pending_conv` |
+| `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict` | S4(c) pending | `Checker::pending_records` |
+| `V_Con`, `V_Match` | S4(d) pending | `Checker::pending_tags` |
+| `V_Obj`, `V_Fold`, `V_Unfold` | S4(e) pending | `Checker::pending_objects` |
+
+The exec `Deriv` has no `V_Diverge`/`V_Trap` constructors, and neither does `vtyping`; there is
+nothing to prove for them.
+
+A pending function is `external_body` with the same requires and ensures as `infer`: it states what
+its rule must establish and Verus does not read its body. Each later step replaces one by moving its
+rules into `infer` with proofs.
+
+### Trusted base
+
+Everything outside this table is proved or checked by Verus.
+
+| Item | What is assumed |
+| --- | --- |
+| `Checker::pending_gen`, `pending_conv`, `pending_records`, `pending_tags`, `pending_objects` | The rules in the table above satisfy the postcondition of `infer`. |
+| `model::set_new`, `set_insert`, `set_contains`, `set_items` | `BTreeSet<u32>` does what its documentation says, stated against vstd's `Set` view. |
+| `fail`, `host_ty_ok` | `fail` returns `Err`; `host_ty_ok` has no postcondition (an extra rejection, never relied on). |
+| `ExCertError` | The error type is opaque to Verus. |
+| teq bridge (S4b) | `teq_d` decides what `spec::teq_d` decides: the pending `V_Conv`, plus the two Rocq lemmas in the S3 scope note. |
+
+### What the proof changed in the executable code
+
+- `Denv` stores its sorts and row kinds as lists, newest entry first in lookup, where it used two
+  `BTreeMap`s. `RKind.lacks` is a `Vec<Label>` where it was a `BTreeSet`. Lookups return what the
+  maps returned.
+- The typing context scans for a name where it kept a `HashMap` index; contexts are as deep as the
+  program's binders.
+- `Typ` and `Row` implement `Clone` by hand (an `Arc` clone per child, as the derive did) and `Typ::same`
+  replaces `==` in the checker: Verus has no specification for the derived `Clone` or `PartialEq` of a
+  recursive type.
+- `Exp::closed_over` takes the list of host names instead of a closure.
+- A depth counter that would pass `u32::MAX` rejects instead of wrapping.

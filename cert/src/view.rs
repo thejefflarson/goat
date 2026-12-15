@@ -39,7 +39,7 @@ impl View for Gdecl {
     open spec fn view(&self) -> spec::SGdecl {
         spec::SGdecl {
             name: self.name as nat,
-            tags: self.tags@.map_values(|v: Vec<u32>| slots_view(v@)),
+            tags: Seq::new(self.tags@.len(), |i: int| slots_view(self.tags@[i]@)),
         }
     }
 }
@@ -272,11 +272,11 @@ impl View for Denv {
 }
 
 pub open spec fn csort_view(v: Seq<(u32, Sort)>) -> Seq<(nat, spec::Sort)> {
-    v.map_values(|p: (u32, Sort)| (p.0 as nat, p.1@))
+    Seq::new(v.len(), |i: int| (v[i].0 as nat, v[i].1@))
 }
 
 pub open spec fn crkind_view(v: Seq<(u32, (Sort, Vec<u32>))>) -> Seq<(nat, (spec::Sort, Seq<nat>))> {
-    v.map_values(|p: (u32, (Sort, Vec<u32>))| (p.0 as nat, (p.1.0@, slots_view(p.1.1@))))
+    Seq::new(v.len(), |i: int| (v[i].0 as nat, (v[i].1.0@, slots_view(v[i].1.1@))))
 }
 
 impl View for Scheme {
@@ -291,6 +291,14 @@ impl View for Scheme {
             rk: crkind_view(self.rk@),
         }
     }
+}
+
+pub open spec fn inst_view(v: Seq<(u32, Typ)>) -> Seq<(nat, spec::STyp)> {
+    Seq::new(v.len(), |i: int| (v[i].0 as nat, v[i].1@))
+}
+
+pub open spec fn rinst_view(v: Seq<(u32, Row)>) -> Seq<(nat, spec::SRow)> {
+    Seq::new(v.len(), |i: int| (v[i].0 as nat, v[i].1@))
 }
 
 pub open spec fn host_view(h: Seq<(u32, Typ)>) -> Seq<(u32, spec::STyp)> {
@@ -310,6 +318,13 @@ impl View for crate::check::Ctx {
                 ),
         )
     }
+}
+
+/// The first entry decides a lookup when it matches.
+pub proof fn lemma_lookup_step<A>(l: Seq<(nat, A)>, a: nat)
+    ensures
+        l.len() > 0 && l[0].0 != a ==> spec::lookup(l, a) == spec::lookup(l.drop_first(), a),
+{
 }
 
 } // verus!

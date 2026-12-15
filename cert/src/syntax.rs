@@ -462,6 +462,20 @@ pub enum Exp {
     Unfold(Box<Exp>),
 }
 
+pub fn is_unit(t: &Typ) -> (r: bool)
+    ensures
+        r == spec::is_unit(t@),
+{
+    matches!(t, Typ::Unit)
+}
+
+pub fn is_abs(t: &Typ) -> (r: bool)
+    ensures
+        r == spec::is_abs(t@),
+{
+    matches!(t, Typ::Bool)
+}
+
 pub fn let_open(e: &Exp) -> (r: bool)
     ensures
         r == spec::let_open(e@),
@@ -645,14 +659,6 @@ pub fn open_row(k: u32, u: &Typ, r: &Row) -> Row {
             open_row(k, u, rest),
         ),
     }
-}
-
-pub fn is_unit(t: &Typ) -> bool {
-    matches!(t, Typ::Unit)
-}
-
-pub fn is_abs(t: &Typ) -> bool {
-    matches!(t, Typ::Bool)
 }
 
 /// Every mention of the index `k` sits under a record field and under a function type (ADR 0032);

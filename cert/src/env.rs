@@ -93,75 +93,437 @@ impl Scheme {
     }
 }
 
-} // verus!
-
-/// A variable of sort `k'` may stand wherever one of sort `k` is asked.
-pub fn finer(k1: Sort, k: Sort) -> bool {
-    k1 == k
-        || k == Sort::Any
-        || (k1 == Sort::Literal && k != Sort::Quot)
-        || (k1 == Sort::Numeric && k == Sort::Eq)
-        || (k1 == Sort::Quot && matches!(k, Sort::Numeric | Sort::Eq))
+impl RKind {
+    pub fn any() -> (r: RKind)
+        ensures
+            r@ == spec::rk_any(),
+    {
+        let r = RKind { sort: Sort::Any, lacks: Vec::new() };
+        proof {
+            assert(r@.lacks =~= spec::rk_any().lacks);
+        }
+        r
+    }
 }
 
-impl RKind {
-    pub fn any() -> RKind {
-        RKind {
-            sort: Sort::Any,
-            lacks: Vec::new(),
+impl Sort {
+    /// The derived `==`.
+    pub fn is(self, other: Sort) -> (r: bool)
+        ensures
+            r == (self == other),
+    {
+        matches!(
+            (self, other),
+            (Sort::Any, Sort::Any) | (Sort::Eq, Sort::Eq) | (Sort::Numeric, Sort::Numeric) | (
+                Sort::Literal,
+                Sort::Literal,
+            ) | (Sort::Quot, Sort::Quot)
+        )
+    }
+}
+
+/// A variable of sort `k'` may stand wherever one of sort `k` is asked.
+pub fn finer(k1: Sort, k: Sort) -> (r: bool)
+    ensures
+        r == spec::finer(k1@, k@),
+{
+    k1.is(k) || k.is(Sort::Any) || (k1.is(Sort::Literal) && !k.is(Sort::Quot)) || (k1.is(
+        Sort::Numeric,
+    ) && k.is(Sort::Eq)) || (k1.is(Sort::Quot) && (k.is(Sort::Numeric) || k.is(Sort::Eq)))
+}
+
+/// The first entry for `a`, as `Sort::Any` if none.
+pub fn sortfn(ks: &CSort, a: Atom) -> (r: Sort)
+    ensures
+        r@ == spec::sortfn_of(csort_view(ks@), a as nat),
+{
+    proof {
+        assert(ks@.skip(0) =~= ks@);
+    }
+    let mut i = 0;
+    while i < ks.len()
+        invariant
+            i <= ks.len(),
+            forall|j: int| 0 <= j < i ==> ks@[j].0 != a,
+            spec::sortfn_of(csort_view(ks@), a as nat) == spec::sortfn_of(
+                csort_view(ks@.skip(i as int)),
+                a as nat,
+            ),
+        decreases ks.len() - i,
+    {
+        proof {
+            lemma_lookup_step(csort_view(ks@.skip(i as int)), a as nat);
+            assert(csort_view(ks@.skip(i as int)).drop_first() =~= csort_view(ks@.skip(i as int + 1)));
+        }
+        if ks[i].0 == a {
+            return ks[i].1;
+        }
+        i += 1;
+    }
+    Sort::Any
+}
+
+pub fn rkfn(rks: &CRKind, r: Atom) -> (k: RKind)
+    ensures
+        k@ == spec::rkfn_of(crkind_view(rks@), r as nat),
+{
+    proof {
+        assert(rks@.skip(0) =~= rks@);
+    }
+    let mut i = 0;
+    while i < rks.len()
+        invariant
+            i <= rks.len(),
+            forall|j: int| 0 <= j < i ==> rks@[j].0 != r,
+            spec::rkfn_of(crkind_view(rks@), r as nat) == spec::rkfn_of(
+                crkind_view(rks@.skip(i as int)),
+                r as nat,
+            ),
+        decreases rks.len() - i,
+    {
+        proof {
+            lemma_lookup_step(crkind_view(rks@.skip(i as int)), r as nat);
+            assert(crkind_view(rks@.skip(i as int)).drop_first() =~= crkind_view(rks@.skip(i as int + 1)));
+        }
+        if rks[i].0 == r {
+            let ghost lk = rks@[i as int].1.1@;
+            return RKind { sort: rks[i].1.0, lacks: rks[i].1.1.clone() };
+        }
+        i += 1;
+    }
+    RKind::any()
+}
+
+impl Denv {
+    /// The index of the last sort entry for `a`.
+    fn find_sort(&self, a: Atom) -> (r: Option<usize>)
+        ensures
+            match r {
+                Some(i) => i < self.sorts.len() && last_sort(self.sorts@, a as nat) == self.sorts@[i as int].1@,
+                None => last_sort(self.sorts@, a as nat) == spec::Sort::Any,
+            },
+    {
+        proof {
+            assert(self.sorts@.take(self.sorts@.len() as int) =~= self.sorts@);
+        }
+        let mut i = self.sorts.len();
+        while i > 0
+            invariant
+                i <= self.sorts.len(),
+                last_sort(self.sorts@, a as nat) == last_sort(self.sorts@.take(i as int), a as nat),
+            decreases i,
+        {
+            i -= 1;
+            proof {
+                assert(self.sorts@.take(i as int + 1).last() == self.sorts@[i as int]);
+                assert(self.sorts@.take(i as int + 1).drop_last() =~= self.sorts@.take(i as int));
+            }
+            if self.sorts[i].0 == a {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    pub fn sort(&self, a: Atom) -> (r: Sort)
+        ensures
+            r@ == self@.sort(a as nat),
+    {
+        match self.find_sort(a) {
+            Some(i) => self.sorts[i].1,
+            None => Sort::Any,
+        }
+    }
+
+    fn find_rk(&self, r: Atom) -> (o: Option<usize>)
+        ensures
+            match o {
+                Some(i) => i < self.rks.len() && last_rk(self.rks@, r as nat) == self.rks@[i as int].1@,
+                None => last_rk(self.rks@, r as nat) == spec::rk_any(),
+            },
+    {
+        proof {
+            assert(self.rks@.take(self.rks@.len() as int) =~= self.rks@);
+        }
+        let mut i = self.rks.len();
+        while i > 0
+            invariant
+                i <= self.rks.len(),
+                last_rk(self.rks@, r as nat) == last_rk(self.rks@.take(i as int), r as nat),
+            decreases i,
+        {
+            i -= 1;
+            proof {
+                assert(self.rks@.take(i as int + 1).last() == self.rks@[i as int]);
+                assert(self.rks@.take(i as int + 1).drop_last() =~= self.rks@.take(i as int));
+            }
+            if self.rks[i].0 == r {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    pub fn rk_sort(&self, r: Atom) -> (s: Sort)
+        ensures
+            s@ == self@.rk(r as nat).sort,
+    {
+        match self.find_rk(r) {
+            Some(i) => self.rks[i].1.sort,
+            None => Sort::Any,
+        }
+    }
+
+    pub fn rk_lacks(&self, r: Atom, l: Label) -> (b: bool)
+        ensures
+            b == spec::rk_lacks(self@.rk(r as nat), l as nat),
+    {
+        match self.find_rk(r) {
+            Some(i) => {
+                let k = &self.rks[i].1;
+                proof {
+                    assert(self@.rk(r as nat) == k@);
+                }
+                let mut j = 0;
+                while j < k.lacks.len()
+                    invariant
+                        j <= k.lacks.len(),
+                        self@.rk(r as nat) == k@,
+                        forall|m: int| 0 <= m < j ==> k.lacks@[m] != l,
+                    decreases k.lacks.len() - j,
+                {
+                    if k.lacks[j] == l {
+                        proof {
+                            let sv = slots_view(k.lacks@);
+                            assert(sv[j as int] == l as nat);
+                            assert(sv.contains(l as nat));
+                        }
+                        return true;
+                    }
+                    j += 1;
+                }
+                proof {
+                    assert(!slots_view(k.lacks@).contains(l as nat)) by {
+                        if slots_view(k.lacks@).contains(l as nat) {
+                            let m = choose|m: int| 0 <= m < slots_view(k.lacks@).len() && slots_view(k.lacks@)[m] == l as nat;
+                            assert(k.lacks@[m] == l);
+                        }
+                    }
+                }
+                false
+            },
+            None => false,
         }
     }
 }
 
-impl Denv {
-    pub fn sort(&self, a: Atom) -> Sort {
-        self.sorts
-            .iter()
-            .rev()
-            .find(|(b, _)| *b == a)
-            .map_or(Sort::Any, |(_, k)| *k)
+/// `sat D k T`: `T` may stand where a variable of sort `k` stands.
+pub fn sat(d: &Denv, k: Sort, t: &Typ) -> (r: bool)
+    ensures
+        r ==> spec::sat(d@, k@, t@),
+    decreases t,
+{
+    match t {
+        Typ::Int => !k.is(Sort::Quot),
+        Typ::Float => true,
+        Typ::Var(a) => finer(d.sort(*a), k),
+        Typ::Record(r) => match k {
+            Sort::Any => true,
+            Sort::Eq | Sort::Numeric | Sort::Quot => rsat(d, k, r),
+            Sort::Literal => false,
+        },
+        Typ::String | Typ::Bool | Typ::Unit | Typ::Bvar(_) => k.is(Sort::Any) || k.is(Sort::Eq),
+        Typ::Mu(b) => match k {
+            Sort::Any => true,
+            Sort::Eq => sat(d, Sort::Eq, b),
+            _ => false,
+        },
+        Typ::Grp(w, a) => match k {
+            Sort::Any => true,
+            Sort::Eq => spine_sat(d, w, 0, a),
+            _ => false,
+        },
+        Typ::Arrow(..) => k.is(Sort::Any),
     }
+}
 
+pub fn rsat(d: &Denv, k: Sort, r: &Row) -> (x: bool)
+    ensures
+        x ==> spec::rsat(d@, k@, r@),
+    decreases r,
+{
+    match r {
+        Row::Empty => true,
+        Row::Ext(_, t, rest) => sat(d, k, t) && rsat(d, k, rest),
+        Row::Var(v) => finer(d.rk_sort(*v), k),
+        Row::Maybe(_, p, t, rest) => (is_abs(p) || sat(d, k, t)) && rsat(d, k, rest),
+    }
+}
+
+/// Does some tag of the group use the slot code `code`?
+fn tags_use(tags: &Vec<Vec<u32>>, code: u32) -> (r: bool)
+    ensures
+        r == exists|i: int| 0 <= i < tags@.len() && #[trigger] slots_view(tags@[i]@).contains(code as nat),
+{
+    let mut i = 0;
+    while i < tags.len()
+        invariant
+            i <= tags.len(),
+            forall|j: int| 0 <= j < i ==> !slots_view(#[trigger] tags@[j]@).contains(code as nat),
+        decreases tags.len() - i,
+    {
+        let mut m = 0;
+        while m < tags[i].len()
+            invariant
+                i < tags.len(),
+                m <= tags@[i as int]@.len(),
+                forall|n: int| 0 <= n < m ==> tags@[i as int]@[n] != code,
+            decreases tags@[i as int]@.len() - m,
+        {
+            if tags[i][m] == code {
+                proof {
+                    let sv = slots_view(tags@[i as int]@);
+                    assert(sv[m as int] == code as nat);
+                    assert(sv.contains(code as nat));
+                    assert(0 <= i < tags@.len() && slots_view(tags@[i as int]@).contains(code as nat));
+                }
+                return true;
+            }
+            m += 1;
+        }
+        proof {
+            assert(!slots_view(tags@[i as int]@).contains(code as nat)) by {
+                if slots_view(tags@[i as int]@).contains(code as nat) {
+                    let n = choose|n: int| 0 <= n < slots_view(tags@[i as int]@).len() && slots_view(tags@[i as int]@)[n] == code as nat;
+                    assert(tags@[i as int]@[n] == code);
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn spine_sat(d: &Denv, w: &Gdecl, j: u32, a: &Typ) -> (r: bool)
+    ensures
+        r ==> spec::spine_sat(d@, w@, j as nat, a@),
+    decreases a,
+{
+    match a {
+        Typ::Arrow(t, rest) => {
+            if j > u32::MAX - 7 {
+                return false;
+            }
+            let used = tags_use(&w.tags, 6 + j);
+            (!used || sat(d, Sort::Eq, t)) && spine_sat(d, w, j + 1, rest)
+        },
+        Typ::Unit => true,
+        _ => false,
+    }
+}
+
+/// `rlacksD D l R`: the row has no field labeled `l`; a row variable lacks what `D` says, and an
+/// absent entry is no field.
+pub fn rlacks_d(d: &Denv, l: Label, r: &Row) -> (x: bool)
+    ensures
+        x ==> spec::rlacks_d(d@, l as nat, r@),
+    decreases r,
+{
+    match r {
+        Row::Empty => true,
+        Row::Var(v) => d.rk_lacks(*v, l),
+        Row::Ext(l2, _, rest) => l != *l2 && rlacks_d(d, l, rest),
+        Row::Maybe(l2, p, _, rest) => {
+            if l == *l2 {
+                is_abs(p) && rlacks_d(d, l, rest)
+            } else {
+                rlacks_d(d, l, rest)
+            }
+        },
+    }
+}
+
+/// A row has a kind in `D`: it satisfies the sort and lacks the labels.
+pub fn rkok(d: &Denv, k: &RKind, r: &Row) -> (x: bool)
+    ensures
+        x ==> spec::rkok(d@, k@, r@),
+{
+    if !rsat(d, k.sort, r) {
+        return false;
+    }
+    let mut i = 0;
+    while i < k.lacks.len()
+        invariant
+            i <= k.lacks.len(),
+            forall|m: int| 0 <= m < i ==> spec::rlacks_d(d@, k.lacks@[m] as nat, r@),
+        decreases k.lacks.len() - i,
+    {
+        if !rlacks_d(d, k.lacks[i], r) {
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert forall|l: nat| #[trigger] spec::rk_lacks(k@, l) implies spec::rlacks_d(d@, l, r@) by {
+            let m = choose|m: int| 0 <= m < slots_view(k.lacks@).len() && slots_view(k.lacks@)[m] == l;
+            assert(k.lacks@[m] as nat == l);
+        }
+    }
+    true
+}
+
+/// `bin_sig D o A B R`: the operator's signature at these operand types.
+pub fn bin_sig(d: &Denv, o: Bop, a: &Typ, b: &Typ) -> (r: Option<Typ>)
+    ensures
+        match r {
+            Some(t) => spec::bin_sig(d@, o@, a@, b@, t@),
+            None => true,
+        },
+{
+    match o {
+        Bop::Add | Bop::Sub | Bop::Mul | Bop::FDiv | Bop::Rem => if a.same(b) && sat(
+            d,
+            Sort::Numeric,
+            a,
+        ) {
+            Some(a.clone())
+        } else {
+            None
+        },
+        Bop::Div => if a.same(b) && sat(d, Sort::Quot, a) {
+            Some(a.clone())
+        } else {
+            None
+        },
+        Bop::Lt | Bop::Lte | Bop::Gt | Bop::Gte | Bop::Eq | Bop::Ne => if a.same(b) && sat(
+            d,
+            Sort::Eq,
+            b,
+        ) {
+            Some(Typ::Bool)
+        } else {
+            None
+        },
+    }
+}
+
+pub fn rkok_list(d: &Denv, rk: &CRKind, r: Atom, row: &Row) -> (x: bool)
+    ensures
+        x ==> spec::rkok(d@, spec::rkfn_of(crkind_view(rk@), r as nat), row@),
+{
+    let k = rkfn(rk, r);
+    rkok(d, &k, row)
+}
+
+} // verus!
+
+impl Denv {
     pub fn rkind(&self, r: Atom) -> RKind {
         self.rks
             .iter()
             .rev()
             .find(|(b, _)| *b == r)
             .map_or_else(RKind::any, |(_, k)| k.clone())
-    }
-
-    fn rk_sort(&self, r: Atom) -> Sort {
-        self.rks
-            .iter()
-            .rev()
-            .find(|(b, _)| *b == r)
-            .map_or(Sort::Any, |(_, k)| k.sort)
-    }
-
-    fn rk_lacks(&self, r: Atom, l: Label) -> bool {
-        self.rks
-            .iter()
-            .rev()
-            .find(|(b, _)| *b == r)
-            .is_some_and(|(_, k)| k.lacks.contains(&l))
-    }
-}
-
-fn first<A>(l: &[(Atom, A)], a: Atom) -> Option<&A> {
-    l.iter().find(|(b, _)| *b == a).map(|(_, v)| v)
-}
-
-pub fn sortfn(ks: &CSort, a: Atom) -> Sort {
-    first(ks, a).copied().unwrap_or(Sort::Any)
-}
-
-fn rkfn(rks: &CRKind, r: Atom) -> RKind {
-    match first(rks, r) {
-        Some((sort, lacks)) => RKind {
-            sort: *sort,
-            lacks: lacks.clone(),
-        },
-        None => RKind::any(),
     }
 }
 
@@ -194,88 +556,6 @@ impl Scheme {
         let mut vars = BTreeSet::new();
         frv_typ(&self.body, &mut vars);
         out.extend(vars.difference(&self.rq));
-    }
-}
-
-/// `sat D k T`: `T` may stand where a variable of sort `k` stands.
-pub fn sat(d: &Denv, k: Sort, t: &Typ) -> bool {
-    match t {
-        Typ::Int => k != Sort::Quot,
-        Typ::Float => true,
-        Typ::Var(a) => finer(d.sort(*a), k),
-        Typ::Record(r) => match k {
-            Sort::Any => true,
-            Sort::Eq | Sort::Numeric | Sort::Quot => rsat(d, k, r),
-            Sort::Literal => false,
-        },
-        Typ::String | Typ::Bool | Typ::Unit | Typ::Bvar(_) => matches!(k, Sort::Any | Sort::Eq),
-        Typ::Mu(b) => match k {
-            Sort::Any => true,
-            Sort::Eq => sat(d, Sort::Eq, b),
-            _ => false,
-        },
-        Typ::Grp(w, a) => match k {
-            Sort::Any => true,
-            Sort::Eq => spine_sat(d, w, 0, a),
-            _ => false,
-        },
-        Typ::Arrow(..) => k == Sort::Any,
-    }
-}
-
-pub fn rsat(d: &Denv, k: Sort, r: &Row) -> bool {
-    match r {
-        Row::Empty => true,
-        Row::Ext(_, t, rest) => sat(d, k, t) && rsat(d, k, rest),
-        Row::Var(v) => finer(d.rk_sort(*v), k),
-        Row::Maybe(_, p, t, rest) => (**p == Typ::Bool || sat(d, k, t)) && rsat(d, k, rest),
-    }
-}
-
-fn spine_sat(d: &Denv, w: &Gdecl, j: u32, a: &Typ) -> bool {
-    match a {
-        Typ::Arrow(t, rest) => {
-            let used = w.tags.iter().any(|cs| cs.contains(&(6 + j)));
-            (!used || sat(d, Sort::Eq, t)) && spine_sat(d, w, j + 1, rest)
-        }
-        Typ::Unit => true,
-        _ => false,
-    }
-}
-
-/// `rlacksD D l R`: the row has no field labeled `l`; a row variable lacks what `D` says, and an
-/// absent entry is no field.
-pub fn rlacks_d(d: &Denv, l: Label, r: &Row) -> bool {
-    match r {
-        Row::Empty => true,
-        Row::Var(v) => d.rk_lacks(*v, l),
-        Row::Ext(l2, _, rest) => l != *l2 && rlacks_d(d, l, rest),
-        Row::Maybe(l2, p, _, rest) => {
-            if l == *l2 {
-                is_abs(p) && rlacks_d(d, l, rest)
-            } else {
-                rlacks_d(d, l, rest)
-            }
-        }
-    }
-}
-
-/// A row has a kind in `D`: it satisfies the sort and lacks the labels.
-pub fn rkok(d: &Denv, k: &RKind, r: &Row) -> bool {
-    rsat(d, k.sort, r) && k.lacks.iter().all(|l| rlacks_d(d, *l, r))
-}
-
-pub fn rkok_list(d: &Denv, rk: &CRKind, r: Atom, row: &Row) -> bool {
-    rkok(d, &rkfn(rk, r), row)
-}
-
-/// `bin_sig D o A B R`: the operator's signature at these operand types.
-pub fn bin_sig(d: &Denv, o: Bop, a: &Typ, b: &Typ) -> Option<Typ> {
-    match o.kind() {
-        BopKind::Ring | BopKind::Whole if a == b && sat(d, Sort::Numeric, a) => Some(a.clone()),
-        BopKind::Quot if a == b && sat(d, Sort::Quot, a) => Some(a.clone()),
-        BopKind::Cmp if a == b && sat(d, Sort::Eq, b) => Some(Typ::Bool),
-        _ => None,
     }
 }
 

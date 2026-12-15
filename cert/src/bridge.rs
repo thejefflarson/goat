@@ -475,6 +475,67 @@ pub proof fn lemma_fresh_binder(b: SExp, k: nat, g: Ctx, sc: Seq<Atom>, hosts: S
     }
 }
 
+pub proof fn lemma_var(d: Denv, g: Ctx, x: Atom, s: SScheme, cs: Seq<(Atom, STyp)>, cr: Seq<(Atom, SRow)>)
+    requires
+        uniq(g),
+        binds(x, s, g),
+        vinst(d, s, cs, cr),
+    ensures
+        derivable(d, g, SExp::Fvar(x), ap_typ(cs, cr, s.body)),
+{
+    let dv = Deriv::V_Var { s, cs, cr };
+    assert(valid(dv, d, g, SExp::Fvar(x), ap_typ(cs, cr, s.body)));
+}
+
+/// The first entry of a lookup list that matches decides it.
+pub proof fn lemma_lookup_skip<A>(l: Seq<(Atom, A)>, a: Atom, i: int)
+    requires
+        0 <= i <= l.len(),
+        forall|j: int| 0 <= j < i ==> (#[trigger] l[j]).0 != a,
+    ensures
+        lookup(l, a) == lookup(l.skip(i), a),
+    decreases i,
+{
+    if i > 0 {
+        assert(l[0].0 != a);
+        assert(lookup(l, a) == lookup(l.drop_first(), a));
+        assert forall|j: int| 0 <= j < i - 1 implies (#[trigger] l.drop_first()[j]).0 != a by {
+            assert(l.drop_first()[j] == l[j + 1]);
+        }
+        assert(l.drop_first() =~= l.skip(1));
+        lemma_lookup_skip(l.drop_first(), a, i - 1);
+        assert(l.drop_first().skip(i - 1) =~= l.skip(i));
+    } else {
+        assert(l.skip(0) =~= l);
+    }
+}
+
+pub proof fn lemma_to_float(d: Denv, g: Ctx, e1: SExp, a: STyp)
+    requires
+        derivable(d, g, e1, a),
+        sat(d, Sort::Literal, a),
+    ensures
+        derivable(d, g, SExp::ToFloat(Box::new(e1)), STyp::Float),
+{
+    let p1 = choose|p: Deriv| valid(p, d, g, e1, a);
+    let dv = Deriv::V_ToFloat { a, p1: Box::new(p1) };
+    assert(valid(dv, d, g, SExp::ToFloat(Box::new(e1)), STyp::Float));
+}
+
+pub proof fn lemma_bin(d: Denv, g: Ctx, e1: SExp, e2: SExp, o: Bop, a: STyp, b: STyp, t: STyp)
+    requires
+        derivable(d, g, e1, a),
+        derivable(d, g, e2, b),
+        bin_sig(d, o, a, b, t),
+    ensures
+        derivable(d, g, SExp::Bin(Box::new(e1), o, Box::new(e2)), t),
+{
+    let p1 = choose|p: Deriv| valid(p, d, g, e1, a);
+    let p2 = choose|p: Deriv| valid(p, d, g, e2, b);
+    let dv = Deriv::V_Bin { a, b, p1: Box::new(p1), p2: Box::new(p2) };
+    assert(valid(dv, d, g, SExp::Bin(Box::new(e1), o, Box::new(e2)), t));
+}
+
 /// The context of the first `n` host names, in the order the checker pushes them.
 pub open spec fn host_ctx(h: Seq<(u32, STyp)>, n: nat) -> Ctx
     decreases n,
