@@ -451,6 +451,89 @@ pub proof fn lemma_let_mono(d: Denv, g: Ctx, e1: SExp, e2: SExp, t1: STyp, t: ST
     assert(valid(dv, d, g, SExp::Let(Box::new(e1), Box::new(e2)), t));
 }
 
+/// Reading a term through the binder stack changes neither whether it is a value to generalize
+/// nor whether it is a function or a numeral.
+pub proof fn lemma_gen_value_op(e: SExp, k: nat, sc: Seq<Atom>)
+    ensures
+        is_gen_value(op(e, k, sc)) == is_gen_value(e),
+        let_open(op(e, k, sc)) == let_open(e),
+    decreases e,
+{
+    match e {
+        SExp::Rec(fs) => lemma_gen_fields_op(*fs, k, sc),
+        SExp::Letrec(fs, b) => {
+            lemma_gen_fields_op(*fs, k + 1, sc);
+            lemma_gen_value_op(*b, k + 1, sc);
+        },
+        SExp::ToFloat(a) | SExp::Fold(a) | SExp::Unfold(a) | SExp::Con(_, _, a) => {
+            lemma_gen_value_op(*a, k, sc)
+        },
+        SExp::Spread(a, _, b) => {
+            lemma_gen_value_op(*a, k, sc);
+            lemma_gen_value_op(*b, k, sc);
+        },
+        _ => {},
+    }
+}
+
+pub proof fn lemma_gen_fields_op(fs: SFields, k: nat, sc: Seq<Atom>)
+    ensures
+        is_gen_fields(op_fields(fs, k, sc)) == is_gen_fields(fs),
+    decreases fs,
+{
+    match fs {
+        SFields::Nil => {},
+        SFields::Cons(_, e, rest) | SFields::Meth(_, e, rest) => {
+            lemma_gen_value_op(*e, k, sc);
+            lemma_gen_fields_op(*rest, k, sc);
+        },
+    }
+}
+
+/// What a `let` keeps monomorphic adds exactly the pin's variables to the context's.
+pub proof fn lemma_pin_ctx(tm: STyp, g: Ctx)
+    ensures
+        ftv_ctx(pin_ctx(tm, g)) == ftv_typ(tm).union(ftv_ctx(g)),
+        frv_ctx(pin_ctx(tm, g)) == frv_typ(tm).union(frv_ctx(g)),
+{
+    let c = pin_ctx(tm, g);
+    assert(c.drop_first() =~= g);
+    assert(ftv_ctx(c) =~= ftv_typ(tm).union(ftv_ctx(g)));
+    assert(frv_ctx(c) =~= frv_typ(tm).union(frv_ctx(g)));
+}
+
+pub proof fn lemma_let_gen(
+    d: Denv,
+    g: Ctx,
+    e1: SExp,
+    e2: SExp,
+    t1: STyp,
+    tm: STyp,
+    t: STyp,
+    vt: Set<Atom>,
+    vr: Set<Atom>,
+    ks: Seq<(Atom, Sort)>,
+    rks: Seq<(Atom, (Sort, Seq<Label>))>,
+    x: Atom,
+)
+    requires
+        is_gen_value(e1),
+        vt == ftv_typ(t1).difference(ftv_ctx(pin_ctx(tm, g))),
+        vr == frv_typ(t1).difference(frv_ctx(pin_ctx(tm, g))),
+        lit_pinned(e1, vt, ks),
+        derivable(gen_env(d, vt, vr, ks, rks), g, e1, t1),
+        fresh(x, g, fv_exp(e2)),
+        derivable(d, cons_ctx(x, gen_sch(pin_ctx(tm, g), t1, ks, rks), g), open_exp(e2, 0, x), t),
+    ensures
+        derivable(d, g, SExp::Let(Box::new(e1), Box::new(e2)), t),
+{
+    let p1 = choose|p: Deriv| valid(p, gen_env(d, vt, vr, ks, rks), g, e1, t1);
+    let p2 = choose|p: Deriv|
+        valid(p, d, cons_ctx(x, gen_sch(pin_ctx(tm, g), t1, ks, rks), g), open_exp(e2, 0, x), t);
+    let dv = Deriv::V_Let { t1, tm, vt, vr, ks, rks, x, p1: Box::new(p1), p2: Box::new(p2) };
+    assert(valid(dv, d, g, SExp::Let(Box::new(e1), Box::new(e2)), t));
+}
+
 /// A binder's atom, new to the context, is new to the body read through the binder stack.
 pub proof fn lemma_fresh_binder(b: SExp, k: nat, g: Ctx, sc: Seq<Atom>, hosts: Set<Atom>, x: Atom)
     requires

@@ -327,6 +327,78 @@ impl Ctx {
         true
     }
 
+    /// The type variables free in some scheme of the context.
+    pub fn ftv(&self) -> (out: BTreeSet<Atom>)
+        ensures
+            nat_set(out@) == spec::ftv_ctx(self@),
+    {
+        let mut out = set_new();
+        let len = self.entries.len();
+        let mut i = 0;
+        proof {
+            lemma_nat_set_empty();
+            assert(self@.skip(len as int) =~= Seq::<(nat, spec::SScheme)>::empty());
+        }
+        while i < len
+            invariant
+                i <= len,
+                len == self.entries.len(),
+                nat_set(out@) == spec::ftv_ctx(self@.skip((len - i) as int)),
+            decreases len - i,
+        {
+            let ghost before = out@;
+            let s: &Scheme = &self.entries[i].1;
+            s.ftv(&mut out);
+            proof {
+                let g = self@.skip((len - i - 1) as int);
+                assert(g.drop_first() =~= self@.skip((len - i) as int));
+                assert(g[0].1 == s@);
+                assert(nat_set(out@) =~= spec::ftv_ctx(g));
+            }
+            i += 1;
+        }
+        proof {
+            assert(self@.skip(0) =~= self@);
+        }
+        out
+    }
+
+    /// The type variables free in some scheme of the context.
+    pub fn frv(&self) -> (out: BTreeSet<Atom>)
+        ensures
+            nat_set(out@) == spec::frv_ctx(self@),
+    {
+        let mut out = set_new();
+        let len = self.entries.len();
+        let mut i = 0;
+        proof {
+            lemma_nat_set_empty();
+            assert(self@.skip(len as int) =~= Seq::<(nat, spec::SScheme)>::empty());
+        }
+        while i < len
+            invariant
+                i <= len,
+                len == self.entries.len(),
+                nat_set(out@) == spec::frv_ctx(self@.skip((len - i) as int)),
+            decreases len - i,
+        {
+            let ghost before = out@;
+            let s: &Scheme = &self.entries[i].1;
+            s.frv(&mut out);
+            proof {
+                let g = self@.skip((len - i - 1) as int);
+                assert(g.drop_first() =~= self@.skip((len - i) as int));
+                assert(g[0].1 == s@);
+                assert(nat_set(out@) =~= spec::frv_ctx(g));
+            }
+            i += 1;
+        }
+        proof {
+            assert(self@.skip(0) =~= self@);
+        }
+        out
+    }
+
     pub fn pop(&mut self)
         requires
             old(self)@.len() > 0,
@@ -460,6 +532,57 @@ impl Checker {
     {
         self.ctx.pop();
         let _ = self.scope.pop();
+    }
+
+    /// The variables of `t` that are free in neither `pin` nor the context.
+    fn quantified(&self, t: &Typ, pin: Option<&Typ>) -> (r: (BTreeSet<Atom>, BTreeSet<Atom>))
+        ensures
+            match pin {
+                Some(tm) => {
+                    &&& nat_set(r.0@) == spec::ftv_typ(t@).difference(
+                        spec::ftv_ctx(spec::pin_ctx(tm@, self.ctx@)),
+                    )
+                    &&& nat_set(r.1@) == spec::frv_typ(t@).difference(
+                        spec::frv_ctx(spec::pin_ctx(tm@, self.ctx@)),
+                    )
+                },
+                None => {
+                    &&& nat_set(r.0@) == spec::ftv_typ(t@).difference(spec::ftv_ctx(self.ctx@))
+                    &&& nat_set(r.1@) == spec::frv_typ(t@).difference(spec::frv_ctx(self.ctx@))
+                },
+            },
+    {
+        let mut vars_t = set_new();
+        let mut vars_r = set_new();
+        ftv_typ(t, &mut vars_t);
+        frv_typ(t, &mut vars_r);
+        let mut bound_t = self.ctx.ftv();
+        let mut bound_r = self.ctx.frv();
+        let ghost ctx_t = bound_t@;
+        let ghost ctx_r = bound_r@;
+        if let Some(pin) = pin {
+            ftv_typ(pin, &mut bound_t);
+            frv_typ(pin, &mut bound_r);
+            proof {
+                lemma_pin_ctx(pin@, self.ctx@);
+            }
+        }
+        let mut vt = set_new();
+        let mut vr = set_new();
+        set_add_minus(&mut vt, &vars_t, &bound_t);
+        set_add_minus(&mut vr, &vars_r, &bound_r);
+        proof {
+            lemma_nat_set_empty();
+            lemma_nat_set_union(Set::<u32>::empty(), vars_t@.difference(bound_t@));
+            lemma_nat_set_union(Set::<u32>::empty(), vars_r@.difference(bound_r@));
+            lemma_nat_set_difference(vars_t@, bound_t@);
+            lemma_nat_set_difference(vars_r@, bound_r@);
+            assert(nat_set(vars_t@) =~= spec::ftv_typ(t@));
+            assert(nat_set(vars_r@) =~= spec::frv_typ(t@));
+            assert(nat_set(vt@) =~= nat_set(vars_t@).difference(nat_set(bound_t@)));
+            assert(nat_set(vr@) =~= nat_set(vars_r@).difference(nat_set(bound_r@)));
+        }
+        (vt, vr)
     }
 
     /// `vtyping`: the type of `e` at `dv` in the context, if `dv` derives it.
@@ -706,7 +829,60 @@ impl Checker {
                 }
                 Ok(t)
             },
-            (Exp::Let(..), Deriv::Let { .. }) => self.pending_gen(d, e, dv),
+            (Exp::Let(e1, e2), Deriv::Let { t1, tm, ks, rks, x, value, body }) => {
+                let ghost g = self.ctx@;
+                let ghost sc = self.sc();
+                let ghost scv = self.scope@;
+                let ghost hosts = self.hosts@;
+                ensure(is_gen_value(e1), "V_Let", "the bound term is not a value")?;
+                let (vt, vr) = self.quantified(t1, Some(tm));
+                ensure(lit_pinned(e1, &vt, ks), "V_Let", "a quantified variable is Literal")?;
+                let inner = gen_env(d, &vt, &vr, ks, rks);
+                let got = self.infer(&inner, e1, value)?;
+                ensure(
+                    got.same(t1),
+                    "V_Let",
+                    "the bound term's type is not the one generalized",
+                )?;
+                let scheme = Scheme {
+                    tq: vt,
+                    rq: vr,
+                    body: t1.clone(),
+                    sk: clone_csort(ks),
+                    rk: clone_crkind(rks),
+                };
+                let ghost sch = scheme@;
+                self.enter("V_Let", *x, scheme)?;
+                let r = self.infer(d, e2, body);
+                self.leave();
+                proof {
+                    assert(spec::cons_ctx(*x as nat, sch, g).drop_first() =~= g);
+                    assert(scv.push(*x).drop_last() =~= scv);
+                }
+                let t = r?;
+                proof {
+                    let b = exp_view(**e2);
+                    lemma_open_op(b, 0, sc, *x as nat);
+                    lemma_fresh_binder(b, 1, g, sc, hosts, *x as nat);
+                    lemma_gen_value_op(exp_view(**e1), 0, sc);
+                    lemma_pin_ctx(tm@, g);
+                    lemma_let_gen(
+                        d@,
+                        g,
+                        op(exp_view(**e1), 0, sc),
+                        op(b, 1, sc),
+                        t1@,
+                        tm@,
+                        t@,
+                        sch.tq,
+                        sch.rq,
+                        sch.sk,
+                        sch.rk,
+                        *x as nat,
+                    );
+                }
+                Ok(t)
+            },
             (Exp::Letrec(..), Deriv::Letrec { .. })
             | (Exp::Rec(_), Deriv::Record(_))
             | (Exp::Proj(..), Deriv::Proj(_))
@@ -741,58 +917,6 @@ impl Checker {
         let t = self.infer(d, e, sub)?;
         ensure(teq_d(d, &t, target), "V_Conv", "the types are not convertible")?;
         Ok(target.clone())
-    }
-
-    /// `V_Let`: generalization (the rest of S4a).
-    #[verifier::external_body]
-    fn pending_gen(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
-        requires
-            old(self).inv(),
-            closed(e@, old(self).scope.len() as nat, old(self).hosts@),
-        ensures
-            final(self).hosts == old(self).hosts,
-            final(self).ctx@ == old(self).ctx@,
-            final(self).scope@ == old(self).scope@,
-            r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
-    {
-        match (e, dv) {
-            (
-                Exp::Let(e1, e2),
-                Deriv::Let {
-                    t1,
-                    tm,
-                    ks,
-                    rks,
-                    x,
-                    value,
-                    body,
-                },
-            ) => {
-                ensure(is_gen_value(e1), "V_Let", "the bound term is not a value")?;
-                let (vt, vr) = self.quantified(t1, Some(tm));
-                ensure(
-                    lit_pinned(e1, &vt, ks),
-                    "V_Let",
-                    "a quantified variable is Literal",
-                )?;
-                let inner = gen_env(d, &vt, &vr, ks, rks);
-                let got = self.infer(&inner, e1, value)?;
-                ensure(
-                    got == *t1,
-                    "V_Let",
-                    "the bound term's type is not the one generalized",
-                )?;
-                let scheme = Scheme {
-                    tq: vt,
-                    rq: vr,
-                    body: t1.clone(),
-                    sk: ks.clone(),
-                    rk: rks.clone(),
-                };
-                self.binder("V_Let", *x, scheme, |s| s.infer(d, e2, body))
-            }
-            _ => fail("vtyping", "the derivation does not fit the term"),
-        }
     }
 
     /// `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict`: records, projection, restriction, spread and presence (S4c).
@@ -1106,36 +1230,51 @@ pub fn check(cert: &Cert) -> (r: Result<(), CertError>)
     Ok(())
 }
 
+/// `lit_pinned e V k`: unless the term is a function or a numeral, no quantified variable has
+/// the sort `Literal`.
+fn lit_pinned(e: &Exp, vt: &BTreeSet<Atom>, ks: &CSort) -> (r: bool)
+    ensures
+        r ==> spec::lit_pinned(e@, nat_set(vt@), csort_view(ks@)),
+{
+    if let_open(e) {
+        return true;
+    }
+    let items = set_items(vt);
+    let mut i = 0;
+    while i < items.len()
+        invariant
+            i <= items.len(),
+            forall|j: int|
+                0 <= j < i ==> spec::sortfn_of(csort_view(ks@), #[trigger] items@[j] as nat)
+                    != spec::Sort::Literal,
+        decreases items.len() - i,
+    {
+        if sortfn(ks, items[i]).is(Sort::Literal) {
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        broadcast use Set::lemma_map_contains;
+
+        assert forall|a: nat| nat_set(vt@).contains(a) implies spec::sortfn_of(
+            csort_view(ks@),
+            a,
+        ) != spec::Sort::Literal by {
+            let x = choose|x: u32| vt@.contains(x) && x as nat == a;
+            assert(items@.contains(x));
+            let j = choose|j: int| 0 <= j < items@.len() && items@[j] == x;
+        }
+    }
+    true
+}
+
 #[verifier::external_body]
 fn host_ty_ok(t: &Typ) -> bool {
     host_ty(t)
 }
 
 } // verus!
-
-impl Ctx {
-    fn ftv(&self) -> BTreeSet<Atom> {
-        let mut out = BTreeSet::new();
-        for (_, s) in &self.entries {
-            s.ftv(&mut out);
-        }
-        out
-    }
-
-    fn frv(&self) -> BTreeSet<Atom> {
-        let mut out = BTreeSet::new();
-        for (_, s) in &self.entries {
-            s.frv(&mut out);
-        }
-        out
-    }
-}
-
-/// `lit_pinned e V k`: unless the term is a function or a numeral, no quantified variable has
-/// the sort `Literal`.
-fn lit_pinned(e: &Exp, vt: &BTreeSet<Atom>, ks: &CSort) -> bool {
-    let_open(e) || vt.iter().all(|&a| sortfn(ks, a) != Sort::Literal)
-}
 
 fn labels_distinct(fs: &[Field]) -> bool {
     fs.iter()
@@ -1174,22 +1313,6 @@ impl Checker {
         self.scope.pop();
         self.ctx.pop();
         out
-    }
-
-    /// The variables of `t` that are free in neither `pin` nor the context.
-    fn quantified(&self, t: &Typ, pin: Option<&Typ>) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
-        let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
-        ftv_typ(t, &mut vt);
-        frv_typ(t, &mut vr);
-        let (mut bound_t, mut bound_r) = (self.ctx.ftv(), self.ctx.frv());
-        if let Some(pin) = pin {
-            ftv_typ(pin, &mut bound_t);
-            frv_typ(pin, &mut bound_r);
-        }
-        (
-            vt.difference(&bound_t).copied().collect(),
-            vr.difference(&bound_r).copied().collect(),
-        )
     }
 
     /// `vfield_typing`: the fields, each at its derivation, and the row they build.

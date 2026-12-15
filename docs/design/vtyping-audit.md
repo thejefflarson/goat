@@ -129,8 +129,8 @@ atom is fresh for the opened body because the term is closed over the host names
 | --- | --- | --- |
 | `V_Var` (with `vinst`), `V_Num`, `V_Dec`, `V_True`, `V_False`, `V_Unit`, `V_Str` | proved | `Checker::infer` |
 | `V_Abs`, `V_App`, `V_If`, `V_LetMono` | proved | `Checker::infer` |
+| `V_Let` (generalization) | proved | `Checker::infer`, with `Ctx::ftv`/`frv`, `quantified`, `lit_pinned`, `gen_env`, `lemma_let_gen` |
 | `V_ToFloat`, `V_Bin` | proved | `Checker::infer`, `bin_sig` |
-| `V_Let` (generalization) | S4(a) pending | `Checker::pending_gen` |
 | `V_Conv` (`teq_d`) | S4(b) pending | `Checker::pending_conv` |
 | `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict` | S4(c) pending | `Checker::pending_records` |
 | `V_Con`, `V_Match` | S4(d) pending | `Checker::pending_tags` |
@@ -149,8 +149,8 @@ Everything outside this table is proved or checked by Verus.
 
 | Item | What is assumed |
 | --- | --- |
-| `Checker::pending_gen`, `pending_conv`, `pending_records`, `pending_tags`, `pending_objects` | The rules in the table above satisfy the postcondition of `infer`. |
-| `model::set_new`, `set_insert`, `set_contains`, `set_items` | `BTreeSet<u32>` does what its documentation says, stated against vstd's `Set` view. |
+| `Checker::pending_conv`, `pending_records`, `pending_tags`, `pending_objects` | The rules in the table above satisfy the postcondition of `infer`. |
+| `model::set_new`, `set_insert`, `set_contains`, `set_clone`, `set_items` | `BTreeSet<u32>` does what its documentation says, stated against vstd's `Set` view. (`set_add_minus`, which `V_Let`'s generalization uses, is built from them and proved.) |
 | `fail`, `host_ty_ok` | `fail` returns `Err`; `host_ty_ok` has no postcondition (an extra rejection, never relied on). |
 | `ExCertError` | The error type is opaque to Verus. |
 | teq bridge (S4b) | `teq_d` decides what `spec::teq_d` decides: the pending `V_Conv`, plus the two Rocq lemmas in the S3 scope note. |
