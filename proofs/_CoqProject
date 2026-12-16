@@ -218,5 +218,6 @@ GoatTypingEq.v
 GoatTypingEqMeta.v
 GoatTypingEqSpread.v
 GoatTypingEqSubst.v
+GoatTypingEqSound.v
 GoatVTyping.v
 GoatVTypingExample.v

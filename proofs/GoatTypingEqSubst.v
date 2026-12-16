@@ -127,4 +127,97 @@ Qed.
 Lemma typing_sch_equiv_ctx_q : forall D G G' e T,
   typing_eq D G e T -> ctx_equiv G G' -> typing_eq D G' e T.
 Proof. intros. eapply (proj1 typing_sch_equiv_ctx_mut_q); eauto. Qed.
+Lemma typing_ftv_mono_mut_q :
+  (forall D G e T, typing_eq D G e T -> forall G', ctx_more_gen D G G' -> typing_eq D G' e T) /\
+  (forall D G fs R, field_typing_eq D G fs R -> forall G', ctx_more_gen D G G' -> field_typing_eq D G' fs R).
+Proof.
+  apply typing_eq_field_mutind; intros.
+  - (* TQ_Var *) destruct (ctx_more_gen_binds _ _ _ _ _ H b) as [s' [Hb' Hg]].
+    apply TQ_Var with (s := s'); eauto using ctx_more_gen_uniq, sch_more_gen_inst.
+  - apply TQ_Num; eauto using ctx_more_gen_uniq.
+  - apply TQ_Dec; eauto using ctx_more_gen_uniq.
+  - apply TQ_True; eauto using ctx_more_gen_uniq.
+  - apply TQ_False; eauto using ctx_more_gen_uniq.
+  - (* TQ_Abs *) apply TQ_Abs with (L := L); intros x Hx.
+    apply H; auto. apply ctx_more_gen_cons; auto using sch_more_gen_refl.
+  - eapply TQ_App; eauto.
+  - (* TQ_Let *)
+    assert (HV : forall a, a `in` ftv_ctx G -> a `notin` AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm G)))
+      by (intros a Ha Hd; apply AtomSetFacts.diff_iff in Hd; rewrite ftv_pin_ctx in Hd; fsetdec).
+    assert (HVr : forall a, a `in` frv_ctx G -> a `notin` AtomSetImpl.diff (frv_typ T1) (frv_ctx (pin_ctx Tm G)))
+      by (intros a Ha Hd; apply AtomSetFacts.diff_iff in Hd; rewrite frv_pin_ctx in Hd; fsetdec).
+    assert (HF : ftv_ctx G' [<=] ftv_ctx G) by (intros a Ha; eapply ctx_more_gen_Ftv; eauto).
+    assert (HR : frv_ctx G' [<=] frv_ctx G) by (intros a Ha; eapply ctx_more_gen_Frv; eauto).
+    assert (HF' : ftv_ctx (pin_ctx Tm G') [<=] ftv_ctx (pin_ctx Tm G))
+      by (rewrite !ftv_pin_ctx; fsetdec).
+    assert (HR' : frv_ctx (pin_ctx Tm G') [<=] frv_ctx (pin_ctx Tm G))
+      by (rewrite !frv_pin_ctx; fsetdec).
+    destruct (repin Tm G G' HF HR) as [Tm' [HFe HRe]].
+    set (V := AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm G))).
+    assert (HVe : AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm' G')) [=] V)
+      by (unfold V; rewrite HFe; reflexivity).
+    apply TQ_Let with (L := L) (T1 := T1) (Tm := Tm') (k := kup D V k)
+      (rk := rkup D (AtomSetImpl.diff (frv_typ T1) (frv_ctx (pin_ctx Tm G))) rk); auto.
+    + eapply lit_pinned_kup; [ exact l | ]. rewrite HVe. fsetdec.
+    + eapply typing_pw_q.
+      * apply H. apply ctx_more_gen_extr; [ exact HVr | ].
+        apply ctx_more_gen_ext; [ exact HV | exact H1 ].
+      * apply denv_eq_trans with
+          (D2 := extr (ext D (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm' G'))) (kup D V k))
+                 (AtomSetImpl.diff (frv_typ T1) (frv_ctx (pin_ctx Tm G))) rk).
+        -- apply extr_pw. apply ext_kup_d. rewrite HVe. fsetdec.
+        -- apply extr_rkup; [ intros; reflexivity | ].
+           intros b Hb. apply AtomSetFacts.diff_iff in Hb as [Hb Hc].
+           apply AtomSetFacts.diff_iff. split; [ exact Hb | intro Hd; apply Hc; apply HRe; exact Hd ].
+    + intros x Hx. apply H0; auto.
+      apply ctx_more_gen_cons; [ apply gen_more_gen; [ rewrite HFe; fsetdec | exact HRe ] | exact H1 ].
+  - (* TQ_LetMono *) apply TQ_LetMono with (L := L) (T1 := T1); auto. intros x Hx.
+    apply H0; auto. apply ctx_more_gen_cons; auto using sch_more_gen_refl.
+  - (* TQ_Letrec *)
+    assert (HV : forall a, a `in` ftv_ctx G -> a `notin` AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx G))
+      by (intros a Ha Hd; apply AtomSetFacts.diff_iff in Hd; tauto).
+    assert (HVr : forall a, a `in` frv_ctx G -> a `notin` AtomSetImpl.diff (frv_typ (typ_Record R)) (frv_ctx G))
+      by (intros a Ha Hd; apply AtomSetFacts.diff_iff in Hd; tauto).
+    assert (HF : ftv_ctx G' [<=] ftv_ctx G) by (intros a Ha; eapply ctx_more_gen_Ftv; eauto).
+    assert (HR : frv_ctx G' [<=] frv_ctx G) by (intros a Ha; eapply ctx_more_gen_Frv; eauto).
+    apply TQ_Letrec with (L := L) (R := R)
+      (k := kup D (AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx G)) k)
+      (rk := rkup D (AtomSetImpl.diff (frv_typ (typ_Record R)) (frv_ctx G)) rk); auto.
+    + intros p Hp. eapply field_typing_eq_pw.
+      * apply H; auto. apply ctx_more_gen_cons; [ apply sch_more_gen_refl | ].
+        apply ctx_more_gen_extr; [ exact HVr | ].
+        apply ctx_more_gen_ext; [ exact HV | exact H1 ].
+      * apply denv_eq_trans with
+          (D2 := extr (ext D (AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx G')) (kup D (AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx G)) k))
+                 (AtomSetImpl.diff (frv_typ (typ_Record R)) (frv_ctx G)) rk).
+        -- apply extr_pw. apply ext_kup_d. intros b Hb. apply AtomSetFacts.diff_iff in Hb as [Hb Hc].
+           apply AtomSetFacts.diff_iff. split; [ exact Hb | intro Hd; apply Hc; apply HF; exact Hd ].
+        -- apply extr_rkup; [ intros; reflexivity | ].
+           intros b Hb. apply AtomSetFacts.diff_iff in Hb as [Hb Hc].
+           apply AtomSetFacts.diff_iff. split; [ exact Hb | intro Hd; apply Hc; apply HR; exact Hd ].
+    + intros p Hp. apply H0; auto.
+      apply ctx_more_gen_cons; [ apply gen_more_gen; assumption | exact H1 ].
+  - apply TQ_Record; eauto.
+  - eapply TQ_Obj; eauto.
+  - eapply TQ_Proj; eauto.
+  - eapply TQ_Conv; eauto.
+  - (* TQ_Unit *) apply TQ_Unit; eauto using ctx_more_gen_uniq.
+  - (* TQ_Str *) apply TQ_Str; eauto using ctx_more_gen_uniq.
+  - (* TQ_If *) eapply TQ_If; eauto.
+  - (* TQ_ToFloat *) eapply TQ_ToFloat; eauto.
+  - (* TQ_Bin *) eapply TQ_Bin; eauto.
+  - (* TQ_Spread *) eapply TQ_Spread; eauto.
+  - (* TQ_SpreadL *) eapply TQ_SpreadL; eauto.
+  - (* TQ_Restrict *) eapply TQ_Restrict; eauto.
+  - (* TQ_Con *) eapply TQ_Con; eauto.
+  - (* TQ_Match *) eapply TQ_Match with (L := L); [ eauto | assumption | | intros e0 Hd; eauto ].
+    intros tg b Hf x Hx. eapply (H0 tg b Hf x Hx).
+    apply ctx_more_gen_cons; auto using sch_more_gen_refl.
+  - apply FQ_nil; eauto using ctx_more_gen_uniq.
+  - eapply FQ_cons; eauto.
+  - eapply FQ_meth; eauto.
+Qed.
 
+Lemma typing_ftv_mono_q : forall D G e T G',
+  typing_eq D G e T -> ctx_more_gen D G G' -> typing_eq D G' e T.
+Proof. intros. eapply (proj1 typing_ftv_mono_mut_q); eauto. Qed.
