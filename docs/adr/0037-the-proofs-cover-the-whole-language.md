@@ -79,8 +79,8 @@ are well typed.
 6. **The proven algorithm is tied to the Rust checker by differential testing.**
    The algorithm proof of decision 2 covers a model of inference written in
    Coq. That model is extracted to an executable and run against
-   `checker/src/infer.rs` on the whole test corpus in CI and on the fuzzer's
-   programs nightly (`nightly-fuzz.yml`). Any disagreement, in accept or reject
+   `checker/src/infer.rs` on the whole test corpus in CI (the nightly fuzz that
+   also ran it was retired 2026-12-16, see the amendment at the end). Any disagreement, in accept or reject
    or in the inferred type up to renaming, fails the run. A disagreement is
    caught only on programs that are tested; that is the accepted gap.
    - Rejected for now: replacing the Rust checker with the extracted Coq one
@@ -519,3 +519,10 @@ iso-recursive, and decision 2's completeness theorem for the Rust checker is def
 The design and re-proof plan are in `docs/design/equi-recursive-conversion.md`: the conversion
 is a new relation beside `teq` (not an edit of it), added to `typing` as one rule, so every
 existing derivation stays valid.
+
+## Amendment (2026-12-16): no nightly fuzz differential
+
+Decision 6 no longer includes "the fuzzer's programs nightly". The `nightly-fuzz.yml` workflow, the
+`fuzz/` crate and the driver's `--serve` mode are removed, because a scheduled check nobody watches
+is worse than a red one. The differential against the extracted algorithm runs on the corpus in
+every `coq` build, as before, and the per-PR bolero tests in `parser`, `checker` and `cli` stay.

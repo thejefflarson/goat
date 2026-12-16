@@ -415,8 +415,6 @@ allocation or indirect call. The scheme below is the general fallback.)
   targets (less fragmentation on small RAM).
 - **Leak checking:** debug runtime keeps a live-allocation count, exported as
   `goat_live_allocs()`. Every e2e test asserts 0 after `goat_entry`.
-- [ ] AFL fuzzer (`fuzz/`): compile-and-run random programs, assert no leak,
-      no double free (debug allocator poisons freed blocks).
 - Later: Perceus reuse (in-place update when rc == 1). Matters for lists.
 
 ## Phase 7 — Variants, `match`, recursive types

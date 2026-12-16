@@ -488,52 +488,6 @@ let batch path =
   end;
   if !bad > 0 || !unary + !curried = 0 then exit 1
 
-(* `--serve` reads one corpus line per input line and answers each with one
-   line, flushed at once:
-
-       OK                       the two agree
-       SKIP <reason>            not compared (a recursive type the algorithm refuses)
-       MISMATCH <class> <ours> || <theirs>
-       SLOW                     the algorithm ran past `watchdog` seconds
-       ERROR <message>          the line is malformed
-
-   `--plant` inverts the checker's acceptance in every verdict, so each
-   comparison of a U line differs: a harness that cannot see the planted
-   divergence is not looking. *)
-exception Slow
-
-let watchdog = 10.0
-
-let flip verdict = if verdict = "ERR" then "OK Number" else "ERR"
-
-let serve plant =
-  Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> raise Slow));
-  let arm secs =
-    ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.0; it_value = secs })
-  in
-  let reply fmt = Printf.ksprintf (fun s -> print_string s; print_char '\n'; flush stdout) fmt in
-  try
-    while true do
-      let line = input_line stdin in
-      match
-        let mode, sexp, verdict, _ = split_line line in
-        let verdict = if plant then flip verdict else verdict in
-        arm watchdog;
-        let outcome = judge mode sexp verdict in
-        arm 0.0;
-        (outcome, verdict)
-      with
-      | Compared _, _ -> reply "OK"
-      | Skipped _, _ -> reply "SKIP curried-rejection"
-      | Refused m, _ -> reply "SKIP refused-%c" m
-      | Differs (cls, ours), theirs -> reply "MISMATCH %s %s || %s" cls (one_line ours) (one_line theirs)
-      | exception Slow -> reply "SLOW"
-      | exception e ->
-          arm 0.0;
-          reply "ERROR %s" (one_line (Printexc.to_string e))
-    done
-  with End_of_file -> ()
-
 (* `--loops` reads the corpus written with `--cycles`, whose first column is
    how many entries the checker cut because a record would have to contain
    itself, and compares it, on every program the checker accepts, with
@@ -676,6 +630,5 @@ let pinned_unify () =
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--loops" :: path :: _ -> loops path
-  | _ :: "--serve" :: rest -> serve (rest = [ "--plant" ])
   | _ :: path :: _ -> pinned_unify (); batch path
   | _ -> pinned_unify (); batch "-"

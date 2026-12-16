@@ -242,3 +242,10 @@ if a future macOS release blocks a sandboxed `Process` launch of `codesign`.
 - **Play mode (decision 6).** Play runs the program and shows only its canvas,
   full screen. Leaving Play keeps the program running, so the editor shows the
   same picture, and Stop stays one tap away. macOS has no Play button.
+
+## Amendment (2026-12-16): `pulley_spike` removed
+
+The `pulley_spike/` crate is deleted. Its results and the decision they support stay in the S1
+amendment above, and the crate itself is recorded at its last commit, `824e5ca5`
+(`git show 824e5ca5:pulley_spike/README.md`). The iPhone p95 frame-time gate is measured on the
+shipped `hosts/apple` app, not on a standalone spike.
