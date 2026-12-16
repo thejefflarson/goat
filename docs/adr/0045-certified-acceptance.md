@@ -148,3 +148,9 @@ construct with no rule. Three findings shape the milestones:
 - The calculus gets a new conversion rule, so `GoatSound.v` (progress, preservation) and the
   differential need re-proving over it. The rule is additive, so the work is a new case in each
   induction, not a rewrite.
+
+## Amendment (2026-12-16): shadow disagreement goes through CI only
+
+Decision 3 says the shadow verifier reports disagreement "in CI and in the nightly fuzz". The
+nightly fuzz is retired (ADR 0037, 2026-12-16 amendment), so a disagreement is reported through CI
+alone: the per-PR tests and the differential.

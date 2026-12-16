@@ -1,6 +1,6 @@
 //! Fuzz target: generated programs must print the same under the interpreter
 //! and wasm, and leave nothing live on either. Runs as a bounded test under `cargo test`
-//! and coverage-guided via `cargo bolero` (see fuzz/README.md).
+//! and coverage-guided via `cargo bolero`.
 
 #[path = "../../mir/tests/common/mod.rs"]
 mod common;

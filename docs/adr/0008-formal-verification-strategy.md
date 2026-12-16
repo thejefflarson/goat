@@ -1,6 +1,6 @@
 # ADR 0008 — Formal verification strategy: Coq for the type-system proof, Kani for bounded unit proofs
 
-- Status: accepted (2026-11-02)
+- Status: accepted (2026-11-02); Kani tier retired 2026-12-16 (see the amendment at the end)
 - Context: Formal-verification research sprint (parallel to docs/plan.md phases),
   CLAUDE.md, docs/plan.md "Known limitation", ADR 0001–0007
 
@@ -118,3 +118,12 @@ substitutes.
   filed separately after the model proof lands.
 - What the soundness proof does **not** cover, recorded to prevent over-claiming:
   the inference algorithm, RC memory-safety, and any feature outside the core.
+
+## Amendment (2026-12-16): the Kani tier is retired
+
+The Kani tier described under "Kani's explicit scope limit" is gone: the
+`#[cfg(kani)]` harnesses in `checker`, `goat`, `mir` and `wasm`, the nightly
+`verify.yml` job, and `docs/verification.md`. The job had stopped compiling, and a
+scheduled check nobody watches is worse than a red one. What it covered is now
+covered by Verus on `unify/` and `cert/` (ADR 0044) and by certified acceptance
+(ADR 0045). The Coq tier and the differential tests are unchanged.

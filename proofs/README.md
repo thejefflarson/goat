@@ -5,7 +5,7 @@ The mechanized soundness development for goat's type system (ADR 0008, issue
 `wasm32-unknown-unknown` build on purpose: it holds no Rust and no manifest, so
 `Cargo.toml`'s `members` never lists it and the wasm32 job's explicit `-p` list
 never reaches it. It is built by its own CI job (`.github/workflows/coq.yml`),
-independent of the Rust `check`/`wasm32` jobs and the Kani `verify` job.
+independent of the Rust `check`/`wasm32` jobs.
 
 B2 (this directory's first cut) stands up the pipeline and lands two
 infrastructure lemmas end-to-end. The soundness proof itself (progress +

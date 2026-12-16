@@ -9,6 +9,3 @@ goat_mir = { path = "../mir" }
 
 [dev-dependencies]
 goat_checker = { path = "../checker" }
-
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }

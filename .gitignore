@@ -1,7 +1,6 @@
 .DS_Store
 /target/
 **/*.rs.bk
-fuzz/out
 .claude/
 /coq-toolchain/
 /.coq-cache/

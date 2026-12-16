@@ -37,7 +37,6 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     outputs:
       rust: ${{ steps.paths.outputs.rust }}
-      fuzz: ${{ steps.paths.outputs.fuzz }}
       native: ${{ steps.paths.outputs.native }}
     steps:
       - uses: actions/checkout@v7
@@ -50,18 +49,16 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          rust='^(Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.config/|parser/|checker/|mir/|wasm/|llvm/|wamr/|goat/|cli/|canvas/|detect/|unify/|cert/|hosts/apple/engine/|web/|fuzz/|differential/|firmware/|prelude/|editor/|examples/|grammar/|docs/llm\.md$|proofs/(goat_ln\.ott|GoatShape\.v|GoatPrinterTable\.v)$|\.github/workflows/ci\.yml$|\.github/scripts/)'
-          fuzz='^(Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.config/|parser/|checker/|mir/|wamr/|goat/|cli/|detect/|fuzz/|prelude/|grammar/|examples/|\.github/workflows/ci\.yml$)'
+          rust='^(Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.config/|parser/|checker/|mir/|wasm/|llvm/|wamr/|goat/|cli/|canvas/|detect/|unify/|cert/|hosts/apple/engine/|web/|differential/|firmware/|prelude/|editor/|examples/|grammar/|docs/llm\.md$|proofs/(goat_ln\.ott|GoatShape\.v|GoatPrinterTable\.v)$|\.github/workflows/ci\.yml$|\.github/scripts/)'
           native='^(llvm/|native/|mir/|cli/src/native_build\.rs$|\.github/workflows/ci\.yml$)'
           if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "No usable base; running everything."
-            printf 'rust=true\nfuzz=true\nnative=true\n' >> "$GITHUB_OUTPUT"
+            printf 'rust=true\nnative=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files=$(git diff --name-only "$BASE...$HEAD")
           matches() { printf '%s\n' "$files" | grep -Eq "$1" && echo true || echo false; }
           echo "rust=$(matches "$rust")" >> "$GITHUB_OUTPUT"
-          echo "fuzz=$(matches "$fuzz")" >> "$GITHUB_OUTPUT"
           echo "native=$(matches "$native")" >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
@@ -125,13 +122,6 @@ jobs:
         env:
           GOAT_RUNTIME: pulley
         run: cargo nextest run --profile ci --test-threads 2 -p goat -p goat_canvas -p goat_cli
-
-      - name: Check the standalone fuzz crate builds
-        if: needs.changes.outputs.fuzz == 'true'
-        # fuzz/ is not a workspace member, so the clippy/test steps above never
-        # touch it; this catches a fuzz target that stops compiling (e.g. a stale
-        # dep) before it silently rots the nightly fuzz run. See #326.
-        run: cd fuzz && CARGO_BUILD_JOBS=1 cargo check --tests
 
       - name: sccache stats
         if: always()

@@ -1,6 +1,6 @@
 //! Property tests for the frontend. `bolero::check!` runs as an ordinary
 //! randomized test under `cargo test`; the same targets run coverage-guided
-//! via `cargo bolero` (see fuzz/README.md).
+//! via `cargo bolero`.
 
 use bolero::check;
 
