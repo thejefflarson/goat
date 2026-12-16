@@ -1,4 +1,4 @@
-# Equi-recursive conversion in the calculus: design (S5, first PR)
+# Equi-recursive conversion in the calculus: design (S5)
 
 Governed by ADR 0045 decision 5 and the 2026-12-14 amendment to ADR 0037. Issue #1086.
 
@@ -20,7 +20,10 @@ Governed by ADR 0045 decision 5 and the 2026-12-14 amendment to ADR 0037. Issue 
   (`unroll_eqb_sound`). `T_Obj` uses it. It has no mu/mu congruence for unequal bodies, so
   it is incomplete for the coinductive case (`mu a. A -> a` against `mu b. A -> A -> b`).
 
-## Chosen formulation
+## Chosen formulation (superseded 2026-12-16)
+
+This section and "Plan" record the first design, which keeps `T_Fold` and `T_Unfold`. The
+finding below shows it unsafe; "Decision 2026-12-16" replaces it.
 
 A new relation `ceq` beside `teq`, not an edit of `teq`:
 
@@ -46,7 +49,7 @@ bounded `unroll_eq` alone: incomplete for mu against mu with different bodies.
 | `typing_tsubst_gen_mut`, `typing_weaken` | one `T_ConvR` case; needs `ceq` closed under `ap_typ` (`ap_open_mut` already commutes unrolling with substitution) |
 | `sat` lemmas (`teqD_sat`) | `sat` of a `mu` is `k_Any` only, so `ceq` preserves `k_Any` and `k_Literal` sat by head observation |
 
-## Plan
+## Plan (superseded 2026-12-16)
 
 - PR 1 (this): baseline, design, ADR note. No proof or checker change.
 - PR 2: `GoatEqui.v` (definition, refl/sym/trans, congruence, `ap` closure, unfold equation,
@@ -100,3 +103,116 @@ Ways out, each needing a decision above this PR:
 
 A premise of an existing rule changing, a type-safety failure for the new rule, or a new axiom
 halts S5 and goes to the owner.
+
+## Decision 2026-12-16: fold-free equi-recursion
+
+The owner chose the first way out above. The pieces:
+
+- `ceq`, an equality under which `mu B` equals its unfolding (`proofs/GoatEqui.v`, this PR).
+- `typing_eq`, a new typing relation with every `typing` constructor except `T_Fold` and
+  `T_Unfold`, plus a conversion rule over `ceq` (PR 2).
+- Type safety re-proved for `typing_eq`, and `typing e T` implies `typing_eq e T` when `e` has no
+  `fold` or `unfold` (PR 2).
+- The exporter emits conversions where it would emit folds, and the certificate checker decides
+  `ceq` (PR 3).
+- `typing`, `teq` and the `Complete*` development stay as they are. ADR 0045 decision 5 carries
+  the amendment.
+
+### The definition of `ceq`
+
+`ceq` is a greatest fixed point, defined as the union of all bisimulations so that it needs no
+Rocq coinduction and no axiom: `ceq a b` holds when some relation `S` containing `(a, b)` is a
+bisimulation, and `S` is one when `step S x y` holds of every pair in it. One round, `step S a b`,
+says:
+
+- every head of `a` is matched by a head of `b`, and the other way round, where `hnf T H` means
+  `T` unrolls through its leading `mu`s to the head `H`, which is not a `mu`; and
+- two matched heads `H`, `H'` satisfy `cteq S H H'`.
+
+`cteq S` is the equality of two heads in one layer. Its rules are `teq` (all the base types, the
+type variable and index heads, and every row rearrangement), arrow and group congruence with `S`
+on the components, record congruence `crq S` (the rows are equal up to `req`, with `S` on each
+entry's types), and symmetry and transitivity. A `mu` with no head, such as `mu a. a`, matches
+only another headless type.
+
+Why this formulation:
+
+1. Reflexivity, symmetry and transitivity of `ceq` are three short coinductions. Putting
+   symmetry and transitivity into `cteq` as rules is what makes them short: composing two
+   bisimulations needs no commuting lemma between `req` and the component relation.
+2. The unfolding equation is one step and holds for every `B`, guarded or not.
+3. `teq` is a rule, so `teq -> ceq` is immediate and rows (reordering, presence, absent
+   entries) are not redone.
+4. Inversion is a lemma about heads (`ceq_hnf_hrel`): matched heads are built by the same
+   constructor with `ceq` on the components. The arrow, group, record and clash lemmas below
+   are corollaries. The statement is about `hnf`, not about the syntax of the two types, because
+   a recursive type has an arrow head only after unrolling.
+5. An observation-based definition (`ceq T T'` iff every finite path agrees) would have to
+   re-derive row equivalence at every path. The bounded `unroll_eq` does not relate
+   `mu a. Int -> a` to `mu b. Int -> Int -> b`; `ceq_streams` proves `ceq` does.
+
+Two conventions to know:
+
+- A presence entry in a `Maybe` row is related by `ceq`, but `req_abs` (drop an absent entry
+  whose label the rest lacks) still reads the literal `Bool`. So `Maybe l (mu a. Bool) T R` is
+  not dropped. This makes `ceq` smaller than a full semantic equality, which is the safe
+  direction.
+- `ceq` is defined on all types, including types with free indices, but the substitution lemmas
+  below need no closure hypothesis only because they substitute type variables, never indices.
+  `open_typ` does not shift, so unrolling a `mu` with a free index can capture it; no lemma
+  here unrolls an open type for that reason.
+
+### The lemma interface for PR 2
+
+All in `proofs/GoatEqui.v`, assumption-free (`Print Assumptions` says "Closed under the global
+context").
+
+| Lemma | Statement |
+| --- | --- |
+| `ceq_refl`, `ceq_sym`, `ceq_trans` | `ceq` is an equivalence |
+| `ceq_teq` | `teq T T'` gives `ceq T T'` |
+| `ceqD_teqD`, `ceqD_refl`, `ceqD_sym`, `ceqD_trans` | `ceqD D T T'` is `ceq (nfT D T) (nfT D T')`; it contains `teqD` and is an equivalence |
+| `ceq_unfold`, `ceq_fold` | `ceq (Mu B) (open_typ 0 (Mu B) B)` and its converse, for every `B` |
+| `ceq_unroll_iff` | `ceq (Mu B) (Mu B')` iff the unrollings are `ceq` |
+| `ceq_arrow`, `ceq_grp`, `ceq_record` | congruence for the three constructors; `ceq_record` takes `crow` |
+| `crow_refl`, `crow_sym`, `crow_trans`, `crow_req`, `crow_ext`, `crow_maybe` | `crow R R'` (`crq ceq`) is an equivalence on rows containing `req`, congruent on entries |
+| `ceq_ap`, `crow_ap` | closure under `ap_typ st sr` and `ap_row st sr` for `lc_sub st sr`, with no closure hypothesis on the types |
+| `hnf_ap` | unrolling commutes with substitution |
+| `ceq_hnf_hrel` | `ceq a b` and `hnf a H` give `hnf b H'` with `H`, `H'` built by the same constructor and `ceq` on the components |
+| `ceq_arrow_inv`, `ceq_grp_inv`, `ceq_record_inv` | the arrow, group and record forms of the above |
+| `ceq_Arrow_inv`, `ceq_Grp_inv`, `ceq_Record_inv` | `ceq (Arrow A B) (Arrow A' B')` gives `ceq A A'` and `ceq B B'`; likewise group and (as `crow`) record |
+| `ceq_head_tag`, `ceq_arrow_record`, `ceq_arrow_grp`, `ceq_record_grp`, `ceq_arrow_base_head` | clashes: `ceq a b` with `hnf a H`, `hnf b H'` gives `thead_tag H = thead_tag H'` |
+| `ceqD_Arrow_inv`, `ceqD_Grp_inv`, `ceqD_Record_inv` | the same at `nfT` |
+| `hnf_mu_body` | `Mu B` has the head `open_typ 0 (Mu B) B` when `B` is neither a `mu` nor an index |
+| `ceq_streams` | `ceq (Mu (Int -> a)) (Mu (Int -> Int -> a))`, which `unroll_eq` cannot relate |
+
+What PR 2 still has to prove, because it does not hold or is not in this PR:
+
+- **`ceq` is not closed under `nfT`.** Take `D` with a row variable `r` that lacks `l`,
+  `B = Arrow (Record (Ext f (Bvar 0) (Maybe l Bool Int (Var r)))) Int`. Then `Mu B` unrolls to an
+  arrow, and `nfT D` of that arrow drops the absent entry, because `rlacksD` reads `r`'s kind.
+  But `nfT D (Mu B) = Mu B` (`nfT` stops at a `mu`), and no `ceq` rule drops the entry, because
+  `req_abs` needs `rlacks l (Var r) = true`. So `ceqD D (Mu B) (open_typ 0 (Mu B) B)` can fail.
+  The rule for PR 2 should therefore have two conversions, `ceq` (no `D`, includes unfolding) and
+  the existing `teqD`, applied one after the other. `ceqD` stays defined as asked and holds
+  every statement it can.
+- **A mu congruence over `ceq` on open bodies is not stated.** `ceq (Mu B) (Mu B')` from
+  `ceq B B'` needs an unrolling of types with free indices, and `open_typ` captures those. The
+  needed content is covered by `ceq_unroll_iff`, `ceq_ap` and `ceq_teq` (which gives
+  `teq B B'` to `ceq (Mu B) (Mu B')`). A version over a fresh type variable is possible if PR 2
+  finds it needs one.
+- **Row lookup under `crow`.** The statement `crow R R'` and `rm l R T R0` give `T'`, `R0'` with
+  `rm l R' T' R0'`, `ceq T T'` and `crow R0 R0'` is the analogue of the `GoatRows` label-surfacing
+  lemmas. It is the one inversion `T_Proj` and `T_Restrict` will want, and needs the two-sided
+  statement of `teq_shape` to go through symmetry.
+- **Productivity of a closed `mu`.** A guarded closed `Mu B` can still have no head (`B` is a
+  `mu` whose own body is its own index), so `hnf` existence is a hypothesis, or a side condition
+  on the types the exporter emits, not a theorem about `guarded`.
+
+### Plan
+
+- PR 1 (this): `GoatEqui.v` and this note.
+- PR 2: `typing_eq`, the conversion rule(s), and type safety (progress, preservation) with the
+  inversion lemmas re-proved over `ceq`; `typing` implies `typing_eq` on fold-free terms.
+- PR 3: `vtyping`, the Verus decision for `ceq`, the Rocq bridge lemma, and the exporter, to
+  take the 69 recursive failures to 0.
