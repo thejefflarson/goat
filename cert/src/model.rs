@@ -3,7 +3,7 @@
 //! postcondition the standard library guarantees; Verus does not look inside.
 //! `docs/design/vtyping-audit.md` lists them as the trusted base of the proof.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use vstd::prelude::*;
 
 verus! {
@@ -75,6 +75,61 @@ pub proof fn lemma_nat_set_difference(s: Set<u32>, t: Set<u32>)
         }
     }
     assert(nat_set(s.difference(t)) =~= nat_set(s).difference(nat_set(t)));
+}
+
+/// A map from atoms to positions, as the specification's `Map<u32, usize>`.
+#[cfg_attr(not(verus_keep_ghost), derive(Default, Clone))]
+#[verifier::external_body]
+pub struct AtomMap {
+    inner: BTreeMap<u32, usize>,
+}
+
+impl AtomMap {
+    pub uninterp spec fn map(&self) -> Map<u32, usize>;
+
+    #[verifier::external_body]
+    pub fn new() -> (r: AtomMap)
+        ensures
+            r.map() == Map::<u32, usize>::empty(),
+    {
+        AtomMap { inner: BTreeMap::new() }
+    }
+
+    #[verifier::external_body]
+    pub fn get(&self, a: u32) -> (r: Option<usize>)
+        ensures
+            match r {
+                Some(i) => self.map().contains_key(a) && self.map()[a] == i,
+                None => !self.map().contains_key(a),
+            },
+    {
+        self.inner.get(&a).copied()
+    }
+
+    #[verifier::external_body]
+    pub fn insert(&mut self, a: u32, i: usize)
+        ensures
+            final(self).map() == old(self).map().insert(a, i),
+    {
+        self.inner.insert(a, i);
+    }
+
+    #[verifier::external_body]
+    pub fn remove(&mut self, a: u32)
+        ensures
+            final(self).map() == old(self).map().remove(a),
+    {
+        self.inner.remove(&a);
+    }
+}
+
+#[verifier::external_body]
+pub fn replace<T>(dest: &mut T, src: T) -> (r: T)
+    ensures
+        *final(dest) == src,
+        r == *old(dest),
+{
+    std::mem::replace(dest, src)
 }
 
 #[verifier::external_body]

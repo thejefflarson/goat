@@ -162,6 +162,7 @@ in `cert/`; the only unverified bodies are these `external_body` items.
 | Item | What is assumed |
 | --- | --- |
 | `model::set_new`, `set_insert`, `set_contains`, `set_clone`, `set_items` | `BTreeSet<u32>` does what its documentation says, stated against vstd's `Set` view. (`set_add_minus`, which `V_Let`'s generalization uses, is built from them and proved.) |
+| `model::AtomMap` (`new`, `get`, `insert`, `remove`) and `model::replace` | `BTreeMap<u32, usize>` and `std::mem::replace` do what their documentation says, stated against a `Map<u32, usize>` view (`map`, left uninterpreted) and a plain value swap. `Ctx` keeps its name index in the map, and its type invariant ties the index and the cached free-variable sets to the entries, so lookups and generalization do not scan the context. |
 | `check::fail` | Builds a `CertError` and returns `Err`; the postcondition is `r is Err`. |
 | `ExCertError` | The error type is opaque to Verus; nothing is proved about its fields. |
 | `check::host_ty_ok` | Has no postcondition, and the theorem does not need one. `check`'s conclusion speaks of `host_ctx`, which reads the names and types as given; `host_ty_ok` only rejects a host entry whose type is not a curried arrow over boundary types, so it narrows what `check` accepts and no proof relies on it. |

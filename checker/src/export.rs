@@ -393,6 +393,7 @@ fn bop_atom(op: BinOp) -> &'static str {
 /// Reads lowered HIR as a core term, or says it is outside the fragment.
 pub struct Reader<'a> {
     pub labels: Vec<String>,
+    label_ids: HashMap<String, usize>,
     scope: Vec<Binder>,
     /// Cleared when a function or call has more than one parameter or argument,
     /// and, in a rejected program, when one has none: the reader cannot tell a
@@ -432,7 +433,7 @@ pub struct Reader<'a> {
 /// reached by the label it has in that record.
 enum Binder {
     Bound(Symbol),
-    Group(Vec<(Symbol, usize)>),
+    Group(HashMap<Symbol, usize>),
 }
 
 /// One step of a block once its groups are placed: a value binding, by its
@@ -450,35 +451,49 @@ enum Unit {
 /// generalized, has been inferred; a group is those members, in the order the
 /// checker generalizes them.
 fn function_groups(mentions: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut mentioned_by = vec![Vec::new(); mentions.len()];
+    for (member, used) in mentions.iter().enumerate() {
+        for &used in used {
+            mentioned_by[used].push(member);
+        }
+    }
     let mut pending = vec![true; mentions.len()];
-    let mut inferred: Vec<usize> = Vec::new();
+    let mut inferred = vec![false; mentions.len()];
+    let mut in_group = vec![usize::MAX; mentions.len()];
     let mut groups = Vec::new();
     for member in 0..mentions.len() {
-        inferred.push(member);
+        inferred[member] = true;
+        in_group[member] = member;
         let mut group = vec![member];
         let mut at = 0;
-        while at < group.len() {
+        let mut closed = true;
+        'grow: while at < group.len() {
             let current = group[at];
             at += 1;
-            if inferred.contains(&current) {
-                for &used in &mentions[current] {
-                    if pending[used] && !group.contains(&used) {
-                        group.push(used);
+            let users = mentioned_by[current]
+                .iter()
+                .filter(|&&other| inferred[other]);
+            for &used in mentions[current].iter().chain(users) {
+                if used == current || in_group[used] == member {
+                    continue;
+                }
+                if !inferred[used] {
+                    if pending[used] && inferred[current] {
+                        closed = false;
+                        break 'grow;
                     }
+                    continue;
                 }
-            }
-            for &other in &inferred {
-                if mentions[other].contains(&current) && !group.contains(&other) {
-                    group.push(other);
-                }
+                in_group[used] = member;
+                group.push(used);
             }
         }
-        if group.iter().all(|m| inferred.contains(m)) {
+        if closed {
             group.sort_unstable();
             for &m in &group {
                 pending[m] = false;
+                inferred[m] = false;
             }
-            inferred.retain(|m| !group.contains(m));
             groups.push(group);
         }
     }
@@ -489,6 +504,7 @@ impl<'a> Reader<'a> {
     pub fn new(types: Option<&'a HashMap<ExprId, Ty>>, certify: bool) -> Self {
         Reader {
             labels: Vec::new(),
+            label_ids: HashMap::new(),
             scope: Vec::new(),
             unary: true,
             types,
@@ -556,13 +572,10 @@ impl Reader<'_> {
     }
 
     fn label(&mut self, name: &str) -> usize {
-        match self.labels.iter().position(|l| l == name) {
-            Some(at) => at,
-            None => {
-                self.labels.push(name.to_string());
-                self.labels.len() - 1
-            }
-        }
+        *self.label_ids.entry(name.to_string()).or_insert_with(|| {
+            self.labels.push(name.to_string());
+            self.labels.len() - 1
+        })
     }
 
     /// Renumbers the labels in name order, so the calculus's `nat` order on
@@ -607,7 +620,7 @@ impl Reader<'_> {
             match binder {
                 Binder::Bound(s) if s == symbol => return Some(Core::Var(depth)),
                 Binder::Group(members) => {
-                    if let Some((_, label)) = members.iter().find(|(s, _)| s == symbol) {
+                    if let Some(label) = members.get(symbol) {
                         return Some(Core::Proj(Box::new(Core::Var(depth)), *label));
                     }
                 }
@@ -652,12 +665,18 @@ impl Reader<'_> {
             })
             .collect();
         let symbols: Vec<Symbol> = members.iter().map(|&i| bindings[i].0).collect();
+        let member_of: HashMap<Symbol, usize> =
+            symbols.iter().enumerate().map(|(m, s)| (*s, m)).collect();
         let mentions: Vec<Vec<usize>> = members
             .iter()
             .map(|&i| {
-                (0..members.len())
-                    .filter(|&m| symbols[m] != bindings[i].0 && used[i].contains(&symbols[m]))
-                    .collect()
+                let mut mentioned: Vec<usize> = used[i]
+                    .iter()
+                    .filter_map(|s| member_of.get(s).copied())
+                    .filter(|&m| symbols[m] != bindings[i].0)
+                    .collect();
+                mentioned.sort_unstable();
+                mentioned
             })
             .collect();
         let groups: Vec<Vec<usize>> = function_groups(&mentions)
@@ -748,7 +767,7 @@ impl Reader<'_> {
             }
             Unit::Group(g) => &groups[g],
         };
-        let members: Vec<(Symbol, usize)> = group
+        let members: HashMap<Symbol, usize> = group
             .iter()
             .map(|&i| {
                 let (symbol, name, _) = bindings[i];
@@ -1346,6 +1365,7 @@ const FOREIGN_GROUP: u32 = 1 << 31;
 struct Exporter<'a> {
     typed: &'a Typed,
     labels: Vec<String>,
+    label_ids: HashMap<String, usize>,
     groups: Vec<Arc<Group>>,
     /// Whether `groups[0]` is the group of the host's tags.
     has_host_group: bool,
@@ -1353,6 +1373,9 @@ struct Exporter<'a> {
     hosts: Vec<(Atom, CTyp)>,
     next: Atom,
     scope: Vec<Entry>,
+    /// How many schemes of `scope` each type and row variable is free in.
+    scope_free_t: HashMap<Atom, usize>,
+    scope_free_r: HashMap<Atom, usize>,
     binders: Vec<TypeVar>,
     /// The variables some `let` or `letrec` generalizes, as the first pass found them.
     quantified: BTreeSet<Atom>,
@@ -1589,13 +1612,10 @@ impl<'a> Exporter<'a> {
     }
 
     fn label(&mut self, name: &str) -> Label {
-        match self.labels.iter().position(|l| l == name) {
-            Some(at) => at as Label,
-            None => {
-                self.labels.push(name.to_string());
-                (self.labels.len() - 1) as Label
-            }
-        }
+        *self.label_ids.entry(name.to_string()).or_insert_with(|| {
+            self.labels.push(name.to_string());
+            self.labels.len() - 1
+        }) as Label
     }
 
     fn grounded(&self, v: TypeVar) -> bool {
@@ -1792,13 +1812,33 @@ impl<'a> Exporter<'a> {
         }
     }
 
-    fn ctx_free(&self) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
-        let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
-        for e in &self.scope {
-            e.scheme.ftv(&mut vt);
-            e.scheme.frv(&mut vr);
+    fn enter(&mut self, scheme: CScheme) {
+        self.count_free(&scheme, true);
+        self.scope.push(Entry { scheme });
+    }
+
+    fn leave(&mut self) {
+        if let Some(entry) = self.scope.pop() {
+            self.count_free(&entry.scheme, false);
         }
-        (vt, vr)
+    }
+
+    fn count_free(&mut self, scheme: &CScheme, entering: bool) {
+        let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
+        scheme.ftv(&mut vt);
+        scheme.frv(&mut vr);
+        for (vars, counts) in [(vt, &mut self.scope_free_t), (vr, &mut self.scope_free_r)] {
+            for a in vars {
+                if entering {
+                    *counts.entry(a).or_default() += 1;
+                } else if let Some(n) = counts.get_mut(&a) {
+                    *n -= 1;
+                    if *n == 0 {
+                        counts.remove(&a);
+                    }
+                }
+            }
+        }
     }
 
     /// The variables of `t` free in neither `pin` nor the context.
@@ -1806,15 +1846,14 @@ impl<'a> Exporter<'a> {
         let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
         cx::ftv_typ(t, &mut vt);
         cx::frv_typ(t, &mut vr);
-        let (mut bound_t, mut bound_r) = self.ctx_free();
+        let (mut pinned_t, mut pinned_r) = (BTreeSet::new(), BTreeSet::new());
         if let Some(pin) = pin {
-            cx::ftv_typ(pin, &mut bound_t);
-            cx::frv_typ(pin, &mut bound_r);
+            cx::ftv_typ(pin, &mut pinned_t);
+            cx::frv_typ(pin, &mut pinned_r);
         }
-        (
-            vt.difference(&bound_t).copied().collect(),
-            vr.difference(&bound_r).copied().collect(),
-        )
+        vt.retain(|a| !self.scope_free_t.contains_key(a) && !pinned_t.contains(a));
+        vr.retain(|a| !self.scope_free_r.contains_key(a) && !pinned_r.contains(a));
+        (vt, vr)
     }
 
     /// The sort of each generalized type variable and the row kind of each row variable.
@@ -1994,11 +2033,9 @@ impl<'a> Exporter<'a> {
                     return internal("a function has no function type");
                 };
                 let x = self.fresh();
-                self.scope.push(Entry {
-                    scheme: CScheme::mono((**t1).clone()),
-                });
+                self.enter(CScheme::mono((**t1).clone()));
                 let body = self.go(d, body, Some(t2));
-                self.scope.pop();
+                self.leave();
                 let (be, bd, _) = body?;
                 Ok((
                     Exp::Abs(bx(be)),
@@ -2196,9 +2233,9 @@ impl<'a> Exporter<'a> {
             Some((scheme, ..)) => scheme.clone(),
             None => CScheme::mono(vt.clone()),
         };
-        self.scope.push(Entry { scheme });
+        self.enter(scheme);
         let body = self.go(d, b, want);
-        self.scope.pop();
+        self.leave();
         let (be, bd, bt) = body?;
         let deriv = match generalized {
             Some((_, tm, ks, rks)) => Deriv::Let {
@@ -2227,8 +2264,10 @@ impl<'a> Exporter<'a> {
         want: Option<&CTyp>,
     ) -> R<Out> {
         let (p, q) = (self.fresh(), self.fresh());
+        let mut fields: Vec<&(usize, Core)> = fields.iter().collect();
+        fields.sort_by_key(|(label, _)| *label);
         let mut field_types = Vec::new();
-        for (_, value) in fields {
+        for (_, value) in &fields {
             let Some(t) = self.own_type(value, None)? else {
                 return internal("a group member has no type");
             };
@@ -2245,9 +2284,7 @@ impl<'a> Exporter<'a> {
         let (vt, vr) = self.quantify(&group, None);
         let (ks, rks) = self.kinds(&vt, &vr);
         let inner = gen_env(d, &vt, &vr, &ks, &rks);
-        self.scope.push(Entry {
-            scheme: CScheme::mono(group.clone()),
-        });
+        self.enter(CScheme::mono(group.clone()));
         let mut exps = Vec::new();
         let mut derivs = Vec::new();
         let mut failed = None;
@@ -2267,21 +2304,19 @@ impl<'a> Exporter<'a> {
                 }
             }
         }
-        self.scope.pop();
+        self.leave();
         if let Some(e) = failed {
             return Err(e);
         }
-        self.scope.push(Entry {
-            scheme: CScheme {
-                tq: vt,
-                rq: vr,
-                body: group,
-                sk: ks.clone(),
-                rk: rks.clone(),
-            },
+        self.enter(CScheme {
+            tq: vt,
+            rq: vr,
+            body: group,
+            sk: ks.clone(),
+            rk: rks.clone(),
         });
         let rest = self.go(d, body, want);
-        self.scope.pop();
+        self.leave();
         let (be, bd, bt) = rest?;
         Ok((
             Exp::Letrec(exps, bx(be)),
@@ -2427,11 +2462,9 @@ impl<'a> Exporter<'a> {
         let mut derivs = Vec::new();
         for (tag, body) in arms {
             let x = self.fresh();
-            self.scope.push(Entry {
-                scheme: CScheme::mono(tag_payload(&w, &ts, *tag as u32)),
-            });
+            self.enter(CScheme::mono(tag_payload(&w, &ts, *tag as u32)));
             let out = self.go(d, body, Some(result));
-            self.scope.pop();
+            self.leave();
             let (be, bd, _) = out?;
             cases.push((*tag as u32, be));
             derivs.push(ArmDeriv { x, body: bd });
@@ -2510,12 +2543,20 @@ fn run(
     let mut ex = Exporter {
         typed,
         labels: reader.labels.clone(),
+        label_ids: reader
+            .labels
+            .iter()
+            .enumerate()
+            .map(|(at, l)| (l.clone(), at))
+            .collect(),
         groups: reader.groups.clone(),
         has_host_group: reader.host_group.is_some(),
         foreign: Vec::new(),
         hosts: Vec::new(),
         next: 0,
         scope: Vec::new(),
+        scope_free_t: HashMap::new(),
+        scope_free_r: HashMap::new(),
         binders: Vec::new(),
         quantified: BTreeSet::new(),
         ground,
