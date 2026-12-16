@@ -520,3 +520,20 @@ Proof.
   destruct (geq_to_Record _ _ _ H) as (R0 & Hh & Hq).
   inversion Hh; subst. apply req_sym. exact Hq.
 Qed.
+
+(* [geq] respects pointwise equal environments. *)
+Lemma cteqG_pw : forall D D2 (S : typ -> typ -> Prop), denv_eq D D2 ->
+  forall T T', cteqG D S T T' -> cteqG D2 S T T'.
+Proof.
+  intros D D2 S Hd T T' C. induction C;
+    eauto using cg_arrow, cg_trans, cg_sym.
+  apply cg_base. eapply teqD_pw; eassumption.
+Qed.
+
+Lemma geq_pw : forall D D2 T T', denv_eq D D2 -> geq D T T' -> geq D2 T T'.
+Proof.
+  intros D D2 T T' Hd H. apply (geq_coind D2 (geq D)); [ | exact H ].
+  intros x y Hxy. destruct (geq_step _ _ _ Hxy) as [H1 H2]. split; intros X Hh.
+  - destruct (H1 _ Hh) as (Y & ? & ?). exists Y. split; [ assumption | eapply cteqG_pw; eassumption ].
+  - destruct (H2 _ Hh) as (Y & ? & ?). exists Y. split; [ assumption | eapply cteqG_pw; eassumption ].
+Qed.

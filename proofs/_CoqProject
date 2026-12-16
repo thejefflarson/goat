@@ -217,5 +217,6 @@ GoatConvEq.v
 GoatTypingEq.v
 GoatTypingEqMeta.v
 GoatTypingEqSpread.v
+GoatTypingEqSubst.v
 GoatVTyping.v
 GoatVTypingExample.v
