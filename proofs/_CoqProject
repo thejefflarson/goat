@@ -212,5 +212,6 @@ GoatLoopsTypingConv.v
 GoatLoopsStatement.v
 GoatCanon.v
 GoatUnroll.v
+GoatEqui.v
 GoatVTyping.v
 GoatVTypingExample.v
