@@ -215,5 +215,6 @@ GoatUnroll.v
 GoatEqui.v
 GoatConvEq.v
 GoatTypingEq.v
+GoatTypingEqMeta.v
 GoatVTyping.v
 GoatVTypingExample.v
