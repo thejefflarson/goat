@@ -483,3 +483,218 @@ Proof. intros. apply ceq_of_cteq; [ exact I | exact I | apply cteq_grp; assumpti
 
 Lemma ceq_record : forall R R', crow R R' -> ceq (typ_Record R) (typ_Record R').
 Proof. intros. apply ceq_of_cteq; [ exact I | exact I | apply cteq_rec; assumption ]. Qed.
+
+(* ================================================================== *)
+(* Closure under substitution                                           *)
+(* ================================================================== *)
+
+Lemma hnf_ap : forall st sr, lc_sub st sr -> forall C Hc, hnf C Hc ->
+  forall X, hnf (ap_typ st sr Hc) X -> hnf (ap_typ st sr C) X.
+Proof.
+  intros st sr Hl C Hc D. induction D; intros X HX.
+  - exact HX.
+  - simpl. apply hnf_mu.
+    pose proof (ap_open st sr B 0 (typ_Mu B) Hl) as E. simpl in E. rewrite <- E.
+    apply IHD. exact HX.
+Qed.
+
+Definition Sap (st : tsub) (sr : rsub) (P P' : typ) : Prop :=
+  ceq P P' \/ exists C C', ceq C C' /\ P = ap_typ st sr C /\ P' = ap_typ st sr C'.
+
+Lemma Sap_ap : forall st sr C C', ceq C C' -> Sap st sr (ap_typ st sr C) (ap_typ st sr C').
+Proof. intros. right. exists C, C'. repeat split; assumption. Qed.
+
+Lemma Sap_flip : forall st sr x y, Sap st sr y x -> Sap st sr x y.
+Proof.
+  intros st sr x y [H | (C & C' & Hc & -> & ->)].
+  - left. apply ceq_sym. assumption.
+  - right. exists C', C. repeat split; [ apply ceq_sym; assumption ].
+Qed.
+
+Lemma crq_ap : forall st sr R R', crow R R' -> crq (Sap st sr) (ap_row st sr R) (ap_row st sr R').
+Proof.
+  intros st sr R R' D. induction D; simpl.
+  - apply crq_base. apply (proj2 teq_ap_mut). assumption.
+  - apply crq_ext; [ apply Sap_ap; assumption | assumption ].
+  - apply crq_maybe; [ apply Sap_ap; assumption | apply Sap_ap; assumption | assumption ].
+  - eapply crq_trans; eassumption.
+  - apply crq_sym. assumption.
+Qed.
+
+Lemma hrel_ap : forall st sr X Y, hrel ceq X Y -> (forall a, X <> typ_Var a) ->
+  nmu (ap_typ st sr X) /\ nmu (ap_typ st sr Y) /\ hrel (Sap st sr) (ap_typ st sr X) (ap_typ st sr Y).
+Proof.
+  intros st sr X Y H Hv. destruct X, Y; simpl in H; try contradiction;
+    try (simpl; repeat split; exact I).
+  - destruct H. exact (conj I (conj I (conj (Sap_ap _ _ _ _ H) (Sap_ap _ _ _ _ H0)))).
+  - exact (conj I (conj I (crq_ap _ _ _ _ H))).
+  - exfalso. eapply Hv. reflexivity.
+  - subst. exact (conj I (conj I eq_refl)).
+  - destruct H. subst. exact (conj I (conj I (conj eq_refl (Sap_ap _ _ _ _ H0)))).
+Qed.
+
+Lemma ap_hnf_fwd : forall st sr, lc_sub st sr ->
+  forall P X, hnf P X -> forall C C', P = ap_typ st sr C -> ceq C C' ->
+    exists X', hnf (ap_typ st sr C') X' /\ cteq (Sap st sr) X X'.
+Proof.
+  intros st sr Hl P X D. induction D as [P Hn | B X D IH]; intros C C' E Hc.
+  - assert (HnC : nmu C) by (destruct C; try exact I; subst P; simpl in Hn; contradiction).
+    destruct (ceq_hnf_hrel _ _ _ Hc (hnf_here C HnC)) as (Hc' & D' & J).
+    assert (Hdec : (exists a, C = typ_Var a) \/ forall a, C <> typ_Var a).
+    { destruct C; try (right; discriminate). left. eauto. 
+      all: fail. }
+    destruct Hdec as [(a & ->) | Hne].
+    + destruct Hc' as [ | | | | | | | b | | | ]; simpl in J; try contradiction.
+      rewrite <- J in D'.
+      exists P. split.
+      * eapply hnf_ap; [ exact Hl | exact D' | simpl in E |- *; rewrite <- E; apply hnf_here; exact Hn ].
+      * apply cteq_base, teq_refl.
+    + destruct (hrel_ap st sr _ _ J Hne) as (N1 & N2 & J2).
+      exists (ap_typ st sr Hc'). split.
+      * eapply hnf_ap; [ exact Hl | exact D' | apply hnf_here; exact N2 ].
+      * subst P. apply hrel_cteq. exact J2.
+  - destruct C; try (simpl in E; discriminate E).
+    + simpl in E.
+      destruct (ceq_hnf_hrel _ _ _ Hc (hnf_here (typ_Var a) I)) as (Hc' & D' & J).
+      destruct Hc' as [ | | | | | | | b | | | ]; simpl in J; try contradiction.
+      rewrite <- J in D'.
+      exists X. split.
+      * eapply hnf_ap; [ exact Hl | exact D' | simpl; rewrite <- E; apply hnf_mu; exact D ].
+      * apply cteq_base, teq_refl.
+    + simpl in E. injection E as E. subst B.
+      destruct (IH (open_typ 0 (typ_Mu C) C) C') as (X' & DX & CX).
+      * rewrite (ap_open st sr C 0 (typ_Mu C) Hl). reflexivity.
+      * eapply ceq_trans; [ apply ceq_fold | exact Hc ].
+      * exists X'. split; assumption.
+Qed.
+
+Lemma ap_step : forall st sr, lc_sub st sr -> forall P P', Sap st sr P P' -> step (Sap st sr) P P'.
+Proof.
+  intros st sr Hl P P' [H | (C & C' & Hc & -> & ->)].
+  - eapply step_mono; [ | apply ceq_step; exact H ]. intros x y Hxy. left. exact Hxy.
+  - split; intros X D.
+    + eapply ap_hnf_fwd; [ exact Hl | exact D | reflexivity | exact Hc ].
+    + destruct (ap_hnf_fwd st sr Hl _ _ D C' C eq_refl (ceq_sym _ _ Hc)) as (X' & DX & CX).
+      exists X'. split; [ exact DX | ].
+      eapply cteq_mono; [ | apply cteq_flip; exact CX ]. intros x y Hxy. apply Sap_flip. exact Hxy.
+Qed.
+
+Lemma ceq_ap : forall st sr, lc_sub st sr -> forall T T', ceq T T' ->
+  ceq (ap_typ st sr T) (ap_typ st sr T').
+Proof.
+  intros st sr Hl T T' H. apply (ceq_coind (Sap st sr)); [ apply ap_step; exact Hl | ].
+  apply Sap_ap. exact H.
+Qed.
+
+Lemma crow_ap : forall st sr, lc_sub st sr -> forall R R', crow R R' ->
+  crow (ap_row st sr R) (ap_row st sr R').
+Proof.
+  intros st sr Hl R R' D. induction D; simpl.
+  - apply crq_base. apply (proj2 teq_ap_mut). assumption.
+  - apply crq_ext; [ apply ceq_ap; assumption | assumption ].
+  - apply crq_maybe; [ apply ceq_ap; assumption | apply ceq_ap; assumption | assumption ].
+  - eapply crq_trans; eassumption.
+  - apply crq_sym. assumption.
+Qed.
+
+(* ================================================================== *)
+(* Unrolling and the normal form                                        *)
+(* ================================================================== *)
+
+(* A [mu] whose body is neither a [mu] nor an index has a head: the body's. *)
+Lemma hnf_mu_body : forall B, nmu B -> (forall n, B <> typ_Bvar n) ->
+  hnf (typ_Mu B) (open_typ 0 (typ_Mu B) B).
+Proof.
+  intros B Hn Hb. apply hnf_mu, hnf_here.
+  destruct B; simpl; try exact I; try contradiction. exfalso. eapply Hb. reflexivity.
+Qed.
+
+Lemma ceq_unroll_iff : forall B B',
+  ceq (typ_Mu B) (typ_Mu B') <->
+  ceq (open_typ 0 (typ_Mu B) B) (open_typ 0 (typ_Mu B') B').
+Proof.
+  intros B B'. split; intros H.
+  - eapply ceq_trans; [ apply ceq_fold | ].
+    eapply ceq_trans; [ exact H | apply ceq_unfold ].
+  - eapply ceq_trans; [ apply ceq_unfold | ].
+    eapply ceq_trans; [ exact H | apply ceq_fold ].
+Qed.
+
+Lemma ceqD_Arrow_inv : forall D A B A' B',
+  ceqD D (typ_Arrow A B) (typ_Arrow A' B') -> ceqD D A A' /\ ceqD D B B'.
+Proof. intros D A B A' B' H. exact (ceq_Arrow_inv _ _ _ _ H). Qed.
+
+Lemma ceqD_Grp_inv : forall D w A A',
+  ceqD D (typ_Grp w A) (typ_Grp w A') -> ceqD D A A'.
+Proof. intros D w A A' H. exact (ceq_Grp_inv _ _ _ H). Qed.
+
+Lemma ceqD_Record_inv : forall D R R',
+  ceqD D (typ_Record R) (typ_Record R') -> crow (nfR D R) (nfR D R').
+Proof. intros D R R' H. exact (ceq_Record_inv _ _ H). Qed.
+
+(* ================================================================== *)
+(* Examples                                                             *)
+(* ================================================================== *)
+
+(* The fold-free counterexample's body: [mu] of a type with no index is equal
+   to its body. *)
+Example ceq_mu_vacuous : ceq (typ_Mu (typ_Arrow typ_Int typ_Int)) (typ_Arrow typ_Int typ_Int).
+Proof. exact (ceq_unfold (typ_Arrow typ_Int typ_Int)). Qed.
+
+(* Two recursive types with different bodies that unfold to the same tree:
+   [mu a. Int -> a] and [mu b. Int -> Int -> b].  [unroll_eq] with a bounded
+   budget cannot relate them. *)
+Section Streams.
+  Let T1 := typ_Mu (typ_Arrow typ_Int (typ_Bvar 0)).
+  Let T2 := typ_Mu (typ_Arrow typ_Int (typ_Arrow typ_Int (typ_Bvar 0))).
+
+  Let S (x y : typ) : Prop :=
+    (x = T1 /\ y = T2) \/ (x = T1 /\ y = typ_Arrow typ_Int T2) \/ ceq x y.
+
+  Lemma hnf_T1 : forall X, hnf T1 X -> X = typ_Arrow typ_Int T1.
+  Proof.
+    intros X D. inversion D as [T0 Hn | B0 X0 D2]; subst; [ contradiction | ].
+    inversion D2 as [T0 Hn | ]; subst. reflexivity.
+  Qed.
+
+  Lemma hnf_T2 : forall X, hnf T2 X -> X = typ_Arrow typ_Int (typ_Arrow typ_Int T2).
+  Proof.
+    intros X D. inversion D as [T0 Hn | B0 X0 D2]; subst; [ contradiction | ].
+    inversion D2 as [T0 Hn | ]; subst. reflexivity.
+  Qed.
+
+  Lemma hnf_T1_here : hnf T1 (typ_Arrow typ_Int T1).
+  Proof. apply hnf_mu, hnf_here. exact I. Qed.
+
+  Lemma hnf_T2_here : hnf T2 (typ_Arrow typ_Int (typ_Arrow typ_Int T2)).
+  Proof. apply hnf_mu, hnf_here. exact I. Qed.
+
+  Lemma ceq_streams : ceq T1 T2.
+  Proof.
+    apply (ceq_coind S); [ | left; split; reflexivity ].
+    assert (Hr : forall T, S T T) by (intros; right; right; apply ceq_refl).
+    intros x y [[-> ->] | [[-> ->] | Hc]].
+    - split; intros X D.
+      + rewrite (hnf_T1 _ D). exists (typ_Arrow typ_Int (typ_Arrow typ_Int T2)).
+        split; [ exact hnf_T2_here | ].
+        apply cteq_arrow; [ apply Hr | right; left; split; reflexivity ].
+      + rewrite (hnf_T2 _ D). exists (typ_Arrow typ_Int T1).
+        split; [ exact hnf_T1_here | ].
+        apply cteq_arrow; [ apply Hr | right; left; split; reflexivity ].
+    - split; intros X D.
+      + rewrite (hnf_T1 _ D). exists (typ_Arrow typ_Int T2).
+        split; [ apply hnf_here; exact I | ].
+        apply cteq_arrow; [ apply Hr | left; split; reflexivity ].
+      + rewrite (hnf_nmu_eq (typ_Arrow typ_Int T2) _ I D). exists (typ_Arrow typ_Int T1).
+        split; [ exact hnf_T1_here | ].
+        apply cteq_arrow; [ apply Hr | left; split; reflexivity ].
+    - eapply step_mono; [ | apply ceq_step; exact Hc ].
+      intros p q Hpq. right. right. exact Hpq.
+  Qed.
+End Streams.
+
+Example ceq_arrow_not_int : forall A B, ~ ceq (typ_Arrow A B) typ_Int.
+Proof.
+  intros A B H. eapply ceq_arrow_base_head;
+    [ exact H | apply hnf_here; exact I | apply hnf_here; exact I | left; reflexivity ].
+Qed.
