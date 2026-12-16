@@ -236,7 +236,7 @@ constructor with `geq D` on the components.
 
 ### Deviation: records and tag groups are rigid in `geq`
 
-`geq D` is contained in `ceq` and does not contain it. A record, a base type, a variable and a
+`geq D` does not contain `ceq` (and `ceq` does not contain `teqD D`, which reads the row environment). A record, a base type, a variable and a
 tag group are compared by `teqD D` alone, so their component types are equal up to `teq`, not up
 to unrolling. `mu a. {f: a}` against `{f: mu a. {f: a}}` is still `geq` (one unrolling, the
 heads are the same record), but `{f: mu a. {f: a}}` against `{f: {f: mu a. {f: a}}}` is not.

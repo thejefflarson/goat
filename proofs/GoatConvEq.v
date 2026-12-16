@@ -7,11 +7,11 @@
    relation that holds of both and has head inversions.  [geq D] is that relation:
    the greatest fixed point of the game of [GoatEqui.v], with [teqD D] as the base
    of a round.  One round unrolls both sides to a head that is not a [mu] ([hnf])
-   and relates the heads by [teqD D], or, for an arrow or a tag group, by the same
-   constructor with [geq D] on the components.  A record, a base type and a
+   and relates the heads by [teqD D], or, for an arrow, by the same constructor
+   with [geq D] on the components.  A record, a tag group, a base type and a
    variable are compared by [teqD D] alone: the entry types of two records are
-   equal up to [teq], not up to unrolling.  So [geq D] is contained in [ceq] and
-   does not contain it (docs/design/equi-recursive-conversion.md says why).
+   equal up to [teqD], not up to unrolling.  So [geq D] does not contain [ceq]
+   (docs/design/equi-recursive-conversion.md says why).
 
    [geq D] contains [teqD D], is an equivalence, equates [mu B] with its unrolling,
    has head inversions, and is closed under type and row substitution.
