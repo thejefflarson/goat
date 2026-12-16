@@ -356,21 +356,6 @@ pub open spec fn host_view(h: Seq<(u32, Typ)>) -> Seq<(u32, spec::STyp)> {
     Seq::new(h.len(), |j: int| (h[j].0, h[j].1@))
 }
 
-impl View for crate::check::Ctx {
-    type V = spec::Ctx;
-
-    open spec fn view(&self) -> spec::Ctx {
-        Seq::new(
-            self.entries.len() as nat,
-            |i: int|
-                (
-                    self.entries@[self.entries.len() - 1 - i].0 as nat,
-                    (*self.entries@[self.entries.len() - 1 - i].1)@,
-                ),
-        )
-    }
-}
-
 /// The first entry decides a lookup when it matches.
 pub proof fn lemma_lookup_step<A>(l: Seq<(nat, A)>, a: nat)
     ensures
