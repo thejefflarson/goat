@@ -55,6 +55,47 @@ bounded `unroll_eq` alone: incomplete for mu against mu with different bodies.
 - PR 3: `cert/src/spec.rs`, the exec decision with a Verus proof, a Rocq bridge lemma, and
   the exporter, to take the 69 to 0.
 
+## Finding from PR 2: `typing_eq` with `T_Fold`/`T_Unfold` kept is unsafe
+
+The orchestrator's ruling on PR #1103 puts the conversion in a new relation `typing_eq`
+holding every `typing` constructor plus `T_ConvR` over `ceq`, leaving `typing` and `teq`
+alone. Safety for that relation is false, so the Coq work stopped before any definition
+landed.
+
+Counterexample. Take `B = Arrow Int Int`. It has no `Bvar`, so `guarded B` and
+`lct 0 (Mu B)` hold vacuously.
+
+1. `T_Abs`, `T_Var` give `e_abs (e_fvar_b 0) : Arrow Int Int`, which is
+   `open_typ 0 (Mu B) B`.
+2. `T_Fold` gives `e_fold (e_abs (e_fvar_b 0)) : Mu (Arrow Int Int)`.
+3. `ceq (Mu (Arrow Int Int)) (Arrow Int Int)` holds by one unfolding, so `T_ConvR` gives
+   the `e_fold` term the type `Arrow Int Int`.
+4. `T_App` with `e_num 1` types `e_app (e_fold (e_abs (e_fvar_b 0))) (e_num 1) : Int`.
+
+At runtime `e_fold v` is a value (`v_fold`) and the only application rules are `st_beta`
+(needs `e_abs`), `st_app1` and `st_app2` (need a step in a subterm). No `htraps` rule
+applies. The term is neither a value, nor steps, nor traps: progress fails.
+
+The cause is that `fold` and `unfold` are runtime boxes. Under an equi-recursive conversion a
+box can sit at a type whose head is not `Mu`, and no canonical-forms lemma can recover a
+lambda from it. The ratified decision ("`T_Fold` and `T_Unfold` stay") and the ruling's
+`typing_eq` both keep the boxes, so both inherit the failure. `typing`'s own `teq`-based
+conversion is safe only because `teq (Mu B) T` forces `T = Mu B'`.
+
+Ways out, each needing a decision above this PR:
+
+- **Fold-free `typing_eq`.** Omit `T_Fold` and `T_Unfold` (and so every term containing
+  `e_fold` or `e_unfold`). Prove `typing e T` implies `typing_eq e T` for fold-free `e`.
+  The exporter emits no folds, so the certificate only needs this fragment. Reduction
+  preserves fold-freeness. Safety is then plausible, but it needs the soundness development
+  (progress, the inversion lemmas, `typing_tsubst_gen_mut`, weakening, substitution,
+  preservation) re-proved for the new relation, several thousand lines.
+- **Transparent boxes.** Change the semantics so `e_fold v` and `e_unfold v` erase, which
+  edits `step` and every theorem over it. This contradicts "no existing theorem's
+  statement changes".
+- **Restrict `ceq`.** Never unfold a `Mu` against a non-`Mu` head. That is the existing
+  iso-recursive calculus and does not fix the 69 corpus failures.
+
 ## Stop conditions recorded
 
 A premise of an existing rule changing, a type-safety failure for the new rule, or a new axiom
