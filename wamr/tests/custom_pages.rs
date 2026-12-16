@@ -3,7 +3,7 @@
 //! WAMR upgrade starts loading these modules, this test fails and the decision
 //! is due for another look.
 
-use goat_wamr::{Interp, NoHost, run_to_end_on};
+use goat_wamr::{NoHost, run_to_end};
 use wasm_encoder::{
     CodeSection, ExportKind, ExportSection, Function, FunctionSection, Instruction, MemorySection,
     MemoryType, Module, TypeSection, ValType,
@@ -46,19 +46,15 @@ fn module(page_size_log2: Option<u32>) -> Vec<u8> {
 }
 
 #[test]
-fn the_default_page_size_loads_on_both_interpreters() {
-    for interp in [Interp::Fast, Interp::Classic] {
-        let finished = run_to_end_on(interp, &module(None), NoHost).expect("loads");
-        assert_eq!(finished.result.map_err(|s| s.message), Ok(0), "{interp:?}");
-    }
+fn the_default_page_size_loads() {
+    let finished = run_to_end(&module(None), NoHost).expect("loads");
+    assert_eq!(finished.result.map_err(|s| s.message), Ok(0));
 }
 
 #[test]
-fn a_custom_page_size_is_refused_on_both_interpreters() {
-    for interp in [Interp::Fast, Interp::Classic] {
-        let refused = run_to_end_on(interp, &module(Some(0)), NoHost)
-            .err()
-            .expect("WAMR has no custom page sizes");
-        assert!(refused.contains("invalid module"), "{interp:?}: {refused}");
-    }
+fn a_custom_page_size_is_refused() {
+    let refused = run_to_end(&module(Some(0)), NoHost)
+        .err()
+        .expect("WAMR has no custom page sizes");
+    assert!(refused.contains("invalid module"), "{refused}");
 }

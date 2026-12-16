@@ -4,7 +4,7 @@
 
 use goat::Boundary::{Bool, Int, Str, Unit};
 use goat::{Boundary, Host, HostInterface, HostValue, Profile};
-use goat_wamr::{Interp, run_to_end_on};
+use goat_wamr::run_to_end;
 
 #[derive(Debug, PartialEq)]
 enum Call {
@@ -77,7 +77,7 @@ impl Host for Recording {
 fn record(src: &str) -> (Vec<String>, Recording) {
     let (wasm, _) = goat::compile_for(Profile::Embedded, src, &HostInterface::turtle())
         .unwrap_or_else(|e| panic!("embedded program compiles: {e:?}"));
-    let finished = run_to_end_on(Interp::Fast, &wasm, Recording::default()).expect("module loads");
+    let finished = run_to_end(&wasm, Recording::default()).expect("module loads");
     let live = finished.result.expect("program finishes");
     assert_eq!(live, 0, "nothing left allocated after teardown");
     (finished.printed, finished.host)
@@ -129,7 +129,7 @@ fn a_foreign_name_the_host_lacks_is_refused_at_load() {
     let src = "led = foreign \"gpio\" \"toggle\" (Int) -> Unit\nled(1)";
     let (wasm, _) =
         goat::compile_for(Profile::Embedded, src, &HostInterface::turtle()).expect("compiles");
-    let error = run_to_end_on(Interp::Fast, &wasm, Recording::default())
+    let error = run_to_end(&wasm, Recording::default())
         .err()
         .expect("load fails");
     assert!(error.contains("gpio.toggle"), "{error}");

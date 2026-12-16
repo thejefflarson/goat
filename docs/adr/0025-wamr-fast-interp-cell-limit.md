@@ -52,3 +52,16 @@ program still runs on the embedded oracle) without a codegen change.
 Built under ADR 0026: the `wamr` crate links a second, symbol-renamed copy of WAMR
 compiled for the classic interpreter, and `interp_for` picks it for any module with a
 function whose cell bound passes 32767.
+
+## Amendment (2026-12-16): the classic interpreter is gone
+
+Neither board compiles WAMR's classic interpreter (`firmware/wamr-sources.txt` lists
+`wasm_interp_fast.c` only), so a classic fallback tested a runtime no board runs. The
+`wamr` crate no longer builds it: the second symbol-renamed runtime, `interp_for`, the
+`Interp` argument of `run_to_end_on` (now just `run_to_end`) and the vendored
+`wasm_interp_classic.c` are removed. A module with a function past 32767 cells now fails
+to load in the driver, as it would on a board, and the driver reports that as a host
+refusal ("fast interpreter offset overflow"). goat still emits no diagnostic for it. The
+differential case `a_chain_of_thousands_of_bindings_runs` asserts the refusal under WAMR
+instead of a classic run; the wasmtime oracle still runs the chain. The function-splitting
+pass stays deferred on the terms above.
