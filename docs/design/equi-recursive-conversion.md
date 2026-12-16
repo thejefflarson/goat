@@ -211,8 +211,82 @@ What PR 2 still has to prove, because it does not hold or is not in this PR:
 
 ### Plan
 
-- PR 1 (this): `GoatEqui.v` and this note.
-- PR 2: `typing_eq`, the conversion rule(s), and type safety (progress, preservation) with the
-  inversion lemmas re-proved over `ceq`; `typing` implies `typing_eq` on fold-free terms.
+- PR 1: `GoatEqui.v` and this note.
+- PR 2 (below): `typing_eq`, its conversion, type safety, and `typing` implies `typing_eq` on
+  fold-free terms.
 - PR 3: `vtyping`, the Verus decision for `ceq`, the Rocq bridge lemma, and the exporter, to
   take the 69 recursive failures to 0.
+
+## PR 2: `typing_eq` and its safety
+
+All assumption-free (`Print Assumptions` says "Closed under the global context").
+About 3500 lines over `GoatConvEq.v`, `GoatTypingEq.v`, `GoatTypingEqMeta.v`,
+`GoatTypingEqSpread.v`, `GoatTypingEqSubst.v` and `GoatTypingEqSound.v`.
+
+### One conversion, `geq D`, not two rules
+
+The ruling asked for two conversion rules, `T_ConvR` over `ceq` and the existing `teqD` rule.
+`typing_eq` has one rule, `TQ_Conv`, over `geq D` (`GoatConvEq.v`), and `TQ_ConvD` (over
+`teqD`) and `TQ_Conv_teq` are lemmas. Reason: two rules compose in any order, so every
+inversion would have to read a head off a chain of mixed conversions. A single relation that
+contains both has head inversions directly. `geq D` is the greatest fixed point of the game
+of `GoatEqui.v` with `teqD D` as the base of a round: both sides unroll through their leading
+`mu`s to a head (`hnf`), and the heads are related by `teqD D` or, for an arrow, by the same
+constructor with `geq D` on the components.
+
+### Deviation: records and tag groups are rigid in `geq`
+
+`geq D` does not contain `ceq` (and `ceq` does not contain `teqD D`, which reads the row environment). A record, a base type, a variable and a
+tag group are compared by `teqD D` alone, so their component types are equal up to `teq`, not up
+to unrolling. `mu a. {f: a}` against `{f: mu a. {f: a}}` is still `geq` (one unrolling, the
+heads are the same record), but `{f: mu a. {f: a}}` against `{f: {f: mu a. {f: a}}}` is not.
+Two reasons:
+
+1. Congruence of `ceq` under a record needs `crow`, and the row lemmas the safety proof leans
+   on (`req_surface`, `presence_inv`, `rm_req`) are about `req`, not `crow`. A presence entry
+   `Maybe l P T R` related by `ceq` with `P` a `mu` that unrolls to `Unit` breaks every one of
+   them, since `pi`, `rm` and `req_pre` read the literal `Unit`.
+2. `tag_payload w Ts tg` is a record built from `Ts`; congruence of `geq` in `Ts` through it needs
+   the same.
+
+With records and groups rigid, every row lemma is reused unchanged. The cost is completeness of
+the certificate, not soundness: PR 3 either shows the exporter's conversions stay inside `geq`
+(they do when no conversion is needed under a record or a tag group), or extends `geq` with a
+record congruence and proves the row lemmas for `crow`. DECISION NEEDED, recorded in the PR.
+
+### What was proved
+
+| Theorem | Statement |
+| --- | --- |
+| `typing_eq` | `typing` without `T_Fold` and `T_Unfold`, converting over `geq D` |
+| `typing_typing_eq` | `typing D G e T -> fold_free e -> typing_eq D G e T` |
+| `progress_q`, `progress_host_q` | a closed (host-context) `typing_eq` term is a value, steps, or traps |
+| `preservation_q`, `preservation_host_q` | `typing_eq D G e T`, a step: `typing_eq D G e' T` |
+| `soundness_q`, `soundness_host_q` | the combined statement |
+| `soundness_fold_free` | `typing d_any nil e T`, `fold_free e`, a run to `e'`: `e'` is a value, steps, or traps |
+| `no_fold_q`, `no_unfold_q` | a term with `fold` or `unfold` has no `typing_eq` derivation |
+| `geq_*` (`GoatConvEq.v`) | equivalence, contains `teqD`, unfolds `mu`, head inversions, closed under substitution and equal environments |
+
+The counterexample of #1104 cannot be written in `typing_eq`: `e_fold f` has no derivation.
+`unrolled_identity` types the identity at `mu (Int -> Int)` by one conversion.
+
+Reduction does not need to preserve `fold_free`: `typing_eq` has no rule for a `fold`, so a
+`typing_eq` derivation already says the term has none, and `preservation_q` stays inside it.
+
+### How the proof is built
+
+The soundness proof of `GoatMeta.v`, `GoatSpread.v`, `GoatSubst.v` and `GoatSound.v` is re-run
+over `typing_eq`. It is not generic in the conversion: those lemmas are inductions on the
+`typing` inductive, so a second inductive needs its own copies. What carries over unchanged is
+everything that does not induct on `typing`: `tsubst_gen_core`, `tr_compat`, the row and `nfT`
+lemmas, `teqD_ap`, `teqD_tag_payload`, `rec_zip`, and the cofinite machinery. In the copies the
+conversion case is `TQ_Conv` with `geq_ap`, `geq_pw`, `geq_trans`; canonical forms
+(`canon_*_q`) take a `geq` to the target type, with a clash by `thead_tag` through `hnf`; the
+`mu` case of `cmp_total` reduces the type to its head first (`canon_hnf_q`).
+
+### Remaining for PR 3
+
+- `vtyping` (`GoatVTyping.v`) with a `V_ConvR` into `typing_eq`.
+- A Verus spec and an exec decision for `ceq`, with a Rocq bridge to `ceq`, and the choice
+  above: rigid records in `geq`, or `crow` with the row lemmas.
+- The exporter emits a conversion where it emitted a `fold`, and drops `unfold`.
