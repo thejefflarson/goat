@@ -512,3 +512,11 @@ Proof.
   exists H'. split; [ exact Hh' | ].
   apply geq_of_hrelG; [ eapply hnf_nmu; exact Hh | eapply hnf_nmu; exact Hh' | exact J ].
 Qed.
+
+Lemma geq_Record_inv_q : forall D R R', geq D (typ_Record R) (typ_Record R') ->
+  req (nfR D R) (nfR D R').
+Proof.
+  intros D R R' H. apply geq_sym in H.
+  destruct (geq_to_Record _ _ _ H) as (R0 & Hh & Hq).
+  inversion Hh; subst. apply req_sym. exact Hq.
+Qed.

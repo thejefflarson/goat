@@ -858,3 +858,198 @@ Proof. intros D G e T HG H. exact (proj1 progress_mut_q D G e T H HG). Qed.
 (* docs/semantics.md section 9).  Each lemma peels any trailing          *)
 (* conversions off a derivation whose subject has a known head.          *)
 (* ================================================================== *)
+(* Inversion for a call, up to conversion. *)
+Lemma app_inv_q : forall D G e1 e2 T,
+  typing_eq D G (e_app e1 e2) T ->
+  exists A B, typing_eq D G e1 (typ_Arrow A B) /\ typing_eq D G e2 A /\ geq D B T.
+Proof.
+  intros D G e1 e2 T H. remember (e_app e1 e2) as e0 eqn:He.
+  induction H; try discriminate He.
+  - (* TQ_App *) inversion He; subst. exists T1, T2.
+    repeat split; auto using geq_refl.
+  - (* TQ_Conv_teq *) destruct (IHtyping_eq He) as [A [B [Hty1 [Hty2 Hb]]]].
+    exists A, B. repeat split; try assumption. eauto using geq_trans.
+Qed.
+
+Lemma abs_inv_q : forall D G e T,
+  typing_eq D G (e_abs e) T ->
+  exists (L : vars) T1 T2,
+    (forall x, x `notin` L ->
+       typing_eq D ((x ~ sch_mono T1) ++ G) (open_exp_wrt_exp e (e_fvar_f x)) T2) /\
+    geq D (typ_Arrow T1 T2) T.
+Proof.
+  intros D G e T H. remember (e_abs e) as e0 eqn:He.
+  induction H; try discriminate He.
+  - (* TQ_Abs *) inversion He; subst. exists L, T1, T2.
+    split; auto using geq_refl.
+  - (* TQ_Conv_teq *) destruct (IHtyping_eq He) as [L [T1 [T2 [Hbody Hteq]]]].
+    exists L, T1, T2. split; try assumption. eauto using geq_trans.
+Qed.
+
+(* A [let] is typed either with its binding generalized (it is a syntactic
+   value) or monomorphic. *)
+Lemma let_inv_q : forall D G e1 e2 T,
+  typing_eq D G (e_let e1 e2) T ->
+  exists (L : vars) T1 T2,
+    ((is_gen_value e1 = true /\ exists (k : sort_fn) (rk : rkind_fn) (Tm : typ),
+      lit_pinned e1 (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm G))) k /\
+      typing_eq (extr (ext D (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm G))) k)
+                   (AtomSetImpl.diff (frv_typ T1) (frv_ctx (pin_ctx Tm G))) rk) G e1 T1 /\
+      forall x, x `notin` L ->
+        typing_eq D ((x ~ gen (pin_ctx Tm G) T1 k rk) ++ G) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) \/
+     (typing_eq D G e1 T1 /\
+      forall x, x `notin` L ->
+        typing_eq D ((x ~ sch_mono T1) ++ G) (open_exp_wrt_exp e2 (e_fvar_f x)) T2)) /\
+    geq D T2 T.
+Proof.
+  intros D G e1 e2 T H. remember (e_let e1 e2) as e0 eqn:He.
+  induction H; try discriminate He.
+  - (* TQ_Let *) inversion He; subst. exists L, T1, T2.
+    split; [ left; split; [ assumption | exists k, rk, Tm; auto ] | apply geq_refl ].
+  - (* TQ_LetMono *) inversion He; subst. exists L, T1, T2.
+    split; [ right; auto | apply geq_refl ].
+  - (* TQ_Conv_teq *) destruct (IHtyping_eq He) as [L [T1 [T2 [Hbody Hteq]]]].
+    exists L, T1, T2. split; [ assumption | eauto using geq_trans ].
+Qed.
+
+Lemma letrec_inv_q : forall D G fs e2 T,
+  typing_eq D G (e_letrec fs e2) T ->
+  exists (L : vars) R T2 (k : sort_fn) (rk : rkind_fn),
+    fn_group fs /\
+    (forall p, p `notin` L ->
+       field_typing_eq (extr (ext D (AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx G)) k)
+                          (AtomSetImpl.diff (frv_typ (typ_Record R)) (frv_ctx G)) rk)
+         ((p ~ sch_mono (typ_Record R)) ++ G)
+         (open_fields_wrt_exp fs (e_fvar_f p)) R) /\
+    (forall p, p `notin` L ->
+       typing_eq D ((p ~ gen G (typ_Record R) k rk) ++ G) (open_exp_wrt_exp e2 (e_fvar_f p)) T2) /\
+    geq D T2 T.
+Proof.
+  intros D G fs e2 T H. remember (e_letrec fs e2) as e0 eqn:He.
+  induction H; try discriminate He.
+  - (* TQ_Letrec *) inversion He; subst. exists L, R, T, k, rk.
+    repeat split; auto using geq_refl.
+  - (* TQ_Conv_teq *) destruct (IHtyping_eq He) as [L [R [T2 [kk [rkk [Hfg [Hfs [Hbody Hteq]]]]]]]].
+    exists L, R, T2, kk, rkk. repeat split; try assumption. eauto using geq_trans.
+Qed.
+
+Lemma proj_inv_q : forall D G e l T,
+  typing_eq D G (e_proj e l) T ->
+  exists T0 R, typing_eq D G e (typ_Record (row_Ext l T0 R)) /\ geq D T0 T.
+Proof.
+  intros D G e l T H. remember (e_proj e l) as e0 eqn:He.
+  induction H; try discriminate He.
+  - (* TQ_Proj *) inversion He; subst. exists T, R.
+    split; auto using geq_refl.
+  - (* TQ_Conv_teq *) destruct (IHtyping_eq He) as [T0 [R [Hty Hteq]]].
+    exists T0, R. split; try assumption. eauto using geq_trans.
+Qed.
+
+Lemma rec_inv_q : forall D G fs T,
+  typing_eq D G (e_rec fs) T ->
+  exists R, field_typing_eq D G fs R /\ geq D (typ_Record R) T.
+Proof.
+  intros D G fs T H. remember (e_rec fs) as e0 eqn:He.
+  induction H; try discriminate He.
+  - (* TQ_Record *) inversion He; subst. exists R.
+    split; auto using geq_refl.
+  - (* TQ_Obj *) inversion He; subst. exists R.
+    split; auto using geq_refl.
+  - (* TQ_Conv_teq *) destruct (IHtyping_eq He) as [R [Hft Hteq]].
+    exists R. split; try assumption. eauto using geq_trans.
+Qed.
+
+Lemma rec_inv_ok_q : forall D G fs T,
+  typing_eq D G (e_rec fs) T ->
+  exists R, field_typing_eq D G fs R /\ rec_ok fs R /\ NoDup (fs_labels fs) /\ geq D (typ_Record R) T.
+Proof.
+  intros D G fs T H. remember (e_rec fs) as e0 eqn:He.
+  induction H; try discriminate He.
+  - inversion He; subst. exists R. repeat split; auto using geq_refl. left. assumption.
+  - inversion He; subst. exists R. repeat split; auto using geq_refl. right. exists Rt. assumption.
+  - destruct (IHtyping_eq He) as [R [Hft [Hok [Hd Hteq]]]].
+    exists R. repeat split; try assumption. eauto using geq_trans.
+Qed.
+
+Lemma ite_inv_q : forall D G e1 e2 e3 T,
+  typing_eq D G (e_ite e1 e2 e3) T ->
+  exists T', typing_eq D G e1 typ_Bool /\ typing_eq D G e2 T' /\ typing_eq D G e3 T' /\ geq D T' T.
+Proof.
+  intros D G e1 e2 e3 T H. remember (e_ite e1 e2 e3) as e0 eqn:He.
+  induction H; try discriminate He.
+  - (* TQ_Conv_teq *) destruct (IHtyping_eq He) as [T0 [A [B [C E]]]].
+    exists T0. repeat split; try assumption. eauto using geq_trans.
+  - (* TQ_If *) inversion He; subst. eexists. repeat split; try eassumption; apply geq_refl.
+Qed.
+Lemma con_inv_q : forall D G w tg e T,
+  typing_eq D G (e_con w tg e) T ->
+  exists Ts, tg < length (gtags w) /\ typing_eq D G e (tag_payload w Ts tg) /\
+    geq D (typ_Grp w (spine Ts)) T.
+Proof.
+  intros D G w tg e T H. remember (e_con w tg e) as e0 eqn:He.
+  induction H; try discriminate He.
+  - (* TQ_Conv_teq *) destruct (IHtyping_eq He) as [Ts [C [E F]]].
+    exists Ts. repeat split; try assumption. eauto using geq_trans.
+  - (* TQ_Con *) inversion He; subst. exists Ts. repeat split; auto using geq_refl.
+Qed.
+
+Lemma match_inv_q : forall D G w e ars T,
+  typing_eq D G (e_match w e ars) T ->
+  exists (L : vars) Ts T0,
+    typing_eq D G e (typ_Grp w (spine Ts)) /\ arms_wf w ars /\
+    (forall tg body, arms_find tg ars = Some body ->
+       forall x, x `notin` L ->
+         typing_eq D ((x ~ sch_mono (tag_payload w Ts tg)) ++ G)
+           (open_exp_wrt_exp body (e_fvar_f x)) T0) /\
+    (forall e0, arms_default ars = Some e0 -> typing_eq D G e0 T0) /\
+    geq D T0 T.
+Proof.
+  intros D G w e ars T H. remember (e_match w e ars) as e0 eqn:He.
+  induction H; try discriminate He.
+  - (* TQ_Conv_teq *) destruct (IHtyping_eq He) as [L [Ts [T0 [A [B [C [E F]]]]]]].
+    exists L, Ts, T0.
+    refine (conj A (conj B (conj C (conj E _)))). eauto using geq_trans.
+  - (* TQ_Match *) inversion He; subst. exists L, Ts, T.
+    refine (conj _ (conj _ (conj _ (conj _ _)))); auto using geq_refl.
+Qed.
+
+Lemma tofloat_inv_q : forall D G e T,
+  typing_eq D G (e_tofloat e) T ->
+  exists A, typing_eq D G e A /\ sat D k_Literal A /\ geq D typ_Float T.
+Proof.
+  intros D G e T H. remember (e_tofloat e) as e0 eqn:He.
+  induction H; try discriminate He.
+  - (* TQ_Conv_teq *) destruct (IHtyping_eq He) as [A [B [C E]]].
+    exists A. repeat split; [ exact B | exact C | eauto using geq_trans ].
+  - (* TQ_ToFloat *) inversion He; subst. exists A. repeat split; auto using geq_refl.
+Qed.
+
+
+(* A numeral's type is Literal up to [geq]: only the type the rule gave is. *)
+Lemma num_inv_q : forall D G n T, typing_eq D G (e_num n) T ->
+  exists T0, sat D k_Literal T0 /\ geq D T0 T.
+Proof.
+  intros D G n T H. remember (e_num n) as e0 eqn:He.
+  induction H; try discriminate He.
+  - inversion He; subst. exists T. split; [ assumption | apply geq_refl ].
+  - destruct (IHtyping_eq He) as [T0 [Hs Hg]]. exists T0. split; [ exact Hs | eapply geq_trans; eassumption ].
+Qed.
+
+Lemma dec_inv_q : forall D G d T, typing_eq D G (e_dec d) T -> geq D typ_Float T.
+Proof.
+  intros D G d T H. remember (e_dec d) as e0 eqn:He.
+  induction H; try discriminate He.
+  - apply geq_refl.
+  - eapply geq_trans; [ apply IHtyping_eq; exact He | assumption ].
+Qed.
+
+Lemma bin_inv_q : forall D G e1 o e2 T,
+  typing_eq D G (e_bin e1 o e2) T ->
+  exists A B R, typing_eq D G e1 A /\ typing_eq D G e2 B /\ bin_sig D o A B R /\ geq D R T.
+Proof.
+  intros D G e1 o e2 T H. remember (e_bin e1 o e2) as e0 eqn:He.
+  induction H; try discriminate He.
+  - destruct (IHtyping_eq He) as [A [B [R [H1 [H2 [H3 H4]]]]]].
+    exists A, B, R. repeat split; try assumption. eauto using geq_trans.
+  - inversion He; subst. exists A, B, R. repeat split; auto using geq_refl.
+Qed.
