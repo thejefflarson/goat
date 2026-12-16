@@ -74,6 +74,20 @@ certificate fail to verify, which is visible, instead of making a bad program ru
    stay, no existing derivation changes, and the elaboration theorem stays true. What it
    amends in ADR 0037 is the claim that the calculus is *only* iso-recursive.
 
+   *Amendment 2026-12-16.* The conversion cannot be added to `typing` while `T_Fold` and
+   `T_Unfold` stay. `fold` and `unfold` are runtime boxes, and under a conversion that equals
+   `mu B` with `B`'s unfolding a box can sit at a type whose head is not a `mu`: for
+   `B = Int -> Int`, `fold (fun x -> x)` gets the type `Int -> Int`, so `(fold (fun x -> x)) 1`
+   types at `Int` and is stuck (`docs/design/equi-recursive-conversion.md`). The route is
+   therefore fold-free. A new relation `typing_eq` omits `T_Fold` and `T_Unfold`, and converts
+   over `ceq`, an equality under which a recursive type equals its unfolding. Type safety is
+   re-proved for `typing_eq`, `typing` implies `typing_eq` on terms without `fold` and
+   `unfold`, and the exporter emits conversions where it would have emitted folds. `typing`,
+   `teq` and the completeness development stay untouched, so every existing theorem keeps its
+   statement, and the elaboration theorem stays true of `typing`. The sentence
+   above, "`T_Fold` and `T_Unfold` stay, no existing derivation changes", now describes
+   `typing` only; `typing_eq` has neither rule.
+
 6. **Trusted seams.** The proof leaves these on trust, and each is named so it can be shrunk:
    - **The exporter from HIR to `exp`.** It turns the checker's tree into the certificate's
      term, inserting `float` where the checker widens an `Int`, curry functions, and desugar
