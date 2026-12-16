@@ -104,3 +104,13 @@ matches the oracle. No function-splitting pass is built.
 - The RP2040 preset is measured on an Adafruit Feather RP2040 (ADR 0029, 2026-12-05 amendment); the other
   defaults (256 KiB, depth 1024) are placeholders until their boards set them. They are
   fields of `EmbeddedLimits`, so a CLI flag or per-board config can supply real ones.
+
+## Amendment (2026-12-16): no classic interpreter in the driver
+
+The section "WAMR's per-function cell limit" describes a classic fallback that no longer
+exists. The `wamr` driver builds only the fast interpreter, the one both boards run; the
+`goat_classic_*` copy of the runtime and `interp_for` are removed (ADR 0025's
+2026-12-16 amendment). Under WAMR the long-chain differential case now checks that the
+driver refuses the module with "fast interpreter offset overflow", and the wasmtime oracle
+still runs it. The custom-page-size and feature-floor checks run on the fast interpreter
+only.
