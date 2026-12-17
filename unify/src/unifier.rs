@@ -1572,7 +1572,7 @@ impl Unifier {
                 .is_some_and(|k| k.meet_at_float(self.store.kinds_of(&y)))
     }
 
-    fn unify_node(&mut self, a: &Ty, b: &Ty, span: Span) {
+    pub(crate) fn unify_node(&mut self, a: &Ty, b: &Ty, span: Span) {
         let (a_held, b_held) = (self.head(a), self.head(b));
         let (mut a, mut b): (&Ty, &Ty) = (&a_held, &b_held);
         if self.unify_selves(a, b, span) {
@@ -2740,4 +2740,4 @@ impl Unifier {
 
 #[cfg(test)]
 #[path = "unifier_tests.rs"]
-mod tests;
+pub(crate) mod tests;
