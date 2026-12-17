@@ -229,7 +229,11 @@ pub(crate) fn emit_module(
         runtime_import(&mut import_section, RuntimeImport::WriteInt, print_int);
     }
     if let Some(frame_ty) = frame_ty {
-        import_section.import("scene", "frame", EntityType::Function(frame_ty));
+        import_section.import(
+            scene_frame::MODULE,
+            scene_frame::NAME,
+            EntityType::Function(frame_ty),
+        );
     }
     for (foreign, ty) in program.foreign.iter().zip(&foreign_types) {
         import_section.import(&foreign.module, &foreign.name, EntityType::Function(*ty));

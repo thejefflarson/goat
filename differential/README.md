@@ -8,7 +8,7 @@ ADR 0037 (decision 6) ties the inference algorithm proved in `proofs/` to
   proves it sound: every type it infers is derivable in `typing`, in the kinding
   environment it returns (`infer_closed_sound`, no admits, no axioms).
 - `proofs/Extract/Inference.v` extracts it to OCaml (`goat_infer.ml`).
-- `checker/examples/core_corpus.rs` collects programs and writes, for each one
+- `testkit/src/bin/corpus/` collects programs and writes, for each one
   in the core fragment, its term (locally nameless s-expression) and the Rust
   checker's verdict (`ERR`, or `OK` and the type).
 - `driver.ml` runs the extracted algorithm on each term and exits non-zero if
@@ -34,7 +34,7 @@ and of the `coq` workflow).
 
 ## Loops of a program's own equations
 
-`make differential` also runs `core_corpus -- --cycles`, which puts in front of
+`make differential` also runs `corpus -- --cycles`, which puts in front of
 each line how many entries the checker decided absent because a record would
 have to contain itself (`Forced::Cycle`), or `E` when it rejects the program.
 `driver --loops` runs the extracted `loops_count` (`proofs/Completeness/Loops/Decide.v`) on
@@ -85,7 +85,7 @@ writes what the Rust lexer says:
   driver gives `lex` these tables, and first checks that the model's own ASCII
   answers are the same as the tables';
 - one line per source (`L` lines): every `.goat` file of the repo, every program
-  `core_corpus --sources` collects (the examples, the code blocks of `docs/llm.md`,
+  `corpus --sources` collects (the examples, the code blocks of `docs/llm.md`,
   every string literal of the checker and parser sources, and the four generators
   at three seeds, whether or not the program is in the fragment), and a
   fixed-seed fuzz of lexer fragments (unterminated strings, `1e+`, `start at`,
@@ -267,7 +267,7 @@ variable, as the checker's does. So `program(x) do x * 2 done` prints
 A disagreement is caught only on a tested program. The generator and the
 corpus are finite, which is the gap ADR 0037 accepts.
 
-`core_corpus` prints on stderr how many programs it wrote and how many it
+`corpus` prints on stderr how many programs it wrote and how many it
 skipped, by reason, and a pinned program it had to skip is reported as
 `FORCED SKIP`. The driver prints how many programs it compared and how many
 mismatched.

@@ -29,14 +29,9 @@ const HEAP_GLOBAL: u32 = 0;
 pub const LIVE_GLOBAL: u32 = 1;
 pub const FUNCTIONS: u32 = 3;
 
-const MIN_BLOCK: u32 = 16;
-const SMALL_MAX: u32 = 256;
-const SMALL_CLASSES: u32 = SMALL_MAX / 8;
-/// A large class `c` holds blocks of `1 << (c - LARGE_BASE)` bytes.
-const LARGE_BASE: u32 = 24;
-const MAX_REQUEST: u32 = 1 << 30;
-const CLASSES: u32 = LARGE_BASE + 30 + 1;
-const POISON: i32 = 0xFE;
+use goat_abi::layout::{CLASSES, LARGE_BASE, MAX_REQUEST, MIN_BLOCK, SMALL_CLASSES, SMALL_MAX};
+
+const POISON: i32 = goat_abi::layout::POISON as i32;
 const PAGE_BITS: i32 = 16;
 
 pub const TABLE_BYTES: u32 = (CLASSES * 4).next_multiple_of(8);

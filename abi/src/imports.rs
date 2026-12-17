@@ -3,6 +3,16 @@
 /// The module name the runtime imports live under.
 pub const MODULE: &str = "goat";
 
+/// The host import a program with a `draw` hands each frame's bytes to, as the
+/// `(i32, i32)` pointer and length of a buffer in the module's memory (ADR
+/// 0015). It lives beside, not among, [`RuntimeImport`]: the host provides it,
+/// and only when the program draws, so its signature varies with the host's
+/// `Host::frame` and the module carries it as a declaration, not a name here.
+pub mod scene_frame {
+    pub const MODULE: &str = "scene";
+    pub const NAME: &str = "frame";
+}
+
 /// A wasm value type at the boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Val {
