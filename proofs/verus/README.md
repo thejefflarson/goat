@@ -291,12 +291,23 @@ The Rocq side of this gap, and the differential that checks it, are in
 
 ## Trusted items
 
-Everything the proofs rest on beyond the Verus kernel. The tables list every `#[verifier::external_body]`
-function (`grep -rn 'external_body' unify/src cert/src` finds exactly these), every
-`external_derive` type, and every trait whose contract the proofs assume. No `assume(...)`,
-`admit` or `assume_specification` appears in either crate; the `Outside::assume` method is a
-contract of the trait, not a proof assumption. A PR that adds an `external_body` or an `assume`
-MUST say why in its description (ADR 0045, decision 7) and add it here.
+Everything the proofs rest on beyond the Verus kernel. The tables list every item the proofs
+trust without checking: each `#[verifier::external_body]` function, method and struct, each
+`#[verifier::external_type_specification]` type, each `#[verifier::external_derive]` type, and
+every trait whose contract the proofs assume. The counts below are exact:
+
+| Attribute | `unify/src` | `cert/src` | Where listed |
+| --- | --- | --- | --- |
+| `#[verifier::external_body]` | 45 functions | 14 items: the structs `AtomMap` and `ExCertError`, 4 `AtomMap` methods, `replace`, 5 `set_*` functions, `fail`, `host_ty_ok` | the `external_body` tables below, and "`cert/src/`" |
+| `#[verifier::external_type_specification]` | 0 | 1 (`ExCertError`) | "`cert/src/`" |
+| `#[verifier::external_derive]` | 8 types | 0 | "Libraries" |
+| `#[verifier::external_fn_specification]`, `assume_specification`, `assume(...)`, `admit` | 0 | 0 | none appear |
+
+`grep -rn 'verifier::external_body' unify/src cert/src` prints 59 lines (45 and 14), one per row
+item above. `grep -rn 'verifier::external_type_specification\|verifier::external_derive' unify/src cert/src`
+prints the 9 type attributes. The `Outside::assume` method is a contract of the trait, not a proof
+assumption. A PR that adds any of these MUST say why in its description (ADR 0045, decision 7) and
+add it here.
 
 ### Libraries
 
@@ -344,8 +355,9 @@ one constructor.
 | --- | --- |
 | `trusted::set_new`, `set_insert`, `set_contains`, `set_clone`, `set_items` (`trusted.rs`) | `BTreeSet<u32>` does what its documentation says, stated against vstd's `Set` view. |
 | `trusted::AtomMap` (`new`, `get`, `insert`, `remove`) and `trusted::replace` | `BTreeMap<u32, usize>` and `std::mem::replace` do what their documentation says, against a `Map<u32, usize>` view (`map`, left uninterpreted) and a plain value swap. |
+| `trusted::AtomMap` itself (`trusted.rs`, a struct, `external_body`) | Its field, a `BTreeMap<u32, usize>`, is hidden from Verus; the proofs see only the uninterpreted `map()` view and the four methods above. |
 | `check::fail` (`check/mod.rs`) | Builds a `CertError` and returns `Err`; the postcondition is `r is Err`. |
-| `ExCertError` (`check/mod.rs`) | The error type is opaque to Verus. |
+| `ExCertError` (`check/mod.rs`, `external_type_specification` and `external_body`) | The struct wrapping `CertError` is opaque to Verus: its fields and constructors are unspecified. |
 | `check::host_ty_ok` (`check/mod.rs`) | No postcondition. It only rejects a host entry whose type is not a curried arrow over boundary types, so it narrows what `check` accepts, and no proof relies on it. |
 
 No `assume`, `admit` or axiom appears in `cert/`.
@@ -358,7 +370,7 @@ No `assume`, `admit` or axiom appears in `cert/`.
 | Entry preconditions | `Unifier::unify_ty`, the checker | The types handed to `unify` mention only variables that exist; the checker's own writes through `Store::bind_ty`, `bind_row`, `set_kinds`, `set_row_kinds`, `define_self` and `ban_labels` meet those operations' `requires`; `Store::now` holds while the checker unifies. Rust does not check a `requires` when unverified code calls it. |
 | `owed` | `EnvTracker::sync`'s precondition | See "The environment index" above. |
 | The fragment | `plain/mod.rs` | Nothing proves that the checker's stores stay inside `frag_store` (no `Appendable`, no receiver, the row kinds a record takes). The final lemma takes it as a hypothesis, so a store outside it voids only the claims that use it. |
-| The abstraction map | `subst/store.rs` | Restates `typ` and `row` of `goat.ott` by hand (the table below). Nothing machine-checks it against Rocq. |
+| The abstraction map | `subst/model.rs` (`typ_of`, `args_of`, `rw_of`), `subst/store.rs` (`typ_at`, `row_at`, `sort_at`, `row_sort_at`, `lacks_at`) | Restates `typ` and `row` of `goat.ott` by hand (the table below). Nothing machine-checks it against Rocq. |
 
 ## Relation to the Rocq calculus
 
@@ -366,8 +378,8 @@ The Verus specification functions restate rules of the Rocq calculus by hand, an
 machine-checks the restatement. ADR 0044 (decision 2) requires a human audit: a PR that changes a
 specification function in `unify/src/` or the matching rule in `proofs/goat.ott` or
 `proofs/Calculus/Defs.v` MUST update the table below in the same PR, and the reviewer reads both
-sides. The functions live in `unify/src/plain/` (and its submodules), `equiv/`, `subst/store.rs` and
-`types/kinds.rs`.
+sides. The functions live in `unify/src/plain/` (and its submodules), `equiv/`, `subst/model.rs`,
+`subst/store.rs` and `types/kinds.rs`.
 
 `teq` restates the syntax-directed rules of `proofs/goat.ott` (`teq_int`, `teq_float`, `teq_bool`,
 `teq_string`, `teq_arrow`), plus reflexivity on variables, for the plain fragment; on it, those rules
@@ -381,7 +393,7 @@ for `respects`.
 
 | Verus spec fn | Rocq source | Notes |
 | --- | --- | --- |
-| `teq` (`plain/`) | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow`, `teq_rec` (`goat.ott`) | structural equality on the fragment; reflexivity on variables; a record is equal to one with the same fields in the same order. `unifies` no longer uses it: it uses `kall`, below |
+| `teq` (`equiv/req.rs`) | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow`, `teq_rec` (`goat.ott`) | structural equality on the fragment; reflexivity on variables; a record is equal to one with the same fields in the same order. `unifies` no longer uses it: it uses `kall`, below |
 | `teq_to`, `req_to`, `req_swap_to`, `teq_req` (`equiv/req.rs`), `rfind_t` (`equiv/kt.rs`) | `teq_arrow`, `teq_rec`, `req_empty`, `req_var`, `req_head`, `req_swap`, closed under `req_sym` and `req_trans` (`goat.ott`) | the finished-term twin of `eqv`: the same shape with rows equal up to `req`, to `n` levels; `teq_req` is every level. `lemma_reads_agree` and `lemma_finite_unifier` conclude it. Every derivation of `req` from `req_empty`, `req_var`, `req_head` and `req_swap` is a `teq_req`, because `teq_req` has those rules and is closed under symmetry and transitivity (`lemma_kall_sym`, `lemma_kall_trans`, through `lemma_teq_req_kall`), so `teq_req` is `req` on finished terms, and `lemma_req_trans` is `req_trans` derived. What is not checked is the correspondence of the rules themselves with `goat.ott`, which this table is |
 | `kt`, `kt_args`, `kall`, `rperm`, `rcols`, `rtail`, `erel`, `rfind_t`, `kr_all` (`equiv/kt.rs`) | the same rules as `teq_req`, and `req_pre`, `req_abs`, `req_absf`, `req_swap_em`, `req_swap_mm` (`goat.ott`), which `teq_req` has no rule for | `kt` is `teq_to` with the rows of records and variants matched up to reordering label by label (`rperm`: the same end, and the entries of each label, in order, related pairwise) instead of by the swap rule, which spends a level on every entry. It is an equivalence at every depth (`lemma_kt_refl`, `lemma_kt_sym`, `lemma_kt_trans`), `kall` is every depth, and on terms with no entry of uncertain presence (`rec_free`) `kall` is `teq_req` (`lemma_kall_teq_req` for `kall` implies `teq_req`, `lemma_teq_req_kall` for the converse). An entry of uncertain presence reads by its presence: `Unit` is an extension, `Bool` is no entry when the normal form of the rest lacks the label and ends in `Empty` (with `rlacks` under `d_any`: a row variable lacks nothing, as `teqD d_any` has it), and otherwise has a free field and flag; the five rules are `lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`. Presences are compared with `==`, not `teq`, which differ only for a presence `psA` excludes. A row that starts with an entry is related to another exactly when the other has an entry with that label, the entries are related and the rests are (`lemma_kr_all_find`, `lemma_rperm_find`) |
 | `curry` (`plain/`) | `typ_Arrow` | the n-ary `Func` of `Typ` as Rocq's arrows folded right; a nullary function is an arrow from `Unit` |
