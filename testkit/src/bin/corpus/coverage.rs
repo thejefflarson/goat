@@ -1,7 +1,7 @@
 use goat_checker::PRELUDE;
-use goat_checker::captures::for_each_node;
 use goat_checker::hir::Builtin;
 use goat_checker::hir::ExprKind;
+use goat_checker::hir::walk::for_each_node;
 use goat_checker::lower::lower_with_vocab;
 use goat_checker::ty::{Row, Ty};
 use goat_checker::vocab::Vocab;

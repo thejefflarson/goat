@@ -1,0 +1,1382 @@
+//! The certificate of ADR 0045: the core term typed in the calculus and checked by `goat_cert`.
+
+use super::read::Reader;
+use super::sexp::{Core, GroupDecl};
+use super::slots::{closed_fields, group_slots, read_params, tags_before_tail, uncoded_slots};
+use crate::Checked;
+use crate::hir::{BinOp, Boundary, ExprId, Symbol};
+use crate::infer::Typed;
+use crate::kinds::{Kind, Kinds};
+use crate::ty::{Group, Row, Ty, TypeVar};
+use goat_cert::cert::{ArmDeriv, Cert, Deriv};
+use goat_cert::env::{
+    CRKind, CSort, Denv, Scheme as CScheme, Sort, gen_env, rlacks_d, rm, tag_payload,
+};
+use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label, open_typ};
+use goat_cert::{CertError, check};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+
+type CTyp = cx::Typ;
+type CRow = cx::Row;
+
+/// Why a program has no verified certificate.
+#[derive(Debug)]
+pub enum Failure {
+    /// A construct `typing` has no rule for, or a host tag or open variant the calculus cannot
+    /// type (`docs/design/certified-acceptance-inventory.md`).
+    Gap(&'static str),
+    /// The certificate holds a recursive type and the verifier rejected it; ADR 0045 decision 5
+    /// adds the conversion that would accept it.
+    Recursive(String),
+    /// The exporter could not build a certificate from the checker's output.
+    Internal(String),
+    /// The verifier rejected the certificate.
+    Verify(CertError),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Gap(what) => write!(f, "no rule: {what}"),
+            Failure::Recursive(why) => write!(f, "recursive type: {why}"),
+            Failure::Internal(why) => write!(f, "exporter: {why}"),
+            Failure::Verify(e) => write!(f, "verifier: {e}"),
+        }
+    }
+}
+
+type R<T> = Result<T, Failure>;
+type Out = (Exp, Deriv, CTyp);
+
+fn internal<T>(why: impl Into<String>) -> R<T> {
+    Err(Failure::Internal(why.into()))
+}
+
+fn bx<T>(t: T) -> Box<T> {
+    Box::new(t)
+}
+
+struct Entry {
+    scheme: CScheme,
+}
+
+/// The first of the foreign type groups' names; declared groups are numbered from 0.
+const FOREIGN_GROUP: u32 = 1 << 31;
+
+struct Exporter<'a> {
+    typed: &'a Typed,
+    labels: Vec<String>,
+    label_ids: HashMap<String, usize>,
+    groups: Vec<Arc<Group>>,
+    /// Whether `groups[0]` is the group of the host's tags.
+    has_host_group: bool,
+    foreign: Vec<String>,
+    hosts: Vec<(Atom, CTyp)>,
+    next: Atom,
+    scope: Vec<Entry>,
+    /// How many schemes of `scope` each type and row variable is free in.
+    scope_free_t: HashMap<Atom, usize>,
+    scope_free_r: HashMap<Atom, usize>,
+    binders: Vec<TypeVar>,
+    /// The variables some `let` or `letrec` generalizes, as the first pass found them.
+    quantified: BTreeSet<Atom>,
+    /// On the second pass, the variables the first pass found; every other variable is free
+    /// in the program, and a free variable gets a type that satisfies its sort.
+    ground: Option<BTreeSet<Atom>>,
+    saw_mu: bool,
+}
+
+fn sort_of(kinds: Option<&Kinds>) -> Sort {
+    let mut best = (0, Sort::Any);
+    for kind in kinds.into_iter().flat_map(|k| k.iter()) {
+        let rank = match kind {
+            Kind::Quot => (4, Sort::Quot),
+            Kind::Literal => (3, Sort::Literal),
+            Kind::Numeric => (2, Sort::Numeric),
+            Kind::Eq => (1, Sort::Eq),
+            _ => (0, Sort::Any),
+        };
+        if rank.0 > best.0 {
+            best = rank;
+        }
+    }
+    best.1
+}
+
+fn bop(op: BinOp) -> Bop {
+    match op {
+        BinOp::Add => Bop::Add,
+        BinOp::Sub => Bop::Sub,
+        BinOp::Mul => Bop::Mul,
+        BinOp::Div => Bop::Div,
+        BinOp::FloorDiv => Bop::FDiv,
+        BinOp::Mod => Bop::Rem,
+        BinOp::Lt => Bop::Lt,
+        BinOp::Lte => Bop::Lte,
+        BinOp::Gt => Bop::Gt,
+        BinOp::Gte => Bop::Gte,
+        BinOp::Eq => Bop::Eq,
+        BinOp::Ne => Bop::Ne,
+    }
+}
+
+/// The core term a `let` may generalize (`is_gen_value` on the term it becomes).
+fn is_value(core: &Core) -> bool {
+    match core {
+        Core::Node(_, e) | Core::ToFloat(e) | Core::Meth(e) => is_value(e),
+        Core::Var(_)
+        | Core::Host(_)
+        | Core::Num(_)
+        | Core::Float
+        | Core::Str(_)
+        | Core::Unit
+        | Core::Bool(_)
+        | Core::Abs(_) => true,
+        Core::Rec(fields) => fields.iter().all(|(_, v)| is_value(v)),
+        Core::Letrec(fields, body) => fields.iter().all(|(_, v)| is_value(v)) && is_value(body),
+        Core::Con(_, _, slots) => slots.iter().all(is_value),
+        Core::Spread(base, _, value) => is_value(base) && is_value(value),
+        _ => false,
+    }
+}
+
+/// A `let` of a function or a bare numeral generalizes the variables of its type whatever
+/// their sort (`let_open`).
+fn is_open(core: &Core) -> bool {
+    match core {
+        Core::Node(_, e) => is_open(e),
+        _ => matches!(core, Core::Abs(_) | Core::Num(_)),
+    }
+}
+
+fn node_id(core: &Core) -> Option<ExprId> {
+    match core {
+        Core::Node(meta, inner) => meta.id.or_else(|| node_id(inner)),
+        _ => None,
+    }
+}
+
+fn slot_ty(w: &cx::Gdecl, ts: &[CTyp], code: u32) -> CTyp {
+    match code {
+        0 => CTyp::grp(&Arc::new(w.clone()), cx::spine(ts)),
+        1 => CTyp::Int,
+        2 => CTyp::Float,
+        3 => CTyp::Bool,
+        4 => CTyp::Unit,
+        5 => CTyp::String,
+        _ => ts.get((code - 6) as usize).cloned().unwrap_or(CTyp::Unit),
+    }
+}
+
+fn unspine(t: &CTyp) -> Vec<CTyp> {
+    let mut ts = Vec::new();
+    let mut at = t;
+    while let CTyp::Arrow(a, rest) = at {
+        ts.push((**a).clone());
+        at = rest;
+    }
+    ts
+}
+
+/// `r` split at its first entry labelled `l`: the presence it carries (`None` for a plain
+/// field), its type, and the row without it.
+fn split_label(r: &CRow, l: Label) -> Option<(Option<CTyp>, CTyp, CRow)> {
+    match r {
+        CRow::Empty | CRow::Var(_) => None,
+        CRow::Ext(l2, t, rest) => {
+            if *l2 == l {
+                Some((None, (**t).clone(), (**rest).clone()))
+            } else {
+                let (p, t0, r0) = split_label(rest, l)?;
+                Some((p, t0, CRow::ext(*l2, (**t).clone(), r0)))
+            }
+        }
+        CRow::Maybe(l2, p, t, rest) => {
+            if *l2 == l {
+                Some((Some((**p).clone()), (**t).clone(), (**rest).clone()))
+            } else {
+                let (p0, t0, r0) = split_label(rest, l)?;
+                Some((p0, t0, CRow::maybe(*l2, (**p).clone(), (**t).clone(), r0)))
+            }
+        }
+    }
+}
+
+type TypeMap = BTreeMap<Atom, CTyp>;
+type RowMap = BTreeMap<Atom, CRow>;
+
+fn ap_typ(cs: &TypeMap, cr: &RowMap, t: &CTyp) -> CTyp {
+    match t {
+        CTyp::Var(a) => cs.get(a).cloned().unwrap_or_else(|| t.clone()),
+        CTyp::Arrow(a, b) => CTyp::arrow(ap_typ(cs, cr, a), ap_typ(cs, cr, b)),
+        CTyp::Record(r) => CTyp::record(ap_row(cs, cr, r)),
+        CTyp::Mu(b) => CTyp::mu(ap_typ(cs, cr, b)),
+        CTyp::Grp(w, a) => CTyp::grp(w, ap_typ(cs, cr, a)),
+        _ => t.clone(),
+    }
+}
+
+fn ap_row(cs: &TypeMap, cr: &RowMap, r: &CRow) -> CRow {
+    match r {
+        CRow::Empty => CRow::Empty,
+        CRow::Var(v) => cr.get(v).cloned().unwrap_or_else(|| r.clone()),
+        CRow::Ext(l, t, rest) => CRow::ext(*l, ap_typ(cs, cr, t), ap_row(cs, cr, rest)),
+        CRow::Maybe(l, p, t, rest) => CRow::maybe(
+            *l,
+            ap_typ(cs, cr, p),
+            ap_typ(cs, cr, t),
+            ap_row(cs, cr, rest),
+        ),
+    }
+}
+
+struct Matcher<'a> {
+    tq: &'a BTreeSet<Atom>,
+    rq: &'a BTreeSet<Atom>,
+    cs: TypeMap,
+    cr: RowMap,
+}
+
+impl Matcher<'_> {
+    fn typ(&mut self, pattern: &CTyp, actual: &CTyp) {
+        match (pattern, actual) {
+            (CTyp::Var(a), _) if self.tq.contains(a) => {
+                self.cs.entry(*a).or_insert_with(|| actual.clone());
+            }
+            (CTyp::Arrow(p1, p2), CTyp::Arrow(a1, a2)) => {
+                self.typ(p1, a1);
+                self.typ(p2, a2);
+            }
+            (CTyp::Record(p), CTyp::Record(a)) => self.row(p, a),
+            (CTyp::Mu(p), CTyp::Mu(a)) | (CTyp::Grp(_, p), CTyp::Grp(_, a)) => self.typ(p, a),
+            _ => {}
+        }
+    }
+
+    fn row(&mut self, pattern: &CRow, actual: &CRow) {
+        let mut entries: Vec<(Label, Option<CTyp>, CTyp)> = Vec::new();
+        let mut at = actual;
+        let tail = loop {
+            match at {
+                CRow::Ext(l, t, rest) => {
+                    entries.push((*l, None, (**t).clone()));
+                    at = rest;
+                }
+                CRow::Maybe(l, p, t, rest) => {
+                    entries.push((*l, Some((**p).clone()), (**t).clone()));
+                    at = rest;
+                }
+                _ => break at.clone(),
+            }
+        };
+        let mut at = pattern;
+        loop {
+            match at {
+                CRow::Ext(l, t, rest) => {
+                    if let Some(pos) = entries.iter().position(|e| e.0 == *l) {
+                        let (_, _, field) = entries.remove(pos);
+                        self.typ(t, &field);
+                    }
+                    at = rest;
+                }
+                CRow::Maybe(l, p, t, rest) => {
+                    if let Some(pos) = entries.iter().position(|e| e.0 == *l) {
+                        let (_, pres, field) = entries.remove(pos);
+                        self.typ(p, &pres.unwrap_or(CTyp::Unit));
+                        self.typ(t, &field);
+                    } else {
+                        self.typ(p, &CTyp::Bool);
+                    }
+                    at = rest;
+                }
+                CRow::Var(r) if self.rq.contains(r) => {
+                    let rest = entries
+                        .into_iter()
+                        .rev()
+                        .fold(tail, |rest, (l, p, t)| match p {
+                            None => CRow::ext(l, t, rest),
+                            Some(p) => CRow::maybe(l, p, t, rest),
+                        });
+                    self.cr.entry(*r).or_insert(rest);
+                    return;
+                }
+                _ => return,
+            }
+        }
+    }
+}
+
+impl<'a> Exporter<'a> {
+    fn fresh(&mut self) -> Atom {
+        self.next += 1;
+        self.next - 1
+    }
+
+    fn label(&mut self, name: &str) -> Label {
+        *self.label_ids.entry(name.to_string()).or_insert_with(|| {
+            self.labels.push(name.to_string());
+            self.labels.len() - 1
+        }) as Label
+    }
+
+    fn grounded(&self, v: TypeVar) -> bool {
+        self.ground.as_ref().is_some_and(|q| !q.contains(&v))
+    }
+
+    fn var_typ(&self, v: TypeVar) -> CTyp {
+        if let Some(pos) = self.binders.iter().rposition(|b| *b == v) {
+            return CTyp::Bvar((self.binders.len() - 1 - pos) as u32);
+        }
+        let sort = sort_of(self.typed.var_kinds.get(&v));
+        if sort == Sort::Quot {
+            return CTyp::Float;
+        }
+        if !self.grounded(v) {
+            return CTyp::Var(v);
+        }
+        match sort {
+            Sort::Quot => CTyp::Float,
+            Sort::Literal | Sort::Numeric => CTyp::Int,
+            Sort::Eq | Sort::Any => CTyp::Unit,
+        }
+    }
+
+    fn foreign_typ(&mut self, name: &str) -> CTyp {
+        let at = match self.foreign.iter().position(|n| n == name) {
+            Some(at) => at,
+            None => {
+                self.foreign.push(name.to_string());
+                self.foreign.len() - 1
+            }
+        };
+        let w = Arc::new(cx::Gdecl {
+            name: FOREIGN_GROUP + at as u32,
+            tags: vec![Vec::new()],
+        });
+        CTyp::grp(&w, CTyp::Unit)
+    }
+
+    fn boundary_typ(&mut self, b: &Boundary) -> CTyp {
+        match b {
+            Boundary::Number => CTyp::Float,
+            Boundary::Int => CTyp::Int,
+            Boundary::Bool => CTyp::Bool,
+            Boundary::Unit => CTyp::Unit,
+            Boundary::Str => CTyp::String,
+            Boundary::Foreign(name) => self.foreign_typ(name),
+        }
+    }
+
+    fn typ(&mut self, ty: &Ty) -> R<CTyp> {
+        Ok(match ty {
+            Ty::Int => CTyp::Int,
+            Ty::Float => CTyp::Float,
+            Ty::Str => CTyp::String,
+            Ty::Bool => CTyp::Bool,
+            Ty::Unit => CTyp::Unit,
+            Ty::Var(v) => self.var_typ(*v),
+            Ty::Func(params, ret) => {
+                let mut t = self.typ(ret)?;
+                if params.is_empty() {
+                    t = CTyp::arrow(CTyp::Unit, t);
+                }
+                for p in params.iter().rev() {
+                    t = CTyp::arrow(self.typ(p)?, t);
+                }
+                t
+            }
+            Ty::Record(row) => CTyp::record(self.row(row)?),
+            Ty::Variant(row) => self.variant(row, None)?,
+            Ty::Rec(binder, body) => match &**body {
+                Ty::Variant(row) => self.variant(row, Some(*binder))?,
+                _ => {
+                    self.saw_mu = true;
+                    self.binders.push(*binder);
+                    let body = self.typ(body);
+                    self.binders.pop();
+                    CTyp::mu(body?)
+                }
+            },
+            Ty::Foreign(name) => self.foreign_typ(name),
+        })
+    }
+
+    fn row(&mut self, row: &Row) -> R<CRow> {
+        Ok(match row {
+            Row::Empty => CRow::Empty,
+            Row::Var(v) if self.grounded(*v) => CRow::Empty,
+            Row::Var(v) => CRow::Var(*v),
+            Row::Extend {
+                label, field, rest, ..
+            } => {
+                let l = self.label(label);
+                CRow::ext(l, self.typ(field)?, self.row(rest)?)
+            }
+            Row::Maybe {
+                label,
+                pres,
+                field,
+                rest,
+                ..
+            } => {
+                let l = self.label(label);
+                let p = self.var_typ(*pres);
+                CRow::maybe(l, p, self.typ(field)?, self.row(rest)?)
+            }
+        })
+    }
+
+    fn group_index(&mut self, tags: &[(&str, &Ty)]) -> Option<usize> {
+        let fits = |g: &Arc<Group>| {
+            g.tags.len() == tags.len()
+                && g.tags.iter().all(|(t, _)| tags.iter().any(|(l, _)| l == t))
+        };
+        if let Some(at) = self.groups.iter().position(fits) {
+            return Some(at);
+        }
+        let found = self.typed.groups.iter().find(|g| fits(g))?.clone();
+        self.groups.push(found);
+        Some(self.groups.len() - 1)
+    }
+
+    /// The host's tag group, when it has every tag of `tags`.
+    fn host_group_of(&self, tags: &[(&str, &Ty)]) -> Option<usize> {
+        let host = self.groups.first().filter(|_| self.has_host_group)?;
+        let has = |t: &str| host.tags.iter().any(|(n, _)| n == t);
+        tags.iter().all(|(t, _)| has(t)).then_some(0)
+    }
+
+    fn gdecl(&self, at: usize) -> R<cx::Group> {
+        let slots = group_slots(&self.groups[at], true)
+            .ok_or(Failure::Gap("a tag payload with no slot"))?;
+        Ok(Arc::new(group_decl_of(&(at, slots))))
+    }
+
+    /// A variant of a declared group, as the group applied to the types in its parameter slots.
+    fn variant(&mut self, row: &Row, binder: Option<TypeVar>) -> R<CTyp> {
+        let closed = closed_fields(row);
+        let tags = closed
+            .clone()
+            .or_else(|| self.has_host_group.then(|| tags_before_tail(row)))
+            .ok_or(Failure::Gap("an open variant type"))?;
+        let declared = closed.and_then(|_| self.group_index(&tags));
+        let at = declared
+            .or_else(|| self.host_group_of(&tags))
+            .ok_or(Failure::Gap("a variant no declared group has"))?;
+        let host = self.has_host_group && at == 0;
+        let group = self.groups[at].clone();
+        let mut params = vec![None; group.params];
+        let mut coded = Vec::new();
+        for (tag, pattern) in &group.tags {
+            let Some((_, actual)) = tags.iter().find(|(l, _)| l == tag) else {
+                if host {
+                    continue;
+                }
+                return internal("a group tag is missing");
+            };
+            read_params(pattern, actual, &mut params);
+            coded.extend(uncoded_slots(&group, pattern, actual));
+        }
+        let unit = Ty::Unit;
+        let params = if host {
+            Some(params.into_iter().map(|p| p.unwrap_or(&unit)).collect())
+        } else {
+            params.into_iter().collect::<Option<Vec<_>>>()
+        };
+        let Some(mut params) = params else {
+            return internal("a group parameter has no type");
+        };
+        params.extend(coded);
+        let knot = binder.filter(|b| {
+            params.iter().any(|p| {
+                let mut free = BTreeSet::new();
+                p.free_vars(&mut free);
+                free.contains(b)
+            })
+        });
+        if let Some(binder) = knot {
+            self.saw_mu = true;
+            self.binders.push(binder);
+        }
+        let ts: R<Vec<CTyp>> = params.into_iter().map(|p| self.typ(p)).collect();
+        if knot.is_some() {
+            self.binders.pop();
+        }
+        let t = CTyp::grp(&self.gdecl(at)?, cx::spine(&ts?));
+        Ok(if knot.is_some() { CTyp::mu(t) } else { t })
+    }
+
+    fn node_typ(&mut self, id: ExprId) -> R<Option<CTyp>> {
+        match self.typed.node_types.get(&id) {
+            Some(ty) => Ok(Some(self.typ(ty)?)),
+            None => Ok(None),
+        }
+    }
+
+    fn enter(&mut self, scheme: CScheme) {
+        self.count_free(&scheme, true);
+        self.scope.push(Entry { scheme });
+    }
+
+    fn leave(&mut self) {
+        if let Some(entry) = self.scope.pop() {
+            self.count_free(&entry.scheme, false);
+        }
+    }
+
+    fn count_free(&mut self, scheme: &CScheme, entering: bool) {
+        let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
+        scheme.ftv(&mut vt);
+        scheme.frv(&mut vr);
+        for (vars, counts) in [(vt, &mut self.scope_free_t), (vr, &mut self.scope_free_r)] {
+            for a in vars {
+                if entering {
+                    *counts.entry(a).or_default() += 1;
+                } else if let Some(n) = counts.get_mut(&a) {
+                    *n -= 1;
+                    if *n == 0 {
+                        counts.remove(&a);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The variables of `t` free in neither `pin` nor the context.
+    fn quantify(&self, t: &CTyp, pin: Option<&CTyp>) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
+        let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
+        cx::ftv_typ(t, &mut vt);
+        cx::frv_typ(t, &mut vr);
+        let (mut pinned_t, mut pinned_r) = (BTreeSet::new(), BTreeSet::new());
+        if let Some(pin) = pin {
+            cx::ftv_typ(pin, &mut pinned_t);
+            cx::frv_typ(pin, &mut pinned_r);
+        }
+        vt.retain(|a| !self.scope_free_t.contains_key(a) && !pinned_t.contains(a));
+        vr.retain(|a| !self.scope_free_r.contains_key(a) && !pinned_r.contains(a));
+        (vt, vr)
+    }
+
+    /// The sort of each generalized type variable and the row kind of each row variable.
+    fn kinds(&mut self, vt: &BTreeSet<Atom>, vr: &BTreeSet<Atom>) -> (CSort, CRKind) {
+        self.quantified.extend(vt);
+        self.quantified.extend(vr);
+        let ks = vt
+            .iter()
+            .map(|a| (*a, sort_of(self.typed.var_kinds.get(a))))
+            .filter(|(_, s)| *s != Sort::Any)
+            .collect();
+        let typed = self.typed;
+        let mut rks = CRKind::new();
+        for r in vr {
+            let sort = sort_of(typed.row_var_kinds.get(r));
+            let lacks: Vec<Label> = typed
+                .row_lacks
+                .get(r)
+                .into_iter()
+                .flatten()
+                .map(|l| self.label(l))
+                .collect();
+            if sort != Sort::Any || !lacks.is_empty() {
+                rks.push((*r, (sort, lacks)));
+            }
+        }
+        (ks, rks)
+    }
+
+    /// A type that stands where a quantified variable of this sort may.
+    fn witness(&self, s: &CScheme, a: Atom) -> CTyp {
+        match goat_cert::env::sortfn(&s.sk, a) {
+            Sort::Quot => CTyp::Float,
+            Sort::Literal | Sort::Numeric => CTyp::Int,
+            Sort::Eq | Sort::Any => CTyp::Unit,
+        }
+    }
+
+    /// The instantiation under which `pattern`, a type built from the scheme's body, is
+    /// `actual`.
+    fn instance(&self, s: &CScheme, pattern: &CTyp, actual: Option<&CTyp>) -> (TypeMap, RowMap) {
+        let mut m = Matcher {
+            tq: &s.tq,
+            rq: &s.rq,
+            cs: TypeMap::new(),
+            cr: RowMap::new(),
+        };
+        if let Some(actual) = actual {
+            m.typ(pattern, actual);
+        }
+        let (mut cs, mut cr) = (m.cs, m.cr);
+        for &a in &s.tq {
+            cs.entry(a).or_insert_with(|| self.witness(s, a));
+        }
+        for &r in &s.rq {
+            cr.entry(r).or_insert(CRow::Empty);
+        }
+        (cs, cr)
+    }
+
+    fn fit((e, dv, t): Out, want: Option<&CTyp>) -> Out {
+        match want {
+            Some(w) if *w != t => (
+                e,
+                Deriv::Conv {
+                    to: w.clone(),
+                    inner: bx(dv),
+                },
+                w.clone(),
+            ),
+            _ => (e, dv, t),
+        }
+    }
+
+    fn var_use(&mut self, i: u32, field: Option<Label>, want: Option<&CTyp>) -> R<Out> {
+        let Some(at) = self.scope.len().checked_sub(i as usize + 1) else {
+            return internal("a variable has no binder");
+        };
+        let scheme = self.scope[at].scheme.clone();
+        let pattern = match field {
+            None => scheme.body.clone(),
+            Some(l) => match &scheme.body {
+                CTyp::Record(r) => match split_label(r, l) {
+                    Some((_, t, _)) => t,
+                    None => return internal("a group has no such member"),
+                },
+                _ => return internal("a group is not a record"),
+            },
+        };
+        let (cs, cr) = self.instance(&scheme, &pattern, want);
+        let t = ap_typ(&cs, &cr, &scheme.body);
+        let dv = Deriv::Var {
+            cs: cs.into_iter().collect(),
+            cr: cr.into_iter().collect(),
+        };
+        Ok((Exp::Bvar(i), dv, t))
+    }
+
+    fn go(&mut self, d: &Denv, core: &Core, want: Option<&CTyp>) -> R<Out> {
+        if let Core::Node(meta, inner) = core {
+            if meta.diverge {
+                return Ok(Self::fit(self.diverge(want)?, want));
+            }
+            if let (Some(_), Core::Let(v, b)) = (meta.symbol, &**inner) {
+                return Ok(Self::fit(self.let_(d, meta.symbol, v, b, want)?, want));
+            }
+            let node = match meta.id {
+                Some(id) => self.node_typ(id)?,
+                None => None,
+            };
+            let w = node.as_ref().or(want);
+            let out = self.go(d, inner, w)?;
+            return Ok(Self::fit(out, want));
+        }
+        let out = self.rule(d, core, want)?;
+        Ok(Self::fit(out, want))
+    }
+
+    /// The type of `core` at its own node when it has one, else `want`.
+    fn own_type(&mut self, core: &Core, want: Option<&CTyp>) -> R<Option<CTyp>> {
+        Ok(match node_id(core) {
+            Some(id) => self.node_typ(id)?.or_else(|| want.cloned()),
+            None => want.cloned(),
+        })
+    }
+
+    fn rule(&mut self, d: &Denv, core: &Core, want: Option<&CTyp>) -> R<Out> {
+        match core {
+            Core::Node(..) => self.go(d, core, want),
+            Core::Var(i) => self.var_use(*i as u32, None, want),
+            Core::Host(k) => {
+                let (atom, t) = self.hosts[*k].clone();
+                Ok((
+                    Exp::Fvar(atom),
+                    Deriv::Var {
+                        cs: vec![],
+                        cr: vec![],
+                    },
+                    t,
+                ))
+            }
+            Core::Num(n) => {
+                let t = want.cloned().unwrap_or(CTyp::Int);
+                Ok((Exp::Num(*n), Deriv::Num(t.clone()), t))
+            }
+            Core::Float => Ok((Exp::Dec, Deriv::Dec, CTyp::Float)),
+            Core::Str(bytes) => Ok((Exp::Str(bytes.clone()), Deriv::Str, CTyp::String)),
+            Core::Unit => Ok((Exp::Unit, Deriv::Unit, CTyp::Unit)),
+            Core::Bool(true) => Ok((Exp::True, Deriv::True, CTyp::Bool)),
+            Core::Bool(false) => Ok((Exp::False, Deriv::False, CTyp::Bool)),
+            Core::If(c, a, b) => {
+                let (ce, cd, _) = self.go(d, c, Some(&CTyp::Bool))?;
+                let (ae, ad, at) = self.go(d, a, want)?;
+                let (be, bd, _) = self.go(d, b, Some(&at))?;
+                Ok((
+                    Exp::Ite(bx(ce), bx(ae), bx(be)),
+                    Deriv::If(bx(cd), bx(ad), bx(bd)),
+                    at,
+                ))
+            }
+            Core::Bin(op, a, b) => {
+                let (ae, ad, at) = self.go(d, a, None)?;
+                let (be, bd, _) = self.go(d, b, Some(&at))?;
+                let op = bop(*op);
+                let t = match op.kind() {
+                    cx::BopKind::Cmp => CTyp::Bool,
+                    _ => at,
+                };
+                Ok((Exp::Bin(bx(ae), op, bx(be)), Deriv::Bin(bx(ad), bx(bd)), t))
+            }
+            Core::ToFloat(e) => {
+                let (ee, ed, _) = self.go(d, e, None)?;
+                Ok((Exp::ToFloat(bx(ee)), Deriv::ToFloat(bx(ed)), CTyp::Float))
+            }
+            Core::Abs(body) => {
+                let Some(CTyp::Arrow(t1, t2)) = want else {
+                    return internal("a function has no function type");
+                };
+                let x = self.fresh();
+                self.enter(CScheme::mono((**t1).clone()));
+                let body = self.go(d, body, Some(t2));
+                self.leave();
+                let (be, bd, _) = body?;
+                Ok((
+                    Exp::Abs(bx(be)),
+                    Deriv::Abs {
+                        x,
+                        t1: (**t1).clone(),
+                        body: bx(bd),
+                    },
+                    CTyp::Arrow(t1.clone(), t2.clone()),
+                ))
+            }
+            Core::App(f, a) => {
+                let (fe, fd, ft) = self.go(d, f, None)?;
+                let CTyp::Arrow(t1, t2) = ft else {
+                    return internal("the callee is not a function");
+                };
+                let (ae, ad, _) = self.go(d, a, Some(&t1))?;
+                Ok((
+                    Exp::App(bx(fe), bx(ae)),
+                    Deriv::App(bx(fd), bx(ad)),
+                    (*t2).clone(),
+                ))
+            }
+            Core::Let(v, b) => self.let_(d, None, v, b, want),
+            Core::Letrec(fields, body) => self.letrec(d, fields, body, want),
+            Core::Rec(fields) => self.record(d, fields),
+            Core::Meth(e) => self.go(d, e, want),
+            Core::Proj(e, label) => self.proj(d, e, *label as Label, want),
+            Core::Slot(e, i) => self.proj(d, e, *i as Label, want),
+            Core::Spread(base, label, value) => self.spread(d, base, *label as Label, value),
+            Core::Restrict(e, label) => {
+                let (ee, ed, et) = self.go(d, e, None)?;
+                let CTyp::Record(row) = &et else {
+                    return internal("a restriction of a non-record");
+                };
+                let Some((_, rest)) = rm(*label as Label, row) else {
+                    return internal("a restriction of a missing field");
+                };
+                Ok((
+                    Exp::Restrict(bx(ee), *label as Label),
+                    Deriv::Restrict(bx(ed)),
+                    CTyp::record(rest),
+                ))
+            }
+            Core::Con(decl, tag, slots) => self.con(d, decl, *tag, slots, want),
+            Core::Match(decl, scrutinee, arms, otherwise) => {
+                self.match_(d, decl, scrutinee, arms, otherwise.as_deref(), want)
+            }
+        }
+    }
+
+    fn proj(&mut self, d: &Denv, e: &Core, label: Label, want: Option<&CTyp>) -> R<Out> {
+        let (ee, ed, et) = match e {
+            Core::Var(i) => {
+                let (ee, ed, et) = self.var_use(*i as u32, Some(label), want)?;
+                (ee, ed, et)
+            }
+            _ => self.go(d, e, None)?,
+        };
+        let CTyp::Record(row) = &et else {
+            return internal("a projection of a non-record");
+        };
+        let Some((field, rest)) = rm(label, row) else {
+            return internal("a projection of a missing field");
+        };
+        let target = CTyp::record(CRow::ext(label, field.clone(), rest));
+        let (_, ed, _) = Self::fit((Exp::Unit, ed, et), Some(&target));
+        Ok((Exp::Proj(bx(ee), label), Deriv::Proj(bx(ed)), field))
+    }
+
+    fn record(&mut self, d: &Denv, fields: &[(usize, Core)]) -> R<Out> {
+        let mut exps = Vec::new();
+        let mut derivs = Vec::new();
+        let mut types = Vec::new();
+        let mut methods = 0;
+        for (label, value) in fields {
+            let method = matches!(value, Core::Meth(_));
+            methods += usize::from(method);
+            let (ve, vd, vt) = self.go(d, value, None)?;
+            exps.push(Field {
+                label: *label as Label,
+                value: ve,
+                method,
+            });
+            derivs.push(vd);
+            types.push(vt);
+        }
+        let row = fields
+            .iter()
+            .zip(types)
+            .rev()
+            .fold(CRow::Empty, |rest, ((l, _), t)| {
+                CRow::ext(*l as Label, t, rest)
+            });
+        let deriv = if methods == 0 {
+            Deriv::Record(derivs)
+        } else {
+            Deriv::Obj {
+                rt: CRow::Empty,
+                fuel: vec![0; methods],
+                fields: derivs,
+            }
+        };
+        Ok((Exp::Rec(exps), deriv, CTyp::record(row)))
+    }
+
+    fn spread(&mut self, d: &Denv, base: &Core, label: Label, value: &Core) -> R<Out> {
+        let (be, bd, bt) = self.go(d, base, None)?;
+        let CTyp::Record(row) = &bt else {
+            return internal("a spread of a non-record");
+        };
+        if rlacks_d(d, label, row) {
+            let (ve, vd, vt) = self.go(d, value, None)?;
+            let t = CTyp::record(CRow::ext(label, vt, (**row).clone()));
+            return Ok((
+                Exp::Spread(bx(be), label, bx(ve)),
+                Deriv::SpreadL(bx(bd), bx(vd)),
+                t,
+            ));
+        }
+        let Some((pres, field, rest)) = split_label(row, label) else {
+            return internal("a spread of a record that may or may not have the field");
+        };
+        let target = CTyp::record(CRow::maybe(
+            label,
+            pres.unwrap_or(CTyp::Unit),
+            field.clone(),
+            rest.clone(),
+        ));
+        let (_, bd, _) = Self::fit((Exp::Unit, bd, bt), Some(&target));
+        let (ve, vd, _) = self.go(d, value, Some(&field))?;
+        Ok((
+            Exp::Spread(bx(be), label, bx(ve)),
+            Deriv::Spread(bx(bd), bx(vd)),
+            CTyp::record(CRow::ext(label, field, rest)),
+        ))
+    }
+
+    fn let_(
+        &mut self,
+        d: &Denv,
+        symbol: Option<Symbol>,
+        v: &Core,
+        b: &Core,
+        want: Option<&CTyp>,
+    ) -> R<Out> {
+        let x = self.fresh();
+        let t1 = match (symbol, is_value(v)) {
+            (Some(_), true) => self.own_type(v, None)?,
+            _ => None,
+        };
+        let (ve, vd, vt, generalized) = match (symbol, t1) {
+            (Some(symbol), Some(t1)) => {
+                let mut free = BTreeSet::new();
+                cx::ftv_typ(&t1, &mut free);
+                cx::frv_typ(&t1, &mut free);
+                let kept: BTreeSet<Atom> = self
+                    .typed
+                    .schemes
+                    .get(&symbol)
+                    .map(|s| s.vars.iter().copied().collect())
+                    .unwrap_or_default();
+                let mut pinned: BTreeSet<Atom> = free.difference(&kept).copied().collect();
+                let (mut vt, mut vr) = self.quantify(&t1, Some(&pin_type(&t1, &pinned)));
+                if !is_open(v) {
+                    let literal: Vec<Atom> = vt
+                        .iter()
+                        .filter(|a| sort_of(self.typed.var_kinds.get(a)) == Sort::Literal)
+                        .copied()
+                        .collect();
+                    if !literal.is_empty() {
+                        pinned.extend(literal);
+                        (vt, vr) = self.quantify(&t1, Some(&pin_type(&t1, &pinned)));
+                    }
+                }
+                let tm = pin_type(&t1, &pinned);
+                let (ks, rks) = self.kinds(&vt, &vr);
+                let inner = gen_env(d, &vt, &vr, &ks, &rks);
+                let (ve, vd, _) = self.go(&inner, v, Some(&t1))?;
+                let scheme = CScheme {
+                    tq: vt,
+                    rq: vr,
+                    body: t1.clone(),
+                    sk: ks.clone(),
+                    rk: rks.clone(),
+                };
+                (ve, vd, t1.clone(), Some((scheme, tm, ks, rks)))
+            }
+            _ => {
+                let (ve, vd, vt) = self.go(d, v, None)?;
+                (ve, vd, vt, None)
+            }
+        };
+        let scheme = match &generalized {
+            Some((scheme, ..)) => scheme.clone(),
+            None => CScheme::mono(vt.clone()),
+        };
+        self.enter(scheme);
+        let body = self.go(d, b, want);
+        self.leave();
+        let (be, bd, bt) = body?;
+        let deriv = match generalized {
+            Some((_, tm, ks, rks)) => Deriv::Let {
+                t1: vt,
+                tm,
+                ks,
+                rks,
+                x,
+                value: bx(vd),
+                body: bx(bd),
+            },
+            None => Deriv::LetMono {
+                x,
+                value: bx(vd),
+                body: bx(bd),
+            },
+        };
+        Ok((Exp::Let(bx(ve), bx(be)), deriv, bt))
+    }
+
+    fn letrec(
+        &mut self,
+        d: &Denv,
+        fields: &[(usize, Core)],
+        body: &Core,
+        want: Option<&CTyp>,
+    ) -> R<Out> {
+        let (p, q) = (self.fresh(), self.fresh());
+        let mut fields: Vec<&(usize, Core)> = fields.iter().collect();
+        fields.sort_by_key(|(label, _)| *label);
+        let mut field_types = Vec::new();
+        for (_, value) in &fields {
+            let Some(t) = self.own_type(value, None)? else {
+                return internal("a group member has no type");
+            };
+            field_types.push(t);
+        }
+        let row = fields
+            .iter()
+            .zip(&field_types)
+            .rev()
+            .fold(CRow::Empty, |rest, ((l, _), t)| {
+                CRow::ext(*l as Label, t.clone(), rest)
+            });
+        let group = CTyp::record(row.clone());
+        let (vt, vr) = self.quantify(&group, None);
+        let (ks, rks) = self.kinds(&vt, &vr);
+        let inner = gen_env(d, &vt, &vr, &ks, &rks);
+        self.enter(CScheme::mono(group.clone()));
+        let mut exps = Vec::new();
+        let mut derivs = Vec::new();
+        let mut failed = None;
+        for ((label, value), t) in fields.iter().zip(&field_types) {
+            match self.go(&inner, value, Some(t)) {
+                Ok((e, dv, _)) => {
+                    exps.push(Field {
+                        label: *label as Label,
+                        value: e,
+                        method: false,
+                    });
+                    derivs.push(dv);
+                }
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        self.leave();
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        self.enter(CScheme {
+            tq: vt,
+            rq: vr,
+            body: group,
+            sk: ks.clone(),
+            rk: rks.clone(),
+        });
+        let rest = self.go(d, body, want);
+        self.leave();
+        let (be, bd, bt) = rest?;
+        Ok((
+            Exp::Letrec(exps, bx(be)),
+            Deriv::Letrec {
+                row,
+                ks,
+                rks,
+                p,
+                q,
+                fields: derivs,
+                body: bx(bd),
+            },
+            bt,
+        ))
+    }
+
+    /// A trap, which has every type: `letrec f = program(x) do f(x) done in f()`.
+    fn diverge(&mut self, want: Option<&CTyp>) -> R<Out> {
+        let Some(t) = want else {
+            return internal("a trap has no type");
+        };
+        let (p, q, x) = (self.fresh(), self.fresh(), self.fresh());
+        let label = self.label("@trap");
+        let row = CRow::ext(label, CTyp::arrow(CTyp::Unit, t.clone()), CRow::Empty);
+        let group = CTyp::record(row.clone());
+        let (vt, vr) = self.quantify(&group, None);
+        self.quantified.extend(&vt);
+        self.quantified.extend(&vr);
+        let _ = (vt, vr);
+        let call = |depth| Exp::Proj(bx(Exp::Bvar(depth)), label);
+        let exp = Exp::Letrec(
+            vec![Field {
+                label,
+                value: Exp::Abs(bx(Exp::App(bx(call(1)), bx(Exp::Bvar(0))))),
+                method: false,
+            }],
+            bx(Exp::App(bx(call(0)), bx(Exp::Unit))),
+        );
+        let var = || Deriv::Var {
+            cs: vec![],
+            cr: vec![],
+        };
+        let deriv = Deriv::Letrec {
+            row,
+            ks: vec![],
+            rks: vec![],
+            p,
+            q,
+            fields: vec![Deriv::Abs {
+                x,
+                t1: CTyp::Unit,
+                body: bx(Deriv::App(bx(Deriv::Proj(bx(var()))), bx(var()))),
+            }],
+            body: bx(Deriv::App(bx(Deriv::Proj(bx(var()))), bx(Deriv::Unit))),
+        };
+        Ok((exp, deriv, t.clone()))
+    }
+
+    fn group_of(&self, decl: &GroupDecl) -> cx::Group {
+        Arc::new(group_decl_of(decl))
+    }
+
+    fn con(
+        &mut self,
+        d: &Denv,
+        decl: &GroupDecl,
+        tag: usize,
+        slots: &[Core],
+        want: Option<&CTyp>,
+    ) -> R<Out> {
+        if let Some(mu @ CTyp::Mu(body)) = want {
+            let Some(unrolled) = open_typ(0, mu, body) else {
+                return internal("a recursive type is nested too deeply");
+            };
+            let (e, dv, _) = self.con(d, decl, tag, slots, Some(&unrolled))?;
+            let deriv = Deriv::Fold {
+                body: (**body).clone(),
+                inner: bx(dv),
+            };
+            return Ok((Exp::Fold(bx(e)), deriv, mu.clone()));
+        }
+        let w = self.group_of(decl);
+        let ts = match want {
+            Some(CTyp::Grp(w2, spine)) if *w2 == w => unspine(spine),
+            _ => return internal("a tag is not at its group's type"),
+        };
+        let (pe, pd) = if slots.is_empty() {
+            (Exp::Unit, Deriv::Unit)
+        } else {
+            let mut fields = Vec::new();
+            let mut derivs = Vec::new();
+            for (i, slot) in slots.iter().enumerate() {
+                let code = decl.1[tag][i] as u32;
+                let t = slot_ty(&w, &ts, code);
+                let (se, sd, _) = self.go(d, slot, Some(&t))?;
+                fields.push(Field {
+                    label: i as Label,
+                    value: se,
+                    method: false,
+                });
+                derivs.push(sd);
+            }
+            (Exp::Rec(fields), Deriv::Record(derivs))
+        };
+        let t = CTyp::grp(&w, cx::spine(&ts));
+        Ok((
+            Exp::Con(w, tag as u32, bx(pe)),
+            Deriv::Con { ts, inner: bx(pd) },
+            t,
+        ))
+    }
+
+    fn match_(
+        &mut self,
+        d: &Denv,
+        decl: &GroupDecl,
+        scrutinee: &Core,
+        arms: &[(usize, Core)],
+        otherwise: Option<&Core>,
+        want: Option<&CTyp>,
+    ) -> R<Out> {
+        let w = self.group_of(decl);
+        let (mut se, mut sd, mut st) = self.go(d, scrutinee, None)?;
+        if let CTyp::Mu(body) = &st {
+            let Some(unrolled) = open_typ(0, &st, body) else {
+                return internal("a recursive type is nested too deeply");
+            };
+            sd = Deriv::Unfold {
+                body: (**body).clone(),
+                inner: bx(sd),
+            };
+            se = Exp::Unfold(bx(se));
+            st = unrolled;
+        }
+        let ts = match &st {
+            CTyp::Grp(w2, spine) if *w2 == w => unspine(spine),
+            _ => return internal("a scrutinee is not at its group's type"),
+        };
+        let Some(result) = want else {
+            return internal("a match has no type");
+        };
+        let mut cases = Vec::new();
+        let mut derivs = Vec::new();
+        for (tag, body) in arms {
+            let x = self.fresh();
+            self.enter(CScheme::mono(tag_payload(&w, &ts, *tag as u32)));
+            let out = self.go(d, body, Some(result));
+            self.leave();
+            let (be, bd, _) = out?;
+            cases.push((*tag as u32, be));
+            derivs.push(ArmDeriv { x, body: bd });
+        }
+        let default = match otherwise {
+            Some(e) => {
+                let (ee, ed, _) = self.go(d, e, Some(result))?;
+                Some((bx(ee), bx(ed)))
+            }
+            None => None,
+        };
+        let (default_exp, default_deriv) = match default {
+            Some((e, dv)) => (Some(e), Some(dv)),
+            None => (None, None),
+        };
+        Ok((
+            Exp::Match(
+                w,
+                bx(se),
+                cx::Arms {
+                    cases,
+                    default: default_exp,
+                },
+            ),
+            Deriv::Match {
+                ts,
+                result: result.clone(),
+                scrutinee: bx(sd),
+                arms: derivs,
+                default: default_deriv,
+            },
+            result.clone(),
+        ))
+    }
+}
+
+/// A type that mentions each of `pinned`, so a `let` that keeps those variables monomorphic can
+/// name them: a record with a field of each type variable and, for a row variable, a record
+/// open on it.
+fn pin_type(t: &CTyp, pinned: &BTreeSet<Atom>) -> CTyp {
+    let (mut tvs, mut rvs) = (BTreeSet::new(), BTreeSet::new());
+    cx::ftv_typ(t, &mut tvs);
+    cx::frv_typ(t, &mut rvs);
+    let mut fields: Vec<CTyp> = Vec::new();
+    for a in tvs.iter().filter(|a| pinned.contains(a)) {
+        fields.push(CTyp::Var(*a));
+    }
+    for r in rvs.iter().filter(|r| pinned.contains(r)) {
+        fields.push(CTyp::record(CRow::Var(*r)));
+    }
+    let row = fields
+        .into_iter()
+        .enumerate()
+        .rev()
+        .fold(CRow::Empty, |rest, (i, f)| CRow::ext(i as Label, f, rest));
+    CTyp::record(row)
+}
+
+fn group_decl_of((name, slots): &GroupDecl) -> cx::Gdecl {
+    cx::Gdecl {
+        name: *name as u32,
+        tags: slots
+            .iter()
+            .map(|tag| tag.iter().map(|c| *c as u32).collect())
+            .collect(),
+    }
+}
+
+fn run(
+    checked: &Checked,
+    core: &Core,
+    reader: &Reader,
+    ground: Option<BTreeSet<Atom>>,
+) -> R<(Cert, BTreeSet<Atom>, bool)> {
+    let typed = &checked.typed;
+    let mut ex = Exporter {
+        typed,
+        labels: reader.labels.clone(),
+        label_ids: reader
+            .labels
+            .iter()
+            .enumerate()
+            .map(|(at, l)| (l.clone(), at))
+            .collect(),
+        groups: reader.groups.clone(),
+        has_host_group: reader.host_group.is_some(),
+        foreign: Vec::new(),
+        hosts: Vec::new(),
+        next: 0,
+        scope: Vec::new(),
+        scope_free_t: HashMap::new(),
+        scope_free_r: HashMap::new(),
+        binders: Vec::new(),
+        quantified: BTreeSet::new(),
+        ground,
+        saw_mu: false,
+    };
+    let mut host = Vec::new();
+    for (params, ret) in &reader.host_sigs {
+        let mut t = ex.boundary_typ(ret);
+        if params.is_empty() {
+            t = CTyp::arrow(CTyp::Unit, t);
+        }
+        for p in params.iter().rev() {
+            t = CTyp::arrow(ex.boundary_typ(p), t);
+        }
+        let atom = ex.fresh();
+        ex.hosts.push((atom, t.clone()));
+        host.push((atom, t));
+    }
+    let built = ex
+        .typ(&typed.root_ty)
+        .and_then(|ty| Ok((ex.go(&Denv::default(), core, Some(&ty))?, ty)));
+    match built {
+        Ok(((exp, deriv, _), ty)) => Ok((
+            Cert {
+                host,
+                exp,
+                ty,
+                deriv,
+            },
+            ex.quantified,
+            ex.saw_mu,
+        )),
+        Err(Failure::Internal(why)) if ex.saw_mu => Err(Failure::Recursive(why)),
+        Err(e) => Err(e),
+    }
+}
+
+/// The certificate of an accepted program: the term, its type, and the derivation, and whether
+/// the checker's types included a recursive type the certificate had to write as a `mu`.
+pub fn export(checked: &Checked) -> R<(Cert, bool)> {
+    let types = &checked.typed.node_types;
+    let mut reader = Reader::new(Some(types), true);
+    reader.declare_host_group(&checked.root);
+    let Some(mut core) = reader.read(&checked.root) else {
+        return Err(Failure::Gap(
+            reader
+                .stuck
+                .unwrap_or("a construct the exporter does not read"),
+        ));
+    };
+    reader.number_labels_by_name(&mut core);
+    let method_gap = |e| match e {
+        Failure::Internal(_) if reader.has_method => {
+            Failure::Gap("a method, whose receiver's type is recursive")
+        }
+        e => e,
+    };
+    let (_, quantified, _) = run(checked, &core, &reader, None).map_err(method_gap)?;
+    let (cert, _, mu) = run(checked, &core, &reader, Some(quantified)).map_err(method_gap)?;
+    Ok((cert, mu))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const STACK: usize = 1 << 29;
+
+/// Exports the certificate of `checked` and verifies it, on a thread with a stack deep enough
+/// for a long chain of bindings.
+pub fn certify(checked: &Checked) -> Result<(), Failure> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(STACK)
+                .spawn_scoped(scope, || certify_here(checked))
+                .map_err(|e| Failure::Internal(e.to_string()))?
+                .join()
+                .unwrap_or_else(|_| internal("the exporter panicked"))
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    certify_here(checked)
+}
+
+fn certify_here(checked: &Checked) -> Result<(), Failure> {
+    let (cert, mu) = export(checked)?;
+    match check(&cert) {
+        Ok(()) => Ok(()),
+        Err(e) if mu => Err(Failure::Recursive(e.to_string())),
+        Err(e) => Err(Failure::Verify(e)),
+    }
+}
+
+/// Shadow mode (ADR 0045, decision 3): with `GOAT_CERT_SHADOW` set, every accepted program is
+/// also certified and the outcome counted. Nothing a user sees changes.
+static CERTIFIED: AtomicUsize = AtomicUsize::new(0);
+static UNCERTIFIED: AtomicUsize = AtomicUsize::new(0);
+
+fn shadow_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GOAT_CERT_SHADOW").is_some())
+}
+
+pub(crate) fn shadow(checked: &Checked) {
+    if !shadow_enabled() {
+        return;
+    }
+    let counter = match certify(checked) {
+        Ok(()) => &CERTIFIED,
+        Err(_) => &UNCERTIFIED,
+    };
+    counter.fetch_add(1, Ordering::Relaxed);
+}
+
+/// How many accepted programs shadow mode certified, and how many it did not.
+pub fn shadow_counts() -> (usize, usize) {
+    (
+        CERTIFIED.load(Ordering::Relaxed),
+        UNCERTIFIED.load(Ordering::Relaxed),
+    )
+}
