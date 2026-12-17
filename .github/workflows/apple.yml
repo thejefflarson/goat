@@ -2,19 +2,39 @@ name: apple
 
 # Builds the SwiftUI editor (hosts/apple) for macOS and iOS. Unsigned: no
 # signing identity is needed to prove the targets compile and bundle.
+#
+# A self-hosted `changes` job reads the `apple` group of .github/path-groups, so
+# the macOS job starts only when the hosts changed and is skipped otherwise.
 on:
   pull_request:
-    paths: ["hosts/apple/**", ".github/workflows/apple.yml"]
   push:
     branches: [main]
-    paths: ["hosts/apple/**", ".github/workflows/apple.yml"]
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: goat-runners
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    outputs:
+      apple: ${{ steps.paths.outputs.apple }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed paths
+        id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: .github/scripts/changed.sh apple | tee -a "$GITHUB_OUTPUT"
+
   apple:
     runs-on: macos-latest
+    needs: changes
+    if: needs.changes.outputs.apple == 'true'
     steps:
       - uses: actions/checkout@v7
 

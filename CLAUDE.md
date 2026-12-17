@@ -17,6 +17,20 @@ wrong state unrepresentable *before* you reach for a comment.
   decorative `///`/`//!` banners on every item.
 - If you can't name what a reader would get wrong without the comment, delete it.
 
+## Code structure
+
+[ADR 0046](docs/adr/0046-clean-architecture-and-file-size-policy.md) is the
+design the code follows: plain data and free functions with exhaustive `match`,
+traits and `dyn` only at real boundaries, a functional core in an imperative
+shell, errors as values, deep single-responsibility modules, the rule of three,
+and one canonical definition per concept.
+
+- A file MUST NOT pass 6,000 lines and SHOULD stay near 1,000. Split only along
+  a responsibility, and name the module for it.
+- A new `trait` or `dyn` MUST be a real boundary and go in
+  `.github/structure/dyn-trait-allowlist`; the CI structure lints
+  (`.github/scripts/`) enforce both rules.
+
 ## Working norms
 
 - **Branches.** Mainline is `main`. Work on short-lived feature branches off
@@ -41,11 +55,16 @@ wrong state unrepresentable *before* you reach for a comment.
   (ADR 0037, 2026-12-03 amendment). The PR body MUST carry a
   `No semantics change:` line saying why.
 - **Proof gate (ADR 0037).** A PR that changes `grammar/goat.peg`,
-  `checker/src/{infer,lower,ty}.rs` or `prelude/prelude.goat` must also change
-  `proofs/`. The `proof-gate` check waives this only for a PR with the
+  `checker/src/{infer,lower,ty}` (the `.rs` file or a directory of that name)
+  or `prelude/prelude.goat` must also change `proofs/`. The `proof-gate` check
+  (`.github/scripts/proof-gate.sh`) waives this only for a PR with the
   `no-semantics-change` label and a body line starting `No semantics change:`
-  followed by the reason. The `coq` check runs on every PR and skips its build
-  when nothing it depends on changed.
+  followed by the reason. `unify/**` and `cert/**` are gated by `verus`
+  instead. The `coq` check runs on every PR and skips its build when nothing it
+  depends on changed.
+- **CI path groups.** Which changed paths wake which job is defined once, in
+  `.github/path-groups`; every workflow asks `.github/scripts/changed.sh
+  <group>`. A new crate or a new file a job reads MUST be added there.
 - **Errors come only from the checker**, with one deliberate exception: mono may
   raise a spanned *resource-limit* diagnostic ("program too complex") when a
   well-typed program would explode monomorphization — a resource bound, not a

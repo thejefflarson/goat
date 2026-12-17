@@ -11,12 +11,11 @@ name: Coq
 # critical path.
 #
 # Trigger: every PR and push to main, so the `coq` check always reports and
-# can be required in branch protection (ADR 0037). The job diffs the changed
-# files itself and skips the build, still succeeding, when nothing the Coq build
-# depends on changed (proofs/, the grammar, the parser, or this workflow; and,
-# for the differential test against the extracted algorithm, the checker, the
-# prelude, the corpus sources examples/ and docs/llm.md, and differential/). A
-# push without a usable base and manual dispatch always build.
+# can be required in branch protection (ADR 0037). The job skips the build,
+# still succeeding, when nothing in the `coq` group of .github/path-groups
+# changed: the proofs, the grammar, and the crates and corpus the differential
+# test against the extracted algorithm runs. A push without a usable base and
+# manual dispatch always build.
 
 on:
   push:
@@ -52,28 +51,16 @@ jobs:
       - name: Detect Coq-relevant changes
         id: changes
         env:
-          EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          relevant='^(proofs/|differential/|checker/|unify/|prelude/|parser/|examples/|docs/llm\.md$|grammar/goat\.peg$|\.github/workflows/coq\.yml$)'
-          if [ "$EVENT" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$BASE...$HEAD" | grep -Eq "$relevant"; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No Coq-relevant changes; skipping the build."
-            echo "build=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: .github/scripts/changed.sh coq | tee -a "$GITHUB_OUTPUT"
 
-      # check-grammar regenerates proofs/GoatGrammar.v with cargo. The image
-      # installs Rust under ~/.cargo/bin without adding it to the job PATH.
       - name: Enable rust
-        if: steps.changes.outputs.build == 'true'
+        if: steps.changes.outputs.coq == 'true'
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Check the Rocq toolchain
-        if: steps.changes.outputs.build == 'true'
+        if: steps.changes.outputs.coq == 'true'
         run: |
           if ! opam switch list --short | grep -qx rocq-9; then
             echo "::error::runner image has no opam switch 'rocq-9'. Expected Rocq 9.1.1 (opam coq.9.1.1), ott.0.34, and coq-metalib at plclub/metalib 144ddcd0fff6717229140314cf559d85fad6eae0. Rebuild the image."
@@ -90,7 +77,7 @@ jobs:
       # good starting point for any commit: a file whose text and dependencies
       # are unchanged is restored, the rest compile.
       - name: Restore compiled proofs
-        if: steps.changes.outputs.build == 'true'
+        if: steps.changes.outputs.coq == 'true'
         uses: actions/cache/restore@v6
         with:
           path: .coq-cache
@@ -102,14 +89,14 @@ jobs:
       # is 1.0 GB for the largest file and under 1.1 GB for the whole target
       # (proofs/README.md, Memory); -j2 would add one more such process.
       - name: Build proofs under Rocq
-        if: steps.changes.outputs.build == 'true'
+        if: steps.changes.outputs.coq == 'true'
         shell: bash
         run: opam exec --switch=rocq-9 -- make -C proofs ci FILETIMES=1 2>&1 | tee proofs-build.log
 
       # Wall time per phase and the slowest files, from the log above. Files
       # restored from the cache do not compile, so they do not appear.
       - name: Summarize proof build times
-        if: always() && steps.changes.outputs.build == 'true'
+        if: always() && steps.changes.outputs.coq == 'true'
         run: |
           {
             echo '### Proof build phases'
@@ -123,12 +110,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prune the proof cache
-        if: github.ref == 'refs/heads/main' && steps.changes.outputs.build == 'true' && !cancelled()
+        if: github.ref == 'refs/heads/main' && steps.changes.outputs.coq == 'true' && !cancelled()
         run: opam exec --switch=rocq-9 -- proofs/cache.sh prune --unused
 
       # Main only: a pull request reads main's cache and does not add its own.
       - name: Save compiled proofs
-        if: github.ref == 'refs/heads/main' && steps.changes.outputs.build == 'true' && !cancelled()
+        if: github.ref == 'refs/heads/main' && steps.changes.outputs.coq == 'true' && !cancelled()
         uses: actions/cache/save@v6
         with:
           path: .coq-cache

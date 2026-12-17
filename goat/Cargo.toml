@@ -33,3 +33,6 @@ goat_parser = { path = "../parser" }
 [[example]]
 name = "record_arith_bench"
 required-features = ["native"]
+
+[lints]
+workspace = true

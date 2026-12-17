@@ -23,3 +23,6 @@ native = ["goat/native"]
 
 [dev-dependencies]
 goat_mir = { path = "../mir" }
+
+[lints]
+workspace = true

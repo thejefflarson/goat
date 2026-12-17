@@ -12,3 +12,6 @@ goat_unify = { version = "0.1.0", path = "../unify" }
 
 [dev-dependencies]
 bolero = { version = "=0.13.4", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true
