@@ -181,7 +181,7 @@ fn check_keeping(
 #[cfg(test)]
 mod pruning {
     use super::*;
-    use crate::captures::for_each_node;
+    use crate::hir::walk::for_each_node;
     use std::time::Instant;
 
     fn full(source: &str) -> Result<Checked, Vec<GoatError>> {
