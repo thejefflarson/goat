@@ -127,7 +127,7 @@ Proof.
 Qed.
 
 Lemma AvoidE_fresh : forall B n L LR Sg U, LOld n L -> AvoidE B L LR Sg -> ftv_typ (erT U) [<=] B ->
-  AvoidE B (L `union` {{ ea n }}) LR (supd_sorts Sg (ea n) U).
+  AvoidE B (L `union` {{ ea n }}) LR (supd Sg (ea n) U).
 Proof.
   intros B n L LR Sg U Ho (H1 & H2) HU. split.
   - intros x Hx. apply AtomSetFacts.union_iff in Hx. destruct Hx as [Hx|Hx].
@@ -229,18 +229,18 @@ Qed.
 
 Lemma SemW_fresh : forall E F L LR DT D Sg n k U,
   DOk D n -> DrowW D -> LOld n L -> LOld n LR -> LiveG E F L LR D DT Sg ->
-  SemW E F L LR DT Sg n sid (upd D (ea n) k) (S n) (supd_sorts Sg (ea n) U).
+  SemW E F L LR DT Sg n sid (upd D (ea n) k) (S n) (supd Sg (ea n) U).
 Proof.
   intros. apply SemW_of_G. exact (SemG_fresh E F L LR DT D Sg n k U H H0 H1 H2 H3).
 Qed.
 
 (* The step that ran past a fresh atom is a step from the old substitution. *)
 Lemma SemW_unfresh : forall E F Ln LR DT Sg n U s D' n' S2, LOld n Ln ->
-  SemW E F (Ln `union` {{ ea n }}) LR DT (supd_sorts Sg (ea n) U) (S n) s D' n' S2 ->
+  SemW E F (Ln `union` {{ ea n }}) LR DT (supd Sg (ea n) U) (S n) s D' n' S2 ->
   SemW E F Ln LR DT Sg n s D' n' S2.
 Proof.
   intros E F Ln LR DT Sg n U s D' n' S2 Ho H.
-  refine (SemW_weaken E F Ln LR DT Sg (supd_sorts Sg (ea n) U) n (S n) s D' n' S2 (Nat.le_succ_diag_r n)
+  refine (SemW_weaken E F Ln LR DT Sg (supd Sg (ea n) U) n (S n) s D' n' S2 (Nat.le_succ_diag_r n)
             (SemW_mono E F Ln _ LR LR DT _ _ s D' n' S2 _ (fun y Hy => Hy) H) _ _).
   - intros x Hx. fsetdec.
   - intros x Hx. apply supd_other. intro E0. exact (Ho x Hx n (le_n n) E0).

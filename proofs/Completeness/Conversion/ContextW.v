@@ -204,7 +204,7 @@ Qed.
 
 (* A fresh atom of sort [k], sent to [U]. *)
 Lemma SemC_fresh : forall L DT D Sg n k U, DrowW D -> DOk D n -> LOld n L -> Live PEv L D DT Sg ->
-  SemC L DT Sg n sid (upd D (ea n) k) (S n) (supd_sorts Sg (ea n) U).
+  SemC L DT Sg n sid (upd D (ea n) k) (S n) (supd Sg (ea n) U).
 Proof.
   intros L DT D Sg n k U Hr Hd Ho HL.
   refine (conj (SemW_fresh _ _ _ _ _ _ _ _ _ _ Hd Hr Ho (LOld_nil n) (LvE_of_Live _ _ _ _ HL)) (conj _ _)).
@@ -216,11 +216,11 @@ Qed.
 
 (* The step that ran past the fresh atom is a step from the old substitution. *)
 Lemma SemC_unfresh : forall Ln DT Sg n U s D' n' S2, LOld n Ln ->
-  SemC (Ln `union` {{ ea n }}) DT (supd_sorts Sg (ea n) U) (S n) s D' n' S2 ->
+  SemC (Ln `union` {{ ea n }}) DT (supd Sg (ea n) U) (S n) s D' n' S2 ->
   SemC Ln DT Sg n s D' n' S2.
 Proof.
   intros Ln DT Sg n U s D' n' S2 Ho H.
-  refine (SemC_weaken Ln DT Sg (supd_sorts Sg (ea n) U) n (S n) s D' n' S2 (Nat.le_succ_diag_r n)
+  refine (SemC_weaken Ln DT Sg (supd Sg (ea n) U) n (S n) s D' n' S2 (Nat.le_succ_diag_r n)
             (SemC_mono Ln _ DT _ _ s D' n' S2 _ H) _).
   - intros x Hx. fsetdec.
   - intros x Hx. apply supd_other. intro E. exact (Ho x Hx n (le_n n) E).
@@ -542,7 +542,7 @@ Proof.
 Qed.
 
 Lemma AvoidC_fresh : forall B n L Sg U, LOld n L -> AvoidE B L {} Sg -> ftv_typ U [<=] B ->
-  AvoidE B (L `union` {{ ea n }}) {} (supd_sorts Sg (ea n) U).
+  AvoidE B (L `union` {{ ea n }}) {} (supd Sg (ea n) U).
 Proof.
   intros B n L Sg U Ho HA HU. apply AvoidE_fresh; [ exact Ho | exact HA | ].
   intros y Hy. apply HU. exact (proj1 (proj1 er_sub U) y Hy).

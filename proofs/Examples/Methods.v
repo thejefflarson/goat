@@ -254,12 +254,12 @@ Proof.
   eapply ms_step; [ apply st_projrec; [ apply ball_fields_value | reflexivity ] | apply ms_refl ].
 Qed.
 
-Definition ball_methods2 : exp := e_fold (e_rec (ball_fields 2)).
+Definition ball2 : exp := e_fold (e_rec (ball_fields 2)).
 
 (* bump(ball_methods): the spread replaces x, the result is folded *)
-Lemma bump_ball_runs : multistep (bump ball_methods) ball_methods2.
+Lemma bump_ball_runs : multistep (bump ball_methods) ball2.
 Proof.
-  unfold bump, ball_methods2. apply ms_fold_methods.
+  unfold bump, ball2. apply ms_fold_methods.
   eapply ms_trans; [ apply ms_spread1_methods, unfold_ball_runs | ].
   eapply ms_trans.
   { apply ms_spread2_methods; [ constructor; apply ball_fields_value | ].
@@ -275,7 +275,7 @@ Proof.
 Qed.
 
 (* ball_methods.moved() is ball_methods with x = 2. *)
-Example ball_moved_runs : multistep ball_moved ball_methods2.
+Example ball_moved_runs : multistep ball_moved ball2.
 Proof.
   unfold ball_moved.
   eapply ms_trans; [ apply ms_app1_methods, moved_field_runs | ].
@@ -289,7 +289,7 @@ Example ball_moved_x_runs : multistep ball_moved_x (e_num 2).
 Proof.
   unfold ball_moved_x.
   eapply ms_trans; [ apply ms_proj_methods, ms_unfold_methods, ball_moved_runs | ].
-  unfold ball_methods2.
+  unfold ball2.
   eapply ms_step; [ apply st_proj, st_unfold_fold; constructor; apply ball_fields_value | ].
   eapply ms_step; [ apply st_projrec; [ apply ball_fields_value | reflexivity ] | apply ms_refl ].
 Qed.
@@ -301,7 +301,7 @@ Example erased_ball_moved_x_runs :
 Proof. apply erase_multistep. exact ball_moved_x_runs. Qed.
 
 (* step(ball_methods) is ball_methods.moved() *)
-Example step_ball_runs : multistep (e_app step_m ball_methods) ball_methods2.
+Example step_ball_runs : multistep (e_app step_m ball_methods) ball2.
 Proof.
   unfold step_m.
   eapply ms_step; [ apply st_beta, ball_value | ].
