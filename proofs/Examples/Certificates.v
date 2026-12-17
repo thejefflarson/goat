@@ -89,9 +89,9 @@ Proof.
   - simpl. fsetdec.
   - unfold id_body, open_exp_wrt_exp. simpl. fold id_sch_certificates.
     apply V_Record; [ | reflexivity | solve_nodup ].
-    apply VF_cons.
+    apply VF_cons_vtyping.
     + eapply V_App; [ apply (id_var_at typ_Bool); [ simpl; auto | exact I ] | apply V_True; solve_uniq ].
-    + apply VF_cons; [ | apply VF_nil; solve_uniq ].
+    + apply VF_cons_vtyping; [ | apply VF_nil_vtyping; solve_uniq ].
       eapply V_App; [ apply (id_var_at typ_Unit); [ simpl; auto | exact I ] | apply V_Unit; solve_uniq ].
 Qed.
 
@@ -110,7 +110,7 @@ Proof.
   unfold spread_prog.
   eapply V_Conv with (T := typ_Record (row_Ext l0 typ_Int row_l1)).
   - eapply V_SpreadL with (R := row_l1).
-    + apply V_Record; [ apply VF_cons; [ apply V_True; solve_uniq | apply VF_nil; solve_uniq ] | reflexivity | solve_nodup ].
+    + apply V_Record; [ apply VF_cons_vtyping; [ apply V_True; solve_uniq | apply VF_nil_vtyping; solve_uniq ] | reflexivity | solve_nodup ].
     + reflexivity.
     + apply V_Num; [ solve_uniq | exact I ].
   - apply teq_teqD. apply teq_rec. apply req_swap. unfold l0, l1. discriminate.

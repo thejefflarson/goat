@@ -478,7 +478,7 @@ Proof.
     intros D G x s T Hu Hb [st [sr Hi]] A u Sd0 Sr0 HA.
     destruct (pa_get x A) as [u0|] eqn:Eg.
     + exists (updT (cpT st sr u0 u Sd0) (u, ro_ty) T), (cpR st sr u0 u Sr0). split.
-      * apply P_Var with (s := s) (st := st) (sr := sr); try assumption; [ unfold at_ty; apply updT_at | ].
+      * apply P_Var_annotated with (s := s) (st := st) (sr := sr); try assumption; [ unfold at_ty; apply updT_at | ].
         intros u1 Hg. rewrite Eg in Hg. injection Hg as <-.
         assert (Hout : forall p r, ~ under u (p ++ u0, r))
           by (intros p r Hc; exact (HA x u0 Eg _ (under_app p u0 r) Hc)).
@@ -491,17 +491,17 @@ Proof.
            rewrite (strip_none _ _ _ (Hout p r)). reflexivity.
       * apply keep_updT; [ apply cp_keep | own ].
     + exists (updT Sd0 (u, ro_ty) T), Sr0. split.
-      * apply P_Var with (s := s) (st := st) (sr := sr); try assumption; [ unfold at_ty; apply updT_at | ].
+      * apply P_Var_annotated with (s := s) (st := st) (sr := sr); try assumption; [ unfold at_ty; apply updT_at | ].
         intros u1 Hg. rewrite Eg in Hg. discriminate.
       * apply keep_updT; [ apply keep_refl | own ].
   - intros D G n T Hu Hs A u Sd0 Sr0 HA. exists (updT Sd0 (u, ro_ty) T), Sr0.
-    split; [ apply P_Num; [ assumption | assumption | apply updT_at ] | apply keep_updT; [ apply keep_refl | own ] ].
+    split; [ apply P_Num_annotated; [ assumption | assumption | apply updT_at ] | apply keep_updT; [ apply keep_refl | own ] ].
   - intros D G d Hu A u Sd0 Sr0 HA. exists (updT Sd0 (u, ro_ty) typ_Float), Sr0.
-    split; [ apply P_Dec; [ assumption | apply updT_at ] | apply keep_updT; [ apply keep_refl | own ] ].
+    split; [ apply P_Dec_annotated; [ assumption | apply updT_at ] | apply keep_updT; [ apply keep_refl | own ] ].
   - intros D G Hu A u Sd0 Sr0 HA. exists (updT Sd0 (u, ro_ty) typ_Bool), Sr0.
-    split; [ apply P_True; [ assumption | apply updT_at ] | apply keep_updT; [ apply keep_refl | own ] ].
+    split; [ apply P_True_annotated; [ assumption | apply updT_at ] | apply keep_updT; [ apply keep_refl | own ] ].
   - intros D G Hu A u Sd0 Sr0 HA. exists (updT Sd0 (u, ro_ty) typ_Bool), Sr0.
-    split; [ apply P_False; [ assumption | apply updT_at ] | apply keep_updT; [ apply keep_refl | own ] ].
+    split; [ apply P_False_annotated; [ assumption | apply updT_at ] | apply keep_updT; [ apply keep_refl | own ] ].
   - (* T_Abs *)
     intros L D G e T1 T2 Hb IH A u Sd0 Sr0 HA.
     set (Sd0a := updT (updT Sd0 (u, ro_ty) (typ_Arrow T1 T2)) (u, ro_arg) T1).
@@ -510,7 +510,7 @@ Proof.
                (fun x Hx => IH x Hx A (0 :: u) Sd0a Sr0 (PaOk_child _ _ _ HA)))
       as (L' & Sd & Sr & Hp & Hk).
     exists Sd, Sr. split.
-    + apply P_Abs with (L := L'); [ exact Hp | | unfold at_ty ]; back.
+    + apply P_Abs_annotated with (L := L'); [ exact Hp | | unfold at_ty ]; back.
     + apply (Keep_child_trans u 0 _ Sd0a _ _ Sr0); [ | exact Hk ].
       apply keep_updT; [ apply keep_updT; [ apply keep_refl | own ] | own ].
   - (* T_App *)
@@ -518,7 +518,7 @@ Proof.
     set (Sd0a := updT Sd0 (u, ro_ty) T2).
     child IH1 A u 0 Sd0a Sr0. child IH2 A u 1 Sd Sr.
     exists Sd1, Sr1. split.
-    + apply P_App with (T1 := T1); [ loc Hp A 0 u 1 | exact Hp0 | unfold at_ty; back ].
+    + apply P_App_annotated with (T1 := T1); [ loc Hp A 0 u 1 | exact Hp0 | unfold at_ty; back ].
     + apply (Keep_child_trans u 1 _ Sd _ _ Sr); [ | exact Hk0 ].
       apply (Keep_child_trans u 0 _ Sd0a _ _ Sr0); [ | exact Hk ].
       apply keep_updT; [ apply keep_refl | own ].
@@ -531,7 +531,7 @@ Proof.
                (fun x Hx => IH2 x Hx ((x, 0 :: u) :: A) (1 :: u) Sd Sr (PaOk_let _ _ _ HA)))
       as (L' & Sd' & Sr' & Hp' & Hk').
     exists Sd', Sr'. split.
-    + apply P_Let with (L := L') (T1 := T1) (k := k) (rk := rk) (Tm := Tm); try assumption;
+    + apply P_Let_annotated with (L := L') (T1 := T1) (k := k) (rk := rk) (Tm := Tm); try assumption;
         [ unfold ext_env; loc Hp A 0 u 1 | unfold at_ty; back ].
     + apply (Keep_child_trans u 1 _ Sd _ _ Sr); [ | exact Hk' ].
       apply (Keep_child_trans u 0 _ Sd0a _ _ Sr0); [ | exact Hk ].
@@ -550,7 +550,7 @@ Proof.
                HIH)
       as (L' & Sd' & Sr' & Hp' & Hk').
     exists Sd', Sr'. split.
-    + apply P_LetMono with (L := L') (T1 := T1); [ loc Hp A 0 u 1 | | unfold at_ty; back ].
+    + apply P_LetMono_annotated with (L := L') (T1 := T1); [ loc Hp A 0 u 1 | | unfold at_ty; back ].
       intros x Hx. rewrite let_pa_app. cbv beta. exact (Hp' x Hx).
     + apply (Keep_child_trans u 1 _ Sd _ _ Sr); [ | exact Hk' ].
       apply (Keep_child_trans u 0 _ Sd0a _ _ Sr0); [ | exact Hk ].
@@ -625,15 +625,15 @@ Proof.
       intros q Hq. symmetry. apply updT_other, Hq.
     + apply keep_updT; [ exact Hk | own ].
   - intros D G Hu A u Sd0 Sr0 HA. exists (updT Sd0 (u, ro_ty) typ_Unit), Sr0.
-    split; [ apply P_Unit; [ assumption | apply updT_at ] | apply keep_updT; [ apply keep_refl | own ] ].
+    split; [ apply P_Unit_annotated; [ assumption | apply updT_at ] | apply keep_updT; [ apply keep_refl | own ] ].
   - intros D G q Hu A u Sd0 Sr0 HA. exists (updT Sd0 (u, ro_ty) typ_String), Sr0.
-    split; [ apply P_Str; [ assumption | apply updT_at ] | apply keep_updT; [ apply keep_refl | own ] ].
+    split; [ apply P_Str_annotated; [ assumption | apply updT_at ] | apply keep_updT; [ apply keep_refl | own ] ].
   - (* T_If *)
     intros D G e1 e2 e3 T H1 IH1 H2 IH2 H3 IH3 A u Sd0 Sr0 HA.
     set (Sd0a := updT Sd0 (u, ro_ty) T).
     child IH1 A u 0 Sd0a Sr0. child IH2 A u 1 Sd Sr. child IH3 A u 2 Sd1 Sr1.
     exists Sd2, Sr2. split.
-    + apply P_If; [ | loc Hp0 A 1 u 2 | exact Hp1 | unfold at_ty; back ].
+    + apply P_If_annotated; [ | loc Hp0 A 1 u 2 | exact Hp1 | unfold at_ty; back ].
       eapply ptyping_local; [ eapply ptyping_local; [ exact Hp | exact (Keep_Agree A 0 u 1 _ _ _ _ HA ltac:(discriminate) Hk0) ]
                             | exact (Keep_Agree A 0 u 2 _ _ _ _ HA ltac:(discriminate) Hk1) ].
     + apply (Keep_child_trans u 2 _ Sd1 _ _ Sr1); [ | exact Hk1 ].
@@ -645,7 +645,7 @@ Proof.
     set (Sd0a := updT Sd0 (u, ro_ty) typ_Float).
     child IH A u 0 Sd0a Sr0.
     exists Sd, Sr. split.
-    + apply P_ToFloat with (T := T); [ exact Hp | exact Hs | unfold at_ty; back ].
+    + apply P_ToFloat_annotated with (T := T); [ exact Hp | exact Hs | unfold at_ty; back ].
     + apply (Keep_child_trans u 0 _ Sd0a _ _ Sr0); [ | exact Hk ].
       apply keep_updT; [ apply keep_refl | own ].
   - (* T_Bin *)

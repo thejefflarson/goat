@@ -73,7 +73,7 @@ Proof.
   - (* TQ_Con *) intros D G w tg e Ts Hlt Ht IH; simpl; assumption.
   - (* TQ_Match: the scrutinee is closed by its own derivation; each arm
        is closed under its binder because opening it at a fresh variable is
-       (the usual cofinite step), and the else is closed outright. *)
+       (the usual cofinite step_equi), and the else is closed outright. *)
     intros L D G w Ts e ars T Ht IHe Hwf Harm IHarm Hdef IHdef; simpl; split.
     + exact IHe.
     + apply lca_of_find.
@@ -82,8 +82,8 @@ Proof.
         apply (lc_at_open_inv b 0 x). unfold open_exp_wrt_exp in IHarm.
         apply (IHarm tg b Hf x); auto.
       * exact IHdef.
-  - (* FQ_nil *) intros; simpl; auto.
-  - (* FQ_cons *) intros D G l e T fs R Hty IH1 Hft IH2; simpl; split; assumption.
+  - (* FQ_nil_typing_eq *) intros; simpl; auto.
+  - (* FQ_cons_typing_eq *) intros D G l e T fs R Hty IH1 Hft IH2; simpl; split; assumption.
   - (* FQ_meth *) intros D G l e T fs R Hty IH1 Hft IH2; simpl; split; assumption.
 Qed.
 
@@ -108,8 +108,8 @@ Proof.
   intros D G fs R l T rest Hft. revert T rest.
   induction Hft as [D0 G0 Hu | D0 G0 lbl e0 T1 fs1 R1 Hty0 Hft1 IH | D0 G0 lbl e0 T1 fs1 R1 Hty0 Hft1 IH];
     intros T0 rest Hpi.
-  - (* FQ_nil: R = row_Empty, pi = nil *) simpl in Hpi. discriminate.
-  - (* FQ_cons lbl e0 T1 fs1 R1 *) simpl in *.
+  - (* FQ_nil_typing_eq: R = row_Empty, pi = nil *) simpl in Hpi. discriminate.
+  - (* FQ_cons_typing_eq lbl e0 T1 fs1 R1 *) simpl in *.
     destruct (Nat.eqb l lbl) eqn:E.
     + (* l = lbl: head matches *)
       inversion Hpi; subst. exists e0. split; [ reflexivity | assumption ].
@@ -135,8 +135,8 @@ Lemma field_typing_eq_nf_q : forall D G fs R,
   field_typing_eq D G fs R -> field_typing_eq D G fs (nfR D R).
 Proof.
   intros D G fs R H. induction H.
-  - apply FQ_nil; assumption.
-  - rewrite nfR_ext. apply FQ_cons; [ | assumption ].
+  - apply FQ_nil_typing_eq; assumption.
+  - rewrite nfR_ext. apply FQ_cons_typing_eq; [ | assumption ].
     eapply TQ_ConvD; [ eassumption | apply teqD_nf ].
   - rewrite nfR_ext. apply FQ_meth; [ | assumption ].
     eapply TQ_ConvD; [ eassumption | apply teqD_nf ].
@@ -319,7 +319,7 @@ Proof.
   - destruct (rm_ext_inv _ _ _ _ _ _ Hrm) as [[E1 [E2 E3]] | [Hne [R2 [E ->]]]].
     + subst. simpl. rewrite Nat.eqb_refl. exact Hft.
     + simpl. rewrite (proj2 (Nat.eqb_neq _ _) Hne).
-      apply FQ_cons; [ exact Hty | eapply IH; exact E ].
+      apply FQ_cons_typing_eq; [ exact Hty | eapply IH; exact E ].
   - destruct (rm_ext_inv _ _ _ _ _ _ Hrm) as [[E1 [E2 E3]] | [Hne [R2 [E ->]]]].
     + subst. simpl. rewrite Nat.eqb_refl. exact Hft.
     + simpl. rewrite (proj2 (Nat.eqb_neq _ _) Hne).
@@ -338,7 +338,7 @@ Proof.
   induction H as [D0 G0 Hu | D0 G0 l e T fs1' R1 Hty Hft IH | D0 G0 l e T fs1' R1 Hty Hft IH];
     intros Hnm fs2 Rf2 R H2 Hq1 Hq2 Hs.
   - exists fs_nil, row_Empty.
-    split; [ apply rz_nil | split; [ apply FQ_nil; exact Hu | exact Hq1 ] ].
+    split; [ apply rz_nil | split; [ apply FQ_nil_typing_eq; exact Hu | exact Hq1 ] ].
   - simpl in Hnm.
     destruct (rm_req _ _ Hq1 l T R1 (rm_ext_here l T R1)) as [T' [R'' [Hrm [HT Hq1']]]].
     destruct (rm_row_sig _ _ _ _ _ _ Hs Hrm) as [Hb Hs'].
@@ -348,7 +348,7 @@ Proof.
     destruct (IH Hnm _ _ _ Hd Hq1' (req_sym _ _ Hq2') Hs') as [fs [Ro [Hz [Hf Hq]]]].
     exists (fs_cons l (e_bin e o v2) fs), (row_Ext l T' Ro).
     split; [ eapply rz_cons; eassumption | split ].
-    + apply FQ_cons; [ | exact Hf ].
+    + apply FQ_cons_typing_eq; [ | exact Hf ].
       eapply TQ_Bin with (A := T') (B := T').
       * eapply TQ_Conv_teq; [ exact Hty | exact HT ].
       * eapply TQ_Conv_teq; [ exact Hv2 | apply teq_sym; exact HT2 ].
@@ -518,7 +518,7 @@ Proof.
     + (* Int: in range it steps, out of range it traps *)
       destruct (Hint _ Hv1 H1) as [a ->]. destruct (Hint _ Hv2 H2) as [b ->].
       apply ring_nums; assumption.
-    + (* Float: two numerals step as Ints; with a decimal, any Float *)
+    + (* Float: two numerals step_equi as Ints; with a decimal, any Float *)
       destruct (Hflt _ Hv1 H1) as [[a ->] | [x ->]]; destruct (Hflt _ Hv2 H2) as [[b ->] | [y ->]].
       * apply ring_nums; assumption.
       * left. exists (e_dec 0). apply bs_float; [ left; assumption | constructor ].
@@ -546,7 +546,7 @@ Proof.
     + (* Int: a zero divisor traps, and so does a quotient out of range *)
       destruct (Hint _ Hv1 H1) as [a ->]. destruct (Hint _ Hv2 H2) as [b ->].
       apply whole_nums; assumption.
-    + (* Float: two numerals step as Ints; with a decimal, any Float *)
+    + (* Float: two numerals step_equi as Ints; with a decimal, any Float *)
       destruct (Hflt _ Hv1 H1) as [[a ->] | [x ->]]; destruct (Hflt _ Hv2 H2) as [[b ->] | [y ->]].
       * apply whole_nums; assumption.
       * left. exists (e_dec 0). apply bs_whole_float; [ assumption | constructor ].
@@ -596,21 +596,21 @@ Qed.
 (* NEW TO THIS PROOF?  The overview of the whole soundness argument is at *)
 (* the top of Soundness/Sound.v.  Short version: soundness says a program that  *)
 (* passes the type checker never gets stuck.  It splits into PROGRESS     *)
-(* (this section: a well-typed program is finished, can step, or stops    *)
-(* with a defined runtime error) and PRESERVATION (Soundness/Sound.v: a step    *)
+(* (this section: a well-typed program is finished, can step_equi, or stops    *)
+(* with a defined runtime error) and PRESERVATION (Soundness/Sound.v: a step_equi    *)
 (* keeps the program well typed).                                         *)
 (*                                                                        *)
 (* WHAT PROGRESS SAYS: if [e] has some type in the EMPTY context (a       *)
 (* closed program: no variables left over from outside), then [e] is      *)
 (* either a [value] (a finished result: number, bool, function, record    *)
-(* of values), or there is some [e'] it can [step] to, or it [traps]: it  *)
+(* of values), or there is some [e'] it can [step_equi] to, or it [traps]: it  *)
 (* raises a defined error, which today is integer division by zero.       *)
 (* Never stuck.                                                           *)
 (*                                                                        *)
 (* HOW THE PROOF GOES: we prove it for every typing_eq derivation, one       *)
 (* typing_eq rule at a time, assuming the claim for the sub-terms (the       *)
 (* induction hypotheses [IH], [IH1], ...).  In each case ask:        *)
-(* is the term already finished?  If not, which step can it take?         *)
+(* is the term already finished?  If not, which step_equi can it take?         *)
 (*  - Literals and functions are values already.                          *)
 (*  - A variable cannot occur: the context is empty, nothing to look up.  *)
 (*  - A call [e1 e2]: first make [e1] finish, then [e2], then the call    *)
@@ -662,7 +662,7 @@ Proof.
   - (* Case: a call [e1 e2].  A call is never a value.  Look at the function
        part [e1] first:
          - either it is finished, then we look at [e2];
-         - or it can step, and then the whole call steps (st_app1);
+         - or it can step_equi, and then the whole call steps (st_app1);
          - or it traps, and then so does the call (tr_app1). *)
     intros D G e1 e2 T1 T2 Hty1 IH1 Hty2 IH2 HG; subst.
     right. destruct (IH1 HG) as [Hv1 | [[e1' Hs1] | [k Hk1]]].
@@ -673,13 +673,13 @@ Proof.
       * (* Argument is finished too: perform the call, plugging [e2] into the
            body (st_beta). *)
         left. exists (open_exp_wrt_exp e0 e2). apply st_beta; auto.
-      * (* Argument can still step: step it (st_app2). *)
+      * (* Argument can still step_equi: step_equi it (st_app2). *)
         left. exists (e_app (e_abs e0) e2'). apply st_app2; auto.
       * right. exists k. apply tr_app2; auto.
     + left. exists (e_app e1' e2). apply st_app1; auto.
     + right. exists k. apply tr_app1; auto.
   - (* Case: [let x = e1 in e2].  If [e1] is finished, plug it into [e2]
-       (st_letv); otherwise step [e1] (st_let1) or propagate its trap. *)
+       (st_letv); otherwise step_equi [e1] (st_let1) or propagate its trap. *)
     intros L D G e1 e2 T1 T2 kf rkf Tm Hgv Hlp Hty1 IH1 Hbody IH2 HG; subst.
     right. destruct (IH1 HG) as [Hv1 | [[e1' Hs1] | [k Hk]]].
     + left. exists (open_exp_wrt_exp e2 e1). apply st_letv; auto.
@@ -709,7 +709,7 @@ Proof.
     + left; auto.
     + right; left. exists (e_rec fs'). apply st_rec; auto.
     + right; right. exists k. apply tr_rec; auto.
-  - (* Case: field access [e.l].  If [e] is not finished, step it.  If it is,
+  - (* Case: field access [e.l].  If [e] is not finished, step_equi it.  If it is,
        canonical forms says it is a record, and its type says field [l]
        exists, so we can look the field up and take it (st_projrec). *)
     intros D G e l T R Hty IH HG; subst.
@@ -721,7 +721,7 @@ Proof.
     + left. exists (e_proj e' l). apply st_proj; auto.
     + right. exists k. apply tr_proj; auto.
   - (* Case: a conversion (TQ_Conv_teq): the same term viewed at an equal type.
-       Whether it is finished or can step does not depend on the type, so
+       Whether it is finished or can step_equi does not depend on the type, so
        the induction hypothesis already answers it. *)
     intros D G e T T' Hty IH Hteq HG; subst.
     exact (IH HG).
@@ -819,8 +819,8 @@ Proof.
               rewrite Hf in Hb. discriminate.
     + left. exists (e_match w e' ars). apply st_match1; auto.
     + right. exists k. apply tr_match; auto.
-  - (* FQ_nil *) intros; left; auto.
-  - (* FQ_cons *) intros D G l e T fs R Hty IH1 Hft IH2 HG; subst.
+  - (* FQ_nil_typing_eq *) intros; left; auto.
+  - (* FQ_cons_typing_eq *) intros D G l e T fs R Hty IH1 Hft IH2 HG; subst.
     destruct (IH1 HG) as [Hv | [[e' Hs] | [k Hk]]].
     + destruct (IH2 HG) as [Hrv | [[fs' Hs'] | [k Hk']]].
       * left; auto.
@@ -839,7 +839,7 @@ Proof.
 Qed.
 
 (* Progress, in its final form: a closed, well-typed program is a value, can
-   take a step, or stops with a defined runtime error. *)
+   take a step_equi, or stops with a defined runtime error. *)
 Theorem progress_q : forall D e T,
   typing_eq D nil e T ->
   value e \/ (exists e', @hstep nil e e') \/ (exists k, @htraps nil e k).

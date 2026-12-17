@@ -10,6 +10,7 @@
 # `make check-names` fail when a top-level name is defined in two files (names.allow lists the intentional ones).
 # `make check-axioms` fail on any axiom, parameter or admit outside the lexer's two Unicode parameters.
 # `make differential` extract the proven inference algorithm, the lexer and the parser, and compare them with the Rust checker, lexer and parser.
+# `make check-gates` self-check check-names, check-axioms and check-assumptions on injected cheats.
 # `make check-cache` self-check cache.sh on a two-file project.
 # `make ci`           check Ott and grammar sync + admit count, compile, check assumptions, differential.
 # `make clean`        remove generated build artifacts.
@@ -30,7 +31,7 @@ CORPUS    = cargo run -q --manifest-path ../Cargo.toml -p goat_testkit --bin cor
 LEXDUMP   = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example lex_dump
 PARSEDUMP = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example parse_dump
 
-.PHONY: all gen coq ci check-names check-cache check-gen check-grammar gen-grammar check-assumptions check-axioms check-admits differential clean
+.PHONY: all gen coq ci check-names check-gates check-cache check-gen check-grammar gen-grammar check-assumptions check-axioms check-admits differential clean
 
 # No admits are allowed: every proof in proofs/**/*.v must be closed.
 EXPECTED_ADMITS = 0
@@ -85,23 +86,7 @@ OPEN_AXIOMS  = xid_cont_hi xid_start_hi
 EXPECTED     = assumptions.expected
 
 check-assumptions: coq
-	@listed=$$(sed -n 's/^Print Assumptions \(.*\)\./\1/p' Assumptions.v); \
-	echo "$$listed" | diff -u $(EXPECTED) - || { echo "ERROR: Assumptions.v disagrees with $(EXPECTED); update both on purpose."; exit 1; }; \
-	closed=$$(echo "$$listed" | grep -vx '$(OPEN_THEOREM)'); \
-	[ "$$closed" != "$$listed" ] || { echo "ERROR: Assumptions.v does not list $(OPEN_THEOREM)"; exit 1; }; \
-	want=$$(echo "$$closed" | wc -l | tr -d '[:space:]'); \
-	out=$$(rocq compile -R . Goat Assumptions.v) || { echo "$$out"; exit 1; }; \
-	n=$$(echo "$$out" | grep -c '^Closed under the global context'); \
-	if [ "$$n" != "$$want" ]; then \
-	  echo "ERROR: expected $$want closed theorems, found $$n; Assumptions.v lists:" $$closed; \
-	  echo "$$out"; exit 1; \
-	fi; \
-	axioms=$$(echo "$$out" | sed -n '/^Axioms:/,$$p' | grep -v '^Axioms:' | sed 's/ :.*//' | sort | tr '\n' ' '); \
-	if [ "$$axioms" != "$(OPEN_AXIOMS) " ]; then \
-	  echo "ERROR: $(OPEN_THEOREM) must rest on exactly $(OPEN_AXIOMS), found: $$axioms"; \
-	  echo "$$out"; exit 1; \
-	fi; \
-	echo "check-assumptions: $$want theorems closed: $$(echo $$closed | sed 's/ /, /g'); $(OPEN_THEOREM) rests on $(OPEN_AXIOMS) alone -- ok."
+	@EXPECTED=$(EXPECTED) OPEN_THEOREM=$(OPEN_THEOREM) OPEN_AXIOMS='$(OPEN_AXIOMS)' ./check-assumptions.sh
 
 # No axiom, parameter or admit in proofs/**/*.v beyond the lexer's two Unicode
 # parameters (check-axioms.sh).
@@ -119,9 +104,9 @@ check-admits:
 	fi; \
 	echo "check-admits: $$n 'Admitted.' in proofs/**/*.v (expected $(EXPECTED_ADMITS)) -- ok."
 
-# One top-level name per concept: no name is defined in two files (names.allow
-# lists the exceptions).
-check-names:
+# One global name per concept: no name is defined in two files (names.allow
+# lists the exceptions). Reads the .glob files `coq` leaves behind.
+check-names: coq
 	@python3 -I check-names.py
 
 # The proven algorithm is tied to the Rust checker by running both on the same
@@ -165,6 +150,10 @@ phase = printf '==> %s %s\n' "$$(date +%H:%M:%S)" '$(1)'
 check-cache:
 	./cache-test.sh
 
+# Self-check for the three gates above: each must reject an injected cheat.
+check-gates:
+	./gates-test.sh
+
 ci:
 	@$(call phase,check-gen)
 	@$(MAKE) --no-print-directory check-gen
@@ -172,12 +161,14 @@ ci:
 	@$(MAKE) --no-print-directory check-grammar
 	@$(call phase,check-admits)
 	@$(MAKE) --no-print-directory check-admits
-	@$(call phase,check-names)
-	@$(MAKE) --no-print-directory check-names
 	@$(call phase,check-cache)
 	@$(MAKE) --no-print-directory check-cache
+	@$(call phase,check-gates)
+	@$(MAKE) --no-print-directory check-gates
 	@$(call phase,coq)
 	@$(MAKE) --no-print-directory coq
+	@$(call phase,check-names)
+	@$(MAKE) --no-print-directory check-names
 	@$(call phase,check-axioms)
 	@$(MAKE) --no-print-directory check-axioms
 	@$(call phase,check-assumptions)

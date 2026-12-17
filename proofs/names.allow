@@ -1,11 +1,13 @@
-# Top-level names that two files may both define. One `name  # reason` per line.
-# Each is a lemma stated and proved identically in two files, where deleting one
-# copy would hide the lemma from files that reach it through the other.
+# Global names that more than one file may define, as `name FileA.v FileB.v  # reason`.
+# check-names fails when the files that define a name differ from the files listed here.
+# Each entry is a lemma stated identically in the two files (the proofs differ): the
+# files cannot share one copy, either because neither imports the other or because
+# callers reach the lemma only through the file whose copy would be deleted.
 
-apS_mono  # Completeness/Core/Context and Inference/Sound
-ea_inj  # Inference/Sorts and Completeness/Core/Freshen
-ftv_sch_mono  # Soundness/ContextSubst and Completeness/Core/Context
-nodup_b_complete  # Completeness/Fragment/FromTyping and Completeness/Fragment/RecordLiteral
-str_inv  # Examples/Operators and Examples/TagGroups
-teq_req_refl  # Calculus/Rows and Calculus/OttLemmas
-true_inv  # Examples/Operators and Examples/TagGroups
+apS_mono  Completeness/Core/Context.v  Inference/Sound.v  # stated identically in both
+ea_inj  Completeness/Core/Freshen.v  Inference/Sorts.v  # stated identically in both
+ftv_sch_mono  Completeness/Core/Context.v  Soundness/ContextSubst.v  # stated identically in both
+nodup_b_complete  Completeness/Fragment/FromTyping.v  Completeness/Fragment/RecordLiteral.v  # stated identically in both
+str_inv  Examples/Operators.v  Examples/TagGroups.v  # stated identically in both
+teq_req_refl  Calculus/OttLemmas.v  Calculus/Rows.v  # stated identically in both
+true_inv  Examples/Operators.v  Examples/TagGroups.v  # stated identically in both

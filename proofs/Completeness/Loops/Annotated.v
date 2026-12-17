@@ -82,25 +82,25 @@ Definition pars_at (u : gpath) (Ts : list typ) : Prop := forall j, Sd (u, ro_par
 End Ann.
 
 Inductive ptyping_annotated : denv -> ctx -> pa -> gpath -> exp -> typ -> (gpos -> typ) -> (gpos -> row) -> Prop :=
- | P_Var : forall D G A (u : gpath) x s T st sr Sd Sr,
+ | P_Var_annotated : forall D G A (u : gpath) x s T st sr Sd Sr,
      uniq G -> binds x s G -> inst_by D st sr T s -> at_ty Sd u T ->
      (forall u0, pa_get x A = Some u0 -> Copy st sr u0 u Sd Sr) ->
      ptyping_annotated D G A u (e_fvar_f x) T Sd Sr
- | P_Num : forall D G A (u : gpath) n T Sd Sr, uniq G -> sat D k_Literal T -> at_ty Sd u T ->
+ | P_Num_annotated : forall D G A (u : gpath) n T Sd Sr, uniq G -> sat D k_Literal T -> at_ty Sd u T ->
      ptyping_annotated D G A u (e_num n) T Sd Sr
- | P_Dec : forall D G A (u : gpath) d Sd Sr, uniq G -> at_ty Sd u typ_Float -> ptyping_annotated D G A u (e_dec d) typ_Float Sd Sr
- | P_True : forall D G A (u : gpath) Sd Sr, uniq G -> at_ty Sd u typ_Bool -> ptyping_annotated D G A u e_true typ_Bool Sd Sr
- | P_False : forall D G A (u : gpath) Sd Sr, uniq G -> at_ty Sd u typ_Bool -> ptyping_annotated D G A u e_false typ_Bool Sd Sr
- | P_Abs : forall (L : vars) D G A (u : gpath) e T1 T2 Sd Sr,
+ | P_Dec_annotated : forall D G A (u : gpath) d Sd Sr, uniq G -> at_ty Sd u typ_Float -> ptyping_annotated D G A u (e_dec d) typ_Float Sd Sr
+ | P_True_annotated : forall D G A (u : gpath) Sd Sr, uniq G -> at_ty Sd u typ_Bool -> ptyping_annotated D G A u e_true typ_Bool Sd Sr
+ | P_False_annotated : forall D G A (u : gpath) Sd Sr, uniq G -> at_ty Sd u typ_Bool -> ptyping_annotated D G A u e_false typ_Bool Sd Sr
+ | P_Abs_annotated : forall (L : vars) D G A (u : gpath) e T1 T2 Sd Sr,
      (forall x, x `notin` L ->
         ptyping_annotated D ((x ~ sch_mono T1) ++ G) A (0 :: u) (open_exp_wrt_exp e (e_fvar_f x)) T2 Sd Sr) ->
      Sd (u, ro_arg) = T1 -> at_ty Sd u (typ_Arrow T1 T2) ->
      ptyping_annotated D G A u (e_abs e) (typ_Arrow T1 T2) Sd Sr
- | P_App : forall D G A (u : gpath) e1 e2 T1 T2 Sd Sr,
+ | P_App_annotated : forall D G A (u : gpath) e1 e2 T1 T2 Sd Sr,
      ptyping_annotated D G A (0 :: u) e1 (typ_Arrow T1 T2) Sd Sr ->
      ptyping_annotated D G A (1 :: u) e2 T1 Sd Sr -> at_ty Sd u T2 ->
      ptyping_annotated D G A u (e_app e1 e2) T2 Sd Sr
- | P_Let : forall (L : vars) D G A (u : gpath) e1 e2 T1 T2 (k : sort_fn) (rk : rkind_fn) (Tm : typ) Sd Sr,
+ | P_Let_annotated : forall (L : vars) D G A (u : gpath) e1 e2 T1 T2 (k : sort_fn) (rk : rkind_fn) (Tm : typ) Sd Sr,
      is_gen_value e1 = true ->
      lit_pinned e1 (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm G))) k ->
      ptyping_annotated (ext_env D G Tm T1 k rk) G A (0 :: u) e1 T1 Sd Sr ->
@@ -109,7 +109,7 @@ Inductive ptyping_annotated : denv -> ctx -> pa -> gpath -> exp -> typ -> (gpos 
           (open_exp_wrt_exp e2 (e_fvar_f x)) T2 Sd Sr) ->
      at_ty Sd u T2 ->
      ptyping_annotated D G A u (e_let e1 e2) T2 Sd Sr
- | P_LetMono : forall (L : vars) D G A (u : gpath) e1 e2 T1 T2 Sd Sr,
+ | P_LetMono_annotated : forall (L : vars) D G A (u : gpath) e1 e2 T1 T2 Sd Sr,
      ptyping_annotated D G A (0 :: u) e1 T1 Sd Sr ->
      (forall x, x `notin` L ->
         ptyping_annotated D ((x ~ sch_mono T1) ++ G) (let_pa e1 x u A) (1 :: u)
@@ -143,13 +143,13 @@ Inductive ptyping_annotated : denv -> ctx -> pa -> gpath -> exp -> typ -> (gpos 
      ptyping_annotated D G A u e T Sd' Sr -> teqD D T T' ->
      (forall q, q <> (u, ro_ty) -> Sd' q = Sd q) -> at_ty Sd u T' ->
      ptyping_annotated D G A u e T' Sd Sr
- | P_Unit : forall D G A (u : gpath) Sd Sr, uniq G -> at_ty Sd u typ_Unit -> ptyping_annotated D G A u e_unit typ_Unit Sd Sr
- | P_Str : forall D G A (u : gpath) q Sd Sr, uniq G -> at_ty Sd u typ_String -> ptyping_annotated D G A u (e_str q) typ_String Sd Sr
- | P_If : forall D G A (u : gpath) e1 e2 e3 T Sd Sr,
+ | P_Unit_annotated : forall D G A (u : gpath) Sd Sr, uniq G -> at_ty Sd u typ_Unit -> ptyping_annotated D G A u e_unit typ_Unit Sd Sr
+ | P_Str_annotated : forall D G A (u : gpath) q Sd Sr, uniq G -> at_ty Sd u typ_String -> ptyping_annotated D G A u (e_str q) typ_String Sd Sr
+ | P_If_annotated : forall D G A (u : gpath) e1 e2 e3 T Sd Sr,
      ptyping_annotated D G A (0 :: u) e1 typ_Bool Sd Sr -> ptyping_annotated D G A (1 :: u) e2 T Sd Sr ->
      ptyping_annotated D G A (2 :: u) e3 T Sd Sr -> at_ty Sd u T ->
      ptyping_annotated D G A u (e_ite e1 e2 e3) T Sd Sr
- | P_ToFloat : forall D G A (u : gpath) e T Sd Sr,
+ | P_ToFloat_annotated : forall D G A (u : gpath) e T Sd Sr,
      ptyping_annotated D G A (0 :: u) e T Sd Sr -> sat D k_Literal T -> at_ty Sd u typ_Float ->
      ptyping_annotated D G A u (e_tofloat e) typ_Float Sd Sr
  | P_Bin : forall D G A (u : gpath) e1 o e2 T1 T2 T Sd Sr,
@@ -356,13 +356,13 @@ Theorem ptyping_local_mut :
 Proof.
   apply ptyping_mutind; intros; unfold at_ty, pars_at in *;
     try (econstructor; fin; fail);
-    try (match goal with Lv : atoms |- _ => eapply P_Abs with (L := Lv); fin end; fail);
-    try (match goal with Lv : atoms |- _ => eapply P_Let with (L := Lv); fin end; fail);
-    try (match goal with Lv : atoms |- _ => eapply P_LetMono with (L := Lv); fin end; fail);
+    try (match goal with Lv : atoms |- _ => eapply P_Abs_annotated with (L := Lv); fin end; fail);
+    try (match goal with Lv : atoms |- _ => eapply P_Let_annotated with (L := Lv); fin end; fail);
+    try (match goal with Lv : atoms |- _ => eapply P_LetMono_annotated with (L := Lv); fin end; fail);
     try (match goal with Lv : atoms |- _ => eapply P_Letrec with (L := Lv); fin end; fail);
     try (match goal with Lv : atoms |- _ => eapply PA_cons with (L := Lv); fin end; fail).
-  - (* P_Var *)
-    apply P_Var with (s := s) (st := st) (sr := sr); try assumption; unfold at_ty; [ agree_at | ].
+  - (* P_Var_annotated *)
+    apply P_Var_annotated with (s := s) (st := st) (sr := sr); try assumption; unfold at_ty; [ agree_at | ].
     intros w0 Hg. destruct (c w0 Hg) as [Hc1 Hc2]. destruct H as [Hd Hr]. split.
     + intros p r Hpr. rewrite <- (Hd (p ++ u, r)) by (left; apply under_app).
       rewrite <- (Hd (p ++ w0, r)) by exact (Reads_def _ _ _ _ _ _ Hg). apply Hc1, Hpr.

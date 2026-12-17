@@ -1301,9 +1301,13 @@ Fully closed, no admits:
 `make ci` runs a frozen-admit guard (`make check-admits`) with
 `EXPECTED_ADMITS = 0`: it fails if any `Admitted.` reappears in `proofs/**/*.v`.
 
-`make check-names` (also in `make ci`) fails when a top-level name is defined in
-more than one `proofs/**/*.v` file, so one name means one thing. `proofs/names.allow`
-lists the few intentional duplicates, each with a one-line reason.
+`make check-names` (also in `make ci`, after the build) fails when a global name is defined in
+more than one `proofs/**/*.v` file. It reads the `.glob` files the compiler writes, so
+constructors, projections, `Example`s, `Scheme`s and notation abbreviations count too.
+`proofs/names.allow` lists the few intentional duplicates as `name FileA.v FileB.v  # reason`;
+the gate fails if a name's definers differ from the listed files. `Assumptions.v` prints each
+theorem by its module-qualified name so a same-named declaration cannot stand in for it, and
+`make check-gates` runs the three gates on injected cheats.
 
 ## What is proved of the unifier (Verus, ADR 0044)
 

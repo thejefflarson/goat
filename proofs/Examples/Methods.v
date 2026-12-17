@@ -122,7 +122,7 @@ Proof.
   - eapply FT_cons; [ apply T_Num; [ solve_uniq | exact I ] | apply FT_nil; solve_uniq ].
 Qed.
 
-Example ball_types : typing d_any nil ball_methods P.
+Example ball_types_methods : typing d_any nil ball_methods P.
 Proof.
   unfold ball_methods. apply T_Fold; [ apply P_is_closed | apply P_is_guarded | ].
   exact ball_record_types.
@@ -143,7 +143,7 @@ Qed.
 Lemma unfold_ball : typing d_any nil (e_unfold ball_methods) (typ_Record P_row).
 Proof.
   change (typ_Record P_row) with (open_typ 0 P P_body).
-  apply T_Unfold; [ apply P_is_closed | apply P_is_guarded | exact ball_types ].
+  apply T_Unfold; [ apply P_is_closed | apply P_is_guarded | exact ball_types_methods ].
 Qed.
 
 (* ball_methods.moved() *)
@@ -151,7 +151,7 @@ Example ball_moved_types : typing d_any nil ball_moved P.
 Proof.
   unfold ball_moved. eapply T_App with (T1 := P).
   - apply T_Proj with (R := row_Ext l_x typ_Int row_Empty). exact unfold_ball.
-  - exact ball_types.
+  - exact ball_types_methods.
 Qed.
 
 (* ball_methods.moved().x *)
@@ -178,8 +178,8 @@ Proof.
   - apply var_P.
 Qed.
 
-Example step_ball_types : typing d_any nil (e_app step_m ball_methods) P.
-Proof. eapply T_App; [ exact step_m_types | exact ball_types ]. Qed.
+Example step_ball_types_methods : typing d_any nil (e_app step_m ball_methods) P.
+Proof. eapply T_App; [ exact step_m_types | exact ball_types_methods ]. Qed.
 
 (* ---- the source program: erasure removes exactly the folds ---- *)
 
@@ -301,7 +301,7 @@ Example erased_ball_moved_x_runs :
 Proof. apply erase_multistep. exact ball_moved_x_runs. Qed.
 
 (* step(ball_methods) is ball_methods.moved() *)
-Example step_ball_runs : multistep (e_app step_m ball_methods) ball2.
+Example step_ball_runs_methods : multistep (e_app step_m ball_methods) ball2.
 Proof.
   unfold step_m.
   eapply ms_step; [ apply st_beta, ball_value | ].

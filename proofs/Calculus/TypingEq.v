@@ -106,8 +106,8 @@ Inductive typing_eq : denv -> ctx -> exp -> typ -> Prop :=
      (forall e0, arms_default ars = Some e0 -> typing_eq D G e0 T) ->
      typing_eq D G (e_match w e ars) T
 with field_typing_eq : denv -> ctx -> fields -> row -> Prop :=
- | FQ_nil : forall D G, uniq G -> field_typing_eq D G fs_nil row_Empty
- | FQ_cons : forall D G l e T fs R,
+ | FQ_nil_typing_eq : forall D G, uniq G -> field_typing_eq D G fs_nil row_Empty
+ | FQ_cons_typing_eq : forall D G l e T fs R,
      typing_eq D G e T -> field_typing_eq D G fs R ->
      field_typing_eq D G (fs_cons l e fs) (row_Ext l T R)
  | FQ_meth : forall D G l e T fs R,
@@ -257,8 +257,8 @@ Proof.
     + auto.
     + intros tg body Hf x Hx. apply H0; [ exact Hf | exact Hx | apply fold_free_open; eapply arms_find_fold_free; eassumption ].
     + intros e0 Hd. apply H1; [ exact Hd | eapply arms_default_fold_free; eassumption ].
-  - apply FQ_nil; assumption.
-  - eapply FQ_cons; eauto.
+  - apply FQ_nil_typing_eq; assumption.
+  - eapply FQ_cons_typing_eq; eauto.
   - eapply FQ_meth; eauto.
 Qed.
 

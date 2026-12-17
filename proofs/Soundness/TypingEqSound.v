@@ -226,9 +226,9 @@ Proof.
       * assumption.
       * apply tr_compat_cons_mono; assumption.
     + intros e0 Hd. eapply IHdef; eauto.
-  - intros D G Hu st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat. simpl. apply FQ_nil; auto.
+  - intros D G Hu st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat. simpl. apply FQ_nil_typing_eq; auto.
   - intros D G l e T fs R Ht1 IH1 Ht2 IH2 st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat. simpl.
-    eapply FQ_cons; [ eapply IH1 | eapply IH2 ]; eauto.
+    eapply FQ_cons_typing_eq; [ eapply IH1 | eapply IH2 ]; eauto.
   - intros D G l e T fs R Ht1 IH1 Ht2 IH2 st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat. simpl.
     eapply FQ_meth; [ eapply IH1 | eapply IH2 ]; eauto.
 Qed.
@@ -643,8 +643,8 @@ Proof.
     + intros e0 Hd.
       destruct (arms_default_subst_inv _ _ _ _ Hd) as [e1 [-> Hd0]].
       apply (IHdef e1 Hd0 Sd HSd Hag G2); reflexivity.
-  - (* FQ_nil *) intros D G Huq Sd HSd Hag G2 Heq; subst. simpl. apply FQ_nil. solve_uniq.
-  - (* FQ_cons *) intros D G l e T fs R Hr1 IH1 Hr2 IH2 Sd HSd Hag G2 Heq; subst. simpl. eapply FQ_cons.
+  - (* FQ_nil_typing_eq *) intros D G Huq Sd HSd Hag G2 Heq; subst. simpl. apply FQ_nil_typing_eq. solve_uniq.
+  - (* FQ_cons_typing_eq *) intros D G l e T fs R Hr1 IH1 Hr2 IH2 Sd HSd Hag G2 Heq; subst. simpl. eapply FQ_cons_typing_eq.
     + apply (IH1 Sd HSd Hag G2); reflexivity.
     + apply (IH2 Sd HSd Hag G2); reflexivity.
   - (* FQ_meth *) intros D G l e T fs R Hr1 IH1 Hr2 IH2 Sd HSd Hag G2 Heq; subst. simpl. eapply FQ_meth.
@@ -1152,11 +1152,11 @@ Proof.
   - (* stf_here: the FIRST field of a record stepped.  Congruence. *)
     intros l e e' fs Hstep IH D S G R HS HX Hft.
     inversion Hft; subst.
-    eapply FQ_cons; [ eapply IH; [ exact HS | exact HX | eassumption ] | eassumption ].
+    eapply FQ_cons_typing_eq; [ eapply IH; [ exact HS | exact HX | eassumption ] | eassumption ].
   - (* stf_cons: the first field is a value and a LATER field stepped. *)
     intros l v fs fs' Hv Hstep IHf D S G R HS HX Hft.
     inversion Hft; subst.
-    eapply FQ_cons; [ eassumption | eapply IHf; [ exact HS | exact HX | eassumption ] ].
+    eapply FQ_cons_typing_eq; [ eassumption | eapply IHf; [ exact HS | exact HX | eassumption ] ].
   - (* stf_meth_here *)
     intros l e e' fs Hstep IH D S G R HS HX Hft.
     inversion Hft; subst.
@@ -1186,17 +1186,17 @@ Theorem soundness_q : forall e T e',
   value e' \/ (exists e'', @hstep nil e' e'') \/ (exists k, @htraps nil e' k).
 Proof.
   (* Assume the program is well typed ([Hty]) and that it ran from [e] to [e']
-     ([Hms]).  Goal: [e'] is a value, can step, or traps.  We prove it by
+     ([Hms]).  Goal: [e'] is a value, can step_equi, or traps.  We prove it by
      induction on HOW the run went, which is a list of steps: either zero
-     steps, or one step followed by a shorter run.  ([revert T Hty] just makes
+     steps, or one step_equi followed by a shorter run.  ([revert T Hty] just makes
      the typing_eq assumption part of what the induction proves, so it can change
      as the program changes.) *)
   intros e T e' Hty Hms. revert T Hty.
   induction Hms as [ e | e1 e2 e3 Hstep Hms IH ]; intros T Hty.
   - (* Case: zero steps, so [e'] is [e] itself.  It is well typed, so
-       [progress_q] says it is a value, can step, or traps.  Done. *)
+       [progress_q] says it is a value, can step_equi, or traps.  Done. *)
     eapply progress_q; exact Hty.
-  - (* Case: one step [e1 -> e2], then a shorter run [e2 ->* e3].  By
+  - (* Case: one step_equi [e1 -> e2], then a shorter run [e2 ->* e3].  By
        [preservation_q], [e2] is well typed at the same [T] as [e1] was; so the
        induction hypothesis (the claim for the shorter run) applies to [e2].
        That gives exactly what we need about [e3]. *)
