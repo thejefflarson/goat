@@ -252,28 +252,7 @@ Lemma typing_subst : forall D Sd G x U e T u,
   is_gen_value u = true ->
   typing D G u U ->
   typing D G (subst_exp u x e) T.
-Proof.
-  intros D Sd G x U e T u HS Hty Hgu Hu.
-  set (S0 := ftv_ctx G `union` ftv_sch (sch_mono U)).
-  set (SR := frv_ctx G `union` frv_sch (sch_mono U)).
-  refine (proj1 (typing_subst_gen_mut x (sch_mono U) u G
-                   (fun D' => (forall a, a `in` S0 -> D' a = D a) /\ (forall r, r `in` SR -> drk D' r = drk D r))
-                   Hgu (typing_regular _ _ _ _ Hu) _ _ _) D _ e T Hty Sd HS _ nil eq_refl).
-  - intros D' V k Hv [Hag Hagr]. split.
-    + intros a Ha. rewrite ext_out; [ apply Hag; exact Ha | intro Hav; exact (Hv a Hav Ha) ].
-    + intros r Hr. rewrite ext_drk. apply Hagr. exact Hr.
-  - intros D' V rk Hv [Hag Hagr]. split.
-    + intros a Ha. rewrite extr_dsort. apply Hag. exact Ha.
-    + intros r Hr. rewrite extr_out; [ apply Hagr; exact Hr | intro Hrv; exact (Hv r Hrv Hr) ].
-  - intros D' Sd' T' HS' [Hag Hagr] Hi. apply inst_mono_eq in Hi. subst T'.
-    eapply typing_denv_agree with (D0 := D) (Sd0 := Sd) (ST := S0) (SR := SR);
-      [ exact Hu | exact HS | exact HS' | | | | | exact Hag | exact Hagr ].
-    + unfold S0. fsetdec.
-    + unfold S0. rewrite ftv_sch_mono. fsetdec.
-    + unfold SR. fsetdec.
-    + unfold SR. rewrite frv_sch_mono. fsetdec.
-  - split; intros; reflexivity.
-Qed.
+Proof. exact (subst_of_subst_gen typing field_typing typing_uniq typing_regular (proj1 typing_tsubst_gen_mut) typing_subst_gen_mut). Qed.
 
 Lemma field_typing_subst : forall D Sd G x U fs R u,
   supp_ok D Sd ->
@@ -281,28 +260,7 @@ Lemma field_typing_subst : forall D Sd G x U fs R u,
   is_gen_value u = true ->
   typing D G u U ->
   field_typing D G (subst_fields u x fs) R.
-Proof.
-  intros D Sd G x U fs R u HS Hty Hgu Hu.
-  set (S0 := ftv_ctx G `union` ftv_sch (sch_mono U)).
-  set (SR := frv_ctx G `union` frv_sch (sch_mono U)).
-  refine (proj2 (typing_subst_gen_mut x (sch_mono U) u G
-                   (fun D' => (forall a, a `in` S0 -> D' a = D a) /\ (forall r, r `in` SR -> drk D' r = drk D r))
-                   Hgu (typing_regular _ _ _ _ Hu) _ _ _) D _ fs R Hty Sd HS _ nil eq_refl).
-  - intros D' V k Hv [Hag Hagr]. split.
-    + intros a Ha. rewrite ext_out; [ apply Hag; exact Ha | intro Hav; exact (Hv a Hav Ha) ].
-    + intros r Hr. rewrite ext_drk. apply Hagr. exact Hr.
-  - intros D' V rk Hv [Hag Hagr]. split.
-    + intros a Ha. rewrite extr_dsort. apply Hag. exact Ha.
-    + intros r Hr. rewrite extr_out; [ apply Hagr; exact Hr | intro Hrv; exact (Hv r Hrv Hr) ].
-  - intros D' Sd' T' HS' [Hag Hagr] Hi. apply inst_mono_eq in Hi. subst T'.
-    eapply typing_denv_agree with (D0 := D) (Sd0 := Sd) (ST := S0) (SR := SR);
-      [ exact Hu | exact HS | exact HS' | | | | | exact Hag | exact Hagr ].
-    + unfold S0. fsetdec.
-    + unfold S0. rewrite ftv_sch_mono. fsetdec.
-    + unfold SR. fsetdec.
-    + unfold SR. rewrite frv_sch_mono. fsetdec.
-  - split; intros; reflexivity.
-Qed.
+Proof. exact (field_subst_of_subst_gen typing field_typing typing_uniq typing_regular (proj1 typing_tsubst_gen_mut) typing_subst_gen_mut). Qed.
 
 (* L6b: a [let]-bound name is replaced by its value.  The bound term was typed
    under the environment extended with the sorts and kinds the scheme records,
@@ -315,26 +273,7 @@ Lemma typing_subst_poly : forall D Sd G P x T1 k rk e T2 v,
   typing (extr (ext D (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx P)) k)
                (AtomSetImpl.diff (frv_typ T1) (frv_ctx P)) rk) G v T1 ->
   typing D G (subst_exp v x e) T2.
-Proof.
-  intros D Sd G P x T1 k rk e T2 v HGP HGPr HS Hty Hgv Hv.
-  set (S0 := ftv_ctx G `union` ftv_sch (gen P T1 k rk)).
-  set (SR := frv_ctx G `union` frv_sch (gen P T1 k rk)).
-  refine (proj1 (typing_subst_gen_mut x (gen P T1 k rk) v G
-                   (fun D' => (forall a, a `in` S0 -> D' a = D a) /\ (forall r, r `in` SR -> drk D' r = drk D r))
-                   Hgv (typing_regular _ _ _ _ Hv) _ _ _) D _ e T2 Hty Sd HS _ nil eq_refl).
-  - intros D' V k' Hvv [Hag Hagr]. split.
-    + intros a Ha. rewrite ext_out; [ apply Hag; exact Ha | intro Hav; exact (Hvv a Hav Ha) ].
-    + intros r Hr. rewrite ext_drk. apply Hagr. exact Hr.
-  - intros D' V rk' Hvv [Hag Hagr]. split.
-    + intros a Ha. rewrite extr_dsort. apply Hag. exact Ha.
-    + intros r Hr. rewrite extr_out; [ apply Hagr; exact Hr | intro Hrv; exact (Hvv r Hrv Hr) ].
-  - intros D' Sd' T' HS' [Hag Hagr] Hi.
-    eapply typing_inst_gen with (D0 := D) (Sd0 := Sd) (P := P);
-      [ exact HGP | exact HGPr | exact Hv | exact Hi | exact HS | exact HS' | | ].
-    + intros a Ha. apply Hag. unfold S0. fsetdec.
-    + intros r Hr. apply Hagr. unfold SR. fsetdec.
-  - split; intros; reflexivity.
-Qed.
+Proof. exact (subst_poly_of_subst_gen typing field_typing typing_uniq typing_regular (proj1 typing_tsubst_gen_mut) typing_subst_gen_mut). Qed.
 
 (* The result of a comparison of two literals of one base type is a boolean. *)
 Lemma typing_of_bool : forall D G b, uniq G -> typing D G (of_bool b) typ_Bool.
@@ -555,6 +494,104 @@ Proof.
     apply IHhost_val. solve_uniq.
 Qed.
 
+(* A recursive group unrolls.  Name the group's
+   record type [R].  The group itself, [letrec fs in p], has type [R]
+   under the environment its members are typed in (the body is the group
+   name, typed by an instance of its scheme).  Substituting that group for
+   the name inside the members, which were typed with the name at [R],
+   types the unrolled members at [R]; those members form a record value,
+   and substituting it for the name in the body is the polymorphic
+   substitution lemma. *)
+Lemma preservation_letrec : forall fs e2, fn_group fs -> forall D S G T,
+  supp_ok D S -> typing D G (e_letrec fs e2) T ->
+  typing D G (open_exp_wrt_exp e2 (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0))))) T.
+Proof.
+  intros fs e2 Hfg D S G T HS Hty.
+  destruct (letrec_inv _ _ _ _ _ Hty) as [L [R [T2 [k [rk [Hfg' [Hfs [Hbody Hteq]]]]]]]].
+  set (V := AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx G)).
+  set (Vr := AtomSetImpl.diff (frv_typ (typ_Record R)) (frv_ctx G)).
+  pick fresh p for (L \u fv_exp e2 \u fv_fields fs).
+  assert (HpL : p `notin` L) by fsetdec.
+  assert (Hpe : p `notin` fv_exp e2) by fsetdec.
+  assert (Hpf : p `notin` fv_fields fs) by fsetdec.
+  assert (Hu : uniq G).
+  { pose proof (proj2 typing_uniq_mut _ _ _ _ (Hfs p HpL)) as Hup.
+    eapply uniq_cons_1; exact Hup. }
+  assert (HSV : supp_ok (extr (ext D V k) Vr rk) (S `union` V `union` Vr))
+    by (apply supp_ok_ext2; exact HS).
+  assert (Hgrp : typing (extr (ext D V k) Vr rk) G (e_letrec fs (e_fvar_b 0)) (typ_Record R)).
+  { apply T_Letrec with (L := L) (R := R) (k := k) (rk := rk); [ exact Hfg' | | ].
+    - intros q Hq. eapply field_typing_pw; [ exact (Hfs q Hq) | ].
+      apply denv_eq_sym. apply ext_idem_d.
+    - intros q Hq. unfold open_exp_wrt_exp. cbn [open_exp_wrt_exp_rec].
+      apply T_Var with (s := gen G (typ_Record R) k rk).
+      + pose proof (proj2 typing_uniq_mut _ _ _ _ (Hfs q Hq)) as Huq.
+        apply uniq_cons_3; [ eapply uniq_cons_1; exact Huq | eapply uniq_cons_2; exact Huq ].
+      + apply binds_cons_2; reflexivity.
+      + exists idt, idr. split; [ | split; [ | split; [ | split; [ | split ] ] ] ].
+        * intros a _. reflexivity.
+        * intros r _. reflexivity.
+        * symmetry. apply ap_typ_pointwise_id; reflexivity.
+        * intros a Ha. cbn [gen s_tq s_sk] in Ha |- *. unfold idt. cbn [sat].
+          rewrite extr_dsort. rewrite (ext_in D V k a Ha). apply finer_refl.
+        * intros r Hr. cbn [gen s_rq s_rk] in Hr |- *. unfold idr.
+          pose proof (rkok_self (extr (ext D V k) Vr rk) r) as Hself.
+          rewrite (extr_in _ _ _ r Hr) in Hself. exact Hself.
+        * apply lc_sub_id. }
+  assert (Hgengrp : is_gen_value (e_letrec fs (e_fvar_b 0)) = true).
+  { simpl. rewrite (fn_group_gen _ Hfg). reflexivity. }
+  assert (Hmem : field_typing (extr (ext D V k) Vr rk) G
+            (subst_fields (e_letrec fs (e_fvar_b 0)) p (open_fields_wrt_exp fs (e_fvar_f p))) R)
+    by (eapply field_typing_subst; [ exact HSV | apply Hfs; exact HpL | exact Hgengrp | exact Hgrp ]).
+  rewrite <- subst_intro_fields in Hmem by exact Hpf.
+  assert (Hrec : typing (extr (ext D V k) Vr rk) G
+            (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) (typ_Record R))
+    by (apply T_Record; [ exact Hmem | | ];
+        [ rewrite (no_meth_marks _ fs); [ apply fn_group_no_meth; exact Hfg | ];
+          unfold open_fields_wrt_exp; apply marks_open_fields
+        | unfold open_fields_wrt_exp; rewrite labels_open_fields; apply fn_group_nodup; exact Hfg ]).
+  assert (Hrecgen : is_gen_value
+            (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) = true).
+  { simpl. apply is_gen_open_fields; [ exact Hgengrp | apply fn_group_gen; exact Hfg ]. }
+  assert (Hopen : typing D G
+            (subst_exp (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) p
+               (open_exp_wrt_exp e2 (e_fvar_f p))) T2)
+    by (eapply typing_subst_poly with (P := G);
+          [ fsetdec | fsetdec | exact HS | apply Hbody; exact HpL | exact Hrecgen | exact Hrec ]).
+  rewrite <- subst_intro in Hopen by exact Hpe.
+  eapply T_ConvD; [ exact Hopen | exact Hteq ].
+Qed.
+
+(* A match on a finished construction runs the arm for its
+   tag, with the payload in place of the arm's variable.  The scrutinee's
+   type names the group, so the construction is of the same group, and
+   its payload has the payload type the arm's variable was given: the
+   arguments of the two group types are equal, and equal arguments give
+   equal payloads.  Then the substitution lemma plugs the payload in,
+   as it does for a function call. *)
+Lemma preservation_match_arm : forall w w' tg v ars body,
+  value v -> arms_find tg ars = Some body -> forall D S G T,
+  supp_ok D S -> typing D G (e_match w (e_con w' tg v) ars) T ->
+  typing D G (open_exp_wrt_exp body v) T.
+Proof.
+  intros w w' tg v ars body Hv Hf D S G T HS Hty.
+  destruct (match_inv _ _ _ _ _ _ Hty) as [L [Ts [T0 [Hs [Hwf [Harm [Hdef Hteq]]]]]]].
+  destruct (con_inv _ _ _ _ _ _ Hs) as [Ts' [Hlt [Hp Hgrp]]].
+  apply teqD_Grp_inv in Hgrp. destruct Hgrp as [A [Eg Hsp]].
+  injection Eg as Ew EA. subst w' A.
+  apply teqD_spine_inv in Hsp.
+  assert (Hv' : typing D G v (tag_payload w Ts tg))
+    by (eapply T_ConvD; [ exact Hp | apply teqD_tag_payload; exact Hsp ]).
+  pick fresh x for (L \u fv_exp body).
+  assert (HxL : x `notin` L) by fsetdec.
+  assert (Hxe : x `notin` fv_exp body) by fsetdec.
+  assert (Hopen : typing D G (subst_exp v x (open_exp_wrt_exp body (e_fvar_f x))) T0)
+    by (eapply typing_subst;
+          [ exact HS | exact (Harm tg body Hf x HxL) | apply value_gen; exact Hv | exact Hv' ]).
+  rewrite <- subst_intro in Hopen by exact Hxe.
+  eapply T_ConvD; [ exact Hopen | exact Hteq ].
+Qed.
+
 (* Do induction on the step relation: one case per step rule.  Each case
    begins by assuming the term before the step is typed at [T] in context
    [G] under a kinding environment [D] that is [Any] outside the finite set
@@ -623,68 +660,9 @@ Proof.
                      | exact Hteq ].
     + eapply T_ConvD; [ eapply T_LetMono with (L := L) (T1 := T1);
                        [ eapply IH; [ exact HS | exact HX | exact Hty1 ] | exact Hbody ] | exact Hteq ].
-  - (* Case: a recursive group unrolls (st_letrec).  Name the group's
-       record type [R].  The group itself, [letrec fs in p], has type [R]
-       under the environment its members are typed in (the body is the group
-       name, typed by an instance of its scheme).  Substituting that group for
-       the name inside the members, which were typed with the name at [R],
-       types the unrolled members at [R]; those members form a record value,
-       and substituting it for the name in the body is the polymorphic
-       substitution lemma. *)
+  - (* st_letrec: see [preservation_letrec]. *)
     intros fs e2 Hfg D S G T HS HX Hty.
-    destruct (letrec_inv _ _ _ _ _ Hty) as [L [R [T2 [k [rk [Hfg' [Hfs [Hbody Hteq]]]]]]]].
-    set (V := AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx G)).
-    set (Vr := AtomSetImpl.diff (frv_typ (typ_Record R)) (frv_ctx G)).
-    pick fresh p for (L \u fv_exp e2 \u fv_fields fs).
-    assert (HpL : p `notin` L) by fsetdec.
-    assert (Hpe : p `notin` fv_exp e2) by fsetdec.
-    assert (Hpf : p `notin` fv_fields fs) by fsetdec.
-    assert (Hu : uniq G).
-    { pose proof (proj2 typing_uniq_mut _ _ _ _ (Hfs p HpL)) as Hup.
-      eapply uniq_cons_1; exact Hup. }
-    assert (HSV : supp_ok (extr (ext D V k) Vr rk) (S `union` V `union` Vr))
-      by (apply supp_ok_ext2; exact HS).
-    assert (Hgrp : typing (extr (ext D V k) Vr rk) G (e_letrec fs (e_fvar_b 0)) (typ_Record R)).
-    { apply T_Letrec with (L := L) (R := R) (k := k) (rk := rk); [ exact Hfg' | | ].
-      - intros q Hq. eapply field_typing_pw; [ exact (Hfs q Hq) | ].
-        apply denv_eq_sym. apply ext_idem_d.
-      - intros q Hq. unfold open_exp_wrt_exp. cbn [open_exp_wrt_exp_rec].
-        apply T_Var with (s := gen G (typ_Record R) k rk).
-        + pose proof (proj2 typing_uniq_mut _ _ _ _ (Hfs q Hq)) as Huq.
-          apply uniq_cons_3; [ eapply uniq_cons_1; exact Huq | eapply uniq_cons_2; exact Huq ].
-        + apply binds_cons_2; reflexivity.
-        + exists idt, idr. split; [ | split; [ | split; [ | split; [ | split ] ] ] ].
-          * intros a _. reflexivity.
-          * intros r _. reflexivity.
-          * symmetry. apply ap_typ_pointwise_id; reflexivity.
-          * intros a Ha. cbn [gen s_tq s_sk] in Ha |- *. unfold idt. cbn [sat].
-            rewrite extr_dsort. rewrite (ext_in D V k a Ha). apply finer_refl.
-          * intros r Hr. cbn [gen s_rq s_rk] in Hr |- *. unfold idr.
-            pose proof (rkok_self (extr (ext D V k) Vr rk) r) as Hself.
-            rewrite (extr_in _ _ _ r Hr) in Hself. exact Hself.
-          * apply lc_sub_id. }
-    assert (Hgengrp : is_gen_value (e_letrec fs (e_fvar_b 0)) = true).
-    { simpl. rewrite (fn_group_gen _ Hfg). reflexivity. }
-    assert (Hmem : field_typing (extr (ext D V k) Vr rk) G
-              (subst_fields (e_letrec fs (e_fvar_b 0)) p (open_fields_wrt_exp fs (e_fvar_f p))) R)
-      by (eapply field_typing_subst; [ exact HSV | apply Hfs; exact HpL | exact Hgengrp | exact Hgrp ]).
-    rewrite <- subst_intro_fields in Hmem by exact Hpf.
-    assert (Hrec : typing (extr (ext D V k) Vr rk) G
-              (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) (typ_Record R))
-      by (apply T_Record; [ exact Hmem | | ];
-          [ rewrite (no_meth_marks _ fs); [ apply fn_group_no_meth; exact Hfg | ];
-            unfold open_fields_wrt_exp; apply marks_open_fields
-          | unfold open_fields_wrt_exp; rewrite labels_open_fields; apply fn_group_nodup; exact Hfg ]).
-    assert (Hrecgen : is_gen_value
-              (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) = true).
-    { simpl. apply is_gen_open_fields; [ exact Hgengrp | apply fn_group_gen; exact Hfg ]. }
-    assert (Hopen : typing D G
-              (subst_exp (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) p
-                 (open_exp_wrt_exp e2 (e_fvar_f p))) T2)
-      by (eapply typing_subst_poly with (P := G);
-            [ fsetdec | fsetdec | exact HS | apply Hbody; exact HpL | exact Hrecgen | exact Hrec ]).
-    rewrite <- subst_intro in Hopen by exact Hpe.
-    eapply T_ConvD; [ exact Hopen | exact Hteq ].
+    exact (preservation_letrec fs e2 Hfg D S G T HS Hty).
   - (* st_proj: the record in a field access stepped.  Congruence. *)
     intros e e' l Hstep IH D S G T HS HX Hty.
     apply proj_inv in Hty. destruct Hty as [T0 [R [Hty0 Hteq]]].
@@ -816,29 +794,9 @@ Proof.
       [ eapply T_Match with (L := L);
           [ eapply IH; [ exact HS | exact HX | exact Hs ] | exact Hwf | exact Harm | exact Hdef ]
       | exact Hteq ].
-  - (* st_match_arm: a match on a finished construction runs the arm for its
-       tag, with the payload in place of the arm's variable.  The scrutinee's
-       type names the group, so the construction is of the same group, and
-       its payload has the payload type the arm's variable was given: the
-       arguments of the two group types are equal, and equal arguments give
-       equal payloads.  Then the substitution lemma plugs the payload in,
-       as it does for a function call. *)
+  - (* st_match_arm: see [preservation_match_arm]. *)
     intros w w' tg v ars body Hv Hf D S G T HS HX Hty.
-    destruct (match_inv _ _ _ _ _ _ Hty) as [L [Ts [T0 [Hs [Hwf [Harm [Hdef Hteq]]]]]]].
-    destruct (con_inv _ _ _ _ _ _ Hs) as [Ts' [Hlt [Hp Hgrp]]].
-    apply teqD_Grp_inv in Hgrp. destruct Hgrp as [A [Eg Hsp]].
-    injection Eg as Ew EA. subst w' A.
-    apply teqD_spine_inv in Hsp.
-    assert (Hv' : typing D G v (tag_payload w Ts tg))
-      by (eapply T_ConvD; [ exact Hp | apply teqD_tag_payload; exact Hsp ]).
-    pick fresh x for (L \u fv_exp body).
-    assert (HxL : x `notin` L) by fsetdec.
-    assert (Hxe : x `notin` fv_exp body) by fsetdec.
-    assert (Hopen : typing D G (subst_exp v x (open_exp_wrt_exp body (e_fvar_f x))) T0)
-      by (eapply typing_subst;
-            [ exact HS | exact (Harm tg body Hf x HxL) | apply value_gen; exact Hv | exact Hv' ]).
-    rewrite <- subst_intro in Hopen by exact Hxe.
-    eapply T_ConvD; [ exact Hopen | exact Hteq ].
+    exact (preservation_match_arm w w' tg v ars body Hv Hf D S G T HS Hty).
   - (* st_match_else: no arm names the tag, so the else runs. *)
     intros w w' tg v ars e0 Hv Hf Hd D S G T HS HX Hty.
     destruct (match_inv _ _ _ _ _ _ Hty) as [L [Ts [T0 [Hs [Hwf [Harm [Hdef Hteq]]]]]]].

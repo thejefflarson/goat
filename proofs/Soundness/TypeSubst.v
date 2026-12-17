@@ -18,6 +18,7 @@ Require Import Stdlib.Lists.List.
 Import ListNotations.
 Require Import Goat.Soundness.SchemeSubst.
 Require Import Goat.Soundness.ContextSubst.
+Require Export Goat.Soundness.SubstClosure.
 
 (* ======================================================================
    THE HARD IDEA: why polymorphic [let] makes substitution tricky
@@ -116,32 +117,6 @@ Qed.
 (* An environment that is [Any] outside [S] stays so, outside [S] and the
    extension's atoms, once extended; and a type that satisfies a sort keeps
    satisfying it when the extension only touches atoms outside [S]. *)
-Lemma supp_ok_ext : forall D S V k, supp_ok D S -> supp_ok (ext D V k) (S `union` V).
-Proof.
-  intros D S V k Hs a Ha. unfold ext. simpl.
-  destruct (AtomSetImpl.mem a V) eqn:Em.
-  - apply AtomSetFacts.mem_iff in Em. exfalso. apply Ha. fsetdec.
-  - apply Hs. fsetdec.
-Qed.
-
-Lemma supp_ok_extr : forall D S V rk, supp_ok D S -> supp_ok (extr D V rk) (S `union` V).
-Proof.
-  intros D S V rk Hs a Ha. unfold extr. simpl.
-  destruct (AtomSetImpl.mem a V) eqn:Em.
-  - apply AtomSetFacts.mem_iff in Em. exfalso. apply Ha. fsetdec.
-  - apply Hs. fsetdec.
-Qed.
-
-Lemma supp_ok_sub : forall D S S2, supp_ok D S -> S [<=] S2 -> supp_ok D S2.
-Proof. intros D S S2 H Hs a Ha. apply H. intro Hc. apply Ha. apply Hs. exact Hc. Qed.
-
-Lemma supp_ok_ext2 : forall D S V k Vr rk, supp_ok D S ->
-  supp_ok (extr (ext D V k) Vr rk) (S `union` V `union` Vr).
-Proof.
-  intros D S V k Vr rk H. eapply supp_ok_sub; [ apply supp_ok_extr; apply supp_ok_ext; exact H | ].
-  intros a Ha. fsetdec.
-Qed.
-
 (* An environment that gives variables outside a finite support their
    unconstrained kind and then adds constraints on atoms of that support only
    keeps every satisfied sort and every lacked label: an atom it changes was
@@ -849,12 +824,6 @@ Proof.
     eapply FT_meth; [ eapply IH1 | eapply IH2 ]; eauto.
 Qed.
 
-Lemma kres_id : forall D, kres D D idt.
-Proof. intros D a. unfold idt. simpl. apply finer_refl. Qed.
-
-Lemma rkres_id : forall D, rkres D D idr.
-Proof. intros D r. unfold idr. apply rkok_self. Qed.
-
 (* L4 (weakening): inserting a middle block preserves typing -- the identity
    substitution into a larger context, via the general lemma.
 
@@ -866,30 +835,7 @@ Lemma typing_weaken : forall D S E F G e T,
   typing D (E ++ G) e T ->
   uniq (E ++ F ++ G) ->
   typing D (E ++ F ++ G) e T.
-Proof.
-  intros D S E F G e T HS Hty Hu.
-  assert (Heq : ap_typ idt idr T = T) by (apply ap_typ_pointwise_id; reflexivity).
-  rewrite <- Heq.
-  apply (proj1 typing_tsubst_gen_mut D (E ++ G) e T Hty idt idr (E ++ F ++ G) D {} S S).
-  - exact Hu.
-  - exact HS.
-  - exact HS.
-  - apply kres_id.
-  - apply rkres_id.
-  - apply ctx_subst_weaken. intros x s Hb. apply binds_weaken; exact Hb.
-  - split; [ intros a Ha; reflexivity | split; [ intros r Hr; reflexivity | apply lc_sub_id ] ].
-  - unfold tr_compat. repeat split; intros a Ha.
-    + unfold idt; simpl.
-      assert (a `in` ftv_ctx (E ++ F ++ G)).
-      { rewrite !ftv_ctx_app. rewrite ftv_ctx_app in Ha. fsetdec. }
-      fsetdec.
-    + unfold idt; simpl. fsetdec.
-    + unfold idr; simpl. fsetdec.
-    + unfold idr; simpl.
-      assert (a `in` frv_ctx (E ++ F ++ G)).
-      { rewrite !frv_ctx_app. rewrite frv_ctx_app in Ha. fsetdec. }
-      fsetdec.
-Qed.
+Proof. exact (weaken_of_tsubst typing (proj1 typing_tsubst_gen_mut)). Qed.
 
 (* A derivation moves between two kinding environments that agree on the
    variables the context and the type mention.  Any other variable the
@@ -904,64 +850,7 @@ Lemma typing_denv_agree : forall D0 D Sd0 Sd ST SR G e T,
   (forall a, a `in` ST -> D a = D0 a) ->
   (forall r, r `in` SR -> drk D r = drk D0 r) ->
   typing D G e T.
-Proof.
-  intros D0 D Sd0 Sd ST SR G e T Hty HS0 HS HG HT HGr HTr Hag Hagr.
-  set (A := AtomSetImpl.diff Sd0 ST).
-  set (AR := AtomSetImpl.diff Sd0 SR).
-  set (st := fun a : typvar => if AtomSetImpl.mem a A then typ_Float else typ_Var a).
-  set (sr := fun r : rowvar => if AtomSetImpl.mem r AR then row_Empty else row_Var r).
-  assert (Hst : forall a, a `in` ST -> st a = typ_Var a).
-  { intros a Ha. unfold st. destruct (AtomSetImpl.mem a A) eqn:Em; [ | reflexivity ].
-    apply AtomSetFacts.mem_iff in Em. unfold A in Em. apply AtomSetFacts.diff_iff in Em. tauto. }
-  assert (Hsr : forall r, r `in` SR -> sr r = row_Var r).
-  { intros r Hr. unfold sr. destruct (AtomSetImpl.mem r AR) eqn:Em; [ | reflexivity ].
-    apply AtomSetFacts.mem_iff in Em. unfold AR in Em. apply AtomSetFacts.diff_iff in Em. tauto. }
-  assert (Heq : ap_typ st sr T = T).
-  { apply ap_typ_fix.
-    - intros a Ha. apply Hst. apply HT. exact Ha.
-    - intros r Hr. apply Hsr. apply HTr. exact Hr. }
-  assert (Hlcst : lc_sub st sr).
-  { split.
-    - intros a. unfold st. destruct (AtomSetImpl.mem a A); exact I.
-    - intros r. unfold sr. destruct (AtomSetImpl.mem r AR); exact I. }
-  rewrite <- Heq.
-  apply (proj1 typing_tsubst_gen_mut D0 G e T Hty st sr G D (A `union` AR) Sd0 Sd).
-  - eapply typing_uniq; exact Hty.
-  - exact HS0.
-  - exact HS.
-  - intros a. unfold st. destruct (AtomSetImpl.mem a A) eqn:Em.
-    + simpl. exact I.
-    + apply AtomSetFacts.not_mem_iff in Em. simpl.
-      destruct (AtomSetImpl.mem a ST) eqn:Em2.
-      * apply AtomSetFacts.mem_iff in Em2. rewrite (Hag a Em2). apply finer_refl.
-      * assert (Hnot : a `notin` Sd0).
-        { intro Hc. apply Em. unfold A. apply AtomSetFacts.diff_iff. split; [ exact Hc | ].
-          apply AtomSetFacts.not_mem_iff in Em2. exact Em2. }
-        rewrite (proj1 (HS0 a Hnot)). apply finer_any.
-  - intros r. unfold sr. destruct (AtomSetImpl.mem r AR) eqn:Em.
-    + split; [ simpl; exact I | intros l _; reflexivity ].
-    + apply AtomSetFacts.not_mem_iff in Em.
-      destruct (AtomSetImpl.mem r SR) eqn:Em2.
-      * apply AtomSetFacts.mem_iff in Em2. rewrite <- (Hagr r Em2). apply rkok_self.
-      * assert (Hnot : r `notin` Sd0).
-        { intro Hc. apply Em. unfold AR. apply AtomSetFacts.diff_iff. split; [ exact Hc | ].
-          apply AtomSetFacts.not_mem_iff in Em2. exact Em2. }
-        rewrite (proj2 (HS0 r Hnot)). apply rkok_any.
-  - apply ctx_subst_fix; [ | | exact Hlcst ].
-    + intros a Ha. apply Hst. apply HG. exact Ha.
-    + intros r Hr. apply Hsr. apply HGr. exact Hr.
-  - split; [ | split ].
-    + intros a Ha. unfold st. destruct (AtomSetImpl.mem a A) eqn:Em; [ | reflexivity ].
-      apply AtomSetFacts.mem_iff in Em. exfalso. apply Ha. fsetdec.
-    + intros r Hr. unfold sr. destruct (AtomSetImpl.mem r AR) eqn:Em; [ | reflexivity ].
-      apply AtomSetFacts.mem_iff in Em. exfalso. apply Hr. fsetdec.
-    + exact Hlcst.
-  - unfold tr_compat. repeat split; intros a Ha.
-    + rewrite (Hst a (HG a Ha)). simpl. fsetdec.
-    + rewrite (Hst a (HG a Ha)). simpl. fsetdec.
-    + rewrite (Hsr a (HGr a Ha)). simpl. fsetdec.
-    + rewrite (Hsr a (HGr a Ha)). simpl. fsetdec.
-Qed.
+Proof. exact (denv_agree_of_tsubst typing typing_uniq (proj1 typing_tsubst_gen_mut)). Qed.
 
 (* Every variable is [Any] in [d_any], so a substitution that fixes the
    context's variables and has finite support preserves typing there. *)
@@ -970,22 +859,7 @@ Lemma typing_tsubst_fix : forall G e T st sr A,
   (forall a, a `in` ftv_ctx G -> st a = typ_Var a) ->
   (forall r, r `in` frv_ctx G -> sr r = row_Var r) ->
   typing d_any G e (ap_typ st sr T).
-Proof.
-  intros G e T st sr A Hty Hsupp Hfa Hfr.
-  apply (proj1 typing_tsubst_gen_mut d_any G e T Hty st sr G d_any A {} {}).
-  - eapply typing_uniq; exact Hty.
-  - intros a _. split; reflexivity.
-  - intros a _. split; reflexivity.
-  - intros a. apply sat_any.
-  - intros r. apply rkok_any.
-  - apply ctx_subst_fix; [ assumption | assumption | exact (proj2 (proj2 Hsupp)) ].
-  - exact Hsupp.
-  - unfold tr_compat. repeat split.
-    + intros a Ha. rewrite (Hfa a Ha). simpl. fsetdec.
-    + intros a Ha. rewrite (Hfa a Ha). simpl. fsetdec.
-    + intros r Hr. rewrite (Hfr r Hr). simpl. fsetdec.
-    + intros r Hr. rewrite (Hfr r Hr). simpl. fsetdec.
-Qed.
+Proof. exact (tsubst_fix_of_tsubst typing typing_uniq (proj1 typing_tsubst_gen_mut)). Qed.
 
 (* A value typed at the body of a generalization has every instance of the
    generalization.  The bound term is typed under the environment extended
@@ -1000,108 +874,4 @@ Lemma typing_inst_gen : forall D0 D Sd0 Sd G P v T1 k rk W,
   (forall a, a `in` ftv_ctx G `union` ftv_sch (gen P T1 k rk) -> D a = D0 a) ->
   (forall r, r `in` frv_ctx G `union` frv_sch (gen P T1 k rk) -> drk D r = drk D0 r) ->
   typing D G v W.
-Proof.
-  intros D0 D Sd0 Sd G P v T1 k rk W HGP HGPr Hv [st [sr [Hst [Hsr [HW [Hsat [Hrks Hlcs]]]]]]] HS0 HS Hag Hagr.
-  cbn [gen s_tq s_rq s_body s_sk s_rk] in Hst, Hsr, HW, Hsat, Hrks.
-  set (V := AtomSetImpl.diff (ftv_typ T1) (ftv_ctx P)) in *.
-  set (Vr := AtomSetImpl.diff (frv_typ T1) (frv_ctx P)) in *.
-  set (A := AtomSetImpl.diff Sd0 (ftv_ctx G `union` ftv_sch (gen P T1 k rk))).
-  set (AR := AtomSetImpl.diff Sd0 (frv_ctx G `union` frv_sch (gen P T1 k rk))).
-  set (st' := fun a : typvar =>
-        if AtomSetImpl.mem a V then st a
-        else if AtomSetImpl.mem a A then typ_Float else typ_Var a).
-  set (sr' := fun r : rowvar =>
-        if AtomSetImpl.mem r Vr then sr r
-        else if AtomSetImpl.mem r AR then row_Empty else row_Var r).
-  assert (Hst'G : forall a, a `in` ftv_ctx G -> st' a = typ_Var a).
-  { intros a Ha. unfold st'.
-    destruct (AtomSetImpl.mem a V) eqn:E1.
-    - apply AtomSetFacts.mem_iff in E1. unfold V in E1. apply AtomSetFacts.diff_iff in E1.
-      exfalso. apply (proj2 E1). apply HGP. exact Ha.
-    - destruct (AtomSetImpl.mem a A) eqn:E2; [ | reflexivity ].
-      apply AtomSetFacts.mem_iff in E2. unfold A in E2. apply AtomSetFacts.diff_iff in E2.
-      exfalso. apply (proj2 E2). apply AtomSetFacts.union_iff. left. exact Ha. }
-  assert (Hsr'G : forall r, r `in` frv_ctx G -> sr' r = row_Var r).
-  { intros r Hr. unfold sr'.
-    destruct (AtomSetImpl.mem r Vr) eqn:E1.
-    - apply AtomSetFacts.mem_iff in E1. unfold Vr in E1. apply AtomSetFacts.diff_iff in E1.
-      exfalso. apply (proj2 E1). apply HGPr. exact Hr.
-    - destruct (AtomSetImpl.mem r AR) eqn:E2; [ | reflexivity ].
-      apply AtomSetFacts.mem_iff in E2. unfold AR in E2. apply AtomSetFacts.diff_iff in E2.
-      exfalso. apply (proj2 E2). apply AtomSetFacts.union_iff. left. exact Hr. }
-  assert (Hlc' : lc_sub st' sr').
-  { split.
-    - intros a. unfold st'.
-      destruct (AtomSetImpl.mem a V); [ exact (proj1 Hlcs a) | ].
-      destruct (AtomSetImpl.mem a A); exact I.
-    - intros r. unfold sr'.
-      destruct (AtomSetImpl.mem r Vr); [ exact (proj2 Hlcs r) | ].
-      destruct (AtomSetImpl.mem r AR); exact I. }
-  assert (HW' : W = ap_typ st' sr' T1).
-  { rewrite HW. apply ap_typ_ext.
-    - intros a Ha. unfold st'. destruct (AtomSetImpl.mem a V) eqn:E1; [ reflexivity | ].
-      apply AtomSetFacts.not_mem_iff in E1.
-      assert (HaS : a `in` ftv_ctx G `union` ftv_sch (gen P T1 k rk)).
-      { apply AtomSetFacts.union_iff. right. unfold ftv_sch, gen; simpl.
-        apply AtomSetFacts.diff_iff. split; [ exact Ha | exact E1 ]. }
-      rewrite (Hst a ltac:(intro Hc; apply E1; exact Hc)).
-      destruct (AtomSetImpl.mem a A) eqn:E2; [ | reflexivity ].
-      apply AtomSetFacts.mem_iff in E2. unfold A in E2. apply AtomSetFacts.diff_iff in E2.
-      exfalso. exact (proj2 E2 HaS).
-    - intros r Hr. unfold sr'. destruct (AtomSetImpl.mem r Vr) eqn:E1; [ reflexivity | ].
-      apply AtomSetFacts.not_mem_iff in E1.
-      assert (HrS : r `in` frv_ctx G `union` frv_sch (gen P T1 k rk)).
-      { apply AtomSetFacts.union_iff. right. unfold frv_sch, gen; simpl.
-        apply AtomSetFacts.diff_iff. split; [ exact Hr | exact E1 ]. }
-      rewrite (Hsr r ltac:(intro Hc; apply E1; exact Hc)).
-      destruct (AtomSetImpl.mem r AR) eqn:E2; [ | reflexivity ].
-      apply AtomSetFacts.mem_iff in E2. unfold AR in E2. apply AtomSetFacts.diff_iff in E2.
-      exfalso. exact (proj2 E2 HrS). }
-  rewrite HW'.
-  apply (proj1 typing_tsubst_gen_mut _ G v T1 Hv st' sr' G D (V `union` A `union` Vr `union` AR)
-           (Sd0 `union` V `union` Vr) Sd).
-  - eapply typing_uniq; exact Hv.
-  - exact (supp_ok_ext2 _ _ _ _ _ _ HS0).
-  - exact HS.
-  - intros a. rewrite extr_dsort. unfold st'. destruct (AtomSetImpl.mem a V) eqn:E1.
-    + apply AtomSetFacts.mem_iff in E1. rewrite (ext_in D0 V k a E1). apply Hsat. exact E1.
-    + apply AtomSetFacts.not_mem_iff in E1. rewrite (ext_out D0 V k a E1).
-      destruct (AtomSetImpl.mem a A) eqn:E2.
-      * simpl. exact I.
-      * apply AtomSetFacts.not_mem_iff in E2. simpl.
-        destruct (AtomSetProperties.In_dec a (ftv_ctx G `union` ftv_sch (gen P T1 k rk))) as [H|H].
-        -- rewrite (Hag a H). apply finer_refl.
-        -- assert (Hnot : a `notin` Sd0).
-           { intro Hc. apply E2. unfold A. apply AtomSetFacts.diff_iff. split; assumption. }
-           rewrite (proj1 (HS0 a Hnot)). apply finer_any.
-  - intros r. unfold sr'. destruct (AtomSetImpl.mem r Vr) eqn:E1.
-    + apply AtomSetFacts.mem_iff in E1. rewrite (extr_in _ _ _ r E1). apply Hrks. exact E1.
-    + apply AtomSetFacts.not_mem_iff in E1. rewrite (extr_out _ _ _ r E1). rewrite ext_drk.
-      destruct (AtomSetImpl.mem r AR) eqn:E2.
-      * split; [ simpl; exact I | intros l _; reflexivity ].
-      * apply AtomSetFacts.not_mem_iff in E2.
-        destruct (AtomSetProperties.In_dec r (frv_ctx G `union` frv_sch (gen P T1 k rk))) as [H|H].
-        -- rewrite <- (Hagr r H). apply rkok_self.
-        -- assert (Hnot : r `notin` Sd0).
-           { intro Hc. apply E2. unfold AR. apply AtomSetFacts.diff_iff. split; assumption. }
-           rewrite (proj2 (HS0 r Hnot)). apply rkok_any.
-  - apply ctx_subst_fix; [ | | exact Hlc' ].
-    + intros a Ha. apply Hst'G. exact Ha.
-    + intros r Hr. apply Hsr'G. exact Hr.
-  - split; [ | split; [ | exact Hlc' ] ].
-    + intros a Ha. unfold st'.
-      destruct (AtomSetImpl.mem a V) eqn:E1.
-      * apply AtomSetFacts.mem_iff in E1. exfalso. apply Ha. fsetdec.
-      * destruct (AtomSetImpl.mem a A) eqn:E2; [ | reflexivity ].
-        apply AtomSetFacts.mem_iff in E2. exfalso. apply Ha. fsetdec.
-    + intros r Hr. unfold sr'.
-      destruct (AtomSetImpl.mem r Vr) eqn:E1.
-      * apply AtomSetFacts.mem_iff in E1. exfalso. apply Hr. fsetdec.
-      * destruct (AtomSetImpl.mem r AR) eqn:E2; [ | reflexivity ].
-        apply AtomSetFacts.mem_iff in E2. exfalso. apply Hr. fsetdec.
-  - unfold tr_compat. repeat split; intros a Ha.
-    + rewrite (Hst'G a Ha). simpl. fsetdec.
-    + rewrite (Hst'G a Ha). simpl. fsetdec.
-    + rewrite (Hsr'G a Ha). simpl. fsetdec.
-    + rewrite (Hsr'G a Ha). simpl. fsetdec.
-Qed.
+Proof. exact (inst_gen_of_tsubst typing typing_uniq (proj1 typing_tsubst_gen_mut)). Qed.
