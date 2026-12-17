@@ -22,7 +22,7 @@ export type Host = "turtle" | "canvas" | "theme";
 const CHECKED: Record<Host, number> = { turtle: HOST_TURTLE, canvas: HOST_CANVAS, theme: HOST_THEME };
 const LEXED: Record<Host, number> = { turtle: HOST_TURTLE, canvas: HOST_CANVAS, theme: HOST_TURTLE };
 
-interface CompilerExports {
+export interface CompilerExports {
   memory: WebAssembly.Memory;
   gw_alloc(len: number): number;
   gw_free(ptr: number, len: number): void;
@@ -32,6 +32,9 @@ interface CompilerExports {
   gw_tokenize(host: number, ptr: number, len: number): number;
   gw_host_tags(host: number): number;
   gw_complete(host: number, ptr: number, len: number, cursor: number): number;
+  gw_reload_says(ptr: number, len: number): number;
+  gw_stuck_message(): number;
+  gw_clamp_step(elapsedMs: number): number;
 }
 
 export type CompileResult =
@@ -71,7 +74,7 @@ export async function loadCompiler(url: string | URL): Promise<WebAssembly.Modul
 
 // Calls `entry` with the source's address and length, which it reads before it
 // returns its record.
-function invoke(
+export function invoke(
   instance: WebAssembly.Instance,
   entry: (exports: CompilerExports, ptr: number, len: number) => number,
   source: string,
@@ -86,7 +89,7 @@ function invoke(
   return takeRecord(exports, rec);
 }
 
-function takeRecord(exports: CompilerExports, rec: number): { ok: boolean; payload: Uint8Array } {
+export function takeRecord(exports: CompilerExports, rec: number): { ok: boolean; payload: Uint8Array } {
   const { memory, gw_free_result } = exports;
   const view = new DataView(memory.buffer);
   const tag = view.getUint8(rec);

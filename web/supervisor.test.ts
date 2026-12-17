@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { STUCK_MESSAGE } from "./loop.ts";
 import { type FromWorker, Heartbeat, type ToWorker } from "./protocol.ts";
+import { compiler, policy } from "./test-compiler.ts";
 import {
   type Job,
   MAX_RESTARTS,
@@ -13,8 +13,8 @@ import {
 
 const capable = { crossOriginIsolated: true, SharedArrayBuffer, Worker: class {}, OffscreenCanvas: class {} };
 const LIMITS = { frameMs: 1000, onceMs: 5000, pollMs: 100 };
-const interactive: Job = { mode: "interactive", module: new Uint8Array(0) };
-const once: Job = { mode: "once", module: new Uint8Array(0) };
+const interactive: Job = { mode: "interactive", module: new Uint8Array(0), compiler };
+const once: Job = { mode: "once", module: new Uint8Array(0), compiler };
 
 class FakeWorker implements WorkerLike {
   posted: Array<{ message: ToWorker; transfer?: Transferable[] }> = [];
@@ -116,7 +116,7 @@ test("a worker stuck inside a call past the frame deadline is terminated and res
   assert.equal(workers[0]!.terminated, false);
   advance(LIMITS.pollMs);
   assert.equal(workers[0]!.terminated, true);
-  assert.deepEqual(events, ["ready", `failed:${STUCK_MESSAGE}`]);
+  assert.deepEqual(events, ["ready", `failed:${policy.stuckMessage}`]);
   assert.equal(workers.length, 2);
   assert.equal(surfaces.length, 2);
   assert.equal(workers[1]!.posted[0]!.message.type, "run");
@@ -178,7 +178,7 @@ test("an interactive program stuck before setup finishes stays stopped", () => {
   supervisor.start(interactive, sink);
   last().heartbeat.enter();
   advance(LIMITS.frameMs + LIMITS.pollMs);
-  assert.deepEqual(events, [`failed:${STUCK_MESSAGE}`]);
+  assert.deepEqual(events, [`failed:${policy.stuckMessage}`]);
   assert.equal(workers.length, 1);
   assert.equal(timers.every((t) => !t.active), true);
 });
@@ -193,7 +193,7 @@ test("a program that gets stuck again after every restart stops restarting", () 
   }
   assert.equal(workers.length, MAX_RESTARTS + 1);
   assert.equal(workers.every((w) => w.terminated), true);
-  assert.equal(events.filter((e) => e === `failed:${STUCK_MESSAGE}`).length, MAX_RESTARTS + 1);
+  assert.equal(events.filter((e) => e === `failed:${policy.stuckMessage}`).length, MAX_RESTARTS + 1);
   supervisor.start(interactive, sink);
   assert.equal(workers.length, MAX_RESTARTS + 2);
   assert.equal(last().terminated, false);

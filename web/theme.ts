@@ -208,7 +208,7 @@ export class ThemeEngine {
       const swatches = await new Promise<RawSwatch[] | string>((resolve) => {
         timer = setTimeout(() => resolve("The theme never answered: its draw must list the swatches."), budgetMs);
         runner.start(
-          { mode: "theme", module: compiled.module },
+          { mode: "theme", module: compiled.module, compiler: this.#options.compiler },
           { onOutput: () => {}, onSwatches: resolve, onFailed: resolve },
         );
       });

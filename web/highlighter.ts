@@ -89,7 +89,7 @@ export class GoatHighlighter implements TokenSource {
       const compiled = await compileEditor(this.#options.compiler, this.#options.source);
       if (!compiled.ok) return;
       this.#options.runner.start(
-        { mode: "highlight", module: compiled.module },
+        { mode: "highlight", module: compiled.module, compiler: this.#options.compiler },
         {
           onReady: () => this.#workerReady(),
           onOutput: () => {},

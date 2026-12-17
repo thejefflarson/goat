@@ -18,7 +18,7 @@ use crate::abi::{Ctx, GoatHost, GoatInstance, Instance};
 use crate::adapter::Adapter;
 use crate::driver::DEFAULT_HEAP_BYTES;
 use crate::interactive::{STR_BYTES, STR_LEN};
-use goat::{Boundary, Host, HostValue};
+use goat::{Boundary, Host, HostValue, STUCK_MESSAGE, clamp_step};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -32,14 +32,7 @@ const STACK_BYTES: usize = 256 << 20;
 /// The gap between frame events, about sixty a second.
 const TICK: Duration = Duration::from_millis(16);
 
-/// The longest step a frame event reports, so a stall is not replayed as one
-/// enormous step.
-const MAX_STEP_MS: f64 = 250.0;
-
 const WATCHDOG_POLL: Duration = Duration::from_millis(20);
-
-pub const STUCK_MESSAGE: &str =
-    "your program got stuck: it kept running without finishing, so it was stopped";
 
 type Export0 = unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance) -> *mut u8;
 type Draw = unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance, *mut u8);
@@ -477,7 +470,7 @@ impl Worker {
                 }
             }
             if ticks && last.elapsed() >= TICK {
-                let step = (last.elapsed().as_secs_f64() * 1000.0).min(MAX_STEP_MS);
+                let step = clamp_step(last.elapsed().as_secs_f64() * 1000.0);
                 last = Instant::now();
                 if let Some(event) = self.tick(step) {
                     model = self.update(model, event);

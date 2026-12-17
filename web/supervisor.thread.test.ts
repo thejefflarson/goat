@@ -8,8 +8,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { compile } from "./compile.ts";
-import { STUCK_MESSAGE } from "./loop.ts";
 import type { FromWorker, ToWorker } from "./protocol.ts";
+import { compiler, policy } from "./test-compiler.ts";
 import {
   type Job,
   RUN_ONCE_STOPPED_MESSAGE,
@@ -18,14 +18,11 @@ import {
   type WorkerLike,
 } from "./supervisor.ts";
 
-const compiler = await WebAssembly.compile(
-  readFileSync(new URL("../target/wasm32-unknown-unknown/release/goat_web.wasm", import.meta.url)),
-);
 
 async function job(mode: Job["mode"], source: string): Promise<Job> {
   const result = await compile(compiler, source);
   if (!result.ok) assert.fail(result.diagnostics);
-  return { mode, module: result.module };
+  return { mode, module: result.module, compiler };
 }
 
 class ThreadWorker implements WorkerLike {
@@ -111,7 +108,7 @@ draw = program(model) do [] done
 test("a thread spinning inside update is terminated, reported stuck, and restarted from init", async () => {
   const { supervisor, threads, events, sink, until } = harness({ frameMs: 300, onceMs: 5000 });
   supervisor.start(await job("interactive", SPINS_ON_TICK), sink);
-  await until(() => events.includes(`failed:${STUCK_MESSAGE}`));
+  await until(() => events.includes(`failed:${policy.stuckMessage}`));
   await threads[0]!.exited;
   await until(() => events.filter((e) => e === "ready").length >= 2);
   assert.equal(threads.length >= 2, true);
