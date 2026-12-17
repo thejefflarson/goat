@@ -98,3 +98,11 @@ not for goat semantics.
 - The genuine one-way door is **where behavior cases live** (one Rust suite) and
   **the suite/driver split**. Which Rust crate holds the cases, and the exact
   driver mechanics per host, are reversible details.
+
+## Amendment (2026-12-16): the suite lives in `conformance/`
+
+The cases and the shared harness moved from `cli/tests` into the dev-only `goat_conformance`
+crate. A runtime is a value, `enum Runtime { Interp, Wasmtime, Wamr, Native }`, passed to each
+case, and `conformance::suite!` registers one test per runtime (`<file>::on_wasmtime::<case>`,
+`on_wamr`, `on_native`). The WAMR lane no longer re-includes files, and the native lane still runs
+only under `GOAT_RUNTIME=native` with clang available.

@@ -9,3 +9,6 @@ goat_checker = { version = "0.1.0", path = "../checker" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+goat_testkit = { path = "../testkit" }

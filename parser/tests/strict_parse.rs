@@ -3,11 +3,9 @@
 //! acceptance and a clean recovery agree, and an accepted tree reproduces the
 //! source with every node tiled by its pieces.
 
-mod corpus;
-
-use corpus::{goat_programs, rust_sources, string_literals};
 use goat_parser::cst::{Child, Cst, Node};
 use goat_parser::interp::{parse, parse_recovering};
+use goat_testkit::corpus::{goat_programs, rust_sources, string_literals};
 
 fn assert_tiles(node: Node) {
     let mut at = node.span().start;

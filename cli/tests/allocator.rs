@@ -2,11 +2,8 @@
 //! leak or a double free that well-typed source cannot express) and through
 //! the exported `goat_alloc` / `goat_live_allocs`.
 
-#[path = "../../mir/tests/common/mod.rs"]
-mod common;
-
-use common::*;
 use goat_mir::*;
+use goat_testkit::mir_build::*;
 use wasmtime::{Config, Engine, Instance, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 
 const PAGE: usize = 65536;

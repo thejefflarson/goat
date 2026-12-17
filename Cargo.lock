@@ -662,6 +662,7 @@ dependencies = [
  "goat_mir",
  "goat_native",
  "goat_parser",
+ "goat_testkit",
  "goat_wasm",
  "wasmtime",
 ]
@@ -712,17 +713,32 @@ dependencies = [
 name = "goat_cli"
 version = "0.1.0"
 dependencies = [
- "bolero",
  "goat",
  "goat_canvas",
  "goat_checker",
  "goat_detect",
  "goat_mir",
  "goat_native",
- "goat_wamr",
+ "goat_testkit",
  "goat_wasm",
  "goat_wit",
  "tempfile",
+ "wasmtime",
+]
+
+[[package]]
+name = "goat_conformance"
+version = "0.1.0"
+dependencies = [
+ "bolero",
+ "goat",
+ "goat_checker",
+ "goat_cli",
+ "goat_mir",
+ "goat_native",
+ "goat_testkit",
+ "goat_wamr",
+ "goat_wasm",
  "wasm-encoder",
  "wasmtime",
 ]
@@ -743,6 +759,7 @@ version = "0.1.0"
 dependencies = [
  "goat_checker",
  "goat_mir",
+ "goat_testkit",
 ]
 
 [[package]]
@@ -750,6 +767,7 @@ name = "goat_mir"
 version = "0.1.0"
 dependencies = [
  "goat_checker",
+ "goat_testkit",
 ]
 
 [[package]]
@@ -761,6 +779,7 @@ dependencies = [
  "goat_checker",
  "goat_llvm",
  "goat_mir",
+ "goat_testkit",
  "libc",
  "libloading",
  "tempfile",
@@ -771,6 +790,7 @@ name = "goat_parser"
 version = "0.1.0"
 dependencies = [
  "bolero",
+ "goat_testkit",
  "unicode-ident",
 ]
 
@@ -779,6 +799,7 @@ name = "goat_testkit"
 version = "0.1.0"
 dependencies = [
  "goat_checker",
+ "goat_mir",
 ]
 
 [[package]]
@@ -806,6 +827,7 @@ version = "0.1.0"
 dependencies = [
  "goat_checker",
  "goat_mir",
+ "goat_testkit",
  "wasm-encoder",
  "wasmparser 0.264.0",
  "wasmprinter 0.264.0",

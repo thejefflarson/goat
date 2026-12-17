@@ -1,12 +1,9 @@
-#[path = "../../mir/tests/common/mod.rs"]
-mod common;
-
-use common::*;
 use goat::{Boundary, Host, HostInterface, HostValue, NoHost, Profile};
 use goat_mir::*;
 use goat_native::abi::INSTANCE_VERSION;
 use goat_native::abi::{HOST_VERSION, Instance};
 use goat_native::{Library, NativeError, Stopped, Versions, build, clang_available};
+use goat_testkit::mir_build::*;
 
 macro_rules! need_clang {
     () => {

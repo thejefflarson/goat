@@ -2,9 +2,8 @@ use goat_checker::{Checked, GoatError, check_with_prelude};
 use goat_mir::*;
 use std::collections::BTreeMap;
 
-mod common;
-
-use common::{Recorder, foreign_fn};
+use goat_testkit::host::Recorder;
+use goat_testkit::mir_build::foreign_fn;
 
 /// Without the standard prelude, whose tags would join every variant layout.
 fn check(src: &str) -> Result<Checked, Vec<GoatError>> {

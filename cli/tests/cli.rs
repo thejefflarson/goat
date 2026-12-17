@@ -511,7 +511,10 @@ fn run_writes_the_turtle_drawing_to_the_o_path() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let golden = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/spiral.svg");
+    let golden = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../conformance/tests/golden/spiral.svg"
+    );
     assert_eq!(fs::read(&svg).unwrap(), fs::read(golden).unwrap());
 }
 

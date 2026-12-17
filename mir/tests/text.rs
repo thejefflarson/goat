@@ -1,10 +1,8 @@
 //! `Write`, `StrEq`, `StrLen` and `StrByte`: how the verifier checks them and what the interpreter
 //! does with them.
 
-mod common;
-
-use common::*;
 use goat_mir::*;
+use goat_testkit::mir_build::*;
 
 fn string_program(data: &[&str], body: Expr, ret: MTy) -> Program {
     let mut p = program(vec![func(ret, body)]);
