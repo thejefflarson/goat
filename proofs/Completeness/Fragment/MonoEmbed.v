@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9i: the monomorphic core embeds in
-   [ptyping] (docs/design/phase7-proof-plan.md).
+   [ptyping] (docs/archive/phase7-proof-plan.md).
 
    A derivation of [rtyping] (Completeness/Core/MonoConversion.v), the monomorphic core over
    record-free types, is a derivation of [ptyping] (Completeness/Fragment/PolyLet.v) in the

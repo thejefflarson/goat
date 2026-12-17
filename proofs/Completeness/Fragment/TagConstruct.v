@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9e: tag construction over the fragment
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [con] runs its payload, then unifies the payload's type with the tag's
    payload at one fresh atom per parameter of the group

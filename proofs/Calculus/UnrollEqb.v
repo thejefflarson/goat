@@ -1,5 +1,5 @@
 (* A decision procedure for the bounded-unrolling equality (phase 5, stage 4,
-   part 2; docs/design/phase5-proof-plan.md, Q2).
+   part 2; docs/archive/phase5-proof-plan.md, Q2).
 
    [unroll_eqb n T T'] searches for a derivation of [unroll_eq n T T']:
    types are compared by shape, and a mu that meets a different head on the

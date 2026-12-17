@@ -1,6 +1,6 @@
 (* Completeness of algorithm W, stages 7.6k and 7.6l: the unifier on records with
    row variables and present entries, at sorted environments
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    The fragment is [pf] types (base types, variables, arrows, records of rows
    with plain fields, presence entries and row variables) in which every

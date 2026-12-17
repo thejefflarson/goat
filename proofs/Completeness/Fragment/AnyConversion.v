@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9j: the conversion of [atyping] to
-   [ctypingQ] (docs/design/phase7-proof-plan.md).
+   [ctypingQ] (docs/archive/phase7-proof-plan.md).
 
    The induction is on the size of the expression.  A derivation ends in a chain
    of conversions over a rule ([atyping_anc]), and the chain is one conversion;

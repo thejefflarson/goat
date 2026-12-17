@@ -1,6 +1,6 @@
 (* Completeness of algorithm W, stage 7.9k (part A): renaming a derivation over
    rows, tags and [match], and moving it between contexts of schemes
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [atyping] is the fragment of [typing] that [qtyping] (Completeness/Fragment/FromTyping.v)
    covers, minus the premises that fix which atoms a derivation names: it asks

@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9g4: moving the run's state across a generalizing [let]
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    A generalizing [let] types its bound term in the derivation's environment extended at the
    generalized atoms and rows, and its body in the original one.  The state moves between the two

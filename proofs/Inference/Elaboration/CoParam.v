@@ -1,5 +1,5 @@
 (* A function whose parameter meets the type of its slot only up to unrolling
-   (stage 7.12 of docs/design/phase7-proof-plan.md).
+   (stage 7.12 of docs/archive/phase7-proof-plan.md).
 
    The parameter of [fun x => b] has the type [X] and its slot wants [X'] with
    [chain cs X' X].  Writing the coercions at every use of the parameter keeps

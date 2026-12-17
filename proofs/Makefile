@@ -31,7 +31,7 @@ CORPUS    = cargo run -q --manifest-path ../Cargo.toml -p goat_testkit --bin cor
 LEXDUMP   = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example lex_dump
 PARSEDUMP = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example parse_dump
 
-.PHONY: all gen coq ci check-names check-gates check-cache check-gen check-grammar gen-grammar check-assumptions check-axioms check-admits differential clean
+.PHONY: all gen coq ci check-names check-links check-gates check-cache check-gen check-grammar gen-grammar check-assumptions check-axioms check-admits differential clean
 
 # No admits are allowed: every proof in proofs/**/*.v must be closed.
 EXPECTED_ADMITS = 0
@@ -149,6 +149,10 @@ check-cache:
 check-gates:
 	./gates-test.sh
 
+# Comments cite docs/ by path; a plan that moves must not leave a dead citation.
+check-links:
+	@python3 -I check-links.py
+
 ci:
 	@$(call phase,check-gen)
 	@$(MAKE) --no-print-directory check-gen
@@ -156,6 +160,8 @@ ci:
 	@$(MAKE) --no-print-directory check-grammar
 	@$(call phase,check-admits)
 	@$(MAKE) --no-print-directory check-admits
+	@$(call phase,check-links)
+	@$(MAKE) --no-print-directory check-links
 	@$(call phase,check-cache)
 	@$(MAKE) --no-print-directory check-cache
 	@$(call phase,check-gates)

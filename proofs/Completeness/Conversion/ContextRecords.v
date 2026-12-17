@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8h: the induction's invariants past the
-   record-free fragment (docs/design/phase7-proof-plan.md).
+   record-free fragment (docs/archive/phase7-proof-plan.md).
 
    Completeness/Conversion/ContextW.v states the core's invariants for record-free types: a step
    is a [SemC], the context's bodies are [rf] with no quantified row, no row

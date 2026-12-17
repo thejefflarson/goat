@@ -1,6 +1,6 @@
 (* Completeness of algorithm W, stage 7.6, part L2: the unifier W calls
    ([unify_tD], [unify_rD]) finds a most general unifier
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    The fragment is the types with no recursion, no tag group and no row
    variable: base types, variables, arrows, and, when [b] is [true], records

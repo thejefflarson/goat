@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9h: the polymorphic core embeds in the
-   fragment (docs/design/phase7-proof-plan.md).
+   fragment (docs/archive/phase7-proof-plan.md).
 
    A derivation of [ptyping] (Completeness/Fragment/PolyLet.v), the record-free core with
    polymorphic [let], is a derivation of [ctypingQ] (Completeness/Fragment/Induction.v), so the

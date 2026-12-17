@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.10a: a recursive group over the fragment
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    The derivation's rule ([CQ_Letrec], Completeness/Fragment/Induction.v) types the group's members
    in the environment that gives the group's generalized atoms their sorts and

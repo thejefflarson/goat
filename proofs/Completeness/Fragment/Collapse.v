@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9: collapsing a monomorphic derivation
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [rtyping] (Completeness/Core/MonoConversion.v) demands that every type a derivation holds be
    record-free.  A derivation of [typing] may choose a record, a recursive type

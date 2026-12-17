@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.6j: the occurs checks of [bind_prop]
-   and [bind_row] by size (docs/design/phase7-proof-plan.md).
+   and [bind_row] by size (docs/archive/phase7-proof-plan.md).
 
    [bind_prop] and [bind_row] refuse a variable that occurs in the type or row
    it is bound to.  A substitution [Sg] that unifies the two makes the variable

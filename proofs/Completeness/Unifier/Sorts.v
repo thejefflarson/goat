@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.6e: the factoring substitution for the
-   variables a sort invents (docs/design/phase7-proof-plan.md).
+   variables a sort invents (docs/archive/phase7-proof-plan.md).
 
    Binding a sorted variable to a type renames each variable of the type whose
    sort is coarser than the sort to a fresh variable of that sort ([push_sort]),

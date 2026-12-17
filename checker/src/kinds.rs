@@ -2,7 +2,7 @@
 //! plain-language message for a violation.
 
 use crate::ty::{Names, Ty, show};
-pub use goat_unify::kinds::*;
+pub use goat_unify::types::kinds::*;
 
 pub trait ViolationMessage {
     /// The plain-language message for a type that failed `kind`. `whole` is the

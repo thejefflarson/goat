@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8f: the contexts and the [let] case
-   compared up to conversion (docs/design/phase7-proof-plan.md).
+   compared up to conversion (docs/archive/phase7-proof-plan.md).
 
    [CIT] is [CI] (Completeness/Core/Context.v) with the scheme comparison [sch_leT]
    (Completeness/Conversion/Schemes.v) and a monotype compared at plain [teq]: a derivation's

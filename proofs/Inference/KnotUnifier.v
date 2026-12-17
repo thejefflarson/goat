@@ -1,5 +1,5 @@
 (* The knot-tying unifier (phase 5, stage 4, part 3;
-   docs/design/w-recursive-types-plan.md, Option B).
+   docs/archive/w-recursive-types-plan.md, Option B).
 
    [unify_k] is [unify_t] with three changes, and [unify_kr] is [unify_r]
    calling it.

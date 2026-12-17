@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9d: the bookkeeping the induction over
-   the fragment shares (docs/design/phase7-proof-plan.md).
+   the fragment shares (docs/archive/phase7-proof-plan.md).
 
    The induction's cases (Completeness/Fragment/Cases.v) compose runs the way the core's
    did (Completeness/Conversion/VarScheme.v), on [DoneQ] (Completeness/Conversion/Done.v) in place of

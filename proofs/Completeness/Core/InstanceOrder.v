@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.5, part L1: the instance order on
-   schemes and contexts (docs/design/phase7-proof-plan.md).
+   schemes and contexts (docs/archive/phase7-proof-plan.md).
 
    [sch_le D s s'] says [s] is an instance of [s']: every instance of [s] (a
    type [inst] accepts, under the sorts [s] records for its quantified

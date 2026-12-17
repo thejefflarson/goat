@@ -1,5 +1,5 @@
 (* Every derivation of [typing] has an annotation: [typing_ptyping]
-   (docs/design/phase7-proof-plan.md, stage 7.8bf, slice S3).
+   (docs/archive/phase7-proof-plan.md, stage 7.8bf, slice S3).
 
    The annotation is built node by node from a start [Sd0]/[Sr0] that it
    keeps outside the positions the node owns (its subtree, less the method

@@ -1,6 +1,6 @@
 (* Completeness of algorithm W, stage 7.9c (first part): the record-free core
    as a premise of the induction over the fragment, and the projection
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [DoneQ] (Completeness/Conversion/Done.v) is the conclusion of the induction over the
    fragment, with the held equations packed into the result type.  A subterm of

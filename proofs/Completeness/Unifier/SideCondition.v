@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.6f, part (2): Leijen's side condition
-   on [rewrite_row] (docs/design/phase7-proof-plan.md).
+   on [rewrite_row] (docs/archive/phase7-proof-plan.md).
 
    [unify_rD] rewrites the second row so that it presents the first row's front
    label, and [rewrite_row] refuses to bind the row variable at the tail of the

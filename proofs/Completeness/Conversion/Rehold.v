@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8j: what a use of a scheme re-holds
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [rh_t] (Inference/Held/Held.v) gives each entry whose presence is a fresh quantified
    atom a field variable of its own and holds the equation that the variable is

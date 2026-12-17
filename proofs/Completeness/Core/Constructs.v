@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.7: the core constructs
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    The derivations of the constructs whose types are base types, variables and
    arrows: variables, constants, [program], a call, [if], the operators, a

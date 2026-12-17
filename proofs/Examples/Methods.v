@@ -1,4 +1,4 @@
-(* Methods in the iso calculus: worked examples (docs/design/phase5-proof-plan.md,
+(* Methods in the iso calculus: worked examples (docs/archive/phase5-proof-plan.md,
    stage 3; ADR 0034, ADR 0037).  In goat source, with moved = 0 and x = 1:
 
      ball_methods = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}
