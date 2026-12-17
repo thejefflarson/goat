@@ -77,12 +77,15 @@ pub(super) fn infer_with_variable_markers(
     interactive: Option<&Interactive>,
     vocab: &Vocab,
     dots: DotCalls,
+    stats: &mut Stats,
 ) -> (Typed, Vec<GoatError>) {
     let mut inf = Inferer {
         matched: dots.pruned_matches.clone(),
+        names: ty::Names::for_messages(&dots.groups),
         dots,
         ..Inferer::default()
     };
+    inf.u.stats = std::mem::take(stats);
     let ty = inf.infer(root);
     inf.decide_held();
     inf.solve_all_flows();
@@ -142,6 +145,7 @@ pub(super) fn infer_with_variable_markers(
         .iter()
         .filter(|f| matches!(f.why, Forced::Cycle))
         .count();
+    *stats = std::mem::take(&mut inf.u.stats);
     let typed = Typed {
         root_ty,
         node_types,

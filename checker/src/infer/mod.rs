@@ -57,6 +57,7 @@ use goat_unify::env::track::{self, EnvTracker, Schemes};
 use goat_unify::rec;
 use goat_unify::scheme::inst;
 use goat_unify::scheme::quantify::{self, Withheld};
+use goat_unify::stats::Stats;
 use goat_unify::subst::table::Table;
 use goat_unify::types::kinds::Leaf;
 use goat_unify::unifier::{
@@ -115,16 +116,20 @@ pub struct Typed {
 impl Typed {
     /// `ty` as a kid reads it: a group by its name, a type variable as a letter.
     pub fn show(&self, ty: &Ty) -> String {
-        let _names = ty::MessageNames::enter();
-        let _groups = ty::GroupNames::enter(&self.groups);
-        let mut text = ty.to_string();
+        let mut text = ty::show(ty, &ty::Names::for_messages(&self.groups));
         ty::name_variables([&mut text]);
         text
     }
 }
 
 pub fn infer(root: &Expr) -> Result<Typed, Vec<GoatError>> {
-    infer_program(root, None, &Vocab::empty(), DotCalls::default())
+    infer_program(
+        root,
+        None,
+        &Vocab::empty(),
+        DotCalls::default(),
+        &mut Stats::default(),
+    )
 }
 
 /// What a message about a dot call quotes: the lowering's side table and the
@@ -169,8 +174,9 @@ pub fn infer_program(
     interactive: Option<&Interactive>,
     vocab: &Vocab,
     dots: DotCalls,
+    stats: &mut Stats,
 ) -> Result<Typed, Vec<GoatError>> {
-    match infer_partial(root, interactive, vocab, dots) {
+    match infer_partial(root, interactive, vocab, dots, stats) {
         (typed, errors) if errors.is_empty() => Ok(typed),
         (_, errors) => Err(errors),
     }
@@ -184,12 +190,11 @@ pub fn infer_partial(
     interactive: Option<&Interactive>,
     vocab: &Vocab,
     dots: DotCalls,
+    stats: &mut Stats,
 ) -> (Typed, Vec<GoatError>) {
-    let names = ty::MessageNames::enter();
     let groups = dots.groups.clone();
-    let _group_names = ty::GroupNames::enter(&groups);
-    let (mut typed, mut errors) = infer_with_variable_markers(root, interactive, vocab, dots);
-    drop(names);
+    let (mut typed, mut errors) =
+        infer_with_variable_markers(root, interactive, vocab, dots, stats);
     typed.groups = groups;
     for error in &mut errors {
         let labels = error.labels.iter_mut().map(|label| &mut label.message);
@@ -272,6 +277,9 @@ struct Carried {
 #[derive(Default)]
 struct Inferer {
     u: Unifier,
+    /// How a message writes a type: variables as markers [`ty::name_variables`] later
+    /// turns into letters, and groups by name.
+    names: ty::Names,
     /// The final shape of each variable's type, once inference is over and
     /// the substitution no longer changes: a receiver mentioned at every
     /// method is finished once and shared.

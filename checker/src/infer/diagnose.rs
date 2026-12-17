@@ -1,4 +1,5 @@
 use super::*;
+use crate::ty::{Names, show, show_exact};
 
 /// The first place two function types disagree, so a message can name the
 /// kinds that clash rather than the whole function.
@@ -15,10 +16,11 @@ pub(super) fn first_difference(a: &Ty, b: &Ty) -> (Ty, Ty) {
 }
 
 /// A type as a kid reads it in a sentence: `a Number`, or the written type.
-pub(super) fn kind_of(ty: &Ty) -> String {
+pub(super) fn kind_of(ty: &Ty, names: &Names) -> String {
+    let text = show(ty, names);
     match ty {
-        Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => format!("a {ty}"),
-        _ => format!("`{ty}`"),
+        Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => format!("a {text}"),
+        _ => format!("`{text}`"),
     }
 }
 
@@ -79,6 +81,16 @@ pub(super) fn cycle_route(var: TypeVar, ty: &Ty) -> Vec<String> {
 }
 
 impl Inferer {
+    /// `ty` as a message writes it.
+    pub(super) fn text(&self, ty: &Ty) -> String {
+        show(ty, &self.names)
+    }
+
+    /// `ty`, as a message writes it, once the numbers among its variables read as numbers.
+    pub(super) fn shown_ty(&self, ty: &Ty) -> String {
+        self.text(&self.u.shown(ty))
+    }
+
     pub(super) fn report_spent_ids(&mut self, span: Span) {
         if self.u.store.report_spent() {
             self.errors.push(GoatError::too_complex(
@@ -175,7 +187,7 @@ impl Inferer {
     ) -> GoatError {
         let (here, there) = first_difference(&self.u.shown(found), &self.u.shown(needed));
         let is_function = matches!(self.u.resolve(found), Ty::Func(..));
-        let (here, there) = (kind_of(&here), kind_of(&there));
+        let (here, there) = (kind_of(&here, &self.names), kind_of(&there, &self.names));
         let (thing, one_kind) = if is_function {
             ("a function", "take")
         } else {
@@ -303,7 +315,7 @@ impl Inferer {
                 ty,
                 found_is_number,
             } => {
-                let shown = shown(ty).to_string();
+                let shown = self.text(&shown(ty));
                 let (found, expected) = if *found_is_number {
                     ("Number".to_string(), shown)
                 } else {
@@ -313,7 +325,7 @@ impl Inferer {
                 self.error_with_origin(span, message, [ty])
             }
             UnifyFailure::Violation { violation, whole } => {
-                GoatError::new(span, violation.message(&shown(whole), None))
+                GoatError::new(span, violation.message(&shown(whole), &self.names, None))
             }
             UnifyFailure::Arity { a, b } => {
                 let (Ty::Func(a_args, _), Ty::Func(b_args, _)) = (a, b) else {
@@ -330,9 +342,9 @@ impl Inferer {
                 // Both numeric types read `Number`, so a clash between `Int`
                 // and `Float` has to name them.
                 let (a, b) = (shown(a), shown(b));
-                let (found, expected) = match (a.to_string(), b.to_string()) {
+                let (found, expected) = match (self.text(&a), self.text(&b)) {
                     (found, expected) if found == expected => {
-                        (a.exact().to_string(), b.exact().to_string())
+                        (show_exact(&a, &self.names), show_exact(&b, &self.names))
                     }
                     shown => shown,
                 };
@@ -445,9 +457,12 @@ impl Inferer {
 
     pub(super) fn forced_message(&self, why: &Forced, label: &str) -> String {
         match why {
-            Forced::Clash { a, b } => format!(
-                "`{label}` is a `{a}` in one record and a `{b}` in the other, so neither can have it"
-            ),
+            Forced::Clash { a, b } => {
+                let (a, b) = (self.text(a), self.text(b));
+                format!(
+                    "`{label}` is a `{a}` in one record and a `{b}` in the other, so neither can have it"
+                )
+            }
             Forced::Cycle => {
                 "this record would have to contain itself, which can't be built".to_string()
             }
@@ -455,7 +470,7 @@ impl Inferer {
                 violation,
                 whole,
                 op,
-            } => violation.message(whole, *op),
+            } => violation.message(whole, &self.names, *op),
         }
     }
 
@@ -486,8 +501,10 @@ impl Inferer {
         op: Option<&str>,
     ) {
         let whole = self.u.shown(whole);
-        self.errors
-            .push(GoatError::new(span, violation.message(&whole, op)));
+        self.errors.push(GoatError::new(
+            span,
+            violation.message(&whole, &self.names, op),
+        ));
     }
 
     /// Require `ty` to satisfy `kind` for the operator `op` at `span`. Returns

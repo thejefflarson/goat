@@ -98,9 +98,10 @@ fn an_error_reads_the_types_as_they_were_when_it_failed() {
 }
 
 fn appendable(inf: &mut Inferer, ty: &Ty) -> Result<(), String> {
+    let names = ty::Names::default();
     inf.u
         .constrain(ty, Kinds::of(Kind::Appendable))
-        .map_err(|v| v.message(ty, None))
+        .map_err(|v| v.message(ty, &names, None))
 }
 
 #[test]
