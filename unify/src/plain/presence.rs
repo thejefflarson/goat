@@ -543,7 +543,6 @@ pub(super) fn pres_is_var(s: &Store, t: &Ty) -> bool
     }
 }
 
-
 /// `p` is the presence variable of an entry of uncertain presence of `t`, at any depth through
 /// functions and rows (a variant's row is read as a record's).
 /// `example_presence_rechoice_misses_dead_field` shows that a re-choice of these atoms alone does

@@ -300,7 +300,7 @@ impl Inferer {
     /// variable, so generalizing must leave them alone too.
     pub(super) fn self_def_vars(&self) -> BTreeSet<TypeVar> {
         required(
-            envtrack::receiver_vars(&self.u.store, &RESOLVE_DEPTHS),
+            track::receiver_vars(&self.u.store, &RESOLVE_DEPTHS),
             "a type is bound more than a million levels deep, or a presence is not a presence",
         )
     }

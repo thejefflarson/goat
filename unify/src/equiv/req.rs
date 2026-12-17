@@ -10,13 +10,13 @@
 //!   with, and it is not `teq`: two records with the same entries in a different order are
 //!   `teq_req` and different values.
 //!
-//! `crate::req` defines `kt` and `kall`, which match rows by `rperm` and are an equivalence at
+//! `crate::equiv::kt` defines `kt` and `kall`, which match rows by `rperm` and are an equivalence at
 //! each depth. `teq_to` is not (its swap rule spends a level on every entry), so the two stay
 //! apart; on types free of `mu` and uncertain entries `lemma_kall_teq_req` and
 //! `lemma_teq_req_kall` show `kall` and `teq_req` agree.
 
-use crate::req::rfind_t;
-use crate::store::{Rw, Typ};
+use crate::equiv::kt::rfind_t;
+use crate::subst::model::{Rw, Typ};
 use vstd::prelude::*;
 
 verus! {

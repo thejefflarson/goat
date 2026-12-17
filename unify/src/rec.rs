@@ -4,21 +4,21 @@
 //! The checker decides when a receiver closes over itself and which fresh id is the binder; this
 //! module builds the type and proves it reads as the calculus's `Rec` over the substitution.
 
-use crate::inst::{
+use crate::scheme::inst::{
     copy_const, empty_row, extend_row, func_ty, maybe_row, rec_ty, record_ty, var_row, var_ty,
     variant_ty,
 };
-use crate::ty::{Row, Ty, TypeVar};
+use crate::types::ty::{Row, Ty, TypeVar};
 use vstd::prelude::*;
 
 verus! {
 
 #[cfg(verus_keep_ghost)]
-use crate::store::{rw_of, typ_of, Rw, Typ};
+use crate::subst::model::{rw_of, typ_of, Rw, Typ};
 #[cfg(verus_keep_ghost)]
 use crate::plain::lemma_args_of;
 #[cfg(verus_keep_ghost)]
-use crate::store::args_of;
+use crate::subst::model::args_of;
 
 /// `t` with the free occurrences of the type variable `v` replaced by the variable `w`, as
 /// `Ty::substitute` does: a recursive binder named `v` shadows its body, and row variables and the
@@ -207,7 +207,7 @@ pub fn close_rec(binder: TypeVar, receiver: TypeVar, body: &Ty) -> (r: Ty)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ty::{Origin, PLAIN};
+    use crate::types::ty::{Origin, PLAIN};
     use std::sync::Arc;
 
     fn entry(label: &str, field: Ty, rest: Row) -> Row {

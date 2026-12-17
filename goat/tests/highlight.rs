@@ -5,7 +5,7 @@
 #![cfg(feature = "native")]
 
 use goat::runtime::{Guest, HostEvent, Interactive};
-use goat::{Host, HostInterface, SceneCommand, SceneHost, compile};
+use goat::{Host, HostInterface, SceneCommand, SceneHost};
 use goat_parser::lexer::{self, TokenKind};
 use std::collections::HashSet;
 use std::fs;
@@ -54,7 +54,13 @@ impl HostEvent for EditorEvent {
 type Span = (i64, i64, String);
 
 fn editor() -> Interactive<SceneHost, EditorEvent> {
-    let wasm = compile(HIGHLIGHTER, &HostInterface::editor()).unwrap_or_else(|errors| {
+    let wasm = goat::compile(
+        HIGHLIGHTER,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &HostInterface::of(goat::HostKind::Editor),
+    )
+    .map(|c| c.code)
+    .unwrap_or_else(|errors| {
         let rendered: Vec<_> = errors.iter().map(|e| e.render(HIGHLIGHTER)).collect();
         panic!("the highlighter does not compile:\n{}", rendered.join("\n"));
     });
@@ -198,8 +204,8 @@ fn the_highlighter_draws_self_as_a_keyword_the_way_the_lexer_does() {
 fn the_highlighter_marks_the_hosts_tags_as_the_lexer_does() {
     let files = corpus::files_with("goat");
     for (host, name) in [
-        (HostInterface::turtle(), "turtle"),
-        (goat_canvas::interface(), "canvas"),
+        (HostInterface::of(goat::HostKind::Turtle), "turtle"),
+        (goat::HostInterface::of(goat::HostKind::Canvas), "canvas"),
     ] {
         let tags = host_tags(&host);
         let mut editor = editor();
@@ -354,20 +360,56 @@ fn the_editor_vocabulary_rejects_an_event_it_does_not_send() {
             "init = {{n: 0}}\nupdate = program(m, e) do match e do {event} then m else m done done\ndraw = program(m) do [] done"
         )
     };
-    let errors = compile(&program("Tick(dt)"), &HostInterface::editor()).unwrap_err();
+    let errors = goat::compile(
+        &program("Tick(dt)"),
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &HostInterface::of(goat::HostKind::Editor),
+    )
+    .map(|c| c.code)
+    .unwrap_err();
     assert!(
         errors.iter().any(|e| e.message.contains("Tick")),
         "{errors:?}"
     );
-    assert!(compile(&program("Edited(e)"), &HostInterface::editor()).is_ok());
-    assert!(compile(&program("Selected(s)"), &HostInterface::editor()).is_ok());
-    assert!(compile(&program("HostTags(h)"), &HostInterface::editor()).is_ok());
+    assert!(
+        goat::compile(
+            &program("Edited(e)"),
+            goat::Target::Wasm(goat::Profile::Desktop),
+            &HostInterface::of(goat::HostKind::Editor)
+        )
+        .map(|c| c.code)
+        .is_ok()
+    );
+    assert!(
+        goat::compile(
+            &program("Selected(s)"),
+            goat::Target::Wasm(goat::Profile::Desktop),
+            &HostInterface::of(goat::HostKind::Editor)
+        )
+        .map(|c| c.code)
+        .is_ok()
+    );
+    assert!(
+        goat::compile(
+            &program("HostTags(h)"),
+            goat::Target::Wasm(goat::Profile::Desktop),
+            &HostInterface::of(goat::HostKind::Editor)
+        )
+        .map(|c| c.code)
+        .is_ok()
+    );
 }
 
 #[test]
 fn the_editor_draws_spans_not_the_turtles_shapes() {
     let source = "init = {n: 0}\nupdate = program(m, e) do m done\ndraw = program(m) do [Line({x1: 0, y1: 0, x2: 1, y2: 1, color: \"red\"})] done";
-    let errors = compile(source, &HostInterface::editor()).unwrap_err();
+    let errors = goat::compile(
+        source,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &HostInterface::of(goat::HostKind::Editor),
+    )
+    .map(|c| c.code)
+    .unwrap_err();
     assert!(
         errors.iter().any(|e| e.message.contains("Line")),
         "{errors:?}"

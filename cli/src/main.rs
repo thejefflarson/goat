@@ -31,8 +31,9 @@
 //! `--board c6|c3|rp2040` sizes the heap arena and call depth for that board
 //! (ADR 0029).
 
-use goat::{EmbeddedLimits, Profile};
-use goat_cli::native_build::Vocabulary;
+use goat::host::detect::detect;
+use goat::runtime::canvas::{Canvas, Event, to_svg};
+use goat::{EmbeddedLimits, HostInterface, HostKind, Profile, Target};
 use goat_cli::turtle::TurtleHost;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -60,7 +61,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         Some("check") => {
             let file = args.get(2).ok_or("usage: goat check FILE")?;
             let source = read(file)?;
-            let (ty, warnings) = goat::check(&source, &goat::HostInterface::turtle())
+            let (ty, warnings) = goat::check(&source, &HostInterface::of(HostKind::Turtle))
                 .map_err(|errors| render_errors(file, &source, &errors))?;
             print_warnings(file, &source, &warnings);
             println!("{ty}");
@@ -76,8 +77,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 .first()
                 .ok_or("usage: goat build --native [--turtle|--canvas] FILE [-o OUT]")?;
             let source = read(file)?;
-            let vocabulary = choose_vocabulary(file, &source, &args[3..])?;
-            build_native(file, &source, parse_out_flag(&rest[1..]), vocabulary)
+            let host = choose_host(file, &source, &args[3..])?;
+            build_native(file, &source, parse_out_flag(&rest[1..]), host)
         }
         Some("build") => {
             let file = args.get(2).ok_or("usage: goat build FILE [-o OUT]")?;
@@ -96,7 +97,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 .get(2)
                 .ok_or("usage: goat run FILE [-o OUT.svg] [--timeout MS]")?;
             let source = read(file)?;
-            if choose_vocabulary(file, &source, &args[3..])? == Vocabulary::Canvas {
+            if choose_host(file, &source, &args[3..])? == HostKind::Canvas {
                 return run_canvas(file, &source, parse_out_flag(&args[3..]));
             }
             let wasm = build(
@@ -116,7 +117,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 .windows(2)
                 .find(|w| w[0] == "--world")
                 .map(|w| w[1].as_str());
-            let generated = goat_wit::foreign_declarations(&read(file)?, world)
+            let generated = goat_cli::wit::foreign_declarations(&read(file)?, world)
                 .map_err(|e| format!("{file}: {e}"))?;
             print!("{}", generated.source);
             for skipped in &generated.unmapped {
@@ -141,9 +142,9 @@ fn build_native(
     file: &str,
     source: &str,
     out: Option<PathBuf>,
-    vocabulary: Vocabulary,
+    host: HostKind,
 ) -> Result<ExitCode, String> {
-    let ll = goat_cli::native_build::emit_ir(source, vocabulary)
+    let ll = goat_cli::native_build::emit_ir(source, host)
         .map_err(|errors| render_errors(file, source, &errors))?;
     let out = out.unwrap_or_else(|| Path::new(file).with_extension(""));
     if goat_cli::native_build::is_app_path(&out) {
@@ -155,17 +156,18 @@ fn build_native(
     Ok(ExitCode::SUCCESS)
 }
 
-/// The vocabulary `source` is written in: `--turtle` or `--canvas` in `flags`
-/// if given, else what its names say.
-fn choose_vocabulary(file: &str, source: &str, flags: &[String]) -> Result<Vocabulary, String> {
+/// The host `source` is written for: `--turtle` or `--canvas` in `flags` if
+/// given, else what its names say.
+fn choose_host(file: &str, source: &str, flags: &[String]) -> Result<HostKind, String> {
     let has = |flag: &str| flags.iter().any(|a| a == flag);
     match (has("--turtle"), has("--canvas")) {
         (true, true) => Err("--turtle and --canvas conflict: pick one".to_string()),
-        (true, false) => Ok(Vocabulary::Turtle),
-        (false, true) => Ok(Vocabulary::Canvas),
-        (false, false) => {
-            goat_cli::detect::detect(source).map_err(|error| render_errors(file, source, &[error]))
-        }
+        (true, false) => Ok(HostKind::Turtle),
+        (false, true) => Ok(HostKind::Canvas),
+        (false, false) => detect(source)
+            .host()
+            .map(HostKind::from)
+            .map_err(|error| render_errors(file, source, &[error])),
     }
 }
 
@@ -175,11 +177,15 @@ fn choose_vocabulary(file: &str, source: &str, flags: &[String]) -> Result<Vocab
 fn run_canvas(file: &str, source: &str, out: Option<PathBuf>) -> Result<ExitCode, String> {
     const FRAMES: u32 = 60;
     const FRAME_MS: f64 = 16.0;
-    let wasm = goat::compile(source, &Vocabulary::Canvas.interface())
-        .map_err(|errors| render_errors(file, source, &errors))?;
-    let mut canvas = goat_canvas::Canvas::new(&wasm)?;
+    let compiled = goat::compile(
+        source,
+        Target::Wasm(Profile::Desktop),
+        &HostInterface::of(HostKind::Canvas),
+    )
+    .map_err(|errors| render_errors(file, source, &errors))?;
+    let mut canvas = Canvas::new(&compiled.code)?;
     for _ in 0..FRAMES {
-        canvas.send(&goat_canvas::Event::Frame(FRAME_MS))?;
+        canvas.send(&Event::Frame(FRAME_MS))?;
     }
     let picture = canvas.draw()?;
     let leaked = canvas.finish()?;
@@ -188,7 +194,7 @@ fn run_canvas(file: &str, source: &str, out: Option<PathBuf>) -> Result<ExitCode
     }
     println!("ran {FRAMES} frames");
     if let Some(path) = out {
-        fs::write(&path, goat_canvas::to_svg(&picture))
+        fs::write(&path, to_svg(&picture))
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
     Ok(ExitCode::SUCCESS)
@@ -274,14 +280,14 @@ fn build(file: &str, profile: Profile, board: Option<EmbeddedLimits>) -> Result<
         return Err("--board needs --target embedded".to_string());
     }
     let source = read(file)?;
-    let host = goat::HostInterface::turtle();
-    let compiled = match board {
-        Some(limits) => goat::compile_embedded(&source, &host, limits),
-        None => goat::compile_for(profile, &source, &host),
+    let target = match board {
+        Some(limits) => Target::Embedded(limits),
+        None => Target::Wasm(profile),
     };
-    let (wasm, warnings) = compiled.map_err(|errors| render_errors(file, &source, &errors))?;
-    print_warnings(file, &source, &warnings);
-    Ok(wasm)
+    let compiled = goat::compile(&source, target, &HostInterface::of(HostKind::Turtle))
+        .map_err(|errors| render_errors(file, &source, &errors))?;
+    print_warnings(file, &source, &compiled.warnings);
+    Ok(compiled.code)
 }
 
 fn parse_out_flag(args: &[String]) -> Option<PathBuf> {

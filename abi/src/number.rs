@@ -68,6 +68,19 @@ pub fn write_number(out: &mut impl Write, x: f64) -> fmt::Result {
     write!(out, "{}e{sign}{:02}", strip_zeros(mantissa), exp.abs())
 }
 
+/// `x` as a goat program prints it.
+#[cfg(feature = "alloc")]
+pub fn format_number(x: f64) -> alloc::string::String {
+    let mut text = alloc::string::String::new();
+    write_number(&mut text, x).expect("a String takes any text");
+    text
+}
+
+/// `b` as a goat program prints it.
+pub fn format_bool(b: bool) -> &'static str {
+    if b { "true" } else { "false" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,7 +1,11 @@
 //! The limits that keep one unification from running away, and the counters that spend them.
 //!
-//! Like [`crate::table`], this sits outside `verus!` and follows the verified store's style:
+//! Like [`crate::subst::table`], this sits outside `verus!` and follows the verified store's style:
 //! plain structs, `Copy` values, no `Rc`, `RefCell` or `HashMap`.
+
+use crate::types::ty::{ABSENT, Row, Ty, TypeVar};
+use crate::unifier::{IdMap, Unifier};
+use std::sync::Arc;
 
 /// Most type terms (constructors, fields, variables) one expression's type may
 /// hold. Composing generic functions with themselves doubles a type at every
@@ -147,5 +151,143 @@ mod tests {
     fn the_unfolding_budget_is_wider_than_the_type_budget() {
         let (ty, unfolding) = (Budget::for_type(), Budget::for_unfolding());
         assert!(ty.terms < unfolding.terms && ty.levels < unfolding.levels);
+    }
+}
+
+/// Measures a type with its variables followed through the substitution, as
+/// the terms it has and the levels it nests, giving up past a [`Budget`]. A
+/// large type a variable stands for is measured once however often it is
+/// mentioned, since the substitution does not change during the walk, so a
+/// record whose receiver appears at every method costs its size as a graph,
+/// not as the tree it unfolds to.
+pub struct Extent<'a> {
+    inf: &'a Unifier,
+    budget: &'a Budget,
+    pub(crate) sizes: Sizes,
+}
+
+/// What an [`Extent`] has measured: the large types variables and `Rec` bodies
+/// stand for. It is valid only while the substitution does not change.
+#[derive(Default)]
+pub struct Sizes {
+    vars: IdMap<TypeVar, Size>,
+    row_vars: IdMap<TypeVar, Size>,
+    bodies: IdMap<*const Ty, Size>,
+}
+
+/// A measured type: its terms and the levels below its head.
+#[derive(Clone, Copy)]
+pub struct Size {
+    terms: usize,
+    height: usize,
+}
+
+/// Types smaller than this are measured again at each mention: remembering
+/// one costs more than walking it.
+pub const WORTH_REMEMBERING: usize = 24;
+
+impl Size {
+    const LEAF: Size = Size {
+        terms: 1,
+        height: 0,
+    };
+
+    /// This type with `child` below it.
+    fn over(&mut self, child: Size) {
+        self.terms += child.terms;
+        self.height = self.height.max(child.height + 1);
+    }
+}
+
+impl<'a> Extent<'a> {
+    pub(crate) fn new(inf: &'a Unifier, budget: &'a Budget, sizes: Sizes) -> Self {
+        Extent { inf, budget, sizes }
+    }
+
+    pub(crate) fn within(&self, size: Size, depth: usize) -> Option<Size> {
+        (size.terms <= self.budget.terms && depth + size.height <= self.budget.levels)
+            .then_some(size)
+    }
+
+    pub(crate) fn ty(&mut self, ty: &Ty, depth: usize) -> Option<Size> {
+        (depth <= self.budget.levels).then_some(())?;
+        let mut size = Size::LEAF;
+        match ty {
+            Ty::Var(v) => {
+                if let Some(bound) = self.inf.subst.get(v) {
+                    let below = match self.sizes.vars.get(v) {
+                        Some(&known) => known,
+                        None => {
+                            let below = self.ty(bound, depth + 1)?;
+                            if below.terms >= WORTH_REMEMBERING {
+                                self.sizes.vars.insert(*v, below);
+                            }
+                            below
+                        }
+                    };
+                    size.over(below);
+                }
+            }
+            Ty::Func(args, ret) => {
+                for part in args.iter().chain(std::iter::once(&**ret)) {
+                    size.over(self.ty(part, depth + 1)?);
+                }
+            }
+            Ty::Record(row) | Ty::Variant(row) => size.over(self.row(row, depth + 1)?),
+            Ty::Rec(_, body) => {
+                let key = Arc::as_ptr(body);
+                let below = match self.sizes.bodies.get(&key) {
+                    Some(&known) => known,
+                    None => {
+                        let below = self.ty(body, depth + 1)?;
+                        if below.terms >= WORTH_REMEMBERING {
+                            self.sizes.bodies.insert(key, below);
+                        }
+                        below
+                    }
+                };
+                size.over(below);
+            }
+            Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => {}
+        }
+        self.within(size, depth)
+    }
+
+    pub(crate) fn row(&mut self, row: &Row, depth: usize) -> Option<Size> {
+        (depth <= self.budget.levels).then_some(())?;
+        let mut size = Size::LEAF;
+        match row {
+            Row::Var(v) => {
+                if let Some(bound) = self.inf.row_subst.get(v) {
+                    let below = match self.sizes.row_vars.get(v) {
+                        Some(&known) => known,
+                        None => {
+                            let below = self.row(bound, depth + 1)?;
+                            if below.terms >= WORTH_REMEMBERING {
+                                self.sizes.row_vars.insert(*v, below);
+                            }
+                            below
+                        }
+                    };
+                    size.over(below);
+                }
+            }
+            Row::Extend { field, rest, .. } => {
+                size.over(self.ty(field, depth + 1)?);
+                size.over(self.row(rest, depth + 1)?);
+            }
+            Row::Maybe {
+                pres, field, rest, ..
+            } => {
+                // An absent entry is no part of the type, and the loop cut leaves its
+                // field pointing back at the row it was cut from.
+                if self.inf.resolve(&Ty::Var(*pres)) != ABSENT {
+                    size.over(self.ty(field, depth + 1)?);
+                }
+                size.over(self.row(rest, depth + 1)?);
+            }
+            Row::Empty => {}
+        }
+        self.within(size, depth)
     }
 }

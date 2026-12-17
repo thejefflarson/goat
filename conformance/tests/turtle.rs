@@ -18,7 +18,13 @@ fn draw(runtime: Runtime, src: &str) -> TurtleHost {
     let mut oracle = TurtleHost::default();
     let (printed, live) = interpret_hosted(goat_checker::PRELUDE, src, &mut oracle);
     assert_eq!(live, 0, "interpreter leaked allocations for: {src}");
-    let wasm = goat::compile_turtle(src).expect("program compiles");
+    let wasm = goat::compile(
+        src,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("program compiles");
     let (run, compiled) =
         conformance::execute_with_host(runtime, &wasm, TurtleHost::default()).expect("wasm runs");
     assert_eq!(run.live_allocs, 0, "wasm leaked allocations for: {src}");
@@ -106,7 +112,13 @@ fn printing_works_alongside_the_turtle() {
 }
 
 fn a_bad_color_stops_the_program(runtime: Runtime) {
-    let wasm = goat::compile_turtle("color(\"not a color\")").expect("compiles");
+    let wasm = goat::compile(
+        "color(\"not a color\")",
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let err = conformance::execute_with_host(runtime, &wasm, TurtleHost::default()).err();
     assert!(err.expect("traps").contains("color wants a name"));
 }

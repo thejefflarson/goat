@@ -71,8 +71,13 @@ fn trap_on(profile: Profile, src: &str) -> String {
     let Err(InterpError::Trap(message)) = interp::run(&program) else {
         panic!("the interpreter should trap on {profile:?}: {src}");
     };
-    let (wasm, _) =
-        goat::compile_for(profile, src, &goat::HostInterface::turtle()).expect("compiles");
+    let (wasm, _) = goat::compile(
+        src,
+        goat::Target::Wasm(profile),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| (c.code, c.warnings))
+    .expect("compiles");
     let error = goat_cli::run(&wasm).err().expect("wasm should trap");
     assert_eq!(error, format!("trap: {message}"), "{src}");
     message
@@ -148,11 +153,12 @@ fn every_example_prints_the_same_on_both_profiles(runtime: Runtime) {
 #[test]
 fn the_turtle_draws_the_same_spiral_on_both_profiles() {
     let commands = |profile| {
-        let (wasm, _) = goat::compile_for(
-            profile,
+        let (wasm, _) = goat::compile(
             &example("spiral.goat"),
-            &goat::HostInterface::turtle(),
+            goat::Target::Wasm(profile),
+            &goat::HostInterface::of(goat::HostKind::Turtle),
         )
+        .map(|c| (c.code, c.warnings))
         .unwrap();
         let (_, host) =
             goat_cli::run_with_host(&wasm, goat_cli::turtle::TurtleHost::default()).expect("runs");
@@ -166,11 +172,12 @@ fn the_turtle_draws_the_same_spiral_on_both_profiles() {
 #[test]
 fn the_turtle_draws_the_same_circle_to_f32_precision() {
     let commands = |profile| {
-        let (wasm, _) = goat::compile_for(
-            profile,
+        let (wasm, _) = goat::compile(
             &example("circle.goat"),
-            &goat::HostInterface::turtle(),
+            goat::Target::Wasm(profile),
+            &goat::HostInterface::of(goat::HostKind::Turtle),
         )
+        .map(|c| (c.code, c.warnings))
         .unwrap();
         let (_, host) =
             goat_cli::run_with_host(&wasm, goat_cli::turtle::TurtleHost::default()).expect("runs");
@@ -444,7 +451,13 @@ fn host_functions_cross_the_boundary_at_f64_and_i64() {
             format!("{decls}print(double(21.5)); print(bump(count()) * 2); print(count() / 2)");
         let mut oracle = TestHost::default();
         let (expected, _) = interpret_hosted_on(profile, &src, &mut oracle);
-        let (wasm, _) = goat::compile_for(profile, &src, &goat::HostInterface::turtle()).unwrap();
+        let (wasm, _) = goat::compile(
+            &src,
+            goat::Target::Wasm(profile),
+            &goat::HostInterface::of(goat::HostKind::Turtle),
+        )
+        .map(|c| (c.code, c.warnings))
+        .unwrap();
         let (run, compiled) = goat_cli::run_with_host(&wasm, TestHost::default()).unwrap();
         assert_eq!(run.printed, expected, "{profile:?}");
         assert_eq!(expected, ["43", "16", "3.5"], "{profile:?}");
@@ -467,7 +480,13 @@ fn a_host_number_is_rounded_to_f32_on_the_way_in() {
     let (expected, _) = interpret_hosted_on(Embedded, src, &mut oracle);
     assert_eq!(expected, ["0.200000002980232"]);
     assert_eq!(oracle.log, ["double(0.100000001490116)"]);
-    let (wasm, _) = goat::compile_for(Embedded, src, &goat::HostInterface::turtle()).unwrap();
+    let (wasm, _) = goat::compile(
+        src,
+        goat::Target::Wasm(Embedded),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| (c.code, c.warnings))
+    .unwrap();
     let (run, compiled) = goat_cli::run_with_host(&wasm, TestHost::default()).unwrap();
     assert_eq!(run.printed, expected);
     assert_eq!(compiled.log, oracle.log);
@@ -476,8 +495,22 @@ fn a_host_number_is_rounded_to_f32_on_the_way_in() {
 #[test]
 fn an_interactive_program_is_not_yet_supported_on_embedded() {
     let source = example("interactive.goat");
-    assert!(goat::compile_for(Desktop, &source, &goat::HostInterface::turtle()).is_ok());
-    let errors = goat::compile_for(Embedded, &source, &goat::HostInterface::turtle()).unwrap_err();
+    assert!(
+        goat::compile(
+            &source,
+            goat::Target::Wasm(Desktop),
+            &goat::HostInterface::of(goat::HostKind::Turtle)
+        )
+        .map(|c| (c.code, c.warnings))
+        .is_ok()
+    );
+    let errors = goat::compile(
+        &source,
+        goat::Target::Wasm(Embedded),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| (c.code, c.warnings))
+    .unwrap_err();
     assert!(errors[0].message.contains("embedded profile"), "{errors:?}");
 }
 

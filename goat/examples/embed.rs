@@ -28,7 +28,13 @@ fn first_message(errors: Vec<GoatError>) -> String {
 fn main() -> Result<(), String> {
     let interface = HostInterface::with_stdlib("log = foreign \"log\" \"line\" (String) -> Unit");
     let script = "log(\"hello from goat\"); print(6 * 7)";
-    let wasm = goat::compile(script, &interface).map_err(first_message)?;
+    let wasm = goat::compile(
+        script,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &interface,
+    )
+    .map(|c| c.code)
+    .map_err(first_message)?;
 
     let finished = run_to_end(&wasm, Logger(Vec::new()))?;
     println!("printed: {:?}", finished.printed);

@@ -44,8 +44,13 @@ fn assert_traps(src: &str, message: &str) {
             Err(InterpError::Trap(message.into())),
             "interpreter on {profile:?}: {src}"
         );
-        let (wasm, _) =
-            goat::compile_for(profile, src, &goat::HostInterface::turtle()).expect("compiles");
+        let (wasm, _) = goat::compile(
+            src,
+            goat::Target::Wasm(profile),
+            &goat::HostInterface::of(goat::HostKind::Turtle),
+        )
+        .map(|c| (c.code, c.warnings))
+        .expect("compiles");
         let error = goat_cli::run(&wasm).err().expect("wasm should trap");
         assert_eq!(
             error,

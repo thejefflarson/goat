@@ -60,8 +60,13 @@ impl Output for Channel {
 /// and the tables stay loaded for the rest of the process, since a stopped
 /// worker never returns from them.
 fn program_of(source: &str) -> GoatProgram {
-    let ll = goat::compile_ll(Profile::Desktop, source, &goat_canvas::interface())
-        .unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+    let ll = goat::compile(
+        source,
+        goat::Target::Llvm(Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Canvas),
+    )
+    .map(goat::Compiled::into_text)
+    .unwrap_or_else(|e| panic!("{source}\n{e:?}"));
     let library: &'static Library = Box::leak(Box::new(Library::build(&ll).unwrap()));
     let events: Vec<GoatEvent> = subscriptions(library)
         .into_iter()

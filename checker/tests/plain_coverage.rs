@@ -10,7 +10,7 @@ const ROOTS: [&str; 5] = [
     "examples",
     "prelude",
     "editor",
-    "canvas/src",
+    "goat/src/host",
     "checker/tests/equivalence",
 ];
 

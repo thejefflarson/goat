@@ -22,6 +22,45 @@ pub fn decode(table: &[u8]) -> impl Iterator<Item = (usize, usize)> + '_ {
         .map(move |pair| (word(&pair[..4]), word(&pair[4..])))
 }
 
+/// The ranges in the `goat.sites` custom section of the module `wasm`.
+#[cfg(feature = "alloc")]
+pub fn in_module(wasm: &[u8]) -> alloc::vec::Vec<(usize, usize)> {
+    fn leb(bytes: &mut &[u8]) -> Option<usize> {
+        let (mut value, mut shift) = (0usize, 0);
+        loop {
+            let (&byte, rest) = bytes.split_first()?;
+            *bytes = rest;
+            value |= usize::from(byte & 0x7f).checked_shl(shift)?;
+            if byte & 0x80 == 0 {
+                return Some(value);
+            }
+            shift += 7;
+        }
+    }
+    let mut rest = wasm.get(8..).unwrap_or_default();
+    while let Some((&id, tail)) = rest.split_first() {
+        rest = tail;
+        let Some(size) = leb(&mut rest) else { break };
+        let Some((mut section, tail)) = rest.split_at_checked(size) else {
+            break;
+        };
+        rest = tail;
+        if id != 0 {
+            continue;
+        }
+        let Some(name_len) = leb(&mut section) else {
+            continue;
+        };
+        let Some((name, table)) = section.split_at_checked(name_len) else {
+            continue;
+        };
+        if name == SECTION.as_bytes() {
+            return decode(table).collect();
+        }
+    }
+    alloc::vec::Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
