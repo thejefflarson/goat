@@ -13,8 +13,7 @@ use goat_parser::lexer::{self, TokenKind};
 use std::fs;
 
 #[allow(dead_code)]
-#[path = "../../parser/tests/corpus/mod.rs"]
-mod corpus;
+use goat_testkit::corpus;
 
 fn tokens(source: &str) -> Vec<(TokenKind, String)> {
     lexer::lex(source)

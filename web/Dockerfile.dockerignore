@@ -6,6 +6,7 @@
 !unify
 !cert
 !testkit
+!conformance
 !mir
 !wasm
 !llvm

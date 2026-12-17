@@ -26,6 +26,9 @@ name = "embed_live"
 required-features = ["native"]
 test = true
 
+[dev-dependencies]
+goat_testkit = { path = "../testkit" }
+
 [[test]]
 name = "canvas"
 required-features = ["native"]

@@ -18,6 +18,7 @@ tempfile = "3.27.0"
 [dev-dependencies]
 goat = { path = "../goat", features = ["native"] }
 goat_checker = { path = "../checker" }
+goat_testkit = { path = "../testkit" }
 wasmtime = "51.0.0"
 
 [lints]

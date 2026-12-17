@@ -1,8 +1,5 @@
-#[path = "../../mir/tests/common/mod.rs"]
-mod common;
-
-use common::*;
 use goat_mir::*;
+use goat_testkit::mir_build::*;
 use goat_wasm::{EmitError, EmitOptions, emit, emit_with_options};
 
 fn emit_valid(p: &Program) -> Vec<u8> {

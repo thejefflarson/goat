@@ -2,15 +2,13 @@
 //! checked against the reference interpreter's allocation counts and against
 //! wasm.
 
-#[path = "../../mir/tests/common/mod.rs"]
-mod common;
 mod support;
 
-use common::*;
 use goat::{EmbeddedLimits, HostInterface, NoHost, Profile, STACK_OVERFLOW};
 use goat_llvm::{Abi, EmitOptions, emit, emit_with_options};
 use goat_mir::*;
 use goat_native::{Library, Run, build, clang_available};
+use goat_testkit::mir_build::*;
 use support::interpreted;
 
 macro_rules! need_clang {

@@ -135,7 +135,7 @@ jobs:
         if: env.RUST == 'true'
         env:
           GOAT_RUNTIME: pulley
-        run: cargo nextest run --profile ci --test-threads 2 -p goat -p goat_cli
+        run: cargo nextest run --profile ci --test-threads 2 -p goat -p goat_cli -p goat_conformance
 
       - name: sccache stats
         if: always() && env.RUST == 'true'

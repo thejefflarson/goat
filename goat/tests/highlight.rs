@@ -12,8 +12,7 @@ use std::fs;
 use std::time::Duration;
 
 #[allow(dead_code)]
-#[path = "../../parser/tests/corpus/mod.rs"]
-mod corpus;
+use goat_testkit::corpus;
 
 const HIGHLIGHTER: &str = include_str!("../../editor/highlight.goat");
 

@@ -1,10 +1,14 @@
-//! The checker test helpers every test crate shares. Each takes the prelude a
-//! test runs under and the program's source, and panics, naming the source,
-//! when the program does not check the way the helper expects.
+//! The helpers every test crate shares. The checker helpers take the prelude a test runs under and
+//! the program's source, and panic, naming the source, when the program does not check the way the
+//! helper expects. The rest build MIR by hand, record host calls, and read the repo's corpus.
 
 mod check;
+pub mod corpus;
 mod diagnostics;
+pub mod host;
 mod lower;
+pub mod mir_build;
+pub mod mir_infer;
 
 pub use check::{
     accepted, checks, exact_type_of, exact_type_or_error, shown_type_of, type_of, type_or_error,

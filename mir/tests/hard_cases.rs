@@ -1,7 +1,5 @@
-mod common;
-
-use common::*;
 use goat_mir::*;
+use goat_testkit::mir_build::*;
 use std::collections::BTreeMap;
 
 const LIST: LayoutId = LayoutId(2);
