@@ -525,7 +525,7 @@ impl Mono<'_> {
                 let record = cx.fresh(self.lower_ty(&payload_ty));
                 let value = self.expr(cx, payload, false);
                 let slots = (0..positional.len())
-                    .map(|n| Expr::Field(record, field_index(&row, &n.to_string())))
+                    .map(|n| Expr::Field(record, field_index(&row, &payload::label(n))))
                     .collect();
                 Expr::Let(
                     record,
@@ -608,7 +608,7 @@ impl Mono<'_> {
                     unreachable!("a multi-argument payload is a record");
                 };
                 for (label, param) in fields {
-                    let slot = label.parse().expect("pattern labels are positional");
+                    let slot = payload::index_of(label).expect("pattern labels are positional");
                     let field_ty = ground_fields(&row)
                         .find(|(l, _)| *l == label)
                         .map(|(_, ty)| ty.clone())
@@ -627,7 +627,7 @@ impl Mono<'_> {
                         let layout = self.record_layout(payload_ty);
                         let slots = ground_fields(row)
                             .map(|(label, _)| {
-                                let slot = label.parse().expect("labels are positional");
+                                let slot = payload::index_of(label).expect("labels are positional");
                                 Expr::Payload(cell, tag, slot)
                             })
                             .collect();

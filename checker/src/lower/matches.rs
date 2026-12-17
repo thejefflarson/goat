@@ -294,13 +294,7 @@ impl Lower {
             }
             _ => {
                 self.check_no_payload(&tag, span);
-                PatternPayload::Fields(
-                    binders
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, b)| (i.to_string(), b))
-                        .collect(),
-                )
+                PatternPayload::Fields(payload::positional(binders))
             }
         };
         let group = self.tags.get(&tag).cloned().flatten();

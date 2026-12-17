@@ -1,5 +1,6 @@
 use super::*;
 use crate::invariant::required;
+use crate::lower::payload;
 
 impl Inferer {
     /// A tag of a declared group builds the group's whole closed type, so a
@@ -48,7 +49,7 @@ impl Inferer {
     ) {
         let pairs: Option<Vec<(&Ty, &Ty)>> = (0..spans.len())
             .map(|i| {
-                let label = i.to_string();
+                let label = payload::label(i);
                 Some((field_of(given, &label)?, field_of(wanted, &label)?))
             })
             .collect();
@@ -71,7 +72,7 @@ impl Inferer {
             let slot_pairs: Vec<(Ty, Ty)> = slots
                 .iter()
                 .filter_map(|j| {
-                    let earlier = field_of(given, &j.to_string())?.clone();
+                    let earlier = field_of(given, &payload::label(*j))?.clone();
                     Some((earlier, self.field_of_tag(have, tag, *j)?))
                 })
                 .collect();
@@ -106,7 +107,7 @@ impl Inferer {
         let Ty::Record(payload) = self.u.resolve(field_of(&row, tag)?) else {
             return None;
         };
-        field_of(&payload, &index.to_string()).cloned()
+        field_of(&payload, &payload::label(index)).cloned()
     }
 
     /// The message for two scalar types, `None` when either is anything more

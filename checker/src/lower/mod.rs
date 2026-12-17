@@ -27,6 +27,7 @@ mod interactive;
 mod lists;
 mod loops;
 mod matches;
+pub mod payload;
 mod prune;
 mod suggest;
 mod tags;

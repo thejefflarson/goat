@@ -39,12 +39,7 @@ impl Lower {
             let payload = match payload.len() {
                 0 => Ty::Unit,
                 1 => required(payload.into_iter().next(), "one payload"),
-                _ => Ty::Record(Row::of(
-                    payload
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, field)| (i.to_string(), field)),
-                )),
+                _ => Ty::Record(Row::of(payload::positional(payload))),
             };
             let name = name.text().to_string();
             if self.host_tags.contains(&name) {
@@ -189,16 +184,13 @@ impl Lower {
         let Some((_, payload)) = group.tags.iter().find(|(name, _)| name == tag) else {
             return;
         };
-        let message = match payload {
-            Ty::Unit => return,
-            Ty::Record(row)
-                if row.fields().count() > 1 && crate::ty::field_of(row, "0").is_some() =>
-            {
-                let n = row.fields().count();
+        let message = match payload::payload_slots(payload).len() {
+            0 => return,
+            1 => format!("`{tag}` takes a value: write `{tag}(…)`"),
+            n => {
                 let dots = vec!["…"; n].join(", ");
                 format!("`{tag}` takes {n} values: write `{tag}({dots})`")
             }
-            _ => format!("`{tag}` takes a value: write `{tag}(…)`"),
         };
         self.errors.push(GoatError::new(span, message));
     }
@@ -210,11 +202,7 @@ impl Lower {
             0 => None,
             1 => args.pop(),
             _ => {
-                let fields = args
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, arg)| (i.to_string(), arg))
-                    .collect();
+                let fields = payload::positional(args);
                 Some(self.node(span, ExprKind::Record { fields }))
             }
         };

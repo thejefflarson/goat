@@ -1,5 +1,6 @@
 use super::*;
 use crate::invariant::required;
+use crate::lower::payload;
 
 /// Record `span` as where the item in field `index` of a payload was written.
 pub(super) fn mark_element(payload: &mut Ty, index: usize, span: Span) {
@@ -11,7 +12,7 @@ pub(super) fn mark_element(payload: &mut Ty, index: usize, span: Span) {
         label, at, rest, ..
     } = row
     {
-        if *label == index.to_string() {
+        if *label == payload::label(index) {
             *at = ty::Origin(Some(span));
             return;
         }
@@ -30,7 +31,7 @@ pub(super) fn swap_element(payload: &mut Ty, index: usize, element: Ty) -> Optio
         label, field, rest, ..
     } = row
     {
-        if *label == index.to_string() {
+        if *label == payload::label(index) {
             return Some(std::mem::replace(Arc::make_mut(field), element));
         }
         row = Arc::make_mut(rest);

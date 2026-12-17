@@ -422,20 +422,14 @@ pub(super) fn field_index(row: &Row, label: &str) -> usize {
         .expect("checked record has the field")
 }
 
-/// The fields of a payload record labelled exactly `0`, `1`, ... (what a
-/// multi-argument tag builds, which no source record can spell), in argument
-/// order.
+/// The fields of a multi-argument tag's payload record, in argument order.
 pub(super) fn positional_fields(payload: &Ty) -> Option<Vec<Ty>> {
     // A payload record that mentions its own variant is itself a `μ`.
     let Ty::Record(row) = payload.unfold_head() else {
         return None;
     };
-    let mut fields = ground_fields(&row)
-        .map(|(label, ty)| Some((label.parse::<usize>().ok()?, ty.clone())))
-        .collect::<Option<Vec<_>>>()?;
-    fields.sort_by_key(|(n, _)| *n);
-    let dense = fields.iter().enumerate().all(|(i, (n, _))| i == *n);
-    (dense && !fields.is_empty()).then(|| fields.into_iter().map(|(_, ty)| ty).collect())
+    let fields = payload::positional_fields(&row)?;
+    Some(fields.into_iter().cloned().collect())
 }
 
 /// The slots a tag's payload occupies: none for `Unit`, one per argument for a
@@ -444,5 +438,28 @@ pub(super) fn payload_fields(payload: &Ty) -> Vec<Ty> {
     match payload {
         Ty::Unit => Vec::new(),
         other => positional_fields(other).unwrap_or_else(|| vec![other.clone()]),
+    }
+}
+
+#[cfg(test)]
+mod payload_tests {
+    use super::*;
+    use crate::canon::row_from;
+
+    fn record(labels: &[&str]) -> Ty {
+        Ty::Record(row_from(
+            labels.iter().map(|l| (l.to_string(), Ty::Int)).collect(),
+        ))
+    }
+
+    #[test]
+    fn a_payload_record_is_flat_slots_from_two_fields_up() {
+        assert_eq!(payload_fields(&Ty::Unit), Vec::<Ty>::new());
+        assert_eq!(payload_fields(&record(&["0"])), vec![record(&["0"])]);
+        assert_eq!(payload_fields(&record(&["1", "0"])), vec![Ty::Int; 2]);
+        assert_eq!(
+            payload_fields(&record(&["a", "b"])),
+            vec![record(&["a", "b"])]
+        );
     }
 }

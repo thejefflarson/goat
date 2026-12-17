@@ -1,4 +1,5 @@
 use super::*;
+use crate::lower::payload;
 
 impl Inferer {
     #[cold]
@@ -165,7 +166,7 @@ impl Inferer {
                             && fields
                                 .iter()
                                 .enumerate()
-                                .all(|(i, (label, _))| *label == i.to_string()) =>
+                                .all(|(i, (label, _))| *label == payload::label(i)) =>
                         {
                             Some((
                                 fields.iter().map(|(_, e)| e.span).collect::<Vec<Span>>(),
