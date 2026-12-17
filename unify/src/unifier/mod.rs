@@ -6,7 +6,7 @@
 use crate::budget::{Assumed, Budget, Extent, Knots, Sizes};
 use crate::env::track;
 use crate::span::Span;
-use crate::stats;
+use crate::stats::Stats;
 pub use crate::subst::store::Marks;
 use crate::subst::store::Store;
 use crate::subst::table::{Table, Trail};
@@ -373,6 +373,7 @@ pub enum Forced {
 #[derive(Default)]
 pub struct Unifier {
     pub store: Store,
+    pub stats: Stats,
     resolved: RefCell<Resolved>,
     /// The `Rec` binders [`Unifier::resolve`] is inside, whose variables the
     /// substitution must not touch.
@@ -490,8 +491,9 @@ impl Unifier {
     /// Unify `a` with `b`, raising each failure at `span`. The caller writes
     /// the failures it finds in [`Unifier::raised`].
     pub fn unify(&mut self, a: &Ty, b: &Ty, span: Span) {
-        if stats::classing_calls() {
-            stats::call_classed(self.call_class(a, b));
+        if self.stats.classing() {
+            let class = self.call_class(a, b);
+            self.stats.call_classed(class);
         }
         self.unify_ty(a, b, span);
         self.assumed.clear();

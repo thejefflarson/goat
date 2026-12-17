@@ -164,7 +164,7 @@ impl Inferer {
                     format!(
                         "`{}` can't order {}s, only compare them with `==` and `!=`",
                         op.symbol(),
-                        self.u.resolve(&ty)
+                        self.text(&self.u.resolve(&ty))
                     ),
                 ));
             }

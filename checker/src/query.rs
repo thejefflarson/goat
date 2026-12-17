@@ -22,6 +22,7 @@ use goat_parser::interp::parse_recovering;
 use goat_parser::lexer;
 use goat_parser::query::Role;
 use goat_parser::rule::Rule;
+use goat_unify::stats::Stats;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -105,8 +106,13 @@ impl Analysis {
         let program = lowered.ok().map(|lowered| {
             let mut dots = DotCalls::new(lowered.dot_calls, lowered.takes, healed.source.clone());
             dots.groups = lowered.groups;
-            let (typed, _) =
-                infer_partial(&lowered.root, lowered.interactive.as_ref(), vocab, dots);
+            let (typed, _) = infer_partial(
+                &lowered.root,
+                lowered.interactive.as_ref(),
+                vocab,
+                dots,
+                &mut Stats::default(),
+            );
             Program {
                 root: lowered.root,
                 typed,

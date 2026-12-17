@@ -23,6 +23,7 @@ pub use infer::Typed;
 pub use ty::Ty;
 pub use vocab::Vocab;
 
+use goat_unify::stats::Stats;
 use hir::Symbol;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -85,7 +86,17 @@ pub fn check_with_vocab(
     vocab: &Vocab,
     source: &str,
 ) -> Result<Checked, Vec<GoatError>> {
-    let checked = check_pruning(prelude, vocab, source, true)?;
+    check_with_stats(prelude, vocab, source, &mut Stats::default())
+}
+
+/// [`check_with_vocab`] that adds what the unifier counted to `stats`, accepted or not.
+pub fn check_with_stats(
+    prelude: &str,
+    vocab: &Vocab,
+    source: &str,
+    stats: &mut Stats,
+) -> Result<Checked, Vec<GoatError>> {
+    let checked = check_pruning(prelude, vocab, source, true, stats)?;
     export::shadow(&checked);
     Ok(checked)
 }
@@ -99,15 +110,16 @@ fn check_pruning(
     vocab: &Vocab,
     source: &str,
     prune: bool,
+    stats: &mut Stats,
 ) -> Result<Checked, Vec<GoatError>> {
-    let checked = check_keeping(prelude, vocab, source, prune, &[])?;
+    let checked = check_keeping(prelude, vocab, source, prune, &[], stats)?;
     let shown = checked.interactive.is_none()
         && matches!(
             checked.typed.root_ty,
             Ty::Record(_) | Ty::Variant(_) | Ty::Func(..) | Ty::Rec(..)
         );
     if prune && shown {
-        return check_keeping(prelude, vocab, source, prune, &["print"]);
+        return check_keeping(prelude, vocab, source, prune, &["print"], stats);
     }
     Ok(checked)
 }
@@ -118,6 +130,7 @@ fn check_keeping(
     source: &str,
     prune: bool,
     keep: &[&str],
+    stats: &mut Stats,
 ) -> Result<Checked, Vec<GoatError>> {
     vocab.validate().map_err(|message| {
         vec![GoatError::new(
@@ -150,7 +163,7 @@ fn check_keeping(
     let mut dots = infer::DotCalls::new(lowered.dot_calls, lowered.takes, source.to_string());
     dots.pruned_matches = matched;
     dots.groups = lowered.groups;
-    let mut typed = infer::infer_program(&root, lowered.interactive.as_ref(), vocab, dots)?;
+    let mut typed = infer::infer_program(&root, lowered.interactive.as_ref(), vocab, dots, stats)?;
     typed.warnings.splice(0..0, lowered.warnings);
     let generalized = typed
         .schemes
@@ -185,11 +198,23 @@ mod pruning {
     use std::time::Instant;
 
     fn full(source: &str) -> Result<Checked, Vec<GoatError>> {
-        check_pruning(PRELUDE, &Vocab::turtle(), source, false)
+        check_pruning(
+            PRELUDE,
+            &Vocab::turtle(),
+            source,
+            false,
+            &mut Stats::default(),
+        )
     }
 
     fn pruned(source: &str) -> Result<Checked, Vec<GoatError>> {
-        check_pruning(PRELUDE, &Vocab::turtle(), source, true)
+        check_pruning(
+            PRELUDE,
+            &Vocab::turtle(),
+            source,
+            true,
+            &mut Stats::default(),
+        )
     }
 
     fn bound_names(checked: &Checked) -> Vec<String> {
@@ -336,7 +361,14 @@ mod pruning {
             (0..5)
                 .map(|_| {
                     let start = Instant::now();
-                    check_pruning(PRELUDE, &Vocab::turtle(), "\"hello\"", prune).unwrap();
+                    check_pruning(
+                        PRELUDE,
+                        &Vocab::turtle(),
+                        "\"hello\"",
+                        prune,
+                        &mut Stats::default(),
+                    )
+                    .unwrap();
                     start.elapsed()
                 })
                 .min()

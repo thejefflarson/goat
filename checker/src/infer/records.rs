@@ -113,10 +113,7 @@ impl Inferer {
     /// The message for two scalar types, `None` when either is anything more
     /// involved.
     pub(super) fn clash_message(&self, prefix: &str, earlier: &Ty, later: &Ty) -> Option<String> {
-        let (earlier, later) = (
-            self.u.shown(earlier).to_string(),
-            self.u.shown(later).to_string(),
-        );
+        let (earlier, later) = (self.shown_ty(earlier), self.shown_ty(later));
         let simple = |name: &str| name.chars().all(char::is_alphabetic);
         if earlier == later || !simple(&earlier) || !simple(&later) {
             return None;
@@ -321,6 +318,7 @@ impl Inferer {
                 tail
             }
             other => {
+                let other = self.text(&other);
                 self.errors.push(GoatError::new(
                     base.span,
                     format!("`...` copies a record, but this is `{other}`"),
@@ -512,6 +510,7 @@ impl Inferer {
         };
         if self.errors.len() > before && known(&shown_old) && known(&shown_new) {
             self.errors.truncate(before);
+            let (shown_old, shown_new) = (self.text(&shown_old), self.text(&shown_new));
             let (in_record, spread_of) = match copied {
                 Copied::Named(name) => (format!("`{name}`"), name.as_str()),
                 Copied::Anonymous | Copied::Instance => {

@@ -2,7 +2,6 @@
 
 use super::ops::field_of;
 use super::ty::{Group, Row, Ty, TypeVar};
-use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
@@ -16,6 +15,50 @@ struct Shown<'a> {
     /// whose payload is one of them prints as the bare tag: nothing else in
     /// the type constrains it, as for the tags of a group never given one.
     lone: &'a BTreeSet<TypeVar>,
+    names: &'a Names,
+}
+
+/// How a type names its variables and its declared groups: the state a printed
+/// type depends on besides the type itself.
+#[derive(Clone, Default)]
+pub struct Names {
+    /// Write a type variable as a marker that [`name_variables`] later turns
+    /// into a letter, and an open row's tail as `…`, so a diagnostic never
+    /// shows a raw `t36`.
+    message: bool,
+    /// A closed variant that is a declared group's type prints as the group's
+    /// name and its inferred parameters, `List(Number)`, in place of its tags
+    /// and its `μ` binder.
+    groups: Vec<Arc<Group>>,
+}
+
+impl Names {
+    pub fn for_messages(groups: &[Arc<Group>]) -> Names {
+        Names {
+            message: true,
+            groups: groups.to_vec(),
+        }
+    }
+}
+
+/// `ty` as a reader sees it under `names`; both numeric types read `Number`.
+pub fn show(ty: &Ty, names: &Names) -> String {
+    render(ty, false, names)
+}
+
+/// [`show`] with `Int` and `Float` kept apart.
+pub fn show_exact(ty: &Ty, names: &Names) -> String {
+    render(ty, true, names)
+}
+
+fn render(ty: &Ty, exact: bool, names: &Names) -> String {
+    Shown {
+        ty,
+        exact,
+        lone: &lone_vars(ty),
+        names,
+    }
+    .to_string()
 }
 
 /// The variables that occur exactly once in `ty`.
@@ -53,23 +96,13 @@ struct ExactTy<'a>(&'a Ty);
 
 impl fmt::Display for ExactTy<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Shown {
-            ty: self.0,
-            exact: true,
-            lone: &lone_vars(self.0),
-        }
-        .fmt(f)
+        f.write_str(&show_exact(self.0, &Names::default()))
     }
 }
 
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Shown {
-            ty: self,
-            exact: false,
-            lone: &lone_vars(self),
-        }
-        .fmt(f)
+        f.write_str(&show(self, &Names::default()))
     }
 }
 
@@ -86,8 +119,9 @@ impl fmt::Display for Shown<'_> {
             ty,
             exact: self.exact,
             lone: self.lone,
+            names: self.names,
         };
-        if let Some((group, args)) = named_group(self.ty) {
+        if let Some((group, args)) = named_group(self.ty, self.names) {
             write!(f, "{}", group.name)?;
             for (i, arg) in args.iter().enumerate() {
                 write!(f, "{}{}", if i == 0 { "(" } else { ", " }, show(arg))?;
@@ -95,7 +129,7 @@ impl fmt::Display for Shown<'_> {
             return write!(f, "{}", if args.is_empty() { "" } else { ")" });
         }
         match self.ty {
-            Ty::Var(v) => write!(f, "{}", name_of(*v)),
+            Ty::Var(v) => write!(f, "{}", name_of(*v, self.names)),
             Ty::Int if self.exact => write!(f, "Int"),
             Ty::Float if self.exact => write!(f, "Float"),
             Ty::Int | Ty::Float => write!(f, "Number"),
@@ -141,7 +175,7 @@ impl fmt::Display for Shown<'_> {
                     _ => write!(f, "(…) -> …"),
                 }
             }
-            Ty::Rec(binder, body) => write!(f, "μ{}. {}", name_of(*binder), show(body)),
+            Ty::Rec(binder, body) => write!(f, "μ{}. {}", name_of(*binder, self.names), show(body)),
         }
     }
 }
@@ -203,17 +237,18 @@ impl Row {
             ty,
             exact,
             lone: shown.lone,
+            names: shown.names,
         };
         match self {
             Row::Empty => Ok(()),
-            Row::Var(_) if MESSAGE_NAMES.get() => {
+            Row::Var(_) if shown.names.message => {
                 write!(f, "{}…", if first { "" } else { ", " })
             }
             Row::Var(v) => {
                 if first {
-                    write!(f, "{}", name_of(*v))
+                    write!(f, "{}", name_of(*v, shown.names))
                 } else {
-                    write!(f, " | {}", name_of(*v))
+                    write!(f, " | {}", name_of(*v, shown.names))
                 }
             }
             Row::Extend {
@@ -246,8 +281,8 @@ impl Row {
 
 /// Render a type variable as a short name (`t0`, `t1`, ...) so error messages
 /// and inferred-type output stay readable.
-fn name_of(v: TypeVar) -> String {
-    if MESSAGE_NAMES.get() {
+fn name_of(v: TypeVar, names: &Names) -> String {
+    if names.message {
         format!("{MARK_OPEN}{v}{MARK_CLOSE}")
     } else {
         format!("t{v}")
@@ -257,51 +292,9 @@ fn name_of(v: TypeVar) -> String {
 const MARK_OPEN: char = '\u{e000}';
 const MARK_CLOSE: char = '\u{e001}';
 
-thread_local! {
-    static MESSAGE_NAMES: Cell<bool> = const { Cell::new(false) };
-}
-
-/// While alive, `Display` writes a type variable as a marker that
-/// [`name_variables`] later turns into a letter, and an open row's tail as `…`,
-/// so a diagnostic never shows a raw `t36`.
-pub struct MessageNames(bool);
-
-impl MessageNames {
-    pub fn enter() -> MessageNames {
-        MessageNames(MESSAGE_NAMES.replace(true))
-    }
-}
-
-impl Drop for MessageNames {
-    fn drop(&mut self) {
-        MESSAGE_NAMES.set(self.0);
-    }
-}
-
-thread_local! {
-    static GROUPS: RefCell<Vec<Arc<Group>>> = const { RefCell::new(Vec::new()) };
-}
-
-/// While alive, `Display` writes a closed variant that is a declared group's
-/// type by the group's name and its inferred parameters, `List(Number)`, in
-/// place of its tags and its `μ` binder.
-pub struct GroupNames(Vec<Arc<Group>>);
-
-impl GroupNames {
-    pub fn enter(groups: &[Arc<Group>]) -> GroupNames {
-        GroupNames(GROUPS.replace(groups.to_vec()))
-    }
-}
-
-impl Drop for GroupNames {
-    fn drop(&mut self) {
-        GROUPS.set(std::mem::take(&mut self.0));
-    }
-}
-
 /// The declared group `ty` is the closed type of, with the types in its
 /// parameter slots. A tag belongs to one group, so the tags identify it.
-fn named_group(ty: &Ty) -> Option<(Arc<Group>, Vec<Ty>)> {
+fn named_group(ty: &Ty, names: &Names) -> Option<(Arc<Group>, Vec<Ty>)> {
     let body = match ty {
         Ty::Rec(_, body) => &**body,
         other => other,
@@ -310,15 +303,14 @@ fn named_group(ty: &Ty) -> Option<(Arc<Group>, Vec<Ty>)> {
     if !matches!(row.tail(), Row::Empty) {
         return None;
     }
-    let group = GROUPS.with_borrow(|groups| {
-        groups
-            .iter()
-            .find(|g| {
-                g.tags.len() == row.labels().count()
-                    && g.tags.iter().all(|(tag, _)| field_of(row, tag).is_some())
-            })
-            .cloned()
-    })?;
+    let group = names
+        .groups
+        .iter()
+        .find(|g| {
+            g.tags.len() == row.labels().count()
+                && g.tags.iter().all(|(tag, _)| field_of(row, tag).is_some())
+        })?
+        .clone();
     let mut slots = vec![None; group.params];
     for (tag, payload) in &group.tags {
         if let Some(actual) = field_of(row, tag) {
@@ -384,5 +376,48 @@ fn letter_name(index: usize) -> String {
     match index / 26 {
         0 => letter.to_string(),
         round => format!("{letter}{round}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pair() -> Ty {
+        Ty::func(vec![Ty::Var(36)], Ty::Var(7))
+    }
+
+    #[test]
+    fn plain_names_write_the_raw_variable_and_message_names_write_markers() {
+        assert_eq!(show(&pair(), &Names::default()), "(t36) -> t7");
+        let mut text = show(&pair(), &Names::for_messages(&[]));
+        assert!(text.contains(MARK_OPEN));
+        name_variables([&mut text]);
+        assert_eq!(text, "(a) -> b");
+    }
+
+    #[test]
+    fn message_names_elide_an_open_row_tail() {
+        let open = Ty::Record(Row::Var(3));
+        assert_eq!(show(&open, &Names::default()), "{t3}");
+        let mut text = show(&open, &Names::for_messages(&[]));
+        name_variables([&mut text]);
+        assert_eq!(text, "{…}");
+    }
+
+    #[test]
+    fn a_group_prints_by_name_only_under_names_that_hold_it() {
+        let group = Arc::new(Group {
+            name: "Flag".into(),
+            tags: vec![("On".into(), Ty::Unit), ("Off".into(), Ty::Unit)],
+            recursive: false,
+            params: 0,
+        });
+        let ty = Ty::Variant(Row::of([
+            ("On".to_string(), Ty::Unit),
+            ("Off".to_string(), Ty::Unit),
+        ]));
+        assert_eq!(show(&ty, &Names::default()), "[On, Off]");
+        assert_eq!(show(&ty, &Names::for_messages(&[group])), "Flag");
     }
 }
