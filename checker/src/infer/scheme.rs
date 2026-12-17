@@ -1,0 +1,393 @@
+use super::*;
+
+/// The environment as the index sees it: a symbol counts for a variable when it is bound and
+/// does not quantify the variable itself.
+pub(super) struct Environment<'a>(&'a HashMap<Symbol, Scheme>);
+
+impl Env for Environment<'_> {
+    fn counts_exec(&self, symbol: u32, var: u32) -> bool {
+        self.0.get(&symbol).is_some_and(|s| !s.vars.contains(&var))
+    }
+}
+
+impl Schemes for Environment<'_> {
+    fn ty_of(&self, symbol: u32) -> Option<&Ty> {
+        self.0.get(&symbol).map(|scheme| &scheme.ty)
+    }
+
+    fn vars_of(&self, symbol: u32) -> Vec<u32> {
+        self.0
+            .get(&symbol)
+            .map(|scheme| scheme.vars.clone())
+            .unwrap_or_default()
+    }
+}
+
+/// The variables a type may not quantify, as [`Inferer::generalize`] asks for them: a literal's
+/// (unless literals are open), one the environment mentions, and one inside a receiver's record.
+/// The environment index is brought up to date at the first question that needs
+/// it, and each answer is kept.
+pub(super) struct Unquantifiable<'a> {
+    inferer: &'a mut Inferer,
+    open_literals: bool,
+    selves: Option<BTreeSet<TypeVar>>,
+    answers: HashMap<TypeVar, bool>,
+}
+
+impl<'a> Unquantifiable<'a> {
+    pub(super) fn new(inferer: &'a mut Inferer, open_literals: bool) -> Self {
+        Unquantifiable {
+            inferer,
+            open_literals,
+            selves: None,
+            answers: HashMap::new(),
+        }
+    }
+
+    pub(super) fn decide(&mut self, v: TypeVar) -> bool {
+        if !self.open_literals && self.inferer.is_literal(v) {
+            return true;
+        }
+        if self.selves.is_none() {
+            self.inferer.sync_env_vars();
+            self.selves = Some(self.inferer.self_def_vars());
+        }
+        self.inferer.env_mentions(v)
+            || self
+                .selves
+                .as_ref()
+                .is_some_and(|selves| selves.contains(&v))
+    }
+}
+
+impl Withheld for Unquantifiable<'_> {
+    fn is_withheld(&mut self, v: TypeVar) -> bool {
+        if let Some(answer) = self.answers.get(&v) {
+            return *answer;
+        }
+        let answer = self.decide(v);
+        self.answers.insert(v, answer);
+        answer
+    }
+}
+
+pub(super) fn infer_with_variable_markers(
+    root: &Expr,
+    interactive: Option<&Interactive>,
+    vocab: &Vocab,
+    dots: DotCalls,
+) -> (Typed, Vec<GoatError>) {
+    let mut inf = Inferer {
+        matched: dots.pruned_matches.clone(),
+        dots,
+        ..Inferer::default()
+    };
+    let ty = inf.infer(root);
+    inf.decide_held();
+    inf.solve_all_flows();
+    inf.sweep_held();
+    if let (true, Some(contract)) = (inf.errors.is_empty(), interactive) {
+        inf.check_contract(contract, vocab);
+    }
+    inf.report_spent_ids(root.span);
+    inf.default_numbers();
+    inf.check_takes();
+    inf.report_outgrown_types();
+    let warnings = if inf.errors.is_empty() {
+        inf.unused_tag_warnings()
+    } else {
+        Vec::new()
+    };
+    let root_ty = inf.finish_within_budget(&ty).unwrap_or(Ty::Unit);
+    let node_types = inf
+        .node_types
+        .iter()
+        .filter_map(|(id, t)| Some((*id, inf.finish_within_budget(t)?)))
+        .collect();
+    let schemes = inf
+        .schemes
+        .iter()
+        .filter_map(|(symbol, s)| {
+            let scheme = Scheme {
+                vars: s.vars.clone(),
+                ty: inf.finish_within_budget(&s.ty)?,
+            };
+            Some((*symbol, scheme))
+        })
+        .collect();
+    let binder_types = inf
+        .binders
+        .iter()
+        .filter_map(|(symbol, t)| Some((*symbol, inf.finish_within_budget(t)?)))
+        .collect();
+    let number_vars = inf
+        .u
+        .kinds
+        .iter()
+        .filter(|(_, kinds)| kinds.is_scalar())
+        .map(|(var, _)| var)
+        .collect();
+    let var_kinds = inf.u.kinds.iter().map(|(v, k)| (v, *k)).collect();
+    let row_var_kinds = inf.u.row_kinds.iter().map(|(v, k)| (v, *k)).collect();
+    let row_lacks = inf
+        .u
+        .lacks
+        .iter()
+        .map(|(v, labels)| (v, labels.clone()))
+        .collect();
+    let cycle_cuts = inf
+        .u
+        .forced_absent
+        .iter()
+        .filter(|f| matches!(f.why, Forced::Cycle))
+        .count();
+    let typed = Typed {
+        root_ty,
+        node_types,
+        schemes,
+        binder_types,
+        number_vars,
+        var_kinds,
+        row_var_kinds,
+        row_lacks,
+        warnings,
+        groups: Vec::new(),
+        cycle_cuts,
+    };
+    (typed, inf.errors)
+}
+
+impl Inferer {
+    pub(super) fn instantiate(&mut self, scheme: &Scheme, symbol: Option<Symbol>) -> Ty {
+        let mut binders = Vec::new();
+        scheme.ty.rec_binders(&mut binders);
+        let carried = symbol.is_some_and(|symbol| self.carried.contains_key(&symbol));
+        let fresh = inst::instantiate(&mut self.u.store, &scheme.vars, &binders, carried);
+        let mapping: HashMap<TypeVar, TypeVar> = fresh
+            .quantified
+            .iter()
+            .copied()
+            .zip(fresh.minted.fresh.iter().copied())
+            .collect();
+        for new in &fresh.minted.fresh {
+            self.u.note_origin(*new);
+        }
+        for (old, new) in &mapping {
+            match self.u.origins.get(old).copied() {
+                Some(origin) => self.u.origins.insert(*new, origin),
+                None => self.u.origins.remove(new),
+            };
+        }
+        let Some(carried) = symbol.and_then(|symbol| self.carried.get(&symbol)) else {
+            return inst::rename_ty(&scheme.ty, &fresh.minted.renaming);
+        };
+        let reheld = carried.reheld;
+        for h in carried.held.clone() {
+            self.u.held.push(Held {
+                field: subst_vars(&h.field, &mapping),
+                value: subst_vars(&h.value, &mapping),
+                rest: subst_row(&h.rest, &mapping),
+                ..h
+            });
+        }
+        if reheld {
+            self.reheld_ty(&scheme.ty, &fresh.minted.renaming)
+        } else {
+            inst::rename_ty(&scheme.ty, &fresh.minted.renaming)
+        }
+    }
+
+    /// `ty` renamed by `renaming`, with each entry whose presence the renaming
+    /// renames given a field of its own and a held equation to the renamed
+    /// field: a use of the scheme is as open as the entry was (ADR 0033).
+    pub(super) fn reheld_ty(&mut self, ty: &Ty, renaming: &Table<TypeVar>) -> Ty {
+        let mut made = Vec::new();
+        let reheld = inst::reheld_ty(ty, renaming, &mut self.u.store, &mut made);
+        let span = self.u.cursor.unwrap_or(Span::new(0, 0));
+        for eq in made {
+            self.u.note_origin(eq.own);
+            self.hold(
+                &eq.label,
+                eq.pres,
+                &Ty::Var(eq.own),
+                &eq.field,
+                &eq.rest,
+                span,
+                &Copied::Instance,
+            );
+        }
+        reheld
+    }
+
+    /// Keep with `symbol`'s scheme what a use of it must hold again: the
+    /// equations whose presence the environment owns and that mention its
+    /// quantified variables, and whether its type has entries to open.
+    pub(super) fn carry(&mut self, symbol: Symbol, scheme: &Scheme) {
+        if scheme.vars.is_empty() {
+            return;
+        }
+        let quantified: BTreeSet<TypeVar> = scheme.vars.iter().copied().collect();
+        let mentions = |inf: &Inferer, ty: &Ty| {
+            let mut vars = BTreeSet::new();
+            inf.u.resolve(ty).free_vars(&mut vars);
+            vars.iter().any(|v| quantified.contains(v))
+        };
+        let held: Vec<Held> = self
+            .u
+            .held
+            .iter()
+            .filter(|h| mentions(self, &h.field) || mentions(self, &h.value))
+            .map(|h| Held {
+                field: self.u.resolve(&h.field),
+                value: self.u.resolve(&h.value),
+                rest: self.u.resolve_row(&h.rest),
+                ..h.clone()
+            })
+            .collect();
+        let reheld = has_open_entry(&scheme.ty, &quantified);
+        if !held.is_empty() || reheld {
+            self.carried.insert(symbol, Carried { held, reheld });
+        }
+    }
+
+    /// A value that is neither a function nor a bare numeral keeps its
+    /// literals' types shared (still open to `Float`) rather than generalized:
+    /// `{a: 1}` is one record, not a fresh one at every use. `open_literals`
+    /// lets a literal's variable quantify (ADR 0039).
+    pub(super) fn generalize(&mut self, ty: &Ty, open_literals: bool) -> Scheme {
+        self.generalize_group(std::slice::from_ref(ty), open_literals)
+            .pop()
+            .expect("one type, one scheme")
+    }
+
+    /// [`Self::generalize`] for the members of a recursive group, every member against the one
+    /// environment (the caller has taken them all out of it) and the one answer to what is held.
+    pub(super) fn generalize_group(&mut self, tys: &[Ty], open_literals: bool) -> Vec<Scheme> {
+        let mut finished = Vec::new();
+        let mut slots = Vec::new();
+        for ty in tys {
+            // A value that is the receiver of the literal being inferred (a method
+            // call's result bound to a temporary) stays that variable: opening it
+            // would copy the whole record type into every use.
+            if let Ty::Var(var) = self.u.resolve(ty)
+                && self.u.self_defs.contains_key(&var)
+            {
+                slots.push(Err(Scheme::mono(Ty::Var(var))));
+            } else {
+                slots.push(Ok(finished.len()));
+                finished.push(self.u.finish(ty));
+            }
+        }
+        let quantified =
+            quantify::quantify_group(&finished, &mut Unquantifiable::new(self, open_literals));
+        slots
+            .into_iter()
+            .map(|slot| match slot {
+                Ok(at) => Scheme {
+                    vars: quantified[at].iter().copied().collect(),
+                    ty: finished[at].clone(),
+                },
+                Err(mono) => mono,
+            })
+            .collect()
+    }
+
+    /// The variables inside the records receiver variables stand for. A method
+    /// reaches them through `self`, which the environment holds as one
+    /// variable, so generalizing must leave them alone too.
+    pub(super) fn self_def_vars(&self) -> BTreeSet<TypeVar> {
+        envtrack::receiver_vars(&self.u.store, &RESOLVE_DEPTHS).expect(
+            "a type is bound more than a million levels deep, or a presence is not a presence",
+        )
+    }
+
+    pub(super) fn bind_env(&mut self, symbol: Symbol, scheme: Scheme) {
+        self.unbind_env(&symbol);
+        self.tracker.open.push(symbol);
+        self.u.quantify(&scheme.vars);
+        self.env.insert(symbol, scheme);
+    }
+
+    pub(super) fn unbind_env(&mut self, symbol: &Symbol) -> Option<Scheme> {
+        let scheme = self.env.remove(symbol)?;
+        self.u.unquantify(&scheme.vars);
+        self.tracker.index.unindex(*symbol);
+        Some(scheme)
+    }
+
+    /// Bind `var`.
+    pub(super) fn bind_var(&mut self, var: TypeVar, ty: Rc<Ty>) {
+        self.u.bind_var(var, (*ty).clone());
+    }
+
+    /// Whether an open environment symbol, other than as a quantified
+    /// variable of its own, mentions `var`. Exact after [`Self::sync_env_vars`].
+    pub(super) fn env_mentions(&self, var: TypeVar) -> bool {
+        self.tracker
+            .mentioned(&self.u.store, &Environment(&self.env), var)
+    }
+
+    /// Bring the index up to date: read again the symbols that became open and those mentioning
+    /// a variable bound since the last sync. A symbol's free variables change only when one of
+    /// them is bound, so the work follows the bindings made, not the size of the environment.
+    /// Panics on a type bound more than a million levels deep, or on a presence variable bound
+    /// to anything but a presence, as resolving did.
+    pub(super) fn sync_env_vars(&mut self) {
+        let done = self
+            .tracker
+            .sync(&mut self.u.store, &Environment(&self.env), &RESOLVE_DEPTHS);
+        assert!(
+            done,
+            "a type is bound more than a million levels deep, or a presence is not a presence"
+        );
+    }
+
+    /// Give each function binding in the `Let` chain from `expr` a monomorphic
+    /// type up front, so bodies can use bindings not yet inferred (self and
+    /// mutual recursion). A member is generalized once every member it shares
+    /// type variables with has been inferred: see [`Self::settle`].
+    pub(super) fn seed_function_group(&mut self, expr: &Expr) {
+        let block = self.blocks;
+        self.blocks += 1;
+        let mut cursor = Some(expr);
+        while let Some(Expr {
+            kind:
+                ExprKind::Let {
+                    symbol,
+                    value,
+                    rest,
+                    ..
+                },
+            ..
+        }) = cursor
+        {
+            if matches!(value.kind, ExprKind::Func { .. }) && !self.env.contains_key(symbol) {
+                let ty = self.u.fresh();
+                self.bind_env(*symbol, Scheme::mono(ty));
+                self.pending_members.insert(*symbol, block);
+            }
+            cursor = rest.as_deref();
+        }
+    }
+}
+
+/// Whether `ty` has an entry whose presence variable is in `vars`.
+pub(super) fn has_open_entry(ty: &Ty, vars: &BTreeSet<TypeVar>) -> bool {
+    fn in_row(row: &Row, vars: &BTreeSet<TypeVar>) -> bool {
+        match row {
+            Row::Empty | Row::Var(_) => false,
+            Row::Extend { field, rest, .. } => has_open_entry(field, vars) || in_row(rest, vars),
+            Row::Maybe {
+                pres, field, rest, ..
+            } => vars.contains(pres) || has_open_entry(field, vars) || in_row(rest, vars),
+        }
+    }
+    match ty {
+        Ty::Func(args, ret) => {
+            args.iter().any(|a| has_open_entry(a, vars)) || has_open_entry(ret, vars)
+        }
+        Ty::Record(row) | Ty::Variant(row) => in_row(row, vars),
+        Ty::Rec(_, body) => has_open_entry(body, vars),
+        _ => false,
+    }
+}

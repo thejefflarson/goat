@@ -161,7 +161,9 @@ fn the_docs_and_the_checker_tests_never_leak_a_variable() {
         .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
         .collect();
     files.push(root.join("src/lib.rs"));
-    files.push(root.join("src/infer.rs"));
+    for entry in fs::read_dir(root.join("src/infer")).unwrap() {
+        files.push(entry.unwrap().path());
+    }
     let mut tried = 0;
     for path in files {
         for literal in string_literals(&fs::read_to_string(path).unwrap()) {
