@@ -16,7 +16,7 @@ pub(super) struct Binding {
 
 /// A `foreign` declaration with no signature declares a type.
 pub(super) fn is_foreign_type(decl: &Node) -> bool {
-    !decl.children().any(|child| child.is("fn_type"))
+    !decl.children().any(|child| child.is_rule(Rule::FnType))
 }
 
 /// The names a `{x, y, ...rest}` pattern binds: `(symbol, name, span)` each.
@@ -77,7 +77,7 @@ impl Lower {
             };
             (symbol, self.lower_expr(value_pair))
         } else {
-            let value = if value_pair.is("foreign_decl") && is_foreign_type(&value_pair) {
+            let value = if value_pair.is_rule(Rule::ForeignDecl) && is_foreign_type(&value_pair) {
                 let symbol = self.bind(&name);
                 let value = self.lower_foreign_type(value_pair, &name, symbol);
                 return Binding {
@@ -86,7 +86,7 @@ impl Lower {
                     name,
                     value,
                 };
-            } else if value_pair.is("foreign_decl") {
+            } else if value_pair.is_rule(Rule::ForeignDecl) {
                 self.lower_foreign(value_pair)
             } else {
                 self.lower_expr(value_pair)
@@ -103,7 +103,7 @@ impl Lower {
 
     pub(super) fn lower_foreign(&mut self, pair: Node) -> Expr {
         let span = self.span_of(&pair);
-        let mut inner = pair.children().filter(|p| !p.is("foreign_kw"));
+        let mut inner = pair.children().filter(|p| !p.is_rule(Rule::ForeignKw));
         let module = self.foreign_name(inner.next().expect("foreign names a module"), "module");
         let name = self.foreign_name(inner.next().expect("foreign names a function"), "name");
         let signature = inner.next().expect("foreign has a signature");
@@ -128,7 +128,7 @@ impl Lower {
     /// host's type `canvas.image` for the signatures after it.
     pub(super) fn lower_foreign_type(&mut self, pair: Node, name: &str, symbol: Symbol) -> Expr {
         let span = self.span_of(&pair);
-        let mut inner = pair.children().filter(|p| !p.is("foreign_kw"));
+        let mut inner = pair.children().filter(|p| !p.is_rule(Rule::ForeignKw));
         let module = self.foreign_name(inner.next().expect("foreign names a module"), "module");
         let host_name = self.foreign_name(inner.next().expect("foreign names a type"), "name");
         if Boundary::named(name).is_some() {
@@ -146,7 +146,10 @@ impl Lower {
     pub(super) fn foreign_name(&mut self, pair: Node, what: &str) -> String {
         let span = self.span_of(&pair);
         let text = pair.text();
-        let is_string = pair.children().next().is_some_and(|p| p.is("string"));
+        let is_string = pair
+            .children()
+            .next()
+            .is_some_and(|p| p.is_rule(Rule::String));
         if is_string {
             return self.decode_string(span, &text[1..text.len() - 1]);
         }
@@ -160,8 +163,8 @@ impl Lower {
     /// `verb` is "take" for a parameter and "return" for a result.
     pub(super) fn boundary(&mut self, ty: &Node, verb: &str) -> Boundary {
         let name = ty.text();
-        let (shape, hint) = match ty.kind() {
-            "type_name" => {
+        let (shape, hint) = match ty.rule() {
+            Some(Rule::TypeName) => {
                 if let Some(boundary) = Boundary::named(name) {
                     return boundary;
                 }
@@ -177,10 +180,10 @@ impl Lower {
                 );
                 (format!("`{name}`"), hint)
             }
-            "record_type" => ("a record".to_string(), String::new()),
-            "list_type" => ("a list".to_string(), String::new()),
-            "fn_type" => ("a function".to_string(), String::new()),
-            "infer_type" => ("`_`".to_string(), "; write the type out".to_string()),
+            Some(Rule::RecordType) => ("a record".to_string(), String::new()),
+            Some(Rule::ListType) => ("a list".to_string(), String::new()),
+            Some(Rule::FnType) => ("a function".to_string(), String::new()),
+            Some(Rule::InferType) => ("`_`".to_string(), "; write the type out".to_string()),
             other => unreachable!("unexpected type rule {other:?}"),
         };
         self.errors.push(GoatError::new(
@@ -201,8 +204,8 @@ impl Lower {
         self.reserve(first, &mut seen);
         let mut links: Box<dyn Iterator<Item = Node<'i>> + 'i> = Box::new(following);
         while let Some(link) = links.next() {
-            match link.kind() {
-                "declaration" => {
+            match link.rule() {
+                Some(Rule::Declaration) => {
                     let mut parts = link.children();
                     let head = parts.next().expect("a declaration starts with a name");
                     let value = parts.next().expect("a declaration has a value");
@@ -210,7 +213,7 @@ impl Lower {
                         self.reserve(&head, &mut seen);
                     }
                 }
-                "destructure" => match link.children().nth(2) {
+                Some(Rule::Destructure) => match link.children().nth(2) {
                     Some(rest) => links = Box::new(rest.children()),
                     None => break,
                 },
@@ -238,14 +241,14 @@ impl Lower {
         let mut body_pair = None;
         let mut self_span = None;
         for child in pair.children() {
-            match child.kind() {
-                "params" => {
+            match child.rule() {
+                Some(Rule::Params) => {
                     for (position, param) in child.children().enumerate() {
                         let pspan = self.span_of(&param);
                         let name = param.text().to_string();
                         if name == SELF_NAME
-                            && !param.is("list_pattern")
-                            && !param.is("record_pattern")
+                            && !param.is_rule(Rule::ListPattern)
+                            && !param.is_rule(Rule::RecordPattern)
                         {
                             if position == 0 {
                                 self_span = Some(pspan);
@@ -256,7 +259,7 @@ impl Lower {
                                 ));
                             }
                         }
-                        if param.is("list_pattern") {
+                        if param.is_rule(Rule::ListPattern) {
                             let source = self.fresh_symbol();
                             list_params.push((source, param));
                             params.push(Param {
@@ -266,7 +269,7 @@ impl Lower {
                             });
                             continue;
                         }
-                        if param.is("record_pattern") {
+                        if param.is_rule(Rule::RecordPattern) {
                             let source = self.fresh_symbol();
                             let pattern = self.bind_record_pattern(param, "parameter");
                             unpacked.push((source, name.clone(), pattern));
@@ -291,7 +294,7 @@ impl Lower {
                         });
                     }
                 }
-                "expr" => body_pair = Some(child),
+                Some(Rule::Expr) => body_pair = Some(child),
                 other => unreachable!("unexpected function child {other:?}"),
             }
         }
@@ -329,8 +332,8 @@ impl Lower {
             rest: None,
         };
         for item in pair.children() {
-            let (name_pair, is_rest) = match item.kind() {
-                "rest_binding" => (
+            let (name_pair, is_rest) = match item.rule() {
+                Some(Rule::RestBinding) => (
                     item.children().next().expect("`...` is followed by a name"),
                     true,
                 ),
@@ -416,7 +419,7 @@ impl Lower {
 
         let value = self.lower_expr(value_pair);
         let source = self.fresh_symbol();
-        if pattern_pair.is("list_pattern") {
+        if pattern_pair.is_rule(Rule::ListPattern) {
             let pattern = self.list_pattern(pattern_pair);
             let fits = literal_len(&value).is_some_and(|len| {
                 len == pattern.items.len() || (pattern.rest.is_some() && len >= pattern.items.len())
@@ -467,7 +470,7 @@ impl Lower {
         let mut spreads = 0;
         let mut fields = Vec::new();
         for (position, item) in pair.children().enumerate() {
-            if item.is("spread") {
+            if item.is_rule(Rule::Spread) {
                 let item_span = self.span_of(&item);
                 let target = item
                     .children()
@@ -490,7 +493,7 @@ impl Lower {
                 }
                 continue;
             }
-            debug_assert_eq!(item.kind(), "field");
+            debug_assert!(item.is_rule(Rule::Field));
             let mut it = item.children();
             let label_pair = it.next().expect("a field begins with a label");
             let label_span = self.span_of(&label_pair);

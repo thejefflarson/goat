@@ -20,17 +20,20 @@ impl Lower {
     #[inline(never)]
     pub(super) fn lower_loop(&mut self, pair: Node) -> Expr {
         let span = self.span_of(&pair);
-        let rule = pair.kind();
-        let mut inner = pair
-            .children()
-            .filter(|p| !matches!(p.kind(), "for_kw" | "from_kw" | "to_kw" | "in_kw"));
-        if rule == "each_loop" {
+        let rule = pair.rule();
+        let mut inner = pair.children().filter(|p| {
+            !matches!(
+                p.rule(),
+                Some(Rule::ForKw | Rule::FromKw | Rule::ToKw | Rule::InKw)
+            )
+        });
+        if rule == Some(Rule::EachLoop) {
             let name_pair = inner.next().expect("a `for` names its item");
             let list = self.lower_expr(inner.next().expect("`in` is followed by a list"));
             return self.each_loop(span, &name_pair, list, inner.next());
         }
-        let counter =
-            (rule == "count_loop").then(|| inner.next().expect("a `for` names its counter"));
+        let counter = (rule == Some(Rule::CountLoop))
+            .then(|| inner.next().expect("a `for` names its counter"));
         let (start, stop, compare) = if counter.is_some() {
             let start = self.lower_expr(inner.next().expect("`from` is followed by a start"));
             let stop = self.lower_expr(inner.next().expect("`to` is followed by an end"));

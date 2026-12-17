@@ -10,6 +10,7 @@
 
 use crate::lexer::{Token, TokenKind};
 use crate::peg::{Grammar, RuleId};
+use crate::rule::Rule;
 
 /// What a node stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -256,6 +257,18 @@ impl<'a> Node<'a> {
         self.kind() == kind
     }
 
+    /// The rule this node stands for; `None` for `ERROR` and `MISSING`.
+    pub fn rule(&self) -> Option<Rule> {
+        match self.data().kind {
+            Kind::Rule(id) => Some(Rule::from_id(id)),
+            Kind::Error | Kind::Missing(_) => None,
+        }
+    }
+
+    pub fn is_rule(&self, rule: Rule) -> bool {
+        self.rule() == Some(rule)
+    }
+
     pub fn span(&self) -> std::ops::Range<usize> {
         self.data().start..self.data().end
     }
@@ -291,6 +304,14 @@ impl<'a> Node<'a> {
 
     pub fn children_of<'k>(&self, kind: &'k str) -> impl Iterator<Item = Node<'a>> + use<'a, 'k> {
         self.children().filter(move |node| node.is(kind))
+    }
+
+    pub fn child_rule(&self, rule: Rule) -> Option<Node<'a>> {
+        self.children().find(|node| node.is_rule(rule))
+    }
+
+    pub fn children_of_rule(&self, rule: Rule) -> impl Iterator<Item = Node<'a>> + use<'a> {
+        self.children().filter(move |node| node.is_rule(rule))
     }
 
     /// Every token under this node in source order, trivia included.

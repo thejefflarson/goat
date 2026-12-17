@@ -15,6 +15,7 @@ use crate::ty::{Group, Row, Ty, TypeVar};
 use crate::vocab::{self, LIST_TAGS, Vocab};
 use goat_parser::cst::{Children, Goat, Node};
 use goat_parser::interp;
+use goat_parser::rule::Rule;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::iter::Peekable;
 use std::sync::Arc;
