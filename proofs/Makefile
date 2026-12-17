@@ -76,12 +76,15 @@ check-grammar: ../grammar/goat.peg
 # Every theorem GoatAssumptions.v lists must rest on no axiom and no admit,
 # except OPEN_THEOREM, the lexer's T1 at the Unicode tables, which rests on
 # exactly the two parameters in OPEN_AXIOMS. The expected count and names come
-# from the `Print Assumptions` lines in GoatAssumptions.v.
+# from the `Print Assumptions` lines in GoatAssumptions.v, which must match the
+# pinned list in $(EXPECTED), so deleting a line there fails.
 OPEN_THEOREM = parse_text_denotes_xid
 OPEN_AXIOMS  = xid_cont_hi xid_start_hi
+EXPECTED     = assumptions.expected
 
 check-assumptions: coq
 	@listed=$$(sed -n 's/^Print Assumptions \(.*\)\./\1/p' GoatAssumptions.v); \
+	echo "$$listed" | diff -u $(EXPECTED) - || { echo "ERROR: GoatAssumptions.v disagrees with $(EXPECTED); update both on purpose."; exit 1; }; \
 	closed=$$(echo "$$listed" | grep -vx '$(OPEN_THEOREM)'); \
 	[ "$$closed" != "$$listed" ] || { echo "ERROR: GoatAssumptions.v does not list $(OPEN_THEOREM)"; exit 1; }; \
 	want=$$(echo "$$closed" | wc -l | tr -d '[:space:]'); \
@@ -98,16 +101,10 @@ check-assumptions: coq
 	fi; \
 	echo "check-assumptions: $$want theorems closed: $$(echo $$closed | sed 's/ /, /g'); $(OPEN_THEOREM) rests on $(OPEN_AXIOMS) alone -- ok."
 
-# No axiom, parameter or admit in proofs/*.v beyond ALLOWED_DECLS, the lexer's
-# two Unicode parameters, the only declarations check-assumptions accepts.
-ALLOWED_DECLS = ^GoatLexText\.v:[0-9]+:Parameter (xid_start_hi|xid_cont_hi) : nat -> bool\.$$
-
+# No axiom, parameter or admit in proofs/*.v beyond the lexer's two Unicode
+# parameters (check-axioms.sh).
 check-axioms:
-	@bad=$$(grep -nE '^[[:space:]]*((Axioms?|Parameters?|Conjecture)[[:space:]]+[A-Za-z_(]|(Admitted|Abort)[.])|\b(admit|give_up)[[:space:]]*[.;]' *.v | grep -vE '$(ALLOWED_DECLS)'); \
-	if [ -n "$$bad" ]; then \
-	  echo "ERROR: axiom, parameter or admit outside the allowance $(ALLOWED_DECLS)"; echo "$$bad"; exit 1; \
-	fi; \
-	echo "check-axioms: no axiom, parameter or admit in proofs/*.v beyond the lexer's Unicode parameters -- ok."
+	@./check-axioms.sh
 
 # Frozen-admit guard: fail if the `Admitted.` count in the sources drifts from
 # EXPECTED_ADMITS, so a green proof build never hides an open lemma.
