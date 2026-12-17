@@ -41,9 +41,14 @@ env:
 
 jobs:
   coq:
-    runs-on: goat-runners
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'goat-runners' || 'ubuntu-latest' }}
     steps:
+      - name: Refuse fork PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo '::error::This PR comes from a fork, so its required coq check does not run on the self-hosted runners and fails here by design. Ask a maintainer to re-run it from a branch in this repository.'
+          exit 1
+
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
