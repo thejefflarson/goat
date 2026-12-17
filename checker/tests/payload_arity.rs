@@ -1,8 +1,8 @@
 //! A tag's payload at 0, 1 and several values: the checker accepts each and the
 //! certificate export reads each into the same slots.
 
-use goat_checker::check;
 use goat_checker::export::certify;
+use goat_testkit::turtle::check;
 
 const PROGRAMS: [&str; 3] = [
     "tag T = Bare | One(Number) | Two(Number, Number) | Three(Number, Number, Number)\n\

@@ -12,7 +12,7 @@ use goat_mir::interp::{self, InterpError};
 /// and the host's log.
 pub fn run_foreign(runtime: Runtime, src: &str) -> (String, Vec<String>) {
     let mut oracle = TestHost::default();
-    let (expected, live) = interpret_hosted(goat_checker::PRELUDE, src, &mut oracle);
+    let (expected, live) = interpret_hosted(goat::host::turtle::PRELUDE, src, &mut oracle);
     assert_eq!(live, 0, "interpreter leaked allocations for: {src}");
     let wasm = goat::compile(
         src,
@@ -38,7 +38,7 @@ pub fn run(runtime: Runtime, src: &str) -> String {
 /// Like `run`, except that a program the interpreter traps on (an `Int` that
 /// overflows) must trap in wasm with the same message.
 pub fn agree_or_trap(runtime: Runtime, src: &str) {
-    let checked = goat_checker::check(src).expect("program type-checks");
+    let checked = crate::interp::check_turtle(src).expect("program type-checks");
     let program = goat_mir::mono_for(&checked, default_profile()).expect("program monomorphizes");
     match interp::run(&program) {
         Err(InterpError::Trap(message)) => {

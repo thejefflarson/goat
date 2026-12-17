@@ -2,7 +2,7 @@
 //! type-size budget does not follow it. The loop cut leaves such an entry whose
 //! field points back at its own row; counting it would never end.
 
-use goat_checker::check_with_prelude;
+use goat_testkit::turtle::check_with_prelude;
 
 #[test]
 fn a_cut_entry_that_loops_back_to_its_row_is_not_counted() {

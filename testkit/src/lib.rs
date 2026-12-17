@@ -9,6 +9,7 @@ pub mod host;
 mod lower;
 pub mod mir_build;
 pub mod mir_infer;
+pub mod turtle;
 
 pub use check::{
     accepted, checks, exact_type_of, exact_type_or_error, shown_type_of, type_of, type_or_error,

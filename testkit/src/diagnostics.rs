@@ -1,4 +1,5 @@
-use goat_checker::{GoatError, check_with_prelude};
+use crate::turtle::check_with_prelude;
+use goat_checker::GoatError;
 
 pub fn errors_of(prelude: &str, source: &str) -> Vec<GoatError> {
     match check_with_prelude(prelude, source) {

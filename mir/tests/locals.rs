@@ -1,9 +1,9 @@
 //! The `locals` table mono records on each function must agree with the type
 //! a walk over the function's body gives the same binder.
 
-use goat_checker::check;
 use goat_mir::*;
 use goat_testkit::mir_infer::infer_locals;
+use goat_testkit::turtle::check;
 use std::fs;
 use std::path::Path;
 

@@ -199,5 +199,5 @@ fn a_function_keeps_the_binding_it_was_written_after() {
 #[test]
 fn a_rebinding_may_change_the_type() {
     let source = "x = 1\nx = \"one\"\nx";
-    assert!(goat_checker::check_with_prelude("", source).is_ok());
+    assert!(goat_testkit::turtle::check_with_prelude("", source).is_ok());
 }

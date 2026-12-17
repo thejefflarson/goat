@@ -2,7 +2,7 @@
 //! misuse is a spanned error in the user's code.
 
 use goat_checker::hir::FileId;
-use goat_checker::{PRELUDE, check};
+use goat_testkit::turtle::{PRELUDE, check};
 use goat_testkit::{checks, first_error, type_of, type_or_error};
 
 #[test]

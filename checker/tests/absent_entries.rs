@@ -7,7 +7,7 @@
 //! drops, and the occurrence it carried is gone). An occurs check ignores an
 //! entry whose presence is settled absent, so the checker accepts them.
 
-use goat_checker::check_with_prelude;
+use goat_testkit::turtle::check_with_prelude;
 use goat_testkit::{NO_PRELUDE, checks, shown_type_of};
 
 const SPREADS: &str = "x = {...p, a: u}\n y = {...q, a: v}\n";

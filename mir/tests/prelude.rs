@@ -1,8 +1,8 @@
 //! Mono emits only what a program reaches, so prelude definitions it never
 //! calls cost nothing.
 
-use goat_checker::check_with_prelude;
 use goat_mir::*;
+use goat_testkit::turtle::check_with_prelude;
 
 const PRELUDE: &str = "tag Box(_) double = program(n) do n * 2 done\n\
                        twice = program(f, x) do f(f(x)) done\n\

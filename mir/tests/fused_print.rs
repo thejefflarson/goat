@@ -2,9 +2,9 @@
 //! `describe` builds. The prelude's `write_value` is the definition, so the two
 //! must print the same text for every value.
 
-use goat_checker::check;
 use goat_mir::interp::{Piece, run};
 use goat_mir::{Program, mono, mono_unfused, verify};
+use goat_testkit::turtle::check;
 
 const DECLARATIONS: &str = "tag Shot = Miss | Hit(Int, String)\n\
                             tag Pile = Nil | Cons(_, Pile)\n\

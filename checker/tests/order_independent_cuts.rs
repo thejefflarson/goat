@@ -3,7 +3,7 @@
 //! in both orders of two independent statements; the types are the ones the
 //! extracted Coq algorithm W gives.
 
-use goat_checker::check_with_prelude;
+use goat_testkit::turtle::check_with_prelude;
 
 fn verdict(source: &str) -> Result<String, String> {
     match check_with_prelude("", source) {

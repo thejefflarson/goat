@@ -5,7 +5,7 @@
 //! only into a group still open, so a member already generalized is used at
 //! any type.
 
-use goat_checker::check_with_prelude;
+use goat_testkit::turtle::check_with_prelude;
 use goat_testkit::{NO_PRELUDE, accepted};
 
 fn rejected(source: &str) {

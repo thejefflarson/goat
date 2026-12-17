@@ -9,8 +9,9 @@
 //! After an intended change, regenerate the baseline and review the diff:
 //! `GOAT_BLESS=1 cargo nextest run -p goat_checker --test equivalence`.
 
+use goat_checker::GoatError;
 use goat_checker::hir::{Expr, ExprKind, FileId, Span};
-use goat_checker::{GoatError, check};
+use goat_testkit::turtle::check;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 

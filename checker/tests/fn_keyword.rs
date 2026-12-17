@@ -1,6 +1,6 @@
 //! `fn`, `function` and `program` introduce the same function literal.
 
-use goat_checker::PRELUDE;
+use goat_testkit::turtle::PRELUDE;
 use goat_testkit::{checks, type_or_error};
 
 fn twice_with(keyword: &str) -> Result<String, String> {

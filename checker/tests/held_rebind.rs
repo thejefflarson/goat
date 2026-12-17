@@ -1,7 +1,9 @@
 //! Spread programs in which one step settles a presence that another step still holds as
 //! undecided. Each gets a verdict with spans, never a panic for binding a variable twice.
 
-use goat_checker::{GoatError, check_with_prelude};
+use goat_checker::GoatError;
+
+use goat_testkit::turtle::check_with_prelude;
 
 fn errors(source: &str) -> Vec<GoatError> {
     let errors = check_with_prelude("", source).err().unwrap_or_default();

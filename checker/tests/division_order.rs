@@ -1,8 +1,8 @@
 //! `/` is decided like `+`: after its operands' types settle, so the order the
 //! operands are met in cannot change whether a program types (ADR 0012).
 
-use goat_checker::PRELUDE;
 use goat_testkit::exact_type_or_error;
+use goat_testkit::turtle::PRELUDE;
 
 #[test]
 fn a_function_dividing_open_operands_takes_a_record_in_either_statement_order() {

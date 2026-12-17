@@ -2,7 +2,7 @@
 //! equivalence corpus is checked and the record pairs `unify_plain` kept whole are counted
 //! against those it handed to `Unifier::unify_row`. Run with `--no-capture` to see the numbers.
 
-use goat_checker::check;
+use goat_testkit::turtle::check;
 use goat_unify::stats::{self, CallClass, Escape};
 use std::path::{Path, PathBuf};
 

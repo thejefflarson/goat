@@ -809,7 +809,7 @@ fn the_layout_probe_reads_in_clang() {
 }
 
 fn compiled(profile: Profile, source: &str) -> Program {
-    let checked = goat_checker::check(source).expect("type-checks");
+    let checked = goat_testkit::turtle::check(source).expect("type-checks");
     let program = goat_mir::mono_for(&checked, profile).expect("monomorphizes");
     assert_eq!(verify(&program), Ok(()), "{source}");
     program

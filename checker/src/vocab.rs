@@ -9,9 +9,6 @@ use crate::ty::{Group, Row, Ty, TypeVar};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// The turtle's `key_of`, which decodes a browser `KeyboardEvent.key` into a `Key`.
-const TURTLE_KEYS: &str = include_str!("../../prelude/turtle_keys.goat");
-
 /// The binder a stored list type names itself with; [`Vocab::shape_payload`]
 /// renames it to a fresh one per use.
 const LIST_BINDER: TypeVar = TypeVar::MAX;
@@ -222,98 +219,6 @@ impl Vocab {
         }
     }
 
-    /// The vocabulary of the turtle host, the CLI and the web player.
-    pub fn turtle() -> Vocab {
-        let keys = Group {
-            name: "Key".into(),
-            tags: ["Up", "Down", "Left", "Right"]
-                .map(|tag| (tag.to_string(), Ty::Unit))
-                .into_iter()
-                .chain([("Other".to_string(), Ty::Str)])
-                .collect(),
-            recursive: false,
-            params: 0,
-        };
-        let key = keys.instantiate(0);
-        let point = || record([float("x"), float("y")]);
-        let event = |name: &str, payload: Ty, decode: Option<Decode>| EventTag {
-            name: name.to_string(),
-            payload,
-            decode,
-        };
-        let key_decode = || {
-            Some(Decode {
-                wire: Ty::Str,
-                function: "key_of".to_string(),
-            })
-        };
-        let shape = |name: &str, payload: Ty, scene: SceneCalls| ShapeTag {
-            name: name.to_string(),
-            payload,
-            scene,
-        };
-        Vocab {
-            events: vec![
-                event("Tick", Ty::Float, None),
-                event("KeyDown", key.clone(), key_decode()),
-                event("KeyUp", key, key_decode()),
-                event("PointerMove", point(), None),
-                event("PointerDown", point(), None),
-                event("PointerUp", point(), None),
-            ],
-            shapes: vec![
-                shape(
-                    "Polyline",
-                    record([("points", payload_list(point())), ("color", Ty::Str)]),
-                    SceneCalls::Stream {
-                        begin: "polyline_begin".to_string(),
-                        element: "vertex".to_string(),
-                        end: "polyline_end".to_string(),
-                    },
-                ),
-                shape(
-                    "Line",
-                    record([
-                        float("x1"),
-                        float("y1"),
-                        float("x2"),
-                        float("y2"),
-                        ("color", Ty::Str),
-                    ]),
-                    SceneCalls::Call("line".to_string()),
-                ),
-                shape(
-                    "Circle",
-                    record([float("x"), float("y"), float("r"), ("color", Ty::Str)]),
-                    SceneCalls::Call("circle".to_string()),
-                ),
-                shape(
-                    "Rect",
-                    record([
-                        float("x"),
-                        float("y"),
-                        float("w"),
-                        float("h"),
-                        ("color", Ty::Str),
-                    ]),
-                    SceneCalls::Call("rect".to_string()),
-                ),
-                shape(
-                    "Text",
-                    record([
-                        float("x"),
-                        float("y"),
-                        ("text", Ty::Str),
-                        ("color", Ty::Str),
-                    ]),
-                    SceneCalls::Call("text".to_string()),
-                ),
-            ],
-            keys,
-            prelude: TURTLE_KEYS.to_string(),
-        }
-    }
-
     /// The tags that stay open rows until `update` and `draw` close them to
     /// the ones the program handles or draws: events and shapes.
     pub fn tag_names(&self) -> impl Iterator<Item = &str> {
@@ -444,10 +349,6 @@ impl Vocab {
     }
 }
 
-fn float(label: &str) -> (&str, Ty) {
-    (label, Ty::Float)
-}
-
 fn record<const N: usize>(fields: [(&str, Ty); N]) -> Ty {
     Ty::Record(row(fields))
 }
@@ -520,21 +421,6 @@ mod tests {
     }
 
     #[test]
-    fn a_shape_streams_its_head_leaves_in_field_order_and_its_one_list() {
-        let polyline = Vocab::turtle().shape("Polyline").unwrap().payload.clone();
-        let streamed = shape_leaves(&polyline).unwrap();
-        assert_eq!(paths(&streamed.head), ["color"]);
-        let list = streamed.list.unwrap();
-        assert_eq!(list.field, "points");
-        assert_eq!(paths(&list.element), ["x", "y"]);
-
-        let line = Vocab::turtle().shape("Line").unwrap().payload.clone();
-        let streamed = shape_leaves(&line).unwrap();
-        assert_eq!(paths(&streamed.head), ["x1", "y1", "x2", "y2", "color"]);
-        assert!(streamed.list.is_none());
-    }
-
-    #[test]
     fn a_shape_with_two_lists_has_no_stream() {
         let two = record([
             ("a", payload_list(Ty::Float)),
@@ -542,43 +428,6 @@ mod tests {
         ]);
         assert_eq!(shape_leaves(&two), None);
         assert_eq!(shape_leaves(&Ty::Float), None);
-    }
-
-    #[test]
-    fn a_shape_payload_renames_the_list_binder_per_use() {
-        let turtle = Vocab::turtle();
-        let Some(Ty::Record(row)) = turtle.shape_payload("Polyline", 7) else {
-            panic!("a polyline is a record");
-        };
-        let Row::Extend { field, .. } = row else {
-            panic!("a polyline has fields");
-        };
-        assert!(matches!(*field, Ty::Rec(7, _)), "{field:?}");
-        assert_eq!(turtle.shape_payload("Frobnicate", 0), None);
-    }
-
-    #[test]
-    fn the_turtle_decodes_both_key_events_with_one_function() {
-        let turtle = Vocab::turtle();
-        assert_eq!(turtle.decoders(), ["key_of"]);
-        assert_eq!(
-            turtle.decoder_ty("key_of"),
-            Some(Ty::Func(
-                vec![Ty::Str],
-                Arc::new(turtle.keys.instantiate(0))
-            ))
-        );
-    }
-
-    #[test]
-    fn a_decoder_given_two_types_is_ill_formed() {
-        let mut vocab = Vocab::turtle();
-        vocab.events[0].decode = Some(Decode {
-            wire: Ty::Str,
-            function: "key_of".to_string(),
-        });
-        let error = vocab.validate().unwrap_err();
-        assert!(error.contains("two different types"), "{error}");
     }
 
     #[test]

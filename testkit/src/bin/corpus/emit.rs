@@ -1,11 +1,11 @@
 use crate::known::{EXPECT_ACCEPT, R1_DIFFERS, R1_FALLBACK_LOOPS};
-use goat_checker::check_with_prelude;
 use goat_checker::export::{Reader, closed_fields, read_params};
 use goat_checker::hir::walk::for_each_node;
 use goat_checker::hir::{BinOp, Expr, ExprKind};
-use goat_checker::lower::{Lowered, lower, lower_with_prelude};
+use goat_checker::lower::Lowered;
 use goat_checker::ty::{Group, Row, Ty, TypeVar};
 use goat_checker::{Checked, ErrorKind};
+use goat_testkit::turtle::{check_with_prelude, lower_with_prelude};
 use goat_unify::stats::{CallClass, calls};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write;
@@ -255,7 +255,7 @@ const LIST_PRELUDE: &str = "tag List = Empty | Link(_, List)\n";
 /// how many entries the checker cut because a record would have to contain
 /// itself (`E` when it rejects the program).
 fn cycle_line(source: &str) -> Result<(String, String), Skip> {
-    let (lowered, prelude) = match lower(source) {
+    let (lowered, prelude) = match lower_with_prelude("", source) {
         Ok(lowered) if lowered.errors.is_empty() => (lowered, ""),
         _ => (
             lower_with_prelude(LIST_PRELUDE, source).map_err(|_| Skip::Rejected)?,

@@ -18,7 +18,7 @@ pub fn report(sources: &[String], samples: bool) {
         if !seen.insert(source.as_str()) {
             continue;
         }
-        let Ok(checked) = goat_checker::check(source) else {
+        let Ok(checked) = goat_testkit::turtle::check(source) else {
             continue;
         };
         accepted += 1;

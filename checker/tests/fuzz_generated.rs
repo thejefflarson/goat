@@ -179,7 +179,7 @@ fn generated_programs_never_panic() {
         .with_iterations(ITERATIONS)
         .with_max_len(256)
         .for_each(|data: &[u8]| {
-            let _ = goat_checker::check(&program(data));
+            let _ = goat_testkit::turtle::check(&program(data));
         });
 }
 
@@ -191,7 +191,7 @@ fn generated_programs_mostly_parse_and_some_type_check() {
         .with_max_len(256)
         .for_each(|data: &[u8]| {
             total += 1;
-            match goat_checker::check(&program(data)) {
+            match goat_testkit::turtle::check(&program(data)) {
                 Ok(_) => checked += 1,
                 Err(errors) => {
                     if errors[0].message.starts_with("parse error") {

@@ -659,7 +659,7 @@ fn a_spread_loop_over_a_dead_record_allocates_the_same_however_long_it_runs() {
              go = program(s) do if s.n < 1 then s.acc else go(step(s)) done done \
              go({{n: {n}, acc: 0, kind: 1}})"
         );
-        let checked = goat_checker::check(&src).expect("type-checks");
+        let checked = goat_testkit::turtle::check(&src).expect("type-checks");
         let program = goat_mir::mono(&checked).expect("monomorphizes");
         let outcome = goat_mir::interp::run(&program).expect("runs");
         assert_eq!(outcome.live_allocations, 0);
