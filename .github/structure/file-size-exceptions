@@ -1,3 +1,3 @@
 # Files allowed past the 6,000-line limit, each with the most lines it may have (ADR 0046).
 # file-size.sh fails when one grows past its count or drops to the limit; entries only leave.
-unify/src/plain/mod.rs 14961
+unify/src/plain/mod.rs 9688

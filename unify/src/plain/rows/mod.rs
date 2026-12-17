@@ -4,6 +4,7 @@
 
 mod entries;
 mod ext;
+mod push;
 #[cfg(verus_keep_ghost)]
 mod steps;
 mod surface;
@@ -11,6 +12,7 @@ mod tail;
 
 pub(in crate::plain) use entries::*;
 pub(in crate::plain) use ext::*;
+pub(in crate::plain) use push::*;
 #[cfg(verus_keep_ghost)]
 pub(in crate::plain) use steps::*;
 pub(in crate::plain) use surface::*;
