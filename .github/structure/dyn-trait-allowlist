@@ -15,8 +15,8 @@ mir/src/interp.rs dyn Host
 mir/src/interp/machine.rs dyn Host
 native/src/session.rs dyn Output
 native/src/session.rs trait Output
-unify/src/envindex.rs trait Env
-unify/src/envtrack.rs trait Schemes
+unify/src/env/index.rs trait Env
+unify/src/env/track.rs trait Schemes
 unify/src/plain/outside.rs trait Outside
-unify/src/quantify.rs trait Withheld
+unify/src/scheme/quantify.rs trait Withheld
 wamr/src/lib.rs dyn Host

@@ -3,7 +3,7 @@
 //! puts `Ordered`, and unification checks each against the type the
 //! variable is bound to.
 
-use crate::ty::Ty;
+use crate::types::ty::Ty;
 use vstd::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
