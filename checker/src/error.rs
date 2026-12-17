@@ -93,9 +93,15 @@ fn snippet(source: &str, span: Span, message: &str) -> String {
     } else {
         (source, "")
     };
-    let (line, col, line_text) = locate(source, span.start);
+    let (start, end) = clamp_range(source, span.start, span.end);
+    let (line, col, line_text) = locate(source, start);
     let caret_pad = " ".repeat(col.saturating_sub(1));
-    let caret = "^".repeat(span.end.saturating_sub(span.start).max(1));
+    let to_line_end = line_text
+        .chars()
+        .skip(col - 1)
+        .map(char::len_utf8)
+        .sum::<usize>();
+    let caret = "^".repeat((end - start).min(to_line_end).max(1));
     format!("{origin}{line}:{col}: {message}\n  {line_text}\n  {caret_pad}{caret}")
 }
 
@@ -105,9 +111,24 @@ impl fmt::Display for GoatError {
     }
 }
 
-/// Map a byte offset to a 1-based line and column and the text of that line.
+/// `start..end` made safe to slice `source` with: both ends inside it and on
+/// character boundaries, and `end` no earlier than `start`. A span from the
+/// compiler is already so; one read from a module's `goat.sites` section need
+/// not be.
+fn clamp_range(source: &str, start: usize, end: usize) -> (usize, usize) {
+    let boundary = |at: usize| {
+        (0..=at.min(source.len()))
+            .rev()
+            .find(|&i| source.is_char_boundary(i))
+            .unwrap_or(0)
+    };
+    let start = boundary(start);
+    (start, boundary(end).max(start))
+}
+
+/// Map a byte offset, already clamped into `source`, to a 1-based line and
+/// column and the text of that line.
 fn locate(source: &str, offset: usize) -> (usize, usize, &str) {
-    let offset = offset.min(source.len());
     let mut line_start = 0;
     let mut line_no = 1;
     for (i, b) in source.bytes().enumerate() {
@@ -125,4 +146,53 @@ fn locate(source: &str, offset: usize) -> (usize, usize, &str) {
         .unwrap_or(source.len());
     let col = source[line_start..offset].chars().count() + 1;
     (line_no, col, &source[line_start..line_end])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SOURCE: &str = "let x = 1\nprint(\"héllo\")";
+
+    fn render(start: usize, end: usize) -> String {
+        GoatError::new(Span::new(start, end), "boom").render(SOURCE)
+    }
+
+    #[test]
+    fn a_compiler_span_renders_as_written() {
+        assert_eq!(render(4, 5), "1:5: boom\n  let x = 1\n      ^");
+    }
+
+    #[test]
+    fn forged_ranges_render_bounded_output() {
+        for (start, end) in [
+            (5, 2),
+            (0, usize::MAX),
+            (usize::MAX, usize::MAX),
+            (SOURCE.len() + 10, 3),
+            (0, 0),
+            (17, 18),
+            (10, 4_000_000_000),
+        ] {
+            let out = render(start, end);
+            assert!(out.len() < 2 * SOURCE.len() + 40, "{start}..{end}: {out}");
+        }
+    }
+
+    #[test]
+    fn the_caret_stops_at_the_end_of_the_line() {
+        assert_eq!(render(4, usize::MAX), "1:5: boom\n  let x = 1\n      ^^^^^");
+    }
+
+    #[test]
+    fn clamping_lands_on_character_boundaries() {
+        let mid_e_acute = SOURCE.find('é').unwrap() + 1;
+        let (start, end) = clamp_range(SOURCE, mid_e_acute, mid_e_acute + 5);
+        assert!(SOURCE.is_char_boundary(start) && SOURCE.is_char_boundary(end));
+        assert_eq!(clamp_range(SOURCE, 7, 2), (7, 7));
+        assert_eq!(
+            clamp_range(SOURCE, usize::MAX, 0),
+            (SOURCE.len(), SOURCE.len())
+        );
+    }
 }
