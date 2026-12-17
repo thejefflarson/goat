@@ -107,7 +107,7 @@ pub(in crate::plain) fn unify_rows<O: Outside>(
     out: &mut O,
     ra: &Row,
     rb: &Row,
-    variant: bool,
+    kind: RowKind,
     fuel: u32,
     spine: u32,
 ) -> (r: Run)
@@ -164,13 +164,13 @@ pub(in crate::plain) fn unify_rows<O: Outside>(
         lemma_agree_self();
     }
     if spine == 0 {
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Limit) };
     }
     let ha = row_head(s, ra);
     let hb = row_head(s, rb);
     if matches!(ha, RHead::Lost) || matches!(hb, RHead::Lost) {
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Limit) };
     }
     let a_ref: &Row = match &ha {
@@ -201,7 +201,7 @@ pub(in crate::plain) fn unify_rows<O: Outside>(
         }
     }
     if matches!(a_ref, Row::Var(_)) || matches!(b_ref, Row::Var(_)) {
-        return unify_row_var(s, out, ra, rb, a_ref, b_ref, variant);
+        return unify_row_var(s, out, ra, rb, a_ref, b_ref, kind);
     }
     match (a_ref, b_ref) {
         (Row::Empty, Row::Empty) => {
@@ -219,22 +219,22 @@ pub(in crate::plain) fn unify_rows<O: Outside>(
         },
         (Row::Extend { label: l1, .. }, Row::Extend { label: l2, .. }) => {
             if !same_label(l1, l2) {
-                unify_ext_swap(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
+                unify_ext_swap(s, out, ra, rb, a_ref, b_ref, kind, fuel, spine)
             } else {
-                unify_ext_same(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
+                unify_ext_same(s, out, ra, rb, a_ref, b_ref, kind, fuel, spine)
             }
         },
         (Row::Extend { label: l1, .. }, Row::Maybe { label: l2, .. }) if !same_label(l1, l2) => {
             proof {
                 reveal_with_fuel(rw_below, 2);
             }
-            unify_swap_maybe(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
+            unify_swap_maybe(s, out, ra, rb, a_ref, b_ref, kind, fuel, spine)
         },
         (Row::Maybe { label: l1, .. }, Row::Extend { label: l2, .. }) if !same_label(l1, l2) => {
             proof {
                 reveal_with_fuel(rw_below, 2);
             }
-            unify_mirror(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
+            unify_mirror(s, out, ra, rb, a_ref, b_ref, kind, fuel, spine)
         },
         (Row::Maybe { .. }, Row::Maybe { .. })
         | (Row::Maybe { .. }, Row::Extend { .. })
@@ -242,24 +242,24 @@ pub(in crate::plain) fn unify_rows<O: Outside>(
             proof {
                 reveal_with_fuel(rw_below, 2);
             }
-            unify_entries(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
+            unify_entries(s, out, ra, rb, a_ref, b_ref, kind, fuel, spine)
         },
         (Row::Maybe { .. }, Row::Empty) | (Row::Empty, Row::Maybe { .. }) => {
-            unify_absent(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine)
+            unify_absent(s, out, ra, rb, a_ref, b_ref, kind, fuel, spine)
         },
         (Row::Extend { label, .. }, Row::Empty) => {
-            out.unexpected_label(s, label, a_ref, b_ref, variant);
+            out.unexpected_label(s, label, a_ref, b_ref, kind);
             Run { clean: false, plain: true, refuted: false, unclaimed: true, gap: Ghost(Gap::None) }
         },
         (Row::Empty, Row::Extend { label, .. }) => {
-            out.missing_label(s, label, a_ref, b_ref, variant);
+            out.missing_label(s, label, a_ref, b_ref, kind);
             Run { clean: false, plain: true, refuted: false, unclaimed: true, gap: Ghost(Gap::None) }
         },
         _ => {
             proof {
                 assert(false);
             }
-            out.escape_row(s, ra, rb, variant);
+            out.escape_row(s, ra, rb, kind);
             Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) }
         },
     }
@@ -277,7 +277,7 @@ pub(in crate::plain) fn unify_row_var<O: Outside>(
     rb: &Row,
     a_ref: &Row,
     b_ref: &Row,
-    variant: bool,
+    kind: RowKind,
 ) -> (r: Run)
     requires
         old(s).wf(),
@@ -381,7 +381,7 @@ pub(in crate::plain) fn unify_row_var<O: Outside>(
         proof {
             assert(!frag_store(&s0));
         }
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) };
     }
     let mut lack_work = OCCURS_WORK;
@@ -415,11 +415,11 @@ pub(in crate::plain) fn unify_row_var<O: Outside>(
                 }
             }
         }
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: true, unclaimed: false, gap: Ghost(Gap::None) };
     }
     if matches!(lack, Lack::Hit) {
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     proof {
@@ -486,7 +486,7 @@ pub(in crate::plain) fn unify_row_var<O: Outside>(
     }
     let mut work = OCCURS_WORK;
     if occurs_row_plain(s, x, true, other, OCCURS_DEPTH, &mut work) {
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Cycle) };
     }
     let pushable = match kxo {
@@ -494,14 +494,14 @@ pub(in crate::plain) fn unify_row_var<O: Outside>(
         None => true,
     };
     if !pushable {
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Open) };
     }
     proof {
         assert(*s == s0);
     }
     if matches!(lack, Lack::Tail(u) if u == x) {
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Cycle) };
     }
     let bound_row = Rc::new(copy_row(other));
@@ -651,7 +651,7 @@ pub(in crate::plain) fn unify_row_var<O: Outside>(
                     lemma_kept_same_rows(&s_pl, &*s);
                 }
             }
-            out.escape_row(s, ra, rb, variant);
+            out.escape_row(s, ra, rb, kind);
             return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Open) };
         }
         proof {
@@ -745,7 +745,7 @@ pub(in crate::plain) fn unify_row_arm<O: Outside>(
     q: &Ty,
     ra: &Row,
     rb: &Row,
-    variant: bool,
+    kind: RowKind,
     fuel: u32,
 ) -> (done: Run)
     requires
@@ -756,8 +756,8 @@ pub(in crate::plain) fn unify_row_arm<O: Outside>(
         res(&*old(s), typ_of(*b)) == Some(typ_of(*q)),
         typ_below(typ_of(*p), old(s).limit()),
         typ_below(typ_of(*q), old(s).limit()),
-        variant ==> *p == Ty::Variant(*ra) && *q == Ty::Variant(*rb),
-        !variant ==> *p == Ty::Record(*ra) && *q == Ty::Record(*rb),
+        kind is Variant ==> *p == Ty::Variant(*ra) && *q == Ty::Variant(*rb),
+        kind is Record ==> *p == Ty::Record(*ra) && *q == Ty::Record(*rb),
     ensures
         final(s).wf(),
         final(s).now(),
@@ -796,12 +796,15 @@ pub(in crate::plain) fn unify_row_arm<O: Outside>(
     proof {
         lemma_agree_self();
         lemma_good_refl(&s0);
-        if variant {
-            assert(typ_of(*p) == Typ::Variant(rw_of(*ra)));
-            assert(typ_of(*q) == Typ::Variant(rw_of(*rb)));
-        } else {
-            assert(typ_of(*p) == Typ::Record(rw_of(*ra)));
-            assert(typ_of(*q) == Typ::Record(rw_of(*rb)));
+        match kind {
+            RowKind::Variant => {
+                assert(typ_of(*p) == Typ::Variant(rw_of(*ra)));
+                assert(typ_of(*q) == Typ::Variant(rw_of(*rb)));
+            },
+            RowKind::Record => {
+                assert(typ_of(*p) == Typ::Record(rw_of(*ra)));
+                assert(typ_of(*q) == Typ::Record(rw_of(*rb)));
+            },
         }
         lemma_res_of_stuck(&s0, typ_of(*p));
         lemma_res_of_stuck(&s0, typ_of(*q));
@@ -814,11 +817,11 @@ pub(in crate::plain) fn unify_row_arm<O: Outside>(
             lemma_res_no_rec(&s0, tq);
         }
     }
-    let c = unify_rows(s, out, ra, rb, variant, fuel, ROW_SPINE);
+    let c = unify_rows(s, out, ra, rb, kind, fuel, ROW_SPINE);
     out.note_rows(c.plain);
     proof {
         if c.plain && c.clean && xf_in(&s0, tp, tq) {
-            if variant {
+            if kind is Variant {
                 lemma_mg_out_variant(&s0, s, rw_of(*ra), rw_of(*rb));
             }
             lemma_mg_out_res(&s0, s, tp, tq, typ_of(*p), typ_of(*q));

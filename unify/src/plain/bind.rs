@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Binds the kinded variable `x` to a record or variant, as `bind_fields` does. A record whose
+/// Binds the kinded variable `x` to a record or kind, as `bind_fields` does. A record whose
 /// fields include a `Literal` variable when `x` reads as `Quot` (`check_row` refuses it, and takes
 /// it with `float` set) first has those fields bound to `Float` (`float_fields`); the occurs check
 /// is then run again on the store the binds left.
@@ -21,7 +21,7 @@ pub(super) fn bind_record<O: Outside>(
     t: &Ty,
     row: &Row,
     k: Kinds,
-    variant: bool,
+    kind: RowKind,
 ) -> (r: Run)
     requires
         old(s).wf(),
@@ -30,7 +30,7 @@ pub(super) fn bind_record<O: Outside>(
         typ_below(typ_of(*b), old(s).limit()),
         typ_below(typ_of(*t), old(s).limit()),
         x < old(s).limit(),
-        typ_of(*t) == row_typ(variant, rw_of(*row)),
+        typ_of(*t) == row_typ(kind, rw_of(*row)),
         old(s).sort_at(x, u32::MAX) == k.sort(),
         occ_free(&*old(s), Tgt::Ty(x), typ_of(*t)),
         res(&*old(s), typ_of(*a)) == Some(Typ::Var(x)) && res(&*old(s), typ_of(*b)) == Some(
@@ -64,7 +64,7 @@ pub(super) fn bind_record<O: Outside>(
         in_fragment(&*old(s), typ_of(*a), typ_of(*b)) && r.plain ==> frag_store(&*final(s)),
         in_fragment(&*old(s), typ_of(*a), typ_of(*b)) ==> r.gap@ != Gap::Left,
 {
-    if variant || !k.fits_record() || !k.has_quot_sort() || check_row(
+    if matches!(kind, RowKind::Variant) || !k.fits_record() || !k.has_quot_sort() || check_row(
         s,
         k,
         x,
@@ -79,7 +79,7 @@ pub(super) fn bind_record<O: Outside>(
         OCCURS_DEPTH,
         true,
     ) {
-        return bind_fields(s, out, a, b, x, t, row, k, variant);
+        return bind_fields(s, out, a, b, x, t, row, k, kind);
     }
     let ghost s0 = *s;
     let ghost ea = out.assumed();
@@ -112,7 +112,7 @@ pub(super) fn bind_record<O: Outside>(
         lemma_res_of_stuck(&s1, Typ::Var(x));
         lemma_res_of_stuck(&s1, typ_of(*t));
     }
-    let r = bind_fields(s, out, a, b, x, t, row, k, variant);
+    let r = bind_fields(s, out, a, b, x, t, row, k, kind);
     proof {
         let s2 = *s;
         let tx = if res(&s0, ta) == Some(Typ::Var(x)) { ta } else { tb };
@@ -281,7 +281,7 @@ pub(super) fn bind_fields<O: Outside>(
     t: &Ty,
     row: &Row,
     k: Kinds,
-    variant: bool,
+    kind: RowKind,
 ) -> (r: Run)
     requires
         old(s).wf(),
@@ -290,7 +290,7 @@ pub(super) fn bind_fields<O: Outside>(
         typ_below(typ_of(*b), old(s).limit()),
         typ_below(typ_of(*t), old(s).limit()),
         x < old(s).limit(),
-        typ_of(*t) == row_typ(variant, rw_of(*row)),
+        typ_of(*t) == row_typ(kind, rw_of(*row)),
         old(s).sort_at(x, u32::MAX) == k.sort(),
         occ_free(&*old(s), Tgt::Ty(x), typ_of(*t)),
         res(&*old(s), typ_of(*a)) == Some(Typ::Var(x)) && res(&*old(s), typ_of(*b)) == Some(
@@ -337,16 +337,14 @@ pub(super) fn bind_fields<O: Outside>(
     proof {
         lemma_agree_self();
     }
-    let fits = if variant {
-        k.asks_only_eq()
-    } else {
-        k.fits_record()
+    let fits = match kind {
+        RowKind::Variant => k.asks_only_eq(),
+        RowKind::Record => k.fits_record(),
     };
     if !fits {
-        let blocked = if variant {
-            k.refutes_eq_types()
-        } else {
-            k.refutes_record()
+        let blocked = match kind {
+            RowKind::Variant => k.refutes_eq_types(),
+            RowKind::Record => k.refutes_record(),
         };
         proof {
             lemma_good_refl(&s0);
@@ -400,7 +398,7 @@ pub(super) fn bind_fields<O: Outside>(
                             typ_of(*a),
                             typ_of(*b),
                             x,
-                            variant,
+                            kind,
                             rw_of(*row),
                         );
                     }
@@ -461,7 +459,7 @@ pub(super) fn bind_fields<O: Outside>(
         let rw = rw_of(*row);
         let ks = s0.sort_at(x, u32::MAX);
         assert(ks == k.sort());
-        assert(typ_of(*t) == row_typ(variant, rw));
+        assert(typ_of(*t) == row_typ(kind, rw));
         let (fs, e) = choose|fs: Seq<Typ>, e: Rw|
             tail_end(e) && entries(&s_p, rw, fs, e) && pushed(&s0, &s_p, ks, x, fs) && row_pushed(
                 &s0,
@@ -518,7 +516,7 @@ pub(super) fn bind_fields<O: Outside>(
             s0.row_sort_at(v, u32::MAX),
         ) by {
         }
-        lemma_ssat_record(s, ks, variant, rw, fs, e);
+        lemma_ssat_record(s, ks, kind, rw, fs, e);
         lemma_good_of_rec(&s0, s, x, typ_of(*t));
         if fin(&s0) {
             lemma_fin_bind(&s0, s, Tgt::Ty(x), typ_of(*t), Rw::Empty);
@@ -526,8 +524,8 @@ pub(super) fn bind_fields<O: Outside>(
         assert forall|sg: Subst|
             respects(sg, &s0) && unifies(sg, ta, tb) implies #[trigger] respects(sg, s) by {
             lemma_unify_var(sg, &s0, ta, tb, tx, tt, x, typ_of(*t), var_first);
-            assert(apply(sg, typ_of(*t)) == row_typ(variant, apply_rw(sg, rw)));
-            lemma_sorted_pushed(sg, &s0, &s_p, x, variant, rw, fs, e);
+            assert(apply(sg, typ_of(*t)) == row_typ(kind, apply_rw(sg, rw)));
+            lemma_sorted_pushed(sg, &s0, &s_p, x, kind, rw, fs, e);
             assert forall|v: u32| #![trigger s.sort_at(v, u32::MAX)]
                 exists|t: Typ|
                     kall((sg.ty)(v), t) && sat_b(sg, s.sort_at(v, u32::MAX), t, Seq::empty()) by {

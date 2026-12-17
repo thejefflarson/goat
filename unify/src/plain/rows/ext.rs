@@ -18,7 +18,7 @@ pub(in crate::plain) fn unify_ext_swap<O: Outside>(
     rb: &Row,
     a_ref: &Row,
     b_ref: &Row,
-    variant: bool,
+    kind: RowKind,
     fuel: u32,
     spine: u32,
 ) -> (r: Run)
@@ -123,10 +123,10 @@ pub(in crate::plain) fn unify_ext_swap<O: Outside>(
             ) {
                 None => {
                     if row_lacks(s, b_ref, l1, ROW_SPINE) {
-                        out.unexpected_label(s, l1, a_ref, b_ref, variant);
+                        out.unexpected_label(s, l1, a_ref, b_ref, kind);
                         return Run { clean: false, plain: true, refuted: false, unclaimed: true, gap: Ghost(Gap::None) };
                     }
-                    out.escape_row(s, ra, rb, variant);
+                    out.escape_row(s, ra, rb, kind);
                     return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Open) };
                 },
                 Some(found) => found,
@@ -168,7 +168,7 @@ pub(in crate::plain) fn unify_ext_swap<O: Outside>(
                     lemma_rw_below_mono(rw_of(*ra), s0.limit(), s.limit());
                     lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
                 }
-                out.escape_row(s, ra, rb, variant);
+                out.escape_row(s, ra, rb, kind);
                 return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(e.gap@) };
             }
             let ghost s1 = *s;
@@ -226,7 +226,7 @@ pub(in crate::plain) fn unify_ext_swap<O: Outside>(
                     assert(in_fragment(&s2, Typ::Record(rw_of(*na)), Typ::Record(rw_of(b_rest))));
                 }
             }
-            let d = unify_rows(s, out, na, &b_rest, variant, fuel, spine - 1);
+            let d = unify_rows(s, out, na, &b_rest, kind, fuel, spine - 1);
             proof {
                 if e.clean && c.plain && c.clean && d.plain && d.clean && xf_in(&s0, xa, xb) {
                     lemma_extends_trans(&ss, &s1, &s2);
@@ -565,7 +565,7 @@ pub(in crate::plain) fn unify_ext_same<O: Outside>(
     rb: &Row,
     a_ref: &Row,
     b_ref: &Row,
-    variant: bool,
+    kind: RowKind,
     fuel: u32,
     spine: u32,
 ) -> (r: Run)
@@ -661,7 +661,7 @@ pub(in crate::plain) fn unify_ext_same<O: Outside>(
             }
             let e = unify_flag(s, out, l1.as_str(), ma, mb);
             if !e.plain {
-                out.escape_row(s, ra, rb, variant);
+                out.escape_row(s, ra, rb, kind);
                 return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(e.gap@) };
             }
             let ghost s1 = *s;
@@ -720,7 +720,7 @@ pub(in crate::plain) fn unify_ext_same<O: Outside>(
                     assert(in_fragment(&s2, Typ::Record(rw_of(*na)), Typ::Record(rw_of(*nb))));
                 }
             }
-            let d = unify_rows(s, out, na, nb, variant, fuel, spine - 1);
+            let d = unify_rows(s, out, na, nb, kind, fuel, spine - 1);
             proof {
                 if e.clean && c.plain && c.clean && d.plain && d.clean && xf_in(&s0, xa, xb) {
                     lemma_extends_trans(&s0, &s1, &s2);

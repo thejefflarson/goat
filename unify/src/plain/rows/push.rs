@@ -160,16 +160,16 @@ pub(in crate::plain) proof fn lemma_row_blocks_false(
     ta: Typ,
     tb: Typ,
     x: u32,
-    variant: bool,
+    kind: RowKind,
     row: Rw,
 )
     requires
         respects(sg, s0),
         unifies(sg, ta, tb),
-        res(s0, ta) == Some(Typ::Var(x)) && res(s0, tb) == Some(row_typ(variant, row)) || res(
+        res(s0, ta) == Some(Typ::Var(x)) && res(s0, tb) == Some(row_typ(kind, row)) || res(
             s0,
             tb,
-        ) == Some(Typ::Var(x)) && res(s0, ta) == Some(row_typ(variant, row)),
+        ) == Some(Typ::Var(x)) && res(s0, ta) == Some(row_typ(kind, row)),
         forall|sg2: Subst, rb: Rw|
             #![trigger kr_all(apply_rw(sg2, row), rb)]
             respects(sg2, s0) && kr_all(apply_rw(sg2, row), rb) && rsat_b(
@@ -187,16 +187,16 @@ pub(in crate::plain) proof fn lemma_row_blocks_false(
     } else {
         (tb, ta)
     };
-    let tr = row_typ(variant, row);
+    let tr = row_typ(kind, row);
     lemma_unify_var(sg, s0, ta, tb, tx, tt, x, tr, var_first);
     let k = s0.sort_at(x, u32::MAX);
     let tx0 = choose|u: Typ| kall((sg.ty)(x), u) && sat_b(sg, k, u, Seq::empty());
     lemma_kall_sym((sg.ty)(x), tx0);
     lemma_kall_trans(tx0, (sg.ty)(x), apply(sg, tr));
     let arow = apply_rw(sg, row);
-    assert(apply(sg, tr) == row_typ(variant, arow));
-    if variant && !(tx0 is Variant) || !variant && !(tx0 is Record) {
-        lemma_kall_clash(tx0, row_typ(variant, arow));
+    assert(apply(sg, tr) == row_typ(kind, arow));
+    if kind is Variant && !(tx0 is Variant) || kind is Record && !(tx0 is Record) {
+        lemma_kall_clash(tx0, row_typ(kind, arow));
     }
     match tx0 {
         Typ::Record(rb) | Typ::Variant(rb) => {

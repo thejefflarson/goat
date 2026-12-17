@@ -70,7 +70,7 @@ use unfold::*;
 pub use wf::*;
 
 use crate::subst::store::Store;
-use crate::types::ty::{Origin, Row, Ty, TypeVar};
+use crate::types::ty::{Origin, Row, RowKind, Ty, TypeVar};
 use std::rc::Rc;
 use vstd::prelude::*;
 
@@ -269,18 +269,22 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
         if let Ty::Record(row) | Ty::Variant(row) = t {
             let ko = s.kinds_of(&x);
             if let Some(k) = ko {
-                let variant = matches!(t, Ty::Variant(_));
+                let kind = if matches!(t, Ty::Variant(_)) {
+                    RowKind::Variant
+                } else {
+                    RowKind::Record
+                };
                 proof {
                     let tx = if var_first { tp } else { tq };
                     let tt = if var_first { tq } else { tp };
                     assert(res(&s0, tx) == Some(Typ::Var(x)));
                     assert(res(&s0, tt) == Some(typ_of(*t)));
-                    assert(typ_of(*t) == row_typ(variant, rw_of(*row)));
+                    assert(typ_of(*t) == row_typ(kind, rw_of(*row)));
                     assert(tx == typ_of(*a) || tx == typ_of(*b));
                     assert(tt == typ_of(*a) || tt == typ_of(*b));
                     assert(frag_store(&s0) ==> k.fragment());
                 }
-                return bind_record(s, out, a, b, x, t, row, k, variant);
+                return bind_record(s, out, a, b, x, t, row, k, kind);
             }
         }
         proof {
@@ -331,13 +335,13 @@ pub fn unify_plain<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, fuel:
             proof {
                 assert(!swap);
             }
-            unify_row_arm(s, out, a, b, p, q, ra, rb, false, fuel)
+            unify_row_arm(s, out, a, b, p, q, ra, rb, RowKind::Record, fuel)
         },
         (Ty::Variant(ra), Ty::Variant(rb)) => {
             proof {
                 assert(!swap);
             }
-            unify_row_arm(s, out, a, b, p, q, ra, rb, true, fuel)
+            unify_row_arm(s, out, a, b, p, q, ra, rb, RowKind::Variant, fuel)
         },
         (Ty::Rec(..), _) | (_, Ty::Rec(..)) => {
             proof {

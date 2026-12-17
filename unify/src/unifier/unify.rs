@@ -25,14 +25,6 @@ struct Rest<'u> {
     span: Span,
 }
 
-fn row_kind(variant: bool) -> RowKind {
-    if variant {
-        RowKind::Variant
-    } else {
-        RowKind::Record
-    }
-}
-
 impl Rest<'_> {
     fn with<T>(&mut self, store: &mut Store, f: impl FnOnce(&mut Unifier) -> T) -> T {
         std::mem::swap(&mut self.unifier.store, store);
@@ -113,10 +105,10 @@ impl Outside for Rest<'_> {
         label: &str,
         a: &Row,
         b: &Row,
-        variant: bool,
+        kind: RowKind,
     ) {
         let failure = UnifyFailure::Unexpected {
-            kind: row_kind(variant),
+            kind,
             label: label.to_string(),
             rows: [a.clone(), b.clone()],
         };
@@ -124,9 +116,9 @@ impl Outside for Rest<'_> {
         self.with(store, |u| u.raise(span, failure));
     }
 
-    fn missing_label(&mut self, store: &mut Store, label: &str, a: &Row, b: &Row, variant: bool) {
+    fn missing_label(&mut self, store: &mut Store, label: &str, a: &Row, b: &Row, kind: RowKind) {
         let failure = UnifyFailure::Missing {
-            kind: row_kind(variant),
+            kind,
             label: label.to_string(),
             rows: [a.clone(), b.clone()],
         };
@@ -174,9 +166,8 @@ impl Outside for Rest<'_> {
         }
     }
 
-    fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row, variant: bool) {
+    fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row, kind: RowKind) {
         let span = self.span;
-        let kind = row_kind(variant);
         self.with(store, |u| {
             if cfg!(debug_assertions) {
                 let why = u.escape_reason(a, b);

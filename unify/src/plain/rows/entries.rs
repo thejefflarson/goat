@@ -89,7 +89,7 @@ pub(in crate::plain) fn settle_absent<O: Outside>(
     rb: &Row,
     a_ref: &Row,
     b_ref: &Row,
-    variant: bool,
+    kind: RowKind,
     fuel: u32,
     spine: u32,
 ) -> (r: Run)
@@ -165,11 +165,11 @@ pub(in crate::plain) fn settle_absent<O: Outside>(
         fa,
         fb,
     ) || !row_lacks(s, na, la, ROW_SPINE) || !row_lacks(s, nb, lb, ROW_SPINE) {
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     if !unify_pres(s, out, &pa, &pb) {
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     let ghost sp = *s;
@@ -185,7 +185,7 @@ pub(in crate::plain) fn settle_absent<O: Outside>(
         }
     }
     if !absent_pres(s, out, &pa) {
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     let ghost sq = *s;
@@ -208,7 +208,7 @@ pub(in crate::plain) fn settle_absent<O: Outside>(
         lemma_rw_below_mono(rw_of(*nb), s0.limit(), sq.limit());
         lemma_good_trans(&s0, &sp, &sq);
     }
-    let d = unify_rows(s, out, na, nb, variant, fuel, spine - 1);
+    let d = unify_rows(s, out, na, nb, kind, fuel, spine - 1);
     proof {
         if sok && d.plain && d.clean {
             lemma_mg_part_step(&s0, &sq, s, va, vb, rna, rnb);
@@ -288,7 +288,7 @@ pub(in crate::plain) fn unify_entries<O: Outside>(
     rb: &Row,
     a_ref: &Row,
     b_ref: &Row,
-    variant: bool,
+    kind: RowKind,
     fuel: u32,
     spine: u32,
 ) -> (r: Run)
@@ -352,14 +352,14 @@ pub(in crate::plain) fn unify_entries<O: Outside>(
     let (la, pa, fa, ma, na) = entry_parts(a_ref);
     let (lb, pb, fb, mb, nb) = entry_parts(b_ref);
     if !same_label(la, lb) {
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     let a_maybe = matches!(a_ref, Row::Maybe { .. });
     let b_maybe = matches!(b_ref, Row::Maybe { .. });
     if a_maybe && b_maybe && !(is_open_var(s, fa) || is_open_var(s, fb)) {
         assert(!mm_ok(&s0, rw_of(*a_ref), rw_of(*b_ref)));
-        return settle_absent(s, out, ra, rb, a_ref, b_ref, variant, fuel, spine);
+        return settle_absent(s, out, ra, rb, a_ref, b_ref, kind, fuel, spine);
     }
     assert(!settle_ok(&s0, rw_of(*a_ref), rw_of(*b_ref)));
     let ghost (rna, rnb) = (Typ::Record(rw_of(*na)), Typ::Record(rw_of(*nb)));
@@ -394,7 +394,7 @@ pub(in crate::plain) fn unify_entries<O: Outside>(
         }
     }
     if !unify_pres(s, out, &pa, &pb) {
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     let ghost sp = *s;
@@ -422,7 +422,7 @@ pub(in crate::plain) fn unify_entries<O: Outside>(
             lemma_rw_below_mono(rw_of(*ra), s0.limit(), s.limit());
             lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
         }
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(e.gap@) };
     }
     let ghost s1 = *s;
@@ -461,7 +461,7 @@ pub(in crate::plain) fn unify_entries<O: Outside>(
             );
         }
     }
-    let d = unify_rows(s, out, na, nb, variant, fuel, spine - 1);
+    let d = unify_rows(s, out, na, nb, kind, fuel, spine - 1);
     proof {
         if go && e.clean && c.plain && c.clean && d.plain && d.clean {
             lemma_extends_trans(&s0, &s1, &s2);
@@ -564,7 +564,7 @@ pub(in crate::plain) fn unify_swap_maybe<O: Outside>(
     rb: &Row,
     a_ref: &Row,
     b_ref: &Row,
-    variant: bool,
+    kind: RowKind,
     fuel: u32,
     spine: u32,
 ) -> (r: Run)
@@ -620,7 +620,7 @@ pub(in crate::plain) fn unify_swap_maybe<O: Outside>(
     let ghost ea = out.assumed();
     let (fb, mb, b_rest): (Ty, Ty, Row) = match surface(s, out, l1, b_ref, ROW_SPINE, true, true) {
         None => {
-            out.escape_row(s, ra, rb, variant);
+            out.escape_row(s, ra, rb, kind);
             return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
         },
         Some(found) => found,
@@ -639,7 +639,7 @@ pub(in crate::plain) fn unify_swap_maybe<O: Outside>(
             lemma_rw_below_mono(rw_of(*ra), s0.limit(), s.limit());
             lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
         }
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(e.gap@) };
     }
     let ghost s1 = *s;
@@ -663,7 +663,7 @@ pub(in crate::plain) fn unify_swap_maybe<O: Outside>(
         lemma_rw_below_mono(rw_of(*na), ss.limit(), s2.limit());
         lemma_rw_below_mono(rw_of(b_rest), ss.limit(), s2.limit());
     }
-    let d = unify_rows(s, out, na, &b_rest, variant, fuel, spine - 1);
+    let d = unify_rows(s, out, na, &b_rest, kind, fuel, spine - 1);
     proof {
         if c.plain && d.plain {
             lemma_good_trans(&s0, &ss, &s1);
@@ -759,7 +759,7 @@ pub(in crate::plain) fn unify_mirror<O: Outside>(
     rb: &Row,
     a_ref: &Row,
     b_ref: &Row,
-    variant: bool,
+    kind: RowKind,
     fuel: u32,
     spine: u32,
 ) -> (r: Run)
@@ -826,11 +826,11 @@ pub(in crate::plain) fn unify_mirror<O: Outside>(
     match surface(s, out, l1, b_ref, ROW_SPINE, true, false) {
         None => {
             if !row_lacks(s, b_ref, l1, ROW_SPINE) {
-                out.escape_row(s, ra, rb, variant);
+                out.escape_row(s, ra, rb, kind);
                 return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Mirror) };
             }
             if !absent_pres(s, out, &pa) {
-                out.escape_row(s, ra, rb, variant);
+                out.escape_row(s, ra, rb, kind);
                 return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
             }
             let ghost sp = *s;
@@ -856,7 +856,7 @@ pub(in crate::plain) fn unify_mirror<O: Outside>(
                 lemma_rres_ext(&s0, &sp, rw_of(*rb), rw_of(*b_ref));
                 lemma_rres_of_stuck(&sp, rw_of(*b_ref));
             }
-            let d = unify_rows(s, out, na, rb, variant, fuel, spine - 1);
+            let d = unify_rows(s, out, na, rb, kind, fuel, spine - 1);
             proof {
                 if d.plain {
                     lemma_good_trans(&s0, &sp, s);
@@ -926,7 +926,7 @@ pub(in crate::plain) fn unify_mirror<O: Outside>(
                 lemma_rw_below_mono(rw_of(*na), s0.limit(), ss.limit());
             }
             if !unify_pres(s, out, &pa, &Ty::Unit) {
-                out.escape_row(s, ra, rb, variant);
+                out.escape_row(s, ra, rb, kind);
                 return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
             }
             let ghost sp = *s;
@@ -946,7 +946,7 @@ pub(in crate::plain) fn unify_mirror<O: Outside>(
                     lemma_rw_below_mono(rw_of(*ra), s0.limit(), s.limit());
                     lemma_rw_below_mono(rw_of(*rb), s0.limit(), s.limit());
                 }
-                out.escape_row(s, ra, rb, variant);
+                out.escape_row(s, ra, rb, kind);
                 return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(e.gap@) };
             }
             let ghost s1 = *s;
@@ -982,7 +982,7 @@ pub(in crate::plain) fn unify_mirror<O: Outside>(
                     );
                 }
             }
-            let d = unify_rows(s, out, na, &b_rest, variant, fuel, spine - 1);
+            let d = unify_rows(s, out, na, &b_rest, kind, fuel, spine - 1);
             proof {
                 if admitted && e.clean && c.plain && c.clean && d.plain && d.clean {
                     lemma_extends_trans(&s0, &s1, &s2);
@@ -1087,7 +1087,7 @@ pub(in crate::plain) fn unify_absent<O: Outside>(
     rb: &Row,
     a_ref: &Row,
     b_ref: &Row,
-    variant: bool,
+    kind: RowKind,
     fuel: u32,
     spine: u32,
 ) -> (r: Run)
@@ -1178,7 +1178,7 @@ pub(in crate::plain) fn unify_absent<O: Outside>(
         }
     }
     if !absent_pres(s, out, &pres) {
-        out.escape_row(s, ra, rb, variant);
+        out.escape_row(s, ra, rb, kind);
         return Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::Maybe) };
     }
     let ghost sp = *s;
@@ -1206,9 +1206,9 @@ pub(in crate::plain) fn unify_absent<O: Outside>(
         lemma_rres_of_stuck(&sp, rw_of(*closed_ref));
     }
     let d = if left {
-        unify_rows(s, out, behind, rb, variant, fuel, spine - 1)
+        unify_rows(s, out, behind, rb, kind, fuel, spine - 1)
     } else {
-        unify_rows(s, out, ra, behind, variant, fuel, spine - 1)
+        unify_rows(s, out, ra, behind, kind, fuel, spine - 1)
     };
     proof {
         if d.plain {

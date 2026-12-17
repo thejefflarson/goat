@@ -83,6 +83,14 @@ pub enum Row {
     },
 }
 
+/// Whether a row belongs to a record or to a variant.
+#[verifier::external_derive]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RowKind {
+    Record,
+    Variant,
+}
+
 /// The source span a type was written at. It is not part of the type: any two
 /// origins compare equal and hash alike, so it never changes how types unify.
 #[verifier::external_derive]

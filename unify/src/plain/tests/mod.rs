@@ -15,7 +15,7 @@ mod surface;
 use crate::plain::{Assume, Head, OCCURS_DEPTH, OCCURS_WORK, Outside, head, unify_plain};
 use crate::subst::store::Store;
 use crate::types::kinds::{Kind, Kinds};
-use crate::types::ty::{METHOD, Origin, PLAIN, Row, Ty, TypeVar};
+use crate::types::ty::{METHOD, Origin, PLAIN, Row, RowKind, Ty, TypeVar};
 use crate::unifier::Unifier;
 use crate::unifier::tests::{SPAN, extend, maybe, unifier};
 use std::rc::Rc;
@@ -111,14 +111,14 @@ impl Outside for Probe {
     fn escape(&mut self, _: &mut Store, _: &Ty, _: &Ty) {
         self.escapes += 1;
     }
-    fn escape_row(&mut self, _: &mut Store, _: &Row, _: &Row, variant: bool) {
+    fn escape_row(&mut self, _: &mut Store, _: &Row, _: &Row, kind: RowKind) {
         self.row_escapes += 1;
-        self.variant_escapes += usize::from(variant);
+        self.variant_escapes += usize::from(kind == RowKind::Variant);
     }
-    fn unexpected_label(&mut self, _: &mut Store, label: &str, _: &Row, _: &Row, _: bool) {
+    fn unexpected_label(&mut self, _: &mut Store, label: &str, _: &Row, _: &Row, _: RowKind) {
         self.unexpected.push(label.to_string());
     }
-    fn missing_label(&mut self, _: &mut Store, label: &str, _: &Row, _: &Row, _: bool) {
+    fn missing_label(&mut self, _: &mut Store, label: &str, _: &Row, _: &Row, _: RowKind) {
         self.missing.push(label.to_string());
     }
     fn surfaced(&mut self, grown: TypeVar, first: TypeVar) {
