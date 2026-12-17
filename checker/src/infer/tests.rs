@@ -1,0 +1,193 @@
+//! What the checker adds to the unifier: the diagnostics it writes for a failure and the
+//! resource error it raises when type variable ids run out. The unifier's own contract is
+//! tested in `goat_unify`.
+
+use super::*;
+
+const SPAN: Span = Span::new(0, 0);
+
+fn extend(label: &str, field: Ty, rest: Row) -> Row {
+    Row::Extend {
+        at: Default::default(),
+        label: label.to_string(),
+        field: Arc::new(field),
+        method: Arc::new(PLAIN),
+        rest: Arc::new(rest),
+    }
+}
+
+fn inferer() -> Inferer {
+    inferer_at(1000)
+}
+
+fn inferer_at(next: TypeVar) -> Inferer {
+    let mut inf = Inferer::default();
+    inf.u.store.skip_ids_to(next);
+    inf
+}
+
+#[test]
+fn a_cycle_route_deeper_than_a_type_may_nest_is_left_out() {
+    let mut ty = Ty::Var(1);
+    for _ in 0..=MAX_UNFOLDED_DEPTH {
+        ty = Ty::Func(vec![ty], Arc::new(Ty::Unit));
+    }
+    assert!(cycle_route(1, &ty).is_empty());
+    let shallow = Ty::Func(vec![Ty::Var(1)], Arc::new(Ty::Unit));
+    assert_eq!(cycle_route(1, &shallow), ["its argument"]);
+}
+
+#[test]
+fn running_out_of_type_variable_ids_is_a_spanned_resource_error() {
+    let lowered = crate::lower::lower("id = program(x) do x done id(1)").unwrap();
+    let mut inf = inferer_at(TypeVar::MAX - 3);
+    inf.infer(&lowered.root);
+    let spent: Vec<_> = inf
+        .errors
+        .iter()
+        .filter(|e| e.message.starts_with("program too complex"))
+        .collect();
+    assert_eq!(spent.len(), 1, "{:?}", inf.errors);
+    assert!(spent[0].span.end > spent[0].span.start);
+}
+
+#[test]
+fn a_variable_bound_to_a_type_containing_it_outside_a_tag_is_an_error() {
+    for ty in [
+        Ty::func(vec![Ty::Var(1)], Ty::Int),
+        Ty::Record(extend("a", Ty::Var(1), Row::Empty)),
+    ] {
+        let mut inf = inferer();
+        inf.unify(&Ty::Var(1), &ty, SPAN);
+        assert_eq!(inf.errors.len(), 1, "{ty}");
+        assert!(inf.errors[0].message.contains("contain itself"), "{ty}");
+    }
+}
+
+#[test]
+fn a_row_variable_that_is_its_own_tail_or_record_field_is_an_error() {
+    for (kind, row) in [
+        (RowKind::Variant, extend("A", Ty::Unit, Row::Var(1))),
+        (
+            RowKind::Record,
+            extend("a", Ty::Record(Row::Var(1)), Row::Empty),
+        ),
+    ] {
+        let mut inf = inferer();
+        inf.u.unify_row(&Row::Var(1), &row, SPAN, kind);
+        inf.settle_unified();
+        assert_eq!(inf.errors.len(), 1);
+        assert!(inf.errors[0].message.contains("contain itself"));
+    }
+}
+
+#[test]
+fn an_error_reads_the_types_as_they_were_when_it_failed() {
+    let record = Ty::Record(extend("x", Ty::Var(2), Row::Empty));
+    let found = Ty::Func(vec![record, Ty::Var(2)], Arc::new(Ty::Unit));
+    let expected = Ty::Func(vec![Ty::Int, Ty::Str], Arc::new(Ty::Unit));
+    let mut inf = inferer();
+    inf.unify(&found, &expected, SPAN);
+    assert_eq!(inf.errors.len(), 1, "{:?}", inf.errors);
+    assert!(inf.u.subst.contains_key(&2));
+    assert!(
+        !inf.errors[0].message.contains("Str"),
+        "{}",
+        inf.errors[0].message
+    );
+}
+
+fn appendable(inf: &mut Inferer, ty: &Ty) -> Result<(), String> {
+    inf.u
+        .constrain(ty, Kinds::of(Kind::Appendable))
+        .map_err(|v| v.message(ty, None))
+}
+
+#[test]
+fn nothing_but_strings_and_lists_is_appendable_and_the_message_says_so() {
+    let mut inf = inferer();
+    assert_eq!(
+        appendable(&mut inf, &Ty::Int),
+        Err("`join` needs strings or lists, but this is `Number`".into())
+    );
+    assert_eq!(
+        appendable(&mut inf, &Ty::Bool),
+        Err("`join` needs strings or lists, but this is `Bool`".into())
+    );
+    assert_eq!(
+        appendable(&mut inf, &Ty::Record(extend("x", Ty::Int, Row::Empty))),
+        Err("`join` needs strings or lists, but this is `{x: Number}`".into())
+    );
+    let shape = Ty::Variant(extend("Circle", Ty::Int, Row::Empty));
+    assert_eq!(
+        appendable(&mut inf, &shape),
+        Err("`join` needs strings or lists, but this is `[Circle: Number]`".into())
+    );
+}
+
+#[test]
+fn a_variable_bound_against_its_constraint_is_reported_in_words() {
+    let mut inf = inferer();
+    let w = inf.u.fresh();
+    appendable(&mut inf, &w).unwrap();
+    inf.unify(&w, &Ty::Int, SPAN);
+    assert_eq!(
+        inf.errors[0].message,
+        "`join` needs strings or lists, but this is `Number`"
+    );
+}
+
+#[test]
+fn two_constrained_variables_that_cannot_agree_are_reported_in_words() {
+    let mut inf = inferer();
+    let (a, b) = (inf.u.fresh(), inf.u.fresh());
+    appendable(&mut inf, &a).unwrap();
+    inf.u.constrain(&b, Kinds::of(Kind::Numeric)).unwrap();
+    inf.unify(&a, &b, SPAN);
+    assert_eq!(
+        inf.errors[0].message,
+        "this would have to be both a number and a string or list"
+    );
+
+    let mut inf = inferer();
+    let func = Ty::func(vec![Ty::Int], Ty::Int);
+    let c = inf.u.fresh();
+    inf.u.constrain(&c, Kinds::of(Kind::Eq)).unwrap();
+    inf.unify(&c, &func, SPAN);
+    assert_eq!(inf.errors[0].message, "can't compare functions");
+}
+
+#[test]
+fn an_open_list_row_refuses_a_tag_that_is_not_part_of_a_list_in_words() {
+    let list_row = || Ty::Variant(extend("Empty", Ty::Unit, Row::Var(7)));
+    let circle = Ty::Variant(extend("Circle", Ty::Int, Row::Var(8)));
+
+    let mut inf = inferer();
+    appendable(&mut inf, &list_row()).unwrap();
+    inf.unify(&circle, &list_row(), SPAN);
+    assert_eq!(
+        inf.errors[0].message,
+        "the tag `Circle` is not allowed here; the other side never has it"
+    );
+
+    let mut inf = inferer();
+    appendable(&mut inf, &list_row()).unwrap();
+    inf.unify(&list_row(), &circle, SPAN);
+    assert_eq!(
+        inf.errors[0].message,
+        "`join` needs strings or lists, but this is `[Circle: Number | t1001]`"
+    );
+}
+
+#[test]
+fn a_constraint_a_row_variable_hands_on_is_reported_in_words() {
+    let mut inf = inferer();
+    let record = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+    inf.u.constrain(&record, Kinds::of(Kind::Numeric)).unwrap();
+    let grown = Ty::Record(extend("y", Ty::Bool, Row::Var(8)));
+    inf.unify(&record, &grown, SPAN);
+    assert_eq!(
+        inf.errors[0].message,
+        "arithmetic needs numbers or records of numbers, but this is `{y: Bool | t1001}`"
+    );
+}

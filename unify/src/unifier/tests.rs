@@ -1,3 +1,4 @@
+use crate::scheme::inst;
 use crate::span::Span;
 use crate::subst::store::Store;
 use crate::types::kinds::{Kind, Kinds, Offender};
@@ -507,5 +508,461 @@ fn a_foreign_type_prints_as_the_name_a_program_writes() {
     assert_eq!(
         Ty::func(vec![foreign("canvas.image"), Ty::Float], Ty::Unit).to_string(),
         "(image, Number) -> Unit"
+    );
+}
+
+/// `μbinder. [label: binder | tail]`
+fn chain(binder: TypeVar, label: &str, tail: Row) -> Ty {
+    Ty::Rec(
+        binder,
+        Arc::new(Ty::Variant(extend(label, Ty::Var(binder), tail))),
+    )
+}
+
+/// `μbinder. [Empty, Link: {0: Number, 1: binder}]`
+fn list(binder: TypeVar) -> Ty {
+    let link = Ty::Record(extend(
+        "0",
+        Ty::Int,
+        extend("1", Ty::Var(binder), Row::Empty),
+    ));
+    Ty::Rec(
+        binder,
+        Arc::new(Ty::Variant(extend(
+            "Empty",
+            Ty::Unit,
+            extend("Link", link, Row::Empty),
+        ))),
+    )
+}
+
+/// `v_n = (v_{n-1}, v_{n-1})`: a type of 2^n terms that is n nodes as a graph.
+fn doubled(u: &mut Unifier, depth: TypeVar) -> Ty {
+    for var in 1..=depth {
+        if u.store.bound_ty(&var).is_some() {
+            continue;
+        }
+        let below = Ty::Var(var - 1);
+        u.store
+            .bind_ty(var, Rc::new(Ty::Func(vec![below.clone()], Arc::new(below))));
+    }
+    Ty::Var(depth)
+}
+
+fn unify_clean(a: &Ty, b: &Ty) -> Unifier {
+    let mut u = unifier();
+    u.unify(a, b, SPAN);
+    assert!(u.raised.is_empty());
+    u
+}
+
+#[test]
+fn a_variable_an_enclosing_binder_shadows_is_left_alone() {
+    let mut u = unifier();
+    u.unify(&Ty::Var(7), &Ty::Str, SPAN);
+    let shadowed = chain(7, "Link", Row::Empty);
+    assert_eq!(u.resolve(&shadowed), shadowed);
+    let outside = Ty::func(vec![Ty::Var(7)], shadowed.clone());
+    assert_eq!(
+        u.resolve(&outside),
+        Ty::func(vec![Ty::Str], shadowed.clone())
+    );
+    let through = Ty::Rec(
+        8,
+        Arc::new(Ty::Variant(extend(
+            "Cons",
+            Ty::Record(extend("0", Ty::Var(7), Row::Empty)),
+            extend("Link", Ty::Var(8), Row::Empty),
+        ))),
+    );
+    let resolved = u.resolve(&through);
+    assert!(resolved.to_string().contains("String"), "{resolved}");
+}
+
+#[test]
+fn type_variable_ids_stop_at_the_maximum_instead_of_wrapping() {
+    let mut u = unifier();
+    u.store.skip_ids_to(TypeVar::MAX);
+    assert_eq!(u.fresh_id(), TypeVar::MAX);
+    assert_eq!(u.fresh_id(), TypeVar::MAX);
+}
+
+#[test]
+fn recursive_types_that_unfold_to_each_other_unify() {
+    let one = chain(100, "A", Row::Empty);
+    let two = Ty::Rec(
+        101,
+        Arc::new(Ty::Variant(extend(
+            "A",
+            Ty::Variant(extend("A", Ty::Var(101), Row::Empty)),
+            Row::Empty,
+        ))),
+    );
+    unify_clean(&one, &two);
+    unify_clean(&two, &one);
+}
+
+#[test]
+fn mutually_recursive_open_shapes_unify_and_share_their_tails() {
+    let one = chain(100, "A", Row::Var(1));
+    let two = Ty::Rec(
+        101,
+        Arc::new(Ty::Variant(extend(
+            "A",
+            Ty::Variant(extend("A", Ty::Var(101), Row::Var(2))),
+            Row::Var(2),
+        ))),
+    );
+    let u = unify_clean(&one, &two);
+    assert_eq!(u.resolve_row(&Row::Var(1)), u.resolve_row(&Row::Var(2)));
+}
+
+#[test]
+fn recursive_types_that_differ_are_an_error_not_a_loop() {
+    let mut u = unifier();
+    u.unify(
+        &chain(100, "A", Row::Empty),
+        &chain(101, "B", Row::Empty),
+        SPAN,
+    );
+    assert!(!u.raised.is_empty());
+
+    let mut u = unifier();
+    let finite = Ty::Variant(extend(
+        "A",
+        Ty::Variant(extend("A", Ty::Int, Row::Empty)),
+        Row::Empty,
+    ));
+    u.unify(&chain(100, "A", Row::Empty), &finite, SPAN);
+    assert!(!u.raised.is_empty());
+}
+
+#[test]
+fn a_variable_bound_to_a_type_containing_it_under_a_tag_finishes_as_recursive() {
+    let mut u = unifier();
+    let under_tag = Ty::Variant(extend("A", Ty::Var(1), Row::Empty));
+    u.unify(&Ty::Var(1), &under_tag, SPAN);
+    assert!(u.raised.is_empty());
+    let resolved = u.finish(&Ty::Var(1));
+    let Ty::Rec(binder, body) = &resolved else {
+        panic!("{resolved}");
+    };
+    assert_eq!(
+        **body,
+        Ty::Variant(extend("A", Ty::Var(*binder), Row::Empty))
+    );
+}
+
+#[test]
+fn a_variable_bound_to_a_type_containing_it_outside_a_tag_is_a_cycle() {
+    for ty in [
+        Ty::func(vec![Ty::Var(1)], Ty::Int),
+        Ty::Record(extend("a", Ty::Var(1), Row::Empty)),
+        // one mention under a tag does not excuse another outside it
+        Ty::Record(extend(
+            "a",
+            Ty::Var(1),
+            extend(
+                "b",
+                Ty::Variant(extend("A", Ty::Var(1), Row::Empty)),
+                Row::Empty,
+            ),
+        )),
+    ] {
+        let mut u = unifier();
+        u.unify(&Ty::Var(1), &ty, SPAN);
+        assert!(
+            matches!(failures(&mut u)[..], [UnifyFailure::Cycle { var: 1, .. }]),
+            "{ty}"
+        );
+        assert!(!u.subst.contains_key(&1));
+    }
+}
+
+#[test]
+fn a_row_variable_mentioned_only_in_its_own_payload_finishes_as_recursive() {
+    let mut u = unifier();
+    let row = extend("Link", Ty::Variant(Row::Var(1)), Row::Var(2));
+    u.unify_row(&Row::Var(1), &row, SPAN, RowKind::Variant);
+    assert!(u.raised.is_empty());
+    let resolved = u.finish(&Ty::Variant(Row::Var(1)));
+    assert!(matches!(resolved, Ty::Rec(..)), "{resolved}");
+}
+
+#[test]
+fn a_row_variable_that_is_its_own_tail_or_record_field_is_a_row_cycle() {
+    for (kind, row) in [
+        (RowKind::Variant, extend("A", Ty::Unit, Row::Var(1))),
+        (
+            RowKind::Record,
+            extend("a", Ty::Record(Row::Var(1)), Row::Empty),
+        ),
+    ] {
+        let mut u = unifier();
+        u.unify_row(&Row::Var(1), &row, SPAN, kind);
+        assert!(
+            matches!(failures(&mut u)[..], [UnifyFailure::RowCycle(k)] if k == kind),
+            "a row cycle of the kind unified"
+        );
+    }
+}
+
+#[test]
+fn a_failure_reads_the_types_as_they_were_when_it_failed() {
+    let record = Ty::Record(extend("x", Ty::Var(2), Row::Empty));
+    let found = Ty::Func(vec![record, Ty::Var(2)], Arc::new(Ty::Unit));
+    let expected = Ty::Func(vec![Ty::Int, Ty::Str], Arc::new(Ty::Unit));
+    let mut u = unifier();
+    u.unify(&found, &expected, SPAN);
+    assert_eq!(u.raised.len(), 1);
+    assert!(u.subst.contains_key(&2));
+    let mark = u.raised[0].mark;
+    u.view(mark);
+    assert_eq!(u.resolve(&Ty::Var(2)), Ty::Var(2));
+    u.view_now();
+    assert_eq!(u.resolve(&Ty::Var(2)), Ty::Str);
+}
+
+#[test]
+fn a_store_read_at_a_mark_ignores_later_and_replaced_bindings() {
+    let mut u = unifier();
+    u.store.bind_ty(1, Rc::new(Ty::Int));
+    let mark = u.mark();
+    u.store.bind_ty(2, Rc::new(Ty::Bool));
+    // The table can replace a binding, though the store never does: this reads one back.
+    u.store.subst.insert(1, Rc::new(Ty::Str));
+    u.view(mark);
+    assert_eq!(u.resolve(&Ty::Var(1)), Ty::Int);
+    assert_eq!(u.resolve(&Ty::Var(2)), Ty::Var(2));
+    u.view_now();
+    assert_eq!(u.resolve(&Ty::Var(1)), Ty::Str);
+    assert_eq!(u.resolve(&Ty::Var(2)), Ty::Bool);
+}
+
+#[test]
+fn instantiating_a_recursive_scheme_renames_its_binder() {
+    let mut u = unifier();
+    let ty = Ty::func(vec![chain(5, "A", Row::Var(7))], Ty::Var(7));
+    let mut binders = Vec::new();
+    ty.rec_binders(&mut binders);
+    let mut instance = || {
+        let fresh = inst::instantiate(&mut u.store, &[7], &binders, false);
+        inst::rename_ty(&ty, &fresh.minted.renaming)
+    };
+    let (first, second) = (instance(), instance());
+    let binder = |t: &Ty| match t {
+        Ty::Func(args, _) => match &args[0] {
+            Ty::Rec(b, body) => {
+                assert!(
+                    matches!(&**body, Ty::Variant(Row::Extend { field, .. }) if **field == Ty::Var(*b))
+                );
+                *b
+            }
+            other => panic!("{other}"),
+        },
+        other => panic!("{other}"),
+    };
+    let (a, b) = (binder(&first), binder(&second));
+    assert!(a != 5 && b != 5 && a != b);
+}
+
+#[test]
+fn resolving_substitutes_inside_a_recursive_body_only_for_free_variables() {
+    let mut u = unifier();
+    u.store.bind_ty(1, Rc::new(Ty::Int));
+    let rec = Ty::Rec(
+        5,
+        Arc::new(Ty::Variant(extend(
+            "A",
+            Ty::Record(extend("0", Ty::Var(1), extend("1", Ty::Var(5), Row::Empty))),
+            Row::Empty,
+        ))),
+    );
+    let Ty::Rec(_, body) = u.resolve(&rec) else {
+        panic!("lost the binder");
+    };
+    assert_eq!(body.to_string(), "[A: {0: Number, 1: t5}]",);
+}
+
+#[test]
+fn strings_and_lists_are_appendable() {
+    let mut u = unifier();
+    assert!(u.constrain(&Ty::Str, Kinds::of(Kind::Appendable)).is_ok());
+    assert!(u.constrain(&list(100), Kinds::of(Kind::Appendable)).is_ok());
+    let open = Ty::Variant(extend("Empty", Ty::Unit, Row::Var(1)));
+    assert!(u.constrain(&open, Kinds::of(Kind::Appendable)).is_ok());
+}
+
+#[test]
+fn nothing_else_is_appendable() {
+    let mut u = unifier();
+    let record = Ty::Record(extend("x", Ty::Int, Row::Empty));
+    let shape = Ty::Variant(extend("Circle", Ty::Int, Row::Empty));
+    let func = Ty::func(vec![Ty::Int], Ty::Int);
+    for ty in [Ty::Int, Ty::Bool, record, shape, func] {
+        let violation = u
+            .constrain(&ty, Kinds::of(Kind::Appendable))
+            .expect_err("not appendable");
+        assert_eq!(violation.kind, Kind::Appendable);
+        assert_eq!(violation.offender, Offender::Type(ty));
+    }
+}
+
+#[test]
+fn a_variable_is_checked_when_it_is_bound() {
+    let mut u = unifier();
+    let v = u.fresh();
+    assert!(u.constrain(&v, Kinds::of(Kind::Appendable)).is_ok());
+    u.unify(&v, &Ty::Str, SPAN);
+    assert!(u.raised.is_empty());
+
+    let w = u.fresh();
+    u.constrain(&w, Kinds::of(Kind::Appendable)).unwrap();
+    u.unify(&w, &Ty::Int, SPAN);
+    assert!(matches!(
+        failures(&mut u)[..],
+        [UnifyFailure::Violation { .. }]
+    ));
+}
+
+#[test]
+fn two_constrained_variables_intersect_their_constraints() {
+    let mut u = unifier();
+    let (a, b) = (u.fresh(), u.fresh());
+    u.constrain(&a, Kinds::of(Kind::Appendable)).unwrap();
+    u.constrain(&b, Kinds::of(Kind::Numeric)).unwrap();
+    u.unify(&a, &b, SPAN);
+    assert!(matches!(
+        &failures(&mut u)[..],
+        [UnifyFailure::Violation { violation, .. }] if violation.offender == Offender::Both
+    ));
+
+    let mut u = unifier();
+    let (a, b) = (u.fresh(), u.fresh());
+    u.constrain(&a, Kinds::of(Kind::Eq)).unwrap();
+    u.constrain(&b, Kinds::of(Kind::Numeric)).unwrap();
+    u.unify(&a, &b, SPAN);
+    u.unify(&b, &Ty::Int, SPAN);
+    assert!(u.raised.is_empty());
+    let func = Ty::func(vec![Ty::Int], Ty::Int);
+    let c = u.fresh();
+    u.constrain(&c, Kinds::of(Kind::Eq)).unwrap();
+    u.unify(&c, &func, SPAN);
+    assert!(matches!(
+        &failures(&mut u)[..],
+        [UnifyFailure::Violation { violation, .. }] if violation.kind == Kind::Eq
+    ));
+}
+
+#[test]
+fn an_open_list_row_refuses_a_tag_that_is_not_part_of_a_list() {
+    let list_row = || Ty::Variant(extend("Empty", Ty::Unit, Row::Var(7)));
+    let circle = Ty::Variant(extend("Circle", Ty::Int, Row::Var(8)));
+
+    let mut u = unifier();
+    u.constrain(&list_row(), Kinds::of(Kind::Appendable))
+        .unwrap();
+    u.unify(&circle, &list_row(), SPAN);
+    assert!(matches!(
+        failures(&mut u)[..],
+        [UnifyFailure::Unexpected { .. }]
+    ));
+
+    let mut u = unifier();
+    u.constrain(&list_row(), Kinds::of(Kind::Appendable))
+        .unwrap();
+    u.unify(&list_row(), &circle, SPAN);
+    assert!(matches!(
+        &failures(&mut u)[..],
+        [UnifyFailure::Violation { violation, .. }] if violation.kind == Kind::Appendable
+    ));
+}
+
+#[test]
+fn a_row_variable_hands_its_constraint_to_the_fields_it_gains() {
+    let mut u = unifier();
+    let record = Ty::Record(extend("x", Ty::Int, Row::Var(7)));
+    u.constrain(&record, Kinds::of(Kind::Numeric)).unwrap();
+    let grown = Ty::Record(extend("y", Ty::Bool, Row::Var(8)));
+    u.unify(&record, &grown, SPAN);
+    assert!(matches!(
+        &failures(&mut u)[..],
+        [UnifyFailure::Violation { violation, .. }] if violation.kind == Kind::Numeric
+    ));
+}
+
+#[test]
+fn types_are_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Ty>();
+    assert_send_sync::<Row>();
+}
+
+#[test]
+fn measuring_a_type_follows_variables_once_however_often_they_are_mentioned() {
+    let mut u = unifier();
+    let small = doubled(&mut u, 12);
+    let huge = doubled(&mut u, 60);
+    assert!(u.within_unfold_budget(&small));
+    assert!(!u.within_unfold_budget(&huge));
+    assert!(!u.within_term_budget(&small));
+}
+
+#[test]
+fn finished_types_share_what_was_measured_without_changing_the_verdict() {
+    let mut u = unifier();
+    let small = doubled(&mut u, 12);
+    let huge = doubled(&mut u, 60);
+    for _ in 0..2 {
+        assert!(u.within_finished_budget(&small));
+        assert!(!u.within_finished_budget(&huge));
+        assert!(u.within_finished_budget(&small));
+    }
+}
+
+#[test]
+fn the_occurs_check_searches_a_shared_part_once() {
+    let mut u = unifier();
+    let huge = doubled(&mut u, 60);
+    assert!(!u.occurs_deep(999, &huge));
+    u.store.bind_ty(0, Rc::new(Ty::Var(999)));
+    assert!(u.occurs_deep(999, &huge));
+}
+
+#[test]
+fn resolving_keeps_the_parts_the_substitution_leaves_alone() {
+    let mut u = unifier();
+    let receiver = Arc::new(Ty::Record(extend("n", Ty::Int, Row::Empty)));
+    let before = Ty::Func(vec![Ty::Var(1)], Arc::clone(&receiver));
+    u.store.bind_ty(1, Rc::new(Ty::Bool));
+    let Ty::Func(args, after) = u.resolve(&Ty::Func(
+        vec![Ty::Var(1)],
+        Arc::new(Ty::Record(extend("m", before, Row::Empty))),
+    )) else {
+        panic!("a function resolves to a function");
+    };
+    assert_eq!(args, [Ty::Bool]);
+    let Ty::Record(Row::Extend { field, .. }) = &*after else {
+        panic!("the result stays a record");
+    };
+    let Ty::Func(_, kept) = &**field else {
+        panic!("the field stays a function");
+    };
+    assert!(Arc::ptr_eq(kept, &receiver));
+}
+
+#[test]
+fn a_variable_resolves_afresh_after_it_is_bound_further() {
+    let mut u = unifier();
+    u.store
+        .bind_ty(1, Rc::new(Ty::Func(vec![Ty::Var(2)], Arc::new(Ty::Int))));
+    assert_eq!(
+        u.resolve(&Ty::Var(1)),
+        Ty::Func(vec![Ty::Var(2)], Arc::new(Ty::Int))
+    );
+    u.store.bind_ty(2, Rc::new(Ty::Str));
+    assert_eq!(
+        u.resolve(&Ty::Var(1)),
+        Ty::Func(vec![Ty::Str], Arc::new(Ty::Int))
     );
 }
