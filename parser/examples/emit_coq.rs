@@ -1,8 +1,8 @@
-//! Writes `proofs/GoatGrammar.v`: `grammar/goat.peg` as Coq data (ADR 0030).
+//! Writes `proofs/Syntax/Grammar.v`: `grammar/goat.peg` as Coq data (ADR 0030).
 //! Sequences and choices nest to the right, and recovery annotations are
 //! dropped because they change nothing about valid input.
 //!
-//!     cargo run -q -p goat_parser --example emit_coq > proofs/GoatGrammar.v
+//!     cargo run -q -p goat_parser --example emit_coq > proofs/Syntax/Grammar.v
 
 use goat_parser::lexer::TokenKind;
 use goat_parser::peg::{Expr, Grammar, Terminal};

@@ -5,6 +5,7 @@ authors = ["Jeff Larson <thejefflarson@gmail.com>"]
 edition = "2024"
 
 [dependencies]
+goat_abi = { path = "../abi" }
 goat_mir = { path = "../mir" }
 wasm-encoder = "0.263.0"
 

@@ -33,7 +33,7 @@ expect firmware/rp2040/src/main.rs firmware=true rust=false
 expect hosts/apple/GoatKit/Sources/GoatCanvas/Frame.swift rust=true native=true apple=true
 expect hosts/apple/App/GoatApp.swift apple=true rust=false native=false
 expect differential/driver.ml coq=true rust=false
-expect proofs/GoatSound.v coq=true rust=false verus=false
+expect proofs/Soundness/Sound.v coq=true rust=false verus=false
 expect proofs/verus/PINS verus=true coq=true
 expect docs/adr/0001-x.md rust=false native=false firmware=false coq=false verus=false docker=false apple=false
 expect .github/path-groups rust=true native=true firmware=true coq=true verus=true docker=true apple=true

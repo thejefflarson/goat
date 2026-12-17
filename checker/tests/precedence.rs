@@ -1,5 +1,5 @@
 //! The operator precedence the Coq model of operator runs reads
-//! (`proofs/GoatPrec.v`, ADR 0030). The table in `proofs/GoatPrecTable.v` is
+//! (`proofs/Syntax/Precedence/Precedence.v`, ADR 0030). The table in `proofs/Syntax/Precedence/Table.v` is
 //! observed from lowering, not copied from `lower.rs`: for every operator
 //! already on lowering's stack and every infix operator that arrives next, it
 //! records whether lowering folds the first before pushing the second. Coq
@@ -8,7 +8,10 @@
 use goat_checker::hir::{BinOp, Expr, ExprKind};
 use goat_testkit::{NO_PRELUDE, lowered_root};
 
-const TABLE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../proofs/GoatPrecTable.v");
+const TABLE_PATH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../proofs/Syntax/Precedence/Table.v"
+);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Op {
@@ -74,7 +77,7 @@ fn precedence_table() -> String {
          From Stdlib Require Import List PeanoNat.\n\
          Import ListNotations.\n\
          Require Import Goat.Goat_ott.\n\
-         Require Import Goat.GoatPrec.\n\n\
+         Require Import Goat.Syntax.Precedence.Precedence.\n\n\
          Definition folds_table : list (lop * lop * bool) := [\n{}\n].\n\n\
          Lemma prec_agrees :\n  \
          List.map (fun r => Nat.leb (prec (snd (fst r))) (prec (fst (fst r)))) folds_table\n  \
@@ -92,10 +95,11 @@ fn the_coq_precedence_table_matches_lowering() {
     if std::env::var_os("UPDATE_PRECEDENCE_TABLE").is_some() {
         std::fs::write(TABLE_PATH, &generated).expect("write the table");
     }
-    let committed = std::fs::read_to_string(TABLE_PATH).expect("proofs/GoatPrecTable.v exists");
+    let committed =
+        std::fs::read_to_string(TABLE_PATH).expect("proofs/Syntax/Precedence/Table.v exists");
     assert!(
         committed == generated,
-        "proofs/GoatPrecTable.v is stale; run with UPDATE_PRECEDENCE_TABLE=1 and commit"
+        "proofs/Syntax/Precedence/Table.v is stale; run with UPDATE_PRECEDENCE_TABLE=1 and commit"
     );
 }
 
@@ -130,7 +134,7 @@ fn int(expr: &Expr) -> i64 {
 }
 
 /// The denotation of `-x` is `0 - x`, and of a bare `-3` the literal `-3`
-/// (`proofs/GoatDen.v`, `D_neg_chain` and `D_neg_int`).
+/// (`proofs/Syntax/Denotation/Denotation.v`, `D_neg_chain` and `D_neg_int`).
 #[test]
 fn a_negation_lowers_to_zero_minus_the_operand_or_a_negative_literal() {
     assert_eq!(int(&lowered_root(NO_PRELUDE, "-3")), -3);

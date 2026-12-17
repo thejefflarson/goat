@@ -3,10 +3,10 @@
 # `make`              regenerate Goat_ott.v from the Ott source, then compile.
 # `make gen`          regenerate Goat_ott.v only.
 # `make coq`          compile the committed .v files under rocq.
-# `make check-admits` fail unless proofs/*.v holds exactly the tracked admits.
-# `make gen-grammar`  regenerate GoatGrammar.v from grammar/goat.peg.
-# `make check-grammar` fail if GoatGrammar.v is stale against grammar/goat.peg.
-# `make check-assumptions` fail unless every theorem GoatAssumptions.v lists is closed (T1 over text rests on the two Unicode parameters alone).
+# `make check-admits` fail unless proofs/**/*.v holds exactly the tracked admits.
+# `make gen-grammar`  regenerate Syntax/Grammar.v from grammar/goat.peg.
+# `make check-grammar` fail if Syntax/Grammar.v is stale against grammar/goat.peg.
+# `make check-assumptions` fail unless every theorem Assumptions.v lists is closed (T1 over text rests on the two Unicode parameters alone).
 # `make check-axioms` fail on any axiom, parameter or admit outside the lexer's two Unicode parameters.
 # `make differential` extract the proven inference algorithm, the lexer and the parser, and compare them with the Rust checker, lexer and parser.
 # `make ci`           check Ott and grammar sync + admit count, compile, check assumptions, differential.
@@ -20,7 +20,7 @@ COQMAKEFILE ?= rocq makefile
 
 OTT_SRC   = goat_ln.ott
 GEN       = Goat_ott.v
-GRAMMAR   = GoatGrammar.v
+GRAMMAR   = Syntax/Grammar.v
 EMIT      = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example emit_coq
 OTT_FLAGS = -coq_lngen true -coq_expand_list_types true
 DIFF_DIR  = _differential
@@ -30,7 +30,7 @@ PARSEDUMP = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example 
 
 .PHONY: all gen coq ci check-gen check-grammar gen-grammar check-assumptions check-axioms check-admits differential clean
 
-# No admits are allowed: every proof in proofs/*.v must be closed.
+# No admits are allowed: every proof in proofs/**/*.v must be closed.
 EXPECTED_ADMITS = 0
 
 all: gen coq
@@ -49,7 +49,7 @@ coq: CoqMakefile
 	@rc=0; $(MAKE) -f CoqMakefile $(if $(FILETIMES),TIMECMD="./timeit.sh") || rc=$$?; \
 	  $(if $(filter 0,$(COQ_CACHE)),:,./cache.sh save || true); exit $$rc
 
-CoqMakefile: _CoqProject $(GEN) GoatProofs.v
+CoqMakefile: _CoqProject $(GEN) Calculus/OttLemmas.v
 	$(COQMAKEFILE) -f _CoqProject -o CoqMakefile
 
 # Reproducibility gate: regenerate into a scratch file and compare. A drift
@@ -62,36 +62,36 @@ check-gen: $(OTT_SRC)
 	@echo "$(GEN) is in sync with $(OTT_SRC)."
 
 # The grammar enters Coq by generation, never by hand (ADR 0030). A drift here
-# means GoatGrammar.v no longer matches grammar/goat.peg.
+# means Syntax/Grammar.v no longer matches grammar/goat.peg.
 gen-grammar:
 	$(EMIT) > $(GRAMMAR)
 
 check-grammar: ../grammar/goat.peg
-	$(EMIT) > GoatGrammar.gen.v
-	@diff -u $(GRAMMAR) GoatGrammar.gen.v \
-	  || { echo "ERROR: $(GRAMMAR) is stale; run 'make gen-grammar' and commit."; rm -f GoatGrammar.gen.v; exit 1; }
-	@rm -f GoatGrammar.gen.v
+	$(EMIT) > Syntax/Grammar.gen.v
+	@diff -u $(GRAMMAR) Syntax/Grammar.gen.v \
+	  || { echo "ERROR: $(GRAMMAR) is stale; run 'make gen-grammar' and commit."; rm -f Syntax/Grammar.gen.v; exit 1; }
+	@rm -f Syntax/Grammar.gen.v
 	@echo "$(GRAMMAR) is in sync with grammar/goat.peg."
 
-# Every theorem GoatAssumptions.v lists must rest on no axiom and no admit,
+# Every theorem Assumptions.v lists must rest on no axiom and no admit,
 # except OPEN_THEOREM, the lexer's T1 at the Unicode tables, which rests on
 # exactly the two parameters in OPEN_AXIOMS. The expected count and names come
-# from the `Print Assumptions` lines in GoatAssumptions.v, which must match the
+# from the `Print Assumptions` lines in Assumptions.v, which must match the
 # pinned list in $(EXPECTED), so deleting a line there fails.
 OPEN_THEOREM = parse_text_denotes_xid
 OPEN_AXIOMS  = xid_cont_hi xid_start_hi
 EXPECTED     = assumptions.expected
 
 check-assumptions: coq
-	@listed=$$(sed -n 's/^Print Assumptions \(.*\)\./\1/p' GoatAssumptions.v); \
-	echo "$$listed" | diff -u $(EXPECTED) - || { echo "ERROR: GoatAssumptions.v disagrees with $(EXPECTED); update both on purpose."; exit 1; }; \
+	@listed=$$(sed -n 's/^Print Assumptions \(.*\)\./\1/p' Assumptions.v); \
+	echo "$$listed" | diff -u $(EXPECTED) - || { echo "ERROR: Assumptions.v disagrees with $(EXPECTED); update both on purpose."; exit 1; }; \
 	closed=$$(echo "$$listed" | grep -vx '$(OPEN_THEOREM)'); \
-	[ "$$closed" != "$$listed" ] || { echo "ERROR: GoatAssumptions.v does not list $(OPEN_THEOREM)"; exit 1; }; \
+	[ "$$closed" != "$$listed" ] || { echo "ERROR: Assumptions.v does not list $(OPEN_THEOREM)"; exit 1; }; \
 	want=$$(echo "$$closed" | wc -l | tr -d '[:space:]'); \
-	out=$$(rocq compile -R . Goat GoatAssumptions.v) || { echo "$$out"; exit 1; }; \
+	out=$$(rocq compile -R . Goat Assumptions.v) || { echo "$$out"; exit 1; }; \
 	n=$$(echo "$$out" | grep -c '^Closed under the global context'); \
 	if [ "$$n" != "$$want" ]; then \
-	  echo "ERROR: expected $$want closed theorems, found $$n; GoatAssumptions.v lists:" $$closed; \
+	  echo "ERROR: expected $$want closed theorems, found $$n; Assumptions.v lists:" $$closed; \
 	  echo "$$out"; exit 1; \
 	fi; \
 	axioms=$$(echo "$$out" | sed -n '/^Axioms:/,$$p' | grep -v '^Axioms:' | sed 's/ :.*//' | sort | tr '\n' ' '); \
@@ -101,7 +101,7 @@ check-assumptions: coq
 	fi; \
 	echo "check-assumptions: $$want theorems closed: $$(echo $$closed | sed 's/ /, /g'); $(OPEN_THEOREM) rests on $(OPEN_AXIOMS) alone -- ok."
 
-# No axiom, parameter or admit in proofs/*.v beyond the lexer's two Unicode
+# No axiom, parameter or admit in proofs/**/*.v beyond the lexer's two Unicode
 # parameters (check-axioms.sh).
 check-axioms:
 	@./check-axioms.sh
@@ -109,13 +109,13 @@ check-axioms:
 # Frozen-admit guard: fail if the `Admitted.` count in the sources drifts from
 # EXPECTED_ADMITS, so a green proof build never hides an open lemma.
 check-admits:
-	@n=$$(grep -rn '^Admitted\.' *.v | wc -l | tr -d '[:space:]'); \
+	@n=$$(grep -rn --include='*.v' --exclude-dir=_differential '^Admitted\.' . | wc -l | tr -d '[:space:]'); \
 	if [ "$$n" != "$(EXPECTED_ADMITS)" ]; then \
-	  echo "ERROR: proofs/*.v has $$n 'Admitted.' (expected $(EXPECTED_ADMITS))."; \
-	  grep -rn '^Admitted\.' *.v; \
+	  echo "ERROR: proofs/**/*.v has $$n 'Admitted.' (expected $(EXPECTED_ADMITS))."; \
+	  grep -rn --include='*.v' --exclude-dir=_differential '^Admitted\.' .; \
 	  exit 1; \
 	fi; \
-	echo "check-admits: $$n 'Admitted.' in proofs/*.v (expected $(EXPECTED_ADMITS)) -- ok."
+	echo "check-admits: $$n 'Admitted.' in proofs/**/*.v (expected $(EXPECTED_ADMITS)) -- ok."
 
 # The proven algorithm is tied to the Rust checker by running both on the same
 # programs (ADR 0037, decision 6; differential/README.md).
@@ -123,7 +123,7 @@ differential: coq
 	@$(call phase,differential: extract inference)
 	rm -rf $(DIFF_DIR)
 	mkdir $(DIFF_DIR)
-	cd $(DIFF_DIR) && rocq compile -R .. Goat ../GoatExtract.v
+	cd $(DIFF_DIR) && rocq compile -R .. Goat ../Extract/Inference.v
 	cp ../differential/driver.ml $(DIFF_DIR)/
 	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a goat_infer.mli goat_infer.ml driver.ml -o driver
 	$(CORPUS) > $(DIFF_DIR)/corpus.tsv
@@ -135,14 +135,14 @@ differential: coq
 	@$(call phase,differential: row fuzzer)
 	../differential/rowfuzz/run.sh $(DIFF_DIR)/goat_infer.ml $(DIFF_DIR)/rowfuzz
 	@$(call phase,differential: extract lexer)
-	cd $(DIFF_DIR) && rocq compile -R .. Goat ../GoatLexExtract.v
+	cd $(DIFF_DIR) && rocq compile -R .. Goat ../Extract/Lexer.v
 	cp ../differential/lex_driver.ml $(DIFF_DIR)/
 	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a goat_lex.mli goat_lex.ml lex_driver.ml -o lex_driver
 	$(CORPUS) -- --sources | $(LEXDUMP) > $(DIFF_DIR)/lex.tsv
 	@$(call phase,differential: run lexer)
 	$(DIFF_DIR)/lex_driver $(DIFF_DIR)/lex.tsv
 	@$(call phase,differential: extract parser)
-	cd $(DIFF_DIR) && rocq compile -R .. Goat ../GoatPegExtract.v
+	cd $(DIFF_DIR) && rocq compile -R .. Goat ../Extract/Parser.v
 	cp ../differential/parse_driver.ml $(DIFF_DIR)/
 	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a goat_parse.mli goat_parse.ml parse_driver.ml -o parse_driver
 	@$(call phase,differential: run parser)
@@ -172,6 +172,6 @@ ci:
 
 clean:
 	-$(MAKE) -f CoqMakefile clean 2>/dev/null || true
-	rm -f CoqMakefile CoqMakefile.conf CoqMakefile.d .coqdeps.d Goat_ott.gen.v GoatGrammar.gen.v
-	rm -f *.vo *.vok *.vos *.glob .*.aux
+	rm -f CoqMakefile CoqMakefile.conf CoqMakefile.d .coqdeps.d Goat_ott.gen.v Syntax/Grammar.gen.v
+	find . -path ./_differential -prune -o \( -name '*.vo' -o -name '*.vok' -o -name '*.vos' -o -name '*.glob' -o -name '.*.aux' \) -exec rm -f {} +
 	rm -rf $(DIFF_DIR)

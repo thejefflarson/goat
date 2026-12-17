@@ -1,0 +1,225 @@
+(* Foreign host calls, worked (phase 6b).  A `foreign` declaration is a context
+   entry at a curried arrow over the boundary types, and a program that calls
+   it is typed there.  Evaluating the name steps to whatever the host hands
+   back at its type (a literal, or a constant function for a function
+   result), or traps; progress, preservation and soundness hold whatever it
+   does (`progress_host`, `preservation_host`, `soundness_host`). *)
+
+From Stdlib Require Import List.
+Import ListNotations.
+Require Import Metalib.Metatheory.
+Require Import Goat.Goat_ott.
+Require Import Goat.Calculus.Defs.
+Require Import Goat.Calculus.Subst.
+Require Import Goat.Soundness.Meta.
+Require Import Goat.Soundness.Sound.
+Require Import Goat.Syntax.Denotation.Denotation.
+
+(* `forward = foreign "turtle" "forward" (Number) -> Unit` *)
+Definition forward_ctx (x : atom) : ctx :=
+  [(x, sch_mono (typ_Arrow typ_Float typ_Unit))].
+
+Lemma forward_host_ctx : forall x, host_ctx (forward_ctx x).
+Proof.
+  intros x y s Hb. destruct Hb as [E | []]. inversion E; subst.
+  eexists; split; [ reflexivity | apply ht_last; exact I ].
+Qed.
+
+(* `forward(10)` has type `Unit`. *)
+Example forward_call_typed : forall x,
+  typing d_any (forward_ctx x) (e_app (e_fvar_f x) (e_dec 10)) typ_Unit.
+Proof.
+  intros x. eapply T_App.
+  - apply T_Var with (s := sch_mono (typ_Arrow typ_Float typ_Unit));
+      [ solve_uniq | left; reflexivity | apply inst_mono_self ].
+  - apply T_Dec. solve_uniq.
+Qed.
+
+(* Evaluating the name gives the host's function: here the one that returns
+   `()`.  The call then runs it, so `forward(10)` reaches `()`. *)
+Example forward_call_runs : forall x,
+  @hmultistep (forward_ctx x) (e_app (e_fvar_f x) (e_dec 10)) e_unit.
+Proof.
+  intros x.
+  eapply ms_step.
+  - apply st_app1. eapply st_host; [ left; reflexivity | apply ht_last; exact I | ].
+    apply hr_fun, hr_unit.
+  - eapply ms_step; [ apply st_beta; constructor | ].
+    apply ms_refl.
+Qed.
+
+(* The host may instead trap, at any use of the name. *)
+Example forward_call_may_trap : forall x,
+  @htraps (forward_ctx x) (e_app (e_fvar_f x) (e_dec 10)) trap_host.
+Proof.
+  intros x. apply tr_app1. eapply tr_host; [ left; reflexivity | apply ht_last; exact I ].
+Qed.
+
+(* A name at a two-parameter type `(Int, Bool) -> Int` curries; the host
+   returns a function that returns a function that returns an `Int`. *)
+Example two_params_host_type : host_ty (typ_Arrow typ_Int (typ_Arrow typ_Bool typ_Int)).
+Proof. apply ht_more; [ exact I | apply ht_last; exact I ]. Qed.
+
+(* A function over a record is not a foreign type: only the boundary types
+   cross. *)
+Example record_params_are_not_host_types : forall R,
+  ~ host_ty (typ_Arrow (typ_Record R) typ_Unit).
+Proof. intros R H. inversion H; subst; contradiction. Qed.
+
+(* A program that calls a foreign function is never stuck, whatever the host
+   returns. *)
+Example forward_call_never_stuck : forall x e',
+  @hmultistep (forward_ctx x) (e_app (e_fvar_f x) (e_dec 10)) e' ->
+  value e' \/ (exists e'', @hstep (forward_ctx x) e' e'')
+           \/ (exists k, @htraps (forward_ctx x) e' k).
+Proof.
+  intros x e' Hms.
+  eapply soundness_host; [ apply forward_host_ctx | apply forward_call_typed | exact Hms ].
+Qed.
+
+(* A foreign type, worked.  `image = foreign type "canvas" "image"` names a type
+   the host owns; the calculus models it as a tag group of one tag with no
+   slots, which no program names.  `load_image = foreign "canvas" "load_image"
+   (String) -> image` is a context entry at an arrow into it, and the host's
+   answer is that one tag. *)
+Definition image_group : gdecl := ([1; 2; 3], [nil]).
+
+Definition image_ty : typ := typ_Grp image_group typ_Unit.
+
+Definition load_ctx (x : atom) : ctx :=
+  [(x, sch_mono (typ_Arrow typ_String image_ty))].
+
+Lemma image_is_foreign : foreign_group image_group.
+Proof. reflexivity. Qed.
+
+Lemma load_host_ctx : forall x, host_ctx (load_ctx x).
+Proof.
+  intros x y s Hb. destruct Hb as [E | []]. inversion E; subst.
+  eexists; split; [ reflexivity | apply ht_last; [ exact I | exact image_is_foreign ] ].
+Qed.
+
+Example load_call_typed : forall x q,
+  typing d_any (load_ctx x) (e_app (e_fvar_f x) (e_str q)) image_ty.
+Proof.
+  intros x q. eapply T_App.
+  - apply T_Var with (s := sch_mono (typ_Arrow typ_String image_ty));
+      [ solve_uniq | left; reflexivity | apply inst_mono_self ].
+  - apply T_Str. solve_uniq.
+Qed.
+
+Example load_call_runs : forall x q,
+  @hmultistep (load_ctx x) (e_app (e_fvar_f x) (e_str q)) (e_con image_group 0 e_unit).
+Proof.
+  intros x q.
+  eapply ms_step.
+  - apply st_app1. eapply st_host;
+      [ left; reflexivity | apply ht_last; [ exact I | exact image_is_foreign ] | ].
+    apply hr_fun. exact (hr_foreign _ image_is_foreign).
+  - eapply ms_step; [ apply st_beta; constructor | ].
+    apply ms_refl.
+Qed.
+
+(* A handle is no number: nothing makes `image` the same type as `Int`. *)
+Example a_handle_is_not_an_int : image_ty <> typ_Int.
+Proof. discriminate. Qed.
+
+(* Two foreign types are two groups, so a handle of one is no handle of the
+   other. *)
+Example two_foreign_types_differ :
+  typ_Grp image_group typ_Unit <> typ_Grp ([4; 5], [nil]) typ_Unit.
+Proof. intros H. inversion H. Qed.
+
+(* Handles are comparable.  A foreign group's one tag has no slots, so the
+   spine adds nothing to [Eq] and the group satisfies it at no parameters;
+   `==` and `!=` between two handles of one foreign type are therefore typed at
+   Bool, and the host's answer to each call is the same tag, which compares
+   equal.  Nothing else about a handle is available: it satisfies no number
+   sort ([sat] below) and a handle of another type is a different group. *)
+Lemma foreign_group_eq : forall D w,
+  foreign_group w -> sat D k_Eq (typ_Grp w typ_Unit).
+Proof. intros D w _. exact I. Qed.
+
+Lemma foreign_group_no_number : forall D w,
+  ~ sat D k_Numeric (typ_Grp w typ_Unit).
+Proof. intros D w H. exact H. Qed.
+
+Lemma foreign_group_no_order : forall D w,
+  ~ sat D k_Literal (typ_Grp w typ_Unit).
+Proof. intros D w H. exact H. Qed.
+
+Example two_handles_compare : forall x q r o,
+  kind o = k_cmp ->
+  typing d_any (load_ctx x)
+    (e_bin (e_app (e_fvar_f x) (e_str q)) o (e_app (e_fvar_f x) (e_str r)))
+    typ_Bool.
+Proof.
+  intros x q r o Hk.
+  eapply T_Bin; [ apply load_call_typed | apply load_call_typed | ].
+  apply sig_cmp; [ exact Hk | apply foreign_group_eq; exact image_is_foreign ].
+Qed.
+
+Example two_handles_compare_never_stuck : forall x q r o e',
+  kind o = k_cmp ->
+  @hmultistep (load_ctx x)
+    (e_bin (e_app (e_fvar_f x) (e_str q)) o (e_app (e_fvar_f x) (e_str r))) e' ->
+  value e' \/ (exists e'', @hstep (load_ctx x) e' e'')
+           \/ (exists k, @htraps (load_ctx x) e' k).
+Proof.
+  intros x q r o e' Hk Hms.
+  eapply soundness_host; [ apply load_host_ctx | | exact Hms ].
+  apply two_handles_compare; exact Hk.
+Qed.
+
+Example load_call_never_stuck : forall x q e',
+  @hmultistep (load_ctx x) (e_app (e_fvar_f x) (e_str q)) e' ->
+  value e' \/ (exists e'', @hstep (load_ctx x) e' e'')
+           \/ (exists k, @htraps (load_ctx x) e' k).
+Proof.
+  intros x q e' Hms.
+  eapply soundness_host; [ apply load_host_ctx | apply load_call_typed | exact Hms ].
+Qed.
+
+(* The write builtins are host names.  The checker types `write_text` at
+   `(String) -> Unit`, `write_number` at `(Float) -> Unit`, `write_whole` at
+   `(Int) -> Unit` and `end_line` at `(Unit) -> Unit`; each is a boundary
+   arrow, so a context entry of that type is a `foreign` declaration and the
+   host's answer is `()` or a trap. *)
+Definition builtin_ctx (a b c d : atom) : ctx :=
+  [(a, sch_mono (typ_Arrow typ_String typ_Unit));
+   (b, sch_mono (typ_Arrow typ_Float typ_Unit));
+   (c, sch_mono (typ_Arrow typ_Int typ_Unit));
+   (d, sch_mono (typ_Arrow typ_Unit typ_Unit))].
+
+Lemma builtin_host_ctx : forall a b c d, host_ctx (builtin_ctx a b c d).
+Proof.
+  intros a b c d y s Hb. cbn in Hb.
+  destruct Hb as [E | [E | [E | [E | []]]]]; inversion E; subst;
+    (eexists; split; [ reflexivity | apply ht_last; exact I ]).
+Qed.
+
+Example write_then_end_line_typed : forall a b c d q,
+  uniq (builtin_ctx a b c d) ->
+  typing d_any (builtin_ctx a b c d)
+    (e_app (e_fvar_f d) (e_app (e_fvar_f a) (e_str q))) typ_Unit.
+Proof.
+  intros a b c d q Hu.
+  eapply T_App.
+  - apply T_Var with (s := sch_mono (typ_Arrow typ_Unit typ_Unit));
+      [ exact Hu | cbn; auto 10 | apply inst_mono_self ].
+  - eapply T_App.
+    + apply T_Var with (s := sch_mono (typ_Arrow typ_String typ_Unit));
+        [ exact Hu | cbn; auto 10 | apply inst_mono_self ].
+    + apply T_Str. exact Hu.
+Qed.
+
+(* `trap` is a term of every type that never returns ([diverge]): the checker's
+   `trap` and the `Trap` that lowering writes into a failable destructure are
+   typed at whatever type the context wants. *)
+Example trap_in_a_branch : forall G,
+  uniq G -> typing d_any G (e_ite e_true diverge (e_num 1)) typ_Int.
+Proof.
+  intros G HG. apply T_If.
+  - apply T_True. exact HG.
+  - apply typing_diverge. exact HG.
+  - apply T_Num; [ exact HG | exact I ].
+Qed.

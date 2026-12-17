@@ -5,9 +5,7 @@
 //! checks every embedded example against it.
 #![no_std]
 
-use core::ffi::CStr;
-
-pub mod format;
+use goat_abi::imports::{MODULE, RuntimeImport, Val};
 
 #[cfg(feature = "wamr")]
 pub mod driver;
@@ -18,38 +16,89 @@ pub mod runtime;
 #[cfg(feature = "wamr")]
 mod stubs;
 
-/// A native the board registers with WAMR. `signature` is WAMR's notation, the
-/// parameter letters in parentheses and then the result: `i` i32, `I` i64,
-/// `f` f32, `F` f64. A goat `Int` is an `I`, a `Bool` or a `String` an `i`.
-pub struct Native {
-    pub module: &'static CStr,
-    pub name: &'static CStr,
-    pub signature: &'static CStr,
+/// A native the board registers with WAMR: the runtime imports every module
+/// may have, then the hardware the board backs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Native {
+    Runtime(RuntimeImport),
+    GpioWrite,
+    TimerDelay,
+    TimerMillis,
+    SerialPrint,
 }
 
-const fn native(module: &'static CStr, name: &'static CStr, signature: &'static CStr) -> Native {
-    Native {
-        module,
-        name,
-        signature,
+impl Native {
+    pub const fn module(self) -> &'static str {
+        match self {
+            Native::Runtime(_) => MODULE,
+            Native::GpioWrite => "gpio",
+            Native::TimerDelay | Native::TimerMillis => "timer",
+            Native::SerialPrint => "serial",
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Native::Runtime(import) => import.name(),
+            Native::GpioWrite => "write",
+            Native::TimerDelay => "delay",
+            Native::TimerMillis => "millis",
+            Native::SerialPrint => "print",
+        }
+    }
+
+    /// A goat `Int` is an `i64`, a `Bool` or a `String` an `i32`.
+    pub const fn params(self) -> &'static [Val] {
+        match self {
+            Native::Runtime(import) => import.params(),
+            Native::GpioWrite => &[Val::I64, Val::I32],
+            Native::TimerDelay => &[Val::I64],
+            Native::TimerMillis => &[],
+            Native::SerialPrint => &[Val::I32],
+        }
+    }
+
+    pub const fn result(self) -> Option<Val> {
+        match self {
+            Native::TimerMillis => Some(Val::I64),
+            _ => None,
+        }
+    }
+
+    /// The type in WAMR's notation: the parameter letters in parentheses and
+    /// then the result (`i` i32, `I` i64, `F` f64), as in `(Ii)`.
+    pub fn signature(self, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+        let letter = |ty: &Val| match ty {
+            Val::I32 => 'i',
+            Val::I64 => 'I',
+            Val::F64 => 'F',
+        };
+        out.write_char('(')?;
+        for ty in self.params() {
+            out.write_char(letter(ty))?;
+        }
+        out.write_char(')')?;
+        self.result()
+            .iter()
+            .try_for_each(|ty| out.write_char(letter(ty)))
     }
 }
 
 /// Grouped by module, because registration is one call per module.
 pub static TABLE: [Native; 13] = [
-    native(c"goat", c"print-number", c"(F)"),
-    native(c"goat", c"print-bool", c"(i)"),
-    native(c"goat", c"print-int", c"(I)"),
-    native(c"goat", c"print-string", c"(i)"),
-    native(c"goat", c"write-number", c"(F)"),
-    native(c"goat", c"write-int", c"(I)"),
-    native(c"goat", c"write-string", c"(i)"),
-    native(c"goat", c"write-end", c"()"),
-    native(c"goat", c"trap", c"(i)"),
-    native(c"gpio", c"write", c"(Ii)"),
-    native(c"timer", c"delay", c"(I)"),
-    native(c"timer", c"millis", c"()I"),
-    native(c"serial", c"print", c"(i)"),
+    Native::Runtime(RuntimeImport::PrintNumber),
+    Native::Runtime(RuntimeImport::PrintBool),
+    Native::Runtime(RuntimeImport::PrintInt),
+    Native::Runtime(RuntimeImport::PrintString),
+    Native::Runtime(RuntimeImport::WriteNumber),
+    Native::Runtime(RuntimeImport::WriteInt),
+    Native::Runtime(RuntimeImport::WriteString),
+    Native::Runtime(RuntimeImport::WriteEnd),
+    Native::Runtime(RuntimeImport::Trap),
+    Native::GpioWrite,
+    Native::TimerDelay,
+    Native::TimerMillis,
+    Native::SerialPrint,
 ];
 
 /// The hardware behind `gpio`, `timer` and `serial`, one implementation per

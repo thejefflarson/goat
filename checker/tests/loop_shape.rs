@@ -1,4 +1,4 @@
-//! The shape lowering gives a loop, which `Den` in `proofs/GoatDen.v` reads
+//! The shape lowering gives a loop, which `Den` in `proofs/Syntax/Denotation/Denotation.v` reads
 //! (`counted`, `each_term`, ADR 0013, ADR 0030): a loop is a local function that
 //! tests, runs the body and calls itself, entered at the start, so it needs no
 //! loop node. Each case lowers a loop and compares the HIR, written as an
@@ -101,7 +101,7 @@ fn lowered_loop(source: &str) -> String {
 }
 
 /// The shape of a counted loop with the body `body` and the comparison `cmp`
-/// of the counter `i`: `counted` in `GoatDen.v`.
+/// of the counter `i`: `counted` in `Syntax/Denotation/Denotation.v`.
 fn counted(start: &str, stop: &str, cmp: &str, i: &str, body: &str) -> String {
     format!(
         "(let start {start} (let stop {stop} (let loop (fn ({i}) \

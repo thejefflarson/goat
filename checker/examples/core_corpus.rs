@@ -3,7 +3,7 @@
 //!
 //!     MODE <TAB> SEXP <TAB> VERDICT <TAB> SOURCE
 //!
-//! `proofs/GoatExtract.v` extracts the proven inference algorithm, and
+//! `proofs/Extract/Inference.v` extracts the proven inference algorithm, and
 //! `differential/driver.ml` runs it on these lines and fails on any
 //! disagreement. See `differential/README.md`.
 //!
@@ -18,7 +18,7 @@
 //! literals with distinct labels, field access, spread (`{...p, x: v}`) and
 //! rest patterns, using only names it binds.
 //! The calculus generalizes a `let` of a syntactic value (`is_gen_value` in
-//! `proofs/GoatDefs.v`, the checker's `is_syntactic_value`) and types any other
+//! `proofs/Calculus/Defs.v`, the checker's `is_syntactic_value`) and types any other
 //! `let` monomorphically (`T_LetMono`). Of a value that is neither a function
 //! nor a bare numeral, the algorithm leaves the `Literal` variables of its type
 //! shared and generalizes the rest, as the checker does (ADR 0038). A function that calls itself, or that
@@ -58,14 +58,14 @@
 //! checker decided absent because a record would have to contain itself (`E`
 //! when it rejects the program), which `differential/driver.ml --loops`
 //! compares with the loops of the program's own equations
-//! (`proofs/GoatLoopsDec.v`).
+//! (`proofs/Completeness/Loops/Decide.v`).
 //!
 //! With `--maybe-calls` it also counts, on stderr, the programs whose check makes a `unify` call
 //! outside the class `unify_plain`'s most-general claim covers because a reading holds an entry
 //! of uncertain presence (`goat_unify::stats::CallClass`).
 //!
 //! With `--coverage` it writes no corpus. It checks each source with the shipped prelude and
-//! counts, on stdout, the accepted programs that use a construct `typing` in `proofs/GoatDefs.v`
+//! counts, on stdout, the accepted programs that use a construct `typing` in `proofs/Calculus/Defs.v`
 //! has no rule for (`docs/design/certified-acceptance-inventory.md`).
 //!
 //! With `--sources` it writes every source it collected, whether or not it is

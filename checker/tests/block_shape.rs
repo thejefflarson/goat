@@ -1,4 +1,4 @@
-//! The shape lowering gives a block, which `Den_blk` in `proofs/GoatDen.v` reads
+//! The shape lowering gives a block, which `Den_blk` in `proofs/Syntax/Denotation/Denotation.v` reads
 //! (ADR 0003, ADR 0030): a `;` statement is a binding of a name nothing uses, a
 //! block that ends in a binding has no body, an empty program or function body is
 //! the unit value, and `program()` and `f()` keep their empty parameter and
@@ -172,7 +172,7 @@ fn resolved(e: &Expr, numbers: &mut Vec<u32>) -> String {
     }
 }
 
-/// `ctx` in `proofs/GoatDen.v` resolves a name by its text, so a name bound
+/// `ctx` in `proofs/Syntax/Denotation/Denotation.v` resolves a name by its text, so a name bound
 /// twice in one run is read as the nearest earlier binding; lowering agrees by
 /// giving each binding its own symbol.
 #[test]

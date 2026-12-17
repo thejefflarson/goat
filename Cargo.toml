@@ -16,6 +16,7 @@ members = [
     "detect",
     "wit",
     "unify",
+    "abi",
     "cert",
     "testkit",
     "conformance",

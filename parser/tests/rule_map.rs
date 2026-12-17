@@ -181,16 +181,16 @@ fn every_ott_production_is_reached_by_some_core_rule() {
     }
 }
 
-/// `proofs/GoatShape.v` lists the core rules that make nodes; it must agree
+/// `proofs/Syntax/Shape.v` lists the core rules that make nodes; it must agree
 /// with this map, or the Coq claim covers a different fragment than the Rust
 /// side tests.
 #[test]
 fn coq_core_rule_list_matches_the_map() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../proofs/GoatShape.v");
-    let coq = fs::read_to_string(path).expect("proofs/GoatShape.v is readable");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../proofs/Syntax/Shape.v");
+    let coq = fs::read_to_string(path).expect("proofs/Syntax/Shape.v is readable");
     let start = coq
         .find("Definition core_rule")
-        .expect("GoatShape.v defines core_rule");
+        .expect("Syntax/Shape.v defines core_rule");
     let definition = &coq[start..];
     let definition = &definition[..definition.find("end.").expect("core_rule ends")];
     let in_coq: BTreeSet<&str> = definition

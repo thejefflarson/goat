@@ -1,7 +1,7 @@
 #!/bin/sh
 # usage: run.sh <extracted goat_infer.ml> <work dir>
 #
-# Tests UnifierMostGeneral (proofs/GoatUnifySpec.v) of W's unifier at the top level: the
+# Tests UnifierMostGeneral (proofs/Completeness/UnifierSpec.v) of W's unifier at the top level: the
 # fuzzer runs W on small inputs and decides by brute force whether a witness in the
 # admissibility class exists (INCOMPLETE if W refuses, NONPRINCIPAL if W's answer is not
 # most general, UNSOUND if it does not unify).  It builds the fuzzer against the extracted W

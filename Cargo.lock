@@ -656,6 +656,7 @@ dependencies = [
 name = "goat"
 version = "0.1.0"
 dependencies = [
+ "goat_abi",
  "goat_canvas",
  "goat_checker",
  "goat_llvm",
@@ -666,6 +667,10 @@ dependencies = [
  "goat_wasm",
  "wasmtime",
 ]
+
+[[package]]
+name = "goat_abi"
+version = "0.1.0"
 
 [[package]]
 name = "goat_apple"
@@ -681,6 +686,9 @@ dependencies = [
 [[package]]
 name = "goat_board"
 version = "0.1.0"
+dependencies = [
+ "goat_abi",
+]
 
 [[package]]
 name = "goat_canvas"
@@ -757,6 +765,7 @@ dependencies = [
 name = "goat_llvm"
 version = "0.1.0"
 dependencies = [
+ "goat_abi",
  "goat_checker",
  "goat_mir",
  "goat_testkit",
@@ -775,6 +784,7 @@ name = "goat_native"
 version = "0.1.0"
 dependencies = [
  "goat",
+ "goat_abi",
  "goat_canvas",
  "goat_checker",
  "goat_llvm",
@@ -815,6 +825,7 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "goat",
+ "goat_abi",
  "goat_board",
  "goat_wasm",
  "wasm-encoder",
@@ -825,6 +836,7 @@ dependencies = [
 name = "goat_wasm"
 version = "0.1.0"
 dependencies = [
+ "goat_abi",
  "goat_checker",
  "goat_mir",
  "goat_testkit",

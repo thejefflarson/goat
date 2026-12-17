@@ -1,6 +1,6 @@
 //! Writes what `parser::interp::parse` says of every source `lex_dump` writes
 //! (and of token-level breakages of some of them), for the differential test of
-//! the Coq parser (`proofs/GoatPegExtract.v` extracts `parse_fuel`, and
+//! the Coq parser (`proofs/Extract/Parser.v` extracts `parse_fuel`, and
 //! `differential/parse_driver.ml` compares it with this):
 //!
 //!     P <TAB> TOKENS <TAB> TREE

@@ -452,7 +452,7 @@ let ld_ok_at d (t1, t2) a =
 
 let ld_ok p a = ld_ok_at (mk_d p.lacks) (sides p) a
 
-(* -meets: MeetsAgree of GoatUnifySpec.v.  The pairs the inputs meet are (T1, T2) closed under
+(* -meets: MeetsAgree of Completeness/UnifierSpec.v.  The pairs the inputs meet are (T1, T2) closed under
    symmetry, the parts of two arrows, the k-th fields of one label in two rows, a row's variable
    against the other row less the first row's entries and those of labels the variable lacks (when
    the other row takes every entry of the first, [covered]), and meeting through a variable or a record

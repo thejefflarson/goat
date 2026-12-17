@@ -20,9 +20,8 @@ use std::time::{Duration, Instant};
 
 const SUBSCRIPTIONS: &str = "goat_subscriptions";
 
-/// Where a string object keeps its length and its bytes (`docs/mir.md`).
-pub(crate) const STR_LEN: usize = 8;
-pub(crate) const STR_BYTES: usize = 12;
+pub(crate) const STR_LEN: usize = goat_abi::layout::STR_LEN as usize;
+pub(crate) const STR_BYTES: usize = goat_abi::layout::STR_BYTES as usize;
 
 const STOPPED: &str = "the program has stopped";
 
