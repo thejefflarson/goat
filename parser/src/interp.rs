@@ -65,7 +65,7 @@ pub fn parse(source: &str) -> Result<Cst, ParseError> {
         return Err(ParseError { offset, too_deep });
     }
     let events = place(run.events, &significant);
-    Ok(Cst::build(source, grammar, tokens, &events))
+    Ok(Cst::build(source, tokens, &events))
 }
 
 /// Parse any input. Every byte lands in the tree, and every problem is a
@@ -77,13 +77,13 @@ pub fn parse_recovering(source: &str) -> Recovered {
     let mut run = Run::new(grammar, source, &placed, true);
     run.root();
     let events = place(run.events, &significant);
-    let cst = Cst::build(source, grammar, tokens, &events);
+    let cst = Cst::build(source, tokens, &events);
     let mut diagnostics = run.diagnostics;
     // A MISSING diagnostic says where the tree put its node, after any trivia
     // already placed, so a span and its node never disagree.
     let mut offsets = cst.missing_offsets().into_iter();
     for diagnostic in diagnostics.iter_mut().filter(|d| d.span.is_empty()) {
-        let at = offsets.next().expect("a MISSING node for each diagnostic");
+        let Some(at) = offsets.next() else { break };
         diagnostic.span = at..at;
     }
     if let Some(at) = run.too_deep {
@@ -365,7 +365,7 @@ impl<'a> Run<'a> {
                     _ => Expected::Named(rule.name.trim_start_matches('_')),
                 }
             }
-            Expr::Choice(items) => self.expected(items.last().expect("a choice has alternatives")),
+            Expr::Choice(items) => self.expected(&items[items.len() - 1]),
             Expr::Seq(items) => self.expected(&items[0]),
             Expr::Star(inner) | Expr::Plus(inner) | Expr::Opt(inner) | Expr::Expect(inner) => {
                 self.expected(inner)
@@ -495,24 +495,25 @@ impl<'a> Run<'a> {
 mod tests {
     use super::*;
     use crate::cst::{Access, Conditional, Function, Goat, Match, Node};
+    use crate::rule::Rule;
 
     fn goat(source: &str) -> Cst {
         parse(source).unwrap_or_else(|e| panic!("{source:?}: {e}"))
     }
 
-    fn find<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
-        if node.is(kind) {
+    fn find<'a>(node: Node<'a>, rule: Rule) -> Option<Node<'a>> {
+        if node.is_rule(rule) {
             return Some(node);
         }
-        node.children().find_map(|child| find(child, kind))
+        node.children().find_map(|child| find(child, rule))
     }
 
-    fn all<'a>(node: Node<'a>, kinds: &[&str], found: &mut Vec<&'a str>) {
+    fn all(node: Node, rules: &[Rule], found: &mut Vec<&'static str>) {
         for child in node.children() {
-            if kinds.contains(&child.kind()) {
-                found.push(child.kind());
+            if child.rule().is_some_and(|rule| rules.contains(&rule)) {
+                found.push(child.label());
             }
-            all(child, kinds, found);
+            all(child, rules, found);
         }
     }
 
@@ -540,9 +541,9 @@ mod tests {
     fn trivia_stays_between_tokens_and_off_the_edges_of_a_node() {
         let source = "x = 1 # c\n  + 2";
         let cst = goat(source);
-        let declaration = find(cst.root(), "declaration").unwrap();
+        let declaration = find(cst.root(), Rule::Declaration).unwrap();
         assert_eq!(declaration.text(), source);
-        let value = declaration.child("value").unwrap();
+        let value = declaration.child(Rule::Value).unwrap();
         assert_eq!(value.text(), "1 # c\n  + 2");
         assert!(value.tokens().iter().any(|t| t.is_trivia()));
         assert!(!value.tokens().first().unwrap().is_trivia());
@@ -565,24 +566,24 @@ mod tests {
         let block = goat.body().unwrap();
         let binding = block.declarations().next().unwrap();
         assert_eq!(binding.name().unwrap().text(), "f");
-        let function = find(binding.value().unwrap(), "function")
+        let function = find(binding.value().unwrap(), Rule::Function)
             .and_then(Function::cast)
             .unwrap();
         assert_eq!(function.params().count(), 2);
         assert!(function.body().is_some());
 
-        let conditional = find(block.node(), "conditional")
+        let conditional = find(block.node(), Rule::Conditional)
             .and_then(Conditional::cast)
             .unwrap();
         assert!(conditional.condition().is_some() && conditional.then_branch().is_some());
         assert!(conditional.else_branch().is_none());
 
-        let matched = find(block.node(), "match_expr")
+        let matched = find(block.node(), Rule::MatchExpr)
             .and_then(Match::cast)
             .unwrap();
         assert_eq!(matched.arms().count(), 1);
         assert!(matched.scrutinee().is_some() && matched.otherwise().is_some());
-        let access = find(matched.node(), "access")
+        let access = find(matched.node(), Rule::Access)
             .and_then(Access::cast)
             .unwrap();
         assert_eq!(access.field().unwrap().text(), "x");
@@ -610,7 +611,7 @@ mod tests {
             let mut found = Vec::new();
             all(
                 cst.root(),
-                &["foreign_kw", "from_kw", "to_kw", "in_kw"],
+                &[Rule::ForeignKw, Rule::FromKw, Rule::ToKw, Rule::InKw],
                 &mut found,
             );
             found.into_iter().map(String::from).collect::<Vec<_>>()

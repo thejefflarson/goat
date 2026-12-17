@@ -25,7 +25,7 @@ fn tokens(source: &str) -> Vec<(TokenKind, String)> {
 }
 
 fn shape(node: Node, out: &mut Vec<String>) {
-    out.push(format!("({}", node.kind()));
+    out.push(format!("({}", node.label()));
     for child in node.elements() {
         match child {
             Child::Node(inner) => shape(inner, out),

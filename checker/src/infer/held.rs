@@ -1,4 +1,5 @@
 use super::*;
+use crate::invariant::required;
 
 impl Inferer {
     #[allow(clippy::too_many_arguments)]
@@ -345,7 +346,7 @@ impl Inferer {
         let mut graph = LoopGraph::default();
         let mut by_pres: BTreeMap<TypeVar, usize> = BTreeMap::new();
         for h in &open {
-            let pres = self.root_pres(h.pres).expect("open entries are undecided");
+            let pres = required(self.root_pres(h.pres), "open entries are undecided");
             let field = self.loop_node(&mut graph, &h.field);
             let entry = *by_pres.entry(pres).or_insert(field);
             graph.join(entry, field);

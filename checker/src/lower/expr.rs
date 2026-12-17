@@ -2,6 +2,7 @@
 
 use super::decl::Binding;
 use super::*;
+use crate::invariant::required;
 
 /// An operator while a chain is being folded: `and`/`or` lower to `if` rather
 /// than to a `Bin`, and `not` is the one prefix operator.
@@ -100,7 +101,7 @@ impl Lower {
             }
             self.depth += added;
             if is_binding {
-                let declaration = inner.next().expect("a declaration was peeked");
+                let declaration = required(inner.next(), "a declaration was peeked");
                 let mut binding = self.lower_declaration_head(declaration, inner.clone());
                 binding.span = binding.span.to(end);
                 spine.push(binding);
@@ -128,7 +129,7 @@ impl Lower {
         while let Some(binding) = spine.pop() {
             tail = Some(self.bound(binding, tail));
         }
-        tail.expect("a chain of statements ends in an expression")
+        required(tail, "a chain of statements ends in an expression")
     }
 
     pub(super) fn bound(&mut self, binding: Binding, rest: Option<Expr>) -> Expr {
@@ -173,7 +174,7 @@ impl Lower {
         while !ops.is_empty() {
             self.reduce(&mut operands, &mut ops);
         }
-        let expr = operands.pop().expect("exactly one operand remains");
+        let expr = required(operands.pop(), "exactly one operand remains");
         (expr, sequenced)
     }
 
@@ -204,7 +205,7 @@ impl Lower {
     }
 
     pub(super) fn lower_operand(&mut self, inner: &mut Peekable<Children>) -> Expr {
-        let first = inner.next().expect("an operand begins with a primary");
+        let first = required(inner.next(), "an operand begins with a primary");
         if first.is_rule(Rule::Negation) {
             return self.lower_negation(first);
         }
@@ -232,12 +233,12 @@ impl Lower {
             let was_access = std::mem::replace(&mut after_access, postfix.is_rule(Rule::Access));
             expr = match postfix.rule() {
                 Some(Rule::Access | Rule::Take) => {
-                    let label = postfix
-                        .children()
-                        .next()
-                        .expect("a field postfix is its operator then an identifier")
-                        .text()
-                        .to_string();
+                    let label = required(
+                        postfix.first_child(),
+                        "a field postfix is its operator then an identifier",
+                    )
+                    .text()
+                    .to_string();
                     let receiver = expr.span;
                     let field = self.node(
                         span,
@@ -425,14 +426,14 @@ impl Lower {
     pub(super) fn lower_negation(&mut self, pair: Node) -> Expr {
         let span = self.span_of(&pair);
         let mut inner = pair.children().peekable();
-        let minus = inner.next().expect("negation begins with `-`");
+        let minus = required(inner.next(), "negation begins with `-`");
         let mut ahead = inner.clone();
         let bare_number = ahead.next().is_some_and(|n| n.is_rule(Rule::Number))
             && ahead
                 .peek()
                 .is_none_or(|p| !matches!(p.rule(), Some(Rule::Access | Rule::Take | Rule::Call)));
         if bare_number {
-            let number = inner.next().expect("a bare number follows the `-`");
+            let number = required(inner.next(), "a bare number follows the `-`");
             return self.lower_number(span, number.text(), true);
         }
         let operand = self.lower_operand(&mut inner);
@@ -449,12 +450,12 @@ impl Lower {
 
     /// Fold the top operator and its operands into one node.
     pub(super) fn reduce(&mut self, operands: &mut Vec<Expr>, ops: &mut Vec<(Op, Span)>) {
-        let (op, op_span) = ops.pop().expect("reduce called with an operator");
-        let rhs = operands.pop().expect("operator has an operand");
+        let (op, op_span) = required(ops.pop(), "reduce called with an operator");
+        let rhs = required(operands.pop(), "operator has an operand");
         let node = if op == Op::Not {
             self.not(op_span.to(rhs.span), rhs)
         } else {
-            let lhs = operands.pop().expect("binary operator has a left operand");
+            let lhs = required(operands.pop(), "binary operator has a left operand");
             self.binary(op, lhs, rhs)
         };
         operands.push(node);
@@ -602,8 +603,8 @@ impl Lower {
     pub(super) fn lower_conditional(&mut self, pair: Node) -> Expr {
         let span = self.span_of(&pair);
         let mut inner = pair.children();
-        let cond = self.lower_expr(inner.next().expect("if has a condition"));
-        let then_branch = self.lower_expr(inner.next().expect("if has a then branch"));
+        let cond = self.lower_expr(required(inner.next(), "if has a condition"));
+        let then_branch = self.lower_expr(required(inner.next(), "if has a then branch"));
         let else_branch = inner.next().map(|p| Box::new(self.lower_expr(p)));
         self.node(
             span,

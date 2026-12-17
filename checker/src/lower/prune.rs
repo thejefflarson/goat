@@ -1,6 +1,7 @@
 //! Pruning the prelude down to the definitions a program reaches, and grafting a program onto it.
 
 use super::*;
+use crate::invariant::required;
 
 /// The names bound by the chain of `Let`s that starts at `root`.
 pub(super) fn defined_names(root: &Expr) -> HashMap<String, Symbol> {
@@ -145,7 +146,7 @@ pub(super) fn rebuild_chain(
         }
     }
     Pruned {
-        root: *acc.expect("a kept link or a tail remains"),
+        root: *required(acc, "a kept link or a tail remains"),
         matched,
         tags,
     }

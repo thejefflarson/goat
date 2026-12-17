@@ -75,7 +75,7 @@ fn relabel_fields(fields: &mut [(usize, Core)], rank: &[usize]) {
 pub type GroupDecl = (usize, Vec<Vec<usize>>);
 
 fn group_sexp((name, tags): &GroupDecl, out: &mut String) {
-    write!(out, "(grp {name}").unwrap();
+    let _ = write!(out, "(grp {name}");
     for tag in tags {
         out.push_str(" (");
         let codes: Vec<String> = tag.iter().map(usize::to_string).collect();
@@ -169,7 +169,7 @@ fn group_slots(group: &Group, extend: bool) -> Option<Vec<Vec<usize>>> {
 fn fields_sexp(fields: &[(usize, Core)], out: &mut String) {
     out.push_str("(rec");
     for (label, value) in fields {
-        write!(out, " ({label} ").unwrap();
+        let _ = write!(out, " ({label} ");
         value.sexp(out);
         out.push(')');
     }
@@ -232,15 +232,21 @@ impl Core {
 
     pub fn sexp(&self, out: &mut String) {
         match self {
-            Core::Var(i) => write!(out, "(b {i})").unwrap(),
-            Core::Host(k) => write!(out, "(h {k})").unwrap(),
-            Core::Num(n) => write!(out, "(n {n})").unwrap(),
+            Core::Var(i) => {
+                let _ = write!(out, "(b {i})");
+            }
+            Core::Host(k) => {
+                let _ = write!(out, "(h {k})");
+            }
+            Core::Num(n) => {
+                let _ = write!(out, "(n {n})");
+            }
             Core::Float => out.push_str("(d 0)"),
             Core::Unit => out.push('u'),
             Core::Str(bytes) => {
                 out.push_str("(str");
                 for byte in bytes {
-                    write!(out, " {byte}").unwrap();
+                    let _ = write!(out, " {byte}");
                 }
                 out.push(')');
             }
@@ -254,7 +260,7 @@ impl Core {
                 out.push(')');
             }
             Core::Bin(op, a, b) => {
-                write!(out, "(bin {} ", bop_atom(*op)).unwrap();
+                let _ = write!(out, "(bin {} ", bop_atom(*op));
                 a.sexp(out);
                 out.push(' ');
                 b.sexp(out);
@@ -302,30 +308,30 @@ impl Core {
             Core::Proj(e, label) => {
                 out.push_str("(proj ");
                 e.sexp(out);
-                write!(out, " {label})").unwrap();
+                let _ = write!(out, " {label})");
             }
             Core::Spread(base, label, value) => {
                 out.push_str("(spread ");
                 base.sexp(out);
-                write!(out, " {label} ").unwrap();
+                let _ = write!(out, " {label} ");
                 value.sexp(out);
                 out.push(')');
             }
             Core::Restrict(record, label) => {
                 out.push_str("(restrict ");
                 record.sexp(out);
-                write!(out, " {label})").unwrap();
+                let _ = write!(out, " {label})");
             }
             Core::Con(group, tag, slots) => {
                 out.push_str("(con ");
                 group_sexp(group, out);
-                write!(out, " {tag} ").unwrap();
+                let _ = write!(out, " {tag} ");
                 if slots.is_empty() {
                     out.push('u');
                 } else {
                     out.push_str("(rec");
                     for (i, slot) in slots.iter().enumerate() {
-                        write!(out, " ({i} ").unwrap();
+                        let _ = write!(out, " ({i} ");
                         slot.sexp(out);
                         out.push(')');
                     }
@@ -337,7 +343,7 @@ impl Core {
             Core::Slot(e, i) => {
                 out.push_str("(proj ");
                 e.sexp(out);
-                write!(out, " {i})").unwrap();
+                let _ = write!(out, " {i})");
             }
             Core::Match(group, scrutinee, arms, otherwise) => {
                 out.push_str("(match ");
@@ -345,7 +351,7 @@ impl Core {
                 out.push(' ');
                 scrutinee.sexp(out);
                 for (tag, body) in arms {
-                    write!(out, " ({tag} ").unwrap();
+                    let _ = write!(out, " ({tag} ");
                     body.sexp(out);
                     out.push(')');
                 }
@@ -587,7 +593,7 @@ impl Reader<'_> {
         let rank: Vec<usize> = self
             .labels
             .iter()
-            .map(|l| sorted.binary_search(l).unwrap())
+            .map(|l| sorted.binary_search(l).unwrap_or_else(|at| at))
             .collect();
         core.relabel(&rank);
         self.labels = sorted;

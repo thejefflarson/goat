@@ -1,6 +1,7 @@
 //! Lists: literals, and list patterns compiled to a decision tree over `Empty` and `Link`.
 
 use super::*;
+use crate::invariant::required;
 
 /// What a `[a, b] = xs` binding says when `xs` has a length the pattern does
 /// not fit: how many items the pattern takes, and whether it takes more.
@@ -76,8 +77,8 @@ pub(super) fn literal_items(mut expr: Expr) -> Vec<Expr> {
     } = &mut expr.kind
         && let ExprKind::Record { fields } = &mut payload.kind
     {
-        let tail = fields.pop().expect("a Link has a tail").1;
-        items.push(fields.pop().expect("a Link has an item").1);
+        let tail = required(fields.pop(), "a Link has a tail").1;
+        items.push(required(fields.pop(), "a Link has an item").1);
         expr = tail;
     }
     items
@@ -173,7 +174,7 @@ impl Lower {
         for item in pair.children() {
             let is_rest = item.is_rule(Rule::RestBinding);
             let name_pair = if is_rest {
-                item.children().next().expect("`...` is followed by a name")
+                required(item.first_child(), "`...` is followed by a name")
             } else {
                 item
             };
@@ -213,8 +214,8 @@ impl Lower {
                 continue;
             }
             let mut inner = child.children();
-            let pattern = inner.next().expect("an arm begins with a pattern");
-            let body = inner.next().expect("an arm has a body");
+            let pattern = required(inner.next(), "an arm begins with a pattern");
+            let body = required(inner.next(), "an arm has a body");
             if pattern.is_rule(Rule::ListPattern) {
                 let pattern = self.list_pattern(pattern);
                 rows.push((pattern, Then::Arm(body), false));

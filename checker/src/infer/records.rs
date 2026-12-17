@@ -1,4 +1,5 @@
 use super::*;
+use crate::invariant::required;
 
 impl Inferer {
     /// A tag of a declared group builds the group's whole closed type, so a
@@ -237,12 +238,10 @@ impl Inferer {
         receiver: TypeVar,
         span: Span,
     ) -> Vec<Ty> {
-        let def = self
-            .u
-            .self_defs
-            .get(&receiver)
-            .cloned()
-            .expect("a receiver under inference");
+        let def = required(
+            self.u.self_defs.get(&receiver).cloned(),
+            "a receiver under inference",
+        );
         if !self.u.within_unfold_budget(&def)
             || tys.iter().any(|ty| !self.u.within_unfold_budget(ty))
         {
