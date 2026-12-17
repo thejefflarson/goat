@@ -134,8 +134,18 @@ struct Session<'h> {
     stopped: Option<Stopped>,
 }
 
+/// What a host call leaves for the trampoline to finish once it holds no
+/// borrow of the session: the text of a string result, which the guest must
+/// allocate.
+type PendingString = Option<String>;
+
 impl Session<'_> {
-    fn call(&mut self, env: ffi::ExecEnv, id: usize, slots: &mut [u64]) -> Result<(), String> {
+    fn call(
+        &mut self,
+        env: ffi::ExecEnv,
+        id: usize,
+        slots: &mut [u64],
+    ) -> Result<PendingString, String> {
         let Session {
             output,
             host,
@@ -147,7 +157,7 @@ impl Session<'_> {
             return Err("host call to an import this module does not have".into());
         };
         let result = if sig.module == abi::imports::MODULE {
-            runtime_call(output, sig, env, slots)
+            runtime_call(output, sig, env, slots).map(|()| None)
         } else {
             foreign_call(&mut **host, sig, env, slots)
         };
@@ -162,23 +172,44 @@ impl Session<'_> {
         }
         result
     }
+
+    fn stop(&mut self, message: String) {
+        self.stopped.get_or_insert(Stopped {
+            message,
+            site: None,
+        });
+    }
 }
 
 /// The one host function WAMR calls, for every import of every module.
 unsafe extern "C" fn trampoline(env: ffi::ExecEnv, slots: *mut u64) {
-    // SAFETY: `run_to_end` keeps a live `&mut Session` as the user data for as
-    // long as the module can call out.
+    // SAFETY: `run_to_end` stores a pointer to its live `Session` as the user
+    // data for as long as the module can call out.
     let (session, id) = unsafe {
-        let user = ffi::wasm_runtime_get_user_data(env).cast::<&mut Session>();
         (
-            &mut **user,
+            ffi::wasm_runtime_get_user_data(env).cast::<Session>(),
             ffi::wasm_runtime_get_function_attachment(env) as usize,
         )
     };
+    // SAFETY: WAMR passes a buffer of at least `MIN_SLOTS`.
+    let slots = unsafe { std::slice::from_raw_parts_mut(slots, MIN_SLOTS) };
+    // SAFETY: no `&mut Session` is live across a call back into the guest, so
+    // the one `call` makes and the one `stop` makes below are never live at
+    // once, nor alongside a nested trampoline's (`goat_alloc` can trap).
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: WAMR passes a buffer of at least `MIN_SLOTS`.
-        let slots = unsafe { std::slice::from_raw_parts_mut(slots, MIN_SLOTS) };
-        session.call(env, id, slots)
+        match unsafe { &mut *session }.call(env, id, slots)? {
+            None => Ok(()),
+            Some(text) => match alloc_string(env, &text) {
+                Ok(at) => {
+                    slots[0] = u64::from(at);
+                    Ok(())
+                }
+                Err(message) => {
+                    unsafe { &mut *session }.stop(message.clone());
+                    Err(message)
+                }
+            },
+        }
     }));
     let failure = match outcome {
         Ok(Ok(())) => return,
@@ -278,13 +309,14 @@ fn runtime_call(
 }
 
 /// A call to a `foreign` function the program imports: wasm values in,
-/// `HostValue`s to the host, its result back out through `slots[0]`.
+/// `HostValue`s to the host, its result back out through `slots[0]`. A string
+/// result is returned, not written: allocating it calls into the guest.
 fn foreign_call(
     host: &mut dyn Host,
     sig: &Signature,
     env: ffi::ExecEnv,
     slots: &mut [u64],
-) -> Result<(), String> {
+) -> Result<PendingString, String> {
     let (module, name) = (&sig.module, &sig.name);
     let (kinds, ret) = sig.foreign.as_ref().ok_or("not a host function")?;
     let mut values = Vec::with_capacity(kinds.len());
@@ -303,8 +335,8 @@ fn foreign_call(
         (Boundary::Number, HostValue::Number(x), Some(ty)) => from_f64(ty, x),
         (Boundary::Int, HostValue::Int(n), Some(ty)) => from_i64(ty, n),
         (Boundary::Bool, HostValue::Bool(b), Some(_)) => u64::from(b),
-        (Boundary::Unit, HostValue::Unit, None) => return Ok(()),
-        (Boundary::Str, HostValue::Str(text), Some(_)) => u64::from(alloc_string(env, &text)?),
+        (Boundary::Unit, HostValue::Unit, None) => return Ok(None),
+        (Boundary::Str, HostValue::Str(text), Some(_)) => return Ok(Some(text)),
         (Boundary::Foreign(_), HostValue::Foreign(n), Some(_)) => u64::from(n as u32),
         _ => {
             return Err(format!(
@@ -312,7 +344,7 @@ fn foreign_call(
             ));
         }
     };
-    Ok(())
+    Ok(None)
 }
 
 /// The guest memory range `[offset, offset + len)`, which must lie inside it.
@@ -411,6 +443,45 @@ fn error_text(buf: &[c_char; ERROR_LEN]) -> String {
         .into_owned()
 }
 
+/// Whether `ty` can carry a value of goat type `kind` across the boundary.
+fn carries(kind: &Boundary, ty: ValType) -> bool {
+    match kind {
+        Boundary::Number => matches!(ty, ValType::F32 | ValType::F64),
+        Boundary::Int => matches!(ty, ValType::I32 | ValType::I64),
+        Boundary::Bool | Boundary::Str | Boundary::Foreign(_) => ty == ValType::I32,
+        Boundary::Unit => false,
+    }
+}
+
+/// Reject an import whose wasm type is not the one the host declared for it.
+fn check_signature(
+    import: &imports::Import,
+    kinds: &[Boundary],
+    ret: &Boundary,
+) -> Result<(), String> {
+    let wrong = || {
+        format!(
+            "{}.{} does not have the type the host declares for it",
+            import.module, import.name
+        )
+    };
+    let wanted = kinds.iter().filter(|kind| **kind != Boundary::Unit);
+    let params_match = wanted.clone().count() == import.params.len()
+        && wanted
+            .zip(&import.params)
+            .all(|(kind, &ty)| carries(kind, ty));
+    let result_matches = match (ret, import.result) {
+        (Boundary::Unit, None) => true,
+        (kind, Some(ty)) => carries(kind, ty),
+        _ => false,
+    };
+    if params_match && result_matches {
+        Ok(())
+    } else {
+        Err(wrong())
+    }
+}
+
 /// Register the host functions `wasm` imports, then load and instantiate it.
 fn load<H: Host>(wasm: &[u8], host: &H) -> Result<(Loaded, Vec<Option<Signature>>), String> {
     let imports = imports::function_imports(wasm)?;
@@ -429,6 +500,9 @@ fn load<H: Host>(wasm: &[u8], host: &H) -> Result<(Loaded, Vec<Option<Signature>
                 format!("the host provides no function {module}.{}", import.name)
             })?),
         };
+        if let Some((kinds, ret)) = &foreign {
+            check_signature(&import, kinds, ret)?;
+        }
         signatures[id] = Some(Signature {
             module: import.module,
             name: import.name,
@@ -491,17 +565,20 @@ pub fn run_to_end<H: Host>(wasm: &[u8], mut host: H) -> Result<Finished<H>, Stri
         return Err("wamr: cannot initialize the thread".into());
     }
     let outcome = {
-        let mut live_session = &mut session;
-        // SAFETY: `live_session` outlives every call into the module below.
+        // SAFETY: `session` outlives every call into the module below, and the
+        // user data is cleared before the block ends.
         unsafe {
-            ffi::wasm_runtime_set_user_data(loaded.env, (&raw mut live_session).cast::<c_void>());
+            ffi::wasm_runtime_set_user_data(loaded.env, (&raw mut session).cast::<c_void>());
         }
-        call_export(loaded.env, c"goat_entry", 0, &mut []).and_then(|()| {
+        let outcome = call_export(loaded.env, c"goat_entry", 0, &mut []).and_then(|()| {
             let mut live = [0u32];
             call_export(loaded.env, c"goat_live_allocs", 0, &mut live)
                 .map(|()| live[0])
                 .map_err(|e| format!("goat_live_allocs: {e}"))
-        })
+        });
+        // SAFETY: the module is not running.
+        unsafe { ffi::wasm_runtime_set_user_data(loaded.env, std::ptr::null_mut()) };
+        outcome
     };
     let out_of_stack = session.stopped.is_none()
         && outcome
