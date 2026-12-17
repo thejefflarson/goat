@@ -1,7 +1,7 @@
 //! The host side of ADR 0015: instantiate an interactive module, feed it
 //! events, and stream each frame it draws to a [`SceneSink`].
 
-use super::{Guest, site_table};
+use super::Guest;
 pub use crate::events::{Event, Reloaded, ResetReason};
 use crate::{Host, Scene, SceneSink};
 use std::marker::PhantomData;
@@ -170,7 +170,7 @@ impl<S: SceneSink + 'static, E: HostEvent> Interactive<S, E> {
         }
 
         guest.instance = new;
-        guest.store.data_mut().sites = site_table(wasm);
+        guest.store.data_mut().sites = goat_abi::sites::in_module(wasm);
         self.subscriptions = subscriptions(guest);
         self.model = Some(model);
         Ok(outcome)

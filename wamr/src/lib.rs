@@ -9,15 +9,15 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
-use goat::{Boundary, Host, HostValue};
 use goat_abi as abi;
 use goat_abi::imports::RuntimeImport;
+use goat_abi::{Boundary, Host, HostValue};
 use wasmparser::ValType;
 
 mod ffi;
 pub mod imports;
 
-pub use goat::NoHost;
+pub use goat_abi::NoHost;
 pub use goat_abi::{Finished, Run, Stopped};
 
 const STR_LEN: u64 = abi::layout::STR_LEN as u64;
@@ -110,6 +110,13 @@ struct Signature {
 struct Output {
     lines: Vec<String>,
     line: String,
+}
+
+/// `x` the way `print` shows it.
+fn number_text(x: f64) -> String {
+    let mut text = String::new();
+    abi::number::write_number(&mut text, x).expect("a String takes any text");
+    text
 }
 
 impl Output {
@@ -268,11 +275,11 @@ fn runtime_call(
     let import = RuntimeImport::from_name(&sig.name)
         .ok_or_else(|| format!("unknown runtime import goat.{}", sig.name))?;
     match import {
-        RuntimeImport::PrintNumber => output.write_line(&goat::format_number(number()?)),
-        RuntimeImport::PrintBool => output.write_line(goat::format_bool(int()? != 0)),
+        RuntimeImport::PrintNumber => output.write_line(&number_text(number()?)),
+        RuntimeImport::PrintBool => output.write_line(if int()? != 0 { "true" } else { "false" }),
         RuntimeImport::PrintInt => output.write_line(&int()?.to_string()),
         RuntimeImport::PrintString => output.write_line(&string()?),
-        RuntimeImport::WriteNumber => output.line.push_str(&goat::format_number(number()?)),
+        RuntimeImport::WriteNumber => output.line.push_str(&number_text(number()?)),
         RuntimeImport::WriteInt => output.line.push_str(&int()?.to_string()),
         RuntimeImport::WriteString => output.line.push_str(&string()?),
         RuntimeImport::WriteEnd => output.finish(),
@@ -486,7 +493,7 @@ pub fn run_to_end<H: Host>(wasm: &[u8], host: H) -> Result<Finished<H>, String> 
         output: Output::default(),
         host,
         signatures,
-        sites: goat::runtime::site_table(wasm),
+        sites: goat_abi::sites::in_module(wasm),
         stopped: None,
     };
 
@@ -528,7 +535,7 @@ pub fn run_to_end<H: Host>(wasm: &[u8], host: H) -> Result<Finished<H>, String> 
         stopped.unwrap_or_else(|| {
             if out_of_stack {
                 Stopped {
-                    message: goat::STACK_OVERFLOW.into(),
+                    message: goat_abi::STACK_OVERFLOW.into(),
                     site: out_of_stack_site,
                 }
             } else {

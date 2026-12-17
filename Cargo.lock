@@ -698,6 +698,7 @@ name = "goat_checker"
 version = "0.1.0"
 dependencies = [
  "bolero",
+ "goat_abi",
  "goat_cert",
  "goat_parser",
  "goat_testkit",

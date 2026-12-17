@@ -100,44 +100,6 @@ impl ResourceLimiter for HeapLimit {
     }
 }
 
-/// The ranges in a module's `goat.sites` custom section, in site-number order.
-pub fn site_table(wasm: &[u8]) -> Vec<(usize, usize)> {
-    fn leb(bytes: &mut &[u8]) -> Option<usize> {
-        let (mut value, mut shift) = (0usize, 0);
-        loop {
-            let (&byte, rest) = bytes.split_first()?;
-            *bytes = rest;
-            value |= usize::from(byte & 0x7f).checked_shl(shift)?;
-            if byte & 0x80 == 0 {
-                return Some(value);
-            }
-            shift += 7;
-        }
-    }
-    let mut rest = wasm.get(8..).unwrap_or_default();
-    while let Some((&id, tail)) = rest.split_first() {
-        rest = tail;
-        let Some(size) = leb(&mut rest) else { break };
-        let Some((mut section, tail)) = rest.split_at_checked(size) else {
-            break;
-        };
-        rest = tail;
-        if id != 0 {
-            continue;
-        }
-        let Some(name_len) = leb(&mut section) else {
-            continue;
-        };
-        let Some((name, table)) = section.split_at_checked(name_len) else {
-            continue;
-        };
-        if name == abi::sites::SECTION.as_bytes() {
-            return abi::sites::decode(table).collect();
-        }
-    }
-    Vec::new()
-}
-
 /// Instantiate `wasm` under wasmtime, run its entry export, and return the
 /// lines the program printed. A trap becomes an error.
 pub fn execute(wasm: &[u8]) -> Result<Vec<String>, String> {
@@ -618,7 +580,7 @@ fn instantiate<H: Host + 'static>(
         State {
             output: Output::default(),
             host,
-            sites: site_table(wasm),
+            sites: abi::sites::in_module(wasm),
             stopped: None,
             heap: HeapLimit::new(heap_limit),
         },

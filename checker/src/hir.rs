@@ -65,32 +65,7 @@ impl Builtin {
     }
 }
 
-/// The types that may cross the host boundary of a `foreign` function.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Boundary {
-    /// `Number`: a `Float` on this target.
-    Number,
-    Int,
-    Bool,
-    Unit,
-    Str,
-    /// A type the host owns, as `module.name`: an `i32` handle into a table the
-    /// host keeps.
-    Foreign(String),
-}
-
-impl Boundary {
-    pub fn named(name: &str) -> Option<Boundary> {
-        match name {
-            "Number" => Some(Boundary::Number),
-            "Int" => Some(Boundary::Int),
-            "Bool" => Some(Boundary::Bool),
-            "Unit" => Some(Boundary::Unit),
-            "String" => Some(Boundary::Str),
-            _ => None,
-        }
-    }
-}
+pub use goat_abi::Boundary;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BinOp {
