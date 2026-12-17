@@ -1,4 +1,4 @@
-(* Statement A and its named hypotheses (docs/design/phase7-proof-plan.md, stages 7.8bf and
+(* Statement A and its named hypotheses (docs/archive/phase7-proof-plan.md, stages 7.8bf and
    7.8bp; docs/adr/0044, amendment 2026-12-11).
 
    [StatementA] is the completeness theorem stated over an annotated derivation ([ptyping_annotated],

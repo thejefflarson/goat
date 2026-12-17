@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9k (part A): schemes and renaming by a
-   pair of involutions (docs/design/phase7-proof-plan.md).
+   pair of involutions (docs/archive/phase7-proof-plan.md).
 
    A renaming that moves the type atoms and the row atoms of a derivation
    cannot use one function for both.  A [typing] derivation keeps the two

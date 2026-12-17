@@ -1,4 +1,4 @@
-(* Elaboration (docs/design/phase5-proof-plan.md, stage 3; ADR 0037 decision 3).
+(* Elaboration (docs/archive/phase5-proof-plan.md, stage 3; ADR 0037 decision 3).
 
    The checker's types are equi-recursive; the calculus's are iso-recursive.  An
    elaborated term writes the [fold] and [unfold] the checker leaves implicit.

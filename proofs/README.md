@@ -34,8 +34,7 @@ Files at the top level:
 | `goat_ln.ott` | The mechanization source: the locally-nameless core that `Goat_ott.v` is generated from. |
 | `Goat_ott.v` | Generated from `goat_ln.ott` by Ott, and committed. |
 | `assumptions.expected`, `check-assumptions.py` | The headline theorems, fully qualified (`Goat.Soundness.Sound.soundness`), and the gate that generates and compiles their `Print Assumptions` and re-checks each pinned module with `rocqchk`. |
-| `GoatDefs.v`, `GoatMeta.v` | One-line re-exports of `Calculus/Defs.v` and `Soundness/Meta.v`. They keep the old module names importable. |
-| `Makefile`, `_CoqProject`, `cache.sh`, `check-axioms.py`, `check-names.py`, `names.allow`, `gates-test.sh`, `timeit.sh` | The build, the compiled-proof cache, the axiom ban, the one-definition-per-name gate and its allowlist, the gates' self-test, per-file timing. |
+| `Makefile`, `_CoqProject`, `cache.sh`, `check-axioms.py`, `check-links.py`, `check-names.py`, `names.allow`, `gates-test.sh`, `timeit.sh` | The build, the compiled-proof cache, the axiom ban, the one-definition-per-name gate and its allowlist, the gates' self-test, per-file timing. |
 
 ## How the development is built
 
@@ -166,10 +165,11 @@ versions when the switch is missing.
 | `make check-axioms` | Fail on any axiom or parameter in the `.glob` files other than the lexer's two Unicode parameters, on any admit, `Abort`, guard/positivity/universe-checking switch, `Declare ML Module` or `Load` in the source, on tracked build output or plugins, and on a `.vo` with no `.v` in `_CoqProject` (`check-axioms.py`). It fails, rather than skips, when git cannot list tracked files. |
 | `make check-assumptions` | Generate a `Print Assumptions` script from the fully qualified names in `assumptions.expected`, compile it, and fail unless every theorem but `Goat.Syntax.Lexer.Text.parse_text_denotes_xid` prints "Closed under the global context" and that one rests on exactly `xid_start_hi` and `xid_cont_hi`; then run `rocqchk` on every pinned module (`check-assumptions.py`). Each pinned module must be a `_CoqProject` file. |
 | `make check-names` | Fail when a global name is defined in two files, read from the `.glob` files; `names.allow` lists the intentional duplicates as `name FileA.v FileB.v  # reason` (`check-names.py`). |
+| `make check-links` | Fail when a `docs/…md` path cited in a `.v` or `.ott` comment does not exist (`check-links.py`). |
 | `make check-gates` | Run `check-names.py`, `check-axioms.py` and `check-assumptions.py` on a scratch project with injected cheats and fail unless each is rejected (`gates-test.sh`). |
 | `make differential` | Extract W, the lexer and the parser to OCaml and compare them with the Rust ones (`differential/README.md`). |
 | `make check-cache` | Self-test `cache.sh` on a two-file project. |
-| `make ci` | `check-gen`, `check-grammar`, `check-admits`, `check-cache`, `check-gates`, `coq`, `check-names`, `check-axioms`, `check-assumptions`, `differential`. |
+| `make ci` | `check-gen`, `check-grammar`, `check-admits`, `check-links`, `check-cache`, `check-gates`, `coq`, `check-names`, `check-axioms`, `check-assumptions`, `differential`. |
 
 `FILETIMES=1` prints `TIME <seconds> <file>` after each compiled file, and `ci` prints a
 `==> <time> <phase>` line before each phase; CI writes both to the job summary.

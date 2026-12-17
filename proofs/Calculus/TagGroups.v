@@ -1,4 +1,4 @@
-(* Tag groups: the algebra of group types and payloads (docs/design/closed-tags-plan.md;
+(* Tag groups: the algebra of group types and payloads (docs/archive/closed-tags-plan.md;
    Calculus/Defs.v defines [spine], [slot_ty], [tag_payload]
    and the arms functions).  What the metatheory needs of them: the arguments
    of a group type are equal exactly when their lists are, equal arguments

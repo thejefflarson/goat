@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8a: the discharge of held equations
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    A spread holds the equation [p => y = T] (Inference/Held/Held.v), and a generalizing
    [let], a recursive group and the end of a closed run discharge what they hold

@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.7: every declared group spells its
-   parameters, so [spn] holds (docs/design/phase7-proof-plan.md).
+   parameters, so [spn] holds (docs/archive/phase7-proof-plan.md).
 
    The unifier's completeness on a tag group ([Completeness/Unifier/BindProp.v]) asks that
    the payload [spine Ts] of [typ_Grp w] have arrows ending in [Unit] and that

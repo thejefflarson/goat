@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8e: bounds on canonical representatives
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    The record-free induction moves a bound on the atoms of a type across a
    conversion with [teqD_rf_eq], which makes two convertible record-free types

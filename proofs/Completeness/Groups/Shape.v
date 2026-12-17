@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.10a: the shape of a recursive group
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    W gives a group's members one fresh type variable each ([group_row]) and
    unifies the members' types with them afterwards.  A derivation's rule names

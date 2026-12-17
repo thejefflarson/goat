@@ -1,6 +1,6 @@
 (* Completeness of algorithm W, stage 7.9g (partial): a use of a scheme that
    quantifies no presence atom holds no equation
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [rh_t] (Inference/Held/Held.v) re-holds an equation only at an entry whose presence is
    one of the fresh atoms [ps] a use gave the scheme's quantified presences.

@@ -1,5 +1,5 @@
 (* Iso-recursive types in the calculus (ADR 0037, decision 3;
-   docs/design/recursive-types-plan.md).  The type algebra of the one new
+   docs/archive/recursive-types-plan.md).  The type algebra of the one new
    binder: unrolling ([open_typ]), local closure ([lct]), the guard predicate
    ([gd]), and how each interacts with type/row substitution and type
    equality.

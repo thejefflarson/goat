@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.6, part L2: the row combinatorics the
-   unifier's completeness stands on (docs/design/phase7-proof-plan.md).
+   unifier's completeness stands on (docs/archive/phase7-proof-plan.md).
 
    [req] is an equivalence closed under swaps, so a hypothesis [req R1 R2]
    says little until it is inverted.  [Calculus/Rows.v] proves the soundness half of

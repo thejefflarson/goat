@@ -1,4 +1,4 @@
-(* Presence rows (ADR 0033, docs/design/phase4-proof-plan.md).  A [Maybe]
+(* Presence rows (ADR 0033, docs/archive/phase4-proof-plan.md).  A [Maybe]
    entry [l ^ P : T ; R] holds the field [l] at [T] when its presence [P] is
    [Unit], holds none when [P] is [Bool] and [R] lacks [l], and is stuck
    otherwise (a variable, an ill-sorted type).

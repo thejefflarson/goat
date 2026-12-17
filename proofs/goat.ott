@@ -497,10 +497,10 @@ o : T1 , T2 => T :: :: sig :: 'sig_'
   ---------------------------- :: WholeFloat
   o : Float , Float => Float
 
-  % o is one of < <= > >= == !=; T satisfies the sort Eq (GoatDefs.sat): Int,
+  % o is one of < <= > >= == !=; T satisfies the sort Eq (Calculus/Defs.sat): Int,
   % Float, String, Bool, Unit, a variable of sort Eq, a record of Eq fields, a
   % tag group whose payloads are Eq, or a recursive type whose body is. A type
   % with a function inside it does not. The result is the one cmp_rel relates
-  % the operands to (GoatDefs.cmp_rel, ADR 0036).
+  % the operands to (Calculus/Defs.cmp_rel, ADR 0036).
   ---------------------------- :: Cmp
   o : T , T => Bool

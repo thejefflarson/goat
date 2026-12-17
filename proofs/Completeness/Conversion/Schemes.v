@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8f: schemes compared up to conversion
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    After a step the algorithm's scheme is [apS (sfix S2) (apS s sc)] and the
    derivation's side is [apS (sfix Sg) sc].  Over the fragment their bodies are

@@ -1,5 +1,5 @@
 (* The program's own type equations, generated from its text
-   (docs/design/phase7-proof-plan.md, stage 7.8bf, slice S1).
+   (docs/archive/phase7-proof-plan.md, stage 7.8bf, slice S1).
 
    Statement A's one named hypothesis speaks of loops among these equations,
    so this file is the program side of it and must stay free of algorithm W:

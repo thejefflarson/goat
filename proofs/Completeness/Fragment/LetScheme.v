@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9g3: the generalizing [let]'s comparison scheme
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [gen_monoT] (Completeness/Conversion/GenMono.v) compares the derivation's generalization with an instance
    of the one the run builds, through a predicate [Pt] on the instance's images.  Over the

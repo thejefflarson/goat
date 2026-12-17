@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.6g: [bind_prop] with sorts
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [bind_prop] binds a variable [a] to a type [T] at the sort of [a]: each
    variable of [T] coarser than the sort is renamed to a fresh one of that sort

@@ -1,6 +1,6 @@
 (* Completeness of algorithm W, stage 7.9g1: the unifier's composed
    substitution leaves no presence variable in a type
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [nv_no_presence_unifier] says every presence of an entry is literally [Unit]: no entry has a
    presence variable.  [rewrite_row] (Inference/Infer.v) binds a row variable to

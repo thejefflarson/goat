@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8j: a variable at a scheme, over the
-   fragment (docs/design/phase7-proof-plan.md).
+   fragment (docs/archive/phase7-proof-plan.md).
 
    [var_sch_doneT] (Completeness/Conversion/VarScheme.v) is the variable case on record-free
    schemes.  Here the scheme's body is in the fragment ([pf]) and the scheme may

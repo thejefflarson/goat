@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9e: [match] over the fragment
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [match] runs its scrutinee, unifies the scrutinee's type with the group at
    one fresh atom per parameter (as [con] does, Completeness/Fragment/TagConstruct.v), takes one
