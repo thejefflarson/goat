@@ -1,5 +1,5 @@
 //! The exporter from the checker's tree to the calculus's term: the reader the differential test
-//! writes its programs with (`checker/examples/core_corpus.rs`), and the certificate of ADR 0045
+//! writes its programs with (`testkit/src/bin/corpus/`), and the certificate of ADR 0045
 //! built over the same term.
 
 use crate::captures::for_each_node;

@@ -8,6 +8,7 @@ description = "Shared helpers for goat's checker tests."
 
 [dependencies]
 goat_checker = { path = "../checker" }
+goat_unify = { version = "0.1.0", path = "../unify" }
 
 [lints]
 workspace = true
