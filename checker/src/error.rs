@@ -99,6 +99,35 @@ fn snippet(source: &str, span: Span, message: &str) -> String {
     format!("{origin}{line}:{col}: {message}\n  {line_text}\n  {caret_pad}{caret}")
 }
 
+/// The error for a program that names the turtle's vocabulary and the
+/// canvas's, which no one host knows: blamed on the first turtle name, with the
+/// first canvas name as a label. Each list is the names in source order.
+pub fn mixed_vocabularies(turtle: &[(String, Span)], canvas: &[(String, Span)]) -> GoatError {
+    let list = |used: &[(String, Span)]| -> String {
+        let mut seen: Vec<&str> = Vec::new();
+        for (name, _) in used {
+            if !seen.contains(&name.as_str()) {
+                seen.push(name);
+            }
+        }
+        seen.iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let first = |used: &[(String, Span)]| used.first().map_or(Span::new(0, 0), |(_, span)| *span);
+    GoatError::new(
+        first(turtle),
+        format!(
+            "this program uses the turtle's {} and the canvas's {}, which no one host knows; \
+             pass --turtle or --canvas to say which you mean",
+            list(turtle),
+            list(canvas)
+        ),
+    )
+    .with_label(first(canvas), "the canvas's vocabulary starts here")
+}
+
 impl fmt::Display for GoatError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} (at byte {})", self.message, self.span.start)

@@ -1,6 +1,9 @@
-use crate::compile;
-use goat::runtime::{Guest, HostEvent, Interactive};
-use goat::{Host, SceneCommand, SceneHost};
+//! The canvas host's runner: a script defines `init`, `update` and `draw`
+//! (ADR 0015); the host feeds `update` canvas events and renders the picture
+//! `draw` returns. Goat issues no drawing calls: the picture is data.
+
+use super::{Guest, HostEvent, Interactive};
+use crate::{Host, HostInterface, HostKind, SceneCommand, SceneHost, Target, compile};
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -120,7 +123,13 @@ impl Canvas {
 
 /// Run `source` through `events` and draw once at the end, as an SVG.
 pub fn render(source: &str, events: &[Event]) -> Result<String, String> {
-    let mut canvas = Canvas::new(&compile(source)?)?;
+    let host = HostInterface::of(HostKind::Canvas);
+    let compiled =
+        compile(source, Target::Wasm(crate::Profile::Desktop), &host).map_err(|errors| {
+            let rendered: Vec<String> = errors.iter().map(|e| e.render(source)).collect();
+            rendered.join("\n")
+        })?;
+    let mut canvas = Canvas::new(&compiled.code)?;
     for event in events {
         canvas.send(event)?;
     }

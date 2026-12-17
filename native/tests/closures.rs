@@ -54,7 +54,9 @@ fn the_interpreter_wasm_and_native_agree_on_closures() {
             let host = HostInterface::new(goat_checker::PRELUDE);
             let (expected, live) = interpreted(profile, source);
             assert_eq!(live, 0, "the interpreter leaked: {source}");
-            let (wasm, _) = goat::compile_for(profile, source, &host).expect("compiles");
+            let (wasm, _) = goat::compile(source, goat::Target::Wasm(profile), &host)
+                .map(|c| (c.code, c.warnings))
+                .expect("compiles");
             let wasm = goat::runtime::run(&wasm).expect("wasm runs");
             let run = build(profile, source, &host)
                 .unwrap_or_else(|e| panic!("{source}: {e}"))
@@ -259,7 +261,9 @@ fn embedded_wasm(source: &str, call_depth: u32) -> goat::runtime::Finished<NoHos
         ..EmbeddedLimits::default()
     };
     let host = HostInterface::new(goat_checker::PRELUDE);
-    let (wasm, _) = goat::compile_embedded(source, &host, limits).expect("compiles");
+    let (wasm, _) = goat::compile(source, goat::Target::Embedded(limits), &host)
+        .map(|c| (c.code, c.warnings))
+        .expect("compiles");
     goat::runtime::run_to_end(&wasm, NoHost).expect("loads")
 }
 

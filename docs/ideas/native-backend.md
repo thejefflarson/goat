@@ -79,7 +79,7 @@ We don't. Checked against the code:
   that same function, so output matches by construction. Boards need a `no_std`
   port.
 - **The vocabulary is a library, not a runtime.** But there is no native window
-  host yet: `goat/src/runtime` and `canvas/src/native.rs` are headless wasmtime
+  host yet: `goat/src/runtime` and its `canvas` runner are headless wasmtime
   embeddings, and the only window is the Swift app's WKWebView. A native window
   is new code (M2).
 - **Also generated already:** the call-depth counter of ADR 0026 and the

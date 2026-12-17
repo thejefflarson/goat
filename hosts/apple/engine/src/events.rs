@@ -3,8 +3,8 @@
 //! carries the vocabulary's tag.
 
 use goat::Host;
+use goat::HostKind;
 use goat::runtime::{Guest, HostEvent};
-use goat_detect::Vocabulary;
 
 /// The names of the events the host can send, in one vocabulary.
 #[derive(Clone, Copy)]
@@ -36,10 +36,12 @@ const CANVAS: Tags = Tags {
 };
 
 impl Tags {
-    pub fn of(vocabulary: Vocabulary) -> Tags {
-        match vocabulary {
-            Vocabulary::Turtle => TURTLE,
-            Vocabulary::Canvas => CANVAS,
+    /// The events of `host`, if it is one this engine drives.
+    pub fn of(host: HostKind) -> Option<Tags> {
+        match host {
+            HostKind::Turtle => Some(TURTLE),
+            HostKind::Canvas => Some(CANVAS),
+            HostKind::Editor | HostKind::Theme => None,
         }
     }
 

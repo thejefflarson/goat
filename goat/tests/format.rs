@@ -58,7 +58,7 @@ fn messages(errors: &[GoatError]) -> Vec<String> {
 
 /// What the checker says of `source` against the turtle host, spans left out.
 fn checked(source: &str) -> Result<(String, usize), Vec<String>> {
-    goat::check(source, &HostInterface::turtle())
+    goat::check(source, &HostInterface::of(goat::HostKind::Turtle))
         .map(|(ty, warnings)| (ty.to_string(), warnings.len()))
         .map_err(|errors| messages(&errors))
 }

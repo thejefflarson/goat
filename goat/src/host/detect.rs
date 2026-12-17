@@ -1,22 +1,35 @@
 //! Which host vocabulary a program is written in, read from the names it uses.
 //! The `goat` command and the Apple engine both choose a host this way.
 
-use goat::{GoatError, HostInterface, Span, Vocab};
+use super::{HostKind, canvas, turtle};
+use crate::{GoatError, Span, Vocab};
 use goat_parser::lexer::{Token, TokenKind, declared_tags, tokenize};
 use std::collections::HashSet;
 
-/// The vocabulary a program is written in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Vocabulary {
+/// What the names a program uses say about its vocabulary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Detected {
+    /// It names a turtle event, shape or call, or neither vocabulary.
     Turtle,
+    /// It names a canvas event or shape.
     Canvas,
+    /// It names both: each vocabulary's names, in source order.
+    Mixed {
+        turtle: Vec<(String, Span)>,
+        canvas: Vec<(String, Span)>,
+    },
 }
 
-impl Vocabulary {
-    pub fn interface(self) -> HostInterface {
+impl Detected {
+    /// The host the program is written for; a mixed program is the checker's
+    /// error, at the first name of each vocabulary.
+    pub fn host(self) -> Result<HostKind, GoatError> {
         match self {
-            Vocabulary::Turtle => HostInterface::turtle(),
-            Vocabulary::Canvas => goat_canvas::interface(),
+            Detected::Turtle => Ok(HostKind::Turtle),
+            Detected::Canvas => Ok(HostKind::Canvas),
+            Detected::Mixed { turtle, canvas } => {
+                Err(goat_checker::error::mixed_vocabularies(&turtle, &canvas))
+            }
         }
     }
 }
@@ -34,11 +47,11 @@ impl Names {
     fn new() -> Names {
         let tags =
             |vocab: &Vocab| -> HashSet<String> { vocab.tag_names().map(str::to_string).collect() };
-        let (turtle, canvas) = (tags(&Vocab::turtle()), tags(&goat_canvas::vocab()));
+        let (turtle, canvas) = (tags(&turtle::vocab()), tags(&canvas::vocab()));
         Names {
             turtle_tags: turtle.difference(&canvas).cloned().collect(),
             canvas_tags: canvas.difference(&turtle).cloned().collect(),
-            turtle_calls: declared_calls(goat_checker::TURTLE_VOCAB),
+            turtle_calls: declared_calls(turtle::DECLARATIONS),
         }
     }
 }
@@ -64,9 +77,8 @@ fn is_punct(source: &str, token: &Token, punct: &str) -> bool {
 
 /// The vocabulary `source` is written in: the canvas's when it names a canvas
 /// event or shape, the turtle's when it names a turtle one or calls a turtle
-/// function, and the turtle's when it names neither. A program that names both
-/// is an error at the first name of each.
-pub fn detect(source: &str) -> Result<Vocabulary, GoatError> {
+/// function, and the turtle's when it names neither.
+pub fn detect(source: &str) -> Detected {
     let names = Names::new();
     let tokens = tokenize(source);
     let own_tags: HashSet<&str> = declared_tags(source, &tokens).into_iter().collect();
@@ -75,7 +87,7 @@ pub fn detect(source: &str) -> Result<Vocabulary, GoatError> {
         .filter(|w| w[0].kind == TokenKind::Name && is_punct(source, &w[1], "="))
         .map(|w| text(source, &w[0]))
         .collect();
-    let (mut turtle, mut canvas): (Vec<&Token>, Vec<&Token>) = (Vec::new(), Vec::new());
+    let (mut turtle, mut canvas) = (Vec::new(), Vec::new());
     for (i, token) in tokens.iter().enumerate() {
         let name = text(source, token);
         let after_dot = i > 0 && is_punct(source, &tokens[i - 1], ".");
@@ -85,43 +97,18 @@ pub fn detect(source: &str) -> Result<Vocabulary, GoatError> {
         let called = tokens
             .get(i + 1)
             .is_some_and(|after| is_punct(source, after, "("));
+        let used = (name.to_string(), Span::new(token.start, token.end));
         if names.canvas_tags.contains(name) {
-            canvas.push(token);
+            canvas.push(used);
         } else if names.turtle_tags.contains(name)
             || (called && names.turtle_calls.contains(name) && !bound.contains(name))
         {
-            turtle.push(token);
+            turtle.push(used);
         }
     }
-    let (Some(first_turtle), Some(first_canvas)) = (turtle.first(), canvas.first()) else {
-        return Ok(if canvas.is_empty() {
-            Vocabulary::Turtle
-        } else {
-            Vocabulary::Canvas
-        });
-    };
-    let span = |token: &Token| Span::new(token.start, token.end);
-    let list = |used: &[&Token]| -> String {
-        let mut seen: Vec<&str> = Vec::new();
-        for token in used {
-            let name = text(source, token);
-            if !seen.contains(&name) {
-                seen.push(name);
-            }
-        }
-        seen.iter()
-            .map(|name| format!("`{name}`"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    Err(GoatError::new(
-        span(first_turtle),
-        format!(
-            "this program uses the turtle's {} and the canvas's {}, which no one host knows; \
-             pass --turtle or --canvas to say which you mean",
-            list(&turtle),
-            list(&canvas)
-        ),
-    )
-    .with_label(span(first_canvas), "the canvas's vocabulary starts here"))
+    match (turtle.is_empty(), canvas.is_empty()) {
+        (_, true) => Detected::Turtle,
+        (true, false) => Detected::Canvas,
+        (false, false) => Detected::Mixed { turtle, canvas },
+    }
 }

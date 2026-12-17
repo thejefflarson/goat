@@ -1,10 +1,13 @@
 //! The vocabulary a program is written in is read from the names it uses.
 
-use goat_cli::detect::detect;
-use goat_cli::native_build::Vocabulary;
+use goat::{GoatError, HostKind};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
+
+fn detect(source: &str) -> Result<HostKind, GoatError> {
+    goat::host::detect::detect(source).host()
+}
 
 fn goat(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_goat"))
@@ -31,27 +34,27 @@ fn run_file(name: &str, source: &str, flags: &[&str]) -> Output {
 fn the_canvas_examples_are_canvas_programs() {
     for name in ["bounce", "catch", "sky"] {
         let source = example(&format!("canvas/{name}.goat"));
-        assert_eq!(detect(&source), Ok(Vocabulary::Canvas), "{name}");
+        assert_eq!(detect(&source), Ok(HostKind::Canvas), "{name}");
     }
 }
 
 #[test]
 fn turtle_events_and_calls_make_a_turtle_program() {
-    assert_eq!(detect(&example("interactive.goat")), Ok(Vocabulary::Turtle));
-    assert_eq!(detect(&example("spiral.goat")), Ok(Vocabulary::Turtle));
+    assert_eq!(detect(&example("interactive.goat")), Ok(HostKind::Turtle));
+    assert_eq!(detect(&example("spiral.goat")), Ok(HostKind::Turtle));
 }
 
 #[test]
 fn a_program_naming_neither_vocabulary_is_a_turtle_program() {
-    assert_eq!(detect("print(1 + 2)\n"), Ok(Vocabulary::Turtle));
+    assert_eq!(detect("print(1 + 2)\n"), Ok(HostKind::Turtle));
 }
 
 #[test]
 fn names_in_strings_and_comments_and_a_programs_own_bindings_do_not_count() {
     let source = "# Frame\nforward = program(n) do n done\nprint(\"Frame\")\nforward(1)\n";
-    assert_eq!(detect(source), Ok(Vocabulary::Turtle));
+    assert_eq!(detect(source), Ok(HostKind::Turtle));
     let own_tag = "tag Shape = Frame | Dot\nprint(1)\n";
-    assert_eq!(detect(own_tag), Ok(Vocabulary::Turtle));
+    assert_eq!(detect(own_tag), Ok(HostKind::Turtle));
 }
 
 #[test]

@@ -72,7 +72,7 @@ fn run_native(
 /// does not halt is a failure. The native run keeps the test thread's own
 /// stack, so a runaway recursion ends in the stack-overflow trap.
 pub fn trap_text(src: &str) -> String {
-    let host = goat::HostInterface::turtle();
+    let host = goat::HostInterface::of(goat::HostKind::Turtle);
     if uses_native() && goat_native::clang_available() {
         let library = goat_native::build(Profile::Desktop, src, &host)
             .unwrap_or_else(|e| panic!("native build failed for {src:?}: {e}"));
@@ -82,7 +82,13 @@ pub fn trap_text(src: &str) -> String {
             Err(stopped) => format!("trap: {}", stopped.message),
         };
     }
-    let wasm = goat::compile_turtle(src).expect("compiles");
+    let wasm = goat::compile(
+        src,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     match execute(&wasm) {
         Ok(_) => panic!("the program should halt: {src}"),
         Err(error) => error,
@@ -186,7 +192,9 @@ pub fn compiled_on(profile: Profile, prelude: &str, src: &str) -> (Vec<String>, 
     {
         return native;
     }
-    let (wasm, _) = goat::compile_for(profile, src, &host).expect("program compiles");
+    let (wasm, _) = goat::compile(src, goat::Target::Wasm(profile), &host)
+        .map(|c| (c.code, c.warnings))
+        .expect("program compiles");
     let run = execute(&wasm).expect("wasm runs");
     (run.printed, run.live_allocs)
 }
@@ -199,8 +207,13 @@ pub fn run_foreign(src: &str) -> (String, Vec<String>) {
     let mut oracle = TestHost::default();
     let (expected, live) = interpret_hosted(goat_checker::PRELUDE, src, &mut oracle);
     assert_eq!(live, 0, "interpreter leaked allocations for: {src}");
-    let (wasm, _) = goat::compile_for(default_profile(), src, &goat::HostInterface::turtle())
-        .expect("program compiles");
+    let (wasm, _) = goat::compile(
+        src,
+        goat::Target::Wasm(default_profile()),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| (c.code, c.warnings))
+    .expect("program compiles");
     let (run, compiled) = execute_with_host(&wasm, TestHost::default()).expect("wasm runs");
     assert_eq!(run.live_allocs, 0, "wasm leaked allocations for: {src}");
     assert_eq!(run.printed, expected, "wasm differs from interp: {src}");

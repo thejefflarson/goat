@@ -770,7 +770,9 @@ fn the_interpreter_wasm_and_native_agree() {
         for source in CORPUS {
             let host = HostInterface::new(goat_checker::PRELUDE);
             let (expected, live) = interpreted(profile, source);
-            let (wasm, _) = goat::compile_for(profile, source, &host).expect("compiles");
+            let (wasm, _) = goat::compile(source, goat::Target::Wasm(profile), &host)
+                .map(|c| (c.code, c.warnings))
+                .expect("compiles");
             let wasm = goat::runtime::run(&wasm).expect("wasm runs");
             let run = build(profile, source, &host)
                 .unwrap_or_else(|e| panic!("{source}: {e}"))

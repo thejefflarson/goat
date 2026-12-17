@@ -46,7 +46,11 @@ mod tests {
     use super::*;
 
     fn complete(source: &str, cursor: usize) -> Vec<u8> {
-        super::complete(&goat::HostInterface::turtle(), source, cursor)
+        super::complete(
+            &goat::HostInterface::of(goat::HostKind::Turtle),
+            source,
+            cursor,
+        )
     }
 
     /// `(kind, label, detail)` per entry after the 4-byte header.
@@ -114,7 +118,7 @@ mod tests {
 
     #[test]
     fn the_canvas_host_offers_its_own_names_and_not_the_turtles() {
-        let payload = super::complete(&goat_canvas::interface(), "x = ", 4);
+        let payload = super::complete(&goat::HostInterface::of(goat::HostKind::Canvas), "x = ", 4);
         let found = entries(&payload);
         assert!(found.iter().any(|e| e.0 == TAG && e.1 == "Segment"));
         assert!(!found.iter().any(|e| e.1 == "forward"));

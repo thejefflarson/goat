@@ -313,6 +313,17 @@ fn measure_native(library: Library) -> Result<NativeTiming, String> {
     })
 }
 
+/// `source` compiled against the canvas vocabulary, its errors rendered.
+fn canvas_wasm(source: &str) -> Result<Vec<u8>, String> {
+    let host = goat::HostInterface::of(goat::HostKind::Canvas);
+    goat::compile(source, goat::Target::Wasm(goat::Profile::Desktop), &host)
+        .map(|compiled| compiled.code)
+        .map_err(|errors| {
+            let rendered: Vec<String> = errors.iter().map(|e| e.render(source)).collect();
+            rendered.join("\n")
+        })
+}
+
 fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1e3
 }
@@ -322,18 +333,22 @@ fn ms(d: Duration) -> f64 {
 fn compare(variant: &Variant) -> Result<(), String> {
     let text = source(variant);
     let started = Instant::now();
-    let wasm = goat_canvas::compile(&text)?;
+    let wasm = canvas_wasm(&text)?;
     let wasm_compile = started.elapsed();
     let started = Instant::now();
-    let ll = goat::compile_ll(goat::Profile::Desktop, &text, &goat_canvas::interface()).map_err(
-        |errors| {
-            errors
-                .iter()
-                .map(|e| e.render(&text))
-                .collect::<Vec<_>>()
-                .join("\n")
-        },
-    )?;
+    let ll = goat::compile(
+        &text,
+        goat::Target::Llvm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Canvas),
+    )
+    .map(goat::Compiled::into_text)
+    .map_err(|errors| {
+        errors
+            .iter()
+            .map(|e| e.render(&text))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })?;
     let to_ll = started.elapsed();
     let started = Instant::now();
     let library = Library::build_with(&ll, &["-O2"]).map_err(|e| e.to_string())?;
@@ -426,7 +441,7 @@ fn main() -> Result<(), String> {
         .position(|a| a == "--emit")
         .and_then(|at| args.get(at + 1));
     for variant in VARIANTS {
-        let wasm = goat_canvas::compile(&source(variant))?;
+        let wasm = canvas_wasm(&source(variant))?;
         match emit {
             Some(dir) => fs::write(format!("{dir}/{}.wasm", variant.name), &wasm)
                 .map_err(|e| e.to_string())?,

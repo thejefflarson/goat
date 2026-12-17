@@ -19,6 +19,7 @@ use wasmtime::{
     StoreLimits, StoreLimitsBuilder, Trap, Val,
 };
 
+pub mod canvas;
 mod interactive;
 
 pub use goat_abi::{Finished, Run, Stopped};
@@ -774,11 +775,11 @@ impl<H: Host + 'static> Guest<H> {
 
     /// Instantiate a recompiled `wasm` over this guest's heap without making
     /// it the current instance. Both it and the running module must import
-    /// their heap, as `compile_reloadable` makes them.
+    /// their heap, as `Target::Reloadable` makes them.
     fn spawn(&mut self, wasm: &[u8]) -> Result<Instance, String> {
         let module = load(self.store.engine(), wasm)?;
         if self.hosted.is_none() || !imports_memory(&module) {
-            return Err("only modules from compile_reloadable can be reloaded".into());
+            return Err("only modules compiled for Target::Reloadable can be reloaded".into());
         }
         arm(&mut self.store, self.deadline.as_ref());
         instantiate_in(&mut self.store, &module, &mut self.hosted)

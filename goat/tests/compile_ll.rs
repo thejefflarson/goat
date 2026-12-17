@@ -1,4 +1,4 @@
-use goat::{HostInterface, Profile, compile_ll};
+use goat::{HostInterface, Profile};
 
 fn host() -> HostInterface {
     HostInterface::new("")
@@ -6,11 +6,12 @@ fn host() -> HostInterface {
 
 #[test]
 fn arithmetic_source_compiles_to_ir() {
-    let ir = compile_ll(
-        Profile::Desktop,
+    let ir = goat::compile(
         "if 1 < 2 then 3 * 4 - 5 else 0 done",
+        goat::Target::Llvm(Profile::Desktop),
         &host(),
     )
+    .map(goat::Compiled::into_text)
     .unwrap();
     assert!(
         ir.contains("define tailcc i64 @goat_entry(ptr %inst) nounwind"),
@@ -21,7 +22,9 @@ fn arithmetic_source_compiles_to_ir() {
 
 #[test]
 fn embedded_source_uses_32_bit_ints() {
-    let ir = compile_ll(Profile::Embedded, "6 * 7", &host()).unwrap();
+    let ir = goat::compile("6 * 7", goat::Target::Llvm(Profile::Embedded), &host())
+        .map(goat::Compiled::into_text)
+        .unwrap();
     assert!(ir.contains("@llvm.smul.with.overflow.i32"), "{ir}");
 }
 
@@ -39,11 +42,12 @@ fn compiled_source_parses_with_clang() {
         eprintln!("skipping: clang is not on PATH");
         return;
     };
-    let ir = compile_ll(
-        Profile::Desktop,
+    let ir = goat::compile(
         "if 1 < 2 then 7 // 2 + 7 % 2 else 0 done",
+        goat::Target::Llvm(Profile::Desktop),
         &host(),
     )
+    .map(goat::Compiled::into_text)
     .unwrap();
     child
         .stdin
@@ -61,11 +65,12 @@ fn compiled_source_parses_with_clang() {
 
 #[test]
 fn an_unsupported_construct_is_a_compiler_error() {
-    let errors = compile_ll(
-        Profile::Embedded,
+    let errors = goat::compile(
         include_str!("../../examples/interactive.goat"),
+        goat::Target::Llvm(Profile::Embedded),
         &HostInterface::new(goat_checker::PRELUDE),
     )
+    .map(goat::Compiled::into_text)
     .unwrap_err();
     assert!(
         errors[0]

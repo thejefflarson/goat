@@ -118,7 +118,7 @@ impl<S: SceneSink + 'static, E: HostEvent> Interactive<S, E> {
     /// types from the snapshot, and the old module's code and static data are
     /// freed. A model that cannot be refreshed restarts from the new `init`
     /// (or when the program had stopped), and the reason says why. Both
-    /// modules must come from `compile_reloadable`. If the new program cannot
+    /// modules must come from `Target::Reloadable`. If the new program cannot
     /// start, the old one is left running.
     pub fn reload(&mut self, wasm: &[u8]) -> Result<Reloaded, String> {
         let guest = &mut self.guest;

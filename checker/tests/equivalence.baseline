@@ -1,7 +1,3 @@
-== canvas/src/canvas_keys.goat
-error user:193..198 Other: unknown name `Space`
-error user:360..364 Other: unknown name `Char`
-
 == checker/tests/equivalence/reject_000.goat
 error user:5..9 Other: type mismatch: expected `Number`, found `Bool`
 
@@ -502,6 +498,10 @@ let _: Unit
 let _: Unit
 let _: Unit
 type Unit
+
+== goat/src/host/canvas_keys.goat
+error user:193..198 Other: unknown name `Space`
+error user:360..364 Other: unknown name `Char`
 
 == prelude/prelude.goat
 error user:480..485 Other: duplicate tag `Empty`; a tag belongs to exactly one declaration

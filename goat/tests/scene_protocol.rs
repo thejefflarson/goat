@@ -1,10 +1,10 @@
-//! The `scene.*` wire protocol is written down three times: `Vocab::turtle()`,
-//! `Vocab::editor()` and `Vocab::theme()` (the source of truth, ADR 0020), the
+//! The `scene.*` wire protocol is written down three times: the turtle's, the
+//! editor's and the theme's vocabularies (the source of truth, ADR 0020), the
 //! Rust scene host, and the browser's `web/scene.ts`. The browser is checked through `web/scene-signatures.txt`,
 //! which `web/scene-signatures.test.ts` holds `scene.ts` to. A change to one
 //! copy that skips the others fails here or there.
 
-use goat_checker::Vocab;
+use goat::host::{editor, turtle};
 use goat_checker::hir::Boundary;
 use goat_checker::ty::Ty;
 use goat_checker::vocab::{Leaf, SceneCalls, shape_leaves};
@@ -34,7 +34,7 @@ fn from_vocab() -> Table {
     let mut table = Table::new();
     table.insert("begin".into(), vec![]);
     table.insert("end".into(), vec![]);
-    let shapes = [Vocab::turtle(), Vocab::editor(), Vocab::theme()].map(|vocab| vocab.shapes);
+    let shapes = [turtle::vocab(), editor::vocab(), editor::theme()].map(|vocab| vocab.shapes);
     for shape in shapes.iter().flatten() {
         let leaves = shape_leaves(&shape.payload).expect("a flat payload");
         match &shape.scene {

@@ -49,13 +49,22 @@ fn native() -> bool {
 
 impl Module {
     fn wasm(&self) -> Vec<u8> {
-        goat::compile_reloadable(&self.0, &HostInterface::turtle())
-            .unwrap_or_else(|e| panic!("{}\n{e:?}", self.0))
+        goat::compile(
+            &self.0,
+            goat::Target::Reloadable,
+            &HostInterface::of(goat::HostKind::Turtle),
+        )
+        .map(|c| c.code)
+        .unwrap_or_else(|e| panic!("{}\n{e:?}", self.0))
     }
 
     fn library(&self) -> goat_native::Library {
-        goat_native::build(goat::Profile::Desktop, &self.0, &HostInterface::turtle())
-            .unwrap_or_else(|e| panic!("{}\n{e}", self.0))
+        goat_native::build(
+            goat::Profile::Desktop,
+            &self.0,
+            &HostInterface::of(goat::HostKind::Turtle),
+        )
+        .unwrap_or_else(|e| panic!("{}\n{e}", self.0))
     }
 }
 

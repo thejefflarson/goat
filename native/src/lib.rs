@@ -79,6 +79,8 @@ pub fn build_program(program: &goat_mir::Program) -> Result<Library, BuildError>
 
 /// Compiles `source` for the native backend and loads it.
 pub fn build(profile: Profile, source: &str, host: &HostInterface) -> Result<Library, BuildError> {
-    let ll = goat::compile_ll(profile, source, host).map_err(BuildError::Compile)?;
+    let ll = goat::compile(source, goat::Target::Llvm(profile), host)
+        .map_err(BuildError::Compile)?
+        .into_text();
     Library::build(&ll).map_err(BuildError::Native)
 }

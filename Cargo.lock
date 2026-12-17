@@ -657,11 +657,9 @@ name = "goat"
 version = "0.1.0"
 dependencies = [
  "goat_abi",
- "goat_canvas",
  "goat_checker",
  "goat_llvm",
  "goat_mir",
- "goat_native",
  "goat_parser",
  "goat_wasm",
  "wasmtime",
@@ -676,7 +674,6 @@ name = "goat_apple"
 version = "0.1.0"
 dependencies = [
  "goat",
- "goat_detect",
  "goat_mir",
  "serde_json",
  "wasmtime",
@@ -687,15 +684,6 @@ name = "goat_board"
 version = "0.1.0"
 dependencies = [
  "goat_abi",
-]
-
-[[package]]
-name = "goat_canvas"
-version = "0.1.0"
-dependencies = [
- "goat",
- "goat_checker",
- "goat_mir",
 ]
 
 [[package]]
@@ -722,27 +710,16 @@ version = "0.1.0"
 dependencies = [
  "bolero",
  "goat",
- "goat_canvas",
  "goat_checker",
- "goat_detect",
  "goat_mir",
  "goat_native",
+ "goat_parser",
  "goat_wamr",
  "goat_wasm",
- "goat_wit",
  "tempfile",
  "wasm-encoder",
  "wasmtime",
-]
-
-[[package]]
-name = "goat_detect"
-version = "0.1.0"
-dependencies = [
- "goat",
- "goat_canvas",
- "goat_checker",
- "goat_parser",
+ "wit-parser",
 ]
 
 [[package]]
@@ -768,13 +745,13 @@ version = "0.1.0"
 dependencies = [
  "goat",
  "goat_abi",
- "goat_canvas",
  "goat_checker",
  "goat_llvm",
  "goat_mir",
  "libc",
  "libloading",
  "tempfile",
+ "wasmtime",
 ]
 
 [[package]]
@@ -830,18 +807,8 @@ name = "goat_web"
 version = "0.1.0"
 dependencies = [
  "goat",
- "goat_canvas",
  "goat_checker",
  "goat_parser",
-]
-
-[[package]]
-name = "goat_wit"
-version = "0.1.0"
-dependencies = [
- "goat_checker",
- "goat_parser",
- "wit-parser",
 ]
 
 [[package]]

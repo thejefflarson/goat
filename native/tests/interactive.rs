@@ -21,8 +21,12 @@ const SHAPES: &str = include_str!("../../examples/shapes.goat");
 const ARROW_DRAW: &str = include_str!("../../examples/arrow_draw.goat");
 
 fn library(source: &str) -> Library {
-    build(goat::Profile::Desktop, source, &HostInterface::turtle())
-        .unwrap_or_else(|e| panic!("{source}\n{e}"))
+    build(
+        goat::Profile::Desktop,
+        source,
+        &HostInterface::of(goat::HostKind::Turtle),
+    )
+    .unwrap_or_else(|e| panic!("{source}\n{e}"))
 }
 
 /// A host that keeps the raw bytes of each frame it is handed, as well as
@@ -71,7 +75,13 @@ fn on_native(source: &str, events: &[Event]) -> (Vec<SceneCommand>, u32) {
 }
 
 fn on_wasm(source: &str, events: &[Event]) -> (Vec<SceneCommand>, u32) {
-    let wasm = goat::compile_reloadable(source, &HostInterface::turtle()).expect("compiles");
+    let wasm = goat::compile(
+        source,
+        goat::Target::Reloadable,
+        &HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let mut program: Wasm<SceneHost> = Wasm::new(&wasm, SceneHost::default()).expect("starts");
     for event in events {
         if program.send(event).expect("event runs") {
@@ -111,7 +121,13 @@ fn each_draw_hands_the_host_one_frame_with_the_bytes_wasm_makes() {
             assert_eq!(guest.live_allocs(), 0, "leaked");
             guest.into_host().frames
         } else {
-            let wasm = goat::compile_reloadable(SHAPES, &HostInterface::turtle()).unwrap();
+            let wasm = goat::compile(
+                SHAPES,
+                goat::Target::Reloadable,
+                &HostInterface::of(goat::HostKind::Turtle),
+            )
+            .map(|c| c.code)
+            .unwrap();
             let mut guest = goat::runtime::Guest::new(&wasm, host).unwrap();
             let model: i32 = guest.call("goat_setup", ()).unwrap();
             guest.call::<_, ()>("goat_draw", model).unwrap();
@@ -175,7 +191,15 @@ fn a_reload_keeps_the_model_and_rebinds_its_methods() {
     assert_eq!(live, 0, "leaked");
     assert_eq!(sink.commands.len(), 2 * 3);
 
-    let wasm = |source: &str| goat::compile_reloadable(source, &HostInterface::turtle()).unwrap();
+    let wasm = |source: &str| {
+        goat::compile(
+            source,
+            goat::Target::Reloadable,
+            &HostInterface::of(goat::HostKind::Turtle),
+        )
+        .map(|c| c.code)
+        .unwrap()
+    };
     let mut program: Wasm<SceneHost> = Wasm::new(&wasm(METHODS), SceneHost::default()).unwrap();
     program.send(&Event::Tick(16.0)).unwrap();
     program.draw().unwrap();
@@ -227,7 +251,15 @@ fn a_trap_while_refreshing_resets_in_a_fresh_instance_as_wasm_does() {
         Interactive::new(library(&old), SceneHost::default()).unwrap();
     let outcome = program.reload(library(&new)).expect("reload runs");
 
-    let wasm = |source: &str| goat::compile_reloadable(source, &HostInterface::turtle()).unwrap();
+    let wasm = |source: &str| {
+        goat::compile(
+            source,
+            goat::Target::Reloadable,
+            &HostInterface::of(goat::HostKind::Turtle),
+        )
+        .map(|c| c.code)
+        .unwrap()
+    };
     let mut oracle: Wasm<SceneHost> = Wasm::new(&wasm(&old), SceneHost::default()).unwrap();
     assert_eq!(oracle.reload(&wasm(&new)).unwrap(), outcome);
     assert_eq!(outcome, Reloaded::Reset(goat::ResetReason::reshaped()));
@@ -242,8 +274,13 @@ fn a_trap_while_refreshing_resets_in_a_fresh_instance_as_wasm_does() {
 #[test]
 fn an_optimized_build_runs_and_counts_allocations() {
     need_clang!();
-    let ll = goat::compile_ll(goat::Profile::Desktop, EXAMPLE, &HostInterface::turtle())
-        .expect("compiles");
+    let ll = goat::compile(
+        EXAMPLE,
+        goat::Target::Llvm(goat::Profile::Desktop),
+        &HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(goat::Compiled::into_text)
+    .expect("compiles");
     let optimized = Library::build_with(&ll, &["-O2"]).expect("builds at -O2");
     let mut program: Interactive<SceneHost> =
         Interactive::new(optimized, SceneHost::default()).expect("starts");

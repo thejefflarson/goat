@@ -12,13 +12,10 @@
 !native
 !goat
 !cli
-!canvas
-!detect
 !hosts
 !wamr
 !board
 !abi
-!wit
 !grammar
 !web
 !editor

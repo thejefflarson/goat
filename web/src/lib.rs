@@ -1,45 +1,36 @@
-//! C-ABI over [`goat::compile_turtle`], built as a `wasm32-unknown-unknown` module so a
+//! C-ABI over [`goat::compile`], built as a `wasm32-unknown-unknown` module so a
 //! browser can compile goat source. JS owns the buffers; every address is an
 //! offset into this module's linear memory.
 //!
 //! Calling sequence:
 //! 1. `p = gw_alloc(n)`; write `n` UTF-8 source bytes at `p`.
-//! 2. `r = gw_compile(p, n)`; then `gw_free(p, n)`.
+//! 2. `r = gw_compile(host, target, p, n)`; then `gw_free(p, n)`.
 //! 3. Read the result record at `r`, then `gw_free_result(r)`.
 //!
 //! Result record: byte 0 is the tag (`TAG_OK` = wasm module bytes follow,
 //! `TAG_ERR` = rendered diagnostics as UTF-8 follow), bytes 1..5 are the payload
 //! length as a little-endian `u32`, bytes 5.. are the payload. The record is
 //! owned by the caller until `gw_free_result`, which reads the length from the
-//! header, so no length needs to be remembered. `gw_compile` never returns 0.
+//! header, so no length needs to be remembered. No entry point returns 0.
 //!
 //! Nothing here panics on any input; problems with the input become `TAG_ERR`
 //! records. Diagnostics are the checker's own, rendered by `GoatError::render`.
 //!
-//! Two more entry points take the same source and return the same record, for
-//! an editor:
-//! - `gw_check` runs the same compile as `gw_compile` but reports structured
-//!   diagnostics. `TAG_OK` has an empty payload; `TAG_ERR` has one entry per
-//!   error: `start: u32`, `end: u32` (byte offsets into the source, little
-//!   endian), `len: u32`, then `len` bytes of UTF-8 message.
-//! - `gw_compile_live` is `gw_compile`, except an interactive program comes out
-//!   as a reloadable module that imports `goat.memory`, `goat.heap` and
-//!   `goat.live` (ADR 0015, addendum), so a recompile can replace a running one.
-//! - `gw_compile_canvas`, `gw_compile_canvas_live` and `gw_check_canvas` are
-//!   `gw_compile`, `gw_compile_live` and `gw_check` against the canvas host's
-//!   vocabulary (`Frame`, `MousePress`, `Dot`, ...) instead of the turtle's.
-//!   `gw_tokenize_canvas` and `gw_complete_canvas` do the same for `gw_tokenize`
-//!   and `gw_complete`.
-//! - `gw_compile_editor` is `gw_compile` against the editor host's vocabulary
-//!   (`Edited`, `HostTags`, `Span`, ...), which `editor/highlight.goat` is written
-//!   against.
-//! - `gw_compile_theme` and `gw_check_theme` are `gw_compile` and `gw_check` against
-//!   the theme host's vocabulary (`Swatch`), which `editor/theme.goat` is written
-//!   against.
-//! - `gw_host_tags` and `gw_host_tags_canvas` take no input and return
-//!   `TAG_OK` with the names the turtle's or canvas host declares as tags, space
-//!   separated and sorted: the names `gw_tokenize` marks beyond the text's own,
-//!   which a goat highlighter is told through the editor's `HostTags` event.
+//! Every entry point but the buffer ones takes `host` first: `HOST_TURTLE`,
+//! `HOST_CANVAS`, `HOST_EDITOR` or `HOST_THEME`, the vocabulary to check
+//! against. A code outside these is a `TAG_ERR` record.
+//! - `gw_compile` takes `target` next: `TARGET_PLAIN` for a desktop module, or
+//!   `TARGET_LIVE`, which emits an interactive program as a reloadable module
+//!   that imports `goat.memory`, `goat.heap` and `goat.live` (ADR 0015,
+//!   addendum), so a recompile can replace a running one.
+//! - `gw_check` runs the same compile as `gw_compile` with `TARGET_PLAIN` but
+//!   reports structured diagnostics. `TAG_OK` has an empty payload; `TAG_ERR`
+//!   has one entry per error: `start: u32`, `end: u32` (byte offsets into the
+//!   source, little endian), `len: u32`, then `len` bytes of UTF-8 message.
+//! - `gw_host_tags` takes no source and returns `TAG_OK` with the names the
+//!   host declares as tags, space separated and sorted: the names `gw_tokenize`
+//!   marks beyond the text's own, which a goat highlighter is told through the
+//!   editor's `HostTags` event.
 //! - `gw_tokenize` lexes with the parser crate's hand-written lexer. The payload is
 //!   one 9-byte entry per token: `kind: u8` (a `TOKEN_*` constant), then
 //!   `start: u32` and `end: u32`, byte offsets. Names and punctuation are left
@@ -51,6 +42,7 @@
 
 mod completion;
 
+use goat::{HostInterface, HostKind, Profile, Target};
 use goat_parser::lexer::{self, TokenKind};
 use std::alloc::{Layout, alloc, dealloc};
 use std::collections::HashSet;
@@ -59,6 +51,14 @@ use std::sync::OnceLock;
 pub const TAG_OK: u8 = 0;
 pub const TAG_ERR: u8 = 1;
 const HEADER: usize = 5;
+
+pub const HOST_TURTLE: u32 = 0;
+pub const HOST_CANVAS: u32 = 1;
+pub const HOST_EDITOR: u32 = 2;
+pub const HOST_THEME: u32 = 3;
+
+pub const TARGET_PLAIN: u32 = 0;
+pub const TARGET_LIVE: u32 = 1;
 
 pub const TOKEN_COMMENT: u8 = 0;
 pub const TOKEN_KEYWORD: u8 = 1;
@@ -143,210 +143,133 @@ unsafe fn free_buf(ptr: *mut u8, len: usize) {
     }
 }
 
-/// Compile the `src_len` bytes at `src_ptr`; returns the result record's address.
-///
-/// # Safety
-/// `src_ptr..src_ptr + src_len` must be readable memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_compile(src_ptr: u32, src_len: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe { compile_at(src_ptr as usize as *const u8, src_len as usize) as usize as u32 }
-}
-
-/// Like `gw_compile`, but an interactive program is emitted reloadable.
-///
-/// # Safety
-/// `src_ptr..src_ptr + src_len` must be readable memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_compile_live(src_ptr: u32, src_len: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe { compile_live_at(src_ptr as usize as *const u8, src_len as usize) as usize as u32 }
-}
-
-/// Like `gw_compile`, against the canvas host's vocabulary.
-///
-/// # Safety
-/// `src_ptr..src_ptr + src_len` must be readable memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_compile_canvas(src_ptr: u32, src_len: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe {
-        compile_record(
-            src_ptr as usize as *const u8,
-            src_len as usize,
-            compile_canvas,
-        ) as usize as u32
+fn host_kind(code: u32) -> Result<HostKind, String> {
+    match code {
+        HOST_TURTLE => Ok(HostKind::Turtle),
+        HOST_CANVAS => Ok(HostKind::Canvas),
+        HOST_EDITOR => Ok(HostKind::Editor),
+        HOST_THEME => Ok(HostKind::Theme),
+        _ => Err(format!("unknown host {code}")),
     }
 }
 
-/// Like `gw_compile_live`, against the canvas host's vocabulary.
-///
-/// # Safety
-/// `src_ptr..src_ptr + src_len` must be readable memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_compile_canvas_live(src_ptr: u32, src_len: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe {
-        compile_record(
-            src_ptr as usize as *const u8,
-            src_len as usize,
-            compile_live_canvas,
-        ) as usize as u32
+fn target(code: u32) -> Result<Target, String> {
+    match code {
+        TARGET_PLAIN => Ok(Target::Wasm(Profile::Desktop)),
+        TARGET_LIVE => Ok(Target::Live),
+        _ => Err(format!("unknown target {code}")),
     }
 }
 
-/// Like `gw_check`, against the canvas host's vocabulary.
+/// Compile the `src_len` bytes at `src_ptr` for `host` and `target_code`;
+/// returns the result record's address.
 ///
 /// # Safety
 /// `src_ptr..src_ptr + src_len` must be readable memory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_check_canvas(src_ptr: u32, src_len: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe {
-        check_record(
-            src_ptr as usize as *const u8,
-            src_len as usize,
-            compile_canvas,
-        ) as usize as u32
-    }
+pub unsafe extern "C" fn gw_compile(
+    host: u32,
+    target_code: u32,
+    src_ptr: u32,
+    src_len: u32,
+) -> u32 {
+    let record = match host_kind(host).and_then(|host| Ok((host, target(target_code)?))) {
+        // SAFETY: forwarded from the caller's contract.
+        Ok((host, target)) => unsafe {
+            compile_record(
+                host,
+                target,
+                src_ptr as usize as *const u8,
+                src_len as usize,
+            )
+        },
+        Err(problem) => make_record(TAG_ERR, problem.into_bytes()),
+    };
+    record as usize as u32
 }
 
-/// Like `gw_compile`, against the editor host's vocabulary.
+/// Check the `src_len` bytes at `src_ptr` against `host`; returns the result
+/// record's address.
 ///
 /// # Safety
 /// `src_ptr..src_ptr + src_len` must be readable memory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_compile_editor(src_ptr: u32, src_len: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe {
-        compile_record(
-            src_ptr as usize as *const u8,
-            src_len as usize,
-            compile_editor,
-        ) as usize as u32
-    }
+pub unsafe extern "C" fn gw_check(host: u32, src_ptr: u32, src_len: u32) -> u32 {
+    let record = match host_kind(host) {
+        // SAFETY: forwarded from the caller's contract.
+        Ok(host) => unsafe { check_record(host, src_ptr as usize as *const u8, src_len as usize) },
+        Err(problem) => make_record(TAG_ERR, encode_diagnostic(0, 0, &problem, &[])),
+    };
+    record as usize as u32
 }
 
-/// Like `gw_compile`, against the theme host's vocabulary.
+/// The names `host` declares as tags, space separated; returns the result
+/// record's address.
+#[unsafe(no_mangle)]
+pub extern "C" fn gw_host_tags(host: u32) -> u32 {
+    let record = match host_kind(host) {
+        Ok(kind) => host_tags_record(host_of(kind)),
+        Err(problem) => make_record(TAG_ERR, problem.into_bytes()),
+    };
+    record as usize as u32
+}
+
+/// Tokenize the `src_len` bytes at `src_ptr` for `host`; returns the result
+/// record's address.
 ///
 /// # Safety
 /// `src_ptr..src_ptr + src_len` must be readable memory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_compile_theme(src_ptr: u32, src_len: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe {
-        compile_record(
-            src_ptr as usize as *const u8,
-            src_len as usize,
-            compile_theme,
-        ) as usize as u32
-    }
+pub unsafe extern "C" fn gw_tokenize(host: u32, src_ptr: u32, src_len: u32) -> u32 {
+    let record = match host_kind(host) {
+        // SAFETY: forwarded from the caller's contract.
+        Ok(host) => unsafe {
+            tokenize_record(host, src_ptr as usize as *const u8, src_len as usize)
+        },
+        Err(problem) => make_record(TAG_ERR, problem.into_bytes()),
+    };
+    record as usize as u32
 }
 
-/// Like `gw_check`, against the theme host's vocabulary.
+/// Complete at byte `cursor` of the `src_len` bytes at `src_ptr` for `host`;
+/// returns the result record's address.
 ///
 /// # Safety
 /// `src_ptr..src_ptr + src_len` must be readable memory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_check_theme(src_ptr: u32, src_len: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe {
-        check_record(
-            src_ptr as usize as *const u8,
-            src_len as usize,
-            compile_theme,
-        ) as usize as u32
-    }
+pub unsafe extern "C" fn gw_complete(host: u32, src_ptr: u32, src_len: u32, cursor: u32) -> u32 {
+    let record = match host_kind(host) {
+        // SAFETY: forwarded from the caller's contract.
+        Ok(host) => unsafe {
+            complete_record(
+                host,
+                src_ptr as usize as *const u8,
+                src_len as usize,
+                cursor as usize,
+            )
+        },
+        Err(problem) => make_record(TAG_ERR, problem.into_bytes()),
+    };
+    record as usize as u32
 }
 
-/// The turtle host's tag names, space separated; returns the result record's address.
-#[unsafe(no_mangle)]
-pub extern "C" fn gw_host_tags() -> u32 {
-    host_tags_record(turtle_host()) as usize as u32
-}
-
-/// The canvas host's tag names, space separated; returns the result record's address.
-#[unsafe(no_mangle)]
-pub extern "C" fn gw_host_tags_canvas() -> u32 {
-    host_tags_record(canvas_host()) as usize as u32
-}
-
-/// Check the `src_len` bytes at `src_ptr`; returns the result record's address.
+/// Free a record returned by `gw_compile`, `gw_check`, `gw_host_tags`,
+/// `gw_tokenize` or `gw_complete`.
 ///
 /// # Safety
-/// `src_ptr..src_ptr + src_len` must be readable memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_check(src_ptr: u32, src_len: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe { check_at(src_ptr as usize as *const u8, src_len as usize) as usize as u32 }
-}
-
-/// Tokenize the `src_len` bytes at `src_ptr`; returns the result record's address.
-///
-/// # Safety
-/// `src_ptr..src_ptr + src_len` must be readable memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_tokenize(src_ptr: u32, src_len: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe { tokenize_at(src_ptr as usize as *const u8, src_len as usize) as usize as u32 }
-}
-
-/// Like `gw_tokenize`, against the canvas host's vocabulary.
-///
-/// # Safety
-/// `src_ptr..src_ptr + src_len` must be readable memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_tokenize_canvas(src_ptr: u32, src_len: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe {
-        tokenize_record(src_ptr as usize as *const u8, src_len as usize, canvas_host) as usize
-            as u32
-    }
-}
-
-/// Complete at byte `cursor` of the `src_len` bytes at `src_ptr`; returns the
-/// result record's address.
-///
-/// # Safety
-/// `src_ptr..src_ptr + src_len` must be readable memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_complete(src_ptr: u32, src_len: u32, cursor: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe {
-        complete_at(
-            src_ptr as usize as *const u8,
-            src_len as usize,
-            cursor as usize,
-        ) as usize as u32
-    }
-}
-
-/// Like `gw_complete`, against the canvas host's vocabulary.
-///
-/// # Safety
-/// `src_ptr..src_ptr + src_len` must be readable memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn gw_complete_canvas(src_ptr: u32, src_len: u32, cursor: u32) -> u32 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe {
-        complete_record(
-            src_ptr as usize as *const u8,
-            src_len as usize,
-            cursor as usize,
-            canvas_host,
-        ) as usize as u32
-    }
-}
-
-/// Free a record returned by `gw_compile`, `gw_check`, `gw_tokenize` or
-/// `gw_complete`.
-///
-/// # Safety
-/// `ptr` must come from one `gw_compile` call not yet freed.
+/// `ptr` must come from one of those calls and not be freed already.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gw_free_result(ptr: u32) {
     // SAFETY: forwarded from the caller's contract.
     unsafe { free_record(ptr as usize as *mut u8) }
+}
+
+fn compile(
+    host: HostKind,
+    target: Target,
+    source: &str,
+) -> Result<Vec<u8>, Vec<goat_checker::GoatError>> {
+    goat::compile(source, target, &HostInterface::of(host)).map(|compiled| compiled.code)
 }
 
 /// Address-width-neutral core of `gw_compile`, so host tests can call it with
@@ -354,46 +277,10 @@ pub unsafe extern "C" fn gw_free_result(ptr: u32) {
 ///
 /// # Safety
 /// `ptr..ptr + len` must be readable memory (or `len` must be 0).
-unsafe fn compile_at(ptr: *const u8, len: usize) -> *mut u8 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe { compile_record(ptr, len, goat::compile_turtle) }
-}
-
-/// # Safety
-/// `ptr..ptr + len` must be readable memory (or `len` must be 0).
-unsafe fn compile_live_at(ptr: *const u8, len: usize) -> *mut u8 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe { compile_record(ptr, len, compile_live_turtle) }
-}
-
-type Compiler = fn(&str) -> Result<Vec<u8>, Vec<goat_checker::GoatError>>;
-
-fn compile_live_turtle(source: &str) -> Result<Vec<u8>, Vec<goat_checker::GoatError>> {
-    goat::compile_live(source, &goat::HostInterface::turtle())
-}
-
-fn compile_canvas(source: &str) -> Result<Vec<u8>, Vec<goat_checker::GoatError>> {
-    goat::compile(source, &goat_canvas::interface())
-}
-
-fn compile_theme(source: &str) -> Result<Vec<u8>, Vec<goat_checker::GoatError>> {
-    goat::compile(source, &goat::HostInterface::theme())
-}
-
-fn compile_editor(source: &str) -> Result<Vec<u8>, Vec<goat_checker::GoatError>> {
-    goat::compile(source, &goat::HostInterface::editor())
-}
-
-fn compile_live_canvas(source: &str) -> Result<Vec<u8>, Vec<goat_checker::GoatError>> {
-    goat::compile_live(source, &goat_canvas::interface())
-}
-
-/// # Safety
-/// `ptr..ptr + len` must be readable memory (or `len` must be 0).
-unsafe fn compile_record(ptr: *const u8, len: usize, compile: Compiler) -> *mut u8 {
+unsafe fn compile_record(host: HostKind, target: Target, ptr: *const u8, len: usize) -> *mut u8 {
     // SAFETY: forwarded from the caller's contract.
     let (tag, payload) = match unsafe { source_at(ptr, len) } {
-        Ok(source) => match compile(source) {
+        Ok(source) => match compile(host, target, source) {
             Ok(module) => (TAG_OK, module),
             Err(errors) => (TAG_ERR, render_all(&errors, source).into_bytes()),
         },
@@ -402,21 +289,14 @@ unsafe fn compile_record(ptr: *const u8, len: usize, compile: Compiler) -> *mut 
     make_record(tag, payload)
 }
 
-/// Like `compile_at`, with structured diagnostics instead of the rendered ones.
+/// Like `compile_record`, with structured diagnostics instead of the rendered ones.
 ///
 /// # Safety
 /// `ptr..ptr + len` must be readable memory (or `len` must be 0).
-unsafe fn check_at(ptr: *const u8, len: usize) -> *mut u8 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe { check_record(ptr, len, goat::compile_turtle) }
-}
-
-/// # Safety
-/// `ptr..ptr + len` must be readable memory (or `len` must be 0).
-unsafe fn check_record(ptr: *const u8, len: usize, compile: Compiler) -> *mut u8 {
+unsafe fn check_record(host: HostKind, ptr: *const u8, len: usize) -> *mut u8 {
     // SAFETY: forwarded from the caller's contract.
     let (tag, payload) = match unsafe { source_at(ptr, len) } {
-        Ok(source) => match compile(source) {
+        Ok(source) => match compile(host, Target::Wasm(Profile::Desktop), source) {
             Ok(_) => (TAG_OK, Vec::new()),
             Err(errors) => (TAG_ERR, encode_diagnostics(&errors)),
         },
@@ -427,17 +307,10 @@ unsafe fn check_record(ptr: *const u8, len: usize, compile: Compiler) -> *mut u8
 
 /// # Safety
 /// `ptr..ptr + len` must be readable memory (or `len` must be 0).
-unsafe fn tokenize_at(ptr: *const u8, len: usize) -> *mut u8 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe { tokenize_record(ptr, len, turtle_host) }
-}
-
-/// # Safety
-/// `ptr..ptr + len` must be readable memory (or `len` must be 0).
-unsafe fn tokenize_record(ptr: *const u8, len: usize, host: fn() -> &'static Host) -> *mut u8 {
+unsafe fn tokenize_record(host: HostKind, ptr: *const u8, len: usize) -> *mut u8 {
     // SAFETY: forwarded from the caller's contract.
     let (tag, payload) = match unsafe { source_at(ptr, len) } {
-        Ok(source) => (TAG_OK, encode_tokens(source, host())),
+        Ok(source) => (TAG_OK, encode_tokens(source, host_of(host))),
         Err(problem) => (TAG_ERR, problem.into_bytes()),
     };
     make_record(tag, payload)
@@ -445,24 +318,12 @@ unsafe fn tokenize_record(ptr: *const u8, len: usize, host: fn() -> &'static Hos
 
 /// # Safety
 /// `ptr..ptr + len` must be readable memory (or `len` must be 0).
-unsafe fn complete_at(ptr: *const u8, len: usize, cursor: usize) -> *mut u8 {
-    // SAFETY: forwarded from the caller's contract.
-    unsafe { complete_record(ptr, len, cursor, turtle_host) }
-}
-
-/// # Safety
-/// `ptr..ptr + len` must be readable memory (or `len` must be 0).
-unsafe fn complete_record(
-    ptr: *const u8,
-    len: usize,
-    cursor: usize,
-    host: fn() -> &'static Host,
-) -> *mut u8 {
+unsafe fn complete_record(host: HostKind, ptr: *const u8, len: usize, cursor: usize) -> *mut u8 {
     // SAFETY: forwarded from the caller's contract.
     let (tag, payload) = match unsafe { source_at(ptr, len) } {
         Ok(source) => (
             TAG_OK,
-            completion::complete(&host().interface, source, cursor),
+            completion::complete(&host_of(host).interface, source, cursor),
         ),
         Err(problem) => (TAG_ERR, problem.into_bytes()),
     };
@@ -535,12 +396,12 @@ fn encode_diagnostic(
 /// A host's interface and the names it declares as tags: the prelude's `tag`
 /// declarations and the vocabulary the checker accepts from the host (ADR 0015).
 struct Host {
-    interface: goat::HostInterface,
+    interface: HostInterface,
     tags: HashSet<String>,
 }
 
 impl Host {
-    fn new(interface: goat::HostInterface) -> Self {
+    fn new(interface: HostInterface) -> Self {
         let prelude = interface.prelude();
         let mut tags: HashSet<String> = lexer::declared_tags(prelude, &lexer::tokenize(prelude))
             .into_iter()
@@ -557,14 +418,18 @@ impl Host {
     }
 }
 
-fn turtle_host() -> &'static Host {
-    static HOST: OnceLock<Host> = OnceLock::new();
-    HOST.get_or_init(|| Host::new(goat::HostInterface::turtle()))
-}
-
-fn canvas_host() -> &'static Host {
-    static HOST: OnceLock<Host> = OnceLock::new();
-    HOST.get_or_init(|| Host::new(goat_canvas::interface()))
+fn host_of(kind: HostKind) -> &'static Host {
+    static TURTLE: OnceLock<Host> = OnceLock::new();
+    static CANVAS: OnceLock<Host> = OnceLock::new();
+    static EDITOR: OnceLock<Host> = OnceLock::new();
+    static THEME: OnceLock<Host> = OnceLock::new();
+    let cell = match kind {
+        HostKind::Turtle => &TURTLE,
+        HostKind::Canvas => &CANVAS,
+        HostKind::Editor => &EDITOR,
+        HostKind::Theme => &THEME,
+    };
+    cell.get_or_init(|| Host::new(HostInterface::of(kind)))
 }
 
 fn host_tags_record(host: &Host) -> *mut u8 {
@@ -640,39 +505,65 @@ unsafe fn free_record(ptr: *mut u8) {
 mod tests {
     use super::*;
 
+    const PLAIN: Target = Target::Wasm(Profile::Desktop);
+
+    unsafe fn compile_at(ptr: *const u8, len: usize) -> *mut u8 {
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { compile_record(HostKind::Turtle, PLAIN, ptr, len) }
+    }
+
+    unsafe fn compile_live_at(ptr: *const u8, len: usize) -> *mut u8 {
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { compile_record(HostKind::Turtle, Target::Live, ptr, len) }
+    }
+
+    unsafe fn check_at(ptr: *const u8, len: usize) -> *mut u8 {
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { check_record(HostKind::Turtle, ptr, len) }
+    }
+
+    unsafe fn tokenize_at(ptr: *const u8, len: usize) -> *mut u8 {
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { tokenize_record(HostKind::Turtle, ptr, len) }
+    }
+
     unsafe fn compile_canvas_at(ptr: *const u8, len: usize) -> *mut u8 {
         // SAFETY: forwarded from the caller's contract.
-        unsafe { compile_record(ptr, len, compile_canvas) }
+        unsafe { compile_record(HostKind::Canvas, PLAIN, ptr, len) }
     }
 
     unsafe fn compile_live_canvas_at(ptr: *const u8, len: usize) -> *mut u8 {
         // SAFETY: forwarded from the caller's contract.
-        unsafe { compile_record(ptr, len, compile_live_canvas) }
+        unsafe { compile_record(HostKind::Canvas, Target::Live, ptr, len) }
     }
 
     unsafe fn check_canvas_at(ptr: *const u8, len: usize) -> *mut u8 {
         // SAFETY: forwarded from the caller's contract.
-        unsafe { check_record(ptr, len, compile_canvas) }
+        unsafe { check_record(HostKind::Canvas, ptr, len) }
     }
 
     unsafe fn tokenize_canvas_at(ptr: *const u8, len: usize) -> *mut u8 {
         // SAFETY: forwarded from the caller's contract.
-        unsafe { tokenize_record(ptr, len, canvas_host) }
+        unsafe { tokenize_record(HostKind::Canvas, ptr, len) }
     }
 
     unsafe fn compile_editor_at(ptr: *const u8, len: usize) -> *mut u8 {
         // SAFETY: forwarded from the caller's contract.
-        unsafe { compile_record(ptr, len, compile_editor) }
+        unsafe { compile_record(HostKind::Editor, PLAIN, ptr, len) }
     }
 
     unsafe fn compile_theme_at(ptr: *const u8, len: usize) -> *mut u8 {
         // SAFETY: forwarded from the caller's contract.
-        unsafe { compile_record(ptr, len, compile_theme) }
+        unsafe { compile_record(HostKind::Theme, PLAIN, ptr, len) }
     }
 
     unsafe fn check_theme_at(ptr: *const u8, len: usize) -> *mut u8 {
         // SAFETY: forwarded from the caller's contract.
-        unsafe { check_record(ptr, len, compile_theme) }
+        unsafe { check_record(HostKind::Theme, ptr, len) }
+    }
+
+    fn turtle_errors(source: &str) -> Vec<goat_checker::GoatError> {
+        compile(HostKind::Turtle, PLAIN, source).unwrap_err()
     }
 
     fn run(source: &[u8]) -> (u8, Vec<u8>) {
@@ -744,7 +635,7 @@ mod tests {
         let source = "x = 1\n1 + true";
         let (tag, payload) = record_of(check_at, source.as_bytes());
         assert_eq!(tag, TAG_ERR);
-        let errors = goat::compile_turtle(source).unwrap_err();
+        let errors = turtle_errors(source);
         let found = diagnostics(&payload);
         assert_eq!(found.len(), errors.len());
         for ((start, end, message), error) in found.iter().zip(&errors) {
@@ -774,7 +665,7 @@ mod tests {
             .map(|(start, end, _)| &source[*start as usize..*end as usize])
             .collect();
         assert_eq!(found, ["b", "d"]);
-        let errors = goat::compile_turtle(source).unwrap_err();
+        let errors = turtle_errors(source);
         let compiled: Vec<_> = errors
             .iter()
             .map(|e| &source[e.span.start..e.span.end])
@@ -913,8 +804,8 @@ mod tests {
 
     const HIGHLIGHTER: &[u8] = include_bytes!("../../editor/highlight.goat");
 
-    fn names_of(host: fn() -> &'static Host) -> Vec<String> {
-        let record = host_tags_record(host());
+    fn names_of(host: HostKind) -> Vec<String> {
+        let record = host_tags_record(host_of(host));
         // SAFETY: `record` was just made and is freed once, after it is read.
         let (tag, payload) = unsafe {
             let len = u32::from_le_bytes(*(record.add(1) as *const [u8; 4])) as usize;
@@ -946,11 +837,13 @@ mod tests {
         assert_eq!(tag, TAG_ERR);
         assert!(String::from_utf8(payload).unwrap().contains("UTF-8"));
         // SAFETY: a zero length reads nothing.
-        let record = unsafe { compile_record(std::ptr::null(), 0, compile_editor) };
+        let record = unsafe { compile_record(HostKind::Editor, PLAIN, std::ptr::null(), 0) };
         // SAFETY: `record` was just made.
         assert_eq!(unsafe { *record }, TAG_OK);
         // SAFETY: `record` came from `compile_record` and is freed once.
         unsafe { free_record(record) };
+        assert_eq!(host_kind(4), Err("unknown host 4".to_string()));
+        assert_eq!(target(2), Err("unknown target 2".to_string()));
     }
 
     #[test]
@@ -970,14 +863,14 @@ mod tests {
 
     #[test]
     fn host_tags_list_each_hosts_names_sorted_and_the_hosts_differ() {
-        let turtle = names_of(turtle_host);
-        let canvas = names_of(canvas_host);
+        let turtle = names_of(HostKind::Turtle);
+        let canvas = names_of(HostKind::Canvas);
         assert!(turtle.iter().any(|n| n == "KeyDown") && turtle.iter().any(|n| n == "Empty"));
         assert!(canvas.iter().any(|n| n == "Frame") && canvas.iter().any(|n| n == "Segment"));
         assert!(!turtle.iter().any(|n| n == "Segment"));
         assert!(turtle.windows(2).all(|pair| pair[0] < pair[1]));
         let hosts: HashSet<_> = turtle.iter().cloned().collect();
-        assert_eq!(hosts, turtle_host().tags);
+        assert_eq!(hosts, host_of(HostKind::Turtle).tags);
     }
 
     #[test]

@@ -1,12 +1,13 @@
-use goat::{HostInterface, Profile, compile_ll};
+use goat::{HostInterface, Profile};
 
 #[test]
 fn an_interactive_program_exports_the_contract_and_no_main() {
-    let ir = compile_ll(
-        Profile::Desktop,
+    let ir = goat::compile(
         include_str!("../../examples/interactive.goat"),
-        &HostInterface::turtle(),
+        goat::Target::Llvm(Profile::Desktop),
+        &HostInterface::of(goat::HostKind::Turtle),
     )
+    .map(goat::Compiled::into_text)
     .unwrap();
     for export in [
         "@goat_attach",
@@ -40,9 +41,13 @@ fn an_interactive_program_exports_the_contract_and_no_main() {
 fn a_desktop_call_checks_the_stack_and_an_embedded_one_counts_depth() {
     let recursive = "f = program(n) do f(n) + 1 done\nf(1)";
     let host = HostInterface::new("");
-    let desktop = compile_ll(Profile::Desktop, recursive, &host).unwrap();
+    let desktop = goat::compile(recursive, goat::Target::Llvm(Profile::Desktop), &host)
+        .map(goat::Compiled::into_text)
+        .unwrap();
     assert!(desktop.contains("@llvm.frameaddress.p0"), "{desktop}");
-    let embedded = compile_ll(Profile::Embedded, recursive, &host).unwrap();
+    let embedded = goat::compile(recursive, goat::Target::Llvm(Profile::Embedded), &host)
+        .map(goat::Compiled::into_text)
+        .unwrap();
     assert!(!embedded.contains("frameaddress"), "{embedded}");
     assert!(embedded.contains("icmp ugt i32"), "{embedded}");
 }

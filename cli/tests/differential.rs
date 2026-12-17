@@ -1036,7 +1036,13 @@ const LONG_BLOCK: usize = 3000;
 /// the driver must refuse it as a host limit, with no goat diagnostic.
 fn run_long_chain(src: &str, expected: String) {
     if support::uses_wamr() {
-        let wasm = goat::compile_turtle(src).expect("program compiles");
+        let wasm = goat::compile(
+            src,
+            goat::Target::Wasm(goat::Profile::Desktop),
+            &goat::HostInterface::of(goat::HostKind::Turtle),
+        )
+        .map(|c| c.code)
+        .expect("program compiles");
         let refused = goat_wamr::run_to_end(&wasm, goat::NoHost)
             .err()
             .expect("the fast interpreter refuses the chain");

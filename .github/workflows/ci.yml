@@ -135,7 +135,7 @@ jobs:
         if: env.RUST == 'true'
         env:
           GOAT_RUNTIME: pulley
-        run: cargo nextest run --profile ci --test-threads 2 -p goat -p goat_canvas -p goat_cli
+        run: cargo nextest run --profile ci --test-threads 2 -p goat -p goat_cli
 
       - name: sccache stats
         if: always() && env.RUST == 'true'
@@ -265,7 +265,7 @@ jobs:
       - name: Build for wasm32
         run: >
           cargo build -p goat_parser -p goat_checker -p goat_mir -p goat_wasm -p goat_llvm
-          -p goat -p goat_detect -p goat_unify -p goat_cert -p goat_wit -p goat_web --target wasm32-unknown-unknown
+          -p goat -p goat_unify -p goat_cert -p goat_web --target wasm32-unknown-unknown
 
       - name: Build and record the compiler artifact
         run: |

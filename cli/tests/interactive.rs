@@ -337,7 +337,13 @@ fn export_names(wasm: &[u8]) -> Vec<String> {
 }
 
 fn subscriptions(source: &str) -> Vec<String> {
-    let wasm = goat::compile_turtle(source).expect("compiles");
+    let wasm = goat::compile(
+        source,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let exports = export_names(&wasm);
     EVENTS
         .iter()
@@ -521,7 +527,13 @@ draw = program(model) do [] done
 
 #[test]
 fn an_interactive_module_exports_the_contract_and_not_an_entry() {
-    let wasm = goat::compile_turtle(EXAMPLE).expect("compiles");
+    let wasm = goat::compile(
+        EXAMPLE,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let exports = export_names(&wasm);
     for name in [
         "goat_setup",
@@ -594,7 +606,13 @@ fn a_color_outside_the_allowlist_traps() {
 #[test]
 fn a_program_without_all_three_still_runs_once() {
     let src = "init = {x: 1}\ndraw = program(model) do [] done\nprint(init.x + 1)";
-    let wasm = goat::compile_turtle(src).expect("compiles");
+    let wasm = goat::compile(
+        src,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let exports = export_names(&wasm);
     assert!(exports.iter().any(|e| e == "goat_entry"), "{exports:?}");
     assert!(!exports.iter().any(|e| e == "goat_setup"), "{exports:?}");
@@ -606,7 +624,13 @@ fn a_program_without_all_three_still_runs_once() {
 #[test]
 fn rebinding_a_contract_name_reverts_to_running_once() {
     let src = format!("{EXAMPLE}\ninit = 7\nprint(init)\n");
-    let wasm = goat::compile_turtle(&src).expect("compiles");
+    let wasm = goat::compile(
+        &src,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let run = goat_cli::run(&wasm).expect("runs");
     assert_eq!(run.printed, ["7"]);
 }
@@ -670,7 +694,13 @@ draw = program(model) do [] done
 
 #[test]
 fn an_update_that_never_returns_traps_under_a_timeout() {
-    let wasm = goat::compile_turtle(SPINNING).expect("compiles");
+    let wasm = goat::compile(
+        SPINNING,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let mut guest =
         WasmGuest::with_timeout(&wasm, SceneHost::default(), Duration::from_millis(100)).unwrap();
     let model: i32 = guest.call("goat_setup", ()).unwrap();
@@ -695,7 +725,13 @@ fn ordinary_updates_run_many_times_with_no_bound() {
 
 #[test]
 fn the_timeout_restarts_with_every_call() {
-    let wasm = goat::compile_turtle(ARROW_DRAW).expect("compiles");
+    let wasm = goat::compile(
+        ARROW_DRAW,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let timeout = Duration::from_millis(100);
     let mut guest = WasmGuest::with_timeout(&wasm, SceneHost::default(), timeout).unwrap();
     let mut model: i32 = guest.call("goat_setup", ()).unwrap();

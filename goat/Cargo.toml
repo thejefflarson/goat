@@ -26,13 +26,24 @@ name = "embed_live"
 required-features = ["native"]
 test = true
 
-[dev-dependencies]
-goat_canvas = { path = "../canvas", default-features = false }
-goat_native = { path = "../native" }
-goat_parser = { path = "../parser" }
+[[test]]
+name = "canvas"
+required-features = ["native"]
 
-[[example]]
-name = "record_arith_bench"
+[[test]]
+name = "format"
+required-features = ["native"]
+
+[[test]]
+name = "highlight"
+required-features = ["native"]
+
+[[test]]
+name = "reload_budget"
+required-features = ["native"]
+
+[[test]]
+name = "runtime"
 required-features = ["native"]
 
 [lints]
