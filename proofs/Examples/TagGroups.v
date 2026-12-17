@@ -1,5 +1,5 @@
 (* Phase 3 of ADR 0037: worked examples for tag groups, construction and
-   `match` (docs/design/closed-tags-plan.md, docs/design/phase3-proof-plan.md).
+   `match` (docs/archive/closed-tags-plan.md, docs/archive/phase3-proof-plan.md).
 
    A group is declared by its name, as bytes, and the slots of each of its tags
    (Calculus/Defs.v), so two groups of one shape are two types: code 0 is

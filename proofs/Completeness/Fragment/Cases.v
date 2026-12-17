@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9d: the induction's cases over the
-   fragment (docs/design/phase7-proof-plan.md).
+   fragment (docs/archive/phase7-proof-plan.md).
 
    Each case is a lemma from the statements of its premises ([QStmt]) to the
    statement of the construct, the shape of the cases in Completeness/Conversion/VarScheme.v on

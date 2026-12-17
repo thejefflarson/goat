@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8g: a variable at a scheme on [SemC]
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [var_sch_doneT]: the run of a variable bound to a scheme the algorithm
    generalized ([SchIT_inst] and [fsub]) ends in a step [SemC]

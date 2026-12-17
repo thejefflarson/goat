@@ -46,7 +46,7 @@ metavar dec, d ::= {{ coq nat }}
 metavar str, q ::= {{ coq (list nat) }}
   {{ com string literal, as its bytes }}
 metavar gdecl, w ::= {{ coq (list nat * list (list nat)) }}
-  {{ com a declared tag group: its name as bytes, then the slot codes of each of its tags (GoatDefs.v); two groups are one type only when both agree }}
+  {{ com a declared tag group: its name as bytes, then the slot codes of each of its tags (Calculus/Defs.v); two groups are one type only when both agree }}
 metavar tagidx, tg ::= {{ coq nat }}
   {{ com position of a tag in its group's declaration }}
 
@@ -63,7 +63,7 @@ typ, T :: 'typ_' ::= {{ com monotype }}
   | a             ::   :: Var
   | bv i          ::   :: Bvar    {{ com index of an enclosing mu; no sort (ADR 0038) }}
   | mu T          ::   :: Mu      {{ com iso-recursive type; the body counts the mu as index 0 }}
-  | grp w T       ::   :: Grp     {{ com a value of the tag group w; T spells the group's implicit parameters as a spine (GoatGroup.v) }}
+  | grp w T       ::   :: Grp     {{ com a value of the tag group w; T spells the group's implicit parameters as a spine (Calculus/TagGroups.v) }}
   | ( T )         :: S :: Paren   {{ coq [[T]] }}
 
 row, R :: 'row_' ::= {{ com row (scoped labels, duplicates allowed) }}

@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9g2 (partial): what the generalizing
-   [let] reads of the derivation's environment (docs/design/phase7-proof-plan.md).
+   [let] reads of the derivation's environment (docs/archive/phase7-proof-plan.md).
 
    A generalizing [let] types its bound term in the environment
    [extr (ext Dd Vt k) Vr rk], which gives the generalized atoms [Vt] and rows

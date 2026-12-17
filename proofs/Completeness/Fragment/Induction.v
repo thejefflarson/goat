@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9d: the induction over the fragment
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [ctypingQ] is [ctyping] (Completeness/Core/Constructs.v) over the fragment: the types a
    rule names are even and in the fragment ([PQ]), so a record is a legitimate

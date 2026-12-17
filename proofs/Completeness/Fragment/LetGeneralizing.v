@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9g4: the generalizing [let] over the fragment
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    The derivation's rule ([CQ_Let], Completeness/Fragment/Induction.v) types the bound term in the environment that
    gives the generalized atoms [LVt] and rows [LVr] their sorts and kinds ([LEnv]), and the body

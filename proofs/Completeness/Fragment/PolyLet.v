@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9b: the polymorphic [let]
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [ptyping] is the record-free core of Completeness/Core/MonoConversion.v over contexts of
    schemes and an arbitrary kinding environment [D]: the rules of [rtyping], and

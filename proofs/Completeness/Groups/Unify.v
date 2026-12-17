@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.10a: unifying a recursive group's members
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    W infers a group's members with their names bound to fresh variables, then
    [unify_grp] meets each member's type with its variable, one member at a

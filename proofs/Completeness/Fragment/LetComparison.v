@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9g4: the generalizing [let]'s comparison over the fragment
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [gen_mono_letQ] is [gen_mono_letT] (Completeness/Conversion/Context.v) read as [sch_leQ] (Completeness/Conversion/ImageClass.v):
    an instance of the derivation's generalization, in the image class [instQ], is convertible to

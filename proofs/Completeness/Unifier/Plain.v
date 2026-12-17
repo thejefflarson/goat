@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.6j: the plain unifier ([unify_t],
-   [unify_r]) on the closed fragment (docs/design/phase7-proof-plan.md).
+   [unify_r]) on the closed fragment (docs/archive/phase7-proof-plan.md).
 
    The tag-group arm of [unify_tD] hands the payload to the plain unifier, so
    completeness of [unify_tD] on a group needs completeness of [unify_t] on its

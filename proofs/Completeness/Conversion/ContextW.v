@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8g: what the induction over the core
-   carries, on [SemW] (docs/design/phase7-proof-plan.md).
+   carries, on [SemW] (docs/archive/phase7-proof-plan.md).
 
    Completeness/Core/Context.v states a step of the core's run as a [SemL], which reads
    the unifier through its record-free completeness and compares types by

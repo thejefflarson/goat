@@ -1,4 +1,4 @@
-(* Stage 7.2 of docs/design/phase7-proof-plan.md: row variables carry a kind.
+(* Stage 7.2 of docs/archive/phase7-proof-plan.md: row variables carry a kind.
    A row variable's kind is a sort (what the fields of a record it tails must
    satisfy) and the labels it lacks, and a scheme records the kind of each row
    variable it quantifies, as it records the sort of each type variable.

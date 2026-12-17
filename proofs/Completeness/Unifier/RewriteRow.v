@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.6i: [rewrite_row] on a whole second row
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [rewrite_row l av D R n] walks the entries of [R] that are not for [l] and
    stops at the entry for [l] (found: nothing is bound), at the closed end of

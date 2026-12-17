@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9e: the arms of a match over the
-   fragment (docs/design/phase7-proof-plan.md).
+   fragment (docs/archive/phase7-proof-plan.md).
 
    [infer_arms] runs each arm against a result type [res], bringing the arm's
    type to it by a unifier call; each step's substitution applies to the

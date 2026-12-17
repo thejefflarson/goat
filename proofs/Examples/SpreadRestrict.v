@@ -1,5 +1,5 @@
 (* Phase 4 of ADR 0037: worked examples for spread and restrict
-   (docs/design/phase4-proof-plan.md).
+   (docs/archive/phase4-proof-plan.md).
 
    In goat source, with the labels x = 0 and y = 1:
 

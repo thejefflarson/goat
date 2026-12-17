@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8j: the image class of an instance
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    An instance of a scheme that the derivation reads, and the instance the
    algorithm's run reads of the scheme in its context, are compared by [sch_leT]

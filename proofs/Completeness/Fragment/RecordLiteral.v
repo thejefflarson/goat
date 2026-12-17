@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9e: the record literal over the
-   fragment (docs/design/phase7-proof-plan.md).
+   fragment (docs/archive/phase7-proof-plan.md).
 
    A literal without methods is [e_rec fs], and the algorithm runs its fields
    in order with [infer_fields], threading the substitution and the held

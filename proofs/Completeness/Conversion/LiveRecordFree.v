@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8d: the record-free induction on the
-   unifier's step over the fragment (docs/design/phase7-proof-plan.md).
+   unifier's step over the fragment (docs/archive/phase7-proof-plan.md).
 
    A record-free run moves no row variable ([unify_tD_rf_rr]), and a [pf] type
    whose image under a substitution is record-free is record-free and its

@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9b: the swap of the polymorphic [let]
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    A derivation of [ptyping] (Completeness/Fragment/PolyLet.v) is moved to fresh even atoms
    at each premise that introduces a type, with two additions to the

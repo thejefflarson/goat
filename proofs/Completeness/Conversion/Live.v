@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8c: what a step carries past record-free
-   types (docs/design/phase7-proof-plan.md).
+   types (docs/archive/phase7-proof-plan.md).
 
    Completeness/Core/Context.v states a step ([SemL]) over the type atoms of a live set [L]
    and reads the unifier through its record-free completeness.  A run that

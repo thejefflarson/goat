@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.7c, part L3: a normal form for [typing]
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [ntyping Av D G e T] is [typing D G e T] with one extra demand at each
    [T_Let] and [T_Letrec]: the atoms the binder generalizes are even and outside
