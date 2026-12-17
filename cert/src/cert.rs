@@ -1,5 +1,5 @@
 //! The certificate: a term of the calculus and a derivation of `vtyping` for it
-//! (`proofs/GoatVTyping.v`), one node per constructor, carrying every choice the declarative
+//! (`proofs/Certificate/VTyping.v`), one node per constructor, carrying every choice the declarative
 //! rules leave to the proof. The derivation's shape follows the term's; `Conv` is the one node
 //! with no term of its own.
 

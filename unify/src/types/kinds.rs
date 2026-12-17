@@ -39,7 +39,7 @@ pub struct Kinds {
     quot: bool,
 }
 
-/// `sort` of `GoatDefs.v`.
+/// `sort` of `proofs/Calculus/Defs.v`.
 #[cfg(verus_keep_ghost)]
 pub enum Sort {
     Any,
@@ -61,7 +61,7 @@ pub enum Leaf {
     Unit,
 }
 
-/// `finer` of `GoatDefs.v`: a variable of sort `a` may stand wherever one of sort `b` is asked.
+/// `finer` of `proofs/Calculus/Defs.v`: a variable of sort `a` may stand wherever one of sort `b` is asked.
 pub open spec fn finer(a: Sort, b: Sort) -> bool {
     a == b || b == Sort::Any || (a == Sort::Literal && b != Sort::Quot) || (a == Sort::Numeric && b
         == Sort::Eq) || (a == Sort::Quot && (b == Sort::Numeric || b == Sort::Eq))
@@ -84,7 +84,7 @@ pub proof fn lemma_finer_trans(a: Sort, b: Sort, c: Sort)
 {
 }
 
-/// `sat` of `GoatDefs.v` for a constructor with no parts.
+/// `sat` of `proofs/Calculus/Defs.v` for a constructor with no parts.
 pub open spec fn leaf_sat(k: Sort, l: Leaf) -> bool {
     match l {
         Leaf::Int => k != Sort::Quot,
@@ -108,7 +108,7 @@ impl Kinds {
         !((self.numeric || self.ordered || self.literal) && self.appendable)
     }
 
-    /// The sort of `GoatDefs.v` the set stands for: the finest of its kinds that has one.
+    /// The sort of `proofs/Calculus/Defs.v` the set stands for: the finest of its kinds that has one.
     pub closed spec fn sort(self) -> Sort {
         if self.quot {
             Sort::Quot
@@ -345,7 +345,7 @@ impl Kinds {
 
     /// Whether one set reads as `Literal` and the other as `Quot`, neither with `Appendable`.
     /// No sort is finer than both, and `Float` is the one type that satisfies both, so the two
-    /// variables meet at `Float` (`meet_float` in `GoatInfer.v`).
+    /// variables meet at `Float` (`meet_float` in `proofs/Inference/Infer.v`).
     pub closed spec fn meet_at_float_spec(self, other: Option<Kinds>) -> bool {
         match other {
             Some(o) => !self.appendable && !o.appendable && ((self.literal && !self.quot && o.quot)
@@ -378,7 +378,7 @@ impl Kinds {
     }
 
     /// The set with the kinds of both, as `constrain` builds it by adding one kind at a time, or
-    /// `None` when the two conflict or no sort of `GoatDefs.v` is finer than both of theirs
+    /// `None` when the two conflict or no sort of `proofs/Calculus/Defs.v` is finer than both of theirs
     /// (`Literal` with `Quot`).
     pub fn merge(self, other: Option<Kinds>) -> (r: Option<Kinds>)
         ensures

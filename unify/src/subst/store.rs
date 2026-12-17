@@ -297,7 +297,7 @@ impl Store {
         }
     }
 
-    /// Whether the row variable lacks the label at `h` (`rk_lacks` of `GoatDefs.v`).
+    /// Whether the row variable lacks the label at `h` (`rk_lacks` of `proofs/Calculus/Defs.v`).
     pub closed spec fn lacks_at(&self, var: u32, h: Trail, label: Seq<char>) -> bool {
         match self.lacks.reading_at(var, h) {
             Some(set) => exists|l: String| l@ == label && set@.contains(l),

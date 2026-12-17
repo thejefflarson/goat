@@ -5,7 +5,7 @@ any certificate code exists: which typing rule would type each HIR node, which f
 checker's output fill which fields of the certificate, and how many accepted programs would meet a
 node with no rule.
 
-The rules are the constructors of `typing` and `field_typing` in `proofs/GoatDefs.v`. The HIR is
+The rules are the constructors of `typing` and `field_typing` in `proofs/Calculus/Defs.v`. The HIR is
 `checker/src/hir.rs`. A "rule" below means a constructor of `typing`. "Elaboration" means the
 exporter (ADR 0045, decision 6) rewrites the node into the calculus's single-binder, curried form
 before a rule applies.
@@ -49,8 +49,8 @@ from section 3, over accepted programs.
 |---|---|---:|
 | `Builtin(Describe)` | `(a) -> Value` for every `a`; mono derives it per type. The calculus has no `Value` type and no type-indexed term. | 14 |
 | `Builtin(WriteText, WriteNumber, WriteWhole, EndLine)` | Effectful host-style functions with fixed types; no constant in the calculus. | 9 |
-| `Builtin(Trap)` and `Trap(msg)` | `trap` has any type. `typing` has no trap term. Lowering also writes a `Trap` into the `else` of a list-pattern destructure that may fail (`lower.rs`, the `too_long` and `too_short` messages), so ordinary list code reaches it. | 4,149 |
-| `Foreign { .. }` | `GoatDefs.v` defines `host_ty` (the boundary types a host function may have), but no expression form for a foreign function. core_corpus passes them as a host context (`(host ...)`). | 29 |
+| `Builtin(Trap)` and `Trap(msg)` | `trap` has any type. `typing` has no trap term. Lowering also writes a `Trap` into the `else` of a list-pattern destructure that may fail (`lower/`, the `too_long` and `too_short` messages), so ordinary list code reaches it. | 4,149 |
+| `Foreign { .. }` | `proofs/Calculus/Defs.v` defines `host_ty` (the boundary types a host function may have), but no expression form for a foreign function. core_corpus passes them as a host context (`(host ...)`). | 29 |
 | `Tag` or a `match` arm with `group: None` | A host tag, or a tag the list sugar leaves open. `T_Con` and `T_Match` need a declared `gdecl`. The checker types it as an open `Ty::Variant` row, which has no counterpart in the calculus. | 38 |
 | `Interactive` contract (`init`, `update`, `draw` and the host's decoders) | Lowering ends the root chain with a synthetic record of the three values. The record is typed by `T_Record`, but the *check* that `update`'s event type and `draw`'s result fit the host vocabulary is done in `check_contract` and is not a typing rule. | 4 |
 
@@ -61,7 +61,7 @@ from section 3, over accepted programs.
 | Recursive type (`Ty::Rec`) on a node | `typing` has `T_Fold` and `T_Unfold` only. The checker's types are equi-recursive, and no node carries a fold. ADR 0045, decision 5, adds a conversion. Every list type is one, so any program using a list has such a node (the edge cases are #606's). | 14,682 |
 | Open variant type (`Ty::Variant` with a row variable) | An undeclared tag constructs one. `typ_Grp` has no open form. | 34 |
 | `Kind::Appendable` | The checker defines it and only a unit test constrains with it; no accepted program reaches it (`join` is a prelude function). Nothing to certify. | not reachable |
-| Structural `Ordered` | There is no `Ordered` sort in `GoatDefs.v` (`sort` has `Any`, `Eq`, `Numeric`, `Literal`, `Quot`). The checker's `Kind::Ordered` reads as `Any` in the sorts (`unify/src/kinds.rs`), and `/` is typed by `Quot`. So it needs no rule of its own, but the exporter must not emit it as a sort. | not a rule gap |
+| Structural `Ordered` | There is no `Ordered` sort in `proofs/Calculus/Defs.v` (`sort` has `Any`, `Eq`, `Numeric`, `Literal`, `Quot`). The checker's `Kind::Ordered` reads as `Any` in the sorts (`unify/src/kinds.rs`), and `/` is typed by `Quot`. So it needs no rule of its own, but the exporter must not emit it as a sort. | not a rule gap |
 
 Inference-only concepts that never appear in a certificate, because the exporter resolves them:
 flows (Int-to-Float widening decisions, which become `e_tofloat`), held equations (which end as
@@ -70,14 +70,14 @@ to the receiver and the arguments, ADR 0031), and the budget-driven `Forced::Cyc
 
 ## 2. `Typed` and the store, mapped to certificate fields
 
-`Typed` is in `checker/src/infer.rs`. The store is `goat_unify::store::Store`
+`Typed` is in `checker/src/infer/`. The store is `goat_unify::store::Store`
 (`unify/src/store.rs`), reached as `inf.u` inside `infer_program`.
 
 | Source | Certificate field | Available at the end of inference? |
 |---|---|---|
 | `Typed::node_types: HashMap<ExprId, Ty>` | The type of every node. | Yes. Variables are finished (resolved), but a node inside a generalized binding still mentions the scheme's quantified variables. |
 | `Typed::root_ty` | The program's type. | Yes. |
-| `Typed::schemes: HashMap<Symbol, Scheme>`, `Scheme { vars, ty }` | The quantified variables and body of each generalizing `let` (`gen` in `GoatDefs.v`). | Yes, but `vars` mixes type variables and row variables in one list (both are `TypeVar`), with no sorts. |
+| `Typed::schemes: HashMap<Symbol, Scheme>`, `Scheme { vars, ty }` | The quantified variables and body of each generalizing `let` (`gen` in `proofs/Calculus/Defs.v`). | Yes, but `vars` mixes type variables and row variables in one list (both are `TypeVar`), with no sorts. |
 | `Typed::binder_types` | The type of each `match` pattern binder (`tag_payload w Ts tg`). | Yes. |
 | `Typed::number_vars: HashSet<TypeVar>` | Variables of sort `Numeric` or finer left free in a generalized function. | Yes. A strict subset of what the certificate needs. |
 | Store `kinds: Table<Kinds>` | `dsort`: each type variable's sort. | **No.** Dropped when `infer_program` returns, except for `number_vars`. `Kinds` also holds `Appendable` and `Ordered`, which have no sort (section 1). |

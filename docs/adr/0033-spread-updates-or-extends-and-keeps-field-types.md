@@ -188,7 +188,7 @@ under 200 MB. The full workspace suite ran twice, about 20 minutes each, in debu
 
 #### Coq records-model rework (estimated, not done)
 
-Read `proofs/goat_ln.ott`, `GoatRows.v` and the files that mention rows
+Read `proofs/goat_ln.ott`, `proofs/Calculus/Rows.v` and the files that mention rows
 (`GoatDefs`, `GoatMeta`, `GoatSubst`, `GoatSound`, `GoatRank2`, `GoatProofs`).
 The proof core has records as literals and projection only; it has **no spread**.
 So ADR 0033 does not invalidate anything that is proved today, and the two
@@ -198,8 +198,8 @@ sizes below are different jobs.
   Rows keep `nil | r | l : T ; R`; add a well-formedness predicate (no label
   twice, a row variable's `lacks` set). `pi l R` becomes an `option` instead of a
   `list`. Lemmas that change: `pi`/`rtail` (definitions), `req_pres`,
-  `req_pi`, `pi_head`, `req_surface` (all in `GoatRows.v`, about 60 of its 216
-  lines), plus the `T-Proj` case in `GoatSound.v` that calls `req_surface`. The
+  `req_pi`, `pi_head`, `req_surface` (all in `proofs/Calculus/Rows.v`, about 60 of its 216
+  lines), plus the `T-Proj` case in `proofs/Soundness/Sound.v` that calls `req_surface`. The
   `swap` rule of `req` already needs `l <> l'`, so it is unchanged. The
   `Forall2_teq_*` lemmas disappear. This buys the "one label, one slot" fact
   that `layout_fields` assumes today, and nothing about spread.
@@ -214,13 +214,13 @@ sizes below are different jobs.
   2. `teq`/`req`: three new rules (a `pre` head, an `abs` field that drops out,
      presence-variable congruence). `teq_req_refl`, `teq_shape`, `teq_Record_inv`
      and every inversion lemma gain cases.
-  3. `GoatRows.v`: `pi` over presence, `req_pres` restated (a present field is
+  3. `proofs/Calculus/Rows.v`: `pi` over presence, `req_pres` restated (a present field is
      preserved, an absent one disappears), `req_surface` restated, plus a new
      lemma that unifying a presence flag is sound.
-  4. `GoatSubst.v` (661 lines, 10 row mentions): substitution and its
+  4. `proofs/Calculus/Subst.v` (661 lines, 10 row mentions): substitution and its
      commutation lemmas get a presence case, and substituting a presence
      variable is new.
-  5. `GoatSound.v`: new `T-Spread` rule with update and extend premises, the
+  5. `proofs/Soundness/Sound.v`: new `T-Spread` rule with update and extend premises, the
      preservation and progress cases, and the canonical-forms lemma for records.
   6. `GoatRank2.v`: row mentions rechecked (11).
   The parse-and-print roundtrip files are untouched until spread is a surface
@@ -259,7 +259,7 @@ Decision (owner, 2026-11-23: verdicts must not depend on unification order):
    number is needed), whatever its type variables become and whichever of its own
    open entries end up present. The record can satisfy the sort no other way, so
    the sort binds the presence to absent at once. `forced` and `perm_b` in
-   `proofs/GoatInfer.v` decide it; the checker's `constrain_row` and
+   `proofs/Inference/Infer.v` decide it; the checker's `constrain_row` and
    `never_meets` do the same, through records and `mu` bodies and not through
    tag groups.
 2. **A variable field still takes the sort.** `l^p: x` with `x` a variable gets
@@ -321,7 +321,7 @@ Decision:
    different heads (`Int` against `String`, `String` against a function), or one
    is a variable whose constraints a scalar cannot meet (a numeral's type, a
    `Number`, against `String`). The shape test is `clash` in
-   `proofs/GoatInfer.v` and `heads_clash`/`fields_clash` in the checker.
+   `proofs/Inference/Infer.v` and `heads_clash`/`fields_clash` in the checker.
 2. **Both rests must lack the label.** An absent entry is no field only when the
    rest of its row has no entry of the label (`req_abs`). A spread gives its
    rest that fact (its row variable lacks `a`, as the checker already records),
@@ -413,7 +413,7 @@ rule 3: a use re-holds the equations of its scheme's open entries.
 Rule 5 is proven in the case where the presences end absent. A `let` whose bound
 term holds an equation on a presence of the environment generalizes the bound term
 with those presences read as `Bool` and holds, in place of the equations, the
-requirement that they end `Bool` (`absent_req`, `V_let_own` in `GoatHeldOwn.v`).
+requirement that they end `Bool` (`absent_req`, `V_let_own` in `proofs/Inference/Held/OwnPresence.v`).
 `infer_closed_elab` runs with that bet first and, when it fails (a presence did not
 end absent), again with such a `let` kept monomorphic. This accepts
 `g(1); g("s")` with `g = program(x) do {...r, id: x} done` when `r` turns out to
@@ -423,7 +423,7 @@ variables the equation does not mention, and W makes the whole function
 monomorphic. A program that needs that, or one with two such `let`s whose
 presences end differently, is a W gap in the README's known class (the checker
 accepts, W refuses). Closing it needs the soundness statement over contexts
-realized at the solution (`proofs/README.md`, "Held equations", step 5).
+realized at the solution (`proofs/Inference/Held/`).
 
 ## Amendment (2026-12-11, issues 1000 and 667): rule 4 becomes R1''
 
@@ -478,4 +478,4 @@ without a `mu` binder whose body never mentions it). Programs refused only becau
 their equations cannot all hold, such as two spreads of one label whose values
 differ below the top, are accepted with that label absent; a read or a call that
 needs the field is still refused. Issue 999 stays refused. Algorithm W's per-let
-runs differ from this rule (`proofs/README.md`).
+runs differ from this rule (`proofs/Inference/ElaboratingW.v`).

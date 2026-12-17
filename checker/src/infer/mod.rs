@@ -36,9 +36,9 @@ mod numbers;
 mod records;
 mod scheme;
 
-use crate::captures::for_each_node;
 use crate::error::{ErrorKind, GoatError, Label};
 use crate::flow::{self, Edge, End, Scalar};
+use crate::hir::walk::for_each_node;
 use crate::hir::{
     BinOp, Builtin, ContractBinding, Expr, ExprId, ExprKind, Interactive, MatchArm, PatternPayload,
     Span, Symbol,

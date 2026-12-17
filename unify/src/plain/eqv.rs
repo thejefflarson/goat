@@ -221,7 +221,7 @@ pub open spec fn rest_of(h: Rw) -> Rw {
 }
 
 /// The two rows, read through the substitution of row variables, are equal up to `req` of
-/// `GoatDefs.v` (`req_head` and `req_swap`, with the symmetry and transitivity they close
+/// `proofs/Calculus/Defs.v` (`req_head` and `req_swap`, with the symmetry and transitivity they close
 /// under). An entry of uncertain presence whose presence reads as absent is dropped, and the
 /// drop takes a level, as every entry does; the entry on the left goes first. One whose presence
 /// reads as present is the extension it stands for; one whose presence reads as neither is an

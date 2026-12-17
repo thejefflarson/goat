@@ -4,7 +4,7 @@
 use crate::canon::{canonical, ground_fields, has_structural_rec};
 use crate::mir::*;
 use crate::rc::insert_rc;
-use goat_checker::captures::{for_each_node, push_children};
+use goat_checker::hir::walk::{for_each_node, push_children};
 use goat_checker::hir::{
     self, BinOp, Boundary, Builtin, Decoder, ExprId, ExprKind, Param, PatternPayload, Span, Symbol,
 };
