@@ -50,7 +50,9 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: .github/scripts/changed.sh rust native firmware | tee -a "$GITHUB_OUTPUT"
+        run: |
+          .github/scripts/changed.sh rust native firmware >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
 
   # Runs on every PR so the structure lints, which cover every tracked file,
   # always report; the Rust steps run only when the rust group changed.

@@ -39,7 +39,9 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: .github/scripts/changed.sh verus | tee -a "$GITHUB_OUTPUT"
+        run: |
+          .github/scripts/changed.sh verus >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
 
       - name: Enable rust
         if: steps.changes.outputs.verus == 'true'

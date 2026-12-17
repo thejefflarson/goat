@@ -29,7 +29,9 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: .github/scripts/changed.sh apple | tee -a "$GITHUB_OUTPUT"
+        run: |
+          .github/scripts/changed.sh apple >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
 
   apple:
     runs-on: macos-latest

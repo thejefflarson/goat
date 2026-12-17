@@ -48,4 +48,4 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, '\n') }}
           BODY: ${{ github.event.pull_request.body }}
-        run: git diff --name-only "$BASE...$HEAD" | .github/scripts/proof-gate.sh
+        run: .github/scripts/proof-gate.sh

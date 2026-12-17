@@ -2,6 +2,7 @@
 # Feeds proof-gate.sh synthetic PRs and checks each verdict.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+unset BASE HEAD
 
 gate=.github/scripts/proof-gate.sh
 status=0
@@ -42,6 +43,15 @@ grep -q '::notice::unify/\*\* or cert/\*\*' <<<"$notice" || {
   echo "::error::proof-gate-test: a cert/ change must print the Verus notice" >&2
   status=1
 }
+
+if BASE=0000000000000000000000000000000000000000 "$gate" </dev/null >/dev/null 2>&1; then
+  echo "::error::proof-gate-test: a git diff that fails must fail the gate" >&2
+  status=1
+fi
+if ! BASE=$(git rev-parse HEAD) HEAD=HEAD "$gate" </dev/null >/dev/null; then
+  echo "::error::proof-gate-test: an empty diff against BASE must pass" >&2
+  status=1
+fi
 
 [ $status -eq 0 ] && echo "proof-gate-test: ok"
 exit $status

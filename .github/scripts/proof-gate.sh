@@ -3,8 +3,10 @@
 # the prelude without touching proofs/ fails, unless it carries the `no-semantics-change` label
 # and a body line `No semantics change: <reason>`.
 #
-# Reads the PR's changed paths on stdin. LABELS holds the label names, one per line (a literal
-# `\n` between names, as GitHub's join() writes it, also separates them); BODY holds the PR body.
+# With BASE set (HEAD defaults to HEAD), the changed paths are `git diff BASE...HEAD`, and a diff
+# that fails fails the gate. Without BASE, the paths are read from stdin. LABELS holds the label
+# names, one per line (a literal `\n` between names, as GitHub's join() writes it, also separates
+# them); BODY holds the PR body.
 # `proof-gate.sh --patterns` prints the gated patterns, one per line, for the gate-path lint.
 #
 # A gated path is a file or a directory of the same name, so splitting checker/src/infer.rs into
@@ -24,7 +26,11 @@ if [ "${1:-}" = --patterns ]; then
   exit 0
 fi
 
-changed=$(cat)
+if [ -n "${BASE+set}" ]; then
+  changed=$(git diff --name-only "$BASE...${HEAD:-HEAD}")
+else
+  changed=$(cat)
+fi
 
 # ADR 0037's 2026-12-03 amendment and ADR 0045 decision 8: Verus gates these, and the label
 # does not waive it.

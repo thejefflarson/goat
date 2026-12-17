@@ -41,7 +41,9 @@ jobs:
         env:
           BASE: ${{ github.event.before }}
           HEAD: ${{ github.sha }}
-        run: .github/scripts/changed.sh docker | tee -a "$GITHUB_OUTPUT"
+        run: |
+          .github/scripts/changed.sh docker >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
       - name: Log into registry
         if: steps.changes.outputs.docker == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4

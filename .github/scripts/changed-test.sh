@@ -2,6 +2,7 @@
 # Tests changed.sh and checks .github/path-groups against what each job builds.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+unset BASE HEAD
 
 changed=.github/scripts/changed.sh
 groups=(rust native firmware coq verus docker apple)
@@ -43,6 +44,18 @@ got=$(BASE=0000000000000000000000000000000000000000 "$changed" rust coq </dev/nu
 if "$changed" nosuchgroup </dev/null >/dev/null 2>&1; then
   fail "an unknown group must be an error"
 fi
+
+# A workflow that pipes changed.sh takes the pipe's last exit status, so a failing changed.sh
+# would write no output and skip its jobs; and every group a workflow names must exist.
+while IFS= read -r call; do
+  case "$call" in
+    *'|'*) fail "a workflow pipes changed.sh, which hides its failure: $call" ;;
+  esac
+  read -ra named < <(sed -E 's/.*changed\.sh//; s/[>|].*//' <<<"$call")
+  for group in "${named[@]}"; do
+    "$changed" "$group" </dev/null >/dev/null 2>&1 || fail "a workflow names unknown group '$group': $call"
+  done
+done < <(grep -ho 'scripts/changed\.sh.*' .github/workflows/*.yml)
 
 # Every workspace member wakes `rust`, and every member and Dockerfile context entry wakes
 # `docker`.
