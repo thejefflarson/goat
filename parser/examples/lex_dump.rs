@@ -10,7 +10,7 @@
 //! A source is its code points in decimal, separated by spaces; a token is
 //! `K:START:END` for a kind letter and the code-point offsets of its span.
 //! Sources are every `.goat` file of the repo, one per line of standard input
-//! in the same encoding (`core_corpus --sources` writes the programs the
+//! in the same encoding (`corpus --sources` writes the programs the
 //! generators make), and a fixed-seed fuzz of lexer fragments that reaches the
 //! corners: unterminated strings, `1e+`, `start at`, names of 255 characters,
 //! non-ASCII identifiers and code points no token takes.

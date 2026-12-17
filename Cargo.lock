@@ -790,6 +790,7 @@ name = "goat_testkit"
 version = "0.1.0"
 dependencies = [
  "goat_checker",
+ "goat_unify",
 ]
 
 [[package]]
