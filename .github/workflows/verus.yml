@@ -100,3 +100,16 @@ jobs:
               print(f"verus {crate}: elapsed {time.time() - t:.1f} s, peak resident so far {peak / 1024:.0f} MiB (largest process)")
           sys.exit(rc)
           PY
+
+  # Fork PRs skip the self-hosted jobs, and GitHub counts a skipped required
+  # check as passing. These GitHub-hosted jobs carry the same check names, run no
+  # repository code (no checkout), and fail only for fork PRs.
+
+  fork-verus:
+    name: verus
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    steps:
+      - run: |
+          echo "::error::This PR comes from a fork, so the verus check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
+          exit 1

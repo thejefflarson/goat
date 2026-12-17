@@ -84,6 +84,7 @@ jobs:
         run: |
           .github/scripts/changed-test.sh
           .github/scripts/structure-test.sh
+          .github/scripts/fork-gate-test.sh
 
       - name: Start sccache
         if: env.RUST == 'true'
@@ -407,3 +408,61 @@ jobs:
       - name: sccache stats
         if: always()
         run: sccache --show-stats || true
+
+  # Fork PRs skip the self-hosted jobs, and GitHub counts a skipped required
+  # check as passing. These GitHub-hosted jobs carry the same check names, run no
+  # repository code (no checkout), and fail only for fork PRs.
+
+  fork-check:
+    name: check
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    steps:
+      - run: |
+          echo "::error::This PR comes from a fork, so the check check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
+          exit 1
+
+  fork-wasm32:
+    name: wasm32
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    steps:
+      - run: |
+          echo "::error::This PR comes from a fork, so the wasm32 check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
+          exit 1
+
+  fork-firmware:
+    name: firmware
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    steps:
+      - run: |
+          echo "::error::This PR comes from a fork, so the firmware check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
+          exit 1
+
+  fork-web-runtime:
+    name: web-runtime
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    steps:
+      - run: |
+          echo "::error::This PR comes from a fork, so the web-runtime check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
+          exit 1
+
+  fork-native-macos:
+    name: native-macos
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    steps:
+      - run: |
+          echo "::error::This PR comes from a fork, so the native-macos check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
+          exit 1
+
+  fork-native-ok:
+    name: native-ok
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    steps:
+      - run: |
+          echo "::error::This PR comes from a fork, so the native-ok check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
+          exit 1
