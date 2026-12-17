@@ -24,7 +24,7 @@ gates. The directories name subjects:
 
 | Directory | What it establishes |
 | --- | --- |
-| `Calculus/` | The calculus: the declarative `typing` relation and small-step semantics (`Defs.v`), rows, presence, conversion, tag groups, iso- and equi-recursive types, `typing_eq`. |
+| `Calculus/` | The calculus: the declarative `typing` relation (`Typing.v`) and small-step semantics (`Step.v`), both re-exported by `Defs.v`, rows, presence, conversion, tag groups, iso- and equi-recursive types, `typing_eq`. |
 | `Soundness/` | Progress and preservation for `typing` and for `typing_eq`. |
 | `Inference/` | Algorithm W (`Infer.v`, `ElaboratingW.v`), its unifiers, elaboration, held equations, and W's soundness. |
 | `Completeness/` | Completeness of W: `StatementA.v` and the stages of its proof. |
@@ -46,8 +46,12 @@ What is proved, by theorem (the list is `proofs/Assumptions.v`):
   (a parse tree denotes a locally closed term), `print_parse_roundtrip`, and the lexer results
   (`lex_concat`, `step_longest`, `word_boundary`, `edits_preserve_parse`).
 - **Certificates.** `vtyping_sound`: a `vtyping` derivation gives a `typing` derivation.
-- **Completeness of W (statement A).** For programs in the fragment `plain e`, if `typing` types a
-  program then W does. This is conditional, and the conditions are the named hypotheses below.
+- **Completeness of W (statement A) is stated, not proved.** `StatementA` is a `Definition`
+  (`Completeness/StatementA.v`): for programs in the fragment `plain e`, if `typing` types a
+  program then W does, given the named hypotheses below. The corollaries `statementA_loopfree` and
+  `statementA_joinfree` take `StatementA` itself as a premise. The evidence for completeness is
+  the differential test plus the partial results `infer_complete_*` (W is complete on record-free
+  programs and on the records fragment with present entries).
 
 ### Assumptions
 
@@ -64,12 +68,14 @@ Three mechanisms keep the list of assumptions short and visible.
    - `CutLoops`: a derivation makes absent every optional field on a loop the program builds
      (the rule "both absent");
    - `JoinAgree`: two optional fields the program's equations join have `teqD`-equal types;
-   - `UnifierMostGeneral`, split into `UnifierMostGeneralCertain` (what Verus proves of the
-     unifier) and `UnifierMostGeneralUncertain` (rows with entries of uncertain presence, which
-     nothing proves; `differential/rowfuzz` tests it).
+   - `UnifierMostGeneral`, split into `UnifierMostGeneralCertain` and
+     `UnifierMostGeneralUncertain`. Verus proves a restatement of the certain part for the Rust
+     unifier (`most_general`), but the Rocq premise stays open: nothing in Rocq discharges it.
+     The uncertain part (rows with entries of uncertain presence) is proved nowhere;
+     `differential/rowfuzz` tests it.
 
-   The two corollaries `statementA_loopfree` and `statementA_joinfree` take the parts as separate
-   premises, so the gap shows in their statements.
+   The two corollaries take `StatementA` and the two parts as separate premises, so the gap shows
+   in their statements.
 
 ## Layer 2: Verus, on the real Rust
 
@@ -115,7 +121,7 @@ Verus restates the calculus's rules by hand, and nothing machine-checks the rest
 Rocq. The check is a human audit: the correspondence table in
 [`proofs/verus/README.md`](../proofs/verus/README.md#relation-to-the-rocq-calculus) maps each
 Verus specification function to the Ott rule or Rocq definition it restates, and a PR that changes
-either side MUST update the table (ADR 0044, D5).
+either side MUST update the table (ADR 0044, decision 2).
 
 ## Layer 3: certified acceptance
 
@@ -131,9 +137,10 @@ gets that claim program by program.
    derivation, and `typing` is sound.
 
 **Status: shadow mode.** With `GOAT_CERT_SHADOW` set, `check_with_vocab` certifies every accepted
-program, counts the outcome (`export::shadow_counts`), and changes nothing a user sees.
-Disagreement is reported through CI alone: the per-PR tests (`checker/tests/certify.rs`,
-`certify_scale.rs`) and the differential's corpus run (`core_corpus -- --certify`). Enforcement,
+program, counts the outcome (`export::shadow_counts`), and changes nothing a user sees. Nothing in
+CI sets that variable. A disagreement shows through the per-PR tests that call the certifier
+directly (`checker/tests/certify.rs`, `certify_scale.rs`); the corpus tool's `--certify` mode
+(`cargo run -p goat_testkit --bin corpus -- --certify`) runs on demand. Enforcement,
 which would reject a program whose certificate fails with a diagnostic that says the compiler has
 a bug, is not on. The inventory of which HIR node maps to which rule is
 [`docs/design/certified-acceptance-inventory.md`](design/certified-acceptance-inventory.md).
@@ -143,18 +150,21 @@ checker is not scheduled; statement A for the Rocq W and the differential are th
 
 ## Layer 4: differential testing
 
-Differential tests tie the shipped Rust to the Rocq artifacts by running both on the same inputs.
+Differential tests run the shipped Rust and the extracted Rocq artifacts on the same inputs (the
+row fuzzer, below, tests the extracted algorithm alone).
 `make -C proofs differential` (part of `make ci`) does three comparisons:
 
 - **Inference.** The extracted Algorithm W (`proofs/Extract/Inference.v`, run by
-  `differential/driver.ml`) against `goat_checker` on the corpus `checker/examples/core_corpus.rs`
+  `differential/driver.ml`) against `goat_checker` on the corpus `testkit/src/bin/corpus/`
   writes: the same acceptance verdict, and the same type up to renaming. The `--loops` run also
   compares how many optional entries the checker decides absent for a loop with `loops_count`
   (`Completeness/Loops/Decide.v`).
 - **Lexer and parser.** The extracted lexer and PEG parser against `goat_parser`
   (`differential/lex_driver.ml`, `parse_driver.ml`).
-- **Row fuzzer.** `differential/rowfuzz` generates row-unification problems and compares the
-  extracted unifier with the checker's; it is the test for `UnifierMostGeneralUncertain`.
+- **Row fuzzer.** `differential/rowfuzz` tests only the extracted W's row unifier, against a
+  brute-force oracle, with three mutants that must each fail on a pinned example so the oracle
+  cannot go blind. The Rust checker is not involved. It is the test for
+  `UnifierMostGeneralUncertain`.
 
 [`differential/README.md`](../differential/README.md) describes the corpus format and what each
 driver skips. Beside these, per-PR property tests run in `parser`, `checker` and `cli`

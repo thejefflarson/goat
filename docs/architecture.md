@@ -32,30 +32,33 @@ and returns a wasm module; `goat::compile_ll` returns LLVM IR. The hosts run the
 
 **Errors come only from the checker.** A user sees a diagnostic only from `parser` (a syntax
 error) or `checker` (lowering and inference), and every one carries a source span. A failure in
-mono, MIR or a backend is a compiler bug. There is one deliberate exception: mono may raise a
-spanned *resource-limit* diagnostic ("program too complex") when a well-typed program would
-explode monomorphization, which is a bound on resources and not a type or logic error
-([`CLAUDE.md`](../CLAUDE.md)).
+mono, MIR or a backend is a compiler bug. There are two deliberate exceptions, both spanned
+*resource-limit* diagnostics ("program too complex") for a well-typed program that would exceed a
+bound, not a type or logic error ([`CLAUDE.md`](../CLAUDE.md)): mono, when monomorphization would
+explode, and the LLVM emitter's `EmitError::TooComplex`, which `goat::emit_diagnostic` turns into
+a diagnostic.
 
 ## The crates
 
 The workspace members are listed in the root [`Cargo.toml`](../Cargo.toml). A crate in the first
 group builds for `wasm32-unknown-unknown`, so it holds no wasmtime, filesystem or `cc`
-dependency; the second group is native-only or hosts a runtime.
+dependency; the second group is native-only or hosts a runtime. `goat_canvas` is in the second group
+but also builds for wasm32 without its default `native` feature, which is how `goat_web` and
+`goat_detect` use it.
 
-### Compiler crates (must build for wasm32)
+### Compiler crates (build for wasm32)
 
 | Crate | Directory | What it does |
 | --- | --- | --- |
-| `goat_parser` | [`parser/`](../parser/) | Lexer, a PEG interpreter over [`grammar/goat.peg`](../grammar/goat.peg), the CST, and error recovery for half-typed buffers. No dependencies. |
-| `goat_unify` | [`unify/`](../unify/) | The type language (`Ty`, `Row`, schemes), the substitution store, the unifier, instantiation, generalization, and numeric widening. The plain fragment of the unifier and the pieces around it are verified with Verus. No dependencies. |
-| `goat_cert` | [`cert/`](../cert/) | The certificate checker of certified acceptance ([ADR 0045](adr/0045-certified-acceptance.md)): re-checks that an accepted program has a `vtyping` derivation. Verified with Verus. No dependencies. |
+| `goat_parser` | [`parser/`](../parser/) | Lexer, a PEG interpreter over [`grammar/goat.peg`](../grammar/goat.peg), the CST, and error recovery for half-typed buffers. No workspace dependencies (only `unicode-ident`). |
+| `goat_unify` | [`unify/`](../unify/) | The type language (`Ty`, `Row`, schemes), the substitution store, the unifier, instantiation, generalization, and numeric widening. The plain fragment of the unifier and the pieces around it are verified with Verus. No workspace dependencies; `vstd` for the inline Verus specifications. |
+| `goat_cert` | [`cert/`](../cert/) | The certificate checker of certified acceptance ([ADR 0045](adr/0045-certified-acceptance.md)): re-checks that an accepted program has a `vtyping` derivation. Verified with Verus. No workspace dependencies; `vstd` for the inline Verus specifications. |
 | `goat_checker` | [`checker/`](../checker/) | Lowering (parse tree to HIR), inference, host vocabularies, editor queries, and the exporter to the calculus. Depends on `goat_parser`, `goat_unify` and `goat_cert`. |
-| `goat_mir` | [`mir/`](../mir/) | Monomorphization and the mid-level IR ([`mir.md`](mir.md)), its reference interpreter, and the passes over it. Depends on `goat_checker`. |
-| `goat_abi` | [`abi/`](../abi/) | The contract between a compiled module and whatever runs it: string layout, the runtime imports, the `goat.sites` section, number text. Every backend and runtime reads it from here. No dependencies. |
+| `goat_mir` | [`mir/`](../mir/) | Monomorphization and the mid-level IR ([`mir.md`](mir.md)), its reference interpreter, and the passes over it. Depends on `goat_checker` and `goat_abi`. |
+| `goat_abi` | [`abi/`](../abi/) | The contract between a compiled module and whatever runs it: object layout and the allocator's size classes, the runtime imports, the `goat.sites` section, number text, and (behind the `alloc` feature) the frame wire format, `HostValue`, and what a run leaves behind (`Run`, `Stopped`, `Finished`). Every backend and runtime reads it from here. No workspace dependencies. |
 | `goat_wasm` | [`wasm/`](../wasm/) | MIR to a WebAssembly module. Depends on `goat_abi` and `goat_mir`. |
 | `goat_llvm` | [`llvm/`](../llvm/) | MIR to textual LLVM IR ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md)). Depends on `goat_abi` and `goat_mir`. |
-| `goat` | [`goat/`](../goat/) | The compile pipeline end to end, the `HostInterface` a host describes itself with, the formatter, and (behind the `native` feature) the wasmtime runtime in `goat::runtime`. |
+| `goat` | [`goat/`](../goat/) | The compile pipeline end to end, the `HostInterface` a host describes itself with, and, behind the `native` feature, the formatter and the wasmtime runtime in `goat::runtime`. |
 | `goat_detect` | [`detect/`](../detect/) | Which host vocabulary a program is written in, read from the names it uses. |
 | `goat_wit` | [`wit/`](../wit/) | Reads a host's WIT and writes the `foreign` declarations for what the host imports. Depends on `goat_parser`. |
 | `goat_web` | [`web/`](../web/) | A C ABI over `goat::compile_turtle`, built as a wasm module so a browser compiles goat source. |
@@ -70,7 +73,7 @@ dependency; the second group is native-only or hosts a runtime.
 | `goat_wamr` | [`wamr/`](../wamr/) | Runs compiled modules under WAMR's fast interpreter, the runtime the boards use ([ADR 0019](adr/0019-on-device-wasm-runtime.md)). A conformance driver ([ADR 0018](adr/0018-native-first-test-drivers.md)): same `Host` and `Finished` as the wasmtime driver. |
 | `goat_board` | [`board/`](../board/) | What a board provides to a module: the one table of imports it links, and the `Board` trait a firmware implements. |
 | `goat_apple` | [`hosts/apple/engine/`](../hosts/apple/engine/) | The in-process engine the Apple apps embed, on wasmtime's Pulley interpreter, behind a C header ([ADR 0043](adr/0043-apple-apps-run-goat-in-process-and-export-apps.md)). The SwiftUI apps are in `hosts/apple/`. |
-| `goat_testkit` | [`testkit/`](../testkit/) | Helpers every checker test crate shares: check a program, expect an error, panic naming the source. |
+| `goat_testkit` | [`testkit/`](../testkit/) | Helpers every checker test crate shares: check a program, expect an error, panic naming the source. Its `corpus` binary (`testkit/src/bin/corpus/`) writes the differential corpus. |
 
 Directories outside the workspace: [`firmware/`](../firmware/) (board firmware, built by its own
 scripts and lockfiles), [`proofs/`](../proofs/) (Rocq and Verus, below), [`differential/`](../differential/)
@@ -84,21 +87,24 @@ Dependencies run one way, from the language toward the hosts.
 
 ```
 goat_parser   goat_unify   goat_cert   goat_abi        (leaves: no workspace dependencies)
-      \           |           /           |
-       └────── goat_checker ──┘           |
-                   │                      |
-               goat_mir ──────────┬───────┤
-                                  │       │
-                       goat_wasm, goat_llvm
-                                  │
-                                goat ── goat_detect, goat_wit
-                                  │
-          goat_canvas, goat_native, goat_wamr, goat_web, goat_cli, goat_apple
+    |  \           |           /           |
+    |   └────── goat_checker ──┘            |
+    |               │                       |
+    |           goat_mir ───────────────────┤
+    |               │                       |
+    |    goat_wasm, goat_llvm ──────────────┘
+    |               │
+    |             goat ── goat_canvas (native feature optional)
+    |               │
+    |    goat_detect, goat_web, goat_native, goat_wamr, goat_cli, goat_apple
+    |
+    └── goat_wit (parser only; the CLI uses it)
 ```
 
 - The leaves (`parser`, `unify`, `cert`, `abi`) depend on nothing in the workspace. That keeps the
   Verus-verified crates free of anything a proof would have to model.
-- A backend (`wasm`, `llvm`) reads MIR and `goat_abi` and never the checker's internals;
+- `goat_mir` and both backends (`wasm`, `llvm`) depend on `goat_abi`, and a backend reads MIR and
+  never the checker's internals;
   `goat_checker` is a dev-dependency there, for tests.
 - A host depends on `goat`, never the reverse, except that `goat` has `goat_canvas` and
   `goat_native` as dev-dependencies for its own tests.
@@ -152,25 +158,24 @@ Each large module is split along a responsibility it holds, not a size
 | Module | Holds |
 | --- | --- |
 | `mono.rs`, `mono/` | Monomorphization: `expr`, `types` (layouts), `specialize`, `structural` (derived comparison and arithmetic on records), `interactive`, `reload` (hot reload keeps data and rebinds methods, [ADR 0035](adr/0035-reload-keeps-data-and-rebinds-methods.md)). |
-| `mir.rs`, `host.rs`, `frame.rs`, `canon.rs` | The IR, the host contract, frame layout, canonical layouts. |
+| `mir.rs`, `host.rs`, `frame.rs`, `canon.rs` | The IR, the host contract, `frame.rs` (the `scene.frame` encoding, on top of `goat_abi::frame`), `canon.rs` (canonical forms of ground types, used as mono keys). |
 | `hoist.rs`, `rc.rs`, `reuse.rs`, `refill.rs`, `unpack.rs`, `verify.rs` | Passes over MIR: hoisting, reference counting, in-place reuse, refill, unpacking, and the verifier that checks a MIR program is well formed. |
 | `interp.rs`, `interp/` | The reference interpreter (`machine`, `arith`). |
 
 ### `goat` (`goat/src/`)
 
 `lib.rs` is the pipeline (`compile`, `compile_ll`, `compile_embedded`, `compile_live`, ...);
-`format.rs` the formatter, which is a goat program ([ADR 0041](adr/0041-the-formatter-is-a-goat-program-with-one-style.md));
-`events.rs` the host event types; `runtime/` the wasmtime driver (`run_to_end`, `Interactive`),
-compiled only with the `native` feature.
+`format.rs` (behind `native`) the formatter, which is a goat program ([ADR 0041](adr/0041-the-formatter-is-a-goat-program-with-one-style.md));
+`events.rs` the host event types; `runtime/` (behind `native`) the wasmtime driver (`run_to_end`, `Interactive`).
 
 ### `goat_wasm`, `goat_llvm`, `goat_native`
 
-- `wasm/src/`: `module` (sections), `func` and `frame` (function bodies), `runtime` (the helper
+- `wasm/src/`: `module` (sections), `func` (function bodies), `frame` (the frame buffer), `runtime` (the helper
   functions a module carries), `allocator`, `strings`, `numeric`, `float`.
 - `llvm/src/`: `closures`, `frames`, `heap`, `heap_nodes`, `host_calls`, `tail` (tail calls),
   `interactive`.
 - `native/src/`: `driver` (clang and `dlopen`), `abi` (the `goat_host` table and `goat_instance`
-  the generated code sees), `session/` (a loaded program and its reload), `interactive`,
+  the generated code sees), `session/` (the windowed binary's loop and watchdog), `interactive` (a loaded program and its reload),
   `standalone`, `appkit`, `turtle`, `adapter`, `stack`.
 
 ## Where tests live
@@ -191,12 +196,12 @@ compiled only with the `native` feature.
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) classifies the changed paths with
 `.github/scripts/changed.sh`, which reads the groups in [`.github/path-groups`](../.github/path-groups)
-(one `<group> <regex>` pair per line; `rust`, `native`, `firmware`, `coq`, `verus`). Jobs:
+(one `<group> <regex>` pair per line; `rust`, `native`, `firmware`, `coq`, `verus`, `docker`, `apple`). Jobs:
 
 | Job | Runs |
 | --- | --- |
 | `check` | The structure lints below on every PR; then, when the `rust` group changed, `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run --profile ci`, `cargo test --doc`, and the wasmtime suites on Pulley. |
-| `native`, `native-macos` | The LLVM backend against the clang floor and a current clang; Apple's toolchain. |
+| `native`, `native-ok`, `native-macos` | The LLVM backend: `clang-23` on every PR, plus the `clang-17` floor on `main` and nightly. `native-ok` is the required check (it passes when every native leg passed or was skipped). `native-macos` uses Apple's toolchain. |
 | `wasm32` | The compiler crates for `wasm32-unknown-unknown`. |
 | `firmware`, `web-runtime` | The board firmware; the browser runtime. |
 | `coq` ([`coq.yml`](../.github/workflows/coq.yml)), `verus` ([`verus.yml`](../.github/workflows/verus.yml)), `proof-gate` ([`proof-gate.yml`](../.github/workflows/proof-gate.yml)) | The verification gates ([`verification.md`](verification.md)). |

@@ -72,7 +72,7 @@ The headline theorems are the list in `Assumptions.v`. By subject:
 
 - **Type safety.** `progress`, `preservation` and `soundness` for `typing`, and the `_host` forms
   for programs that call the host. They rest on the row theory (`Calculus/Rows.v`), the two
-  canonical Hindley-Milner lemmas `typing_weaken` and `typing_tsubst_fix` (`Soundness/Sound.v`),
+  canonical Hindley-Milner lemmas `typing_weaken` and `typing_tsubst_fix` (`Soundness/TypeSubst.v`, re-exported by `Sound.v`),
   and term substitution for monomorphic and polymorphic bindings. The rows' per-label
   characterization is proved in the soundness direction only, which is all the record cases of
   canonical forms, row surfacing and projection need.
