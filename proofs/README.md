@@ -27,7 +27,7 @@ milestone.
 | `Certificate/` | The checkable reading of `typing` (`VTyping.v`) and what the certificate checker relies on. |
 | `Examples/` | Worked programs, one file per feature. |
 | `Extract/` | The files `make differential` extracts to OCaml: the algorithm, the lexer, the parser. |
-| `Assumptions.v` | `Print Assumptions` for every headline theorem (`make check-assumptions`). |
+| `assumptions.expected` | The headline theorems, fully qualified (`Goat.Soundness.Sound.soundness`); `check-assumptions.py` generates and compiles their `Print Assumptions` (`make check-assumptions`). |
 
 `GoatDefs.v` and `GoatMeta.v` stay at the top as one-line re-exports of
 `Calculus/Defs.v` and `Soundness/Meta.v`, because comments in `unify/` and
@@ -197,7 +197,7 @@ milestone.
 | `Calculus/ConvEq.v`, `Calculus/TypingEq.v`, `Soundness/TypingEqMeta.v`, `Calculus/TypingEqSpread.v`, `Calculus/TypingEqSubst.v`, `Soundness/TypingEqSound.v` | Type safety for the fold-free equi-recursive calculus (ADR 0045, decision 5; `docs/design/equi-recursive-conversion.md`). `geq D` is the equality in which `mu B` equals its unrolling, with `teqD D` as the base of a round (records and tag groups are rigid). `typing_eq` is `typing` without `T_Fold` and `T_Unfold`, converting over `geq D`. `typing_typing_eq`: `typing` gives `typing_eq` on fold-free terms. `progress_q`, `preservation_q`, `soundness_q` (and the host forms) re-prove the soundness development over it; `soundness_fold_free` is the combined statement. No new axiom. |
 | `Certificate/VTyping.v` | The checkable reading of `typing` (ADR 0045, decision 2). `vtyping` has one constructor per `typing` constructor, and a derivation is a certificate: a binder (`V_Abs`, `V_Let`, `V_LetMono`, `V_Letrec`, and each arm of `varms`) opens its body at the one atom the constructor names, with its freshness a premise; `V_Var` carries the instantiation as finite maps (`csub`, `crsub`, checked by `vinst`) and has the scheme's body under them as its type; `V_Let` and `V_Letrec` carry the generalized variables and the sorts and row kinds chosen for them (`csort`, `crkind`, read as functions that default to `Any`); `V_Conv` is the only rule that changes a type, and carries the target for `teqD`. The header comment says which side conditions are decidable by a procedure over the data and which are not (`teqD`, and `D` itself). `vtyping_sound` (with `vfield_typing_sound`) proves `vtyping D G e T -> typing D G e T` by turning one fresh atom into the cofinite premise with `typing_rename_var` (`Inference/Renaming.v`). |
 | `Examples/Certificates.v` | Two certificates for `vtyping`, carried to `typing` by `vtyping_sound`: `let id = program(a) do a done in {l0: id(true), l1: id(())}` (generalization, then `id` instantiated at `Bool` and at `Unit`), and a record spread read at a swapped row through an explicit `V_Conv`. |
-| `Assumptions.v` | The single list of theorems: `make check-assumptions` reads its count and names from the `Print Assumptions` lines and fails unless all but `parse_text_denotes_xid` print "Closed under the global context" (`make check-axioms` separately bans any axiom, parameter or admit outside the two Unicode parameters). Formerly: T1, T2, T3, `progress`, `preservation`, `soundness`, `infer_closed_sound`, `infer_closed_host_sound`, `infer_closed_host_not_stuck`, `erase_step`, `erase_traps`, `coerce_typing`, `infer_elab_sound`, `unroll_eqb_sound`, `erase_converse`, `erase_converse_multistep`, `knot_unrolls`, `unify_k_sound`, `coerce_dec_sound`, `unify_co_sound`, `infer_guarded`, `lex_concat`, `step_longest`, `word_boundary`, `parse_text_denotes`, `edits_preserve_tokens` and `edits_preserve_parse` print "Closed under the global context", and `parse_text_denotes_xid` rests on exactly the two Unicode parameters. |
+| `assumptions.expected` | The single list of theorems, fully qualified: `make check-assumptions` generates a `Print Assumptions` script from it and fails unless all but `parse_text_denotes_xid` print "Closed under the global context" (`make check-axioms` separately bans any axiom, parameter or admit outside the two Unicode parameters, reading the `.glob` files). Formerly: T1, T2, T3, `progress`, `preservation`, `soundness`, `infer_closed_sound`, `infer_closed_host_sound`, `infer_closed_host_not_stuck`, `erase_step`, `erase_traps`, `coerce_typing`, `infer_elab_sound`, `unroll_eqb_sound`, `erase_converse`, `erase_converse_multistep`, `knot_unrolls`, `unify_k_sound`, `coerce_dec_sound`, `unify_co_sound`, `infer_guarded`, `lex_concat`, `step_longest`, `word_boundary`, `parse_text_denotes`, `edits_preserve_tokens` and `edits_preserve_parse` print "Closed under the global context", and `parse_text_denotes_xid` rests on exactly the two Unicode parameters. |
 | `_CoqProject`, `Makefile` | Build. |
 
 ## Statement A's named hypotheses
@@ -698,7 +698,7 @@ two meet in Algorithm W, which returns the elaborated term:
   repeats the receiver (`DP_dot_path`), another receiver binds a hidden `let`
   (`DP_dot_bind`), and `r::f(a)` is `(r.f)(a)` (`DP_take`). See "The parser claim".
 
-**Theorems checked closed** (`Assumptions.v`, `make check-assumptions`, 29):
+**Theorems checked closed** (`assumptions.expected`, `make check-assumptions`, 29):
 `peg_deterministic`, `parse_denotes_lc`, `print_parse_roundtrip`,
 `print_parse_roundtrip_host`, `progress`,
 `preservation`, `soundness`, `infer_closed_sound`, `erase_step`, `erase_traps`,
@@ -1305,9 +1305,10 @@ Fully closed, no admits:
 more than one `proofs/**/*.v` file. It reads the `.glob` files the compiler writes, so
 constructors, projections, `Example`s, `Scheme`s and notation abbreviations count too.
 `proofs/names.allow` lists the few intentional duplicates as `name FileA.v FileB.v  # reason`;
-the gate fails if a name's definers differ from the listed files. `Assumptions.v` prints each
-theorem by its module-qualified name so a same-named declaration cannot stand in for it, and
-`make check-gates` runs the three gates on injected cheats.
+the gate fails if a name's definers differ from the listed files. `make check-assumptions` compiles a script generated from the fully qualified names in
+`assumptions.expected`, so no file can name a stand-in; `make check-axioms` reads the same
+`.glob` files and rejects any `ax` entry beyond the two Unicode parameters; `make check-gates`
+runs the three gates on injected cheats.
 
 ## What is proved of the unifier (Verus, ADR 0044)
 

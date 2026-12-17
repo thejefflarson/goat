@@ -19,6 +19,7 @@ import os
 import re
 import sys
 
+OTHER_KINDS = {"R", "DIGEST", "binder", "modtype", "sec", "var"}
 KINDS = {"def", "prf", "ind", "rec", "constr", "proj", "scheme", "abbrev", "inst", "ax", "mod"}
 LOCAL = re.compile(r"^[ \t]*(?:#\[[^\]]*\][ \t]*)*(?:(?:Local|Let)\b|#\[\s*local\b)")
 LOCAL_ATTR = re.compile(r"#\[[^\]]*\blocal\b[^\]]*\]")
@@ -94,6 +95,9 @@ def definitions(proofs):
         globs += 1
         for line in open(glob_path, encoding="utf-8", errors="replace"):
             parts = line.rstrip("\n").split(" ")
+            kind = "F" if parts[0].startswith("F") else (re.match(r"[A-Za-z]*", parts[0]).group(0))
+            if kind not in KINDS | OTHER_KINDS | {"F"}:
+                sys.exit(f"check-names: unknown .glob kind `{parts[0]}` in {os.path.relpath(glob_path, proofs)}; teach check-names.py and check-axioms.py about it")
             if len(parts) < 4 or parts[0] not in KINDS:
                 continue
             start = int(parts[1].split(":")[0])

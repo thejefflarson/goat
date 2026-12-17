@@ -6,7 +6,7 @@
 # `make check-admits` fail unless proofs/**/*.v holds exactly the tracked admits.
 # `make gen-grammar`  regenerate Syntax/Grammar.v from grammar/goat.peg.
 # `make check-grammar` fail if Syntax/Grammar.v is stale against grammar/goat.peg.
-# `make check-assumptions` fail unless every theorem Assumptions.v lists is closed (T1 over text rests on the two Unicode parameters alone).
+# `make check-assumptions` fail unless every theorem in assumptions.expected is closed (T1 over text rests on the two Unicode parameters alone).
 # `make check-names` fail when a top-level name is defined in two files (names.allow lists the intentional ones).
 # `make check-axioms` fail on any axiom, parameter or admit outside the lexer's two Unicode parameters.
 # `make differential` extract the proven inference algorithm, the lexer and the parser, and compare them with the Rust checker, lexer and parser.
@@ -76,22 +76,17 @@ check-grammar: ../grammar/goat.peg
 	@rm -f Syntax/Grammar.gen.v
 	@echo "$(GRAMMAR) is in sync with grammar/goat.peg."
 
-# Every theorem Assumptions.v lists must rest on no axiom and no admit,
-# except OPEN_THEOREM, the lexer's T1 at the Unicode tables, which rests on
-# exactly the two parameters in OPEN_AXIOMS. The expected count and names come
-# from the `Print Assumptions` lines in Assumptions.v, which must match the
-# pinned list in $(EXPECTED), so deleting a line there fails.
-OPEN_THEOREM = parse_text_denotes_xid
-OPEN_AXIOMS  = xid_cont_hi xid_start_hi
-EXPECTED     = assumptions.expected
-
+# Every theorem pinned (fully qualified) in assumptions.expected must rest on no
+# axiom and no admit, except the lexer's T1 at the Unicode tables, which rests on
+# exactly the two parameters. check-assumptions.py generates the Print
+# Assumptions script from that list, so no other file can name a stand-in.
 check-assumptions: coq
-	@EXPECTED=$(EXPECTED) OPEN_THEOREM=$(OPEN_THEOREM) OPEN_AXIOMS='$(OPEN_AXIOMS)' ./check-assumptions.sh
+	@python3 -I check-assumptions.py
 
 # No axiom, parameter or admit in proofs/**/*.v beyond the lexer's two Unicode
-# parameters (check-axioms.sh).
-check-axioms:
-	@./check-axioms.sh
+# parameters (check-axioms.py, from the .glob files).
+check-axioms: coq
+	@python3 -I check-axioms.py
 
 # Frozen-admit guard: fail if the `Admitted.` count in the sources drifts from
 # EXPECTED_ADMITS, so a green proof build never hides an open lemma.
