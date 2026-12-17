@@ -226,7 +226,7 @@ mod in_a_tag_payload {
 
     /// Algorithm W accepts this program: the group arm compares the payloads with
     /// `unify_tD`, whose `bind_rowD` drops the absent entry at the environment. Both
-    /// orders are in `core_corpus.rs`.
+    /// orders are in `testkit/src/bin/corpus/`.
     #[test]
     fn against_a_row_variable_whose_kind_lacks_the_label() {
         let rest = "{l0, ...r} = a\n if true then Wrap(u) else Wrap(r) done";
@@ -342,7 +342,7 @@ fn cycle_cuts(source: &str) -> usize {
         .cycle_cuts
 }
 
-/// The proofs' loop differential reads these counts (`core_corpus --cycles`).
+/// The proofs' loop differential reads these counts (`corpus --cycles`).
 #[test]
 fn cycle_cuts_count_the_entries_a_self_containing_record_loses() {
     assert_eq!(

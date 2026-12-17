@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use goat_abi as abi;
-use goat_abi::imports::RuntimeImport;
+use goat_abi::imports::{RuntimeImport, scene_frame};
 use goat_mir::*;
 use wasm_encoder::{
     BlockType, CodeSection, ConstExpr, CustomSection, DataCountSection, DataSection,
@@ -39,7 +39,7 @@ const WRITE_NUMBER: u32 = 0;
 const WRITE_STRING: u32 = 1;
 const WRITE_END: u32 = 2;
 const WRITE_INT: u32 = 3;
-const IMMORTAL: i32 = -1;
+const IMMORTAL: i32 = goat_abi::layout::IMMORTAL as i32;
 /// The widths numbers have where they cross into the host: imports and
 /// `print-number` takes an `f64` and `print-int` an `i64` whatever the
 /// program's profile, so one host serves every profile and the module converts
@@ -71,9 +71,9 @@ pub const HOSTED_HEAP_START: u32 = DATA_BASE + allocator::TABLE_BYTES;
 mod layout {
     const POINTER: u32 = 4;
     pub const SLOT: u32 = 8;
-    pub const RC: u32 = 0;
-    pub const CLASS: u32 = 4;
-    pub const HEADER: u32 = 8;
+    pub const RC: u32 = goat_abi::layout::RC;
+    pub const CLASS: u32 = goat_abi::layout::CLASS;
+    pub const HEADER: u32 = goat_abi::layout::HEADER;
     pub const LINK: u32 = HEADER;
     pub const DROP_FN: u32 = HEADER;
     pub const CODE: u32 = DROP_FN + POINTER;

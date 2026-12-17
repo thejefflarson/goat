@@ -6,5 +6,8 @@ edition = "2024"
 
 [dependencies]
 
+[features]
+alloc = []
+
 [lints]
 workspace = true

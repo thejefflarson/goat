@@ -23,6 +23,7 @@
 
 use super::host_calls::VALUE_FOREIGN;
 use super::*;
+use goat_abi::layout::{CLASSES, LARGE_BASE, MAX_REQUEST, SMALL_CLASSES, SMALL_MAX};
 
 pub(crate) const RECORD_BASE: usize = 2;
 pub(crate) const VARIANT_BASE: usize = 4;
@@ -35,15 +36,11 @@ pub(crate) const CLOSURE_DROP_AT: u32 = 8;
 pub(crate) const CLOSURE_CODE_AT: u32 = 16;
 pub(crate) const CLOSURE_BASE: usize = 5;
 const LINK_AT: u32 = 8;
-const IMMORTAL: i32 = -1;
-const POISON: i32 = -2;
-const MAX_REQUEST: u32 = 1 << 30;
-const SMALL_MAX: u32 = 256;
-const SMALL_CLASSES: u32 = SMALL_MAX / 8;
-const LARGE_BASE: u32 = 24;
+const IMMORTAL: i32 = goat_abi::layout::IMMORTAL as i32;
+const POISON: i32 = goat_abi::layout::POISON as i8 as i32;
 /// The number of size classes: `[0, SMALL_CLASSES]` by 8 bytes, then one per
 /// power of two up to `MAX_REQUEST`.
-pub const FREE_LISTS: usize = (LARGE_BASE + 30 + 1) as usize;
+pub const FREE_LISTS: usize = CLASSES as usize;
 const DROP_ID_SHIFT: u32 = 8;
 
 const DOUBLE_RELEASE: &str = "a heap block was released twice";

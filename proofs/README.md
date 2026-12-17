@@ -20,8 +20,8 @@ milestone.
 | Directory | Holds |
 | --- | --- |
 | `Syntax/` | The grammar, the PEG semantics, the lexer, precedence, the shape of parse trees, the denotation of a parse tree as a term, group placement (`Groups/`), the printer and the round trip (T1 and T3). |
-| `Calculus/` | The calculus itself: the generated syntax's lemmas, rows, presence, the declarative type system and semantics (`Defs.v`), conversion, substitution, tag groups, iso- and equi-recursive types, and `typing_eq`. |
-| `Soundness/` | Progress and preservation for `typing` (`Meta.v`, `Sound.v`) and for `typing_eq`. |
+| `Calculus/` | The calculus itself: the generated syntax's lemmas, rows, presence, the declarative type system and semantics (`Defs.v`, which re-exports `Types.v`, `Values.v`, `Operators.v`, `Step.v` and `Typing.v`), conversion, substitution, tag groups, iso- and equi-recursive types, and `typing_eq`. |
+| `Soundness/` | Progress and preservation for `typing` (`Meta.v` and `Sound.v`, each re-exporting the files that hold its parts) and for `typing_eq`. |
 | `Inference/` | Algorithm W, its unifiers, elaboration, held equations, and their soundness. |
 | `Completeness/` | Completeness of W. `StatementA.v` states the theorem and its named hypotheses; `UnifierSpec.v` what it assumes of the unifier; `Core/`, `Unifier/`, `Conversion/`, `Fragment/`, `Groups/` and `Loops/` are the stages of the proof. |
 | `Certificate/` | The checkable reading of `typing` (`VTyping.v`) and what the certificate checker relies on. |
@@ -42,7 +42,7 @@ milestone.
 | `Goat_ott.v` | Generated from `goat_ln.ott` by Ott. Committed (see "Generated, committed"). |
 | `Calculus/OttLemmas.v` | Hand-written locally-nameless infrastructure lemma (`subst_exp_fresh_eq`) and derived row-equivalence reflexivity. |
 | `Calculus/Rows.v` | Row-equivalence theory: L1 (equivalence + congruence), L2 (head-shape "no confusion" + arrow/record inversion up to `≅`), L2′ (the §3 per-label characterization, soundness direction), L3 (row surfacing). Over `typ`/`row`/`teq`/`req` only. |
-| `Calculus/Defs.v` | The declarative type system and operational semantics (`docs/semantics.md` §4–§6), hand-written over the generated syntax: type/row substitution, free-variable predicates, schemes, contexts, instantiation, generalization, values, small-step reduction, typing. A method field of a record literal is `fs_meth` (`l :m e`): it steps and substitutes as a plain field, `T_Obj` (with `meths_shared` and `unroll_eq`) types a literal that has one, and `fs_plain` makes the record a spread, restrict or record arithmetic builds a plain one. |
+| `Calculus/Defs.v` | Re-exports the files below, in order; the module the rest of the development imports. The declarative type system and operational semantics (`docs/semantics.md` §4–§6), hand-written over the generated syntax, are split by subject: `Types.v` (type/row substitution, free-variable predicates, sorts, schemes, contexts, instantiation, generalization, tag-group types), `Values.v`, `Operators.v` (base-type operators), `Step.v` (small-step reduction) and `Typing.v` (the typing relation). It covers: type/row substitution, free-variable predicates, schemes, contexts, instantiation, generalization, values, small-step reduction, typing. A method field of a record literal is `fs_meth` (`l :m e`): it steps and substitutes as a plain field, `T_Obj` (with `meths_shared` and `unroll_eq`) types a literal that has one, and `fs_plain` makes the record a spread, restrict or record arithmetic builds a plain one. |
 | `Calculus/IsoRecursive.v` | The type algebra of the one binder in `typ`: unrolling `open_typ`, local closure `lct`, how substitution commutes with unrolling (`ap_open_mut`), how type equality respects unrolling (`teq_open`, `teq_unroll`), and the guard `gd`/`guarded` with its closure under substitution and `teq`. |
 | `Calculus/TagGroups.v` | Tag groups (phase 3): the algebra of a group type's parameter spine and of a tag's payload (`teq_spine_inv`, `teq_tag_payload`, `ap_tag_payload`), and the arms of a `match` under substitution. |
 | `Examples/RecursiveTypes.v` | Iso-recursive types: worked examples. `P = mu t. {moved: (t) -> t; x: Int}`, a `fold`ed ball, a `step` that unfolds its receiver, a run, and what has no derivation (a fold missing its `x`, self-application, a record with no function). |
@@ -122,7 +122,7 @@ milestone.
 | `Completeness/Fragment/ObjectLiteral.v` (stage 7.10b) | The object literal (a record with method fields). `T_Obj` needs each method's type equal, up to unrolling, to a function from the shared receiver, and the receiver holds the method's own entry, so every derivation of it types the method through a recursive type. `meths_flat` is `meths_shared` with the unrolling taken out (the method's type is `teq` to the function). `sz` and `srow` count a type's constructors, an absent entry as nothing; `teq_sz` says `teq` keeps the count, and `meths_flat_no_meth` follows: a type `teq` to a function from a record that holds the type itself would be larger than itself, so a literal whose methods meet the receiver without unrolling has no method field. `qtyping` gains `QT_Obj` (the fields read through `fs_plain`, `meths_flat` as a named premise), and `qtyping_atyping` discharges it with `meths_flat_no_meth`; `atyping` and `ctypingQ` gain no rule. The line to statement B: the fragment's own premise would be `unroll_eq`, which needs the inversion "two `pf` types that are `unroll_eq` are `teq`", not proved (ADR 0034 names the same gap), and the real object literals need `mu`, `fold` and `unfold`. |
 | `Completeness/Conversion/Done.v`, `Completeness/Fragment/Kit.v`, `Completeness/Fragment/Cases*.v`, `Completeness/Fragment/RecordLiteral.v`, `Completeness/Fragment/TagPayload.v`, `Completeness/Fragment/TagConstruct.v`, `Completeness/Fragment/Arms.v`, `Completeness/Fragment/Match.v`, `Completeness/Fragment/RecordFreeCore.v` (stage 7.9g1) | `DoneQ` concludes with the held equations `nil` (the `H` binders are gone from `Q_run0`, `Q_run`, `DoneQ_inv`, `DoneQ_mk`, `Acc` and every case), a step `NvS s` and a type `nv T`. `QS` gains `GNvP` on the run's context, `QS_next` and `Acc_step` take the step's `NvS`, and every unifier call (`unify_stepQ` and its wrappers, the projection and restriction cases) proves its step `NvS` from the unifier lemma. The older conclusion survives as `DoneQH` for `var_sch_doneQ`; `DoneQ_of_H` reads it as a `DoneQ` once the run is shown to hold no equation (`infer_var_nv`). `infer_complete_Q` and `infer_complete_Q_closed` stay closed. |
 | `Completeness/Conversion/VarFragment.v` | Stage 7.8j. `var_sch_doneQ`: a variable at a scheme over the fragment, quantified rows and presences included, concluding `DoneQ`; `ps_inst_mut`, `SemW_ext`, `instQ_cls`. |
-| `Soundness/Meta.v` | The metatheory: locally-nameless infrastructure (via a computable `lc_at`), `typing_regular`, canonical forms (L7), typing inversions, and **Progress**. |
+| `Soundness/Meta.v` | Re-exports `LocallyNameless.v`, `CanonicalForms.v`, `Progress.v` and `ConvInversion.v`. The metatheory: locally-nameless infrastructure (via a computable `lc_at`), `typing_regular`, canonical forms (L7), typing inversions, and **Progress**. |
 | `Calculus/Subst.v` | The Hindley–Milner substitution-algebra groundwork: the type/row-substitution algebra and `teq_ap`, the structural L4 lemmas (`typing_sch_equiv_ctx`, `typing_ftv_mono`), the free-variable facts of a bijective renaming, and `gen_more_gen` (generalizing over a smaller context quantifies more, at the sorts the extra atoms already had). What `Calculus/Freshening`/`Calculus/SubstHM`/`Soundness/Sound` build on. |
 | `Calculus/Freshening.v` | Freshening infrastructure (finite-atom permutations, `mk_rename`) feeding the T-Let freshening (#151). |
 | `Calculus/SubstHM.v` | Capture-avoiding scheme substitution `casch` and its instance-preservation `casch_inst` (#151). |
@@ -138,7 +138,7 @@ milestone.
 | `Calculus/RowKinds.v` | Stage 7.2: worked examples for row kinds: a comparison of two records whose open row has an `Eq` tail, a spread onto a row variable that lacks the label, and `let set_x = program(p) do {...p, x: 1} done in set_x({y: true})`, where the scheme quantifies a row variable that lacks `x`. |
 | `Examples/Comparison.v` | Phase 6: worked examples for the `Eq` sort and structural comparison: `()` compares, a function does not, `same = program(x) do x == x done` is used at `Int`, `String` and `Unit`, records compare equal in either field order, by their second field when the first ties, and in label order, nested records compare, a record holding a function is not `Eq`; tags compare by position (`Low < Medium < High`), a list lexicographically with a prefix first, and a recursive tree by `fold`. The differential test covers the algorithm. |
 | `Examples/RecordArithmetic.v` | Record arithmetic, worked: a record sum, a nested product with the fields in another order at both levels, a record with a non-number field (no derivation). |
-| `Soundness/Sound.v` | The general substitution lemma `typing_tsubst_gen_mut` (freshening the let-generalized variables so `gen` commutes with a capturing substitution, `casch_gen_sch_equiv`, and so the sorts they carry survive), with `typing_weaken` (L4) and `typing_denv_agree` / `typing_inst_gen` (a derivation moves between two kinding environments); then term substitution **L6a/L6b** (`typing_subst_gen_mut`), **Preservation** and **Soundness**. All axiom- and admit-free. |
+| `Soundness/Sound.v` | The start-here essay and **Soundness**, over `SchemeSubst.v`, `ContextSubst.v`, `TypeSubst.v` and `TermSubst.v` (it re-exports them). The general substitution lemma `typing_tsubst_gen_mut` (freshening the let-generalized variables so `gen` commutes with a capturing substitution, `casch_gen_sch_equiv`, and so the sorts they carry survive), with `typing_weaken` (L4) and `typing_denv_agree` / `typing_inst_gen` (a derivation moves between two kinding environments); then term substitution **L6a/L6b** (`typing_subst_gen_mut`), **Preservation** and **Soundness**. All axiom- and admit-free. |
 | `Syntax/Grammar.v` | Generated from `grammar/goat.peg` by `parser/examples/emit_coq.rs` (`make gen-grammar`); `make check-grammar` fails on drift. Never hand-edited. |
 | `Syntax/Peg/Peg.v` | Ford-style relational PEG semantics of the generated grammar over a token stream, and **T2** `peg_deterministic`. |
 | `Syntax/Denotation/Denotation.v` | The denotation of core-fragment parse trees as Ott terms (curried, locally nameless via `close_exp`, labels interned by first occurrence, a block's leading function bindings grouped as a `letrec` by `bind_group`, a record with a spread as the nest `spread_nest`, a rest pattern as the lets and restricts of `unpack`, tags resolved through a table of declared tags, `match` arms read as the calculus reads them, a list literal as `Link` and `Empty`), and its local closure. |
@@ -324,7 +324,7 @@ What phase 6 does not prove, and where each gap is tracked:
   The reader no longer skips a comparison in a program with tags.
 - **The label bridge.** The calculus orders labels as `nat`, the checker by name.
   The corpus reader numbers labels in sorted-name order (`number_labels_by_name`,
-  `checker/examples/core_corpus.rs`), so a record comparison in the corpus means
+  `testkit/src/bin/corpus/`), so a record comparison in the corpus means
   what the checker means. The differential test compares types, not values, so this
   and mono's derived comparison computing `cmp_rel` are trusted, not proved.
 - **Order laws.** Reflexivity, antisymmetry and transitivity of `cmp_rel` on
@@ -571,7 +571,7 @@ still hold with 0 admits and no axiom (`make check-assumptions`).
   parameters are `mu`-free too (`mf_tag_payload`).
 
 What waits: the differential test for tag programs. The checker's tag groups
-(#517) are not on master, so `core_corpus.rs` cannot write them yet;
+(#517) are not on master, so `testkit/src/bin/corpus/` cannot write them yet;
 `differential/README.md` lists what the corpus and the driver must add. The
 typeset `goat.ott` and `docs/semantics.md` do not yet state the group rules.
 
@@ -763,7 +763,7 @@ the programs and records no mismatch.
   the checker accepts, W refuses, and there is no mismatch. The refusals were
   measured again by logging each `None` in the extracted algorithm, and by
   prototyping the fix the first measurement suggested (in the extracted OCaml,
-  not committed). Corpus lines below are the current `core_corpus` numbering.
+  not committed). Corpus lines below are the current `corpus` numbering.
   - **Row variable occurs, 3 (lines 7, 18, 291).** `occR`: a row variable meets
     a row that contains it, as in `{l1: M, ...} ~ {l0 | r}` where `M` mentions
     `r`. A prototype `unify_kr` case solves it: split the row at the one field
@@ -1532,7 +1532,7 @@ Boundary:
   rules are one function placed alone; `DK_group_hoist` and `DK_group_late`
   take two or more members: hoisted when none uses a name in `ctx`, else all
   placed at the run as one `wrap_group`, each member's name added to `ctx` for
-  the rest. `function_groups` in `checker/examples/core_corpus.rs` (the reader,
+  the rest. `function_groups` in `testkit/src/bin/corpus/` (the reader,
   which places a group after the last value its members mention) and the
   checker's `settle` are the reference; `checker/tests/group_placement.rs` pins
   their behaviour. Totality is `run_blk` (`Syntax/Denotation/Runs.v`): a run always has a
@@ -2065,6 +2065,6 @@ decides at each owned `let`, the checker at the `let` where the presence becomes
 has no loop cut before applying the equations. So the two disagree on programs where the
 choice shows, such as issue 1000's (W accepts at two incomparable types depending on order,
 the checker at one) and the forms of 7.8bp (W refused or accepted differently). The
-differential skips the seven corpus programs where the two disagree: `core_corpus` marks them `~` (`R1_DIFFERS`, with the reason: R1'': checker decides at the let; W's per-let runs differ, ADR 0044 2026-12-11) and `driver.ml` skips a marked line before running W. The loop differential skips those and one more, marked `^`, whose equations loop and which the fallback decides absent as a clash, not a cycle cut, so the checker counts no cut where W finds the loop. The refusal ceiling and the `K!` guard are unchanged. The
+differential skips the seven corpus programs where the two disagree: `corpus` marks them `~` (`R1_DIFFERS`, with the reason: R1'': checker decides at the let; W's per-let runs differ, ADR 0044 2026-12-11) and `driver.ml` skips a marked line before running W. The loop differential skips those and one more, marked `^`, whose equations loop and which the fallback decides absent as a clash, not a cycle cut, so the checker counts no cut where W finds the loop. The refusal ceiling and the `K!` guard are unchanged. The
 statements proved of W (statement A and the held-equation soundness) are about W and are
 unchanged.

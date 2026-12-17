@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use super::{FnCx, Mono, Subst, field_index, intern_index, positional_fields, variant_row};
 use crate::canon::ground_fields;
-use crate::frame::{Calls, Wire};
+use crate::frame::{Calls, Wire, wire_of};
 use crate::mir::*;
 use goat_checker::Target;
 use goat_checker::ty::Ty;
@@ -41,7 +41,7 @@ fn lets(bindings: Vec<(Local, Expr)>, body: Expr) -> Expr {
 fn wires(leaves: &[Leaf]) -> Vec<Wire> {
     leaves
         .iter()
-        .map(|leaf| Wire::of(&leaf.ty).expect("a leaf is a scalar or a string"))
+        .map(|leaf| wire_of(&leaf.ty).expect("a leaf is a scalar or a string"))
         .collect()
 }
 

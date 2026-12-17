@@ -775,6 +775,7 @@ dependencies = [
 name = "goat_mir"
 version = "0.1.0"
 dependencies = [
+ "goat_abi",
  "goat_checker",
  "goat_testkit",
 ]
@@ -810,6 +811,7 @@ version = "0.1.0"
 dependencies = [
  "goat_checker",
  "goat_mir",
+ "goat_unify",
 ]
 
 [[package]]

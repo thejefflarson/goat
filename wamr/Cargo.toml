@@ -6,7 +6,7 @@ edition = "2024"
 build = "build.rs"
 
 [dependencies]
-goat_abi = { path = "../abi" }
+goat_abi = { version = "0.1.0", path = "../abi", features = ["alloc"] }
 goat = { path = "../goat", features = ["native"] }
 wasmparser = "0.264.0"
 
