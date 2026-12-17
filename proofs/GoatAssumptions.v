@@ -37,6 +37,9 @@ Require Import Goat.GoatLoopsTyping.
 Require Import Goat.GoatLoopsTypingConv.
 Require Import Goat.GoatLoopsStatement.
 Require Import Goat.GoatVTyping.
+Require Import Goat.GoatTypingEq.
+Require Import Goat.GoatTypingEqMeta.
+Require Import Goat.GoatTypingEqSound.
 
 Print Assumptions peg_deterministic.
 Print Assumptions parse_denotes_lc.
@@ -83,4 +86,10 @@ Print Assumptions typing_ptyping.
 Print Assumptions statementA_loopfree.
 Print Assumptions statementA_joinfree.
 Print Assumptions vtyping_sound.
+Print Assumptions typing_typing_eq.
+Print Assumptions progress_q.
+Print Assumptions preservation_q.
+Print Assumptions soundness_q.
+Print Assumptions no_fold_q.
+Print Assumptions soundness_fold_free.
 Print Assumptions parse_text_denotes_xid.

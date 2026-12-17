@@ -6,7 +6,8 @@
 # `make check-admits` fail unless proofs/*.v holds exactly the tracked admits.
 # `make gen-grammar`  regenerate GoatGrammar.v from grammar/goat.peg.
 # `make check-grammar` fail if GoatGrammar.v is stale against grammar/goat.peg.
-# `make check-assumptions` fail unless T1, T2, T3, T3 for programs that call foreign names, progress, preservation, soundness, progress_host, preservation_host, soundness_host, the inference soundness theorem, erase_step, erase_traps, coerce_typing, infer_elab_sound, unroll_eqb_sound, erase_converse, erase_converse_multistep, knot_unrolls, unify_k_sound, coerce_dec_sound, unify_co_sound, infer_guarded, cmp_total, cmp_unerase, infer_complete_core_plain, infer_complete_core_poly, infer_complete_records_poly and the lexer theorems are closed (T1 over text rests on the two Unicode parameters alone).
+# `make check-assumptions` fail unless every theorem GoatAssumptions.v lists is closed (T1 over text rests on the two Unicode parameters alone).
+# `make check-axioms` fail on any axiom, parameter or admit outside the lexer's two Unicode parameters.
 # `make differential` extract the proven inference algorithm, the lexer and the parser, and compare them with the Rust checker, lexer and parser.
 # `make ci`           check Ott and grammar sync + admit count, compile, check assumptions, differential.
 # `make clean`        remove generated build artifacts.
@@ -27,7 +28,7 @@ CORPUS    = cargo run -q --manifest-path ../Cargo.toml -p goat_checker --example
 LEXDUMP   = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example lex_dump
 PARSEDUMP = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example parse_dump
 
-.PHONY: all gen coq ci check-gen check-grammar gen-grammar check-assumptions check-admits differential clean
+.PHONY: all gen coq ci check-gen check-grammar gen-grammar check-assumptions check-axioms check-admits differential clean
 
 # No admits are allowed: every proof in proofs/*.v must be closed.
 EXPECTED_ADMITS = 0
@@ -73,21 +74,40 @@ check-grammar: ../grammar/goat.peg
 	@echo "$(GRAMMAR) is in sync with grammar/goat.peg."
 
 # Every theorem GoatAssumptions.v lists must rest on no axiom and no admit,
-# except the lexer's T1 at the Unicode tables (parse_text_denotes_xid), which
-# rests on exactly the two declared parameters xid_start_hi and xid_cont_hi.
+# except OPEN_THEOREM, the lexer's T1 at the Unicode tables, which rests on
+# exactly the two parameters in OPEN_AXIOMS. The expected count and names come
+# from the `Print Assumptions` lines in GoatAssumptions.v.
+OPEN_THEOREM = parse_text_denotes_xid
+OPEN_AXIOMS  = xid_cont_hi xid_start_hi
+
 check-assumptions: coq
-	@out=$$(rocq compile -R . Goat GoatAssumptions.v) || { echo "$$out"; exit 1; }; \
+	@listed=$$(sed -n 's/^Print Assumptions \(.*\)\./\1/p' GoatAssumptions.v); \
+	closed=$$(echo "$$listed" | grep -vx '$(OPEN_THEOREM)'); \
+	[ "$$closed" != "$$listed" ] || { echo "ERROR: GoatAssumptions.v does not list $(OPEN_THEOREM)"; exit 1; }; \
+	want=$$(echo "$$closed" | wc -l | tr -d '[:space:]'); \
+	out=$$(rocq compile -R . Goat GoatAssumptions.v) || { echo "$$out"; exit 1; }; \
 	n=$$(echo "$$out" | grep -c '^Closed under the global context'); \
-	if [ "$$n" != "45" ]; then \
-	  echo "ERROR: expected peg_deterministic, parse_denotes_lc, print_parse_roundtrip, print_parse_roundtrip_host, progress, preservation, soundness, progress_host, preservation_host, soundness_host, infer_closed_sound, infer_closed_host_sound, infer_closed_host_not_stuck, erase_step, erase_traps, coerce_typing, infer_elab_sound, unroll_eqb_sound, erase_converse, erase_converse_multistep, knot_unrolls, unify_k_sound, coerce_dec_sound, unify_co_sound, infer_guarded, cmp_total, cmp_unerase, lex_concat, step_longest, word_boundary, parse_text_denotes, edits_preserve_tokens, edits_preserve_parse, pf_sound, parse_fuel_denotes_lc, infer_complete_core_plain, infer_complete_core_poly, infer_complete_records_poly, infer_complete_typing_records, infer_complete_typing_records_any, ptyping_typing, typing_ptyping, statementA_loopfree, statementA_joinfree and vtyping_sound closed under the global context:"; \
+	if [ "$$n" != "$$want" ]; then \
+	  echo "ERROR: expected $$want closed theorems, found $$n; GoatAssumptions.v lists:" $$closed; \
 	  echo "$$out"; exit 1; \
 	fi; \
 	axioms=$$(echo "$$out" | sed -n '/^Axioms:/,$$p' | grep -v '^Axioms:' | sed 's/ :.*//' | sort | tr '\n' ' '); \
-	if [ "$$axioms" != "xid_cont_hi xid_start_hi " ]; then \
-	  echo "ERROR: parse_text_denotes_xid must rest on exactly xid_start_hi and xid_cont_hi, found: $$axioms"; \
+	if [ "$$axioms" != "$(OPEN_AXIOMS) " ]; then \
+	  echo "ERROR: $(OPEN_THEOREM) must rest on exactly $(OPEN_AXIOMS), found: $$axioms"; \
 	  echo "$$out"; exit 1; \
 	fi; \
-	echo "check-assumptions: T1, T2, T3, T3 for programs that call foreign names, progress, preservation, soundness, progress_host, preservation_host, soundness_host, infer_closed_sound, infer_closed_host_sound, infer_closed_host_not_stuck, erase_step, erase_traps, coerce_typing, infer_elab_sound, unroll_eqb_sound, erase_converse, erase_converse_multistep, knot_unrolls, unify_k_sound, coerce_dec_sound, unify_co_sound, infer_guarded, cmp_total, cmp_unerase, lex_concat, step_longest, word_boundary, parse_text_denotes, edits_preserve_tokens, edits_preserve_parse, pf_sound, parse_fuel_denotes_lc, infer_complete_core_plain, infer_complete_core_poly, infer_complete_records_poly, infer_complete_typing_records, infer_complete_typing_records_any, ptyping_typing, typing_ptyping, statementA_loopfree, statementA_joinfree and vtyping_sound are closed, and the lexer's T1 at the Unicode tables rests on xid_start_hi and xid_cont_hi alone -- ok."
+	echo "check-assumptions: $$want theorems closed: $$(echo $$closed | sed 's/ /, /g'); $(OPEN_THEOREM) rests on $(OPEN_AXIOMS) alone -- ok."
+
+# No axiom, parameter or admit in proofs/*.v beyond ALLOWED_DECLS, the lexer's
+# two Unicode parameters, the only declarations check-assumptions accepts.
+ALLOWED_DECLS = ^GoatLexText\.v:[0-9]+:Parameter (xid_start_hi|xid_cont_hi) : nat -> bool\.$$
+
+check-axioms:
+	@bad=$$(grep -nE '^[[:space:]]*((Axioms?|Parameters?|Conjecture)[[:space:]]+[A-Za-z_(]|(Admitted|Abort)[.])|\b(admit|give_up)[[:space:]]*[.;]' *.v | grep -vE '$(ALLOWED_DECLS)'); \
+	if [ -n "$$bad" ]; then \
+	  echo "ERROR: axiom, parameter or admit outside the allowance $(ALLOWED_DECLS)"; echo "$$bad"; exit 1; \
+	fi; \
+	echo "check-axioms: no axiom, parameter or admit in proofs/*.v beyond the lexer's Unicode parameters -- ok."
 
 # Frozen-admit guard: fail if the `Admitted.` count in the sources drifts from
 # EXPECTED_ADMITS, so a green proof build never hides an open lemma.
@@ -147,6 +167,8 @@ ci:
 	@$(MAKE) --no-print-directory check-admits
 	@$(call phase,coq)
 	@$(MAKE) --no-print-directory coq
+	@$(call phase,check-axioms)
+	@$(MAKE) --no-print-directory check-axioms
 	@$(call phase,check-assumptions)
 	@$(MAKE) --no-print-directory check-assumptions
 	@$(MAKE) --no-print-directory differential
