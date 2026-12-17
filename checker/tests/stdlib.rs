@@ -1,15 +1,9 @@
 //! The list functions in the prelude type-check against any element type, and
 //! misuse is a spanned error in the user's code.
 
-use goat_checker::check;
 use goat_checker::hir::FileId;
-
-fn type_of(source: &str) -> Result<String, String> {
-    match check(source) {
-        Ok(checked) => Ok(checked.typed.root_ty.to_string()),
-        Err(errors) => Err(errors[0].message.clone()),
-    }
-}
+use goat_checker::{PRELUDE, check};
+use goat_testkit::{checks, first_error, type_of, type_or_error};
 
 #[test]
 fn functions_that_answer_with_a_plain_value() {
@@ -32,7 +26,11 @@ fn functions_that_answer_with_a_plain_value() {
         ("has([{x: 1}], {x: 1})", "Bool"),
         ("has([[1]], [1])", "Bool"),
     ] {
-        assert_eq!(type_of(source).as_deref(), Ok(ty), "{source}");
+        assert_eq!(
+            type_or_error(PRELUDE, source).as_deref(),
+            Ok(ty),
+            "{source}"
+        );
     }
 }
 
@@ -50,7 +48,7 @@ fn functions_that_answer_with_a_list_keep_the_element_type() {
         ("change_each([1], program(n) do n > 1 done)", "Bool"),
         ("change_each([true], program(b) do 1 done)", "Number"),
     ] {
-        let ty = type_of(source).unwrap();
+        let ty = type_of(PRELUDE, source);
         assert!(ty.contains(&format!("{{0: {element}")), "{source} :: {ty}");
     }
 }
@@ -62,7 +60,7 @@ fn one_function_serves_several_element_types_in_one_program() {
                c = reverse([true])\n\
                d = reverse([1])\n\
                length(c) + length(d) + length(join([a], [a])) + b";
-    assert_eq!(type_of(src).as_deref(), Ok("Number"));
+    assert_eq!(type_or_error(PRELUDE, src).as_deref(), Ok("Number"));
 }
 
 #[test]
@@ -74,7 +72,11 @@ fn results_feed_back_into_the_list_functions() {
         "item(sort(join([3], [1, 2])), 1)",
         "has(reverse([1]), first([1]))",
     ] {
-        assert!(type_of(source).is_ok(), "{source}: {:?}", type_of(source));
+        assert!(
+            checks(PRELUDE, source),
+            "{source}: {:?}",
+            type_or_error(PRELUDE, source)
+        );
     }
 }
 
@@ -82,7 +84,7 @@ fn results_feed_back_into_the_list_functions() {
 fn numeric_functions_reject_other_elements() {
     for (source, found) in [("sum([\"a\"])", "String"), ("sum([true])", "Bool")] {
         assert_eq!(
-            type_of(source).unwrap_err(),
+            first_error(PRELUDE, source).message,
             format!("type mismatch: expected `Number`, found `{found}`"),
             "{source}"
         );
@@ -97,10 +99,10 @@ fn ordering_functions_take_anything_without_a_function() {
         "smallest([{x: 1}, {x: 0}])",
         "insert_sorted(\"b\", [\"a\", \"c\"], [])",
     ] {
-        assert!(type_of(source).is_ok(), "{source}");
+        assert!(checks(PRELUDE, source), "{source}");
     }
     assert_eq!(
-        type_of("sort([print])").unwrap_err(),
+        first_error(PRELUDE, "sort([print])").message,
         "can't compare functions"
     );
 }
@@ -108,7 +110,7 @@ fn ordering_functions_take_anything_without_a_function() {
 #[test]
 fn has_cannot_compare_functions() {
     assert_eq!(
-        type_of("has([print], print)").unwrap_err(),
+        first_error(PRELUDE, "has([print], print)").message,
         "can't compare functions"
     );
 }
@@ -116,17 +118,17 @@ fn has_cannot_compare_functions() {
 #[test]
 fn argument_types_must_line_up() {
     assert_eq!(
-        type_of("join([1], [true])").unwrap_err(),
+        first_error(PRELUDE, "join([1], [true])").message,
         "type mismatch: expected `Number`, found `Bool`"
     );
     assert_eq!(
-        type_of("item([1], true)").unwrap_err(),
+        first_error(PRELUDE, "item([1], true)").message,
         "type mismatch: expected `Number`, found `Bool`"
     );
-    assert!(type_of("keep([1], 3)").is_err());
-    assert!(type_of("each([1], 3)").is_err());
-    assert!(type_of("first(1)").is_err());
-    assert!(type_of("length(\"abc\")").is_err());
+    assert!(!checks(PRELUDE, "keep([1], 3)"));
+    assert!(!checks(PRELUDE, "each([1], 3)"));
+    assert!(!checks(PRELUDE, "first(1)"));
+    assert!(!checks(PRELUDE, "length(\"abc\")"));
 }
 
 #[test]
@@ -143,10 +145,13 @@ fn a_misused_function_is_blamed_on_the_users_call() {
 
 #[test]
 fn trap_stops_the_program_and_fits_any_type() {
-    assert!(type_of("trap(\"stop\")").is_ok());
-    assert_eq!(type_of("1 + trap(\"stop\")").as_deref(), Ok("Number"));
+    assert!(checks(PRELUDE, "trap(\"stop\")"));
     assert_eq!(
-        type_of("if true then 1 else trap(\"stop\") done").as_deref(),
+        type_or_error(PRELUDE, "1 + trap(\"stop\")").as_deref(),
+        Ok("Number")
+    );
+    assert_eq!(
+        type_or_error(PRELUDE, "if true then 1 else trap(\"stop\") done").as_deref(),
         Ok("Number")
     );
 }
@@ -160,11 +165,11 @@ fn trap_needs_a_literal_message() {
         "trap(\"a\", \"b\")",
         "s = \"a\"  trap(s)",
     ] {
-        assert_eq!(type_of(source).unwrap_err(), message, "{source}");
+        assert_eq!(first_error(PRELUDE, source).message, message, "{source}");
     }
     assert!(
-        type_of("a = trap")
-            .unwrap_err()
+        first_error(PRELUDE, "a = trap")
+            .message
             .contains("call it with a message")
     );
 }
@@ -172,7 +177,7 @@ fn trap_needs_a_literal_message() {
 #[test]
 fn a_user_definition_of_trap_wins() {
     assert_eq!(
-        type_of("trap = program(x) do x done  trap(1)").as_deref(),
+        type_or_error(PRELUDE, "trap = program(x) do x done  trap(1)").as_deref(),
         Ok("Number")
     );
 }

@@ -1,14 +1,8 @@
 //! A function passed in has one type, so using it two ways says what was found
 //! and how to name the function so each use gets its own type.
 
-use goat_checker::{GoatError, check};
-
-fn first_error(source: &str) -> GoatError {
-    match check(source) {
-        Ok(_) => panic!("should not check: {source}"),
-        Err(mut errors) => errors.remove(0),
-    }
-}
+use goat_checker::PRELUDE;
+use goat_testkit::first_error;
 
 fn text(source: &str, span: goat_checker::hir::Span) -> &str {
     &source[span.start..span.end]
@@ -17,7 +11,7 @@ fn text(source: &str, span: goat_checker::hir::Span) -> &str {
 #[test]
 fn a_function_literal_at_the_call_is_quoted_in_the_suggestion() {
     let source = "(program(f) do {a: f(1), b: f(true)} done)(program(x) do x done)";
-    let error = first_error(source);
+    let error = first_error(PRELUDE, source);
     assert_eq!(
         error.message,
         "`f` gets a Number here and a Bool there, but a function you pass in can only take one kind of thing.\n\
@@ -45,7 +39,7 @@ fn a_function_literal_at_the_call_is_quoted_in_the_suggestion() {
 #[test]
 fn a_long_function_literal_is_elided_in_the_suggestion() {
     let source = "(program(f) do\n a = f(1)\n b = f(true)\n {a: a, b: b} done)(program(x) do\n y = x\n y done)";
-    let message = first_error(source).message;
+    let message = first_error(PRELUDE, source).message;
     assert!(
         message.ends_with("```\nf = program(x) do … done\n…\n```"),
         "{message}"
@@ -56,7 +50,7 @@ fn a_long_function_literal_is_elided_in_the_suggestion() {
 fn a_named_helper_suggests_a_function_for_each_kind() {
     let source = "use_twice = program(f) do {a: f(1), b: f(true)} done\n\
                   use_twice(program(x) do x done)";
-    let error = first_error(source);
+    let error = first_error(PRELUDE, source);
     assert_eq!(
         error.message,
         "`f` gets a Number here and a Bool there, but a function you pass in can only take one kind of thing.\n\
@@ -68,8 +62,10 @@ fn a_named_helper_suggests_a_function_for_each_kind() {
 
 #[test]
 fn records_are_named_as_the_type_printer_names_them() {
-    let error =
-        first_error("use2 = program(g) do a = g({x: 1})\n b = g({x: 2, y: 3})\n b done use2(1)");
+    let error = first_error(
+        PRELUDE,
+        "use2 = program(g) do a = g({x: 1})\n b = g({x: 2, y: 3})\n b done use2(1)",
+    );
     assert!(
         error.message.starts_with(
             "`g` gets `{x: Number}` here and `{x: Number, y: Number}` there, but a function"
@@ -81,8 +77,10 @@ fn records_are_named_as_the_type_printer_names_them() {
 
 #[test]
 fn a_field_of_a_parameter_used_two_ways_says_a_value() {
-    let error =
-        first_error("use = program(m) do a = m.id + 1\n if m.id then 1 else 2 done done use(1)");
+    let error = first_error(
+        PRELUDE,
+        "use = program(m) do a = m.id + 1\n if m.id then 1 else 2 done done use(1)",
+    );
     assert_eq!(
         error.message,
         "`m.id` gets a Number here and a Bool there, but a value you pass in can only be one kind of thing.\n\
@@ -94,7 +92,7 @@ fn a_field_of_a_parameter_used_two_ways_says_a_value() {
 #[test]
 fn a_field_of_a_parameter_has_a_note_at_each_use() {
     let source = "use = program(m) do a = m.id + 1\n if m.id then 1 else 2 done done use(1)";
-    let notes: Vec<_> = first_error(source)
+    let notes: Vec<_> = first_error(PRELUDE, source)
         .labels
         .iter()
         .map(|l| l.message.clone())
@@ -107,8 +105,11 @@ fn a_field_of_a_parameter_has_a_note_at_each_use() {
 
 #[test]
 fn a_bare_value_is_a_value_not_a_function() {
-    let message =
-        first_error("use = program(x) do a = x + 1\n if x then 1 else 2 done done use(1)").message;
+    let message = first_error(
+        PRELUDE,
+        "use = program(x) do a = x + 1\n if x then 1 else 2 done done use(1)",
+    )
+    .message;
     assert_eq!(
         message,
         "`x` gets a Number here and a Bool there, but a value you pass in can only be one kind of thing.\n\
@@ -118,7 +119,7 @@ fn a_bare_value_is_a_value_not_a_function() {
 
 fn suggestion_for(function: &str) -> String {
     let source = format!("(program(f) do {{a: f(1), b: f(true)}} done)({function})");
-    let message = first_error(&source).message;
+    let message = first_error(PRELUDE, &source).message;
     message
         .lines()
         .nth(3)
@@ -146,11 +147,16 @@ fn a_function_over_several_lines_is_elided_however_short() {
 
 #[test]
 fn a_value_passed_in_never_shows_the_example() {
-    let message =
-        first_error("(program(f) do {a: f(1), b: f(true)} done)(program(x) do x done)").message;
+    let message = first_error(
+        PRELUDE,
+        "(program(f) do {a: f(1), b: f(true)} done)(program(x) do x done)",
+    )
+    .message;
     assert!(message.contains("```"));
-    let message =
-        first_error("use = program(m) do a = m.id + 1\n if m.id then 1 else 2 done done use(1)")
-            .message;
+    let message = first_error(
+        PRELUDE,
+        "use = program(m) do a = m.id + 1\n if m.id then 1 else 2 done done use(1)",
+    )
+    .message;
     assert!(!message.contains("```"), "{message}");
 }

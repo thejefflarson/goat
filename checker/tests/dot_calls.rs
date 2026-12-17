@@ -5,25 +5,15 @@ use goat_checker::captures::for_each_node;
 use goat_checker::check_with_prelude;
 use goat_checker::hir::ExprKind;
 use goat_checker::lower::{DotCall, RECEIVER_NAME, ReceiverKind, lower};
-
-fn type_of(source: &str) -> String {
-    match check_with_prelude("", source) {
-        Ok(checked) => checked.typed.root_ty.to_string(),
-        Err(errors) => panic!("should check: {source}\n{errors:?}"),
-    }
-}
-
-fn first_error(source: &str) -> String {
-    match check_with_prelude("", source) {
-        Ok(_) => panic!("should not check: {source}"),
-        Err(errors) => errors[0].message.clone(),
-    }
-}
+use goat_testkit::{NO_PRELUDE, first_error, type_of};
 
 #[test]
 fn a_dot_call_with_no_arguments_passes_the_record() {
     assert_eq!(
-        type_of("r = {x: 1, f: program(self) do self.x done}\nr.f()"),
+        type_of(
+            NO_PRELUDE,
+            "r = {x: 1, f: program(self) do self.x done}\nr.f()"
+        ),
         "Number"
     );
 }
@@ -31,34 +21,40 @@ fn a_dot_call_with_no_arguments_passes_the_record() {
 #[test]
 fn a_dot_call_passes_the_record_before_its_arguments() {
     let source = "r = {x: 1, f: program(self, a, b) do self.x + a + b done}\nr.f(2, 3)";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
 fn a_parenthesised_projection_calls_without_the_record() {
     assert_eq!(
-        type_of("r = {f: program(x) do x done};\n(r.f)(true)"),
+        type_of(NO_PRELUDE, "r = {f: program(x) do x done};\n(r.f)(true)"),
         "Bool"
     );
-    let message = first_error("r = {f: program(x) do x done}\nr.f(true)");
+    let message = first_error(NO_PRELUDE, "r = {f: program(x) do x done}\nr.f(true)").message;
     assert!(message.contains("`f` has no `self`"), "{message}");
 }
 
 #[test]
 fn a_bare_projection_stays_a_field_access() {
     let record = "r = {x: 1, f: program(self) do self.x done}\n";
-    assert_eq!(type_of(&format!("{record}r.x")), "Number");
+    assert_eq!(type_of(NO_PRELUDE, &format!("{record}r.x")), "Number");
     check_with_prelude("", &format!("{record}r.f")).expect("checks");
 }
 
 #[test]
 fn a_path_receiver_repeats_through_every_field() {
     assert_eq!(
-        type_of("a = {b: {n: 5, c: program(self, x) do self.n + x done}}\na.b.c(1)"),
+        type_of(
+            NO_PRELUDE,
+            "a = {b: {n: 5, c: program(self, x) do self.n + x done}}\na.b.c(1)"
+        ),
         "Number"
     );
     assert_eq!(
-        type_of("o = {inner: {x: 4, y: program(self) do self.x done}}\no.inner.y()"),
+        type_of(
+            NO_PRELUDE,
+            "o = {inner: {x: 4, y: program(self) do self.x done}}\no.inner.y()"
+        ),
         "Number"
     );
 }
@@ -67,13 +63,13 @@ fn a_path_receiver_repeats_through_every_field() {
 fn only_the_call_right_after_an_access_is_a_dot_call() {
     let source = "r = {n: 1, f: program(self, x) do program(y) do self.n + x + y done done}\n\
                   r.f(1)(2)";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
 fn a_negated_dot_call_negates_the_result() {
     let source = "r = {n: 1, f: program(self, x) do self.n + x done};\n-r.f(2)";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
@@ -161,7 +157,7 @@ fn a_count_that_is_off_by_more_than_the_receiver_counts_it() {
 #[test]
 fn a_computed_receiver_may_take_itself() {
     let source = "make = program() do {f: program(self) do 0 done} done\nmake().f()";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
@@ -257,7 +253,10 @@ fn a_take_call_lowers_to_the_parenthesised_projection_call() {
     assert_eq!(plain_apps(&taken), [("t.double".to_string(), 1)]);
     assert_eq!(plain_apps(&taken), plain_apps(&parenthesised));
     assert!(dot_calls(&taken).is_empty());
-    assert_eq!(type_of(&taken), type_of(&parenthesised));
+    assert_eq!(
+        type_of(NO_PRELUDE, &taken),
+        type_of(NO_PRELUDE, &parenthesised)
+    );
 }
 
 #[test]
@@ -296,7 +295,10 @@ fn a_take_settles_an_open_field_as_plain() {
 #[test]
 fn a_bare_take_is_the_function_value() {
     let record = "r = {f: program(x) do x done}\n";
-    assert_eq!(type_of(&format!("{record}g = r::f\ng(true)")), "Bool");
+    assert_eq!(
+        type_of(NO_PRELUDE, &format!("{record}g = r::f\ng(true)")),
+        "Bool"
+    );
 }
 
 #[test]
@@ -327,7 +329,10 @@ fn a_take_on_a_path_receiver_quotes_the_whole_receiver() {
 #[test]
 fn a_take_whose_field_type_is_decided_later_is_not_an_error() {
     assert_eq!(
-        type_of("call = program(r) do r::f(1) done\ncall({f: program(x) do x done})"),
+        type_of(
+            NO_PRELUDE,
+            "call = program(r) do r::f(1) done\ncall({f: program(x) do x done})"
+        ),
         "Number"
     );
 }

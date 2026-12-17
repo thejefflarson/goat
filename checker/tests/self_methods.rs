@@ -2,14 +2,8 @@
 //! and `.` calls methods only (ADR 0034).
 
 use goat_checker::check_with_prelude;
+use goat_testkit::{NO_PRELUDE, type_of};
 use std::time::{Duration, Instant};
-
-fn type_of(source: &str) -> String {
-    match check_with_prelude("", source) {
-        Ok(checked) => checked.typed.root_ty.to_string(),
-        Err(errors) => panic!("should check: {source}\n{errors:?}"),
-    }
-}
 
 /// The first error's message and the source it covers.
 fn first_diagnostic(source: &str) -> (String, String) {
@@ -32,19 +26,19 @@ const THREE_METHOD_MODEL: &str = "init = program() do {x: 0, y: 1,
 #[test]
 fn a_chain_of_three_methods_checks() {
     let source = format!("{THREE_METHOD_MODEL}\nm = init()\nm.nudge().update().draw()");
-    assert_eq!(type_of(&source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, &source), "Number");
 }
 
 #[test]
 fn a_looped_three_method_model_checks() {
     let source = format!("{THREE_METHOD_MODEL}\nm = run(init(), 4)\nm.draw()");
-    assert_eq!(type_of(&source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, &source), "Number");
 }
 
 #[test]
 fn a_method_result_is_the_receivers_own_type() {
     let source = format!("{THREE_METHOD_MODEL}\nm = init()\nm.nudge().update().x + m.y");
-    assert_eq!(type_of(&source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, &source), "Number");
 }
 
 #[test]
@@ -64,7 +58,7 @@ fn an_extension_of_a_record_with_methods_calls_them_at_its_own_type() {
     let source = "ball = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}
         big = {...ball, size: 10}
         big.moved().size";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
@@ -72,7 +66,7 @@ fn a_method_in_a_spread_literal_is_a_method() {
     let source = "ball = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}
         other = {...ball, again: program(self) do self.x done}
         other.again()";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
@@ -193,7 +187,7 @@ fn a_record_of_tools_is_called_with_a_double_colon() {
     let source = "math = {clamp: program(x, lo, hi) do if x < lo then lo else if x > hi then hi else x done done done, \
                   double: program(n) do n * 2 done}\n\
                   math::clamp(12, 0, 10) + math::double(5)";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
@@ -206,7 +200,7 @@ fn methods_calling_siblings_share_the_receiver() {
         methods.join(", ")
     );
     let start = Instant::now();
-    assert_eq!(type_of(&source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, &source), "Number");
     assert!(start.elapsed() < Duration::from_secs(5));
 }
 
@@ -216,7 +210,7 @@ fn a_sibling_call_in_one_method_and_an_update_in_another_agree_on_the_type() {
         moved: program(self) do {...self, x: self.x + 1} done,
         twice: program(self) do self.moved().x + self.x done}
         ball.moved().twice()";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
@@ -226,7 +220,7 @@ fn an_extension_of_a_record_whose_methods_call_siblings_calls_them_at_its_own_ty
         again: program(self) do self.moved() done}
         big = {...ball, size: 10}
         big.again().size";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
@@ -234,7 +228,7 @@ fn a_method_hands_self_to_a_function_that_reads_a_field() {
     let source = "read_x = program(r) do r.x done
         ball = {x: 1, get: program(self) do read_x(self) done}
         ball.get()";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
@@ -254,7 +248,7 @@ fn a_record_literal_inside_a_method_has_its_own_receiver() {
             {m: self.n, get: program(self) do self.m done}
         done}
         outer.make().get()";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
@@ -315,7 +309,11 @@ fn a_method_called_on_a_siblings_result_checks() {
         "twice: program(self) do self.bump().bump() done,
             three: program(self) do self.twice().bump() done",
     ] {
-        assert_eq!(type_of(&counter_with(methods)), "Number", "{methods}");
+        assert_eq!(
+            type_of(NO_PRELUDE, &counter_with(methods)),
+            "Number",
+            "{methods}"
+        );
     }
 }
 
@@ -325,7 +323,7 @@ fn a_method_may_call_a_sibling_declared_after_it() {
         twice: program(self) do self.bump().bump() done,
         both: program(self) do self.three().back() done,
         back: program(self) do {...self, n: self.n - 1} done";
-    assert_eq!(type_of(&counter_with(methods)), "Number");
+    assert_eq!(type_of(NO_PRELUDE, &counter_with(methods)), "Number");
 }
 
 #[test]
@@ -334,7 +332,7 @@ fn a_chain_through_self_leaves_the_receiver_usable_outside() {
             bump: program(self) do {...self, n: self.n + 1} done,
             twice: program(self) do self.bump().bump() done}
         counter.twice().twice().bump().n";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
@@ -343,7 +341,7 @@ fn a_ten_call_chain_in_a_method_checks() {
         "long: program(self) do self.{} done",
         ["bump()"; 10].join(".")
     );
-    assert_eq!(type_of(&counter_with(&methods)), "Number");
+    assert_eq!(type_of(NO_PRELUDE, &counter_with(&methods)), "Number");
 }
 
 #[test]
@@ -362,7 +360,7 @@ fn twenty_methods_some_of_them_chaining_check_in_a_small_budget() {
     }
     let source = format!("r = {{{}}}\nr.m18().n", fields.join(", "));
     let start = Instant::now();
-    assert_eq!(type_of(&source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, &source), "Number");
     assert!(
         start.elapsed() < Duration::from_secs(5),
         "{:?}",
@@ -376,7 +374,7 @@ fn a_method_that_extends_its_receiver_does_not_return_the_receivers_type() {
             wider: program(self) do {...self, extra: 1} done,
             bad: program(self) do self.wider().n + self.n done}
         counter.wider().extra";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]
@@ -396,7 +394,7 @@ fn a_method_may_reach_a_later_sibling_through_a_helper() {
             twice: program(self) do self.bump().bump() done,
             bump: program(self) do {...self, n: self.n + 1} done}
         counter.three().n";
-    assert_eq!(type_of(source), "Number");
+    assert_eq!(type_of(NO_PRELUDE, source), "Number");
 }
 
 #[test]

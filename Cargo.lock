@@ -704,6 +704,7 @@ dependencies = [
  "bolero",
  "goat_cert",
  "goat_parser",
+ "goat_testkit",
  "goat_unify",
 ]
 
@@ -771,6 +772,13 @@ version = "0.1.0"
 dependencies = [
  "bolero",
  "unicode-ident",
+]
+
+[[package]]
+name = "goat_testkit"
+version = "0.1.0"
+dependencies = [
+ "goat_checker",
 ]
 
 [[package]]

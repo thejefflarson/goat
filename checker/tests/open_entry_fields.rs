@@ -5,18 +5,7 @@
 //! first (ADR 0033). Field types that could still be the same are unified as
 //! before.
 
-use goat_checker::check_with_prelude;
-
-fn checks(source: &str) -> bool {
-    check_with_prelude("", source).is_ok()
-}
-
-fn first_error(source: &str) -> String {
-    match check_with_prelude("", source) {
-        Ok(_) => panic!("should not check: {source}"),
-        Err(errors) => errors[0].message.clone(),
-    }
-}
+use goat_testkit::{NO_PRELUDE, checks, first_error};
 
 const SPREADS: &str = "x = {...p, a: 1}\n y = {...q, a: \"x\"}\n";
 const SPREADS_SWAPPED: &str = "y = {...q, a: \"x\"}\n x = {...p, a: 1}\n";
@@ -28,15 +17,15 @@ fn program(body: &str) -> String {
 #[test]
 fn two_open_fields_of_clashing_types_are_absent() {
     let joined = program(&format!("{SPREADS} if true then p else q done"));
-    assert!(checks(&joined));
+    assert!(checks(NO_PRELUDE, &joined));
 }
 
 #[test]
 fn the_statement_order_of_the_spreads_does_not_matter() {
     let joined = program(&format!("{SPREADS_SWAPPED} if true then p else q done"));
-    assert!(checks(&joined));
+    assert!(checks(NO_PRELUDE, &joined));
     let reversed = program(&format!("{SPREADS} if true then q else p done"));
-    assert!(checks(&reversed));
+    assert!(checks(NO_PRELUDE, &reversed));
 }
 
 #[test]
@@ -47,8 +36,8 @@ fn a_presence_settled_before_or_after_gives_the_same_verdict() {
     let settled_after = program(&format!(
         "{SPREADS} if true then p else q done;\n b = p == {{k: 1}}"
     ));
-    assert!(checks(&settled_first));
-    assert!(checks(&settled_after));
+    assert!(checks(NO_PRELUDE, &settled_first));
+    assert!(checks(NO_PRELUDE, &settled_after));
 }
 
 #[test]
@@ -57,17 +46,19 @@ fn a_field_a_later_use_needs_is_refused_in_either_order() {
         "{SPREADS} if true then p else q done;\n t = p.a\n t"
     ));
     let used_before = program(&format!("{SPREADS} t = p.a\n if true then p else q done"));
-    let message = first_error(&used_after);
+    let message = first_error(NO_PRELUDE, &used_after).message;
     assert!(message.contains("neither can have it"), "{message}");
-    assert!(!checks(&used_after));
-    assert!(!checks(&used_before));
+    assert!(!checks(NO_PRELUDE, &used_after));
+    assert!(!checks(NO_PRELUDE, &used_before));
 }
 
 #[test]
 fn a_present_field_still_meets_the_other_side_at_its_type() {
-    let message = first_error(&program(&format!(
-        "{SPREADS} t = q.a\n if true then p else q done"
-    )));
+    let message = first_error(
+        NO_PRELUDE,
+        &program(&format!("{SPREADS} t = q.a\n if true then p else q done")),
+    )
+    .message;
     assert!(
         message.contains("String") || message.contains("mismatch"),
         "{message}"
@@ -77,7 +68,7 @@ fn a_present_field_still_meets_the_other_side_at_its_type() {
 #[test]
 fn field_types_that_could_be_equal_are_unified() {
     let source = "f = program(p, q, u, v) do x = {...p, a: u}\n y = {...q, a: v}\n if true then p else q done done\n1";
-    assert!(checks(source));
+    assert!(checks(NO_PRELUDE, source));
 }
 
 #[test]
@@ -85,14 +76,14 @@ fn a_field_with_a_function_type_against_a_string_is_absent() {
     let source = program(
         "x = {...p, a: program(v) do v done}\n y = {...q, a: \"s\"}\n if true then p else q done",
     );
-    assert!(checks(&source));
+    assert!(checks(NO_PRELUDE, &source));
 }
 
 #[test]
 fn equal_field_types_keep_the_field() {
     let source =
         program("x = {...p, a: 1}\n y = {...q, a: 2}\n r = if true then p else q done\n r.a");
-    assert!(checks(&source));
+    assert!(checks(NO_PRELUDE, &source));
 }
 
 /// Two variable field types are not unified when the entries meet: each entry
@@ -108,8 +99,8 @@ fn variable_fields_are_joined_only_when_the_presence_settles() {
     let settled_first = format!(
         "f = program(p, q, u, v) do b = p == {{k: 1}}\n {spreads} if true then p else q done;\n {tail} done\n1"
     );
-    assert!(checks(&joined_first));
-    assert!(checks(&settled_first));
+    assert!(checks(NO_PRELUDE, &joined_first));
+    assert!(checks(NO_PRELUDE, &settled_first));
 }
 
 /// A field that a later read makes present is joined for real: `u` is a number
@@ -124,8 +115,8 @@ fn variable_fields_of_a_present_field_are_refused_in_either_order() {
     let read_last = format!(
         "f = program(p, q, u, v) do {spreads} if true then p else q done;\n {tail}\n t = p.a\n t done\n1"
     );
-    assert!(!checks(&read_first));
-    assert!(!checks(&read_last));
+    assert!(!checks(NO_PRELUDE, &read_first));
+    assert!(!checks(NO_PRELUDE, &read_last));
 }
 
 /// A function field against a numeral's type is decided the same way: a
@@ -135,11 +126,11 @@ fn a_function_field_against_a_numeral_is_absent() {
     let source = program(
         "x = {...p, a: program(v) do v done}\n y = {...q, a: 1}\n if true then p else q done",
     );
-    assert!(checks(&source));
+    assert!(checks(NO_PRELUDE, &source));
     let swapped = program(
         "y = {...q, a: 1}\n x = {...p, a: program(v) do v done}\n if true then p else q done",
     );
-    assert!(checks(&swapped));
+    assert!(checks(NO_PRELUDE, &swapped));
 }
 
 /// Two types no head tells apart, so nothing decides the field absent before
@@ -157,8 +148,8 @@ fn jointly_conflicting_fields_are_absent_unless_read() {
         let read_last = program(&format!(
             "{spreads} r = if true then p else q done\n t = p.a\n t"
         ));
-        assert!(checks(&plain), "{plain}");
-        assert!(!checks(&read_first), "{read_first}");
-        assert!(!checks(&read_last), "{read_last}");
+        assert!(checks(NO_PRELUDE, &plain), "{plain}");
+        assert!(!checks(NO_PRELUDE, &read_first), "{read_first}");
+        assert!(!checks(NO_PRELUDE, &read_last), "{read_last}");
     }
 }

@@ -2,39 +2,38 @@
 //! literal, a name, or a record or variant of those. A computed binding has
 //! one type, and a conflicting later use says so.
 
-use goat_checker::{GoatError, check_with_prelude};
-
-fn errors_of(source: &str) -> Vec<GoatError> {
-    match check_with_prelude("", source) {
-        Ok(_) => panic!("should not check: {source}"),
-        Err(errors) => errors,
-    }
-}
-
-fn checks(source: &str) {
-    if let Err(errors) = check_with_prelude("", source) {
-        panic!("should check: {source}\n{errors:?}");
-    }
-}
+use goat_testkit::{NO_PRELUDE, accepted, errors_of};
 
 #[test]
 fn a_function_literal_generalizes() {
-    checks("id = program(x) do x done\np = id(1)\nq = id(true)\nq");
+    accepted(
+        NO_PRELUDE,
+        "id = program(x) do x done\np = id(1)\nq = id(true)\nq",
+    );
 }
 
 #[test]
 fn a_row_polymorphic_function_literal_generalizes() {
-    checks("getx = program(r) do r.x done\np = getx({x: 1})\nq = getx({x: 1, y: 2})\nq");
+    accepted(
+        NO_PRELUDE,
+        "getx = program(r) do r.x done\np = getx({x: 1})\nq = getx({x: 1, y: 2})\nq",
+    );
 }
 
 #[test]
 fn a_computed_binding_used_once_checks() {
-    checks("mk = program(a) do program(b) do b done done\nm = mk(2)\np = m(1)\np");
+    accepted(
+        NO_PRELUDE,
+        "mk = program(a) do program(b) do b done done\nm = mk(2)\np = m(1)\np",
+    );
 }
 
 #[test]
 fn a_record_of_functions_generalizes() {
-    checks("p = {f: program(x) do x done}\na = (p.f)(1)\nb = (p.f)(true)\nb");
+    accepted(
+        NO_PRELUDE,
+        "p = {f: program(x) do x done}\na = (p.f)(1)\nb = (p.f)(true)\nb",
+    );
 }
 
 #[test]
@@ -44,7 +43,7 @@ fn a_computed_binding_used_at_two_shapes_is_rejected_with_the_fix() {
                   p = a({y: 1})\n\
                   q = a({y: 1, x: 2})\n\
                   q";
-    let errors = errors_of(source);
+    let errors = errors_of(NO_PRELUDE, source);
     assert_eq!(errors.len(), 1, "{errors:?}");
     let message = &errors[0].message;
     assert!(message.contains("`a` is a computed value"), "{message}");
@@ -56,6 +55,7 @@ fn a_computed_binding_used_at_two_shapes_is_rejected_with_the_fix() {
 #[test]
 fn a_computed_binding_used_at_two_types_is_rejected_with_the_fix() {
     let errors = errors_of(
+        NO_PRELUDE,
         "mk = program(a) do program(b) do b done done\nm = mk(2)\np = m(1)\nq = m(true)\nq",
     );
     assert_eq!(errors.len(), 1, "{errors:?}");
@@ -64,7 +64,8 @@ fn a_computed_binding_used_at_two_types_is_rejected_with_the_fix() {
 
 #[test]
 fn a_spread_of_values_generalizes() {
-    checks(
+    accepted(
+        NO_PRELUDE,
         "b = {id: program(v) do v done, n: 1}\n\
          a = {...b, k: 5}\n\
          p = (a.id)(1)\n\
@@ -75,7 +76,8 @@ fn a_spread_of_values_generalizes() {
 
 #[test]
 fn a_spread_of_a_spread_generalizes() {
-    checks(
+    accepted(
+        NO_PRELUDE,
         "b = {id: program(v) do v done, n: 1}\n\
          a = {...b, k: 5}\n\
          c = {...a, j: 6}\n\
@@ -88,6 +90,7 @@ fn a_spread_of_a_spread_generalizes() {
 #[test]
 fn a_spread_with_a_computed_field_keeps_one_type() {
     let errors = errors_of(
+        NO_PRELUDE,
         "b = {id: program(v) do v done}\n\
          mk = program(n) do {n: n} done\n\
          a = {...b, k: mk(1).n}\n\
@@ -102,6 +105,7 @@ fn a_spread_with_a_computed_field_keeps_one_type() {
 #[test]
 fn a_spread_with_a_computed_base_keeps_one_type() {
     let errors = errors_of(
+        NO_PRELUDE,
         "mk = program(n) do {id: program(v) do v done, n: n} done\n\
          a = {...mk(1), k: 5}\n\
          p = (a.id)(1)\n\
@@ -117,12 +121,16 @@ fn a_spread_with_a_computed_base_keeps_one_type() {
 
 #[test]
 fn a_name_generalizes() {
-    checks("id = program(x) do x done\nalias = id\np = alias(1)\nq = alias(true)\nq");
+    accepted(
+        NO_PRELUDE,
+        "id = program(x) do x done\nalias = id\np = alias(1)\nq = alias(true)\nq",
+    );
 }
 
 #[test]
 fn a_record_of_a_name_and_a_function_generalizes() {
-    checks(
+    accepted(
+        NO_PRELUDE,
         "id = program(x) do x done\n\
          r = {a: id, b: program(y) do y done}\n\
          p = (r.b)(1)\n\
@@ -134,6 +142,7 @@ fn a_record_of_a_name_and_a_function_generalizes() {
 #[test]
 fn a_projection_keeps_one_type() {
     let errors = errors_of(
+        NO_PRELUDE,
         "r = {f: program(x) do x done}\n\
          g = r.f\n\
          p = g(1)\n\
@@ -150,6 +159,7 @@ fn a_projection_keeps_one_type() {
 #[test]
 fn a_conditional_keeps_one_type() {
     let errors = errors_of(
+        NO_PRELUDE,
         "g = if true then program(x) do x done else program(y) do y done done\n\
          p = g(1)\n\
          q = g(true)\n\
@@ -165,6 +175,7 @@ fn a_conditional_keeps_one_type() {
 #[test]
 fn a_record_with_a_computed_field_keeps_one_type() {
     let errors = errors_of(
+        NO_PRELUDE,
         "id = program(x) do x done\n\
          r = {f: program(y) do y done, n: id(1)}\n\
          p = (r.f)(1)\n\

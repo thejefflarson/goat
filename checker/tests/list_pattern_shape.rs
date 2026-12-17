@@ -7,20 +7,9 @@
 //! binder, so a test pins what each name is bound to and not the names.
 
 use goat_checker::hir::{Expr, ExprKind, Symbol};
-use goat_checker::lower::lower_with_prelude;
+use goat_testkit::lowered_root;
 
 const LISTS: &str = "tag List = Empty | Link(_, List)\n";
-
-fn lowered_root(source: &str) -> Expr {
-    let lowered = lower_with_prelude(LISTS, source)
-        .unwrap_or_else(|e| panic!("{source:?} does not parse: {e:?}"));
-    assert!(
-        lowered.errors.is_empty(),
-        "{source:?} lowers with errors: {:?}",
-        lowered.errors
-    );
-    lowered.root
-}
 
 fn sexp(e: &Expr, scope: &mut Vec<Symbol>) -> String {
     match &e.kind {
@@ -88,7 +77,7 @@ fn sexp(e: &Expr, scope: &mut Vec<Symbol>) -> String {
 }
 
 fn lowered(source: &str) -> String {
-    sexp(&lowered_root(source), &mut Vec::new())
+    sexp(&lowered_root(LISTS, source), &mut Vec::new())
 }
 
 #[test]

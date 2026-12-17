@@ -6,17 +6,7 @@
 //! the checker's decision, which the proof reads from what the function uses.
 
 use goat_checker::hir::{BinOp, Expr, ExprKind};
-use goat_checker::lower::lower;
-
-fn lowered_root(source: &str) -> Expr {
-    let lowered = lower(source).unwrap_or_else(|e| panic!("{source:?} does not parse: {e:?}"));
-    assert!(
-        lowered.errors.is_empty(),
-        "{source:?} lowers with errors: {:?}",
-        lowered.errors
-    );
-    lowered.root
-}
+use goat_testkit::{NO_PRELUDE, lowered_root};
 
 fn sexp(e: &Expr) -> String {
     match &e.kind {
@@ -59,7 +49,7 @@ fn sexp(e: &Expr) -> String {
 }
 
 fn lowered(source: &str) -> String {
-    sexp(&lowered_root(source))
+    sexp(&lowered_root(NO_PRELUDE, source))
 }
 
 #[test]
@@ -187,7 +177,7 @@ fn resolved(e: &Expr, numbers: &mut Vec<u32>) -> String {
 /// giving each binding its own symbol.
 #[test]
 fn a_name_bound_twice_in_one_run_is_two_bindings_and_a_use_is_the_nearest() {
-    let root = lowered_root("x = 1\nx = x + 1\nx");
+    let root = lowered_root(NO_PRELUDE, "x = 1\nx = x + 1\nx");
     assert_eq!(
         resolved(&root, &mut Vec::new()),
         "(let x#0 1 (let x#1 (+ x#0 1) x#1))"
@@ -196,7 +186,10 @@ fn a_name_bound_twice_in_one_run_is_two_bindings_and_a_use_is_the_nearest() {
 
 #[test]
 fn a_function_keeps_the_binding_it_was_written_after() {
-    let root = lowered_root("x = 1\nf = program(y) do x done\nx = 2\nf(0) + x");
+    let root = lowered_root(
+        NO_PRELUDE,
+        "x = 1\nf = program(y) do x done\nx = 2\nf(0) + x",
+    );
     assert_eq!(
         resolved(&root, &mut Vec::new()),
         "(let x#0 1 (let f#2 (fn (y#1) x#0) (let x#3 2 (+ (f#2 0) x#3))))"

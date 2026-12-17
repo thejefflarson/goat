@@ -2,7 +2,8 @@
 //! and `draw` must give them compatible types, and each failure points at the
 //! binding that broke it.
 
-use goat_checker::{Checked, GoatError, check};
+use goat_checker::PRELUDE;
+use goat_testkit::{accepted, errors_of};
 
 const UPDATE: &str = "update = program(model, event) do
   match event do
@@ -22,20 +23,9 @@ fn interactive(init: &str, update: &str, draw: &str) -> String {
     format!("{OFF_CONTRACT_TAGS}init = {init}\n{update}{draw}")
 }
 
-fn checks(source: &str) -> Checked {
-    check(source).unwrap_or_else(|e| panic!("should check: {source}\n{e:?}"))
-}
-
-fn errors_of(source: &str) -> Vec<GoatError> {
-    match check(source) {
-        Ok(_) => panic!("should not check: {source}"),
-        Err(errors) => errors,
-    }
-}
-
 /// The one error, its message and the source text its span covers.
 fn the_error(source: &str) -> (String, String) {
-    let errors = errors_of(source);
+    let errors = errors_of(PRELUDE, source);
     assert_eq!(errors.len(), 1, "{errors:?}");
     let span = errors[0].span;
     (
@@ -46,29 +36,32 @@ fn the_error(source: &str) -> (String, String) {
 
 #[test]
 fn a_program_with_the_three_bindings_is_interactive() {
-    let checked = checks(&interactive("{x: 0, y: 0}", UPDATE, DRAW));
+    let checked = accepted(PRELUDE, &interactive("{x: 0, y: 0}", UPDATE, DRAW));
     assert!(checked.interactive.is_some());
 }
 
 #[test]
 fn a_program_without_them_is_not() {
-    assert!(checks("1 + 2").interactive.is_none());
+    assert!(accepted(PRELUDE, "1 + 2").interactive.is_none());
     assert!(
-        checks("tag Ring(_) init = {x: 0}\ndraw = program(m) do [Ring(1)] done\n1")
-            .interactive
-            .is_none()
+        accepted(
+            PRELUDE,
+            "tag Ring(_) init = {x: 0}\ndraw = program(m) do [Ring(1)] done\n1"
+        )
+        .interactive
+        .is_none()
     );
 }
 
 #[test]
 fn rebinding_a_name_shadows_it_and_the_program_runs_once() {
     let source = format!("{}init = 5\n", interactive("{x: 0}", UPDATE, DRAW));
-    assert!(checks(&source).interactive.is_none());
+    assert!(accepted(PRELUDE, &source).interactive.is_none());
 }
 
 #[test]
 fn the_models_of_update_and_draw_are_unified_with_init() {
-    let checked = checks(&interactive("{x: 0, y: 0}", UPDATE, DRAW));
+    let checked = accepted(PRELUDE, &interactive("{x: 0, y: 0}", UPDATE, DRAW));
     let model = "{x: Number, y: Number}";
     let ty = checked.typed.root_ty.to_string();
     assert!(ty.contains(&format!("init: {model}")), "{ty}");
@@ -110,7 +103,7 @@ fn the_model_can_hold_methods() {
         "{x: 0, inner: {n: 1, grow: program(self) do {...self, n: self.n + 1} done}}",
         "{x: 0, balls: [{y: 0, fall: program(self) do {...self, y: self.y + 1} done}]}",
     ] {
-        checks(&interactive(init, UPDATE, DRAW));
+        accepted(PRELUDE, &interactive(init, UPDATE, DRAW));
     }
 }
 
@@ -130,7 +123,7 @@ fn a_function_at_the_top_level_is_not_in_the_model() {
     let init = "{x: step(0.5)}";
     let source = interactive(init, UPDATE, DRAW)
         .replace("init =", "step = program(a) do a + 1 done\ninit =");
-    checks(&source);
+    accepted(PRELUDE, &source);
 }
 
 #[test]
@@ -169,7 +162,7 @@ done
 fn the_event_must_be_a_variant() {
     let update = "update = program(model, event) do {...model, x: event + 1} done\n";
     let source = interactive("{x: 0}", update, DRAW);
-    let errors = errors_of(&source);
+    let errors = errors_of(PRELUDE, &source);
     let error = errors
         .iter()
         .find(|e| e.message.contains("must be an event"))
@@ -204,11 +197,10 @@ fn draws_model_must_match_init() {
 
 #[test]
 fn an_empty_picture_is_a_list_of_shapes() {
-    checks(&interactive(
-        "{x: 0}",
-        UPDATE,
-        "draw = program(model) do [] done\n",
-    ));
+    accepted(
+        PRELUDE,
+        &interactive("{x: 0}", UPDATE, "draw = program(model) do [] done\n"),
+    );
 }
 
 fn update_of(arms: &str) -> String {
@@ -220,7 +212,7 @@ fn draw_of(shapes: &str) -> String {
 }
 
 fn update_type(source: &str) -> String {
-    let ty = checks(source).typed.root_ty.to_string();
+    let ty = accepted(PRELUDE, source).typed.root_ty.to_string();
     let start = ty.find("update: ").expect("update in root type");
     let end = ty.find(", draw: ").expect("draw in root type");
     ty[start..end].to_string()
@@ -239,7 +231,7 @@ fn every_host_event_and_shape_checks() {
     let draw = draw_of(
         "[Polyline({points: [{x: 0, y: 0}, {x: model.x, y: 1}], color: \"blue\"}), Line({x1: 0, y1: 0, x2: 1, y2: 1, color: \"#fa0\"})]",
     );
-    checks(&interactive("{x: 0}", &update, &draw));
+    accepted(PRELUDE, &interactive("{x: 0}", &update, &draw));
 }
 
 #[test]
@@ -247,7 +239,7 @@ fn circle_rect_and_text_check_in_a_draw() {
     let draw = draw_of(
         "[Circle({x: model.x, y: 1, r: 2.5, color: \"red\"}), Rect({x: 0, y: 0, w: model.x, h: 9, color: \"#fa0\"}), Text({x: 1, y: 2, text: \"hi\", color: \"black\"})]",
     );
-    checks(&interactive("{x: 0}", UPDATE, &draw));
+    accepted(PRELUDE, &interactive("{x: 0}", UPDATE, &draw));
 }
 
 #[test]
@@ -291,7 +283,7 @@ fn an_event_payload_the_host_does_not_send_is_a_spanned_error() {
     ] {
         let update = update_of(&format!("    {arm}"));
         let source = interactive("{x: 0}", &update, DRAW);
-        assert!(!errors_of(&source).is_empty(), "{arm}");
+        assert!(!errors_of(PRELUDE, &source).is_empty(), "{arm}");
     }
     let update = update_of("    Tick(a, b) then model");
     let (message, text) = the_error(&interactive("{x: 0}", &update, DRAW));
@@ -315,7 +307,7 @@ fn a_key_match_with_else_checks() {
     let update = update_of(
         "    KeyDown(k) then match k do Up then model else model done\n    Tick(dt) then model",
     );
-    checks(&interactive("{x: 0}", &update, DRAW));
+    accepted(PRELUDE, &interactive("{x: 0}", &update, DRAW));
 }
 
 #[test]
@@ -360,7 +352,10 @@ fn a_polyline_may_be_built_from_the_model() {
   [Polyline({points: model.path, color: \"red\"})]
 done
 ";
-    checks(&interactive("{x: 0, path: [{x: 0, y: 0}]}", UPDATE, draw));
+    accepted(
+        PRELUDE,
+        &interactive("{x: 0, path: [{x: 0, y: 0}]}", UPDATE, draw),
+    );
 }
 
 fn key_update(arms: &str) -> String {
@@ -374,7 +369,10 @@ const EVERY_KEY: &str =
 
 #[test]
 fn the_key_group_is_closed_so_its_match_needs_no_else() {
-    checks(&interactive("{x: 0}", &key_update(EVERY_KEY), DRAW));
+    accepted(
+        PRELUDE,
+        &interactive("{x: 0}", &key_update(EVERY_KEY), DRAW),
+    );
 }
 
 #[test]
