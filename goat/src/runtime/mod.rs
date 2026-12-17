@@ -10,7 +10,7 @@
 
 use crate::{Boundary, Host, HostValue, NoHost};
 use goat_abi as abi;
-use goat_abi::imports::RuntimeImport;
+use goat_abi::imports::{RuntimeImport, scene_frame};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -21,14 +21,9 @@ use wasmtime::{
 
 mod interactive;
 
-pub use interactive::{Event, HostEvent, Interactive, Reloaded, ResetReason};
+pub use goat_abi::{Finished, Run, Stopped};
 
-/// What a finished program left behind.
-pub struct Run {
-    pub printed: Vec<String>,
-    /// Heap blocks still allocated after `goat_entry`; a correct program leaves none.
-    pub live_allocs: u32,
-}
+pub use interactive::{Event, HostEvent, Interactive, Reloaded, ResetReason};
 
 /// The lines the program has printed, and the one it is still writing: `write_*`
 /// extends `line`, `write_end` (and every `print_*`) finishes it.
@@ -47,23 +42,6 @@ impl Output {
         self.line.push_str(text);
         self.finish();
     }
-}
-
-/// Why a program halted: the message it gave, and the user's source range
-/// (byte offsets) to blame when the trap came from code the user wrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stopped {
-    pub message: String,
-    pub site: Option<(usize, usize)>,
-}
-
-/// A program that has run to its end or halted, with everything it printed
-/// either way.
-pub struct Finished<H> {
-    pub printed: Vec<String>,
-    pub host: H,
-    /// The heap blocks still allocated after a clean finish, or why it halted.
-    pub result: Result<u32, Stopped>,
 }
 
 struct State<H> {
@@ -272,12 +250,12 @@ fn link_foreign<H: Host + 'static>(
 /// encoded into, handed to the host without a copy. A range outside the memory
 /// is the program's error, not a panic.
 fn link_frame<H: Host + 'static>(linker: &mut Linker<State<H>>, host: &H) -> Result<(), String> {
-    host.signature("scene", "frame")
+    host.signature(scene_frame::MODULE, scene_frame::NAME)
         .ok_or("the host provides no function scene.frame")?;
     linker
         .func_wrap(
-            "scene",
-            "frame",
+            scene_frame::MODULE,
+            scene_frame::NAME,
             |mut caller: Caller<'_, State<H>>, ptr: i32, len: i32| -> wasmtime::Result<()> {
                 let memory = memory(&mut caller)?;
                 let (data, state) = memory.data_and_store_mut(&mut caller);
@@ -546,7 +524,7 @@ fn link<H: Host + 'static>(
     for import in module.imports() {
         let (module_name, name) = (import.module(), import.name());
         if let (false, ExternType::Func(ty)) = (module_name == "goat", import.ty()) {
-            if (module_name, name) == ("scene", "frame") {
+            if (module_name, name) == (scene_frame::MODULE, scene_frame::NAME) {
                 link_frame(&mut linker, host)?;
             } else {
                 link_foreign(&mut linker, host, module_name, name, ty)?;

@@ -5,6 +5,7 @@ authors = ["Jeff Larson <thejefflarson@gmail.com>"]
 edition = "2024"
 
 [dependencies]
+goat_abi = { version = "0.1.0", path = "../abi", features = ["alloc"] }
 goat_checker = { version = "0.1.0", path = "../checker" }
 
 [lints]
