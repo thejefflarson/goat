@@ -19,7 +19,7 @@ embedder depends on.
 The `goat` crate re-exports the host boundary at its root: `Host`, `HostValue`,
 `NoHost`, `Boundary`, `Scene`, `SceneCommand`, `SceneHost`, `SceneSink` and `check_color` (the one color allowlist every host
 shares).
-Clients (the CLI, `goat_wamr`, `goat::native`, examples) import host types from
+Clients (the CLI, `goat_wamr`, `goat::runtime`, examples) import host types from
 `goat`, not from `goat_mir` or `goat_checker`.
 
 The types stay defined where they are. Moving them into `goat` would make
@@ -31,6 +31,6 @@ compiler internals (`mono`, `verify`, the interpreter) still name `goat_mir`.
 ## Consequences
 
 - The host surface can move crates later without touching clients.
-- `goat::native` no longer re-exports these types; they live at the root.
+- `goat::runtime` no longer re-exports these types; they live at the root.
 - The color allowlist and the scene wire protocol still have two homes each;
   those are separate tickets.

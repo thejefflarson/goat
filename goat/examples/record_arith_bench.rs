@@ -17,7 +17,7 @@
 //! engine can run the same module. `--wasm` times modules already built, such
 //! as hand-edited ones.
 
-use goat::native::{Guest, HostEvent, Interactive};
+use goat::runtime::{Guest, HostEvent, Interactive};
 use goat::{Host, SceneSink};
 use goat_native::interactive::{Arg, HostEvent as NativeEvent};
 use goat_native::{Interactive as NativeInteractive, Library};

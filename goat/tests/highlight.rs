@@ -4,7 +4,7 @@
 //! only has to agree with it.
 #![cfg(feature = "native")]
 
-use goat::native::{Guest, HostEvent, Interactive};
+use goat::runtime::{Guest, HostEvent, Interactive};
 use goat::{Host, HostInterface, SceneCommand, SceneHost, compile};
 use goat_parser::lexer::{self, TokenKind};
 use std::collections::HashSet;

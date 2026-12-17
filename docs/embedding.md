@@ -33,7 +33,7 @@ release; stable means a change needs an ADR.
 ## Public surface
 
 Everything is imported from the `goat` crate root, except the runner in
-`goat::native`.
+`goat::runtime`.
 
 | Item | Status | What it is |
 |---|---|---|
@@ -52,11 +52,11 @@ Everything is imported from the `goat` crate root, except the runner in
 | `Host`, `HostValue`, `Boundary`, `NoHost` | stable | The `foreign` boundary: implement `Host` to answer calls. Values crossing are `Number`, `Int`, `Bool`, `Unit` and `Str`; a string is copied. |
 | `SceneSink`, `Scene`, `SceneCommand`, `SceneHost`, `check_color` | experimental | Where an interactive program's frames go. |
 | `format_number`, `format_bool` | experimental | Format values the way `print` does. |
-| `native::run_to_end`, `run_to_end_within` | experimental | Run a run-once program against a `Host`; a trap becomes `Finished.result`'s `Err(Stopped)`, with the source range to blame. |
-| `native::Interactive` | experimental | Drive `init`/`update`/`draw`: `new`, `with_timeout`, `send`, `draw`, `reload`, `subscriptions`, `finish`. |
-| `native::Event` | experimental | The turtle vocabulary's events: `Tick`, `KeyDown`, `KeyUp`, `PointerMove`, `PointerDown`, `PointerUp`. |
-| `native::HostEvent` | experimental | Implement for your own event type: its `goat_event_<Tag>` tag and how to build the event in the guest. `Interactive<S, E>` then drives it. |
-| `native::Guest` | experimental | The raw wasmtime instance the runners are built on. |
+| `runtime::run_to_end`, `run_to_end_within` | experimental | Run a run-once program against a `Host`; a trap becomes `Finished.result`'s `Err(Stopped)`, with the source range to blame. |
+| `runtime::Interactive` | experimental | Drive `init`/`update`/`draw`: `new`, `with_timeout`, `send`, `draw`, `reload`, `subscriptions`, `finish`. |
+| `runtime::Event` | experimental | The turtle vocabulary's events: `Tick`, `KeyDown`, `KeyUp`, `PointerMove`, `PointerDown`, `PointerUp`. |
+| `runtime::HostEvent` | experimental | Implement for your own event type: its `goat_event_<Tag>` tag and how to build the event in the guest. `Interactive<S, E>` then drives it. |
+| `runtime::Guest` | experimental | The raw wasmtime instance the runners are built on. |
 
 Known gaps in the facade, each a reason not to mark more as stable:
 

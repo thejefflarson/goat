@@ -55,7 +55,7 @@ fn the_interpreter_wasm_and_native_agree_on_closures() {
             let (expected, live) = interpreted(profile, source);
             assert_eq!(live, 0, "the interpreter leaked: {source}");
             let (wasm, _) = goat::compile_for(profile, source, &host).expect("compiles");
-            let wasm = goat::native::run(&wasm).expect("wasm runs");
+            let wasm = goat::runtime::run(&wasm).expect("wasm runs");
             let run = build(profile, source, &host)
                 .unwrap_or_else(|e| panic!("{source}: {e}"))
                 .run(NoHost)
@@ -253,14 +253,14 @@ fn embedded_native(source: &str, call_depth: u32) -> Run<NoHost> {
         .expect("it runs")
 }
 
-fn embedded_wasm(source: &str, call_depth: u32) -> goat::native::Finished<NoHost> {
+fn embedded_wasm(source: &str, call_depth: u32) -> goat::runtime::Finished<NoHost> {
     let limits = EmbeddedLimits {
         call_depth,
         ..EmbeddedLimits::default()
     };
     let host = HostInterface::new(goat_checker::PRELUDE);
     let (wasm, _) = goat::compile_embedded(source, &host, limits).expect("compiles");
-    goat::native::run_to_end(&wasm, NoHost).expect("loads")
+    goat::runtime::run_to_end(&wasm, NoHost).expect("loads")
 }
 
 /// The depth trap fires at the same call as in the embedded wasm build, with

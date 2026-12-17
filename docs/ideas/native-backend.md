@@ -72,14 +72,14 @@ We don't. Checked against the code:
   desktop, a static array on a board.
 - **Traps** call the host's `trap` with a message. Today the span comes from the
   `goat_site` global and a site table the host decodes (`site_table` in
-  `goat/src/native/mod.rs`). Natively the compiler has the source, so it passes a
+  `goat/src/runtime/mod.rs`). Natively the compiler has the source, so it passes a
   ready-made `file:line:col` string, and the host only writes it and exits.
 - **Printing numbers** is host behavior today: `print_number` and `write_*` are
   imports, formatted by `goat::format_number`. On desktop the native host links
   that same function, so output matches by construction. Boards need a `no_std`
   port.
 - **The vocabulary is a library, not a runtime.** But there is no native window
-  host yet: `goat/src/native` and `canvas/src/native.rs` are headless wasmtime
+  host yet: `goat/src/runtime` and `canvas/src/native.rs` are headless wasmtime
   embeddings, and the only window is the Swift app's WKWebView. A native window
   is new code (M2).
 - **Also generated already:** the call-depth counter of ADR 0026 and the

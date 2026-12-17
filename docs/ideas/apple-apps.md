@@ -13,7 +13,7 @@ decisions are in [ADR 0043](../adr/0043-apple-apps-run-goat-in-process-and-expor
   `goat_web.wasm`). Run never reloads, and the watchdog kill path is untested.
 - `goat build --native`: a windowed AppKit executable, built with clang and
   swiftc, with no app bundle.
-- `goat::native::Interactive` (reload over a shared memory) and
+- `goat::runtime::Interactive` (reload over a shared memory) and
   `Guest::with_timeout` (epoch preemption) on wasmtime, both conformance-tested.
 
 ## Assumptions the brief checked

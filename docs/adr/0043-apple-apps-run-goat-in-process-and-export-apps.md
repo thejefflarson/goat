@@ -26,7 +26,7 @@ wants full macOS and iOS apps.
 1. **The engine.** The Apple apps run goat in-process on wasmtime's Pulley
    interpreter, on both macOS and iOS, and `WKWebView` leaves the Apple hosts.
    Pulley needs no executable memory, which iOS forbids and wasmtime's macOS
-   JIT cannot yet allocate. The engine wraps `goat::native::Interactive`, so
+   JIT cannot yet allocate. The engine wraps `goat::runtime::Interactive`, so
    reload (ADR 0035) and epoch preemption (ADR 0021) are the code the
    conformance suite already covers. This is ADR 0042's "dev = wasm" path,
    hosted natively. The LLVM backend stays the release path. This decision is
@@ -84,10 +84,10 @@ Closing the ticket waits for that number.
 
 ### The configuration
 
-`goat::native::pulley` configures a wasmtime `Config` for Pulley:
+`goat::runtime::pulley` configures a wasmtime `Config` for Pulley:
 `target("pulley64")`, `signals_based_traps(false)`, a 64 MiB memory reservation
 and a zero guard region. Setting `GOAT_RUNTIME=pulley` applies it to the engine
-that every `goat::native` entry point builds. The `goat` crate enables
+that every `goat::runtime` entry point builds. The `goat` crate enables
 wasmtime's `pulley` feature; without it the engine refuses to run Pulley code
 ("compilation settings are not compatible with the native host"). The Cranelift
 compiler still runs in-process, but it emits Pulley bytecode, so nothing needs
@@ -164,7 +164,7 @@ is under 8 ms on the iPhone.
   these three packages are most of it). That is cheap enough to run on every
   PR, so it is not nightly.
 - **`GOAT_RUNTIME=pulley` is a switch on the library's engine.** The Apple
-  engine crate (A4) should call `goat::native::pulley` on its own `Config`
+  engine crate (A4) should call `goat::runtime::pulley` on its own `Config`
   instead of reading the environment.
 - **Trim wasmtime's features in A4.** `runtime`, `cranelift`, `pulley` and `std`
   build and link for iOS and save 4.1 MB. The test that builds WAT text needs

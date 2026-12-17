@@ -3,7 +3,7 @@
 //!
 //!     cargo run -p goat --features native --example embed
 
-use goat::native::run_to_end;
+use goat::runtime::run_to_end;
 use goat::{Boundary, GoatError, Host, HostInterface, HostValue};
 
 struct Logger(Vec<String>);

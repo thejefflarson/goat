@@ -7,7 +7,7 @@ use crate::engine::{Budgets, Command, Outbox};
 use crate::events::{EngineEvent, Tags};
 use crate::protocol::{self, State};
 use crate::turtle::{Drawing, TurtleHost};
-use goat::native::{Interactive, build_engine, engine_config, pulley, run_to_end_in};
+use goat::runtime::{Interactive, build_engine, engine_config, pulley, run_to_end_in};
 use goat::{GoatError, LiveProgram, SceneSink};
 use goat_detect::Vocabulary;
 use std::panic::{AssertUnwindSafe, catch_unwind};

@@ -2,7 +2,7 @@
 //! (ADR 0019), on its fast interpreter, the one the boards run. This is a
 //! conformance driver (ADR 0018): it
 //! takes the same [`Host`] and returns the same [`Finished`] as the wasmtime
-//! driver in `goat::native`, so one suite checks both. Native only; the C
+//! driver in `goat::runtime`, so one suite checks both. Native only; the C
 //! build keeps it out of the compiler's wasm32 crates.
 
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -16,7 +16,7 @@ mod ffi;
 pub mod imports;
 
 pub use goat::NoHost;
-pub use goat::native::{Finished, Run, Stopped};
+pub use goat::runtime::{Finished, Run, Stopped};
 
 /// Where a string object keeps its length and its bytes (`docs/mir.md`).
 const STR_LEN: u64 = 8;
@@ -483,7 +483,7 @@ pub fn run_to_end<H: Host>(wasm: &[u8], host: H) -> Result<Finished<H>, String> 
         output: Output::default(),
         host,
         signatures,
-        sites: goat::native::site_table(wasm),
+        sites: goat::runtime::site_table(wasm),
         stopped: None,
     };
 
