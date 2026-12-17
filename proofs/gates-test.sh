@@ -12,8 +12,9 @@ export ALLOWED_AXIOMS=''
 new_project() {
   rm -rf "$work/p"; mkdir "$work/p"; cd "$work/p"
   cp "$here/check-names.py" "$here/check-axioms.py" "$here/check-assumptions.py" .
+  git init -q .
   : > names.allow
-  : > _CoqProject
+  echo '-R . Goat' > _CoqProject
   export EXPECTED="$work/p/assumptions.expected" OPEN_THEOREM=Goat.Open.open OPEN_AXIOMS='Goat.Open.p Goat.Open.q'
 }
 add() { # file contents
@@ -22,11 +23,13 @@ add() { # file contents
   echo "$1" >> _CoqProject
 }
 compile() {
-  for f in $(cat _CoqProject); do rocq compile -R . Goat "$f" >/dev/null || { echo "setup: $f does not compile"; exit 1; }; done
+  for f in $(grep "\.v$" _CoqProject); do rocq compile -R . Goat "$f" >/dev/null || { echo "setup: $f does not compile"; exit 1; }; done
 }
 expect_fail() { # description, command...
   desc=$1; shift
-  if "$@" >out.txt 2>&1; then echo "FAIL: $desc was accepted"; cat out.txt; fail=1; else echo "ok:   $desc rejected"; fi
+  if "$@" >out.txt 2>&1; then echo "FAIL: $desc was accepted"; cat out.txt; fail=1
+  elif grep -q 'Traceback\|setup:' out.txt; then echo "FAIL: $desc crashed"; cat out.txt; fail=1
+  else echo "ok:   $desc rejected"; fi
 }
 expect_pass() {
   desc=$1; shift
@@ -126,6 +129,32 @@ Hypothesis cheat : False."
 axiom_case 'Context inside a Section' pass 'Section S. Context (T : Type). Definition id (x : T) := x. End S.'
 axiom_case 'Admitted' fail 'Lemma l : False. Proof. Admitted.'
 axiom_case 'admit in a comment is ignored' pass '(* admit. Admitted. *) Definition a := 0.'
+
+new_project
+add Cheat.v 'Definition a := 0.'
+compile
+printf 'Declare ML Module "cheat_plugin".\n' > Cheat.v
+expect_fail 'Declare ML Module (check-axioms)' axioms
+
+new_project
+add Cheat.v 'Definition a := 0.'
+compile
+git add Cheat.vo
+expect_fail 'tracked .vo (check-axioms)' axioms
+
+new_project
+add Ghost.v 'Definition g := 0.'
+add Use.v 'Require Import Goat.Ghost. Definition u := g.'
+compile
+grep -v '^Ghost.v$' _CoqProject > _CoqProject.new && mv _CoqProject.new _CoqProject
+rm Ghost.v
+expect_fail 'Require of a module with no .v (check-axioms)' axioms
+
+new_project
+add Cheat.v 'Definition a := 0.'
+compile
+echo '-I plugins' >> _CoqProject
+expect_fail 'extra _CoqProject entry (check-axioms)' axioms
 
 [ "$fail" = 0 ] && echo "gates: ok"
 exit $fail

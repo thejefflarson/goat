@@ -6,7 +6,9 @@ assumptions.expected holds each theorem's fully qualified name
 .v from that list and nothing else: one `Require Import` per module and, per
 theorem, a marker line followed by `Print Assumptions <qualified name>.` Every
 block must read "Closed under the global context", except OPEN_THEOREM's, which
-must list exactly the two parameters in OPEN_AXIOMS. Each module must be a file
+must list exactly the two parameters in OPEN_AXIOMS. It then re-typechecks the
+defining modules and their dependencies with `rocqchk` (about 45 s), which reads
+the .vo files in the kernel without plugins. Each module must be a file
 of the project, so a theorem nested in `Module Q ... End Q` cannot stand in.
 Compiled with the masking warning on: an absolute name another declaration
 shadows is an error. Run it after `make coq`.
@@ -70,6 +72,12 @@ def main():
         fail("the generated check does not compile", run.stdout + run.stderr)
     if "masking-absolute-name" in run.stderr:
         fail("a qualified name is masked by another declaration", run.stderr)
+
+    # Re-typecheck every module that defines a pinned theorem, and its
+    # dependencies, from the .vo files in the kernel, without plugins.
+    chk = subprocess.run(["rocqchk", "-silent", "-R", PROOFS, "Goat"] + modules, capture_output=True, text=True)
+    if chk.returncode != 0:
+        fail("rocqchk rejected a compiled module", chk.stdout + chk.stderr)
 
     blocks, current, skip = {}, None, False
     for line in run.stdout.splitlines():

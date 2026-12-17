@@ -9,11 +9,16 @@ Conjecture, and a Hypothesis, Variable or Context outside a Section all become a
 glob cannot show: a proof closed by Admitted, admit or give_up, Abort, Admit
 Obligations, or a disabled guard, positivity or universe check. Run it after
 `make coq`.
+
+It also refuses what the build would otherwise trust: a tracked .vo, .glob or plugin
+source, a _CoqProject entry beyond `-R . Goat` and .v files, a .vo with no .v in the
+project, and `Declare ML Module` or `Load` in a source.
 """
 import glob
 import importlib.util
 import os
 import re
+import subprocess
 import sys
 
 PROOFS = os.path.dirname(os.path.abspath(__file__))
@@ -27,7 +32,33 @@ ALLOWED = os.environ.get(
 TEXTUAL = re.compile(
     r"\b(?:Admitted|Abort)\s*\.|(?<![\w'])(?:admit|give_up)\b|\bAdmit\s+Obligations\b"
     r"|\b(?:Unset|Set)\s+(?:Guard|Positivity|Universe)\s+Checking\b"
+    r"|\bDeclare\s+ML\s+Module\b|\bLoad\s+(?:Verbose\s+)?[\"\w]"
 )
+BINARIES = re.compile(r"\.(vo|vos|vok|glob|ml|mlg|mli|cmxs|cmx|cma)$")
+COQ_PROJECT_FLAGS = ["-R", ".", "Goat"]
+
+
+def build_artifacts(listed):
+    """Problems with what the build trusts: tracked binaries, odd _CoqProject entries, stray .vo files."""
+    bad = []
+    words = open(os.path.join(PROOFS, "_CoqProject")).read().split()
+    extra = [w for w in words if not w.endswith(".v")]
+    if extra != COQ_PROJECT_FLAGS:
+        bad.append(f"_CoqProject has entries other than `{' '.join(COQ_PROJECT_FLAGS)}` and .v files: {' '.join(extra)}")
+    tracked = subprocess.run(["git", "ls-files", "--", "."], cwd=PROOFS, capture_output=True, text=True)
+    if tracked.returncode == 0:
+        bad += [f"tracked build output or plugin: {f}" for f in tracked.stdout.split() if BINARIES.search(f)]
+    else:
+        print("check-axioms: git is unavailable; skipping the tracked-file check", file=sys.stderr)
+    known = set(listed)
+    for path in glob.glob(os.path.join(PROOFS, "**/*"), recursive=True):
+        rel = os.path.relpath(path, PROOFS)
+        if rel.startswith(("_differential/", "verus/")) or not re.search(r"\.(vo|vos|vok)$", rel):
+            continue
+        if rel[: rel.rindex(".")] + ".v" not in known:
+            bad.append(f"compiled file without a project source: {rel}")
+    return bad
+
 
 
 def main():
@@ -39,7 +70,7 @@ def main():
     )
     if not listed:
         sys.exit("check-axioms: scanned no files")
-    bad = []
+    bad = build_artifacts(listed)
     for path in sources:
         rel = os.path.relpath(path, PROOFS)
         text = check_names.blank_comments(open(path, encoding="utf-8", errors="surrogateescape").read())
