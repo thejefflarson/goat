@@ -1,5 +1,5 @@
 //! The certificate checker: `check` follows `vtyping` rule for rule, and is verified against
-//! `spec.rs` where it says so. A derivation node is read against the term node it types, the
+//! `spec/` where it says so. A derivation node is read against the term node it types, the
 //! conclusion type of each premise is computed and compared with the shape the rule expects, and
 //! the rule's side conditions are decided. `typing` quantifies over every fresh atom for a binder
 //! where `vtyping` opens at the one atom the certificate names; a bound variable is resolved
@@ -10,8 +10,8 @@
 
 use crate::cert::{ArmDeriv, Cert, CertError, Deriv};
 use crate::env::*;
-use crate::model::*;
 use crate::syntax::*;
+use crate::trusted::*;
 #[cfg(verus_keep_ghost)]
 use crate::{bridge::*, spec, view::*};
 use std::collections::BTreeSet;

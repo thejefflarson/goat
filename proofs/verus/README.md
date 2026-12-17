@@ -25,7 +25,7 @@ and the real `Ty`.
 
     proofs/verus/install.sh   # once: Verus + its rustc, pinned in PINS
     proofs/verus/run.sh       # verify the crate (add --time for a breakdown)
-    proofs/verus/run.sh cert  # verify the certificate checker against cert/src/spec.rs (ADR 0045, docs/design/vtyping-audit.md)
+    proofs/verus/run.sh cert  # verify the certificate checker against cert/src/spec/ (ADR 0045, docs/design/vtyping-audit.md)
 
 ## CI
 

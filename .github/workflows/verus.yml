@@ -1,7 +1,7 @@
 name: Verus
 
 # Verifies the inline Verus proofs in unify/src/lib.rs and the Verus specification in
-# cert/src/spec.rs with the pinned release in proofs/verus/PINS (ADR 0044, 2026-12-01 amendment,
+# cert/src/spec/ with the pinned release in proofs/verus/PINS (ADR 0044, 2026-12-01 amendment,
 # D6 and D7; ADR 0045).
 #
 # Trigger: every PR and push to main, so the `verus` check always reports and

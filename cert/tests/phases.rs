@@ -3,22 +3,18 @@
 //! rule the Rocq example says is missing. The last tests mutate valid certificates one choice at
 //! a time and require each mutant to fail.
 
+#[path = "vtyping/mod.rs"]
+mod common;
+
+use common::{L0, L1, TA, XA, app, bx, field, no_host as cert, rejected, var};
 use goat_cert::env::Sort;
 use goat_cert::syntax::*;
 use goat_cert::{ArmDeriv, Cert, Deriv, check};
 use std::sync::Arc;
 
-const TA: Atom = 1;
-const XA: Atom = 2;
 const XB: Atom = 3;
 const XP: Atom = 4;
 const XQ: Atom = 5;
-const L0: Label = 0;
-const L1: Label = 1;
-
-fn bx<T>(t: T) -> Box<T> {
-    Box::new(t)
-}
 
 fn num(n: i64) -> Exp {
     Exp::Num(n)
@@ -26,14 +22,6 @@ fn num(n: i64) -> Exp {
 
 fn bin(a: Exp, o: Bop, b: Exp) -> Exp {
     Exp::Bin(bx(a), o, bx(b))
-}
-
-fn field(label: Label, value: Exp) -> Field {
-    Field {
-        label,
-        value,
-        method: false,
-    }
 }
 
 fn row(entries: &[(Label, Typ)]) -> Row {
@@ -47,19 +35,11 @@ fn record(entries: &[(Label, Typ)]) -> Typ {
     Typ::record(row(entries))
 }
 
-fn var() -> Deriv {
-    var_at(&[])
-}
-
 fn var_at(cs: &[(Atom, Typ)]) -> Deriv {
     Deriv::Var {
         cs: cs.to_vec(),
         cr: vec![],
     }
-}
-
-fn app(f: Deriv, a: Deriv) -> Deriv {
-    Deriv::App(bx(f), bx(a))
 }
 
 fn proj(d: Deriv) -> Deriv {
@@ -78,24 +58,8 @@ fn abs_d(x: Atom, t1: Typ, body: Deriv) -> Deriv {
     }
 }
 
-fn cert(exp: Exp, ty: Typ, deriv: Deriv) -> Cert {
-    Cert {
-        host: vec![],
-        exp,
-        ty,
-        deriv,
-    }
-}
-
 fn accepted(cert: &Cert) {
     assert_eq!(check(cert), Ok(()));
-}
-
-fn rejected(cert: &Cert, rule: &str) {
-    match check(cert) {
-        Ok(()) => panic!("a forged certificate verified"),
-        Err(e) => assert_eq!(e.rule, rule, "{e}"),
-    }
 }
 
 // ---- Phase 1: base types, operators, coercion ----

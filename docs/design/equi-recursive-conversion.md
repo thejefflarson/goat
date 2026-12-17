@@ -55,7 +55,7 @@ bounded `unroll_eq` alone: incomplete for mu against mu with different bodies.
 - PR 2: `GoatEqui.v` (definition, refl/sym/trans, congruence, `ap` closure, unfold equation,
   head inversions) and the `T_ConvR` rule with the re-proved metatheory. No new axioms; the
   `check-assumptions` count (45) must not grow.
-- PR 3: `cert/src/spec.rs`, the exec decision with a Verus proof, a Rocq bridge lemma, and
+- PR 3: `cert/src/spec/`, the exec decision with a Verus proof, a Rocq bridge lemma, and
   the exporter, to take the 69 to 0.
 
 ## Finding from PR 2: `typing_eq` with `T_Fold`/`T_Unfold` kept is unsafe

@@ -1,6 +1,6 @@
 # `vtyping` in Verus: the audit table
 
-`cert/src/spec.rs` transcribes `vtyping`, `vfield_typing` and `varms` of `proofs/GoatVTyping.v`
+`cert/src/spec/` transcribes `vtyping`, `vfield_typing` and `varms` of `proofs/GoatVTyping.v`
 (ADR 0045, decision 2) into a Verus specification. Verus verifies the crate with
 `proofs/verus/run.sh cert`; a normal `cargo build` does not compile the module (it sits behind
 `cfg(verus_keep_ghost)`).
@@ -22,7 +22,7 @@
   `Arms` of `cert/src/syntax.rs` constructor for constructor (the Coq lists `fields` and `arms` are
   cons-lists, as in `goat_ln.ott`). Atoms, labels and indices are `nat`, a `Num` is an `int`.
   `Denv` is a pair of total `IMap`s (Coq's `denv`). `SScheme` keeps `sk` and `rk` as the lists
-  `csort` and `crkind` that `sortfn_of` and `rkfn_of` read, as `Scheme` does in `env.rs`.
+  `csort` and `crkind` that `sortfn_of` and `rkfn_of` read, as `Scheme` does in `env/`.
 - **For the executable checker (S4).** Each exec type has a spec twin of the same shape:
   `Typ`/`STyp`, `Row`/`SRow`, `Exp`/`SExp`, `Group`/`SGdecl`, `Scheme`/`SScheme`, `Denv`/`Denv`,
   `Sort`/`Sort`, `Bop`/`Bop`, `cert::Deriv`/`Deriv`. The exec `Deriv` is term-shaped and omits the
@@ -94,7 +94,7 @@
 
 ## Sanity proofs
 
-`example_unit` and `example_identity_applied` in `spec.rs` prove that `valid` accepts a derivation of
+`example_unit` and `example_identity_applied` in `spec/vtyping.rs` prove that `valid` accepts a derivation of
 `()` and of `(program(x) do x done)(())`, and refuses a derivation that does not fit its term.
 
 ## Findings
@@ -112,12 +112,12 @@
 
 ## S4: the executable checker against this specification
 
-`cert/src/check.rs`, `env.rs`, `syntax.rs` and `cert.rs` keep the checker's types and its core inside
+`cert/src/check/`, `env/`, `syntax.rs` and `cert.rs` keep the checker's types and its core inside
 `verus!`, and `proofs/verus/run.sh cert` verifies them. The theorem is `check`'s postcondition: when
 `check(cert)` is `Ok`, `derivable(d_any, host_ctx(cert.host), cert.exp, cert.ty)`, that is, some
 `spec::Deriv` satisfies `valid` for the term and type in the context of the host names. `infer` states
 the same for each subterm: when it returns a type, `valid` has a derivation for `op(e, 0, scope)` in
-the context, where `op` (in `bridge.rs`) reads an index through the stack of atoms the enclosing
+the context, where `op` (in `bridge/opening.rs`) reads an index through the stack of atoms the enclosing
 binders opened at, which is what opening the body at those atoms yields (`lemma_open_op`). A binder's
 atom is fresh for the opened body because the term is closed over the host names and the scope
 (`lemma_fv_op`, `lemma_fresh_binder`).
@@ -161,8 +161,8 @@ in `cert/`; the only unverified bodies are these `external_body` items.
 
 | Item | What is assumed |
 | --- | --- |
-| `model::set_new`, `set_insert`, `set_contains`, `set_clone`, `set_items` | `BTreeSet<u32>` does what its documentation says, stated against vstd's `Set` view. (`set_add_minus`, which `V_Let`'s generalization uses, is built from them and proved.) |
-| `model::AtomMap` (`new`, `get`, `insert`, `remove`) and `model::replace` | `BTreeMap<u32, usize>` and `std::mem::replace` do what their documentation says, stated against a `Map<u32, usize>` view (`map`, left uninterpreted) and a plain value swap. `Ctx` keeps its name index in the map, and its type invariant ties the index and the cached free-variable sets to the entries, so lookups and generalization do not scan the context. |
+| `trusted::set_new`, `set_insert`, `set_contains`, `set_clone`, `set_items` | `BTreeSet<u32>` does what its documentation says, stated against vstd's `Set` view. (`set_add_minus`, which `V_Let`'s generalization uses, is built from them and proved.) |
+| `trusted::AtomMap` (`new`, `get`, `insert`, `remove`) and `trusted::replace` | `BTreeMap<u32, usize>` and `std::mem::replace` do what their documentation says, stated against a `Map<u32, usize>` view (`map`, left uninterpreted) and a plain value swap. `Ctx` keeps its name index in the map, and its type invariant ties the index and the cached free-variable sets to the entries, so lookups and generalization do not scan the context. |
 | `check::fail` | Builds a `CertError` and returns `Err`; the postcondition is `r is Err`. |
 | `ExCertError` | The error type is opaque to Verus; nothing is proved about its fields. |
 | `check::host_ty_ok` | Has no postcondition, and the theorem does not need one. `check`'s conclusion speaks of `host_ctx`, which reads the names and types as given; `host_ty_ok` only rejects a host entry whose type is not a curried arrow over boundary types, so it narrows what `check` accepts and no proof relies on it. |

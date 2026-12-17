@@ -3,10 +3,10 @@
 //! binder (`mu`) is an index too, and type and row variables are atoms.
 //!
 //! The types and the functions the verified checker calls sit inside `verus!`, and `view.rs`
-//! gives each type its twin in `spec.rs`. The rest is plain Rust that only the rules not yet
+//! gives each type its twin in `spec/`. The rest is plain Rust that only the rules not yet
 //! verified call.
 
-use crate::model::*;
+use crate::trusted::*;
 #[cfg(verus_keep_ghost)]
 use crate::{bridge::*, spec, view::*};
 use std::collections::BTreeSet;
