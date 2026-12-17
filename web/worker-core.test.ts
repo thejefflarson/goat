@@ -3,11 +3,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { compile, compileLive } from "./compile.ts";
 import { type FromWorker, Heartbeat, type ToWorker } from "./protocol.ts";
+import { compiler } from "./test-compiler.ts";
 import { createWorkerCore } from "./worker-core.ts";
 
-const compiler = await WebAssembly.compile(
-  readFileSync(new URL("../target/wasm32-unknown-unknown/release/goat_web.wasm", import.meta.url)),
-);
 
 async function moduleOf(source: string, build = compile) {
   const result = await build(compiler, source);
@@ -51,6 +49,7 @@ function worker() {
       type: "run",
       mode,
       module: await moduleOf(source, build),
+      compiler,
       canvas: surface.canvas,
       heartbeat: heartbeat.buffer,
     };
@@ -148,6 +147,7 @@ test("a module that cannot be instantiated is a failure, not a crash", async () 
     type: "run",
     mode: "interactive",
     module: new Uint8Array([1, 2, 3]),
+    compiler,
     canvas: surface.canvas,
     heartbeat: new Heartbeat().buffer,
   });

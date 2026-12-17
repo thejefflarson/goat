@@ -36,11 +36,14 @@ pub fn output(lines: &[String]) -> String {
 
 pub fn reloaded(outcome: &Reloaded) -> String {
     match outcome {
-        Reloaded::Refreshed => json!({"type": "reloaded", "outcome": "kept"}),
+        Reloaded::Refreshed => json!({
+            "type": "reloaded", "outcome": "kept", "says": outcome.says(),
+        }),
         Reloaded::Reset(ResetReason { kind, args }) => json!({
             "type": "reloaded",
             "outcome": "reset",
             "reason": {"kind": kind, "args": args},
+            "says": outcome.says(),
         }),
     }
     .to_string()
@@ -122,11 +125,13 @@ mod tests {
         assert_eq!(
             parsed(&reloaded(&reset)),
             json!({"type": "reloaded", "outcome": "reset",
-                   "reason": {"kind": "field_added", "args": ["z"]}})
+                   "reason": {"kind": "field_added", "args": ["z"]},
+                   "says": "Your sketch started over because you added `z` to what it remembers."})
         );
         assert_eq!(
             parsed(&reloaded(&Reloaded::Refreshed)),
-            json!({"type": "reloaded", "outcome": "kept"})
+            json!({"type": "reloaded", "outcome": "kept",
+                   "says": "Updated: the ball kept going with your new `update`."})
         );
     }
 }

@@ -4,11 +4,9 @@ import test from "node:test";
 import { check, compile, compileLive } from "./compile.ts";
 import { type InteractiveExports, type LoopEnv, startLoop } from "./loop.ts";
 import { createHost } from "./runtime.ts";
+import { compiler, policy } from "./test-compiler.ts";
 import { RecordingScene, type SceneCommand, sceneImports, subscriptions } from "./scene.ts";
 
-const compiler = await WebAssembly.compile(
-  readFileSync(new URL("../target/wasm32-unknown-unknown/release/goat_web.wasm", import.meta.url)),
-);
 
 const example = (name: string) => readFileSync(new URL(`../examples/canvas/${name}.goat`, import.meta.url), "utf8");
 
@@ -36,6 +34,7 @@ async function start(source: string) {
     },
     now: () => 0,
     onError: (message) => errors.push(message),
+    policy,
   };
   const loop = startLoop(exports, env);
   const frame = (time: number) => {

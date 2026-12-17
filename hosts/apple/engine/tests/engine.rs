@@ -210,7 +210,10 @@ fn a_reload_that_keeps_the_model_swaps_the_logic() {
     log.frame_ending_at(3.0);
 
     engine.run(&presses(10, ""));
-    log.control(json!({"type": "reloaded", "outcome": "kept"}));
+    log.control(json!({
+        "type": "reloaded", "outcome": "kept",
+        "says": "Updated: the ball kept going with your new `update`."
+    }));
     press(&engine, 1);
     log.frame_ending_at(13.0);
 }
@@ -228,6 +231,10 @@ fn a_reload_that_cannot_keep_the_model_starts_over_and_says_why() {
     assert_eq!(
         reloaded["reason"],
         json!({"kind": "type_changed", "args": ["color", "String", "Int"]})
+    );
+    assert_eq!(
+        reloaded["says"],
+        "Your sketch started over because `color` changed from a `String` to a `Int`."
     );
     log.clear();
     press(&engine, 1);
@@ -284,8 +291,7 @@ fn a_call_that_never_returns_is_stopped_within_its_budget() {
         "{took:?}"
     );
     let message = failed["message"].as_str().unwrap();
-    assert!(message.contains("looks stuck"), "{message}");
-    assert!(!message.contains("goat_update"), "{message}");
+    assert_eq!(message, goat::STUCK_MESSAGE);
 
     log.clear();
     engine.run(&presses(1, ""));
@@ -307,7 +313,7 @@ fn a_run_once_program_that_never_ends_is_stopped_within_its_budget() {
     engine.run("spin = program(n) do if n < 0 then n else spin(n + 1) done done\nspin(0)");
     let failed = log.state("failed");
     assert!(started.elapsed() < budgets.once + Duration::from_millis(100) + COMPILE_SLACK);
-    assert!(failed["message"].as_str().unwrap().contains("looks stuck"));
+    assert_eq!(failed["message"], goat::STUCK_MESSAGE);
 }
 
 /// Compiling the program and the module to Pulley happen inside the budget's

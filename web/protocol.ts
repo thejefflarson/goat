@@ -18,6 +18,7 @@ export type ToWorker =
       type: "run";
       mode: Mode;
       module: Uint8Array<ArrayBuffer>;
+      compiler: WebAssembly.Module;
       canvas: OffscreenCanvas;
       heartbeat: SharedArrayBuffer;
     }

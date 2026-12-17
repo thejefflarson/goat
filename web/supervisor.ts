@@ -5,7 +5,8 @@
 // deadline it calls `terminate()` and, for an interactive program, starts over
 // from `init`. The page never blocks, so it can always do this.
 
-import { FRAME_BUDGET_MS, type Reloaded, STUCK_MESSAGE } from "./loop.ts";
+import { FRAME_BUDGET_MS, type Reloaded } from "./loop.ts";
+import { createPolicy } from "./policy.ts";
 import {
   type Capabilities,
   type FromWorker,
@@ -41,6 +42,8 @@ export interface SupervisorEnv {
 export interface Job {
   mode: Mode;
   module: Uint8Array<ArrayBuffer>;
+  // The compiler, which holds the frame and stuck policy the worker follows.
+  compiler: WebAssembly.Module;
 }
 
 export interface RunSink {
@@ -161,7 +164,7 @@ export class Supervisor implements Runner {
     worker.onerror = (event) => this.#fail(session, `your program stopped: ${event.message ?? "the worker failed"}`);
     const canvas = this.#env.surface();
     worker.postMessage(
-      { type: "run", mode: job.mode, module: job.module, canvas, heartbeat: heartbeat.buffer },
+      { type: "run", mode: job.mode, module: job.module, compiler: job.compiler, canvas, heartbeat: heartbeat.buffer },
       [canvas],
     );
   }
@@ -227,7 +230,7 @@ export class Supervisor implements Runner {
     this.stop();
     const { job, sink } = session;
     if (job.mode === "once") return sink.onFailed(RUN_ONCE_STOPPED_MESSAGE);
-    sink.onFailed(STUCK_MESSAGE);
+    sink.onFailed(createPolicy(job.compiler).stuckMessage);
     if (session.ready && session.restarts < MAX_RESTARTS) this.#launch(job, sink, session.restarts + 1);
   }
 }
