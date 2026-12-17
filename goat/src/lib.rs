@@ -164,6 +164,22 @@ mod tests {
     }
 
     #[test]
+    fn a_forged_site_renders_without_panicking() {
+        let source = "print(\"héllo\")";
+        for site in [
+            (5, 2),
+            (0, usize::MAX),
+            (usize::MAX, 0),
+            (9_999, 9_999),
+            (9, 10),
+        ] {
+            let report = render_trap(source, "boom", Some(site));
+            assert!(report.starts_with("trap: "), "{site:?}");
+            assert!(report.len() < 4 * source.len() + 40, "{site:?}: {report}");
+        }
+    }
+
+    #[test]
     fn check_reports_the_type_and_the_errors() {
         let host = HostInterface::of(HostKind::Turtle);
         let (ty, _) = check("1 + 2", &host).expect("checks");
