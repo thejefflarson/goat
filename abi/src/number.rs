@@ -99,4 +99,15 @@ mod tests {
             assert_eq!(text(x).as_str(), want, "{x:e}");
         }
     }
+
+    /// `number-golden.txt` is the other half of this pin: `web/runtime.test.ts`
+    /// holds the browser's formatter to the same lines, `<f64 bits in hex> <text>`.
+    #[test]
+    fn the_golden_numbers_print_as_listed() {
+        for line in include_str!("../number-golden.txt").lines() {
+            let (bits, want) = line.split_once(' ').unwrap();
+            let x = f64::from_bits(u64::from_str_radix(bits, 16).unwrap());
+            assert_eq!(text(x).as_str(), want, "{bits}");
+        }
+    }
 }

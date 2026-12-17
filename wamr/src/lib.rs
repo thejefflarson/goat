@@ -18,7 +18,7 @@ mod ffi;
 pub mod imports;
 
 pub use goat::NoHost;
-pub use goat::runtime::{Finished, Run, Stopped};
+pub use goat_abi::{Finished, Run, Stopped};
 
 const STR_LEN: u64 = abi::layout::STR_LEN as u64;
 const STR_BYTES: u64 = abi::layout::STR_BYTES as u64;

@@ -4,21 +4,8 @@
 //! run a program with a foreign call on each backend and compare.
 
 use crate::frame;
+pub use goat_abi::HostValue;
 use goat_checker::hir::Boundary;
-
-/// A value crossing the host boundary. A string is copied: the host never
-/// keeps goat's pointer.
-#[derive(Debug, Clone, PartialEq)]
-pub enum HostValue {
-    Number(f64),
-    Int(i64),
-    Bool(bool),
-    Unit,
-    Str(String),
-    /// The host's own handle to a value of a foreign type: the `i32` it
-    /// returned, handed back unchanged.
-    Foreign(i32),
-}
 
 pub trait Host {
     /// The type of the function `name` in `module`, or `None` if the host
