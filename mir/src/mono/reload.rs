@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use super::{FnCx, Lambda, Mono, Subst, match_ty, payload_fields, positional_fields, variant_row};
 use crate::canon::{canonical, ground_fields};
 use crate::mir::*;
-use goat_checker::captures::for_each_node;
+use goat_checker::hir::walk::for_each_node;
 use goat_checker::hir::{self, ExprId, ExprKind, Span, Symbol};
 use goat_checker::lower::SELF_NAME;
 use goat_checker::ty::{Row, Ty, TypeVar};

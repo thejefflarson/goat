@@ -5,6 +5,8 @@
 //! codegen) never touch the source string or re-run name resolution. Spans are
 //! byte offsets into the source, kept only for diagnostics.
 
+pub mod walk;
+
 use crate::invariant::required;
 use crate::ty::Group;
 pub use goat_unify::span::{FileId, Span};

@@ -5,8 +5,8 @@
 //! `Renamer`. It also parses literals to values and flattens the parse tree's
 //! operator list into a precedence-correct expression tree.
 
-use crate::captures::for_each_node;
 use crate::error::GoatError;
+use crate::hir::walk::for_each_node;
 use crate::hir::{
     BinOp, Boundary, Builtin, ContractBinding, Decoder, Expr, ExprId, ExprKind, FileId,
     Interactive, MatchArm, Param, Pattern, PatternPayload, Span, Symbol,

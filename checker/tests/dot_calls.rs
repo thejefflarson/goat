@@ -1,9 +1,9 @@
 //! A call through a dot passes the record first: `r.f(a)` is `(r.f)(r, a)`
 //! (ADR 0031).
 
-use goat_checker::captures::for_each_node;
 use goat_checker::check_with_prelude;
 use goat_checker::hir::ExprKind;
+use goat_checker::hir::walk::for_each_node;
 use goat_checker::lower::{DotCall, RECEIVER_NAME, ReceiverKind, lower};
 use goat_testkit::{NO_PRELUDE, first_error, type_of};
 
