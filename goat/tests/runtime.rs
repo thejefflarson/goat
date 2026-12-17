@@ -169,10 +169,18 @@ fn an_interactive_program_draws_frames_for_the_events_it_handles() {
     subscriptions.sort();
     assert_eq!(subscriptions, ["KeyDown", "Tick"]);
 
-    assert!(program.send(&Event::KeyDown("ArrowRight".into())).unwrap());
-    assert!(program.send(&Event::Tick(16.0)).unwrap());
+    assert!(
+        program
+            .send(&Event::KeyDown("ArrowRight".into()).value())
+            .unwrap()
+    );
+    assert!(program.send(&Event::Tick(16.0).value()).unwrap());
     program.draw().unwrap();
-    assert!(program.send(&Event::KeyDown("ArrowUp".into())).unwrap());
+    assert!(
+        program
+            .send(&Event::KeyDown("ArrowUp".into()).value())
+            .unwrap()
+    );
     program.draw().unwrap();
 
     let (frames, live) = program.finish().expect("tears down");
@@ -191,7 +199,7 @@ fn an_interactive_program_draws_frames_for_the_events_it_handles() {
 #[test]
 fn circle_rect_and_text_reach_the_native_sink() {
     let mut program = interactive(include_str!("../../examples/shapes.goat"));
-    assert!(program.send(&Event::Tick(16.0)).unwrap());
+    assert!(program.send(&Event::Tick(16.0).value()).unwrap());
     program.draw().unwrap();
     let (frames, live) = program.finish().unwrap();
     assert_eq!(live, 0, "leaked");
@@ -209,7 +217,7 @@ fn circle_rect_and_text_reach_the_native_sink() {
 fn an_event_the_program_does_not_handle_is_ignored() {
     let mut program = interactive(EXAMPLE);
     let ignored = Event::PointerDown { x: 1.0, y: 2.0 };
-    assert!(!program.send(&ignored).unwrap());
+    assert!(!program.send(&ignored.value()).unwrap());
     program.draw().unwrap();
     let (frames, live) = program.finish().unwrap();
     assert_eq!((frames.frames, live), (1, 0));
@@ -227,10 +235,10 @@ draw = program(model) do [] done
 #[test]
 fn a_runaway_update_traps_as_stuck_and_stops_the_program() {
     let mut program = interactive(SPINNING);
-    let error = program.send(&Event::Tick(16.0)).unwrap_err();
+    let error = program.send(&Event::Tick(16.0).value()).unwrap_err();
     assert!(error.contains("looks stuck"), "{error}");
     assert!(program.draw().is_err());
-    assert!(program.send(&Event::Tick(16.0)).is_err());
+    assert!(program.send(&Event::Tick(16.0).value()).is_err());
     let frames = program.into_sink();
     assert_eq!(frames.frames, 0);
 }
@@ -283,7 +291,7 @@ done
 
 fn tick(program: &mut Interactive<Frames>, times: usize) {
     for _ in 0..times {
-        assert!(program.send(&Event::Tick(16.0)).unwrap());
+        assert!(program.send(&Event::Tick(16.0).value()).unwrap());
     }
 }
 
@@ -380,10 +388,10 @@ fn a_reload_can_change_which_events_the_program_handles() {
         Ok(Reloaded::Refreshed)
     );
     assert_eq!(program.subscriptions(), ["PointerDown"]);
-    assert!(!program.send(&Event::Tick(16.0)).unwrap());
+    assert!(!program.send(&Event::Tick(16.0).value()).unwrap());
     assert!(
         program
-            .send(&Event::PointerDown { x: 1.0, y: 2.0 })
+            .send(&Event::PointerDown { x: 1.0, y: 2.0 }.value())
             .unwrap()
     );
     assert_eq!(program.finish().unwrap().1, 0);
@@ -399,7 +407,7 @@ fn a_reload_that_renumbers_a_tag_inside_the_model_keeps_it() {
     let mut program = live(&ticks);
     tick(&mut program, 2);
     assert_eq!(program.reload(&reloadable(&keys)), Ok(Reloaded::Refreshed));
-    assert!(program.send(&Event::KeyDown("a".into())).unwrap());
+    assert!(program.send(&Event::KeyDown("a".into()).value()).unwrap());
     program.draw().unwrap();
     let (frames, live) = program.finish().unwrap();
     assert_eq!((frames.vertices, live), (5, 0));
@@ -408,7 +416,7 @@ fn a_reload_that_renumbers_a_tag_inside_the_model_keeps_it() {
 #[test]
 fn a_reload_rescues_a_program_the_runaway_update_stopped() {
     let mut program = live(SPINNING);
-    assert!(program.send(&Event::Tick(16.0)).is_err());
+    assert!(program.send(&Event::Tick(16.0).value()).is_err());
 
     let fixed = counter(5, 1, "");
     assert_eq!(
@@ -538,7 +546,9 @@ fn height_after(host: &HostInterface, keys: &[&str]) -> f64 {
         .expect("compiles");
     let mut program = Interactive::new(&wasm, Frames::default()).expect("starts");
     for key in keys {
-        program.send(&Event::KeyDown(key.to_string())).unwrap();
+        program
+            .send(&Event::KeyDown(key.to_string()).value())
+            .unwrap();
     }
     program.draw().unwrap();
     program.into_sink().lines[0].1.0

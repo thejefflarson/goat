@@ -17,9 +17,8 @@
 //! engine can run the same module. `--wasm` times modules already built, such
 //! as hand-edited ones.
 
-use goat::runtime::{Guest, HostEvent, Interactive};
-use goat::{Host, SceneSink};
-use goat_native::interactive::{Arg, HostEvent as NativeEvent};
+use goat::runtime::Interactive;
+use goat::{EventValue, Payload, SceneSink};
 use goat_native::{Interactive as NativeInteractive, Library};
 use std::time::{Duration, Instant};
 use std::{env, fs};
@@ -29,30 +28,8 @@ const FLAT: &str = include_str!("../../examples/bench/particles_flat.goat");
 const WARMUP: usize = 30;
 const FRAMES: usize = 300;
 
-struct Frame(f64);
-
-impl HostEvent for Frame {
-    fn tag(&self) -> &'static str {
-        "Frame"
-    }
-
-    fn construct<H: Host + 'static>(
-        &self,
-        guest: &mut Guest<H>,
-        constructor: &str,
-    ) -> Result<i32, String> {
-        guest.call(constructor, self.0)
-    }
-}
-
-impl NativeEvent for Frame {
-    fn tag(&self) -> &'static str {
-        "Frame"
-    }
-
-    fn construct<H: Host>(&self, guest: &mut goat_native::Guest<H>) -> Result<usize, String> {
-        guest.event("Frame", &[Arg::Float(self.0)])
-    }
+fn frame_event() -> EventValue {
+    EventValue::new("Frame", Payload::Float(16.0))
 }
 
 #[derive(Default)]
@@ -248,11 +225,11 @@ fn measure(name: &str, wasm: &[u8]) -> Result<(), String> {
 }
 
 fn measure_wasm(wasm: &[u8]) -> Result<Timing, String> {
-    let mut program: Interactive<Counting, Frame> = Interactive::new(wasm, Counting::default())?;
+    let mut program: Interactive<Counting> = Interactive::new(wasm, Counting::default())?;
     let (mut updates, mut draws) = (Vec::new(), Vec::new());
     for frame in 0..WARMUP + FRAMES {
         let started = Instant::now();
-        program.send(&Frame(16.0))?;
+        program.send(&frame_event())?;
         let update = started.elapsed();
         let started = Instant::now();
         program.draw()?;
@@ -279,14 +256,14 @@ struct NativeTiming {
 }
 
 fn measure_native(library: Library) -> Result<NativeTiming, String> {
-    let mut program: NativeInteractive<Counting, Frame> =
+    let mut program: NativeInteractive<Counting> =
         NativeInteractive::new(library, Counting::default())?;
     let (mut updates, mut draws) = (Vec::new(), Vec::new());
     let (mut update_allocs, mut draw_allocs) = (0, 0);
     for frame in 0..WARMUP + FRAMES {
         let before = program.allocations();
         let started = Instant::now();
-        program.send(&Frame(16.0))?;
+        program.send(&frame_event())?;
         let update = started.elapsed();
         let mid = program.allocations();
         let started = Instant::now();

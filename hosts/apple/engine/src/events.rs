@@ -2,9 +2,8 @@
 //! their events differently but build them the same way, so one event type
 //! carries the vocabulary's tag.
 
-use goat::Host;
 use goat::host::detect::DetectedHost;
-use goat::runtime::{Guest, HostEvent};
+use goat::{EventValue, Payload};
 
 /// The names of the events the host can send, in one vocabulary.
 #[derive(Clone, Copy)]
@@ -43,22 +42,22 @@ impl Tags {
         }
     }
 
-    pub fn tick(self, milliseconds: f64) -> EngineEvent {
-        EngineEvent::new(self.tick, Payload::Elapsed(milliseconds))
+    pub fn tick(self, milliseconds: f64) -> EventValue {
+        EventValue::new(self.tick, Payload::Float(milliseconds))
     }
 
-    pub fn key(self, key: &str, down: bool) -> EngineEvent {
+    pub fn key(self, key: &str, down: bool) -> EventValue {
         let tag = if down { self.key_down } else { self.key_up };
-        EngineEvent::new(tag, Payload::Key(key.to_string()))
+        EventValue::new(tag, Payload::Text(key.to_string()))
     }
 
-    pub fn pointer(self, kind: Pointer, x: f64, y: f64) -> EngineEvent {
+    pub fn pointer(self, kind: Pointer, x: f64, y: f64) -> EventValue {
         let tag = match kind {
             Pointer::Move => self.pointer_move,
             Pointer::Down => self.pointer_down,
             Pointer::Up => self.pointer_up,
         };
-        EngineEvent::new(tag, Payload::At(x, y))
+        EventValue::new(tag, Payload::Point(x, y))
     }
 }
 
@@ -67,42 +66,4 @@ pub enum Pointer {
     Move,
     Down,
     Up,
-}
-
-enum Payload {
-    Elapsed(f64),
-    Key(String),
-    At(f64, f64),
-}
-
-pub struct EngineEvent {
-    tag: &'static str,
-    payload: Payload,
-}
-
-impl EngineEvent {
-    fn new(tag: &'static str, payload: Payload) -> EngineEvent {
-        EngineEvent { tag, payload }
-    }
-}
-
-impl HostEvent for EngineEvent {
-    fn tag(&self) -> &'static str {
-        self.tag
-    }
-
-    fn construct<H: Host + 'static>(
-        &self,
-        guest: &mut Guest<H>,
-        constructor: &str,
-    ) -> Result<i32, String> {
-        match &self.payload {
-            Payload::Elapsed(ms) => guest.call(constructor, *ms),
-            Payload::Key(key) => {
-                let key = guest.string(key)?;
-                guest.call(constructor, key)
-            }
-            Payload::At(x, y) => guest.call(constructor, (*x, *y)),
-        }
-    }
 }

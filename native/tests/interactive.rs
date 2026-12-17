@@ -66,7 +66,7 @@ fn on_native(source: &str, events: &[Event]) -> (Vec<SceneCommand>, u32) {
     let mut program: Interactive<SceneHost> =
         Interactive::new(library(source), SceneHost::default()).expect("starts");
     for event in events {
-        if program.send(event).expect("event runs") {
+        if program.send(&event.value()).expect("event runs") {
             program.draw().expect("draw runs");
         }
     }
@@ -84,7 +84,7 @@ fn on_wasm(source: &str, events: &[Event]) -> (Vec<SceneCommand>, u32) {
     .expect("compiles");
     let mut program: Wasm<SceneHost> = Wasm::new(&wasm, SceneHost::default()).expect("starts");
     for event in events {
-        if program.send(event).expect("event runs") {
+        if program.send(&event.value()).expect("event runs") {
             program.draw().expect("draw runs");
         }
     }
@@ -154,7 +154,7 @@ fn only_the_events_update_handles_are_subscribed() {
     let mut program = program;
     assert!(
         !program
-            .send(&Event::PointerDown { x: 0.0, y: 0.0 })
+            .send(&Event::PointerDown { x: 0.0, y: 0.0 }.value())
             .unwrap()
     );
     program.finish().unwrap();
@@ -173,10 +173,10 @@ done
 fn reloaded(first: &str, second: &str) -> (Reloaded, SceneHost, u32) {
     let mut program: Interactive<SceneHost> =
         Interactive::new(library(first), SceneHost::default()).unwrap();
-    program.send(&Event::Tick(16.0)).unwrap();
+    program.send(&Event::Tick(16.0).value()).unwrap();
     program.draw().unwrap();
     let outcome = program.reload(library(second)).expect("reload runs");
-    program.send(&Event::Tick(16.0)).unwrap();
+    program.send(&Event::Tick(16.0).value()).unwrap();
     program.draw().unwrap();
     let (sink, live) = program.finish().unwrap();
     (outcome, sink, live)
@@ -201,13 +201,13 @@ fn a_reload_keeps_the_model_and_rebinds_its_methods() {
         .unwrap()
     };
     let mut program: Wasm<SceneHost> = Wasm::new(&wasm(METHODS), SceneHost::default()).unwrap();
-    program.send(&Event::Tick(16.0)).unwrap();
+    program.send(&Event::Tick(16.0).value()).unwrap();
     program.draw().unwrap();
     assert_eq!(
         program.reload(&wasm(&changed)).unwrap(),
         Reloaded::Refreshed
     );
-    program.send(&Event::Tick(16.0)).unwrap();
+    program.send(&Event::Tick(16.0).value()).unwrap();
     program.draw().unwrap();
     assert_eq!(program.finish().unwrap().0.commands, sink.commands);
 }
@@ -285,7 +285,11 @@ fn an_optimized_build_runs_and_counts_allocations() {
     let mut program: Interactive<SceneHost> =
         Interactive::new(optimized, SceneHost::default()).expect("starts");
     let setup = program.allocations();
-    assert!(program.send(&Event::Tick(16.0)).expect("event runs"));
+    assert!(
+        program
+            .send(&Event::Tick(16.0).value())
+            .expect("event runs")
+    );
     program.draw().expect("draw runs");
     assert!(program.allocations() > setup);
     assert_eq!(program.finish().expect("tears down").1, 0);
