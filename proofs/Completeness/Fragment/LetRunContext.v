@@ -29,6 +29,7 @@ Require Import Goat.Completeness.Conversion.Schemes.
 Require Import Goat.Completeness.Conversion.ImageClass.
 Require Import Goat.Completeness.Conversion.ContextRecords.
 Require Import Goat.Completeness.Fragment.NoPresenceUnifier.
+Require Import Goat.Soundness.ContextSubst.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 

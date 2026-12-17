@@ -245,6 +245,22 @@ Proof.
   - (* T_Conv *) eapply teqD_sat; [ exact H0 | right; reflexivity | apply IHtyping; exact He ].
 Qed.
 
+Lemma true_inv : forall D G T, typing D G e_true T -> teqD D typ_Bool T.
+Proof.
+  intros D G T H. remember e_true as e0 eqn:He.
+  induction H; try discriminate He.
+  - apply teqD_refl.
+  - eapply teqD_trans; [ apply IHtyping; exact He | assumption ].
+Qed.
+
+Lemma str_inv : forall D G q T, typing D G (e_str q) T -> teqD D typ_String T.
+Proof.
+  intros D G q T H. remember (e_str q) as e0 eqn:He.
+  induction H; try discriminate He.
+  - eapply teqD_trans; [ apply IHtyping; exact He | assumption ].
+  - apply teqD_refl.
+Qed.
+
 Lemma bin_inv : forall D G e1 o e2 T,
   typing D G (e_bin e1 o e2) T ->
   exists A B R, typing D G e1 A /\ typing D G e2 B /\ bin_sig D o A B R /\ teqD D R T.

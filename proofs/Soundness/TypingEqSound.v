@@ -17,6 +17,7 @@ Require Import Goat.Calculus.IsoRecursive.
 Require Import Goat.Calculus.TagGroups.
 Require Import Goat.Calculus.RecordArithmetic.
 Require Import Goat.Soundness.Meta.
+Require Import Goat.Soundness.SubstClosure.
 Require Import Goat.Calculus.SpreadRestrict.
 Require Import Goat.Calculus.Conversion.
 Require Import Goat.Calculus.Subst.
@@ -238,30 +239,7 @@ Lemma typing_weaken_q : forall D S E F G e T,
   typing_eq D (E ++ G) e T ->
   uniq (E ++ F ++ G) ->
   typing_eq D (E ++ F ++ G) e T.
-Proof.
-  intros D S E F G e T HS Hty Hu.
-  assert (Heq : ap_typ idt idr T = T) by (apply ap_typ_pointwise_id; reflexivity).
-  rewrite <- Heq.
-  apply (proj1 typing_tsubst_gen_mut_q D (E ++ G) e T Hty idt idr (E ++ F ++ G) D {} S S).
-  - exact Hu.
-  - exact HS.
-  - exact HS.
-  - apply kres_id.
-  - apply rkres_id.
-  - apply ctx_subst_weaken. intros x s Hb. apply binds_weaken; exact Hb.
-  - split; [ intros a Ha; reflexivity | split; [ intros r Hr; reflexivity | apply lc_sub_id ] ].
-  - unfold tr_compat. repeat split; intros a Ha.
-    + unfold idt; simpl.
-      assert (a `in` ftv_ctx (E ++ F ++ G)).
-      { rewrite !ftv_ctx_app. rewrite ftv_ctx_app in Ha. fsetdec. }
-      fsetdec.
-    + unfold idt; simpl. fsetdec.
-    + unfold idr; simpl. fsetdec.
-    + unfold idr; simpl.
-      assert (a `in` frv_ctx (E ++ F ++ G)).
-      { rewrite !frv_ctx_app. rewrite frv_ctx_app in Ha. fsetdec. }
-      fsetdec.
-Qed.
+Proof. exact (weaken_of_tsubst typing_eq (proj1 typing_tsubst_gen_mut_q)). Qed.
 
 Lemma typing_denv_agree_q : forall D0 D Sd0 Sd ST SR G e T,
   typing_eq D0 G e T -> supp_ok D0 Sd0 -> supp_ok D Sd ->
@@ -270,86 +248,14 @@ Lemma typing_denv_agree_q : forall D0 D Sd0 Sd ST SR G e T,
   (forall a, a `in` ST -> D a = D0 a) ->
   (forall r, r `in` SR -> drk D r = drk D0 r) ->
   typing_eq D G e T.
-Proof.
-  intros D0 D Sd0 Sd ST SR G e T Hty HS0 HS HG HT HGr HTr Hag Hagr.
-  set (A := AtomSetImpl.diff Sd0 ST).
-  set (AR := AtomSetImpl.diff Sd0 SR).
-  set (st := fun a : typvar => if AtomSetImpl.mem a A then typ_Float else typ_Var a).
-  set (sr := fun r : rowvar => if AtomSetImpl.mem r AR then row_Empty else row_Var r).
-  assert (Hst : forall a, a `in` ST -> st a = typ_Var a).
-  { intros a Ha. unfold st. destruct (AtomSetImpl.mem a A) eqn:Em; [ | reflexivity ].
-    apply AtomSetFacts.mem_iff in Em. unfold A in Em. apply AtomSetFacts.diff_iff in Em. tauto. }
-  assert (Hsr : forall r, r `in` SR -> sr r = row_Var r).
-  { intros r Hr. unfold sr. destruct (AtomSetImpl.mem r AR) eqn:Em; [ | reflexivity ].
-    apply AtomSetFacts.mem_iff in Em. unfold AR in Em. apply AtomSetFacts.diff_iff in Em. tauto. }
-  assert (Heq : ap_typ st sr T = T).
-  { apply ap_typ_fix.
-    - intros a Ha. apply Hst. apply HT. exact Ha.
-    - intros r Hr. apply Hsr. apply HTr. exact Hr. }
-  assert (Hlcst : lc_sub st sr).
-  { split.
-    - intros a. unfold st. destruct (AtomSetImpl.mem a A); exact I.
-    - intros r. unfold sr. destruct (AtomSetImpl.mem r AR); exact I. }
-  rewrite <- Heq.
-  apply (proj1 typing_tsubst_gen_mut_q D0 G e T Hty st sr G D (A `union` AR) Sd0 Sd).
-  - eapply typing_uniq_q; exact Hty.
-  - exact HS0.
-  - exact HS.
-  - intros a. unfold st. destruct (AtomSetImpl.mem a A) eqn:Em.
-    + simpl. exact I.
-    + apply AtomSetFacts.not_mem_iff in Em. simpl.
-      destruct (AtomSetImpl.mem a ST) eqn:Em2.
-      * apply AtomSetFacts.mem_iff in Em2. rewrite (Hag a Em2). apply finer_refl.
-      * assert (Hnot : a `notin` Sd0).
-        { intro Hc. apply Em. unfold A. apply AtomSetFacts.diff_iff. split; [ exact Hc | ].
-          apply AtomSetFacts.not_mem_iff in Em2. exact Em2. }
-        rewrite (proj1 (HS0 a Hnot)). apply finer_any.
-  - intros r. unfold sr. destruct (AtomSetImpl.mem r AR) eqn:Em.
-    + split; [ simpl; exact I | intros l _; reflexivity ].
-    + apply AtomSetFacts.not_mem_iff in Em.
-      destruct (AtomSetImpl.mem r SR) eqn:Em2.
-      * apply AtomSetFacts.mem_iff in Em2. rewrite <- (Hagr r Em2). apply rkok_self.
-      * assert (Hnot : r `notin` Sd0).
-        { intro Hc. apply Em. unfold AR. apply AtomSetFacts.diff_iff. split; [ exact Hc | ].
-          apply AtomSetFacts.not_mem_iff in Em2. exact Em2. }
-        rewrite (proj2 (HS0 r Hnot)). apply rkok_any.
-  - apply ctx_subst_fix; [ | | exact Hlcst ].
-    + intros a Ha. apply Hst. apply HG. exact Ha.
-    + intros r Hr. apply Hsr. apply HGr. exact Hr.
-  - split; [ | split ].
-    + intros a Ha. unfold st. destruct (AtomSetImpl.mem a A) eqn:Em; [ | reflexivity ].
-      apply AtomSetFacts.mem_iff in Em. exfalso. apply Ha. fsetdec.
-    + intros r Hr. unfold sr. destruct (AtomSetImpl.mem r AR) eqn:Em; [ | reflexivity ].
-      apply AtomSetFacts.mem_iff in Em. exfalso. apply Hr. fsetdec.
-    + exact Hlcst.
-  - unfold tr_compat. repeat split; intros a Ha.
-    + rewrite (Hst a (HG a Ha)). simpl. fsetdec.
-    + rewrite (Hst a (HG a Ha)). simpl. fsetdec.
-    + rewrite (Hsr a (HGr a Ha)). simpl. fsetdec.
-    + rewrite (Hsr a (HGr a Ha)). simpl. fsetdec.
-Qed.
+Proof. exact (denv_agree_of_tsubst typing_eq typing_uniq_q (proj1 typing_tsubst_gen_mut_q)). Qed.
 
 Lemma typing_tsubst_fix_q : forall G e T st sr A,
   typing_eq d_any G e T -> tr_supp st sr A ->
   (forall a, a `in` ftv_ctx G -> st a = typ_Var a) ->
   (forall r, r `in` frv_ctx G -> sr r = row_Var r) ->
   typing_eq d_any G e (ap_typ st sr T).
-Proof.
-  intros G e T st sr A Hty Hsupp Hfa Hfr.
-  apply (proj1 typing_tsubst_gen_mut_q d_any G e T Hty st sr G d_any A {} {}).
-  - eapply typing_uniq_q; exact Hty.
-  - intros a _. split; reflexivity.
-  - intros a _. split; reflexivity.
-  - intros a. apply sat_any.
-  - intros r. apply rkok_any.
-  - apply ctx_subst_fix; [ assumption | assumption | exact (proj2 (proj2 Hsupp)) ].
-  - exact Hsupp.
-  - unfold tr_compat. repeat split.
-    + intros a Ha. rewrite (Hfa a Ha). simpl. fsetdec.
-    + intros a Ha. rewrite (Hfa a Ha). simpl. fsetdec.
-    + intros r Hr. rewrite (Hfr r Hr). simpl. fsetdec.
-    + intros r Hr. rewrite (Hfr r Hr). simpl. fsetdec.
-Qed.
+Proof. exact (tsubst_fix_of_tsubst typing_eq typing_uniq_q (proj1 typing_tsubst_gen_mut_q)). Qed.
 
 Lemma typing_inst_gen_q : forall D0 D Sd0 Sd G P v T1 k rk W,
   ftv_ctx G [<=] ftv_ctx P -> frv_ctx G [<=] frv_ctx P ->
@@ -360,111 +266,7 @@ Lemma typing_inst_gen_q : forall D0 D Sd0 Sd G P v T1 k rk W,
   (forall a, a `in` ftv_ctx G `union` ftv_sch (gen P T1 k rk) -> D a = D0 a) ->
   (forall r, r `in` frv_ctx G `union` frv_sch (gen P T1 k rk) -> drk D r = drk D0 r) ->
   typing_eq D G v W.
-Proof.
-  intros D0 D Sd0 Sd G P v T1 k rk W HGP HGPr Hv [st [sr [Hst [Hsr [HW [Hsat [Hrks Hlcs]]]]]]] HS0 HS Hag Hagr.
-  cbn [gen s_tq s_rq s_body s_sk s_rk] in Hst, Hsr, HW, Hsat, Hrks.
-  set (V := AtomSetImpl.diff (ftv_typ T1) (ftv_ctx P)) in *.
-  set (Vr := AtomSetImpl.diff (frv_typ T1) (frv_ctx P)) in *.
-  set (A := AtomSetImpl.diff Sd0 (ftv_ctx G `union` ftv_sch (gen P T1 k rk))).
-  set (AR := AtomSetImpl.diff Sd0 (frv_ctx G `union` frv_sch (gen P T1 k rk))).
-  set (st' := fun a : typvar =>
-        if AtomSetImpl.mem a V then st a
-        else if AtomSetImpl.mem a A then typ_Float else typ_Var a).
-  set (sr' := fun r : rowvar =>
-        if AtomSetImpl.mem r Vr then sr r
-        else if AtomSetImpl.mem r AR then row_Empty else row_Var r).
-  assert (Hst'G : forall a, a `in` ftv_ctx G -> st' a = typ_Var a).
-  { intros a Ha. unfold st'.
-    destruct (AtomSetImpl.mem a V) eqn:E1.
-    - apply AtomSetFacts.mem_iff in E1. unfold V in E1. apply AtomSetFacts.diff_iff in E1.
-      exfalso. apply (proj2 E1). apply HGP. exact Ha.
-    - destruct (AtomSetImpl.mem a A) eqn:E2; [ | reflexivity ].
-      apply AtomSetFacts.mem_iff in E2. unfold A in E2. apply AtomSetFacts.diff_iff in E2.
-      exfalso. apply (proj2 E2). apply AtomSetFacts.union_iff. left. exact Ha. }
-  assert (Hsr'G : forall r, r `in` frv_ctx G -> sr' r = row_Var r).
-  { intros r Hr. unfold sr'.
-    destruct (AtomSetImpl.mem r Vr) eqn:E1.
-    - apply AtomSetFacts.mem_iff in E1. unfold Vr in E1. apply AtomSetFacts.diff_iff in E1.
-      exfalso. apply (proj2 E1). apply HGPr. exact Hr.
-    - destruct (AtomSetImpl.mem r AR) eqn:E2; [ | reflexivity ].
-      apply AtomSetFacts.mem_iff in E2. unfold AR in E2. apply AtomSetFacts.diff_iff in E2.
-      exfalso. apply (proj2 E2). apply AtomSetFacts.union_iff. left. exact Hr. }
-  assert (Hlc' : lc_sub st' sr').
-  { split.
-    - intros a. unfold st'.
-      destruct (AtomSetImpl.mem a V); [ exact (proj1 Hlcs a) | ].
-      destruct (AtomSetImpl.mem a A); exact I.
-    - intros r. unfold sr'.
-      destruct (AtomSetImpl.mem r Vr); [ exact (proj2 Hlcs r) | ].
-      destruct (AtomSetImpl.mem r AR); exact I. }
-  assert (HW' : W = ap_typ st' sr' T1).
-  { rewrite HW. apply ap_typ_ext.
-    - intros a Ha. unfold st'. destruct (AtomSetImpl.mem a V) eqn:E1; [ reflexivity | ].
-      apply AtomSetFacts.not_mem_iff in E1.
-      assert (HaS : a `in` ftv_ctx G `union` ftv_sch (gen P T1 k rk)).
-      { apply AtomSetFacts.union_iff. right. unfold ftv_sch, gen; simpl.
-        apply AtomSetFacts.diff_iff. split; [ exact Ha | exact E1 ]. }
-      rewrite (Hst a ltac:(intro Hc; apply E1; exact Hc)).
-      destruct (AtomSetImpl.mem a A) eqn:E2; [ | reflexivity ].
-      apply AtomSetFacts.mem_iff in E2. unfold A in E2. apply AtomSetFacts.diff_iff in E2.
-      exfalso. exact (proj2 E2 HaS).
-    - intros r Hr. unfold sr'. destruct (AtomSetImpl.mem r Vr) eqn:E1; [ reflexivity | ].
-      apply AtomSetFacts.not_mem_iff in E1.
-      assert (HrS : r `in` frv_ctx G `union` frv_sch (gen P T1 k rk)).
-      { apply AtomSetFacts.union_iff. right. unfold frv_sch, gen; simpl.
-        apply AtomSetFacts.diff_iff. split; [ exact Hr | exact E1 ]. }
-      rewrite (Hsr r ltac:(intro Hc; apply E1; exact Hc)).
-      destruct (AtomSetImpl.mem r AR) eqn:E2; [ | reflexivity ].
-      apply AtomSetFacts.mem_iff in E2. unfold AR in E2. apply AtomSetFacts.diff_iff in E2.
-      exfalso. exact (proj2 E2 HrS). }
-  rewrite HW'.
-  apply (proj1 typing_tsubst_gen_mut_q _ G v T1 Hv st' sr' G D (V `union` A `union` Vr `union` AR)
-           (Sd0 `union` V `union` Vr) Sd).
-  - eapply typing_uniq_q; exact Hv.
-  - exact (supp_ok_ext2 _ _ _ _ _ _ HS0).
-  - exact HS.
-  - intros a. rewrite extr_dsort. unfold st'. destruct (AtomSetImpl.mem a V) eqn:E1.
-    + apply AtomSetFacts.mem_iff in E1. rewrite (ext_in D0 V k a E1). apply Hsat. exact E1.
-    + apply AtomSetFacts.not_mem_iff in E1. rewrite (ext_out D0 V k a E1).
-      destruct (AtomSetImpl.mem a A) eqn:E2.
-      * simpl. exact I.
-      * apply AtomSetFacts.not_mem_iff in E2. simpl.
-        destruct (AtomSetProperties.In_dec a (ftv_ctx G `union` ftv_sch (gen P T1 k rk))) as [H|H].
-        -- rewrite (Hag a H). apply finer_refl.
-        -- assert (Hnot : a `notin` Sd0).
-           { intro Hc. apply E2. unfold A. apply AtomSetFacts.diff_iff. split; assumption. }
-           rewrite (proj1 (HS0 a Hnot)). apply finer_any.
-  - intros r. unfold sr'. destruct (AtomSetImpl.mem r Vr) eqn:E1.
-    + apply AtomSetFacts.mem_iff in E1. rewrite (extr_in _ _ _ r E1). apply Hrks. exact E1.
-    + apply AtomSetFacts.not_mem_iff in E1. rewrite (extr_out _ _ _ r E1). rewrite ext_drk.
-      destruct (AtomSetImpl.mem r AR) eqn:E2.
-      * split; [ simpl; exact I | intros l _; reflexivity ].
-      * apply AtomSetFacts.not_mem_iff in E2.
-        destruct (AtomSetProperties.In_dec r (frv_ctx G `union` frv_sch (gen P T1 k rk))) as [H|H].
-        -- rewrite <- (Hagr r H). apply rkok_self.
-        -- assert (Hnot : r `notin` Sd0).
-           { intro Hc. apply E2. unfold AR. apply AtomSetFacts.diff_iff. split; assumption. }
-           rewrite (proj2 (HS0 r Hnot)). apply rkok_any.
-  - apply ctx_subst_fix; [ | | exact Hlc' ].
-    + intros a Ha. apply Hst'G. exact Ha.
-    + intros r Hr. apply Hsr'G. exact Hr.
-  - split; [ | split; [ | exact Hlc' ] ].
-    + intros a Ha. unfold st'.
-      destruct (AtomSetImpl.mem a V) eqn:E1.
-      * apply AtomSetFacts.mem_iff in E1. exfalso. apply Ha. fsetdec.
-      * destruct (AtomSetImpl.mem a A) eqn:E2; [ | reflexivity ].
-        apply AtomSetFacts.mem_iff in E2. exfalso. apply Ha. fsetdec.
-    + intros r Hr. unfold sr'.
-      destruct (AtomSetImpl.mem r Vr) eqn:E1.
-      * apply AtomSetFacts.mem_iff in E1. exfalso. apply Hr. fsetdec.
-      * destruct (AtomSetImpl.mem r AR) eqn:E2; [ | reflexivity ].
-        apply AtomSetFacts.mem_iff in E2. exfalso. apply Hr. fsetdec.
-  - unfold tr_compat. repeat split; intros a Ha.
-    + rewrite (Hst'G a Ha). simpl. fsetdec.
-    + rewrite (Hst'G a Ha). simpl. fsetdec.
-    + rewrite (Hsr'G a Ha). simpl. fsetdec.
-    + rewrite (Hsr'G a Ha). simpl. fsetdec.
-Qed.
+Proof. exact (inst_gen_of_tsubst typing_eq typing_uniq_q (proj1 typing_tsubst_gen_mut_q)). Qed.
 
 Lemma typing_subst_gen_mut_q : forall x s u G1 (Agree : denv -> Prop),
   is_gen_value u = true -> lc u ->
@@ -658,28 +460,7 @@ Lemma typing_subst_q : forall D Sd G x U e T u,
   is_gen_value u = true ->
   typing_eq D G u U ->
   typing_eq D G (subst_exp u x e) T.
-Proof.
-  intros D Sd G x U e T u HS Hty Hgu Hu.
-  set (S0 := ftv_ctx G `union` ftv_sch (sch_mono U)).
-  set (SR := frv_ctx G `union` frv_sch (sch_mono U)).
-  refine (proj1 (typing_subst_gen_mut_q x (sch_mono U) u G
-                   (fun D' => (forall a, a `in` S0 -> D' a = D a) /\ (forall r, r `in` SR -> drk D' r = drk D r))
-                   Hgu (typing_regular_q _ _ _ _ Hu) _ _ _) D _ e T Hty Sd HS _ nil eq_refl).
-  - intros D' V k Hv [Hag Hagr]. split.
-    + intros a Ha. rewrite ext_out; [ apply Hag; exact Ha | intro Hav; exact (Hv a Hav Ha) ].
-    + intros r Hr. rewrite ext_drk. apply Hagr. exact Hr.
-  - intros D' V rk Hv [Hag Hagr]. split.
-    + intros a Ha. rewrite extr_dsort. apply Hag. exact Ha.
-    + intros r Hr. rewrite extr_out; [ apply Hagr; exact Hr | intro Hrv; exact (Hv r Hrv Hr) ].
-  - intros D' Sd' T' HS' [Hag Hagr] Hi. apply inst_mono_eq in Hi. subst T'.
-    eapply typing_denv_agree_q with (D0 := D) (Sd0 := Sd) (ST := S0) (SR := SR);
-      [ exact Hu | exact HS | exact HS' | | | | | exact Hag | exact Hagr ].
-    + unfold S0. fsetdec.
-    + unfold S0. rewrite ftv_sch_mono. fsetdec.
-    + unfold SR. fsetdec.
-    + unfold SR. rewrite frv_sch_mono. fsetdec.
-  - split; intros; reflexivity.
-Qed.
+Proof. exact (subst_of_subst_gen typing_eq field_typing_eq typing_uniq_q typing_regular_q (proj1 typing_tsubst_gen_mut_q) typing_subst_gen_mut_q). Qed.
 
 Lemma field_typing_eq_subst : forall D Sd G x U fs R u,
   supp_ok D Sd ->
@@ -687,28 +468,7 @@ Lemma field_typing_eq_subst : forall D Sd G x U fs R u,
   is_gen_value u = true ->
   typing_eq D G u U ->
   field_typing_eq D G (subst_fields u x fs) R.
-Proof.
-  intros D Sd G x U fs R u HS Hty Hgu Hu.
-  set (S0 := ftv_ctx G `union` ftv_sch (sch_mono U)).
-  set (SR := frv_ctx G `union` frv_sch (sch_mono U)).
-  refine (proj2 (typing_subst_gen_mut_q x (sch_mono U) u G
-                   (fun D' => (forall a, a `in` S0 -> D' a = D a) /\ (forall r, r `in` SR -> drk D' r = drk D r))
-                   Hgu (typing_regular_q _ _ _ _ Hu) _ _ _) D _ fs R Hty Sd HS _ nil eq_refl).
-  - intros D' V k Hv [Hag Hagr]. split.
-    + intros a Ha. rewrite ext_out; [ apply Hag; exact Ha | intro Hav; exact (Hv a Hav Ha) ].
-    + intros r Hr. rewrite ext_drk. apply Hagr. exact Hr.
-  - intros D' V rk Hv [Hag Hagr]. split.
-    + intros a Ha. rewrite extr_dsort. apply Hag. exact Ha.
-    + intros r Hr. rewrite extr_out; [ apply Hagr; exact Hr | intro Hrv; exact (Hv r Hrv Hr) ].
-  - intros D' Sd' T' HS' [Hag Hagr] Hi. apply inst_mono_eq in Hi. subst T'.
-    eapply typing_denv_agree_q with (D0 := D) (Sd0 := Sd) (ST := S0) (SR := SR);
-      [ exact Hu | exact HS | exact HS' | | | | | exact Hag | exact Hagr ].
-    + unfold S0. fsetdec.
-    + unfold S0. rewrite ftv_sch_mono. fsetdec.
-    + unfold SR. fsetdec.
-    + unfold SR. rewrite frv_sch_mono. fsetdec.
-  - split; intros; reflexivity.
-Qed.
+Proof. exact (field_subst_of_subst_gen typing_eq field_typing_eq typing_uniq_q typing_regular_q (proj1 typing_tsubst_gen_mut_q) typing_subst_gen_mut_q). Qed.
 
 Lemma typing_subst_poly_q : forall D Sd G P x T1 k rk e T2 v,
   ftv_ctx G [<=] ftv_ctx P -> frv_ctx G [<=] frv_ctx P ->
@@ -718,26 +478,7 @@ Lemma typing_subst_poly_q : forall D Sd G P x T1 k rk e T2 v,
   typing_eq (extr (ext D (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx P)) k)
                (AtomSetImpl.diff (frv_typ T1) (frv_ctx P)) rk) G v T1 ->
   typing_eq D G (subst_exp v x e) T2.
-Proof.
-  intros D Sd G P x T1 k rk e T2 v HGP HGPr HS Hty Hgv Hv.
-  set (S0 := ftv_ctx G `union` ftv_sch (gen P T1 k rk)).
-  set (SR := frv_ctx G `union` frv_sch (gen P T1 k rk)).
-  refine (proj1 (typing_subst_gen_mut_q x (gen P T1 k rk) v G
-                   (fun D' => (forall a, a `in` S0 -> D' a = D a) /\ (forall r, r `in` SR -> drk D' r = drk D r))
-                   Hgv (typing_regular_q _ _ _ _ Hv) _ _ _) D _ e T2 Hty Sd HS _ nil eq_refl).
-  - intros D' V k' Hvv [Hag Hagr]. split.
-    + intros a Ha. rewrite ext_out; [ apply Hag; exact Ha | intro Hav; exact (Hvv a Hav Ha) ].
-    + intros r Hr. rewrite ext_drk. apply Hagr. exact Hr.
-  - intros D' V rk' Hvv [Hag Hagr]. split.
-    + intros a Ha. rewrite extr_dsort. apply Hag. exact Ha.
-    + intros r Hr. rewrite extr_out; [ apply Hagr; exact Hr | intro Hrv; exact (Hvv r Hrv Hr) ].
-  - intros D' Sd' T' HS' [Hag Hagr] Hi.
-    eapply typing_inst_gen_q with (D0 := D) (Sd0 := Sd) (P := P);
-      [ exact HGP | exact HGPr | exact Hv | exact Hi | exact HS | exact HS' | | ].
-    + intros a Ha. apply Hag. unfold S0. fsetdec.
-    + intros r Hr. apply Hagr. unfold SR. fsetdec.
-  - split; intros; reflexivity.
-Qed.
+Proof. exact (subst_poly_of_subst_gen typing_eq field_typing_eq typing_uniq_q typing_regular_q (proj1 typing_tsubst_gen_mut_q) typing_subst_gen_mut_q). Qed.
 
 Lemma typing_of_bool_q : forall D G b, uniq G -> typing_eq D G (of_bool b) typ_Bool.
 Proof. intros D G b Hu. destruct b; [ apply TQ_True | apply TQ_False ]; exact Hu. Qed.
@@ -872,6 +613,103 @@ Proof.
     apply IHhost_val. solve_uniq.
 Qed.
 
+(* A recursive group unrolls.  Name the group's
+   record type [R].  The group itself, [letrec fs in p], has type [R]
+   under the environment its members are typed in (the body is the group
+   name, typed by an instance of its scheme).  Substituting that group for
+   the name inside the members, which were typed with the name at [R],
+   types the unrolled members at [R]; those members form a record value,
+   and substituting it for the name in the body is the polymorphic
+   substitution lemma. *)
+Lemma preservation_letrec_q : forall fs e2, fn_group fs -> forall D S G T,
+  supp_ok D S -> typing_eq D G (e_letrec fs e2) T ->
+  typing_eq D G (open_exp_wrt_exp e2 (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0))))) T.
+Proof.
+  intros fs e2 Hfg D S G T HS Hty.
+  destruct (letrec_inv_q _ _ _ _ _ Hty) as [L [R [T2 [k [rk [Hfg' [Hfs [Hbody Hteq]]]]]]]].
+  set (V := AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx G)).
+  set (Vr := AtomSetImpl.diff (frv_typ (typ_Record R)) (frv_ctx G)).
+  pick fresh p for (L \u fv_exp e2 \u fv_fields fs).
+  assert (HpL : p `notin` L) by fsetdec.
+  assert (Hpe : p `notin` fv_exp e2) by fsetdec.
+  assert (Hpf : p `notin` fv_fields fs) by fsetdec.
+  assert (Hu : uniq G).
+  { pose proof (proj2 typing_uniq_mut_q _ _ _ _ (Hfs p HpL)) as Hup.
+    eapply uniq_cons_1; exact Hup. }
+  assert (HSV : supp_ok (extr (ext D V k) Vr rk) (S `union` V `union` Vr))
+    by (apply supp_ok_ext2; exact HS).
+  assert (Hgrp : typing_eq (extr (ext D V k) Vr rk) G (e_letrec fs (e_fvar_b 0)) (typ_Record R)).
+  { apply TQ_Letrec with (L := L) (R := R) (k := k) (rk := rk); [ exact Hfg' | | ].
+    - intros q Hq. eapply field_typing_eq_pw; [ exact (Hfs q Hq) | ].
+      apply denv_eq_sym. apply ext_idem_d.
+    - intros q Hq. unfold open_exp_wrt_exp. cbn [open_exp_wrt_exp_rec].
+      apply TQ_Var with (s := gen G (typ_Record R) k rk).
+      + pose proof (proj2 typing_uniq_mut_q _ _ _ _ (Hfs q Hq)) as Huq.
+        apply uniq_cons_3; [ eapply uniq_cons_1; exact Huq | eapply uniq_cons_2; exact Huq ].
+      + apply binds_cons_2; reflexivity.
+      + exists idt, idr. split; [ | split; [ | split; [ | split; [ | split ] ] ] ].
+        * intros a _. reflexivity.
+        * intros r _. reflexivity.
+        * symmetry. apply ap_typ_pointwise_id; reflexivity.
+        * intros a Ha. cbn [gen s_tq s_sk] in Ha |- *. unfold idt. cbn [sat].
+          rewrite extr_dsort. rewrite (ext_in D V k a Ha). apply finer_refl.
+        * intros r Hr. cbn [gen s_rq s_rk] in Hr |- *. unfold idr.
+          pose proof (rkok_self (extr (ext D V k) Vr rk) r) as Hself.
+          rewrite (extr_in _ _ _ r Hr) in Hself. exact Hself.
+        * apply lc_sub_id. }
+  assert (Hgengrp : is_gen_value (e_letrec fs (e_fvar_b 0)) = true).
+  { simpl. rewrite (fn_group_gen _ Hfg). reflexivity. }
+  assert (Hmem : field_typing_eq (extr (ext D V k) Vr rk) G
+            (subst_fields (e_letrec fs (e_fvar_b 0)) p (open_fields_wrt_exp fs (e_fvar_f p))) R)
+    by (eapply field_typing_eq_subst; [ exact HSV | apply Hfs; exact HpL | exact Hgengrp | exact Hgrp ]).
+  rewrite <- subst_intro_fields in Hmem by exact Hpf.
+  assert (Hrec : typing_eq (extr (ext D V k) Vr rk) G
+            (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) (typ_Record R))
+    by (apply TQ_Record; [ exact Hmem | | ];
+        [ rewrite (no_meth_marks _ fs); [ apply fn_group_no_meth; exact Hfg | ];
+          unfold open_fields_wrt_exp; apply marks_open_fields
+        | unfold open_fields_wrt_exp; rewrite labels_open_fields; apply fn_group_nodup; exact Hfg ]).
+  assert (Hrecgen : is_gen_value
+            (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) = true).
+  { simpl. apply is_gen_open_fields; [ exact Hgengrp | apply fn_group_gen; exact Hfg ]. }
+  assert (Hopen : typing_eq D G
+            (subst_exp (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) p
+               (open_exp_wrt_exp e2 (e_fvar_f p))) T2)
+    by (eapply typing_subst_poly_q with (P := G);
+          [ fsetdec | fsetdec | exact HS | apply Hbody; exact HpL | exact Hrecgen | exact Hrec ]).
+  rewrite <- subst_intro in Hopen by exact Hpe.
+  eapply TQ_Conv; [ exact Hopen | exact Hteq ].
+Qed.
+
+(* A match on a finished construction runs the arm for its
+   tag, with the payload in place of the arm's variable.  The scrutinee's
+   type names the group, so the construction is of the same group, and
+   its payload has the payload type the arm's variable was given: the
+   arguments of the two group types are equal, and equal arguments give
+   equal payloads.  Then the substitution lemma plugs the payload in,
+   as it does for a function call. *)
+Lemma preservation_match_arm_q : forall w w' tg v ars body,
+  value v -> arms_find tg ars = Some body -> forall D S G T,
+  supp_ok D S -> typing_eq D G (e_match w (e_con w' tg v) ars) T ->
+  typing_eq D G (open_exp_wrt_exp body v) T.
+Proof.
+  intros w w' tg v ars body Hv Hf D S G T HS Hty.
+  destruct (match_inv_q _ _ _ _ _ _ Hty) as [L [Ts [T0 [Hs [Hwf [Harm [Hdef Hteq]]]]]]].
+  destruct (con_inv_q _ _ _ _ _ _ Hs) as [Ts' [Hlt [Hp Hgrp]]].
+  apply geq_Grp_w in Hgrp. destruct Hgrp as [Ew Hsp]. subst w'.
+  apply teqD_spine_inv in Hsp.
+  assert (Hv' : typing_eq D G v (tag_payload w Ts tg))
+    by (eapply TQ_ConvD; [ exact Hp | apply teqD_tag_payload; exact Hsp ]).
+  pick fresh x for (L \u fv_exp body).
+  assert (HxL : x `notin` L) by fsetdec.
+  assert (Hxe : x `notin` fv_exp body) by fsetdec.
+  assert (Hopen : typing_eq D G (subst_exp v x (open_exp_wrt_exp body (e_fvar_f x))) T0)
+    by (eapply typing_subst_q;
+          [ exact HS | exact (Harm tg body Hf x HxL) | apply value_gen; exact Hv | exact Hv' ]).
+  rewrite <- subst_intro in Hopen by exact Hxe.
+  eapply TQ_Conv; [ exact Hopen | exact Hteq ].
+Qed.
+
 Lemma preservation_mut_q : forall G0,
   (forall e e', @hstep G0 e e' -> forall D S G T,
      supp_ok D S -> host_incl G0 G -> typing_eq D G e T -> typing_eq D G e' T) /\
@@ -935,68 +773,9 @@ Proof.
                      | exact Hteq ].
     + eapply TQ_Conv; [ eapply TQ_LetMono with (L := L) (T1 := T1);
                        [ eapply IH; [ exact HS | exact HX | exact Hty1 ] | exact Hbody ] | exact Hteq ].
-  - (* Case: a recursive group unrolls (st_letrec).  Name the group's
-       record type [R].  The group itself, [letrec fs in p], has type [R]
-       under the environment its members are typed in (the body is the group
-       name, typed by an instance of its scheme).  Substituting that group for
-       the name inside the members, which were typed with the name at [R],
-       types the unrolled members at [R]; those members form a record value,
-       and substituting it for the name in the body is the polymorphic
-       substitution lemma. *)
+  - (* st_letrec: see [preservation_letrec_q]. *)
     intros fs e2 Hfg D S G T HS HX Hty.
-    destruct (letrec_inv_q _ _ _ _ _ Hty) as [L [R [T2 [k [rk [Hfg' [Hfs [Hbody Hteq]]]]]]]].
-    set (V := AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx G)).
-    set (Vr := AtomSetImpl.diff (frv_typ (typ_Record R)) (frv_ctx G)).
-    pick fresh p for (L \u fv_exp e2 \u fv_fields fs).
-    assert (HpL : p `notin` L) by fsetdec.
-    assert (Hpe : p `notin` fv_exp e2) by fsetdec.
-    assert (Hpf : p `notin` fv_fields fs) by fsetdec.
-    assert (Hu : uniq G).
-    { pose proof (proj2 typing_uniq_mut_q _ _ _ _ (Hfs p HpL)) as Hup.
-      eapply uniq_cons_1; exact Hup. }
-    assert (HSV : supp_ok (extr (ext D V k) Vr rk) (S `union` V `union` Vr))
-      by (apply supp_ok_ext2; exact HS).
-    assert (Hgrp : typing_eq (extr (ext D V k) Vr rk) G (e_letrec fs (e_fvar_b 0)) (typ_Record R)).
-    { apply TQ_Letrec with (L := L) (R := R) (k := k) (rk := rk); [ exact Hfg' | | ].
-      - intros q Hq. eapply field_typing_eq_pw; [ exact (Hfs q Hq) | ].
-        apply denv_eq_sym. apply ext_idem_d.
-      - intros q Hq. unfold open_exp_wrt_exp. cbn [open_exp_wrt_exp_rec].
-        apply TQ_Var with (s := gen G (typ_Record R) k rk).
-        + pose proof (proj2 typing_uniq_mut_q _ _ _ _ (Hfs q Hq)) as Huq.
-          apply uniq_cons_3; [ eapply uniq_cons_1; exact Huq | eapply uniq_cons_2; exact Huq ].
-        + apply binds_cons_2; reflexivity.
-        + exists idt, idr. split; [ | split; [ | split; [ | split; [ | split ] ] ] ].
-          * intros a _. reflexivity.
-          * intros r _. reflexivity.
-          * symmetry. apply ap_typ_pointwise_id; reflexivity.
-          * intros a Ha. cbn [gen s_tq s_sk] in Ha |- *. unfold idt. cbn [sat].
-            rewrite extr_dsort. rewrite (ext_in D V k a Ha). apply finer_refl.
-          * intros r Hr. cbn [gen s_rq s_rk] in Hr |- *. unfold idr.
-            pose proof (rkok_self (extr (ext D V k) Vr rk) r) as Hself.
-            rewrite (extr_in _ _ _ r Hr) in Hself. exact Hself.
-          * apply lc_sub_id. }
-    assert (Hgengrp : is_gen_value (e_letrec fs (e_fvar_b 0)) = true).
-    { simpl. rewrite (fn_group_gen _ Hfg). reflexivity. }
-    assert (Hmem : field_typing_eq (extr (ext D V k) Vr rk) G
-              (subst_fields (e_letrec fs (e_fvar_b 0)) p (open_fields_wrt_exp fs (e_fvar_f p))) R)
-      by (eapply field_typing_eq_subst; [ exact HSV | apply Hfs; exact HpL | exact Hgengrp | exact Hgrp ]).
-    rewrite <- subst_intro_fields in Hmem by exact Hpf.
-    assert (Hrec : typing_eq (extr (ext D V k) Vr rk) G
-              (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) (typ_Record R))
-      by (apply TQ_Record; [ exact Hmem | | ];
-          [ rewrite (no_meth_marks _ fs); [ apply fn_group_no_meth; exact Hfg | ];
-            unfold open_fields_wrt_exp; apply marks_open_fields
-          | unfold open_fields_wrt_exp; rewrite labels_open_fields; apply fn_group_nodup; exact Hfg ]).
-    assert (Hrecgen : is_gen_value
-              (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) = true).
-    { simpl. apply is_gen_open_fields; [ exact Hgengrp | apply fn_group_gen; exact Hfg ]. }
-    assert (Hopen : typing_eq D G
-              (subst_exp (e_rec (open_fields_wrt_exp fs (e_letrec fs (e_fvar_b 0)))) p
-                 (open_exp_wrt_exp e2 (e_fvar_f p))) T2)
-      by (eapply typing_subst_poly_q with (P := G);
-            [ fsetdec | fsetdec | exact HS | apply Hbody; exact HpL | exact Hrecgen | exact Hrec ]).
-    rewrite <- subst_intro in Hopen by exact Hpe.
-    eapply TQ_Conv; [ exact Hopen | exact Hteq ].
+    exact (preservation_letrec_q fs e2 Hfg D S G T HS Hty).
   - (* st_proj: the record in a field access stepped.  Congruence. *)
     intros e e' l Hstep IH D S G T HS HX Hty.
     apply proj_inv_q in Hty. destruct Hty as [T0 [R [Hty0 Hteq]]].
@@ -1114,28 +893,9 @@ Proof.
       [ eapply TQ_Match with (L := L);
           [ eapply IH; [ exact HS | exact HX | exact Hs ] | exact Hwf | exact Harm | exact Hdef ]
       | exact Hteq ].
-  - (* st_match_arm: a match on a finished construction runs the arm for its
-       tag, with the payload in place of the arm's variable.  The scrutinee's
-       type names the group, so the construction is of the same group, and
-       its payload has the payload type the arm's variable was given: the
-       arguments of the two group types are equal, and equal arguments give
-       equal payloads.  Then the substitution lemma plugs the payload in,
-       as it does for a function call. *)
+  - (* st_match_arm: see [preservation_match_arm_q]. *)
     intros w w' tg v ars body Hv Hf D S G T HS HX Hty.
-    destruct (match_inv_q _ _ _ _ _ _ Hty) as [L [Ts [T0 [Hs [Hwf [Harm [Hdef Hteq]]]]]]].
-    destruct (con_inv_q _ _ _ _ _ _ Hs) as [Ts' [Hlt [Hp Hgrp]]].
-    apply geq_Grp_w in Hgrp. destruct Hgrp as [Ew Hsp]. subst w'.
-    apply teqD_spine_inv in Hsp.
-    assert (Hv' : typing_eq D G v (tag_payload w Ts tg))
-      by (eapply TQ_ConvD; [ exact Hp | apply teqD_tag_payload; exact Hsp ]).
-    pick fresh x for (L \u fv_exp body).
-    assert (HxL : x `notin` L) by fsetdec.
-    assert (Hxe : x `notin` fv_exp body) by fsetdec.
-    assert (Hopen : typing_eq D G (subst_exp v x (open_exp_wrt_exp body (e_fvar_f x))) T0)
-      by (eapply typing_subst_q;
-            [ exact HS | exact (Harm tg body Hf x HxL) | apply value_gen; exact Hv | exact Hv' ]).
-    rewrite <- subst_intro in Hopen by exact Hxe.
-    eapply TQ_Conv; [ exact Hopen | exact Hteq ].
+    exact (preservation_match_arm_q w w' tg v ars body Hv Hf D S G T HS Hty).
   - (* st_match_else: no arm names the tag, so the else runs. *)
     intros w w' tg v ars e0 Hv Hf Hd D S G T HS HX Hty.
     destruct (match_inv_q _ _ _ _ _ _ Hty) as [L [Ts [T0 [Hs [Hwf [Harm [Hdef Hteq]]]]]]].

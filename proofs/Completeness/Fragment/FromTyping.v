@@ -220,16 +220,6 @@ Proof. exact (proj1 qtyping_typing_mut). Qed.
 
 (* ---- the conversion to [ctypingQ] ---- *)
 
-Lemma nodup_b_complete : forall l, NoDup l -> nodup_b l = true.
-Proof.
-  induction l as [|a l IH]; intros H; [ reflexivity | ]. simpl.
-  inversion H; subst. rewrite (IH H3).
-  assert (Hn : existsb (Nat.eqb a) l = false).
-  { destruct (existsb (Nat.eqb a) l) eqn:E; [ | reflexivity ].
-    apply existsb_exists in E. destruct E as (y & Hy & Hq). apply Nat.eqb_eq in Hq. subst. contradiction. }
-  rewrite Hn. reflexivity.
-Qed.
-
 Lemma arms_wf_b_complete : forall w ars, arms_wf w ars -> arms_wf_b w ars = true.
 Proof.
   intros w ars (H1 & H2 & H3). unfold arms_wf_b. rewrite !Bool.andb_true_iff.

@@ -27,15 +27,13 @@ Require Import Goat.Calculus.Freshening.
 Require Import Goat.Soundness.Sound.
 Require Import Goat.Inference.Infer.
 Require Import Goat.Inference.Substitutions.
+Require Import Goat.Inference.Sorts.
 Require Import Stdlib.Lists.List.
 Require Import Stdlib.micromega.Lia.
 Require Import Stdlib.Vectors.FinFun.
 Import ListNotations.
 
 (* ---- even atoms outside a finite set ---- *)
-
-Lemma ea_inj : forall m n, ea m = ea n -> m = n.
-Proof. intros m n H. unfold ea in H. apply idx_atom_inj in H. lia. Qed.
 
 Lemma fresh_even : forall S : atoms, exists a, ev a /\ a `notin` S.
 Proof.

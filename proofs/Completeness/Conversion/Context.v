@@ -34,6 +34,7 @@ Require Import Goat.Completeness.Core.GenMono.
 Require Import Goat.Completeness.Core.GenMonoLet.
 Require Import Goat.Completeness.Conversion.Schemes.
 Require Import Goat.Completeness.Conversion.GenMono.
+Require Import Goat.Soundness.ContextSubst.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
