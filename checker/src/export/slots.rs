@@ -154,3 +154,35 @@ pub(super) fn uncoded_slots<'a>(group: &Group, pattern: &Ty, actual: &'a Ty) -> 
         .map(|(_, used)| used)
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(labels: &[&str]) -> Row {
+        Row::of(labels.iter().map(|l| (l.to_string(), Ty::Int)))
+    }
+
+    #[test]
+    fn positional_fields_need_two_or_more_dense_labels() {
+        assert_eq!(positional_fields(&row(&[])), None);
+        assert_eq!(positional_fields(&row(&["0"])), None);
+        assert_eq!(
+            positional_fields(&row(&["0", "1"])).map(|f| f.len()),
+            Some(2)
+        );
+        assert_eq!(
+            positional_fields(&row(&["1", "0"])).map(|f| f.len()),
+            Some(2)
+        );
+        assert_eq!(positional_fields(&row(&["0", "2"])), None);
+        assert_eq!(positional_fields(&row(&["a", "b"])), None);
+    }
+
+    #[test]
+    fn a_one_field_positional_record_is_a_single_slot() {
+        let payload = Ty::Record(row(&["0"]));
+        assert_eq!(payload_slots(&payload), vec![&payload]);
+        assert!(payload_slots(&Ty::Unit).is_empty());
+    }
+}

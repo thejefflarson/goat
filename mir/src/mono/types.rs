@@ -446,3 +446,36 @@ pub(super) fn payload_fields(payload: &Ty) -> Vec<Ty> {
         other => positional_fields(other).unwrap_or_else(|| vec![other.clone()]),
     }
 }
+
+#[cfg(test)]
+mod payload_tests {
+    use super::*;
+    use crate::canon::row_from;
+
+    fn record(labels: &[&str]) -> Ty {
+        Ty::Record(row_from(
+            labels.iter().map(|l| (l.to_string(), Ty::Int)).collect(),
+        ))
+    }
+
+    #[test]
+    fn positional_fields_need_dense_numeric_labels() {
+        assert_eq!(positional_fields(&record(&[])), None);
+        assert_eq!(
+            positional_fields(&record(&["0", "1"])).map(|f| f.len()),
+            Some(2)
+        );
+        assert_eq!(
+            positional_fields(&record(&["1", "0"])).map(|f| f.len()),
+            Some(2)
+        );
+        assert_eq!(positional_fields(&record(&["0", "2"])), None);
+        assert_eq!(positional_fields(&record(&["a", "b"])), None);
+    }
+
+    #[test]
+    fn a_one_field_positional_record_is_one_flat_slot() {
+        assert_eq!(positional_fields(&record(&["0"])).map(|f| f.len()), Some(1));
+        assert_eq!(payload_fields(&Ty::Unit), Vec::<Ty>::new());
+    }
+}
