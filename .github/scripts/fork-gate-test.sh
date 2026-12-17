@@ -42,11 +42,13 @@ errors, owners = [], {}
 for path in sorted(glob.glob(sys.argv[1] + "/*.yml")):
     jobs, on_pr = parse(path)
     safe = {}
+    # A job is safe when it is skipped on a fork PR: its if: is the exact same-repo condition, or it needs a
+    # safe job and has no always()/failure()/cancelled() to override the skip.
     def is_safe(jid, seen=()):
         if jid in safe: return safe[jid]
         j = jobs[jid]
-        cond, runs = j.get("if", ""), j.get("runs-on", "")
-        ok = runs != "goat-runners" or cond in (SAME, f"always() && ({SAME})")
+        cond = j.get("if", "")
+        ok = cond in (SAME, f"always() && ({SAME})")
         if not ok and not re.search(r"always\(\)|failure\(\)|cancelled\(\)", cond):
             ok = any(n in jobs and n not in seen and is_safe(n, seen + (jid,)) for n in needs_of(j))
         safe[jid] = ok
