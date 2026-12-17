@@ -27,6 +27,14 @@ pub fn exact_type_of(prelude: &str, source: &str) -> String {
     accepted(prelude, source).typed.root_ty.exact().to_string()
 }
 
+/// The program's exact type, or the first error's message.
+pub fn exact_type_or_error(prelude: &str, source: &str) -> Result<String, String> {
+    match check_with_prelude(prelude, source) {
+        Ok(checked) => Ok(checked.typed.root_ty.exact().to_string()),
+        Err(errors) => Err(errors[0].message.clone()),
+    }
+}
+
 /// The program's type as a diagnostic shows it: groups by name, variables as letters.
 pub fn shown_type_of(prelude: &str, source: &str) -> String {
     let checked = accepted(prelude, source);

@@ -1,14 +1,8 @@
 //! `/` is decided like `+`: after its operands' types settle, so the order the
 //! operands are met in cannot change whether a program types (ADR 0012).
 
-use goat_checker::check;
-
-fn exact_type_of(source: &str) -> Result<String, String> {
-    match check(source) {
-        Ok(checked) => Ok(checked.typed.root_ty.exact().to_string()),
-        Err(errors) => Err(errors[0].message.clone()),
-    }
-}
+use goat_checker::PRELUDE;
+use goat_testkit::exact_type_or_error;
 
 #[test]
 fn a_function_dividing_open_operands_takes_a_record_in_either_statement_order() {
@@ -20,7 +14,11 @@ fn a_function_dividing_open_operands_takes_a_record_in_either_statement_order() 
         "a = {x: 1.0}\nf = program(b) do b / b done\nf(a)",
         "f = program(a, b) do a / b done\nf({x: 1.0}, {x: 2.0})",
     ] {
-        assert_eq!(exact_type_of(source).as_deref(), Ok(record), "{source}");
+        assert_eq!(
+            exact_type_or_error(PRELUDE, source).as_deref(),
+            Ok(record),
+            "{source}"
+        );
     }
 }
 
@@ -31,7 +29,11 @@ fn a_function_dividing_open_operands_takes_a_float() {
         "f = program(a) do a / a done\nf(2.0)",
         "f = program(a, b) do a / b done\nf(1.0, 2.0)",
     ] {
-        assert_eq!(exact_type_of(source).as_deref(), Ok("Float"), "{source}");
+        assert_eq!(
+            exact_type_or_error(PRELUDE, source).as_deref(),
+            Ok("Float"),
+            "{source}"
+        );
     }
 }
 
@@ -39,7 +41,7 @@ fn a_function_dividing_open_operands_takes_a_float() {
 fn one_function_divides_floats_and_records() {
     let source = "f = program(a) do a / a done\n{p: f(2.0), q: f({x: 1.0})}";
     assert_eq!(
-        exact_type_of(source).as_deref(),
+        exact_type_or_error(PRELUDE, source).as_deref(),
         Ok("{p: Float, q: {x: Float}}")
     );
 }
@@ -48,7 +50,7 @@ fn one_function_divides_floats_and_records() {
 fn a_numeral_in_a_quotient_record_is_a_float() {
     for source in ["{x: 9} / {x: 3}", "f = program(a) do a / a done\nf({x: 1})"] {
         assert_eq!(
-            exact_type_of(source).as_deref(),
+            exact_type_or_error(PRELUDE, source).as_deref(),
             Ok("{x: Float}"),
             "{source}"
         );
@@ -57,7 +59,7 @@ fn a_numeral_in_a_quotient_record_is_a_float() {
 
 #[test]
 fn a_function_dividing_open_operands_is_polymorphic_in_the_quotient_type() {
-    let shown = exact_type_of("program(a) do a / a done").expect("checks");
+    let shown = exact_type_or_error(PRELUDE, "program(a) do a / a done").expect("checks");
     let var = shown
         .strip_prefix("(")
         .and_then(|s| s.split_once(") -> "))
@@ -73,7 +75,7 @@ fn a_quotient_of_a_record_and_a_number_is_refused_in_either_order() {
         "f = program(a) do a / 1.0 done\nf({x: 1.0})",
         "f = program(a) do 1.0 / a done\nf({x: 1.0})",
     ] {
-        let error = exact_type_of(source).expect_err(source);
+        let error = exact_type_or_error(PRELUDE, source).expect_err(source);
         assert!(error.contains("expected"), "{source}: {error}");
     }
 }
@@ -86,18 +88,23 @@ fn a_parameter_divided_by_a_numeral_is_a_float() {
         "f = program(x) do y = x / 2.0\n x done\nf(3)",
         "v1 = program(v2) do v3 = ((v2) / (214))\n0 + (if false then v2 else v2 done) done\nv4 = program(v5, v6) do v5 done\n0 + (v1(230))",
     ] {
-        assert_eq!(exact_type_of(source).as_deref(), Ok("Float"), "{source}");
+        assert_eq!(
+            exact_type_or_error(PRELUDE, source).as_deref(),
+            Ok("Float"),
+            "{source}"
+        );
     }
 }
 
 #[test]
 fn an_int_field_is_refused_where_a_quotient_type_is_needed() {
     assert_eq!(
-        exact_type_of("{x: round(2.5)} / {x: round(1.5)}").unwrap_err(),
+        exact_type_or_error(PRELUDE, "{x: round(2.5)} / {x: round(1.5)}").unwrap_err(),
         "type mismatch: expected `Float`, found `Int`"
     );
     assert_eq!(
-        exact_type_of("f = program(a) do a / a done\nf({x: round(2.5)})").unwrap_err(),
+        exact_type_or_error(PRELUDE, "f = program(a) do a / a done\nf({x: round(2.5)})")
+            .unwrap_err(),
         "arithmetic needs numbers or records of numbers, but this is `{x: Number}`"
     );
 }

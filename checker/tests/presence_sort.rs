@@ -5,14 +5,8 @@
 //! `bind_row_fin` in `proofs/GoatInfer.v`) pushes a sort onto the fields' type
 //! variables alone, as the checker does.
 
-use goat_checker::check;
-
-fn exact_type_of(source: &str) -> Result<String, String> {
-    match check(source) {
-        Ok(checked) => Ok(checked.typed.root_ty.exact().to_string()),
-        Err(errors) => Err(errors[0].message.clone()),
-    }
-}
+use goat_checker::PRELUDE;
+use goat_testkit::exact_type_or_error;
 
 const ARITH_AND_READ: &str =
     "f = program(p) do\n a = p + p\n b = p.x\n if true then p else {x: 1} done\ndone\n";
@@ -21,7 +15,7 @@ const ARITH_AND_READ: &str =
 fn arithmetic_then_a_read_keeps_the_presence_open() {
     let source = format!("{ARITH_AND_READ}f");
     assert_eq!(
-        exact_type_of(&source).as_deref(),
+        exact_type_or_error(PRELUDE, &source).as_deref(),
         Ok("({x: Int}) -> {x: Int}")
     );
 }
@@ -29,11 +23,17 @@ fn arithmetic_then_a_read_keeps_the_presence_open() {
 #[test]
 fn the_function_applies_to_a_record_with_the_field() {
     let source = format!("{ARITH_AND_READ}f({{x: 2}})");
-    assert_eq!(exact_type_of(&source).as_deref(), Ok("{x: Int}"));
+    assert_eq!(
+        exact_type_or_error(PRELUDE, &source).as_deref(),
+        Ok("{x: Int}")
+    );
 }
 
 #[test]
 fn the_order_of_the_arithmetic_and_the_read_does_not_matter() {
     let source = "f = program(p) do\n b = p.x\n a = p + p\n if true then p else {x: 1} done\ndone\nf({x: 2})";
-    assert_eq!(exact_type_of(source).as_deref(), Ok("{x: Int}"));
+    assert_eq!(
+        exact_type_or_error(PRELUDE, source).as_deref(),
+        Ok("{x: Int}")
+    );
 }

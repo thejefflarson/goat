@@ -25,3 +25,9 @@ pub fn spanned_error(prelude: &str, source: &str) -> (String, String) {
         covered(source, &errors[0]).to_string(),
     )
 }
+
+/// The source text the first error's span covers and that error's message.
+pub fn blame(prelude: &str, source: &str) -> (String, String) {
+    let error = first_error(prelude, source);
+    (covered(source, &error).to_string(), error.message)
+}

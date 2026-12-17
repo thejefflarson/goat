@@ -1,16 +1,7 @@
 //! Binding order: a function may not run before a value it reads is defined, in
 //! any scope.
 
-use goat_testkit::{LISTS_AND_PRINT, errors_of, exact_type_of, type_of};
-
-/// The single error of a program rejected for use before definition: its
-/// message and the source text its span covers.
-fn order_error(source: &str) -> (String, &str) {
-    let errors = errors_of(LISTS_AND_PRINT, source);
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    let span = errors[0].span;
-    (errors[0].message.clone(), &source[span.start..span.end])
-}
+use goat_testkit::{LISTS_AND_PRINT, errors_of, exact_type_of, spanned_error, type_of};
 
 #[test]
 fn a_value_between_group_members_leaves_the_group_generic() {
@@ -39,8 +30,11 @@ fn a_group_member_reading_the_value_that_calls_the_group_is_a_cycle() {
     let src = "show = program(x) do describe(x) done  n = show(5)  \
                describe = program(x) do n done  n";
     assert_eq!(
-        order_error(src),
-        ("`show` uses `n` before it is defined".to_string(), "show")
+        spanned_error(LISTS_AND_PRINT, src),
+        (
+            "`show` uses `n` before it is defined".to_string(),
+            "show".to_string()
+        )
     );
 }
 
@@ -58,8 +52,11 @@ fn function_run_before_a_value_it_reads_is_rejected() {
 fn function_value_taken_before_a_value_it_reads_is_rejected() {
     let src = "f = program() do g() done  h = f  m = 5  g = program() do m done  h()";
     assert_eq!(
-        order_error(src),
-        ("`f` uses `m` before it is defined".to_string(), "f")
+        spanned_error(LISTS_AND_PRINT, src),
+        (
+            "`f` uses `m` before it is defined".to_string(),
+            "f".to_string()
+        )
     );
 }
 
@@ -71,10 +68,10 @@ fn program_literal_built_before_a_value_it_reads_is_rejected() {
                g = program() do m done \
                z";
     assert_eq!(
-        order_error(src),
+        spanned_error(LISTS_AND_PRINT, src),
         (
             "this program uses `m` before it is defined".to_string(),
-            "program() do g() done"
+            "program() do g() done".to_string()
         )
     );
 }
@@ -90,8 +87,11 @@ fn order_is_checked_in_every_scope() {
                done \
                outer()";
     assert_eq!(
-        order_error(src),
-        ("`f` uses `m` before it is defined".to_string(), "f")
+        spanned_error(LISTS_AND_PRINT, src),
+        (
+            "`f` uses `m` before it is defined".to_string(),
+            "f".to_string()
+        )
     );
 }
 
@@ -101,8 +101,11 @@ fn function_run_before_a_generalized_value_it_reads_is_rejected() {
                m = {y: program(s) do s done}  \
                g = program() do (m.y)(1) done  x";
     assert_eq!(
-        order_error(src),
-        ("`f` uses `m` before it is defined".to_string(), "f")
+        spanned_error(LISTS_AND_PRINT, src),
+        (
+            "`f` uses `m` before it is defined".to_string(),
+            "f".to_string()
+        )
     );
 }
 

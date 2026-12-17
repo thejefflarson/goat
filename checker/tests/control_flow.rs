@@ -1,7 +1,7 @@
 //! Statements, conditionals, `and`/`or`/`not` and loops.
 
-use goat_checker::{check_with_prelude, hir};
-use goat_testkit::{LISTS_AND_PRINT, checks, first_error, type_of};
+use goat_checker::hir;
+use goat_testkit::{LISTS_AND_PRINT, blame, checks, first_error, type_of};
 
 #[test]
 fn conditional_branches_must_agree() {
@@ -117,18 +117,6 @@ fn and_or_not_have_their_own_nodes() {
     ));
 }
 
-/// The blamed source text and the message of the first error.
-fn blame(source: &str) -> (String, String) {
-    let Err(errors) = check_with_prelude(LISTS_AND_PRINT, source) else {
-        panic!("{source} should not check");
-    };
-    let span = errors[0].span;
-    (
-        source[span.start..span.end].to_string(),
-        errors[0].message.clone(),
-    )
-}
-
 #[test]
 fn a_non_bool_operand_is_blamed_and_the_operator_named() {
     let cases = [
@@ -165,7 +153,7 @@ fn a_non_bool_operand_is_blamed_and_the_operator_named() {
     ];
     for (src, blamed, message) in cases {
         assert_eq!(
-            blame(src),
+            blame(LISTS_AND_PRINT, src),
             (blamed.to_string(), message.to_string()),
             "{src}"
         );
