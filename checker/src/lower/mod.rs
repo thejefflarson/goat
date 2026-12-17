@@ -1,0 +1,387 @@
+//! Lowering: the parse tree → the owned, name-resolved [`hir`].
+//!
+//! This pass does name resolution directly (assigning a fresh [`Symbol`] to
+//! each binding and resolving each use to its binder), replacing the old
+//! `Renamer`. It also parses literals to values and flattens the parse tree's
+//! operator list into a precedence-correct expression tree.
+
+use crate::captures::for_each_node;
+use crate::error::GoatError;
+use crate::hir::{
+    BinOp, Boundary, Builtin, ContractBinding, Decoder, Expr, ExprId, ExprKind, FileId,
+    Interactive, MatchArm, Param, Pattern, PatternPayload, Span, Symbol,
+};
+use crate::ty::{Group, Row, Ty, TypeVar};
+use crate::vocab::{self, LIST_TAGS, Vocab};
+use goat_parser::cst::{Children, Goat, Node};
+use goat_parser::interp;
+use goat_parser::rule::Rule;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::iter::Peekable;
+use std::sync::Arc;
+
+mod decl;
+mod expr;
+mod interactive;
+mod lists;
+mod loops;
+mod matches;
+mod prune;
+mod suggest;
+mod tags;
+#[cfg(test)]
+mod tests;
+
+pub use prune::{Pruned, prune_unreached_prelude};
+use prune::{defined_names, graft};
+
+/// Deepest expression tree lowering accepts; deeper input would overflow the
+/// recursive passes (inference, codegen) that walk the tree.
+// Kept well below the depth at which recursive inference/codegen overflows a
+// small (2 MB) thread stack, so any expression the checker accepts is safe to
+// walk. No real program nests this deep; pathological input gets a clean error.
+const MAX_DEPTH: usize = 256;
+
+/// Most arm bodies a program's list patterns may expand to. A pattern like
+/// `[a, ...rest]` after `[a, b, c, d]` re-lowers its body at each place the
+/// decision tree reaches it, so nested patterns multiply.
+const MAX_LIST_LEAVES: usize = 4096;
+
+/// Most `_` slots one tag group declares; each is a parameter of the group.
+const MAX_GROUP_SLOTS: usize = 256;
+
+/// The binder of a list type written in a tag payload, `[_]` or `[Int]`. It
+/// lies below every parameter placeholder (`MAX_GROUP_SLOTS` bounds those), so
+/// instantiating a group never renames it into a parameter's variable.
+const LIST_SLOT_BINDER: TypeVar = Group::SELF - 4096;
+
+const _: () = assert!(Group::param(MAX_GROUP_SLOTS) > LIST_SLOT_BINDER);
+
+/// The name generated bindings for the pieces of a list carry.
+const LIST_NAME: &str = "list";
+
+/// The name a `;`-sequenced value is bound to, which no source can mention.
+const DISCARD_NAME: &str = "_";
+
+/// The names a loop's generated bindings carry.
+const LOOP_NAME: &str = "loop";
+
+const LOOP_COUNTER_NAME: &str = "count";
+
+const LOOP_START_NAME: &str = "start";
+
+const LOOP_STOP_NAME: &str = "stop";
+
+/// The first parameter that makes a function a method (ADR 0034).
+pub const SELF_NAME: &str = "self";
+
+/// The hidden binder of a dot call's computed receiver. No source name can
+/// spell it.
+pub const RECEIVER_NAME: &str = "@receiver";
+
+/// A call through a dot, `r.f(a)`, rewritten to `(r.f)(r, a)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DotCall {
+    /// The whole call.
+    pub span: Span,
+    /// The `r.f` field access being called.
+    pub callee: ExprId,
+    /// Where the receiver is written; a diagnostic quotes it from the source.
+    pub receiver: Span,
+    pub label: String,
+    pub receiver_kind: ReceiverKind,
+}
+
+/// A field taken out with `::`, `r::f`, which the checker requires to be a
+/// function (ADR 0034).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Take {
+    /// Where the record is written; a diagnostic quotes it from the source.
+    pub receiver: Span,
+    /// The whole `r::f`.
+    pub span: Span,
+    pub label: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiverKind {
+    /// A variable or a path of field accesses, repeated in the rewrite.
+    Path,
+    /// Anything else, bound once to a hidden name.
+    Computed,
+}
+
+pub struct Lowered {
+    pub root: Expr,
+    /// Each dot call's `App`, by id.
+    pub dot_calls: HashMap<ExprId, DotCall>,
+    /// Each `r::f`'s `Field`, by id.
+    pub takes: HashMap<ExprId, Take>,
+    pub errors: Vec<GoatError>,
+    pub warnings: Vec<GoatError>,
+    pub interactive: Option<Interactive>,
+    /// Each tag's place in declaration order: the host's first, then the
+    /// prelude's and the program's in source order.
+    pub tag_ranks: HashMap<String, u32>,
+    /// The tags of each declared group, which a value of the group's type
+    /// carries whether or not the program names them all.
+    pub tag_groups: Vec<Vec<String>>,
+    /// The named groups, which a message calls their types by.
+    pub groups: Vec<Arc<Group>>,
+}
+
+/// Parse and lower `source` on its own, with no prelude.
+pub fn lower(source: &str) -> Result<Lowered, Vec<GoatError>> {
+    lower_with_prelude("", source)
+}
+
+/// Parse and lower `prelude` and `source` separately, then make `source` the
+/// `rest` of the prelude's chain of `Let`s, so every prelude name is in scope
+/// for it. Spans keep the file they came from. Parse errors abort (every
+/// one the recovering parse found is returned); name-resolution errors are collected so the inferer
+/// can still run and report type errors in the same pass.
+pub fn lower_with_prelude(prelude: &str, source: &str) -> Result<Lowered, Vec<GoatError>> {
+    lower_with_vocab(prelude, &Vocab::turtle(), source)
+}
+
+/// Like [`lower_with_prelude`], with the tags and decoders of `vocab` standing
+/// in for the turtle's.
+pub fn lower_with_vocab(
+    prelude: &str,
+    vocab: &Vocab,
+    source: &str,
+) -> Result<Lowered, Vec<GoatError>> {
+    let mut ctx = Lower::default();
+    for tag in vocab.tag_names() {
+        ctx.tags.insert(tag.to_string(), None);
+        ctx.rank(tag);
+        ctx.host_tags.insert(tag.to_string());
+    }
+    let key = Arc::new(vocab.keys.clone());
+    for (tag, _) in &key.tags {
+        ctx.tags.insert(tag.clone(), Some(key.clone()));
+        ctx.rank(tag);
+        ctx.host_tags.insert(tag.clone());
+    }
+    ctx.tag_groups
+        .push(key.tags.iter().map(|(tag, _)| tag.clone()).collect());
+    let mut prelude_root = ctx.lower_source(prelude, FileId::Prelude)?;
+
+    ctx.prelude_scope = defined_names(&prelude_root);
+    let user_root = ctx.lower_source(source, FileId::User)?;
+
+    let root = if matches!(prelude_root.kind, ExprKind::Unit) {
+        user_root
+    } else {
+        if let Err(e) = graft(&mut prelude_root, user_root) {
+            ctx.errors.push(e);
+        }
+        prelude_root
+    };
+    let mut root = root;
+    let interactive = ctx.make_interactive(&mut root, vocab);
+    let mut groups: Vec<Arc<Group>> = Vec::new();
+    for group in ctx.tags.values().flatten() {
+        if !group.name.is_empty() && !groups.iter().any(|g| Arc::ptr_eq(g, group)) {
+            groups.push(group.clone());
+        }
+    }
+    Ok(Lowered {
+        root,
+        dot_calls: ctx.dot_calls,
+        takes: ctx.takes,
+        errors: ctx.errors,
+        warnings: ctx.warnings,
+        interactive,
+        tag_ranks: ctx.tag_ranks,
+        tag_groups: ctx.tag_groups,
+        groups,
+    })
+}
+
+/// The names in scope, innermost binding first. A name's bindings are stacked
+/// under it, so resolving one costs the same however many scopes are open.
+#[derive(Default)]
+struct Scopes {
+    visible: HashMap<String, Vec<(Symbol, usize)>>,
+    /// Each frame's start in `trail`.
+    frames: Vec<usize>,
+    /// Every name bound, in order, so a frame is unbound by popping its tail.
+    trail: Vec<String>,
+}
+
+impl Scopes {
+    fn len(&self) -> usize {
+        self.frames.len()
+    }
+
+    fn push(&mut self) {
+        self.frames.push(self.trail.len());
+    }
+
+    fn pop(&mut self) {
+        let start = self.frames.pop().expect("a scope is open to pop");
+        while self.trail.len() > start {
+            let name = self.trail.pop().expect("the trail reaches the frame start");
+            if let Some(bindings) = self.visible.get_mut(&name) {
+                bindings.pop();
+                if bindings.is_empty() {
+                    self.visible.remove(&name);
+                }
+            }
+        }
+    }
+
+    fn truncate(&mut self, len: usize) {
+        while self.frames.len() > len {
+            self.pop();
+        }
+    }
+
+    fn bind(&mut self, name: &str, symbol: Symbol) {
+        let frame = self.frames.len() - 1;
+        self.visible
+            .entry(name.to_string())
+            .or_default()
+            .push((symbol, frame));
+        self.trail.push(name.to_string());
+    }
+
+    fn resolve(&self, name: &str) -> Option<Symbol> {
+        self.visible.get(name)?.last().map(|(symbol, _)| *symbol)
+    }
+
+    /// Whether the innermost scope itself binds `name`.
+    fn innermost_binds(&self, name: &str) -> bool {
+        self.visible
+            .get(name)
+            .and_then(|bindings| bindings.last())
+            .is_some_and(|(_, frame)| *frame + 1 == self.frames.len())
+    }
+}
+
+#[derive(Default)]
+struct Lower {
+    next_symbol: Symbol,
+    next_expr_id: ExprId,
+    scopes: Scopes,
+    /// Function bindings seen by a group pre-pass, keyed by the start of the
+    /// binding's name: `Some` is its reserved symbol, `None` a repeat of an
+    /// earlier name in the group, which shadows it.
+    grouped: HashMap<usize, Option<Symbol>>,
+    errors: Vec<GoatError>,
+    warnings: Vec<GoatError>,
+    depth: usize,
+    file: FileId,
+    /// The names the prelude defines, in scope for the user's source.
+    prelude_scope: HashMap<String, Symbol>,
+    list_leaves: usize,
+    /// Every declared tag, built-in and written: one flat namespace for the
+    /// whole program, each tag with the closed group it belongs to, if any.
+    tags: HashMap<String, Option<Arc<Group>>>,
+    /// The tags the host provides, which a program may not declare again.
+    host_tags: HashSet<String>,
+    /// Each tag's place in declaration order, which `<` follows (ADR 0036).
+    tag_ranks: HashMap<String, u32>,
+    tag_groups: Vec<Vec<String>>,
+    dot_calls: HashMap<ExprId, DotCall>,
+    takes: HashMap<ExprId, Take>,
+    /// Functions whose first parameter is `self`, by id, until a record
+    /// literal claims one as a field. Any left over is a `self` outside a
+    /// record.
+    unclaimed_methods: HashMap<ExprId, Span>,
+    /// The foreign types in scope by the symbol their declaration binds, each
+    /// as the host's `module.name`. A name is a type in a signature only
+    /// when it resolves to one of these.
+    foreign_types: HashMap<Symbol, String>,
+}
+
+impl Lower {
+    /// Parse and lower one source text, stamping its spans with `file`. The
+    /// prelude's names are in scope when `file` is the user's.
+    fn lower_source(&mut self, source: &str, file: FileId) -> Result<Expr, Vec<GoatError>> {
+        self.file = file;
+        let recovered = interp::parse_recovering(source);
+        let mut diagnostics = recovered.diagnostics;
+        // Past the nesting limit every other diagnostic is a cascade of it.
+        if diagnostics.iter().any(|d| d.message == interp::TOO_DEEP) {
+            diagnostics.retain(|d| d.message == interp::TOO_DEEP);
+        }
+        if !diagnostics.is_empty() {
+            return Err(diagnostics
+                .into_iter()
+                .map(|d| {
+                    let message = match d.message.as_str() {
+                        interp::TOO_DEEP => d.message,
+                        other => format!("parse error: {other}"),
+                    };
+                    GoatError::new(Span::in_file(d.span.start, d.span.end, file), message)
+                })
+                .collect());
+        }
+        let goat = Goat::cast(recovered.cst.root()).expect("the root is the goat node");
+        debug_assert!(self.grouped.is_empty());
+        for decl in goat.tag_decls() {
+            self.declare_tags(decl.node());
+        }
+        self.scopes.push();
+        for (name, symbol) in &self.prelude_scope {
+            self.scopes.bind(name, *symbol);
+        }
+        let root = self.lower_goat(goat);
+        self.scopes.pop();
+        let mut stray: Vec<Span> = self
+            .unclaimed_methods
+            .drain()
+            .map(|(_, span)| span)
+            .collect();
+        stray.sort_by_key(|span| (span.start, span.end));
+        for span in stray {
+            self.errors.push(GoatError::new(
+                span,
+                "`self` only works in a function written right inside a record, like `{moved: program(self) do … done}`.",
+            ));
+        }
+        Ok(root)
+    }
+
+    fn span_of(&self, pair: &Node) -> Span {
+        let s = pair.span();
+        Span::in_file(s.start, s.end, self.file)
+    }
+
+    fn fresh_symbol(&mut self) -> Symbol {
+        let s = self.next_symbol;
+        self.next_symbol += 1;
+        s
+    }
+
+    fn fresh_id(&mut self) -> ExprId {
+        let id = self.next_expr_id;
+        self.next_expr_id += 1;
+        id
+    }
+
+    fn node(&mut self, span: Span, kind: ExprKind) -> Expr {
+        Expr {
+            id: self.fresh_id(),
+            span,
+            kind,
+        }
+    }
+
+    fn bind(&mut self, name: &str) -> Symbol {
+        let symbol = self.fresh_symbol();
+        self.bind_as(name, symbol);
+        symbol
+    }
+
+    fn bind_as(&mut self, name: &str, symbol: Symbol) {
+        self.scopes.bind(name, symbol);
+    }
+
+    /// Resolve a use to the nearest enclosing binding, innermost scope first.
+    fn resolve(&self, name: &str) -> Option<Symbol> {
+        self.scopes.resolve(name)
+    }
+}

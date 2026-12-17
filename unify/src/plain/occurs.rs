@@ -511,4 +511,50 @@ pub(super) proof fn lemma_occ_free_const(s: &Store, g: Tgt, t: Typ)
     reveal_with_fuel(reads, 2);
 }
 
+/// `p` stands in `t` as a type or a row variable, a flag included, where `apply` reads `t`
+/// (`occT` of `GoatUnifySpec.v`). A function's arguments are read by a recursion on the index, as
+/// `pres_args` reads them.
+pub open spec fn occ_t(p: u32, t: Typ) -> bool
+    decreases t, 2nat, 0nat,
+{
+    match t {
+        Typ::Var(v) => v == p,
+        Typ::Func(_, r) => occ_args(p, t, 0) || occ_t(p, *r),
+        Typ::Record(r) => occ_rw(p, r),
+        Typ::Variant(r) => occ_rw(p, r),
+        _ => false,
+    }
+}
+
+pub open spec fn occ_args(p: u32, t: Typ, i: nat) -> bool
+    decreases t, 1nat, (if t is Func {
+        (t->Func_0.len() - i) as nat
+    } else {
+        0nat
+    }),
+{
+    match t {
+        Typ::Func(xs, _) => if i < xs.len() {
+            occ_t(p, xs[i as int]) || occ_args(p, t, i + 1)
+        } else {
+            false
+        },
+        _ => false,
+    }
+}
+
+pub open spec fn occ_rw(p: u32, r: Rw) -> bool
+    decreases r, 2nat, 0nat,
+{
+    match r {
+        Rw::Ext(_, t, m, rest) => occ_t(p, *t) || occ_t(p, *m) || occ_rw(p, *rest),
+        Rw::Maybe(_, q, t, m, rest) => occ_t(p, *q) || occ_t(p, *t) || occ_t(p, *m) || occ_rw(
+            p,
+            *rest,
+        ),
+        Rw::Var(w) => w == p,
+        Rw::Empty => false,
+    }
+}
+
 } // verus!

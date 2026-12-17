@@ -2,35 +2,16 @@
 //! constructs the checker lowers to (a trap, a host call, a tag group, a method literal), and
 //! forged ones that must fail.
 
+#[path = "vtyping/mod.rs"]
+mod common;
+
+use common::{L0, L1, TA, XA, app, bx, field, no_host, rejected, var};
 use goat_cert::env::Sort;
 use goat_cert::syntax::*;
 use goat_cert::{ArmDeriv, Cert, Deriv, check};
 use std::sync::Arc;
 
-const TA: Atom = 1;
-const XA: Atom = 2;
 const XI: Atom = 3;
-const L0: Label = 0;
-const L1: Label = 1;
-
-fn bx<T>(t: T) -> Box<T> {
-    Box::new(t)
-}
-
-fn field(label: Label, value: Exp) -> Field {
-    Field {
-        label,
-        value,
-        method: false,
-    }
-}
-
-fn var() -> Deriv {
-    Deriv::Var {
-        cs: vec![],
-        cr: vec![],
-    }
-}
 
 fn var_at((a, t): (Atom, Typ)) -> Deriv {
     Deriv::Var {
@@ -39,28 +20,8 @@ fn var_at((a, t): (Atom, Typ)) -> Deriv {
     }
 }
 
-fn app(f: Deriv, a: Deriv) -> Deriv {
-    Deriv::App(bx(f), bx(a))
-}
-
-fn no_host(exp: Exp, ty: Typ, deriv: Deriv) -> Cert {
-    Cert {
-        host: vec![],
-        exp,
-        ty,
-        deriv,
-    }
-}
-
 fn row2(a: Typ, b: Typ) -> Row {
     Row::ext(L0, a, Row::ext(L1, b, Row::Empty))
-}
-
-fn rejected(cert: &Cert, rule: &str) {
-    match check(cert) {
-        Ok(()) => panic!("a forged certificate verified"),
-        Err(e) => assert_eq!(e.rule, rule, "{e}"),
-    }
 }
 
 /// `let id = program(a) do a done in {l0: id(true), l1: id(())}`
