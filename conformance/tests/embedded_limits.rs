@@ -189,4 +189,27 @@ fn wasmtime_supports_custom_page_sizes_but_the_embedded_heap_does_not_use_them()
     assert!(Module::new(&default, &wasm).is_ok());
 }
 
-conformance::suite!(Wasmtime Wamr Native; a_program_within_its_heap_budget_runs_and_frees_everything a_program_past_its_heap_budget_traps_with_a_message freed_blocks_are_reused_so_a_long_loop_fits_a_small_budget one_character_strings_come_from_the_arena_and_go_back_to_it keeping_one_character_strings_past_the_budget_traps_with_a_message the_default_budget_is_declared_and_holds_a_modest_list calls_nested_past_the_bound_trap_with_a_message a_tail_call_does_not_count_against_the_bound running_out_of_memory_names_a_range_of_the_source calling_too_deeply_names_a_range_of_the_source);
+struct Windy(usize);
+
+impl goat::Host for Windy {
+    fn signature(&self, module: &str, name: &str) -> Option<(Vec<goat::Boundary>, goat::Boundary)> {
+        (module == "test" && name == "gust").then(|| (vec![], goat::Boundary::Str))
+    }
+
+    fn call(&mut self, _: &str, _: &str, _: &[goat::HostValue]) -> Result<goat::HostValue, String> {
+        Ok(goat::HostValue::Str("x".repeat(self.0)))
+    }
+}
+
+fn a_host_string_past_the_heap_budget_traps_with_a_message(runtime: Runtime) {
+    let src = "gust = foreign \"test\" \"gust\" () -> String\nprint(gust())";
+    let wasm = wasm_with(Profile::Embedded, limits(1 << 10, 1024), src);
+    let (run, _) = conformance::execute_with_host(runtime, &wasm, Windy(100)).expect("fits");
+    assert_eq!(run.printed, ["x".repeat(100)]);
+    let error = conformance::execute_with_host(runtime, &wasm, Windy(4000))
+        .err()
+        .expect("traps");
+    assert_eq!(error, format!("trap: {HEAP_BUDGET_EXHAUSTED}"));
+}
+
+conformance::suite!(Wasmtime Wamr Native; a_host_string_past_the_heap_budget_traps_with_a_message a_program_within_its_heap_budget_runs_and_frees_everything a_program_past_its_heap_budget_traps_with_a_message freed_blocks_are_reused_so_a_long_loop_fits_a_small_budget one_character_strings_come_from_the_arena_and_go_back_to_it keeping_one_character_strings_past_the_budget_traps_with_a_message the_default_budget_is_declared_and_holds_a_modest_list calls_nested_past_the_bound_trap_with_a_message a_tail_call_does_not_count_against_the_bound running_out_of_memory_names_a_range_of_the_source calling_too_deeply_names_a_range_of_the_source);

@@ -216,7 +216,9 @@ impl<H: Host> Guest<H> {
     /// A goat string holding `text`, owned by the caller (count 1).
     pub fn string(&mut self, text: &str) -> Result<Object, String> {
         let len = u32::try_from(text.len()).map_err(|_| "string too long".to_string())?;
-        let size = STR_BYTES as u32 + len;
+        let size = (STR_BYTES as u32)
+            .checked_add(len)
+            .ok_or_else(|| "string too long".to_string())?;
         let at = self.module.object1(&mut self.core, "goat_alloc", size)?;
         let instance = &mut self.core.instance;
         instance.write(at + STR_LEN, &len.to_le_bytes())?;
