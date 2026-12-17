@@ -85,7 +85,7 @@ final class NativeEngineTests: XCTestCase {
             if case .failed = engine.phase { true } else { false }
         }
         guard case .failed(let message) = engine.phase else { return }
-        XCTAssertTrue(message.contains("looks stuck"), message)
+        XCTAssertTrue(message.contains("got stuck"), message)
 
         engine.run(source: presses())
         await waitFor(engine, "the new program to run") { engine.phase == .running && self.lineEnd(engine) == 0 }

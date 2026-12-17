@@ -169,7 +169,7 @@ export class GoatFormatter implements Formatter {
       if (!compiled.ok) return false;
       return await new Promise<boolean>((resolve) => {
         this.#options.runner.start(
-          { mode: "highlight", module: compiled.module },
+          { mode: "highlight", module: compiled.module, compiler: this.#options.compiler },
           {
             onReady: () => {
               this.#ready = true;

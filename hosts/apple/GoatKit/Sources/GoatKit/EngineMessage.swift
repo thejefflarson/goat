@@ -1,7 +1,8 @@
 import Foundation
 
 /// What running a program again did to the one already live: the model was kept,
-/// or the program started over for `reason` (ADR 0035).
+/// or the program started over for `reason` (ADR 0035). The engine words it
+/// (`summary`), so every host says the same sentence.
 public struct Reload: Equatable, Sendable {
     public struct Reason: Decodable, Equatable, Sendable {
         public let kind: String
@@ -10,26 +11,9 @@ public struct Reload: Equatable, Sendable {
 
     /// Nil when the model was kept.
     public let reason: Reason?
+    public let summary: String
 
     public var keptModel: Bool { reason == nil }
-
-    public var summary: String {
-        guard let reason else { return "Reloaded: your program's data was kept." }
-        return "Reloaded: your program started over because \(reason.explanation)."
-    }
-}
-
-extension Reload.Reason {
-    var explanation: String {
-        switch (kind, args.count) {
-        case ("field_added", 1): "the field \(args[0]) is new"
-        case ("type_changed", 3): "\(args[0]) changed from \(args[1]) to \(args[2])"
-        case ("method_lost", 1): "the method \(args[0]) is gone"
-        case ("method_added", 1): "the method \(args[0]) is new"
-        case ("reshaped", _): "its data changed shape"
-        default: ([kind] + args).joined(separator: " ")
-        }
-    }
 }
 
 /// What the native engine (hosts/apple/engine, goat_engine.h) reports to the app.
@@ -55,7 +39,7 @@ public enum EngineMessage: Equatable, Sendable {
 
 extension EngineMessage: Decodable {
     private enum Keys: String, CodingKey {
-        case type, diagnostics, lines, state, message, outcome, reason
+        case type, diagnostics, lines, state, message, outcome, reason, says
     }
 
     public init(from decoder: Decoder) throws {
@@ -72,12 +56,13 @@ extension EngineMessage: Decodable {
                 try values.decode(State.self, forKey: .state),
                 message: try values.decodeIfPresent(String.self, forKey: .message))
         case "reloaded":
+            let says = try values.decode(String.self, forKey: .says)
             switch try values.decode(String.self, forKey: .outcome) {
             case "kept":
-                self = .reloaded(Reload(reason: nil))
+                self = .reloaded(Reload(reason: nil, summary: says))
             case "reset":
                 let reason = try values.decodeIfPresent(Reload.Reason.self, forKey: .reason)
-                self = .reloaded(Reload(reason: reason ?? Reload.Reason(kind: "its code changed", args: [])))
+                self = .reloaded(Reload(reason: reason ?? Reload.Reason(kind: "reshaped", args: []), summary: says))
             case let other:
                 throw DecodingError.dataCorruptedError(
                     forKey: .outcome, in: values, debugDescription: "unknown reload outcome \(other)")

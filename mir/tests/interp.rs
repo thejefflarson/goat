@@ -1,7 +1,5 @@
-mod common;
-
-use common::*;
 use goat_mir::*;
+use goat_testkit::mir_build::*;
 
 fn run_verified(p: &Program) -> Outcome {
     assert_eq!(verify(p), Ok(()));

@@ -4,10 +4,11 @@ version = "0.1.0"
 authors = ["Jeff Larson <thejefflarson@gmail.com>"]
 edition = "2024"
 publish = false
-description = "Shared helpers for goat's checker tests."
+description = "Shared helpers for goat's tests."
 
 [dependencies]
 goat_checker = { path = "../checker" }
+goat_mir = { version = "0.1.0", path = "../mir" }
 goat_unify = { version = "0.1.0", path = "../unify" }
 
 [lints]

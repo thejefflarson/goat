@@ -16,7 +16,8 @@ type Entry =
   | "gw_compile_theme"
   | "gw_tokenize"
   | "gw_tokenize_canvas"
-  | "gw_compile_editor";
+  | "gw_compile_editor"
+  | "gw_reload_says";
 
 // The vocabulary a program is written against: the turtle's, the canvas host's
 // (`Frame`, `MousePress`, `Dot`, ...), or the theme's (`Swatch`), which
@@ -40,7 +41,7 @@ const COMPLETE: Record<Host, CompleteEntry> = {
 
 type CompleteEntry = "gw_complete" | "gw_complete_canvas";
 
-interface CompilerExports {
+export interface CompilerExports {
   memory: WebAssembly.Memory;
   gw_alloc(len: number): number;
   gw_free(ptr: number, len: number): void;
@@ -56,6 +57,9 @@ interface CompilerExports {
   gw_tokenize(ptr: number, len: number): number;
   gw_tokenize_canvas(ptr: number, len: number): number;
   gw_compile_editor(ptr: number, len: number): number;
+  gw_reload_says(ptr: number, len: number): number;
+  gw_stuck_message(): number;
+  gw_clamp_step(elapsedMs: number): number;
   gw_host_tags(): number;
   gw_host_tags_canvas(): number;
   gw_complete(ptr: number, len: number, cursor: number): number;
@@ -97,7 +101,7 @@ export async function loadCompiler(url: string | URL): Promise<WebAssembly.Modul
   return WebAssembly.compile(await response.arrayBuffer());
 }
 
-function invoke(instance: WebAssembly.Instance, entry: Entry, source: string): { ok: boolean; payload: Uint8Array } {
+export function invoke(instance: WebAssembly.Instance, entry: Entry, source: string): { ok: boolean; payload: Uint8Array } {
   const exports = instance.exports as unknown as CompilerExports;
   const { memory, gw_alloc, gw_free } = exports;
   const text = new TextEncoder().encode(source);
@@ -108,7 +112,7 @@ function invoke(instance: WebAssembly.Instance, entry: Entry, source: string): {
   return takeRecord(exports, rec);
 }
 
-function takeRecord(exports: CompilerExports, rec: number): { ok: boolean; payload: Uint8Array } {
+export function takeRecord(exports: CompilerExports, rec: number): { ok: boolean; payload: Uint8Array } {
   const { memory, gw_free_result } = exports;
   const view = new DataView(memory.buffer);
   const tag = view.getUint8(rec);

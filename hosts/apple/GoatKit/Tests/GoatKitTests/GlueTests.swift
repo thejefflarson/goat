@@ -20,13 +20,15 @@ final class EngineMessageTests: XCTestCase {
 
     func testDecodesHowARerunReloaded() {
         XCTAssertEqual(
-            EngineMessage.decode(#"{"type":"reloaded","outcome":"kept"}"#), .reloaded(Reload(reason: nil)))
+            EngineMessage.decode(#"{"type":"reloaded","outcome":"kept","says":"kept going"}"#),
+            .reloaded(Reload(reason: nil, summary: "kept going")))
         let reset = EngineMessage.decode(
-            #"{"type":"reloaded","outcome":"reset","reason":{"kind":"field_added","args":["z"]}}"#)
+            #"{"type":"reloaded","outcome":"reset","reason":{"kind":"field_added","args":["z"]},"says":"started over: z is new"}"#)
         guard case .reloaded(let reload) = reset else { return XCTFail("\(String(describing: reset))") }
         XCTAssertFalse(reload.keptModel)
-        XCTAssertEqual(reload.summary, "Reloaded: your program started over because the field z is new.")
-        XCTAssertNil(EngineMessage.decode(#"{"type":"reloaded","outcome":"maybe"}"#))
+        XCTAssertEqual(reload.summary, "started over: z is new")
+        XCTAssertNil(EngineMessage.decode(#"{"type":"reloaded","outcome":"maybe","says":"?"}"#))
+        XCTAssertNil(EngineMessage.decode(#"{"type":"reloaded","outcome":"kept"}"#))
     }
 
     func testRetiredBeatMessagesAreDropped() {

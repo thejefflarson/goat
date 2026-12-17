@@ -36,6 +36,8 @@ mod unfold;
 mod wf;
 
 #[cfg(verus_keep_ghost)]
+pub use crate::equiv::req::*;
+#[cfg(verus_keep_ghost)]
 pub use apply::*;
 use bind::*;
 #[cfg(verus_keep_ghost)]
@@ -385,13 +387,6 @@ pub open spec fn curry(args: Seq<Typ>, r: Typ) -> Typ
     } else {
         Typ::Func(seq![args[0]], Box::new(curry(args.drop_first(), r)))
     }
-}
-
-/// Rocq's `teq` on the plain fragment. Without `mu`, rows and `teq_swap`, its syntax-directed
-/// rules (`teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow`, and reflexivity on
-/// variables) hold exactly between types that are the same, once functions are curried (`curry`).
-pub open spec fn teq(u: Typ, v: Typ) -> bool {
-    u == v
 }
 
 } // verus!

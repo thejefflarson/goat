@@ -17,6 +17,7 @@ import {
   isReloadableModule,
   startLoop,
 } from "./loop.ts";
+import { createPolicy } from "./policy.ts";
 import { type FromWorker, Heartbeat, type ToWorker } from "./protocol.ts";
 import { animate, run, stopMessage } from "./runtime.ts";
 import { CanvasScene, type DrawingContext, type HostEvent, SpanScene, SwatchScene, constructEvent, subscriptions } from "./scene.ts";
@@ -69,6 +70,7 @@ export function createWorkerCore(env: WorkerCoreEnv) {
       cancelRaf: env.cancelRaf,
       now: env.now,
       onError: (failure) => env.post({ type: "failed", message: failure }),
+      policy: createPolicy(message.compiler),
       around: (call) => heartbeat.during(call),
     });
     if (loop.running) env.post({ type: "ready", subscriptions: subscriptions(exports) });

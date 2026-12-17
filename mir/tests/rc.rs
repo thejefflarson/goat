@@ -1,7 +1,7 @@
-mod common;
-
-use common::*;
 use goat_mir::*;
+use goat_testkit::host::Recorder;
+use goat_testkit::mir_build::*;
+use goat_testkit::mir_infer::infer_locals;
 
 const STR: MTy = MTy::Ptr(HeapKind::Str);
 

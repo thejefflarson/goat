@@ -7,8 +7,10 @@ use crate::engine::{Budgets, Command, Outbox};
 use crate::events::{EngineEvent, Tags};
 use crate::protocol::{self, State};
 use crate::turtle::{Drawing, TurtleHost};
-use goat::runtime::{Interactive, build_engine, engine_config, pulley, run_to_end_in};
-use goat::{GoatError, LiveProgram, SceneSink};
+use goat::runtime::{
+    Interactive, build_engine, engine_config, is_stuck_stop, pulley, run_to_end_in,
+};
+use goat::{GoatError, LiveProgram, STUCK_MESSAGE, SceneSink, clamp_step};
 use goat_detect::Vocabulary;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -253,7 +255,7 @@ impl Worker {
             Active::Live(live) if now >= live.next_tick => {
                 let elapsed = live
                     .last_tick
-                    .map_or(0.0, |last| (now - last).as_secs_f64() * 1e3);
+                    .map_or(0.0, |last| clamp_step((now - last).as_secs_f64() * 1e3));
                 (live.last_tick, live.next_tick) = (Some(now), now + FRAME_INTERVAL);
                 let stepped = live
                     .program
@@ -295,7 +297,11 @@ impl Worker {
     fn fail(&mut self, message: &str) {
         self.flush_output();
         self.active = Active::Idle;
-        let text = format!("your program stopped: {}", plain(message));
+        let text = if is_stuck_stop(message) {
+            STUCK_MESSAGE.to_string()
+        } else {
+            format!("your program stopped: {}", plain(message))
+        };
         self.post(protocol::state(State::Failed, Some(&text)));
     }
 }

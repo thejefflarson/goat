@@ -8,6 +8,8 @@ pub mod budget;
 pub mod cycles;
 pub mod envindex;
 pub mod envtrack;
+#[cfg(verus_keep_ghost)]
+pub mod equiv;
 pub mod flow;
 pub mod inst;
 pub mod kinds;

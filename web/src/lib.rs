@@ -44,6 +44,13 @@
 //!   one 9-byte entry per token: `kind: u8` (a `TOKEN_*` constant), then
 //!   `start: u32` and `end: u32`, byte offsets. Names and punctuation are left
 //!   out. `TAG_ERR` carries a message and no tokens.
+//! - `gw_reload_says` takes what a reload did, as UTF-8 lines: `refreshed`, or
+//!   `reset` followed by the reason's kind and its names, one per line. It
+//!   returns `TAG_OK` with the sentence the editor shows (`goat::Reloaded::says`).
+//! - `gw_stuck_message` takes no input and returns `TAG_OK` with what a host says
+//!   when it stops a program that outlived its frame budget.
+//! - `gw_clamp_step` takes a frame's elapsed milliseconds and returns the step to
+//!   report in a `Tick`, as a plain `f64` (`goat::clamp_step`).
 //! - `gw_complete` takes the source and a byte offset for the cursor, and
 //!   returns `TAG_OK` with what the checker offers there (see
 //!   `completion::complete`), empty where nothing completes. It answers on
@@ -259,6 +266,33 @@ pub unsafe extern "C" fn gw_check_theme(src_ptr: u32, src_len: u32) -> u32 {
     }
 }
 
+/// The sentence for a reload; `src_ptr..src_ptr + src_len` holds its lines (see
+/// the module docs). Returns the result record's address.
+///
+/// # Safety
+/// `src_ptr..src_ptr + src_len` must be readable memory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gw_reload_says(src_ptr: u32, src_len: u32) -> u32 {
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { reload_says_at(src_ptr as usize as *const u8, src_len as usize) as usize as u32 }
+}
+
+/// What a host says when it stops a stuck program; returns the result record's address.
+#[unsafe(no_mangle)]
+pub extern "C" fn gw_stuck_message() -> u32 {
+    stuck_message_record() as usize as u32
+}
+
+fn stuck_message_record() -> *mut u8 {
+    make_record(TAG_OK, goat::STUCK_MESSAGE.as_bytes().to_vec())
+}
+
+/// The step a frame event reports for `elapsed_ms` since the last one.
+#[unsafe(no_mangle)]
+pub extern "C" fn gw_clamp_step(elapsed_ms: f64) -> f64 {
+    goat::clamp_step(elapsed_ms)
+}
+
 /// The turtle host's tag names, space separated; returns the result record's address.
 #[unsafe(no_mangle)]
 pub extern "C" fn gw_host_tags() -> u32 {
@@ -400,6 +434,26 @@ unsafe fn compile_record(ptr: *const u8, len: usize, compile: Compiler) -> *mut 
         Err(problem) => (TAG_ERR, problem.into_bytes()),
     };
     make_record(tag, payload)
+}
+
+/// # Safety
+/// `ptr..ptr + len` must be readable memory (or `len` must be 0).
+unsafe fn reload_says_at(ptr: *const u8, len: usize) -> *mut u8 {
+    // SAFETY: forwarded from the caller's contract.
+    let (tag, payload) = match unsafe { source_at(ptr, len) } {
+        Ok(lines) => (TAG_OK, reload_says(lines).into_bytes()),
+        Err(problem) => (TAG_ERR, problem.into_bytes()),
+    };
+    make_record(tag, payload)
+}
+
+fn reload_says(lines: &str) -> String {
+    let mut lines = lines.lines();
+    match lines.next() {
+        Some("refreshed") => goat::Reloaded::Refreshed,
+        _ => goat::Reloaded::Reset(goat::ResetReason::of(lines.map(String::from).collect())),
+    }
+    .says()
 }
 
 /// Like `compile_at`, with structured diagnostics instead of the rendered ones.
@@ -673,6 +727,36 @@ mod tests {
     unsafe fn check_theme_at(ptr: *const u8, len: usize) -> *mut u8 {
         // SAFETY: forwarded from the caller's contract.
         unsafe { check_record(ptr, len, compile_theme) }
+    }
+
+    #[test]
+    fn a_reload_says_the_contracts_sentence() {
+        let says = |lines: &str| {
+            let (tag, payload) = record_of(reload_says_at, lines.as_bytes());
+            assert_eq!(tag, TAG_OK);
+            String::from_utf8(payload).unwrap()
+        };
+        assert_eq!(
+            says("refreshed"),
+            "Updated: the ball kept going with your new `update`."
+        );
+        assert_eq!(
+            says("reset\nmethod_lost\ngrow"),
+            "Your sketch started over because the ball got a new method, `grow`."
+        );
+        assert_eq!(
+            says("reset"),
+            "Your sketch started over because your change reshaped what it remembers."
+        );
+    }
+
+    #[test]
+    fn the_frame_policy_is_goats() {
+        assert_eq!(gw_clamp_step(16.0), 16.0);
+        assert_eq!(gw_clamp_step(5_000.0), 250.0);
+        let (tag, payload) = record_of(|_, _| stuck_message_record(), b"");
+        assert_eq!(tag, TAG_OK);
+        assert_eq!(payload, goat::STUCK_MESSAGE.as_bytes());
     }
 
     fn run(source: &[u8]) -> (u8, Vec<u8>) {

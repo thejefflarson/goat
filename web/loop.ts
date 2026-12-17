@@ -10,6 +10,7 @@
 // watchdog does, fed by `around`. A call that returns but took longer than a
 // frame budget stops the loop too.
 
+import type { Policy } from "./policy.ts";
 import { createHost, readString, stopMessage } from "./runtime.ts";
 import {
   CanvasScene,
@@ -24,7 +25,6 @@ import {
 
 export const FRAME_BUDGET_MS = 1000;
 export const NOT_RUNNING_MESSAGE = "the program is not running";
-export const STUCK_MESSAGE = "your program got stuck: it kept running without finishing, so it was stopped";
 
 export interface DomEvent {
   key?: string;
@@ -52,6 +52,8 @@ export interface LoopEnv {
   cancelRaf(handle: number): void;
   now(): number;
   onError(message: string): void;
+  // The frame step and the stuck message, which goat decides (ADR 0018).
+  policy: Pick<Policy, "clampStep" | "stuckMessage">;
   // Wraps every call into goat, so a host can mark when goat is running.
   around?<T>(call: () => T): T;
 }
@@ -156,7 +158,7 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
     try {
       const result = env.around ? env.around(call) : call();
       if (env.now() - started > FRAME_BUDGET_MS) {
-        fail(STUCK_MESSAGE);
+        fail(env.policy.stuckMessage);
         return undefined;
       }
       return result;
@@ -252,7 +254,7 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
         old.goat_free_static();
       });
     }
-    if (running && env.now() - started > FRAME_BUDGET_MS) fail(STUCK_MESSAGE);
+    if (running && env.now() - started > FRAME_BUDGET_MS) fail(env.policy.stuckMessage);
     return outcome;
   };
 
@@ -280,7 +282,7 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
   const frame = (time: number) => {
     if (!running) return;
     if (wanted.has("Tick")) {
-      send({ kind: "Tick", dt: last === undefined ? 0 : time - last });
+      send({ kind: "Tick", dt: last === undefined ? 0 : env.policy.clampStep(time - last) });
     }
     last = time;
     if (running) guarded(() => exports.goat_draw(model));
@@ -370,6 +372,7 @@ export async function runInteractive(
   moduleBytes: BufferSource,
   canvas: HTMLCanvasElement,
   onError: (message: string) => void,
+  policy: LoopEnv["policy"],
   around?: LoopEnv["around"],
 ): Promise<Loop> {
   const exports = await instantiateInteractive(moduleBytes, canvas.getContext("2d") as DrawingContext);
@@ -380,6 +383,7 @@ export async function runInteractive(
     cancelRaf: (handle) => cancelAnimationFrame(handle),
     now: () => performance.now(),
     onError,
+    policy,
     around,
   });
 }
