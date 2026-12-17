@@ -6,7 +6,7 @@
 
    [ceq] is a greatest fixed point, built without the coinduction machinery:
    [ceq a b] holds when some relation [S] containing the pair is a
-   bisimulation.  One round of the game ([step S]) unrolls both sides to a head
+   bisimulation.  One round of the game ([step_equi S]) unrolls both sides to a head
    that is not a [mu] ([hnf]) and asks the two heads to agree: [teq] decides
    the base types and the row rearrangements, and the components of an arrow,
    a group or a record field are related by [S].  Rows are compared up to
@@ -58,12 +58,12 @@ Inductive cteq (R : typ -> typ -> Prop) : typ -> typ -> Prop :=
 
 (* One round of the game: every head of either side is matched by a head of
    the other. *)
-Definition step (S : typ -> typ -> Prop) (a b : typ) : Prop :=
+Definition step_equi (S : typ -> typ -> Prop) (a b : typ) : Prop :=
   (forall H, hnf a H -> exists H', hnf b H' /\ cteq S H H') /\
   (forall H', hnf b H' -> exists H, hnf a H /\ cteq S H H').
 
 Definition ceq (a b : typ) : Prop :=
-  exists S, (forall x y, S x y -> step S x y) /\ S a b.
+  exists S, (forall x y, S x y -> step_equi S x y) /\ S a b.
 
 Definition crow (R R' : row) : Prop := crq ceq R R'.
 
@@ -87,7 +87,7 @@ Proof.
 Qed.
 
 Lemma step_mono : forall (S S' : typ -> typ -> Prop),
-  (forall x y, S x y -> S' x y) -> forall a b, step S a b -> step S' a b.
+  (forall x y, S x y -> S' x y) -> forall a b, step_equi S a b -> step_equi S' a b.
 Proof.
   intros S S' H a b [H1 H2]. split; intros X HX.
   - destruct (H1 _ HX) as (Y & ? & ?). exists Y. eauto using cteq_mono.
@@ -109,19 +109,19 @@ Proof.
   - apply cteq_rec. apply crq_flip. assumption.
 Qed.
 
-Lemma ceq_step : forall a b, ceq a b -> step ceq a b.
+Lemma ceq_step : forall a b, ceq a b -> step_equi ceq a b.
 Proof.
   intros a b (S & Hs & Hab). eapply step_mono; [ | apply Hs; exact Hab ].
   intros x y Hxy. exists S. split; assumption.
 Qed.
 
 Lemma ceq_coind : forall S : typ -> typ -> Prop,
-  (forall x y, S x y -> step S x y) -> forall a b, S a b -> ceq a b.
+  (forall x y, S x y -> step_equi S x y) -> forall a b, S a b -> ceq a b.
 Proof. intros S Hs a b H. exists S. split; assumption. Qed.
 
-Lemma ceq_of_step : forall a b, step ceq a b -> ceq a b.
+Lemma ceq_of_step : forall a b, step_equi ceq a b -> ceq a b.
 Proof.
-  intros a b H. apply (ceq_coind (step ceq)); [ | exact H ].
+  intros a b H. apply (ceq_coind (step_equi ceq)); [ | exact H ].
   intros x y Hxy. eapply step_mono; [ | exact Hxy ]. exact ceq_step.
 Qed.
 
@@ -568,7 +568,7 @@ Proof.
       * exists X'. split; assumption.
 Qed.
 
-Lemma ap_step : forall st sr, lc_sub st sr -> forall P P', Sap st sr P P' -> step (Sap st sr) P P'.
+Lemma ap_step : forall st sr, lc_sub st sr -> forall P P', Sap st sr P P' -> step_equi (Sap st sr) P P'.
 Proof.
   intros st sr Hl P P' [H | (C & C' & Hc & -> & ->)].
   - eapply step_mono; [ | apply ceq_step; exact H ]. intros x y Hxy. left. exact Hxy.

@@ -4,7 +4,7 @@
 
    The fragment is the types with no recursion, no tag group and no row
    variable: base types, variables, arrows, and, when [b] is [true], records
-   of closed rows ([crow]: a spine of fields, no tail variable, no presence
+   of closed rows ([crow_unify]: a spine of fields, no tail variable, no presence
    entry), fields again in the fragment.  Substitution images are arbitrary:
    the variables stand for any type, and an image may hold a presence entry or
    a row variable the unifier never sees.  What is assumed of the substitution
@@ -48,33 +48,33 @@ Fixpoint cp (b : bool) (T : typ) {struct T} : Prop :=
   match T with
   | typ_Int | typ_Float | typ_Bool | typ_Unit | typ_String | typ_Var _ => True
   | typ_Arrow A B => cp b A /\ cp b B
-  | typ_Record R => b = true /\ crow b R
+  | typ_Record R => b = true /\ crow_unify b R
   | _ => False
   end
-with crow (b : bool) (R : row) {struct R} : Prop :=
+with crow_unify (b : bool) (R : row) {struct R} : Prop :=
   match R with
   | row_Empty => True
-  | row_Ext _ T R' => cp b T /\ crow b R'
+  | row_Ext _ T R' => cp b T /\ crow_unify b R'
   | _ => False
   end.
 
-Lemma crow_cext : forall b R, crow b R -> cext R.
+Lemma crow_cext : forall b R, crow_unify b R -> cext R.
 Proof. intros b R. induction R; simpl; try tauto. Qed.
 
-Lemma crow_rm : forall b l R, crow b R -> crow b (rm_l l R).
+Lemma crow_rm : forall b l R, crow_unify b R -> crow_unify b (rm_l l R).
 Proof.
   intros b l R. induction R; simpl; try tauto.
   intros [HT HR]. destruct (Nat.eqb l l0); [ exact HR | simpl; auto ].
 Qed.
 
-Lemma crow_get : forall b l R T, crow b R -> get_l l R = Some T -> cp b T.
+Lemma crow_get : forall b l R T, crow_unify b R -> get_l l R = Some T -> cp b T.
 Proof.
   intros b l R T. induction R; simpl; try tauto; try (intros _ E; discriminate E).
   intros [HT HR] E. destruct (Nat.eqb l l0); [ inversion E; subst; exact HT | eauto ].
 Qed.
 
 Lemma cp_lcb : forall b,
-  (forall T, cp b T -> forall k, lcb k T = true) /\ (forall R, crow b R -> forall k, lcrb k R = true).
+  (forall T, cp b T -> forall k, lcb k T = true) /\ (forall R, crow_unify b R -> forall k, lcrb k R = true).
 Proof.
   intros b. apply typ_row_mutind; simpl; try (intros; reflexivity); try (intros; contradiction).
   - intros A IHA B IHB [HA HB] k. rewrite (IHA HA), (IHB HB). reflexivity.
@@ -88,7 +88,7 @@ Definition CpS (b : bool) (s : sub) : Prop :=
   (forall x, cp b (sT s x)) /\ (forall r, sR s r = row_Var r).
 
 Lemma cp_ap : forall b s, CpS b s ->
-  (forall T, cp b T -> cp b (apT s T)) /\ (forall R, crow b R -> crow b (apR s R)).
+  (forall T, cp b T -> cp b (apT s T)) /\ (forall R, crow_unify b R -> crow_unify b (apR s R)).
 Proof.
   intros b s [Hs Hr]. unfold apT, apR. apply typ_row_mutind; simpl;
     try (intros; exact I); try (intros; contradiction).
@@ -103,7 +103,7 @@ Definition Fac (S s : sub) : Prop := forall x, teq (sT S x) (apT S (sT s x)).
 
 Lemma fac_ap : forall b S s, CpS b s -> Fac S s ->
   (forall T, cp b T -> teq (apT S T) (apT S (apT s T))) /\
-  (forall R, crow b R -> req (apR S R) (apR S (apR s R))).
+  (forall R, crow_unify b R -> req (apR S R) (apR S (apR s R))).
 Proof.
   intros b S s Hc Hf. unfold Fac, apT in Hf. unfold apT, apR.
   apply typ_row_mutind; simpl; intros;
@@ -154,7 +154,7 @@ Qed.
 
 Lemma tsz_occ : forall b S a,
   (forall T, cp b T -> a `in` ftv_typ T -> tsz (sT S a) <= tsz (apT S T)) /\
-  (forall R, crow b R -> a `in` ftv_row R -> tsz (sT S a) <= rsz (apR S R)).
+  (forall R, crow_unify b R -> a `in` ftv_row R -> tsz (sT S a) <= rsz (apR S R)).
 Proof.
   intros b S a. unfold apT, apR.
   apply typ_row_mutind; simpl; try (intros; exfalso; fsetdec); try (intros; contradiction).
@@ -365,10 +365,10 @@ Proof.
            cbn [unify_tD]. destruct (Atom.eq_dec a a'); [ congruence | ]. rewrite Ef, Ef2. reflexivity.
 Qed.
 
-Lemma apT_Arrow : forall S A B, apT S (typ_Arrow A B) = typ_Arrow (apT S A) (apT S B).
+Lemma apT_Arrow_unify : forall S A B, apT S (typ_Arrow A B) = typ_Arrow (apT S A) (apT S B).
 Proof. reflexivity. Qed.
 
-Lemma apT_Record : forall S R, apT S (typ_Record R) = typ_Record (apR S R).
+Lemma apT_Record_unify : forall S R, apT S (typ_Record R) = typ_Record (apR S R).
 Proof. reflexivity. Qed.
 
 Lemma unify_scalar_same : forall b S (D : denv) c (n : nat),
@@ -383,7 +383,7 @@ Qed.
 (* A type of the fragment is its own normal form: it has no presence entry to
    drop, whatever the environment. *)
 Lemma nf_cp : forall b D,
-  (forall T, cp b T -> nfT D T = T) /\ (forall R, crow b R -> nfR D R = R).
+  (forall T, cp b T -> nfT D T = T) /\ (forall R, crow_unify b R -> nfR D R = R).
 Proof.
   intros b D. apply typ_row_mutind; simpl; try (intros; reflexivity); try (intros; contradiction).
   - intros A IHA B IHB [HA HB]. rewrite (IHA HA), (IHB HB). reflexivity.
@@ -393,14 +393,14 @@ Qed.
 
 (* ---- the theorem ---- *)
 
-Ltac nv := intros ? E; discriminate E.
+Ltac nv_unify := intros ? E; discriminate E.
 
 Theorem unify_complete_aux : forall b S (D D1 : denv),
   (b = true -> forall c, D c = k_Any) -> kres D D1 (sT S) -> forall m,
   (forall T1 T2 n, cp b T1 -> cp b T2 -> tsz (apT S T1) < m ->
      teq (apT S T1) (apT S T2) ->
      exists s, Res b S s /\ Stable (fun f => unify_tD f D T1 T2 n = Some (s, D, n))) /\
-  (forall R1 R2 n, crow b R1 -> crow b R2 -> rsz (apR S R1) < m ->
+  (forall R1 R2 n, crow_unify b R1 -> crow_unify b R2 -> rsz (apR S R1) < m ->
      req (apR S R1) (apR S R2) ->
      exists s, Res b S s /\ Stable (fun f => unify_rD f D R1 R2 n = Some (s, D, n))).
 Proof.
@@ -414,12 +414,12 @@ Proof.
     try (exfalso; pose proof (teq_thead _ _ Hteq) as Ht; unfold apT in Ht;
          cbn [ap_typ thead_tag] in Ht; discriminate Ht).
     all: try (apply unify_scalar_same; tauto).
-    all: try (apply unify_var_nonvar with (D1 := D1); [ exact Hs | exact Hk | exact C2 | nv | exact Hteq ]).
-    all: try (apply unify_nonvar_var with (D1 := D1); [ exact Hs | exact Hk | exact C1 | nv | exact Hteq ]).
+    all: try (apply unify_var_nonvar with (D1 := D1); [ exact Hs | exact Hk | exact C2 | nv_unify | exact Hteq ]).
+    all: try (apply unify_nonvar_var with (D1 := D1); [ exact Hs | exact Hk | exact C1 | nv_unify | exact Hteq ]).
     + (* Arrow, Arrow *)
       destruct C1 as [CA CB], C2 as [CA' CB'].
-      rewrite apT_Arrow in Hlt. simpl in Hlt.
-      rewrite !apT_Arrow in Hteq.
+      rewrite apT_Arrow_unify in Hlt. simpl in Hlt.
+      rewrite !apT_Arrow_unify in Hteq.
       destruct (teq_Arrow_inv _ _ _ Hteq) as (X & Y & EX & H1 & H2).
       injection EX as <- <-.
       destruct (IHt A A' n CA CA' ltac:(lia) H1) as (s1 & Hr1 & E1).
@@ -437,8 +437,8 @@ Proof.
       cbn [unify_tD]. rewrite Ha, Hb. reflexivity.
     + (* Record, Record *)
       destruct C1 as [Hb CR], C2 as [_ CR'].
-      rewrite apT_Record in Hlt. simpl in Hlt.
-      rewrite !apT_Record in Hteq.
+      rewrite apT_Record_unify in Hlt. simpl in Hlt.
+      rewrite !apT_Record_unify in Hteq.
       destruct (teq_Record_inv _ _ Hteq) as (X & EX & H1). injection EX as <-.
       destruct (IHr R R' n CR CR' ltac:(lia) H1) as (s & Hr & E).
       exists s. split; [ exact Hr | ].
@@ -462,7 +462,7 @@ Proof.
     + (* Ext, Ext *)
       destruct C1 as [CT CR1], C2 as [CT2 CR2].
       remember (row_Ext l2 T2 R2') as R2 eqn:ER2.
-      assert (CR2f : crow b R2) by (subst R2; simpl; tauto).
+      assert (CR2f : crow_unify b R2) by (subst R2; simpl; tauto).
       assert (Hx2 : cext R2) by exact (crow_cext b R2 CR2f).
       assert (HxY : cext (apR S R2)) by exact (cext_ap S R2 Hx2).
       assert (Hx1 : cext R1') by exact (crow_cext b R1' CR1).
@@ -528,7 +528,7 @@ Definition nfS (D1 : denv) (S : sub) : sub := Sub (fun a => nfT D1 (sT S a)) (sR
 
 Lemma nf_ap : forall b D1 S,
   (forall T, cp b T -> nfT D1 (apT S T) = apT (nfS D1 S) T) /\
-  (forall R, crow b R -> nfR D1 (apR S R) = apR (nfS D1 S) R).
+  (forall R, crow_unify b R -> nfR D1 (apR S R) = apR (nfS D1 S) R).
 Proof.
   intros b D1 S. unfold apT, apR. apply typ_row_mutind; simpl;
     try (intros; reflexivity); try (intros; contradiction).
@@ -567,7 +567,7 @@ Qed.
 
 Theorem unify_rD_complete : forall b S (D D1 : denv) R1 R2 n,
   (b = true -> forall c, D c = k_Any) -> kres D D1 (sT S) ->
-  crow b R1 -> crow b R2 -> reqD D1 (apR S R1) (apR S R2) ->
+  crow_unify b R1 -> crow_unify b R2 -> reqD D1 (apR S R1) (apR S R2) ->
   exists s, CpS b s /\ FacD D1 S s /\ Stable (fun f => unify_rD f D R1 R2 n = Some (s, D, n)).
 Proof.
   intros b S D D1 R1 R2 n Hs Hk C1 C2 Hreq.

@@ -40,10 +40,10 @@ Qed.
 
 (* ---- substitution on a row that is a plain run of fields ---- *)
 
-Lemma chain_ap_row : forall st sr R, chain R -> chain (ap_row st sr R).
+Lemma chain_ap_row : forall st sr R, chain_restrict R -> chain_restrict (ap_row st sr R).
 Proof. induction R as [| rv |l T R IH| ma mP mT mR mIH]; intros H; simpl in *; try contradiction; auto. Qed.
 
-Lemma ap_row_app : forall st sr RA RB, chain RA ->
+Lemma ap_row_app : forall st sr RA RB, chain_restrict RA ->
   ap_row st sr (row_app RA RB) = row_app (ap_row st sr RA) (ap_row st sr RB).
 Proof.
   induction RA as [| rv |l T RA IH| ma mP mT mR mIH]; intros RB H; simpl in H; try contradiction.
@@ -51,7 +51,7 @@ Proof.
   - simpl. f_equal. apply IH. exact H.
 Qed.
 
-Lemma row_get_app_hit : forall RA l Tx RB, chain RA -> row_get l RA = None ->
+Lemma row_get_app_hit : forall RA l Tx RB, chain_restrict RA -> row_get l RA = None ->
   row_get l (row_app RA (row_Ext l Tx RB)) = Some Tx.
 Proof.
   induction RA as [| rv |a Ta RA IH| ma mP mT mR mIH]; intros l Tx RB H Hn; simpl in H, Hn; try contradiction.
@@ -60,12 +60,12 @@ Proof.
 Qed.
 
 Lemma teqD_row_hit : forall D RA l Tx RB T R,
-  chain RA -> chain RB -> row_get l RA = None ->
+  chain_restrict RA -> chain_restrict RB -> row_get l RA = None ->
   teqD D (typ_Record (row_app RA (row_Ext l Tx RB))) (typ_Record (row_Ext l T R)) -> teqD D Tx T.
 Proof.
   intros D RA l Tx RB T R HA HB Hnone Ht.
-  assert (HchF : chain (row_app RA (row_Ext l Tx RB)))
-    by (apply chain_app; [ exact HA | simpl; exact HB ]).
+  assert (HchF : chain_restrict (row_app RA (row_Ext l Tx RB)))
+    by (apply chain_app_restrict; [ exact HA | simpl; exact HB ]).
   unfold teqD in Ht. cbn [nfT] in Ht.
   destruct (teq_Record_inv _ _ Ht) as (R2 & Heq & Hreq). injection Heq as <-.
   try rewrite nfR_ext in Hreq.
@@ -120,7 +120,7 @@ Proof.
     + destruct (AtomSetImpl.mem a _); [ exact (proj2 Hl a) | exact I ].
 Qed.
 
-Lemma row_get_ap : forall st sr l R, chain R ->
+Lemma row_get_ap : forall st sr l R, chain_restrict R ->
   row_get l (ap_row st sr R) = option_map (ap_typ st sr) (row_get l R).
 Proof.
   intros st sr l. induction R as [| rv |a Ta R IH| ma mP mT mR mIH]; intros H; simpl in H; try contradiction.
@@ -132,7 +132,7 @@ Lemma teqD_rec_one : forall D l T1 T2,
   teqD D T1 T2 -> teqD D (typ_Record (row_Ext l T1 row_Empty)) (typ_Record (row_Ext l T2 row_Empty)).
 Proof.
   intros D l T1 T2 H. unfold teqD in *. cbn [nfT]. rewrite !nfR_ext. apply teq_rec.
-  apply req_head; [ exact H | apply req_refl ].
+  apply req_head; [ exact H | apply req_refl_ott_lemmas ].
 Qed.
 
 Lemma po_not_name : forall p e, po_exp p e -> is_name p e = false.
@@ -182,9 +182,9 @@ Proof.
 Qed.
 
 Lemma typing_rename_mut :
-  chain RA -> chain RB -> row_get l RA = None ->
+  chain_restrict RA -> chain_restrict RB -> row_get l RA = None ->
   (forall D G0 e T, typing D G0 e T -> forall E, G0 = ctx_old E ->
-     p' `notin` dom G0 -> po_exp p e -> typing D (ctx_new E) (rn p p' l e) T) /\
+     p' `notin` dom G0 -> po_exp p e -> typing D (ctx_new E) (rn_body p p' l e) T) /\
   (forall D G0 fs R, field_typing D G0 fs R -> forall E, G0 = ctx_old E ->
      p' `notin` dom G0 -> po_fields p fs -> field_typing D (ctx_new E) (rn_fields p p' l fs) R).
 Proof.
@@ -277,7 +277,7 @@ Proof.
       destruct (proj1 typing_fvar_inv_gen _ _ _ _ H p eq_refl) as (s & T1 & Hb & Hi & Hte).
       assert (Hb0 : binds p sf (ctx_old E)) by (apply binds_app_3, binds_app_2, binds_cons_2; reflexivity).
       pose proof (binds_unique _ _ _ _ _ Hb Hb0 Hu) as Hs. subst s.
-      cbn [rn]. rewrite is_name_self. cbn [andb].
+      cbn [rn_body]. rewrite is_name_self. cbn [andb].
       destruct (Nat.eq_dec l' l) as [-> | Hne].
       * (* the removed label is read from the inner name *)
         rewrite Nat.eqb_refl. cbn [andb].
@@ -291,7 +291,7 @@ Proof.
         apply T_Var with (s := so); [ apply uniq_ctx_new; assumption | | exact Hio ].
         apply binds_app_3, binds_app_2, binds_cons_2; reflexivity.
       * (* any other label is read from the outer name, now at the smaller row *)
-        rewrite (proj2 (Nat.eqb_neq _ _) Hne). cbn [andb]. cbn [rn].
+        rewrite (proj2 (Nat.eqb_neq _ _) Hne). cbn [andb]. cbn [rn_body].
         destruct (inst_gen_sub D G _ _ k rk T1 Frt Frr Hi) as (st & sr' & HT1 & Hio).
         simpl in HT1, Hio. rewrite (ap_row_app st sr' RA (row_Ext l Tx RB) HA) in HT1.
         rewrite (ap_row_app st sr' RA RB HA) in Hio. simpl in HT1. subst T1.
@@ -300,7 +300,7 @@ Proof.
         eapply T_Proj. eapply T_ConvD; [ | exact Hr' ].
         apply T_Var with (s := sr); [ apply uniq_ctx_new; assumption | | exact Hio ].
         apply binds_app_3, binds_app_3, binds_app_2, binds_cons_2; reflexivity.
-    + cbn [rn]. rewrite (po_not_name _ _ Hpo). simpl.
+    + cbn [rn_body]. rewrite (po_not_name _ _ Hpo). simpl.
       eapply T_Proj. eapply IH; try reflexivity; assumption.
   - intros D G0 e T T' H IH Ht E -> Hq Hpo.
     eapply T_ConvD; [ eapply IH; try reflexivity; assumption | exact Ht ].

@@ -91,7 +91,7 @@ Proof.
               (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) (frv_spine_fresh _ _ y (frv_tag_payload w _ tg y Hy))))
               sT (ps_tag_payload _ w _ tg HFs)
               (eq_ind_r (fun Z => teq _ Z) Heq1 HX2e) Hnv1
-              (nv_tag_payload w _ tg (Forall_fresh_tys nv (fun _ => I) _ _)))
+              (nv_tag_payload w _ tg (Forall_fresh_tys nv_no_presence_unifier (fun _ => I) _ _)))
     as (s2 & D2 & n2 & S3 & Stu & Sem & Semx & HN2).
   pose proof (Acc_step Dd L LR Sg n s1 D1 n1 S1 Lm LRm s2 D2 n2 S3 typ_Unit Acc1 Sem HN2) as (Hsem3 & _).
   set (V0 := typ_Grp w (spine (fresh_tys n1 (length Ts)))).
@@ -101,7 +101,7 @@ Proof.
               (conj (pf_spine_fresh _ _) Hspn) (ps_spine_fresh _ _ _) (EvT_spine _ (EvT_fresh_tys _ _))). }
   refine (DoneQ_mk L LR Dd G (e_con w tg e) D n Sg (typ_Grp w (spine Ts)) (scomp s2 s1) D2 n2 S3
             (apT s2 V0) (e_con w tg e') _ Hsem3 (NvS_scomp _ _ HN2 HN1)
-            (nv_apT s2 V0 HN2 (nv_spine _ (Forall_fresh_tys nv (fun _ => I) _ _))) FV _ _ eq_refl).
+            (nv_apT s2 V0 HN2 (nv_spine _ (Forall_fresh_tys nv_no_presence_unifier (fun _ => I) _ _))) FV _ _ eq_refl).
   - pose proof (Stable_below _ (Stable_and _ _ St1 Stu)) as HSt. stable_run HSt.
     destruct Hf as (E1 & E2). cbn [infer]. rewrite (proj2 (Nat.ltb_lt _ _) Htg), E1. cbn zeta.
     unfold X2 in E2. rewrite <- Hlen. rewrite E2. reflexivity.

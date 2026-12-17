@@ -39,7 +39,7 @@ Require Import Goat.Inference.Renaming.
 
 (* ---- the free variables of a joined row ---- *)
 
-Lemma ftv_row_app_eq : forall RA RB, chain RA ->
+Lemma ftv_row_app_eq : forall RA RB, chain_restrict RA ->
   ftv_row (row_app RA RB) [=] ftv_row RA `union` ftv_row RB.
 Proof.
   induction RA as [| rv |a Ta RA IH| ma mP mT mR mIH]; intros RB H; simpl in H; try contradiction.
@@ -47,7 +47,7 @@ Proof.
   - simpl. specialize (IH RB H). fsetdec.
 Qed.
 
-Lemma frv_row_app_eq : forall RA RB, chain RA ->
+Lemma frv_row_app_eq : forall RA RB, chain_restrict RA ->
   frv_row (row_app RA RB) [=] frv_row RA `union` frv_row RB.
 Proof.
   induction RA as [| rv |a Ta RA IH| ma mP mT mR mIH]; intros RB H; simpl in H; try contradiction.
@@ -89,7 +89,7 @@ Qed.
 (* ---- the members of the whole group ---- *)
 
 Lemma merge_fields : forall D S G p A B m l RA Tx RB k rk k2 rk2 k3 rk3,
-  supp_ok D S -> uniq G -> chain RA -> chain RB -> lc m -> p `notin` dom G ->
+  supp_ok D S -> uniq G -> chain_restrict RA -> chain_restrict RB -> lc m -> p `notin` dom G ->
   (forall a, a `in` qt G (typ_Record (row_app RA RB)) -> k3 a = k a) ->
   (forall r, r `in` qr G (typ_Record (row_app RA RB)) -> rk3 r = rk r) ->
   (forall a, a `in` qt G (typ_Record (row_Ext l Tx row_Empty)) -> k3 a = k2 a) ->
@@ -153,7 +153,7 @@ Qed.
 (* ---- the body of the whole group ---- *)
 
 Lemma merge_body : forall D G e2 p0 p' l RA Tx RB k rk k2 rk2 k3 rk3 T,
-  chain RA -> chain RB -> row_get l RA = None -> row_get l RB = None -> p' <> p0 ->
+  chain_restrict RA -> chain_restrict RB -> row_get l RA = None -> row_get l RB = None -> p' <> p0 ->
   (forall a, a `in` qt G (typ_Record (row_app RA RB)) -> k3 a = k a) ->
   (forall r, r `in` qr G (typ_Record (row_app RA RB)) -> rk3 r = rk r) ->
   (forall a, a `in` qt G (typ_Record (row_Ext l Tx row_Empty)) -> k3 a = k2 a) ->
@@ -254,7 +254,7 @@ Proof.
     apply denv_eq_ext_drop; [ rewrite Ft | rewrite Fr ]; reflexivity. }
   (* the sorts of the whole group *)
   set (k3 := k_join (qt G (typ_Record (row_Ext l Tx row_Empty))) k2 k).
-  set (rk3 := rk_join (qr G (typ_Record (row_Ext l Tx row_Empty))) rk2 rk).
+  set (rk3 := rk_join_sorts (qr G (typ_Record (row_Ext l Tx row_Empty))) rk2 rk).
   destruct Hap as [Hapt Hapr].
   assert (Hk1 : forall a, a `in` qt G (typ_Record (row_app RA RB)) -> k3 a = k a)
     by (intros a Ha; apply k_join_out; apply Hapt; exact Ha).

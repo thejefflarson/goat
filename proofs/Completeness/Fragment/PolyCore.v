@@ -105,16 +105,16 @@ Proof.
   assert (Hlen : length vl = length nt) by (symmetry; exact Hlen').
   assert (Hnv : NoDup vl) by apply NoDup_elements.
   assert (Hdisj : forall x, In x vl -> ~ In x nt).
-  { intros x Hx HC. destruct (Hnt x HC) as [_ Hn]. apply Hn. apply In_elements in Hx. fsetdec. }
+  { intros x Hx HC. destruct (Hnt x HC) as [_ Hn]. apply Hn. apply In_elements_freshening in Hx. fsetdec. }
   exists (perm (combine vl nt)). exists nt.
   refine (conj _ (conj _ (conj _ (conj _ (conj _ _))))).
   - apply perm_invol. apply nodup_supp_combine; auto.
   - intros x Hx. destruct (Hnt x Hx) as [_ H]. fsetdec.
   - intros x Hx. destruct (Hnt x Hx) as [_ H]. fsetdec.
-  - intros x Hx. apply perm_combine_img; auto. apply In_elements; auto.
+  - intros x Hx. apply perm_combine_img; auto. apply In_elements_freshening; auto.
   - intros x HxV HxN. apply perm_fix.
     rewrite In_supp_combine by auto. intros [HC|HC].
-    + apply HxV. apply In_elements; auto.
+    + apply HxV. apply In_elements_freshening; auto.
     + contradiction.
   - intros x Hx. exact (proj1 (Hnt x Hx)).
 Qed.
@@ -222,7 +222,7 @@ Proof.
     refine (IH _ _ _ _ _ (Hb x Hx) (RfCtx_cons x (sch_mono T1) G0 Hf1 (rq_mono _) HR)
               (GEvc_cons_mono x T1 G0 HP1 HG) HP2 S HS).
     rewrite esz_open. lia.
-  - destruct (swap_node D0 S G0 T2 T1 HS HG HT Hf1) as (g & Hg & Hfix & hT & HP1 & HDg).
+  - destruct (swap_node_poly_let_swap D0 S G0 T2 T1 HS HG HT Hf1) as (g & Hg & Hfix & hT & HP1 & HDg).
     pose proof (ptyping_move _ _ _ _ g Hp1 HR Hg Hfix HDg) as H1'. rewrite rnT_arrow, hT in H1'.
     pose proof (ptyping_move _ _ _ _ g Hp2 HR Hg Hfix HDg) as H2'.
     eapply CQ_App with (T1 := rnT g T1); [ exact (PEv_PQ _ HT) | | ].
@@ -233,7 +233,7 @@ Proof.
     + exact (IH e1 ltac:(lia) _ _ _ Hp1 HR HG HB _ HS).
     + exact (IH e2 ltac:(lia) _ _ _ Hp2 HR HG HT _ HS).
     + exact (IH e3 ltac:(lia) _ _ _ Hp3 HR HG HT _ HS).
-  - destruct (swap_node D0 S G0 typ_Float A HS HG PEv_float Hf) as (g & Hg & Hfix & hT & HP1 & HDg).
+  - destruct (swap_node_poly_let_swap D0 S G0 typ_Float A HS HG PEv_float Hf) as (g & Hg & Hfix & hT & HP1 & HDg).
     pose proof (ptyping_move _ _ _ _ g Hp1 HR Hg Hfix HDg) as H1'.
     eapply CQ_ToFloat with (A := rnT g A); [ | apply sat_move; assumption | exact (PEv_PQ _ HP1) ].
     exact (IH e0 ltac:(lia) _ _ _ H1' HR HG HP1 _ HS).
@@ -241,13 +241,13 @@ Proof.
     + exact (IH e1 ltac:(lia) _ _ _ Hp1 HR HG HT _ HS).
     + exact (IH e2 ltac:(lia) _ _ _ Hp2 HR HG HT _ HS).
   - assert (HB : PEv typ_Bool) by (apply PEv_scalar; tauto).
-    destruct (swap_node D0 S G0 typ_Bool A HS HG HB Hf) as (g & Hg & Hfix & hT & HP1 & HDg).
+    destruct (swap_node_poly_let_swap D0 S G0 typ_Bool A HS HG HB Hf) as (g & Hg & Hfix & hT & HP1 & HDg).
     pose proof (ptyping_move _ _ _ _ g Hp1 HR Hg Hfix HDg) as H1'.
     pose proof (ptyping_move _ _ _ _ g Hp2 HR Hg Hfix HDg) as H2'.
     eapply CQ_Cmp with (A := rnT g A); [ assumption | apply sat_move; assumption | exact (PEv_PQ _ HP1) | | ].
     + exact (IH e1 ltac:(lia) _ _ _ H1' HR HG HP1 _ HS).
     + exact (IH e2 ltac:(lia) _ _ _ H2' HR HG HP1 _ HS).
-  - destruct (swap_node D0 S G0 T2 T1 HS HG HT Hf1) as (g & Hg & Hfix & hT & HP1 & HDg).
+  - destruct (swap_node_poly_let_swap D0 S G0 T2 T1 HS HG HT Hf1) as (g & Hg & Hfix & hT & HP1 & HDg).
     pose proof (ptyping_move _ _ _ _ g Hp1 HR Hg Hfix HDg) as H1'.
     assert (Hbody : forall x, x `notin` dom G0 `union` fv_exp e2 ->
       ctypingQ D0 ((x ~ sch_mono (rnT g T1)) ++ G0) (open_exp_wrt_exp e2 (e_fvar_f x)) T2).

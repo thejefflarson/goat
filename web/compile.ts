@@ -5,65 +5,36 @@ const OK = 0;
 const DIAGNOSTIC_HEADER = 12;
 const TOKEN_SIZE = 9;
 
-type Entry =
-  | "gw_compile"
-  | "gw_compile_live"
-  | "gw_check"
-  | "gw_compile_canvas"
-  | "gw_compile_canvas_live"
-  | "gw_check_canvas"
-  | "gw_check_theme"
-  | "gw_compile_theme"
-  | "gw_tokenize"
-  | "gw_tokenize_canvas"
-  | "gw_compile_editor"
-  | "gw_reload_says";
+// The codes `src/lib.rs` takes for a host's vocabulary and a compile target.
+const HOST_TURTLE = 0;
+const HOST_CANVAS = 1;
+const HOST_EDITOR = 2;
+const HOST_THEME = 3;
+const TARGET_PLAIN = 0;
+const TARGET_LIVE = 1;
 
 // The vocabulary a program is written against: the turtle's, the canvas host's
 // (`Frame`, `MousePress`, `Dot`, ...), or the theme's (`Swatch`), which
-// `editor/theme.goat` is written in. The theme has its own compile and check;
-// its text is lexed and completed as the turtle's.
+// `editor/theme.goat` is written in. The theme compiles and checks against its
+// own vocabulary, never live; its text is lexed and completed as the turtle's.
 export type Host = "turtle" | "canvas" | "theme";
 
-const COMPILE: Record<Host, Entry> = { turtle: "gw_compile", canvas: "gw_compile_canvas", theme: "gw_compile_theme" };
-const COMPILE_LIVE: Record<Host, Entry> = {
-  turtle: "gw_compile_live",
-  canvas: "gw_compile_canvas_live",
-  theme: "gw_compile_theme",
-};
-const CHECK: Record<Host, Entry> = { turtle: "gw_check", canvas: "gw_check_canvas", theme: "gw_check_theme" };
-const TOKENIZE: Record<Host, Entry> = { turtle: "gw_tokenize", canvas: "gw_tokenize_canvas", theme: "gw_tokenize" };
-const COMPLETE: Record<Host, CompleteEntry> = {
-  turtle: "gw_complete",
-  canvas: "gw_complete_canvas",
-  theme: "gw_complete",
-};
-
-type CompleteEntry = "gw_complete" | "gw_complete_canvas";
+const CHECKED: Record<Host, number> = { turtle: HOST_TURTLE, canvas: HOST_CANVAS, theme: HOST_THEME };
+const LEXED: Record<Host, number> = { turtle: HOST_TURTLE, canvas: HOST_CANVAS, theme: HOST_TURTLE };
 
 export interface CompilerExports {
   memory: WebAssembly.Memory;
   gw_alloc(len: number): number;
   gw_free(ptr: number, len: number): void;
   gw_free_result(rec: number): void;
-  gw_compile(ptr: number, len: number): number;
-  gw_compile_live(ptr: number, len: number): number;
-  gw_check(ptr: number, len: number): number;
-  gw_compile_canvas(ptr: number, len: number): number;
-  gw_compile_canvas_live(ptr: number, len: number): number;
-  gw_check_canvas(ptr: number, len: number): number;
-  gw_check_theme(ptr: number, len: number): number;
-  gw_compile_theme(ptr: number, len: number): number;
-  gw_tokenize(ptr: number, len: number): number;
-  gw_tokenize_canvas(ptr: number, len: number): number;
-  gw_compile_editor(ptr: number, len: number): number;
+  gw_compile(host: number, target: number, ptr: number, len: number): number;
+  gw_check(host: number, ptr: number, len: number): number;
+  gw_tokenize(host: number, ptr: number, len: number): number;
+  gw_host_tags(host: number): number;
+  gw_complete(host: number, ptr: number, len: number, cursor: number): number;
   gw_reload_says(ptr: number, len: number): number;
   gw_stuck_message(): number;
   gw_clamp_step(elapsedMs: number): number;
-  gw_host_tags(): number;
-  gw_host_tags_canvas(): number;
-  gw_complete(ptr: number, len: number, cursor: number): number;
-  gw_complete_canvas(ptr: number, len: number, cursor: number): number;
 }
 
 export type CompileResult =
@@ -101,13 +72,19 @@ export async function loadCompiler(url: string | URL): Promise<WebAssembly.Modul
   return WebAssembly.compile(await response.arrayBuffer());
 }
 
-export function invoke(instance: WebAssembly.Instance, entry: Entry, source: string): { ok: boolean; payload: Uint8Array } {
+// Calls `entry` with the source's address and length, which it reads before it
+// returns its record.
+export function invoke(
+  instance: WebAssembly.Instance,
+  entry: (exports: CompilerExports, ptr: number, len: number) => number,
+  source: string,
+): { ok: boolean; payload: Uint8Array } {
   const exports = instance.exports as unknown as CompilerExports;
   const { memory, gw_alloc, gw_free } = exports;
   const text = new TextEncoder().encode(source);
   const src = gw_alloc(text.length);
   new Uint8Array(memory.buffer, src, text.length).set(text);
-  const rec = exports[entry](src, text.length);
+  const rec = entry(exports, src, text.length);
   gw_free(src, text.length);
   return takeRecord(exports, rec);
 }
@@ -121,18 +98,29 @@ export function takeRecord(exports: CompilerExports, rec: number): { ok: boolean
   return { ok: tag === OK, payload };
 }
 
-export async function compile(
+async function compileFor(
   compiler: WebAssembly.Module,
   source: string,
-  host: Host = "turtle",
-  live = false,
+  host: number,
+  target: number,
 ): Promise<CompileResult> {
-  const entry = (live ? COMPILE_LIVE : COMPILE)[host];
-  const { ok, payload } = invoke(await WebAssembly.instantiate(compiler, {}), entry, source);
+  const { ok, payload } = invoke(
+    await WebAssembly.instantiate(compiler, {}),
+    (exports, ptr, len) => exports.gw_compile(host, target, ptr, len),
+    source,
+  );
   return ok
     ? { ok, module: payload as Uint8Array<ArrayBuffer> }
     : { ok, diagnostics: new TextDecoder().decode(payload) };
 }
+
+export const compile = (
+  compiler: WebAssembly.Module,
+  source: string,
+  host: Host = "turtle",
+  live = false,
+): Promise<CompileResult> =>
+  compileFor(compiler, source, CHECKED[host], live && host !== "theme" ? TARGET_LIVE : TARGET_PLAIN);
 
 // Like `compile`, but an interactive program comes out as a module that imports
 // its heap, so `Loop.reload` can swap it in over a running one.
@@ -141,29 +129,23 @@ export const compileLive = (compiler: WebAssembly.Module, source: string, host: 
 
 // The problems `compile` would fail with, as the checker's own spans and messages.
 export async function check(compiler: WebAssembly.Module, source: string, host: Host = "turtle"): Promise<Diagnostic[]> {
-  const { ok, payload } = invoke(await WebAssembly.instantiate(compiler, {}), CHECK[host], source);
+  const { ok, payload } = invoke(
+    await WebAssembly.instantiate(compiler, {}),
+    (exports, ptr, len) => exports.gw_check(CHECKED[host], ptr, len),
+    source,
+  );
   return ok ? [] : decodeDiagnostics(payload, source);
 }
 
 // A program over the editor vocabulary (`Edited`, `HostTags`, `Span`), like
 // `editor/highlight.goat`, as a module that draws style spans.
-export async function compileEditor(compiler: WebAssembly.Module, source: string): Promise<CompileResult> {
-  const { ok, payload } = invoke(await WebAssembly.instantiate(compiler, {}), "gw_compile_editor", source);
-  return ok
-    ? { ok, module: payload as Uint8Array<ArrayBuffer> }
-    : { ok, diagnostics: new TextDecoder().decode(payload) };
-}
+export const compileEditor = (compiler: WebAssembly.Module, source: string): Promise<CompileResult> =>
+  compileFor(compiler, source, HOST_EDITOR, TARGET_PLAIN);
 
 // A program over the theme vocabulary (`Swatch`), like `editor/theme.goat`, as
 // a module that draws one swatch per style role.
-export async function compileTheme(compiler: WebAssembly.Module, source: string): Promise<CompileResult> {
-  const { ok, payload } = invoke(await WebAssembly.instantiate(compiler, {}), "gw_compile_theme", source);
-  return ok
-    ? { ok, module: payload as Uint8Array<ArrayBuffer> }
-    : { ok, diagnostics: new TextDecoder().decode(payload) };
-}
-
-const HOST_TAGS = { turtle: "gw_host_tags", canvas: "gw_host_tags_canvas" } as const;
+export const compileTheme = (compiler: WebAssembly.Module, source: string): Promise<CompileResult> =>
+  compileFor(compiler, source, HOST_THEME, TARGET_PLAIN);
 
 // The names `host` declares as tags, space separated: what a highlighter must
 // be told, since the text of a program does not declare them.
@@ -171,7 +153,7 @@ export function hostTags(compiler: WebAssembly.Module, host: Host): string {
   if (host === "theme") return "";
   const instance = new WebAssembly.Instance(compiler, {});
   const exports = instance.exports as unknown as CompilerExports;
-  const { ok, payload } = takeRecord(exports, exports[HOST_TAGS[host]]());
+  const { ok, payload } = takeRecord(exports, exports.gw_host_tags(CHECKED[host]));
   if (!ok) throw new Error("could not read the host's tags");
   return new TextDecoder().decode(payload);
 }
@@ -212,7 +194,8 @@ export function createTokenizer(compiler: WebAssembly.Module, host: () => Host =
   return (source) => {
     try {
       instance ??= new WebAssembly.Instance(compiler, {});
-      const { ok, payload } = invoke(instance, TOKENIZE[host()], source);
+      const code = LEXED[host()];
+      const { ok, payload } = invoke(instance, (exports, ptr, len) => exports.gw_tokenize(code, ptr, len), source);
       return ok ? decodeTokens(payload, source) : [];
     } catch {
       instance = undefined;
@@ -267,7 +250,7 @@ export function createCompleter(compiler: WebAssembly.Module, host: () => Host =
       const at = encoder.encode(source.slice(0, cursor)).length;
       const src = gw_alloc(text.length);
       new Uint8Array(memory.buffer, src, text.length).set(text);
-      const record = exports[COMPLETE[host()]](src, text.length, at);
+      const record = exports.gw_complete(LEXED[host()], src, text.length, at);
       gw_free(src, text.length);
       const { ok, payload } = takeRecord(exports, record);
       return ok ? decodeCompletions(payload, source) : null;

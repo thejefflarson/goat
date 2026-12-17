@@ -15,9 +15,9 @@ release; stable means a change needs an ADR.
 ## The model
 
 ```
- your source ──► compile(source, &HostInterface) ──► wasm bytes
-                                                        │
- your app: instantiate, answer `foreign` calls ◄────────┘
+ your source ──► compile(source, Target::Wasm(profile), &HostInterface) ──► Compiled { code, .. }
+                                                                              │
+ your app: instantiate `code`, answer `foreign` calls ◄───────────────────────┘
 ```
 
 - The script never touches the outside world except through functions you
@@ -42,13 +42,11 @@ Everything is imported from the `goat` crate root, except the runner in
 | `HostInterface::with_vocab(prelude, vocab)` | experimental | Your own events, shapes and keys (ADR 0020). |
 | `Vocab`, `Ty`, `Row`, `Group`, `GoatError`, `Span` | experimental | Re-exported from the checker, so a host names every type `compile`, `check` and `with_vocab` use with only a `goat` dependency. |
 | `check(source, &host)` | experimental | Type-check without emitting code; returns the program's `Ty` and the warnings. `goat check` calls it. |
-| `HostInterface::turtle()` | experimental | The turtle host's interface; the reference client. |
+| `HostInterface::of(kind)`, `HostKind` | experimental | The interface of a host goat ships: `Turtle` (the reference client), `Canvas`, `Editor` or `Theme`. |
 | `HostInterface::prelude()`, `vocab()` | experimental | Read back what the interface carries. |
-| `compile(source, &host)` | stable | Source to wasm bytes, or the checker's errors. |
-| `compile_with_warnings` | experimental | Also returns non-fatal warnings. |
-| `compile_for(profile, ..)`, `Profile` | experimental | `Profile::Desktop` (`Int` is `i64`, `Float` is `f64`) or `Profile::Embedded` (`i32`, `f32`). |
-| `compile_reloadable(source, &host)` | experimental | An interactive program whose memory the host owns, so `Interactive::reload` can swap it in. |
-| `compile_turtle(source)` | experimental | `compile` against the turtle. |
+| `compile(source, target, &host)` | stable | Source to `Compiled` (its `code`, whether it is `interactive`, and the checker's `warnings`), or the checker's errors. |
+| `Target`, `Profile` | experimental | What `compile` emits: `Wasm(profile)`, with `Profile::Desktop` (`Int` is `i64`, `Float` is `f64`) or `Profile::Embedded` (`i32`, `f32`); `Embedded(limits)`; `Reloadable`, an interactive program whose memory the host owns, so `Interactive::reload` can swap it in; `Live`, reloadable only when interactive; `Llvm(profile)`, LLVM IR for the native backend. |
+| `host::detect::detect(source)`, `Detected` | experimental | Whether a program is written for the turtle or the canvas, read from the names it uses. |
 | `Host`, `HostValue`, `Boundary`, `NoHost` | stable | The `foreign` boundary: implement `Host` to answer calls. Values crossing are `Number`, `Int`, `Bool`, `Unit` and `Str`; a string is copied. |
 | `SceneSink`, `Scene`, `SceneCommand`, `SceneHost`, `check_color` | experimental | Where an interactive program's frames go. |
 | `format_number`, `format_bool` | experimental | Format values the way `print` does. |
@@ -96,7 +94,9 @@ signature is what the checker enforces at every call.
 
 ```rust
 let script = "log(\"hello from goat\"); print(6 * 7)";
-let wasm = goat::compile(script, &interface).map_err(|errors| errors[0].message.clone())?;
+let wasm = goat::compile(script, Target::Wasm(Profile::Desktop), &interface)
+    .map(|c| c.code)
+    .map_err(|errors| errors[0].message.clone())?;
 ```
 
 Errors carry a source span (byte range) for your editor to underline. A script
@@ -161,7 +161,7 @@ Kept: circles [(3.0, 9.0)], 0 heap blocks leaked
 
 The steps, in order:
 
-1. Compile with `compile_reloadable`, not `compile`.
+1. Compile for `Target::Reloadable`, not `Target::Wasm`.
 2. `Interactive::new(&wasm, sink)` instantiates and runs `init`. The sink is
    your `SceneSink`; `draw` calls it with `begin`, each shape, then `end`.
 3. `send(&Event)` runs `update`. It returns `false` and does nothing if the
@@ -179,10 +179,10 @@ A trap stops an `Interactive` for good, except that a reload rescues it.
 
 ## The reference clients
 
-The turtle is the first client: `HostInterface::turtle()` supplies its
+The turtle is the first client: `HostInterface::of(HostKind::Turtle)` supplies its
 `forward`, `left` and pen declarations and its events and shapes, and the CLI
 (`cli/src/main.rs`) answers them with a `Host`. The web player compiles with
-`goat::compile_turtle` in a `wasm32-unknown-unknown` module and implements the
+`goat::compile` in a `wasm32-unknown-unknown` module and implements the
 same imports in JavaScript. Both go through the calls in this guide. The
 turtle's declarations are ordinary goat source (`prelude/turtle.goat`), so any
 embedder can read them as a worked host interface. The canvas host will be the

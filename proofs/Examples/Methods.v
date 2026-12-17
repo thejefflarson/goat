@@ -1,10 +1,10 @@
 (* Methods in the iso calculus: worked examples (docs/design/phase5-proof-plan.md,
    stage 3; ADR 0034, ADR 0037).  In goat source, with moved = 0 and x = 1:
 
-     ball = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}
-     ball.moved()          # (unfold ball).moved(ball)
+     ball_methods = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}
+     ball_methods.moved()          # (unfold ball_methods).moved(ball_methods)
      step = program(p) do p.moved() done
-     step(ball)
+     step(ball_methods)
 
    A method's receiver has the record's own recursive type
    P = mu t. {moved: (t) -> t; x: Int}.  Every [self.f] is [(unfold self).f]
@@ -15,7 +15,7 @@
    The second half of the file marks the methods of the literal (a method
    field is [fs_meth]) and types it with [T_Obj], the shared-receiver rule of
    ADR 0034: every method of the literal takes the one receiver the literal
-   itself determines, with a row for what a use adds.  [big = {...ball, size: 10}]
+   itself determines, with a row for what a use adds.  [big = {...ball_methods, size: 10}]
    instantiates that row, and a literal with three methods shares one
    receiver among them.
 
@@ -56,14 +56,14 @@ Definition bump (self : exp) : exp :=
   e_fold (e_spread (e_unfold self) l_x
             (e_bin (e_proj (e_unfold self) l_x) bop_add (e_num 1))).
 
-Definition ball : exp :=
+Definition ball_methods : exp :=
   e_fold (e_rec (fs_cons l_moved (e_abs (bump (e_fvar_b 0)))
                    (fs_cons l_x (e_num 1) fs_nil))).
 
-(* ball.moved(), that is (unfold ball).moved(ball) *)
-Definition ball_moved : exp := e_app (e_proj (e_unfold ball) l_moved) ball.
+(* ball_methods.moved(), that is (unfold ball_methods).moved(ball_methods) *)
+Definition ball_moved : exp := e_app (e_proj (e_unfold ball_methods) l_moved) ball_methods.
 
-(* ball.moved().x *)
+(* ball_methods.moved().x *)
 Definition ball_moved_x : exp := e_proj (e_unfold ball_moved) l_x.
 
 Definition step_m : exp := e_abs (e_app (e_proj (e_unfold (e_fvar_b 0)) l_moved) (e_fvar_b 0)).
@@ -122,9 +122,9 @@ Proof.
   - eapply FT_cons; [ apply T_Num; [ solve_uniq | exact I ] | apply FT_nil; solve_uniq ].
 Qed.
 
-Example ball_types : typing d_any nil ball P.
+Example ball_types_methods : typing d_any nil ball_methods P.
 Proof.
-  unfold ball. apply T_Fold; [ apply P_is_closed | apply P_is_guarded | ].
+  unfold ball_methods. apply T_Fold; [ apply P_is_closed | apply P_is_guarded | ].
   exact ball_record_types.
 Qed.
 
@@ -140,21 +140,21 @@ Proof.
   - exact ball_record_types.
 Qed.
 
-Lemma unfold_ball : typing d_any nil (e_unfold ball) (typ_Record P_row).
+Lemma unfold_ball : typing d_any nil (e_unfold ball_methods) (typ_Record P_row).
 Proof.
   change (typ_Record P_row) with (open_typ 0 P P_body).
-  apply T_Unfold; [ apply P_is_closed | apply P_is_guarded | exact ball_types ].
+  apply T_Unfold; [ apply P_is_closed | apply P_is_guarded | exact ball_types_methods ].
 Qed.
 
-(* ball.moved() *)
+(* ball_methods.moved() *)
 Example ball_moved_types : typing d_any nil ball_moved P.
 Proof.
   unfold ball_moved. eapply T_App with (T1 := P).
   - apply T_Proj with (R := row_Ext l_x typ_Int row_Empty). exact unfold_ball.
-  - exact ball_types.
+  - exact ball_types_methods.
 Qed.
 
-(* ball.moved().x *)
+(* ball_methods.moved().x *)
 Example ball_moved_x_types : typing d_any nil ball_moved_x typ_Int.
 Proof.
   unfold ball_moved_x.
@@ -178,19 +178,19 @@ Proof.
   - apply var_P.
 Qed.
 
-Example step_ball_types : typing d_any nil (e_app step_m ball) P.
-Proof. eapply T_App; [ exact step_m_types | exact ball_types ]. Qed.
+Example step_ball_types_methods : typing d_any nil (e_app step_m ball_methods) P.
+Proof. eapply T_App; [ exact step_m_types | exact ball_types_methods ]. Qed.
 
 (* ---- the source program: erasure removes exactly the folds ---- *)
 
-Example erase_ball : erase ball =
+Example erase_ball : erase ball_methods =
   e_rec (fs_cons l_moved
            (e_abs (e_spread (e_fvar_b 0) l_x (e_bin (e_proj (e_fvar_b 0) l_x) bop_add (e_num 1))))
            (fs_cons l_x (e_num 1) fs_nil)).
 Proof. reflexivity. Qed.
 
 Example erase_ball_moved : erase ball_moved =
-  e_app (e_proj (erase ball) l_moved) (erase ball).
+  e_app (e_proj (erase ball_methods) l_moved) (erase ball_methods).
 Proof. reflexivity. Qed.
 
 (* ---- runs ---- *)
@@ -202,33 +202,33 @@ Lemma ms_lift : forall (f : exp -> exp) a b,
   (forall x y, step x y -> step (f x) (f y)) -> multistep a b -> multistep (f a) (f b).
 Proof. intros f a b Hf H. induction H; [ apply ms_refl | eapply ms_step; eauto ]. Qed.
 
-Lemma ms_proj : forall a b l, multistep a b -> multistep (e_proj a l) (e_proj b l).
+Lemma ms_proj_methods : forall a b l, multistep a b -> multistep (e_proj a l) (e_proj b l).
 Proof. intros. apply ms_lift with (f := fun x => e_proj x l); auto. Qed.
 
-Lemma ms_unfold : forall a b, multistep a b -> multistep (e_unfold a) (e_unfold b).
+Lemma ms_unfold_methods : forall a b, multistep a b -> multistep (e_unfold a) (e_unfold b).
 Proof. intros. apply ms_lift with (f := e_unfold); auto. Qed.
 
-Lemma ms_fold : forall a b, multistep a b -> multistep (e_fold a) (e_fold b).
+Lemma ms_fold_methods : forall a b, multistep a b -> multistep (e_fold a) (e_fold b).
 Proof. intros. apply ms_lift with (f := e_fold); auto. Qed.
 
-Lemma ms_app1 : forall a b c, multistep a b -> multistep (e_app a c) (e_app b c).
+Lemma ms_app1_methods : forall a b c, multistep a b -> multistep (e_app a c) (e_app b c).
 Proof. intros. apply ms_lift with (f := fun x => e_app x c); auto. Qed.
 
-Lemma ms_spread1 : forall a b l c,
+Lemma ms_spread1_methods : forall a b l c,
   multistep a b -> multistep (e_spread a l c) (e_spread b l c).
 Proof. intros. apply ms_lift with (f := fun x => e_spread x l c); auto. Qed.
 
-Lemma ms_spread2 : forall v l a b, value v ->
+Lemma ms_spread2_methods : forall v l a b, value v ->
   multistep a b -> multistep (e_spread v l a) (e_spread v l b).
 Proof.
   intros v l a b Hv. apply ms_lift with (f := fun x => e_spread v l x).
   intros. apply st_spread2; auto.
 Qed.
 
-Lemma ms_bin1 : forall a b o c, multistep a b -> multistep (e_bin a o c) (e_bin b o c).
+Lemma ms_bin1_methods : forall a b o c, multistep a b -> multistep (e_bin a o c) (e_bin b o c).
 Proof. intros. apply ms_lift with (f := fun x => e_bin x o c); auto. Qed.
 
-(* the fields of ball, and after one [moved] *)
+(* the fields of ball_methods, and after one [moved] *)
 Definition ball_body : exp := bump (e_fvar_b 0).
 
 Definition ball_fields (n : BinNums.Z) : fields :=
@@ -239,32 +239,32 @@ Arguments ball_fields n%_znum_scope.
 Lemma ball_fields_value : forall n, rec_value (ball_fields n).
 Proof. intros n. repeat constructor. Qed.
 
-Lemma ball_value : value ball.
-Proof. unfold ball. constructor. constructor. apply ball_fields_value. Qed.
+Lemma ball_value : value ball_methods.
+Proof. unfold ball_methods. constructor. constructor. apply ball_fields_value. Qed.
 
-Lemma unfold_ball_runs : multistep (e_unfold ball) (e_rec (ball_fields 1)).
+Lemma unfold_ball_runs : multistep (e_unfold ball_methods) (e_rec (ball_fields 1)).
 Proof.
   eapply ms_step; [ apply st_unfold_fold; constructor; apply ball_fields_value | apply ms_refl ].
 Qed.
 
-(* (unfold ball).moved, the method *)
-Lemma moved_field_runs : multistep (e_proj (e_unfold ball) l_moved) (e_abs ball_body).
+(* (unfold ball_methods).moved, the method *)
+Lemma moved_field_runs : multistep (e_proj (e_unfold ball_methods) l_moved) (e_abs ball_body).
 Proof.
-  eapply ms_trans; [ apply ms_proj, unfold_ball_runs | ].
+  eapply ms_trans; [ apply ms_proj_methods, unfold_ball_runs | ].
   eapply ms_step; [ apply st_projrec; [ apply ball_fields_value | reflexivity ] | apply ms_refl ].
 Qed.
 
 Definition ball2 : exp := e_fold (e_rec (ball_fields 2)).
 
-(* bump(ball): the spread replaces x, the result is folded *)
-Lemma bump_ball_runs : multistep (bump ball) ball2.
+(* bump(ball_methods): the spread replaces x, the result is folded *)
+Lemma bump_ball_runs : multistep (bump ball_methods) ball2.
 Proof.
-  unfold bump, ball2. apply ms_fold.
-  eapply ms_trans; [ apply ms_spread1, unfold_ball_runs | ].
+  unfold bump, ball2. apply ms_fold_methods.
+  eapply ms_trans; [ apply ms_spread1_methods, unfold_ball_runs | ].
   eapply ms_trans.
-  { apply ms_spread2; [ constructor; apply ball_fields_value | ].
-    eapply ms_trans; [ apply ms_bin1, ms_proj, unfold_ball_runs | ].
-    eapply ms_trans; [ apply ms_bin1; eapply ms_step;
+  { apply ms_spread2_methods; [ constructor; apply ball_fields_value | ].
+    eapply ms_trans; [ apply ms_bin1_methods, ms_proj_methods, unfold_ball_runs | ].
+    eapply ms_trans; [ apply ms_bin1_methods; eapply ms_step;
       [ apply st_projrec; [ apply ball_fields_value | reflexivity ] | apply ms_refl ] | ].
     eapply ms_step.
     { apply st_bin; [ constructor | constructor | apply bs_ring_int; reflexivity ]. }
@@ -274,21 +274,21 @@ Proof.
   apply ms_refl.
 Qed.
 
-(* ball.moved() is ball with x = 2. *)
+(* ball_methods.moved() is ball_methods with x = 2. *)
 Example ball_moved_runs : multistep ball_moved ball2.
 Proof.
   unfold ball_moved.
-  eapply ms_trans; [ apply ms_app1, moved_field_runs | ].
+  eapply ms_trans; [ apply ms_app1_methods, moved_field_runs | ].
   eapply ms_step; [ apply st_beta, ball_value | ].
   cbn [open_exp_wrt_exp open_exp_wrt_exp_rec]. unfold ball_body, bump.
   exact bump_ball_runs.
 Qed.
 
-(* ball.moved().x is 2 *)
+(* ball_methods.moved().x is 2 *)
 Example ball_moved_x_runs : multistep ball_moved_x (e_num 2).
 Proof.
   unfold ball_moved_x.
-  eapply ms_trans; [ apply ms_proj, ms_unfold, ball_moved_runs | ].
+  eapply ms_trans; [ apply ms_proj_methods, ms_unfold_methods, ball_moved_runs | ].
   unfold ball2.
   eapply ms_step; [ apply st_proj, st_unfold_fold; constructor; apply ball_fields_value | ].
   eapply ms_step; [ apply st_projrec; [ apply ball_fields_value | reflexivity ] | apply ms_refl ].
@@ -300,8 +300,8 @@ Example erased_ball_moved_x_runs :
   multistep (erase ball_moved_x) (erase (e_num 2)).
 Proof. apply erase_multistep. exact ball_moved_x_runs. Qed.
 
-(* step(ball) is ball.moved() *)
-Example step_ball_runs : multistep (e_app step_m ball) ball2.
+(* step(ball_methods) is ball_methods.moved() *)
+Example step_ball_runs_methods : multistep (e_app step_m ball_methods) ball2.
 Proof.
   unfold step_m.
   eapply ms_step; [ apply st_beta, ball_value | ].
@@ -312,18 +312,18 @@ Qed.
 (* ---- what has no derivation ---- *)
 
 (* The record view of a receiver needs the unfold: a [fold]ed value has the
-   mu type, which is no record, so the field read [ball.moved] without it has
+   mu type, which is no record, so the field read [ball_methods.moved] without it has
    no derivation.  The checker supplies the unfold; elaboration writes it. *)
-Example ball_is_not_its_unrolling : forall G, ~ typing d_any G ball (typ_Record P_row).
+Example ball_is_not_its_unrolling : forall G, ~ typing d_any G ball_methods (typ_Record P_row).
 Proof.
-  intros G H. unfold ball in H. destruct (fold_inv _ _ _ _ H) as [B [Hteq _]].
+  intros G H. unfold ball_methods in H. destruct (fold_inv _ _ _ _ H) as [B [Hteq _]].
   apply teq_Mu_inv in Hteq. destruct Hteq as [B' [E _]]. discriminate E.
 Qed.
 
-Example proj_without_unfold_rejected : forall G T, ~ typing d_any G (e_proj ball l_moved) T.
+Example proj_without_unfold_rejected : forall G T, ~ typing d_any G (e_proj ball_methods l_moved) T.
 Proof.
   intros G T H. destruct (proj_inv _ _ _ _ _ H) as [T0 [R [Hb _]]].
-  unfold ball in Hb. destruct (fold_inv _ _ _ _ Hb) as [B [Hteq _]].
+  unfold ball_methods in Hb. destruct (fold_inv _ _ _ _ Hb) as [B [Hteq _]].
   apply teq_Mu_inv in Hteq. destruct Hteq as [B' [E _]]. discriminate E.
 Qed.
 
@@ -350,7 +350,7 @@ Definition S_row (Rt : row) : row :=
 Definition ball_row (Rt : row) : row :=
   row_Ext l_moved (typ_Arrow (S Rt) (S Rt)) (row_Ext l_x typ_Int row_Empty).
 
-(* ball, with its method marked *)
+(* ball_methods, with its method marked *)
 Definition ball_lit : exp :=
   e_rec (fs_meth l_moved (e_abs (bump (e_fvar_b 0))) (fs_cons l_x (e_num 1) fs_nil)).
 
@@ -432,7 +432,7 @@ Section SharedReceiver.
 
 End SharedReceiver.
 
-(* ---- ball: no extension ---- *)
+(* ---- ball_methods: no extension ---- *)
 
 Lemma S_empty_unrolls : open_typ 0 (S row_Empty) (S_body row_Empty) = typ_Record (S_row row_Empty).
 Proof. reflexivity. Qed.
@@ -446,7 +446,7 @@ Proof. unfold guarded. simpl. repeat split; auto. Qed.
 Example ball_obj_types : typing d_any nil ball_lit (typ_Record (ball_row row_Empty)).
 Proof. exact (ball_lit_types row_Empty S_empty_unrolls S_empty_closed S_empty_guarded). Qed.
 
-(* ---- big = {...ball, size: 10}: the receiver's row takes a use's field ---- *)
+(* ---- big = {...ball_methods, size: 10}: the receiver's row takes a use's field ---- *)
 
 Definition l_size : label := 2.
 Definition size_row : row := row_Ext l_size typ_Int row_Empty.
@@ -688,7 +688,7 @@ Qed.
 (* What the spread's type says, whichever of its two rules typed it. *)
 Lemma sr_obj_inv : forall D G T, typing D G sr_obj T ->
   exists (T0 : typ) (R' : row) (Ta Tb T1 : typ) (rest : list typ),
-    teqD D (typ_Record (row_Ext l_sx T0 R')) T /\ OD l_sy Ta /\ ~ rpres l_sy R' /\
+    teqD D (typ_Record (row_Ext l_sx T0 R')) T /\ OD l_sy Ta /\ ~ rpres_unroll_inv l_sy R' /\
     pi l_a R' = T1 :: rest /\ teqD D T1 Ta.
 Proof.
   intros D G T H. destruct (spread_inv _ _ _ _ _ _ H) as (T0 & R' & _ & Hq & Hs).
@@ -702,7 +702,7 @@ Proof.
   pose proof (teqD_sym _ _ _ Hlit) as Hlit'.
   destruct (teqD_Record_pi _ _ _ _ _ Hlit') as (T1 & rest & Hpi & Ht1).
   exists T0, R', Ta, Tb, T1, rest. repeat split; try assumption.
-  - intros Hp. assert (Hp'' : rpres l_sy R'').
+  - intros Hp. assert (Hp'' : rpres_unroll_inv l_sy R'').
     { destruct Hr as [-> | [P ->]]; [ exact Hp | apply or_intror; exact Hp ]. }
     assert (HL : OL l_sy (typ_Record R'')) by (rewrite OL_record; exact Hp'').
     apply (obs_OL (obs_teqD _ _ _ Hlit') l_sy) in HL. rewrite OL_record in HL.

@@ -123,14 +123,14 @@ Each large module is split along a responsibility it holds, not a size
 
 | Module | Holds |
 | --- | --- |
-| `ty.rs`, `kinds.rs`, `span.rs` | The type language, the built-in constraints a variable can carry (`Eq`, `Numeric`, ...), source spans. |
-| `table.rs`, `store.rs` | The trail-stamped table, and the store built from it: substitutions, kinds, lacks, receiver definitions, the id counter. |
-| `unifier.rs` | The unifier over the store: everything outside the plain fragment (knots, receivers, method flags, rows with uncertain presence). Unverified. |
+| `types/` | The type language: `ty.rs` the data (`Ty`, `Row`, `Group`, `Scheme`), `ops.rs` free variables, substitution, fold and unfold, row walks; `show.rs` printing and variable naming; `kinds.rs` the built-in constraints a variable can carry (`Eq`, `Numeric`, ...). |
+| `subst/` | `table.rs` the trail-stamped table; `store.rs` the store built from it (substitutions, kinds, lacks, receiver definitions, the id counter); `model.rs` the store's spec-level reading (`Typ`, `Rw`, `typ_of`, `rw_of`, `acyclic`). |
+| `unifier/` | The unifier over the store: everything outside the plain fragment (knots, receivers, method flags, rows with uncertain presence). `mod.rs` the state and its lifecycle; `unify.rs` types, the bridge to the plain fragment and knots; `rows.rs`; `resolve.rs`; `constrain.rs`. Unverified. |
 | `plain/` | The plain fragment of unification and its proofs. `mod.rs` holds `unify_plain` and the most-general proof; `read`, `eqv`, `wf`, `apply`, `sorts`, `occurs`, `kinds`, `lacks`, `presence`, `scalar` hold the readings, relations and lemmas it uses; `bind`, `funcs`, `unfold`, `good`, `pushed` the binding, function, recursive-type and store-invariant arms; `outside.rs` the `Outside` trait through which a pair leaves the fragment. |
 | `plain/rows/` | Row unification: `tail` (the walk and the record and variant arms), `ext` (two extensions), `entries` (entries of uncertain presence, absent labels), `push`, `surface` (finding or growing an entry), `steps`. |
-| `req.rs` | Finished types and rows up to `req`, as an equivalence relation. |
-| `inst.rs`, `quantify.rs`, `envindex.rs`, `envtrack.rs`, `resolve.rs`, `rec.rs`, `flow.rs`, `cycles.rs` | The pieces of the inference engine moved under proof: instantiation, generalization, the environment index and its sync, the variables a type ends in, introducing a recursive type, numeric widening, reachability for the held-equation cycle cut. |
-| `budget.rs`, `stats.rs` | The limits that stop a runaway unification; debug-only counters. |
+| `equiv/` | `kt.rs` finished types and rows up to `req`, as an equivalence relation; `req.rs` the specifications of type equality side by side. |
+| `scheme/`, `env/`, `free_vars.rs`, `rec.rs`, `widen.rs`, `cut.rs` | The pieces of the inference engine moved under proof: instantiation and generalization (`scheme/inst.rs`, `scheme/quantify.rs`), the environment index and its sync (`env/index.rs`, `env/track.rs`), the variables a type ends in, introducing a recursive type, numeric widening, reachability for the held-equation cycle cut. |
+| `budget.rs`, `stats.rs`, `span.rs` | The limits that stop a runaway unification (with `Extent` and `Sizes`); debug-only counters; source spans. |
 
 ### `goat_checker` (`checker/src/`)
 

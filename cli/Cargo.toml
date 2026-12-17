@@ -8,15 +8,18 @@ edition = "2024"
 name = "goat"
 path = "src/main.rs"
 
+[[bin]]
+name = "goat-canvas"
+path = "src/bin/goat-canvas.rs"
+
 [dependencies]
 goat = { version = "0.1.0", path = "../goat", features = ["native"] }
-goat_canvas = { version = "0.1.0", path = "../canvas" }
 goat_checker = { version = "0.1.0", path = "../checker" }
-goat_detect = { version = "0.1.0", path = "../detect" }
 goat_mir = { version = "0.1.0", path = "../mir" }
 goat_native = { version = "0.1.0", path = "../native" }
-goat_wit = { version = "0.1.0", path = "../wit" }
+goat_parser = { version = "0.1.0", path = "../parser" }
 tempfile = "3.27.0"
+wit-parser = { version = "0.263.0", default-features = false }
 
 [dev-dependencies]
 goat_checker = { path = "../checker" }

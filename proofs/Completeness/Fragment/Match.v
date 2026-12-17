@@ -136,7 +136,7 @@ Proof.
               (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) (frv_spine_fresh _ _ y Hy)))
               psT (ps_spine_fresh _ _ _)
               (eq_ind_r (fun Z => teq _ Z) Heq1 HV0e) Hnv1
-              (nv_spine _ (Forall_fresh_tys nv (fun _ => I) _ _)))
+              (nv_spine _ (Forall_fresh_tys nv_no_presence_unifier (fun _ => I) _ _)))
     as (s2 & D2 & n2 & S3 & Stu & Sem & Semx & HN2).
   pose proof (QS_fresh_list Dd Gd LRm D1 (apC s1 G) Ts0 n1 Lm S1 HQ1 HUs) as QSx.
   assert (FSp : FrQ D2 Dd S3 n2 (apT s2 (spine (fresh_tys n1 (length Ts0))))).
@@ -184,7 +184,7 @@ Proof.
                (ftv_spine_fresh Ts0 n1 Lm) (fun y Hy => False_rect _ (proj1 (AtomSetFacts.empty_iff y) (frv_spine_fresh _ _ y Hy)))
                Semx).
     - unfold Sx'. rewrite apT_Var, supd_same. apply teq_refl.
-    - exact (nv_apT s2 _ HN2 (nv_spine _ (Forall_fresh_tys nv (fun _ => I) _ _))).
+    - exact (nv_apT s2 _ HN2 (nv_spine _ (Forall_fresh_tys nv_no_presence_unifier (fun _ => I) _ _))).
     - exact I. }
   assert (Hx : fresh_var G (e_match w e ars) `notin` dom (apC s2 (apC s1 G)))
     by (rewrite !dom_apC; exact (fresh_var_notin_dom G (e_match w e ars))).

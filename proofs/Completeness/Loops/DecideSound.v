@@ -98,21 +98,21 @@ Proof.
 Qed.
 
 (* Adding a fresh key keeps every old denotation. *)
-Definition sub (t t' : trie) : Prop := forall k i, tfind k t = Some i -> tfind k t' = Some i.
+Definition sub_decide_sound (t t' : trie) : Prop := forall k i, tfind k t = Some i -> tfind k t' = Some i.
 
-Lemma sub_refl : forall t, sub t t.
+Lemma sub_refl : forall t, sub_decide_sound t t.
 Proof. intros t k i H. exact H. Qed.
 
-Lemma sub_trans : forall t1 t2 t3, sub t1 t2 -> sub t2 t3 -> sub t1 t3.
+Lemma sub_trans : forall t1 t2 t3, sub_decide_sound t1 t2 -> sub_decide_sound t2 t3 -> sub_decide_sound t1 t3.
 Proof. intros t1 t2 t3 H1 H2 k i H. auto. Qed.
 
-Lemma sub_add : forall t k v, tfind k t = None -> sub t (tadd k v t).
+Lemma sub_add : forall t k v, tfind k t = None -> sub_decide_sound t (tadd k v t).
 Proof.
   intros t k v Hk k' i H. rewrite tfind_tadd.
   destruct (list_eq_dec Pos.eq_dec k' k) as [->|_]; congruence.
 Qed.
 
-Lemma nd_sub : forall t t', sub t t' ->
+Lemma nd_sub : forall t t', sub_decide_sound t t' ->
   (forall A i, ndT t i A -> ndT t' i A) /\ (forall R i, ndR t i R -> ndR t' i R).
 Proof.
   intros t t' Hs.
@@ -224,7 +224,7 @@ Definition gs (t : trie) (a b : positive) : Prop :=
   (exists A B, ndT t a A /\ ndT t b B /\ gsimT ax A B) \/
   (exists R R', ndR t a R /\ ndR t b R' /\ gsimR ax R R').
 
-Definition has (t : trie) (a : positive) : Prop := (exists A, ndT t a A) \/ (exists R, ndR t a R).
+Definition has_decide_sound (t : trie) (a : positive) : Prop := (exists A, ndT t a A) \/ (exists R, ndR t a R).
 
 Definition shok (t : trie) (sh : shape) (A : gty) : Prop :=
   match sh with
@@ -271,43 +271,43 @@ Proof.
   - assert (B' = B) by eauto. subst. right. exists A, C. eauto using sR_trans.
 Qed.
 
-Lemma gs_refl : forall t a, has t a -> gs t a a.
+Lemma gs_refl : forall t a, has_decide_sound t a -> gs t a a.
 Proof.
   intros t a [[A ?]|[R ?]]; [ left | right ]; do 2 eexists; repeat split; eauto using sT_refl, sR_refl.
 Qed.
 
-Lemma gs_has : forall t a b, gs t a b -> has t a /\ has t b.
+Lemma gs_has : forall t a b, gs t a b -> has_decide_sound t a /\ has_decide_sound t b.
 Proof.
-  intros t a b [(A & B & ? & ? & ?)|(A & B & ? & ? & ?)]; split; unfold has; eauto.
+  intros t a b [(A & B & ? & ? & ?)|(A & B & ? & ? & ?)]; split; unfold has_decide_sound; eauto.
 Qed.
 
-Lemma gs_sub : forall t t' a b, sub t t' -> gs t a b -> gs t' a b.
+Lemma gs_sub : forall t t' a b, sub_decide_sound t t' -> gs t a b -> gs t' a b.
 Proof.
   intros t t' a b Hs H. destruct (nd_sub t t' Hs) as [ST SR].
   destruct H as [(A & B & ? & ? & ?)|(A & B & ? & ? & ?)]; [ left | right ]; eauto 7.
 Qed.
 
-Lemma shok_sub : forall t t' sh A, sub t t' -> shok t sh A -> shok t' sh A.
+Lemma shok_sub : forall t t' sh A, sub_decide_sound t t' -> shok t sh A -> shok t' sh A.
 Proof.
   intros t t' sh A Hs H. destruct (nd_sub t t' Hs) as [ST SR].
   destruct sh; cbn [shok] in *;
     dex; gex; eauto.
 Qed.
 
-Lemma shsok_sub : forall t t' i shs, sub t t' -> shsok t i shs -> shsok t' i shs.
+Lemma shsok_sub : forall t t' i shs, sub_decide_sound t t' -> shsok t i shs -> shsok t' i shs.
 Proof.
   intros t t' i shs Hs H sh Hin. destruct (H sh Hin) as [A [? ?]].
   destruct (nd_sub t t' Hs) as [ST _]. eauto using shok_sub.
 Qed.
 
-Lemma dsok_sub : forall t t' i d, sub t t' -> dsok t i d -> dsok t' i d.
+Lemma dsok_sub : forall t t' i d, sub_decide_sound t t' -> dsok t i d -> dsok t' i d.
 Proof.
   intros t t' i d Hs H. destruct (nd_sub t t' Hs) as [ST SR].
   destruct d; cbn [dsok] in *; eauto using shsok_sub;
     dex; gex; eauto.
 Qed.
 
-Lemma pairs_ok_sub : forall t t' ps, sub t t' -> pairs_ok t ps -> pairs_ok t' ps.
+Lemma pairs_ok_sub : forall t t' ps, sub_decide_sound t t' -> pairs_ok t ps -> pairs_ok t' ps.
 Proof. intros t t' ps Hs H a b Hin. eauto using gs_sub. Qed.
 
 End Inv.
@@ -326,27 +326,27 @@ Notation dsok := (dsok ax).
 Notation pairs_ok := (pairs_ok ax).
 Notation shok := (shok ax).
 
-Ltac lift T :=
+Ltac lift_decide_sound T :=
   repeat match goal with
   | H : ndT ?t1 ?i ?A |- _ =>
       lazymatch t1 with T => fail | _ =>
-        let Hs := fresh in assert (Hs : sub t1 T) by (eauto 6 using sub_trans, sub_refl);
+        let Hs := fresh in assert (Hs : sub_decide_sound t1 T) by (eauto 6 using sub_trans, sub_refl);
         apply (proj1 (nd_sub _ _ Hs)) in H; clear Hs end
   | H : ndR ?t1 ?i ?A |- _ =>
       lazymatch t1 with T => fail | _ =>
-        let Hs := fresh in assert (Hs : sub t1 T) by (eauto 6 using sub_trans, sub_refl);
+        let Hs := fresh in assert (Hs : sub_decide_sound t1 T) by (eauto 6 using sub_trans, sub_refl);
         apply (proj2 (nd_sub _ _ Hs)) in H; clear Hs end
   end.
 
 Lemma intern_step : forall s k d s' i, Inv s -> intern k d s = (s', i) ->
-  (forall t', sub (tr s) t' -> tfind k t' = Some (nxt s) -> dsok t' (nxt s) d) ->
-  Inv s' /\ sub (tr s) (tr s') /\ tfind k (tr s') = Some i.
+  (forall t', sub_decide_sound (tr s) t' -> tfind k t' = Some (nxt s) -> dsok t' (nxt s) d) ->
+  Inv s' /\ sub_decide_sound (tr s) (tr s') /\ tfind k (tr s') = Some i.
 Proof.
   intros s k d s' i HI E Hd. unfold intern in E.
   destruct (tfind k (tr s)) as [j|] eqn:Ek.
   - injection E as <- <-. split; [ exact HI | split; [ apply sub_refl | exact Ek ] ].
   - injection E as <- <-. cbn [tr ds par shp nxt].
-    assert (Hs : sub (tr s) (tadd k (nxt s) (tr s))) by (apply sub_add; exact Ek).
+    assert (Hs : sub_decide_sound (tr s) (tadd k (nxt s) (tr s))) by (apply sub_add; exact Ek).
     assert (Hk : tfind k (tadd k (nxt s) (tr s)) = Some (nxt s))
       by (rewrite tfind_tadd; destruct (list_eq_dec Pos.eq_dec k k); congruence).
     split; [ | split; [ exact Hs | exact Hk ] ].
@@ -363,12 +363,12 @@ Proof.
 Qed.
 
 Lemma iT_ok :
-  (forall A s s' i, Inv s -> iT A s = (s', i) -> Inv s' /\ sub (tr s) (tr s') /\ ndT (tr s') i A) /\
-  (forall R s s' i, Inv s -> iR R s = (s', i) -> Inv s' /\ sub (tr s) (tr s') /\ ndR (tr s') i R).
+  (forall A s s' i, Inv s -> iT A s = (s', i) -> Inv s' /\ sub_decide_sound (tr s) (tr s') /\ ndT (tr s') i A) /\
+  (forall R s s' i, Inv s -> iR R s = (s', i) -> Inv s' /\ sub_decide_sound (tr s) (tr s') /\ ndR (tr s') i R).
 Proof.
   apply (gty_grow_mutind
-    (fun A => forall s s' i, Inv s -> iT A s = (s', i) -> Inv s' /\ sub (tr s) (tr s') /\ ndT (tr s') i A)
-    (fun R => forall s s' i, Inv s -> iR R s = (s', i) -> Inv s' /\ sub (tr s) (tr s') /\ ndR (tr s') i R));
+    (fun A => forall s s' i, Inv s -> iT A s = (s', i) -> Inv s' /\ sub_decide_sound (tr s) (tr s') /\ ndT (tr s') i A)
+    (fun R => forall s s' i, Inv s -> iR R s = (s', i) -> Inv s' /\ sub_decide_sound (tr s) (tr s') /\ ndR (tr s') i R));
     intros; cbn [iT iR] in *; unfold const in *;
     repeat match goal with
     | H : ?lhs = (_, _) |- _ =>
@@ -399,7 +399,7 @@ Proof.
     end.
   all: lazymatch goal with
     | |- forall _ : trie, _ =>
-      intros t' Hst Hkt; lift t'; cbn [dsok];
+      intros t' Hst Hkt; lift_decide_sound t'; cbn [dsok];
       first [ intros sh [Hsh|[]]; subst sh; cbn [shok];
               match goal with Hk : tfind [_] _ = _ |- _ =>
                 first [ exists gt_Int; split; [ exact Hk | exact I ]
@@ -416,7 +416,7 @@ Proof.
               | Hk : tfind [pn 16; ?a; pn ?l] _ = _, Ha : ndR _ ?a ?R |- _ => exists (grest R l)
               end; cbn [ndR]; gex; eassumption ]
     | |- _ =>
-      split; [ assumption | split; [ eauto using sub_trans | lift (tr s'); cbn [ndT ndR]; gex; eassumption ] ]
+      split; [ assumption | split; [ eauto using sub_trans | lift_decide_sound (tr s'); cbn [ndT ndR]; gex; eassumption ] ]
     end.
 
 Qed.
@@ -425,12 +425,12 @@ Definition entry_ok (t : trie) (R : grow) (l : label) (p j : positive) : Prop :=
   exists P J, ndT t p P /\ ndT t j J /\ gsimT ax P (gpres R l) /\ gsimT ax J (gfld R l).
 
 Lemma intern_nil : forall s k s' i, Inv s -> intern k (DTy nil) s = (s', i) ->
-  Inv s' /\ sub (tr s) (tr s') /\ tfind k (tr s') = Some i.
+  Inv s' /\ sub_decide_sound (tr s) (tr s') /\ tfind k (tr s') = Some i.
 Proof. intros. eapply intern_step; eauto. intros t' _ _ sh []. Qed.
 
 Lemma const_ok : forall s c s' i C, Inv s -> const c s = (s', i) ->
   (forall t n, tfind [c] t = Some n -> ndT t n C) ->
-  Inv s' /\ sub (tr s) (tr s') /\ ndT (tr s') i C.
+  Inv s' /\ sub_decide_sound (tr s) (tr s') /\ ndT (tr s') i C.
 Proof.
   intros s c s' i C HI E HC. unfold const in E.
   edestruct (intern_step _ _ _ _ _ HI E) as (? & ? & ?); [ | eauto ].
@@ -438,7 +438,7 @@ Proof.
 Qed.
 
 Lemma opaque_entry_ok : forall r l s s' p j R, Inv s -> ndR (tr s) r R ->
-  opaque_entry r l s = (s', (p, j)) -> Inv s' /\ sub (tr s) (tr s') /\ entry_ok (tr s') R l p j.
+  opaque_entry r l s = (s', (p, j)) -> Inv s' /\ sub_decide_sound (tr s) (tr s') /\ entry_ok (tr s') R l p j.
 Proof.
   intros r l s s' p j R HI HR E. unfold opaque_entry in E.
   destruct (intern _ _ s) as [s1 p1] eqn:E1. destruct (intern _ _ s1) as [s2 j2] eqn:E2.
@@ -446,12 +446,12 @@ Proof.
   destruct (intern_nil _ _ _ _ HI E1) as (HI1 & Hs1 & Hk1).
   destruct (intern_nil _ _ _ _ HI1 E2) as (HI2 & Hs2 & Hk2).
   split; [ exact HI2 | split; [ eauto using sub_trans | ] ].
-  lift (tr s2). exists (gpres R l), (gfld R l). cbn [ndT].
+  lift_decide_sound (tr s2). exists (gpres R l), (gfld R l). cbn [ndT].
   split; [ | split; [ | split; apply sT_refl ] ]; eexists; split; eauto.
 Qed.
 
 Lemma entry_sound : forall f r l s s' p j R, Inv s -> ndR (tr s) r R ->
-  entry f r l s = (s', (p, j)) -> Inv s' /\ sub (tr s) (tr s') /\ entry_ok (tr s') R l p j.
+  entry f r l s = (s', (p, j)) -> Inv s' /\ sub_decide_sound (tr s) (tr s') /\ entry_ok (tr s') R l p j.
 Proof.
   induction f as [|f IH]; intros r l s s' p j R HI HR E; cbn [entry] in E;
     [ eapply opaque_entry_ok; eauto | ].
@@ -466,7 +466,7 @@ Proof.
     destruct (const_ok _ _ _ _ gt_Bool HI E1) as (HI1 & Hs1 & Hb); [ cbn; auto | ].
     destruct (intern_nil _ _ _ _ HI1 E2) as (HI2 & Hs2 & Hk2).
     split; [ exact HI2 | split; [ eauto using sub_trans | ] ].
-    lift (tr s2). exists gt_Bool, (gfld gw_Empty l). cbn [ndT].
+    lift_decide_sound (tr s2). exists gt_Bool, (gfld gw_Empty l). cbn [ndT].
     split; [ exact Hb | split; [ eexists; split; eauto | ] ].
     split; [ apply sT_sym, sT_pres_empty | apply sT_refl ].
   - destruct Hok as (T & R' & Ha & Hr' & Hr). assert (R = gw_Ext l' T R') by eauto. subst R.
@@ -475,7 +475,7 @@ Proof.
       destruct (const _ s) as [s1 u] eqn:E1. injection E as <- <- <-.
       destruct (const_ok _ _ _ _ gt_Unit HI E1) as (HI1 & Hs1 & Hu); [ cbn; auto | ].
       split; [ exact HI1 | split; [ exact Hs1 | ] ].
-      lift (tr s1). exists gt_Unit, T. split; [ exact Hu | split; [ exact Ha | ] ].
+      lift_decide_sound (tr s1). exists gt_Unit, T. split; [ exact Hu | split; [ exact Ha | ] ].
       split; apply sT_sym; [ apply sT_pres_ext | apply sT_fld_ext ].
     + apply PeanoNat.Nat.eqb_neq in El.
       destruct (IH _ _ _ _ _ _ _ HI Hr' E) as (HI1 & Hs1 & P & J & HP & HJ & GP & GJ).
@@ -495,7 +495,7 @@ Proof.
         [ apply sT_pres_maybe_o | apply sT_fld_maybe_o ]; exact El.
 Qed.
 
-Lemma find_sound : forall f s a, Inv s -> has (tr s) a -> gs (tr s) a (find f s a).
+Lemma find_sound : forall f s a, Inv s -> has_decide_sound (tr s) a -> gs (tr s) a (find f s a).
 Proof.
   induction f as [|f IH]; intros s a HI Ha; cbn [find]; [ apply gs_refl; exact Ha | ].
   destruct (PM.find a (par s)) as [j|] eqn:Hj; [ | apply gs_refl; exact Ha ].
@@ -503,7 +503,7 @@ Proof.
   eapply gs_trans; [ apply (i_tw _ _ HI) | exact Haj | apply IH; [ exact HI | apply (gs_has _ _ _ _ Haj) ] ].
 Qed.
 
-Lemma same_root : forall f s a b, Inv s -> has (tr s) a -> has (tr s) b ->
+Lemma same_root : forall f s a b, Inv s -> has_decide_sound (tr s) a -> has_decide_sound (tr s) b ->
   find f s a = find f s b -> gs (tr s) a b.
 Proof.
   intros f s a b HI Ha Hb E. pose proof (i_tw _ _ HI) as HW.
@@ -516,19 +516,19 @@ Lemma entries_sound : forall f a b R R' L s ps s' ps', Inv s ->
   fold_left (fun '(s, ps) l =>
     let '(s1, (p1, f1)) := entry f a l s in
     let '(s2, (p2, f2)) := entry f b l s1 in (s2, (p1, p2) :: (f1, f2) :: ps)) L (s, ps) = (s', ps') ->
-  Inv s' /\ sub (tr s) (tr s') /\ pairs_ok (tr s') ps'.
+  Inv s' /\ sub_decide_sound (tr s) (tr s') /\ pairs_ok (tr s') ps'.
 Proof.
   intros f a b R R'. induction L as [|l L IH]; intros s ps s' ps' HI Ha Hb HR Hps E; cbn [fold_left] in E.
   - injection E as <- <-. split; [ exact HI | split; [ apply sub_refl | exact Hps ] ].
   - destruct (entry f a l s) as [s1 [p1 f1]] eqn:E1.
     destruct (entry f b l s1) as [s2 [p2 f2]] eqn:E2.
     destruct (entry_sound _ _ _ _ _ _ _ _ HI Ha E1) as (HI1 & Hs1 & P1 & J1 & HP1 & HJ1 & GP1 & GJ1).
-    assert (Hb1 : ndR (tr s1) b R') by (lift (tr s1); exact Hb).
+    assert (Hb1 : ndR (tr s1) b R') by (lift_decide_sound (tr s1); exact Hb).
     destruct (entry_sound _ _ _ _ _ _ _ _ HI1 Hb1 E2) as (HI2 & Hs2 & P2 & J2 & HP2 & HJ2 & GP2 & GJ2).
-    assert (Hs12 : sub (tr s) (tr s2)) by eauto using sub_trans.
-    edestruct (IH s2) as (HI3 & Hs3 & Hps3); [ exact HI2 | lift (tr s2); exact Ha | lift (tr s2); exact Hb
+    assert (Hs12 : sub_decide_sound (tr s) (tr s2)) by eauto using sub_trans.
+    edestruct (IH s2) as (HI3 & Hs3 & Hps3); [ exact HI2 | lift_decide_sound (tr s2); exact Ha | lift_decide_sound (tr s2); exact Hb
       | exact HR | | exact E | ].
-    + lift (tr s2). intros x y [Hxy|[Hxy|Hxy]].
+    + lift_decide_sound (tr s2). intros x y [Hxy|[Hxy|Hxy]].
       * injection Hxy as <- <-. left. exists P1, P2. repeat split; auto.
         eapply sT_trans; [ exact GP1 | ]. eapply sT_trans; [ | apply sT_sym; exact GP2 ].
         apply sT_pres; exact HR.
@@ -635,9 +635,9 @@ Proof.
       eapply (nd_disj _ _ rb); eauto.
 Qed.
 
-Lemma run_sound : forall f L q s, Inv s -> pairs_ok (tr s) q -> Inv (run f L q s).
+Lemma run_sound_decide_sound : forall f L q s, Inv s -> pairs_ok (tr s) q -> Inv (run_decide f L q s).
 Proof.
-  induction f as [|f IH]; intros L q s HI Hq; cbn [run]; [ exact HI | ].
+  induction f as [|f IH]; intros L q s HI Hq; cbn [run_decide]; [ exact HI | ].
   destruct q as [|[a b] q']; [ exact HI | ].
   pose proof (i_tw _ _ HI) as HW.
   assert (Hab : gs (tr s) a b) by (apply Hq; left; reflexivity).
@@ -695,9 +695,9 @@ Proof.
   - assert (R0 = R) by eauto. assert (R0' = R') by eauto. subst. exact G.
 Qed.
 
-Lemma has_T : forall t i A, ndT t i A -> has t i.
+Lemma has_T : forall t i A, ndT t i A -> has_decide_sound t i.
 Proof. intros. left. eauto. Qed.
-Lemma has_R : forall t i R, ndR t i R -> has t i.
+Lemma has_R : forall t i R, ndR t i R -> has_decide_sound t i.
 Proof. intros. right. eauto. Qed.
 
 Lemma sig_sound : forall f s i j d d' k, Inv s ->
@@ -705,7 +705,7 @@ Lemma sig_sound : forall f s i j d d' k, Inv s ->
   gs (tr s) i j.
 Proof.
   intros f s i j d d' k HI Hd Hd' E1 E2. pose proof (i_tw _ _ HI) as HW.
-  assert (SR : forall a b, has (tr s) a -> has (tr s) b ->
+  assert (SR : forall a b, has_decide_sound (tr s) a -> has_decide_sound (tr s) b ->
     Goat.Completeness.Loops.Decide.find f s b = Goat.Completeness.Loops.Decide.find f s a -> gs (tr s) a b)
     by (intros; apply same_root with f; auto).
   destruct d as [[|[a b|r|w a|c] [|]]| | |l a r|l p a r]; cbn [signature] in E1; try discriminate;
@@ -779,32 +779,32 @@ Proof.
   intros f g. induction g as [|g IH]; intros L s HI; cbn [close]; [ exact HI | ].
   pose proof (congruent_pairs_sound f s HI) as Hp.
   destruct (congruent_pairs f s) as [|pr ps]; [ exact HI | ].
-  apply IH. apply run_sound; assumption.
+  apply IH. apply run_sound_decide_sound; assumption.
 Qed.
 
 Lemma entry_fold_sound : forall f i R L s, Inv s -> ndR (tr s) i R ->
   Inv (fold_left (fun s l => fst (entry f i l s)) L s) /\
-  sub (tr s) (tr (fold_left (fun s l => fst (entry f i l s)) L s)).
+  sub_decide_sound (tr s) (tr (fold_left (fun s l => fst (entry f i l s)) L s)).
 Proof.
   intros f i R. induction L as [|l L IH]; intros s HI HR; cbn [fold_left]; [ split; auto using sub_refl | ].
   destruct (entry f i l s) as [s1 [p1 j1]] eqn:E; cbn [fst].
   destruct (entry_sound _ _ _ _ _ _ _ _ HI HR E) as (HI1 & Hs1 & _).
-  destruct (IH s1) as [HI2 Hs2]; [ exact HI1 | lift (tr s1); exact HR | ].
+  destruct (IH s1) as [HI2 Hs2]; [ exact HI1 | lift_decide_sound (tr s1); exact HR | ].
   split; [ exact HI2 | eauto using sub_trans ].
 Qed.
 
 Lemma all_entries_sound : forall f L s, Inv s ->
-  Inv (all_entries f L s) /\ sub (tr s) (tr (all_entries f L s)).
+  Inv (all_entries f L s) /\ sub_decide_sound (tr s) (tr (all_entries f L s)).
 Proof.
   intros f L s0 HI0. unfold all_entries.
-  assert (H : forall els s, Inv s -> sub (tr s0) (tr s) ->
+  assert (H : forall els s, Inv s -> sub_decide_sound (tr s0) (tr s) ->
     (forall i d, In (i, d) els -> dsok (tr s0) i d) ->
     Inv (fold_left (fun s '(i, d) =>
       match d with
       | DTy _ => s
       | _ => fold_left (fun s l => fst (entry f i l s)) L s
       end) els s) /\
-    sub (tr s0) (tr (fold_left (fun s '(i, d) =>
+    sub_decide_sound (tr s0) (tr (fold_left (fun s '(i, d) =>
       match d with
       | DTy _ => s
       | _ => fold_left (fun s l => fst (entry f i l s)) L s
@@ -813,7 +813,7 @@ Proof.
     apply IH; [ | | intros; apply Hel; right; assumption ].
     all: destruct d as [own| | |l a r|l p a r]; try exact HI; try exact Hs.
     all: assert (HR : exists R, ndR (tr s) i R)
-          by (pose proof (Hel i _ (or_introl eq_refl)) as Hd; cbn [dsok] in Hd; dex; lift (tr s); eauto).
+          by (pose proof (Hel i _ (or_introl eq_refl)) as Hd; cbn [dsok] in Hd; dex; lift_decide_sound (tr s); eauto).
     all: destruct HR as [R HR]; destruct (entry_fold_sound f i R L s HI HR) as [HIf Hsf].
     all: first [ exact HIf | eauto using sub_trans ]. }
   apply H; [ exact HI0 | apply sub_refl | ].
@@ -821,22 +821,22 @@ Proof.
 Qed.
 
 Lemma intern_pairs_sound : forall es s, Inv s -> (forall A B, In (A, B) es -> ax A B) ->
-  Inv (fst (intern_pairs es s)) /\ sub (tr s) (tr (fst (intern_pairs es s))) /\
+  Inv (fst (intern_pairs es s)) /\ sub_decide_sound (tr s) (tr (fst (intern_pairs es s))) /\
   pairs_ok (tr (fst (intern_pairs es s))) (snd (intern_pairs es s)).
 Proof.
   intros es s0 HI0 Hax. unfold intern_pairs.
-  assert (H : forall es s ps, Inv s -> sub (tr s0) (tr s) -> pairs_ok (tr s) ps ->
+  assert (H : forall es s ps, Inv s -> sub_decide_sound (tr s0) (tr s) -> pairs_ok (tr s) ps ->
     (forall A B, In (A, B) es -> ax A B) ->
     let r := fold_left (fun '(s, ps) '(A, B) =>
       let (s1, a) := iT A s in let (s2, b) := iT B s1 in (s2, (a, b) :: ps)) es (s, ps) in
-    Inv (fst r) /\ sub (tr s0) (tr (fst r)) /\ pairs_ok (tr (fst r)) (snd r)).
+    Inv (fst r) /\ sub_decide_sound (tr s0) (tr (fst r)) /\ pairs_ok (tr (fst r)) (snd r)).
   { induction es0 as [|[A B] es0 IH]; intros s ps HI Hs Hps Hes; cbn [fold_left]; [ auto | ].
     destruct (iT A s) as [s1 a] eqn:E1. destruct (iT B s1) as [s2 b] eqn:E2.
     destruct (proj1 iT_ok _ _ _ _ HI E1) as (HI1 & Hs1 & Ha).
     destruct (proj1 iT_ok _ _ _ _ HI1 E2) as (HI2 & Hs2 & Hb).
     apply IH; [ exact HI2 | eauto using sub_trans | | intros; apply Hes; right; assumption ].
     intros u v [Huv|Huv].
-    - injection Huv as <- <-. left. exists A, B. split; [ lift (tr s2); exact Ha | split; [ exact Hb | ] ].
+    - injection Huv as <- <-. left. exists A, B. split; [ lift_decide_sound (tr s2); exact Ha | split; [ exact Hb | ] ].
       apply sT_ax, Hes. left. reflexivity.
     - apply (gs_sub ax (tr s)); [ eauto using sub_trans | apply Hps; exact Huv ]. }
   apply H; auto using sub_refl. intros u v [].
@@ -857,7 +857,7 @@ Proof.
   destruct (intern_pairs_sound es st0 Inv_st0 Hax) as (HI1 & _ & Hps).
   destruct (intern_pairs es st0) as [s1 ps]. cbn [fst snd] in *.
   destruct (all_entries_sound f L s1 HI1) as [HI2 Hs2].
-  apply close_sound, run_sound; [ exact HI2 | eapply pairs_ok_sub; eauto ].
+  apply close_sound, run_sound_decide_sound; [ exact HI2 | eapply pairs_ok_sub; eauto ].
 Qed.
 
 Lemma iT_found :

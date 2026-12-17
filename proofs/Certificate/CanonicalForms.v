@@ -2,7 +2,7 @@
 
    The certificate checker decides [teq] by comparing canonical forms: each row's
    entries in label order (equal labels keep their order) and a present [Maybe]
-   entry written as the field it is.  [canon_typ] and [canon_row] are that
+   entry_canonical_forms written as the field it is.  [canon_typ] and [canon_row] are that
    function, clause for clause as [canon_typ] and [canon_row] in
    [cert/src/spec.rs].  [canon_teq] says a type is [teq] to its canonical form,
    so two types with one canonical form are [teq]: the decision accepts only
@@ -16,21 +16,21 @@ Require Import Goat.Calculus.Rows.
 Require Import Stdlib.Arith.PeanoNat.
 From Stdlib Require Import Lia.
 
-Inductive entry : Set :=
+Inductive entry_canonical_forms : Set :=
   | E_ext (l : label) (T : typ)
   | E_maybe (l : label) (P T : typ).
 
-Definition entry_label (e : entry) : label :=
+Definition entry_label (e : entry_canonical_forms) : label :=
   match e with E_ext l _ => l | E_maybe l _ _ => l end.
 
-Definition entry_row (e : entry) (R : row) : row :=
+Definition entry_row (e : entry_canonical_forms) (R : row) : row :=
   match e with
   | E_ext l T => row_Ext l T R
   | E_maybe l P T => row_Maybe l P T R
   end.
 
-(* Puts [e] ahead of the first entry whose label is not smaller. *)
-Fixpoint ins (e : entry) (R : row) {struct R} : row :=
+(* Puts [e] ahead of the first entry_canonical_forms whose label is not smaller. *)
+Fixpoint ins (e : entry_canonical_forms) (R : row) {struct R} : row :=
   match R with
   | row_Ext l2 T R' =>
       if Nat.ltb l2 (entry_label e) then row_Ext l2 T (ins e R') else entry_row e R

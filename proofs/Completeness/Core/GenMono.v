@@ -377,7 +377,7 @@ End GenMono.
 
 (* ---- the pin ---- *)
 
-Lemma ftv_pin_of : forall l a, a `in` ftv_typ (pin_of l) <-> In a l.
+Lemma ftv_pin_of_gen_mono : forall l a, a `in` ftv_typ (pin_of l) <-> In a l.
 Proof.
   induction l as [|b l IH]; intros a; simpl.
   - split; [ intro H; fsetdec | intros [] ].
@@ -422,7 +422,7 @@ Lemma let_pin_frozen : forall (D Dal : denv) (S2 : sub) (Gq : ctx) e T' (k : sor
     ftv_typ (sT S2 a) [<=] ftv_ctx Gq /\ frv_typ (sT S2 a) [<=] frv_ctx Gq.
 Proof.
   intros D Dal S2 Gq e T' k rk Hopen Hlit Hk a Ha.
-  unfold let_pin in Ha. rewrite Hopen in Ha. apply ftv_pin_of in Ha.
+  unfold let_pin in Ha. rewrite Hopen in Ha. apply ftv_pin_of_gen_mono in Ha.
   apply lit_vars_in in Ha as [Hat Hal].
   pose proof (Hk a Hat) as Hs. rewrite Hal in Hs.
   destruct (sat_literal_shape _ _ Hs) as [H|[H|[c [Hc Hdc]]]]; [ rewrite H | rewrite H | rewrite Hc ]; simpl.

@@ -48,7 +48,7 @@ fn run_native(
 /// failure. The native run keeps the test thread's own stack, so a runaway
 /// recursion ends in the stack-overflow trap.
 pub fn trap_text(runtime: Runtime, src: &str) -> String {
-    let host = goat::HostInterface::turtle();
+    let host = goat::HostInterface::of(goat::HostKind::Turtle);
     match runtime {
         Runtime::Native if goat_native::clang_available() => {
             let library = goat_native::build(Profile::Desktop, src, &host)
@@ -69,7 +69,9 @@ pub fn trap_text(runtime: Runtime, src: &str) -> String {
             }
         }
         Runtime::Wasmtime | Runtime::Wamr | Runtime::Native => {
-            let wasm = goat::compile_turtle(src).expect("compiles");
+            let wasm = goat::compile(src, goat::Target::Wasm(Profile::Desktop), &host)
+                .map(|c| c.code)
+                .expect("compiles");
             match execute(runtime, &wasm) {
                 Ok(_) => panic!("the program should halt: {src}"),
                 Err(error) => error,
@@ -136,7 +138,9 @@ fn wasm(
     src: &str,
     host: &goat::HostInterface,
 ) -> (Vec<String>, u32) {
-    let (wasm, _) = goat::compile_for(profile, src, host).expect("program compiles");
+    let wasm = goat::compile(src, goat::Target::Wasm(profile), host)
+        .map(|c| c.code)
+        .expect("program compiles");
     let run = execute(runtime, &wasm).expect("wasm runs");
     (run.printed, run.live_allocs)
 }

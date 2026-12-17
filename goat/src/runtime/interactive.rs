@@ -1,7 +1,7 @@
 //! The host side of ADR 0015: instantiate an interactive module, feed it
 //! events, and stream each frame it draws to a [`SceneSink`].
 
-use super::{Guest, site_table};
+use super::Guest;
 pub use crate::events::{Event, Reloaded, ResetReason};
 use crate::{Host, Scene, SceneSink};
 use std::marker::PhantomData;
@@ -118,7 +118,7 @@ impl<S: SceneSink + 'static, E: HostEvent> Interactive<S, E> {
     /// types from the snapshot, and the old module's code and static data are
     /// freed. A model that cannot be refreshed restarts from the new `init`
     /// (or when the program had stopped), and the reason says why. Both
-    /// modules must come from `compile_reloadable`. If the new program cannot
+    /// modules must come from `Target::Reloadable`. If the new program cannot
     /// start, the old one is left running.
     pub fn reload(&mut self, wasm: &[u8]) -> Result<Reloaded, String> {
         let guest = &mut self.guest;
@@ -170,7 +170,7 @@ impl<S: SceneSink + 'static, E: HostEvent> Interactive<S, E> {
         }
 
         guest.instance = new;
-        guest.store.data_mut().sites = site_table(wasm);
+        guest.store.data_mut().sites = goat_abi::sites::in_module(wasm);
         self.subscriptions = subscriptions(guest);
         self.model = Some(model);
         Ok(outcome)

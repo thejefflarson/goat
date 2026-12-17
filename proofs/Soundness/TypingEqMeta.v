@@ -1,10 +1,10 @@
 (* Progress for [typing_eq] (the counterpart of the first half of Soundness/Meta.v):
-   regularity, canonical forms through [geq] conversions, and the progress
+   regularity, canonical forms through [geq_conv_eq] conversions, and the progress
    theorem, with the inversion lemmas the preservation proof uses.
 
    The proofs are those of Soundness/Meta.v, with the conversion [teqD] replaced by
-   [geq] (Calculus/ConvEq.v).  An inversion that read a head off a [teqD] now reads it
-   off a [geq] by [hnf]; a canonical form for a type that unrolls to a record, an
+   [geq_conv_eq] (Calculus/ConvEq.v).  An inversion that read a head off a [teqD] now reads it
+   off a [geq_conv_eq] by [hnf]; a canonical form for a type that unrolls to a record, an
    arrow or a group does not care which recursive type it came from.
 
    Axiom- and admit-free. *)
@@ -73,7 +73,7 @@ Proof.
   - (* TQ_Con *) intros D G w tg e Ts Hlt Ht IH; simpl; assumption.
   - (* TQ_Match: the scrutinee is closed by its own derivation; each arm
        is closed under its binder because opening it at a fresh variable is
-       (the usual cofinite step), and the else is closed outright. *)
+       (the usual cofinite step_equi), and the else is closed outright. *)
     intros L D G w Ts e ars T Ht IHe Hwf Harm IHarm Hdef IHdef; simpl; split.
     + exact IHe.
     + apply lca_of_find.
@@ -82,8 +82,8 @@ Proof.
         apply (lc_at_open_inv b 0 x). unfold open_exp_wrt_exp in IHarm.
         apply (IHarm tg b Hf x); auto.
       * exact IHdef.
-  - (* FQ_nil *) intros; simpl; auto.
-  - (* FQ_cons *) intros D G l e T fs R Hty IH1 Hft IH2; simpl; split; assumption.
+  - (* FQ_nil_typing_eq *) intros; simpl; auto.
+  - (* FQ_cons_typing_eq *) intros D G l e T fs R Hty IH1 Hft IH2; simpl; split; assumption.
   - (* FQ_meth *) intros D G l e T fs R Hty IH1 Hft IH2; simpl; split; assumption.
 Qed.
 
@@ -108,8 +108,8 @@ Proof.
   intros D G fs R l T rest Hft. revert T rest.
   induction Hft as [D0 G0 Hu | D0 G0 lbl e0 T1 fs1 R1 Hty0 Hft1 IH | D0 G0 lbl e0 T1 fs1 R1 Hty0 Hft1 IH];
     intros T0 rest Hpi.
-  - (* FQ_nil: R = row_Empty, pi = nil *) simpl in Hpi. discriminate.
-  - (* FQ_cons lbl e0 T1 fs1 R1 *) simpl in *.
+  - (* FQ_nil_typing_eq: R = row_Empty, pi = nil *) simpl in Hpi. discriminate.
+  - (* FQ_cons_typing_eq lbl e0 T1 fs1 R1 *) simpl in *.
     destruct (Nat.eqb l lbl) eqn:E.
     + (* l = lbl: head matches *)
       inversion Hpi; subst. exists e0. split; [ reflexivity | assumption ].
@@ -135,8 +135,8 @@ Lemma field_typing_eq_nf_q : forall D G fs R,
   field_typing_eq D G fs R -> field_typing_eq D G fs (nfR D R).
 Proof.
   intros D G fs R H. induction H.
-  - apply FQ_nil; assumption.
-  - rewrite nfR_ext. apply FQ_cons; [ | assumption ].
+  - apply FQ_nil_typing_eq; assumption.
+  - rewrite nfR_ext. apply FQ_cons_typing_eq; [ | assumption ].
     eapply TQ_ConvD; [ eassumption | apply teqD_nf ].
   - rewrite nfR_ext. apply FQ_meth; [ | assumption ].
     eapply TQ_ConvD; [ eassumption | apply teqD_nf ].
@@ -158,10 +158,10 @@ Proof.
   intros D G fs R Hf [H | [Rt H]] Hd; [ apply TQ_Record | eapply TQ_Obj ]; eauto.
 Qed.
 (* ================================================================== *)
-(* Canonical forms (L7), through [geq] conversions.                      *)
+(* Canonical forms (L7), through [geq_conv_eq] conversions.                      *)
 (* ================================================================== *)
 
-Ltac clash Hg :=
+Ltac clash_typing_eq_meta Hg :=
   exfalso; pose proof (geq_clash _ _ _ Hg I I) as ?E; simpl in *; discriminate.
 
 Lemma canon_hnf_q : forall D G v T,
@@ -180,28 +180,28 @@ Proof.
 Qed.
 
 Lemma canon_arrow_q : forall D G v T A B,
-  value v -> typing_eq D G v T -> geq D T (typ_Arrow A B) -> exists e, v = e_abs e.
+  value v -> typing_eq D G v T -> geq_conv_eq D T (typ_Arrow A B) -> exists e, v = e_abs e.
 Proof.
   intros D G v T A B Hval Hty. revert A B Hval.
   induction Hty; intros A0 B0 Hval Hg;
     try solve [ inversion Hval ];
-    try solve [ clash Hg ].
+    try solve [ clash_typing_eq_meta Hg ].
   - exfalso. destruct T; simpl in *; try contradiction;
-      try (destruct H0 as [H1 | H1]; discriminate H1); clash Hg.
+      try (destruct H0 as [H1 | H1]; discriminate H1); clash_typing_eq_meta Hg.
   - eexists; reflexivity.
   - eapply IHHty; [ exact Hval | eapply geq_trans; eassumption ].
 Qed.
 
 Lemma canon_record_q : forall D G v T R,
-  value v -> typing_eq D G v T -> geq D T (typ_Record R) ->
+  value v -> typing_eq D G v T -> geq_conv_eq D T (typ_Record R) ->
   exists fs R0, v = e_rec fs /\ rec_value fs /\ field_typing_eq D G fs R0 /\ req R0 (nfR D R).
 Proof.
   intros D G v T R Hval Hty. revert R Hval.
   induction Hty; intros Rq Hval Hg;
     try solve [ inversion Hval ];
-    try solve [ clash Hg ].
+    try solve [ clash_typing_eq_meta Hg ].
   - exfalso. destruct T; simpl in *; try contradiction;
-      try (destruct H0 as [H1 | H1]; discriminate H1); clash Hg.
+      try (destruct H0 as [H1 | H1]; discriminate H1); clash_typing_eq_meta Hg.
   - inversion Hval; subst.
     destruct (geq_to_Record _ _ _ Hg) as (R0 & Hh & Hq).
     inversion Hh; subst. exists fs; eexists. repeat split; auto.
@@ -216,16 +216,16 @@ Proof.
 Qed.
 
 Lemma canon_grp_q : forall D G v T w A,
-  value v -> typing_eq D G v T -> geq D T (typ_Grp w A) ->
+  value v -> typing_eq D G v T -> geq_conv_eq D T (typ_Grp w A) ->
   exists tg v' Ts, v = e_con w tg v' /\ value v' /\ tg < length (gtags w) /\
     teqD D A (spine Ts) /\ typing_eq D G v' (tag_payload w Ts tg).
 Proof.
   intros D G v T w A Hval Hty. revert w A Hval.
   induction Hty; intros w0 A0 Hval Hg;
     try solve [ inversion Hval ];
-    try solve [ clash Hg ].
+    try solve [ clash_typing_eq_meta Hg ].
   - exfalso. destruct T; simpl in *; try contradiction;
-      try (destruct H0 as [H1 | H1]; discriminate H1); clash Hg.
+      try (destruct H0 as [H1 | H1]; discriminate H1); clash_typing_eq_meta Hg.
   - eapply IHHty; [ exact Hval | eapply geq_trans; eassumption ].
   - inversion Hval; subst. destruct (geq_Grp_w _ _ _ _ _ Hg) as [<- Hs].
     exists tg, e, Ts. repeat split; auto. apply teqD_sym. assumption.
@@ -233,33 +233,33 @@ Qed.
 
 Lemma canon_base_q : forall D G v T,
   value v -> typing_eq D G v T ->
-  (geq D T typ_Int -> exists n, v = e_num n) /\
-  (geq D T typ_Float -> (exists n, v = e_num n) \/ (exists d, v = e_dec d)) /\
-  (geq D T typ_String -> exists q, v = e_str q) /\
-  (geq D T typ_Bool -> v = e_true \/ v = e_false) /\
-  (geq D T typ_Unit -> v = e_unit).
+  (geq_conv_eq D T typ_Int -> exists n, v = e_num n) /\
+  (geq_conv_eq D T typ_Float -> (exists n, v = e_num n) \/ (exists d, v = e_dec d)) /\
+  (geq_conv_eq D T typ_String -> exists q, v = e_str q) /\
+  (geq_conv_eq D T typ_Bool -> v = e_true \/ v = e_false) /\
+  (geq_conv_eq D T typ_Unit -> v = e_unit).
 Proof.
   intros D G v T Hval Hty. revert Hval.
   induction Hty; intros Hval; try solve [ inversion Hval ];
     try solve [ repeat apply conj; intros Hg;
-      first [ clash Hg | (eexists; reflexivity) | (left; eexists; reflexivity)
+      first [ clash_typing_eq_meta Hg | (eexists; reflexivity) | (left; eexists; reflexivity)
             | (right; eexists; reflexivity) | (left; reflexivity) | (right; reflexivity)
             | reflexivity ] ].
   - destruct T; simpl in *; try contradiction;
       try (destruct H0 as [H1 | H1]; discriminate H1);
       repeat apply conj; intros Hg;
-      first [ clash Hg | (eexists; reflexivity) | (left; eexists; reflexivity) ].
+      first [ clash_typing_eq_meta Hg | (eexists; reflexivity) | (left; eexists; reflexivity) ].
   - destruct (IHHty Hval) as [A [B [C [E F]]]].
     repeat apply conj; intros Hq; [ apply A | apply B | apply C | apply E | apply F ];
       (eapply geq_trans; [ eassumption | exact Hq ]).
 Qed.
 
 Lemma canon_var_q : forall D G v T a,
-  value v -> typing_eq D G v T -> geq D T (typ_Var a) -> exists n, v = e_num n.
+  value v -> typing_eq D G v T -> geq_conv_eq D T (typ_Var a) -> exists n, v = e_num n.
 Proof.
   intros D G v T a Hval Hty. revert Hval.
   induction Hty; intros Hval Hg; try solve [ inversion Hval ];
-    try solve [ clash Hg ].
+    try solve [ clash_typing_eq_meta Hg ].
   - eexists; reflexivity.
   - eapply IHHty; [ exact Hval | eapply geq_trans; eassumption ].
 Qed.
@@ -319,7 +319,7 @@ Proof.
   - destruct (rm_ext_inv _ _ _ _ _ _ Hrm) as [[E1 [E2 E3]] | [Hne [R2 [E ->]]]].
     + subst. simpl. rewrite Nat.eqb_refl. exact Hft.
     + simpl. rewrite (proj2 (Nat.eqb_neq _ _) Hne).
-      apply FQ_cons; [ exact Hty | eapply IH; exact E ].
+      apply FQ_cons_typing_eq; [ exact Hty | eapply IH; exact E ].
   - destruct (rm_ext_inv _ _ _ _ _ _ Hrm) as [[E1 [E2 E3]] | [Hne [R2 [E ->]]]].
     + subst. simpl. rewrite Nat.eqb_refl. exact Hft.
     + simpl. rewrite (proj2 (Nat.eqb_neq _ _) Hne).
@@ -338,7 +338,7 @@ Proof.
   induction H as [D0 G0 Hu | D0 G0 l e T fs1' R1 Hty Hft IH | D0 G0 l e T fs1' R1 Hty Hft IH];
     intros Hnm fs2 Rf2 R H2 Hq1 Hq2 Hs.
   - exists fs_nil, row_Empty.
-    split; [ apply rz_nil | split; [ apply FQ_nil; exact Hu | exact Hq1 ] ].
+    split; [ apply rz_nil | split; [ apply FQ_nil_typing_eq; exact Hu | exact Hq1 ] ].
   - simpl in Hnm.
     destruct (rm_req _ _ Hq1 l T R1 (rm_ext_here l T R1)) as [T' [R'' [Hrm [HT Hq1']]]].
     destruct (rm_row_sig _ _ _ _ _ _ Hs Hrm) as [Hb Hs'].
@@ -348,12 +348,12 @@ Proof.
     destruct (IH Hnm _ _ _ Hd Hq1' (req_sym _ _ Hq2') Hs') as [fs [Ro [Hz [Hf Hq]]]].
     exists (fs_cons l (e_bin e o v2) fs), (row_Ext l T' Ro).
     split; [ eapply rz_cons; eassumption | split ].
-    + apply FQ_cons; [ | exact Hf ].
+    + apply FQ_cons_typing_eq; [ | exact Hf ].
       eapply TQ_Bin with (A := T') (B := T').
       * eapply TQ_Conv_teq; [ exact Hty | exact HT ].
       * eapply TQ_Conv_teq; [ exact Hv2 | apply teq_sym; exact HT2 ].
       * exact Hb.
-    + eapply req_trans; [ apply req_head; [ apply teq_refl | exact Hq ] | ].
+    + eapply req_trans; [ apply req_head; [ apply teq_refl_ott_lemmas | exact Hq ] | ].
       apply req_sym. eapply rm_ext_req; eassumption.
   - discriminate Hnm.
 Qed.
@@ -518,7 +518,7 @@ Proof.
     + (* Int: in range it steps, out of range it traps *)
       destruct (Hint _ Hv1 H1) as [a ->]. destruct (Hint _ Hv2 H2) as [b ->].
       apply ring_nums; assumption.
-    + (* Float: two numerals step as Ints; with a decimal, any Float *)
+    + (* Float: two numerals step_equi as Ints; with a decimal, any Float *)
       destruct (Hflt _ Hv1 H1) as [[a ->] | [x ->]]; destruct (Hflt _ Hv2 H2) as [[b ->] | [y ->]].
       * apply ring_nums; assumption.
       * left. exists (e_dec 0). apply bs_float; [ left; assumption | constructor ].
@@ -546,7 +546,7 @@ Proof.
     + (* Int: a zero divisor traps, and so does a quotient out of range *)
       destruct (Hint _ Hv1 H1) as [a ->]. destruct (Hint _ Hv2 H2) as [b ->].
       apply whole_nums; assumption.
-    + (* Float: two numerals step as Ints; with a decimal, any Float *)
+    + (* Float: two numerals step_equi as Ints; with a decimal, any Float *)
       destruct (Hflt _ Hv1 H1) as [[a ->] | [x ->]]; destruct (Hflt _ Hv2 H2) as [[b ->] | [y ->]].
       * apply whole_nums; assumption.
       * left. exists (e_dec 0). apply bs_whole_float; [ assumption | constructor ].
@@ -596,21 +596,21 @@ Qed.
 (* NEW TO THIS PROOF?  The overview of the whole soundness argument is at *)
 (* the top of Soundness/Sound.v.  Short version: soundness says a program that  *)
 (* passes the type checker never gets stuck.  It splits into PROGRESS     *)
-(* (this section: a well-typed program is finished, can step, or stops    *)
-(* with a defined runtime error) and PRESERVATION (Soundness/Sound.v: a step    *)
+(* (this section: a well-typed program is finished, can step_equi, or stops    *)
+(* with a defined runtime error) and PRESERVATION (Soundness/Sound.v: a step_equi    *)
 (* keeps the program well typed).                                         *)
 (*                                                                        *)
 (* WHAT PROGRESS SAYS: if [e] has some type in the EMPTY context (a       *)
 (* closed program: no variables left over from outside), then [e] is      *)
 (* either a [value] (a finished result: number, bool, function, record    *)
-(* of values), or there is some [e'] it can [step] to, or it [traps]: it  *)
+(* of values), or there is some [e'] it can [step_equi] to, or it [traps]: it  *)
 (* raises a defined error, which today is integer division by zero.       *)
 (* Never stuck.                                                           *)
 (*                                                                        *)
 (* HOW THE PROOF GOES: we prove it for every typing_eq derivation, one       *)
 (* typing_eq rule at a time, assuming the claim for the sub-terms (the       *)
 (* induction hypotheses [IH], [IH1], ...).  In each case ask:        *)
-(* is the term already finished?  If not, which step can it take?         *)
+(* is the term already finished?  If not, which step_equi can it take?         *)
 (*  - Literals and functions are values already.                          *)
 (*  - A variable cannot occur: the context is empty, nothing to look up.  *)
 (*  - A call [e1 e2]: first make [e1] finish, then [e2], then the call    *)
@@ -662,7 +662,7 @@ Proof.
   - (* Case: a call [e1 e2].  A call is never a value.  Look at the function
        part [e1] first:
          - either it is finished, then we look at [e2];
-         - or it can step, and then the whole call steps (st_app1);
+         - or it can step_equi, and then the whole call steps (st_app1);
          - or it traps, and then so does the call (tr_app1). *)
     intros D G e1 e2 T1 T2 Hty1 IH1 Hty2 IH2 HG; subst.
     right. destruct (IH1 HG) as [Hv1 | [[e1' Hs1] | [k Hk1]]].
@@ -673,13 +673,13 @@ Proof.
       * (* Argument is finished too: perform the call, plugging [e2] into the
            body (st_beta). *)
         left. exists (open_exp_wrt_exp e0 e2). apply st_beta; auto.
-      * (* Argument can still step: step it (st_app2). *)
+      * (* Argument can still step_equi: step_equi it (st_app2). *)
         left. exists (e_app (e_abs e0) e2'). apply st_app2; auto.
       * right. exists k. apply tr_app2; auto.
     + left. exists (e_app e1' e2). apply st_app1; auto.
     + right. exists k. apply tr_app1; auto.
   - (* Case: [let x = e1 in e2].  If [e1] is finished, plug it into [e2]
-       (st_letv); otherwise step [e1] (st_let1) or propagate its trap. *)
+       (st_letv); otherwise step_equi [e1] (st_let1) or propagate its trap. *)
     intros L D G e1 e2 T1 T2 kf rkf Tm Hgv Hlp Hty1 IH1 Hbody IH2 HG; subst.
     right. destruct (IH1 HG) as [Hv1 | [[e1' Hs1] | [k Hk]]].
     + left. exists (open_exp_wrt_exp e2 e1). apply st_letv; auto.
@@ -709,7 +709,7 @@ Proof.
     + left; auto.
     + right; left. exists (e_rec fs'). apply st_rec; auto.
     + right; right. exists k. apply tr_rec; auto.
-  - (* Case: field access [e.l].  If [e] is not finished, step it.  If it is,
+  - (* Case: field access [e.l].  If [e] is not finished, step_equi it.  If it is,
        canonical forms says it is a record, and its type says field [l]
        exists, so we can look the field up and take it (st_projrec). *)
     intros D G e l T R Hty IH HG; subst.
@@ -721,7 +721,7 @@ Proof.
     + left. exists (e_proj e' l). apply st_proj; auto.
     + right. exists k. apply tr_proj; auto.
   - (* Case: a conversion (TQ_Conv_teq): the same term viewed at an equal type.
-       Whether it is finished or can step does not depend on the type, so
+       Whether it is finished or can step_equi does not depend on the type, so
        the induction hypothesis already answers it. *)
     intros D G e T T' Hty IH Hteq HG; subst.
     exact (IH HG).
@@ -819,8 +819,8 @@ Proof.
               rewrite Hf in Hb. discriminate.
     + left. exists (e_match w e' ars). apply st_match1; auto.
     + right. exists k. apply tr_match; auto.
-  - (* FQ_nil *) intros; left; auto.
-  - (* FQ_cons *) intros D G l e T fs R Hty IH1 Hft IH2 HG; subst.
+  - (* FQ_nil_typing_eq *) intros; left; auto.
+  - (* FQ_cons_typing_eq *) intros D G l e T fs R Hty IH1 Hft IH2 HG; subst.
     destruct (IH1 HG) as [Hv | [[e' Hs] | [k Hk]]].
     + destruct (IH2 HG) as [Hrv | [[fs' Hs'] | [k Hk']]].
       * left; auto.
@@ -839,7 +839,7 @@ Proof.
 Qed.
 
 (* Progress, in its final form: a closed, well-typed program is a value, can
-   take a step, or stops with a defined runtime error. *)
+   take a step_equi, or stops with a defined runtime error. *)
 Theorem progress_q : forall D e T,
   typing_eq D nil e T ->
   value e \/ (exists e', @hstep nil e e') \/ (exists k, @htraps nil e k).
@@ -861,7 +861,7 @@ Proof. intros D G e T HG H. exact (proj1 progress_mut_q D G e T H HG). Qed.
 (* Inversion for a call, up to conversion. *)
 Lemma app_inv_q : forall D G e1 e2 T,
   typing_eq D G (e_app e1 e2) T ->
-  exists A B, typing_eq D G e1 (typ_Arrow A B) /\ typing_eq D G e2 A /\ geq D B T.
+  exists A B, typing_eq D G e1 (typ_Arrow A B) /\ typing_eq D G e2 A /\ geq_conv_eq D B T.
 Proof.
   intros D G e1 e2 T H. remember (e_app e1 e2) as e0 eqn:He.
   induction H; try discriminate He.
@@ -876,7 +876,7 @@ Lemma abs_inv_q : forall D G e T,
   exists (L : vars) T1 T2,
     (forall x, x `notin` L ->
        typing_eq D ((x ~ sch_mono T1) ++ G) (open_exp_wrt_exp e (e_fvar_f x)) T2) /\
-    geq D (typ_Arrow T1 T2) T.
+    geq_conv_eq D (typ_Arrow T1 T2) T.
 Proof.
   intros D G e T H. remember (e_abs e) as e0 eqn:He.
   induction H; try discriminate He.
@@ -900,7 +900,7 @@ Lemma let_inv_q : forall D G e1 e2 T,
      (typing_eq D G e1 T1 /\
       forall x, x `notin` L ->
         typing_eq D ((x ~ sch_mono T1) ++ G) (open_exp_wrt_exp e2 (e_fvar_f x)) T2)) /\
-    geq D T2 T.
+    geq_conv_eq D T2 T.
 Proof.
   intros D G e1 e2 T H. remember (e_let e1 e2) as e0 eqn:He.
   induction H; try discriminate He.
@@ -923,7 +923,7 @@ Lemma letrec_inv_q : forall D G fs e2 T,
          (open_fields_wrt_exp fs (e_fvar_f p)) R) /\
     (forall p, p `notin` L ->
        typing_eq D ((p ~ gen G (typ_Record R) k rk) ++ G) (open_exp_wrt_exp e2 (e_fvar_f p)) T2) /\
-    geq D T2 T.
+    geq_conv_eq D T2 T.
 Proof.
   intros D G fs e2 T H. remember (e_letrec fs e2) as e0 eqn:He.
   induction H; try discriminate He.
@@ -935,7 +935,7 @@ Qed.
 
 Lemma proj_inv_q : forall D G e l T,
   typing_eq D G (e_proj e l) T ->
-  exists T0 R, typing_eq D G e (typ_Record (row_Ext l T0 R)) /\ geq D T0 T.
+  exists T0 R, typing_eq D G e (typ_Record (row_Ext l T0 R)) /\ geq_conv_eq D T0 T.
 Proof.
   intros D G e l T H. remember (e_proj e l) as e0 eqn:He.
   induction H; try discriminate He.
@@ -947,7 +947,7 @@ Qed.
 
 Lemma rec_inv_q : forall D G fs T,
   typing_eq D G (e_rec fs) T ->
-  exists R, field_typing_eq D G fs R /\ geq D (typ_Record R) T.
+  exists R, field_typing_eq D G fs R /\ geq_conv_eq D (typ_Record R) T.
 Proof.
   intros D G fs T H. remember (e_rec fs) as e0 eqn:He.
   induction H; try discriminate He.
@@ -961,7 +961,7 @@ Qed.
 
 Lemma rec_inv_ok_q : forall D G fs T,
   typing_eq D G (e_rec fs) T ->
-  exists R, field_typing_eq D G fs R /\ rec_ok fs R /\ NoDup (fs_labels fs) /\ geq D (typ_Record R) T.
+  exists R, field_typing_eq D G fs R /\ rec_ok fs R /\ NoDup (fs_labels fs) /\ geq_conv_eq D (typ_Record R) T.
 Proof.
   intros D G fs T H. remember (e_rec fs) as e0 eqn:He.
   induction H; try discriminate He.
@@ -973,7 +973,7 @@ Qed.
 
 Lemma ite_inv_q : forall D G e1 e2 e3 T,
   typing_eq D G (e_ite e1 e2 e3) T ->
-  exists T', typing_eq D G e1 typ_Bool /\ typing_eq D G e2 T' /\ typing_eq D G e3 T' /\ geq D T' T.
+  exists T', typing_eq D G e1 typ_Bool /\ typing_eq D G e2 T' /\ typing_eq D G e3 T' /\ geq_conv_eq D T' T.
 Proof.
   intros D G e1 e2 e3 T H. remember (e_ite e1 e2 e3) as e0 eqn:He.
   induction H; try discriminate He.
@@ -984,7 +984,7 @@ Qed.
 Lemma con_inv_q : forall D G w tg e T,
   typing_eq D G (e_con w tg e) T ->
   exists Ts, tg < length (gtags w) /\ typing_eq D G e (tag_payload w Ts tg) /\
-    geq D (typ_Grp w (spine Ts)) T.
+    geq_conv_eq D (typ_Grp w (spine Ts)) T.
 Proof.
   intros D G w tg e T H. remember (e_con w tg e) as e0 eqn:He.
   induction H; try discriminate He.
@@ -1002,7 +1002,7 @@ Lemma match_inv_q : forall D G w e ars T,
          typing_eq D ((x ~ sch_mono (tag_payload w Ts tg)) ++ G)
            (open_exp_wrt_exp body (e_fvar_f x)) T0) /\
     (forall e0, arms_default ars = Some e0 -> typing_eq D G e0 T0) /\
-    geq D T0 T.
+    geq_conv_eq D T0 T.
 Proof.
   intros D G w e ars T H. remember (e_match w e ars) as e0 eqn:He.
   induction H; try discriminate He.
@@ -1015,7 +1015,7 @@ Qed.
 
 Lemma tofloat_inv_q : forall D G e T,
   typing_eq D G (e_tofloat e) T ->
-  exists A, typing_eq D G e A /\ sat D k_Literal A /\ geq D typ_Float T.
+  exists A, typing_eq D G e A /\ sat D k_Literal A /\ geq_conv_eq D typ_Float T.
 Proof.
   intros D G e T H. remember (e_tofloat e) as e0 eqn:He.
   induction H; try discriminate He.
@@ -1025,9 +1025,9 @@ Proof.
 Qed.
 
 
-(* A numeral's type is Literal up to [geq]: only the type the rule gave is. *)
+(* A numeral's type is Literal up to [geq_conv_eq]: only the type the rule gave is. *)
 Lemma num_inv_q : forall D G n T, typing_eq D G (e_num n) T ->
-  exists T0, sat D k_Literal T0 /\ geq D T0 T.
+  exists T0, sat D k_Literal T0 /\ geq_conv_eq D T0 T.
 Proof.
   intros D G n T H. remember (e_num n) as e0 eqn:He.
   induction H; try discriminate He.
@@ -1035,7 +1035,7 @@ Proof.
   - destruct (IHtyping_eq He) as [T0 [Hs Hg]]. exists T0. split; [ exact Hs | eapply geq_trans; eassumption ].
 Qed.
 
-Lemma dec_inv_q : forall D G d T, typing_eq D G (e_dec d) T -> geq D typ_Float T.
+Lemma dec_inv_q : forall D G d T, typing_eq D G (e_dec d) T -> geq_conv_eq D typ_Float T.
 Proof.
   intros D G d T H. remember (e_dec d) as e0 eqn:He.
   induction H; try discriminate He.
@@ -1045,7 +1045,7 @@ Qed.
 
 Lemma bin_inv_q : forall D G e1 o e2 T,
   typing_eq D G (e_bin e1 o e2) T ->
-  exists A B R, typing_eq D G e1 A /\ typing_eq D G e2 B /\ bin_sig D o A B R /\ geq D R T.
+  exists A B R, typing_eq D G e1 A /\ typing_eq D G e2 B /\ bin_sig D o A B R /\ geq_conv_eq D R T.
 Proof.
   intros D G e1 o e2 T H. remember (e_bin e1 o e2) as e0 eqn:He.
   induction H; try discriminate He.

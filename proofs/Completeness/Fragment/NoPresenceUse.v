@@ -49,5 +49,5 @@ Proof.
     intros a Ha E. apply (H a Ha). left. exact E.
 Qed.
 
-Theorem rh_t_nil : forall ps T m, NoPres ps T -> rh_t ps T m = (T, nil, m).
+Theorem rh_t_nil_no_presence_use : forall ps T m, NoPres ps T -> rh_t ps T m = (T, nil, m).
 Proof. intros ps T m H. exact (proj1 (rh_nil ps) T m H). Qed.

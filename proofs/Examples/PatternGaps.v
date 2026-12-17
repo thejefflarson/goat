@@ -23,7 +23,7 @@ Open Scope list_scope.
 
 Definition name_expr (x : string) : tree := Node R_expr [ident x].
 
-Lemma name_expr_den : forall var_of tbl x,
+Lemma name_expr_den_pattern_gaps : forall var_of tbl x,
   Den var_of tbl (name_expr x) (e_fvar_f (var_of x)).
 Proof.
   intros var_of tbl x. unfold name_expr.
@@ -56,7 +56,7 @@ Proof.
   refine (D_function_rp var_of ["a"; "b"] (TSym "program") [ab_pattern]
             [LP_rec s ["a"; "b"] None] [name_expr "a"] (e_fvar_f (var_of "a"))
             (DPm_rec_last s _ ["a"; "b"] None Hpat) eq_refl eq_refl
-            (DBo_some var_of ["a"; "b"] [ident "a"] _ (name_expr_den var_of _ "a")) _).
+            (DBo_some var_of ["a"; "b"] [ident "a"] _ (name_expr_den_pattern_gaps var_of _ "a")) _).
   split.
   - apply NoDup_cons; [ simpl; intros [] | apply NoDup_nil ].
   - intros n [<- | []] Hin. simpl in Hin. unfold atoms_of in Hin. simpl in Hin. fsetdec.
@@ -82,7 +82,7 @@ Proof.
   refine (D_match_bool_var var_of [] [ident "x"] (var_of "x") [lit_arm true_tree 1]
             false_tree [Node R_number [Leaf (TNum 2)]]
             [(e_true, e_num (z_of_nat 1))] (e_num (z_of_nat 2)) e_false
-            (name_expr_den var_of [] "x") _ (D_false var_of []) eq_refl).
+            (name_expr_den_pattern_gaps var_of [] "x") _ (D_false var_of []) eq_refl).
   eapply DLs_cons.
   - apply DLA; [ apply D_true | apply number_expr_den ].
   - apply DLs_else. apply number_expr_den.

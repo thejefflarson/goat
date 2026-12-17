@@ -90,19 +90,19 @@ Proof.
   assert (Hlen : length vl = length nt) by (symmetry; exact Hlen').
   assert (Hnv : NoDup vl) by apply NoDup_elements.
   assert (Hdisj : forall x, In x vl -> ~ In x nt).
-  { intros x Hx HC. destruct (Hnt x HC) as [_ Hn]. apply Hn. apply In_elements in Hx. fsetdec. }
+  { intros x Hx HC. destruct (Hnt x HC) as [_ Hn]. apply Hn. apply In_elements_freshening in Hx. fsetdec. }
   exists (perm (combine vl nt)).
   refine (conj _ (conj _ _)).
   - intro x. apply perm_invol. apply nodup_supp_combine; auto.
   - intros x Hx. assert (Hi : In (perm (combine vl nt) x) nt)
-      by (apply perm_combine_img; auto; apply In_elements; auto).
+      by (apply perm_combine_img; auto; apply In_elements_freshening; auto).
     destruct (Hnt _ Hi) as [H1 H2]. refine (conj H1 (conj _ _)); fsetdec.
   - intros x HxV Hne.
     destruct (in_dec (fun a b : atom => a == b) x nt) as [Hn|Hn].
     + destruct (Hnt x Hn) as [H1 H2]. refine (conj H1 (conj _ _)); [ fsetdec | ].
-      apply In_elements. apply perm_combine_pre; auto.
+      apply In_elements_freshening. apply perm_combine_pre; auto.
     + exfalso. apply Hne. apply perm_fix. rewrite In_supp_combine by auto. intros [HC|HC];
-        [ apply HxV; apply In_elements; exact HC | exact (Hn HC) ].
+        [ apply HxV; apply In_elements_freshening; exact HC | exact (Hn HC) ].
 Qed.
 
 Lemma Rn_fix : forall f V B x, Rn f V B -> x `notin` V -> x `in` B -> f x = x.
@@ -145,7 +145,7 @@ Qed.
 
 Lemma ctx_rctx_sets : forall gt gr G, inv gt -> inv gr ->
   (forall a, a `in` ftv_ctx G -> gt a = a) -> (forall r, r `in` frv_ctx G -> gr r = r) ->
-  ftv_ctx (rctx gt gr G) [=] ftv_ctx G /\ frv_ctx (rctx gt gr G) [=] frv_ctx G.
+  ftv_ctx (rctx_any_schemes gt gr G) [=] ftv_ctx G /\ frv_ctx (rctx_any_schemes gt gr G) [=] frv_ctx G.
 Proof.
   intros gt gr G Ht Hr Hft Hfr. pose proof (ctx_alA_rctx gt gr G Ht Hr Hft Hfr) as H.
   exact (conj (ctx_alA_ftv _ _ H) (ctx_alA_frv _ _ H)).
@@ -167,7 +167,7 @@ Proof.
   - intros a Ha. apply Hft. unfold ftv_sch, gen in Ha. cbn [s_body s_tq] in Ha. revert Ha. fsetdec.
   - intros a Ha. apply Hfr. unfold frv_sch, gen in Ha. cbn [s_body s_rq] in Ha. revert Ha. fsetdec.
   - pose proof (gen_rsch_equiv gt gr Tm G T k rk Ht Hr) as E1. rewrite HTm in E1.
-    exact (sch_equiv_trans _ _ _ E1 (gen_ctx_equiv (rctx gt gr G) G Tm (rxp gt gr T) _ _ HG1 HG2)).
+    exact (sch_equiv_trans _ _ _ E1 (gen_ctx_equiv_any_schemes (rctx_any_schemes gt gr G) G Tm (rxp gt gr T) _ _ HG1 HG2)).
 Qed.
 
 Lemma LVt_rx : forall gt gr G Tm T a, inv gt -> (forall b, b `in` ftv_ctx G -> gt b = b) ->
@@ -228,7 +228,7 @@ Proof.
   pose proof (atyping_ren gt gr D _ _ T2 Ht Hr (Hb x Hx) D HD) as H1. rewrite HT2 in H1.
   refine (atyping_al _ _ _ _ H1 _ (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ _) (ctx_alA_rctx gt gr G Ht Hr Hfx Hfr))).
   eapply sch_equiv_trans; [ exact (gen_rsch_equiv gt gr Tm G T1 k rk Ht Hr) | ].
-  eapply sch_equiv_trans; [ exact (gen_ctx_equiv (rctx gt gr G) G (rxp gt gr Tm) (rxp gt gr T1) _ _ HG1 HG2) | ].
+  eapply sch_equiv_trans; [ exact (gen_ctx_equiv_any_schemes (rctx_any_schemes gt gr G) G (rxp gt gr Tm) (rxp gt gr T1) _ _ HG1 HG2) | ].
   apply gen_fn_equiv; [ intros a Ha; symmetry; apply Hk; exact Ha | intros r Hr0; symmetry; apply Hrk; exact Hr0 ].
 Qed.
 
@@ -238,7 +238,7 @@ Definition Fxs (G : ctx) (N : atoms) (T : typ) : atoms := gats G `union` N `unio
 
 Definition Bhs (F V Vr : atoms) (T1 Tm : typ) : atoms := F `union` V `union` Vr `union` ats T1 `union` ats Tm.
 
-Lemma Fxs_ev : forall G N T, GEv G -> EvS N -> EvT T -> EvS (Fxs G N T).
+Lemma Fxs_ev : forall G N T, GEv_any G -> EvS N -> EvT T -> EvS (Fxs G N T).
 Proof.
   intros G N T HG HN HT a Ha. unfold Fxs in Ha.
   destruct (mem_cases a (gats G)) as [H1|H1]; [ exact (HG a H1) | ].
@@ -271,7 +271,7 @@ Lemma let_norm : forall D0 G0 e1 e2 T1 T2 k rk Tm N,
   atyping (LEnv D0 G0 Tm T1 k rk) G0 e1 T1 ->
   (forall x, x `notin` dom G0 `union` fv_exp e2 ->
      atyping D0 ((x ~ gen (pin_ctx Tm G0) T1 k rk) ++ G0) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
-  GEv G0 -> EvT T2 -> Dsupp2 D0 N ->
+  GEv_any G0 -> EvT T2 -> Dsupp2 D0 N ->
   exists Tm' T1', pf T1' /\ lit_pinned e1 (LVt G0 Tm' T1') k /\
     atyping (LEnv D0 G0 Tm' T1' k rk) G0 e1 T1' /\
     (forall x, x `notin` dom G0 `union` fv_exp e2 ->
@@ -346,9 +346,9 @@ Lemma cv_letG : forall D0 G0 e1 e2 T1 T2 k rk Tm N,
   atyping (LEnv D0 G0 Tm T1 k rk) G0 e1 T1 ->
   (forall x, x `notin` dom G0 `union` fv_exp e2 ->
      atyping D0 ((x ~ gen (pin_ctx Tm G0) T1 k rk) ++ G0) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
-  GEv G0 -> EvT T2 -> Dsupp2 D0 N ->
+  GEv_any G0 -> EvT T2 -> Dsupp2 D0 N ->
   (forall D' T N', atyping D' G0 e1 T -> EvT T -> Dsupp2 D' N' -> ctypingQ D' G0 e1 T) ->
-  (forall x s, x `notin` dom G0 `union` fv_exp e2 -> GEv ((x ~ s) ++ G0) ->
+  (forall x s, x `notin` dom G0 `union` fv_exp e2 -> GEv_any ((x ~ s) ++ G0) ->
      atyping D0 ((x ~ s) ++ G0) (open_exp_wrt_exp e2 (e_fvar_f x)) T2 ->
      ctypingQ D0 ((x ~ s) ++ G0) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
   ctypingQ D0 G0 (e_let e1 e2) T2.
@@ -417,5 +417,5 @@ Proof.
                   (ctx_alA_cons x _ _ _ _ (gen_al_swap (gt B) (gr B) Tm' G0 T1' k rk (proj1 (Hrt B)) (proj1 (Hrr B)) (Ft B) (Fr B))
                      (ctx_alA_refl G0))) as H4.
     refine (IHb x (gen (pin_ctx Tm' G0) (rxp (gt B) (gr B) T1') (fun a => k (gt B a)) (fun r => rk (gr B r))) Hx _ H4).
-    exact (GEv_cons x (gen (pin_ctx Tm' G0) (rxp (gt B) (gr B) T1') (fun a => k (gt B a)) (fun r => rk (gr B r))) G0 (HEv B) HG).
+    exact (GEv_cons_any x (gen (pin_ctx Tm' G0) (rxp (gt B) (gr B) T1') (fun a => k (gt B a)) (fun r => rk (gr B r))) G0 (HEv B) HG).
 Qed.

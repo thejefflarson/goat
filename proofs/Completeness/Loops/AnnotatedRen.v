@@ -1,4 +1,4 @@
-(* Moving an annotated derivation ([ptyping], Completeness/Loops/Annotated.v) to a
+(* Moving an annotated derivation ([ptyping_annotated], Completeness/Loops/Annotated.v) to a
    pointwise equal kinding environment, to a context of equivalent schemes,
    and to another name for one of its context's variables.  The last is what
    lets one annotation serve every name a binder opens with: positions do not
@@ -30,36 +30,36 @@ Qed.
 Lemma ext_env_pw : forall D D2 G Tm T1 k rk, denv_eq D D2 -> denv_eq (ext_env D G Tm T1 k rk) (ext_env D2 G Tm T1 k rk).
 Proof. intros. unfold ext_env. apply extr_pw, ext_pw. assumption. Qed.
 
-Lemma grp_env_pw : forall D D2 G R k rk, denv_eq D D2 -> denv_eq (grp_env D G R k rk) (grp_env D2 G R k rk).
-Proof. intros. unfold grp_env. apply extr_pw, ext_pw. assumption. Qed.
+Lemma grp_env_pw : forall D D2 G R k rk, denv_eq D D2 -> denv_eq (grp_env_annotated D G R k rk) (grp_env_annotated D2 G R k rk).
+Proof. intros. unfold grp_env_annotated. apply extr_pw, ext_pw. assumption. Qed.
 
 Theorem ptyping_pw_mut :
-  (forall D G A u e T Sd Sr, ptyping D G A u e T Sd Sr ->
-     forall D2, denv_eq D D2 -> ptyping D2 G A u e T Sd Sr) /\
+  (forall D G A u e T Sd Sr, ptyping_annotated D G A u e T Sd Sr ->
+     forall D2, denv_eq D D2 -> ptyping_annotated D2 G A u e T Sd Sr) /\
   (forall D G A u i fs R Sd Sr, pftyping D G A u i fs R Sd Sr ->
      forall D2, denv_eq D D2 -> pftyping D2 G A u i fs R Sd Sr) /\
   (forall D G A u w Ts T i ars Sd Sr, parms D G A u w Ts T i ars Sd Sr ->
      forall D2, denv_eq D D2 -> parms D2 G A u w Ts T i ars Sd Sr).
 Proof.
   apply ptyping_mutind; intros.
-  - eapply P_Var; eauto using inst_by_pw.
-  - eapply P_Num; eauto using sat_pw.
-  - eapply P_Dec; eauto.
-  - eapply P_True; eauto.
-  - eapply P_False; eauto.
-  - eapply P_Abs; eauto.
-  - eapply P_App; eauto.
-  - eapply P_Let; eauto using ext_env_pw.
-  - eapply P_LetMono; eauto.
+  - eapply P_Var_annotated; eauto using inst_by_pw.
+  - eapply P_Num_annotated; eauto using sat_pw.
+  - eapply P_Dec_annotated; eauto.
+  - eapply P_True_annotated; eauto.
+  - eapply P_False_annotated; eauto.
+  - eapply P_Abs_annotated; eauto.
+  - eapply P_App_annotated; eauto.
+  - eapply P_Let_annotated; eauto using ext_env_pw.
+  - eapply P_LetMono_annotated; eauto.
   - eapply P_Letrec; eauto using grp_env_pw.
   - eapply P_Record; eauto.
   - eapply P_Obj; eauto.
   - eapply P_Proj; eauto.
   - eapply P_ConvD; eauto using teqD_pw.
-  - eapply P_Unit; eauto.
-  - eapply P_Str; eauto.
-  - eapply P_If; eauto.
-  - eapply P_ToFloat; eauto using sat_pw.
+  - eapply P_Unit_annotated; eauto.
+  - eapply P_Str_annotated; eauto.
+  - eapply P_If_annotated; eauto.
+  - eapply P_ToFloat_annotated; eauto using sat_pw.
   - eapply P_Bin; eauto using bin_sig_pw.
   - eapply P_Spread; eauto.
   - eapply P_SpreadL; eauto. rewrite <- (rlacksD_pw D D2 l R); auto.
@@ -76,8 +76,8 @@ Proof.
   - eapply PA_cons; eauto.
 Qed.
 
-Lemma ptyping_pw : forall D D2 G A u e T Sd Sr, ptyping D G A u e T Sd Sr -> denv_eq D D2 ->
-  ptyping D2 G A u e T Sd Sr.
+Lemma ptyping_pw_annotated_ren : forall D D2 G A u e T Sd Sr, ptyping_annotated D G A u e T Sd Sr -> denv_eq D D2 ->
+  ptyping_annotated D2 G A u e T Sd Sr.
 Proof. intros. eapply (proj1 ptyping_pw_mut); eauto. Qed.
 
 Lemma pftyping_pw : forall D D2 G A u i fs R Sd Sr, pftyping D G A u i fs R Sd Sr -> denv_eq D D2 ->
@@ -111,18 +111,18 @@ Proof.
 Qed.
 
 Lemma grp_env_ctx : forall D G G' R k rk, ctx_equiv G G' ->
-  denv_eq (grp_env D G R k rk) (grp_env D G' R k rk).
+  denv_eq (grp_env_annotated D G R k rk) (grp_env_annotated D G' R k rk).
 Proof.
   intros D G G' R k rk H.
   assert (Hf : ftv_ctx G [=] ftv_ctx G') by (intro z; apply (ctx_equiv_Ftv _ _ z H)).
   assert (Hfr : frv_ctx G [=] frv_ctx G') by (intro z; apply (ctx_equiv_Frv _ _ z H)).
-  unfold grp_env. eapply denv_eq_trans; [ apply extr_pw, ext_set_eq_d | apply extr_set_eq ];
+  unfold grp_env_annotated. eapply denv_eq_trans; [ apply extr_pw, ext_set_eq_d | apply extr_set_eq ];
     rewrite ?Hf, ?Hfr; reflexivity.
 Qed.
 
 Theorem ptyping_sch_equiv_ctx_mut :
-  (forall D G A u e T Sd Sr, ptyping D G A u e T Sd Sr ->
-     forall G', ctx_equiv G G' -> ptyping D G' A u e T Sd Sr) /\
+  (forall D G A u e T Sd Sr, ptyping_annotated D G A u e T Sd Sr ->
+     forall G', ctx_equiv G G' -> ptyping_annotated D G' A u e T Sd Sr) /\
   (forall D G A u i fs R Sd Sr, pftyping D G A u i fs R Sd Sr ->
      forall G', ctx_equiv G G' -> pftyping D G' A u i fs R Sd Sr) /\
   (forall D G A u w Ts T i ars Sd Sr, parms D G A u w Ts T i ars Sd Sr ->
@@ -130,21 +130,21 @@ Theorem ptyping_sch_equiv_ctx_mut :
 Proof.
   apply ptyping_mutind; intros.
   - destruct (ctx_equiv_binds _ _ _ _ H b) as [s' [Hb' Heq]].
-    apply P_Var with (s := s') (st := st) (sr := sr); eauto using ctx_equiv_uniq, inst_by_sch_equiv.
-  - eapply P_Num; eauto using ctx_equiv_uniq.
-  - eapply P_Dec; eauto using ctx_equiv_uniq.
-  - eapply P_True; eauto using ctx_equiv_uniq.
-  - eapply P_False; eauto using ctx_equiv_uniq.
-  - apply P_Abs with (L := L); auto. intros x Hx. apply H; auto. apply ctx_equiv_cons; auto using sch_equiv_refl.
-  - eapply P_App; eauto.
-  - apply P_Let with (L := L) (T1 := T1) (k := k) (rk := rk) (Tm := Tm); auto.
+    apply P_Var_annotated with (s := s') (st := st) (sr := sr); eauto using ctx_equiv_uniq, inst_by_sch_equiv.
+  - eapply P_Num_annotated; eauto using ctx_equiv_uniq.
+  - eapply P_Dec_annotated; eauto using ctx_equiv_uniq.
+  - eapply P_True_annotated; eauto using ctx_equiv_uniq.
+  - eapply P_False_annotated; eauto using ctx_equiv_uniq.
+  - apply P_Abs_annotated with (L := L); auto. intros x Hx. apply H; auto. apply ctx_equiv_cons; auto using sch_equiv_refl.
+  - eapply P_App_annotated; eauto.
+  - apply P_Let_annotated with (L := L) (T1 := T1) (k := k) (rk := rk) (Tm := Tm); auto.
     + assert (Hf : ftv_ctx G [=] ftv_ctx G') by (intro z; apply (ctx_equiv_Ftv _ _ z H1)).
       intros Hc a0 Ha0. apply (l Hc a0). rewrite !ftv_pin_ctx in *. fsetdec.
-    + eapply ptyping_pw; [ apply H; exact H1 | apply ext_env_ctx; exact H1 ].
+    + eapply ptyping_pw_annotated_ren; [ apply H; exact H1 | apply ext_env_ctx; exact H1 ].
     + intros x Hx. apply H0; auto.
       apply ctx_equiv_cons; auto. apply gen_ctx_equiv; auto.
       unfold pin_ctx. apply ctx_equiv_cons; [ apply sch_equiv_refl | exact H1 ].
-  - apply P_LetMono with (L := L) (T1 := T1); auto.
+  - apply P_LetMono_annotated with (L := L) (T1 := T1); auto.
     intros x Hx. apply H0; auto. apply ctx_equiv_cons; auto using sch_equiv_refl.
   - apply P_Letrec with (L := L) (R := R) (k := k) (rk := rk); auto.
     + intros p1 Hp1. eapply pftyping_pw; [ apply H; auto; apply ctx_equiv_cons; auto using sch_equiv_refl | ].
@@ -154,10 +154,10 @@ Proof.
   - eapply P_Obj; eauto.
   - eapply P_Proj; eauto.
   - eapply P_ConvD; eauto.
-  - eapply P_Unit; eauto using ctx_equiv_uniq.
-  - eapply P_Str; eauto using ctx_equiv_uniq.
-  - eapply P_If; eauto.
-  - eapply P_ToFloat; eauto.
+  - eapply P_Unit_annotated; eauto using ctx_equiv_uniq.
+  - eapply P_Str_annotated; eauto using ctx_equiv_uniq.
+  - eapply P_If_annotated; eauto.
+  - eapply P_ToFloat_annotated; eauto.
   - eapply P_Bin; eauto.
   - eapply P_Spread; eauto.
   - eapply P_SpreadL; eauto.
@@ -175,8 +175,8 @@ Proof.
     intros x Hx. apply H; auto. apply ctx_equiv_cons; auto using sch_equiv_refl.
 Qed.
 
-Lemma ptyping_sch_equiv_ctx : forall D G G' A u e T Sd Sr, ptyping D G A u e T Sd Sr -> ctx_equiv G G' ->
-  ptyping D G' A u e T Sd Sr.
+Lemma ptyping_sch_equiv_ctx : forall D G G' A u e T Sd Sr, ptyping_annotated D G A u e T Sd Sr -> ctx_equiv G G' ->
+  ptyping_annotated D G' A u e T Sd Sr.
 Proof. intros. eapply (proj1 ptyping_sch_equiv_ctx_mut); eauto. Qed.
 
 (* ---- renaming a variable of the context ---- *)
@@ -242,9 +242,9 @@ Ltac shape_ctx z :=
   end.
 
 Theorem ptyping_rename_var_mut : forall x y sc G1,
-  (forall D Gm A u e T Sd Sr, ptyping D Gm A u e T Sd Sr -> forall G2,
+  (forall D Gm A u e T Sd Sr, ptyping_annotated D Gm A u e T Sd Sr -> forall G2,
      Gm = G2 ++ (x ~ sc) ++ G1 -> y `notin` dom Gm -> ~ In y (map fst A) ->
-     ptyping D (G2 ++ (y ~ sc) ++ G1) (pa_ren x y A) u (subst_exp (e_fvar_f y) x e) T Sd Sr) /\
+     ptyping_annotated D (G2 ++ (y ~ sc) ++ G1) (pa_ren x y A) u (subst_exp (e_fvar_f y) x e) T Sd Sr) /\
   (forall D Gm A u i fs R Sd Sr, pftyping D Gm A u i fs R Sd Sr -> forall G2,
      Gm = G2 ++ (x ~ sc) ++ G1 -> y `notin` dom Gm -> ~ In y (map fst A) ->
      pftyping D (G2 ++ (y ~ sc) ++ G1) (pa_ren x y A) u i (subst_fields (e_fvar_f y) x fs) R Sd Sr) /\
@@ -254,38 +254,38 @@ Theorem ptyping_rename_var_mut : forall x y sc G1,
 Proof.
   intros x y sc G1.
   apply ptyping_mutind.
-  - (* P_Var *)
+  - (* P_Var_annotated *)
     intros D G A u z s T st sr Sd Sr Hu Hb Hi Ha Hc G2 Hg Hy HA. subst G.
     destruct (binds_rename_mid G2 G1 x y z sc s Hb Hu) as [[-> [-> Hb']]|[Hne Hb']].
-    + rewrite subst_self. eapply P_Var; [ eapply uniq_rename_mid; eauto | exact Hb' | exact Hi | exact Ha | ].
+    + rewrite subst_self. eapply P_Var_annotated; [ eapply uniq_rename_mid; eauto | exact Hb' | exact Hi | exact Ha | ].
       intros u0 Hg. rewrite pa_get_ren_new in Hg by exact HA. exact (Hc u0 Hg).
     + rewrite subst_neq by congruence.
       assert (Hzy : z <> y) by (intros ->; apply Hy; eapply binds_In; exact Hb).
-      eapply P_Var; [ eapply uniq_rename_mid; eauto | exact Hb' | exact Hi | exact Ha | ].
+      eapply P_Var_annotated; [ eapply uniq_rename_mid; eauto | exact Hb' | exact Hi | exact Ha | ].
       intros u0 Hg. rewrite pa_get_ren_other in Hg by assumption. exact (Hc u0 Hg).
-  - intros D G A u n T Sd Sr Hu Hs Ha G2 Hg Hy HA. subst G. apply P_Num; [ eapply uniq_rename_mid; eauto | exact Hs | exact Ha ].
-  - intros D G A u d Sd Sr Hu Ha G2 Hg Hy HA. subst G. apply P_Dec; [ eapply uniq_rename_mid; eauto | exact Ha ].
-  - intros D G A u Sd Sr Hu Ha G2 Hg Hy HA. subst G. apply P_True; [ eapply uniq_rename_mid; eauto | exact Ha ].
-  - intros D G A u Sd Sr Hu Ha G2 Hg Hy HA. subst G. apply P_False; [ eapply uniq_rename_mid; eauto | exact Ha ].
-  - (* P_Abs *)
+  - intros D G A u n T Sd Sr Hu Hs Ha G2 Hg Hy HA. subst G. apply P_Num_annotated; [ eapply uniq_rename_mid; eauto | exact Hs | exact Ha ].
+  - intros D G A u d Sd Sr Hu Ha G2 Hg Hy HA. subst G. apply P_Dec_annotated; [ eapply uniq_rename_mid; eauto | exact Ha ].
+  - intros D G A u Sd Sr Hu Ha G2 Hg Hy HA. subst G. apply P_True_annotated; [ eapply uniq_rename_mid; eauto | exact Ha ].
+  - intros D G A u Sd Sr Hu Ha G2 Hg Hy HA. subst G. apply P_False_annotated; [ eapply uniq_rename_mid; eauto | exact Ha ].
+  - (* P_Abs_annotated *)
     intros L D G A u e T1 T2 Sd Sr Hb IH Harg Ha G2 Hg Hy HA. subst G. cbn [subst_exp].
-    apply P_Abs with (L := L `union` {{x}} `union` {{y}}); [ | exact Harg | exact Ha ].
+    apply P_Abs_annotated with (L := L `union` {{x}} `union` {{y}}); [ | exact Harg | exact Ha ].
     intros z Hz.
     pose proof (IH z ltac:(fsetdec) ((z ~ sch_mono T1) ++ G2) ltac:(rewrite <- app_assoc; reflexivity)
                   ltac:(simpl in *; fsetdec) HA) as IH'.
     rewrite (subst_open_var e (e_fvar_f y) x z ltac:(fsetdec) (lc_fvar_f y)) in IH'.
     rewrite <- app_assoc in IH'. exact IH'.
-  - (* P_App *)
+  - (* P_App_annotated *)
     intros D G A u e1 e2 T1 T2 Sd Sr H1 IH1 H2 IH2 Ha G2 Hg Hy HA. subst G. cbn [subst_exp].
-    eapply P_App; [ eapply IH1 | eapply IH2 | exact Ha ]; eauto.
-  - (* P_Let *)
+    eapply P_App_annotated; [ eapply IH1 | eapply IH2 | exact Ha ]; eauto.
+  - (* P_Let_annotated *)
     intros L D G A u e1 e2 T1 T2 k rk Tm Sd Sr Hgv Hlp H1 IH1 Hb IH2 Ha G2 Hg Hy HA. subst G. cbn [subst_exp].
-    apply P_Let with (L := L `union` {{x}} `union` {{y}}) (T1 := T1) (k := k) (rk := rk) (Tm := Tm);
+    apply P_Let_annotated with (L := L `union` {{x}} `union` {{y}}) (T1 := T1) (k := k) (rk := rk) (Tm := Tm);
       [ apply is_gen_subst; [ reflexivity | exact Hgv ] | | | | exact Ha ].
     + pose proof (ftv_ctx_swap_mid G2 G1 x y sc) as Hsw.
       intros Hc a Hai. apply (Hlp (let_open_subst _ _ _ Hc) a).
       rewrite !ftv_pin_ctx in *. fsetdec.
-    + eapply ptyping_pw; [ eapply IH1; eauto | ].
+    + eapply ptyping_pw_annotated_ren; [ eapply IH1; eauto | ].
       unfold ext_env.
       apply denv_eq_trans with (D2 := extr (ext D (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm (G2 ++ (y ~ sc) ++ G1)))) k)
                                  (AtomSetImpl.diff (frv_typ T1) (frv_ctx (pin_ctx Tm (G2 ++ (x ~ sc) ++ G1)))) rk).
@@ -300,9 +300,9 @@ Proof.
       rewrite <- app_assoc in IH'. rewrite pa_ren_cons in IH' by exact Hzx.
       eapply ptyping_sch_equiv_ctx; [ exact IH' | ].
       apply ctx_equiv_cons; [ apply gen_pin_swap_mid | apply ctx_equiv_refl ].
-  - (* P_LetMono *)
+  - (* P_LetMono_annotated *)
     intros L D G A u e1 e2 T1 T2 Sd Sr H1 IH1 Hb IH2 Ha G2 Hg Hy HA. subst G. cbn [subst_exp].
-    apply P_LetMono with (L := L `union` {{x}} `union` {{y}}) (T1 := T1); [ eapply IH1; eauto | | exact Ha ].
+    apply P_LetMono_annotated with (L := L `union` {{x}} `union` {{y}}) (T1 := T1); [ eapply IH1; eauto | | exact Ha ].
     intros z Hz.
     assert (Hzx : z <> x) by fsetdec.
     pose proof (IH2 z ltac:(fsetdec) ((z ~ sch_mono T1) ++ G2) ltac:(rewrite <- app_assoc; reflexivity)
@@ -320,7 +320,7 @@ Proof.
       rewrite (subst_open_fields_var fs (e_fvar_f y) x z Hzx (lc_fvar_f y)) in IH'.
       rewrite <- app_assoc in IH'.
       eapply pftyping_pw; [ exact IH' | ].
-      unfold grp_env.
+      unfold grp_env_annotated.
       apply denv_eq_trans with (D2 := extr (ext D (AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx (G2 ++ (y ~ sc) ++ G1))) k)
                                  (AtomSetImpl.diff (frv_typ (typ_Record R)) (frv_ctx (G2 ++ (x ~ sc) ++ G1))) rk).
       * apply extr_pw. apply ext_set_eq_d. rewrite (ftv_ctx_swap_mid G2 G1 x y sc). reflexivity.
@@ -346,12 +346,12 @@ Proof.
     eapply P_Proj; [ eapply IH; eauto | exact Hr | exact Ha ].
   - intros D G A u e T T' Sd' Sd Sr Ht IH Hteq Hq Ha G2 Hg Hy HA. subst G.
     eapply P_ConvD; [ eapply IH; eauto | exact Hteq | exact Hq | exact Ha ].
-  - intros D G A u Sd Sr Hu Ha G2 Hg Hy HA. subst G. apply P_Unit; [ eapply uniq_rename_mid; eauto | exact Ha ].
-  - intros D G A u q Sd Sr Hu Ha G2 Hg Hy HA. subst G. apply P_Str; [ eapply uniq_rename_mid; eauto | exact Ha ].
+  - intros D G A u Sd Sr Hu Ha G2 Hg Hy HA. subst G. apply P_Unit_annotated; [ eapply uniq_rename_mid; eauto | exact Ha ].
+  - intros D G A u q Sd Sr Hu Ha G2 Hg Hy HA. subst G. apply P_Str_annotated; [ eapply uniq_rename_mid; eauto | exact Ha ].
   - intros D G A u e1 e2 e3 T Sd Sr H1 IH1 H2 IH2 H3 IH3 Ha G2 Hg Hy HA. subst G. cbn [subst_exp].
-    apply P_If; [ eapply IH1 | eapply IH2 | eapply IH3 | exact Ha ]; eauto.
+    apply P_If_annotated; [ eapply IH1 | eapply IH2 | eapply IH3 | exact Ha ]; eauto.
   - intros D G A u e T Sd Sr Ht IH Hs Ha G2 Hg Hy HA. subst G. cbn [subst_exp].
-    eapply P_ToFloat; [ eapply IH; eauto | exact Hs | exact Ha ].
+    eapply P_ToFloat_annotated; [ eapply IH; eauto | exact Hs | exact Ha ].
   - intros D G A u e1 o e2 T1 T2 T Sd Sr H1 IH1 H2 IH2 Hs Ho Ha G2 Hg Hy HA. subst G. cbn [subst_exp].
     eapply P_Bin; [ eapply IH1 | eapply IH2 | exact Hs | exact Ho | exact Ha ]; eauto.
   - intros D G A u e1 l e2 P T R Sd Sr H1 IH1 H2 IH2 Hp Hf Hr Ha G2 Hg Hy HA. subst G. cbn [subst_exp].
@@ -393,14 +393,14 @@ Proof.
   rewrite IH; [ reflexivity | intros Hc; apply Hx; right; exact Hc ].
 Qed.
 
-(* The form a binder needs: a derivation of the body opened at [x], with
+(* The form a binder needs: a derivation of the body_equations opened at [x], with
    [x] bound in [A] to [v] or not at all, carries over to any other fresh
    name, with the same annotation. *)
 Lemma ptyping_rename_var : forall D G A A' x y sc u e T Sd Sr,
-  ptyping D ((x ~ sc) ++ G) (A' ++ A) u (open_exp_wrt_exp e (e_fvar_f x)) T Sd Sr ->
+  ptyping_annotated D ((x ~ sc) ++ G) (A' ++ A) u (open_exp_wrt_exp e (e_fvar_f x)) T Sd Sr ->
   x `notin` fv_exp e -> y `notin` dom G -> y <> x ->
   ~ In x (map fst A) -> ~ In y (map fst A) -> map fst A' = [] \/ map fst A' = [x] ->
-  ptyping D ((y ~ sc) ++ G) (pa_ren x y A' ++ A) u (open_exp_wrt_exp e (e_fvar_f y)) T Sd Sr.
+  ptyping_annotated D ((y ~ sc) ++ G) (pa_ren x y A' ++ A) u (open_exp_wrt_exp e (e_fvar_f y)) T Sd Sr.
 Proof.
   intros D G A A' x y sc u e T Sd Sr Hty Hx Hy Hne HxA HyA HA'.
   pose proof (proj1 (ptyping_rename_var_mut x y sc G) _ _ _ _ _ _ _ _ Hty nil eq_refl) as H.

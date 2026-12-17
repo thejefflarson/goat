@@ -1,6 +1,6 @@
 (* The lexer (phase 8, stage 1): source text to tokens, and what makes it
    a lexer: the tokens tile the source with no gap, each is the longest any
-   class matches, and a reserved word ends at a word boundary.
+   class matches, and a reserved word ends at a word boundary_lexer.
 
    The model reads a source as a list of Unicode code points (the Rust lexer
    reads a UTF-8 [&str], so decoding is the host's, and [make differential]
@@ -44,11 +44,11 @@ Fixpoint prefixb (w r : list nat) : bool :=
   | _ :: _, [] => false
   end.
 
-Inductive kind : Type :=
+Inductive kind_lexer : Type :=
   | KWhitespace | KComment | KString | KNumber | KLiteral | KKeyword
   | KName | KOperator | KPunct | KUnknown.
 
-Definition kind_eqb (a b : kind) : bool :=
+Definition kind_eqb (a b : kind_lexer) : bool :=
   match a, b with
   | KWhitespace, KWhitespace | KComment, KComment | KString, KString
   | KNumber, KNumber | KLiteral, KLiteral | KKeyword, KKeyword
@@ -57,7 +57,7 @@ Definition kind_eqb (a b : kind) : bool :=
   | _, _ => false
   end.
 
-Record token : Type := mk { kd : kind; tx : list nat }.
+Record token : Type := mk { kd : kind_lexer; tx : list nat }.
 
 Definition fn_keywords : list (list nat) :=
   map cps ["program"; "function"; "fn"].
@@ -164,13 +164,13 @@ Section Lexer.
 
   Definition name_len (r : list nat) : nat := name_sm None r.
 
-  Definition boundary (n : nat) (r : list nat) : bool :=
+  Definition boundary_lexer (n : nat) (r : list nat) : bool :=
     match skipn n r with c :: _ => negb (xc c) | [] => true end.
 
   (* A reserved word is not followed by an identifier character: [done] is a
      keyword, [doner] a name. *)
   Definition word_fits (w r : list nat) : bool :=
-    prefixb w r && boundary (List.length w) r.
+    prefixb w r && boundary_lexer (List.length w) r.
 
   Definition word_len (ws : list (list nat)) (r : list nat) : nat :=
     fold_left Nat.max (map (fun w => if word_fits w r then List.length w else 0) ws) 0.
@@ -178,7 +178,7 @@ Section Lexer.
   Definition prefix_len (cs : list (list nat)) (r : list nat) : nat :=
     fold_left Nat.max (map (fun w => if prefixb w r then List.length w else 0) cs) 0.
 
-  Definition classes : list (kind * (list nat -> nat)) :=
+  Definition classes : list (kind_lexer * (list nat -> nat)) :=
     [ (KWhitespace, whitespace_len);
       (KComment, comment_len);
       (KString, string_len);
@@ -190,8 +190,8 @@ Section Lexer.
       (KOperator, prefix_len operators);
       (KPunct, prefix_len puncts) ].
 
-  Fixpoint pick (cl : list (kind * (list nat -> nat))) (r : list nat)
-    (acc : kind * nat) : kind * nat :=
+  Fixpoint pick (cl : list (kind_lexer * (list nat -> nat))) (r : list nat)
+    (acc : kind_lexer * nat) : kind_lexer * nat :=
     match cl with
     | [] => acc
     | (k, m) :: cl' =>
@@ -200,16 +200,16 @@ Section Lexer.
     end.
 
   (* The token at the start of [r]: the longest match of any class, the
-     earlier class on a tie, one code point of unknown kind when none
+     earlier class on a tie, one code point of unknown kind_lexer when none
      matches. *)
-  Definition step (r : list nat) : kind * nat :=
+  Definition step_lexer (r : list nat) : kind_lexer * nat :=
     let '(k, n) := pick classes r (KUnknown, 0) in
     if n =? 0 then (KUnknown, 1) else (k, n).
 
   Fixpoint lex_go (fuel : nat) (r : list nat) : list token :=
     match fuel, r with
     | S f, _ :: _ =>
-        let '(k, n) := step r in
+        let '(k, n) := step_lexer r in
         mk k (firstn n r) :: lex_go f (skipn n r)
     | _, _ => []
     end.

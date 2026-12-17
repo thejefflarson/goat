@@ -59,7 +59,7 @@ Proof.
   { unfold apT. apply ap_typ_fix.
     - intros b Hb. unfold sbT; simpl. destruct (Atom.eq_dec b a) as [->|]; [contradiction | reflexivity].
     - intros r Hr. reflexivity. }
-  rewrite E1, E2. apply teq_refl.
+  rewrite E1, E2. apply teq_refl_ott_lemmas.
 Qed.
 
 Lemma kres_sbT : forall D a T, sat D (D a) T -> kres D D (sT (sbT a T)).
@@ -89,7 +89,7 @@ Proof.
     assert (E3 : apT (sbT b typ_Float) typ_Float = typ_Float) by (unfold apT, sbT; simpl; reflexivity).
     assert (E4 : apT (sbT b typ_Float) (typ_Var b) = typ_Float).
     { unfold apT, sbT; simpl. destruct (Atom.eq_dec b b); [reflexivity | contradiction]. }
-    rewrite <- !apT_comp. rewrite E1, E2, E3, E4. apply teq_refl.
+    rewrite <- !apT_comp. rewrite E1, E2, E3, E4. apply teq_refl_ott_lemmas.
   - apply KR_comp with (D' := D); apply KR_sbT; exact I.
 Qed.
 
@@ -333,7 +333,7 @@ Proof.
   { unfold apR. apply ap_row_fix.
     - intros b Hb. reflexivity.
     - intros q Hq. unfold sbR; simpl. destruct (Atom.eq_dec q r) as [->|]; [contradiction | reflexivity]. }
-  rewrite E1, E2. apply req_refl.
+  rewrite E1, E2. apply req_refl_ott_lemmas.
 Qed.
 
 Lemma EvT_Unit : EvT typ_Unit.
@@ -371,12 +371,12 @@ Proof.
   induction R as [| r | l T R IH | l P T R IH]; simpl.
   - apply req_empty.
   - apply req_var.
-  - apply req_head; [ apply teq_refl | exact IH ].
+  - apply req_head; [ apply teq_refl_ott_lemmas | exact IH ].
   - destruct (is_abs P && rlacks l (drop_abs R)) eqn:E.
     + apply Bool.andb_true_iff in E as [Ha Hl]. destruct P; try discriminate Ha.
-      eapply req_trans; [ apply req_maybe; [ apply teq_refl | apply teq_refl | exact IH ] | ].
+      eapply req_trans; [ apply req_maybe; [ apply teq_refl_ott_lemmas | apply teq_refl_ott_lemmas | exact IH ] | ].
       apply req_abs. exact Hl.
-    + apply req_maybe; [ apply teq_refl | apply teq_refl | exact IH ].
+    + apply req_maybe; [ apply teq_refl_ott_lemmas | apply teq_refl_ott_lemmas | exact IH ].
 Qed.
 
 Lemma drop_abs_fv : forall R,
@@ -456,7 +456,7 @@ Proof.
       split; [ apply EvR_var, ev_ea | ].
       split.
       { unfold apR, sbR; simpl. destruct (Atom.eq_dec r r); [|contradiction].
-        apply req_refl. }
+        apply req_refl_ott_lemmas. }
       split; [ lia | intros Hd ].
       pose proof (Good_pre D n (S n) sid (rupd D (ea (S n)) (drk D r)) (S (S n))
                     ltac:(lia) Hd (Good_rupd D (S n) (drk D r) (DOk_mono D n (S n) Hd ltac:(lia))))
@@ -483,7 +483,7 @@ Proof.
       split; [ apply EvR_var, ev_ea | ].
       split.
       { unfold apR, sbR; simpl. destruct (Atom.eq_dec r r); [|contradiction].
-        apply req_refl. }
+        apply req_refl_ott_lemmas. }
       split; [ lia | intros Hd ].
       replace (n + 3) with (S (n + 2)) by lia.
       pose proof (Good_pre D n (S n) sid (upd D (ea (S n)) (rk_sort (drk D r))) (S (S n))
@@ -524,7 +524,7 @@ Proof.
       split; [ apply EvR_ext; [ apply EvT_ap; auto | exact HR3 ] | ].
       split.
       { rewrite apR_Ext.
-        eapply req_trans; [ apply req_head; [ apply teq_refl | exact Hreq ] | ].
+        eapply req_trans; [ apply req_head; [ apply teq_refl_ott_lemmas | exact Hreq ] | ].
         apply req_sym. apply req_swap_em. intro Heq. subst. rewrite Nat.eqb_refl in El. discriminate. }
       exact Hg.
   - destruct (Nat.eqb l l') eqn:El.
@@ -535,7 +535,7 @@ Proof.
       split; [ exact HT | ].
       split; [ exact HR'' | ].
       split.
-      { rewrite apR_Maybe, apR_id, !apT_id. apply req_refl. }
+      { rewrite apR_Maybe, apR_id, !apT_id. apply req_refl_ott_lemmas. }
       exact (GoodU_same _ _ sid _ OkS_id (KR_id _) (le_n _)).
     + destruct (rewrite_row l av D R'' n) as [[[[[[P0 T0] R3] s0] D1] n1]|] eqn:E; [|discriminate].
       inversion H; subst; clear H.
@@ -547,7 +547,7 @@ Proof.
       split; [ apply EvR_maybe; [ apply EvT_ap; auto | apply EvT_ap; auto | exact HR3 ] | ].
       split.
       { rewrite apR_Maybe.
-        eapply req_trans; [ apply req_maybe; [ apply teq_refl | apply teq_refl | exact Hreq ] | ].
+        eapply req_trans; [ apply req_maybe; [ apply teq_refl_ott_lemmas | apply teq_refl_ott_lemmas | exact Hreq ] | ].
         apply req_sym. apply req_swap_mm. intro Heq. subst. rewrite Nat.eqb_refl in El. discriminate. }
       exact Hg.
 Qed.
@@ -641,7 +641,7 @@ Proof.
   - destruct (EvR_ext_inv _ _ _ HR) as [HT HR0].
     refine (conj EvT_Unit (conj HT (conj HR0 _))). apply req_sym, req_pre.
   - destruct (EvR_maybe_inv _ _ _ _ HR) as (HP & HT & HR0).
-    exact (conj HP (conj HT (conj HR0 (req_refl _)))).
+    exact (conj HP (conj HT (conj HR0 (req_refl_ott_lemmas _)))).
 Qed.
 
 Lemma row_step_req : forall s0 sp s1 s2 R1 R2 l P T R1' P' T' R2',
@@ -1038,7 +1038,7 @@ Proof.
     all: try (exact (bind_prop_sound _ _ _ _ _ _ _ H H1 H2)).
     all: try (destruct (bind_prop_sound _ _ _ _ _ _ _ H H2 H1) as (Hs & Ht & Hg);
               exact (conj Hs (conj (teq_sym _ _ Ht) Hg))).
-    1-5: inversion H; subst; split; [apply OkS_id | split; [apply teq_refl | exact (GoodU_id _ _) ]].
+    1-5: inversion H; subst; split; [apply OkS_id | split; [apply teq_refl_ott_lemmas | exact (GoodU_id _ _) ]].
     + (* Arrow, Arrow *)
       destruct (unify_t f D A A' n) as [[[s1 D1] n1]|] eqn:E1; [|discriminate].
       destruct (unify_t f D1 (apT s1 B) (apT s1 B') n1) as [[[s2 D2] n2]|] eqn:E2; [|discriminate].
@@ -1062,7 +1062,7 @@ Proof.
       split; [exact Hs | split; [apply teq_rec; exact (req_via_drop _ _ _ Hr) | exact Hg]].
     + (* Var, Var *)
       destruct (Atom.eq_dec a b) as [->|Hne].
-      * inversion H; subst. split; [apply OkS_id | split; [apply teq_refl | exact (GoodU_id _ _) ]].
+      * inversion H; subst. split; [apply OkS_id | split; [apply teq_refl_ott_lemmas | exact (GoodU_id _ _) ]].
       * assert (Eoa : occT a (typ_Var b) = false).
         { unfold occT. simpl. apply Bool.orb_false_iff. split; [ | reflexivity ].
           apply AtomSetFacts.not_mem_iff. intro Hin.
@@ -1139,13 +1139,13 @@ Proof.
       try (destruct (bind_row_sound _ _ _ _ _ _ _ H H2 H1) as (Hs & Hr & Hg);
            exact (conj Hs (conj (req_sym _ _ Hr) Hg)));
       try (exact (Hgen _ _ H1 H2 _ _ _ H)).
-    + inversion H; subst. split; [apply OkS_id | split; [apply req_refl | exact (GoodU_id _ _) ]].
+    + inversion H; subst. split; [apply OkS_id | split; [apply req_refl_ott_lemmas | exact (GoodU_id _ _) ]].
     + (* Empty, Maybe: the same equation read the other way *)
       destruct (IHr _ _ _ _ _ _ _ H H2 H1) as (Hs & Hr & Hg).
       split; [ exact Hs | split; [ apply req_sym; exact Hr | exact Hg ]].
     + (* Var, Var *)
       destruct (Atom.eq_dec r q) as [->|Hne].
-      * inversion H; subst. split; [apply OkS_id | split; [apply req_refl | exact (GoodU_id _ _) ]].
+      * inversion H; subst. split; [apply OkS_id | split; [apply req_refl_ott_lemmas | exact (GoodU_id _ _) ]].
       * exact (bind_row_sound _ _ _ _ _ _ _ H H1 H2).
 Qed.
 
@@ -1183,9 +1183,6 @@ Proof.
   intros D R [H1 H2]. destruct (proj2 (nf_fv_mut D) R) as [F1 F2].
   split; intros b Hb; [ apply H1 | apply H2 ]; [ apply F1 | apply F2 ]; exact Hb.
 Qed.
-
-Lemma Good_rkres : forall D n s D' n', Good D n s D' n' -> rkres D D' (sR s).
-Proof. intros D n s D' n' G. destruct G as (_ & _ & _ & _ & _ & [_ Hr]). exact Hr. Qed.
 
 Lemma lift_teqD : forall D n s D' n' T T', Good D n s D' n' -> teqD D T T' ->
   teqD D' (apT s T) (apT s T').
@@ -1282,7 +1279,7 @@ Lemma reqD_drop_abs : forall D l T C, rlacksD D l C = true ->
   reqD D (row_Maybe l typ_Bool T C) C.
 Proof.
   intros D l T C H. unfold reqD. rewrite nfR_maybe. cbn [is_abs].
-  rewrite (nf_rlacksD D l C), H. cbn iota. apply req_refl.
+  rewrite (nf_rlacksD D l C), H. cbn iota. apply req_refl_ott_lemmas.
 Qed.
 
 Lemma row_step_reqD_abs : forall s0 sp sb s2 R1 R2 l P T R1' P' T' R2' D1 n2 D3 n4,

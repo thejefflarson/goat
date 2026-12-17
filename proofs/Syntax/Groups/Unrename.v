@@ -1,11 +1,11 @@
 (* The body of a split group, typed back through the rename (phase 8, group
    placement).  `typing_rename_mut` (`Syntax/Groups/Rename.v`) turns a derivation of
-   the body under the whole group's scheme into one of its rewrite `rn p p' l e`
+   the body under the whole group's scheme into one of its rewrite `rn_body p p' l e`
    under the schemes of the two parts.  This file runs it back: a derivation
    of the rewritten term under the outer part's scheme `sr` (outer name `p`),
    the inner part's `so` (inner name `p'`) is a derivation of the term
-   `rn p' p l` of it under the whole group's scheme `sf`, and `rn p' p l` undoes
-   `rn p p' l` on a term that does not mention `p'` (`rn_inv`).
+   `rn_body p' p l` of it under the whole group's scheme `sf`, and `rn_body p' p l` undoes
+   `rn_body p p' l` on a term that does not mention `p'` (`rn_inv`).
 
    The two parts are instantiated independently while the whole group is
    instantiated once, so a use of `p'.l` at the inner instance becomes a use of
@@ -39,7 +39,7 @@ Require Import Goat.Syntax.Groups.Joint.
 
 (* ---- the rewrite is undone by the opposite one ---- *)
 
-Lemma is_name_rn : forall p p' l a, p' `notin` fv_exp a -> is_name p' (rn p p' l a) = false.
+Lemma is_name_rn : forall p p' l a, p' `notin` fv_exp a -> is_name p' (rn_body p p' l a) = false.
 Proof.
   intros p p' l a H. destruct a; try reflexivity.
   - simpl in H |- *. unfold is_name.
@@ -48,7 +48,7 @@ Proof.
 Qed.
 
 Lemma rn_inv_mut : forall p p' l,
-  (forall e, p' `notin` fv_exp e -> rn p' p l (rn p p' l e) = e) /\
+  (forall e, p' `notin` fv_exp e -> rn_body p' p l (rn_body p p' l e) = e) /\
   (forall fs, p' `notin` fv_fields fs -> rn_fields p' p l (rn_fields p p' l fs) = fs) /\
   (forall ars, p' `notin` fv_arms ars -> rn_arms p' p l (rn_arms p p' l ars) = ars).
 Proof.
@@ -56,33 +56,33 @@ Proof.
     try (intros; simpl in *;
          repeat match goal with H : _ `notin` _ `union` _ |- _ => apply notin_union_two in H; destruct H end;
          f_equal; auto; fail).
-  - intros a IH l' Hp. simpl in Hp. cbn [rn].
+  - intros a IH l' Hp. simpl in Hp. cbn [rn_body].
     destruct (is_name p a && Nat.eqb l' l) eqn:Hc.
     + apply andb_prop in Hc as [Ha Hl]. apply is_name_eq in Ha. apply Nat.eqb_eq in Hl. subst a l'.
-      cbn [rn]. rewrite is_name_self. cbn [andb]. rewrite Nat.eqb_refl. reflexivity.
-    + cbn [rn]. rewrite (is_name_rn p p' l a Hp). cbn [andb]. f_equal. apply IH. exact Hp.
+      cbn [rn_body]. rewrite is_name_self. cbn [andb]. rewrite Nat.eqb_refl. reflexivity.
+    + cbn [rn_body]. rewrite (is_name_rn p p' l a Hp). cbn [andb]. f_equal. apply IH. exact Hp.
 Qed.
 
-Lemma rn_inv : forall p p' l e, p' `notin` fv_exp e -> rn p' p l (rn p p' l e) = e.
+Lemma rn_inv : forall p p' l e, p' `notin` fv_exp e -> rn_body p' p l (rn_body p p' l e) = e.
 Proof. intros. exact (proj1 (rn_inv_mut p p' l) e H). Qed.
 
 (* ---- the shapes the rewrite gives ---- *)
 
 Lemma rn_po_outer_mut : forall p p' l, p' <> p ->
-  (forall e, po_exp p e -> po_exp p (rn p p' l e)) /\
+  (forall e, po_exp p e -> po_exp p (rn_body p p' l e)) /\
   (forall fs, po_fields p fs -> po_fields p (rn_fields p p' l fs)) /\
   (forall ars, po_arms p ars -> po_arms p (rn_arms p p' l ars)).
 Proof.
   intros p p' l Hne. apply exp_fields_mutind;
     try (intros; simpl in *; repeat match goal with H : _ /\ _ |- _ => destruct H end;
          repeat split; eauto; fail).
-  - intros a IH l' H. cbn [rn]. destruct (is_name p a && Nat.eqb l' l) eqn:Hc.
+  - intros a IH l' H. cbn [rn_body]. destruct (is_name p a && Nat.eqb l' l) eqn:Hc.
     + simpl. right. exact Hne.
     + simpl in H |- *. destruct H as [-> | H]; [ left; reflexivity | right; apply IH; exact H ].
 Qed.
 
 Lemma rn_po_inner_mut : forall p p' l, p' <> p ->
-  (forall e, po_exp p e -> p' `notin` fv_exp e -> po_exp p' (rn p p' l e)) /\
+  (forall e, po_exp p e -> p' `notin` fv_exp e -> po_exp p' (rn_body p p' l e)) /\
   (forall fs, po_fields p fs -> p' `notin` fv_fields fs -> po_fields p' (rn_fields p p' l fs)) /\
   (forall ars, po_arms p ars -> p' `notin` fv_arms ars -> po_arms p' (rn_arms p p' l ars)).
 Proof.
@@ -90,14 +90,14 @@ Proof.
     try (intros; simpl in *; repeat match goal with H : _ /\ _ |- _ => destruct H end;
          repeat match goal with H : _ `notin` _ `union` _ |- _ => apply notin_union_two in H; destruct H end;
          repeat split; eauto; fail).
-  - intros a IH l' H Hp. cbn [rn]. destruct (is_name p a && Nat.eqb l' l) eqn:Hc.
+  - intros a IH l' H Hp. cbn [rn_body]. destruct (is_name p a && Nat.eqb l' l) eqn:Hc.
     + simpl. left. reflexivity.
     + simpl in H, Hp |- *. destruct H as [-> | H]; [ right; intro C; apply Hne; symmetry; exact C | right; apply IH; assumption ].
 Qed.
 
 Lemma po_open_body : forall p p' l e,
   po_exp p e -> p' `notin` fv_exp e -> p' <> p ->
-  po_exp p (rn p p' l e) /\ po_exp p' (rn p p' l e).
+  po_exp p (rn_body p p' l e) /\ po_exp p' (rn_body p p' l e).
 Proof.
   intros p p' l e H Hp Hne. split;
     [ exact (proj1 (rn_po_outer_mut p p' l Hne) e H) | exact (proj1 (rn_po_inner_mut p p' l Hne) e H Hp) ].
@@ -105,22 +105,22 @@ Qed.
 
 (* ---- rows under a substitution ---- *)
 
-Lemma row_get_ap_none : forall st sr l R, chain R -> row_get l R = None -> row_get l (ap_row st sr R) = None.
+Lemma row_get_ap_none : forall st sr l R, chain_restrict R -> row_get l R = None -> row_get l (ap_row st sr R) = None.
 Proof. intros st sr l R H Hn. rewrite row_get_ap by exact H. rewrite Hn. reflexivity. Qed.
 
-Lemma row_get_app_none : forall RA l RB, chain RA -> row_get l RA = None -> row_get l RB = None ->
+Lemma row_get_app_none : forall RA l RB, chain_restrict RA -> row_get l RA = None -> row_get l RB = None ->
   row_get l (row_app RA RB) = None.
 Proof.
   induction RA as [| rv |a Ta RA IH| ma mP mT mR mIH]; intros l RB H Hn Hb; simpl in H, Hn |- *; try contradiction; auto.
   destruct (Nat.eqb l a); [ discriminate | apply IH; assumption ].
 Qed.
 
-Lemma ap_record_split : forall st sr RA l Tx RB, chain RA ->
+Lemma ap_record_split : forall st sr RA l Tx RB, chain_restrict RA ->
   ap_typ st sr (typ_Record (row_app RA (row_Ext l Tx RB))) =
   typ_Record (row_app (ap_row st sr RA) (row_Ext l (ap_typ st sr Tx) (ap_row st sr RB))).
 Proof. intros st sr RA l Tx RB H. simpl. rewrite (ap_row_app st sr RA (row_Ext l Tx RB) H). reflexivity. Qed.
 
-Lemma ap_record_join : forall st sr RA RB, chain RA ->
+Lemma ap_record_join : forall st sr RA RB, chain_restrict RA ->
   ap_typ st sr (typ_Record (row_app RA RB)) =
   typ_Record (row_app (ap_row st sr RA) (ap_row st sr RB)).
 Proof. intros st sr RA RB H. simpl. rewrite (ap_row_app st sr RA RB H). reflexivity. Qed.
@@ -169,7 +169,7 @@ Proof.
     + apply binds_app_3. exact Hb.
 Qed.
 
-Hypotheses (HA : chain RA) (HB : chain RB) (HnA : row_get l RA = None) (HnB : row_get l RB = None)
+Hypotheses (HA : chain_restrict RA) (HB : chain_restrict RB) (HnA : row_get l RA = None) (HnB : row_get l RB = None)
            (Hne : p' <> p)
            (Hk_out : forall a, a `in` qt G T1 -> k3 a = k a)
            (Hrk_out : forall r, r `in` qr G T1 -> rk3 r = rk r)
@@ -203,10 +203,10 @@ Proof.
   rewrite ap_record_split in Hinst by exact HA.
   set (RA0 := ap_row st3 sr3 RA) in *. set (RB0 := ap_row st3 sr3 RB) in *.
   set (X := ap_typ st3 sr3 Tx) in *.
-  assert (CA0 : chain RA0) by (apply chain_ap_row; exact HA).
-  assert (CB0 : chain RB0) by (apply chain_ap_row; exact HB).
+  assert (CA0 : chain_restrict RA0) by (apply chain_ap_row; exact HA).
+  assert (CB0 : chain_restrict RB0) by (apply chain_ap_row; exact HB).
   rewrite HT0' in Hte.
-  destruct (teqD_rec_inv _ _ _ _ _ (chain_app _ _ CA0 CB0) Hte) as (T4 & Hg & Hte4).
+  destruct (teqD_rec_inv _ _ _ _ _ (chain_app_restrict _ _ CA0 CB0) Hte) as (T4 & Hg & Hte4).
   assert (Hl' : l' <> l).
   { intro Heq. subst l'. rewrite (row_get_app_none RA0 l RB0 CA0 (row_get_ap_none st3 sr3 l RA HA HnA)
                                   (row_get_ap_none st3 sr3 l RB HB HnB)) in Hg. discriminate. }
@@ -233,8 +233,8 @@ Proof.
   rewrite ap_record_split in Hinst by exact HA.
   set (RA0 := ap_row st3 sr3 RA) in *. set (RB0 := ap_row st3 sr3 RB) in *.
   set (X := ap_typ st3 sr3 Tx) in *.
-  assert (CA0 : chain RA0) by (apply chain_ap_row; exact HA).
-  assert (CB0 : chain RB0) by (apply chain_ap_row; exact HB).
+  assert (CA0 : chain_restrict RA0) by (apply chain_ap_row; exact HA).
+  assert (CB0 : chain_restrict RB0) by (apply chain_ap_row; exact HB).
   rewrite HT0' in Hte.
   destruct (teqD_rec_inv _ (row_Ext l X row_Empty) _ _ _ I Hte) as (T4 & Hg & Hte4).
   assert (Hl' : l' = l).
@@ -243,7 +243,7 @@ Proof.
   simpl in Hg. rewrite Nat.eqb_refl in Hg. injection Hg as <-.
   assert (Hget : row_get l (row_app RA0 (row_Ext l X RB0)) = Some X)
     by (apply row_get_app_hit; [ exact CA0 | exact (row_get_ap_none st3 sr3 l RA HA HnA) ]).
-  destruct (teqD_rec_get D _ l X T (chain_app RA0 (row_Ext l X RB0) CA0 CB0) Hget Hte4) as (R' & Hr').
+  destruct (teqD_rec_get D _ l X T (chain_app_restrict RA0 (row_Ext l X RB0) CA0 CB0) Hget Hte4) as (R' & Hr').
   eapply T_Proj. eapply T_ConvD; [ | exact Hr' ].
   apply T_Var with (s := sf); [ apply uniq_ctx_old; exact Hu | | exact Hinst ].
   apply binds_app_3, binds_app_2, binds_cons_2; reflexivity.
@@ -251,7 +251,7 @@ Qed.
 
 Lemma typing_unrename_mut :
   (forall D G0 e T, typing D G0 e T -> forall E, G0 = ctx_new E ->
-     po_exp p e -> po_exp p' e -> typing D (ctx_old E) (rn p' p l e) T) /\
+     po_exp p e -> po_exp p' e -> typing D (ctx_old E) (rn_body p' p l e) T) /\
   (forall D G0 fs R, field_typing D G0 fs R -> forall E, G0 = ctx_new E ->
      po_fields p fs -> po_fields p' fs -> field_typing D (ctx_old E) (rn_fields p' p l fs) R).
 Proof.
@@ -331,7 +331,7 @@ Proof.
     pose proof (proj1 typing_uniq_mut _ _ _ _ H) as Hu.
     destruct Hpo as [He | Hpo].
     + (* a read of the outer name *)
-      subst e1. cbn [rn]. rewrite (po_not_name p' (e_fvar_f p) (fun C => Hne (eq_sym C))). cbn [andb].
+      subst e1. cbn [rn_body]. rewrite (po_not_name p' (e_fvar_f p) (fun C => Hne (eq_sym C))). cbn [andb].
       destruct (proj1 typing_fvar_inv_gen _ _ _ _ H p eq_refl) as (s & T0 & Hb & Hi & Hte).
       assert (Hb0 : binds p sr (ctx_new E)) by (apply binds_app_3, binds_app_3, binds_app_2, binds_cons_2; reflexivity).
       rewrite (binds_unique _ _ _ _ _ Hb Hb0 Hu) in Hi.
@@ -343,8 +343,8 @@ Proof.
         assert (Hb0 : binds p' so (ctx_new E)) by (apply binds_app_3, binds_app_2, binds_cons_2; reflexivity).
         rewrite (binds_unique _ _ _ _ _ Hb Hb0 Hu) in Hi.
         destruct (use_inner D E T0 l' T R Hu Hi Hte) as [-> Hty].
-        cbn [rn]. rewrite is_name_self. cbn [andb]. rewrite Nat.eqb_refl. cbn [andb]. exact Hty.
-      * cbn [rn]. rewrite (po_not_name p' e1 Hpo'). cbn [andb]. simpl.
+        cbn [rn_body]. rewrite is_name_self. cbn [andb]. rewrite Nat.eqb_refl. cbn [andb]. exact Hty.
+      * cbn [rn_body]. rewrite (po_not_name p' e1 Hpo'). cbn [andb]. simpl.
         eapply T_Proj. eapply IH; try reflexivity; assumption.
   - intros D G0 e T T' H IH Ht E -> Hpo Hpo'.
     eapply T_ConvD; [ eapply IH; try reflexivity; assumption | exact Ht ].

@@ -14,8 +14,13 @@ pub fn run_foreign(runtime: Runtime, src: &str) -> (String, Vec<String>) {
     let mut oracle = TestHost::default();
     let (expected, live) = interpret_hosted(goat_checker::PRELUDE, src, &mut oracle);
     assert_eq!(live, 0, "interpreter leaked allocations for: {src}");
-    let (wasm, _) = goat::compile_for(default_profile(), src, &goat::HostInterface::turtle())
-        .expect("program compiles");
+    let wasm = goat::compile(
+        src,
+        goat::Target::Wasm(default_profile()),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("program compiles");
     let (run, compiled) =
         execute_with_host(runtime, &wasm, TestHost::default()).expect("wasm runs");
     assert_eq!(run.live_allocs, 0, "wasm leaked allocations for: {src}");

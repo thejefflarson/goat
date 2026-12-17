@@ -75,8 +75,13 @@ impl Host for Recording {
 }
 
 fn record(src: &str) -> (Vec<String>, Recording) {
-    let (wasm, _) = goat::compile_for(Profile::Embedded, src, &HostInterface::turtle())
-        .unwrap_or_else(|e| panic!("embedded program compiles: {e:?}"));
+    let (wasm, _) = goat::compile(
+        src,
+        goat::Target::Wasm(Profile::Embedded),
+        &HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| (c.code, c.warnings))
+    .unwrap_or_else(|e| panic!("embedded program compiles: {e:?}"));
     let finished = run_to_end(&wasm, Recording::default()).expect("module loads");
     let live = finished.result.expect("program finishes");
     assert_eq!(live, 0, "nothing left allocated after teardown");
@@ -127,8 +132,13 @@ print(now())
 #[test]
 fn a_foreign_name_the_host_lacks_is_refused_at_load() {
     let src = "led = foreign \"gpio\" \"toggle\" (Int) -> Unit\nled(1)";
-    let (wasm, _) =
-        goat::compile_for(Profile::Embedded, src, &HostInterface::turtle()).expect("compiles");
+    let (wasm, _) = goat::compile(
+        src,
+        goat::Target::Wasm(Profile::Embedded),
+        &HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| (c.code, c.warnings))
+    .expect("compiles");
     let error = run_to_end(&wasm, Recording::default())
         .err()
         .expect("load fails");

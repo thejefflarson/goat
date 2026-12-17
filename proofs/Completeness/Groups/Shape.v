@@ -104,7 +104,7 @@ Proof. induction fs as [|l e rest IH|l e rest IH]; intros n; simpl; [ exact I | 
 Lemma ps_group_row : forall S fs n, ps S (typ_Record (group_row fs n)).
 Proof. intros S. induction fs as [|l e rest IH|l e rest IH]; intros n; simpl; [ exact I | exact (conj I (IH _)) | exact (conj I (IH _)) ]. Qed.
 
-Lemma nv_group_row : forall fs n, nv (typ_Record (group_row fs n)).
+Lemma nv_group_row : forall fs n, nv_no_presence_unifier (typ_Record (group_row fs n)).
 Proof. induction fs as [|l e rest IH|l e rest IH]; intros n; simpl; [ exact I | exact (conj I (IH _)) | exact (conj I (IH _)) ]. Qed.
 
 Lemma frv_group_row : forall fs n, frv_row (group_row fs n) [<=] {}.

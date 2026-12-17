@@ -1,7 +1,7 @@
 (* Statement A and its named hypotheses (docs/design/phase7-proof-plan.md, stages 7.8bf and
    7.8bp; docs/adr/0044, amendment 2026-12-11).
 
-   [StatementA] is the completeness theorem stated over an annotated derivation ([ptyping],
+   [StatementA] is the completeness theorem stated over an annotated derivation ([ptyping_annotated],
    Completeness/Loops/Annotated.v): if the rules type a plain closed program, choosing [Sd]/[Sr] at its
    positions, every loop presence of the program's own equations is [Bool] under that choice
    ([CutLoops]), and the entries the choice makes absent agree with the entries the program's
@@ -70,13 +70,13 @@ Definition W_accepts (e : exp) (T : typ) : Prop :=
 Definition StatementA : Prop :=
   UnifierMostGeneral ->
   forall e T Sd Sr, lc_exp e -> plain e = true ->
-    ptyping d_any nil nil nil e T Sd Sr -> CutLoops e Sd Sr -> JoinAgree e Sd Sr ->
+    ptyping_annotated d_any nil nil nil e T Sd Sr -> CutLoops e Sd Sr -> JoinAgree e Sd Sr ->
     W_accepts e T.
 
 Corollary statementA_loopfree :
   StatementA -> UnifierMostGeneralCertain -> UnifierMostGeneralUncertain ->
   forall e T, lc_exp e -> plain e = true -> typing d_any nil e T -> LoopFree e ->
-  (forall Sd Sr, ptyping d_any nil nil nil e T Sd Sr -> JoinAgree e Sd Sr) -> W_accepts e T.
+  (forall Sd Sr, ptyping_annotated d_any nil nil nil e T Sd Sr -> JoinAgree e Sd Sr) -> W_accepts e T.
 Proof.
   intros HA HC HU e T Hlc Hpl Ht Hl Hh. destruct (typing_ptyping _ _ _ _ Ht) as (Sd & Sr & Hp).
   exact (HA (unifier_most_general_of_parts HC HU) e T Sd Sr Hlc Hpl Hp

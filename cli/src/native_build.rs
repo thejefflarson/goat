@@ -1,7 +1,7 @@
 //! `goat build --native`: compile a program to LLVM IR, then have clang link it
 //! with the standalone runtime in `libgoat_native.a` (ADR 0042).
 
-use goat::Profile;
+use goat::{HostInterface, HostKind, Profile, Target};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -20,11 +20,14 @@ const MISSING_CLANG: &str = "run `xcode-select --install` to get Apple's clang";
 const MISSING_CLANG: &str =
     "install clang with your package manager (for example `apt install clang`)";
 
-pub use goat_detect::Vocabulary;
-
 /// The program's LLVM IR, or why the backend has none.
-pub fn emit_ir(source: &str, vocabulary: Vocabulary) -> Result<String, Vec<goat::GoatError>> {
-    goat::compile_ll(Profile::Desktop, source, &vocabulary.interface())
+pub fn emit_ir(source: &str, host: HostKind) -> Result<String, Vec<goat::GoatError>> {
+    let compiled = goat::compile(
+        source,
+        Target::Llvm(Profile::Desktop),
+        &HostInterface::of(host),
+    )?;
+    Ok(compiled.into_text())
 }
 
 /// Whether `ll` is an interactive program, which has no `goat_main` for a

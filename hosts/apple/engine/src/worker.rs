@@ -7,11 +7,11 @@ use crate::engine::{Budgets, Command, Outbox};
 use crate::events::{EngineEvent, Tags};
 use crate::protocol::{self, State};
 use crate::turtle::{Drawing, TurtleHost};
+use goat::host::detect::detect;
 use goat::runtime::{
     Interactive, build_engine, engine_config, is_stuck_stop, pulley, run_to_end_in,
 };
-use goat::{GoatError, LiveProgram, STUCK_MESSAGE, SceneSink, clamp_step};
-use goat_detect::Vocabulary;
+use goat::{Compiled, GoatError, HostInterface, STUCK_MESSAGE, SceneSink, Target, clamp_step};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -144,11 +144,12 @@ impl Worker {
     }
 
     fn run(&mut self, source: &str) {
-        let vocabulary = match goat_detect::detect(source) {
-            Ok(vocabulary) => vocabulary,
+        let host = match detect(source).host() {
+            Ok(host) => host,
             Err(error) => return self.reject(&[error], source),
         };
-        let live = match goat::compile_live_program(source, &vocabulary.interface()) {
+        let tags = Tags::of(host);
+        let live = match goat::compile(source, Target::Live, &HostInterface::of(host.into())) {
             Ok(live) => live,
             Err(errors) => return self.reject(&errors, source),
         };
@@ -156,9 +157,9 @@ impl Worker {
             self.post(protocol::diagnostics(&[], source));
         }
         if live.interactive && matches!(self.active, Active::Live(_)) {
-            self.reload(&live.wasm, vocabulary);
+            self.reload(&live.code, tags);
         } else {
-            self.start(live, vocabulary);
+            self.start(live, tags);
         }
     }
 
@@ -173,14 +174,14 @@ impl Worker {
         }
     }
 
-    fn start(&mut self, live: LiveProgram, vocabulary: Vocabulary) {
+    fn start(&mut self, live: Compiled, tags: Tags) {
         self.active = Active::Idle;
         self.post(protocol::state(State::Running, None));
         if live.interactive {
             let sink = FrameSink(Arc::clone(&self.outbox));
             let started = Interactive::in_engine(
                 &self.wasm,
-                &live.wasm,
+                &live.code,
                 sink,
                 self.budgets.once,
                 Some(self.budgets.heap),
@@ -190,7 +191,7 @@ impl Worker {
                     program.set_timeout(self.budgets.frame);
                     self.active = Active::Live(Box::new(Live {
                         program,
-                        tags: Tags::of(vocabulary),
+                        tags,
                         last_tick: None,
                         next_tick: Instant::now(),
                     }));
@@ -202,7 +203,7 @@ impl Worker {
         }
         let finished = run_to_end_in(
             &self.wasm,
-            &live.wasm,
+            &live.code,
             TurtleHost::default(),
             Some(self.budgets.once),
             Some(self.budgets.heap),
@@ -223,14 +224,14 @@ impl Worker {
         }
     }
 
-    fn reload(&mut self, wasm: &[u8], vocabulary: Vocabulary) {
+    fn reload(&mut self, wasm: &[u8], tags: Tags) {
         let Active::Live(live) = &mut self.active else {
             return;
         };
         live.program.set_timeout(self.budgets.once);
         let reloaded = live.program.reload(wasm);
         live.program.set_timeout(self.budgets.frame);
-        live.tags = Tags::of(vocabulary);
+        live.tags = tags;
         match reloaded {
             Ok(outcome) => {
                 self.post(protocol::reloaded(&outcome));

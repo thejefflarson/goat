@@ -204,7 +204,7 @@ Proof.
       right; exact Hin.
 Qed.
 
-Lemma In_elements : forall a S, In a (AtomSetImpl.elements S) <-> a `in` S.
+Lemma In_elements_freshening : forall a S, In a (AtomSetImpl.elements S) <-> a `in` S.
 Proof.
   intros a S. split; intro H.
   - apply AtomSetImpl.elements_2. apply (In_InA eq_equivalence). exact H.
@@ -236,15 +236,15 @@ Proof.
   assert (Hntavoid : forall x, In x nt -> x `notin` (B \u V))
     by (intros x Hx; unfold nt in Hx; apply (fresh_list_avoid _ _ _ Hx)).
   assert (Hdisj : forall x, In x vl -> ~ In x nt).
-  { intros x Hx HC. apply (Hntavoid x HC). apply In_elements in Hx. fsetdec. }
+  { intros x Hx HC. apply (Hntavoid x HC). apply In_elements_freshening in Hx. fsetdec. }
   exists (perm (combine vl nt)), nt.
   repeat split.
   - apply perm_invol. apply nodup_supp_combine; auto.
   - intros x Hx. specialize (Hntavoid x Hx). fsetdec.
   - intros x Hx. specialize (Hntavoid x Hx). fsetdec.
-  - intros x Hx. apply perm_combine_img; auto. apply In_elements; auto.
+  - intros x Hx. apply perm_combine_img; auto. apply In_elements_freshening; auto.
   - intros x HxV HxN. apply perm_fix.
     rewrite In_supp_combine by auto. intros [HC|HC].
-    + apply HxV. apply In_elements; auto.
+    + apply HxV. apply In_elements_freshening; auto.
     + contradiction.
 Qed.

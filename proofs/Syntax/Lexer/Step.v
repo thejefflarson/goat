@@ -59,9 +59,9 @@ Section Stab.
   Qed.
 
   Lemma lens_eq_step : forall r r',
-    (forall k m, In (k, m) (classes hs hc) -> m r = m r') -> step hs hc r = step hs hc r'.
+    (forall k m, In (k, m) (classes hs hc) -> m r = m r') -> step_lexer hs hc r = step_lexer hs hc r'.
   Proof.
-    intros r r' H. unfold step. rewrite (pick_ext _ r r' (KUnknown, 0) H). reflexivity.
+    intros r r' H. unfold step_lexer. rewrite (pick_ext _ r r' (KUnknown, 0) H). reflexivity.
   Qed.
 
   (* The only class that matches a whitespace, hash or quote start is the one
@@ -95,12 +95,12 @@ Section Stab.
 
   (* A run of whitespace not followed by whitespace is one token. *)
   Lemma step_ws : forall c t, is_ws c = true ->
-    step hs hc (c :: t) = (KWhitespace, span is_ws (c :: t)).
+    step_lexer hs hc (c :: t) = (KWhitespace, span is_ws (c :: t)).
   Proof.
     intros c t Hc.
     assert (Hn : 0 < span is_ws (c :: t)) by (simpl; rewrite Hc; lia).
     assert (Hcl : classes hs hc = (KWhitespace, whitespace_len) :: tl (classes hs hc)) by reflexivity.
-    unfold step. rewrite Hcl. cbn [pick].
+    unfold step_lexer. rewrite Hcl. cbn [pick].
     replace (snd (KUnknown, 0) <? whitespace_len (c :: t)) with true
       by (symmetry; apply Nat.ltb_lt; exact Hn).
     rewrite pick_zeros.
@@ -161,7 +161,7 @@ Section Stab.
   Proof.
     intros w x z z' Hl Hz Hz'. unfold word_fits.
     rewrite (prefixb_app_le w x z Hl), (prefixb_app_le w x z' Hl).
-    destruct (prefixb w x); [|reflexivity]. simpl. unfold boundary.
+    destruct (prefixb w x); [|reflexivity]. simpl. unfold boundary_lexer.
     rewrite (skipn_app_le _ _ _ Hl), (skipn_app_le _ _ _ Hl).
     destruct (skipn (List.length w) x) as [|e x'']; simpl;
       [|reflexivity].
@@ -268,11 +268,11 @@ Section Stab.
      [start] needs no [ at] after it. *)
   Theorem step_stab : forall x z z' k n,
     barb z = true -> barb z' = true -> x <> [] ->
-    step hs hc (x ++ z) = (k, n) -> k <> KUnknown -> k <> KWhitespace ->
+    step_lexer hs hc (x ++ z) = (k, n) -> k <> KUnknown -> k <> KWhitespace ->
     n <= List.length x ->
     (forall x', x = 35 :: x' -> n = List.length x -> stops not_nl z' = true) ->
     (n = List.length x -> word_fits hc start_at (x ++ z') = false) ->
-    step hs hc (x ++ z') = (k, n).
+    step_lexer hs hc (x ++ z') = (k, n).
   Proof.
     intros x z z' k n Hz Hz' Hx Hs Hk Hkw Hn Gc Gs.
     rewrite <- Hs. apply lens_eq_step. intros k' m' Hin.

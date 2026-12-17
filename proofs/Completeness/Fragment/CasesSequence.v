@@ -62,7 +62,7 @@ Lemma Q_run0 : forall Dd Gd e T1 L LR D n Sg G,
   exists s D' n' S2 T e',
     Stable (fun f => infer f D G e n = Some (s, D', T, n', e', nil)) /\
     SemW evA evA L LR Dd Sg n s D' n' S2 /\ FrQ D' Dd S2 n' T /\ teq (apT S2 T) T1 /\
-    is_gen_value e' = is_gen_value e /\ let_open e' = let_open e /\ NvS s /\ nv T /\
+    is_gen_value e' = is_gen_value e /\ let_open e' = let_open e /\ NvS s /\ nv_no_presence_unifier T /\
     Acc Dd L LR Sg n s D' n' S2 (lnT s L LR T) (lnR s L LR T) /\
     QS Dd Gd (lnT s L LR T) (lnR s L LR T) D' n' S2 (apC s G) /\
     ftv_typ T [<=] lnT s L LR T /\ frv_typ T [<=] lnR s L LR T.
@@ -83,7 +83,7 @@ Lemma Q_run : forall Dd Gd e T1 L0 LR0 Sg0 n0 sa Lc LRc D n Sx G,
   exists s D' n' S2 T e',
     Stable (fun f => infer f D G e n = Some (s, D', T, n', e', nil)) /\
     SemW evA evA Lc LRc Dd Sx n s D' n' S2 /\ FrQ D' Dd S2 n' T /\ teq (apT S2 T) T1 /\
-    is_gen_value e' = is_gen_value e /\ let_open e' = let_open e /\ NvS s /\ nv T /\
+    is_gen_value e' = is_gen_value e /\ let_open e' = let_open e /\ NvS s /\ nv_no_presence_unifier T /\
     Acc Dd L0 LR0 Sg0 n0 (scomp s sa) D' n' S2 (lnT s Lc LRc T) (lnR s Lc LRc T) /\
     QS Dd Gd (lnT s Lc LRc T) (lnR s Lc LRc T) D' n' S2 (apC s G) /\
     ftv_typ T [<=] lnT s Lc LRc T /\ frv_typ T [<=] lnR s Lc LRc T.
@@ -102,7 +102,7 @@ Qed.
 Lemma Q_unify_step : forall Dd Gd L0 LR0 Sg0 n0 sa Lc LRc D n Sx G X1 X2,
   QS Dd Gd Lc LRc D n Sx G -> Acc Dd L0 LR0 Sg0 n0 sa D n Sx Lc LRc ->
   pf X1 -> pf X2 -> ftv_typ X1 [<=] Lc -> frv_typ X1 [<=] LRc -> ftv_typ X2 [<=] Lc -> frv_typ X2 [<=] LRc ->
-  ps Sx X1 -> ps Sx X2 -> teq (apT Sx X1) (apT Sx X2) -> nv X1 -> nv X2 ->
+  ps Sx X1 -> ps Sx X2 -> teq (apT Sx X1) (apT Sx X2) -> nv_no_presence_unifier X1 -> nv_no_presence_unifier X2 ->
   exists s D' n' S3,
     Stable (fun f => unify_coD f D X1 X2 n = Some (s, D', nil, n')) /\
     SemW evA evA Lc LRc Dd Sx n s D' n' S3 /\ NvS s /\
@@ -128,7 +128,7 @@ Lemma Q_unify_fresh_step : forall Dd Gd L0 LR0 Sg0 n0 sa Lc LRc D D' n Sx G k U 
   pf X1 -> pf X2 -> ftv_typ X1 [<=] Lc -> frv_typ X1 [<=] LRc ->
   ftv_typ X2 [<=] Lc `union` {{ ea n }} -> frv_typ X2 [<=] LRc ->
   ps Sx X1 -> ps (supd Sx (ea n) U) X2 -> teq (apT Sx X1) (apT (supd Sx (ea n) U) X2) ->
-  nv X1 -> nv X2 ->
+  nv_no_presence_unifier X1 -> nv_no_presence_unifier X2 ->
   exists s D3 n3 S3,
     Stable (fun f => unify_coD f D' X1 X2 (S n) = Some (s, D3, nil, n3)) /\
     SemW evA evA Lc LRc Dd Sx n s D3 n3 S3 /\ FrQ D3 Dd S3 n3 (apT s (typ_Var (ea n))) /\

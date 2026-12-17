@@ -54,7 +54,7 @@ Lemma let_pin_frozenT : forall (D Dal : denv) (S2 : sub) (Gq : ctx) e T' T1 (k :
     ftv_typ (erT (sT S2 a)) [<=] ftv_ctx Gq /\ frv_typ (erT (sT S2 a)) [<=] frv_ctx Gq.
 Proof.
   intros D Dal S2 Gq e T' T1 k rk Hpf Hps Hteq Hopen Hlit Hk a Ha.
-  unfold let_pin in Ha. rewrite Hopen in Ha. apply ftv_pin_of in Ha.
+  unfold let_pin in Ha. rewrite Hopen in Ha. apply ftv_pin_of_gen_mono in Ha.
   apply lit_vars_in in Ha as [Hat Hal].
   pose proof (Hk a Hat) as Hs. rewrite Hal in Hs.
   destruct (sat_literal_shape _ _ Hs) as [H|[H|[c [Hc Hdc]]]]; [ rewrite H | rewrite H | rewrite Hc ]; simpl.

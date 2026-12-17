@@ -19,6 +19,7 @@ use wasmtime::{
     StoreLimits, StoreLimitsBuilder, Trap, Val,
 };
 
+pub mod canvas;
 mod interactive;
 
 pub use goat_abi::{Finished, Run, Stopped};
@@ -97,44 +98,6 @@ impl ResourceLimiter for HeapLimit {
     ) -> wasmtime::Result<bool> {
         self.limits.table_growing(current, desired, maximum)
     }
-}
-
-/// The ranges in a module's `goat.sites` custom section, in site-number order.
-pub fn site_table(wasm: &[u8]) -> Vec<(usize, usize)> {
-    fn leb(bytes: &mut &[u8]) -> Option<usize> {
-        let (mut value, mut shift) = (0usize, 0);
-        loop {
-            let (&byte, rest) = bytes.split_first()?;
-            *bytes = rest;
-            value |= usize::from(byte & 0x7f).checked_shl(shift)?;
-            if byte & 0x80 == 0 {
-                return Some(value);
-            }
-            shift += 7;
-        }
-    }
-    let mut rest = wasm.get(8..).unwrap_or_default();
-    while let Some((&id, tail)) = rest.split_first() {
-        rest = tail;
-        let Some(size) = leb(&mut rest) else { break };
-        let Some((mut section, tail)) = rest.split_at_checked(size) else {
-            break;
-        };
-        rest = tail;
-        if id != 0 {
-            continue;
-        }
-        let Some(name_len) = leb(&mut section) else {
-            continue;
-        };
-        let Some((name, table)) = section.split_at_checked(name_len) else {
-            continue;
-        };
-        if name == abi::sites::SECTION.as_bytes() {
-            return abi::sites::decode(table).collect();
-        }
-    }
-    Vec::new()
 }
 
 /// Instantiate `wasm` under wasmtime, run its entry export, and return the
@@ -626,7 +589,7 @@ fn instantiate<H: Host + 'static>(
         State {
             output: Output::default(),
             host,
-            sites: site_table(wasm),
+            sites: abi::sites::in_module(wasm),
             stopped: None,
             heap: HeapLimit::new(heap_limit),
         },
@@ -783,11 +746,11 @@ impl<H: Host + 'static> Guest<H> {
 
     /// Instantiate a recompiled `wasm` over this guest's heap without making
     /// it the current instance. Both it and the running module must import
-    /// their heap, as `compile_reloadable` makes them.
+    /// their heap, as `Target::Reloadable` makes them.
     fn spawn(&mut self, wasm: &[u8]) -> Result<Instance, String> {
         let module = load(self.store.engine(), wasm)?;
         if self.hosted.is_none() || !imports_memory(&module) {
-            return Err("only modules from compile_reloadable can be reloaded".into());
+            return Err("only modules compiled for Target::Reloadable can be reloaded".into());
         }
         arm(&mut self.store, self.deadline.as_ref());
         instantiate_in(&mut self.store, &module, &mut self.hosted)

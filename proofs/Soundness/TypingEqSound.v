@@ -47,25 +47,6 @@ Qed.
 Lemma typing_uniq_q : forall D G e T, typing_eq D G e T -> uniq G.
 Proof. intros. eapply (proj1 typing_uniq_mut_q); eauto. Qed.
 
-Lemma ftv_sch_gen_sub : forall G T k rk, ftv_sch (gen G T k rk) [<=] ftv_ctx G.
-Proof. intros. unfold ftv_sch, gen; simpl. fsetdec. Qed.
-
-Lemma frv_sch_gen_sub : forall G T k rk, frv_sch (gen G T k rk) [<=] frv_ctx G.
-Proof. intros. unfold frv_sch, gen; simpl. fsetdec. Qed.
-
-(* a substitution fixing the context's free vars relates the context to itself *)
-Lemma ctx_subst_fix : forall st sr G,
-  (forall a, a `in` ftv_ctx G -> st a = typ_Var a) ->
-  (forall r, r `in` frv_ctx G -> sr r = row_Var r) ->
-  lc_sub st sr ->
-  ctx_subst st sr G G.
-Proof.
-  intros st sr G Hf Hfr Hl x s Hb. exists s. split; [exact Hb|].
-  apply sch_subst_fix; [ | | exact Hl ].
-  - intros a Ha. apply Hf. assert (ftv_sch s [<=] ftv_ctx G) by (eapply binds_ftv_sch; eauto). fsetdec.
-  - intros r Hr. apply Hfr. assert (frv_sch s [<=] frv_ctx G) by (eapply binds_frv_sch; eauto). fsetdec.
-Qed.
-
 Lemma typing_tsubst_gen_mut_q :
   (forall D G e T, typing_eq D G e T -> forall st sr G' D' A S S',
       uniq G' -> supp_ok D S -> supp_ok D' S' -> kres D D' st -> rkres D D' sr ->
@@ -245,9 +226,9 @@ Proof.
       * assumption.
       * apply tr_compat_cons_mono; assumption.
     + intros e0 Hd. eapply IHdef; eauto.
-  - intros D G Hu st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat. simpl. apply FQ_nil; auto.
+  - intros D G Hu st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat. simpl. apply FQ_nil_typing_eq; auto.
   - intros D G l e T fs R Ht1 IH1 Ht2 IH2 st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat. simpl.
-    eapply FQ_cons; [ eapply IH1 | eapply IH2 ]; eauto.
+    eapply FQ_cons_typing_eq; [ eapply IH1 | eapply IH2 ]; eauto.
   - intros D G l e T fs R Ht1 IH1 Ht2 IH2 st sr G' D' A S S' Hu' HS HS' Hk Hkr Hcs Hsupp Hcompat. simpl.
     eapply FQ_meth; [ eapply IH1 | eapply IH2 ]; eauto.
 Qed.
@@ -662,8 +643,8 @@ Proof.
     + intros e0 Hd.
       destruct (arms_default_subst_inv _ _ _ _ Hd) as [e1 [-> Hd0]].
       apply (IHdef e1 Hd0 Sd HSd Hag G2); reflexivity.
-  - (* FQ_nil *) intros D G Huq Sd HSd Hag G2 Heq; subst. simpl. apply FQ_nil. solve_uniq.
-  - (* FQ_cons *) intros D G l e T fs R Hr1 IH1 Hr2 IH2 Sd HSd Hag G2 Heq; subst. simpl. eapply FQ_cons.
+  - (* FQ_nil_typing_eq *) intros D G Huq Sd HSd Hag G2 Heq; subst. simpl. apply FQ_nil_typing_eq. solve_uniq.
+  - (* FQ_cons_typing_eq *) intros D G l e T fs R Hr1 IH1 Hr2 IH2 Sd HSd Hag G2 Heq; subst. simpl. eapply FQ_cons_typing_eq.
     + apply (IH1 Sd HSd Hag G2); reflexivity.
     + apply (IH2 Sd HSd Hag G2); reflexivity.
   - (* FQ_meth *) intros D G l e T fs R Hr1 IH1 Hr2 IH2 Sd HSd Hag G2 Heq; subst. simpl. eapply FQ_meth.
@@ -761,9 +742,9 @@ Qed.
 Lemma typing_of_bool_q : forall D G b, uniq G -> typing_eq D G (of_bool b) typ_Bool.
 Proof. intros D G b Hu. destruct b; [ apply TQ_True | apply TQ_False ]; exact Hu. Qed.
 
-(* A numeral whose type is [Quot] and [Literal] up to [geq] is [Float]. *)
+(* A numeral whose type is [Quot] and [Literal] up to [geq_conv_eq] is [Float]. *)
 Lemma quot_literal_geq : forall D A T0,
-  sat D k_Quot A -> sat D k_Literal T0 -> geq D T0 A -> A = typ_Float.
+  sat D k_Quot A -> sat D k_Literal T0 -> geq_conv_eq D T0 A -> A = typ_Float.
 Proof.
   intros D A T0 Hq Hl Hg.
   assert (Hn0 : nmu T0) by (destruct T0; simpl in Hl; try exact I; try contradiction;
@@ -778,7 +759,7 @@ Qed.
 
 (* A record operand of an arithmetic operator has a record signature type. *)
 Lemma bin_sig_rec_head : forall D o A B X R0,
-  kind o <> k_cmp -> bin_sig D o A B X -> geq D (typ_Record R0) A -> exists Ra, A = typ_Record Ra.
+  kind o <> k_cmp -> bin_sig D o A B X -> geq_conv_eq D (typ_Record R0) A -> exists Ra, A = typ_Record Ra.
 Proof.
   intros D o A B X R0 Hnc Hs Hg.
   destruct Hs as [ D0 o0 A0 Hk Hsat | D0 A0 Hsat | D0 o0 A0 Hk Hsat | D0 o0 B0 Hk HB ];
@@ -863,7 +844,7 @@ Qed.
 
 Lemma fvar_inv_q : forall D G x T,
   typing_eq D G (e_fvar_f x) T ->
-  exists s T0, binds x s G /\ inst D T0 s /\ geq D T0 T /\ uniq G.
+  exists s T0, binds x s G /\ inst D T0 s /\ geq_conv_eq D T0 T /\ uniq G.
 Proof.
   intros D G x T H. remember (e_fvar_f x) as e0 eqn:He.
   induction H; try discriminate He.
@@ -1171,11 +1152,11 @@ Proof.
   - (* stf_here: the FIRST field of a record stepped.  Congruence. *)
     intros l e e' fs Hstep IH D S G R HS HX Hft.
     inversion Hft; subst.
-    eapply FQ_cons; [ eapply IH; [ exact HS | exact HX | eassumption ] | eassumption ].
+    eapply FQ_cons_typing_eq; [ eapply IH; [ exact HS | exact HX | eassumption ] | eassumption ].
   - (* stf_cons: the first field is a value and a LATER field stepped. *)
     intros l v fs fs' Hv Hstep IHf D S G R HS HX Hft.
     inversion Hft; subst.
-    eapply FQ_cons; [ eassumption | eapply IHf; [ exact HS | exact HX | eassumption ] ].
+    eapply FQ_cons_typing_eq; [ eassumption | eapply IHf; [ exact HS | exact HX | eassumption ] ].
   - (* stf_meth_here *)
     intros l e e' fs Hstep IH D S G R HS HX Hft.
     inversion Hft; subst.
@@ -1205,17 +1186,17 @@ Theorem soundness_q : forall e T e',
   value e' \/ (exists e'', @hstep nil e' e'') \/ (exists k, @htraps nil e' k).
 Proof.
   (* Assume the program is well typed ([Hty]) and that it ran from [e] to [e']
-     ([Hms]).  Goal: [e'] is a value, can step, or traps.  We prove it by
+     ([Hms]).  Goal: [e'] is a value, can step_equi, or traps.  We prove it by
      induction on HOW the run went, which is a list of steps: either zero
-     steps, or one step followed by a shorter run.  ([revert T Hty] just makes
+     steps, or one step_equi followed by a shorter run.  ([revert T Hty] just makes
      the typing_eq assumption part of what the induction proves, so it can change
      as the program changes.) *)
   intros e T e' Hty Hms. revert T Hty.
   induction Hms as [ e | e1 e2 e3 Hstep Hms IH ]; intros T Hty.
   - (* Case: zero steps, so [e'] is [e] itself.  It is well typed, so
-       [progress_q] says it is a value, can step, or traps.  Done. *)
+       [progress_q] says it is a value, can step_equi, or traps.  Done. *)
     eapply progress_q; exact Hty.
-  - (* Case: one step [e1 -> e2], then a shorter run [e2 ->* e3].  By
+  - (* Case: one step_equi [e1 -> e2], then a shorter run [e2 ->* e3].  By
        [preservation_q], [e2] is well typed at the same [T] as [e1] was; so the
        induction hypothesis (the claim for the shorter run) applies to [e2].
        That gives exactly what we need about [e3]. *)

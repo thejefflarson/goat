@@ -15,7 +15,13 @@ fn program(comparison: &str) -> String {
 }
 
 fn wasm_of(src: &str) -> Vec<u8> {
-    goat::compile(src, &goat::HostInterface::turtle()).expect("compiles")
+    goat::compile(
+        src,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles")
 }
 
 fn stopped(runtime: Runtime, src: &str) -> goat::runtime::Stopped {

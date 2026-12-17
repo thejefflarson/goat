@@ -69,10 +69,10 @@ Fixpoint decls (G : Grp) (P : nat) (e : exp) {struct e} : list tree :=
   | _ => []
   end.
 
-Fixpoint fin (G : Grp) (P : nat) (e : exp) {struct e} : list tree :=
+Fixpoint fin_parses (G : Grp) (P : nat) (e : exp) {struct e} : list tree :=
   match e with
-  | e_let _ b => fin G (S P) b
-  | e_letrec fs b => fin ((P, flen fs) :: G) (S P) b
+  | e_let _ b => fin_parses G (S P) b
+  | e_letrec fs b => fin_parses ((P, flen fs) :: G) (S P) b
   | _ => block G P e
   end.
 
@@ -88,27 +88,27 @@ Fixpoint bin_end (e : exp) : bool :=
   | _ => false
   end.
 
-Lemma block_split : forall e G P, block G P e = decls G P e ++ fin G P e.
+Lemma block_split : forall e G P, block G P e = decls G P e ++ fin_parses G P e.
 Proof.
   fix IH 1. intros e G P. destruct e; try reflexivity.
-  - cbn [block decls fin]. rewrite (IH _ G (S P)). reflexivity.
-  - cbn [block decls fin]. rewrite (IH _ ((P, flen _) :: G) (S P)), app_assoc. reflexivity.
+  - cbn [block decls fin_parses]. rewrite (IH _ G (S P)). reflexivity.
+  - cbn [block decls fin_parses]. rewrite (IH _ ((P, flen _) :: G) (S P)), app_assoc. reflexivity.
 Qed.
 
 Lemma decls_nonlet : forall G P e, NonLet e -> decls G P e = [].
 Proof. intros G P e H. destruct e; first [ contradiction | reflexivity ]. Qed.
 
-Lemma fin_nonlet : forall G P e, NonLet e -> fin G P e = block G P e.
+Lemma fin_nonlet : forall G P e, NonLet e -> fin_parses G P e = block G P e.
 Proof. intros G P e H. destruct e; first [ contradiction | reflexivity ]. Qed.
 
 (* The block's last statement is a chain, and its bindings are read one after
    another until the statement, which is not a binding, ends them. *)
 Definition BlkAt (G : Grp) (P : nat) (e : exp) : Prop :=
-  Fin (fin G P e) /\ (bin_end e = false -> Chain (fin G P e)) /\
+  Fin (fin_parses G P e) /\ (bin_end e = false -> Chain (fin_parses G P e)) /\
   forall r, StopE r ->
     peg (E_star (E_rule R_declaration))
-        (flats (decls G P e) ++ flats (fin G P e) ++ r)
-        (Ok (decls G P e) (flats (fin G P e) ++ r)).
+        (flats (decls G P e) ++ flats (fin_parses G P e) ++ r)
+        (Ok (decls G P e) (flats (fin_parses G P e) ++ r)).
 
 Lemma blk_nonlet : forall G P e, NonLet e -> Fin (block G P e) ->
   (bin_end e = false -> Chain (block G P e)) -> BlkAt G P e.
@@ -214,7 +214,7 @@ Proof.
   assert (Hd : decls G P (e_letrec fs b)
                = member_trees ((P, flen fs) :: G) P 0 fs ++ decls ((P, flen fs) :: G) (S P) b)
     by reflexivity.
-  assert (Hf : fin G P (e_letrec fs b) = fin ((P, flen fs) :: G) (S P) b) by reflexivity.
+  assert (Hf : fin_parses G P (e_letrec fs b) = fin_parses ((P, flen fs) :: G) (S P) b) by reflexivity.
   assert (Hbe : bin_end (e_letrec fs b) = bin_end b) by reflexivity.
   unfold BlkAt. rewrite Hd, Hf, Hbe.
   split; [ exact Hfin | split; [ exact Hch | ] ].
@@ -235,7 +235,7 @@ Proof.
     split; [ exact (proj1 Hs) | exact E ] end.
 Qed.
 
-Lemma fin_abs : forall G P v, is_abs v -> fin G P v = block G P v.
+Lemma fin_abs : forall G P v, is_abs_printer v -> fin_parses G P v = block G P v.
 Proof. intros G P v H. destruct v; first [ contradiction | reflexivity ]. Qed.
 
 Definition ArmsBlk (ars : arms) : Prop :=
@@ -284,7 +284,7 @@ Proof.
     intros v IHv b IHb G n [Hv [Hb Hnr]].
     destruct (IHb G (S n) Hb) as [Hfin [Hch Hstar]].
     split; [ exact Hfin | split; [ exact Hch | ] ].
-    intros r Hr. cbn [decls fin]. rewrite flats_cons, <- app_assoc.
+    intros r Hr. cbn [decls fin_parses]. rewrite flats_cons, <- app_assoc.
     destruct (let_kind n v) as [y -> | -> Hty | Hnf Hu].
     + destruct (let_val_host G n y Hv) as (T & Hh). rewrite (let_tree_host n y T _ Hh).
       eapply peg_star_cons;

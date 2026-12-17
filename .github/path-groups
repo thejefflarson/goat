@@ -10,7 +10,7 @@
 # read with include_str! or fs::read, and the scripts the check job runs.
 rust ^Cargo\.(toml|lock)$
 rust ^\.config/
-rust ^(parser|checker|mir|wasm|llvm|goat|cli|canvas|wamr|board|web|native|detect|wit|unify|cert|testkit|conformance|abi)/
+rust ^(parser|checker|mir|wasm|llvm|goat|cli|wamr|board|web|native|unify|cert|testkit|conformance|abi)/
 rust ^hosts/apple/engine/
 rust ^hosts/apple/GoatKit/Sources/GoatCanvas/
 rust ^(prelude|editor|examples|grammar)/
@@ -50,7 +50,7 @@ verus ^\.github/workflows/verus\.yml$
 
 # docker-publish.yml: the build context web/Dockerfile.dockerignore allowlists.
 docker ^Cargo\.(toml|lock)$
-docker ^(parser|checker|unify|cert|testkit|conformance|mir|wasm|llvm|native|goat|cli|canvas|detect|hosts|wamr|board|abi|wit|grammar|web|editor|prelude|examples)/
+docker ^(parser|checker|unify|cert|testkit|conformance|mir|wasm|llvm|native|goat|cli|hosts|wamr|board|abi|grammar|web|editor|prelude|examples)/
 docker ^\.github/workflows/docker-publish\.yml$
 
 # apple.yml: the SwiftUI hosts. The engine's Rust crates are covered by `rust` on Linux.

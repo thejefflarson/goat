@@ -19,7 +19,7 @@ pub(in crate::plain) use surface::*;
 pub use tail::*;
 
 use super::*;
-use crate::kinds::is_list_tag;
+use crate::types::kinds::is_list_tag;
 use vstd::prelude::*;
 
 verus! {

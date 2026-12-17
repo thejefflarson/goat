@@ -141,7 +141,7 @@ Proof.
     - intros r Hr. exact (sfixS_rin sc Sa r Hr).
     - intros a Ha. apply (proj1 (ftv_pin_ctx (let_pin D1 e1' Ta) G1 a)) in Ha.
       apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha];
-        [ exact (HEtS a (HftvL1 a (let_pin_ftv D1 e1' Ta a Ha))) | exact (HEtS a (HGc1 a Ha)) ].
+        [ exact (HEtS a (HftvL1 a (let_pin_ftv_gen_mono_let D1 e1' Ta a Ha))) | exact (HEtS a (HGc1 a Ha)) ].
     - intros r Hr. apply (proj1 (frv_pin_ctx (let_pin D1 e1' Ta) G1 r)) in Hr.
       apply AtomSetFacts.union_iff in Hr. destruct Hr as [Hr|Hr];
         [ exfalso; exact (let_pin_frv D1 e1' Ta r Hr) | exact (HErS r (HGc2 r Hr)) ].

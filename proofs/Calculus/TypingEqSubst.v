@@ -49,8 +49,8 @@ Proof.
   - eapply TQ_Restrict; eauto.
   - eapply TQ_Con; eauto.
   - eapply TQ_Match with (L := L); intros; eauto.
-  - apply FQ_nil; auto.
-  - eapply FQ_cons; eauto.
+  - apply FQ_nil_typing_eq; auto.
+  - eapply FQ_cons_typing_eq; eauto.
   - eapply FQ_meth; eauto.
 Qed.
 
@@ -119,8 +119,8 @@ Proof.
   - (* TQ_Match *) eapply TQ_Match with (L := L); [ eauto | assumption | | intros e0 Hd; eauto ].
     intros tg b Hf x Hx. eapply (H0 tg b Hf x Hx).
     apply ctx_equiv_cons; auto using sch_equiv_refl.
-  - (* FQ_nil *) apply FQ_nil; eauto using ctx_equiv_uniq.
-  - (* FQ_cons *) eapply FQ_cons; eauto.
+  - (* FQ_nil_typing_eq *) apply FQ_nil_typing_eq; eauto using ctx_equiv_uniq.
+  - (* FQ_cons_typing_eq *) eapply FQ_cons_typing_eq; eauto.
   - eapply FQ_meth; eauto.
 Qed.
 
@@ -213,8 +213,8 @@ Proof.
   - (* TQ_Match *) eapply TQ_Match with (L := L); [ eauto | assumption | | intros e0 Hd; eauto ].
     intros tg b Hf x Hx. eapply (H0 tg b Hf x Hx).
     apply ctx_more_gen_cons; auto using sch_more_gen_refl.
-  - apply FQ_nil; eauto using ctx_more_gen_uniq.
-  - eapply FQ_cons; eauto.
+  - apply FQ_nil_typing_eq; eauto using ctx_more_gen_uniq.
+  - eapply FQ_cons_typing_eq; eauto.
   - eapply FQ_meth; eauto.
 Qed.
 

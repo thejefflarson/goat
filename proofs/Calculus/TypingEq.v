@@ -2,7 +2,7 @@
    0045, decision 5, amended 2026-12-16; docs/design/equi-recursive-conversion.md).
 
    Its rules are those of [typing] (Calculus/Defs.v) except [T_Fold] and [T_Unfold]; the
-   conversion rule is over [geq D] (Calculus/ConvEq.v), the equality in which a
+   conversion rule is over [geq_conv_eq D] (Calculus/ConvEq.v), the equality in which a
    recursive type equals its unrolling and which contains [teqD D].  A term with a
    [fold] or an [unfold] has no derivation, so the runtime boxes that make
    [e_fold f] a stuck application at an arrow type never occur.
@@ -70,7 +70,7 @@ Inductive typing_eq : denv -> ctx -> exp -> typ -> Prop :=
  | TQ_Proj : forall D G e l T R,
      typing_eq D G e (typ_Record (row_Ext l T R)) -> typing_eq D G (e_proj e l) T
  | TQ_Conv : forall D G e T T',
-     typing_eq D G e T -> geq D T T' -> typing_eq D G e T'
+     typing_eq D G e T -> geq_conv_eq D T T' -> typing_eq D G e T'
  | TQ_Unit : forall D G, uniq G -> typing_eq D G e_unit typ_Unit
  | TQ_Str : forall D G q, uniq G -> typing_eq D G (e_str q) typ_String
  | TQ_If : forall D G e1 e2 e3 T,
@@ -106,8 +106,8 @@ Inductive typing_eq : denv -> ctx -> exp -> typ -> Prop :=
      (forall e0, arms_default ars = Some e0 -> typing_eq D G e0 T) ->
      typing_eq D G (e_match w e ars) T
 with field_typing_eq : denv -> ctx -> fields -> row -> Prop :=
- | FQ_nil : forall D G, uniq G -> field_typing_eq D G fs_nil row_Empty
- | FQ_cons : forall D G l e T fs R,
+ | FQ_nil_typing_eq : forall D G, uniq G -> field_typing_eq D G fs_nil row_Empty
+ | FQ_cons_typing_eq : forall D G l e T fs R,
      typing_eq D G e T -> field_typing_eq D G fs R ->
      field_typing_eq D G (fs_cons l e fs) (row_Ext l T R)
  | FQ_meth : forall D G l e T fs R,
@@ -257,8 +257,8 @@ Proof.
     + auto.
     + intros tg body Hf x Hx. apply H0; [ exact Hf | exact Hx | apply fold_free_open; eapply arms_find_fold_free; eassumption ].
     + intros e0 Hd. apply H1; [ exact Hd | eapply arms_default_fold_free; eassumption ].
-  - apply FQ_nil; assumption.
-  - eapply FQ_cons; eauto.
+  - apply FQ_nil_typing_eq; assumption.
+  - eapply FQ_cons_typing_eq; eauto.
   - eapply FQ_meth; eauto.
 Qed.
 

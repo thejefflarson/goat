@@ -2,7 +2,7 @@
    substitution leaves no presence variable in a type
    (docs/design/phase7-proof-plan.md).
 
-   [nv] says every presence of an entry is literally [Unit]: no entry has a
+   [nv_no_presence_unifier] says every presence of an entry is literally [Unit]: no entry has a
    presence variable.  [rewrite_row] (Inference/Infer.v) binds a row variable to
    [l ^ p : a ; r'] for a fresh presence variable [p], so an intermediate
    substitution of the unifier is not [NvS]; the composition is, because the
@@ -10,9 +10,9 @@
    [rewrite_row_nv] states that as a condition on the substitution that
    follows: any [NvS] substitution that sends the returned presence to [Unit]
    composes with the rewrite to an [NvS] one and leaves the rest of the row
-   [nv].  [unify_nv] is the induction over the fuel, in the shape of
+   [nv_no_presence_unifier].  [unify_nv] is the induction over the fuel, in the shape of
    [unify_pres_aux] (Completeness/Unifier/RecordRows.v) without the derivation's
-   substitution: the unifier's success on two [nv] types has an [NvS] result.
+   substitution: the unifier's success on two [nv_no_presence_unifier] types has an [NvS] result.
 
    Axiom- and admit-free. *)
 
@@ -30,25 +30,25 @@ Import ListNotations.
 
 (* ---- no presence variables ---- *)
 
-Fixpoint nv (T : typ) {struct T} : Prop :=
+Fixpoint nv_no_presence_unifier (T : typ) {struct T} : Prop :=
   match T with
-  | typ_Arrow A B => nv A /\ nv B
+  | typ_Arrow A B => nv_no_presence_unifier A /\ nv_no_presence_unifier B
   | typ_Record R => nvr R
-  | typ_Grp _ A => nv A
+  | typ_Grp _ A => nv_no_presence_unifier A
   | _ => True
   end
 with nvr (R : row) {struct R} : Prop :=
   match R with
-  | row_Ext _ T R' => nv T /\ nvr R'
-  | row_Maybe _ P T R' => P = typ_Unit /\ nv T /\ nvr R'
+  | row_Ext _ T R' => nv_no_presence_unifier T /\ nvr R'
+  | row_Maybe _ P T R' => P = typ_Unit /\ nv_no_presence_unifier T /\ nvr R'
   | _ => True
   end.
 
 (* A substitution whose images have no presence variable. *)
-Definition NvS (s : sub) : Prop := (forall a, nv (sT s a)) /\ (forall r, nvr (sR s r)).
+Definition NvS (s : sub) : Prop := (forall a, nv_no_presence_unifier (sT s a)) /\ (forall r, nvr (sR s r)).
 
 Lemma nv_ap : forall s, NvS s ->
-  (forall T, nv T -> nv (apT s T)) /\ (forall R, nvr R -> nvr (apR s R)).
+  (forall T, nv_no_presence_unifier T -> nv_no_presence_unifier (apT s T)) /\ (forall R, nvr R -> nvr (apR s R)).
 Proof.
   intros s [Ht Hr]. unfold apT, apR. apply typ_row_mutind; simpl; try (intros; exact I); try (intros; contradiction).
   - intros A IHA B IHB [HA HB]. exact (conj (IHA HA) (IHB HB)).
@@ -60,7 +60,7 @@ Proof.
   - intros l P IHP T IHT R IHR [HP [HT HR]]. subst P. exact (conj eq_refl (conj (IHT HT) (IHR HR))).
 Qed.
 
-Lemma nv_apT : forall s T, NvS s -> nv T -> nv (apT s T).
+Lemma nv_apT : forall s T, NvS s -> nv_no_presence_unifier T -> nv_no_presence_unifier (apT s T).
 Proof. intros s T H1 H2. exact (proj1 (nv_ap s H1) T H2). Qed.
 
 Lemma nv_apR : forall s R, NvS s -> nvr R -> nvr (apR s R).
@@ -76,7 +76,7 @@ Proof.
   - intros r. exact (nv_apR s2 _ H2 (H1r r)).
 Qed.
 
-Lemma NvS_sbT : forall a T, nv T -> NvS (sbT a T).
+Lemma NvS_sbT : forall a T, nv_no_presence_unifier T -> NvS (sbT a T).
 Proof.
   intros a T HT. split.
   - intros b. cbn [sT sbT]. destruct (Atom.eq_dec b a); [ exact HT | exact I ].
@@ -132,7 +132,7 @@ Qed.
 Definition RS (o : option (sub * denv * nat)) : Prop :=
   match o with Some (s, _, _) => NvS s | None => True end.
 
-Lemma RS_bind_prop0 : forall D a T n, nv T -> RS (bind_prop0 D a T n).
+Lemma RS_bind_prop0 : forall D a T n, nv_no_presence_unifier T -> RS (bind_prop0 D a T n).
 Proof.
   intros D a T n HT. unfold bind_prop0. destruct (occT a T); [ exact I | ].
   destruct (push_sort D (D a) (AtomSetImpl.elements (ftv_live T)) n) as [[sp D1] n1] eqn:E1.
@@ -143,7 +143,7 @@ Proof.
   exact (NvS_scomp _ _ (NvS_sbT a _ (nv_apT sr _ Hr (nv_apT sp _ Hp HT))) (NvS_scomp _ _ Hr Hp)).
 Qed.
 
-Lemma RS_bind_prop : forall D a T n, nv T -> RS (bind_prop D a T n).
+Lemma RS_bind_prop : forall D a T n, nv_no_presence_unifier T -> RS (bind_prop D a T n).
 Proof.
   intros D a T n HT. unfold bind_prop.
   destruct (bind_prop0 D a T n) as [r|] eqn:E.
@@ -213,7 +213,7 @@ Proof.
     + exact (conj eq_refl (conj HT (IH HR))).
 Qed.
 
-Lemma nf_nv : forall D, (forall T, nv T -> nv (nfT D T)) /\ (forall R, nvr R -> nvr (nfR D R)).
+Lemma nf_nv : forall D, (forall T, nv_no_presence_unifier T -> nv_no_presence_unifier (nfT D T)) /\ (forall R, nvr R -> nvr (nfR D R)).
 Proof.
   intros D. apply typ_row_mutind; simpl; try (intros; exact I); try (intros; contradiction).
   - intros A IHA B IHB [HA HB]. exact (conj (IHA HA) (IHB HB)).
@@ -258,7 +258,7 @@ Proof.
     + exact (RS_after_bool_sub DL r _ _ n HR0).
 Qed.
 
-Lemma RS_bind_propD : forall D a T n, nv T -> RS (bind_propD D a T n).
+Lemma RS_bind_propD : forall D a T n, nv_no_presence_unifier T -> RS (bind_propD D a T n).
 Proof.
   intros D a T n HT. unfold bind_propD.
   destruct (bind_prop D a T n) as [x|] eqn:E.
@@ -275,7 +275,7 @@ Qed.
 
 Lemma rewrite_row_nv : forall l av D R n P' T' R' s0 D0 n1,
   nvr R -> rewrite_row l av D R n = Some (P', T', R', s0, D0, n1) ->
-  nv T' /\ forall sp, NvS sp -> apT sp P' = typ_Unit -> NvS (scomp sp s0) /\ nvr (apR sp R').
+  nv_no_presence_unifier T' /\ forall sp, NvS sp -> apT sp P' = typ_Unit -> NvS (scomp sp s0) /\ nvr (apR sp R').
 Proof.
   intros l av D R. revert D. induction R as [ | r | l' T R IH | l' P T R IH ]; intros D n P' T' R' s0 D0 n1 HR E.
   - cbn [rewrite_row] in E. injection E as <- <- <- <- <- <-.
@@ -300,7 +300,7 @@ Proof.
       injection E as <- <- <- <- <- <-.
       destruct (IH D n P0 T0 R3 s D1 n2 HR E1) as [HT0 K].
       refine (conj HT0 (fun sp Hsp Hu => _)). destruct (K sp Hsp Hu) as [K1 K2]. refine (conj K1 _).
-      cbn [apR ap_row]. refine (conj _ K2). change (nv (apT sp (apT s T))). rewrite apT_comp. exact (nv_apT _ _ K1 HT).
+      cbn [apR ap_row]. refine (conj _ K2). change (nv_no_presence_unifier (apT sp (apT s T))). rewrite apT_comp. exact (nv_apT _ _ K1 HT).
   - destruct HR as (-> & HT & HR). cbn [rewrite_row] in E. destruct (Nat.eqb l l').
     + injection E as <- <- <- <- <- <-.
       refine (conj HT (fun sp Hsp Hu => conj (NvS_scomp _ _ Hsp NvS_sid) (nv_apR _ _ Hsp HR))).
@@ -310,7 +310,7 @@ Proof.
       refine (conj HT0 (fun sp Hsp Hu => _)). destruct (K sp Hsp Hu) as [K1 K2]. refine (conj K1 _).
       cbn [apR ap_row]. refine (conj _ (conj _ K2)).
       * reflexivity.
-      * change (nv (apT sp (apT s T))). rewrite apT_comp. exact (nv_apT _ _ K1 HT).
+      * change (nv_no_presence_unifier (apT sp (apT s T))). rewrite apT_comp. exact (nv_apT _ _ K1 HT).
 Qed.
 
 (* ---- a presence variable bound to [Unit] ---- *)
@@ -379,9 +379,9 @@ Qed.
 (* ---- the arm of the row unifier that rewrites the second row ---- *)
 
 Lemma arm_r_core : forall f D av l T R1' R2 n,
-  (forall D T1 T2 n, nv T1 -> nv T2 -> RS (unify_t f D T1 T2 n)) ->
+  (forall D T1 T2 n, nv_no_presence_unifier T1 -> nv_no_presence_unifier T2 -> RS (unify_t f D T1 T2 n)) ->
   (forall D R1 R2 n, nvr R1 -> nvr R2 -> RS (unify_r f D R1 R2 n)) ->
-  nv T -> nvr R1' -> nvr R2 ->
+  nv_no_presence_unifier T -> nvr R1' -> nvr R2 ->
   RS (match rewrite_rowD l av D R1' R2 n with
       | None => None
       | Some (P', T', R2', s0, D0, n1) =>
@@ -404,11 +404,11 @@ Proof.
   destruct (rewrite_rowD_inv _ _ _ _ _ _ _ _ _ _ _ _ ED) as (D0r & E & _).
   destruct (rewrite_row_nv _ _ _ _ _ _ _ _ _ _ _ HR2 E) as [HT' K].
   pose proof (rewrite_row_pres _ _ _ _ _ _ _ _ _ _ _ HR2 E) as Hp.
-  assert (HP' : nv P') by (destruct Hp as [-> | [-> | (p & ->)]]; exact I).
+  assert (HP' : nv_no_presence_unifier P') by (destruct Hp as [-> | [-> | (p & ->)]]; exact I).
   destruct (unify_t f D0 (apT s0 typ_Unit) P' n1) as [[[sp D1] n2]|] eqn:E1; [ | exact I ].
   pose proof (IHt D0 (apT s0 typ_Unit) P' n1 I HP') as Hsp. rewrite E1 in Hsp. cbn in Hsp.
   destruct (K sp Hsp (proj1 (unify_pres_unit P' Hp) _ _ _ _ _ _ E1)) as [K1 K2].
-  assert (HA : nv (apT sp (apT s0 T))) by (rewrite apT_comp; exact (nv_apT _ _ K1 HT)).
+  assert (HA : nv_no_presence_unifier (apT sp (apT s0 T))) by (rewrite apT_comp; exact (nv_apT _ _ K1 HT)).
   destruct (unify_t f D1 (apT sp (apT s0 T)) (apT sp T') n2) as [[[s1 D2] n3]|] eqn:E2; [ | exact I ].
   pose proof (IHt D1 _ _ n2 HA (nv_apT _ _ Hsp HT')) as Hs1. rewrite E2 in Hs1. cbn in Hs1.
   assert (HB : nvr (apR sp (apR s0 R1'))) by (rewrite apR_comp; exact (nv_apR _ _ K1 HR1)).
@@ -420,9 +420,9 @@ Proof.
 Qed.
 
 Lemma arm_rD_core : forall f D av l T R1' R2 n,
-  (forall D T1 T2 n, nv T1 -> nv T2 -> RS (unify_tD f D T1 T2 n)) ->
+  (forall D T1 T2 n, nv_no_presence_unifier T1 -> nv_no_presence_unifier T2 -> RS (unify_tD f D T1 T2 n)) ->
   (forall D R1 R2 n, nvr R1 -> nvr R2 -> RS (unify_rD f D R1 R2 n)) ->
-  nv T -> nvr R1' -> nvr R2 ->
+  nv_no_presence_unifier T -> nvr R1' -> nvr R2 ->
   RS (match rewrite_rowD l av D R1' R2 n with
       | None => None
       | Some (P', T', R2', s0, D0, n1) =>
@@ -456,11 +456,11 @@ Proof.
   destruct (rewrite_rowD_inv _ _ _ _ _ _ _ _ _ _ _ _ ED) as (D0r & E & _).
   destruct (rewrite_row_nv _ _ _ _ _ _ _ _ _ _ _ HR2 E) as [HT' K].
   pose proof (rewrite_row_pres _ _ _ _ _ _ _ _ _ _ _ HR2 E) as Hp.
-  assert (HP' : nv P') by (destruct Hp as [-> | [-> | (p & ->)]]; exact I).
+  assert (HP' : nv_no_presence_unifier P') by (destruct Hp as [-> | [-> | (p & ->)]]; exact I).
   destruct (unify_tD f D0 (apT s0 typ_Unit) P' n1) as [[[sp D1] n2]|] eqn:E1; [ | exact I ].
   pose proof (IHt D0 (apT s0 typ_Unit) P' n1 I HP') as Hsp. rewrite E1 in Hsp. cbn in Hsp.
   destruct (K sp Hsp (proj2 (unify_pres_unit P' Hp) _ _ _ _ _ _ E1)) as [K1 K2].
-  assert (HA : nv (apT sp (apT s0 T))) by (rewrite apT_comp; exact (nv_apT _ _ K1 HT)).
+  assert (HA : nv_no_presence_unifier (apT sp (apT s0 T))) by (rewrite apT_comp; exact (nv_apT _ _ K1 HT)).
   destruct (unify_tD f D1 (nfT D1 (apT sp (apT s0 T))) (nfT D1 (apT sp T')) n2) as [[[s1 D2] n3]|] eqn:E2.
   - pose proof (IHt D1 _ _ n2 (proj1 (nf_nv D1) _ HA) (proj1 (nf_nv D1) _ (nv_apT _ _ Hsp HT'))) as Hs1.
     rewrite E2 in Hs1. cbn in Hs1.
@@ -474,9 +474,9 @@ Proof.
 Qed.
 
 Theorem unify_nv_aux : forall f,
-  (forall D T1 T2 n, nv T1 -> nv T2 -> RS (unify_t f D T1 T2 n)) /\
+  (forall D T1 T2 n, nv_no_presence_unifier T1 -> nv_no_presence_unifier T2 -> RS (unify_t f D T1 T2 n)) /\
   (forall D R1 R2 n, nvr R1 -> nvr R2 -> RS (unify_r f D R1 R2 n)) /\
-  (forall D T1 T2 n, nv T1 -> nv T2 -> RS (unify_tD f D T1 T2 n)) /\
+  (forall D T1 T2 n, nv_no_presence_unifier T1 -> nv_no_presence_unifier T2 -> RS (unify_tD f D T1 T2 n)) /\
   (forall D R1 R2 n, nvr R1 -> nvr R2 -> RS (unify_rD f D R1 R2 n)).
 Proof.
   induction f as [|f IH].
@@ -540,14 +540,14 @@ Proof.
       1-3: (destruct H1 as (-> & HT1 & H1'); cbn [absent_front is_abs]; eapply (arm_rD_core f D _ l1 T1 R1' _ n ITD IRD HT1 H1' H2)).
 Qed.
 
-Theorem unify_t_nv : forall f D T1 T2 n s D' n', nv T1 -> nv T2 ->
+Theorem unify_t_nv : forall f D T1 T2 n s D' n', nv_no_presence_unifier T1 -> nv_no_presence_unifier T2 ->
   unify_t f D T1 T2 n = Some (s, D', n') -> NvS s.
 Proof.
   intros f D T1 T2 n s D' n' H1 H2 E. pose proof (proj1 (unify_nv_aux f) D T1 T2 n H1 H2) as H.
   rewrite E in H. exact H.
 Qed.
 
-Theorem unify_tD_nv : forall f D T1 T2 n s D' n', nv T1 -> nv T2 ->
+Theorem unify_tD_nv : forall f D T1 T2 n s D' n', nv_no_presence_unifier T1 -> nv_no_presence_unifier T2 ->
   unify_tD f D T1 T2 n = Some (s, D', n') -> NvS s.
 Proof.
   intros f D T1 T2 n s D' n' H1 H2 E. pose proof (proj1 (proj2 (proj2 (unify_nv_aux f))) D T1 T2 n H1 H2) as H.
@@ -557,12 +557,12 @@ Qed.
 (* ---- the context and the instance of a scheme ---- *)
 
 (* The bodies of the context have no presence variable. *)
-Definition GNvP (G : ctx) : Prop := Forall (fun b => nv (s_body (snd b))) G.
+Definition GNvP (G : ctx) : Prop := Forall (fun b => nv_no_presence_unifier (s_body (snd b))) G.
 
 Lemma GNvP_nil : GNvP nil.
 Proof. constructor. Qed.
 
-Lemma GNvP_cons : forall x sc G, nv (s_body sc) -> GNvP G -> GNvP ((x ~ sc) ++ G).
+Lemma GNvP_cons : forall x sc G, nv_no_presence_unifier (s_body sc) -> GNvP G -> GNvP ((x ~ sc) ++ G).
 Proof. intros x sc G H1 H2. constructor; [ exact H1 | exact H2 ]. Qed.
 
 Lemma GNvP_apC : forall s G, NvS s -> GNvP G -> GNvP (apC s G).
@@ -572,7 +572,7 @@ Proof.
   - exact IH.
 Qed.
 
-Lemma GNvP_lookup : forall G x sc, GNvP G -> lookup x G = Some sc -> nv (s_body sc).
+Lemma GNvP_lookup : forall G x sc, GNvP G -> lookup x G = Some sc -> nv_no_presence_unifier (s_body sc).
 Proof.
   intros G x sc H. induction H as [|[y s0] G Hb _ IH]; intros Hl; [ discriminate Hl | ].
   cbn [lookup] in Hl. destruct (Atom.eq_dec x y) as [_|_].
@@ -589,11 +589,11 @@ Qed.
 
 (* A type without presence variables has no entry whose presence is a quantified atom, so a use
    of a scheme with such a body holds no equation. *)
-Lemma nv_NoPres : forall ps T, nv T -> NoPres ps T.
+Lemma nv_NoPres : forall ps T, nv_no_presence_unifier T -> NoPres ps T.
 Proof.
   intros ps T H a _. revert T H.
-  refine (proj1 (_ : (forall T, nv T -> ~ qprT a T) /\ (forall R, nvr R -> ~ qprR a R))).
-  apply typ_row_mutind; cbn [nv nvr qprT qprR]; try (intros; intro F; contradiction).
+  refine (proj1 (_ : (forall T, nv_no_presence_unifier T -> ~ qprT a T) /\ (forall R, nvr R -> ~ qprR a R))).
+  apply typ_row_mutind; cbn [nv_no_presence_unifier nvr qprT qprR]; try (intros; intro F; contradiction).
   - intros A IHA B IHB [HA HB] [Q|Q]; [ exact (IHA HA Q) | exact (IHB HB Q) ].
   - intros R IH HR Q. exact (IH HR Q).
   - intros w B IH HB Q. exact (IH HB Q).

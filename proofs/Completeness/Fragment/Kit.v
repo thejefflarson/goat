@@ -122,7 +122,7 @@ Qed.
 
 Lemma DoneQ_mk : forall L LR D1 G e D n Sg T1 s D' n' S2 T e',
   Stable (fun f => infer f D G e n = Some (s, D', T, n', e', nil)) ->
-  SemW evA evA L LR D1 Sg n s D' n' S2 -> NvS s -> nv T -> FrQ D' D1 S2 n' T ->
+  SemW evA evA L LR D1 Sg n s D' n' S2 -> NvS s -> nv_no_presence_unifier T -> FrQ D' D1 S2 n' T ->
   teq (apT S2 T) T1 -> is_gen_value e' = is_gen_value e -> let_open e' = let_open e ->
   DoneQ L LR D1 G e D n Sg T1.
 Proof.
@@ -134,7 +134,7 @@ Lemma DoneQ_inv : forall L LR D1 G e D n Sg T1,
   DoneQ L LR D1 G e D n Sg T1 ->
   exists s D' n' S2 T e',
     Stable (fun f => infer f D G e n = Some (s, D', T, n', e', nil)) /\
-    SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv T /\ FrQ D' D1 S2 n' T /\
+    SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv_no_presence_unifier T /\ FrQ D' D1 S2 n' T /\
     teq (apT S2 T) T1 /\ is_gen_value e' = is_gen_value e /\ let_open e' = let_open e.
 Proof. intros L LR D1 G e D n Sg T1 H. exact H. Qed.
 
@@ -142,7 +142,7 @@ Proof. intros L LR D1 G e D n Sg T1 H. exact H. Qed.
    equation and has a step and a type free of presence variables, is a [DoneQ]. *)
 Lemma DoneQ_of_H : forall L LR D1 G e D n Sg T1 s0 D0 n0 T0 e0,
   DoneQH L LR D1 G e D n Sg T1 ->
-  Stable (fun f => infer f D G e n = Some (s0, D0, T0, n0, e0, nil)) -> NvS s0 -> nv T0 ->
+  Stable (fun f => infer f D G e n = Some (s0, D0, T0, n0, e0, nil)) -> NvS s0 -> nv_no_presence_unifier T0 ->
   DoneQ L LR D1 G e D n Sg T1.
 Proof.
   intros L LR D1 G e D n Sg T1 s0 D0 n0 T0 e0
@@ -307,7 +307,7 @@ Qed.
 Lemma unify_stepQ : forall DT D Sg L LR T1 T2 n,
   DOk D n -> DrowW D -> LOld n L -> LOld n LR -> LEv L -> LEv LR -> LiveG evA evA L LR D DT Sg ->
   pf T1 -> pf T2 -> ftv_typ T1 [<=] L -> frv_typ T1 [<=] LR -> ftv_typ T2 [<=] L -> frv_typ T2 [<=] LR ->
-  ps Sg T1 -> ps Sg T2 -> teq (apT Sg T1) (apT Sg T2) -> nv T1 -> nv T2 ->
+  ps Sg T1 -> ps Sg T2 -> teq (apT Sg T1) (apT Sg T2) -> nv_no_presence_unifier T1 -> nv_no_presence_unifier T2 ->
   exists s D' n' S3,
     Stable (fun f => unify_coD f D T1 T2 n = Some (s, D', nil, n')) /\
     SemW evA evA L LR DT Sg n s D' n' S3 /\ NvS s.

@@ -1,6 +1,7 @@
 # Every `trait` definition and `dyn` use allowed in tracked Rust sources (ADR 0046), one
 # `<file> trait|dyn <Name>` per line. dyn-trait.sh fails on a site missing here and on an entry
 # nothing uses; add an entry only for a real boundary (FFI, hardware, a host, a Verus query).
+abi/src/host.rs trait Host
 board/src/driver.rs dyn Board
 board/src/lib.rs trait Board
 board/src/natives.rs dyn Board
@@ -10,16 +11,15 @@ conformance/src/interp.rs dyn Host
 goat/src/runtime/interactive.rs trait HostEvent
 hosts/apple/engine/src/engine.rs dyn Sink
 hosts/apple/engine/src/engine.rs trait Sink
-mir/src/host.rs trait Host
 mir/src/host.rs trait SceneSink
 mir/src/interp.rs dyn Host
 mir/src/interp/machine.rs dyn Host
 native/src/interactive.rs trait HostEvent
 native/src/session.rs dyn Output
 native/src/session.rs trait Output
-unify/src/envindex.rs trait Env
-unify/src/envtrack.rs trait Schemes
+unify/src/env/index.rs trait Env
+unify/src/env/track.rs trait Schemes
 unify/src/plain/outside.rs trait Outside
-unify/src/quantify.rs trait Withheld
+unify/src/scheme/quantify.rs trait Withheld
 wamr/src/lib.rs dyn Dispatch
 wamr/src/lib.rs trait Dispatch

@@ -170,7 +170,7 @@ Proof.
     exact (AT_Nc _ _ _ _ (AT_Restrict D G e l T R (proj2 HP) Hp Hl IH)).
   - intros D G fs R Hn Hd _ IH. exact (AT_Nc _ _ _ _ (AT_Rec D G fs R Hn Hd IH)).
   - intros D G fs R Rt Hm Hd _ IH.
-    pose proof (meths_flat_no_meth R Rt fs Hm) as Hn. rewrite (no_meth_plain fs Hn) in IH.
+    pose proof (meths_flat_no_meth R Rt fs Hm) as Hn. rewrite (no_meth_plain_object_literal fs Hn) in IH.
     exact (AT_Nc _ _ _ _ (AT_Rec D G fs R Hn Hd IH)).
   - intros D G w tg e Ts Htg Hlen HP _ IH.
     exact (AT_Nc _ _ _ _ (AT_Con D G w tg e Ts Htg Hlen (proj2 HP) IH)).

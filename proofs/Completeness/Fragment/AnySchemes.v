@@ -366,19 +366,19 @@ Definition rsch (gt gr : atom -> atom) (s : scheme) : scheme :=
   Sch (amap gt (s_tq s)) (amap gr (s_rq s)) (rxp gt gr (s_body s))
       (fun a => s_sk s (gt a)) (fun r => s_rk s (gr r)).
 
-Definition rctx (gt gr : atom -> atom) (G : ctx) : ctx :=
+Definition rctx_any_schemes (gt gr : atom -> atom) (G : ctx) : ctx :=
   List.map (fun p => (fst p, rsch gt gr (snd p))) G.
 
-Lemma dom_rctx : forall gt gr G, dom (rctx gt gr G) = dom G.
+Lemma dom_rctx : forall gt gr G, dom (rctx_any_schemes gt gr G) = dom G.
 Proof. intros gt gr. induction G as [|[x s] G IH]; simpl; [ reflexivity | rewrite IH; reflexivity ]. Qed.
 
-Lemma uniq_rctx : forall gt gr G, uniq G -> uniq (rctx gt gr G).
+Lemma uniq_rctx_any_schemes : forall gt gr G, uniq G -> uniq (rctx_any_schemes gt gr G).
 Proof.
   intros gt gr. induction G as [|[x s] G IH]; intros Hu; simpl; auto.
   inversion Hu; subst. constructor; auto. rewrite dom_rctx. auto.
 Qed.
 
-Lemma binds_rctx : forall gt gr x s G, binds x s G -> binds x (rsch gt gr s) (rctx gt gr G).
+Lemma binds_rctx_any_schemes : forall gt gr x s G, binds x s G -> binds x (rsch gt gr s) (rctx_any_schemes gt gr G).
 Proof.
   intros gt gr x s G H. unfold binds in *.
   change (x, rsch gt gr s) with ((fun p : atom * scheme => (fst p, rsch gt gr (snd p))) (x, s)).
@@ -397,14 +397,14 @@ Proof.
   rewrite (in_frv_rxp gt gr _ b Hr), (in_amap_inv gr _ b Hr). tauto.
 Qed.
 
-Lemma ftv_ctx_rctx : forall gt gr G b, inv gt -> b `in` ftv_ctx (rctx gt gr G) <-> gt b `in` ftv_ctx G.
+Lemma ftv_ctx_rctx : forall gt gr G b, inv gt -> b `in` ftv_ctx (rctx_any_schemes gt gr G) <-> gt b `in` ftv_ctx G.
 Proof.
   intros gt gr G b Ht. induction G as [|[x s] G IH]; simpl.
   - split; intro H; fsetdec.
   - rewrite !AtomSetFacts.union_iff, (ftv_sch_rsch gt gr s b Ht), IH. tauto.
 Qed.
 
-Lemma frv_ctx_rctx : forall gt gr G b, inv gr -> b `in` frv_ctx (rctx gt gr G) <-> gr b `in` frv_ctx G.
+Lemma frv_ctx_rctx : forall gt gr G b, inv gr -> b `in` frv_ctx (rctx_any_schemes gt gr G) <-> gr b `in` frv_ctx G.
 Proof.
   intros gt gr G b Hr. induction G as [|[x s] G IH]; simpl.
   - split; intro H; fsetdec.
@@ -586,7 +586,7 @@ Qed.
 
 Lemma ctx_alA_rctx : forall gt gr G, inv gt -> inv gr ->
   (forall a, a `in` ftv_ctx G -> gt a = a) -> (forall r, r `in` frv_ctx G -> gr r = r) ->
-  ctx_alA (rctx gt gr G) G.
+  ctx_alA (rctx_any_schemes gt gr G) G.
 Proof.
   intros gt gr. induction G as [|[x s] G IH]; intros Ht Hr Hft Hfr; simpl; constructor.
   - split; [ reflexivity | ]. simpl. apply sch_alA_rsch; [ exact Ht | exact Hr | | ].
@@ -697,14 +697,14 @@ Proof.
 Qed.
 
 Lemma LVt_rctx : forall gt gr G Tm T a, inv gt ->
-  a `in` LVt (rctx gt gr G) (rxp gt gr Tm) (rxp gt gr T) <-> gt a `in` LVt G Tm T.
+  a `in` LVt (rctx_any_schemes gt gr G) (rxp gt gr Tm) (rxp gt gr T) <-> gt a `in` LVt G Tm T.
 Proof.
   intros gt gr G Tm T a Ht. unfold LVt. rewrite !AtomSetFacts.diff_iff, !ftv_pin_ctx, !AtomSetFacts.union_iff,
     (in_ftv_rxp gt gr T a Ht), (in_ftv_rxp gt gr Tm a Ht), (ftv_ctx_rctx gt gr G a Ht). tauto.
 Qed.
 
 Lemma LVr_rctx : forall gt gr G Tm T a, inv gr ->
-  a `in` LVr (rctx gt gr G) (rxp gt gr Tm) (rxp gt gr T) <-> gr a `in` LVr G Tm T.
+  a `in` LVr (rctx_any_schemes gt gr G) (rxp gt gr Tm) (rxp gt gr T) <-> gr a `in` LVr G Tm T.
 Proof.
   intros gt gr G Tm T a Hr. unfold LVr. rewrite !AtomSetFacts.diff_iff, !frv_pin_ctx, !AtomSetFacts.union_iff,
     (in_frv_rxp gt gr T a Hr), (in_frv_rxp gt gr Tm a Hr), (frv_ctx_rctx gt gr G a Hr). tauto.
@@ -712,7 +712,7 @@ Qed.
 
 Lemma LEnv_dperm : forall gt gr D D' G Tm T k rk, inv gt -> inv gr -> denv_eq (dperm gt gr D) D' ->
   denv_eq (dperm gt gr (LEnv D G Tm T k rk))
-          (LEnv D' (rctx gt gr G) (rxp gt gr Tm) (rxp gt gr T) (fun a => k (gt a)) (fun r => rk (gr r))).
+          (LEnv D' (rctx_any_schemes gt gr G) (rxp gt gr Tm) (rxp gt gr T) (fun a => k (gt a)) (fun r => rk (gr r))).
 Proof.
   intros gt gr D D' G Tm T k rk Ht Hr [H1 H2]. split; intro a; unfold dperm, LEnv, ext, extr; cbn [dsort drk].
   - rewrite (mem_congr a (gt a) _ _ (LVt_rctx gt gr G Tm T a Ht)).
@@ -723,7 +723,7 @@ Qed.
 
 Lemma gen_rsch_equiv : forall gt gr Tm G T k rk, inv gt -> inv gr ->
   sch_equiv (rsch gt gr (gen (pin_ctx Tm G) T k rk))
-            (gen (pin_ctx (rxp gt gr Tm) (rctx gt gr G)) (rxp gt gr T) (fun a => k (gt a)) (fun r => rk (gr r))).
+            (gen (pin_ctx (rxp gt gr Tm) (rctx_any_schemes gt gr G)) (rxp gt gr T) (fun a => k (gt a)) (fun r => rk (gr r))).
 Proof.
   intros gt gr Tm G T k rk Ht Hr. unfold sch_equiv, rsch, gen. cbn [s_tq s_rq s_body s_sk s_rk].
   refine (conj _ (conj _ (conj eq_refl (conj _ _)))).
@@ -735,7 +735,7 @@ Proof.
   - intros r _. reflexivity.
 Qed.
 
-Lemma gen_ctx_equiv : forall G G' Tm T k rk, ftv_ctx G [=] ftv_ctx G' -> frv_ctx G [=] frv_ctx G' ->
+Lemma gen_ctx_equiv_any_schemes : forall G G' Tm T k rk, ftv_ctx G [=] ftv_ctx G' -> frv_ctx G [=] frv_ctx G' ->
   sch_equiv (gen (pin_ctx Tm G) T k rk) (gen (pin_ctx Tm G') T k rk).
 Proof.
   intros G G' Tm T k rk Hf Hr. unfold sch_equiv, gen. cbn [s_tq s_rq s_body s_sk s_rk].

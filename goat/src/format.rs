@@ -4,7 +4,7 @@
 //! goat is laid out.
 
 use crate::runtime::{Guest, HostEvent, Interactive};
-use crate::{Host, HostInterface, SceneCommand, SceneHost, compile};
+use crate::{Host, HostInterface, HostKind, Profile, SceneCommand, SceneHost, Target, compile};
 use goat_parser::lexer::{Token, TokenKind, lex};
 use std::time::Duration;
 
@@ -44,12 +44,17 @@ pub struct Formatter {
 
 impl Formatter {
     pub fn new() -> Result<Formatter, String> {
-        let wasm = compile(FORMATTER, &HostInterface::editor()).map_err(|errors| {
-            let rendered: Vec<_> = errors.iter().map(|e| e.render(FORMATTER)).collect();
-            format!("the formatter does not compile:\n{}", rendered.join("\n"))
-        })?;
-        let editor =
-            Interactive::with_timeout(&wasm, SceneHost::default(), Duration::from_secs(60))?;
+        let host = HostInterface::of(HostKind::Editor);
+        let compiled =
+            compile(FORMATTER, Target::Wasm(Profile::Desktop), &host).map_err(|errors| {
+                let rendered: Vec<_> = errors.iter().map(|e| e.render(FORMATTER)).collect();
+                format!("the formatter does not compile:\n{}", rendered.join("\n"))
+            })?;
+        let editor = Interactive::with_timeout(
+            &compiled.code,
+            SceneHost::default(),
+            Duration::from_secs(60),
+        )?;
         Ok(Formatter { editor })
     }
 
