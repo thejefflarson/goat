@@ -41,7 +41,7 @@ its own function, already type-checks and runs. What is missing is the syntax.
    Whether to accept the structural route is decided by a later ADR, after a
    spike measures mono support, the proof boundary and error quality.
 
-8. **The rewrite happens in lowering** (`checker/src/lower.rs`). The grammar
+8. **The rewrite happens in lowering** (`checker/src/lower/`). The grammar
    does not change: `r.f(x)` and `(r.f)(x)` already parse to different trees.
    Lowering records each dot call in a side table that the checker reads for
    its messages, so the call node and mono are unchanged.

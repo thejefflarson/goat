@@ -22,7 +22,7 @@ kids:
    no safety net — you can match on a tag you never defined and can't define.
 2. **There is no way to get exhaustive `match`.** The checker already has the
    machinery — a *closed* variant row (a `Row` with an `Empty` tail) and
-   `close_match` (`checker/src/infer.rs`), which errors "match doesn't handle X"
+   `close_match` (`checker/src/infer/`), which errors "match doesn't handle X"
    on an uncovered closed-row tag, and which the ADR-0015 host contract relies on
    today — but a user has no way to *declare a closed set*, so their matches stay
    over open rows and always need an `else`.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Spike: how many programs the checker accepts and the algorithm refuses only
-# because a sort does not reach a variable inside a type (docs/design/phase6-proof-plan.md,
+# because a sort does not reach a variable inside a type (docs/archive/phase6-proof-plan.md,
 # 2.4), and how many only because a row variable has no sort (#564).
 #
 #     differential/sort_gap.sh   (after `make -C proofs differential`)

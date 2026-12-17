@@ -1,4 +1,4 @@
-//! The worked examples of `proofs/GoatPhase1.v` to `GoatPhase6.v` as certificates: each accepted
+//! The worked examples of `proofs/Examples/Operators.v` to `proofs/Examples/Comparison.v` as certificates: each accepted
 //! example is a derivation of `vtyping`, each rejected one a forged derivation that fails at the
 //! rule the Rocq example says is missing. The last tests mutate valid certificates one choice at
 //! a time and require each mutant to fail.

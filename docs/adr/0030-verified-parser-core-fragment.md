@@ -49,7 +49,7 @@ small enough to finish.
    below bring them in). Widening the
    claim to any of them requires widening the soundness proof over `lc_exp`
    first; a parser claim cannot be larger than the language the proof knows.
-   The Rust lowering (`checker/src/lower.rs`) and error recovery
+   The Rust lowering (`checker/src/lower/`) and error recovery
    (`parser/src/interp.rs` `parse_recovering`) are not verified.
 6. **The Rust side keeps the claim honest in the meantime.**
    - `parser/tests/rule_map.rs` classifies every rule of `goat.peg` as
@@ -112,9 +112,9 @@ Decided (owner, on #457): the lexer stays trusted until phases 3 to 6 land and i
 then verified once; T3 for `letrec` is deferred to the tail of phase 8; the
 exclusion of a function binding after a value binding stands.
 
-Amended (phase 8, stage 1): decision 2 no longer holds. `proofs/GoatLex.v` models
+Amended (phase 8, stage 1): decision 2 no longer holds. `proofs/Syntax/Lexer/Lexer.v` models
 the lexer as a function `lex` from source text (a list of Unicode code points) to
-tokens, and `proofs/GoatLexText.v` restates T1 over text: a source that `lex`
+tokens, and `proofs/Syntax/Lexer/Text.v` restates T1 over text: a source that `lex`
 turns into a token stream the PEG parses denotes a locally closed term
 (`parse_text_denotes`). "Verified" means a Coq model tied to `parser::lexer` by a
 differential test, as the inference algorithm is (ADR 0037, decision 6): `lex` is
@@ -133,8 +133,8 @@ T1 covers all of this. T3 covers `Float` literals and the `if` without an
 prints a function as the bare value of a binding: it parenthesises it, because a
 bare function is a group member now. T3 does not cover `letrec`: the printer
 would have to write a group's projections as bare member names, which means
-tracking which binders are groups. `GoatExample.v` instead parses a one-member
-group and shows it denotes the term `GoatPhase2.v` types. The Rust round-trip
+tracking which binders are groups. `proofs/Examples/ParseHypotheses.v` instead parses a one-member
+group and shows it denotes the term `proofs/Examples/Recursion.v` types. The Rust round-trip
 test generates groups, and checks the lowered let chain names each member where
 the text mentions it.
 
@@ -147,8 +147,7 @@ rules.
 The core fragment is now the whole grammar. The last rules in, `foreign_kw`,
 `foreign_decl`, `foreign_name`, `fn_type`, `list_type`, `record_type` and
 `field_type`, waited for phase 6b of #435, which gave the calculus a foreign name
-(a context entry at a curried arrow, `proofs/README.md` "Loops and foreign
-calls"). The amendments above list what each stage added; this one records the
+(a context entry at a curried arrow, `proofs/Examples/Foreign.v`). The amendments above list what each stage added; this one records the
 final claim.
 
 - **A `foreign` declaration denotes a context entry, and binds its name to it.**
@@ -195,7 +194,7 @@ final claim.
   declaration and a signature that names one, and `print_foreign_roundtrip`,
   `print_foreign_type_roundtrip` and `print_parse_roundtrip_host` cover them.
   Lowering also rejects a foreign type's name used as a value, and the proofs
-  classify that as `Reject` (`Rj_value_use`, `ValueUse` in `GoatShape.v`): a name
+  classify that as `Reject` (`Rj_value_use`, `ValueUse` in `proofs/Syntax/Shape.v`): a name
   that is an operand of an expression, a binding's value or a negation, and that
   the nearest binding of the name declares as a foreign type. A block's bindings
   scope over the siblings after them; a function's parameters, a destructuring's
@@ -210,9 +209,9 @@ final claim.
   stream the PEG parses, the tree either is one lowering reports (`Reject`) or
   denotes a locally closed term. `Reject` is a record whose spread is not first or
   that has a second, and a `match` whose arms mix tag, literal and list patterns;
-  each is a diagnostic in `lower.rs`, and `checker/tests/core_roundtrip.rs` checks
+  each is a diagnostic in `lower/`, and `checker/tests/core_roundtrip.rs` checks
   that lowering reports them and accepts the one-kind and spread-first forms.
-  Three more shapes are `Reject`, each a diagnostic in `lower.rs` with a test in
+  Three more shapes are `Reject`, each a diagnostic in `lower/` with a test in
   the same file: a `match` with no arm, with or without an `else` ("a `match`
   needs at least one case"; before this, `match e do else x done` ran and gave
   `x`, and `match e do done` was a type error from the checker), a `match` on literals with no `else` that does not name both
@@ -233,7 +232,7 @@ final claim.
   number `1`, because that is what lowering and the checker do (the checker gives
   such a program the type of the binding; the type differential found it). A block
   that ends in `a;` is the unit value, and so is an empty program or body.
-- **The parser has an executable form.** `parse_fuel` (`proofs/GoatPegExec.v`) is a
+- **The parser has an executable form.** `parse_fuel` (`proofs/Syntax/Peg/Exec.v`) is a
   fuel-bounded interpreter of the generated grammar and `pf_sound` says what it
   returns the relation derives. It is extracted and compared, tree for tree, with
   `parser::interp::parse` by `make differential`, which ties the Rust
@@ -241,22 +240,21 @@ final claim.
   relation. Recovery stays outside the claim: a Rust test holds that on valid
   input `parse_recovering` returns `parse`'s tree with no diagnostic.
 - **Decisions 2 and 5 no longer hold,** apart from the rules above. The lexer is verified in the sense of the stage 1 amendment, with
-  `xid_start_hi` and `xid_cont_hi` the only parameters (`GoatAssumptions.v` lists
+  `xid_start_hi` and `xid_cont_hi` the only parameters (`proofs/Assumptions.v` lists
   them last).
 - **Open.** The checker types a function group by shared type variables, so a
   member that no mention links to the rest of its run is typed alone where `Den`
-  places the whole least prefix as one `letrec` (`proofs/README.md`, the block
-  bullet). The member's half of the equivalence is proved
-  (`group_member_apart`, `proofs/GoatGroupSplit.v`), and so are the premises of
-  the two groups (`group_split_premises`, `proofs/GoatGroupRestrict.v`), and so
+  places the whole least prefix as one `letrec` (`proofs/Examples/Block.v`). The member's half of the equivalence is proved
+  (`group_member_apart`, `proofs/Syntax/Groups/Split.v`), and so are the premises of
+  the two groups (`group_split_premises`, `proofs/Syntax/Groups/Restrict.v`), and so
   is the forward direction for the whole group: `Den`'s group `A ++ [m] ++ B`
   types at `T` only if `letrec (A ++ B) in letrec m in e'` does, `e'` reading
   `m` from the inner name (`letrec_split_fwd`, `den_group_split`,
-  `proofs/GoatGroupLetrec.v`, `proofs/GoatGroupDen.v`). The converse is proved too, under a
+  `proofs/Syntax/Groups/Letrec.v`, `proofs/Syntax/Groups/Denotation.v`). The converse is proved too, under a
   disjointness premise: what the checker types as `letrec (A ++ B) in letrec m in e'`
   with rows that generalize no variable in common, `Den`'s one group `A ++ [m] ++ B`
   types (`letrec_split_bwd`, `letrec_split_bwd_typing`, `den_group_merge`,
-  `proofs/GoatGroupMerge.v`). The premise replaces a renaming apart: the checker
+  `proofs/Syntax/Groups/Merge.v`). The premise replaces a renaming apart: the checker
   generalizes a member only once every member it shares type variables with has been
   inferred, so a member it splits off shares none. It affects no theorem listed here:
   T1 is about `Den`'s own term, and the corpus reader already splits groups as the
@@ -266,9 +264,9 @@ final claim.
   position through `bind_group`. Typing is invariant under it: a group whose name is
   read only through projections types at `T` exactly when the group renumbered by a
   map with an inverse does (`relabel_letrec_typing`, `relabel_letrec_iff`,
-  `proofs/GoatGroupRelabel.v`, `proofs/GoatGroupRelabelIff.v`), and
+  `proofs/Syntax/Groups/Relabel.v`, `proofs/Syntax/Groups/RelabelIff.v`), and
   `den_group_split_fresh` and `den_group_merge_fresh` state the split and merge
-  results for the checker's numbering (`proofs/GoatGroupRelabelDen.v`).
+  results for the checker's numbering (`proofs/Syntax/Groups/RelabelDenotation.v`).
 - **Decided: a forward mention across a value binding is out of scope for that
   equivalence.** `Den` reads a group only among consecutive functions, so the
   mentioned name stays free there. The checker's behaviour (the group is placed
@@ -304,13 +302,13 @@ final claim.
   itself, and `Den` reads a binding as the non-recursive Ott `let`. The three
   concern how the Rust front end reads text, and
   `checker/tests/core_roundtrip.rs` covers them.
-- T3 (`print_parse_roundtrip`, `proofs/GoatRoundtrip.v`) needs one hypothesis
+- T3 (`print_parse_roundtrip`, `proofs/Syntax/Roundtrip/Roundtrip.v`) needs one hypothesis
   beyond a closed term: `Interned`, that the term's labels are numbered by
   first occurrence in the printed text. It covers the curried printer style and
   closed terms only. The grouped style (`program(x, y)`, `f(a, b)`) and terms
   with free variables are not covered, with one exception: a program that
   declares `foreign` names at its head and calls them is T3 too
-  (`print_parse_roundtrip_host`, `proofs/GoatRoundtripHost.v`). Its foreign names
+  (`print_parse_roundtrip_host`, `proofs/Syntax/Roundtrip/Host.v`). Its foreign names
   are the first bound indices of the term, the printer writes each as
   `v_i = foreign "m" "n" (P0, P1) -> R;`, and the denotation `let`-binds each to
   the host constant `var_of (host_name (nm i))`. It adds `host_apart var_of`, that

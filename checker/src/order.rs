@@ -7,8 +7,9 @@
 //! evaluation order and rejects a use of a function, as a call or as a value,
 //! while a value it captures is still unbound.
 
-use crate::captures::{Target, for_each_child};
+use crate::captures::Target;
 use crate::error::GoatError;
+use crate::hir::walk::for_each_child;
 use crate::hir::{Expr, ExprKind, Symbol};
 use std::collections::HashMap;
 

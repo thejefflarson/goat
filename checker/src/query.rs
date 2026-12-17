@@ -11,7 +11,7 @@
 //! `MISSING` piece with text that checks: a keyword, a bracket, or
 //! `trap("")`, an expression of any type.
 
-use crate::captures::for_each_node;
+use crate::hir::walk::for_each_node;
 use crate::hir::{Builtin, Expr, ExprKind, FileId};
 use crate::infer::{DotCalls, Typed, infer_partial};
 use crate::lower::{RECEIVER_NAME, lower_with_vocab};

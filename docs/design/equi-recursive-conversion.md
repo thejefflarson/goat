@@ -12,10 +12,10 @@ Governed by ADR 0045 decision 5 and the 2026-12-14 amendment to ADR 0037. Issue 
 
 - `teq` (proofs/goat_ln.ott) has no unrolling equation, so `teq (Mu B) T` forces `T = Mu B'`.
   `teqD_Arrow_inv`, `teqD_Record_inv`, `teqD_Mu_teq` and the thirteen-odd `teq_*_inv` lemmas
-  (GoatRows, GoatConv, GoatTags, GoatMeta's `canon_*`) read that shape off a conversion.
-- `typing` is inverted at `T_ConvD` in about 60 files (GoatMeta, GoatConv, GoatSound, the
-  Phase files, GoatMethods, GoatSpread, the Group files).
-- `unroll_eq n` (GoatDefs, GoatUnrollInv, GoatUnrollEqb) already gives a bounded unrolling
+  (`Calculus/Rows`, `Calculus/Conversion`, `Calculus/TagGroups`, `Soundness/Meta`'s `canon_*`) read that shape off a conversion.
+- `typing` is inverted at `T_ConvD` in about 60 files (`Soundness/Meta`, `Calculus/Conversion`, `Soundness/Sound`, the
+  `Examples/` files, `Calculus/SpreadRestrict`, the `Syntax/Groups/` files).
+- `unroll_eq n` (`Calculus/Defs`, `Calculus/UnrollInv`, `Calculus/UnrollEqb`) already gives a bounded unrolling
   conversion, with observation-preservation inversion (`unroll_obs`) and a verified decision
   (`unroll_eqb_sound`). `T_Obj` uses it. It has no mu/mu congruence for unequal bodies, so
   it is incomplete for the coinductive case (`mu a. A -> a` against `mu b. A -> A -> b`).
@@ -34,7 +34,7 @@ A new relation `ceq` beside `teq`, not an edit of `teq`:
    gives `typing e T'`. `T_Fold` and `T_Unfold` stay; every existing derivation stays valid.
 3. Decision (for the certificate checker): Brandt and Henglein's algorithm, an inductive
    judgment with an assumption set of pairs; its soundness against the semantic `ceq` is the
-   Rocq bridge lemma the cert crate mirrors (as `GoatCanon.v` does for `teq`).
+   Rocq bridge lemma the cert crate mirrors (as `proofs/Certificate/CanonicalForms.v` does for `teq`).
 
 Why not extend `teq` in place: every `teq` inversion (`teq (Arrow ..) T` gives `T` an arrow)
 becomes false, and the Rocq completeness files that invert `teq` break with it. Why not
@@ -52,7 +52,7 @@ bounded `unroll_eq` alone: incomplete for mu against mu with different bodies.
 ## Plan (superseded 2026-12-16)
 
 - PR 1 (this): baseline, design, ADR note. No proof or checker change.
-- PR 2: `GoatEqui.v` (definition, refl/sym/trans, congruence, `ap` closure, unfold equation,
+- PR 2: `proofs/Calculus/Equi.v` (definition, refl/sym/trans, congruence, `ap` closure, unfold equation,
   head inversions) and the `T_ConvR` rule with the re-proved metatheory. No new axioms; the
   `check-assumptions` count (45) must not grow.
 - PR 3: `cert/src/spec/`, the exec decision with a Verus proof, a Rocq bridge lemma, and
@@ -108,7 +108,7 @@ halts S5 and goes to the owner.
 
 The owner chose the first way out above. The pieces:
 
-- `ceq`, an equality under which `mu B` equals its unfolding (`proofs/GoatEqui.v`, this PR).
+- `ceq`, an equality under which `mu B` equals its unfolding (`proofs/Calculus/Equi.v`, this PR).
 - `typing_eq`, a new typing relation with every `typing` constructor except `T_Fold` and
   `T_Unfold`, plus a conversion rule over `ceq` (PR 2).
 - Type safety re-proved for `typing_eq`, and `typing e T` implies `typing_eq e T` when `e` has no
@@ -164,7 +164,7 @@ Two conventions to know:
 
 ### The lemma interface for PR 2
 
-All in `proofs/GoatEqui.v`, assumption-free (`Print Assumptions` says "Closed under the global
+All in `proofs/Calculus/Equi.v`, assumption-free (`Print Assumptions` says "Closed under the global
 context").
 
 | Lemma | Statement |
@@ -202,7 +202,7 @@ What PR 2 still has to prove, because it does not hold or is not in this PR:
   `teq B B'` to `ceq (Mu B) (Mu B')`). A version over a fresh type variable is possible if PR 2
   finds it needs one.
 - **Row lookup under `crow`.** The statement `crow R R'` and `rm l R T R0` give `T'`, `R0'` with
-  `rm l R' T' R0'`, `ceq T T'` and `crow R0 R0'` is the analogue of the `GoatRows` label-surfacing
+  `rm l R' T' R0'`, `ceq T T'` and `crow R0 R0'` is the analogue of the `Calculus/Rows` label-surfacing
   lemmas. It is the one inversion `T_Proj` and `T_Restrict` will want, and needs the two-sided
   statement of `teq_shape` to go through symmetry.
 - **Productivity of a closed `mu`.** A guarded closed `Mu B` can still have no head (`B` is a
@@ -211,7 +211,7 @@ What PR 2 still has to prove, because it does not hold or is not in this PR:
 
 ### Plan
 
-- PR 1: `GoatEqui.v` and this note.
+- PR 1: `proofs/Calculus/Equi.v` and this note.
 - PR 2 (below): `typing_eq`, its conversion, type safety, and `typing` implies `typing_eq` on
   fold-free terms.
 - PR 3: `vtyping`, the Verus decision for `ceq`, the Rocq bridge lemma, and the exporter, to
@@ -220,17 +220,17 @@ What PR 2 still has to prove, because it does not hold or is not in this PR:
 ## PR 2: `typing_eq` and its safety
 
 All assumption-free (`Print Assumptions` says "Closed under the global context").
-About 3500 lines over `GoatConvEq.v`, `GoatTypingEq.v`, `GoatTypingEqMeta.v`,
-`GoatTypingEqSpread.v`, `GoatTypingEqSubst.v` and `GoatTypingEqSound.v`.
+About 3500 lines over `proofs/Calculus/ConvEq.v`, `proofs/Calculus/TypingEq.v`, `proofs/Soundness/TypingEqMeta.v`,
+`proofs/Calculus/TypingEqSpread.v`, `proofs/Calculus/TypingEqSubst.v` and `proofs/Soundness/TypingEqSound.v`.
 
 ### One conversion, `geq D`, not two rules
 
 The ruling asked for two conversion rules, `T_ConvR` over `ceq` and the existing `teqD` rule.
-`typing_eq` has one rule, `TQ_Conv`, over `geq D` (`GoatConvEq.v`), and `TQ_ConvD` (over
+`typing_eq` has one rule, `TQ_Conv`, over `geq D` (`proofs/Calculus/ConvEq.v`), and `TQ_ConvD` (over
 `teqD`) and `TQ_Conv_teq` are lemmas. Reason: two rules compose in any order, so every
 inversion would have to read a head off a chain of mixed conversions. A single relation that
 contains both has head inversions directly. `geq D` is the greatest fixed point of the game
-of `GoatEqui.v` with `teqD D` as the base of a round: both sides unroll through their leading
+of `proofs/Calculus/Equi.v` with `teqD D` as the base of a round: both sides unroll through their leading
 `mu`s to a head (`hnf`), and the heads are related by `teqD D` or, for an arrow, by the same
 constructor with `geq D` on the components.
 
@@ -265,7 +265,7 @@ record congruence and proves the row lemmas for `crow`. DECISION NEEDED, recorde
 | `soundness_q`, `soundness_host_q` | the combined statement |
 | `soundness_fold_free` | `typing d_any nil e T`, `fold_free e`, a run to `e'`: `e'` is a value, steps, or traps |
 | `no_fold_q`, `no_unfold_q` | a term with `fold` or `unfold` has no `typing_eq` derivation |
-| `geq_*` (`GoatConvEq.v`) | equivalence, contains `teqD`, unfolds `mu`, head inversions, closed under substitution and equal environments |
+| `geq_*` (`proofs/Calculus/ConvEq.v`) | equivalence, contains `teqD`, unfolds `mu`, head inversions, closed under substitution and equal environments |
 
 The counterexample of #1104 cannot be written in `typing_eq`: `e_fold f` has no derivation.
 `unrolled_identity` types the identity at `mu (Int -> Int)` by one conversion.
@@ -275,7 +275,7 @@ Reduction does not need to preserve `fold_free`: `typing_eq` has no rule for a `
 
 ### How the proof is built
 
-The soundness proof of `GoatMeta.v`, `GoatSpread.v`, `GoatSubst.v` and `GoatSound.v` is re-run
+The soundness proof of `proofs/Soundness/Meta.v`, `proofs/Calculus/SpreadRestrict.v`, `proofs/Calculus/Subst.v` and `proofs/Soundness/Sound.v` is re-run
 over `typing_eq`. It is not generic in the conversion: those lemmas are inductions on the
 `typing` inductive, so a second inductive needs its own copies. What carries over unchanged is
 everything that does not induct on `typing`: `tsubst_gen_core`, `tr_compat`, the row and `nfT`
@@ -286,7 +286,7 @@ conversion case is `TQ_Conv` with `geq_ap`, `geq_pw`, `geq_trans`; canonical for
 
 ### Remaining for PR 3
 
-- `vtyping` (`GoatVTyping.v`) with a `V_ConvR` into `typing_eq`.
+- `vtyping` (`proofs/Certificate/VTyping.v`) with a `V_ConvR` into `typing_eq`.
 - A Verus spec and an exec decision for `ceq`, with a Rocq bridge to `ceq`, and the choice
   above: rigid records in `geq`, or `crow` with the row lemmas.
 - The exporter emits a conversion where it emitted a `fold`, and drops `unfold`.

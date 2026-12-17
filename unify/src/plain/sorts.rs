@@ -6,7 +6,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// `sat` of `GoatDefs.v`: `t` may stand where a variable of sort `k` stands, a variable of `t`
+/// `sat` of `proofs/Calculus/Defs.v`: `t` may stand where a variable of sort `k` stands, a variable of `t`
 /// having the sort `sg` gives it (`kres`'s target environment). `bv` holds the binders of
 /// recursive types around `t`, which count as `Eq`.
 pub open spec fn sat_b(sg: Subst, k: Sort, t: Typ, bv: Seq<u32>) -> bool
@@ -43,7 +43,7 @@ pub open spec fn sat_b(sg: Subst, k: Sort, t: Typ, bv: Seq<u32>) -> bool
     }
 }
 
-/// `rsat` of `GoatDefs.v`: every field of the row satisfies `k`, and so does its row variable.
+/// `rsat` of `proofs/Calculus/Defs.v`: every field of the row satisfies `k`, and so does its row variable.
 pub open spec fn rsat_b(sg: Subst, k: Sort, r: Rw, bv: Seq<u32>) -> bool
     decreases r,
 {

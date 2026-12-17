@@ -36,7 +36,7 @@ Accept **inferred, guarded, equi-recursive record types**, with these rules.
 1. **The occurs check ties a knot** instead of failing, when every cycle goes
    through both a record field and a function type (a parameter or the result).
    The result is a `Ty::Rec` (`μt. …`), the same node variants already use.
-   `tie_ty_knot` and `tie_row_knot` (`checker/src/infer.rs`) generalize their
+   `tie_ty_knot` and `tie_row_knot` (`checker/src/infer/`) generalize their
    "under a variant payload" test to a `Guard`: a mention is *guarded* if it is
    under a variant payload, or under both a record field and a function type.
 2. **These stay rejected**, each with a test:

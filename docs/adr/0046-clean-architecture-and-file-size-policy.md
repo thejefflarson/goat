@@ -32,7 +32,7 @@ moves toward and the limits CI enforces.
    and read everywhere else; CI's path groups (`.github/path-groups`) are one example.
 7. **File size.** A file may have at most 6,000 lines; the target is about 1,000. A file is split
    only along a responsibility it holds, never to meet the number. Lockfiles, the vendored WAMR
-   (`wamr/vendor/`), generated tables (`proofs/GoatPrinterTable.v`) and binaries are exempt.
+   (`wamr/vendor/`), generated tables (`proofs/Syntax/Printer/Table.v`) and binaries are exempt.
    A file already over the limit is listed with its line count in
    `.github/structure/file-size-exceptions`; it may shrink but not grow, and its entry leaves
    when it is split.

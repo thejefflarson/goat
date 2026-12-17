@@ -1,7 +1,7 @@
 use crate::known::{EXPECT_ACCEPT, R1_DIFFERS, R1_FALLBACK_LOOPS};
-use goat_checker::captures::for_each_node;
 use goat_checker::check_with_prelude;
 use goat_checker::export::{Reader, closed_fields, read_params};
+use goat_checker::hir::walk::for_each_node;
 use goat_checker::hir::{BinOp, Expr, ExprKind};
 use goat_checker::lower::{Lowered, lower, lower_with_prelude};
 use goat_checker::ty::{Group, Row, Ty, TypeVar};
