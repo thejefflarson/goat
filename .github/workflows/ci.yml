@@ -34,7 +34,7 @@ jobs:
   # When the base cannot be resolved (new branch, tag, shallow history)
   # everything runs.
   changes:
-    runs-on: goat-runners
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'goat-runners' || 'ubuntu-latest' }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     outputs:
       rust: ${{ steps.paths.outputs.rust }}
@@ -57,13 +57,20 @@ jobs:
   # Runs on every PR so the structure lints, which cover every tracked file,
   # always report; the Rust steps run only when the rust group changed.
   check:
-    runs-on: goat-runners
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'goat-runners' || 'ubuntu-latest' }}
     needs: changes
     env:
       RUST: ${{ needs.changes.outputs.rust }}
       RUSTC_WRAPPER: sccache
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    if: always() && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository || needs.changes.result == 'success')
     steps:
+      - name: Refuse fork PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo '::error::This PR comes from a fork, so its required "check" check does not run on the self-hosted runners and fails here by design. Ask a maintainer to re-run it from a branch in this repository.'
+          exit 1
+
       - uses: actions/checkout@v7
 
       # The image installs Rust under ~/.cargo/bin but does not add it to the
@@ -194,12 +201,18 @@ jobs:
   native-macos:
     runs-on: macos-latest
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: always() && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository || needs.changes.outputs.native == 'true')
     timeout-minutes: 45
     env:
       GOAT_RUNTIME: native
       CARGO_INCREMENTAL: "0"
     steps:
+      - name: Refuse fork PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo '::error::This PR comes from a fork, so its required native-macos check does not run on the self-hosted runners and fails here by design. Ask a maintainer to re-run it from a branch in this repository.'
+          exit 1
+
       - uses: actions/checkout@v7
 
       - name: Apple clang
@@ -229,10 +242,16 @@ jobs:
   # don't touch Rust. Branch protection requires this job instead: it passes when
   # every native leg passed or the whole matrix was skipped.
   native-ok:
-    runs-on: goat-runners
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'goat-runners' || 'ubuntu-latest' }}
     needs: native
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: always()
     steps:
+      - name: Refuse fork PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo '::error::This PR comes from a fork, so its required native-ok check does not run on the self-hosted runners and fails here by design. Ask a maintainer to re-run it from a branch in this repository.'
+          exit 1
+
       - name: Native legs passed or were skipped
         run: |
           case "${{ needs.native.result }}" in
@@ -241,13 +260,19 @@ jobs:
           esac
 
   wasm32:
-    runs-on: goat-runners
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'goat-runners' || 'ubuntu-latest' }}
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: always() && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository || needs.changes.outputs.rust == 'true')
     env:
       RUSTC_WRAPPER: sccache
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      - name: Refuse fork PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo '::error::This PR comes from a fork, so its required wasm32 check does not run on the self-hosted runners and fails here by design. Ask a maintainer to re-run it from a branch in this repository.'
+          exit 1
+
       - uses: actions/checkout@v7
 
       # The image installs Rust under ~/.cargo/bin but does not add it to the
@@ -284,11 +309,17 @@ jobs:
   firmware:
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.firmware == 'true'
+    if: always() && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository || needs.changes.outputs.firmware == 'true')
     env:
       ESP_TOOLCHAIN: riscv32-esp-elf-14.2.0_20260121-x86_64-linux-gnu
       ESP_TOOLCHAIN_SHA256: b3fce4b04dd15a9f0ed1c209b5a2f389c04eff92ed85e4cc0ebc275b7d95e95a
     steps:
+      - name: Refuse fork PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo '::error::This PR comes from a fork, so its required firmware check does not run on the self-hosted runners and fails here by design. Ask a maintainer to re-run it from a branch in this repository.'
+          exit 1
+
       - uses: actions/checkout@v7
 
       # The .debs are cached per runner image so a warm run installs offline
@@ -368,13 +399,19 @@ jobs:
   # Type-checks and builds the TypeScript web runtime, then runs it against
   # modules compiled by goat_web itself. The runner image's Node 24 executes .ts tests natively.
   web-runtime:
-    runs-on: goat-runners
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'goat-runners' || 'ubuntu-latest' }}
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: always() && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository || needs.changes.outputs.rust == 'true')
     env:
       RUSTC_WRAPPER: sccache
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      - name: Refuse fork PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo '::error::This PR comes from a fork, so its required web-runtime check does not run on the self-hosted runners and fails here by design. Ask a maintainer to re-run it from a branch in this repository.'
+          exit 1
+
       - uses: actions/checkout@v7
 
       # The image installs Rust under ~/.cargo/bin but does not add it to the
@@ -408,61 +445,3 @@ jobs:
       - name: sccache stats
         if: always()
         run: sccache --show-stats || true
-
-  # Fork PRs skip the self-hosted jobs, and GitHub counts a skipped required
-  # check as passing. These GitHub-hosted jobs carry the same check names, run no
-  # repository code (no checkout), and fail only for fork PRs.
-
-  fork-check:
-    name: check
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    steps:
-      - run: |
-          echo "::error::This PR comes from a fork, so the check check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
-          exit 1
-
-  fork-wasm32:
-    name: wasm32
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    steps:
-      - run: |
-          echo "::error::This PR comes from a fork, so the wasm32 check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
-          exit 1
-
-  fork-firmware:
-    name: firmware
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    steps:
-      - run: |
-          echo "::error::This PR comes from a fork, so the firmware check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
-          exit 1
-
-  fork-web-runtime:
-    name: web-runtime
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    steps:
-      - run: |
-          echo "::error::This PR comes from a fork, so the web-runtime check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
-          exit 1
-
-  fork-native-macos:
-    name: native-macos
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    steps:
-      - run: |
-          echo "::error::This PR comes from a fork, so the native-macos check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
-          exit 1
-
-  fork-native-ok:
-    name: native-ok
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    steps:
-      - run: |
-          echo "::error::This PR comes from a fork, so the native-ok check does not run on the self-hosted runners. Ask a maintainer to re-run it from a branch in this repository."
-          exit 1
