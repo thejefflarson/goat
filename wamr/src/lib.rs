@@ -183,19 +183,31 @@ impl Session<'_> {
 
 /// The one host function WAMR calls, for every import of every module.
 unsafe extern "C" fn trampoline(env: ffi::ExecEnv, slots: *mut u64) {
-    // SAFETY: `run_to_end` stores a pointer to its live `Session` as the user
-    // data for as long as the module can call out.
+    // SAFETY: `env` is the live environment WAMR called us with.
     let (session, id) = unsafe {
         (
             ffi::wasm_runtime_get_user_data(env).cast::<Session>(),
             ffi::wasm_runtime_get_function_attachment(env) as usize,
         )
     };
+    if session.is_null() {
+        // SAFETY: `env` is the live environment WAMR called us with.
+        unsafe {
+            let instance = ffi::wasm_runtime_get_module_inst(env);
+            ffi::wasm_runtime_set_exception(
+                instance,
+                c"host call before the program started".as_ptr(),
+            );
+        }
+        return;
+    }
     // SAFETY: WAMR passes a buffer of at least `MIN_SLOTS`.
     let slots = unsafe { std::slice::from_raw_parts_mut(slots, MIN_SLOTS) };
-    // SAFETY: no `&mut Session` is live across a call back into the guest, so
-    // the one `call` makes and the one `stop` makes below are never live at
-    // once, nor alongside a nested trampoline's (`goat_alloc` can trap).
+    // SAFETY: `session` is non-null, so `run_to_end` set it and keeps that
+    // `Session` alive and otherwise unused while the module runs. No `&mut
+    // Session` is live across a call back into the guest, so the one `call`
+    // makes and the one `stop` makes below are never live at once, nor
+    // alongside a nested trampoline's (`goat_alloc` can trap).
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         match unsafe { &mut *session }.call(env, id, slots)? {
             None => Ok(()),
@@ -484,6 +496,7 @@ fn check_signature(
 
 /// Register the host functions `wasm` imports, then load and instantiate it.
 fn load<H: Host>(wasm: &[u8], host: &H) -> Result<(Loaded, Vec<Option<Signature>>), String> {
+    imports::check_entry_points(wasm)?;
     let imports = imports::function_imports(wasm)?;
     let mut registry = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     registry.start()?;
