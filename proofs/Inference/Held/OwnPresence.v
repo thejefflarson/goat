@@ -43,7 +43,7 @@ Import ListNotations.
 (* Small facts                                                          *)
 (* ------------------------------------------------------------------ *)
 
-Lemma apT_agree : forall s s' T,
+Lemma apT_agree_own_presence : forall s s' T,
   (forall a, sT s a = sT s' a) -> (forall r, sR s r = sR s' r) -> apT s T = apT s' T.
 Proof.
   intros s s' T Ht Hr. unfold apT. apply ap_typ_ext; [ intros a _; apply Ht | intros r _; apply Hr ].
@@ -53,7 +53,7 @@ Lemma apC_agree : forall s s' G,
   (forall a, sT s a = sT s' a) -> (forall r, sR s r = sR s' r) -> apC s G = apC s' G.
 Proof.
   intros s s' G Ht Hr. unfold apC. apply map_ext. intros [x sc]. cbn [fst snd].
-  rewrite (apT_agree s s' _ Ht Hr). reflexivity.
+  rewrite (apT_agree_own_presence s s' _ Ht Hr). reflexivity.
 Qed.
 
 (* A step that makes the listed presences [Bool] is unchanged by first

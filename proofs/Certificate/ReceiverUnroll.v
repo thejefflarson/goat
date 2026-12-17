@@ -4,7 +4,7 @@
    The checker decides the receiver by unrolling a leading [mu] at most [n] times and then
    comparing the argument of the arrow with the shared record by [teq].  [unroll_receiver] is that
    function, clause for clause as [unroll_receiver] in [cert/src/spec.rs], with its [teq] the
-   decision of [cert/src/spec.rs] ([teq_dec]: equal types or equal canonical forms).
+   decision of [cert/src/spec.rs] ([teq_dec_receiver_unroll]: equal types or equal canonical forms).
    [unroll_receiver_unroll_eq] says it implies [unroll_eq]; the converse fails, because [unroll_eq]
    can also unroll inside the argument and the result.
 
@@ -16,11 +16,11 @@ Require Import Goat.Calculus.Defs.
 Require Import Goat.Calculus.Rows.
 Require Import Goat.Certificate.CanonicalForms.
 
-Definition teq_dec (A B : typ) : Prop := A = B \/ canon_typ A = canon_typ B.
+Definition teq_dec_receiver_unroll (A B : typ) : Prop := A = B \/ canon_typ A = canon_typ B.
 
 Fixpoint unroll_receiver (n : nat) (T : typ) (Rs : row) {struct n} : Prop :=
   match T with
-  | typ_Arrow A _ => teq_dec A (typ_Record Rs)
+  | typ_Arrow A _ => teq_dec_receiver_unroll A (typ_Record Rs)
   | typ_Mu B =>
       match n with
       | 0 => False
@@ -29,7 +29,7 @@ Fixpoint unroll_receiver (n : nat) (T : typ) (Rs : row) {struct n} : Prop :=
   | _ => False
   end.
 
-Lemma teq_dec_teq : forall A B, teq_dec A B -> teq A B.
+Lemma teq_dec_teq : forall A B, teq_dec_receiver_unroll A B -> teq A B.
 Proof.
   intros A B [E | E].
   - subst. apply teq_refl.

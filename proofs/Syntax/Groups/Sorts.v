@@ -35,7 +35,7 @@ Definition rows_apart (G : ctx) (T1 T2 : typ) : Prop :=
 Definition k_join (Q : atoms) (k2 k : sort_fn) : sort_fn :=
   fun a => if AtomSetImpl.mem a Q then k2 a else k a.
 
-Definition rk_join (Q : atoms) (rk2 rk : rkind_fn) : rkind_fn :=
+Definition rk_join_sorts (Q : atoms) (rk2 rk : rkind_fn) : rkind_fn :=
   fun r => if AtomSetImpl.mem r Q then rk2 r else rk r.
 
 Lemma k_join_in : forall Q k2 k a, a `in` Q -> k_join Q k2 k a = k2 a.
@@ -44,11 +44,11 @@ Proof. intros Q k2 k a H. unfold k_join. apply AtomSetFacts.mem_iff in H. rewrit
 Lemma k_join_out : forall Q k2 k a, a `notin` Q -> k_join Q k2 k a = k a.
 Proof. intros Q k2 k a H. unfold k_join. apply AtomSetFacts.not_mem_iff in H. rewrite H. reflexivity. Qed.
 
-Lemma rk_join_in : forall Q rk2 rk r, r `in` Q -> rk_join Q rk2 rk r = rk2 r.
-Proof. intros Q rk2 rk r H. unfold rk_join. apply AtomSetFacts.mem_iff in H. rewrite H. reflexivity. Qed.
+Lemma rk_join_in : forall Q rk2 rk r, r `in` Q -> rk_join_sorts Q rk2 rk r = rk2 r.
+Proof. intros Q rk2 rk r H. unfold rk_join_sorts. apply AtomSetFacts.mem_iff in H. rewrite H. reflexivity. Qed.
 
-Lemma rk_join_out : forall Q rk2 rk r, r `notin` Q -> rk_join Q rk2 rk r = rk r.
-Proof. intros Q rk2 rk r H. unfold rk_join. apply AtomSetFacts.not_mem_iff in H. rewrite H. reflexivity. Qed.
+Lemma rk_join_out : forall Q rk2 rk r, r `notin` Q -> rk_join_sorts Q rk2 rk r = rk r.
+Proof. intros Q rk2 rk r H. unfold rk_join_sorts. apply AtomSetFacts.not_mem_iff in H. rewrite H. reflexivity. Qed.
 
 (* ---- the environments of two rows, one inside the other ---- *)
 

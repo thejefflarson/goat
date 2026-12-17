@@ -78,7 +78,7 @@ Lemma letrec_norm : forall D0 G0 fs e2 R T2 k rk N,
               (open_fields_wrt_exp fs (e_fvar_f p)) R) ->
   (forall x, x `notin` dom G0 `union` fv_exp e2 ->
      atyping D0 ((x ~ gen (pin_ctx typ_Unit G0) (typ_Record R) k rk) ++ G0) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
-  GEv G0 -> EvT T2 -> Dsupp2 D0 N ->
+  GEv_any G0 -> EvT T2 -> Dsupp2 D0 N ->
   exists R', pf (typ_Record R') /\
     (forall p, p `notin` dom G0 `union` fv_fields fs ->
        aftyping (LEnv D0 G0 typ_Unit (typ_Record R') k rk) ((p ~ sch_mono (typ_Record R')) ++ G0)
@@ -144,12 +144,12 @@ Lemma cv_letrec : forall D0 G0 fs e2 R T2 k rk N,
               (open_fields_wrt_exp fs (e_fvar_f p)) R) ->
   (forall x, x `notin` dom G0 `union` fv_exp e2 ->
      atyping D0 ((x ~ gen (pin_ctx typ_Unit G0) (typ_Record R) k rk) ++ G0) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
-  GEv G0 -> EvT T2 -> Dsupp2 D0 N ->
+  GEv_any G0 -> EvT T2 -> Dsupp2 D0 N ->
   (forall p D' R' N', p `notin` dom G0 `union` fv_fields fs ->
      aftyping D' ((p ~ sch_mono (typ_Record R')) ++ G0) (open_fields_wrt_exp fs (e_fvar_f p)) R' ->
      EvT (typ_Record R') -> Dsupp2 D' N' ->
      ftypingQ D' ((p ~ sch_mono (typ_Record R')) ++ G0) (open_fields_wrt_exp fs (e_fvar_f p)) R') ->
-  (forall x s, x `notin` dom G0 `union` fv_exp e2 -> GEv ((x ~ s) ++ G0) ->
+  (forall x s, x `notin` dom G0 `union` fv_exp e2 -> GEv_any ((x ~ s) ++ G0) ->
      atyping D0 ((x ~ s) ++ G0) (open_exp_wrt_exp e2 (e_fvar_f x)) T2 ->
      ctypingQ D0 ((x ~ s) ++ G0) (open_exp_wrt_exp e2 (e_fvar_f x)) T2) ->
   ctypingQ D0 G0 (e_letrec fs e2) T2.
@@ -219,5 +219,5 @@ Proof.
                   (ctx_alA_cons x _ _ _ _ (gen_al_swap (gt B) (gr B) Tm' G0 T1' k rk (proj1 (Hrt B)) (proj1 (Hrr B)) (Ft B) (Fr B))
                      (ctx_alA_refl G0))) as H4.
     refine (IHb x (gen (pin_ctx Tm' G0) (rxp (gt B) (gr B) T1') (fun a => k (gt B a)) (fun r => rk (gr B r))) Hx _ H4).
-    exact (GEv_cons x (gen (pin_ctx Tm' G0) (rxp (gt B) (gr B) T1') (fun a => k (gt B a)) (fun r => rk (gr B r))) G0 (HEv B) HG).
+    exact (GEv_cons_any x (gen (pin_ctx Tm' G0) (rxp (gt B) (gr B) T1') (fun a => k (gt B a)) (fun r => rk (gr B r))) G0 (HEv B) HG).
 Qed.

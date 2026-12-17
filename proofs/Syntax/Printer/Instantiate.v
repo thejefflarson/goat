@@ -75,11 +75,11 @@ with inst_arms (var_of : string -> termvar) (G : Grp) (k D : nat) (ars : arms) {
       arms_cons tg (inst_rec var_of G (S k) D e) (inst_arms var_of G k D ars')
   end.
 
-Definition inst (var_of : string -> termvar) (G : Grp) (D : nat) (e : exp) : exp :=
+Definition inst_instantiate (var_of : string -> termvar) (G : Grp) (D : nat) (e : exp) : exp :=
   inst_rec var_of G 0 D e.
 
 Lemma inst_bvar : forall var_of G D i,
-  inst var_of G D (e_fvar_b i) = e_fvar_f (var_of (nm (D - 1 - i))).
+  inst_instantiate var_of G D (e_fvar_b i) = e_fvar_f (var_of (nm (D - 1 - i))).
 Proof. intros var_of G D i. reflexivity. Qed.
 
 (* A group's member names, from member [i], and the members' values. *)

@@ -25,7 +25,7 @@ Require Import Goat.Syntax.Groups.Restrict.
 
 (* ---- a field read off a row, and the row with the field put in ---- *)
 
-Lemma teqD_rec_inv : forall D R l T R0, chain R ->
+Lemma teqD_rec_inv : forall D R l T R0, chain_restrict R ->
   teqD D (typ_Record R) (typ_Record (row_Ext l T R0)) ->
   exists T0, row_get l R = Some T0 /\ teqD D T0 T.
 Proof.
@@ -46,7 +46,7 @@ Proof.
     specialize (Hn eq_refl). rewrite Hn in E1. discriminate.
 Qed.
 
-Lemma teqD_rec_get : forall D R l T0 T, chain R -> row_get l R = Some T0 -> teqD D T0 T ->
+Lemma teqD_rec_get : forall D R l T0 T, chain_restrict R -> row_get l R = Some T0 -> teqD D T0 T ->
   exists R', teqD D (typ_Record R) (typ_Record (row_Ext l T R')).
 Proof.
   intros D R l T0 T HR Hg Hte.
@@ -56,18 +56,18 @@ Proof.
     by (rewrite row_get_nfR by exact HR; rewrite Hg; reflexivity).
   eapply req_trans.
   - apply (req_front l _ _ (nfR_chain D _ HR) Hg2).
-  - rewrite row_del_nfR by exact HR. apply req_head; [ exact Hte | apply req_refl ].
+  - rewrite row_del_nfR by exact HR. apply req_head; [ exact Hte | apply req_refl_ott_lemmas ].
 Qed.
 
 (* The converse of `teqD_rows_apart`. *)
 Lemma teqD_rows_ins : forall D RA l Tx RB l' T R,
-  chain RA -> chain RB -> l' <> l ->
+  chain_restrict RA -> chain_restrict RB -> l' <> l ->
   teqD D (typ_Record (row_app RA RB)) (typ_Record (row_Ext l' T R)) ->
   exists R', teqD D (typ_Record (row_app RA (row_Ext l Tx RB))) (typ_Record (row_Ext l' T R')).
 Proof.
   intros D RA l Tx RB l' T R HA HB Hne Ht.
-  destruct (teqD_rec_inv _ _ _ _ _ (chain_app _ _ HA HB) Ht) as (T0 & Hg & Hte).
-  apply (teqD_rec_get D _ l' T0 T (chain_app RA (row_Ext l Tx RB) HA HB));
+  destruct (teqD_rec_inv _ _ _ _ _ (chain_app_restrict _ _ HA HB) Ht) as (T0 & Hg & Hte).
+  apply (teqD_rec_get D _ l' T0 T (chain_app_restrict RA (row_Ext l Tx RB) HA HB));
     [ rewrite row_get_app_apart by exact Hne; exact Hg | exact Hte ].
 Qed.
 
@@ -258,7 +258,7 @@ Qed.
 (* The members, typed with the name at the smaller row, are typed with it at
    the row that gains `l`, when none of them projects `l`. *)
 Theorem group_widen : forall D S G p fs RA l Tx RB R,
-  supp_ok D S -> chain RA -> chain RB ->
+  supp_ok D S -> chain_restrict RA -> chain_restrict RB ->
   field_typing D ((p ~ sch_mono (typ_Record (row_app RA RB))) ++ G) fs R ->
   pu_fields p l fs ->
   field_typing D ((p ~ sch_mono (typ_Record (row_app RA (row_Ext l Tx RB)))) ++ G) fs R.

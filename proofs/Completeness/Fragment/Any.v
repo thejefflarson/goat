@@ -10,7 +10,7 @@
    keeps a type's atoms ([teq_ats]), so it needs no renaming.
 
    The context binds schemes.  A swap fixes the context's free atoms ([gats])
-   and renames the quantifiers of its schemes with the derivation ([rctx]); the
+   and renames the quantifiers of its schemes with the derivation ([rctx_any_schemes]); the
    renamed context is an alpha-variant of the original ([ctx_alA_swap]), so
    [atyping_al] brings the derivation back to the original context.
 
@@ -59,9 +59,9 @@ Import ListNotations.
 
 Definition gats (G : ctx) : atoms := ftv_ctx G `union` frv_ctx G.
 
-Definition GEv (G : ctx) : Prop := EvS (gats G).
+Definition GEv_any (G : ctx) : Prop := EvS (gats G).
 
-Lemma GEv_cons : forall x s G, EvT (s_body s) -> GEv G -> GEv ((x ~ s) ++ G).
+Lemma GEv_cons_any : forall x s G, EvT (s_body s) -> GEv_any G -> GEv_any ((x ~ s) ++ G).
 Proof.
   intros x s G [H1 H2] HG a Ha. unfold gats in Ha. simpl in Ha.
   apply AtomSetFacts.union_iff in Ha. destruct Ha as [Ha|Ha].
@@ -73,7 +73,7 @@ Proof.
     + apply HG. unfold gats. fsetdec.
 Qed.
 
-Lemma GEv_nil : GEv nil.
+Lemma GEv_nil : GEv_any nil.
 Proof. intros a Ha. exfalso. unfold gats in Ha. simpl in Ha. revert Ha. fsetdec. Qed.
 
 Lemma EvT_ats : forall T, EvT T -> EvS (ats T).
@@ -196,7 +196,7 @@ Qed.
 
 (* A swap that fixes the context's atoms, the kinding support [N] and the
    node's own type [Tc], and makes [Tn] even. *)
-Lemma swap_node : forall G N Tc Tn, GEv G -> EvS N -> EvT Tc ->
+Lemma swap_node : forall G N Tc Tn, GEv_any G -> EvS N -> EvT Tc ->
   exists gt gr, inv gt /\ inv gr /\ FixP gt gr (gats G `union` N) /\ rxp gt gr Tc = Tc /\ EvT (rxp gt gr Tn).
 Proof.
   intros G N Tc Tn HG HN HTc.
@@ -222,7 +222,7 @@ Proof.
     rewrite (H2 _ Hga), (H2 _ Ha). reflexivity.
 Qed.
 
-Lemma ctx_alA_swap : forall gt gr G, inv gt -> inv gr -> FixP gt gr (gats G) -> ctx_alA (rctx gt gr G) G.
+Lemma ctx_alA_swap : forall gt gr G, inv gt -> inv gr -> FixP gt gr (gats G) -> ctx_alA (rctx_any_schemes gt gr G) G.
 Proof.
   intros gt gr G Ht Hr [Hft Hfr]. apply ctx_alA_rctx; [ exact Ht | exact Hr | | ];
     intros a Ha; [ apply Hft | apply Hfr ]; unfold gats; fsetdec.

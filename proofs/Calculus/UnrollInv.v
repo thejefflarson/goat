@@ -69,15 +69,15 @@ Definition QU (T : typ) : Prop := T = typ_Unit.
 Definition OU : typ -> Prop := Unf QU.
 
 (* A present entry: an [Ext], or a [Maybe] whose presence is [Unit]. *)
-Fixpoint rpres (l : label) (R : row) {struct R} : Prop :=
+Fixpoint rpres_unroll_inv (l : label) (R : row) {struct R} : Prop :=
   match R with
   | row_Empty => False
   | row_Var _ => False
-  | row_Ext l' _ R' => l = l' \/ rpres l R'
-  | row_Maybe l' P _ R' => (l = l' /\ OU P) \/ rpres l R'
+  | row_Ext l' _ R' => l = l' \/ rpres_unroll_inv l R'
+  | row_Maybe l' P _ R' => (l = l' /\ OU P) \/ rpres_unroll_inv l R'
   end.
 
-Definition QR (l : label) (T : typ) : Prop := exists R, T = typ_Record R /\ rpres l R.
+Definition QR (l : label) (T : typ) : Prop := exists R, T = typ_Record R /\ rpres_unroll_inv l R.
 Definition OL (l : label) : typ -> Prop := Unf (QR l).
 
 Definition QA (l : label) (T : typ) : Prop := exists A B, T = typ_Arrow A B /\ OL l A.
@@ -128,7 +128,7 @@ Proof. intros R H. apply (Unf_not_mu QU) in H; [ discriminate H | intros B'; dis
 Lemma OU_grp : forall w A, ~ OU (typ_Grp w A).
 Proof. intros w A H. apply (Unf_not_mu QU) in H; [ discriminate H | intros B'; discriminate ]. Qed.
 
-Lemma OL_record : forall l R, OL l (typ_Record R) <-> rpres l R.
+Lemma OL_record : forall l R, OL l (typ_Record R) <-> rpres_unroll_inv l R.
 Proof.
   intros l R. unfold OL. rewrite Unf_not_mu; [ | intros B; discriminate ].
   split; [ intros (R' & E & H); inversion E; subst; exact H | intros H; exists R; split; [ reflexivity | exact H ] ].
@@ -182,29 +182,29 @@ Qed.
 
 Lemma req_pres_mut :
   (forall T T' : typ, teq T T' -> True) /\
-  (forall R R', req R R' -> forall l, rpres l R <-> rpres l R').
+  (forall R R', req R R' -> forall l, rpres_unroll_inv l R <-> rpres_unroll_inv l R').
 Proof.
   apply teq_req_mutind; intros; try exact I.
   all: repeat match goal with
          | H : teq ?a ?b |- _ => pose proof (OU_teq a b H); clear H
          end.
   all: match goal with
-       | |- rpres ?l _ <-> _ =>
+       | |- rpres_unroll_inv ?l _ <-> _ =>
            repeat match goal with
-                  | H : forall l', rpres l' _ <-> rpres l' _ |- _ => specialize (H l)
+                  | H : forall l', rpres_unroll_inv l' _ <-> rpres_unroll_inv l' _ |- _ => specialize (H l)
                   end;
            simpl; pose proof OU_unit; pose proof OU_bool; tauto
        end.
 Qed.
 
-Lemma req_pres : forall l R R', req R R' -> (rpres l R <-> rpres l R').
+Lemma req_pres_unroll_inv : forall l R R', req R R' -> (rpres_unroll_inv l R <-> rpres_unroll_inv l R').
 Proof. intros l R R' H. exact (proj2 req_pres_mut R R' H l). Qed.
 
 Lemma OL_teq : forall T T', teq T T' -> forall l, (OL l T <-> OL l T').
 Proof.
   intros T T' H l. apply Unf_teq_iff; [ | exact H ].
   intros A B Hab (R & -> & HR). destruct (teq_Record_inv _ _ Hab) as (R' & -> & Hq).
-  exists R'. split; [ reflexivity | apply (req_pres l _ _ Hq); exact HR ].
+  exists R'. split; [ reflexivity | apply (req_pres_unroll_inv l _ _ Hq); exact HR ].
 Qed.
 
 Lemma OD_teq : forall T T', teq T T' -> forall l, (OD l T <-> OD l T').
@@ -226,7 +226,7 @@ Qed.
 
 Theorem unroll_obs :
   (forall n T T', unroll_eq n T T' -> obs T T') /\
-  (forall n R R', unroll_row n R R' -> forall l, rpres l R <-> rpres l R').
+  (forall n R R', unroll_row n R R' -> forall l, rpres_unroll_inv l R <-> rpres_unroll_inv l R').
 Proof.
   apply unroll_mutind.
   - intros n T T' H. apply obs_teq. exact H.
@@ -245,7 +245,7 @@ Proof.
     + split; intros H; exfalso; eapply OU_grp; exact H.
     + split; intros H; exfalso; eapply OL_grp; exact H.
     + split; intros H; exfalso; eapply OD_grp; exact H.
-  - intros n R R' H l. apply req_pres. exact H.
+  - intros n R R' H l. apply req_pres_unroll_inv. exact H.
   - intros m n R1 R2 R3 _ H1 _ H2 l. rewrite (H1 l). apply H2.
   - intros n l T T' R R' _ _ _ IH l0. simpl. rewrite (IH l0). tauto.
   - intros n l P P' T T' R R' _ HP _ _ _ IH l0. simpl. rewrite (IH l0).
@@ -263,14 +263,14 @@ Proof.
     split; intros H; exfalso; first [ eapply OU_arrow; eassumption | eapply OU_record; eassumption | eapply OU_grp; eassumption ].
 Qed.
 
-Lemma rpres_nfR : forall D l R, rpres l (nfR D R) <-> rpres l R.
+Lemma rpres_nfR : forall D l R, rpres_unroll_inv l (nfR D R) <-> rpres_unroll_inv l R.
 Proof.
   intros D l R. induction R as [ | | l0 T R IHR | l0 P T R IHR ]; cbn [nfR]; try tauto.
-  - cbn [rpres]. rewrite IHR. tauto.
+  - cbn [rpres_unroll_inv]. rewrite IHR. tauto.
   - destruct (is_abs P && rlacksD D l0 (nfR D R)) eqn:E.
     + apply andb_prop in E as [Ha _]. destruct P; cbn in Ha; try discriminate.
-      cbn [rpres]. pose proof OU_bool. tauto.
-    + cbn [rpres]. rewrite IHR, (OU_nfT D P). tauto.
+      cbn [rpres_unroll_inv]. pose proof OU_bool. tauto.
+    + cbn [rpres_unroll_inv]. rewrite IHR, (OU_nfT D P). tauto.
 Qed.
 
 Lemma OL_nfT : forall D l T, OL l (nfT D T) <-> OL l T.

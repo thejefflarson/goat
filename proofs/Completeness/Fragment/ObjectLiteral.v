@@ -114,7 +114,7 @@ Qed.
 
 (* ---- the fields of a literal, read without their markers ---- *)
 
-Lemma no_meth_plain : forall fs, no_meth fs = true -> fs_plain fs = fs.
+Lemma no_meth_plain_object_literal : forall fs, no_meth fs = true -> fs_plain fs = fs.
 Proof.
   induction fs as [ | l e fs IH | l e fs IH ]; simpl; intros H; try reflexivity; try discriminate.
   rewrite (IH H). reflexivity.

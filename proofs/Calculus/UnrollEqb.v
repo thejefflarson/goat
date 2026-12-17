@@ -91,10 +91,10 @@ Proof.
 Qed.
 
 Lemma typ_eqb_teq : forall T T', typ_eqb T T' = true -> teq T T'.
-Proof. intros T T' H. rewrite <- (proj1 typ_eqb_eq_mut _ _ H). apply teq_refl. Qed.
+Proof. intros T T' H. rewrite <- (proj1 typ_eqb_eq_mut _ _ H). apply teq_refl_ott_lemmas. Qed.
 
 Lemma row_eqb_req : forall R R', row_eqb R R' = true -> req R R'.
-Proof. intros R R' H. rewrite <- (proj2 typ_eqb_eq_mut _ _ H). apply req_refl. Qed.
+Proof. intros R R' H. rewrite <- (proj2 typ_eqb_eq_mut _ _ H). apply req_refl_ott_lemmas. Qed.
 
 (* ---- the search ---- *)
 

@@ -580,14 +580,6 @@ Definition shared_numeral : exp :=
     (e_proj (e_rec (fs_cons 1 (e_proj (e_fvar_b 0) 0)
                    (fs_cons 2 (e_bin (e_proj (e_fvar_b 0) 0) bop_add (e_dec 0)) fs_nil))) 1).
 
-Lemma dec_inv : forall D G d T, typing D G (e_dec d) T -> teqD D typ_Float T.
-Proof.
-  intros D G d T H. remember (e_dec d) as e0 eqn:He.
-  induction H; try discriminate He.
-  - apply teqD_refl.
-  - eapply teqD_trans; [ apply IHtyping; exact He | assumption ].
-Qed.
-
 Lemma var_inv : forall D G x T, typing D G (e_fvar_f x) T ->
   exists s Tv, binds x s G /\ inst D Tv s /\ teqD D Tv T.
 Proof.

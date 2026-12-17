@@ -205,19 +205,19 @@ Inductive vtyping : denv -> ctx -> exp -> typ -> Prop :=
      varms D G w Ts T ars ->
      vtyping D G (e_match w e ars) T
 with vfield_typing : denv -> ctx -> fields -> row -> Prop :=
- | VF_nil : forall D G, uniq G -> vfield_typing D G fs_nil row_Empty
- | VF_cons : forall D G l e T fs R,
+ | VF_nil_vtyping : forall D G, uniq G -> vfield_typing D G fs_nil row_Empty
+ | VF_cons_vtyping : forall D G l e T fs R,
      vtyping D G e T -> vfield_typing D G fs R ->
      vfield_typing D G (fs_cons l e fs) (row_Ext l T R)
- | VF_meth : forall D G l e T fs R,
+ | VF_meth_vtyping : forall D G l e T fs R,
      vtyping D G e T -> vfield_typing D G fs R ->
      vfield_typing D G (fs_meth l e fs) (row_Ext l T R)
 (* The arms of a match, each payload binder opened at its own atom. *)
 with varms : denv -> ctx -> gdecl -> list typ -> typ -> arms -> Prop :=
- | VA_nil : forall D G w Ts T, varms D G w Ts T arms_nil
- | VA_else : forall D G w Ts T e,
+ | VA_nil_vtyping : forall D G w Ts T, varms D G w Ts T arms_nil
+ | VA_else_vtyping : forall D G w Ts T e,
      vtyping D G e T -> varms D G w Ts T (arms_else e)
- | VA_cons : forall D G w Ts T tg e ars x,
+ | VA_cons_vtyping : forall D G w Ts T tg e ars x,
      x `notin` dom G `union` fv_exp e ->
      vtyping D ((x ~ sch_mono (tag_payload w Ts tg)) ++ G) (open_exp_wrt_exp e (e_fvar_f x)) T ->
      varms D G w Ts T ars ->
@@ -333,13 +333,13 @@ Proof.
   - intros; apply FT_nil; auto.
   - intros; eapply FT_cons; eauto.
   - intros; eapply FT_meth; eauto.
-  - (* VA_nil *)
+  - (* VA_nil_vtyping *)
     intros D G w Ts T. exists {}. split; intros; discriminate.
-  - (* VA_else *)
+  - (* VA_else_vtyping *)
     intros D G w Ts T e _ IH. exists {}. split.
     + intros tg body H. discriminate H.
     + intros e0 H. inversion H; subst. exact IH.
-  - (* VA_cons *)
+  - (* VA_cons_vtyping *)
     intros D G w Ts T tg e ars x Hx _ IH _ (L & Hr & Hd).
     exists (L `union` dom G `union` fv_exp e `union` {{x}}). split.
     + intros tg0 body Hf y Hy. cbn [arms_find] in Hf.

@@ -291,10 +291,10 @@ Fixpoint lab_row (s : label -> label) (R : row) {struct R} : row :=
   | row_Maybe l P T R' => row_Maybe (s l) P T (lab_row s R')
   end.
 
-Fixpoint row_labels (R : row) : list label :=
+Fixpoint row_labels_relabel (R : row) : list label :=
   match R with
-  | row_Ext l _ R' => l :: row_labels R'
-  | row_Maybe l _ _ R' => l :: row_labels R'
+  | row_Ext l _ R' => l :: row_labels_relabel R'
+  | row_Maybe l _ _ R' => l :: row_labels_relabel R'
   | _ => []
   end.
 
@@ -320,7 +320,7 @@ Proof. induction R; simpl; try rewrite IHR; reflexivity. Qed.
 Lemma frv_row_lab : forall s R, frv_row (lab_row s R) = frv_row R.
 Proof. induction R; simpl; try rewrite IHR; reflexivity. Qed.
 
-Lemma field_typing_labels : forall fs D G R, field_typing D G fs R -> row_labels R = fs_labels fs.
+Lemma field_typing_labels : forall fs D G R, field_typing D G fs R -> row_labels_relabel R = fs_labels fs.
 Proof.
   induction fs as [|l e fs IH|l e fs IH]; intros D G R H; inversion H; subst; simpl; [ reflexivity | | ];
     f_equal; eapply IH; eassumption.
@@ -349,7 +349,7 @@ Qed.
 
 (* ---- an instance of the group's scheme, relabelled ---- *)
 
-Lemma row_get_in : forall R l T0, chain R -> row_get l R = Some T0 -> In l (row_labels R).
+Lemma row_get_in : forall R l T0, chain_restrict R -> row_get l R = Some T0 -> In l (row_labels_relabel R).
 Proof.
   induction R as [| rv |a Ta R IH| ma mP mT mR mIH]; intros l T0 H Hg; simpl in H, Hg; try contradiction;
     try discriminate.
@@ -358,7 +358,7 @@ Proof.
   - right. eapply IH; eassumption.
 Qed.
 
-Lemma row_get_lab : forall s R l T0, chain R -> inj_on s (row_labels R) -> row_get l R = Some T0 ->
+Lemma row_get_lab : forall s R l T0, chain_restrict R -> inj_on s (row_labels_relabel R) -> row_get l R = Some T0 ->
   row_get (s l) (lab_row s R) = Some T0.
 Proof.
   intros s. induction R as [| rv |a Ta R IH| ma mP mT mR mIH]; intros l T0 H Hi Hg; simpl in H, Hg; try contradiction;
@@ -370,7 +370,7 @@ Proof.
     rewrite (proj2 (Nat.eqb_neq _ _) Hne). apply IH; [ exact H | eapply inj_on_cons; exact Hi | exact Hg ].
 Qed.
 
-Lemma lab_teq : forall D s Rc l' T R0, chain Rc -> inj_on s (row_labels Rc) ->
+Lemma lab_teq : forall D s Rc l' T R0, chain_restrict Rc -> inj_on s (row_labels_relabel Rc) ->
   teqD D (typ_Record Rc) (typ_Record (row_Ext l' T R0)) ->
   exists R', teqD D (typ_Record (lab_row s Rc)) (typ_Record (row_Ext (s l') T R')).
 Proof.
@@ -381,7 +381,7 @@ Proof.
   clear -Hc. induction Rc as [| rv |a Ta R IH| ma mP mT mR mIH]; simpl in Hc |- *; auto.
 Qed.
 
-Lemma ap_row_lab : forall st sr s R, chain R ->
+Lemma ap_row_lab : forall st sr s R, chain_restrict R ->
   ap_row st sr (lab_row s R) = lab_row s (ap_row st sr R).
 Proof.
   intros st sr s. induction R as [| rv |a Ta R IH| ma mP mT mR mIH]; intros H; simpl in H; try contradiction.
@@ -389,14 +389,14 @@ Proof.
   - simpl. f_equal. apply IH. exact H.
 Qed.
 
-Lemma row_labels_ap : forall st sr R, chain R -> row_labels (ap_row st sr R) = row_labels R.
+Lemma row_labels_ap : forall st sr R, chain_restrict R -> row_labels_relabel (ap_row st sr R) = row_labels_relabel R.
 Proof.
   intros st sr. induction R as [| rv |a Ta R IH| ma mP mT mR mIH]; intros H; simpl in H; try contradiction.
   - reflexivity.
   - simpl. f_equal. apply IH. exact H.
 Qed.
 
-Lemma hproj_mono : forall s R, chain R -> inj_on s (row_labels R) ->
+Lemma hproj_mono : forall s R, chain_restrict R -> inj_on s (row_labels_relabel R) ->
   forall D T1 l' T R0, inst D T1 (sch_mono (typ_Record R)) ->
   teqD D T1 (typ_Record (row_Ext l' T R0)) ->
   exists T1' R', inst D T1' (sch_mono (typ_Record (lab_row s R))) /\
@@ -408,7 +408,7 @@ Proof.
   exists (typ_Record (lab_row s R)), R'. split; [ apply inst_mono_self | exact Hr ].
 Qed.
 
-Lemma hproj_gen : forall s G R k rk, chain R -> inj_on s (row_labels R) ->
+Lemma hproj_gen : forall s G R k rk, chain_restrict R -> inj_on s (row_labels_relabel R) ->
   forall D T1 l' T R0, inst D T1 (gen G (typ_Record R) k rk) ->
   teqD D T1 (typ_Record (row_Ext l' T R0)) ->
   exists T1' R', inst D T1' (gen G (typ_Record (lab_row s R)) k rk) /\
@@ -625,7 +625,7 @@ Proof.
   destruct (atom_fresh (L `union` Ls)) as [p0 Hp0].
   pose proof (Hf p0 ltac:(fsetdec)) as Hf0.
   pose proof (field_typing_chain _ _ _ _ Hf0) as HC.
-  assert (HI : inj_on s (row_labels R)).
+  assert (HI : inj_on s (row_labels_relabel R)).
   { rewrite (field_typing_labels _ _ _ _ Hf0). unfold open_fields_wrt_exp. rewrite labels_open_fields. exact Hinj. }
   eapply T_ConvD; [ | exact Hte ].
   apply T_Letrec with (L := L `union` Ls `union` fv_fields fs `union` fv_exp e2)

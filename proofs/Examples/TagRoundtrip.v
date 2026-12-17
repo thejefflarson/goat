@@ -18,12 +18,12 @@ Open Scope list_scope.
 
 (* tag Shape = Circle(Number) | Rect(Number, Number) | Dot
    The tags are named by position: k_Shape, ki_Shape, kii_Shape. *)
-Definition shape : gdecl := ([83; 104; 97; 112; 101], [[2]; [2; 2]; []]).
+Definition shape_tag_roundtrip : gdecl := ([83; 104; 97; 112; 101], [[2]; [2; 2]; []]).
 
 (* match Circle(1) do Circle(r) then r  Rect(w, h) then w + h  else 0 done *)
 Definition area : exp :=
-  e_match shape
-    (e_con shape 0 (e_rec (fs_cons 0 (e_num 1) fs_nil)))
+  e_match shape_tag_roundtrip
+    (e_con shape_tag_roundtrip 0 (e_rec (fs_cons 0 (e_num 1) fs_nil)))
     (arms_cons 0 (e_let (e_proj (e_fvar_b 0) 0) (e_fvar_b 0))
        (arms_cons 1 (e_let (e_proj (e_fvar_b 0) 0)
                        (e_let (e_proj (e_fvar_b 1) 1)
@@ -31,7 +31,7 @@ Definition area : exp :=
           (arms_else (e_num 0)))).
 
 Example area_printed :
-  print [shape] area =
+  print [shape_tag_roundtrip] area =
     [TSym "tag"; TName "Shape"; TSym "="; TName "k_Shape"; TSym "("; TName "Number"; TSym ")";
      TSym "|"; TName "ki_Shape"; TSym "("; TName "Number"; TSym ","; TName "Number"; TSym ")";
      TSym "|"; TName "kii_Shape";
@@ -42,17 +42,17 @@ Example area_printed :
      TSym "else"; TNum 0; TSym "done"].
 Proof. reflexivity. Qed.
 
-Example shape_wf : WfTable [shape].
+Example shape_wf : WfTable [shape_tag_roundtrip].
 Proof.
   split.
   - constructor; [ | constructor ].
-    unfold WfGroup, shape. cbn [fst snd]. repeat split.
+    unfold WfGroup, shape_tag_roundtrip. cbn [fst snd]. repeat split.
     + repeat (apply Forall_cons; [ lia | ]). apply Forall_nil.
     + intros H; discriminate H.
   - cbn. constructor; [ intros H; destruct H | constructor ].
 Qed.
 
-Example area_tags : tags_in [shape] area.
+Example area_tags : tags_in [shape_tag_roundtrip] area.
 Proof. simpl. repeat split; left; reflexivity. Qed.
 
 Example area_scoped : scoped [] 0 area.
@@ -64,7 +64,7 @@ Qed.
 Example area_interned : Interned area.
 Proof. intros n Hn. simpl in Hn. destruct Hn. Qed.
 
-Example area_starts_apart : StartsApart [shape] area.
+Example area_starts_apart : StartsApart [shape_tag_roundtrip] area.
 Proof.
   right. assert (E : exists r, flats (block [] 0 area) = TSym "match" :: r)
     by (eexists; reflexivity).
@@ -73,11 +73,11 @@ Qed.
 
 Example area_roundtrip : forall var_of,
   names_distinct var_of ->
-  exists t, peg (E_rule R_goat) (print [shape] area) (Ok [t] []) /\
-            Den_goat_with var_of [] [] t area /\ declared_groups t = [shape].
+  exists t, peg (E_rule R_goat) (print [shape_tag_roundtrip] area) (Ok [t] []) /\
+            Den_goat_with var_of [] [] t area /\ declared_groups t = [shape_tag_roundtrip].
 Proof.
   intros var_of Hdistinct.
-  exact (print_parse_roundtrip var_of [shape] area Hdistinct shape_wf area_tags
+  exact (print_parse_roundtrip var_of [shape_tag_roundtrip] area Hdistinct shape_wf area_tags
            area_starts_apart area_scoped area_interned).
 Qed.
 
@@ -94,7 +94,7 @@ Proof. reflexivity. Qed.
 
 (* Two groups cannot share a name, and parameters count from 6 in order. *)
 Example repeated_group_name_is_not_a_table :
-  ~ WfTable [shape; shape].
+  ~ WfTable [shape_tag_roundtrip; shape_tag_roundtrip].
 Proof.
   intros [_ H]. inversion H as [| ? ? Hn _]; subst. apply Hn. left. reflexivity.
 Qed.

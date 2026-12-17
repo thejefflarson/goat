@@ -184,7 +184,7 @@ Qed.
    them: {p: 1, x: 2} against {p: 2, x: 1} decides on x (label 0) before p
    (label 2), so the first is the greater. *)
 Definition px (p x : num) : exp :=
-  e_rec (fs_cons lp (e_num p) (fs_cons lx (e_num x) fs_nil)).
+  e_rec (fs_cons lp_record_arithmetic (e_num p) (fs_cons lx (e_num x) fs_nil)).
 
 Arguments px (p x)%_znum_scope.
 
@@ -198,7 +198,7 @@ Qed.
 Lemma label_order_only_gt : forall c, cmp_rel (px 1 2) (px 2 1) c -> c = Gt.
 Proof.
   intros c H. unfold px in H. apply cmp_rel_rec_inv in H. unfold rec_labels in H. simpl in H.
-  unfold lx, lp in *. inversion H; subst; simpl in *;
+  unfold lx, lp_record_arithmetic in *. inversion H; subst; simpl in *;
     repeat match goal with E : Some _ = Some _ |- _ => inversion E; subst; clear E end;
     match goal with Hc : cmp_rel (e_num _) (e_num _) _ |- _ =>
       inversion Hc; subst; try (match goal with Hf : fl_pair _ _ |- _ => inversion Hf end);
@@ -230,7 +230,7 @@ Qed.
 
 Definition outer_l2 : exp :=
   e_rec (fs_cons lx (e_num 4)
-          (fs_cons lp (e_rec (fs_cons ly (e_num 3) (fs_cons lx (e_num 2) fs_nil))) fs_nil)).
+          (fs_cons lp_record_arithmetic (e_rec (fs_cons ly (e_num 3) (fs_cons lx (e_num 2) fs_nil))) fs_nil)).
 
 Example nested_equal_in_other_order : bin_step bop_eq outer_l outer_l2 e_true.
 Proof.
@@ -247,7 +247,7 @@ Qed.
 (* Records of strings, booleans and unit are Eq; a record holding a function is not. *)
 Example record_of_eq_fields_is_eq :
   sat d_any k_Eq
-    (typ_Record (row_Ext lx typ_String (row_Ext ly typ_Bool (row_Ext lp typ_Unit row_Empty)))).
+    (typ_Record (row_Ext lx typ_String (row_Ext ly typ_Bool (row_Ext lp_record_arithmetic typ_Unit row_Empty)))).
 Proof. simpl. repeat split; first [ exact I | (right; reflexivity) ]. Qed.
 
 Example record_with_function_is_not_eq :

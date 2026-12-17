@@ -51,7 +51,7 @@ Lemma PL_er : forall X, PL X -> PL (erT X).
 Proof. intros X [H1 H2]. exact (conj (EvT_er _ H1) (proj1 er_lc _ 0 H2)). Qed.
 
 Lemma PL_var : forall c, ev c -> PL (typ_Var c).
-Proof. intros c Hc. exact (conj (EvT_var c Hc) I). Qed.
+Proof. intros c Hc. exact (conj (EvT_var_gen_mono c Hc) I). Qed.
 
 Lemma PL_ap : forall (st : tsub) (sr : rsub) X, lc_sub st sr -> PL X ->
   (forall c, c `in` ftv_typ X -> PL (st c)) -> (forall p, p `in` frv_typ X -> EvR (sr p)) ->
@@ -68,10 +68,10 @@ Proof. intros X H. exact (lcb_lct X 0 (proj1 pf_lcb X H 0)). Qed.
 Lemma prf_lcr : forall R, prf R -> lcr 0 R.
 Proof. intros R H. exact (lcrb_lcr R 0 (proj2 pf_lcb R H 0)). Qed.
 
-Lemma nv_gen_ren : forall D G Ta, nv Ta -> nv (s_body (gen_ren D G Ta)).
+Lemma nv_gen_ren : forall D G Ta, nv_no_presence_unifier Ta -> nv_no_presence_unifier (s_body (gen_ren D G Ta)).
 Proof.
   intros D G Ta Hnv. rewrite gen_body.
-  change (nv (apT (Sub (rename_t (gen_vars_t G Ta)) (rename_r (gen_vars_r G Ta))) Ta)).
+  change (nv_no_presence_unifier (apT (Sub (rename_t (gen_vars_t G Ta)) (rename_r (gen_vars_r G Ta))) Ta)).
   apply nv_apT; [ | exact Hnv ]. split.
   - intros a. cbn [sT]. unfold rename_t. destruct (in_dec Atom.eq_dec a _); exact I.
   - intros r. cbn [sR]. unfold rename_r. destruct (in_dec Atom.eq_dec r _); exact I.
@@ -88,7 +88,7 @@ Qed.
 
 Lemma gen_mono_letQ : forall (Dd D1 : denv) (S2 : sub) (Ga Gd : ctx) (Tm Ta T1 : typ) e
   (k : sort_fn) (rk : rkind_fn),
-  frozenE S2 Ga Gd -> pf Ta -> ps S2 Ta -> nv Ta -> pf T1 -> teq T1 (apT S2 Ta) -> DrowW D1 ->
+  frozenE S2 Ga Gd -> pf Ta -> ps S2 Ta -> nv_no_presence_unifier Ta -> pf T1 -> teq T1 (apT S2 Ta) -> DrowW D1 ->
   (forall b, b `in` s_tq (gen_ren D1 (pin_ctx (let_pin D1 e Ta) Ga) Ta) -> sT S2 b = typ_Var b) ->
   (forall r, r `in` s_rq (gen_ren D1 (pin_ctx (let_pin D1 e Ta) Ga) Ta) -> sR S2 r = row_Var r) ->
   (forall a, a `in` ftv_ctx (pin_ctx (let_pin D1 e Ta) Ga) -> EvT (sT S2 a)) ->

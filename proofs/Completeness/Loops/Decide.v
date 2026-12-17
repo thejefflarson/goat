@@ -176,7 +176,7 @@ Definition entries (f : nat) (L : list nat) (a b : positive) (s : st)
 Definition shapes_of (s : st) (i : positive) : list shape :=
   match PM.find i (shp s) with Some x => x | None => nil end.
 
-Fixpoint run (f : nat) (L : list nat) (q : list (positive * positive)) (s : st) {struct f} : st :=
+Fixpoint run_decide (f : nat) (L : list nat) (q : list (positive * positive)) (s : st) {struct f} : st :=
   match f with
   | O => s
   | S f' =>
@@ -185,13 +185,13 @@ Fixpoint run (f : nat) (L : list nat) (q : list (positive * positive)) (s : st) 
       | (a, b) :: q' =>
           let ra := find f s a in
           let rb := find f s b in
-          if Pos.eqb ra rb then run f' L q' s else
+          if Pos.eqb ra rb then run_decide f' L q' s else
           let s1 := mkS (tr s) (ds s) (PM.add ra rb (par s)) (shp s) (nxt s) in
           if is_row s a then
-            let (s2, ps) := entries f L a b s1 in run f' L (ps ++ q') s2
+            let (s2, ps) := entries f L a b s1 in run_decide f' L (ps ++ q') s2
           else
             let (m, ps) := merge (shapes_of s ra) (shapes_of s rb) in
-            run f' L (ps ++ q') (mkS (tr s1) (ds s1) (par s1) (PM.add rb m (shp s1)) (nxt s1))
+            run_decide f' L (ps ++ q') (mkS (tr s1) (ds s1) (par s1) (PM.add rb m (shp s1)) (nxt s1))
       end
   end.
 
@@ -223,23 +223,23 @@ Fixpoint close (f g : nat) (L : list nat) (s : st) : st :=
   | S g' =>
       match congruent_pairs f s with
       | nil => s
-      | ps => close f g' L (run f L ps s)
+      | ps => close f g' L (run_decide f L ps s)
       end
   end.
 
-Fixpoint row_labels (R : grow) : list nat :=
+Fixpoint row_labels_decide (R : grow) : list nat :=
   match R with
   | gw_Empty | gw_Var _ => nil
-  | gw_Ext l T R => l :: ty_labels T ++ row_labels R
-  | gw_Maybe l P T R => l :: ty_labels P ++ ty_labels T ++ row_labels R
-  | grest R l => l :: row_labels R
+  | gw_Ext l T R => l :: ty_labels T ++ row_labels_decide R
+  | gw_Maybe l P T R => l :: ty_labels P ++ ty_labels T ++ row_labels_decide R
+  | grest R l => l :: row_labels_decide R
   end
 with ty_labels (A : gty) : list nat :=
   match A with
   | gt_Arrow A B => ty_labels A ++ ty_labels B
-  | gt_Record R => row_labels R
+  | gt_Record R => row_labels_decide R
   | gt_Grp _ A => ty_labels A
-  | gfld R l | gpres R l => l :: row_labels R
+  | gfld R l | gpres R l => l :: row_labels_decide R
   | _ => nil
   end.
 
@@ -258,7 +258,7 @@ Definition all_entries (f : nat) (L : list nat) (s : st) : st :=
 Definition closure (f : nat) (L : list nat) (es : list geq) : st :=
   let (s1, ps) := intern_pairs es st0 in
   let s2 := all_entries f L s1 in
-  close f f L (run f L ps s2).
+  close f f L (run_decide f L ps s2).
 
 Definition succ (f : nat) (L : list nat) (s : st) (absent : positive) (i : positive) : list positive :=
   concat (map (fun sh =>
@@ -383,7 +383,7 @@ Fixpoint close_out (f g : nat) (L : list nat) (s : st) : bool :=
   match congruent_pairs f s, g with
   | nil, _ => false
   | _ :: _, O => true
-  | ps, S g' => run_out f L ps s || close_out f g' L (run f L ps s)
+  | ps, S g' => run_out f L ps s || close_out f g' L (run_decide f L ps s)
   end.
 
 Definition all_entries_out (f : nat) (L : list nat) (s : st) : bool :=
@@ -396,7 +396,7 @@ Definition all_entries_out (f : nat) (L : list nat) (s : st) : bool :=
 Definition closure_out (f : nat) (L : list nat) (es : list geq) : bool :=
   let (s1, ps) := intern_pairs es st0 in
   let s2 := all_entries f L s1 in
-  all_entries_out f L s1 || run_out f L ps s2 || close_out f f L (run f L ps s2).
+  all_entries_out f L s1 || run_out f L ps s2 || close_out f f L (run_decide f L ps s2).
 
 Definition is_out (r : reached) : bool := match r with OutOfFuel => true | _ => false end.
 

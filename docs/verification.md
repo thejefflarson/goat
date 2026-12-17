@@ -32,7 +32,7 @@ gates. The directories name subjects:
 | `Certificate/` | `vtyping`, the checkable reading of `typing`, and what the certificate checker relies on. |
 | `Examples/`, `Extract/` | Worked programs; the files extracted to OCaml for the differential tests. |
 
-What is proved, by theorem (the list is `proofs/Assumptions.v`):
+What is proved, by theorem (the list is `proofs/assumptions.expected`):
 
 - **Soundness of `typing`.** `progress`, `preservation` and `soundness` (and the `_host` forms):
   a well-typed program does not get stuck.
@@ -55,15 +55,23 @@ What is proved, by theorem (the list is `proofs/Assumptions.v`):
 
 ### Assumptions
 
-Three mechanisms keep the list of assumptions short and visible.
+Four mechanisms keep the list of assumptions short and visible.
 
-1. **`make check-axioms`** fails on any `Axiom`, `Parameter`, `Admitted` or `admit` in
-   `proofs/**/*.v`, except the lexer's two Unicode parameters (`xid_start_hi`, `xid_cont_hi`).
-2. **`make check-assumptions`** reads `proofs/assumptions.expected` and the `Print Assumptions`
-   lines of `proofs/Assumptions.v`, and fails unless every listed theorem is "Closed under the
-   global context". The one exception is `parse_text_denotes_xid`, which rests on exactly the two
-   Unicode parameters.
-3. **Named hypotheses** are premises of a theorem, not axioms. Statement A has three, stated in
+1. **`make check-axioms`** (`proofs/check-axioms.py`) reads the `.glob` files the build writes
+   and fails on any axiom or parameter except the lexer's two Unicode parameters (`xid_start_hi`,
+   `xid_cont_hi`). It also fails on any admit, `Abort`, switch that turns off guard, positivity
+   or universe checking, `Declare ML Module` or `Load` in `proofs/**/*.v`, and on tracked build
+   output, plugins, or a `.vo` with no source in `_CoqProject`.
+2. **`make check-assumptions`** (`proofs/check-assumptions.py`) generates a `Print Assumptions`
+   script from the fully qualified names in `proofs/assumptions.expected`, compiles it, and fails
+   unless every listed theorem is "Closed under the global context". The one exception is
+   `parse_text_denotes_xid`, which rests on exactly the two Unicode parameters. It then re-checks
+   every pinned module with `rocqchk`, so a forged `.vo` fails.
+3. **`make check-names`** (`proofs/check-names.py`) fails when two files define the same global
+   name, so a pinned name cannot point at a decoy; `proofs/names.allow` lists the intentional
+   duplicates. `make check-gates` (`proofs/gates-test.sh`) feeds all three gates injected cheats
+   and fails unless each is rejected.
+4. **Named hypotheses** are premises of a theorem, not axioms. Statement A has three, stated in
    [`proofs/README.md`](../proofs/README.md#statement-a-and-its-hypotheses):
    - `CutLoops`: a derivation makes absent every optional field on a loop the program builds
      (the rule "both absent");

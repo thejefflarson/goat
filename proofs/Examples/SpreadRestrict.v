@@ -29,15 +29,15 @@ Require Import Goat.Soundness.Sound.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
-Definition lx : label := 0.
-Definition ly : label := 1.
+Definition lx_spread_restrict : label := 0.
+Definition ly_spread_restrict : label := 1.
 
 (* {x: 1, y: 2} and {y: 2} *)
-Definition xy : exp := e_rec (fs_cons lx (e_num 1) (fs_cons ly (e_num 2) fs_nil)).
-Definition only_y : exp := e_rec (fs_cons ly (e_num 2) fs_nil).
+Definition xy : exp := e_rec (fs_cons lx_spread_restrict (e_num 1) (fs_cons ly_spread_restrict (e_num 2) fs_nil)).
+Definition only_y : exp := e_rec (fs_cons ly_spread_restrict (e_num 2) fs_nil).
 
-Definition row_y : row := row_Ext ly typ_Int row_Empty.
-Definition row_xy : row := row_Ext lx typ_Int row_y.
+Definition row_y : row := row_Ext ly_spread_restrict typ_Int row_Empty.
+Definition row_xy : row := row_Ext lx_spread_restrict typ_Int row_y.
 
 Example xy_types : typing d_any nil xy (typ_Record row_xy).
 Proof.
@@ -54,7 +54,7 @@ Qed.
 
 (* ---- an update keeps the base's type ---- *)
 
-Definition update_x : exp := e_spread xy lx (e_num 5).
+Definition update_x : exp := e_spread xy lx_spread_restrict (e_num 5).
 
 Example update_types : typing d_any nil update_x (typ_Record row_xy).
 Proof.
@@ -64,7 +64,7 @@ Proof.
 Qed.
 
 Example update_runs : multistep update_x
-  (e_rec (fs_cons lx (e_num 5) (fs_cons ly (e_num 2) fs_nil))).
+  (e_rec (fs_cons lx_spread_restrict (e_num 5) (fs_cons ly_spread_restrict (e_num 2) fs_nil))).
 Proof.
   unfold update_x, xy.
   eapply ms_step; [ apply st_spread; repeat constructor | ].
@@ -73,7 +73,7 @@ Qed.
 
 (* ---- an extension adds a field the base lacks ---- *)
 
-Definition extend_x : exp := e_spread only_y lx (e_num 5).
+Definition extend_x : exp := e_spread only_y lx_spread_restrict (e_num 5).
 
 Example extend_types : typing d_any nil extend_x (typ_Record row_xy).
 Proof.
@@ -84,7 +84,7 @@ Proof.
 Qed.
 
 Example extend_runs : multistep extend_x
-  (e_rec (fs_cons lx (e_num 5) (fs_cons ly (e_num 2) fs_nil))).
+  (e_rec (fs_cons lx_spread_restrict (e_num 5) (fs_cons ly_spread_restrict (e_num 2) fs_nil))).
 Proof.
   unfold extend_x, only_y.
   eapply ms_step; [ apply st_spread; repeat constructor | ].
@@ -95,14 +95,14 @@ Qed.
 
 (* set_x at any presence [P] and rest [R]: the argument has [x] at Int, or
    none, and the result always has it. *)
-Definition set_x : exp := e_abs (e_spread (e_fvar_b 0) lx (e_num 1)).
+Definition set_x : exp := e_abs (e_spread (e_fvar_b 0) lx_spread_restrict (e_num 1)).
 
 Lemma set_x_types : forall P R,
   typing d_any nil set_x
-    (typ_Arrow (typ_Record (row_Maybe lx P typ_Int R)) (typ_Record (row_Ext lx typ_Int R))).
+    (typ_Arrow (typ_Record (row_Maybe lx_spread_restrict P typ_Int R)) (typ_Record (row_Ext lx_spread_restrict typ_Int R))).
 Proof.
   intros P R. unfold set_x. apply T_Abs with (L := {}). intros x Hx.
-  cbn [open_exp_wrt_exp open_exp_wrt_exp_rec]. unfold lx.
+  cbn [open_exp_wrt_exp open_exp_wrt_exp_rec]. unfold lx_spread_restrict.
   eapply T_Spread.
   - apply T_Var with (s := sch_mono (typ_Record (row_Maybe 0 P typ_Int R)));
       [ solve_uniq | apply binds_cons_2; reflexivity | apply inst_mono_self ].
@@ -128,7 +128,7 @@ Proof.
 Qed.
 
 Example set_x_runs : multistep (e_app set_x only_y)
-  (e_rec (fs_cons lx (e_num 1) (fs_cons ly (e_num 2) fs_nil))).
+  (e_rec (fs_cons lx_spread_restrict (e_num 1) (fs_cons ly_spread_restrict (e_num 2) fs_nil))).
 Proof.
   unfold set_x, only_y.
   eapply ms_step; [ apply st_beta; repeat constructor | ].
@@ -139,13 +139,13 @@ Qed.
 
 (* ---- restrict ---- *)
 
-Example restrict_types : typing d_any nil (e_restrict xy lx) (typ_Record row_y).
+Example restrict_types : typing d_any nil (e_restrict xy lx_spread_restrict) (typ_Record row_y).
 Proof.
   eapply T_Restrict; [ exact xy_types | unfold row_xy; apply rm_ext_here ].
 Qed.
 
-Example restrict_runs : multistep (e_restrict xy lx)
-  (e_rec (fs_cons ly (e_num 2) fs_nil)).
+Example restrict_runs : multistep (e_restrict xy lx_spread_restrict)
+  (e_rec (fs_cons ly_spread_restrict (e_num 2) fs_nil)).
 Proof.
   unfold xy.
   eapply ms_step; [ apply st_restrict; repeat constructor | ].
@@ -156,10 +156,10 @@ Qed.
 
 (* An update keeps the field's type: x is a Bool in {x: true}, and "a" is a
    String. *)
-Definition bool_x : exp := e_rec (fs_cons lx e_true fs_nil).
+Definition bool_x : exp := e_rec (fs_cons lx_spread_restrict e_true fs_nil).
 
 Example type_change_rejected : forall T,
-  ~ typing d_any nil (e_spread bool_x lx (e_str [97])) T.
+  ~ typing d_any nil (e_spread bool_x lx_spread_restrict (e_str [97])) T.
 Proof.
   intros T H. destruct (spread_inv _ _ _ _ _ _ H) as [T0 [R [H2 [_ [[P H1] | [H1 Hl]]]]]].
   2: { (* the base's row would have to lack the label it has *)
@@ -167,8 +167,8 @@ Proof.
     destruct (teqD_Record_inv _ _ _ Hteq) as [R2 [E Hreq]]. inversion E; subst R2.
     inversion Hft; subst.
     match goal with Hf : field_typing _ _ fs_nil _ |- _ => inversion Hf; subst end.
-    pose proof (req_pi _ _ Hreq lx) as Hp. simpl in Hp.
-    rewrite (rlacksD_pi d_any lx (nfR d_any R)) in Hp by (rewrite nf_rlacksD; exact Hl).
+    pose proof (req_pi _ _ Hreq lx_spread_restrict) as Hp. simpl in Hp.
+    rewrite (rlacksD_pi d_any lx_spread_restrict (nfR d_any R)) in Hp by (rewrite nf_rlacksD; exact Hl).
     inversion Hp. }
   apply str_inv in H2.
   destruct (rec_inv _ _ _ _ H1) as [Rf [Hft Hteq]].
@@ -176,8 +176,8 @@ Proof.
   inversion Hft; subst.
   match goal with Hf : field_typing _ _ fs_nil _ |- _ => inversion Hf; subst end.
   match goal with Ht : typing _ _ e_true _ |- _ => apply true_inv in Ht end.
-  destruct (presence_invD d_any (row_Ext lx T1 row_Empty) lx P T0 R eq_refl Hreq) as [-> | [-> [_ Hpi]]].
-  - assert (Hex : teqD d_any (typ_Record (row_Ext lx T1 row_Empty)) (typ_Record (row_Ext lx T0 R))).
+  destruct (presence_invD d_any (row_Ext lx_spread_restrict T1 row_Empty) lx_spread_restrict P T0 R eq_refl Hreq) as [-> | [-> [_ Hpi]]].
+  - assert (Hex : teqD d_any (typ_Record (row_Ext lx_spread_restrict T1 row_Empty)) (typ_Record (row_Ext lx_spread_restrict T0 R))).
     { apply teqD_Record. eapply req_trans; [ exact Hreq | ].
       rewrite nfR_maybe. cbn [is_abs andb nfT]. cbv iota. rewrite nfR_ext. apply req_pre. }
     destruct (teqD_Record_pi _ _ _ _ _ Hex) as [T' [rest [Hpi Hq]]].
@@ -191,7 +191,7 @@ Qed.
 
 (* A restrict needs the label: {y: 2} has no x to take out. *)
 Example restrict_missing_rejected : forall T,
-  ~ typing d_any nil (e_restrict only_y lx) T.
+  ~ typing d_any nil (e_restrict only_y lx_spread_restrict) T.
 Proof.
   intros T H. destruct (restrict_inv _ _ _ _ _ H) as [R0 [T0 [R [H1 [Hrm _]]]]].
   destruct (rec_inv _ _ _ _ H1) as [Rf [Hft Hteq]].
@@ -201,6 +201,6 @@ Proof.
   match goal with Hf : field_typing _ _ fs_nil _ |- _ => inversion Hf; subst end.
   rewrite nfR_ext in Hrm'.
   destruct (rm_ext_inv _ _ _ _ _ _ Hrm') as [[E1 _] | [_ [R3 [Hr3 _]]]].
-  - unfold lx, ly in *. discriminate E1.
+  - unfold lx_spread_restrict, ly_spread_restrict in *. discriminate E1.
   - exact (rm_empty_inv _ _ _ Hr3).
 Qed.

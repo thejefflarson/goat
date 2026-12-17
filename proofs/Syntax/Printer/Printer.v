@@ -201,7 +201,7 @@ Definition proj_level (G : Grp) (P : nat) (f : exp) : option nat :=
   | _ => None
   end.
 
-Definition is_abs (e : exp) : Prop :=
+Definition is_abs_printer (e : exp) : Prop :=
   match e with e_abs _ => True | _ => False end.
 
 (* Whether a callee is a projection of a group's member, which is printed as
@@ -694,7 +694,7 @@ with scoped_fields (G : Grp) (n : nat) (fs : Goat_ott.fields) {struct fs} : Prop
 with scoped_group (G : Grp) (n i : nat) (fs : Goat_ott.fields) {struct fs} : Prop :=
   match fs with
   | fs_nil => True
-  | fs_cons l v rest => l = i /\ is_abs v /\ scoped G n v /\ scoped_group G n (S i) rest
+  | fs_cons l v rest => l = i /\ is_abs_printer v /\ scoped G n v /\ scoped_group G n (S i) rest
   | fs_meth _ _ _ => False
   end
 (* A tag's payload: slots labelled by position, as the denotation builds it. *)

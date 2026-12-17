@@ -66,7 +66,7 @@ Section Edit.
 
   Inductive Steps : list nat -> list token -> Prop :=
     | StepsNil : Steps [] []
-    | StepsCons : forall r k n ts, r <> [] -> step hs hc r = (k, n) ->
+    | StepsCons : forall r k n ts, r <> [] -> step_lexer hs hc r = (k, n) ->
         Steps (skipn n r) ts -> Steps r (mk k (firstn n r) :: ts).
 
   Lemma steps_text : forall r ts, Steps r ts -> text ts = r.
@@ -84,7 +84,7 @@ Section Edit.
   Qed.
 
   Lemma steps_inv : forall r t ts, Steps r (t :: ts) ->
-    r <> [] /\ exists n, step hs hc r = (kd t, n) /\ tx t = firstn n r /\ Steps (skipn n r) ts.
+    r <> [] /\ exists n, step_lexer hs hc r = (kd t, n) /\ tx t = firstn n r /\ Steps (skipn n r) ts.
   Proof.
     intros r t ts H. inversion H; subst. split; [assumption|].
     exists n. simpl. auto.
@@ -97,7 +97,7 @@ Section Edit.
     - destruct r as [|c t]; [constructor|].
       assert (Hne : c :: t <> []) by discriminate.
       pose proof (step_range hs hc (c :: t) Hne) as Hr.
-      cbn [lex_go]. destruct (step hs hc (c :: t)) as [k n] eqn:Es. simpl in Hr.
+      cbn [lex_go]. destruct (step_lexer hs hc (c :: t)) as [k n] eqn:Es. simpl in Hr.
       econstructor; [exact Hne|exact Es|]. apply IH.
       rewrite length_skipn. cbn [List.length] in *. lia.
   Qed.
@@ -169,7 +169,7 @@ Section Edit.
   Qed.
 
   Lemma ws_token_all : forall r n,
-    step hs hc r = (KWhitespace, n) -> forallb is_ws (firstn n r) = true.
+    step_lexer hs hc r = (KWhitespace, n) -> forallb is_ws (firstn n r) = true.
   Proof.
     intros r n H.
     destruct (step_class hs hc _ _ _ H ltac:(discriminate)) as (pre & m & post & Hcl & Hm & _).
@@ -203,7 +203,7 @@ Section Edit.
   (* A non-empty run of whitespace that no whitespace follows is one token. *)
   Lemma step_ws_run : forall g T,
     ws_gap g -> stops is_ws T = true ->
-    step hs hc (g ++ T) = (KWhitespace, List.length g).
+    step_lexer hs hc (g ++ T) = (KWhitespace, List.length g).
   Proof.
     intros g T [Hne Hall] HT.
     destruct g as [|c g']; [contradiction|].
@@ -242,7 +242,7 @@ Section Edit.
   Qed.
 
   Lemma steps_cons_intro : forall tt R ts kt,
-    tt <> [] -> step hs hc (tt ++ R) = (kt, List.length tt) -> Steps R ts ->
+    tt <> [] -> step_lexer hs hc (tt ++ R) = (kt, List.length tt) -> Steps R ts ->
     Steps (tt ++ R) (mk kt tt :: ts).
   Proof.
     intros tt R ts kt Hne Hstep Hs.
@@ -265,8 +265,8 @@ Section Edit.
   Lemma step_keep : forall tt A' g g' B kt,
     tt <> [] -> Forall (fun t => tx t <> []) A' -> kt <> KUnknown ->
     ws_gap g -> ws_gap g' -> (A' = [] -> guard_p (mk kt tt) g' B) ->
-    step hs hc (tt ++ flat_map tx (A' ++ mk KWhitespace g :: B)) = (kt, List.length tt) ->
-    step hs hc (tt ++ flat_map tx (A' ++ mk KWhitespace g' :: B)) = (kt, List.length tt).
+    step_lexer hs hc (tt ++ flat_map tx (A' ++ mk KWhitespace g :: B)) = (kt, List.length tt) ->
+    step_lexer hs hc (tt ++ flat_map tx (A' ++ mk KWhitespace g' :: B)) = (kt, List.length tt).
   Proof.
     intros tt A' g g' B kt Htt HA Hku Hg Hg' Hgd Hstep.
     destruct (kind_eqb kt KWhitespace) eqn:Ekw.
@@ -352,10 +352,10 @@ Section Edit.
 
   Definition Edits : list token -> list token -> Prop := clos_refl_trans _ edit1.
 
-  Definition Good (ts : list token) : Prop :=
+  Definition Good_edit (ts : list token) : Prop :=
     Steps (text ts) ts /\ Forall nonU ts /\ Forall wsok ts.
 
-  Lemma edit1_good : forall ts ts', Good ts -> edit1 ts ts' -> Good ts'.
+  Lemma edit1_good : forall ts ts', Good_edit ts -> edit1 ts ts' -> Good_edit ts'.
   Proof.
     intros ts ts' (Hs & Hn & Hw) (A & g & g' & B & -> & -> & Hg' & Hguard).
     apply Forall_app in Hw as [HwA Hwr]. inversion Hwr as [|? ? Hwg HwB]; subst.
@@ -366,7 +366,7 @@ Section Edit.
     - apply Forall_app. split; [exact HwA|constructor; [intros _; exact Hg'|exact HwB]].
   Qed.
 
-  Lemma edits_good : forall ts ts', Edits ts ts' -> Good ts -> Good ts'.
+  Lemma edits_good : forall ts ts', Edits ts ts' -> Good_edit ts -> Good_edit ts'.
   Proof.
     intros ts ts' H. induction H as [x y Hxy|x|x y z _ IH1 _ IH2]; intro Hg.
     - exact (edit1_good x y Hg Hxy).
@@ -388,9 +388,9 @@ Section Edit.
     - rewrite IH2, IH1. reflexivity.
   Qed.
 
-  Lemma good_lex : forall s, Forall nonU (lex hs hc s) -> Good (lex hs hc s).
+  Lemma good_lex : forall s, Forall nonU (lex hs hc s) -> Good_edit (lex hs hc s).
   Proof.
-    intros s H. unfold Good. rewrite lex_concat.
+    intros s H. unfold Good_edit. rewrite lex_concat.
     pose proof (lex_steps s H) as Hs.
     exact (conj Hs (conj H (steps_wsok _ _ Hs))).
   Qed.

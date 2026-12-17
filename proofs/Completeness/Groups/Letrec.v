@@ -77,7 +77,7 @@ Import ListNotations.
    the group generalizes over the context itself. *)
 Lemma gen_mono_ctxQ : forall (Dd D1 : denv) (S2 : sub) (Gp Gq : ctx) (Ta T1 : typ)
   (k : sort_fn) (rk : rkind_fn),
-  frozenE S2 Gp Gq -> pf Ta -> ps S2 Ta -> nv Ta -> pf T1 -> teq T1 (apT S2 Ta) -> DrowW D1 ->
+  frozenE S2 Gp Gq -> pf Ta -> ps S2 Ta -> nv_no_presence_unifier Ta -> pf T1 -> teq T1 (apT S2 Ta) -> DrowW D1 ->
   (forall b, b `in` s_tq (gen_ren D1 Gp Ta) -> sT S2 b = typ_Var b) ->
   (forall r, r `in` s_rq (gen_ren D1 Gp Ta) -> sR S2 r = row_Var r) ->
   (forall a, a `in` ftv_ctx Gp -> EvT (sT S2 a)) ->
@@ -275,7 +275,7 @@ Proof.
                 (fun y Hy => limgR_lnR s1 Lx' LR (typ_Record R1) y (LXr y Hy))) as FaY.
   set (Ta := apT s2 (apT s1 (typ_Record R0))) in *.
   assert (Hteq0 : teq (apT S2 Ta) T1) by (apply teq_sym; exact (teq_trans _ _ _ FaX1 FaY)).
-  assert (Hnvt : nv Ta) by exact (nv_apT s2 _ HN2 (nv_apT s1 (typ_Record R0) HN1 (nv_group_row fs n))).
+  assert (Hnvt : nv_no_presence_unifier Ta) by exact (nv_apT s2 _ HN2 (nv_apT s1 (typ_Record R0) HN1 (nv_group_row fs n))).
   assert (Sem2 : SemW evA evA L1 LR1 Dg Sa n1 s2 D2 n2 S2) by exact (SemW_mono evA evA L1 L1x LR1 LR1x Dg Sa n1 s2 D2 n2 S2 HL1sub HLR1sub Sem2x).
   pose proof (QS_next Dg Gd L1 LR1 D1 n1 Sa (apC s1 G) s2 D2 n2 S2 Ta HQ1 Sem2 HN2 FY2) as QS2.
   pose proof (SemW_comp evA evA L LR L1 LR1 Dg Sg n s1 D1 n1 Sa s2 D2 n2 S2 Sem1 (limgT_lnT s1 L LR (typ_Record R1))

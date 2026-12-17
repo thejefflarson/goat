@@ -1,19 +1,19 @@
 (* The conversion of [typing_eq] (ADR 0045, decision 5; docs/design/
-   equi-recursive-conversion.md): [geq D], the equality in which a recursive type
+   equi-recursive-conversion.md): [geq_conv_eq D], the equality in which a recursive type
    equals its unrolling AND the row-environment normal form [teqD D] is built in.
 
    [Calculus/Equi.v] builds [ceq] over [teq].  A typing derivation converts by [teqD D]
    as well, and the two compose in any order, so the safety proof needs ONE
-   relation that holds of both and has head inversions.  [geq D] is that relation:
+   relation that holds of both and has head inversions.  [geq_conv_eq D] is that relation:
    the greatest fixed point of the game of [Calculus/Equi.v], with [teqD D] as the base
    of a round.  One round unrolls both sides to a head that is not a [mu] ([hnf])
    and relates the heads by [teqD D], or, for an arrow, by the same constructor
-   with [geq D] on the components.  A record, a tag group, a base type and a
+   with [geq_conv_eq D] on the components.  A record, a tag group, a base type and a
    variable are compared by [teqD D] alone: the entry types of two records are
-   equal up to [teqD], not up to unrolling.  So [geq D] does not contain [ceq]
+   equal up to [teqD], not up to unrolling.  So [geq_conv_eq D] does not contain [ceq]
    (docs/design/equi-recursive-conversion.md says why).
 
-   [geq D] contains [teqD D], is an equivalence, equates [mu B] with its unrolling,
+   [geq_conv_eq D] contains [teqD D], is an equivalence, equates [mu B] with its unrolling,
    has head inversions, and is closed under type and row substitution.
 
    Axiom- and admit-free. *)
@@ -42,7 +42,7 @@ Definition stepG (D : denv) (S : typ -> typ -> Prop) (a b : typ) : Prop :=
   (forall H, hnf a H -> exists H', hnf b H' /\ cteqG D S H H') /\
   (forall H', hnf b H' -> exists H, hnf a H /\ cteqG D S H H').
 
-Definition geq (D : denv) (a b : typ) : Prop :=
+Definition geq_conv_eq (D : denv) (a b : typ) : Prop :=
   exists S, (forall x y, S x y -> stepG D S x y) /\ S a b.
 
 (* ================================================================== *)
@@ -71,19 +71,19 @@ Proof.
     eauto using cg_base, teqD_sym, cg_arrow, cg_trans, cg_sym.
 Qed.
 
-Lemma geq_step : forall D a b, geq D a b -> stepG D (geq D) a b.
+Lemma geq_step : forall D a b, geq_conv_eq D a b -> stepG D (geq_conv_eq D) a b.
 Proof.
   intros D a b (S & Hs & Hab). eapply stepG_mono; [ | apply Hs; exact Hab ].
   intros x y Hxy. exists S. split; assumption.
 Qed.
 
 Lemma geq_coind : forall D (S : typ -> typ -> Prop),
-  (forall x y, S x y -> stepG D S x y) -> forall a b, S a b -> geq D a b.
+  (forall x y, S x y -> stepG D S x y) -> forall a b, S a b -> geq_conv_eq D a b.
 Proof. intros D S Hs a b H. exists S. split; assumption. Qed.
 
-Lemma geq_of_step : forall D a b, stepG D (geq D) a b -> geq D a b.
+Lemma geq_of_step : forall D a b, stepG D (geq_conv_eq D) a b -> geq_conv_eq D a b.
 Proof.
-  intros D a b H. apply (geq_coind D (stepG D (geq D))); [ | exact H ].
+  intros D a b H. apply (geq_coind D (stepG D (geq_conv_eq D))); [ | exact H ].
   intros x y Hxy. eapply stepG_mono; [ | exact Hxy ]. apply geq_step.
 Qed.
 
@@ -91,15 +91,15 @@ Qed.
 (* Equivalence                                                          *)
 (* ================================================================== *)
 
-Lemma geq_refl : forall D T, geq D T T.
+Lemma geq_refl : forall D T, geq_conv_eq D T T.
 Proof.
   intros D T. apply (geq_coind D eq); [ | reflexivity ].
   intros x y E. subst y. split; intros H Hh; exists H; split; [ exact Hh | apply cg_base, teqD_refl | exact Hh | apply cg_base, teqD_refl ].
 Qed.
 
-Lemma geq_sym : forall D a b, geq D a b -> geq D b a.
+Lemma geq_sym : forall D a b, geq_conv_eq D a b -> geq_conv_eq D b a.
 Proof.
-  intros D a b H. apply (geq_coind D (fun x y => geq D y x)); [ | exact H ].
+  intros D a b H. apply (geq_coind D (fun x y => geq_conv_eq D y x)); [ | exact H ].
   intros x y Hxy. destruct (geq_step _ _ _ Hxy) as [H1 H2]. split; intros X Hh.
   - destruct (H2 _ Hh) as (Y & ? & ?). exists Y. split; [ assumption | ].
     apply cteqG_flip. assumption.
@@ -107,13 +107,13 @@ Proof.
     apply cteqG_flip. assumption.
 Qed.
 
-Lemma geq_trans : forall D a b c, geq D a b -> geq D b c -> geq D a c.
+Lemma geq_trans : forall D a b c, geq_conv_eq D a b -> geq_conv_eq D b c -> geq_conv_eq D a c.
 Proof.
   intros D a b c Hab Hbc.
-  apply (geq_coind D (fun x y => exists z, geq D x z /\ geq D z y)); [ | exists b; split; assumption ].
+  apply (geq_coind D (fun x y => exists z, geq_conv_eq D x z /\ geq_conv_eq D z y)); [ | exists b; split; assumption ].
   intros x y (z & Hxz & Hzy).
   destruct (geq_step _ _ _ Hxz) as [A1 A2], (geq_step _ _ _ Hzy) as [B1 B2].
-  assert (Hin : forall p q, geq D p q -> exists z, geq D p z /\ geq D z q)
+  assert (Hin : forall p q, geq_conv_eq D p q -> exists z, geq_conv_eq D p z /\ geq_conv_eq D z q)
     by (intros p q Hpq; exists q; split; [ assumption | apply geq_refl ]).
   split; intros X Hh.
   - destruct (A1 _ Hh) as (Z & DZ & CZ). destruct (B1 _ DZ) as (Y & DY & CY).
@@ -124,17 +124,17 @@ Proof.
     eapply cg_trans; eassumption.
 Qed.
 
-Lemma geq_unfold : forall D B, geq D (typ_Mu B) (open_typ 0 (typ_Mu B) B).
+Lemma geq_unfold : forall D B, geq_conv_eq D (typ_Mu B) (open_typ 0 (typ_Mu B) B).
 Proof.
   intros D B. apply geq_of_step. split; intros H Hh.
   - inversion Hh; subst; [ contradiction | ]. exists H. split; [ assumption | apply cg_base, teqD_refl ].
   - exists H. split; [ apply hnf_mu; assumption | apply cg_base, teqD_refl ].
 Qed.
 
-Lemma geq_fold : forall D B, geq D (open_typ 0 (typ_Mu B) B) (typ_Mu B).
+Lemma geq_fold : forall D B, geq_conv_eq D (open_typ 0 (typ_Mu B) B) (typ_Mu B).
 Proof. intros. apply geq_sym, geq_unfold. Qed.
 
-Lemma geq_hnf : forall D T H, hnf T H -> geq D T H.
+Lemma geq_hnf : forall D T H, hnf T H -> geq_conv_eq D T H.
 Proof.
   intros D T H Hh. induction Hh.
   - apply geq_refl.
@@ -142,7 +142,7 @@ Proof.
 Qed.
 
 (* ================================================================== *)
-(* [teqD] is inside [geq]                                               *)
+(* [teqD] is inside [geq_conv_eq]                                               *)
 (* ================================================================== *)
 
 Lemma hnf_teqD : forall a H, hnf a H -> forall D b, teqD D a b ->
@@ -159,7 +159,7 @@ Proof.
     + exists H'. split; [ apply hnf_mu; exact D' | exact Ht ].
 Qed.
 
-Lemma geq_teqD : forall D a b, teqD D a b -> geq D a b.
+Lemma geq_teqD : forall D a b, teqD D a b -> geq_conv_eq D a b.
 Proof.
   intros D a b H. apply (geq_coind D (teqD D)); [ | exact H ].
   intros x y Hxy. split; intros X Hh.
@@ -168,7 +168,7 @@ Proof.
     split; [ assumption | apply cg_base, teqD_sym; assumption ].
 Qed.
 
-Lemma geq_teq : forall D a b, teq a b -> geq D a b.
+Lemma geq_teq : forall D a b, teq a b -> geq_conv_eq D a b.
 Proof. intros. apply geq_teqD, teq_teqD. assumption. Qed.
 
 (* ================================================================== *)
@@ -251,8 +251,8 @@ Proof.
   - apply hrelG_sym; assumption.
 Qed.
 
-Lemma geq_hnf_hrel : forall D a b H, geq D a b -> hnf a H ->
-  exists H', hnf b H' /\ hrelG D (geq D) H H'.
+Lemma geq_hnf_hrel : forall D a b H, geq_conv_eq D a b -> hnf a H ->
+  exists H', hnf b H' /\ hrelG D (geq_conv_eq D) H H'.
 Proof.
   intros D a b H Hab Hh. destruct (geq_step _ _ _ Hab) as [H1 _].
   destruct (H1 _ Hh) as (H' & Hh' & C). exists H'. split; [ exact Hh' | ].
@@ -261,14 +261,14 @@ Qed.
 
 (* ---- inversions ---- *)
 
-Lemma geq_arrow_inv : forall D a b A B, geq D a b -> hnf a (typ_Arrow A B) ->
-  exists A' B', hnf b (typ_Arrow A' B') /\ geq D A A' /\ geq D B B'.
+Lemma geq_arrow_inv : forall D a b A B, geq_conv_eq D a b -> hnf a (typ_Arrow A B) ->
+  exists A' B', hnf b (typ_Arrow A' B') /\ geq_conv_eq D A A' /\ geq_conv_eq D B B'.
 Proof.
   intros D a b A B Hab Hh. destruct (geq_hnf_hrel _ _ _ _ Hab Hh) as (H' & Hh' & J).
   destruct H'; simpl in J; try contradiction. destruct J. eauto 6.
 Qed.
 
-Lemma geq_grp_inv : forall D a b w A, geq D a b -> hnf a (typ_Grp w A) ->
+Lemma geq_grp_inv : forall D a b w A, geq_conv_eq D a b -> hnf a (typ_Grp w A) ->
   exists A', hnf b (typ_Grp w A') /\ teqD D A A'.
 Proof.
   intros D a b w A Hab Hh. destruct (geq_hnf_hrel _ _ _ _ Hab Hh) as (H' & Hh' & J).
@@ -276,14 +276,14 @@ Proof.
 Qed.
 
 Lemma geq_Arrow_inv : forall D A B A' B',
-  geq D (typ_Arrow A B) (typ_Arrow A' B') -> geq D A A' /\ geq D B B'.
+  geq_conv_eq D (typ_Arrow A B) (typ_Arrow A' B') -> geq_conv_eq D A A' /\ geq_conv_eq D B B'.
 Proof.
   intros D A B A' B' H.
   destruct (geq_arrow_inv _ _ _ _ _ H (hnf_here (typ_Arrow A B) I)) as (A2 & B2 & Hh & ? & ?).
   inversion Hh; subst; auto.
 Qed.
 
-Lemma geq_Grp_inv : forall D w A A', geq D (typ_Grp w A) (typ_Grp w A') -> teqD D A A'.
+Lemma geq_Grp_inv : forall D w A A', geq_conv_eq D (typ_Grp w A) (typ_Grp w A') -> teqD D A A'.
 Proof.
   intros D w A A' H.
   destruct (geq_grp_inv _ _ _ _ _ H (hnf_here (typ_Grp w A) I)) as (A2 & Hh & ?).
@@ -291,15 +291,15 @@ Proof.
 Qed.
 
 (* A type equal to an arrow unrolls to an arrow with equal components. *)
-Lemma geq_to_Arrow : forall D T A B, geq D T (typ_Arrow A B) ->
-  exists A' B', hnf T (typ_Arrow A' B') /\ geq D A' A /\ geq D B' B.
+Lemma geq_to_Arrow : forall D T A B, geq_conv_eq D T (typ_Arrow A B) ->
+  exists A' B', hnf T (typ_Arrow A' B') /\ geq_conv_eq D A' A /\ geq_conv_eq D B' B.
 Proof.
   intros D T A B H. apply geq_sym in H.
   destruct (geq_arrow_inv _ _ _ _ _ H (hnf_here (typ_Arrow A B) I)) as (A' & B' & Hh & H1 & H2).
   exists A', B'. repeat split; [ exact Hh | apply geq_sym; exact H1 | apply geq_sym; exact H2 ].
 Qed.
 
-Lemma geq_to_Grp : forall D T w A, geq D T (typ_Grp w A) ->
+Lemma geq_to_Grp : forall D T w A, geq_conv_eq D T (typ_Grp w A) ->
   exists A', hnf T (typ_Grp w A') /\ teqD D A' A.
 Proof.
   intros D T w A H. apply geq_sym in H.
@@ -307,9 +307,9 @@ Proof.
   exists A'. split; [ exact Hh | apply teqD_sym; exact H1 ].
 Qed.
 
-(* A record is [geq] only to something that unrolls to a record equal to it up
+(* A record is [geq_conv_eq] only to something that unrolls to a record equal to it up
    to [teqD]: records are rigid. *)
-Lemma geq_to_Record : forall D T R, geq D T (typ_Record R) ->
+Lemma geq_to_Record : forall D T R, geq_conv_eq D T (typ_Record R) ->
   exists R0, hnf T (typ_Record R0) /\ req (nfR D R0) (nfR D R).
 Proof.
   intros D T R H. apply geq_sym in H.
@@ -319,7 +319,7 @@ Proof.
 Qed.
 
 (* The head of a type equal to a base type or a variable is that type. *)
-Lemma geq_to_base : forall D T X, geq D T X -> (forall A B, X <> typ_Arrow A B) ->
+Lemma geq_to_base : forall D T X, geq_conv_eq D T X -> (forall A B, X <> typ_Arrow A B) ->
   (forall w A, X <> typ_Grp w A) -> (forall B, X <> typ_Mu B) ->
   exists H, hnf T H /\ teqD D H X.
 Proof.
@@ -331,7 +331,7 @@ Proof.
 Qed.
 
 (* Equal types unroll to heads built by the same constructor. *)
-Lemma geq_head_tag : forall D a b H H', geq D a b -> hnf a H -> hnf b H' ->
+Lemma geq_head_tag : forall D a b H H', geq_conv_eq D a b -> hnf a H -> hnf b H' ->
   thead_tag H = thead_tag H'.
 Proof.
   intros D a b H H' Hab Hh Hh'. destruct (geq_hnf_hrel _ _ _ _ Hab Hh) as (H2 & D2 & J).
@@ -350,9 +350,9 @@ Proof.
 Qed.
 
 Definition SapG (D D' : denv) (st : tsub) (sr : rsub) (P P' : typ) : Prop :=
-  geq D' P P' \/ exists C C', geq D C C' /\ P = ap_typ st sr C /\ P' = ap_typ st sr C'.
+  geq_conv_eq D' P P' \/ exists C C', geq_conv_eq D C C' /\ P = ap_typ st sr C /\ P' = ap_typ st sr C'.
 
-Lemma SapG_ap : forall D D' st sr C C', geq D C C' ->
+Lemma SapG_ap : forall D D' st sr C C', geq_conv_eq D C C' ->
   SapG D D' st sr (ap_typ st sr C) (ap_typ st sr C').
 Proof. intros. right. exists C, C'. repeat split; assumption. Qed.
 
@@ -363,7 +363,7 @@ Proof.
   - right. exists C', C. repeat split; [ apply geq_sym; assumption ].
 Qed.
 
-Lemma hrelG_ap : forall D D' st sr, rkres D D' sr -> forall X Y, hrelG D (geq D) X Y ->
+Lemma hrelG_ap : forall D D' st sr, rkres D D' sr -> forall X Y, hrelG D (geq_conv_eq D) X Y ->
   nmu X -> (forall a, X <> typ_Var a) ->
   nmu (ap_typ st sr X) /\ nmu (ap_typ st sr Y) /\
   hrelG D' (SapG D D' st sr) (ap_typ st sr X) (ap_typ st sr Y).
@@ -387,8 +387,8 @@ Proof.
     simpl. exact (conj I (conj I (teqD_ap _ _ st sr _ _ Hk H))).
 Qed.
 
-Lemma ap_hnf_fwd : forall D D' st sr, rkres D D' sr -> lc_sub st sr ->
-  forall P X, hnf P X -> forall C C', P = ap_typ st sr C -> geq D C C' ->
+Lemma ap_hnf_fwd_conv_eq : forall D D' st sr, rkres D D' sr -> lc_sub st sr ->
+  forall P X, hnf P X -> forall C C', P = ap_typ st sr C -> geq_conv_eq D C C' ->
     exists X', hnf (ap_typ st sr C') X' /\ cteqG D' (SapG D D' st sr) X X'.
 Proof.
   intros D D' st sr Hk Hl P X Hh. induction Hh as [P Hn | B X Hh IH]; intros C C' E Hc.
@@ -427,14 +427,14 @@ Proof.
   intros D D' st sr Hk Hl P P' [H | (C & C' & Hc & -> & ->)].
   - eapply stepG_mono; [ | apply geq_step; exact H ]. intros x y Hxy. left. exact Hxy.
   - split; intros X Hh.
-    + eapply ap_hnf_fwd; [ exact Hk | exact Hl | exact Hh | reflexivity | exact Hc ].
-    + destruct (ap_hnf_fwd D D' st sr Hk Hl _ _ Hh C' C eq_refl (geq_sym _ _ _ Hc)) as (X' & DX & CX).
+    + eapply ap_hnf_fwd_conv_eq; [ exact Hk | exact Hl | exact Hh | reflexivity | exact Hc ].
+    + destruct (ap_hnf_fwd_conv_eq D D' st sr Hk Hl _ _ Hh C' C eq_refl (geq_sym _ _ _ Hc)) as (X' & DX & CX).
       exists X'. split; [ exact DX | ].
       eapply cteqG_mono; [ | apply cteqG_flip; exact CX ]. intros x y Hxy. apply SapG_flip. exact Hxy.
 Qed.
 
-Lemma geq_ap : forall D D' st sr, rkres D D' sr -> lc_sub st sr -> forall T T', geq D T T' ->
-  geq D' (ap_typ st sr T) (ap_typ st sr T').
+Lemma geq_ap : forall D D' st sr, rkres D D' sr -> lc_sub st sr -> forall T T', geq_conv_eq D T T' ->
+  geq_conv_eq D' (ap_typ st sr T) (ap_typ st sr T').
 Proof.
   intros D D' st sr Hk Hl T T' H. apply (geq_coind D' (SapG D D' st sr)); [ apply ap_stepG; assumption | ].
   apply SapG_ap. exact H.
@@ -445,7 +445,7 @@ Qed.
 (* ================================================================== *)
 
 (* Heads that are neither an arrow, a group, nor a record. *)
-Lemma geq_nmu_base : forall D T X, geq D T X -> nmu T ->
+Lemma geq_nmu_base : forall D T X, geq_conv_eq D T X -> nmu T ->
   (forall A B, X <> typ_Arrow A B) -> (forall w A, X <> typ_Grp w A) ->
   (forall B, X <> typ_Mu B) -> teqD D T X.
 Proof.
@@ -462,21 +462,21 @@ Qed.
 (* Congruence and the spine                                             *)
 (* ================================================================== *)
 
-Lemma geq_of_hrelG : forall D X Y, nmu X -> nmu Y -> hrelG D (geq D) X Y -> geq D X Y.
+Lemma geq_of_hrelG : forall D X Y, nmu X -> nmu Y -> hrelG D (geq_conv_eq D) X Y -> geq_conv_eq D X Y.
 Proof.
   intros D X Y Hx Hy H. apply geq_of_step. split; intros Z Hz.
   - rewrite (hnf_nmu_eq _ _ Hx Hz). exists Y. split; [ apply hnf_here; exact Hy | apply hrelG_cteqG; exact H ].
   - rewrite (hnf_nmu_eq _ _ Hy Hz). exists X. split; [ apply hnf_here; exact Hx | apply hrelG_cteqG; exact H ].
 Qed.
 
-Lemma geq_arrow : forall D A A' B B', geq D A A' -> geq D B B' ->
-  geq D (typ_Arrow A B) (typ_Arrow A' B').
+Lemma geq_arrow : forall D A A' B B', geq_conv_eq D A A' -> geq_conv_eq D B B' ->
+  geq_conv_eq D (typ_Arrow A B) (typ_Arrow A' B').
 Proof. intros. refine (geq_of_hrelG D (typ_Arrow A B) (typ_Arrow A' B') I I _); simpl; auto. Qed.
 
-Lemma geq_grp : forall D w A A', teqD D A A' -> geq D (typ_Grp w A) (typ_Grp w A').
+Lemma geq_grp : forall D w A A', teqD D A A' -> geq_conv_eq D (typ_Grp w A) (typ_Grp w A').
 Proof. intros. apply geq_teqD, teqD_Grp. assumption. Qed.
 
-Lemma geq_Grp_w : forall D w A w' A', geq D (typ_Grp w A) (typ_Grp w' A') -> w = w' /\ teqD D A A'.
+Lemma geq_Grp_w : forall D w A w' A', geq_conv_eq D (typ_Grp w A) (typ_Grp w' A') -> w = w' /\ teqD D A A'.
 Proof.
   intros D w A w' A' H.
   destruct (geq_hnf_hrel _ _ _ _ H (hnf_here (typ_Grp w A) I)) as (H' & Hh & J).
@@ -485,12 +485,12 @@ Proof.
 Qed.
 
 (* Two types of different head constructor are not equal. *)
-Lemma geq_clash : forall D T X, geq D T X -> nmu T -> nmu X -> thead_tag T = thead_tag X.
+Lemma geq_clash : forall D T X, geq_conv_eq D T X -> nmu T -> nmu X -> thead_tag T = thead_tag X.
 Proof.
   intros. eapply geq_head_tag; [ eassumption | apply hnf_here; assumption | apply hnf_here; assumption ].
 Qed.
 
-Lemma geq_spine_inv : forall D Ts Ts', geq D (spine Ts) (spine Ts') -> Forall2 (geq D) Ts Ts'.
+Lemma geq_spine_inv : forall D Ts Ts', geq_conv_eq D (spine Ts) (spine Ts') -> Forall2 (geq_conv_eq D) Ts Ts'.
 Proof.
   intros D Ts. induction Ts as [|T Ts IH]; intros [|T' Ts'] H; simpl in H.
   - constructor.
@@ -499,21 +499,21 @@ Proof.
   - apply geq_Arrow_inv in H. destruct H as [H1 H2]. constructor; [ exact H1 | apply IH; exact H2 ].
 Qed.
 
-Lemma geq_spine : forall D Ts Ts', Forall2 (geq D) Ts Ts' -> geq D (spine Ts) (spine Ts').
+Lemma geq_spine : forall D Ts Ts', Forall2 (geq_conv_eq D) Ts Ts' -> geq_conv_eq D (spine Ts) (spine Ts').
 Proof.
   intros D Ts Ts' H. induction H; simpl; [ apply geq_refl | apply geq_arrow; assumption ].
 Qed.
 
 (* A value-bearing type has a head. *)
-Lemma hnf_geq_head : forall D a b H, geq D a b -> hnf a H ->
-  exists H', hnf b H' /\ geq D H H'.
+Lemma hnf_geq_head : forall D a b H, geq_conv_eq D a b -> hnf a H ->
+  exists H', hnf b H' /\ geq_conv_eq D H H'.
 Proof.
   intros D a b H Hab Hh. destruct (geq_hnf_hrel _ _ _ _ Hab Hh) as (H' & Hh' & J).
   exists H'. split; [ exact Hh' | ].
   apply geq_of_hrelG; [ eapply hnf_nmu; exact Hh | eapply hnf_nmu; exact Hh' | exact J ].
 Qed.
 
-Lemma geq_Record_inv_q : forall D R R', geq D (typ_Record R) (typ_Record R') ->
+Lemma geq_Record_inv_q : forall D R R', geq_conv_eq D (typ_Record R) (typ_Record R') ->
   req (nfR D R) (nfR D R').
 Proof.
   intros D R R' H. apply geq_sym in H.
@@ -521,7 +521,7 @@ Proof.
   inversion Hh; subst. apply req_sym. exact Hq.
 Qed.
 
-(* [geq] respects pointwise equal environments. *)
+(* [geq_conv_eq] respects pointwise equal environments. *)
 Lemma cteqG_pw : forall D D2 (S : typ -> typ -> Prop), denv_eq D D2 ->
   forall T T', cteqG D S T T' -> cteqG D2 S T T'.
 Proof.
@@ -530,9 +530,9 @@ Proof.
   apply cg_base. eapply teqD_pw; eassumption.
 Qed.
 
-Lemma geq_pw : forall D D2 T T', denv_eq D D2 -> geq D T T' -> geq D2 T T'.
+Lemma geq_pw : forall D D2 T T', denv_eq D D2 -> geq_conv_eq D T T' -> geq_conv_eq D2 T T'.
 Proof.
-  intros D D2 T T' Hd H. apply (geq_coind D2 (geq D)); [ | exact H ].
+  intros D D2 T T' Hd H. apply (geq_coind D2 (geq_conv_eq D)); [ | exact H ].
   intros x y Hxy. destruct (geq_step _ _ _ Hxy) as [H1 H2]. split; intros X Hh.
   - destruct (H1 _ Hh) as (Y & ? & ?). exists Y. split; [ assumption | eapply cteqG_pw; eassumption ].
   - destruct (H2 _ Hh) as (Y & ? & ?). exists Y. split; [ assumption | eapply cteqG_pw; eassumption ].

@@ -14,7 +14,7 @@
    ([rens]).  [ptyping_al] moves a derivation between contexts whose schemes
    have the same free atoms and the same instances (alpha-variants, or schemes
    equal up to their quantifier sets); [ptyping_ren] renames a whole derivation,
-   the kinding environment with it ([dren]); [ptyping_typing] shows the class is
+   the kinding environment with it ([dren]); [ptyping_typing_poly_let] shows the class is
    a restriction of [typing].
 
    Axiom- and admit-free. *)
@@ -226,7 +226,7 @@ Qed.
 
 (* ---- a restriction of [typing] ---- *)
 
-Theorem ptyping_typing : forall D Gs e T, ptyping D Gs e T -> typing D Gs e T.
+Theorem ptyping_typing_poly_let : forall D Gs e T, ptyping D Gs e T -> typing D Gs e T.
 Proof.
   intros D Gs e T H. induction H.
   - eapply T_Var; [ assumption | eassumption | apply pinst_inst; assumption ].

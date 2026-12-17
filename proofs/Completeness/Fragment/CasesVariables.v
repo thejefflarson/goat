@@ -107,7 +107,7 @@ Proof.
 Qed.
 
 (* A use of a scheme whose body has no presence variable holds no equation. *)
-Lemma infer_var_nv : forall D G n x sc, lookup x G = Some sc -> nv (s_body sc) ->
+Lemma infer_var_nv : forall D G n x sc, lookup x G = Some sc -> nv_no_presence_unifier (s_body sc) ->
   Stable (fun f => infer f D G (e_fvar_f x) n =
     Some (sid, inst_den D sc n, apT (inst_sub sc n) (s_body sc),
           n + length (AtomSetImpl.elements (s_tq sc)) + length (AtomSetImpl.elements (s_rq sc)),
@@ -115,7 +115,7 @@ Lemma infer_var_nv : forall D G n x sc, lookup x G = Some sc -> nv (s_body sc) -
 Proof.
   intros D G n x sc Hlk Hnv. exists 1. intros f Hf. destruct f as [|f]; [ lia | ].
   cbn [infer]. rewrite Hlk. unfold instantiate. cbn zeta beta iota.
-  rewrite (Goat.Completeness.Fragment.NoPresenceUse.rh_t_nil (inst_pres sc n) _ _ (nv_NoPres _ _ (nv_apT _ _ (NvS_inst_sub sc n) Hnv))).
+  rewrite (Goat.Completeness.Fragment.NoPresenceUse.rh_t_nil_no_presence_use (inst_pres sc n) _ _ (nv_NoPres _ _ (nv_apT _ _ (NvS_inst_sub sc n) Hnv))).
   reflexivity.
 Qed.
 

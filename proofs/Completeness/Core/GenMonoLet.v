@@ -23,10 +23,10 @@ Require Import Goat.Completeness.Core.GenMono.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
-Lemma let_pin_ftv : forall D e T a, a `in` ftv_typ (let_pin D e T) -> a `in` ftv_typ T.
+Lemma let_pin_ftv_gen_mono_let : forall D e T a, a `in` ftv_typ (let_pin D e T) -> a `in` ftv_typ T.
 Proof.
   intros D e T a H. unfold let_pin in H. destruct (let_open e); [ simpl in H; fsetdec | ].
-  apply ftv_pin_of in H. apply lit_vars_in in H. tauto.
+  apply ftv_pin_of_gen_mono in H. apply lit_vars_in in H. tauto.
 Qed.
 
 Lemma let_pin_frv : forall D e T a, a `notin` frv_typ (let_pin D e T).

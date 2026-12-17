@@ -16,7 +16,7 @@
    [atyping_al] moves a derivation between contexts whose schemes are
    alpha-variants ([ctx_alA]).  [atyping_ren_mut] renames a derivation along a
    pair of involutions, one on type atoms and one on row atoms, renaming the
-   quantifiers of the schemes of its context with it ([rctx]), and moves it to
+   quantifiers of the schemes of its context with it ([rctx_any_schemes]), and moves it to
    a pointwise equal kinding environment, which also gives [atyping_pw].
    Completeness/Fragment/Any.v uses it to bring every invented type to even atoms.
 
@@ -238,7 +238,7 @@ Proof.
     + exact (atyping_pw _ _ _ _ (IH1 G' HG) _ (LEnv_ctx_eq D G G' Tm T1 k rk Hf Hfr)).
     + intros x Hx. pose proof (ctx_alA_dom _ _ HG) as Hd.
       assert (Hx' : x `notin` dom G `union` fv_exp e2) by fsetdec.
-      exact (IH2 x Hx' _ (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ (gen_ctx_equiv G G' Tm T1 k rk Hf Hfr)) HG)).
+      exact (IH2 x Hx' _ (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ (gen_ctx_equiv_any_schemes G G' Tm T1 k rk Hf Hfr)) HG)).
   - intros D G fs e2 R T k rk Hfg Hp _ IHf _ IHb G' HG.
     pose proof (ctx_alA_ftv _ _ HG) as Hf. pose proof (ctx_alA_frv _ _ HG) as Hfr.
     refine (AT_Letrec D G' fs e2 R T k rk Hfg Hp _ _).
@@ -249,7 +249,7 @@ Proof.
                (env_mono_of_eq _ _ (LEnv_ctx_eq D G G' typ_Unit (typ_Record R) k rk Hf Hfr))).
     + intros x Hx. pose proof (ctx_alA_dom _ _ HG) as Hd.
       assert (Hx' : x `notin` dom G `union` fv_exp e2) by fsetdec.
-      exact (IHb x Hx' _ (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ (gen_ctx_equiv G G' typ_Unit (typ_Record R) k rk Hf Hfr)) HG)).
+      exact (IHb x Hx' _ (ctx_alA_cons x _ _ _ _ (sch_alA_equiv _ _ (gen_ctx_equiv_any_schemes G G' typ_Unit (typ_Record R) k rk Hf Hfr)) HG)).
   - intros D G e l T R Hp Hr _ IH G' HG. exact (AT_Proj D G' e l T R Hp Hr (IH G' HG)).
   - intros D G e l T R Hp Hr Hl _ IH G' HG. exact (AT_Restrict D G' e l T R Hp Hr Hl (IH G' HG)).
   - intros D G fs R Hn Hd _ IH G' HG. exact (AT_Rec D G' fs R Hn Hd (IH G' HG)).
@@ -272,8 +272,8 @@ Proof. intros D G e T. exact (proj1 atyping_al_mut D G e T). Qed.
 
 (* A monotype pushed under a renamed context. *)
 Lemma atyping_al_mono : forall gt gr D G x T1 e T,
-  atyping D ((x ~ rsch gt gr (sch_mono T1)) ++ rctx gt gr G) e T ->
-  atyping D ((x ~ sch_mono (rxp gt gr T1)) ++ rctx gt gr G) e T.
+  atyping D ((x ~ rsch gt gr (sch_mono T1)) ++ rctx_any_schemes gt gr G) e T ->
+  atyping D ((x ~ sch_mono (rxp gt gr T1)) ++ rctx_any_schemes gt gr G) e T.
 Proof.
   intros gt gr D G x T1 e T H.
   exact (atyping_al _ _ _ _ H _ (ctx_alA_cons x _ _ _ _ (sch_alA_rsch_mono gt gr T1) (ctx_alA_refl _))).
@@ -283,32 +283,32 @@ Qed.
 
 Theorem atyping_ren_mut : forall gt gr, inv gt -> inv gr ->
   (forall D G e T, atyping D G e T -> forall D', denv_eq (dperm gt gr D) D' ->
-     atyping D' (rctx gt gr G) e (rxp gt gr T)) /\
+     atyping D' (rctx_any_schemes gt gr G) e (rxp gt gr T)) /\
   (forall D G e T, anc D G e T -> forall D', denv_eq (dperm gt gr D) D' ->
-     anc D' (rctx gt gr G) e (rxp gt gr T)) /\
+     anc D' (rctx_any_schemes gt gr G) e (rxp gt gr T)) /\
   (forall D G fs R, aftyping D G fs R -> forall D', denv_eq (dperm gt gr D) D' ->
-     aftyping D' (rctx gt gr G) fs (rxpr gt gr R)) /\
+     aftyping D' (rctx_any_schemes gt gr G) fs (rxpr gt gr R)) /\
   (forall D G w Ts T ars, aarms D G w Ts T ars -> forall D', denv_eq (dperm gt gr D) D' ->
-     aarms D' (rctx gt gr G) w (map (rxp gt gr) Ts) (rxp gt gr T) ars).
+     aarms D' (rctx_any_schemes gt gr G) w (map (rxp gt gr) Ts) (rxp gt gr T) ars).
 Proof.
   intros gt gr Ht Hr.
-  apply (atyping_mutind (fun D G e T _ => forall D', denv_eq (dperm gt gr D) D' -> atyping D' (rctx gt gr G) e (rxp gt gr T))
-           (fun D G e T _ => forall D', denv_eq (dperm gt gr D) D' -> anc D' (rctx gt gr G) e (rxp gt gr T))
-           (fun D G fs R _ => forall D', denv_eq (dperm gt gr D) D' -> aftyping D' (rctx gt gr G) fs (rxpr gt gr R))
+  apply (atyping_mutind (fun D G e T _ => forall D', denv_eq (dperm gt gr D) D' -> atyping D' (rctx_any_schemes gt gr G) e (rxp gt gr T))
+           (fun D G e T _ => forall D', denv_eq (dperm gt gr D) D' -> anc D' (rctx_any_schemes gt gr G) e (rxp gt gr T))
+           (fun D G fs R _ => forall D', denv_eq (dperm gt gr D) D' -> aftyping D' (rctx_any_schemes gt gr G) fs (rxpr gt gr R))
            (fun D G w Ts T ars _ => forall D', denv_eq (dperm gt gr D) D' ->
-              aarms D' (rctx gt gr G) w (map (rxp gt gr) Ts) (rxp gt gr T) ars)).
+              aarms D' (rctx_any_schemes gt gr G) w (map (rxp gt gr) Ts) (rxp gt gr T) ars)).
   - intros D G e T _ IH D' HD. exact (AT_Nc D' _ e _ (IH D' HD)).
   - intros D G e T T' _ IH Ht' D' HD.
     exact (AT_Conv D' _ e (rxp gt gr T) (rxp gt gr T') (IH D' HD) (teq_rxp gt gr _ _ Ht')).
   - intros D G x s T Hu Hb Hi D' HD.
-    exact (AT_Var D' _ x _ _ (uniq_rctx gt gr _ Hu) (binds_rctx gt gr x s G Hb) (instA_rsch gt gr D D' T s Ht Hr HD Hi)).
+    exact (AT_Var D' _ x _ _ (uniq_rctx_any_schemes gt gr _ Hu) (binds_rctx_any_schemes gt gr x s G Hb) (instA_rsch gt gr D D' T s Ht Hr HD Hi)).
   - intros D G n T Hu Hs Hp D' HD.
-    exact (AT_Num D' _ n _ (uniq_rctx gt gr _ Hu) (sat_rxp gt gr D D' _ _ Ht Hr HD Hs) (pf_rxp gt gr _ Hp)).
-  - intros D G d Hu D' HD. exact (AT_Dec D' _ d (uniq_rctx gt gr _ Hu)).
-  - intros D G Hu D' HD. exact (AT_True D' _ (uniq_rctx gt gr _ Hu)).
-  - intros D G Hu D' HD. exact (AT_False D' _ (uniq_rctx gt gr _ Hu)).
-  - intros D G Hu D' HD. exact (AT_Unit D' _ (uniq_rctx gt gr _ Hu)).
-  - intros D G q Hu D' HD. exact (AT_Str D' _ q (uniq_rctx gt gr _ Hu)).
+    exact (AT_Num D' _ n _ (uniq_rctx_any_schemes gt gr _ Hu) (sat_rxp gt gr D D' _ _ Ht Hr HD Hs) (pf_rxp gt gr _ Hp)).
+  - intros D G d Hu D' HD. exact (AT_Dec D' _ d (uniq_rctx_any_schemes gt gr _ Hu)).
+  - intros D G Hu D' HD. exact (AT_True D' _ (uniq_rctx_any_schemes gt gr _ Hu)).
+  - intros D G Hu D' HD. exact (AT_False D' _ (uniq_rctx_any_schemes gt gr _ Hu)).
+  - intros D G Hu D' HD. exact (AT_Unit D' _ (uniq_rctx_any_schemes gt gr _ Hu)).
+  - intros D G q Hu D' HD. exact (AT_Str D' _ q (uniq_rctx_any_schemes gt gr _ Hu)).
   - intros D G e T1 T2 Hp _ IH D' HD. rewrite rxp_arrow. apply AT_Abs; [ exact (pf_rxp gt gr _ Hp) | ].
     intros x Hx. rewrite dom_rctx in Hx. exact (atyping_al_mono gt gr D' G x T1 _ _ (IH x Hx D' HD)).
   - intros D G e1 e2 T1 T2 Hp _ IH1 _ IH2 D' HD.
@@ -359,7 +359,7 @@ Proof.
     + rewrite length_map. exact Hlen.
     + rewrite <- rxp_grp. exact (pf_rxp gt gr _ Hp).
     + rewrite <- rxp_grp. exact (IH D' HD).
-  - intros D G Hu D' HD. exact (AF_nil D' _ (uniq_rctx gt gr _ Hu)).
+  - intros D G Hu D' HD. exact (AF_nil D' _ (uniq_rctx_any_schemes gt gr _ Hu)).
   - intros D G l e T fs R _ IH1 _ IH2 D' HD.
     exact (AF_cons D' _ l e (rxp gt gr T) fs (rxpr gt gr R) (IH1 D' HD) (IH2 D' HD)).
   - intros D G w Ts T D' HD. exact (AA_nil D' _ w _ _).
@@ -371,7 +371,7 @@ Proof.
 Qed.
 
 Theorem atyping_ren : forall gt gr D G e T, inv gt -> inv gr -> atyping D G e T ->
-  forall D', denv_eq (dperm gt gr D) D' -> atyping D' (rctx gt gr G) e (rxp gt gr T).
+  forall D', denv_eq (dperm gt gr D) D' -> atyping D' (rctx_any_schemes gt gr G) e (rxp gt gr T).
 Proof. intros gt gr D G e T Ht Hr H. exact (proj1 (atyping_ren_mut gt gr Ht Hr) D G e T H). Qed.
 
 Lemma rxp_id : forall T, rxp (fun a => a) (fun a => a) T = T.

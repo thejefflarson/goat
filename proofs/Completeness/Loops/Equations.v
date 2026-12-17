@@ -128,7 +128,7 @@ Definition gsel (o : bop) (A : gty) : gty :=
    - a generalized [let] keeps its definition's copy at [0 :: u] and binds
      the name to the function that makes a copy at any path;
    - a recursive group is one record of its members' types, monomorphic
-     inside, copied per use in the body;
+     inside, copied per use in the body_equations;
    - a spread [{...e1, l: e2}] reads the base as [{l^pi: phi | rho}] and holds
      [(pi, phi, nu)]; a base that lacks [l] (T_SpreadL) is the case where the
      row forces [pi] to [Bool];
@@ -243,13 +243,13 @@ Definition two_spreads : exp :=
            (fs_cons 4 (e_ite e_true (bv 1) (e_rec (fs_cons l_w (bv 3) fs_nil)))
             fs_nil)))))))).
 
-Definition body : gpath := [0; 0; 0; 0].
+Definition body_equations : gpath := [0; 0; 0; 0].
 Definition s1 : gty := pv [] ro_arg.
 Definition s2 : gty := pv [0] ro_arg.
 Definition x : gty := pv [0; 0] ro_arg.
 Definition y : gty := pv [0; 0; 0] ro_arg.
-Definition sp1 : gpath := 0 :: body.
-Definition sp2 : gpath := 1 :: body.
+Definition sp1 : gpath := 0 :: body_equations.
+Definition sp2 : gpath := 1 :: body_equations.
 
 Example two_spreads_held :
   held (cgen_prog two_spreads) =
@@ -257,7 +257,7 @@ Example two_spreads_held :
      (pv sp2 ro_pres, pv sp2 ro_fld, tv (1 :: sp2))].
 Proof. reflexivity. Qed.
 
-Ltac in_list := cbn; repeat (first [ left; reflexivity | right ]).
+Ltac in_list_equations := cbn; repeat (first [ left; reflexivity | right ]).
 
 Example two_spreads_links :
   Forall (fun q => In q (hard (cgen_prog two_spreads)))
@@ -267,13 +267,13 @@ Example two_spreads_links :
      (tv (0 :: sp2), s2);
      (tv (0 :: sp2), gt_Record (gw_Maybe l_next (pv sp2 ro_pres) (pv sp2 ro_fld) (rv sp2 ro_rest)));
      (tv (1 :: sp2), x);
-     (tv (1 :: 2 :: body), y); (tv (1 :: 2 :: body), tv (2 :: body));
-     (tv (2 :: 2 :: body), s2); (tv (2 :: 2 :: body), tv (2 :: body));
-     (tv (1 :: 3 :: body), x); (tv (1 :: 3 :: body), tv (3 :: body));
-     (tv (2 :: 3 :: body), gt_Record (gw_Ext l_w (tv (0 :: 2 :: 3 :: body)) gw_Empty));
-     (tv (2 :: 3 :: body), tv (3 :: body));
-     (tv (0 :: 2 :: 3 :: body), s1)].
-Proof. repeat (apply Forall_cons; [ in_list | ]). apply Forall_nil. Qed.
+     (tv (1 :: 2 :: body_equations), y); (tv (1 :: 2 :: body_equations), tv (2 :: body_equations));
+     (tv (2 :: 2 :: body_equations), s2); (tv (2 :: 2 :: body_equations), tv (2 :: body_equations));
+     (tv (1 :: 3 :: body_equations), x); (tv (1 :: 3 :: body_equations), tv (3 :: body_equations));
+     (tv (2 :: 3 :: body_equations), gt_Record (gw_Ext l_w (tv (0 :: 2 :: 3 :: body_equations)) gw_Empty));
+     (tv (2 :: 3 :: body_equations), tv (3 :: body_equations));
+     (tv (0 :: 2 :: 3 :: body_equations), s1)].
+Proof. repeat (apply Forall_cons; [ in_list_equations | ]). apply Forall_nil. Qed.
 
 Definition presences (E : geqs) : list gty := map (fun '(p, _, _) => p) (held E).
 
@@ -300,7 +300,7 @@ Proof. reflexivity. Qed.
 
 (* A recursive group whose member spreads and calls itself: the group is
    monomorphic inside (the self call reads the copy's own root) and copied
-   per use in the body. *)
+   per use in the body_equations. *)
 Definition group : exp :=
   e_letrec (fs_cons 0 (e_abs (e_spread (bv 0) 1 (e_app (e_proj (bv 1) 0) (bv 0)))) fs_nil)
     (e_rec (fs_cons 2 (e_app (e_proj (bv 0) 0) (e_rec fs_nil))
@@ -313,7 +313,7 @@ Proof. reflexivity. Qed.
 
 Example group_self_mono :
   In (tv [0; 0; 1; 0; 0; 0; 0; 0; 1], tv [0; 0; 0; 1]) (hard (cgen_prog group)).
-Proof. in_list. Qed.
+Proof. in_list_equations. Qed.
 
 (* A literal with a method (T_Obj): the method's type is a function of the
    receiver, the literal's fields followed by the row a use adds. *)
@@ -323,6 +323,6 @@ Example obj_receiver :
   In (tv [0], gt_Arrow (gt_Record (gw_Ext 0 (tv [0]) (gw_Ext 1 (tv [1]) (rv [] ro_tail))))
                        (pv [0] ro_res))
      (hard (cgen_prog obj)).
-Proof. in_list. Qed.
+Proof. in_list_equations. Qed.
 
 End LoopExamples.

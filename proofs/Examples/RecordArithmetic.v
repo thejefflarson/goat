@@ -30,7 +30,7 @@ Import ListNotations.
 
 Definition lx : label := 0.
 Definition ly : label := 1.
-Definition lp : label := 2.
+Definition lp_record_arithmetic : label := 2.
 
 Definition xrec (n : exp) : exp := e_rec (fs_cons lx n fs_nil).
 
@@ -69,12 +69,12 @@ Qed.
 (* ---- nested records, in another order ---- *)
 
 Definition row_inner : row := row_Ext lx typ_Int (row_Ext ly typ_Int row_Empty).
-Definition row_outer : row := row_Ext lp (typ_Record row_inner) (row_Ext lx typ_Int row_Empty).
+Definition row_outer : row := row_Ext lp_record_arithmetic (typ_Record row_inner) (row_Ext lx typ_Int row_Empty).
 
 Definition inner_l : exp := e_rec (fs_cons lx (e_num 2) (fs_cons ly (e_num 3) fs_nil)).
 Definition inner_r : exp := e_rec (fs_cons ly (e_num 7) (fs_cons lx (e_num 11) fs_nil)).
-Definition outer_l : exp := e_rec (fs_cons lp inner_l (fs_cons lx (e_num 4) fs_nil)).
-Definition outer_r : exp := e_rec (fs_cons lx (e_num 5) (fs_cons lp inner_r fs_nil)).
+Definition outer_l : exp := e_rec (fs_cons lp_record_arithmetic inner_l (fs_cons lx (e_num 4) fs_nil)).
+Definition outer_r : exp := e_rec (fs_cons lx (e_num 5) (fs_cons lp_record_arithmetic inner_r fs_nil)).
 
 Example inner_l_types : typing d_any nil inner_l (typ_Record row_inner).
 Proof.
@@ -102,10 +102,10 @@ Example outer_r_types : typing d_any nil outer_r (typ_Record row_outer).
 Proof.
   unfold outer_r, row_outer.
   eapply T_Conv with (T := typ_Record (row_Ext lx typ_Int
-                             (row_Ext lp (typ_Record row_inner) row_Empty))).
+                             (row_Ext lp_record_arithmetic (typ_Record row_inner) row_Empty))).
   - apply T_Record; [ | reflexivity | solve_nodup ]. eapply FT_cons; [ apply T_Num; [ solve_uniq | exact I ] | ].
     eapply FT_cons; [ exact inner_r_types | apply FT_nil; solve_uniq ].
-  - apply teq_rec. apply req_swap. unfold lx, lp. discriminate.
+  - apply teq_rec. apply req_swap. unfold lx, lp_record_arithmetic. discriminate.
 Qed.
 
 Example nested_product_types :
@@ -119,7 +119,7 @@ Qed.
 
 Example nested_product_runs :
   multistep (e_bin outer_l bop_mul outer_r)
-    (e_rec (fs_cons lp (e_rec (fs_cons lx (e_num 22) (fs_cons ly (e_num 21) fs_nil)))
+    (e_rec (fs_cons lp_record_arithmetic (e_rec (fs_cons lx (e_num 22) (fs_cons ly (e_num 21) fs_nil)))
               (fs_cons lx (e_num 20) fs_nil))).
 Proof.
   unfold outer_l, outer_r, inner_l, inner_r.

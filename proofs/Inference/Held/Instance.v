@@ -114,10 +114,10 @@ Lemma reqD_maybe_fld : forall D l P A B R,
   reqD D (row_Maybe l P A R) (row_Maybe l P B R).
 Proof.
   intros D l P A B R Hc. unfold reqD. rewrite !nfR_maybe.
-  destruct (is_abs P && rlacksD D l (nfR D R)) eqn:Hd; [ apply req_refl | ].
+  destruct (is_abs P && rlacksD D l (nfR D R)) eqn:Hd; [ apply req_refl_ott_lemmas | ].
   destruct Hc as [-> | Ht].
   - cbn [nfT]. apply req_absf.
-  - apply req_maybe; [ apply teq_refl | exact Ht | apply req_refl ].
+  - apply req_maybe; [ apply teq_refl_ott_lemmas | exact Ht | apply req_refl_ott_lemmas ].
 Qed.
 
 Lemma teqD_maybe_fld : forall D l P A B R,

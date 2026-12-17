@@ -381,7 +381,7 @@ Definition op_tree (o : bop) : tree := Node (op_rule o) [Leaf (TSym (op_text o))
 
 Definition not_tree : tree := Node R_not_op [Leaf (TSym "not")].
 
-(* The tree an operator of a run makes. *)
+(* The tree an operator of a run_precedence makes. *)
 Definition lop_tree (o : lop) : tree :=
   match o with
   | L_or => Node R_or_op [Leaf (TSym "or")]
@@ -718,7 +718,7 @@ Qed.
 Definition loop_atoms (start stop body : exp) : atoms :=
   fv_exp start `union` fv_exp stop `union` fv_exp body.
 
-(* `go(i + 1)`, run after the body. *)
+(* `go(i + 1)`, run_precedence after the body. *)
 Definition loop_call (g i : termvar) : exp :=
   e_app (e_fvar_f g) (e_bin (e_fvar_f i) bop_add (e_num 1)).
 
@@ -764,7 +764,7 @@ Lemma lc_counted : forall s t g i start stop op body,
   lc start -> lc stop -> lc body -> lc (counted s t g i start stop op body).
 Proof.
   intros s t g i start stop op body Hstart Hstop Hbody. unfold counted.
-  set (run := e_letrec (group_fields [g] [counted_fun g t i op body])
+  set (run_precedence := e_letrec (group_fields [g] [counted_fun g t i op body])
                        (bind_group [g] (e_app (e_fvar_f g) (e_fvar_f s)))).
   assert (Hstep : lc (e_ite (e_bin (e_fvar_f i) op (e_fvar_f t))
                             (e_let body (loop_call g i)) e_unit))
@@ -772,14 +772,14 @@ Proof.
   assert (Hfun : Forall lc [counted_fun g t i op body]).
   { apply Forall_cons; [ | apply Forall_nil ].
     exact (lc_curry [i] _ Hstep). }
-  assert (Hrun : lc run).
+  assert (Hrun : lc run_precedence).
   { split.
     - exact (lcf_group_fields [g] _ Hfun).
     - exact (proj1 lc_bind_group_mut (e_app (e_fvar_f g) (e_fvar_f s)) 0 [g] (conj I I)). }
-  assert (Hin : lc_at 1 (close_exp t run))
+  assert (Hin : lc_at 1 (close_exp t run_precedence))
     by (apply (proj1 lc_close_mut); exact Hrun).
-  assert (Hmid : lc (e_let stop (close_exp t run))) by exact (conj Hstop Hin).
-  assert (Hout : lc_at 1 (close_exp s (e_let stop (close_exp t run))))
+  assert (Hmid : lc (e_let stop (close_exp t run_precedence))) by exact (conj Hstop Hin).
+  assert (Hout : lc_at 1 (close_exp s (e_let stop (close_exp t run_precedence))))
     by (apply (proj1 lc_close_mut); exact Hmid).
   exact (conj Hstart Hout).
 Qed.
@@ -1451,7 +1451,7 @@ Section Denotation.
     | [] => []
     end.
 
-  (* A run of function declarations is one group when every cut between two of
+  (* A run_precedence of function declarations is one group when every cut between two of
      its members is crossed by a mention: a member before the cut names one
      after it. *)
   Definition cut_linked (ns : list termvar) (vs : list exp) (j : nat) : bool :=
@@ -2447,15 +2447,15 @@ Proof.
   - (* function declarations, none *) exact (Forall_nil _).
   - (* function declarations, one more *)
     intros d x v ds xs vs Hd IHd _ _ IHds. exact (Forall_cons v IHd IHds).
-  - (* math: the run resolved *)
+  - (* math: the run_precedence resolved *)
     intros cs is e Hrun IH Hres. exact (resolve_lc is e IH Hres).
   - (* operand, a chain *)
     intros cs e Hchain IH. exact (Forall_cons (I_val e) IH (Forall_nil _)).
   - (* operand, behind a not *)
     intros cs is Hopd IH. exact (Forall_cons I_not I IH).
-  - (* run, one operand *)
+  - (* run_precedence, one operand *)
     intros cs is Hopd IH. exact IH.
-  - (* run, an operator and more *)
+  - (* run_precedence, an operator and more *)
     intros c1 is1 o c2 is2 Hopd IH1 Hne Hrun IH2.
     apply Forall_app. split; [ exact IH1 | exact (Forall_cons (I_op o) I IH2) ].
   - (* chain, head *)

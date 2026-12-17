@@ -64,14 +64,14 @@ Definition DoneA (L LR : atoms) (D1 : denv) (G : ctx) (w : gdecl) (Tsr : list ty
   (ars : arms) (D : denv) (n : nat) (Sg : sub) (T : typ) : Prop :=
   exists s D' n' S2 T3 ars',
     Stable (fun f => infer_arms f D G w Tsr x res ars n = Some (s, D', T3, n', ars', nil)) /\
-    SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv T3 /\ FrQ D' D1 S2 n' T3 /\
+    SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv_no_presence_unifier T3 /\ FrQ D' D1 S2 n' T3 /\
     teq (apT S2 T3) T.
 
 Definition ArmsCtx (Dd : denv) (w : gdecl) (Ts0 : list typ) (T : typ) (Dc : denv) (n : nat) (Sg : sub)
   (Tsr : list typ) (res : typ) (L LR : atoms) : Prop :=
   FrQ Dc Dd Sg n (spine Tsr) /\ FrQ Dc Dd Sg n res /\ spn w 0 (spine Tsr) /\
   ftv_typ (spine Tsr) [<=] L /\ frv_typ (spine Tsr) [<=] LR /\ ftv_typ res [<=] L /\ frv_typ res [<=] LR /\
-  Forall2 (fun Tr T0 => teq (apT Sg Tr) T0) Tsr Ts0 /\ teq (apT Sg res) T /\ nv (spine Tsr) /\ nv res.
+  Forall2 (fun Tr T0 => teq (apT Sg Tr) T0) Tsr Ts0 /\ teq (apT Sg res) T /\ nv_no_presence_unifier (spine Tsr) /\ nv_no_presence_unifier res.
 
 Definition ArmsStmt (Dd : denv) (Gd : ctx) (w : gdecl) (Ts0 : list typ) (T : typ) (ars : arms) : Prop :=
   forall L LR D n Sg G Tsr x res,
@@ -103,7 +103,7 @@ Proof.
   induction Ts as [|T Ts IH]; intros H; constructor; [ exact (proj1 H) | exact (IH (proj2 H)) ].
 Qed.
 
-Lemma nv_spine_inv : forall Ts, nv (spine Ts) -> Forall nv Ts.
+Lemma nv_spine_inv : forall Ts, nv_no_presence_unifier (spine Ts) -> Forall nv_no_presence_unifier Ts.
 Proof.
   induction Ts as [|T Ts IH]; intros H; constructor; [ exact (proj1 H) | exact (IH (proj2 H)) ].
 Qed.
@@ -163,7 +163,7 @@ Qed.
    facts the rest of the arms start from. *)
 Lemma Q_arm_unify : forall Dd Gd w Ts0 T L LR Sg n s1 Lm LRm D1 n1 S1 G T1 Tsr res,
   QS Dd Gd Lm LRm D1 n1 S1 (apC s1 G) -> Acc Dd L LR Sg n s1 D1 n1 S1 Lm LRm ->
-  FrQ D1 Dd S1 n1 T1 -> nv T1 -> ftv_typ T1 [<=] Lm -> frv_typ T1 [<=] LRm -> teq (apT S1 T1) T ->
+  FrQ D1 Dd S1 n1 T1 -> nv_no_presence_unifier T1 -> ftv_typ T1 [<=] Lm -> frv_typ T1 [<=] LRm -> teq (apT S1 T1) T ->
   ArmsCtx Dd w Ts0 T D1 n1 S1 (map (apT s1) Tsr) (apT s1 res) Lm LRm ->
   exists s2 D2 n2 S3,
     Stable (fun f => unify_coD f D1 T1 (apT s1 res) n1 = Some (s2, D2, nil, n2)) /\
@@ -172,7 +172,7 @@ Lemma Q_arm_unify : forall Dd Gd w Ts0 T L LR Sg n s1 Lm LRm D1 n1 S1 G T1 Tsr r
     QS Dd Gd (lnT s2 Lm LRm typ_Unit) (lnR s2 Lm LRm typ_Unit) D2 n2 S3 (apC s2 (apC s1 G)) /\
     ArmsCtx Dd w Ts0 T D2 n2 S3 (map (apT s2) (map (apT s1) Tsr)) (apT s2 (apT s1 res))
       (lnT s2 Lm LRm typ_Unit) (lnR s2 Lm LRm typ_Unit) /\
-    FrQ D2 Dd S3 n2 (apT s2 (apT s1 res)) /\ nv (apT s2 (apT s1 res)).
+    FrQ D2 Dd S3 n2 (apT s2 (apT s1 res)) /\ nv_no_presence_unifier (apT s2 (apT s1 res)).
 Proof.
   intros Dd Gd w Ts0 T L LR Sg n s1 Lm LRm D1 n1 S1 G T1 Tsr res HQ1 Acc1 FT1 Hnv1 HsT HsT' Heq1 HC1.
   destruct FT1 as (pT & aT & sT & eT & lT).

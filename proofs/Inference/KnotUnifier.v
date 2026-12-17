@@ -279,7 +279,7 @@ Proof. intros D n T1 T2 s D' n' H. discriminate. Qed.
 Lemma spec_base : forall D n T, Spec D n T T (Some (sid, D, n)).
 Proof.
   intros D n T s D' n' H _ _. inversion H; subst; clear H.
-  apply lift_teq. split; [ apply OkS_id | split; [ apply teq_refl | exact (GoodU_id _ _) ] ].
+  apply lift_teq. split; [ apply OkS_id | split; [ apply teq_refl_ott_lemmas | exact (GoodU_id _ _) ] ].
 Qed.
 
 Lemma tie_k_sound : forall D a T n, lct 0 T ->
@@ -349,7 +349,7 @@ Proof.
   intros D n a b s D' n' H H1 H2.
   destruct (Atom.eq_dec a b) as [->|Hne].
   - inversion H; subst. apply lift_teq.
-    split; [apply OkS_id | split; [apply teq_refl | exact (GoodU_id _ _) ]].
+    split; [apply OkS_id | split; [apply teq_refl_ott_lemmas | exact (GoodU_id _ _) ]].
   - assert (Eoa : occT a (typ_Var b) = false).
     { unfold occT. simpl. apply Bool.orb_false_iff. split; [ | reflexivity ].
       apply AtomSetFacts.not_mem_iff. intro Hin.
@@ -499,7 +499,7 @@ Proof.
         refine (conj Hok (conj _ Hg)). exists 0. apply UE_teq.
         change (apT s (typ_Mu B1)) with (typ_Mu (apT s B1)).
         change (apT s (typ_Mu B1')) with (typ_Mu (apT s B1')).
-        rewrite (proj1 typ_eqb_eq_mut _ _ Eeq). apply teq_refl.
+        rewrite (proj1 typ_eqb_eq_mut _ _ Eeq). apply teq_refl_ott_lemmas.
       * exact (spec_unfold_left D n B1 (typ_Mu B1') _ (IHt D _ _ n) s D' n' H H1 H2).
     + (* Grp, Grp *)
       destruct (gdecl_eq_dec w1 w1') as [->|]; [ | apply spec_none ].
@@ -563,7 +563,7 @@ Proof.
            end);
       try apply Hgen.
     + intros s D' n' H H1 H2. inversion H; subst.
-      apply lift_req. split; [apply OkS_id | split; [apply req_refl | exact (GoodU_id _ _) ]].
+      apply lift_req. split; [apply OkS_id | split; [apply req_refl_ott_lemmas | exact (GoodU_id _ _) ]].
     + (* Empty, Maybe: the same equation read the other way *)
       intros s D' n' H H1 H2.
       destruct (IHr D _ _ n s D' n' H H2 H1) as (Hs & [m Hr] & Hg).
@@ -572,7 +572,7 @@ Proof.
       intros s D' n' H H1 H2.
       destruct (Atom.eq_dec r q) as [->|Hne].
       * inversion H; subst. apply lift_req.
-        split; [apply OkS_id | split; [apply req_refl | exact (GoodU_id _ _) ]].
+        split; [apply OkS_id | split; [apply req_refl_ott_lemmas | exact (GoodU_id _ _) ]].
       * apply lift_req. exact (bind_row_sound _ _ _ _ _ _ _ H H1 H2).
 Qed.
 

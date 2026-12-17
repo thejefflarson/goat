@@ -47,7 +47,7 @@ Require Import Goat.Completeness.Conversion.Schemes.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
-Lemma EvT_var : forall c, ev c -> EvT (typ_Var c).
+Lemma EvT_var_gen_mono : forall c, ev c -> EvT (typ_Var c).
 Proof.
   intros c Hc. split; intros x Hx; simpl in Hx;
     [ apply AtomSetFacts.singleton_iff in Hx; subst; exact Hc | fsetdec ].
@@ -213,7 +213,7 @@ Proof.
       apply EvT_ap_gen; [ apply EvT_Record; exact (EvR_er _ Hpb) | | ].
       * intros c Hc. destruct (in_dec_set c (s_tq sd)) as [Hq|Hq].
         -- exact (HPev _ (t7 c Hq)).
-        -- rewrite (t1 c Hq). apply EvT_var. exact (proj1 (EvR_er _ Hpb) c Hc).
+        -- rewrite (t1 c Hq). apply EvT_var_gen_mono. exact (proj1 (EvR_er _ Hpb) c Hc).
       * intros p Hp. destruct (in_dec_set p (s_rq sd)) as [Hq|Hq].
         -- exact (t8 p Hq).
         -- rewrite (t2 p Hq). split; intros x Hx; simpl in Hx;

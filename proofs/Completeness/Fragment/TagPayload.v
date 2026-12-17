@@ -170,7 +170,7 @@ Lemma QS_unify_fresh_list : forall Dd Gd L LR D n Sx G Us X1 X2,
   QS Dd Gd L LR D n Sx G -> Forall PQ Us ->
   pf X1 -> pf X2 -> ftv_typ X1 [<=] L -> frv_typ X1 [<=] LR ->
   ftv_typ X2 [<=] Lx n Us L -> frv_typ X2 [<=] LR ->
-  ps Sx X1 -> ps (supds Sx n Us) X2 -> teq (apT Sx X1) (apT (supds Sx n Us) X2) -> nv X1 -> nv X2 ->
+  ps Sx X1 -> ps (supds Sx n Us) X2 -> teq (apT Sx X1) (apT (supds Sx n Us) X2) -> nv_no_presence_unifier X1 -> nv_no_presence_unifier X2 ->
   exists s D3 n3 S3,
     Stable (fun f => unify_coD f D X1 X2 (n + length Us) = Some (s, D3, nil, n3)) /\
     SemW evA evA L LR Dd Sx n s D3 n3 S3 /\
@@ -313,22 +313,22 @@ Proof. intros w Ts [Hv (Hp & _)]. exact (PQ_spine_ev Ts Hv Hp). Qed.
 
 (* ---- the payload of a tag has no presence variable ---- *)
 
-Lemma nv_spine : forall Ts, Forall nv Ts -> nv (spine Ts).
+Lemma nv_spine : forall Ts, Forall nv_no_presence_unifier Ts -> nv_no_presence_unifier (spine Ts).
 Proof.
   induction Ts as [|T Ts IH]; intros HF; simpl; [ exact I | ].
   inversion HF as [|T' Ts' HT HF']; subst. exact (conj HT (IH HF')).
 Qed.
 
-Lemma nv_slots_row : forall w Ts cs i, Forall nv Ts -> nvr (slots_row w Ts i cs).
+Lemma nv_slots_row : forall w Ts cs i, Forall nv_no_presence_unifier Ts -> nvr (slots_row w Ts i cs).
 Proof.
   intros w Ts cs. induction cs as [|c cs IH]; intros i HF; simpl; [ exact I | ].
   refine (conj _ (IH _ HF)).
   destruct (slot_ty_cases w Ts c) as [E|[E|[E|[E|[E|[E|E]]]]]]; rewrite E; simpl; try exact I.
   - exact (nv_spine Ts HF).
-  - exact (nth_P nv Ts (c - 6) HF I).
+  - exact (nth_P nv_no_presence_unifier Ts (c - 6) HF I).
 Qed.
 
-Lemma nv_tag_payload : forall w Ts tg, Forall nv Ts -> nv (tag_payload w Ts tg).
+Lemma nv_tag_payload : forall w Ts tg, Forall nv_no_presence_unifier Ts -> nv_no_presence_unifier (tag_payload w Ts tg).
 Proof.
   intros w Ts tg HF. unfold tag_payload. destruct (nth_error (gtags w) tg) as [cs|]; [ | exact I ].
   unfold payload_ty. destruct cs as [|c cs]; [ exact I | ]. simpl. exact (nv_slots_row w Ts (c :: cs) 0 HF).

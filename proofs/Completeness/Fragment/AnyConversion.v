@@ -85,15 +85,15 @@ Qed.
 (* ---- the induction ---- *)
 
 Definition CV (n : nat) : Prop :=
-  (forall e, esz e < n -> forall D G T, atyping D G e T -> GEv G -> EvT T ->
+  (forall e, esz e < n -> forall D G T, atyping D G e T -> GEv_any G -> EvT T ->
      forall N, Dsupp2 D N -> ctypingQ D G e T) /\
-  (forall fs, fsz fs < n -> forall D G R, aftyping D G fs R -> GEv G ->
+  (forall fs, fsz fs < n -> forall D G R, aftyping D G fs R -> GEv_any G ->
      EvT (typ_Record R) -> forall N, Dsupp2 D N -> ftypingQ D G fs R) /\
-  (forall ars, asz ars < n -> forall D G w Ts T, aarms D G w Ts T ars -> GEv G ->
+  (forall ars, asz ars < n -> forall D G w Ts T, aarms D G w Ts T ars -> GEv_any G ->
      EvT T -> EvT (typ_Grp w (spine Ts)) -> forall N, Dsupp2 D N -> armsQ D G w Ts T ars).
 
 Lemma cv_fields : forall n, CV n -> forall D G fs R, aftyping D G fs R -> fsz fs < S n ->
-  GEv G -> EvT (typ_Record R) -> forall N, Dsupp2 D N -> ftypingQ D G fs R.
+  GEv_any G -> EvT (typ_Record R) -> forall N, Dsupp2 D N -> ftypingQ D G fs R.
 Proof.
   intros n (I1 & I2 & I3) D G fs R Hf.
   induction Hf as [ D G Hu | D G l e T fs R He Hf IH ]; intros Hs HG HT N HD.
@@ -103,7 +103,7 @@ Proof.
 Qed.
 
 Lemma cv_arms : forall n, CV n -> forall D G w Ts T ars, aarms D G w Ts T ars -> asz ars < S n ->
-  GEv G -> EvT T -> EvT (typ_Grp w (spine Ts)) -> forall N, Dsupp2 D N -> armsQ D G w Ts T ars.
+  GEv_any G -> EvT T -> EvT (typ_Grp w (spine Ts)) -> forall N, Dsupp2 D N -> armsQ D G w Ts T ars.
 Proof.
   intros n (I1 & I2 & I3) D G w Ts T ars Ha.
   induction Ha as [ D G w Ts T | D G w Ts T e He | D G w Ts T tg e rest Hb Hr IH ]; intros Hs HG HT HTs N HD.
@@ -112,12 +112,12 @@ Proof.
   - simpl in Hs. refine (AQ_cons D G w Ts T tg e rest _ (IH ltac:(lia) HG HT HTs N HD)).
     intros x Hx.
     refine (I1 _ _ D ((x ~ sch_mono (tag_payload w Ts tg)) ++ G) T (Hb x Hx)
-              (GEv_cons x (sch_mono (tag_payload w Ts tg)) G (EvT_tag_payload w Ts tg (EvT_spine_inv Ts HTs)) HG) HT N HD).
+              (GEv_cons_any x (sch_mono (tag_payload w Ts tg)) G (EvT_tag_payload w Ts tg (EvT_spine_inv Ts HTs)) HG) HT N HD).
     rewrite esz_open. lia.
 Qed.
 
 Lemma cv_anc : forall n, CV n -> forall D G e T, anc D G e T -> esz e < S n ->
-  GEv G -> EvT T -> forall N, Dsupp2 D N -> ctypingQ D G e T.
+  GEv_any G -> EvT T -> forall N, Dsupp2 D N -> ctypingQ D G e T.
 Proof.
   intros n ICV D G e T Hp. pose proof ICV as (I1 & I2 & I3).
   destruct Hp as [ D0 G0 x s0 T0 Hu Hb Hi | D0 G0 i T0 Hu Hs0 Hp0 | D0 G0 d Hu | D0 G0 Hu | D0 G0 Hu | D0 G0 Hu | D0 G0 q Hu
@@ -137,7 +137,7 @@ Proof.
   - exact (CQ_Str D0 G0 q).
   - destruct (EvT_arrow_inv _ _ HT) as [HT1 HT2].
     apply CQ_Abs; [ exact (conj HT1 Hp1) | ]. intros x Hx.
-    refine (I1 _ _ D0 ((x ~ sch_mono T1) ++ G0) T2 (Hb x Hx) (GEv_cons x (sch_mono T1) G0 HT1 HG) HT2 N HD).
+    refine (I1 _ _ D0 ((x ~ sch_mono T1) ++ G0) T2 (Hb x Hx) (GEv_cons_any x (sch_mono T1) G0 HT1 HG) HT2 N HD).
     rewrite esz_open. lia.
   - destruct (swap_node G0 N T2 T1 HG HN HT) as (gt & gr & Ht & Hr & Hfix & HT2 & HE).
     pose proof (move_node _ _ _ _ gt gr N H1 Ht Hr HD Hfix) as H1'. rewrite rxp_arrow, HT2 in H1'.
@@ -181,11 +181,11 @@ Proof.
         refine (I1 _ _ D0 ((x ~ gen (pin_ctx (rxp gt gr T1) G0) (rxp gt gr T1) (fun _ => k_Any) (fun _ => rk_any)) ++ G0) T2
                   (atyping_al _ _ _ _ (Hb' x Hx) _
                      (ctx_alA_cons x _ _ _ _ (sch_alA_gen_mono G0 _ _ _) (ctx_alA_refl G0)))
-                  (GEv_cons x (gen (pin_ctx (rxp gt gr T1) G0) (rxp gt gr T1) (fun _ => k_Any) (fun _ => rk_any)) G0 HE HG) HT N HD).
+                  (GEv_cons_any x (gen (pin_ctx (rxp gt gr T1) G0) (rxp gt gr T1) (fun _ => k_Any) (fun _ => rk_any)) G0 HE HG) HT N HD).
         rewrite esz_open. lia.
     + refine (CQ_LetMono D0 G0 e1 e2 (rxp gt gr T1) T2 Eg (I1 e1 ltac:(lia) D0 G0 _ H1' HG HE N HD) _).
       intros x Hx.
-      refine (I1 _ _ D0 ((x ~ sch_mono (rxp gt gr T1)) ++ G0) T2 (Hb' x Hx) (GEv_cons x (sch_mono (rxp gt gr T1)) G0 HE HG) HT N HD).
+      refine (I1 _ _ D0 ((x ~ sch_mono (rxp gt gr T1)) ++ G0) T2 (Hb' x Hx) (GEv_cons_any x (sch_mono (rxp gt gr T1)) G0 HE HG) HT N HD).
       rewrite esz_open. lia.
   - refine (cv_letG D0 G0 e1 e2 T1 T2 k rk Tm N Hg Hp Hl H1 Hb HG HT HD _ _).
     + intros D' T' N' Hd HT' HN'. exact (I1 e1 ltac:(lia) D' G0 T' Hd HG HT' N' HN').
@@ -194,7 +194,7 @@ Proof.
   - refine (cv_letrec D0 G0 fs e2 R T0 k rk N Hfg Hpr HF Hb HG HT HD _ _).
     + intros p D' R' N' Hp Hd HT' HN'.
       refine (I2 _ _ D' ((p ~ sch_mono (typ_Record R')) ++ G0) R' Hd
-                (GEv_cons p (sch_mono (typ_Record R')) G0 HT' HG) HT' N' HN').
+                (GEv_cons_any p (sch_mono (typ_Record R')) G0 HT' HG) HT' N' HN').
       rewrite fsz_open. lia.
     + intros x s Hx Hsg Hd.
       refine (I1 _ _ D0 ((x ~ s) ++ G0) T0 Hd Hsg HT N HD). rewrite esz_open. lia.
@@ -224,7 +224,7 @@ Proof.
 Qed.
 
 Lemma cv_atyping : forall n, CV n -> forall D G e T, atyping D G e T -> esz e < S n ->
-  GEv G -> EvT T -> forall N, Dsupp2 D N -> ctypingQ D G e T.
+  GEv_any G -> EvT T -> forall N, Dsupp2 D N -> ctypingQ D G e T.
 Proof.
   intros n ICV D G e T Hp Hs HG HT N HD.
   destruct (atyping_anc _ _ _ _ Hp) as (T0 & Ha & Ht).

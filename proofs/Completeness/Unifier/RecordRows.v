@@ -112,7 +112,7 @@ Qed.
 Lemma push_sort_drowW : forall l D k n sp D' n',
   push_sort D k l n = (sp, D', n') -> DrowW D -> DrowW D'.
 Proof.
-  intros l D k n sp D' n' H Hd r. rewrite (push_sort_drk _ _ _ _ _ _ _ H). exact (Hd r).
+  intros l D k n sp D' n' H Hd r. rewrite (push_sort_drk_bind_row _ _ _ _ _ _ _ H). exact (Hd r).
 Qed.
 
 Lemma push_sort_r_drowW : forall l D k n sr D' n',

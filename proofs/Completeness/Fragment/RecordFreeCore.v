@@ -190,7 +190,7 @@ Proof.
               (LEv_fresh (S n1) LRm HREm) HLv2 HpT (conj I I) HsT1 HsT2 HsU1 HsU2 HpsT (conj I I) HteqU)
     as (s2 & D2 & n2 & S3 & Stu & Sem & Stt & _).
   assert (HN2 : NvS s2).
-  { destruct Stt as [f0 Hf0]. exact (unify_tD_nv f0 _ T T2 _ _ _ _ Hnv (conj I I : nv T2) (Hf0 f0 (le_n f0))). }
+  { destruct Stt as [f0 Hf0]. exact (unify_tD_nv f0 _ T T2 _ _ _ _ Hnv (conj I I : nv_no_presence_unifier T2) (Hf0 f0 (le_n f0))). }
   pose proof (SemW_of_G _ _ _ _ _ _ _ _ _ _ _ Sem) as Sw.
   assert (SwM : SemW evA evA Lm LRm D1 S1 n1 s2 D2 n2 S3).
   { refine (SemW_weaken evA evA Lm LRm D1 S1 S2' n1 (n1 + 2) s2 D2 n2 S3 ltac:(lia) _ Ag AgR).
@@ -321,7 +321,7 @@ Proof.
               (LEv_fresh (S n1) LRm HREm) HLv2 HpT (conj I I) HsT1 HsT2 HsU1 HsU2 HpsT (conj I I) HteqU)
     as (s2 & D2 & n2 & S3 & Stu & Sem & Stt & _).
   assert (HN2 : NvS s2).
-  { destruct Stt as [f0 Hf0]. exact (unify_tD_nv f0 _ T T2 _ _ _ _ Hnv (conj I I : nv T2) (Hf0 f0 (le_n f0))). }
+  { destruct Stt as [f0 Hf0]. exact (unify_tD_nv f0 _ T T2 _ _ _ _ Hnv (conj I I : nv_no_presence_unifier T2) (Hf0 f0 (le_n f0))). }
   pose proof (SemW_of_G _ _ _ _ _ _ _ _ _ _ _ Sem) as Sw.
   assert (SwM : SemW evA evA Lm LRm D1 S1 n1 s2 D2 n2 S3).
   { refine (SemW_weaken evA evA Lm LRm D1 S1 S2' n1 (n1 + 2) s2 D2 n2 S3 ltac:(lia) _ Ag AgR).
