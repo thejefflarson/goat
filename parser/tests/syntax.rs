@@ -2,6 +2,7 @@
 
 use goat_parser::cst::Node;
 use goat_parser::interp::parse;
+use goat_parser::rule::Rule;
 
 fn accepts(source: &str) -> bool {
     parse(source).is_ok()
@@ -25,9 +26,9 @@ fn shape(source: &str) -> String {
     fn walk(node: Node) -> String {
         let inner: Vec<String> = node.children().map(walk).collect();
         if inner.is_empty() {
-            format!("{}({:?})", node.kind(), node.text())
+            format!("{}({:?})", node.label(), node.text())
         } else {
-            format!("{}[{}]", node.kind(), inner.join(" "))
+            format!("{}[{}]", node.label(), inner.join(" "))
         }
     }
     walk(
@@ -40,7 +41,7 @@ fn shape(source: &str) -> String {
 /// Every node kind in the tree, pre-order.
 fn kinds(source: &str) -> Vec<String> {
     fn walk(node: Node, out: &mut Vec<String>) {
-        out.push(node.kind().to_string());
+        out.push(node.label().to_string());
         node.children().for_each(|c| walk(c, out));
     }
     let mut out = Vec::new();
@@ -426,15 +427,18 @@ fn match_arms() {
     let tree = parse(source).unwrap();
     let m = tree
         .root()
-        .child("expr")
+        .child(Rule::Expr)
         .unwrap()
-        .child("match_expr")
+        .child(Rule::MatchExpr)
         .unwrap();
-    let parts: Vec<_> = m.children().map(|n| n.kind()).collect();
-    assert_eq!(parts, ["expr", "arm", "arm", "expr"]);
-    let arm = m.child("arm").unwrap();
-    let parts: Vec<_> = arm.children().map(|n| n.kind()).collect();
-    assert_eq!(parts, ["pattern", "expr"]);
+    let parts: Vec<_> = m.children().map(|n| n.rule()).collect();
+    assert_eq!(
+        parts,
+        [Rule::Expr, Rule::Arm, Rule::Arm, Rule::Expr].map(Some)
+    );
+    let arm = m.child(Rule::Arm).unwrap();
+    let parts: Vec<_> = arm.children().map(|n| n.rule()).collect();
+    assert_eq!(parts, [Rule::Pattern, Rule::Expr].map(Some));
 
     for source in [
         "match x do 0 then 1 done",
@@ -445,13 +449,13 @@ fn match_arms() {
         let tree = parse(source).unwrap();
         let arm = tree
             .root()
-            .child("expr")
-            .and_then(|e| e.child("match_expr"))
-            .and_then(|m| m.child("arm"))
+            .child(Rule::Expr)
+            .and_then(|e| e.child(Rule::MatchExpr))
+            .and_then(|m| m.child(Rule::Arm))
             .unwrap();
         assert_eq!(
-            arm.children().next().unwrap().kind(),
-            "literal_pattern",
+            arm.children().next().unwrap().rule(),
+            Some(Rule::LiteralPattern),
             "{source}"
         );
     }
@@ -526,13 +530,13 @@ fn destructuring_parameters() {
     let tree = parse("program({x, y}) do x + y done").unwrap();
     let function = tree
         .root()
-        .child("expr")
+        .child(Rule::Expr)
         .unwrap()
-        .child("function")
+        .child(Rule::Function)
         .unwrap();
-    let params = function.child("params").unwrap();
-    let kinds: Vec<_> = params.children().map(|n| n.kind()).collect();
-    assert_eq!(kinds, ["record_pattern"]);
+    let params = function.child(Rule::Params).unwrap();
+    let kinds: Vec<_> = params.children().map(|n| n.rule()).collect();
+    assert_eq!(kinds, [Some(Rule::RecordPattern)]);
     assert_accepts(&[
         "program(a, {x, ...r}, b) do a done",
         "program({...r}) do r done",

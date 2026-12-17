@@ -3,6 +3,7 @@
 
 use goat_parser::interp::parse_recovering;
 use goat_parser::query::{Role, TokenContext};
+use goat_parser::rule::Rule;
 
 /// The source and the cursor: the last `|`, since a tag declaration has its own.
 fn split(marked: &str) -> (String, usize) {
@@ -17,7 +18,7 @@ fn path(marked: &str) -> Vec<String> {
         .cst
         .enclosing_path(cursor)
         .iter()
-        .map(|n| n.kind().to_string())
+        .map(|n| n.label().to_string())
         .collect()
 }
 
@@ -90,9 +91,9 @@ fn the_path_always_starts_at_the_root_even_past_the_end() {
         .cst
         .enclosing_path(500)
         .iter()
-        .map(|n| n.kind())
+        .map(|n| n.rule())
         .collect();
-    assert_eq!(kinds, ["goat"]);
+    assert_eq!(kinds, [Some(Rule::Goat)]);
 }
 
 #[test]

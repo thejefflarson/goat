@@ -1,4 +1,5 @@
 use super::*;
+use crate::invariant::required;
 
 /// The environment as the index sees it: a symbol counts for a variable when it is bound and
 /// does not quantify the variable itself.
@@ -255,9 +256,11 @@ impl Inferer {
     /// `{a: 1}` is one record, not a fresh one at every use. `open_literals`
     /// lets a literal's variable quantify (ADR 0039).
     pub(super) fn generalize(&mut self, ty: &Ty, open_literals: bool) -> Scheme {
-        self.generalize_group(std::slice::from_ref(ty), open_literals)
-            .pop()
-            .expect("one type, one scheme")
+        required(
+            self.generalize_group(std::slice::from_ref(ty), open_literals)
+                .pop(),
+            "one type, one scheme",
+        )
     }
 
     /// [`Self::generalize`] for the members of a recursive group, every member against the one
@@ -296,7 +299,8 @@ impl Inferer {
     /// reaches them through `self`, which the environment holds as one
     /// variable, so generalizing must leave them alone too.
     pub(super) fn self_def_vars(&self) -> BTreeSet<TypeVar> {
-        envtrack::receiver_vars(&self.u.store, &RESOLVE_DEPTHS).expect(
+        required(
+            envtrack::receiver_vars(&self.u.store, &RESOLVE_DEPTHS),
             "a type is bound more than a million levels deep, or a presence is not a presence",
         )
     }

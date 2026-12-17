@@ -1,4 +1,5 @@
 use super::*;
+use crate::invariant::required;
 
 /// Record `span` as where the item in field `index` of a payload was written.
 pub(super) fn mark_element(payload: &mut Ty, index: usize, span: Span) {
@@ -101,11 +102,13 @@ pub(super) fn inference_order(fields: &[(String, Expr)]) -> Vec<usize> {
         let pending = || (0..methods.len()).filter(|&m| !done[methods[m]]);
         let after_calls = |m: &usize| calls[*m].iter().all(|&j| done[j]);
         let after_all = |m: &usize| !hands_on_self[*m] || ordered.len() + 1 == methods.len();
-        let next = pending()
-            .find(|m| after_calls(m) && after_all(m))
-            .or_else(|| pending().find(after_calls))
-            .or_else(|| pending().next())
-            .expect("a method is left");
+        let next = required(
+            pending()
+                .find(|m| after_calls(m) && after_all(m))
+                .or_else(|| pending().find(after_calls))
+                .or_else(|| pending().next()),
+            "a method is left",
+        );
         done[methods[next]] = true;
         ordered.push(methods[next]);
     }
@@ -113,7 +116,7 @@ pub(super) fn inference_order(fields: &[(String, Expr)]) -> Vec<usize> {
     (0..fields.len())
         .map(|i| {
             if is_method(&fields[i].1) {
-                ordered.next().expect("one per method")
+                required(ordered.next(), "one per method")
             } else {
                 i
             }
@@ -385,7 +388,7 @@ impl Inferer {
                     seen: HashSet::new(),
                 });
                 let value_ty = self.infer(value);
-                let frame = self.member_frames.pop().expect("the frame pushed above");
+                let frame = required(self.member_frames.pop(), "the frame pushed above");
                 let seed = self.env[symbol].ty.clone();
                 self.unify(&value_ty, &seed, value.span);
                 let flows = self.flows.split_off(flows_from);

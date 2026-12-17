@@ -1,6 +1,7 @@
 //! Tags: declaring them, their payload types, and lowering a tag expression.
 
 use super::*;
+use crate::invariant::required;
 
 impl Lower {
     pub(super) fn rank(&mut self, tag: &str) {
@@ -30,14 +31,14 @@ impl Lower {
         let mut declared: Vec<String> = Vec::new();
         for case in cases {
             let mut parts = case.children();
-            let name = parts.next().expect("a tag case names its tag");
+            let name = required(parts.next(), "a tag case names its tag");
             let span = self.span_of(&name);
             let payload: Vec<Ty> = parts
                 .map(|ty| self.payload_ty(&ty, group_name.as_deref(), &mut recursive, &mut params))
                 .collect();
             let payload = match payload.len() {
                 0 => Ty::Unit,
-                1 => payload.into_iter().next().expect("one payload"),
+                1 => required(payload.into_iter().next(), "one payload"),
                 _ => Ty::Record(Row::of(
                     payload
                         .into_iter()
@@ -112,8 +113,8 @@ impl Lower {
                     .children()
                     .map(|field| {
                         let mut parts = field.children();
-                        let label = parts.next().expect("a field type has a label");
-                        let ty = parts.next().expect("a field type has a type");
+                        let label = required(parts.next(), "a field type has a label");
+                        let ty = required(parts.next(), "a field type has a type");
                         let ty = self.payload_ty(&ty, group, recursive, params);
                         (label.text().to_string(), ty)
                     })
@@ -121,11 +122,7 @@ impl Lower {
                 return Ty::Record(Row::of(fields));
             }
             Some(Rule::ListType) => {
-                let item = ty
-                    .clone()
-                    .children()
-                    .next()
-                    .expect("a list type has an item");
+                let item = required(ty.first_child(), "a list type has an item");
                 let item = self.payload_ty(&item, group, recursive, params);
                 return vocab::list(LIST_SLOT_BINDER, item);
             }

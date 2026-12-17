@@ -10,10 +10,11 @@ use goat_parser::interp::{Recovered, parse, parse_recovering};
 
 /// The tree as nested kinds, with a leaf's text for the nodes that hold none.
 fn shape(node: Node) -> String {
-    match node.kind() {
-        "ERROR" => format!("ERROR({:?})", node.text()),
-        "MISSING" => format!("MISSING({})", node.expected().unwrap()),
-        kind => {
+    match node.rule() {
+        None if node.is_error() => format!("ERROR({:?})", node.text()),
+        None => format!("MISSING({})", node.expected().unwrap()),
+        Some(rule) => {
+            let kind = rule.name();
             let inner: Vec<String> = node.children().map(shape).collect();
             if inner.is_empty() {
                 format!("{kind}({:?})", node.text())
@@ -75,13 +76,11 @@ fn assert_tiles(
     errors: &mut Vec<std::ops::Range<usize>>,
     missing: &mut Vec<std::ops::Range<usize>>,
 ) {
-    match node.kind() {
-        "ERROR" => errors.push(node.span()),
-        "MISSING" => {
-            assert!(node.span().is_empty());
-            missing.push(node.span());
-        }
-        _ => {}
+    if node.is_error() {
+        errors.push(node.span());
+    } else if node.is_missing() {
+        assert!(node.span().is_empty());
+        missing.push(node.span());
     }
     let mut at = node.span().start;
     for child in node.elements() {
@@ -92,14 +91,14 @@ fn assert_tiles(
                 (n.span().start, n.span().end)
             }
         };
-        assert_eq!(start, at, "a gap or overlap inside {}", node.kind());
+        assert_eq!(start, at, "a gap or overlap inside {}", node.label());
         at = end;
     }
     assert_eq!(
         at,
         node.span().end,
         "{} ends where its pieces do",
-        node.kind()
+        node.label()
     );
 }
 
@@ -263,7 +262,7 @@ fn a_keyword_stays_a_name_where_the_grammar_wants_a_name_while_recovering() {
 
 /// Every node and token of the tree, trivia included, in order.
 fn entire(node: Node, out: &mut String) {
-    out.push_str(node.kind());
+    out.push_str(node.label());
     out.push('[');
     for child in node.elements() {
         match child {
@@ -277,7 +276,7 @@ fn entire(node: Node, out: &mut String) {
 }
 
 fn has_recovery_node(node: Node) -> bool {
-    matches!(node.kind(), "ERROR" | "MISSING") || node.children().any(has_recovery_node)
+    node.is_error() || node.is_missing() || node.children().any(has_recovery_node)
 }
 
 #[test]

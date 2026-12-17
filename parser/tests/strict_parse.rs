@@ -8,6 +8,7 @@ mod corpus;
 use corpus::{goat_programs, rust_sources, string_literals};
 use goat_parser::cst::{Child, Cst, Node};
 use goat_parser::interp::{parse, parse_recovering};
+use goat_parser::rule::Rule;
 
 fn assert_tiles(node: Node) {
     let mut at = node.span().start;
@@ -19,19 +20,19 @@ fn assert_tiles(node: Node) {
                 (n.span().start, n.span().end)
             }
         };
-        assert_eq!(start, at, "a gap or overlap inside {}", node.kind());
+        assert_eq!(start, at, "a gap or overlap inside {}", node.label());
         at = end;
     }
     assert_eq!(
         at,
         node.span().end,
         "{} ends where its pieces do",
-        node.kind()
+        node.label()
     );
 }
 
 fn assert_sound(source: &str, cst: &Cst) {
-    assert_eq!(cst.root().kind(), "goat");
+    assert_eq!(cst.root().rule(), Some(Rule::Goat));
     assert_eq!(cst.root().span(), 0..source.len(), "{source:?}");
     assert_eq!(cst.root().text(), source);
     assert_tiles(cst.root());

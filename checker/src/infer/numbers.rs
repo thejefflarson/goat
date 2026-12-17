@@ -1,4 +1,5 @@
 use super::*;
+use crate::invariant::required;
 
 impl Inferer {
     /// Solve every flow still waiting, once the whole program is inferred.
@@ -90,8 +91,10 @@ impl Inferer {
         let mut flows = flows;
         self.unify_flows_without_numbers(&mut flows);
         let end = |this: &Self, ty: &Ty| {
-            this.flow_end(ty)
-                .expect("a kept flow ends in a number or a variable")
+            required(
+                this.flow_end(ty),
+                "a kept flow ends in a number or a variable",
+            )
         };
         let edges: Vec<Edge> = flows
             .iter()

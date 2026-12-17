@@ -9,6 +9,7 @@
 
 use crate::cst::{Child, Cst, Match, Node};
 use crate::lexer::{self, FUNCTION_KEYWORDS, Token, TokenKind};
+use crate::rule::Rule;
 use std::ops::Range;
 
 /// What the cursor is positioned to type.
@@ -115,23 +116,22 @@ impl Cst {
 
 fn path_at<'a>(cst: &'a Cst, tokens: &[Token], offset: usize) -> Vec<Node<'a>> {
     let mut path = vec![cst.root()];
-    loop {
-        let node = *path.last().expect("the root is first");
+    while let Some(&node) = path.last() {
         let inside = node
             .children()
-            .rfind(|c| !c.is("MISSING") && encloses(*c, tokens, offset));
+            .rfind(|c| !c.is_missing() && encloses(*c, tokens, offset));
         match inside {
             Some(child) => path.push(child),
             None => {
                 path.extend(
-                    node.children().find(|c| {
-                        c.is("MISSING") && trivia_between(tokens, c.span().start, offset)
-                    }),
+                    node.children()
+                        .find(|c| c.is_missing() && trivia_between(tokens, c.span().start, offset)),
                 );
                 return path;
             }
         }
     }
+    path
 }
 
 fn encloses(node: Node, tokens: &[Token], offset: usize) -> bool {
@@ -157,7 +157,7 @@ impl Node<'_> {
             .filter(|e| !matches!(e, Child::Token(t) if t.is_trivia()))
             .last();
         match last {
-            Some(Child::Node(n)) => n.is("MISSING") || n.is_open(),
+            Some(Child::Node(n)) => n.is_missing() || n.is_open(),
             _ => false,
         }
     }
@@ -167,7 +167,7 @@ impl Node<'_> {
 fn missing_here<'a>(path: &[Node<'a>], tokens: &[Token], offset: usize) -> Vec<Node<'a>> {
     path.iter()
         .rev()
-        .flat_map(|n| n.children_of("MISSING"))
+        .flat_map(|n| n.children().filter(Node::is_missing))
         .filter(|m| trivia_between(tokens, m.span().start, offset))
         .collect()
 }
@@ -186,11 +186,11 @@ impl Node<'_> {
 }
 
 fn is_field_postfix(node: &Node) -> bool {
-    matches!(node.kind(), "access" | "take")
+    matches!(node.rule(), Some(Rule::Access | Rule::Take))
 }
 
 fn is_postfix(node: &Node) -> bool {
-    matches!(node.kind(), "access" | "take" | "call")
+    matches!(node.rule(), Some(Rule::Access | Rule::Take | Rule::Call))
 }
 
 /// After a `.` or `::`: the operand chain the access hangs off.
@@ -243,10 +243,10 @@ fn ends_operand(token: Option<Token>, source: &str) -> bool {
 
 /// The tag a pattern matches, when it names one.
 fn pattern_tag(pattern: Node) -> Option<String> {
-    match pattern.kind() {
-        "pattern" => pattern.child("name").map(|n| n.text().to_string()),
-        "list_pattern" => Some(
-            if pattern.child("name").is_some() || pattern.text().contains("...") {
+    match pattern.rule()? {
+        Rule::Pattern => pattern.child(Rule::Name).map(|n| n.text().to_string()),
+        Rule::ListPattern => Some(
+            if pattern.child(Rule::Name).is_some() || pattern.text().contains("...") {
                 "Link".into()
             } else {
                 "Empty".into()
@@ -265,7 +265,7 @@ fn arm_pattern(
     at: usize,
     cursor: usize,
 ) -> Option<Role> {
-    let at_match = path.iter().rposition(|n| n.is("match_expr"))?;
+    let at_match = path.iter().rposition(|n| n.is_rule(Rule::MatchExpr))?;
     let node = path[at_match];
     let word = |t: &Token| &source[t.start..t.end];
     let own: Vec<Token> = node
@@ -285,14 +285,17 @@ fn arm_pattern(
     let ends = ends_operand(previous, source);
     let after = &path[at_match + 1..];
     let typing = match after.first() {
-        Some(arm) if arm.is("arm") => {
+        Some(arm) if arm.is_rule(Rule::Arm) => {
             let inside = &after[1..];
             let in_head = inside.first().is_some_and(|n| {
-                matches!(n.kind(), "pattern" | "list_pattern" | "literal_pattern")
+                matches!(
+                    n.rule(),
+                    Some(Rule::Pattern | Rule::ListPattern | Rule::LiteralPattern)
+                )
             });
             if in_head {
                 let opening = matches!(previous.map(|t| word(&t)), Some("(" | ","));
-                if opening || inside.iter().any(|n| n.is("labels")) {
+                if opening || inside.iter().any(|n| n.is_rule(Rule::Labels)) {
                     return None;
                 }
             } else if arm.is_open() || !ends {
@@ -300,7 +303,7 @@ fn arm_pattern(
             }
             in_head.then(|| arm.span())
         }
-        Some(other) if !other.is("MISSING") => return None,
+        Some(other) if !other.is_missing() => return None,
         _ => {
             let first = previous.is_some_and(|t| t.start == do_token.start);
             if !(first || ends && view.arms().next().is_some()) {
@@ -320,16 +323,16 @@ fn arm_pattern(
     })
 }
 
-const NAMING: [&str; 9] = [
-    "params",
-    "labels",
-    "list_pattern",
-    "record_pattern",
-    "tag_decl",
-    "tag_case",
-    "group_name",
-    "field_type",
-    "rest_binding",
+const NAMING: [Rule; 9] = [
+    Rule::Params,
+    Rule::Labels,
+    Rule::ListPattern,
+    Rule::RecordPattern,
+    Rule::TagDecl,
+    Rule::TagCase,
+    Rule::GroupName,
+    Rule::FieldType,
+    Rule::RestBinding,
 ];
 
 /// The bracket the cursor sits in, and the token before it. Recovery can leave
@@ -365,8 +368,8 @@ fn binder_position(
     previous: Option<&str>,
     at: usize,
 ) -> bool {
-    let mut nested = path.iter().rev().take_while(|n| !n.is("expr"));
-    if nested.any(|n| NAMING.contains(&n.kind())) {
+    let mut nested = path.iter().rev().take_while(|n| !n.is_rule(Rule::Expr));
+    if nested.any(|n| n.rule().is_some_and(|r| NAMING.contains(&r))) {
         return true;
     }
     let opening = matches!(previous, Some("(" | ","));
@@ -375,11 +378,11 @@ fn binder_position(
         Some(("{", _)) if matches!(previous, Some("{" | ",")) => return true,
         _ => {}
     }
-    let mut innermost = path.iter().rev().filter(|n| !n.is("MISSING"));
+    let mut innermost = path.iter().rev().filter(|n| !n.is_missing());
     let (last, parent) = (innermost.next(), innermost.next());
-    match (last.map(|n| n.kind()), parent.map(|n| n.kind())) {
-        (Some("name"), Some("field")) => true,
-        (Some("pattern"), _) => opening,
+    match (last.and_then(|n| n.rule()), parent.and_then(|n| n.rule())) {
+        (Some(Rule::Name), Some(Rule::Field)) => true,
+        (Some(Rule::Pattern), _) => opening,
         _ => previous.is_some_and(|w| matches!(w, "tag" | "for") || FUNCTION_KEYWORDS.contains(&w)),
     }
 }

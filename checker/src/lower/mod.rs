@@ -11,6 +11,7 @@ use crate::hir::{
     BinOp, Boundary, Builtin, ContractBinding, Decoder, Expr, ExprId, ExprKind, FileId,
     Interactive, MatchArm, Param, Pattern, PatternPayload, Span, Symbol,
 };
+use crate::invariant::required;
 use crate::ty::{Group, Row, Ty, TypeVar};
 use crate::vocab::{self, LIST_TAGS, Vocab};
 use goat_parser::cst::{Children, Goat, Node};
@@ -220,9 +221,9 @@ impl Scopes {
     }
 
     fn pop(&mut self) {
-        let start = self.frames.pop().expect("a scope is open to pop");
+        let start = required(self.frames.pop(), "a scope is open to pop");
         while self.trail.len() > start {
-            let name = self.trail.pop().expect("the trail reaches the frame start");
+            let name = required(self.trail.pop(), "the trail reaches the frame start");
             if let Some(bindings) = self.visible.get_mut(&name) {
                 bindings.pop();
                 if bindings.is_empty() {
@@ -319,7 +320,10 @@ impl Lower {
                 })
                 .collect());
         }
-        let goat = Goat::cast(recovered.cst.root()).expect("the root is the goat node");
+        let goat = required(
+            Goat::cast(recovered.cst.root()),
+            "the root is the goat node",
+        );
         debug_assert!(self.grouped.is_empty());
         for decl in goat.tag_decls() {
             self.declare_tags(decl.node());
