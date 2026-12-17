@@ -149,17 +149,7 @@ pub fn render_trap(source: &str, message: &str, site: Option<(usize, usize)>) ->
     }
 }
 
-/// Format a number the way the program's `print` shows it: whole values within
-/// ±1e18 as integers, everything else like C's `%.15g`.
-pub fn format_number(x: f64) -> String {
-    let mut text = String::new();
-    goat_abi::number::write_number(&mut text, x).expect("a String takes any text");
-    text
-}
-
-pub fn format_bool(b: bool) -> &'static str {
-    if b { "true" } else { "false" }
-}
+pub use goat_abi::number::{format_bool, format_number};
 
 #[cfg(test)]
 mod tests {

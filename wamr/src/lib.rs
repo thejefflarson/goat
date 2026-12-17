@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 use goat_abi as abi;
 use goat_abi::imports::RuntimeImport;
+use goat_abi::number::{format_bool, format_number};
 use goat_abi::{Boundary, Host, HostValue};
 use wasmparser::ValType;
 
@@ -110,13 +111,6 @@ struct Signature {
 struct Output {
     lines: Vec<String>,
     line: String,
-}
-
-/// `x` the way `print` shows it.
-fn number_text(x: f64) -> String {
-    let mut text = String::new();
-    abi::number::write_number(&mut text, x).expect("a String takes any text");
-    text
 }
 
 impl Output {
@@ -275,11 +269,11 @@ fn runtime_call(
     let import = RuntimeImport::from_name(&sig.name)
         .ok_or_else(|| format!("unknown runtime import goat.{}", sig.name))?;
     match import {
-        RuntimeImport::PrintNumber => output.write_line(&number_text(number()?)),
-        RuntimeImport::PrintBool => output.write_line(if int()? != 0 { "true" } else { "false" }),
+        RuntimeImport::PrintNumber => output.write_line(&format_number(number()?)),
+        RuntimeImport::PrintBool => output.write_line(format_bool(int()? != 0)),
         RuntimeImport::PrintInt => output.write_line(&int()?.to_string()),
         RuntimeImport::PrintString => output.write_line(&string()?),
-        RuntimeImport::WriteNumber => output.line.push_str(&number_text(number()?)),
+        RuntimeImport::WriteNumber => output.line.push_str(&format_number(number()?)),
         RuntimeImport::WriteInt => output.line.push_str(&int()?.to_string()),
         RuntimeImport::WriteString => output.line.push_str(&string()?),
         RuntimeImport::WriteEnd => output.finish(),

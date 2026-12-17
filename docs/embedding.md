@@ -15,9 +15,9 @@ release; stable means a change needs an ADR.
 ## The model
 
 ```
- your source ──► compile(source, &HostInterface) ──► wasm bytes
-                                                        │
- your app: instantiate, answer `foreign` calls ◄────────┘
+ your source ──► compile(source, Target::Wasm(profile), &HostInterface) ──► Compiled { code, .. }
+                                                                              │
+ your app: instantiate `code`, answer `foreign` calls ◄───────────────────────┘
 ```
 
 - The script never touches the outside world except through functions you
@@ -94,7 +94,9 @@ signature is what the checker enforces at every call.
 
 ```rust
 let script = "log(\"hello from goat\"); print(6 * 7)";
-let wasm = goat::compile(script, &interface).map_err(|errors| errors[0].message.clone())?;
+let wasm = goat::compile(script, Target::Wasm(Profile::Desktop), &interface)
+    .map(|c| c.code)
+    .map_err(|errors| errors[0].message.clone())?;
 ```
 
 Errors carry a source span (byte range) for your editor to underline. A script
