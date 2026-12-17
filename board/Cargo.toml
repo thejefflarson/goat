@@ -10,3 +10,6 @@ edition = "2024"
 wamr = []
 
 [dependencies]
+
+[lints]
+workspace = true

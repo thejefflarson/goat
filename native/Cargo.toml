@@ -18,3 +18,6 @@ tempfile = "3.27.0"
 goat = { path = "../goat", features = ["native"] }
 goat_canvas = { path = "../canvas", default-features = false }
 goat_checker = { path = "../checker" }
+
+[lints]
+workspace = true

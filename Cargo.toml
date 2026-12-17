@@ -20,6 +20,23 @@ members = [
     "hosts/apple/engine",
 ]
 
+# Only lints that hold with zero violations today (ADR 0046).
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)"] }
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+empty_drop = "deny"
+fn_params_excessive_bools = "deny"
+implicit_clone = "deny"
+mem_forget = "deny"
+rc_mutex = "deny"
+rest_pat_in_fully_bound_structs = "deny"
+todo = "deny"
+unimplemented = "deny"
+unnecessary_self_imports = "deny"
+verbose_file_reads = "deny"
+
 # Optimized test code: the fuzz and differential suites are CPU-bound, and
 # opt-level 1 keeps debug assertions and overflow checks (the dev defaults).
 [profile.dev]

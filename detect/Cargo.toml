@@ -9,3 +9,6 @@ goat = { version = "0.1.0", path = "../goat" }
 goat_canvas = { version = "0.1.0", path = "../canvas", default-features = false }
 goat_checker = { version = "0.1.0", path = "../checker" }
 goat_parser = { version = "0.1.0", path = "../parser" }
+
+[lints]
+workspace = true

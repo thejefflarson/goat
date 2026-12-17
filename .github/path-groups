@@ -1,0 +1,58 @@
+# Which changed paths wake which CI job. One `<group> <ERE>` pair per line; a path is in a group
+# when any of the group's patterns matches it. .github/scripts/changed.sh reads this file, and
+# .github/scripts/changed-test.sh checks each group against what its job builds.
+#
+# A group lists what its job builds or reads, not what seems related: the workspace members and
+# the files their tests include for `rust`, the cargo examples and corpus the Makefile runs for
+# `coq`, the Dockerfile's context allowlist for `docker`.
+
+# ci.yml: check, native (Linux), wasm32, web-runtime. Every workspace member, the files tests
+# read with include_str! or fs::read, and the scripts the check job runs.
+rust ^Cargo\.(toml|lock)$
+rust ^\.config/
+rust ^(parser|checker|mir|wasm|llvm|goat|cli|canvas|wamr|board|web|native|detect|wit|unify|cert)/
+rust ^hosts/apple/engine/
+rust ^hosts/apple/GoatKit/Sources/GoatCanvas/
+rust ^(prelude|editor|examples|grammar)/
+rust ^docs/llm\.md$
+rust ^proofs/(goat_ln\.ott|GoatShape\.v|GoatPrecTable\.v|GoatPrinterTable\.v|GoatPrinterTagTable\.v)$
+rust ^\.github/workflows/ci\.yml$
+rust ^\.github/scripts/
+rust ^\.github/structure/
+
+# ci.yml: native-macos. Only what Apple's clang, linker and swiftc see differently from Linux; the
+# rest of the crates it builds are covered by `rust` on Linux.
+native ^(llvm|native|mir)/
+native ^cli/src/native_build\.rs$
+native ^cli/tests/native_build\.rs$
+native ^hosts/apple/GoatKit/Sources/GoatCanvas/
+native ^\.github/workflows/ci\.yml$
+
+# ci.yml: firmware. The firmware crates carry their own lockfiles under firmware/.
+firmware ^(firmware|board|wamr)/
+firmware ^\.github/workflows/ci\.yml$
+
+# coq.yml: the proofs, the grammar, and the cargo examples (goat_parser, goat_checker and their
+# path dependencies) and corpus the differential test runs.
+coq ^proofs/
+coq ^differential/
+coq ^grammar/goat\.peg$
+coq ^(parser|checker|unify|cert|prelude|examples)/
+coq ^docs/llm\.md$
+coq ^Cargo\.(toml|lock)$
+coq ^\.github/workflows/coq\.yml$
+
+# verus.yml: run.sh verifies unify/src/lib.rs and cert/src/lib.rs against vstd from Cargo.lock.
+verus ^(unify|cert)/
+verus ^proofs/verus/
+verus ^Cargo\.lock$
+verus ^\.github/workflows/verus\.yml$
+
+# docker-publish.yml: the build context web/Dockerfile.dockerignore allowlists.
+docker ^Cargo\.(toml|lock)$
+docker ^(parser|checker|unify|cert|mir|wasm|llvm|native|goat|cli|canvas|detect|hosts|wamr|board|wit|grammar|web|editor|prelude|examples)/
+docker ^\.github/workflows/docker-publish\.yml$
+
+# apple.yml: the SwiftUI hosts. The engine's Rust crates are covered by `rust` on Linux.
+apple ^hosts/apple/
+apple ^\.github/workflows/apple\.yml$

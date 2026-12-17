@@ -526,3 +526,13 @@ Decision 6 no longer includes "the fuzzer's programs nightly". The `nightly-fuzz
 `fuzz/` crate and the driver's `--serve` mode are removed, because a scheduled check nobody watches
 is worse than a red one. The differential against the extracted algorithm runs on the corpus in
 every `coq` build, as before, and the per-PR bolero tests in `parser`, `checker` and `cli` stay.
+
+## Amendment (2026-12-16): a gated path is a file or a same-named directory
+
+Decision 4's gated paths are each a file or a directory of the same name: `checker/src/infer.rs`
+or anything under `checker/src/infer/`, and likewise for `lower` and `ty`, so splitting a file
+into a module directory ([ADR 0046](0046-clean-architecture-and-file-size-policy.md)) keeps it
+gated. `checker/src/inferx.rs` is not gated. The patterns and the verdict live in
+`.github/scripts/proof-gate.sh`; `proof-gate-test.sh` checks the verdicts on every PR, and CI's
+`gate-paths.sh` fails when a pattern matches no tracked file. `cert/**` is gated by `verus` as
+`unify/**` is (ADR 0045, decision 8), and the gate's notice says so.

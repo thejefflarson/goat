@@ -6,25 +6,9 @@ on:
   push:
     branches: [main]
     tags: ['v*.*.*']
-    # The image is built from the web/Dockerfile context allowlist
-    # (web/Dockerfile.dockerignore). Path filters are not evaluated for tags.
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - parser/**
-      - checker/**
-      - mir/**
-      - wasm/**
-      - goat/**
-      - cli/**
-      - canvas/**
-      - wamr/**
-      - grammar/**
-      - web/**
-      - editor/**
-      - prelude/**
-      - examples/**
-      - .github/workflows/docker-publish.yml
+    # The job skips the build when nothing in the `docker` group of
+    # .github/path-groups (the web/Dockerfile.dockerignore allowlist) changed;
+    # a tag push has no usable base, so it always builds.
 
 permissions:
   contents: read
@@ -51,13 +35,24 @@ jobs:
           # Login, signing and attestation use GITHUB_TOKEN or Sigstore OIDC, so
           # no persisted git credential is needed on disk.
           persist-credentials: false
+          fetch-depth: 0
+      - name: Detect image-relevant changes
+        id: changes
+        env:
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          .github/scripts/changed.sh docker >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
       - name: Log into registry
+        if: steps.changes.outputs.docker == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Extract Docker metadata
+        if: steps.changes.outputs.docker == 'true'
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
@@ -68,6 +63,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=short,enable={{is_default_branch}}
       - name: Set up Docker Buildx
+        if: steps.changes.outputs.docker == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         with:
           driver: remote
@@ -88,6 +84,7 @@ jobs:
                 - cert=/home/runner/buildkit-certs/tls.crt
                 - key=/home/runner/buildkit-certs/tls.key
       - name: Build and push Docker image
+        if: steps.changes.outputs.docker == 'true'
         id: build-and-push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
@@ -102,8 +99,10 @@ jobs:
           provenance: true
           sbom: true
       - name: Install cosign
+        if: steps.changes.outputs.docker == 'true'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign the published Docker image
+        if: steps.changes.outputs.docker == 'true'
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
           DIGEST: ${{ steps.build-and-push.outputs.digest }}
@@ -112,6 +111,7 @@ jobs:
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "missing/invalid build digest: '$DIGEST'" >&2; exit 1; }
           echo "${TAGS}" | xargs -I {} cosign sign --yes {}@${DIGEST}
       - name: Attest build provenance (Sigstore-signed SLSA)
+        if: steps.changes.outputs.docker == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}

@@ -29,9 +29,10 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
 
 jobs:
-  # Decides which jobs below run. A skipped job satisfies a required check, so
-  # the required names still report. When the base cannot be resolved (new
-  # branch, tag, shallow history) everything runs.
+  # Decides which jobs below run, from the groups in .github/path-groups. A
+  # skipped job satisfies a required check, so the required names still report.
+  # When the base cannot be resolved (new branch, tag, shallow history)
+  # everything runs.
   changes:
     runs-on: goat-runners
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -50,26 +51,16 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          rust='^(Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.config/|parser/|checker/|mir/|wasm/|llvm/|wamr/|board/|goat/|cli/|canvas/|detect/|unify/|cert/|hosts/apple/engine/|web/|differential/|firmware/|prelude/|editor/|examples/|grammar/|docs/llm\.md$|proofs/(goat_ln\.ott|GoatShape\.v|GoatPrinterTable\.v)$|\.github/workflows/ci\.yml$|\.github/scripts/)'
-          native='^(llvm/|native/|mir/|cli/src/native_build\.rs$|\.github/workflows/ci\.yml$)'
-          firmware='^(firmware/|board/|wamr/|Cargo\.lock$|\.github/workflows/ci\.yml$)'
-          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "No usable base; running everything."
-            printf 'rust=true\nnative=true\nfirmware=true\n' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          files=$(git diff --name-only "$BASE...$HEAD")
-          matches() { printf '%s\n' "$files" | grep -Eq "$1" && echo true || echo false; }
-          echo "rust=$(matches "$rust")" >> "$GITHUB_OUTPUT"
-          echo "native=$(matches "$native")" >> "$GITHUB_OUTPUT"
-          echo "firmware=$(matches "$firmware")" >> "$GITHUB_OUTPUT"
+          .github/scripts/changed.sh rust native firmware >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
+  # Runs on every PR so the structure lints, which cover every tracked file,
+  # always report; the Rust steps run only when the rust group changed.
   check:
     runs-on: goat-runners
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
     env:
+      RUST: ${{ needs.changes.outputs.rust }}
       RUSTC_WRAPPER: sccache
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -82,28 +73,45 @@ jobs:
       - name: Enable rust
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
+      - name: Structure lints (ADR 0046)
+        run: |
+          .github/scripts/file-size.sh
+          .github/scripts/gate-paths.sh
+          .github/scripts/path-includes.sh
+          .github/scripts/dyn-trait.sh
+
+      - name: Test the CI scripts
+        run: |
+          .github/scripts/changed-test.sh
+          .github/scripts/structure-test.sh
+
       - name: Start sccache
+        if: env.RUST == 'true'
         run: bash .github/scripts/start-sccache.sh
 
       # The runner ships a stable Rust toolchain; just add the components we
       # lint with.
       - name: Add clippy and rustfmt
+        if: env.RUST == 'true'
         run: rustup component add clippy rustfmt
 
       - name: Editor image build context covers the workspace
         run: bash .github/scripts/check-dockerignore.sh
 
       - name: Format
+        if: env.RUST == 'true'
         run: cargo fmt --all --check
 
       # Builds and lints every workspace member.
       - name: Clippy
+        if: env.RUST == 'true'
         run: cargo clippy --all-targets -- -D warnings
 
       # The runner image bakes a pinned cargo-nextest (see the goat-runners
       # Dockerfile); fail loudly rather than silently falling back to serial
       # `cargo test`.
       - name: Runner cores and nextest version
+        if: env.RUST == 'true'
         run: |
           echo "cores: $(nproc)"
           cargo nextest --version
@@ -112,9 +120,11 @@ jobs:
       # run separately. Profile `ci` (.config/nextest.toml) lets one failure
       # not hide the others.
       - name: Test
+        if: env.RUST == 'true'
         run: cargo nextest run --profile ci --test-threads 2
 
       - name: Doctests
+        if: env.RUST == 'true'
         run: cargo test --doc
 
       # The wasmtime suites again on the Pulley interpreter (ADR 0043), which
@@ -122,12 +132,13 @@ jobs:
       # so nothing recompiles) and covers only the packages that run wasm under
       # wasmtime. The whole workspace passes under it in 3 minutes on a laptop.
       - name: Test on Pulley
+        if: env.RUST == 'true'
         env:
           GOAT_RUNTIME: pulley
         run: cargo nextest run --profile ci --test-threads 2 -p goat -p goat_canvas -p goat_cli
 
       - name: sccache stats
-        if: always()
+        if: always() && env.RUST == 'true'
         run: sccache --show-stats || true
 
   # The native backend (ADR 0042) against the clang floor and a current clang.
