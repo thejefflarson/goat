@@ -3,7 +3,7 @@
 //! it; `check` re-checks the derivation rule for rule. This crate builds for
 //! `wasm32-unknown-unknown`: no native dependencies.
 //!
-//! The checker is verified against `spec.rs` (ADR 0045): see `docs/design/vtyping-audit.md` for
+//! The checker is verified against `spec/` (ADR 0045): see `docs/design/vtyping-audit.md` for
 //! what is proved and what is still pending.
 #![forbid(unsafe_code)]
 // The verified functions take `&Vec` and `&Exp` owners so their specifications can name the vector
@@ -18,16 +18,16 @@
 )]
 
 #[cfg(verus_keep_ghost)]
-pub mod bridge;
+mod bridge;
 pub mod cert;
-pub mod check;
+mod check;
 pub mod env;
-pub mod model;
 #[cfg(verus_keep_ghost)]
-pub mod spec;
+mod spec;
 pub mod syntax;
+mod trusted;
 #[cfg(verus_keep_ghost)]
-pub mod view;
+mod view;
 
 pub use cert::{ArmDeriv, Cert, CertError, Deriv};
 pub use check::check;
