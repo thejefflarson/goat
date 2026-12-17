@@ -145,9 +145,9 @@ Section Bounds.
   Qed.
 
   Lemma step_range : forall r, r <> [] ->
-    1 <= snd (step hs hc r) <= List.length r.
+    1 <= snd (step_lexer hs hc r) <= List.length r.
   Proof.
-    intros r Hr. unfold step.
+    intros r Hr. unfold step_lexer.
     destruct (pick (classes hs hc) r (KUnknown, 0)) as [k n] eqn:E.
     assert (Hn : n <= List.length r).
     { change n with (snd (k, n)). rewrite <- E. apply pick_le; [simpl; lia|].
@@ -171,7 +171,7 @@ Section Tiling.
       assert (Hne : c :: t <> []) by discriminate.
       pose proof (step_range hs hc (c :: t) Hne) as Hr.
       cbn [lex_go].
-      destruct (step hs hc (c :: t)) as [k n] eqn:Es. simpl in Hr.
+      destruct (step_lexer hs hc (c :: t)) as [k n] eqn:Es. simpl in Hr.
       unfold text in *. cbn [flat_map tx].
       rewrite (IH (skipn n (c :: t))).
       + apply firstn_skipn.
@@ -205,7 +205,7 @@ Section Tiling.
     destruct r as [|c t]; [constructor|].
     assert (Hne : c :: t <> []) by discriminate.
     pose proof (step_range hs hc (c :: t) Hne) as Hr.
-    cbn [lex_go]. destruct (step hs hc (c :: t)) as [k n] eqn:Es. simpl in Hr.
+    cbn [lex_go]. destruct (step_lexer hs hc (c :: t)) as [k n] eqn:Es. simpl in Hr.
     constructor; [|apply IH].
     simpl. destruct n as [|n]; [lia|]. cbn [firstn]. discriminate.
   Qed.
@@ -275,10 +275,10 @@ Section Longest.
 
   (* The token is the longest any class matches. *)
   Theorem step_longest : forall r k n,
-    step hs hc r = (k, n) ->
+    step_lexer hs hc r = (k, n) ->
     forall k' m, In (k', m) (classes hs hc) -> m r <= n.
   Proof.
-    intros r k n H k' m Hin. unfold step in H.
+    intros r k n H k' m Hin. unfold step_lexer in H.
     destruct (pick (classes hs hc) r (KUnknown, 0)) as [k1 n1] eqn:E.
     destruct (pick_spec _ _ _ _ _ E) as (Hall & _ & _).
     pose proof (Hall k' m Hin) as Hm.
@@ -286,14 +286,14 @@ Section Longest.
   Qed.
 
   (* A class that matches the token's length, no earlier class matches that
-     much, and a code point no class matches is a token of unknown kind. *)
+     much, and a code point no class matches is a token of unknown kind_lexer. *)
   Theorem step_class : forall r k n,
-    step hs hc r = (k, n) -> k <> KUnknown ->
+    step_lexer hs hc r = (k, n) -> k <> KUnknown ->
     exists pre m post,
       classes hs hc = pre ++ (k, m) :: post /\ m r = n /\
       forall k' m', In (k', m') pre -> m' r < n.
   Proof.
-    intros r k n H Hk. unfold step in H.
+    intros r k n H Hk. unfold step_lexer in H.
     destruct (pick (classes hs hc) r (KUnknown, 0)) as [k1 n1] eqn:E.
     destruct (pick_spec _ _ _ _ _ E) as (_ & _ & Hcase).
     destruct (n1 =? 0) eqn:E0.
@@ -306,9 +306,9 @@ Section Longest.
 
   Theorem step_unknown : forall r,
     (forall k m, In (k, m) (classes hs hc) -> m r = 0) ->
-    step hs hc r = (KUnknown, 1).
+    step_lexer hs hc r = (KUnknown, 1).
   Proof.
-    intros r H. unfold step.
+    intros r H. unfold step_lexer.
     destruct (pick (classes hs hc) r (KUnknown, 0)) as [k1 n1] eqn:E.
     destruct (pick_spec _ _ _ _ _ E) as (Hall & _ & Hcase).
     destruct (n1 =? 0) eqn:E0; [reflexivity|].
@@ -356,20 +356,20 @@ Section Longest.
     repeat split; auto.
   Qed.
 
-  Lemma step_pos : forall r k n, step hs hc r = (k, n) -> n <> 0.
+  Lemma step_pos : forall r k n, step_lexer hs hc r = (k, n) -> n <> 0.
   Proof.
-    intros r k n H. unfold step in H.
+    intros r k n H. unfold step_lexer in H.
     destruct (pick (classes hs hc) r (KUnknown, 0)) as [k1 n1] eqn:E.
     destruct (n1 =? 0) eqn:E0; inversion H; subst; [discriminate|].
     apply Nat.eqb_neq in E0. exact E0.
   Qed.
 
-  (* Word boundary: a reserved word or [true]/[false] is never directly
+  (* Word boundary_lexer: a reserved word or [true]/[false] is never directly
      followed by an identifier character, so [done] is a keyword and [doner]
      is a name. *)
   Theorem word_boundary : forall r k n,
-    step hs hc r = (k, n) -> (k = KKeyword \/ k = KLiteral) ->
-    boundary hc n r = true.
+    step_lexer hs hc r = (k, n) -> (k = KKeyword \/ k = KLiteral) ->
+    boundary_lexer hc n r = true.
   Proof.
     intros r k n H Hk.
     assert (Hu : k <> KUnknown) by (destruct Hk; subst; discriminate).
@@ -403,7 +403,7 @@ Section Longest.
 
   (* A name is maximal: no name-start character follows it. *)
   Theorem name_maximal : forall r n,
-    step hs hc r = (KName, n) ->
+    step_lexer hs hc r = (KName, n) ->
     match skipn n r with c :: _ => xs hs c = false | [] => True end.
   Proof.
     intros r n H.
@@ -422,7 +422,7 @@ Section Longest.
 
   (* Whitespace is maximal: a whitespace token is never followed by whitespace. *)
   Theorem whitespace_maximal : forall r n,
-    step hs hc r = (KWhitespace, n) ->
+    step_lexer hs hc r = (KWhitespace, n) ->
     match skipn n r with c :: _ => is_ws c = false | [] => True end.
   Proof.
     intros r n H.

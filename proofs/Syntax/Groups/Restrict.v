@@ -110,10 +110,10 @@ Qed.
 
 (* ---- rows that are a plain run of fields ---- *)
 
-Fixpoint chain (R : row) : Prop :=
+Fixpoint chain_restrict (R : row) : Prop :=
   match R with
   | row_Empty => True
-  | row_Ext _ _ R' => chain R'
+  | row_Ext _ _ R' => chain_restrict R'
   | _ => False
   end.
 
@@ -129,20 +129,20 @@ Fixpoint row_del (l : label) (R : row) : row :=
   | _ => R
   end.
 
-Lemma chain_app : forall RA RB, chain RA -> chain RB -> chain (row_app RA RB).
+Lemma chain_app_restrict : forall RA RB, chain_restrict RA -> chain_restrict RB -> chain_restrict (row_app RA RB).
 Proof.
   induction RA as [| rv |l T RA IH| ma mP mT mR mIH]; intros RB HA HB; simpl in *; try contradiction; auto.
 Qed.
 
-Lemma field_typing_chain : forall fs D G R, field_typing D G fs R -> chain R.
+Lemma field_typing_chain : forall fs D G R, field_typing D G fs R -> chain_restrict R.
 Proof.
   induction fs as [|l e fs IH|l e fs IH]; intros D G R H; inversion H; subst; simpl; eauto.
 Qed.
 
-Lemma nfR_chain : forall D R, chain R -> chain (nfR D R).
+Lemma nfR_chain : forall D R, chain_restrict R -> chain_restrict (nfR D R).
 Proof. induction R as [| rv |l T R IH| ma mP mT mR mIH]; intros H; simpl in *; try contradiction; auto. Qed.
 
-Lemma row_get_nfR : forall D l R, chain R ->
+Lemma row_get_nfR : forall D l R, chain_restrict R ->
   row_get l (nfR D R) = option_map (nfT D) (row_get l R).
 Proof.
   intros D l. induction R as [| rv |l' T R IH| ma mP mT mR mIH]; intros H; simpl in H; try contradiction.
@@ -150,7 +150,7 @@ Proof.
   - rewrite nfR_ext. simpl. destruct (Nat.eqb l l'); [ reflexivity | apply IH; exact H ].
 Qed.
 
-Lemma row_del_nfR : forall D l R, chain R -> row_del l (nfR D R) = nfR D (row_del l R).
+Lemma row_del_nfR : forall D l R, chain_restrict R -> row_del l (nfR D R) = nfR D (row_del l R).
 Proof.
   intros D l. induction R as [| rv |l' T R IH| ma mP mT mR mIH]; intros H; simpl in H; try contradiction.
   - reflexivity.
@@ -158,16 +158,16 @@ Proof.
     rewrite nfR_ext. simpl. f_equal. apply IH; exact H.
 Qed.
 
-Lemma req_front : forall l R T0, chain R -> row_get l R = Some T0 ->
+Lemma req_front : forall l R T0, chain_restrict R -> row_get l R = Some T0 ->
   req R (row_Ext l T0 (row_del l R)).
 Proof.
   intros l. induction R as [| rv |a Ta R IH| ma mP mT mR mIH]; intros T0 H Hg; simpl in H, Hg; try contradiction.
   - discriminate.
   - simpl. destruct (Nat.eqb l a) eqn:E.
-    + injection Hg as <-. apply Nat.eqb_eq in E. subst a. apply req_refl.
+    + injection Hg as <-. apply Nat.eqb_eq in E. subst a. apply req_refl_ott_lemmas.
     + apply Nat.eqb_neq in E.
       eapply req_trans.
-      * apply req_head; [ apply teq_refl | apply (IH T0 H Hg) ].
+      * apply req_head; [ apply teq_refl_ott_lemmas | apply (IH T0 H Hg) ].
       * apply req_swap. congruence.
 Qed.
 
@@ -179,7 +179,7 @@ Proof.
   - apply IH; exact Hg.
 Qed.
 
-Lemma pi_none : forall l R, chain R -> row_get l R = None -> pi l R = nil.
+Lemma pi_none : forall l R, chain_restrict R -> row_get l R = None -> pi l R = nil.
 Proof.
   intros l. induction R as [| rv |a Ta R IH| ma mP mT mR mIH]; intros H Hg; simpl in H, Hg; try contradiction.
   - reflexivity.
@@ -194,7 +194,7 @@ Proof.
   - destruct (Nat.eqb l' a); [ reflexivity | apply IH; exact Hne ].
 Qed.
 
-Lemma ftv_row_app_ins : forall RA l Tx RB, chain RA ->
+Lemma ftv_row_app_ins : forall RA l Tx RB, chain_restrict RA ->
   ftv_row (row_app RA (row_Ext l Tx RB)) [=] ftv_row (row_app RA RB) `union` ftv_typ Tx.
 Proof.
   induction RA as [| rv |a Ta RA IH| ma mP mT mR mIH]; intros l Tx RB H; simpl in H; try contradiction.
@@ -202,7 +202,7 @@ Proof.
   - simpl. specialize (IH l Tx RB H). fsetdec.
 Qed.
 
-Lemma frv_row_app_ins : forall RA l Tx RB, chain RA ->
+Lemma frv_row_app_ins : forall RA l Tx RB, chain_restrict RA ->
   frv_row (row_app RA (row_Ext l Tx RB)) [=] frv_row (row_app RA RB) `union` frv_typ Tx.
 Proof.
   induction RA as [| rv |a Ta RA IH| ma mP mT mR mIH]; intros l Tx RB H; simpl in H; try contradiction.
@@ -220,7 +220,7 @@ Proof.
   apply typing_field_mutind; try (intros; discriminate); try (intros; exact I).
   - intros D G x s T Hu Hb Hi y Tb Hxy Hb'. injection Hxy as <-.
     pose proof (binds_unique _ _ _ _ _ Hb Hb' Hu) as Hs. subst s.
-    apply inst_mono_eq in Hi. subst T. unfold teqD. apply teq_refl.
+    apply inst_mono_eq in Hi. subst T. unfold teqD. apply teq_refl_ott_lemmas.
   - intros D G e T T' H IH Ht y Tb Hxy Hb.
     unfold teqD in *. eapply teq_trans; [ eapply IH; eassumption | exact Ht ].
 Qed.
@@ -228,14 +228,14 @@ Qed.
 (* ---- the rows of a record and of the record without one label ---- *)
 
 Lemma teqD_rows_apart : forall D RA l Tx RB l' T R,
-  chain RA -> chain RB -> l' <> l ->
+  chain_restrict RA -> chain_restrict RB -> l' <> l ->
   teqD D (typ_Record (row_app RA (row_Ext l Tx RB))) (typ_Record (row_Ext l' T R)) ->
   exists R', teqD D (typ_Record (row_app RA RB)) (typ_Record (row_Ext l' T R')).
 Proof.
   intros D RA l Tx RB l' T R HA HB Hne Ht.
-  assert (HchF : chain (row_app RA (row_Ext l Tx RB)))
-    by (apply chain_app; [ exact HA | simpl; exact HB ]).
-  assert (HchR : chain (row_app RA RB)) by (apply chain_app; assumption).
+  assert (HchF : chain_restrict (row_app RA (row_Ext l Tx RB)))
+    by (apply chain_app_restrict; [ exact HA | simpl; exact HB ]).
+  assert (HchR : chain_restrict (row_app RA RB)) by (apply chain_app_restrict; assumption).
   unfold teqD in Ht. cbn [nfT] in Ht.
   destruct (teq_Record_inv _ _ Ht) as (R2 & Heq & Hreq). injection Heq as <-.
   try rewrite nfR_ext in Hreq.
@@ -256,7 +256,7 @@ Proof.
     by (rewrite row_get_nfR by exact HchR; rewrite Hg; reflexivity).
   eapply req_trans.
   - apply (req_front l' _ _ (nfR_chain D _ HchR) Hg2).
-  - rewrite row_del_nfR by exact HchR. apply req_head; [ exact Hteq | apply req_refl ].
+  - rewrite row_del_nfR by exact HchR. apply req_head; [ exact Hteq | apply req_refl_ott_lemmas ].
 Qed.
 
 (* ---- the typing induction ---- *)
@@ -469,7 +469,7 @@ Qed.
 Theorem group_restrict : forall D G p A B RA l Tx RB,
   field_typing D ((p ~ sch_mono (typ_Record (row_app RA (row_Ext l Tx RB)))) ++ G)
     (fs_app A B) (row_app RA RB) ->
-  chain RA -> chain RB -> pu_fields p l (fs_app A B) ->
+  chain_restrict RA -> chain_restrict RB -> pu_fields p l (fs_app A B) ->
   field_typing D ((p ~ sch_mono (typ_Record (row_app RA RB))) ++ G) (fs_app A B) (row_app RA RB).
 Proof.
   intros D G p A B RA l Tx RB H HA HB Hpu.
@@ -691,7 +691,7 @@ Theorem group_split_premises : forall D S G p A l m B R k rk,
   field_typing (grp_env D G (typ_Record R) k rk) ((p ~ sch_mono (typ_Record R)) ++ G)
     (fs_app A (fs_cons l m B)) R ->
   p `notin` fv_exp m -> pu_fields p l (fs_app A B) ->
-  exists RA Tx RB, R = row_app RA (row_Ext l Tx RB) /\ chain RA /\ chain RB /\
+  exists RA Tx RB, R = row_app RA (row_Ext l Tx RB) /\ chain_restrict RA /\ chain_restrict RB /\
     field_typing (grp_env D G (typ_Record (row_app RA RB)) k rk)
       ((p ~ sch_mono (typ_Record (row_app RA RB))) ++ G) (fs_app A B) (row_app RA RB) /\
     typing (grp_env D G (typ_Record (row_Ext l Tx row_Empty)) k rk) G m Tx /\

@@ -3,7 +3,7 @@
    Coq no longer proves that [unify_tD] is most general on rows with entries of uncertain
    presence.  [UnifierMostGeneral] says it, in the shape of [unify_tD_complete_full]
    (Completeness/Unifier/RecordRows.v) with its premise that every entry is read present widened to an
-   admissibility class: the witness reads each entry present or absent ([psA]), an absent
+   admissibility class: the witness reads each entry present or absent ([psA_unifier_spec]), an absent
    entry's rest lacks its label ([ldT]), its field has the sort its row asks ([af]), the
    entries the rows' alignment pairs agree in their fields when one is read absent ([RowsAgree]),
    so do the entries that meet only through a shared variable, up to a re-choice
@@ -36,17 +36,17 @@ Require Import Stdlib.Lists.List.
 
 (* Every presence of an entry is sent to [Unit] or [Bool]; the field of an absent entry is in the
    fragment whatever its image ([req_absf] makes it free). *)
-Fixpoint psA (S : sub) (T : typ) {struct T} : Prop :=
+Fixpoint psA_unifier_spec (S : sub) (T : typ) {struct T} : Prop :=
   match T with
-  | typ_Arrow A B => psA S A /\ psA S B
-  | typ_Record R => psAr S R
-  | typ_Grp _ A => psA S A
+  | typ_Arrow A B => psA_unifier_spec S A /\ psA_unifier_spec S B
+  | typ_Record R => psAr_unifier_spec S R
+  | typ_Grp _ A => psA_unifier_spec S A
   | _ => True
   end
-with psAr (S : sub) (R : row) {struct R} : Prop :=
+with psAr_unifier_spec (S : sub) (R : row) {struct R} : Prop :=
   match R with
-  | row_Ext _ T R' => psA S T /\ psAr S R'
-  | row_Maybe _ P T R' => (apT S P = typ_Unit \/ apT S P = typ_Bool) /\ psA S T /\ psAr S R'
+  | row_Ext _ T R' => psA_unifier_spec S T /\ psAr_unifier_spec S R'
+  | row_Maybe _ P T R' => (apT S P = typ_Unit \/ apT S P = typ_Bool) /\ psA_unifier_spec S T /\ psAr_unifier_spec S R'
   | _ => True
   end.
 
@@ -104,20 +104,20 @@ Definition DsrtA (D : denv) (S : sub) : Prop := DrowA D /\ NNA D S.
 
 (* ---- the shape of the inputs ---- *)
 
-(* The labels along a row's spine, an entry of uncertain presence included. *)
-Fixpoint spine (R : row) {struct R} : list label :=
+(* The labels along a row's spine_unifier_spec, an entry of uncertain presence included. *)
+Fixpoint spine_unifier_spec (R : row) {struct R} : list label :=
   match R with
   | row_Empty | row_Var _ => nil
-  | row_Ext l _ R' => l :: spine R'
-  | row_Maybe l _ _ R' => l :: spine R'
+  | row_Ext l _ R' => l :: spine_unifier_spec R'
+  | row_Maybe l _ _ R' => l :: spine_unifier_spec R'
   end.
 
-(* No label repeats on any record spine of [T]; a row's rest may be any variable.  It is read
-   syntactically, with no [D], and a field's type is checked with a fresh spine. *)
+(* No label repeats on any record spine_unifier_spec of [T]; a row's rest may be any variable.  It is read
+   syntactically, with no [D], and a field's type is checked with a fresh spine_unifier_spec. *)
 Fixpoint nodupT (T : typ) {struct T} : Prop :=
   match T with
   | typ_Arrow A B => nodupT A /\ nodupT B
-  | typ_Record R => NoDup (spine R) /\ nodupR R
+  | typ_Record R => NoDup (spine_unifier_spec R) /\ nodupR R
   | typ_Grp _ A => nodupT A
   | _ => True
   end
@@ -168,10 +168,10 @@ Definition RowsAgree (Sg : sub) (T1 T2 : typ) : Prop := AgT (apT Sg T1) (apT Sg 
 
 (* ---- the pairs the inputs meet ---- *)
 
-Fixpoint rtail (R : row) {struct R} : row :=
+Fixpoint rtail_unifier_spec (R : row) {struct R} : row :=
   match R with
-  | row_Ext _ _ R' => rtail R'
-  | row_Maybe _ _ _ R' => rtail R'
+  | row_Ext _ _ R' => rtail_unifier_spec R'
+  | row_Maybe _ _ _ R' => rtail_unifier_spec R'
   | _ => R
   end.
 
@@ -184,10 +184,10 @@ Fixpoint rless (l : label) (R : row) {struct R} : row :=
   end.
 
 (* [R2] less one entry of each label for each entry of [R1]. *)
-Fixpoint rdrop (R1 R2 : row) {struct R1} : row :=
+Fixpoint rdrop_unifier_spec (R1 R2 : row) {struct R1} : row :=
   match R1 with
-  | row_Ext l _ R1' => rdrop R1' (rless l R2)
-  | row_Maybe l _ _ R1' => rdrop R1' (rless l R2)
+  | row_Ext l _ R1' => rdrop_unifier_spec R1' (rless l R2)
+  | row_Maybe l _ _ R1' => rdrop_unifier_spec R1' (rless l R2)
   | _ => R2
   end.
 
@@ -204,8 +204,8 @@ Fixpoint rkeep (D : denv) (q : atom) (R : row) {struct R} : row :=
    variable meets exactly [R2] less [R1]'s entries; otherwise both row variables meet rows that
    end in one fresh variable, which no pair of the inputs names. *)
 Definition covered (D : denv) (R1 R2 : row) : Prop :=
-  forall l, length (rents l R1) <= length (rents l R2) \/ rtail R2 = row_Empty \/
-            exists q, rtail R2 = row_Var q /\ rk_lacks (drk D q) l = true.
+  forall l, length (rents l R1) <= length (rents l R2) \/ rtail_unifier_spec R2 = row_Empty \/
+            exists q, rtail_unifier_spec R2 = row_Var q /\ rk_lacks (drk D q) l = true.
 
 (* Two types that meet a junction meet each other: W binds it to the first and unifies the
    second with that binding. *)
@@ -234,27 +234,27 @@ Inductive Meets (D : denv) (T1 T2 : typ) : typ -> typ -> Prop :=
       nth_error (rents l R1) k = Some (b1, A) -> nth_error (rents l R2) k = Some (b2, B) ->
       Meets D T1 T2 A B
   | MeTail : forall R1 R2 q,
-      Meets D T1 T2 (typ_Record R1) (typ_Record R2) -> rtail R1 = row_Var q -> covered D R1 R2 ->
-      Meets D T1 T2 (typ_Record (row_Var q)) (typ_Record (rkeep D q (rdrop R1 R2))).
+      Meets D T1 T2 (typ_Record R1) (typ_Record R2) -> rtail_unifier_spec R1 = row_Var q -> covered D R1 R2 ->
+      Meets D T1 T2 (typ_Record (row_Var q)) (typ_Record (rkeep D q (rdrop_unifier_spec R1 R2))).
 
 (* ---- the re-choice ---- *)
 
 (* [p] stands in [T], as a type or a row variable. *)
-Fixpoint occT (p : atom) (T : typ) {struct T} : Prop :=
+Fixpoint occT_unifier_spec (p : atom) (T : typ) {struct T} : Prop :=
   match T with
   | typ_Var q => q = p
-  | typ_Arrow A B => occT p A \/ occT p B
-  | typ_Record R => occR p R
-  | typ_Grp _ A => occT p A
-  | typ_Mu A => occT p A
+  | typ_Arrow A B => occT_unifier_spec p A \/ occT_unifier_spec p B
+  | typ_Record R => occR_unifier_spec p R
+  | typ_Grp _ A => occT_unifier_spec p A
+  | typ_Mu A => occT_unifier_spec p A
   | _ => False
   end
-with occR (p : atom) (R : row) {struct R} : Prop :=
+with occR_unifier_spec (p : atom) (R : row) {struct R} : Prop :=
   match R with
   | row_Empty => False
   | row_Var q => q = p
-  | row_Ext _ T R' => occT p T \/ occR p R'
-  | row_Maybe _ P T R' => occT p P \/ occT p T \/ occR p R'
+  | row_Ext _ T R' => occT_unifier_spec p T \/ occR_unifier_spec p R'
+  | row_Maybe _ P T R' => occT_unifier_spec p P \/ occT_unifier_spec p T \/ occR_unifier_spec p R'
   end.
 
 (* Every occurrence of [p] in [T], as a type or a row variable, is where [Sg] reads it dead:
@@ -285,7 +285,7 @@ Definition deadOnly (Sg : sub) (p : atom) (T : typ) : Prop := deadT Sg p False T
    them dead (ADR 0044, amendment 2026-12-14). *)
 Definition ReChoice (Sg Sg' : sub) (T1 T2 : typ) : Prop :=
   forall p, (sT Sg' p = sT Sg p /\ sR Sg' p = sR Sg p) \/
-            ((occT p T1 \/ occT p T2) /\ deadOnly Sg p T1 /\ deadOnly Sg p T2).
+            ((occT_unifier_spec p T1 \/ occT_unifier_spec p T2) /\ deadOnly Sg p T1 /\ deadOnly Sg p T2).
 
 (* Some re-choice of [Sg] makes every pair the inputs meet agree.  An optional field keeps one type
    whether or not it is present, so two entries that meet through a shared variable agree even
@@ -299,9 +299,9 @@ Definition MeetsAgree (D : denv) (Sg : sub) (T1 T2 : typ) : Prop :=
 
 Definition PkgD (DT : denv) (Sg : sub) (n : nat) (s : sub) (D' : denv) (n' : nat) (S2 : sub) : Prop :=
   n <= n' /\ DOk D' n' /\ DrowW D' /\ KR D' DT S2 /\
-  (forall x, old n x -> pf (sT s x) /\ atT n' (sT s x) /\ psA S2 (sT s x) /\
+  (forall x, old n x -> pf (sT s x) /\ atT n' (sT s x) /\ psA_unifier_spec S2 (sT s x) /\
      teqD DT (sT Sg x) (apT S2 (sT s x))) /\
-  (forall q, old n q -> prf (sR s q) /\ atR n' (sR s q) /\ psAr S2 (sR s q) /\
+  (forall q, old n q -> prf (sR s q) /\ atR n' (sR s q) /\ psAr_unifier_spec S2 (sR s q) /\
      reqD DT (sR Sg q) (apR S2 (sR s q))) /\
   Cov Sg S2.
 
@@ -327,7 +327,7 @@ Definition UnifierMostGeneralOn (C : typ -> typ -> Prop) : Prop :=
     DOk D n -> DsrtA D Sg -> KR D d_any Sg ->
     pf T1 -> pf T2 -> atT n T1 -> atT n T2 ->
     nodupT T1 -> nodupT T2 ->
-    psA Sg T1 -> psA Sg T2 ->
+    psA_unifier_spec Sg T1 -> psA_unifier_spec Sg T2 ->
     ldT D Sg T1 -> ldT D Sg T2 ->
     af d_any Sg T1 -> af d_any Sg T2 ->
     RowsAgree Sg T1 T2 -> MeetsAgree D Sg T1 T2 ->

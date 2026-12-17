@@ -47,25 +47,6 @@ Qed.
 Lemma typing_uniq_q : forall D G e T, typing_eq D G e T -> uniq G.
 Proof. intros. eapply (proj1 typing_uniq_mut_q); eauto. Qed.
 
-Lemma ftv_sch_gen_sub : forall G T k rk, ftv_sch (gen G T k rk) [<=] ftv_ctx G.
-Proof. intros. unfold ftv_sch, gen; simpl. fsetdec. Qed.
-
-Lemma frv_sch_gen_sub : forall G T k rk, frv_sch (gen G T k rk) [<=] frv_ctx G.
-Proof. intros. unfold frv_sch, gen; simpl. fsetdec. Qed.
-
-(* a substitution fixing the context's free vars relates the context to itself *)
-Lemma ctx_subst_fix : forall st sr G,
-  (forall a, a `in` ftv_ctx G -> st a = typ_Var a) ->
-  (forall r, r `in` frv_ctx G -> sr r = row_Var r) ->
-  lc_sub st sr ->
-  ctx_subst st sr G G.
-Proof.
-  intros st sr G Hf Hfr Hl x s Hb. exists s. split; [exact Hb|].
-  apply sch_subst_fix; [ | | exact Hl ].
-  - intros a Ha. apply Hf. assert (ftv_sch s [<=] ftv_ctx G) by (eapply binds_ftv_sch; eauto). fsetdec.
-  - intros r Hr. apply Hfr. assert (frv_sch s [<=] frv_ctx G) by (eapply binds_frv_sch; eauto). fsetdec.
-Qed.
-
 Lemma typing_tsubst_gen_mut_q :
   (forall D G e T, typing_eq D G e T -> forall st sr G' D' A S S',
       uniq G' -> supp_ok D S -> supp_ok D' S' -> kres D D' st -> rkres D D' sr ->
@@ -761,9 +742,9 @@ Qed.
 Lemma typing_of_bool_q : forall D G b, uniq G -> typing_eq D G (of_bool b) typ_Bool.
 Proof. intros D G b Hu. destruct b; [ apply TQ_True | apply TQ_False ]; exact Hu. Qed.
 
-(* A numeral whose type is [Quot] and [Literal] up to [geq] is [Float]. *)
+(* A numeral whose type is [Quot] and [Literal] up to [geq_conv_eq] is [Float]. *)
 Lemma quot_literal_geq : forall D A T0,
-  sat D k_Quot A -> sat D k_Literal T0 -> geq D T0 A -> A = typ_Float.
+  sat D k_Quot A -> sat D k_Literal T0 -> geq_conv_eq D T0 A -> A = typ_Float.
 Proof.
   intros D A T0 Hq Hl Hg.
   assert (Hn0 : nmu T0) by (destruct T0; simpl in Hl; try exact I; try contradiction;
@@ -778,7 +759,7 @@ Qed.
 
 (* A record operand of an arithmetic operator has a record signature type. *)
 Lemma bin_sig_rec_head : forall D o A B X R0,
-  kind o <> k_cmp -> bin_sig D o A B X -> geq D (typ_Record R0) A -> exists Ra, A = typ_Record Ra.
+  kind o <> k_cmp -> bin_sig D o A B X -> geq_conv_eq D (typ_Record R0) A -> exists Ra, A = typ_Record Ra.
 Proof.
   intros D o A B X R0 Hnc Hs Hg.
   destruct Hs as [ D0 o0 A0 Hk Hsat | D0 A0 Hsat | D0 o0 A0 Hk Hsat | D0 o0 B0 Hk HB ];
@@ -863,7 +844,7 @@ Qed.
 
 Lemma fvar_inv_q : forall D G x T,
   typing_eq D G (e_fvar_f x) T ->
-  exists s T0, binds x s G /\ inst D T0 s /\ geq D T0 T /\ uniq G.
+  exists s T0, binds x s G /\ inst D T0 s /\ geq_conv_eq D T0 T /\ uniq G.
 Proof.
   intros D G x T H. remember (e_fvar_f x) as e0 eqn:He.
   induction H; try discriminate He.

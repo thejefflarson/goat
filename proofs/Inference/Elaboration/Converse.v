@@ -114,12 +114,12 @@ Lemma canon_lit : forall D G v A,
 Proof.
   intros D G v A Hv Hty Hs.
   destruct Hs as [-> | [-> | [-> | [-> | [a ->]]]]].
-  - destruct (canon_base _ _ _ _ Hv Hty) as [C _]. destruct (C (teq_refl _)) as [n ->]. exact I.
+  - destruct (canon_base _ _ _ _ Hv Hty) as [C _]. destruct (C (teq_refl_ott_lemmas _)) as [n ->]. exact I.
   - destruct (canon_base _ _ _ _ Hv Hty) as [_ [C _]].
-    destruct (C (teq_refl _)) as [[n ->] | [d1 ->]]; exact I.
-  - destruct (canon_base _ _ _ _ Hv Hty) as [_ [_ [C _]]]. destruct (C (teq_refl _)) as [q ->]. exact I.
-  - destruct (canon_base _ _ _ _ Hv Hty) as [_ [_ [_ C]]]. destruct (C (teq_refl _)) as [-> | ->]; exact I.
-  - destruct (canon_var _ _ _ _ _ Hv Hty (teq_refl _)) as [n ->]. exact I.
+    destruct (C (teq_refl_ott_lemmas _)) as [[n ->] | [d1 ->]]; exact I.
+  - destruct (canon_base _ _ _ _ Hv Hty) as [_ [_ [C _]]]. destruct (C (teq_refl_ott_lemmas _)) as [q ->]. exact I.
+  - destruct (canon_base _ _ _ _ Hv Hty) as [_ [_ [_ C]]]. destruct (C (teq_refl_ott_lemmas _)) as [-> | ->]; exact I.
+  - destruct (canon_var _ _ _ _ _ Hv Hty (teq_refl_ott_lemmas _)) as [n ->]. exact I.
 Qed.
 
 (* An operand of a binary operator is a literal, or a record when the operator
@@ -196,8 +196,8 @@ Proof.
   - refine (lit_unerase _ _ _ _ _ Hc); (eapply canon_lit; [ eassumption | eassumption | base_type ]).
   - refine (lit_unerase _ _ _ _ _ Hc); (eapply canon_lit; [ eassumption | eassumption | base_type ]).
   - refine (lit_unerase _ _ _ _ _ Hc); (eapply canon_lit; [ eassumption | eassumption | base_type ]).
-  - pose proof (canon_unit _ _ _ _ Hv1 H1 (teq_refl _)) as E1.
-    pose proof (canon_unit _ _ _ _ Hv2 H2 (teq_refl _)) as E2. subst v1 v2.
+  - pose proof (canon_unit _ _ _ _ Hv1 H1 (teq_refl_ott_lemmas _)) as E1.
+    pose proof (canon_unit _ _ _ _ Hv2 H2 (teq_refl_ott_lemmas _)) as E2. subst v1 v2.
     refine (lit_unerase _ _ _ _ _ Hc); exact I.
   - refine (lit_unerase _ _ _ _ _ Hc); (eapply canon_lit; [ eassumption | eassumption | base_type ]).
   - discriminate Hs.
@@ -218,8 +218,8 @@ Proof.
   - refine (lit_unerase _ _ _ _ _ Hc); (eapply canon_lit; [ eassumption | eassumption | base_type ]).
   - exfalso. exact (canon_bvar _ _ _ _ Hv1 H1 eq_refl).
   - (* Mu *)
-    destruct (canon_mu _ _ _ _ _ Hv1 H1 (teq_refl _)) as [u1 [-> [Hu1 Hy1]]].
-    destruct (canon_mu _ _ _ _ _ Hv2 H2 (teq_refl _)) as [u2 [-> [Hu2 Hy2]]].
+    destruct (canon_mu _ _ _ _ _ Hv1 H1 (teq_refl_ott_lemmas _)) as [u1 [-> [Hu1 Hy1]]].
+    destruct (canon_mu _ _ _ _ _ Hv2 H2 (teq_refl_ott_lemmas _)) as [u2 [-> [Hu2 Hy2]]].
     cbn [erase] in Hc. simpl in Hn.
     apply cr_fold.
     exact (IH D G _ u1 u2 ltac:(lia) (sat_eq_unroll _ _ Hs) Hu1 Hu2 Hy1 Hy2 c Hc).
@@ -344,7 +344,7 @@ Proof.
   - (* unfold *) intros D G e B Hlc Hg Ht IH S HS HG Hv. cbn [erase] in Hv. subst G.
     destruct (IH S HS eq_refl Hv) as [v [Hms [Hvv Her]]].
     destruct (canon_mu D nil v B (typ_Mu B) Hvv
-                (preservation_multi _ _ _ _ _ HS Ht Hms) (teq_refl _)) as [v' [-> [Hv' _]]].
+                (preservation_multi _ _ _ _ _ HS Ht Hms) (teq_refl_ott_lemmas _)) as [v' [-> [Hv' _]]].
     exists v'. repeat split; [ | exact Hv' | ].
     + eapply multistep_trans; [ apply (multistep_ctx e_unfold st_unfold1); exact Hms | ].
       eapply ms_step; [ apply st_unfold_fold; exact Hv' | apply ms_refl ].

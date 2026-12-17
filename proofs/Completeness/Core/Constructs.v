@@ -286,7 +286,7 @@ Proof.
   exact (sel_out (fun a => ea (n + idx a lq)) st b (sT Sg b) lq H).
 Qed.
 
-Lemma inst_den_at : forall D sc n a, In a (AtomSetImpl.elements (s_tq sc)) ->
+Lemma inst_den_at_constructs : forall D sc n a, In a (AtomSetImpl.elements (s_tq sc)) ->
   inst_den D sc n (ea (n + idx a (AtomSetImpl.elements (s_tq sc)))) = s_sk sc a.
 Proof.
   intros D sc n a Ha. unfold inst_den. cbn [dsort].
@@ -297,16 +297,13 @@ Proof.
   rewrite (idx_inj a' a _ Ha' Ha Hi). reflexivity.
 Qed.
 
-Lemma inst_den_out : forall D sc n b,
+Lemma inst_den_out_constructs : forall D sc n b,
   (forall a, In a (AtomSetImpl.elements (s_tq sc)) -> b <> ea (n + idx a (AtomSetImpl.elements (s_tq sc)))) ->
   inst_den D sc n b = D b.
 Proof.
   intros D sc n b H. unfold inst_den. cbn [dsort].
   exact (sel_out (fun a => ea (n + idx a (AtomSetImpl.elements (s_tq sc)))) (s_sk sc) b (D b) _ H).
 Qed.
-
-Lemma apT_sid : forall T, apT sid T = T.
-Proof. intros T. unfold apT, sid. cbn [sT sR]. apply ap_typ_pointwise_id; reflexivity. Qed.
 
 (* ---- reading the derivation at another environment ---- *)
 

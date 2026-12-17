@@ -237,7 +237,7 @@ Proof.
   induction fs as [|l e rest IH|l e rest IH]; intros n; simpl; [ reflexivity | apply IH | apply IH ].
 Qed.
 
-Lemma meths_shared_ap : forall S Rs fs R, OkS S -> meths_shared Rs fs R ->
+Lemma meths_shared_ap_held_sound : forall S Rs fs R, OkS S -> meths_shared Rs fs R ->
   meths_shared (apR S Rs) fs (apR S R).
 Proof.
   intros S Rs fs R HS H. induction H.
@@ -254,7 +254,7 @@ Proof.
   intros Gs D n fs R Rt H HV Hsp Hm Hd S D'' n'' Hg Hs.
   assert (Hms : meths_shared (row_tail_with (apR S R) (apR S Rt)) fs (apR S R)).
   { rewrite <- (apR_tail_with S R Rt Hsp).
-    exact (meths_shared_ap S _ _ _ (proj1 (proj2 Hg)) Hm). }
+    exact (meths_shared_ap_held_sound S _ _ _ (proj1 (proj2 Hg)) Hm). }
   exact (T_Obj D'' (apC S Gs) fs (apR S R) (apR S Rt) (HV S D'' n'' Hg Hs) Hms Hd).
 Qed.
 

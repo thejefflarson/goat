@@ -21,10 +21,10 @@ Proof.
   apply typ_row_mutind; intros; eauto.
 Qed.
 
-Corollary teq_refl : forall T : typ, teq T T.
+Corollary teq_refl_ott_lemmas : forall T : typ, teq T T.
 Proof. apply teq_req_refl. Qed.
 
-Corollary req_refl : forall R : row, req R R.
+Corollary req_refl_ott_lemmas : forall R : row, req R R.
 Proof. apply teq_req_refl. Qed.
 
 (* Mutual structural induction over the term/record-spine block. The record

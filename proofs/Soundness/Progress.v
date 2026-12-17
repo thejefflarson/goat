@@ -157,7 +157,7 @@ Proof.
     intros D G e1 e2 e3 T Ht1 IH1 Ht2 IH2 Ht3 IH3 HG; subst.
     right. destruct (IH1 HG) as [Hv | [[e1' Hs] | [k Hk]]].
     + destruct (canon_base _ _ _ _ Hv Ht1) as [_ [_ [_ C]]].
-      destruct (C (teq_refl _)) as [-> | ->].
+      destruct (C (teq_refl_ott_lemmas _)) as [-> | ->].
       * left. exists e2. apply st_ite_true.
       * left. exists e3. apply st_ite_false.
     + left. exists (e_ite e1' e2 e3). apply st_ite1; auto.
@@ -229,7 +229,7 @@ Proof.
        steps or traps. *)
     intros D G e B Hlc Hg Ht IH HG; subst.
     right. destruct (IH HG) as [Hv | [[e' Hs] | [k Hk]]].
-    + destruct (canon_mu _ _ _ _ _ Hv Ht (teq_refl _)) as [v' [-> [Hv' _]]].
+    + destruct (canon_mu _ _ _ _ _ Hv Ht (teq_refl_ott_lemmas _)) as [v' [-> [Hv' _]]].
       left. exists v'. apply st_unfold_fold; auto.
     + left. exists (e_unfold e'). apply st_unfold1; auto.
     + right. exists k. apply tr_unfold; auto.

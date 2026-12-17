@@ -935,21 +935,21 @@ Lemma teq_ap_mut :
   (forall R R', req R R' -> forall st sr, req (ap_row st sr R) (ap_row st sr R')).
 Proof.
   apply teq_req_mutind; intros; simpl in *.
-  - apply teq_refl.
-  - apply teq_refl.
-  - apply teq_refl.
-  - apply teq_refl.
-  - apply teq_refl.
-  - apply teq_refl.
+  - apply teq_refl_ott_lemmas.
+  - apply teq_refl_ott_lemmas.
+  - apply teq_refl_ott_lemmas.
+  - apply teq_refl_ott_lemmas.
+  - apply teq_refl_ott_lemmas.
+  - apply teq_refl_ott_lemmas.
   - apply teq_arrow; auto.
-  - apply teq_refl.
+  - apply teq_refl_ott_lemmas.
   - apply teq_mu; auto.
   - apply teq_grp; auto.
   - apply teq_rec; auto.
   - eapply teq_trans; eauto.
   - apply teq_sym; auto.
-  - apply req_refl.
-  - apply req_refl.
+  - apply req_refl_ott_lemmas.
+  - apply req_refl_ott_lemmas.
   - apply req_head; auto.
   - apply req_swap; auto.
   - apply req_maybe; auto.

@@ -95,9 +95,9 @@ Proof.
     + intros r Ha. apply Hr. simpl. apply AtomSetFacts.union_iff. right. exact Ha.
 Qed.
 
-Lemma nv_noqpr : (forall T, nv T -> forall a, ~ qprT a T) /\ (forall R, nvr R -> forall a, ~ qprR a R).
+Lemma nv_noqpr : (forall T, nv_no_presence_unifier T -> forall a, ~ qprT a T) /\ (forall R, nvr R -> forall a, ~ qprR a R).
 Proof.
-  apply typ_row_mutind; cbn [nv nvr qprT qprR]; try (intros; intro Hc; contradiction).
+  apply typ_row_mutind; cbn [nv_no_presence_unifier nvr qprT qprR]; try (intros; intro Hc; contradiction).
   - intros A IHA B IHB [HA HB] a [H|H]; [ exact (IHA HA a H) | exact (IHB HB a H) ].
   - intros R IH HR a H. exact (IH HR a H).
   - intros w A IH HA a H. exact (IH HA a H).
@@ -107,5 +107,5 @@ Proof.
 Qed.
 
 (* A scheme over a body with no presence variable asks nothing of an instance's presences. *)
-Lemma PresI_nv : forall s st, nv (s_body s) -> PresI s st.
+Lemma PresI_nv : forall s st, nv_no_presence_unifier (s_body s) -> PresI s st.
 Proof. intros s st Hn a _ Hq. exfalso. exact (proj1 nv_noqpr _ Hn a Hq). Qed.

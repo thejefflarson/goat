@@ -251,7 +251,7 @@ Qed.
 
 Definition GEvc (Gs : ctx) : Prop := forall a, a `in` ftv_ctx Gs -> ev a.
 
-Lemma swap_node : forall D S Gs Tc T1, Dsupp D S -> GEvc Gs -> PEv Tc -> rf T1 ->
+Lemma swap_node_poly_let_swap : forall D S Gs Tc T1, Dsupp D S -> GEvc Gs -> PEv Tc -> rf T1 ->
   exists g, inv g /\ (forall a, a `in` ftv_ctx Gs -> g a = a) /\ rnT g Tc = Tc /\ PEv (rnT g T1) /\
     (forall a, dsort D (g a) = dsort D a).
 Proof.

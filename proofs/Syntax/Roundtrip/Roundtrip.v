@@ -129,10 +129,10 @@ Proof.
   assert (HT : @TableOf (mk_tables (tab D) host_ft) D)
     by (intros w tg Hin Htg; exact (lookup_cn D w tg Hwft Hin Htg)).
   assert (Hexpr0 : @Den (mk_tables (tab D) host_ft) var_of (labels t)
-                     (Node R_expr (block [] 0 e)) (inst var_of [] 0 e))
+                     (Node R_expr (block [] 0 e)) (inst_instantiate var_of [] 0 e))
     by exact (proj1 (proj1 (@print_den (mk_tables (tab D) host_ft) CL HS var_of (labels t) Hdistinct (conj (fun y Hy => Hy) (fun n _ => eq_refl)) D HT)
                        e [] 0 (fun L m H => ltac:(discriminate H)) Hscoped Htags Hlabels)).
-  assert (Hinst : inst var_of [] 0 e = e)
+  assert (Hinst : inst_instantiate var_of [] 0 e = e)
     by exact (proj1 (inst_closed var_of) e [] 0 Hscoped).
   assert (Hexpr : @Den (mk_tables (tab D) host_ft) var_of (labels t) (Node R_expr (block [] 0 e)) e)
     by (rewrite <- Hinst at 2; exact Hexpr0).

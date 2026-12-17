@@ -272,7 +272,7 @@ Proof.
   assert (F2R : forall b, old n b -> sR S1 b = sR Sg b)
     by (intros b Hb; exact (fsubP_rout Sg n lq lr st sr b (HoldR b Hb))).
   assert (HD1o : forall b, old n b -> D1 b = D b)
-    by (intros b Hb; exact (inst_den_out D sc n b (HoldD b Hb))).
+    by (intros b Hb; exact (inst_den_out_constructs D sc n b (HoldD b Hb))).
   assert (HD1r : forall b, old n b -> drk D1 b = drk D b)
     by (intros b Hb; exact (inst_rden_out D sc n b (HoldR b Hb))).
   assert (Hrow1 : DrowW D1).
@@ -376,7 +376,7 @@ Proof.
                   (fun q Hq0 => HD1r q (HLRo q Hq0))) as H1.
     exact (LiveG_agree evA evA L LR D1 Dd Sg S1 H1 (fun a Ha => F2 a (HLo a Ha)) (fun q Hq0 => F2R q (HLRo q Hq0))). }
   assert (Eat : forall a, In a lq -> D1 (ea (n + idx a lq)) = s_sk sc a)
-    by (intros a Ha; exact (inst_den_at D sc n a Ha)).
+    by (intros a Ha; exact (inst_den_at_constructs D sc n a Ha)).
   assert (Erat : forall r, In r lr -> drk D1 (ea (n + length lq + idx r lr)) = s_rk sc r)
     by (intros r Hr; exact (inst_rden_at D sc n r Hr)).
   assert (HLvT : LiveG evA evA (ftv_typ T0) (frv_typ T0) D1 Dd S1).

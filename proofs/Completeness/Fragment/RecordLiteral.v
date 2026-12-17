@@ -69,7 +69,7 @@ Definition DoneF (L LR : atoms) (D1 : denv) (G : ctx) (fs : fields) (D : denv) (
   (Sg : sub) (R1 : row) : Prop :=
   exists s D' n' S2 R fs',
     Stable (fun f => infer_fields f D G fs n = Some (s, D', R, n', fs', nil)) /\
-    SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv (typ_Record R) /\
+    SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv_no_presence_unifier (typ_Record R) /\
     FrQ D' D1 S2 n' (typ_Record R) /\
     req (apR S2 R) R1 /\ is_gen_fields fs' = is_gen_fields fs.
 

@@ -40,35 +40,35 @@ Definition id_prog : exp := e_let id_fn id_body.
 
 Definition id_ty : typ := typ_Arrow (typ_Var ta) (typ_Var ta).
 
-Definition id_sch : scheme := gen (pin_ctx typ_Unit nil) id_ty (sortfn_of nil) (rkfn_of nil).
+Definition id_sch_certificates : scheme := gen (pin_ctx typ_Unit nil) id_ty (sortfn_of nil) (rkfn_of nil).
 
 Definition id_row : row := row_Ext l0 typ_Bool (row_Ext l1 typ_Unit row_Empty).
 
 Lemma vinst_id : forall (T : typ),
-  sat d_any k_Any T -> lct 0 T -> vinst d_any id_sch [(ta, T)] nil.
+  sat d_any k_Any T -> lct 0 T -> vinst d_any id_sch_certificates [(ta, T)] nil.
 Proof.
   intros T HT Hl.
   refine (conj _ (conj _ (conj _ (conj _ (conj _ _))))).
-  - intros p [<- | []]. unfold id_sch, gen, pin_ctx, id_ty. simpl. unfold ftv_sch, sch_mono. simpl. fsetdec.
+  - intros p [<- | []]. unfold id_sch_certificates, gen, pin_ctx, id_ty. simpl. unfold ftv_sch, sch_mono. simpl. fsetdec.
   - intros p [].
-  - intros a Ha. unfold id_sch, gen, pin_ctx, id_ty in Ha. simpl in Ha. unfold ftv_sch, sch_mono in Ha. simpl in Ha.
+  - intros a Ha. unfold id_sch_certificates, gen, pin_ctx, id_ty in Ha. simpl in Ha. unfold ftv_sch, sch_mono in Ha. simpl in Ha.
     assert (a = ta) by fsetdec. subst a. unfold tsub_of. simpl.
     destruct (Atom.eq_dec ta ta) as [_|n]; [ exact HT | exfalso; apply n; reflexivity ].
-  - intros r Hr. unfold id_sch, gen, pin_ctx, id_ty in Hr. simpl in Hr. unfold frv_sch, sch_mono in Hr. simpl in Hr. fsetdec.
+  - intros r Hr. unfold id_sch_certificates, gen, pin_ctx, id_ty in Hr. simpl in Hr. unfold frv_sch, sch_mono in Hr. simpl in Hr. fsetdec.
   - constructor; [ exact Hl | constructor ].
   - constructor.
 Qed.
 
 Lemma id_var_at : forall T,
   sat d_any k_Any T -> lct 0 T ->
-  vtyping d_any ((xi ~ id_sch) ++ nil) (e_fvar_f xi) (typ_Arrow T T).
+  vtyping d_any ((xi ~ id_sch_certificates) ++ nil) (e_fvar_f xi) (typ_Arrow T T).
 Proof.
   intros T HT Hl.
-  assert (Heq : typ_Arrow T T = ap_typ (tsub_of [(ta, T)]) (rsub_of nil) (s_body id_sch)).
-  { unfold id_sch, gen, id_ty, tsub_of. simpl.
+  assert (Heq : typ_Arrow T T = ap_typ (tsub_of [(ta, T)]) (rsub_of nil) (s_body id_sch_certificates)).
+  { unfold id_sch_certificates, gen, id_ty, tsub_of. simpl.
     destruct (Atom.eq_dec ta ta) as [_|n]; [ reflexivity | exfalso; apply n; reflexivity ]. }
   rewrite Heq.
-  apply (V_Var d_any ((xi ~ id_sch) ++ nil) xi id_sch [(ta, T)] nil).
+  apply (V_Var d_any ((xi ~ id_sch_certificates) ++ nil) xi id_sch_certificates [(ta, T)] nil).
   - solve_uniq.
   - apply binds_cons_2; reflexivity.
   - apply vinst_id; assumption.
@@ -87,7 +87,7 @@ Proof.
     + apply binds_cons_2; reflexivity.
     + refine (conj _ (conj _ (conj _ (conj _ (conj _ _))))); [ intros p [] | intros p [] | intros a Ha; exfalso; simpl in Ha; fsetdec | intros r Hr; exfalso; simpl in Hr; fsetdec | constructor | constructor ].
   - simpl. fsetdec.
-  - unfold id_body, open_exp_wrt_exp. simpl. fold id_sch.
+  - unfold id_body, open_exp_wrt_exp. simpl. fold id_sch_certificates.
     apply V_Record; [ | reflexivity | solve_nodup ].
     apply VF_cons.
     + eapply V_App; [ apply (id_var_at typ_Bool); [ simpl; auto | exact I ] | apply V_True; solve_uniq ].

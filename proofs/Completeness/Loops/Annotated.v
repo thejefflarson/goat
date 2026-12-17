@@ -1,7 +1,7 @@
 (* Typing annotated with the types it chose at each position of the program
    (docs/design/phase7-proof-plan.md, stage 7.8bf, slice S3).
 
-   [ptyping D G A u e T Sd Sr] is [typing D G e T] for the node of [e] at path
+   [ptyping_annotated D G A u e T Sd Sr] is [typing D G e T] for the node of [e] at path
    [u] of the let-expanded program (Completeness/Loops/Equations.v), with [Sd] and [Sr] reading
    the derivation's type at each position: a node's [ro_ty] is its type after
    any conversion, and the rule's other roles are the types it names (a
@@ -10,7 +10,7 @@
    parameters, an object's receiver tail and its methods' results).  Positions
    are syntactic, so one [Sd] serves every name a binder opens with.
 
-   A name bound by a [let] of a value, or by a recursive group in its body, is
+   A name bound by a [let] of a value, or by a recursive group in its body_equations, is
    a copy of its definition at each use, as in [cgen].  [A] maps such a name to
    its definition's path, and a use at [v] reads every position under [v] as
    the instance substitution applied to the same position under the
@@ -56,7 +56,7 @@ Definition ext_env (D : denv) (G : ctx) (Tm T1 : typ) (k : sort_fn) (rk : rkind_
   extr (ext D (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm G))) k)
        (AtomSetImpl.diff (frv_typ T1) (frv_ctx (pin_ctx Tm G))) rk.
 
-Definition grp_env (D : denv) (G : ctx) (R : row) (k : sort_fn) (rk : rkind_fn) : denv :=
+Definition grp_env_annotated (D : denv) (G : ctx) (R : row) (k : sort_fn) (rk : rkind_fn) : denv :=
   extr (ext D (AtomSetImpl.diff (ftv_typ (typ_Record R)) (ftv_ctx G)) k)
        (AtomSetImpl.diff (frv_typ (typ_Record R)) (frv_ctx G)) rk.
 
@@ -81,141 +81,141 @@ Definition pars_at (u : gpath) (Ts : list typ) : Prop := forall j, Sd (u, ro_par
 
 End Ann.
 
-Inductive ptyping : denv -> ctx -> pa -> gpath -> exp -> typ -> (gpos -> typ) -> (gpos -> row) -> Prop :=
+Inductive ptyping_annotated : denv -> ctx -> pa -> gpath -> exp -> typ -> (gpos -> typ) -> (gpos -> row) -> Prop :=
  | P_Var : forall D G A (u : gpath) x s T st sr Sd Sr,
      uniq G -> binds x s G -> inst_by D st sr T s -> at_ty Sd u T ->
      (forall u0, pa_get x A = Some u0 -> Copy st sr u0 u Sd Sr) ->
-     ptyping D G A u (e_fvar_f x) T Sd Sr
+     ptyping_annotated D G A u (e_fvar_f x) T Sd Sr
  | P_Num : forall D G A (u : gpath) n T Sd Sr, uniq G -> sat D k_Literal T -> at_ty Sd u T ->
-     ptyping D G A u (e_num n) T Sd Sr
- | P_Dec : forall D G A (u : gpath) d Sd Sr, uniq G -> at_ty Sd u typ_Float -> ptyping D G A u (e_dec d) typ_Float Sd Sr
- | P_True : forall D G A (u : gpath) Sd Sr, uniq G -> at_ty Sd u typ_Bool -> ptyping D G A u e_true typ_Bool Sd Sr
- | P_False : forall D G A (u : gpath) Sd Sr, uniq G -> at_ty Sd u typ_Bool -> ptyping D G A u e_false typ_Bool Sd Sr
+     ptyping_annotated D G A u (e_num n) T Sd Sr
+ | P_Dec : forall D G A (u : gpath) d Sd Sr, uniq G -> at_ty Sd u typ_Float -> ptyping_annotated D G A u (e_dec d) typ_Float Sd Sr
+ | P_True : forall D G A (u : gpath) Sd Sr, uniq G -> at_ty Sd u typ_Bool -> ptyping_annotated D G A u e_true typ_Bool Sd Sr
+ | P_False : forall D G A (u : gpath) Sd Sr, uniq G -> at_ty Sd u typ_Bool -> ptyping_annotated D G A u e_false typ_Bool Sd Sr
  | P_Abs : forall (L : vars) D G A (u : gpath) e T1 T2 Sd Sr,
      (forall x, x `notin` L ->
-        ptyping D ((x ~ sch_mono T1) ++ G) A (0 :: u) (open_exp_wrt_exp e (e_fvar_f x)) T2 Sd Sr) ->
+        ptyping_annotated D ((x ~ sch_mono T1) ++ G) A (0 :: u) (open_exp_wrt_exp e (e_fvar_f x)) T2 Sd Sr) ->
      Sd (u, ro_arg) = T1 -> at_ty Sd u (typ_Arrow T1 T2) ->
-     ptyping D G A u (e_abs e) (typ_Arrow T1 T2) Sd Sr
+     ptyping_annotated D G A u (e_abs e) (typ_Arrow T1 T2) Sd Sr
  | P_App : forall D G A (u : gpath) e1 e2 T1 T2 Sd Sr,
-     ptyping D G A (0 :: u) e1 (typ_Arrow T1 T2) Sd Sr ->
-     ptyping D G A (1 :: u) e2 T1 Sd Sr -> at_ty Sd u T2 ->
-     ptyping D G A u (e_app e1 e2) T2 Sd Sr
+     ptyping_annotated D G A (0 :: u) e1 (typ_Arrow T1 T2) Sd Sr ->
+     ptyping_annotated D G A (1 :: u) e2 T1 Sd Sr -> at_ty Sd u T2 ->
+     ptyping_annotated D G A u (e_app e1 e2) T2 Sd Sr
  | P_Let : forall (L : vars) D G A (u : gpath) e1 e2 T1 T2 (k : sort_fn) (rk : rkind_fn) (Tm : typ) Sd Sr,
      is_gen_value e1 = true ->
      lit_pinned e1 (AtomSetImpl.diff (ftv_typ T1) (ftv_ctx (pin_ctx Tm G))) k ->
-     ptyping (ext_env D G Tm T1 k rk) G A (0 :: u) e1 T1 Sd Sr ->
+     ptyping_annotated (ext_env D G Tm T1 k rk) G A (0 :: u) e1 T1 Sd Sr ->
      (forall x, x `notin` L ->
-        ptyping D ((x ~ gen (pin_ctx Tm G) T1 k rk) ++ G) ((x, 0 :: u) :: A) (1 :: u)
+        ptyping_annotated D ((x ~ gen (pin_ctx Tm G) T1 k rk) ++ G) ((x, 0 :: u) :: A) (1 :: u)
           (open_exp_wrt_exp e2 (e_fvar_f x)) T2 Sd Sr) ->
      at_ty Sd u T2 ->
-     ptyping D G A u (e_let e1 e2) T2 Sd Sr
+     ptyping_annotated D G A u (e_let e1 e2) T2 Sd Sr
  | P_LetMono : forall (L : vars) D G A (u : gpath) e1 e2 T1 T2 Sd Sr,
-     ptyping D G A (0 :: u) e1 T1 Sd Sr ->
+     ptyping_annotated D G A (0 :: u) e1 T1 Sd Sr ->
      (forall x, x `notin` L ->
-        ptyping D ((x ~ sch_mono T1) ++ G) (let_pa e1 x u A) (1 :: u)
+        ptyping_annotated D ((x ~ sch_mono T1) ++ G) (let_pa e1 x u A) (1 :: u)
           (open_exp_wrt_exp e2 (e_fvar_f x)) T2 Sd Sr) ->
      at_ty Sd u T2 ->
-     ptyping D G A u (e_let e1 e2) T2 Sd Sr
+     ptyping_annotated D G A u (e_let e1 e2) T2 Sd Sr
  | P_Letrec : forall (L : vars) D G A (u : gpath) fs e2 R T (k : sort_fn) (rk : rkind_fn) Sd Sr,
      fn_group fs ->
      (forall p, p `notin` L ->
-        pftyping (grp_env D G R k rk) ((p ~ sch_mono (typ_Record R)) ++ G) A (0 :: u) 0
+        pftyping (grp_env_annotated D G R k rk) ((p ~ sch_mono (typ_Record R)) ++ G) A (0 :: u) 0
           (open_fields_wrt_exp fs (e_fvar_f p)) R Sd Sr) ->
      at_ty Sd (0 :: u) (typ_Record R) ->
      (forall p, p `notin` L ->
-        ptyping D ((p ~ gen G (typ_Record R) k rk) ++ G) ((p, 0 :: u) :: A) (1 :: u)
+        ptyping_annotated D ((p ~ gen G (typ_Record R) k rk) ++ G) ((p, 0 :: u) :: A) (1 :: u)
           (open_exp_wrt_exp e2 (e_fvar_f p)) T Sd Sr) ->
      at_ty Sd u T ->
-     ptyping D G A u (e_letrec fs e2) T Sd Sr
+     ptyping_annotated D G A u (e_letrec fs e2) T Sd Sr
  | P_Record : forall D G A (u : gpath) fs R Sd Sr,
      pftyping D G A u 0 fs R Sd Sr -> no_meth fs = true -> NoDup (fs_labels fs) ->
      at_ty Sd u (typ_Record R) ->
-     ptyping D G A u (e_rec fs) (typ_Record R) Sd Sr
+     ptyping_annotated D G A u (e_rec fs) (typ_Record R) Sd Sr
  | P_Obj : forall D G A (u : gpath) fs R Rt Sd Sr,
      pftyping D G A u 0 fs R Sd Sr -> pmeths Sd u (row_tail_with R Rt) 0 fs R ->
      NoDup (fs_labels fs) -> Sr (u, ro_tail) = Rt -> at_ty Sd u (typ_Record R) ->
-     ptyping D G A u (e_rec fs) (typ_Record R) Sd Sr
+     ptyping_annotated D G A u (e_rec fs) (typ_Record R) Sd Sr
  | P_Proj : forall D G A (u : gpath) e l T R Sd Sr,
-     ptyping D G A (0 :: u) e (typ_Record (row_Ext l T R)) Sd Sr ->
+     ptyping_annotated D G A (0 :: u) e (typ_Record (row_Ext l T R)) Sd Sr ->
      Sr (u, ro_rest) = R -> at_ty Sd u T ->
-     ptyping D G A u (e_proj e l) T Sd Sr
+     ptyping_annotated D G A u (e_proj e l) T Sd Sr
  | P_ConvD : forall D G A (u : gpath) e T T' Sd' Sd Sr,
-     ptyping D G A u e T Sd' Sr -> teqD D T T' ->
+     ptyping_annotated D G A u e T Sd' Sr -> teqD D T T' ->
      (forall q, q <> (u, ro_ty) -> Sd' q = Sd q) -> at_ty Sd u T' ->
-     ptyping D G A u e T' Sd Sr
- | P_Unit : forall D G A (u : gpath) Sd Sr, uniq G -> at_ty Sd u typ_Unit -> ptyping D G A u e_unit typ_Unit Sd Sr
- | P_Str : forall D G A (u : gpath) q Sd Sr, uniq G -> at_ty Sd u typ_String -> ptyping D G A u (e_str q) typ_String Sd Sr
+     ptyping_annotated D G A u e T' Sd Sr
+ | P_Unit : forall D G A (u : gpath) Sd Sr, uniq G -> at_ty Sd u typ_Unit -> ptyping_annotated D G A u e_unit typ_Unit Sd Sr
+ | P_Str : forall D G A (u : gpath) q Sd Sr, uniq G -> at_ty Sd u typ_String -> ptyping_annotated D G A u (e_str q) typ_String Sd Sr
  | P_If : forall D G A (u : gpath) e1 e2 e3 T Sd Sr,
-     ptyping D G A (0 :: u) e1 typ_Bool Sd Sr -> ptyping D G A (1 :: u) e2 T Sd Sr ->
-     ptyping D G A (2 :: u) e3 T Sd Sr -> at_ty Sd u T ->
-     ptyping D G A u (e_ite e1 e2 e3) T Sd Sr
+     ptyping_annotated D G A (0 :: u) e1 typ_Bool Sd Sr -> ptyping_annotated D G A (1 :: u) e2 T Sd Sr ->
+     ptyping_annotated D G A (2 :: u) e3 T Sd Sr -> at_ty Sd u T ->
+     ptyping_annotated D G A u (e_ite e1 e2 e3) T Sd Sr
  | P_ToFloat : forall D G A (u : gpath) e T Sd Sr,
-     ptyping D G A (0 :: u) e T Sd Sr -> sat D k_Literal T -> at_ty Sd u typ_Float ->
-     ptyping D G A u (e_tofloat e) typ_Float Sd Sr
+     ptyping_annotated D G A (0 :: u) e T Sd Sr -> sat D k_Literal T -> at_ty Sd u typ_Float ->
+     ptyping_annotated D G A u (e_tofloat e) typ_Float Sd Sr
  | P_Bin : forall D G A (u : gpath) e1 o e2 T1 T2 T Sd Sr,
-     ptyping D G A (0 :: u) e1 T1 Sd Sr -> ptyping D G A (1 :: u) e2 T2 Sd Sr -> bin_sig D o T1 T2 T ->
+     ptyping_annotated D G A (0 :: u) e1 T1 Sd Sr -> ptyping_annotated D G A (1 :: u) e2 T2 Sd Sr -> bin_sig D o T1 T2 T ->
      Sd (u, ro_opnd) = T1 -> at_ty Sd u T ->
-     ptyping D G A u (e_bin e1 o e2) T Sd Sr
+     ptyping_annotated D G A u (e_bin e1 o e2) T Sd Sr
  | P_Spread : forall D G A (u : gpath) e1 l e2 P T R Sd Sr,
-     ptyping D G A (0 :: u) e1 (typ_Record (row_Maybe l P T R)) Sd Sr ->
-     ptyping D G A (1 :: u) e2 T Sd Sr ->
+     ptyping_annotated D G A (0 :: u) e1 (typ_Record (row_Maybe l P T R)) Sd Sr ->
+     ptyping_annotated D G A (1 :: u) e2 T Sd Sr ->
      Sd (u, ro_pres) = P -> Sd (u, ro_fld) = T -> Sr (u, ro_rest) = R ->
      at_ty Sd u (typ_Record (row_Ext l T R)) ->
-     ptyping D G A u (e_spread e1 l e2) (typ_Record (row_Ext l T R)) Sd Sr
+     ptyping_annotated D G A u (e_spread e1 l e2) (typ_Record (row_Ext l T R)) Sd Sr
  | P_SpreadL : forall D G A (u : gpath) e1 l e2 T R Sd Sr,
-     ptyping D G A (0 :: u) e1 (typ_Record R) Sd Sr -> rlacksD D l R = true ->
-     ptyping D G A (1 :: u) e2 T Sd Sr ->
+     ptyping_annotated D G A (0 :: u) e1 (typ_Record R) Sd Sr -> rlacksD D l R = true ->
+     ptyping_annotated D G A (1 :: u) e2 T Sd Sr ->
      Sd (u, ro_pres) = typ_Bool -> Sd (u, ro_fld) = T -> Sr (u, ro_rest) = R ->
      at_ty Sd u (typ_Record (row_Ext l T R)) ->
-     ptyping D G A u (e_spread e1 l e2) (typ_Record (row_Ext l T R)) Sd Sr
+     ptyping_annotated D G A u (e_spread e1 l e2) (typ_Record (row_Ext l T R)) Sd Sr
  | P_Restrict : forall D G A (u : gpath) e l R0 T R Sd Sr,
-     ptyping D G A (0 :: u) e (typ_Record R0) Sd Sr -> rm l R0 T R ->
+     ptyping_annotated D G A (0 :: u) e (typ_Record R0) Sd Sr -> rm l R0 T R ->
      Sd (u, ro_fld) = T -> Sr (u, ro_rest) = R -> at_ty Sd u (typ_Record R) ->
-     ptyping D G A u (e_restrict e l) (typ_Record R) Sd Sr
+     ptyping_annotated D G A u (e_restrict e l) (typ_Record R) Sd Sr
  | P_Fold : forall D G A (u : gpath) e B Sd Sr,
      lct 0 (typ_Mu B) -> guarded B ->
-     ptyping D G A (0 :: u) e (open_typ 0 (typ_Mu B) B) Sd Sr -> at_ty Sd u (typ_Mu B) ->
-     ptyping D G A u (e_fold e) (typ_Mu B) Sd Sr
+     ptyping_annotated D G A (0 :: u) e (open_typ 0 (typ_Mu B) B) Sd Sr -> at_ty Sd u (typ_Mu B) ->
+     ptyping_annotated D G A u (e_fold e) (typ_Mu B) Sd Sr
  | P_Unfold : forall D G A (u : gpath) e B Sd Sr,
      lct 0 (typ_Mu B) -> guarded B ->
-     ptyping D G A (0 :: u) e (typ_Mu B) Sd Sr -> at_ty Sd u (open_typ 0 (typ_Mu B) B) ->
-     ptyping D G A u (e_unfold e) (open_typ 0 (typ_Mu B) B) Sd Sr
+     ptyping_annotated D G A (0 :: u) e (typ_Mu B) Sd Sr -> at_ty Sd u (open_typ 0 (typ_Mu B) B) ->
+     ptyping_annotated D G A u (e_unfold e) (open_typ 0 (typ_Mu B) B) Sd Sr
  | P_Con : forall D G A (u : gpath) w tg e Ts Sd Sr,
      tg < length (gtags w) ->
-     ptyping D G A (0 :: u) e (tag_payload w Ts tg) Sd Sr ->
+     ptyping_annotated D G A (0 :: u) e (tag_payload w Ts tg) Sd Sr ->
      pars_at Sd u Ts -> at_ty Sd u (typ_Grp w (spine Ts)) ->
-     ptyping D G A u (e_con w tg e) (typ_Grp w (spine Ts)) Sd Sr
+     ptyping_annotated D G A u (e_con w tg e) (typ_Grp w (spine Ts)) Sd Sr
  | P_Match : forall D G A (u : gpath) w Ts e ars T Sd Sr,
-     ptyping D G A (0 :: u) e (typ_Grp w (spine Ts)) Sd Sr ->
+     ptyping_annotated D G A (0 :: u) e (typ_Grp w (spine Ts)) Sd Sr ->
      arms_wf w ars -> parms D G A u w Ts T 1 ars Sd Sr ->
      pars_at Sd u Ts -> at_ty Sd u T ->
-     ptyping D G A u (e_match w e ars) T Sd Sr
+     ptyping_annotated D G A u (e_match w e ars) T Sd Sr
 with pftyping : denv -> ctx -> pa -> gpath -> nat -> fields -> row -> (gpos -> typ) -> (gpos -> row) -> Prop :=
  | PF_nil : forall D G A (u : gpath) i Sd Sr, uniq G -> pftyping D G A u i fs_nil row_Empty Sd Sr
  | PF_cons : forall D G A (u : gpath) i l e T fs R Sd Sr,
-     ptyping D G A (i :: u) e T Sd Sr -> pftyping D G A u (S i) fs R Sd Sr ->
+     ptyping_annotated D G A (i :: u) e T Sd Sr -> pftyping D G A u (S i) fs R Sd Sr ->
      pftyping D G A u i (fs_cons l e fs) (row_Ext l T R) Sd Sr
  | PF_meth : forall D G A (u : gpath) i l e T fs R Sd Sr,
-     ptyping D G A (i :: u) e T Sd Sr -> pftyping D G A u (S i) fs R Sd Sr ->
+     ptyping_annotated D G A (i :: u) e T Sd Sr -> pftyping D G A u (S i) fs R Sd Sr ->
      pftyping D G A u i (fs_meth l e fs) (row_Ext l T R) Sd Sr
 with parms : denv -> ctx -> pa -> gpath -> gdecl -> list typ -> typ -> nat -> arms ->
              (gpos -> typ) -> (gpos -> row) -> Prop :=
  | PA_nil : forall D G A (u : gpath) w Ts T i Sd Sr, parms D G A u w Ts T i arms_nil Sd Sr
  | PA_else : forall D G A (u : gpath) w Ts T i e Sd Sr,
-     ptyping D G A (i :: u) e T Sd Sr -> parms D G A u w Ts T i (arms_else e) Sd Sr
+     ptyping_annotated D G A (i :: u) e T Sd Sr -> parms D G A u w Ts T i (arms_else e) Sd Sr
  | PA_cons : forall (L : vars) D G A (u : gpath) w Ts T i tg e rest Sd Sr,
      (forall x, x `notin` L ->
-        ptyping D ((x ~ sch_mono (tag_payload w Ts tg)) ++ G) A (i :: u)
+        ptyping_annotated D ((x ~ sch_mono (tag_payload w Ts tg)) ++ G) A (i :: u)
           (open_exp_wrt_exp e (e_fvar_f x)) T Sd Sr) ->
      parms D G A u w Ts T (S i) rest Sd Sr ->
      parms D G A u w Ts T i (arms_cons tg e rest) Sd Sr.
 
-Scheme ptyping_ind' := Induction for ptyping Sort Prop
+Scheme ptyping_ind' := Induction for ptyping_annotated Sort Prop
   with pftyping_ind' := Induction for pftyping Sort Prop
   with parms_ind' := Induction for parms Sort Prop.
 Combined Scheme ptyping_mutind from ptyping_ind', pftyping_ind', parms_ind'.
 
-Lemma ptyping_at : forall D G A u e T Sd Sr, ptyping D G A u e T Sd Sr -> Sd (u, ro_ty) = T.
+Lemma ptyping_at : forall D G A u e T Sd Sr, ptyping_annotated D G A u e T Sd Sr -> Sd (u, ro_ty) = T.
 Proof. intros. inversion H; subst; unfold at_ty in *; assumption. Qed.
 
 (* ---- erasing the annotation ---- *)
@@ -228,28 +228,28 @@ Proof. intros Sd u Rs i fs R H. induction H; econstructor; eauto. Qed.
 
 Definition arms_typing (D : denv) (G : ctx) (w : gdecl) (Ts : list typ) (T : typ) (ars : arms) : Prop :=
   exists L : vars,
-    (forall tg body, arms_find tg ars = Some body ->
+    (forall tg body_equations, arms_find tg ars = Some body_equations ->
        forall x, x `notin` L ->
-         typing D ((x ~ sch_mono (tag_payload w Ts tg)) ++ G) (open_exp_wrt_exp body (e_fvar_f x)) T) /\
+         typing D ((x ~ sch_mono (tag_payload w Ts tg)) ++ G) (open_exp_wrt_exp body_equations (e_fvar_f x)) T) /\
     (forall e0, arms_default ars = Some e0 -> typing D G e0 T).
 
 Theorem ptyping_typing_mut :
-  (forall D G A u e T Sd Sr, ptyping D G A u e T Sd Sr -> typing D G e T) /\
+  (forall D G A u e T Sd Sr, ptyping_annotated D G A u e T Sd Sr -> typing D G e T) /\
   (forall D G A u i fs R Sd Sr, pftyping D G A u i fs R Sd Sr -> field_typing D G fs R) /\
   (forall D G A u w Ts T i ars Sd Sr, parms D G A u w Ts T i ars Sd Sr -> arms_typing D G w Ts T ars).
 Proof.
-  apply ptyping_mutind; intros; unfold ext_env, grp_env in *; eauto using inst_by_inst, pmeths_shared;
+  apply ptyping_mutind; intros; unfold ext_env, grp_env_annotated in *; eauto using inst_by_inst, pmeths_shared;
     try (destruct H0 as (L & Hf & Hd); eapply T_Match; eauto; fail).
   - exists {}. split; intros; discriminate.
   - exists {}. split; [ intros; discriminate | intros e0 He; injection He as <-; exact H ].
   - destruct H0 as (L' & Hf & Hd). exists (L `union` L'). split.
-    + intros tg' body Hb x Hx. cbn [arms_find] in Hb. destruct (Nat.eqb tg' tg) eqn:E.
+    + intros tg' body_equations Hb x Hx. cbn [arms_find] in Hb. destruct (Nat.eqb tg' tg) eqn:E.
       * apply Nat.eqb_eq in E. subst tg'. injection Hb as <-. apply H. fsetdec.
-      * apply (Hf tg' body Hb x). fsetdec.
+      * apply (Hf tg' body_equations Hb x). fsetdec.
     + intros e0 He. exact (Hd e0 He).
 Qed.
 
-Theorem ptyping_typing : forall D G A u e T Sd Sr, ptyping D G A u e T Sd Sr -> typing D G e T.
+Theorem ptyping_typing : forall D G A u e T Sd Sr, ptyping_annotated D G A u e T Sd Sr -> typing D G e T.
 Proof. exact (proj1 ptyping_typing_mut). Qed.
 
 (* ---- a derivation reads its own subtree and its copies' definitions ---- *)
@@ -347,8 +347,8 @@ Ltac agree_at :=
 Ltac fin := unfold at_ty, pars_at in *; first [ agree_at | eauto using Agree_child, Agree_let, Agree_let_pa ].
 
 Theorem ptyping_local_mut :
-  (forall D G A u e T Sd Sr, ptyping D G A u e T Sd Sr ->
-     forall Sd' Sr', Agree A u Sd Sd' Sr Sr' -> ptyping D G A u e T Sd' Sr') /\
+  (forall D G A u e T Sd Sr, ptyping_annotated D G A u e T Sd Sr ->
+     forall Sd' Sr', Agree A u Sd Sd' Sr Sr' -> ptyping_annotated D G A u e T Sd' Sr') /\
   (forall D G A u i fs R Sd Sr, pftyping D G A u i fs R Sd Sr ->
      forall Sd' Sr', Agree A u Sd Sd' Sr Sr' -> pftyping D G A u i fs R Sd' Sr') /\
   (forall D G A u w Ts T i ars Sd Sr, parms D G A u w Ts T i ars Sd Sr ->
@@ -389,6 +389,6 @@ Proof.
       intros j; rewrite <- (Hp j); symmetry; exact (Agree_here _ _ _ _ _ _ _ Hg) end.
 Qed.
 
-Lemma ptyping_local : forall D G A u e T Sd Sr Sd' Sr', ptyping D G A u e T Sd Sr ->
-  Agree A u Sd Sd' Sr Sr' -> ptyping D G A u e T Sd' Sr'.
+Lemma ptyping_local : forall D G A u e T Sd Sr Sd' Sr', ptyping_annotated D G A u e T Sd Sr ->
+  Agree A u Sd Sd' Sr Sr' -> ptyping_annotated D G A u e T Sd' Sr'.
 Proof. intros. exact (proj1 ptyping_local_mut _ _ _ _ _ _ _ _ H _ _ H0). Qed.

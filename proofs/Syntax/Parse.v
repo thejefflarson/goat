@@ -130,7 +130,7 @@ Theorem parse_denotes_accepted : forall var_of ptbl s ts s',
   exists t e, ts = [t] /\ Den_goat var_of ptbl t e /\ lc_exp e /\ lc e.
 Proof.
   intros var_of ptbl s ts s' Hparse Hcore Hcomplete Hknown Haccepted.
-  assert (Hgen : gen (E_rule R_goat) ts)
+  assert (Hgen : gen_shape (E_rule R_goat) ts)
     by exact (peg_gen _ _ _ Hparse ts s' eq_refl Hcore).
   destruct (gen_node_of Hgen eq_refl) as (cs & Hts & Hbody). subst ts.
   assert (Hroot : Complete (Node R_goat cs)) by (inversion Hcomplete; assumption).
@@ -181,7 +181,7 @@ Theorem parse_denotes_lc : forall var_of ptbl s ts s',
     /\ (Reject t \/ exists e, Den_goat var_of ptbl t e /\ lc_exp e /\ lc e).
 Proof.
   intros var_of ptbl s ts s' Hparse Hcore Hcomplete Hknown.
-  assert (Hgen : gen (E_rule R_goat) ts)
+  assert (Hgen : gen_shape (E_rule R_goat) ts)
     by exact (peg_gen _ _ _ Hparse ts s' eq_refl Hcore).
   destruct (gen_node_of Hgen eq_refl) as (cs & Hts & Hbody). subst ts.
   exists (Node R_goat cs). split; [ reflexivity | ].

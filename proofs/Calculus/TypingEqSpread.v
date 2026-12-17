@@ -23,7 +23,7 @@ Require Import Stdlib.Lists.List.
 
 Lemma spread_inv_q : forall D G e1 l e2 T,
   typing_eq D G (e_spread e1 l e2) T ->
-  exists T0 R, typing_eq D G e2 T0 /\ geq D (typ_Record (row_Ext l T0 R)) T /\
+  exists T0 R, typing_eq D G e2 T0 /\ geq_conv_eq D (typ_Record (row_Ext l T0 R)) T /\
     ((exists P, typing_eq D G e1 (typ_Record (row_Maybe l P T0 R))) \/
      (typing_eq D G e1 (typ_Record R) /\ rlacksD D l R = true)).
 Proof.
@@ -40,7 +40,7 @@ Qed.
 Lemma restrict_inv_q : forall D G e l T,
   typing_eq D G (e_restrict e l) T ->
   exists R0 T0 R, typing_eq D G e (typ_Record R0) /\ rm l R0 T0 R /\
-    geq D (typ_Record R) T.
+    geq_conv_eq D (typ_Record R) T.
 Proof.
   intros D G e l T H. remember (e_restrict e l) as e0 eqn:He.
   induction H; try discriminate He.

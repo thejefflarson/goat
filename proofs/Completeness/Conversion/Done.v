@@ -143,14 +143,14 @@ Definition FrQ (D' Dd : denv) (S : sub) (n : nat) (V : typ) : Prop :=
   pf V /\ atT n V /\ ps S V /\ EvT V /\ LiveG evA evA (ftv_typ V) (frv_typ V) D' Dd S.
 
 (* [DoneQH] with the equations [nil] and the invariant that no presence variable
-   survives the run: its substitution and its type are [NvS] and [nv]
+   survives the run: its substitution and its type are [NvS] and [nv_no_presence_unifier]
    (Completeness/Fragment/NoPresenceUnifier.v).  A scheme of the context has a body without presence
    variables, so a use of it holds no equation. *)
 Definition DoneQ (L LR : atoms) (D1 : denv) (G : ctx) (e : exp) (D : denv) (n : nat)
   (Sg : sub) (T1 : typ) : Prop :=
   exists s D' n' S2 T e',
     Stable (fun f => infer f D G e n = Some (s, D', T, n', e', nil)) /\
-    SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv T /\ FrQ D' D1 S2 n' T /\
+    SemW evA evA L LR D1 Sg n s D' n' S2 /\ NvS s /\ nv_no_presence_unifier T /\ FrQ D' D1 S2 n' T /\
     teq (apT S2 T) T1 /\ is_gen_value e' = is_gen_value e /\ let_open e' = let_open e.
 
 (* ---- the equations along a step ---- *)

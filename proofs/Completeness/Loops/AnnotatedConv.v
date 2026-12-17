@@ -8,7 +8,7 @@
    a child owns a subtree disjoint from its siblings', so what the others set
    stays ([ptyping_local]).  A use of a copied name sets its subtree to the
    instance of its definition's, which an enclosing [let] built before its
-   body.  A binder builds the body at one fresh name and renames it to the
+   body_equations.  A binder builds the body_equations at one fresh name and renames it to the
    others ([ptyping_rename_var]). *)
 
 Require Import Metalib.Metatheory.
@@ -97,7 +97,7 @@ Qed.
 
 Definition Own (u : gpath) (q : gpos) : Prop := under u q /\ q <> (u, ro_res).
 
-Definition Below (u : gpath) (q : gpos) : Prop := exists j, Own (j :: u) q.
+Definition Below_annotated_conv (u : gpath) (q : gpos) : Prop := exists j, Own (j :: u) q.
 
 Definition Keep (P : gpos -> Prop) (Sd0 Sd : gpos -> typ) (Sr0 Sr : gpos -> row) : Prop :=
   (forall q, ~ P q -> Sd q = Sd0 q) /\ (forall q, ~ P q -> Sr q = Sr0 q).
@@ -108,13 +108,13 @@ Proof.
   intros ->. exact (not_under_child_here _ _ _ H).
 Qed.
 
-Lemma Below_Own : forall u q, Below u q -> Own u q.
+Lemma Below_Own : forall u q, Below_annotated_conv u q -> Own u q.
 Proof. intros u q [j H]. exact (Own_child _ _ _ H). Qed.
 
 Lemma not_Own_here : forall i (u : gpath) r, ~ Own (i :: u) (u, r).
 Proof. intros i u r [H _]. exact (not_under_child_here _ _ _ H). Qed.
 
-Lemma not_Below_here : forall (u : gpath) r, ~ Below u (u, r).
+Lemma not_Below_here : forall (u : gpath) r, ~ Below_annotated_conv u (u, r).
 Proof. intros u r [j H]. exact (not_Own_here _ _ _ H). Qed.
 
 Lemma not_Own_res : forall u, ~ Own u (u, ro_res).
@@ -319,14 +319,14 @@ Qed.
 Lemma ne_out : forall u q r, ~ under u q -> q <> (u, r).
 Proof. intros u q r H ->. apply H, under_here. Qed.
 
-(* ---- building one binder's body ---- *)
+(* ---- building one binder's body_equations ---- *)
 
 Lemma binder_build : forall (L : vars) D G A sc u e T (mk : atom -> pa) Sd0 Sr0 (P : gpos -> Prop),
   ((forall x, mk x = []) \/ (exists v, forall x, mk x = [(x, v)])) ->
   (forall x, x `notin` L -> exists Sd Sr,
-     ptyping D ((x ~ sc) ++ G) (mk x ++ A) u (open_exp_wrt_exp e (e_fvar_f x)) T Sd Sr /\ Keep P Sd0 Sd Sr0 Sr) ->
+     ptyping_annotated D ((x ~ sc) ++ G) (mk x ++ A) u (open_exp_wrt_exp e (e_fvar_f x)) T Sd Sr /\ Keep P Sd0 Sd Sr0 Sr) ->
   exists (L' : vars) Sd Sr,
-    (forall x, x `notin` L' -> ptyping D ((x ~ sc) ++ G) (mk x ++ A) u (open_exp_wrt_exp e (e_fvar_f x)) T Sd Sr) /\
+    (forall x, x `notin` L' -> ptyping_annotated D ((x ~ sc) ++ G) (mk x ++ A) u (open_exp_wrt_exp e (e_fvar_f x)) T Sd Sr) /\
     Keep P Sd0 Sd Sr0 Sr.
 Proof.
   intros L D G A sc u e T mk Sd0 Sr0 P Hmk H.
@@ -420,11 +420,11 @@ Proof.
 Qed.
 
 Definition Built (D : denv) (G : ctx) (e : exp) (T : typ) : Prop :=
-  forall A u Sd0 Sr0, PaOk A u -> exists Sd Sr, ptyping D G A u e T Sd Sr /\ Keep (Own u) Sd0 Sd Sr0 Sr.
+  forall A u Sd0 Sr0, PaOk A u -> exists Sd Sr, ptyping_annotated D G A u e T Sd Sr /\ Keep (Own u) Sd0 Sd Sr0 Sr.
 
 Lemma arms_build : forall (L : vars) D G w Ts T ars, NoDup (arms_idx ars) ->
-  (forall tg body, arms_find tg ars = Some body -> forall x, x `notin` L ->
-     Built D ((x ~ sch_mono (tag_payload w Ts tg)) ++ G) (open_exp_wrt_exp body (e_fvar_f x)) T) ->
+  (forall tg body_equations, arms_find tg ars = Some body_equations -> forall x, x `notin` L ->
+     Built D ((x ~ sch_mono (tag_payload w Ts tg)) ++ G) (open_exp_wrt_exp body_equations (e_fvar_f x)) T) ->
   (forall e0, arms_default ars = Some e0 -> Built D G e0 T) ->
   forall A u i Sd0 Sr0, PaOk A u ->
   exists Sd Sr, parms D G A u w Ts T i ars Sd Sr /\ Keep (BelowFrom u i) Sd0 Sd Sr0 Sr.
@@ -541,7 +541,7 @@ Proof.
     set (Sd0a := updT Sd0 (u, ro_ty) T2).
     child IH1 A u 0 Sd0a Sr0.
     assert (HIH : forall x, x `notin` L -> exists Sd' Sr',
-      ptyping D ((x ~ sch_mono T1) ++ G) ((fun z => if is_gen_value e1 then [(z, 0 :: u)] else []) x ++ A)
+      ptyping_annotated D ((x ~ sch_mono T1) ++ G) ((fun z => if is_gen_value e1 then [(z, 0 :: u)] else []) x ++ A)
         (1 :: u) (open_exp_wrt_exp e2 (e_fvar_f x)) T2 Sd' Sr' /\ Keep (Own (1 :: u)) Sd Sd' Sr Sr').
     { intros x Hx. cbv beta. rewrite <- let_pa_app. exact (IH2 x Hx _ (1 :: u) Sd Sr (PaOk_let_pa e1 A x u HA)). }
     destruct (binder_build L D G A (sch_mono T1) (1 :: u) e2 T2
@@ -568,7 +568,7 @@ Proof.
       as (L' & Sd' & Sr' & Hp' & Hk').
     exists Sd', Sr'. split.
     + apply P_Letrec with (L := Lf `union` L') (R := R) (k := k) (rk := rk); [ assumption | | | | ].
-      * intros p Hp. eapply (proj1 (proj2 ptyping_local_mut)); [ unfold grp_env; apply Hpf; fsetdec | ].
+      * intros p Hp. eapply (proj1 (proj2 ptyping_local_mut)); [ unfold grp_env_annotated; apply Hpf; fsetdec | ].
         apply (Keep_Agree A 0 u 1); [ assumption | discriminate | exact Hk' ].
       * unfold at_ty. rewrite (keepT _ _ _ _ _ _ Hk' (not_Own_sib 1 0 u ro_ty ltac:(discriminate))).
         rewrite (keepT _ _ _ _ _ _ Hkf (not_BelowFrom_here _ _ _)). unfold Sd0a. apply updT_at.
@@ -744,7 +744,7 @@ Proof.
       * apply (Keep_weaken (BelowFrom u (S i))); [ apply BelowFrom_S | exact Hk2 ].
 Qed.
 
-Theorem typing_ptyping : forall D G e T, typing D G e T -> exists Sd Sr, ptyping D G nil nil e T Sd Sr.
+Theorem typing_ptyping : forall D G e T, typing D G e T -> exists Sd Sr, ptyping_annotated D G nil nil e T Sd Sr.
 Proof.
   intros D G e T H.
   destruct (proj1 typing_ptyping_mut D G e T H nil nil (fun _ => typ_Unit) (fun _ => row_Empty)

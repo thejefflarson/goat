@@ -1,0 +1,11 @@
+# Top-level names that two files may both define. One `name  # reason` per line.
+# Each is a lemma stated and proved identically in two files, where deleting one
+# copy would hide the lemma from files that reach it through the other.
+
+apS_mono  # Completeness/Core/Context and Inference/Sound
+ea_inj  # Inference/Sorts and Completeness/Core/Freshen
+ftv_sch_mono  # Soundness/ContextSubst and Completeness/Core/Context
+nodup_b_complete  # Completeness/Fragment/FromTyping and Completeness/Fragment/RecordLiteral
+str_inv  # Examples/Operators and Examples/TagGroups
+teq_req_refl  # Calculus/Rows and Calculus/OttLemmas
+true_inv  # Examples/Operators and Examples/TagGroups

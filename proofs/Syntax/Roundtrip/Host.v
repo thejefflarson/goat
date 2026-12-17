@@ -153,13 +153,13 @@ Proof.
         | exact (IH _ _ _ HTs Hstar) | reflexivity ].
 Qed.
 
-Lemma expr_parses_ds : forall ds fin,
-  Fin fin ->
+Lemma expr_parses_ds : forall ds fin_parses,
+  Fin fin_parses ->
   (forall r, StopE r ->
-     peg (E_star (E_rule R_declaration)) (flats ds ++ flats fin ++ r) (Ok ds (flats fin ++ r))) ->
-  ExprParses (ds ++ fin).
+     peg (E_star (E_rule R_declaration)) (flats ds ++ flats fin_parses ++ r) (Ok ds (flats fin_parses ++ r))) ->
+  ExprParses (ds ++ fin_parses).
 Proof.
-  intros ds fin Hfin Hstar r Hr.
+  intros ds fin_parses Hfin Hstar r Hr.
   rewrite flats_app, <- List.app_assoc.
   specialize (Hstar r Hr).
   assert (Hstop : Stop r) by (apply stop_of_stopE; exact Hr).
@@ -284,15 +284,15 @@ Fixpoint hden (var_of : string -> termvar) (P : nat) (Ts : list typ) (X : exp) :
 
 Lemma hden_inst : forall var_of, names_distinct var_of -> host_apart var_of ->
   forall Ts e P n, n = P + length Ts -> scoped [] n e ->
-  hden var_of P Ts (inst var_of [] n e) = inst var_of [] P (hwrap var_of P Ts e).
+  hden var_of P Ts (inst_instantiate var_of [] n e) = inst_instantiate var_of [] P (hwrap var_of P Ts e).
 Proof.
   intros var_of Hdist Hap Ts. induction Ts as [| T Ts IH]; intros e P n Hn Hs.
   - cbn [hden hwrap length] in *. subst n. rewrite Nat.add_0_r. reflexivity.
   - cbn [length] in Hn.
     assert (Hn' : n = S P + length Ts) by lia. clear Hn. subst n.
-    cbn [hden hwrap]. unfold inst at 2. cbn [inst_rec]. rewrite inst_rec_hval. f_equal.
+    cbn [hden hwrap]. unfold inst_instantiate at 2. cbn [inst_rec]. rewrite inst_rec_hval. f_equal.
     rewrite (IH e (S P) _ eq_refl Hs).
-    unfold inst. rewrite inst_hwrap. cbn [Nat.add].
+    unfold inst_instantiate. rewrite inst_hwrap. cbn [Nat.add].
     unfold close_exp. rewrite (close_hwrap var_of Hap).
     rewrite Nat.add_0_l.
     assert (Hcl : close_exp_rec (length Ts) (var_of (nm P)) (inst_rec var_of [] (length Ts) (S P) e)
@@ -303,9 +303,9 @@ Proof.
 Qed.
 
 Lemma inst_hwrap_closed : forall var_of Ts e,
-  scoped [] (length Ts) e -> inst var_of [] 0 (hwrap var_of 0 Ts e) = hwrap var_of 0 Ts e.
+  scoped [] (length Ts) e -> inst_instantiate var_of [] 0 (hwrap var_of 0 Ts e) = hwrap var_of 0 Ts e.
 Proof.
-  intros var_of Ts e Hs. unfold inst. rewrite inst_hwrap. cbn [Nat.add].
+  intros var_of Ts e Hs. unfold inst_instantiate. rewrite inst_hwrap. cbn [Nat.add].
   rewrite (proj1 (inst_closed var_of) e [] (length Ts) Hs). reflexivity.
 Qed.
 
@@ -314,8 +314,8 @@ Context {TT : TagTable}.
 
 Lemma host_blkg : forall var_of tbl e ft, FtsOk ft -> forall Ts P n,
   n = P + length Ts -> host_items ft P Ts -> incl (tynames P Ts) ft -> scoped [] n e ->
-  BlkG var_of tbl (block [] n e) (inst var_of [] n e) ->
-  BlkG var_of tbl (hdecls P Ts ++ block [] n e) (hden var_of P Ts (inst var_of [] n e)).
+  BlkG var_of tbl (block [] n e) (inst_instantiate var_of [] n e) ->
+  BlkG var_of tbl (hdecls P Ts ++ block [] n e) (hden var_of P Ts (inst_instantiate var_of [] n e)).
 Proof.
   intros var_of tbl e ft Hft Ts. induction Ts as [| T Ts IH]; intros P n Hn Hts Hnames Hs Hbody.
   - cbn [hdecls hden app length] in *. subst n. rewrite Nat.add_0_r in *. exact Hbody.
@@ -323,7 +323,7 @@ Proof.
     destruct Hts as [HT HTs]. cbn [hdecls hden app].
     assert (Hrest : incl (tynames (S P) Ts) ft).
     { intros y Hy. apply Hnames. cbn [tynames]. apply List.in_or_app. right. exact Hy. }
-    intros ctx fin.
+    intros ctx fin_parses.
     unfold hdecl, hval. destruct (is_type_item T) eqn:Ety.
     + eapply DK_value.
       * unfold host_type_decl_semi, foreign_type_tree.
@@ -389,7 +389,7 @@ Proof.
   assert (Hexpr : @Den (mk_tables (tab D) (tynames 0 Ts)) var_of (labels t) (Node R_expr (host_block Ts e))
                     (hwrap var_of 0 Ts e)).
   { destruct Hbody as [-> | Hnr].
-    - assert (Hi : inst var_of [] 0 e = e) by exact (proj1 (inst_closed var_of) e [] 0 Hscoped).
+    - assert (Hi : inst_instantiate var_of [] 0 e = e) by exact (proj1 (inst_closed var_of) e [] 0 Hscoped).
       unfold host_block. cbn [hdecls app length hwrap]. rewrite <- Hi at 2. exact (proj1 Hbase).
     - rewrite <- (inst_hwrap_closed var_of Ts e Hscoped).
       rewrite <- (hden_inst var_of Hdistinct Hap Ts e 0 (length Ts) eq_refl Hscoped).

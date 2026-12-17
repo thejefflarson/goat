@@ -1,5 +1,5 @@
 (* The forests the generated grammar can produce for the core fragment, and the
-   shape of the children of each core node (ADR 0030). [gen e ts] says the
+   shape of the children of each core node (ADR 0030). [gen_shape e ts] says the
    expression [e] can produce the forest [ts] using core rules only; it does not
    look at the input. *)
 
@@ -36,68 +36,68 @@ Definition core_rule (r : rule) : bool :=
   | _ => false
   end.
 
-Inductive gen : pexpr -> list tree -> Prop :=
+Inductive gen_shape : pexpr -> list tree -> Prop :=
   | G_text : forall s,
-      gen (E_term (T_text s)) [Leaf (TSym s)]
+      gen_shape (E_term (T_text s)) [Leaf (TSym s)]
   | G_word : forall s,
-      contextual s = true -> gen (E_term (T_text s)) [Leaf (TName s)]
+      contextual s = true -> gen_shape (E_term (T_text s)) [Leaf (TName s)]
   | G_name : forall x,
-      gen (E_term T_name) [Leaf (TName x)]
+      gen_shape (E_term T_name) [Leaf (TName x)]
   | G_number : forall n,
-      gen (E_term T_number) [Leaf (TNum n)]
+      gen_shape (E_term T_number) [Leaf (TNum n)]
   | G_decimal : forall d,
-      gen (E_term T_number) [Leaf (TDec d)]
+      gen_shape (E_term T_number) [Leaf (TDec d)]
   | G_string : forall s,
-      gen (E_term T_string) [Leaf (TStr s)]
+      gen_shape (E_term T_string) [Leaf (TStr s)]
   | G_eoi :
-      gen (E_term T_eoi) []
+      gen_shape (E_term T_eoi) []
   | G_node : forall r cs,
-      silent r = false -> core_rule r = true -> gen (body r) cs ->
-      gen (E_rule r) [Node r cs]
+      silent r = false -> core_rule r = true -> gen_shape (body r) cs ->
+      gen_shape (E_rule r) [Node r cs]
   | G_splice : forall r ts,
-      silent r = true -> gen (body r) ts ->
-      gen (E_rule r) ts
+      silent r = true -> gen_shape (body r) ts ->
+      gen_shape (E_rule r) ts
   | G_seq : forall a b ts1 ts2,
-      gen a ts1 -> gen b ts2 ->
-      gen (E_seq a b) (ts1 ++ ts2)
+      gen_shape a ts1 -> gen_shape b ts2 ->
+      gen_shape (E_seq a b) (ts1 ++ ts2)
   | G_alt_left : forall a b ts,
-      gen a ts -> gen (E_alt a b) ts
+      gen_shape a ts -> gen_shape (E_alt a b) ts
   | G_alt_right : forall a b ts,
-      gen b ts -> gen (E_alt a b) ts
+      gen_shape b ts -> gen_shape (E_alt a b) ts
   | G_star_nil : forall a,
-      gen (E_star a) []
+      gen_shape (E_star a) []
   | G_star_cons : forall a ts1 ts2,
-      gen a ts1 -> gen (E_star a) ts2 ->
-      gen (E_star a) (ts1 ++ ts2)
+      gen_shape a ts1 -> gen_shape (E_star a) ts2 ->
+      gen_shape (E_star a) (ts1 ++ ts2)
   | G_plus : forall a ts,
-      gen (E_seq a (E_star a)) ts -> gen (E_plus a) ts
+      gen_shape (E_seq a (E_star a)) ts -> gen_shape (E_plus a) ts
   | G_opt_some : forall a ts,
-      gen a ts -> gen (E_opt a) ts
+      gen_shape a ts -> gen_shape (E_opt a) ts
   | G_opt_none : forall a,
-      gen (E_opt a) []
+      gen_shape (E_opt a) []
   | G_expect : forall a ts,
-      gen a ts -> gen (E_expect a) ts.
+      gen_shape a ts -> gen_shape (E_expect a) ts.
 
 (* ---- inversions ---- *)
 
 Lemma gen_text_inv : forall {s ts},
-  gen (E_term (T_text s)) ts -> contextual s = false -> ts = [Leaf (TSym s)].
+  gen_shape (E_term (T_text s)) ts -> contextual s = false -> ts = [Leaf (TSym s)].
 Proof. intros s ts H Hc. inversion H; subst; [reflexivity | congruence]. Qed.
 
 Ltac text_inv H :=
   let E := fresh in
   pose proof (gen_text_inv H ltac:(reflexivity)) as E; clear H; rename E into H.
 
-Lemma gen_name_inv : forall {ts}, gen (E_term T_name) ts -> exists x, ts = [Leaf (TName x)].
+Lemma gen_name_inv : forall {ts}, gen_shape (E_term T_name) ts -> exists x, ts = [Leaf (TName x)].
 Proof. intros ts H. inversion H. eauto. Qed.
 
-Lemma gen_number_inv : forall {ts}, gen (E_term T_number) ts ->
+Lemma gen_number_inv : forall {ts}, gen_shape (E_term T_number) ts ->
   (exists n, ts = [Leaf (TNum n)]) \/ (exists d, ts = [Leaf (TDec d)]).
 Proof. intros ts H. inversion H; eauto. Qed.
 
 Lemma gen_node_inv : forall {r ts},
-  gen (E_rule r) ts -> silent r = false ->
-  exists cs, ts = [Node r cs] /\ core_rule r = true /\ gen (body r) cs.
+  gen_shape (E_rule r) ts -> silent r = false ->
+  exists cs, ts = [Node r cs] /\ core_rule r = true /\ gen_shape (body r) cs.
 Proof.
   intros r ts H Hsilent. inversion H; subst.
   - eauto.
@@ -105,7 +105,7 @@ Proof.
 Qed.
 
 Lemma gen_splice_inv : forall {r ts},
-  gen (E_rule r) ts -> silent r = true -> gen (body r) ts.
+  gen_shape (E_rule r) ts -> silent r = true -> gen_shape (body r) ts.
 Proof.
   intros r ts H Hsilent. inversion H; subst.
   - congruence.
@@ -113,28 +113,28 @@ Proof.
 Qed.
 
 Lemma gen_seq_inv : forall {a b ts},
-  gen (E_seq a b) ts ->
-  exists ts1 ts2, ts = ts1 ++ ts2 /\ gen a ts1 /\ gen b ts2.
+  gen_shape (E_seq a b) ts ->
+  exists ts1 ts2, ts = ts1 ++ ts2 /\ gen_shape a ts1 /\ gen_shape b ts2.
 Proof. intros a b ts H. inversion H; subst. eauto 6. Qed.
 
 Lemma gen_alt_inv : forall {a b ts},
-  gen (E_alt a b) ts -> gen a ts \/ gen b ts.
+  gen_shape (E_alt a b) ts -> gen_shape a ts \/ gen_shape b ts.
 Proof. intros a b ts H. inversion H; subst; auto. Qed.
 
 Lemma gen_opt_inv : forall {a ts},
-  gen (E_opt a) ts -> gen a ts \/ ts = [].
+  gen_shape (E_opt a) ts -> gen_shape a ts \/ ts = [].
 Proof. intros a ts H. inversion H; subst; auto. Qed.
 
 Lemma gen_plus_inv : forall {a ts},
-  gen (E_plus a) ts -> gen (E_seq a (E_star a)) ts.
+  gen_shape (E_plus a) ts -> gen_shape (E_seq a (E_star a)) ts.
 Proof. intros a ts H. inversion H; subst. assumption. Qed.
 
-Lemma gen_expect_inv : forall {a ts}, gen (E_expect a) ts -> gen a ts.
+Lemma gen_expect_inv : forall {a ts}, gen_shape (E_expect a) ts -> gen_shape a ts.
 Proof. intros a ts H. inversion H; subst. assumption. Qed.
 
 Lemma gen_star_inv : forall {a ts},
-  gen (E_star a) ts ->
-  ts = [] \/ exists ts1 ts2, ts = ts1 ++ ts2 /\ gen a ts1 /\ gen (E_star a) ts2.
+  gen_shape (E_star a) ts ->
+  ts = [] \/ exists ts1 ts2, ts = ts1 ++ ts2 /\ gen_shape a ts1 /\ gen_shape (E_star a) ts2.
 Proof.
   intros a ts H. inversion H; subst.
   - left. reflexivity.
@@ -144,7 +144,7 @@ Qed.
 (* A rule with no core derivation: a rule that makes a node but is outside the
    fragment contributes nothing. *)
 Lemma gen_outside : forall {r ts},
-  gen (E_rule r) ts -> silent r = false -> core_rule r = false -> False.
+  gen_shape (E_rule r) ts -> silent r = false -> core_rule r = false -> False.
 Proof.
   intros r ts H Hsilent Hcore.
   destruct (gen_node_inv H Hsilent) as (cs & _ & Hc & _).
@@ -155,15 +155,15 @@ Qed.
    is preserved by prepending a forest the starred expression produces. *)
 Lemma gen_star_ind : forall a (P : list tree -> Prop),
   P [] ->
-  (forall ts1 ts2, gen a ts1 -> P ts2 -> P (ts1 ++ ts2)) ->
-  forall ts, gen (E_star a) ts -> P ts.
+  (forall ts1 ts2, gen_shape a ts1 -> P ts2 -> P (ts1 ++ ts2)) ->
+  forall ts, gen_shape (E_star a) ts -> P ts.
 Proof.
   intros a P Hnil Hcons ts H.
   remember (E_star a) as e eqn:Heq.
   induction H; try discriminate Heq.
   - exact Hnil.
   - injection Heq as <-.
-    apply Hcons; [ assumption | apply IHgen2; reflexivity ].
+    apply Hcons; [ assumption | apply IHgen_shape2; reflexivity ].
 Qed.
 
 (* ---- the children of each core node ---- *)
@@ -174,17 +174,17 @@ Tactic Notation "split_seq" hyp(H) "as" simple_intropattern(p) :=
   destruct (gen_seq_inv H) as p; clear H.
 
 Lemma shape_name : forall cs,
-  gen (body R_name) cs -> exists x, cs = [Leaf (TName x)].
+  gen_shape (body R_name) cs -> exists x, cs = [Leaf (TName x)].
 Proof. intros cs H. exact (gen_name_inv H). Qed.
 
 Lemma shape_number : forall cs,
-  gen (body R_number) cs ->
+  gen_shape (body R_number) cs ->
   (exists n, cs = [Leaf (TNum n)]) \/ (exists d, cs = [Leaf (TDec d)]).
 Proof. intros cs H. exact (gen_number_inv H). Qed.
 
 (* a name node, as a child *)
 Lemma gen_ident : forall ts,
-  gen (E_rule R_name) ts -> exists x, ts = [ident x].
+  gen_shape (E_rule R_name) ts -> exists x, ts = [ident x].
 Proof.
   intros ts H.
   destruct (gen_node_inv H eq_refl) as (cs & -> & _ & Hbody).
@@ -193,7 +193,7 @@ Proof.
 Qed.
 
 Lemma shape_access : forall cs,
-  gen (body R_access) cs -> exists l, cs = [sym "."; ident l].
+  gen_shape (body R_access) cs -> exists l, cs = [sym "."; ident l].
 Proof.
   intros cs H. simpl in H.
   split_seq H as (ts1 & ts2 & -> & H1 & H2). text_leaf H1.
@@ -203,7 +203,7 @@ Proof.
 Qed.
 
 Lemma shape_take : forall cs,
-  gen (body R_take) cs -> exists l, cs = [sym "::"; ident l].
+  gen_shape (body R_take) cs -> exists l, cs = [sym "::"; ident l].
 Proof.
   intros cs H. simpl in H.
   split_seq H as (ts1 & ts2 & -> & H1 & H2). text_leaf H1.
@@ -221,8 +221,8 @@ Ltac absurd_has H :=
   contradiction.
 
 Lemma gen_node_of : forall {r ts},
-  gen (E_rule r) ts -> silent r = false ->
-  exists cs, ts = [Node r cs] /\ gen (body r) cs.
+  gen_shape (E_rule r) ts -> silent r = false ->
+  exists cs, ts = [Node r cs] /\ gen_shape (body r) cs.
 Proof.
   intros r ts H Hsilent.
   destruct (gen_node_inv H Hsilent) as (cs & Hts & _ & Hbody).
@@ -230,7 +230,7 @@ Proof.
 Qed.
 
 Lemma shape_declaration : forall cs,
-  gen (body R_declaration) cs ->
+  gen_shape (body R_declaration) cs ->
   exists x c,
     cs = [ident x; sym "="; Node R_value c]
     \/ cs = [ident x; sym "="; Node R_value c; sym ";"]
@@ -257,7 +257,7 @@ Proof.
 Qed.
 
 Lemma shape_field : forall cs,
-  gen (body R_field) cs ->
+  gen_shape (body R_field) cs ->
   exists l c, cs = [ident l; sym ":"; Node R_expr c].
 Proof.
   intros cs H. simpl in H.
@@ -271,10 +271,10 @@ Qed.
 
 (* A parameter is a name, a list pattern or a record pattern. *)
 Lemma shape_param_head : forall ts,
-  gen (E_rule R__param) ts ->
+  gen_shape (E_rule R__param) ts ->
   (exists x, ts = [ident x])
-  \/ (exists ps, ts = [Node R_list_pattern ps] /\ gen (body R_list_pattern) ps)
-  \/ (exists ps, ts = [Node R_record_pattern ps] /\ gen (body R_record_pattern) ps).
+  \/ (exists ps, ts = [Node R_list_pattern ps] /\ gen_shape (body R_list_pattern) ps)
+  \/ (exists ps, ts = [Node R_record_pattern ps] /\ gen_shape (body R_record_pattern) ps).
 Proof.
   intros ts Hx.
   pose proof (gen_splice_inv Hx eq_refl) as Halt. simpl in Halt.
@@ -288,13 +288,13 @@ Proof.
 Qed.
 
 Lemma shape_params_head : forall cs,
-  gen (body R_params) cs ->
+  gen_shape (body R_params) cs ->
   exists h tail,
     cs = h ++ tail
     /\ ((exists x, h = [ident x])
-        \/ (exists ps, h = [Node R_list_pattern ps] /\ gen (body R_list_pattern) ps)
-        \/ (exists ps, h = [Node R_record_pattern ps] /\ gen (body R_record_pattern) ps))
-    /\ gen (E_star (E_seq (E_term (T_text ",")) (E_rule R__param))) tail.
+        \/ (exists ps, h = [Node R_list_pattern ps] /\ gen_shape (body R_list_pattern) ps)
+        \/ (exists ps, h = [Node R_record_pattern ps] /\ gen_shape (body R_record_pattern) ps))
+    /\ gen_shape (E_star (E_seq (E_term (T_text ",")) (E_rule R__param))) tail.
 Proof.
   intros cs H. simpl in H.
   split_seq H as (tsx & tail & -> & Hx & Htail).
@@ -303,10 +303,10 @@ Proof.
 Qed.
 
 Lemma shape_arguments : forall cs,
-  gen (body R_arguments) cs ->
+  gen_shape (body R_arguments) cs ->
   exists c tail fin,
     cs = Node R_expr c :: tail ++ fin
-    /\ gen (E_star (E_seq (E_term (T_text ",")) (E_rule R_expr))) tail
+    /\ gen_shape (E_star (E_seq (E_term (T_text ",")) (E_rule R_expr))) tail
     /\ (fin = [] \/ fin = [sym ","]).
 Proof.
   intros cs H. simpl in H.
@@ -320,7 +320,7 @@ Proof.
 Qed.
 
 Lemma shape_call : forall cs,
-  gen (body R_call) cs ->
+  gen_shape (body R_call) cs ->
   cs = [sym "("; sym ")"] \/ exists args, cs = [sym "("; Node R_arguments args; sym ")"].
 Proof.
   intros cs H. simpl in H.
@@ -336,14 +336,14 @@ Qed.
 Definition loop_body_shape (bs : list tree) : Prop :=
   bs = [] \/ exists cb, bs = [Node R_expr cb].
 
-Lemma gen_loop_body : forall ts, gen (E_opt (E_rule R_expr)) ts -> loop_body_shape ts.
+Lemma gen_loop_body : forall ts, gen_shape (E_opt (E_rule R_expr)) ts -> loop_body_shape ts.
 Proof.
   intros ts H. destruct (gen_opt_inv H) as [Hbody | ->]; [ | left; reflexivity ].
   destruct (gen_node_of Hbody eq_refl) as (cb & -> & _). right. exists cb. reflexivity.
 Qed.
 
 Lemma shape_boolean : forall cs,
-  gen (body R_boolean) cs ->
+  gen_shape (body R_boolean) cs ->
   cs = [Node R_true_lit [sym "true"]] \/ cs = [Node R_false_lit [sym "false"]].
 Proof.
   intros cs H. simpl in H.
@@ -355,7 +355,7 @@ Proof.
 Qed.
 
 Lemma shape_local : forall cs,
-  gen (body R_local) cs ->
+  gen_shape (body R_local) cs ->
   exists d bs, cs = Node R_declaration d :: bs /\ loop_body_shape bs.
 Proof.
   intros cs H. simpl in H.
@@ -365,7 +365,7 @@ Proof.
 Qed.
 
 Lemma shape_function : forall cs,
-  gen (body R_function) cs ->
+  gen_shape (body R_function) cs ->
   exists kw pso bs,
     cs = [Leaf kw; sym "("] ++ pso ++ [sym ")"; sym "do"] ++ bs ++ [sym "done"]
     /\ (pso = [] \/ exists ps, pso = [Node R_params ps])
@@ -395,7 +395,7 @@ Proof.
 Qed.
 
 Lemma shape_record_item : forall ts,
-  gen (E_rule R__record_item) ts ->
+  gen_shape (E_rule R__record_item) ts ->
   (exists c, ts = [Node R_field c]) \/ (exists c, ts = [Node R_spread c]).
 Proof.
   intros ts H.
@@ -408,7 +408,7 @@ Proof.
 Qed.
 
 Lemma shape_spread : forall cs,
-  gen (body R_spread) cs -> exists c, cs = [sym "..."; Node R_expr c].
+  gen_shape (body R_spread) cs -> exists c, cs = [sym "..."; Node R_expr c].
 Proof.
   intros cs H. simpl in H.
   split_seq H as (ts1 & ts2 & -> & H1 & H2). text_leaf H1.
@@ -418,17 +418,17 @@ Proof.
 Qed.
 
 Lemma shape_record : forall cs,
-  gen (body R_record) cs ->
+  gen_shape (body R_record) cs ->
   exists rest,
     cs = sym "{" :: rest
     /\ (rest = [sym "}"]
         \/ (exists c tail fin,
               rest = Node R_field c :: tail ++ fin ++ [sym "}"]
-              /\ gen (E_star (E_seq (E_term (T_text ",")) (E_rule R__record_item))) tail
+              /\ gen_shape (E_star (E_seq (E_term (T_text ",")) (E_rule R__record_item))) tail
               /\ (fin = [] \/ fin = [sym ","]))
         \/ (exists c tail fin,
               rest = Node R_spread c :: tail ++ fin ++ [sym "}"]
-              /\ gen (E_star (E_seq (E_term (T_text ",")) (E_rule R__record_item))) tail
+              /\ gen_shape (E_star (E_seq (E_term (T_text ",")) (E_rule R__record_item))) tail
               /\ (fin = [] \/ fin = [sym ","]))).
 Proof.
   intros cs H. simpl in H.
@@ -453,7 +453,7 @@ Proof.
 Qed.
 
 Lemma shape_rest_binding : forall ts,
-  gen (E_rule R_rest_binding) ts -> exists r, ts = [rest_node r].
+  gen_shape (E_rule R_rest_binding) ts -> exists r, ts = [rest_node r].
 Proof.
   intros ts H.
   destruct (gen_node_of H eq_refl) as (cs & -> & Hbody). simpl in Hbody.
@@ -463,7 +463,7 @@ Proof.
 Qed.
 
 Lemma pat_more : forall star,
-  gen (E_star (E_seq (E_term (T_text ",")) (E_rule R_name))) star ->
+  gen_shape (E_star (E_seq (E_term (T_text ",")) (E_rule R_name))) star ->
   forall opt_rest fin,
     (opt_rest = [] \/ exists r, opt_rest = [sym ","; rest_node r]) ->
     (fin = [] \/ fin = [sym ","]) ->
@@ -491,7 +491,7 @@ Proof.
 Qed.
 
 Lemma shape_record_pattern : forall cs,
-  gen (body R_record_pattern) cs ->
+  gen_shape (body R_record_pattern) cs ->
   exists ps xs ro, cs = sym "{" :: ps /\ Den_pat_start ps xs ro.
 Proof.
   intros cs H. simpl in H.
@@ -523,7 +523,7 @@ Proof.
 Qed.
 
 Lemma pat_lmore : forall star,
-  gen (E_star (E_seq (E_term (T_text ",")) (E_rule R_name))) star ->
+  gen_shape (E_star (E_seq (E_term (T_text ",")) (E_rule R_name))) star ->
   forall opt_rest fin,
     (opt_rest = [] \/ exists r, opt_rest = [sym ","; rest_node r]) ->
     (fin = [] \/ fin = [sym ","]) ->
@@ -551,7 +551,7 @@ Proof.
 Qed.
 
 Lemma shape_list_pattern : forall cs,
-  gen (body R_list_pattern) cs -> exists xs ro, Den_lpat cs xs ro.
+  gen_shape (body R_list_pattern) cs -> exists xs ro, Den_lpat cs xs ro.
 Proof.
   intros cs H. simpl in H.
   split_seq H as (tsl & ts1 & -> & Hl & H1). text_leaf Hl.
@@ -599,7 +599,7 @@ Proof.
 Qed.
 
 Lemma shape_destructure : forall cs,
-  gen (body R_destructure) cs ->
+  gen_shape (body R_destructure) cs ->
   (exists ps xs ro vs semi bs,
     cs = [Node R_record_pattern (sym "{" :: ps); sym "="; Node R_value vs]
            ++ semi ++ bs
@@ -609,7 +609,7 @@ Lemma shape_destructure : forall cs,
   \/ (exists ps vs semi bs,
     cs = [Node R_list_pattern ps; sym "="; Node R_value vs] ++ semi ++ bs
     /\ (semi = [] \/ semi = [sym ";"])
-    /\ gen (body R_list_pattern) ps
+    /\ gen_shape (body R_list_pattern) ps
     /\ loop_body_shape bs).
 Proof.
   intros cs H. simpl in H.
@@ -635,11 +635,11 @@ Proof.
     split; [ reflexivity | split; [ exact Hsm | split; [ exact Hbodyp | exact (gen_loop_body tsb Hb) ] ] ].
 Qed.
 
-Lemma shape_string : forall cs, gen (body R_string) cs -> exists s, cs = [Leaf (TStr s)].
+Lemma shape_string : forall cs, gen_shape (body R_string) cs -> exists s, cs = [Leaf (TStr s)].
 Proof. intros cs H. simpl in H. inversion H. eexists. reflexivity. Qed.
 
 Lemma shape_conditional : forall cs,
-  gen (body R_conditional) cs ->
+  gen_shape (body R_conditional) cs ->
   (exists a b c,
      cs = [sym "if"; Node R_expr a; sym "then"; Node R_expr b; sym "else"; Node R_expr c;
            sym "done"])
@@ -669,7 +669,7 @@ Qed.
 (* A rule that is one spelled word: the keyword token, or for the contextual
    words the name token. *)
 Lemma gen_word_inv : forall {w ts},
-  gen (E_term (T_text w)) ts -> exists k, ts = [Leaf k] /\ word_tok w k.
+  gen_shape (E_term (T_text w)) ts -> exists k, ts = [Leaf k] /\ word_tok w k.
 Proof.
   intros w ts H. inversion H; subst.
   - exists (TSym w). split; [ reflexivity | right; reflexivity ].
@@ -677,7 +677,7 @@ Proof.
 Qed.
 
 Lemma shape_word : forall r w ts,
-  silent r = false -> body r = E_term (T_text w) -> gen (E_rule r) ts ->
+  silent r = false -> body r = E_term (T_text w) -> gen_shape (E_rule r) ts ->
   exists k, ts = [Node r [Leaf k]] /\ word_tok w k.
 Proof.
   intros r w ts Hs Hb H.
@@ -686,7 +686,7 @@ Proof.
 Qed.
 
 Lemma shape_for_kw : forall ts,
-  gen (E_rule R_for_kw) ts -> ts = [Node R_for_kw [sym "for"]].
+  gen_shape (E_rule R_for_kw) ts -> ts = [Node R_for_kw [sym "for"]].
 Proof.
   intros ts H.
   destruct (gen_node_of H eq_refl) as (cs & -> & Hbody). simpl in Hbody. text_leaf Hbody.
@@ -694,7 +694,7 @@ Proof.
 Qed.
 
 Lemma shape_repeat : forall cs,
-  gen (body R_repeat_loop) cs ->
+  gen_shape (body R_repeat_loop) cs ->
   exists cn bs,
     cs = [sym "repeat"; Node R_expr cn; sym "times"; sym "do"] ++ bs ++ [sym "done"]
     /\ loop_body_shape bs.
@@ -710,7 +710,7 @@ Proof.
 Qed.
 
 Lemma shape_count : forall cs,
-  gen (body R_count_loop) cs ->
+  gen_shape (body R_count_loop) cs ->
   exists x kf kt ca cz bs,
     cs = [Node R_for_kw [sym "for"]; ident x; Node R_from_kw [Leaf kf]; Node R_expr ca;
           Node R_to_kw [Leaf kt]; Node R_expr cz; sym "do"] ++ bs ++ [sym "done"]
@@ -735,7 +735,7 @@ Proof.
 Qed.
 
 Lemma shape_each : forall cs,
-  gen (body R_each_loop) cs ->
+  gen_shape (body R_each_loop) cs ->
   exists x ki cl bs,
     cs = [Node R_for_kw [sym "for"]; ident x; Node R_in_kw [Leaf ki]; Node R_expr cl; sym "do"]
            ++ bs ++ [sym "done"]
@@ -756,7 +756,7 @@ Proof.
 Qed.
 
 Lemma tag_decl_nodes : forall ds,
-  gen (E_star (E_rule R_tag_decl)) ds ->
+  gen_shape (E_star (E_rule R_tag_decl)) ds ->
   Forall (fun t => exists c, t = Node R_tag_decl c) ds.
 Proof.
   intros ds H.
@@ -768,7 +768,7 @@ Proof.
 Qed.
 
 Lemma shape_goat : forall cs,
-  gen (body R_goat) cs ->
+  gen_shape (body R_goat) cs ->
   exists decls bs,
     cs = decls ++ bs
     /\ Forall (fun t => exists c, t = Node R_tag_decl c) decls
@@ -783,7 +783,7 @@ Proof.
 Qed.
 
 Lemma arm_nodes : forall ds,
-  gen (E_star (E_rule R_arm)) ds ->
+  gen_shape (E_star (E_rule R_arm)) ds ->
   Forall (fun t => exists c, t = Node R_arm c) ds.
 Proof.
   intros ds H.
@@ -795,7 +795,7 @@ Proof.
 Qed.
 
 Lemma shape_list : forall cs,
-  gen (body R_list) cs ->
+  gen_shape (body R_list) cs ->
   cs = [sym "["; sym "]"] \/ exists args, cs = [sym "["; Node R_arguments args; sym "]"].
 Proof.
   intros cs H. simpl in H.
@@ -809,7 +809,7 @@ Proof.
 Qed.
 
 Lemma labels_den : forall tail,
-  gen (E_star (E_seq (E_term (T_text ",")) (E_rule R_name))) tail ->
+  gen_shape (E_star (E_seq (E_term (T_text ",")) (E_rule R_name))) tail ->
   forall x, exists xs, Den_labels (ident x :: tail) (x :: xs).
 Proof.
   intros tail H.
@@ -826,7 +826,7 @@ Proof.
 Qed.
 
 Lemma shape_labels : forall cs,
-  gen (body R_labels) cs -> exists xs, Den_labels cs xs.
+  gen_shape (body R_labels) cs -> exists xs, Den_labels cs xs.
 Proof.
   intros cs H. simpl in H.
   split_seq H as (tsx & tail & -> & Hx & Htail).
@@ -836,7 +836,7 @@ Proof.
 Qed.
 
 Lemma shape_pattern : forall cs,
-  gen (body R_pattern) cs -> exists t xs, Den_tpat cs t xs.
+  gen_shape (body R_pattern) cs -> exists t xs, Den_tpat cs t xs.
 Proof.
   intros cs H. simpl in H.
   split_seq H as (tsn & ts1 & -> & Hn & H1).
@@ -853,7 +853,7 @@ Proof.
 Qed.
 
 Lemma shape_literal_pattern : forall cs,
-  gen (body R_literal_pattern) cs ->
+  gen_shape (body R_literal_pattern) cs ->
   exists c x, cs = [c] /\ (c = Node R_number x \/ c = Node R_string x \/ c = Node R_boolean x).
 Proof.
   intros cs H. simpl in H.
@@ -865,11 +865,11 @@ Proof.
 Qed.
 
 Lemma shape_arm : forall cs,
-  gen (body R_arm) cs ->
+  gen_shape (body R_arm) cs ->
   (exists p b, cs = [Node R_pattern p; sym "then"; Node R_expr b])
   \/ (exists p b, cs = [Node R_literal_pattern p; sym "then"; Node R_expr b])
   \/ (exists p b, cs = [Node R_list_pattern p; sym "then"; Node R_expr b]
-                  /\ gen (body R_list_pattern) p).
+                  /\ gen_shape (body R_list_pattern) p).
 Proof.
   intros cs H. simpl in H.
   split_seq H as (tsp & ts1 & -> & Hp & H1).
@@ -886,10 +886,10 @@ Proof.
 Qed.
 
 Lemma shape_match : forall cs,
-  gen (body R_match_expr) cs ->
+  gen_shape (body R_match_expr) cs ->
   exists c arms els,
     cs = [sym "match"; Node R_expr c; sym "do"] ++ arms ++ els ++ [sym "done"]
-    /\ gen (E_star (E_rule R_arm)) arms
+    /\ gen_shape (E_star (E_rule R_arm)) arms
     /\ (els = [] \/ exists c2, els = [sym "else"; Node R_expr c2]).
 Proof.
   intros cs H. simpl in H.
@@ -917,7 +917,7 @@ Qed.
 
 Ltac dead :=
   match goal with
-  | H : gen (E_rule _) _ |- False => exact (gen_outside H eq_refl eq_refl)
+  | H : gen_shape (E_rule _) _ |- False => exact (gen_outside H eq_refl eq_refl)
   end.
 
 Ltac op_case H o :=
@@ -928,7 +928,7 @@ Ltac infix_step Halt o :=
   destruct (gen_alt_inv Halt) as [Hh | Halt']; [ op_case Hh o | clear Halt; rename Halt' into Halt ].
 
 Lemma infix_shape : forall ts,
-  gen (E_rule R__infix) ts -> exists o, ts = [lop_tree o] /\ o <> L_not.
+  gen_shape (E_rule R__infix) ts -> exists o, ts = [lop_tree o] /\ o <> L_not.
 Proof.
   intros ts H.
   pose proof (gen_splice_inv H eq_refl) as Halt. simpl in Halt.
@@ -949,8 +949,8 @@ Proof.
 Qed.
 
 Lemma more_math_shape : forall ts,
-  gen (E_rule R__more_math) ts ->
-  exists o c2, ts = lop_tree o :: c2 /\ o <> L_not /\ gen (E_rule R__operand) c2.
+  gen_shape (E_rule R__more_math) ts ->
+  exists o c2, ts = lop_tree o :: c2 /\ o <> L_not /\ gen_shape (E_rule R__operand) c2.
 Proof.
   intros ts H.
   pose proof (gen_splice_inv H eq_refl) as Hseq. simpl in Hseq.
@@ -961,11 +961,11 @@ Proof.
 Qed.
 
 Lemma operand_shape : forall cs,
-  gen (E_rule R__operand) cs ->
+  gen_shape (E_rule R__operand) cs ->
   exists nots t,
     cs = nots ++ t
-    /\ gen (E_star (E_rule R_not_op)) nots
-    /\ gen (E_rule R__term) t.
+    /\ gen_shape (E_star (E_rule R_not_op)) nots
+    /\ gen_shape (E_rule R__term) t.
 Proof.
   intros cs H.
   pose proof (gen_splice_inv H eq_refl) as Hseq. simpl in Hseq.
@@ -974,12 +974,12 @@ Proof.
 Qed.
 
 Lemma term_shape : forall cs,
-  gen (E_rule R__term) cs ->
+  gen_shape (E_rule R__term) cs ->
   (exists c, cs = [Node R_negation c])
   \/ (exists prim posts,
         cs = prim ++ posts
-        /\ gen (E_rule R__primary) prim
-        /\ gen (E_star (E_rule R__postfix)) posts).
+        /\ gen_shape (E_rule R__primary) prim
+        /\ gen_shape (E_star (E_rule R__postfix)) posts).
 Proof.
   intros cs H.
   pose proof (gen_splice_inv H eq_refl) as Halt. simpl in Halt.
@@ -991,11 +991,11 @@ Qed.
 
 (* A negation takes a nested negation, or a primary and its postfixes. *)
 Lemma negation_shape : forall cs,
-  gen (body R_negation) cs ->
+  gen_shape (body R_negation) cs ->
   (exists c, cs = [op_tree bop_sub; Node R_negation c])
   \/ (exists chain,
         cs = op_tree bop_sub :: chain
-        /\ gen (E_seq (E_rule R__primary) (E_star (E_rule R__postfix))) chain).
+        /\ gen_shape (E_seq (E_rule R__primary) (E_star (E_rule R__postfix))) chain).
 Proof.
   intros cs H. simpl in H.
   split_seq H as (tsm & ts1 & -> & Hminus & Hrest).
@@ -1006,7 +1006,7 @@ Proof.
 Qed.
 
 Lemma primary_shape : forall prim,
-  gen (E_rule R__primary) prim ->
+  gen_shape (E_rule R__primary) prim ->
   (exists c, prim = [Node R_number c])
   \/ (exists c, prim = [Node R_string c])
   \/ (exists c, prim = [Node R_boolean c])
@@ -1074,12 +1074,12 @@ Proof.
 Qed.
 
 Lemma part_shape : forall cs,
-  gen (E_rule R__part) cs ->
+  gen_shape (E_rule R__part) cs ->
   (exists ds ss,
      cs = ds ++ ss
-     /\ gen (E_plus (E_rule R_declaration)) ds
-     /\ (gen (E_rule R__statement) ss \/ ss = []))
-  \/ gen (E_rule R__statement) cs.
+     /\ gen_shape (E_plus (E_rule R_declaration)) ds
+     /\ (gen_shape (E_rule R__statement) ss \/ ss = []))
+  \/ gen_shape (E_rule R__statement) cs.
 Proof.
   intros cs H.
   pose proof (gen_splice_inv H eq_refl) as Halt. simpl in Halt.
@@ -1091,7 +1091,7 @@ Proof.
 Qed.
 
 Lemma declaration_nodes : forall ds,
-  gen (E_star (E_rule R_declaration)) ds ->
+  gen_shape (E_star (E_rule R_declaration)) ds ->
   Forall (fun t => exists c, t = Node R_declaration c) ds.
 Proof.
   intros ds H.
@@ -1103,13 +1103,13 @@ Proof.
 Qed.
 
 Lemma statement_math_value : forall cs,
-  gen (body R_value) cs ->
-  gen (E_seq (E_rule R__operand) (E_star (E_rule R__more_math))) cs.
+  gen_shape (body R_value) cs ->
+  gen_shape (E_seq (E_rule R__operand) (E_star (E_rule R__more_math))) cs.
 Proof. intros cs H. exact H. Qed.
 
 Lemma statement_math : forall cs,
-  gen (E_rule R__statement) cs ->
-  gen (E_seq (E_rule R__operand) (E_star (E_rule R__more_math))) cs.
+  gen_shape (E_rule R__statement) cs ->
+  gen_shape (E_seq (E_rule R__operand) (E_star (E_rule R__more_math))) cs.
 Proof.
   intros cs H.
   pose proof (gen_splice_inv H eq_refl) as Hseq. simpl in Hseq.
@@ -1343,10 +1343,10 @@ Ltac prove_known :=
 Definition valid (t : tree) : Prop :=
   match t with
   | Leaf _ => True
-  | Node r _ => gen (E_rule r) [t]
+  | Node r _ => gen_shape (E_rule r) [t]
   end.
 
-Lemma gen_valid : forall e ts, gen e ts -> Forall valid ts.
+Lemma gen_valid : forall e ts, gen_shape e ts -> Forall valid ts.
 Proof.
   intros e ts H. induction H.
   - apply Forall_cons; [ exact I | apply Forall_nil ].
@@ -1374,7 +1374,7 @@ Qed.
 (* ---- from the PEG relation to the forests it can produce ---- *)
 
 Lemma term_step_gen : forall t s ts s',
-  term_step t s = Ok ts s' -> gen (E_term t) ts.
+  term_step t s = Ok ts s' -> gen_shape (E_term t) ts.
 Proof.
   intros t s ts s' H. destruct s as [| k s0].
   - (* no tokens left: only the end of input matches *)
@@ -1399,7 +1399,7 @@ Qed.
 
 Lemma peg_gen : forall e s res,
   peg e s res ->
-  forall ts s', res = Ok ts s' -> Forall core_tree ts -> gen e ts.
+  forall ts s', res = Ok ts s' -> Forall core_tree ts -> gen_shape e ts.
 Proof.
   intros e s res D.
   induction D as
@@ -1661,7 +1661,7 @@ Section Totality.
 
   Lemma posts_den : forall n ps,
     length ps <= n ->
-    gen (E_star (E_rule R__postfix)) ps -> Forall TotKind ps ->
+    gen_shape (E_star (E_rule R__postfix)) ps -> Forall TotKind ps ->
     forall acc, exists e', Den_posts var_of tbl acc ps e'.
   Proof.
     induction n as [| n IH]; intros ps Hlen H Hkids acc.
@@ -1726,7 +1726,7 @@ Section Totality.
 
   Lemma chain_head : forall t posts e0,
     Den var_of tbl t e0 ->
-    gen (E_star (E_rule R__postfix)) posts -> Forall TotKind posts ->
+    gen_shape (E_star (E_rule R__postfix)) posts -> Forall TotKind posts ->
     exists e, Den_chain var_of tbl (t :: posts) e.
   Proof.
     intros t posts e0 Hden Hposts Hkids.
@@ -1738,7 +1738,7 @@ Section Totality.
      follows it. *)
   Lemma tag_chain : forall x w tg posts,
     tag_lookup tags x = Some (w, tg) ->
-    gen (E_star (E_rule R__postfix)) posts -> Forall TotKind posts ->
+    gen_shape (E_star (E_rule R__postfix)) posts -> Forall TotKind posts ->
     exists e, Den_chain var_of tbl (ident x :: posts) e.
   Proof.
     intros x w tg posts Hlook H Hkids.
@@ -1772,7 +1772,7 @@ Section Totality.
   Qed.
 
   Lemma chain_den : forall cs,
-    gen (E_rule R__term) cs -> Forall TotKind cs ->
+    gen_shape (E_rule R__term) cs -> Forall TotKind cs ->
     exists e, Den_chain var_of tbl cs e.
   Proof.
     intros cs H Hkids.
@@ -1803,7 +1803,7 @@ Section Totality.
 
   (* An operand: prefix [not]s, then a term. *)
   Lemma operand_den : forall cs,
-    gen (E_rule R__operand) cs -> Forall TotKind cs ->
+    gen_shape (E_rule R__operand) cs -> Forall TotKind cs ->
     exists is, Den_opd var_of tbl cs is /\ Opd is.
   Proof.
     intros cs H Hkids.
@@ -1827,15 +1827,15 @@ Section Totality.
 
   (* The operators and operands after the first operand. *)
   Lemma run_den : forall tsm,
-    gen (E_star (E_rule R__more_math)) tsm ->
+    gen_shape (E_star (E_rule R__more_math)) tsm ->
     forall first,
-      gen (E_rule R__operand) first -> Forall TotKind (first ++ tsm) ->
+      gen_shape (E_rule R__operand) first -> Forall TotKind (first ++ tsm) ->
       exists is, Den_run var_of tbl (first ++ tsm) is /\ Run is.
   Proof.
     intros tsm H.
     apply (gen_star_ind (E_rule R__more_math)
              (fun tsm => forall first,
-                gen (E_rule R__operand) first -> Forall TotKind (first ++ tsm) ->
+                gen_shape (E_rule R__operand) first -> Forall TotKind (first ++ tsm) ->
                 exists is, Den_run var_of tbl (first ++ tsm) is /\ Run is));
       [ | | exact H ].
     - intros first Hfirst Hk. rewrite app_nil_r in *.
@@ -1856,7 +1856,7 @@ Section Totality.
   Qed.
 
   Lemma math_den : forall cs,
-    gen (E_seq (E_rule R__operand) (E_star (E_rule R__more_math))) cs ->
+    gen_shape (E_seq (E_rule R__operand) (E_star (E_rule R__more_math))) cs ->
     Forall TotKind cs ->
     exists e, Den_math var_of tbl cs e.
   Proof.
@@ -1887,7 +1887,7 @@ Section Totality.
   Qed.
 
   Lemma not_ops_head : forall nots,
-    gen (E_star (E_rule R_not_op)) nots ->
+    gen_shape (E_star (E_rule R_not_op)) nots ->
     nots = [] \/ exists c r, nots = Node R_not_op c :: r.
   Proof.
     intros nots H.
@@ -1901,7 +1901,7 @@ Section Totality.
 
   (* A statement opens with a tree that is not a function declaration. *)
   Lemma statement_head : forall ss,
-    gen (E_rule R__statement) ss ->
+    gen_shape (E_rule R__statement) ss ->
     exists t ss', ss = t :: ss' /\ fn_decl_name t = None.
   Proof.
     intros ss H.
@@ -1916,7 +1916,7 @@ Section Totality.
         (eexists; eexists; split; [ reflexivity | reflexivity ]).
   Qed.
 
-  (* A run of function declarations is one block step whatever follows it, so
+  (* A run_precedence of function declarations is one block step_precedence whatever follows it, so
      long as what follows does not open with another function declaration. *)
   Lemma decls_blk : forall ds,
     Forall (fun t => exists c, t = Node R_declaration c) ds ->
@@ -1957,7 +1957,7 @@ Section Totality.
   Qed.
 
   Lemma stmt_blk : forall ss,
-    gen (E_rule R__statement) ss -> Forall TotKind ss ->
+    gen_shape (E_rule R__statement) ss -> Forall TotKind ss ->
     forall k, Cont k -> BlkTot (ss ++ k).
   Proof.
     intros ss H Hkids k Hk.
@@ -1969,14 +1969,14 @@ Section Totality.
   Qed.
 
   Lemma part_blk : forall part,
-    gen (E_rule R__part) part -> Forall TotKind part ->
+    gen_shape (E_rule R__part) part -> Forall TotKind part ->
     forall k, Cont k -> BlkTot (part ++ k).
   Proof.
     intros part H Hkids k Hk.
     destruct (part_shape part H) as [(ds & ss & -> & Hds & Hss) | Hstatement].
     - apply Forall_app in Hkids as [Hkds Hkss].
       destruct (gen_seq_inv (gen_plus_inv Hds)) as (d1 & drest & Hsplit & Hd1 & Hrest).
-      assert (Hstar : gen (E_star (E_rule R_declaration)) ds)
+      assert (Hstar : gen_shape (E_star (E_rule R_declaration)) ds)
         by (rewrite Hsplit; apply G_star_cons; assumption).
       rewrite app_assoc.
       assert (Hrun : fn_run_names var_of (ss ++ k) = []).
@@ -1991,7 +1991,7 @@ Section Totality.
   Qed.
 
   Lemma tail_cont : forall ts,
-    gen (E_star (E_seq (E_rule R_sequel) (E_rule R__part))) ts ->
+    gen_shape (E_star (E_seq (E_rule R_sequel) (E_rule R__part))) ts ->
     Forall TotKind ts ->
     forall opt, (opt = [] \/ opt = [sequel_tree]) -> Cont (ts ++ opt).
   Proof.
@@ -2014,7 +2014,7 @@ Section Totality.
   Qed.
 
   Lemma block_den : forall cs,
-    gen (body R_expr) cs -> Forall TotKind cs ->
+    gen_shape (body R_expr) cs -> Forall TotKind cs ->
     exists e, Den_block var_of tbl cs e.
   Proof.
     intros cs H Hkids. simpl in H.
@@ -2032,7 +2032,7 @@ Section Totality.
 
   Lemma args_den : forall fin tail,
     (fin = [] \/ fin = [sym ","]) ->
-    gen (E_star (E_seq (E_term (T_text ",")) (E_rule R_expr))) tail ->
+    gen_shape (E_star (E_seq (E_term (T_text ",")) (E_rule R_expr))) tail ->
     Forall TotKind tail ->
     forall t e, Den var_of tbl t e ->
     exists es, Den_args var_of tbl (t :: tail ++ fin) es.
@@ -2061,7 +2061,7 @@ Section Totality.
   Qed.
 
   Lemma arguments_den : forall cs,
-    gen (body R_arguments) cs -> Forall TotKind cs ->
+    gen_shape (body R_arguments) cs -> Forall TotKind cs ->
     exists es, Den_args var_of tbl cs es.
   Proof.
     intros cs H Hkids.
@@ -2084,8 +2084,8 @@ Section Totality.
 
   Lemma param_head_of : forall t,
     ((exists x, t = [ident x])
-     \/ (exists ps, t = [Node R_list_pattern ps] /\ gen (body R_list_pattern) ps)
-     \/ (exists ps, t = [Node R_record_pattern ps] /\ gen (body R_record_pattern) ps)) ->
+     \/ (exists ps, t = [Node R_list_pattern ps] /\ gen_shape (body R_list_pattern) ps)
+     \/ (exists ps, t = [Node R_record_pattern ps] /\ gen_shape (body R_record_pattern) ps)) ->
     Forall TotKind t -> param_head t.
   Proof.
     intros t [(x & ->) | [(ps & -> & _) | (ps & -> & _)]] Hk.
@@ -2099,7 +2099,7 @@ Section Totality.
   Qed.
 
   Lemma params_total : forall tail,
-    gen (E_star (E_seq (E_term (T_text ",")) (E_rule R__param))) tail ->
+    gen_shape (E_star (E_seq (E_term (T_text ",")) (E_rule R__param))) tail ->
     Forall TotKind tail ->
     forall h, param_head h -> params_read (h ++ tail).
   Proof.
@@ -2139,7 +2139,7 @@ Section Totality.
 
   Lemma sep_den : forall fin tail,
     (fin = [] \/ fin = [sym ","]) ->
-    gen (E_star (E_seq (E_term (T_text ",")) (E_rule R__record_item))) tail ->
+    gen_shape (E_star (E_seq (E_term (T_text ",")) (E_rule R__record_item))) tail ->
     Forall TotKind tail -> Forall not_spread tail ->
     exists fs, Den_sep var_of tbl (tail ++ fin ++ [sym "}"]) fs.
   Proof.
@@ -2370,12 +2370,12 @@ Section Steps.
 
   Definition StepO (r : rule) : Prop :=
     forall cs,
-      gen (body r) cs -> complete_node r cs ->
+      gen_shape (body r) cs -> complete_node r cs ->
       Forall (TotKind var_of tbl) cs -> TotKind var_of tbl (Node r cs).
 
   Definition Step (r : rule) : Prop :=
     forall cs,
-      gen (body r) cs -> complete_node r cs -> known_node tags ftys r cs ->
+      gen_shape (body r) cs -> complete_node r cs -> known_node tags ftys r cs ->
       accepted_node r cs ->
       Forall (TotKind var_of tbl) cs -> TotKind var_of tbl (Node r cs).
 
@@ -2438,7 +2438,7 @@ Section Steps.
       destruct Hk as (e & Hden).
       simpl. exists (e_bin (e_num 0) bop_sub e). apply D_neg_neg. exact Hden.
     - inversion Hkids as [| ? ? _ Hk]; subst.
-      assert (Hterm : gen (E_rule R__term) chain).
+      assert (Hterm : gen_shape (E_rule R__term) chain).
       { apply G_splice; [ reflexivity | ]. simpl. apply G_alt_right. exact Hchain. }
       destruct (bare_number_dec chain) as [(c & ->) | Hnot].
       + assert (Hvalid : Forall valid [Node R_number c]) by exact (gen_valid _ _ Hchain).
@@ -2978,7 +2978,7 @@ Section Steps.
   Qed.
 
   Lemma tag_arms_den : forall arms,
-    gen (E_star (E_rule R_arm)) arms ->
+    gen_shape (E_star (E_rule R_arm)) arms ->
     Forall (TotKind var_of tbl) arms -> Forall (fun t => is_tag_arm t = true) arms ->
     forall els ars_end, Den_arms var_of tbl els ars_end ->
     exists ars, Den_arms var_of tbl (arms ++ els) ars.
@@ -3004,7 +3004,7 @@ Section Steps.
   Qed.
 
   Lemma list_arms_den : forall arms,
-    gen (E_star (E_rule R_arm)) arms ->
+    gen_shape (E_star (E_rule R_arm)) arms ->
     Forall (TotKind var_of tbl) arms -> Forall (fun t => is_list_arm t = true) arms ->
     forall els rows o, Den_larms var_of tbl els rows o ->
     exists rows', Den_larms var_of tbl (arms ++ els) rows' o.
@@ -3030,7 +3030,7 @@ Section Steps.
   Qed.
 
   Lemma lit_arms_den : forall arms,
-    gen (E_star (E_rule R_arm)) arms ->
+    gen_shape (E_star (E_rule R_arm)) arms ->
     Forall (TotKind var_of tbl) arms -> Forall (fun t => is_lit_arm t = true) arms ->
     forall els rows e, Den_lit_arms var_of tbl els rows e ->
     exists rows', Den_lit_arms var_of tbl (arms ++ els) rows' e.
@@ -3097,7 +3097,7 @@ Section Steps.
 
   (* Literal arms of which the last stands in for the `else`. *)
   Lemma lit_close_den : forall arms,
-    gen (E_star (E_rule R_arm)) arms ->
+    gen_shape (E_star (E_rule R_arm)) arms ->
     Forall (TotKind var_of tbl) arms -> Forall (fun t => is_lit_arm t = true) arms ->
     arms = []
     \/ exists init c cs2 rows els l,

@@ -67,7 +67,7 @@ Proof.
     + eapply IH; [ eassumption | intro C; apply Hn; right; exact C ].
 Qed.
 
-Lemma row_app_len_inj : forall RA RA' X X', chain RA -> chain RA' ->
+Lemma row_app_len_inj : forall RA RA' X X', chain_restrict RA -> chain_restrict RA' ->
   row_len RA = row_len RA' -> row_app RA X = row_app RA' X' -> RA = RA' /\ X = X'.
 Proof.
   induction RA as [| rv |a Ta RA IH| ma mP mT mR mIH]; intros RA' X X' H H' Hl He; simpl in H; try contradiction.
@@ -137,7 +137,7 @@ Proof.
   { intros p. unfold open_fields_wrt_exp. apply open_fields_app. }
   (* the premises of the two groups, at any name fresh for everything *)
   assert (Hprem : forall p, p `notin` L `union` dom G `union` fv_exp m `union` fv_exp e2 ->
-    exists RA Tx RB, R = row_app RA (row_Ext l Tx RB) /\ chain RA /\ chain RB /\
+    exists RA Tx RB, R = row_app RA (row_Ext l Tx RB) /\ chain_restrict RA /\ chain_restrict RB /\
       field_typing (grp_env D G (typ_Record (row_app RA RB)) k rk)
         ((p ~ sch_mono (typ_Record (row_app RA RB))) ++ G)
         (open_fields_wrt_exp (fs_app A B) (e_fvar_f p)) (row_app RA RB) /\

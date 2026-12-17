@@ -208,12 +208,12 @@ Proof.
   - (* T_Record *)
     inversion HT; subst.
     inversion Hval; subst.
-    exists fs, (nfR D Rq). repeat split; auto using req_refl.
+    exists fs, (nfR D Rq). repeat split; auto using req_refl_ott_lemmas.
     apply field_typing_nf. assumption.
   - (* T_Obj *)
     inversion HT; subst.
     inversion Hval; subst.
-    exists fs, (nfR D Rq). repeat split; auto using req_refl.
+    exists fs, (nfR D Rq). repeat split; auto using req_refl_ott_lemmas.
     apply field_typing_nf. assumption.
   - (* T_Conv *) subst.
     match goal with
@@ -663,25 +663,25 @@ Proof.
   intros Hs Hv1 Hv2 H1 H2.
   destruct T as [ | | | | | T1 T2 | R | a | i | B | w A ].
   - (* Int *)
-    destruct (canon_base _ _ _ _ Hv1 H1) as [C1 _]. destruct (C1 (teq_refl _)) as [a ->].
-    destruct (canon_base _ _ _ _ Hv2 H2) as [C2 _]. destruct (C2 (teq_refl _)) as [b ->].
+    destruct (canon_base _ _ _ _ Hv1 H1) as [C1 _]. destruct (C1 (teq_refl_ott_lemmas _)) as [a ->].
+    destruct (canon_base _ _ _ _ Hv2 H2) as [C2 _]. destruct (C2 (teq_refl_ott_lemmas _)) as [b ->].
     eexists. apply cr_int.
   - (* Float *)
     destruct (canon_base _ _ _ _ Hv1 H1) as [_ [C1 _]].
     destruct (canon_base _ _ _ _ Hv2 H2) as [_ [C2 _]].
-    destruct (C1 (teq_refl _)) as [[a ->] | [x ->]]; destruct (C2 (teq_refl _)) as [[b ->] | [y ->]];
+    destruct (C1 (teq_refl_ott_lemmas _)) as [[a ->] | [x ->]]; destruct (C2 (teq_refl_ott_lemmas _)) as [[b ->] | [y ->]];
       first [ (eexists; apply cr_int) | (exists Eq; apply cr_float; constructor) ].
   - (* Bool *)
     destruct (canon_base _ _ _ _ Hv1 H1) as [_ [_ [_ C1]]].
     destruct (canon_base _ _ _ _ Hv2 H2) as [_ [_ [_ C2]]].
-    destruct (C1 (teq_refl _)) as [-> | ->]; destruct (C2 (teq_refl _)) as [-> | ->];
+    destruct (C1 (teq_refl_ott_lemmas _)) as [-> | ->]; destruct (C2 (teq_refl_ott_lemmas _)) as [-> | ->];
       (eexists; eapply cr_bool; reflexivity).
   - (* Unit *)
-    rewrite (canon_unit _ _ _ _ Hv1 H1 (teq_refl _)), (canon_unit _ _ _ _ Hv2 H2 (teq_refl _)).
+    rewrite (canon_unit _ _ _ _ Hv1 H1 (teq_refl_ott_lemmas _)), (canon_unit _ _ _ _ Hv2 H2 (teq_refl_ott_lemmas _)).
     eexists. apply cr_unit.
   - (* String *)
-    destruct (canon_base _ _ _ _ Hv1 H1) as [_ [_ [C1 _]]]. destruct (C1 (teq_refl _)) as [p ->].
-    destruct (canon_base _ _ _ _ Hv2 H2) as [_ [_ [C2 _]]]. destruct (C2 (teq_refl _)) as [q ->].
+    destruct (canon_base _ _ _ _ Hv1 H1) as [_ [_ [C1 _]]]. destruct (C1 (teq_refl_ott_lemmas _)) as [p ->].
+    destruct (canon_base _ _ _ _ Hv2 H2) as [_ [_ [C2 _]]]. destruct (C2 (teq_refl_ott_lemmas _)) as [q ->].
     eexists. apply cr_str.
   - (* Arrow *)
     discriminate Hs.
@@ -701,14 +701,14 @@ Proof.
     destruct (cr_fields_total _ _ _ Hall) as [c Hf].
     exists c. apply cr_rec. exact Hf.
   - (* Var: a value at a variable's type is a numeral *)
-    destruct (canon_var _ _ _ _ _ Hv1 H1 (teq_refl _)) as [n1 ->].
-    destruct (canon_var _ _ _ _ _ Hv2 H2 (teq_refl _)) as [n2 ->].
+    destruct (canon_var _ _ _ _ _ Hv1 H1 (teq_refl_ott_lemmas _)) as [n1 ->].
+    destruct (canon_var _ _ _ _ _ Hv2 H2 (teq_refl_ott_lemmas _)) as [n2 ->].
     eexists. apply cr_int.
   - (* Bvar *)
     exfalso. exact (canon_bvar _ _ _ _ Hv1 H1 eq_refl).
   - (* Mu: compare what the folds hold *)
-    destruct (canon_mu _ _ _ _ _ Hv1 H1 (teq_refl _)) as [u1 [-> [Hu1 Hy1]]].
-    destruct (canon_mu _ _ _ _ _ Hv2 H2 (teq_refl _)) as [u2 [-> [Hu2 Hy2]]].
+    destruct (canon_mu _ _ _ _ _ Hv1 H1 (teq_refl_ott_lemmas _)) as [u1 [-> [Hu1 Hy1]]].
+    destruct (canon_mu _ _ _ _ _ Hv2 H2 (teq_refl_ott_lemmas _)) as [u2 [-> [Hu2 Hy2]]].
     simpl in Hn.
     destruct (IH D G _ u1 u2 ltac:(lia) (sat_eq_unroll _ _ Hs) Hu1 Hu2 Hy1 Hy2) as [c Hc].
     exists c. apply cr_fold. exact Hc.
@@ -754,10 +754,10 @@ Lemma bin_progress_scalar : forall D G o v1 v2 A B R,
 Proof.
   intros D G o v1 v2 A B R Hs Hv1 Hv2 H1 H2 HnR.
   assert (Hint : forall v, value v -> typing D G v typ_Int -> exists a, v = e_num a)
-    by (intros v Hv Hty; destruct (canon_base _ _ _ _ Hv Hty) as [C _]; exact (C (teq_refl _))).
+    by (intros v Hv Hty; destruct (canon_base _ _ _ _ Hv Hty) as [C _]; exact (C (teq_refl_ott_lemmas _))).
   assert (Hflt : forall v, value v -> typing D G v typ_Float ->
                  (exists n, v = e_num n) \/ (exists d, v = e_dec d))
-    by (intros v Hv Hty; destruct (canon_base _ _ _ _ Hv Hty) as [_ [C _]]; exact (C (teq_refl _))).
+    by (intros v Hv Hty; destruct (canon_base _ _ _ _ Hv Hty) as [_ [C _]]; exact (C (teq_refl_ott_lemmas _))).
   destruct Hs as [ D0 o A Hk Hsat | D0 A Hsat | D0 o A Hk Hsat | D0 o B Hk HB ].
   - (* [+ - *] on two numbers of one Numeric type *)
     destruct A; simpl in Hsat; try discriminate; try (exfalso; eapply HnR; reflexivity);
@@ -772,8 +772,8 @@ Proof.
       * left. exists (e_dec 0). apply bs_float; [ left; assumption | constructor ].
       * left. exists (e_dec 0). apply bs_float; [ left; assumption | constructor ].
     + (* a Numeric variable: a value there is a numeral *)
-      destruct (canon_var _ _ _ _ _ Hv1 H1 (teq_refl _)) as [n1 ->].
-      destruct (canon_var _ _ _ _ _ Hv2 H2 (teq_refl _)) as [n2 ->].
+      destruct (canon_var _ _ _ _ _ Hv1 H1 (teq_refl_ott_lemmas _)) as [n1 ->].
+      destruct (canon_var _ _ _ _ _ Hv2 H2 (teq_refl_ott_lemmas _)) as [n2 ->].
       apply ring_nums; assumption.
   - (* [/] on two Floats: any Float, a zero divisor included *)
     destruct A; simpl in Hsat; try contradiction; try (exfalso; eapply HnR; reflexivity);
@@ -784,8 +784,8 @@ Proof.
       * apply bs_float; [ right; reflexivity | constructor ].
       * apply bs_float; [ right; reflexivity | constructor ].
       * apply bs_float; [ right; reflexivity | constructor ].
-    + destruct (canon_var _ _ _ _ _ Hv1 H1 (teq_refl _)) as [n1 ->].
-      destruct (canon_var _ _ _ _ _ Hv2 H2 (teq_refl _)) as [n2 ->].
+    + destruct (canon_var _ _ _ _ _ Hv1 H1 (teq_refl_ott_lemmas _)) as [n1 ->].
+      destruct (canon_var _ _ _ _ _ Hv2 H2 (teq_refl_ott_lemmas _)) as [n2 ->].
       left. exists (e_dec 0). apply bs_quot_num; reflexivity.
   - (* [//] and [%] on two numbers of one Numeric type *)
     destruct A; simpl in Hsat; try discriminate; try (exfalso; eapply HnR; reflexivity);
@@ -800,8 +800,8 @@ Proof.
       * left. exists (e_dec 0). apply bs_whole_float; [ assumption | constructor ].
       * left. exists (e_dec 0). apply bs_whole_float; [ assumption | constructor ].
     + (* a Numeric variable: a value there is a numeral *)
-      destruct (canon_var _ _ _ _ _ Hv1 H1 (teq_refl _)) as [n1 ->].
-      destruct (canon_var _ _ _ _ _ Hv2 H2 (teq_refl _)) as [n2 ->].
+      destruct (canon_var _ _ _ _ _ Hv1 H1 (teq_refl_ott_lemmas _)) as [n1 ->].
+      destruct (canon_var _ _ _ _ _ Hv2 H2 (teq_refl_ott_lemmas _)) as [n2 ->].
       apply whole_nums; assumption.
   - (* a comparison of two values of one Eq type *)
     destruct (cmp_total _ _ _ _ _ HB Hv1 Hv2 H1 H2) as [c Hc].

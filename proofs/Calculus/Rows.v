@@ -21,7 +21,7 @@ Require Import Stdlib.Lists.List.
 
 (* ------------------------------------------------------------------ *)
 (* L1: equivalence + congruence.                                       *)
-(* reflexivity is [Goat.Calculus.OttLemmas.teq_refl]/[req_refl] (derived by mutual   *)
+(* reflexivity is [Goat.Calculus.OttLemmas.teq_refl_ott_lemmas]/[req_refl] (derived by mutual   *)
 (* induction, since the relation states no reflexivity rule); symmetry, *)
 (* transitivity and the per-constructor congruences are the generated   *)
 (* constructors [teq_sym]/[teq_trans]/[teq_arrow]/[teq_rec]/[req_head]   *)

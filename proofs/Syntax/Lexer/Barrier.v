@@ -160,9 +160,9 @@ Section Stable.
   Qed.
 
   Lemma boundary_stable : forall n a b, n <= List.length a -> barb b = true ->
-    boundary hc n (a ++ b) = boundary hc n a.
+    boundary_lexer hc n (a ++ b) = boundary_lexer hc n a.
   Proof.
-    intros n a b Hn H. unfold boundary. rewrite (skipn_app_le _ _ _ Hn).
+    intros n a b Hn H. unfold boundary_lexer. rewrite (skipn_app_le _ _ _ Hn).
     destruct (skipn n a) as [|c a']; simpl; [|reflexivity].
     destruct b as [|d b']; [reflexivity|]. simpl in H. rewrite (xc_ws hc d H). reflexivity.
   Qed.

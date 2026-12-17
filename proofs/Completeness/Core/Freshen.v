@@ -83,16 +83,16 @@ Proof.
   assert (Hlen : length vl = length nt) by (symmetry; exact Hlen').
   assert (Hnv : NoDup vl) by apply NoDup_elements.
   assert (Hdisj : forall x, In x vl -> ~ In x nt).
-  { intros x Hx HC. destruct (Hnt x HC) as [_ Hn]. apply Hn. apply In_elements in Hx. fsetdec. }
+  { intros x Hx HC. destruct (Hnt x HC) as [_ Hn]. apply Hn. apply In_elements_freshening in Hx. fsetdec. }
   exists (perm (combine vl nt)), nt.
   refine (conj _ (conj _ (conj _ (conj _ (conj _ _))))).
   - apply perm_invol. apply nodup_supp_combine; auto.
   - intros x Hx. destruct (Hnt x Hx) as [_ H]. fsetdec.
   - intros x Hx. destruct (Hnt x Hx) as [_ H]. fsetdec.
-  - intros x Hx. apply perm_combine_img; auto. apply In_elements; auto.
+  - intros x Hx. apply perm_combine_img; auto. apply In_elements_freshening; auto.
   - intros x HxV HxN. apply perm_fix.
     rewrite In_supp_combine by auto. intros [HC|HC].
-    + apply HxV. apply In_elements; auto.
+    + apply HxV. apply In_elements_freshening; auto.
     + contradiction.
   - intros x Hx. exact (proj1 (Hnt x Hx)).
 Qed.

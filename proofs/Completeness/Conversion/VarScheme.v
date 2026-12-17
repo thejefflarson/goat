@@ -114,7 +114,7 @@ Proof.
   assert (F2 : forall b, old n b -> sT S2 b = sT Sg b)
     by (intros b Hb; exact (fsub_out Sg n lq st b (HoldD b Hb))).
   assert (HD1o : forall b, old n b -> D1 b = D b)
-    by (intros b Hb; exact (inst_den_out D sc n b (HoldD b Hb))).
+    by (intros b Hb; exact (inst_den_out_constructs D sc n b (HoldD b Hb))).
   assert (Hbody : forall y, y `in` ftv_typ T0 ->
             (exists a, In a lq /\ y = ea (n + idx a lq)) \/ y `in` ftv_sch sc).
   { intros y Hy. unfold T0 in Hy. destruct (ftv_ap_rf (inst_sub sc n) _ y Hrf Hy) as (b & Hb & Hyb).
@@ -171,7 +171,7 @@ Proof.
   - intros y Hy. destruct (Hbody y Hy) as [(a & Ha & ->)|Hf].
     + assert (Haq : a `in` s_tq sc) by (apply In_elements; exact Ha).
       change (sat Dd (D1 (ea (n + idx a lq))) (sT S2 (ea (n + idx a lq))) /\ PEv (sT S2 (ea (n + idx a lq)))).
-      assert (E1 : D1 (ea (n + idx a lq)) = s_sk sc a) by exact (inst_den_at D sc n a Ha).
+      assert (E1 : D1 (ea (n + idx a lq)) = s_sk sc a) by exact (inst_den_at_constructs D sc n a Ha).
       assert (E2 : sT S2 (ea (n + idx a lq)) = st a) by exact (fsub_at Sg n lq st a Ha).
       rewrite E1, E2.
       exact (conj (t4 a Haq) (t7 a Haq)).

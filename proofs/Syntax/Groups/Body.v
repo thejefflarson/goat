@@ -2,7 +2,7 @@
    (phase 8, group placement).  In `letrec (A ++ [m] ++ B) in e` the body `e`
    reaches `m` as `p.l`, the projection of the group name `p`; in `letrec (A ++
    B) in letrec m in e'` the same call is `p'.l`, the projection of the inner
-   name.  `rn p p' l` is that rewrite on a term with the group name opened, and
+   name.  `rn_body p p' l` is that rewrite on a term with the group name opened, and
    `split_body l` is it on the bound term: under `k` binders the group is the
    index `k`, the inner name takes that index and the outer name moves out one
    (`open_split`).  `po_exp p` says the name occurs only under a projection, the
@@ -40,7 +40,7 @@ Proof.
   match goal with |- context [if ?c then _ else _] => destruct c end; [ reflexivity | congruence ].
 Qed.
 
-Fixpoint rn (p p' : var) (l : label) (e : exp) {struct e} : exp :=
+Fixpoint rn_body (p p' : var) (l : label) (e : exp) {struct e} : exp :=
   match e with
   | e_fvar_b i => e_fvar_b i
   | e_fvar_f y => e_fvar_f y
@@ -48,36 +48,36 @@ Fixpoint rn (p p' : var) (l : label) (e : exp) {struct e} : exp :=
   | e_dec d => e_dec d
   | e_true => e_true
   | e_false => e_false
-  | e_abs b => e_abs (rn p p' l b)
-  | e_app a b => e_app (rn p p' l a) (rn p p' l b)
-  | e_let a b => e_let (rn p p' l a) (rn p p' l b)
-  | e_letrec fs b => e_letrec (rn_fields p p' l fs) (rn p p' l b)
+  | e_abs b => e_abs (rn_body p p' l b)
+  | e_app a b => e_app (rn_body p p' l a) (rn_body p p' l b)
+  | e_let a b => e_let (rn_body p p' l a) (rn_body p p' l b)
+  | e_letrec fs b => e_letrec (rn_fields p p' l fs) (rn_body p p' l b)
   | e_rec fs => e_rec (rn_fields p p' l fs)
   | e_proj a l' =>
-      if is_name p a && Nat.eqb l' l then e_proj (e_fvar_f p') l' else e_proj (rn p p' l a) l'
+      if is_name p a && Nat.eqb l' l then e_proj (e_fvar_f p') l' else e_proj (rn_body p p' l a) l'
   | e_unit => e_unit
   | e_str q => e_str q
-  | e_ite a b c => e_ite (rn p p' l a) (rn p p' l b) (rn p p' l c)
-  | e_bin a o b => e_bin (rn p p' l a) o (rn p p' l b)
-  | e_tofloat a => e_tofloat (rn p p' l a)
-  | e_con w tg a => e_con w tg (rn p p' l a)
-  | e_match w a ars => e_match w (rn p p' l a) (rn_arms p p' l ars)
-  | e_spread a l' b => e_spread (rn p p' l a) l' (rn p p' l b)
-  | e_restrict a l' => e_restrict (rn p p' l a) l'
-  | e_fold a => e_fold (rn p p' l a)
-  | e_unfold a => e_unfold (rn p p' l a)
+  | e_ite a b c => e_ite (rn_body p p' l a) (rn_body p p' l b) (rn_body p p' l c)
+  | e_bin a o b => e_bin (rn_body p p' l a) o (rn_body p p' l b)
+  | e_tofloat a => e_tofloat (rn_body p p' l a)
+  | e_con w tg a => e_con w tg (rn_body p p' l a)
+  | e_match w a ars => e_match w (rn_body p p' l a) (rn_arms p p' l ars)
+  | e_spread a l' b => e_spread (rn_body p p' l a) l' (rn_body p p' l b)
+  | e_restrict a l' => e_restrict (rn_body p p' l a) l'
+  | e_fold a => e_fold (rn_body p p' l a)
+  | e_unfold a => e_unfold (rn_body p p' l a)
   end
 with rn_fields (p p' : var) (l : label) (fs : fields) {struct fs} : fields :=
   match fs with
   | fs_nil => fs_nil
-  | fs_cons l' e fs' => fs_cons l' (rn p p' l e) (rn_fields p p' l fs')
-  | fs_meth l' e fs' => fs_meth l' (rn p p' l e) (rn_fields p p' l fs')
+  | fs_cons l' e fs' => fs_cons l' (rn_body p p' l e) (rn_fields p p' l fs')
+  | fs_meth l' e fs' => fs_meth l' (rn_body p p' l e) (rn_fields p p' l fs')
   end
 with rn_arms (p p' : var) (l : label) (ars : arms) {struct ars} : arms :=
   match ars with
   | arms_nil => arms_nil
-  | arms_else e => arms_else (rn p p' l e)
-  | arms_cons tg e ars' => arms_cons tg (rn p p' l e) (rn_arms p p' l ars')
+  | arms_else e => arms_else (rn_body p p' l e)
+  | arms_cons tg e ars' => arms_cons tg (rn_body p p' l e) (rn_arms p p' l ars')
   end.
 
 Lemma is_name_open : forall p x e k, x <> p ->
@@ -89,8 +89,8 @@ Proof.
 Qed.
 
 Lemma rn_open_mut : forall p p' l x, x <> p ->
-  (forall e k, rn p p' l (open_exp_wrt_exp_rec k (e_fvar_f x) e) =
-               open_exp_wrt_exp_rec k (e_fvar_f x) (rn p p' l e)) /\
+  (forall e k, rn_body p p' l (open_exp_wrt_exp_rec k (e_fvar_f x) e) =
+               open_exp_wrt_exp_rec k (e_fvar_f x) (rn_body p p' l e)) /\
   (forall fs k, rn_fields p p' l (open_fields_wrt_exp_rec k (e_fvar_f x) fs) =
                 open_fields_wrt_exp_rec k (e_fvar_f x) (rn_fields p p' l fs)) /\
   (forall ars k, rn_arms p p' l (open_arms_wrt_exp_rec k (e_fvar_f x) ars) =
@@ -98,15 +98,15 @@ Lemma rn_open_mut : forall p p' l x, x <> p ->
 Proof.
   intros p p' l x Hx. apply exp_fields_mutind;
     try (intros; simpl; f_equal; auto; fail).
-  - intros i k. cbn [rn open_exp_wrt_exp_rec].
+  - intros i k. cbn [rn_body open_exp_wrt_exp_rec].
     destruct (lt_eq_lt_dec i k) as [[?|?]|?]; reflexivity.
-  - intros e0 IH l' k. cbn [open_exp_wrt_exp_rec rn].
+  - intros e0 IH l' k. cbn [open_exp_wrt_exp_rec rn_body].
     rewrite (is_name_open p x e0 k Hx).
     destruct (is_name p e0 && Nat.eqb l' l); simpl; [ reflexivity | f_equal; apply IH ].
 Qed.
 
 Lemma rn_open_exp : forall p p' l x e, x <> p ->
-  rn p p' l (open_exp_wrt_exp e (e_fvar_f x)) = open_exp_wrt_exp (rn p p' l e) (e_fvar_f x).
+  rn_body p p' l (open_exp_wrt_exp e (e_fvar_f x)) = open_exp_wrt_exp (rn_body p p' l e) (e_fvar_f x).
 Proof. intros p p' l x e Hx. exact (proj1 (rn_open_mut p p' l x Hx) e 0). Qed.
 
 Lemma rn_open_fields : forall p p' l x fs, x <> p ->
@@ -118,7 +118,7 @@ Proof. intros p p' l x fs Hx. exact (proj1 (proj2 (rn_open_mut p p' l x Hx)) fs 
 (* The rewrite keeps the shape of a term, so what the typing rules read of the
    shape survives it. *)
 Lemma rn_is_gen_mut : forall p p' l,
-  (forall e, is_gen_value (rn p p' l e) = is_gen_value e) /\
+  (forall e, is_gen_value (rn_body p p' l e) = is_gen_value e) /\
   (forall fs, is_gen_fields (rn_fields p p' l fs) = is_gen_fields fs) /\
   (forall ars : arms, True).
 Proof.
@@ -127,10 +127,10 @@ Proof.
   intros e0 IH l'. simpl. destruct (is_name p e0 && Nat.eqb l' l); reflexivity.
 Qed.
 
-Lemma rn_is_gen : forall p p' l e, is_gen_value (rn p p' l e) = is_gen_value e.
+Lemma rn_is_gen : forall p p' l e, is_gen_value (rn_body p p' l e) = is_gen_value e.
 Proof. intros. exact (proj1 (rn_is_gen_mut p p' l) e). Qed.
 
-Lemma rn_let_open : forall p p' l e, let_open (rn p p' l e) = let_open e.
+Lemma rn_let_open : forall p p' l e, let_open (rn_body p p' l e) = let_open e.
 Proof.
   intros p p' l e. destruct e; simpl; try reflexivity.
   destruct (is_name p e && Nat.eqb l0 l); reflexivity.
@@ -156,11 +156,11 @@ Lemma rn_arms_idx : forall p p' l ars, arms_idx (rn_arms p p' l ars) = arms_idx 
 Proof. induction ars; simpl; auto. f_equal. assumption. Qed.
 
 Lemma rn_arms_default : forall p p' l ars,
-  arms_default (rn_arms p p' l ars) = option_map (rn p p' l) (arms_default ars).
+  arms_default (rn_arms p p' l ars) = option_map (rn_body p p' l) (arms_default ars).
 Proof. induction ars; simpl; auto. Qed.
 
 Lemma rn_arms_find : forall p p' l tg ars,
-  arms_find tg (rn_arms p p' l ars) = option_map (rn p p' l) (arms_find tg ars).
+  arms_find tg (rn_arms p p' l ars) = option_map (rn_body p p' l) (arms_find tg ars).
 Proof. intros. induction ars; simpl; auto. destruct (Nat.eqb tg tg0); simpl; auto. Qed.
 
 Lemma rn_arms_wf : forall p p' l w ars, arms_wf w ars -> arms_wf w (rn_arms p p' l ars).
@@ -327,7 +327,7 @@ Qed.
 Lemma open_split_mut : forall p p' l,
   (forall e k, p `notin` fv_exp e ->
      open_exp_wrt_exp_rec k (e_fvar_f p') (open_exp_wrt_exp_rec (S k) (e_fvar_f p) (split_rec l k e)) =
-     rn p p' l (open_exp_wrt_exp_rec k (e_fvar_f p) e)) /\
+     rn_body p p' l (open_exp_wrt_exp_rec k (e_fvar_f p) e)) /\
   (forall fs k, p `notin` fv_fields fs ->
      open_fields_wrt_exp_rec k (e_fvar_f p') (open_fields_wrt_exp_rec (S k) (e_fvar_f p) (split_fields l k fs)) =
      rn_fields p p' l (open_fields_wrt_exp_rec k (e_fvar_f p) fs)) /\
@@ -360,8 +360,8 @@ Proof.
     intros a IH l' k Hp. simpl in Hp.
     pose proof (is_name_open_p p a k Hp) as Hn.
     destruct (bvar_or a) as [[i ->] | Hnb].
-    + cbn [split_rec open_exp_wrt_exp_rec rn] in Hn |- *.
-      cbn [open_exp_wrt_exp_rec rn].
+    + cbn [split_rec open_exp_wrt_exp_rec rn_body] in Hn |- *.
+      cbn [open_exp_wrt_exp_rec rn_body].
       rewrite Hn. destruct ((i =? k) && (l' =? l)) eqn:Hc.
       * apply andb_prop in Hc as [Hik Hll]. apply Nat.eqb_eq in Hik. subst i.
         simpl. destruct (lt_eq_lt_dec k (S k)) as [[?|?]|?]; try lia. simpl.
@@ -371,7 +371,7 @@ Proof.
       assert (Hf : (match a with e_fvar_b i => Nat.eqb i k | _ => false end) = false)
         by (destruct a; try reflexivity; exfalso; eapply Hnb; reflexivity).
       rewrite Hf in Hn.
-      cbn [open_exp_wrt_exp_rec rn]. rewrite Hn. simpl. f_equal. apply IH. exact Hp.
+      cbn [open_exp_wrt_exp_rec rn_body]. rewrite Hn. simpl. f_equal. apply IH. exact Hp.
   - intros k _. reflexivity.
   - intros q k _. reflexivity.
   - intros a IHa b IHb c IHc k Hp. simpl in Hp |- *.
@@ -402,5 +402,5 @@ Qed.
 Lemma open_split : forall p p' l e,
   p `notin` fv_exp e ->
   open_exp_wrt_exp_rec 0 (e_fvar_f p') (open_exp_wrt_exp_rec 1 (e_fvar_f p) (split_body l e)) =
-  rn p p' l (open_exp_wrt_exp e (e_fvar_f p)).
+  rn_body p p' l (open_exp_wrt_exp e (e_fvar_f p)).
 Proof. intros p p' l e H. exact (proj1 (open_split_mut p p' l) e 0 H). Qed.

@@ -59,7 +59,7 @@ Import ListNotations.
 Lemma unify_stepQt : forall DT D Sg L LR T1 T2 n,
   DOk D n -> DrowW D -> LOld n L -> LOld n LR -> LEv L -> LEv LR -> LiveG evA evA L LR D DT Sg ->
   pf T1 -> pf T2 -> ftv_typ T1 [<=] L -> frv_typ T1 [<=] LR -> ftv_typ T2 [<=] L -> frv_typ T2 [<=] LR ->
-  ps Sg T1 -> ps Sg T2 -> teq (apT Sg T1) (apT Sg T2) -> nv T1 -> nv T2 ->
+  ps Sg T1 -> ps Sg T2 -> teq (apT Sg T1) (apT Sg T2) -> nv_no_presence_unifier T1 -> nv_no_presence_unifier T2 ->
   exists s D' n' S3,
     Stable (fun f => unify_t f D T1 T2 n = Some (s, D', n')) /\
     SemW evA evA L LR DT Sg n s D' n' S3 /\ NvS s.
@@ -95,7 +95,7 @@ Qed.
 Lemma QS_unify_t : forall Dd Gd L LR D n Sx G X1 X2,
   QS Dd Gd L LR D n Sx G -> pf X1 -> pf X2 -> ftv_typ X1 [<=] L -> frv_typ X1 [<=] LR ->
   ftv_typ X2 [<=] L -> frv_typ X2 [<=] LR -> ps Sx X1 -> ps Sx X2 -> teq (apT Sx X1) (apT Sx X2) ->
-  nv X1 -> nv X2 ->
+  nv_no_presence_unifier X1 -> nv_no_presence_unifier X2 ->
   exists s D' n' S3, Stable (fun f => unify_t f D X1 X2 n = Some (s, D', n')) /\
     SemW evA evA L LR Dd Sx n s D' n' S3 /\ NvS s.
 Proof.
@@ -115,7 +115,7 @@ Lemma unify_grp_cpl : forall fs, no_meth fs = true -> forall Dd Gd G L LR D n Sg
   pf (typ_Record Rx) -> pf (typ_Record Ry) ->
   ftv_row Rx [<=] L -> frv_row Rx [<=] LR -> ftv_row Ry [<=] L -> frv_row Ry [<=] LR ->
   ps Sg (typ_Record Rx) -> ps Sg (typ_Record Ry) ->
-  req (apR Sg Rx) (apR Sg Ry) -> nv (typ_Record Rx) -> nv (typ_Record Ry) ->
+  req (apR Sg Rx) (apR Sg Ry) -> nv_no_presence_unifier (typ_Record Rx) -> nv_no_presence_unifier (typ_Record Ry) ->
   exists s D' n' S3, Stable (fun f => unify_grp f D fs Rx Ry n = Some (s, D', n', fs)) /\
     SemW evA evA L LR Dd Sg n s D' n' S3 /\ NvS s.
 Proof.

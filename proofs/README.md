@@ -1301,6 +1301,10 @@ Fully closed, no admits:
 `make ci` runs a frozen-admit guard (`make check-admits`) with
 `EXPECTED_ADMITS = 0`: it fails if any `Admitted.` reappears in `proofs/**/*.v`.
 
+`make check-names` (also in `make ci`) fails when a top-level name is defined in
+more than one `proofs/**/*.v` file, so one name means one thing. `proofs/names.allow`
+lists the few intentional duplicates, each with a one-line reason.
+
 ## What is proved of the unifier (Verus, ADR 0044)
 
 The real `unify/` crate is verified with Verus, inline in `unify/src/*.rs` (`proofs/verus/README.md`

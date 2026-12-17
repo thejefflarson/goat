@@ -157,7 +157,7 @@ Proof.
   - rewrite IHR, (is_abs_vren s Hs). reflexivity.
 Qed.
 
-Lemma pf_ap : forall u,
+Lemma pf_ap_bind_row : forall u,
   (forall x, pf (sT u x)) -> (forall q, exists q', sR u q = row_Var q') ->
   (forall T, pf T -> pf (apT u T)) /\ (forall R, prf R -> prf (apR u R)).
 Proof.
@@ -254,7 +254,7 @@ Qed.
 
 (* ---- push_sort leaves the row kinds alone ---- *)
 
-Lemma push_sort_drk : forall l D k n sp D' n',
+Lemma push_sort_drk_bind_row : forall l D k n sp D' n',
   push_sort D k l n = (sp, D', n') -> drk D' = drk D.
 Proof.
   induction l as [|b l IH]; intros D k n sp D' n' H; cbn [push_sort] in H.
@@ -450,7 +450,7 @@ Proof.
   destruct (push_sort_facts _ _ _ _ _ _ _ Ep Holdl) as (P1 & P2 & P3 & _ & P5 & _).
   destruct (push_sort_shape _ _ _ _ _ _ _ Ep Holdl) as (P4 & P6).
   pose proof (push_sort_dok _ _ _ _ _ _ _ Ep Hd) as Hd1.
-  pose proof (push_sort_drk _ _ _ _ _ _ _ Ep) as Hdrk.
+  pose proof (push_sort_drk_bind_row _ _ _ _ _ _ _ Ep) as Hdrk.
   destruct (push_sort_complete _ _ _ _ Sg0 DT Hd HK
               (fun b Hb => Hreach_t b (proj1 (in_elts _ _) Hb)) Holdl sp D1 n1 Ep)
     as (S2 & K2 & R2 & F2 & Im2).
@@ -591,7 +591,7 @@ Proof.
                       | change (apR S2b (row_Var q0)) with (sR S2b q0); reflexivity ])
                 ltac:(intros x Hx; rewrite (proj2 (ftv_rren sq Hvs)) in Hx;
                       intros m Hm; apply (Hot x Hx m); lia)
-                ltac:(apply (proj2 (pf_ap sq (fun x => I) (proj2 Hvs))); exact Hpf)
+                ltac:(apply (proj2 (pf_ap_bind_row sq (fun x => I) (proj2 Hvs))); exact Hpf)
                 ltac:(unfold apR; rewrite (proj2 (lcb_ap_var (sT sq) (sR sq)
                         (fun x => ex_intro _ x (proj1 Hvs x)) (proj2 Hvs)) R 0); exact Hlc)
                 ltac:(intros Hin; destruct (frv_vren_in sq (rren_vren sq Hvs) R r Hin) as (q0 & Hq0 & E);
@@ -678,7 +678,7 @@ Proof.
               ltac:(intros x Hx; rewrite (proj2 (ftv_rren sr Hvs)) in Hx; intros m Hm; apply (Hot x Hx m); lia)
               ltac:(intros z Hz; destruct (frv_vren_in sr (rren_vren sr Hvs) R z Hz) as (q0 & Hq0 & E);
                     exact (Hnew1 q0 z (Hoq q0 Hq0) E))
-              ltac:(apply (proj2 (pf_ap sr ltac:(intros x; rewrite (Q1 x); exact I) Q5)); exact Hpf)
+              ltac:(apply (proj2 (pf_ap_bind_row sr ltac:(intros x; rewrite (Q1 x); exact I) Q5)); exact Hpf)
               ltac:(unfold apR; rewrite (proj2 (lcb_ap_var (sT sr) (sR sr)
                       (fun x => ex_intro _ x (proj1 Hvs x)) Q5) R 0); exact Hlc)
               ltac:(intros Hin; destruct (frv_vren_in sr (rren_vren sr Hvs) R r Hin) as (q0 & Hq0 & E);
@@ -738,7 +738,7 @@ Proof.
   assert (Hlcs : forall x k, lcb k (sT (bool_sub ps) x) = true)
     by (intros x k; destruct (Hu1 x) as [E|E]; rewrite E; reflexivity).
   assert (Hpf0 : prf R0)
-    by exact (proj2 (pf_ap (bool_sub ps) Hpfs (fun q => ex_intro _ q (Hu2 q))) R Hpf).
+    by exact (proj2 (pf_ap_bind_row (bool_sub ps) Hpfs (fun q => ex_intro _ q (Hu2 q))) R Hpf).
   assert (Hlc0 : lcrb 0 R0 = true)
     by exact (proj2 (lcb_ap_closed (bool_sub ps) Hlcs (fun q => ex_intro _ q (Hu2 q))) R 0 Hlc).
   assert (Hnr0 : r `notin` frv_row R0) by (intros H; exact (Hnr (Hfrv r H))).

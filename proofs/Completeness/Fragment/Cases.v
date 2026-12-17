@@ -105,7 +105,7 @@ Qed.
 
 Lemma QS_bind : forall Dd Gd L LR D n Sg G x Ta T1,
   QS Dd Gd L LR D n Sg G -> pf Ta -> atT n Ta -> EvT Ta -> ftv_typ Ta [<=] L -> frv_typ Ta [<=] LR ->
-  ps Sg Ta -> nv Ta -> teq (apT Sg Ta) T1 ->
+  ps Sg Ta -> nv_no_presence_unifier Ta -> teq (apT Sg Ta) T1 ->
   QS Dd ((x ~ sch_mono T1) ++ Gd) L LR D n Sg ((x ~ sch_mono Ta) ++ G).
 Proof.
   intros Dd Gd L LR D n Sg G x Ta T1 (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HN)
@@ -121,7 +121,7 @@ Qed.
 Lemma QS_unify : forall Dd Gd L LR D n Sx G X1 X2,
   QS Dd Gd L LR D n Sx G -> pf X1 -> pf X2 -> ftv_typ X1 [<=] L -> frv_typ X1 [<=] LR ->
   ftv_typ X2 [<=] L -> frv_typ X2 [<=] LR -> ps Sx X1 -> ps Sx X2 -> teq (apT Sx X1) (apT Sx X2) ->
-  nv X1 -> nv X2 ->
+  nv_no_presence_unifier X1 -> nv_no_presence_unifier X2 ->
   exists s D' n' S3, Stable (fun f => unify_coD f D X1 X2 n = Some (s, D', nil, n')) /\
     SemW evA evA L LR Dd Sx n s D' n' S3 /\ NvS s.
 Proof.
@@ -138,7 +138,7 @@ Lemma QS_unify_fresh : forall Dd Gd L LR D D' n Sx G k U X1 X2,
   pf X1 -> pf X2 -> ftv_typ X1 [<=] L -> frv_typ X1 [<=] LR ->
   ftv_typ X2 [<=] L `union` {{ ea n }} -> frv_typ X2 [<=] LR ->
   ps Sx X1 -> ps (supd Sx (ea n) U) X2 -> teq (apT Sx X1) (apT (supd Sx (ea n) U) X2) ->
-  nv X1 -> nv X2 ->
+  nv_no_presence_unifier X1 -> nv_no_presence_unifier X2 ->
   exists s D3 n3 S3, Stable (fun f => unify_coD f D' X1 X2 (S n) = Some (s, D3, nil, n3)) /\
     SemW evA evA L LR Dd Sx n s D3 n3 S3 /\ FrQ D3 Dd S3 n3 (apT s (typ_Var (ea n))) /\
     teq U (apT S3 (apT s (typ_Var (ea n)))) /\
@@ -177,7 +177,7 @@ Proof.
   { destruct Hc as [ -> | [ -> | [ -> | [ -> | -> ] ] ] ]; simpl; split; fsetdec. }
   assert (Hpf : pf c) by (destruct Hc as [ -> | [ -> | [ -> | [ -> | -> ] ] ] ]; exact I).
   assert (Hps : ps Sg c) by (destruct Hc as [ -> | [ -> | [ -> | [ -> | -> ] ] ] ]; exact I).
-  assert (Hnv : nv c) by (destruct Hc as [ -> | [ -> | [ -> | [ -> | -> ] ] ] ]; exact I).
+  assert (Hnv : nv_no_presence_unifier c) by (destruct Hc as [ -> | [ -> | [ -> | [ -> | -> ] ] ] ]; exact I).
   refine (DoneQ_mk L LR Dd G e D n Sg T1 sid D n Sg c e _ _ NvS_sid Hnv _ _ eq_refl eq_refl).
   - exists 1. intros f Hf. destruct f as [|f]; [ lia | exact (Hi D G n f) ].
   - exact (SemW_id evA evA L LR Dd Sg D n Hd Hrow Hlo Hlro HLv).

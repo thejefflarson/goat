@@ -336,7 +336,7 @@ Proof. apply erase_traps_mut. Qed.
 (* [unroll_eq] is defined in Calculus/Defs.v, where T_Obj states the shared receiver with it. *)
 
 Lemma unroll_refl : forall n T, unroll_eq n T T.
-Proof. intros. apply UE_teq, teq_refl. Qed.
+Proof. intros. apply UE_teq, teq_refl_ott_lemmas. Qed.
 
 Lemma unroll_sym_mut :
   (forall n T T', unroll_eq n T T' -> unroll_eq n T' T) /\
@@ -393,7 +393,7 @@ Example unroll_eq_below_field : forall B l C,
               (typ_Record (row_Ext l (open_typ 0 (typ_Mu B) B) C)).
 Proof.
   intros. apply UE_record. apply UR_ext;
-    [ apply unroll_eq_unfold | apply UR_req, req_refl ].
+    [ apply unroll_eq_unfold | apply UR_req, req_refl_ott_lemmas ].
 Qed.
 
 (* [unroll_ap] (substitution commutes with the relation) is in Calculus/Subst.v. *)

@@ -32,9 +32,9 @@ Require Import Goat.Completeness.Fragment.NoPresenceUnifier.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
-Lemma nv_ps : forall S, (forall T, nv T -> ps S T) /\ (forall R, nvr R -> psr S R).
+Lemma nv_ps : forall S, (forall T, nv_no_presence_unifier T -> ps S T) /\ (forall R, nvr R -> psr S R).
 Proof.
-  intros S. apply typ_row_mutind; cbn [nv nvr ps psr]; try (intros; exact I); try (intros; contradiction).
+  intros S. apply typ_row_mutind; cbn [nv_no_presence_unifier nvr ps psr]; try (intros; exact I); try (intros; contradiction).
   - intros A IHA B IHB [HA HB]. exact (conj (IHA HA) (IHB HB)).
   - intros R IH HR. exact (IH HR).
   - intros w A IH HA. exact (IH HA).

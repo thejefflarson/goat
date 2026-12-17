@@ -607,7 +607,7 @@ Proof.
   - destruct (abs_inv _ _ _ _ Hty) as (L & T1 & T2 & Hbody & Hteq).
     destruct (teqD_Arrow_inv _ _ _ _ Hteq) as (A1 & B1 & Heq & Ha & Hb).
     injection Heq as <- <-.
-    eapply T_Conv; [ | apply teq_arrow; [ exact Hx | apply teq_refl ] ].
+    eapply T_Conv; [ | apply teq_arrow; [ exact Hx | apply teq_refl_ott_lemmas ] ].
     eapply T_ConvD; [ | apply teqD_Arrow; [ exact Ha | apply teqD_refl ] ].
     apply (T_Abs L). intros x Hx0.
     unfold open_exp_wrt_exp. rewrite open_coerce.

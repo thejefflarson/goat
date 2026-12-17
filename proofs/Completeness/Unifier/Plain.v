@@ -26,7 +26,7 @@ Require Import Stdlib.micromega.Lia.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
-Lemma drop_abs_crow : forall b R, crow b R -> drop_abs R = R.
+Lemma drop_abs_crow : forall b R, crow_unify b R -> drop_abs R = R.
 Proof.
   intros b R. induction R; simpl; try tauto. intros [_ HR]. rewrite (IHR HR). reflexivity.
 Qed.
@@ -91,14 +91,14 @@ Qed.
 
 (* A type of the fragment is its own normal form: it has no presence entry to
    drop, whatever the environment. *)
-Ltac nv := intros ? E; discriminate E.
+Ltac nv_plain := intros ? E; discriminate E.
 
 Theorem unify_t_complete_aux : forall b S (D D1 : denv),
   (b = true -> forall c, D c = k_Any) -> kres D D1 (sT S) -> forall m,
   (forall T1 T2 n, cp b T1 -> cp b T2 -> tsz (apT S T1) < m ->
      teq (apT S T1) (apT S T2) ->
      exists s, Res b S s /\ Stable (fun f => unify_t f D T1 T2 n = Some (s, D, n))) /\
-  (forall R1 R2 n, crow b R1 -> crow b R2 -> rsz (apR S R1) < m ->
+  (forall R1 R2 n, crow_unify b R1 -> crow_unify b R2 -> rsz (apR S R1) < m ->
      req (apR S R1) (apR S R2) ->
      exists s, Res b S s /\ Stable (fun f => unify_r f D R1 R2 n = Some (s, D, n))).
 Proof.
@@ -112,12 +112,12 @@ Proof.
     try (exfalso; pose proof (teq_thead _ _ Hteq) as Ht; unfold apT in Ht;
          cbn [ap_typ thead_tag] in Ht; discriminate Ht).
     all: try (apply unify_t_scalar_same; tauto).
-    all: try (apply unify_t_var_nonvar with (D1 := D1); [ exact Hs | exact Hk | exact C2 | nv | exact Hteq ]).
-    all: try (apply unify_t_nonvar_var with (D1 := D1); [ exact Hs | exact Hk | exact C1 | nv | exact Hteq ]).
+    all: try (apply unify_t_var_nonvar with (D1 := D1); [ exact Hs | exact Hk | exact C2 | nv_plain | exact Hteq ]).
+    all: try (apply unify_t_nonvar_var with (D1 := D1); [ exact Hs | exact Hk | exact C1 | nv_plain | exact Hteq ]).
     + (* Arrow, Arrow *)
       destruct C1 as [CA CB], C2 as [CA' CB'].
-      rewrite apT_Arrow in Hlt. simpl in Hlt.
-      rewrite !apT_Arrow in Hteq.
+      rewrite apT_Arrow_unify in Hlt. simpl in Hlt.
+      rewrite !apT_Arrow_unify in Hteq.
       destruct (teq_Arrow_inv _ _ _ Hteq) as (X & Y & EX & H1 & H2).
       injection EX as <- <-.
       destruct (IHt A A' n CA CA' ltac:(lia) H1) as (s1 & Hr1 & E1).
@@ -135,8 +135,8 @@ Proof.
       cbn [unify_t]. rewrite Ha, Hb. reflexivity.
     + (* Record, Record *)
       destruct C1 as [Hb CR], C2 as [_ CR'].
-      rewrite apT_Record in Hlt. simpl in Hlt.
-      rewrite !apT_Record in Hteq.
+      rewrite apT_Record_unify in Hlt. simpl in Hlt.
+      rewrite !apT_Record_unify in Hteq.
       destruct (teq_Record_inv _ _ Hteq) as (X & EX & H1). injection EX as <-.
       destruct (IHr R R' n CR CR' ltac:(lia) H1) as (s & Hr & E).
       exists s. split; [ exact Hr | ].
@@ -160,7 +160,7 @@ Proof.
     + (* Ext, Ext *)
       destruct C1 as [CT CR1], C2 as [CT2 CR2].
       remember (row_Ext l2 T2 R2') as R2 eqn:ER2.
-      assert (CR2f : crow b R2) by (subst R2; simpl; tauto).
+      assert (CR2f : crow_unify b R2) by (subst R2; simpl; tauto).
       assert (Hx2 : cext R2) by exact (crow_cext b R2 CR2f).
       assert (HxY : cext (apR S R2)) by exact (cext_ap S R2 Hx2).
       assert (Hx1 : cext R1') by exact (crow_cext b R1' CR1).
@@ -224,7 +224,7 @@ Qed.
 
 Theorem unify_r_complete : forall b S (D D1 : denv) R1 R2 n,
   (b = true -> forall c, D c = k_Any) -> kres D D1 (sT S) ->
-  crow b R1 -> crow b R2 -> req (apR S R1) (apR S R2) ->
+  crow_unify b R1 -> crow_unify b R2 -> req (apR S R1) (apR S R2) ->
   exists s, Res b S s /\ Stable (fun f => unify_r f D R1 R2 n = Some (s, D, n)).
 Proof.
   intros b S D D1 R1 R2 n Hs Hk C1 C2 Hreq.

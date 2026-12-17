@@ -82,14 +82,14 @@ Qed.
    slots, which no program names.  `load_image = foreign "canvas" "load_image"
    (String) -> image` is a context entry at an arrow into it, and the host's
    answer is that one tag. *)
-Definition image_group : gdecl := ([1; 2; 3], [nil]).
+Definition image_group_host_calls : gdecl := ([1; 2; 3], [nil]).
 
-Definition image_ty : typ := typ_Grp image_group typ_Unit.
+Definition image_ty : typ := typ_Grp image_group_host_calls typ_Unit.
 
 Definition load_ctx (x : atom) : ctx :=
   [(x, sch_mono (typ_Arrow typ_String image_ty))].
 
-Lemma image_is_foreign : foreign_group image_group.
+Lemma image_is_foreign : foreign_group image_group_host_calls.
 Proof. reflexivity. Qed.
 
 Lemma load_host_ctx : forall x, host_ctx (load_ctx x).
@@ -108,7 +108,7 @@ Proof.
 Qed.
 
 Example load_call_runs : forall x q,
-  @hmultistep (load_ctx x) (e_app (e_fvar_f x) (e_str q)) (e_con image_group 0 e_unit).
+  @hmultistep (load_ctx x) (e_app (e_fvar_f x) (e_str q)) (e_con image_group_host_calls 0 e_unit).
 Proof.
   intros x q.
   eapply ms_step.
@@ -126,7 +126,7 @@ Proof. discriminate. Qed.
 (* Two foreign types are two groups, so a handle of one is no handle of the
    other. *)
 Example two_foreign_types_differ :
-  typ_Grp image_group typ_Unit <> typ_Grp ([4; 5], [nil]) typ_Unit.
+  typ_Grp image_group_host_calls typ_Unit <> typ_Grp ([4; 5], [nil]) typ_Unit.
 Proof. intros H. inversion H. Qed.
 
 (* Handles are comparable.  A foreign group's one tag has no slots, so the

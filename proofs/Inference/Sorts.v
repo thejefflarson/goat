@@ -268,18 +268,6 @@ Proof. intros D n K. split; [ lia | intros H; exact (Good_rupd D n K H) ]. Qed.
 (* Extension of the environment on a set of atoms                      *)
 (* ------------------------------------------------------------------ *)
 
-Lemma ext_in : forall D V k a, a `in` V -> ext D V k a = k a.
-Proof.
-  intros D V k a H. unfold ext. simpl. rewrite (proj1 (AtomSetFacts.mem_iff _ _) H). reflexivity.
-Qed.
-
-Lemma ext_out : forall D V k a, a `notin` V -> ext D V k a = D a.
-Proof.
-  intros D V k a H. unfold ext. simpl.
-  destruct (AtomSetImpl.mem a V) eqn:E; [ | reflexivity ].
-  apply AtomSetFacts.mem_iff in E. contradiction.
-Qed.
-
 Lemma sat_ext_out_mut : forall D V k0,
   (forall T, (forall k, sat D k T -> (forall b, b `in` ftv_typ T -> b `notin` V) ->
                 sat (ext D V k0) k T) /\

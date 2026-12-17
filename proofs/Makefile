@@ -7,6 +7,7 @@
 # `make gen-grammar`  regenerate Syntax/Grammar.v from grammar/goat.peg.
 # `make check-grammar` fail if Syntax/Grammar.v is stale against grammar/goat.peg.
 # `make check-assumptions` fail unless every theorem Assumptions.v lists is closed (T1 over text rests on the two Unicode parameters alone).
+# `make check-names` fail when a top-level name is defined in two files (names.allow lists the intentional ones).
 # `make check-axioms` fail on any axiom, parameter or admit outside the lexer's two Unicode parameters.
 # `make differential` extract the proven inference algorithm, the lexer and the parser, and compare them with the Rust checker, lexer and parser.
 # `make check-cache` self-check cache.sh on a two-file project.
@@ -29,7 +30,7 @@ CORPUS    = cargo run -q --manifest-path ../Cargo.toml -p goat_checker --example
 LEXDUMP   = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example lex_dump
 PARSEDUMP = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example parse_dump
 
-.PHONY: all gen coq ci check-cache check-gen check-grammar gen-grammar check-assumptions check-axioms check-admits differential clean
+.PHONY: all gen coq ci check-names check-cache check-gen check-grammar gen-grammar check-assumptions check-axioms check-admits differential clean
 
 # No admits are allowed: every proof in proofs/**/*.v must be closed.
 EXPECTED_ADMITS = 0
@@ -118,6 +119,11 @@ check-admits:
 	fi; \
 	echo "check-admits: $$n 'Admitted.' in proofs/**/*.v (expected $(EXPECTED_ADMITS)) -- ok."
 
+# One top-level name per concept: no name is defined in two files (names.allow
+# lists the exceptions).
+check-names:
+	@python3 -I check-names.py
+
 # The proven algorithm is tied to the Rust checker by running both on the same
 # programs (ADR 0037, decision 6; differential/README.md).
 differential: coq
@@ -166,6 +172,8 @@ ci:
 	@$(MAKE) --no-print-directory check-grammar
 	@$(call phase,check-admits)
 	@$(MAKE) --no-print-directory check-admits
+	@$(call phase,check-names)
+	@$(MAKE) --no-print-directory check-names
 	@$(call phase,check-cache)
 	@$(MAKE) --no-print-directory check-cache
 	@$(call phase,coq)

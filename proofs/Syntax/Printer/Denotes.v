@@ -296,7 +296,7 @@ Definition LateBlk (var_of : string -> termvar) (tbl : list string)
   (G : Grp) (P : nat) (e : exp) : Prop :=
   match e with
   | e_letrec fs _ =>
-      forall ctx fin,
+      forall ctx fin_parses,
         existsb (mentions_any ctx)
           (List.map (inst_rec var_of ((P, flen fs) :: G) 0 (S P)) (fvals fs)) = true ->
         run_linked (List.map var_of (gnames P 0 (flen fs)))
@@ -304,7 +304,7 @@ Definition LateBlk (var_of : string -> termvar) (tbl : list string)
         (flen fs = 1 ->
          existsb (mentions_any (List.map var_of (gnames P 0 (flen fs))))
            (List.map (inst_rec var_of ((P, flen fs) :: G) 0 (S P)) (fvals fs)) = true) ->
-        Den_blk var_of tbl ctx fin (block G P e) [] [] (inst var_of G P e)
+        Den_blk var_of tbl ctx fin_parses (block G P e) [] [] (inst_instantiate var_of G P e)
   | _ => True
   end.
 
@@ -319,7 +319,7 @@ Lemma den_pack_nr : forall var_of tbl G P e x,
 Proof.
   intros var_of tbl G P e x Hnr H.
   assert (Hb : BlkG var_of tbl (block G P e) x)
-    by (intros ctx fin; apply DK_chain; apply DM_chain; exact H).
+    by (intros ctx fin_parses; apply DK_chain; apply DM_chain; exact H).
   refine (conj (D_expr_g _ _ _ _ Hb) (conj (fun _ => Hb)
             (conj (fun _ => ltac:(apply DM_chain; exact H)) (conj (fun _ _ => H) _)))).
   destruct e; first [ exact I | contradiction ].
@@ -459,7 +459,7 @@ Qed.
 
 
 Lemma is_fn_decl_abs : forall x G P v,
-  is_abs v -> is_fn_decl (decl_named x (block G P v)) = true.
+  is_abs_printer v -> is_fn_decl (decl_named x (block G P v)) = true.
 Proof.
   intros x G P v H. destruct v; try contradiction.
   unfold is_fn_decl, decl_named.
@@ -467,7 +467,7 @@ Proof.
     destruct (block_abs_cases G P b) as [(_ & E) | (_ & E)]; rewrite E; reflexivity end.
 Qed.
 
-Lemma is_abs_nonlet : forall v, is_abs v -> NonLet v.
+Lemma is_abs_nonlet : forall v, is_abs_printer v -> NonLet v.
 Proof. intros v H. destruct v; first [ contradiction | exact I ]. Qed.
 
 (* ---- the groups in scope lie below the depth ---- *)
@@ -506,25 +506,25 @@ Qed.
 
 Lemma inst_proj_group : forall var_of G P i l m,
   grp_size G (P - 1 - i) = Some m ->
-  inst var_of G P (e_proj (e_fvar_b i) l) = e_fvar_f (var_of (gm (P - 1 - i) l)).
+  inst_instantiate var_of G P (e_proj (e_fvar_b i) l) = e_fvar_f (var_of (gm (P - 1 - i) l)).
 Proof.
-  intros var_of G P i l m H. unfold inst. cbn [inst_rec]. rewrite Nat.add_0_l, H. reflexivity.
+  intros var_of G P i l m H. unfold inst_instantiate. cbn [inst_rec]. rewrite Nat.add_0_l, H. reflexivity.
 Qed.
 
 Lemma inst_proj_plain : forall var_of G P f l,
   proj_level G P f = None ->
-  inst var_of G P (e_proj f l) = e_proj (inst var_of G P f) l.
+  inst_instantiate var_of G P (e_proj f l) = e_proj (inst_instantiate var_of G P f) l.
 Proof.
   intros var_of G P f l H. destruct (bvar_or_not f) as [[i ->] | Hnb].
   - unfold proj_level in H. destruct (grp_size G (P - 1 - i)) eqn:E; [ discriminate H | ].
-    unfold inst. cbn [inst_rec]. rewrite Nat.add_0_l, E. reflexivity.
-  - unfold inst. exact (inst_proj_other var_of G 0 P f l Hnb).
+    unfold inst_instantiate. cbn [inst_rec]. rewrite Nat.add_0_l, E. reflexivity.
+  - unfold inst_instantiate. exact (inst_proj_other var_of G 0 P f l Hnb).
 Qed.
 
 Lemma curry_one : forall x b, curry [x] b = e_abs (close_exp x b).
 Proof. reflexivity. Qed.
 
-Lemma inst_abs : forall var_of G P b, inst var_of G P (e_abs b) = e_abs (inst_rec var_of G 1 P b).
+Lemma inst_abs : forall var_of G P b, inst_instantiate var_of G P (e_abs b) = e_abs (inst_rec var_of G 1 P b).
 Proof. reflexivity. Qed.
 
 Lemma lbls_proj_plain : forall G P f l,
@@ -569,7 +569,7 @@ Qed.
    slots are read. *)
 Lemma slot_fields_inst : forall var_of G P fs i,
   scoped_slots G P i fs ->
-  slot_fields i (List.map (inst var_of G P) (fvals fs)) = inst_fields var_of G 0 P fs.
+  slot_fields i (List.map (inst_instantiate var_of G P) (fvals fs)) = inst_fields var_of G 0 P fs.
 Proof.
   induction fs as [| l e rest IH | l e rest IH]; intros i Hs; cbn [scoped_slots] in Hs.
   - reflexivity.
@@ -583,18 +583,18 @@ Fixpoint DenSlots (var_of : string -> termvar) (tbl : list string) (G : Grp) (P 
   match fs with
   | fs_nil => True
   | fs_cons _ e rest =>
-      Den var_of tbl (Node R_expr (block G P e)) (inst var_of G P e)
+      Den var_of tbl (Node R_expr (block G P e)) (inst_instantiate var_of G P e)
       /\ DenSlots var_of tbl G P rest
   | fs_meth _ e rest =>
-      Den var_of tbl (Node R_expr (block G P e)) (inst var_of G P e)
+      Den var_of tbl (Node R_expr (block G P e)) (inst_instantiate var_of G P e)
       /\ DenSlots var_of tbl G P rest
   end.
 
 Lemma den_args_slots : forall var_of tbl G P fs x,
-  Den var_of tbl (Node R_expr (block G P x)) (inst var_of G P x) ->
+  Den var_of tbl (Node R_expr (block G P x)) (inst_instantiate var_of G P x) ->
   DenSlots var_of tbl G P fs ->
   Den_args var_of tbl (Node R_expr (block G P x) :: slot_args G P fs)
-    (inst var_of G P x :: List.map (inst var_of G P) (fvals fs)).
+    (inst_instantiate var_of G P x :: List.map (inst_instantiate var_of G P) (fvals fs)).
 Proof.
   induction fs as [| l e rest IH | l e rest IH]; intros x Hx Hs; cbn [DenSlots] in Hs.
   - cbn [slot_args fvals List.map]. apply DA_last. exact Hx.
@@ -626,13 +626,13 @@ Lemma den_arm_print : forall var_of tbl, names_distinct var_of ->
   arm_chain (arm_arity w tg) 0 b -> unused (arm_arity w tg) (arm_inner (arm_arity w tg) b) ->
   tag_lookup tags (cn w tg) = Some (w, tg) ->
   Den var_of tbl (Node R_expr (arm_block G P w tg b))
-      (inst var_of G (S P + arm_arity w tg) (arm_inner (arm_arity w tg) b)) ->
+      (inst_instantiate var_of G (S P + arm_arity w tg) (arm_inner (arm_arity w tg) b)) ->
   Den_arm var_of tbl (arm_node G P w tg b) w tg (inst_rec var_of G 1 P b).
 Proof.
   intros var_of tbl Hdist G P w tg b HG Hs Hch Hun Hlook Hden.
   set (m := arm_arity w tg) in *.
   set (inner := arm_inner m b) in *.
-  set (body := inst var_of G (S P + m) inner) in *.
+  set (body := inst_instantiate var_of G (S P + m) inner) in *.
   destruct (atom_fresh (fv_exp body `union` atoms_of (List.map var_of (arm_vars (S P) m))))
     as [s Hs'].
   assert (Hnot : s `notin` fv_exp body) by fsetdec.
@@ -643,7 +643,7 @@ Proof.
     rewrite <- Heq in Hin. fsetdec. }
   assert (Heq : close_exp s (slot_lets var_of s 0 (arm_vars (S P) m) body)
                 = inst_rec var_of G 1 P b).
-  { unfold body, inst. refine (arm_close var_of Hdist m G P b s _ Hch Hs Hun _ _).
+  { unfold body, inst_instantiate. refine (arm_close var_of Hdist m G P b s _ Hch Hs Hun _ _).
     - intros D HD. exact (gok_ge_none G P D HG HD).
     - exact Hnot.
     - intros t Ht. apply Hdis. apply in_arm_vars. exact Ht. }
@@ -656,11 +656,11 @@ Proof. intros b H. destruct b; try contradiction. eexists _, _. reflexivity. Qed
 
 Definition PD (var_of : string -> termvar) (tbl : list string) (D : list gdecl) (e : exp) : Prop :=
   forall G P, GOK G P -> scoped G P e -> tags_in D e -> LabelsOK tbl (lbls G P e) ->
-     Den var_of tbl (Node R_expr (block G P e)) (inst var_of G P e) /\
-     (NonRec e -> BlkG var_of tbl (block G P e) (inst var_of G P e)) /\
-     (NonLet e -> Den_math var_of tbl (block G P e) (inst var_of G P e)) /\
+     Den var_of tbl (Node R_expr (block G P e)) (inst_instantiate var_of G P e) /\
+     (NonRec e -> BlkG var_of tbl (block G P e) (inst_instantiate var_of G P e)) /\
+     (NonLet e -> Den_math var_of tbl (block G P e) (inst_instantiate var_of G P e)) /\
      (NonLet e -> bin_end e = false ->
-        Den_chain var_of tbl (block G P e) (inst var_of G P e)) /\
+        Den_chain var_of tbl (block G P e) (inst_instantiate var_of G P e)) /\
      LateBlk var_of tbl G P e.
 
 Lemma denslots_of_all : forall var_of tbl D fs G P i,
@@ -691,7 +691,7 @@ Lemma print_den : forall var_of tbl, names_distinct var_of -> FtsOk host_ft ->
      (forall G P i, GOK G (S P) -> scoped_group G (S P) i fs -> tags_in_fields D fs ->
         LabelsOK tbl (lbls_members G P fs) ->
         Den_fdecls var_of tbl (member_trees G P i fs)
-          (gnames P i (flen fs)) (List.map (inst var_of G (S P)) (fvals fs)))) /\
+          (gnames P i (flen fs)) (List.map (inst_instantiate var_of G (S P)) (fvals fs)))) /\
   (forall ars, forall w G P, List.In w D -> GOK G P -> scoped_arms G P w ars ->
      tags_in_arms D ars -> LabelsOK tbl (lbls_arms G P w ars) ->
      Den_arms var_of tbl (arm_trees G P w ars) (inst_arms var_of G 0 P ars) /\
@@ -702,7 +702,7 @@ Proof.
   apply exp_fields_mutind_chain; unfold PD.
   - (* bound index *)
     intros i G P HG Hs Ht Hl.
-    assert (Hchain : Den_chain var_of tbl (block G P (e_fvar_b i)) (inst var_of G P (e_fvar_b i))).
+    assert (Hchain : Den_chain var_of tbl (block G P (e_fvar_b i)) (inst_instantiate var_of G P (e_fvar_b i))).
     { rewrite inst_bvar. apply den_chain_single. apply D_name. apply clean_nm. }
     apply den_pack_nr; [ exact I | exact Hchain ].
   - intros y G P HG Hs. destruct Hs.
@@ -731,33 +731,33 @@ Proof.
                        (curry [var_of (nm P)] e_unit)).
       { unfold function_empty_tree. eapply D_function_empty with (xs := [nm P]).
         apply DPa_one. }
-      assert (Hcurry : curry [var_of (nm P)] e_unit = inst var_of G P (e_abs e_unit))
+      assert (Hcurry : curry [var_of (nm P)] e_unit = inst_instantiate var_of G P (e_abs e_unit))
         by reflexivity.
       rewrite Hcurry in Hfun.
       assert (Hchain : Den_chain var_of tbl [function_empty_tree P]
-                         (inst var_of G P (e_abs e_unit)))
+                         (inst_instantiate var_of G P (e_abs e_unit)))
         by (apply den_chain_single; exact Hfun).
       rewrite <- E. apply den_pack_nr; [ exact I | ]. rewrite E. exact Hchain. }
     destruct Hs as [Hs | Hs]; [ exfalso; exact (Hne Hs) | ].
     destruct (IH G (S P) (gok_S G P HG) Hs Ht Hl) as [Hef _].
     assert (Hfun : Den var_of tbl (function_tree P (block G (S P) b))
-                     (curry [var_of (nm P)] (inst var_of G (S P) b))).
+                     (curry [var_of (nm P)] (inst_instantiate var_of G (S P) b))).
     { unfold function_tree. eapply D_function with (xs := [nm P]).
       - apply DPa_one.
       - exact Hef. }
-    assert (Hcurry : curry [var_of (nm P)] (inst var_of G (S P) b)
-                     = inst var_of G P (e_abs b)).
-    { rewrite curry_one, inst_abs. unfold inst.
+    assert (Hcurry : curry [var_of (nm P)] (inst_instantiate var_of G (S P) b)
+                     = inst_instantiate var_of G P (e_abs b)).
+    { rewrite curry_one, inst_abs. unfold inst_instantiate.
       rewrite (close_inst_exp var_of G P b Hdist (gok_none G P HG) Hs). reflexivity. }
     rewrite Hcurry in Hfun.
     assert (Hchain : Den_chain var_of tbl [function_tree P (block G (S P) b)]
-                       (inst var_of G P (e_abs b)))
+                       (inst_instantiate var_of G P (e_abs b)))
       by (apply den_chain_single; exact Hfun).
     rewrite <- E. apply den_pack_nr; [ exact I | ]. rewrite E. exact Hchain.
   - (* call *)
     intros f IHf a IHa G P HG [Hf Ha] [Htf Hta] Hl.
     destruct (IHf G P HG Hf Htf (labelsok_app_l _ _ _ Hl)) as [Hef [_ [_ [Hcf _]]]].
-    assert (Hop : Den_chain var_of tbl (callee_of G P f (block G P f)) (inst var_of G P f)).
+    assert (Hop : Den_chain var_of tbl (callee_of G P f (block G P f)) (inst_instantiate var_of G P f)).
     { unfold callee_of. destruct (is_group_proj G P f) eqn:EG.
       - destruct (is_group_proj_true G P f EG) as (g & l & L & -> & EL).
         exact (Hcf I eq_refl).
@@ -765,14 +765,14 @@ Proof.
           first [ apply den_chain_paren; exact Hef | exact (Hcf I eq_refl) ]. }
     destruct (block_app_cases G P f a) as [(-> & E) | (Hne & E)]; rewrite E.
     { assert (Hchain : Den_chain var_of tbl (callee_of G P f (block G P f) ++ [call_unit_tree])
-                         (inst var_of G P (e_app f e_unit)))
+                         (inst_instantiate var_of G P (e_app f e_unit)))
         by exact (den_chain_call_unit var_of tbl _ _ Hop (callee_not_access G P f)
                     (callee_bare G P f)).
       rewrite <- E. apply den_pack_nr; [ exact I | ]. rewrite E. exact Hchain. }
     destruct Ha as [Ha | Ha]; [ exfalso; exact (Hne Ha) | ].
     destruct (IHa G P HG Ha Hta (labelsok_app_r _ _ _ Hl)) as [Hea _].
     assert (Hchain : Den_chain var_of tbl (callee_of G P f (block G P f) ++ [call_tree (block G P a)])
-                       (inst var_of G P (e_app f a))).
+                       (inst_instantiate var_of G P (e_app f a))).
     { exact (den_chain_call var_of tbl _ _ _ _ Hop Hea (callee_not_access G P f)
                (callee_bare G P f)). }
     rewrite <- E. apply den_pack_nr; [ exact I | ]. rewrite E. exact Hchain.
@@ -780,32 +780,32 @@ Proof.
     intros v IHv b IHb G P HG (Hv & Hb & Hnr) [Htv Htb] Hl.
     destruct (IHb G (S P) (gok_S G P HG) Hb Htb (labelsok_app_r _ _ _ Hl))
       as [_ [Hbb [_ [_ Hlb]]]].
-    assert (Hdecl : Den_decl var_of tbl (let_tree P v (block G P v)) (nm P) (inst var_of G P v)).
+    assert (Hdecl : Den_decl var_of tbl (let_tree P v (block G P v)) (nm P) (inst_instantiate var_of G P v)).
     { destruct (let_kind P v) as [y -> | -> Hty | Hnf Hu].
       - destruct (let_val_host G P y Hv) as (T & Hh).
         rewrite (let_tree_host P y T _ Hh).
         destruct (foreign_den tbl host_ft T Hft (host_at_ty _ _ _ Hh)) as (fc & Hf & Hfc).
         destruct Hdist as (_ & _ & _ & Hhost).
         destruct (Hhost P y T Hh) as (Hy & _).
-        unfold host_decl_semi. rewrite Hf. cbn [inst inst_rec]. rewrite Hy.
+        unfold host_decl_semi. rewrite Hf. cbn [inst_instantiate inst_rec]. rewrite Hy.
         exact (DD_foreign_semi var_of tbl (nm P) fc T Hfc).
-      - rewrite (let_tree_type P _ Hty). cbn [inst inst_rec].
+      - rewrite (let_tree_type P _ Hty). cbn [inst_instantiate inst_rec].
         unfold host_type_decl_semi, foreign_type_tree.
         apply DD_foreign_type_semi; [ apply nm_not_boundary | exact (proj1 Hft _ (host_types_ft P Hty)) | apply DFy ].
       - rewrite (let_tree_plain P v _ Hnf Hu).
         destruct (IHv G P HG (let_val_plain G P v Hnf Hu Hv) Htv (labelsok_app_l _ _ _ Hl))
           as [Hev [_ [Hmv _]]].
-        assert (Hval : Den_math var_of tbl (as_value v (block G P v)) (inst var_of G P v)).
+        assert (Hval : Den_math var_of tbl (as_value v (block G P v)) (inst_instantiate var_of G P v)).
         { destruct v; cbn [as_value];
             first [ (apply DM_chain; apply den_chain_paren; exact Hev) | exact (Hmv I) ]. }
         apply DD_semi. apply D_value. exact Hval. }
-    assert (Hlet : inst var_of G P (e_let v b)
-                   = e_let (inst var_of G P v)
-                           (close_exp (var_of (nm P)) (inst var_of G (S P) b))).
-    { unfold inst. cbn [inst_rec].
+    assert (Hlet : inst_instantiate var_of G P (e_let v b)
+                   = e_let (inst_instantiate var_of G P v)
+                           (close_exp (var_of (nm P)) (inst_instantiate var_of G (S P) b))).
+    { unfold inst_instantiate. cbn [inst_rec].
       rewrite (close_inst_exp var_of G P b Hdist (gok_none G P HG) Hb). reflexivity. }
-    assert (Hblk : BlkG var_of tbl (block G P (e_let v b)) (inst var_of G P (e_let v b))).
-    { rewrite Hlet. cbn [block]. intros ctx fin.
+    assert (Hblk : BlkG var_of tbl (block G P (e_let v b)) (inst_instantiate var_of G P (e_let v b))).
+    { rewrite Hlet. cbn [block]. intros ctx fin_parses.
       eapply DK_value; [ exact Hdecl | apply let_not_fn | ].
       destruct Hnr as [Hnr | Hlg].
       - exact (Hbb Hnr _ _).
@@ -827,26 +827,26 @@ Proof.
                   (mentions_none _)
                   (block ((P, flen fs) :: G) (S P) b)
                   (block_run_nonrec var_of b ((P, flen fs) :: G) (S P) Hnr)
-                  [] [] (inst var_of ((P, flen fs) :: G) (S P) b)
-                  (fun fin => Hbb Hnr [] fin) e_unit) as Hmem.
+                  [] [] (inst_instantiate var_of ((P, flen fs) :: G) (S P) b)
+                  (fun fin_parses => Hbb Hnr [] fin_parses) e_unit) as Hmem.
     rewrite !app_nil_r in Hmem.
-    assert (Hw : inst var_of G P (e_letrec fs b)
+    assert (Hw : inst_instantiate var_of G P (e_letrec fs b)
                  = wrap_group (List.map var_of (gnames P 0 (flen fs)))
                               (List.map (inst_rec var_of ((P, flen fs) :: G) 0 (S P)) (fvals fs))
                               (inst_rec var_of ((P, flen fs) :: G) 0 (S P) b)).
     { symmetry. exact (den_wrap var_of Hdist P (flen fs) ((P, flen fs) :: G) fs b
                          Hlen (grp_size_here P _ G) Hgrp Hb). }
     assert (Hlate : LateBlk var_of tbl G P (e_letrec fs b)).
-    { unfold LateBlk. intros ctx fin H1 H2 H3. rewrite Hw. cbn [block].
+    { unfold LateBlk. intros ctx fin_parses H1 H2 H3. rewrite Hw. cbn [block].
       assert (Hne : member_trees ((P, flen fs) :: G) P 0 fs <> []).
       { intros Hnil. destruct (fdecls_len var_of tbl _ _ _ Hfd) as [Hx _].
         rewrite Hnil, gnames_length in Hx. cbn [length] in Hx. lia. }
       exact (late_group var_of tbl _ _ _ Hfd Hne H2
                (fun Hone => H3 ltac:(rewrite gnames_length in Hone; exact Hone))
                ctx H1 _ (block_run_nonrec var_of b ((P, flen fs) :: G) (S P) Hnr)
-               _ (fun fin' => Hbb Hnr _ fin') fin). }
+               _ (fun fin' => Hbb Hnr _ fin') fin_parses). }
     assert (Hden : Den var_of tbl (Node R_expr (block G P (e_letrec fs b)))
-                     (inst var_of G P (e_letrec fs b))).
+                     (inst_instantiate var_of G P (e_letrec fs b))).
     { rewrite Hw.
       exact (D_expr var_of tbl _ _ (DB_top var_of tbl _ _ _ _ Hmem)). }
     refine (conj Hden (conj _ (conj _ (conj _ Hlate)))); intros Hn; destruct Hn.
@@ -857,7 +857,7 @@ Proof.
                      (Node R_record ((sym "{" :: field_trees G P fs) ++ [sym "}"]))
                      (e_rec (inst_fields var_of G 0 P fs))).
     { apply D_record. exact Hitems. }
-    assert (Hchain : Den_chain var_of tbl (block G P (e_rec fs)) (inst var_of G P (e_rec fs)))
+    assert (Hchain : Den_chain var_of tbl (block G P (e_rec fs)) (inst_instantiate var_of G P (e_rec fs)))
       by (apply den_chain_single; exact Hrec).
     apply den_pack_nr; [ exact I | exact Hchain ].
   - (* projection *)
@@ -866,18 +866,18 @@ Proof.
     + destruct (proj_level_some G P f n EL) as (i & m & -> & HL & Hm).
       rewrite HL in Hm.
       assert (Hchain : Den_chain var_of tbl (block G P (e_proj (e_fvar_b i) l))
-                         (inst var_of G P (e_proj (e_fvar_b i) l))).
+                         (inst_instantiate var_of G P (e_proj (e_fvar_b i) l))).
       { rewrite (block_proj_group G P _ l n EL), (inst_proj_group var_of G P i l m Hm).
         rewrite HL. apply den_chain_single. apply D_name. apply clean_gm. }
       apply den_pack_nr; [ exact I | exact Hchain ].
     + assert (Hf : scoped G P f) by exact (proj_plain G P f l Hs EL).
       rewrite (lbls_proj_plain G P f l EL) in Hl.
       destruct (IHf G P HG Hf Ht (labelsok_app_l _ _ _ Hl)) as [Hef [_ [_ [Hcf _]]]].
-      assert (Hop : Den_chain var_of tbl (as_operand f (block G P f)) (inst var_of G P f)).
+      assert (Hop : Den_chain var_of tbl (as_operand f (block G P f)) (inst_instantiate var_of G P f)).
       { destruct f; cbn [as_operand];
           first [ apply den_chain_paren; exact Hef | exact (Hcf I eq_refl) ]. }
       assert (Hchain : Den_chain var_of tbl (block G P (e_proj f l))
-                         (inst var_of G P (e_proj f l))).
+                         (inst_instantiate var_of G P (e_proj f l))).
       { rewrite (block_proj_plain G P f l EL), (inst_proj_plain var_of G P f l EL).
         exact (den_chain_access var_of tbl _ _ _ Hop (labelsok_app_r _ _ _ Hl)). }
       apply den_pack_nr; [ exact I | exact Hchain ].
@@ -894,20 +894,20 @@ Proof.
     destruct (IHa G P HG Ha Hta (labelsok_app_l _ _ _ (labelsok_app_r _ _ _ Hl))) as [Hea _].
     destruct (block_ite_cases G P c a b) as [(-> & E) | (Hne & E)]; rewrite E.
     + assert (Hcond : Den var_of tbl (cond_tree_noelse (block G P c) (block G P a))
-                        (e_ite (inst var_of G P c) (inst var_of G P a) e_unit)).
+                        (e_ite (inst_instantiate var_of G P c) (inst_instantiate var_of G P a) e_unit)).
       { unfold cond_tree_noelse. apply D_cond_noelse; assumption. }
       assert (Hchain : Den_chain var_of tbl [cond_tree_noelse (block G P c) (block G P a)]
-                         (e_ite (inst var_of G P c) (inst var_of G P a) e_unit))
+                         (e_ite (inst_instantiate var_of G P c) (inst_instantiate var_of G P a) e_unit))
         by (apply den_chain_single; exact Hcond).
       rewrite <- E.
       apply den_pack_nr; [ exact I | ]. rewrite E. exact Hchain.
     + destruct Hb as [Hb | Hb]; [ exfalso; exact (Hne Hb) | ].
       destruct (IHb G P HG Hb Htb (labelsok_app_r _ _ _ (labelsok_app_r _ _ _ Hl))) as [Heb _].
       assert (Hcond : Den var_of tbl (cond_tree (block G P c) (block G P a) (block G P b))
-                        (e_ite (inst var_of G P c) (inst var_of G P a) (inst var_of G P b))).
+                        (e_ite (inst_instantiate var_of G P c) (inst_instantiate var_of G P a) (inst_instantiate var_of G P b))).
       { unfold cond_tree. apply D_cond; assumption. }
       assert (Hchain : Den_chain var_of tbl [cond_tree (block G P c) (block G P a) (block G P b)]
-                         (e_ite (inst var_of G P c) (inst var_of G P a) (inst var_of G P b)))
+                         (e_ite (inst_instantiate var_of G P c) (inst_instantiate var_of G P a) (inst_instantiate var_of G P b)))
         by (apply den_chain_single; exact Hcond).
       rewrite <- E.
       apply den_pack_nr; [ exact I | ]. rewrite E. exact Hchain.
@@ -915,17 +915,17 @@ Proof.
     intros a IHa o b IHb G P HG [Ha Hb] [Hta Htb] Hl.
     destruct (IHa G P HG Ha Hta (labelsok_app_l _ _ _ Hl)) as [Hea [_ [_ [Hca _]]]].
     destruct (IHb G P HG Hb Htb (labelsok_app_r _ _ _ Hl)) as [Heb [_ [_ [Hcb _]]]].
-    assert (H1 : Den_chain var_of tbl (as_binop a (block G P a)) (inst var_of G P a)).
+    assert (H1 : Den_chain var_of tbl (as_binop a (block G P a)) (inst_instantiate var_of G P a)).
     { destruct a; cbn [as_binop];
         first [ apply den_chain_paren; exact Hea | exact (Hca I eq_refl) ]. }
-    assert (H2 : Den_chain var_of tbl (as_binop b (block G P b)) (inst var_of G P b)).
+    assert (H2 : Den_chain var_of tbl (as_binop b (block G P b)) (inst_instantiate var_of G P b)).
     { destruct b; cbn [as_binop];
         first [ apply den_chain_paren; exact Heb | exact (Hcb I eq_refl) ]. }
     assert (Hmath : Den_math var_of tbl (block G P (e_bin a o b))
-                      (inst var_of G P (e_bin a o b))).
+                      (inst_instantiate var_of G P (e_bin a o b))).
     { cbn [block]. exact (DM_bin var_of tbl _ _ o _ _ H1 H2). }
-    assert (Hblk : BlkG var_of tbl (block G P (e_bin a o b)) (inst var_of G P (e_bin a o b)))
-      by (intros ctx fin; apply DK_chain; exact Hmath).
+    assert (Hblk : BlkG var_of tbl (block G P (e_bin a o b)) (inst_instantiate var_of G P (e_bin a o b)))
+      by (intros ctx fin_parses; apply DK_chain; exact Hmath).
     refine (conj (D_expr_g _ _ _ _ Hblk) (conj (fun _ => Hblk) (conj (fun _ => Hmath) (conj _ I)))).
     intros _ Hx. discriminate Hx.
   - (* coercion: not a term of the printed fragment *)
@@ -939,24 +939,24 @@ Proof.
       destruct (Hall _ eq_refl) as [Hxall Hrall].
       cbn [tags_in tags_in_fields] in Hta. destruct Hta as [Htx Htrest].
       cbn [lbls] in Hl.
-      assert (Hdx : Den var_of tbl (Node R_expr (block G P x)) (inst var_of G P x))
+      assert (Hdx : Den var_of tbl (Node R_expr (block G P x)) (inst_instantiate var_of G P x))
         by exact (proj1 (Hxall G P HG Hx Htx (labelsok_app_l _ _ _ Hl))).
       assert (Hds : DenSlots var_of tbl G P rest)
         by exact (denslots_of_all var_of tbl D rest G P 1 Hrall HG Hrest Htrest
                     (labelsok_app_r _ _ _ Hl)).
       assert (Hargs := den_args_slots var_of tbl G P rest x Hdx Hds).
-      assert (Hpay : e_con w tg (payload (inst var_of G P x :: List.map (inst var_of G P) (fvals rest)))
-                     = inst var_of G P (e_con w tg (e_rec (fs_cons 0 x rest)))).
-      { unfold inst. cbn [inst_rec inst_fields payload slot_fields].
+      assert (Hpay : e_con w tg (payload (inst_instantiate var_of G P x :: List.map (inst_instantiate var_of G P) (fvals rest)))
+                     = inst_instantiate var_of G P (e_con w tg (e_rec (fs_cons 0 x rest)))).
+      { unfold inst_instantiate. cbn [inst_rec inst_fields payload slot_fields].
         rewrite <- (slot_fields_inst var_of G P rest 1 Hrest). reflexivity. }
       assert (Hchain : Den_chain var_of tbl (block G P (e_con w tg (e_rec (fs_cons 0 x rest))))
-                         (inst var_of G P (e_con w tg (e_rec (fs_cons 0 x rest))))).
+                         (inst_instantiate var_of G P (e_con w tg (e_rec (fs_cons 0 x rest))))).
       { rewrite <- Hpay. cbn [block].
         eapply DC_tag_call; [ exact Hlook | exact Hargs | apply DP_nil ]. }
       apply den_pack_nr; [ exact I | exact Hchain ].
     + assert (Hchain : Den_chain var_of tbl (block G P (e_con w tg e_unit))
-                         (inst var_of G P (e_con w tg e_unit))).
-      { cbn [block]. unfold inst. cbn [inst_rec].
+                         (inst_instantiate var_of G P (e_con w tg e_unit))).
+      { cbn [block]. unfold inst_instantiate. cbn [inst_rec].
         eapply DC_tag_unit; [ exact Hlook | apply DP_nil ]. }
       apply den_pack_nr; [ exact I | exact Hchain ].
   - (* match *)
@@ -970,11 +970,11 @@ Proof.
     assert (Hmatch : Den var_of tbl
               (Node R_match_expr ([sym "match"; Node R_expr (block G P a); sym "do"]
                                   ++ arm_trees G P w (arms_cons tg b rest) ++ [sym "done"]))
-              (inst var_of G P (e_match w a (arms_cons tg b rest)))).
-    { cbn [arm_trees]. unfold inst. cbn [inst_rec inst_arms].
+              (inst_instantiate var_of G P (e_match w a (arms_cons tg b rest)))).
+    { cbn [arm_trees]. unfold inst_instantiate. cbn [inst_rec inst_arms].
       eapply D_match_tags; [ exact Hea | exact Harm | exact Hrest0 ]. }
     assert (Hchain : Den_chain var_of tbl (block G P (e_match w a (arms_cons tg b rest)))
-                       (inst var_of G P (e_match w a (arms_cons tg b rest))))
+                       (inst_instantiate var_of G P (e_match w a (arms_cons tg b rest))))
       by (cbn [block]; apply den_chain_single; exact Hmatch).
     apply den_pack_nr; [ exact I | exact Hchain ].
   - (* spread *)
@@ -988,22 +988,22 @@ Proof.
     { intros n Hn. apply Hlrest. right. exact Hn. }
     destruct (IHa G P HG Ha Hta Hla) as [Hea _].
     destruct (IHb G P HG Hb Htb Hlb) as [Heb _].
-    assert (Hbasep : Den var_of tbl (Node R_expr (paren_kids (block G P a))) (inst var_of G P a)).
-    { apply D_expr_g. intros ctx fin. apply DK_chain. apply DM_chain.
+    assert (Hbasep : Den var_of tbl (Node R_expr (paren_kids (block G P a))) (inst_instantiate var_of G P a)).
+    { apply D_expr_g. intros ctx fin_parses. apply DK_chain. apply DM_chain.
       apply den_chain_paren. exact Hea. }
     assert (Hfield : Den_field var_of tbl (field_tree l (block G P b)) (lname l)
-                       (inst var_of G P b)).
+                       (inst_instantiate var_of G P b)).
     { unfold field_tree. apply DF. exact Heb. }
     assert (Hsep : Den_sep var_of tbl [sym ","; field_tree l (block G P b); sym "}"]
-                     (fs_cons (lab tbl (lname l)) (inst var_of G P b) fs_nil)).
+                     (fs_cons (lab tbl (lname l)) (inst_instantiate var_of G P b) fs_nil)).
     { apply DS_more. exact (DI_field var_of tbl _ _ _ _ _ Hfield (DS_end var_of tbl)). }
     assert (Hrec : Den var_of tbl (Node R_record [sym "{"; spread_tree (block G P a); sym ",";
                                                   field_tree l (block G P b); sym "}"])
-                     (e_spread (inst var_of G P a) l (inst var_of G P b))).
+                     (e_spread (inst_instantiate var_of G P a) l (inst_instantiate var_of G P b))).
     { rewrite <- (lab_lname tbl l Hll) at 2.
       exact (D_spread_record var_of tbl _ _ _ _ Hbasep Hsep). }
     assert (Hchain : Den_chain var_of tbl (block G P (e_spread a l b))
-                       (inst var_of G P (e_spread a l b)))
+                       (inst_instantiate var_of G P (e_spread a l b)))
       by (apply den_chain_single; exact Hrec).
     apply den_pack_nr; [ exact I | exact Hchain ].
   - intros a IH l G P HG Hs. destruct Hs.
@@ -1028,7 +1028,7 @@ Proof.
       destruct (IHe G P HG He Hte Hle) as [Hee _].
       destruct (IHrest G P HG Hrest Htrest Hlrest) as [Hitems Hsep].
       assert (Hfield : Den_field var_of tbl (field_tree l (block G P e)) (lname l)
-                         (inst var_of G P e)).
+                         (inst_instantiate var_of G P e)).
       { unfold field_tree. apply DF. exact Hee. }
       assert (Hitems' : Den_items var_of tbl
                           (field_trees G P (fs_cons l e rest) ++ [sym "}"])
@@ -1042,10 +1042,10 @@ Proof.
     + intros G P i HG (Hli & Hab & Hv & Hrest) [Hte Htrest] Hl.
       assert (Hl' : LabelsOK tbl (lbls G (S P) e ++ lbls_members G P rest)) by exact Hl.
       destruct (IHe G (S P) HG Hv Hte (labelsok_app_l _ _ _ Hl')) as [_ [_ [Hmv _]]].
-      assert (Hm : Den_math var_of tbl (block G (S P) e) (inst var_of G (S P) e))
+      assert (Hm : Den_math var_of tbl (block G (S P) e) (inst_instantiate var_of G (S P) e))
         by exact (Hmv (is_abs_nonlet e Hab)).
       assert (Hdecl : Den_decl var_of tbl (decl_named (gm P i) (block G (S P) e)) (gm P i)
-                        (inst var_of G (S P) e)).
+                        (inst_instantiate var_of G (S P) e)).
       { apply DD_semi. apply D_value. exact Hm. }
       cbn [member_trees flen gnames fvals List.map app].
       apply DF_cons;
@@ -1069,7 +1069,7 @@ Proof.
                                 ++ lbls_arms G P w rest)) by exact Hl.
     rewrite (lbls_arm_eq G P w tg b Hch') in Hl'.
     assert (Hden : Den var_of tbl (Node R_expr (arm_block G P w tg b))
-                     (inst var_of G (S P + arm_arity w tg) (arm_inner (arm_arity w tg) b))).
+                     (inst_instantiate var_of G (S P + arm_arity w tg) (arm_inner (arm_arity w tg) b))).
     { rewrite (arm_block_eq G P w tg b Hch').
       exact (proj1 (IHc (arm_arity w tg) G (S P + arm_arity w tg)
                        (gok_add G (S P) _ (gok_S G P HG))

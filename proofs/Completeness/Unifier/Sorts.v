@@ -29,7 +29,7 @@ Require Import Stdlib.Lists.List.
 Import ListNotations.
 From Stdlib Require Import Lia.
 
-Definition supd (Sg : sub) (a : atom) (T : typ) : sub :=
+Definition supd_sorts (Sg : sub) (a : atom) (T : typ) : sub :=
   Sub (fun x => if Atom.eq_dec x a then T else sT Sg x) (sR Sg).
 
 Definition srupd (Sg : sub) (r : atom) (R : row) : sub :=
@@ -55,9 +55,9 @@ Proof.
   exists w. rewrite Hz. exact Hw.
 Qed.
 
-Lemma Img_supd : forall Sg a b, Img Sg (supd Sg a (sT Sg b)).
+Lemma Img_supd : forall Sg a b, Img Sg (supd_sorts Sg a (sT Sg b)).
 Proof.
-  intros Sg a b y. cbn [supd sT]. destruct (Atom.eq_dec y a) as [_|_]; [ exists b | exists y ]; reflexivity.
+  intros Sg a b y. cbn [supd_sorts sT]. destruct (Atom.eq_dec y a) as [_|_]; [ exists b | exists y ]; reflexivity.
 Qed.
 
 Lemma Img_bound : forall (P : typ -> Prop) Sg S2,
@@ -111,11 +111,11 @@ Proof.
 Qed.
 
 Lemma Bnd_supd : forall E F S a U, Bnd E F S ->
-  (forall x, x `in` ftv_typ U -> E x) -> (forall q, q `in` frv_typ U -> F q) -> Bnd E F (supd S a U).
+  (forall x, x `in` ftv_typ U -> E x) -> (forall q, q `in` frv_typ U -> F q) -> Bnd E F (supd_sorts S a U).
 Proof.
   intros E F S a U (B1 & B2 & B3 & B4) HE HF. refine (conj _ (conj _ (conj _ _))).
-  - intros z x Hx. cbn [supd sT] in Hx. destruct (Atom.eq_dec z a) as [_|_]; [ exact (HE x Hx) | exact (B1 z x Hx) ].
-  - intros z q Hq. cbn [supd sT] in Hq. destruct (Atom.eq_dec z a) as [_|_]; [ exact (HF q Hq) | exact (B2 z q Hq) ].
+  - intros z x Hx. cbn [supd_sorts sT] in Hx. destruct (Atom.eq_dec z a) as [_|_]; [ exact (HE x Hx) | exact (B1 z x Hx) ].
+  - intros z q Hq. cbn [supd_sorts sT] in Hq. destruct (Atom.eq_dec z a) as [_|_]; [ exact (HF q Hq) | exact (B2 z q Hq) ].
   - exact B3.
   - exact B4.
 Qed.
@@ -166,15 +166,15 @@ Proof.
             | exact (H3 x Hx) ] ].
       destruct (push_sort (upd D (ea n) k) k l (Datatypes.S n)) as [[s D''] n''] eqn:E1.
       inversion E; subst sp D' n'.
-      set (S' := supd Sg (ea n) (sT Sg b)).
+      set (S' := supd_sorts Sg (ea n) (sT Sg b)).
       assert (HK' : KR (upd D (ea n) k) D1 S').
       { split.
-        - intros a. cbn [sT S' supd]. destruct (Atom.eq_dec a (ea n)) as [->|Hne].
+        - intros a. cbn [sT S' supd_sorts]. destruct (Atom.eq_dec a (ea n)) as [->|Hne].
           + rewrite upd_same. exact (Hs b (or_introl eq_refl)).
           + rewrite upd_other by exact Hne. exact (proj1 HK a).
-        - intros r. cbn [sR S' supd drk upd]. exact (proj2 HK r). }
+        - intros r. cbn [sR S' supd_sorts drk upd]. exact (proj2 HK r). }
       assert (Hs' : forall b', In b' l -> sat D1 k (sT S' b')).
-      { intros b' H. cbn [sT S' supd]. destruct (Atom.eq_dec b' (ea n)) as [E2|Hne].
+      { intros b' H. cbn [sT S' supd_sorts]. destruct (Atom.eq_dec b' (ea n)) as [E2|Hne].
         - exfalso. exact (Hnew b' (or_intror H) n (le_n n) E2).
         - exact (Hs b' (or_intror H)). }
       assert (Hnew' : forall b', In b' l -> forall m, Datatypes.S n <= m -> b' <> ea m).
@@ -188,10 +188,10 @@ Proof.
       change (sT (scomp s (sbT b (typ_Var (ea n)))) x)
         with (apT s (sT (sbT b (typ_Var (ea n))) x)).
       cbn [sT sbT]. destruct (Atom.eq_dec x b) as [->|Hne]; cbn iota.
-      * pose proof (H3 (ea n) Hn) as H4. cbn [sT S' supd] in H4.
+      * pose proof (H3 (ea n) Hn) as H4. cbn [sT S' supd_sorts] in H4.
         rewrite dec_same in H4. exact H4.
       * assert (Hxn : x <> ea n) by (intros Heq; exact (Hx n (le_n n) Heq)).
-        pose proof (H3 x (fun m Hm => Hx m ltac:(lia))) as H4. cbn [sT S' supd] in H4.
+        pose proof (H3 x (fun m Hm => Hx m ltac:(lia))) as H4. cbn [sT S' supd_sorts] in H4.
         rewrite (dec_diff _ _ _ _ _ Hxn) in H4. exact H4.
 Qed.
 
@@ -308,31 +308,31 @@ Proof.
   cbn [rewrite_row]. rewrite Hav. cbn zeta.
   destruct (rk_lacks (drk D r) l) eqn:Hl.
   - pose proof (rkok_maybe_abs _ _ _ _ _ _ Hrk Hl) as HP0. subst P0.
-    set (S2 := srupd (supd Sg (ea n) T0) (ea (Datatypes.S n)) R0).
+    set (S2 := srupd (supd_sorts Sg (ea n) T0) (ea (Datatypes.S n)) R0).
     exists typ_Bool, (typ_Var (ea n)), (row_Var (ea (Datatypes.S n))),
       (sbR r (row_Maybe l typ_Bool (typ_Var (ea n)) (row_Var (ea (Datatypes.S n))))),
       (rupd D (ea (Datatypes.S n)) (drk D r)), (n + 2), S2.
     refine (conj eq_refl (conj _ (conj _ (conj eq_refl (conj _ (conj _ (conj _ (conj _ _)))))))).
     + split.
-      * intros a. cbn [sT S2 srupd supd dsort rupd]. destruct (Atom.eq_dec a (ea n)) as [->|Hne].
+      * intros a. cbn [sT S2 srupd supd_sorts dsort rupd]. destruct (Atom.eq_dec a (ea n)) as [->|Hne].
         -- rewrite (DOk_ea D n n Hd (le_n n)). apply sat_any.
         -- exact (proj1 HK a).
-      * intros q. cbn [sR S2 srupd supd drk rupd]. destruct (Atom.eq_dec q (ea (Datatypes.S n))) as [->|Hne].
+      * intros q. cbn [sR S2 srupd supd_sorts drk rupd]. destruct (Atom.eq_dec q (ea (Datatypes.S n))) as [->|Hne].
         -- exact HR0.
         -- exact (proj2 HK q).
     + lia.
-    + cbn [apT S2 sT supd ap_typ srupd]. rewrite dec_same. reflexivity.
+    + cbn [apT S2 sT supd_sorts ap_typ srupd]. rewrite dec_same. reflexivity.
     + cbn [apR S2 sR srupd ap_row]. rewrite dec_same. reflexivity.
-    + intros x Hx. cbn [sT sbR]. unfold idt. cbn [apT S2 sT supd ap_typ srupd].
+    + intros x Hx. cbn [sT sbR]. unfold idt. cbn [apT S2 sT supd_sorts ap_typ srupd].
       rewrite (dec_diff _ _ _ _ _ (Hfresh n (le_n n) x Hx)). reflexivity.
     + intros q Hq. cbn [sR sbR]. destruct (Atom.eq_dec q r) as [->|Hne].
-      * cbn [apR S2 sR srupd supd ap_row ap_typ sT]. rewrite dec_same.
+      * cbn [apR S2 sR srupd supd_sorts ap_row ap_typ sT]. rewrite dec_same.
         rewrite dec_same. exact Hreq.
       * cbn [apR S2 sR srupd ap_row]. rewrite (dec_diff _ _ _ _ _ (Hfresh (Datatypes.S n) ltac:(lia) q Hq)).
         apply req_refl.
     + intros E F HB (_ & AT & AR & _ & FT & FR).
       exact (Bnd_srupd E F _ _ _ (Bnd_supd E F _ _ _ HB AT FT) AR FR).
-  - set (S2 := srupd (supd (supd Sg (ea n) P0) (ea (Datatypes.S n)) T0) (ea (n + 2)) R0).
+  - set (S2 := srupd (supd_sorts (supd_sorts Sg (ea n) P0) (ea (Datatypes.S n)) T0) (ea (n + 2)) R0).
     assert (HT0 : sat D1 (rk_sort (drk D r)) T0).
     { destruct Hrk as [[[H|H] _] _]; [ subst; exact (Hfield eq_refl eq_refl) | exact H ]. }
     exists (typ_Var (ea n)), (typ_Var (ea (Datatypes.S n))), (row_Var (ea (n + 2))),
@@ -340,26 +340,26 @@ Proof.
       (rupd (upd D (ea (Datatypes.S n)) (rk_sort (drk D r))) (ea (n + 2)) (drk D r)), (n + 3), S2.
     refine (conj eq_refl (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _)))))))).
     + split.
-      * intros a. cbn [sT S2 srupd supd dsort rupd upd].
+      * intros a. cbn [sT S2 srupd supd_sorts dsort rupd upd].
         destruct (Atom.eq_dec a (ea (Datatypes.S n))) as [->|Hne2'].
         -- exact HT0.
         -- destruct (Atom.eq_dec a (ea n)) as [->|Hne].
            ++ rewrite (DOk_ea D n n Hd (le_n n)). apply sat_any.
            ++ exact (proj1 HK a).
-      * intros q. cbn [sR S2 srupd supd drk rupd upd].
+      * intros q. cbn [sR S2 srupd supd_sorts drk rupd upd].
         destruct (Atom.eq_dec q (ea (n + 2))) as [->|Hne].
         -- exact HR0.
         -- exact (proj2 HK q).
     + lia.
-    + cbn [apT S2 sT supd srupd ap_typ].
+    + cbn [apT S2 sT supd_sorts srupd ap_typ].
       rewrite (dec_diff _ _ _ _ _ Hne1), dec_same. reflexivity.
-    + cbn [apT S2 sT supd srupd ap_typ]. rewrite dec_same. reflexivity.
+    + cbn [apT S2 sT supd_sorts srupd ap_typ]. rewrite dec_same. reflexivity.
     + cbn [apR S2 sR srupd ap_row]. rewrite dec_same. reflexivity.
-    + intros x Hx. cbn [sT sbR]. unfold idt. cbn [apT S2 sT supd ap_typ srupd].
+    + intros x Hx. cbn [sT sbR]. unfold idt. cbn [apT S2 sT supd_sorts ap_typ srupd].
       rewrite (dec_diff _ _ _ _ _ (Hfresh (Datatypes.S n) ltac:(lia) x Hx)),
               (dec_diff _ _ _ _ _ (Hfresh n (le_n n) x Hx)). reflexivity.
     + intros q Hq. cbn [sR sbR]. destruct (Atom.eq_dec q r) as [->|Hne].
-      * cbn [apR S2 sR srupd supd ap_row ap_typ sT].
+      * cbn [apR S2 sR srupd supd_sorts ap_row ap_typ sT].
         repeat (first [ rewrite dec_same | rewrite (dec_diff _ _ _ _ _ Hne1)
                       | rewrite (dec_diff _ _ _ _ _ Hne2) | rewrite (dec_diff _ _ _ _ _ Hne3) ]).
         exact Hreq.

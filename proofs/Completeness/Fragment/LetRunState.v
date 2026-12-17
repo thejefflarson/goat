@@ -236,7 +236,7 @@ Qed.
 
 Lemma QS_bind_sch : forall Dd Gd L LR D n Sg G x sd sc,
   QS Dd Gd L LR D n Sg G -> SOkP n sc -> ftv_sch sc [<=] L -> frv_sch sc [<=] LR ->
-  nv (s_body sc) -> SchIP PQ Dd Sg sd sc ->
+  nv_no_presence_unifier (s_body sc) -> SchIP PQ Dd Sg sd sc ->
   QS Dd ((x ~ sd) ++ Gd) L LR D n Sg ((x ~ sc) ++ G).
 Proof.
   intros Dd Gd L LR D n Sg G x sd sc (Hd & Hrow & Hlo & Hlro & HLE & HRE & HLv & HG & HGL & HPS & HC & HN)

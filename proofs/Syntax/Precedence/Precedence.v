@@ -1,4 +1,4 @@
-(* Operator runs (ADR 0030, ADR 0013). A statement is a flat run of operands and
+(* Operator runs (ADR 0030, ADR 0013). A statement is a flat run_precedence of operands and
    operators; lowering folds it into a tree with a stack of pending operators
    (checker/src/lower.rs, [lower_expr_chain]). [resolve] is that fold over the
    denotations of the operands, and the connectives are derived forms of the
@@ -18,7 +18,7 @@ Inductive lop : Type :=
   | L_not
   | L_bin (o : bop).
 
-(* One step of a run, after each operand has been read: a value, a prefix
+(* One step_precedence of a run_precedence, after each operand has been read: a value, a prefix
    [not], or an infix operator. *)
 Inductive item : Type :=
   | I_val (e : exp)
@@ -75,7 +75,7 @@ Fixpoint pop_ge (p : nat) (xs : list exp) (ops : list lop) {struct ops}
 
 Definition state : Type := (list exp * list lop)%type.
 
-Definition step (st : state) (it : item) : option state :=
+Definition step_precedence (st : state) (it : item) : option state :=
   match it with
   | I_val e => Some (e :: fst st, snd st)
   | I_not => Some (fst st, L_not :: snd st)
@@ -86,18 +86,18 @@ Definition step (st : state) (it : item) : option state :=
       end
   end.
 
-Fixpoint run (st : state) (is : list item) {struct is} : option state :=
+Fixpoint run_precedence (st : state) (is : list item) {struct is} : option state :=
   match is with
   | [] => Some st
   | it :: is' =>
-      match step st it with
-      | Some st' => run st' is'
+      match step_precedence st it with
+      | Some st' => run_precedence st' is'
       | None => None
       end
   end.
 
 Definition resolve (is : list item) : option exp :=
-  match run ([], []) is with
+  match run_precedence ([], []) is with
   | Some (xs, ops) =>
       match pop_ge 0 xs ops with
       | Some ([e], []) => Some e
@@ -128,7 +128,7 @@ Qed.
 Theorem resolve_not : forall a, resolve [I_not; I_val a] = Some (negate a).
 Proof. intros a. reflexivity. Qed.
 
-(* Equal or tighter on the left: the left operator folds first, so a run is
+(* Equal or tighter on the left: the left operator folds first, so a run_precedence is
    left-associative within a level. *)
 Theorem resolve_left : forall o1 o2 a b c,
   o1 <> L_not -> o2 <> L_not -> prec o2 <= prec o1 ->
@@ -174,9 +174,9 @@ Proof.
   rewrite (combine_bin o b a [] Ho). simpl. reflexivity.
 Qed.
 
-(* ---- a well-formed run never underflows ---- *)
+(* ---- a well-formed run_precedence never underflows ---- *)
 
-(* An operand is any number of prefix [not]s and then a value; a run is
+(* An operand is any number of prefix [not]s and then a value; a run_precedence is
    operands joined by infix operators. *)
 Inductive Opd : list item -> Prop :=
   | Opd_val : forall e, Opd [I_val e]
@@ -227,17 +227,17 @@ Proof.
 Qed.
 
 Lemma run_app : forall is1 is2 st,
-  run st (is1 ++ is2)
-  = match run st is1 with Some st' => run st' is2 | None => None end.
+  run_precedence st (is1 ++ is2)
+  = match run_precedence st is1 with Some st' => run_precedence st' is2 | None => None end.
 Proof.
   induction is1 as [| it is1 IH]; intros is2 st; simpl.
   - reflexivity.
-  - destruct (step st it); [ apply IH | reflexivity ].
+  - destruct (step_precedence st it); [ apply IH | reflexivity ].
 Qed.
 
 Lemma opd_ok : forall is, Opd is ->
   forall xs ops, length xs = pending ops ->
-  exists xs' ops', run (xs, ops) is = Some (xs', ops') /\ length xs' = S (pending ops').
+  exists xs' ops', run_precedence (xs, ops) is = Some (xs', ops') /\ length xs' = S (pending ops').
 Proof.
   intros is H. induction H as [e | is H IH]; intros xs ops Hlen.
   - exists (e :: xs), ops. split; [ reflexivity | simpl; lia ].
@@ -246,7 +246,7 @@ Qed.
 
 Lemma run_ok : forall is, Run is ->
   forall xs ops, length xs = pending ops ->
-  exists xs' ops', run (xs, ops) is = Some (xs', ops') /\ length xs' = S (pending ops').
+  exists xs' ops', run_precedence (xs, ops) is = Some (xs', ops') /\ length xs' = S (pending ops').
 Proof.
   intros is H. induction H as [is Hopd | is1 o is2 Hopd Ho Hrun IH]; intros xs ops Hlen.
   - exact (opd_ok is Hopd xs ops Hlen).
@@ -258,7 +258,7 @@ Proof.
     apply IH. destruct o; simpl; [ lia | lia | congruence | lia ].
 Qed.
 
-(* A run of operands joined by operators has a reading. *)
+(* A run_precedence of operands joined by operators has a reading. *)
 Theorem resolve_total : forall is, Run is -> exists e, resolve is = Some e.
 Proof.
   intros is H. unfold resolve.
@@ -304,7 +304,7 @@ Qed.
 
 Lemma run_lc : forall is xs ops xs' ops',
   Forall item_lc is -> Forall lc xs ->
-  run (xs, ops) is = Some (xs', ops') -> Forall lc xs'.
+  run_precedence (xs, ops) is = Some (xs', ops') -> Forall lc xs'.
 Proof.
   induction is as [| it is IH]; intros xs ops xs' ops' His Hxs H; simpl in H.
   - inversion H; subst. exact Hxs.
@@ -320,7 +320,7 @@ Theorem resolve_lc : forall is e,
   Forall item_lc is -> resolve is = Some e -> lc e.
 Proof.
   intros is e His H. unfold resolve in H.
-  destruct (run ([], []) is) as [[xs ops] |] eqn:Hr; [ | discriminate ].
+  destruct (run_precedence ([], []) is) as [[xs ops] |] eqn:Hr; [ | discriminate ].
   pose proof (run_lc is [] [] xs ops His (Forall_nil _) Hr) as Hxs.
   destruct (pop_ge 0 xs ops) as [[xs' ops'] |] eqn:Hp; [ | discriminate ].
   pose proof (pop_ge_lc ops 0 xs xs' ops' Hxs Hp) as Hxs'.
