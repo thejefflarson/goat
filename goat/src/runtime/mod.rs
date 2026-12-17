@@ -357,10 +357,19 @@ impl Deadline {
 
     fn stuck(&self) -> String {
         format!(
-            "the program ran for more than {} ms, so it looks stuck",
+            "{STUCK_PREFIX}{} ms{STUCK_SUFFIX}",
             self.timeout.as_millis()
         )
     }
+}
+
+const STUCK_PREFIX: &str = "the program ran for more than ";
+const STUCK_SUFFIX: &str = ", so it looks stuck";
+
+/// Whether `message`, an error from [`Guest::call`] or a run-once program, is
+/// the program outrunning its time budget rather than a trap.
+pub fn is_stuck_stop(message: &str) -> bool {
+    message.contains(STUCK_PREFIX) && message.ends_with(STUCK_SUFFIX)
 }
 
 impl Drop for Deadline {
@@ -951,6 +960,22 @@ mod tests {
     const TAIL_LOOP: &str = r#"(module
         (func $spin (param i64) (return_call $spin (i64.add (local.get 0) (i64.const 1))))
         (func (export "run") (call $spin (i64.const 0))))"#;
+
+    #[test]
+    fn only_a_deadline_stop_is_stuck() {
+        let deadline = Deadline {
+            timeout: Duration::from_millis(5),
+            ticks: 0,
+            stop: Arc::default(),
+        };
+        let stopped = deadline.stuck();
+        assert!(is_stuck_stop(&format!("goat_draw stopped: {stopped}")));
+        assert!(is_stuck_stop(&stopped));
+        assert!(!is_stuck_stop("goat_draw trapped: boom"));
+        assert!(!is_stuck_stop(
+            "goat_draw trapped: the program ran for more than a lot"
+        ));
+    }
 
     #[test]
     fn an_epoch_stops_a_tail_call_loop_on_the_pulley_interpreter() {

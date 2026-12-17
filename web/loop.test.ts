@@ -8,7 +8,6 @@ import {
   type Hosted,
   type InteractiveExports,
   type LoopCanvas,
-  STUCK_MESSAGE,
   createHosted,
   instantiateCompiled,
   resetHosted,
@@ -18,10 +17,8 @@ import {
 } from "./loop.ts";
 import { createHost } from "./runtime.ts";
 import { RecordingScene, sceneImports } from "./scene.ts";
+import { compiler, policy } from "./test-compiler.ts";
 
-const compiler = await WebAssembly.compile(
-  readFileSync(new URL("../target/wasm32-unknown-unknown/release/goat_web.wasm", import.meta.url)),
-);
 
 async function instantiate(source: string) {
   const result = await compile(compiler, source);
@@ -64,6 +61,7 @@ function fakeEnv(rect = { left: 0, top: 0, width: 300, height: 300 }, step = 0) 
     },
     now: () => (clock += step),
     onError: (message: string) => errors.push(message),
+    policy,
   };
   const fire = (type: string, event: DomEvent) => (listeners.get(type) ?? []).forEach((l) => l(event));
   const frame = (time: number) => {
@@ -147,6 +145,26 @@ done
   assert.deepEqual(lines, [[0, 0, 0], [16, 0, 0], [50, 0, 0], [60, 150, 150]]);
 });
 
+test("a stalled frame reports at most 250 ms", async () => {
+  const { exports, scene } = await instantiate(`
+init = {t: 0}
+update = program(model, event) do
+  match event do
+    Tick(dt) then {t: model.t + dt}
+  else model done
+done
+draw = program(model) do
+  [Line({x1: model.t, y1: 0, x2: 0, y2: 0, color: "black"})]
+done
+`);
+  const page = fakeEnv();
+  startLoop(exports, page.env);
+  page.frame(100);
+  page.frame(10_100);
+  const lines = scene.commands.flatMap((c) => (c.kind === "line" ? [c.x1] : []));
+  assert.deepEqual(lines, [0, 250]);
+});
+
 const trapping = `
 init = {n: 0}
 update = program(model, event) do
@@ -188,7 +206,7 @@ test("an update that returns but overruns the frame budget stops the loop", asyn
   const page = fakeEnv(undefined, FRAME_BUDGET_MS + 1);
   const loop = startLoop(exports, page.env);
   assert.equal(loop.running, false);
-  assert.deepEqual(page.errors, [STUCK_MESSAGE]);
+  assert.deepEqual(page.errors, [policy.stuckMessage]);
 });
 
 test("send delivers a host event without any DOM listener", async () => {

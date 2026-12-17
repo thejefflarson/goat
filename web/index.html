@@ -504,10 +504,10 @@ print("done")
       if (!compiled.ok) return show(problems, compiled.diagnostics);
       const interactive = isInteractiveModule(await WebAssembly.compile(compiled.module));
       page.supervisor.start(
-        { mode: interactive ? "interactive" : "once", module: compiled.module },
+        { mode: interactive ? "interactive" : "once", module: compiled.module, compiler },
         {
           onReady: () => page.stage.focus(),
-          onReloaded: (outcome) => show(status, reloadSays(outcome)),
+          onReloaded: (outcome) => show(status, reloadSays(compiler, outcome)),
           onReloadFailed: (message) => show(status, message),
           onOutput: (lines) => show(output, lines.join("\n")),
           onFailed: (message) => show(problems, message),

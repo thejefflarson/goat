@@ -1,6 +1,7 @@
 //! The goat compiler pipeline: source text to a WebAssembly module.
 
 pub use events::{Event, Reloaded, ResetReason};
+pub use frame::{MAX_STEP_MS, STUCK_MESSAGE, clamp_step};
 pub use goat_checker::hir::{Boundary, Span};
 pub use goat_checker::ty::{Group, Row, Ty};
 pub use goat_checker::{ErrorKind, GoatError, Label, Vocab};
@@ -12,6 +13,7 @@ pub use goat_wasm::{EmbeddedLimits, STACK_OVERFLOW};
 mod events;
 #[cfg(feature = "native")]
 pub mod format;
+mod frame;
 #[cfg(feature = "native")]
 pub mod runtime;
 
