@@ -3,8 +3,8 @@
 //! which this applies. The program is the whole style; nothing here decides how
 //! goat is laid out.
 
-use crate::runtime::{Guest, HostEvent, Interactive};
-use crate::{Host, HostInterface, HostKind, Profile, SceneCommand, SceneHost, Target, compile};
+use crate::runtime::{EventValue, Interactive, Payload};
+use crate::{HostInterface, HostKind, Profile, SceneCommand, SceneHost, Target, compile};
 use goat_parser::lexer::{Token, TokenKind, lex};
 use std::time::Duration;
 
@@ -20,26 +20,9 @@ pub struct Edit {
     pub indent: usize,
 }
 
-struct Edited(String);
-
-impl HostEvent for Edited {
-    fn tag(&self) -> &'static str {
-        "Edited"
-    }
-
-    fn construct<H: Host + 'static>(
-        &self,
-        guest: &mut Guest<H>,
-        constructor: &str,
-    ) -> Result<i32, String> {
-        let text = guest.string(&self.0)?;
-        guest.call(constructor, (text, 0i64))
-    }
-}
-
 /// The formatter, compiled and instantiated once and asked about any number of texts.
 pub struct Formatter {
-    editor: Interactive<SceneHost, Edited>,
+    editor: Interactive<SceneHost>,
 }
 
 impl Formatter {
@@ -61,7 +44,7 @@ impl Formatter {
     /// The edits that lay `source` out in the house style, in order, each over
     /// whitespace. Empty when the text is already formatted or does not lex.
     pub fn edits(&mut self, source: &str) -> Result<Vec<Edit>, String> {
-        let event = Edited(source.to_string());
+        let event = EventValue::new("Edited", Payload::TextInt(source.to_string(), 0));
         let editor = &mut self.editor;
         if !editor.send(&event)? {
             return Err("the formatter does not take an Edited event".to_string());

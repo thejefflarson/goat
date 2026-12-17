@@ -4,9 +4,10 @@
 //! trap, since a half-run `update` leaves no model worth continuing from.
 
 use crate::engine::{Budgets, Command, Outbox};
-use crate::events::{EngineEvent, Tags};
+use crate::events::Tags;
 use crate::protocol::{self, State};
 use crate::turtle::{Drawing, TurtleHost};
+use goat::EventValue;
 use goat::host::detect::detect;
 use goat::runtime::{
     Interactive, build_engine, engine_config, is_stuck_stop, pulley, run_to_end_in,
@@ -42,7 +43,7 @@ impl SceneSink for FrameSink {
 }
 
 struct Live {
-    program: Interactive<FrameSink, EngineEvent>,
+    program: Interactive<FrameSink>,
     tags: Tags,
     last_tick: Option<Instant>,
     next_tick: Instant,
@@ -241,7 +242,7 @@ impl Worker {
         }
     }
 
-    fn send(&mut self, event: impl FnOnce(Tags) -> EngineEvent) {
+    fn send(&mut self, event: impl FnOnce(Tags) -> EventValue) {
         let Active::Live(live) = &mut self.active else {
             return;
         };

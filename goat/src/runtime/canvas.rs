@@ -2,8 +2,8 @@
 //! (ADR 0015); the host feeds `update` canvas events and renders the picture
 //! `draw` returns. Goat issues no drawing calls: the picture is data.
 
-use super::{Guest, HostEvent, Interactive};
-use crate::{Host, HostInterface, HostKind, SceneCommand, SceneHost, Target, compile};
+use super::{EventValue, Interactive, Payload};
+use crate::{HostInterface, HostKind, SceneCommand, SceneHost, Target, compile};
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -24,37 +24,19 @@ pub enum Event {
     MouseRelease(f64, f64),
 }
 
-impl HostEvent for Event {
-    fn tag(&self) -> &'static str {
-        match self {
-            Event::Frame(_) => "Frame",
-            Event::KeyPress(_) => "KeyPress",
-            Event::KeyRelease(_) => "KeyRelease",
-            Event::MouseMove(..) => "MouseMove",
-            Event::MousePress(..) => "MousePress",
-            Event::MouseRelease(..) => "MouseRelease",
-        }
-    }
-
-    fn construct<H: Host + 'static>(
-        &self,
-        guest: &mut Guest<H>,
-        constructor: &str,
-    ) -> Result<i32, String> {
-        match self {
-            Event::Frame(dt) => guest.call(constructor, *dt),
-            Event::KeyPress(key) | Event::KeyRelease(key) => {
-                let key = guest.string(key)?;
-                guest.call(constructor, key)
-            }
-            Event::MouseMove(x, y) | Event::MousePress(x, y) | Event::MouseRelease(x, y) => {
-                guest.call(constructor, (*x, *y))
-            }
-        }
-    }
-}
-
 impl Event {
+    pub fn value(&self) -> EventValue {
+        let (tag, payload) = match self {
+            Event::Frame(dt) => ("Frame", Payload::Float(*dt)),
+            Event::KeyPress(key) => ("KeyPress", Payload::Text(key.clone())),
+            Event::KeyRelease(key) => ("KeyRelease", Payload::Text(key.clone())),
+            Event::MouseMove(x, y) => ("MouseMove", Payload::Point(*x, *y)),
+            Event::MousePress(x, y) => ("MousePress", Payload::Point(*x, *y)),
+            Event::MouseRelease(x, y) => ("MouseRelease", Payload::Point(*x, *y)),
+        };
+        EventValue::new(tag, payload)
+    }
+
     /// One event per line, the tag then its arguments: `Frame 16`,
     /// `KeyPress ArrowLeft`, `MousePress 120 80`. Blank lines and `#` comments
     /// are skipped. A key is the rest of its line, so `KeyPress  ` is Space.
@@ -92,7 +74,7 @@ impl Event {
 
 /// A running script and the picture it last drew.
 pub struct Canvas {
-    script: Interactive<SceneHost, Event>,
+    script: Interactive<SceneHost>,
 }
 
 impl Canvas {
@@ -104,7 +86,7 @@ impl Canvas {
 
     /// Deliver `event` to `update`, unless the script does not handle it.
     pub fn send(&mut self, event: &Event) -> Result<(), String> {
-        self.script.send(event).map(|_| ())
+        self.script.send(&event.value()).map(|_| ())
     }
 
     /// Run `draw` and return the picture it streamed.

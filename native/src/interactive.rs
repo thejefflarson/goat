@@ -14,8 +14,7 @@ use crate::abi::{Ctx, Instance};
 use crate::abi::{GoatHost, GoatInstance, ModuleState};
 use crate::adapter::Adapter;
 use crate::driver::{DEFAULT_HEAP_BYTES, Library, Trap};
-use goat::{Event, Host, Reloaded, ResetReason, Scene, SceneSink};
-use std::marker::PhantomData;
+use goat::{EventValue, Host, Payload, Reloaded, ResetReason, Scene, SceneSink};
 use std::time::{Duration, Instant};
 
 const SUBSCRIPTIONS: &str = "goat_subscriptions";
@@ -306,46 +305,32 @@ fn event<H: Host>(
     }
 }
 
-/// An event a host can send: the label of the `goat_event_<Label>` constructor
-/// the program exports for it, and how to build the event value in the guest.
-pub trait HostEvent {
-    fn tag(&self) -> &'static str;
-
-    fn construct<H: Host>(&self, guest: &mut Guest<H>) -> Result<Object, String>;
-}
-
-impl HostEvent for Event {
-    fn tag(&self) -> &'static str {
-        Event::tag(self)
-    }
-
-    fn construct<H: Host>(&self, guest: &mut Guest<H>) -> Result<Object, String> {
-        match self {
-            Event::Tick(dt) => guest.event(self.tag(), &[Arg::Float(*dt)]),
-            Event::KeyDown(key) | Event::KeyUp(key) => {
-                let key = guest.string(key)?;
-                guest.event(self.tag(), &[Arg::Object(key)])
-            }
-            Event::PointerMove { x, y }
-            | Event::PointerDown { x, y }
-            | Event::PointerUp { x, y } => {
-                guest.event(self.tag(), &[Arg::Float(*x), Arg::Float(*y)])
-            }
+/// Build the event object the program's constructor for `event` returns.
+fn construct<H: Host>(guest: &mut Guest<H>, event: &EventValue) -> Result<Object, String> {
+    let tag = event.tag;
+    match &event.payload {
+        Payload::Float(x) => guest.event(tag, &[Arg::Float(*x)]),
+        Payload::Text(text) => {
+            let text = guest.string(text)?;
+            guest.event(tag, &[Arg::Object(text)])
+        }
+        Payload::Point(x, y) => guest.event(tag, &[Arg::Float(*x), Arg::Float(*y)]),
+        Payload::TextInt(..) | Payload::IntPair(..) => {
+            Err(format!("goat_event_{tag} does not take these arguments"))
         }
     }
 }
 
 /// A running interactive program. Any trap stops it for good: later calls
 /// fail, since a half-run `update` leaves no model worth continuing from.
-pub struct Interactive<S: SceneSink + 'static, E: HostEvent = Event> {
+pub struct Interactive<S: SceneSink + 'static> {
     guest: Guest<Scene<S>>,
     model: Option<Object>,
     subscriptions: Vec<String>,
-    events: PhantomData<fn(&E)>,
     carried: Duration,
 }
 
-impl<S: SceneSink + 'static, E: HostEvent> Interactive<S, E> {
+impl<S: SceneSink + 'static> Interactive<S> {
     /// Loads `library` and runs its top-level code, which yields the first
     /// model.
     pub fn new(library: Library, sink: S) -> Result<Self, String> {
@@ -356,7 +341,6 @@ impl<S: SceneSink + 'static, E: HostEvent> Interactive<S, E> {
             guest,
             model: Some(model),
             subscriptions,
-            events: PhantomData,
             carried: Duration::ZERO,
         })
     }
@@ -437,12 +421,12 @@ impl<S: SceneSink + 'static, E: HostEvent> Interactive<S, E> {
 
     /// Delivers `event` to `update`. Returns false, doing nothing, if the
     /// program does not handle that kind of event.
-    pub fn send(&mut self, event: &E) -> Result<bool, String> {
-        if !self.subscriptions.iter().any(|s| s == event.tag()) {
+    pub fn send(&mut self, event: &EventValue) -> Result<bool, String> {
+        if !self.subscriptions.iter().any(|s| s == event.tag) {
             return Ok(false);
         }
         let model = self.model.take().ok_or(STOPPED)?;
-        let built = event.construct(&mut self.guest)?;
+        let built = construct(&mut self.guest, event)?;
         self.model = Some(self.guest.update(model, built)?);
         Ok(true)
     }

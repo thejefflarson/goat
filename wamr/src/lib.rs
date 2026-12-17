@@ -124,9 +124,9 @@ impl Output {
     }
 }
 
-struct Session<H> {
+struct Session<'h> {
     output: Output,
-    host: H,
+    host: &'h mut dyn Host,
     /// The module's imports, indexed by registry id.
     signatures: Vec<Option<Signature>>,
     /// The source range of each site number, from the module's `goat.sites`.
@@ -134,12 +134,7 @@ struct Session<H> {
     stopped: Option<Stopped>,
 }
 
-/// A `Session` without its host type, which is all WAMR's user data can hold.
-trait Dispatch {
-    fn call(&mut self, env: ffi::ExecEnv, id: usize, slots: &mut [u64]) -> Result<(), String>;
-}
-
-impl<H: Host> Dispatch for Session<H> {
+impl Session<'_> {
     fn call(&mut self, env: ffi::ExecEnv, id: usize, slots: &mut [u64]) -> Result<(), String> {
         let Session {
             output,
@@ -154,7 +149,7 @@ impl<H: Host> Dispatch for Session<H> {
         let result = if sig.module == abi::imports::MODULE {
             runtime_call(output, sig, env, slots)
         } else {
-            foreign_call(host, sig, env, slots)
+            foreign_call(&mut **host, sig, env, slots)
         };
         if let Err(message) = &result {
             stopped.get_or_insert_with(|| Stopped {
@@ -171,10 +166,10 @@ impl<H: Host> Dispatch for Session<H> {
 
 /// The one host function WAMR calls, for every import of every module.
 unsafe extern "C" fn trampoline(env: ffi::ExecEnv, slots: *mut u64) {
-    // SAFETY: `run_to_end` keeps a live `&mut dyn Dispatch` as the user data
-    // for as long as the module can call out.
-    let (dispatch, id) = unsafe {
-        let user = ffi::wasm_runtime_get_user_data(env).cast::<&mut dyn Dispatch>();
+    // SAFETY: `run_to_end` keeps a live `&mut Session` as the user data for as
+    // long as the module can call out.
+    let (session, id) = unsafe {
+        let user = ffi::wasm_runtime_get_user_data(env).cast::<&mut Session>();
         (
             &mut **user,
             ffi::wasm_runtime_get_function_attachment(env) as usize,
@@ -183,7 +178,7 @@ unsafe extern "C" fn trampoline(env: ffi::ExecEnv, slots: *mut u64) {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: WAMR passes a buffer of at least `MIN_SLOTS`.
         let slots = unsafe { std::slice::from_raw_parts_mut(slots, MIN_SLOTS) };
-        dispatch.call(env, id, slots)
+        session.call(env, id, slots)
     }));
     let failure = match outcome {
         Ok(Ok(())) => return,
@@ -284,8 +279,8 @@ fn runtime_call(
 
 /// A call to a `foreign` function the program imports: wasm values in,
 /// `HostValue`s to the host, its result back out through `slots[0]`.
-fn foreign_call<H: Host>(
-    host: &mut H,
+fn foreign_call(
+    host: &mut dyn Host,
     sig: &Signature,
     env: ffi::ExecEnv,
     slots: &mut [u64],
@@ -481,11 +476,11 @@ fn load<H: Host>(wasm: &[u8], host: &H) -> Result<(Loaded, Vec<Option<Signature>
 /// Instantiate `wasm` under WAMR, run its entry export against `host`, and
 /// return everything it printed. A halt keeps what the program printed before
 /// it, including a line it had started.
-pub fn run_to_end<H: Host>(wasm: &[u8], host: H) -> Result<Finished<H>, String> {
+pub fn run_to_end<H: Host>(wasm: &[u8], mut host: H) -> Result<Finished<H>, String> {
     let (loaded, signatures) = load(wasm, &host)?;
     let mut session = Session {
         output: Output::default(),
-        host,
+        host: &mut host,
         signatures,
         sites: goat_abi::sites::in_module(wasm),
         stopped: None,
@@ -496,10 +491,10 @@ pub fn run_to_end<H: Host>(wasm: &[u8], host: H) -> Result<Finished<H>, String> 
         return Err("wamr: cannot initialize the thread".into());
     }
     let outcome = {
-        let mut dispatch: &mut dyn Dispatch = &mut session;
-        // SAFETY: `dispatch` outlives every call into the module below.
+        let mut live_session = &mut session;
+        // SAFETY: `live_session` outlives every call into the module below.
         unsafe {
-            ffi::wasm_runtime_set_user_data(loaded.env, (&raw mut dispatch).cast::<c_void>());
+            ffi::wasm_runtime_set_user_data(loaded.env, (&raw mut live_session).cast::<c_void>());
         }
         call_export(loaded.env, c"goat_entry", 0, &mut []).and_then(|()| {
             let mut live = [0u32];
@@ -521,7 +516,6 @@ pub fn run_to_end<H: Host>(wasm: &[u8], host: H) -> Result<Finished<H>, String> 
 
     let Session {
         mut output,
-        host,
         stopped,
         ..
     } = session;
