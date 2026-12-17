@@ -38,21 +38,21 @@ fn check(label: &str, src: &str) -> bool {
             continue;
         }
         let want = signature(&import.params, import.result);
-        let found = TABLE.iter().find(|n| {
-            n.module.to_str() == Ok(&import.module) && n.name.to_str() == Ok(&import.name)
-        });
+        let found = TABLE
+            .iter()
+            .find(|n| n.module() == import.module && n.name() == import.name);
         let Some(found) = found else {
             panic!(
                 "{label}: the board has no {}.{}",
                 import.module, import.name
             );
         };
+        let mut have = String::new();
+        found.signature(&mut have).unwrap();
         assert_eq!(
-            found.signature.to_str().unwrap(),
-            want,
+            have, want,
             "{label}: {}.{} is registered with the module's import type",
-            import.module,
-            import.name
+            import.module, import.name
         );
     }
     true
@@ -88,15 +88,15 @@ fn the_runtime_imports_a_program_always_has_are_in_the_table() {
 
 #[test]
 fn the_table_is_grouped_by_module() {
-    let mut seen: Vec<&std::ffi::CStr> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
     for native in &TABLE {
-        if seen.last() != Some(&native.module) {
+        if seen.last() != Some(&native.module()) {
             assert!(
-                !seen.contains(&native.module),
+                !seen.contains(&native.module()),
                 "{:?} is split",
-                native.module
+                native.module()
             );
-            seen.push(native.module);
+            seen.push(native.module());
         }
     }
 }
@@ -140,7 +140,7 @@ fn board_numbers_print_as_goat_numbers_do() {
     ];
     for x in values {
         let mut board = Text(String::new());
-        goat_board::format::write_number(&mut board, x).unwrap();
+        goat_abi::number::write_number(&mut board, x).unwrap();
         assert_eq!(board.0, goat::format_number(x), "{x:e}");
     }
 }

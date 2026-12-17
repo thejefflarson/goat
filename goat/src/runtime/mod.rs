@@ -9,6 +9,8 @@
 //! - [`Guest`] is the raw instance both are built on.
 
 use crate::{Boundary, Host, HostValue, NoHost};
+use goat_abi as abi;
+use goat_abi::imports::RuntimeImport;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -150,14 +152,8 @@ pub fn site_table(wasm: &[u8]) -> Vec<(usize, usize)> {
         let Some((name, table)) = section.split_at_checked(name_len) else {
             continue;
         };
-        if name == b"goat.sites" {
-            let word = |w: &[u8]| u32::from_le_bytes(w.try_into().unwrap()) as usize;
-            return table
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .map(|pair| (word(&pair[..4]), word(&pair[4..])))
-                .collect();
+        if name == abi::sites::SECTION.as_bytes() {
+            return abi::sites::decode(table).collect();
         }
     }
     Vec::new()
@@ -169,9 +165,8 @@ pub fn execute(wasm: &[u8]) -> Result<Vec<String>, String> {
     run(wasm).map(|run| run.printed)
 }
 
-/// Where a string object keeps its length and its bytes (`docs/mir.md`).
-const STR_LEN: usize = 8;
-const STR_BYTES: usize = 12;
+const STR_LEN: usize = abi::layout::STR_LEN as usize;
+const STR_BYTES: usize = abi::layout::STR_BYTES as usize;
 
 fn memory<T>(caller: &mut Caller<'_, T>) -> wasmtime::Result<wasmtime::Memory> {
     caller
@@ -443,8 +438,8 @@ fn link<H: Host + 'static>(
     let mut linker: Linker<State<H>> = Linker::new(engine);
     linker
         .func_wrap(
-            "goat",
-            "print-number",
+            abi::imports::MODULE,
+            RuntimeImport::PrintNumber.name(),
             |mut caller: Caller<'_, State<H>>, x: f64| {
                 caller
                     .data_mut()
@@ -455,8 +450,8 @@ fn link<H: Host + 'static>(
         .map_err(|e| e.to_string())?;
     linker
         .func_wrap(
-            "goat",
-            "print-bool",
+            abi::imports::MODULE,
+            RuntimeImport::PrintBool.name(),
             |mut caller: Caller<'_, State<H>>, b: i32| {
                 caller
                     .data_mut()
@@ -467,8 +462,8 @@ fn link<H: Host + 'static>(
         .map_err(|e| e.to_string())?;
     linker
         .func_wrap(
-            "goat",
-            "print-int",
+            abi::imports::MODULE,
+            RuntimeImport::PrintInt.name(),
             |mut caller: Caller<'_, State<H>>, n: i64| {
                 caller.data_mut().output.write_line(&n.to_string());
             },
@@ -476,8 +471,8 @@ fn link<H: Host + 'static>(
         .map_err(|e| e.to_string())?;
     linker
         .func_wrap(
-            "goat",
-            "print-string",
+            abi::imports::MODULE,
+            RuntimeImport::PrintString.name(),
             |mut caller: Caller<'_, State<H>>, ptr: i32| -> wasmtime::Result<()> {
                 let text = read_string(&mut caller, ptr)?;
                 caller.data_mut().output.write_line(&text);
@@ -487,8 +482,8 @@ fn link<H: Host + 'static>(
         .map_err(|e| e.to_string())?;
     linker
         .func_wrap(
-            "goat",
-            "write-number",
+            abi::imports::MODULE,
+            RuntimeImport::WriteNumber.name(),
             |mut caller: Caller<'_, State<H>>, x: f64| {
                 caller
                     .data_mut()
@@ -500,8 +495,8 @@ fn link<H: Host + 'static>(
         .map_err(|e| e.to_string())?;
     linker
         .func_wrap(
-            "goat",
-            "write-int",
+            abi::imports::MODULE,
+            RuntimeImport::WriteInt.name(),
             |mut caller: Caller<'_, State<H>>, n: i64| {
                 caller.data_mut().output.line.push_str(&n.to_string());
             },
@@ -509,8 +504,8 @@ fn link<H: Host + 'static>(
         .map_err(|e| e.to_string())?;
     linker
         .func_wrap(
-            "goat",
-            "write-string",
+            abi::imports::MODULE,
+            RuntimeImport::WriteString.name(),
             |mut caller: Caller<'_, State<H>>, ptr: i32| -> wasmtime::Result<()> {
                 let text = read_string(&mut caller, ptr)?;
                 caller.data_mut().output.line.push_str(&text);
@@ -519,14 +514,18 @@ fn link<H: Host + 'static>(
         )
         .map_err(|e| e.to_string())?;
     linker
-        .func_wrap("goat", "write-end", |mut caller: Caller<'_, State<H>>| {
-            caller.data_mut().output.finish();
-        })
+        .func_wrap(
+            abi::imports::MODULE,
+            RuntimeImport::WriteEnd.name(),
+            |mut caller: Caller<'_, State<H>>| {
+                caller.data_mut().output.finish();
+            },
+        )
         .map_err(|e| e.to_string())?;
     linker
         .func_wrap(
-            "goat",
-            "trap",
+            abi::imports::MODULE,
+            RuntimeImport::Trap.name(),
             |mut caller: Caller<'_, State<H>>, ptr: i32| -> wasmtime::Result<()> {
                 let message = read_string(&mut caller, ptr)?;
                 let site = caller

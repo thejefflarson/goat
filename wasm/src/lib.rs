@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use goat_abi as abi;
+use goat_abi::imports::RuntimeImport;
 use goat_mir::*;
 use wasm_encoder::{
     BlockType, CodeSection, ConstExpr, CustomSection, DataCountSection, DataSection,
@@ -51,7 +53,6 @@ const SITE_GLOBAL: u32 = 2;
 /// module is never interactive, so this shares an index with the first
 /// interactive-only global.
 const DEPTH_GLOBAL: u32 = 3;
-const SITES_SECTION: &str = "goat.sites";
 /// The module globals that hold an interactive program's `update` and `draw`
 /// closures, after the site.
 const UPDATE_GLOBAL: u32 = 3;
@@ -78,8 +79,9 @@ mod layout {
     pub const CODE: u32 = DROP_FN + POINTER;
     pub const CAPTURES: u32 = (CODE + POINTER).next_multiple_of(SLOT);
     pub const STATIC_CLOSURE: u32 = CAPTURES;
-    pub const STR_LEN: u32 = HEADER;
-    pub const STR_BYTES: u32 = STR_LEN + 4;
+    pub const STR_LEN: u32 = goat_abi::layout::STR_LEN;
+    pub const STR_BYTES: u32 = goat_abi::layout::STR_BYTES;
+    const _: () = assert!(STR_LEN == HEADER && STR_BYTES == STR_LEN + 4);
     pub const TAG: u32 = HEADER;
     pub const HANDLE: u32 = HEADER;
     pub const PAYLOAD: u32 = (TAG + 4).next_multiple_of(SLOT);

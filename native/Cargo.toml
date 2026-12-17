@@ -7,6 +7,7 @@ edition = "2024"
 crate-type = ["rlib", "staticlib"]
 
 [dependencies]
+goat_abi = { path = "../abi" }
 goat = { version = "0.1.0", path = "../goat" }
 goat_llvm = { version = "0.1.0", path = "../llvm" }
 goat_mir = { version = "0.1.0", path = "../mir" }

@@ -208,17 +208,25 @@ pub(crate) fn emit_module(
     module.section(&shared.types.section());
 
     let mut import_section = ImportSection::new();
-    import_section.import("goat", "print-number", EntityType::Function(print_number));
-    import_section.import("goat", "print-bool", EntityType::Function(print_bool));
-    import_section.import("goat", "print-int", EntityType::Function(print_int));
+    runtime_import(
+        &mut import_section,
+        RuntimeImport::PrintNumber,
+        print_number,
+    );
+    runtime_import(&mut import_section, RuntimeImport::PrintBool, print_bool);
+    runtime_import(&mut import_section, RuntimeImport::PrintInt, print_int);
     if prints_string {
-        import_section.import("goat", "print-string", EntityType::Function(print_bool));
+        runtime_import(&mut import_section, RuntimeImport::PrintString, print_bool);
     }
     if uses.writes {
-        import_section.import("goat", "write-number", EntityType::Function(print_number));
-        import_section.import("goat", "write-string", EntityType::Function(print_bool));
-        import_section.import("goat", "write-end", EntityType::Function(entry_ty));
-        import_section.import("goat", "write-int", EntityType::Function(print_int));
+        runtime_import(
+            &mut import_section,
+            RuntimeImport::WriteNumber,
+            print_number,
+        );
+        runtime_import(&mut import_section, RuntimeImport::WriteString, print_bool);
+        runtime_import(&mut import_section, RuntimeImport::WriteEnd, entry_ty);
+        runtime_import(&mut import_section, RuntimeImport::WriteInt, print_int);
     }
     if let Some(frame_ty) = frame_ty {
         import_section.import("scene", "frame", EntityType::Function(frame_ty));
@@ -227,7 +235,7 @@ pub(crate) fn emit_module(
         import_section.import(&foreign.module, &foreign.name, EntityType::Function(*ty));
     }
     if !uses.traps.is_empty() {
-        import_section.import("goat", "trap", EntityType::Function(print_bool));
+        runtime_import(&mut import_section, RuntimeImport::Trap, print_bool);
     }
     if hosted {
         import_section.import("goat", "memory", hosted_memory());
@@ -343,19 +351,22 @@ pub(crate) fn emit_module(
     module.section(&segments);
 
     if !shared.sites.is_empty() {
-        let table: Vec<u8> = shared
-            .sites
-            .iter()
-            .flat_map(|&(start, end)| [start as u32, end as u32])
-            .flat_map(u32::to_le_bytes)
-            .collect();
+        let table: Vec<u8> = abi::sites::encode(&shared.sites).collect();
         module.section(&CustomSection {
-            name: SITES_SECTION.into(),
+            name: abi::sites::SECTION.into(),
             data: table.into(),
         });
     }
 
     Ok(module.finish())
+}
+
+fn runtime_import(section: &mut ImportSection, import: RuntimeImport, ty: u32) {
+    section.import(
+        abi::imports::MODULE,
+        import.name(),
+        EntityType::Function(ty),
+    );
 }
 
 /// A reloadable module's start function: it takes a block from the shared
