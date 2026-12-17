@@ -7,7 +7,7 @@
 //! as a ratio between two sizes, which a uniformly slow machine does not move.
 #![cfg(feature = "native")]
 
-use goat::native::{Event, Interactive};
+use goat::runtime::{Event, Interactive};
 use goat::{HostInterface, SceneSink, compile_reloadable};
 use std::time::{Duration, Instant};
 

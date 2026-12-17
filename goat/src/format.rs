@@ -3,7 +3,7 @@
 //! which this applies. The program is the whole style; nothing here decides how
 //! goat is laid out.
 
-use crate::native::{Guest, HostEvent, Interactive};
+use crate::runtime::{Guest, HostEvent, Interactive};
 use crate::{Host, HostInterface, SceneCommand, SceneHost, compile};
 use goat_parser::lexer::{Token, TokenKind, lex};
 use std::time::Duration;

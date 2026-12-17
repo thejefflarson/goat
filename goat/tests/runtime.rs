@@ -2,7 +2,7 @@
 //! module through the native drivers.
 #![cfg(feature = "native")]
 
-use goat::native::{Event, Interactive, Reloaded, ResetReason, run_to_end, run_to_end_within};
+use goat::runtime::{Event, Interactive, Reloaded, ResetReason, run_to_end, run_to_end_within};
 use goat::{Boundary, Host, HostInterface, HostValue, SceneSink, compile};
 use std::time::{Duration, Instant};
 
@@ -514,7 +514,7 @@ const FRAME_IMPORTER: &str = r#"(module
 #[test]
 fn a_frame_outside_the_guests_memory_or_malformed_traps_the_guest_without_a_panic() {
     use goat::SceneHost;
-    use goat::native::Guest;
+    use goat::runtime::Guest;
     let mut guest = Guest::new(FRAME_IMPORTER.as_bytes(), SceneHost::default()).expect("links");
     for (ptr, len) in [
         (65_536, 1),

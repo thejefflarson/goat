@@ -249,10 +249,10 @@ Every reference to fuel in the tree, from a full grep of `wasm/src`, `mir/src`,
 | `wasm/src/lib.rs:1295` | `spend_fuel(&mut code)` in `lower_func` (runs on every function body) | Delete the call. |
 | `wasm/tests/golden/*.wat` (all 8: apply_double, arithmetic, capturing_closure, conditional, fib, point_sum, string, variant_length) | Each encodes `(global (;2;) … 2147483647)`, `(export "goat_fuel" (global 2))`, the per-function spend preamble, and `goat_site` at global 3 | Regenerate with `UPDATE_GOLDEN=1`; verify each dropped the global, the export, the preamble, and renumbered `goat_site` to global 2. |
 | `wasm/tests/emit.rs`, `wasm/tests/text.rs` | golden harness + any `text.rs` assertions on exports/global indices | Re-check assertions after regeneration. |
-| `goat/src/native/mod.rs:554–575` | `set_fuel`, `fuel`, `fuel_global` methods on `Guest` | Delete; replace with epoch-deadline configuration on the `Engine`/`Store`. |
-| `goat/src/native/mod.rs:16` | `pub use interactive::{…, UPDATE_FUEL}` | Drop `UPDATE_FUEL` from the re-export. |
-| `goat/src/native/interactive.rs:7–9` | `pub const UPDATE_FUEL: i32 = 5_000_000` | Delete. |
-| `goat/src/native/interactive.rs:171–185` | `fn call` refills fuel, calls, and maps a drained call to "ran out of fuel" | Rewrite: call directly; a runaway call traps via the epoch deadline, surfaced with the stuck message. |
+| `goat/src/runtime/mod.rs:554–575` | `set_fuel`, `fuel`, `fuel_global` methods on `Guest` | Delete; replace with epoch-deadline configuration on the `Engine`/`Store`. |
+| `goat/src/runtime/mod.rs:16` | `pub use interactive::{…, UPDATE_FUEL}` | Drop `UPDATE_FUEL` from the re-export. |
+| `goat/src/runtime/interactive.rs:7–9` | `pub const UPDATE_FUEL: i32 = 5_000_000` | Delete. |
+| `goat/src/runtime/interactive.rs:171–185` | `fn call` refills fuel, calls, and maps a drained call to "ran out of fuel" | Rewrite: call directly; a runaway call traps via the epoch deadline, surfaced with the stuck message. |
 | `cli/tests/interactive.rs:497–541` | `an_update_that_never_returns_runs_out_of_fuel_and_traps`, `refilled_fuel_lets_ordinary_updates_run_many_times`, `fuel_that_is_never_refilled_runs_out` | Rewrite against the epoch deadline: a runaway `update` traps under a deadline; ordinary updates run unbounded. |
 | `web/loop.ts:7–10` | header comment describing the fuel watchdog | Rewrite for the worker/terminate model. |
 | `web/loop.ts:23` | `FUEL_BUDGET = 5_000_000` | Delete (supervisor deadline replaces it). |

@@ -1,5 +1,5 @@
 use crate::compile;
-use goat::native::{Guest, HostEvent, Interactive};
+use goat::runtime::{Guest, HostEvent, Interactive};
 use goat::{Host, SceneCommand, SceneHost};
 use std::fmt::Write;
 use std::time::Duration;

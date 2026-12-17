@@ -3,7 +3,7 @@
 //! pictures render to committed golden SVGs. Run with `GOAT_BLESS=1` to
 //! rewrite the goldens.
 
-use goat::native::Interactive;
+use goat::runtime::Interactive;
 use goat::{SceneCommand, SceneHost};
 use goat_canvas::{Canvas, Event, compile, interface, render, to_svg, vocab};
 use goat_mir::{Session, Value};

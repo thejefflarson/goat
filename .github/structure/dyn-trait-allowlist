@@ -7,7 +7,7 @@ board/src/natives.rs dyn Board
 checker/src/kinds.rs trait ViolationMessage
 checker/src/lower.rs dyn Iterator
 cli/tests/support/mod.rs dyn Host
-goat/src/native/interactive.rs trait HostEvent
+goat/src/runtime/interactive.rs trait HostEvent
 hosts/apple/engine/src/engine.rs dyn Sink
 hosts/apple/engine/src/engine.rs trait Sink
 mir/src/host.rs trait Host

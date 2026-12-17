@@ -385,7 +385,7 @@ frames.
 
 | Host | Receives the frame by |
 |---|---|
-| wasmtime (`goat/src/native`) | `link_frame` hands the host a slice of the guest's memory, no copy; `Host::frame(&[u8])` |
+| wasmtime (`goat/src/runtime`) | `link_frame` hands the host a slice of the guest's memory, no copy; `Host::frame(&[u8])` |
 | MIR interpreter | the same bytes from its own buffer, through `Host::frame` |
 | Rust `SceneSink` hosts (`SceneHost`, `Scene<S>`, the canvas SVG sink, the editor's highlight and format) | `Host::frame` replays through `mir/src/frame.rs`'s `replay` into the sink's per-shape methods |
 | Web canvas, highlighter, formatter, theme (`web/scene.ts`) | `sceneImports(...).scene.frame` decodes with `web/frame.ts` and calls the `Scene` methods |

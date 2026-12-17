@@ -3,7 +3,7 @@
 //! carries the vocabulary's tag.
 
 use goat::Host;
-use goat::native::{Guest, HostEvent};
+use goat::runtime::{Guest, HostEvent};
 use goat_detect::Vocabulary;
 
 /// The names of the events the host can send, in one vocabulary.

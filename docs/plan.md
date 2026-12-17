@@ -750,7 +750,7 @@ Pulley interpreter, not in a web view, and draw with one Swift renderer
 records why; it replaced the earlier plan of a `WKWebView` over the `web/`
 bundle and a Tauri desktop shell.
 
-- [x] **In-process engine.** `goat_apple` wraps `goat::native::Interactive`
+- [x] **In-process engine.** `goat_apple` wraps `goat::runtime::Interactive`
       behind the C header `goat_engine.h`, staged as `GoatEngine.xcframework`.
       Reload keeps the model and epoch preemption bounds each frame (ADR 0021,
       ADR 0035). Pulley needs no JIT, so the sandbox carries no JIT or network

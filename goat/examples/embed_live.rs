@@ -3,7 +3,7 @@
 //!
 //!     cargo run -p goat --features native --example embed_live
 
-use goat::native::{Event, Interactive, Reloaded};
+use goat::runtime::{Event, Interactive, Reloaded};
 use goat::{HostInterface, SceneSink};
 
 /// Records each circle the program draws as `(x, radius)`.

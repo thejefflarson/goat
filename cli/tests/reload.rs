@@ -4,7 +4,7 @@
 //! and on wasm; the two must stream the same pictures and give the same reason
 //! for every reset, and leave nothing allocated.
 
-use goat::native::Interactive as WasmInteractive;
+use goat::runtime::Interactive as WasmInteractive;
 use goat::{Event, HostInterface, Reloaded, SceneCommand, SceneHost};
 use goat_mir::{Session, Value};
 use std::time::{Duration, Instant};

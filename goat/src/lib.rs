@@ -13,7 +13,7 @@ mod events;
 #[cfg(feature = "native")]
 pub mod format;
 #[cfg(feature = "native")]
-pub mod native;
+pub mod runtime;
 
 /// What a host provides: the `foreign` functions a program may call, declared
 /// in goat source ahead of the program, and the closed set of events, shapes
@@ -188,7 +188,7 @@ pub fn compile_embedded(
 
 /// Like [`compile`] for an interactive program, emitting a module that imports
 /// its memory and allocator state from the host, so a recompiled module can be
-/// swapped in over the same heap (see `native::Interactive::reload`). A
+/// swapped in over the same heap (see `runtime::Interactive::reload`). A
 /// run-once program is an error.
 pub fn compile_reloadable(source: &str, host: &HostInterface) -> Result<Vec<u8>, Vec<GoatError>> {
     compile_with(Profile::Desktop, source, host, goat_wasm::emit_reloadable).map(|(wasm, _)| wasm)

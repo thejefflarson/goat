@@ -235,7 +235,7 @@ fn run_program(
     out: Option<PathBuf>,
     timeout: Option<Duration>,
 ) -> Result<ExitCode, String> {
-    let finished = goat::native::run_to_end_within(wasm, TurtleHost::default(), timeout)?;
+    let finished = goat::runtime::run_to_end_within(wasm, TurtleHost::default(), timeout)?;
     for line in &finished.printed {
         println!("{line}");
     }
