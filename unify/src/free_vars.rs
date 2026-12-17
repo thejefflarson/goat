@@ -10,15 +10,15 @@
 //! substitution must leave alone (it is emptied inside a binding's own type), and `bd`, the
 //! binders `free_vars` removes (never emptied).
 
-use crate::store::Store;
-use crate::ty::{Row, Ty};
+use crate::subst::store::Store;
+use crate::types::ty::{Row, Ty};
 use std::collections::BTreeSet;
 use vstd::prelude::*;
 
 verus! {
 
 #[cfg(verus_keep_ghost)]
-use crate::store::{args_of, ranks, rw_of, typ_of, Rw, Typ};
+use crate::subst::model::{args_of, ranks, rw_of, typ_of, Rw, Typ};
 #[cfg(verus_keep_ghost)]
 use crate::plain::{bound, lemma_args_of, rbound};
 
@@ -1699,7 +1699,7 @@ pub fn free_through_row(
 mod tests {
     use super::*;
     use crate::span::Span;
-    use crate::ty::{Origin, PLAIN};
+    use crate::types::ty::{Origin, PLAIN};
     use crate::unifier::Unifier;
     use std::sync::Arc;
 

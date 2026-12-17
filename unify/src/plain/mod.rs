@@ -69,23 +69,23 @@ use unfold::*;
 #[cfg(verus_keep_ghost)]
 pub use wf::*;
 
-use crate::store::Store;
-use crate::ty::{Origin, Row, Ty, TypeVar};
+use crate::subst::store::Store;
+use crate::types::ty::{Origin, Row, Ty, TypeVar};
 use std::rc::Rc;
 use vstd::prelude::*;
 
 verus! {
 
-use crate::kinds::{Kinds, Leaf};
+use crate::types::kinds::{Kinds, Leaf};
 #[cfg(verus_keep_ghost)]
-use crate::kinds::{finer, leaf_sat, lemma_finer_trans, lemma_leaf_sat_finer, Sort};
+use crate::types::kinds::{finer, leaf_sat, lemma_finer_trans, lemma_leaf_sat_finer, Sort};
 #[cfg(verus_keep_ghost)]
-use crate::store::{args_of, lemma_rw_below_mono, lemma_typ_below_mono, rw_below, rw_of, typ_below, typ_of};
+use crate::subst::model::{args_of, lemma_rw_below_mono, lemma_typ_below_mono, rw_below, rw_of, typ_below, typ_of};
 
 #[cfg(verus_keep_ghost)]
-use crate::store::{Rw, Typ};
+use crate::subst::model::{Rw, Typ};
 #[cfg(verus_keep_ghost)]
-use crate::req::{
+use crate::equiv::kt::{
     kall, kr_all, kt, kt_eq, lemma_kall_clash, lemma_kall_func, lemma_kall_refl, lemma_kall_rows,
     lemma_kall_sym, lemma_kall_trans, lemma_kr_all_abs, lemma_kr_all_cons, lemma_kr_all_end, lemma_kr_all_find,
     lemma_kr_all_pre,

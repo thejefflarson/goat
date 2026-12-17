@@ -1,7 +1,7 @@
-use crate::kinds::{Kind, Kinds, Offender};
 use crate::span::Span;
-use crate::store::Store;
-use crate::ty::{ABSENT, PLAIN, Row, Ty, TypeVar};
+use crate::subst::store::Store;
+use crate::types::kinds::{Kind, Kinds, Offender};
+use crate::types::ty::{ABSENT, PLAIN, Row, Ty, TypeVar};
 use crate::unifier::{Forced, RowKind, Unifier, UnifyFailure, row_shape};
 use std::collections::BTreeSet;
 use std::rc::Rc;

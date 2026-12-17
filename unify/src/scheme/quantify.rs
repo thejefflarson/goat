@@ -5,18 +5,18 @@
 //! the free variables of the type, in the sense of `ftv` of the calculus, and proves that the
 //! ones it returns are exactly those that the checker did not hold.
 
-use crate::ty::{Row, Ty};
+use crate::types::ty::{Row, Ty};
 use std::collections::BTreeSet;
 use vstd::prelude::*;
 
 verus! {
 
 #[cfg(verus_keep_ghost)]
-use crate::store::{rw_of, typ_of, Rw, Typ};
+use crate::subst::model::{rw_of, typ_of, Rw, Typ};
 #[cfg(verus_keep_ghost)]
 use crate::plain::lemma_args_of;
 #[cfg(verus_keep_ghost)]
-use crate::store::args_of;
+use crate::subst::model::args_of;
 
 /// The variables of `t` that no binder in `bound` binds: `ftv` of the calculus, with a recursive
 /// type's binder bound in its body.
@@ -489,7 +489,7 @@ pub fn quantify_group<H: Withheld>(tys: &[Ty], h: &mut H) -> (out: Vec<BTreeSet<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ty::{Origin, PLAIN};
+    use crate::types::ty::{Origin, PLAIN};
     use std::collections::HashSet;
     use std::sync::Arc;
 

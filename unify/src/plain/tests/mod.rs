@@ -12,10 +12,10 @@ mod records;
 mod recursive;
 mod surface;
 
-use crate::kinds::{Kind, Kinds};
 use crate::plain::{Assume, Head, OCCURS_DEPTH, OCCURS_WORK, Outside, head, unify_plain};
-use crate::store::Store;
-use crate::ty::{METHOD, Origin, PLAIN, Row, Ty, TypeVar};
+use crate::subst::store::Store;
+use crate::types::kinds::{Kind, Kinds};
+use crate::types::ty::{METHOD, Origin, PLAIN, Row, Ty, TypeVar};
 use crate::unifier::Unifier;
 use crate::unifier::tests::{SPAN, extend, maybe, unifier};
 use std::rc::Rc;

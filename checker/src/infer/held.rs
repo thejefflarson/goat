@@ -492,7 +492,7 @@ impl Inferer {
             span: h.span,
             why,
         });
-        envtrack::decide_absent(&mut self.u.store, pres);
+        track::decide_absent(&mut self.u.store, pres);
     }
 }
 
@@ -557,7 +557,7 @@ impl LoopGraph {
         }
         crossed
             .into_iter()
-            .filter(|&((from, to), _)| from == to || cycles::reaches(&graph, to, from))
+            .filter(|&((from, to), _)| from == to || cut::reaches(&graph, to, from))
             .flat_map(|(_, via)| via)
             .collect()
     }

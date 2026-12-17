@@ -10,19 +10,19 @@
 //! which holds while bindings are never undone and no variable a scheme quantifies is bound
 //! (see the trusted assumptions in `proofs/verus/README.md`).
 
-use crate::envindex::{Env, EnvIndex};
+use crate::env::index::{Env, EnvIndex};
+use crate::free_vars::free_through;
 #[cfg(verus_keep_ghost)]
-use crate::plain::{bound, rbound};
-use crate::resolve::free_through;
-#[cfg(verus_keep_ghost)]
-use crate::resolve::{
+use crate::free_vars::{
     bnd, decided, lemma_decided_settled, lemma_fvr_congr, lemma_fvr_stable, lemma_shrink,
     lemma_stable, mono, nb, same_bindings, settled, settled_in, unhit,
 };
-use crate::store::Store;
 #[cfg(verus_keep_ghost)]
-use crate::store::ranks;
-use crate::ty::{Ty, TypeVar};
+use crate::plain::{bound, rbound};
+#[cfg(verus_keep_ghost)]
+use crate::subst::model::ranks;
+use crate::subst::store::Store;
+use crate::types::ty::{Ty, TypeVar};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use vstd::prelude::*;
@@ -30,9 +30,9 @@ use vstd::prelude::*;
 verus! {
 
 #[cfg(verus_keep_ghost)]
-use crate::store::{typ_of, Typ};
+use crate::subst::model::{typ_of, Typ};
 #[cfg(verus_keep_ghost)]
-use crate::resolve::{fvr, short};
+use crate::free_vars::{fvr, short};
 
 /// The environment as the tracker reads it: which symbols have a scheme, its type and the
 /// variables it quantifies.
@@ -1145,7 +1145,7 @@ impl Default for EnvTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ty::{ABSENT, PLAIN, Row};
+    use crate::types::ty::{ABSENT, PLAIN, Row};
     use crate::unifier::Unifier;
     use std::sync::Arc;
 
@@ -1197,8 +1197,8 @@ mod tests {
         let (q, r, s, t) = (u.fresh_id(), u.fresh_id(), u.fresh_id(), u.fresh_id());
         u.quantify(&[q, r, s, t]);
         u.bind_var(q, Ty::Var(r));
-        u.bind_var(s, crate::ty::ABSENT);
-        u.bind_var(t, crate::ty::PRESENT);
+        u.bind_var(s, crate::types::ty::ABSENT);
+        u.bind_var(t, crate::types::ty::PRESENT);
         assert_eq!(
             u.store.bound_ty(&q).map(|x| (**x).clone()),
             Some(Ty::Var(r))

@@ -51,14 +51,14 @@ use crate::ty::{
 };
 use crate::vocab::{Vocab, list};
 use goat_unify::budget::MAX_UNFOLDED_DEPTH;
-use goat_unify::cycles;
-use goat_unify::envindex::Env;
-use goat_unify::envtrack::{self, EnvTracker, Schemes};
-use goat_unify::inst;
+use goat_unify::cut;
+use goat_unify::env::index::Env;
+use goat_unify::env::track::{self, EnvTracker, Schemes};
 use goat_unify::kinds::Leaf;
-use goat_unify::quantify::{self, Withheld};
 use goat_unify::rec;
-use goat_unify::table::Table;
+use goat_unify::scheme::inst;
+use goat_unify::scheme::quantify::{self, Withheld};
+use goat_unify::subst::table::Table;
 use goat_unify::unifier::{
     Copied, Forced, ForcedAbsent, Held, IdMap, Raised, RowKind, Unifier, UnifyFailure, row_shape,
 };

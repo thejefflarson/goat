@@ -62,7 +62,7 @@ pub fn solve(edges: &[Edge]) -> Solution {
     };
     let producers: Vec<u32> = nodes.iter().map(|(p, _)| end(p)).collect();
     let slots: Vec<u32> = nodes.iter().map(|(_, s)| end(s)).collect();
-    let (ranks, narrowed) = goat_unify::flow::solve_values(&producers, &slots, n);
+    let (ranks, narrowed) = goat_unify::widen::solve_values(&producers, &slots, n);
     let value: Vec<Option<Scalar>> = ranks
         .iter()
         .map(|rank| match rank {

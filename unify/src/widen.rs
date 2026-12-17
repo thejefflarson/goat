@@ -1371,7 +1371,6 @@ proof fn lemma_cons_finish(
 {
 }
 
-
 /// What `reached_from_fixed` is a mark of, as a sequence.
 pub open spec fn det_seq(prod: Seq<u32>, slot: Seq<u32>, n: u32) -> Seq<bool> {
     Seq::new(n as nat, |i: int| det(prod, slot, n, i as u32))
