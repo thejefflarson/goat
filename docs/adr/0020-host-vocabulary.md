@@ -54,8 +54,8 @@ whole shape of the cost, so it is worth stating per pass:
 
 | Pass | File | Reads the vocab as | How hard-coded |
 |---|---|---|---|
-| lower | `checker/src/lower.rs` | `vocab::tag_names()` → declared event/shape tag names; `vocab::key_group()` → the closed `Key` group | **data**: iterates a list, injects declarations |
-| infer | `checker/src/infer.rs` (`check_events`/`check_shapes`) | `EVENT_TAGS`/`SHAPE_TAGS` as an allowlist; `event_payload`/`shape_payload` as a payload oracle to unify against | **data**: reads lists and calls the payload functions |
+| lower | `checker/src/lower/` | `vocab::tag_names()` → declared event/shape tag names; `vocab::key_group()` → the closed `Key` group | **data**: iterates a list, injects declarations |
+| infer | `checker/src/infer/` (`check_events`/`check_shapes`) | `EVENT_TAGS`/`SHAPE_TAGS` as an allowlist; `event_payload`/`shape_payload` as a payload oracle to unify against | **data**: reads lists and calls the payload functions |
 | mono | `mir/src/mono.rs` | `KEY_TAGS` to lay out the full `Key` group when interactive | **data**: extends the tag set |
 | mono glue | `mir/src/mono/interactive.rs` | per-tag constructor and scene-streaming code | **structural Rust**: see below |
 
@@ -165,7 +165,7 @@ closes an event/shape variant exactly as it does today: a `match` **without**
 `else` closes the scrutinee's variant to the named tags and requires them to be
 exhaustive, and `else` is the opt-in catch-all. The grammar makes the `else` arm
 optional — `match_expr = { match ~ expr ~ do ~ arm* ~ else_branch? ~ done }`,
-`else_branch` optional — and `infer_match` in `checker/src/infer.rs` calls
+`else_branch` optional — and `infer_match` in `checker/src/infer/` calls
 `close_match` precisely in the no-`else`, variant case. The host's `Vocab`
 supplies the allowlist (`check_events`/`check_shapes`) and the payload oracle
 that each handled tag unifies against; the closing step is untouched. A program
@@ -501,7 +501,7 @@ draw_image = foreign "canvas" "draw_image" (image, Number, Number) -> Unit
   a handle it handed out on its own.
 - **`print` shows `<image>`.** Printing a handle shows the type's name, never
   the number.
-- **The calculus** (`proofs/GoatDefs.v`) models a foreign type as a tag group
+- **The calculus** (`proofs/Calculus/Defs.v`) models a foreign type as a tag group
   of one tag with no slots, `foreign_group w`, at no parameters. Its one value
   is the tag the host hands back (`hr_foreign`), so soundness of host calls
   holds with handles in a host function's signature. The printer and parser

@@ -4,7 +4,7 @@
 - Amends: [ADR 0017](0017-int-float-split.md) decision 4 (mixing) and its note
   "An `Int` argument widens at a call"; builds on
   [ADR 0039](0039-a-bare-numeral-binding-adapts-at-each-use.md).
-- Context: #496, option 3; `docs/design/numbers-plan.md`.
+- Context: #496, option 3; `docs/archive/numbers-plan.md`.
 
 ## Context
 
@@ -115,6 +115,6 @@ in a branch that is converted is not a tail call. The differential test writes
 
 ## Proofs
 
-No rule changes. `GoatPhase2.v` gains an example that pins the elaborated form
+No rule changes. `proofs/Examples/Recursion.v` gains an example that pins the elaborated form
 of a widened program as derivable, and `docs/semantics.md` records where the
 elaborator writes `float(e)`. The differential corpus exercises each join site.

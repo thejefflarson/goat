@@ -6,7 +6,7 @@
 > 7.8 stages from 7.8l on that build the row induction (`TRIS`/`TRISA`, `URFS`, `ld`, the
 > re-choice, `FieldClass`, the loop simulation) are history from here; stage 7.8dg's questions on
 > R1′ stay open with the owner. What stays, what is deleted and the remaining Verus stages are in
-> [ADR 0044, amendment 2026-12-11](../adr/0044-verify-the-real-unifier-with-aeneas.md#amendment-2026-12-11-coq-stops-at-the-row-unifier-verus-carries-it).
+> [ADR 0044, amendment 2026-12-11](../adr/0044-verify-the-real-unifier-with-verus.md#amendment-2026-12-11-coq-stops-at-the-row-unifier-verus-carries-it).
 
 Status: DRAFT for the architect, with owner questions in section 9. Issue #456,
 part of #435, governed by ADR 0037 (decisions 2 and 6, and the amendments), ADR

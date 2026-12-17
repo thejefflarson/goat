@@ -3,7 +3,7 @@
 - Status: accepted (2026-11-20)
 - Amends: [ADR 0017](0017-int-float-split.md) (the implementation note "a binding
   that is not a function keeps its literals' types shared").
-- Context: #496, option 1; `docs/design/numbers-plan.md`.
+- Context: #496, option 1; `docs/archive/numbers-plan.md`.
 
 ## Context
 
@@ -44,7 +44,7 @@ disagreed.
      of `n` is an `Int`.
    - A zero divisor. `n // 0` traps where `n` is an `Int` use. When `//` takes
      `Float` operands, the same `n` may be a `Float` there and give `inf`.
-5. **Proofs.** The rules need no change. `GoatPhase1.v` gains
+5. **Proofs.** The rules need no change. `proofs/Examples/Operators.v` gains
    `numeral_binding_adapts_in_one_record`, which checks that the rules accept
    `n = 3 {a: n + 1.5, b: n * 2}` with `n` a `Float` in one field and an `Int`
    in the other. The differential corpus no longer skips a bare numeral `let`; a

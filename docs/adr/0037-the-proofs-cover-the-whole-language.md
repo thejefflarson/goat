@@ -4,7 +4,7 @@
 - Amends: ADR 0030 ("the parser is verified for the core fragment only"), ADR 0032
   §5 ("neither proof route is needed now").
 - Context: issue #435. `proofs/goat.ott` and `goat_ln.ott` define the core
-  calculus; `proofs/GoatSound.v` proves `progress`, `preservation` and
+  calculus; `proofs/Soundness/Sound.v` proves `progress`, `preservation` and
   `soundness` for it with 0 admits; ADR 0030's T1–T3 verify the parser for the
   same fragment.
 
@@ -31,7 +31,7 @@ are well typed.
    correctness. Those are compiler-correctness claims, not type-system claims.
 2. **Two theorems per feature.**
    - **Soundness of the rules.** A program the typing rules accept can't get
-     stuck (progress and preservation), as `GoatSound.v` proves for the core.
+     stuck (progress and preservation), as `proofs/Soundness/Sound.v` proves for the core.
    - **The checker matches the rules.** A formal model of the checker's
      inference algorithm is sound (every type it infers is derivable from the
      rules) and complete (it infers a principal type for every program the
@@ -112,7 +112,7 @@ every lemma already written). Doing it before tags costs one pass over the
 existing files. Decision 3's elaboration theorem needs variants, methods and the
 algorithm model, so it stays with the later phase.
 
-What #488 settled, with the owner (`docs/design/recursive-types-plan.md` has the
+What #488 settled, with the owner (`docs/archive/recursive-types-plan.md` has the
 options weighed):
 
 - `fold(e)` and `unfold(e)` are explicit terms, `fold` is unannotated, and
@@ -136,8 +136,8 @@ options weighed):
 
 ## Amendment (2026-11-22): what the elaboration theorem states
 
-Decision 3's "with the same behaviour" is made precise, in `proofs/GoatElab.v`
-and `docs/design/phase5-proof-plan.md` section 2.3.
+Decision 3's "with the same behaviour" is made precise, in `proofs/Inference/Elaboration/Elab.v`
+and `docs/archive/phase5-proof-plan.md` section 2.3.
 
 - **The theorem is the soundness of W, with W returning the elaborated term.**
   `infer_elab fuel e = Some (D, e', T)` implies `typing D nil e' T` and
@@ -161,7 +161,7 @@ above states it, with these additions that the work settled.
 
 - **W ties knots and returns the elaborated term.** `infer_elab_sound` and
   `infer_guarded` (every recursive type W returns is guarded) are checked closed
-  in `GoatAssumptions.v`, 19 theorems in all, with 0 admits and no axioms.
+  in `proofs/Assumptions.v`, 19 theorems in all, with 0 admits and no axioms.
   `unify_grp` ties the members of a recursive group, and `unify_pw` is gone.
 - **Head coercions, as the amendment chose.** A difference below a function type
   or a record field is refused, not eta-expanded.
@@ -171,7 +171,7 @@ above states it, with these additions that the work settled.
 - **The parser fragment covers a dot call on any receiver** (ADR 0031 decision 2),
   and `::`.
 - **The differential test compares the result.** Of the 42 recursive-type programs
-  in the corpus, 31 are compared with 0 mismatches. `proofs/README.md` holds the
+  in the corpus, 31 are compared with 0 mismatches. `differential/README.md` holds the
   per-feature skip counts.
 
 Not proved, and still open. Each is sound (W or the calculus refuses more than the
@@ -204,7 +204,7 @@ the whole grammar except `foreign` declarations and the structured type syntax
 
 - **T1 over text, as a dichotomy.** A source the lexer model and the PEG accept
   denotes a locally closed term or is a shape lowering reports (`Reject`).
-  `parse_text_denotes` and `parse_fuel_denotes_lc` are in `GoatAssumptions.v`; the
+  `parse_text_denotes` and `parse_fuel_denotes_lc` are in `proofs/Assumptions.v`; the
   first rests on the two Unicode identifier predicates only
   (`parse_text_denotes_xid`, last in the file).
 - **T2** is for any grammar; **T3** covers the printable core, grown through
@@ -216,17 +216,17 @@ the whole grammar except `foreign` declarations and the structured type syntax
 - **Not proved.** Lowering, the Rust interpreter and lexer, recovery (a Rust test
   holds that valid input recovers to the strict tree), the Unicode tables, the
   formatter's style, `foreign` and the structured type syntax, and the equality of `Den`'s
-  function groups with the checker's `settle` (`proofs/README.md`).
+  function groups with the checker's `settle` (`proofs/Syntax/Groups/`).
 
 ## Amendment (2026-11-25): what the completeness theorem proves, and what it does not
 
 Phase 7 (#456) proved algorithm W complete for a fragment of the language, as
-`infer_complete_core_plain` (`proofs/GoatAssumptions.v`, closed under the global
+`infer_complete_core_plain` (`proofs/Assumptions.v`, closed under the global
 context).
 
 - **Proved.** Take a closed program built from variables, constants, `program`,
   a call, `if`, the operators, a comparison, `float(e)` and `let`, and a
-  derivation of it in the monomorphic core (`mtyping`, `GoatCompletePlain.v`): the
+  derivation of it in the monomorphic core (`mtyping`, `proofs/Completeness/Fragment/Collapse.v`): the
   rules of `typing` at `d_any` with every `let` binding a monotype (a binding of
   a value too, so long as it is used at one type) and the conversion rule, over
   any types, records and recursive types included. Then the algorithm succeeds
@@ -241,7 +241,7 @@ context).
 - **Not proved.** A `let` whose binding is used at two types (a scheme with a
   quantifier), the `Numeric`- or `Eq`-polymorphic `let`, `letrec`, records and
   their projection, spread and restrict, tags and `match`, recursive types and
-  methods. The algorithm's incompleteness table (`docs/design/phase7-proof-plan.md`
+  methods. The algorithm's incompleteness table (`docs/archive/phase7-proof-plan.md`
   section 3) stands for them, and so does its measurement: the corpus
   differential (`make differential`) and the nightly fuzz (stage 7.10) compare
   the checker with the extracted algorithm on what the theorem does not reach.
@@ -265,11 +265,11 @@ context).
 
 ## Amendment (2026-11-30): the polymorphic `let`
 
-Stage 7.9b added `infer_complete_core_poly` (`proofs/GoatAssumptions.v`, closed
+Stage 7.9b added `infer_complete_core_poly` (`proofs/Assumptions.v`, closed
 under the global context) for the polymorphic `let`.
 
 - **Proved.** A closed program built from the same constructs, with a derivation
-  in `ptyping` (`GoatCompletePoly.v`): the record-free core over contexts of
+  in `ptyping` (`proofs/Completeness/Fragment/PolyLet.v`): the record-free core over contexts of
   schemes and an arbitrary kinding environment, where a `let` of a value
   generalizes every atom of its binding's type that the context lacks, at any
   sorts the binding's derivation is checked under (`Numeric`- and
@@ -282,7 +282,7 @@ under the global context) for the polymorphic `let`.
   environment, and the generalization pins nothing (the unit type, `Tm = Unit`,
   in `T_Let`), so every atom of the binding's type the context lacks is
   generalized.
-- **Why the collapse of `GoatCompletePlain.v` does not extend.** Under a
+- **Why the collapse of `proofs/Completeness/Fragment/Collapse.v` does not extend.** Under a
   quantifier, sending a record to `Float` changes which atoms occur, hence which
   atoms a `let` generalizes: an atom held only under a record in the context
   is pinned in the original derivation and free (so generalized) after the
@@ -295,23 +295,23 @@ under the global context) for the polymorphic `let`.
 ## Amendment (2026-11-30): records without spread, first part
 
 Stage 7.9c has not produced a closed theorem and adds no entry to
-`proofs/GoatAssumptions.v`. `proofs/GoatCompleteRecs.v` proves the induction's
+`proofs/Assumptions.v`. `proofs/Completeness/Fragment/RecordFreeCore.v` proves the induction's
 cases for a projection and a restriction over the fragment (`DoneQ_proj`,
 `DoneQ_restrict`) and the reading of a record-free core run as a premise
 (`DoneQ_of_DoneW`), each from the already-proved unifier at the fragment. The
 statement of completeness is unchanged: the proved fragment is the one of the
 polymorphic-`let` amendment above, and records, tags, `match`, `letrec`, spread,
 recursive types and methods remain covered by the differential check and the
-fuzzer. The plan note (`docs/design/phase7-proof-plan.md`, "stage 7.9c") lists
+fuzzer. The plan note (`docs/archive/phase7-proof-plan.md`, "stage 7.9c") lists
 what a closed record theorem still needs.
 
 ## Amendment (2026-12-01): records, tags and `match` in the induction
 
-Stages 7.9d and 7.9e add no entry to `proofs/GoatAssumptions.v`. The induction
-over the fragment (`infer_complete_Q`, `proofs/GoatCompleteQ.v`) now covers,
+Stages 7.9d and 7.9e add no entry to `proofs/Assumptions.v`. The induction
+over the fragment (`infer_complete_Q`, `proofs/Completeness/Fragment/Induction.v`) now covers,
 besides the 7.9d cases, a record literal without methods or spread
-(`GoatCompleteQRec.v`), tag construction (`GoatCompleteQCon.v`) and `match`
-(`GoatCompleteQArms.v`, `GoatCompleteQMatch.v`), each from the already-proved
+(`proofs/Completeness/Fragment/RecordLiteral.v`), tag construction (`proofs/Completeness/Fragment/TagConstruct.v`) and `match`
+(`proofs/Completeness/Fragment/Arms.v`, `proofs/Completeness/Fragment/Match.v`), each from the already-proved
 unifier at the fragment. The named hypotheses of the class `ctypingQ` are: types
 are even and in the fragment (`PQ`), contexts bind monotypes, no generalizing
 `let`, a method-free literal, a group whose parameter list has the declared
@@ -326,7 +326,7 @@ statement of completeness is unchanged.
 
 ## Amendment (2026-12-01): variables at schemes in the induction
 
-Stage 7.9f adds no entry to `proofs/GoatAssumptions.v`. `ctypingQ` now reads a
+Stage 7.9f adds no entry to `proofs/Assumptions.v`. `ctypingQ` now reads a
 variable at an instance (`instQ`) of any scheme its context binds, and
 `infer_complete_Q` covers it (`Q_var`). Two named class premises are new. First,
 an instance sends every quantified presence atom to `Unit` (`PresI`): the
@@ -343,7 +343,7 @@ statement of completeness is unchanged.
 
 ## Amendment (2026-12-01): the presence-free `let` is staged
 
-Stage 7.9g adds no entry to `proofs/GoatAssumptions.v` and no rule to `ctypingQ`.
+Stage 7.9g adds no entry to `proofs/Assumptions.v` and no rule to `ctypingQ`.
 It proves `rh_t_nil` (a use of a scheme with no quantified presence atom holds no
 equation) and records, in the plan's stage 7.9g note, why the ratified invariant
 (run types hold no presence variable) is a unifier lemma over `rewrite_row`'s
@@ -352,9 +352,9 @@ of completeness is unchanged.
 
 ## Amendment (2026-12-01): run types hold no presence variable
 
-Stage 7.9g1 adds no entry to `proofs/GoatAssumptions.v` and no rule to `ctypingQ`. It proves
+Stage 7.9g1 adds no entry to `proofs/Assumptions.v` and no rule to `ctypingQ`. It proves
 the invariant the previous amendment named: the unifier's composed substitution leaves no
-presence variable in a type whose presences are all `Unit` (`GoatCompleteNvU.v`). The proof
+presence variable in a type whose presences are all `Unit` (`proofs/Completeness/Fragment/NoPresenceUnifier.v`). The proof
 is the pending-presence measure through `rewrite_row`'s step: an intermediate substitution may
 bind a row variable to `l ^ p : a ; r'`, and any substitution that sends the entry's presence
 to `Unit` composes with it to one without presence variables, so the induction over the fuel
@@ -365,10 +365,10 @@ and through `DoneQ`, which now concludes with the held equations `nil`. The gene
 
 ## Amendment (2026-12-01): the generalizing `let`, what blocks it
 
-Stage 7.9g2 is partial. It adds no entry to `proofs/GoatAssumptions.v` and no rule to
-`ctypingQ`. `GoatCompleteLetQ.v` proves the environment moves the `let` case needs
+Stage 7.9g2 is partial. It adds no entry to `proofs/Assumptions.v` and no rule to
+`ctypingQ`. `proofs/Completeness/Fragment/LetDerivationReads.v` proves the environment moves the `let` case needs
 (`LiveG_dd`, `CIP_env`, read on the atoms of canonical representatives), and
-`GoatCompleteMonoT.v` exposes the instance `gen_monoT` builds (`gmT_inst_w`).
+`proofs/Completeness/Conversion/GenMono.v` exposes the instance `gen_monoT` builds (`gmT_inst_w`).
 
 Two things the earlier notes expected to need decisions turned out not to. The class premise
 that no scheme quantifies a presence atom is a theorem: the bound term's run type is `nv`
@@ -380,7 +380,7 @@ inside those of the representative of `Sg x`, which the avoid-set bounds.
 
 ## Amendment (2026-12-01): stage 7.9g3, partial
 
-`CQ_Let` is still not in `ctypingQ`, and no entry joins `proofs/GoatAssumptions.v`. The stage proves pieces the
+`CQ_Let` is still not in `ctypingQ`, and no entry joins `proofs/Assumptions.v`. The stage proves pieces the
 comparison scheme needs: `CIP_frozen`, `pf_img`, `teq_pf_er`, `er_ap_lct`; `instAt` now states `prf` of its row
 images. The ratified `pf`-of-live-images state clause is replaced by a derivation: `teq` relates a `mu` only to a
 `mu`, so a type whose image is convertible to a type in the fragment has its atoms' images in the fragment.
@@ -394,7 +394,7 @@ The statement of completeness is unchanged.
 ## Amendment (2026-12-01): stage 7.9g4, the generalizing `let` is in `ctypingQ`
 
 `ctypingQ` gains `CQ_Let`, and `infer_complete_Q` its case; `infer_complete_Q` and `infer_complete_Q_closed` stay
-closed under the global context. No entry joins `proofs/GoatAssumptions.v` and the statement of completeness is
+closed under the global context. No entry joins `proofs/Assumptions.v` and the statement of completeness is
 unchanged.
 
 `CQ_Let` carries the ratified avoid-set quantifier: the bound type `T1`, the sorts `k`, the kinds `rk` and the pin
@@ -418,13 +418,13 @@ equivalence of derivations under pointwise-equal environments and contexts for `
 ## Amendment (2026-12-01): stage 7.9h, the polymorphic core embeds in `ctypingQ`
 
 `ptyping` (the record-free core with polymorphic `let`) embeds in `ctypingQ`: `ptyping_ctypingQ` in
-`GoatCompleteQPoly.v` redoes `ptyping_ctyping_n` for the `B`-indexed `let`. `infer_complete_core_poly` is now a
+`proofs/Completeness/Fragment/PolyCore.v` redoes `ptyping_ctyping_n` for the `B`-indexed `let`. `infer_complete_core_poly` is now a
 corollary of `infer_complete_Q_closed`; its old proof is deleted and the statement is unchanged. One entry joins
-`proofs/GoatAssumptions.v`, `infer_complete_records_poly`, so the list grows from 31 to 32 closed theorems (the
+`proofs/Assumptions.v`, `infer_complete_records_poly`, so the list grows from 31 to 32 closed theorems (the
 lexer's `parse_text_denotes_xid` stays last).
 
 The embedding needs the generalized atoms of a `let` renamed away from `B`, for every `B`, so the swap is a function of
-`B`. `swap_g` rebuilds the renamer of `GoatCompleteFresh.v` with a witness in `Type`: `fresh_even_sig` takes the least
+`B`. `swap_g` rebuilds the renamer of `proofs/Completeness/Core/Freshen.v` with a witness in `Type`: `fresh_even_sig` takes the least
 even atom outside a finite set by `constructive_indefinite_ground_description_nat`, which adds no axiom. A variable is
 read at `instQ`; for a record-free scheme the row-sort, numeric-record and presence clauses are vacuous
 (`pinst_instQ`). `ctypingQ` needs no invariance under pointwise-equal environments or equivalent contexts, because
@@ -443,28 +443,28 @@ avoid-set, so `ctyping` does not embed in `ctypingQ`; deleting it would also del
 
 ## Amendment (2026-12-01): stage 7.9i, the monomorphic core and `typing` convert to the fragment
 
-`rtyping` (the monomorphic core) embeds in `ptyping` (`GoatCompleteQPlain.v`), so `infer_complete_core_plain` is a
+`rtyping` (the monomorphic core) embeds in `ptyping` (`proofs/Completeness/Fragment/MonoEmbed.v`), so `infer_complete_core_plain` is a
 corollary of `infer_complete_core_poly` and of `infer_complete_Q_closed`, with its statement unchanged. The old
 induction over `ctyping` is deleted: `infer_complete_core`, `infer_complete_core_closed`, `infer_complete_core_mono`,
 `rtyping_ctyping`, `ptyping_ctyping`, and the lemmas only they used. This supersedes the 7.9h line that
 `infer_complete_core_closed` stays.
 
-`qtyping` (`GoatCompleteQTyping.v`) is the fragment of `typing` that `ctypingQ` covers, in `typing`'s own premises, with
+`qtyping` (`proofs/Completeness/Fragment/FromTyping.v`) is the fragment of `typing` that `ctypingQ` covers, in `typing`'s own premises, with
 each limit a named premise of one rule: types in `PQ`, no `Bool` presence (`PresI`), `NoRecordArith` (issue #720),
 conversion by `teq`, a `let` of a value that generalizes nothing (`NoGenLet`), and no rule for spread, `letrec`, methods,
 `fold` or `unfold`. `qtyping_typing` shows it is a restriction of `typing`; `qtyping_ctypingQ` converts it;
-`infer_complete_typing_records` is the headline over a closed derivation. It joins `proofs/GoatAssumptions.v`, so the
+`infer_complete_typing_records` is the headline over a closed derivation. It joins `proofs/Assumptions.v`, so the
 list grows from 32 to 33 closed theorems (the lexer's `parse_text_denotes_xid` stays last). No axiom and no admit.
 
-Stage 7.9j closes one of the two gaps. `atyping` (`GoatCompleteQAnyRen.v`) drops the premises that fix a derivation's
-atoms and renames a derivation over rows, tags and `match` (`atyping_ren_mut`); `GoatCompleteQAnyConv.v` converts it to
+Stage 7.9j closes one of the two gaps. `atyping` (`proofs/Completeness/Fragment/AnyRenaming.v`) drops the premises that fix a derivation's
+atoms and renames a derivation over rows, tags and `match` (`atyping_ren_mut`); `proofs/Completeness/Fragment/AnyConversion.v` converts it to
 `ctypingQ` by swapping each node's invented type to fresh even atoms. A `let` is read at the binding's own type, which
 also covers `T_LetMono` at a value. `infer_complete_typing_records_any` is the headline beside
 `infer_complete_typing_records`, which it subsumes (`qtyping_atyping`); the list grows to 34. No axiom and no admit.
 
 Stage 7.9k closes the other gap, the generalizing `let`. `atyping` gains `AT_LetG` and contexts of schemes, renaming is
 by a pair of involutions (type atoms and row atoms share a namespace that a `let` must split), and the `let` case
-(`GoatCompleteQAnyLet.v`) builds `CQ_Let`'s avoid-set family from the `let`'s own swap: one swap makes the atoms its
+(`proofs/Completeness/Fragment/AnyLet.v`) builds `CQ_Let`'s avoid-set family from the `let`'s own swap: one swap makes the atoms its
 scheme leaves free even, then for each avoid-set a swap sends the generalized atoms to fresh even ones. The bound term
 moves by `atyping_mono` (the renamed environment only refines the original's sorts), the body by `atyping_al`. `qtyping`
 drops `NoGenLet`, and `infer_complete_typing_records` becomes a corollary of `infer_complete_typing_records_any`
@@ -480,7 +480,7 @@ Stage 7.10b covers the object literal, and finds that no object literal is in th
 Decision 6 ties the proven algorithm to the Rust checker by differential testing. For the unifier
 that is no longer the whole story. ADR 0044 (2026-12-01 amendment) verifies the real
 `unify/` crate with Verus, inline in `unify/src/*.rs`, and the shipped unifier runs that verified
-code first: `unify_plain` in `unify/src/plain.rs` handles every pair inside its fragment and hands
+code first: `unify_plain` in `unify/src/plain/mod.rs` handles every pair inside its fragment and hands
 the rest to the old code. On the equivalence corpus, 1,152 of 1,167 row pairs sit wholly inside
 the verified kernel (`checker/tests/plain_coverage.rs`). For those, soundness is a theorem about
 the code that runs, not a test result. The Coq model and the differential test stay: they cover
@@ -500,7 +500,7 @@ What the theorem does not cover, stated plainly:
 - **Everything outside the kernel.** A pair that escapes claims nothing; the rest of the unifier
   has unit tests and the differential test, as before.
 - **Trusted assumptions.** The proofs rest on the table in `proofs/verus/README.md` ("Trusted
-  assumptions"): vstd's specifications, the `Outside` trait's contracts for the old code, and
+  items"): vstd's specifications, the `Outside` trait's contracts for the old code, and
   the finite store at entry, among others.
 
 The gate follows. A PR that changes `unify/**` must pass the `verus` check

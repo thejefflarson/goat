@@ -3,6 +3,8 @@
 A typed, GC-free, embeddable scripting language for creative coding — kids start
 with a turtle. See `docs/plan.md` for the roadmap and `docs/adr/` for the
 decisions that are expensive to reverse.
+`docs/architecture.md` maps the crates and the pipeline; `docs/verification.md` explains
+the proof stack.
 
 ## Comments: keep them to a minimum
 

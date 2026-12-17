@@ -1,4 +1,4 @@
-//! `vtyping` of `proofs/GoatVTyping.v` as a Verus specification. The types and terms mirror
+//! `vtyping` of `proofs/Certificate/VTyping.v` as a Verus specification. The types and terms mirror
 //! `syntax.rs` and `env/` one constructor each, with atoms, labels and indices as `nat` and
 //! finite maps and sets as `Seq`, `Set` and `Map`. `Deriv`, `FDeriv` and `ADeriv` have one
 //! variant per constructor of `vtyping`, `vfield_typing` and `varms`, under the same names; a

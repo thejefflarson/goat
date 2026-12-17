@@ -1,6 +1,6 @@
 # `vtyping` in Verus: the audit table
 
-`cert/src/spec/` transcribes `vtyping`, `vfield_typing` and `varms` of `proofs/GoatVTyping.v`
+`cert/src/spec/` transcribes `vtyping`, `vfield_typing` and `varms` of `proofs/Certificate/VTyping.v`
 (ADR 0045, decision 2) into a Verus specification. Verus verifies the crate with
 `proofs/verus/run.sh cert`; a normal `cargo build` does not compile the module (it sits behind
 `cfg(verus_keep_ghost)`).
@@ -75,7 +75,7 @@
 | `finer` (inductive) | `finer` | The six constructors as one disjunction. |
 | `rlacksD`, `rkok` | `rlacks_d`, `rkok` | |
 | `nfT`, `nfR` | `nf_typ`, `nf_row` | |
-| `teq` (inductive, with `trans` and `sym`) | `teq` | **Decision procedure, not the relation.** Equal canonical forms: rows sorted by label (stable), a present `Maybe` written as the field, congruence under every type constructor. It accepts only pairs `teq` relates (`req_swap`, `req_swap_em`, `req_swap_mm`, `req_pre`, congruence) and not all of them (it ignores `req_absf`). `canon_teq` in `proofs/GoatCanon.v` proves equal canonical forms are `teq`, over a Rocq `canon_typ`/`canon_row` that mirror the Verus spec clause for clause. |
+| `teq` (inductive, with `trans` and `sym`) | `teq` | **Decision procedure, not the relation.** Equal canonical forms: rows sorted by label (stable), a present `Maybe` written as the field, congruence under every type constructor. It accepts only pairs `teq` relates (`req_swap`, `req_swap_em`, `req_swap_mm`, `req_pre`, congruence) and not all of them (it ignores `req_absf`). `canon_teq` in `proofs/Certificate/CanonicalForms.v` proves equal canonical forms are `teq`, over a Rocq `canon_typ`/`canon_row` that mirror the Verus spec clause for clause. |
 | `teqD D T T'` | `teq_d` | `teq` of the two `nf`s, as in Coq. |
 | `unroll_eq`, `unroll_row`, `meths_shared` | `unroll_receiver`, `meths_shared` | `exists n, unroll_receiver n T Rs` is `T` after at most `n` unrollings of a leading `mu`, a function from the receiver up to `teq`. It implies `exists n Rr, unroll_eq n T (Arrow (Record Rs) Rr)` (`UE_unfold`, `UE_trans`, `UE_arrow`, `UE_teq`) and is not equivalent: `unroll_eq` can unroll inside the argument and the result. |
 | `bin_sig` (inductive) | `bin_sig` | `sig_ring`, `sig_whole`, `sig_quot`, `sig_cmp` as one disjunction; `kind o` as `kind_ring`, `kind_whole`, `kind_cmp`. |
@@ -107,7 +107,7 @@
    `teq`; `a_method_receiver_is_compared_by_teq_not_by_the_kinding_environment` in
    `cert/tests/vtyping.rs` fails without the change. No premise of a Rocq file changed.
 2. **`teq` and `unroll_eq` are relations in Rocq and decision procedures in Verus.** Two Rocq lemmas close the
-   gap: `canon_teq` (`proofs/GoatCanon.v`) and `unroll_receiver_unroll_eq` (`proofs/GoatUnroll.v`). The
+   gap: `canon_teq` (`proofs/Certificate/CanonicalForms.v`) and `unroll_receiver_unroll_eq` (`proofs/Certificate/ReceiverUnroll.v`). The
    second is not an equivalence: `unroll_eq` can also unroll inside the argument and the result.
 
 ## S4: the executable checker against this specification
@@ -144,13 +144,13 @@ nothing to prove for them.
 
 1. `check(cert)` returning `Ok` implies `derivable(d_any, host_ctx(cert.host), cert.exp, cert.ty)`: some
    `spec::Deriv` satisfies `valid` (Verus, `check`'s postcondition, from `infer` rule by rule).
-2. `valid` is `vtyping` of `proofs/GoatVTyping.v`, transcribed constructor for constructor (the tables
+2. `valid` is `vtyping` of `proofs/Certificate/VTyping.v`, transcribed constructor for constructor (the tables
    above), with two side conditions decided where Rocq states relations:
-   - `teq`: equal canonical forms imply `teq` (`canon_teq`, `proofs/GoatCanon.v`).
+   - `teq`: equal canonical forms imply `teq` (`canon_teq`, `proofs/Certificate/CanonicalForms.v`).
    - `unroll_eq` on a method receiver: `unroll_receiver n T Rs` implies
      `unroll_eq n T (Arrow (Record Rs) Rr)` for some `Rr` (`unroll_receiver_unroll_eq`,
-     `proofs/GoatUnroll.v`), which gives `meths_shared`.
-3. `vtyping` implies `typing` (`GoatVTyping.v`).
+     `proofs/Certificate/ReceiverUnroll.v`), which gives `meths_shared`.
+3. `vtyping` implies `typing` (`proofs/Certificate/VTyping.v`).
 
 Each link is proved. The Verus links rest only on the trusted base below.
 
@@ -169,7 +169,7 @@ in `cert/`; the only unverified bodies are these `external_body` items.
 
 There is no `teq` or `unroll_eq` link in the base: both bridge lemmas are proved in Rocq
 (`canon_teq`, `unroll_receiver_unroll_eq`), and neither adds a premise or an axiom. The Rocq files
-are not in `GoatAssumptions.v`; `Print Assumptions` on each reports "Closed under the global context".
+are not in `proofs/Assumptions.v`; `Print Assumptions` on each reports "Closed under the global context".
 
 ### What the proof changed in the executable code
 

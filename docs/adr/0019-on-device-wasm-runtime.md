@@ -60,7 +60,7 @@ story is proven. This ADR records both, and the migration between them.
 are load-bearing.** ADR 0013 decided that goat has *no loop node*: `repeat n times`,
 `for i from a to b`, and `for x in xs` all lower, in the checker, to a local
 self-recursive function whose recursive call is in tail position — "the tail call is
-the jump" (`checker/src/lower.rs`). The MIR interpreter runs those in constant stack
+the jump" (`checker/src/lower/`). The MIR interpreter runs those in constant stack
 via a trampoline (`Flow::Tail`, `mir/src/interp.rs`), and the wasm backend lowers
 `Expr::TailCall` to the tail-call proposal's `return_call` / `return_call_indirect`
 (`wasm/src/lib.rs`). So tail calls are the implementation of **all iteration in the

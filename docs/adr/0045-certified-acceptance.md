@@ -1,7 +1,7 @@
 # ADR 0045 — Verify the shipped checker by certified acceptance
 
 - Status: accepted (2026-12-14).
-- Supersedes: [ADR 0044](0044-verify-the-real-unifier-with-aeneas.md), "Amendment 2026-12-14,
+- Supersedes: [ADR 0044](0044-verify-the-real-unifier-with-verus.md), "Amendment 2026-12-14,
   fifth part" (the Verus proof work winds down). The rest of ADR 0044 stands.
 - Amends: [ADR 0037](0037-the-proofs-cover-the-whole-language.md) decision 3 (recursive types are
   iso-recursive in the calculus) and decision 2's second theorem (the checker's completeness).
@@ -9,11 +9,11 @@
 
 ## Context
 
-The proofs cover `typing` in `proofs/GoatDefs.v`, a calculus, and a Rocq model of Algorithm W
+The proofs cover `typing` in `proofs/Calculus/Defs.v`, a calculus, and a Rocq model of Algorithm W
 that is sound and (for a fragment) complete against it. The shipped checker is Rust. ADR 0037 ties
 the two by a differential test, and ADR 0044 started tying the unifier by proof, with Verus.
 
-Proving the whole Rust checker, `infer.rs` included, correct is expensive: it is about 4,700
+Proving the whole Rust checker, `infer/` included, correct is expensive: it is about 4,700
 lines of mutable state, held equations, flows and budgets, and ADR 0044 already measured the
 repair cost of proof-covered code. The owner does not need the checker proved. The
 claim worth having is narrower: **every program the shipped checker accepts is well typed in the
@@ -27,7 +27,7 @@ certificate fail to verify, which is visible, instead of making a bad program ru
 ## Decision
 
 1. **Every acceptance emits a certificate.** It holds:
-   - the program as a term of the calculus (`exp` in `GoatDefs.v`);
+   - the program as a term of the calculus (`exp` in `proofs/Calculus/Defs.v`);
    - the type of every node;
    - for each use of a polymorphic name, the instantiation of the scheme's quantified variables;
    - for each generalizing `let` and `letrec`, the variables generalized, and the sort and row
@@ -45,7 +45,7 @@ certificate fail to verify, which is visible, instead of making a bad program ru
    certificate carries. A Rocq theorem proves `vtyping` sound against `typing`. A Verus proof
    shows the Rust code implements `vtyping`. Together they say: if `goat_cert` accepts a
    certificate, the program is well typed in `typing`, and `typing` is already proved to
-   prevent stuck states (`GoatSound.v`).
+   prevent stuck states (`proofs/Soundness/Sound.v`).
 
 3. **Shadow first, enforce last.** Milestones S2 to S5 run the verifier next to the checker and
    only report disagreement (in CI and in the nightly fuzz). S6 enforces it: a program whose
@@ -95,7 +95,7 @@ certificate fail to verify, which is visible, instead of making a bad program ru
      s-expression writer in `checker/examples/core_corpus.rs`, so the differential test
      against Rocq W already exercises it on every corpus program. A bug in it that makes a
      program well typed when the checker's tree was not is possible, and is the largest seam.
-   - **vstd, Verus and Rocq**, as in the "Trusted assumptions" table of `proofs/verus/README.md`.
+   - **vstd, Verus and Rocq**, as in the "Trusted items" section of `proofs/verus/README.md`.
    - **The backend honouring the certificate's float sites.** The certificate says where an
      `Int` is widened; mono and codegen must widen exactly there.
 
@@ -138,14 +138,14 @@ construct with no rule. Three findings shape the milestones:
 ## Consequences
 
 - The verified claim is exactly the one the owner wants: an accepted program is well typed. It
-  holds for the shipped Rust, and it survives changes to `infer.rs`, because those can only
+  holds for the shipped Rust, and it survives changes to `infer/`, because those can only
   break certificates, which the shadow phase and the fuzzers show.
 - Verified code is small (the certificate checker), not 4,700 lines of mutable inference.
 - A rejected program the checker should have accepted is not covered. That is phase C, and the
   differential keeps watching it.
 - The certificate costs time and memory on every check. S2 measures it against the scale
   budgets before S6 enforces anything.
-- The calculus gets a new conversion rule, so `GoatSound.v` (progress, preservation) and the
+- The calculus gets a new conversion rule, so `proofs/Soundness/Sound.v` (progress, preservation) and the
   differential need re-proving over it. The rule is additive, so the work is a new case in each
   induction, not a rewrite.
 
