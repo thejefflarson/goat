@@ -98,7 +98,7 @@ specifications mean, and the registry of trusted items.
   and refutable up to `req` on a defined class of inputs, and keeps the store finite. The
   surrounding pieces are verified too: the trail-stamped table, the store and its invariant,
   instantiation, generalization, the environment index, numeric widening, recursive groups.
-  What Verus does not cover is the rest of `unifier.rs` (knots, receivers, rows with entries of
+  What Verus does not cover is the rest of `unify/src/unifier/` (knots, receivers, rows with entries of
   uncertain presence) and the checker's use of the unifier above it; the verification README
   lists both.
 - **`cert/`** ([ADR 0045](adr/0045-certified-acceptance.md)). The certificate checker `check`

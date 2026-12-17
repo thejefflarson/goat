@@ -66,19 +66,19 @@ Everything below sits inside `verus!` in `unify/src/` unless a path says otherwi
 
 | Module | What it proves |
 | --- | --- |
-| `table.rs` | The trail-stamped table: `wf` holds after every operation; a write takes the next trail position and changes nothing a reader sees at an earlier position or for another variable; `get` returns the model's newest slot before the view's position. |
-| `store.rs` | The checker's substitutions, kinds, lacks, receiver definitions and id counter, behind operations whose preconditions are the caller's. `Store::wf` ties each table to the variables that exist, and keeps type-to-type bindings acyclic. The abstraction map is `typ_at`, `row_at`, `sort_at`, `row_sort_at`, `lacks_at`. |
-| `plain/`, `req.rs` | The plain fragment of the unifier (below), and finished types and rows up to `req` as an equivalence relation. |
-| `inst.rs` | Instantiating a scheme: fresh ids, inherited kinds and lacks, the renamed body (`rename_ty`, `instantiate`), and `reheld_ty`, which re-opens the entries of uncertain presence a scheme carried. |
-| `quantify.rs` | Generalization: the variables a scheme quantifies, and `quantify_group`, which gives every member of a recursive group the same withheld set. |
-| `envindex.rs`, `envtrack.rs`, `resolve.rs` | The environment index (which symbols mention which variables), its sync after the substitution changes, and the variables a type still ends in. |
+| `subst/table.rs` | The trail-stamped table: `wf` holds after every operation; a write takes the next trail position and changes nothing a reader sees at an earlier position or for another variable; `get` returns the model's newest slot before the view's position. |
+| `subst/store.rs` | The checker's substitutions, kinds, lacks, receiver definitions and id counter, behind operations whose preconditions are the caller's. `Store::wf` ties each table to the variables that exist, and keeps type-to-type bindings acyclic. The abstraction map is `typ_at`, `row_at`, `sort_at`, `row_sort_at`, `lacks_at`. |
+| `plain/`, `equiv/` | The plain fragment of the unifier (below), and finished types and rows up to `req` as an equivalence relation. |
+| `scheme/inst.rs` | Instantiating a scheme: fresh ids, inherited kinds and lacks, the renamed body (`rename_ty`, `instantiate`), and `reheld_ty`, which re-opens the entries of uncertain presence a scheme carried. |
+| `scheme/quantify.rs` | Generalization: the variables a scheme quantifies, and `quantify_group`, which gives every member of a recursive group the same withheld set. |
+| `env/index.rs`, `env/track.rs`, `free_vars.rs` | The environment index (which symbols mention which variables), its sync after the substitution changes, and the variables a type still ends in. |
 | `rec.rs` | `close_rec`, the recursive type a record literal's receiver is bound to. |
-| `flow.rs` | Numeric widening: the least assignment of `Int` and `Float` to the variables of a binding, and the narrowing flows it reports. |
-| `cycles.rs` | Reachability for the held-equation cycle cut. |
-| `ty.rs`, `kinds.rs`, `span.rs` | The type definitions the proofs name. |
+| `widen.rs` | Numeric widening: the least assignment of `Int` and `Float` to the variables of a binding, and the narrowing flows it reports. |
+| `cut.rs` | Reachability for the held-equation cycle cut. |
+| `types/ty.rs`, `types/kinds.rs`, `span.rs` | The type definitions the proofs name. |
 | `cert/src/` | `check` implements the specification `vtyping` in `cert/src/spec/`, rule for rule. The audit is [`docs/design/vtyping-audit.md`](../../docs/design/vtyping-audit.md). |
 
-The rest of `unify/src/unifier.rs` (everything outside the plain fragment), the unit tests and the
+The rest of `unify/src/unifier/` (everything outside the plain fragment), the unit tests and the
 checker's use of the unifier sit outside `verus!`. Verus reads them as external code. They have
 unit tests, not proofs.
 
@@ -151,7 +151,7 @@ types are `teq_req`.
 
 ### Up to `req`
 
-Two rows are related (`rperm`, in `req.rs`) when they end alike (the first row variable or `Empty`,
+Two rows are related (`rperm`, in `equiv/kt.rs`) when they end alike (the first row variable or `Empty`,
 and it must be the same one) and, for each label, the entries with that label, in order, are
 related pairwise, field and method flag. An entry of uncertain presence is read as `req` reads it:
 present as an extension, absent as no entry when the row behind it lacks the label, and absent with
@@ -189,7 +189,7 @@ follows a grown row the lack of that label, would not be more general than such 
 ## Subjects within the plain unifier
 
 **Sorts.** A type variable carries a sort (`Any`, `Eq`, `Numeric`, `Literal`, `Quot`) from the
-built-in constraints (`kinds.rs`). A plain bind refuses a type that does not satisfy the variable's
+built-in constraints (`types/kinds.rs`). A plain bind refuses a type that does not satisfy the variable's
 sort. `sat_b` and `rsat_b` restate the calculus's `sat` and `rsat` for `respects`; `ssat` and `rssat`
 are conservative readings that imply them and that the bind step proves (`binds_sorted`). `Appendable`
 and `Ordered` have no sort in the calculus and read as `Any`; the plain code checks them as the old
@@ -224,7 +224,7 @@ the old code ties the knot.
 
 ## Around the unifier
 
-**Instantiation (`inst.rs`).** `instantiate(store, vars, binders, skip_bound)` takes one fresh id per
+**Instantiation (`scheme/inst.rs`).** `instantiate(store, vars, binders, skip_bound)` takes one fresh id per
 quantified variable and returns the renaming. After it, `wf` and `now` hold, the substitutions are
 unchanged (every type reads as before), the fresh ids are `next_id ..` in order while ids last, and
 each fresh variable inherits the kinds, row kinds and lacks of the one it replaces. `reheld_ty`
@@ -233,14 +233,14 @@ variable of its own and an equation from that variable to the renamed field is a
 caller's list, with ids taken in the order the checker mints them. Outside: origins, spans, which
 equations a scheme carries, and the choice of the variables.
 
-**Generalization and groups (`quantify.rs`, `rec.rs`).** `quantify_group` gives every member of a
+**Generalization and groups (`scheme/quantify.rs`, `rec.rs`).** `quantify_group` gives every member of a
 recursive group the same withheld answer, so none depends on the order members are taken in;
 `lemma_members_row` ties this to the calculus (quantifying the group as one record quantifies what the
 members' sets together do). `close_rec(binder, receiver, body)` is `Rec(binder, sub_typ(body, receiver,
 binder))`. Outside: which members form a group, `solve_flows`, the held equations, the receiver's
 budget checks, and that the binder is fresh (the contract of `Store::take_id`).
 
-**The environment index (`envindex.rs`, `envtrack.rs`, `resolve.rs`).** The index equals "the free
+**The environment index (`env/index.rs`, `env/track.rs`, `free_vars.rs`).** The index equals "the free
 variables of the open environment schemes, after the store's current bindings"; the sync follows only
 the variables bound since the last one. `EnvTracker::sync` has a precondition the checker owes
 (`owed`): a symbol not marked open still has the scheme the last sync read, and a quantified variable
@@ -250,13 +250,13 @@ variable, a receiver-record variable, a variable the environment holds) is answe
 `Unquantifiable` (`Withheld`), which is trusted below; the verified parts are the environment
 reading, the literal test (`Store::is_literal`) and the receiver set (`envtrack::receiver_vars`).
 
-**Held equations (`cycles.rs`, `envtrack.rs`).** A spread that may or may not extend a record holds
+**Held equations (`cut.rs`, `env/track.rs`).** A spread that may or may not extend a record holds
 equations `p => field = value`, discharged when the presence `p` settles. Verified: reachability for
 the cycle cut, that deciding a presence only shrinks what a type ends in, and `decide_absent` (which
 binds a presence to `Bool` and nothing else). The decision of which equations to apply, drop or unify
 is the checker's.
 
-**Flows (`flow.rs`).** `solve_values` computes the least assignment of widening flows
+**Flows (`widen.rs`).** `solve_values` computes the least assignment of widening flows
 (ADR 0040): a variable's value is nothing, `Int` or `Float`, and a flow into a `Float` that would
 narrow is reported.
 
@@ -291,12 +291,23 @@ The Rocq side of this gap, and the differential that checks it, are in
 
 ## Trusted items
 
-Everything the proofs rest on beyond the Verus kernel. The tables list every `#[verifier::external_body]`
-function (`grep -rn 'external_body' unify/src cert/src` finds exactly these), every
-`external_derive` type, and every trait whose contract the proofs assume. No `assume(...)`,
-`admit` or `assume_specification` appears in either crate; the `Outside::assume` method is a
-contract of the trait, not a proof assumption. A PR that adds an `external_body` or an `assume`
-MUST say why in its description (ADR 0045, decision 7) and add it here.
+Everything the proofs rest on beyond the Verus kernel. The tables list every item the proofs
+trust without checking: each `#[verifier::external_body]` function, method and struct, each
+`#[verifier::external_type_specification]` type, each `#[verifier::external_derive]` type, and
+every trait whose contract the proofs assume. The counts below are exact:
+
+| Attribute | `unify/src` | `cert/src` | Where listed |
+| --- | --- | --- | --- |
+| `#[verifier::external_body]` | 45 functions | 14 items: the structs `AtomMap` and `ExCertError`, 4 `AtomMap` methods, `replace`, 5 `set_*` functions, `fail`, `host_ty_ok` | the `external_body` tables below, and "`cert/src/`" |
+| `#[verifier::external_type_specification]` | 0 | 1 (`ExCertError`) | "`cert/src/`" |
+| `#[verifier::external_derive]` | 8 types | 0 | "Libraries" |
+| `#[verifier::external_fn_specification]`, `assume_specification`, `assume(...)`, `admit` | 0 | 0 | none appear |
+
+`grep -rn 'verifier::external_body' unify/src cert/src` prints 59 lines (45 and 14), one per row
+item above. `grep -rn 'verifier::external_type_specification\|verifier::external_derive' unify/src cert/src`
+prints the 9 type attributes. The `Outside::assume` method is a contract of the trait, not a proof
+assumption. A PR that adds any of these MUST say why in its description (ADR 0045, decision 7) and
+add it here.
 
 ### Libraries
 
@@ -304,7 +315,7 @@ MUST say why in its description (ADR 0045, decision 7) and add it here.
 | --- | --- |
 | vstd specifications for `Vec`, `Option`, `u32` arithmetic and `wrapping_add` | The standard library behaves as vstd's `assume_specification`s say. |
 | vstd specifications for `BTreeMap<u32, _>` and `btree_map_inv` | `get`, `insert`, `remove`, `contains_key`, `len` and `is_empty` match the map view for `u32` keys, whose ordering vstd's `obeys_cmp` axioms cover. |
-| `#[verifier::external_derive]` on `Ty`, `Row`, `Origin` (`ty.rs`), `Kinds`, `Leaf` (`kinds.rs`), `Span`, `FileId` (`span.rs`), `Marks` (`store.rs`) | The derived `Clone`, `PartialEq`, `Hash` and `Debug` are ordinary Rust and carry no specification; the proofs never call them on `Ty` or `Row`. `Table::remove` relies on `V::clone` only through vstd's `cloned`. |
+| `#[verifier::external_derive]` on `Ty`, `Row`, `Origin` (`types/ty.rs`), `Kinds`, `Leaf` (`types/kinds.rs`), `Span`, `FileId` (`span.rs`), `Marks` (`subst/store.rs`) | The derived `Clone`, `PartialEq`, `Hash` and `Debug` are ordinary Rust and carry no specification; the proofs never call them on `Ty` or `Row`. `Table::remove` relies on `V::clone` only through vstd's `cloned`. |
 | `Table::iter`, `Default for Table`, `Default for Store` (outside `verus!`) | Unverified; `iter` reads through `get`. |
 
 ### `external_body` functions in `unify/src/`
@@ -314,29 +325,29 @@ one constructor.
 
 | File | Functions | Claim |
 | --- | --- | --- |
-| `table.rs` | `check_room` | Returns only if the length is below `u32::MAX`; otherwise panics. One `assert!`. |
-| `store.rs` | `check_unbound`, `check_acyclic` | Return only if the variable is unbound, or the chain of variable bindings is not a circle; otherwise panic. Each is one `assert!`, so no caller can break the invariant. |
-| `store.rs` | `merge_labels`, `has_label`, `with_label` | `BTreeSet<String>`'s `contains`, `is_empty`, `clone` and `extend` return the union and membership their specifications say. The verified `Store::inherit_lacks` and `Store::lacks_has` call them. |
+| `subst/table.rs` | `check_room` | Returns only if the length is below `u32::MAX`; otherwise panics. One `assert!`. |
+| `subst/store.rs` | `check_unbound`, `check_acyclic` | Return only if the variable is unbound, or the chain of variable bindings is not a circle; otherwise panic. Each is one `assert!`, so no caller can break the invariant. |
+| `subst/store.rs` | `merge_labels`, `has_label`, `with_label` | `BTreeSet<String>`'s `contains`, `is_empty`, `clone` and `extend` return the union and membership their specifications say. The verified `Store::inherit_lacks` and `Store::lacks_has` call them. |
 | `plain/outside.rs` | `copy_ty`, `var_ty` | `Ty::clone` returns a type that reads as the original (`typ_of(r) == typ_of(*t)`); `var_ty` builds a variable type. |
 | `plain/rows/mod.rs` | `copy_row`, `kept_entry`, `kept_maybe`, `grown_row`, `var_row` | Build or copy a row that reads as their specifications say: `kept_entry` an `Extend` of the label, field, flag and rest; `kept_maybe` a `Maybe` of those and the presence variable; `grown_row` the entry `surface` binds a row variable to (field and flag are the ids `first` and `first + 2`, the rest is the row variable `first + 1`). |
 | `plain/rows/mod.rs` | `same_label` | `String`'s `==` returns whether two labels are equal as character sequences. |
 | `plain/rows/mod.rs` | `list_tag` | Returns `is_list_tag(label)` with no `ensures`; the proofs read it as an arbitrary answer and rely only on the old code's check for agreement. |
 | `plain/unfold.rs` | `unfold_head` | `Ty::unfold_head` returns a type that reads as `open_head` of the original (one unfolding per stacked binder at the head, and once more). |
-| `inst.rs` | `func_ty`, `record_ty`, `variant_ty`, `rec_ty`, `var_ty`, `var_row`, `empty_row`, `extend_row`, `maybe_row`, `copy_const`, `copy_row`, `copy_label`, `plain_flag`, `no_origin` | Build a type or row from parts and read as their specifications say; `copy_*` copy what they are given; `plain_flag` is the `Str` flag type. |
-| `quantify.rs` | `new_set`, `add` | `BTreeSet<u32>` creation and insertion do what their `ensures` say. |
-| `resolve.rs` | `add` | `BTreeSet<u32>` insertion. |
-| `envindex.rs` | `users_add`, `users_remove`, `users_vec`, `users_any`, `new_set` | `BTreeSet<u32>` insert, remove, listing and `any` do what their `ensures` say. |
-| `envtrack.rs` | `no_stack`, `empty_set`, `members`, `once_each`, `union_into`, `add_one` | Empty list and set, members of a set, a list without duplicates, union and insert, as stated. |
+| `scheme/inst.rs` | `func_ty`, `record_ty`, `variant_ty`, `rec_ty`, `var_ty`, `var_row`, `empty_row`, `extend_row`, `maybe_row`, `copy_const`, `copy_row`, `copy_label`, `plain_flag`, `no_origin` | Build a type or row from parts and read as their specifications say; `copy_*` copy what they are given; `plain_flag` is the `Str` flag type. |
+| `scheme/quantify.rs` | `new_set`, `add` | `BTreeSet<u32>` creation and insertion do what their `ensures` say. |
+| `free_vars.rs` | `add` | `BTreeSet<u32>` insertion. |
+| `env/index.rs` | `users_add`, `users_remove`, `users_vec`, `users_any`, `new_set` | `BTreeSet<u32>` insert, remove, listing and `any` do what their `ensures` say. |
+| `env/track.rs` | `no_stack`, `empty_set`, `members`, `once_each`, `union_into`, `add_one` | Empty list and set, members of a set, a list without duplicates, union and insert, as stated. |
 | `rec.rs` | `copy_ty` | As `plain/outside.rs`'s `copy_ty`; used where a shadowing binder keeps its body. |
 
 ### Trait contracts (the seam to unverified code)
 
 | Trait | Implemented in | What is assumed |
 | --- | --- | --- |
-| `Outside` (`plain/outside.rs`) | `Rest` in `unifier.rs` | `within_budget`, `within_row_budget`, `too_complex`, `clash`, `not_number`, `arity`, `method_flag`, `unexpected_label`, `missing_label`, `fields_clash` and `forced_absent` leave the store as it was (`Rest::with` swaps it in and back). `binding`, `row_binding`, `note_bound`, `surfaced`, `note_rows`, `entry_start` and `entry_done` take no store they could change. All of them leave the assumed set as it was. `escape` and `escape_row`, which run the old `unify_node` and `Unifier::unify_row`, leave the store well formed, read as of now, with `limit` no smaller, and keep `lacks_kept` (every bound row variable that lacks `l` is bound to a row that reads as lacking `l`; `Unifier::lack_resolved` is the code to audit). Nothing else is assumed of them: they may rebind a variable, change kinds or take ids, so a call that escaped claims no soundness. |
+| `Outside` (`plain/outside.rs`) | `Rest` in `unifier/unify.rs` | `within_budget`, `within_row_budget`, `too_complex`, `clash`, `not_number`, `arity`, `method_flag`, `unexpected_label`, `missing_label`, `fields_clash` and `forced_absent` leave the store as it was (`Rest::with` swaps it in and back). `binding`, `row_binding`, `note_bound`, `surfaced`, `note_rows`, `entry_start` and `entry_done` take no store they could change. All of them leave the assumed set as it was. `escape` and `escape_row`, which run the old `unify_node` and `Unifier::unify_row`, leave the store well formed, read as of now, with `limit` no smaller, and keep `lacks_kept` (every bound row variable that lacks `l` is bound to a row that reads as lacking `l`; `Unifier::lack_resolved` is the code to audit). Nothing else is assumed of them: they may rebind a variable, change kinds or take ids, so a call that escaped claims no soundness. |
 | `Outside::assume`, `assumed` | `Rest` | `assume(a, b)` is `Same` only when `typ_of(a) == typ_of(b)`, `TooMany` when the set is full, `Hit` only when the pair is in the set, `New` when it was not and now is. The ghost `assumed()` is the set of pairs the unifier holds; `Unifier::unify` clears it after each top-level call. The set is shared with the old code. |
-| `Env` (`envindex.rs`), `Schemes` (`envtrack.rs`) | `checker/src/infer/scheme.rs` | `ty_of`, `vars_of` and `counts_exec` read the checker's environment map, and are pure lookups. |
-| `Withheld` (`quantify.rs`) | `Unquantifiable` in `checker/src/infer/scheme.rs` | `is_withheld(v)` returns `holds(v)` and never changes an answer. The checker's reasons (literal, environment, receiver) are outside the proof. |
+| `Env` (`env/index.rs`), `Schemes` (`env/track.rs`) | `checker/src/infer/scheme.rs` | `ty_of`, `vars_of` and `counts_exec` read the checker's environment map, and are pure lookups. |
+| `Withheld` (`scheme/quantify.rs`) | `Unquantifiable` in `checker/src/infer/scheme.rs` | `is_withheld(v)` returns `holds(v)` and never changes an answer. The checker's reasons (literal, environment, receiver) are outside the proof. |
 
 ### `cert/src/`
 
@@ -344,8 +355,9 @@ one constructor.
 | --- | --- |
 | `trusted::set_new`, `set_insert`, `set_contains`, `set_clone`, `set_items` (`trusted.rs`) | `BTreeSet<u32>` does what its documentation says, stated against vstd's `Set` view. |
 | `trusted::AtomMap` (`new`, `get`, `insert`, `remove`) and `trusted::replace` | `BTreeMap<u32, usize>` and `std::mem::replace` do what their documentation says, against a `Map<u32, usize>` view (`map`, left uninterpreted) and a plain value swap. |
+| `trusted::AtomMap` itself (`trusted.rs`, a struct, `external_body`) | Its field, a `BTreeMap<u32, usize>`, is hidden from Verus; the proofs see only the uninterpreted `map()` view and the four methods above. |
 | `check::fail` (`check/mod.rs`) | Builds a `CertError` and returns `Err`; the postcondition is `r is Err`. |
-| `ExCertError` (`check/mod.rs`) | The error type is opaque to Verus. |
+| `ExCertError` (`check/mod.rs`, `external_type_specification` and `external_body`) | The struct wrapping `CertError` is opaque to Verus: its fields and constructors are unspecified. |
 | `check::host_ty_ok` (`check/mod.rs`) | No postcondition. It only rejects a host entry whose type is not a curried arrow over boundary types, so it narrows what `check` accepts, and no proof relies on it. |
 
 No `assume`, `admit` or axiom appears in `cert/`.
@@ -358,7 +370,7 @@ No `assume`, `admit` or axiom appears in `cert/`.
 | Entry preconditions | `Unifier::unify_ty`, the checker | The types handed to `unify` mention only variables that exist; the checker's own writes through `Store::bind_ty`, `bind_row`, `set_kinds`, `set_row_kinds`, `define_self` and `ban_labels` meet those operations' `requires`; `Store::now` holds while the checker unifies. Rust does not check a `requires` when unverified code calls it. |
 | `owed` | `EnvTracker::sync`'s precondition | See "The environment index" above. |
 | The fragment | `plain/mod.rs` | Nothing proves that the checker's stores stay inside `frag_store` (no `Appendable`, no receiver, the row kinds a record takes). The final lemma takes it as a hypothesis, so a store outside it voids only the claims that use it. |
-| The abstraction map | `store.rs` | Restates `typ` and `row` of `goat.ott` by hand (the table below). Nothing machine-checks it against Rocq. |
+| The abstraction map | `subst/model.rs` (`typ_of`, `args_of`, `rw_of`), `subst/store.rs` (`typ_at`, `row_at`, `sort_at`, `row_sort_at`, `lacks_at`) | Restates `typ` and `row` of `goat.ott` by hand (the table below). Nothing machine-checks it against Rocq. |
 
 ## Relation to the Rocq calculus
 
@@ -366,8 +378,8 @@ The Verus specification functions restate rules of the Rocq calculus by hand, an
 machine-checks the restatement. ADR 0044 (decision 2) requires a human audit: a PR that changes a
 specification function in `unify/src/` or the matching rule in `proofs/goat.ott` or
 `proofs/Calculus/Defs.v` MUST update the table below in the same PR, and the reviewer reads both
-sides. The functions live in `unify/src/plain/` (and its submodules), `req.rs`, `store.rs` and
-`kinds.rs`.
+sides. The functions live in `unify/src/plain/` (and its submodules), `equiv/`, `subst/model.rs`,
+`subst/store.rs` and `types/kinds.rs`.
 
 `teq` restates the syntax-directed rules of `proofs/goat.ott` (`teq_int`, `teq_float`, `teq_bool`,
 `teq_string`, `teq_arrow`), plus reflexivity on variables, for the plain fragment; on it, those rules
@@ -381,9 +393,9 @@ for `respects`.
 
 | Verus spec fn | Rocq source | Notes |
 | --- | --- | --- |
-| `teq` (`plain/`) | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow`, `teq_rec` (`goat.ott`) | structural equality on the fragment; reflexivity on variables; a record is equal to one with the same fields in the same order. `unifies` no longer uses it: it uses `kall`, below |
-| `teq_to`, `req_to`, `req_swap_to`, `teq_req` (`equiv/req.rs`), `rfind_t` (`req.rs`) | `teq_arrow`, `teq_rec`, `req_empty`, `req_var`, `req_head`, `req_swap`, closed under `req_sym` and `req_trans` (`goat.ott`) | the finished-term twin of `eqv`: the same shape with rows equal up to `req`, to `n` levels; `teq_req` is every level. `lemma_reads_agree` and `lemma_finite_unifier` conclude it. Every derivation of `req` from `req_empty`, `req_var`, `req_head` and `req_swap` is a `teq_req`, because `teq_req` has those rules and is closed under symmetry and transitivity (`lemma_kall_sym`, `lemma_kall_trans`, through `lemma_teq_req_kall`), so `teq_req` is `req` on finished terms, and `lemma_req_trans` is `req_trans` derived. What is not checked is the correspondence of the rules themselves with `goat.ott`, which this table is |
-| `kt`, `kt_args`, `kall`, `rperm`, `rcols`, `rtail`, `erel`, `rfind_t`, `kr_all` (`req.rs`) | the same rules as `teq_req`, and `req_pre`, `req_abs`, `req_absf`, `req_swap_em`, `req_swap_mm` (`goat.ott`), which `teq_req` has no rule for | `kt` is `teq_to` with the rows of records and variants matched up to reordering label by label (`rperm`: the same end, and the entries of each label, in order, related pairwise) instead of by the swap rule, which spends a level on every entry. It is an equivalence at every depth (`lemma_kt_refl`, `lemma_kt_sym`, `lemma_kt_trans`), `kall` is every depth, and on terms with no entry of uncertain presence (`rec_free`) `kall` is `teq_req` (`lemma_kall_teq_req` for `kall` implies `teq_req`, `lemma_teq_req_kall` for the converse). An entry of uncertain presence reads by its presence: `Unit` is an extension, `Bool` is no entry when the normal form of the rest lacks the label and ends in `Empty` (with `rlacks` under `d_any`: a row variable lacks nothing, as `teqD d_any` has it), and otherwise has a free field and flag; the five rules are `lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`. Presences are compared with `==`, not `teq`, which differ only for a presence `psA` excludes. A row that starts with an entry is related to another exactly when the other has an entry with that label, the entries are related and the rests are (`lemma_kr_all_find`, `lemma_rperm_find`) |
+| `teq` (`equiv/req.rs`) | `teq_int`, `teq_float`, `teq_bool`, `teq_string`, `teq_arrow`, `teq_rec` (`goat.ott`) | structural equality on the fragment; reflexivity on variables; a record is equal to one with the same fields in the same order. `unifies` no longer uses it: it uses `kall`, below |
+| `teq_to`, `req_to`, `req_swap_to`, `teq_req` (`equiv/req.rs`), `rfind_t` (`equiv/kt.rs`) | `teq_arrow`, `teq_rec`, `req_empty`, `req_var`, `req_head`, `req_swap`, closed under `req_sym` and `req_trans` (`goat.ott`) | the finished-term twin of `eqv`: the same shape with rows equal up to `req`, to `n` levels; `teq_req` is every level. `lemma_reads_agree` and `lemma_finite_unifier` conclude it. Every derivation of `req` from `req_empty`, `req_var`, `req_head` and `req_swap` is a `teq_req`, because `teq_req` has those rules and is closed under symmetry and transitivity (`lemma_kall_sym`, `lemma_kall_trans`, through `lemma_teq_req_kall`), so `teq_req` is `req` on finished terms, and `lemma_req_trans` is `req_trans` derived. What is not checked is the correspondence of the rules themselves with `goat.ott`, which this table is |
+| `kt`, `kt_args`, `kall`, `rperm`, `rcols`, `rtail`, `erel`, `rfind_t`, `kr_all` (`equiv/kt.rs`) | the same rules as `teq_req`, and `req_pre`, `req_abs`, `req_absf`, `req_swap_em`, `req_swap_mm` (`goat.ott`), which `teq_req` has no rule for | `kt` is `teq_to` with the rows of records and variants matched up to reordering label by label (`rperm`: the same end, and the entries of each label, in order, related pairwise) instead of by the swap rule, which spends a level on every entry. It is an equivalence at every depth (`lemma_kt_refl`, `lemma_kt_sym`, `lemma_kt_trans`), `kall` is every depth, and on terms with no entry of uncertain presence (`rec_free`) `kall` is `teq_req` (`lemma_kall_teq_req` for `kall` implies `teq_req`, `lemma_teq_req_kall` for the converse). An entry of uncertain presence reads by its presence: `Unit` is an extension, `Bool` is no entry when the normal form of the rest lacks the label and ends in `Empty` (with `rlacks` under `d_any`: a row variable lacks nothing, as `teqD d_any` has it), and otherwise has a free field and flag; the five rules are `lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`. Presences are compared with `==`, not `teq`, which differ only for a presence `psA` excludes. A row that starts with an entry is related to another exactly when the other has an entry with that label, the entries are related and the rests are (`lemma_kr_all_find`, `lemma_rperm_find`) |
 | `curry` (`plain/`) | `typ_Arrow` | the n-ary `Func` of `Typ` as Rocq's arrows folded right; a nullary function is an arrow from `Unit` |
 | `res`, `res_k`, `is_stuck` | `tsub` (`Calculus/Defs.v`), followed to a fixed point | the end of a chain of bindings; a chain that never ends is `None`, where `tsub` is total |
 | `eqv`, `eqv_args`, `sound` | `teq` under `tsub`, `unroll_eq` (`Calculus/Defs.v`) | two types read through the substitution agree to every depth (records through `eqv_rw`); a chain with no end agrees with anything. A recursive head against a constructor or another recursive head is replaced by its unfolding, one level down (`unroll_eq`'s `UE_unfold`, `UE_fold` and its congruence rules, each unfolding paid for by a level). `sound` is equality of the possibly infinite unfoldings, to every depth, so it contains `unroll_eq n` for every `n` (a derivation of `unroll_eq` is a finite unfolding that the two types share) and is larger: `unroll_eq` has no coinduction rule, so two types that only an assumed pair can equate (`μa. Int -> a` and `μb. Int -> Int -> b`) are `sound` and not `unroll_eq`. That inclusion is argued, not proved; Rocq's incompleteness on recursive types is the issue it inherits |
@@ -392,7 +404,7 @@ for `respects`.
 | `rec_free`, `rec_free_rw` (`plain/`) | none | the type holds no recursive type; `lemma_reads_agree` and `lemma_finite_unifier` need it of the readings, since `reads` leaves a recursive type as a constant and `eqv` unfolds it |
 | `reads`, `reads_args` | `tsub` | a type read as a finite type to depth `n` (records through `reads_rw`); `lemma_reads_agree` ties it to `teq` |
 | `extends`, `good`, `sorts_ok`, `rsorts_ok`, `binds_sorted`, `binds_only_any` | `tsub`, `rsub` growing; `dsort`, `rk_sort`, `rk_lacks` (`Calculus/Defs.v`) | both substitutions only grow, every label a row variable lacked it still lacks (`lacks_grow`), no unbound variable's sort, type or row, got coarser (`finer`), each type variable bound reads as satisfying its old sort (`ssat`), and each row variable bound has a row that satisfies its old sort (`rssat`) (`binds_only_any` is the shape most steps establish, with every sort `Any`, which `lemma_good_of_plain` turns into `good`) |
-| `finer`, `leaf_sat` (`kinds.rs`) | `finer`, and the `typ_Int`, `typ_Float`, `typ_String`, `typ_Bool`, `typ_Unit` arms of `sat` (`Calculus/Defs.v`) | `finer` is the relation of `Calculus/Defs.v` (`finer_refl`, `finer_any`, `finer_lit`, `finer_numeric_eq`, `finer_quot_numeric`, `finer_quot_eq`) written as a boolean; `leaf_sat` is `sat` at a constructor with no parts: `Int` is any sort but `Quot`, `Float` any, `String`, `Bool` and `Unit` `Any` or `Eq` |
+| `finer`, `leaf_sat` (`types/kinds.rs`) | `finer`, and the `typ_Int`, `typ_Float`, `typ_String`, `typ_Bool`, `typ_Unit` arms of `sat` (`Calculus/Defs.v`) | `finer` is the relation of `Calculus/Defs.v` (`finer_refl`, `finer_any`, `finer_lit`, `finer_numeric_eq`, `finer_quot_numeric`, `finer_quot_eq`) written as a boolean; `leaf_sat` is `sat` at a constructor with no parts: `Int` is any sort but `Quot`, `Float` any, `String`, `Bool` and `Unit` `Any` or `Eq` |
 | `sat_b`, `rsat_b`, `sorted_by` (`plain/`) | `sat`, `rsat`, `kres`, `rkres` (`Calculus/Defs.v`) | `sat` over `Typ` with the target environment in `Sub` (`tsort`, `rsort`) for `D'`. A `Variant` is `Any`, and `Eq` when its row is, since the checker treats it as a record (Rocq has `typ_Grp`, `spine_sat`, which is `Eq` when the group's parameters are; not restated). A `Maybe` entry is `(P = typ_Bool \/ sat D k T)`, with `ABSENT = Bool`. A function is `Any` only. A `Rec` binder counts as `Eq` in its body, as `typ_Bvar` does |
 | `ssat` (`plain/`) | `sat` (`Calculus/Defs.v`), conservatively | a read type satisfies a sort: a variable the store leaves alone is at least as fine as it, a constructor with no parts satisfies it, a record satisfies `Eq`, `Numeric` or `Quot` when each field does and its row ends in `Empty` or a row variable of a finer sort, a variant satisfies `Eq` on the same terms and a foreign type satisfies `Eq`, any other constructor satisfies only `Any`. It implies `sat` (it is false where `sat` is true of a function, a recursive type or a record with an entry of uncertain presence under a sort above `Any`) |
 | `rssat`, `rssat_n`, `row_pushed`, `rows_pushed` | `rsat` (`Calculus/Defs.v`), conservatively; the kinds step of `Unifier::constrain_row` for the code | `rssat` is `ssat` for a row: every entry's field satisfies the sort and the row variable it ends in is at least as fine; an entry of uncertain presence is read as satisfying only `Any`. It implies `rsat`. `row_pushed` and `rows_pushed` state what the kinds step left, checked against the old code by the unit tests |
@@ -402,14 +414,14 @@ for `respects`.
 | `rbound`, `rres`, `rres_k`, `is_rstuck` | `rsub` (`Calculus/Defs.v`), followed to a fixed point | the end of a chain of row bindings; a chain that never ends is `None`, where `rsub` is total |
 | `eqv_rw`, `eqv_swap`, `rfind_k` (`plain/`) | `req_empty`, `req_var`, `req_head`, `req_swap`, `req_sym` (`goat.ott`) | after reading both rows through the row substitution: the same label and equal fields and rests (`req_head`), or the head entry of one is the first entry with its label in the other, behind entries with other labels, and the fields and the rows without it are equal (`req_swap` moves the entries ahead of it past it; either row may be the one whose head is found, which is `req_sym`), or the same row. A sufficient condition for `req`: `req_trans` is not a rule of it, and the unifier never needs it, but the finished-term twin it implies (`lemma_reads_agree`) is `req` (see `teq_req` above). Each entry takes a level, which only changes the depth at which a claim is read, since `sound` is for every depth |
 | `rfind_m`, `lemma_swap_head_l`, `_r` (`plain/`) | `req_swap` (`goat.ott`) | `rfind_k` that also passes an entry of uncertain presence with another label; `eqv_swap` finds through it, so `eqv_rw` of an extension against an open entry of uncertain presence is the swap of the extension into the other row. `rfind_k` itself stays Ext-only |
-| `reads_rw` (`plain/`) | `tsub`, `rsub` (`Calculus/Defs.v`) | a row read through the row substitution, entry by entry, an entry of uncertain presence as an extension with its presence read too; a row that is neither reads as itself, so an unbound row variable is rigid. `lemma_factors` now needs `rec_free` of the reading, which excludes a `Maybe`: `req.rs` still reads one as the end of its row |
+| `reads_rw` (`plain/most_general/reading.rs`) | `tsub`, `rsub` (`Calculus/Defs.v`) | a row read through the row substitution, entry by entry, an entry of uncertain presence as an extension with its presence read too; a row that is neither reads as itself, so an unbound row variable is rigid. `lemma_factors` now needs `rec_free` of the reading, which excludes a `Maybe`: `equiv/req.rs` still reads one as the end of its row |
 | `leaf_free`, `leaf_free_rw`, `Tgt` (`plain/`) | `Ftv_typ`, `Frv_typ` (`Calculus/Defs.v`) | the target, a type variable or a row variable, shows in no leaf of the type or row |
 | `unifies`, `respects`, `agree` | `tsub`, `teq`, `req`, `kres`, `rkres` | the substitution makes the two types `teq_req` (`kall`), rows up to `req` wherever they sit; it extends the store's bindings up to `req`, and each variable's image is `req`-equal to a type that satisfies its sort (`sorted_by`, which makes the sort clause independent of the order of entries without a proof that `sat` respects `req`), as `kres` and `rkres` say of a substitution. `agree(sg, sg2, lim)` says `sg2` gives every variable below `lim` the image `sg` does and has the same sorts: the extension of a unifier to the ids a call took. No Rocq statement of most-generality for the plain fragment exists to compare with (`Completeness/Unifier/Unify.v` has the Rocq W's) |
 | `rwf` (`plain/`) | the kinding of rows (`rlacks` on the rest of each entry, `Calculus/Defs.v`) | a row has no entry that shares a label with a later entry, and none is followed by a row variable that does not lack its label. A substitution that `respects` a store gives every row variable such a row. Without it the most-general claim fails for a call that grows a row (`surface`) with a substitution that gives the grown variable an image with two entries of the label |
 | `fin`, `has_reading`, `occ_free`, `occ_free_rw`, `grows`, `bnd_ok`, `rebinds`, `rrebinds` | `Ftv_typ`, `Frv_typ` and `tsub`, `rsub` terminating | every type reads as a finite type; no finite reading of a type or row ends in the target; the store differs in one bound variable, of either kind |
 | `occurs_plain`, `occurs_row_plain` (code) | `Ftv_typ`, `Frv_typ` (occurs check) | the verified plain occurs check, through functions, the fields (and presence variables) and tail of records, and both substitutions; `false` implies `occ_free` or `occ_free_rw` |
 | `row_head`, `RHead` (code) | `rsub` | follows the row substitution from a row to an extension, `Empty` or an unbound row variable; the row twin of `head` |
-| `Typ`, `Rw` (`store.rs`) | `typ`, `row` (`Goat_ott.v`) | a function keeps its arguments together (Rocq curries); `Variant` has no Rocq constructor (Rocq models tags with `typ_Grp`), and the checker's row unification treats it as a record, so the proofs do too; an `Ext` entry carries its method flag, which `row_Ext` does not (ADR 0034); a `mu` binder is a named variable (Rocq uses `typ_Bvar`); `Float`, `Bool`, `Unit`, `String` are `typ_Float`, `typ_Bool`, `typ_Unit`, `typ_String` |
+| `Typ`, `Rw` (`subst/model.rs`) | `typ`, `row` (`Goat_ott.v`) | a function keeps its arguments together (Rocq curries); `Variant` has no Rocq constructor (Rocq models tags with `typ_Grp`), and the checker's row unification treats it as a record, so the proofs do too; an `Ext` entry carries its method flag, which `row_Ext` does not (ADR 0034); a `mu` binder is a named variable (Rocq uses `typ_Bvar`); `Float`, `Bool`, `Unit`, `String` are `typ_Float`, `typ_Bool`, `typ_Unit`, `typ_String` |
 | `typ_of`, `args_of`, `rw_of` | `typ_Var`, `typ_Arrow`, `typ_Record`, `typ_Mu`, `row_Empty`, `row_Var`, `row_Ext`, `row_Maybe` | an `Extend` entry's method flag is kept after the field, where `row_Ext` has none (ADR 0034), and a `Maybe` entry's flag is erased; a `Maybe` entry's presence variable becomes `row_Maybe`'s first type, as a `typ_Var`; `Origin` is dropped |
 | `typ_below`, `rw_below` | `Ftv_typ`, `Frv_typ` (`Calculus/Defs.v`), bounded | every variable a type mentions, binders and row variables included, is below a bound: the support of the type lies inside the variables that exist |
 | `Kinds::sort` | `sort` (`Calculus/Defs.v`: `k_Any`, `k_Eq`, `k_Numeric`, `k_Literal`, `k_Quot`) | the finest of the set's kinds that has a sort, in the order `Quot`, `Literal`, `Numeric`, `Eq`; `Appendable` and `Ordered` have no sort in `Calculus/Defs.v` and read as `Any`, and that is kept: they get no Rocq counterpart: the plain code checks them (`Kinds::allows`, `Kinds::merge`) as the old code does and escapes on a pair they reject, and no claim about substitutions needs them, since `respects` is stated over the sorts of `Calculus/Defs.v`. A set with both `Literal` and `Quot` reads as `Quot`, which is weaker than the set (`Literal` is `Int` or `Float`, so the set is `Float` only); a merge that would need it escapes |
