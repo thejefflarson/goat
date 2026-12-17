@@ -1,5 +1,6 @@
 //! The calculus's slot codes for tag groups, and the readings of a type's parts they need.
 
+use crate::lower::payload::{payload_slots, positional_fields};
 use crate::ty::{Group, Row, Ty, TypeVar};
 
 /// The calculus's slot code of a payload type: 0 the group itself, 1 to 5 Int,
@@ -17,44 +18,6 @@ fn slot_code(ty: &Ty, group: &Group) -> Option<usize> {
             Some(6 + (Group::SELF - 1 - *v) as usize)
         }
         _ => None,
-    }
-}
-
-/// The fields of a closed row labelled `"0"`, `"1"`, ... in order, which is how a
-/// tag with several values holds them; `None` for any other row.
-fn positional_fields(row: &Row) -> Option<Vec<&Ty>> {
-    let mut fields = Vec::new();
-    let mut at = row;
-    loop {
-        match at {
-            Row::Empty => break,
-            Row::Extend {
-                label, field, rest, ..
-            } => {
-                fields.push((label.as_str(), &**field));
-                at = rest;
-            }
-            _ => return None,
-        }
-    }
-    if fields.len() < 2 {
-        return None;
-    }
-    (0..fields.len())
-        .map(|i| {
-            let label = i.to_string();
-            fields.iter().find(|(l, _)| *l == label).map(|(_, ty)| *ty)
-        })
-        .collect()
-}
-
-/// The slot types of a tag's payload: none for a bare tag, one for a single
-/// value, one for each positional field of several.
-fn payload_slots(payload: &Ty) -> Vec<&Ty> {
-    match payload {
-        Ty::Unit => Vec::new(),
-        Ty::Record(row) => positional_fields(row).unwrap_or_else(|| vec![payload]),
-        single => vec![single],
     }
 }
 
@@ -153,36 +116,4 @@ pub(super) fn uncoded_slots<'a>(group: &Group, pattern: &Ty, actual: &'a Ty) -> 
         .filter(|(slot, _)| slot_code(slot, group).is_none())
         .map(|(_, used)| used)
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn row(labels: &[&str]) -> Row {
-        Row::of(labels.iter().map(|l| (l.to_string(), Ty::Int)))
-    }
-
-    #[test]
-    fn positional_fields_need_two_or_more_dense_labels() {
-        assert_eq!(positional_fields(&row(&[])), None);
-        assert_eq!(positional_fields(&row(&["0"])), None);
-        assert_eq!(
-            positional_fields(&row(&["0", "1"])).map(|f| f.len()),
-            Some(2)
-        );
-        assert_eq!(
-            positional_fields(&row(&["1", "0"])).map(|f| f.len()),
-            Some(2)
-        );
-        assert_eq!(positional_fields(&row(&["0", "2"])), None);
-        assert_eq!(positional_fields(&row(&["a", "b"])), None);
-    }
-
-    #[test]
-    fn a_one_field_positional_record_is_a_single_slot() {
-        let payload = Ty::Record(row(&["0"]));
-        assert_eq!(payload_slots(&payload), vec![&payload]);
-        assert!(payload_slots(&Ty::Unit).is_empty());
-    }
 }

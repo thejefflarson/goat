@@ -9,6 +9,7 @@ use goat_checker::hir::{
     self, BinOp, Boundary, Builtin, Decoder, ExprId, ExprKind, Param, PatternPayload, Span, Symbol,
 };
 use goat_checker::infer::Typed;
+use goat_checker::lower::payload;
 use goat_checker::ty::{ABSENT, PLAIN, PRESENT, Row, Scheme, Ty, TypeVar};
 use goat_checker::{Checked, GoatError, Target, Vocab};
 use std::borrow::Cow;
