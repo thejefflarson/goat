@@ -5,20 +5,20 @@
 //! The held equations a carried scheme re-opens, and the origins of the new variables, stay in
 //! the checker.
 
-use crate::ty::{Origin, Row, Ty, TypeVar};
+use crate::types::ty::{Origin, Row, Ty, TypeVar};
 use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
 
-use crate::store::Store;
-use crate::table::Table;
+use crate::subst::store::Store;
+use crate::subst::table::Table;
 #[cfg(verus_keep_ghost)]
-use crate::store::{rw_of, typ_of, Rw, Typ};
+use crate::subst::model::{rw_of, typ_of, Rw, Typ};
 #[cfg(verus_keep_ghost)]
 use crate::plain::lemma_args_of;
 #[cfg(verus_keep_ghost)]
-use crate::store::args_of;
+use crate::subst::model::args_of;
 
 /// What a renaming sends `v` to: its entry, or `v` itself where it has none.
 pub open spec fn rn(m: &Table<u32>, v: u32) -> u32 {
@@ -1424,8 +1424,9 @@ pub fn reheld_row(r: &Row, m: &Table<u32>, store: &mut Store, out: &mut Vec<Held
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kinds::{Kind, Kinds};
-    use crate::ty::{PLAIN, subst_vars};
+    use crate::types::kinds::{Kind, Kinds};
+    use crate::types::ops::subst_vars;
+    use crate::types::ty::PLAIN;
     use std::collections::{BTreeSet, HashMap};
     use std::rc::Rc;
 
@@ -1549,7 +1550,7 @@ mod tests {
 
     #[test]
     fn a_recursive_group_is_its_tags_closed_over_the_binder_with_parameters_replaced() {
-        let group = crate::ty::Group {
+        let group = crate::types::ty::Group {
             name: "List".to_string(),
             tags: vec![
                 ("Nil".to_string(), Ty::Unit),
@@ -1557,8 +1558,8 @@ mod tests {
                     "Cons".to_string(),
                     Ty::Record(entry(
                         "0",
-                        Ty::Var(crate::ty::Group::param(0)),
-                        entry_row("1", Ty::Var(crate::ty::Group::SELF)),
+                        Ty::Var(crate::types::ty::Group::param(0)),
+                        entry_row("1", Ty::Var(crate::types::ty::Group::SELF)),
                     )),
                 ),
             ],

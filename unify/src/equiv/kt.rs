@@ -17,7 +17,7 @@ use vstd::prelude::*;
 verus! {
 
 #[cfg(verus_keep_ghost)]
-use crate::store::{Rw, Typ};
+use crate::subst::model::{Rw, Typ};
 
 /// `rfind_k` on a finished row: the first entry labeled `l`, with the entries ahead of it kept,
 /// when that entry reads as an extension. An entry of uncertain presence ahead of it is kept as
@@ -537,7 +537,6 @@ pub proof fn lemma_kt_trans(n: nat, u: Typ, v: Typ, w: Typ)
         }
     }
 }
-
 
 pub proof fn lemma_kall_refl(u: Typ)
     ensures
