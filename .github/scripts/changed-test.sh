@@ -27,7 +27,7 @@ expect cert/src/check.rs coq=true verus=true rust=true docker=true
 expect unify/src/lib.rs docker=true coq=true verus=true
 expect llvm/src/lib.rs docker=true native=true rust=true coq=false
 expect native/src/lib.rs rust=true native=true
-expect wit/src/lib.rs rust=true
+expect cli/src/wit/mod.rs rust=true
 expect board/src/lib.rs rust=true firmware=true
 expect firmware/rp2040/src/main.rs firmware=true rust=false
 expect hosts/apple/GoatKit/Sources/GoatCanvas/Frame.swift rust=true native=true apple=true

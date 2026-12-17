@@ -260,9 +260,7 @@ pub enum Const {
 /// wrapped or saturated result.
 pub const INT_OVERFLOW: &str = "this number got too big";
 
-/// What a program traps with when calls (a deeply nested comparison included)
-/// nest past what the runtime can hold, on every backend.
-pub const STACK_OVERFLOW: &str = "the program called itself too deeply";
+pub use goat_abi::STACK_OVERFLOW;
 
 /// What a program traps with when its heap budget is used up (or a request is
 /// too large for any allocator to serve).

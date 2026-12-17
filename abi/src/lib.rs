@@ -1,7 +1,8 @@
 //! The contract between a compiled goat module and whatever runs it: the
 //! layout of an object and the allocator's size classes, the imports every
 //! module may have, the `goat.sites` section, how a number prints, and, behind
-//! the `alloc` feature, the frame wire format and what a run leaves behind.
+//! the `alloc` feature, the frame wire format, the `foreign` boundary and what a
+//! run leaves behind.
 //! Every backend and every runtime reads these from here, so they cannot
 //! drift apart (ADR 0046).
 #![no_std]
@@ -12,6 +13,8 @@ extern crate alloc;
 #[cfg(feature = "alloc")]
 pub mod frame;
 #[cfg(feature = "alloc")]
+mod host;
+#[cfg(feature = "alloc")]
 mod host_value;
 pub mod imports;
 pub mod layout;
@@ -21,6 +24,8 @@ mod outcome;
 pub mod sites;
 
 #[cfg(feature = "alloc")]
+pub use host::{Boundary, Host, NoHost};
+#[cfg(feature = "alloc")]
 pub use host_value::HostValue;
 #[cfg(feature = "alloc")]
-pub use outcome::{Finished, Run, Stopped};
+pub use outcome::{Finished, Run, STACK_OVERFLOW, Stopped};

@@ -1,0 +1,66 @@
+//! The host side of `foreign` functions: the types that may cross the
+//! boundary, and the functions a host provides. The interpreter, wasmtime and
+//! WAMR all call one `Host`, so a differential test can run a program with a
+//! foreign call on each backend and compare.
+
+use crate::HostValue;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+/// The types that may cross the host boundary of a `foreign` function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Boundary {
+    /// `Number`: a `Float` on this target.
+    Number,
+    Int,
+    Bool,
+    Unit,
+    Str,
+    /// A type the host owns, as `module.name`: an `i32` handle into a table the
+    /// host keeps.
+    Foreign(String),
+}
+
+impl Boundary {
+    pub fn named(name: &str) -> Option<Boundary> {
+        match name {
+            "Number" => Some(Boundary::Number),
+            "Int" => Some(Boundary::Int),
+            "Bool" => Some(Boundary::Bool),
+            "Unit" => Some(Boundary::Unit),
+            "String" => Some(Boundary::Str),
+            _ => None,
+        }
+    }
+}
+
+pub trait Host {
+    /// The type of the function `name` in `module`, or `None` if the host
+    /// does not provide it. Compiled code only carries wasm value types, so a
+    /// wasm host needs this to tell a `Bool` from a `String` pointer.
+    fn signature(&self, module: &str, name: &str) -> Option<(Vec<Boundary>, Boundary)>;
+
+    /// Run `module.name` on `args`; an error traps the program.
+    fn call(&mut self, module: &str, name: &str, args: &[HostValue]) -> Result<HostValue, String>;
+
+    /// One frame of an interactive program's picture, encoded as
+    /// [`crate::frame`] says. A host that draws replays it; the bytes are the
+    /// program's, so a malformed frame is an error.
+    fn frame(&mut self, _bytes: &[u8]) -> Result<(), String> {
+        Err("this host draws no pictures".to_string())
+    }
+}
+
+/// The host of a program that calls nothing foreign.
+pub struct NoHost;
+
+impl Host for NoHost {
+    fn signature(&self, _: &str, _: &str) -> Option<(Vec<Boundary>, Boundary)> {
+        None
+    }
+
+    fn call(&mut self, module: &str, name: &str, _: &[HostValue]) -> Result<HostValue, String> {
+        Err(format!("no host function {module}.{name}"))
+    }
+}

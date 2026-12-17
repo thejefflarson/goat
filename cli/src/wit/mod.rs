@@ -431,7 +431,8 @@ mod example {
     #[test]
     fn the_example_host_maps_in_full() {
         let generated =
-            super::foreign_declarations(include_str!("../../examples/turtle.wit"), None).unwrap();
+            super::foreign_declarations(include_str!("../../../examples/turtle.wit"), None)
+                .unwrap();
         assert!(generated.unmapped.is_empty());
         assert_eq!(generated.source.matches("= foreign").count(), 7);
     }

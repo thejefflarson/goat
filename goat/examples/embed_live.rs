@@ -39,9 +39,11 @@ fn script(radius: u32) -> String {
 }
 
 fn main() -> Result<(), String> {
-    let host = HostInterface::turtle();
+    let host = HostInterface::of(goat::HostKind::Turtle);
     let compile = |source: String| {
-        goat::compile_reloadable(&source, &host).map_err(|errors| errors[0].message.clone())
+        goat::compile(&source, goat::Target::Reloadable, &host)
+            .map(|c| c.code)
+            .map_err(|errors| errors[0].message.clone())
     };
 
     let mut program = Interactive::new(&compile(script(5))?, Circles::default())?;

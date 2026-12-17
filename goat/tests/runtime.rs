@@ -3,7 +3,7 @@
 #![cfg(feature = "native")]
 
 use goat::runtime::{Event, Interactive, Reloaded, ResetReason, run_to_end, run_to_end_within};
-use goat::{Boundary, Host, HostInterface, HostValue, SceneSink, compile};
+use goat::{Boundary, Host, HostInterface, HostValue, SceneSink};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -41,10 +41,12 @@ fn synth_interface() -> HostInterface {
 
 #[test]
 fn a_run_once_program_prints_and_calls_the_host() {
-    let wasm = compile(
+    let wasm = goat::compile(
         "print(\"hello\"); beep(volume() * 8); print(1 + 2)",
+        goat::Target::Wasm(goat::Profile::Desktop),
         &synth_interface(),
     )
+    .map(|c| c.code)
     .expect("compiles");
     let finished = run_to_end(&wasm, Synth::default()).expect("runs");
     assert_eq!(finished.printed, ["hello", "3"]);
@@ -54,10 +56,12 @@ fn a_run_once_program_prints_and_calls_the_host() {
 
 #[test]
 fn a_trap_keeps_the_output_and_names_the_message() {
-    let wasm = compile(
+    let wasm = goat::compile(
         "print(\"before\"); trap(\"boom\")",
+        goat::Target::Wasm(goat::Profile::Desktop),
         &HostInterface::with_stdlib(""),
     )
+    .map(|c| c.code)
     .expect("compiles");
     let finished = run_to_end(&wasm, goat::NoHost).expect("instantiates");
     assert_eq!(finished.printed, ["before"]);
@@ -68,7 +72,13 @@ const SPIN: &str = "spin = program(n) do if n < 0 then n else spin(n + 1) done d
 
 #[test]
 fn a_run_once_program_that_never_ends_is_stopped_by_its_timeout() {
-    let wasm = compile(SPIN, &HostInterface::with_stdlib("")).expect("compiles");
+    let wasm = goat::compile(
+        SPIN,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &HostInterface::with_stdlib(""),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let started = Instant::now();
     let finished = run_to_end_within(&wasm, goat::NoHost, Some(Duration::from_millis(100)))
         .expect("instantiates");
@@ -79,7 +89,13 @@ fn a_run_once_program_that_never_ends_is_stopped_by_its_timeout() {
 
 #[test]
 fn a_timeout_does_not_disturb_a_program_that_finishes_in_time() {
-    let wasm = compile("print(1 + 2)", &HostInterface::with_stdlib("")).expect("compiles");
+    let wasm = goat::compile(
+        "print(1 + 2)",
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &HostInterface::with_stdlib(""),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let finished =
         run_to_end_within(&wasm, goat::NoHost, Some(Duration::from_secs(60))).expect("runs");
     assert_eq!(finished.printed, ["3"]);
@@ -134,7 +150,13 @@ impl SceneSink for Frames {
 const RUNAWAY_LIMIT: Duration = Duration::from_millis(500);
 
 fn interactive(source: &str) -> Interactive<Frames> {
-    let wasm = goat::compile_turtle(source).expect("compiles");
+    let wasm = goat::compile(
+        source,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     Interactive::with_timeout(&wasm, Frames::default(), RUNAWAY_LIMIT).expect("starts")
 }
 
@@ -226,7 +248,13 @@ draw = program(model) do [Line({x1: 0, y1: 0, x2: 1, y2: 1, color: "red; drop"})
 }
 
 fn reloadable(source: &str) -> Vec<u8> {
-    goat::compile_reloadable(source, &HostInterface::turtle()).expect("compiles")
+    goat::compile(
+        source,
+        goat::Target::Reloadable,
+        &HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles")
 }
 
 fn live(source: &str) -> Interactive<Frames> {
@@ -394,7 +422,13 @@ fn a_reload_rescues_a_program_the_runaway_update_stopped() {
 
 #[test]
 fn a_module_that_owns_its_memory_cannot_be_reloaded() {
-    let owned = goat::compile_turtle(&counter(0, 1, "")).unwrap();
+    let owned = goat::compile(
+        &counter(0, 1, ""),
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .unwrap();
     let mut program: Interactive<Frames> = Interactive::new(&owned, Frames::default()).unwrap();
     assert!(program.reload(&reloadable(&counter(0, 2, ""))).is_err());
 
@@ -409,7 +443,13 @@ fn a_module_that_owns_its_memory_cannot_be_reloaded() {
 
 #[test]
 fn only_an_interactive_program_can_be_compiled_reloadable() {
-    let error = goat::compile_reloadable("print(1)", &HostInterface::turtle()).unwrap_err();
+    let error = goat::compile(
+        "print(1)",
+        goat::Target::Reloadable,
+        &HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .unwrap_err();
     assert!(error[0].message.contains("run-once"), "{error:?}");
 }
 
@@ -440,7 +480,9 @@ fn a_host_with_its_own_vocabulary_compiles_to_the_imports_and_exports_it_declare
     let source = "init = {n: 0}\n\
                   update = program(model, event) do match event do Press(pin) then {n: pin} done done\n\
                   draw = program(model) do [Led({pin: model.n, on: true})] done\n";
-    let wasm = compile(source, &host).expect("compiles");
+    let wasm = goat::compile(source, goat::Target::Wasm(goat::Profile::Desktop), &host)
+        .map(|c| c.code)
+        .expect("compiles");
     let engine = wasmtime::Engine::default();
     let module = wasmtime::Module::new(&engine, &wasm).expect("a valid module");
     let imports: Vec<_> = module
@@ -457,7 +499,15 @@ fn a_host_with_its_own_vocabulary_compiles_to_the_imports_and_exports_it_declare
     );
 
     let turtle_event = source.replace("Press(pin)", "Tick(pin)");
-    assert!(compile(&turtle_event, &host).is_err());
+    assert!(
+        goat::compile(
+            &turtle_event,
+            goat::Target::Wasm(goat::Profile::Desktop),
+            &host
+        )
+        .map(|c| c.code)
+        .is_err()
+    );
 }
 
 const WASD: &str = r#"
@@ -483,7 +533,9 @@ draw = program(model) do [Line({x1: 0, y1: 0, x2: model.height, y2: 0, color: "r
 "#;
 
 fn height_after(host: &HostInterface, keys: &[&str]) -> f64 {
-    let wasm = compile(CLIMB, host).expect("compiles");
+    let wasm = goat::compile(CLIMB, goat::Target::Wasm(goat::Profile::Desktop), host)
+        .map(|c| c.code)
+        .expect("compiles");
     let mut program = Interactive::new(&wasm, Frames::default()).expect("starts");
     for key in keys {
         program.send(&Event::KeyDown(key.to_string())).unwrap();
@@ -503,7 +555,10 @@ fn the_host_owns_how_a_key_string_becomes_a_key() {
     );
     let keys = ["w", "w", "s", "ArrowUp", "ArrowUp"];
     assert_eq!(height_after(&wasd, &keys), 1.0);
-    assert_eq!(height_after(&HostInterface::turtle(), &keys), 2.0);
+    assert_eq!(
+        height_after(&HostInterface::of(goat::HostKind::Turtle), &keys),
+        2.0
+    );
 }
 
 const FRAME_IMPORTER: &str = r#"(module

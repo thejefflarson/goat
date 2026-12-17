@@ -8,7 +8,7 @@
 #![cfg(feature = "native")]
 
 use goat::runtime::{Event, Interactive};
-use goat::{HostInterface, SceneSink, compile_reloadable};
+use goat::{HostInterface, SceneSink};
 use std::time::{Duration, Instant};
 
 struct Quiet;
@@ -90,17 +90,21 @@ fn large_script(functions: usize) -> String {
 
 fn host_for(canvas: bool) -> HostInterface {
     if canvas {
-        goat_canvas::interface()
+        goat::HostInterface::of(goat::HostKind::Canvas)
     } else {
-        HostInterface::turtle()
+        HostInterface::of(goat::HostKind::Turtle)
     }
 }
 
 fn compile_time(source: &str, host: &HostInterface) -> (Vec<u8>, Duration) {
-    let wasm = compile_reloadable(source, host).expect("compiles");
+    let wasm = goat::compile(source, goat::Target::Reloadable, host)
+        .map(|c| c.code)
+        .expect("compiles");
     let best = min_of_runs(|| {
         let start = Instant::now();
-        compile_reloadable(source, host).expect("compiles");
+        goat::compile(source, goat::Target::Reloadable, host)
+            .map(|c| c.code)
+            .expect("compiles");
         start.elapsed()
     });
     (wasm, best)
@@ -134,7 +138,7 @@ fn an_example_recompiles_and_reloads_within_the_budget() {
 
 #[test]
 fn a_large_script_recompiles_and_reloads_within_the_budget() {
-    let host = HostInterface::turtle();
+    let host = HostInterface::of(goat::HostKind::Turtle);
     let (wasm, compiled) = compile_time(&large_script(150), &host);
     let reloaded = reload_time(&wasm);
     eprintln!("large: compile {compiled:?}, reload {reloaded:?}");
@@ -150,7 +154,7 @@ fn a_large_script_recompiles_and_reloads_within_the_budget() {
 
 #[test]
 fn compile_time_grows_no_faster_than_linearly_in_the_script() {
-    let host = HostInterface::turtle();
+    let host = HostInterface::of(goat::HostKind::Turtle);
     let (_, small) = compile_time(&large_script(50), &host);
     let (_, large) = compile_time(&large_script(200), &host);
     // Linear growth is 4x; quadratic is 16x.
@@ -173,7 +177,13 @@ fn time_to_free(nodes: usize) -> (Duration, u32) {
            done done done\n\
          draw = program(model) do [] done\n"
     );
-    let wasm = compile_reloadable(&source, &HostInterface::turtle()).expect("compiles");
+    let wasm = goat::compile(
+        &source,
+        goat::Target::Reloadable,
+        &HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let mut program: Interactive<Quiet> =
         Interactive::with_timeout(&wasm, Quiet, Duration::from_secs(60)).expect("starts");
     let tick = Event::Tick(16.0);

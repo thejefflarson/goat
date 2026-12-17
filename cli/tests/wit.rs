@@ -51,8 +51,13 @@ fn a_colliding_name_is_reported_on_stderr() {
 fn the_built_module_imports_the_wit_name() {
     let prelude = String::from_utf8(goat_wit(TURTLE_WIT).stdout).unwrap();
     let host = goat::HostInterface::new(&prelude);
-    let (wasm, _) =
-        goat::compile_for(goat::Profile::default(), "pen_up()", &host).expect("program compiles");
+    let (wasm, _) = goat::compile(
+        "pen_up()",
+        goat::Target::Wasm(goat::Profile::default()),
+        &host,
+    )
+    .map(|c| (c.code, c.warnings))
+    .expect("program compiles");
     let module = Module::new(&Engine::default(), &wasm).unwrap();
     let imports: Vec<_> = module
         .imports()

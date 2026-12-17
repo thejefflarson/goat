@@ -2,7 +2,7 @@
 //! validates host-side, and its memory is a fixed arena of whole 64 KiB pages
 //! that fits the board's budget. No board is involved.
 
-use goat::{EmbeddedLimits, HostInterface, compile_embedded, compile_for};
+use goat::{EmbeddedLimits, HostInterface};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -57,12 +57,16 @@ fn every_example_builds_for_every_board_within_its_budget() {
     let mut built = 0;
     for path in examples() {
         let source = fs::read_to_string(&path).unwrap();
-        let host = HostInterface::turtle();
-        if compile_for(goat::Profile::Embedded, &source, &host).is_err() {
+        let host = HostInterface::of(goat::HostKind::Turtle);
+        if goat::compile(&source, goat::Target::Wasm(goat::Profile::Embedded), &host)
+            .map(|c| (c.code, c.warnings))
+            .is_err()
+        {
             continue;
         }
         for (name, limits) in BOARDS {
-            let (wasm, _) = compile_embedded(&source, &host, limits)
+            let (wasm, _) = goat::compile(&source, goat::Target::Embedded(limits), &host)
+                .map(|c| (c.code, c.warnings))
                 .unwrap_or_else(|e| panic!("{} for {name}: {e:?}", path.display()));
             let (min, max) = memory_pages(&wasm);
             assert_eq!(max, Some(min), "{} for {name}", path.display());

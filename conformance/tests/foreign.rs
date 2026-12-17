@@ -145,7 +145,13 @@ fn calls_inside_functions_closures_and_loops_run_every_time(runtime: Runtime) {
 fn only_the_foreign_functions_a_program_uses_are_imported() {
     let engine = Engine::default();
     let imports = |src: &str| -> Vec<String> {
-        let wasm = goat::compile_turtle(src).expect("compiles");
+        let wasm = goat::compile(
+            src,
+            goat::Target::Wasm(goat::Profile::Desktop),
+            &goat::HostInterface::of(goat::HostKind::Turtle),
+        )
+        .map(|c| c.code)
+        .expect("compiles");
         let module = Module::new(&engine, wasm).expect("valid");
         module
             .imports()
@@ -163,13 +169,25 @@ fn only_the_foreign_functions_a_program_uses_are_imported() {
 
 #[test]
 fn programs_without_foreign_functions_import_nothing_of_the_hosts() {
-    let wasm = goat::compile_turtle("print(1)").expect("compiles");
+    let wasm = goat::compile(
+        "print(1)",
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let module = Module::new(&Engine::default(), wasm).expect("valid");
     assert!(module.imports().all(|i| i.module() == "goat"));
 }
 
 fn a_program_run_without_its_host_function_fails_to_link(runtime: Runtime) {
-    let wasm = goat::compile_turtle(&format!("{DECLS}print(double(1))")).expect("compiles");
+    let wasm = goat::compile(
+        &format!("{DECLS}print(double(1))"),
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let error = conformance::execute(runtime, &wasm).err().expect("no host");
     assert!(
         error.contains("provides no function test.double"),
@@ -248,7 +266,13 @@ fn print_shows_the_type_name_never_the_number(runtime: Runtime) {
 #[test]
 fn a_program_that_names_a_foreign_type_imports_its_drop() {
     let source = format!("{TOKENS}print(number(open()))");
-    let wasm = goat::compile_turtle(&source).expect("compiles");
+    let wasm = goat::compile(
+        &source,
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("compiles");
     let module = Module::new(&Engine::default(), wasm).expect("valid");
     let imports: Vec<String> = module
         .imports()
@@ -260,8 +284,13 @@ fn a_program_that_names_a_foreign_type_imports_its_drop() {
 
 #[test]
 fn the_foreign_types_example_imports_its_functions_and_the_drop() {
-    let wasm = goat::compile_turtle(include_str!("../../examples/foreign_types.goat"))
-        .expect("the example compiles");
+    let wasm = goat::compile(
+        include_str!("../../examples/foreign_types.goat"),
+        goat::Target::Wasm(goat::Profile::Desktop),
+        &goat::HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| c.code)
+    .expect("the example compiles");
     let module = Module::new(&Engine::default(), wasm).expect("valid");
     let mut imports: Vec<String> = module
         .imports()

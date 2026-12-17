@@ -3,6 +3,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+/// What a program traps with when calls (a deeply nested comparison included)
+/// nest past what the runtime can hold, on every backend.
+pub const STACK_OVERFLOW: &str = "the program called itself too deeply";
+
 /// What a finished program left behind.
 pub struct Run {
     pub printed: Vec<String>,

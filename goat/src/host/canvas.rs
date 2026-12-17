@@ -1,9 +1,9 @@
-//! The canvas host's vocabulary: what it sends `update`, what `draw` may
-//! return, and the keys events carry. Every shape streams through an existing
-//! `scene.*` import, so the wire protocol is the turtle's.
+//! The p5-style canvas host's vocabulary (`Frame`, `MousePress`, `Dot`, `Box`,
+//! ...): what it sends `update`, what `draw` may return, and the keys events
+//! carry. Every shape streams through an existing `scene.*` import, so the wire
+//! protocol is the turtle's.
 
-use goat_checker::Vocab;
-use goat_checker::ty::{Group, Row, Ty};
+use crate::{Group, Row, Ty, Vocab};
 use goat_checker::vocab::{Decode, EventTag, SceneCalls, ShapeTag};
 
 const KEYS: &str = include_str!("canvas_keys.goat");

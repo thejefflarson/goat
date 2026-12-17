@@ -3,11 +3,27 @@
 //! pictures render to committed golden SVGs. Run with `GOAT_BLESS=1` to
 //! rewrite the goldens.
 
+use goat::host::canvas::vocab;
 use goat::runtime::Interactive;
+use goat::runtime::canvas::{Canvas, Event, render, to_svg};
+use goat::{HostInterface, HostKind, Profile, Target};
 use goat::{SceneCommand, SceneHost};
-use goat_canvas::{Canvas, Event, compile, interface, render, to_svg, vocab};
 use goat_mir::{Session, Value};
 use std::{env, fs};
+
+fn interface() -> HostInterface {
+    HostInterface::of(HostKind::Canvas)
+}
+
+/// `source` compiled against the canvas vocabulary, its errors rendered.
+fn compile(source: &str) -> Result<Vec<u8>, String> {
+    goat::compile(source, Target::Wasm(Profile::Desktop), &interface())
+        .map(|compiled| compiled.code)
+        .map_err(|errors| {
+            let rendered: Vec<String> = errors.iter().map(|e| e.render(source)).collect();
+            rendered.join("\n")
+        })
+}
 
 fn example(file: &str) -> String {
     let path = format!("{}/../examples/canvas/{file}", env!("CARGO_MANIFEST_DIR"));
@@ -28,7 +44,8 @@ fn frames(count: usize) -> Vec<Event> {
 }
 
 fn errors(source: &str) -> String {
-    let errors = goat::compile(source, &interface()).expect_err("program is rejected");
+    let errors = goat::compile(source, Target::Wasm(Profile::Desktop), &interface())
+        .expect_err("program is rejected");
     errors
         .iter()
         .map(|e| e.message.as_str())

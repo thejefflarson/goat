@@ -96,7 +96,7 @@ impl Lower {
                 return Ty::Var(Group::SELF);
             }
             Some(Rule::TypeName) => match Boundary::named(ty.text()) {
-                Some(boundary) => return boundary.into(),
+                Some(boundary) => return crate::ty::ty_of(boundary),
                 None => (
                     format!("`{}`", ty.text()),
                     "; a payload is Number, Int, Bool, Unit, String, `_`, a record or list of those, or the group itself",

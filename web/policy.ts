@@ -25,7 +25,7 @@ export function createPolicy(compiler: WebAssembly.Module): Policy {
     stuckMessage: new TextDecoder().decode(payload),
     reloadSays: ({ outcome, reason }) => {
       const lines = outcome === "refreshed" ? ["refreshed"] : ["reset", ...(reason ? [reason.kind, ...reason.args] : [])];
-      return new TextDecoder().decode(invoke(instance, "gw_reload_says", lines.join("\n")).payload);
+      return new TextDecoder().decode(invoke(instance, (exports, ptr, len) => exports.gw_reload_says(ptr, len), lines.join("\n")).payload);
     },
   };
 }

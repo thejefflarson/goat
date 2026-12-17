@@ -16,7 +16,7 @@ macro_rules! need_clang {
 }
 
 fn host() -> HostInterface {
-    HostInterface::turtle()
+    HostInterface::of(goat::HostKind::Turtle)
 }
 
 fn native_stop(source: &str) -> Stopped {
@@ -29,7 +29,9 @@ fn native_stop(source: &str) -> Stopped {
 }
 
 fn wasm_stop(source: &str) -> goat::runtime::Stopped {
-    let wasm = goat::compile(source, &host()).expect("compiles");
+    let wasm = goat::compile(source, goat::Target::Wasm(goat::Profile::Desktop), &host())
+        .map(|c| c.code)
+        .expect("compiles");
     goat::runtime::run_to_end(&wasm, NoHost)
         .expect("it runs")
         .result

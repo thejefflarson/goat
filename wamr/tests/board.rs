@@ -30,7 +30,12 @@ const BOARD_MODULES: [&str; 4] = ["goat", "gpio", "timer", "serial"];
 
 /// Checks the imports of `src` built for a board; false if it has no embedded build.
 fn check(label: &str, src: &str) -> bool {
-    let Ok((wasm, _)) = goat::compile_for(Profile::Embedded, src, &HostInterface::turtle()) else {
+    let Ok((wasm, _)) = goat::compile(
+        src,
+        goat::Target::Wasm(Profile::Embedded),
+        &HostInterface::of(goat::HostKind::Turtle),
+    )
+    .map(|c| (c.code, c.warnings)) else {
         return false;
     };
     for import in function_imports(&wasm).expect("imports read") {
