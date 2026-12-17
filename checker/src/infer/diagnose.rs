@@ -1,0 +1,520 @@
+use super::*;
+
+/// The first place two function types disagree, so a message can name the
+/// kinds that clash rather than the whole function.
+pub(super) fn first_difference(a: &Ty, b: &Ty) -> (Ty, Ty) {
+    if let (Ty::Func(a_args, a_ret), Ty::Func(b_args, b_ret)) = (a, b)
+        && a_args.len() == b_args.len()
+    {
+        let pairs = a_args.iter().zip(b_args).chain([(&**a_ret, &**b_ret)]);
+        if let Some((x, y)) = pairs.into_iter().find(|(x, y)| x != y) {
+            return first_difference(x, y);
+        }
+    }
+    (a.clone(), b.clone())
+}
+
+/// A type as a kid reads it in a sentence: `a Number`, or the written type.
+pub(super) fn kind_of(ty: &Ty) -> String {
+    match ty {
+        Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => format!("a {ty}"),
+        _ => format!("`{ty}`"),
+    }
+}
+
+/// How `var` sits inside `ty`, outermost step first: `its argument`,
+/// `its `g` field`. Empty when `var` is `ty` itself, the route is unclear, or
+/// it runs deeper than unification lets a type nest.
+pub(super) fn cycle_route(var: TypeVar, ty: &Ty) -> Vec<String> {
+    fn in_row(var: TypeVar, row: &Row, route: &mut Vec<String>, noun: &str, depth: usize) -> bool {
+        match row {
+            _ if depth > MAX_UNFOLDED_DEPTH => false,
+            Row::Extend {
+                label, field, rest, ..
+            }
+            | Row::Maybe {
+                label, field, rest, ..
+            } => {
+                route.push(format!("its `{label}` {noun}"));
+                if in_ty(var, field, route, depth + 1) {
+                    return true;
+                }
+                route.pop();
+                in_row(var, rest, route, noun, depth + 1)
+            }
+            Row::Empty | Row::Var(_) => false,
+        }
+    }
+    fn in_ty(var: TypeVar, ty: &Ty, route: &mut Vec<String>, depth: usize) -> bool {
+        match ty {
+            _ if depth > MAX_UNFOLDED_DEPTH => false,
+            Ty::Var(v) => *v == var,
+            Ty::Func(args, ret) => {
+                for arg in args {
+                    route.push("its argument".to_string());
+                    if in_ty(var, arg, route, depth + 1) {
+                        return true;
+                    }
+                    route.pop();
+                }
+                route.push("its result".to_string());
+                if in_ty(var, ret, route, depth + 1) {
+                    return true;
+                }
+                route.pop();
+                false
+            }
+            Ty::Record(row) => in_row(var, row, route, "field", depth + 1),
+            Ty::Variant(row) => in_row(var, row, route, "tag", depth + 1),
+            Ty::Rec(_, body) => in_ty(var, body, route, depth + 1),
+            _ => false,
+        }
+    }
+    let mut route = Vec::new();
+    if in_ty(var, ty, &mut route, 0) {
+        route
+    } else {
+        Vec::new()
+    }
+}
+
+impl Inferer {
+    pub(super) fn report_spent_ids(&mut self, span: Span) {
+        if self.u.store.report_spent() {
+            self.errors.push(GoatError::too_complex(
+                span,
+                "program too complex: it needs more type variables than the checker can number",
+            ));
+        }
+    }
+
+    /// [`Self::resolve`] with a recursive type unfolded until its head is a
+    /// constructor, for code that inspects the head (`match`, calls).
+    pub(super) fn resolve_head(&self, ty: &Ty) -> Ty {
+        let head = self.u.resolve(ty).unfold_head();
+        match self.u.self_def(&head) {
+            Some(def) => self.u.resolve(def),
+            None => self.undecided_as_int(head),
+        }
+    }
+
+    /// A literal whose type is still open reads as `Int` to code that only
+    /// inspects what kind of type it has.
+    pub(super) fn undecided_as_int(&self, ty: Ty) -> Ty {
+        match ty {
+            Ty::Var(v) if self.is_literal(v) => Ty::Int,
+            ty => ty,
+        }
+    }
+
+    pub(super) fn is_literal(&self, var: TypeVar) -> bool {
+        self.u.store.is_literal(&var)
+    }
+
+    /// For a parameter or a field chain off one, the parameter and the written
+    /// path (`m`, `m.id`).
+    pub(super) fn param_path(&self, expr: &Expr) -> Option<(Symbol, String, String)> {
+        match &expr.kind {
+            ExprKind::Var { symbol, name } => self
+                .params
+                .contains_key(symbol)
+                .then(|| (*symbol, name.clone(), name.clone())),
+            ExprKind::Field { record, label } => {
+                let (symbol, root, path) = self.param_path(record)?;
+                Some((symbol, root, format!("{path}.{label}")))
+            }
+            _ => None,
+        }
+    }
+
+    /// Unify the type of `used`, which the surrounding expression needs to be
+    /// `expected`. When `used` is a parameter (or a field of one) that an
+    /// earlier use already fixed, a failure is the monomorphic-parameter
+    /// limitation, so say that instead of a bare mismatch.
+    pub(super) fn unify_use(&mut self, used: &Expr, actual: &Ty, expected: &Ty, span: Span) {
+        let reused = match self.u.resolve(actual) {
+            Ty::Var(v) => self.u.is_scalar(v),
+            _ => true,
+        };
+        let param = self.param_path(used);
+        let first = param
+            .as_ref()
+            .and_then(|(symbol, _, path)| self.first_uses.get(&(*symbol, path.clone())))
+            .copied();
+        self.note_first_use(used, span);
+        let before = self.errors.len();
+        self.unify(actual, expected, span);
+        if reused
+            && self.errors.len() > before
+            && let Some((symbol, root, path)) = param
+        {
+            self.errors.truncate(before);
+            let error =
+                self.two_ways_error(symbol, (&root, &path), first, actual, (span, expected));
+            self.errors.push(error);
+        }
+    }
+
+    /// Remember where a parameter, or a field path off one, is first used.
+    pub(super) fn note_first_use(&mut self, used: &Expr, span: Span) {
+        if let Some((symbol, _, path)) = self.param_path(used) {
+            self.first_uses.entry((symbol, path)).or_insert(span);
+        }
+    }
+
+    /// The error for a parameter used at two types: the two kinds found, a
+    /// note on each use, and how to name the value so each use gets its own.
+    /// `found` is the type the earlier use fixed, `second` what this use needs.
+    pub(super) fn two_ways_error(
+        &self,
+        symbol: Symbol,
+        (root, path): (&str, &str),
+        first: Option<Span>,
+        found: &Ty,
+        (span, needed): (Span, &Ty),
+    ) -> GoatError {
+        let (here, there) = first_difference(&self.u.shown(found), &self.u.shown(needed));
+        let is_function = matches!(self.u.resolve(found), Ty::Func(..));
+        let (here, there) = (kind_of(&here), kind_of(&there));
+        let (thing, one_kind) = if is_function {
+            ("a function", "take")
+        } else {
+            ("a value", "be")
+        };
+        let mut message = format!(
+            "`{path}` gets {here} here and {there} there, but {thing} you pass in can only {one_kind} one kind of thing."
+        );
+        match self.literal_args.get(&symbol).filter(|_| path == root) {
+            Some((literal, body)) => message.push_str(&format!(
+                "\nGive the function a name first, then use it both ways:\n```\n{root} = {literal}\n{body}\n```"
+            )),
+            None if is_function => message.push_str(
+                "\nPass a separate function for each kind, or give the function a name with `=` where you use it.",
+            ),
+            None => message.push_str(
+                "\nPass a separate value for each kind, or give it a name with `=` where you use it.",
+            ),
+        }
+        let mut error = GoatError::new(span, message);
+        if let Some(first) = first {
+            error = error.with_label(first, format!("`{path}` gets {here} here"));
+        }
+        error.with_label(span, format!("`{path}` gets {there} here"))
+    }
+
+    /// Remember the function literals passed straight to a function literal
+    /// that is called on the spot, so a message can quote them.
+    pub(super) fn note_literal_args(&mut self, callee: &Expr, args: &[Expr]) {
+        let ExprKind::Func { params, body } = &callee.kind else {
+            return;
+        };
+        for (param, arg) in params.iter().zip(args) {
+            if matches!(arg.kind, ExprKind::Func { .. }) {
+                let body = self.quoted(body.span);
+                let literal = self.quoted(arg.span);
+                self.literal_args.insert(param.symbol, (literal, body));
+            }
+        }
+    }
+
+    /// The source text at `span`, kept to a short single line: a longer
+    /// function literal reads `program(x) do … done`, anything else `…`.
+    pub(super) fn quoted(&self, span: Span) -> String {
+        const SHORT: usize = 40;
+        let text = self
+            .dots
+            .source
+            .get(span.start..span.end)
+            .unwrap_or("")
+            .trim();
+        if text.len() <= SHORT && !text.contains('\n') {
+            return text.to_string();
+        }
+        match text.find(" do") {
+            Some(at) if text.ends_with("done") => format!("{} do … done", &text[..at]),
+            _ => "…".to_string(),
+        }
+    }
+
+    pub(super) fn unify(&mut self, a: &Ty, b: &Ty, span: Span) {
+        self.u.unify(a, b, span);
+        self.settle_unified();
+    }
+
+    /// Write the failures the unifier raised. The variables it bound reach the environment index
+    /// through the substitution's own list of writes.
+    pub(super) fn settle_unified(&mut self) {
+        self.u.bound.clear();
+        self.flush_unify_errors();
+    }
+
+    pub(super) fn unify_method(&mut self, label: &str, a: &Ty, b: &Ty, span: Span) {
+        self.u.unify_method(label, a, b, span);
+        self.settle_unified();
+    }
+
+    /// Turn the failures raised so far into diagnostics, in the order raised.
+    pub(super) fn flush_unify_errors(&mut self) {
+        for raised in self.u.take_raised() {
+            self.u.view(raised.mark);
+            let mut error = self.render(&raised);
+            self.u.view_now();
+            if let Some((at, element)) = raised.element
+                && error.span == at
+            {
+                error.span = element;
+                error.labels.push(Label {
+                    span: at,
+                    message: "…and the list meets here".to_string(),
+                });
+            }
+            self.errors.push(error);
+        }
+    }
+
+    pub(super) fn render(&self, raised: &Raised) -> GoatError {
+        let span = raised.span;
+        let shown = |ty: &Ty| self.u.shown_where(ty, |var| self.u.is_scalar(var));
+        match &raised.failure {
+            UnifyFailure::TooComplex => GoatError::too_complex(
+                span,
+                "program too complex: these types grow too large to unify",
+            ),
+            UnifyFailure::Cycle { var, ty } => {
+                let route = cycle_route(*var, &self.u.resolve(ty)).join(", then ");
+                let through = if route.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (through {route})")
+                };
+                GoatError::new(
+                    span,
+                    format!("this value would have to contain itself{through}, which can't be built"),
+                )
+            }
+            UnifyFailure::RowCycle(kind) => GoatError::new(
+                span,
+                format!(
+                    "this {} would have to contain itself, which can't be built",
+                    kind.noun()
+                ),
+            ),
+            UnifyFailure::NotNumber {
+                ty,
+                found_is_number,
+            } => {
+                let shown = shown(ty).to_string();
+                let (found, expected) = if *found_is_number {
+                    ("Number".to_string(), shown)
+                } else {
+                    (shown, "Number".to_string())
+                };
+                let message = format!("type mismatch: expected `{expected}`, found `{found}`");
+                self.error_with_origin(span, message, [ty])
+            }
+            UnifyFailure::Violation { violation, whole } => {
+                GoatError::new(span, violation.message(&shown(whole), None))
+            }
+            UnifyFailure::Arity { a, b } => {
+                let (Ty::Func(a_args, _), Ty::Func(b_args, _)) = (a, b) else {
+                    unreachable!("an arity clash is between two functions")
+                };
+                let message = format!(
+                    "function expects {} argument(s) but got {}",
+                    a_args.len(),
+                    b_args.len()
+                );
+                self.error_with_origin(span, message, [a, b])
+            }
+            UnifyFailure::Mismatch { a, b } => {
+                // Both numeric types read `Number`, so a clash between `Int`
+                // and `Float` has to name them.
+                let (a, b) = (shown(a), shown(b));
+                let (found, expected) = match (a.to_string(), b.to_string()) {
+                    (found, expected) if found == expected => {
+                        (a.exact().to_string(), b.exact().to_string())
+                    }
+                    shown => shown,
+                };
+                let message = format!("type mismatch: expected `{expected}`, found `{found}`");
+                self.error_with_origin(span, message, [&a, &b])
+            }
+            UnifyFailure::HiddenLabel { label, forced } => {
+                self.hidden_label_error(span, label, *forced)
+            }
+            UnifyFailure::Unexpected { kind, label, rows } => {
+                let message = match kind {
+                    RowKind::Record => format!("record has an unexpected field `{label}`"),
+                    RowKind::Variant => format!(
+                        "the tag `{label}` is not allowed here; the other side never has it"
+                    ),
+                };
+                self.error_with_row_origin(span, message, rows)
+            }
+            UnifyFailure::Missing { kind, label, rows } => {
+                let message = match kind {
+                    RowKind::Record => format!("record is missing field `{label}`"),
+                    RowKind::Variant => format!(
+                        "the tag `{label}` is expected here, but this value is never `{label}`"
+                    ),
+                };
+                self.error_with_row_origin(span, message, rows)
+            }
+            UnifyFailure::Presence => {
+                GoatError::new(span, "a field is here on one side and missing on the other")
+            }
+            UnifyFailure::MethodFlag { label } => GoatError::new(
+                span,
+                format!(
+                    "`{label}` is a method in one record and a plain function in the other, so they don't have the same shape. \
+                     Start both with `self`, or neither."
+                ),
+            )
+            .of_kind(ErrorKind::MethodFlag),
+        }
+    }
+
+    /// An error for a clash between two shapes. In a call, it also points at
+    /// where the helper's side of the clash was required, unless that is
+    /// inside the call itself or in the prelude.
+    pub(super) fn error_with_origin<const N: usize>(
+        &self,
+        span: Span,
+        message: String,
+        shapes: [&Ty; N],
+    ) -> GoatError {
+        let origin = shapes
+            .into_iter()
+            .find_map(|ty| self.origin_of(ty).filter(|o| !self.inside_call(*o)));
+        self.error_at_origin(span, message, origin)
+    }
+
+    pub(super) fn error_at_origin(
+        &self,
+        span: Span,
+        message: String,
+        origin: Option<Span>,
+    ) -> GoatError {
+        let error = GoatError::new(span, message);
+        match origin {
+            Some(origin) if self.call.is_some() => {
+                error.with_label(origin, "this is the use the call has to satisfy")
+            }
+            _ => error,
+        }
+    }
+
+    pub(super) fn inside_call(&self, span: Span) -> bool {
+        self.call
+            .is_some_and(|call| call.start <= span.start && span.end <= call.end)
+    }
+
+    /// Where the open end of `ty` was created: a record or variant's row
+    /// variable, or a function's result variable.
+    pub(super) fn origin_of(&self, ty: &Ty) -> Option<Span> {
+        let var = match ty {
+            Ty::Record(row) | Ty::Variant(row) => row_shape(row).1?,
+            Ty::Func(_, ret) => match self.u.resolve(ret) {
+                Ty::Var(v) => v,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        self.u.origins.get(&var).copied()
+    }
+
+    pub(super) fn error_with_row_origin(
+        &self,
+        span: Span,
+        message: String,
+        rows: &[Row; 2],
+    ) -> GoatError {
+        let origin = rows.iter().find_map(|row| {
+            let origin = self.u.origins.get(&row_shape(row).1?).copied()?;
+            Some(origin).filter(|o| !self.inside_call(*o))
+        });
+        self.error_at_origin(span, message, origin)
+    }
+
+    #[cold]
+    pub(super) fn report_hidden_label(&mut self, span: Span, label: &str) {
+        let forced = self.u.forced_absent.iter().position(|f| f.label == label);
+        let error = self.hidden_label_error(span, label, forced);
+        self.errors.push(error);
+    }
+
+    pub(super) fn forced_message(&self, why: &Forced, label: &str) -> String {
+        match why {
+            Forced::Clash { a, b } => format!(
+                "`{label}` is a `{a}` in one record and a `{b}` in the other, so neither can have it"
+            ),
+            Forced::Cycle => {
+                "this record would have to contain itself, which can't be built".to_string()
+            }
+            Forced::Violation {
+                violation,
+                whole,
+                op,
+            } => violation.message(whole, *op),
+        }
+    }
+
+    pub(super) fn hidden_label_error(
+        &self,
+        span: Span,
+        label: &str,
+        forced: Option<usize>,
+    ) -> GoatError {
+        match forced.map(|at| &self.u.forced_absent[at]) {
+            Some(forced) => GoatError::new(forced.span, self.forced_message(&forced.why, label))
+                .with_label(span, format!("`{label}` is needed here")),
+            None => GoatError::new(
+                span,
+                format!(
+                    "`{label}` was taken out of this record with `...`, so a record that has `{label}` can't be put back in its place"
+                ),
+            ),
+        }
+    }
+
+    #[cold]
+    pub(super) fn report_violation(
+        &mut self,
+        span: Span,
+        violation: &Violation,
+        whole: &Ty,
+        op: Option<&str>,
+    ) {
+        let whole = self.u.shown(whole);
+        self.errors
+            .push(GoatError::new(span, violation.message(&whole, op)));
+    }
+
+    /// Require `ty` to satisfy `kind` for the operator `op` at `span`. Returns
+    /// whether it does.
+    pub(super) fn require(&mut self, ty: &Ty, kind: Kind, op: BinOp, span: Span) -> bool {
+        self.u.sort_site = Some((span, Some(op.symbol())));
+        let verdict = self.u.constrain(ty, Kinds::of(kind));
+        self.u.sort_site = None;
+        match verdict {
+            Ok(()) => true,
+            Err(violation) => {
+                self.report_violation(span, &violation, ty, Some(op.symbol()));
+                false
+            }
+        }
+    }
+}
+
+pub(super) fn tag_list(tags: &[String], conjunction: &str) -> String {
+    let quoted: Vec<String> = tags.iter().map(|t| format!("`{t}`")).collect();
+    match quoted.as_slice() {
+        [] => "nothing".to_string(),
+        [only] => only.clone(),
+        [init @ .., last] => format!("{} {conjunction} {last}", init.join(", ")),
+    }
+}
+
+pub(super) fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}

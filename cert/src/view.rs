@@ -1,11 +1,11 @@
-//! The specification twin of each executable type, as `View`s into `spec.rs`: the atoms, labels
+//! The specification twin of each executable type, as `View`s into `spec/`: the atoms, labels
 //! and indices become `nat`, the finite sets and lists become `Set` and `Seq`. A view reads the
 //! value, never the sharing: two `Arc`s with equal contents have equal views.
 
 use crate::env::*;
-use crate::model::nat_set;
 use crate::spec;
 use crate::syntax::*;
+use crate::trusted::nat_set;
 use vstd::prelude::*;
 
 verus! {
