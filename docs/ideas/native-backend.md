@@ -71,8 +71,8 @@ We don't. Checked against the code:
   emits them too. Only the source of memory differs: one reserved region on
   desktop, a static array on a board.
 - **Traps** call the host's `trap` with a message. Today the span comes from the
-  `goat_site` global and a site table the host decodes (`site_table` in
-  `goat/src/runtime/mod.rs`). Natively the compiler has the source, so it passes a
+  `goat_site` global and a site table the host decodes
+  (`goat_abi::sites::in_module`). Natively the compiler has the source, so it passes a
   ready-made `file:line:col` string, and the host only writes it and exits.
 - **Printing numbers** is host behavior today: `print_number` and `write_*` are
   imports, formatted by `goat::format_number`. On desktop the native host links
@@ -149,7 +149,7 @@ the milestones.
   `clang -x ir`.
 - **D2. Crates.** `goat_llvm` is the emitter: pure text, depending only on
   `goat_mir`, so it is a compiler crate under the wasm32 rule.
-  `goat::compile_ll(profile, source, host) -> String` sits beside `compile`.
+  The one `goat::compile` emits it when given `Target::Llvm(profile)`.
   `goat_native` is native-only: the host adapter, the clang invocation and a
   dlopen test driver; it builds as an rlib and a staticlib.
 - **D3. No runtime; a host table.** `goat_main`, `goat_setup`, `goat_update`,

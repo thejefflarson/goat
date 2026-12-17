@@ -166,6 +166,7 @@ fn choose_host(file: &str, source: &str, flags: &[String]) -> Result<HostKind, S
         (false, true) => Ok(HostKind::Canvas),
         (false, false) => detect(source)
             .host()
+            .map(HostKind::from)
             .map_err(|error| render_errors(file, source, &[error])),
     }
 }

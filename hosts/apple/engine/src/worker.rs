@@ -148,10 +148,8 @@ impl Worker {
             Ok(host) => host,
             Err(error) => return self.reject(&[error], source),
         };
-        let Some(tags) = Tags::of(host) else {
-            return self.fail("this engine drives only turtle and canvas programs");
-        };
-        let live = match goat::compile(source, Target::Live, &HostInterface::of(host)) {
+        let tags = Tags::of(host);
+        let live = match goat::compile(source, Target::Live, &HostInterface::of(host.into())) {
             Ok(live) => live,
             Err(errors) => return self.reject(&errors, source),
         };

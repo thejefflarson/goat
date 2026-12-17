@@ -20,13 +20,29 @@ pub enum Detected {
     },
 }
 
+/// A host a program's names can choose: never the editor or the theme reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetectedHost {
+    Turtle,
+    Canvas,
+}
+
+impl From<DetectedHost> for HostKind {
+    fn from(host: DetectedHost) -> HostKind {
+        match host {
+            DetectedHost::Turtle => HostKind::Turtle,
+            DetectedHost::Canvas => HostKind::Canvas,
+        }
+    }
+}
+
 impl Detected {
     /// The host the program is written for; a mixed program is the checker's
     /// error, at the first name of each vocabulary.
-    pub fn host(self) -> Result<HostKind, GoatError> {
+    pub fn host(self) -> Result<DetectedHost, GoatError> {
         match self {
-            Detected::Turtle => Ok(HostKind::Turtle),
-            Detected::Canvas => Ok(HostKind::Canvas),
+            Detected::Turtle => Ok(DetectedHost::Turtle),
+            Detected::Canvas => Ok(DetectedHost::Canvas),
             Detected::Mixed { turtle, canvas } => {
                 Err(goat_checker::error::mixed_vocabularies(&turtle, &canvas))
             }
