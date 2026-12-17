@@ -1,6 +1,6 @@
 //! The goat compiler pipeline: source text to a WebAssembly module or LLVM IR.
 
-pub use events::{Event, Reloaded, ResetReason};
+pub use events::{Event, EventValue, Payload, Reloaded, ResetReason};
 pub use frame::{MAX_STEP_MS, STUCK_MESSAGE, clamp_step};
 pub use goat_checker::hir::{Boundary, Span};
 pub use goat_checker::ty::{Group, Row, Ty};

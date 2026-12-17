@@ -24,6 +24,42 @@ impl Event {
             Event::PointerUp { .. } => "PointerUp",
         }
     }
+
+    pub fn value(&self) -> EventValue {
+        let payload = match self {
+            Event::Tick(dt) => Payload::Float(*dt),
+            Event::KeyDown(key) | Event::KeyUp(key) => Payload::Text(key.clone()),
+            Event::PointerMove { x, y }
+            | Event::PointerDown { x, y }
+            | Event::PointerUp { x, y } => Payload::Point(*x, *y),
+        };
+        EventValue::new(self.tag(), payload)
+    }
+}
+
+/// An event as data, whatever vocabulary names it: the tag of the
+/// `goat_event_<Tag>` constructor the program exports for it, and the values
+/// that constructor takes. Each runtime turns one into a guest value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventValue {
+    pub tag: &'static str,
+    pub payload: Payload,
+}
+
+/// The arguments of an event's constructor.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Payload {
+    Float(f64),
+    Text(String),
+    Point(f64, f64),
+    TextInt(String, i64),
+    IntPair(i64, i64),
+}
+
+impl EventValue {
+    pub fn new(tag: &'static str, payload: Payload) -> EventValue {
+        EventValue { tag, payload }
+    }
 }
 
 /// What a reload did with the model (ADR 0035).
@@ -98,6 +134,22 @@ mod tests {
 
     fn says(parts: &[&str]) -> String {
         ResetReason::of(parts.iter().map(|p| p.to_string()).collect()).says()
+    }
+
+    #[test]
+    fn an_event_becomes_its_tag_and_constructor_arguments() {
+        assert_eq!(
+            Event::Tick(16.0).value(),
+            EventValue::new("Tick", Payload::Float(16.0))
+        );
+        assert_eq!(
+            Event::KeyUp("a".into()).value(),
+            EventValue::new("KeyUp", Payload::Text("a".into()))
+        );
+        assert_eq!(
+            Event::PointerDown { x: 1.0, y: 2.0 }.value(),
+            EventValue::new("PointerDown", Payload::Point(1.0, 2.0))
+        );
     }
 
     #[test]

@@ -260,11 +260,10 @@ update = program(m, e) do
 done
 draw = program(m) do [Dot({x: m.x, y: 0, r: 1, fill: \"red\"})] done";
     let wasm = compile(source).unwrap();
-    let mut driver: Interactive<SceneHost, Event> =
-        Interactive::new(&wasm, SceneHost::default()).unwrap();
+    let mut driver: Interactive<SceneHost> = Interactive::new(&wasm, SceneHost::default()).unwrap();
     assert_eq!(driver.subscriptions(), ["Frame"]);
-    assert!(driver.send(&Event::Frame(16.0)).unwrap());
-    assert!(!driver.send(&Event::MouseMove(1.0, 2.0)).unwrap());
+    assert!(driver.send(&Event::Frame(16.0).value()).unwrap());
+    assert!(!driver.send(&Event::MouseMove(1.0, 2.0).value()).unwrap());
     driver.draw().unwrap();
     let (sink, leaked) = driver.finish().unwrap();
     assert_eq!(leaked, 0);

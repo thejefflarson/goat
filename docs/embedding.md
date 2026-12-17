@@ -53,20 +53,18 @@ Everything is imported from the `goat` crate root, except the runner in
 | `runtime::run_to_end`, `run_to_end_within` | experimental | Run a run-once program against a `Host`; a trap becomes `Finished.result`'s `Err(Stopped)`, with the source range to blame. |
 | `runtime::Interactive` | experimental | Drive `init`/`update`/`draw`: `new`, `with_timeout`, `send`, `draw`, `reload`, `subscriptions`, `finish`. |
 | `runtime::Event` | experimental | The turtle vocabulary's events: `Tick`, `KeyDown`, `KeyUp`, `PointerMove`, `PointerDown`, `PointerUp`. |
-| `runtime::HostEvent` | experimental | Implement for your own event type: its `goat_event_<Tag>` tag and how to build the event in the guest. `Interactive<S, E>` then drives it. |
+| `runtime::EventValue`, `Payload` | experimental | An event as data: the `goat_event_<Tag>` tag and its constructor's arguments (`Float`, `Text`, `Point`, `TextInt`, `IntPair`). `Interactive::send` takes one; `Event::value` builds the turtle's. |
 | `runtime::Guest` | experimental | The raw wasmtime instance the runners are built on. |
 
 Known gaps in the facade, each a reason not to mark more as stable:
 
-- `Interactive<S, E>` is generic over the event type `E: HostEvent`, which
-  defaults to the turtle's `Event`; the canvas host drives its own events
-  through it. Drawing is still the fixed set of scene calls into a
-  `SceneSink`, delivered as one encoded frame per draw that `Host::frame`
-  replays (ADR 0015, second addendum), so a vocabulary whose shapes do not
-  stream through those calls still needs a `Guest` with its own `Host` that
-  implements `Host::frame`. Because `E` is a default and not
-  inferred, a program that never calls `send` must name it
-  (`Interactive<Sink>`). The `HostEvent` trait is new and may change.
+- Events reach `Interactive<S>` as `EventValue`s, so a vocabulary with its own
+  events (the canvas host's, an editor's) builds them with
+  `EventValue::new(tag, payload)` instead of implementing a trait. Drawing is
+  still the fixed set of scene calls into a `SceneSink`, delivered as one
+  encoded frame per draw that `Host::frame` replays (ADR 0015, second
+  addendum), so a vocabulary whose shapes do not stream through those calls
+  still needs a `Guest` with its own `Host` that implements `Host::frame`.
 
 ## Tutorial: embed goat in a Rust app
 

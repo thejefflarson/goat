@@ -87,8 +87,8 @@ impl Running {
 
     fn send(&mut self, event: &Event) -> Result<bool, String> {
         match self {
-            Running::Wasm(p) => p.send(event),
-            Running::Native(p) => p.send(event),
+            Running::Wasm(p) => p.send(&event.value()),
+            Running::Native(p) => p.send(&event.value()),
         }
     }
 
