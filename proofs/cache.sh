@@ -13,8 +13,13 @@
 # the file's text and the keys of the files it Requires. A changed file,
 # dependency or library therefore changes the key of everything downstream, and
 # a stale .vo is never restored. Rocq also refuses to load a .vo whose
-# dependencies' digests differ, which backstops the key. See README.md,
-# "Compiled-proof cache".
+# dependencies' digests differ, which backstops the key.
+#
+# The key names sources, not bytes: two builds of one source can differ, and an
+# entry saved against one build of a dependency is inconsistent with another.
+# So each entry records the digest of every dependency .vo it was built against
+# (the "deps" file), and restore skips an entry unless those digests match the
+# dependencies now in the tree. See README.md, "Compiled-proof cache".
 #
 # The cache lives at $GOAT_COQ_CACHE, by default .coq-cache/ at the root of the
 # main checkout (gitignored), so every worktree of the repository shares it.
@@ -117,11 +122,23 @@ def same(a, b):
     return os.path.exists(b) and open(a, "rb").read() == open(b, "rb").read()
 
 
-def restore(order, key):
+def built_against(stem, deps):
+    """Digests of the dependency .vo files in the tree, or None if one is missing."""
+    try:
+        return "".join("%s %s\n" % (d, sha(open(d + ".vo", "rb").read())) for d in deps[stem])
+    except FileNotFoundError:
+        return None
+
+
+def restore(order, deps, key):
     hit = 0
     for stem in order:
         src = entry(key[stem])
-        if not os.path.isfile(os.path.join(src, stem + ".vo")):
+        try:
+            recorded = open(os.path.join(src, "deps")).read()
+        except FileNotFoundError:
+            continue
+        if not os.path.isfile(os.path.join(src, stem + ".vo")) or recorded != built_against(stem, deps):
             continue
         hit += 1
         os.utime(src)
@@ -160,7 +177,8 @@ def save(order, deps, key):
     os.makedirs(scratch, exist_ok=True)
     for stem in order:
         dest = entry(key[stem])
-        if os.path.isdir(dest) or not fresh(stem, deps):
+        against = built_against(stem, deps)
+        if os.path.isdir(dest) or against is None or not fresh(stem, deps):
             continue
         tmp = os.path.join(scratch, "%s.%d" % (key[stem], os.getpid()))
         shutil.rmtree(tmp, ignore_errors=True)
@@ -168,6 +186,7 @@ def save(order, deps, key):
         for ext in EXTS:
             if os.path.exists(stem + ext):
                 shutil.copyfile(stem + ext, os.path.join(tmp, stem + ext))
+        open(os.path.join(tmp, "deps"), "w").write(against)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         try:
             os.rename(tmp, dest)
@@ -198,13 +217,13 @@ def prune(arg, key):
 
 order, deps, key = keys()
 if cmd == "restore":
-    restore(order, key)
+    restore(order, deps, key)
 elif cmd == "save":
     save(order, deps, key)
 elif cmd == "prune":
     prune(args[0] if args else None, key)
 elif cmd == "status":
-    hit = sum(os.path.isfile(os.path.join(entry(key[s]), s + ".vo")) for s in order)
+    hit = sum(os.path.isfile(os.path.join(entry(key[s]), "deps")) for s in order)
     print("cache: %d of %d files cached in %s" % (hit, len(order), cache))
 else:
     sys.exit(__doc__ or "usage: cache.sh restore|save|prune|status")
