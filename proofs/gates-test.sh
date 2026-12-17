@@ -143,6 +143,14 @@ git add Cheat.vo
 expect_fail 'tracked .vo (check-axioms)' axioms
 
 new_project
+add Cheat.v 'Definition a := 0.'
+compile
+py=$(command -v python3)
+expect_fail 'git not on PATH (check-axioms)' env PATH=/nonexistent "$py" -I check-axioms.py
+rm -rf .git
+expect_fail 'not a git checkout (check-axioms)' axioms
+
+new_project
 add Ghost.v 'Definition g := 0.'
 add Use.v 'Require Import Goat.Ghost. Definition u := g.'
 compile

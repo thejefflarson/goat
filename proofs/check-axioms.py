@@ -45,11 +45,15 @@ def build_artifacts(listed):
     extra = [w for w in words if not w.endswith(".v")]
     if extra != COQ_PROJECT_FLAGS:
         bad.append(f"_CoqProject has entries other than `{' '.join(COQ_PROJECT_FLAGS)}` and .v files: {' '.join(extra)}")
-    tracked = subprocess.run(["git", "ls-files", "--", "."], cwd=PROOFS, capture_output=True, text=True)
-    if tracked.returncode == 0:
+    try:
+        tracked = subprocess.run(["git", "ls-files", "--", "."], cwd=PROOFS, capture_output=True, text=True)
+    except OSError as e:
+        tracked = None
+        bad.append(f"cannot list tracked files, so cannot rule out committed build output: {e}")
+    if tracked is not None and tracked.returncode != 0:
+        bad.append(f"cannot list tracked files, so cannot rule out committed build output: {tracked.stderr.strip()}")
+    elif tracked is not None:
         bad += [f"tracked build output or plugin: {f}" for f in tracked.stdout.split() if BINARIES.search(f)]
-    else:
-        print("check-axioms: git is unavailable; skipping the tracked-file check", file=sys.stderr)
     known = set(listed)
     for path in glob.glob(os.path.join(PROOFS, "**/*"), recursive=True):
         rel = os.path.relpath(path, PROOFS)
