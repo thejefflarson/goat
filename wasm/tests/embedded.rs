@@ -2,11 +2,8 @@
 //! `f32`, while `print_int` still takes an `i64` and `print_number` an `f64` so one
 //! host serves both.
 
-#[path = "../../mir/tests/common/mod.rs"]
-mod common;
-
-use common::*;
 use goat_mir::*;
+use goat_testkit::mir_build::*;
 use goat_wasm::{EmitError, emit};
 
 fn embedded(funcs: Vec<Func>) -> Program {

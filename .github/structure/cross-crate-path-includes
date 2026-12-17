@@ -1,2 +1,2 @@
 # Cross-crate #[path] includes allowed (ADR 0046); path-includes.sh fails above this count.
-12
+0

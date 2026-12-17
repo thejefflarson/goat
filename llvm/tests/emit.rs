@@ -1,9 +1,6 @@
-#[path = "../../mir/tests/common/mod.rs"]
-mod common;
-
-use common::*;
 use goat_llvm::{EmitError, EmitOptions, emit, emit_with_options};
 use goat_mir::*;
+use goat_testkit::mir_build::*;
 use std::path::PathBuf;
 use std::process::Command;
 

@@ -1,7 +1,5 @@
-mod common;
-
-use common::*;
 use goat_mir::*;
+use goat_testkit::mir_build::*;
 use std::collections::BTreeMap;
 
 fn kinds(p: &Program) -> Vec<ErrorKind> {
