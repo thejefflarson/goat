@@ -1,4 +1,4 @@
-(* Compares the parser extracted from proofs/GoatPegExec.v with parser::interp.
+(* Compares the parser extracted from proofs/Syntax/Peg/Exec.v with parser::interp.
 
    It reads what parser/examples/parse_dump.rs writes (differential/README.md):
    one line per source with its parser tokens and the tree the Rust parser built,

@@ -2,7 +2,7 @@
 //! its presences: whether a field is there is decided by the program, so a
 //! function that does arithmetic on a record and also reads a field keeps the
 //! field's presence open. The model of the checker (`bind_prop0` and
-//! `bind_row_fin` in `proofs/GoatInfer.v`) pushes a sort onto the fields' type
+//! `bind_row_fin` in `proofs/Inference/Infer.v`) pushes a sort onto the fields' type
 //! variables alone, as the checker does.
 
 use goat_checker::PRELUDE;

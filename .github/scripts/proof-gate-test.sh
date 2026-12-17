@@ -29,7 +29,7 @@ check pass "a name that only starts like a gated one" '' '' checker/src/inferx.r
 check pass "a sibling of a gated file" '' '' checker/src/types.rs
 check pass "another prelude file" '' '' prelude/turtle.goat
 check pass "no gated path" '' '' README.md docs/adr/0001.md
-check pass "proofs/ changed too" '' '' checker/src/infer/expr.rs proofs/GoatDefs.v
+check pass "proofs/ changed too" '' '' checker/src/infer/expr.rs proofs/Calculus/Defs.v
 check pass "label and reason" 'no-semantics-change' "$reason" checker/src/infer.rs
 check pass "label among others, CRLF body" 'docs\nno-semantics-change' $'Intro\r\nNo semantics change: wording.\r\n' checker/src/ty.rs
 check fail "label without reason" 'no-semantics-change' 'Just a refactor.' checker/src/infer.rs

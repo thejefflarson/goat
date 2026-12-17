@@ -916,9 +916,12 @@ fn a_dot_call_repeats_a_path_receiver_and_binds_any_other_once() {
     );
 }
 
-/// The terms the Coq printer is checked against (proofs/GoatPrinterTable.v).
+/// The terms the Coq printer is checked against (proofs/Syntax/Printer/Table.v).
 const TABLE_CASES: usize = 200;
-const TABLE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../proofs/GoatPrinterTable.v");
+const TABLE_PATH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../proofs/Syntax/Printer/Table.v"
+);
 
 /// Renames every binder to `v<depth>`, depth counting the binders around it,
 /// and a group's members to `g<depth>_<position>`, depth being the group's own:
@@ -1241,8 +1244,8 @@ fn printer_table() -> String {
          From Stdlib Require Import String List.\n\
          Import ListNotations.\n\
          Require Import Goat.Goat_ott.\n\
-         Require Import Goat.GoatPeg.\n\
-         Require Import Goat.GoatPrint.\n\
+         Require Import Goat.Syntax.Peg.Peg.\n\
+         Require Import Goat.Syntax.Printer.Printer.\n\
          Open Scope string_scope.\n\
          Open Scope list_scope.\n\n\
          Definition printer_table : list (exp * list tok) := [\n{}\n].\n\n\
@@ -1259,7 +1262,7 @@ const TAG_ROW_BYTES: usize = 2000;
 const TAG_CASES: usize = 80;
 const TAG_TABLE_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../proofs/GoatPrinterTagTable.v"
+    "/../proofs/Syntax/Printer/TagTable.v"
 );
 
 /// The Coq name of a group, defined in the table.
@@ -1359,9 +1362,9 @@ fn tag_printer_table() -> String {
          From Stdlib Require Import String List.\n\
          Import ListNotations.\n\
          Require Import Goat.Goat_ott.\n\
-         Require Import Goat.GoatDefs.\n\
-         Require Import Goat.GoatPeg.\n\
-         Require Import Goat.GoatPrint.\n\
+         Require Import Goat.Calculus.Defs.\n\
+         Require Import Goat.Syntax.Peg.Peg.\n\
+         Require Import Goat.Syntax.Printer.Printer.\n\
          Open Scope string_scope.\n\
          Open Scope list_scope.\n\n\
          {}Definition tag_table_groups : list gdecl := [\n  {}\n].\n\n\
@@ -1385,10 +1388,10 @@ fn the_coq_printer_table_for_tags_matches_the_rust_printer() {
         std::fs::write(TAG_TABLE_PATH, &generated).expect("write the table");
     }
     let committed =
-        std::fs::read_to_string(TAG_TABLE_PATH).expect("proofs/GoatPrinterTagTable.v exists");
+        std::fs::read_to_string(TAG_TABLE_PATH).expect("proofs/Syntax/Printer/TagTable.v exists");
     assert!(
         committed == generated,
-        "proofs/GoatPrinterTagTable.v is stale; run with UPDATE_PRINTER_TABLE=1 and commit"
+        "proofs/Syntax/Printer/TagTable.v is stale; run with UPDATE_PRINTER_TABLE=1 and commit"
     );
 }
 
@@ -1456,10 +1459,11 @@ fn the_coq_printer_table_matches_the_rust_printer() {
     if std::env::var_os("UPDATE_PRINTER_TABLE").is_some() {
         std::fs::write(TABLE_PATH, &generated).expect("write the table");
     }
-    let committed = std::fs::read_to_string(TABLE_PATH).expect("proofs/GoatPrinterTable.v exists");
+    let committed =
+        std::fs::read_to_string(TABLE_PATH).expect("proofs/Syntax/Printer/Table.v exists");
     assert!(
         committed == generated,
-        "proofs/GoatPrinterTable.v is stale; run with UPDATE_PRINTER_TABLE=1 and commit"
+        "proofs/Syntax/Printer/Table.v is stale; run with UPDATE_PRINTER_TABLE=1 and commit"
     );
 }
 
@@ -1751,7 +1755,7 @@ fn lowering_rejects_a_spread_the_core_leaves_out() {
     }
 }
 
-/// The counterpart of the rejection: `Reject` in `proofs/GoatShape.v` is exactly
+/// The counterpart of the rejection: `Reject` in `proofs/Syntax/Shape.v` is exactly
 /// a spread that is not first or a second one, so a spread first with fields
 /// after it lowers without an error.
 #[test]
@@ -1762,7 +1766,7 @@ fn lowering_accepts_a_spread_first_in_its_record() {
     }
 }
 
-/// `Rj_match` in `proofs/GoatShape.v`: lowering reports a `match` whose arms
+/// `Rj_match` in `proofs/Syntax/Shape.v`: lowering reports a `match` whose arms
 /// mix tag, literal and list patterns, at the first arm of the wrong kind.
 #[test]
 fn lowering_rejects_a_match_that_mixes_pattern_kinds() {
@@ -1812,7 +1816,7 @@ fn lowering_accepts_a_match_of_one_pattern_kind() {
     }
 }
 
-/// `Rj_arms` in `proofs/GoatShape.v`: lowering reports a `match` with no arm,
+/// `Rj_arms` in `proofs/Syntax/Shape.v`: lowering reports a `match` with no arm,
 /// with or without an `else`, at the whole `match`.
 #[test]
 fn lowering_rejects_a_match_with_no_arm() {
@@ -1857,7 +1861,7 @@ fn lowering_accepts_a_match_with_an_arm() {
     }
 }
 
-/// `Rj_lit` in `proofs/GoatShape.v`: lowering reports a `match` on literals that
+/// `Rj_lit` in `proofs/Syntax/Shape.v`: lowering reports a `match` on literals that
 /// has no `else` and does not name both `true` and `false`, at the scrutinee.
 #[test]
 fn lowering_rejects_a_match_on_literals_that_needs_an_else() {
@@ -1894,7 +1898,7 @@ fn lowering_accepts_a_match_on_literals_that_is_closed() {
     }
 }
 
-/// `D_match_bool_var` in `proofs/GoatDen.v`: with `true` and `false` both named
+/// `D_match_bool_var` in `proofs/Syntax/Denotation/Denotation.v`: with `true` and `false` both named
 /// the last arm stands in for the `else`, so the match is one test of the
 /// scrutinee against the first arm's literal.
 #[test]
@@ -1932,7 +1936,7 @@ fn a_match_of_both_booleans_is_one_test_with_the_last_arm_as_the_else() {
     assert!(matches!(else_branch.kind, ExprKind::Int(2)));
 }
 
-/// `Rj_decl` in `proofs/GoatShape.v`: lowering reports a tag payload that is not
+/// `Rj_decl` in `proofs/Syntax/Shape.v`: lowering reports a tag payload that is not
 /// the group, `_`, or one of `Number`, `Int`, `Bool`, `Unit` and `String`.
 #[test]
 fn lowering_rejects_a_tag_payload_that_names_no_type() {
@@ -1959,7 +1963,7 @@ fn lowering_accepts_the_payload_types_with_a_slot_code() {
     }
 }
 
-/// `D_function_rp` in `proofs/GoatDen.v`: a record pattern as a parameter is a
+/// `D_function_rp` in `proofs/Syntax/Denotation/Denotation.v`: a record pattern as a parameter is a
 /// fresh parameter whose fields the body binds, as `{a, b} = p` does.
 #[test]
 fn a_record_pattern_parameter_is_a_fresh_parameter_unpacked_in_the_body() {
@@ -1987,7 +1991,7 @@ fn a_record_pattern_parameter_is_a_fresh_parameter_unpacked_in_the_body() {
 
 /// `{x, y, ...r} = p` reads `p` once, binds each name to its field, and binds
 /// `r` to the source without those labels: the rest pattern with k labels is k
-/// restricts of one source (proofs/GoatDen.v, `unpack`).
+/// restricts of one source (proofs/Syntax/Denotation/Denotation.v, `unpack`).
 #[test]
 fn a_rest_pattern_unpacks_one_source_and_restricts_every_label() {
     let root = lower("p = {a: 1, b: 2, c: 3}; {a, b, ...r} = p r")

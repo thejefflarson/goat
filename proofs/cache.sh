@@ -164,7 +164,7 @@ def save(order, deps, key):
             continue
         tmp = os.path.join(scratch, "%s.%d" % (key[stem], os.getpid()))
         shutil.rmtree(tmp, ignore_errors=True)
-        os.makedirs(tmp)
+        os.makedirs(os.path.join(tmp, os.path.dirname(stem)))
         for ext in EXTS:
             if os.path.exists(stem + ext):
                 shutil.copyfile(stem + ext, os.path.join(tmp, stem + ext))

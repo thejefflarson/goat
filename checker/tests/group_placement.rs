@@ -1,5 +1,5 @@
 //! Which functions of a block the checker infers as one group, which
-//! `DK_group_hoist`, `DK_group_late` and `fn_run_names` in `proofs/GoatDen.v`
+//! `DK_group_hoist`, `DK_group_late` and `fn_run_names` in `proofs/Syntax/Denotation/Denotation.v`
 //! denote: functions glued by forward mentions are one group, typed together
 //! (a member is used at one type inside the group); a backward mention counts
 //! only into a group still open, so a member already generalized is used at

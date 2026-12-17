@@ -1,4 +1,4 @@
-(* Compares the lexer extracted from proofs/GoatLex.v with parser::lexer.
+(* Compares the lexer extracted from proofs/Syntax/Lexer/Lexer.v with parser::lexer.
 
    It reads what parser/examples/lex_dump.rs writes (differential/README.md):
    the Unicode identifier tables, then one line per source with the tokens

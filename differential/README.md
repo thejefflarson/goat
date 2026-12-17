@@ -3,11 +3,11 @@
 ADR 0037 (decision 6) ties the inference algorithm proved in `proofs/` to
 `checker/src/infer.rs` by running both on the same programs.
 
-- `proofs/GoatInfer.v` is the algorithm (Hindley-Milner algorithm W with Leijen
-  row unification, and a sort on each type variable). `proofs/GoatInferSound.v`
+- `proofs/Inference/Infer.v` is the algorithm (Hindley-Milner algorithm W with Leijen
+  row unification, and a sort on each type variable). `proofs/Inference/Sound.v`
   proves it sound: every type it infers is derivable in `typing`, in the kinding
   environment it returns (`infer_closed_sound`, no admits, no axioms).
-- `proofs/GoatExtract.v` extracts it to OCaml (`goat_infer.ml`).
+- `proofs/Extract/Inference.v` extracts it to OCaml (`goat_infer.ml`).
 - `checker/examples/core_corpus.rs` collects programs and writes, for each one
   in the core fragment, its term (locally nameless s-expression) and the Rust
   checker's verdict (`ERR`, or `OK` and the type).
@@ -17,7 +17,7 @@ ADR 0037 (decision 6) ties the inference algorithm proved in `proofs/` to
 The reader writes tags and `match` as `(con (grp N (c c) ...) tg payload)` and
 `(match (grp N ...) scrutinee (tg body) ... (else body))`: a group is a number that
 names it (its order of first use in the program) and the slot codes of its tags
-(`proofs/GoatDefs.v`), so two groups of one shape are two types, as in the checker. A
+(`proofs/Calculus/Defs.v`), so two groups of one shape are two types, as in the checker. A
 payload is the record of the tag's slots labelled by
 position, and an arm body has its payload variable as index 0 with each name a `let`
 of its slot. Not read: a host-provided tag, a payload type that is not a name or `_`,
@@ -37,7 +37,7 @@ and of the `coq` workflow).
 `make differential` also runs `core_corpus -- --cycles`, which puts in front of
 each line how many entries the checker decided absent because a record would
 have to contain itself (`Forced::Cycle`), or `E` when it rejects the program.
-`driver --loops` runs the extracted `loops_count` (`proofs/GoatLoopsDec.v`) on
+`driver --loops` runs the extracted `loops_count` (`proofs/Completeness/Loops/Decide.v`) on
 every accepted program and fails when the two disagree on whether there is any
 such loop. The corpus pins the checker's 18 cycle programs (and a spread onto a
 record that lacks the label, which has none), and the driver fails if fewer than
@@ -45,7 +45,7 @@ record that lacks the label, which has none), and the driver fails if fewer than
 
 ## The row fuzzer
 
-`rowfuzz/` tests `UnifierMostGeneral` (`proofs/GoatUnifySpec.v`) of the extracted row
+`rowfuzz/` tests `UnifierMostGeneral` (`proofs/Completeness/UnifierSpec.v`) of the extracted row
 unifier (`unify_tD`/`unify_rD`) at the top level, on small random inputs, against an
 oracle that decides by brute force whether a ground unifier in the admissibility class
 exists (plan stage 7.8cf). `instr.py` writes an instrumented copy of the extracted
@@ -73,7 +73,7 @@ Run the binary by hand for more (`_differential/rowfuzz/cur/fuzz -seed N -n M`).
 
 ## The lexer
 
-`proofs/GoatLexExtract.v` extracts the Coq lexer `lex` (`proofs/GoatLex.v`) to
+`proofs/Extract/Lexer.v` extracts the Coq lexer `lex` (`proofs/Syntax/Lexer/Lexer.v`) to
 OCaml, and `lex_driver.ml` compares it with `parser::lexer::lex` token for token,
 kind and span, with spans counted in code points (the model reads a list of
 Unicode code points; the Rust lexer reads UTF-8). `parser/examples/lex_dump.rs`
@@ -97,8 +97,8 @@ same lexer; if they ever differ, this is where it shows.
 
 ## The parser
 
-`proofs/GoatPegExtract.v` extracts the executable parser `parse_fuel`
-(`proofs/GoatPegExec.v`, with `pf_sound`) and the generated `rule_name`, and
+`proofs/Extract/Parser.v` extracts the executable parser `parse_fuel`
+(`proofs/Syntax/Peg/Exec.v`, with `pf_sound`) and the generated `rule_name`, and
 `parse_driver.ml` compares its tree with `parser::interp::parse`, node for node.
 `parser/examples/parse_dump.rs` reads the lexer differential's sources (`lex_dump`'s
 output, the same files, generated programs and fuzz) and writes, per source, a
@@ -161,14 +161,14 @@ then `lit.a()`). Anything else (the prelude, tags, an operator on records or on 
 calculus and skipped.
 
 The generic operators are compared. A comparison takes an `Eq` or `Ordered` sort (`sat` in
-`GoatDefs.v`): `program(a, b) do a == b done` and `same` of it used at `Int` and at `String` are in the corpus,
+`Calculus/Defs.v`): `program(a, b) do a == b done` and `same` of it used at `Int` and at `String` are in the corpus,
 and so is a comparison on a variable a later use settles (`v = 71 // 88` then `if v <= v then v - 3.1 else 4.0 done`
 is `Float`), and `/` on an open operand. `+ - *` on operands the checker leaves as
 type variables (`program(x) do x * 2 done`, `add = program(a, b) do a + b done`),
 a numeral at `Float` (`1 + 1.5`, written as the bare numeral), and a generic
 function used at `Int` and at `Float` are all in the corpus, and so is a call that
 passes a record of numbers to such a function (`add({x: 1}, {x: 2})`: the
-calculus applies `+ - * // %` to records field by field, `GoatRecArith.v`).
+calculus applies `+ - * // %` to records field by field, `Calculus/RecordArithmetic.v`).
 A `let` of a record or a name with a numeral in it is compared too
 (`r = {a: 1}  {x: r.a + 1.5, y: r.a // 2}` is an error in both): the algorithm
 generalizes a function and a bare numeral over every variable of its type, and
@@ -195,7 +195,7 @@ corpus writes it as an `R` line and the driver prints it as "skipped for a
 recursive type", with no comparison, and says for how many of them the
 algorithm infers a type. The algorithm ties a knot where a variable meets a
 type that mentions it and writes the head `fold` or `unfold` a mu type that
-meets its unrolling needs (`proofs/GoatCoerce.v`, `proofs/GoatInferW.v`); a
+meets its unrolling needs (`proofs/Inference/Elaboration/Coerce.v`, `proofs/Inference/ElaboratingW.v`); a
 difference below a function type or a record field would need an
 eta-expansion, so it refuses the program (a deep coercion), and a recursive
 group whose members need a recursive type is outside what it elaborates yet.
@@ -291,7 +291,7 @@ or appear under the next feature they use.
 
 `{...p, x: v}` is read as `(spread E l e)` and a rest pattern `{x, ...r} = p`
 as `(restrict E l)`, one per label, nested. The algorithm infers both
-(`proofs/GoatInfer.v`: unification surfaces a label through a presence entry
+(`proofs/Inference/Infer.v`: unification surfaces a label through a presence entry
 `l ^ P : T`, binds `P` to `Unit` or `Bool`, and a row variable to
 `l ^ p : a ; r`). A presence entry prints as `l3^v2: T`; a `Unit` entry prints as
 a field and a `Bool` entry is dropped, as the checker's resolved rows read.
@@ -312,7 +312,7 @@ the label in the algorithm). The corpus reader no longer skips these programs.
 ## Tag groups (waiting for the checker's groups)
 
 `infer` types `con` and `match` and `unify_t` unifies `grp` types
-(`proofs/GoatInfer.v`; both are proved sound), but the corpus and the driver do
+(`proofs/Inference/Infer.v`; both are proved sound), but the corpus and the driver do
 not exercise them: the checker's tag groups (#517) are not on master. Once they
 are, the corpus writer and the driver need the following, and nothing in
 `proofs/` changes.
@@ -324,7 +324,7 @@ are, the corpus writer and the driver need the following, and nothing in
   `(b 0)`, opened one level deeper than the arms around it; an `else` body binds
   nothing, and is opened at the same level as the scrutinee (see
   `open_arms_wrt_exp_rec` in `Goat_ott.v`).
-- **Slot codes** (`GoatDefs.v`, `slot_ty`): `0` is the group itself, `1` to `5`
+- **Slot codes** (`Calculus/Defs.v`, `slot_ty`): `0` is the group itself, `1` to `5`
   are `Int`, `Float`, `Bool`, `Unit`, `String`, and `6 + j` is parameter `j`.
   The parameters are numbered by the order of the `_` slots across the whole
   declaration, left to right, and the printed type lists them in that order. A
