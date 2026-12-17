@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.7g: the monomorphic core
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [rtyping] is the monomorphic core of [typing]: variables, constants,
    [program], a call, [if], the operators, a comparison, [float(e)] and [let]

@@ -54,11 +54,11 @@ use goat_unify::budget::MAX_UNFOLDED_DEPTH;
 use goat_unify::cut;
 use goat_unify::env::index::Env;
 use goat_unify::env::track::{self, EnvTracker, Schemes};
-use goat_unify::kinds::Leaf;
 use goat_unify::rec;
 use goat_unify::scheme::inst;
 use goat_unify::scheme::quantify::{self, Withheld};
 use goat_unify::subst::table::Table;
+use goat_unify::types::kinds::Leaf;
 use goat_unify::unifier::{
     Copied, Forced, ForcedAbsent, Held, IdMap, Raised, RowKind, Unifier, UnifyFailure, row_shape,
 };

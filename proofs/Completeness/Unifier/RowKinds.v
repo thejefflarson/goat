@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.7f: the unifier on record-free types
-   leaves the row kinds alone (docs/design/phase7-proof-plan.md).
+   leaves the row kinds alone (docs/archive/phase7-proof-plan.md).
 
    A record-free run never makes a row variable, so the kinding environment it
    returns has the row kinds it was given.  [RA D] says every row variable of [D]

@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.5, part L1: [gen_mono]
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    The let case's scheme comparison.  The derivation generalizes [T1 = S2 T']
    over its context [Gq] (the pin included), recording the sorts [k] and kinds

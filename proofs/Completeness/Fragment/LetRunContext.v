@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9g3: what the generalizing [let] reads of the run's
-   context and of the images (docs/design/phase7-proof-plan.md).
+   context and of the images (docs/archive/phase7-proof-plan.md).
 
    - [nv_ps]: a type with no presence variable has every entry present under every substitution.
    - [pf_img]: the images of the atoms and rows of a type whose image is in the fragment are in

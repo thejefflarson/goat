@@ -1,4 +1,4 @@
-(* Completeness of algorithm W, stage 7.5, part L0: fuel (docs/design/phase7-proof-plan.md).
+(* Completeness of algorithm W, stage 7.5, part L0: fuel (docs/archive/phase7-proof-plan.md).
 
    W's recursion is indexed by fuel, and a run that exhausts it returns [None],
    so a completeness proof that composes the runs of several sub-calls needs

@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.5, part L1: [gen_mono_let], the scheme
-   comparison at a [let] as the induction states it (docs/design/phase7-proof-plan.md).
+   comparison at a [let] as the induction states it (docs/archive/phase7-proof-plan.md).
 
    The derivation's [T_Let] generalizes [S2 T'] over [pin_ctx Tm Gd] at the sorts
    [k] and kinds [rk]; the algorithm generalizes [T'] over [pin_ctx] of what

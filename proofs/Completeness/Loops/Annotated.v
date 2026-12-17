@@ -1,5 +1,5 @@
 (* Typing annotated with the types it chose at each position of the program
-   (docs/design/phase7-proof-plan.md, stage 7.8bf, slice S3).
+   (docs/archive/phase7-proof-plan.md, stage 7.8bf, slice S3).
 
    [ptyping_annotated D G A u e T Sd Sr] is [typing D G e T] for the node of [e] at path
    [u] of the let-expanded program (Completeness/Loops/Equations.v), with [Sd] and [Sr] reading

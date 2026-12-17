@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9e: runs of fresh atoms, and the payload
-   of a tag (docs/design/phase7-proof-plan.md).
+   of a tag (docs/archive/phase7-proof-plan.md).
 
    [con] and [match] unify a premise's type with a template over as many
    fresh atoms as the group has parameters.  [supds] sets those atoms to the

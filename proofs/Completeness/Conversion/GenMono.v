@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8f: [gen_mono] up to conversion
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [gen_mono] (Completeness/Core/GenMono.v) takes the derivation's type to be the image
    [apT S2 T'] of the algorithm's, and compares the schemes by [sch_leP].  Over the

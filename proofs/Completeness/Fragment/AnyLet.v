@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9k (part C): the generalizing [let]
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [ctypingQ]'s [CQ_Let] reads the binding at every avoid-set [B] (Completeness/Fragment/Induction.v):
    its type, sort functions and environment are functions of [B], and the atoms

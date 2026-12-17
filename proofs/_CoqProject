@@ -10,7 +10,6 @@ Calculus/Operators.v
 Calculus/Step.v
 Calculus/Typing.v
 Calculus/Defs.v
-GoatDefs.v
 Calculus/Presence.v
 Calculus/RecordArithmetic.v
 Calculus/IsoRecursive.v
@@ -21,7 +20,6 @@ Soundness/CanonicalForms.v
 Soundness/Progress.v
 Soundness/ConvInversion.v
 Soundness/Meta.v
-GoatMeta.v
 Calculus/SpreadRestrict.v
 Calculus/Subst.v
 Calculus/Freshening.v

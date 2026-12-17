@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9j: the headline over [atyping]
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [infer_complete_typing_records_any] is [infer_complete_typing_records]
    (Completeness/Fragment/FromTyping.v) with the premises that fixed a derivation's atoms

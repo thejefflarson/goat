@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.10b: the object literal in the fragment
-   (docs/design/phase7-proof-plan.md; ADR 0034, ADR 0037).
+   (docs/archive/phase7-proof-plan.md; ADR 0034, ADR 0037).
 
    [T_Obj] types a record literal with a method field when every method's type
    equals, up to unrolling, a function from the shared receiver [Rs], the

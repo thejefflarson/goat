@@ -1,5 +1,5 @@
 (* Loops among a program's own equations, and statement A's hypothesis over
-   them (docs/design/phase7-proof-plan.md, 7.8bf as amended, slice S2).
+   them (docs/archive/phase7-proof-plan.md, 7.8bf as amended, slice S2).
 
    [gsimT ax] is the least congruence on generator terms containing the
    equations [ax], closed under decomposition of arrows, records and groups,

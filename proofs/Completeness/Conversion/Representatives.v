@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.8b: canonical representatives of a
-   conversion class (docs/design/phase7-proof-plan.md).
+   conversion class (docs/archive/phase7-proof-plan.md).
 
    The field of an absent entry is free: [req_absf] makes [l ^ Bool : T ; R]
    and [l ^ Bool : T' ; R] equal for every [T] and [T'].  A type [teq] to a type

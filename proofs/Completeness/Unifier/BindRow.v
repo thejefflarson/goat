@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.6h: [bind_row] with sorts and kinds
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [bind_row] binds a row variable [r] to a row [R] at the kind of [r].  Its
    steps, and the lemma for each:

@@ -1,5 +1,5 @@
 (* The typed converse of [erase_step] (phase 5, stage 4, part 2;
-   docs/design/phase5-proof-plan.md, section 2.3).
+   docs/archive/phase5-proof-plan.md, section 2.3).
 
    [erase_step] reads an elaborated step as a step of the source program.  The
    converse says the elaborated term can follow the source program: if a

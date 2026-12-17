@@ -1,5 +1,5 @@
 (* A normal form for rows, and cancellation (stage 7.6f of
-   docs/design/phase7-proof-plan.md).
+   docs/archive/phase7-proof-plan.md).
 
    [req] is an equivalence closed under swaps of different labels, the
    rewriting of a [Unit] presence to a plain field ([req_pre]), and the

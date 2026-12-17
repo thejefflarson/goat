@@ -1,4 +1,4 @@
-(* Tying a knot (phase 5, stage 4, part 3; docs/design/w-recursive-types-plan.md).
+(* Tying a knot (phase 5, stage 4, part 3; docs/archive/w-recursive-types-plan.md).
    When the unifier meets a variable [x] and a type [T] that mentions [x], the
    checker solves [x := mu v. T[x := v]].  In the calculus that is
    [x := knot x T], and [abs_typ x 0 T] is the body: [x] replaced by the index

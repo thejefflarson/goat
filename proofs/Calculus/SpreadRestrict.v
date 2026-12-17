@@ -1,4 +1,4 @@
-(* Spread and restrict (ADR 0033, docs/design/phase4-proof-plan.md): the
+(* Spread and restrict (ADR 0033, docs/archive/phase4-proof-plan.md): the
    inversions and the two typing facts preservation needs.
 
    A spread of a record literal sets the first field labeled [l], or adds one

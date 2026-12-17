@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.7c, part L3: freshening a generalizing
-   binder (docs/design/phase7-proof-plan.md).
+   binder (docs/archive/phase7-proof-plan.md).
 
    The completeness induction compares the algorithm's substitution with the
    derivation's types.  At a [let] of a value or a [letrec] the derivation

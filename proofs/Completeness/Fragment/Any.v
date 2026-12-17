@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9j (contexts of schemes, stage 7.9k part A): every invented type moves to even
-   atoms (docs/design/phase7-proof-plan.md).
+   atoms (docs/archive/phase7-proof-plan.md).
 
    [atyping] (Completeness/Fragment/AnyRenaming.v) asks nothing of the atoms its derivation
    names.  [atyping_ctypingQ] converts a derivation to one of [ctypingQ]

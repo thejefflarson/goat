@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.6j: the unifier on record-free types
-   with sorts and a supply (docs/design/phase7-proof-plan.md).
+   with sorts and a supply (docs/archive/phase7-proof-plan.md).
 
    The record-free analogues of the unifier's step, [Sem], [Img] and their
    composition, over atoms below a supply.  The unifier's completeness over the

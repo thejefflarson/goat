@@ -1,6 +1,6 @@
 (* Completeness of algorithm W, stage 7.8j: the induction's conclusion with the
    held equations packed into the result type
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [HOkC] (Completeness/Conversion/Discharge.v) does not step along a [SemW]: its step needs
    [Pkg], which speaks of every old atom, while a [SemW] speaks of the live

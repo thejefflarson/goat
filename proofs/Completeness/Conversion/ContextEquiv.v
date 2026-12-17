@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9: [ctyping] up to equivalent
-   environments (docs/design/phase7-proof-plan.md).
+   environments (docs/archive/phase7-proof-plan.md).
 
    [ctyping Av D G e T] mentions its kinding environment, its context and the
    avoid set through quantities that are equal only up to a pointwise or set

@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.7: what the induction over the core
-   carries (docs/design/phase7-proof-plan.md).
+   carries (docs/archive/phase7-proof-plan.md).
 
    The induction over the core (Completeness/Conversion/VarScheme.v) carries a set [L] of
    live atoms (the ones the context and the pending types mention) and a

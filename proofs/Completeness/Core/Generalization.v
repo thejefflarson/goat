@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.5, part L1: generalization is monotone
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [gen_mono] is the let case's scheme comparison.  The derivation generalizes
    [T1 = S2 T'] over its context [Gq] (the pin included) and records the sorts

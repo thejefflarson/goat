@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.10a: a recursive group in the conversion
-   of [atyping] to [ctypingQ] (docs/design/phase7-proof-plan.md).
+   of [atyping] to [ctypingQ] (docs/archive/phase7-proof-plan.md).
 
    [ctypingQ]'s [CQ_Letrec] reads the group at every avoid-set [B], as [CQ_Let]
    does (Completeness/Fragment/AnyLet.v): its row, sort functions and environment are

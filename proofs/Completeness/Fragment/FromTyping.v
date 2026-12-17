@@ -1,5 +1,5 @@
 (* Completeness of algorithm W, stage 7.9i: the conversion from [typing]
-   (docs/design/phase7-proof-plan.md).
+   (docs/archive/phase7-proof-plan.md).
 
    [qtyping] is the fragment of [typing] that [ctypingQ] (Completeness/Fragment/Induction.v)
    covers, written in [typing]'s own premises.  [qtyping_typing] shows each of its
