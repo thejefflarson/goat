@@ -13,6 +13,7 @@ hosts/apple/engine/src/engine.rs trait Sink
 mir/src/host.rs trait Host
 mir/src/host.rs trait SceneSink
 mir/src/interp.rs dyn Host
+mir/src/interp/machine.rs dyn Host
 native/src/interactive.rs trait HostEvent
 native/src/session.rs dyn Output
 native/src/session.rs trait Output
