@@ -1,6 +1,7 @@
 //! Loops: `repeat`, `for`, and the recursive functions they desugar to.
 
 use super::*;
+use crate::invariant::required;
 
 impl Lower {
     /// A loop is a local function that runs the body and calls itself for the
@@ -28,18 +29,18 @@ impl Lower {
             )
         });
         if rule == Some(Rule::EachLoop) {
-            let name_pair = inner.next().expect("a `for` names its item");
-            let list = self.lower_expr(inner.next().expect("`in` is followed by a list"));
+            let name_pair = required(inner.next(), "a `for` names its item");
+            let list = self.lower_expr(required(inner.next(), "`in` is followed by a list"));
             return self.each_loop(span, &name_pair, list, inner.next());
         }
         let counter = (rule == Some(Rule::CountLoop))
-            .then(|| inner.next().expect("a `for` names its counter"));
+            .then(|| required(inner.next(), "a `for` names its counter"));
         let (start, stop, compare) = if counter.is_some() {
-            let start = self.lower_expr(inner.next().expect("`from` is followed by a start"));
-            let stop = self.lower_expr(inner.next().expect("`to` is followed by an end"));
+            let start = self.lower_expr(required(inner.next(), "`from` is followed by a start"));
+            let stop = self.lower_expr(required(inner.next(), "`to` is followed by an end"));
             (start, stop, BinOp::Lte)
         } else {
-            let count = self.lower_expr(inner.next().expect("`repeat` is followed by a count"));
+            let count = self.lower_expr(required(inner.next(), "`repeat` is followed by a count"));
             (self.node(span, ExprKind::Int(0)), count, BinOp::Lt)
         };
         self.counted_loop(span, counter.as_ref(), (start, stop, compare), inner.next())

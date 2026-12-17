@@ -60,6 +60,10 @@ impl Grammar {
     /// The grammar embedded in the binary, read once.
     pub fn goat() -> &'static Grammar {
         static GOAT: OnceLock<Grammar> = OnceLock::new();
+        #[allow(
+            clippy::expect_used,
+            reason = "the embedded grammar is checked by every test"
+        )]
         GOAT.get_or_init(|| Grammar::read(SOURCE).expect("grammar/goat.peg is well formed"))
     }
 

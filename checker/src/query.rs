@@ -21,6 +21,7 @@ use goat_parser::cst::{Child, Cst, Goat, Match, Node, TagCase};
 use goat_parser::interp::parse_recovering;
 use goat_parser::lexer;
 use goat_parser::query::Role;
+use goat_parser::rule::Rule;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -398,7 +399,7 @@ fn pattern_names(node: Node) -> Vec<(String, usize)> {
     let mut names = Vec::new();
     let mut pending = vec![node];
     while let Some(n) = pending.pop() {
-        if n.is("name") {
+        if n.is_rule(Rule::Name) {
             names.push((n.text().to_string(), n.span().start));
         } else {
             let at = pending.len();
@@ -427,38 +428,38 @@ fn visible_names(cst: &Cst, offset: usize) -> Vec<(String, usize)> {
             child.trimmed_span().end < offset
                 && !(child.is_open() && Some(child.span()) == unfinished)
         };
-        match node.kind() {
-            "expr" | "local" => {
-                for decl in node.children_of("declaration").filter(before) {
-                    if let Some(name) = decl.child("name") {
+        let Some(rule) = node.rule() else { continue };
+        match rule {
+            Rule::Expr | Rule::Local => {
+                for decl in node.children_of(Rule::Declaration).filter(before) {
+                    if let Some(name) = decl.child(Rule::Name) {
                         found.push((name.text().to_string(), name.span().start));
                     }
                 }
             }
-            "destructure" => {
-                if node.child("value").is_some_and(|v| before(&v)) {
-                    for pattern in node
-                        .children()
-                        .filter(|c| matches!(c.kind(), "record_pattern" | "list_pattern"))
-                    {
+            Rule::Destructure => {
+                if node.child(Rule::Value).is_some_and(|v| before(&v)) {
+                    for pattern in node.children().filter(|c| {
+                        matches!(c.rule(), Some(Rule::RecordPattern | Rule::ListPattern))
+                    }) {
                         found.extend(pattern_names(pattern));
                     }
                 }
             }
-            "function" if passed(cst, *node, "do", offset) => {
-                if let Some(params) = node.child("params") {
+            Rule::Function if passed(cst, *node, "do", offset) => {
+                if let Some(params) = node.child(Rule::Params) {
                     found.extend(pattern_names(params));
                 }
             }
-            "arm" if passed(cst, *node, "then", offset) => {
+            Rule::Arm if passed(cst, *node, "then", offset) => {
                 if let Some(head) = node.children().next() {
                     // The tag's own name is not a binding.
-                    let tag = usize::from(head.is("pattern"));
+                    let tag = usize::from(head.is_rule(Rule::Pattern));
                     found.extend(pattern_names(head).into_iter().skip(tag));
                 }
             }
-            "count_loop" | "each_loop" if passed(cst, *node, "do", offset) => {
-                if let Some(name) = node.child("name") {
+            Rule::CountLoop | Rule::EachLoop if passed(cst, *node, "do", offset) => {
+                if let Some(name) = node.child(Rule::Name) {
                     found.push((name.text().to_string(), name.span().start));
                 }
             }
@@ -497,10 +498,21 @@ fn heal(cst: &Cst, cursor: usize) -> Healed {
     while let Some(node) = pending.pop() {
         let span = node.trimmed_span();
         let touches = span.start < cursor && cursor <= span.end;
-        match node.kind() {
-            "ERROR" => blanks.push(node.span()),
-            "access" | "take" if touches || node.child("MISSING").is_some() => blanks.push(span),
-            "arm"
+        if node.is_error() {
+            blanks.push(node.span());
+            continue;
+        }
+        if node.is_missing() {
+            fills.push((node.span().start, fill(node.expected().unwrap_or(""))));
+            continue;
+        }
+        match node.rule() {
+            Some(Rule::Access | Rule::Take)
+                if touches || node.children().any(|c| c.is_missing()) =>
+            {
+                blanks.push(span)
+            }
+            Some(Rule::Arm)
                 if node.children().next().is_some_and(|head| {
                     let head = head.span();
                     head.start <= cursor && cursor <= head.end
@@ -510,7 +522,7 @@ fn heal(cst: &Cst, cursor: usize) -> Healed {
             }
             // An `else` keeps the scrutinee's type open to the arms about to be
             // written, instead of narrowing it to the ones so far.
-            "match_expr"
+            Some(Rule::MatchExpr)
                 if (node.is_open() || touches)
                     && Match::cast(node).is_some_and(|m| m.otherwise().is_none()) =>
             {
@@ -531,7 +543,6 @@ fn heal(cst: &Cst, cursor: usize) -> Healed {
                     }
                 }
             }
-            "MISSING" => fills.push((node.span().start, fill(node.expected().unwrap_or("")))),
             _ => {
                 let at = pending.len();
                 pending.extend(node.children());

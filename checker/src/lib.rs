@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 //! The goat type checker: parse → lower (name resolution) → Hindley-Milner
 //! inference. The entry point is [`check`].
 
@@ -7,6 +8,7 @@ pub mod export;
 pub mod flow;
 pub mod hir;
 pub mod infer;
+mod invariant;
 pub mod kinds;
 pub mod lower;
 mod order;

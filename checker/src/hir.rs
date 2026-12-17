@@ -5,6 +5,7 @@
 //! codegen) never touch the source string or re-run name resolution. Spans are
 //! byte offsets into the source, kept only for diagnostics.
 
+use crate::invariant::required;
 use crate::ty::Group;
 pub use goat_unify::span::{FileId, Span};
 use std::fmt;
@@ -275,7 +276,7 @@ impl Clone for Expr {
             links.push(link.clone_without_rest());
             cursor = link.rest();
         }
-        let mut result = links.pop().expect("the chain has a head");
+        let mut result = required(links.pop(), "the chain has a head");
         while let Some(mut link) = links.pop() {
             if let ExprKind::Let { rest, .. } = &mut link.kind {
                 *rest = Some(Box::new(result));

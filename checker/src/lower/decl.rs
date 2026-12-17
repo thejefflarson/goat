@@ -3,6 +3,7 @@
 use super::lists::{Leftover, Then, literal_items, literal_len};
 use super::matches::is_program_literal;
 use super::*;
+use crate::invariant::required;
 
 /// One link of a block's spine: a name bound to a value for what follows. A
 /// `;`-sequenced statement binds its value to a name nothing can mention
@@ -30,7 +31,7 @@ impl Lower {
     pub(super) fn lower_local(&mut self, pair: Node) -> Expr {
         let span = self.span_of(&pair);
         let mut inner = pair.children();
-        let declaration = inner.next().expect("a local begins with a declaration");
+        let declaration = required(inner.next(), "a local begins with a declaration");
         let rest = inner.next();
         let following = rest.into_iter().flat_map(|node| node.children());
         let mut binding = self.lower_declaration_head(declaration, following);
@@ -50,9 +51,9 @@ impl Lower {
     ) -> Binding {
         let span = self.span_of(&pair);
         let mut inner = pair.children();
-        let name_pair = inner.next().expect("declaration starts with a name");
+        let name_pair = required(inner.next(), "declaration starts with a name");
         let name = name_pair.text().to_string();
-        let value_pair = inner.next().expect("declaration has a value");
+        let value_pair = required(inner.next(), "declaration has a value");
 
         let shadows_builtin = Builtin::named(&name).is_some();
         if self.file == FileId::User && (self.prelude_scope.contains_key(&name) || shadows_builtin)
@@ -104,13 +105,11 @@ impl Lower {
     pub(super) fn lower_foreign(&mut self, pair: Node) -> Expr {
         let span = self.span_of(&pair);
         let mut inner = pair.children().filter(|p| !p.is_rule(Rule::ForeignKw));
-        let module = self.foreign_name(inner.next().expect("foreign names a module"), "module");
-        let name = self.foreign_name(inner.next().expect("foreign names a function"), "name");
-        let signature = inner.next().expect("foreign has a signature");
+        let module = self.foreign_name(required(inner.next(), "foreign names a module"), "module");
+        let name = self.foreign_name(required(inner.next(), "foreign names a function"), "name");
+        let signature = required(inner.next(), "foreign has a signature");
         let mut types = signature.children();
-        let ret = types
-            .next_back()
-            .expect("a signature ends in a return type");
+        let ret = required(types.next_back(), "a signature ends in a return type");
         let params = types.map(|t| self.boundary(&t, "take")).collect();
         let ret = self.boundary(&ret, "return");
         self.node(
@@ -129,8 +128,8 @@ impl Lower {
     pub(super) fn lower_foreign_type(&mut self, pair: Node, name: &str, symbol: Symbol) -> Expr {
         let span = self.span_of(&pair);
         let mut inner = pair.children().filter(|p| !p.is_rule(Rule::ForeignKw));
-        let module = self.foreign_name(inner.next().expect("foreign names a module"), "module");
-        let host_name = self.foreign_name(inner.next().expect("foreign names a type"), "name");
+        let module = self.foreign_name(required(inner.next(), "foreign names a module"), "module");
+        let host_name = self.foreign_name(required(inner.next(), "foreign names a type"), "name");
         if Boundary::named(name).is_some() {
             self.errors.push(GoatError::new(
                 span,
@@ -207,8 +206,8 @@ impl Lower {
             match link.rule() {
                 Some(Rule::Declaration) => {
                     let mut parts = link.children();
-                    let head = parts.next().expect("a declaration starts with a name");
-                    let value = parts.next().expect("a declaration has a value");
+                    let head = required(parts.next(), "a declaration starts with a name");
+                    let value = required(parts.next(), "a declaration has a value");
                     if is_program_literal(&value) {
                         self.reserve(&head, &mut seen);
                     }
@@ -307,9 +306,10 @@ impl Lower {
 
         let mut body = body.unwrap_or_else(|| self.node(span, ExprKind::Unit));
         for (source, name, pattern) in unpacked.into_iter().rev() {
-            body = self
-                .unpack(source, &name, pattern, Some(body))
-                .expect("a body was given");
+            body = required(
+                self.unpack(source, &name, pattern, Some(body)),
+                "a body was given",
+            );
         }
         let func = self.node(
             span,
@@ -334,7 +334,7 @@ impl Lower {
         for item in pair.children() {
             let (name_pair, is_rest) = match item.rule() {
                 Some(Rule::RestBinding) => (
-                    item.children().next().expect("`...` is followed by a name"),
+                    required(item.first_child(), "`...` is followed by a name"),
                     true,
                 ),
                 _ => (item, false),
@@ -412,8 +412,8 @@ impl Lower {
     pub(super) fn lower_destructure(&mut self, pair: Node) -> Expr {
         let span = self.span_of(&pair);
         let mut inner = pair.children();
-        let pattern_pair = inner.next().expect("destructuring begins with a pattern");
-        let value_pair = inner.next().expect("destructuring has a value");
+        let pattern_pair = required(inner.next(), "destructuring begins with a pattern");
+        let value_pair = required(inner.next(), "destructuring has a value");
         let rest_pair = inner.next();
         let source_name = pattern_pair.text().to_string();
 
@@ -472,10 +472,7 @@ impl Lower {
         for (position, item) in pair.children().enumerate() {
             if item.is_rule(Rule::Spread) {
                 let item_span = self.span_of(&item);
-                let target = item
-                    .children()
-                    .next()
-                    .expect("`...` is followed by an expression");
+                let target = required(item.first_child(), "`...` is followed by an expression");
                 let target = self.lower_expr(target);
                 spreads += 1;
                 if spreads > 1 {
@@ -495,10 +492,10 @@ impl Lower {
             }
             debug_assert!(item.is_rule(Rule::Field));
             let mut it = item.children();
-            let label_pair = it.next().expect("a field begins with a label");
+            let label_pair = required(it.next(), "a field begins with a label");
             let label_span = self.span_of(&label_pair);
             let label = label_pair.text().to_string();
-            let value = self.lower_expr(it.next().expect("a field has a value"));
+            let value = self.lower_expr(required(it.next(), "a field has a value"));
             self.unclaimed_methods.remove(&value.id);
             if fields.iter().any(|(l, _)| *l == label) {
                 self.errors.push(GoatError::new(

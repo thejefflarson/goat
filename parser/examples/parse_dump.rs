@@ -51,7 +51,7 @@ fn token_text(source: &str, token: &Token) -> String {
 
 fn tree(source: &str, node: Node<'_>, out: &mut String) {
     out.push('(');
-    out.push_str(node.kind());
+    out.push_str(node.label());
     for child in node.elements() {
         match child {
             Child::Node(inner) => {

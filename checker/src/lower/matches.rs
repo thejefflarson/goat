@@ -1,6 +1,7 @@
 //! `match` expressions and the patterns of their arms.
 
 use super::*;
+use crate::invariant::required;
 
 pub(super) fn is_list_arm(child: &Node) -> bool {
     child.is_rule(Rule::Arm)
@@ -37,7 +38,7 @@ impl Lower {
     pub(super) fn lower_match(&mut self, pair: Node) -> Expr {
         let span = self.span_of(&pair);
         let mut inner = pair.children();
-        let scrutinee = self.lower_expr(inner.next().expect("match has a scrutinee"));
+        let scrutinee = self.lower_expr(required(inner.next(), "match has a scrutinee"));
         let children: Vec<Node> = inner.collect();
         if children.iter().any(is_list_arm) {
             return self.lower_list_match(span, scrutinee, children);
@@ -123,8 +124,8 @@ impl Lower {
                 continue;
             }
             let mut inner = child.children();
-            let pattern = inner.next().expect("an arm begins with a pattern");
-            let body = inner.next().expect("an arm has a body");
+            let pattern = required(inner.next(), "an arm begins with a pattern");
+            let body = required(inner.next(), "an arm has a body");
             let body = self.lower_expr(body);
             if !pattern.is_rule(Rule::LiteralPattern) {
                 self.errors.push(GoatError::new(
@@ -133,7 +134,7 @@ impl Lower {
                 ));
                 continue;
             }
-            let literal = pattern.children().next().expect("a literal pattern");
+            let literal = required(pattern.first_child(), "a literal pattern");
             let literal = self.lower_primary(literal);
             if rows
                 .first()
@@ -157,7 +158,7 @@ impl Lower {
                 .any(|(l, _)| matches!(l.kind, ExprKind::Bool(false)));
         let mut tail = match otherwise {
             Some(expr) => expr,
-            None if covers_bool => rows.pop().expect("both bool arms are present").1,
+            None if covers_bool => required(rows.pop(), "both bool arms are present").1,
             None => {
                 if !rows.is_empty() {
                     self.errors.push(GoatError::new(
@@ -241,8 +242,8 @@ impl Lower {
 
     pub(super) fn lower_arm(&mut self, pair: Node) -> MatchArm {
         let mut inner = pair.children();
-        let pattern_pair = inner.next().expect("an arm begins with a pattern");
-        let body_pair = inner.next().expect("an arm has a body");
+        let pattern_pair = required(inner.next(), "an arm begins with a pattern");
+        let body_pair = required(inner.next(), "an arm has a body");
 
         self.scopes.push();
         let pattern = self.lower_pattern(pattern_pair);
@@ -254,7 +255,7 @@ impl Lower {
     pub(super) fn lower_pattern(&mut self, pair: Node) -> Pattern {
         let span = self.span_of(&pair);
         let mut inner = pair.children();
-        let head = inner.next().expect("a pattern begins with a tag name");
+        let head = required(inner.next(), "a pattern begins with a tag name");
         let tag = head.text().to_string();
         if !self.tags.contains_key(&tag) {
             let hint = self

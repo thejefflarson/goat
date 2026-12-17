@@ -4,6 +4,7 @@
 use goat_checker::query::{Analysis, Binding, Completions, Item, ItemKind, Origin, complete};
 use goat_checker::{PRELUDE, Vocab};
 use goat_parser::interp::parse_recovering;
+use goat_parser::rule::Rule;
 
 /// The source and the cursor: the last `|`, since a tag declaration has its own.
 fn split(marked: &str) -> (String, usize) {
@@ -175,8 +176,8 @@ fn type_of_a_node_matches_type_of_its_span() {
     let value = root
         .children()
         .flat_map(|c| c.children())
-        .find(|c| c.is("declaration"))
-        .and_then(|d| d.child("value"))
+        .find(|c| c.is_rule(Rule::Declaration))
+        .and_then(|d| d.child(Rule::Value))
         .unwrap();
     assert_eq!(&source[value.trimmed_span()], "1 + 2");
     assert_eq!(analysis.type_of(value).unwrap().to_string(), "Number");

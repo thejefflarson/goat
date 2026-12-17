@@ -2,6 +2,7 @@
 //! slot` recorded at a binding's scalar join sites, decide what each variable
 //! is. It knows nothing of types beyond `Int < Float`, so it is tested alone.
 
+use crate::invariant::proved;
 use std::collections::HashMap;
 
 use crate::ty::TypeVar;
@@ -53,7 +54,7 @@ pub fn solve(edges: &[Edge]) -> Solution {
         .iter()
         .map(|e| (node(e.producer), node(e.slot)))
         .collect();
-    let n = u32::try_from(vars.len()).expect("fewer variables than ids");
+    let n = proved(u32::try_from(vars.len()), "fewer variables than ids");
     let end = |node: &Node| match node {
         Node::Var(v) => *v as u32,
         Node::Fixed(Scalar::Int) => n + 1,
