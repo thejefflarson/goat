@@ -42,10 +42,10 @@ preservation must survive it. Three representations were weighed:
 4. **Algorithm W is not extended here.** The algorithm stays sound (every type
    it infers is derivable in `d_any`) and is incomplete for the generic
    operators. (Extended afterwards: the algorithm threads the kinding
-   environment, `proofs/README.md`, "Algorithm W with sorted variables".)
+   environment, `proofs/Inference/Sorts.v`.)
    (Closed afterwards, 2026-11-22: a closed record whose fields all satisfy
    `Numeric` satisfies it, and `+ - * // %` step on two records field by field,
-   pairing fields by label (`rec_zip`, `proofs/GoatRecArith.v`). A record is
+   pairing fields by label (`rec_zip`, `proofs/Calculus/RecordArithmetic.v`). A record is
    never `Literal`, so `float(e)` takes a `Literal` operand, where decision 2
    wrote `Numeric`: `float` of a record has no step. The algorithm binds a
    `Numeric` variable to a record whose fields satisfy `Numeric`, and does not
@@ -96,7 +96,7 @@ preservation must survive it. Three representations were weighed:
   respects, needs both environments to be `Any` outside a finite set (so a name
   a `let` is renamed onto carries any sort), and a derivation moves between two
   environments that agree on its context and type (`typing_denv_agree`).
-  `proofs/README.md` explains where each is used.
+  `proofs/Inference/Sorts.v` holds them.
 - A later sort (`Eq`, `Ordered`) is a new case of `sort`, `finer` and `sat`.
 
 ## Follow-up: the `Eq` sort (phase 6, 2026-11-22)
@@ -218,11 +218,11 @@ knot and a clash is refused as before.
 
 Statement A keeps its hypothesis that no two compared entries are absent under
 the unifier with different field images (`field_blocks_absent` in
-`GoatCompleteSide.v`), now for the pair W still unifies: two variable fields
+`proofs/Completeness/Unifier/SideCondition.v`), now for the pair W still unifies: two variable fields
 (the theorem says the unifier makes the two variables equal, so a unifier that
 makes them different is not an instance of it). The pair that clashes
 (`field_clash_absent`) is found by W and needs no hypothesis, but the induction
-of `GoatCompleteRfRows.v` does not use that, so the hypothesis stays as stated.
+of `proofs/Completeness/Unifier/RecordRows.v` does not use that, so the hypothesis stays as stated.
 
 
 ## Amendment (2026-11-24, issue 667): a sort lands on the entry's own field
@@ -235,7 +235,6 @@ they read the entry's field as the entry's field. The checker's `constrain_row`
 decides an entry absent when a value held on its presence can never meet the
 sort (a function against `Eq`), which is the monotone clash `forced`. The
 calculus change this needs (`req_absf`) and W's residual are not part of this
-change. Both have since landed in `proofs/` (`proofs/README.md`, "Held
-equations"); a use of a scheme re-holds its open entries' equations
-(`GoatHeldInst.v`). A generalizing `let` over an owned equation is proven where the
-presence ends absent (`GoatHeldOwn.v`, ADR 0033, proofs status).
+change. Both have since landed in `proofs/` (`proofs/Inference/Held/`); a use of a scheme re-holds its open entries' equations
+(`proofs/Inference/Held/Instance.v`). A generalizing `let` over an owned equation is proven where the
+presence ends absent (`proofs/Inference/Held/OwnPresence.v`, ADR 0033, proofs status).

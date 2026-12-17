@@ -43,7 +43,7 @@
 ## Consequences
 
 - `::` is a new token. The lexer and `grammar/goat.peg` gain one rule,
-  `GoatGrammar.v` regenerates, and T2 (determinism) is rechecked against it. T1
+  `proofs/Syntax/Grammar.v` regenerates, and T2 (determinism) is rechecked against it. T1
   and T3 either gain a rule for `r::f` or leave it outside the proven fragment,
   as path receivers are today.
 - ADR 0032's machinery remains for receivers whose record is not known at the
@@ -156,7 +156,7 @@ wasm with one recursive type and no nested knots.
 ## Proof addendum (2026-11-22): the shared receiver is a typing rule
 
 Decision 2 is now a rule of the calculus in `proofs/`, not only a property of
-the checker's algorithm (phase 5 stage 5 of `docs/design/phase5-proof-plan.md`;
+the checker's algorithm (phase 5 stage 5 of `docs/archive/phase5-proof-plan.md`;
 the owner confirmed on #454 that the shared receiver stays).
 
 1. **The marker.** A method is a field written `l :m e` in the record spine
@@ -171,7 +171,7 @@ the owner confirmed on #454 that the shared receiver stays).
    whose parameter is the one record `R` extended by the row `Rt`, which is
    the shared receiver and its row variable `rho`. `T_Record` now also asks for
    a spine with no method field, so a literal with a method has no
-   per-method reading. `GoatMethods.v` types `ball` at `Rt` empty, the same
+   per-method reading. `proofs/Examples/Methods.v` types `ball` at `Rt` empty, the same
    literal at `Rt = {size: Int}` (what `big = {...ball, size: 10}` needs), and a
    literal with three methods; `obj_one_receiver` says a typed literal with a
    method hands back one `Rt` for all of them.
@@ -192,6 +192,6 @@ the owner confirmed on #454 that the shared receiver stays).
    only makes the checker reject more, as before. A literal whose recursive
    type holds an open row that must itself knot is refused by the algorithm
    (`DeepKnot`, counted by the differential test). `lit.a()` where `b` needs
-   `y` has no typing derivation: `shared_receiver_rejected` (`GoatMethods.v`)
-   proves it with the observations `unroll_eq` preserves (`GoatUnrollInv.v`).
+   `y` has no typing derivation: `shared_receiver_rejected` (`proofs/Examples/Methods.v`)
+   proves it with the observations `unroll_eq` preserves (`proofs/Calculus/UnrollInv.v`).
    The differential test also covers it: both sides reject that program.

@@ -2,20 +2,20 @@
 
 > **Amended 2026-12-01.** The owner chose Verus over Aeneas. This brief is the
 > record of the original plan; see the
-> [amendment to ADR 0044](../adr/0044-verify-the-real-unifier-with-aeneas.md#amendment-2026-12-01-verus).
+> [amendment to ADR 0044](../adr/0044-verify-the-real-unifier-with-verus.md#amendment-2026-12-01-verus).
 
 Owner, 2026-11-30: "Aeneas testing the actual inference engine is a huge plus."
 The owner asked to plan the whole epic. Decisions are in
-[ADR 0044](../adr/0044-verify-the-real-unifier-with-aeneas.md).
+[ADR 0044](../adr/0044-verify-the-real-unifier-with-verus.md).
 
 ## The problem
 
 ADR 0037 asks for proof that the checker matches the rules. Today that proof
-covers a hand-written Rocq model of Algorithm W (`proofs/GoatInfer*.v`). It
+covers a hand-written Rocq model of Algorithm W (`proofs/Inference/`). It
 does not cover the Rust checker. The two are tied only by testing: the
-extracted W is compared with `checker/src/infer.rs` on about 50,000 corpus
+extracted W is compared with `checker/src/infer/` on about 50,000 corpus
 programs and by the nightly fuzz. Since 2026-11-01, 14 of the 68 commits that
-touched `infer.rs` also had to change `proofs/`. Examples are held equations,
+touched `infer/` also had to change `proofs/`. Examples are held equations,
 the `Quot` sort, and sorts on presence variables.
 
 ## Tools
@@ -26,7 +26,7 @@ the `Quot` sort, and sorts on presence variables.
 - **What Aeneas cannot translate:** interior mutability (`Rc`, `RefCell`,
   `Cell`) and raw pointers. Support for closures is partial, and there is no
   model of `HashMap`.
-- **What would change in the checker:** `infer.rs` has 5,764 non-test lines.
+- **What would change in the checker:** `infer/` has 5,764 non-test lines.
   It keeps one mutable `Inferer`, a substitution of `Rc` values, `RefCell`
   caches, and pointer-identity sets for recursive types. Before Aeneas can
   translate it, its core must move to:
@@ -67,7 +67,7 @@ the `Quot` sort, and sorts on presence variables.
    1. the Rocq backend translates the crate on Rocq 9.1.1 with metalib and no
       hand-written axioms;
    2. the fragment's soundness takes 2 sessions or fewer, at no more than about
-      1.5 times the lines of the comparable `GoatInferUnify.v` lemmas;
+      1.5 times the lines of the comparable `proofs/Inference/UnifySound.v` lemmas;
    3. it is no slower, and the wasm32 build is green;
    4. the performance-only edit breaks fewer than about 10% of the proof's lines.
 

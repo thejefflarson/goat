@@ -512,7 +512,7 @@ pub(super) proof fn lemma_occ_free_const(s: &Store, g: Tgt, t: Typ)
 }
 
 /// `p` stands in `t` as a type or a row variable, a flag included, where `apply` reads `t`
-/// (`occT` of `GoatUnifySpec.v`). A function's arguments are read by a recursion on the index, as
+/// (`occT` of `proofs/Completeness/UnifierSpec.v`). A function's arguments are read by a recursion on the index, as
 /// `pres_args` reads them.
 pub open spec fn occ_t(p: u32, t: Typ) -> bool
     decreases t, 2nat, 0nat,

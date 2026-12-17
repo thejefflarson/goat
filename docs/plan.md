@@ -212,7 +212,7 @@ The Cranelift `compiler` crate is removed at the end of Phase 2.
 - [ ] Type-mismatch messages are reversed: `1 + true` says
       "expected `Bool`, found `Number`" pointing at `true`. Make
       `unify(actual, expected, span)` order consistent at every call site in
-      `checker/src/infer.rs`; add tests asserting message text.
+      `checker/src/infer/`; add tests asserting message text.
 - [ ] Missing-field message is backwards: `{x: 1}.y` says "record has an
       unexpected field `y`". It should say the record is missing `y`.
 - [ ] **Targeted error for monomorphic parameters** (see Known limitation):
@@ -435,7 +435,7 @@ allocation or indirect call. The scheme below is the general fallback.)
   `else`. Only the host's event and shape tags are open rows `[Tick: Float | ρ]`:
   a `match` without `else` closes the row to the tags it names, and a program
   may handle a subset of the family.
-- **Guarded recursive types.** In `unify` (`checker/src/infer.rs`, around
+- **Guarded recursive types.** In `unify` (`checker/src/infer/`, around
   the `occurs` check at the top of `unify` and in `unify_row`): when the
   occurs check fails, allow the binding *if every occurrence of the variable
   is under a variant tag*, recording `Ty::Rec(var, body)` (μ-type).

@@ -85,7 +85,7 @@ text. It can return data.
    has a Format command and a shortcut. The Apple editor is a follow-up.
    The edit list is untrusted program output, so each host (`format::apply`,
    `acceptEdits`) accepts an edit only on the conditions of `gap_guard` in
-   `proofs/GoatLexEdit.v`, which `edits_preserve_tokens` shows keep every token:
+   `proofs/Syntax/Lexer/Edit.v`, which `edits_preserve_tokens` shows keep every token:
    the replaced range holds only the lexer's four whitespace characters (space,
    tab, line feed, carriage return; U+00A0 and other Unicode spaces lex as
    unrecognized tokens); a gap after a `#` comment is replaced by one that keeps

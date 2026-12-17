@@ -7,7 +7,7 @@
   recommendation** on one point — it keeps a *formal grammar* that drives the
   parser rather than hand-coding the parser — and otherwise builds on the spike's
   measurements. Refs the current PEG (`parser/src/grammar.pest`), the pest→HIR
-  lowering (`checker/src/lower.rs`), the pest-based editor lexer
+  lowering (`checker/src/lower/`), the pest-based editor lexer
   (`parser/src/lexer.rs`), ADR 0013 (flat operator runs, `a; b` sequencing),
   ADR 0016 (tags declared, not capitalized — tag-vs-name resolved in lowering),
   ADR 0008 (Coq/Ott type-system proof), ADR 0018 (one Rust conformance suite),
@@ -172,7 +172,7 @@ rest. We do not pre-build that hook.
 grammar produces `operand (infix operand)*`, and lowering's existing `prec` code
 resolves precedence by climbing. The interpreter keeps that exact shape — an
 operator run is an ordinary repetition, emitted as one flat `OpRun` node — and
-**precedence resolution stays in `lower.rs`, unchanged.** No Pratt engine is added
+**precedence resolution stays in `lower/`, unchanged.** No Pratt engine is added
 to the parser. (A Pratt sub-mode could move into the engine later if lowering ever
 wants a pre-shaped tree; it is not needed now.)
 
@@ -288,13 +288,13 @@ rowan's incremental-reuse machinery (files are small).
     arm-pattern head? after a `.`?). This is what the completion provider filters
     on.
   Both are CST-only — no types — so they are fast and work on any recovered tree.
-- **Typed views (what `lower.rs` consumes).** A thin typed layer over nodes (the
+- **Typed views (what `lower/` consumes).** A thin typed layer over nodes (the
   spike's `ast.rs`), where **every accessor returns `Option`**, because a recovered
   tree can be missing any child. Lowering reads `decl.name()`, `decl.value()`,
   `match_expr.arms()`, each an `Option`/iterator, and skips what is absent (the
   parser already reported it). This replaces today's pest walk —
   `.into_inner()`, `.as_rule()`, `.as_str()`, the peekable `Pairs` — that
-  `lower.rs` uses in ~57 `Pair`/`Pairs` and ~80 `Rule::` sites. The flat operator
+  `lower/` uses in ~57 `Pair`/`Pairs` and ~80 `Rule::` sites. The flat operator
   run survives as an `OpRun` typed view feeding the unchanged `prec` code.
 
 **The CST/checker split for completion (what answers what).** Stated plainly so the
@@ -332,7 +332,7 @@ Parity is proven against three corpora at once: ADR 0018's one Rust conformance
 suite, the existing ~973 lines of parser tests, and `examples/*.goat`. The bar is
 not just "both parse" but "both **lower to the same HIR**" — run every valid
 program through both and diff the lowered output (the spike's recommended method).
-Only then switch `lower.rs` onto the CST, and only after that delete pest.
+Only then switch `lower/` onto the CST, and only after that delete pest.
 
 One migration detail worth stating: **the editor lexer is pest-based today**
 (`parser/src/lexer.rs` drives off `Rule::lex`) and already does its context work in
@@ -371,7 +371,7 @@ at abstract syntax.
 The honest connection is one of kind, not of mechanism:
 
 - A declarative grammar makes the surface-syntax → abstract-syntax mapping (what
-  `lower.rs` does) an **inspectable, first-class artifact**, the same way
+  `lower/` does) an **inspectable, first-class artifact**, the same way
   `docs/semantics.md` (Ott) makes the typing rules first-class. Two legible
   declarative specs at two layers of the pipeline.
 - If goat ever wanted to *prove* a property about parsing — unambiguity, or that
@@ -413,7 +413,7 @@ recording what a proof does not cover, to prevent over-claiming.)
   `token_context`. *(serves completion)*
 - Pure Rust, `include_str!` grammar, `unicode-ident` only, builds wasm32. *(pure
   Rust / wasm32)*
-- Precedence stays in `lower.rs`'s existing `prec` (no new Pratt engine).
+- Precedence stays in `lower/`'s existing `prec` (no new Pratt engine).
 
 **Explicitly out of the cut:** packrat memoization (not needed — files are small,
 and memoization fights recovery); incremental reparse (not needed); lelwel-style
@@ -447,7 +447,7 @@ Dependency-ordered. Each line: scope — acceptance.
   the broken-snippet suite (§3) yields the expected spanned diagnostics; fuzz clean
   for never-panics/always-lossless/always-terminates. *(Depends: P2. Requirement
   2.)*
-- **P4 — `lower.rs` consumes the CST (parity; pest kept as the oracle).** Replace
+- **P4 — `lower/` consumes the CST (parity; pest kept as the oracle).** Replace
   the `Pairs` walk with the typed `Option` views; keep `prec` unchanged; dual-run
   against pest. — Full suite green through the CST path with pest still present;
   lowered HIR diffs clean against pest on the whole corpus. *(Depends: P3. Unblocks
@@ -516,4 +516,4 @@ Dependency-ordered. Each line: scope — acceptance.
   failures and recovery expressions, the formal basis for the `@sync`/`@expect`
   annotations and the honest note on automatic annotation.
 - Pratt / precedence climbing — the standard expression-parsing method; here it
-  stays in `lower.rs` (ADR 0013's flat operator runs).
+  stays in `lower/` (ADR 0013's flat operator runs).

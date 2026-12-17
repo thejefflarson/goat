@@ -20,7 +20,7 @@ theorem is left out, and §9 says exactly what and why.
 The model is kept faithful to the real checker, not to an idealized variant. The
 type and row grammar mirrors [`checker/src/ty.rs`](../checker/src/ty.rs)
 (`Ty`/`Row`), and the typing and row rules mirror
-[`checker/src/infer.rs`](../checker/src/infer.rs) (`infer`, `unify`,
+[`checker/src/infer/`](../checker/src/infer/) (`infer`, `unify`,
 `unify_row`, `rewrite_row`, `generalize`, `instantiate`). Where the model and
 the implementation diverge, §8 flags it.
 
@@ -228,7 +228,7 @@ ADR 0032); the elaboration theorem (§9, phase 5) inserts the `fold`s and
 `unfold`s that connect the two.
 
 The checker realizes `≅` operationally through `rewrite_row`
-([`infer.rs`](../checker/src/infer.rs)), which surfaces a label `l` by searching
+([`infer/`](../checker/src/infer/)), which surfaces a label `l` by searching
 past *differing* labels while keeping their position — Leijen's Figure 3 row
 rewriting — and so surfaces the **first** `l`. The declarative counterpart is
 `(≅-swap)` plus lemma L3 (§7); both agree that `.l` names the first `l`.
@@ -365,7 +365,7 @@ Rule by rule:
   can differ. This single difference is the sharp edge.
 - **`T-Abs`** binds each parameter at a **monotype** `τᵢ` (no `∀`). The body is
   checked with those monomorphic assumptions; the function's type records the
-  arity `k`. Matches `infer.rs`, which gives each param a `Scheme::mono`.
+  arity `k`. Matches `infer/`, which gives each param a `Scheme::mono`.
 - **`T-App`** requires the callee to have a function type whose arity matches the
   number of arguments, and each argument to have the corresponding domain type.
   Arity disagreement is a type error, never a stuck term (matches the arity
@@ -415,7 +415,7 @@ Rule by rule:
     the first and the field of the second with its label, so the operands may
     list their fields in another order, and a trap in one field is the
     record's trap. `/` takes two records of `Float`s the same way.
-    `proofs/GoatRecArithExamples.v` holds the cases.
+    `proofs/Examples/RecordArithmetic.v` holds the cases.
   - `/` takes two `Float`s and gives a `Float` (`S-Quot`). The checker accepts
     `7 / 2` and types it `Float`; elaboration writes it `float(7) / float(2)`.
   - `//` and `%` are generic like `+ - *`: two `Int`s give an `Int`, two
@@ -437,7 +437,7 @@ Rule by rule:
   operator or a comparison, an argument whose parameter is a `Float` or a
   `Numeric` variable, a branch of an `if` or `match`, an item of a list
   literal. Never under a constructor: a record, a list or a function passed
-  whole stays exact. `GoatPhase2.v` pins an elaborated widened branch and call
+  whole stays exact. `proofs/Examples/Recursion.v` pins an elaborated widened branch and call
   (`widened_branch_types`, `widened_call_types`). It takes any `Literal` operand and gives a `Float`; on a `Float`
   it is the identity (`ST-ToFloat`), so a generic function can coerce its
   argument. `float(true)` has no derivation. The calculus has no subtyping:
@@ -448,7 +448,7 @@ Rule by rule:
   unrolling `e` has, as `float(e)` has several types today, so terms stay free
   of types. Both rules require the `μ` closed and guarded, so no term has the
   type `μ.(#0) → #0`: there is no `fold` at it, and no `unfold` of a value of it
-  (`GoatRecTypes.v`, `no_fold_at_self_application`). A recursive type satisfies
+  (`proofs/Examples/RecursiveTypes.v`, `no_fold_at_self_application`). A recursive type satisfies
   only the sorts `Any` and `Eq` (when its body is `Eq`): a `μ` is never `Numeric`
   or `Literal`. Inside a `μ` body an index counts as `Eq`, since the recursion
   is the body itself; elsewhere it has no sort, since it stands for a type that
@@ -464,7 +464,7 @@ Rule by rule:
   ```
 
   `step(ball)` runs: `ST-UnfoldFold` cancels the pair, `ST-ProjRec` reads the
-  method off the record, and the receiver comes back (`GoatRecTypes.v`). The
+  method off the record, and the receiver comes back (`proofs/Examples/RecursiveTypes.v`). The
   receiver is passed explicitly, as ADR 0031 has it.
 - **`T-Conv`** closes typing under `≅`: anywhere a type is produced, an
   equivalent type may be used. This is where row reordering happens — e.g.
@@ -598,7 +598,7 @@ one.
   `{x: 1, y: 2} == {y: 2, x: 1}`. Two values of one tag group compare by the
   tags' declaration positions, and by their payloads when the tags are equal,
   so `Empty < Link(1, Empty)`; `fold(v₁)` and `fold(v₂)` compare as `v₁` and
-  `v₂`. These are `cmp_rel` (`GoatDefs.v`), and `cmp_total` proves that two
+  `v₂`. These are `cmp_rel` (`proofs/Calculus/Defs.v`), and `cmp_total` proves that two
   values of one `Eq` type always have a result.
   The result is `true` or `false` as the operator asks (`==` and `!=` ask for
   equal and unequal). A `Float` inside a record or tag relates to every result,
@@ -629,7 +629,7 @@ never stuck. `⟶*` is the reflexive-transitive closure of `⟶`.
 In the mechanization the group has one bound name `p` for the record of its
 functions, a member `fᵢ` is the projection `p.lᵢ`, and the unrolling replaces
 `p` in the body by that record, in which each `p` is the group again
-(`proofs/GoatDefs.v`, `st_letrec`). The two presentations are the same
+(`proofs/Calculus/Defs.v`, `st_letrec`). The two presentations are the same
 reduction; the single binder is what the locally-nameless infrastructure
 handles (§10).
 
@@ -807,7 +807,7 @@ So `(Int)→τ ≅ (Bool)→τ'`, which by L2 forces `Int ≅ Bool` — not deri
 No `τ_id` exists, so there is no derivation of the body, and `use` is
 untypeable; the program is rejected. The checker reports this as the targeted
 "`m.id` gets a Number here and a Bool there, but a function you pass in can only take one kind of thing" error
-([`unify_use`](../checker/src/infer.rs)). ✗
+([`unify_use`](../checker/src/infer/)). ✗
 
 ### 8.3 `both = program(f) do a = f(1)  f(true) done` — **rejects** (no record needed)
 
@@ -862,14 +862,14 @@ makes §7 and §8 stateable (ADR 0008), with its justification and any gap from
   value is a value (a literal the context settles as a `Float` is elaborated to
   `float(n)` and stays generalizable), and a `letrec` whose body is a value is a
   value (ML's nonexpansive terms: the unrolled group is substituted for a name,
-  and the name must stay generalizable afterwards). `proofs/GoatPhase2.v` holds
+  and the name must stay generalizable afterwards). `proofs/Examples/Recursion.v` holds
   the classification as checked examples.
 - **Recursive types are iso-recursive in the calculus (phase 5a, ADR 0037
   decision 3).** The calculus has `μ.τ` with explicit `fold` and `unfold`, a
   congruence-only `≅` on it, and the `guarded` restriction of §4. Decided with
   the owner (ADR 0037 amendment): `fold` is unannotated; the binder is a de
   Bruijn index in the grammar, with unrolling and closure written by hand in
-  `proofs/GoatDefs.v` and `proofs/GoatMu.v` (a cofinite `μ` rule would make the
+  `proofs/Calculus/Defs.v` and `proofs/Calculus/IsoRecursive.v` (a cofinite `μ` rule would make the
   substitution lemma need finite-support hypotheses on every substitution, and
   Ott's generated open and closure for types would go unused); the bound index
   has no sort, and a `μ` satisfies only `Any`; the parser fragment is unchanged,
@@ -878,7 +878,7 @@ makes §7 and §8 stateable (ADR 0008), with its justification and any gap from
   under a `μ` mentions an index), not "no free variables".
 - **The elaboration theorem and methods (phase 5, ADR 0037 decision 3 and its
   2026-11-22 amendment).** The theorem is the soundness of Algorithm W with W
-  returning the elaborated term (`proofs/GoatElab.v`, `proofs/GoatInferW.v`):
+  returning the elaborated term (`proofs/Inference/Elaboration/Elab.v`, `proofs/Inference/ElaboratingW.v`):
   if W accepts `e` it returns `e'` and `τ` with `e' : τ` in the iso-recursive
   rules and `erase e' = e`, where `erase` drops `fold` and `unfold`. A step or
   trap of `e'` is a step or trap of `e`, or an `unfold(fold v) ⟶ v` that
@@ -903,7 +903,7 @@ makes §7 and §8 stateable (ADR 0008), with its justification and any gap from
   W, but the calculus has no theorem that it has no derivation. A recursive
   group that a value binding uses before its last member is outside the
   comparison, because the checker types the use at the member's monomorphic
-  type (65 programs). `proofs/README.md` has the current counts.
+  type (65 programs). `differential/README.md` has the current counts.
 - **Spread and restrict (phase 4, ADR 0033, ADR 0037).** A row entry
   `l ^ P : T ; R` holds the field `l` at `T` when its presence `P` is `Unit`,
   holds none when `P` is `Bool` and `R` has no `l`, and is stuck when `P` is a
@@ -919,12 +919,12 @@ makes §7 and §8 stateable (ADR 0008), with its justification and any gap from
   label twice and the checker's rule that it never does (ADR 0033 decision 5)
   is stricter than the model. Row variables carry no `lacks` constraint: a
   spread of a row that ends in a row variable the checker knows lacks the label
-  has no derivation, and the checker accepts it. `proofs/GoatPhase4.v` holds
-  the cases as checked examples; `docs/design/phase4-proof-plan.md` has the
+  has no derivation, and the checker accepts it. `proofs/Examples/SpreadRestrict.v` holds
+  the cases as checked examples; `docs/archive/phase4-proof-plan.md` has the
   decisions and what waits (algorithm W, the parser fragment, `lacks`).
 - **Base types and their operators (phase 1, ADR 0037).** The core has
   `Int`, `Float`, `Bool`, `String` and `Unit`, with `if`, the operators and the
-  comparisons of §4. `proofs/GoatPhase1.v` holds each of the cases below as a
+  comparisons of §4. `proofs/Examples/Operators.v` holds each of the cases below as a
   checked example, and the examples were compared with `goat check` and
   `goat run` from a release build. What the model abstracts:
   - *`Int` is 64 bits.* The compiler's `Int` is an `i64` on desktop and an
@@ -984,7 +984,7 @@ makes §7 and §8 stateable (ADR 0008), with its justification and any gap from
     default is a choice of instance, made by the elaborator at the top-level
     program judgment, and a theorem here holds for every choice.
   - *Algorithm W.* The proofs' inference algorithm threads a kinding environment
-    (`proofs/GoatInfer.v`): a numeral is a fresh `Literal` variable, `float(e)`
+    (`proofs/Inference/Infer.v`): a numeral is a fresh `Literal` variable, `float(e)`
     and `+ - *` unify their operands with a fresh `Numeric` variable,
     unification checks a sorted variable against a type and binds the coarser of
     two variables to the finer, `generalize` records the sorts of the variables
