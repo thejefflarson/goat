@@ -76,9 +76,6 @@ fn group_sexp((name, tags): &GroupDecl, out: &mut String) {
     out.push(')');
 }
 
-/// The calculus's slot code of a payload type: 0 the group itself, 1 to 5 Int,
-/// Float, Bool, Unit, String, and 6 + j the group's `j`th `_`. Any other type has
-/// no code of its own.
 fn fields_sexp(fields: &[(usize, Core)], out: &mut String) {
     out.push_str("(rec");
     for (label, value) in fields {

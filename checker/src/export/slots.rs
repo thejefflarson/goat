@@ -2,6 +2,9 @@
 
 use crate::ty::{Group, Row, Ty, TypeVar};
 
+/// The calculus's slot code of a payload type: 0 the group itself, 1 to 5 Int,
+/// Float, Bool, Unit, String, and 6 + j the group's `j`th `_`. Any other type has
+/// no code of its own.
 fn slot_code(ty: &Ty, group: &Group) -> Option<usize> {
     match ty {
         Ty::Int => Some(1),
