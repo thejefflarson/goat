@@ -1,0 +1,222 @@
+# Architecture
+
+This document maps goat's source tree: what each crate does, which crates may depend on which,
+how a program moves from source text to a running module, and which checks keep the layout honest.
+It describes the tree as it is. The reasons behind each choice live in the ADRs it links
+([`docs/adr/`](adr/)); the verification stack has its own document, [`verification.md`](verification.md).
+
+## The pipeline
+
+A program takes this path. Each arrow is one crate boundary, and each stage consumes only the
+stage before it.
+
+```
+source text
+  │  goat_parser        grammar/goat.peg, interpreted; yields a concrete syntax tree (CST)
+  ▼
+CST
+  │  goat_checker       lower: name resolution to an owned tree (the HIR)
+  │                     infer: Hindley-Milner inference, with goat_unify doing unification
+  │                     export::shadow: certificate for the accepted program (goat_cert)
+  ▼
+HIR + types   ── every user-facing error comes from here, with a source span ──
+  │  goat_mir           mono (monomorphization) → MIR, then rc, reuse, hoist, verify
+  ▼
+MIR (first-order, typed, backend-neutral)
+  ├─ goat_wasm          WebAssembly module  (hosts: wasmtime, WAMR, the browser)
+  └─ goat_llvm          textual LLVM IR     (host: goat_native, which runs clang and dlopen)
+```
+
+`goat` (the crate) wires the stages together: `goat::compile` takes source and a `HostInterface`
+and returns a wasm module; `goat::compile_ll` returns LLVM IR. The hosts run the result.
+
+**Errors come only from the checker.** A user sees a diagnostic only from `parser` (a syntax
+error) or `checker` (lowering and inference), and every one carries a source span. A failure in
+mono, MIR or a backend is a compiler bug. There is one deliberate exception: mono may raise a
+spanned *resource-limit* diagnostic ("program too complex") when a well-typed program would
+explode monomorphization, which is a bound on resources and not a type or logic error
+([`CLAUDE.md`](../CLAUDE.md)).
+
+## The crates
+
+The workspace members are listed in the root [`Cargo.toml`](../Cargo.toml). A crate in the first
+group builds for `wasm32-unknown-unknown`, so it holds no wasmtime, filesystem or `cc`
+dependency; the second group is native-only or hosts a runtime.
+
+### Compiler crates (must build for wasm32)
+
+| Crate | Directory | What it does |
+| --- | --- | --- |
+| `goat_parser` | [`parser/`](../parser/) | Lexer, a PEG interpreter over [`grammar/goat.peg`](../grammar/goat.peg), the CST, and error recovery for half-typed buffers. No dependencies. |
+| `goat_unify` | [`unify/`](../unify/) | The type language (`Ty`, `Row`, schemes), the substitution store, the unifier, instantiation, generalization, and numeric widening. The plain fragment of the unifier and the pieces around it are verified with Verus. No dependencies. |
+| `goat_cert` | [`cert/`](../cert/) | The certificate checker of certified acceptance ([ADR 0045](adr/0045-certified-acceptance.md)): re-checks that an accepted program has a `vtyping` derivation. Verified with Verus. No dependencies. |
+| `goat_checker` | [`checker/`](../checker/) | Lowering (parse tree to HIR), inference, host vocabularies, editor queries, and the exporter to the calculus. Depends on `goat_parser`, `goat_unify` and `goat_cert`. |
+| `goat_mir` | [`mir/`](../mir/) | Monomorphization and the mid-level IR ([`mir.md`](mir.md)), its reference interpreter, and the passes over it. Depends on `goat_checker`. |
+| `goat_abi` | [`abi/`](../abi/) | The contract between a compiled module and whatever runs it: string layout, the runtime imports, the `goat.sites` section, number text. Every backend and runtime reads it from here. No dependencies. |
+| `goat_wasm` | [`wasm/`](../wasm/) | MIR to a WebAssembly module. Depends on `goat_abi` and `goat_mir`. |
+| `goat_llvm` | [`llvm/`](../llvm/) | MIR to textual LLVM IR ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md)). Depends on `goat_abi` and `goat_mir`. |
+| `goat` | [`goat/`](../goat/) | The compile pipeline end to end, the `HostInterface` a host describes itself with, the formatter, and (behind the `native` feature) the wasmtime runtime in `goat::runtime`. |
+| `goat_detect` | [`detect/`](../detect/) | Which host vocabulary a program is written in, read from the names it uses. |
+| `goat_wit` | [`wit/`](../wit/) | Reads a host's WIT and writes the `foreign` declarations for what the host imports. Depends on `goat_parser`. |
+| `goat_web` | [`web/`](../web/) | A C ABI over `goat::compile_turtle`, built as a wasm module so a browser compiles goat source. |
+
+### Hosts, drivers and tools (native)
+
+| Crate | Directory | What it does |
+| --- | --- | --- |
+| `goat_canvas` | [`canvas/`](../canvas/) | The p5-style canvas host: a program defines `init`, `update` and `draw` ([ADR 0015](adr/0015-host-owned-event-loop-contract.md)) and the host renders the picture `draw` returns. |
+| `goat_cli` | [`cli/`](../cli/) | The `goat` binary: `run`, `check`, `build`, the turtle host, and the native build driver. |
+| `goat_native` | [`native/`](../native/) | The host library for the LLVM backend: runs clang, `dlopen`s the result, and drives it against a Rust `Host` ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md)). |
+| `goat_wamr` | [`wamr/`](../wamr/) | Runs compiled modules under WAMR's fast interpreter, the runtime the boards use ([ADR 0019](adr/0019-on-device-wasm-runtime.md)). A conformance driver ([ADR 0018](adr/0018-native-first-test-drivers.md)): same `Host` and `Finished` as the wasmtime driver. |
+| `goat_board` | [`board/`](../board/) | What a board provides to a module: the one table of imports it links, and the `Board` trait a firmware implements. |
+| `goat_apple` | [`hosts/apple/engine/`](../hosts/apple/engine/) | The in-process engine the Apple apps embed, on wasmtime's Pulley interpreter, behind a C header ([ADR 0043](adr/0043-apple-apps-run-goat-in-process-and-export-apps.md)). The SwiftUI apps are in `hosts/apple/`. |
+| `goat_testkit` | [`testkit/`](../testkit/) | Helpers every checker test crate shares: check a program, expect an error, panic naming the source. |
+
+Directories outside the workspace: [`firmware/`](../firmware/) (board firmware, built by its own
+scripts and lockfiles), [`proofs/`](../proofs/) (Rocq and Verus, below), [`differential/`](../differential/)
+(the OCaml drivers that compare the extracted algorithm with the checker), [`prelude/`](../prelude/)
+and [`editor/`](../editor/) (goat source the compiler embeds), [`examples/`](../examples/), and
+[`web/`](../web/) beside its Rust crate (the editor's TypeScript).
+
+## Dependency direction
+
+Dependencies run one way, from the language toward the hosts.
+
+```
+goat_parser   goat_unify   goat_cert   goat_abi        (leaves: no workspace dependencies)
+      \           |           /           |
+       └────── goat_checker ──┘           |
+                   │                      |
+               goat_mir ──────────┬───────┤
+                                  │       │
+                       goat_wasm, goat_llvm
+                                  │
+                                goat ── goat_detect, goat_wit
+                                  │
+          goat_canvas, goat_native, goat_wamr, goat_web, goat_cli, goat_apple
+```
+
+- The leaves (`parser`, `unify`, `cert`, `abi`) depend on nothing in the workspace. That keeps the
+  Verus-verified crates free of anything a proof would have to model.
+- A backend (`wasm`, `llvm`) reads MIR and `goat_abi` and never the checker's internals;
+  `goat_checker` is a dev-dependency there, for tests.
+- A host depends on `goat`, never the reverse, except that `goat` has `goat_canvas` and
+  `goat_native` as dev-dependencies for its own tests.
+- `goat_board` and `goat_abi` are the only crates the firmware reaches.
+
+The functional-core rule ([ADR 0046](adr/0046-clean-architecture-and-file-size-policy.md)) follows
+from this shape: the compiler crates compute values, and I/O, clocks and processes live in the
+hosts and the CLI.
+
+## Module maps of the large crates
+
+Each large module is split along a responsibility it holds, not a size
+([ADR 0046](adr/0046-clean-architecture-and-file-size-policy.md)).
+
+### `goat_unify` (`unify/src/`)
+
+| Module | Holds |
+| --- | --- |
+| `ty.rs`, `kinds.rs`, `span.rs` | The type language, the built-in constraints a variable can carry (`Eq`, `Numeric`, ...), source spans. |
+| `table.rs`, `store.rs` | The trail-stamped table, and the store built from it: substitutions, kinds, lacks, receiver definitions, the id counter. |
+| `unifier.rs` | The unifier over the store: everything outside the plain fragment (knots, receivers, method flags, rows with uncertain presence). Unverified. |
+| `plain/` | The plain fragment of unification and its proofs. `mod.rs` holds `unify_plain` and the most-general proof; `read`, `eqv`, `wf`, `apply`, `sorts`, `occurs`, `kinds`, `lacks`, `presence`, `scalar` hold the readings, relations and lemmas it uses; `bind`, `funcs`, `unfold`, `good`, `pushed` the binding, function, recursive-type and store-invariant arms; `outside.rs` the `Outside` trait through which a pair leaves the fragment. |
+| `plain/rows/` | Row unification: `tail` (the walk and the record and variant arms), `ext` (two extensions), `entries` (entries of uncertain presence, absent labels), `push`, `surface` (finding or growing an entry), `steps`. |
+| `req.rs` | Finished types and rows up to `req`, as an equivalence relation. |
+| `inst.rs`, `quantify.rs`, `envindex.rs`, `envtrack.rs`, `resolve.rs`, `rec.rs`, `flow.rs`, `cycles.rs` | The pieces of the inference engine moved under proof: instantiation, generalization, the environment index and its sync, the variables a type ends in, introducing a recursive type, numeric widening, reachability for the held-equation cycle cut. |
+| `budget.rs`, `stats.rs` | The limits that stop a runaway unification; debug-only counters. |
+
+### `goat_checker` (`checker/src/`)
+
+| Module | Holds |
+| --- | --- |
+| `lower/` | Parse tree to HIR: `decl`, `expr`, `matches`, `lists` (list patterns as decision trees), `loops`, `tags`, `interactive` (the `init`/`update`/`draw` contract), `prune` (the prelude cut down to what a program reaches), `suggest`. |
+| `infer/` | Inference: `mod` (the walk), `expr`, `calls`, `bindings`, `records` (spread, restrict, dot calls), `scheme`, `held` (held equations), `numbers` (widening), `contract` (host contracts), `diagnose` (messages). |
+| `hir.rs`, `error.rs`, `ty.rs`, `kinds.rs` | The owned tree; diagnostics with spans; re-exports of `goat_unify`'s types with the plain-language messages added. |
+| `vocab.rs`, `query.rs`, `captures.rs`, `order.rs`, `flow.rs`, `invariant.rs` | Host vocabularies ([ADR 0020](adr/0020-host-vocabulary.md)); editor queries over a half-typed buffer; captures shared with mono; the evaluation-order check ([ADR 0003](adr/0003-binding-semantics.md)); the numeric-flow solver; the one place that states "this cannot be absent". |
+| `export.rs` | The exporter from the HIR to the calculus's term: the reader the differential test uses, and the certificate builder `shadow` calls. |
+
+### `goat_cert` (`cert/src/`)
+
+| Module | Holds |
+| --- | --- |
+| `cert.rs`, `syntax.rs` | The certificate and the calculus's terms and types. |
+| `check/` | The checker: `mod` (rule-for-rule walk of a derivation), `ctx`, `inst`, `records`, `tags`. Verified against `spec/`. |
+| `env/` | Sorts, kinding environments, schemes, and the decidable side conditions of `vtyping`: `mod`, `conv` (conversion), `tags`. |
+| `spec/` | `vtyping` as a Verus specification: `syntax`, `env`, `vtyping`. Compiled only under Verus. |
+| `view.rs`, `bridge/` | The specification twin of each executable type; the lemmas that tie the executable checker to `spec/` (`opening`, `rules`). Compiled only under Verus. |
+| `trusted.rs` | The `external_body` wrappers of `BTreeSet` and `BTreeMap` the proofs trust ([`verification.md`](verification.md#trusted-items)). |
+
+### `goat_mir` (`mir/src/`)
+
+| Module | Holds |
+| --- | --- |
+| `mono.rs`, `mono/` | Monomorphization: `expr`, `types` (layouts), `specialize`, `structural` (derived comparison and arithmetic on records), `interactive`, `reload` (hot reload keeps data and rebinds methods, [ADR 0035](adr/0035-reload-keeps-data-and-rebinds-methods.md)). |
+| `mir.rs`, `host.rs`, `frame.rs`, `canon.rs` | The IR, the host contract, frame layout, canonical layouts. |
+| `hoist.rs`, `rc.rs`, `reuse.rs`, `refill.rs`, `unpack.rs`, `verify.rs` | Passes over MIR: hoisting, reference counting, in-place reuse, refill, unpacking, and the verifier that checks a MIR program is well formed. |
+| `interp.rs`, `interp/` | The reference interpreter (`machine`, `arith`). |
+
+### `goat` (`goat/src/`)
+
+`lib.rs` is the pipeline (`compile`, `compile_ll`, `compile_embedded`, `compile_live`, ...);
+`format.rs` the formatter, which is a goat program ([ADR 0041](adr/0041-the-formatter-is-a-goat-program-with-one-style.md));
+`events.rs` the host event types; `runtime/` the wasmtime driver (`run_to_end`, `Interactive`),
+compiled only with the `native` feature.
+
+### `goat_wasm`, `goat_llvm`, `goat_native`
+
+- `wasm/src/`: `module` (sections), `func` and `frame` (function bodies), `runtime` (the helper
+  functions a module carries), `allocator`, `strings`, `numeric`, `float`.
+- `llvm/src/`: `closures`, `frames`, `heap`, `heap_nodes`, `host_calls`, `tail` (tail calls),
+  `interactive`.
+- `native/src/`: `driver` (clang and `dlopen`), `abi` (the `goat_host` table and `goat_instance`
+  the generated code sees), `session/` (a loaded program and its reload), `interactive`,
+  `standalone`, `appkit`, `turtle`, `adapter`, `stack`.
+
+## Where tests live
+
+- **Checker tests.** Every feature gets a checker test in [`checker/tests/`](../checker/tests/)
+  (using `goat_testkit`) and, where it runs, an end-to-end run test.
+- **Conformance.** One Rust suite, a thin driver per runtime ([ADR 0018](adr/0018-native-first-test-drivers.md)):
+  `goat/tests/` and `cli/tests/` run under wasmtime, `wamr/tests/` under WAMR, and
+  `GOAT_RUNTIME=native` re-runs the workspace suites against the LLVM backend. CI re-runs the
+  wasmtime suites on the Pulley interpreter ([ADR 0043](adr/0043-apple-apps-run-goat-in-process-and-export-apps.md)).
+- **Backends.** `mir/tests/` (interpreter, mono, reference counting), `wasm/tests/` and
+  `llvm/tests/` (emission, with golden files).
+- **Examples.** Programs in [`examples/`](../examples/) are compiled and run by the suites.
+- **Proof-side tests.** `cert/tests/` (certificates), and `checker/tests/certify*.rs` (shadow
+  mode across the corpus). The differential tests are in [`verification.md`](verification.md#layer-4-differential-testing).
+
+## CI structure and the structure lints
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) classifies the changed paths with
+`.github/scripts/changed.sh`, which reads the groups in [`.github/path-groups`](../.github/path-groups)
+(one `<group> <regex>` pair per line; `rust`, `native`, `firmware`, `coq`, `verus`). Jobs:
+
+| Job | Runs |
+| --- | --- |
+| `check` | The structure lints below on every PR; then, when the `rust` group changed, `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run --profile ci`, `cargo test --doc`, and the wasmtime suites on Pulley. |
+| `native`, `native-macos` | The LLVM backend against the clang floor and a current clang; Apple's toolchain. |
+| `wasm32` | The compiler crates for `wasm32-unknown-unknown`. |
+| `firmware`, `web-runtime` | The board firmware; the browser runtime. |
+| `coq` ([`coq.yml`](../.github/workflows/coq.yml)), `verus` ([`verus.yml`](../.github/workflows/verus.yml)), `proof-gate` ([`proof-gate.yml`](../.github/workflows/proof-gate.yml)) | The verification gates ([`verification.md`](verification.md)). |
+
+The structure lints ([ADR 0046](adr/0046-clean-architecture-and-file-size-policy.md)) run in
+`check` on every PR, from [`.github/scripts/`](../.github/scripts/):
+
+| Lint | Fails when |
+| --- | --- |
+| `file-size.sh` | a file passes 6,000 lines, an excepted file (listed with its count in `.github/structure/file-size-exceptions`) grows, or an exception is stale; it warns past 1,000 lines. |
+| `gate-paths.sh` | a proof-gate or path-group pattern matches no tracked file, so a rename would switch the gate off. |
+| `path-includes.sh` | a new `#[path]` include reaches into another crate (the allowed count is in `.github/structure/cross-crate-path-includes`; it only falls). |
+| `dyn-trait.sh` | a `trait` or `dyn` site is missing from `.github/structure/dyn-trait-allowlist`, or an entry is stale. |
+
+`structure-test.sh` runs each lint on a scratch repository and checks that an injected violation
+fails it; `changed-test.sh` checks each path group against what its job builds.
+`[workspace.lints]` in the root `Cargo.toml` denies the Clippy lints the code already passes.
+
+The design rules the lints serve, from ADR 0046: types are plain data and behaviour is free
+functions; `dyn` and trait hierarchies appear only at real boundaries (FFI, hardware, a host the
+compiler calls back, the query interfaces a Verus proof is stated against); a module is named for
+its responsibility, never its size or position; an abstraction waits for its third use; a file
+has at most 6,000 lines and aims for about 1,000.

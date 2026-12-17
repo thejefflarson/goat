@@ -1,4 +1,4 @@
-//! Certificates for `vtyping`: the two of `proofs/GoatVTypingExample.v`, certificates for the
+//! Certificates for `vtyping`: the two of `proofs/Examples/Certificates.v`, certificates for the
 //! constructs the checker lowers to (a trap, a host call, a tag group, a method literal), and
 //! forged ones that must fail.
 

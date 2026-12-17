@@ -2098,7 +2098,7 @@ pub proof fn lemma_sat_kall(sg: Subst, k: Sort, u: Typ, v: Typ, bv: Seq<u32>)
 /// The flag discipline (`fd`) on `t`, read at a type position: the variables of `fs` are the flag
 /// variables. Every method flag is a constant or a flag variable, and every variable at a type or
 /// a presence is not a flag variable. The calculus has no flags, so it has no twin in
-/// `GoatUnifySpec.v`. Without it a call can bind a flag variable that also stands at a type to a
+/// `proofs/Completeness/UnifierSpec.v`. Without it a call can bind a flag variable that also stands at a type to a
 /// function (`example_flag_bound_off_leaf`); the checker never makes such a variable, since it
 /// mints a flag variable fresh for a flag position only.
 pub open spec fn fd_t(fs: Set<u32>, t: Typ) -> bool
@@ -2161,7 +2161,7 @@ pub open spec fn fd_carries(s: &Store, s2: &Store, fs: Set<u32>, fs2: Set<u32>, 
 }
 
 /// What a call hands on, for premises 2 to 4 (`PkgD`'s `psA`, `PkgE`'s `ldT` and `PkgF`'s `af`
-/// of `GoatUnifySpec.v`): each old variable that `s` leaves free reads in `s2` as a type whose image under `sg2` is, up
+/// of `proofs/Completeness/UnifierSpec.v`): each old variable that `s` leaves free reads in `s2` as a type whose image under `sg2` is, up
 /// to `req`, its image under `sg`, and meets `ps_a`, `ld_t` and `af_t` there; each old row
 /// variable reads as a row that meets them, whose image is the variable's up to `req`, and that
 /// lacks, read in `s2`, what the variable lacked in `s`. The sorts are `sg`'s. The flag discipline
@@ -7019,7 +7019,7 @@ pub proof fn lemma_carries_trans(
     }
 }
 /// Every occurrence of `p` in `t`, as a type or a row variable, is where `sg` reads it dead
-/// (`deadT` of `GoatUnifySpec.v`): inside a field of an entry whose presence `sg` reads `Bool`.
+/// (`deadT` of `proofs/Completeness/UnifierSpec.v`): inside a field of an entry whose presence `sg` reads `Bool`.
 /// `d` says the walk is already inside such a place. The walk is over `t` itself, not
 /// `apply(sg, t)`: a re-choice changes the atoms that stand in `t`, not those inside the images
 /// `sg` gives its variables.
@@ -7066,7 +7066,7 @@ pub open spec fn same_at(sg: Subst, sg1: Subst, p: u32) -> bool {
 }
 
 /// `sg1` is `sg` with any images at atoms that stand in `a` or `b`, each only where `sg` reads it
-/// dead in both (`ReChoice` of `GoatUnifySpec.v`), and with the sorts of `sg`.
+/// dead in both (`ReChoice` of `proofs/Completeness/UnifierSpec.v`), and with the sorts of `sg`.
 pub open spec fn re_at(sg: Subst, sg1: Subst, a: Typ, b: Typ) -> bool {
     &&& sg1.tsort == sg.tsort
     &&& sg1.rsort == sg.rsort

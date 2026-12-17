@@ -1,5 +1,5 @@
 //! Sorts, kinding environments, schemes, and the decidable side conditions of `vtyping`
-//! (`proofs/GoatDefs.v`): `sat`, `rlacksD`, `rkok`, `bin_sig`, `rm`, conversion, tag payloads.
+//! (`proofs/Calculus/Defs.v`): `sat`, `rlacksD`, `rkok`, `bin_sig`, `rm`, conversion, tag payloads.
 //!
 //! The types sit inside `verus!` so the verified checker can name them; `view.rs` gives each its
 //! twin in `spec/`. The decision procedures are plain Rust until their rules are verified.

@@ -1,7 +1,7 @@
 # Differential test: the proven algorithm against the Rust checker
 
 ADR 0037 (decision 6) ties the inference algorithm proved in `proofs/` to
-`checker/src/infer.rs` by running both on the same programs.
+`checker/src/infer/` by running both on the same programs.
 
 - `proofs/Inference/Infer.v` is the algorithm (Hindley-Milner algorithm W with Leijen
   row unification, and a sort on each type variable). `proofs/Inference/Sound.v`
@@ -121,7 +121,7 @@ tokens and both results and fails the run.
 `differential/sort_gap.sh` (run it after `make -C proofs differential`) counts the
 checker-accepted programs the algorithm refuses only because a sort does not
 reach a variable inside a type, and only because a row variable has no sort
-(`docs/design/phase6-proof-plan.md`, 2.4). On this corpus both counts are 0. It is
+(`docs/archive/phase6-proof-plan.md`, 2.4). On this corpus both counts are 0. It is
 not part of `make ci`.
 
 ## Recursive types

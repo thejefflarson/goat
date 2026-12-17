@@ -8,7 +8,7 @@
 //! same way, lacks its label and ends in `Empty` (`req_abs`), and otherwise an entry whose field
 //! and flag are free (`req_absf`); with any other presence it is an entry of its own. Entries of
 //! different labels swap (`req_swap_em`, `req_swap_mm`). Unlike the unifier's own
-//! `teq_to` (`plain.rs`), whose swap rule spends a level on every entry, it is reflexive,
+//! `teq_to` (`plain/mod.rs`), whose swap rule spends a level on every entry, it is reflexive,
 //! symmetric and transitive at each depth (`lemma_kt_refl`, `lemma_kt_sym`, `lemma_kt_trans`),
 //! and `rperm` can be taken apart a label at a time (`lemma_rperm_find`).
 
