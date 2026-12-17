@@ -10,6 +10,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
 use goat::{Boundary, Host, HostValue};
+use goat_abi as abi;
+use goat_abi::imports::RuntimeImport;
 use wasmparser::ValType;
 
 mod ffi;
@@ -18,9 +20,8 @@ pub mod imports;
 pub use goat::NoHost;
 pub use goat::runtime::{Finished, Run, Stopped};
 
-/// Where a string object keeps its length and its bytes (`docs/mir.md`).
-const STR_LEN: u64 = 8;
-const STR_BYTES: u64 = 12;
+const STR_LEN: u64 = abi::layout::STR_LEN as u64;
+const STR_BYTES: u64 = abi::layout::STR_BYTES as u64;
 
 /// WAMR's operand stack for the program, in bytes.
 const STACK_SIZE: u32 = 8 << 20;
@@ -149,7 +150,7 @@ impl<H: Host> Dispatch for Session<H> {
         let Some(Some(sig)) = signatures.get(id) else {
             return Err("host call to an import this module does not have".into());
         };
-        let result = if sig.module == "goat" {
+        let result = if sig.module == abi::imports::MODULE {
             runtime_call(output, sig, env, slots)
         } else {
             foreign_call(host, sig, env, slots)
@@ -157,9 +158,10 @@ impl<H: Host> Dispatch for Session<H> {
         if let Err(message) = &result {
             stopped.get_or_insert_with(|| Stopped {
                 message: message.clone(),
-                site: (sig.module == "goat" && sig.name == "trap")
-                    .then(|| trap_site(env, sites))
-                    .flatten(),
+                site: (sig.module == abi::imports::MODULE
+                    && sig.name == RuntimeImport::Trap.name())
+                .then(|| trap_site(env, sites))
+                .flatten(),
             });
         }
         result
@@ -263,17 +265,18 @@ fn runtime_call(
     let int = || arg().map(|(ty, slot)| as_i64(ty, slot));
     let number = || arg().map(|(ty, slot)| as_f64(ty, slot));
     let string = || arg().and_then(|(_, slot)| read_string(env, slot as u32));
-    match sig.name.as_str() {
-        "print-number" => output.write_line(&goat::format_number(number()?)),
-        "print-bool" => output.write_line(goat::format_bool(int()? != 0)),
-        "print-int" => output.write_line(&int()?.to_string()),
-        "print-string" => output.write_line(&string()?),
-        "write-number" => output.line.push_str(&goat::format_number(number()?)),
-        "write-int" => output.line.push_str(&int()?.to_string()),
-        "write-string" => output.line.push_str(&string()?),
-        "write-end" => output.finish(),
-        "trap" => return Err(string()?),
-        other => return Err(format!("unknown runtime import goat.{other}")),
+    let import = RuntimeImport::from_name(&sig.name)
+        .ok_or_else(|| format!("unknown runtime import goat.{}", sig.name))?;
+    match import {
+        RuntimeImport::PrintNumber => output.write_line(&goat::format_number(number()?)),
+        RuntimeImport::PrintBool => output.write_line(goat::format_bool(int()? != 0)),
+        RuntimeImport::PrintInt => output.write_line(&int()?.to_string()),
+        RuntimeImport::PrintString => output.write_line(&string()?),
+        RuntimeImport::WriteNumber => output.line.push_str(&goat::format_number(number()?)),
+        RuntimeImport::WriteInt => output.line.push_str(&int()?.to_string()),
+        RuntimeImport::WriteString => output.line.push_str(&string()?),
+        RuntimeImport::WriteEnd => output.finish(),
+        RuntimeImport::Trap => return Err(string()?),
     }
     Ok(())
 }
@@ -425,7 +428,7 @@ fn load<H: Host>(wasm: &[u8], host: &H) -> Result<(Loaded, Vec<Option<Signature>
         (0..registry.natives.len()).map(|_| None).collect();
     for (import, id) in imports.into_iter().zip(ids) {
         let foreign = match import.module.as_str() {
-            "goat" => None,
+            abi::imports::MODULE => None,
             module => Some(host.signature(module, &import.name).ok_or_else(|| {
                 format!("the host provides no function {module}.{}", import.name)
             })?),

@@ -10,6 +10,7 @@ edition = "2024"
 wamr = []
 
 [dependencies]
+goat_abi = { path = "../abi" }
 
 [lints]
 workspace = true

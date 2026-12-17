@@ -1,6 +1,5 @@
-//! Number printing for boards. `goat::format_number` is the reference (ADR 0042:
-//! backends agree on what a program prints) and `wamr/tests/board.rs` compares
-//! the two; this is the same rule without an allocator.
+//! How a goat program prints a number, without an allocator (ADR 0042: every
+//! backend and runtime agrees on what a program prints).
 
 use core::fmt::{self, Write};
 
@@ -67,4 +66,37 @@ pub fn write_number(out: &mut impl Write, x: f64) -> fmt::Result {
     }
     let sign = if exp < 0 { '-' } else { '+' };
     write!(out, "{}e{sign}{:02}", strip_zeros(mantissa), exp.abs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(x: f64) -> Buffer {
+        let mut out = Buffer::new();
+        write_number(&mut out, x).unwrap();
+        out
+    }
+
+    #[test]
+    fn numbers_print_like_the_programs_say() {
+        let cases = [
+            (0.0, "0"),
+            (-0.0, "0"),
+            (-7.0, "-7"),
+            (2.5, "2.5"),
+            (0.1 + 0.2, "0.3"),
+            (1.0 / 3.0, "0.333333333333333"),
+            (1e17, "100000000000000000"),
+            (1e18, "1e+18"),
+            (1.5e300, "1.5e+300"),
+            (-2.5e-10, "-2.5e-10"),
+            (f64::NAN, "nan"),
+            (f64::INFINITY, "inf"),
+            (f64::NEG_INFINITY, "-inf"),
+        ];
+        for (x, want) in cases {
+            assert_eq!(text(x).as_str(), want, "{x:e}");
+        }
+    }
 }

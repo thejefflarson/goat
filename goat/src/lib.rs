@@ -270,40 +270,13 @@ pub fn render_trap(source: &str, message: &str, site: Option<(usize, usize)>) ->
 /// Format a number the way the program's `print` shows it: whole values within
 /// ±1e18 as integers, everything else like C's `%.15g`.
 pub fn format_number(x: f64) -> String {
-    if x > -1e18 && x < 1e18 && x == x.trunc() {
-        return (x as i64).to_string();
-    }
-    format_g15(x)
+    let mut text = String::new();
+    goat_abi::number::write_number(&mut text, x).expect("a String takes any text");
+    text
 }
 
 pub fn format_bool(b: bool) -> &'static str {
     if b { "true" } else { "false" }
-}
-
-fn format_g15(x: f64) -> String {
-    if x.is_nan() {
-        return "nan".to_string();
-    }
-    if x.is_infinite() {
-        return if x < 0.0 { "-inf" } else { "inf" }.to_string();
-    }
-    let sci = format!("{x:.14e}");
-    let (mantissa, exp) = sci.split_once('e').expect("exponent form");
-    let exp: i32 = exp.parse().expect("integer exponent");
-    if (-4..15).contains(&exp) {
-        let decimals = (14 - exp) as usize;
-        return strip_zeros(&format!("{x:.decimals$}")).to_string();
-    }
-    let sign = if exp < 0 { '-' } else { '+' };
-    format!("{}e{sign}{:02}", strip_zeros(mantissa), exp.abs())
-}
-
-fn strip_zeros(s: &str) -> &str {
-    if s.contains('.') {
-        s.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        s
-    }
 }
 
 #[cfg(test)]

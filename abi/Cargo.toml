@@ -1,0 +1,10 @@
+[package]
+name = "goat_abi"
+version = "0.1.0"
+authors = ["Jeff Larson <thejefflarson@gmail.com>"]
+edition = "2024"
+
+[dependencies]
+
+[lints]
+workspace = true

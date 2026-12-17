@@ -365,8 +365,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "goat_abi"
+version = "0.1.0"
+
+[[package]]
 name = "goat_board"
 version = "0.1.0"
+dependencies = [
+ "goat_abi",
+]
 
 [[package]]
 name = "goat_rp2040"

@@ -3,14 +3,13 @@
 //! never re-enters itself.
 
 use core::cell::UnsafeCell;
-use core::ffi::{CStr, c_char, c_void};
-use core::fmt::Write;
+use core::ffi::{c_char, c_void};
+use core::fmt::{self, Write};
 
-use crate::{Board, TABLE};
+use goat_abi::imports::RuntimeImport;
+use goat_abi::layout::{STR_BYTES, STR_LEN};
 
-/// Where a goat string object keeps its length and its bytes (`docs/mir.md`).
-const STR_LEN: u64 = 8;
-const STR_BYTES: u64 = 12;
+use crate::{Board, Native, TABLE};
 
 type ExecEnv = *mut c_void;
 type ModuleInst = *mut c_void;
@@ -43,7 +42,31 @@ unsafe impl Sync for Installed {}
 
 static BOARD: Installed = Installed(UnsafeCell::new(None));
 
-/// WAMR keeps the symbol array it is given, so it lives for the whole program.
+/// A zeroed buffer that text is written into and that always ends in a NUL,
+/// for WAMR's C strings.
+struct CText<const N: usize>([u8; N]);
+
+impl<const N: usize> Write for CText<N> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let used = self.0.iter().position(|&b| b == 0).ok_or(fmt::Error)?;
+        let end = used + text.len();
+        if end >= N {
+            return Err(fmt::Error);
+        }
+        self.0[used..end].copy_from_slice(text.as_bytes());
+        Ok(())
+    }
+}
+
+/// The C strings behind one [`NativeSymbol`].
+struct SymbolText {
+    module: CText<8>,
+    name: CText<16>,
+    signature: CText<8>,
+}
+
+/// WAMR keeps the symbol array it is given, and the strings it points to, so
+/// both live for the whole program.
 struct Symbols(UnsafeCell<[NativeSymbol; TABLE.len()]>);
 
 // SAFETY: written once by `register` before the interpreter runs.
@@ -56,6 +79,21 @@ static SYMBOLS: Symbols = Symbols(UnsafeCell::new(
             func_ptr: core::ptr::null_mut(),
             signature: core::ptr::null(),
             attachment: core::ptr::null_mut(),
+        }
+    }; TABLE.len()],
+));
+
+struct Texts(UnsafeCell<[SymbolText; TABLE.len()]>);
+
+// SAFETY: as for `Symbols`.
+unsafe impl Sync for Texts {}
+
+static TEXTS: Texts = Texts(UnsafeCell::new(
+    [const {
+        SymbolText {
+            module: CText([0; 8]),
+            name: CText([0; 16]),
+            signature: CText([0; 8]),
         }
     }; TABLE.len()],
 ));
@@ -82,25 +120,26 @@ pub fn stage(name: &str) {
 
 /// The bytes of the goat string object at `at`, if it lies inside the module's memory.
 unsafe fn goat_string<'a>(env: ExecEnv, at: u64) -> Option<&'a [u8]> {
+    let (str_len, str_bytes) = (u64::from(STR_LEN), u64::from(STR_BYTES));
     // SAFETY: each range is validated before it is read, and nothing runs in between.
     unsafe {
         let inst = wasm_runtime_get_module_inst(env);
-        if !wasm_runtime_validate_app_addr(inst, at + STR_LEN, 4) {
+        if !wasm_runtime_validate_app_addr(inst, at + str_len, 4) {
             return None;
         }
-        let len = wasm_runtime_addr_app_to_native(inst, at + STR_LEN)
+        let len = wasm_runtime_addr_app_to_native(inst, at + str_len)
             .cast::<u32>()
             .read_unaligned();
-        if !wasm_runtime_validate_app_addr(inst, at + STR_BYTES, u64::from(len)) {
+        if !wasm_runtime_validate_app_addr(inst, at + str_bytes, u64::from(len)) {
             return None;
         }
-        let bytes = wasm_runtime_addr_app_to_native(inst, at + STR_BYTES).cast::<u8>();
+        let bytes = wasm_runtime_addr_app_to_native(inst, at + str_bytes).cast::<u8>();
         Some(core::slice::from_raw_parts(bytes, len as usize))
     }
 }
 
 fn write_number(x: f64) {
-    let _ = crate::format::write_number(&mut Serial, x);
+    let _ = goat_abi::number::write_number(&mut Serial, x);
 }
 
 unsafe fn arg_f64(args: *mut u64) -> f64 {
@@ -191,22 +230,23 @@ unsafe extern "C" fn serial_print(env: ExecEnv, args: *mut u64) {
     }
 }
 
-/// The implementations, in the order of [`TABLE`].
-static IMPLS: [(&CStr, RawNative); TABLE.len()] = [
-    (c"print-number", print_number),
-    (c"print-bool", print_bool),
-    (c"print-int", print_int),
-    (c"print-string", print_string),
-    (c"write-number", write_number_native),
-    (c"write-int", write_int),
-    (c"write-string", write_string),
-    (c"write-end", write_end),
-    (c"trap", trap),
-    (c"write", gpio_write),
-    (c"delay", timer_delay),
-    (c"millis", timer_millis),
-    (c"print", serial_print),
-];
+fn raw(native: Native) -> RawNative {
+    match native {
+        Native::Runtime(RuntimeImport::PrintNumber) => print_number,
+        Native::Runtime(RuntimeImport::PrintBool) => print_bool,
+        Native::Runtime(RuntimeImport::PrintInt) => print_int,
+        Native::Runtime(RuntimeImport::PrintString) => print_string,
+        Native::Runtime(RuntimeImport::WriteNumber) => write_number_native,
+        Native::Runtime(RuntimeImport::WriteInt) => write_int,
+        Native::Runtime(RuntimeImport::WriteString) => write_string,
+        Native::Runtime(RuntimeImport::WriteEnd) => write_end,
+        Native::Runtime(RuntimeImport::Trap) => trap,
+        Native::GpioWrite => gpio_write,
+        Native::TimerDelay => timer_delay,
+        Native::TimerMillis => timer_millis,
+        Native::SerialPrint => serial_print,
+    }
+}
 
 /// Installs `board` and registers every native in [`TABLE`] with WAMR. Must run
 /// after the runtime is initialised and before a module is loaded.
@@ -218,25 +258,31 @@ pub unsafe fn register(board: &'static mut dyn Board) -> bool {
     unsafe {
         *BOARD.0.get() = Some(board);
         let symbols = &mut *SYMBOLS.0.get();
+        let texts = &mut *TEXTS.0.get();
+        for (i, native) in TABLE.into_iter().enumerate() {
+            let text = &mut texts[i];
+            let written = text.module.write_str(native.module()).is_ok()
+                && text.name.write_str(native.name()).is_ok()
+                && native.signature(&mut text.signature).is_ok();
+            if !written {
+                return false;
+            }
+            symbols[i] = NativeSymbol {
+                symbol: text.name.0.as_ptr().cast(),
+                func_ptr: raw(native) as *mut c_void,
+                signature: text.signature.0.as_ptr().cast(),
+                attachment: core::ptr::null_mut(),
+            };
+        }
         let mut start = 0;
         while start < TABLE.len() {
-            let module = TABLE[start].module;
+            let module = TABLE[start].module();
             let mut end = start;
-            while end < TABLE.len() && TABLE[end].module == module {
-                let (name, func) = IMPLS[end];
-                if name != TABLE[end].name {
-                    return false;
-                }
-                symbols[end] = NativeSymbol {
-                    symbol: name.as_ptr(),
-                    func_ptr: func as *mut c_void,
-                    signature: TABLE[end].signature.as_ptr(),
-                    attachment: core::ptr::null_mut(),
-                };
+            while end < TABLE.len() && TABLE[end].module() == module {
                 end += 1;
             }
             if !wasm_runtime_register_natives_raw(
-                module.as_ptr(),
+                texts[start].module.0.as_ptr().cast(),
                 symbols[start..].as_mut_ptr(),
                 (end - start) as u32,
             ) {
