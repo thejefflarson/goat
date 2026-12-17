@@ -30,6 +30,7 @@ test = true
 goat_canvas = { path = "../canvas", default-features = false }
 goat_native = { path = "../native" }
 goat_parser = { path = "../parser" }
+goat_testkit = { path = "../testkit" }
 
 [[example]]
 name = "record_arith_bench"

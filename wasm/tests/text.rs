@@ -1,11 +1,8 @@
 //! `Write` and `StrEq` in the emitted module: the host imports they bring in,
 //! and a module that still validates.
 
-#[path = "../../mir/tests/common/mod.rs"]
-mod common;
-
-use common::*;
 use goat_mir::*;
+use goat_testkit::mir_build::*;
 use goat_wasm::emit;
 
 fn wat(p: &Program) -> String {

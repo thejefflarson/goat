@@ -3,12 +3,9 @@
 //! thousands of links long runs on a default test thread, and both drivers
 //! still agree on the answer, the short-circuiting, and where a trap lands.
 
-#[path = "../../mir/tests/common/mod.rs"]
-mod common;
-
-use common::*;
 use goat_mir::interp::{self, Piece, Value};
 use goat_mir::*;
+use goat_testkit::mir_build::*;
 
 const DEPTH: usize = 2000;
 

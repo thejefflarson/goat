@@ -2,11 +2,9 @@
 //! ADR 0022 §3 describes, and to the three properties the fuzzers also check: it never panics, every
 //! byte stays in the tree, and it ends.
 
-mod corpus;
-
-use corpus::{goat_programs, rust_sources, string_literals};
 use goat_parser::cst::{Child, Node};
 use goat_parser::interp::{Recovered, parse, parse_recovering};
+use goat_testkit::corpus::{goat_programs, rust_sources, string_literals};
 
 /// The tree as nested kinds, with a leaf's text for the nodes that hold none.
 fn shape(node: Node) -> String {
