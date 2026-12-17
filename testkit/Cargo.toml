@@ -1,0 +1,13 @@
+[package]
+name = "goat_testkit"
+version = "0.1.0"
+authors = ["Jeff Larson <thejefflarson@gmail.com>"]
+edition = "2024"
+publish = false
+description = "Shared helpers for goat's checker tests."
+
+[dependencies]
+goat_checker = { path = "../checker" }
+
+[lints]
+workspace = true

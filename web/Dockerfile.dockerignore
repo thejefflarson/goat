@@ -5,6 +5,7 @@
 !checker
 !unify
 !cert
+!testkit
 !mir
 !wasm
 !llvm

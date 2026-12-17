@@ -6,7 +6,7 @@
 //! proves its `prec` gives the same answers, so the two cannot drift.
 
 use goat_checker::hir::{BinOp, Expr, ExprKind};
-use goat_checker::lower::lower;
+use goat_testkit::{NO_PRELUDE, lowered_root};
 
 const TABLE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../proofs/GoatPrecTable.v");
 
@@ -36,18 +36,8 @@ const INFIX: [(Op, &str, &str); 14] = [
     (Op::Bin(BinOp::Ne), "!=", "(L_bin bop_ne)"),
 ];
 
-fn lowered_root(source: &str) -> Expr {
-    let lowered = lower(source).unwrap_or_else(|e| panic!("{source:?} does not parse: {e:?}"));
-    assert!(
-        lowered.errors.is_empty(),
-        "{source:?} lowers with errors: {:?}",
-        lowered.errors
-    );
-    lowered.root
-}
-
 fn top_operator(source: &str) -> Op {
-    match &lowered_root(source).kind {
+    match &lowered_root(NO_PRELUDE, source).kind {
         ExprKind::Or { .. } => Op::Or,
         ExprKind::And { .. } => Op::And,
         ExprKind::Not(_) => Op::Not,
@@ -143,18 +133,18 @@ fn int(expr: &Expr) -> i64 {
 /// (`proofs/GoatDen.v`, `D_neg_chain` and `D_neg_int`).
 #[test]
 fn a_negation_lowers_to_zero_minus_the_operand_or_a_negative_literal() {
-    assert_eq!(int(&lowered_root("-3")), -3);
-    let paren = lowered_root("-(3)");
+    assert_eq!(int(&lowered_root(NO_PRELUDE, "-3")), -3);
+    let paren = lowered_root(NO_PRELUDE, "-(3)");
     let ExprKind::Bin { op, lhs, rhs } = &paren.kind else {
         panic!("`-(3)` is not an operation");
     };
     assert_eq!((*op, int(lhs), int(rhs)), (BinOp::Sub, 0, 3));
-    let twice = lowered_root("--3");
+    let twice = lowered_root(NO_PRELUDE, "--3");
     let ExprKind::Bin { op, lhs, rhs } = &twice.kind else {
         panic!("`--3` is not an operation");
     };
     assert_eq!((*op, int(lhs), int(rhs)), (BinOp::Sub, 0, -3));
-    let sum = lowered_root("-3 + 4");
+    let sum = lowered_root(NO_PRELUDE, "-3 + 4");
     let ExprKind::Bin { op, lhs, .. } = &sum.kind else {
         panic!("`-3 + 4` is not an operation");
     };

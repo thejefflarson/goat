@@ -6,17 +6,7 @@
 //! shape the Coq term has.
 
 use goat_checker::hir::{BinOp, Expr, ExprKind, PatternPayload};
-use goat_checker::lower::lower;
-
-fn lowered_root(source: &str) -> Expr {
-    let lowered = lower(source).unwrap_or_else(|e| panic!("{source:?} does not parse: {e:?}"));
-    assert!(
-        lowered.errors.is_empty(),
-        "{source:?} lowers with errors: {:?}",
-        lowered.errors
-    );
-    lowered.root
-}
+use goat_testkit::{NO_PRELUDE, lowered_root};
 
 fn op_name(op: BinOp) -> &'static str {
     match op {
@@ -107,7 +97,7 @@ fn with_lists(source: &str) -> String {
 }
 
 fn lowered_loop(source: &str) -> String {
-    sexp(&lowered_root(source))
+    sexp(&lowered_root(NO_PRELUDE, source))
 }
 
 /// The shape of a counted loop with the body `body` and the comparison `cmp`

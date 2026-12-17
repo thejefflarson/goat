@@ -2,21 +2,15 @@
 //! before it is blamed, where it is written.
 
 use goat_checker::hir::Span;
-use goat_checker::{GoatError, check_with_prelude};
-
-fn first_error(source: &str) -> GoatError {
-    match check_with_prelude(goat_checker::PRELUDE, source) {
-        Ok(_) => panic!("should not check: {source}"),
-        Err(errors) => errors.into_iter().next().expect("an error"),
-    }
-}
+use goat_checker::{GoatError, PRELUDE};
+use goat_testkit::first_error;
 
 fn text(source: &str, span: Span) -> &str {
     &source[span.start..span.end]
 }
 
 fn assert_blames_element(source: &str, element: &str) -> GoatError {
-    let error = first_error(source);
+    let error = first_error(PRELUDE, source);
     assert_eq!(text(source, error.span), element, "{error:?}");
     error
 }
@@ -50,7 +44,7 @@ fn a_record_missing_a_field_blames_that_record() {
 #[test]
 fn a_clash_inside_a_nested_list_blames_the_inner_element() {
     let source = "xs = [[1], [\"a\"]]\nlength(xs)";
-    let error = first_error(source);
+    let error = first_error(PRELUDE, source);
     assert_eq!(text(source, error.span), "\"a\"", "{error:?}");
 }
 
@@ -87,7 +81,7 @@ fn a_link_whose_payload_is_not_an_item_and_a_tail_is_rejected_at_the_check() {
         ("print(length(Link({a: 1, b: 2})))", "{a: 1, b: 2}"),
         ("xs = Link(1)\nlength(xs)", "1"),
     ] {
-        let error = first_error(source);
+        let error = first_error(PRELUDE, source);
         assert!(!error.span.in_prelude(), "{source}: {error:?}");
         assert!(
             text(source, error.span).contains(blamed),

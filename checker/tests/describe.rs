@@ -1,16 +1,8 @@
 //! `describe` turns any value into the prelude's `Value`, and `print` is
 //! prelude code over it.
 
-use goat_checker::{Checked, GoatError, check};
-
-fn checked(source: &str) -> Result<Checked, Vec<GoatError>> {
-    check(source)
-}
-
-fn type_of(source: &str) -> String {
-    let checked = checked(source).unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
-    checked.typed.show(&checked.typed.root_ty)
-}
+use goat_checker::PRELUDE;
+use goat_testkit::{accepted, checks, errors_of, shown_type_of};
 
 #[test]
 fn describe_takes_any_value_and_gives_a_value() {
@@ -26,14 +18,14 @@ fn describe_takes_any_value_and_gives_a_value() {
         "describe(program(x) do x done)",
         "describe({a: {b: [[1], [2]]}})",
     ] {
-        assert_eq!(type_of(source), "Value", "{source}");
+        assert_eq!(shown_type_of(PRELUDE, source), "Value", "{source}");
     }
 }
 
 #[test]
 fn describe_is_an_ordinary_function_value() {
     let src = "apply = program(f, x) do f(x) done  apply(describe, [1])";
-    assert_eq!(type_of(src), "Value");
+    assert_eq!(shown_type_of(PRELUDE, src), "Value");
 }
 
 #[test]
@@ -52,13 +44,13 @@ fn a_described_value_is_matched_by_its_tags() {
   done
 done
 kind(describe({a: 1}))";
-    assert_eq!(type_of(src), "Number");
+    assert_eq!(shown_type_of(PRELUDE, src), "Number");
 }
 
 #[test]
 fn a_described_value_leaves_a_match_open_without_its_arms() {
     let src = "match describe(1) do ValWhole(n) then n done";
-    let errors = checked(src).err().expect("rejected");
+    let errors = errors_of(PRELUDE, src);
     assert!(
         errors[0].message.contains("ValNumber"),
         "{}",
@@ -68,7 +60,7 @@ fn a_described_value_leaves_a_match_open_without_its_arms() {
 
 #[test]
 fn describe_takes_one_argument() {
-    let errors = checked("describe(1, 2)").err().expect("rejected");
+    let errors = errors_of(PRELUDE, "describe(1, 2)");
     assert_eq!(
         errors[0].message,
         "function expects 1 argument(s) but got 2"
@@ -77,13 +69,13 @@ fn describe_takes_one_argument() {
 
 #[test]
 fn the_write_builtins_have_monomorphic_types() {
-    assert_eq!(type_of("write_text(\"a\")"), "Unit");
-    assert_eq!(type_of("write_number(1.5)"), "Unit");
-    assert_eq!(type_of("write_whole(3)"), "Unit");
-    assert_eq!(type_of("end_line()"), "Unit");
-    assert!(checked("write_text(1)").is_err());
-    assert!(checked("write_whole(true)").is_err());
-    assert!(checked("end_line(1)").is_err());
+    assert_eq!(shown_type_of(PRELUDE, "write_text(\"a\")"), "Unit");
+    assert_eq!(shown_type_of(PRELUDE, "write_number(1.5)"), "Unit");
+    assert_eq!(shown_type_of(PRELUDE, "write_whole(3)"), "Unit");
+    assert_eq!(shown_type_of(PRELUDE, "end_line()"), "Unit");
+    assert!(!checks(PRELUDE, "write_text(1)"));
+    assert!(!checks(PRELUDE, "write_whole(true)"));
+    assert!(!checks(PRELUDE, "end_line(1)"));
 }
 
 #[test]
@@ -94,13 +86,13 @@ fn print_is_prelude_code_that_takes_any_one_value() {
         "print([1, 2])",
         "print(program(x) do x done)",
     ] {
-        assert_eq!(type_of(source), "Unit", "{source}");
+        assert_eq!(shown_type_of(PRELUDE, source), "Unit", "{source}");
     }
 }
 
 #[test]
 fn a_user_defined_print_still_shadows_the_prelude_one() {
-    let checked = checked("print = program(x) do x done  print(1)").expect("checks");
+    let checked = accepted(PRELUDE, "print = program(x) do x done  print(1)");
     assert_eq!(checked.typed.root_ty.to_string(), "Number");
     assert_eq!(
         checked.typed.warnings[0].message,
@@ -111,5 +103,5 @@ fn a_user_defined_print_still_shadows_the_prelude_one() {
 #[test]
 fn the_value_tags_do_not_clash_with_names_programs_use() {
     let src = "tag Maybe = Nothing | Just(_)  tag Piece = Word(String) | Number(Number)  Just(1)";
-    assert!(checked(src).is_ok());
+    assert!(checks(PRELUDE, src));
 }

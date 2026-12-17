@@ -8,10 +8,7 @@
 //! entry whose presence is settled absent, so the checker accepts them.
 
 use goat_checker::check_with_prelude;
-
-fn checks(source: &str) -> bool {
-    check_with_prelude("", source).is_ok()
-}
+use goat_testkit::{NO_PRELUDE, checks, shown_type_of};
 
 const SPREADS: &str = "x = {...p, a: u}\n y = {...q, a: v}\n";
 
@@ -22,7 +19,7 @@ fn spreads_then(rest: &str) -> String {
 #[test]
 fn a_row_end_that_lacks_the_label_lets_an_absent_entry_go() {
     let source = "f = program(u) do a = {...u, l0: 1}\n if true then u else {} done done\nf";
-    assert!(checks(source));
+    assert!(checks(NO_PRELUDE, source));
 }
 
 #[test]
@@ -33,30 +30,30 @@ fn field_types_held_until_the_presences_settle_give_one_verdict_in_either_order(
     let before = spreads_then(
         "m = u + 1\n n = if v then 1 else 2 done\n z = if true then p else q done\n z",
     );
-    assert!(checks(&after));
-    assert!(checks(&before));
+    assert!(checks(NO_PRELUDE, &after));
+    assert!(checks(NO_PRELUDE, &before));
 }
 
 #[test]
 fn a_row_variable_meets_a_row_it_ends_behind_an_absent_entry() {
     let source =
         "f = program(u) do a = {...u, l0: 1}\n {l0, ...r} = a\n if true then u else r done done\nf";
-    assert!(checks(source));
+    assert!(checks(NO_PRELUDE, source));
     let mirror =
         "f = program(u) do a = {...u, l0: 1}\n {l0, ...r} = a\n if true then r else u done done\nf";
-    assert!(checks(mirror));
+    assert!(checks(NO_PRELUDE, mirror));
 }
 
 #[test]
 fn two_rows_with_one_tail_and_an_open_entry_each() {
     let source = "f = program(u, w) do a = {...u, l0: 1}\n b = {...w, l1: 1}\n {l0, ...ra} = a\n {l1, ...rb} = b\n c = if true then ra else rb done\n d = if true then u else w done\n d done\nf";
-    assert!(checks(source));
+    assert!(checks(NO_PRELUDE, source));
 }
 
 #[test]
 fn a_spread_that_stores_its_base_where_the_base_has_no_such_field() {
     let source = "k = program(s) do {...s, next: s} done\nk({a: 1})";
-    assert!(checks(source));
+    assert!(checks(NO_PRELUDE, source));
 }
 
 #[test]
@@ -68,26 +65,30 @@ fn two_rows_with_one_tail_give_one_verdict_in_either_statement_order() {
     };
     let join_tails = "c = if true then ra else rb done";
     let join_bases = "d = if true then u else w done";
-    assert!(checks(&program(join_tails, join_bases)));
-    assert!(checks(&program(join_bases, join_tails)));
+    assert!(checks(NO_PRELUDE, &program(join_tails, join_bases)));
+    assert!(checks(NO_PRELUDE, &program(join_bases, join_tails)));
 }
 
 #[test]
 fn a_cycle_behind_an_absent_entry_of_a_nested_record() {
     let source = "f = program(s, x) do t = {...s, next: x}\n u = if true then x else {w: s} done\n u done\nf";
-    assert!(checks(source));
+    assert!(checks(NO_PRELUDE, source));
 }
 
 #[test]
 fn a_cycle_behind_an_absent_entry_in_an_arrow_argument() {
     let source = "f = program(s, x) do t = {...s, next: x}\n u = if true then x else program(z) do if true then z else s done done done\n u done\nf";
-    assert!(checks(source));
+    assert!(checks(NO_PRELUDE, source));
 }
 
 #[test]
 fn a_spread_that_stores_its_base_is_refused_only_when_the_field_is_present() {
-    assert!(checks("k = program(s) do {...s, next: s} done\nk({a: 1})"));
+    assert!(checks(
+        NO_PRELUDE,
+        "k = program(s) do {...s, next: s} done\nk({a: 1})"
+    ));
     assert!(!checks(
+        NO_PRELUDE,
         "k = program(s) do {...s, next: s} done\nk({a: 1, next: 2})"
     ));
 }
@@ -110,27 +111,25 @@ mod two_entry_cycle {
     const NEXT_ON_S2: &str = "g({}, {next: {w: {}}}, {w: {}}, {next: {w: {}}})";
     const NEXT_ON_S1: &str = "g({next: {}}, {}, {w: {next: {}}}, {})";
 
-    fn type_of(source: &str) -> String {
-        let checked = check_with_prelude("", source).expect("accepted");
-        checked.typed.show(&checked.typed.root_ty)
-    }
-
     #[test]
     fn both_entries_on_the_cycle_are_cut() {
-        let t1_first = type_of(&g(T1, T2, "g"));
+        let t1_first = shown_type_of(NO_PRELUDE, &g(T1, T2, "g"));
         assert!(t1_first.starts_with("({…}, {…}, "), "{t1_first}");
     }
 
     #[test]
     fn swapping_the_two_spreads_keeps_the_type() {
-        assert_eq!(type_of(&g(T1, T2, "g")), type_of(&g(T2, T1, "g")));
+        assert_eq!(
+            shown_type_of(NO_PRELUDE, &g(T1, T2, "g")),
+            shown_type_of(NO_PRELUDE, &g(T2, T1, "g"))
+        );
     }
 
     #[test]
     fn swapping_the_two_spreads_keeps_the_verdicts() {
         for call in [NEXT_ON_S2, NEXT_ON_S1] {
-            assert!(!checks(&g(T1, T2, call)), "{call}");
-            assert!(!checks(&g(T2, T1, call)), "{call}");
+            assert!(!checks(NO_PRELUDE, &g(T1, T2, call)), "{call}");
+            assert!(!checks(NO_PRELUDE, &g(T2, T1, call)), "{call}");
         }
     }
 
@@ -141,11 +140,14 @@ mod two_entry_cycle {
                 "g = program(s1, s2, x, y) do {first}\n {second}\n v = if true then x else {{w: s1}} done\n u = if true then y else s2 done\n {{a: s1, b: s2, c: x, d: y}} done\n{call}"
             )
         };
-        let reference = type_of(&g(T1, T2, "g"));
+        let reference = shown_type_of(NO_PRELUDE, &g(T1, T2, "g"));
         for (first, second) in [(T1, T2), (T2, T1)] {
-            assert_eq!(type_of(&swapped(first, second, "g")), reference);
-            assert!(!checks(&swapped(first, second, NEXT_ON_S2)));
-            assert!(!checks(&swapped(first, second, NEXT_ON_S1)));
+            assert_eq!(
+                shown_type_of(NO_PRELUDE, &swapped(first, second, "g")),
+                reference
+            );
+            assert!(!checks(NO_PRELUDE, &swapped(first, second, NEXT_ON_S2)));
+            assert!(!checks(NO_PRELUDE, &swapped(first, second, NEXT_ON_S1)));
         }
     }
 
@@ -158,14 +160,17 @@ mod two_entry_cycle {
         };
         let t1 = "t1 = {...s1, next: s2}";
         let t2 = "t2 = {...s2, next: s1}";
-        assert_eq!(type_of(&sym(t1, t2)), type_of(&sym(t2, t1)));
+        assert_eq!(
+            shown_type_of(NO_PRELUDE, &sym(t1, t2)),
+            shown_type_of(NO_PRELUDE, &sym(t2, t1))
+        );
     }
 }
 
 /// A record that would hold itself through two optional entries, one inside the
 /// other, loses both.
 mod nested_in_one_record {
-    use super::checks;
+    use super::*;
 
     fn nested(call: &str) -> String {
         format!(
@@ -175,13 +180,13 @@ mod nested_in_one_record {
 
     #[test]
     fn the_program_is_accepted() {
-        assert!(checks(&nested("f({}, {})")));
+        assert!(checks(NO_PRELUDE, &nested("f({}, {})")));
     }
 
     #[test]
     fn neither_entry_can_be_used() {
-        assert!(!checks(&nested("f({next: {}}, {})")));
-        assert!(!checks(&nested("f({}, {next: {}})")));
+        assert!(!checks(NO_PRELUDE, &nested("f({next: {}}, {})")));
+        assert!(!checks(NO_PRELUDE, &nested("f({}, {next: {}})")));
     }
 }
 
@@ -189,7 +194,7 @@ mod nested_in_one_record {
 /// dropped like one outside it, whether the rest ends in the empty row, in a closed
 /// record, or in a row variable whose kind lacks the label.
 mod in_a_tag_payload {
-    use super::checks;
+    use super::*;
 
     fn with_box(body: &str) -> String {
         format!("tag Box = Wrap(_)\nf = program(u) do a = {{...u, l0: 1}}\n {body} done\nf")
@@ -197,21 +202,26 @@ mod in_a_tag_payload {
 
     #[test]
     fn against_the_empty_record() {
-        assert!(checks(&with_box("if true then Wrap(u) else Wrap({}) done")));
+        assert!(checks(
+            NO_PRELUDE,
+            &with_box("if true then Wrap(u) else Wrap({}) done")
+        ));
     }
 
     #[test]
     fn against_a_closed_record_with_another_field() {
-        assert!(checks(&with_box(
-            "if true then Wrap(u) else Wrap({b: 1}) done"
-        )));
+        assert!(checks(
+            NO_PRELUDE,
+            &with_box("if true then Wrap(u) else Wrap({b: 1}) done")
+        ));
     }
 
     #[test]
     fn under_a_record_field() {
-        assert!(checks(&with_box(
-            "if true then {g: Wrap(u)} else {g: Wrap({})} done"
-        )));
+        assert!(checks(
+            NO_PRELUDE,
+            &with_box("if true then {g: Wrap(u)} else {g: Wrap({})} done")
+        ));
     }
 
     /// Algorithm W accepts this program: the group arm compares the payloads with
@@ -220,15 +230,18 @@ mod in_a_tag_payload {
     #[test]
     fn against_a_row_variable_whose_kind_lacks_the_label() {
         let rest = "{l0, ...r} = a\n if true then Wrap(u) else Wrap(r) done";
-        assert!(checks(&with_box(rest)));
+        assert!(checks(NO_PRELUDE, &with_box(rest)));
         let mirror = "{l0, ...r} = a\n if true then Wrap(r) else Wrap(u) done";
-        assert!(checks(&with_box(mirror)));
+        assert!(checks(NO_PRELUDE, &with_box(mirror)));
     }
 
     #[test]
     fn the_same_programs_without_the_tag() {
-        assert!(checks(&with_box("if true then u else {} done")));
-        assert!(checks(&with_box("if true then u else {b: 1} done")));
+        assert!(checks(NO_PRELUDE, &with_box("if true then u else {} done")));
+        assert!(checks(
+            NO_PRELUDE,
+            &with_box("if true then u else {b: 1} done")
+        ));
     }
 }
 
@@ -237,11 +250,6 @@ mod in_a_tag_payload {
 /// is cut, whatever order the three spreads come in.
 mod two_cycles_sharing_an_entry {
     use super::*;
-
-    fn type_of(source: &str) -> String {
-        let checked = check_with_prelude("", source).expect("accepted");
-        checked.typed.show(&checked.typed.root_ty)
-    }
 
     const TA: &str = "ta = {...s1, next: y}";
     const TB: &str = "tb = {...s2, next: x}";
@@ -265,9 +273,13 @@ mod two_cycles_sharing_an_entry {
 
     #[test]
     fn every_order_gives_one_type() {
-        let reference = type_of(&g(ORDERS[0], "g"));
+        let reference = shown_type_of(NO_PRELUDE, &g(ORDERS[0], "g"));
         for order in ORDERS {
-            assert_eq!(type_of(&g(order, "g")), reference, "{order:?}");
+            assert_eq!(
+                shown_type_of(NO_PRELUDE, &g(order, "g")),
+                reference,
+                "{order:?}"
+            );
         }
     }
 
@@ -278,7 +290,7 @@ mod two_cycles_sharing_an_entry {
         let on_s3 = "g({}, {}, {next: {w: {}}}, {w: {}}, {a: {}, b: {}})";
         for order in ORDERS {
             for call in [on_s1, on_s2, on_s3] {
-                assert!(!checks(&g(order, call)), "{order:?} {call}");
+                assert!(!checks(NO_PRELUDE, &g(order, call)), "{order:?} {call}");
             }
         }
     }
@@ -302,15 +314,22 @@ mod two_cycles_sharing_an_entry {
             [B, C, A],
             [C, B, A],
         ];
-        let reference = type_of(&inline(orders[0], "g"));
+        let reference = shown_type_of(NO_PRELUDE, &inline(orders[0], "g"));
         for order in orders {
-            assert_eq!(type_of(&inline(order, "g")), reference, "{order:?}");
+            assert_eq!(
+                shown_type_of(NO_PRELUDE, &inline(order, "g")),
+                reference,
+                "{order:?}"
+            );
             for call in [
                 "g({next: {}}, {}, {})",
                 "g({}, {next: {w: {}}}, {})",
                 "g({}, {}, {next: {w: {}}})",
             ] {
-                assert!(!checks(&inline(order, call)), "{order:?} {call}");
+                assert!(
+                    !checks(NO_PRELUDE, &inline(order, call)),
+                    "{order:?} {call}"
+                );
             }
         }
     }

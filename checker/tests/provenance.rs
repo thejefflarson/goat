@@ -2,21 +2,14 @@
 //! the helper whose requirement failed.
 
 use goat_checker::hir::Span;
-use goat_checker::{GoatError, check_with_prelude};
-
-fn errors_of(source: &str) -> Vec<GoatError> {
-    match check_with_prelude("", source) {
-        Ok(_) => panic!("should not check: {source}"),
-        Err(errors) => errors,
-    }
-}
+use goat_testkit::{NO_PRELUDE, errors_of};
 
 fn text(source: &str, span: Span) -> &str {
     &source[span.start..span.end]
 }
 
 fn assert_blames(source: &str, call: &str, origin: &str) {
-    let errors = errors_of(source);
+    let errors = errors_of(NO_PRELUDE, source);
     assert!(!errors.is_empty());
     for error in &errors {
         assert_eq!(text(source, error.span), call, "{error:?}");
@@ -48,7 +41,7 @@ fn a_wrong_argument_count_inside_a_helper_points_at_the_inner_call() {
 
 #[test]
 fn the_label_names_no_type_variable() {
-    for error in errors_of(METHOD_RETURN) {
+    for error in errors_of(NO_PRELUDE, METHOD_RETURN) {
         let note = &error.labels[0].message;
         assert!(
             !note.contains('μ') && !note.contains(char::is_numeric),
@@ -60,7 +53,7 @@ fn the_label_names_no_type_variable() {
 #[test]
 fn the_label_renders_with_its_own_location() {
     let source = "getx = program(p) do p.x done\ngetx({y: 1})";
-    let shown = errors_of(source)[0].render(source);
+    let shown = errors_of(NO_PRELUDE, source)[0].render(source);
     assert!(
         shown.contains("2:1: record is missing field `x`"),
         "{shown}"
@@ -77,7 +70,7 @@ fn errors_that_are_not_a_helpers_requirement_carry_no_label() {
         "f = program(a, b) do a done\nf(1)",
         "if 1 do 2 else 3 done",
     ] {
-        for error in errors_of(source) {
+        for error in errors_of(NO_PRELUDE, source) {
             assert!(error.labels.is_empty(), "{source}: {error:?}");
         }
     }
@@ -86,7 +79,7 @@ fn errors_that_are_not_a_helpers_requirement_carry_no_label() {
 #[test]
 fn a_call_whose_requirement_is_inside_it_adds_nothing() {
     let source = "(program(p) do p.x done)({y: 1})";
-    for error in errors_of(source) {
+    for error in errors_of(NO_PRELUDE, source) {
         assert!(error.labels.is_empty(), "{error:?}");
     }
 }

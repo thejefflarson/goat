@@ -1,27 +1,12 @@
 //! An `Int` widens to a `Float` where two scalars must agree (ADR 0040), and
 //! the answer does not depend on the order the checker met the code in.
 
-use goat_checker::check_with_prelude;
-
-fn check(source: &str) -> Result<String, (String, String)> {
-    match check_with_prelude(goat_checker::PRELUDE, source) {
-        Ok(checked) => Ok(checked.typed.root_ty.exact().to_string()),
-        Err(errors) => {
-            let error = &errors[0];
-            Err((
-                error.message.clone(),
-                source[error.span.start..error.span.end].to_string(),
-            ))
-        }
-    }
-}
-
-fn type_of(source: &str) -> String {
-    check(source).unwrap_or_else(|e| panic!("{source}\n{e:?}"))
-}
+use goat_checker::PRELUDE;
+use goat_testkit::{covered, exact_type_of, first_error};
 
 fn error_of(source: &str) -> (String, String) {
-    check(source).expect_err(source)
+    let error = first_error(PRELUDE, source);
+    (error.message.clone(), covered(source, &error).to_string())
 }
 
 const WHOLE: &str = "whole = foreign \"m\" \"whole\" () -> Int\n\
@@ -33,7 +18,11 @@ fn with_count(source: &str) -> String {
 
 fn assert_all(sources: &[&str], expected: &str) {
     for source in sources {
-        assert_eq!(type_of(&with_count(source)), expected, "{source}");
+        assert_eq!(
+            exact_type_of(PRELUDE, &with_count(source)),
+            expected,
+            "{source}"
+        );
     }
 }
 
@@ -65,7 +54,7 @@ fn a_call_to_a_generic_function_widens_its_arguments_in_either_order() {
         "Float",
     );
     assert_eq!(
-        type_of(&with_count(&format!("{add}f(whole(), whole())"))),
+        exact_type_of(PRELUDE, &with_count(&format!("{add}f(whole(), whole())"))),
         "Int"
     );
 }
@@ -108,23 +97,29 @@ fn the_arms_of_a_match_widen_in_either_order() {
 #[test]
 fn the_elements_of_a_list_literal_widen_in_either_order() {
     for source in ["i = whole()  [i, 2.5]", "i = whole()  [2.5, i]"] {
-        let ty = type_of(&with_count(source));
+        let ty = exact_type_of(PRELUDE, &with_count(source));
         assert!(
             ty.contains("[Empty, Link: {0: Float, 1: t"),
             "{source}: {ty}"
         );
     }
     assert_eq!(
-        type_of(&with_count("i = whole()  sum([2.5, i, 3])")),
+        exact_type_of(PRELUDE, &with_count("i = whole()  sum([2.5, i, 3])")),
         "Float"
     );
-    assert_eq!(type_of(&with_count("i = whole()  sum([i, 3])")), "Int");
+    assert_eq!(
+        exact_type_of(PRELUDE, &with_count("i = whole()  sum([i, 3])")),
+        "Int"
+    );
 }
 
 #[test]
 fn an_int_pushed_onto_a_float_list_widens() {
     assert_eq!(
-        type_of(&with_count("xs = [1.5, 2.5]  sum(Link(whole(), xs))")),
+        exact_type_of(
+            PRELUDE,
+            &with_count("xs = [1.5, 2.5]  sum(Link(whole(), xs))")
+        ),
         "Float"
     );
 }
@@ -150,7 +145,7 @@ fn a_computed_number_is_the_same_number_in_either_order() {
         "n = 2 * 3  {a: n + 1.5, b: n // 2}",
         "n = 2 * 3  {b: n // 2, a: n + 1.5}",
     ] {
-        let ty = type_of(source);
+        let ty = exact_type_of(PRELUDE, source);
         assert!(ty.contains("a: Float") && ty.contains("b: Float"), "{ty}");
     }
 }
@@ -220,7 +215,7 @@ fn a_list_position_is_a_whole_number() {
         "n = 2\nitem([1, 2, 3], n)",
         "item([1, 2, 3], truncate(2.5))",
     ] {
-        assert_eq!(type_of(source), "Int", "{source}");
+        assert_eq!(exact_type_of(PRELUDE, source), "Int", "{source}");
     }
 }
 
@@ -245,7 +240,10 @@ fn the_principality_corner_closes_to_the_float() {
     // Full subtyping would keep `a` an `Int`; closing the edge between two free
     // variables by unification makes it a `Float`. Calls are accepted either way.
     assert_eq!(
-        type_of("f = program(c, i) do {a: i, b: if c then i else 1.5 done} done  f"),
+        exact_type_of(
+            PRELUDE,
+            "f = program(c, i) do {a: i, b: if c then i else 1.5 done} done  f"
+        ),
         "(Bool, Float) -> {a: Float, b: Float}"
     );
 }
@@ -267,5 +265,5 @@ fn an_operator_result_joined_later_with_a_float_checks() {
                     r.x \
                   done \
                   f(true, 2.5)";
-    assert_eq!(type_of(source), "Float");
+    assert_eq!(exact_type_of(PRELUDE, source), "Float");
 }

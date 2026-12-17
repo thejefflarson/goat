@@ -5,11 +5,7 @@
 //! When it ends absent, the whole function is general. The verdict never
 //! depends on statement order (ADR 0033).
 
-use goat_checker::check_with_prelude;
-
-fn checks(source: &str) -> bool {
-    check_with_prelude("", source).is_ok()
-}
+use goat_testkit::{NO_PRELUDE, checks};
 
 fn both_orders(first: &str, second: &str, head: &str, tail: &str) -> [String; 2] {
     [
@@ -27,7 +23,7 @@ const TWO_PARAMS_TAIL: &str = " 1 done\n1";
 fn a_present_presence_pins_only_the_equations_variables() {
     let uses = " u = g(1, 1)\n w = g(1, \"s\")\n";
     for source in both_orders(uses, " b = r.id\n", ONE_PARAM, ONE_PARAM_TAIL) {
-        assert!(checks(&source), "{source}");
+        assert!(checks(NO_PRELUDE, &source), "{source}");
     }
 }
 
@@ -35,7 +31,7 @@ fn a_present_presence_pins_only_the_equations_variables() {
 fn a_present_presence_still_pins_the_field_type() {
     let uses = " u = g(1, 1)\n w = g(\"s\", 1)\n";
     for source in both_orders(uses, " b = r.id\n", ONE_PARAM, ONE_PARAM_TAIL) {
-        assert!(!checks(&source), "{source}");
+        assert!(!checks(NO_PRELUDE, &source), "{source}");
     }
 }
 
@@ -44,7 +40,7 @@ fn two_lets_are_decided_each_by_its_own_presence() {
     let uses = " a = g(1)\n b = g(\"s\")\n";
     for settled in [" c = q.id\n", " e = r == {k: 1}\n c = q.id\n"] {
         for source in both_orders(uses, settled, TWO_PARAMS, TWO_PARAMS_TAIL) {
-            assert!(checks(&source), "{source}");
+            assert!(checks(NO_PRELUDE, &source), "{source}");
         }
     }
 }
@@ -54,7 +50,7 @@ fn the_let_that_ends_present_stays_pinned_beside_one_that_ends_absent() {
     let uses = " a = g(1)\n b = g(\"s\")\n";
     let pinned = " c = q.id\n d = h(1)\n e = h(\"s\")\n";
     for source in both_orders(uses, pinned, TWO_PARAMS, TWO_PARAMS_TAIL) {
-        assert!(!checks(&source), "{source}");
+        assert!(!checks(NO_PRELUDE, &source), "{source}");
     }
 }
 
@@ -66,21 +62,33 @@ fn unsettled(head: &str, uses: &str, call: &str) -> String {
 fn an_unsettled_presence_keeps_the_function_general_in_both_directions() {
     let uses = " u = g(1, 1)\n w = g(1, \"s\")\n";
     for call in ["f({id: 1})", "f({k: 1})"] {
-        assert!(checks(&unsettled(ONE_PARAM, uses, call)), "{call}");
+        assert!(
+            checks(NO_PRELUDE, &unsettled(ONE_PARAM, uses, call)),
+            "{call}"
+        );
     }
 }
 
 #[test]
 fn an_unsettled_presence_pins_the_field_type_at_the_use() {
     let uses = " u = g(1, 1)\n w = g(1, \"s\")\n";
-    assert!(!checks(&unsettled(ONE_PARAM, uses, "f({id: \"s\"})")));
+    assert!(!checks(
+        NO_PRELUDE,
+        &unsettled(ONE_PARAM, uses, "f({id: \"s\"})")
+    ));
 }
 
 #[test]
 fn disagreeing_uses_make_an_unsettled_presence_absent() {
     let head = "f = program(r) do g = program(x) do {...r, id: x} done\n";
     for uses in [" u = g(1)\n w = g(\"s\")\n", " w = g(\"s\")\n u = g(1)\n"] {
-        assert!(checks(&unsettled(head, uses, "f({k: 1})")), "{uses}");
-        assert!(!checks(&unsettled(head, uses, "f({id: 1})")), "{uses}");
+        assert!(
+            checks(NO_PRELUDE, &unsettled(head, uses, "f({k: 1})")),
+            "{uses}"
+        );
+        assert!(
+            !checks(NO_PRELUDE, &unsettled(head, uses, "f({id: 1})")),
+            "{uses}"
+        );
     }
 }
