@@ -1,6 +1,6 @@
 (* Differential test driver (ADR 0037, decision 6).
 
-   Reads the file `cargo run -p goat_checker --example core_corpus` writes, one
+   Reads the file `cargo run -p goat_testkit --bin corpus` writes, one
    program per line:
 
        MODE <TAB> SEXP <TAB> VERDICT <TAB> SOURCE

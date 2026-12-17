@@ -5,6 +5,7 @@
 import { type BeatMessage, createBeat } from "./beat.ts";
 import { compile } from "./compile.ts";
 import { isInteractiveModule, runInteractive, type Loop } from "./loop.ts";
+import { createPolicy } from "./policy.ts";
 import { animate, run, stopMessage } from "./runtime.ts";
 import type { Runner } from "./supervisor.ts";
 
@@ -108,7 +109,7 @@ export function createEngine({ canvas, compiler, post, runner, heartbeat = false
       if (runner) {
         let failed = false;
         runner.start(
-          { mode: interactive ? "interactive" : "once", module: compiled.module },
+          { mode: interactive ? "interactive" : "once", module: compiled.module, compiler },
           {
             onReady: () => {
               if (!current()) return;
@@ -131,6 +132,7 @@ export function createEngine({ canvas, compiler, post, runner, heartbeat = false
           compiled.module,
           canvas,
           fail,
+          createPolicy(compiler),
           beat && ((call) => beat.around("frame", call)),
         );
         if (!current()) return started.stop();

@@ -19,6 +19,7 @@
     "scene.ts",
     "loop.ts",
     "reload-says.ts",
+    "policy.ts",
     "protocol.ts",
     "supervisor.ts",
     "worker-core.ts",

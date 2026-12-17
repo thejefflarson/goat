@@ -26,7 +26,7 @@ GRAMMAR   = Syntax/Grammar.v
 EMIT      = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example emit_coq
 OTT_FLAGS = -coq_lngen true -coq_expand_list_types true
 DIFF_DIR  = _differential
-CORPUS    = cargo run -q --manifest-path ../Cargo.toml -p goat_checker --example core_corpus
+CORPUS    = cargo run -q --manifest-path ../Cargo.toml -p goat_testkit --bin corpus
 LEXDUMP   = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example lex_dump
 PARSEDUMP = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example parse_dump
 

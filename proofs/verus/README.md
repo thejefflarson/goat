@@ -578,7 +578,7 @@ decisions.
 
 The rest of the unifier is not called when a pair is plain, so a plain call raises only the
 failures `unify_plain` itself raises (`clash`, `arity`, `too_complex`). The unit tests in
-`unifier_tests.rs` (`plain_fragment`) pin each of those, and each escape.
+`unify/src/plain/tests/` pin each of those, and each escape.
 
 Behaviour is unchanged by construction: `unify_plain` makes the same decisions in the same order
 as the old `unify_ty` for every pair it keeps (the swap that binds the newer variable to the

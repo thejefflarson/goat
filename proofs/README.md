@@ -324,7 +324,7 @@ What phase 6 does not prove, and where each gap is tracked:
   The reader no longer skips a comparison in a program with tags.
 - **The label bridge.** The calculus orders labels as `nat`, the checker by name.
   The corpus reader numbers labels in sorted-name order (`number_labels_by_name`,
-  `checker/examples/core_corpus.rs`), so a record comparison in the corpus means
+  `testkit/src/bin/corpus/`), so a record comparison in the corpus means
   what the checker means. The differential test compares types, not values, so this
   and mono's derived comparison computing `cmp_rel` are trusted, not proved.
 - **Order laws.** Reflexivity, antisymmetry and transitivity of `cmp_rel` on
@@ -571,7 +571,7 @@ still hold with 0 admits and no axiom (`make check-assumptions`).
   parameters are `mu`-free too (`mf_tag_payload`).
 
 What waits: the differential test for tag programs. The checker's tag groups
-(#517) are not on master, so `core_corpus.rs` cannot write them yet;
+(#517) are not on master, so `testkit/src/bin/corpus/` cannot write them yet;
 `differential/README.md` lists what the corpus and the driver must add. The
 typeset `goat.ott` and `docs/semantics.md` do not yet state the group rules.
 
@@ -763,7 +763,7 @@ the programs and records no mismatch.
   the checker accepts, W refuses, and there is no mismatch. The refusals were
   measured again by logging each `None` in the extracted algorithm, and by
   prototyping the fix the first measurement suggested (in the extracted OCaml,
-  not committed). Corpus lines below are the current `core_corpus` numbering.
+  not committed). Corpus lines below are the current `corpus` numbering.
   - **Row variable occurs, 3 (lines 7, 18, 291).** `occR`: a row variable meets
     a row that contains it, as in `{l1: M, ...} ~ {l0 | r}` where `M` mentions
     `r`. A prototype `unify_kr` case solves it: split the row at the one field
@@ -1536,7 +1536,7 @@ Boundary:
   rules are one function placed alone; `DK_group_hoist` and `DK_group_late`
   take two or more members: hoisted when none uses a name in `ctx`, else all
   placed at the run as one `wrap_group`, each member's name added to `ctx` for
-  the rest. `function_groups` in `checker/examples/core_corpus.rs` (the reader,
+  the rest. `function_groups` in `testkit/src/bin/corpus/` (the reader,
   which places a group after the last value its members mention) and the
   checker's `settle` are the reference; `checker/tests/group_placement.rs` pins
   their behaviour. Totality is `run_blk` (`Syntax/Denotation/Runs.v`): a run always has a
@@ -2069,6 +2069,6 @@ decides at each owned `let`, the checker at the `let` where the presence becomes
 has no loop cut before applying the equations. So the two disagree on programs where the
 choice shows, such as issue 1000's (W accepts at two incomparable types depending on order,
 the checker at one) and the forms of 7.8bp (W refused or accepted differently). The
-differential skips the seven corpus programs where the two disagree: `core_corpus` marks them `~` (`R1_DIFFERS`, with the reason: R1'': checker decides at the let; W's per-let runs differ, ADR 0044 2026-12-11) and `driver.ml` skips a marked line before running W. The loop differential skips those and one more, marked `^`, whose equations loop and which the fallback decides absent as a clash, not a cycle cut, so the checker counts no cut where W finds the loop. The refusal ceiling and the `K!` guard are unchanged. The
+differential skips the seven corpus programs where the two disagree: `corpus` marks them `~` (`R1_DIFFERS`, with the reason: R1'': checker decides at the let; W's per-let runs differ, ADR 0044 2026-12-11) and `driver.ml` skips a marked line before running W. The loop differential skips those and one more, marked `^`, whose equations loop and which the fallback decides absent as a clash, not a cycle cut, so the checker counts no cut where W finds the loop. The refusal ceiling and the `K!` guard are unchanged. The
 statements proved of W (statement A and the held-equation soundness) are about W and are
 unchanged.

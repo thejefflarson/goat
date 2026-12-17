@@ -67,15 +67,19 @@ test("an Int past 2^53 prints every digit, alone and inside a value", async () =
   assert.deepEqual(output, ["9007199254740993", "{a: 9007199254740993, b: 0.5}"]);
 });
 
-test("formatNumber ports goat::format_number", () => {
-  const cases: [number, string][] = [
-    [55, "55"], [-0, "0"], [-7, "-7"], [1e17, "100000000000000000"],
-    [1e18, "1e+18"], [1.5, "1.5"], [0.1 + 0.2, "0.3"], [1 / 3, "0.333333333333333"],
-    [123456789012345.6, "123456789012346"], [1e-5, "1e-05"], [0.0001, "0.0001"],
-    [1.5e300, "1.5e+300"], [-2.5e-10, "-2.5e-10"], [Infinity, "inf"],
-    [-Infinity, "-inf"], [NaN, "nan"],
-  ];
-  for (const [x, text] of cases) assert.equal(formatNumber(x), text, String(x));
+// abi/number-golden.txt is the Rust formatter's pinned output, one
+// `<f64 bits in hex> <text>` line each; goat_abi's own test holds it to the same lines.
+test("formatNumber matches goat_abi's golden numbers", () => {
+  const lines = readFileSync(new URL("../abi/number-golden.txt", import.meta.url), "utf8")
+    .trim()
+    .split("\n");
+  assert.ok(lines.length > 0);
+  for (const line of lines) {
+    const [bits, text] = line.split(" ") as [string, string];
+    const view = new DataView(new ArrayBuffer(8));
+    view.setBigUint64(0, BigInt(`0x${bits}`));
+    assert.equal(formatNumber(view.getFloat64(0)), text, bits);
+  }
 });
 
 test("strings are read at the documented offsets and bounds-checked", () => {
