@@ -13,22 +13,22 @@ pub(super) enum Op {
     Not,
 }
 
-pub(super) fn infix_op(rule: &str) -> Op {
-    match rule {
-        "and_op" => Op::And,
-        "or_op" => Op::Or,
-        "plus" => Op::Bin(BinOp::Add),
-        "minus" => Op::Bin(BinOp::Sub),
-        "multiply" => Op::Bin(BinOp::Mul),
-        "divide" => Op::Bin(BinOp::Div),
-        "floor_divide" => Op::Bin(BinOp::FloorDiv),
-        "remainder" => Op::Bin(BinOp::Mod),
-        "lt" => Op::Bin(BinOp::Lt),
-        "lte" => Op::Bin(BinOp::Lte),
-        "gt" => Op::Bin(BinOp::Gt),
-        "gte" => Op::Bin(BinOp::Gte),
-        "equal" => Op::Bin(BinOp::Eq),
-        "not_equal" => Op::Bin(BinOp::Ne),
+pub(super) fn infix_op(node: Node) -> Op {
+    match node.rule() {
+        Some(Rule::AndOp) => Op::And,
+        Some(Rule::OrOp) => Op::Or,
+        Some(Rule::Plus) => Op::Bin(BinOp::Add),
+        Some(Rule::Minus) => Op::Bin(BinOp::Sub),
+        Some(Rule::Multiply) => Op::Bin(BinOp::Mul),
+        Some(Rule::Divide) => Op::Bin(BinOp::Div),
+        Some(Rule::FloorDivide) => Op::Bin(BinOp::FloorDiv),
+        Some(Rule::Remainder) => Op::Bin(BinOp::Mod),
+        Some(Rule::Lt) => Op::Bin(BinOp::Lt),
+        Some(Rule::Lte) => Op::Bin(BinOp::Lte),
+        Some(Rule::Gt) => Op::Bin(BinOp::Gt),
+        Some(Rule::Gte) => Op::Bin(BinOp::Gte),
+        Some(Rule::Equal) => Op::Bin(BinOp::Eq),
+        Some(Rule::NotEqual) => Op::Bin(BinOp::Ne),
         other => unreachable!("not an operator rule: {other:?}"),
     }
 }
@@ -52,9 +52,9 @@ pub(super) fn prec(op: Op) -> u8 {
 /// are lowered on their own.
 pub(super) fn chain_depth(kids: &Peekable<Children>) -> usize {
     let (mut nots, mut others) = (0, 0);
-    for child in kids.clone().take_while(|p| !p.is("sequel")) {
-        match child.kind() {
-            "not_op" => nots += 1,
+    for child in kids.clone().take_while(|p| !p.is_rule(Rule::Sequel)) {
+        match child.rule() {
+            Some(Rule::NotOp) => nots += 1,
             _ => others += 1,
         }
     }
@@ -85,11 +85,11 @@ impl Lower {
         // beside the trees they build rather than under them, so the spine is
         // walked in this loop and only a statement's own nesting costs depth.
         while let Some(first) = inner.peek() {
-            if first.is("sequel") {
+            if first.is_rule(Rule::Sequel) {
                 inner.next();
                 continue;
             }
-            let is_binding = first.is("declaration");
+            let is_binding = first.is_rule(Rule::Declaration);
             let span = self.span_of(first);
             let added = if is_binding { 1 } else { chain_depth(&inner) };
             if self.depth + added > MAX_DEPTH {
@@ -153,11 +153,11 @@ impl Lower {
         let mut sequenced = false;
 
         while let Some(op_pair) = inner.next() {
-            if op_pair.is("sequel") {
+            if op_pair.is_rule(Rule::Sequel) {
                 sequenced = true;
                 break;
             }
-            let op = infix_op(op_pair.kind());
+            let op = infix_op(op_pair);
             let op_span = self.span_of(&op_pair);
             while let Some((top, _)) = ops.last() {
                 if prec(*top) >= prec(op) {
@@ -184,7 +184,7 @@ impl Lower {
         operands: &mut Vec<Expr>,
         ops: &mut Vec<(Op, Span)>,
     ) {
-        while let Some(not) = inner.next_if(|p| p.is("not_op")) {
+        while let Some(not) = inner.next_if(|p| p.is_rule(Rule::NotOp)) {
             ops.push((Op::Not, self.span_of(&not)));
         }
         operands.push(self.lower_operand(inner));
@@ -205,10 +205,10 @@ impl Lower {
 
     pub(super) fn lower_operand(&mut self, inner: &mut Peekable<Children>) -> Expr {
         let first = inner.next().expect("an operand begins with a primary");
-        if first.is("negation") {
+        if first.is_rule(Rule::Negation) {
             return self.lower_negation(first);
         }
-        let expr = if first.is("name") && self.is_tag(first.text()) {
+        let expr = if first.is_rule(Rule::Name) && self.is_tag(first.text()) {
             self.lower_tag(first, inner)
         } else {
             self.lower_primary(first)
@@ -225,12 +225,13 @@ impl Lower {
         inner: &mut Peekable<Children>,
     ) -> Expr {
         let mut after_access = false;
-        while let Some(postfix) = inner.next_if(|p| matches!(p.kind(), "access" | "take" | "call"))
+        while let Some(postfix) =
+            inner.next_if(|p| matches!(p.rule(), Some(Rule::Access | Rule::Take | Rule::Call)))
         {
             let span = expr.span.to(self.span_of(&postfix));
-            let was_access = std::mem::replace(&mut after_access, postfix.is("access"));
-            expr = match postfix.kind() {
-                kind @ ("access" | "take") => {
+            let was_access = std::mem::replace(&mut after_access, postfix.is_rule(Rule::Access));
+            expr = match postfix.rule() {
+                Some(Rule::Access | Rule::Take) => {
                     let label = postfix
                         .children()
                         .next()
@@ -245,7 +246,7 @@ impl Lower {
                             label: label.clone(),
                         },
                     );
-                    if kind == "take" {
+                    if postfix.is_rule(Rule::Take) {
                         self.takes.insert(
                             field.id,
                             Take {
@@ -426,10 +427,10 @@ impl Lower {
         let mut inner = pair.children().peekable();
         let minus = inner.next().expect("negation begins with `-`");
         let mut ahead = inner.clone();
-        let bare_number = ahead.next().is_some_and(|n| n.is("number"))
+        let bare_number = ahead.next().is_some_and(|n| n.is_rule(Rule::Number))
             && ahead
                 .peek()
-                .is_none_or(|p| !matches!(p.kind(), "access" | "take" | "call"));
+                .is_none_or(|p| !matches!(p.rule(), Some(Rule::Access | Rule::Take | Rule::Call)));
         if bare_number {
             let number = inner.next().expect("a bare number follows the `-`");
             return self.lower_number(span, number.text(), true);
@@ -513,30 +514,30 @@ impl Lower {
     /// Lower a single term (anything that can appear as an operand).
     pub(super) fn lower_primary(&mut self, pair: Node) -> Expr {
         let span = self.span_of(&pair);
-        match pair.kind() {
-            "expr" => self.lower_expr(pair),
-            "number" => self.lower_number(span, pair.text(), false),
-            "string" => {
+        match pair.rule() {
+            Some(Rule::Expr) => self.lower_expr(pair),
+            Some(Rule::Number) => self.lower_number(span, pair.text(), false),
+            Some(Rule::String) => {
                 let raw = pair.text();
                 let decoded = self.decode_string(span, &raw[1..raw.len() - 1]);
                 self.node(span, ExprKind::Str(decoded))
             }
-            "boolean" => {
+            Some(Rule::Boolean) => {
                 let is_true = pair.text() == "true";
                 self.node(span, ExprKind::Bool(is_true))
             }
-            "name" => {
+            Some(Rule::Name) => {
                 let name = pair.text().to_string();
                 self.var(span, name)
             }
-            "record" => self.lower_record(pair),
-            "list" => self.lower_list(pair),
-            "local" => self.lower_local(pair),
-            "destructure" => self.lower_destructure(pair),
-            "function" => self.lower_function(pair),
-            "conditional" => self.lower_conditional(pair),
-            "match_expr" => self.lower_match(pair),
-            "repeat_loop" | "count_loop" | "each_loop" => self.lower_loop(pair),
+            Some(Rule::Record) => self.lower_record(pair),
+            Some(Rule::List) => self.lower_list(pair),
+            Some(Rule::Local) => self.lower_local(pair),
+            Some(Rule::Destructure) => self.lower_destructure(pair),
+            Some(Rule::Function) => self.lower_function(pair),
+            Some(Rule::Conditional) => self.lower_conditional(pair),
+            Some(Rule::MatchExpr) => self.lower_match(pair),
+            Some(Rule::RepeatLoop | Rule::CountLoop | Rule::EachLoop) => self.lower_loop(pair),
             other => unreachable!("unexpected term rule {other:?}"),
         }
     }

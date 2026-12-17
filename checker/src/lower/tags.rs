@@ -18,9 +18,9 @@ impl Lower {
         let mut group_name = None;
         let mut cases = Vec::new();
         for part in decl.children() {
-            match part.kind() {
-                "group_name" => group_name = Some(part.text().to_string()),
-                "tag_case" => cases.push(part),
+            match part.rule() {
+                Some(Rule::GroupName) => group_name = Some(part.text().to_string()),
+                Some(Rule::TagCase) => cases.push(part),
                 _ => {}
             }
         }
@@ -83,30 +83,30 @@ impl Lower {
         recursive: &mut bool,
         params: &mut usize,
     ) -> Ty {
-        let (shape, hint) = match ty.kind() {
-            "infer_type" if *params >= MAX_GROUP_SLOTS => {
+        let (shape, hint) = match ty.rule() {
+            Some(Rule::InferType) if *params >= MAX_GROUP_SLOTS => {
                 self.errors.push(GoatError::new(
                     self.span_of(ty),
                     format!("a tag group can have at most {MAX_GROUP_SLOTS} `_` slots"),
                 ));
                 return Ty::Unit;
             }
-            "infer_type" => {
+            Some(Rule::InferType) => {
                 *params += 1;
                 return Ty::Var(Group::param(*params - 1));
             }
-            "type_name" if group == Some(ty.text()) => {
+            Some(Rule::TypeName) if group == Some(ty.text()) => {
                 *recursive = true;
                 return Ty::Var(Group::SELF);
             }
-            "type_name" => match Boundary::named(ty.text()) {
+            Some(Rule::TypeName) => match Boundary::named(ty.text()) {
                 Some(boundary) => return boundary.into(),
                 None => (
                     format!("`{}`", ty.text()),
                     "; a payload is Number, Int, Bool, Unit, String, `_`, a record or list of those, or the group itself",
                 ),
             },
-            "record_type" => {
+            Some(Rule::RecordType) => {
                 let fields: Vec<(String, Ty)> = ty
                     .clone()
                     .children()
@@ -120,7 +120,7 @@ impl Lower {
                     .collect();
                 return Ty::Record(Row::of(fields));
             }
-            "list_type" => {
+            Some(Rule::ListType) => {
                 let item = ty
                     .clone()
                     .children()
@@ -129,7 +129,7 @@ impl Lower {
                 let item = self.payload_ty(&item, group, recursive, params);
                 return vocab::list(LIST_SLOT_BINDER, item);
             }
-            "fn_type" => ("a function".to_string(), ""),
+            Some(Rule::FnType) => ("a function".to_string(), ""),
             other => unreachable!("unexpected type rule {other:?}"),
         };
         self.errors.push(GoatError::new(
@@ -148,7 +148,7 @@ impl Lower {
     /// `Empty()` is the same as `Empty`.
     pub(super) fn lower_tag(&mut self, name: Node, inner: &mut Peekable<Children>) -> Expr {
         let mut span = self.span_of(&name);
-        let args = match inner.next_if(|p| p.is("call")) {
+        let args = match inner.next_if(|p| p.is_rule(Rule::Call)) {
             Some(call) => {
                 span = span.to(self.span_of(&call));
                 call.children()

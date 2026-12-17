@@ -3,21 +3,21 @@
 use super::*;
 
 pub(super) fn is_list_arm(child: &Node) -> bool {
-    child.is("arm")
+    child.is_rule(Rule::Arm)
         && child
             .clone()
             .children()
             .next()
-            .is_some_and(|p| p.is("list_pattern"))
+            .is_some_and(|p| p.is_rule(Rule::ListPattern))
 }
 
 pub(super) fn is_literal_arm(child: &Node) -> bool {
-    child.is("arm")
+    child.is_rule(Rule::Arm)
         && child
             .clone()
             .children()
             .next()
-            .is_some_and(|p| p.is("literal_pattern"))
+            .is_some_and(|p| p.is_rule(Rule::LiteralPattern))
 }
 
 /// `Int` and `Float` literals are both numbers, so they may share a `match`.
@@ -30,7 +30,7 @@ pub(super) fn scalar_kind(literal: &Expr) -> std::mem::Discriminant<ExprKind> {
 
 pub(super) fn is_program_literal(expr: &Node) -> bool {
     let mut kids = expr.clone().children();
-    matches!((kids.next(), kids.next()), (Some(p), None) if p.is("function"))
+    matches!((kids.next(), kids.next()), (Some(p), None) if p.is_rule(Rule::Function))
 }
 
 impl Lower {
@@ -45,7 +45,7 @@ impl Lower {
         if children.iter().any(is_literal_arm) {
             return self.lower_literal_match(span, scrutinee, children);
         }
-        if !children.iter().any(|child| child.is("arm")) {
+        if !children.iter().any(|child| child.is_rule(Rule::Arm)) {
             let message = if children.is_empty() {
                 "a `match` needs at least one case"
             } else {
@@ -57,13 +57,13 @@ impl Lower {
         let mut else_branch = None;
         let mut first: Option<(String, Option<Arc<Group>>)> = None;
         for child in children {
-            match child.kind() {
-                "arm" => {
+            match child.rule() {
+                Some(Rule::Arm) => {
                     let arm = self.lower_arm(child);
                     self.check_arm_group(&arm.pattern, &mut first);
                     arms.push(arm);
                 }
-                "expr" => else_branch = Some(Box::new(self.lower_expr(child))),
+                Some(Rule::Expr) => else_branch = Some(Box::new(self.lower_expr(child))),
                 other => unreachable!("unexpected match child {other:?}"),
             }
         }
@@ -118,7 +118,7 @@ impl Lower {
         let mut rows: Vec<(Expr, Expr)> = Vec::new();
         let mut otherwise = None;
         for child in children {
-            if child.is("expr") {
+            if child.is_rule(Rule::Expr) {
                 otherwise = Some(self.lower_expr(child));
                 continue;
             }
@@ -126,7 +126,7 @@ impl Lower {
             let pattern = inner.next().expect("an arm begins with a pattern");
             let body = inner.next().expect("an arm has a body");
             let body = self.lower_expr(body);
-            if !pattern.is("literal_pattern") {
+            if !pattern.is_rule(Rule::LiteralPattern) {
                 self.errors.push(GoatError::new(
                     self.span_of(&pattern),
                     "a `match` can't mix literal patterns with tag or list patterns",

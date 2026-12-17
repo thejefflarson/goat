@@ -171,7 +171,7 @@ impl Lower {
         let mut items: Vec<(String, Span)> = Vec::new();
         let mut rest = None;
         for item in pair.children() {
-            let is_rest = item.is("rest_binding");
+            let is_rest = item.is_rule(Rule::RestBinding);
             let name_pair = if is_rest {
                 item.children().next().expect("`...` is followed by a name")
             } else {
@@ -208,14 +208,14 @@ impl Lower {
         let mut rows = Vec::new();
         let mut otherwise = None;
         for child in children {
-            if child.is("expr") {
+            if child.is_rule(Rule::Expr) {
                 otherwise = Some(child);
                 continue;
             }
             let mut inner = child.children();
             let pattern = inner.next().expect("an arm begins with a pattern");
             let body = inner.next().expect("an arm has a body");
-            if pattern.is("list_pattern") {
+            if pattern.is_rule(Rule::ListPattern) {
                 let pattern = self.list_pattern(pattern);
                 rows.push((pattern, Then::Arm(body), false));
             } else {
