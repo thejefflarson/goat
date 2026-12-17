@@ -5,7 +5,7 @@
 //! together, else all absent.
 
 use goat_checker::check_with_prelude;
-use goat_unify::ty::{Row, Ty, TypeVar};
+use goat_unify::types::ty::{Row, Ty, TypeVar};
 use std::collections::BTreeMap;
 
 /// The verdict: the root type with its variables numbered by first appearance

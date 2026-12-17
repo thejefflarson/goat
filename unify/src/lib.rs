@@ -18,12 +18,3 @@ pub mod subst;
 pub mod types;
 pub mod unifier;
 pub mod widen;
-
-pub use types::kinds;
-
-/// The type language under its old path, for the checker's `ty` module to glob.
-pub mod ty {
-    pub use crate::types::ops::*;
-    pub use crate::types::show::*;
-    pub use crate::types::ty::*;
-}
