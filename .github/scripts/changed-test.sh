@@ -71,6 +71,48 @@ while read -r entry; do
   esac
 done < <(sed -n 's/^!//p' web/Dockerfile.dockerignore)
 
+# Every repo file a Rust source reads through include_str!, include_bytes! or a path off
+# CARGO_MANIFEST_DIR wakes `rust`, so a change to that file alone still runs the code that reads it.
+normalize() {
+  local part out=()
+  IFS=/ read -ra parts <<<"$1"
+  for part in "${parts[@]}"; do
+    case "$part" in
+      . | '') ;;
+      ..) unset 'out[${#out[@]}-1]' ;;
+      *) out+=("$part") ;;
+    esac
+  done
+  (IFS=/; echo "${out[*]}")
+}
+crate_dir() {
+  local dir
+  dir=$(dirname "$1")
+  until [ -f "$dir/Cargo.toml" ]; do dir=$(dirname "$dir"); done
+  echo "$dir"
+}
+read_targets() {
+  local file literal
+  while IFS=: read -r file literal; do
+    case "$literal" in
+      include_*) literal=${literal#*\"}; normalize "$(dirname "$file")/${literal%\"*}" ;;
+      join*) literal=${literal#*\"}; normalize "$(crate_dir "$file")/${literal%\"*}" ;;
+      *) literal=${literal#\"}; normalize "$(crate_dir "$file")${literal%\"}" ;;
+    esac
+  done < <(git grep -oE 'include_(str|bytes)!\("[^"]+"\)|join\("\.\./[^"]+"\)|"/\.\./[^"]+"' -- '*.rs' ':!firmware/')
+}
+targets=$(read_targets | sort -u)
+[ -n "$targets" ] || fail "no files read by Rust sources were found"
+while read -r target; do
+  if [ -d "$target" ]; then
+    expect "$target/x" rust=true
+  elif [ -f "$target" ]; then
+    expect "$target" rust=true
+  else
+    fail "a Rust source reads $target, which does not exist"
+  fi
+done <<<"$targets"
+
 # The coq build runs goat_parser and goat_checker examples, so their path dependencies count.
 for dep in parser checker unify cert; do
   expect "$dep/src/lib.rs" coq=true

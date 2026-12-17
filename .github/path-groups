@@ -15,7 +15,7 @@ rust ^hosts/apple/engine/
 rust ^hosts/apple/GoatKit/Sources/GoatCanvas/
 rust ^(prelude|editor|examples|grammar)/
 rust ^docs/llm\.md$
-rust ^proofs/(goat_ln\.ott|GoatShape\.v|GoatPrinterTable\.v)$
+rust ^proofs/(goat_ln\.ott|GoatShape\.v|GoatPrecTable\.v|GoatPrinterTable\.v|GoatPrinterTagTable\.v)$
 rust ^\.github/workflows/ci\.yml$
 rust ^\.github/scripts/
 rust ^\.github/structure/
