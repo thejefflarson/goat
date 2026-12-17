@@ -9,6 +9,7 @@
 # `make check-assumptions` fail unless every theorem Assumptions.v lists is closed (T1 over text rests on the two Unicode parameters alone).
 # `make check-axioms` fail on any axiom, parameter or admit outside the lexer's two Unicode parameters.
 # `make differential` extract the proven inference algorithm, the lexer and the parser, and compare them with the Rust checker, lexer and parser.
+# `make check-cache` self-check cache.sh on a two-file project.
 # `make ci`           check Ott and grammar sync + admit count, compile, check assumptions, differential.
 # `make clean`        remove generated build artifacts.
 #
@@ -28,7 +29,7 @@ CORPUS    = cargo run -q --manifest-path ../Cargo.toml -p goat_checker --example
 LEXDUMP   = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example lex_dump
 PARSEDUMP = cargo run -q --manifest-path ../Cargo.toml -p goat_parser --example parse_dump
 
-.PHONY: all gen coq ci check-gen check-grammar gen-grammar check-assumptions check-axioms check-admits differential clean
+.PHONY: all gen coq ci check-cache check-gen check-grammar gen-grammar check-assumptions check-axioms check-admits differential clean
 
 # No admits are allowed: every proof in proofs/**/*.v must be closed.
 EXPECTED_ADMITS = 0
@@ -155,6 +156,9 @@ phase = printf '==> %s %s\n' "$$(date +%H:%M:%S)" '$(1)'
 
 # Phases run in order, each after a marker, so the log splits the compile from
 # the extraction and the three comparisons.
+check-cache:
+	./cache-test.sh
+
 ci:
 	@$(call phase,check-gen)
 	@$(MAKE) --no-print-directory check-gen
@@ -162,6 +166,8 @@ ci:
 	@$(MAKE) --no-print-directory check-grammar
 	@$(call phase,check-admits)
 	@$(MAKE) --no-print-directory check-admits
+	@$(call phase,check-cache)
+	@$(MAKE) --no-print-directory check-cache
 	@$(call phase,coq)
 	@$(MAKE) --no-print-directory coq
 	@$(call phase,check-axioms)

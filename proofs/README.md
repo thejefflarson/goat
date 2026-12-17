@@ -1844,6 +1844,13 @@ directory and renamed into place, so concurrent builds never see a partial
 entry. Rocq itself also refuses to load a `.vo` whose dependencies' digests
 differ, which backstops the key.
 
+The key names sources, but two builds of one source need not produce the same
+bytes, so an entry saved against one build of a dependency is inconsistent with
+another ("inconsistent assumptions", seen with `GoatTypingEq.vo` beside
+`GoatConvEq.vo`). Each entry therefore carries a `deps` file with the digest of
+every dependency `.vo` it was built against, and `restore` skips an entry unless
+the dependencies in the tree match. `make check-cache` (part of `ci`) tests this.
+
 ```
 make COQ_CACHE=0 coq    # ignore the cache
 proofs/cache.sh status  # how many files the cache would restore
