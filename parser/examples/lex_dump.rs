@@ -1,5 +1,5 @@
 //! Writes what `parser::lexer::lex` says of every goat source the repository
-//! holds, for the differential test of the Coq lexer (`proofs/GoatLexExtract.v`
+//! holds, for the differential test of the Coq lexer (`proofs/Extract/Lexer.v`
 //! extracts `lex`, and `differential/lex_driver.ml` compares it with this):
 //!
 //!     X <TAB> S|C <TAB> LO <TAB> HI     code points of 128 and up that

@@ -492,7 +492,7 @@ let batch path =
    how many entries the checker cut because a record would have to contain
    itself, and compares it, on every program the checker accepts, with
    whether the program's own equations have a loop ([loops_count],
-   proofs/GoatLoopsDec.v).  The corpus pins the checker's cycle programs, so
+   proofs/Completeness/Loops/Decide.v).  The corpus pins the checker's cycle programs, so
    fewer than [pinned_cuts] of them means the comparison lost its subject.
    A program on which the procedure ran out of fuel ([loops_fuel_out]) fails
    the run too: its count is not the closure the procedure means. *)

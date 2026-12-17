@@ -1,5 +1,5 @@
 //! Programs that reach the four absent-entry pairs of the completeness proof
-//! (`proofs/GoatCompleteSide.v`: `side_blocks_absent`, `bind_row_blocks_absent_tail`,
+//! (`proofs/Completeness/Unifier/SideCondition.v`: `side_blocks_absent`, `bind_row_blocks_absent_tail`,
 //! `bind_prop_blocks_absent`, `field_blocks_absent`). In each, a presence
 //! variable ends up absent and the entry drops out of its row.
 //!

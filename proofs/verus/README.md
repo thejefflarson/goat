@@ -293,7 +293,7 @@ kinds step is `push_kinds`, which has two cases and escapes (writing nothing) fo
 2. **The variable meets another variable `y`.** `y` takes on the kinds of both (`Kinds::merge`, a
    field-wise union, which is what `constrain` builds by adding one kind at a time). The pair
    escapes when the union conflicts (`Numeric`, `Ordered` or `Literal` with `Appendable`). When
-   one side's sort is `Literal` and the other's `Quot`, no sort of `GoatDefs.v` is finer than
+   one side's sort is `Literal` and the other's `Quot`, no sort of `Calculus/Defs.v` is finer than
    both (`Literal` is `Int` or `Float`, `Quot` is `Float` or a record of such), and both
    variables are bound to `Float` instead ("As built, V4g").
 
@@ -302,7 +302,7 @@ sort changes, and `y`, the variable `x` is bound to, gets a sort that is one of 
 and finer than both. `good` says only that sorts did not get coarser (`sorts_ok`), so the rest of
 the theorem is unchanged.
 
-`sat_b` and `rsat_b` restate `sat` and `rsat` of `GoatDefs.v` over `Typ`, with the target
+`sat_b` and `rsat_b` restate `sat` and `rsat` of `Calculus/Defs.v` over `Typ`, with the target
 environment `kres` takes (`sg.tsort`, `sg.rsort`) in place of `D'`; a binder of a recursive type
 counts as `Eq` inside its body (`typ_Bvar`). `respects(sg, s)` now adds `sorted_by(sg, s)`: for
 every variable, `sat_b(sg, sort_at(s, v), sg.ty(v))`, and for every row variable `rsat_b`. So the
@@ -327,14 +327,14 @@ entry and every record level followed, and `ssat` is `#[verifier::opaque]` (an o
 satisfied by what it was bound to; `lemma_ssat_ext` and `lemma_ssat_finer` make it survive
 later binds and finer sorts, which `lemma_good_trans` needs.
 
-`Appendable` and `Ordered` stay at sort `Any` (the D5 table): `GoatDefs.v` has no sort for them
+`Appendable` and `Ordered` stay at sort `Any` (the D5 table): `Calculus/Defs.v` has no sort for them
 (`Appendable` is about the shape of a list, `Ordered` is `Int` or `Float` without the record case
 of `Numeric`). A pair they would reject escapes (`Kinds::allows`, `Kinds::merge`), so the old
 code raises the violation as before. What the kernel does not claim for them is that a plain
 bind respects them: `Kinds::allows` mirrors `constrain_kind` and the unit test
 `the_plain_kinds_step_leaves_what_the_rest_of_the_unifier_leaves` compares the two on every
 combination of the six kinds against each leaf and variable. Giving them a sort would need a
-`GoatDefs.v` change (a new `sort` with `finer` and `sat` cases), which is outside this slice.
+`Calculus/Defs.v` change (a new `sort` with `finer` and `sat` cases), which is outside this slice.
 
 Not covered by P5 (P5b and P5c below took part of it): a kinded variable against a function,
 variant or recursive type.
@@ -779,7 +779,7 @@ Not done, in the order the next step would take them:
   presence `Bool` is no entry when `rcols` of its rest is empty and its rest ends in `Empty`
   (`req_abs`, with `rlacks` read as the calculus reads it under `d_any`: a row variable lacks
   nothing); otherwise it is an entry with presence `Bool`. Any other presence is an entry of its
-  own. The test reads the rest as `rcols` reads it, so it is bottom-up, as `nfR` in `GoatDefs.v`.
+  own. The test reads the rest as `rcols` reads it, so it is bottom-up, as `nfR` in `Calculus/Defs.v`.
 - `erel` relates two entries when their presences are the same and, unless that presence is
   `Bool`, their fields and flags are related (`req_absf`: an absent entry's field and flag are
   free). Presences are compared with `==`, not with `teq`: the two agree on `Unit`, `Bool` and a
@@ -836,7 +836,7 @@ Spec functions added, each a restatement of the Coq text named in the D5 table; 
   `ag_l` as a function value (`ag_l_eq`), as `rperm` takes `kt_eq`: a quantifier whose trigger is
   a call in its own recursion never fires at the fuel the caller asks for. The entries `AgL` pairs are the k-th of each side; a pair with a dead side asks
   `kall` (`teqD d_any`) of its fields, and of its flags (V3c; the calculus has no flags). Two functions of different arity are not related (the
-  calculus has none). The three examples at the end of `GoatUnifySpec.v` are proved as
+  calculus has none). The three examples at the end of `Completeness/UnifierSpec.v` are proved as
   `example_rows_agree_*`.
 - `rwf_ty`, `rwf_fields`: removed in V3b, second part (see below). `nodupT` replaced them.
 
@@ -847,7 +847,7 @@ extracted W, `rows_wf` read with `rlacksD` is false at W's calls (`fn(r) r.0` bu
 with a fresh `r5` that lacks nothing; 57% of sampled programs), while `nodupT` held at all 328,278
 `unify_tD`/`unify_rD` calls on every fifth program, with 0 violations.
 
-- Coq: `spine`, `nodupT` and `nodupR` in `GoatUnifySpec.v`, and `nodupT T1 -> nodupT T2 ->` in
+- Coq: `spine`, `nodupT` and `nodupR` in `Completeness/UnifierSpec.v`, and `nodupT T1 -> nodupT T2 ->` in
   `UnifierMostGeneral`. The owed obligation and the measurement are in `proofs/README.md` and in
   ADR 0044's amendment of 2026-12-12.
 - Verus: `spine`, `rows_nodup` and `nodup_fields`, with `spine(r).no_duplicates()` at each record
@@ -1690,7 +1690,7 @@ statement does.
 
 The new re-choice, in both developments:
 
-| | Coq (`GoatUnifySpec.v`) | Verus (`plain.rs`) |
+| | Coq (`Completeness/UnifierSpec.v`) | Verus (`plain.rs`) |
 | --- | --- | --- |
 | the atom stands in the type, as a type or a row variable | `occT`, `occR` | `occ_t`, `occ_args`, `occ_rw` (a flag included) |
 | every occurrence is inside a field read absent | `deadT`, `deadR`, now also at `row_Var` | `dead_t`, `dead_rw`, now also at `Rw::Var` |
@@ -1766,7 +1766,7 @@ run.
 
 The premise, in both developments:
 
-| | Coq (`GoatUnifySpec.v`) | Verus (`plain.rs`) |
+| | Coq (`Completeness/UnifierSpec.v`) | Verus (`plain.rs`) |
 | --- | --- | --- |
 | the pairs the inputs meet | `Meets D T1 T2 A B`, an inductive | `meets(s, n, t1, t2, a, b)`, by depth, through `meets_eq` and `meets_from` |
 | one decomposition step | `MeArrowL`, `MeArrowR`, `MeEntry`, `MeTail` | `meet_part`, `row_part` (fields and flags; variants too) |
@@ -1830,7 +1830,7 @@ draws behind the earlier `-agree` runs. The witnesses come from the oracle's gro
 from typing derivations of corpus programs: the checker corpus yields no witness, and a witness
 read off W's own answer says little, since W unifies the pairs that meet (up to the head-clash
 settling above). A proof of `StatementA` owes `MeetsAgree` at each `unify_tD` call, as it owes
-`RowsAgree`. The nearest program-level premise is `JoinAgree` (`GoatLoopFree.v`); whether it
+`RowsAgree`. The nearest program-level premise is `JoinAgree` (`Completeness/Loops/Free.v`); whether it
 gives `MeetsAgree` is not checked.
 
 Nothing else changed: every arm re-verifies with the conjunct added (`mg_pre` is consumed, never
@@ -1946,7 +1946,7 @@ claim.
   `!r.unclaimed && r.refuted ==> ...` says nothing of them;
 - pairs with a recursive type, which were never in the class (`rec_free`).
 
-In Rocq the hypothesis is split to match (`GoatUnifySpec.v`): `UnifierMostGeneralCertain` is
+In Rocq the hypothesis is split to match (`Completeness/UnifierSpec.v`): `UnifierMostGeneralCertain` is
 `UnifierMostGeneral` restricted to `verusClass T1 T2 = true` (a variable against a non-record, or
 both inputs free of `row_Maybe`, tag groups and recursive types), which is what this theorem
 restates through the D5 table; `UnifierMostGeneralUncertain` is the rest, which nothing proves.
@@ -2169,7 +2169,7 @@ What is left, by cause:
   `goat check` accepts `f = program(x) do y = x / 2; 0 + x done; 0 + f(3)`, `(program(a) do a / a
   done)(3)` and `f = program(a, b) do a / b done; f(1, 2)` as `Number`. The measurement saw
   `NOL`+`NOQ` 33, `NOQ`+`NOL` 994, `NOQ`+`OL` 149, `OL`+`NOLQ` 83. So the escape is plain's own
-  (`merge` gives up because no sort of `GoatDefs.v` is finer than both), and it is not a checker
+  (`merge` gives up because no sort of `Calculus/Defs.v` is finer than both), and it is not a checker
   over-rejection and not refutable: a respecting `sg` gives both `Float`. Decided: the join is
   taken plain, at `Float` (V4g, V4h).
 - `Kinds::allows` and `Kinds::fits_record` refuse what the sorts let through: `Ordered` with `Eq`
@@ -2178,7 +2178,7 @@ What is left, by cause:
   refutations, and the calculus without `Ordered` accepts them. Decided (coordinator,
   2026-12-14): the final lemma excludes these pairs from its fragment as a named hypothesis
   (`Gap::Ordered`), and `respects` does not read `Ordered`. The reason: `respects` restates the
-  sorts of `GoatDefs.v`, which has no `Ordered`, and a Verus spec that read it would no longer
+  sorts of `Calculus/Defs.v`, which has no `Ordered`, and a Verus spec that read it would no longer
   line up with the Coq calculus it stands for. No program the rules type is lost: comparisons
   ask only `Eq` in the checker and in the rules (`sig_cmp`), and `Ordered` comes only from
   arithmetic next to a numeral, where the rules already fix the type to `Int` or `Float`
@@ -2233,7 +2233,7 @@ When a variable of sort `Literal` meets one of sort `Quot` (`NOL` against `NOQ`,
 `f = program(x) do y = x / 2; 0 + x done`), `Kinds::merge` gives `None`: no sort is finer than
 both, so no kinds the merged variable could keep would leave `good` true. Both sides now bind the
 two variables to `Float`, the one type that satisfies both sorts, as W does (`meet_float` in
-`GoatInfer.v`, whose comment says the two "meet at `Float`"):
+`Inference/Infer.v`, whose comment says the two "meet at `Float`"):
 
 - `Kinds::meet_at_float` decides the case: one set reads as `Literal`, the other as `Quot`, and
   neither names `Appendable` (a conflict with `Appendable` is outside the fragment and still
@@ -2365,7 +2365,7 @@ hypothesis is a value of a ghost field, `Run::gap`, that the escape writes where
 The decision on `Ordered` (coordinator, 2026-12-14) is the `Gap::Ordered` row: the pairs
 `Kinds::allows`, `Kinds::fits_record` and `Kinds::asks_only_eq` refuse and the sorts let through
 are excluded by a named hypothesis, and `respects` is not changed. `respects` restates the sorts
-of `GoatDefs.v`, which has no `Ordered`; a Verus spec that read `Ordered` would no longer line up
+of `Calculus/Defs.v`, which has no `Ordered`; a Verus spec that read `Ordered` would no longer line up
 with the Coq calculus it stands for. No program the rules type is lost (#1048).
 
 How it is proved. Every function that returns a `Run` now ensures `excused(r)`: the run is plain,
@@ -2522,7 +2522,7 @@ mentions one is the same bind in both.
 
 In the calculus, `T_Obj` types a literal whose methods all share one receiver type `Rs`
 (`meths_shared`), and the receiver holds the method's own entry, so every typing of an object
-literal goes through a recursive type; Phase 7 left it to statement B (`GoatCompleteQObj.v`:
+literal goes through a recursive type; Phase 7 left it to statement B (`Completeness/Fragment/ObjectLiteral.v`:
 `meths_flat` is the version without unrolling, and no literal with a method field satisfies it).
 A receiver variable has no counterpart in the calculus: it is the algorithm's name for `Rs` while
 the literal is open. So `unify_selves` is not verified, and nothing here says anything about it.
@@ -2653,7 +2653,7 @@ bound only to presence types.
   against one `Withheld`: member `i`'s set is `unheld(h, fv_t(typ_of(tys[i]), {}))`, and `h`'s
   answers are unchanged, so every member sees the same answer and none depends on the order the
   members are taken in. `lemma_members_row` ties this to the calculus: `fv_r(members_row(ls, ts))`,
-  the free variables of the record of the members (`group_row` of `GoatInferRec.v`), is the union
+  the free variables of the record of the members (`group_row` of `Inference/Recursion.v`), is the union
   of the members' (`fv_members`), so quantifying the group as one record (`gen_vars_t G (Record
   R)`) quantifies what the members' sets together do. The checker keeps one scheme per member,
   each with its own variables; the union is the group's.
@@ -2672,13 +2672,13 @@ bound only to presence types.
 
 ADR 0044's amendment of 2026-12-11 (stage V6) asks for an inventory of what `checker/src/infer.rs`
 does around the unifier that no Verus theorem covers, and of what Coq W does in its place. Coq
-W is `proofs/GoatInferW.v` (the algorithm) with `GoatHeld.v` (`dis`, the discharge of held
-equations) and `GoatCoerce.v`. The *W differential* is `make -C proofs differential`
+W is `proofs/Inference/ElaboratingW.v` (the algorithm) with `Inference/Held/Held.v` (`dis`, the discharge of held
+equations) and `Inference/Elaboration/Coerce.v`. The *W differential* is `make -C proofs differential`
 (`differential/driver.ml`): it runs the extracted W on every program of
 `checker/examples/core_corpus.rs` (50,370 compared, 0 mismatches on `main` when this was written)
 and compares acceptance and the type up to renaming. Its `--loops` run compares the number of
 entries the checker decided absent for a loop (`Forced::Cycle`) with `loops_count` of
-`GoatLoopsDec.v` (30,807 programs agree, 43 of them with a cut). It compares verdicts, not the
+`Completeness/Loops/Decide.v` (30,807 programs agree, 43 of them with a cut). It compares verdicts, not the
 sequence of `unify` calls and not error messages. No counter says how many corpus programs reach
 each function below. "Exercised" means the corpus has programs that must go through it (spreads
 onto records of three labels, `let`s of functions, recursive groups, numeric widening), not that
@@ -2703,7 +2703,7 @@ R1″ (PR #1029, ADR 0033's 2026-12-11 amendment) is on `main`. The rows below d
 
 | Piece (`infer.rs`) | What it does | What Coq W does instead | W differential | Verus |
 | --- | --- | --- | --- | --- |
-| `decide_held` (with `sweep_held`, `decide_clashing`, `decide_free`, `present_run`, `reachable_unifier`, `cut_self_holding`, `cut_cycles`, `clashing_pair`, `LoopGraph`) | at a binding that generalizes, a recursive group or the end of the program: applies the equations whose presence settled present, drops those settled absent, decides absent the presences whose equations clash, then for the presences it frees: cuts the self-holding ones and the loops, unifies the rest (`keep_field_type`) strictly, and if that fails decides all of them absent (`decide_all_absent`) | `dis` (`GoatHeld.v`) walks the equations in list order. A `Bool` presence is skipped. Otherwise it unifies the equation's field with its value (`unify_tD`). If that fails and the presence is a variable, `decides_bool` decides it `Bool` only when the pair clashes, the sort allows `Bool` and the rest lacks the label, or the requirement is an absent one; otherwise `dis` fails. There is no counterpart of the loop cuts: statement A assumes `CutLoops` (`GoatLoopFree.v`). A `let` of a value runs `dis` on the equations the context does not own, and runs the owned ones twice (`let_absent`, `let_present`) | exercised; `--loops` compares the count of loop cuts | none for the selection, the grouping or the order. Verified pieces it calls: `cycles::reaches` (the reachability `cut_cycles` asks), and `envtrack::decide_absent`, `decide_present` and `settle_present` through `Unifier::bind_var` (a decided presence only shrinks what a type ends in; `decide_clashing` binds `ABSENT` through the same route) |
+| `decide_held` (with `sweep_held`, `decide_clashing`, `decide_free`, `present_run`, `reachable_unifier`, `cut_self_holding`, `cut_cycles`, `clashing_pair`, `LoopGraph`) | at a binding that generalizes, a recursive group or the end of the program: applies the equations whose presence settled present, drops those settled absent, decides absent the presences whose equations clash, then for the presences it frees: cuts the self-holding ones and the loops, unifies the rest (`keep_field_type`) strictly, and if that fails decides all of them absent (`decide_all_absent`) | `dis` (`Inference/Held/Held.v`) walks the equations in list order. A `Bool` presence is skipped. Otherwise it unifies the equation's field with its value (`unify_tD`). If that fails and the presence is a variable, `decides_bool` decides it `Bool` only when the pair clashes, the sort allows `Bool` and the rest lacks the label, or the requirement is an absent one; otherwise `dis` fails. There is no counterpart of the loop cuts: statement A assumes `CutLoops` (`Completeness/Loops/Free.v`). A `let` of a value runs `dis` on the equations the context does not own, and runs the owned ones twice (`let_absent`, `let_present`) | exercised; `--loops` compares the count of loop cuts | none for the selection, the grouping or the order. Verified pieces it calls: `cycles::reaches` (the reachability `cut_cycles` asks), and `envtrack::decide_absent`, `decide_present` and `settle_present` through `Unifier::bind_var` (a decided presence only shrinks what a type ends in; `decide_clashing` binds `ABSENT` through the same route) |
 | `keep_field_type` | unifies an override's old field type with the new one (`Inferer::unify`), then replaces a mismatch of two fully known types with a message about the kept field | the discharge of one equation in `dis`: `unify_tD` of `h_fld` and `h_val`. W has no messages | exercised for acceptance and type (spreads of records). The rewrite of the message is not compared | only through `unify_plain` on the plain fragment; its escapes are old code |
 | callers of `decide_absent` | `decide_held` (through `decide_all_absent`), `cut_self_holding`, `cut_cycles`: each picks the presence and records a `ForcedAbsent` for the diagnostic, then calls `envtrack::decide_absent` | `decides_bool` in `dis` (above), or `absent_req` for an owned equation of a `let` | exercised; `--loops` counts the `Forced::Cycle` ones | `envtrack::decide_absent` is verified (binds the presence to `Bool` and nothing else; `mono`, `wf`). Which presence is picked, the `row_lacks` condition on the rests (`Unifier::row_lacks`) and the `ForcedAbsent` record are not |
 | `settle` (with `Deferred`, `generalize_members`) | a union-find over the pending members of a recursive block. A group is the members that mention each other, directly or through a third, among those not yet generalized. It generalizes the group when all are inferred | `e_letrec` with `is_fn_group`: the group is the `letrec` the program writes, inferred whole, `dis` on its equations, one `gen_ren` | exercised: the corpus writes each group as one `letrec`, placed after the last binding its members mention (`core_corpus.rs`), so the checker's grouping must agree with the writer's for the types to match | `quantify::quantify_group` (every member sees one withheld set) and `rec::close_rec` (A6f). The grouping itself is not |
@@ -2800,10 +2800,10 @@ it, those rules hold exactly between types that are the same once functions are 
 `curry` states the correspondence once, as the arrows folded right (a function with no
 arguments reads as an arrow from `Unit`, which Rocq has no rule for: DECISION NEEDED if the
 calculus gains nullary arrows). Missing from the fragment: a knot tied (a variable bound to a type that mentions it becomes a `mu`), bound variables, uncertain entries and
-`req_swap` (`teq_rec` is there for rows in order only, with row variables rigid or bound). `sat` of `GoatDefs.v` is no longer restated: a plain call binds only variables of
+`req_swap` (`teq_rec` is there for rows in order only, with row variables rigid or bound). `sat` of `Calculus/Defs.v` is no longer restated: a plain call binds only variables of
 sort `Any` or a constructor or variable that satisfies its sort (`binds_sorted`). `sat_b` restates `sat` for `respects`, by hand;
 nothing checks it against Rocq. ADR 0044's amendment requires that the audit be redone, by
-reading both sides, on every change to a Verus spec function or to the Ott or `GoatDefs.v` rule
+reading both sides, on every change to a Verus spec function or to the Ott or `Calculus/Defs.v` rule
 it restates; the table below is what the reviewer checks.
 
 | Verus spec fn | Rocq source | Notes |
@@ -2812,61 +2812,61 @@ it restates; the table below is what the reviewer checks.
 | `teq_to`, `req_to`, `req_swap_to`, `teq_req` (`plain.rs`), `rfind_t` (`req.rs`) | `teq_arrow`, `teq_rec`, `req_empty`, `req_var`, `req_head`, `req_swap`, closed under `req_sym` and `req_trans` (`goat.ott`) | the finished-term twin of `eqv`: the same shape with rows equal up to `req`, to `n` levels; `teq_req` is every level. `lemma_reads_agree` and `lemma_finite_unifier` conclude it. Every derivation of `req` from `req_empty`, `req_var`, `req_head` and `req_swap` is a `teq_req`, because `teq_req` has those rules and is closed under symmetry and transitivity (`lemma_kall_sym`, `lemma_kall_trans`, through `lemma_teq_req_kall`), so `teq_req` is `req` on finished terms, and `lemma_req_trans` is `req_trans` derived. What is not checked is the correspondence of the rules themselves with `goat.ott`, which this table is |
 | `kt`, `kt_args`, `kall`, `rperm`, `rcols`, `rtail`, `erel`, `rfind_t`, `kr_all` (`req.rs`) | the same rules as `teq_req`, and `req_pre`, `req_abs`, `req_absf`, `req_swap_em`, `req_swap_mm` (`goat.ott`), which `teq_req` has no rule for | `kt` is `teq_to` with the rows of records and variants matched up to reordering label by label (`rperm`: the same end, and the entries of each label, in order, related pairwise) instead of by the swap rule, which spends a level on every entry. It is an equivalence at every depth (`lemma_kt_refl`, `lemma_kt_sym`, `lemma_kt_trans`), `kall` is every depth, and on terms with no entry of uncertain presence (`rec_free`) `kall` is `teq_req` (`lemma_kall_teq_req` for `kall` implies `teq_req`, `lemma_teq_req_kall` for the converse). An entry of uncertain presence reads by its presence: `Unit` is an extension, `Bool` is no entry when the normal form of the rest lacks the label and ends in `Empty` (with `rlacks` under `d_any`: a row variable lacks nothing, as `teqD d_any` has it), and otherwise has a free field and flag; the five rules are `lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`. Presences are compared with `==`, not `teq`, which differ only for a presence `psA` excludes. A row that starts with an entry is related to another exactly when the other has an entry with that label, the entries are related and the rests are (`lemma_kr_all_find`, `lemma_rperm_find`) |
 | `curry` (`plain.rs`) | `typ_Arrow` | the n-ary `Func` of `Typ` as Rocq's arrows folded right; a nullary function is an arrow from `Unit` |
-| `res`, `res_k`, `is_stuck` | `tsub` (`GoatDefs.v`), followed to a fixed point | the end of a chain of bindings; a chain that never ends is `None`, where `tsub` is total |
-| `eqv`, `eqv_args`, `sound` | `teq` under `tsub`, `unroll_eq` (`GoatDefs.v`) | two types read through the substitution agree to every depth (records through `eqv_rw`); a chain with no end agrees with anything. A recursive head against a constructor or another recursive head is replaced by its unfolding, one level down (`unroll_eq`'s `UE_unfold`, `UE_fold` and its congruence rules, each unfolding paid for by a level). `sound` is equality of the possibly infinite unfoldings, to every depth, so it contains `unroll_eq n` for every `n` (a derivation of `unroll_eq` is a finite unfolding that the two types share) and is larger: `unroll_eq` has no coinduction rule, so two types that only an assumed pair can equate (`μa. Int -> a` and `μb. Int -> Int -> b`) are `sound` and not `unroll_eq`. That inclusion is argued, not proved; Rocq's incompleteness on recursive types is the issue it inherits |
-| `subst_ty`, `subst_args`, `subst_rw`, `unf`, `stacked`, `unf_k`, `open_head` (`plain.rs`) | `open_typ`, `unroll` (`goat.ott`, `GoatDefs.v`) | the unfolding `μv. B` to `B[v := μv. B]` with a named binder (`open_typ 0 (typ_Mu B) B` with a de Bruijn index); a binder for `v` shadows `v` and is not renamed, as `Ty::substitute` does it (Rocq's indices need no renaming). `open_head` unfolds to a constructor, as `Ty::unfold_head` does; a vacuous `μv. v` stays folded |
+| `res`, `res_k`, `is_stuck` | `tsub` (`Calculus/Defs.v`), followed to a fixed point | the end of a chain of bindings; a chain that never ends is `None`, where `tsub` is total |
+| `eqv`, `eqv_args`, `sound` | `teq` under `tsub`, `unroll_eq` (`Calculus/Defs.v`) | two types read through the substitution agree to every depth (records through `eqv_rw`); a chain with no end agrees with anything. A recursive head against a constructor or another recursive head is replaced by its unfolding, one level down (`unroll_eq`'s `UE_unfold`, `UE_fold` and its congruence rules, each unfolding paid for by a level). `sound` is equality of the possibly infinite unfoldings, to every depth, so it contains `unroll_eq n` for every `n` (a derivation of `unroll_eq` is a finite unfolding that the two types share) and is larger: `unroll_eq` has no coinduction rule, so two types that only an assumed pair can equate (`μa. Int -> a` and `μb. Int -> Int -> b`) are `sound` and not `unroll_eq`. That inclusion is argued, not proved; Rocq's incompleteness on recursive types is the issue it inherits |
+| `subst_ty`, `subst_args`, `subst_rw`, `unf`, `stacked`, `unf_k`, `open_head` (`plain.rs`) | `open_typ`, `unroll` (`goat.ott`, `Calculus/Defs.v`) | the unfolding `μv. B` to `B[v := μv. B]` with a named binder (`open_typ 0 (typ_Mu B) B` with a de Bruijn index); a binder for `v` shadows `v` and is not renamed, as `Ty::substitute` does it (Rocq's indices need no renaming). `open_head` unfolds to a constructor, as `Ty::unfold_head` does; a vacuous `μv. v` stays folded |
 | `hyp`, `gives`, `gives_rw` (`plain.rs`) | none (the algorithm's assumed set) | the pairs the unifier assumed hold to `n` levels, and a call that took them as given, in every extension of its store, makes its two types hold to `n` levels and the pairs it added hold to `n` levels. With no pair assumed this is `sound` |
 | `rec_free`, `rec_free_rw` (`plain.rs`) | none | the type holds no recursive type; `lemma_reads_agree` and `lemma_finite_unifier` need it of the readings, since `reads` leaves a recursive type as a constant and `eqv` unfolds it |
 | `reads`, `reads_args` | `tsub` | a type read as a finite type to depth `n` (records through `reads_rw`); `lemma_reads_agree` ties it to `teq` |
-| `extends`, `good`, `sorts_ok`, `rsorts_ok`, `binds_sorted`, `binds_only_any` | `tsub`, `rsub` growing; `dsort`, `rk_sort`, `rk_lacks` (`GoatDefs.v`) | both substitutions only grow, every label a row variable lacked it still lacks (`lacks_grow`), no unbound variable's sort, type or row, got coarser (`finer`), each type variable bound reads as satisfying its old sort (`ssat`), and each row variable bound has a row that satisfies its old sort (`rssat`, P5c) (`binds_only_any` is the shape most steps establish, with every sort `Any`, which `lemma_good_of_plain` turns into `good`) |
-| `finer`, `leaf_sat` (`kinds.rs`) | `finer`, and the `typ_Int`, `typ_Float`, `typ_String`, `typ_Bool`, `typ_Unit` arms of `sat` (`GoatDefs.v`) | `finer` is the relation of `GoatDefs.v` (`finer_refl`, `finer_any`, `finer_lit`, `finer_numeric_eq`, `finer_quot_numeric`, `finer_quot_eq`) written as a boolean; `leaf_sat` is `sat` at a constructor with no parts: `Int` is any sort but `Quot`, `Float` any, `String`, `Bool` and `Unit` `Any` or `Eq` |
-| `sat_b`, `rsat_b`, `sorted_by` (`plain.rs`) | `sat`, `rsat`, `kres`, `rkres` (`GoatDefs.v`) | `sat` over `Typ` with the target environment in `Sub` (`tsort`, `rsort`) for `D'`. A `Variant` is `Any`, and `Eq` when its row is, since the checker treats it as a record (Rocq has `typ_Grp`, `spine_sat`, which is `Eq` when the group's parameters are; not restated). A `Maybe` entry is `(P = typ_Bool \/ sat D k T)`, with `ABSENT = Bool`. A function is `Any` only. A `Rec` binder counts as `Eq` in its body, as `typ_Bvar` does |
-| `ssat` (`plain.rs`) | `sat` (`GoatDefs.v`), conservatively | a read type satisfies a sort: a variable the store leaves alone is at least as fine as it, a constructor with no parts satisfies it, a record satisfies `Eq`, `Numeric` or `Quot` when each field does and its row ends in `Empty` or a row variable of a finer sort (P5b), a variant satisfies `Eq` on the same terms and a foreign type satisfies `Eq` (V4f), any other constructor satisfies only `Any`. It implies `sat` (it is false where `sat` is true of a function, a recursive type or a record with an entry of uncertain presence under a sort above `Any`) |
-| `rssat`, `rssat_n`, `row_pushed`, `rows_pushed` | `rsat` (`GoatDefs.v`), conservatively; the kinds step of `Unifier::constrain_row` for the code | `rssat` is `ssat` for a row: every entry's field satisfies the sort and the row variable it ends in is at least as fine; an entry of uncertain presence is read as satisfying only `Any`. It implies `rsat`. `row_pushed` and `rows_pushed` state what the kinds step left, checked against the old code by the unit tests |
-| `kind_step`, `Kinds::merge`, `Kinds::allows` | `kres` (`GoatDefs.v`) for the bind; `Unifier::constrain` for the code | the kinds step of a bind (above); `allows` and `merge` mirror `constrain_kind` and `add_kind` for a constructor and a variable, and the unit tests compare them with the old code |
-| `Sub`, `Subst`, `apply` (`plain.rs`) | `tsub`, `rsub`, `dsort`, `drk` (`GoatDefs.v`) | a substitution as a pair of maps, from type variables to types and from row variables to rows, applied once; a recursive type is a constant, where `tsub` goes inside; a variant is applied through its row as a record is. It also holds the sorts of the variables its images mention, which is the `D'` of `kres` |
-| `apply_rw`, `unifies_rw` (`plain.rs`) | `rsub`, `tsub` (`GoatDefs.v`), `req` (`goat.ott`) | applies `sg` to each field of an `Ext` or `Maybe` entry in place and replaces a row variable by the row `sg` gives it, as `rsub` does. Two rows are made the same when the results are `req`-equal (`kr_all`), so a substitution that equates two records only through `req_swap` counts |
-| `rbound`, `rres`, `rres_k`, `is_rstuck` | `rsub` (`GoatDefs.v`), followed to a fixed point | the end of a chain of row bindings; a chain that never ends is `None`, where `rsub` is total |
+| `extends`, `good`, `sorts_ok`, `rsorts_ok`, `binds_sorted`, `binds_only_any` | `tsub`, `rsub` growing; `dsort`, `rk_sort`, `rk_lacks` (`Calculus/Defs.v`) | both substitutions only grow, every label a row variable lacked it still lacks (`lacks_grow`), no unbound variable's sort, type or row, got coarser (`finer`), each type variable bound reads as satisfying its old sort (`ssat`), and each row variable bound has a row that satisfies its old sort (`rssat`, P5c) (`binds_only_any` is the shape most steps establish, with every sort `Any`, which `lemma_good_of_plain` turns into `good`) |
+| `finer`, `leaf_sat` (`kinds.rs`) | `finer`, and the `typ_Int`, `typ_Float`, `typ_String`, `typ_Bool`, `typ_Unit` arms of `sat` (`Calculus/Defs.v`) | `finer` is the relation of `Calculus/Defs.v` (`finer_refl`, `finer_any`, `finer_lit`, `finer_numeric_eq`, `finer_quot_numeric`, `finer_quot_eq`) written as a boolean; `leaf_sat` is `sat` at a constructor with no parts: `Int` is any sort but `Quot`, `Float` any, `String`, `Bool` and `Unit` `Any` or `Eq` |
+| `sat_b`, `rsat_b`, `sorted_by` (`plain.rs`) | `sat`, `rsat`, `kres`, `rkres` (`Calculus/Defs.v`) | `sat` over `Typ` with the target environment in `Sub` (`tsort`, `rsort`) for `D'`. A `Variant` is `Any`, and `Eq` when its row is, since the checker treats it as a record (Rocq has `typ_Grp`, `spine_sat`, which is `Eq` when the group's parameters are; not restated). A `Maybe` entry is `(P = typ_Bool \/ sat D k T)`, with `ABSENT = Bool`. A function is `Any` only. A `Rec` binder counts as `Eq` in its body, as `typ_Bvar` does |
+| `ssat` (`plain.rs`) | `sat` (`Calculus/Defs.v`), conservatively | a read type satisfies a sort: a variable the store leaves alone is at least as fine as it, a constructor with no parts satisfies it, a record satisfies `Eq`, `Numeric` or `Quot` when each field does and its row ends in `Empty` or a row variable of a finer sort (P5b), a variant satisfies `Eq` on the same terms and a foreign type satisfies `Eq` (V4f), any other constructor satisfies only `Any`. It implies `sat` (it is false where `sat` is true of a function, a recursive type or a record with an entry of uncertain presence under a sort above `Any`) |
+| `rssat`, `rssat_n`, `row_pushed`, `rows_pushed` | `rsat` (`Calculus/Defs.v`), conservatively; the kinds step of `Unifier::constrain_row` for the code | `rssat` is `ssat` for a row: every entry's field satisfies the sort and the row variable it ends in is at least as fine; an entry of uncertain presence is read as satisfying only `Any`. It implies `rsat`. `row_pushed` and `rows_pushed` state what the kinds step left, checked against the old code by the unit tests |
+| `kind_step`, `Kinds::merge`, `Kinds::allows` | `kres` (`Calculus/Defs.v`) for the bind; `Unifier::constrain` for the code | the kinds step of a bind (above); `allows` and `merge` mirror `constrain_kind` and `add_kind` for a constructor and a variable, and the unit tests compare them with the old code |
+| `Sub`, `Subst`, `apply` (`plain.rs`) | `tsub`, `rsub`, `dsort`, `drk` (`Calculus/Defs.v`) | a substitution as a pair of maps, from type variables to types and from row variables to rows, applied once; a recursive type is a constant, where `tsub` goes inside; a variant is applied through its row as a record is. It also holds the sorts of the variables its images mention, which is the `D'` of `kres` |
+| `apply_rw`, `unifies_rw` (`plain.rs`) | `rsub`, `tsub` (`Calculus/Defs.v`), `req` (`goat.ott`) | applies `sg` to each field of an `Ext` or `Maybe` entry in place and replaces a row variable by the row `sg` gives it, as `rsub` does. Two rows are made the same when the results are `req`-equal (`kr_all`), so a substitution that equates two records only through `req_swap` counts |
+| `rbound`, `rres`, `rres_k`, `is_rstuck` | `rsub` (`Calculus/Defs.v`), followed to a fixed point | the end of a chain of row bindings; a chain that never ends is `None`, where `rsub` is total |
 | `eqv_rw`, `eqv_swap`, `rfind_k` (`plain.rs`) | `req_empty`, `req_var`, `req_head`, `req_swap`, `req_sym` (`goat.ott`) | after reading both rows through the row substitution: the same label and equal fields and rests (`req_head`), or the head entry of one is the first entry with its label in the other, behind entries with other labels, and the fields and the rows without it are equal (`req_swap` moves the entries ahead of it past it; either row may be the one whose head is found, which is `req_sym`), or the same row. A sufficient condition for `req`: `req_trans` is not a rule of it, and the unifier never needs it, but the finished-term twin it implies (`lemma_reads_agree`) is `req` (see `teq_req` above). Each entry takes a level, which only changes the depth at which a claim is read, since `sound` is for every depth |
 | `rfind_m`, `lemma_swap_head_l`, `_r` (`plain.rs`) | `req_swap` (`goat.ott`) | `rfind_k` that also passes an entry of uncertain presence with another label; `eqv_swap` finds through it, so `eqv_rw` of an extension against an open entry of uncertain presence is the swap of the extension into the other row. `rfind_k` itself stays Ext-only |
-| `reads_rw` (`plain.rs`) | `tsub`, `rsub` (`GoatDefs.v`) | a row read through the row substitution, entry by entry, an entry of uncertain presence as an extension with its presence read too; a row that is neither reads as itself, so an unbound row variable is rigid. `lemma_factors` now needs `rec_free` of the reading, which excludes a `Maybe`: `req.rs` still reads one as the end of its row (V3) |
-| `leaf_free`, `leaf_free_rw`, `Tgt` (`plain.rs`) | `Ftv_typ`, `Frv_typ` (`GoatDefs.v`) | the target, a type variable or a row variable, shows in no leaf of the type or row |
-| `unifies`, `respects`, `agree` | `tsub`, `teq`, `req`, `kres`, `rkres` | the substitution makes the two types `teq_req` (`kall`), rows up to `req` wherever they sit; it extends the store's bindings up to `req`, and each variable's image is `req`-equal to a type that satisfies its sort (`sorted_by`, which makes the sort clause independent of the order of entries without a proof that `sat` respects `req`), as `kres` and `rkres` say of a substitution. `agree(sg, sg2, lim)` says `sg2` gives every variable below `lim` the image `sg` does and has the same sorts: the extension of a unifier to the ids a call took. No Rocq statement of most-generality for the plain fragment exists to compare with (`GoatCompleteUnify.v` has the Rocq W's) |
-| `rwf` (`plain.rs`) | the kinding of rows (`rlacks` on the rest of each entry, `GoatDefs.v`) | a row has no entry that shares a label with a later entry, and none is followed by a row variable that does not lack its label. A substitution that `respects` a store gives every row variable such a row. Without it the most-general claim fails for a call that grows a row (`surface`) with a substitution that gives the grown variable an image with two entries of the label |
+| `reads_rw` (`plain.rs`) | `tsub`, `rsub` (`Calculus/Defs.v`) | a row read through the row substitution, entry by entry, an entry of uncertain presence as an extension with its presence read too; a row that is neither reads as itself, so an unbound row variable is rigid. `lemma_factors` now needs `rec_free` of the reading, which excludes a `Maybe`: `req.rs` still reads one as the end of its row (V3) |
+| `leaf_free`, `leaf_free_rw`, `Tgt` (`plain.rs`) | `Ftv_typ`, `Frv_typ` (`Calculus/Defs.v`) | the target, a type variable or a row variable, shows in no leaf of the type or row |
+| `unifies`, `respects`, `agree` | `tsub`, `teq`, `req`, `kres`, `rkres` | the substitution makes the two types `teq_req` (`kall`), rows up to `req` wherever they sit; it extends the store's bindings up to `req`, and each variable's image is `req`-equal to a type that satisfies its sort (`sorted_by`, which makes the sort clause independent of the order of entries without a proof that `sat` respects `req`), as `kres` and `rkres` say of a substitution. `agree(sg, sg2, lim)` says `sg2` gives every variable below `lim` the image `sg` does and has the same sorts: the extension of a unifier to the ids a call took. No Rocq statement of most-generality for the plain fragment exists to compare with (`Completeness/Unifier/Unify.v` has the Rocq W's) |
+| `rwf` (`plain.rs`) | the kinding of rows (`rlacks` on the rest of each entry, `Calculus/Defs.v`) | a row has no entry that shares a label with a later entry, and none is followed by a row variable that does not lack its label. A substitution that `respects` a store gives every row variable such a row. Without it the most-general claim fails for a call that grows a row (`surface`) with a substitution that gives the grown variable an image with two entries of the label |
 | `fin`, `has_reading`, `occ_free`, `occ_free_rw`, `grows`, `bnd_ok`, `rebinds`, `rrebinds` | `Ftv_typ`, `Frv_typ` and `tsub`, `rsub` terminating | every type reads as a finite type; no finite reading of a type or row ends in the target; the store differs in one bound variable, of either kind |
 | `occurs_plain`, `occurs_row_plain` (code) | `Ftv_typ`, `Frv_typ` (occurs check) | the verified plain occurs check, through functions, the fields (and presence variables) and tail of records, and both substitutions; `false` implies `occ_free` or `occ_free_rw` |
 | `row_head`, `RHead` (code) | `rsub` | follows the row substitution from a row to an extension, `Empty` or an unbound row variable; the row twin of `head` |
 | `Typ`, `Rw` (`store.rs`) | `typ`, `row` (`Goat_ott.v`) | a function keeps its arguments together (Rocq curries); `Variant` has no Rocq constructor (Rocq models tags with `typ_Grp`), and the checker's row unification treats it as a record, so the proofs do too; an `Ext` entry carries its method flag, which `row_Ext` does not (ADR 0034); a `mu` binder is a named variable (Rocq uses `typ_Bvar`); `Float`, `Bool`, `Unit`, `String` are `typ_Float`, `typ_Bool`, `typ_Unit`, `typ_String` |
 | `typ_of`, `args_of`, `rw_of` | `typ_Var`, `typ_Arrow`, `typ_Record`, `typ_Mu`, `row_Empty`, `row_Var`, `row_Ext`, `row_Maybe` | an `Extend` entry's method flag is kept after the field, where `row_Ext` has none (ADR 0034), and a `Maybe` entry's flag is erased; a `Maybe` entry's presence variable becomes `row_Maybe`'s first type, as a `typ_Var`; `Origin` is dropped |
-| `typ_below`, `rw_below` | `Ftv_typ`, `Frv_typ` (`GoatDefs.v`), bounded | every variable a type mentions, binders and row variables included, is below a bound: the support of the type lies inside the variables that exist |
-| `Kinds::sort` | `sort` (`GoatDefs.v`: `k_Any`, `k_Eq`, `k_Numeric`, `k_Literal`, `k_Quot`) | the finest of the set's kinds that has a sort, in the order `Quot`, `Literal`, `Numeric`, `Eq`; `Appendable` and `Ordered` have no sort in `GoatDefs.v` and read as `Any`, and that is kept (P5): they get no Rocq counterpart: the plain code checks them (`Kinds::allows`, `Kinds::merge`) as the old code does and escapes on a pair they reject, and no claim about substitutions needs them, since `respects` is stated over the sorts of `GoatDefs.v`. A set with both `Literal` and `Quot` reads as `Quot`, which is weaker than the set (`Literal` is `Int` or `Float`, so the set is `Float` only); a merge that would need it escapes |
+| `typ_below`, `rw_below` | `Ftv_typ`, `Frv_typ` (`Calculus/Defs.v`), bounded | every variable a type mentions, binders and row variables included, is below a bound: the support of the type lies inside the variables that exist |
+| `Kinds::sort` | `sort` (`Calculus/Defs.v`: `k_Any`, `k_Eq`, `k_Numeric`, `k_Literal`, `k_Quot`) | the finest of the set's kinds that has a sort, in the order `Quot`, `Literal`, `Numeric`, `Eq`; `Appendable` and `Ordered` have no sort in `Calculus/Defs.v` and read as `Any`, and that is kept (P5): they get no Rocq counterpart: the plain code checks them (`Kinds::allows`, `Kinds::merge`) as the old code does and escapes on a pair they reject, and no claim about substitutions needs them, since `respects` is stated over the sorts of `Calculus/Defs.v`. A set with both `Literal` and `Quot` reads as `Quot`, which is weaker than the set (`Literal` is `Int` or `Float`, so the set is `Float` only); a merge that would need it escapes |
 | `Kinds::conflict_free` | none | `Numeric`, `Ordered` and `Literal` exclude `Appendable` (`Kinds::conflicts`) |
-| `Store::typ_at`, `row_at` | `tsub`, `rsub` (`GoatDefs.v`) | the substitution at a trail position, partial where the calculus is total (an unbound variable is `None`, not the identity) |
-| `Store::sort_at`, `row_sort_at` | `dsort`, `rk_sort` (`denv`, `rkind` in `GoatDefs.v`) | the sort map at a trail position, `Any` outside its support |
-| `Store::lacks_at` | `rk_lacks` (`GoatDefs.v`) | the labels a row variable lacks, at a trail position |
-| `rl`, `lacks_grow`, `respects` (lacks clause), `tail_goal` (`plain.rs`) | `rlacks`, `rlacksD`, `LK` (`GoatDefs.v`, `Goat_ott.v`) | a substituted row has no entry of the label and ends in `Empty`; a substitution gives each lacking variable such a row, so a row variable lacks nothing in `rl`, as `rlacks` has it under `d_any` (V3b). `rl_d` reads a variable's lacks set from the store, as `rlacksD` of `GoatDefs.v` reads it from the kind environment `D`, and is what `ld_t` uses. `rl` treats a `Maybe` entry of the label as an absent entry with `rlacks_t` behind it (V3a). The bound row lacks the labels of the variable bound to it, read through the store, as `lacks_kept` (see "Absent entries (P4b, second part)") |
-| `rl_rd`, `rl_ex`, `closed_rd`, `closed_ex`, `lacks_kept`, `rebind_keeps` (`plain.rs`) | `rlacksD`, `req_abs` (`GoatDefs.v`) | `rl_rd` reads a row through its row variables' bindings, dropping an entry that reads absent (`gone`), and lacks a label when no entry of it is left and the row ends in `Empty` or an unbound row variable that lacks it; `closed_rd` is the same ending in `Empty` only; `lacks_kept` is `absent_lacks`: a bound row variable's binding lacks what the variable lacked. The calculus has the strict `rlacks` (a `Maybe` entry of the label is not allowed), which `rl_rd` relaxes to an entry that reads absent, so that a row that `eqv_rw` reads as `Empty` counts. `req_abs` itself is still not stated: nothing here says the entries other than the one `unify_absent` binds keep a rest that lacks their label (V2) |
-| `rwf_rd`, `rows_wf`, `binds_wf`, `rebind_wf` (`plain.rs`) | `rlacksD` on each entry, `row_Maybe`, `req_abs` (`GoatDefs.v`) | every entry on the spine of a row, read through the row bindings, has a row behind it that lacks its label, whatever its presence; every bound row variable is bound to such a row. The calculus builds rows this way; the unifier proves it kept, for `surface` and for the entries `settle_absent` and `unify_absent` bind, and takes it of the rows it is given |
-| `pres_in`, `kept`, `gone`, `rest_of` (`plain.rs`) | `row_Maybe`, `req_abs` (`GoatDefs.v`), `PRESENT` | a presence that reads as `Unit` makes its entry the extension it stands for; one that reads as `Bool` (absent) is dropped by `eqv_rw`, a level per entry, on the presence alone: `req_abs` also needs the row behind the entry to lack its label, which is `absent_lacks`, not yet proved ("Absent entries (P4b, second part)"); `settle_absent` binds it for two entries whose rests `row_lacks` has checked |
+| `Store::typ_at`, `row_at` | `tsub`, `rsub` (`Calculus/Defs.v`) | the substitution at a trail position, partial where the calculus is total (an unbound variable is `None`, not the identity) |
+| `Store::sort_at`, `row_sort_at` | `dsort`, `rk_sort` (`denv`, `rkind` in `Calculus/Defs.v`) | the sort map at a trail position, `Any` outside its support |
+| `Store::lacks_at` | `rk_lacks` (`Calculus/Defs.v`) | the labels a row variable lacks, at a trail position |
+| `rl`, `lacks_grow`, `respects` (lacks clause), `tail_goal` (`plain.rs`) | `rlacks`, `rlacksD`, `LK` (`Calculus/Defs.v`, `Goat_ott.v`) | a substituted row has no entry of the label and ends in `Empty`; a substitution gives each lacking variable such a row, so a row variable lacks nothing in `rl`, as `rlacks` has it under `d_any` (V3b). `rl_d` reads a variable's lacks set from the store, as `rlacksD` of `Calculus/Defs.v` reads it from the kind environment `D`, and is what `ld_t` uses. `rl` treats a `Maybe` entry of the label as an absent entry with `rlacks_t` behind it (V3a). The bound row lacks the labels of the variable bound to it, read through the store, as `lacks_kept` (see "Absent entries (P4b, second part)") |
+| `rl_rd`, `rl_ex`, `closed_rd`, `closed_ex`, `lacks_kept`, `rebind_keeps` (`plain.rs`) | `rlacksD`, `req_abs` (`Calculus/Defs.v`) | `rl_rd` reads a row through its row variables' bindings, dropping an entry that reads absent (`gone`), and lacks a label when no entry of it is left and the row ends in `Empty` or an unbound row variable that lacks it; `closed_rd` is the same ending in `Empty` only; `lacks_kept` is `absent_lacks`: a bound row variable's binding lacks what the variable lacked. The calculus has the strict `rlacks` (a `Maybe` entry of the label is not allowed), which `rl_rd` relaxes to an entry that reads absent, so that a row that `eqv_rw` reads as `Empty` counts. `req_abs` itself is still not stated: nothing here says the entries other than the one `unify_absent` binds keep a rest that lacks their label (V2) |
+| `rwf_rd`, `rows_wf`, `binds_wf`, `rebind_wf` (`plain.rs`) | `rlacksD` on each entry, `row_Maybe`, `req_abs` (`Calculus/Defs.v`) | every entry on the spine of a row, read through the row bindings, has a row behind it that lacks its label, whatever its presence; every bound row variable is bound to such a row. The calculus builds rows this way; the unifier proves it kept, for `surface` and for the entries `settle_absent` and `unify_absent` bind, and takes it of the rows it is given |
+| `pres_in`, `kept`, `gone`, `rest_of` (`plain.rs`) | `row_Maybe`, `req_abs` (`Calculus/Defs.v`), `PRESENT` | a presence that reads as `Unit` makes its entry the extension it stands for; one that reads as `Bool` (absent) is dropped by `eqv_rw`, a level per entry, on the presence alone: `req_abs` also needs the row behind the entry to lack its label, which is `absent_lacks`, not yet proved ("Absent entries (P4b, second part)"); `settle_absent` binds it for two entries whose rests `row_lacks` has checked |
 | `eqv_rw` (Maybe cases), `unify_pres`, `unify_entries`, `absent_pres`, `unify_absent` (`plain.rs`) | `rsat` for `row_Maybe`, `unify_presence` in the old code | the `Maybe` entry's presence variable binds only to a presence: `Unit`, or another presence variable; the Rocq `rsat` for `row_Maybe` (`P = Bool \/ sat D k T`) is the one `rsat_b` states |
 | `Tgt::None` (`plain.rs`) | none | "no variable": a store that agrees with another on every binding, for `lemma_fin_bind` |
-| `Store::wf`, `limit` | `supp_ok` (`GoatDefs.v`), loosely | the store's support is inside the variables handed out |
+| `Store::wf`, `limit` | `supp_ok` (`Calculus/Defs.v`), loosely | the store's support is inside the variables handed out |
 | `Table::reading_at`, `reading`, `holds`, `write_ensures` | none (store semantics) | specify the table, not the calculus |
 
 ### The audit of `UnifierMostGeneral` (D5, stage C1)
 
-Statement A takes `UnifierMostGeneral` (`GoatUnifySpec.v`) as a hypothesis, and the Verus
+Statement A takes `UnifierMostGeneral` (`Completeness/UnifierSpec.v`) as a hypothesis, and the Verus
 theorem for `Unifier::unify` is meant to restate it (ADR 0044, amendment 2026-12-11, stages V3
 to V5). One row per premise and conclusion names the Verus spec function that states it today.
 "none" means no spec function exists yet; the stage that adds it is in the last column. As
 with every row of the table above, nothing machine-checks the correspondence, and the reviewer
 reads both sides.
 
-| `UnifierMostGeneral` part | Coq text (`GoatUnifySpec.v`) | Verus spec fn today | Until |
+| `UnifierMostGeneral` part | Coq text (`Completeness/UnifierSpec.v`) | Verus spec fn today | Until |
 | --- | --- | --- | --- |
-| input shape: `pf`, `atT n`, `DOk D n` | `pf`, `atT` (`GoatCompleteRfRows.v`), `DOk` (`GoatInferSort.v`) | `typ_below`, `rw_below`, `Store::wf` | nothing |
+| input shape: `pf`, `atT n`, `DOk D n` | `pf`, `atT` (`Completeness/Unifier/RecordRows.v`), `DOk` (`Inference/Sorts.v`) | `typ_below`, `rw_below`, `Store::wf` | nothing |
 | the class of the inputs (amendment 2026-12-14, fourth part) | `UnifierMostGeneralOn C`; `UnifierMostGeneralCertain` at `verusClass` (`certainT`, `bindsTo`), `UnifierMostGeneralUncertain` at its complement | `mg_arm` (`xf_in`: `xf_t`, `xf_rw` of the two `full`s; or `res` of one side a variable and of the other neither it nor a record). `certainT` also excludes `typ_Grp` and `typ_Mu`; `xf_t` excludes `Rec` and admits `Variant` | done; `UnifierMostGeneralUncertain` is not covered (V3d) |
-| premise 1, `KR D d_any Sg` | `KR` (`GoatInferSort.v`): `kres`, `rkres` | `respects`: sorts (`sat_b`, `rsat_b`) and lacks (`rl`: syntactic, a row variable lacks nothing, as `rkok d_any` reads it) | nothing |
+| premise 1, `KR D d_any Sg` | `KR` (`Inference/Sorts.v`): `kres`, `rkres` | `respects`: sorts (`sat_b`, `rsat_b`) and lacks (`rl`: syntactic, a row variable lacks nothing, as `rkok d_any` reads it) | nothing |
 | `DsrtA D Sg` (row sorts `Any` or `Eq`, no `Numeric` or `Quot` atom sent to a record) | `DsrtA`, `DrowA`, `NNA` | none. As a premise it is not needed: `most_general` holds without it. As a conclusion (`PkgF`'s `DsrtA D' S2`) it is not restated: `carries` does not say it of `sg2` | open (conclusion half) |
 | premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`, `ps_args` (an index recursion over a function's arguments, `lemma_ps_func`); `prem_one` asks it of `full(s, t)` (V3c, first part), `lemma_prem_one_func` hands it to the parts (second part), asked by `mg_pre`, so by `most_general`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable) | done on `mg_arm` (V3d); the rest is the gap |
 | premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), `prem_one` asks it of `full(s, t)`, asked by `mg_pre`, so by `most_general`; `rwf` on row-variable images, with `rl` read as `rlacks` | done on `mg_arm` (V3d); the rest is the gap |
@@ -2875,8 +2875,8 @@ reads both sides.
 | premise 5b, `MeetsAgree D Sg T1 T2` (amendment 2026-12-14, second part) | `MeetsAgree`, `Meets`, `junction`, `covered`, `rtail`, `rless`, `rdrop`, `rkeep` | `meets_agree`, `meets_ag`, `meets`, `meets_eq`, `meets_from`, `meet_part`, `row_part`, `junction`, `covered`, `row_tail`, `rw_less`, `rw_drop`, `rw_keep`; `mg_pre` asks it of the two `full`s with the store's lacks. `meet_part` also pairs flags and enters variants, which the calculus does not have (see "As built, V3c, entries that meet through a variable agree") | done on `mg_arm` (V3d); the rest is the gap |
 | premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), asked by `mg_pre` | done on `mg_arm` (V3d); the rest is the gap |
 | (no Coq premise) the flag discipline `fd`: flag variables and type variables are disjoint | none: the calculus has no method flags | `flag_disc` (`fd_t`, `fd_rw`, `fd_flag` of `full(s, a)` and `full(s, b)`, over a set `fs` of flag variables), carried by `fd_carries` inside `carries`; the checker meets it (see "As built, V3c, the flag discipline"); asked by `mg_pre` | done on `mg_arm` (V3d); the rest is the gap |
-| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`GoatDefs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | done on `mg_arm` (V3d); the rest is the gap |
-| success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`GoatCompleteFuel.v`) | `r.plain && !r.refuted`, no escape; `plain_on_fragment` (V4i): under `respects`, `unifies` and `in_fragment`, a run with no `Gap` among `Limit`, `Cycle`, `Ordered`, `Maybe`, `Mirror`, `Open` is plain | `Maybe`, `Mirror`, `Open` emptied (V3c, V4b, "Open for V4"); `Open` lost `bind_var` (V4j) |
+| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`Calculus/Defs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | done on `mg_arm` (V3d); the rest is the gap |
+| success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`Completeness/Core/Fuel.v`) | `r.plain && !r.refuted`, no escape; `plain_on_fragment` (V4i): under `respects`, `unifies` and `in_fragment`, a run with no `Gap` among `Limit`, `Cycle`, `Ordered`, `Maybe`, `Mirror`, `Open` is plain | `Maybe`, `Mirror`, `Open` emptied (V3c, V4b, "Open for V4"); `Open` lost `bind_var` (V4j) |
 | (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` (V4e) | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits`. The checker types a list as a recursive type, so `no_rec` leaves out list programs, which `plain e` keeps (V3d) | the final lemma assumes it of the first store and pair; every plain step keeps it (V4i), so no later step leaves it |
 | conclusion 1, the re-choice `Sg'` at atoms dead-only in both inputs (amendment 2026-12-14), with `teqD` images | `ReChoice`, `occT`, `deadT`, `deadOnly` | `re_at`, `same_at`, `occ_t`, `occ_args`, `occ_rw`, `dead_t`, `dead_rw`, `dead_only`, `re_free`, `re_bound`, `re_at_s`, `re_choice` (of the two `full`s), in `mg_step` as `exists sg1`: at every atom `sg1` gives `sg`'s type and row images, or the atom stands in `full(s, a)` or `full(s, b)` and every occurrence, as a type or a row variable, is inside a field `sg` reads absent, or (Verus only, amendment 2026-12-14, third part) the atom is bound in the store and `sg1` reads it as its binding's reading, which has such an atom; and `kall` of the images under `sg1` and `sg`. Same atoms as Coq, except that `occ_t` and `dead_t` also walk a method flag (the calculus has none) and neither enters a recursive type (outside the fragment). Every arm closes with `sg1 = sg`. `lemma_dead_frame`, `lemma_re_keeps_parts_dead` and `lemma_re_keeps_seq` give the frame and the composition of re-choices for any images (see "As built, V3c, the re-choice widened to dead-only atoms") | done on `mg_arm` (V3d); the rest is the gap |
 | conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |

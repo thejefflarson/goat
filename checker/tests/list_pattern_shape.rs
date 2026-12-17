@@ -1,5 +1,5 @@
 //! The decision tree lowering builds for a list pattern, which `ltree`, `lmatch`,
-//! `lit_bind` and `lps_wrap` in `proofs/GoatDen.v` denote (ADR 0030): the arms
+//! `lit_bind` and `lps_wrap` in `proofs/Syntax/Denotation/Denotation.v` denote (ADR 0030): the arms
 //! of a `match` on `Empty` and `Link`, one nested match for each item the
 //! pattern takes, a `let` for each name read off the list node the tree took
 //! apart, and the trap (which the proof writes as a term that never returns)

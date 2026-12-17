@@ -1,6 +1,6 @@
 //! Recursion in the checker: every `program(...)` binding in a `let` chain is
 //! one order-free, mutually recursive group at any block depth (ADR 0003). The
-//! proofs model that as an n-ary `letrec` of functions (`proofs/GoatDefs.v`,
+//! proofs model that as an n-ary `letrec` of functions (`proofs/Calculus/Defs.v`,
 //! `T_Letrec`), and the group's functions are generalized once the group is
 //! typed.
 

@@ -10,7 +10,7 @@ exceptions=.github/structure/file-size-exceptions
 
 # Files nobody edits by hand: lockfiles, the vendored WAMR, the table core_roundtrip.rs writes,
 # and PDFs (also caught as binary, listed so the intent is plain).
-excluded='(^|/)Cargo\.lock$|(^|/)package-lock\.json$|^wamr/vendor/|^proofs/GoatPrinterTable\.v$|\.pdf$'
+excluded='(^|/)Cargo\.lock$|(^|/)package-lock\.json$|^wamr/vendor/|^proofs/Syntax/Printer/Table\.v$|\.pdf$'
 
 git ls-files --eol \
   | awk -F'\t' '$1 !~ /^i\/-text/ { print $2 }' \

@@ -116,7 +116,7 @@ fn a_spread_with_a_computed_base_keeps_one_type() {
     assert!(errors[0].message.contains("type mismatch"), "{errors:?}");
 }
 
-// The calculus's `is_gen_value` (`proofs/GoatDefs.v`) is unit, constants, names,
+// The calculus's `is_gen_value` (`proofs/Calculus/Defs.v`) is unit, constants, names,
 // functions and records of those; every other term keeps one type.
 
 #[test]

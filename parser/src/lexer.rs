@@ -384,7 +384,7 @@ mod tests {
         );
     }
 
-    /// The Coq model of the lexer (`proofs/GoatLex.v`) decides ASCII itself and
+    /// The Coq model of the lexer (`proofs/Syntax/Lexer/Lexer.v`) decides ASCII itself and
     /// takes only the tables for code points of 128 and up as parameters.
     #[test]
     fn ascii_identifier_characters_are_letters_digits_and_underscore() {
