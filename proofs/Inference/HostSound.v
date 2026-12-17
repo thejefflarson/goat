@@ -100,7 +100,7 @@ Proof.
   rewrite host_env_cons, apC_app, apC_single, IH. unfold apS. simpl. rewrite (host_ty_ap s T HT). reflexivity.
 Qed.
 
-Lemma host_env_host : forall Ts, Forall host_ty Ts -> Goat.Soundness.Meta.host_ctx (host_env Ts).
+Lemma host_env_host : forall Ts, Forall host_ty Ts -> Goat.Soundness.Progress.host_ctx (host_env Ts).
 Proof. intros Ts HTs x s Hb. exact (host_env_binds _ _ _ _ HTs Hb). Qed.
 
 Theorem infer_closed_host_sound : forall fuel Ts e D T,
@@ -123,7 +123,7 @@ Qed.
 (* Soundness for a program typed at a kinding environment that constrains
    finitely many atoms, as the algorithm's does. *)
 Lemma soundness_host_supp : forall D S G e T e',
-  supp_ok D S -> Goat.Soundness.Meta.host_ctx G -> typing D G e T -> @hmultistep G e e' ->
+  supp_ok D S -> Goat.Soundness.Progress.host_ctx G -> typing D G e T -> @hmultistep G e e' ->
   value e' \/ (exists e'', @hstep G e' e'') \/ (exists k, @htraps G e' k).
 Proof.
   intros D S G e T e' HS HG Hty Hms. revert T Hty.
