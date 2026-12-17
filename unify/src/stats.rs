@@ -1,10 +1,8 @@
 //! Debug-only counts of how often the plain fragment keeps a record pair and why it lets one go.
-//! The counters are process-wide atomics and are compiled out of release builds.
-
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+//! The counts live in a [`Stats`] value the unifier carries and the caller reads back.
 
 /// Why `Unifier::unify_row` was called on a pair of rows the plain fragment gave up on.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Escape {
     VarConstrained,
     VarOccurs,
@@ -37,36 +35,63 @@ const REASONS: [Escape; 13] = [
     Escape::FuelOrLost,
 ];
 
-static ROWS: AtomicU64 = AtomicU64::new(0);
-static ROWS_PLAIN: AtomicU64 = AtomicU64::new(0);
-static ESCAPES: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
+/// What one inference run counted, in debug builds. A [`Stats`] a caller hands to a check
+/// comes back holding its counts added to whatever it held.
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    rows: u64,
+    rows_plain: u64,
+    escapes: [u64; REASONS.len()],
+    calls: [u64; CLASSES],
+    classing: bool,
+}
 
-pub fn rows_finished(plain: bool) {
-    if cfg!(debug_assertions) {
-        ROWS.fetch_add(1, Ordering::Relaxed);
-        if plain {
-            ROWS_PLAIN.fetch_add(1, Ordering::Relaxed);
+impl Stats {
+    /// Count top-level calls by class too. Off by default, since the count walks both inputs.
+    pub fn classing_calls() -> Stats {
+        Stats {
+            classing: cfg!(debug_assertions),
+            ..Stats::default()
         }
     }
-}
 
-pub fn row_escaped(why: Escape) {
-    if cfg!(debug_assertions) {
-        ESCAPES[why as usize].fetch_add(1, Ordering::Relaxed);
+    pub fn rows_finished(&mut self, plain: bool) {
+        if cfg!(debug_assertions) {
+            self.rows += 1;
+            self.rows_plain += u64::from(plain);
+        }
     }
-}
 
-/// `(record pairs unified, of which plain, escapes by reason)` since the process started.
-pub fn snapshot() -> (u64, u64, Vec<(Escape, u64)>) {
-    let by_reason = REASONS
-        .iter()
-        .map(|why| (*why, ESCAPES[*why as usize].load(Ordering::Relaxed)))
-        .collect();
-    (
-        ROWS.load(Ordering::Relaxed),
-        ROWS_PLAIN.load(Ordering::Relaxed),
-        by_reason,
-    )
+    pub fn row_escaped(&mut self, why: Escape) {
+        if cfg!(debug_assertions) {
+            self.escapes[why as usize] += 1;
+        }
+    }
+
+    pub fn classing(&self) -> bool {
+        self.classing
+    }
+
+    pub fn call_classed(&mut self, class: CallClass) {
+        self.calls[class as usize] += 1;
+    }
+
+    /// `(record pairs unified, of which plain)`.
+    pub fn rows(&self) -> (u64, u64) {
+        (self.rows, self.rows_plain)
+    }
+
+    pub fn escapes(&self) -> Vec<(Escape, u64)> {
+        REASONS
+            .iter()
+            .map(|why| (*why, self.escapes[*why as usize]))
+            .collect()
+    }
+
+    /// Top-level calls of `class`.
+    pub fn calls(&self, class: CallClass) -> u64 {
+        self.calls[class as usize]
+    }
 }
 
 /// Where a top-level `Unifier::unify` call stands against the class `unify_plain`'s most-general
@@ -82,23 +107,30 @@ pub enum CallClass {
     Large,
 }
 
-static CLASSING: AtomicBool = AtomicBool::new(false);
-static CALLS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+const CLASSES: usize = 4;
 
-/// Start counting calls by class. Off by default, since the count walks both inputs.
-pub fn class_calls() {
-    CLASSING.store(cfg!(debug_assertions), Ordering::Relaxed);
-}
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
 
-pub fn classing_calls() -> bool {
-    CLASSING.load(Ordering::Relaxed)
-}
+    #[test]
+    fn counts_stay_in_the_value_that_took_them() {
+        let (mut a, b) = (Stats::default(), Stats::default());
+        a.rows_finished(true);
+        a.rows_finished(false);
+        a.row_escaped(Escape::Rec);
+        assert_eq!(a.rows(), (2, 1));
+        assert_eq!(b.rows(), (0, 0));
+        assert!(a.escapes().contains(&(Escape::Rec, 1)));
+    }
 
-pub fn call_classed(class: CallClass) {
-    CALLS[class as usize].fetch_add(1, Ordering::Relaxed);
-}
-
-/// Top-level calls of `class` since counting started.
-pub fn calls(class: CallClass) -> u64 {
-    CALLS[class as usize].load(Ordering::Relaxed)
+    #[test]
+    fn calls_are_classed_only_when_asked() {
+        assert!(!Stats::default().classing());
+        let mut stats = Stats::classing_calls();
+        assert!(stats.classing());
+        stats.call_classed(CallClass::Maybe);
+        assert_eq!(stats.calls(CallClass::Maybe), 1);
+        assert_eq!(stats.calls(CallClass::Rec), 0);
+    }
 }

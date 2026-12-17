@@ -250,6 +250,13 @@ Proof.
   - apply IH. exact H2.
 Qed.
 
+Lemma nodup_b_complete : forall l, NoDup l -> nodup_b l = true.
+Proof.
+  intros l H. induction H as [|a l Hn _ IH]; [ reflexivity | ]. cbn [nodup_b]. rewrite IH, Bool.andb_true_r.
+  apply Bool.negb_true_iff. destruct (existsb (Nat.eqb a) l) eqn:E; [ | reflexivity ].
+  apply existsb_exists in E. destruct E as [y [Hy Hb]]. apply Nat.eqb_eq in Hb. subst. contradiction.
+Qed.
+
 Lemma arms_wf_b_sound : forall w ars, arms_wf_b w ars = true -> arms_wf w ars.
 Proof.
   intros w ars H. unfold arms_wf_b in H. rewrite !Bool.andb_true_iff in H.

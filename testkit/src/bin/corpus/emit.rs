@@ -1,12 +1,13 @@
 use crate::known::{EXPECT_ACCEPT, R1_DIFFERS, R1_FALLBACK_LOOPS};
+use goat_checker::check_with_stats;
 use goat_checker::export::{Reader, closed_fields, read_params};
 use goat_checker::hir::walk::for_each_node;
 use goat_checker::hir::{BinOp, Expr, ExprKind};
 use goat_checker::lower::Lowered;
 use goat_checker::ty::{Group, Row, Ty, TypeVar};
 use goat_checker::{Checked, ErrorKind};
-use goat_testkit::turtle::{check_with_prelude, lower_with_prelude};
-use goat_unify::stats::{CallClass, calls};
+use goat_testkit::turtle::{self, lower_with_prelude};
+use goat_unify::stats::{CallClass, Stats};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write;
 use std::sync::Arc;
@@ -254,7 +255,7 @@ const LIST_PRELUDE: &str = "tag List = Empty | Link(_, List)\n";
 /// The line for `source`, or why it is not a program of the fragment, and
 /// how many entries the checker cut because a record would have to contain
 /// itself (`E` when it rejects the program).
-fn cycle_line(source: &str) -> Result<(String, String), Skip> {
+fn cycle_line(source: &str, stats: &mut Stats) -> Result<(String, String), Skip> {
     let (lowered, prelude) = match lower_with_prelude("", source) {
         Ok(lowered) if lowered.errors.is_empty() => (lowered, ""),
         _ => (
@@ -265,7 +266,7 @@ fn cycle_line(source: &str) -> Result<(String, String), Skip> {
     if !lowered.errors.is_empty() {
         return Err(Skip::Rejected);
     }
-    let checked = check_with_prelude(prelude, source);
+    let checked = check_with_stats(prelude, &turtle::vocab(), source, stats);
     let errors = checked.as_ref().err();
     let flagged = |kind| errors.is_some_and(|es| es.iter().any(|e| e.kind == kind));
     let (method_flag, resource_limit) = (
@@ -365,15 +366,17 @@ pub fn write(sources: &[String], cycles: bool, maybe_calls: bool) {
     let mut seen = HashSet::new();
     let mut skipped: BTreeMap<Skip, usize> = BTreeMap::new();
     let mut kept = 0;
-    if maybe_calls {
-        goat_unify::stats::class_calls();
-    }
+    let mut stats = if maybe_calls {
+        Stats::classing_calls()
+    } else {
+        Stats::default()
+    };
     let (mut reaching, mut kept_reaching, mut kept_rec, mut accepted_reaching) = (0, 0, 0, 0);
     for source in sources {
-        let before = (calls(CallClass::Maybe), calls(CallClass::Rec));
-        let line = cycle_line(source);
-        let reached = calls(CallClass::Maybe) > before.0;
-        let rec_only = !reached && calls(CallClass::Rec) > before.1;
+        let before = (stats.calls(CallClass::Maybe), stats.calls(CallClass::Rec));
+        let line = cycle_line(source, &mut stats);
+        let reached = stats.calls(CallClass::Maybe) > before.0;
+        let rec_only = !reached && stats.calls(CallClass::Rec) > before.1;
         reaching += usize::from(reached);
         match line {
             Ok((line, cuts)) => {
@@ -409,10 +412,10 @@ pub fn write(sources: &[String], cycles: bool, maybe_calls: bool) {
         eprintln!(
             "corpus: unify calls: {} in mg_arm; outside it, {} with an entry of uncertain \
              presence, {} with a recursive type, {} too large to read",
-            calls(CallClass::Covered),
-            calls(CallClass::Maybe),
-            calls(CallClass::Rec),
-            calls(CallClass::Large)
+            stats.calls(CallClass::Covered),
+            stats.calls(CallClass::Maybe),
+            stats.calls(CallClass::Rec),
+            stats.calls(CallClass::Large)
         );
     }
     for (skip, n) in skipped {

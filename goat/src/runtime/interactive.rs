@@ -2,64 +2,45 @@
 //! events, and stream each frame it draws to a [`SceneSink`].
 
 use super::Guest;
-pub use crate::events::{Event, Reloaded, ResetReason};
+pub use crate::events::{Event, EventValue, Payload, Reloaded, ResetReason};
 use crate::{Host, Scene, SceneSink};
-use std::marker::PhantomData;
 use std::time::{Duration, Instant};
 use wasmtime::Engine;
 
 const EVENT_PREFIX: &str = "goat_event_";
 
-/// An event a host can send: the tag of the `goat_event_<Tag>` constructor the
-/// program exports for it, and how to build the event value in the guest. The
-/// vocabulary's event set (ADR 0020) is the implementor's.
-pub trait HostEvent {
-    fn tag(&self) -> &'static str;
-
-    /// Call `constructor` on `guest` with this event's payload, returning the
-    /// event object it builds.
-    fn construct<H: Host + 'static>(
-        &self,
-        guest: &mut Guest<H>,
-        constructor: &str,
-    ) -> Result<i32, String>;
-}
-
-impl HostEvent for Event {
-    fn construct<H: Host + 'static>(
-        &self,
-        guest: &mut Guest<H>,
-        constructor: &str,
-    ) -> Result<i32, String> {
-        match self {
-            Event::Tick(dt) => guest.call(constructor, *dt),
-            Event::KeyDown(key) | Event::KeyUp(key) => {
-                let key = guest.string(key)?;
-                guest.call(constructor, key)
-            }
-            Event::PointerMove { x, y }
-            | Event::PointerDown { x, y }
-            | Event::PointerUp { x, y } => guest.call(constructor, (*x, *y)),
+/// Call the `constructor` export on `guest` with the event's payload,
+/// returning the event object it builds.
+fn construct<H: Host + 'static>(
+    guest: &mut Guest<H>,
+    constructor: &str,
+    payload: &Payload,
+) -> Result<i32, String> {
+    match payload {
+        Payload::Float(x) => guest.call(constructor, *x),
+        Payload::Text(text) => {
+            let text = guest.string(text)?;
+            guest.call(constructor, text)
         }
-    }
-
-    fn tag(&self) -> &'static str {
-        Event::tag(self)
+        Payload::Point(x, y) => guest.call(constructor, (*x, *y)),
+        Payload::TextInt(text, n) => {
+            let text = guest.string(text)?;
+            guest.call(constructor, (text, *n))
+        }
+        Payload::IntPair(a, b) => guest.call(constructor, (*a, *b)),
     }
 }
 
 /// A running interactive program. Any trap stops it for good: later calls
 /// fail, since a half-run `update` leaves no model worth continuing from.
-/// `E` is the host's event type; the default is the turtle's.
-pub struct Interactive<S: SceneSink + 'static, E: HostEvent = Event> {
+pub struct Interactive<S: SceneSink + 'static> {
     guest: Guest<Scene<S>>,
     model: Option<i32>,
     subscriptions: Vec<String>,
-    events: PhantomData<fn(&E)>,
     carried: Duration,
 }
 
-impl<S: SceneSink + 'static, E: HostEvent> Interactive<S, E> {
+impl<S: SceneSink + 'static> Interactive<S> {
     /// Instantiate `wasm` and run its top-level code, which yields the first
     /// model.
     pub fn new(wasm: &[u8], sink: S) -> Result<Self, String> {
@@ -108,7 +89,6 @@ impl<S: SceneSink + 'static, E: HostEvent> Interactive<S, E> {
             guest,
             model: Some(model),
             subscriptions,
-            events: PhantomData,
             carried: Duration::ZERO,
         })
     }
@@ -191,13 +171,17 @@ impl<S: SceneSink + 'static, E: HostEvent> Interactive<S, E> {
 
     /// Deliver `event` to `update`. Returns false, doing nothing, if the
     /// program does not handle that kind of event.
-    pub fn send(&mut self, event: &E) -> Result<bool, String> {
-        let tag = event.tag();
+    pub fn send(&mut self, event: &EventValue) -> Result<bool, String> {
+        let tag = event.tag;
         if !self.subscriptions.iter().any(|s| s == tag) {
             return Ok(false);
         }
         let model = self.model.take().ok_or(STOPPED)?;
-        let built = event.construct(&mut self.guest, &format!("{EVENT_PREFIX}{tag}"))?;
+        let built = construct(
+            &mut self.guest,
+            &format!("{EVENT_PREFIX}{tag}"),
+            &event.payload,
+        )?;
         self.model = Some(self.guest.call("goat_update", (model, built))?);
         Ok(true)
     }

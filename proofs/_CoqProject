@@ -26,6 +26,7 @@ Calculus/Freshening.v
 Calculus/SubstHM.v
 Soundness/SchemeSubst.v
 Soundness/ContextSubst.v
+Soundness/SubstClosure.v
 Soundness/TypeSubst.v
 Soundness/TermSubst.v
 Soundness/Sound.v

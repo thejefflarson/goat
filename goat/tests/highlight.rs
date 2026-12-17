@@ -4,8 +4,8 @@
 //! only has to agree with it.
 #![cfg(feature = "native")]
 
-use goat::runtime::{Guest, HostEvent, Interactive};
-use goat::{Host, HostInterface, SceneCommand, SceneHost};
+use goat::runtime::Interactive;
+use goat::{EventValue, HostInterface, Payload, SceneCommand, SceneHost};
 use goat_parser::lexer::{self, TokenKind};
 use std::collections::HashSet;
 use std::fs;
@@ -16,44 +16,21 @@ use goat_testkit::corpus;
 
 const HIGHLIGHTER: &str = include_str!("../../editor/highlight.goat");
 
-#[derive(Clone, Debug, PartialEq)]
-enum EditorEvent {
-    Edited { text: String, cursor: i64 },
-    Selected { anchor: i64, head: i64 },
-    HostTags { names: String },
+fn edited(text: &str, cursor: i64) -> EventValue {
+    EventValue::new("Edited", Payload::TextInt(text.to_string(), cursor))
 }
 
-impl HostEvent for EditorEvent {
-    fn tag(&self) -> &'static str {
-        match self {
-            EditorEvent::Edited { .. } => "Edited",
-            EditorEvent::Selected { .. } => "Selected",
-            EditorEvent::HostTags { .. } => "HostTags",
-        }
-    }
+fn selected(anchor: i64, head: i64) -> EventValue {
+    EventValue::new("Selected", Payload::IntPair(anchor, head))
+}
 
-    fn construct<H: Host + 'static>(
-        &self,
-        guest: &mut Guest<H>,
-        constructor: &str,
-    ) -> Result<i32, String> {
-        match self {
-            EditorEvent::Edited { text, cursor } => {
-                let text = guest.string(text)?;
-                guest.call(constructor, (text, *cursor))
-            }
-            EditorEvent::Selected { anchor, head } => guest.call(constructor, (*anchor, *head)),
-            EditorEvent::HostTags { names } => {
-                let names = guest.string(names)?;
-                guest.call(constructor, names)
-            }
-        }
-    }
+fn host_tags_event(names: String) -> EventValue {
+    EventValue::new("HostTags", Payload::Text(names))
 }
 
 type Span = (i64, i64, String);
 
-fn editor() -> Interactive<SceneHost, EditorEvent> {
+fn editor() -> Interactive<SceneHost> {
     let wasm = goat::compile(
         HIGHLIGHTER,
         goat::Target::Wasm(goat::Profile::Desktop),
@@ -67,11 +44,8 @@ fn editor() -> Interactive<SceneHost, EditorEvent> {
     Interactive::with_timeout(&wasm, SceneHost::default(), Duration::from_secs(60)).unwrap()
 }
 
-fn edit(editor: &mut Interactive<SceneHost, EditorEvent>, text: &str) -> Vec<Span> {
-    let event = EditorEvent::Edited {
-        text: text.to_string(),
-        cursor: 0,
-    };
+fn edit(editor: &mut Interactive<SceneHost>, text: &str) -> Vec<Span> {
+    let event = edited(text, 0);
     assert!(editor.send(&event).unwrap());
     editor.draw().unwrap();
     let commands = std::mem::take(&mut editor.sink_mut().commands);
@@ -103,12 +77,10 @@ fn host_tags(host: &HostInterface) -> HashSet<String> {
     tags
 }
 
-fn declare_tags(editor: &mut Interactive<SceneHost, EditorEvent>, tags: &HashSet<String>) {
+fn declare_tags(editor: &mut Interactive<SceneHost>, tags: &HashSet<String>) {
     let mut names: Vec<&str> = tags.iter().map(String::as_str).collect();
     names.sort_unstable();
-    let event = EditorEvent::HostTags {
-        names: names.join(" "),
-    };
+    let event = host_tags_event(names.join(" "));
     assert!(editor.send(&event).unwrap());
 }
 
@@ -134,12 +106,12 @@ fn oracle(source: &str, tags: &HashSet<String>) -> Vec<Span> {
         .collect()
 }
 
-fn assert_agrees(editor: &mut Interactive<SceneHost, EditorEvent>, name: &str, source: &str) {
+fn assert_agrees(editor: &mut Interactive<SceneHost>, name: &str, source: &str) {
     assert_agrees_with(editor, name, source, &HashSet::new());
 }
 
 fn assert_agrees_with(
-    editor: &mut Interactive<SceneHost, EditorEvent>,
+    editor: &mut Interactive<SceneHost>,
     name: &str,
     source: &str,
     tags: &HashSet<String>,
@@ -322,11 +294,7 @@ fn a_new_edit_replaces_the_old_spans_and_other_events_change_nothing() {
     let mut editor = editor();
     assert_eq!(edit(&mut editor, "1").len(), 1);
     assert_eq!(edit(&mut editor, "if x then 1 done").len(), 4);
-    assert!(
-        !editor
-            .send(&EditorEvent::Selected { anchor: 0, head: 3 })
-            .unwrap()
-    );
+    assert!(!editor.send(&selected(0, 3)).unwrap());
     editor.draw().unwrap();
     let frame = std::mem::take(&mut editor.sink_mut().commands);
     let spans = frame

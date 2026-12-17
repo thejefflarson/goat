@@ -21,7 +21,7 @@ impl Inferer {
                 &contract.init,
                 format!(
                     "init must be a record, like {{x: 0, y: 0}}, not `{}`",
-                    self.u.shown(&model)
+                    self.shown_ty(&model)
                 ),
             );
             return;
@@ -38,7 +38,7 @@ impl Inferer {
                 &contract.update,
                 format!(
                     "update must be a function of a model and an event, like program(model, event); this is `{}`",
-                    self.u.shown(&other)
+                    self.shown_ty(&other)
                 ),
             ),
         }
@@ -54,7 +54,7 @@ impl Inferer {
                         &contract.draw,
                         format!(
                             "draw must return a list of shapes, like [Line({{x1: 0, y1: 0, x2: 5, y2: 5, color: \"black\"}})], not `{}`",
-                            self.u.shown(&ret)
+                            self.shown_ty(&ret)
                         ),
                     );
                 }
@@ -63,7 +63,7 @@ impl Inferer {
                 &contract.draw,
                 format!(
                     "draw must be a function of the model, like program(model); this is `{}`",
-                    self.u.shown(&other)
+                    self.shown_ty(&other)
                 ),
             ),
         }
@@ -79,7 +79,7 @@ impl Inferer {
         }
 
         if let Some(function) = self.u.finish(&model).find_plain_func() {
-            let function = self.u.shown(function);
+            let function = self.shown_ty(function);
             self.contract_error(
                 &contract.init,
                 format!(
@@ -99,7 +99,7 @@ impl Inferer {
                 binding,
                 format!(
                     "update's second argument must be an event, a tag like Tick(dt) or KeyDown(key), not `{}`",
-                    self.u.shown(event)
+                    self.shown_ty(event)
                 ),
             );
             return;
@@ -187,7 +187,7 @@ impl Inferer {
     ) {
         let before = self.errors.len();
         self.unify(actual, expected, binding.span);
-        let expected = self.u.shown(expected);
+        let expected = self.shown_ty(expected);
         for error in &mut self.errors[before..] {
             error.message = format!("{what} `{expected}`: {}", error.message);
         }

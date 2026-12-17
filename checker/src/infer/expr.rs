@@ -4,6 +4,7 @@ use crate::lower::payload;
 impl Inferer {
     #[cold]
     pub(super) fn report_not_callable(&mut self, span: Span, ty: &Ty) {
+        let ty = self.text(ty);
         self.errors.push(GoatError::new(
             span,
             format!(
@@ -19,7 +20,7 @@ impl Inferer {
         for (operand, side) in operands {
             let ty = self.infer(operand);
             let before = self.errors.len();
-            let found = self.undecided_as_int(self.u.resolve(&ty));
+            let found = self.text(&self.undecided_as_int(self.u.resolve(&ty)));
             self.unify_use(operand, &ty, &Ty::Bool, operand.span);
             if let Some(err) = self.errors[before..].first_mut()
                 && err.message.starts_with("type mismatch")
@@ -259,6 +260,7 @@ impl Inferer {
                 true
             }
             other => {
+                let other = self.text(&other);
                 self.errors.push(GoatError::new(
                     scrutinee.span,
                     format!(

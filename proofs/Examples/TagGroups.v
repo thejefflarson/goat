@@ -193,22 +193,6 @@ Qed.
    value.  Link(true, Link("a", Empty)) has no derivation, because the tail
    would have to be a list of Bool and it is a list of String. *)
 
-Lemma true_inv : forall D G T, typing D G e_true T -> teqD D typ_Bool T.
-Proof.
-  intros D G T H. remember e_true as e0 eqn:He.
-  induction H; try discriminate He.
-  - apply teqD_refl.
-  - eauto using teqD_trans.
-Qed.
-
-Lemma str_inv : forall D G q T, typing D G (e_str q) T -> teqD D typ_String T.
-Proof.
-  intros D G q T H. remember (e_str q) as e0 eqn:He.
-  induction H; try discriminate He.
-  - eauto using teqD_trans.
-  - apply teqD_refl.
-Qed.
-
 (* Link(h, t) at a type: the head has the type of the group's parameter, and
    the tail is a list of the same parameter. *)
 Lemma link_inv : forall D G h t T, typing D G (link h t) T ->

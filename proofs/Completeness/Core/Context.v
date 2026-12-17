@@ -160,9 +160,6 @@ Definition SOk (n : nat) (sc : scheme) : Prop :=
 
 Definition GOk (n : nat) (G : ctx) : Prop := Forall (fun b => SOk n (snd b)) G.
 
-Lemma ftv_sch_mono : forall T, ftv_sch (sch_mono T) [=] ftv_typ T.
-Proof. intros T. unfold ftv_sch. cbn [sch_mono s_body s_tq]. fsetdec. Qed.
-
 Lemma SOk_mono : forall n T, TOk n T -> EvT T -> SOk n (sch_mono T).
 Proof.
   intros n T [H1 H2] HE. refine (conj (WfSch_mono T HE) (conj _ (conj H1 _))).
@@ -218,9 +215,6 @@ Proof.
   - exact (SOk_mono_le _ _ _ Hl Hb).
   - exact IH.
 Qed.
-
-Lemma apS_mono : forall s T, apS s (sch_mono T) = sch_mono (apT s T).
-Proof. reflexivity. Qed.
 
 (* A step that is [OkS] fixes the odd atoms a scheme quantifies. *)
 Lemma OkS_fix_tq : forall s sc, OkS s -> WfSch sc -> forall a, a `in` s_tq sc -> sT s a = typ_Var a.

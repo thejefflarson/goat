@@ -25,24 +25,6 @@ Arguments bt_ring_overflow o a%_znum_scope b%_znum_scope _ _.
 Arguments bt_whole_overflow o a%_znum_scope b%_znum_scope _ _ _.
 Arguments st_tofloat {G} z%_znum_scope d.
 
-(* ---- inversion for the literals, used by the rejections below ---- *)
-
-Lemma str_inv : forall D G q T, typing D G (e_str q) T -> teqD D typ_String T.
-Proof.
-  intros D G q T H. remember (e_str q) as e0 eqn:He.
-  induction H; try discriminate He.
-  - eapply teqD_trans; [ apply IHtyping; exact He | assumption ].
-  - apply teqD_refl.
-Qed.
-
-Lemma true_inv : forall D G T, typing D G e_true T -> teqD D typ_Bool T.
-Proof.
-  intros D G T H. remember e_true as e0 eqn:He.
-  induction H; try discriminate He.
-  - apply teqD_refl.
-  - eapply teqD_trans; [ apply IHtyping; exact He | assumption ].
-Qed.
-
 (* What an operator's signature rules out, after the operand types are known. *)
 Ltac sig_absurd Hs :=
   inversion Hs; subst;

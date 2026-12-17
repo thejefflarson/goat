@@ -17,28 +17,24 @@
 
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
+Require Export Goat.Calculus.OttLemmas.
 Require Import Stdlib.Lists.List.
 
 (* ------------------------------------------------------------------ *)
 (* L1: equivalence + congruence.                                       *)
-(* reflexivity is [Goat.Calculus.OttLemmas.teq_refl_ott_lemmas]/[req_refl] (derived by mutual   *)
+(* reflexivity is [teq_req_refl] from OttLemmas (derived by mutual     *)
 (* induction, since the relation states no reflexivity rule); symmetry, *)
 (* transitivity and the per-constructor congruences are the generated   *)
 (* constructors [teq_sym]/[teq_trans]/[teq_arrow]/[teq_rec]/[req_head]   *)
-(* etc.  We re-derive reflexivity here to keep the file self-contained.  *)
+(* etc.                                                                  *)
 (* ------------------------------------------------------------------ *)
 
 Scheme typ_mutind := Induction for typ Sort Prop
 with   row_mutind := Induction for row Sort Prop.
-Combined Scheme typ_row_mutind from typ_mutind, row_mutind.
 
 Scheme teq_mutind := Induction for teq Sort Prop
 with   req_mutind := Induction for req Sort Prop.
 Combined Scheme teq_req_mutind from teq_mutind, req_mutind.
-
-Lemma teq_req_refl :
-  (forall T : typ, teq T T) /\ (forall R : row, req R R).
-Proof. apply typ_row_mutind; intros; eauto. Qed.
 
 Lemma teq_refl : forall T, teq T T. Proof. apply teq_req_refl. Qed.
 Lemma req_refl : forall R, req R R. Proof. apply teq_req_refl. Qed.

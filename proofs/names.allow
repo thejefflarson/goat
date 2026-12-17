@@ -4,10 +4,3 @@
 # files cannot share one copy, either because neither imports the other or because
 # callers reach the lemma only through the file whose copy would be deleted.
 
-apS_mono  Completeness/Core/Context.v  Inference/Sound.v  # stated identically in both
-ea_inj  Completeness/Core/Freshen.v  Inference/Sorts.v  # stated identically in both
-ftv_sch_mono  Completeness/Core/Context.v  Soundness/ContextSubst.v  # stated identically in both
-nodup_b_complete  Completeness/Fragment/FromTyping.v  Completeness/Fragment/RecordLiteral.v  # stated identically in both
-str_inv  Examples/Operators.v  Examples/TagGroups.v  # stated identically in both
-teq_req_refl  Calculus/OttLemmas.v  Calculus/Rows.v  # stated identically in both
-true_inv  Examples/Operators.v  Examples/TagGroups.v  # stated identically in both

@@ -6,14 +6,27 @@ use goat_checker::hir::walk::for_each_node;
 use goat_checker::ty::Ty;
 use goat_checker::{Checked, GoatError, check_pruning};
 use goat_testkit::turtle::{self, PRELUDE};
+use goat_unify::stats::Stats;
 use std::time::Instant;
 
 fn full(source: &str) -> Result<Checked, Vec<GoatError>> {
-    check_pruning(PRELUDE, &turtle::vocab(), source, false)
+    check_pruning(
+        PRELUDE,
+        &turtle::vocab(),
+        source,
+        false,
+        &mut Stats::default(),
+    )
 }
 
 fn pruned(source: &str) -> Result<Checked, Vec<GoatError>> {
-    check_pruning(PRELUDE, &turtle::vocab(), source, true)
+    check_pruning(
+        PRELUDE,
+        &turtle::vocab(),
+        source,
+        true,
+        &mut Stats::default(),
+    )
 }
 
 fn bound_names(checked: &Checked) -> Vec<String> {
@@ -157,7 +170,14 @@ fn a_program_that_reaches_nothing_checks_faster_than_the_whole_prelude() {
         (0..5)
             .map(|_| {
                 let start = Instant::now();
-                check_pruning(PRELUDE, &turtle::vocab(), "\"hello\"", prune).unwrap();
+                check_pruning(
+                    PRELUDE,
+                    &turtle::vocab(),
+                    "\"hello\"",
+                    prune,
+                    &mut Stats::default(),
+                )
+                .unwrap();
                 start.elapsed()
             })
             .min()

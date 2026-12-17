@@ -4,7 +4,7 @@
 //! - [`run_to_end`] runs a run-once program (`goat_entry`) against a [`Host`].
 //! - [`Interactive`] drives the ADR 0015 export contract, streaming each frame
 //!   to a [`SceneSink`].
-//!   Its events are the host's own: the turtle's [`Event`], or any [`HostEvent`].
+//!   Its events are the host's own: an [`EventValue`] any vocabulary builds, such as the turtle's [`Event`].
 //!   [`Interactive::reload`] swaps in a recompiled program over the same heap.
 //! - [`Guest`] is the raw instance both are built on.
 
@@ -24,7 +24,7 @@ mod interactive;
 
 pub use goat_abi::{Finished, Run, Stopped};
 
-pub use interactive::{Event, HostEvent, Interactive, Reloaded, ResetReason};
+pub use interactive::{Event, EventValue, Interactive, Payload, Reloaded, ResetReason};
 
 /// The lines the program has printed, and the one it is still writing: `write_*`
 /// extends `line`, `write_end` (and every `print_*`) finishes it.

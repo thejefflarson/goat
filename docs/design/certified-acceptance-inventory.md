@@ -61,7 +61,7 @@ from section 3, over accepted programs.
 | Recursive type (`Ty::Rec`) on a node | `typing` has `T_Fold` and `T_Unfold` only. The checker's types are equi-recursive, and no node carries a fold. ADR 0045, decision 5, adds a conversion. Every list type is one, so any program using a list has such a node (the edge cases are #606's). | 14,682 |
 | Open variant type (`Ty::Variant` with a row variable) | An undeclared tag constructs one. `typ_Grp` has no open form. | 34 |
 | `Kind::Appendable` | The checker defines it and only a unit test constrains with it; no accepted program reaches it (`join` is a prelude function). Nothing to certify. | not reachable |
-| Structural `Ordered` | There is no `Ordered` sort in `proofs/Calculus/Defs.v` (`sort` has `Any`, `Eq`, `Numeric`, `Literal`, `Quot`). The checker's `Kind::Ordered` reads as `Any` in the sorts (`unify/src/kinds.rs`), and `/` is typed by `Quot`. So it needs no rule of its own, but the exporter must not emit it as a sort. | not a rule gap |
+| Structural `Ordered` | There is no `Ordered` sort in `proofs/Calculus/Defs.v` (`sort` has `Any`, `Eq`, `Numeric`, `Literal`, `Quot`). The checker's `Kind::Ordered` reads as `Any` in the sorts (`unify/src/types/kinds.rs`), and `/` is typed by `Quot`. So it needs no rule of its own, but the exporter must not emit it as a sort. | not a rule gap |
 
 Inference-only concepts that never appear in a certificate, because the exporter resolves them:
 flows (Int-to-Float widening decisions, which become `e_tofloat`), held equations (which end as
@@ -70,8 +70,8 @@ to the receiver and the arguments, ADR 0031), and the budget-driven `Forced::Cyc
 
 ## 2. `Typed` and the store, mapped to certificate fields
 
-`Typed` is in `checker/src/infer/`. The store is `goat_unify::store::Store`
-(`unify/src/store.rs`), reached as `inf.u` inside `infer_program`.
+`Typed` is in `checker/src/infer/`. The store is `goat_unify::subst::store::Store`
+(`unify/src/subst/store.rs`), reached as `inf.u` inside `infer_program`.
 
 | Source | Certificate field | Available at the end of inference? |
 |---|---|---|

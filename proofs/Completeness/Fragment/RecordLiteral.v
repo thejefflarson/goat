@@ -115,13 +115,6 @@ Proof.
   - cbn [is_gen_fields]. rewrite Hg1, Hg2. reflexivity.
 Qed.
 
-Lemma nodup_b_complete : forall l, NoDup l -> nodup_b l = true.
-Proof.
-  intros l H. induction H as [|a l Hn _ IH]; [ reflexivity | ]. cbn [nodup_b]. rewrite IH, Bool.andb_true_r.
-  apply Bool.negb_true_iff. destruct (existsb (Nat.eqb a) l) eqn:E; [ | reflexivity ].
-  apply existsb_exists in E. destruct E as [y [Hy Hb]]. apply Nat.eqb_eq in Hb. subst. contradiction.
-Qed.
-
 Lemma Q_rec : forall Dd Gd fs R, no_meth fs = true -> NoDup (fs_labels fs) -> QFields Dd Gd fs R ->
   QStmt Dd Gd (e_rec fs) (typ_Record R).
 Proof.

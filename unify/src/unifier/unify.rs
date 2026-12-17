@@ -179,7 +179,8 @@ impl Outside for Rest<'_> {
         let kind = row_kind(variant);
         self.with(store, |u| {
             if cfg!(debug_assertions) {
-                stats::row_escaped(u.escape_reason(a, b));
+                let why = u.escape_reason(a, b);
+                u.stats.row_escaped(why);
             }
             u.unify_row(a, b, span, kind);
         });
@@ -190,7 +191,7 @@ impl Outside for Rest<'_> {
     }
 
     fn note_rows(&mut self, plain: bool) {
-        stats::rows_finished(plain);
+        self.unifier.stats.rows_finished(plain);
     }
 
     fn assume(&mut self, a: &Ty, b: &Ty) -> Assume {
@@ -210,7 +211,8 @@ impl Outside for Rest<'_> {
         let span = self.span;
         self.with(store, |u| {
             if cfg!(debug_assertions) {
-                stats::row_escaped(u.escape_reason_ty(a, b));
+                let why = u.escape_reason_ty(a, b);
+                u.stats.row_escaped(why);
             }
             u.unify_node(a, b, span);
         });

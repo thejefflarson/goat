@@ -48,7 +48,7 @@ fn main() -> Result<(), String> {
 
     let mut program = Interactive::new(&compile(script(5))?, Circles::default())?;
     for _ in 0..3 {
-        program.send(&Event::Tick(0.016))?;
+        program.send(&Event::Tick(0.016).value())?;
     }
     program.draw()?;
 
