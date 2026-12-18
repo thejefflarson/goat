@@ -1,13 +1,21 @@
 use super::*;
 
+pub(super) fn contract_ty(out: &Outputs, binding: &ContractBinding) -> Ty {
+    out.node_types[&binding.use_id].clone()
+}
+
 impl Inferer {
+    pub(super) fn contract_error(&mut self, binding: &ContractBinding, message: String) {
+        self.diag.errors.push(GoatError::new(binding.span, message));
+    }
+
     /// `init : M`, `update : (M, E) -> M`, `draw : (M) -> List(S)`, with `M` a
     /// record and `E` and `S` variants. The three types are the uses the
     /// root's tail makes, so unifying them here fixes what mono specializes.
     pub(super) fn check_contract(&mut self, contract: &Interactive, vocab: &Vocab) {
         for decoder in &contract.decoders {
             if let Some(expected) = vocab.decoder_ty(&decoder.function) {
-                let actual = self.contract_ty(&decoder.binding);
+                let actual = contract_ty(&self.out, &decoder.binding);
                 let what = format!(
                     "the host's `{}` decodes its events, so it must have the type",
                     decoder.function
@@ -15,7 +23,7 @@ impl Inferer {
                 self.unify_vocab(&decoder.binding, &actual, &expected, &what);
             }
         }
-        let model = self.contract_ty(&contract.init);
+        let model = contract_ty(&self.out, &contract.init);
         if !matches!(self.resolve_head(&model), Ty::Record(_)) {
             self.contract_error(
                 &contract.init,
@@ -27,15 +35,14 @@ impl Inferer {
             return;
         }
 
-        let update = self.contract_ty(&contract.update);
+        let update = contract_ty(&self.out, &contract.update);
         match self.resolve_head(&update) {
             Ty::Func(args, ret) if args.len() == 2 => {
                 self.unify_contract(&contract.update, &args[0], &model, "update's model");
                 self.unify_contract(&contract.update, &ret, &model, "update's result");
                 self.check_events(&contract.update, &args[1], vocab);
             }
-            other => self.contract_error(
-                &contract.update,
+            other => self.contract_error(&contract.update,
                 format!(
                     "update must be a function of a model and an event, like program(model, event); this is `{}`",
                     self.shown_ty(&other)
@@ -43,15 +50,14 @@ impl Inferer {
             ),
         }
 
-        let draw = self.contract_ty(&contract.draw);
+        let draw = contract_ty(&self.out, &contract.draw);
         match self.resolve_head(&draw) {
             Ty::Func(args, ret) if args.len() == 1 => {
                 self.unify_contract(&contract.draw, &args[0], &model, "draw's model");
                 if self.is_list_of_variants(&ret) {
                     self.check_shapes(&contract.draw, &ret, vocab);
                 } else {
-                    self.contract_error(
-                        &contract.draw,
+                    self.contract_error(&contract.draw,
                         format!(
                             "draw must return a list of shapes, like [Line({{x1: 0, y1: 0, x2: 5, y2: 5, color: \"black\"}})], not `{}`",
                             self.shown_ty(&ret)
@@ -69,8 +75,7 @@ impl Inferer {
         }
 
         if let Some(handle) = foreign_inside(&self.u.finish(&model)) {
-            self.contract_error(
-                &contract.init,
+            self.contract_error(&contract.init,
                 format!(
                     "the model can't hold `{handle}`: it belongs to the host, and a program that reloads can't keep it. \
                      Ask the host for it again when you need it."
@@ -80,8 +85,7 @@ impl Inferer {
 
         if let Some(function) = self.u.finish(&model).find_plain_func() {
             let function = self.shown_ty(function);
-            self.contract_error(
-                &contract.init,
+            self.contract_error(&contract.init,
                 format!(
                     "the model can hold methods but not plain functions, and `{function}` has no `self`. \
                      Write `self` first to make it a method, or keep it at the top level."
@@ -95,8 +99,7 @@ impl Inferer {
     /// constructor per handled tag (ADR 0015).
     pub(super) fn check_events(&mut self, binding: &ContractBinding, event: &Ty, vocab: &Vocab) {
         let Ty::Variant(row) = self.resolve_head(event) else {
-            self.contract_error(
-                binding,
+            self.contract_error(binding,
                 format!(
                     "update's second argument must be an event, a tag like Tick(dt) or KeyDown(key), not `{}`",
                     self.shown_ty(event)
@@ -185,20 +188,12 @@ impl Inferer {
         expected: &Ty,
         what: &str,
     ) {
-        let before = self.errors.len();
+        let before = self.diag.errors.len();
         self.unify(actual, expected, binding.span);
         let expected = self.shown_ty(expected);
-        for error in &mut self.errors[before..] {
+        for error in &mut self.diag.errors[before..] {
             error.message = format!("{what} `{expected}`: {}", error.message);
         }
-    }
-
-    pub(super) fn contract_ty(&self, binding: &ContractBinding) -> Ty {
-        self.node_types[&binding.use_id].clone()
-    }
-
-    pub(super) fn contract_error(&mut self, binding: &ContractBinding, message: String) {
-        self.errors.push(GoatError::new(binding.span, message));
     }
 
     pub(super) fn unify_contract(
@@ -208,9 +203,9 @@ impl Inferer {
         model: &Ty,
         what: &str,
     ) {
-        let before = self.errors.len();
+        let before = self.diag.errors.len();
         self.unify(actual, model, binding.span);
-        for error in &mut self.errors[before..] {
+        for error in &mut self.diag.errors[before..] {
             error.message = format!(
                 "{what} must have the type of init's value: {}",
                 error.message

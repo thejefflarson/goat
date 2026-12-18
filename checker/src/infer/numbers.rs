@@ -4,8 +4,8 @@ use crate::invariant::required;
 impl Inferer {
     /// Solve every flow still waiting, once the whole program is inferred.
     pub(super) fn solve_all_flows(&mut self) {
-        let mut flows: Vec<Flow> = self.member_flows.drain().flat_map(|(_, f)| f).collect();
-        flows.append(&mut self.flows);
+        let mut flows: Vec<Flow> = self.flows.members.drain().flat_map(|(_, f)| f).collect();
+        flows.append(&mut self.flows.pending);
         self.solve_flows(flows);
     }
 
@@ -127,7 +127,8 @@ impl Inferer {
             }
         }
         for at in solution.narrowed {
-            self.errors
+            self.diag
+                .errors
                 .push(GoatError::new(flows[at].span, FLOAT_FOR_INT));
         }
     }
@@ -159,12 +160,12 @@ impl Inferer {
                 && matches!(op, BinOp::Lt | BinOp::Lte | BinOp::Gt | BinOp::Gte)
                 && matches!(self.u.resolve(&ty), Ty::Foreign(_))
             {
-                self.errors.push(GoatError::new(
+                self.diag.errors.push(GoatError::new(
                     expr.span,
                     format!(
                         "`{}` can't order {}s, only compare them with `==` and `!=`",
                         op.symbol(),
-                        self.text(&self.u.resolve(&ty))
+                        text(&self.diag, &self.u.resolve(&ty))
                     ),
                 ));
             }
@@ -240,7 +241,7 @@ impl Inferer {
         if self.is_certainly_number(&item) {
             self.require_number(&self.u.resolve(&slot_ty));
         }
-        self.flows.push(Flow {
+        self.flows.pending.push(Flow {
             producer: item,
             slot: slot_ty.clone(),
             span,
@@ -302,7 +303,7 @@ impl Inferer {
             }
         }
         for (producer, span) in [(a, a_span), (b, b_span)] {
-            self.flows.push(Flow {
+            self.flows.pending.push(Flow {
                 producer: producer.clone(),
                 slot: slot.clone(),
                 span,
@@ -374,6 +375,7 @@ impl Inferer {
     /// a function's type, which stays free for each call to decide.
     pub(super) fn default_numbers(&mut self) {
         let generalized: HashSet<TypeVar> = self
+            .out
             .schemes
             .values()
             .flat_map(|scheme| scheme.vars.iter().copied())

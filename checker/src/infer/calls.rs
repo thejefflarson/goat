@@ -1,31 +1,42 @@
 use super::*;
 
+/// The source text of `args`, after the first `skip`, joined by commas.
+pub(super) fn args_text(dots: &DotCalls, args: &[Expr], skip: usize) -> Option<String> {
+    let parts: Option<Vec<&str>> = args
+        .iter()
+        .skip(skip)
+        .map(|a| dots.source.get(a.span.start..a.span.end))
+        .collect();
+    Some(parts?.join(", "))
+}
+
 impl Inferer {
     /// Kept out of line so its locals stay out of the deeply recursed
     /// [`Inferer::infer_kind`] frame.
     #[inline(never)]
     pub(super) fn infer_app(&mut self, id: ExprId, span: Span, callee: &Expr, args: &[Expr]) -> Ty {
         self.note_literal_args(callee, args);
-        let before_callee = self.errors.len();
+        let before_callee = self.diag.errors.len();
         if self.dots.takes.contains_key(&callee.id) {
-            self.take_args = Some((callee.id, args.iter().map(|a| a.span).collect()));
+            self.methods.take_args = Some((callee.id, args.iter().map(|a| a.span).collect()));
         }
         let callee_ty = self.infer(callee);
         let mut arg_tys: Vec<Ty> = args.iter().map(|a| self.infer(a)).collect();
         self.u.cursor = Some(span);
         let ret = self.u.fresh();
-        if self.method_takes.contains(&callee.id) {
+        if self.methods.reported_takes.contains(&callee.id) {
             return ret;
         }
-        if self.errors.len() > before_callee
+        if self.diag.errors.len() > before_callee
             && let Some(message) = self.dropped_method_message(id, before_callee)
         {
-            self.errors.truncate(before_callee);
-            self.errors.push(GoatError::new(span, message));
+            self.diag.errors.truncate(before_callee);
+            self.diag.errors.push(GoatError::new(span, message));
             return ret;
         }
         if let Some(message) = self.misused_field_message(id, span, callee, args) {
-            self.errors
+            self.diag
+                .errors
                 .push(GoatError::new(span, message).of_kind(ErrorKind::MethodFlag));
             return ret;
         }
@@ -39,26 +50,26 @@ impl Inferer {
                     .then(|| std::mem::replace(&mut arg_tys[0], self.u.fresh()));
                 let hole = receiver.as_ref().map(|_| arg_tys[0].clone());
                 let expected = Ty::func(arg_tys, ret.clone());
-                let before = self.errors.len();
-                self.call = Some(span);
+                let before = self.diag.errors.len();
+                self.diag.call = Some(span);
                 self.unify_use(callee, &callee_ty, &expected, span);
-                self.call = None;
+                self.diag.call = None;
                 if let (Some(receiver), Some(hole)) = (receiver, hole)
-                    && self.errors.len() == before
+                    && self.diag.errors.len() == before
                 {
                     self.unify(&hole, &receiver, args[0].span);
                 }
-                if self.errors.len() > before
+                if self.diag.errors.len() > before
                     && let Some(message) = self.dot_call_message(id, &head, args, before)
                 {
-                    self.errors.truncate(before);
-                    self.errors.push(GoatError::new(span, message));
-                } else if self.errors.len() > before
+                    self.diag.errors.truncate(before);
+                    self.diag.errors.push(GoatError::new(span, message));
+                } else if self.diag.errors.len() > before
                     && let ExprKind::Var { symbol, name } = &callee.kind
-                    && self.restricted.contains_key(symbol)
+                    && self.scope.restricted.contains_key(symbol)
                 {
-                    self.errors.truncate(before);
-                    self.errors.push(GoatError::new(
+                    self.diag.errors.truncate(before);
+                    self.diag.errors.push(GoatError::new(
                         span,
                         format!(
                             "`{name}` is a computed value, so it has one type, and this call needs a different one than an earlier use; \
@@ -75,16 +86,6 @@ impl Inferer {
         ret
     }
 
-    /// The source text of `args`, after the first `skip`, joined by commas.
-    pub(super) fn args_text(&self, args: &[Expr], skip: usize) -> Option<String> {
-        let parts: Option<Vec<&str>> = args
-            .iter()
-            .skip(skip)
-            .map(|a| self.dots.source.get(a.span.start..a.span.end))
-            .collect();
-        Some(parts?.join(", "))
-    }
-
     /// The error for a dot call on a plain function (ADR 0034). A dot call on
     /// a field whose flag is not yet known makes it a method.
     pub(super) fn misused_field_message(
@@ -94,7 +95,7 @@ impl Inferer {
         callee: &Expr,
         args: &[Expr],
     ) -> Option<String> {
-        let flag = self.field_flags.get(&callee.id).cloned()?;
+        let flag = self.methods.field_flags.get(&callee.id).cloned()?;
         let flag = self.u.resolve(&flag);
         if let Some(dot) = self.dots.calls.get(&id).cloned() {
             if flag == METHOD {
@@ -108,8 +109,8 @@ impl Inferer {
             let receiver = source.get(dot.receiver.start..dot.receiver.end)?;
             let call = source.get(dot.span.start..dot.span.end)?;
             let method = &dot.label;
-            let rest = self.args_text(args, 1)?;
-            let hint = match self.plain_fns.get(method) {
+            let rest = args_text(&self.dots, args, 1)?;
+            let hint = match self.diag.plain_fns.get(method) {
                 Some(names) => names.iter().fold("program(self".to_string(), |text, name| {
                     format!("{text}, {name}")
                 }),
@@ -129,7 +130,7 @@ impl Inferer {
     pub(super) fn dropped_method_message(&self, id: ExprId, before: usize) -> Option<String> {
         let dot = self.dots.calls.get(&id)?;
         let missing = format!("record is missing field `{}`", dot.label);
-        self.errors[before..]
+        self.diag.errors[before..]
             .iter()
             .any(|e| e.message == missing)
             .then_some(())?;
@@ -176,7 +177,7 @@ impl Inferer {
                 )
             });
         }
-        self.errors[before..]
+        self.diag.errors[before..]
             .iter()
             .any(|e| e.message.contains("contain itself"))
             .then(|| {
@@ -194,7 +195,9 @@ impl Inferer {
         for ((param, arg), expr) in params.iter().zip(arg_tys).zip(args) {
             let (resolved_param, resolved_arg) = (self.u.resolve(param), self.u.resolve(arg));
             if resolved_param == Ty::Int && resolved_arg == Ty::Float {
-                self.errors.push(GoatError::new(expr.span, FLOAT_FOR_INT));
+                self.diag
+                    .errors
+                    .push(GoatError::new(expr.span, FLOAT_FOR_INT));
                 *arg = param.clone();
                 continue;
             }
@@ -208,7 +211,7 @@ impl Inferer {
                 self.require_number(&resolved_param);
             }
             if resolved_arg != Ty::Int && resolved_arg != Ty::Float || takes_any_number {
-                self.flows.push(Flow {
+                self.flows.pending.push(Flow {
                     producer: arg.clone(),
                     slot: param.clone(),
                     span: expr.span,
@@ -226,7 +229,7 @@ impl Inferer {
     pub(super) fn check_takes(&mut self) {
         let mut offenders: Vec<(Span, String)> = Vec::new();
         for (id, take) in &self.dots.takes {
-            let Some(ty) = self.node_types.get(id) else {
+            let Some(ty) = self.out.node_types.get(id) else {
                 continue;
             };
             match self.undecided_as_int(self.u.resolve(ty).unfold_head()) {
@@ -243,7 +246,7 @@ impl Inferer {
             offenders.push((take.span, message));
         }
         offenders.sort_by_key(|(span, _)| (span.start, span.end));
-        self.errors.splice(
+        self.diag.errors.splice(
             0..0,
             offenders.into_iter().map(|(span, message)| {
                 GoatError::new(span, message).of_kind(ErrorKind::MethodFlag)
@@ -255,7 +258,7 @@ impl Inferer {
     /// plain and reports a method, steering to the dot: to `r.f(…)`, or to
     /// `other.f(…)` when the first argument looks meant as the receiver.
     pub(super) fn check_take(&mut self, id: ExprId, take: &Take, flag: &Ty, record: &Ty) {
-        let args = match self.take_args.take() {
+        let args = match self.methods.take_args.take() {
             Some((callee, spans)) if callee == id => spans,
             _ => Vec::new(),
         };
@@ -267,7 +270,7 @@ impl Inferer {
             flag if flag != METHOD => return,
             _ => {}
         }
-        self.method_takes.insert(id);
+        self.methods.reported_takes.insert(id);
         let example = self.plain_function_of(record).map_or_else(
             || "math::double(5)".to_string(),
             |(label, arity)| {
@@ -291,7 +294,7 @@ impl Inferer {
             }
             _ => format!("{receiver}.{label}({})", args.join(", ")),
         };
-        self.errors.push(
+        self.diag.errors.push(
             GoatError::new(
                 take.span,
                 format!(
