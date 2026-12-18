@@ -105,7 +105,7 @@ fn appendable(inf: &mut Inferer, ty: &Ty) -> Result<(), String> {
     let names = ty::Names::default();
     inf.u
         .constrain(ty, Kinds::of(Kind::Appendable))
-        .map_err(|v| v.message(ty, &names, None))
+        .map_err(|v| violation_message(&v, ty, &names, None))
 }
 
 #[test]
