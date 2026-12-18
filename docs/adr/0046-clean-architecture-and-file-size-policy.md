@@ -70,3 +70,17 @@ turtle vocabulary (#1180), the share of test executables that linked wasmtime ro
 to 146 of 170. On the Linux CI runners, where each debug binary carries its own debug info, that
 exhausted the runner and killed the `check` and `native` jobs. A crate that tests or the compiler
 crates depend on therefore does not depend on `goat`.
+
+## Amendment (2026-12-18): borrowed bundles and recursive cores
+
+Two rules for narrowing the big context structs (`Inferer`, `Lower`, `Mono`) to the parts a
+function uses (#1139):
+
+- **A borrowed bundle is a view, not a god object.** Where passing the raw parts would exceed
+  Clippy's `too_many_arguments`, a family of functions MAY take a struct of borrows that holds
+  exactly the parts the family needs, built on demand (for example `Deriver` in mono's
+  `structural.rs`, made by `Mono::deriver()`). It owns nothing and lives no longer than the call.
+- **A recursive core keeps its whole context.** A function that recurses through all of its
+  context, such as the expression cores of mono, lowering and inference, keeps that context as its
+  parameter, because its signature then says truthfully that it touches all of it. Such a core is
+  split only along a responsibility, never to shorten a signature.
