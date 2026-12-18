@@ -914,22 +914,7 @@ pub(super) fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x
             assert(tt == typ_of(*a) || tt == typ_of(*b));
             assert(*s == s0);
             if blocked {
-                assert forall|sg: Subst| respects(sg, &s0) implies !unifies(
-                    sg,
-                    typ_of(*a),
-                    typ_of(*b),
-                ) by {
-                    if unifies(sg, typ_of(*a), typ_of(*b)) {
-                        lemma_sort_unify_false(
-                            sg,
-                            &s0,
-                            typ_of(*a),
-                            typ_of(*b),
-                            x,
-                            typ_of(*t),
-                        );
-                    }
-                }
+                lemma_bind_var_blocked(&s0, typ_of(*a), typ_of(*b), x, typ_of(*t));
             }
         }
         out.escape(s, a, b);
@@ -947,15 +932,7 @@ pub(super) fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x
         };
         proof {
             if gap == Gap::Left && in_fragment(&s0, ta, tb) {
-                lemma_res_no_rec(&s0, tt);
-                lemma_res_stuck(&s0, tx, Typ::Var(x));
-                lemma_res_of_stuck(&s0, Typ::Var(x));
-                assert(reads(&s0, typ_of(*t), typ_of(*t), 0nat));
-                if typ_of(*t) == Typ::Var(x) {
-                    assert(leaf_free(typ_of(*t), Tgt::Ty(x)));
-                }
-                assert(push_refused(&s0, x, typ_of(*t)));
-                assert(false);
+                lemma_bind_var_refused_in_fragment(&s0, ta, tb, tx, tt, x, typ_of(*t));
             }
         }
         return Run { clean: false, plain: false, refuted: blocked, unclaimed: false, gap: Ghost(gap) };
@@ -979,80 +956,225 @@ pub(super) fn bind_var<O: Outside>(s: &mut Store, out: &mut O, a: &Ty, b: &Ty, x
         }
     }
     proof {
-        s_k.lemma_typ_at_follows_subst(&s0);
-        s.lemma_row_at_follows_row_subst(&s0);
-        assert forall|v: u32| #![trigger rbound(s, v)] rbound(&s0, v) is Some implies rbound(
-            s,
-            v,
-        ) == rbound(&s0, v) by {}
-        lemma_bind_sound(&s0, s, tx, tt, x, typ_of(*t));
-        if !x_first {
-            lemma_sound_sym(s, tx, tt);
-        }
-        lemma_gives_of_sound(s, ea, typ_of(*a), typ_of(*b));
-        s.lemma_row_at_follows_row_subst(&s0);
-        assert forall|v: u32| #[trigger] rbound(s, v) == rbound(&s0, v) by {}
-        assert(rebinds(&s0, s, x));
-        lemma_rebinds_grows(&s0, s, x);
-        lemma_lacks_same_grow(&s0, s);
-        s0.lemma_lacks_at_follows_lacks(s);
-        if lacks_kept(&s0) {
-            lemma_kept_same_rows(&s0, &*s);
-        }
-        lemma_kind_step_keeps(&s0, &s_k, s, x, ytgt);
-        lemma_res_stuck(&s0, tt, typ_of(*t));
-        lemma_ssat_step(&s0, s, x, ytgt, typ_of(*t));
-        lemma_good_of_step(&s0, s, x, ytgt, typ_of(*t));
-        if fin(&s0) {
-            lemma_fin_bind(&s0, s, Tgt::Ty(x), typ_of(*t), Rw::Empty);
+        lemma_bind_var_store(&s0, &s_k, s, ea, ta, tb, tx, tt, x, typ_of(*t), ytgt);
+        assert forall|sg: Subst|
+            respects(sg, &s0) && unifies(sg, ta, tb) implies #[trigger] respects(sg, s) by {
+            lemma_bind_var_respects(sg, &s0, s, ta, tb, tx, tt, x, typ_of(*t), ytgt);
         }
         assert forall|sg: Subst|
-            respects(sg, &s0) && unifies(sg, typ_of(*a), typ_of(*b)) implies #[trigger] respects(
-            sg,
-            s,
-        ) by {
-            lemma_unify_var(
-                sg,
-                &s0,
-                typ_of(*a),
-                typ_of(*b),
-                tx,
-                tt,
-                x,
-                typ_of(*t),
-                x_first,
-            );
-            if let Some(w) = ytgt {
-                assert(typ_of(*t) == Typ::Var(w));
-                assert(apply(sg, Typ::Var(w)) == (sg.ty)(w));
-                lemma_kall_sym((sg.ty)(x), (sg.ty)(w));
-            }
-            lemma_sorted_step(sg, &s0, s, x, ytgt);
-            lemma_respects_rwf(sg, &s0, s);
-            assert forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
-                bound(s, v) == Some(u) implies kall((sg.ty)(v), apply(sg, u)) by {
-                if v != x {
-                    assert(bound(s, v) == bound(&s0, v));
-                }
-            }
-            assert forall|v: u32, u: Rw| #![trigger rbound(s, v), apply_rw(sg, u)]
-                rbound(s, v) == Some(u) implies kr_all((sg.row)(v), apply_rw(sg, u)) by {
-                assert(rbound(s, v) == rbound(&s0, v));
-            }
-            assert forall|v: u32, l: Seq<char>| #![trigger s.lacks_at(v, u32::MAX, l)]
-                s.lacks_at(v, u32::MAX, l) implies rl(s, (sg.row)(v), l) by {
-                lemma_rl_mono(&s0, s, (sg.row)(v), l);
-            }
-        }
-        assert forall|sg: Subst|
-            respects(sg, &s0) && unifies(sg, typ_of(*a), typ_of(*b)) implies exists|
-            sg2: Subst,
-        | #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
+            respects(sg, &s0) && unifies(sg, ta, tb) implies exists|sg2: Subst|
+            #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
             assert(respects(sg, &*s));
         }
         lemma_mg_bind_arm(&s0, s, ta, tb, tx, tt, x, typ_of(*t));
     }
     Run { clean: true, plain: true, refuted: false, unclaimed: false, gap: Ghost(Gap::None) }
+}
+
+/// A kind that blocks `t` leaves no substitution that unifies a variable `x` of that kind with
+/// it.
+proof fn lemma_bind_var_blocked(s0: &Store, a: Typ, b: Typ, x: u32, t: Typ)
+    requires
+        sort_blocks(s0.sort_at(x, u32::MAX), t),
+        res(s0, a) == Some(Typ::Var(x)) && res(s0, b) == Some(t) || res(s0, b) == Some(
+            Typ::Var(x),
+        ) && res(s0, a) == Some(t),
+    ensures
+        forall|sg: Subst| respects(sg, s0) ==> !unifies(sg, a, b),
+{
+    assert forall|sg: Subst| respects(sg, s0) implies !unifies(sg, a, b) by {
+        if unifies(sg, a, b) {
+            lemma_sort_unify_false(sg, s0, a, b, x, t);
+        }
+    }
+}
+
+/// Inside the fragment, a bind that `push_kinds` refused for a reason neither the kind nor the
+/// ordered kind accounts for cannot happen: the refusal is `push_refused`, which is one of them.
+proof fn lemma_bind_var_refused_in_fragment(
+    s0: &Store,
+    ta: Typ,
+    tb: Typ,
+    tx: Typ,
+    tt: Typ,
+    x: u32,
+    t: Typ,
+)
+    requires
+        s0.wf(),
+        typ_below(t, s0.limit()),
+        occ_free(s0, Tgt::Ty(x), t),
+        bind_only(s0, x, t),
+        in_fragment(s0, ta, tb),
+        tx == ta && tt == tb || tx == tb && tt == ta,
+        res(s0, tx) == Some(Typ::Var(x)),
+        res(s0, tt) == Some(t),
+        push_refused(s0, x, t),
+        !kind_blocks(s0.kinds.reading_at(x, u32::MAX), t),
+        !(s0.kinds.reading_at(x, u32::MAX) is Some && ordered_refuses_ty(
+            s0.kinds.reading_at(x, u32::MAX)->Some_0,
+            t,
+        )),
+    ensures
+        false,
+{
+    lemma_res_no_rec(s0, tt);
+    lemma_res_stuck(s0, tx, Typ::Var(x));
+    lemma_res_of_stuck(s0, Typ::Var(x));
+    assert(reads(s0, t, t, 0nat));
+    if t == Typ::Var(x) {
+        assert(leaf_free(t, Tgt::Ty(x)));
+    }
+}
+
+/// What `push_kinds` and `bind_ty` did to the store: `s_k` is `s0` with the kinds `x` and the
+/// variable `y` (if `t` is one) now share, and `s` is `s_k` with `x` bound to `t`.
+spec fn var_bound(s0: &Store, s_k: &Store, s: &Store, x: u32, t: Typ, y: Option<u32>) -> bool {
+    &&& s_k.wf()
+    &&& s_k.limit() == s0.limit()
+    &&& s_k.subst == s0.subst
+    &&& s_k.row_subst == s0.row_subst
+    &&& s_k.lacks == s0.lacks
+    &&& kind_step(s0, s_k, x, y)
+    &&& s.wf()
+    &&& s.limit() == s_k.limit()
+    &&& s.kinds == s_k.kinds
+    &&& s.row_subst == s_k.row_subst
+    &&& s.row_kinds == s_k.row_kinds
+    &&& s.lacks == s_k.lacks
+    &&& s.self_defs == s_k.self_defs
+    &&& s_k.subst.reading_at(x, u32::MAX) is None
+    &&& s.typ_at(x, u32::MAX) == Some(t)
+    &&& forall|v: u32, h: Trail|
+        h <= s_k.subst.trail_pos() || v != x ==> s.typ_at(v, h) == s_k.typ_at(v, h)
+    &&& match y {
+        Some(w) => t == Typ::Var(w),
+        None => true,
+    }
+}
+
+/// The store after `bind_var`'s bind: it only grows, keeps the lacks and the row bindings,
+/// satisfies the sorts, and gives `ta` and `tb` as sound.
+proof fn lemma_bind_var_store(
+    s0: &Store,
+    s_k: &Store,
+    s: &Store,
+    ea: Set<(Typ, Typ)>,
+    ta: Typ,
+    tb: Typ,
+    tx: Typ,
+    tt: Typ,
+    x: u32,
+    t: Typ,
+    y: Option<u32>,
+)
+    requires
+        s0.wf(),
+        var_bound(s0, s_k, s, x, t, y),
+        tx == ta && tt == tb || tx == tb && tt == ta,
+        res(s0, tx) == Some(Typ::Var(x)),
+        res(s0, tt) == Some(t),
+        occ_free(s0, Tgt::Ty(x), t),
+        match y {
+            Some(w) => true,
+            None => s0.sort_at(x, u32::MAX) == Sort::Any || leaf_ok(s0.sort_at(x, u32::MAX), t),
+        },
+    ensures
+        extends(s0, s),
+        rebinds(s0, s, x),
+        lacks_grow(s0, s),
+        kind_step(s0, s, x, y),
+        s.limit() == s0.limit(),
+        s.lacks == s0.lacks,
+        good(s0, s),
+        gives(s, ea, ea, ta, tb),
+        bnd_ok(s0, s, Tgt::Ty(x), t, Rw::Empty),
+        lacks_kept(s0) ==> lacks_kept(s),
+        fin(s0) ==> fin(s),
+{
+    s_k.lemma_typ_at_follows_subst(s0);
+    s.lemma_row_at_follows_row_subst(s0);
+    assert forall|v: u32| #![trigger rbound(s, v)] rbound(s0, v) is Some implies rbound(
+        s,
+        v,
+    ) == rbound(s0, v) by {}
+    lemma_bind_sound(s0, s, tx, tt, x, t);
+    if tx != ta || tt != tb {
+        lemma_sound_sym(s, tx, tt);
+    }
+    lemma_gives_of_sound(s, ea, ta, tb);
+    assert forall|v: u32| #[trigger] rbound(s, v) == rbound(s0, v) by {}
+    assert(rebinds(s0, s, x));
+    lemma_rebinds_grows(s0, s, x);
+    lemma_lacks_same_grow(s0, s);
+    s0.lemma_lacks_at_follows_lacks(s);
+    if lacks_kept(s0) {
+        lemma_kept_same_rows(s0, s);
+    }
+    lemma_kind_step_keeps(s0, s_k, s, x, y);
+    lemma_res_stuck(s0, tt, t);
+    lemma_ssat_step(s0, s, x, y, t);
+    lemma_good_of_step(s0, s, x, y, t);
+    if fin(s0) {
+        lemma_fin_bind(s0, s, Tgt::Ty(x), t, Rw::Empty);
+    }
+}
+
+/// A substitution that respects the store before `bind_var` and unifies the pair respects the
+/// store after: `x` and `t` have related images, the kinds step keeps the sorts, and the lacks
+/// only grew.
+proof fn lemma_bind_var_respects(
+    sg: Subst,
+    s0: &Store,
+    s: &Store,
+    ta: Typ,
+    tb: Typ,
+    tx: Typ,
+    tt: Typ,
+    x: u32,
+    t: Typ,
+    y: Option<u32>,
+)
+    requires
+        respects(sg, s0),
+        unifies(sg, ta, tb),
+        tx == ta && tt == tb || tx == tb && tt == ta,
+        res(s0, tx) == Some(Typ::Var(x)),
+        res(s0, tt) == Some(t),
+        rebinds(s0, s, x),
+        lacks_grow(s0, s),
+        s.lacks == s0.lacks,
+        kind_step(s0, s, x, y),
+        bound(s, x) == Some(t),
+        match y {
+            Some(w) => t == Typ::Var(w),
+            None => true,
+        },
+    ensures
+        respects(sg, s),
+{
+    lemma_unify_var(sg, s0, ta, tb, tx, tt, x, t, tx == ta && tt == tb);
+    if let Some(w) = y {
+        assert(apply(sg, Typ::Var(w)) == (sg.ty)(w));
+        lemma_kall_sym((sg.ty)(x), (sg.ty)(w));
+    }
+    s0.lemma_lacks_at_follows_lacks(s);
+    lemma_sorted_step(sg, s0, s, x, y);
+    lemma_respects_rwf(sg, s0, s);
+    assert forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
+        bound(s, v) == Some(u) implies kall((sg.ty)(v), apply(sg, u)) by {
+        if v != x {
+            assert(bound(s, v) == bound(s0, v));
+        }
+    }
+    assert forall|v: u32, u: Rw| #![trigger rbound(s, v), apply_rw(sg, u)]
+        rbound(s, v) == Some(u) implies kr_all((sg.row)(v), apply_rw(sg, u)) by {
+        assert(rbound(s, v) == rbound(s0, v));
+    }
+    assert forall|v: u32, l: Seq<char>| #![trigger s.lacks_at(v, u32::MAX, l)]
+        s.lacks_at(v, u32::MAX, l) implies rl(s, (sg.row)(v), l) by {
+        lemma_rl_mono(s0, s, (sg.row)(v), l);
+    }
 }
 
 /// `Literal` and `Quot` are satisfied together only by `Float`: an image related to a type of
