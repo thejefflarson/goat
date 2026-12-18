@@ -37,7 +37,7 @@ impl Lower {
         let mut binding = self.lower_declaration_head(declaration, following);
         binding.span = span;
         let rest = rest.map(|p| self.lower_expr(p));
-        self.scopes.pop();
+        self.names.scopes.pop();
         self.bound(binding, rest)
     }
 
@@ -56,20 +56,21 @@ impl Lower {
         let value_pair = required(inner.next(), "declaration has a value");
 
         let shadows_builtin = Builtin::named(&name).is_some();
-        if self.file == FileId::User && (self.prelude_scope.contains_key(&name) || shadows_builtin)
+        if self.file == FileId::User
+            && (self.names.prelude_scope.contains_key(&name) || shadows_builtin)
         {
-            self.warnings.push(GoatError::new(
+            self.diag.warnings.push(GoatError::new(
                 self.span_of(&name_pair),
                 format!("`{name}` replaces the built-in `{name}`"),
             ));
         }
-        self.scopes.push();
+        self.names.scopes.push();
         let (symbol, value) = if is_program_literal(&value_pair) {
             let start = self.span_of(&name_pair).start;
-            if !self.grouped.contains_key(&start) {
+            if !self.names.grouped.contains_key(&start) {
                 self.bind_function_group(&name_pair, following);
             }
-            let symbol = match self.grouped.remove(&start).flatten() {
+            let symbol = match self.names.grouped.remove(&start).flatten() {
                 Some(symbol) => {
                     self.bind_as(&name, symbol);
                     symbol
@@ -131,12 +132,13 @@ impl Lower {
         let module = self.foreign_name(required(inner.next(), "foreign names a module"), "module");
         let host_name = self.foreign_name(required(inner.next(), "foreign names a type"), "name");
         if Boundary::named(name).is_some() {
-            self.errors.push(GoatError::new(
+            self.diag.errors.push(GoatError::new(
                 span,
                 format!("`{name}` is already a type; give the foreign type another name"),
             ));
         } else {
-            self.foreign_types
+            self.names
+                .foreign_types
                 .insert(symbol, format!("{module}.{host_name}"));
         }
         self.node(span, ExprKind::Unit)
@@ -152,7 +154,7 @@ impl Lower {
         if is_string {
             return self.decode_string(span, &text[1..text.len() - 1]);
         }
-        self.errors.push(GoatError::new(
+        self.diag.errors.push(GoatError::new(
             span,
             format!("the {what} of a foreign function must be a string in quotes"),
         ));
@@ -169,11 +171,11 @@ impl Lower {
                 }
                 if let Some(foreign) = self
                     .resolve(name)
-                    .and_then(|symbol| self.foreign_types.get(&symbol))
+                    .and_then(|symbol| self.names.foreign_types.get(&symbol))
                 {
                     return Boundary::Foreign(foreign.clone());
                 }
-                let hint = self.similar_foreign_type(name).map_or_else(
+                let hint = self.names.similar_foreign_type(name).map_or_else(
                     || "; the types that cross are Number, Int, Bool, Unit, String and the foreign types declared before this".to_string(),
                     |declared| format!("; did you mean the foreign type `{declared}`?"),
                 );
@@ -185,7 +187,7 @@ impl Lower {
             Some(Rule::InferType) => ("`_`".to_string(), "; write the type out".to_string()),
             other => unreachable!("unexpected type rule {other:?}"),
         };
-        self.errors.push(GoatError::new(
+        self.diag.errors.push(GoatError::new(
             self.span_of(ty),
             format!("foreign functions can't {verb} {shape} yet{hint}"),
         ));
@@ -228,12 +230,14 @@ impl Lower {
             self.bind_as(name, symbol);
             symbol
         });
-        self.grouped.insert(self.span_of(name_pair).start, reserved);
+        self.names
+            .grouped
+            .insert(self.span_of(name_pair).start, reserved);
     }
 
     pub(super) fn lower_function(&mut self, pair: Node) -> Expr {
         let span = self.span_of(&pair);
-        self.scopes.push();
+        self.names.scopes.push();
         let mut params = Vec::new();
         let mut unpacked = Vec::new();
         let mut list_params = Vec::new();
@@ -252,7 +256,7 @@ impl Lower {
                             if position == 0 {
                                 self_span = Some(pspan);
                             } else {
-                                self.errors.push(GoatError::new(
+                                self.diag.errors.push(GoatError::new(
                                     pspan,
                                     "`self` has to be the first parameter: `program(self, dt)`.",
                                 ));
@@ -279,8 +283,8 @@ impl Lower {
                             });
                             continue;
                         }
-                        if self.scopes.innermost_binds(&name) {
-                            self.errors.push(GoatError::new(
+                        if self.names.scopes.innermost_binds(&name) {
+                            self.diag.errors.push(GoatError::new(
                                 pspan,
                                 format!("duplicate parameter `{name}`"),
                             ));
@@ -302,7 +306,7 @@ impl Lower {
         } else {
             Some(self.lower_list_params(&list_params, body_pair, span))
         };
-        self.scopes.pop();
+        self.names.scopes.pop();
 
         let mut body = body.unwrap_or_else(|| self.node(span, ExprKind::Unit));
         for (source, name, pattern) in unpacked.into_iter().rev() {
@@ -319,7 +323,7 @@ impl Lower {
             },
         );
         if let Some(self_span) = self_span {
-            self.unclaimed_methods.insert(func.id, self_span);
+            self.rewrites.unclaimed_methods.insert(func.id, self_span);
         }
         func
     }
@@ -341,8 +345,9 @@ impl Lower {
             };
             let span = self.span_of(&name_pair);
             let name = name_pair.text().to_string();
-            if self.scopes.innermost_binds(&name) {
-                self.errors
+            if self.names.scopes.innermost_binds(&name) {
+                self.diag
+                    .errors
                     .push(GoatError::new(span, format!("duplicate {what} `{name}`")));
             }
             let symbol = self.bind(&name);
@@ -432,7 +437,8 @@ impl Lower {
                     takes: pattern.items.len(),
                     at_least: pattern.rest.is_some(),
                 };
-                self.errors
+                self.diag
+                    .errors
                     .push(GoatError::new(pattern.span, leftover.too_short(len)));
             }
             let unpacked = self.bind_list_pattern(source, pattern, Then::Rest(rest_pair));
@@ -447,10 +453,10 @@ impl Lower {
             );
         }
         let unpacked = {
-            self.scopes.push();
+            self.names.scopes.push();
             let pattern = self.bind_record_pattern(pattern_pair, "name");
             let rest = rest_pair.map(|p| self.lower_expr(p));
-            self.scopes.pop();
+            self.names.scopes.pop();
             self.unpack(source, &source_name, pattern, rest)
         };
         self.node(
@@ -476,12 +482,12 @@ impl Lower {
                 let target = self.lower_expr(target);
                 spreads += 1;
                 if spreads > 1 {
-                    self.errors.push(GoatError::new(
+                    self.diag.errors.push(GoatError::new(
                         item_span,
                         "can't merge two records of unknown shape here; spread one record and write the other's fields out",
                     ));
                 } else if position != 0 {
-                    self.errors.push(GoatError::new(
+                    self.diag.errors.push(GoatError::new(
                         item_span,
                         "`...` must come first in a record, so the fields after it override it",
                     ));
@@ -496,9 +502,9 @@ impl Lower {
             let label_span = self.span_of(&label_pair);
             let label = label_pair.text().to_string();
             let value = self.lower_expr(required(it.next(), "a field has a value"));
-            self.unclaimed_methods.remove(&value.id);
+            self.rewrites.unclaimed_methods.remove(&value.id);
             if fields.iter().any(|(l, _)| *l == label) {
-                self.errors.push(GoatError::new(
+                self.diag.errors.push(GoatError::new(
                     label_span,
                     format!("duplicate field `{label}` in record"),
                 ));

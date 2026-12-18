@@ -3,137 +3,181 @@
 use super::*;
 use crate::invariant::required;
 
-impl Lower {
-    pub(super) fn rank(&mut self, tag: &str) {
-        let next = self.tag_ranks.len() as u32;
-        self.tag_ranks.entry(tag.to_string()).or_insert(next);
-    }
-
-    /// Every declaration closes its tags into a group, `tag Foo` included: a
-    /// group of one. A tag written without parentheses has no payload. Each `_`
-    /// in a payload is a parameter of the group, a fresh type at each
-    /// construction, so the group is generic; the group's own name marks where
-    /// it holds itself, with the same parameters. Each tag belongs to one
-    /// group only, and a tag the host provides can't be declared again.
-    pub(super) fn declare_tags(&mut self, decl: Node) {
-        let mut group_name = None;
-        let mut cases = Vec::new();
-        for part in decl.children() {
-            match part.rule() {
-                Some(Rule::GroupName) => group_name = Some(part.text().to_string()),
-                Some(Rule::TagCase) => cases.push(part),
-                _ => {}
-            }
-        }
-        let mut recursive = false;
-        let mut params = 0;
-        let mut tags = Vec::new();
-        let mut declared: Vec<String> = Vec::new();
-        for case in cases {
-            let mut parts = case.children();
-            let name = required(parts.next(), "a tag case names its tag");
-            let span = self.span_of(&name);
-            let payload: Vec<Ty> = parts
-                .map(|ty| self.payload_ty(&ty, group_name.as_deref(), &mut recursive, &mut params))
-                .collect();
-            let payload = match payload.len() {
-                0 => Ty::Unit,
-                1 => required(payload.into_iter().next(), "one payload"),
-                _ => Ty::Record(Row::of(payload::positional(payload))),
-            };
-            let name = name.text().to_string();
-            if self.host_tags.contains(&name) {
-                self.errors.push(GoatError::new(
-                    span,
-                    format!(
-                        "`{name}` is a tag the host already provides; use it as it is, or pick another name for yours"
-                    ),
-                ));
-            } else if declared.contains(&name) || self.tags.contains_key(&name) {
-                self.errors.push(GoatError::new(
-                    span,
-                    format!("duplicate tag `{name}`; a tag belongs to exactly one declaration"),
-                ));
-            }
-            declared.push(name.clone());
-            tags.push((name, payload));
-        }
-        let group = Arc::new(Group {
-            name: group_name.unwrap_or_default(),
-            tags,
-            recursive,
-            params,
-        });
-        self.tag_groups.push(declared.clone());
-        for name in declared {
-            self.rank(&name);
-            self.tags.entry(name).or_insert_with(|| Some(group.clone()));
+/// Every declaration closes its tags into a group, `tag Foo` included: a
+/// group of one. A tag written without parentheses has no payload. Each `_`
+/// in a payload is a parameter of the group, a fresh type at each
+/// construction, so the group is generic; the group's own name marks where
+/// it holds itself, with the same parameters. Each tag belongs to one
+/// group only, and a tag the host provides can't be declared again.
+pub(super) fn declare_tags(registry: &mut Tags, diag: &mut Diagnostics, file: FileId, decl: Node) {
+    let mut group_name = None;
+    let mut cases = Vec::new();
+    for part in decl.children() {
+        match part.rule() {
+            Some(Rule::GroupName) => group_name = Some(part.text().to_string()),
+            Some(Rule::TagCase) => cases.push(part),
+            _ => {}
         }
     }
-
-    /// A tag payload's type: `group` stands for the group being declared.
-    pub(super) fn payload_ty(
-        &mut self,
-        ty: &Node,
-        group: Option<&str>,
-        recursive: &mut bool,
-        params: &mut usize,
-    ) -> Ty {
-        let (shape, hint) = match ty.rule() {
-            Some(Rule::InferType) if *params >= MAX_GROUP_SLOTS => {
-                self.errors.push(GoatError::new(
-                    self.span_of(ty),
-                    format!("a tag group can have at most {MAX_GROUP_SLOTS} `_` slots"),
-                ));
-                return Ty::Unit;
-            }
-            Some(Rule::InferType) => {
-                *params += 1;
-                return Ty::Var(Group::param(*params - 1));
-            }
-            Some(Rule::TypeName) if group == Some(ty.text()) => {
-                *recursive = true;
-                return Ty::Var(Group::SELF);
-            }
-            Some(Rule::TypeName) => match Boundary::named(ty.text()) {
-                Some(boundary) => return crate::ty::ty_of(boundary),
-                None => (
-                    format!("`{}`", ty.text()),
-                    "; a payload is Number, Int, Bool, Unit, String, `_`, a record or list of those, or the group itself",
-                ),
-            },
-            Some(Rule::RecordType) => {
-                let fields: Vec<(String, Ty)> = ty
-                    .clone()
-                    .children()
-                    .map(|field| {
-                        let mut parts = field.children();
-                        let label = required(parts.next(), "a field type has a label");
-                        let ty = required(parts.next(), "a field type has a type");
-                        let ty = self.payload_ty(&ty, group, recursive, params);
-                        (label.text().to_string(), ty)
-                    })
-                    .collect();
-                return Ty::Record(Row::of(fields));
-            }
-            Some(Rule::ListType) => {
-                let item = required(ty.first_child(), "a list type has an item");
-                let item = self.payload_ty(&item, group, recursive, params);
-                return vocab::list(LIST_SLOT_BINDER, item);
-            }
-            Some(Rule::FnType) => ("a function".to_string(), ""),
-            other => unreachable!("unexpected type rule {other:?}"),
+    let mut recursive = false;
+    let mut params = 0;
+    let mut tags = Vec::new();
+    let mut declared: Vec<String> = Vec::new();
+    for case in cases {
+        let mut parts = case.children();
+        let name = required(parts.next(), "a tag case names its tag");
+        let span = span_in(file, &name);
+        let payload: Vec<Ty> = parts
+            .map(|ty| {
+                payload_ty(
+                    diag,
+                    file,
+                    &ty,
+                    group_name.as_deref(),
+                    &mut recursive,
+                    &mut params,
+                )
+            })
+            .collect();
+        let payload = match payload.len() {
+            0 => Ty::Unit,
+            1 => required(payload.into_iter().next(), "one payload"),
+            _ => Ty::Record(Row::of(payload::positional(payload))),
         };
-        self.errors.push(GoatError::new(
-            self.span_of(ty),
-            format!("a tag payload can't be {shape} yet{hint}"),
-        ));
-        Ty::Unit
+        let name = name.text().to_string();
+        if registry.host.contains(&name) {
+            diag.errors.push(GoatError::new(
+                span,
+                format!(
+                    "`{name}` is a tag the host already provides; use it as it is, or pick another name for yours"
+                ),
+            ));
+        } else if declared.contains(&name) || registry.by_name.contains_key(&name) {
+            diag.errors.push(GoatError::new(
+                span,
+                format!("duplicate tag `{name}`; a tag belongs to exactly one declaration"),
+            ));
+        }
+        declared.push(name.clone());
+        tags.push((name, payload));
     }
+    let group = Arc::new(Group {
+        name: group_name.unwrap_or_default(),
+        tags,
+        recursive,
+        params,
+    });
+    registry.groups.push(declared.clone());
+    for name in declared {
+        registry.rank(&name);
+        registry
+            .by_name
+            .entry(name)
+            .or_insert_with(|| Some(group.clone()));
+    }
+}
 
+/// A tag payload's type: `group` stands for the group being declared.
+pub(super) fn payload_ty(
+    diag: &mut Diagnostics,
+    file: FileId,
+    ty: &Node,
+    group: Option<&str>,
+    recursive: &mut bool,
+    params: &mut usize,
+) -> Ty {
+    let (shape, hint) = match ty.rule() {
+        Some(Rule::InferType) if *params >= MAX_GROUP_SLOTS => {
+            diag.errors.push(GoatError::new(
+                span_in(file, ty),
+                format!("a tag group can have at most {MAX_GROUP_SLOTS} `_` slots"),
+            ));
+            return Ty::Unit;
+        }
+        Some(Rule::InferType) => {
+            *params += 1;
+            return Ty::Var(Group::param(*params - 1));
+        }
+        Some(Rule::TypeName) if group == Some(ty.text()) => {
+            *recursive = true;
+            return Ty::Var(Group::SELF);
+        }
+        Some(Rule::TypeName) => match Boundary::named(ty.text()) {
+            Some(boundary) => return crate::ty::ty_of(boundary),
+            None => (
+                format!("`{}`", ty.text()),
+                "; a payload is Number, Int, Bool, Unit, String, `_`, a record or list of those, or the group itself",
+            ),
+        },
+        Some(Rule::RecordType) => {
+            let fields: Vec<(String, Ty)> = ty
+                .clone()
+                .children()
+                .map(|field| {
+                    let mut parts = field.children();
+                    let label = required(parts.next(), "a field type has a label");
+                    let ty = required(parts.next(), "a field type has a type");
+                    let ty = payload_ty(diag, file, &ty, group, recursive, params);
+                    (label.text().to_string(), ty)
+                })
+                .collect();
+            return Ty::Record(Row::of(fields));
+        }
+        Some(Rule::ListType) => {
+            let item = required(ty.first_child(), "a list type has an item");
+            let item = payload_ty(diag, file, &item, group, recursive, params);
+            return vocab::list(LIST_SLOT_BINDER, item);
+        }
+        Some(Rule::FnType) => ("a function".to_string(), ""),
+        other => unreachable!("unexpected type rule {other:?}"),
+    };
+    diag.errors.push(GoatError::new(
+        span_in(file, ty),
+        format!("a tag payload can't be {shape} yet{hint}"),
+    ));
+    Ty::Unit
+}
+
+/// A tag declared bare is written bare.
+pub(super) fn check_no_payload(tags: &Tags, diag: &mut Diagnostics, tag: &str, span: Span) {
+    let Some(Some(group)) = tags.by_name.get(tag) else {
+        return;
+    };
+    if group
+        .tags
+        .iter()
+        .any(|(name, payload)| name == tag && *payload == Ty::Unit)
+    {
+        diag.errors.push(GoatError::new(
+            span,
+            format!("`{tag}` has no value: write `{tag}`, or declare it `{tag}(_)`"),
+        ));
+    }
+}
+
+/// A tag declared with a payload is written with one.
+pub(super) fn check_not_bare(tags: &Tags, diag: &mut Diagnostics, tag: &str, span: Span) {
+    let Some(Some(group)) = tags.by_name.get(tag) else {
+        return;
+    };
+    let Some((_, payload)) = group.tags.iter().find(|(name, _)| name == tag) else {
+        return;
+    };
+    let message = match payload::payload_slots(payload).len() {
+        0 => return,
+        1 => format!("`{tag}` takes a value: write `{tag}(…)`"),
+        n => {
+            let dots = vec!["…"; n].join(", ");
+            format!("`{tag}` takes {n} values: write `{tag}({dots})`")
+        }
+    };
+    diag.errors.push(GoatError::new(span, message));
+}
+
+impl Lower {
     /// A name is a tag when one is declared and no binding shadows it.
     pub(super) fn is_tag(&self, name: &str) -> bool {
-        self.resolve(name).is_none() && self.tags.contains_key(name)
+        self.resolve(name).is_none() && self.tags.by_name.contains_key(name)
     }
 
     /// `Circle(5)`: the declared tag `name` and, if a call follows, its payload.
@@ -152,47 +196,11 @@ impl Lower {
         };
         let name = name.text().to_string();
         if args.is_empty() {
-            self.check_not_bare(&name, span);
+            check_not_bare(&self.tags, &mut self.diag, &name, span);
         } else {
-            self.check_no_payload(&name, span);
+            check_no_payload(&self.tags, &mut self.diag, &name, span);
         }
         self.tag_node(span, name, args)
-    }
-
-    /// A tag declared bare is written bare.
-    pub(super) fn check_no_payload(&mut self, tag: &str, span: Span) {
-        let Some(Some(group)) = self.tags.get(tag) else {
-            return;
-        };
-        if group
-            .tags
-            .iter()
-            .any(|(name, payload)| name == tag && *payload == Ty::Unit)
-        {
-            self.errors.push(GoatError::new(
-                span,
-                format!("`{tag}` has no value: write `{tag}`, or declare it `{tag}(_)`"),
-            ));
-        }
-    }
-
-    /// A tag declared with a payload is written with one.
-    pub(super) fn check_not_bare(&mut self, tag: &str, span: Span) {
-        let Some(Some(group)) = self.tags.get(tag) else {
-            return;
-        };
-        let Some((_, payload)) = group.tags.iter().find(|(name, _)| name == tag) else {
-            return;
-        };
-        let message = match payload::payload_slots(payload).len() {
-            0 => return,
-            1 => format!("`{tag}` takes a value: write `{tag}(…)`"),
-            n => {
-                let dots = vec!["…"; n].join(", ");
-                format!("`{tag}` takes {n} values: write `{tag}({dots})`")
-            }
-        };
-        self.errors.push(GoatError::new(span, message));
     }
 
     /// One argument is the payload as is; several become a record labelled
@@ -206,7 +214,7 @@ impl Lower {
                 Some(self.node(span, ExprKind::Record { fields }))
             }
         };
-        let group = self.tags.get(&name).cloned().flatten();
+        let group = self.tags.by_name.get(&name).cloned().flatten();
         self.node(
             span,
             ExprKind::Tag {

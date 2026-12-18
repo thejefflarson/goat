@@ -56,13 +56,13 @@ impl Lower {
         let start_symbol = self.fresh_symbol();
         let stop_symbol = self.fresh_symbol();
         let go = self.fresh_symbol();
-        self.scopes.push();
+        self.names.scopes.push();
         let (i, i_name) = match counter {
             Some(name_pair) => (self.bind(name_pair.text()), name_pair.text()),
             None => (self.fresh_symbol(), LOOP_COUNTER_NAME),
         };
         let body = self.lower_loop_body(span, body);
-        self.scopes.pop();
+        self.names.scopes.pop();
 
         let i_now = self.var_node(span, i, i_name);
         let stop_now = self.var_node(span, stop_symbol, LOOP_STOP_NAME);
@@ -111,10 +111,10 @@ impl Lower {
         let go = self.fresh_symbol();
         let remaining = self.fresh_symbol();
         let tail = self.fresh_symbol();
-        self.scopes.push();
+        self.names.scopes.push();
         let item = self.bind(name_pair.text());
         let body = self.lower_loop_body(span, body);
-        self.scopes.pop();
+        self.names.scopes.pop();
 
         let tail_now = self.var_node(span, tail, LIST_NAME);
         let again = self.call_loop(span, go, tail_now);
@@ -127,7 +127,7 @@ impl Lower {
         let link = MatchArm {
             pattern: Pattern {
                 tag: "Link".into(),
-                group: self.tags.get("Link").cloned().flatten(),
+                group: self.tags.by_name.get("Link").cloned().flatten(),
                 span,
                 payload: PatternPayload::Fields(vec![
                     ("0".into(), param(item, name_pair.text())),
@@ -139,7 +139,7 @@ impl Lower {
         let empty = MatchArm {
             pattern: Pattern {
                 tag: "Empty".into(),
-                group: self.tags.get("Empty").cloned().flatten(),
+                group: self.tags.by_name.get("Empty").cloned().flatten(),
                 span,
                 payload: PatternPayload::None,
             },

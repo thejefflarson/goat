@@ -23,18 +23,20 @@ pub(super) fn within_one_edit(a: &[char], b: &[char]) -> bool {
     }
 }
 
-impl Lower {
+impl Tags {
     /// The declared tag closest to an unknown `name`: the same word in another
     /// case, or one edit away.
-    pub(super) fn similar_tag(&self, name: &str) -> Option<&str> {
+    pub(super) fn similar(&self, name: &str) -> Option<&str> {
         let name: Vec<char> = name.to_lowercase().chars().collect();
-        self.tags
+        self.by_name
             .keys()
             .filter(|tag| within_one_edit(&tag.to_lowercase().chars().collect::<Vec<_>>(), &name))
             .min()
             .map(String::as_str)
     }
+}
 
+impl Names {
     /// The foreign type in scope closest to an unknown `name`: the same word in
     /// another case, or one edit away.
     pub(super) fn similar_foreign_type(&self, name: &str) -> Option<&str> {

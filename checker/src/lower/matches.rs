@@ -52,7 +52,7 @@ impl Lower {
             } else {
                 "a `match` needs at least one case; the `else` alone gives the same value, so write it without the `match`"
             };
-            self.errors.push(GoatError::new(span, message));
+            self.diag.errors.push(GoatError::new(span, message));
         }
         let mut arms: Vec<MatchArm> = Vec::new();
         let mut else_branch = None;
@@ -78,7 +78,9 @@ impl Lower {
                 [(only, _)] => format!("`else` can't happen here; `{only}` is the only tag"),
                 _ => "`else` can't happen here; the arms already handle every tag".to_string(),
             };
-            self.warnings.push(GoatError::new(else_expr.span, message));
+            self.diag
+                .warnings
+                .push(GoatError::new(else_expr.span, message));
         }
         self.node(
             span,
@@ -107,15 +109,15 @@ impl Lower {
         scrutinee: Expr,
         children: Vec<Node<'i>>,
     ) -> Expr {
-        if self.depth + children.len() > MAX_DEPTH {
-            self.errors.push(GoatError::new(
+        if self.budget.depth + children.len() > MAX_DEPTH {
+            self.diag.errors.push(GoatError::new(
                 span,
                 "`match` has too many arms to write out",
             ));
             return self.node(span, ExprKind::Unit);
         }
         let charged = children.len();
-        self.depth += charged;
+        self.budget.depth += charged;
         let mut rows: Vec<(Expr, Expr)> = Vec::new();
         let mut otherwise = None;
         for child in children {
@@ -128,7 +130,7 @@ impl Lower {
             let body = required(inner.next(), "an arm has a body");
             let body = self.lower_expr(body);
             if !pattern.is_rule(Rule::LiteralPattern) {
-                self.errors.push(GoatError::new(
+                self.diag.errors.push(GoatError::new(
                     self.span_of(&pattern),
                     "a `match` can't mix literal patterns with tag or list patterns",
                 ));
@@ -140,7 +142,7 @@ impl Lower {
                 .first()
                 .is_some_and(|(first, _)| scalar_kind(first) != scalar_kind(&literal))
             {
-                self.errors.push(GoatError::new(
+                self.diag.errors.push(GoatError::new(
                     literal.span,
                     "a `match` can't mix patterns of different types; every arm must match the same type",
                 ));
@@ -148,7 +150,7 @@ impl Lower {
             }
             rows.push((literal, body));
         }
-        self.depth -= charged;
+        self.budget.depth -= charged;
 
         let covers_bool = rows
             .iter()
@@ -161,7 +163,7 @@ impl Lower {
             None if covers_bool => required(rows.pop(), "both bool arms are present").1,
             None => {
                 if !rows.is_empty() {
-                    self.errors.push(GoatError::new(
+                    self.diag.errors.push(GoatError::new(
                         scrutinee.span,
                         "a `match` on values needs an `else` to cover every other value",
                     ));
@@ -216,7 +218,7 @@ impl Lower {
         pattern: &Pattern,
         first: &mut Option<(String, Option<Arc<Group>>)>,
     ) {
-        if !self.tags.contains_key(&pattern.tag) {
+        if !self.tags.by_name.contains_key(&pattern.tag) {
             return;
         }
         let Some((first_tag, first_group)) = first else {
@@ -230,7 +232,7 @@ impl Lower {
         };
         if !same {
             let tag_span = Span::new(pattern.span.start, pattern.span.start + pattern.tag.len());
-            self.errors.push(GoatError::new(
+            self.diag.errors.push(GoatError::new(
                 tag_span,
                 format!(
                     "`{}` isn't in the same group as `{first_tag}`; a `match` takes the tags of one group",
@@ -245,10 +247,10 @@ impl Lower {
         let pattern_pair = required(inner.next(), "an arm begins with a pattern");
         let body_pair = required(inner.next(), "an arm has a body");
 
-        self.scopes.push();
+        self.names.scopes.push();
         let pattern = self.lower_pattern(pattern_pair);
         let body = self.lower_expr(body_pair);
-        self.scopes.pop();
+        self.names.scopes.pop();
         MatchArm { pattern, body }
     }
 
@@ -257,11 +259,12 @@ impl Lower {
         let mut inner = pair.children();
         let head = required(inner.next(), "a pattern begins with a tag name");
         let tag = head.text().to_string();
-        if !self.tags.contains_key(&tag) {
+        if !self.tags.by_name.contains_key(&tag) {
             let hint = self
-                .similar_tag(&tag)
+                .tags
+                .similar(&tag)
                 .map_or_else(String::new, |t| format!(", did you mean `{t}`?"));
-            self.errors.push(GoatError::new(
+            self.diag.errors.push(GoatError::new(
                 self.span_of(&head),
                 format!("unknown tag `{tag}`{hint}"),
             ));
@@ -271,7 +274,7 @@ impl Lower {
             let pspan = self.span_of(&label);
             let name = label.text().to_string();
             if binders.iter().any(|b| b.name == name) {
-                self.errors.push(GoatError::new(
+                self.diag.errors.push(GoatError::new(
                     pspan,
                     format!("duplicate binding `{name}` in pattern"),
                 ));
@@ -285,19 +288,20 @@ impl Lower {
         }
         let payload = match binders.len() {
             0 => {
-                self.check_not_bare(&tag, self.span_of(&head));
+                let head_span = self.span_of(&head);
+                tags::check_not_bare(&self.tags, &mut self.diag, &tag, head_span);
                 PatternPayload::None
             }
             1 => {
-                self.check_no_payload(&tag, span);
+                tags::check_no_payload(&self.tags, &mut self.diag, &tag, span);
                 PatternPayload::Whole(binders.remove(0))
             }
             _ => {
-                self.check_no_payload(&tag, span);
+                tags::check_no_payload(&self.tags, &mut self.diag, &tag, span);
                 PatternPayload::Fields(payload::positional(binders))
             }
         };
-        let group = self.tags.get(&tag).cloned().flatten();
+        let group = self.tags.by_name.get(&tag).cloned().flatten();
         Pattern {
             tag,
             group,

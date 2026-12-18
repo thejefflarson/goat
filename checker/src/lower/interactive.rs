@@ -63,7 +63,7 @@ impl Lower {
         let mut decoders = Vec::new();
         for function in vocab.decoders() {
             let Some((symbol, span)) = self.decoder_symbol(root, function) else {
-                self.errors.push(GoatError::new(
+                self.diag.errors.push(GoatError::new(
                     end,
                     format!("the host's prelude must define `{function}` as a function to decode its events"),
                 ));
@@ -100,7 +100,7 @@ impl Lower {
     /// the name does not replace, if that binding is a function, with the span
     /// of its value.
     pub(super) fn decoder_symbol(&self, root: &Expr, function: &str) -> Option<(Symbol, Span)> {
-        let symbol = *self.prelude_scope.get(function)?;
+        let symbol = *self.names.prelude_scope.get(function)?;
         let mut next = Some(root);
         while let Some(Expr {
             kind:

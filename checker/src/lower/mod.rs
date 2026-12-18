@@ -154,48 +154,49 @@ pub fn lower_with_vocab(
 ) -> Result<Lowered, Vec<GoatError>> {
     let mut ctx = Lower::default();
     for tag in vocab.tag_names() {
-        ctx.tags.insert(tag.to_string(), None);
-        ctx.rank(tag);
-        ctx.host_tags.insert(tag.to_string());
+        ctx.tags.by_name.insert(tag.to_string(), None);
+        ctx.tags.rank(tag);
+        ctx.tags.host.insert(tag.to_string());
     }
     let key = Arc::new(vocab.keys.clone());
     for (tag, _) in &key.tags {
-        ctx.tags.insert(tag.clone(), Some(key.clone()));
-        ctx.rank(tag);
-        ctx.host_tags.insert(tag.clone());
+        ctx.tags.by_name.insert(tag.clone(), Some(key.clone()));
+        ctx.tags.rank(tag);
+        ctx.tags.host.insert(tag.clone());
     }
-    ctx.tag_groups
+    ctx.tags
+        .groups
         .push(key.tags.iter().map(|(tag, _)| tag.clone()).collect());
     let mut prelude_root = ctx.lower_source(prelude, FileId::Prelude)?;
 
-    ctx.prelude_scope = defined_names(&prelude_root);
+    ctx.names.prelude_scope = defined_names(&prelude_root);
     let user_root = ctx.lower_source(source, FileId::User)?;
 
     let root = if matches!(prelude_root.kind, ExprKind::Unit) {
         user_root
     } else {
         if let Err(e) = graft(&mut prelude_root, user_root) {
-            ctx.errors.push(e);
+            ctx.diag.errors.push(e);
         }
         prelude_root
     };
     let mut root = root;
     let interactive = ctx.make_interactive(&mut root, vocab);
     let mut groups: Vec<Arc<Group>> = Vec::new();
-    for group in ctx.tags.values().flatten() {
+    for group in ctx.tags.by_name.values().flatten() {
         if !group.name.is_empty() && !groups.iter().any(|g| Arc::ptr_eq(g, group)) {
             groups.push(group.clone());
         }
     }
     Ok(Lowered {
         root,
-        dot_calls: ctx.dot_calls,
-        takes: ctx.takes,
-        errors: ctx.errors,
-        warnings: ctx.warnings,
+        dot_calls: ctx.rewrites.dot_calls,
+        takes: ctx.rewrites.takes,
+        errors: ctx.diag.errors,
+        warnings: ctx.diag.warnings,
         interactive,
-        tag_ranks: ctx.tag_ranks,
-        tag_groups: ctx.tag_groups,
+        tag_ranks: ctx.tags.ranks,
+        tag_groups: ctx.tags.groups,
         groups,
     })
 }
@@ -261,40 +262,103 @@ impl Scopes {
     }
 }
 
+fn span_in(file: FileId, pair: &Node) -> Span {
+    let s = pair.span();
+    Span::in_file(s.start, s.end, file)
+}
+
+/// The counters that number every symbol and expression lowering creates.
 #[derive(Default)]
-struct Lower {
-    next_symbol: Symbol,
-    next_expr_id: ExprId,
+struct Ids {
+    symbol: Symbol,
+    expr: ExprId,
+}
+
+impl Ids {
+    fn fresh_symbol(&mut self) -> Symbol {
+        let s = self.symbol;
+        self.symbol += 1;
+        s
+    }
+
+    fn fresh_expr(&mut self) -> ExprId {
+        let id = self.expr;
+        self.expr += 1;
+        id
+    }
+}
+
+/// What lowering reports: the errors that stop a program and the warnings that don't.
+#[derive(Default)]
+struct Diagnostics {
+    errors: Vec<GoatError>,
+    warnings: Vec<GoatError>,
+}
+
+/// Name resolution: what is bound where, and which names are types.
+#[derive(Default)]
+struct Names {
     scopes: Scopes,
     /// Function bindings seen by a group pre-pass, keyed by the start of the
     /// binding's name: `Some` is its reserved symbol, `None` a repeat of an
     /// earlier name in the group, which shadows it.
     grouped: HashMap<usize, Option<Symbol>>,
-    errors: Vec<GoatError>,
-    warnings: Vec<GoatError>,
-    depth: usize,
-    file: FileId,
     /// The names the prelude defines, in scope for the user's source.
     prelude_scope: HashMap<String, Symbol>,
-    list_leaves: usize,
+    /// The foreign types in scope by the symbol their declaration binds, each
+    /// as the host's `module.name`. A name is a type in a signature only
+    /// when it resolves to one of these.
+    foreign_types: HashMap<Symbol, String>,
+}
+
+/// The tag namespace.
+#[derive(Default)]
+struct Tags {
     /// Every declared tag, built-in and written: one flat namespace for the
     /// whole program, each tag with the closed group it belongs to, if any.
-    tags: HashMap<String, Option<Arc<Group>>>,
+    by_name: HashMap<String, Option<Arc<Group>>>,
     /// The tags the host provides, which a program may not declare again.
-    host_tags: HashSet<String>,
+    host: HashSet<String>,
     /// Each tag's place in declaration order, which `<` follows (ADR 0036).
-    tag_ranks: HashMap<String, u32>,
-    tag_groups: Vec<Vec<String>>,
+    ranks: HashMap<String, u32>,
+    groups: Vec<Vec<String>>,
+}
+
+impl Tags {
+    fn rank(&mut self, tag: &str) {
+        let next = self.ranks.len() as u32;
+        self.ranks.entry(tag.to_string()).or_insert(next);
+    }
+}
+
+/// The dot calls and takes lowering rewrites, which the checker later reads
+/// back by id, and the methods still waiting for a record to claim them.
+#[derive(Default)]
+struct Rewrites {
     dot_calls: HashMap<ExprId, DotCall>,
     takes: HashMap<ExprId, Take>,
     /// Functions whose first parameter is `self`, by id, until a record
     /// literal claims one as a field. Any left over is a `self` outside a
     /// record.
     unclaimed_methods: HashMap<ExprId, Span>,
-    /// The foreign types in scope by the symbol their declaration binds, each
-    /// as the host's `module.name`. A name is a type in a signature only
-    /// when it resolves to one of these.
-    foreign_types: HashMap<Symbol, String>,
+}
+
+/// How much of the nesting and expansion limits the program has used.
+#[derive(Default)]
+struct Budget {
+    depth: usize,
+    list_leaves: usize,
+}
+
+#[derive(Default)]
+struct Lower {
+    ids: Ids,
+    diag: Diagnostics,
+    names: Names,
+    tags: Tags,
+    rewrites: Rewrites,
+    budget: Budget,
+    file: FileId,
 }
 
 impl Lower {
@@ -324,24 +388,25 @@ impl Lower {
             Goat::cast(recovered.cst.root()),
             "the root is the goat node",
         );
-        debug_assert!(self.grouped.is_empty());
+        debug_assert!(self.names.grouped.is_empty());
         for decl in goat.tag_decls() {
-            self.declare_tags(decl.node());
+            tags::declare_tags(&mut self.tags, &mut self.diag, file, decl.node());
         }
-        self.scopes.push();
-        for (name, symbol) in &self.prelude_scope {
-            self.scopes.bind(name, *symbol);
+        self.names.scopes.push();
+        for (name, symbol) in &self.names.prelude_scope {
+            self.names.scopes.bind(name, *symbol);
         }
         let root = self.lower_goat(goat);
-        self.scopes.pop();
+        self.names.scopes.pop();
         let mut stray: Vec<Span> = self
+            .rewrites
             .unclaimed_methods
             .drain()
             .map(|(_, span)| span)
             .collect();
         stray.sort_by_key(|span| (span.start, span.end));
         for span in stray {
-            self.errors.push(GoatError::new(
+            self.diag.errors.push(GoatError::new(
                 span,
                 "`self` only works in a function written right inside a record, like `{moved: program(self) do … done}`.",
             ));
@@ -350,20 +415,15 @@ impl Lower {
     }
 
     fn span_of(&self, pair: &Node) -> Span {
-        let s = pair.span();
-        Span::in_file(s.start, s.end, self.file)
+        span_in(self.file, pair)
     }
 
     fn fresh_symbol(&mut self) -> Symbol {
-        let s = self.next_symbol;
-        self.next_symbol += 1;
-        s
+        self.ids.fresh_symbol()
     }
 
     fn fresh_id(&mut self) -> ExprId {
-        let id = self.next_expr_id;
-        self.next_expr_id += 1;
-        id
+        self.ids.fresh_expr()
     }
 
     fn node(&mut self, span: Span, kind: ExprKind) -> Expr {
@@ -381,11 +441,11 @@ impl Lower {
     }
 
     fn bind_as(&mut self, name: &str, symbol: Symbol) {
-        self.scopes.bind(name, symbol);
+        self.names.scopes.bind(name, symbol);
     }
 
     /// Resolve a use to the nearest enclosing binding, innermost scope first.
     fn resolve(&self, name: &str) -> Option<Symbol> {
-        self.scopes.resolve(name)
+        self.names.scopes.resolve(name)
     }
 }
