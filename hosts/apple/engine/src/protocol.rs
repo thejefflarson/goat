@@ -51,14 +51,17 @@ pub fn reloaded(outcome: &Reloaded) -> String {
 
 /// `line` and `column` are 1-based and count characters; line 0 means the
 /// message has no place in the user's source.
-pub fn diagnostics(errors: &[GoatError], source: &str) -> String {
-    let list: Vec<Value> = errors.iter().map(|e| diagnostic(e, source)).collect();
+pub fn diagnostics(errors: &[GoatError], source: &str, prelude: &str) -> String {
+    let list: Vec<Value> = errors
+        .iter()
+        .map(|e| diagnostic(e, source, prelude))
+        .collect();
     json!({"type": "diagnostics", "diagnostics": list}).to_string()
 }
 
-fn diagnostic(error: &GoatError, source: &str) -> Value {
+fn diagnostic(error: &GoatError, source: &str, prelude: &str) -> Value {
     if error.span.in_prelude() {
-        return json!({"line": 0, "column": 0, "length": 0, "message": error.render(source)});
+        return json!({"line": 0, "column": 0, "length": 0, "message": error.render(source, prelude)});
     }
     let (line, column, length) = locate(source, error.span);
     json!({"line": line, "column": column, "length": length, "message": error.message})
@@ -105,7 +108,7 @@ mod tests {
         let source = "héllo\nwörld + true";
         let at = source.find("true").unwrap();
         let error = GoatError::new(Span::new(at, at + 4), "no");
-        let body = parsed(&diagnostics(&[error], source));
+        let body = parsed(&diagnostics(&[error], source, ""));
         assert_eq!(
             body["diagnostics"][0],
             json!({"line": 2, "column": 9, "length": 4, "message": "no"})
@@ -115,7 +118,7 @@ mod tests {
     #[test]
     fn a_span_inside_a_character_does_not_panic() {
         let error = GoatError::new(Span::new(1, 2), "no");
-        let body = parsed(&diagnostics(&[error], "é"));
+        let body = parsed(&diagnostics(&[error], "é", ""));
         assert_eq!(body["diagnostics"][0]["line"], 1);
     }
 

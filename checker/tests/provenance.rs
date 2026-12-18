@@ -53,7 +53,7 @@ fn the_label_names_no_type_variable() {
 #[test]
 fn the_label_renders_with_its_own_location() {
     let source = "getx = program(p) do p.x done\ngetx({y: 1})";
-    let shown = errors_of(NO_PRELUDE, source)[0].render(source);
+    let shown = errors_of(NO_PRELUDE, source)[0].render(source, NO_PRELUDE);
     assert!(
         shown.contains("2:1: record is missing field `x`"),
         "{shown}"

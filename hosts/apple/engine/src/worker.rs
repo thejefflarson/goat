@@ -12,7 +12,9 @@ use goat::host::detect::detect;
 use goat::runtime::{
     Interactive, build_engine, engine_config, is_stuck_stop, pulley, run_to_end_in,
 };
-use goat::{Compiled, GoatError, HostInterface, STUCK_MESSAGE, SceneSink, Target, clamp_step};
+use goat::{
+    Compiled, GoatError, HostInterface, HostKind, STUCK_MESSAGE, SceneSink, Target, clamp_step,
+};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -147,15 +149,19 @@ impl Worker {
     fn run(&mut self, source: &str) {
         let host = match detect(source).host() {
             Ok(host) => host,
-            Err(error) => return self.reject(&[error], source),
+            Err(error) => {
+                let turtle = HostInterface::of(HostKind::Turtle);
+                return self.reject(&[error], source, turtle.prelude());
+            }
         };
         let tags = Tags::of(host);
-        let live = match goat::compile(source, Target::Live, &HostInterface::of(host.into())) {
+        let interface = HostInterface::of(host.into());
+        let live = match goat::compile(source, Target::Live, &interface) {
             Ok(live) => live,
-            Err(errors) => return self.reject(&errors, source),
+            Err(errors) => return self.reject(&errors, source, interface.prelude()),
         };
         if std::mem::take(&mut self.showing_problems) {
-            self.post(protocol::diagnostics(&[], source));
+            self.post(protocol::diagnostics(&[], source, interface.prelude()));
         }
         if live.interactive && matches!(self.active, Active::Live(_)) {
             self.reload(&live.code, tags);
@@ -166,9 +172,9 @@ impl Worker {
 
     /// A program that does not compile. One already running is left running,
     /// so a half-typed edit does not take the picture away.
-    fn reject(&mut self, errors: &[GoatError], source: &str) {
+    fn reject(&mut self, errors: &[GoatError], source: &str, prelude: &str) {
         self.showing_problems = true;
-        self.post(protocol::diagnostics(errors, source));
+        self.post(protocol::diagnostics(errors, source, prelude));
         if !matches!(self.active, Active::Live(_)) {
             self.active = Active::Idle;
             self.post(protocol::state(State::Failed, Some(HAS_PROBLEMS)));

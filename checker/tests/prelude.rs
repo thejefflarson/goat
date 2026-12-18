@@ -77,9 +77,22 @@ fn an_error_inside_the_prelude_is_marked_as_such_and_never_rendered_against_user
     let user = "bad(1)";
     let err = first_error(prelude, user);
     assert_eq!(err.span.file, FileId::Prelude);
-    let rendered = err.render(user);
+    let rendered = err.render(user, prelude);
     assert!(rendered.starts_with("in the prelude, "), "{rendered}");
     assert!(!rendered.contains("bad(1)"), "{rendered}");
+}
+
+#[test]
+fn a_prelude_error_renders_against_the_prelude_it_was_checked_against() {
+    let prelude = "ok = program(x) do x done\nbad = program(x) do x + true done\n";
+    let err = first_error(prelude, "bad(1)");
+    let rendered = err.render("bad(1)", prelude);
+    assert!(rendered.starts_with("in the prelude, 2:"), "{rendered}");
+    assert!(
+        rendered.contains("bad = program(x) do x + true done"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("ok = program"), "{rendered}");
 }
 
 #[test]
@@ -93,7 +106,7 @@ fn a_prelude_error_is_presented_against_the_users_call_site() {
     let shown = err.clone().at_call_site(call);
     assert_eq!(shown.span, call);
     assert_eq!(shown.message, err.message);
-    let rendered = shown.render(user);
+    let rendered = shown.render(user, prelude);
     assert!(rendered.starts_with("2:1: "), "{rendered}");
     assert!(rendered.contains("bad(n)"), "{rendered}");
 }

@@ -20,7 +20,10 @@ fn compile(source: &str) -> Result<Vec<u8>, String> {
     goat::compile(source, Target::Wasm(Profile::Desktop), &interface())
         .map(|compiled| compiled.code)
         .map_err(|errors| {
-            let rendered: Vec<String> = errors.iter().map(|e| e.render(source)).collect();
+            let rendered: Vec<String> = errors
+                .iter()
+                .map(|e| e.render(source, interface().prelude()))
+                .collect();
             rendered.join("\n")
         })
 }

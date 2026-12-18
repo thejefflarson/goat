@@ -143,7 +143,7 @@ pub fn render_trap(source: &str, message: &str, site: Option<(usize, usize)>) ->
     match site {
         Some((start, end)) => {
             let blame = GoatError::new(Span::new(start, end), message.to_string());
-            format!("trap: {}", blame.render(source))
+            format!("trap: {}", blame.render(source, ""))
         }
         None => format!("trap: {message}"),
     }
