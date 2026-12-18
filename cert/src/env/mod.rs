@@ -63,7 +63,7 @@ impl Denv {
 /// entry for a variable wins and whose other variables are `Any`.
 pub type CSort = Vec<(Atom, Sort)>;
 
-pub type CRKind = Vec<(Atom, (Sort, Vec<Label>))>;
+pub type CRKind = Vec<(Atom, RKind)>;
 
 /// A type scheme: quantified type and row variables over a body, with the sort and row kind of
 /// each quantified variable (`Any` where absent).
@@ -191,8 +191,7 @@ pub fn rkfn(rks: &CRKind, r: Atom) -> (k: RKind)
             assert(crkind_view(rks@.skip(i as int)).drop_first() =~= crkind_view(rks@.skip(i as int + 1)));
         }
         if rks[i].0 == r {
-            let ghost lk = rks@[i as int].1.1@;
-            return RKind { sort: rks[i].1.0, lacks: rks[i].1.1.clone() };
+            return RKind { sort: rks[i].1.sort, lacks: rks[i].1.lacks.clone() };
         }
         i += 1;
     }
@@ -555,17 +554,30 @@ pub fn clone_crkind(rks: &CRKind) -> (r: CRKind)
             i <= rks.len(),
             r@.len() == i,
             forall|j: int|
-                0 <= j < i ==> r@[j].0 == rks@[j].0 && r@[j].1.0 == rks@[j].1.0 && r@[j].1.1@
-                    == rks@[j].1.1@,
+                0 <= j < i ==> r@[j].0 == rks@[j].0 && r@[j].1@ == rks@[j].1@,
         decreases rks.len() - i,
     {
-        r.push((rks[i].0, (rks[i].1.0, rks[i].1.1.clone())));
+        r.push((rks[i].0, RKind { sort: rks[i].1.sort, lacks: rks[i].1.lacks.clone() }));
         i += 1;
     }
     proof {
         assert(crkind_view(r@) =~= crkind_view(rks@));
     }
     r
+}
+
+/// `gen G T ks rks`: the scheme that quantifies `vt` and `vr` over `body` at the chosen sorts and kinds.
+pub fn generalize(vt: BTreeSet<Atom>, vr: BTreeSet<Atom>, body: Typ, ks: &CSort, rks: &CRKind) -> (s: Scheme)
+    ensures
+        s@ == (spec::SScheme {
+            tq: nat_set(vt@),
+            rq: nat_set(vr@),
+            body: body@,
+            sk: csort_view(ks@),
+            rk: crkind_view(rks@),
+        }),
+{
+    Scheme { tq: vt, rq: vr, body, sk: clone_csort(ks), rk: clone_crkind(rks) }
 }
 
 /// `gen_env D Vt Vr ks rks`: `D` with the quantified variables at the chosen sorts and kinds.

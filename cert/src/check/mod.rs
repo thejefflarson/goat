@@ -8,7 +8,7 @@
 //! `infer` is proved sound: whenever it returns a type, the judgement has a derivation in
 //! `spec::valid`.
 
-use crate::cert::{ArmDeriv, Cert, CertError, Deriv};
+use crate::cert::{ArmDeriv, Cert, CertError, Deriv, Rule};
 use crate::env::*;
 use crate::syntax::*;
 use crate::trusted::*;
@@ -36,14 +36,14 @@ pub type Res<T> = Result<T, CertError>;
 pub struct ExCertError(CertError);
 
 #[verifier::external_body]
-pub(super) fn fail<T>(rule: &'static str, why: &'static str) -> (r: Res<T>)
+pub(super) fn fail<T>(rule: Rule, why: &'static str) -> (r: Res<T>)
     ensures
         r is Err,
 {
     Err(CertError { rule, why })
 }
 
-pub(super) fn ensure(ok: bool, rule: &'static str, why: &'static str) -> (r: Res<()>)
+pub(super) fn ensure(ok: bool, rule: Rule, why: &'static str) -> (r: Res<()>)
     ensures
         r is Ok ==> ok,
 {
@@ -75,7 +75,7 @@ impl Checker {
     }
 
     /// The atom a variable term stands for: a free name, or the binder an index reaches.
-    pub(super) fn atom_of(&self, e: &Exp, rule: &'static str) -> (r: Res<Atom>)
+    pub(super) fn atom_of(&self, e: &Exp, rule: Rule) -> (r: Res<Atom>)
         requires
             closed(e@, self.scope.len() as nat, self.hosts@),
         ensures
@@ -96,7 +96,7 @@ impl Checker {
     }
 
     /// Opens a binder at `x`: the premise `x notin dom G` and the opening of the body at `x`.
-    pub(super) fn enter(&mut self, rule: &'static str, x: Atom, s: Scheme) -> (r: Res<()>)
+    pub(super) fn enter(&mut self, rule: Rule, x: Atom, s: Scheme) -> (r: Res<()>)
         requires
             old(self).inv(),
         ensures
@@ -198,6 +198,52 @@ impl Checker {
         (vt, vr)
     }
 
+    /// `vtyping` for a body under one binder: opens it at `x` with scheme `s`, derives the body's
+    /// type there, and restores the context.
+    // `owner` and `dvo` appear only in the termination measure, which the plain build erases.
+    #[cfg_attr(not(verus_keep_ghost), allow(unused_variables))]
+    pub(super) fn infer_under(
+        &mut self,
+        rule: Rule,
+        d: &Denv,
+        owner: &Exp,
+        dvo: &Deriv,
+        x: Atom,
+        s: Scheme,
+        body: &Exp,
+        bd: &Deriv,
+    ) -> (r: Res<Typ>)
+        requires
+            old(self).inv(),
+            decreases_to!(*owner => *body),
+            decreases_to!(*dvo => *bd),
+            closed(body@, old(self).scope.len() as nat + 1, old(self).hosts@),
+        ensures
+            final(self).hosts == old(self).hosts,
+            final(self).ctx@ == old(self).ctx@,
+            final(self).scope@ == old(self).scope@,
+            r is Ok ==> !spec::dom(old(self).ctx@).contains(x as nat),
+            r is Ok ==> derivable(
+                d@,
+                spec::cons_ctx(x as nat, s@, old(self).ctx@),
+                op(body@, 0, old(self).sc().push(x as nat)),
+                r->Ok_0@,
+            ),
+        decreases *owner, *dvo, 0nat,
+    {
+        let ghost g = self.ctx@;
+        let ghost scv = self.scope@;
+        let ghost sv = s@;
+        self.enter(rule, x, s)?;
+        let r = self.infer(d, body, bd);
+        self.leave();
+        proof {
+            assert(spec::cons_ctx(x as nat, sv, g).drop_first() =~= g);
+            assert(scv.push(x).drop_last() =~= scv);
+        }
+        r
+    }
+
     /// `vtyping`: the type of `e` at `dv` in the context, if `dv` derives it.
     pub fn infer(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
         requires
@@ -213,20 +259,20 @@ impl Checker {
         match (e, dv) {
             (_, Deriv::Conv { to: target, inner: sub }) => {
                 let t = self.infer(d, e, sub)?;
-                ensure(teq_d(d, &t, target), "V_Conv", "the types are not convertible")?;
+                ensure(teq_d(d, &t, target), Rule::Conv, "the types are not convertible")?;
                 proof {
                     lemma_conv(d@, self.ctx@, op(e@, 0, self.sc()), t@, (*target)@);
                 }
                 Ok(target.clone())
             },
             (Exp::Bvar(_) | Exp::Fvar(_), Deriv::Var { cs, cr }) => {
-                let x = self.atom_of(e, "V_Var")?;
+                let x = self.atom_of(e, Rule::Var)?;
                 let Some(s) = self.ctx.get(x) else {
-                    return fail("V_Var", "the name is not bound");
+                    return fail(Rule::Var, "the name is not bound");
                 };
                 ensure(
                     vinst(d, &s, cs, cr),
-                    "V_Var",
+                    Rule::Var,
                     "the instantiation is not one of the scheme",
                 )?;
                 let t = ap_typ(cs, cr, &s.body);
@@ -245,7 +291,7 @@ impl Checker {
             (Exp::Num(_), Deriv::Num(t)) => {
                 ensure(
                     sat(d, Sort::Literal, t),
-                    "V_Num",
+                    Rule::Num,
                     "the type is not a Literal",
                 )?;
                 proof {
@@ -263,7 +309,7 @@ impl Checker {
                 let a = self.infer(d, e1, d1)?;
                 ensure(
                     sat(d, Sort::Literal, &a),
-                    "V_ToFloat",
+                    Rule::ToFloat,
                     "the operand is not a Literal",
                 )?;
                 proof {
@@ -291,7 +337,7 @@ impl Checker {
                         }
                         Ok(r)
                     },
-                    None => fail("V_Bin", "no signature of the operator fits"),
+                    None => fail(Rule::Bin, "no signature of the operator fits"),
                 }
             },
             (Exp::Dec, Deriv::Dec) => {
@@ -359,14 +405,7 @@ impl Checker {
                 let ghost sc = self.sc();
                 let ghost scv = self.scope@;
                 let ghost hosts = self.hosts@;
-                self.enter("V_Abs", *x, Scheme::mono(t1.clone()))?;
-                let r = self.infer(d, body, bd);
-                self.leave();
-                proof {
-                    assert(spec::cons_ctx(*x as nat, spec::sch_mono(t1@), g).drop_first() =~= g);
-                    assert(scv.push(*x).drop_last() =~= scv);
-                }
-                let t2 = r?;
+                let t2 = self.infer_under(Rule::Abs, d, e, dv, *x, Scheme::mono(t1.clone()), body, bd)?;
                 proof {
                     let b = exp_view(**body);
                     lemma_open_op(b, 0, sc, *x as nat);
@@ -379,12 +418,12 @@ impl Checker {
                 let tf = self.infer(d, f, fd)?;
                 let ghost tfv = tf@;
                 let Typ::Arrow(t1, t2) = tf else {
-                    return fail("V_App", "the callee is not a function");
+                    return fail(Rule::App, "the callee is not a function");
                 };
                 let arg = self.infer(d, a, ad)?;
                 ensure(
                     arg.same(&t1),
-                    "V_App",
+                    Rule::App,
                     "the argument's type is not the parameter's",
                 )?;
                 proof {
@@ -402,10 +441,10 @@ impl Checker {
             },
             (Exp::Ite(c, a, b), Deriv::If(cd, ad, bd)) => {
                 let tc = self.infer(d, c, cd)?;
-                ensure(tc.same(&Typ::Bool), "V_If", "the condition is not a Bool")?;
+                ensure(tc.same(&Typ::Bool), Rule::If, "the condition is not a Bool")?;
                 let ta = self.infer(d, a, ad)?;
                 let tb = self.infer(d, b, bd)?;
-                ensure(ta.same(&tb), "V_If", "the branches differ")?;
+                ensure(ta.same(&tb), Rule::If, "the branches differ")?;
                 proof {
                     let sc = self.sc();
                     lemma_if(
@@ -425,14 +464,7 @@ impl Checker {
                 let ghost scv = self.scope@;
                 let ghost hosts = self.hosts@;
                 let t1 = self.infer(d, e1, value)?;
-                self.enter("V_LetMono", *x, Scheme::mono(t1.clone()))?;
-                let r = self.infer(d, e2, body);
-                self.leave();
-                proof {
-                    assert(spec::cons_ctx(*x as nat, spec::sch_mono(t1@), g).drop_first() =~= g);
-                    assert(scv.push(*x).drop_last() =~= scv);
-                }
-                let t = r?;
+                let t = self.infer_under(Rule::LetMono, d, e, dv, *x, Scheme::mono(t1.clone()), e2, body)?;
                 proof {
                     let b = exp_view(**e2);
                     lemma_open_op(b, 0, sc, *x as nat);
@@ -454,32 +486,19 @@ impl Checker {
                 let ghost sc = self.sc();
                 let ghost scv = self.scope@;
                 let ghost hosts = self.hosts@;
-                ensure(is_gen_value(e1), "V_Let", "the bound term is not a value")?;
+                ensure(is_gen_value(e1), Rule::Let, "the bound term is not a value")?;
                 let (vt, vr) = self.quantified(t1, Some(tm));
-                ensure(lit_pinned(e1, &vt, ks), "V_Let", "a quantified variable is Literal")?;
+                ensure(lit_pinned(e1, &vt, ks), Rule::Let, "a quantified variable is Literal")?;
                 let inner = gen_env(d, &vt, &vr, ks, rks);
                 let got = self.infer(&inner, e1, value)?;
                 ensure(
                     got.same(t1),
-                    "V_Let",
+                    Rule::Let,
                     "the bound term's type is not the one generalized",
                 )?;
-                let scheme = Scheme {
-                    tq: vt,
-                    rq: vr,
-                    body: t1.clone(),
-                    sk: clone_csort(ks),
-                    rk: clone_crkind(rks),
-                };
+                let scheme = generalize(vt, vr, t1.clone(), ks, rks);
                 let ghost sch = scheme@;
-                self.enter("V_Let", *x, scheme)?;
-                let r = self.infer(d, e2, body);
-                self.leave();
-                proof {
-                    assert(spec::cons_ctx(*x as nat, sch, g).drop_first() =~= g);
-                    assert(scv.push(*x).drop_last() =~= scv);
-                }
-                let t = r?;
+                let t = self.infer_under(Rule::Let, d, e, dv, *x, scheme, e2, body)?;
                 proof {
                     let b = exp_view(**e2);
                     lemma_open_op(b, 0, sc, *x as nat);
@@ -515,7 +534,7 @@ impl Checker {
             (Exp::Rec(_), Deriv::Obj { .. })
             | (Exp::Fold(_), Deriv::Fold { .. })
             | (Exp::Unfold(_), Deriv::Unfold { .. }) => self.infer_objects(d, e, dv),
-            _ => fail("vtyping", "the derivation does not fit the term"),
+            _ => fail(Rule::Vtyping, "the derivation does not fit the term"),
         }
     }
 }
@@ -547,12 +566,12 @@ pub fn check(cert: &Cert) -> (r: Result<(), CertError>)
         decreases cert.host.len() - i,
     {
         let (x, t) = &cert.host[i];
-        ensure(host_ty_ok(t), "host", "a host name is not at a host type")?;
+        ensure(host_ty_ok(t), Rule::Host, "a host name is not at a host type")?;
         let ghost g = checker.ctx@;
         let ghost names0 = names@;
         ensure(
             checker.ctx.push(*x, Scheme::mono(t.clone())),
-            "host",
+            Rule::Host,
             "a host name repeats",
         )?;
         names.push(*x);
@@ -585,14 +604,14 @@ pub fn check(cert: &Cert) -> (r: Result<(), CertError>)
     }
     ensure(
         cert.exp.closed_over(0, &names),
-        "program",
+        Rule::Program,
         "the term is not closed over the host names",
     )?;
     let d0 = Denv::new();
     let t = checker.infer(&d0, &cert.exp, &cert.deriv)?;
     ensure(
         t.same(&cert.ty),
-        "program",
+        Rule::Program,
         "the derivation concludes another type",
     )?;
     proof {

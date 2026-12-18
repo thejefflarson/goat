@@ -154,7 +154,7 @@ pub proof fn lemma_let_gen(
     vt: Set<Atom>,
     vr: Set<Atom>,
     ks: Seq<(Atom, Sort)>,
-    rks: Seq<(Atom, (Sort, Seq<Label>))>,
+    rks: Seq<(Atom, RKind)>,
     x: Atom,
 )
     requires
@@ -514,7 +514,7 @@ pub proof fn lemma_letrec(
     vt: Set<Atom>,
     vr: Set<Atom>,
     ks: Seq<(Atom, Sort)>,
-    rks: Seq<(Atom, (Sort, Seq<Label>))>,
+    rks: Seq<(Atom, RKind)>,
     p: Atom,
     q: Atom,
 )
