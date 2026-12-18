@@ -11,6 +11,7 @@ pub use crate::subst::store::Marks;
 use crate::subst::store::Store;
 use crate::subst::table::{Table, Trail};
 use crate::types::kinds::Violation;
+pub use crate::types::ty::RowKind;
 use crate::types::ty::{PRESENT, Row, Ty, TypeVar};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -310,12 +311,6 @@ pub fn origin_at(row: &Row, label: &str) -> Option<Span> {
 pub enum KindMap {
     Ty,
     Row,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RowKind {
-    Record,
-    Variant,
 }
 
 /// What a cycle-closing substitution replaces: a type variable, or every

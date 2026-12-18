@@ -239,6 +239,7 @@ pub(super) proof fn lemma_pushed_trans(
     }
 }
 
+/// A record whose fields are the entries `fs` satisfies `ks` when each field does.
 pub(super) proof fn lemma_entries_rssat(s: &Store, k: Sort, r: Rw, fs: Seq<Typ>, e: Rw)
     requires
         k != Sort::Any,
@@ -266,29 +267,27 @@ pub(super) proof fn lemma_entries_rssat(s: &Store, k: Sort, r: Rw, fs: Seq<Typ>,
     }
 }
 
-/// A record whose fields are the entries `fs` satisfies `ks` when each field does.
-/// A record, or a variant when `variant` is set.
-pub open spec fn row_typ(variant: bool, r: Rw) -> Typ {
-    if variant {
-        Typ::Variant(r)
-    } else {
-        Typ::Record(r)
+/// The row type of the given `kind` over `r`.
+pub open spec fn row_typ(kind: RowKind, r: Rw) -> Typ {
+    match kind {
+        RowKind::Record => Typ::Record(r),
+        RowKind::Variant => Typ::Variant(r),
     }
 }
 
-pub(super) proof fn lemma_ssat_record(s: &Store, ks: Sort, variant: bool, r: Rw, fs: Seq<Typ>, e: Rw)
+pub(super) proof fn lemma_ssat_record(s: &Store, ks: Sort, kind: RowKind, r: Rw, fs: Seq<Typ>, e: Rw)
     requires
         ks != Sort::Literal,
-        variant ==> ks == Sort::Any || ks == Sort::Eq,
+        kind is Variant ==> ks == Sort::Any || ks == Sort::Eq,
         tail_end(e),
         end_ok(s, ks, e),
         entries(s, r, fs, e),
         forall|j: int| 0 <= j < fs.len() ==> field_ok(s, ks, #[trigger] fs[j]),
     ensures
-        ssat(s, ks, row_typ(variant, r)),
+        ssat(s, ks, row_typ(kind, r)),
 {
     reveal(ssat);
-    let t = row_typ(variant, r);
+    let t = row_typ(kind, r);
     if ks == Sort::Any {
         assert(ssat_n(s, ks, t, 0nat));
     } else {
@@ -459,7 +458,7 @@ pub(super) proof fn lemma_sorted_pushed(
     s0: &Store,
     s: &Store,
     x: u32,
-    variant: bool,
+    kind: RowKind,
     rw: Rw,
     fs: Seq<Typ>,
     e: Rw,
@@ -472,7 +471,7 @@ pub(super) proof fn lemma_sorted_pushed(
         entries(s0, rw, fs, e),
         pushed(s0, s, s0.sort_at(x, u32::MAX), x, fs),
         row_pushed(s0, s, s0.sort_at(x, u32::MAX), e),
-        kall((sg.ty)(x), row_typ(variant, apply_rw(sg, rw))),
+        kall((sg.ty)(x), row_typ(kind, apply_rw(sg, rw))),
     ensures
         forall|v: u32|
             #![trigger s.sort_at(v, u32::MAX)]
@@ -488,10 +487,10 @@ pub(super) proof fn lemma_sorted_pushed(
         lemma_sorted_pushed_core(sg, s0, s, x, ks, rw, fs, e, rw);
     } else {
         let tx = choose|t: Typ| kall((sg.ty)(x), t) && sat_b(sg, ks, t, Seq::empty());
-        let tr = row_typ(variant, apply_rw(sg, rw));
+        let tr = row_typ(kind, apply_rw(sg, rw));
         lemma_kall_sym((sg.ty)(x), tr);
         lemma_kall_trans(tr, (sg.ty)(x), tx);
-        if variant && !(tx is Variant) || !variant && !(tx is Record) {
+        if kind is Variant && !(tx is Variant) || kind is Record && !(tx is Record) {
             lemma_kall_clash(tr, tx);
         }
         match tx {

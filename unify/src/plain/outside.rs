@@ -312,8 +312,8 @@ pub trait Outside {
     ;
 
     /// Raises the failure of `label`, an entry of the open side `a`, which the closed row `b`
-    /// does not have (`UnifyFailure::Unexpected`). `variant` says which kind of row the two are.
-    fn unexpected_label(&mut self, store: &mut Store, label: &str, a: &Row, b: &Row, variant: bool)
+    /// does not have (`UnifyFailure::Unexpected`). `kind` says which kind of row the two are.
+    fn unexpected_label(&mut self, store: &mut Store, label: &str, a: &Row, b: &Row, kind: RowKind)
         ensures
             *final(store) == *old(store),
             final(self).assumed() == old(self).assumed(),
@@ -321,7 +321,7 @@ pub trait Outside {
 
     /// Raises the failure of `label`, an entry of `b` that the closed row `a` does not have
     /// (`UnifyFailure::Missing`).
-    fn missing_label(&mut self, store: &mut Store, label: &str, a: &Row, b: &Row, variant: bool)
+    fn missing_label(&mut self, store: &mut Store, label: &str, a: &Row, b: &Row, kind: RowKind)
         ensures
             *final(store) == *old(store),
             final(self).assumed() == old(self).assumed(),
@@ -394,7 +394,7 @@ pub trait Outside {
     /// Unifies a pair of record rows the plain fragment does not cover, by the rest of the
     /// unifier, from this pair on. It may write any table, and leaves the store well formed. A
     /// store with `lacks_kept` still has it (trusted: see the README).
-    fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row, variant: bool)
+    fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row, kind: RowKind)
         requires
             old(store).wf(),
             old(store).now(),
