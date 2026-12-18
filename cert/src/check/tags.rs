@@ -21,13 +21,13 @@ impl Checker {
             (Exp::Con(w, tg, e1), Deriv::Con { ts, inner }) => {
                 ensure(
                     (*tg as usize) < w.tags.len(),
-                    "V_Con",
+                    Rule::Con,
                     "the tag is not the group's",
                 )?;
-                ensure(tag_fits_chk(w, *tg), "V_Con", "the tag has too many slots")?;
+                ensure(tag_fits_chk(w, *tg), Rule::Con, "the tag has too many slots")?;
                 let t = self.infer(d, e1, inner)?;
                 let payload = tag_payload(w, ts.as_slice(), *tg);
-                ensure(t.same(&payload), "V_Con", "the payload has the wrong type")?;
+                ensure(t.same(&payload), Rule::Con, "the payload has the wrong type")?;
                 proof {
                     lemma_con(
                         d@,
@@ -46,8 +46,8 @@ impl Checker {
             ) => {
                 let t = self.infer(d, e1, scrutinee)?;
                 let group = Typ::grp(w, spine(ts.as_slice()));
-                ensure(t.same(&group), "V_Match", "the scrutinee is not the group")?;
-                ensure(arms_wf_from(e, ars, w), "V_Match", "the arms are not well formed")?;
+                ensure(t.same(&group), Rule::Match, "the scrutinee is not the group")?;
+                ensure(arms_wf_from(e, ars, w), Rule::Match, "the arms are not well formed")?;
                 proof {
                     assert(self.sc() == old(self).sc());
                     assert(self.inv());
@@ -69,7 +69,7 @@ impl Checker {
                 }
                 Ok(result.clone())
             },
-            _ => fail("vtyping", "the derivation does not fit the term"),
+            _ => fail(Rule::Vtyping, "the derivation does not fit the term"),
         }
     }
 
@@ -114,7 +114,7 @@ impl Checker {
         decreases *owner, *dvo, 1nat, ars.cases.len() - i,
     {
         if i == ars.cases.len() {
-            ensure(ads.len() == i, "V_Match", "an arm has no derivation")?;
+            ensure(ads.len() == i, Rule::Match, "an arm has no derivation")?;
             return match (&ars.default, default) {
                 (None, None) => {
                     proof {
@@ -130,7 +130,7 @@ impl Checker {
                     let t = self.infer(d, e, edv)?;
                     ensure(
                         t.same(result),
-                        "VA_else",
+                        Rule::ArmElse,
                         "the else's type is not the match's",
                     )?;
                     proof {
@@ -145,17 +145,17 @@ impl Checker {
                     }
                     Ok(())
                 },
-                _ => fail("V_Match", "the else and its derivation disagree"),
+                _ => fail(Rule::Match, "the else and its derivation disagree"),
             };
         }
-        ensure(i < ads.len(), "V_Match", "an arm has no derivation")?;
+        ensure(i < ads.len(), Rule::Match, "an arm has no derivation")?;
         let tg = ars.cases[i].0;
         let body = &ars.cases[i].1;
         proof {
             assert(decreases_to!(*owner => ars.cases[i as int].1));
             assert(decreases_to!(*dvo => ads[i as int].body));
         }
-        ensure(tag_fits_chk(w, tg), "VA_cons", "the tag has too many slots")?;
+        ensure(tag_fits_chk(w, tg), Rule::ArmCons, "the tag has too many slots")?;
         let payload = tag_payload(w, ts.as_slice(), tg);
         let ghost pv = payload@;
         let ghost g = self.ctx@;
@@ -163,15 +163,8 @@ impl Checker {
         let ghost scv = self.scope@;
         let ghost hosts = self.hosts@;
         let x = ads[i].x;
-        self.enter("VA_cons", x, Scheme::mono(payload))?;
-        let r = self.infer(d, body, &ads[i].body);
-        self.leave();
-        proof {
-            assert(spec::cons_ctx(x as nat, spec::sch_mono(pv), g).drop_first() =~= g);
-            assert(scv.push(x).drop_last() =~= scv);
-        }
-        let t = r?;
-        ensure(t.same(result), "VA_cons", "the arm's type is not the match's")?;
+        let t = self.infer_under(Rule::ArmCons, d, owner, dvo, x, Scheme::mono(payload), body, &ads[i].body)?;
+        ensure(t.same(result), Rule::ArmCons, "the arm's type is not the match's")?;
         proof {
             assert(self.sc() == old(self).sc());
             assert(self.inv());

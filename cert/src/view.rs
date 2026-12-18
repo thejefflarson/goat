@@ -322,8 +322,8 @@ pub open spec fn csort_view(v: Seq<(u32, Sort)>) -> Seq<(nat, spec::Sort)> {
     Seq::new(v.len(), |i: int| (v[i].0 as nat, v[i].1@))
 }
 
-pub open spec fn crkind_view(v: Seq<(u32, (Sort, Vec<u32>))>) -> Seq<(nat, (spec::Sort, Seq<nat>))> {
-    Seq::new(v.len(), |i: int| (v[i].0 as nat, (v[i].1.0@, slots_view(v[i].1.1@))))
+pub open spec fn crkind_view(v: Seq<(u32, RKind)>) -> Seq<(nat, spec::RKind)> {
+    Seq::new(v.len(), |i: int| (v[i].0 as nat, v[i].1@))
 }
 
 impl View for Scheme {

@@ -53,7 +53,7 @@ pub struct SScheme {
     pub rq: Set<Atom>,
     pub body: STyp,
     pub sk: Seq<(Atom, Sort)>,
-    pub rk: Seq<(Atom, (Sort, Seq<Label>))>,
+    pub rk: Seq<(Atom, RKind)>,
 }
 
 pub type Ctx = Seq<(Atom, SScheme)>;
@@ -86,9 +86,9 @@ pub open spec fn sortfn_of(c: Seq<(Atom, Sort)>, a: Atom) -> Sort {
     }
 }
 
-pub open spec fn rkfn_of(c: Seq<(Atom, (Sort, Seq<Label>))>, r: Atom) -> RKind {
+pub open spec fn rkfn_of(c: Seq<(Atom, RKind)>, r: Atom) -> RKind {
     match lookup(c, r) {
-        Some((s, ls)) => RKind { sort: s, lacks: ls },
+        Some(k) => k,
         None => rk_any(),
     }
 }
@@ -103,7 +103,7 @@ pub open spec fn gen_env(
     vt: Set<Atom>,
     vr: Set<Atom>,
     ks: Seq<(Atom, Sort)>,
-    rks: Seq<(Atom, (Sort, Seq<Label>))>,
+    rks: Seq<(Atom, RKind)>,
 ) -> Denv {
     Denv {
         sorts: IMap::total(
@@ -386,7 +386,7 @@ pub open spec fn gen_sch(
     g: Ctx,
     t: STyp,
     ks: Seq<(Atom, Sort)>,
-    rks: Seq<(Atom, (Sort, Seq<Label>))>,
+    rks: Seq<(Atom, RKind)>,
 ) -> SScheme {
     SScheme {
         tq: ftv_typ(t).difference(ftv_ctx(g)),

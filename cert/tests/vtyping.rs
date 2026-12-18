@@ -6,7 +6,7 @@
 mod common;
 
 use common::{L0, L1, TA, XA, app, bx, field, no_host, rejected, var};
-use goat_cert::env::Sort;
+use goat_cert::env::{RKind, Sort};
 use goat_cert::syntax::*;
 use goat_cert::{ArmDeriv, Cert, Deriv, check};
 use std::sync::Arc;
@@ -149,7 +149,13 @@ fn lack_cert(lacks: Vec<Label>) -> Cert {
         t1: Typ::arrow(param.clone(), result),
         tm: Typ::Unit,
         ks: vec![],
-        rks: vec![(R, (Sort::Any, lacks))],
+        rks: vec![(
+            R,
+            RKind {
+                sort: Sort::Any,
+                lacks,
+            },
+        )],
         x: XI,
         value: bx(Deriv::Abs {
             x: XA,
@@ -407,7 +413,13 @@ fn receiver_under_lacks_cert() -> Cert {
         t1: Typ::record(Row::ext(L0, mu, Row::Empty)),
         tm: Typ::Unit,
         ks: vec![],
-        rks: vec![(7, (Sort::Any, vec![L1]))],
+        rks: vec![(
+            7,
+            RKind {
+                sort: Sort::Any,
+                lacks: vec![L1],
+            },
+        )],
         x: XI,
         value: bx(obj),
         body: bx(Deriv::Unit),

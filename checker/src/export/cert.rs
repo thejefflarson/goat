@@ -10,7 +10,7 @@ use crate::kinds::{Kind, Kinds};
 use crate::ty::{Group, Row, Ty, TypeVar};
 use goat_cert::cert::{ArmDeriv, Cert, Deriv};
 use goat_cert::env::{
-    CRKind, CSort, Denv, Scheme as CScheme, Sort, gen_env, rlacks_d, rm, tag_payload,
+    CRKind, CSort, Denv, RKind, Scheme as CScheme, Sort, gen_env, rlacks_d, rm, tag_payload,
 };
 use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label, open_typ};
 use goat_cert::{CertError, check};
@@ -580,7 +580,7 @@ impl<'a> Exporter<'a> {
                 .map(|l| self.label(l))
                 .collect();
             if sort != Sort::Any || !lacks.is_empty() {
-                rks.push((*r, (sort, lacks)));
+                rks.push((*r, RKind { sort, lacks }));
             }
         }
         (ks, rks)

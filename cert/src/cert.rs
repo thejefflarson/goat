@@ -117,6 +117,39 @@ pub struct ArmDeriv {
     pub body: Deriv,
 }
 
+/// What a certificate failed at: the `vtyping` constructor of the same name, or the check around
+/// the derivation (`Host`, `Program`, `Vtyping` for a node that does not fit its term).
+#[derive(Clone, Copy)]
+#[cfg_attr(not(verus_keep_ghost), derive(Debug, PartialEq, Eq))]
+pub enum Rule {
+    Abs,
+    App,
+    Bin,
+    Con,
+    Conv,
+    Fold,
+    If,
+    Let,
+    LetMono,
+    Letrec,
+    Match,
+    Num,
+    Obj,
+    Proj,
+    Record,
+    Restrict,
+    Spread,
+    SpreadL,
+    ToFloat,
+    Unfold,
+    Var,
+    ArmCons,
+    ArmElse,
+    Host,
+    Program,
+    Vtyping,
+}
+
 /// A program and the evidence that it is well typed: the host names it may call (each at a type
 /// the host can implement), the term, its type, and the derivation.
 #[cfg_attr(not(verus_keep_ghost), derive(Clone, Debug))]
@@ -129,10 +162,43 @@ pub struct Cert {
 
 } // verus!
 
+impl std::fmt::Display for Rule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Rule::Abs => "V_Abs",
+            Rule::App => "V_App",
+            Rule::Bin => "V_Bin",
+            Rule::Con => "V_Con",
+            Rule::Conv => "V_Conv",
+            Rule::Fold => "V_Fold",
+            Rule::If => "V_If",
+            Rule::Let => "V_Let",
+            Rule::LetMono => "V_LetMono",
+            Rule::Letrec => "V_Letrec",
+            Rule::Match => "V_Match",
+            Rule::Num => "V_Num",
+            Rule::Obj => "V_Obj",
+            Rule::Proj => "V_Proj",
+            Rule::Record => "V_Record",
+            Rule::Restrict => "V_Restrict",
+            Rule::Spread => "V_Spread",
+            Rule::SpreadL => "V_SpreadL",
+            Rule::ToFloat => "V_ToFloat",
+            Rule::Unfold => "V_Unfold",
+            Rule::Var => "V_Var",
+            Rule::ArmCons => "VA_cons",
+            Rule::ArmElse => "VA_else",
+            Rule::Host => "host",
+            Rule::Program => "program",
+            Rule::Vtyping => "vtyping",
+        })
+    }
+}
+
 /// Why a certificate did not verify: the rule that failed and the condition it could not meet.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Clone, Debug, PartialEq, Eq))]
 pub struct CertError {
-    pub rule: &'static str,
+    pub rule: Rule,
     pub why: &'static str,
 }
 
@@ -142,4 +208,5 @@ impl std::fmt::Display for CertError {
     }
 }
 
+#[cfg(not(verus_keep_ghost))]
 impl std::error::Error for CertError {}

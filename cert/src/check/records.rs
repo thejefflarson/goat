@@ -28,14 +28,14 @@ impl Checker {
                 let ghost hosts = self.hosts@;
                 ensure(
                     fn_group_from(e, fs, 0),
-                    "V_Letrec",
+                    Rule::Letrec,
                     "the group is not a run of functions",
                 )?;
                 let group = Typ::record(row.clone());
                 let (vt, vr) = self.quantified(&group, None);
                 let inner = gen_env(d, &vt, &vr, ks, rks);
-                self.enter("V_Letrec", *p, Scheme::mono(group.clone()))?;
-                let got = self.infer_fields_from("V_Letrec", &inner, e, dv, fs, fields, 0);
+                self.enter(Rule::Letrec, *p, Scheme::mono(group.clone()))?;
+                let got = self.infer_fields_from(Rule::Letrec, &inner, e, dv, fs, fields, 0);
                 self.leave();
                 proof {
                     assert(spec::cons_ctx(*p as nat, spec::sch_mono(group@), g).drop_first() =~= g);
@@ -44,25 +44,12 @@ impl Checker {
                 let got = got?;
                 ensure(
                     got.same(row),
-                    "V_Letrec",
+                    Rule::Letrec,
                     "the fields' row is not the group's",
                 )?;
-                let scheme = Scheme {
-                    tq: vt,
-                    rq: vr,
-                    body: group,
-                    sk: clone_csort(ks),
-                    rk: clone_crkind(rks),
-                };
+                let scheme = generalize(vt, vr, group, ks, rks);
                 let ghost sch = scheme@;
-                self.enter("V_Letrec", *q, scheme)?;
-                let r = self.infer(d, e2, body);
-                self.leave();
-                proof {
-                    assert(spec::cons_ctx(*q as nat, sch, g).drop_first() =~= g);
-                    assert(scv.push(*q).drop_last() =~= scv);
-                }
-                let t = r?;
+                let t = self.infer_under(Rule::Letrec, d, e, dv, *q, scheme, e2, body)?;
                 proof {
                     let fsv = fields_view(*e, *fs, 0);
                     let b = exp_view(**e2);
@@ -91,11 +78,11 @@ impl Checker {
             (Exp::Rec(fs), Deriv::Record(fields)) => {
                 ensure(
                     no_methods_from(e, fs, 0),
-                    "V_Record",
+                    Rule::Record,
                     "a field is a method",
                 )?;
-                ensure(labels_distinct_from(e, fs, 0), "V_Record", "a label repeats")?;
-                let row = self.infer_fields_from("V_Record", d, e, dv, fs, fields, 0)?;
+                ensure(labels_distinct_from(e, fs, 0), Rule::Record, "a label repeats")?;
+                let row = self.infer_fields_from(Rule::Record, d, e, dv, fs, fields, 0)?;
                 proof {
                     let fsv = fields_view(*e, *fs, 0);
                     lemma_op_fields_shape(fsv, 0, self.sc());
@@ -107,7 +94,7 @@ impl Checker {
                 let t1 = self.infer(d, e1, d1)?;
                 let ghost tv = t1@;
                 let Typ::Record(r) = t1 else {
-                    return fail("V_Proj", "not a record");
+                    return fail(Rule::Proj, "not a record");
                 };
                 match &*r {
                     Row::Ext(l2, t, rest) if *l2 == *l => {
@@ -125,25 +112,25 @@ impl Checker {
                         }
                         Ok((**t).clone())
                     },
-                    _ => fail("V_Proj", "the field is not the row's first entry"),
+                    _ => fail(Rule::Proj, "the field is not the row's first entry"),
                 }
             },
             (Exp::Spread(e1, l, e2), Deriv::Spread(d1, d2)) => {
                 let t1 = self.infer(d, e1, d1)?;
                 let ghost tv = t1@;
                 let Typ::Record(r) = t1 else {
-                    return fail("V_Spread", "the base is not a record");
+                    return fail(Rule::Spread, "the base is not a record");
                 };
                 let Row::Maybe(l2, _pp, t, rest) = &*r else {
-                    return fail("V_Spread", "the base's row has no Maybe entry first");
+                    return fail(Rule::Spread, "the base's row has no Maybe entry first");
                 };
-                ensure(*l2 == *l, "V_Spread", "the entry is another label")?;
+                ensure(*l2 == *l, Rule::Spread, "the entry is another label")?;
                 proof {
                     assert(self.sc() == old(self).sc());
                     assert(self.inv());
                 }
                 let v = self.infer(d, e2, d2)?;
-                ensure(v.same(t), "V_Spread", "the value's type is not the entry's")?;
+                ensure(v.same(t), Rule::Spread, "the value's type is not the entry's")?;
                 proof {
                     let sc = self.sc();
                     assert(tv == spec::STyp::Record(Box::new((*r)@)));
@@ -170,11 +157,11 @@ impl Checker {
                 let t1 = self.infer(d, e1, d1)?;
                 let ghost tv = t1@;
                 let Typ::Record(r) = t1 else {
-                    return fail("V_SpreadL", "the base is not a record");
+                    return fail(Rule::SpreadL, "the base is not a record");
                 };
                 ensure(
                     rlacks_d(d, *l, &r),
-                    "V_SpreadL",
+                    Rule::SpreadL,
                     "the base's row may have the label",
                 )?;
                 proof {
@@ -201,7 +188,7 @@ impl Checker {
                 let t1 = self.infer(d, e1, d1)?;
                 let ghost tv = t1@;
                 let Typ::Record(r) = t1 else {
-                    return fail("V_Restrict", "not a record");
+                    return fail(Rule::Restrict, "not a record");
                 };
                 match rm(*l, &r) {
                     Some((_t, rest)) => {
@@ -219,10 +206,10 @@ impl Checker {
                         }
                         Ok(Typ::record(rest))
                     },
-                    None => fail("V_Restrict", "the row has no such field"),
+                    None => fail(Rule::Restrict, "the row has no such field"),
                 }
             },
-            _ => fail("vtyping", "the derivation does not fit the term"),
+            _ => fail(Rule::Vtyping, "the derivation does not fit the term"),
         }
     }
 
@@ -230,7 +217,7 @@ impl Checker {
     /// build.
     pub(super) fn infer_fields_from(
         &mut self,
-        rule: &'static str,
+        rule: Rule,
         d: &Denv,
         owner: &Exp,
         dvo: &Deriv,
@@ -308,17 +295,17 @@ impl Checker {
     {
         match (e, dv) {
             (Exp::Rec(fs), Deriv::Obj { rt, fuel, fields }) => {
-                ensure(labels_distinct_from(e, fs, 0), "V_Obj", "a label repeats")?;
-                let row = self.infer_fields_from("V_Obj", d, e, dv, fs, fields, 0)?;
+                ensure(labels_distinct_from(e, fs, 0), Rule::Obj, "a label repeats")?;
+                let row = self.infer_fields_from(Rule::Obj, d, e, dv, fs, fields, 0)?;
                 let shared = row_tail_with(&row, rt);
                 ensure(
                     methods_from(fs, 0) == fuel.len(),
-                    "V_Obj",
+                    Rule::Obj,
                     "a method has no fuel",
                 )?;
                 ensure(
                     meths_from(e, fs, 0, &row, &shared, fuel, 0),
-                    "V_Obj",
+                    Rule::Obj,
                     "a method does not take the shared receiver",
                 )?;
                 proof {
@@ -334,14 +321,14 @@ impl Checker {
                 let mu = Typ::mu(body.clone());
                 ensure(
                     lct(0, &mu) && guarded(body),
-                    "V_Fold",
+                    Rule::Fold,
                     "the recursive type is not guarded",
                 )?;
                 let t = self.infer(d, e1, inner)?;
                 let Some(unrolled) = open_typ(0, &mu, body) else {
-                    return fail("V_Fold", "the recursive type is nested too deeply");
+                    return fail(Rule::Fold, "the recursive type is nested too deeply");
                 };
-                ensure(t.same(&unrolled), "V_Fold", "the operand is not the unrolling")?;
+                ensure(t.same(&unrolled), Rule::Fold, "the operand is not the unrolling")?;
                 proof {
                     lemma_fold(d@, self.ctx@, op(exp_view(**e1), 0, self.sc()), body@);
                 }
@@ -351,20 +338,20 @@ impl Checker {
                 let mu = Typ::mu(body.clone());
                 ensure(
                     lct(0, &mu) && guarded(body),
-                    "V_Unfold",
+                    Rule::Unfold,
                     "the recursive type is not guarded",
                 )?;
                 let t = self.infer(d, e1, inner)?;
-                ensure(t.same(&mu), "V_Unfold", "the operand is not the recursive type")?;
+                ensure(t.same(&mu), Rule::Unfold, "the operand is not the recursive type")?;
                 let Some(unrolled) = open_typ(0, &mu, body) else {
-                    return fail("V_Unfold", "the recursive type is nested too deeply");
+                    return fail(Rule::Unfold, "the recursive type is nested too deeply");
                 };
                 proof {
                     lemma_unfold(d@, self.ctx@, op(exp_view(**e1), 0, self.sc()), body@);
                 }
                 Ok(unrolled)
             },
-            _ => fail("vtyping", "the derivation does not fit the term"),
+            _ => fail(Rule::Vtyping, "the derivation does not fit the term"),
         }
     }
 }

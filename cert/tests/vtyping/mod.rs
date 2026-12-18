@@ -44,6 +44,6 @@ pub fn no_host(exp: Exp, ty: Typ, deriv: Deriv) -> Cert {
 pub fn rejected(cert: &Cert, rule: &str) {
     match check(cert) {
         Ok(()) => panic!("a forged certificate verified"),
-        Err(e) => assert_eq!(e.rule, rule, "{e}"),
+        Err(e) => assert_eq!(e.rule.to_string(), rule, "{e}"),
     }
 }

@@ -29,5 +29,5 @@ mod trusted;
 #[cfg(verus_keep_ghost)]
 mod view;
 
-pub use cert::{ArmDeriv, Cert, CertError, Deriv};
+pub use cert::{ArmDeriv, Cert, CertError, Deriv, Rule};
 pub use check::check;
