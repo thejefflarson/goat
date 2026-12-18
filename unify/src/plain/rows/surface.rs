@@ -366,49 +366,33 @@ pub(in crate::plain) fn surface<O: Outside>(
                             #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
                             assert(false);
                         }
-                        lemma_rw_below_mono(rw_of(*cur), s0.limit(), s.limit());
-                        lemma_rres_ext(&s0, &*s, rw_of(*row), rw_of(*cur));
-                        lemma_rres_of_stuck(&*s, rw_of(*cur));
-                        let km = choose|k: nat|
-                            rfind_m(&*s, rw_of(*rr), label@, k) == Some(
-                                (typ_of(f), typ_of(m), inner_row),
-                            );
-                        assert(rfind_m(&*s, rw_of(*row), label@, km + 1) == Some(
-                            (typ_of(f), typ_of(m), rw_of(built)),
-                        ));
+                        assert(extends(&s0, &*s));
+                        assert(l2@ != label@);
+                        lemma_surface_maybe_finds(
+                            &s0,
+                            &*s,
+                            rw_of(*row),
+                            l2@,
+                            *pres,
+                            typ_of(*fr),
+                            typ_of(*mr),
+                            rw_of(*rr),
+                            label@,
+                            (typ_of(f), typ_of(m), inner_row),
+                        );
                         if lacks_kept(&s0) {
-                            assert forall|l: Seq<char>|
-                                l != label@ && rl_ex(&s0, rw_of(*row), l) implies #[trigger] rl_ex(
+                            lemma_surface_maybe_kept(
+                                &s0,
                                 &*s,
-                                rw_of(built),
-                                l,
-                            ) by {
-                                lemma_rl_to_rres(&s0, rw_of(*row), rw_of(*cur), l);
-                                let n = choose|n: nat| rl_rd(&s0, rw_of(*cur), l, n);
-                                assert(rl_rd(&s0, rw_of(*rr), l, n));
-                                assert(rl_ex(&s0, rw_of(*rr), l));
-                                assert(rl_ex(&*s, inner_row, l));
-                                let m2 = choose|m2: nat| rl_rd(&*s, inner_row, l, m2);
-                                if l == l2@ {
-                                    assert(gone(&s0, rw_of(*cur)));
-                                    lemma_gone_ext(&s0, &*s, rw_of(*cur));
-                                    assert(gone(&*s, rw_of(built)));
-                                }
-                                assert(rl_rd(&*s, rw_of(built), l, m2));
-                            }
-                            if rows_wf(&s0, rw_of(*row)) {
-                                lemma_rwf_to_rres(&s0, rw_of(*row), rw_of(*cur));
-                                let n = choose|n: nat| rwf_rd(&s0, rw_of(*cur), n);
-                                reveal_with_fuel(rwf_rd, 2);
-                                assert(rl_ex(&s0, rw_of(*rr), l2@));
-                                assert(rwf_rd(&s0, rw_of(*rr), n));
-                                assert(rows_wf(&s0, rw_of(*rr)));
-                                assert(rl_ex(&*s, inner_row, l2@));
-                                assert(rows_wf(&*s, inner_row));
-                                let m3 = choose|m3: nat| rwf_rd(&*s, inner_row, m3);
-                                let m4 = choose|m4: nat| rl_rd(&*s, inner_row, l2@, m4);
-                                assert(rwf_rd(&*s, rw_of(built), m3));
-                            }
+                                rw_of(*row),
+                                l2@,
+                                *pres,
+                                typ_of(*fr),
+                                typ_of(*mr),
+                                rw_of(*rr),
+                                label@,
+                                inner_row,
+                            );
                         }
                     }
                     Some((f, m, built))
@@ -1050,6 +1034,7 @@ proof fn lemma_surface_past_finds(
     reveal_with_fuel(rfind_k, 2);
     reveal_with_fuel(rfind_m, 2);
     let built = Rw::Ext(l2, Box::new(ft), Box::new(mt), Box::new(found.2));
+    reveal_with_fuel(rfind_m, 2);
     let km = choose|k: nat| rfind_m(s, rr_rw, label, k) == Some(found);
     assert(rfind_m(s, row_rw, label, km + 1) == Some((found.0, found.1, built)));
     if exact {
@@ -1117,6 +1102,140 @@ proof fn lemma_surface_past_kept(
         let m4 = choose|m4: nat| rl_rd(s, inner, l2, m4);
         assert(rwf_rd(s, built, m3));
     }
+}
+
+/// A row that reads as an entry of uncertain presence finds `label` behind it as its rest does:
+/// the entry stays ahead of what the rest found.
+proof fn lemma_surface_maybe_finds(
+    s0: &Store,
+    s: &Store,
+    row_rw: Rw,
+    l2: Seq<char>,
+    pres: u32,
+    ft: Typ,
+    mt: Typ,
+    rr_rw: Rw,
+    label: Seq<char>,
+    found: (Typ, Typ, Rw),
+)
+    requires
+        extends(s0, s),
+        s0.limit() <= s.limit(),
+        l2 != label,
+        rres(s0, row_rw) == Some(Rw::Maybe(
+            l2,
+            Box::new(Typ::Var(pres)),
+            Box::new(ft),
+            Box::new(mt),
+            Box::new(rr_rw),
+        )),
+        rw_below(
+            Rw::Maybe(l2, Box::new(Typ::Var(pres)), Box::new(ft), Box::new(mt), Box::new(rr_rw)),
+            s0.limit(),
+        ),
+        rw_below(found.2, s.limit()),
+        exists|k: nat| rfind_m(s, rr_rw, label, k) == Some(found),
+    ensures
+        rw_below(built_maybe(l2, pres, ft, mt, found.2), s.limit()),
+        exists|k: nat|
+            rfind_m(s, row_rw, label, k) == Some(
+                (
+                    found.0,
+                    found.1,
+                    Rw::Maybe(
+                        l2,
+                        Box::new(Typ::Var(pres)),
+                        Box::new(ft),
+                        Box::new(mt),
+                        Box::new(found.2),
+                    ),
+                ),
+            ),
+{
+    let cur = Rw::Maybe(l2, Box::new(Typ::Var(pres)), Box::new(ft), Box::new(mt), Box::new(rr_rw));
+    lemma_rw_below_mono(cur, s0.limit(), s.limit());
+    lemma_rres_ext(s0, s, row_rw, cur);
+    lemma_rres_of_stuck(s, cur);
+    reveal_with_fuel(rfind_m, 2);
+    let km = choose|k: nat| rfind_m(s, rr_rw, label, k) == Some(found);
+    assert(rfind_m(s, row_rw, label, km + 1) == Some(
+        (
+            found.0,
+            found.1,
+            Rw::Maybe(l2, Box::new(Typ::Var(pres)), Box::new(ft), Box::new(mt), Box::new(found.2)),
+        ),
+    ));
+}
+
+/// The row past an entry of uncertain presence keeps what its rest keeps. A label the row has is
+/// the entry's own or the rest's; the entry's own is `gone` ahead of the rest, as it stays.
+proof fn lemma_surface_maybe_kept(
+    s0: &Store,
+    s: &Store,
+    row_rw: Rw,
+    l2: Seq<char>,
+    pres: u32,
+    ft: Typ,
+    mt: Typ,
+    rr_rw: Rw,
+    label: Seq<char>,
+    inner: Rw,
+)
+    requires
+        extends(s0, s),
+        l2 != label,
+        rres(s0, row_rw) == Some(Rw::Maybe(
+            l2,
+            Box::new(Typ::Var(pres)),
+            Box::new(ft),
+            Box::new(mt),
+            Box::new(rr_rw),
+        )),
+        forall|l: Seq<char>|
+            #![trigger rl_ex(s, inner, l)]
+            l != label && rl_ex(s0, rr_rw, l) ==> rl_ex(s, inner, l),
+        rows_wf(s0, rr_rw) ==> rows_wf(s, inner),
+    ensures
+        forall|l: Seq<char>|
+            #![trigger rl_ex(s, built_maybe(l2, pres, ft, mt, inner), l)]
+            l != label && rl_ex(s0, row_rw, l) ==> rl_ex(s, built_maybe(l2, pres, ft, mt, inner), l),
+        rows_wf(s0, row_rw) ==> rows_wf(s, built_maybe(l2, pres, ft, mt, inner)),
+{
+    let cur = Rw::Maybe(l2, Box::new(Typ::Var(pres)), Box::new(ft), Box::new(mt), Box::new(rr_rw));
+    let built = built_maybe(l2, pres, ft, mt, inner);
+    assert forall|l: Seq<char>|
+        l != label && rl_ex(s0, row_rw, l) implies #[trigger] rl_ex(s, built, l) by {
+        lemma_rl_to_rres(s0, row_rw, cur, l);
+        let n = choose|n: nat| rl_rd(s0, cur, l, n);
+        assert(rl_rd(s0, rr_rw, l, n));
+        assert(rl_ex(s0, rr_rw, l));
+        assert(rl_ex(s, inner, l));
+        let m2 = choose|m2: nat| rl_rd(s, inner, l, m2);
+        if l == l2 {
+            assert(gone(s0, cur));
+            lemma_gone_ext(s0, s, cur);
+            assert(gone(s, built));
+        }
+        assert(rl_rd(s, built, l, m2));
+    }
+    if rows_wf(s0, row_rw) {
+        lemma_rwf_to_rres(s0, row_rw, cur);
+        let n = choose|n: nat| rwf_rd(s0, cur, n);
+        reveal_with_fuel(rwf_rd, 2);
+        assert(rl_ex(s0, rr_rw, l2));
+        assert(rwf_rd(s0, rr_rw, n));
+        assert(rows_wf(s0, rr_rw));
+        assert(rl_ex(s, inner, l2));
+        assert(rows_wf(s, inner));
+        let m3 = choose|m3: nat| rwf_rd(s, inner, m3);
+        let m4 = choose|m4: nat| rl_rd(s, inner, l2, m4);
+        assert(rwf_rd(s, built, m3));
+    }
+}
+
+/// The row `kept_maybe` builds around `inner`.
+spec fn built_maybe(l2: Seq<char>, pres: u32, ft: Typ, mt: Typ, inner: Rw) -> Rw {
+    Rw::Maybe(l2, Box::new(Typ::Var(pres)), Box::new(ft), Box::new(mt), Box::new(inner))
 }
 
 } // verus!

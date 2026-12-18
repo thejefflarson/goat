@@ -281,39 +281,30 @@ pub(in crate::plain) fn unify_ext_swap<O: Outside>(
                                 n,
                             );
                             if n > 0 {
-                                let m = (n - 1) as nat;
-                                lemma_hyp_mono(&sf, ea, m);
-                                lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(mb), m);
-                                lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(fb), m);
-                                lemma_gives_rw_use(
-                                    s,
-                                    &sf,
-                                    ec,
-                                    ed,
-                                    rw_of(*na),
-                                    rw_of(b_rest),
-                                    m,
-                                );
-                                lemma_rres_ext(&s0, &sf, rw_of(*ra), rw_of(*a_ref));
-                                lemma_rres_ext(&s0, &sf, rw_of(*rb), rw_of(*b_ref));
-                                lemma_rres_of_stuck(&sf, rw_of(*a_ref));
-                                lemma_rres_of_stuck(&sf, rw_of(*b_ref));
                                 let k = choose|k: nat|
                                     rfind_k(&ss, rw_of(*b_ref), l1@, k) == Some(
                                         (typ_of(fb), typ_of(mb), rw_of(b_rest)),
                                     );
-                                lemma_rfind_ext(&ss, &sf, rw_of(*b_ref), l1@, k);
-                                lemma_rfind_of_res_eq(&sf, rw_of(*rb), rw_of(*b_ref), l1@, k);
-                                lemma_rfind_k_m(&sf, rw_of(*rb), l1@, k);
-                                assert(eqv_swap(
+                                lemma_swap_eqv_step(
+                                    &s0,
+                                    &ss,
+                                    &s1,
+                                    &s2,
+                                    s,
                                     &sf,
-                                    l1@,
-                                    typ_of(*fa),
-                                    typ_of(*ma),
-                                    rw_of(*na),
+                                    ea,
+                                    ec,
+                                    ed,
+                                    rw_of(*ra),
                                     rw_of(*rb),
-                                    m,
-                                ));
+                                    rw_of(*a_ref),
+                                    rw_of(*b_ref),
+                                    l1@,
+                                    (typ_of(*fa), typ_of(*ma), rw_of(*na)),
+                                    (typ_of(fb), typ_of(mb), rw_of(b_rest)),
+                                    k,
+                                    n,
+                                );
                             }
                         }
                     }
@@ -862,6 +853,71 @@ pub(in crate::plain) fn unify_ext_same<O: Outside>(
             Run { clean: false, plain: false, refuted: false, unclaimed: false, gap: Ghost(Gap::None) }
         },
     }
+}
+
+
+/// The swap step one level down. The flags, the fields and the rows past the two entries are
+/// equivalent at `n - 1` in any store `sf` that extends them all, and the second row's entry for
+/// `l1` that `surface` found (`k` steps in) is still there in `sf`, so the first row's entry
+/// matches it: `eqv_swap` at `n - 1`.
+proof fn lemma_swap_eqv_step(
+    s0: &Store,
+    ss: &Store,
+    s1: &Store,
+    s2: &Store,
+    s3: &Store,
+    sf: &Store,
+    ea: Set<(Typ, Typ)>,
+    ec: Set<(Typ, Typ)>,
+    ed: Set<(Typ, Typ)>,
+    ra: Rw,
+    rb: Rw,
+    a_ref: Rw,
+    b_ref: Rw,
+    l1: Seq<char>,
+    entry: (Typ, Typ, Rw),
+    found: (Typ, Typ, Rw),
+    k: nat,
+    n: nat,
+)
+    requires
+        n > 0,
+        !(a_ref is Var),
+        !(b_ref is Var),
+        rres(s0, ra) == Some(a_ref),
+        rres(s0, rb) == Some(b_ref),
+        extends(s0, sf),
+        extends(ss, sf),
+        extends(s1, sf),
+        extends(s2, sf),
+        extends(s3, sf),
+        hyp(sf, ea, n),
+        gives(s1, ea, ea, entry.1, found.1),
+        gives(s2, ea, ec, entry.0, found.0),
+        gives_rw(s3, ec, ed, entry.2, found.2),
+        rfind_k(ss, b_ref, l1, k) == Some(found),
+    ensures
+        rres(sf, ra) == Some(a_ref),
+        rres(sf, rb) == Some(b_ref),
+        eqv(sf, entry.1, found.1, (n - 1) as nat),
+        eqv(sf, entry.0, found.0, (n - 1) as nat),
+        eqv_rw(sf, entry.2, found.2, (n - 1) as nat),
+        hyp(sf, ed, (n - 1) as nat),
+        eqv_swap(sf, l1, entry.0, entry.1, entry.2, rb, (n - 1) as nat),
+{
+    let m = (n - 1) as nat;
+    lemma_hyp_mono(sf, ea, m);
+    lemma_gives_use(s1, sf, ea, ea, entry.1, found.1, m);
+    lemma_gives_use(s2, sf, ea, ec, entry.0, found.0, m);
+    lemma_gives_rw_use(s3, sf, ec, ed, entry.2, found.2, m);
+    lemma_rres_ext(s0, sf, ra, a_ref);
+    lemma_rres_ext(s0, sf, rb, b_ref);
+    lemma_rres_of_stuck(sf, a_ref);
+    lemma_rres_of_stuck(sf, b_ref);
+    lemma_rfind_ext(ss, sf, b_ref, l1, k);
+    lemma_rfind_of_res_eq(sf, rb, b_ref, l1, k);
+    lemma_rfind_k_m(sf, rb, l1, k);
+    assert(eqv_swap(sf, l1, entry.0, entry.1, entry.2, rb, m));
 }
 
 } // verus!
