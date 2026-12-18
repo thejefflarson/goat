@@ -43,7 +43,7 @@ use crate::hir::{
     BinOp, Builtin, ContractBinding, Expr, ExprId, ExprKind, Interactive, MatchArm, PatternPayload,
     Span, Symbol,
 };
-use crate::kinds::{Kind, Kinds, Violation, ViolationMessage, is_list_tag};
+use crate::kinds::{Kind, Kinds, Violation, is_list_tag, violation_message};
 use crate::lower::{DotCall, SELF_NAME, Take};
 use crate::ty::{
     self, ABSENT, Group, METHOD, PLAIN, PRESENT, Row, Scheme, Ty, TypeVar, field_of, subst_row,

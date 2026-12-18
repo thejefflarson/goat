@@ -120,7 +120,7 @@ pub(super) fn forced_message(diag: &Diagnostics, why: &Forced, label: &str) -> S
             violation,
             whole,
             op,
-        } => violation.message(whole, &diag.names, *op),
+        } => violation_message(violation, whole, &diag.names, *op),
     }
 }
 
@@ -368,7 +368,7 @@ impl Inferer {
                 self.error_with_origin(span, message, [ty])
             }
             UnifyFailure::Violation { violation, whole } => {
-                GoatError::new(span, violation.message(&shown(whole), &self.diag.names, None))
+                GoatError::new(span, violation_message(violation, &shown(whole), &self.diag.names, None))
             }
             UnifyFailure::Arity { a, b } => {
                 let (Ty::Func(a_args, _), Ty::Func(b_args, _)) = (a, b) else {
@@ -514,7 +514,7 @@ impl Inferer {
         let whole = self.u.shown(whole);
         self.diag.errors.push(GoatError::new(
             span,
-            violation.message(&whole, &self.diag.names, op),
+            violation_message(violation, &whole, &self.diag.names, op),
         ));
     }
 
