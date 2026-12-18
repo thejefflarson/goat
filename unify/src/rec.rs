@@ -207,18 +207,9 @@ pub fn close_rec(binder: TypeVar, receiver: TypeVar, body: &Ty) -> (r: Ty)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::ty::{Origin, PLAIN};
+    use crate::testing::entry;
+    use crate::types::ty::PLAIN;
     use std::sync::Arc;
-
-    fn entry(label: &str, field: Ty, rest: Row) -> Row {
-        Row::Extend {
-            label: label.to_string(),
-            field: Arc::new(field),
-            method: Arc::new(PLAIN),
-            at: Origin::default(),
-            rest: Arc::new(rest),
-        }
-    }
 
     fn sample(receiver: TypeVar) -> Ty {
         Ty::Record(entry(

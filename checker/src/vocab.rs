@@ -103,23 +103,6 @@ pub struct ListLeaves {
     pub element: Vec<Leaf>,
 }
 
-fn fields(row: &Row) -> Option<Vec<(&String, &Ty)>> {
-    let mut out = Vec::new();
-    let mut next = row;
-    loop {
-        match next {
-            Row::Extend {
-                label, field, rest, ..
-            } => {
-                out.push((label, &**field));
-                next = rest;
-            }
-            Row::Empty => return Some(out),
-            Row::Var(_) | Row::Maybe { .. } => return None,
-        }
-    }
-}
-
 fn collect_leaves(ty: &Ty, path: &mut Vec<String>, out: &mut Vec<Leaf>) -> bool {
     match ty {
         Ty::Int | Ty::Float | Ty::Str | Ty::Bool => {
@@ -129,9 +112,9 @@ fn collect_leaves(ty: &Ty, path: &mut Vec<String>, out: &mut Vec<Leaf>) -> bool 
             });
             true
         }
-        Ty::Record(row) => fields(row).is_some_and(|fields| {
+        Ty::Record(row) => row.closed_fields().is_some_and(|fields| {
             fields.into_iter().all(|(label, field)| {
-                path.push(label.clone());
+                path.push(label.to_string());
                 let ok = collect_leaves(field, path, out);
                 path.pop();
                 ok
@@ -183,18 +166,18 @@ pub fn list_element(ty: &Ty) -> Option<&Ty> {
 pub fn shape_leaves(ty: &Ty) -> Option<ShapeLeaves> {
     let Ty::Record(row) = ty else { return None };
     let (mut head, mut list) = (Vec::new(), None);
-    for (label, field) in fields(row)? {
+    for (label, field) in row.closed_fields()? {
         if let Some(element) = list_element(field) {
             if list.is_some() {
                 return None;
             }
             list = Some(ListLeaves {
-                field: label.clone(),
+                field: label.to_string(),
                 element: leaves(element)?,
             });
         } else {
             let mut found = Vec::new();
-            if !collect_leaves(field, &mut vec![label.clone()], &mut found) {
+            if !collect_leaves(field, &mut vec![label.to_string()], &mut found) {
                 return None;
             }
             head.extend(found);

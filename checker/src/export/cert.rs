@@ -2,7 +2,7 @@
 
 use super::read::Reader;
 use super::sexp::{Core, GroupDecl};
-use super::slots::{closed_fields, group_slots, read_params, tags_before_tail, uncoded_slots};
+use super::slots::{group_slots, read_params, tags_before_tail, uncoded_slots};
 use crate::Checked;
 use crate::hir::{BinOp, Boundary, ExprId, Symbol};
 use crate::infer::Typed;
@@ -456,7 +456,7 @@ impl<'a> Exporter<'a> {
 
     /// A variant of a declared group, as the group applied to the types in its parameter slots.
     fn variant(&mut self, row: &Row, binder: Option<TypeVar>) -> R<CTyp> {
-        let closed = closed_fields(row);
+        let closed = row.closed_fields();
         let tags = closed
             .clone()
             .or_else(|| self.has_host_group.then(|| tags_before_tail(row)))

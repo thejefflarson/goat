@@ -410,6 +410,25 @@ impl Row {
         })
     }
 
+    /// The labelled fields of a closed row, in order; `None` when it is open
+    /// or has a presence entry.
+    pub fn closed_fields(&self) -> Option<Vec<(&str, &Ty)>> {
+        let mut fields = Vec::new();
+        let mut at = self;
+        loop {
+            match at {
+                Row::Empty => return Some(fields),
+                Row::Extend {
+                    label, field, rest, ..
+                } => {
+                    fields.push((label.as_str(), &**field));
+                    at = rest;
+                }
+                Row::Var(_) | Row::Maybe { .. } => return None,
+            }
+        }
+    }
+
     pub fn fields(&self) -> impl Iterator<Item = &Ty> {
         let mut cursor = Some(self);
         std::iter::from_fn(move || match cursor? {

@@ -3,6 +3,7 @@
 //! is. It knows nothing of types beyond `Int < Float`, so it is tested alone.
 
 use crate::invariant::proved;
+use crate::partition::Partition;
 use std::collections::HashMap;
 
 use crate::ty::TypeVar;
@@ -88,33 +89,18 @@ fn undecided_groups(
     value: &[Option<Scalar>],
     vars: &[TypeVar],
 ) -> Vec<Vec<TypeVar>> {
-    let mut parent: Vec<usize> = (0..vars.len()).collect();
-    fn find(parent: &mut [usize], v: usize) -> usize {
-        let mut root = v;
-        while parent[root] != root {
-            root = parent[root];
-        }
-        let mut at = v;
-        while parent[at] != root {
-            at = std::mem::replace(&mut parent[at], root);
-        }
-        root
-    }
+    let mut parent = Partition::new(vars.len());
     for (p, s) in nodes {
         if let (Node::Var(p), Node::Var(s)) = (p, s)
             && value[*p].is_none()
             && value[*s].is_none()
         {
-            let (a, b) = (find(&mut parent, *p), find(&mut parent, *s));
-            parent[a] = b;
+            parent.join(*p, *s);
         }
     }
     let mut groups: HashMap<usize, Vec<TypeVar>> = HashMap::new();
     for v in (0..vars.len()).filter(|v| value[*v].is_none()) {
-        groups
-            .entry(find(&mut parent, v))
-            .or_default()
-            .push(vars[v]);
+        groups.entry(parent.find(v)).or_default().push(vars[v]);
     }
     let mut groups: Vec<Vec<TypeVar>> = groups.into_values().filter(|g| g.len() > 1).collect();
     groups.iter_mut().for_each(|g| g.sort_unstable());

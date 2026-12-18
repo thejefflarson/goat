@@ -45,6 +45,7 @@ use crate::hir::{
 };
 use crate::kinds::{Kind, Kinds, Violation, ViolationMessage, is_list_tag};
 use crate::lower::{DotCall, SELF_NAME, Take};
+use crate::partition::Partition;
 use crate::ty::{
     self, ABSENT, Group, METHOD, PLAIN, PRESENT, Row, Scheme, Ty, TypeVar, field_of, subst_row,
     subst_vars,
@@ -219,7 +220,7 @@ struct MemberFrame {
 #[derive(Default)]
 struct Deferred {
     node: HashMap<Symbol, usize>,
-    parent: Vec<usize>,
+    groups: Partition,
     /// Per group root: the members mentioned but not yet inferred.
     uninferred: Vec<usize>,
     /// Per group root: all its members.
@@ -227,17 +228,8 @@ struct Deferred {
 }
 
 impl Deferred {
-    fn find(&mut self, mut at: usize) -> usize {
-        while self.parent[at] != at {
-            self.parent[at] = self.parent[self.parent[at]];
-            at = self.parent[at];
-        }
-        at
-    }
-
     fn add(&mut self, member: Symbol, uninferred: usize) -> usize {
-        let at = self.parent.len();
-        self.parent.push(at);
+        let at = self.groups.push();
         self.uninferred.push(uninferred);
         self.members.push(vec![member]);
         self.node.insert(member, at);
@@ -245,7 +237,7 @@ impl Deferred {
     }
 
     fn union(&mut self, a: usize, b: usize) {
-        let (a, b) = (self.find(a), self.find(b));
+        let (a, b) = (self.groups.find(a), self.groups.find(b));
         if a == b {
             return;
         }
@@ -254,7 +246,7 @@ impl Deferred {
         } else {
             (b, a)
         };
-        self.parent[small] = big;
+        self.groups.attach(small, big);
         self.uninferred[big] += self.uninferred[small];
         let moved = std::mem::take(&mut self.members[small]);
         self.members[big].extend(moved);

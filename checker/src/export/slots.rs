@@ -46,25 +46,6 @@ pub(super) fn group_slots(group: &Group, extend: bool) -> Option<Vec<Vec<usize>>
         .collect()
 }
 
-/// The fields of a closed row, in order; `None` when it is open or has a
-/// presence entry.
-pub fn closed_fields(row: &Row) -> Option<Vec<(&str, &Ty)>> {
-    let mut fields = Vec::new();
-    let mut at = row;
-    loop {
-        match at {
-            Row::Empty => return Some(fields),
-            Row::Extend {
-                label, field, rest, ..
-            } => {
-                fields.push((label.as_str(), &**field));
-                at = rest;
-            }
-            _ => return None,
-        }
-    }
-}
-
 /// The tags of a variant row, whatever it ends in.
 pub(super) fn tags_before_tail(row: &Row) -> Vec<(&str, &Ty)> {
     let mut fields = Vec::new();
@@ -87,7 +68,7 @@ pub fn read_params<'a>(pattern: &Ty, actual: &'a Ty, params: &mut [Option<&'a Ty
             params[(Group::SELF - 1 - v) as usize].get_or_insert(actual);
         }
         (Ty::Record(wanted), Ty::Record(given)) => {
-            if let (Some(wanted), Some(given)) = (closed_fields(wanted), closed_fields(given)) {
+            if let (Some(wanted), Some(given)) = (wanted.closed_fields(), given.closed_fields()) {
                 for (label, field) in wanted {
                     if let Some((_, part)) = given.iter().find(|(l, _)| *l == label) {
                         read_params(field, part, params);

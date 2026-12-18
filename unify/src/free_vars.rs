@@ -1699,7 +1699,8 @@ pub fn free_through_row(
 mod tests {
     use super::*;
     use crate::span::Span;
-    use crate::types::ty::{Origin, PLAIN};
+    use crate::testing::entry;
+    use crate::types::ty::PLAIN;
     use crate::unifier::Unifier;
     use std::sync::Arc;
 
@@ -1720,16 +1721,6 @@ mod tests {
         let mut out = BTreeSet::new();
         u.resolve(ty).free_vars(&mut out);
         out
-    }
-
-    fn entry(label: &str, field: Ty, rest: Row) -> Row {
-        Row::Extend {
-            label: label.to_string(),
-            field: Arc::new(field),
-            method: Arc::new(PLAIN),
-            at: Origin::default(),
-            rest: Arc::new(rest),
-        }
     }
 
     #[test]

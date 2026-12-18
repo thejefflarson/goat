@@ -1424,6 +1424,7 @@ pub fn reheld_row(r: &Row, m: &Table<u32>, store: &mut Store, out: &mut Vec<Held
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::entry;
     use crate::types::kinds::{Kind, Kinds};
     use crate::types::ops::subst_vars;
     use crate::types::ty::PLAIN;
@@ -1434,16 +1435,6 @@ mod tests {
         Store {
             next,
             ..Store::new()
-        }
-    }
-
-    fn entry(label: &str, field: Ty, rest: Row) -> Row {
-        Row::Extend {
-            label: label.to_string(),
-            field: Arc::new(field),
-            method: Arc::new(PLAIN),
-            at: Origin::default(),
-            rest: Arc::new(rest),
         }
     }
 
