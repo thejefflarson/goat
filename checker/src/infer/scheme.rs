@@ -94,7 +94,7 @@ pub(super) fn infer_with_variable_markers(
     inf.u.stats = std::mem::take(stats);
     let ty = inf.infer(root);
     inf.decide_held();
-    inf.solve_all_flows();
+    solve_all_flows(&mut inf.u, &mut inf.diag, &mut inf.flows);
     inf.sweep_held();
     if let (true, Some(contract)) = (inf.diag.errors.is_empty(), interactive) {
         inf.check_contract(contract, vocab);
@@ -260,15 +260,15 @@ impl Inferer {
         let span = self.u.cursor.unwrap_or(Span::new(0, 0));
         for eq in made {
             self.u.note_origin(eq.own);
-            self.hold(
-                &eq.label,
-                eq.pres,
-                &Ty::Var(eq.own),
-                &eq.field,
-                &eq.rest,
+            self.u.held.push(Held {
+                label: eq.label,
+                pres: eq.pres,
+                field: Ty::Var(eq.own),
+                value: eq.field,
+                rest: eq.rest,
                 span,
-                &Copied::Instance,
-            );
+                copied: Copied::Instance,
+            });
         }
         reheld
     }
@@ -356,11 +356,6 @@ impl Inferer {
             track::receiver_vars(&self.u.store, &RESOLVE_DEPTHS),
             "a type is bound more than a million levels deep, or a presence is not a presence",
         )
-    }
-
-    /// Bind `var`.
-    pub(super) fn bind_var(&mut self, var: TypeVar, ty: Rc<Ty>) {
-        self.u.bind_var(var, (*ty).clone());
     }
 
     /// Give each function binding in the `Let` chain from `expr` a monomorphic

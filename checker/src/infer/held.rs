@@ -2,28 +2,6 @@ use super::*;
 use crate::invariant::required;
 
 impl Inferer {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn hold(
-        &mut self,
-        label: &str,
-        pres: TypeVar,
-        field: &Ty,
-        value: &Ty,
-        rest: &Row,
-        span: Span,
-        copied: &Copied,
-    ) {
-        self.u.held.push(Held {
-            label: label.to_string(),
-            pres,
-            field: field.clone(),
-            value: value.clone(),
-            rest: rest.clone(),
-            span,
-            copied: copied.clone(),
-        });
-    }
-
     /// Apply the held equations whose presence has settled present, drop the
     /// ones that settled absent, and decide absent each presence whose
     /// equations can never hold together. Repeats while that settles more.
@@ -35,7 +13,15 @@ impl Inferer {
                 match self.u.resolve(&Ty::Var(h.pres)) {
                     present if present == PRESENT => {
                         progressed = true;
-                        self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied);
+                        keep_field_type(
+                            &mut self.u,
+                            &mut self.diag,
+                            &h.label,
+                            &h.field,
+                            &h.value,
+                            h.span,
+                            &h.copied,
+                        );
                     }
                     absent if absent == ABSENT => progressed = true,
                     Ty::Var(q) => {
@@ -308,7 +294,15 @@ impl Inferer {
         let open: BTreeSet<TypeVar> = free.iter().filter_map(|h| self.root_pres(h.pres)).collect();
         for h in free {
             if self.u.resolve(&Ty::Var(h.pres)) != ABSENT {
-                self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied);
+                keep_field_type(
+                    &mut self.u,
+                    &mut self.diag,
+                    &h.label,
+                    &h.field,
+                    &h.value,
+                    h.span,
+                    &h.copied,
+                );
             }
         }
         self.diag.errors.len() == before

@@ -2,101 +2,423 @@ use super::*;
 use crate::invariant::required;
 use crate::lower::payload;
 
-impl Inferer {
-    /// A tag of a declared group builds the group's whole closed type, so a
-    /// `match` over it needs every tag and no annotation. For a group with
-    /// parameters, `parts` holds the spans of the payload's two fields and the
-    /// error count before the payload was inferred: a list's `Link(item, rest)`
-    /// unifies each field where it was written.
-    pub(super) fn construct_grouped(
-        &mut self,
-        group: &Group,
-        tag: &str,
-        payload: &Ty,
-        parts: Option<(Vec<Span>, usize)>,
-        span: Span,
-    ) -> Ty {
-        let binder = self.u.fresh_id();
-        let args: Vec<TypeVar> = (0..group.params).map(|_| self.u.fresh_id()).collect();
-        let whole = group.instantiate_with(binder, &args);
-        if let Ty::Variant(row) = whole.unfold_head()
-            && let Some(expected) = field_of(&row, tag)
-        {
-            match (payload, expected, parts) {
-                (Ty::Record(given), Ty::Record(wanted), Some((spans, since))) => {
-                    self.unify_fields(group, tag, [given, wanted], &whole, (&spans, since), span);
-                }
-                _ => self.unify(payload, expected, span),
+/// A tag of a declared group builds the group's whole closed type, so a
+/// `match` over it needs every tag and no annotation. For a group with
+/// parameters, `parts` holds the spans of the payload's two fields and the
+/// error count before the payload was inferred: a list's `Link(item, rest)`
+/// unifies each field where it was written.
+pub(super) fn construct_grouped(
+    u: &mut Unifier,
+    diag: &mut Diagnostics,
+    group: &Group,
+    tag: &str,
+    payload: &Ty,
+    parts: Option<(Vec<Span>, usize)>,
+    span: Span,
+) -> Ty {
+    let binder = u.fresh_id();
+    let args: Vec<TypeVar> = (0..group.params).map(|_| u.fresh_id()).collect();
+    let whole = group.instantiate_with(binder, &args);
+    if let Ty::Variant(row) = whole.unfold_head()
+        && let Some(expected) = field_of(&row, tag)
+    {
+        match (payload, expected, parts) {
+            (Ty::Record(given), Ty::Record(wanted), Some((spans, since))) => {
+                let fields = GroupedFields {
+                    group,
+                    tag,
+                    given,
+                    wanted,
+                    whole: &whole,
+                    spans: &spans,
+                    since,
+                    span,
+                };
+                unify_fields(u, diag, &fields);
             }
+            _ => unify(u, diag, payload, expected, span),
         }
-        whole
     }
+    whole
+}
 
-    /// A positional construction `Cons(item, rest)` of a group with parameters:
-    /// each field is unified where it was written, and a field that holds the
-    /// group itself must be the same group instance, so one value never mixes
-    /// the types of its slots. The first item that differs from those before
-    /// it is blamed, and a clash further along, which the same item caused, is
-    /// dropped. Any other shape of payload is unified whole.
-    pub(super) fn unify_fields(
-        &mut self,
-        group: &Group,
-        tag: &str,
-        [given, wanted]: [&Row; 2],
-        whole: &Ty,
-        (spans, since): (&[Span], usize),
-        span: Span,
-    ) {
-        let pairs: Option<Vec<(&Ty, &Ty)>> = (0..spans.len())
-            .map(|i| {
-                let label = payload::label(i);
-                Some((field_of(given, &label)?, field_of(wanted, &label)?))
+/// What [`unify_fields`] needs to know about a construction: the group and
+/// tag built, the payload written and the payload wanted, the whole group
+/// type, where each field was written, and how many errors preceded the
+/// construction.
+#[derive(Clone, Copy)]
+pub(super) struct GroupedFields<'a> {
+    pub group: &'a Group,
+    pub tag: &'a str,
+    pub given: &'a Row,
+    pub wanted: &'a Row,
+    pub whole: &'a Ty,
+    pub spans: &'a [Span],
+    pub since: usize,
+    pub span: Span,
+}
+
+/// A positional construction `Cons(item, rest)` of a group with parameters:
+/// each field is unified where it was written, and a field that holds the
+/// group itself must be the same group instance, so one value never mixes
+/// the types of its slots. The first item that differs from those before
+/// it is blamed, and a clash further along, which the same item caused, is
+/// dropped. Any other shape of payload is unified whole.
+pub(super) fn unify_fields(u: &mut Unifier, diag: &mut Diagnostics, fields: &GroupedFields) {
+    let GroupedFields {
+        group,
+        tag,
+        given,
+        wanted,
+        whole,
+        spans,
+        since,
+        span,
+    } = *fields;
+    let pairs: Option<Vec<(&Ty, &Ty)>> = (0..spans.len())
+        .map(|i| {
+            let label = payload::label(i);
+            Some((field_of(given, &label)?, field_of(wanted, &label)?))
+        })
+        .collect();
+    let Some(pairs) = pairs.filter(|_| {
+        given.fields().count() == spans.len() && wanted.fields().count() == spans.len()
+    }) else {
+        unify(
+            u,
+            diag,
+            &Ty::Record(given.clone()),
+            &Ty::Record(wanted.clone()),
+            spans.first().copied().unwrap_or(span),
+        );
+        return;
+    };
+    let slots = group.slots_of(tag);
+    for (i, (have, want)) in pairs.into_iter().enumerate() {
+        if want != whole {
+            unify(u, diag, have, want, spans[i]);
+            continue;
+        }
+        let slot_pairs: Vec<(Ty, Ty)> = slots
+            .iter()
+            .filter_map(|j| {
+                let earlier = field_of(given, &payload::label(*j))?.clone();
+                Some((earlier, field_of_tag(u, have, tag, *j)?))
             })
             .collect();
-        let Some(pairs) = pairs.filter(|_| {
-            given.fields().count() == spans.len() && wanted.fields().count() == spans.len()
-        }) else {
-            self.unify(
-                &Ty::Record(given.clone()),
-                &Ty::Record(wanted.clone()),
-                spans.first().copied().unwrap_or(span),
-            );
-            return;
+        let before = diag.errors.len();
+        unify(u, diag, have, whole, spans[i]);
+        let Some(clash) = diag.errors[before..]
+            .iter()
+            .position(|error| error.span == spans[i] && error.message.starts_with("type mismatch"))
+        else {
+            continue;
         };
-        let slots = group.slots_of(tag);
-        for (i, (have, want)) in pairs.into_iter().enumerate() {
-            if want != whole {
-                self.unify(have, want, spans[i]);
-                continue;
+        let prefix = group.clash();
+        if let Some(message) = slot_pairs
+            .iter()
+            .find_map(|(earlier, later)| clash_message(u, diag, &prefix, earlier, later))
+        {
+            diag.errors[before + clash].message = message;
+        }
+        let mut index = 0;
+        diag.errors.retain(|error| {
+            index += 1;
+            !(since < index && index <= before && error.message.starts_with(&prefix))
+        });
+    }
+}
+
+/// A method that returns its own receiver (`{...self, …}`) has the type
+/// `s -> s`, which no later body can change. Unifying it with its field
+/// right away lets a sibling that calls it, even in a chain, see that the
+/// result is `s` instead of an unknown that each further call wraps in
+/// another layer of record type.
+pub(super) fn settle_updater(
+    u: &mut Unifier,
+    diag: &mut Diagnostics,
+    slot: &Ty,
+    ty: &Ty,
+    receiver: TypeVar,
+    span: Span,
+) {
+    if let Ty::Func(params, ret) = u.resolve(ty)
+        && params
+            .first()
+            .is_some_and(|p| u.resolve(p) == Ty::Var(receiver))
+        && u.resolve(&ret) == Ty::Var(receiver)
+    {
+        unify(u, diag, slot, ty, span);
+    }
+}
+
+/// A `...` override gives `label` a value of type `new` where the record
+/// already has it at `old`. A mismatch says so in the kid's terms when both
+/// types are known.
+pub(super) fn keep_field_type(
+    u: &mut Unifier,
+    diag: &mut Diagnostics,
+    label: &str,
+    old: &Ty,
+    new: &Ty,
+    span: Span,
+    copied: &Copied,
+) {
+    if matches!(copied, Copied::Instance) {
+        return unify(u, diag, old, new, span);
+    }
+    let (shown_old, shown_new) = (u.shown(old), u.shown(new));
+    let before = diag.errors.len();
+    unify(u, diag, old, new, span);
+    let known = |ty: &Ty| {
+        let mut vars = BTreeSet::new();
+        ty.free_vars(&mut vars);
+        vars.is_empty()
+    };
+    if diag.errors.len() > before && known(&shown_old) && known(&shown_new) {
+        diag.errors.truncate(before);
+        let (shown_old, shown_new) = (text(diag, &shown_old), text(diag, &shown_new));
+        let (in_record, spread_of) = match copied {
+            Copied::Named(name) => (format!("`{name}`"), name.as_str()),
+            Copied::Anonymous | Copied::Instance => {
+                ("the record being copied".to_string(), "record")
             }
-            let slot_pairs: Vec<(Ty, Ty)> = slots
-                .iter()
-                .filter_map(|j| {
-                    let earlier = field_of(given, &payload::label(*j))?.clone();
-                    Some((earlier, field_of_tag(&self.u, have, tag, *j)?))
-                })
-                .collect();
-            let before = self.diag.errors.len();
-            self.unify(have, whole, spans[i]);
-            let Some(clash) = self.diag.errors[before..].iter().position(|error| {
-                error.span == spans[i] && error.message.starts_with("type mismatch")
-            }) else {
-                continue;
-            };
-            let prefix = group.clash();
-            if let Some(message) = slot_pairs.iter().find_map(|(earlier, later)| {
-                clash_message(&self.u, &self.diag, &prefix, earlier, later)
-            }) {
-                self.diag.errors[before + clash].message = message;
+        };
+        diag.errors.push(GoatError::new(
+            span,
+            format!(
+                "`{label}` is a `{shown_old}` in {in_record}, and `{{...{spread_of}, {label}: …}}` keeps each field's type, so `{label}` can't become a `{shown_new}`. To keep the text too, give it its own field, like `{label}_text`."
+            ),
+        ));
+    }
+}
+
+/// `row` with `label` set to a value of type `ty`, a method when `flag` is
+/// [`METHOD`]. An update keeps the field it replaces, flag included.
+pub(super) fn override_field(
+    u: &mut Unifier,
+    diag: &mut Diagnostics,
+    row: Row,
+    label: &str,
+    (ty, flag): (Ty, Ty),
+    span: Span,
+    copied: &Copied,
+) -> Row {
+    match u.resolve_row(&row) {
+        Row::Extend {
+            label: l,
+            field,
+            method,
+            at,
+            rest,
+        } => {
+            if l == label {
+                keep_field_type(u, diag, label, &field, &ty, span, copied);
+                unify_method(u, diag, label, &method, &flag, span);
+                Row::Extend {
+                    label: l,
+                    field,
+                    method,
+                    at,
+                    rest,
+                }
+            } else {
+                let rest = override_field(
+                    u,
+                    diag,
+                    Arc::unwrap_or_clone(rest),
+                    label,
+                    (ty, flag),
+                    span,
+                    copied,
+                );
+                Row::Extend {
+                    label: l,
+                    field,
+                    method,
+                    at,
+                    rest: Arc::new(rest),
+                }
             }
-            let mut index = 0;
-            self.diag.errors.retain(|error| {
-                index += 1;
-                !(since < index && index <= before && error.message.starts_with(&prefix))
-            });
+        }
+        Row::Maybe {
+            label: l,
+            pres,
+            field,
+            method,
+            rest,
+        } => {
+            if l == label {
+                u.held.push(Held {
+                    label: label.to_string(),
+                    pres,
+                    field: (*field).clone(),
+                    value: ty.clone(),
+                    rest: (*rest).clone(),
+                    span,
+                    copied: copied.clone(),
+                });
+                unify_method(u, diag, label, &method, &flag, span);
+                Row::Extend {
+                    at: Default::default(),
+                    label: l,
+                    field: Arc::new(ty),
+                    method,
+                    rest,
+                }
+            } else {
+                let rest = override_field(
+                    u,
+                    diag,
+                    Arc::unwrap_or_clone(rest),
+                    label,
+                    (ty, flag),
+                    span,
+                    copied,
+                );
+                Row::Maybe {
+                    label: l,
+                    pres,
+                    field,
+                    method,
+                    rest: Arc::new(rest),
+                }
+            }
+        }
+        Row::Empty => Row::Extend {
+            at: Default::default(),
+            label: label.to_string(),
+            field: Arc::new(ty),
+            method: Arc::new(flag),
+            rest: Arc::new(Row::Empty),
+        },
+        Row::Var(v) => {
+            let mut banned = u.store.lacks.get(&v).cloned().unwrap_or_default();
+            if !banned.contains(label) {
+                let pres = u.fresh_id();
+                let rest = u.fresh_row();
+                let kinds = u.store.row_kinds.get(&v).copied().unwrap_or_default();
+                banned.insert(label.to_string());
+                u.lack(&rest, &banned);
+                if let Row::Var(r) = &rest {
+                    u.store.set_row_kinds(*r, kinds);
+                }
+                let field = u.fresh();
+                u.held.push(Held {
+                    label: label.to_string(),
+                    pres,
+                    field: field.clone(),
+                    value: ty.clone(),
+                    rest: rest.clone(),
+                    span,
+                    copied: copied.clone(),
+                });
+                let maybe = Row::Maybe {
+                    label: label.to_string(),
+                    pres,
+                    field: Arc::new(field),
+                    method: Arc::new(flag.clone()),
+                    rest: Arc::new(rest.clone()),
+                };
+                unify(u, diag, &Ty::Record(Row::Var(v)), &Ty::Record(maybe), span);
+                return Row::Extend {
+                    at: Default::default(),
+                    label: label.to_string(),
+                    field: Arc::new(ty),
+                    method: Arc::new(flag),
+                    rest: Arc::new(rest),
+                };
+            }
+            Row::Extend {
+                at: Default::default(),
+                label: label.to_string(),
+                field: Arc::new(ty),
+                method: Arc::new(flag),
+                rest: Arc::new(Row::Var(v)),
+            }
         }
     }
+}
 
+/// A record literal with methods, as [`tie_methods`] sees it: each field's
+/// written value, its slot variable, its method flag and its inferred type,
+/// and the receiver variable the methods call through.
+#[derive(Clone, Copy)]
+pub(super) struct MethodLiteral<'a> {
+    pub fields: &'a [(String, Expr)],
+    pub slots: &'a [Ty],
+    pub flags: &'a [Ty],
+    pub tys: &'a [Ty],
+    pub receiver: TypeVar,
+    pub span: Span,
+}
+
+/// Settle the receiver of a literal with methods once its bodies are
+/// inferred. Each method's type is unified with its field's variable, with
+/// the receiver kept as the variable `receiver` and any result equal to
+/// the receiver's record written as that variable. The variable is then
+/// bound to `μs. {fields | ρ}`, the record with every `receiver` in it
+/// turned into the binder, so the one recursive type has one shape however
+/// many methods call each other through `self`. Returns the type of each
+/// field of the literal, which mentions the receiver by its variable.
+pub(super) fn tie_methods(
+    u: &mut Unifier,
+    diag: &mut Diagnostics,
+    literal: &MethodLiteral,
+) -> Vec<Ty> {
+    let MethodLiteral {
+        fields,
+        slots,
+        flags,
+        tys,
+        receiver,
+        span,
+    } = *literal;
+    let def = required(
+        u.store.self_defs.get(&receiver).cloned(),
+        "a receiver under inference",
+    );
+    if !u.within_unfold_budget(&def) || tys.iter().any(|ty| !u.within_unfold_budget(ty)) {
+        return abandon_receiver(u, diag, receiver, slots, span);
+    }
+    let record = u.resolve(&def);
+    let owns: Vec<Ty> = fields
+        .iter()
+        .zip(tys)
+        .filter(|((_, value), _)| is_method(value))
+        .map(|(_, ty)| abstract_receiver(&u.resolve(ty), &record, receiver))
+        .collect();
+    let methods = fields
+        .iter()
+        .zip(slots)
+        .filter(|((_, value), _)| is_method(value));
+    for (((_, value), slot), own) in methods.zip(&owns) {
+        unify(u, diag, slot, own, value.span);
+    }
+    if !u.within_unfold_budget(&def) || slots.iter().any(|ty| !u.within_unfold_budget(ty)) {
+        return abandon_receiver(u, diag, receiver, slots, span);
+    }
+    let binder = u.fresh_id();
+    let Ty::Record(receiver_row) = u.resolve(&def) else {
+        unreachable!("a record's receiver is a record")
+    };
+    let body = fields.iter().zip(flags).zip(slots).rev().fold(
+        u.resolve_row(&row_after(&receiver_row, fields.len())),
+        |rest, (((label, _), flag), slot)| Row::Extend {
+            at: Default::default(),
+            label: label.clone(),
+            field: Arc::new(u.resolve(slot)),
+            method: Arc::new(flag.clone()),
+            rest: Arc::new(rest),
+        },
+    );
+    let recursive = rec::close_rec(binder, receiver, &Ty::Record(body));
+    u.store.remove_self(&receiver);
+    u.bind_var(receiver, recursive);
+    slots.to_vec()
+}
+
+impl Inferer {
     /// A record literal. Its methods share one receiver type, `self`: the
     /// record's fields and a row `ρ` for whatever a later extension adds. The
     /// literal is typed like a `letrec` over its fields, so a method that
@@ -152,13 +474,28 @@ impl Inferer {
             if is_method(value) {
                 self.methods.self_ty = Some(Ty::Var(receiver));
                 tys[at] = self.infer(value);
-                self.settle_updater(slot, &tys[at], receiver, value.span);
+                settle_updater(
+                    &mut self.u,
+                    &mut self.diag,
+                    slot,
+                    &tys[at],
+                    receiver,
+                    value.span,
+                );
             } else {
                 tys[at] = self.infer(value);
-                self.unify(slot, &tys[at], value.span);
+                unify(&mut self.u, &mut self.diag, slot, &tys[at], value.span);
             }
         }
-        let tied = self.tie_methods(fields, &slots, &flags, &tys, receiver, span);
+        let literal = MethodLiteral {
+            fields,
+            slots: &slots,
+            flags: &flags,
+            tys: &tys,
+            receiver,
+            span,
+        };
+        let tied = tie_methods(&mut self.u, &mut self.diag, &literal);
         let row = fields.iter().zip(&flags).zip(tied).rev().fold(
             Row::Empty,
             |rest, (((label, _), flag), field)| Row::Extend {
@@ -170,87 +507,6 @@ impl Inferer {
             },
         );
         Ty::Record(row)
-    }
-
-    /// A method that returns its own receiver (`{...self, …}`) has the type
-    /// `s -> s`, which no later body can change. Unifying it with its field
-    /// right away lets a sibling that calls it, even in a chain, see that the
-    /// result is `s` instead of an unknown that each further call wraps in
-    /// another layer of record type.
-    pub(super) fn settle_updater(&mut self, slot: &Ty, ty: &Ty, receiver: TypeVar, span: Span) {
-        if let Ty::Func(params, ret) = self.u.resolve(ty)
-            && params
-                .first()
-                .is_some_and(|p| self.u.resolve(p) == Ty::Var(receiver))
-            && self.u.resolve(&ret) == Ty::Var(receiver)
-        {
-            self.unify(slot, ty, span);
-        }
-    }
-
-    /// Settle the receiver of a literal with methods once its bodies are
-    /// inferred. Each method's type is unified with its field's variable, with
-    /// the receiver kept as the variable `receiver` and any result equal to
-    /// the receiver's record written as that variable. The variable is then
-    /// bound to `μs. {fields | ρ}`, the record with every `receiver` in it
-    /// turned into the binder, so the one recursive type has one shape however
-    /// many methods call each other through `self`. Returns the type of each
-    /// field of the literal, which mentions the receiver by its variable.
-    pub(super) fn tie_methods(
-        &mut self,
-        fields: &[(String, Expr)],
-        slots: &[Ty],
-        flags: &[Ty],
-        tys: &[Ty],
-        receiver: TypeVar,
-        span: Span,
-    ) -> Vec<Ty> {
-        let def = required(
-            self.u.store.self_defs.get(&receiver).cloned(),
-            "a receiver under inference",
-        );
-        if !self.u.within_unfold_budget(&def)
-            || tys.iter().any(|ty| !self.u.within_unfold_budget(ty))
-        {
-            return abandon_receiver(&mut self.u, &mut self.diag, receiver, slots, span);
-        }
-        let record = self.u.resolve(&def);
-        let owns: Vec<Ty> = fields
-            .iter()
-            .zip(tys)
-            .filter(|((_, value), _)| is_method(value))
-            .map(|(_, ty)| abstract_receiver(&self.u.resolve(ty), &record, receiver))
-            .collect();
-        let methods = fields
-            .iter()
-            .zip(slots)
-            .filter(|((_, value), _)| is_method(value));
-        for (((_, value), slot), own) in methods.zip(&owns) {
-            self.unify(slot, own, value.span);
-        }
-        if !self.u.within_unfold_budget(&def)
-            || slots.iter().any(|ty| !self.u.within_unfold_budget(ty))
-        {
-            return abandon_receiver(&mut self.u, &mut self.diag, receiver, slots, span);
-        }
-        let binder = self.u.fresh_id();
-        let Ty::Record(receiver_row) = self.u.resolve(&def) else {
-            unreachable!("a record's receiver is a record")
-        };
-        let body = fields.iter().zip(flags).zip(slots).rev().fold(
-            self.u.resolve_row(&row_after(&receiver_row, fields.len())),
-            |rest, (((label, _), flag), slot)| Row::Extend {
-                at: Default::default(),
-                label: label.clone(),
-                field: Arc::new(self.u.resolve(slot)),
-                method: Arc::new(flag.clone()),
-                rest: Arc::new(rest),
-            },
-        );
-        let recursive = rec::close_rec(binder, receiver, &Ty::Record(body));
-        self.u.store.remove_self(&receiver);
-        self.bind_var(receiver, Rc::new(recursive));
-        slots.to_vec()
     }
 
     /// `{...base, l: e}` updates a field `base` has, at that field's type, and
@@ -266,7 +522,13 @@ impl Inferer {
         let tail = match self.resolve_head(&base_ty) {
             Ty::Record(_) | Ty::Var(_) => {
                 let tail = self.u.fresh_row();
-                self.unify(&base_ty, &Ty::Record(tail.clone()), base.span);
+                unify(
+                    &mut self.u,
+                    &mut self.diag,
+                    &base_ty,
+                    &Ty::Record(tail.clone()),
+                    base.span,
+                );
                 tail
             }
             other => {
@@ -295,7 +557,7 @@ impl Inferer {
         };
         let mut row = self.u.resolve_row(&tail);
         for (label, ty, span) in field_tys {
-            row = self.override_field(row, label, ty, span, &copied);
+            row = override_field(&mut self.u, &mut self.diag, row, label, ty, span, &copied);
         }
         let copy = Ty::Record(row);
         match receiver {
@@ -310,173 +572,6 @@ impl Inferer {
                 Ty::Var(var)
             }
             _ => copy,
-        }
-    }
-
-    /// `row` with `label` set to a value of type `ty`, a method when `flag` is
-    /// [`METHOD`]. An update keeps the field it replaces, flag included.
-    pub(super) fn override_field(
-        &mut self,
-        row: Row,
-        label: &str,
-        (ty, flag): (Ty, Ty),
-        span: Span,
-        copied: &Copied,
-    ) -> Row {
-        match self.u.resolve_row(&row) {
-            Row::Extend {
-                label: l,
-                field,
-                method,
-                at,
-                rest,
-            } => {
-                if l == label {
-                    self.keep_field_type(label, &field, &ty, span, copied);
-                    self.unify_method(label, &method, &flag, span);
-                    Row::Extend {
-                        label: l,
-                        field,
-                        method,
-                        at,
-                        rest,
-                    }
-                } else {
-                    let rest = self.override_field(
-                        Arc::unwrap_or_clone(rest),
-                        label,
-                        (ty, flag),
-                        span,
-                        copied,
-                    );
-                    Row::Extend {
-                        label: l,
-                        field,
-                        method,
-                        at,
-                        rest: Arc::new(rest),
-                    }
-                }
-            }
-            Row::Maybe {
-                label: l,
-                pres,
-                field,
-                method,
-                rest,
-            } => {
-                if l == label {
-                    self.hold(label, pres, &field, &ty, &rest, span, copied);
-                    self.unify_method(label, &method, &flag, span);
-                    Row::Extend {
-                        at: Default::default(),
-                        label: l,
-                        field: Arc::new(ty),
-                        method,
-                        rest,
-                    }
-                } else {
-                    let rest = self.override_field(
-                        Arc::unwrap_or_clone(rest),
-                        label,
-                        (ty, flag),
-                        span,
-                        copied,
-                    );
-                    Row::Maybe {
-                        label: l,
-                        pres,
-                        field,
-                        method,
-                        rest: Arc::new(rest),
-                    }
-                }
-            }
-            Row::Empty => Row::Extend {
-                at: Default::default(),
-                label: label.to_string(),
-                field: Arc::new(ty),
-                method: Arc::new(flag),
-                rest: Arc::new(Row::Empty),
-            },
-            Row::Var(v) => {
-                let mut banned = self.u.store.lacks.get(&v).cloned().unwrap_or_default();
-                if !banned.contains(label) {
-                    let pres = self.u.fresh_id();
-                    let rest = self.u.fresh_row();
-                    let kinds = self.u.store.row_kinds.get(&v).copied().unwrap_or_default();
-                    banned.insert(label.to_string());
-                    self.u.lack(&rest, &banned);
-                    if let Row::Var(r) = &rest {
-                        self.u.store.set_row_kinds(*r, kinds);
-                    }
-                    let field = self.u.fresh();
-                    self.hold(label, pres, &field, &ty, &rest, span, copied);
-                    let maybe = Row::Maybe {
-                        label: label.to_string(),
-                        pres,
-                        field: Arc::new(field),
-                        method: Arc::new(flag.clone()),
-                        rest: Arc::new(rest.clone()),
-                    };
-                    self.unify(&Ty::Record(Row::Var(v)), &Ty::Record(maybe), span);
-                    return Row::Extend {
-                        at: Default::default(),
-                        label: label.to_string(),
-                        field: Arc::new(ty),
-                        method: Arc::new(flag),
-                        rest: Arc::new(rest),
-                    };
-                }
-                Row::Extend {
-                    at: Default::default(),
-                    label: label.to_string(),
-                    field: Arc::new(ty),
-                    method: Arc::new(flag),
-                    rest: Arc::new(Row::Var(v)),
-                }
-            }
-        }
-    }
-
-    /// A `...` override gives `label` a value of type `new` where the record
-    /// already has it at `old`. A mismatch says so in the kid's terms when both
-    /// types are known.
-    pub(super) fn keep_field_type(
-        &mut self,
-        label: &str,
-        old: &Ty,
-        new: &Ty,
-        span: Span,
-        copied: &Copied,
-    ) {
-        if matches!(copied, Copied::Instance) {
-            return self.unify(old, new, span);
-        }
-        let (shown_old, shown_new) = (self.u.shown(old), self.u.shown(new));
-        let before = self.diag.errors.len();
-        self.unify(old, new, span);
-        let known = |ty: &Ty| {
-            let mut vars = BTreeSet::new();
-            ty.free_vars(&mut vars);
-            vars.is_empty()
-        };
-        if self.diag.errors.len() > before && known(&shown_old) && known(&shown_new) {
-            self.diag.errors.truncate(before);
-            let (shown_old, shown_new) =
-                (text(&self.diag, &shown_old), text(&self.diag, &shown_new));
-            let (in_record, spread_of) = match copied {
-                Copied::Named(name) => (format!("`{name}`"), name.as_str()),
-                Copied::Anonymous | Copied::Instance => {
-                    ("the record being copied".to_string(), "record")
-                }
-            };
-            self.diag.errors.push(GoatError::new(
-                span,
-                format!(
-                    "`{label}` is a `{shown_old}` in {in_record}, and `{{...{spread_of}, {label}: …}}` keeps each field's type, so `{label}` can't become a `{shown_new}`. To keep the text too, give it its own field, like `{label}_text`."
-                ),
-            ));
         }
     }
 }
