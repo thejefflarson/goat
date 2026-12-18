@@ -24,5 +24,5 @@ goat_wamr = { version = "0.1.0", path = "../wamr" }
 bolero = { version = "=0.13.4", default-features = false, features = ["std"] }
 goat_testkit = { path = "../testkit" }
 goat_wasm = { path = "../wasm" }
-wasm-encoder = "0.263.0"
+wasm-encoder = "0.264.0"
 wasmtime = "51.0.0"
