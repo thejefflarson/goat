@@ -427,61 +427,61 @@ pub(in crate::plain) fn unify_ext_swap<O: Outside>(
                 }
             }
             proof {
-if !(c.plain && d.plain) && !c.unclaimed && (!c.plain || !d.unclaimed) && (e.refuted || c.refuted
- || (c.plain && d.refuted)) {
-                        let k = choose|k: nat|
-                            rfind_k(&ss, rw_of(*b_ref), l1@, k) == Some(
-                                (typ_of(fb), typ_of(mb), rw_of(b_rest)),
-                            );
-                        assert(extends(&s0, &ss));
-                        lemma_rres_ext(&s0, &ss, rw_of(*ra), rw_of(*a_ref));
-                        lemma_rres_ext(&s0, &ss, rw_of(*rb), rw_of(*b_ref));
-                        lemma_rres_of_stuck(&ss, rw_of(*a_ref));
-                        lemma_rres_of_stuck(&ss, rw_of(*b_ref));
-                        lemma_rw_below_mono(rw_of(*ra), s0.limit(), ss.limit());
-                        lemma_rw_below_mono(rw_of(*rb), s0.limit(), ss.limit());
-
-                            assert forall|sg: Subst| respects(sg, &s0) implies !unifies_rw(
+                if !(c.plain && d.plain) && !c.unclaimed && (!c.plain || !d.unclaimed) && (
+                    e.refuted || c.refuted || (c.plain && d.refuted)
+                ) {
+                    let k = choose|k: nat|
+                        rfind_k(&ss, rw_of(*b_ref), l1@, k) == Some(
+                            (typ_of(fb), typ_of(mb), rw_of(b_rest)),
+                        );
+                    assert(extends(&s0, &ss));
+                    lemma_rres_ext(&s0, &ss, rw_of(*ra), rw_of(*a_ref));
+                    lemma_rres_ext(&s0, &ss, rw_of(*rb), rw_of(*b_ref));
+                    lemma_rres_of_stuck(&ss, rw_of(*a_ref));
+                    lemma_rres_of_stuck(&ss, rw_of(*b_ref));
+                    lemma_rw_below_mono(rw_of(*ra), s0.limit(), ss.limit());
+                    lemma_rw_below_mono(rw_of(*rb), s0.limit(), ss.limit());
+                    assert forall|sg: Subst| respects(sg, &s0) implies !unifies_rw(
+                        sg,
+                        rw_of(*ra),
+                        rw_of(*rb),
+                    ) by {
+                        if unifies_rw(sg, rw_of(*ra), rw_of(*rb)) {
+                            let sg_s = lemma_swap_counterpart(
                                 sg,
+                                &s0,
+                                &ss,
                                 rw_of(*ra),
                                 rw_of(*rb),
-                            ) by {
-                                if unifies_rw(sg, rw_of(*ra), rw_of(*rb)) {
-                                    let sg_s = lemma_swap_counterpart(
-                                        sg,
-                                        &s0,
-                                        &ss,
-                                        rw_of(*ra),
-                                        rw_of(*rb),
-                                        rw_of(*a_ref),
-                                        rw_of(*b_ref),
-                                        l1@,
-                                        typ_of(*fa),
-                                        typ_of(*ma),
-                                        rw_of(*na),
-                                        typ_of(fb),
-                                        typ_of(mb),
-                                        rw_of(b_rest),
-                                        k,
-                                    );
-                                    assert(respects(sg_s, &s1));
-                                    if c.plain {
-                                        lemma_swap_fields_counterpart(
-                                            sg_s,
-                                            &s0,
-                                            &ss,
-                                            &s1,
-                                            &s2,
-                                            rw_of(*na),
-                                            rw_of(b_rest),
-                                            typ_of(*fa),
-                                            typ_of(fb),
-                                        );
-                                    }
-                                }
+                                rw_of(*a_ref),
+                                rw_of(*b_ref),
+                                l1@,
+                                typ_of(*fa),
+                                typ_of(*ma),
+                                rw_of(*na),
+                                typ_of(fb),
+                                typ_of(mb),
+                                rw_of(b_rest),
+                                k,
+                            );
+                            assert(respects(sg_s, &s1));
+                            if c.plain {
+                                lemma_swap_fields_counterpart(
+                                    sg_s,
+                                    &s0,
+                                    &ss,
+                                    &s1,
+                                    &s2,
+                                    rw_of(*na),
+                                    rw_of(b_rest),
+                                    typ_of(*fa),
+                                    typ_of(fb),
+                                );
                             }
                         }
-}
+                    }
+                }
+            }
             Run {
                 clean: e.clean && c.clean && d.clean,
                 plain: c.plain && d.plain,
@@ -805,33 +805,33 @@ pub(in crate::plain) fn unify_ext_same<O: Outside>(
                 }
             }
             proof {
-if !(c.plain && d.plain) && !c.unclaimed && (!c.plain || !d.unclaimed) && (e.refuted || c.refuted
- || (c.plain && d.refuted)) {
-
-                            assert forall|sg: Subst| respects(sg, &s0) implies !unifies_rw(
+                if !(c.plain && d.plain) && !c.unclaimed && (!c.plain || !d.unclaimed) && (
+                    e.refuted || c.refuted || (c.plain && d.refuted)
+                ) {
+                    assert forall|sg: Subst| respects(sg, &s0) implies !unifies_rw(
+                        sg,
+                        rw_of(*ra),
+                        rw_of(*rb),
+                    ) by {
+                        if unifies_rw(sg, rw_of(*ra), rw_of(*rb)) {
+                            lemma_unify_rows_cons(
                                 sg,
+                                &s0,
                                 rw_of(*ra),
                                 rw_of(*rb),
-                            ) by {
-                                if unifies_rw(sg, rw_of(*ra), rw_of(*rb)) {
-                                    lemma_unify_rows_cons(
-                                        sg,
-                                        &s0,
-                                        rw_of(*ra),
-                                        rw_of(*rb),
-                                        l1@,
-                                        typ_of(*fa),
-                                        typ_of(*ma),
-                                        rw_of(*na),
-                                        typ_of(*fb),
-                                        typ_of(*mb),
-                                        rw_of(*nb),
-                                    );
-                                    assert(unifies(sg, typ_of(*ma), typ_of(*mb)));
-                                    assert(respects(sg, &s1));
-                                    assert(unifies(sg, typ_of(*fa), typ_of(*fb)));
-                                    if c.plain {
-                                let sg_c = lemma_swap_fields_counterpart(
+                                l1@,
+                                typ_of(*fa),
+                                typ_of(*ma),
+                                rw_of(*na),
+                                typ_of(*fb),
+                                typ_of(*mb),
+                                rw_of(*nb),
+                            );
+                            assert(unifies(sg, typ_of(*ma), typ_of(*mb)));
+                            assert(respects(sg, &s1));
+                            assert(unifies(sg, typ_of(*fa), typ_of(*fb)));
+                            if c.plain {
+                                lemma_swap_fields_counterpart(
                                     sg,
                                     &s0,
                                     &s0,
@@ -842,12 +842,12 @@ if !(c.plain && d.plain) && !c.unclaimed && (!c.plain || !d.unclaimed) && (e.ref
                                     typ_of(*fa),
                                     typ_of(*fb),
                                 );
-}
-                                }
                             }
                         }
-}
-Run {
+                    }
+                }
+            }
+            Run {
                 clean: e.clean && c.clean && d.clean,
                 plain: c.plain && d.plain,
                 refuted: e.refuted || c.refuted || (c.plain && d.refuted),
