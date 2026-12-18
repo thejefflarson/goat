@@ -10,7 +10,8 @@ use crate::kinds::{Kind, Kinds};
 use crate::ty::{Group, Row, Ty, TypeVar};
 use goat_cert::cert::{ArmDeriv, Cert, Deriv};
 use goat_cert::env::{
-    CRKind, CSort, Denv, RKind, Scheme as CScheme, Sort, gen_env, rlacks_d, rm, tag_payload,
+    CRKind, CSort, Denv, RKind, Scheme as CScheme, Sort, gen_env, generalize, rlacks_d, rm,
+    tag_payload,
 };
 use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label, open_typ};
 use goat_cert::{CertError, check};
@@ -918,13 +919,7 @@ impl<'a> Exporter<'a> {
                 let (ks, rks) = self.kinds(&vt, &vr);
                 let inner = gen_env(d, &vt, &vr, &ks, &rks);
                 let (ve, vd, _) = self.go(&inner, v, Some(&t1))?;
-                let scheme = CScheme {
-                    tq: vt,
-                    rq: vr,
-                    body: t1.clone(),
-                    sk: ks.clone(),
-                    rk: rks.clone(),
-                };
+                let scheme = generalize(vt, vr, t1.clone(), &ks, &rks);
                 (ve, vd, t1.clone(), Some((scheme, tm, ks, rks)))
             }
             _ => {
@@ -1011,13 +1006,7 @@ impl<'a> Exporter<'a> {
         if let Some(e) = failed {
             return Err(e);
         }
-        self.enter(CScheme {
-            tq: vt,
-            rq: vr,
-            body: group,
-            sk: ks.clone(),
-            rk: rks.clone(),
-        });
+        self.enter(generalize(vt, vr, group, &ks, &rks));
         let rest = self.go(d, body, want);
         self.leave();
         let (be, bd, bt) = rest?;

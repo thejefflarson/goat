@@ -336,30 +336,13 @@ pub(in crate::plain) fn unify_ext_swap<O: Outside>(
                                 rw_of(*rb),
                             ) implies exists|sg2: Subst|
                             #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
-                            lemma_apply_rres(sg, &s0, rw_of(*ra), rw_of(*a_ref));
-                            lemma_apply_rres(sg, &s0, rw_of(*rb), rw_of(*b_ref));
-                            lemma_kr_all_via(
-                                apply_rw(sg, rw_of(*ra)),
-                                apply_rw(sg, rw_of(*rb)),
-                                apply_rw(sg, rw_of(*a_ref)),
-                                apply_rw(sg, rw_of(*b_ref)),
-                            );
-                            lemma_kr_all_find(
-                                l1@,
-                                apply(sg, typ_of(*fa)),
-                                apply(sg, typ_of(*ma)),
-                                apply_rw(sg, rw_of(*na)),
-                                apply_rw(sg, rw_of(*b_ref)),
-                            );
-                            let sg_s = choose|sg_s: Subst|
-                                respects(sg_s, &ss) && agree(sg, sg_s, s0.limit());
-                            lemma_apply_rw_agree(sg, sg_s, s0.limit(), rw_of(*ra));
-                            lemma_apply_rw_agree(sg, sg_s, s0.limit(), rw_of(*rb));
-                            lemma_unify_rows_swap(
-                                sg_s,
+                            let sg_s = lemma_swap_counterpart(
+                                sg,
+                                &s0,
                                 &ss,
                                 rw_of(*ra),
                                 rw_of(*rb),
+                                rw_of(*a_ref),
                                 rw_of(*b_ref),
                                 l1@,
                                 typ_of(*fa),
@@ -370,16 +353,18 @@ pub(in crate::plain) fn unify_ext_swap<O: Outside>(
                                 rw_of(b_rest),
                                 k,
                             );
-                            assert(unifies(sg_s, typ_of(*ma), typ_of(mb)));
                             assert(respects(sg_s, &s1));
-                            assert(unifies(sg_s, typ_of(*fa), typ_of(fb)));
-                            let sg_c = choose|sg_c: Subst|
-                                respects(sg_c, &s2) && agree(sg_s, sg_c, s1.limit());
-                            lemma_rw_below_mono(rw_of(*na), s0.limit(), s1.limit());
-                            lemma_rw_below_mono(rw_of(b_rest), ss.limit(), s1.limit());
-                            lemma_apply_rw_agree(sg_s, sg_c, s1.limit(), rw_of(*na));
-                            lemma_apply_rw_agree(sg_s, sg_c, s1.limit(), rw_of(b_rest));
-                            assert(unifies_rw(sg_c, rw_of(*na), rw_of(b_rest)));
+                            let sg_c = lemma_swap_fields_counterpart(
+                                sg_s,
+                                &s0,
+                                &ss,
+                                &s1,
+                                &s2,
+                                rw_of(*na),
+                                rw_of(b_rest),
+                                typ_of(*fa),
+                                typ_of(fb),
+                            );
                             let sg_d = choose|sg_d: Subst|
                                 respects(sg_d, &*s) && agree(sg_c, sg_d, s2.limit());
                             lemma_agree_trans(
@@ -406,30 +391,13 @@ pub(in crate::plain) fn unify_ext_swap<O: Outside>(
                                 rw_of(*rb),
                             ) by {
                                 if unifies_rw(sg, rw_of(*ra), rw_of(*rb)) {
-                                    lemma_apply_rres(sg, &s0, rw_of(*ra), rw_of(*a_ref));
-                                    lemma_apply_rres(sg, &s0, rw_of(*rb), rw_of(*b_ref));
-                                    lemma_kr_all_via(
-                                        apply_rw(sg, rw_of(*ra)),
-                                        apply_rw(sg, rw_of(*rb)),
-                                        apply_rw(sg, rw_of(*a_ref)),
-                                        apply_rw(sg, rw_of(*b_ref)),
-                                    );
-                                    lemma_kr_all_find(
-                                        l1@,
-                                        apply(sg, typ_of(*fa)),
-                                        apply(sg, typ_of(*ma)),
-                                        apply_rw(sg, rw_of(*na)),
-                                        apply_rw(sg, rw_of(*b_ref)),
-                                    );
-                                    let sg_s = choose|sg_s: Subst|
-                                        respects(sg_s, &ss) && agree(sg, sg_s, s0.limit());
-                                    lemma_apply_rw_agree(sg, sg_s, s0.limit(), rw_of(*ra));
-                                    lemma_apply_rw_agree(sg, sg_s, s0.limit(), rw_of(*rb));
-                                    lemma_unify_rows_swap(
-                                        sg_s,
+                                    let sg_s = lemma_swap_counterpart(
+                                        sg,
+                                        &s0,
                                         &ss,
                                         rw_of(*ra),
                                         rw_of(*rb),
+                                        rw_of(*a_ref),
                                         rw_of(*b_ref),
                                         l1@,
                                         typ_of(*fa),
@@ -440,21 +408,18 @@ pub(in crate::plain) fn unify_ext_swap<O: Outside>(
                                         rw_of(b_rest),
                                         k,
                                     );
-                                    assert(unifies(sg_s, typ_of(*ma), typ_of(mb)));
                                     assert(respects(sg_s, &s1));
-                                    assert(unifies(sg_s, typ_of(*fa), typ_of(fb)));
-                                    let sg_c = choose|sg_c: Subst|
-                                        respects(sg_c, &s2) && agree(sg_s, sg_c, s1.limit());
-                                    lemma_rw_below_mono(rw_of(*na), s0.limit(), s1.limit());
-                                    lemma_rw_below_mono(rw_of(b_rest), ss.limit(), s1.limit());
-                                    lemma_apply_rw_agree(sg_s, sg_c, s1.limit(), rw_of(*na));
-                                    lemma_apply_rw_agree(
+                                    lemma_swap_fields_counterpart(
                                         sg_s,
-                                        sg_c,
-                                        s1.limit(),
+                                        &s0,
+                                        &ss,
+                                        &s1,
+                                        &s2,
+                                        rw_of(*na),
                                         rw_of(b_rest),
+                                        typ_of(*fa),
+                                        typ_of(fb),
                                     );
-                                    assert(unifies_rw(sg_c, rw_of(*na), rw_of(b_rest)));
                                 }
                             }
                         }
@@ -482,30 +447,13 @@ if !(c.plain && d.plain) && !c.unclaimed && (!c.plain || !d.unclaimed) && (e.ref
                                 rw_of(*rb),
                             ) by {
                                 if unifies_rw(sg, rw_of(*ra), rw_of(*rb)) {
-                                    lemma_apply_rres(sg, &s0, rw_of(*ra), rw_of(*a_ref));
-                                    lemma_apply_rres(sg, &s0, rw_of(*rb), rw_of(*b_ref));
-                                    lemma_kr_all_via(
-                                        apply_rw(sg, rw_of(*ra)),
-                                        apply_rw(sg, rw_of(*rb)),
-                                        apply_rw(sg, rw_of(*a_ref)),
-                                        apply_rw(sg, rw_of(*b_ref)),
-                                    );
-                                    lemma_kr_all_find(
-                                        l1@,
-                                        apply(sg, typ_of(*fa)),
-                                        apply(sg, typ_of(*ma)),
-                                        apply_rw(sg, rw_of(*na)),
-                                        apply_rw(sg, rw_of(*b_ref)),
-                                    );
-                                    let sg_s = choose|sg_s: Subst|
-                                        respects(sg_s, &ss) && agree(sg, sg_s, s0.limit());
-                                    lemma_apply_rw_agree(sg, sg_s, s0.limit(), rw_of(*ra));
-                                    lemma_apply_rw_agree(sg, sg_s, s0.limit(), rw_of(*rb));
-                                    lemma_unify_rows_swap(
-                                        sg_s,
+                                    let sg_s = lemma_swap_counterpart(
+                                        sg,
+                                        &s0,
                                         &ss,
                                         rw_of(*ra),
                                         rw_of(*rb),
+                                        rw_of(*a_ref),
                                         rw_of(*b_ref),
                                         l1@,
                                         typ_of(*fa),
@@ -516,23 +464,20 @@ if !(c.plain && d.plain) && !c.unclaimed && (!c.plain || !d.unclaimed) && (e.ref
                                         rw_of(b_rest),
                                         k,
                                     );
-                                    assert(unifies(sg_s, typ_of(*ma), typ_of(mb)));
                                     assert(respects(sg_s, &s1));
-                                    assert(unifies(sg_s, typ_of(*fa), typ_of(fb)));
                                     if c.plain {
-let sg_c = choose|sg_c: Subst|
-                                        respects(sg_c, &s2) && agree(sg_s, sg_c, s1.limit());
-                                    lemma_rw_below_mono(rw_of(*na), s0.limit(), s1.limit());
-                                    lemma_rw_below_mono(rw_of(b_rest), ss.limit(), s1.limit());
-                                    lemma_apply_rw_agree(sg_s, sg_c, s1.limit(), rw_of(*na));
-                                    lemma_apply_rw_agree(
-                                        sg_s,
-                                        sg_c,
-                                        s1.limit(),
-                                        rw_of(b_rest),
-                                    );
-                                    assert(unifies_rw(sg_c, rw_of(*na), rw_of(b_rest)));
-}
+                                        lemma_swap_fields_counterpart(
+                                            sg_s,
+                                            &s0,
+                                            &ss,
+                                            &s1,
+                                            &s2,
+                                            rw_of(*na),
+                                            rw_of(b_rest),
+                                            typ_of(*fa),
+                                            typ_of(fb),
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -793,13 +738,17 @@ pub(in crate::plain) fn unify_ext_same<O: Outside>(
                             assert(unifies(sg, typ_of(*ma), typ_of(*mb)));
                             assert(respects(sg, &s1));
                             assert(unifies(sg, typ_of(*fa), typ_of(*fb)));
-                            let sg_c = choose|sg_c: Subst|
-                                respects(sg_c, &s2) && agree(sg, sg_c, s1.limit());
-                            lemma_rw_below_mono(rw_of(*na), s0.limit(), s1.limit());
-                            lemma_rw_below_mono(rw_of(*nb), s0.limit(), s1.limit());
-                            lemma_apply_rw_agree(sg, sg_c, s1.limit(), rw_of(*na));
-                            lemma_apply_rw_agree(sg, sg_c, s1.limit(), rw_of(*nb));
-                            assert(unifies_rw(sg_c, rw_of(*na), rw_of(*nb)));
+                            let sg_c = lemma_swap_fields_counterpart(
+                                sg,
+                                &s0,
+                                &s0,
+                                &s1,
+                                &s2,
+                                rw_of(*na),
+                                rw_of(*nb),
+                                typ_of(*fa),
+                                typ_of(*fb),
+                            );
                             let sg_d = choose|sg_d: Subst|
                                 respects(sg_d, &*s) && agree(sg_c, sg_d, s2.limit());
                             lemma_agree_trans(
@@ -834,13 +783,17 @@ pub(in crate::plain) fn unify_ext_same<O: Outside>(
                                     assert(unifies(sg, typ_of(*ma), typ_of(*mb)));
                                     assert(respects(sg, &s1));
                                     assert(unifies(sg, typ_of(*fa), typ_of(*fb)));
-                                    let sg_c = choose|sg_c: Subst|
-                                        respects(sg_c, &s2) && agree(sg, sg_c, s1.limit());
-                                    lemma_rw_below_mono(rw_of(*na), s0.limit(), s1.limit());
-                                    lemma_rw_below_mono(rw_of(*nb), s0.limit(), s1.limit());
-                                    lemma_apply_rw_agree(sg, sg_c, s1.limit(), rw_of(*na));
-                                    lemma_apply_rw_agree(sg, sg_c, s1.limit(), rw_of(*nb));
-                                    assert(unifies_rw(sg_c, rw_of(*na), rw_of(*nb)));
+                                    let sg_c = lemma_swap_fields_counterpart(
+                                        sg,
+                                        &s0,
+                                        &s0,
+                                        &s1,
+                                        &s2,
+                                        rw_of(*na),
+                                        rw_of(*nb),
+                                        typ_of(*fa),
+                                        typ_of(*fb),
+                                    );
                                 }
                             }
                         }
@@ -878,13 +831,17 @@ if !(c.plain && d.plain) && !c.unclaimed && (!c.plain || !d.unclaimed) && (e.ref
                                     assert(respects(sg, &s1));
                                     assert(unifies(sg, typ_of(*fa), typ_of(*fb)));
                                     if c.plain {
-let sg_c = choose|sg_c: Subst|
-                                        respects(sg_c, &s2) && agree(sg, sg_c, s1.limit());
-                                    lemma_rw_below_mono(rw_of(*na), s0.limit(), s1.limit());
-                                    lemma_rw_below_mono(rw_of(*nb), s0.limit(), s1.limit());
-                                    lemma_apply_rw_agree(sg, sg_c, s1.limit(), rw_of(*na));
-                                    lemma_apply_rw_agree(sg, sg_c, s1.limit(), rw_of(*nb));
-                                    assert(unifies_rw(sg_c, rw_of(*na), rw_of(*nb)));
+                                let sg_c = lemma_swap_fields_counterpart(
+                                    sg,
+                                    &s0,
+                                    &s0,
+                                    &s1,
+                                    &s2,
+                                    rw_of(*na),
+                                    rw_of(*nb),
+                                    typ_of(*fa),
+                                    typ_of(*fb),
+                                );
 }
                                 }
                             }
