@@ -7,7 +7,7 @@ edition = "2024"
 [dependencies]
 goat_abi = { path = "../abi" }
 goat_mir = { path = "../mir" }
-wasm-encoder = "0.263.0"
+wasm-encoder = "0.264.0"
 
 [dev-dependencies]
 goat_checker = { path = "../checker" }
