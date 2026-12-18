@@ -332,12 +332,20 @@ fn foreign_call(
     let (module, name) = (&sig.module, &sig.name);
     let (kinds, ret) = sig.foreign.as_ref().ok_or("not a host function")?;
     let mut values = Vec::with_capacity(kinds.len());
-    for (kind, (&ty, &slot)) in kinds.iter().zip(sig.params.iter().zip(slots.iter())) {
+    let mut wasm = sig.params.iter().zip(slots.iter());
+    for kind in kinds {
+        if !kind.has_wasm_slot() {
+            values.push(HostValue::Unit);
+            continue;
+        }
+        let (&ty, &slot) = wasm
+            .next()
+            .ok_or_else(|| format!("{module}.{name} was called with too few arguments"))?;
         values.push(match kind {
             Boundary::Number => HostValue::Number(as_f64(ty, slot)),
             Boundary::Int => HostValue::Int(as_i64(ty, slot)),
             Boundary::Bool => HostValue::Bool(slot as u32 != 0),
-            Boundary::Unit => HostValue::Unit,
+            Boundary::Unit => unreachable!("Unit has no wasm slot"),
             Boundary::Str => HostValue::Str(read_string(env, slot as u32)?),
             Boundary::Foreign(_) => HostValue::Foreign(slot as u32 as i32),
         });
@@ -477,7 +485,7 @@ fn check_signature(
             import.module, import.name
         )
     };
-    let wanted = kinds.iter().filter(|kind| **kind != Boundary::Unit);
+    let wanted = kinds.iter().filter(|kind| kind.has_wasm_slot());
     let params_match = wanted.clone().count() == import.params.len()
         && wanted
             .zip(&import.params)

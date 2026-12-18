@@ -11,6 +11,10 @@ final class Link {
     var onBadFrame: ((String) -> Void)?
 
     private var session: OpaquePointer?
+    /// Opens once `start` has stored `session`. The worker draws its first picture
+    /// while `goat_session_start` is still returning, so a callback that sends an
+    /// event must wait for it rather than find `session` unset and drop the event.
+    private let started = DispatchSemaphore(value: 0)
 
     func start() {
         var callbacks = GoatCallbacks(
@@ -32,10 +36,17 @@ final class Link {
         var program = goat_program
         let source = goat_source
         session = goat_session_start(&program, source.bytes, source.len, &callbacks)
+        started.signal()
+    }
+
+    private func startedSession() -> OpaquePointer? {
+        started.wait()
+        started.signal()
+        return session
     }
 
     func key(_ name: String, down: Bool) {
-        guard let session else { return }
+        guard let session = startedSession() else { return }
         let bytes = Array(name.utf8)
         goat_session_key(session, down ? 1 : 0, bytes, UInt64(bytes.count))
     }
@@ -47,6 +58,6 @@ final class Link {
     }
 
     func pointer(_ kind: Pointer, x: Double, y: Double) {
-        if let session { goat_session_pointer(session, kind.rawValue, x, y) }
+        if let session = startedSession() { goat_session_pointer(session, kind.rawValue, x, y) }
     }
 }

@@ -33,6 +33,13 @@ impl Boundary {
             _ => None,
         }
     }
+
+    /// Whether a parameter of this type has a wasm slot. `Unit` carries no
+    /// value, so it is erased from the import's wasm type, and a driver pairing
+    /// a host signature with wasm values skips it.
+    pub fn has_wasm_slot(&self) -> bool {
+        *self != Boundary::Unit
+    }
 }
 
 pub trait Host {
