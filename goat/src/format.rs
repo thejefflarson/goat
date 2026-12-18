@@ -30,7 +30,10 @@ impl Formatter {
         let host = HostInterface::of(HostKind::Editor);
         let compiled =
             compile(FORMATTER, Target::Wasm(Profile::Desktop), &host).map_err(|errors| {
-                let rendered: Vec<_> = errors.iter().map(|e| e.render(FORMATTER)).collect();
+                let rendered: Vec<_> = errors
+                    .iter()
+                    .map(|e| e.render(FORMATTER, host.prelude()))
+                    .collect();
                 format!("the formatter does not compile:\n{}", rendered.join("\n"))
             })?;
         let editor = Interactive::with_timeout(

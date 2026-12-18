@@ -296,7 +296,10 @@ fn canvas_wasm(source: &str) -> Result<Vec<u8>, String> {
     goat::compile(source, goat::Target::Wasm(goat::Profile::Desktop), &host)
         .map(|compiled| compiled.code)
         .map_err(|errors| {
-            let rendered: Vec<String> = errors.iter().map(|e| e.render(source)).collect();
+            let rendered: Vec<String> = errors
+                .iter()
+                .map(|e| e.render(source, host.prelude()))
+                .collect();
             rendered.join("\n")
         })
 }
@@ -313,19 +316,16 @@ fn compare(variant: &Variant) -> Result<(), String> {
     let wasm = canvas_wasm(&text)?;
     let wasm_compile = started.elapsed();
     let started = Instant::now();
-    let ll = goat::compile(
-        &text,
-        goat::Target::Llvm(goat::Profile::Desktop),
-        &goat::HostInterface::of(goat::HostKind::Canvas),
-    )
-    .map(goat::Compiled::into_text)
-    .map_err(|errors| {
-        errors
-            .iter()
-            .map(|e| e.render(&text))
-            .collect::<Vec<_>>()
-            .join("\n")
-    })?;
+    let host = goat::HostInterface::of(goat::HostKind::Canvas);
+    let ll = goat::compile(&text, goat::Target::Llvm(goat::Profile::Desktop), &host)
+        .map(goat::Compiled::into_text)
+        .map_err(|errors| {
+            errors
+                .iter()
+                .map(|e| e.render(&text, host.prelude()))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
     let to_ll = started.elapsed();
     let started = Instant::now();
     let library = Library::build_with(&ll, &["-O2"]).map_err(|e| e.to_string())?;

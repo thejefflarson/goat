@@ -108,7 +108,10 @@ pub fn render(source: &str, events: &[Event]) -> Result<String, String> {
     let host = HostInterface::of(HostKind::Canvas);
     let compiled =
         compile(source, Target::Wasm(crate::Profile::Desktop), &host).map_err(|errors| {
-            let rendered: Vec<String> = errors.iter().map(|e| e.render(source)).collect();
+            let rendered: Vec<String> = errors
+                .iter()
+                .map(|e| e.render(source, host.prelude()))
+                .collect();
             rendered.join("\n")
         })?;
     let mut canvas = Canvas::new(&compiled.code)?;

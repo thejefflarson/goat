@@ -31,14 +31,18 @@ fn host_tags_event(names: String) -> EventValue {
 type Span = (i64, i64, String);
 
 fn editor() -> Interactive<SceneHost> {
+    let interface = HostInterface::of(goat::HostKind::Editor);
     let wasm = goat::compile(
         HIGHLIGHTER,
         goat::Target::Wasm(goat::Profile::Desktop),
-        &HostInterface::of(goat::HostKind::Editor),
+        &interface,
     )
     .map(|c| c.code)
     .unwrap_or_else(|errors| {
-        let rendered: Vec<_> = errors.iter().map(|e| e.render(HIGHLIGHTER)).collect();
+        let rendered: Vec<_> = errors
+            .iter()
+            .map(|e| e.render(HIGHLIGHTER, interface.prelude()))
+            .collect();
         panic!("the highlighter does not compile:\n{}", rendered.join("\n"));
     });
     Interactive::with_timeout(&wasm, SceneHost::default(), Duration::from_secs(60)).unwrap()

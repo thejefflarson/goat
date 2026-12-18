@@ -71,13 +71,15 @@ impl GoatError {
 
     /// Render the error against the source it came from: `line:col: message`,
     /// then the offending line with a caret underline. `source` is the user's
-    /// program; an error still inside the prelude renders against that.
-    pub fn render(&self, source: &str) -> String {
-        let mut out = snippet(source, self.span, &self.message);
+    /// program and `prelude` the text it was checked against; an error still
+    /// inside the prelude renders against that.
+    pub fn render(&self, source: &str, prelude: &str) -> String {
+        let mut out = snippet(source, prelude, self.span, &self.message);
         for label in &self.labels {
             out.push('\n');
             out.push_str(&snippet(
                 source,
+                prelude,
                 label.span,
                 &format!("note: {}", label.message),
             ));
@@ -87,9 +89,9 @@ impl GoatError {
 }
 
 /// `line:col: message`, then the line with a caret underline under `span`.
-fn snippet(source: &str, span: Span, message: &str) -> String {
+fn snippet(source: &str, prelude: &str, span: Span, message: &str) -> String {
     let (source, origin) = if span.in_prelude() {
-        (crate::STDLIB, "in the prelude, ")
+        (prelude, "in the prelude, ")
     } else {
         (source, "")
     };
@@ -184,7 +186,7 @@ mod tests {
     const SOURCE: &str = "let x = 1\nprint(\"héllo\")";
 
     fn render(start: usize, end: usize) -> String {
-        GoatError::new(Span::new(start, end), "boom").render(SOURCE)
+        GoatError::new(Span::new(start, end), "boom").render(SOURCE, "")
     }
 
     #[test]

@@ -316,7 +316,13 @@ unsafe fn compile_record(host: HostKind, target: Target, ptr: *const u8, len: us
     let (tag, payload) = match unsafe { source_at(ptr, len) } {
         Ok(source) => match compile(host, target, source) {
             Ok(module) => (TAG_OK, module),
-            Err(errors) => (TAG_ERR, render_all(&errors, source).into_bytes()),
+            Err(errors) => {
+                let interface = HostInterface::of(host);
+                (
+                    TAG_ERR,
+                    render_all(&errors, source, interface.prelude()).into_bytes(),
+                )
+            }
         },
         Err(problem) => (TAG_ERR, problem.into_bytes()),
     };
@@ -517,8 +523,8 @@ fn encode_tokens(source: &str, host: &Host) -> Vec<u8> {
         .collect()
 }
 
-fn render_all(errors: &[goat_checker::GoatError], source: &str) -> String {
-    let rendered: Vec<String> = errors.iter().map(|e| e.render(source)).collect();
+fn render_all(errors: &[goat_checker::GoatError], source: &str, prelude: &str) -> String {
+    let rendered: Vec<String> = errors.iter().map(|e| e.render(source, prelude)).collect();
     rendered.join("\n\n")
 }
 

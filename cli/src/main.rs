@@ -61,9 +61,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         Some("check") => {
             let file = args.get(2).ok_or("usage: goat check FILE")?;
             let source = read(file)?;
-            let (ty, warnings) = goat::check(&source, &HostInterface::of(HostKind::Turtle))
-                .map_err(|errors| render_errors(file, &source, &errors))?;
-            print_warnings(file, &source, &warnings);
+            let host = HostInterface::of(HostKind::Turtle);
+            let (ty, warnings) = goat::check(&source, &host)
+                .map_err(|errors| render_errors(file, &source, host.prelude(), &errors))?;
+            print_warnings(file, &source, host.prelude(), &warnings);
             println!("{ty}");
             Ok(ExitCode::SUCCESS)
         }
@@ -144,8 +145,9 @@ fn build_native(
     out: Option<PathBuf>,
     host: HostKind,
 ) -> Result<ExitCode, String> {
-    let ll = goat_cli::native_build::emit_ir(source, host)
-        .map_err(|errors| render_errors(file, source, &errors))?;
+    let ll = goat_cli::native_build::emit_ir(source, host).map_err(|errors| {
+        render_errors(file, source, HostInterface::of(host).prelude(), &errors)
+    })?;
     let out = out.unwrap_or_else(|| Path::new(file).with_extension(""));
     if goat_cli::native_build::is_app_path(&out) {
         goat_cli::native_build::bundle(&ll, source, &out)?;
@@ -164,10 +166,10 @@ fn choose_host(file: &str, source: &str, flags: &[String]) -> Result<HostKind, S
         (true, true) => Err("--turtle and --canvas conflict: pick one".to_string()),
         (true, false) => Ok(HostKind::Turtle),
         (false, true) => Ok(HostKind::Canvas),
-        (false, false) => detect(source)
-            .host()
-            .map(HostKind::from)
-            .map_err(|error| render_errors(file, source, &[error])),
+        (false, false) => detect(source).host().map(HostKind::from).map_err(|error| {
+            let turtle = HostInterface::of(HostKind::Turtle);
+            render_errors(file, source, turtle.prelude(), &[error])
+        }),
     }
 }
 
@@ -177,12 +179,9 @@ fn choose_host(file: &str, source: &str, flags: &[String]) -> Result<HostKind, S
 fn run_canvas(file: &str, source: &str, out: Option<PathBuf>) -> Result<ExitCode, String> {
     const FRAMES: u32 = 60;
     const FRAME_MS: f64 = 16.0;
-    let compiled = goat::compile(
-        source,
-        Target::Wasm(Profile::Desktop),
-        &HostInterface::of(HostKind::Canvas),
-    )
-    .map_err(|errors| render_errors(file, source, &errors))?;
+    let host = HostInterface::of(HostKind::Canvas);
+    let compiled = goat::compile(source, Target::Wasm(Profile::Desktop), &host)
+        .map_err(|errors| render_errors(file, source, host.prelude(), &errors))?;
     let mut canvas = Canvas::new(&compiled.code)?;
     for _ in 0..FRAMES {
         canvas.send(&Event::Frame(FRAME_MS))?;
@@ -260,8 +259,8 @@ fn read(file: &str) -> Result<String, String> {
     fs::read_to_string(file).map_err(|e| format!("cannot read {file}: {e}"))
 }
 
-fn render_errors(file: &str, source: &str, errors: &[goat::GoatError]) -> String {
-    let rendered: Vec<String> = errors.iter().map(|e| e.render(source)).collect();
+fn render_errors(file: &str, source: &str, prelude: &str, errors: &[goat::GoatError]) -> String {
+    let rendered: Vec<String> = errors.iter().map(|e| e.render(source, prelude)).collect();
     format!(
         "{} error(s) in {file}:\n{}",
         errors.len(),
@@ -269,9 +268,9 @@ fn render_errors(file: &str, source: &str, errors: &[goat::GoatError]) -> String
     )
 }
 
-fn print_warnings(file: &str, source: &str, warnings: &[goat::GoatError]) {
+fn print_warnings(file: &str, source: &str, prelude: &str, warnings: &[goat::GoatError]) {
     for warning in warnings {
-        eprintln!("warning in {file}: {}", warning.render(source));
+        eprintln!("warning in {file}: {}", warning.render(source, prelude));
     }
 }
 
@@ -284,9 +283,10 @@ fn build(file: &str, profile: Profile, board: Option<EmbeddedLimits>) -> Result<
         Some(limits) => Target::Embedded(limits),
         None => Target::Wasm(profile),
     };
-    let compiled = goat::compile(&source, target, &HostInterface::of(HostKind::Turtle))
-        .map_err(|errors| render_errors(file, &source, &errors))?;
-    print_warnings(file, &source, &compiled.warnings);
+    let host = HostInterface::of(HostKind::Turtle);
+    let compiled = goat::compile(&source, target, &host)
+        .map_err(|errors| render_errors(file, &source, host.prelude(), &errors))?;
+    print_warnings(file, &source, host.prelude(), &compiled.warnings);
     Ok(compiled.code)
 }
 
