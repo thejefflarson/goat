@@ -939,6 +939,243 @@ proof fn lemma_cons_mono(
     }
 }
 
+/// `new` is `old` with entry `t` lifted to at least `to`, and `t` queued exactly when it rose.
+spec fn raised(old: Seq<u8>, oq: Seq<u32>, new: Seq<u8>, nq: Seq<u32>, t: int, to: int) -> bool {
+    &&& 0 <= t < old.len()
+    &&& new.len() == old.len()
+    &&& forall|u: int| 0 <= u < old.len() && u != t ==> new[u] == old[u]
+    &&& new[t] as int >= to
+    &&& new[t] >= old[t]
+    &&& new[t] > old[t] ==> nq == oq.push(t as u32) && new[t] as int == to
+    &&& new[t] == old[t] ==> nq == oq
+}
+
+/// One flow of the first pass raises at most one end, and the constraints seen so far stay
+/// met, the values stay least, and every raised variable is queued.
+proof fn lemma_scan_step(
+    prod: Seq<u32>,
+    slot: Seq<u32>,
+    n: u32,
+    det: Seq<bool>,
+    v0: Seq<u8>,
+    v1: Seq<u8>,
+    q0: Seq<u32>,
+    q1: Seq<u32>,
+    i: int,
+    p: u32,
+    s: u32,
+    b1: bool,
+    b2: bool,
+)
+    requires
+        0 <= i < prod.len(),
+        prod.len() == slot.len(),
+        prod.len() < u32::MAX,
+        n < u32::MAX - 3,
+        det.len() == n,
+        ends_ok(prod, n),
+        ends_ok(slot, n),
+        v0.len() == n,
+        p == prod[i],
+        s == slot[i],
+        b1 == (p >= n && s < n),
+        b2 == (!b1 && p < n && s >= n && !det[p as int]),
+        b1 ==> raised(v0, q0, v1, q1, s as int, p as int - n as int),
+        b2 ==> raised(v0, q0, v1, q1, p as int, s as int - n as int),
+        !b1 && !b2 ==> v1 == v0 && q1 == q0,
+        cons(prod, slot, n, det, v0, q0, u32::MAX, Seq::empty(), i),
+        least(prod, slot, n, det, v0),
+        forall|u: u32| u < n && v0[u as int] > 0 ==> q0.contains(u),
+        forall|k: int| 0 <= k < q0.len() ==> q0[k] < n,
+    ensures
+        cons(prod, slot, n, det, v1, q1, u32::MAX, Seq::empty(), i + 1),
+        least(prod, slot, n, det, v1),
+        forall|u: u32| u < n && v1[u as int] > 0 ==> q1.contains(u),
+        forall|k: int| 0 <= k < q1.len() ==> q1[k] < n,
+{
+    assert(forall|u: int| 0 <= u < n ==> v1[u] >= v0[u]);
+    assert forall|u: u32| u < n && v1[u as int] > v0[u as int] implies q1.contains(u) by {
+        if b1 {
+            assert(u == s);
+            assert(q1 == q0.push(s));
+            assert(q1[q0.len() as int] == u);
+        } else {
+            assert(b2);
+            assert(u == p);
+            assert(q1 == q0.push(p));
+            assert(q1[q0.len() as int] == u);
+        }
+    }
+    assert(forall|x: u32| q0.contains(x) ==> q1.contains(x)) by {
+        assert forall|x: u32| q0.contains(x) implies q1.contains(x) by {
+            let k = choose|k: int| 0 <= k < q0.len() && q0[k] == x;
+            assert(q1[k] == x);
+        }
+    }
+    lemma_cons_mono(prod, slot, n, det, v0, v1, q0, q1, u32::MAX, Seq::empty(), i);
+    assert forall|u: u32| u < n && v1[u as int] > 0 implies q1.contains(u) by {
+        if v1[u as int] == v0[u as int] {
+            assert(q0.contains(u));
+        }
+    }
+    assert forall|k: int| 0 <= k < q1.len() implies q1[k] < n by {
+        if k < q0.len() {
+            assert(q1[k] == q0[k]);
+        }
+    }
+    assert forall|w: Seq<u8>| w.len() == n && satisfies(prod, slot, n, det, w) implies (forall|u: int|
+        0 <= u < n ==> #[trigger] v1[u] <= w[u]) by {
+        lemma_sat_at(prod, slot, n, det, w, i);
+        assert forall|u: int| 0 <= u < n implies v1[u] <= w[u] by {
+            if v1[u] != v0[u] {
+                if b1 {
+                    assert(u == s as int);
+                } else {
+                    assert(u == p as int);
+                }
+            }
+        }
+    }
+    assert forall|e: int| 0 <= e < i + 1 && e < prod.len() implies {
+        &&& (slot[e] < n ==> #[trigger] v1[slot[e] as int] as int >= val(v1, prod[e], n)
+            || (prod[e] < n && q1.contains(prod[e])) || (prod[e] == u32::MAX
+            && !Seq::<u32>::empty().contains(e as u32)))
+        &&& (prod[e] < n && !det[prod[e] as int] ==> v1[prod[e] as int] as int >= val(v1, slot[e], n)
+            || (slot[e] < n && q1.contains(slot[e])) || (slot[e] == u32::MAX
+            && !Seq::<u32>::empty().contains(e as u32)))
+    } by {
+        if e == i {
+            if p < n && v1[p as int] > 0 {
+                assert(q1.contains(p));
+            }
+            if s < n && v1[s as int] > 0 {
+                assert(q1.contains(s));
+            }
+        }
+    }
+}
+
+/// One incident flow of the variable being processed lifts the far end to its value, so the
+/// flow is met and the values stay least.
+proof fn lemma_pass_step(
+    prod: Seq<u32>,
+    slot: Seq<u32>,
+    n: u32,
+    det: Seq<bool>,
+    v0: Seq<u8>,
+    v1: Seq<u8>,
+    v2: Seq<u8>,
+    q0: Seq<u32>,
+    q1: Seq<u32>,
+    q2: Seq<u32>,
+    v: u32,
+    here: u8,
+    list: Seq<u32>,
+    j: int,
+    e: int,
+    c1: bool,
+    c2: bool,
+)
+    requires
+        0 <= j < list.len(),
+        0 <= e < prod.len(),
+        list[j] == e as u32,
+        prod.len() == slot.len(),
+        prod.len() < u32::MAX,
+        n < u32::MAX - 3,
+        det.len() == n,
+        ends_ok(prod, n),
+        ends_ok(slot, n),
+        v0.len() == n,
+        v < n,
+        v0[v as int] == here,
+        prod[e] == v || slot[e] == v,
+        c1 == (prod[e] == v && slot[e] < n),
+        c2 == (slot[e] == v && prod[e] < n && !det[prod[e] as int]),
+        c1 ==> raised(v0, q0, v1, q1, slot[e] as int, here as int),
+        !c1 ==> v1 == v0 && q1 == q0,
+        c2 ==> raised(v1, q1, v2, q2, prod[e] as int, here as int),
+        !c2 ==> v2 == v1 && q2 == q1,
+        cons(prod, slot, n, det, v0, q0, v, list.take(j), prod.len() as int),
+        least(prod, slot, n, det, v0),
+    ensures
+        least(prod, slot, n, det, v2),
+        cons(prod, slot, n, det, v2, q2, v, list.take(j + 1), prod.len() as int),
+{
+    let pe = prod[e];
+    let se = slot[e];
+    assert(v1[v as int] == here);
+    assert(v2[v as int] == here);
+    assert(forall|u: int| 0 <= u < n ==> v2[u] >= v0[u]);
+    assert forall|u: u32| u < n && v2[u as int] > v0[u as int] implies q2.contains(u) by {
+        if c2 && u == pe && v2[u as int] > v1[u as int] {
+            assert(q2 == q1.push(pe));
+            assert(q2[q1.len() as int] == u);
+        } else if c1 && u == se {
+            assert(v1[u as int] > v0[u as int]);
+            assert(q1 == q0.push(se));
+            assert(q1[q0.len() as int] == u);
+            assert(q1.contains(u));
+            assert(forall|x: u32| q1.contains(x) ==> q2.contains(x));
+        }
+    }
+    assert forall|x: u32| q0.contains(x) implies q2.contains(x) by {
+        let k = choose|k: int| 0 <= k < q0.len() && q0[k] == x;
+        assert(q2[k] == x);
+    }
+    lemma_cons_mono(prod, slot, n, det, v0, v2, q0, q2, v, list.take(j), prod.len() as int);
+    assert(least(prod, slot, n, det, v2)) by {
+        assert forall|w: Seq<u8>| w.len() == n && satisfies(prod, slot, n, det, w) implies (forall|u: int|
+            0 <= u < n ==> #[trigger] v2[u] <= w[u]) by {
+            assert(w[v as int] >= v0[v as int]);
+            lemma_sat_at(prod, slot, n, det, w, e);
+            assert forall|u: int| 0 <= u < n implies v2[u] <= w[u] by {
+                if v2[u] != v0[u] {
+                    if c1 && u == se as int {
+                        assert(val(w, prod[e], n) == w[v as int] as int);
+                    } else {
+                        assert(c2 && u == pe as int);
+                        assert(val(w, slot[e], n) == w[v as int] as int);
+                    }
+                }
+            }
+        }
+    }
+    lemma_take_push(list, j);
+    assert(list.take(j + 1).contains(e as u32));
+    assert forall|e2: int| 0 <= e2 < prod.len() implies {
+        &&& (slot[e2] < n ==> #[trigger] v2[slot[e2] as int] as int >= val(v2, prod[e2], n)
+            || (prod[e2] < n && q2.contains(prod[e2])) || (prod[e2] == v
+            && !list.take(j + 1).contains(e2 as u32)))
+        &&& (prod[e2] < n && !det[prod[e2] as int] ==> v2[prod[e2] as int] as int >= val(
+            v2,
+            slot[e2],
+            n,
+        ) || (slot[e2] < n && q2.contains(slot[e2])) || (slot[e2] == v
+            && !list.take(j + 1).contains(e2 as u32)))
+    } by {
+        assert(slot[e2] < n ==> v2[slot[e2] as int] as int >= val(v2, prod[e2], n) || (prod[e2] < n
+            && q2.contains(prod[e2])) || (prod[e2] == v && !list.take(j).contains(e2 as u32)));
+        assert(prod[e2] < n && !det[prod[e2] as int] ==> v2[prod[e2] as int] as int >= val(
+            v2,
+            slot[e2],
+            n,
+        ) || (slot[e2] < n && q2.contains(slot[e2])) || (slot[e2] == v
+            && !list.take(j).contains(e2 as u32)));
+        if e2 == e {
+            if pe == v && se < n {
+                assert(val(v2, v, n) == v2[v as int] as int);
+            }
+            if se == v && pe < n && !det[pe as int] {
+                assert(val(v2, v, n) == v2[v as int] as int);
+            }
+        } else {
+            assert(e2 as u32 != list[j]);
+            assert(list.take(j + 1).contains(e2 as u32) <==> list.take(j).contains(e2 as u32));
+        }
+    }
+}
+
 /// The least values that meet the flows' constraints.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(200)]
@@ -1005,86 +1242,7 @@ fn propagate(prod: &[u32], slot: &[u32], n: u32, det: &[bool], inc: &Vec<Vec<u32
         proof {
             let b1 = p >= n && s < n;
             let b2 = !b1 && p < n && s >= n && !det@[p as int];
-            assert(b1 ==> value@[s as int] as int >= p as int - n as int);
-            assert(b2 ==> value@[p as int] as int >= s as int - n as int);
-            assert(!b1 && !b2 ==> value@ == v0 && queue@ == q0);
-            assert(forall|u: int| 0 <= u < n ==> value@[u] >= v0[u]);
-            assert forall|u: u32| u < n && value@[u as int] > v0[u as int] implies queue@.contains(u) by {
-                if b1 {
-                    assert(u == s);
-                    assert(queue@ == q0.push(s));
-                    assert(queue@[q0.len() as int] == u);
-                } else {
-                    assert(b2);
-                    assert(u == p);
-                    assert(queue@ == q0.push(p));
-                    assert(queue@[q0.len() as int] == u);
-                }
-            }
-            assert(forall|x: u32| q0.contains(x) ==> queue@.contains(x)) by {
-                assert forall|x: u32| q0.contains(x) implies queue@.contains(x) by {
-                    let k = choose|k: int| 0 <= k < q0.len() && q0[k] == x;
-                    assert(queue@[k] == x);
-                }
-            }
-            lemma_cons_mono(
-                prod@,
-                slot@,
-                n,
-                det@,
-                v0,
-                value@,
-                q0,
-                queue@,
-                u32::MAX,
-                Seq::empty(),
-                i as int,
-            );
-            assert forall|u: u32| u < n && value@[u as int] > 0 implies queue@.contains(u) by {
-                if value@[u as int] == v0[u as int] {
-                    assert(q0.contains(u));
-                }
-            }
-            assert forall|k: int| 0 <= k < queue@.len() implies queue@[k] < n by {
-                if k < q0.len() {
-                    assert(queue@[k] == q0[k]);
-                }
-            }
-            assert forall|w: Seq<u8>| w.len() == n && satisfies(prod@, slot@, n, det@, w) implies (forall|
-                u: int,
-            | 0 <= u < n ==> #[trigger] value@[u] <= w[u]) by {
-                lemma_sat_at(prod@, slot@, n, det@, w, i as int);
-                assert forall|u: int| 0 <= u < n implies value@[u] <= w[u] by {
-                    if value@[u] != v0[u] {
-                        if b1 {
-                            assert(u == s as int);
-                        } else {
-                            assert(u == p as int);
-                        }
-                    }
-                }
-            }
-            assert forall|e: int| 0 <= e < i + 1 && e < prod@.len() implies {
-                &&& (slot@[e] < n ==> #[trigger] value@[slot@[e] as int] as int >= val(
-                    value@,
-                    prod@[e],
-                    n,
-                ) || (prod@[e] < n && queue@.contains(prod@[e])) || (prod@[e] == u32::MAX
-                    && !Seq::<u32>::empty().contains(e as u32)))
-                &&& (prod@[e] < n && !det@[prod@[e] as int] ==> value@[prod@[e] as int] as int
-                    >= val(value@, slot@[e], n) || (slot@[e] < n && queue@.contains(slot@[e]))
-                    || (slot@[e] == u32::MAX && !Seq::<u32>::empty().contains(e as u32)))
-            } by {
-                if e == i as int {
-                    assert(prod@[e] == p && slot@[e] == s);
-                    if p < n && value@[p as int] > 0 {
-                        assert(queue@.contains(p));
-                    }
-                    if s < n && value@[s as int] > 0 {
-                        assert(queue@.contains(s));
-                    }
-                }
-            }
+            lemma_scan_step(prod@, slot@, n, det@, v0, value@, q0, queue@, i as int, p, s, b1, b2);
         }
         i += 1;
     }
@@ -1183,78 +1341,10 @@ fn propagate(prod: &[u32], slot: &[u32], n: u32, det: &[bool], inc: &Vec<Vec<u32
                 lemma_vsum_bound(value@, n as nat);
                 let c1 = pe == v && se < n;
                 let c2 = se == v && pe < n && !det@[pe as int];
-                let v2 = value@;
-                let q2 = queue@;
-                assert(c1 ==> v1[se as int] >= here);
-                assert(c2 ==> v2[pe as int] >= here);
-                assert(!c1 ==> v1 == v0 && q1 == q0);
-                assert(!c2 ==> v2 == v1 && q2 == q1);
-                assert(v1[v as int] == here);
-                assert(v2[v as int] == here);
-                assert(forall|u: int| 0 <= u < n ==> v2[u] >= v0[u]);
-                assert forall|u: u32| u < n && v2[u as int] > v0[u as int] implies q2.contains(u) by {
-                    if c2 && u == pe && v2[u as int] > v1[u as int] {
-                        assert(q2 == q1.push(pe));
-                        assert(q2[q1.len() as int] == u);
-                    } else if c1 && u == se {
-                        assert(v1[u as int] > v0[u as int]);
-                        assert(q1 == q0.push(se));
-                        assert(q1[q0.len() as int] == u);
-                        assert(q1.contains(u));
-                        assert(forall|x: u32| q1.contains(x) ==> q2.contains(x));
-                    }
-                }
-                assert forall|x: u32| q0.contains(x) implies q2.contains(x) by {
-                    let k = choose|k: int| 0 <= k < q0.len() && q0[k] == x;
-                    assert(q2[k] == x);
-                }
-                lemma_cons_mono(prod@, slot@, n, det@, v0, v2, q0, q2, v, list@.take(j as int), prod@.len() as int);
-                assert(least(prod@, slot@, n, det@, v2)) by {
-                    assert forall|w: Seq<u8>| w.len() == n && satisfies(prod@, slot@, n, det@, w) implies (forall|
-                        u: int,
-                    | 0 <= u < n ==> #[trigger] v2[u] <= w[u]) by {
-                        assert(w[v as int] >= v0[v as int]);
-                        lemma_sat_at(prod@, slot@, n, det@, w, e as int);
-                        assert forall|u: int| 0 <= u < n implies v2[u] <= w[u] by {
-                            if v2[u] != v0[u] {
-                                if c1 && u == se as int {
-                                    assert(val(w, prod@[e as int], n) == w[v as int] as int);
-                                } else {
-                                    assert(c2 && u == pe as int);
-                                    assert(val(w, slot@[e as int], n) == w[v as int] as int);
-                                }
-                            }
-                        }
-                    }
-                }
-                assert(cons(prod@, slot@, n, det@, v2, q2, v, list@.take((j + 1) as int), prod@.len() as int))
-                    by {
-                    lemma_take_push(list@, j as int);
-                    assert forall|e2: int| 0 <= e2 < prod@.len() implies {
-                        &&& (slot@[e2] < n ==> #[trigger] v2[slot@[e2] as int] as int >= val(
-                            v2,
-                            prod@[e2],
-                            n,
-                        ) || (prod@[e2] < n && q2.contains(prod@[e2])) || (prod@[e2] == v
-                            && !list@.take((j + 1) as int).contains(e2 as u32)))
-                        &&& (prod@[e2] < n && !det@[prod@[e2] as int] ==> v2[prod@[e2] as int] as int
-                            >= val(v2, slot@[e2], n) || (slot@[e2] < n && q2.contains(slot@[e2]))
-                            || (slot@[e2] == v && !list@.take((j + 1) as int).contains(e2 as u32)))
-                    } by {
-                        if e2 == e as int {
-                            if pe == v && se < n {
-                                assert(val(v2, v, n) == v2[v as int] as int);
-                            }
-                            if se == v && pe < n && !det@[pe as int] {
-                                assert(val(v2, v, n) == v2[v as int] as int);
-                            }
-                        } else {
-                            assert(list@.take((j + 1) as int).contains(e2 as u32) <==> list@.take(
-                                j as int,
-                            ).contains(e2 as u32));
-                        }
-                    }
-                }
+                lemma_pass_step(
+                    prod@, slot@, n, det@, v0, v1, value@, q0, q1, queue@, v, here, list@, j as int,
+                    e as int, c1, c2,
+                );
             }
             j += 1;
         }
