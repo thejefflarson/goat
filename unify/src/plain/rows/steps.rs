@@ -535,4 +535,110 @@ pub(in crate::plain) proof fn lemma_gives_of_rows(
     }
 }
 
+/// `unify_ext_swap`, where the first row's entry sits at `b_ref`'s `k`-th position: a substitution
+/// that respects the store before the step and makes the rows the same has a counterpart
+/// respecting the store `ss` after `surface`, and that counterpart makes the entries and the
+/// rows without them the same.
+pub(in crate::plain) proof fn lemma_swap_counterpart(
+    sg: Subst,
+    s0: &Store,
+    ss: &Store,
+    ra: Rw,
+    rb: Rw,
+    a_ref: Rw,
+    b_ref: Rw,
+    l: Seq<char>,
+    fa: Typ,
+    ma: Typ,
+    na: Rw,
+    fb: Typ,
+    mb: Typ,
+    nb: Rw,
+    k: nat,
+) -> (sg_s: Subst)
+    requires
+        respects(sg, s0),
+        unifies_rw(sg, ra, rb),
+        extends(s0, ss),
+        rres(s0, ra) == Some(a_ref),
+        rres(s0, rb) == Some(b_ref),
+        a_ref == Rw::Ext(l, Box::new(fa), Box::new(ma), Box::new(na)),
+        is_rstuck(ss, a_ref),
+        is_rstuck(ss, b_ref),
+        rw_below(ra, s0.limit()),
+        rw_below(rb, s0.limit()),
+        s0.limit() <= ss.limit(),
+        rfind_k(ss, b_ref, l, k) == Some((fb, mb, nb)),
+        forall|sg2: Subst|
+            #![trigger respects(sg2, s0)]
+            respects(sg2, s0) && rfind_t(apply_rw(sg2, b_ref), l) is Some ==> exists|sg3: Subst|
+                #[trigger] respects(sg3, ss) && agree(sg2, sg3, s0.limit()),
+    ensures
+        respects(sg_s, ss),
+        agree(sg, sg_s, s0.limit()),
+        unifies(sg_s, fa, fb),
+        unifies(sg_s, ma, mb),
+        unifies_rw(sg_s, na, nb),
+{
+    lemma_rres_ext(s0, ss, ra, a_ref);
+    lemma_rres_ext(s0, ss, rb, b_ref);
+    lemma_rres_of_stuck(ss, a_ref);
+    lemma_rres_of_stuck(ss, b_ref);
+    lemma_rw_below_mono(ra, s0.limit(), ss.limit());
+    lemma_rw_below_mono(rb, s0.limit(), ss.limit());
+    lemma_apply_rres(sg, s0, ra, a_ref);
+    lemma_apply_rres(sg, s0, rb, b_ref);
+    lemma_kr_all_via(
+        apply_rw(sg, ra),
+        apply_rw(sg, rb),
+        apply_rw(sg, a_ref),
+        apply_rw(sg, b_ref),
+    );
+    lemma_kr_all_find(l, apply(sg, fa), apply(sg, ma), apply_rw(sg, na), apply_rw(sg, b_ref));
+    let sg_s = choose|sg_s: Subst| respects(sg_s, ss) && agree(sg, sg_s, s0.limit());
+    lemma_apply_rw_agree(sg, sg_s, s0.limit(), ra);
+    lemma_apply_rw_agree(sg, sg_s, s0.limit(), rb);
+    lemma_unify_rows_swap(sg_s, ss, ra, rb, b_ref, l, fa, ma, na, fb, mb, nb, k);
+    sg_s
+}
+
+/// The rest of that step: a counterpart `sg_s` that respects the store `s1` after the flags and
+/// makes the fields the same has a counterpart `sg_c` respecting the store `s2` after the fields,
+/// and that makes the rows without the entries the same.
+pub(in crate::plain) proof fn lemma_swap_fields_counterpart(
+    sg_s: Subst,
+    s0: &Store,
+    ss: &Store,
+    s1: &Store,
+    s2: &Store,
+    na: Rw,
+    nb: Rw,
+    fa: Typ,
+    fb: Typ,
+) -> (sg_c: Subst)
+    requires
+        respects(sg_s, s1),
+        unifies(sg_s, fa, fb),
+        unifies_rw(sg_s, na, nb),
+        rw_below(na, s0.limit()),
+        rw_below(nb, ss.limit()),
+        s0.limit() <= s1.limit(),
+        ss.limit() <= s1.limit(),
+        forall|sg: Subst|
+            #![trigger respects(sg, s1)]
+            respects(sg, s1) && unifies(sg, fa, fb) ==> exists|sg2: Subst|
+                #[trigger] respects(sg2, s2) && agree(sg, sg2, s1.limit()),
+    ensures
+        respects(sg_c, s2),
+        agree(sg_s, sg_c, s1.limit()),
+        unifies_rw(sg_c, na, nb),
+{
+    let sg_c = choose|sg_c: Subst| respects(sg_c, s2) && agree(sg_s, sg_c, s1.limit());
+    lemma_rw_below_mono(na, s0.limit(), s1.limit());
+    lemma_rw_below_mono(nb, ss.limit(), s1.limit());
+    lemma_apply_rw_agree(sg_s, sg_c, s1.limit(), na);
+    lemma_apply_rw_agree(sg_s, sg_c, s1.limit(), nb);
+    sg_c
+}
+
 } // verus!

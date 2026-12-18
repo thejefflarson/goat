@@ -99,7 +99,7 @@ fn lower(
 
     let mut cx = FnCx::new(Subst::new());
     let root_ty = m.src.ground(&checked.typed.root_ty, &cx.subst);
-    let mut ret = m.lower_ty(&root_ty);
+    let mut ret = m.layouts.lower_ty(&m.imports, &root_ty);
     let names = checked
         .interactive
         .is_some()
@@ -119,8 +119,14 @@ fn lower(
     let mut body = m.expr(&mut cx, &checked.root, !shows_root);
     if let Some(&print) = print {
         let use_ty = Ty::Func(vec![root_ty.clone()], Arc::new(Ty::Unit));
-        let (print, _) =
-            m.specialize_at(&cx.subst, Target::Named(print), use_ty, checked.root.span);
+        let (print, _) = m.work.request(
+            &m.src,
+            &mut m.funcs,
+            &cx.subst,
+            Target::Named(print),
+            use_ty,
+            checked.root.span,
+        );
         body = Expr::CallDirect(print, vec![body]);
         ret = MTy::Unit;
     }
@@ -511,6 +517,18 @@ struct Mono<'a> {
     /// The prelude's `Value` type, which `describe` builds; known once a use of
     /// `describe` has been seen.
     value_ty: Option<Ty>,
+}
+
+impl Mono<'_> {
+    fn deriver(&mut self) -> structural::Deriver<'_> {
+        structural::Deriver {
+            layouts: &mut self.layouts,
+            imports: &self.imports,
+            funcs: &mut self.funcs,
+            tag_ranks: self.src.tag_ranks,
+            value_ty: self.value_ty.as_ref(),
+        }
+    }
 }
 
 /// What the checker and the host fix before lowering starts; never written.
