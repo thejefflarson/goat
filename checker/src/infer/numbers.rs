@@ -9,17 +9,6 @@ impl Inferer {
         self.solve_flows(flows);
     }
 
-    /// The end of a flow `ty`, or `None` when it is neither a number nor a
-    /// variable, so the flow is plain unification.
-    pub(super) fn flow_end(&self, ty: &Ty) -> Option<End> {
-        match self.u.resolve(ty) {
-            Ty::Int => Some(End::Fixed(Scalar::Int)),
-            Ty::Float => Some(End::Fixed(Scalar::Float)),
-            Ty::Var(v) if !self.u.store.self_defs.contains_key(&v) => Some(End::Var(v)),
-            _ => None,
-        }
-    }
-
     /// Unify and drop every flow with an end that is neither a number nor a
     /// variable. Unifying can turn another flow's variable into such a type,
     /// so the flows on a variable are looked at again when it is bound; this
@@ -33,7 +22,7 @@ impl Inferer {
                 continue;
             }
             let (producer, slot) = (&flows[i].producer, &flows[i].slot);
-            let ends = [self.flow_end(producer), self.flow_end(slot)];
+            let ends = [flow_end(&self.u, producer), flow_end(&self.u, slot)];
             if let [Some(p), Some(s)] = ends {
                 for end in [p, s] {
                     if let End::Var(v) = end {
@@ -69,7 +58,9 @@ impl Inferer {
             *flows = kept
                 .into_iter()
                 .filter_map(|f| {
-                    if self.flow_end(&f.producer).is_some() && self.flow_end(&f.slot).is_some() {
+                    if flow_end(&self.u, &f.producer).is_some()
+                        && flow_end(&self.u, &f.slot).is_some()
+                    {
                         return Some(f);
                     }
                     self.unify(&f.producer, &f.slot, f.span);
@@ -90,17 +81,17 @@ impl Inferer {
     pub(super) fn solve_flows(&mut self, flows: Vec<Flow>) {
         let mut flows = flows;
         self.unify_flows_without_numbers(&mut flows);
-        let end = |this: &Self, ty: &Ty| {
+        let end = |u: &Unifier, ty: &Ty| {
             required(
-                this.flow_end(ty),
+                flow_end(u, ty),
                 "a kept flow ends in a number or a variable",
             )
         };
         let edges: Vec<Edge> = flows
             .iter()
             .map(|f| Edge {
-                producer: end(self, &f.producer),
-                slot: end(self, &f.slot),
+                producer: end(&self.u, &f.producer),
+                slot: end(&self.u, &f.slot),
             })
             .collect();
         let solution = flow::solve(&edges);
@@ -191,23 +182,6 @@ impl Inferer {
         joined.unwrap_or(lhs_ty)
     }
 
-    /// Whether `ty` is, or may turn out to be, an `Int` or a `Float`.
-    pub(super) fn may_be_number(&self, ty: &Ty) -> bool {
-        match self.u.resolve(ty) {
-            Ty::Int | Ty::Float => true,
-            Ty::Var(v) => {
-                !self.u.store.self_defs.contains_key(&v)
-                    && self
-                        .u
-                        .store
-                        .kinds
-                        .get(&v)
-                        .is_some_and(|kinds| kinds.can_be_number())
-            }
-            _ => false,
-        }
-    }
-
     /// A number in a `_` slot of a payload flows into the slot the rest of the
     /// group value already uses, so one `Float` among `Int`s makes the whole
     /// value hold `Float`s and no item's type is left apart. A slot written
@@ -221,7 +195,7 @@ impl Inferer {
         let Some(item) = swap_element(payload, slot, Ty::Unit) else {
             return;
         };
-        if !self.may_be_number(&item) {
+        if !may_be_number(&self.u, &item) {
             swap_element(payload, slot, item);
             return;
         }
@@ -235,17 +209,18 @@ impl Inferer {
         };
         let known = rests
             .iter()
-            .find_map(|rest| self.field_of_tag(rest, tag, slot));
+            .find_map(|rest| field_of_tag(&self.u, rest, tag, slot));
         let slot_ty = match known {
-            Some(element) if self.flow_end(&element).is_none() => {
+            Some(element) if flow_end(&self.u, &element).is_none() => {
                 swap_element(payload, slot, item);
                 return;
             }
             Some(element) => element,
             None => self.u.fresh(),
         };
-        if self.is_certainly_number(&item) {
-            self.require_number(&self.u.resolve(&slot_ty));
+        if is_certainly_number(&self.u, &item) {
+            let resolved = self.u.resolve(&slot_ty);
+            require_number(&mut self.u, &resolved);
         }
         self.flows.pending.push(Flow {
             producer: item,
@@ -253,25 +228,6 @@ impl Inferer {
             span,
         });
         swap_element(payload, slot, slot_ty);
-    }
-
-    /// Whether `ty` is an `Int`, a `Float` or a variable that must be one, so
-    /// whatever it flows into is a number and not a record of numbers.
-    pub(super) fn is_certainly_number(&self, ty: &Ty) -> bool {
-        match self.u.resolve(ty) {
-            Ty::Int | Ty::Float => true,
-            Ty::Var(v) => self.u.is_scalar(v),
-            _ => false,
-        }
-    }
-
-    /// Narrow a variable that flows beside a number from `Numeric`, which a
-    /// record also satisfies, to a number. A clash is reported when the flow
-    /// is solved.
-    pub(super) fn require_number(&mut self, ty: &Ty) {
-        if matches!(ty, Ty::Var(_)) {
-            let _ = self.u.constrain(ty, Kinds::of(Kind::Ordered));
-        }
     }
 
     /// The type two scalar operands, branches or elements share. `Int` beside
@@ -293,7 +249,7 @@ impl Inferer {
         }
         let is_var = |ty: &Ty| matches!(ty, Ty::Var(v) if !self.u.store.self_defs.contains_key(v));
         let decided = |ty: &Ty| matches!(ty, Ty::Int | Ty::Float);
-        let numeric = self.may_be_number(&ra) || self.may_be_number(&rb);
+        let numeric = may_be_number(&self.u, &ra) || may_be_number(&self.u, &rb);
         let open = (is_var(&ra) || decided(&ra)) && (is_var(&rb) || decided(&rb));
         if !(numeric && open) {
             unify_eagerly(self);
@@ -303,9 +259,9 @@ impl Inferer {
         if let Some(kinds) = kinds {
             let _ = self.u.constrain(&slot, kinds);
         }
-        if self.is_certainly_number(&ra) || self.is_certainly_number(&rb) {
+        if is_certainly_number(&self.u, &ra) || is_certainly_number(&self.u, &rb) {
             for ty in [&slot, &ra, &rb] {
-                self.require_number(ty);
+                require_number(&mut self.u, ty);
             }
         }
         for (producer, span) in [(a, a_span), (b, b_span)] {
@@ -334,7 +290,7 @@ impl Inferer {
                 self.require_float_fields(&lhs_ty, lhs.span);
             }
             lhs_ty
-        } else if self.is_certainly_number(&lhs_ty) || self.is_certainly_number(&rhs_ty) {
+        } else if is_certainly_number(&self.u, &lhs_ty) || is_certainly_number(&self.u, &rhs_ty) {
             self.require_quotient_operand(&lhs_ty, op, lhs.span);
             self.require_quotient_operand(&rhs_ty, op, rhs.span);
             Ty::Float
@@ -368,40 +324,78 @@ impl Inferer {
             _ => self.unify(ty, &Ty::Float, span),
         }
     }
+}
 
-    /// The type of a whole-number literal: an unknown `Int` or `Float`. If
-    /// nothing decides, [`Inferer::default_numbers`] makes it `Int`.
-    pub(super) fn literal(&mut self) -> Ty {
-        let var = self.u.fresh_id();
-        self.u.store.set_kinds(var, Kinds::of(Kind::Literal));
-        Ty::Var(var)
+/// The end of a flow `ty`, or `None` when it is neither a number nor a
+/// variable, so the flow is plain unification.
+pub(super) fn flow_end(u: &Unifier, ty: &Ty) -> Option<End> {
+    match u.resolve(ty) {
+        Ty::Int => Some(End::Fixed(Scalar::Int)),
+        Ty::Float => Some(End::Fixed(Scalar::Float)),
+        Ty::Var(v) if !u.store.self_defs.contains_key(&v) => Some(End::Var(v)),
+        _ => None,
     }
+}
 
-    /// Settle every number whose type nothing decided as `Int`, except one in
-    /// a function's type, which stays free for each call to decide.
-    pub(super) fn default_numbers(&mut self) {
-        let generalized: HashSet<TypeVar> = self
-            .out
-            .schemes
-            .values()
-            .flat_map(|scheme| scheme.vars.iter().copied())
-            .collect();
-        let undecided: Vec<TypeVar> = self
-            .u
-            .store
-            .kinds
-            .iter()
-            .filter(|(var, kinds)| kinds.is_scalar() && !generalized.contains(var))
-            .map(|(var, _)| var)
-            .collect();
-        for var in undecided {
-            let floor = self
-                .u
-                .store
-                .kinds
-                .get(&var)
-                .is_some_and(|kinds| kinds.is_quot());
-            self.bind_var(var, Rc::new(if floor { Ty::Float } else { Ty::Int }));
+/// Whether `ty` is, or may turn out to be, an `Int` or a `Float`.
+pub(super) fn may_be_number(u: &Unifier, ty: &Ty) -> bool {
+    match u.resolve(ty) {
+        Ty::Int | Ty::Float => true,
+        Ty::Var(v) => {
+            !u.store.self_defs.contains_key(&v)
+                && u.store
+                    .kinds
+                    .get(&v)
+                    .is_some_and(|kinds| kinds.can_be_number())
         }
+        _ => false,
+    }
+}
+
+/// Whether `ty` is an `Int`, a `Float` or a variable that must be one, so
+/// whatever it flows into is a number and not a record of numbers.
+pub(super) fn is_certainly_number(u: &Unifier, ty: &Ty) -> bool {
+    match u.resolve(ty) {
+        Ty::Int | Ty::Float => true,
+        Ty::Var(v) => u.is_scalar(v),
+        _ => false,
+    }
+}
+
+/// Narrow a variable that flows beside a number from `Numeric`, which a
+/// record also satisfies, to a number. A clash is reported when the flow
+/// is solved.
+pub(super) fn require_number(u: &mut Unifier, ty: &Ty) {
+    if matches!(ty, Ty::Var(_)) {
+        let _ = u.constrain(ty, Kinds::of(Kind::Ordered));
+    }
+}
+
+/// The type of a whole-number literal: an unknown `Int` or `Float`. If
+/// nothing decides, [`default_numbers`] makes it `Int`.
+pub(super) fn literal(u: &mut Unifier) -> Ty {
+    let var = u.fresh_id();
+    u.store.set_kinds(var, Kinds::of(Kind::Literal));
+    Ty::Var(var)
+}
+
+/// Settle every number whose type nothing decided as `Int`, except one in
+/// a function's type, which stays free for each call to decide.
+pub(super) fn default_numbers(u: &mut Unifier, out: &Outputs) {
+    let generalized: HashSet<TypeVar> = out
+        .schemes
+        .values()
+        .flat_map(|scheme| scheme.vars.iter().copied())
+        .collect();
+    let undecided: Vec<TypeVar> = u
+        .store
+        .kinds
+        .iter()
+        .filter(|(var, kinds)| kinds.is_scalar() && !generalized.contains(var))
+        .map(|(var, _)| var)
+        .collect();
+    for var in undecided {
+        let floor = u.store.kinds.get(&var).is_some_and(|kinds| kinds.is_quot());
+        u.bind_var(var, if floor { Ty::Float } else { Ty::Int });
     }
 }

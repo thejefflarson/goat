@@ -100,7 +100,7 @@ pub(super) fn infer_with_variable_markers(
         inf.check_contract(contract, vocab);
     }
     inf.report_spent_ids(root.span);
-    inf.default_numbers();
+    default_numbers(&mut inf.u, &inf.out);
     inf.check_takes();
     inf.report_outgrown_types();
     let warnings = if inf.diag.errors.is_empty() {

@@ -57,7 +57,7 @@ impl Inferer {
     pub(super) fn infer_kind(&mut self, expr: &Expr) -> Ty {
         match &expr.kind {
             ExprKind::Unit => Ty::Unit,
-            ExprKind::Int(_) => self.literal(),
+            ExprKind::Int(_) => literal(&mut self.u),
             ExprKind::Float(_) => Ty::Float,
             ExprKind::Str(_) => Ty::Str,
             ExprKind::Bool(_) => Ty::Bool,

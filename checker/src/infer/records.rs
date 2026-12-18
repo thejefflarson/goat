@@ -73,7 +73,7 @@ impl Inferer {
                 .iter()
                 .filter_map(|j| {
                     let earlier = field_of(given, &payload::label(*j))?.clone();
-                    Some((earlier, self.field_of_tag(have, tag, *j)?))
+                    Some((earlier, field_of_tag(&self.u, have, tag, *j)?))
                 })
                 .collect();
             let before = self.diag.errors.len();
@@ -84,10 +84,9 @@ impl Inferer {
                 continue;
             };
             let prefix = group.clash();
-            if let Some(message) = slot_pairs
-                .iter()
-                .find_map(|(earlier, later)| self.clash_message(&prefix, earlier, later))
-            {
+            if let Some(message) = slot_pairs.iter().find_map(|(earlier, later)| {
+                clash_message(&self.u, &self.diag, &prefix, earlier, later)
+            }) {
                 self.diag.errors[before + clash].message = message;
             }
             let mut index = 0;
@@ -96,36 +95,6 @@ impl Inferer {
                 !(since < index && index <= before && error.message.starts_with(&prefix))
             });
         }
-    }
-
-    /// The `index`th field of `tag`'s payload in `ty`, if `ty` is already known
-    /// to be built with that tag.
-    pub(super) fn field_of_tag(&self, ty: &Ty, tag: &str, index: usize) -> Option<Ty> {
-        let Ty::Variant(row) = self.resolve_head(ty).unfold_head() else {
-            return None;
-        };
-        let Ty::Record(payload) = self.u.resolve(field_of(&row, tag)?) else {
-            return None;
-        };
-        field_of(&payload, &payload::label(index)).cloned()
-    }
-
-    /// The message for two scalar types, `None` when either is anything more
-    /// involved.
-    pub(super) fn clash_message(&self, prefix: &str, earlier: &Ty, later: &Ty) -> Option<String> {
-        let (earlier, later) = (self.shown_ty(earlier), self.shown_ty(later));
-        let simple = |name: &str| name.chars().all(char::is_alphabetic);
-        if earlier == later || !simple(&earlier) || !simple(&later) {
-            return None;
-        }
-        let article = if later.starts_with(['A', 'E', 'I', 'O', 'U']) {
-            "an"
-        } else {
-            "a"
-        };
-        Some(format!(
-            "{prefix}; this is {article} {later} but the earlier items are {earlier}s"
-        ))
     }
 
     /// A record literal. Its methods share one receiver type, `self`: the
@@ -243,7 +212,7 @@ impl Inferer {
         if !self.u.within_unfold_budget(&def)
             || tys.iter().any(|ty| !self.u.within_unfold_budget(ty))
         {
-            return self.abandon_receiver(receiver, slots, span);
+            return abandon_receiver(&mut self.u, &mut self.diag, receiver, slots, span);
         }
         let record = self.u.resolve(&def);
         let owns: Vec<Ty> = fields
@@ -262,7 +231,7 @@ impl Inferer {
         if !self.u.within_unfold_budget(&def)
             || slots.iter().any(|ty| !self.u.within_unfold_budget(ty))
         {
-            return self.abandon_receiver(receiver, slots, span);
+            return abandon_receiver(&mut self.u, &mut self.diag, receiver, slots, span);
         }
         let binder = self.u.fresh_id();
         let Ty::Record(receiver_row) = self.u.resolve(&def) else {
@@ -281,23 +250,6 @@ impl Inferer {
         let recursive = rec::close_rec(binder, receiver, &Ty::Record(body));
         self.u.store.remove_self(&receiver);
         self.bind_var(receiver, Rc::new(recursive));
-        slots.to_vec()
-    }
-
-    /// Give up on the receiver of a literal whose methods' types have grown
-    /// past [`MAX_UNFOLDED_TERMS`] before they could be folded: resolving them
-    /// would take longer than the program is worth.
-    pub(super) fn abandon_receiver(
-        &mut self,
-        receiver: TypeVar,
-        slots: &[Ty],
-        span: Span,
-    ) -> Vec<Ty> {
-        self.u.store.remove_self(&receiver);
-        self.diag.errors.push(GoatError::too_complex(
-                span,
-                "program too complex: the methods of this record have types larger than the checker handles",
-        ));
         slots.to_vec()
     }
 
@@ -527,6 +479,61 @@ impl Inferer {
             ));
         }
     }
+}
+
+/// The `index`th field of `tag`'s payload in `ty`, if `ty` is already known
+/// to be built with that tag.
+pub(super) fn field_of_tag(u: &Unifier, ty: &Ty, tag: &str, index: usize) -> Option<Ty> {
+    let Ty::Variant(row) = resolve_head(u, ty).unfold_head() else {
+        return None;
+    };
+    let Ty::Record(payload) = u.resolve(field_of(&row, tag)?) else {
+        return None;
+    };
+    field_of(&payload, &payload::label(index)).cloned()
+}
+
+/// The message for two scalar types, `None` when either is anything more
+/// involved.
+fn clash_message(
+    u: &Unifier,
+    diag: &Diagnostics,
+    prefix: &str,
+    earlier: &Ty,
+    later: &Ty,
+) -> Option<String> {
+    let shown = |ty: &Ty| text(diag, &u.shown(ty));
+    let (earlier, later) = (shown(earlier), shown(later));
+    let simple = |name: &str| name.chars().all(char::is_alphabetic);
+    if earlier == later || !simple(&earlier) || !simple(&later) {
+        return None;
+    }
+    let article = if later.starts_with(['A', 'E', 'I', 'O', 'U']) {
+        "an"
+    } else {
+        "a"
+    };
+    Some(format!(
+        "{prefix}; this is {article} {later} but the earlier items are {earlier}s"
+    ))
+}
+
+/// Give up on the receiver of a literal whose methods' types have grown
+/// past [`MAX_UNFOLDED_TERMS`] before they could be folded: resolving them
+/// would take longer than the program is worth.
+fn abandon_receiver(
+    u: &mut Unifier,
+    diag: &mut Diagnostics,
+    receiver: TypeVar,
+    slots: &[Ty],
+    span: Span,
+) -> Vec<Ty> {
+    u.store.remove_self(&receiver);
+    diag.errors.push(GoatError::too_complex(
+        span,
+        "program too complex: the methods of this record have types larger than the checker handles",
+    ));
+    slots.to_vec()
 }
 
 /// `ty` with every part equal to the record type `receiver` replaced by the
