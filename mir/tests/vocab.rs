@@ -201,11 +201,11 @@ const KEY_OF: &str = include_str!("../../prelude/turtle_keys.goat");
 
 #[test]
 fn a_decoder_nothing_uses_adds_no_tags_to_the_numbering() {
-    let with = Vocab::turtle();
+    let with = goat_testkit::turtle::vocab();
     let without = Vocab {
         prelude: String::new(),
         events: Vec::new(),
-        ..Vocab::turtle()
+        ..goat_testkit::turtle::vocab()
     };
     let source = "tag Ring(_)\nRing(1)";
     assert_eq!(lower(&with, source), lower(&without, source));
@@ -214,7 +214,7 @@ fn a_decoder_nothing_uses_adds_no_tags_to_the_numbering() {
 #[test]
 fn a_decoder_a_program_calls_brings_its_tags() {
     let source = "match key_of(\"ArrowUp\") do Up then 1 else 2 done";
-    let checked = check_with_vocab(KEY_OF, &Vocab::turtle(), source).expect("checks");
+    let checked = check_with_vocab(KEY_OF, &goat_testkit::turtle::vocab(), source).expect("checks");
     let program = mono(&checked).expect("lowers");
     assert_eq!(verify(&program), Ok(()));
     let out = run(&program).expect("runs");
@@ -223,7 +223,7 @@ fn a_decoder_a_program_calls_brings_its_tags() {
 
 #[test]
 fn the_turtle_streams_the_scene_calls_it_always_has() {
-    let turtle = Vocab::turtle();
+    let turtle = goat_testkit::turtle::vocab();
     let source = "init = {n: 0}\n\
                   update = program(model, event) do match event do Tick(dt) then model done done\n\
                   draw = program(model) do [Line({x1: 0, y1: 0, x2: 1, y2: 1, color: \"red\"}), \
@@ -247,7 +247,7 @@ fn the_turtle_streams_circle_rect_and_text_as_single_scene_calls() {
                   draw = program(model) do [Circle({x: 0, y: 0, r: 1, color: \"red\"}), \
                   Rect({x: 0, y: 0, w: 1, h: 1, color: \"red\"}), \
                   Text({x: 0, y: 0, text: \"hi\", color: \"red\"})] done\n";
-    let program = lower(&Vocab::turtle(), source);
+    let program = lower(&goat_testkit::turtle::vocab(), source);
     let float = Wire::Float;
     let string = Wire::Str;
     assert_eq!(import(&program, "circle"), [float, float, float, string]);

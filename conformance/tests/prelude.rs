@@ -15,7 +15,7 @@ fn prelude() -> String {
          sum_to = program(n, acc) do if n < 1 then acc else sum_to(n - 1, acc + n) done done\n\
          pair = program(a, b) do {{first: a, second: b}} done\n\
          wrap = program(x) do Wrapped(x) done\n",
-        goat_checker::PRELUDE
+        goat::host::turtle::PRELUDE
     )
 }
 

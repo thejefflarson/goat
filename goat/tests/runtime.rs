@@ -557,10 +557,14 @@ fn height_after(host: &HostInterface, keys: &[&str]) -> f64 {
 #[test]
 fn the_host_owns_how_a_key_string_becomes_a_key() {
     let wasd = HostInterface::with_vocab(
-        format!("{}\n{}", goat_checker::STDLIB, goat_checker::TURTLE_VOCAB),
+        format!(
+            "{}\n{}",
+            goat_checker::STDLIB,
+            goat::host::turtle::DECLARATIONS
+        ),
         goat_checker::Vocab {
             prelude: WASD.to_string(),
-            ..goat_checker::Vocab::turtle()
+            ..goat::host::turtle::vocab()
         },
     );
     let keys = ["w", "w", "s", "ArrowUp", "ArrowUp"];

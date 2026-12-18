@@ -1,5 +1,6 @@
-use goat_checker::{Checked, GoatError, check_with_prelude};
+use goat_checker::{Checked, GoatError};
 use goat_mir::*;
+use goat_testkit::turtle::check_with_prelude;
 use std::collections::BTreeMap;
 
 use goat_testkit::host::Recorder;

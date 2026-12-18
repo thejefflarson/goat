@@ -89,7 +89,7 @@ impl GoatError {
 /// `line:col: message`, then the line with a caret underline under `span`.
 fn snippet(source: &str, span: Span, message: &str) -> String {
     let (source, origin) = if span.in_prelude() {
-        (crate::PRELUDE, "in the prelude, ")
+        (crate::STDLIB, "in the prelude, ")
     } else {
         (source, "")
     };

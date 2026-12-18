@@ -50,7 +50,7 @@ fn comparing_values_nested_too_deeply_says_so_and_names_the_comparison(runtime: 
 
 #[test]
 fn the_interpreter_stops_with_the_same_message() {
-    let checked = goat_checker::check(&program("a == b")).expect("type-checks");
+    let checked = goat_testkit::turtle::check(&program("a == b")).expect("type-checks");
     let mir = mono_for(&checked, Profile::Desktop).expect("monomorphizes");
     assert_eq!(
         interp::run(&mir),

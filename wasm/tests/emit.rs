@@ -555,7 +555,7 @@ fn direct_tail_recursion_becomes_return_call() {
 }
 
 fn mono_program(src: &str) -> Program {
-    let checked = goat_checker::check(src).expect("program type-checks");
+    let checked = goat_testkit::turtle::check(src).expect("program type-checks");
     mono(&checked).expect("program monomorphizes")
 }
 

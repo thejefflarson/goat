@@ -58,7 +58,8 @@ but also builds for wasm32 without its default `native` feature, which is how `g
 | `goat_abi` | [`abi/`](../abi/) | The contract between a compiled module and whatever runs it: object layout and the allocator's size classes, the runtime imports, the `goat.sites` section, number text, and (behind the `alloc` feature) the frame wire format, `HostValue`, and what a run leaves behind (`Run`, `Stopped`, `Finished`). Every backend and runtime reads it from here. No workspace dependencies. |
 | `goat_wasm` | [`wasm/`](../wasm/) | MIR to a WebAssembly module. Depends on `goat_abi` and `goat_mir`. |
 | `goat_llvm` | [`llvm/`](../llvm/) | MIR to textual LLVM IR ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md)). Depends on `goat_abi` and `goat_mir`. |
-| `goat` | [`goat/`](../goat/) | The compile pipeline end to end, the `HostInterface` a host describes itself with, and, behind the `native` feature, the formatter and the wasmtime runtime in `goat::runtime`. |
+| `goat` | [`goat/`](../goat/) | The compile pipeline end to end, re-exporting `goat_interface` as `goat::host`, and, behind the `native` feature, the formatter and the wasmtime runtime in `goat::runtime`. |
+| `goat_interface` | [`interface/`](../interface/) | The hosts goat ships (turtle, canvas, editor, theme): each one's `foreign` declarations and vocabulary, the `HostInterface` a host describes itself with, and which host a program is written for. Depends only on `goat_checker` and `goat_parser`, so tests can name a host without linking a runtime. |
 | `goat_detect` | [`detect/`](../detect/) | Which host vocabulary a program is written in, read from the names it uses. |
 | `goat_wit` | [`wit/`](../wit/) | Reads a host's WIT and writes the `foreign` declarations for what the host imports. Depends on `goat_parser`. |
 | `goat_web` | [`web/`](../web/) | A C ABI over `goat::compile_turtle`, built as a wasm module so a browser compiles goat source. |
@@ -108,6 +109,10 @@ goat_parser   goat_unify   goat_cert   goat_abi        (leaves: no workspace dep
   `goat_checker` is a dev-dependency there, for tests.
 - A host depends on `goat`, never the reverse, except that `goat` has `goat_canvas` and
   `goat_native` as dev-dependencies for its own tests.
+- `goat_interface` (the shipped hosts' vocabularies) depends only on `goat_checker` and
+  `goat_parser`, and `goat_testkit` depends on it rather than on `goat`. A workspace build turns on
+  `goat`'s `native` feature for every crate that links `goat`, so a test helper depending on `goat`
+  would link wasmtime into every test binary that uses it.
 - `goat_board` and `goat_abi` are the only crates the firmware reaches.
 
 The functional-core rule ([ADR 0046](adr/0046-clean-architecture-and-file-size-policy.md)) follows

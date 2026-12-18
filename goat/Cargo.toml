@@ -7,6 +7,7 @@ edition = "2024"
 [dependencies]
 goat_abi = { version = "0.1.0", path = "../abi", features = ["alloc"] }
 goat_checker = { path = "../checker" }
+goat_interface = { version = "0.1.0", path = "../interface" }
 goat_llvm = { version = "0.1.0", path = "../llvm" }
 goat_mir = { path = "../mir" }
 goat_parser = { version = "0.1.0", path = "../parser" }

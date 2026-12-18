@@ -48,7 +48,7 @@ mod tests {
 
     #[test]
     fn the_facade_names_the_types_a_host_needs() {
-        let vocab: Vocab = Vocab::turtle();
+        let vocab: Vocab = goat::host::turtle::vocab();
         let interface = HostInterface::with_vocab("", vocab);
         let (ty, _): (Ty, Vec<GoatError>) = goat::check("1", &interface).expect("checks");
         assert_eq!(ty.to_string(), "Number");

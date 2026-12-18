@@ -1,8 +1,8 @@
 //! The prelude's math: `round`, `floor`, `ceil` and `truncate` are the only way
 //! from a `Float` to an `Int`, and trig and `sqrt` give a `Float` (ADR 0017).
 
-use goat_checker::PRELUDE;
 use goat_testkit::exact_type_or_error;
+use goat_testkit::turtle::PRELUDE;
 
 #[test]
 fn a_float_becomes_an_int_through_round_floor_ceil_and_truncate() {

@@ -1,4 +1,5 @@
-use goat_checker::{Checked, GoatError, check_with_prelude};
+use crate::turtle::check_with_prelude;
+use goat_checker::{Checked, GoatError};
 
 pub fn checks(prelude: &str, source: &str) -> bool {
     check_with_prelude(prelude, source).is_ok()

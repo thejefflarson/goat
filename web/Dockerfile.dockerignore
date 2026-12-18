@@ -12,6 +12,7 @@
 !llvm
 !native
 !goat
+!interface
 !cli
 !hosts
 !wamr

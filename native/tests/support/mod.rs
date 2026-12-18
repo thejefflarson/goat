@@ -3,7 +3,7 @@ use goat_mir::*;
 
 /// What the program prints and leaves allocated under the interpreter.
 pub fn interpreted(profile: Profile, source: &str) -> (Vec<String>, usize) {
-    let checked = goat_checker::check(source).expect("type-checks");
+    let checked = goat_testkit::turtle::check(source).expect("type-checks");
     let program = goat_mir::mono_for(&checked, profile).expect("monomorphizes");
     assert_eq!(verify(&program), Ok(()), "{source}");
     let out = goat_mir::run(&program).expect("interprets");

@@ -1,8 +1,8 @@
 //! A function passed in has one type, so using it two ways says what was found
 //! and how to name the function so each use gets its own type.
 
-use goat_checker::PRELUDE;
 use goat_testkit::first_error;
+use goat_testkit::turtle::PRELUDE;
 
 fn text(source: &str, span: goat_checker::hir::Span) -> &str {
     &source[span.start..span.end]

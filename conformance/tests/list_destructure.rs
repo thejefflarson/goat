@@ -8,7 +8,7 @@ use goat_mir::interp::{self, InterpError};
 use conformance::run;
 
 fn interp_error(src: &str) -> InterpError {
-    let checked = goat_checker::check(src).expect("type-checks");
+    let checked = goat_testkit::turtle::check(src).expect("type-checks");
     let program = goat_mir::mono(&checked).expect("monomorphizes");
     assert_eq!(goat_mir::verify(&program), Ok(()), "{src}");
     interp::run(&program).expect_err("the program should trap")

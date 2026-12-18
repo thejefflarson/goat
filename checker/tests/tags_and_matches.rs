@@ -1,7 +1,7 @@
 //! Tag declarations, groups and `match`: what checks, what each arm types to,
 //! and where a missing or stray tag is reported.
 
-use goat_checker::check_with_prelude;
+use goat_testkit::turtle::check_with_prelude;
 use goat_testkit::{
     LISTS_AND_PRINT, accepted, checks, errors_of, first_error, spanned_error, type_of, warnings_of,
 };

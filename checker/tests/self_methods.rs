@@ -1,7 +1,7 @@
 //! `self` marks a method; a record literal's methods share one receiver type,
 //! and `.` calls methods only (ADR 0034).
 
-use goat_checker::check_with_prelude;
+use goat_testkit::turtle::check_with_prelude;
 use goat_testkit::{NO_PRELUDE, type_of};
 use std::time::{Duration, Instant};
 
@@ -98,7 +98,7 @@ fn a_dot_call_on_a_plain_function_of_a_parameter_names_the_field_in_a_mismatch()
 #[test]
 fn a_list_of_a_method_and_a_plain_function_says_so() {
     let source = "xs = [{f: program(self) do 1 done}, {f: program(a) do 1 done}]\nlength(xs)";
-    let Err(errors) = check_with_prelude(goat_checker::PRELUDE, source) else {
+    let Err(errors) = check_with_prelude(goat_testkit::turtle::PRELUDE, source) else {
         panic!("should not check: {source}")
     };
     assert_eq!(

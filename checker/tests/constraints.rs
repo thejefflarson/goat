@@ -2,7 +2,7 @@
 //! `+ - * /` need numbers or records of numbers, and `print` takes anything.
 //! A violation is a spanned error that says what went wrong in plain words.
 
-use goat_checker::PRELUDE;
+use goat_testkit::turtle::PRELUDE;
 use goat_testkit::{checks, errors_of, first_error, type_of};
 
 const LISTS: &str = "tag List = Empty | Link(_, List)";
@@ -312,7 +312,8 @@ fn print_is_an_ordinary_function_value() {
 
 #[test]
 fn a_user_definition_replaces_print_with_a_warning() {
-    let checked = goat_checker::check("print = program(x) do x done  print(1)").expect("checks");
+    let checked =
+        goat_testkit::turtle::check("print = program(x) do x done  print(1)").expect("checks");
     assert_eq!(checked.typed.root_ty.to_string(), "Number");
     assert_eq!(
         checked.typed.warnings[0].message,

@@ -2,7 +2,7 @@
 //! record of many methods checks in time and type size that grow gently with
 //! the method count, and methods may call each other through `self`.
 
-use goat_checker::check_with_prelude;
+use goat_testkit::turtle::check_with_prelude;
 use std::time::{Duration, Instant};
 
 fn best_time(source: &str) -> Duration {

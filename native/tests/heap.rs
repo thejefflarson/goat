@@ -138,7 +138,7 @@ fn library(source: &str) -> Library {
     build(
         Profile::Desktop,
         source,
-        &HostInterface::new(goat_checker::PRELUDE),
+        &HostInterface::new(goat::host::turtle::PRELUDE),
     )
     .expect("program builds")
 }
@@ -767,7 +767,7 @@ fn the_interpreter_wasm_and_native_agree() {
     need_clang!();
     for profile in [Profile::Desktop, Profile::Embedded] {
         for source in CORPUS {
-            let host = HostInterface::new(goat_checker::PRELUDE);
+            let host = HostInterface::new(goat::host::turtle::PRELUDE);
             let (expected, live) = interpreted(profile, source);
             let (wasm, _) = goat::compile(source, goat::Target::Wasm(profile), &host)
                 .map(|c| (c.code, c.warnings))
@@ -802,8 +802,8 @@ done
 a = {p: mk(1.0, 2.0), v: mk(3.0, 4.0)}
 b = step(step(step(a)))
 b.p.x + b.p.y + b.v.x + b.v.y";
-    let host = HostInterface::new(goat_checker::PRELUDE);
-    let checked = goat_checker::check(source).unwrap();
+    let host = HostInterface::new(goat::host::turtle::PRELUDE);
+    let checked = goat_testkit::turtle::check(source).unwrap();
     let program = goat_mir::mono_for(&checked, Profile::Desktop).unwrap();
     let expected = goat_mir::run(&program).unwrap();
     let run = build(Profile::Desktop, source, &host)

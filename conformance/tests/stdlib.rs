@@ -17,7 +17,7 @@ const BUILD: &str = "build = program(n, acc) do \
                      done ";
 
 fn interp_error(src: &str) -> InterpError {
-    let checked = goat_checker::check(src).expect("type-checks");
+    let checked = goat_testkit::turtle::check(src).expect("type-checks");
     let program = goat_mir::mono(&checked).expect("monomorphizes");
     assert_eq!(goat_mir::verify(&program), Ok(()), "{src}");
     interp::run(&program).expect_err("the program should trap")
@@ -288,8 +288,8 @@ fn a_user_written_trap_stops_the_program(runtime: Runtime) {
 
 #[test]
 fn unused_list_functions_add_no_code() {
-    let with = goat_checker::check("1 + 2").unwrap();
-    let without = goat_checker::check_with_prelude("", "1 + 2").unwrap();
+    let with = goat_testkit::turtle::check("1 + 2").unwrap();
+    let without = goat_testkit::turtle::check_with_prelude("", "1 + 2").unwrap();
     assert_eq!(
         goat_mir::mono(&with).unwrap().funcs.len(),
         goat_mir::mono(&without).unwrap().funcs.len()

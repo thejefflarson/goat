@@ -1,7 +1,7 @@
 //! Checking time grows linearly with the number of statements in a block, so a
 //! generated program of many thousands of them cannot hang the checker.
 
-use goat_checker::check;
+use goat_testkit::turtle::check;
 use std::time::{Duration, Instant};
 
 const SMALL: usize = 2_000;
@@ -115,7 +115,7 @@ fn every_error_of_a_run_of_failing_bindings_is_spanned() {
         .stack_size(256 << 20)
         .spawn({
             let source = source.clone();
-            move || goat_checker::check(&source).err().expect("errors")
+            move || goat_testkit::turtle::check(&source).err().expect("errors")
         })
         .unwrap()
         .join()

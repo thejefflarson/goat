@@ -7,7 +7,8 @@
 //! generator keeps CI deterministic.
 
 use goat_checker::hir::{BinOp, Expr, ExprKind, Symbol};
-use goat_checker::lower::{RECEIVER_NAME, lower};
+use goat_checker::lower::RECEIVER_NAME;
+use goat_testkit::turtle::lower;
 
 const CASES: usize = 10_000;
 const SEED: u64 = 0x9E37_79B9_7F4A_7C15;

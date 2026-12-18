@@ -2,7 +2,7 @@
 //! error and wherever the editor shows a type: never as `μ` or a raw type
 //! variable.
 
-use goat_checker::PRELUDE;
+use goat_testkit::turtle::PRELUDE;
 use goat_testkit::{first_error, shown_type_of};
 
 const PILE: &str = "tag Pile = Nil | Cons(_, Pile)\n";

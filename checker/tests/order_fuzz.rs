@@ -4,7 +4,7 @@
 //! (ADR 0033, 2026-12-11 amendment): all present when their equations hold
 //! together, else all absent.
 
-use goat_checker::check_with_prelude;
+use goat_testkit::turtle::check_with_prelude;
 use goat_unify::types::ty::{Row, Ty, TypeVar};
 use std::collections::BTreeMap;
 

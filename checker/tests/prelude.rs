@@ -3,7 +3,7 @@
 //! root cause is in it is shown against the user's code.
 
 use goat_checker::hir::{FileId, Span};
-use goat_checker::{PRELUDE, check, check_with_prelude};
+use goat_testkit::turtle::{PRELUDE, check, check_with_prelude};
 use goat_testkit::{first_error, type_of, warnings_of};
 
 const PRELUDE_SRC: &str = "double = program(n) do n * 2 done\n\
