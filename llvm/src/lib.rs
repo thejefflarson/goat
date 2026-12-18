@@ -204,48 +204,7 @@ pub fn layout_probe() -> String {
     out
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EmitError {
-    Unsupported(&'static str),
-    UnknownFunc(FuncId),
-    UnboundLocal(Local),
-    Malformed(&'static str),
-    /// A resource bound, not a fault in the program: it nests deeper than the
-    /// emitter's recursion allows.
-    /// Carries the source range of the last `Site` emitted before the limit.
-    TooComplex(Option<(usize, usize)>),
-}
-
-impl fmt::Display for EmitError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            EmitError::Unsupported(what) => {
-                write!(f, "not yet supported by the native backend: {what}")
-            }
-            EmitError::UnknownFunc(id) => write!(f, "unknown function {}", id.0),
-            EmitError::UnboundLocal(l) => write!(f, "unbound local {}", l.0),
-            EmitError::Malformed(what) => write!(f, "malformed MIR: {what}"),
-            EmitError::TooComplex(_) => write!(f, "program too complex: it nests too deeply"),
-        }
-    }
-}
-
-impl EmitError {
-    /// Whether the program hit a resource bound rather than a fault in the compiler.
-    /// The source range to blame for a resource limit, when a `Site` was seen.
-    pub fn site(&self) -> Option<(usize, usize)> {
-        match self {
-            EmitError::TooComplex(site) => *site,
-            _ => None,
-        }
-    }
-
-    pub fn is_resource_limit(&self) -> bool {
-        matches!(self, EmitError::TooComplex(_))
-    }
-}
-
-impl std::error::Error for EmitError {}
+pub use goat_mir::EmitError;
 
 pub fn emit(program: &Program) -> Result<String, EmitError> {
     emit_with_options(program, EmitOptions::default())
@@ -254,6 +213,7 @@ pub fn emit(program: &Program) -> Result<String, EmitError> {
 pub fn emit_with_options(program: &Program, options: EmitOptions) -> Result<String, EmitError> {
     if program.interactive.is_some() && program.profile == Profile::Embedded {
         return Err(EmitError::Unsupported(
+            Backend::Native,
             "an interactive program on the embedded profile",
         ));
     }
@@ -476,7 +436,12 @@ impl<'a> Module<'a> {
                 let _ = writeln!(out, "  %v = {call}\n  %w = zext i1 %v to i32");
                 ("print_bool", "i32 %w".to_string())
             }
-            MTy::Ptr(_) => return Err(EmitError::Unsupported("a root that is not a string")),
+            MTy::Ptr(_) => {
+                return Err(EmitError::Unsupported(
+                    Backend::Native,
+                    "a root that is not a string",
+                ));
+            }
         };
         if !printer.is_empty() {
             let slot = host_slot(printer);
@@ -759,7 +724,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             Expr::Write(write) => self.write(write)?,
             Expr::Site(start, end) => {
                 self.module.last_site = Some((*start, *end));
-                let too_long = || EmitError::Unsupported("a source over 4 GiB");
+                let too_long = || EmitError::Unsupported(Backend::Native, "a source over 4 GiB");
                 let start = u32::try_from(*start).map_err(|_| too_long())?;
                 let end = u32::try_from(*end).map_err(|_| too_long())?;
                 for (field, value) in [("site_start", start), ("site_end", end)] {

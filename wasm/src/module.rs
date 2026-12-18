@@ -10,6 +10,7 @@ pub(crate) fn emit_module(
     let bounded = profile == Profile::Embedded;
     if profile == Profile::Embedded && program.interactive.is_some() {
         return Err(EmitError::Unsupported(
+            Backend::Wasm,
             "an interactive program on the embedded profile",
         ));
     }
@@ -783,7 +784,7 @@ pub(crate) fn entry_wrapper(program: &Program, imports: u32) -> Result<Function,
         MTy::Ptr(HeapKind::Str) => {
             f.instruction(&Instruction::Call(PRINT_STRING));
         }
-        MTy::Ptr(_) => return Err(EmitError::Unsupported("heap-valued root")),
+        MTy::Ptr(_) => return Err(EmitError::Unsupported(Backend::Wasm, "heap-valued root")),
     }
     f.instruction(&Instruction::End);
     Ok(f)

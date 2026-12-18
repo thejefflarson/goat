@@ -251,7 +251,7 @@ impl Mono<'_> {
         {
             call = Self::at_site(cx, span, call);
         }
-        wrap_lets(bound, call)
+        Expr::lets(bound, call)
     }
 }
 

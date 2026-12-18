@@ -32,12 +32,6 @@ fn int(n: i64) -> Expr {
     Expr::Const(Const::Int(n))
 }
 
-fn lets(bindings: Vec<(Local, Expr)>, body: Expr) -> Expr {
-    bindings.into_iter().rev().fold(body, |body, (l, value)| {
-        Expr::Let(l, Box::new(value), Box::new(body))
-    })
-}
-
 fn wires(leaves: &[Leaf]) -> Vec<Wire> {
     leaves
         .iter()
@@ -182,7 +176,7 @@ impl Mono<'_> {
                     Expr::Local(_) => Expr::AllocVariant(layout, tag, vec![value]),
                     _ => {
                         let held = cx.fresh(self.lower_ty(&payload));
-                        lets(
+                        Expr::lets(
                             vec![(held, value)],
                             Expr::AllocVariant(layout, tag, vec![local(held)]),
                         )
@@ -284,7 +278,7 @@ impl Mono<'_> {
             ]);
         }
         steps.push((cx.fresh(MTy::Unit), Expr::CallForeign(end, Vec::new())));
-        let body = lets(steps, Expr::Const(Const::Unit));
+        let body = Expr::lets(steps, Expr::Const(Const::Unit));
         self.funcs.push(cx.into_func(
             vec![(closure, closure_ty), (model, model_ty)],
             None,
@@ -309,7 +303,7 @@ impl Mono<'_> {
         let item_ty = self.lower_ty(&item);
         let (head, rest, left) = (cx.fresh(item_ty), cx.fresh(list), cx.fresh(MTy::Int));
         let step = spend(budget, |remaining| {
-            lets(
+            Expr::lets(
                 vec![
                     (head, Expr::Payload(shapes, link, 0)),
                     (rest, Expr::Payload(shapes, link, 1)),
@@ -385,7 +379,7 @@ impl Mono<'_> {
                     unreachable!("a streamed shape holds a list")
                 }
             };
-            arms.push((tag, lets(steps, body)));
+            arms.push((tag, Expr::lets(steps, body)));
         }
         let params = vec![(shape, kind), (budget, MTy::Int)];
         self.funcs.define(
@@ -421,7 +415,7 @@ impl Mono<'_> {
             put_record(calls, element, leaves, &args),
         ));
         let step = spend(budget, |remaining| {
-            lets(
+            Expr::lets(
                 steps,
                 Expr::TailCall(Callee::Direct(id), vec![local(rest), remaining]),
             )

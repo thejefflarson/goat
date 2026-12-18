@@ -104,7 +104,7 @@ impl Mono<'_> {
                 None => break Expr::Local(local),
             }
         };
-        wrap_lets(bound, body)
+        Expr::lets(bound, body)
     }
 
     pub(super) fn expr(&mut self, cx: &mut FnCx, e: &hir::Expr, tail: bool) -> Expr {
@@ -565,7 +565,7 @@ impl Mono<'_> {
                 .expect("checked match arm names a tag of the scrutinee");
             let bindings = self.bind_payload(cx, local, tag, &pattern.payload, &payload_ty);
             let body = self.branch(cx, &arm.body, &result, tail);
-            lowered.push((tag, wrap_lets(bindings, body)));
+            lowered.push((tag, Expr::lets(bindings, body)));
         }
         let default = match else_branch {
             Some(e) => self.branch(cx, e, &result, tail),
@@ -725,6 +725,6 @@ impl Mono<'_> {
             return call;
         }
         let call = Self::at_site(cx, span, call);
-        wrap_lets(bound, call)
+        Expr::lets(bound, call)
     }
 }

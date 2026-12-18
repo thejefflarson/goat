@@ -12,7 +12,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             (pair, Expr::CallDirect(body, vec![local(value), self.nil()])),
             (image, Expr::Payload(pair, PAIR, 0)),
         ];
-        let out = lets(steps, local(image));
+        let out = Expr::lets(steps, local(image));
         self.define(id, cx, vec![(value, model_ty)], n, out);
         id
     }
@@ -34,7 +34,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         let address = cx.fresh(MTy::Int);
         let (seen, fresh_id, entry) = (cx.fresh(MTy::Int), cx.fresh(MTy::Int), cx.fresh(n));
         let (table2, pair, node, table3) = (cx.fresh(n), cx.fresh(n), cx.fresh(n), cx.fresh(n));
-        let write = lets(
+        let write = Expr::lets(
             vec![
                 (fresh_id, Expr::CallDirect(self.next_id, vec![local(table)])),
                 (
@@ -59,7 +59,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         );
         // The last holder of a shared object sees a count of one, so every
         // heap object is looked up, not only the ones with a count above one.
-        let out = lets(
+        let out = Expr::lets(
             vec![
                 (address, Expr::Addr(value)),
                 (
@@ -164,7 +164,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         }
         let fields = self.field_chain(chain);
         let record = self.node(REC, vec![fields]);
-        lets(steps, self.node(PAIR, vec![record, local(table)]))
+        Expr::lets(steps, self.node(PAIR, vec![record, local(table)]))
     }
 
     /// The fields' nodes as a chain of `Field` nodes.
@@ -213,7 +213,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             let variant = self.node(VAR, vec![name, chain]);
             arms.push((
                 tag,
-                lets(steps, self.node(PAIR, vec![variant, local(table)])),
+                Expr::lets(steps, self.node(PAIR, vec![variant, local(table)])),
             ));
         }
         let (_, default) = arms.pop().expect("a variant type has a tag");
@@ -242,7 +242,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         ];
         let mut next_table = wtable;
         let node = self.snap_value(&mut wcx, &mut steps, item, head, &mut next_table);
-        let step = lets(
+        let step = Expr::lets(
             steps,
             Expr::TailCall(
                 Callee::Direct(walk),
@@ -271,6 +271,6 @@ impl<'g, 'a> Gen<'g, 'a> {
             ),
         ];
         let image = self.node(LIST, vec![local(chain)]);
-        lets(steps, self.node(PAIR, vec![image, local(table_out)]))
+        Expr::lets(steps, self.node(PAIR, vec![image, local(table_out)]))
     }
 }

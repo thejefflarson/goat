@@ -167,12 +167,6 @@ fn boxed(e: Expr) -> Box<Expr> {
     Box::new(e)
 }
 
-fn lets(bindings: Vec<(Local, Expr)>, body: Expr) -> Expr {
-    bindings.into_iter().rev().fold(body, |body, (l, value)| {
-        Expr::Let(l, boxed(value), boxed(body))
-    })
-}
-
 /// The functions made so far, so each type's code is generated once.
 pub(super) struct Gen<'g, 'a> {
     m: &'g mut Mono<'a>,
@@ -380,7 +374,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             let head = self.node(STR, vec![item]);
             self.cons(head, rest)
         });
-        lets(copies, chain)
+        Expr::lets(copies, chain)
     }
 
     fn type_id(&mut self, ty: &Ty) -> i64 {
@@ -403,7 +397,7 @@ impl<'g, 'a> Gen<'g, 'a> {
                 vec![local(rest), local(key), local(ty)],
             )
         };
-        let step = lets(
+        let step = Expr::lets(
             vec![
                 (entry, Expr::Payload(table, CONS, 0)),
                 (rest, Expr::Payload(table, CONS, 1)),
@@ -435,7 +429,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         self.next_id = self.reserve();
         let mut cx = FnCx::new(Subst::new());
         let (table, entry, id_local) = (cx.fresh(n), cx.fresh(n), cx.fresh(MTy::Int));
-        let step = lets(
+        let step = Expr::lets(
             vec![
                 (entry, Expr::Payload(table, CONS, 0)),
                 (id_local, Expr::Payload(entry, ENTRY, 1)),
@@ -451,7 +445,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         let mut cx = FnCx::new(Subst::new());
         let (fields, name) = (cx.fresh(n), cx.fresh(string));
         let (field, rest, found) = (cx.fresh(n), cx.fresh(n), cx.fresh(string));
-        let step = lets(
+        let step = Expr::lets(
             vec![
                 (field, Expr::Payload(fields, CONS, 0)),
                 (rest, Expr::Payload(fields, CONS, 1)),
@@ -499,7 +493,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         let mut cx = FnCx::new(Subst::new());
         let (chain, acc) = (cx.fresh(n), cx.fresh(n));
         let (head, rest) = (cx.fresh(n), cx.fresh(n));
-        let step = lets(
+        let step = Expr::lets(
             vec![
                 (head, Expr::Payload(chain, CONS, 0)),
                 (rest, Expr::Payload(chain, CONS, 1)),
@@ -542,7 +536,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         let mut cx = FnCx::new(Subst::new());
         let (reason, index) = (cx.fresh(n), cx.fresh(MTy::Int));
         let (head, rest, text) = (cx.fresh(n), cx.fresh(n), cx.fresh(string));
-        let step = lets(
+        let step = Expr::lets(
             vec![
                 (head, Expr::Payload(reason, CONS, 0)),
                 (rest, Expr::Payload(reason, CONS, 1)),
@@ -645,11 +639,11 @@ pub(super) fn extend_root(
         .map(|slot| Expr::Field(record, slot))
         .chain([local(held)])
         .collect();
-    let extended = lets(
+    let extended = Expr::lets(
         vec![(record, tail), (held, sites)],
         Expr::AllocRecord(layout, fields),
     );
-    lets(spine, extended)
+    Expr::lets(spine, extended)
 }
 
 #[cfg(test)]

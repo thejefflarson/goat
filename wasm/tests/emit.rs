@@ -184,7 +184,7 @@ fn module_shape() {
 fn only_an_interactive_program_can_be_emitted_reloadable() {
     assert!(matches!(
         goat_wasm::emit_reloadable(&arithmetic()),
-        Err(EmitError::Unsupported(_))
+        Err(EmitError::Unsupported(..))
     ));
 }
 
@@ -226,7 +226,7 @@ fn unsupported_heap_objects_and_bad_callees_are_rejected() {
             Expr::Free(Local(0)),
         ),
     )]);
-    assert!(matches!(emit(&reuse), Err(EmitError::Unsupported(_))));
+    assert!(matches!(emit(&reuse), Err(EmitError::Unsupported(..))));
     let not_a_closure = program(vec![func(MTy::Int, call_closure(int(0), vec![]))]);
     assert!(matches!(emit(&not_a_closure), Err(EmitError::Malformed(_))));
 }
@@ -682,7 +682,7 @@ fn a_missing_data_entry_is_malformed() {
 #[test]
 fn only_a_string_heap_root_is_printable() {
     let p = program(vec![func(record_ty(), alloc_record(1))]);
-    assert!(matches!(emit(&p), Err(EmitError::Unsupported(_))));
+    assert!(matches!(emit(&p), Err(EmitError::Unsupported(..))));
 }
 
 #[test]

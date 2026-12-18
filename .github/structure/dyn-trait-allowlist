@@ -5,7 +5,6 @@ abi/src/host.rs trait Host
 board/src/driver.rs dyn Board
 board/src/lib.rs trait Board
 board/src/natives.rs dyn Board
-checker/src/lower/decl.rs dyn Iterator
 conformance/src/interp.rs dyn Host
 hosts/apple/engine/src/engine.rs dyn Sink
 hosts/apple/engine/src/engine.rs trait Sink

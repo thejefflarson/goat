@@ -165,7 +165,10 @@ impl FuncLower<'_, '_> {
     /// moves past a string by its run-time length.
     fn frame_put(&mut self, items: &[FrameItem]) -> Result<(), EmitError> {
         if self.module.narrow() {
-            return Err(EmitError::Unsupported("a frame on the embedded profile"));
+            return Err(EmitError::Unsupported(
+                Backend::Native,
+                "a frame on the embedded profile",
+            ));
         }
         let mut fixed = 0_i64;
         let mut strings = Vec::new();
