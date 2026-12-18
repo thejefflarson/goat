@@ -31,6 +31,7 @@ impl Host for TestHost {
             "greeting" => (vec![], Str),
             "nothing" => (vec![], Str),
             "mix" => (vec![Number, Bool, Str], Number),
+            "afterunit" => (vec![Unit, Number, Str], Number),
             "open" => (vec![], Foreign("test.token".into())),
             "number" => (vec![Foreign("test.token".into())], Number),
             "token-drop" => (vec![Foreign("test.token".into())], Unit),
@@ -74,6 +75,7 @@ impl Host for TestHost {
             ("mix", [V::Number(x), V::Bool(b), V::Str(s)]) => {
                 V::Number(x + f64::from(*b) + s.len() as f64)
             }
+            ("afterunit", [V::Unit, V::Number(x), V::Str(s)]) => V::Number(x + s.len() as f64),
             _ => return Err(format!("bad call to test.{name}")),
         })
     }

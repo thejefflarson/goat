@@ -15,6 +15,7 @@ shout = foreign \"test\" \"shout\" (String) -> String
 greeting = foreign \"test\" \"greeting\" () -> String
 nothing = foreign \"test\" \"nothing\" () -> String
 mix = foreign \"test\" \"mix\" (Number, Bool, String) -> Number
+afterunit = foreign \"test\" \"afterunit\" (Unit, Number, String) -> Number
 ";
 
 fn go(runtime: Runtime, body: &str) -> (String, Vec<String>) {
@@ -93,6 +94,12 @@ fn mixed_parameters_arrive_in_order(runtime: Runtime) {
             "mix(2, true, \"A!\")"
         ]
     );
+}
+
+fn arguments_after_a_unit_parameter_arrive_in_their_own_slots(runtime: Runtime) {
+    let (printed, log) = go(runtime, "print(afterunit(note(1), 40, \"ab\"))");
+    assert_eq!(printed, "42");
+    assert_eq!(log, ["note(1)", "afterunit(unit, 40, \"ab\")"]);
 }
 
 fn a_foreign_function_is_a_value(runtime: Runtime) {
@@ -301,4 +308,4 @@ fn the_foreign_types_example_imports_its_functions_and_the_drop() {
     assert_eq!(imports, ["draw_image", "image-drop", "load_image"]);
 }
 
-conformance::suite!(Wasmtime Wamr Native; a_number_round_trips a_bool_round_trips unit_calls_in_discard_positions_run_once_each_in_order a_unit_call_whose_value_is_the_program_runs a_string_goes_to_the_host_and_a_string_comes_back a_returned_string_is_owned_borrowed_by_calls_and_then_freed strings_returned_by_the_host_free_whether_or_not_they_are_used an_empty_string_crosses_the_boundary mixed_parameters_arrive_in_order a_foreign_function_is_a_value calls_inside_functions_closures_and_loops_run_every_time a_program_run_without_its_host_function_fails_to_link a_handle_goes_to_the_host_and_is_released_once_when_goat_lets_go a_handle_nothing_uses_is_still_released every_handle_made_in_a_loop_is_released_once handles_of_one_type_compare_for_identity a_shared_handle_is_released_after_its_last_reference records_holding_handles_compare_by_them print_shows_the_type_name_never_the_number);
+conformance::suite!(Wasmtime Wamr Native; a_number_round_trips a_bool_round_trips unit_calls_in_discard_positions_run_once_each_in_order a_unit_call_whose_value_is_the_program_runs a_string_goes_to_the_host_and_a_string_comes_back a_returned_string_is_owned_borrowed_by_calls_and_then_freed strings_returned_by_the_host_free_whether_or_not_they_are_used an_empty_string_crosses_the_boundary mixed_parameters_arrive_in_order arguments_after_a_unit_parameter_arrive_in_their_own_slots a_foreign_function_is_a_value calls_inside_functions_closures_and_loops_run_every_time a_program_run_without_its_host_function_fails_to_link a_handle_goes_to_the_host_and_is_released_once_when_goat_lets_go a_handle_nothing_uses_is_still_released every_handle_made_in_a_loop_is_released_once handles_of_one_type_compare_for_identity a_shared_handle_is_released_after_its_last_reference records_holding_handles_compare_by_them print_shows_the_type_name_never_the_number);
