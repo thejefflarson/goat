@@ -138,8 +138,11 @@ pub(super) struct Progress {
 impl Lower {
     /// The list sugar builds the tags of the prelude's `tag List = Empty | Link(_, List)`.
     pub(super) fn require_list(&mut self, span: Span) {
-        if LIST_TAGS.iter().any(|tag| !self.tags.contains_key(*tag)) {
-            self.errors.push(GoatError::new(
+        if LIST_TAGS
+            .iter()
+            .any(|tag| !self.tags.by_name.contains_key(*tag))
+        {
+            self.diag.errors.push(GoatError::new(
                 span,
                 "lists come from the prelude's `tag List = Empty | Link(_, List)`, which this program doesn't have",
             ));
@@ -151,14 +154,15 @@ impl Lower {
         let span = self.span_of(&pair);
         self.require_list(span);
         let items: Vec<Node> = pair.children().flat_map(|a| a.children()).collect();
-        if self.depth + items.len() > MAX_DEPTH {
-            self.errors
+        if self.budget.depth + items.len() > MAX_DEPTH {
+            self.diag
+                .errors
                 .push(GoatError::new(span, "list has too many items to write out"));
             return self.node(span, ExprKind::Unit);
         }
-        self.depth += items.len();
+        self.budget.depth += items.len();
         let items: Vec<Expr> = items.into_iter().map(|a| self.lower_expr(a)).collect();
-        self.depth -= items.len();
+        self.budget.depth -= items.len();
         let empty = self.tag_node(span, "Empty".into(), Vec::new());
         items.into_iter().rev().fold(empty, |tail, item| {
             let at = item.span;
@@ -185,7 +189,7 @@ impl Lower {
                     .as_ref()
                     .is_some_and(|(n, _): &(String, Span)| *n == name);
             if taken {
-                self.errors.push(GoatError::new(
+                self.diag.errors.push(GoatError::new(
                     name_span,
                     format!("duplicate binding `{name}` in pattern"),
                 ));
@@ -220,7 +224,7 @@ impl Lower {
                 let pattern = self.list_pattern(pattern);
                 rows.push((pattern, Then::Arm(body), false));
             } else {
-                self.errors.push(GoatError::new(
+                self.diag.errors.push(GoatError::new(
                     self.span_of(&pattern),
                     "a `match` on a list can't mix list patterns with tag patterns",
                 ));
@@ -277,12 +281,13 @@ impl Lower {
             .map(|(p, ..)| 2 * p.items.len() + 2)
             .max()
             .unwrap_or(0);
-        if self.depth + extra > MAX_DEPTH {
-            self.errors
+        if self.budget.depth + extra > MAX_DEPTH {
+            self.diag
+                .errors
                 .push(GoatError::new(span, "list pattern nested too deeply"));
             return self.node(span, ExprKind::Unit);
         }
-        self.depth += extra;
+        self.budget.depth += extra;
         let live = (0..rows.len())
             .map(|row| Progress {
                 row,
@@ -298,7 +303,7 @@ impl Lower {
         };
         let tree = self.build_list_tree(&mut m, scrutinee, live);
         self.lower_unreached_arms(&mut m);
-        self.depth -= extra;
+        self.budget.depth -= extra;
         tree.unwrap_or_else(|| self.node(span, ExprKind::Unit))
     }
 
@@ -321,7 +326,7 @@ impl Lower {
             let body = self.list_leaf(m, at);
             let pattern = Pattern {
                 tag: "Empty".into(),
-                group: self.tags.get("Empty").cloned().flatten(),
+                group: self.tags.by_name.get("Empty").cloned().flatten(),
                 span,
                 payload: PatternPayload::None,
             };
@@ -352,7 +357,7 @@ impl Lower {
             };
             let pattern = Pattern {
                 tag: "Link".into(),
-                group: self.tags.get("Link").cloned().flatten(),
+                group: self.tags.by_name.get("Link").cloned().flatten(),
                 span,
                 payload: PatternPayload::Fields(vec![
                     ("0".into(), binder(head, "head")),
@@ -399,10 +404,11 @@ impl Lower {
         let first_time = !std::mem::replace(lowered, true);
         let then = then.clone();
 
-        self.list_leaves += 1;
-        if self.list_leaves > MAX_LIST_LEAVES {
-            if self.list_leaves == MAX_LIST_LEAVES + 1 {
-                self.errors
+        self.budget.list_leaves += 1;
+        if self.budget.list_leaves > MAX_LIST_LEAVES {
+            if self.budget.list_leaves == MAX_LIST_LEAVES + 1 {
+                self.diag
+                    .errors
                     .push(GoatError::new(span, "list patterns expand too far here"));
             }
             return self.node(span, ExprKind::Unit);
@@ -421,13 +427,13 @@ impl Lower {
             )
             .collect();
 
-        self.scopes.push();
+        self.names.scopes.push();
         let bindings: Vec<_> = names
             .into_iter()
             .map(|(name, span, from)| (self.bind(&name), name, span, from))
             .collect();
         let body = self.relower(first_time, |this| this.lower_then(then, span));
-        self.scopes.pop();
+        self.names.scopes.pop();
 
         bindings
             .into_iter()
@@ -449,11 +455,11 @@ impl Lower {
     /// Lower with `f`, discarding the diagnostics it adds when an earlier
     /// lowering of the same source already reported them.
     pub(super) fn relower<T>(&mut self, first_time: bool, f: impl FnOnce(&mut Self) -> T) -> T {
-        let (errors, warnings) = (self.errors.len(), self.warnings.len());
+        let (errors, warnings) = (self.diag.errors.len(), self.diag.warnings.len());
         let out = f(self);
         if !first_time {
-            self.errors.truncate(errors);
-            self.warnings.truncate(warnings);
+            self.diag.errors.truncate(errors);
+            self.diag.warnings.truncate(warnings);
         }
         out
     }
@@ -474,7 +480,7 @@ impl Lower {
                 continue;
             }
             let span = m.rows[row].0.span;
-            self.errors.push(GoatError::new(
+            self.diag.errors.push(GoatError::new(
                 span,
                 "this arm never matches; earlier arms already cover every list it would",
             ));
@@ -540,7 +546,7 @@ impl Lower {
         let span = pattern.span;
         let sources: Vec<Symbol> = items.iter().map(|_| self.fresh_symbol()).collect();
         let (named, spare) = sources.split_at(pattern.items.len());
-        self.scopes.push();
+        self.names.scopes.push();
         let mut bindings: Vec<(Symbol, String, Span, Expr)> = Vec::new();
         for ((name, name_span), from) in pattern.items.iter().zip(named) {
             let value = self.list_var(*name_span, *from);
@@ -555,7 +561,7 @@ impl Lower {
             bindings.push((self.bind(name), name.clone(), *name_span, value));
         }
         let body = self.lower_then(Then::Rest(rest), span);
-        self.scopes.pop();
+        self.names.scopes.pop();
         let named = bindings
             .into_iter()
             .rev()

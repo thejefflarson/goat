@@ -65,9 +65,9 @@ pub(super) fn chain_depth(kids: &Peekable<Children>) -> usize {
 impl Lower {
     pub(super) fn lower_goat(&mut self, goat: Goat) -> Expr {
         let span = self.span_of(&goat.node());
-        self.scopes.push();
+        self.names.scopes.push();
         let body = goat.body().map(|block| self.lower_expr(block.node()));
-        self.scopes.pop();
+        self.names.scopes.pop();
         body.unwrap_or_else(|| self.node(span, ExprKind::Unit))
     }
 
@@ -77,7 +77,7 @@ impl Lower {
     /// siblings, so [`Self::lower_operand`] consumes them before the next
     /// operator.
     pub(super) fn lower_expr(&mut self, pair: Node) -> Expr {
-        let scopes = self.scopes.len();
+        let scopes = self.names.scopes.len();
         let end = self.span_of(&pair);
         let mut inner = pair.children().peekable();
         let mut spine = Vec::new();
@@ -93,23 +93,24 @@ impl Lower {
             let is_binding = first.is_rule(Rule::Declaration);
             let span = self.span_of(first);
             let added = if is_binding { 1 } else { chain_depth(&inner) };
-            if self.depth + added > MAX_DEPTH {
-                self.errors
+            if self.budget.depth + added > MAX_DEPTH {
+                self.diag
+                    .errors
                     .push(GoatError::new(span, "expression nested too deeply"));
                 tail = Some(self.node(span, ExprKind::Unit));
                 break;
             }
-            self.depth += added;
+            self.budget.depth += added;
             if is_binding {
                 let declaration = required(inner.next(), "a declaration was peeked");
                 let mut binding = self.lower_declaration_head(declaration, inner.clone());
                 binding.span = binding.span.to(end);
                 spine.push(binding);
-                self.depth -= added;
+                self.budget.depth -= added;
                 continue;
             }
             let (expr, sequenced) = self.lower_expr_chain(&mut inner);
-            self.depth -= added;
+            self.budget.depth -= added;
             if !sequenced {
                 tail = Some(expr);
                 break;
@@ -125,7 +126,7 @@ impl Lower {
                 tail = Some(self.node(span, ExprKind::Unit));
             }
         }
-        self.scopes.truncate(scopes);
+        self.names.scopes.truncate(scopes);
         while let Some(binding) = spine.pop() {
             tail = Some(self.bound(binding, tail));
         }
@@ -248,7 +249,7 @@ impl Lower {
                         },
                     );
                     if postfix.is_rule(Rule::Take) {
-                        self.takes.insert(
+                        self.rewrites.takes.insert(
                             field.id,
                             Take {
                                 receiver,
@@ -331,7 +332,7 @@ impl Lower {
         } else {
             ReceiverKind::Path
         };
-        self.dot_calls.insert(
+        self.rewrites.dot_calls.insert(
             app.id,
             DotCall {
                 span,
@@ -378,7 +379,7 @@ impl Lower {
         {
             Ok(ExprKind::Str(message)) => self.node(span, ExprKind::Trap(message)),
             _ => {
-                self.errors.push(GoatError::new(
+                self.diag.errors.push(GoatError::new(
                     span,
                     "`trap` takes one message, written out in quotes",
                 ));
@@ -414,7 +415,7 @@ impl Lower {
                     i64::MAX
                 )
             };
-            self.errors.push(GoatError::new(span, message));
+            self.diag.errors.push(GoatError::new(span, message));
             ExprKind::Int(0)
         });
         self.node(span, kind)
@@ -556,7 +557,7 @@ impl Lower {
                 Some('\\') => out.push('\\'),
                 Some('n') => out.push('\n'),
                 Some('t') => out.push('\t'),
-                Some(other) => self.errors.push(GoatError::new(
+                Some(other) => self.diag.errors.push(GoatError::new(
                     span,
                     format!("unknown escape `\\{other}` in string"),
                 )),
@@ -576,9 +577,9 @@ impl Lower {
             return self.node(span, ExprKind::Builtin(builtin));
         }
         if let Some(symbol) = self.resolve(&name)
-            && self.foreign_types.contains_key(&symbol)
+            && self.names.foreign_types.contains_key(&symbol)
         {
-            self.errors.push(GoatError::new(
+            self.diag.errors.push(GoatError::new(
                 span,
                 format!(
                     "`{name}` is a type the host owns, not a value; use it in a `foreign` signature"
@@ -586,7 +587,7 @@ impl Lower {
             ));
         }
         let symbol = self.resolve(&name).unwrap_or_else(|| {
-            let hint = self.similar_tag(&name).map_or_else(String::new, |tag| {
+            let hint = self.tags.similar(&name).map_or_else(String::new, |tag| {
                 format!(", did you mean the tag `{tag}`?")
             });
             let message = if name == SELF_NAME {
@@ -594,7 +595,7 @@ impl Lower {
             } else {
                 format!("unknown name `{name}`{hint}")
             };
-            self.errors.push(GoatError::new(span, message));
+            self.diag.errors.push(GoatError::new(span, message));
             self.fresh_symbol()
         });
         self.node(span, ExprKind::Var { symbol, name })
