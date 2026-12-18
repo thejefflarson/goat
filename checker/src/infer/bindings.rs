@@ -396,7 +396,7 @@ impl Inferer {
                 let value_ty = self.infer(value);
                 let frame = required(self.blocks.frames.pop(), "the frame pushed above");
                 let seed = self.scope.env[symbol].ty.clone();
-                self.unify(&value_ty, &seed, value.span);
+                unify(&mut self.u, &mut self.diag, &value_ty, &seed, value.span);
                 let flows = self.flows.pending.split_off(flows_from);
                 self.flows.members.insert(*symbol, flows);
                 self.settle(deferred, *symbol, &frame.uses);
@@ -406,14 +406,14 @@ impl Inferer {
                 let value_ty = self.infer(value);
                 let rec = match unbind_env(&mut self.scope, &mut self.u, symbol) {
                     Some(seed) => {
-                        self.unify(&value_ty, &seed.ty, value.span);
+                        unify(&mut self.u, &mut self.diag, &value_ty, &seed.ty, value.span);
                         seed.ty
                     }
                     None => value_ty,
                 };
                 if is_function || is_syntactic_value(value) {
                     let flows = self.flows.pending.split_off(flows_from);
-                    self.solve_flows(flows);
+                    solve_flows(&mut self.u, &mut self.diag, flows);
                 }
                 let bare_numeral = is_bare_numeral(value);
                 if is_function || bare_numeral || is_syntactic_value(value) {
@@ -478,7 +478,7 @@ impl Inferer {
             .filter_map(|m| self.flows.members.remove(m))
             .flatten()
             .collect();
-        self.solve_flows(flows);
+        solve_flows(&mut self.u, &mut self.diag, flows);
         let seeds: Vec<(Symbol, Ty)> = members
             .iter()
             .filter_map(|m| Some((*m, unbind_env(&mut self.scope, &mut self.u, m)?.ty)))

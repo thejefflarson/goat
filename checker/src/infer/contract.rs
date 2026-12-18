@@ -129,7 +129,13 @@ impl Inferer {
         // A list literal types each element on its own; unifying with one list
         // type makes every element the same `Shape`.
         let (item, binder) = (self.u.fresh(), self.u.fresh_id());
-        self.unify(shapes, &list(binder, item.clone()), binding.span);
+        unify(
+            &mut self.u,
+            &mut self.diag,
+            shapes,
+            &list(binder, item.clone()),
+            binding.span,
+        );
         let Ty::Variant(row) = self.resolve_head(&item) else {
             return;
         };
@@ -189,7 +195,7 @@ impl Inferer {
         what: &str,
     ) {
         let before = self.diag.errors.len();
-        self.unify(actual, expected, binding.span);
+        unify(&mut self.u, &mut self.diag, actual, expected, binding.span);
         let expected = self.shown_ty(expected);
         for error in &mut self.diag.errors[before..] {
             error.message = format!("{what} `{expected}`: {}", error.message);
@@ -204,7 +210,7 @@ impl Inferer {
         what: &str,
     ) {
         let before = self.diag.errors.len();
-        self.unify(actual, model, binding.span);
+        unify(&mut self.u, &mut self.diag, actual, model, binding.span);
         for error in &mut self.diag.errors[before..] {
             error.message = format!(
                 "{what} must have the type of init's value: {}",

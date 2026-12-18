@@ -39,7 +39,14 @@ impl Inferer {
             let ty = self.infer(operand);
             let before = self.diag.errors.len();
             let found = text(&self.diag, &self.undecided_as_int(self.u.resolve(&ty)));
-            self.unify_use(operand, &ty, &Ty::Bool, operand.span);
+            unify_use(
+                &mut self.u,
+                &mut self.diag,
+                operand,
+                &ty,
+                &Ty::Bool,
+                operand.span,
+            );
             if let Some(err) = self.diag.errors[before..].first_mut()
                 && err.message.starts_with("type mismatch")
             {
@@ -104,20 +111,37 @@ impl Inferer {
                 else_branch,
             } => {
                 let cond_ty = self.infer(cond);
-                self.unify_use(cond, &cond_ty, &Ty::Bool, cond.span);
+                unify_use(
+                    &mut self.u,
+                    &mut self.diag,
+                    cond,
+                    &cond_ty,
+                    &Ty::Bool,
+                    cond.span,
+                );
                 let then_ty = self.infer(then_branch);
                 match else_branch {
                     Some(else_expr) => {
                         let else_ty = self.infer(else_expr);
                         let spans = [then_branch.span, else_expr.span];
-                        let joined =
-                            self.join([(&then_ty, spans[0]), (&else_ty, spans[1])], None, |this| {
-                                this.unify(&else_ty, &then_ty, spans[1])
-                            });
+                        let joined = join(
+                            &mut self.u,
+                            &mut self.diag,
+                            &mut self.flows,
+                            [(&then_ty, spans[0]), (&else_ty, spans[1])],
+                            None,
+                            |u, diag| unify(u, diag, &else_ty, &then_ty, spans[1]),
+                        );
                         joined.unwrap_or(then_ty)
                     }
                     None => {
-                        self.unify(&then_ty, &Ty::Unit, then_branch.span);
+                        unify(
+                            &mut self.u,
+                            &mut self.diag,
+                            &then_ty,
+                            &Ty::Unit,
+                            then_branch.span,
+                        );
                         Ty::Unit
                     }
                 }
@@ -129,7 +153,15 @@ impl Inferer {
             ExprKind::Bin { op, lhs, rhs } => {
                 let lhs_ty = self.infer(lhs);
                 let rhs_ty = self.infer(rhs);
-                self.type_bin(expr, *op, (lhs, lhs_ty), (rhs, rhs_ty))
+                type_bin(
+                    &mut self.u,
+                    &mut self.diag,
+                    &mut self.flows,
+                    expr,
+                    *op,
+                    (lhs, lhs_ty),
+                    (rhs, rhs_ty),
+                )
             }
             ExprKind::Builtin(Builtin::Describe) => self.describe_ty(expr),
             ExprKind::Builtin(Builtin::WriteText) => Ty::func(vec![Ty::Str], Ty::Unit),
@@ -163,7 +195,13 @@ impl Inferer {
                     method: Arc::new(method.clone()),
                     rest: Arc::new(rest),
                 });
-                self.unify(&record_ty, &expected, expr.span);
+                unify(
+                    &mut self.u,
+                    &mut self.diag,
+                    &record_ty,
+                    &expected,
+                    expr.span,
+                );
                 if let Some(take) = self.dots.takes.get(&expr.id).cloned() {
                     self.check_take(expr.id, &take, &method, &record_ty);
                 }
@@ -203,11 +241,25 @@ impl Inferer {
                         for slot in group.slots_of(name) {
                             if let Some(&span) = spans.get(slot) {
                                 mark_element(&mut payload_ty, slot, span);
-                                self.share_slot(&mut payload_ty, (group, name, slot), span);
+                                share_slot(
+                                    &mut self.u,
+                                    &mut self.flows,
+                                    &mut payload_ty,
+                                    (group, name, slot),
+                                    span,
+                                );
                             }
                         }
                     }
-                    return self.construct_grouped(group, name, &payload_ty, parts, expr.span);
+                    return construct_grouped(
+                        &mut self.u,
+                        &mut self.diag,
+                        group,
+                        name,
+                        &payload_ty,
+                        parts,
+                        expr.span,
+                    );
                 }
                 Ty::Variant(Row::Extend {
                     at: Default::default(),
@@ -260,10 +312,16 @@ impl Inferer {
                 rest: Arc::new(expected),
             };
         }
-        self.unify(&record_ty, &Ty::Record(expected), span);
+        unify(
+            &mut self.u,
+            &mut self.diag,
+            &record_ty,
+            &Ty::Record(expected),
+            span,
+        );
         let banned = labels.iter().cloned().collect();
         if let Some(label) = self.u.lack(&tail, &banned) {
-            self.report_hidden_label(span, &label);
+            report_hidden_label(&self.u, &mut self.diag, span, &label);
         }
         Ty::Record(tail)
     }
@@ -279,7 +337,13 @@ impl Inferer {
             Ty::Variant(_) => true,
             Ty::Var(_) => {
                 let open = Ty::Variant(self.u.fresh_row());
-                self.unify(&scrut_ty, &open, scrutinee.span);
+                unify(
+                    &mut self.u,
+                    &mut self.diag,
+                    &scrut_ty,
+                    &open,
+                    scrutinee.span,
+                );
                 true
             }
             other => {
@@ -301,7 +365,13 @@ impl Inferer {
             let binder = self.u.fresh_id();
             let args: Vec<TypeVar> = (0..group.params).map(|_| self.u.fresh_id()).collect();
             let whole = group.instantiate_with(binder, &args);
-            self.unify(&scrut_ty, &whole, scrutinee.span);
+            unify(
+                &mut self.u,
+                &mut self.diag,
+                &scrut_ty,
+                &whole,
+                scrutinee.span,
+            );
         }
 
         let mut result: Option<(Ty, Span)> = None;
@@ -412,7 +482,7 @@ impl Inferer {
             method: Arc::new(PLAIN),
             rest: Arc::new(self.u.fresh_row()),
         });
-        self.unify(scrut_ty, &expected, span);
+        unify(&mut self.u, &mut self.diag, scrut_ty, &expected, span);
     }
 
     /// A `match` with no `else` must cover every tag the scrutinee can be, and
@@ -443,9 +513,14 @@ impl Inferer {
     pub(super) fn join_branch(&mut self, result: &mut Option<(Ty, Span)>, ty: Ty, span: Span) {
         match result {
             Some((first, first_span)) => {
-                let joined = self.join([(first, *first_span), (&ty, span)], None, |this| {
-                    this.unify(&ty, first, span)
-                });
+                let joined = join(
+                    &mut self.u,
+                    &mut self.diag,
+                    &mut self.flows,
+                    [(first, *first_span), (&ty, span)],
+                    None,
+                    |u, diag| unify(u, diag, &ty, first, span),
+                );
                 if let Some(joined) = joined {
                     *first = joined;
                 }

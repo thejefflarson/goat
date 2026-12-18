@@ -52,12 +52,19 @@ impl Inferer {
                 let expected = Ty::func(arg_tys, ret.clone());
                 let before = self.diag.errors.len();
                 self.diag.call = Some(span);
-                self.unify_use(callee, &callee_ty, &expected, span);
+                unify_use(
+                    &mut self.u,
+                    &mut self.diag,
+                    callee,
+                    &callee_ty,
+                    &expected,
+                    span,
+                );
                 self.diag.call = None;
                 if let (Some(receiver), Some(hole)) = (receiver, hole)
                     && self.diag.errors.len() == before
                 {
-                    self.unify(&hole, &receiver, args[0].span);
+                    unify(&mut self.u, &mut self.diag, &hole, &receiver, args[0].span);
                 }
                 if self.diag.errors.len() > before
                     && let Some(message) = self.dot_call_message(id, &head, args, before)
@@ -102,7 +109,14 @@ impl Inferer {
                 return None;
             }
             if flag != PLAIN {
-                self.unify_method(&dot.label, &flag, &METHOD, span);
+                unify_method(
+                    &mut self.u,
+                    &mut self.diag,
+                    &dot.label,
+                    &flag,
+                    &METHOD,
+                    span,
+                );
                 return None;
             }
             let source = &self.dots.source;

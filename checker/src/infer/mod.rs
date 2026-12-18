@@ -71,6 +71,7 @@ use std::sync::Arc;
 
 use bindings::*;
 use diagnose::*;
+use held::*;
 use numbers::*;
 use records::*;
 use scheme::*;
