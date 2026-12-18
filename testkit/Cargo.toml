@@ -8,6 +8,7 @@ description = "Shared helpers for goat's tests."
 
 [dependencies]
 goat_checker = { path = "../checker" }
+goat_interface = { version = "0.1.0", path = "../interface" }
 goat_mir = { version = "0.1.0", path = "../mir" }
 goat_unify = { version = "0.1.0", path = "../unify" }
 

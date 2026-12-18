@@ -1,7 +1,9 @@
 //! The limits that keep the checker bounded: nesting depth, type size and term
 //! count, each a spanned error.
 
-use goat_checker::{ErrorKind, check_with_prelude};
+use goat_checker::ErrorKind;
+
+use goat_testkit::turtle::check_with_prelude;
 use goat_testkit::{LISTS_AND_PRINT, checks, first_error, type_of, type_or_error};
 
 fn chain(n: usize) -> String {

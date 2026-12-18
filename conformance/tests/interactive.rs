@@ -91,7 +91,7 @@ fn sketch_script() -> Vec<Event> {
 }
 
 fn program(source: &str) -> Program {
-    let checked = goat_checker::check(source).expect("program type-checks");
+    let checked = goat_testkit::turtle::check(source).expect("program type-checks");
     let program = goat_mir::mono(&checked).expect("program monomorphizes");
     assert_eq!(goat_mir::verify(&program), Ok(()));
     program

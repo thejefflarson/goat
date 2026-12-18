@@ -135,21 +135,24 @@ pub(super) fn infer_with_variable_markers(
         .collect();
     let number_vars = inf
         .u
+        .store
         .kinds
         .iter()
         .filter(|(_, kinds)| kinds.is_scalar())
         .map(|(var, _)| var)
         .collect();
-    let var_kinds = inf.u.kinds.iter().map(|(v, k)| (v, *k)).collect();
-    let row_var_kinds = inf.u.row_kinds.iter().map(|(v, k)| (v, *k)).collect();
+    let var_kinds = inf.u.store.kinds.iter().map(|(v, k)| (v, *k)).collect();
+    let row_var_kinds = inf.u.store.row_kinds.iter().map(|(v, k)| (v, *k)).collect();
     let row_lacks = inf
         .u
+        .store
         .lacks
         .iter()
         .map(|(v, labels)| (v, labels.clone()))
         .collect();
     let cycle_cuts = inf
         .u
+        .report
         .forced_absent
         .iter()
         .filter(|f| matches!(f.why, Forced::Cycle))
@@ -323,7 +326,7 @@ impl Inferer {
             // call's result bound to a temporary) stays that variable: opening it
             // would copy the whole record type into every use.
             if let Ty::Var(var) = self.u.resolve(ty)
-                && self.u.self_defs.contains_key(&var)
+                && self.u.store.self_defs.contains_key(&var)
             {
                 slots.push(Err(Scheme::mono(Ty::Var(var))));
             } else {

@@ -463,13 +463,13 @@ fn the_plain_kinds_step_leaves_what_the_rest_of_the_unifier_leaves() {
                     (
                         u.resolve(&Ty::Var(1)),
                         u.resolve(&Ty::Var(2)),
-                        u.kinds.get(&1).copied(),
-                        u.kinds.get(&2).copied(),
-                        u.kinds.get(&3).copied(),
-                        u.kinds.get(&4).copied(),
-                        u.row_kinds.get(&7).copied(),
+                        u.store.kinds.get(&1).copied(),
+                        u.store.kinds.get(&2).copied(),
+                        u.store.kinds.get(&3).copied(),
+                        u.store.kinds.get(&4).copied(),
+                        u.store.row_kinds.get(&7).copied(),
                         u.bound.clone(),
-                        u.raised.len(),
+                        u.report.raised.len(),
                     )
                 };
                 assert_eq!(

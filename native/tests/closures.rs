@@ -49,7 +49,7 @@ fn the_interpreter_wasm_and_native_agree_on_closures() {
     need_clang!();
     for profile in [Profile::Desktop, Profile::Embedded] {
         for source in CORPUS {
-            let host = HostInterface::new(goat_checker::PRELUDE);
+            let host = HostInterface::new(goat::host::turtle::PRELUDE);
             let (expected, live) = interpreted(profile, source);
             assert_eq!(live, 0, "the interpreter leaked: {source}");
             let (wasm, _) = goat::compile(source, goat::Target::Wasm(profile), &host)
@@ -73,7 +73,7 @@ fn closures_are_built_called_and_freed() {
     need_clang!();
     let source = "add = program(a) do program(b) do a + b done done\n\
                   f = add(10)\nr = f(5)\nr + 0";
-    let host = HostInterface::new(goat_checker::PRELUDE);
+    let host = HostInterface::new(goat::host::turtle::PRELUDE);
     let run = build(Profile::Desktop, source, &host)
         .unwrap()
         .run(NoHost)
@@ -239,7 +239,7 @@ const DEEP_CLOSURE: &str = "make = program(k) do\n\
      done\ngo = make(0)\nr = go(100)\nprint(r);\nr + 0";
 
 fn embedded_native(source: &str, call_depth: u32) -> Run<NoHost> {
-    let checked = goat_checker::check(source).expect("type-checks");
+    let checked = goat_testkit::turtle::check(source).expect("type-checks");
     let program = goat_mir::mono_for(&checked, Profile::Embedded).expect("monomorphizes");
     assert_eq!(verify(&program), Ok(()), "{source}");
     let options = EmitOptions {
@@ -258,7 +258,7 @@ fn embedded_wasm(source: &str, call_depth: u32) -> goat::runtime::Finished<NoHos
         call_depth,
         ..EmbeddedLimits::default()
     };
-    let host = HostInterface::new(goat_checker::PRELUDE);
+    let host = HostInterface::new(goat::host::turtle::PRELUDE);
     let (wasm, _) = goat::compile(source, goat::Target::Embedded(limits), &host)
         .map(|c| (c.code, c.warnings))
         .expect("compiles");
@@ -297,7 +297,7 @@ fn the_depth_trap_fires_where_embedded_wasm_fires() {
 #[test]
 fn a_desktop_program_has_no_depth_bound() {
     need_clang!();
-    let host = HostInterface::new(goat_checker::PRELUDE);
+    let host = HostInterface::new(goat::host::turtle::PRELUDE);
     let run = build(Profile::Desktop, DEEP, &host)
         .unwrap()
         .run(NoHost)
@@ -309,7 +309,7 @@ fn a_desktop_program_has_no_depth_bound() {
 #[test]
 fn a_target_without_tail_calls_says_why() {
     let source = "f = program(n) do n + 1 done\ng = program(n) do f(n) done\ng(1)";
-    let checked = goat_checker::check(source).expect("type-checks");
+    let checked = goat_testkit::turtle::check(source).expect("type-checks");
     let program = goat_mir::mono_for(&checked, Profile::Desktop).expect("monomorphizes");
     let options = EmitOptions {
         abi: Abi {

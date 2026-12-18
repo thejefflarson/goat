@@ -15,7 +15,7 @@ mod events;
 #[cfg(feature = "native")]
 pub mod format;
 mod frame;
-pub mod host;
+pub use goat_interface as host;
 #[cfg(feature = "native")]
 pub mod runtime;
 
@@ -190,9 +190,9 @@ mod tests {
 
     #[test]
     fn a_malformed_program_is_a_compiler_error_not_a_module() {
+        let host = HostInterface::of(HostKind::Turtle);
         let checked =
-            goat_checker::check_with_prelude(HostInterface::of(HostKind::Turtle).prelude(), "1")
-                .expect("checks");
+            goat_checker::check_with_vocab(host.prelude(), host.vocab(), "1").expect("checks");
         let mut program = goat_mir::mono_for(&checked, Profile::Desktop).expect("lowers");
         assert!(verify_mir(&program).is_ok());
         program.funcs.clear();
@@ -256,7 +256,7 @@ mod tests {
     fn the_turtle_host_is_the_built_in_prelude() {
         assert_eq!(
             HostInterface::of(HostKind::Turtle).prelude(),
-            goat_checker::PRELUDE
+            crate::host::turtle::PRELUDE
         );
     }
 

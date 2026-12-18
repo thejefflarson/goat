@@ -1,7 +1,9 @@
 //! Records: field access, spreads, destructuring and rest patterns, and the
 //! method-flag errors on a dotted call.
 
-use goat_checker::{ErrorKind, check_with_prelude};
+use goat_checker::ErrorKind;
+
+use goat_testkit::turtle::check_with_prelude;
 use goat_testkit::{LISTS_AND_PRINT, checks, first_error, type_of};
 
 #[test]

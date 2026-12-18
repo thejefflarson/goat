@@ -2,7 +2,8 @@
 //! equivalence corpus is checked and the record pairs `unify_plain` kept whole are counted
 //! against those it handed to `Unifier::unify_row`. Run with `--no-capture` to see the numbers.
 
-use goat_checker::{Vocab, check_with_stats};
+use goat_checker::check_with_stats;
+use goat_testkit::turtle;
 use goat_unify::stats::{CallClass, Escape, Stats};
 use std::path::{Path, PathBuf};
 
@@ -10,7 +11,7 @@ const ROOTS: [&str; 5] = [
     "examples",
     "prelude",
     "editor",
-    "goat/src/host",
+    "interface/src",
     "checker/tests/equivalence",
 ];
 
@@ -50,8 +51,8 @@ fn the_corpus_reports_how_much_record_traffic_stays_plain() {
             .spawn(move || {
                 let mut stats = stats;
                 drop(check_with_stats(
-                    goat_checker::PRELUDE,
-                    &Vocab::turtle(),
+                    turtle::PRELUDE,
+                    &turtle::vocab(),
                     &source,
                     &mut stats,
                 ));

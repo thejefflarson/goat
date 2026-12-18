@@ -1,6 +1,7 @@
 //! The editor's hosts: one that edits text and one that reads a color theme.
 
-use crate::{Row, Ty, Vocab};
+use goat_checker::Vocab;
+use goat_checker::ty::{Row, Ty};
 use goat_checker::vocab::{EventTag, SceneCalls, ShapeTag};
 
 fn record<const N: usize>(fields: [(&str, Ty); N]) -> Ty {

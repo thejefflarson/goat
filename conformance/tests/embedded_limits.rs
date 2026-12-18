@@ -15,7 +15,7 @@ const BUILD: &str = "build = program(n, acc) do \
 const DEEP: &str = "down = program(n) do if n < 1 then 0 else 1 + down(n - 1) done done ";
 
 fn wasm_with(profile: Profile, limits: EmbeddedLimits, src: &str) -> Vec<u8> {
-    let checked = goat_checker::check(src).expect("type-checks");
+    let checked = goat_testkit::turtle::check(src).expect("type-checks");
     let program = goat_mir::mono_for(&checked, profile).expect("monomorphizes");
     assert_eq!(goat_mir::verify(&program), Ok(()), "{src}");
     emit_with_limits(&program, limits).expect("emits")

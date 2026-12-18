@@ -11,7 +11,7 @@ use goat_mir::*;
 const MK: &str = "mk = program(x, y) do {x: x, y: y} done\n";
 
 fn lower(src: &str) -> Program {
-    let p = mono(&goat_checker::check(src).expect("checks")).expect("lowers");
+    let p = mono(&goat_testkit::turtle::check(src).expect("checks")).expect("lowers");
     assert_eq!(verify(&p), Ok(()), "{src}");
     p
 }

@@ -1,12 +1,15 @@
 //! Unifying two rows: entries of uncertain presence, the labels a row lacks, and the cuts that
 //! break a row's cycle.
 
+use super::constrain::never_meets;
+use super::resolve::{head, occurs_deep, resolve, resolve_row, resolve_spine};
 use super::{
-    Forced, ForcedAbsent, Peel, RowKind, Spent, Unifier, UnifyFailure, front, heads_clash,
-    origin_at,
+    Caches, Forced, ForcedAbsent, Peel, RowKind, Spent, Unifier, UnifyFailure, check_row_binding,
+    front, heads_clash, origin_at, raise, report_too_complex,
 };
 use crate::budget::Budget;
 use crate::span::Span;
+use crate::subst::store::Store;
 use crate::types::kinds::is_list_tag;
 use crate::types::ty::{ABSENT, PRESENT, Row, Ty, TypeVar};
 use std::collections::BTreeSet;
@@ -20,10 +23,16 @@ impl Unifier {
     /// lacks its label; returns whether any was.
     pub(super) fn cut_row_cycle(&mut self, x: TypeVar, row: &Row, span: Span) -> bool {
         let mut cuts = Vec::new();
-        self.row_cuts(x, &self.resolve_row(row), &mut cuts);
+        row_cuts(
+            &self.store,
+            &self.caches,
+            x,
+            &resolve_row(&self.store, &self.caches, row),
+            &mut cuts,
+        );
         let cut = !cuts.is_empty();
         for (pres, label) in cuts {
-            self.forced_absent.push(ForcedAbsent {
+            self.report.forced_absent.push(ForcedAbsent {
                 label,
                 span,
                 why: Forced::Cycle,
@@ -33,59 +42,14 @@ impl Unifier {
         cut
     }
 
-    pub(super) fn row_cuts(&self, x: TypeVar, row: &Row, out: &mut Vec<(TypeVar, String)>) {
-        let mut row = row;
-        loop {
-            match row {
-                Row::Empty | Row::Var(_) => return,
-                Row::Extend { field, rest, .. } => {
-                    self.ty_cuts(x, field, out);
-                    row = rest;
-                }
-                Row::Maybe {
-                    pres,
-                    label,
-                    field,
-                    rest,
-                    ..
-                } => {
-                    match self.resolve(&Ty::Var(*pres)) {
-                        Ty::Var(root) => {
-                            if self.occurs_deep(x, field) && self.row_lacks(rest, label) {
-                                out.push((root, label.clone()));
-                            }
-                            self.ty_cuts(x, field, out);
-                        }
-                        settled if settled != ABSENT => self.ty_cuts(x, field, out),
-                        _ => {}
-                    }
-                    row = rest;
-                }
-            }
-        }
-    }
-
-    pub(super) fn ty_cuts(&self, x: TypeVar, ty: &Ty, out: &mut Vec<(TypeVar, String)>) {
-        match ty {
-            Ty::Func(args, ret) => {
-                for t in args.iter().chain([&**ret]) {
-                    self.ty_cuts(x, t, out);
-                }
-            }
-            Ty::Record(row) | Ty::Variant(row) => self.row_cuts(x, row, out),
-            Ty::Rec(_, body) => self.ty_cuts(x, body, out),
-            _ => {}
-        }
-    }
-
     pub fn unify_row(&mut self, a: &Row, b: &Row, span: Span, kind: RowKind) {
-        match self.peel(a) {
+        match peel(&self.store, &self.caches, a) {
             Peel::Done => {}
             Peel::Bound(row) => return self.unify_row(&row, b, span, kind),
             Peel::Rest(row) => return self.unify_row(row, b, span, kind),
             Peel::Present(row) => return self.unify_row(&row, b, span, kind),
         }
-        match self.peel(b) {
+        match peel(&self.store, &self.caches, b) {
             Peel::Done => {}
             Peel::Bound(row) => return self.unify_row(a, &row, span, kind),
             Peel::Rest(row) => return self.unify_row(a, row, span, kind),
@@ -96,17 +60,21 @@ impl Unifier {
             (Row::Var(x), Row::Var(y)) if x == y => {}
             (Row::Var(x), other) | (other, Row::Var(x)) => {
                 let mut settled = None;
-                if let Some(banned) = self.lacks.get(x).cloned() {
+                if let Some(banned) = self.store.lacks.get(x).cloned() {
                     if let Some(label) = self.lack(other, &banned) {
                         let failure = UnifyFailure::HiddenLabel {
-                            forced: self.forced_absent.iter().position(|f| f.label == label),
+                            forced: self
+                                .report
+                                .forced_absent
+                                .iter()
+                                .position(|f| f.label == label),
                             label,
                         };
-                        self.raise(span, failure);
+                        raise(&mut self.report, self.store.mark(), span, failure);
                     }
                     // `lack` made entries absent, so they are no part of the row bound.
                     if !matches!(other, Row::Var(_) | Row::Empty) {
-                        settled = Some(self.resolve_spine(other));
+                        settled = Some(resolve_spine(&self.store, &self.caches, other));
                     }
                 }
                 if matches!(&settled, Some(Row::Var(y)) if y == x) {
@@ -114,44 +82,51 @@ impl Unifier {
                 }
                 let other = settled.as_ref().unwrap_or(other);
                 if self.spend_on_row(other, &Budget::for_unfolding()).is_none() {
-                    self.report_too_complex(span);
+                    report_too_complex(&mut self.report, self.store.mark(), span);
                     return;
                 }
                 let bound = if !self.occurs_row_deep(*x, other) {
                     other.clone()
-                } else if let Some(rec) = self.tie_row_knot(*x, kind, &self.resolve_row(other)) {
+                } else if let Some(rec) =
+                    self.tie_row_knot(*x, kind, &resolve_row(&self.store, &self.caches, other))
+                {
                     if self.spend_on_row(&rec, &Budget::for_unfolding()).is_none() {
-                        self.report_too_complex(span);
+                        report_too_complex(&mut self.report, self.store.mark(), span);
                         return;
                     }
                     rec
                 } else if self.cut_row_cycle(*x, other, span) && !self.occurs_row_deep(*x, other) {
                     other.clone()
                 } else {
-                    self.raise(span, UnifyFailure::RowCycle(kind));
+                    raise(
+                        &mut self.report,
+                        self.store.mark(),
+                        span,
+                        UnifyFailure::RowCycle(kind),
+                    );
                     return;
                 };
                 let bound = Rc::new(bound);
-                self.check_row_binding(*x);
+                check_row_binding(&self.quantified, *x);
                 self.store.bind_row(*x, bound.clone());
                 if let Some(kinds) = self.store.take_row_kinds(x) {
                     for kind_to_check in kinds.iter() {
                         let mut seen = Vec::new();
-                        self.sort_site = Some((span, None));
+                        self.report.sort_site = Some((span, None));
                         let verdict = self.constrain_row(
                             &bound,
                             kind_to_check,
                             &mut seen,
                             matches!(kind, RowKind::Record).then_some(&*bound),
                         );
-                        self.sort_site = None;
+                        self.report.sort_site = None;
                         if let Err(violation) = verdict {
                             let whole = kind.wrap(Row::clone(&bound));
                             let failure = UnifyFailure::Violation {
                                 violation,
                                 whole: whole.clone(),
                             };
-                            self.raise(span, failure);
+                            raise(&mut self.report, self.store.mark(), span, failure);
                             break;
                         }
                     }
@@ -230,7 +205,7 @@ impl Unifier {
                             label: label.clone(),
                             rows: [a.clone(), b.clone()],
                         };
-                        self.raise(span, failure);
+                        raise(&mut self.report, self.store.mark(), span, failure);
                     }
                 },
             },
@@ -244,7 +219,7 @@ impl Unifier {
                     label: label.clone(),
                     rows: [a.clone(), b.clone()],
                 };
-                self.raise(span, failure);
+                raise(&mut self.report, self.store.mark(), span, failure);
             }
         }
     }
@@ -259,40 +234,10 @@ impl Unifier {
         span: Span,
     ) -> Result<Option<(Ty, Ty, Ty, Row)>, Spent> {
         if self.spend_on_row(row, &Budget::for_unfolding()).is_none() {
-            self.report_too_complex(span);
+            report_too_complex(&mut self.report, self.store.mark(), span);
             return Err(Spent);
         }
         Ok(self.surface(label, row, optional))
-    }
-
-    /// What stands between `row` and its first field: a row variable bound to
-    /// a row, a field known to be absent, or a field known to be present.
-    pub(super) fn peel<'r>(&self, row: &'r Row) -> Peel<'r> {
-        match row {
-            Row::Var(v) => self
-                .row_subst
-                .get(v)
-                .cloned()
-                .map_or(Peel::Done, Peel::Bound),
-            Row::Maybe {
-                label,
-                pres,
-                field,
-                method,
-                rest,
-            } => match self.resolve(&Ty::Var(*pres)) {
-                absent if absent == ABSENT => Peel::Rest(rest),
-                present if present == PRESENT => Peel::Present(Row::Extend {
-                    at: Default::default(),
-                    label: label.clone(),
-                    field: field.clone(),
-                    method: method.clone(),
-                    rest: rest.clone(),
-                }),
-                _ => Peel::Done,
-            },
-            _ => Peel::Done,
-        }
     }
 
     /// Surface `label` in `row`, returning whether it is present, its field
@@ -308,7 +253,7 @@ impl Unifier {
         row: &Row,
         optional: bool,
     ) -> Option<(Ty, Ty, Ty, Row)> {
-        let resolved = self.resolve_spine(row);
+        let resolved = resolve_spine(&self.store, &self.caches, row);
         self.surface_resolved(label, resolved, optional)
     }
 
@@ -385,11 +330,11 @@ impl Unifier {
                 }
             }
             Row::Var(v) => {
-                let mut banned = self.lacks.get(&v).cloned().unwrap_or_default();
+                let mut banned = self.store.lacks.get(&v).cloned().unwrap_or_default();
                 if banned.contains(label) {
                     return None;
                 }
-                let kinds = self.row_kinds.get(&v).copied().unwrap_or_default();
+                let kinds = self.store.row_kinds.get(&v).copied().unwrap_or_default();
                 if kinds.appendable() && !is_list_tag(label) {
                     return None;
                 }
@@ -431,7 +376,7 @@ impl Unifier {
                         },
                     )
                 };
-                self.check_row_binding(v);
+                check_row_binding(&self.quantified, v);
                 self.store.bind_row(v, Rc::new(grown));
                 Some((pres, field, method, rest))
             }
@@ -441,7 +386,10 @@ impl Unifier {
     /// Make two method flags agree: a variable takes the other side, and a
     /// field cannot be a method in one record and a plain value in the other.
     pub fn unify_method(&mut self, label: &str, a: &Ty, b: &Ty, span: Span) {
-        let (a, b) = (self.resolve(a), self.resolve(b));
+        let (a, b) = (
+            resolve(&self.store, &self.caches, a),
+            resolve(&self.store, &self.caches, b),
+        );
         match (&a, &b) {
             _ if a == b => {}
             (Ty::Var(v), other) | (other, Ty::Var(v)) => {
@@ -451,7 +399,7 @@ impl Unifier {
                 let failure = UnifyFailure::MethodFlag {
                     label: label.to_string(),
                 };
-                self.raise(span, failure);
+                raise(&mut self.report, self.store.mark(), span, failure);
             }
         }
     }
@@ -472,35 +420,11 @@ impl Unifier {
         b_field: &Ty,
         b_rest: &Row,
     ) -> bool {
-        matches!(self.head(a_pres).deref(), Ty::Var(_))
-            && matches!(self.head(b_pres).deref(), Ty::Var(_))
-            && self.fields_clash(a_field, b_field)
-            && self.row_lacks(a_rest, label)
-            && self.row_lacks(b_rest, label)
-    }
-
-    /// Whether no substitution makes two field types equal, by their heads or
-    /// by a variable's constraints a scalar cannot meet (a numeral's type is not
-    /// a `String`).
-    pub fn fields_clash(&self, a: &Ty, b: &Ty) -> bool {
-        let (a, b) = (self.head(a), self.head(b));
-        match (&*a, &*b) {
-            (Ty::Var(v), Ty::Var(w)) => match (self.kinds.get(v), self.kinds.get(w)) {
-                (Some(x), Some(y)) if v != w => {
-                    let mut joined = *x;
-                    for kind in y.iter() {
-                        joined = joined.with(kind);
-                    }
-                    joined.conflicts()
-                }
-                _ => false,
-            },
-            (Ty::Var(v), t) | (t, Ty::Var(v)) => self
-                .kinds
-                .get(v)
-                .is_some_and(|kinds| kinds.iter().any(|kind| self.never_meets(t, kind))),
-            (x, y) => heads_clash(x, y),
-        }
+        matches!(head(&self.store, a_pres).deref(), Ty::Var(_))
+            && matches!(head(&self.store, b_pres).deref(), Ty::Var(_))
+            && fields_clash(&self.store, &self.caches, a_field, b_field)
+            && row_lacks(&self.store, &self.caches, a_rest, label)
+            && row_lacks(&self.store, &self.caches, b_rest, label)
     }
 
     /// Join two open presences and decide them absent, remembering why for a
@@ -513,42 +437,35 @@ impl Unifier {
         span: Span,
     ) {
         let (a, b) = (self.shown(a_field), self.shown(b_field));
-        self.forced_absent.push(ForcedAbsent {
+        self.report.forced_absent.push(ForcedAbsent {
             label: label.to_string(),
             span,
             why: Forced::Clash { a, b },
         });
         self.unify_presence(a_pres, b_pres, span);
-        if let Ty::Var(pres) = self.resolve(a_pres) {
+        if let Ty::Var(pres) = resolve(&self.store, &self.caches, a_pres) {
             self.bind_var(pres, ABSENT);
-        }
-    }
-
-    /// Whether `row` has no field `label`, by a closed end or by a row
-    /// variable that never gains it.
-    pub fn row_lacks(&self, row: &Row, label: &str) -> bool {
-        match self.resolve_spine(row) {
-            Row::Empty => true,
-            Row::Var(v) => self
-                .lacks
-                .get(&v)
-                .is_some_and(|banned| banned.contains(label)),
-            Row::Extend { label: l, rest, .. } | Row::Maybe { label: l, rest, .. } => {
-                l != label && self.row_lacks(&rest, label)
-            }
         }
     }
 
     /// Make two presences agree: a variable takes the other side, and a field
     /// cannot be both there and not.
     pub(super) fn unify_presence(&mut self, a: &Ty, b: &Ty, span: Span) {
-        let (a, b) = (self.resolve(a), self.resolve(b));
+        let (a, b) = (
+            resolve(&self.store, &self.caches, a),
+            resolve(&self.store, &self.caches, b),
+        );
         match (&a, &b) {
             _ if a == b => {}
             (Ty::Var(v), other) | (other, Ty::Var(v)) => {
                 self.bind_var(*v, other.clone());
             }
-            _ => self.raise(span, UnifyFailure::Presence),
+            _ => raise(
+                &mut self.report,
+                self.store.mark(),
+                span,
+                UnifyFailure::Presence,
+            ),
         }
     }
 
@@ -556,7 +473,7 @@ impl Unifier {
     /// variable. A label `row` already has makes this impossible, and is
     /// returned.
     pub fn lack(&mut self, row: &Row, labels: &BTreeSet<String>) -> Option<String> {
-        let resolved = self.resolve_spine(row);
+        let resolved = resolve_spine(&self.store, &self.caches, row);
         self.lack_resolved(resolved, labels)
     }
 
@@ -566,7 +483,7 @@ impl Unifier {
             Row::Empty => None,
             Row::Var(v) => {
                 if !labels.is_empty() {
-                    let mut banned = self.lacks.get(&v).cloned().unwrap_or_default();
+                    let mut banned = self.store.lacks.get(&v).cloned().unwrap_or_default();
                     banned.extend(labels.iter().cloned());
                     self.store.ban_labels(v, banned);
                 }
@@ -587,6 +504,134 @@ impl Unifier {
                 }
                 self.lack_resolved(Arc::unwrap_or_clone(rest), labels)
             }
+        }
+    }
+}
+
+pub(super) fn row_cuts(
+    store: &Store,
+    caches: &Caches,
+    x: TypeVar,
+    row: &Row,
+    out: &mut Vec<(TypeVar, String)>,
+) {
+    let mut row = row;
+    loop {
+        match row {
+            Row::Empty | Row::Var(_) => return,
+            Row::Extend { field, rest, .. } => {
+                ty_cuts(store, caches, x, field, out);
+                row = rest;
+            }
+            Row::Maybe {
+                pres,
+                label,
+                field,
+                rest,
+                ..
+            } => {
+                match resolve(store, caches, &Ty::Var(*pres)) {
+                    Ty::Var(root) => {
+                        if occurs_deep(store, caches, x, field)
+                            && row_lacks(store, caches, rest, label)
+                        {
+                            out.push((root, label.clone()));
+                        }
+                        ty_cuts(store, caches, x, field, out);
+                    }
+                    settled if settled != ABSENT => ty_cuts(store, caches, x, field, out),
+                    _ => {}
+                }
+                row = rest;
+            }
+        }
+    }
+}
+
+pub(super) fn ty_cuts(
+    store: &Store,
+    caches: &Caches,
+    x: TypeVar,
+    ty: &Ty,
+    out: &mut Vec<(TypeVar, String)>,
+) {
+    match ty {
+        Ty::Func(args, ret) => {
+            for t in args.iter().chain([&**ret]) {
+                ty_cuts(store, caches, x, t, out);
+            }
+        }
+        Ty::Record(row) | Ty::Variant(row) => row_cuts(store, caches, x, row, out),
+        Ty::Rec(_, body) => ty_cuts(store, caches, x, body, out),
+        _ => {}
+    }
+}
+
+/// What stands between `row` and its first field: a row variable bound to
+/// a row, a field known to be absent, or a field known to be present.
+pub(super) fn peel<'r>(store: &Store, caches: &Caches, row: &'r Row) -> Peel<'r> {
+    match row {
+        Row::Var(v) => store
+            .row_subst
+            .get(v)
+            .cloned()
+            .map_or(Peel::Done, Peel::Bound),
+        Row::Maybe {
+            label,
+            pres,
+            field,
+            method,
+            rest,
+        } => match resolve(store, caches, &Ty::Var(*pres)) {
+            absent if absent == ABSENT => Peel::Rest(rest),
+            present if present == PRESENT => Peel::Present(Row::Extend {
+                at: Default::default(),
+                label: label.clone(),
+                field: field.clone(),
+                method: method.clone(),
+                rest: rest.clone(),
+            }),
+            _ => Peel::Done,
+        },
+        _ => Peel::Done,
+    }
+}
+
+/// Whether no substitution makes two field types equal, by their heads or
+/// by a variable's constraints a scalar cannot meet (a numeral's type is not
+/// a `String`).
+pub(super) fn fields_clash(store: &Store, caches: &Caches, a: &Ty, b: &Ty) -> bool {
+    let (a, b) = (head(store, a), head(store, b));
+    match (&*a, &*b) {
+        (Ty::Var(v), Ty::Var(w)) => match (store.kinds.get(v), store.kinds.get(w)) {
+            (Some(x), Some(y)) if v != w => {
+                let mut joined = *x;
+                for kind in y.iter() {
+                    joined = joined.with(kind);
+                }
+                joined.conflicts()
+            }
+            _ => false,
+        },
+        (Ty::Var(v), t) | (t, Ty::Var(v)) => store
+            .kinds
+            .get(v)
+            .is_some_and(|kinds| kinds.iter().any(|kind| never_meets(store, caches, t, kind))),
+        (x, y) => heads_clash(x, y),
+    }
+}
+
+/// Whether `row` has no field `label`, by a closed end or by a row
+/// variable that never gains it.
+pub(super) fn row_lacks(store: &Store, caches: &Caches, row: &Row, label: &str) -> bool {
+    match resolve_spine(store, caches, row) {
+        Row::Empty => true,
+        Row::Var(v) => store
+            .lacks
+            .get(&v)
+            .is_some_and(|banned| banned.contains(label)),
+        Row::Extend { label: l, rest, .. } | Row::Maybe { label: l, rest, .. } => {
+            l != label && row_lacks(store, caches, &rest, label)
         }
     }
 }

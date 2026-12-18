@@ -2,8 +2,8 @@
 //! checker knows, so only it is checked for fit here; any other length is
 //! checked when the program runs.
 
-use goat_checker::{PRELUDE, check_with_prelude};
 use goat_testkit::blame;
+use goat_testkit::turtle::{PRELUDE, check_with_prelude};
 
 #[test]
 fn a_pattern_takes_apart_any_list() {

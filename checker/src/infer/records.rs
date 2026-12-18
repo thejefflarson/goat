@@ -237,7 +237,7 @@ impl Inferer {
         span: Span,
     ) -> Vec<Ty> {
         let def = required(
-            self.u.self_defs.get(&receiver).cloned(),
+            self.u.store.self_defs.get(&receiver).cloned(),
             "a receiver under inference",
         );
         if !self.u.within_unfold_budget(&def)
@@ -308,7 +308,7 @@ impl Inferer {
     pub(super) fn infer_spread(&mut self, base: &Expr, fields: &[(String, Expr)]) -> Ty {
         let base_ty = self.infer(base);
         let receiver = match &*self.u.head(&base_ty) {
-            Ty::Var(var) if self.u.self_defs.contains_key(var) => Some(*var),
+            Ty::Var(var) if self.u.store.self_defs.contains_key(var) => Some(*var),
             _ => None,
         };
         let tail = match self.resolve_head(&base_ty) {
@@ -350,6 +350,7 @@ impl Inferer {
             Some(var)
                 if self
                     .u
+                    .store
                     .self_defs
                     .get(&var)
                     .is_some_and(|def| self.u.resolve(def) == self.u.resolve(&copy)) =>
@@ -447,11 +448,11 @@ impl Inferer {
                 rest: Arc::new(Row::Empty),
             },
             Row::Var(v) => {
-                let mut banned = self.u.lacks.get(&v).cloned().unwrap_or_default();
+                let mut banned = self.u.store.lacks.get(&v).cloned().unwrap_or_default();
                 if !banned.contains(label) {
                     let pres = self.u.fresh_id();
                     let rest = self.u.fresh_row();
-                    let kinds = self.u.row_kinds.get(&v).copied().unwrap_or_default();
+                    let kinds = self.u.store.row_kinds.get(&v).copied().unwrap_or_default();
                     banned.insert(label.to_string());
                     self.u.lack(&rest, &banned);
                     if let Row::Var(r) = &rest {

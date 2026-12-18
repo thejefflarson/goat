@@ -1,7 +1,7 @@
 //! `describe` turns any value into the prelude's `Value`, and `print` is
 //! prelude code over it.
 
-use goat_checker::PRELUDE;
+use goat_testkit::turtle::PRELUDE;
 use goat_testkit::{accepted, checks, errors_of, shown_type_of};
 
 #[test]

@@ -2,7 +2,7 @@
 //! variable such as `t36`, and never a `μ` binder. The corpus is every program the docs and the checker
 //! tests mention, plus the programs that once leaked one.
 
-use goat_checker::check;
+use goat_testkit::turtle::check;
 use std::fs;
 use std::path::Path;
 

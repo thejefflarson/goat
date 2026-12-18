@@ -498,7 +498,7 @@ impl Inferer {
         assert!(
             tys.iter().all(|ty| !matches!(
                 self.u.resolve(ty),
-                Ty::Var(var) if self.u.self_defs.contains_key(&var)
+                Ty::Var(var) if self.u.store.self_defs.contains_key(&var)
             )),
             "a recursive group's member is a literal's receiver"
         );

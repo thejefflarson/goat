@@ -1,9 +1,10 @@
 //! A list holds one kind of thing: the first element that does not fit those
 //! before it is blamed, where it is written.
 
+use goat_checker::GoatError;
 use goat_checker::hir::Span;
-use goat_checker::{GoatError, PRELUDE};
 use goat_testkit::first_error;
+use goat_testkit::turtle::PRELUDE;
 
 fn text(source: &str, span: Span) -> &str {
     &source[span.start..span.end]
@@ -51,7 +52,7 @@ fn a_clash_inside_a_nested_list_blames_the_inner_element() {
 #[test]
 fn the_first_clash_in_a_long_list_is_the_only_one_reported() {
     let source = "xs = [1, \"a\", 3, true]";
-    let errors = goat_checker::check_with_prelude(goat_checker::PRELUDE, source)
+    let errors = goat_testkit::turtle::check_with_prelude(goat_testkit::turtle::PRELUDE, source)
         .err()
         .expect("should not check");
     assert_eq!(errors.len(), 1, "{errors:?}");
@@ -66,7 +67,7 @@ fn a_list_of_one_kind_checks_with_any_element() {
         "xs = [[1], [], [2, 3]]",
         "xs = []",
     ] {
-        goat_checker::check_with_prelude(goat_checker::PRELUDE, source)
+        goat_testkit::turtle::check_with_prelude(goat_testkit::turtle::PRELUDE, source)
             .unwrap_or_else(|e| panic!("{source}: {e:?}"));
     }
 }

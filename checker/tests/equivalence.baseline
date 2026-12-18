@@ -499,7 +499,7 @@ let _: Unit
 let _: Unit
 type Unit
 
-== goat/src/host/canvas_keys.goat
+== interface/src/canvas_keys.goat
 error user:193..198 Other: unknown name `Space`
 error user:360..364 Other: unknown name `Char`
 

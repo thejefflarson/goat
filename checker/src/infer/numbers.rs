@@ -15,7 +15,7 @@ impl Inferer {
         match self.u.resolve(ty) {
             Ty::Int => Some(End::Fixed(Scalar::Int)),
             Ty::Float => Some(End::Fixed(Scalar::Float)),
-            Ty::Var(v) if !self.u.self_defs.contains_key(&v) => Some(End::Var(v)),
+            Ty::Var(v) if !self.u.store.self_defs.contains_key(&v) => Some(End::Var(v)),
             _ => None,
         }
     }
@@ -113,7 +113,12 @@ impl Inferer {
             }
         }
         for (var, scalar) in solution.bound {
-            let floor = self.u.kinds.get(&var).is_some_and(|kinds| kinds.is_quot());
+            let floor = self
+                .u
+                .store
+                .kinds
+                .get(&var)
+                .is_some_and(|kinds| kinds.is_quot());
             let ty = match scalar {
                 Scalar::Int if floor => Ty::Float,
                 Scalar::Int => Ty::Int,
@@ -191,9 +196,10 @@ impl Inferer {
         match self.u.resolve(ty) {
             Ty::Int | Ty::Float => true,
             Ty::Var(v) => {
-                !self.u.self_defs.contains_key(&v)
+                !self.u.store.self_defs.contains_key(&v)
                     && self
                         .u
+                        .store
                         .kinds
                         .get(&v)
                         .is_some_and(|kinds| kinds.can_be_number())
@@ -285,7 +291,7 @@ impl Inferer {
             (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int) => return Some(Ty::Float),
             _ => {}
         }
-        let is_var = |ty: &Ty| matches!(ty, Ty::Var(v) if !self.u.self_defs.contains_key(v));
+        let is_var = |ty: &Ty| matches!(ty, Ty::Var(v) if !self.u.store.self_defs.contains_key(v));
         let decided = |ty: &Ty| matches!(ty, Ty::Int | Ty::Float);
         let numeric = self.may_be_number(&ra) || self.may_be_number(&rb);
         let open = (is_var(&ra) || decided(&ra)) && (is_var(&rb) || decided(&rb));
@@ -382,13 +388,19 @@ impl Inferer {
             .collect();
         let undecided: Vec<TypeVar> = self
             .u
+            .store
             .kinds
             .iter()
             .filter(|(var, kinds)| kinds.is_scalar() && !generalized.contains(var))
             .map(|(var, _)| var)
             .collect();
         for var in undecided {
-            let floor = self.u.kinds.get(&var).is_some_and(|kinds| kinds.is_quot());
+            let floor = self
+                .u
+                .store
+                .kinds
+                .get(&var)
+                .is_some_and(|kinds| kinds.is_quot());
             self.bind_var(var, Rc::new(if floor { Ty::Float } else { Ty::Int }));
         }
     }

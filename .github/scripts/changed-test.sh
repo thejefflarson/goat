@@ -115,7 +115,7 @@ done <<<"$targets"
 
 # The coq build runs the goat_parser examples and the goat_testkit corpus binary, so their path
 # dependencies count.
-for dep in parser checker unify cert testkit; do
+for dep in parser checker unify cert testkit interface; do
   expect "$dep/src/lib.rs" coq=true
 done
 

@@ -20,12 +20,16 @@ use std::ops::Deref;
 use std::rc::Rc;
 use vstd::prelude::Ghost;
 
+mod classify;
 mod constrain;
 mod resolve;
-mod rows;
+pub(super) mod rows;
 #[cfg(test)]
 pub(crate) mod tests;
 mod unify;
+
+use classify::call_class;
+pub(crate) use resolve::resolve;
 
 pub use unify::{
     Guard, find_mention, find_mention_in, is_mention, occurs, occurs_row, plug, plug_row,
@@ -363,36 +367,52 @@ pub enum Forced {
     },
 }
 
-/// The substitutions, constraint tables and bookkeeping of one inference run,
-/// and the unifier that works on them.
+/// What a run reports: the failures raised and not yet written as errors, and the fields
+/// decided absent that a later use can quote.
 #[derive(Default)]
-pub struct Unifier {
-    pub store: Store,
-    pub stats: Stats,
-    resolved: RefCell<Resolved>,
-    /// The `Rec` binders [`Unifier::resolve`] is inside, whose variables the
-    /// substitution must not touch.
-    shadowed: RefCell<Vec<TypeVar>>,
-    /// Sizes measured while finishing, kept across types for the same reason:
-    /// a large `μ` mentioned by many nodes is measured once.
-    finished_sizes: RefCell<Sizes>,
-    /// Pairs of types [`Unifier::unify_ty`] is already unifying or has unified,
-    /// within one top-level [`Unifier::unify`].
-    assumed: Assumed<Ty>,
-    /// Knots tied within the current top-level unify; see
-    /// [`crate::budget::MAX_KNOTS_PER_UNIFY`].
-    knots: Knots,
-    /// Whether the current top-level unify already reported a spent budget.
-    too_complex: bool,
-    /// Failures raised and not yet written as errors.
+pub struct Report {
     pub raised: Vec<Raised>,
     /// How many of `raised` an enclosing list element has already seen.
     settled: usize,
+    /// Whether the current top-level unify already reported a spent budget.
+    too_complex: bool,
     /// The operator and place of the constraint being applied, so a field it
     /// decides is absent can say why when a later use needs it.
     pub sort_site: Option<(Span, Option<&'static str>)>,
     /// Fields decided absent for a reason a later use can quote.
     pub forced_absent: Vec<ForcedAbsent>,
+}
+
+/// What reading through the substitution remembers, valid until the substitution changes.
+#[derive(Default)]
+pub struct Caches {
+    resolved: RefCell<Resolved>,
+    /// The `Rec` binders [`resolve`] is inside, whose variables the substitution must not touch.
+    shadowed: RefCell<Vec<TypeVar>>,
+    /// Sizes measured while finishing, kept across types for the same reason:
+    /// a large `μ` mentioned by many nodes is measured once.
+    finished_sizes: RefCell<Sizes>,
+}
+
+/// The working state of one top-level [`Unifier::unify`], cleared when it ends.
+#[derive(Default)]
+struct Run {
+    /// Pairs of types [`Unifier::unify_ty`] is already unifying or has unified.
+    assumed: Assumed<Ty>,
+    /// Knots tied; see [`crate::budget::MAX_KNOTS_PER_UNIFY`].
+    knots: Knots,
+}
+
+/// The substitutions, constraint tables and bookkeeping of one inference run,
+/// and the unifier that works on them. Each part is reached by name; a function that needs
+/// one takes that part, not the unifier.
+#[derive(Default)]
+pub struct Unifier {
+    pub store: Store,
+    pub report: Report,
+    caches: Caches,
+    run: Run,
+    pub stats: Stats,
     /// The equations spreads onto open entries hold until the entry's presence
     /// settles.
     pub held: Vec<Held>,
@@ -409,14 +429,6 @@ pub struct Unifier {
     /// The variables some environment scheme quantifies, each with how many schemes do.
     /// [`Unifier::bind_var`] binds one of them only the ways `track::owed` allows.
     quantified: BTreeMap<TypeVar, usize>,
-}
-
-impl Deref for Unifier {
-    type Target = Store;
-
-    fn deref(&self) -> &Store {
-        &self.store
-    }
 }
 
 impl Unifier {
@@ -445,7 +457,7 @@ impl Unifier {
     /// (`track::settle_present`); anything else is a bug in the checker, not in the program,
     /// as in `Store::bind_ty`'s acyclicity check.
     pub fn bind_var(&mut self, var: TypeVar, ty: Ty) {
-        self.check_binding(&self.store, var, &ty);
+        check_binding(&self.quantified, &self.store, var, &ty);
         match ty {
             Ty::Unit => track::decide_present(&mut self.store, var),
             Ty::Bool => track::decide_absent(&mut self.store, var),
@@ -460,46 +472,23 @@ impl Unifier {
         }
     }
 
-    /// Stops when `var` is quantified: no row variable a scheme quantifies is ever bound.
-    fn check_row_binding(&self, var: TypeVar) {
-        assert!(
-            !self.quantified.contains_key(&var),
-            "a quantified row variable is bound"
-        );
-    }
-
-    /// Stops when `var` is quantified and `ty` is neither a presence constant nor another
-    /// quantified variable `store` leaves unbound. The verified plain unifier calls this for each
-    /// bind it makes, through [`Outside::binding`].
-    fn check_binding(&self, store: &Store, var: TypeVar, ty: &Ty) {
-        if !self.quantified.contains_key(&var) {
-            return;
-        }
-        let allowed = match ty {
-            Ty::Unit | Ty::Bool => true,
-            Ty::Var(r) => self.quantified.contains_key(r) && store.bound_ty(r).is_none(),
-            _ => false,
-        };
-        assert!(allowed, "a quantified variable is bound to `{ty:?}`");
-    }
-
     /// Unify `a` with `b`, raising each failure at `span`. The caller writes
-    /// the failures it finds in [`Unifier::raised`].
+    /// the failures it finds in [`Report::raised`].
     pub fn unify(&mut self, a: &Ty, b: &Ty, span: Span) {
         if self.stats.classing() {
-            let class = self.call_class(a, b);
+            let class = call_class(&self.store, a, b);
             self.stats.call_classed(class);
         }
         self.unify_ty(a, b, span);
-        self.assumed.clear();
-        self.knots.reset();
-        self.too_complex = false;
+        self.run.assumed.clear();
+        self.run.knots.reset();
+        self.report.too_complex = false;
     }
 
     /// Hand over the failures raised so far, in the order raised.
     pub fn take_raised(&mut self) -> Vec<Raised> {
-        self.settled = 0;
-        std::mem::take(&mut self.raised)
+        self.report.settled = 0;
+        std::mem::take(&mut self.report.raised)
     }
 
     /// Read the substitutions and constraint tables as they stood at `marks`.
@@ -562,26 +551,14 @@ impl Unifier {
         self.store.mark()
     }
 
-    /// Record a unification failure as data. Unifying goes on past it, so its
-    /// message is written later, from the substitutions as they stand at the
-    /// mark taken here.
-    fn raise(&mut self, span: Span, failure: UnifyFailure) {
-        self.raised.push(Raised {
-            span,
-            mark: self.mark(),
-            failure,
-            element: None,
-        });
-    }
-
     /// [`Self::within_unfold_budget`] for a type of the final substitution,
     /// sharing what earlier calls measured.
     pub fn within_finished_budget(&self, ty: &Ty) -> bool {
         let budget = Budget::for_unfolding();
-        let sizes = std::mem::take(&mut *self.finished_sizes.borrow_mut());
-        let mut extent = Extent::new(self, &budget, sizes);
+        let sizes = std::mem::take(&mut *self.caches.finished_sizes.borrow_mut());
+        let mut extent = Extent::new(&self.store, &self.caches, &budget, sizes);
         let within = extent.ty(ty, 0).is_some();
-        *self.finished_sizes.borrow_mut() = extent.sizes;
+        *self.caches.finished_sizes.borrow_mut() = extent.sizes;
         within
     }
 
@@ -598,14 +575,120 @@ impl Unifier {
     }
 
     pub fn spend_on_ty(&self, ty: &Ty, budget: &Budget) -> Option<()> {
-        Extent::new(self, budget, Sizes::default())
-            .ty(ty, 0)
-            .map(drop)
+        spend_on_ty(&self.store, &self.caches, ty, budget)
     }
 
     pub fn spend_on_row(&self, row: &Row, budget: &Budget) -> Option<()> {
-        Extent::new(self, budget, Sizes::default())
-            .row(row, 0)
-            .map(drop)
+        spend_on_row(&self.store, &self.caches, row, budget)
     }
+
+    pub fn resolve(&self, ty: &Ty) -> Ty {
+        resolve::resolve(&self.store, &self.caches, ty)
+    }
+
+    pub fn resolve_row(&self, row: &Row) -> Row {
+        resolve::resolve_row(&self.store, &self.caches, row)
+    }
+
+    pub fn resolve_spine(&self, row: &Row) -> Row {
+        resolve::resolve_spine(&self.store, &self.caches, row)
+    }
+
+    pub fn row_lacks(&self, row: &Row, label: &str) -> bool {
+        rows::row_lacks(&self.store, &self.caches, row, label)
+    }
+
+    pub fn fields_clash(&self, a: &Ty, b: &Ty) -> bool {
+        rows::fields_clash(&self.store, &self.caches, a, b)
+    }
+
+    pub fn head<'a>(&self, ty: &'a Ty) -> Head<'a> {
+        resolve::head(&self.store, ty)
+    }
+
+    pub fn self_def(&self, ty: &Ty) -> Option<&Ty> {
+        resolve::self_def(&self.store, ty)
+    }
+
+    pub fn open_selves(&self, ty: Ty) -> Ty {
+        resolve::open_selves(&self.store, &self.caches, ty)
+    }
+
+    pub fn is_scalar(&self, var: TypeVar) -> bool {
+        resolve::is_scalar(&self.store, var)
+    }
+
+    pub fn finish(&self, ty: &Ty) -> Ty {
+        resolve::finish(&self.store, &self.caches, ty)
+    }
+
+    pub fn shown(&self, ty: &Ty) -> Ty {
+        resolve::shown(&self.store, &self.caches, ty)
+    }
+
+    pub fn shown_where(&self, ty: &Ty, is_number: impl Fn(TypeVar) -> bool) -> Ty {
+        resolve::shown_where(&self.store, &self.caches, ty, is_number)
+    }
+
+    pub fn occurs_deep(&self, var: TypeVar, ty: &Ty) -> bool {
+        resolve::occurs_deep(&self.store, &self.caches, var, ty)
+    }
+
+    pub fn occurs_row_deep(&self, var: TypeVar, row: &Row) -> bool {
+        resolve::occurs_row_deep(&self.store, &self.caches, var, row)
+    }
+}
+
+/// Record a unification failure as data. Unifying goes on past it, so its message is written
+/// later, from the substitutions as they stand at the `mark` taken here.
+fn raise(report: &mut Report, mark: Marks, span: Span, failure: UnifyFailure) {
+    report.raised.push(Raised {
+        span,
+        mark,
+        failure,
+        element: None,
+    });
+}
+
+fn spend_on_ty(store: &Store, caches: &Caches, ty: &Ty, budget: &Budget) -> Option<()> {
+    Extent::new(store, caches, budget, Sizes::default())
+        .ty(ty, 0)
+        .map(drop)
+}
+
+fn spend_on_row(store: &Store, caches: &Caches, row: &Row, budget: &Budget) -> Option<()> {
+    Extent::new(store, caches, budget, Sizes::default())
+        .row(row, 0)
+        .map(drop)
+}
+
+/// Reports a spent budget once per top-level unify.
+fn report_too_complex(report: &mut Report, mark: Marks, span: Span) {
+    if !report.too_complex {
+        report.too_complex = true;
+        raise(report, mark, span, UnifyFailure::TooComplex);
+    }
+}
+
+/// Stops when `var` is quantified and `ty` is neither a presence constant nor another
+/// quantified variable `store` leaves unbound. The verified plain unifier calls this for each
+/// bind it makes, through [`Outside::binding`].
+fn check_binding(quantified: &BTreeMap<TypeVar, usize>, store: &Store, var: TypeVar, ty: &Ty) {
+    if !quantified.contains_key(&var) {
+        return;
+    }
+    let allowed = match ty {
+        Ty::Unit | Ty::Bool => true,
+        Ty::Var(r) => quantified.contains_key(r) && store.bound_ty(r).is_none(),
+        _ => false,
+    };
+    assert!(allowed, "a quantified variable is bound to `{ty:?}`");
+}
+
+/// Stops when `var` is quantified: no row variable a scheme quantifies is ever bound.
+fn check_row_binding(quantified: &BTreeMap<TypeVar, usize>, var: TypeVar) {
+    assert!(
+        !quantified.contains_key(&var),
+        "a quantified row variable is bound"
+    );
 }

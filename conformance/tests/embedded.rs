@@ -52,9 +52,10 @@ const OVERFLOW: &str = "this number got too big";
 /// The printed lines of `src` on `profile`, which the interpreter and wasm
 /// must agree on, with nothing left allocated by either.
 fn run_on(runtime: Runtime, profile: Profile, src: &str) -> String {
-    let (expected, live) = interpret_on(profile, goat_checker::PRELUDE, src, &mut goat::NoHost);
+    let (expected, live) =
+        interpret_on(profile, goat::host::turtle::PRELUDE, src, &mut goat::NoHost);
     assert_eq!(live, 0, "interpreter leaked on {profile:?}: {src}");
-    let (printed, wasm_live) = compiled_on(runtime, profile, goat_checker::PRELUDE, src);
+    let (printed, wasm_live) = compiled_on(runtime, profile, goat::host::turtle::PRELUDE, src);
     assert_eq!(wasm_live, 0, "wasm leaked on {profile:?}: {src}");
     assert_eq!(
         printed, expected,
@@ -65,7 +66,7 @@ fn run_on(runtime: Runtime, profile: Profile, src: &str) -> String {
 
 /// The message `src` traps with on `profile`, the same in both backends.
 fn trap_on(profile: Profile, src: &str) -> String {
-    let checked = goat_checker::check(src).expect("type-checks");
+    let checked = goat_testkit::turtle::check(src).expect("type-checks");
     let program = goat_mir::mono_for(&checked, profile).expect("monomorphizes");
     assert_eq!(goat_mir::verify(&program), Ok(()), "{src}");
     let Err(InterpError::Trap(message)) = interp::run(&program) else {
@@ -470,7 +471,7 @@ fn host_functions_cross_the_boundary_at_f64_and_i64() {
 }
 
 fn interpret_hosted_on(profile: Profile, src: &str, host: &mut TestHost) -> (Vec<String>, usize) {
-    interpret_on(profile, goat_checker::PRELUDE, src, host)
+    interpret_on(profile, goat::host::turtle::PRELUDE, src, host)
 }
 
 #[test]

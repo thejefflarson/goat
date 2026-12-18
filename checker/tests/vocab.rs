@@ -4,8 +4,11 @@
 
 use goat_checker::hir::Span;
 use goat_checker::ty::{Group, Row, Ty};
-use goat_checker::vocab::{Decode, EventTag, SceneCalls, ShapeTag, payload_list};
+use goat_checker::vocab::{
+    Decode, EventTag, Leaf, SceneCalls, ShapeTag, payload_list, shape_leaves,
+};
 use goat_checker::{Checked, GoatError, Vocab, check_with_vocab};
+use std::sync::Arc;
 
 fn record<const N: usize>(fields: [(&str, Ty); N]) -> Ty {
     Ty::Record(Row::of(
@@ -13,6 +16,10 @@ fn record<const N: usize>(fields: [(&str, Ty); N]) -> Ty {
             .into_iter()
             .map(|(label, field)| (label.to_string(), field)),
     ))
+}
+
+fn paths(leaves: &[Leaf]) -> Vec<String> {
+    leaves.iter().map(|l| l.path.join(".")).collect()
 }
 
 const PAD_OF: &str = "pad_of = program(n) do if n == 0 then A else B done done\n";
@@ -281,7 +288,7 @@ fn a_vocabulary_that_cannot_be_realized_is_a_spanned_error() {
 
 #[test]
 fn the_turtle_vocabulary_is_well_formed_and_matches_what_the_checker_always_accepted() {
-    let turtle = Vocab::turtle();
+    let turtle = goat_testkit::turtle::vocab();
     assert_eq!(turtle.validate(), Ok(()));
     let events: Vec<&str> = turtle.events.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(
@@ -307,4 +314,64 @@ fn the_turtle_vocabulary_is_well_formed_and_matches_what_the_checker_always_acce
     let decode = |name: &str| turtle.event(name).unwrap().decode.clone();
     assert_eq!(decode("KeyDown"), decode("KeyUp"));
     assert_eq!(decode("KeyDown").unwrap().function, "key_of");
+}
+
+#[test]
+fn a_shape_streams_its_head_leaves_in_field_order_and_its_one_list() {
+    let polyline = goat_testkit::turtle::vocab()
+        .shape("Polyline")
+        .unwrap()
+        .payload
+        .clone();
+    let streamed = shape_leaves(&polyline).unwrap();
+    assert_eq!(paths(&streamed.head), ["color"]);
+    let list = streamed.list.unwrap();
+    assert_eq!(list.field, "points");
+    assert_eq!(paths(&list.element), ["x", "y"]);
+
+    let line = goat_testkit::turtle::vocab()
+        .shape("Line")
+        .unwrap()
+        .payload
+        .clone();
+    let streamed = shape_leaves(&line).unwrap();
+    assert_eq!(paths(&streamed.head), ["x1", "y1", "x2", "y2", "color"]);
+    assert!(streamed.list.is_none());
+}
+
+#[test]
+fn a_shape_payload_renames_the_list_binder_per_use() {
+    let turtle = goat_testkit::turtle::vocab();
+    let Some(Ty::Record(row)) = turtle.shape_payload("Polyline", 7) else {
+        panic!("a polyline is a record");
+    };
+    let Row::Extend { field, .. } = row else {
+        panic!("a polyline has fields");
+    };
+    assert!(matches!(*field, Ty::Rec(7, _)), "{field:?}");
+    assert_eq!(turtle.shape_payload("Frobnicate", 0), None);
+}
+
+#[test]
+fn the_turtle_decodes_both_key_events_with_one_function() {
+    let turtle = goat_testkit::turtle::vocab();
+    assert_eq!(turtle.decoders(), ["key_of"]);
+    assert_eq!(
+        turtle.decoder_ty("key_of"),
+        Some(Ty::Func(
+            vec![Ty::Str],
+            Arc::new(turtle.keys.instantiate(0))
+        ))
+    );
+}
+
+#[test]
+fn a_decoder_given_two_types_is_ill_formed() {
+    let mut vocab = goat_testkit::turtle::vocab();
+    vocab.events[0].decode = Some(Decode {
+        wire: Ty::Str,
+        function: "key_of".to_string(),
+    });
+    let error = vocab.validate().unwrap_err();
+    assert!(error.contains("two different types"), "{error}");
 }

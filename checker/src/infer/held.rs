@@ -88,7 +88,7 @@ impl Inferer {
                 continue;
             }
             let (a, b) = (self.u.shown(&a), self.u.shown(&b));
-            self.u.forced_absent.push(ForcedAbsent {
+            self.u.report.forced_absent.push(ForcedAbsent {
                 label: label.clone(),
                 span: open[members[0]].span,
                 why: Forced::Clash { a, b },
@@ -175,7 +175,8 @@ impl Inferer {
             let Ty::Var(field) = self.u.resolve(&h.field) else {
                 return false;
             };
-            let plain = self.u.kinds_of(&field).is_none() && !self.u.self_defs.contains_key(&field);
+            let plain = self.u.store.kinds_of(&field).is_none()
+                && !self.u.store.self_defs.contains_key(&field);
             if !plain || !fields.insert(field) {
                 return false;
             }
@@ -202,6 +203,7 @@ impl Inferer {
     pub(super) fn all_may_be_absent(&self, free: &[Held]) -> bool {
         self.open_groups(free).iter().all(|(&pres, members)| {
             self.u
+                .store
                 .kinds_of(&pres)
                 .is_none_or(|kinds| kinds.allows(Leaf::Bool))
                 && members.iter().all(|h| self.u.row_lacks(&h.rest, &h.label))
@@ -245,10 +247,15 @@ impl Inferer {
                 if !reached.insert(var) {
                     continue;
                 }
-                if let Some(ty) = real.subst.get(&var).or_else(|| real.self_defs.get(&var)) {
+                if let Some(ty) = real
+                    .store
+                    .subst
+                    .get(&var)
+                    .or_else(|| real.store.self_defs.get(&var))
+                {
                     ty.free_vars(&mut todo);
                 }
-                if let Some(row) = real.row_subst.get(&var) {
+                if let Some(row) = real.store.row_subst.get(&var) {
                     row.free_vars(&mut todo);
                 }
             }
@@ -266,25 +273,25 @@ impl Inferer {
         }
         let mut copy = Unifier::default();
         copy.store.skip_ids_to(real.store.next);
-        copy.sort_site = real.sort_site;
+        copy.report.sort_site = real.report.sort_site;
         copy.held = kept.into_iter().cloned().collect();
         for &var in &reached {
-            if let Some(ty) = real.subst.get(&var) {
+            if let Some(ty) = real.store.subst.get(&var) {
                 copy.store.bind_ty(var, ty.clone());
             }
-            if let Some(row) = real.row_subst.get(&var) {
+            if let Some(row) = real.store.row_subst.get(&var) {
                 copy.store.bind_row(var, row.clone());
             }
-            if let Some(kinds) = real.kinds.get(&var) {
+            if let Some(kinds) = real.store.kinds.get(&var) {
                 copy.store.set_kinds(var, *kinds);
             }
-            if let Some(kinds) = real.row_kinds.get(&var) {
+            if let Some(kinds) = real.store.row_kinds.get(&var) {
                 copy.store.set_row_kinds(var, *kinds);
             }
-            if let Some(labels) = real.lacks.get(&var) {
+            if let Some(labels) = real.store.lacks.get(&var) {
                 copy.store.ban_labels(var, labels.clone());
             }
-            if let Some(ty) = real.self_defs.get(&var) {
+            if let Some(ty) = real.store.self_defs.get(&var) {
                 copy.store.define_self(var, ty.clone());
             }
         }
@@ -356,7 +363,7 @@ impl Inferer {
         }
         while let Some(var) = graph.unexpanded.pop() {
             let at = graph.var(var);
-            let Some(bound) = self.u.subst.get(&var).cloned() else {
+            let Some(bound) = self.u.store.subst.get(&var).cloned() else {
                 continue;
             };
             match &*bound {
@@ -384,7 +391,7 @@ impl Inferer {
     pub(super) fn loop_node(&self, graph: &mut LoopGraph, ty: &Ty) -> usize {
         match ty {
             Ty::Var(var) => return graph.var(*var),
-            Ty::Record(Row::Var(var)) if !self.u.row_subst.contains_key(var) => {
+            Ty::Record(Row::Var(var)) if !self.u.store.row_subst.contains_key(var) => {
                 return graph.var(*var);
             }
             _ => {}
@@ -426,7 +433,7 @@ impl Inferer {
     ) {
         match row {
             Row::Empty => {}
-            Row::Var(var) => match self.u.row_subst.get(var).cloned() {
+            Row::Var(var) => match self.u.store.row_subst.get(var).cloned() {
                 Some(bound) => self.loop_row_steps(graph, from, &bound, via),
                 None => graph.step(from, *var, via),
             },
@@ -488,7 +495,7 @@ impl Inferer {
 
     /// Decide `h`'s entry absent through `pres`, the undecided variable its presence resolves to.
     pub(super) fn decide_absent(&mut self, h: &Held, pres: TypeVar, why: Forced) {
-        self.u.forced_absent.push(ForcedAbsent {
+        self.u.report.forced_absent.push(ForcedAbsent {
             label: h.label.clone(),
             span: h.span,
             why,

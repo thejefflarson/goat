@@ -5,8 +5,8 @@
 //! `bind_row_fin` in `proofs/Inference/Infer.v`) pushes a sort onto the fields' type
 //! variables alone, as the checker does.
 
-use goat_checker::PRELUDE;
 use goat_testkit::exact_type_or_error;
+use goat_testkit::turtle::PRELUDE;
 
 const ARITH_AND_READ: &str =
     "f = program(p) do\n a = p + p\n b = p.x\n if true then p else {x: 1} done\ndone\n";

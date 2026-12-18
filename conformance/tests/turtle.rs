@@ -16,7 +16,7 @@ repeat 4 times do forward(100); right(90) done
 /// assert the two drew the same thing without leaking, and return the drawing.
 fn draw(runtime: Runtime, src: &str) -> TurtleHost {
     let mut oracle = TurtleHost::default();
-    let (printed, live) = interpret_hosted(goat_checker::PRELUDE, src, &mut oracle);
+    let (printed, live) = interpret_hosted(goat::host::turtle::PRELUDE, src, &mut oracle);
     assert_eq!(live, 0, "interpreter leaked allocations for: {src}");
     let wasm = goat::compile(
         src,
@@ -104,7 +104,7 @@ fn turtle_commands_are_values_and_work_inside_functions(runtime: Runtime) {
 #[test]
 fn printing_works_alongside_the_turtle() {
     let (printed, _) = interpret_hosted(
-        goat_checker::PRELUDE,
+        goat::host::turtle::PRELUDE,
         "print(1); forward(2); print(3)",
         &mut TurtleHost::default(),
     );

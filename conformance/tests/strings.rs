@@ -13,9 +13,10 @@ use conformance::{compiled_on, interpret_on};
 const OUT_OF_RANGE: &str = "this position is outside the string";
 
 fn run_on(runtime: Runtime, profile: Profile, src: &str) -> String {
-    let (expected, live) = interpret_on(profile, goat_checker::PRELUDE, src, &mut goat::NoHost);
+    let (expected, live) =
+        interpret_on(profile, goat::host::turtle::PRELUDE, src, &mut goat::NoHost);
     assert_eq!(live, 0, "interpreter leaked on {profile:?}: {src}");
-    let (printed, wasm_live) = compiled_on(runtime, profile, goat_checker::PRELUDE, src);
+    let (printed, wasm_live) = compiled_on(runtime, profile, goat::host::turtle::PRELUDE, src);
     assert_eq!(wasm_live, 0, "wasm leaked on {profile:?}: {src}");
     assert_eq!(
         printed, expected,
@@ -36,7 +37,7 @@ fn run(runtime: Runtime, src: &str) -> String {
 
 fn assert_traps(src: &str, message: &str) {
     for profile in [Desktop, Embedded] {
-        let checked = goat_checker::check(src).expect("type-checks");
+        let checked = goat_testkit::turtle::check(src).expect("type-checks");
         let program = goat_mir::mono_for(&checked, profile).expect("monomorphizes");
         assert_eq!(goat_mir::verify(&program), Ok(()), "{src}");
         assert_eq!(

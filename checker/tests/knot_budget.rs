@@ -2,7 +2,7 @@
 //! literal (ADR 0034), so a model with several of them checks quickly instead
 //! of tying a knot per method.
 
-use goat_checker::check_with_prelude;
+use goat_testkit::turtle::check_with_prelude;
 use std::time::{Duration, Instant};
 
 const THREE_METHOD_MODEL: &str = "init = program() do {x: 0, y: 1,
