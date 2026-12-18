@@ -462,14 +462,14 @@ impl<'g, 'a> Gen<'g, 'a> {
 
     /// Whether `site`'s literal, specialized, has the type `ty`.
     fn fits(&mut self, site: &Site, ty: &Ty) -> bool {
-        let lambda_ty = self.m.lambdas[&Target::Anon(site.expr)].ty;
+        let lambda_ty = self.m.src.lambdas[&Target::Anon(site.expr)].ty;
         let ty = canonical(ty);
         if !agrees(lambda_ty, &ty, &mut HashMap::new(), &mut HashSet::new()) {
             return false;
         }
         let mut subst = Subst::new();
         match_ty(lambda_ty, &ty, &mut subst);
-        self.m.ground(lambda_ty, &subst) == ty
+        self.m.src.ground(lambda_ty, &subst) == ty
     }
 
     fn site_slot(&mut self, site: ExprId, ty: &Ty) -> usize {
@@ -491,7 +491,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         let (name, payload) = (cx.fresh(string), cx.fresh(n));
         let mut out = self.reshaped(cx, mty);
         for (label, payload_ty) in tags.iter().rev() {
-            let tag = self.m.tags[label];
+            let tag = self.m.layouts.tags[label];
             let slots = payload_fields(payload_ty);
             let target = Payload {
                 mty,
@@ -598,7 +598,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         let MTy::Ptr(HeapKind::Variant(layout)) = list else {
             unreachable!("a list lowers to a variant layout");
         };
-        let (link, empty) = (self.m.tags["Link"], self.m.tags["Empty"]);
+        let (link, empty) = (self.m.layouts.tags["Link"], self.m.layouts.tags["Empty"]);
         let reverse = self.reverse_list(list_ty, layout, link);
         let item_mty = self.m.lower_ty(item);
         let ret = self.result_ty(list);
@@ -762,7 +762,7 @@ impl<'g, 'a> Gen<'g, 'a> {
                 .expect("a site slot comes from a named site");
             let target = Target::Anon(expr);
             let (func, ty) = self.m.specialize_at(&root.subst, target, ty, span);
-            let captures = self.m.lambdas[&target].captures.clone();
+            let captures = self.m.src.lambdas[&target].captures.clone();
             out.push(if captures.is_empty() {
                 self.m.closure_of(func, &ty)
             } else {

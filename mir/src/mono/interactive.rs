@@ -114,9 +114,9 @@ impl Mono<'_> {
         let MTy::Ptr(HeapKind::Closure(update_sig)) = update_closure else {
             unreachable!("function type lowers to a closure");
         };
-        let update_ret = self.sigs[update_sig.0 as usize].ret;
+        let update_ret = self.layouts.sigs[update_sig.0 as usize].ret;
         let (closure, model_local, event_local) = (Local(0), Local(1), Local(2));
-        let update = self.push_func(Func {
+        let update = self.funcs.push(Func {
             params: vec![
                 (closure, update_closure),
                 (model_local, model),
@@ -152,10 +152,10 @@ impl Mono<'_> {
         let payloads: Vec<(String, Ty)> = ground_fields(&variant_row(event_ty))
             .map(|(label, payload)| (label.clone(), payload.clone()))
             .collect();
-        let vocab = self.vocab;
+        let vocab = self.src.vocab;
         let mut ctors = Vec::new();
         for (label, payload) in payloads {
-            let tag = self.tags[&label];
+            let tag = self.layouts.tags[&label];
             let event = vocab
                 .event(&label)
                 .expect("the checker admits only events the host sends");
@@ -172,7 +172,7 @@ impl Mono<'_> {
             let body = if payload == Ty::Unit {
                 Expr::AllocVariant(layout, tag, Vec::new())
             } else {
-                let wire_ty = self.ground(wire, &Subst::new());
+                let wire_ty = self.src.ground(wire, &Subst::new());
                 let mut value = self.assemble(&wire_ty, &mut Vec::new(), &values);
                 if let Some(decode) = &event.decode {
                     let decoder = self.decoder(&decode.function);
@@ -190,7 +190,7 @@ impl Mono<'_> {
                 }
             };
             let ret = MTy::Ptr(HeapKind::Variant(layout));
-            let func = self.push_func(cx.into_func(params, None, ret, body));
+            let func = self.funcs.push(cx.into_func(params, None, ret, body));
             ctors.push(EventCtor { label, func });
         }
         ctors
@@ -230,13 +230,15 @@ impl Mono<'_> {
     /// The host's decoder `function`, specialized at the type its vocabulary
     /// gives it.
     fn decoder(&mut self, function: &str) -> FuncId {
-        let decoders = self.decoders;
+        let decoders = self.src.decoders;
         let decoder = decoders
             .iter()
             .find(|d| d.function == function)
             .expect("lowering binds every decoder the vocabulary names");
         let scope = Subst::new();
-        let use_ty = self.ground(&self.typed.node_types[&decoder.binding.use_id], &scope);
+        let use_ty = self
+            .src
+            .ground(&self.src.typed.node_types[&decoder.binding.use_id], &scope);
         let target = Target::Named(decoder.symbol);
         self.specialize_at(&scope, target, use_ty, decoder.binding.span)
             .0
@@ -267,7 +269,7 @@ impl Mono<'_> {
             (cx.fresh(MTy::Unit), Expr::CallForeign(begin, Vec::new())),
         ];
         if let Some(walk) = walk {
-            let header = DataId(intern_index(&mut self.data, calls.header()) as u32);
+            let header = DataId(intern_index(&mut self.layouts.data, calls.header()) as u32);
             steps.extend([
                 (cx.fresh(MTy::Unit), frame(FrameOp::Reset)),
                 (
@@ -283,7 +285,7 @@ impl Mono<'_> {
         }
         steps.push((cx.fresh(MTy::Unit), Expr::CallForeign(end, Vec::new())));
         let body = lets(steps, Expr::Const(Const::Unit));
-        self.push_func(cx.into_func(
+        self.funcs.push(cx.into_func(
             vec![(closure, closure_ty), (model, model_ty)],
             None,
             MTy::Unit,
@@ -301,7 +303,7 @@ impl Mono<'_> {
         let list = self.lower_ty(shapes_ty);
         let shape = self.shape_func(&item, calls);
 
-        let id = self.reserve();
+        let id = self.funcs.reserve();
         let mut cx = FnCx::new(Subst::new());
         let (shapes, budget) = (cx.fresh(list), cx.fresh(MTy::Int));
         let item_ty = self.lower_ty(&item);
@@ -322,7 +324,8 @@ impl Mono<'_> {
             Box::new(Expr::Const(Const::Unit)),
         );
         let params = vec![(shapes, list), (budget, MTy::Int)];
-        self.out[id.0 as usize] = Some(cx.into_func(params, None, MTy::Unit, body));
+        self.funcs
+            .define(id, cx.into_func(params, None, MTy::Unit, body));
         Some(id)
     }
 
@@ -333,13 +336,13 @@ impl Mono<'_> {
         let payloads: Vec<(String, Ty)> = ground_fields(&variant_row(shape_ty))
             .map(|(label, payload)| (label.clone(), payload.clone()))
             .collect();
-        let vocab = self.vocab;
-        let id = self.reserve();
+        let vocab = self.src.vocab;
+        let id = self.funcs.reserve();
         let mut cx = FnCx::new(Subst::new());
         let (shape, budget) = (cx.fresh(kind), cx.fresh(MTy::Int));
         let mut arms = Vec::new();
         for (label, payload) in &payloads {
-            let tag = self.tags[label];
+            let tag = self.layouts.tags[label];
             let spec = vocab
                 .shape(label)
                 .expect("the checker admits only shapes the host draws");
@@ -385,8 +388,10 @@ impl Mono<'_> {
             arms.push((tag, lets(steps, body)));
         }
         let params = vec![(shape, kind), (budget, MTy::Int)];
-        self.out[id.0 as usize] =
-            Some(cx.into_func(params, None, MTy::Int, switch_on(shape, arms)));
+        self.funcs.define(
+            id,
+            cx.into_func(params, None, MTy::Int, switch_on(shape, arms)),
+        );
         id
     }
 
@@ -401,7 +406,7 @@ impl Mono<'_> {
     ) -> Option<FuncId> {
         let (point, link) = self.list_item(points_ty)?;
         let list = self.lower_ty(points_ty);
-        let id = self.reserve();
+        let id = self.funcs.reserve();
         let mut cx = FnCx::new(Subst::new());
         let (points, budget) = (cx.fresh(list), cx.fresh(MTy::Int));
         let point_ty = self.lower_ty(&point);
@@ -423,7 +428,8 @@ impl Mono<'_> {
         });
         let body = Expr::Switch(points, vec![(link, step)], Box::new(local(budget)));
         let params = vec![(points, list), (budget, MTy::Int)];
-        self.out[id.0 as usize] = Some(cx.into_func(params, None, MTy::Int, body));
+        self.funcs
+            .define(id, cx.into_func(params, None, MTy::Int, body));
         Some(id)
     }
 
@@ -457,7 +463,7 @@ impl Mono<'_> {
         let row = variant_row(list_ty);
         let (_, link) = ground_fields(&row).find(|(label, _)| *label == "Link")?;
         let item = positional_fields(link)?.into_iter().next()?;
-        Some((item, self.tags["Link"]))
+        Some((item, self.layouts.tags["Link"]))
     }
 
     fn field_ty(&self, record_ty: &Ty, label: &str) -> Ty {
@@ -477,15 +483,9 @@ impl Mono<'_> {
         field_index(&row, label)
     }
 
-    /// A function id to fill in once its body can name itself.
-    fn reserve(&mut self) -> FuncId {
-        self.out.push(None);
-        FuncId(self.out.len() as u32 - 1)
-    }
-
     /// The import `scene.name`, which takes nothing, registered on first use.
     fn scene(&mut self, name: &str) -> ForeignId {
-        self.register_import(ForeignFn {
+        self.imports.register(ForeignFn {
             module: "scene".into(),
             name: name.into(),
             params: Vec::new(),

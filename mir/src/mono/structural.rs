@@ -123,18 +123,17 @@ impl Mono<'_> {
         build: impl FnOnce(&mut Self, &mut FnCx, &[Local]) -> Expr,
     ) -> FuncId {
         let ty = canonical(ty);
-        if let Some(&id) = self.derived.get(&(kind, ty.clone())) {
+        if let Some(&id) = self.funcs.derived.get(&(kind, ty.clone())) {
             return id;
         }
-        let id = FuncId(self.out.len() as u32);
-        self.out.push(None);
-        self.derived.insert((kind, ty.clone()), id);
+        let id = self.funcs.reserve();
+        self.funcs.derived.insert((kind, ty.clone()), id);
 
         let mut cx = FnCx::new(Subst::new());
         let locals: Vec<Local> = tys.iter().map(|&t| cx.fresh(t)).collect();
         let body = build(self, &mut cx, &locals);
         let params = locals.iter().copied().zip(tys).collect();
-        self.out[id.0 as usize] = Some(cx.into_func(params, None, ret, body));
+        self.funcs.define(id, cx.into_func(params, None, ret, body));
         id
     }
 
@@ -147,7 +146,7 @@ impl Mono<'_> {
     }
 
     fn text(&mut self, text: &str) -> Expr {
-        Expr::Write(Write::Lit(self.intern(text)))
+        Expr::Write(Write::Lit(self.layouts.intern(text)))
     }
 
     /// `Switch` on `local`, whose last arm doubles as the default as in a
@@ -312,7 +311,7 @@ impl Mono<'_> {
                 Ty::Variant(row) => {
                     let mut arms = Vec::new();
                     for (label, payload) in tags(&row) {
-                        let tag = m.tags[label];
+                        let tag = m.layouts.tags[label];
                         let pairs = payload_fields(payload)
                             .into_iter()
                             .enumerate()
@@ -485,10 +484,11 @@ impl Mono<'_> {
                     m.compare_all(cx, pairs, true)
                 }
                 Ty::Variant(row) => {
-                    let rank = |label: &String| m.tag_ranks.get(label).copied().unwrap_or(u32::MAX);
+                    let rank =
+                        |label: &String| m.src.tag_ranks.get(label).copied().unwrap_or(u32::MAX);
                     let mut ordered: Vec<(u32, u32, &Ty)> = tags(&row)
                         .into_iter()
-                        .map(|(label, payload)| (rank(label), m.tags[label], payload))
+                        .map(|(label, payload)| (rank(label), m.layouts.tags[label], payload))
                         .collect();
                     ordered.sort_by_key(|&(rank, tag, _)| (rank, tag));
                     let ordered: Vec<(u32, &Ty)> = ordered
@@ -533,7 +533,7 @@ impl Mono<'_> {
     /// string that is a prefix of the other comes first.
     fn str_compare_fn(&mut self) -> FuncId {
         self.derive(Derived::StrCmp, &Ty::Str, MTy::Int, |m, cx, params| {
-            let me = m.derived[&(Derived::StrCmp, canonical(&Ty::Str))];
+            let me = m.funcs.derived[&(Derived::StrCmp, canonical(&Ty::Str))];
             let (a, b, i) = (params[0], params[1], params[2]);
             let (len_a, len_b) = (cx.fresh(MTy::Int), cx.fresh(MTy::Int));
             let (x, y, next) = (cx.fresh(MTy::Int), cx.fresh(MTy::Int), cx.fresh(MTy::Int));
@@ -665,7 +665,7 @@ impl Mono<'_> {
     fn show_variant(&mut self, cx: &mut FnCx, row: &Row, v: Local) -> Expr {
         let mut arms = Vec::new();
         for (label, payload) in tags(row) {
-            let tag = self.tags[label];
+            let tag = self.layouts.tags[label];
             let mut parts = vec![self.text(label)];
             let slots = payload_fields(payload);
             if !slots.is_empty() {
@@ -707,7 +707,7 @@ impl Mono<'_> {
         };
         for (label, payload) in tags(&row) {
             match label.as_str() {
-                "Empty" if *payload == Ty::Unit => shape.empty = Some(self.tags[label]),
+                "Empty" if *payload == Ty::Unit => shape.empty = Some(self.layouts.tags[label]),
                 "Link" => {
                     let slots = positional_fields(payload)?;
                     let [first, rest] = slots.as_slice() else {
@@ -718,7 +718,7 @@ impl Mono<'_> {
                     }
                     shape.element = first.clone();
                     shape.rest = rest.clone();
-                    shape.link = Some(self.tags[label]);
+                    shape.link = Some(self.layouts.tags[label]);
                 }
                 _ => return None,
             }
@@ -836,11 +836,11 @@ impl Mono<'_> {
         let MTy::Ptr(HeapKind::Variant(layout)) = self.lower_ty(&self.value_type()) else {
             unreachable!("Value lowers to a variant pointer");
         };
-        Expr::AllocVariant(layout, self.tags[label], slots)
+        Expr::AllocVariant(layout, self.layouts.tags[label], slots)
     }
 
     fn text_value(&mut self, text: &str) -> Expr {
-        Expr::StrLit(self.intern(text))
+        Expr::StrLit(self.layouts.intern(text))
     }
 
     /// The list type `list_ty`, with its layout and the numbers of its tags.
@@ -848,7 +848,11 @@ impl Mono<'_> {
         let MTy::Ptr(HeapKind::Variant(layout)) = self.lower_ty(list_ty) else {
             unreachable!("a list lowers to a variant pointer");
         };
-        (layout, self.tags["Empty"], self.tags["Link"])
+        (
+            layout,
+            self.layouts.tags["Empty"],
+            self.layouts.tags["Link"],
+        )
     }
 
     /// A list of type `list_ty` holding `items` in order.
@@ -959,7 +963,7 @@ impl Mono<'_> {
     fn describe_variant(&mut self, cx: &mut FnCx, row: &Row, v: Local) -> Expr {
         let mut arms = Vec::new();
         for (label, payload) in tags(row) {
-            let tag = self.tags[label];
+            let tag = self.layouts.tags[label];
             let args = payload_fields(payload)
                 .iter()
                 .enumerate()

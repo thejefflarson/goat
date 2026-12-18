@@ -73,51 +73,39 @@ fn lower(
         labels.extend(checked.vocab.key_tag_names().map(String::from));
     }
     let mut foreign = HashMap::new();
-    let mut handles = HandleTypes::default();
+    let mut handles = Imports::default();
     collect_foreign(&checked.root, &mut foreign, &mut handles);
     let prelude = prelude_names(&checked.root);
     let mut m = Mono {
-        fuse,
-        write_value: prelude.get("write_value").copied(),
-        profile,
-        typed: &checked.typed,
-        vocab: &checked.vocab,
-        decoders: checked.interactive.as_ref().map_or(&[], |i| &i.decoders),
-        lambdas,
-        var_tys,
-        values: generalized_values(checked),
-        foreign,
-        imports: handles.imports,
-        handle_drops: handles.drops,
-        foreign_fns: HashMap::new(),
-        specs: HashMap::new(),
-        out: vec![None],
-        work: Vec::new(),
-        rec_tys: HashMap::new(),
-        sigs: Vec::new(),
-        layouts: Vec::new(),
-        variants: HashMap::new(),
-        families: Vec::new(),
-        tags: labels.into_iter().zip(0..).collect(),
-        tag_ranks: &checked.tag_ranks,
-        wrappers: HashMap::new(),
-        derived: HashMap::new(),
+        src: Source {
+            fuse,
+            write_value: prelude.get("write_value").copied(),
+            profile,
+            typed: &checked.typed,
+            vocab: &checked.vocab,
+            decoders: checked.interactive.as_ref().map_or(&[], |i| &i.decoders),
+            lambdas,
+            var_tys,
+            values: generalized_values(checked),
+            foreign,
+            tag_ranks: &checked.tag_ranks,
+        },
+        layouts: Layouts::new(labels),
+        imports: handles,
+        funcs: Funcs::new(),
+        work: Worklist::default(),
         value_ty: None,
-        errors: Vec::new(),
-        data: Vec::new(),
-        method_bindings: HashMap::new(),
-        method_funcs: Vec::new(),
     };
 
     let mut cx = FnCx::new(Subst::new());
-    let root_ty = m.ground(&checked.typed.root_ty, &cx.subst);
+    let root_ty = m.src.ground(&checked.typed.root_ty, &cx.subst);
     let mut ret = m.lower_ty(&root_ty);
     let names = checked
         .interactive
         .is_some()
-        .then(|| reload::names(checked, &m.lambdas));
+        .then(|| reload::names(checked, &m.src.lambdas));
     if let Some(names) = &names {
-        m.method_bindings = names
+        m.work.method_bindings = names
             .sites
             .iter()
             .map(|s| (s.expr, s.binding.clone()))
@@ -146,15 +134,15 @@ fn lower(
         let MTy::Ptr(HeapKind::Record(root_layout)) = ret else {
             unreachable!("an interactive root is a record");
         };
-        let Layout::Record(fields) = m.layouts[root_layout.0 as usize].clone() else {
+        let Layout::Record(fields) = m.layouts.shapes[root_layout.0 as usize].clone() else {
             unreachable!("an interactive root is a record");
         };
         let sites_slot = fields.len();
         let sites_ty = MTy::Ptr(HeapKind::Record(built.sites_layout));
         let mut extended = fields.clone();
         extended.push(sites_ty);
-        let extended_layout = LayoutId(m.layouts.len() as u32);
-        m.layouts.push(Layout::Record(extended));
+        let extended_layout = LayoutId(m.layouts.shapes.len() as u32);
+        m.layouts.shapes.push(Layout::Record(extended));
         let sites = Expr::AllocRecord(built.sites_layout, built.site_closures);
         body = reload::extend_root(
             body,
@@ -170,39 +158,42 @@ fn lower(
     } else {
         None
     };
-    m.out[0] = Some(cx.into_func(vec![], None, ret, body));
+    m.funcs
+        .define(FuncId(0), cx.into_func(vec![], None, ret, body));
 
     let mut step = 0usize;
-    while let Some((id, target, subst, capture_tys, span)) = m.work.pop() {
+    while let Some((id, target, subst, capture_tys, span)) = m.work.pending.pop() {
         step += 1;
         if step > max_steps {
-            m.errors
+            m.work
+                .errors
                 .push(GoatError::new(span, "program too complex".to_string()));
             break;
         }
         let func = m.specialize_body(target, subst, capture_tys);
-        m.out[id.0 as usize] = Some(func);
+        m.funcs.define(id, func);
     }
 
-    if !m.errors.is_empty() {
+    if !m.work.errors.is_empty() {
         let mut seen = Vec::new();
-        m.errors.retain(|e| {
+        m.work.errors.retain(|e| {
             let fresh = !seen.contains(e);
             if fresh {
                 seen.push(e.clone());
             }
             fresh
         });
-        return Err(m.errors);
+        return Err(m.work.errors);
     }
 
     let method_sites = m
+        .work
         .method_funcs
         .clone()
         .into_iter()
         .flat_map(|(func, key)| {
-            let key = m.intern(&key);
-            let wrapper = m.wrappers.get(&func).copied();
+            let key = m.layouts.intern(&key);
+            let wrapper = m.funcs.wrappers.get(&func).copied();
             std::iter::once(func)
                 .chain(wrapper)
                 .map(move |func| MethodSite { func, key })
@@ -211,15 +202,16 @@ fn lower(
     let mut program = Program {
         profile,
         funcs: m
+            .funcs
             .out
             .into_iter()
             .map(|f| f.expect("func lowered"))
             .collect(),
         entry: FuncId(0),
-        layouts: m.layouts,
-        sigs: m.sigs,
-        data: m.data,
-        foreign: m.imports,
+        layouts: m.layouts.shapes,
+        sigs: m.layouts.sigs,
+        data: m.layouts.data,
+        foreign: m.imports.fns,
         interactive,
         method_sites,
     };
@@ -312,20 +304,27 @@ fn tags_outside(root: &hir::Expr, skip: &HashSet<Symbol>, out: &mut BTreeSet<Str
     uses_skipped
 }
 
-/// The `<type>-drop` import of each foreign type a declaration names, in the
-/// order the imports start with: a handle's count reaching zero calls it.
+/// The host functions the program imports, in import-index order: first the
+/// `<type>-drop` of each foreign type a declaration names (a handle's count
+/// reaching zero calls it), then the functions in order of first use. A
+/// declaration nothing uses is not here.
 #[derive(Default)]
-struct HandleTypes {
+struct Imports {
+    fns: Vec<ForeignFn>,
+    /// The index in `fns` of each foreign type's `<type>-drop`.
     drops: HashMap<String, ForeignId>,
-    imports: Vec<ForeignFn>,
 }
 
-impl HandleTypes {
+impl Imports {
+    fn register(&mut self, foreign: ForeignFn) -> ForeignId {
+        ForeignId(intern_index(&mut self.fns, foreign) as u32)
+    }
+
     fn handle(&mut self, qualified: &str) -> MTy {
         let id = *self.drops.entry(qualified.to_string()).or_insert_with(|| {
-            let id = ForeignId(self.imports.len() as u32);
+            let id = ForeignId(self.fns.len() as u32);
             let (module, name) = qualified.rsplit_once('.').unwrap_or(("", qualified));
-            self.imports.push(ForeignFn {
+            self.fns.push(ForeignFn {
                 module: module.to_string(),
                 name: format!("{name}-drop"),
                 params: vec![MTy::Ptr(HeapKind::Handle(id))],
@@ -349,11 +348,7 @@ impl HandleTypes {
 }
 
 /// The host function each `foreign` binding names.
-fn collect_foreign(
-    root: &hir::Expr,
-    out: &mut HashMap<Symbol, ForeignFn>,
-    handles: &mut HandleTypes,
-) {
+fn collect_foreign(root: &hir::Expr, out: &mut HashMap<Symbol, ForeignFn>, imports: &mut Imports) {
     for_each_node(root, &mut |e| {
         if let ExprKind::Let { symbol, value, .. } = &e.kind
             && let ExprKind::Foreign {
@@ -368,8 +363,8 @@ fn collect_foreign(
                 ForeignFn {
                     module: module.clone(),
                     name: name.clone(),
-                    params: params.iter().map(|b| handles.boundary(b)).collect(),
-                    ret: handles.boundary(ret),
+                    params: params.iter().map(|b| imports.boundary(b)).collect(),
+                    ret: imports.boundary(ret),
                 },
             );
         }
@@ -505,7 +500,21 @@ type SpecKey = (Target, Ty, Vec<Ty>);
 /// constant size, so no checker-side size bound reaches it.
 const MAX_SPECIALIZATIONS: usize = 1 << 14;
 
+/// The lowering in progress. Each part owns one kind of state, and a function
+/// takes the parts it reads or writes.
 struct Mono<'a> {
+    src: Source<'a>,
+    layouts: Layouts,
+    imports: Imports,
+    funcs: Funcs,
+    work: Worklist,
+    /// The prelude's `Value` type, which `describe` builds; known once a use of
+    /// `describe` has been seen.
+    value_ty: Option<Ty>,
+}
+
+/// What the checker and the host fix before lowering starts; never written.
+struct Source<'a> {
     profile: Profile,
     typed: &'a Typed,
     /// What the host sends and draws, which the interactive glue marshals.
@@ -519,21 +528,23 @@ struct Mono<'a> {
     values: HashMap<Symbol, &'a hir::Expr>,
     /// The host function of each `foreign` binding.
     foreign: HashMap<Symbol, ForeignFn>,
-    /// The host functions the program uses, which become its imports: first
-    /// the `<type>-drop` of each foreign type a declaration names, then the
-    /// functions in order of first use. A declaration nothing uses is not here.
-    imports: Vec<ForeignFn>,
-    /// The index in `imports` of each foreign type's `<type>-drop`.
-    handle_drops: HashMap<String, ForeignId>,
-    /// The function that calls a foreign binding with its own parameters, for
-    /// one used as a value.
-    foreign_fns: HashMap<Symbol, FuncId>,
-    specs: HashMap<SpecKey, FuncId>,
-    out: Vec<Option<Func>>,
-    /// Each specialization still to lower, with the use site that asked for it.
-    work: Vec<(FuncId, Target, Subst, Vec<Ty>, Span)>,
+    /// Each label's place in declaration order, which `<` follows. A label the
+    /// checker did not rank sorts last.
+    tag_ranks: &'a HashMap<String, u32>,
+    /// Whether to turn the prelude's `write_value(describe(x), ..)` into the
+    /// derived writer of `x`'s type.
+    fuse: bool,
+    /// The prelude's `write_value`, when the program reaches it.
+    write_value: Option<Symbol>,
+}
+
+/// The program's types as the tables a `Program` carries: signatures, heap
+/// layouts and string data, plus the memo tables that keep a type's lowering
+/// unique.
+struct Layouts {
     sigs: Vec<Sig>,
-    layouts: Vec<Layout>,
+    shapes: Vec<Layout>,
+    data: Vec<Vec<u8>>,
     /// The layout of each variant type, keyed by its canonical form. Types in
     /// one `Family` share an id. A recursive layout names itself, so a type is
     /// registered here before its payloads are lowered: reaching it again finds
@@ -545,24 +556,72 @@ struct Mono<'a> {
     families: Vec<Family>,
     /// The global tag number of each label, in sorted label order.
     tags: HashMap<String, u32>,
-    /// Each label's place in declaration order, which `<` follows. A label the
-    /// checker did not rank sorts last.
-    tag_ranks: &'a HashMap<String, u32>,
+}
+
+impl Layouts {
+    fn new(labels: BTreeSet<String>) -> Layouts {
+        Layouts {
+            sigs: Vec::new(),
+            shapes: Vec::new(),
+            data: Vec::new(),
+            variants: HashMap::new(),
+            rec_tys: HashMap::new(),
+            families: Vec::new(),
+            tags: labels.into_iter().zip(0..).collect(),
+        }
+    }
+}
+
+/// The functions of the output program by id, and the ones the compiler
+/// makes for itself rather than from a source literal.
+struct Funcs {
+    /// `None` while a function is reserved but not yet lowered.
+    out: Vec<Option<Func>>,
     /// The zero-capture closure wrapper for each function used as a value. The
     /// wrappers are the funcref-table members: the functions with an `env`.
     wrappers: HashMap<FuncId, FuncId>,
     /// The equality, printing and arithmetic functions derived from types.
     derived: HashMap<(structural::Derived, Ty), FuncId>,
-    /// The prelude's `Value` type, which `describe` builds; known once a use of
-    /// `describe` has been seen.
-    value_ty: Option<Ty>,
-    /// Whether to turn the prelude's `write_value(describe(x), ..)` into the
-    /// derived writer of `x`'s type.
-    fuse: bool,
-    /// The prelude's `write_value`, when the program reaches it.
-    write_value: Option<Symbol>,
+    /// The function that calls a foreign binding with its own parameters, for
+    /// one used as a value.
+    foreign_fns: HashMap<Symbol, FuncId>,
+}
+
+impl Funcs {
+    /// Slot 0 is the entry function, filled last.
+    fn new() -> Funcs {
+        Funcs {
+            out: vec![None],
+            wrappers: HashMap::new(),
+            derived: HashMap::new(),
+            foreign_fns: HashMap::new(),
+        }
+    }
+
+    fn reserve(&mut self) -> FuncId {
+        self.out.push(None);
+        FuncId(self.out.len() as u32 - 1)
+    }
+
+    fn push(&mut self, func: Func) -> FuncId {
+        let id = self.reserve();
+        self.define(id, func);
+        id
+    }
+
+    fn define(&mut self, id: FuncId, func: Func) {
+        self.out[id.0 as usize] = Some(func);
+    }
+}
+
+/// The specializations asked for and not yet lowered, and the bookkeeping that
+/// bounds them.
+#[derive(Default)]
+struct Worklist {
+    specs: HashMap<SpecKey, FuncId>,
+    /// Each specialization still to lower, with the use site that asked for it.
+    pending: Vec<(FuncId, Target, Subst, Vec<Ty>, Span)>,
     errors: Vec<GoatError>,
-    data: Vec<Vec<u8>>,
     /// The top-level binding each method literal sits in, by literal.
     method_bindings: HashMap<ExprId, String>,
     /// Each specialization of a method literal, with its binding.

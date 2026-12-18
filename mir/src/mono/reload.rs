@@ -221,8 +221,8 @@ impl<'g, 'a> Gen<'g, 'a> {
         root: &mut FnCx,
     ) -> Built {
         let mut node = BTreeMap::new();
-        let n = MTy::Ptr(HeapKind::Variant(LayoutId(m.layouts.len() as u32)));
-        let node_layout = LayoutId(m.layouts.len() as u32);
+        let n = MTy::Ptr(HeapKind::Variant(LayoutId(m.layouts.shapes.len() as u32)));
+        let node_layout = LayoutId(m.layouts.shapes.len() as u32);
         for (tag, fields) in [
             (NIL, vec![]),
             (CONS, vec![n, n]),
@@ -243,9 +243,9 @@ impl<'g, 'a> Gen<'g, 'a> {
         ] {
             node.insert(tag, fields);
         }
-        m.layouts.push(Layout::Variant(node));
-        let sites_layout = LayoutId(m.layouts.len() as u32);
-        m.layouts.push(Layout::Record(Vec::new()));
+        m.layouts.shapes.push(Layout::Variant(node));
+        let sites_layout = LayoutId(m.layouts.shapes.len() as u32);
+        m.layouts.shapes.push(Layout::Record(Vec::new()));
         let mut g = Gen {
             m,
             names,
@@ -279,7 +279,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             .iter()
             .map(|(_, ty)| g.m.lower_ty(ty))
             .collect();
-        g.m.layouts[sites_layout.0 as usize] = Layout::Record(closure_tys);
+        g.m.layouts.shapes[sites_layout.0 as usize] = Layout::Record(closure_tys);
         Built {
             reload: Reload {
                 node: node_layout,
@@ -306,16 +306,17 @@ impl<'g, 'a> Gen<'g, 'a> {
     }
 
     fn lit(&mut self, text: &str) -> Expr {
-        Expr::StrLit(self.m.intern(text))
+        Expr::StrLit(self.m.layouts.intern(text))
     }
 
     fn reserve(&mut self) -> FuncId {
-        self.m.out.push(None);
-        FuncId(self.m.out.len() as u32 - 1)
+        self.m.funcs.reserve()
     }
 
     fn define(&mut self, id: FuncId, cx: FnCx, params: Vec<(Local, MTy)>, ret: MTy, body: Expr) {
-        self.m.out[id.0 as usize] = Some(cx.into_func(params, None, ret, body));
+        self.m
+            .funcs
+            .define(id, cx.into_func(params, None, ret, body));
     }
 
     /// A `Switch` on `scrutinee` whose arms are `arms` and whose default is
@@ -333,12 +334,12 @@ impl<'g, 'a> Gen<'g, 'a> {
         if let Some(&id) = self.results.get(&ty) {
             return id;
         }
-        let id = LayoutId(self.m.layouts.len() as u32);
+        let id = LayoutId(self.m.layouts.shapes.len() as u32);
         let table = BTreeMap::from([
             (REFRESHED, vec![ty, self.node_ty]),
             (RESET, vec![self.node_ty]),
         ]);
-        self.m.layouts.push(Layout::Variant(table));
+        self.m.layouts.shapes.push(Layout::Variant(table));
         self.results.insert(ty, id);
         id
     }

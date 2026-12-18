@@ -20,46 +20,8 @@ impl Mono<'_> {
         use_ty: Ty,
         span: Span,
     ) -> (FuncId, Ty) {
-        let Lambda { ty, captures, .. } = self.lambdas[&target].clone();
-        let capture_tys: Vec<Ty> = captures
-            .iter()
-            .map(|c| self.ground(&self.var_tys[c], scope))
-            .collect();
-        let key = (target, use_ty, capture_tys);
-        if let Some(&id) = self.specs.get(&key) {
-            return (id, key.1);
-        }
-        if self.specs.len() >= MAX_SPECIALIZATIONS {
-            if self.errors.is_empty() {
-                self.errors.push(GoatError::new(
-                    span,
-                    "program too complex: it needs too many specialized functions",
-                ));
-            }
-            // The program is rejected, so the placeholder is never emitted.
-            return (FuncId(0), key.1);
-        }
-        let (_, use_ty, capture_tys) = &key;
-        let id = FuncId(self.out.len() as u32);
-        self.out.push(None);
-        if let Target::Anon(expr) = target
-            && let Some(binding) = self.method_bindings.get(&expr)
-        {
-            self.method_funcs.push((id, binding.clone()));
-        }
-
-        // The body also mentions the enclosing scope's type variables; the
-        // captured variables' ground types recover them.
-        let mut subst = Subst::new();
-        match_ty(ty, use_ty, &mut subst);
-        for (c, capture_ty) in captures.iter().zip(capture_tys) {
-            match_ty(&self.var_tys[c], capture_ty, &mut subst);
-        }
         self.work
-            .push((id, target, subst, capture_tys.clone(), span));
-        let use_ty = use_ty.clone();
-        self.specs.insert(key, id);
-        (id, use_ty)
+            .request(&self.src, &mut self.funcs, scope, target, use_ty, span)
     }
 
     /// The closure value of `target` at a use site: a static closure when it
@@ -71,7 +33,7 @@ impl Mono<'_> {
         site: &hir::Expr,
     ) -> Expr {
         let (id, ty) = self.specialize(cx, target, site);
-        let captures = self.lambdas[&target].captures.clone();
+        let captures = self.src.lambdas[&target].captures.clone();
         if captures.is_empty() {
             return self.closure_of(id, &ty);
         }
@@ -93,8 +55,8 @@ impl Mono<'_> {
         use_site: &hir::Expr,
     ) -> Expr {
         let use_ty = self.node_ty(cx, use_site.id);
-        let value = self.values[&symbol];
-        let scheme = &self.typed.schemes[&symbol];
+        let value = self.src.values[&symbol];
+        let scheme = &self.src.typed.schemes[&symbol];
         let saved = cx.subst.clone();
         cx.subst.extend(instance(scheme, &use_ty));
         let lowered = self.expr(cx, value, false);
@@ -116,21 +78,20 @@ impl Mono<'_> {
     /// A zero-capture closure over `target`: a wrapper that takes the closure
     /// as `env` and tail-calls `target`.
     pub(super) fn closure_of(&mut self, target: FuncId, ty: &Ty) -> Expr {
-        let wrapper = match self.wrappers.get(&target) {
+        let wrapper = match self.funcs.wrappers.get(&target) {
             Some(&w) => w,
             None => {
                 let MTy::Ptr(HeapKind::Closure(sig)) = self.lower_ty(ty) else {
                     unreachable!("function type lowers to a closure");
                 };
-                let Sig { params, ret } = self.sigs[sig.0 as usize].clone();
+                let Sig { params, ret } = self.layouts.sigs[sig.0 as usize].clone();
                 let env = Local(params.len() as u32);
                 let locals: Vec<_> = (0..params.len() as u32).map(Local).collect();
                 let body = Expr::TailCall(
                     Callee::Direct(target),
                     locals.iter().map(|l| Expr::Local(*l)).collect(),
                 );
-                let id = FuncId(self.out.len() as u32);
-                self.out.push(Some(Func {
+                let id = self.funcs.push(Func {
                     params: locals.into_iter().zip(params).collect(),
                     env: Some(Env {
                         local: env,
@@ -140,8 +101,8 @@ impl Mono<'_> {
                     ret,
                     body,
                     locals: BTreeMap::new(),
-                }));
-                self.wrappers.insert(target, id);
+                });
+                self.funcs.wrappers.insert(target, id);
                 id
             }
         };
@@ -159,7 +120,7 @@ impl Mono<'_> {
             body,
             ty,
             captures,
-        } = self.lambdas[&target].clone();
+        } = self.src.lambdas[&target].clone();
         let unfolded = ty.unfold_head();
         let Ty::Func(arg_tys, ret_ty) = &unfolded else {
             unreachable!("function literal without a function type");
@@ -167,13 +128,13 @@ impl Mono<'_> {
         let mut cx = FnCx::new(subst);
         let mut mparams = Vec::new();
         for (param, ty) in params.iter().zip(arg_tys) {
-            let ty = self.ground(ty, &cx.subst);
+            let ty = self.src.ground(ty, &cx.subst);
             let mty = self.lower_ty(&ty);
             let local = cx.fresh(mty);
             cx.locals.insert(param.symbol, local);
             mparams.push((local, mty));
         }
-        let ret = self.ground(ret_ty, &cx.subst);
+        let ret = self.src.ground(ret_ty, &cx.subst);
         let env = if captures.is_empty() {
             None
         } else {
@@ -193,7 +154,7 @@ impl Mono<'_> {
         captures: &[Symbol],
         capture_tys: &[Ty],
     ) -> Env {
-        let ty = self.ground(ty, &cx.subst);
+        let ty = self.src.ground(ty, &cx.subst);
         let MTy::Ptr(HeapKind::Closure(sig)) = self.lower_ty(&ty) else {
             unreachable!("function type lowers to a closure");
         };
@@ -211,22 +172,17 @@ impl Mono<'_> {
 
     /// The import for the foreign binding `symbol`, registered on first use.
     fn import(&mut self, symbol: Symbol) -> ForeignId {
-        let foreign = self.foreign[&symbol].clone();
-        self.register_import(foreign)
-    }
-
-    pub(super) fn register_import(&mut self, foreign: ForeignFn) -> ForeignId {
-        ForeignId(intern_index(&mut self.imports, foreign) as u32)
+        self.imports.register(self.src.foreign[&symbol].clone())
     }
 
     /// A foreign function used as a value: a closure over a function that
     /// forwards its parameters to the import.
     #[inline(never)]
     pub(super) fn foreign_value(&mut self, cx: &FnCx, symbol: Symbol, use_id: ExprId) -> Expr {
-        let target = match self.foreign_fns.get(&symbol) {
+        let target = match self.funcs.foreign_fns.get(&symbol) {
             Some(&f) => f,
             None => {
-                let foreign = self.foreign[&symbol].clone();
+                let foreign = self.src.foreign[&symbol].clone();
                 let locals: Vec<Local> = (0..foreign.params.len() as u32).map(Local).collect();
                 let body = match foreign.intrinsic() {
                     Some(Intrinsic::Float(function)) => {
@@ -234,15 +190,14 @@ impl Mono<'_> {
                     }
                     _ => self.foreign_op(symbol, &foreign, &locals),
                 };
-                let id = FuncId(self.out.len() as u32);
-                self.out.push(Some(Func {
+                let id = self.funcs.push(Func {
                     params: locals.into_iter().zip(foreign.params).collect(),
                     env: None,
                     ret: foreign.ret,
                     body,
                     locals: BTreeMap::new(),
-                }));
-                self.foreign_fns.insert(symbol, id);
+                });
+                self.funcs.foreign_fns.insert(symbol, id);
                 id
             }
         };
@@ -275,7 +230,7 @@ impl Mono<'_> {
         symbol: Symbol,
         args: &[hir::Expr],
     ) -> Expr {
-        let foreign = self.foreign[&symbol].clone();
+        let foreign = self.src.foreign[&symbol].clone();
         if let Some(Intrinsic::Float(function)) = foreign.intrinsic()
             && let [arg] = args
         {
@@ -324,4 +279,58 @@ pub(super) fn generalized_values(checked: &Checked) -> HashMap<Symbol, &hir::Exp
     });
     values.retain(|symbol, _| referenced.contains(symbol));
     values
+}
+
+impl Worklist {
+    /// The specialization of `target` at the ground type `use_ty`, as used in
+    /// code whose type variables `scope` fixes.
+    pub(super) fn request(
+        &mut self,
+        src: &Source,
+        funcs: &mut Funcs,
+        scope: &Subst,
+        target: Target,
+        use_ty: Ty,
+        span: Span,
+    ) -> (FuncId, Ty) {
+        let Lambda { ty, captures, .. } = src.lambdas[&target].clone();
+        let capture_tys: Vec<Ty> = captures
+            .iter()
+            .map(|c| src.ground(&src.var_tys[c], scope))
+            .collect();
+        let key = (target, use_ty, capture_tys);
+        if let Some(&id) = self.specs.get(&key) {
+            return (id, key.1);
+        }
+        if self.specs.len() >= MAX_SPECIALIZATIONS {
+            if self.errors.is_empty() {
+                self.errors.push(GoatError::new(
+                    span,
+                    "program too complex: it needs too many specialized functions",
+                ));
+            }
+            // The program is rejected, so the placeholder is never emitted.
+            return (FuncId(0), key.1);
+        }
+        let (_, use_ty, capture_tys) = &key;
+        let id = funcs.reserve();
+        if let Target::Anon(expr) = target
+            && let Some(binding) = self.method_bindings.get(&expr)
+        {
+            self.method_funcs.push((id, binding.clone()));
+        }
+
+        // The body also mentions the enclosing scope's type variables; the
+        // captured variables' ground types recover them.
+        let mut subst = Subst::new();
+        match_ty(ty, use_ty, &mut subst);
+        for (c, capture_ty) in captures.iter().zip(capture_tys) {
+            match_ty(&src.var_tys[c], capture_ty, &mut subst);
+        }
+        self.pending
+            .push((id, target, subst, capture_tys.clone(), span));
+        let use_ty = use_ty.clone();
+        self.specs.insert(key, id);
+        (id, use_ty)
+    }
 }

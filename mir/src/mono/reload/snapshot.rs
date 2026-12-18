@@ -188,7 +188,7 @@ impl<'g, 'a> Gen<'g, 'a> {
     ) -> Expr {
         let mut arms = Vec::new();
         for (label, payload) in tags {
-            let tag = self.m.tags[label];
+            let tag = self.m.layouts.tags[label];
             let mut steps = Vec::new();
             let slots = payload_fields(payload);
             let loaded: Vec<Local> = slots
@@ -230,7 +230,7 @@ impl<'g, 'a> Gen<'g, 'a> {
     ) -> Expr {
         let n = self.node_ty;
         let list = self.m.lower_ty(list_ty);
-        let link = self.m.tags["Link"];
+        let link = self.m.layouts.tags["Link"];
         let walk = self.reserve();
         let mut wcx = FnCx::new(Subst::new());
         let (l, acc, wtable) = (wcx.fresh(list), wcx.fresh(n), wcx.fresh(n));
