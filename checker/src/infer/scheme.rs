@@ -260,16 +260,15 @@ impl Inferer {
         let span = self.u.cursor.unwrap_or(Span::new(0, 0));
         for eq in made {
             self.u.note_origin(eq.own);
-            hold(
-                &mut self.u,
-                &eq.label,
-                eq.pres,
-                &Ty::Var(eq.own),
-                &eq.field,
-                &eq.rest,
+            self.u.held.push(Held {
+                label: eq.label,
+                pres: eq.pres,
+                field: Ty::Var(eq.own),
+                value: eq.field,
+                rest: eq.rest,
                 span,
-                &Copied::Instance,
-            );
+                copied: Copied::Instance,
+            });
         }
         reheld
     }

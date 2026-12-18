@@ -24,21 +24,38 @@ pub(super) fn construct_grouped(
     {
         match (payload, expected, parts) {
             (Ty::Record(given), Ty::Record(wanted), Some((spans, since))) => {
-                unify_fields(
-                    u,
-                    diag,
+                let fields = GroupedFields {
                     group,
                     tag,
-                    [given, wanted],
-                    &whole,
-                    (&spans, since),
+                    given,
+                    wanted,
+                    whole: &whole,
+                    spans: &spans,
+                    since,
                     span,
-                );
+                };
+                unify_fields(u, diag, &fields);
             }
             _ => unify(u, diag, payload, expected, span),
         }
     }
     whole
+}
+
+/// What [`unify_fields`] needs to know about a construction: the group and
+/// tag built, the payload written and the payload wanted, the whole group
+/// type, where each field was written, and how many errors preceded the
+/// construction.
+#[derive(Clone, Copy)]
+pub(super) struct GroupedFields<'a> {
+    pub group: &'a Group,
+    pub tag: &'a str,
+    pub given: &'a Row,
+    pub wanted: &'a Row,
+    pub whole: &'a Ty,
+    pub spans: &'a [Span],
+    pub since: usize,
+    pub span: Span,
 }
 
 /// A positional construction `Cons(item, rest)` of a group with parameters:
@@ -47,17 +64,17 @@ pub(super) fn construct_grouped(
 /// the types of its slots. The first item that differs from those before
 /// it is blamed, and a clash further along, which the same item caused, is
 /// dropped. Any other shape of payload is unified whole.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn unify_fields(
-    u: &mut Unifier,
-    diag: &mut Diagnostics,
-    group: &Group,
-    tag: &str,
-    [given, wanted]: [&Row; 2],
-    whole: &Ty,
-    (spans, since): (&[Span], usize),
-    span: Span,
-) {
+pub(super) fn unify_fields(u: &mut Unifier, diag: &mut Diagnostics, fields: &GroupedFields) {
+    let GroupedFields {
+        group,
+        tag,
+        given,
+        wanted,
+        whole,
+        spans,
+        since,
+        span,
+    } = *fields;
     let pairs: Option<Vec<(&Ty, &Ty)>> = (0..spans.len())
         .map(|i| {
             let label = payload::label(i);
@@ -232,7 +249,15 @@ pub(super) fn override_field(
             rest,
         } => {
             if l == label {
-                hold(u, label, pres, &field, &ty, &rest, span, copied);
+                u.held.push(Held {
+                    label: label.to_string(),
+                    pres,
+                    field: (*field).clone(),
+                    value: ty.clone(),
+                    rest: (*rest).clone(),
+                    span,
+                    copied: copied.clone(),
+                });
                 unify_method(u, diag, label, &method, &flag, span);
                 Row::Extend {
                     at: Default::default(),
@@ -279,7 +304,15 @@ pub(super) fn override_field(
                     u.store.set_row_kinds(*r, kinds);
                 }
                 let field = u.fresh();
-                hold(u, label, pres, &field, &ty, &rest, span, copied);
+                u.held.push(Held {
+                    label: label.to_string(),
+                    pres,
+                    field: field.clone(),
+                    value: ty.clone(),
+                    rest: rest.clone(),
+                    span,
+                    copied: copied.clone(),
+                });
                 let maybe = Row::Maybe {
                     label: label.to_string(),
                     pres,
@@ -307,6 +340,19 @@ pub(super) fn override_field(
     }
 }
 
+/// A record literal with methods, as [`tie_methods`] sees it: each field's
+/// written value, its slot variable, its method flag and its inferred type,
+/// and the receiver variable the methods call through.
+#[derive(Clone, Copy)]
+pub(super) struct MethodLiteral<'a> {
+    pub fields: &'a [(String, Expr)],
+    pub slots: &'a [Ty],
+    pub flags: &'a [Ty],
+    pub tys: &'a [Ty],
+    pub receiver: TypeVar,
+    pub span: Span,
+}
+
 /// Settle the receiver of a literal with methods once its bodies are
 /// inferred. Each method's type is unified with its field's variable, with
 /// the receiver kept as the variable `receiver` and any result equal to
@@ -315,17 +361,19 @@ pub(super) fn override_field(
 /// turned into the binder, so the one recursive type has one shape however
 /// many methods call each other through `self`. Returns the type of each
 /// field of the literal, which mentions the receiver by its variable.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn tie_methods(
     u: &mut Unifier,
     diag: &mut Diagnostics,
-    fields: &[(String, Expr)],
-    slots: &[Ty],
-    flags: &[Ty],
-    tys: &[Ty],
-    receiver: TypeVar,
-    span: Span,
+    literal: &MethodLiteral,
 ) -> Vec<Ty> {
+    let MethodLiteral {
+        fields,
+        slots,
+        flags,
+        tys,
+        receiver,
+        span,
+    } = *literal;
     let def = required(
         u.store.self_defs.get(&receiver).cloned(),
         "a receiver under inference",
@@ -439,16 +487,15 @@ impl Inferer {
                 unify(&mut self.u, &mut self.diag, slot, &tys[at], value.span);
             }
         }
-        let tied = tie_methods(
-            &mut self.u,
-            &mut self.diag,
+        let literal = MethodLiteral {
             fields,
-            &slots,
-            &flags,
-            &tys,
+            slots: &slots,
+            flags: &flags,
+            tys: &tys,
             receiver,
             span,
-        );
+        };
+        let tied = tie_methods(&mut self.u, &mut self.diag, &literal);
         let row = fields.iter().zip(&flags).zip(tied).rev().fold(
             Row::Empty,
             |rest, (((label, _), flag), field)| Row::Extend {

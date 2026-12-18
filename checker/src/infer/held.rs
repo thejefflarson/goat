@@ -1,28 +1,6 @@
 use super::*;
 use crate::invariant::required;
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn hold(
-    u: &mut Unifier,
-    label: &str,
-    pres: TypeVar,
-    field: &Ty,
-    value: &Ty,
-    rest: &Row,
-    span: Span,
-    copied: &Copied,
-) {
-    u.held.push(Held {
-        label: label.to_string(),
-        pres,
-        field: field.clone(),
-        value: value.clone(),
-        rest: rest.clone(),
-        span,
-        copied: copied.clone(),
-    });
-}
-
 impl Inferer {
     /// Apply the held equations whose presence has settled present, drop the
     /// ones that settled absent, and decide absent each presence whose
