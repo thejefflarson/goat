@@ -202,13 +202,13 @@ impl Inferer {
                 continue;
             }
             let takes_any_number =
-                matches!(resolved_param, Ty::Var(_)) && self.may_be_number(param);
-            if !(resolved_param == Ty::Float || takes_any_number) || !self.may_be_number(arg) {
+                matches!(resolved_param, Ty::Var(_)) && may_be_number(&self.u, param);
+            if !(resolved_param == Ty::Float || takes_any_number) || !may_be_number(&self.u, arg) {
                 continue;
             }
-            if resolved_param == Ty::Float || self.is_certainly_number(arg) {
-                self.require_number(&resolved_arg);
-                self.require_number(&resolved_param);
+            if resolved_param == Ty::Float || is_certainly_number(&self.u, arg) {
+                require_number(&mut self.u, &resolved_arg);
+                require_number(&mut self.u, &resolved_param);
             }
             if resolved_arg != Ty::Int && resolved_arg != Ty::Float || takes_any_number {
                 self.flows.pending.push(Flow {

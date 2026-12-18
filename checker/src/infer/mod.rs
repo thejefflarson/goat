@@ -71,6 +71,8 @@ use std::sync::Arc;
 
 use bindings::*;
 use diagnose::*;
+use numbers::*;
+use records::*;
 use scheme::*;
 
 /// How many bindings deep the environment index follows a variable, tried in turn.

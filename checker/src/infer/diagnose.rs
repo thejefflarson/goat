@@ -85,6 +85,21 @@ pub(super) fn text(diag: &Diagnostics, ty: &Ty) -> String {
     show(ty, &diag.names)
 }
 
+pub(super) fn resolve_head(u: &Unifier, ty: &Ty) -> Ty {
+    let head = u.resolve(ty).unfold_head();
+    match u.self_def(&head) {
+        Some(def) => u.resolve(def),
+        None => undecided_as_int(u, head),
+    }
+}
+
+pub(super) fn undecided_as_int(u: &Unifier, ty: Ty) -> Ty {
+    match ty {
+        Ty::Var(v) if u.store.is_literal(&v) => Ty::Int,
+        ty => ty,
+    }
+}
+
 pub(super) fn inside_call(diag: &Diagnostics, span: Span) -> bool {
     diag.call
         .is_some_and(|call| call.start <= span.start && span.end <= call.end)
@@ -142,20 +157,13 @@ impl Inferer {
     /// [`Self::resolve`] with a recursive type unfolded until its head is a
     /// constructor, for code that inspects the head (`match`, calls).
     pub(super) fn resolve_head(&self, ty: &Ty) -> Ty {
-        let head = self.u.resolve(ty).unfold_head();
-        match self.u.self_def(&head) {
-            Some(def) => self.u.resolve(def),
-            None => self.undecided_as_int(head),
-        }
+        resolve_head(&self.u, ty)
     }
 
     /// A literal whose type is still open reads as `Int` to code that only
     /// inspects what kind of type it has.
     pub(super) fn undecided_as_int(&self, ty: Ty) -> Ty {
-        match ty {
-            Ty::Var(v) if self.is_literal(v) => Ty::Int,
-            ty => ty,
-        }
+        undecided_as_int(&self.u, ty)
     }
 
     pub(super) fn is_literal(&self, var: TypeVar) -> bool {
