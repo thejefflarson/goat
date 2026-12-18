@@ -1,7 +1,7 @@
 //! An `Int` widens to a `Float` where two scalars must agree (ADR 0040), and
 //! the answer does not depend on the order the checker met the code in.
 
-use goat_checker::PRELUDE;
+use goat_testkit::turtle::PRELUDE;
 use goat_testkit::{covered, exact_type_of, first_error};
 
 fn error_of(source: &str) -> (String, String) {

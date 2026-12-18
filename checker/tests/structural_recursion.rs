@@ -3,7 +3,7 @@
 //! checker ties that knot when the cycle runs through a record field and a
 //! function type, and keeps rejecting every other cycle.
 
-use goat_checker::check_with_prelude;
+use goat_testkit::turtle::check_with_prelude;
 
 fn error_of(source: &str) -> Option<String> {
     check_with_prelude("", source)

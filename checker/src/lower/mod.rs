@@ -132,7 +132,7 @@ pub struct Lowered {
     pub groups: Vec<Arc<Group>>,
 }
 
-/// Parse and lower `source` on its own, with no prelude.
+/// Parse and lower `source` on its own, with no prelude and no host.
 pub fn lower(source: &str) -> Result<Lowered, Vec<GoatError>> {
     lower_with_prelude("", source)
 }
@@ -143,11 +143,10 @@ pub fn lower(source: &str) -> Result<Lowered, Vec<GoatError>> {
 /// one the recovering parse found is returned); name-resolution errors are collected so the inferer
 /// can still run and report type errors in the same pass.
 pub fn lower_with_prelude(prelude: &str, source: &str) -> Result<Lowered, Vec<GoatError>> {
-    lower_with_vocab(prelude, &Vocab::turtle(), source)
+    lower_with_vocab(prelude, &Vocab::empty(), source)
 }
 
-/// Like [`lower_with_prelude`], with the tags and decoders of `vocab` standing
-/// in for the turtle's.
+/// Like [`lower_with_prelude`], with the tags and decoders of `vocab` in scope.
 pub fn lower_with_vocab(
     prelude: &str,
     vocab: &Vocab,

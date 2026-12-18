@@ -329,7 +329,7 @@ fn a_variant_scrutinee_borrow_drops_in_arms_that_do_not_use_it() {
 }
 
 fn from_source(src: &str) -> Program {
-    let p = mono(&goat_checker::check(src).expect("checks")).expect("lowers");
+    let p = mono(&goat_testkit::turtle::check(src).expect("checks")).expect("lowers");
     assert_eq!(verify(&p), Ok(()), "{src}");
     p
 }

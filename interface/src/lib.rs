@@ -7,7 +7,7 @@ pub mod detect;
 pub mod editor;
 pub mod turtle;
 
-use crate::Vocab;
+use goat_checker::Vocab;
 
 /// A host goat ships.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -2,7 +2,7 @@
 //! and `draw` must give them compatible types, and each failure points at the
 //! binding that broke it.
 
-use goat_checker::PRELUDE;
+use goat_testkit::turtle::PRELUDE;
 use goat_testkit::{accepted, errors_of};
 
 const UPDATE: &str = "update = program(model, event) do

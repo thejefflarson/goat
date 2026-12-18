@@ -60,7 +60,7 @@ pub fn trap_text(runtime: Runtime, src: &str) -> String {
             }
         }
         Runtime::Interp => {
-            let checked = goat_checker::check(src).expect("program type-checks");
+            let checked = crate::interp::check_turtle(src).expect("program type-checks");
             let program =
                 goat_mir::mono_for(&checked, default_profile()).expect("program monomorphizes");
             match interp::run(&program) {
@@ -106,7 +106,7 @@ pub fn execute_with_host<H: Host + 'static>(
 
 /// What `runtime` prints for the program, and its live allocations after `goat_entry`.
 pub fn compiled(runtime: Runtime, src: &str) -> (Vec<String>, u32) {
-    compiled_with_prelude(runtime, goat_checker::PRELUDE, src)
+    compiled_with_prelude(runtime, goat::host::turtle::PRELUDE, src)
 }
 
 pub fn compiled_with_prelude(runtime: Runtime, prelude: &str, src: &str) -> (Vec<String>, u32) {

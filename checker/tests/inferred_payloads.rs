@@ -4,7 +4,7 @@
 //! parentheses has no payload. Every tag is in a closed group; a lone tag is a
 //! group of one.
 
-use goat_checker::{PRELUDE, check, check_with_prelude};
+use goat_testkit::turtle::{PRELUDE, check, check_with_prelude};
 use goat_testkit::{covered, errors_of, first_error, type_of};
 
 fn message_and_text(source: &str) -> (String, String) {

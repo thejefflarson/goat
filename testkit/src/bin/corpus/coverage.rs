@@ -1,10 +1,9 @@
-use goat_checker::PRELUDE;
 use goat_checker::hir::Builtin;
 use goat_checker::hir::ExprKind;
 use goat_checker::hir::walk::for_each_node;
 use goat_checker::lower::lower_with_vocab;
 use goat_checker::ty::{Row, Ty};
-use goat_checker::vocab::Vocab;
+use goat_testkit::turtle::{self, PRELUDE};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -119,7 +118,7 @@ fn tally(sources: &[String]) -> Tally {
             continue;
         }
         tally.distinct += 1;
-        let Ok(checked) = goat_checker::check(source) else {
+        let Ok(checked) = turtle::check(source) else {
             continue;
         };
         tally.accepted += 1;
@@ -173,7 +172,7 @@ pub fn report(sources: &[String], origins: &[(&str, usize)]) {
         println!("| {} | {n} |", rule.name());
     }
     println!();
-    let lowered = lower_with_vocab(PRELUDE, &Vocab::turtle(), "").expect("the prelude lowers");
+    let lowered = lower_with_vocab(PRELUDE, &turtle::vocab(), "").expect("the prelude lowers");
     let (mut nodes, mut gaps) = (0usize, BTreeMap::<NoRule, usize>::new());
     for_each_node(&lowered.root, &mut |e| {
         if e.span.in_prelude() {

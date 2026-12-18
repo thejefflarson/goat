@@ -1,7 +1,7 @@
 //! A spread updates a field the record has, extends with one it lacks, and
 //! never changes a field's type (ADR 0033).
 
-use goat_checker::check_with_prelude;
+use goat_testkit::turtle::check_with_prelude;
 use goat_testkit::{NO_PRELUDE, first_error, type_of};
 
 #[test]

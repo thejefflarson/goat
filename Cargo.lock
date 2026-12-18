@@ -658,6 +658,7 @@ version = "0.1.0"
 dependencies = [
  "goat_abi",
  "goat_checker",
+ "goat_interface",
  "goat_llvm",
  "goat_mir",
  "goat_parser",
@@ -740,6 +741,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "goat_interface"
+version = "0.1.0"
+dependencies = [
+ "goat_checker",
+ "goat_parser",
+]
+
+[[package]]
 name = "goat_llvm"
 version = "0.1.0"
 dependencies = [
@@ -788,6 +797,7 @@ name = "goat_testkit"
 version = "0.1.0"
 dependencies = [
  "goat_checker",
+ "goat_interface",
  "goat_mir",
  "goat_unify",
 ]

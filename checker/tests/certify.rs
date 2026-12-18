@@ -1,8 +1,8 @@
 //! Certified acceptance (ADR 0045): every accepted example is exported to a certificate and
 //! verified by `goat_cert`, and the programs the calculus has no rule for are pinned by count.
 
-use goat_checker::check;
 use goat_checker::export::{Failure, certify};
+use goat_testkit::turtle::check;
 use std::path::Path;
 
 fn certified(source: &str) -> Result<(), Failure> {

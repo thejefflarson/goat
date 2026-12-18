@@ -1,8 +1,8 @@
 //! Certifying an accepted program (what `GOAT_CERT_SHADOW` does after every check) takes time
 //! that grows linearly with the program, under the same bounds `scale.rs` holds the checker to.
 
-use goat_checker::check;
 use goat_checker::export::certify;
+use goat_testkit::turtle::check;
 use std::time::{Duration, Instant};
 
 const SMALL: usize = 2_000;

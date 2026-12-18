@@ -5,7 +5,7 @@
 use goat_mir::{Program, SceneCommand, SceneHost, Session, Value, mono, verify};
 
 fn compile(source: &str) -> Program {
-    let checked = goat_checker::check(source).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+    let checked = goat_testkit::turtle::check(source).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
     let program = mono(&checked).expect("program monomorphizes");
     assert_eq!(verify(&program), Ok(()));
     program

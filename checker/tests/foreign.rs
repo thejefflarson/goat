@@ -1,8 +1,8 @@
 //! `foreign` declarations: a host function's type is written out, and only the
 //! boundary types (Number, Bool, Unit, String) may appear in it.
 
-use goat_checker::check_with_prelude;
 use goat_checker::hir::{Boundary, ExprKind};
+use goat_testkit::turtle::check_with_prelude;
 use goat_testkit::{NO_PRELUDE, accepted, checks, errors_of, first_error, type_of, type_or_error};
 
 #[test]
@@ -406,7 +406,7 @@ fn a_model_cannot_hold_a_handle() {
          init = {picture: load(\"a\"), n: 0}\n\
          update = program(model, event) do match event do Tick(dt) then model done done\n\
          draw = program(model) do [Circle({x: 1, y: 1, r: 1, color: \"red\"})] done";
-    let errors = match check_with_prelude(goat_checker::PRELUDE, source) {
+    let errors = match check_with_prelude(goat_testkit::turtle::PRELUDE, source) {
         Ok(_) => panic!("a model holding a handle should not check"),
         Err(errors) => errors,
     };

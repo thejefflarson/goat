@@ -28,7 +28,7 @@ struct Trace {
 }
 
 fn compile(source: &str) -> goat_mir::Program {
-    let checked = goat_checker::check(source).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+    let checked = goat_testkit::turtle::check(source).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
     let program = goat_mir::mono(&checked).expect("program monomorphizes");
     assert_eq!(goat_mir::verify(&program), Ok(()));
     program

@@ -21,7 +21,7 @@ macro_rules! need_clang {
 }
 
 fn native(profile: Profile, source: &str, abi: Abi) -> Run<NoHost> {
-    let checked = goat_checker::check(source).expect("type-checks");
+    let checked = goat_testkit::turtle::check(source).expect("type-checks");
     let program = goat_mir::mono_for(&checked, profile).expect("monomorphizes");
     let options = EmitOptions {
         abi,
@@ -139,7 +139,7 @@ sum = program(xs, acc) do match xs do [] then acc [q, ...rest] then sum(rest, ac
 r = sum(frames(spawn({particles}, []), {frames}), 0.0)
 r + 0.0"
     );
-    let checked = goat_checker::check(&source).expect("type-checks");
+    let checked = goat_testkit::turtle::check(&source).expect("type-checks");
     let program = goat_mir::mono_for(&checked, Profile::Desktop).expect("monomorphizes");
     let expected = goat_mir::run(&program).expect("interprets");
     let run = native(Profile::Desktop, &source, Abi::DEFAULT);

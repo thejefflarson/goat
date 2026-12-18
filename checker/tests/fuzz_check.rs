@@ -14,7 +14,7 @@ fn check_never_panics_on_utf8() {
         .with_max_len(256)
         .for_each(|data: &[u8]| {
             if let Ok(source) = std::str::from_utf8(data) {
-                let _ = goat_checker::check(source);
+                let _ = goat_testkit::turtle::check(source);
             }
         });
 }
@@ -26,12 +26,12 @@ fn check_never_panics_on_strings() {
         .with_max_len(MAX_STRING_BYTES)
         .with_type::<String>()
         .for_each(|source| {
-            let _ = goat_checker::check(source);
+            let _ = goat_testkit::turtle::check(source);
         });
 }
 
 fn assert_clean_error(source: &str) {
-    let errors = goat_checker::check(source)
+    let errors = goat_testkit::turtle::check(source)
         .err()
         .expect("deeply nested input must be rejected");
     assert!(!errors.is_empty());
@@ -58,11 +58,11 @@ fn deep_nesting_is_a_clean_error() {
 fn a_long_block_is_checked_and_dropped_without_overflowing_the_stack() {
     let length = 30_000;
     let statements = format!("{}1", "1; ".repeat(length));
-    assert!(goat_checker::check(&statements).is_ok());
+    assert!(goat_testkit::turtle::check(&statements).is_ok());
     let bindings = (0..length)
         .map(|i| format!("a{i} = 1\n"))
         .collect::<String>();
-    assert!(goat_checker::check(&format!("{bindings}a0")).is_ok());
+    assert!(goat_testkit::turtle::check(&format!("{bindings}a0")).is_ok());
     assert_clean_error(&format!("{bindings}missing"));
 }
 
@@ -72,7 +72,7 @@ fn a_long_block_is_cloned_and_debug_printed_without_overflowing_the_stack() {
     let bindings = (0..length)
         .map(|i| format!("a{i} = 1\n"))
         .collect::<String>();
-    let checked = goat_checker::check(&format!("{bindings}a0")).unwrap();
+    let checked = goat_testkit::turtle::check(&format!("{bindings}a0")).unwrap();
     let copy = checked.root.clone();
     let printed = format!("{:?}", checked.root);
     assert_eq!(printed, format!("{copy:?}"));

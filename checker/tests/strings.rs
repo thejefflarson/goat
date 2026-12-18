@@ -1,7 +1,7 @@
 //! `byte_length` and `byte_at` read a string's UTF-8 bytes and give `Int`s.
 
-use goat_checker::PRELUDE;
 use goat_testkit::exact_type_or_error;
+use goat_testkit::turtle::PRELUDE;
 
 #[test]
 fn the_byte_functions_give_ints() {

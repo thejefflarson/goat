@@ -2,9 +2,9 @@
 //! source here is incomplete, and `|` marks the cursor.
 
 use goat_checker::query::{Analysis, Binding, Completions, Item, ItemKind, Origin, complete};
-use goat_checker::{PRELUDE, Vocab};
 use goat_parser::interp::parse_recovering;
 use goat_parser::rule::Rule;
+use goat_testkit::turtle::PRELUDE;
 
 /// The source and the cursor: the last `|`, since a tag declaration has its own.
 fn split(marked: &str) -> (String, usize) {
@@ -16,7 +16,7 @@ fn analyze(marked: &str) -> (Analysis, String, usize) {
     let (source, cursor) = split(marked);
     let cst = parse_recovering(&source).cst;
     (
-        Analysis::new(PRELUDE, &Vocab::turtle(), cst, cursor),
+        Analysis::new(PRELUDE, &goat_testkit::turtle::vocab(), cst, cursor),
         source,
         cursor,
     )
@@ -46,7 +46,7 @@ fn pair(name: &str, ty: &str) -> (String, String) {
 
 fn complete_at(marked: &str) -> Option<Completions> {
     let (source, cursor) = split(marked);
-    complete(PRELUDE, &Vocab::turtle(), &source, cursor)
+    complete(PRELUDE, &goat_testkit::turtle::vocab(), &source, cursor)
 }
 
 fn labels(marked: &str) -> Vec<String> {
@@ -463,7 +463,7 @@ fn completing_never_panics_on_any_prefix_of_a_program() {
     let source = "tag Shape = Circle(Number) | Dot\n\
         area = program(s) do\n  match s do\n    Circle(r) then r * r\n    Dot then 0\n  done\ndone\n\
         p = {x: 1, y: [1, 2]}\nfor i from 1 to 3 do\n  area(Circle(i)) + p.x\ndone\n";
-    let vocab = Vocab::turtle();
+    let vocab = goat_testkit::turtle::vocab();
     for end in (0..=source.len())
         .filter(|&i| source.is_char_boundary(i))
         .step_by(3)
