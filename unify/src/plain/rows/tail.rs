@@ -462,6 +462,76 @@ proof fn lemma_row_bind_respects(
     }
 }
 
+/// Binding `x` to `Empty` closes both rows that resolve through it.
+proof fn lemma_row_bind_closed(s0: &Store, s: &Store, rx: Rw, ro: Rw, x: u32)
+    requires
+        extends(s0, s),
+        rres(s0, rx) == Some(Rw::Var(x)),
+        rres(s0, ro) == Some(Rw::Empty),
+        rbound(s, x) == Some(Rw::Empty),
+    ensures
+        closed_ex(s, rx),
+        closed_ex(s, ro),
+{
+    reveal_with_fuel(closed_rd, 2);
+    assert(closed_rd(s, Rw::Var(x), 1));
+    lemma_closed_of_rres(s0, s, rx, Rw::Var(x), 1);
+    lemma_closed_of_rres(s0, s, ro, Rw::Empty, 0);
+}
+
+/// After the bind of `x` and the lacks it passes on, and the pushes into `s` that change no
+/// table the bind read, the unifier is most general for inputs in the class `xf_t`.
+proof fn lemma_row_bind_mg(
+    s0: &Store,
+    sb: &Store,
+    sf: &Store,
+    s: &Store,
+    x: u32,
+    ra: Rw,
+    rb: Rw,
+    rx: Rw,
+    ro: Rw,
+    ot: Rw,
+    var_first: bool,
+    lack: Lack,
+)
+    requires
+        s0.wf(),
+        row_var_bound(s0, sb, x, ot),
+        lacks_passed(sb, sf, x, lack),
+        s.subst == sf.subst,
+        s.row_subst == sf.row_subst,
+        s.lacks == sf.lacks,
+        extends(sf, s),
+        fin(s0) ==> fin(s),
+        var_first ==> rx == ra && ro == rb,
+        !var_first ==> rx == rb && ro == ra,
+        rres(s0, rx) == Some(Rw::Var(x)),
+        rres(s0, ro) == Some(ot),
+        occ_free_rw(s0, Tgt::Row(x), ot),
+        forall|l: Seq<char>|
+            #![trigger s0.lacks_at(x, u32::MAX, l)]
+            s0.lacks_at(x, u32::MAX, l) ==> rl_ex(s, ot, l),
+        xf_in(s0, Typ::Record(ra), Typ::Record(rb)),
+        forall|sg: Subst|
+            #![trigger respects(sg, s0)]
+            respects(sg, s0) && unifies_rw(sg, ra, rb) ==> respects(sg, s),
+    ensures
+        mg_out(s0, s, Typ::Record(ra), Typ::Record(rb)),
+{
+    lemma_row_bind_grows(s0, sb, sf, x, ot, lack);
+    lemma_extends_trans(s0, sf, s);
+    s.lemma_typ_at_follows_subst(sf);
+    sf.lemma_row_at_follows_row_subst(s);
+    assert forall|v: u32| #[trigger] bound(s, v) == bound(sb, v) by {}
+    assert forall|v: u32| #[trigger] rbound(s, v) == rbound(sb, v) by {}
+    assert(bnd_ok(s0, s, Tgt::Row(x), Typ::Unit, ot));
+    s0.lemma_lacks_at_follows_lacks(sb);
+    sf.lemma_lacks_at_follows_lacks(s);
+    assert(lacks_grow(s0, s));
+    lemma_mg_bind_row_arm(s0, s, ra, rb, rx, ro, x, ot, var_first);
+}
+
 /// `unify_rows` when either row resolves to a row variable: the variable is bound to the other
 /// row, which must not mention it and must lack what it lacks, with its lacks and kinds passed on.
 #[verifier::rlimit(500)]
@@ -814,17 +884,9 @@ pub(in crate::plain) fn unify_row_var<O: Outside>(
         if rres(&s0, ro) == Some(Rw::Empty) {
             assert(rw_of(*other) == Rw::Empty);
             assert(rbound(&*s, x) == Some(Rw::Empty));
-            reveal_with_fuel(closed_rd, 2);
-            assert(closed_rd(&*s, Rw::Var(x), 1));
-            lemma_closed_of_rres(&s0, &*s, rx, Rw::Var(x), 1);
-            lemma_closed_of_rres(&s0, &*s, ro, Rw::Empty, 0);
+            lemma_row_bind_closed(&s0, &*s, rx, ro, x);
         }
         if xf_in(&s0, xa, xb) {
-            s.lemma_typ_at_follows_subst(&s_f);
-            assert forall|v: u32| #[trigger] bound(&*s, v) == bound(&s_b, v) by {}
-            assert forall|v: u32| #[trigger] rbound(&*s, v) == rbound(&s_b, v) by {}
-            assert(bnd_ok(&s0, &*s, Tgt::Row(x), Typ::Unit, rw_of(*other)));
-            assert(lacks_grow(&s0, &*s));
             assert forall|sg: Subst|
                 #![trigger respects(sg, &s0)]
                 respects(sg, &s0) && unifies_rw(sg, rw_of(*ra), rw_of(*rb)) implies respects(
@@ -844,16 +906,9 @@ pub(in crate::plain) fn unify_row_var<O: Outside>(
                     assert(rbound(&*s, u) == rbound(&s0, u));
                 }
             }
-            lemma_mg_bind_row_arm(
-                &s0,
-                &*s,
-                rw_of(*ra),
-                rw_of(*rb),
-                rx,
-                ro,
-                x,
-                rw_of(*other),
-                var_first,
+            lemma_row_bind_mg(
+                &s0, &s_b, &s_f, &*s, x, rw_of(*ra), rw_of(*rb), rx, ro, rw_of(*other), var_first,
+                lack,
             );
         }
     }
