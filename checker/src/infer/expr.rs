@@ -20,17 +20,6 @@ pub(super) fn unused_tag_warnings(out: &Outputs) -> Vec<GoatError> {
 }
 
 impl Inferer {
-    #[cold]
-    pub(super) fn report_not_callable(&mut self, span: Span, ty: &Ty) {
-        let ty = text(&self.diag, ty);
-        self.diag.errors.push(GoatError::new(
-            span,
-            format!(
-                "`{ty}` is not a function and can't be called; a `(…)` right after an expression is read as a call"
-            ),
-        ));
-    }
-
     /// `and`, `or` and `not` need Bool operands; a wrong one is blamed on the
     /// operand itself, naming the operator.
     pub(super) fn infer_logic(&mut self, op: &str, first: &Expr, second: Option<&Expr>) -> Ty {
@@ -379,9 +368,16 @@ impl Inferer {
         for arm in arms {
             let pattern = &arm.pattern;
             self.out.matched.insert(pattern.tag.clone());
-            let payload_ty = self.bind_payload(&pattern.payload);
+            let payload_ty = bind_payload(
+                &mut self.scope,
+                &mut self.u,
+                &mut self.out,
+                &pattern.payload,
+            );
             if is_variant {
-                self.constrain_arm(
+                constrain_arm(
+                    &mut self.u,
+                    &mut self.diag,
                     &scrut_ty,
                     pattern.span,
                     &pattern.tag,
@@ -393,139 +389,190 @@ impl Inferer {
             for binder in pattern.payload.binders() {
                 unbind_env(&mut self.scope, &mut self.u, &binder.symbol);
             }
-            self.join_branch(&mut result, body_ty, arm.body.span);
+            join_branch(
+                &mut self.u,
+                &mut self.diag,
+                &mut self.flows,
+                &mut result,
+                body_ty,
+                arm.body.span,
+            );
         }
         match else_branch {
             Some(else_expr) => {
                 let else_ty = self.infer(else_expr);
-                self.join_branch(&mut result, else_ty, else_expr.span);
+                join_branch(
+                    &mut self.u,
+                    &mut self.diag,
+                    &mut self.flows,
+                    &mut result,
+                    else_ty,
+                    else_expr.span,
+                );
             }
-            None if is_variant => self.close_match(&scrut_ty, &handled, scrutinee.span),
+            None if is_variant => close_match(
+                &mut self.u,
+                &mut self.diag,
+                &scrut_ty,
+                &handled,
+                scrutinee.span,
+            ),
             None => {}
         }
         result.map_or_else(|| self.u.fresh(), |(ty, _)| ty)
     }
+}
 
-    pub(super) fn bind_binder(&mut self, symbol: Symbol, ty: &Ty) {
-        bind_env(
-            &mut self.scope,
-            &mut self.u,
-            symbol,
-            Scheme::mono(ty.clone()),
-        );
-        self.out.binders.insert(symbol, ty.clone());
-    }
+#[cold]
+pub(super) fn report_not_callable(diag: &mut Diagnostics, span: Span, ty: &Ty) {
+    let ty = text(diag, ty);
+    diag.errors.push(GoatError::new(
+        span,
+        format!(
+            "`{ty}` is not a function and can't be called; a `(…)` right after an expression is read as a call"
+        ),
+    ));
+}
 
-    /// Type the binders of an arm's pattern, returning the payload type the
-    /// arm expects.
-    pub(super) fn bind_payload(&mut self, payload: &PatternPayload) -> Ty {
-        match payload {
-            PatternPayload::None => Ty::Unit,
-            PatternPayload::Whole(binder) => {
-                let ty = self.u.fresh();
-                self.bind_binder(binder.symbol, &ty);
-                ty
+pub(super) fn bind_binder(
+    scope: &mut Scope,
+    u: &mut Unifier,
+    out: &mut Outputs,
+    symbol: Symbol,
+    ty: &Ty,
+) {
+    bind_env(scope, u, symbol, Scheme::mono(ty.clone()));
+    out.binders.insert(symbol, ty.clone());
+}
+
+/// Type the binders of an arm's pattern, returning the payload type the
+/// arm expects.
+pub(super) fn bind_payload(
+    scope: &mut Scope,
+    u: &mut Unifier,
+    out: &mut Outputs,
+    payload: &PatternPayload,
+) -> Ty {
+    match payload {
+        PatternPayload::None => Ty::Unit,
+        PatternPayload::Whole(binder) => {
+            let ty = u.fresh();
+            bind_binder(scope, u, out, binder.symbol, &ty);
+            ty
+        }
+        PatternPayload::Fields(fields) => {
+            let mut row = Row::Empty;
+            for (label, binder) in fields.iter().rev() {
+                let ty = u.fresh();
+                bind_binder(scope, u, out, binder.symbol, &ty);
+                row = Row::Extend {
+                    at: Default::default(),
+                    label: label.clone(),
+                    field: Arc::new(ty),
+                    method: Arc::new(u.fresh()),
+                    rest: Arc::new(row),
+                };
             }
-            PatternPayload::Fields(fields) => {
-                let mut row = Row::Empty;
-                for (label, binder) in fields.iter().rev() {
-                    let ty = self.u.fresh();
-                    self.bind_binder(binder.symbol, &ty);
-                    row = Row::Extend {
-                        at: Default::default(),
-                        label: label.clone(),
-                        field: Arc::new(ty),
-                        method: Arc::new(self.u.fresh()),
-                        rest: Arc::new(row),
-                    };
-                }
-                Ty::Record(row)
+            Ty::Record(row)
+        }
+    }
+}
+
+/// Require the scrutinee to be able to carry `tag` with `payload_ty`.
+pub(super) fn constrain_arm<'a>(
+    u: &mut Unifier,
+    diag: &mut Diagnostics,
+    scrut_ty: &Ty,
+    span: Span,
+    tag: &'a str,
+    payload_ty: Ty,
+    handled: &mut Vec<&'a str>,
+) {
+    if handled.contains(&tag) {
+        diag.errors.push(GoatError::new(
+            span,
+            format!("this arm repeats `{tag}`; an earlier arm already handles it"),
+        ));
+        return;
+    }
+    handled.push(tag);
+    let Ty::Variant(row) = resolve_head(u, scrut_ty) else {
+        return;
+    };
+    let (tags, tail) = row_shape(&row);
+    if tail.is_none() && !tags.iter().any(|t| t == tag) {
+        diag.errors.push(GoatError::new(
+            span,
+            format!(
+                "this arm matches `{tag}`, but the value is only ever {}",
+                tag_list(&tags, "or")
+            ),
+        ));
+        return;
+    }
+    let expected = Ty::Variant(Row::Extend {
+        at: Default::default(),
+        label: tag.to_string(),
+        field: Arc::new(payload_ty),
+        method: Arc::new(PLAIN),
+        rest: Arc::new(u.fresh_row()),
+    });
+    unify(u, diag, scrut_ty, &expected, span);
+}
+
+/// A `match` with no `else` must cover every tag the scrutinee can be, and
+/// then the scrutinee can be no other.
+pub(super) fn close_match(
+    u: &mut Unifier,
+    diag: &mut Diagnostics,
+    scrut_ty: &Ty,
+    handled: &[&str],
+    span: Span,
+) {
+    let Ty::Variant(row) = resolve_head(u, scrut_ty) else {
+        return;
+    };
+    let (tags, tail) = row_shape(&row);
+    let missing: Vec<String> = tags
+        .into_iter()
+        .filter(|t| !handled.contains(&t.as_str()))
+        .collect();
+    if !missing.is_empty() {
+        diag.errors.push(GoatError::new(
+            span,
+            format!(
+                "`match` doesn't handle {}; add an arm for it or an `else`",
+                tag_list(&missing, "and")
+            ),
+        ));
+    } else if let Some(var) = tail {
+        u.store.bind_row(var, Rc::new(Row::Empty));
+    }
+}
+
+/// Join a branch's type with the type of the branches before it.
+pub(super) fn join_branch(
+    u: &mut Unifier,
+    diag: &mut Diagnostics,
+    flows: &mut Flows,
+    result: &mut Option<(Ty, Span)>,
+    ty: Ty,
+    span: Span,
+) {
+    match result {
+        Some((first, first_span)) => {
+            let joined = join(
+                u,
+                diag,
+                flows,
+                [(first, *first_span), (&ty, span)],
+                None,
+                |u, diag| unify(u, diag, &ty, first, span),
+            );
+            if let Some(joined) = joined {
+                *first = joined;
             }
         }
-    }
-
-    /// Require the scrutinee to be able to carry `tag` with `payload_ty`.
-    pub(super) fn constrain_arm<'a>(
-        &mut self,
-        scrut_ty: &Ty,
-        span: Span,
-        tag: &'a str,
-        payload_ty: Ty,
-        handled: &mut Vec<&'a str>,
-    ) {
-        if handled.contains(&tag) {
-            self.diag.errors.push(GoatError::new(
-                span,
-                format!("this arm repeats `{tag}`; an earlier arm already handles it"),
-            ));
-            return;
-        }
-        handled.push(tag);
-        let Ty::Variant(row) = self.resolve_head(scrut_ty) else {
-            return;
-        };
-        let (tags, tail) = row_shape(&row);
-        if tail.is_none() && !tags.iter().any(|t| t == tag) {
-            self.diag.errors.push(GoatError::new(
-                span,
-                format!(
-                    "this arm matches `{tag}`, but the value is only ever {}",
-                    tag_list(&tags, "or")
-                ),
-            ));
-            return;
-        }
-        let expected = Ty::Variant(Row::Extend {
-            at: Default::default(),
-            label: tag.to_string(),
-            field: Arc::new(payload_ty),
-            method: Arc::new(PLAIN),
-            rest: Arc::new(self.u.fresh_row()),
-        });
-        unify(&mut self.u, &mut self.diag, scrut_ty, &expected, span);
-    }
-
-    /// A `match` with no `else` must cover every tag the scrutinee can be, and
-    /// then the scrutinee can be no other.
-    pub(super) fn close_match(&mut self, scrut_ty: &Ty, handled: &[&str], span: Span) {
-        let Ty::Variant(row) = self.resolve_head(scrut_ty) else {
-            return;
-        };
-        let (tags, tail) = row_shape(&row);
-        let missing: Vec<String> = tags
-            .into_iter()
-            .filter(|t| !handled.contains(&t.as_str()))
-            .collect();
-        if !missing.is_empty() {
-            self.diag.errors.push(GoatError::new(
-                span,
-                format!(
-                    "`match` doesn't handle {}; add an arm for it or an `else`",
-                    tag_list(&missing, "and")
-                ),
-            ));
-        } else if let Some(var) = tail {
-            self.u.store.bind_row(var, Rc::new(Row::Empty));
-        }
-    }
-
-    /// Join a branch's type with the type of the branches before it.
-    pub(super) fn join_branch(&mut self, result: &mut Option<(Ty, Span)>, ty: Ty, span: Span) {
-        match result {
-            Some((first, first_span)) => {
-                let joined = join(
-                    &mut self.u,
-                    &mut self.diag,
-                    &mut self.flows,
-                    [(first, *first_span), (&ty, span)],
-                    None,
-                    |u, diag| unify(u, diag, &ty, first, span),
-                );
-                if let Some(joined) = joined {
-                    *first = joined;
-                }
-            }
-            None => *result = Some((ty, span)),
-        }
+        None => *result = Some((ty, span)),
     }
 }

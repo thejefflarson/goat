@@ -93,9 +93,9 @@ pub(super) fn infer_with_variable_markers(
     };
     inf.u.stats = std::mem::take(stats);
     let ty = inf.infer(root);
-    inf.decide_held();
+    decide_held(&mut inf.u, &mut inf.diag, &mut inf.scope);
     solve_all_flows(&mut inf.u, &mut inf.diag, &mut inf.flows);
-    inf.sweep_held();
+    sweep_held(&mut inf.u, &mut inf.diag);
     if let (true, Some(contract)) = (inf.diag.errors.is_empty(), interactive) {
         inf.check_contract(contract, vocab);
     }
