@@ -5,6 +5,11 @@ use vstd::prelude::*;
 
 verus! {
 
+#[cfg(verus_keep_ghost)]
+use crate::subst::table::Trail;
+#[cfg(verus_keep_ghost)]
+use crate::types::kinds::opt_sort;
+
 /// Binds the kinded variable `x` to a record or kind, as `bind_fields` does. A record whose
 /// fields include a `Literal` variable when `x` reads as `Quot` (`check_row` refuses it, and takes
 /// it with `float` set) first has those fields bound to `Float` (`float_fields`); the occurs check
@@ -453,123 +458,384 @@ pub(super) fn bind_fields<O: Outside>(
     proof {
         let ta = typ_of(*a);
         let tb = typ_of(*b);
-        let var_first = res(&s0, ta) == Some(Typ::Var(x));
-        let tx = if var_first { ta } else { tb };
-        let tt = if var_first { tb } else { ta };
         let rw = rw_of(*row);
-        let ks = s0.sort_at(x, u32::MAX);
-        assert(ks == k.sort());
-        assert(typ_of(*t) == row_typ(kind, rw));
         let (fs, e) = choose|fs: Seq<Typ>, e: Rw|
-            tail_end(e) && entries(&s_p, rw, fs, e) && pushed(&s0, &s_p, ks, x, fs) && row_pushed(
+            tail_end(e) && entries(&s_p, rw, fs, e) && pushed(
                 &s0,
                 &s_p,
-                ks,
-                e,
-            );
-        lemma_same_tables(&s0, &s_p);
-        lemma_entries_same(&s_p, &s0, rw, fs, e);
-        assert(s_k.sort_at(x, u32::MAX) == Sort::Any) by {
-            if _taken is None {
-                assert(_kx is None);
-            }
-        }
-        s_k.lemma_typ_at_follows_subst(&s0);
-        s.lemma_row_at_follows_row_subst(&s0);
-        assert(s.row_kinds == s_p.row_kinds);
-        assert forall|v: u32| #![trigger rbound(s, v)] rbound(&s0, v) is Some implies rbound(
-            s,
-            v,
-        ) == rbound(&s0, v) by {}
-        lemma_res_stuck(&s0, tx, Typ::Var(x));
-        lemma_bind_sound(&s0, s, tx, tt, x, typ_of(*t));
-        if !var_first {
-            lemma_sound_sym(s, tx, tt);
-        }
-        lemma_gives_of_sound(s, ea, ta, tb);
-        assert forall|v: u32| #[trigger] rbound(s, v) == rbound(&s0, v) by {}
-        assert(rebinds(&s0, s, x));
-        lemma_rebinds_grows(&s0, s, x);
-        lemma_lacks_same_grow(&s0, s);
-        s0.lemma_lacks_at_follows_lacks(s);
-        if lacks_kept(&s0) {
-            lemma_kept_same_rows(&s0, &*s);
-        }
-        lemma_res_stuck(&s0, tt, typ_of(*t));
-        assert forall|v: u32| v != x implies #[trigger] s.sort_at(v, u32::MAX) == s_p.sort_at(
-            v,
-            u32::MAX,
-        ) by {
-            s_k.lemma_sorts_follow_kinds(s, v, u32::MAX);
-        }
-        s_k.lemma_sorts_follow_kinds(s, x, u32::MAX);
-        assert forall|v: u32| #[trigger] bound(&s_p, v) == bound(&s0, v) by {}
-        lemma_fields_after(&s_p, s, ks, x, fs);
-        lemma_entries_same(&s_p, s, rw, fs, e);
-        assert forall|v: u32| #![trigger s.row_sort_at(v, u32::MAX)]
-            s.row_sort_at(v, u32::MAX) == s_p.row_sort_at(v, u32::MAX) by {
-            s_p.lemma_row_sorts_follow_row_kinds(s, v, u32::MAX);
-        }
-        assert forall|v: u32| #![trigger rbound(s, v)]
-            rbound(s, v) is None implies finer(
-            s.row_sort_at(v, u32::MAX),
-            s0.row_sort_at(v, u32::MAX),
-        ) by {
-        }
-        lemma_ssat_record(s, ks, kind, rw, fs, e);
-        lemma_good_of_rec(&s0, s, x, typ_of(*t));
+                k.sort(),
+                x,
+                fs,
+            ) && row_pushed(&s0, &s_p, k.sort(), e);
+        lemma_fields_bound_shape(&s0, &s_p, &s_k, &*s, x, ta, tb, typ_of(*t), k, kind, rw, fs, e, _kx, _taken);
+        lemma_fields_bound_good(&s0, &s_p, &s_k, &*s, x, ta, tb, typ_of(*t), k, kind, rw, fs, e, _kx, _taken);
         if fin(&s0) {
             lemma_fin_bind(&s0, s, Tgt::Ty(x), typ_of(*t), Rw::Empty);
         }
         assert forall|sg: Subst|
             respects(sg, &s0) && unifies(sg, ta, tb) implies #[trigger] respects(sg, s) by {
-            lemma_unify_var(sg, &s0, ta, tb, tx, tt, x, typ_of(*t), var_first);
-            assert(apply(sg, typ_of(*t)) == row_typ(kind, apply_rw(sg, rw)));
-            lemma_sorted_pushed(sg, &s0, &s_p, x, kind, rw, fs, e);
-            assert forall|v: u32| #![trigger s.sort_at(v, u32::MAX)]
-                exists|t: Typ|
-                    kall((sg.ty)(v), t) && sat_b(sg, s.sort_at(v, u32::MAX), t, Seq::empty()) by {
-                if v == x {
-                    lemma_kall_refl((sg.ty)(v));
-                    lemma_sat_any(sg, (sg.ty)(v), Seq::empty());
-                } else {
-                    assert(s.sort_at(v, u32::MAX) == s_p.sort_at(v, u32::MAX));
-                }
-            }
-            assert forall|v: u32| #![trigger s.row_sort_at(v, u32::MAX)]
-                exists|r: Rw|
-                    kr_all((sg.row)(v), r) && rsat_b(
-                        sg,
-                        s.row_sort_at(v, u32::MAX),
-                        r,
-                        Seq::empty(),
-                    ) by {
-                s_p.lemma_row_sorts_follow_row_kinds(s, v, u32::MAX);
-            }
-            lemma_respects_rwf(sg, &s0, s);
-            assert forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
-                bound(s, v) == Some(u) implies kall((sg.ty)(v), apply(sg, u)) by {
-                if v != x {
-                    assert(bound(s, v) == bound(&s0, v));
-                }
-            }
-            assert forall|v: u32, u: Rw| #![trigger rbound(s, v), apply_rw(sg, u)]
-                rbound(s, v) == Some(u) implies kr_all((sg.row)(v), apply_rw(sg, u)) by {
-                assert(rbound(s, v) == rbound(&s0, v));
-            }
-            assert forall|v: u32, l: Seq<char>| #![trigger s.lacks_at(v, u32::MAX, l)]
-                s.lacks_at(v, u32::MAX, l) implies rl(s, (sg.row)(v), l) by {
-                lemma_rl_mono(&s0, s, (sg.row)(v), l);
-            }
+            lemma_fields_bound_respects(&s0, &s_p, &s_k, &*s, x, ta, tb, typ_of(*t), k, kind, rw, fs, e, _kx, _taken, sg);
         }
         assert forall|sg: Subst|
             respects(sg, &s0) && unifies(sg, ta, tb) implies exists|sg2: Subst|
             #[trigger] respects(sg2, &*s) && agree(sg, sg2, s0.limit()) by {
             assert(respects(sg, &*s));
         }
-        lemma_mg_bind_arm(&s0, s, ta, tb, tx, tt, x, typ_of(*t));
+        lemma_fields_bound_claims(&s0, &s_p, &s_k, &*s, x, ta, tb, typ_of(*t), k, kind, rw, fs, e, _kx, _taken, ea);
     }
     Run { clean: true, plain: true, refuted: false, unclaimed: false, gap: Ghost(Gap::None) }
+}
+
+/// What `bind_fields` is called with: `x` is the kinded variable that one of `ta`, `tb` reads as,
+/// the other reading as the row type `tr` of `rw`, which `x` does not occur in.
+spec fn fields_pre(
+    s0: &Store,
+    x: u32,
+    ta: Typ,
+    tb: Typ,
+    tr: Typ,
+    k: Kinds,
+    kind: RowKind,
+    rw: Rw,
+) -> bool {
+    &&& s0.wf()
+    &&& s0.now()
+    &&& typ_below(ta, s0.limit())
+    &&& typ_below(tb, s0.limit())
+    &&& typ_below(tr, s0.limit())
+    &&& x < s0.limit()
+    &&& tr == row_typ(kind, rw)
+    &&& s0.sort_at(x, u32::MAX) == k.sort()
+    &&& k.sort() != Sort::Literal
+    &&& (kind is Variant ==> k.sort() == Sort::Any || k.sort() == Sort::Eq)
+    &&& occ_free(s0, Tgt::Ty(x), tr)
+    &&& (res(s0, ta) == Some(Typ::Var(x)) && res(s0, tb) == Some(tr) || res(s0, tb) == Some(
+        Typ::Var(x),
+    ) && res(s0, ta) == Some(tr))
+}
+
+/// The chain of store calls `bind_fields` makes from `s0` to `s`: `push_row` gave the fields of
+/// the row `rw` (the entries `fs` ending in `e`) the sort of `x`, `kinds_of` and `take_kinds` took
+/// `x`'s kinds, and `bind_ty` bound `x` to `tr`.
+spec fn fields_bound(
+    s0: &Store,
+    s_p: &Store,
+    s_k: &Store,
+    s: &Store,
+    x: u32,
+    ta: Typ,
+    tb: Typ,
+    tr: Typ,
+    k: Kinds,
+    kind: RowKind,
+    rw: Rw,
+    fs: Seq<Typ>,
+    e: Rw,
+    kx: Option<Kinds>,
+    taken: Option<Kinds>,
+) -> bool {
+    &&& s_p.wf()
+    &&& s_p.now()
+    &&& s_p.limit() == s0.limit()
+    &&& s_p.subst == s0.subst
+    &&& s_p.row_subst == s0.row_subst
+    &&& s_p.lacks == s0.lacks
+    &&& s_p.sort_at(x, u32::MAX) == s0.sort_at(x, u32::MAX)
+    &&& tail_end(e)
+    &&& entries(s_p, rw, fs, e)
+    &&& pushed(s0, s_p, k.sort(), x, fs)
+    &&& row_pushed(s0, s_p, k.sort(), e)
+    &&& s_p.self_defs == s0.self_defs
+    &&& kx == s_p.kinds.reading_at(x, u32::MAX)
+    &&& s_p.sort_at(x, u32::MAX) == opt_sort(kx)
+    &&& s_k.wf()
+    &&& s_k.limit() == s_p.limit()
+    &&& taken is Some ==> s_k.sort_at(x, u32::MAX) == Sort::Any
+    &&& taken is None ==> *s_k == *s_p
+    &&& s_p.now() && s_p.kinds.reading_at(x, u32::MAX) is Some ==> taken is Some
+    &&& forall|v: u32, h: Trail|
+        h <= s_p.kinds.trail_pos() || v != x ==> s_k.sort_at(v, h) == s_p.sort_at(v, h)
+    &&& s_k.subst == s_p.subst
+    &&& s_k.row_subst == s_p.row_subst
+    &&& s_k.row_kinds == s_p.row_kinds
+    &&& s_k.lacks == s_p.lacks
+    &&& s_k.now() == s_p.now()
+    &&& s_k.self_defs == s_p.self_defs
+    &&& forall|v: u32| #![trigger s_k.kinds.reading_at(v, u32::MAX)]
+        s_k.kinds.reading_at(v, u32::MAX) is Some ==> s_k.kinds.reading_at(v, u32::MAX)
+            == s_p.kinds.reading_at(v, u32::MAX)
+    &&& s.wf()
+    &&& s_k.subst.reading_at(x, u32::MAX) is None
+    &&& s.typ_at(x, u32::MAX) == Some(tr)
+    &&& forall|v: u32, h: Trail|
+        h <= s_k.subst.trail_pos() || v != x ==> s.typ_at(v, h) == s_k.typ_at(v, h)
+    &&& s.limit() == s_k.limit()
+    &&& s.kinds == s_k.kinds
+    &&& s.row_subst == s_k.row_subst
+    &&& s.row_kinds == s_k.row_kinds
+    &&& s.lacks == s_k.lacks
+    &&& s.now() == s_k.now()
+    &&& s.self_defs == s_k.self_defs
+}
+
+/// Binding `x` changes no row binding and no other variable's type, and only grows what the
+/// variables lack (here, not at all), so `s` extends `s0` by the one binding of `x`.
+proof fn lemma_fields_bound_shape(
+    s0: &Store,
+    s_p: &Store,
+    s_k: &Store,
+    s: &Store,
+    x: u32,
+    ta: Typ,
+    tb: Typ,
+    tr: Typ,
+    k: Kinds,
+    kind: RowKind,
+    rw: Rw,
+    fs: Seq<Typ>,
+    e: Rw,
+    kx: Option<Kinds>,
+    taken: Option<Kinds>,
+)
+    requires
+        fields_pre(s0, x, ta, tb, tr, k, kind, rw),
+        fields_bound(s0, s_p, s_k, s, x, ta, tb, tr, k, kind, rw, fs, e, kx, taken),
+    ensures
+        entries(s0, rw, fs, e),
+        forall|v: u32| v != x ==> #[trigger] bound(s, v) == bound(s0, v),
+        forall|v: u32| #[trigger] rbound(s, v) == rbound(s0, v),
+        bound(s0, x) is None,
+        bound(s, x) == Some(tr),
+        rebinds(s0, s, x),
+        extends(s0, s),
+        lacks_grow(s0, s),
+        forall|v: u32, l: Seq<char>|
+            #[trigger] s.lacks_at(v, u32::MAX, l) == s0.lacks_at(v, u32::MAX, l),
+        s.limit() == s0.limit(),
+        lacks_kept(s0) ==> lacks_kept(s),
+        bnd_ok(s0, s, Tgt::Ty(x), tr, Rw::Empty),
+{
+    let var_first = res(s0, ta) == Some(Typ::Var(x));
+    let tx = if var_first { ta } else { tb };
+    lemma_same_tables(s0, s_p);
+    lemma_entries_same(s_p, s0, rw, fs, e);
+    s_k.lemma_typ_at_follows_subst(s0);
+    s.lemma_row_at_follows_row_subst(s0);
+    assert(s.row_kinds == s_p.row_kinds);
+    assert forall|v: u32| #![trigger rbound(s, v)] rbound(s0, v) is Some implies rbound(
+        s,
+        v,
+    ) == rbound(s0, v) by {}
+    lemma_res_stuck(s0, tx, Typ::Var(x));
+    assert forall|v: u32| #[trigger] rbound(s, v) == rbound(s0, v) by {}
+    assert(rebinds(s0, s, x));
+    lemma_rebinds_grows(s0, s, x);
+    lemma_lacks_same_grow(s0, s);
+    s0.lemma_lacks_at_follows_lacks(s);
+    if lacks_kept(s0) {
+        lemma_kept_same_rows(s0, s);
+    }
+}
+
+/// Only `x` changes sort among the type variables, and no row variable does: the fields took
+/// their sorts in `push_row`, and `take_kinds` and `bind_ty` moved only `x`.
+proof fn lemma_fields_bound_sorts(
+    s0: &Store,
+    s_p: &Store,
+    s_k: &Store,
+    s: &Store,
+    x: u32,
+    ta: Typ,
+    tb: Typ,
+    tr: Typ,
+    k: Kinds,
+    kind: RowKind,
+    rw: Rw,
+    fs: Seq<Typ>,
+    e: Rw,
+    kx: Option<Kinds>,
+    taken: Option<Kinds>,
+)
+    requires
+        fields_pre(s0, x, ta, tb, tr, k, kind, rw),
+        fields_bound(s0, s_p, s_k, s, x, ta, tb, tr, k, kind, rw, fs, e, kx, taken),
+    ensures
+        forall|v: u32| v != x ==> #[trigger] s.sort_at(v, u32::MAX) == s_p.sort_at(v, u32::MAX),
+        s.sort_at(x, u32::MAX) == Sort::Any,
+        forall|v: u32| #![trigger s.row_sort_at(v, u32::MAX)]
+            s.row_sort_at(v, u32::MAX) == s_p.row_sort_at(v, u32::MAX),
+{
+    assert forall|v: u32| v != x implies #[trigger] s.sort_at(v, u32::MAX) == s_p.sort_at(
+        v,
+        u32::MAX,
+    ) by {
+        s_k.lemma_sorts_follow_kinds(s, v, u32::MAX);
+    }
+    assert(s_k.sort_at(x, u32::MAX) == Sort::Any) by {
+        if taken is None {
+            assert(kx is None);
+        }
+    }
+    s_k.lemma_sorts_follow_kinds(s, x, u32::MAX);
+    assert forall|v: u32| #![trigger s.row_sort_at(v, u32::MAX)]
+        s.row_sort_at(v, u32::MAX) == s_p.row_sort_at(v, u32::MAX) by {
+        s_p.lemma_row_sorts_follow_row_kinds(s, v, u32::MAX);
+    }
+}
+
+/// Binding `x` to the row type is `good`: the fields satisfy the sort `x` had, so the record does.
+proof fn lemma_fields_bound_good(
+    s0: &Store,
+    s_p: &Store,
+    s_k: &Store,
+    s: &Store,
+    x: u32,
+    ta: Typ,
+    tb: Typ,
+    tr: Typ,
+    k: Kinds,
+    kind: RowKind,
+    rw: Rw,
+    fs: Seq<Typ>,
+    e: Rw,
+    kx: Option<Kinds>,
+    taken: Option<Kinds>,
+)
+    requires
+        fields_pre(s0, x, ta, tb, tr, k, kind, rw),
+        fields_bound(s0, s_p, s_k, s, x, ta, tb, tr, k, kind, rw, fs, e, kx, taken),
+    ensures
+        good(s0, s),
+{
+    let ks = s0.sort_at(x, u32::MAX);
+    let var_first = res(s0, ta) == Some(Typ::Var(x));
+    let tt = if var_first { tb } else { ta };
+    lemma_fields_bound_shape(s0, s_p, s_k, s, x, ta, tb, tr, k, kind, rw, fs, e, kx, taken);
+    lemma_fields_bound_sorts(s0, s_p, s_k, s, x, ta, tb, tr, k, kind, rw, fs, e, kx, taken);
+    lemma_same_tables(s0, s_p);
+    lemma_res_stuck(s0, tt, tr);
+    assert forall|v: u32| #[trigger] bound(s_p, v) == bound(s0, v) by {}
+    lemma_fields_after(s_p, s, ks, x, fs);
+    lemma_entries_same(s_p, s, rw, fs, e);
+    assert forall|v: u32| #![trigger rbound(s, v)]
+        rbound(s, v) is None implies finer(
+        s.row_sort_at(v, u32::MAX),
+        s0.row_sort_at(v, u32::MAX),
+    ) by {}
+    lemma_ssat_record(s, ks, kind, rw, fs, e);
+    lemma_good_of_rec(s0, s, x, tr);
+}
+
+/// A substitution that respects `s0` and unifies the two sides respects `s`: it gives `x` the row
+/// type, the fields the sorts they took, and the row what it bound.
+proof fn lemma_fields_bound_respects(
+    s0: &Store,
+    s_p: &Store,
+    s_k: &Store,
+    s: &Store,
+    x: u32,
+    ta: Typ,
+    tb: Typ,
+    tr: Typ,
+    k: Kinds,
+    kind: RowKind,
+    rw: Rw,
+    fs: Seq<Typ>,
+    e: Rw,
+    kx: Option<Kinds>,
+    taken: Option<Kinds>,
+    sg: Subst,
+)
+    requires
+        fields_pre(s0, x, ta, tb, tr, k, kind, rw),
+        fields_bound(s0, s_p, s_k, s, x, ta, tb, tr, k, kind, rw, fs, e, kx, taken),
+        respects(sg, s0),
+        unifies(sg, ta, tb),
+    ensures
+        respects(sg, s),
+{
+    let var_first = res(s0, ta) == Some(Typ::Var(x));
+    let tx = if var_first { ta } else { tb };
+    let tt = if var_first { tb } else { ta };
+    lemma_fields_bound_shape(s0, s_p, s_k, s, x, ta, tb, tr, k, kind, rw, fs, e, kx, taken);
+    lemma_fields_bound_sorts(s0, s_p, s_k, s, x, ta, tb, tr, k, kind, rw, fs, e, kx, taken);
+    lemma_same_tables(s0, s_p);
+    lemma_unify_var(sg, s0, ta, tb, tx, tt, x, tr, var_first);
+    assert(apply(sg, tr) == row_typ(kind, apply_rw(sg, rw)));
+    lemma_sorted_pushed(sg, s0, s_p, x, kind, rw, fs, e);
+    assert forall|v: u32| #![trigger s.sort_at(v, u32::MAX)]
+        exists|t: Typ| kall((sg.ty)(v), t) && sat_b(sg, s.sort_at(v, u32::MAX), t, Seq::empty()) by {
+        if v == x {
+            lemma_kall_refl((sg.ty)(v));
+            lemma_sat_any(sg, (sg.ty)(v), Seq::empty());
+        } else {
+            assert(s.sort_at(v, u32::MAX) == s_p.sort_at(v, u32::MAX));
+        }
+    }
+    assert forall|v: u32| #![trigger s.row_sort_at(v, u32::MAX)]
+        exists|r: Rw|
+            kr_all((sg.row)(v), r) && rsat_b(sg, s.row_sort_at(v, u32::MAX), r, Seq::empty()) by {
+        s_p.lemma_row_sorts_follow_row_kinds(s, v, u32::MAX);
+    }
+    lemma_respects_rwf(sg, s0, s);
+    assert forall|v: u32, u: Typ| #![trigger bound(s, v), apply(sg, u)]
+        bound(s, v) == Some(u) implies kall((sg.ty)(v), apply(sg, u)) by {
+        if v != x {
+            assert(bound(s, v) == bound(s0, v));
+        }
+    }
+    assert forall|v: u32, u: Rw| #![trigger rbound(s, v), apply_rw(sg, u)]
+        rbound(s, v) == Some(u) implies kr_all((sg.row)(v), apply_rw(sg, u)) by {
+        assert(rbound(s, v) == rbound(s0, v));
+    }
+    assert forall|v: u32, l: Seq<char>| #![trigger s.lacks_at(v, u32::MAX, l)]
+        s.lacks_at(v, u32::MAX, l) implies rl(s, (sg.row)(v), l) by {
+        lemma_rl_mono(s0, s, (sg.row)(v), l);
+    }
+}
+
+/// Binding `x` to the row type is sound for the two sides, and the most general unifier of them.
+proof fn lemma_fields_bound_claims(
+    s0: &Store,
+    s_p: &Store,
+    s_k: &Store,
+    s: &Store,
+    x: u32,
+    ta: Typ,
+    tb: Typ,
+    tr: Typ,
+    k: Kinds,
+    kind: RowKind,
+    rw: Rw,
+    fs: Seq<Typ>,
+    e: Rw,
+    kx: Option<Kinds>,
+    taken: Option<Kinds>,
+    ea: Set<(Typ, Typ)>,
+)
+    requires
+        fields_pre(s0, x, ta, tb, tr, k, kind, rw),
+        fields_bound(s0, s_p, s_k, s, x, ta, tb, tr, k, kind, rw, fs, e, kx, taken),
+        fin(s0) ==> fin(s),
+        forall|sg: Subst|
+            #![trigger respects(sg, s0)]
+            respects(sg, s0) && unifies(sg, ta, tb) ==> respects(sg, s),
+    ensures
+        gives(s, ea, ea, ta, tb),
+        mg_out(s0, s, ta, tb),
+{
+    let var_first = res(s0, ta) == Some(Typ::Var(x));
+    let tx = if var_first { ta } else { tb };
+    let tt = if var_first { tb } else { ta };
+    lemma_fields_bound_shape(s0, s_p, s_k, s, x, ta, tb, tr, k, kind, rw, fs, e, kx, taken);
+    lemma_res_stuck(s0, tx, Typ::Var(x));
+    lemma_bind_sound(s0, s, tx, tt, x, tr);
+    if !var_first {
+        lemma_sound_sym(s, tx, tt);
+    }
+    lemma_gives_of_sound(s, ea, ta, tb);
+    lemma_res_stuck(s0, tt, tr);
+    lemma_mg_bind_arm(s0, s, ta, tb, tx, tt, x, tr);
 }
 
 /// Binds `x` to `t`, which carries no kinds a record would need, once `x` is known not to occur
