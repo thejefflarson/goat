@@ -271,7 +271,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             .site_slots
             .clone()
             .iter()
-            .map(|(_, ty)| g.m.lower_ty(ty))
+            .map(|(_, ty)| g.m.layouts.lower_ty(&g.m.imports, ty))
             .collect();
         g.m.layouts.shapes[sites_layout.0 as usize] = Layout::Record(closure_tys);
         Built {

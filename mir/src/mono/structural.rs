@@ -9,11 +9,12 @@
 //! last field of a variant payload, the tail of a list), so comparing or
 //! printing a long list uses constant stack.
 
-use super::{FnCx, Mono, Subst, payload_fields, positional_fields};
+use super::{FnCx, Funcs, Imports, Layouts, Subst, payload_fields, positional_fields};
 use crate::canon::{canonical, ground_fields};
 use crate::mir::*;
 use goat_checker::hir::{Builtin, Span};
 use goat_checker::ty::{Row, Ty, foreign_short};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Derived {
@@ -42,6 +43,17 @@ struct ListShape {
     rest: Ty,
     empty: Option<u32>,
     link: Option<u32>,
+}
+
+/// What deriving a function reads and writes: the layouts and import drops its
+/// types lower through, the functions it adds, and the two facts it consults
+/// (`<` follows declaration order; `describe` builds the prelude's `Value`).
+pub(super) struct Deriver<'a> {
+    pub(super) layouts: &'a mut Layouts,
+    pub(super) imports: &'a Imports,
+    pub(super) funcs: &'a mut Funcs,
+    pub(super) tag_ranks: &'a HashMap<String, u32>,
+    pub(super) value_ty: Option<&'a Ty>,
 }
 
 impl Derived {
@@ -98,7 +110,11 @@ fn tags(row: &Row) -> Vec<(&String, &Ty)> {
         .collect()
 }
 
-impl Mono<'_> {
+impl Deriver<'_> {
+    fn lower_ty(&mut self, ty: &Ty) -> MTy {
+        self.layouts.lower_ty(self.imports, ty)
+    }
+
     /// The function of `kind` for `ty`, building it the first time. It is
     /// registered before its body is built, so a body that needs it again
     /// (a recursive type) finds the id.
@@ -194,7 +210,7 @@ impl Mono<'_> {
         };
         let (x, y) = (cx.fresh(MTy::Int), cx.fresh(MTy::Int));
         let operation = Expr::BinInt(op, Box::new(Expr::Local(x)), Box::new(Expr::Local(y)));
-        let blamed = Self::at_site(cx, span, operation);
+        let blamed = super::expr::at_site(cx, span, operation);
         Expr::Let(
             x,
             Box::new(a),
@@ -484,8 +500,7 @@ impl Mono<'_> {
                     m.compare_all(cx, pairs, true)
                 }
                 Ty::Variant(row) => {
-                    let rank =
-                        |label: &String| m.src.tag_ranks.get(label).copied().unwrap_or(u32::MAX);
+                    let rank = |label: &String| m.tag_ranks.get(label).copied().unwrap_or(u32::MAX);
                     let mut ordered: Vec<(u32, u32, &Ty)> = tags(&row)
                         .into_iter()
                         .map(|(label, payload)| (rank(label), m.layouts.tags[label], payload))
@@ -766,7 +781,7 @@ impl Mono<'_> {
 }
 
 /// `describe`, and the write builtins `print` is written with.
-impl Mono<'_> {
+impl Deriver<'_> {
     /// What a call of a write builtin does with its argument values.
     pub(super) fn write_builtin(
         &mut self,
@@ -815,7 +830,7 @@ impl Mono<'_> {
 
     fn value_type(&self) -> Ty {
         self.value_ty
-            .clone()
+            .cloned()
             .expect("a use of describe fixes the Value type")
     }
 

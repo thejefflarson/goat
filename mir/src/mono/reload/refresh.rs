@@ -1,10 +1,11 @@
+use super::super::specialize::{closure_of, variable_value};
 use super::*;
 
 impl<'g, 'a> Gen<'g, 'a> {
     /// `(image, fresh, sites) -> outcome`, and the outcome's layout.
     pub(super) fn refresh(&mut self, model: &Ty) -> (FuncId, LayoutId) {
         let n = self.node_ty;
-        let model_mty = self.m.lower_ty(model);
+        let model_mty = self.m.layouts.lower_ty(&self.m.imports, model);
         let inner = self.rf_fn(model, true);
         let outcome = self.result(model_mty);
         let id = self.reserve();
@@ -32,7 +33,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             return id;
         }
         let n = self.node_ty;
-        let mty = self.m.lower_ty(ty);
+        let mty = self.m.layouts.lower_ty(&self.m.imports, ty);
         let id = self.reserve();
         self.refreshes.insert((ty.clone(), with_fresh), id);
         let body = self.rf_body(ty, with_fresh);
@@ -128,7 +129,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             return id;
         }
         let n = self.node_ty;
-        let mty = self.m.lower_ty(ty);
+        let mty = self.m.layouts.lower_ty(&self.m.imports, ty);
         let id = self.reserve();
         self.rf_bodies.insert((ty.clone(), with_fresh), id);
         let ret = self.result_ty(mty);
@@ -163,7 +164,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         frame: &Frame,
     ) -> Expr {
         let n = self.node_ty;
-        let mty = self.m.lower_ty(ty);
+        let mty = self.m.layouts.lower_ty(&self.m.imports, ty);
         let MTy::Ptr(HeapKind::Record(layout)) = mty else {
             unreachable!("a record lowers to a record layout");
         };
@@ -257,7 +258,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             return self.rf_fields(cx, record, i + 1, values, table);
         }
         let n = self.node_ty;
-        let field_mty = self.m.lower_ty(ty);
+        let field_mty = self.m.layouts.lower_ty(&self.m.imports, ty);
         let field_result = self.result_ty(field_mty);
         let (node, result) = (cx.fresh(n), cx.fresh(field_result));
         let fresh_field = record.frame.fresh.map(|f| Expr::Field(f, i));
@@ -305,7 +306,7 @@ impl<'g, 'a> Gen<'g, 'a> {
     /// The result of refreshing the image `node` into a value of type `ty`:
     /// `Ok(value, table)` or `Fail(reason)`.
     fn value_res(&mut self, cx: &mut FnCx, v: &Value) -> Expr {
-        let ty_mty = self.m.lower_ty(v.ty);
+        let ty_mty = self.m.layouts.lower_ty(&self.m.imports, v.ty);
         let (node, table) = (v.node, v.table);
         let accepted: &[u32] = match kind(v.ty) {
             Kind::Int => &[INT],
@@ -484,7 +485,7 @@ impl<'g, 'a> Gen<'g, 'a> {
     fn rf_variant(&mut self, cx: &mut FnCx, ty: &Ty, tags: &[(String, Ty)], frame: &Frame) -> Expr {
         let n = self.node_ty;
         let string = MTy::Ptr(HeapKind::Str);
-        let mty = self.m.lower_ty(ty);
+        let mty = self.m.layouts.lower_ty(&self.m.imports, ty);
         let MTy::Ptr(HeapKind::Variant(layout)) = mty else {
             unreachable!("a variant lowers to a variant layout");
         };
@@ -553,7 +554,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             values.push(Expr::Const(Const::Unit));
             self.rf_payload(cx, target, rest, i + 1, values, table)
         } else {
-            let slot_mty = self.m.lower_ty(ty);
+            let slot_mty = self.m.layouts.lower_ty(&self.m.imports, ty);
             let slot_result = self.result_ty(slot_mty);
             let result = cx.fresh(slot_result);
             let looked = self.value_res(
@@ -594,13 +595,13 @@ impl<'g, 'a> Gen<'g, 'a> {
 
     fn rf_list(&mut self, cx: &mut FnCx, list_ty: &Ty, item: &Ty, frame: &Frame) -> Expr {
         let n = self.node_ty;
-        let list = self.m.lower_ty(list_ty);
+        let list = self.m.layouts.lower_ty(&self.m.imports, list_ty);
         let MTy::Ptr(HeapKind::Variant(layout)) = list else {
             unreachable!("a list lowers to a variant layout");
         };
         let (link, empty) = (self.m.layouts.tags["Link"], self.m.layouts.tags["Empty"]);
         let reverse = self.reverse_list(list_ty, layout, link);
-        let item_mty = self.m.lower_ty(item);
+        let item_mty = self.m.layouts.lower_ty(&self.m.imports, item);
         let ret = self.result_ty(list);
         let walk = self.reserve();
         let mut wcx = FnCx::new(Subst::new());
@@ -716,13 +717,13 @@ impl<'g, 'a> Gen<'g, 'a> {
         if let Some(&id) = self.reversals.get(ty) {
             return id;
         }
-        let list = self.m.lower_ty(ty);
+        let list = self.m.layouts.lower_ty(&self.m.imports, ty);
         let id = self.reserve();
         self.reversals.insert(ty.clone(), id);
         let Kind::List(item) = kind(ty) else {
             unreachable!("a list type");
         };
-        let item_mty = self.m.lower_ty(&item);
+        let item_mty = self.m.layouts.lower_ty(&self.m.imports, &item);
         let mut cx = FnCx::new(Subst::new());
         let (l, acc, head, rest) = (
             cx.fresh(list),
@@ -761,14 +762,27 @@ impl<'g, 'a> Gen<'g, 'a> {
                 .map(|s| s.span)
                 .expect("a site slot comes from a named site");
             let target = Target::Anon(expr);
-            let (func, ty) = self.m.specialize_at(&root.subst, target, ty, span);
+            let (func, ty) = self.m.work.request(
+                &self.m.src,
+                &mut self.m.funcs,
+                &root.subst,
+                target,
+                ty,
+                span,
+            );
             let captures = self.m.src.lambdas[&target].captures.clone();
             out.push(if captures.is_empty() {
-                self.m.closure_of(func, &ty)
+                closure_of(
+                    &mut self.m.layouts,
+                    &self.m.imports,
+                    &mut self.m.funcs,
+                    func,
+                    &ty,
+                )
             } else {
                 let values = captures
                     .into_iter()
-                    .map(|c: Symbol| self.m.variable_value(root, c))
+                    .map(|c: Symbol| variable_value(root, c))
                     .collect();
                 Expr::MakeClosure(func, values)
             });
