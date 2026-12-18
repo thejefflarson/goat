@@ -1,9 +1,9 @@
 //! The turtle host, which every test that names no host of its own runs under.
 
-use goat::host::turtle;
-use goat::{HostInterface, HostKind};
 use goat_checker::lower::{Lowered, lower_with_vocab};
 use goat_checker::{Checked, GoatError, Vocab, check_with_vocab};
+use goat_interface::turtle;
+use goat_interface::{HostInterface, HostKind};
 
 /// The turtle's complete prelude: the standard library, its `foreign`
 /// declarations and its key decoder.

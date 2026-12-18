@@ -2,22 +2,23 @@
 //! the web player implement, and what a program is checked against when no
 //! other host is named.
 
-use crate::{Group, Row, Ty, Vocab};
+use goat_checker::Vocab;
+use goat_checker::ty::{Group, Row, Ty};
 use goat_checker::vocab::{Decode, EventTag, SceneCalls, ShapeTag, payload_list};
 
 /// The `foreign` declarations of the turtle host.
-pub const DECLARATIONS: &str = include_str!("../../../prelude/turtle.goat");
+pub const DECLARATIONS: &str = include_str!("../../prelude/turtle.goat");
 
 /// The turtle's `key_of`, which decodes a browser `KeyboardEvent.key` into a `Key`.
-const KEYS: &str = include_str!("../../../prelude/turtle_keys.goat");
+const KEYS: &str = include_str!("../../prelude/turtle_keys.goat");
 
 /// The built-in definitions every program starts with under the turtle host.
 pub const PRELUDE: &str = concat!(
-    include_str!("../../../prelude/prelude.goat"),
+    include_str!("../../prelude/prelude.goat"),
     "\n",
-    include_str!("../../../prelude/turtle.goat"),
+    include_str!("../../prelude/turtle.goat"),
     "\n",
-    include_str!("../../../prelude/turtle_keys.goat"),
+    include_str!("../../prelude/turtle_keys.goat"),
 );
 
 fn float(label: &str) -> (&str, Ty) {

@@ -11,7 +11,7 @@ const ROOTS: [&str; 5] = [
     "examples",
     "prelude",
     "editor",
-    "goat/src/host",
+    "interface/src",
     "checker/tests/equivalence",
 ];
 

@@ -3,7 +3,8 @@
 //! carry. Every shape streams through an existing `scene.*` import, so the wire
 //! protocol is the turtle's.
 
-use crate::{Group, Row, Ty, Vocab};
+use goat_checker::Vocab;
+use goat_checker::ty::{Group, Row, Ty};
 use goat_checker::vocab::{Decode, EventTag, SceneCalls, ShapeTag};
 
 const KEYS: &str = include_str!("canvas_keys.goat");

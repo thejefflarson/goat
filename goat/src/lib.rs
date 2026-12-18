@@ -15,7 +15,7 @@ mod events;
 #[cfg(feature = "native")]
 pub mod format;
 mod frame;
-pub mod host;
+pub use goat_interface as host;
 #[cfg(feature = "native")]
 pub mod runtime;
 

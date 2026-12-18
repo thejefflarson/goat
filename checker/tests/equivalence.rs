@@ -4,7 +4,7 @@
 //! unifier (ADR 0044) that alters what a user sees fails here with a diff.
 //!
 //! The corpus is every `.goat` file under `examples/`, `prelude/`, `editor/` and
-//! `goat/src/host/`, plus the rejected programs in `tests/equivalence/`.
+//! `interface/src/`, plus the rejected programs in `tests/equivalence/`.
 //!
 //! After an intended change, regenerate the baseline and review the diff:
 //! `GOAT_BLESS=1 cargo nextest run -p goat_checker --test equivalence`.
@@ -20,7 +20,7 @@ const ROOTS: [&str; 5] = [
     "examples",
     "prelude",
     "editor",
-    "goat/src/host",
+    "interface/src",
     "checker/tests/equivalence",
 ];
 

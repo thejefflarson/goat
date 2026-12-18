@@ -2,7 +2,8 @@
 //! The `goat` command and the Apple engine both choose a host this way.
 
 use super::{HostKind, canvas, turtle};
-use crate::{GoatError, Span, Vocab};
+use goat_checker::hir::Span;
+use goat_checker::{GoatError, Vocab};
 use goat_parser::lexer::{Token, TokenKind, declared_tags, tokenize};
 use std::collections::HashSet;
 
