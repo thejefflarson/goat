@@ -285,20 +285,34 @@ pub(super) fn is_syntactic_value(expr: &Expr) -> bool {
     }
 }
 
+/// Record that the function binding `symbol`'s body mentions the pending
+/// member `used`, which its type then shares variables with.
+pub(super) fn note_member_use(blocks: &mut Blocks, used: Symbol) {
+    let Some(&block) = blocks.pending.get(&used) else {
+        return;
+    };
+    if let Some(frame) = blocks.frames.iter_mut().rev().find(|f| f.block == block)
+        && frame.member != used
+        && frame.seen.insert(used)
+    {
+        frame.uses.push(used);
+    }
+}
+
 impl Inferer {
     pub(super) fn infer(&mut self, expr: &Expr) -> Ty {
         self.u.cursor = Some(expr.span);
         let mut ty = self.infer_kind(expr);
         self.report_spent_ids(expr.span);
         if !self.u.within_term_budget(&ty) {
-            self.errors.push(GoatError::too_complex(
+            self.diag.errors.push(GoatError::too_complex(
                 expr.span,
                 "program too complex: the type of this expression is larger than the checker handles",
             ));
             ty = self.u.fresh();
         }
-        self.node_types.insert(expr.id, ty.clone());
-        self.node_spans.insert(expr.id, expr.span);
+        self.out.node_types.insert(expr.id, ty.clone());
+        self.out.node_spans.insert(expr.id, expr.span);
         ty
     }
 
@@ -308,17 +322,18 @@ impl Inferer {
     /// [`MAX_TYPE_TERMS`] when inferred, but later bindings of the variables
     /// inside it can multiply it, and [`Self::finish`] walks the whole thing.
     pub(super) fn report_outgrown_types(&mut self) {
-        if !self.errors.is_empty() {
+        if !self.diag.errors.is_empty() {
             return;
         }
         let outgrown = self
+            .out
             .node_types
             .iter()
             .filter(|(_, ty)| !self.u.within_unfold_budget(ty))
-            .filter_map(|(id, _)| self.node_spans.get(id).copied())
+            .filter_map(|(id, _)| self.out.node_spans.get(id).copied())
             .min_by_key(|span| (span.start, span.end));
         if let Some(span) = outgrown {
-            self.errors.push(GoatError::too_complex(
+            self.diag.errors.push(GoatError::too_complex(
                 span,
                 "program too complex: the type of this expression is larger than the checker handles",
             ));
@@ -364,13 +379,13 @@ impl Inferer {
                 let rest: Vec<Symbol> = deferred.node.keys().copied().collect();
                 self.generalize_members(rest);
                 let (symbol, _, _) = let_parts(chain[chain.len() - 1]);
-                let scheme = self.env[&symbol].clone();
+                let scheme = self.scope.env[&symbol].clone();
                 self.instantiate(&scheme, Some(symbol))
             }
         };
         for binding in chain.into_iter().rev() {
-            self.unbind_env(&let_parts(binding).0);
-            self.node_types.insert(binding.id, ty.clone());
+            unbind_env(&mut self.scope, &mut self.u, &let_parts(binding).0);
+            self.out.node_types.insert(binding.id, ty.clone());
         }
         ty
     }
@@ -379,27 +394,27 @@ impl Inferer {
         let (symbol, name, value) = let_parts(binding);
         let symbol = &symbol;
         let is_function = matches!(value.kind, ExprKind::Func { .. });
-        match self.pending_members.get(symbol).copied() {
+        match self.blocks.pending.get(symbol).copied() {
             Some(block) if is_function => {
-                let flows_from = self.flows.len();
-                self.member_frames.push(MemberFrame {
+                let flows_from = self.flows.pending.len();
+                self.blocks.frames.push(MemberFrame {
                     block,
                     member: *symbol,
                     uses: Vec::new(),
                     seen: HashSet::new(),
                 });
                 let value_ty = self.infer(value);
-                let frame = required(self.member_frames.pop(), "the frame pushed above");
-                let seed = self.env[symbol].ty.clone();
+                let frame = required(self.blocks.frames.pop(), "the frame pushed above");
+                let seed = self.scope.env[symbol].ty.clone();
                 self.unify(&value_ty, &seed, value.span);
-                let flows = self.flows.split_off(flows_from);
-                self.member_flows.insert(*symbol, flows);
+                let flows = self.flows.pending.split_off(flows_from);
+                self.flows.members.insert(*symbol, flows);
                 self.settle(deferred, *symbol, &frame.uses);
             }
             _ => {
-                let flows_from = self.flows.len();
+                let flows_from = self.flows.pending.len();
                 let value_ty = self.infer(value);
-                let rec = match self.unbind_env(symbol) {
+                let rec = match unbind_env(&mut self.scope, &mut self.u, symbol) {
                     Some(seed) => {
                         self.unify(&value_ty, &seed.ty, value.span);
                         seed.ty
@@ -407,7 +422,7 @@ impl Inferer {
                     None => value_ty,
                 };
                 if is_function || is_syntactic_value(value) {
-                    let flows = self.flows.split_off(flows_from);
+                    let flows = self.flows.pending.split_off(flows_from);
                     self.solve_flows(flows);
                 }
                 let bare_numeral = is_bare_numeral(value);
@@ -418,33 +433,15 @@ impl Inferer {
                 }
                 let mut scheme = self.generalize(&rec, is_function || bare_numeral);
                 if !scheme.vars.is_empty() && !bare_numeral && !is_syntactic_value(value) {
-                    self.restricted.insert(*symbol, name.to_string());
+                    self.scope.restricted.insert(*symbol, name.to_string());
                     scheme = Scheme::mono(scheme.ty);
                 }
                 self.carry(*symbol, &scheme);
-                self.bind_env(*symbol, scheme.clone());
-                self.schemes.insert(*symbol, scheme);
+                bind_env(&mut self.scope, &mut self.u, *symbol, scheme.clone());
+                self.out.schemes.insert(*symbol, scheme);
             }
         }
         self.sweep_held();
-    }
-
-    /// Record that the function binding `symbol`'s body mentions the pending
-    /// member `used`, which its type then shares variables with.
-    pub(super) fn note_member_use(&mut self, used: Symbol) {
-        let Some(&block) = self.pending_members.get(&used) else {
-            return;
-        };
-        if let Some(frame) = self
-            .member_frames
-            .iter_mut()
-            .rev()
-            .find(|f| f.block == block)
-            && frame.member != used
-            && frame.seen.insert(used)
-        {
-            frame.uses.push(used);
-        }
     }
 
     /// Record that the member `start`, whose body mentions `uses`, is inferred,
@@ -464,7 +461,7 @@ impl Inferer {
             None => deferred.add(start, 0),
         };
         for used in uses {
-            if !self.pending_members.contains_key(used) {
+            if !self.blocks.pending.contains_key(used) {
                 continue;
             }
             let other = match deferred.node.get(used).copied() {
@@ -488,13 +485,13 @@ impl Inferer {
     pub(super) fn generalize_members(&mut self, members: Vec<Symbol>) {
         let flows = members
             .iter()
-            .filter_map(|m| self.member_flows.remove(m))
+            .filter_map(|m| self.flows.members.remove(m))
             .flatten()
             .collect();
         self.solve_flows(flows);
         let seeds: Vec<(Symbol, Ty)> = members
             .iter()
-            .filter_map(|m| Some((*m, self.unbind_env(m)?.ty)))
+            .filter_map(|m| Some((*m, unbind_env(&mut self.scope, &mut self.u, m)?.ty)))
             .collect();
         self.decide_held();
         let (symbols, tys): (Vec<Symbol>, Vec<Ty>) = seeds.into_iter().unzip();
@@ -508,9 +505,9 @@ impl Inferer {
         let schemes = self.generalize_group(&tys, true);
         for (symbol, scheme) in symbols.into_iter().zip(schemes) {
             self.carry(symbol, &scheme);
-            self.bind_env(symbol, scheme.clone());
-            self.schemes.insert(symbol, scheme);
-            self.pending_members.remove(&symbol);
+            bind_env(&mut self.scope, &mut self.u, symbol, scheme.clone());
+            self.out.schemes.insert(symbol, scheme);
+            self.blocks.pending.remove(&symbol);
         }
     }
 }

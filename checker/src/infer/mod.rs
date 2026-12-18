@@ -274,22 +274,87 @@ struct Carried {
     reheld: bool,
 }
 
+/// The inferer's state, one part per responsibility. A function takes the parts it reads or
+/// writes, so its signature shows what it touches.
 #[derive(Default)]
 struct Inferer {
     u: Unifier,
-    /// How a message writes a type: variables as markers [`ty::name_variables`] later
-    /// turns into letters, and groups by name.
-    names: ty::Names,
     /// The final shape of each variable's type, once inference is over and
     /// the substitution no longer changes: a receiver mentioned at every
     /// method is finished once and shared.
     finished: RefCell<IdMap<TypeVar, Option<Ty>>>,
+    scope: Scope,
+    blocks: Blocks,
+    flows: Flows,
+    dots: DotCalls,
+    methods: Methods,
+    diag: Diagnostics,
+    out: Outputs,
+}
+
+/// The names in scope and what each is bound to.
+#[derive(Default)]
+struct Scope {
     env: HashMap<Symbol, Scheme>,
     /// Which `env` symbols mention which variables, as of the last sync, and the symbols to
     /// read again at the next one. Generalizing asks about a handful of variables, so it
     /// looks them up here instead of collecting the whole environment's variables, which costs
     /// the environment's size at every binding.
     tracker: EnvTracker,
+    /// The equations and open entries each generalized binding hands to its
+    /// uses.
+    carried: HashMap<Symbol, Carried>,
+    /// Computed `=` bindings that keep a monotype where a value would have
+    /// been generalized, by their name.
+    restricted: HashMap<Symbol, String>,
+}
+
+/// The function bindings of a block that are inferred together.
+#[derive(Default)]
+struct Blocks {
+    /// The function bindings of the blocks being inferred that are seeded but
+    /// not generalized yet, by the block they belong to.
+    pending: HashMap<Symbol, u32>,
+    /// The blocks seeded so far, to name the next one.
+    seeded: u32,
+    /// The function bindings whose bodies are being inferred, innermost last.
+    frames: Vec<MemberFrame>,
+}
+
+/// The scalar joins (ADR 0040).
+#[derive(Default)]
+struct Flows {
+    /// Recorded and not yet solved.
+    pending: Vec<Flow>,
+    /// The flows of each recursive-group member inferred but not generalized,
+    /// solved with the group.
+    members: HashMap<Symbol, Vec<Flow>>,
+}
+
+/// What a dot call or a `::` take settles about the method it names.
+#[derive(Default)]
+struct Methods {
+    /// The type `self` takes in the method the next `Func` is, set just before
+    /// inferring it.
+    self_ty: Option<Ty>,
+    /// The method flag of each `Field` a dot call or a `::` names.
+    field_flags: HashMap<ExprId, Ty>,
+    /// The argument spans of the call whose callee is the `r::f` inferred next.
+    take_args: Option<(ExprId, Vec<Span>)>,
+    /// The `r::f` takes that named a method and were reported.
+    reported_takes: HashSet<ExprId>,
+}
+
+/// Everything a message needs: the errors so far, and the context that words them.
+#[derive(Default)]
+struct Diagnostics {
+    errors: Vec<GoatError>,
+    /// How a message writes a type: variables as markers [`ty::name_variables`] later
+    /// turns into letters, and groups by name.
+    names: ty::Names,
+    /// The call whose arguments are being unified, the only place an error
+    /// borrows an origin. An origin inside the call adds nothing.
+    call: Option<Span>,
     params: HashMap<Symbol, String>,
     /// Where each parameter (or field path off one) was first used, for the
     /// message when a later use disagrees.
@@ -297,47 +362,20 @@ struct Inferer {
     /// A parameter given a function literal right at its call, by the text of
     /// that literal and of the body the call's function runs.
     literal_args: HashMap<Symbol, (String, String)>,
-    /// Computed `=` bindings that keep a monotype where a value would have
-    /// been generalized, by their name.
-    restricted: HashMap<Symbol, String>,
-    /// The function bindings of the blocks being inferred that are seeded but
-    /// not generalized yet, by the block they belong to.
-    pending_members: HashMap<Symbol, u32>,
-    /// The blocks seeded so far, to name the next one.
-    blocks: u32,
-    /// The function bindings whose bodies are being inferred, innermost last.
-    member_frames: Vec<MemberFrame>,
-    dots: DotCalls,
-    /// The type `self` takes in the method the next `Func` is, set just before
-    /// inferring it.
-    method_self: Option<Ty>,
-    /// The method flag of each `Field` a dot call or a `::` names.
-    field_flags: HashMap<ExprId, Ty>,
-    /// The argument spans of the call whose callee is the `r::f` inferred next.
-    take_args: Option<(ExprId, Vec<Span>)>,
-    /// The `r::f` takes that named a method and were reported.
-    method_takes: HashSet<ExprId>,
     /// The parameter names of the plain functions written in record literals,
     /// by field label, for the hint a dot call on one gives.
     plain_fns: HashMap<String, Vec<String>>,
-    /// The scalar joins recorded and not yet solved (ADR 0040).
-    flows: Vec<Flow>,
-    /// The flows of each recursive-group member inferred but not generalized,
-    /// solved with the group.
-    member_flows: HashMap<Symbol, Vec<Flow>>,
+}
+
+/// What inference hands to later phases.
+#[derive(Default)]
+struct Outputs {
     node_types: HashMap<ExprId, Ty>,
     node_spans: HashMap<ExprId, Span>,
     schemes: HashMap<Symbol, Scheme>,
     binders: HashMap<Symbol, Ty>,
     constructed: Vec<(String, Span)>,
     matched: HashSet<String>,
-    /// The equations and open entries each generalized binding hands to its
-    /// uses.
-    carried: HashMap<Symbol, Carried>,
-    errors: Vec<GoatError>,
-    /// The call whose arguments are being unified, the only place an error
-    /// borrows an origin. An origin inside the call adds nothing.
-    call: Option<Span>,
 }
 
 #[cfg(test)]

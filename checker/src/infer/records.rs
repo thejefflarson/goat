@@ -76,9 +76,9 @@ impl Inferer {
                     Some((earlier, self.field_of_tag(have, tag, *j)?))
                 })
                 .collect();
-            let before = self.errors.len();
+            let before = self.diag.errors.len();
             self.unify(have, whole, spans[i]);
-            let Some(clash) = self.errors[before..].iter().position(|error| {
+            let Some(clash) = self.diag.errors[before..].iter().position(|error| {
                 error.span == spans[i] && error.message.starts_with("type mismatch")
             }) else {
                 continue;
@@ -88,10 +88,10 @@ impl Inferer {
                 .iter()
                 .find_map(|(earlier, later)| self.clash_message(&prefix, earlier, later))
             {
-                self.errors[before + clash].message = message;
+                self.diag.errors[before + clash].message = message;
             }
             let mut index = 0;
-            self.errors.retain(|error| {
+            self.diag.errors.retain(|error| {
                 index += 1;
                 !(since < index && index <= before && error.message.starts_with(&prefix))
             });
@@ -139,7 +139,7 @@ impl Inferer {
                 && !is_method(value)
             {
                 let names = params.iter().map(|p| p.name.clone()).collect();
-                self.plain_fns.insert(label.clone(), names);
+                self.diag.plain_fns.insert(label.clone(), names);
             }
         }
         if !fields.iter().any(|(_, value)| is_method(value)) {
@@ -181,7 +181,7 @@ impl Inferer {
         for at in inference_order(fields) {
             let (value, slot) = (&fields[at].1, &slots[at]);
             if is_method(value) {
-                self.method_self = Some(Ty::Var(receiver));
+                self.methods.self_ty = Some(Ty::Var(receiver));
                 tys[at] = self.infer(value);
                 self.settle_updater(slot, &tys[at], receiver, value.span);
             } else {
@@ -294,7 +294,7 @@ impl Inferer {
         span: Span,
     ) -> Vec<Ty> {
         self.u.store.remove_self(&receiver);
-        self.errors.push(GoatError::too_complex(
+        self.diag.errors.push(GoatError::too_complex(
                 span,
                 "program too complex: the methods of this record have types larger than the checker handles",
         ));
@@ -318,8 +318,8 @@ impl Inferer {
                 tail
             }
             other => {
-                let other = self.text(&other);
-                self.errors.push(GoatError::new(
+                let other = text(&self.diag, &other);
+                self.diag.errors.push(GoatError::new(
                     base.span,
                     format!("`...` copies a record, but this is `{other}`"),
                 ));
@@ -502,23 +502,24 @@ impl Inferer {
             return self.unify(old, new, span);
         }
         let (shown_old, shown_new) = (self.u.shown(old), self.u.shown(new));
-        let before = self.errors.len();
+        let before = self.diag.errors.len();
         self.unify(old, new, span);
         let known = |ty: &Ty| {
             let mut vars = BTreeSet::new();
             ty.free_vars(&mut vars);
             vars.is_empty()
         };
-        if self.errors.len() > before && known(&shown_old) && known(&shown_new) {
-            self.errors.truncate(before);
-            let (shown_old, shown_new) = (self.text(&shown_old), self.text(&shown_new));
+        if self.diag.errors.len() > before && known(&shown_old) && known(&shown_new) {
+            self.diag.errors.truncate(before);
+            let (shown_old, shown_new) =
+                (text(&self.diag, &shown_old), text(&self.diag, &shown_new));
             let (in_record, spread_of) = match copied {
                 Copied::Named(name) => (format!("`{name}`"), name.as_str()),
                 Copied::Anonymous | Copied::Instance => {
                     ("the record being copied".to_string(), "record")
                 }
             };
-            self.errors.push(GoatError::new(
+            self.diag.errors.push(GoatError::new(
                 span,
                 format!(
                     "`{label}` is a `{shown_old}` in {in_record}, and `{{...{spread_of}, {label}: …}}` keeps each field's type, so `{label}` can't become a `{shown_new}`. To keep the text too, give it its own field, like `{label}_text`."

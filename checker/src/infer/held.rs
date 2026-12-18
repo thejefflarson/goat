@@ -133,10 +133,11 @@ impl Inferer {
         if self.u.held.is_empty() {
             return;
         }
-        self.sync_env_vars();
+        sync_env_vars(&mut self.scope, &mut self.u);
         let held = std::mem::take(&mut self.u.held);
-        let (kept, free): (Vec<Held>, Vec<Held>) =
-            held.into_iter().partition(|h| self.env_mentions(h.pres));
+        let (kept, free): (Vec<Held>, Vec<Held>) = held
+            .into_iter()
+            .partition(|h| env_mentions(&self.scope, &self.u, h.pres));
         self.u.held = kept;
         if !free.is_empty() {
             self.decide_free(&free);
@@ -212,12 +213,12 @@ impl Inferer {
     /// Whether the present run of `free` holds, found on a copy of the state
     /// the run reaches: the real state is left as it was.
     pub(super) fn run_holds(&mut self, free: &[Held]) -> bool {
-        let before = self.errors.len();
+        let before = self.diag.errors.len();
         let mut trial = self.reachable_unifier(free);
         std::mem::swap(&mut self.u, &mut trial);
         let holds = self.present_run(free);
         std::mem::swap(&mut self.u, &mut trial);
-        self.errors.truncate(before);
+        self.diag.errors.truncate(before);
         holds
     }
 
@@ -301,7 +302,7 @@ impl Inferer {
     /// unification fails and no presence still open after the loop cuts
     /// (decided before any equation is applied) ends absent.
     pub(super) fn present_run(&mut self, free: &[Held]) -> bool {
-        let before = self.errors.len();
+        let before = self.diag.errors.len();
         self.cut_self_holding(free);
         self.cut_cycles(free);
         let open: BTreeSet<TypeVar> = free.iter().filter_map(|h| self.root_pres(h.pres)).collect();
@@ -310,7 +311,7 @@ impl Inferer {
                 self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied);
             }
         }
-        self.errors.len() == before
+        self.diag.errors.len() == before
             && open
                 .iter()
                 .all(|&pres| self.u.resolve(&Ty::Var(pres)) != ABSENT)

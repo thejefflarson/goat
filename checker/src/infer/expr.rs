@@ -1,11 +1,29 @@
 use super::*;
 use crate::lower::payload;
 
+/// One warning per tag that is constructed but never named in a `match`
+/// arm: the usual sign of a misspelled tag.
+pub(super) fn unused_tag_warnings(out: &Outputs) -> Vec<GoatError> {
+    let mut seen = HashSet::new();
+    out.constructed
+        .iter()
+        .filter(|(name, span)| {
+            !span.in_prelude() && !out.matched.contains(name) && seen.insert(name)
+        })
+        .map(|(name, span)| {
+            GoatError::new(
+                *span,
+                format!("tag `{name}` is constructed but never matched anywhere"),
+            )
+        })
+        .collect()
+}
+
 impl Inferer {
     #[cold]
     pub(super) fn report_not_callable(&mut self, span: Span, ty: &Ty) {
-        let ty = self.text(ty);
-        self.errors.push(GoatError::new(
+        let ty = text(&self.diag, ty);
+        self.diag.errors.push(GoatError::new(
             span,
             format!(
                 "`{ty}` is not a function and can't be called; a `(…)` right after an expression is read as a call"
@@ -19,10 +37,10 @@ impl Inferer {
         let operands = std::iter::once((first, "left")).chain(second.map(|e| (e, "right")));
         for (operand, side) in operands {
             let ty = self.infer(operand);
-            let before = self.errors.len();
-            let found = self.text(&self.undecided_as_int(self.u.resolve(&ty)));
+            let before = self.diag.errors.len();
+            let found = text(&self.diag, &self.undecided_as_int(self.u.resolve(&ty)));
             self.unify_use(operand, &ty, &Ty::Bool, operand.span);
-            if let Some(err) = self.errors[before..].first_mut()
+            if let Some(err) = self.diag.errors[before..].first_mut()
                 && err.message.starts_with("type mismatch")
             {
                 let which = if second.is_some() {
@@ -44,10 +62,10 @@ impl Inferer {
             ExprKind::Str(_) => Ty::Str,
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::Var { symbol, .. } => {
-                if !self.pending_members.is_empty() {
-                    self.note_member_use(*symbol);
+                if !self.blocks.pending.is_empty() {
+                    note_member_use(&mut self.blocks, *symbol);
                 }
-                match self.env.get(symbol).cloned() {
+                match self.scope.env.get(symbol).cloned() {
                     Some(scheme) => self.instantiate(&scheme, Some(*symbol)),
                     None => self.u.fresh(),
                 }
@@ -60,17 +78,22 @@ impl Inferer {
                 // A parameter is not a requirement, so it has no origin.
                 self.u.cursor = None;
                 let mut arg_tys: Vec<Ty> = params.iter().map(|_| self.u.fresh()).collect();
-                if let Some(receiver) = self.method_self.take() {
+                if let Some(receiver) = self.methods.self_ty.take() {
                     arg_tys[0] = receiver;
                 }
                 for (param, ty) in params.iter().zip(&arg_tys) {
-                    self.bind_env(param.symbol, Scheme::mono(ty.clone()));
-                    self.params.insert(param.symbol, param.name.clone());
+                    bind_env(
+                        &mut self.scope,
+                        &mut self.u,
+                        param.symbol,
+                        Scheme::mono(ty.clone()),
+                    );
+                    self.diag.params.insert(param.symbol, param.name.clone());
                 }
                 let ret = self.infer(body);
                 for param in params {
-                    self.unbind_env(&param.symbol);
-                    self.params.remove(&param.symbol);
+                    unbind_env(&mut self.scope, &mut self.u, &param.symbol);
+                    self.diag.params.remove(&param.symbol);
                 }
                 Ty::func(arg_tys, ret)
             }
@@ -114,7 +137,7 @@ impl Inferer {
             ExprKind::Builtin(Builtin::WriteWhole) => Ty::func(vec![Ty::Int], Ty::Unit),
             ExprKind::Builtin(Builtin::EndLine) => Ty::func(Vec::new(), Ty::Unit),
             ExprKind::Builtin(Builtin::Trap) => {
-                self.errors.push(GoatError::new(
+                self.diag.errors.push(GoatError::new(
                     expr.span,
                     "`trap` stops the program, so call it with a message: `trap(\"...\")`",
                 ));
@@ -130,7 +153,7 @@ impl Inferer {
                 let field_ty = self.u.fresh();
                 let method = self.u.fresh();
                 if self.dots.callees.contains(&expr.id) || self.dots.takes.contains_key(&expr.id) {
-                    self.field_flags.insert(expr.id, method.clone());
+                    self.methods.field_flags.insert(expr.id, method.clone());
                 }
                 let rest = self.u.fresh_row();
                 let expected = Ty::Record(Row::Extend {
@@ -151,12 +174,12 @@ impl Inferer {
                 payload,
                 group,
             } => {
-                let errors_before = self.errors.len();
+                let errors_before = self.diag.errors.len();
                 let mut payload_ty = match payload {
                     Some(p) => self.infer(p),
                     None => Ty::Unit,
                 };
-                self.constructed.push((name.clone(), expr.span));
+                self.out.constructed.push((name.clone(), expr.span));
                 if let Some(group) = group {
                     let parts = match payload.as_deref() {
                         Some(Expr {
@@ -212,7 +235,7 @@ impl Inferer {
             .find(|group| group.tags.iter().any(|(tag, _)| tag == VALUE_TAG))
             .cloned()
         else {
-            self.errors.push(GoatError::new(
+            self.diag.errors.push(GoatError::new(
                 expr.span,
                 "`describe` needs the prelude's `Value` group, which this program doesn't have",
             ));
@@ -260,8 +283,8 @@ impl Inferer {
                 true
             }
             other => {
-                let other = self.text(&other);
-                self.errors.push(GoatError::new(
+                let other = text(&self.diag, &other);
+                self.diag.errors.push(GoatError::new(
                     scrutinee.span,
                     format!(
                         "`match` needs a value built from tags (like `Circle(5)`), but this is `{other}`"
@@ -285,7 +308,7 @@ impl Inferer {
         let mut handled: Vec<&str> = Vec::new();
         for arm in arms {
             let pattern = &arm.pattern;
-            self.matched.insert(pattern.tag.clone());
+            self.out.matched.insert(pattern.tag.clone());
             let payload_ty = self.bind_payload(&pattern.payload);
             if is_variant {
                 self.constrain_arm(
@@ -298,7 +321,7 @@ impl Inferer {
             }
             let body_ty = self.infer(&arm.body);
             for binder in pattern.payload.binders() {
-                self.unbind_env(&binder.symbol);
+                unbind_env(&mut self.scope, &mut self.u, &binder.symbol);
             }
             self.join_branch(&mut result, body_ty, arm.body.span);
         }
@@ -314,8 +337,13 @@ impl Inferer {
     }
 
     pub(super) fn bind_binder(&mut self, symbol: Symbol, ty: &Ty) {
-        self.bind_env(symbol, Scheme::mono(ty.clone()));
-        self.binders.insert(symbol, ty.clone());
+        bind_env(
+            &mut self.scope,
+            &mut self.u,
+            symbol,
+            Scheme::mono(ty.clone()),
+        );
+        self.out.binders.insert(symbol, ty.clone());
     }
 
     /// Type the binders of an arm's pattern, returning the payload type the
@@ -356,7 +384,7 @@ impl Inferer {
         handled: &mut Vec<&'a str>,
     ) {
         if handled.contains(&tag) {
-            self.errors.push(GoatError::new(
+            self.diag.errors.push(GoatError::new(
                 span,
                 format!("this arm repeats `{tag}`; an earlier arm already handles it"),
             ));
@@ -368,7 +396,7 @@ impl Inferer {
         };
         let (tags, tail) = row_shape(&row);
         if tail.is_none() && !tags.iter().any(|t| t == tag) {
-            self.errors.push(GoatError::new(
+            self.diag.errors.push(GoatError::new(
                 span,
                 format!(
                     "this arm matches `{tag}`, but the value is only ever {}",
@@ -399,7 +427,7 @@ impl Inferer {
             .filter(|t| !handled.contains(&t.as_str()))
             .collect();
         if !missing.is_empty() {
-            self.errors.push(GoatError::new(
+            self.diag.errors.push(GoatError::new(
                 span,
                 format!(
                     "`match` doesn't handle {}; add an arm for it or an `else`",
@@ -424,23 +452,5 @@ impl Inferer {
             }
             None => *result = Some((ty, span)),
         }
-    }
-
-    /// One warning per tag that is constructed but never named in a `match`
-    /// arm: the usual sign of a misspelled tag.
-    pub(super) fn unused_tag_warnings(&self) -> Vec<GoatError> {
-        let mut seen = HashSet::new();
-        self.constructed
-            .iter()
-            .filter(|(name, span)| {
-                !span.in_prelude() && !self.matched.contains(name) && seen.insert(name)
-            })
-            .map(|(name, span)| {
-                GoatError::new(
-                    *span,
-                    format!("tag `{name}` is constructed but never matched anywhere"),
-                )
-            })
-            .collect()
     }
 }
