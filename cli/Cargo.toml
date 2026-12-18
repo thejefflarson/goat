@@ -19,7 +19,7 @@ goat_mir = { version = "0.1.0", path = "../mir" }
 goat_native = { version = "0.1.0", path = "../native" }
 goat_parser = { version = "0.1.0", path = "../parser" }
 tempfile = "3.27.0"
-wit-parser = { version = "0.263.0", default-features = false }
+wit-parser = { version = "0.264.0", default-features = false }
 
 [dev-dependencies]
 goat_checker = { path = "../checker" }
