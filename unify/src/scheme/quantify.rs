@@ -489,7 +489,8 @@ pub fn quantify_group<H: Withheld>(tys: &[Ty], h: &mut H) -> (out: Vec<BTreeSet<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::ty::{Origin, PLAIN};
+    use crate::testing::entry;
+    use crate::types::ty::PLAIN;
     use std::collections::HashSet;
     use std::sync::Arc;
 
@@ -510,16 +511,6 @@ mod tests {
             &mut out,
         );
         out
-    }
-
-    fn entry(label: &str, field: Ty, rest: Row) -> Row {
-        Row::Extend {
-            label: label.to_string(),
-            field: Arc::new(field),
-            method: Arc::new(PLAIN),
-            at: Origin::default(),
-            rest: Arc::new(rest),
-        }
     }
 
     fn sample() -> Ty {

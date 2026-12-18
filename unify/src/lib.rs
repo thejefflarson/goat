@@ -15,6 +15,8 @@ pub mod scheme;
 pub mod span;
 pub mod stats;
 pub mod subst;
+#[cfg(test)]
+mod testing;
 pub mod types;
 pub mod unifier;
 pub mod widen;

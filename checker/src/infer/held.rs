@@ -508,15 +508,14 @@ impl Inferer {
 #[derive(Default)]
 pub(super) struct LoopGraph {
     vars: BTreeMap<TypeVar, usize>,
-    parent: Vec<usize>,
+    groups: Partition,
     steps: Vec<(usize, usize, Vec<TypeVar>)>,
     unexpanded: Vec<TypeVar>,
 }
 
 impl LoopGraph {
     pub(super) fn fresh(&mut self) -> usize {
-        self.parent.push(self.parent.len());
-        self.parent.len() - 1
+        self.groups.push()
     }
 
     pub(super) fn var(&mut self, var: TypeVar) -> usize {
@@ -530,11 +529,7 @@ impl LoopGraph {
     }
 
     pub(super) fn join(&mut self, a: usize, b: usize) {
-        let (a, b) = (
-            group_root(&mut self.parent, a),
-            group_root(&mut self.parent, b),
-        );
-        self.parent[a] = b;
+        self.groups.join(a, b);
     }
 
     pub(super) fn step(&mut self, from: usize, to: TypeVar, via: &[TypeVar]) {
@@ -544,17 +539,17 @@ impl LoopGraph {
 
     /// The undecided entries crossed by a step that lies on a loop.
     pub(super) fn optional_on_loops(mut self) -> BTreeSet<TypeVar> {
-        assert!(self.parent.len() < u32::MAX as usize);
+        assert!(self.groups.len() < u32::MAX as usize);
         let steps = std::mem::take(&mut self.steps);
         let steps: Vec<(u32, u32, Vec<TypeVar>)> = steps
             .into_iter()
             .map(|(from, to, via)| {
-                let from = group_root(&mut self.parent, from) as u32;
-                let to = group_root(&mut self.parent, to) as u32;
+                let from = self.groups.find(from) as u32;
+                let to = self.groups.find(to) as u32;
                 (from, to, via)
             })
             .collect();
-        let mut graph: Vec<Vec<u32>> = vec![Vec::new(); self.parent.len()];
+        let mut graph: Vec<Vec<u32>> = vec![Vec::new(); self.groups.len()];
         for (from, to, _) in &steps {
             graph[*from as usize].push(*to);
         }

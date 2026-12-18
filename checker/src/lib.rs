@@ -12,6 +12,7 @@ mod invariant;
 pub mod kinds;
 pub mod lower;
 mod order;
+pub(crate) mod partition;
 pub mod query;
 pub mod ty;
 pub mod vocab;

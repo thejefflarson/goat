@@ -184,11 +184,10 @@ pub(super) fn group_first_order(chain: &[&Expr]) -> Vec<usize> {
             found.into_iter().collect()
         })
         .collect();
-    let mut group: Vec<usize> = (0..parts.len()).collect();
+    let mut group = Partition::new(parts.len());
     for at in (0..parts.len()).filter(|&at| is_member(at)) {
         for &used in uses[at].iter().filter(|&&used| is_member(used)) {
-            let (a, b) = (group_root(&mut group, at), group_root(&mut group, used));
-            group[a] = b;
+            group.join(at, used);
         }
     }
 
@@ -198,11 +197,10 @@ pub(super) fn group_first_order(chain: &[&Expr]) -> Vec<usize> {
         if !done[at] && !is_member(at) {
             let mut wanted = BTreeSet::new();
             for &used in uses[at].iter().filter(|&&used| is_member(used)) {
-                let root = group_root(&mut group, used);
-                wanted
-                    .extend((0..parts.len()).filter(|&m| {
-                        is_member(m) && !done[m] && group_root(&mut group, m) == root
-                    }));
+                let root = group.find(used);
+                wanted.extend(
+                    (0..parts.len()).filter(|&m| is_member(m) && !done[m] && group.find(m) == root),
+                );
             }
             let mut pulled = Vec::new();
             let mut visited = done.clone();
@@ -222,14 +220,6 @@ pub(super) fn group_first_order(chain: &[&Expr]) -> Vec<usize> {
         }
     }
     order
-}
-
-pub(super) fn group_root(group: &mut [usize], mut at: usize) -> usize {
-    while group[at] != at {
-        group[at] = group[group[at]];
-        at = group[at];
-    }
-    at
 }
 
 /// Add `at`, after the values it reads that are still unfinished, to `pulled`.
@@ -457,7 +447,7 @@ impl Inferer {
     pub(super) fn settle(&mut self, deferred: &mut Deferred, start: Symbol, uses: &[Symbol]) {
         let at = match deferred.node.get(&start).copied() {
             Some(at) => {
-                let root = deferred.find(at);
+                let root = deferred.groups.find(at);
                 deferred.uninferred[root] -= 1;
                 at
             }
@@ -473,7 +463,7 @@ impl Inferer {
             };
             deferred.union(at, other);
         }
-        let root = deferred.find(at);
+        let root = deferred.groups.find(at);
         if deferred.uninferred[root] == 0 {
             let group = std::mem::take(&mut deferred.members[root]);
             for member in &group {

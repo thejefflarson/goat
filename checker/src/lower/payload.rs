@@ -28,20 +28,7 @@ pub fn positional<T>(items: impl IntoIterator<Item = T>) -> Vec<(String, T)> {
 /// The values of a closed row labelled exactly `"0"` .. `"n-1"` with `n >= 2`,
 /// in argument order; `None` for any other row.
 pub fn positional_fields(row: &Row) -> Option<Vec<&Ty>> {
-    let mut fields = Vec::new();
-    let mut at = row;
-    loop {
-        match at {
-            Row::Empty => break,
-            Row::Extend {
-                label, field, rest, ..
-            } => {
-                fields.push((label.as_str(), &**field));
-                at = rest;
-            }
-            _ => return None,
-        }
-    }
+    let fields = row.closed_fields()?;
     if fields.len() < 2 {
         return None;
     }
