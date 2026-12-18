@@ -135,5 +135,5 @@ fn an_interactive_program_is_unsupported() {
             part: FuncId(0),
         },
     });
-    assert!(matches!(emit(&p), Err(EmitError::Unsupported(_))));
+    assert!(matches!(emit(&p), Err(EmitError::Unsupported(..))));
 }

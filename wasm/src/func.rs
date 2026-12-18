@@ -679,7 +679,10 @@ impl<'p> FuncCx<'_, 'p> {
             }
             Expr::Unpack(x, tag, binds, body) => self.unpack(*x, *tag, binds, body, out),
             Expr::ReuseVariant(x, l, tag, fields) => self.reuse_variant(*x, *l, *tag, fields, out),
-            Expr::Free(_) => Err(EmitError::Unsupported("freeing a reuse token")),
+            Expr::Free(_) => Err(EmitError::Unsupported(
+                Backend::Wasm,
+                "freeing a reuse token",
+            )),
             Expr::StrLit(d) => {
                 self.shared.push_data_address(self.string_address(*d)?, out);
                 Ok(Some(MTy::Ptr(HeapKind::Str)))
@@ -993,7 +996,10 @@ impl<'p> FuncCx<'_, 'p> {
     ) -> Result<(), EmitError> {
         use Instruction::*;
         if self.program.profile != Profile::Desktop {
-            return Err(EmitError::Unsupported("a frame on the embedded profile"));
+            return Err(EmitError::Unsupported(
+                Backend::Wasm,
+                "a frame on the embedded profile",
+            ));
         }
         let mut fixed = 0_i64;
         let mut strings = Vec::new();

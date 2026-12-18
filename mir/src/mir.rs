@@ -484,6 +484,13 @@ pub enum Expr {
 }
 
 impl Expr {
+    /// Nests `bindings` as `Let`s around `body`, the first binding outermost.
+    pub fn lets(bindings: Vec<(Local, Expr)>, body: Expr) -> Expr {
+        bindings.into_iter().rev().fold(body, |body, (l, value)| {
+            Expr::Let(l, Box::new(value), Box::new(body))
+        })
+    }
+
     /// Calls `f` on each direct subexpression, in evaluation order.
     pub fn for_each_child<'a>(&'a self, f: &mut impl FnMut(&'a Expr)) {
         match self {

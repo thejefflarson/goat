@@ -402,7 +402,7 @@ impl<'a> FuncLower<'_, 'a> {
                 self.release(&object, kind)?;
                 Ok(Some(Val::Unit))
             }
-            _ => Err(EmitError::Unsupported("this node")),
+            _ => Err(EmitError::Unsupported(Backend::Native, "this node")),
         }
     }
 

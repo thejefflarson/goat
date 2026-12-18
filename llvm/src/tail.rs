@@ -251,6 +251,7 @@ impl Module<'_> {
                 spilled += 1;
                 if spilled > SPILL_WORDS {
                     return Err(EmitError::Unsupported(
+                        Backend::Native,
                         "a call with more arguments than registers and the spill area hold",
                     ));
                 }
@@ -397,6 +398,7 @@ impl<'a> FuncLower<'_, 'a> {
         }
         if !self.module.options.abi.musttail {
             return Err(EmitError::Unsupported(
+                Backend::Native,
                 "a tail call on a target without guaranteed tail calls",
             ));
         }

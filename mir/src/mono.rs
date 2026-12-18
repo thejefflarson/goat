@@ -696,16 +696,6 @@ fn intern_index<T: PartialEq>(items: &mut Vec<T>, item: T) -> usize {
     })
 }
 
-/// `body` under `bindings` as nested `Let`s, the first binding outermost.
-fn wrap_lets(bindings: Vec<(Local, Expr)>, body: Expr) -> Expr {
-    bindings
-        .into_iter()
-        .rev()
-        .fold(body, |rest, (local, value)| {
-            Expr::Let(local, Box::new(value), Box::new(rest))
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

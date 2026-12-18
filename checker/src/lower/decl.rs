@@ -203,24 +203,34 @@ impl Lower {
     ) {
         let mut seen = HashSet::new();
         self.reserve(first, &mut seen);
-        let mut links: Box<dyn Iterator<Item = Node<'i>> + 'i> = Box::new(following);
-        while let Some(link) = links.next() {
+        let mut rest = self.reserve_links(following, &mut seen);
+        while let Some(chain) = rest {
+            rest = self.reserve_links(chain.children(), &mut seen);
+        }
+    }
+
+    /// Reserves the function declarations at the head of `links`; returns the
+    /// chain a destructure continues into, if that is what ended them.
+    fn reserve_links<'i>(
+        &mut self,
+        links: impl Iterator<Item = Node<'i>>,
+        seen: &mut HashSet<String>,
+    ) -> Option<Node<'i>> {
+        for link in links {
             match link.rule() {
                 Some(Rule::Declaration) => {
                     let mut parts = link.children();
                     let head = required(parts.next(), "a declaration starts with a name");
                     let value = required(parts.next(), "a declaration has a value");
                     if is_program_literal(&value) {
-                        self.reserve(&head, &mut seen);
+                        self.reserve(&head, seen);
                     }
                 }
-                Some(Rule::Destructure) => match link.children().nth(2) {
-                    Some(rest) => links = Box::new(rest.children()),
-                    None => break,
-                },
-                _ => break,
+                Some(Rule::Destructure) => return link.children().nth(2),
+                _ => return None,
             }
         }
+        None
     }
 
     pub(super) fn reserve(&mut self, name_pair: &Node, seen: &mut HashSet<String>) {

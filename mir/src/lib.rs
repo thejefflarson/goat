@@ -1,4 +1,5 @@
 mod canon;
+pub mod emit;
 pub mod frame;
 mod hoist;
 pub mod host;
@@ -11,6 +12,7 @@ mod reuse;
 mod unpack;
 pub mod verify;
 
+pub use emit::{Backend, EmitError};
 pub use host::{Host, HostValue, NoHost, Scene, SceneCommand, SceneHost, SceneSink, check_color};
 pub use interp::{
     InterpError, Outcome, Piece, Refresh, Session, Value, run, run_with_depth, run_with_host,

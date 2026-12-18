@@ -222,7 +222,7 @@ fn unsupported_nodes_are_internal_errors() {
     let err = emit(&p).unwrap_err();
     assert_eq!(
         err,
-        EmitError::Unsupported("a frame on the embedded profile")
+        EmitError::Unsupported(Backend::Native, "a frame on the embedded profile")
     );
     assert!(
         err.to_string()
@@ -888,7 +888,7 @@ fn a_call_with_more_arguments_than_the_spill_area_holds_is_unsupported() {
     let program = compiled(Profile::Desktop, many);
     assert!(matches!(
         emit_with_options(&program, abi(2, 1, true)),
-        Err(EmitError::Unsupported(_))
+        Err(EmitError::Unsupported(..))
     ));
     assert!(emit_with_options(&program, CHECKED).is_ok());
 }

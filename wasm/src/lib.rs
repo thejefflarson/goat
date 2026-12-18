@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::fmt;
 
 use goat_abi as abi;
 use goat_abi::imports::{RuntimeImport, scene_frame};
@@ -95,26 +94,7 @@ mod layout {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum EmitError {
-    Unsupported(&'static str),
-    UnknownFunc(FuncId),
-    UnboundLocal(Local),
-    Malformed(&'static str),
-}
-
-impl fmt::Display for EmitError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            EmitError::Unsupported(what) => write!(f, "unsupported by the wasm backend: {what}"),
-            EmitError::UnknownFunc(id) => write!(f, "unknown function {}", id.0),
-            EmitError::UnboundLocal(l) => write!(f, "unbound local {}", l.0),
-            EmitError::Malformed(what) => write!(f, "malformed MIR: {what}"),
-        }
-    }
-}
-
-impl std::error::Error for EmitError {}
+pub use goat_mir::EmitError;
 
 type Code = Vec<Instruction<'static>>;
 
@@ -252,7 +232,10 @@ pub fn emit_with_options(program: &Program, options: EmitOptions) -> Result<Vec<
 /// copies its static data into the heap when it starts.
 pub fn emit_reloadable(program: &Program) -> Result<Vec<u8>, EmitError> {
     if program.interactive.is_none() {
-        return Err(EmitError::Unsupported("a reloadable run-once program"));
+        return Err(EmitError::Unsupported(
+            Backend::Wasm,
+            "a reloadable run-once program",
+        ));
     }
     emit_module(program, true, EmitOptions::default())
 }

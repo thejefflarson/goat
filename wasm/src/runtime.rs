@@ -344,7 +344,10 @@ pub(crate) fn push_child(
     match shared.dropper_slot(kind) {
         Some(slot) => {
             if slot >= 1 << (32 - DROP_SLOT_SHIFT) {
-                return Err(EmitError::Unsupported("more than 2^24 table entries"));
+                return Err(EmitError::Unsupported(
+                    Backend::Wasm,
+                    "more than 2^24 table entries",
+                ));
             }
             out.push(I32Const((slot << DROP_SLOT_SHIFT) as i32));
         }

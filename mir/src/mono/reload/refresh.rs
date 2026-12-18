@@ -57,7 +57,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         let found = {
             let value = Expr::Retain(address, mty);
             let ok = self.ok(mty, value, local(table));
-            lets(
+            Expr::lets(
                 vec![
                     (ident, Expr::Payload(image, REF, 0)),
                     (
@@ -89,7 +89,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             let table_out = self.cons(local(entry), local(table2));
             let ok = self.ok(mty, local(value), table_out);
             let failed = self.forward(mty, result);
-            let rebuilt = lets(
+            let rebuilt = Expr::lets(
                 vec![
                     (value, Expr::Payload(result, REFRESHED, 0)),
                     (table2, Expr::Payload(result, REFRESHED, 1)),
@@ -98,7 +98,7 @@ impl<'g, 'a> Gen<'g, 'a> {
                 ],
                 ok,
             );
-            lets(
+            Expr::lets(
                 vec![
                     (def_id, Expr::Payload(image, DEF, 0)),
                     (inner, Expr::Payload(image, DEF, 1)),
@@ -179,7 +179,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         };
         let continued = self.rf_fields(cx, &record, 0, Vec::new(), frame.table);
         let failed_methods = self.fail(mty, local(verdict));
-        let checked = lets(
+        let checked = Expr::lets(
             vec![(verdict, Expr::CallDirect(lost, vec![local(chain)]))],
             Self::switch(verdict, vec![(NIL, continued)], failed_methods),
         );
@@ -188,7 +188,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             frame.image,
             vec![(
                 REC,
-                lets(vec![(chain, Expr::Payload(frame.image, REC, 0))], checked),
+                Expr::lets(vec![(chain, Expr::Payload(frame.image, REC, 0))], checked),
             )],
             reshaped,
         )
@@ -223,7 +223,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             vec![(METHOD, Self::if_(known, again(), gone))],
             again(),
         );
-        let step = lets(
+        let step = Expr::lets(
             vec![
                 (field, Expr::Payload(chain, CONS, 0)),
                 (rest, Expr::Payload(chain, CONS, 1)),
@@ -277,7 +277,7 @@ impl<'g, 'a> Gen<'g, 'a> {
         let rest = self.rf_fields(cx, record, i + 1, values, table2);
         let name = self.lit(label);
         let failed = self.forward(mty, result);
-        lets(
+        Expr::lets(
             vec![
                 (
                     node,
@@ -289,7 +289,7 @@ impl<'g, 'a> Gen<'g, 'a> {
                 result,
                 vec![(
                     REFRESHED,
-                    lets(
+                    Expr::lets(
                         vec![
                             (value, Expr::Payload(result, REFRESHED, 0)),
                             (table2, Expr::Payload(result, REFRESHED, 1)),
@@ -514,7 +514,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             frame.image,
             vec![(
                 VAR,
-                lets(
+                Expr::lets(
                     vec![
                         (name, Expr::Payload(frame.image, VAR, 0)),
                         (payload, Expr::Payload(frame.image, VAR, 1)),
@@ -571,13 +571,13 @@ impl<'g, 'a> Gen<'g, 'a> {
             values.push(local(value));
             let next = self.rf_payload(cx, target, rest, i + 1, values, table2);
             let failed = self.forward(mty, result);
-            lets(
+            Expr::lets(
                 vec![(result, looked)],
                 Self::switch(
                     result,
                     vec![(
                         REFRESHED,
-                        lets(
+                        Expr::lets(
                             vec![
                                 (value, Expr::Payload(result, REFRESHED, 0)),
                                 (table2, Expr::Payload(result, REFRESHED, 1)),
@@ -589,7 +589,7 @@ impl<'g, 'a> Gen<'g, 'a> {
                 ),
             )
         };
-        Self::switch(chain, vec![(CONS, lets(loads, inner))], reshaped)
+        Self::switch(chain, vec![(CONS, Expr::lets(loads, inner))], reshaped)
     }
 
     fn rf_list(&mut self, cx: &mut FnCx, list_ty: &Ty, item: &Ty, frame: &Frame) -> Expr {
@@ -635,13 +635,13 @@ impl<'g, 'a> Gen<'g, 'a> {
             );
             let (value, table2) = (wcx.fresh(item_mty), wcx.fresh(n));
             let failed = self.forward(list, result);
-            lets(
+            Expr::lets(
                 vec![(result, looked)],
                 Self::switch(
                     result,
                     vec![(
                         REFRESHED,
-                        lets(
+                        Expr::lets(
                             vec![
                                 (value, Expr::Payload(result, REFRESHED, 0)),
                                 (table2, Expr::Payload(result, REFRESHED, 1)),
@@ -672,7 +672,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             chain,
             vec![(
                 CONS,
-                lets(
+                Expr::lets(
                     vec![
                         (head, Expr::Payload(chain, CONS, 0)),
                         (rest, Expr::Payload(chain, CONS, 1)),
@@ -705,7 +705,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             frame.image,
             vec![(
                 LIST,
-                lets(vec![(start, Expr::Payload(frame.image, LIST, 0))], begin),
+                Expr::lets(vec![(start, Expr::Payload(frame.image, LIST, 0))], begin),
             )],
             reshaped,
         )
@@ -730,7 +730,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             cx.fresh(item_mty),
             cx.fresh(list),
         );
-        let step = lets(
+        let step = Expr::lets(
             vec![
                 (head, Expr::Payload(l, link, 0)),
                 (rest, Expr::Payload(l, link, 1)),
