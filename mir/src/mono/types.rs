@@ -1,6 +1,6 @@
 use super::*;
 
-impl Mono<'_> {
+impl Source<'_> {
     /// Apply `subst`, defaulting unconstrained type variables to `Unit` and
     /// row variables to the empty row. The result is canonical (see
     /// `canon::canonical`), so equal types are `==` and safe to key on.
@@ -90,25 +90,27 @@ impl Mono<'_> {
             }
         }
     }
+}
 
+impl Layouts {
     pub(super) fn intern(&mut self, s: &str) -> DataId {
         DataId(intern_index(&mut self.data, s.as_bytes().to_vec()) as u32)
     }
 
-    pub(super) fn lower_ty(&mut self, ty: &Ty) -> MTy {
+    pub(super) fn lower_ty(&mut self, drops: &HashMap<String, ForeignId>, ty: &Ty) -> MTy {
         match ty {
-            Ty::Foreign(name) => MTy::Ptr(HeapKind::Handle(self.handle_drops[name])),
+            Ty::Foreign(name) => MTy::Ptr(HeapKind::Handle(drops[name])),
             Ty::Int => MTy::Int,
             Ty::Float => MTy::Float,
             Ty::Bool => MTy::Bool,
             Ty::Unit => MTy::Unit,
             Ty::Func(..) | Ty::Record(_) if has_structural_rec(ty) => {
-                self.lower_rec(ty, ty.clone())
+                self.lower_rec(drops, ty, ty.clone())
             }
             Ty::Func(args, ret) => {
                 let sig = Sig {
-                    params: args.iter().map(|a| self.lower_ty(a)).collect(),
-                    ret: self.lower_ty(ret),
+                    params: args.iter().map(|a| self.lower_ty(drops, a)).collect(),
+                    ret: self.lower_ty(drops, ret),
                 };
                 let id = intern_index(&mut self.sigs, sig);
                 MTy::Ptr(HeapKind::Closure(SigId(id as u32)))
@@ -116,18 +118,22 @@ impl Mono<'_> {
             Ty::Record(row) => {
                 let mut fields = Vec::new();
                 for (_, field) in ground_fields(row) {
-                    fields.push(self.lower_ty(field));
+                    fields.push(self.lower_ty(drops, field));
                 }
-                let id = intern_index(&mut self.layouts, Layout::Record(fields));
+                let id = intern_index(&mut self.shapes, Layout::Record(fields));
                 MTy::Ptr(HeapKind::Record(LayoutId(id as u32)))
             }
             Ty::Str => MTy::Ptr(HeapKind::Str),
-            Ty::Variant(_) => MTy::Ptr(HeapKind::Variant(self.variant_layout(canonical(ty)))),
+            Ty::Variant(_) => {
+                MTy::Ptr(HeapKind::Variant(self.variant_layout(drops, canonical(ty))))
+            }
             Ty::Rec(..) => match ty.unfold_head() {
-                Ty::Variant(_) => MTy::Ptr(HeapKind::Variant(self.variant_layout(canonical(ty)))),
+                Ty::Variant(_) => {
+                    MTy::Ptr(HeapKind::Variant(self.variant_layout(drops, canonical(ty))))
+                }
                 Ty::Rec(..) => MTy::Unit,
-                head if has_structural_rec(ty) => self.lower_rec(ty, head),
-                head => self.lower_ty(&head),
+                head if has_structural_rec(ty) => self.lower_rec(drops, ty, head),
+                head => self.lower_ty(drops, &head),
             },
             Ty::Var(_) => unreachable!("type variable survived grounding"),
         }
@@ -135,7 +141,7 @@ impl Mono<'_> {
 
     /// A `μ` type whose head is a function or record. Its sig or layout id is
     /// reserved first, then filled, so the cycle back to `ty` finds the id.
-    fn lower_rec(&mut self, ty: &Ty, head: Ty) -> MTy {
+    fn lower_rec(&mut self, drops: &HashMap<String, ForeignId>, ty: &Ty, head: Ty) -> MTy {
         let key = canonical(ty);
         if let Some(done) = self.rec_tys.get(&key) {
             return *done;
@@ -151,25 +157,25 @@ impl Mono<'_> {
                 let mty = MTy::Ptr(HeapKind::Closure(SigId(id as u32)));
                 self.rec_tys.insert(key, mty);
                 let sig = Sig {
-                    params: args.iter().map(|a| self.lower_ty(a)).collect(),
-                    ret: self.lower_ty(&ret),
+                    params: args.iter().map(|a| self.lower_ty(drops, a)).collect(),
+                    ret: self.lower_ty(drops, &ret),
                 };
                 self.sigs[id] = sig;
                 mty
             }
             Ty::Record(row) => {
-                let id = self.layouts.len();
-                self.layouts.push(Layout::Record(vec![poison]));
+                let id = self.shapes.len();
+                self.shapes.push(Layout::Record(vec![poison]));
                 let mty = MTy::Ptr(HeapKind::Record(LayoutId(id as u32)));
                 self.rec_tys.insert(key, mty);
                 let mut fields = Vec::new();
                 for (_, field) in ground_fields(&row) {
-                    fields.push(self.lower_ty(field));
+                    fields.push(self.lower_ty(drops, field));
                 }
-                self.layouts[id] = Layout::Record(fields);
+                self.shapes[id] = Layout::Record(fields);
                 mty
             }
-            other => self.lower_ty(&other),
+            other => self.lower_ty(drops, &other),
         }
     }
 
@@ -177,7 +183,7 @@ impl Mono<'_> {
     /// family whose tags it agrees with, else a new one. Registered before its
     /// payloads are lowered, so a payload that mentions `key` again resolves to
     /// this id; every cycle in a type crosses a variant, so lowering ends.
-    fn variant_layout(&mut self, key: Ty) -> LayoutId {
+    fn variant_layout(&mut self, drops: &HashMap<String, ForeignId>, key: Ty) -> LayoutId {
         if let Some(&id) = self.variants.get(&key) {
             return id;
         }
@@ -190,8 +196,8 @@ impl Mono<'_> {
             }
         }
         let members = joined.unwrap_or_else(|| {
-            let id = LayoutId(self.layouts.len() as u32);
-            self.layouts.push(Layout::Variant(BTreeMap::new()));
+            let id = LayoutId(self.shapes.len() as u32);
+            self.shapes.push(Layout::Variant(BTreeMap::new()));
             self.families.push(Family {
                 layout: id,
                 payloads: HashMap::new(),
@@ -218,9 +224,9 @@ impl Mono<'_> {
             for (label, payload) in ground_fields(&row) {
                 let fields = payload_fields(payload)
                     .iter()
-                    .map(|t| self.lower_ty(t))
+                    .map(|t| self.lower_ty(drops, t))
                     .collect();
-                let Layout::Variant(table) = &mut self.layouts[id.0 as usize] else {
+                let Layout::Variant(table) = &mut self.shapes[id.0 as usize] else {
                     unreachable!("a family's layout is a variant");
                 };
                 table.insert(self.tags[label], fields);
@@ -293,6 +299,12 @@ impl Mono<'_> {
             }
             (a, b) => a == b,
         }
+    }
+}
+
+impl Mono<'_> {
+    pub(super) fn lower_ty(&mut self, ty: &Ty) -> MTy {
+        self.layouts.lower_ty(&self.imports.drops, ty)
     }
 }
 

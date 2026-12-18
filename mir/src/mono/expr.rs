@@ -46,7 +46,7 @@ impl Mono<'_> {
     }
 
     pub(super) fn node_ty(&self, cx: &FnCx, id: ExprId) -> Ty {
-        self.ground(&self.typed.node_types[&id], &cx.subst)
+        self.src.ground(&self.src.typed.node_types[&id], &cx.subst)
     }
 
     fn node_mty(&mut self, cx: &FnCx, id: ExprId) -> MTy {
@@ -59,11 +59,6 @@ impl Mono<'_> {
             unreachable!("record type lowers to a record pointer");
         };
         layout
-    }
-
-    pub(super) fn push_func(&mut self, func: Func) -> FuncId {
-        self.out.push(Some(func));
-        FuncId(self.out.len() as u32 - 1)
     }
 
     /// The chain of `Let`s from `first`, lowered in a loop so a long block
@@ -92,7 +87,7 @@ impl Mono<'_> {
                 }
                 continue;
             }
-            if self.values.contains_key(symbol) {
+            if self.src.values.contains_key(symbol) {
                 match rest {
                     Some(rest) => cursor = rest,
                     None => break self.expr(cx, value, tail),
@@ -119,7 +114,7 @@ impl Mono<'_> {
                 let ty = self.node_ty(cx, e.id);
                 if ty == Ty::Float {
                     Expr::Const(Const::Float(*n as f64))
-                } else if self.profile.fits_int(*n) {
+                } else if self.src.profile.fits_int(*n) {
                     Expr::Const(Const::Int(*n))
                 } else {
                     Expr::Trap(INT_OVERFLOW.into())
@@ -127,17 +122,17 @@ impl Mono<'_> {
             }
             ExprKind::Float(x) => Expr::Const(Const::Float(*x)),
             ExprKind::Bool(b) => Expr::Const(Const::Bool(*b)),
-            ExprKind::Var { symbol, .. } if self.foreign.contains_key(symbol) => {
+            ExprKind::Var { symbol, .. } if self.src.foreign.contains_key(symbol) => {
                 self.foreign_value(cx, *symbol, e.id)
             }
             ExprKind::Var { symbol, .. } => {
                 let function = Target::Named(*symbol);
                 match cx.self_env {
                     Some((me, env)) if me == *symbol => Expr::Local(env),
-                    _ if self.lambdas.contains_key(&function) => {
+                    _ if self.src.lambdas.contains_key(&function) => {
                         self.closure_value(cx, function, e)
                     }
-                    _ if self.values.contains_key(symbol) => self.rematerialize(cx, *symbol, e),
+                    _ if self.src.values.contains_key(symbol) => self.rematerialize(cx, *symbol, e),
                     _ => self.variable_value(cx, *symbol),
                 }
             }
@@ -178,7 +173,7 @@ impl Mono<'_> {
                 }
             }
             ExprKind::Func { .. } => self.closure_value(cx, Target::Anon(e.id), e),
-            ExprKind::Str(s) => Expr::StrLit(self.intern(s)),
+            ExprKind::Str(s) => Expr::StrLit(self.layouts.intern(s)),
             ExprKind::Record { fields } => {
                 let ty = self.node_ty(cx, e.id);
                 let layout = self.record_layout(&ty);
@@ -405,7 +400,7 @@ impl Mono<'_> {
         let ExprKind::Var { symbol, .. } = &callee.kind else {
             return None;
         };
-        if !self.fuse || self.write_value != Some(*symbol) {
+        if !self.src.fuse || self.src.write_value != Some(*symbol) {
             return None;
         }
         let [value, nested, closers] = args else {
@@ -482,7 +477,7 @@ impl Mono<'_> {
         let MTy::Ptr(HeapKind::Variant(layout)) = self.lower_ty(&ty) else {
             unreachable!("variant type lowers to a variant pointer");
         };
-        let tag = self.tags[name];
+        let tag = self.layouts.tags[name];
         let Some(payload) = payload else {
             return Expr::AllocVariant(layout, tag, Vec::new());
         };
@@ -563,7 +558,7 @@ impl Mono<'_> {
         let mut lowered: Vec<(u32, Expr)> = Vec::new();
         for arm in arms {
             let pattern = &arm.pattern;
-            let tag = self.tags[&pattern.tag];
+            let tag = self.layouts.tags[&pattern.tag];
             let payload_ty = ground_fields(&row)
                 .find(|(label, _)| **label == pattern.tag)
                 .map(|(_, ty)| ty.clone())
@@ -669,7 +664,7 @@ impl Mono<'_> {
             return self.builtin_call(cx, (*builtin, callee), args, tail);
         }
         if let ExprKind::Var { symbol, .. } = &callee.kind
-            && self.foreign.contains_key(symbol)
+            && self.src.foreign.contains_key(symbol)
         {
             return self.foreign_call(cx, span, *symbol, args);
         }
@@ -679,6 +674,7 @@ impl Mono<'_> {
         let direct = match &callee.kind {
             ExprKind::Var { symbol, .. }
                 if self
+                    .src
                     .lambdas
                     .get(&Target::Named(*symbol))
                     .is_some_and(|f| f.captures.is_empty()) =>
@@ -689,7 +685,7 @@ impl Mono<'_> {
         };
         let enters_prelude = !span.in_prelude()
             && matches!(&callee.kind, ExprKind::Var { symbol, .. }
-                if self.lambdas.get(&Target::Named(*symbol)).is_some_and(|f| f.body.span.in_prelude()));
+                if self.src.lambdas.get(&Target::Named(*symbol)).is_some_and(|f| f.body.span.in_prelude()));
         let target = match direct {
             Some(id) => Callee::Direct(id),
             None => Callee::Closure(Box::new(self.expr(cx, callee, false))),
