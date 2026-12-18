@@ -742,6 +742,133 @@ pub(in crate::plain) fn unify_swap_maybe<O: Outside>(
     }
 }
 
+/// An entry of uncertain presence met a row that lacks its label: once the entry is absent and
+/// the row behind it meets the other row, the two rows are equal under every store that extends
+/// the result.
+proof fn lemma_mirror_absent_gives(
+    s0: &Store,
+    sp: &Store,
+    s: &Store,
+    ea: Set<(Typ, Typ)>,
+    ed: Set<(Typ, Typ)>,
+    ra: Rw,
+    rb: Rw,
+    a_ref: Rw,
+    b_ref: Rw,
+    l: Seq<char>,
+    ta: Typ,
+    rna: Rw,
+)
+    requires
+        good(s0, sp),
+        good(sp, s),
+        gives_rw(s, ea, ed, rna, rb),
+        rres(s0, ra) == Some(a_ref),
+        rres(s0, rb) == Some(b_ref),
+        a_ref is Maybe,
+        b_ref is Ext,
+        a_ref->Maybe_0 == l,
+        *a_ref->Maybe_1 == ta,
+        *a_ref->Maybe_4 == rna,
+        rl_ex(s0, b_ref, l),
+        res(sp, ta) == Some(Typ::Bool),
+    ensures
+        gives_rw(s, ea, ed, ra, rb),
+{
+    assert forall|sf: Store, n: nat|
+        extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv_rw(&sf, ra, rb, n)
+            && hyp(&sf, ed, n) by {
+        reveal_with_fuel(eqv_rw, 2);
+        lemma_extends_trans(sp, s, &sf);
+        lemma_extends_trans(s0, s, &sf);
+        lemma_gives_rw_use(s, &sf, ea, ed, rna, rb, n);
+        if n > 0 {
+            let m = (n - 1) as nat;
+            lemma_hyp_mono(&sf, ea, m);
+            lemma_gives_rw_use(s, &sf, ea, ed, rna, rb, m);
+            lemma_rres_ext(s0, &sf, ra, a_ref);
+            lemma_rres_ext(s0, &sf, rb, b_ref);
+            lemma_rres_of_stuck(&sf, a_ref);
+            lemma_rres_of_stuck(&sf, b_ref);
+            lemma_res_ext(sp, &sf, ta, Typ::Bool);
+            lemma_res_of_stuck(&sf, Typ::Bool);
+        }
+    }
+}
+
+/// An entry of uncertain presence met a row that has its label: once the entry is present, and
+/// its flag, its field and the rows behind the entries are unified, the two rows are equal under
+/// every store that extends the result.
+proof fn lemma_mirror_found_gives(
+    s0: &Store,
+    sp: &Store,
+    s1: &Store,
+    s2: &Store,
+    s: &Store,
+    ea: Set<(Typ, Typ)>,
+    ec: Set<(Typ, Typ)>,
+    ed: Set<(Typ, Typ)>,
+    ra: Rw,
+    rb: Rw,
+    a_ref: Rw,
+    b_ref: Rw,
+    l: Seq<char>,
+    ta: Typ,
+    (tfa, tma, rna): (Typ, Typ, Rw),
+    (tfb, tmb, rb_rest): (Typ, Typ, Rw),
+)
+    requires
+        good(s0, sp),
+        good(sp, s1),
+        good(s1, s2),
+        good(s2, s),
+        gives(s1, ea, ea, tma, tmb),
+        gives(s2, ea, ec, tfa, tfb),
+        gives_rw(s, ec, ed, rna, rb_rest),
+        rres(s0, ra) == Some(a_ref),
+        rres(s0, rb) == Some(b_ref),
+        a_ref == Rw::Maybe(l, Box::new(ta), Box::new(tfa), Box::new(tma), Box::new(rna)),
+        b_ref is Ext,
+        res(sp, ta) == Some(Typ::Unit),
+        exists|k: nat| rfind_m(s0, b_ref, l, k) == Some((tfb, tmb, rb_rest)),
+    ensures
+        gives_rw(s, ea, ed, ra, rb),
+{
+    assert forall|sf: Store, n: nat|
+        extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv_rw(&sf, ra, rb, n)
+            && hyp(&sf, ed, n) by {
+        reveal_with_fuel(eqv_rw, 2);
+        lemma_extends_trans(sp, s1, &sf);
+        lemma_extends_trans(s1, s, &sf);
+        lemma_extends_trans(s2, s, &sf);
+        lemma_extends_trans(sp, s, &sf);
+        lemma_extends_trans(s0, sp, &sf);
+        lemma_extends_trans(s0, s, &sf);
+        lemma_gives_use(s1, &sf, ea, ea, tma, tmb, n);
+        lemma_gives_use(s2, &sf, ea, ec, tfa, tfb, n);
+        lemma_gives_rw_use(s, &sf, ec, ed, rna, rb_rest, n);
+        if n > 0 {
+            let m = (n - 1) as nat;
+            lemma_hyp_mono(&sf, ea, m);
+            lemma_gives_use(s1, &sf, ea, ea, tma, tmb, m);
+            lemma_gives_use(s2, &sf, ea, ec, tfa, tfb, m);
+            lemma_gives_rw_use(s, &sf, ec, ed, rna, rb_rest, m);
+            lemma_rres_ext(s0, &sf, ra, a_ref);
+            lemma_rres_ext(s0, &sf, rb, b_ref);
+            lemma_rres_of_stuck(&sf, a_ref);
+            lemma_rres_of_stuck(&sf, b_ref);
+            lemma_res_of_stuck(sp, Typ::Unit);
+            lemma_res_ext(sp, &sf, ta, Typ::Unit);
+            lemma_res_of_stuck(&sf, Typ::Unit);
+            let k = choose|k: nat| rfind_m(s0, b_ref, l, k) == Some((tfb, tmb, rb_rest));
+            lemma_rfind_m_ext(s0, &sf, b_ref, l, k);
+            lemma_rfind_m_of_res_eq(&sf, rb, b_ref, l, k);
+            assert(eqv_swap(&sf, l, tfa, tma, rna, rb, m));
+            lemma_swap_head_l(&sf, ra, rb, l, tfa, tma, rna, n);
+        }
+    }
+}
+
 /// Unifies an entry of uncertain presence with an extension that has another label, as
 /// `Unifier::unify_row` does for an entry: its label is looked for in the other row, past the
 /// extension. A label found there makes the entry present, and the flags, the fields and the rows
@@ -865,31 +992,21 @@ pub(in crate::plain) fn unify_mirror<O: Outside>(
                         lemma_mg_mid_res(&s0, s, xa, xb);
                     }
                     if d.clean {
-                        let ed = out.assumed();
-                        assert forall|sf: Store, n: nat|
-                            extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv_rw(
-                            &sf,
+                        let (a_rw, ta) = (rw_of(*a_ref), typ_of(pa));
+                        lemma_mirror_absent_gives(
+                            &s0,
+                            &sp,
+                            s,
+                            ea,
+                            out.assumed(),
                             rw_of(*ra),
                             rw_of(*rb),
-                            n,
-                        ) && hyp(&sf, ed, n) by {
-                            reveal_with_fuel(eqv_rw, 2);
-                            lemma_extends_trans(&sp, s, &sf);
-                            lemma_extends_trans(&s0, s, &sf);
-                            lemma_gives_rw_use(s, &sf, ea, ed, rw_of(*na), rw_of(*rb), n);
-                            if n > 0 {
-                                let m = (n - 1) as nat;
-                                lemma_hyp_mono(&sf, ea, m);
-                                lemma_gives_rw_use(s, &sf, ea, ed, rw_of(*na), rw_of(*rb), m);
-                                lemma_rres_ext(&s0, &sf, rw_of(*ra), rw_of(*a_ref));
-                                lemma_rres_ext(&s0, &sf, rw_of(*rb), rw_of(*b_ref));
-                                lemma_rres_of_stuck(&sf, rw_of(*a_ref));
-                                lemma_rres_of_stuck(&sf, rw_of(*b_ref));
-                                let tp = typ_of(pa);
-                                lemma_res_ext(&sp, &sf, tp, Typ::Bool);
-                                lemma_res_of_stuck(&sf, Typ::Bool);
-                            }
-                        }
+                            a_rw,
+                            rw_of(*b_ref),
+                            l1@,
+                            ta,
+                            rw_of(*na),
+                        );
                     }
                     if fin(&s0) {
                         assert(fin(&sp));
@@ -999,65 +1116,24 @@ pub(in crate::plain) fn unify_mirror<O: Outside>(
                         assert(fin(&s2));
                     }
                     if e.clean && c.clean && d.clean {
-                        let ed = out.assumed();
-                        let ta = typ_of(pa);
-                        assert forall|sf: Store, n: nat|
-                            extends(s, &sf) && #[trigger] hyp(&sf, ea, n) implies eqv_rw(
-                            &sf,
+                        lemma_mirror_found_gives(
+                            &s0,
+                            &sp,
+                            &s1,
+                            &s2,
+                            s,
+                            ea,
+                            ec,
+                            out.assumed(),
                             rw_of(*ra),
                             rw_of(*rb),
-                            n,
-                        ) && hyp(&sf, ed, n) by {
-                            reveal_with_fuel(eqv_rw, 2);
-                            lemma_extends_trans(&sp, &s1, &sf);
-                            lemma_extends_trans(&s1, s, &sf);
-                            lemma_extends_trans(&s2, s, &sf);
-                            lemma_extends_trans(&sp, s, &sf);
-                            lemma_extends_trans(&s0, &sp, &sf);
-                            lemma_extends_trans(&s0, s, &sf);
-                            lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(mb), n);
-                            lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(fb), n);
-                            lemma_gives_rw_use(s, &sf, ec, ed, rw_of(*na), rw_of(b_rest), n);
-                            if n > 0 {
-                                let m = (n - 1) as nat;
-                                lemma_hyp_mono(&sf, ea, m);
-                                lemma_gives_use(&s1, &sf, ea, ea, typ_of(*ma), typ_of(mb), m);
-                                lemma_gives_use(&s2, &sf, ea, ec, typ_of(*fa), typ_of(fb), m);
-                                lemma_gives_rw_use(s, &sf, ec, ed, rw_of(*na), rw_of(b_rest), m);
-                                lemma_rres_ext(&s0, &sf, rw_of(*ra), rw_of(*a_ref));
-                                lemma_rres_ext(&s0, &sf, rw_of(*rb), rw_of(*b_ref));
-                                lemma_rres_of_stuck(&sf, rw_of(*a_ref));
-                                lemma_rres_of_stuck(&sf, rw_of(*b_ref));
-                                lemma_res_of_stuck(&sp, Typ::Unit);
-                                lemma_res_ext(&sp, &sf, ta, Typ::Unit);
-                                lemma_res_of_stuck(&sf, Typ::Unit);
-                                let k = choose|k: nat|
-                                    rfind_m(&ss, rw_of(*b_ref), l1@, k) == Some(
-                                        (typ_of(fb), typ_of(mb), rw_of(b_rest)),
-                                    );
-                                lemma_rfind_m_ext(&ss, &sf, rw_of(*b_ref), l1@, k);
-                                lemma_rfind_m_of_res_eq(&sf, rw_of(*rb), rw_of(*b_ref), l1@, k);
-                                assert(eqv_swap(
-                                    &sf,
-                                    l1@,
-                                    typ_of(*fa),
-                                    typ_of(*ma),
-                                    rw_of(*na),
-                                    rw_of(*rb),
-                                    m,
-                                ));
-                                lemma_swap_head_l(
-                                    &sf,
-                                    rw_of(*ra),
-                                    rw_of(*rb),
-                                    l1@,
-                                    typ_of(*fa),
-                                    typ_of(*ma),
-                                    rw_of(*na),
-                                    n,
-                                );
-                            }
-                        }
+                            rw_of(*a_ref),
+                            rw_of(*b_ref),
+                            l1@,
+                            typ_of(pa),
+                            (typ_of(*fa), typ_of(*ma), rw_of(*na)),
+                            (typ_of(fb), typ_of(mb), rw_of(b_rest)),
+                        );
                     }
                 }
             }
