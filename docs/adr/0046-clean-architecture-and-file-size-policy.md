@@ -54,9 +54,8 @@ violations today; a lint joins it once the code passes it.
 
 ## Consequences
 
-- The allowlist and the exceptions record today's tree, including sites decision 2 would not
-  admit (`checker/src/kinds.rs`'s `ViolationMessage`, a `dyn Iterator` in `lower.rs`). They are
-  a ratchet: the refactor removes entries, and adding one needs a reason in the PR.
+- The allowlist and the exceptions record today's tree. They are a ratchet: the refactor removes
+  entries, and adding one needs a reason in the PR.
 - A split of a proof-gated file keeps its gate, because a gated path is a file or a directory of
   the same name (ADR 0037, 2026-12-16 amendment).
 

@@ -133,10 +133,11 @@ impl Inferer {
         if self.u.held.is_empty() {
             return;
         }
-        self.sync_env_vars();
+        sync_env_vars(&mut self.scope, &mut self.u);
         let held = std::mem::take(&mut self.u.held);
-        let (kept, free): (Vec<Held>, Vec<Held>) =
-            held.into_iter().partition(|h| self.env_mentions(h.pres));
+        let (kept, free): (Vec<Held>, Vec<Held>) = held
+            .into_iter()
+            .partition(|h| env_mentions(&self.scope, &self.u, h.pres));
         self.u.held = kept;
         if !free.is_empty() {
             self.decide_free(&free);
@@ -212,12 +213,12 @@ impl Inferer {
     /// Whether the present run of `free` holds, found on a copy of the state
     /// the run reaches: the real state is left as it was.
     pub(super) fn run_holds(&mut self, free: &[Held]) -> bool {
-        let before = self.errors.len();
+        let before = self.diag.errors.len();
         let mut trial = self.reachable_unifier(free);
         std::mem::swap(&mut self.u, &mut trial);
         let holds = self.present_run(free);
         std::mem::swap(&mut self.u, &mut trial);
-        self.errors.truncate(before);
+        self.diag.errors.truncate(before);
         holds
     }
 
@@ -301,7 +302,7 @@ impl Inferer {
     /// unification fails and no presence still open after the loop cuts
     /// (decided before any equation is applied) ends absent.
     pub(super) fn present_run(&mut self, free: &[Held]) -> bool {
-        let before = self.errors.len();
+        let before = self.diag.errors.len();
         self.cut_self_holding(free);
         self.cut_cycles(free);
         let open: BTreeSet<TypeVar> = free.iter().filter_map(|h| self.root_pres(h.pres)).collect();
@@ -310,7 +311,7 @@ impl Inferer {
                 self.keep_field_type(&h.label, &h.field, &h.value, h.span, &h.copied);
             }
         }
-        self.errors.len() == before
+        self.diag.errors.len() == before
             && open
                 .iter()
                 .all(|&pres| self.u.resolve(&Ty::Var(pres)) != ABSENT)
@@ -508,15 +509,14 @@ impl Inferer {
 #[derive(Default)]
 pub(super) struct LoopGraph {
     vars: BTreeMap<TypeVar, usize>,
-    parent: Vec<usize>,
+    groups: Partition,
     steps: Vec<(usize, usize, Vec<TypeVar>)>,
     unexpanded: Vec<TypeVar>,
 }
 
 impl LoopGraph {
     pub(super) fn fresh(&mut self) -> usize {
-        self.parent.push(self.parent.len());
-        self.parent.len() - 1
+        self.groups.push()
     }
 
     pub(super) fn var(&mut self, var: TypeVar) -> usize {
@@ -530,11 +530,7 @@ impl LoopGraph {
     }
 
     pub(super) fn join(&mut self, a: usize, b: usize) {
-        let (a, b) = (
-            group_root(&mut self.parent, a),
-            group_root(&mut self.parent, b),
-        );
-        self.parent[a] = b;
+        self.groups.join(a, b);
     }
 
     pub(super) fn step(&mut self, from: usize, to: TypeVar, via: &[TypeVar]) {
@@ -544,17 +540,17 @@ impl LoopGraph {
 
     /// The undecided entries crossed by a step that lies on a loop.
     pub(super) fn optional_on_loops(mut self) -> BTreeSet<TypeVar> {
-        assert!(self.parent.len() < u32::MAX as usize);
+        assert!(self.groups.len() < u32::MAX as usize);
         let steps = std::mem::take(&mut self.steps);
         let steps: Vec<(u32, u32, Vec<TypeVar>)> = steps
             .into_iter()
             .map(|(from, to, via)| {
-                let from = group_root(&mut self.parent, from) as u32;
-                let to = group_root(&mut self.parent, to) as u32;
+                let from = self.groups.find(from) as u32;
+                let to = self.groups.find(to) as u32;
                 (from, to, via)
             })
             .collect();
-        let mut graph: Vec<Vec<u32>> = vec![Vec::new(); self.parent.len()];
+        let mut graph: Vec<Vec<u32>> = vec![Vec::new(); self.groups.len()];
         for (from, to, _) in &steps {
             graph[*from as usize].push(*to);
         }

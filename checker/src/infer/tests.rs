@@ -43,11 +43,12 @@ fn running_out_of_type_variable_ids_is_a_spanned_resource_error() {
     let mut inf = inferer_at(TypeVar::MAX - 3);
     inf.infer(&lowered.root);
     let spent: Vec<_> = inf
+        .diag
         .errors
         .iter()
         .filter(|e| e.message.starts_with("program too complex"))
         .collect();
-    assert_eq!(spent.len(), 1, "{:?}", inf.errors);
+    assert_eq!(spent.len(), 1, "{:?}", inf.diag.errors);
     assert!(spent[0].span.end > spent[0].span.start);
 }
 
@@ -59,8 +60,11 @@ fn a_variable_bound_to_a_type_containing_it_outside_a_tag_is_an_error() {
     ] {
         let mut inf = inferer();
         inf.unify(&Ty::Var(1), &ty, SPAN);
-        assert_eq!(inf.errors.len(), 1, "{ty}");
-        assert!(inf.errors[0].message.contains("contain itself"), "{ty}");
+        assert_eq!(inf.diag.errors.len(), 1, "{ty}");
+        assert!(
+            inf.diag.errors[0].message.contains("contain itself"),
+            "{ty}"
+        );
     }
 }
 
@@ -76,8 +80,8 @@ fn a_row_variable_that_is_its_own_tail_or_record_field_is_an_error() {
         let mut inf = inferer();
         inf.u.unify_row(&Row::Var(1), &row, SPAN, kind);
         inf.settle_unified();
-        assert_eq!(inf.errors.len(), 1);
-        assert!(inf.errors[0].message.contains("contain itself"));
+        assert_eq!(inf.diag.errors.len(), 1);
+        assert!(inf.diag.errors[0].message.contains("contain itself"));
     }
 }
 
@@ -88,12 +92,12 @@ fn an_error_reads_the_types_as_they_were_when_it_failed() {
     let expected = Ty::Func(vec![Ty::Int, Ty::Str], Arc::new(Ty::Unit));
     let mut inf = inferer();
     inf.unify(&found, &expected, SPAN);
-    assert_eq!(inf.errors.len(), 1, "{:?}", inf.errors);
+    assert_eq!(inf.diag.errors.len(), 1, "{:?}", inf.diag.errors);
     assert!(inf.u.store.subst.contains_key(&2));
     assert!(
-        !inf.errors[0].message.contains("Str"),
+        !inf.diag.errors[0].message.contains("Str"),
         "{}",
-        inf.errors[0].message
+        inf.diag.errors[0].message
     );
 }
 
@@ -101,7 +105,7 @@ fn appendable(inf: &mut Inferer, ty: &Ty) -> Result<(), String> {
     let names = ty::Names::default();
     inf.u
         .constrain(ty, Kinds::of(Kind::Appendable))
-        .map_err(|v| v.message(ty, &names, None))
+        .map_err(|v| violation_message(&v, ty, &names, None))
 }
 
 #[test]
@@ -133,7 +137,7 @@ fn a_variable_bound_against_its_constraint_is_reported_in_words() {
     appendable(&mut inf, &w).unwrap();
     inf.unify(&w, &Ty::Int, SPAN);
     assert_eq!(
-        inf.errors[0].message,
+        inf.diag.errors[0].message,
         "`join` needs strings or lists, but this is `Number`"
     );
 }
@@ -146,7 +150,7 @@ fn two_constrained_variables_that_cannot_agree_are_reported_in_words() {
     inf.u.constrain(&b, Kinds::of(Kind::Numeric)).unwrap();
     inf.unify(&a, &b, SPAN);
     assert_eq!(
-        inf.errors[0].message,
+        inf.diag.errors[0].message,
         "this would have to be both a number and a string or list"
     );
 
@@ -155,7 +159,7 @@ fn two_constrained_variables_that_cannot_agree_are_reported_in_words() {
     let c = inf.u.fresh();
     inf.u.constrain(&c, Kinds::of(Kind::Eq)).unwrap();
     inf.unify(&c, &func, SPAN);
-    assert_eq!(inf.errors[0].message, "can't compare functions");
+    assert_eq!(inf.diag.errors[0].message, "can't compare functions");
 }
 
 #[test]
@@ -167,7 +171,7 @@ fn an_open_list_row_refuses_a_tag_that_is_not_part_of_a_list_in_words() {
     appendable(&mut inf, &list_row()).unwrap();
     inf.unify(&circle, &list_row(), SPAN);
     assert_eq!(
-        inf.errors[0].message,
+        inf.diag.errors[0].message,
         "the tag `Circle` is not allowed here; the other side never has it"
     );
 
@@ -175,7 +179,7 @@ fn an_open_list_row_refuses_a_tag_that_is_not_part_of_a_list_in_words() {
     appendable(&mut inf, &list_row()).unwrap();
     inf.unify(&list_row(), &circle, SPAN);
     assert_eq!(
-        inf.errors[0].message,
+        inf.diag.errors[0].message,
         "`join` needs strings or lists, but this is `[Circle: Number | t1001]`"
     );
 }
@@ -188,7 +192,7 @@ fn a_constraint_a_row_variable_hands_on_is_reported_in_words() {
     let grown = Ty::Record(extend("y", Ty::Bool, Row::Var(8)));
     inf.unify(&record, &grown, SPAN);
     assert_eq!(
-        inf.errors[0].message,
+        inf.diag.errors[0].message,
         "arithmetic needs numbers or records of numbers, but this is `{y: Bool | t1001}`"
     );
 }

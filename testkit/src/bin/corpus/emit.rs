@@ -1,6 +1,6 @@
 use crate::known::{EXPECT_ACCEPT, R1_DIFFERS, R1_FALLBACK_LOOPS};
 use goat_checker::check_with_stats;
-use goat_checker::export::{Reader, closed_fields, read_params};
+use goat_checker::export::{Reader, read_params};
 use goat_checker::hir::walk::for_each_node;
 use goat_checker::hir::{BinOp, Expr, ExprKind};
 use goat_checker::lower::Lowered;
@@ -211,7 +211,7 @@ impl Canon<'_> {
     /// written as the `mu` around the group.
     fn group(&mut self, ty: &Ty, binder: Option<TypeVar>, out: &mut String) -> Option<()> {
         let Ty::Variant(row) = ty else { return None };
-        let tags = closed_fields(row)?;
+        let tags = row.closed_fields()?;
         let (name, group) = self.groups.iter().enumerate().find(|(_, g)| {
             g.tags.len() == tags.len()
                 && g.tags.iter().all(|(t, _)| tags.iter().any(|(l, _)| l == t))

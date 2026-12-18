@@ -80,20 +80,59 @@ pub(super) fn cycle_route(var: TypeVar, ty: &Ty) -> Vec<String> {
     }
 }
 
-impl Inferer {
-    /// `ty` as a message writes it.
-    pub(super) fn text(&self, ty: &Ty) -> String {
-        show(ty, &self.names)
-    }
+/// `ty` as a message writes it.
+pub(super) fn text(diag: &Diagnostics, ty: &Ty) -> String {
+    show(ty, &diag.names)
+}
 
+pub(super) fn inside_call(diag: &Diagnostics, span: Span) -> bool {
+    diag.call
+        .is_some_and(|call| call.start <= span.start && span.end <= call.end)
+}
+
+pub(super) fn error_at_origin(
+    diag: &Diagnostics,
+    span: Span,
+    message: String,
+    origin: Option<Span>,
+) -> GoatError {
+    let error = GoatError::new(span, message);
+    match origin {
+        Some(origin) if diag.call.is_some() => {
+            error.with_label(origin, "this is the use the call has to satisfy")
+        }
+        _ => error,
+    }
+}
+
+pub(super) fn forced_message(diag: &Diagnostics, why: &Forced, label: &str) -> String {
+    match why {
+        Forced::Clash { a, b } => {
+            let (a, b) = (text(diag, a), text(diag, b));
+            format!(
+                "`{label}` is a `{a}` in one record and a `{b}` in the other, so neither can have it"
+            )
+        }
+        Forced::Cycle => {
+            "this record would have to contain itself, which can't be built".to_string()
+        }
+        Forced::Violation {
+            violation,
+            whole,
+            op,
+        } => violation_message(violation, whole, &diag.names, *op),
+    }
+}
+
+impl Inferer {
     /// `ty`, as a message writes it, once the numbers among its variables read as numbers.
     pub(super) fn shown_ty(&self, ty: &Ty) -> String {
-        self.text(&self.u.shown(ty))
+        text(&self.diag, &self.u.shown(ty))
     }
 
     pub(super) fn report_spent_ids(&mut self, span: Span) {
         if self.u.store.report_spent() {
-            self.errors.push(GoatError::too_complex(
+            self.diag.errors.push(GoatError::too_complex(
                 span,
                 "program too complex: it needs more type variables than the checker can number",
             ));
@@ -128,6 +167,7 @@ impl Inferer {
     pub(super) fn param_path(&self, expr: &Expr) -> Option<(Symbol, String, String)> {
         match &expr.kind {
             ExprKind::Var { symbol, name } => self
+                .diag
                 .params
                 .contains_key(symbol)
                 .then(|| (*symbol, name.clone(), name.clone())),
@@ -151,26 +191,26 @@ impl Inferer {
         let param = self.param_path(used);
         let first = param
             .as_ref()
-            .and_then(|(symbol, _, path)| self.first_uses.get(&(*symbol, path.clone())))
+            .and_then(|(symbol, _, path)| self.diag.first_uses.get(&(*symbol, path.clone())))
             .copied();
         self.note_first_use(used, span);
-        let before = self.errors.len();
+        let before = self.diag.errors.len();
         self.unify(actual, expected, span);
         if reused
-            && self.errors.len() > before
+            && self.diag.errors.len() > before
             && let Some((symbol, root, path)) = param
         {
-            self.errors.truncate(before);
+            self.diag.errors.truncate(before);
             let error =
                 self.two_ways_error(symbol, (&root, &path), first, actual, (span, expected));
-            self.errors.push(error);
+            self.diag.errors.push(error);
         }
     }
 
     /// Remember where a parameter, or a field path off one, is first used.
     pub(super) fn note_first_use(&mut self, used: &Expr, span: Span) {
         if let Some((symbol, _, path)) = self.param_path(used) {
-            self.first_uses.entry((symbol, path)).or_insert(span);
+            self.diag.first_uses.entry((symbol, path)).or_insert(span);
         }
     }
 
@@ -187,7 +227,10 @@ impl Inferer {
     ) -> GoatError {
         let (here, there) = first_difference(&self.u.shown(found), &self.u.shown(needed));
         let is_function = matches!(self.u.resolve(found), Ty::Func(..));
-        let (here, there) = (kind_of(&here, &self.names), kind_of(&there, &self.names));
+        let (here, there) = (
+            kind_of(&here, &self.diag.names),
+            kind_of(&there, &self.diag.names),
+        );
         let (thing, one_kind) = if is_function {
             ("a function", "take")
         } else {
@@ -196,7 +239,7 @@ impl Inferer {
         let mut message = format!(
             "`{path}` gets {here} here and {there} there, but {thing} you pass in can only {one_kind} one kind of thing."
         );
-        match self.literal_args.get(&symbol).filter(|_| path == root) {
+        match self.diag.literal_args.get(&symbol).filter(|_| path == root) {
             Some((literal, body)) => message.push_str(&format!(
                 "\nGive the function a name first, then use it both ways:\n```\n{root} = {literal}\n{body}\n```"
             )),
@@ -224,7 +267,7 @@ impl Inferer {
             if matches!(arg.kind, ExprKind::Func { .. }) {
                 let body = self.quoted(body.span);
                 let literal = self.quoted(arg.span);
-                self.literal_args.insert(param.symbol, (literal, body));
+                self.diag.literal_args.insert(param.symbol, (literal, body));
             }
         }
     }
@@ -280,7 +323,7 @@ impl Inferer {
                     message: "…and the list meets here".to_string(),
                 });
             }
-            self.errors.push(error);
+            self.diag.errors.push(error);
         }
     }
 
@@ -315,7 +358,7 @@ impl Inferer {
                 ty,
                 found_is_number,
             } => {
-                let shown = self.text(&shown(ty));
+                let shown = text(&self.diag, &shown(ty));
                 let (found, expected) = if *found_is_number {
                     ("Number".to_string(), shown)
                 } else {
@@ -325,7 +368,7 @@ impl Inferer {
                 self.error_with_origin(span, message, [ty])
             }
             UnifyFailure::Violation { violation, whole } => {
-                GoatError::new(span, violation.message(&shown(whole), &self.names, None))
+                GoatError::new(span, violation_message(violation, &shown(whole), &self.diag.names, None))
             }
             UnifyFailure::Arity { a, b } => {
                 let (Ty::Func(a_args, _), Ty::Func(b_args, _)) = (a, b) else {
@@ -342,9 +385,9 @@ impl Inferer {
                 // Both numeric types read `Number`, so a clash between `Int`
                 // and `Float` has to name them.
                 let (a, b) = (shown(a), shown(b));
-                let (found, expected) = match (self.text(&a), self.text(&b)) {
+                let (found, expected) = match (text(&self.diag, &a), text(&self.diag, &b)) {
                     (found, expected) if found == expected => {
-                        (show_exact(&a, &self.names), show_exact(&b, &self.names))
+                        (show_exact(&a, &self.diag.names), show_exact(&b, &self.diag.names))
                     }
                     shown => shown,
                 };
@@ -397,28 +440,8 @@ impl Inferer {
     ) -> GoatError {
         let origin = shapes
             .into_iter()
-            .find_map(|ty| self.origin_of(ty).filter(|o| !self.inside_call(*o)));
-        self.error_at_origin(span, message, origin)
-    }
-
-    pub(super) fn error_at_origin(
-        &self,
-        span: Span,
-        message: String,
-        origin: Option<Span>,
-    ) -> GoatError {
-        let error = GoatError::new(span, message);
-        match origin {
-            Some(origin) if self.call.is_some() => {
-                error.with_label(origin, "this is the use the call has to satisfy")
-            }
-            _ => error,
-        }
-    }
-
-    pub(super) fn inside_call(&self, span: Span) -> bool {
-        self.call
-            .is_some_and(|call| call.start <= span.start && span.end <= call.end)
+            .find_map(|ty| self.origin_of(ty).filter(|o| !inside_call(&self.diag, *o)));
+        error_at_origin(&self.diag, span, message, origin)
     }
 
     /// Where the open end of `ty` was created: a record or variant's row
@@ -443,9 +466,9 @@ impl Inferer {
     ) -> GoatError {
         let origin = rows.iter().find_map(|row| {
             let origin = self.u.origins.get(&row_shape(row).1?).copied()?;
-            Some(origin).filter(|o| !self.inside_call(*o))
+            Some(origin).filter(|o| !inside_call(&self.diag, *o))
         });
-        self.error_at_origin(span, message, origin)
+        error_at_origin(&self.diag, span, message, origin)
     }
 
     #[cold]
@@ -457,26 +480,7 @@ impl Inferer {
             .iter()
             .position(|f| f.label == label);
         let error = self.hidden_label_error(span, label, forced);
-        self.errors.push(error);
-    }
-
-    pub(super) fn forced_message(&self, why: &Forced, label: &str) -> String {
-        match why {
-            Forced::Clash { a, b } => {
-                let (a, b) = (self.text(a), self.text(b));
-                format!(
-                    "`{label}` is a `{a}` in one record and a `{b}` in the other, so neither can have it"
-                )
-            }
-            Forced::Cycle => {
-                "this record would have to contain itself, which can't be built".to_string()
-            }
-            Forced::Violation {
-                violation,
-                whole,
-                op,
-            } => violation.message(whole, &self.names, *op),
-        }
+        self.diag.errors.push(error);
     }
 
     pub(super) fn hidden_label_error(
@@ -486,8 +490,10 @@ impl Inferer {
         forced: Option<usize>,
     ) -> GoatError {
         match forced.map(|at| &self.u.report.forced_absent[at]) {
-            Some(forced) => GoatError::new(forced.span, self.forced_message(&forced.why, label))
-                .with_label(span, format!("`{label}` is needed here")),
+            Some(forced) => {
+                GoatError::new(forced.span, forced_message(&self.diag, &forced.why, label))
+                    .with_label(span, format!("`{label}` is needed here"))
+            }
             None => GoatError::new(
                 span,
                 format!(
@@ -506,9 +512,9 @@ impl Inferer {
         op: Option<&str>,
     ) {
         let whole = self.u.shown(whole);
-        self.errors.push(GoatError::new(
+        self.diag.errors.push(GoatError::new(
             span,
-            violation.message(&whole, &self.names, op),
+            violation_message(violation, &whole, &self.diag.names, op),
         ));
     }
 
