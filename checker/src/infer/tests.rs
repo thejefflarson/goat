@@ -89,7 +89,7 @@ fn an_error_reads_the_types_as_they_were_when_it_failed() {
     let mut inf = inferer();
     inf.unify(&found, &expected, SPAN);
     assert_eq!(inf.errors.len(), 1, "{:?}", inf.errors);
-    assert!(inf.u.subst.contains_key(&2));
+    assert!(inf.u.store.subst.contains_key(&2));
     assert!(
         !inf.errors[0].message.contains("Str"),
         "{}",

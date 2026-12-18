@@ -450,7 +450,12 @@ impl Inferer {
 
     #[cold]
     pub(super) fn report_hidden_label(&mut self, span: Span, label: &str) {
-        let forced = self.u.forced_absent.iter().position(|f| f.label == label);
+        let forced = self
+            .u
+            .report
+            .forced_absent
+            .iter()
+            .position(|f| f.label == label);
         let error = self.hidden_label_error(span, label, forced);
         self.errors.push(error);
     }
@@ -480,7 +485,7 @@ impl Inferer {
         label: &str,
         forced: Option<usize>,
     ) -> GoatError {
-        match forced.map(|at| &self.u.forced_absent[at]) {
+        match forced.map(|at| &self.u.report.forced_absent[at]) {
             Some(forced) => GoatError::new(forced.span, self.forced_message(&forced.why, label))
                 .with_label(span, format!("`{label}` is needed here")),
             None => GoatError::new(
@@ -510,9 +515,9 @@ impl Inferer {
     /// Require `ty` to satisfy `kind` for the operator `op` at `span`. Returns
     /// whether it does.
     pub(super) fn require(&mut self, ty: &Ty, kind: Kind, op: BinOp, span: Span) -> bool {
-        self.u.sort_site = Some((span, Some(op.symbol())));
+        self.u.report.sort_site = Some((span, Some(op.symbol())));
         let verdict = self.u.constrain(ty, Kinds::of(kind));
-        self.u.sort_site = None;
+        self.u.report.sort_site = None;
         match verdict {
             Ok(()) => true,
             Err(violation) => {

@@ -3,8 +3,9 @@
 //! Like [`crate::subst::table`], this sits outside `verus!` and follows the verified store's style:
 //! plain structs, `Copy` values, no `Rc`, `RefCell` or `HashMap`.
 
+use crate::subst::store::Store;
 use crate::types::ty::{ABSENT, Row, Ty, TypeVar};
-use crate::unifier::{IdMap, Unifier};
+use crate::unifier::{Caches, IdMap, resolve};
 use std::sync::Arc;
 
 /// Most type terms (constructors, fields, variables) one expression's type may
@@ -161,7 +162,8 @@ mod tests {
 /// record whose receiver appears at every method costs its size as a graph,
 /// not as the tree it unfolds to.
 pub struct Extent<'a> {
-    inf: &'a Unifier,
+    store: &'a Store,
+    caches: &'a Caches,
     budget: &'a Budget,
     pub(crate) sizes: Sizes,
 }
@@ -200,8 +202,18 @@ impl Size {
 }
 
 impl<'a> Extent<'a> {
-    pub(crate) fn new(inf: &'a Unifier, budget: &'a Budget, sizes: Sizes) -> Self {
-        Extent { inf, budget, sizes }
+    pub(crate) fn new(
+        store: &'a Store,
+        caches: &'a Caches,
+        budget: &'a Budget,
+        sizes: Sizes,
+    ) -> Self {
+        Extent {
+            store,
+            caches,
+            budget,
+            sizes,
+        }
     }
 
     pub(crate) fn within(&self, size: Size, depth: usize) -> Option<Size> {
@@ -214,7 +226,7 @@ impl<'a> Extent<'a> {
         let mut size = Size::LEAF;
         match ty {
             Ty::Var(v) => {
-                if let Some(bound) = self.inf.subst.get(v) {
+                if let Some(bound) = self.store.subst.get(v) {
                     let below = match self.sizes.vars.get(v) {
                         Some(&known) => known,
                         None => {
@@ -258,7 +270,7 @@ impl<'a> Extent<'a> {
         let mut size = Size::LEAF;
         match row {
             Row::Var(v) => {
-                if let Some(bound) = self.inf.row_subst.get(v) {
+                if let Some(bound) = self.store.row_subst.get(v) {
                     let below = match self.sizes.row_vars.get(v) {
                         Some(&known) => known,
                         None => {
@@ -281,7 +293,7 @@ impl<'a> Extent<'a> {
             } => {
                 // An absent entry is no part of the type, and the loop cut leaves its
                 // field pointing back at the row it was cut from.
-                if self.inf.resolve(&Ty::Var(*pres)) != ABSENT {
+                if resolve(self.store, self.caches, &Ty::Var(*pres)) != ABSENT {
                     size.over(self.ty(field, depth + 1)?);
                 }
                 size.over(self.row(rest, depth + 1)?);

@@ -1,13 +1,16 @@
 //! Unifying two types: the bridge to the plain unifier, the steps it leaves to this one, and
 //! the knots that tie a recursive type.
 
+use super::classify::{escape_reason, escape_reason_ty};
+use super::resolve::{head, occurs_deep, resolve, self_def, shown};
+use super::rows::fields_clash;
 use super::{
-    Forced, ForcedAbsent, Hole, READING_NODES, Reading, RowKind, Unifier, UnifyFailure, pair_hash,
+    Forced, ForcedAbsent, Hole, RowKind, Unifier, UnifyFailure, check_binding, check_row_binding,
+    pair_hash, raise, report_too_complex, spend_on_row, spend_on_ty,
 };
 use crate::budget::{Budget, MAX_UNFOLDINGS_PER_UNIFY};
 use crate::plain::{self, Assume, Outside};
 use crate::span::Span;
-use crate::stats;
 use crate::subst::store::Store;
 use crate::types::kinds::Offender;
 use crate::types::ty::{Origin, Row, Ty, TypeVar};
@@ -18,14 +21,19 @@ use std::sync::Arc;
 /// unifier, which then starts it afresh.
 const PLAIN_FUEL: u32 = 256;
 
-/// The unifier as [`plain::Outside`] sees it: the store lives in the plain unifier's hands, so
-/// each call puts it back in the unifier for as long as the call runs.
+/// The unifier as [`plain::Outside`] sees it: the store lives in the plain unifier's hands, so a
+/// step reads the other parts beside it, and one that unifies afresh puts it back for the call.
 struct Rest<'u> {
     unifier: &'u mut Unifier,
     span: Span,
 }
 
 impl Rest<'_> {
+    fn raise(&mut self, store: &Store, failure: UnifyFailure) {
+        raise(&mut self.unifier.report, store.mark(), self.span, failure);
+    }
+
+    /// Runs `f` on the unifier with `store` put back in it, for a step that unifies afresh.
     fn with<T>(&mut self, store: &mut Store, f: impl FnOnce(&mut Unifier) -> T) -> T {
         std::mem::swap(&mut self.unifier.store, store);
         let result = f(self.unifier);
@@ -36,15 +44,15 @@ impl Rest<'_> {
 
 impl Outside for Rest<'_> {
     fn within_budget(&mut self, store: &mut Store, ty: &Ty) -> bool {
-        self.with(store, |u| u.within_unfold_budget(ty))
+        spend_on_ty(store, &self.unifier.caches, ty, &Budget::for_unfolding()).is_some()
     }
 
     fn binding(&mut self, store: &Store, var: TypeVar, ty: &Ty) {
-        self.unifier.check_binding(store, var, ty);
+        check_binding(&self.unifier.quantified, store, var, ty);
     }
 
     fn row_binding(&mut self, var: TypeVar) {
-        self.unifier.check_row_binding(var);
+        check_row_binding(&self.unifier.quantified, var);
     }
 
     fn note_bound(&mut self, var: TypeVar) {
@@ -52,51 +60,38 @@ impl Outside for Rest<'_> {
     }
 
     fn too_complex(&mut self, store: &mut Store) {
-        let span = self.span;
-        self.with(store, |u| u.report_too_complex(span));
+        report_too_complex(&mut self.unifier.report, store.mark(), self.span);
     }
 
     fn clash(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
-        let (span, failure) = (
-            self.span,
-            UnifyFailure::Mismatch {
-                a: a.clone(),
-                b: b.clone(),
-            },
-        );
-        self.with(store, |u| u.raise(span, failure));
+        let failure = UnifyFailure::Mismatch {
+            a: a.clone(),
+            b: b.clone(),
+        };
+        self.raise(store, failure);
     }
 
     fn not_number(&mut self, store: &mut Store, t: &Ty, found_is_number: bool) {
-        let (span, failure) = (
-            self.span,
-            UnifyFailure::NotNumber {
-                ty: t.clone(),
-                found_is_number,
-            },
-        );
-        self.with(store, |u| u.raise(span, failure));
+        let failure = UnifyFailure::NotNumber {
+            ty: t.clone(),
+            found_is_number,
+        };
+        self.raise(store, failure);
     }
 
     fn method_flag(&mut self, store: &mut Store, label: &str) {
-        let (span, failure) = (
-            self.span,
-            UnifyFailure::MethodFlag {
-                label: label.to_string(),
-            },
-        );
-        self.with(store, |u| u.raise(span, failure));
+        let failure = UnifyFailure::MethodFlag {
+            label: label.to_string(),
+        };
+        self.raise(store, failure);
     }
 
     fn arity(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
-        let (span, failure) = (
-            self.span,
-            UnifyFailure::Arity {
-                a: a.clone(),
-                b: b.clone(),
-            },
-        );
-        self.with(store, |u| u.raise(span, failure));
+        let failure = UnifyFailure::Arity {
+            a: a.clone(),
+            b: b.clone(),
+        };
+        self.raise(store, failure);
     }
 
     fn unexpected_label(
@@ -112,8 +107,7 @@ impl Outside for Rest<'_> {
             label: label.to_string(),
             rows: [a.clone(), b.clone()],
         };
-        let span = self.span;
-        self.with(store, |u| u.raise(span, failure));
+        self.raise(store, failure);
     }
 
     fn missing_label(&mut self, store: &mut Store, label: &str, a: &Row, b: &Row, kind: RowKind) {
@@ -122,59 +116,52 @@ impl Outside for Rest<'_> {
             label: label.to_string(),
             rows: [a.clone(), b.clone()],
         };
-        let span = self.span;
-        self.with(store, |u| u.raise(span, failure));
+        self.raise(store, failure);
     }
 
     fn within_row_budget(&mut self, store: &mut Store, row: &Row) -> bool {
-        self.with(store, |u| {
-            u.spend_on_row(row, &Budget::for_unfolding()).is_some()
-        })
+        spend_on_row(store, &self.unifier.caches, row, &Budget::for_unfolding()).is_some()
     }
 
     fn fields_clash(&mut self, store: &mut Store, a: &Ty, b: &Ty) -> bool {
-        self.with(store, |u| u.fields_clash(a, b))
+        fields_clash(store, &self.unifier.caches, a, b)
     }
 
     fn forced_absent(&mut self, store: &mut Store, label: &str, a: &Ty, b: &Ty) {
-        let span = self.span;
-        self.with(store, |u| {
-            let why = Forced::Clash {
-                a: u.shown(a),
-                b: u.shown(b),
-            };
-            u.forced_absent.push(ForcedAbsent {
-                label: label.to_string(),
-                span,
-                why,
-            });
+        let caches = &self.unifier.caches;
+        let why = Forced::Clash {
+            a: shown(store, caches, a),
+            b: shown(store, caches, b),
+        };
+        self.unifier.report.forced_absent.push(ForcedAbsent {
+            label: label.to_string(),
+            span: self.span,
+            why,
         });
     }
 
     fn entry_start(&mut self) -> usize {
-        self.unifier.settled
+        self.unifier.report.settled
     }
 
     fn entry_done(&mut self, start: usize, a: &Origin, b: &Origin) {
-        let (span, unifier) = (self.span, &mut *self.unifier);
-        unifier.settled = unifier.raised.len();
+        let (span, report) = (self.span, &mut self.unifier.report);
+        report.settled = report.raised.len();
         let Some(element) = a.0.or(b.0).filter(|o| *o != span && !o.in_prelude()) else {
             return;
         };
-        for raised in &mut unifier.raised[start..] {
+        for raised in &mut report.raised[start..] {
             raised.element.get_or_insert((span, element));
         }
     }
 
     fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row, kind: RowKind) {
+        if cfg!(debug_assertions) {
+            let why = escape_reason(store, &self.unifier.caches, a, b);
+            self.unifier.stats.row_escaped(why);
+        }
         let span = self.span;
-        self.with(store, |u| {
-            if cfg!(debug_assertions) {
-                let why = u.escape_reason(a, b);
-                u.stats.row_escaped(why);
-            }
-            u.unify_row(a, b, span, kind);
-        });
+        self.with(store, |u| u.unify_row(a, b, span, kind));
     }
 
     fn surfaced(&mut self, grown: TypeVar, first: TypeVar) {
@@ -186,12 +173,12 @@ impl Outside for Rest<'_> {
     }
 
     fn assume(&mut self, a: &Ty, b: &Ty) -> Assume {
-        let unifier = &mut *self.unifier;
+        let assumed = &mut self.unifier.run.assumed;
         if a == b {
             Assume::Same
-        } else if unifier.assumed.len() > MAX_UNFOLDINGS_PER_UNIFY {
+        } else if assumed.len() > MAX_UNFOLDINGS_PER_UNIFY {
             Assume::TooMany
-        } else if unifier.assumed.insert(pair_hash(a, b), a, b) {
+        } else if assumed.insert(pair_hash(a, b), a, b) {
             Assume::New
         } else {
             Assume::Hit
@@ -199,14 +186,12 @@ impl Outside for Rest<'_> {
     }
 
     fn escape(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
+        if cfg!(debug_assertions) {
+            let why = escape_reason_ty(store, a, b);
+            self.unifier.stats.row_escaped(why);
+        }
         let span = self.span;
-        self.with(store, |u| {
-            if cfg!(debug_assertions) {
-                let why = u.escape_reason_ty(a, b);
-                u.stats.row_escaped(why);
-            }
-            u.unify_node(a, b, span);
-        });
+        self.with(store, |u| u.unify_node(a, b, span));
     }
 }
 
@@ -467,151 +452,22 @@ impl Unifier {
         self.store = store;
     }
 
-    /// Where a call stands against `plain::mg_arm`, the class `unify_plain`'s most-general claim
-    /// covers: a variable against a type that is neither it nor a record, or two inputs whose
-    /// readings hold no entry of uncertain presence and no recursive type.
-    pub(super) fn call_class(&self, a: &Ty, b: &Ty) -> stats::CallClass {
-        let (ha, hb) = (self.head(a), self.head(b));
-        let binds =
-            |x: &Ty, t: &Ty| matches!(x, Ty::Var(_)) && x != t && !matches!(t, Ty::Record(_));
-        if binds(&ha, &hb) || binds(&hb, &ha) {
-            return stats::CallClass::Covered;
-        }
-        let mut seen = Reading::default();
-        self.read_ty(a, &mut seen);
-        self.read_ty(b, &mut seen);
-        if seen.maybe {
-            stats::CallClass::Maybe
-        } else if seen.nodes > READING_NODES {
-            stats::CallClass::Large
-        } else if seen.rec {
-            stats::CallClass::Rec
-        } else {
-            stats::CallClass::Covered
-        }
-    }
-
-    pub(super) fn read_ty(&self, ty: &Ty, seen: &mut Reading) {
-        seen.nodes += 1;
-        if seen.maybe || seen.nodes > READING_NODES {
-            return;
-        }
-        match ty {
-            Ty::Var(v) => {
-                if seen.vars.insert(*v)
-                    && let Some(bound) = self.subst.get(v).cloned()
-                {
-                    self.read_ty(&bound, seen);
-                }
-            }
-            Ty::Func(args, ret) => {
-                args.iter().for_each(|arg| self.read_ty(arg, seen));
-                self.read_ty(ret, seen);
-            }
-            Ty::Record(row) | Ty::Variant(row) => self.read_row(row, seen),
-            Ty::Rec(..) => seen.rec = true,
-            _ => {}
-        }
-    }
-
-    pub(super) fn read_row(&self, row: &Row, seen: &mut Reading) {
-        seen.nodes += 1;
-        match row {
-            Row::Var(v) => {
-                if seen.rows.insert(*v)
-                    && let Some(bound) = self.row_subst.get(v).cloned()
-                {
-                    self.read_row(&bound, seen);
-                }
-            }
-            Row::Extend {
-                field,
-                method,
-                rest,
-                ..
-            } => {
-                self.read_ty(field, seen);
-                self.read_ty(method, seen);
-                self.read_row(rest, seen);
-            }
-            Row::Maybe { .. } => seen.maybe = true,
-            Row::Empty => {}
-        }
-    }
-
-    /// Why [`plain::unify_plain`] gave the pair up, for [`stats`].
-    pub(super) fn escape_reason_ty(&self, a: &Ty, b: &Ty) -> stats::Escape {
-        let (ha, hb) = (self.head(a), self.head(b));
-        let heads = [&*ha, &*hb];
-        if heads.iter().any(|t| self.self_def(t).is_some()) {
-            stats::Escape::Receivers
-        } else if heads.iter().any(|t| matches!(t, Ty::Rec(..))) {
-            stats::Escape::Rec
-        } else if heads.iter().any(|t| matches!(t, Ty::Variant(..))) {
-            stats::Escape::Variant
-        } else if heads
-            .iter()
-            .any(|t| matches!(t, Ty::Var(v) if !self.is_unkinded(v)))
-        {
-            stats::Escape::TyVarKinds
-        } else if heads.iter().any(|t| matches!(t, Ty::Var(_))) {
-            stats::Escape::TyVarOccurs
-        } else {
-            stats::Escape::FuelOrLost
-        }
-    }
-
-    /// Why [`plain::unify_plain`] gave the row pair up, for [`stats`].
-    pub(super) fn escape_reason(&self, a: &Row, b: &Row) -> stats::Escape {
-        let (a, b) = (self.resolve_spine(a), self.resolve_spine(b));
-        match (&a, &b) {
-            (Row::Var(v), other) | (other, Row::Var(v)) => {
-                if self.row_kinds.contains_key(v) || self.lacks.contains_key(v) {
-                    stats::Escape::VarConstrained
-                } else if !matches!(other, Row::Var(_) | Row::Empty) {
-                    stats::Escape::Presence
-                } else {
-                    stats::Escape::VarOccurs
-                }
-            }
-            (Row::Maybe { .. }, _) | (_, Row::Maybe { .. }) => stats::Escape::Presence,
-            (Row::Extend { label: l1, .. }, Row::Extend { label: l2, .. }) if l1 != l2 => {
-                stats::Escape::LabelsDiffer
-            }
-            (Row::Extend { .. }, Row::Extend { .. }) => stats::Escape::MethodFlags,
-            (Row::Empty, Row::Extend { .. }) | (Row::Extend { .. }, Row::Empty) => {
-                stats::Escape::ClosedAgainstEntry
-            }
-            _ => stats::Escape::Other,
-        }
-    }
-
-    pub(super) fn meet_at_float(&self, x: TypeVar, y: TypeVar) -> bool {
-        let receiver = |v: TypeVar| self.self_def(&Ty::Var(v)).is_some();
-        !receiver(x)
-            && !receiver(y)
-            && self
-                .store
-                .kinds_of(&x)
-                .is_some_and(|k| k.meet_at_float(self.store.kinds_of(&y)))
-    }
-
     pub(crate) fn unify_node(&mut self, a: &Ty, b: &Ty, span: Span) {
-        let (a_held, b_held) = (self.head(a), self.head(b));
+        let (a_held, b_held) = (head(&self.store, a), head(&self.store, b));
         let (mut a, mut b): (&Ty, &Ty) = (&a_held, &b_held);
         if self.unify_selves(a, b, span) {
             return;
         }
         // Between two variables the newer is bound to the older, so a variable
         // unified once per statement stays one link from its root.
-        if self.self_def(a).is_some()
-            || matches!((a, b), (Ty::Var(x), Ty::Var(y)) if x < y && self.self_def(b).is_none())
+        if self_def(&self.store, a).is_some()
+            || matches!((a, b), (Ty::Var(x), Ty::Var(y)) if x < y && self_def(&self.store, b).is_none())
         {
             std::mem::swap(&mut a, &mut b);
         }
         match (a, b) {
             (Ty::Var(x), Ty::Var(y)) if x == y => {}
-            (Ty::Var(x), Ty::Var(y)) if self.meet_at_float(*x, *y) => {
+            (Ty::Var(x), Ty::Var(y)) if meet_at_float(&self.store, *x, *y) => {
                 let quot_first = self.store.kinds_of(x).is_some_and(|k| k.is_quot());
                 let (q, l) = if quot_first { (*x, *y) } else { (*y, *x) };
                 self.unify_node(&Ty::Var(q), &Ty::Float, span);
@@ -619,14 +475,16 @@ impl Unifier {
             }
             (Ty::Var(x), t) | (t, Ty::Var(x)) => {
                 if !self.within_unfold_budget(t) {
-                    self.report_too_complex(span);
+                    report_too_complex(&mut self.report, self.store.mark(), span);
                     return;
                 }
-                let bound = if !self.occurs_deep(*x, t) {
+                let bound = if !occurs_deep(&self.store, &self.caches, *x, t) {
                     t.clone()
-                } else if let Some(rec) = self.tie_ty_knot(*x, &self.resolve(t)) {
+                } else if let Some(rec) =
+                    self.tie_ty_knot(*x, &resolve(&self.store, &self.caches, t))
+                {
                     if !self.within_unfold_budget(&rec) {
-                        self.report_too_complex(span);
+                        report_too_complex(&mut self.report, self.store.mark(), span);
                         return;
                     }
                     rec
@@ -635,7 +493,7 @@ impl Unifier {
                         var: *x,
                         ty: t.clone(),
                     };
-                    self.raise(span, failure);
+                    raise(&mut self.report, self.store.mark(), span, failure);
                     return;
                 };
                 let bound = Rc::new(bound);
@@ -652,7 +510,7 @@ impl Unifier {
                             ty: (*bound).clone(),
                             found_is_number: matches!(a, Ty::Var(v) if v == x),
                         };
-                        self.raise(span, failure);
+                        raise(&mut self.report, self.store.mark(), span, failure);
                     }
                     (verdict, _) => {
                         self.bind_var(*x, (*bound).clone());
@@ -662,7 +520,7 @@ impl Unifier {
                                 violation,
                                 whole: (*bound).clone(),
                             };
-                            self.raise(span, failure);
+                            raise(&mut self.report, self.store.mark(), span, failure);
                         }
                     }
                 }
@@ -680,13 +538,13 @@ impl Unifier {
                 if a == b {
                     return;
                 }
-                if self.assumed.len() > MAX_UNFOLDINGS_PER_UNIFY {
-                    self.report_too_complex(span);
+                if self.run.assumed.len() > MAX_UNFOLDINGS_PER_UNIFY {
+                    report_too_complex(&mut self.report, self.store.mark(), span);
                     return;
                 }
-                if self.assumed.insert(pair_hash(a, b), a, b) {
+                if self.run.assumed.insert(pair_hash(a, b), a, b) {
                     if !self.within_unfold_budget(a) || !self.within_unfold_budget(b) {
-                        self.report_too_complex(span);
+                        report_too_complex(&mut self.report, self.store.mark(), span);
                         return;
                     }
                     let unfold = |ty: &Ty| matches!(ty, Ty::Rec(..)).then(|| ty.unfold_head());
@@ -710,7 +568,7 @@ impl Unifier {
                         a: a.clone(),
                         b: b.clone(),
                     };
-                    self.raise(span, failure);
+                    raise(&mut self.report, self.store.mark(), span, failure);
                     return;
                 }
                 for (x, y) in a_args.iter().zip(b_args) {
@@ -729,15 +587,8 @@ impl Unifier {
                     a: a.clone(),
                     b: b.clone(),
                 };
-                self.raise(span, failure);
+                raise(&mut self.report, self.store.mark(), span, failure);
             }
-        }
-    }
-
-    pub(super) fn report_too_complex(&mut self, span: Span) {
-        if !self.too_complex {
-            self.too_complex = true;
-            self.raise(span, UnifyFailure::TooComplex);
         }
     }
 
@@ -746,11 +597,11 @@ impl Unifier {
     /// against any other type its record is unified instead. Whether the pair
     /// is settled here.
     pub(super) fn unify_selves(&mut self, a: &Ty, b: &Ty, span: Span) -> bool {
-        if self.self_defs.is_empty() {
+        if self.store.self_defs.is_empty() {
             return false;
         }
         let shared_def = |ty: &Ty| match ty {
-            Ty::Var(v) => self.self_defs.get(v).cloned(),
+            Ty::Var(v) => self.store.self_defs.get(v).cloned(),
             _ => None,
         };
         let (a_def, b_def) = (shared_def(a), shared_def(b));
@@ -774,9 +625,9 @@ impl Unifier {
     }
 
     pub(super) fn unify_through(&mut self, a: &Ty, b: &Ty, left: &Ty, right: &Ty, span: Span) {
-        if self.assumed.len() > MAX_UNFOLDINGS_PER_UNIFY {
-            self.report_too_complex(span);
-        } else if self.assumed.insert(pair_hash(a, b), a, b) {
+        if self.run.assumed.len() > MAX_UNFOLDINGS_PER_UNIFY {
+            report_too_complex(&mut self.report, self.store.mark(), span);
+        } else if self.run.assumed.insert(pair_hash(a, b), a, b) {
             self.unify_ty(left, right, span);
         }
     }
@@ -784,19 +635,19 @@ impl Unifier {
     /// Unify a field's types. A list element carries where it was written, so
     /// a clash inside it is reported there, with a note at the use.
     pub(super) fn unify_element(&mut self, a: &Ty, b: &Ty, origin: Option<Span>, span: Span) {
-        let first = self.settled;
+        let first = self.report.settled;
         self.unify_ty(a, b, span);
-        self.settled = self.raised.len();
+        self.report.settled = self.report.raised.len();
         let Some(element) = origin.filter(|o| *o != span && !o.in_prelude()) else {
             return;
         };
-        for raised in &mut self.raised[first..] {
+        for raised in &mut self.report.raised[first..] {
             raised.element.get_or_insert((span, element));
         }
     }
 
     pub(super) fn spend_knot(&mut self) -> Option<()> {
-        self.knots.spend()
+        self.run.knots.spend()
     }
 
     /// `x = t` where `t` mentions `x`: the recursive type `μv. t[x := v]`, if
@@ -838,4 +689,13 @@ impl Unifier {
         }
         Some(plug_row(row, &hole, &rec, under_tag, &mut Vec::new()))
     }
+}
+
+pub(super) fn meet_at_float(store: &Store, x: TypeVar, y: TypeVar) -> bool {
+    let receiver = |v: TypeVar| self_def(store, &Ty::Var(v)).is_some();
+    !receiver(x)
+        && !receiver(y)
+        && store
+            .kinds_of(&x)
+            .is_some_and(|k| k.meet_at_float(store.kinds_of(&y)))
 }

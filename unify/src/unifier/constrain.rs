@@ -1,6 +1,8 @@
 //! Holding a type to the constraints its variables carry.
 
-use super::{Forced, ForcedAbsent, KindMap, Unifier};
+use super::resolve::{resolve, resolve_row, self_def};
+use super::{Caches, Forced, ForcedAbsent, Held, KindMap, Unifier};
+use crate::subst::store::Store;
 use crate::types::kinds::{Kind, Kinds, Offender, Violation, is_list_tag};
 use crate::types::ty::{ABSENT, Row, Ty, TypeVar};
 
@@ -22,7 +24,7 @@ impl Unifier {
         kind: Kind,
         bound: &mut Vec<TypeVar>,
     ) -> Result<(), Violation> {
-        let ty = self.resolve(ty);
+        let ty = resolve(&self.store, &self.caches, ty);
         let fail = |ty: &Ty| {
             Err(Violation {
                 kind,
@@ -31,8 +33,13 @@ impl Unifier {
         };
         match (&ty, kind) {
             (Ty::Var(v), _) if bound.contains(v) => Ok(()),
-            (Ty::Var(v), _) if self.self_defs.contains_key(v) => {
-                let def = self.self_defs.get(v).cloned().expect("checked just above");
+            (Ty::Var(v), _) if self.store.self_defs.contains_key(v) => {
+                let def = self
+                    .store
+                    .self_defs
+                    .get(v)
+                    .cloned()
+                    .expect("checked just above");
                 bound.push(*v);
                 let result = self.constrain_kind(&def, kind, bound);
                 bound.pop();
@@ -76,7 +83,7 @@ impl Unifier {
         bound: &mut Vec<TypeVar>,
         whole: Option<&Row>,
     ) -> Result<(), Violation> {
-        match self.resolve_row(row) {
+        match resolve_row(&self.store, &self.caches, row) {
             Row::Empty => Ok(()),
             Row::Var(v) => self.add_kind(KindMap::Row, v, kind),
             Row::Maybe {
@@ -86,11 +93,12 @@ impl Unifier {
                 rest,
                 ..
             } if whole.is_some()
-                && (self.never_meets(&field, kind) || self.held_offender(pres, kind).is_some()) =>
+                && (never_meets(&self.store, &self.caches, &field, kind)
+                    || held_offender(&self.held, &self.store, &self.caches, pres, kind)
+                        .is_some()) =>
             {
                 if let Some(whole) = whole {
-                    let offender = self
-                        .held_offender(pres, kind)
+                    let offender = held_offender(&self.held, &self.store, &self.caches, pres, kind)
                         .unwrap_or_else(|| (*field).clone());
                     self.note_forced(&label, &offender, kind, whole);
                 }
@@ -116,10 +124,10 @@ impl Unifier {
         kind: Kind,
         bound: &mut Vec<TypeVar>,
     ) -> Result<(), Violation> {
-        match self.resolve(field) {
+        match resolve(&self.store, &self.caches, field) {
             Ty::Var(w)
                 if !bound.contains(&w)
-                    && self.self_def(&Ty::Var(w)).is_none()
+                    && self_def(&self.store, &Ty::Var(w)).is_none()
                     && self
                         .store
                         .kinds_of(&w)
@@ -134,24 +142,10 @@ impl Unifier {
         }
     }
 
-    /// The type a spread wrote into an entry of presence `pres` that can never
-    /// meet `kind`: the entry can only be absent.
-    pub(super) fn held_offender(&self, pres: TypeVar, kind: Kind) -> Option<Ty> {
-        if self.held.is_empty() {
-            return None;
-        }
-        let pres = self.resolve(&Ty::Var(pres));
-        self.held
-            .iter()
-            .filter(|h| self.resolve(&Ty::Var(h.pres)) == pres)
-            .find(|h| self.never_meets(&h.value, kind))
-            .map(|h| h.value.clone())
-    }
-
     /// Remember why `label` was taken as absent: the error the constraint would
     /// have raised on a record with that field.
     pub(super) fn note_forced(&mut self, label: &str, field: &Ty, kind: Kind, whole: &Row) {
-        let Some((span, op)) = self.sort_site else {
+        let Some((span, op)) = self.report.sort_site else {
             return;
         };
         let violation = Violation {
@@ -159,7 +153,7 @@ impl Unifier {
             offender: Offender::Type(field.clone()),
         };
         let whole = self.shown(&Ty::Record(whole.clone()));
-        self.forced_absent.push(ForcedAbsent {
+        self.report.forced_absent.push(ForcedAbsent {
             label: label.to_string(),
             span,
             why: Forced::Violation {
@@ -170,40 +164,10 @@ impl Unifier {
         });
     }
 
-    /// Whether `ty` fails `kind` by its own shape, whatever its variables turn
-    /// out to be and whichever of its open fields end up present.
-    pub(super) fn never_meets(&self, ty: &Ty, kind: Kind) -> bool {
-        match (self.resolve(ty), kind) {
-            (Ty::Var(_) | Ty::Variant(_), _) => false,
-            (Ty::Int, Kind::Quot) => true,
-            (
-                Ty::Int | Ty::Float,
-                Kind::Eq | Kind::Numeric | Kind::Ordered | Kind::Literal | Kind::Quot,
-            ) => false,
-            (Ty::Str, Kind::Eq | Kind::Appendable) => false,
-            (Ty::Bool | Ty::Unit | Ty::Foreign(_), Kind::Eq) => false,
-            (Ty::Record(row), Kind::Eq | Kind::Numeric | Kind::Quot) => {
-                self.row_never_meets(&row, kind)
-            }
-            (Ty::Rec(_, body), Kind::Eq) => self.never_meets(&body, kind),
-            _ => true,
-        }
-    }
-
-    pub(super) fn row_never_meets(&self, row: &Row, kind: Kind) -> bool {
-        match self.resolve_row(row) {
-            Row::Extend { field, rest, .. } => {
-                self.never_meets(&field, kind) || self.row_never_meets(&rest, kind)
-            }
-            Row::Maybe { rest, .. } => self.row_never_meets(&rest, kind),
-            Row::Empty | Row::Var(_) => false,
-        }
-    }
-
     /// A variant is a list when its tags are only `Empty` and `Link`. An open
     /// row may still grow, so its tail is held to the same tags.
     pub(super) fn constrain_list(&mut self, row: &Row) -> Result<(), Violation> {
-        let mut cursor = self.resolve_row(row);
+        let mut cursor = resolve_row(&self.store, &self.caches, row);
         loop {
             match cursor {
                 Row::Empty => return Ok(()),
@@ -215,7 +179,7 @@ impl Unifier {
                             offender: Offender::Type(Ty::Variant(row.clone())),
                         });
                     }
-                    cursor = self.resolve_row(&rest);
+                    cursor = resolve_row(&self.store, &self.caches, &rest);
                 }
             }
         }
@@ -228,8 +192,8 @@ impl Unifier {
         kind: Kind,
     ) -> Result<(), Violation> {
         let table = match map {
-            KindMap::Ty => &self.kinds,
-            KindMap::Row => &self.row_kinds,
+            KindMap::Ty => &self.store.kinds,
+            KindMap::Row => &self.store.row_kinds,
         };
         let kinds = table.get(&var).copied().unwrap_or_default().with(kind);
         if kinds.conflicts() {
@@ -243,5 +207,54 @@ impl Unifier {
             KindMap::Row => self.store.set_row_kinds(var, kinds),
         }
         Ok(())
+    }
+}
+
+/// The type a spread wrote into an entry of presence `pres` that can never
+/// meet `kind`: the entry can only be absent.
+pub(super) fn held_offender(
+    held: &[Held],
+    store: &Store,
+    caches: &Caches,
+    pres: TypeVar,
+    kind: Kind,
+) -> Option<Ty> {
+    if held.is_empty() {
+        return None;
+    }
+    let pres = resolve(store, caches, &Ty::Var(pres));
+    held.iter()
+        .filter(|h| resolve(store, caches, &Ty::Var(h.pres)) == pres)
+        .find(|h| never_meets(store, caches, &h.value, kind))
+        .map(|h| h.value.clone())
+}
+
+/// Whether `ty` fails `kind` by its own shape, whatever its variables turn
+/// out to be and whichever of its open fields end up present.
+pub(super) fn never_meets(store: &Store, caches: &Caches, ty: &Ty, kind: Kind) -> bool {
+    match (resolve(store, caches, ty), kind) {
+        (Ty::Var(_) | Ty::Variant(_), _) => false,
+        (Ty::Int, Kind::Quot) => true,
+        (
+            Ty::Int | Ty::Float,
+            Kind::Eq | Kind::Numeric | Kind::Ordered | Kind::Literal | Kind::Quot,
+        ) => false,
+        (Ty::Str, Kind::Eq | Kind::Appendable) => false,
+        (Ty::Bool | Ty::Unit | Ty::Foreign(_), Kind::Eq) => false,
+        (Ty::Record(row), Kind::Eq | Kind::Numeric | Kind::Quot) => {
+            row_never_meets(store, caches, &row, kind)
+        }
+        (Ty::Rec(_, body), Kind::Eq) => never_meets(store, caches, &body, kind),
+        _ => true,
+    }
+}
+
+pub(super) fn row_never_meets(store: &Store, caches: &Caches, row: &Row, kind: Kind) -> bool {
+    match resolve_row(store, caches, row) {
+        Row::Extend { field, rest, .. } => {
+            never_meets(store, caches, &field, kind) || row_never_meets(store, caches, &rest, kind)
+        }
+        Row::Maybe { rest, .. } => row_never_meets(store, caches, &rest, kind),
+        Row::Empty | Row::Var(_) => false,
     }
 }
