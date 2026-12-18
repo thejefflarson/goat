@@ -239,6 +239,7 @@ pub(super) proof fn lemma_pushed_trans(
     }
 }
 
+/// A record whose fields are the entries `fs` satisfies `ks` when each field does.
 pub(super) proof fn lemma_entries_rssat(s: &Store, k: Sort, r: Rw, fs: Seq<Typ>, e: Rw)
     requires
         k != Sort::Any,
@@ -266,8 +267,7 @@ pub(super) proof fn lemma_entries_rssat(s: &Store, k: Sort, r: Rw, fs: Seq<Typ>,
     }
 }
 
-/// A record whose fields are the entries `fs` satisfies `ks` when each field does.
-/// A record, or a variant when `variant` is set.
+/// The row type of the given `kind` over `r`.
 pub open spec fn row_typ(kind: RowKind, r: Rw) -> Typ {
     match kind {
         RowKind::Record => Typ::Record(r),

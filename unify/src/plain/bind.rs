@@ -267,7 +267,7 @@ pub(super) proof fn lemma_mg_float_out(
     }
 }
 
-/// Binds the kinded variable `x` to a record, or to a variant when `variant` is set: each field
+/// Binds the kinded variable `x` to a row of the given `kind`: each field
 /// takes on the kinds of `x`, and `x` loses them. One the walk of its fields gives up on goes to
 /// the old code.
 #[verifier::rlimit(100)]
