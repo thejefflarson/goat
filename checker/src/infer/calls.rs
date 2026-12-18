@@ -88,7 +88,7 @@ impl Inferer {
             // A `(…)` immediately after an expression is read as a call, so
             // calling a non-function is often a sequencing mistake. Reporting
             // lives in a cold helper to keep this frame small.
-            other => self.report_not_callable(callee.span, &other),
+            other => expr::report_not_callable(&mut self.diag, callee.span, &other),
         }
         ret
     }

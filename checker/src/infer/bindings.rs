@@ -417,9 +417,9 @@ impl Inferer {
                 }
                 let bare_numeral = is_bare_numeral(value);
                 if is_function || bare_numeral || is_syntactic_value(value) {
-                    self.decide_held();
+                    decide_held(&mut self.u, &mut self.diag, &mut self.scope);
                 } else {
-                    self.sweep_held();
+                    sweep_held(&mut self.u, &mut self.diag);
                 }
                 let mut scheme = self.generalize(&rec, is_function || bare_numeral);
                 if !scheme.vars.is_empty() && !bare_numeral && !is_syntactic_value(value) {
@@ -431,7 +431,7 @@ impl Inferer {
                 self.out.schemes.insert(*symbol, scheme);
             }
         }
-        self.sweep_held();
+        sweep_held(&mut self.u, &mut self.diag);
     }
 
     /// Record that the member `start`, whose body mentions `uses`, is inferred,
@@ -483,7 +483,7 @@ impl Inferer {
             .iter()
             .filter_map(|m| Some((*m, unbind_env(&mut self.scope, &mut self.u, m)?.ty)))
             .collect();
-        self.decide_held();
+        decide_held(&mut self.u, &mut self.diag, &mut self.scope);
         let (symbols, tys): (Vec<Symbol>, Vec<Ty>) = seeds.into_iter().unzip();
         assert!(
             tys.iter().all(|ty| !matches!(
