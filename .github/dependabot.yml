@@ -1,5 +1,6 @@
 # Dependabot opens update PRs; .github/workflows/dependabot-automerge.yml
-# auto-merges patch bumps on green and leaves minor/major for a human (ADR/#130).
+# squash-merges every bump (patch, minor, major) on green; a malicious-but-green
+# bump merges unattended, so the audit job and required checks are the gate.
 version: 2
 updates:
   - package-ecosystem: "cargo"
