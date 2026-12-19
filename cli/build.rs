@@ -6,13 +6,14 @@
 use std::path::Path;
 use std::process::Command;
 
-const SOURCES: [&str; 6] = ["native", "llvm", "mir", "goat", "checker", "parser"];
+include!("build_inputs.rs");
 
 fn main() {
-    for dir in SOURCES {
+    for dir in WATCHED {
         println!("cargo:rerun-if-changed=../{dir}");
     }
     println!("cargo:rerun-if-changed=../Cargo.toml");
+    println!("cargo:rerun-if-changed=../Cargo.lock");
 
     let out_dir = std::env::var_os("OUT_DIR").expect("OUT_DIR");
     let out_dir = Path::new(&out_dir);
@@ -58,10 +59,24 @@ fn build(out_dir: &Path, embedded: &Path) -> Result<(), String> {
     if !status.success() {
         return Err(format!("cargo build -p goat_native failed ({status})"));
     }
-    let built = target_dir
-        .join(if release { "release" } else { "debug" })
-        .join("libgoat_native.a");
+    let profile_dir = target_dir.join(if release { "release" } else { "debug" });
+    watch_dep_info(&profile_dir.join("libgoat_native.d"), &target_dir);
+    let built = profile_dir.join("libgoat_native.a");
     std::fs::copy(&built, embedded)
         .map(|_| ())
         .map_err(|e| format!("cannot copy {}: {e}", built.display()))
+}
+
+/// Reruns this script when any workspace file the nested build read changes, so
+/// the embedded archive follows edits the static list does not name.
+fn watch_dep_info(dep_info: &Path, target_dir: &Path) {
+    let Ok(text) = std::fs::read_to_string(dep_info) else {
+        return;
+    };
+    let Ok(root) = Path::new("..").canonicalize() else {
+        return;
+    };
+    for path in dep_info_paths(&text, &root, target_dir) {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
 }
