@@ -22,7 +22,11 @@ pub const WATCHED: [&str; 14] = [
 
 /// The files a rustc dep-info (Makefile syntax) names that live under `root`
 /// and outside `skip`.
-pub fn dep_info_paths(dep_info: &str, root: &std::path::Path, skip: &std::path::Path) -> Vec<std::path::PathBuf> {
+pub fn dep_info_paths(
+    dep_info: &str,
+    root: &std::path::Path,
+    skip: &std::path::Path,
+) -> Vec<std::path::PathBuf> {
     let flat = dep_info.replace("\\\n", " ").replace("\\ ", "\u{0}");
     flat.split_whitespace()
         .filter(|word| !word.ends_with(':'))
