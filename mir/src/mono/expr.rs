@@ -1,5 +1,11 @@
-use super::specialize::{closure_of, variable_value};
-use super::*;
+use super::specialize::variable_value;
+use super::{FnCx, Mono, field_index, payload_fields, positional_fields, widen};
+use crate::canon::{canonical, ground_fields};
+use crate::mir::{Callee, CmpOp, Const, Expr, FloatOp, HeapKind, INT_OVERFLOW, Local, MTy};
+use goat_checker::Target;
+use goat_checker::hir::{self, BinOp, Builtin, ExprId, ExprKind, Param, PatternPayload, Span};
+use goat_checker::lower::payload;
+use goat_checker::ty::Ty;
 
 impl Mono<'_> {
     #[inline(never)]
@@ -79,7 +85,7 @@ impl Mono<'_> {
                 }
                 continue;
             }
-            let ty = node_mty(&self.src, &mut self.layouts, &self.imports, cx, value.id);
+            let ty = self.node_mty(cx, value.id);
             let value = self.expr(cx, value, false);
             let local = cx.fresh(ty);
             cx.locals.insert(*symbol, local);
@@ -161,7 +167,7 @@ impl Mono<'_> {
             ExprKind::Str(s) => Expr::StrLit(self.layouts.intern(s)),
             ExprKind::Record { fields } => {
                 let ty = self.src.node_ty(cx, e.id);
-                let layout = record_layout(&mut self.layouts, &self.imports, &ty);
+                let layout = self.record_layout(&ty);
                 let mut order: Vec<_> = fields.iter().collect();
                 order.sort_by(|a, b| a.0.cmp(&b.0));
                 let values = order
@@ -193,7 +199,7 @@ impl Mono<'_> {
                 else {
                     unreachable!("restriction of a non-record");
                 };
-                let layout = record_layout(&mut self.layouts, &self.imports, &ty);
+                let layout = self.record_layout(&ty);
                 self.with_record(cx, record, |_, _, local| {
                     let values = ground_fields(&row)
                         .map(|(label, _)| Expr::Field(local, field_index(&source_row, label)))
@@ -220,9 +226,8 @@ impl Mono<'_> {
         else {
             unreachable!("spread of a non-record");
         };
-        let layout = record_layout(&mut self.layouts, &self.imports, &ty);
-        let reuses =
-            self.layouts.lower_ty(&self.imports, &base_ty) == MTy::Ptr(HeapKind::Record(layout));
+        let layout = self.record_layout(&ty);
+        let reuses = self.lower_ty(&base_ty) == MTy::Ptr(HeapKind::Record(layout));
         self.with_record(cx, base, |m, cx, local| {
             let values = ground_fields(&row)
                 .map(|(label, _)| match fields.iter().find(|(l, _)| l == label) {
@@ -275,23 +280,23 @@ impl Mono<'_> {
         match op {
             BinOp::Add => self
                 .deriver()
-                .arith(cx, Some(span), FloatOp::Add, &operand_ty, a, b),
+                .arith(cx, Some(span), FloatOp::Add, &operand_ty, (a, b)),
             BinOp::Sub => self
                 .deriver()
-                .arith(cx, Some(span), FloatOp::Sub, &operand_ty, a, b),
+                .arith(cx, Some(span), FloatOp::Sub, &operand_ty, (a, b)),
             BinOp::Mul => self
                 .deriver()
-                .arith(cx, Some(span), FloatOp::Mul, &operand_ty, a, b),
+                .arith(cx, Some(span), FloatOp::Mul, &operand_ty, (a, b)),
             BinOp::Div => self
                 .deriver()
-                .arith(cx, Some(span), FloatOp::Div, &operand_ty, a, b),
+                .arith(cx, Some(span), FloatOp::Div, &operand_ty, (a, b)),
             BinOp::FloorDiv => {
                 self.deriver()
-                    .arith(cx, Some(span), FloatOp::FloorDiv, &operand_ty, a, b)
+                    .arith(cx, Some(span), FloatOp::FloorDiv, &operand_ty, (a, b))
             }
             BinOp::Mod => self
                 .deriver()
-                .arith(cx, Some(span), FloatOp::Mod, &operand_ty, a, b),
+                .arith(cx, Some(span), FloatOp::Mod, &operand_ty, (a, b)),
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Lte | BinOp::Gt | BinOp::Gte => {
                 self.comparison(cx, (op, span), &operand_ty, (a, b), tail)
             }
@@ -313,7 +318,7 @@ impl Mono<'_> {
         if !nested || span.in_prelude() {
             return self.compare_with(cx, op, ty, (a, b), tail);
         }
-        let mty = self.layouts.lower_ty(&self.imports, &canonical(ty));
+        let mty = self.lower_ty(&canonical(ty));
         let (x, y) = (cx.fresh(mty), cx.fresh(mty));
         let test = self.compare_with(cx, op, ty, (Expr::Local(x), Expr::Local(y)), tail);
         let blamed = at_site(cx, span, test);
@@ -358,13 +363,7 @@ impl Mono<'_> {
             }
             _ => self.deriver().write_fn(builtin),
         };
-        closure_of(
-            &mut self.layouts,
-            &self.imports,
-            &mut self.funcs,
-            target,
-            &ty,
-        )
+        self.closure_of(target, &ty)
     }
 
     /// A call of a builtin other than `trap`, which lowering made its own node.
@@ -460,7 +459,7 @@ impl Mono<'_> {
         match Self::variable_local(cx, record) {
             Some(local) => build(self, cx, local),
             None => {
-                let ty = node_mty(&self.src, &mut self.layouts, &self.imports, cx, record.id);
+                let ty = self.node_mty(cx, record.id);
                 let rec = cx.fresh(ty);
                 let source = self.expr(cx, record, false);
                 let body = build(self, cx, rec);
@@ -479,7 +478,7 @@ impl Mono<'_> {
         payload: Option<&hir::Expr>,
     ) -> Expr {
         let ty = self.src.node_ty(cx, e.id);
-        let MTy::Ptr(HeapKind::Variant(layout)) = self.layouts.lower_ty(&self.imports, &ty) else {
+        let MTy::Ptr(HeapKind::Variant(layout)) = self.lower_ty(&ty) else {
             unreachable!("variant type lowers to a variant pointer");
         };
         let tag = self.layouts.tags[name];
@@ -522,7 +521,7 @@ impl Mono<'_> {
                 let Ty::Record(row) = payload_ty.unfold_head() else {
                     unreachable!("positional payloads are records");
                 };
-                let record = cx.fresh(self.layouts.lower_ty(&self.imports, &payload_ty));
+                let record = cx.fresh(self.lower_ty(&payload_ty));
                 let value = self.expr(cx, payload, false);
                 let slots = (0..positional.len())
                     .map(|n| Expr::Field(record, field_index(&row, &payload::label(n))))
@@ -555,7 +554,7 @@ impl Mono<'_> {
         let (local, bound) = match Self::variable_local(cx, scrutinee) {
             Some(local) => (local, None),
             None => {
-                let ty = self.layouts.lower_ty(&self.imports, &scrutinee_ty);
+                let ty = self.lower_ty(&scrutinee_ty);
                 (cx.fresh(ty), Some(self.expr(cx, scrutinee, false)))
             }
         };
@@ -613,7 +612,7 @@ impl Mono<'_> {
                         .find(|(l, _)| *l == label)
                         .map(|(_, ty)| ty.clone())
                         .expect("a pattern label names a payload field");
-                    let ty = self.layouts.lower_ty(&self.imports, &field_ty);
+                    let ty = self.lower_ty(&field_ty);
                     bind(cx, param, ty, Expr::Payload(cell, tag, slot));
                 }
             }
@@ -624,7 +623,7 @@ impl Mono<'_> {
                     // The whole payload of a multi-argument tag is a record;
                     // the cell stores it flat, so build it from the slots.
                     (Ty::Record(row), Some(_)) => {
-                        let layout = record_layout(&mut self.layouts, &self.imports, payload_ty);
+                        let layout = self.record_layout(payload_ty);
                         let slots = ground_fields(row)
                             .map(|(label, _)| {
                                 let slot = payload::index_of(label).expect("labels are positional");
@@ -635,7 +634,7 @@ impl Mono<'_> {
                     }
                     _ => Expr::Payload(cell, tag, 0),
                 };
-                let ty = self.layouts.lower_ty(&self.imports, payload_ty);
+                let ty = self.lower_ty(payload_ty);
                 bind(cx, param, ty, value);
             }
         }
@@ -709,7 +708,7 @@ impl Mono<'_> {
                 let ty = if float_param(i) {
                     MTy::Float
                 } else {
-                    node_mty(&self.src, &mut self.layouts, &self.imports, cx, hir_arg.id)
+                    self.node_mty(cx, hir_arg.id)
                 };
                 let local = cx.fresh(ty);
                 bound.push((local, std::mem::replace(arg, Expr::Local(local))));
@@ -732,15 +731,4 @@ impl Mono<'_> {
 pub(super) fn at_site(cx: &mut FnCx, span: Span, e: Expr) -> Expr {
     let site = Expr::Site(span.start, span.end);
     Expr::Let(cx.fresh(MTy::Unit), Box::new(site), Box::new(e))
-}
-
-fn node_mty(src: &Source, layouts: &mut Layouts, imports: &Imports, cx: &FnCx, id: ExprId) -> MTy {
-    layouts.lower_ty(imports, &src.node_ty(cx, id))
-}
-
-fn record_layout(layouts: &mut Layouts, imports: &Imports, ty: &Ty) -> LayoutId {
-    let MTy::Ptr(HeapKind::Record(layout)) = layouts.lower_ty(imports, ty) else {
-        unreachable!("record type lowers to a record pointer");
-    };
-    layout
 }

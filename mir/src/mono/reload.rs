@@ -18,13 +18,13 @@ mod snapshot;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::{FnCx, Lambda, Mono, Subst, match_ty, payload_fields, positional_fields, variant_row};
+use super::{FnCx, Lambda, Mono, Subst, positional_fields, variant_row};
 use crate::canon::{canonical, ground_fields};
 use crate::mir::*;
 use goat_checker::hir::walk::for_each_node;
 use goat_checker::hir::{self, ExprId, ExprKind, Span, Symbol};
 use goat_checker::lower::SELF_NAME;
-use goat_checker::ty::{Row, Ty, TypeVar};
+use goat_checker::ty::Ty;
 use goat_checker::{Checked, Target};
 
 const NIL: u32 = 0;
@@ -271,7 +271,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             .site_slots
             .clone()
             .iter()
-            .map(|(_, ty)| g.m.layouts.lower_ty(&g.m.imports, ty))
+            .map(|(_, ty)| g.m.lower_ty(ty))
             .collect();
         g.m.layouts.shapes[sites_layout.0 as usize] = Layout::Record(closure_tys);
         Built {
@@ -617,33 +617,48 @@ fn is_method(e: &hir::Expr) -> bool {
     matches!(&e.kind, ExprKind::Func { params, .. } if params.first().is_some_and(|p| p.name == SELF_NAME))
 }
 
-/// `body`, a chain of `Let`s ending in the root record, with one more slot on
-/// that record: `sites`, built where every top-level name is still in scope.
-pub(super) fn extend_root(
-    body: Expr,
-    cx: &mut FnCx,
-    old: MTy,
-    sites_ty: MTy,
-    layout: LayoutId,
-    slots: usize,
-    sites: Expr,
-) -> Expr {
-    let mut spine = Vec::new();
-    let mut tail = body;
-    while let Expr::Let(bound, value, rest) = tail {
-        spine.push((bound, *value));
-        tail = *rest;
+impl Mono<'_> {
+    /// `body`, a chain of `Let`s ending in the root record of layout
+    /// `root_layout`, with one more slot on that record: the sites record,
+    /// built where every top-level name is still in scope. Returns the new
+    /// body, the extended layout and the sites slot.
+    pub(super) fn extend_root(
+        &mut self,
+        body: Expr,
+        cx: &mut FnCx,
+        root_layout: LayoutId,
+        sites_layout: LayoutId,
+        site_closures: Vec<Expr>,
+    ) -> (Expr, LayoutId, usize) {
+        let Layout::Record(fields) = self.layouts.shapes[root_layout.0 as usize].clone() else {
+            unreachable!("an interactive root is a record");
+        };
+        let slots = fields.len();
+        let sites_ty = MTy::Ptr(HeapKind::Record(sites_layout));
+        let mut extended = fields;
+        extended.push(sites_ty);
+        let layout = LayoutId(self.layouts.shapes.len() as u32);
+        self.layouts.shapes.push(Layout::Record(extended));
+
+        let mut spine = Vec::new();
+        let mut tail = body;
+        while let Expr::Let(bound, value, rest) = tail {
+            spine.push((bound, *value));
+            tail = *rest;
+        }
+        let old = MTy::Ptr(HeapKind::Record(root_layout));
+        let (record, held) = (cx.fresh(old), cx.fresh(sites_ty));
+        let fields = (0..slots)
+            .map(|slot| Expr::Field(record, slot))
+            .chain([local(held)])
+            .collect();
+        let sites = Expr::AllocRecord(sites_layout, site_closures);
+        let extended = Expr::lets(
+            vec![(record, tail), (held, sites)],
+            Expr::AllocRecord(layout, fields),
+        );
+        (Expr::lets(spine, extended), layout, slots)
     }
-    let (record, held) = (cx.fresh(old), cx.fresh(sites_ty));
-    let fields = (0..slots)
-        .map(|slot| Expr::Field(record, slot))
-        .chain([local(held)])
-        .collect();
-    let extended = Expr::lets(
-        vec![(record, tail), (held, sites)],
-        Expr::AllocRecord(layout, fields),
-    );
-    Expr::lets(spine, extended)
 }
 
 #[cfg(test)]

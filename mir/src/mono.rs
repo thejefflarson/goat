@@ -1,16 +1,12 @@
 //! Monomorphization: checked HIR to ground-typed MIR, one `Func` per
 //! `(binding, ground type)` specialization.
 
-use crate::canon::{canonical, ground_fields, has_structural_rec};
 use crate::mir::*;
 use crate::rc::insert_rc;
 use goat_checker::hir::walk::{for_each_node, push_children};
-use goat_checker::hir::{
-    self, BinOp, Boundary, Builtin, Decoder, ExprId, ExprKind, Param, PatternPayload, Span, Symbol,
-};
+use goat_checker::hir::{self, Boundary, Decoder, ExprId, ExprKind, Param, Span, Symbol};
 use goat_checker::infer::Typed;
-use goat_checker::lower::payload;
-use goat_checker::ty::{ABSENT, PLAIN, PRESENT, Row, Scheme, Ty, TypeVar};
+use goat_checker::ty::{Ty, TypeVar};
 use goat_checker::{Checked, GoatError, Target, Vocab};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -99,7 +95,7 @@ fn lower(
 
     let mut cx = FnCx::new(Subst::new());
     let root_ty = m.src.ground(&checked.typed.root_ty, &cx.subst);
-    let mut ret = m.layouts.lower_ty(&m.imports, &root_ty);
+    let mut ret = m.lower_ty(&root_ty);
     let names = checked
         .interactive
         .is_some()
@@ -119,14 +115,7 @@ fn lower(
     let mut body = m.expr(&mut cx, &checked.root, !shows_root);
     if let Some(&print) = print {
         let use_ty = Ty::Func(vec![root_ty.clone()], Arc::new(Ty::Unit));
-        let (print, _) = m.work.request(
-            &m.src,
-            &mut m.funcs,
-            &cx.subst,
-            Target::Named(print),
-            use_ty,
-            checked.root.span,
-        );
+        let (print, _) = m.request(&cx.subst, Target::Named(print), use_ty, checked.root.span);
         body = Expr::CallDirect(print, vec![body]);
         ret = MTy::Unit;
     }
@@ -140,25 +129,14 @@ fn lower(
         let MTy::Ptr(HeapKind::Record(root_layout)) = ret else {
             unreachable!("an interactive root is a record");
         };
-        let Layout::Record(fields) = m.layouts.shapes[root_layout.0 as usize].clone() else {
-            unreachable!("an interactive root is a record");
-        };
-        let sites_slot = fields.len();
-        let sites_ty = MTy::Ptr(HeapKind::Record(built.sites_layout));
-        let mut extended = fields.clone();
-        extended.push(sites_ty);
-        let extended_layout = LayoutId(m.layouts.shapes.len() as u32);
-        m.layouts.shapes.push(Layout::Record(extended));
-        let sites = Expr::AllocRecord(built.sites_layout, built.site_closures);
-        body = reload::extend_root(
+        let (extended_body, extended_layout, sites_slot) = m.extend_root(
             body,
             &mut cx,
-            ret,
-            sites_ty,
-            extended_layout,
-            fields.len(),
-            sites,
+            root_layout,
+            built.sites_layout,
+            built.site_closures,
         );
+        body = extended_body;
         ret = MTy::Ptr(HeapKind::Record(extended_layout));
         Some(m.interactive(&root_ty, built.reload, sites_slot))
     } else {
@@ -520,6 +498,10 @@ struct Mono<'a> {
 }
 
 impl Mono<'_> {
+    fn lower_ty(&mut self, ty: &Ty) -> MTy {
+        self.layouts.lower_ty(&self.imports, ty)
+    }
+
     fn deriver(&mut self) -> structural::Deriver<'_> {
         structural::Deriver {
             layouts: &mut self.layouts,

@@ -182,8 +182,7 @@ impl Deriver<'_> {
         span: Option<Span>,
         op: FloatOp,
         ty: &Ty,
-        a: Expr,
-        b: Expr,
+        (a, b): (Expr, Expr),
     ) -> Expr {
         match ty.unfold_head() {
             Ty::Float => Expr::BinFloat(op, Box::new(a), Box::new(b)),
@@ -231,7 +230,7 @@ impl Deriver<'_> {
             let fields = ground_fields(&row)
                 .enumerate()
                 .map(|(i, (_, field))| {
-                    m.arith(cx, None, op, field, Expr::Field(a, i), Expr::Field(b, i))
+                    m.arith(cx, None, op, field, (Expr::Field(a, i), Expr::Field(b, i)))
                 })
                 .collect();
             Expr::ReuseRecord(a, layout, fields)
