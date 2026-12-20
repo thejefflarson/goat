@@ -36,7 +36,7 @@ out="$root/target/firmware/esp32$chip"
 goat="${GOAT:-$root/target/debug/goat}"
 mkdir -p "$out"
 sed "s/(2, /($led, /" "$root/examples/blink.goat" > "$out/blink.goat"
-"$goat" build "$out/blink.goat" -o "$out/program.wasm" --target embedded --board "$chip"
+"$goat" build --wasm "$out/blink.goat" -o "$out/program.wasm" --target embedded --board "$chip"
 
 (cd "$here" && GOAT_WASM="$out/program.wasm" \
   cargo build --release --target "$rust_target" --features "$features")

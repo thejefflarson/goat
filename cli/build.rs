@@ -21,7 +21,7 @@ fn main() {
     if clippy_run() {
         std::fs::write(&embedded, []).expect("write the empty library");
     } else if let Err(reason) = build(out_dir, &embedded) {
-        println!("cargo:warning=goat build --native will not work from this binary: {reason}");
+        println!("cargo:warning=goat build will not work from this binary: {reason}");
         std::fs::write(&embedded, []).expect("write the empty library");
     }
 }

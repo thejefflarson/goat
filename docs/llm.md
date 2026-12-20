@@ -27,13 +27,13 @@ Types are inferred (Hindley-Milner), so you never write a type annotation.
 
 ```
 goat run program.goat      # compile to wasm and run it, printing the result
-goat build program.goat -o out.wasm   # just emit the wasm module
+goat build --wasm program.goat -o out.wasm   # just emit the wasm module
 goat check program.goat    # type-check only
-goat build --native program.goat -o out   # a standalone native executable
-goat build --native game.goat -o Game.app # a signed macOS app bundle (interactive programs)
+goat build program.goat -o out   # a standalone native executable
+goat build game.goat -o Game.app # a signed macOS app bundle (interactive programs)
 ```
 
-`goat build --native` emits LLVM IR and has clang link it with `libgoat_native.a`,
+`goat build` emits LLVM IR and has clang link it with `libgoat_native.a`,
 which the `goat` binary carries (`cargo build -p goat_cli` builds it in; a copy
 beside the executable or at `$GOAT_NATIVE_LIB` takes precedence). `$GOAT_CLANG` picks the clang; otherwise
 it tries `clang-23`, `clang-17`, then `clang`. The executable prints to stdout,

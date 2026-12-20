@@ -249,47 +249,7 @@ impl Instance {
     }
 }
 
-/// What one compiled module of an interactive program keeps in the instance:
-/// the closures `setup` stored and the reason of the last failed refresh. A
-/// host running two modules over one heap (a reload) keeps one of these for
-/// each and puts the running module's in the instance around its calls.
-#[derive(Clone, Copy)]
-pub struct ModuleState {
-    update: *mut u8,
-    draw: *mut u8,
-    sites: *mut u8,
-    reason: *mut u8,
-}
-
-impl Default for ModuleState {
-    fn default() -> ModuleState {
-        let none = std::ptr::null_mut();
-        ModuleState {
-            update: none,
-            draw: none,
-            sites: none,
-            reason: none,
-        }
-    }
-}
-
 impl Instance {
-    pub fn module_state(&self) -> ModuleState {
-        ModuleState {
-            update: self.raw.update,
-            draw: self.raw.draw,
-            sites: self.raw.sites,
-            reason: self.raw.reason,
-        }
-    }
-
-    pub fn set_module_state(&mut self, state: ModuleState) {
-        self.raw.update = state.update;
-        self.raw.draw = state.draw;
-        self.raw.sites = state.sites;
-        self.raw.reason = state.reason;
-    }
-
     /// Where generated code stops running its stack down: see [`crate::stack`].
     pub fn set_stack_limit(&mut self, limit: *const u8) {
         self.raw.stack_limit = limit;

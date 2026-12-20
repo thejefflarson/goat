@@ -17,8 +17,9 @@
 //! engine can run the same module. `--wasm` times modules already built, such
 //! as hand-edited ones.
 
-use goat::{EventValue, Payload, SceneSink};
-use goat_native_driver::{Interactive as NativeInteractive, Library};
+use goat::{EventValue, Payload, Scene, SceneSink};
+use goat_native_driver::interactive::Arg;
+use goat_native_driver::{Guest, Library};
 use goat_wasmtime::Interactive;
 use std::time::{Duration, Instant};
 use std::{env, fs};
@@ -256,18 +257,19 @@ struct NativeTiming {
 }
 
 fn measure_native(library: Library) -> Result<NativeTiming, String> {
-    let mut program: NativeInteractive<Counting> =
-        NativeInteractive::new(library, Counting::default())?;
+    let mut program: Guest<Scene<Counting>> = Guest::new(library, Scene(Counting::default()))?;
+    let mut model = program.setup()?;
     let (mut updates, mut draws) = (Vec::new(), Vec::new());
     let (mut update_allocs, mut draw_allocs) = (0, 0);
     for frame in 0..WARMUP + FRAMES {
         let before = program.allocations();
         let started = Instant::now();
-        program.send(&frame_event())?;
+        let event = program.event("Frame", &[Arg::Float(16.0)])?;
+        model = program.update(model, event)?;
         let update = started.elapsed();
         let mid = program.allocations();
         let started = Instant::now();
-        program.draw()?;
+        program.draw(model)?;
         let draw = started.elapsed();
         update_allocs = mid - before;
         draw_allocs = program.allocations() - mid;
@@ -276,8 +278,10 @@ fn measure_native(library: Library) -> Result<NativeTiming, String> {
             draws.push(draw);
         }
     }
-    let shapes = program.sink_mut().shapes;
-    let (_, leaked) = program.finish()?;
+    let shapes = program.host_mut().0.shapes;
+    program.release_model(model)?;
+    program.shutdown()?;
+    let leaked = program.live_allocs();
     Ok(NativeTiming {
         timing: Timing {
             update: micros(median(updates)),

@@ -23,7 +23,7 @@ picotool="${PICOTOOL:-$toolchain/picotool/picotool/picotool}"
 command -v picotool >/dev/null && picotool="$(command -v picotool)"
 
 mkdir -p "$out"
-"$goat" build "$program" --target embedded --board rp2040 -o "$out/program.wasm"
+"$goat" build --wasm "$program" --target embedded --board rp2040 -o "$out/program.wasm"
 (cd "$here" && GOAT_WASM="$out/program.wasm" cargo build --release)
 cp "$here/target/thumbv6m-none-eabi/release/goat_rp2040" "$out/goat_rp2040.elf"
 "$picotool" uf2 convert "$out/goat_rp2040.elf" "$out/goat_rp2040.uf2" --family rp2040

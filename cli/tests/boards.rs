@@ -89,7 +89,13 @@ fn the_board_flag_sizes_the_module() {
     for (name, limits) in BOARDS {
         let out = dir.path().join(format!("{name}.wasm"));
         let status = Command::new(env!("CARGO_BIN_EXE_goat"))
-            .args(["build", src.to_str().unwrap(), "--target", "embedded"])
+            .args([
+                "build",
+                "--wasm",
+                src.to_str().unwrap(),
+                "--target",
+                "embedded",
+            ])
             .args(["--board", name, "-o", out.to_str().unwrap()])
             .output()
             .unwrap();
@@ -106,14 +112,20 @@ fn a_board_needs_the_embedded_target() {
     let src = dir.path().join("p.goat");
     fs::write(&src, "1").unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_goat"))
-        .args(["build", src.to_str().unwrap(), "--board", "c6"])
+        .args(["build", "--wasm", src.to_str().unwrap(), "--board", "c6"])
         .output()
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("--board needs --target embedded"));
 
     let out = Command::new(env!("CARGO_BIN_EXE_goat"))
-        .args(["build", src.to_str().unwrap(), "--target", "embedded"])
+        .args([
+            "build",
+            "--wasm",
+            src.to_str().unwrap(),
+            "--target",
+            "embedded",
+        ])
         .args(["--board", "esp8266"])
         .output()
         .unwrap();

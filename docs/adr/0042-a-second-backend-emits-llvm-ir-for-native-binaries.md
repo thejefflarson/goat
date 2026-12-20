@@ -345,3 +345,26 @@ library any of them can link. The crate splits along that line.
 The `libgoat_native.a` name, the `GOAT_NATIVE_LIB` override and the link line do
 not change. The CLI's watch list for the nested build shrinks to the crates the
 runtime reads.
+
+### Amendment 2026-12-19: wasm is for development, machine code is for release
+
+The owner decided: "wasm is dev, and release is machine code", the same on every platform.
+
+- **`goat build` writes native machine code by default.** `goat build --wasm` writes a
+  WebAssembly module, with `--target` and `--board` sizing it; those two flags without `--wasm`
+  are an error. `--native` is still accepted and changes nothing, so existing scripts keep
+  working. When clang is missing the error says so and suggests `--wasm`. `goat run` and the live
+  editor stay on wasm.
+- **Where each runs.** Native hosts ship ahead-of-time machine code. The browser, and live
+  programs on iOS (Pulley is the only wasm interpreter that runs on iOS), run wasm. An iOS app
+  exported ahead of time through this backend is a supported path. Boards use WAMR over serial for
+  development hot-swap and native machine code for release; the native board build waits on LLVM
+  32-bit, riscv32 and Thumb-1 support.
+- **Native `dlopen` hot reload is retired.** Development runs on wasm, which already hot-reloads
+  (wasmtime on the desktop, Pulley on iOS, the browser). The `Interactive` reload loop in
+  `goat_native_driver`, its per-module `ModuleState` in the runtime (the "Reload" paragraph of the
+  traps amendment above) and the native lane of the reload conformance tests are removed. The
+  loaded-program driver `Guest` stays, for the conformance and native tests. The `goat_snapshot`,
+  `goat_refresh` and `goat_reason_part` exports the emitter writes are unused by any host now;
+  removing them is a follow-up.
+- Distribution is deferred.

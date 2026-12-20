@@ -151,8 +151,8 @@ jobs:
   # The native backend (ADR 0042) against the clang floor and a current clang.
   # The runner image ships both as versioned names; bare `clang` is a different
   # version. Only the packages that read GOAT_RUNTIME or use the native backend
-  # run under GOAT_RUNTIME=native: the llvm/ and native/ tests, the `goat build
-  # --native` CLI tests and the conformance suites. The `check` job runs every
+  # run under GOAT_RUNTIME=native: the llvm/ and native/ tests, the `goat build`
+  # CLI tests and the conformance suites. The `check` job runs every
   # other test. CLANG feeds the in-process driver, GOAT_CLANG the CLI.
   native:
     runs-on: goat-runners
@@ -236,7 +236,7 @@ jobs:
       - name: Test the llvm and native crates
         run: cargo test -p goat_llvm -p goat_native -p goat_native_driver -- --test-threads 2
 
-      - name: Test goat build --native
+      - name: Test goat build
         run: cargo test -p goat_cli --test native_build -- --test-threads 2
 
       # The AppKit host links with swiftc; --headless runs the linked binary
@@ -244,7 +244,7 @@ jobs:
       # tests above already built target/debug/goat.
       - name: Build and run an interactive example
         run: |
-          target/debug/goat build --native examples/canvas/bounce.goat -o "$RUNNER_TEMP/bounce"
+          target/debug/goat build examples/canvas/bounce.goat -o "$RUNNER_TEMP/bounce"
           "$RUNNER_TEMP/bounce" --headless 10
 
   # Keeps the front end and wasm backend buildable for wasm32 so the compiler

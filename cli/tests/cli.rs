@@ -349,6 +349,7 @@ fn the_target_flag_picks_the_number_widths() {
     let out = dir.path().join("p.wasm");
     let build = goat(&[
         "build",
+        "--wasm",
         file,
         "--target",
         "embedded",
@@ -469,7 +470,13 @@ fn build_writes_a_wasm_module() {
     let src = dir.path().join("f.goat");
     let out = dir.path().join("f.wasm");
     fs::write(&src, "1 + 2").unwrap();
-    let result = goat(&["build", src.to_str().unwrap(), "-o", out.to_str().unwrap()]);
+    let result = goat(&[
+        "build",
+        "--wasm",
+        src.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+    ]);
     assert!(result.status.success());
     assert_eq!(&fs::read(&out).unwrap()[..4], b"\0asm");
 }
@@ -566,7 +573,7 @@ fn check_and_build_warn_on_stderr_and_succeed() {
     fs::write(&path, format!("{TYPO_TAG_DECLS}{TYPO_TAG}")).unwrap();
     let path = path.to_str().unwrap();
     for command in ["check", "build"] {
-        let out = goat(&[command, path]);
+        let out = goat(&[command, path, "--wasm"]);
         assert!(out.status.success(), "{command}");
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert!(stderr.contains("warning in "), "{command}: {stderr}");

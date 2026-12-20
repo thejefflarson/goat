@@ -13,7 +13,7 @@
 //!   thread, a frame clock and the stuck-update watchdog.
 //! - [`stack`] finds the calling thread's stack, so a runaway recursion ends in
 //!   goat's stack-overflow trap.
-//! - [`standalone`] is the `main` of a binary built by `goat build --native`,
+//! - [`standalone`] is the `main` of a binary built by `goat build`,
 //!   linked from this crate's staticlib.
 //! - [`turtle`] is the headless turtle host that binary and `goat run` share.
 

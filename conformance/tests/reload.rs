@@ -4,11 +4,10 @@
 //! and on wasm; the two must stream the same pictures and give the same reason
 //! for every reset, and leave nothing allocated.
 
-use conformance::Runtime;
 use goat::{Event, HostInterface, Reloaded, SceneCommand, SceneHost};
 use goat_mir::{Session, Value};
 use goat_wasmtime::Interactive as WasmInteractive;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 #[derive(Clone, Copy)]
 enum Step {
@@ -34,15 +33,11 @@ fn compile(source: &str) -> goat_mir::Program {
     program
 }
 
-/// A program ready to load into either backend, compiled when it is loaded.
+/// A program compiled for reload when it is loaded.
 struct Module(String);
 
 fn reloadable(source: &str) -> Module {
     Module(source.to_string())
-}
-
-fn native(runtime: Runtime) -> bool {
-    runtime == Runtime::Native && goat_native_driver::clang_available()
 }
 
 impl Module {
@@ -54,84 +49,6 @@ impl Module {
         )
         .map(|c| c.code)
         .unwrap_or_else(|e| panic!("{}\n{e:?}", self.0))
-    }
-
-    fn library(&self) -> goat_native_driver::Library {
-        goat_native_driver::build(
-            goat::Profile::Desktop,
-            &self.0,
-            &HostInterface::of(goat::HostKind::Turtle),
-        )
-        .unwrap_or_else(|e| panic!("{}\n{e}", self.0))
-    }
-}
-
-/// A running program on the backend this run checks: wasm, or native under
-/// `GOAT_RUNTIME=native`.
-enum Running {
-    Wasm(WasmInteractive<SceneHost>),
-    Native(goat_native_driver::Interactive<SceneHost>),
-}
-
-impl Running {
-    fn new(runtime: Runtime, module: &Module) -> Result<Running, String> {
-        Ok(if native(runtime) {
-            Running::Native(goat_native_driver::Interactive::new(
-                module.library(),
-                SceneHost::default(),
-            )?)
-        } else {
-            Running::Wasm(WasmInteractive::new(&module.wasm(), SceneHost::default())?)
-        })
-    }
-
-    fn send(&mut self, event: &Event) -> Result<bool, String> {
-        match self {
-            Running::Wasm(p) => p.send(&event.value()),
-            Running::Native(p) => p.send(&event.value()),
-        }
-    }
-
-    fn draw(&mut self) -> Result<(), String> {
-        match self {
-            Running::Wasm(p) => p.draw(),
-            Running::Native(p) => p.draw(),
-        }
-    }
-
-    fn reload(&mut self, module: &Module) -> Result<Reloaded, String> {
-        match self {
-            Running::Wasm(p) => p.reload(&module.wasm()),
-            Running::Native(p) => p.reload(module.library()),
-        }
-    }
-
-    fn live_allocs(&mut self) -> Result<u32, String> {
-        match self {
-            Running::Wasm(p) => p.live_allocs(),
-            Running::Native(p) => Ok(p.live_allocs()),
-        }
-    }
-
-    fn heap_end(&mut self) -> Result<u64, String> {
-        match self {
-            Running::Wasm(p) => p.heap_end().map(u64::from),
-            Running::Native(p) => Ok(p.heap_end()),
-        }
-    }
-
-    fn carry_time(&self) -> Duration {
-        match self {
-            Running::Wasm(p) => p.carry_time(),
-            Running::Native(p) => p.carry_time(),
-        }
-    }
-
-    fn finish(self) -> Result<(SceneHost, u32), String> {
-        match self {
-            Running::Wasm(p) => p.finish(),
-            Running::Native(p) => p.finish(),
-        }
     }
 }
 
@@ -164,26 +81,29 @@ fn interpreted(sources: &[&str], steps: &[Step]) -> Trace {
     }
 }
 
-fn compiled(runtime: Runtime, sources: &[&str], steps: &[Step]) -> Trace {
+fn compiled(sources: &[&str], steps: &[Step]) -> Trace {
     let modules: Vec<Module> = sources.iter().map(|s| reloadable(s)).collect();
-    let mut program = Running::new(runtime, &modules[0]).expect("starts");
+    let mut program =
+        WasmInteractive::new(&modules[0].wasm(), SceneHost::default()).expect("starts");
     let mut outcomes = Vec::new();
     for step in steps {
         match *step {
             Ticks(n) => {
                 for _ in 0..n {
-                    assert!(program.send(&Event::Tick(16.0)).unwrap());
+                    assert!(program.send(&Event::Tick(16.0).value()).unwrap());
                 }
             }
             Draw => program.draw().expect("draw runs"),
-            Reload(i) => outcomes.push(match program.reload(&modules[i]).expect("reload runs") {
-                Reloaded::Refreshed => None,
-                Reloaded::Reset(reason) => Some(
-                    std::iter::once(reason.kind)
-                        .chain(reason.args)
-                        .collect::<Vec<_>>(),
-                ),
-            }),
+            Reload(i) => outcomes.push(
+                match program.reload(&modules[i].wasm()).expect("reload runs") {
+                    Reloaded::Refreshed => None,
+                    Reloaded::Reset(reason) => Some(
+                        std::iter::once(reason.kind)
+                            .chain(reason.args)
+                            .collect::<Vec<_>>(),
+                    ),
+                },
+            ),
         }
     }
     let (sink, live) = program.finish().expect("tears down");
@@ -196,9 +116,9 @@ fn compiled(runtime: Runtime, sources: &[&str], steps: &[Step]) -> Trace {
 
 /// Run the scenario on both backends, require them to agree, and return what
 /// they did.
-fn agree(runtime: Runtime, sources: &[&str], steps: &[Step]) -> Trace {
+fn agree(sources: &[&str], steps: &[Step]) -> Trace {
     let interp = interpreted(sources, steps);
-    let wasm = compiled(runtime, sources, steps);
+    let wasm = compiled(sources, steps);
     assert_eq!(wasm, interp, "the interpreter and wasm disagree");
     interp
 }
@@ -253,20 +173,18 @@ done
 draw = program(model) do change_each(model.balls, program(b) do b.draw() done) done
 "#;
 
-fn a_reload_keeps_the_data_and_rebinds_each_method_to_the_new_program(runtime: Runtime) {
+#[test]
+fn a_reload_keeps_the_data_and_rebinds_each_method_to_the_new_program() {
     let faster = BALLS.replace("speed = 5", "speed = 7");
-    let trace = agree(
-        runtime,
-        &[BALLS, &faster],
-        &[Ticks(2), Reload(1), Ticks(1), Draw],
-    );
+    let trace = agree(&[BALLS, &faster], &[Ticks(2), Reload(1), Ticks(1), Draw]);
     assert_eq!(trace.outcomes, [None]);
     assert_eq!(circles(&trace), [17.0, 27.0]);
 }
 
-fn a_reload_keeps_what_it_can_when_a_method_body_changes(runtime: Runtime) {
+#[test]
+fn a_reload_keeps_what_it_can_when_a_method_body_changes() {
     let bigger = BALLS.replace("y: 10", "y: 20");
-    let trace = agree(runtime, &[BALLS, &bigger], &[Ticks(1), Reload(1), Draw]);
+    let trace = agree(&[BALLS, &bigger], &[Ticks(1), Reload(1), Draw]);
     assert_eq!(trace.outcomes, [None]);
     assert_eq!(circles(&trace), [5.0, 15.0]);
     let at = |c: &SceneCommand| {
@@ -309,13 +227,10 @@ draw = program(model) do
 done
 "##;
 
-fn strings_variants_lists_and_scalars_all_cross_a_reload(runtime: Runtime) {
+#[test]
+fn strings_variants_lists_and_scalars_all_cross_a_reload() {
     let other = MIXED.replace("count: 7", "count: 70");
-    let trace = agree(
-        runtime,
-        &[MIXED, &other],
-        &[Ticks(2), Reload(1), Ticks(1), Draw],
-    );
+    let trace = agree(&[MIXED, &other], &[Ticks(2), Reload(1), Ticks(1), Draw]);
     assert_eq!(trace.outcomes, [None]);
     assert_eq!(texts(&trace), ["e", "lit", "run", "yes"]);
     assert_eq!(circles(&trace), [10.0]);
@@ -327,51 +242,56 @@ fn strings_variants_lists_and_scalars_all_cross_a_reload(runtime: Runtime) {
     assert_eq!(vertices, 2);
 }
 
-fn a_field_the_new_program_adds_comes_from_its_init_and_one_it_drops_goes(runtime: Runtime) {
+#[test]
+fn a_field_the_new_program_adds_comes_from_its_init_and_one_it_drops_goes() {
     let added = MIXED.replace("count: 7", "count: 7, extra: 99");
-    let trace = agree(runtime, &[MIXED, &added], &[Ticks(1), Reload(1), Draw]);
+    let trace = agree(&[MIXED, &added], &[Ticks(1), Reload(1), Draw]);
     assert_eq!(trace.outcomes, [None]);
     let dropped = MIXED
         .replace("  flag: true,\n", "")
         .replace("if model.flag then \"yes\" else \"no\" done", "\"yes\"");
-    let trace = agree(runtime, &[MIXED, &dropped], &[Ticks(1), Reload(1), Draw]);
+    let trace = agree(&[MIXED, &dropped], &[Ticks(1), Reload(1), Draw]);
     assert_eq!(trace.outcomes, [None]);
     assert_eq!(circles(&trace), [8.0]);
 }
 
-fn a_field_that_changes_type_resets_and_names_both_types(runtime: Runtime) {
+#[test]
+fn a_field_that_changes_type_resets_and_names_both_types() {
     let changed = MIXED
         .replace("count: 7", "count: \"seven\"")
         .replace("x: model.count", "x: 5")
         .replace("count: model.count + 1", "count: model.count");
-    let trace = agree(runtime, &[MIXED, &changed], &[Ticks(1), Reload(1), Draw]);
+    let trace = agree(&[MIXED, &changed], &[Ticks(1), Reload(1), Draw]);
     assert_eq!(
         trace.outcomes,
         [reason("type_changed", &["count", "Number", "String"])]
     );
 }
 
-fn an_element_a_list_gains_a_field_for_has_no_fresh_value_to_take(runtime: Runtime) {
+#[test]
+fn an_element_a_list_gains_a_field_for_has_no_fresh_value_to_take() {
     let source = r#"
 init = {dots: [{a: 1}, {a: 2}], n: 0}
 update = program(model, event) do match event do Tick(dt) then model done done
 draw = program(model) do [Circle({x: model.n, y: 0, r: 1, color: "red"})] done
 "#;
     let spun = source.replace("{a: 1}, {a: 2}", "{a: 1, spin: 0}, {a: 2, spin: 0}");
-    let trace = agree(runtime, &[source, &spun], &[Reload(1), Draw]);
+    let trace = agree(&[source, &spun], &[Reload(1), Draw]);
     assert_eq!(trace.outcomes, [reason("field_added", &["spin"])]);
 }
 
-fn a_tag_the_new_type_lacks_resets_as_reshaped(runtime: Runtime) {
+#[test]
+fn a_tag_the_new_type_lacks_resets_as_reshaped() {
     let new = MIXED
         .replace("= Run(_) |", "= Walk(_) |")
         .replace("Run(3)", "Walk(3)")
         .replace("Run(n) then \"run\"", "Walk(n) then \"run\"");
-    let trace = agree(runtime, &[MIXED, &new], &[Reload(1), Draw]);
+    let trace = agree(&[MIXED, &new], &[Reload(1), Draw]);
     assert_eq!(trace.outcomes, [reason("reshaped", &[])]);
 }
 
-fn a_method_whose_closure_captures_a_local_resets_and_names_it(runtime: Runtime) {
+#[test]
+fn a_method_whose_closure_captures_a_local_resets_and_names_it() {
     let source = r#"
 make_ball = program(k) do
   {x: 0, update: program(self) do {...self, x: self.x + k} done}
@@ -382,7 +302,7 @@ update = program(model, event) do
 done
 draw = program(model) do [Circle({x: model.ball.x, y: 0, r: 1, color: "red"})] done
 "#;
-    let trace = agree(runtime, &[source, source], &[Ticks(2), Reload(1), Draw]);
+    let trace = agree(&[source, source], &[Ticks(2), Reload(1), Draw]);
     assert_eq!(
         trace.outcomes,
         [reason("method_captures", &["update", "k"])]
@@ -390,7 +310,8 @@ draw = program(model) do [Circle({x: model.ball.x, y: 0, r: 1, color: "red"})] d
     assert_eq!(circles(&trace), [0.0], "the model started over");
 }
 
-fn two_literals_with_one_site_key_reset_as_ambiguous(runtime: Runtime) {
+#[test]
+fn two_literals_with_one_site_key_reset_as_ambiguous() {
     let source = r#"
 make = program(up) do
   if up then {x: 0, update: program(self) do {...self, x: self.x + 1} done}
@@ -402,20 +323,20 @@ update = program(model, event) do
 done
 draw = program(model) do [Circle({x: model.ball.x, y: 0, r: 1, color: "red"})] done
 "#;
-    let trace = agree(runtime, &[source, source], &[Ticks(3), Reload(1), Draw]);
+    let trace = agree(&[source, source], &[Ticks(3), Reload(1), Draw]);
     assert_eq!(trace.outcomes, [reason("ambiguous_site", &["update"])]);
 }
 
-fn renaming_the_binding_that_made_a_method_resets_and_names_the_binding_that_is_gone(
-    runtime: Runtime,
-) {
+#[test]
+fn renaming_the_binding_that_made_a_method_resets_and_names_the_binding_that_is_gone() {
     let renamed = BALLS.replace("make_ball", "new_ball");
-    let trace = agree(runtime, &[BALLS, &renamed], &[Ticks(1), Reload(1), Draw]);
+    let trace = agree(&[BALLS, &renamed], &[Ticks(1), Reload(1), Draw]);
     assert_eq!(trace.outcomes, [reason("binding_gone", &["make_ball"])]);
     assert_eq!(circles(&trace), [0.0, 10.0], "the model started over");
 }
 
-fn a_method_the_new_type_lacks_or_gains_resets(runtime: Runtime) {
+#[test]
+fn a_method_the_new_type_lacks_or_gains_resets() {
     let without = BALLS.replace(
         "    update: program(self) do {...self, x: self.x + speed} done,\n",
         "",
@@ -424,13 +345,14 @@ fn a_method_the_new_type_lacks_or_gains_resets(runtime: Runtime) {
         "balls: change_each(model.balls, program(b) do b.update() done)",
         "balls: model.balls",
     );
-    let trace = agree(runtime, &[BALLS, &without], &[Reload(1), Draw]);
+    let trace = agree(&[BALLS, &without], &[Reload(1), Draw]);
     assert_eq!(trace.outcomes, [reason("method_lost", &["update"])]);
-    let trace = agree(runtime, &[&without, BALLS], &[Reload(1), Draw]);
+    let trace = agree(&[&without, BALLS], &[Reload(1), Draw]);
     assert_eq!(trace.outcomes, [reason("method_added", &["update"])]);
 }
 
-fn a_method_literal_in_a_polymorphic_function_rebinds_at_each_type(runtime: Runtime) {
+#[test]
+fn a_method_literal_in_a_polymorphic_function_rebinds_at_each_type() {
     let source = r#"
 make = program(v) do {value: v, get: program(self) do self.value done} done
 init = {num: make(4), text: make("hi"), n: 0}
@@ -443,13 +365,14 @@ draw = program(model) do
 done
 "#;
     let edited = source.replace("y: 0, r: 1", "y: 1, r: 1");
-    let trace = agree(runtime, &[source, &edited], &[Ticks(2), Reload(1), Draw]);
+    let trace = agree(&[source, &edited], &[Ticks(2), Reload(1), Draw]);
     assert_eq!(trace.outcomes, [None]);
     assert_eq!(circles(&trace), [6.0]);
     assert_eq!(texts(&trace), ["hi"]);
 }
 
-fn a_method_inherited_by_a_spread_keeps_the_site_of_the_literal_that_wrote_it(runtime: Runtime) {
+#[test]
+fn a_method_inherited_by_a_spread_keeps_the_site_of_the_literal_that_wrote_it() {
     let source = r#"
 ball = {x: 1, moved: program(self) do {...self, x: self.x + 10} done}
 big = {...ball, size: 5}
@@ -460,26 +383,19 @@ done
 draw = program(model) do [Circle({x: model.thing.x, y: 0, r: model.thing.size, color: "red"})] done
 "#;
     let edited = source.replace("x + 10", "x + 100");
-    let trace = agree(
-        runtime,
-        &[source, &edited],
-        &[Ticks(1), Reload(1), Ticks(1), Draw],
-    );
+    let trace = agree(&[source, &edited], &[Ticks(1), Reload(1), Ticks(1), Draw]);
     assert_eq!(trace.outcomes, [None]);
     assert_eq!(circles(&trace), [121.0]);
 }
 
-fn a_reload_of_a_model_with_no_balls_works_too(runtime: Runtime) {
+#[test]
+fn a_reload_of_a_model_with_no_balls_works_too() {
     let counter = r#"
 init = {n: 0}
 update = program(model, event) do match event do Tick(dt) then {n: model.n + 1} done done
 draw = program(model) do [Circle({x: model.n, y: 0, r: 1, color: "red"})] done
 "#;
-    let trace = agree(
-        runtime,
-        &[counter, counter],
-        &[Ticks(3), Reload(1), Ticks(1), Draw],
-    );
+    let trace = agree(&[counter, counter], &[Ticks(3), Reload(1), Ticks(1), Draw]);
     assert_eq!(circles(&trace), [4.0]);
 }
 
@@ -501,9 +417,9 @@ update = program(model, event) do match event do Tick(dt) then {...model, n: mod
 draw = program(model) do [Circle({x: model.a.r + model.b.g + model.n, y: 0, r: 1, color: "red"})] done
 "#;
 
-fn a_model_of_static_records_survives_a_reload(runtime: Runtime) {
+#[test]
+fn a_model_of_static_records_survives_a_reload() {
     let trace = agree(
-        runtime,
         &[STATIC_PALETTE, STATIC_PALETTE, STATIC_PALETTE],
         &[Ticks(1), Reload(1), Draw, Ticks(1), Reload(2), Draw],
     );
@@ -516,8 +432,9 @@ update = program(model, event) do match event do Tick(dt) then {...model, n: mod
 draw = program(model) do [Circle({x: model.a.r + model.b.g + model.n, y: 0, r: 1, color: "red"})] done
 "#;
 
-fn a_record_held_in_two_places_is_rebuilt_once(runtime: Runtime) {
-    let trace = agree(runtime, &[SHARED, SHARED], &[Ticks(1), Reload(1), Draw]);
+#[test]
+fn a_record_held_in_two_places_is_rebuilt_once() {
+    let trace = agree(&[SHARED, SHARED], &[Ticks(1), Reload(1), Draw]);
     assert_eq!(circles(&trace), [4.0]);
 
     let program = compile(SHARED);
@@ -531,9 +448,10 @@ fn a_record_held_in_two_places_is_rebuilt_once(runtime: Runtime) {
     assert_eq!(after[0], after[1], "the refreshed model shares it too");
 
     let live = |source: &str| {
-        let mut program = Running::new(runtime, &reloadable(source)).unwrap();
+        let mut program =
+            WasmInteractive::new(&reloadable(source).wasm(), SceneHost::default()).unwrap();
         let before = program.live_allocs().unwrap();
-        program.reload(&reloadable(source)).unwrap();
+        program.reload(&reloadable(source).wasm()).unwrap();
         let after = program.live_allocs().unwrap();
         program.finish().unwrap();
         (before, after)
@@ -590,14 +508,11 @@ fn first_line_x(trace: &Trace) -> f64 {
         .expect("a line was drawn")
 }
 
-fn the_interpreter_and_wasm_agree_across_a_reload_of_hundreds_of_balls(runtime: Runtime) {
+#[test]
+fn the_interpreter_and_wasm_agree_across_a_reload_of_hundreds_of_balls() {
     let old = many_balls(300);
     let new = old.replace("speed = 1", "speed = 10");
-    let trace = agree(
-        runtime,
-        &[&old, &new],
-        &[Ticks(1), Reload(1), Ticks(1), Draw],
-    );
+    let trace = agree(&[&old, &new], &[Ticks(1), Reload(1), Ticks(1), Draw]);
     assert_eq!(trace.outcomes, [None]);
     assert_eq!(
         trace
@@ -610,15 +525,16 @@ fn the_interpreter_and_wasm_agree_across_a_reload_of_hundreds_of_balls(runtime: 
     assert_eq!(first_line_x(&trace), 12.0);
 }
 
-fn ten_thousand_balls_reload_in_well_under_a_frame_and_every_method_is_rebound(runtime: Runtime) {
+#[test]
+fn ten_thousand_balls_reload_in_well_under_a_frame_and_every_method_is_rebound() {
     let old = many_balls(10_000);
     let new = old.replace("speed = 1", "speed = 10");
     let (old, new) = (reloadable(&old), reloadable(&new));
-    let mut program = Running::new(runtime, &old).expect("starts");
-    assert!(program.send(&Event::Tick(16.0)).unwrap());
+    let mut program = WasmInteractive::new(&old.wasm(), SceneHost::default()).expect("starts");
+    assert!(program.send(&Event::Tick(16.0).value()).unwrap());
     let heap_before = program.heap_end().unwrap();
     let started = Instant::now();
-    let reloaded = program.reload(&new).expect("reloads");
+    let reloaded = program.reload(&new.wasm()).expect("reloads");
     let took = started.elapsed();
     assert_eq!(reloaded, Reloaded::Refreshed);
     let carried = program.carry_time();
@@ -631,7 +547,7 @@ fn ten_thousand_balls_reload_in_well_under_a_frame_and_every_method_is_rebound(r
         carried.as_millis() < 1000,
         "snapshot and refresh took {carried:?}, over the 1000 ms frame budget"
     );
-    assert!(program.send(&Event::Tick(16.0)).unwrap());
+    assert!(program.send(&Event::Tick(16.0).value()).unwrap());
     program.draw().unwrap();
     let (sink, live) = program.finish().unwrap();
     assert_eq!(live, 0, "leaked");
@@ -649,18 +565,18 @@ fn ten_thousand_balls_reload_in_well_under_a_frame_and_every_method_is_rebound(r
     assert_eq!(lines[9_999], 10_000.0 + 1.0 + 10.0);
 }
 
-fn repeated_reloads_return_the_live_count_and_the_heap_high_water_mark_to_where_they_began(
-    runtime: Runtime,
-) {
+#[test]
+fn repeated_reloads_return_the_live_count_and_the_heap_high_water_mark_to_where_they_began() {
     let source = many_balls(200);
     let edits: Vec<Module> = (1..=8)
         .map(|round| reloadable(&source.replace("speed = 1", &format!("speed = {round}"))))
         .collect();
-    let mut program = Running::new(runtime, &reloadable(&source)).expect("starts");
+    let mut program =
+        WasmInteractive::new(&reloadable(&source).wasm(), SceneHost::default()).expect("starts");
     let mut marks = Vec::new();
     for module in &edits {
-        assert!(program.send(&Event::Tick(16.0)).unwrap());
-        assert_eq!(program.reload(module).unwrap(), Reloaded::Refreshed);
+        assert!(program.send(&Event::Tick(16.0).value()).unwrap());
+        assert_eq!(program.reload(&module.wasm()).unwrap(), Reloaded::Refreshed);
         marks.push((program.live_allocs().unwrap(), program.heap_end().unwrap()));
     }
     let (live, heap) = marks[1];
@@ -670,16 +586,18 @@ fn repeated_reloads_return_the_live_count_and_the_heap_high_water_mark_to_where_
     program.finish().unwrap();
 }
 
-fn a_reset_also_frees_the_old_modules_static_data(runtime: Runtime) {
+#[test]
+fn a_reset_also_frees_the_old_modules_static_data() {
     let source = BALLS;
     let reset: Vec<Module> = (1..=6)
         .map(|round| reloadable(&BALLS.replace("make_ball", &format!("make_{round}"))))
         .collect();
-    let mut program = Running::new(runtime, &reloadable(source)).expect("starts");
+    let mut program =
+        WasmInteractive::new(&reloadable(source).wasm(), SceneHost::default()).expect("starts");
     let mut marks = Vec::new();
     for module in &reset {
         assert!(matches!(
-            program.reload(module).unwrap(),
+            program.reload(&module.wasm()).unwrap(),
             Reloaded::Reset(_)
         ));
         marks.push((program.live_allocs().unwrap(), program.heap_end().unwrap()));
@@ -706,11 +624,15 @@ draw = program(model) do [Text({{x: 0, y: 0, text: model.name, color: "red"}})] 
     ))
 }
 
-fn a_trap_while_carrying_the_model_over_resets_as_reshaped_on_both_backends(runtime: Runtime) {
-    let mut program = Running::new(runtime, &nested("old")).expect("starts");
-    let outcome = program.reload(&nested("new")).expect("reload survives");
+#[test]
+fn a_trap_while_carrying_the_model_over_resets_as_reshaped_on_both_backends() {
+    let mut program =
+        WasmInteractive::new(&nested("old").wasm(), SceneHost::default()).expect("starts");
+    let outcome = program
+        .reload(&nested("new").wasm())
+        .expect("reload survives");
     assert_eq!(outcome, Reloaded::Reset(goat::ResetReason::reshaped()));
-    program.send(&Event::Tick(16.0)).unwrap();
+    program.send(&Event::Tick(16.0).value()).unwrap();
     program.draw().unwrap();
     let (host, live) = program.finish().unwrap();
     assert_eq!(live, 0, "the half-consumed old model leaked");
@@ -722,5 +644,3 @@ fn a_trap_while_carrying_the_model_over_resets_as_reshaped_on_both_backends(runt
         host.commands
     );
 }
-
-conformance::suite!(Wasmtime Native; a_reload_keeps_the_data_and_rebinds_each_method_to_the_new_program a_reload_keeps_what_it_can_when_a_method_body_changes strings_variants_lists_and_scalars_all_cross_a_reload a_field_the_new_program_adds_comes_from_its_init_and_one_it_drops_goes a_field_that_changes_type_resets_and_names_both_types an_element_a_list_gains_a_field_for_has_no_fresh_value_to_take a_tag_the_new_type_lacks_resets_as_reshaped a_method_whose_closure_captures_a_local_resets_and_names_it two_literals_with_one_site_key_reset_as_ambiguous renaming_the_binding_that_made_a_method_resets_and_names_the_binding_that_is_gone a_method_the_new_type_lacks_or_gains_resets a_method_literal_in_a_polymorphic_function_rebinds_at_each_type a_method_inherited_by_a_spread_keeps_the_site_of_the_literal_that_wrote_it a_reload_of_a_model_with_no_balls_works_too a_model_of_static_records_survives_a_reload a_record_held_in_two_places_is_rebuilt_once the_interpreter_and_wasm_agree_across_a_reload_of_hundreds_of_balls ten_thousand_balls_reload_in_well_under_a_frame_and_every_method_is_rebound repeated_reloads_return_the_live_count_and_the_heap_high_water_mark_to_where_they_began a_reset_also_frees_the_old_modules_static_data a_trap_while_carrying_the_model_over_resets_as_reshaped_on_both_backends);

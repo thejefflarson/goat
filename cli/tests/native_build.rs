@@ -1,4 +1,4 @@
-//! `goat build --native`: a program becomes a standalone executable whose output
+//! `goat build`: a program becomes a standalone executable whose output
 //! matches `goat run`'s. Skips when clang is not installed.
 
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ fn build_native_with(
     std::fs::write(&program, source).unwrap();
     let exe = dir.join(name);
     let out = Command::new(GOAT)
-        .args(["build", "--native"])
+        .arg("build")
         .args(flags)
         .arg(&program)
         .arg("-o")
@@ -166,7 +166,7 @@ fn an_app_is_refused_off_macos() {
     needs_clang!();
     let dir = tempfile::tempdir().unwrap();
     let out = Command::new(GOAT)
-        .args(["build", "--native", SPIRAL, "-o"])
+        .args(["build", SPIRAL, "-o"])
         .arg(dir.path().join("Spiral.app"))
         .output()
         .unwrap();
@@ -306,7 +306,7 @@ mod window_host {
 
     fn build_app(dir: &Path, source_file: &str, app: &str) -> Output {
         Command::new(GOAT)
-            .args(["build", "--native", source_file, "-o"])
+            .args(["build", source_file, "-o"])
             .arg(dir.join(app))
             .env_remove("GOAT_NATIVE_LIB")
             .output()
@@ -456,7 +456,7 @@ fn a_clang_that_does_not_run_is_named() {
     let program = dir.path().join("p.goat");
     std::fs::write(&program, "print(1)").unwrap();
     let out = Command::new(GOAT)
-        .args(["build", "--native"])
+        .arg("build")
         .arg(&program)
         .env("GOAT_CLANG", "no-such-clang")
         .env_remove("GOAT_NATIVE_LIB")
@@ -472,7 +472,7 @@ fn a_missing_clang_says_how_to_install_it() {
     let program = dir.path().join("p.goat");
     std::fs::write(&program, "print(1)").unwrap();
     let out = Command::new(GOAT)
-        .args(["build", "--native"])
+        .arg("build")
         .arg(&program)
         .env("PATH", "")
         .env_remove("GOAT_CLANG")
@@ -489,6 +489,43 @@ fn a_missing_clang_says_how_to_install_it() {
         stderr.contains("needs clang") && stderr.contains(fix),
         "{stderr}"
     );
+    assert!(stderr.contains("goat build --wasm"), "{stderr}");
+}
+
+#[test]
+fn the_native_flag_changes_nothing() {
+    needs_clang!();
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("p.goat");
+    std::fs::write(&program, "print(1 + 2)").unwrap();
+    let exe = dir.path().join("p");
+    let status = Command::new(GOAT)
+        .args(["build", "--native"])
+        .arg(&program)
+        .arg("-o")
+        .arg(&exe)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(Command::new(&exe).output().unwrap().stdout, b"3\n");
+}
+
+#[test]
+fn a_wasm_size_flag_without_wasm_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("p.goat");
+    std::fs::write(&program, "1 + 2").unwrap();
+    for flag in [["--target", "embedded"], ["--board", "c6"]] {
+        let out = Command::new(GOAT)
+            .arg("build")
+            .arg(&program)
+            .args(flag)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("add --wasm"), "{stderr}");
+    }
 }
 
 #[test]
@@ -502,7 +539,7 @@ fn a_plain_build_of_the_cli_carries_the_runtime_library() {
     std::fs::write(&program, "print(\"alone\")").unwrap();
     let exe = dir.path().join("hello");
     let out = Command::new(&copy)
-        .args(["build", "--native"])
+        .arg("build")
         .arg(&program)
         .arg("-o")
         .arg(&exe)
@@ -525,7 +562,7 @@ fn a_missing_library_override_is_named() {
     let program = dir.path().join("p.goat");
     std::fs::write(&program, "print(1)").unwrap();
     let out = Command::new(GOAT)
-        .args(["build", "--native"])
+        .arg("build")
         .arg(&program)
         .arg("-o")
         .arg(dir.path().join("p"))
