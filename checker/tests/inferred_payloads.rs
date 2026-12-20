@@ -461,3 +461,38 @@ fn more_slots_than_a_group_allows_is_a_spanned_error() {
     let lists = format!("tag T = A({}, [_]) 1", vec!["_"; 4096].join(", "));
     assert!(check(&lists).is_err());
 }
+
+fn messages(source: &str) -> Vec<String> {
+    errors_of(PRELUDE, source)
+        .into_iter()
+        .map(|e| e.message)
+        .collect()
+}
+
+#[test]
+fn a_clash_inside_another_group_keeps_its_own_message() {
+    let stack = "tag Stack = Bot | Push(_, Stack) ";
+    assert_eq!(
+        messages(&format!("{stack}x = [Push(1, Push(\"a\", Bot)), 2] 1")),
+        [
+            "a `Stack` holds one kind of thing; this is a String but the earlier items are Numbers",
+            "type mismatch: expected `Stack(Number)`, found `Number`",
+        ]
+    );
+    assert_eq!(
+        messages(&format!("{stack}x = Push([1, \"a\"], Push(2, Bot)) 1")),
+        [
+            "a list holds one kind of thing; this is a String but the earlier items are Numbers",
+            "type mismatch: expected `List(Number)`, found `Number`",
+        ]
+    );
+    assert_eq!(
+        messages(&format!(
+            "tag Pile = Nil | Cons(_, Pile) {stack}x = Cons(Push(1, Push(\"a\", Bot)), Cons(1, Nil)) 1"
+        )),
+        [
+            "a `Stack` holds one kind of thing; this is a String but the earlier items are Numbers",
+            "type mismatch: expected `Stack(Number)`, found `Number`",
+        ]
+    );
+}

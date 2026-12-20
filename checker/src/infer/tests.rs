@@ -147,16 +147,8 @@ fn a_missing_field_error_names_the_field_whatever_its_wording() {
     for error in errors.iter_mut() {
         error.message = "reworded".into();
     }
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.missing_field.as_deref() == Some("a"))
-    );
-    assert!(
-        errors
-            .iter()
-            .all(|e| e.missing_field.as_deref() != Some("b"))
-    );
+    assert!(errors.iter().any(|e| e.subject.as_deref() == Some("a")));
+    assert!(errors.iter().all(|e| e.subject.as_deref() != Some("b")));
 }
 
 fn appendable(inf: &mut Inferer, ty: &Ty) -> Result<(), String> {

@@ -15,7 +15,7 @@ pub fn violation_message(
     names: &Names,
     op: Option<&str>,
 ) -> String {
-    describe(violation, whole, names, op).1
+    describe_violation(violation, whole, names, op).1
 }
 
 /// The error for a type that failed its kind, tagged [`ErrorKind::Mismatch`]
@@ -27,11 +27,12 @@ pub fn violation_error(
     names: &Names,
     op: Option<&str>,
 ) -> GoatError {
-    let (kind, message) = describe(violation, whole, names, op);
+    let (kind, message) = describe_violation(violation, whole, names, op);
     GoatError::new(span, message).of_kind(kind)
 }
 
-fn describe(
+/// The error kind and message for a type that failed its kind.
+pub fn describe_violation(
     violation: &Violation,
     whole: &Ty,
     names: &Names,

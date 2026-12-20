@@ -317,11 +317,15 @@ impl Solver {
                 let clashed = &mut self.diag.errors[before + clash];
                 clashed.message = message;
                 clashed.kind = ErrorKind::ItemClash;
+                clashed.subject = Some(group.name.as_str().into());
             }
             let mut index = 0;
             self.diag.errors.retain(|error| {
                 index += 1;
-                !(since < index && index <= before && error.kind == ErrorKind::ItemClash)
+                !(since < index
+                    && index <= before
+                    && error.kind == ErrorKind::ItemClash
+                    && error.subject.as_deref() == Some(group.name.as_str()))
             });
         }
     }

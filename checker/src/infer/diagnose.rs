@@ -1,7 +1,7 @@
 use super::{Diagnostics, Inferer, Solver};
 use crate::error::{ErrorKind, GoatError, Label, mismatch_message};
 use crate::hir::{BinOp, Expr, ExprKind, Span, Symbol};
-use crate::kinds::{Kind, Kinds, Violation, violation_error, violation_message};
+use crate::kinds::{Kind, Kinds, Violation, describe_violation, violation_error};
 use crate::ty::{Names, show, show_exact};
 use crate::ty::{Row, Ty, TypeVar};
 use goat_unify::budget::MAX_UNFOLDED_DEPTH;
@@ -388,7 +388,7 @@ impl Solver {
             };
             let error = self.error_with_row_origin(span, message, rows);
             match field {
-                Some(label) => error.missing_field(label),
+                Some(label) => error.about(ErrorKind::MissingField, label),
                 None => error,
             }
         }
@@ -454,11 +454,8 @@ impl Solver {
     ) -> GoatError {
         match forced.map(|at| &self.u.report.forced_absent[at]) {
             Some(forced) => {
-                let kind = match forced.why {
-                    Forced::Cycle => ErrorKind::Cycle,
-                    _ => ErrorKind::Other,
-                };
-                GoatError::new(forced.span, self.diag.forced_message(&forced.why, label))
+                let (kind, message) = self.diag.forced_message(&forced.why, label);
+                GoatError::new(forced.span, message)
                     .of_kind(kind)
                     .with_label(span, format!("`{label}` is needed here"))
             }
@@ -531,22 +528,26 @@ impl Diagnostics {
         }
     }
 
-    pub(super) fn forced_message(&self, why: &Forced, label: &str) -> String {
+    pub(super) fn forced_message(&self, why: &Forced, label: &str) -> (ErrorKind, String) {
         match why {
             Forced::Clash { a, b } => {
                 let (a, b) = (self.text(a), self.text(b));
-                format!(
-                    "`{label}` is a `{a}` in one record and a `{b}` in the other, so neither can have it"
+                (
+                    ErrorKind::Other,
+                    format!(
+                        "`{label}` is a `{a}` in one record and a `{b}` in the other, so neither can have it"
+                    ),
                 )
             }
-            Forced::Cycle => {
-                "this record would have to contain itself, which can't be built".to_string()
-            }
+            Forced::Cycle => (
+                ErrorKind::Cycle,
+                "this record would have to contain itself, which can't be built".to_string(),
+            ),
             Forced::Violation {
                 violation,
                 whole,
                 op,
-            } => violation_message(violation, whole, &self.names, *op),
+            } => describe_violation(violation, whole, &self.names, *op),
         }
     }
 
