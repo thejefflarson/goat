@@ -4,7 +4,7 @@ use goat_checker::lower::{Lowered, PreludeLowered, lower_with_vocab};
 use goat_checker::{Checked, GoatError, Vocab, check_lowered, check_with_stats as check_stats};
 use goat_interface::turtle;
 use goat_interface::{HostInterface, HostKind};
-use goat_unify::stats::Stats;
+use goat_unify::stats::{CallClass, Stats};
 use std::sync::LazyLock;
 
 /// The turtle's complete prelude: the standard library, its `foreign`
@@ -39,6 +39,29 @@ pub fn check_with_stats(
     } else {
         check_stats(prelude, &vocab(), source, stats)
     }
+}
+
+/// The unifier work `stats` counted, which does not depend on the machine: the top-level
+/// unifications plus the record pairs they unified. Zero in a release build, whose unifier does
+/// not count. `stats` must come from [`Stats::classing_calls`].
+pub fn unify_work_of(stats: &Stats) -> u64 {
+    let calls: u64 = [
+        CallClass::Covered,
+        CallClass::Maybe,
+        CallClass::Rec,
+        CallClass::Large,
+    ]
+    .into_iter()
+    .map(|class| stats.calls(class))
+    .sum();
+    calls + stats.rows().0
+}
+
+/// Check `source` and count the [`unify_work_of`] it took.
+pub fn unify_work(prelude: &str, source: &str) -> (Result<Checked, Vec<GoatError>>, u64) {
+    let mut stats = Stats::classing_calls();
+    let checked = check_with_stats(prelude, source, &mut stats);
+    (checked, unify_work_of(&stats))
 }
 
 /// Check `source` under the turtle's prelude and vocabulary.

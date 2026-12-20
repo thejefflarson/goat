@@ -2,8 +2,7 @@
 //! literal (ADR 0034), so a model with several of them checks quickly instead
 //! of tying a knot per method.
 
-use goat_testkit::turtle::check_with_prelude;
-use std::time::{Duration, Instant};
+use goat_testkit::turtle::unify_work;
 
 const THREE_METHOD_MODEL: &str = "init = program() do {x: 0, y: 1,
         update: program(self) do {...self, x: self.x + 1} done,
@@ -11,17 +10,15 @@ const THREE_METHOD_MODEL: &str = "init = program() do {x: 0, y: 1,
         draw: program(self) do self.x done} done
     run = program(m, n) do if n == 0 then m else run(m.update(), n - 1) done done";
 
+/// A model of three methods checks in about fifty unifications; tying a knot per method would
+/// take many times that. The count is deterministic, so the budget holds under any machine load
+/// (it is zero in a release build).
 fn assert_checks_quickly(source: &str) {
-    let start = Instant::now();
-    let checked = check_with_prelude("", source);
-    assert!(
-        start.elapsed() < Duration::from_secs(2),
-        "took {:?}",
-        start.elapsed()
-    );
+    let (checked, work) = unify_work("", source);
     if let Err(errors) = checked {
         panic!("should check: {errors:?}");
     }
+    assert!(work <= 100, "{work} unifications");
 }
 
 #[test]

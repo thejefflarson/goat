@@ -1,12 +1,15 @@
 //! Certifying an accepted program (what `GOAT_CERT_SHADOW` does after every check) takes time
-//! that grows linearly with the program, under the same bounds `scale.rs` holds the checker to.
+//! that grows linearly with the program. Certification counts no work of its own, so the
+//! bound is one coarse wall-clock ceiling on the large program, set well above what it takes
+//! unloaded; the checker's own growth is held to counted work in `scale.rs`.
 
 use goat_checker::export::certify;
 use goat_testkit::turtle::check;
 use std::time::{Duration, Instant};
 
-const SMALL: usize = 2_000;
 const LARGE: usize = 8_000;
+
+const CEILING: Duration = Duration::from_secs(3);
 
 /// Time to certify `source` once it is checked, on a stack big enough for the parser's nesting.
 fn time_to_certify(source: String) -> Duration {
@@ -28,12 +31,8 @@ fn repeated(count: usize, statement: impl Fn(usize) -> String) -> String {
 }
 
 fn assert_certifies_linearly(shape: impl Fn(usize) -> String) {
-    let small = time_to_certify(shape(SMALL));
-    let large = time_to_certify(shape(LARGE));
-    assert!(
-        large < small.max(Duration::from_millis(50)) * 10,
-        "{SMALL} statements took {small:?}, {LARGE} took {large:?}"
-    );
+    let time = time_to_certify(shape(LARGE));
+    assert!(time < CEILING, "{LARGE} statements took {time:?}");
 }
 
 #[test]

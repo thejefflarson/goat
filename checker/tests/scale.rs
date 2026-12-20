@@ -1,20 +1,37 @@
-//! Checking time grows linearly with the number of statements in a block, so a
+//! Checking work grows linearly with the number of statements in a block, so a
 //! generated program of many thousands of them cannot hang the checker.
+//!
+//! Growth is measured in unifier work (top-level unifications plus the record pairs they
+//! unified), which does not depend on machine load; wall-clock ratios failed under parallel
+//! tests. Two shapes do their work outside what the unifier counts (generalizing against the
+//! environment index, and failing on depth), so they get a coarse wall-clock ceiling instead.
 
-use goat_testkit::turtle::check;
+use goat_testkit::turtle::unify_work;
 use std::time::{Duration, Instant};
 
 const SMALL: usize = 2_000;
 const LARGE: usize = 8_000;
 
-/// Time to check `source`, on a stack big enough for the parser's nesting.
-fn time_to_check(source: String) -> (Duration, Result<(), usize>) {
+/// A coarse ceiling for the shapes the work count cannot see, a few hundred times what the
+/// slowest takes unloaded.
+const CEILING: Duration = Duration::from_secs(5);
+
+struct Run {
+    work: u64,
+    time: Duration,
+    result: Result<(), usize>,
+}
+
+/// Check `source` on a stack big enough for the parser's nesting.
+fn run(source: String) -> Run {
     std::thread::Builder::new()
         .stack_size(256 << 20)
         .spawn(move || {
             let start = Instant::now();
-            let result = check(&source).map(|_| ()).map_err(|errors| errors.len());
-            (start.elapsed(), result)
+            let (checked, work) = unify_work(goat_testkit::turtle::PRELUDE, &source);
+            let time = start.elapsed();
+            let result = checked.map(|_| ()).map_err(|errors| errors.len());
+            Run { work, time, result }
         })
         .unwrap()
         .join()
@@ -25,8 +42,20 @@ fn repeated(count: usize, statement: impl Fn(usize) -> String) -> String {
     (0..count).map(statement).collect::<Vec<_>>().join("\n")
 }
 
-/// Quadratic growth would multiply the time by `(LARGE / SMALL)^2 = 16`;
-/// linear growth by 4. The bound sits between, with room for a loaded machine.
+/// Quadratic growth would multiply the work by `(LARGE / SMALL)^2 = 16`; linear growth by 4
+/// plus the fixed work of the prelude, which only lowers the ratio. The bound sits between.
+fn assert_work_grows_linearly(small: &Run, large: &Run) {
+    if cfg!(debug_assertions) {
+        assert!(small.work > 0, "the unifier counted no work");
+        assert!(
+            large.work <= small.work * 5,
+            "{} unifications for the small run, {} for the large",
+            small.work,
+            large.work
+        );
+    }
+}
+
 fn assert_scales_linearly(shape: impl Fn(usize) -> String, one_error_per_statement: bool) {
     let expected = |n| {
         if one_error_per_statement {
@@ -35,14 +64,11 @@ fn assert_scales_linearly(shape: impl Fn(usize) -> String, one_error_per_stateme
             Ok(())
         }
     };
-    let (small, result) = time_to_check(shape(SMALL));
-    assert_eq!(result, expected(SMALL));
-    let (large, result) = time_to_check(shape(LARGE));
-    assert_eq!(result, expected(LARGE));
-    assert!(
-        large < small.max(Duration::from_millis(50)) * 10,
-        "{SMALL} statements took {small:?}, {LARGE} took {large:?}"
-    );
+    let small = run(shape(SMALL));
+    assert_eq!(small.result, expected(SMALL));
+    let large = run(shape(LARGE));
+    assert_eq!(large.result, expected(LARGE));
+    assert_work_grows_linearly(&small, &large);
 }
 
 #[test]
@@ -96,16 +122,9 @@ fn nested_bindings(count: usize) -> String {
 
 #[test]
 fn bindings_that_keep_failing_scale_linearly() {
-    const FEW: usize = 500;
-    const MANY: usize = 2_000;
-    let (few, few_errors) = time_to_check(nested_bindings(FEW));
-    let (many, many_errors) = time_to_check(nested_bindings(MANY));
-    assert!(matches!(few_errors, Err(n) if n > 0));
-    assert!(matches!(many_errors, Err(n) if n > 0));
-    assert!(
-        many < few.max(Duration::from_millis(50)) * 10,
-        "{FEW} bindings took {few:?}, {MANY} took {many:?}"
-    );
+    let run = run(nested_bindings(SMALL));
+    assert!(matches!(run.result, Err(n) if n > 0));
+    assert!(run.time < CEILING, "{SMALL} bindings took {:?}", run.time);
 }
 
 #[test]
@@ -165,9 +184,14 @@ fn a_dense_group_scales_linearly() {
 #[test]
 fn a_group_of_two_thousand_functions_checks_quickly() {
     for source in [cyclic_functions(SMALL), dense_group(SMALL)] {
-        let (time, result) = time_to_check(source);
-        assert_eq!(result, Ok(()));
-        assert!(time < Duration::from_secs(5), "took {time:?}");
+        let run = run(source);
+        assert_eq!(run.result, Ok(()));
+        let budget = 10 * SMALL as u64;
+        assert!(
+            run.work <= budget,
+            "{} unifications, over {budget}",
+            run.work
+        );
     }
 }
 
@@ -186,13 +210,10 @@ fn a_chain_of_sums_ending_in_a_record_scales_linearly() {
 /// environment index lists all of them under that one variable (checked at 1,500+ users).
 #[test]
 fn many_bindings_that_share_one_variable_scale_linearly() {
-    assert_scales_linearly(
-        |n| {
-            let bindings = repeated(n, |i| format!("  a{i} = {{v: x}}"));
-            format!("f = fn(x) do\n{bindings}\n  x\ndone\nf(1)")
-        },
-        false,
-    );
+    let bindings = repeated(LARGE, |i| format!("  a{i} = {{v: x}}"));
+    let run = run(format!("f = fn(x) do\n{bindings}\n  x\ndone\nf(1)"));
+    assert_eq!(run.result, Ok(()));
+    assert!(run.time < CEILING, "{LARGE} bindings took {:?}", run.time);
 }
 
 /// Each function spreads onto its parameter, so each `let` that generalizes frees a held

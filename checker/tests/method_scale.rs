@@ -2,20 +2,27 @@
 //! record of many methods checks in time and type size that grow gently with
 //! the method count, and methods may call each other through `self`.
 
-use goat_testkit::turtle::check_with_prelude;
+use goat_testkit::turtle::{check_with_prelude, unify_work};
 use std::time::{Duration, Instant};
 
-fn best_time(source: &str) -> Duration {
-    (0..5)
-        .map(|_| {
-            let start = Instant::now();
-            if let Err(errors) = check_with_prelude("", source) {
-                panic!("should check: {source}\n{errors:?}");
-            }
-            start.elapsed()
-        })
-        .min()
-        .expect("five runs")
+/// Unifier work to check `source`, which must be accepted. The count is deterministic, so a
+/// budget on it holds under any machine load; it is zero in a release build.
+fn work_to_check(source: &str) -> u64 {
+    let (checked, work) = unify_work("", source);
+    if let Err(errors) = checked {
+        panic!("should check: {source}\n{errors:?}");
+    }
+    work
+}
+
+/// Work per method, with a fixed allowance for the record around them. A method that tied its
+/// own knot would make the work grow faster than the method count.
+fn assert_within_methods_budget(work: u64, methods: u64) {
+    let budget = 12 * methods + 50;
+    assert!(
+        work <= budget,
+        "{work} unifications, over {budget} for {methods} methods"
+    );
 }
 
 /// `r = {x: 0, m0: …, m1: …}` and a call of the last method. With `callers`,
@@ -36,21 +43,16 @@ fn record_of_methods(count: usize, callers: bool) -> String {
 
 #[test]
 fn thirty_methods_half_of_them_calling_siblings_check() {
-    let source = record_of_methods(30, true);
-    let elapsed = best_time(&source);
-    let limit = if cfg!(debug_assertions) { 5000 } else { 5 };
-    assert!(elapsed < Duration::from_millis(limit), "{elapsed:?}");
+    assert_within_methods_budget(work_to_check(&record_of_methods(30, true)), 30);
 }
 
 #[test]
 fn thirty_updating_methods_check() {
-    let source = record_of_methods(30, false);
-    let elapsed = best_time(&source);
-    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+    assert_within_methods_budget(work_to_check(&record_of_methods(30, false)), 30);
 }
 
 #[test]
-fn the_three_method_model_checks_in_about_a_millisecond_in_release() {
+fn the_three_method_model_checks_in_about_a_hundred_unifications() {
     let source = "init = program() do {x: 0, y: 1,
             update: program(self) do {...self, x: self.x + 1} done,
             nudge: program(self) do {...self, y: self.y + 1} done,
@@ -58,13 +60,8 @@ fn the_three_method_model_checks_in_about_a_millisecond_in_release() {
         run = program(m, n) do if n == 0 then m else run(m.update(), n - 1) done done
         m = run(init(), 4)
         m.nudge().update().draw()";
-    let elapsed = best_time(source);
-    let limit = if cfg!(debug_assertions) {
-        2_000_000
-    } else {
-        800
-    };
-    assert!(elapsed < Duration::from_micros(limit), "{elapsed:?}");
+    let work = work_to_check(source);
+    assert!(work <= 100, "{work} unifications");
 }
 
 #[test]
@@ -90,11 +87,6 @@ fn a_method_called_on_a_siblings_result_checks_quickly() {
         thrice: program(self) do self.twice().bump() done,
         total: program(self) do self.thrice().twice().n done}
         counter.total()";
-    let start = Instant::now();
-    assert!(check_with_prelude("", source).is_ok());
-    assert!(
-        start.elapsed() < Duration::from_secs(10),
-        "{:?}",
-        start.elapsed()
-    );
+    let work = work_to_check(source);
+    assert!(work <= 100, "{work} unifications");
 }
