@@ -378,9 +378,114 @@ fn run(command: &mut Command, name: &str) -> Result<(), String> {
     }
 }
 
+/// The directory holding compiled AppKit host objects: `$GOAT_CACHE_DIR`, else
+/// `~/Library/Caches/goat`. `None` when neither is available, which only costs
+/// the cache.
+#[cfg(target_os = "macos")]
+fn host_cache_dir() -> Option<PathBuf> {
+    std::env::var_os("GOAT_CACHE_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Caches/goat"))
+        })
+}
+
+/// The flags that make the host object, which are part of its cache key.
+#[cfg(target_os = "macos")]
+const SWIFT_HOST_FLAGS: [&str; 6] = [
+    "-O",
+    "-whole-module-optimization",
+    "-swift-version",
+    "5",
+    "-module-name",
+    "GoatHost",
+];
+
+/// What a compiled host object depends on: the swiftc that built it, its
+/// flags and every source it reads.
+#[cfg(target_os = "macos")]
+fn host_object_key(swiftc: &str) -> Result<String, String> {
+    use goat_native::appkit;
+    use std::hash::{Hash, Hasher};
+    let version = Command::new(swiftc)
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("cannot run {swiftc}: {e}"))?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (
+        &version.stdout,
+        SWIFT_HOST_FLAGS,
+        appkit::HEADER,
+        appkit::SWIFT,
+    )
+        .hash(&mut hasher);
+    Ok(format!("{:016x}", hasher.finish()))
+}
+
+/// The compiled AppKit host, and whether the cache already had it. The host
+/// is the same for every program, so `swiftc` compiles it once per source and
+/// compiler version; a cache that cannot be written falls back to the object
+/// in `scratch`.
+#[cfg(target_os = "macos")]
+fn host_object(
+    swiftc: &str,
+    cache: Option<PathBuf>,
+    scratch: &Path,
+) -> Result<(PathBuf, bool), String> {
+    use goat_native::appkit;
+    let cached = cache.map(|dir| {
+        dir.join(format!(
+            "appkit-host-{}.o",
+            host_object_key(swiftc).unwrap_or_default()
+        ))
+    });
+    if let Some(path) = cached.as_ref().filter(|path| path.exists()) {
+        return Ok((path.clone(), true));
+    }
+    let (header, header_text) = appkit::HEADER;
+    let sources = scratch.join("host");
+    std::fs::create_dir_all(&sources)
+        .map_err(|e| format!("cannot make {}: {e}", sources.display()))?;
+    let mut files = vec![(sources.join(header), header_text)];
+    files.extend(
+        appkit::SWIFT
+            .iter()
+            .map(|(name, text)| (sources.join(name), *text)),
+    );
+    for (path, text) in &files {
+        std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    let object = scratch.join("host.o");
+    run(
+        Command::new(swiftc)
+            .args(SWIFT_HOST_FLAGS)
+            .arg("-c")
+            .arg("-import-objc-header")
+            .arg(sources.join(header))
+            .args(appkit::SWIFT.iter().map(|(name, _)| sources.join(name)))
+            .arg("-o")
+            .arg(&object),
+        swiftc,
+    )?;
+    Ok((store_host_object(cached, &object).unwrap_or(object), false))
+}
+
+/// Moves `object` into the cache at `path` by copy then rename, so a build
+/// racing this one never reads half an object. `None` when the cache is
+/// unavailable.
+#[cfg(target_os = "macos")]
+fn store_host_object(path: Option<PathBuf>, object: &Path) -> Option<PathBuf> {
+    let path = path?;
+    let staged = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    std::fs::copy(object, &staged).ok()?;
+    std::fs::rename(&staged, &path).ok()?;
+    Some(path)
+}
+
 /// Links an interactive program with the AppKit host (`goat_native::appkit`):
-/// clang compiles the program and its entry code, and `swiftc` compiles the
-/// host and links all of it with the runtime library.
+/// clang compiles the program and its entry code, and `swiftc` links them
+/// with the host and the runtime library.
 #[cfg(target_os = "macos")]
 fn link_interactive(ll: &str, source: &str, out: &Path) -> Result<(), String> {
     use goat_native::appkit;
@@ -389,7 +494,7 @@ fn link_interactive(ll: &str, source: &str, out: &Path) -> Result<(), String> {
     let lib = find_static_lib(dir.path())?;
     let at = |name: &str| dir.path().join(name);
     let (header, header_text) = appkit::HEADER;
-    let mut files = vec![
+    let files = [
         (at("program.ll"), ll.to_string()),
         (
             at("entry.c"),
@@ -397,14 +502,10 @@ fn link_interactive(ll: &str, source: &str, out: &Path) -> Result<(), String> {
         ),
         (at(header), header_text.to_string()),
     ];
-    files.extend(
-        appkit::SWIFT
-            .iter()
-            .map(|(name, text)| (at(name), text.to_string())),
-    );
     for (path, text) in &files {
         std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
+    let (host, _) = host_object(&swiftc, host_cache_dir(), dir.path())?;
     run(
         Command::new(&clang)
             .args(["-O2", "-c", "-x", "ir"])
@@ -424,10 +525,7 @@ fn link_interactive(ll: &str, source: &str, out: &Path) -> Result<(), String> {
     )?;
     run(
         Command::new(&swiftc)
-            .args(["-O", "-swift-version", "5", "-module-name", "GoatHost"])
-            .arg("-import-objc-header")
-            .arg(at(header))
-            .args(appkit::SWIFT.iter().map(|(name, _)| at(name)))
+            .arg(&host)
             .args([at("program.o"), at("entry.o")])
             .arg(&lib)
             .args([
@@ -441,4 +539,48 @@ fn link_interactive(ll: &str, source: &str, out: &Path) -> Result<(), String> {
             .arg(out),
         &swiftc,
     )
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_second_host_build_reuses_the_cached_object() {
+        let Ok(swiftc) = find_swiftc() else {
+            eprintln!("skipped: swiftc is not installed");
+            return;
+        };
+        let cache = tempfile::tempdir().unwrap();
+        let build =
+            |scratch: &Path| host_object(&swiftc, Some(cache.path().to_path_buf()), scratch);
+        let (first_scratch, second_scratch) =
+            (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (first, hit) = build(first_scratch.path()).unwrap();
+        assert!(!hit, "an empty cache cannot hit");
+        assert!(
+            first.starts_with(cache.path()),
+            "the object is stored in the cache"
+        );
+        let (second, hit) = build(second_scratch.path()).unwrap();
+        assert!(hit, "the second build finds the first one's object");
+        assert_eq!(first, second);
+        assert!(
+            !second_scratch.path().join("host.o").exists(),
+            "a hit runs no compiler"
+        );
+    }
+
+    #[test]
+    fn a_cache_that_cannot_be_written_still_yields_an_object() {
+        let Ok(swiftc) = find_swiftc() else {
+            return;
+        };
+        let scratch = tempfile::tempdir().unwrap();
+        let blocked = scratch.path().join("file");
+        std::fs::write(&blocked, "").unwrap();
+        let (object, hit) =
+            host_object(&swiftc, Some(blocked.join("cache")), scratch.path()).unwrap();
+        assert!(!hit && object.exists());
+    }
 }
