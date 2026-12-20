@@ -24,7 +24,7 @@ mod outcome;
 pub mod sites;
 
 #[cfg(feature = "alloc")]
-pub use host::{Boundary, Host, NoHost};
+pub use host::{Boundary, Host, NoHost, check_color};
 #[cfg(feature = "alloc")]
 pub use host_value::HostValue;
 #[cfg(feature = "alloc")]

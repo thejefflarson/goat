@@ -92,7 +92,7 @@ fn run(goat_main: GoatMain, out: Option<PathBuf>) -> bool {
         eprintln!("goat: the program's runtime is out of step with its code (status {status})");
         return false;
     }
-    adapter.host.finish(out.as_deref())
+    crate::turtle::finish(&adapter.host, out.as_deref())
 }
 
 unsafe extern "C" fn trap(_: Ctx, message: *const u8, len: u64) -> ! {

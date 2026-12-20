@@ -4,7 +4,7 @@
 
 use conformance::Runtime;
 use conformance::interpret_hosted;
-use goat_cli::turtle::{Command, TurtleHost};
+use goat_cli::turtle::{Command, TurtleHost, to_svg};
 use std::{env, fs};
 
 const SQUARE: &str = "\
@@ -30,7 +30,7 @@ fn draw(runtime: Runtime, src: &str) -> TurtleHost {
     assert_eq!(run.live_allocs, 0, "wasm leaked allocations for: {src}");
     assert_eq!(run.printed, printed, "wasm printed differently: {src}");
     assert_eq!(compiled, oracle, "turtle commands differ for: {src}");
-    assert_eq!(compiled.to_svg(), oracle.to_svg());
+    assert_eq!(to_svg(&compiled), to_svg(&oracle));
     oracle
 }
 
@@ -58,20 +58,20 @@ fn a_square_has_the_same_commands_on_both_backends(runtime: Runtime) {
 }
 
 fn a_square_renders_to_its_golden(runtime: Runtime) {
-    assert_golden("square.svg", &draw(runtime, SQUARE).to_svg());
+    assert_golden("square.svg", &to_svg(&draw(runtime, SQUARE)));
 }
 
 fn the_spiral_example_renders_to_its_golden(runtime: Runtime) {
     assert_golden(
         "spiral.svg",
-        &draw(runtime, &example("spiral.goat")).to_svg(),
+        &to_svg(&draw(runtime, &example("spiral.goat"))),
     );
 }
 
 fn the_circle_example_renders_to_its_golden(runtime: Runtime) {
     assert_golden(
         "circle.svg",
-        &draw(runtime, &example("circle.goat")).to_svg(),
+        &to_svg(&draw(runtime, &example("circle.goat"))),
     );
 }
 

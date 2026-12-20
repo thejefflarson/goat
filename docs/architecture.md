@@ -57,7 +57,7 @@ dependency; the second group is native-only or hosts a runtime.
 | `goat_wasm` | [`wasm/`](../wasm/) | MIR to a WebAssembly module. Depends on `goat_abi` and `goat_mir`. |
 | `goat_llvm` | [`llvm/`](../llvm/) | MIR to textual LLVM IR ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md)). Depends on `goat_abi` and `goat_mir`. |
 | `goat` | [`goat/`](../goat/) | The compile driver, source to wasm or LLVM IR, re-exporting `goat_interface` as `goat::hosts`. It links no wasm runtime, so any crate may depend on it. |
-| `goat_interface` | [`interface/`](../interface/) | The hosts goat ships (turtle, canvas, editor, theme): each one's `foreign` declarations and vocabulary, the `HostInterface` a host describes itself with, and which host a program is written for. Depends only on `goat_checker` and `goat_parser`. |
+| `goat_interface` | [`interface/`](../interface/) | The hosts goat ships (turtle, canvas, editor, theme): each one's `foreign` declarations and vocabulary, the `HostInterface` a host describes itself with, and which host a program is written for. It also holds the one Rust turtle, `turtle::TurtleHost`, which every Rust host shares. Depends only on `goat_checker`, `goat_parser` and `goat_abi`. |
 | `goat_web` | [`web/`](../web/) | A C ABI over `goat::compile_turtle`, built as a wasm module so a browser compiles goat source. |
 
 ### Hosts, drivers and tools (native)
@@ -102,8 +102,8 @@ goat_parser   goat_unify   goat_cert   goat_abi        (leaves: no workspace dep
   never the checker's internals;
   `goat_checker` is a dev-dependency there, for tests.
 - A host depends on `goat`, never the reverse. `goat`'s only dev-dependency is `goat_testkit`.
-- `goat_interface` (the shipped hosts' vocabularies) depends only on `goat_checker` and
-  `goat_parser`.
+- `goat_interface` (the shipped hosts' vocabularies and the shared turtle) depends only on
+  `goat_checker`, `goat_parser` and `goat_abi`.
 - Only crates that run wasm under wasmtime depend on `goat_wasmtime`; `goat` and `goat_testkit` do
   not, so a test binary links wasmtime only when it runs wasm.
 - `goat_board` and `goat_abi` are the only crates the firmware reaches.
@@ -175,7 +175,7 @@ Each large module is split along a responsibility it holds, not a size
   `interactive`.
 - `native/src/`: `driver` (clang and `dlopen`), `abi` (the `goat_host` table and `goat_instance`
   the generated code sees), `session/` (the windowed binary's loop and watchdog), `interactive` (a loaded program and its reload),
-  `standalone`, `appkit`, `turtle`, `adapter`, `stack`.
+  `standalone`, `appkit`, `turtle` (the SVG replay of the shared turtle's log), `adapter`, `stack`.
 
 ## Where tests live
 

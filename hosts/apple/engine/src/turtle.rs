@@ -1,10 +1,9 @@
 //! Run-once turtle programs as frames. The program runs to its end first, the
-//! turtle only recording the pen's trail; the trail is then drawn a few
-//! segments at a time, as `animate` in `web/runtime.ts` does, each step one
-//! `scene.frame` of the picture so far, fitted to the canvas.
+//! shared [`TurtleHost`] only recording the pen's trail; the trail is then drawn
+//! a few segments at a time, as `animate` in `web/runtime.ts` does, each step
+//! one `scene.frame` of the picture so far, fitted to the canvas.
 
-use goat::Boundary::{self, Number, Str, Unit};
-use goat::{Host, HostValue};
+use goat::hosts::turtle::{Stroke, TurtleHost};
 use goat_mir::frame::{Calls, Wire};
 
 /// The canvas the frames are drawn for (`native/appkit/Painter.swift`).
@@ -17,121 +16,8 @@ const MARGIN: f64 = 10.0;
 const SEGMENTS_PER_FRAME: usize = 4;
 const LONGEST_FRAMES: usize = 900;
 
-/// A bound on a runaway program's memory, and on the size of the last frame,
-/// which holds every segment.
+/// A bound on the size of the last frame, which holds every segment.
 pub const MAX_SEGMENTS: usize = 250_000;
-
-struct Stroke {
-    color: String,
-    points: Vec<(f64, f64)>,
-}
-
-/// The turtle as a `Host`: it keeps the pen's state and the strokes it has
-/// drawn.
-pub struct TurtleHost {
-    at: (f64, f64),
-    heading: f64,
-    pen_down: bool,
-    color: String,
-    open: bool,
-    strokes: Vec<Stroke>,
-    segments: usize,
-}
-
-impl Default for TurtleHost {
-    fn default() -> Self {
-        TurtleHost {
-            at: (0.0, 0.0),
-            heading: 0.0,
-            pen_down: true,
-            color: "black".into(),
-            open: false,
-            strokes: Vec::new(),
-            segments: 0,
-        }
-    }
-}
-
-impl TurtleHost {
-    fn travel(&mut self, distance: f64) -> Result<(), String> {
-        let angle = self.heading.to_radians();
-        let to = (
-            self.at.0 + distance * angle.sin(),
-            self.at.1 - distance * angle.cos(),
-        );
-        if self.pen_down {
-            if self.segments >= MAX_SEGMENTS {
-                return Err(format!("the turtle drew more than {MAX_SEGMENTS} lines"));
-            }
-            if !self.open {
-                self.strokes.push(Stroke {
-                    color: self.color.clone(),
-                    points: vec![self.at],
-                });
-                self.open = true;
-            }
-            self.strokes
-                .last_mut()
-                .expect("an open stroke")
-                .points
-                .push(to);
-            self.segments += 1;
-        }
-        self.at = to;
-        Ok(())
-    }
-
-    /// The finished drawing, ready to be shown a few segments at a time.
-    pub fn into_drawing(self) -> Drawing {
-        Drawing::new(self.strokes, self.segments)
-    }
-}
-
-fn finite(name: &str, x: f64) -> Result<f64, String> {
-    if x.is_finite() {
-        Ok(x)
-    } else {
-        Err(format!(
-            "{name} needs a real number, not {}",
-            goat::format_number(x)
-        ))
-    }
-}
-
-impl Host for TurtleHost {
-    fn signature(&self, module: &str, name: &str) -> Option<(Vec<Boundary>, Boundary)> {
-        if module != "turtle" {
-            return None;
-        }
-        Some(match name {
-            "forward" | "back" | "left" | "right" => (vec![Number], Unit),
-            "pen-up" | "pen-down" => (vec![], Unit),
-            "color" => (vec![Str], Unit),
-            _ => return None,
-        })
-    }
-
-    fn call(&mut self, _: &str, name: &str, args: &[HostValue]) -> Result<HostValue, String> {
-        match (name, args) {
-            ("forward", [HostValue::Number(x)]) => self.travel(finite(name, *x)?)?,
-            ("back", [HostValue::Number(x)]) => self.travel(-finite(name, *x)?)?,
-            ("left", [HostValue::Number(x)]) => {
-                self.heading = (self.heading - finite(name, *x)?).rem_euclid(360.0)
-            }
-            ("right", [HostValue::Number(x)]) => {
-                self.heading = (self.heading + finite(name, *x)?).rem_euclid(360.0)
-            }
-            ("pen-up", []) => (self.pen_down, self.open) = (false, false),
-            ("pen-down", []) => self.pen_down = true,
-            ("color", [HostValue::Str(text)]) => {
-                goat::check_color(text)?;
-                (self.color, self.open) = (text.clone(), false);
-            }
-            _ => return Err(format!("bad call to turtle.{name}")),
-        }
-        Ok(HostValue::Unit)
-    }
-}
 
 /// A drawing scaled to the canvas, and how far along showing it is.
 pub struct Drawing {
@@ -152,6 +38,17 @@ struct Indexes {
 }
 
 impl Drawing {
+    /// The finished drawing of `host`, ready to be shown a few segments at a
+    /// time.
+    pub fn of(host: &TurtleHost) -> Result<Drawing, String> {
+        let strokes = host.strokes();
+        let segments = strokes.iter().map(|s| s.points.len() - 1).sum();
+        if segments > MAX_SEGMENTS {
+            return Err(format!("the turtle drew more than {MAX_SEGMENTS} lines"));
+        }
+        Ok(Drawing::new(strokes, segments))
+    }
+
     fn new(mut strokes: Vec<Stroke>, segments: usize) -> Drawing {
         fit(&mut strokes);
         let mut calls = Calls::default();
@@ -225,6 +122,7 @@ fn fit(strokes: &mut [Stroke]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use goat::{Host, HostValue};
 
     fn square() -> TurtleHost {
         let mut turtle = TurtleHost::default();
@@ -259,7 +157,7 @@ mod tests {
                 .call("turtle", "forward", &[HostValue::Number(5.0)])
                 .unwrap();
         }
-        let mut drawing = drawing.into_drawing();
+        let mut drawing = Drawing::of(&drawing).unwrap();
         let mut shown = Vec::new();
         loop {
             let (frame, last) = drawing.next_frame();
@@ -273,7 +171,7 @@ mod tests {
 
     #[test]
     fn the_picture_fits_the_canvas_with_a_margin() {
-        let mut drawing = square().into_drawing();
+        let mut drawing = Drawing::of(&square()).unwrap();
         let last = loop {
             let (frame, last) = drawing.next_frame();
             if last {
@@ -300,14 +198,15 @@ mod tests {
         step(&mut turtle, "pen-down", &[]);
         step(&mut turtle, "color", &[HostValue::Str("red".into())]);
         step(&mut turtle, "forward", &[HostValue::Number(10.0)]);
-        assert_eq!(turtle.strokes.len(), 2);
-        assert_eq!(turtle.strokes[1].color, "red");
-        assert_eq!(turtle.segments, 2);
+        let strokes = turtle.strokes();
+        assert_eq!(strokes.len(), 2);
+        assert_eq!(strokes[1].color, "red");
+        assert_eq!(Drawing::of(&turtle).unwrap().segments, 2);
     }
 
     #[test]
     fn nothing_drawn_is_one_blank_frame() {
-        let mut drawing = TurtleHost::default().into_drawing();
+        let mut drawing = Drawing::of(&TurtleHost::default()).unwrap();
         let (frame, last) = drawing.next_frame();
         assert!(last);
         assert!(vertices(&frame).is_empty());
