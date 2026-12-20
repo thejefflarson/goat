@@ -1,7 +1,7 @@
 use super::{Diagnostics, Inferer, Solver};
-use crate::error::{ErrorKind, GoatError, Label};
+use crate::error::{ErrorKind, GoatError, Label, mismatch_message};
 use crate::hir::{BinOp, Expr, ExprKind, Span, Symbol};
-use crate::kinds::{Kind, Kinds, Violation, violation_message};
+use crate::kinds::{Kind, Kinds, Violation, violation_error, violation_message};
 use crate::ty::{Names, show, show_exact};
 use crate::ty::{Row, Ty, TypeVar};
 use goat_unify::budget::MAX_UNFOLDED_DEPTH;
@@ -316,6 +316,7 @@ impl Solver {
                 span,
                 format!("this value would have to contain itself{through}, which can't be built"),
             )
+            .of_kind(ErrorKind::Cycle)
         }
         UnifyFailure::RowCycle(kind) => GoatError::new(
             span,
@@ -323,7 +324,8 @@ impl Solver {
                 "this {} would have to contain itself, which can't be built",
                 kind.noun()
             ),
-        ),
+        )
+        .of_kind(ErrorKind::Cycle),
         UnifyFailure::NotNumber {
             ty,
             found_is_number,
@@ -334,11 +336,11 @@ impl Solver {
             } else {
                 (shown, "Number".to_string())
             };
-            let message = format!("type mismatch: expected `{expected}`, found `{found}`");
-            self.error_with_origin(span, message, [ty])
+            self.error_with_origin(span, mismatch_message(&expected, &found), [ty])
+                .of_kind(ErrorKind::Mismatch)
         }
         UnifyFailure::Violation { violation, whole } => {
-            GoatError::new(span, violation_message(violation, &shown(whole), &self.diag.names, None))
+            violation_error(span, violation, &shown(whole), &self.diag.names, None)
         }
         UnifyFailure::Arity { a, b } => {
             let (Ty::Func(a_args, _), Ty::Func(b_args, _)) = (a, b) else {
@@ -361,8 +363,8 @@ impl Solver {
                 }
                 shown => shown,
             };
-            let message = format!("type mismatch: expected `{expected}`, found `{found}`");
-            self.error_with_origin(span, message, [&a, &b])
+            self.error_with_origin(span, mismatch_message(&expected, &found), [&a, &b])
+                .of_kind(ErrorKind::Mismatch)
         }
         UnifyFailure::HiddenLabel { label, forced } => {
             self.hidden_label_error(span, label, *forced)
@@ -377,13 +379,17 @@ impl Solver {
             self.error_with_row_origin(span, message, rows)
         }
         UnifyFailure::Missing { kind, label, rows } => {
-            let message = match kind {
-                RowKind::Record => format!("record is missing field `{label}`"),
-                RowKind::Variant => format!(
-                    "the tag `{label}` is expected here, but this value is never `{label}`"
+            let (message, kind) = match kind {
+                RowKind::Record => (
+                    format!("record is missing field `{label}`"),
+                    ErrorKind::MissingField,
+                ),
+                RowKind::Variant => (
+                    format!("the tag `{label}` is expected here, but this value is never `{label}`"),
+                    ErrorKind::Other,
                 ),
             };
-            self.error_with_row_origin(span, message, rows)
+            self.error_with_row_origin(span, message, rows).of_kind(kind)
         }
         UnifyFailure::Presence => {
             GoatError::new(span, "a field is here on one side and missing on the other")
@@ -447,7 +453,12 @@ impl Solver {
     ) -> GoatError {
         match forced.map(|at| &self.u.report.forced_absent[at]) {
             Some(forced) => {
+                let kind = match forced.why {
+                    Forced::Cycle => ErrorKind::Cycle,
+                    _ => ErrorKind::Other,
+                };
                 GoatError::new(forced.span, self.diag.forced_message(&forced.why, label))
+                    .of_kind(kind)
                     .with_label(span, format!("`{label}` is needed here"))
             }
             None => GoatError::new(
@@ -468,9 +479,12 @@ impl Solver {
         op: Option<&str>,
     ) {
         let whole = self.u.shown(whole);
-        self.diag.errors.push(GoatError::new(
+        self.diag.errors.push(violation_error(
             span,
-            violation_message(violation, &whole, &self.diag.names, op),
+            violation,
+            &whole,
+            &self.diag.names,
+            op,
         ));
     }
 

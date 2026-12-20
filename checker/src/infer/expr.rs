@@ -2,7 +2,7 @@ use super::bindings::{mark_element, note_member_use};
 use super::diagnose::tag_list;
 use super::numbers::literal;
 use super::{Diagnostics, Flows, Inferer, Outputs, Solver, VALUE_TAG};
-use crate::error::GoatError;
+use crate::error::{ErrorKind, GoatError};
 use crate::hir::{Builtin, Expr, ExprKind, MatchArm, PatternPayload, Span, Symbol};
 use crate::lower::payload;
 use crate::ty::{PLAIN, Row, Scheme, Ty, TypeVar};
@@ -43,7 +43,7 @@ impl Inferer {
                 .text(&self.solver.undecided_as_int(self.solver.u.resolve(&ty)));
             self.solver.unify_use(operand, &ty, &Ty::Bool, operand.span);
             if let Some(err) = self.solver.diag.errors[before..].first_mut()
-                && err.message.starts_with("type mismatch")
+                && err.kind == ErrorKind::Mismatch
             {
                 let which = if second.is_some() {
                     format!("the {side} side of `{op}`")

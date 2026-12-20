@@ -1,5 +1,5 @@
 == checker/tests/equivalence/reject_000.goat
-error user:5..9 Other: type mismatch: expected `Number`, found `Bool`
+error user:5..9 Mismatch: type mismatch: expected `Number`, found `Bool`
 
 == checker/tests/equivalence/reject_001.goat
 error user:10..16 Other: record has an unexpected field `y`
@@ -20,19 +20,19 @@ error user:0..15 Other: `+` needs numbers or records of numbers, but this is `{x
 error user:0..13 Other: `/` needs numbers or records of numbers, but this is `{n: {s: String}}`
 
 == checker/tests/equivalence/reject_007.goat
-error user:9..10 Other: type mismatch: expected `{x: Number}`, found `Number`
+error user:9..10 Mismatch: type mismatch: expected `{x: Number}`, found `Number`
 
 == checker/tests/equivalence/reject_008.goat
-error user:4..8 Other: type mismatch: expected `Number`, found `Bool`
+error user:4..8 Mismatch: type mismatch: expected `Number`, found `Bool`
 
 == checker/tests/equivalence/reject_009.goat
 error user:9..15 Other: record has an unexpected field `y`
 
 == checker/tests/equivalence/reject_010.goat
-error user:6..7 Other: type mismatch: expected `String`, found `Number`
+error user:6..7 Mismatch: type mismatch: expected `String`, found `Number`
 
 == checker/tests/equivalence/reject_011.goat
-error user:9..10 Other: type mismatch: expected `{x: Number}`, found `Number`
+error user:9..10 Mismatch: type mismatch: expected `{x: Number}`, found `Number`
 
 == checker/tests/equivalence/reject_012.goat
 error user:40..45 Other: can't compare `{x: Number, f: (Number) -> Number}` with `<`: it has a function inside
@@ -41,7 +41,7 @@ error user:40..45 Other: can't compare `{x: Number, f: (Number) -> Number}` with
 error user:0..11 Other: function expects 1 argument(s) but got 2
 
 == checker/tests/equivalence/reject_014.goat
-error user:4..43 Other: this value would have to contain itself (through its `a` field), which can't be built
+error user:4..43 Cycle: this value would have to contain itself (through its `a` field), which can't be built
 
 == checker/tests/equivalence/reject_015.goat
 error user:30..39 MethodFlag: `f` has no `self`, so `r.f(true)` can't hand it `r`. Call it with `r::f(true)`. If `f` is meant to work on `r`, make it a method by writing `self` first: `program(self, x)`.
@@ -50,7 +50,7 @@ error user:30..39 MethodFlag: `f` has no `self`, so `r.f(true)` can't hand it `r
 error user:24..30 Other: `Red` has no value: write `Red`, or declare it `Red(_)`
 
 == checker/tests/equivalence/reject_017.goat
-error user:27..37 Other: type mismatch: expected `Number`, found `String`
+error user:27..37 Mismatch: type mismatch: expected `Number`, found `String`
 
 == checker/tests/equivalence/reject_018.goat
 error user:9..16 Other: `Done` has no value: write `Done`, or declare it `Done(_)`
@@ -65,14 +65,14 @@ error user:35..39 Other: the tag `Stop` is not allowed here; the other side neve
 error user:11..65 Other: can't compare `[Box: (a) -> a]` with `==`: it has a function inside
 
 == checker/tests/equivalence/reject_022.goat
-error user:33..40 Other: type mismatch: expected `Number`, found `{0: Number, 1: Number}`
+error user:33..40 Mismatch: type mismatch: expected `Number`, found `{0: Number, 1: Number}`
 
 == checker/tests/equivalence/reject_023.goat
 error user:41..56 Other: `g` gets `{x: Number}` here and `{x: Number, y: Number}` there, but a function you pass in can only take one kind of thing.
 Pass a separate function for each kind, or give the function a name with `=` where you use it.
     note user:25..34: `g` gets `{x: Number}` here
     note user:41..56: `g` gets `{x: Number, y: Number}` here
-error user:66..73 Other: type mismatch: expected `({x: Number}) -> a`, found `Number`
+error user:66..73 Mismatch: type mismatch: expected `({x: Number}) -> a`, found `Number`
     note user:25..34: this is the use the call has to satisfy
 
 == checker/tests/equivalence/reject_024.goat
@@ -80,7 +80,7 @@ error user:38..42 Other: `m.id` gets a Number here and a Bool there, but a value
 Pass a separate value for each kind, or give it a name with `=` where you use it.
     note user:24..28: `m.id` gets a Number here
     note user:38..42: `m.id` gets a Bool here
-error user:67..73 Other: type mismatch: expected `{id: Number, …}`, found `Number`
+error user:67..73 Mismatch: type mismatch: expected `{id: Number, …}`, found `Number`
     note user:38..42: this is the use the call has to satisfy
 
 == checker/tests/equivalence/reject_025.goat
@@ -100,10 +100,10 @@ f = program(x) do x done
     note user:28..35: `f` gets a Bool here
 
 == checker/tests/equivalence/reject_027.goat
-error user:5..6 Other: type mismatch: expected `Number`, found `List(Number)`
+error user:5..6 Mismatch: type mismatch: expected `Number`, found `List(Number)`
 
 == checker/tests/equivalence/reject_028.goat
-error user:5..8 Other: type mismatch: expected `Number`, found `List(String)`
+error user:5..8 Mismatch: type mismatch: expected `Number`, found `List(String)`
 
 == checker/tests/equivalence/reject_029.goat
 error user:0..5 Other: `+` needs numbers or records of numbers, but this is `List(a)`
@@ -118,7 +118,7 @@ error user:27..31 Other: `x` is a `Number` in `ball`, and `{...ball, x: …}` ke
 error user:15..19 Other: `x` is a `Number` in the record being copied, and `{...record, x: …}` keeps each field's type, so `x` can't become a `Bool`. To keep the text too, give it its own field, like `x_text`.
 
 == checker/tests/equivalence/reject_033.goat
-error user:40..45 Other: type mismatch: expected `Number`, found `String`
+error user:40..45 Mismatch: type mismatch: expected `Number`, found `String`
 
 == checker/tests/equivalence/reject_034.goat
 let k: ({…}) -> {next: {…}, …}
@@ -129,7 +129,7 @@ let step: ({moved: …}) -> a
 type Number
 
 == checker/tests/equivalence/reject_036.goat
-error user:18..22 Other: this value would have to contain itself (through its argument), which can't be built
+error user:18..22 Cycle: this value would have to contain itself (through its argument), which can't be built
 
 == checker/tests/equivalence/reject_037.goat
 let go: ({stop: Bool, …}) -> a

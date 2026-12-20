@@ -15,6 +15,20 @@ pub enum ErrorKind {
     MethodFlag,
     /// A "program too complex" diagnostic: a resource bound, not a type error.
     ResourceLimit,
+    /// Two types that do not agree, or a type that is not the kind a position
+    /// needs.
+    Mismatch,
+    /// A type or record that would have to contain itself.
+    Cycle,
+    /// A record that lacks a field the other side needs.
+    MissingField,
+    /// A list or group literal whose items are not all of one kind.
+    ItemClash,
+}
+
+/// The message for a type that is not the one a position needs.
+pub fn mismatch_message(expected: &str, found: &str) -> String {
+    format!("type mismatch: expected `{expected}`, found `{found}`")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
