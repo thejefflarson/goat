@@ -13,7 +13,7 @@
 
 use crate::hir::walk::for_each_node;
 use crate::hir::{Builtin, Expr, ExprKind, FileId};
-use crate::infer::{DotCalls, Typed, infer_partial};
+use crate::infer::{ProgramFacts, Typed, infer_partial};
 use crate::lower::{RECEIVER_NAME, lower_with_vocab};
 use crate::ty::{Row, Scheme, Ty};
 use crate::vocab::Vocab;
@@ -104,13 +104,14 @@ impl Analysis {
             lower_with_vocab(prelude, vocab, "")
         });
         let program = lowered.ok().map(|lowered| {
-            let mut dots = DotCalls::new(lowered.dot_calls, lowered.takes, healed.source.clone());
-            dots.groups = lowered.groups;
+            let mut facts =
+                ProgramFacts::new(lowered.dot_calls, lowered.takes, healed.source.clone());
+            facts.groups = lowered.groups;
             let (typed, _) = infer_partial(
                 &lowered.root,
                 lowered.interactive.as_ref(),
                 vocab,
-                dots,
+                facts,
                 &mut Stats::default(),
             );
             Program {

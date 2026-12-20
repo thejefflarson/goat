@@ -95,20 +95,10 @@ impl Typed {
     }
 }
 
-pub fn infer(root: &Expr) -> Result<Typed, Vec<GoatError>> {
-    infer_program(
-        root,
-        None,
-        &Vocab::empty(),
-        DotCalls::default(),
-        &mut Stats::default(),
-    )
-}
-
-/// What a message about a dot call quotes: the lowering's side table and the
-/// user source its receiver spans point into.
+/// What inference reads of the lowering and the source: the dot-call side tables, the
+/// user source their spans point into, the named groups and the pruned prelude's matches.
 #[derive(Default)]
-pub struct DotCalls {
+pub struct ProgramFacts {
     pub calls: HashMap<ExprId, DotCall>,
     pub takes: HashMap<ExprId, Take>,
     pub source: String,
@@ -121,14 +111,14 @@ pub struct DotCalls {
     pub groups: Vec<Arc<Group>>,
 }
 
-impl DotCalls {
+impl ProgramFacts {
     pub fn new(
         calls: HashMap<ExprId, DotCall>,
         takes: HashMap<ExprId, Take>,
         source: String,
     ) -> Self {
         let callees = calls.values().map(|call| call.callee).collect();
-        DotCalls {
+        ProgramFacts {
             calls,
             takes,
             source,
@@ -139,14 +129,14 @@ impl DotCalls {
     }
 }
 
-/// Like [`infer`], for a program that may be interactive: its three contract
-/// bindings are then unified into the shape ADR 0015 gives them, over the
+/// Infer `root`. A program that may be interactive has its three contract
+/// bindings unified into the shape ADR 0015 gives them, over the
 /// events and shapes of `vocab`.
 pub fn infer_program(
     root: &Expr,
     interactive: Option<&Interactive>,
     vocab: &Vocab,
-    dots: DotCalls,
+    dots: ProgramFacts,
     stats: &mut Stats,
 ) -> Result<Typed, Vec<GoatError>> {
     match infer_partial(root, interactive, vocab, dots, stats) {
@@ -162,7 +152,7 @@ pub fn infer_partial(
     root: &Expr,
     interactive: Option<&Interactive>,
     vocab: &Vocab,
-    dots: DotCalls,
+    dots: ProgramFacts,
     stats: &mut Stats,
 ) -> (Typed, Vec<GoatError>) {
     let groups = dots.groups.clone();
@@ -259,7 +249,7 @@ struct Inferer {
     scope: Scope,
     blocks: Blocks,
     flows: Flows,
-    dots: DotCalls,
+    dots: ProgramFacts,
     methods: Methods,
     out: Outputs,
 }

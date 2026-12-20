@@ -1,14 +1,14 @@
 use super::bindings::is_path;
 use super::diagnose::count;
 use super::numbers::{is_certainly_number, may_be_number, require_number};
-use super::{DotCalls, FLOAT_FOR_INT, Flow, Inferer};
+use super::{FLOAT_FOR_INT, Flow, Inferer, ProgramFacts};
 use crate::error::{ErrorKind, GoatError};
 use crate::hir::{Expr, ExprId, ExprKind, Span};
 use crate::lower::Take;
 use crate::ty::{METHOD, PLAIN, Row, Ty};
 use std::sync::Arc;
 /// The source text of `args`, after the first `skip`, joined by commas.
-pub(super) fn args_text(dots: &DotCalls, args: &[Expr], skip: usize) -> Option<String> {
+pub(super) fn args_text(dots: &ProgramFacts, args: &[Expr], skip: usize) -> Option<String> {
     let parts: Option<Vec<&str>> = args
         .iter()
         .skip(skip)

@@ -7,7 +7,8 @@ use goat_checker::ty::{Group, Row, Ty};
 use goat_checker::vocab::{
     Decode, EventTag, Leaf, SceneCalls, ShapeTag, payload_list, shape_leaves,
 };
-use goat_checker::{Checked, GoatError, Vocab, check_with_vocab};
+use goat_checker::{Checked, GoatError, Vocab};
+use goat_testkit::turtle::check_with_vocab;
 use std::sync::Arc;
 
 fn record<const N: usize>(fields: [(&str, Ty); N]) -> Ty {

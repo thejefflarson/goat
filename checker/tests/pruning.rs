@@ -4,28 +4,28 @@
 use goat_checker::hir;
 use goat_checker::hir::walk::for_each_node;
 use goat_checker::ty::Ty;
-use goat_checker::{Checked, GoatError, check_pruning};
+use goat_checker::{CheckOptions, Checked, GoatError, check, lower_prelude};
 use goat_testkit::turtle::{self, PRELUDE};
 use goat_unify::stats::Stats;
 
-fn full(source: &str) -> Result<Checked, Vec<GoatError>> {
-    check_pruning(
-        PRELUDE,
-        &turtle::vocab(),
+fn checked(source: &str, prune: bool, stats: &mut Stats) -> Result<Checked, Vec<GoatError>> {
+    let lowered = lower_prelude(PRELUDE, &turtle::vocab()).unwrap();
+    check(
         source,
-        false,
-        &mut Stats::default(),
+        &CheckOptions {
+            prelude: &lowered,
+            prune,
+        },
+        stats,
     )
 }
 
+fn full(source: &str) -> Result<Checked, Vec<GoatError>> {
+    checked(source, false, &mut Stats::default())
+}
+
 fn pruned(source: &str) -> Result<Checked, Vec<GoatError>> {
-    check_pruning(
-        PRELUDE,
-        &turtle::vocab(),
-        source,
-        true,
-        &mut Stats::default(),
-    )
+    checked(source, true, &mut Stats::default())
 }
 
 fn bound_names(checked: &Checked) -> Vec<String> {
@@ -167,7 +167,7 @@ fn a_program_infers_only_the_prelude_it_reaches() {
 fn a_program_that_reaches_nothing_checks_faster_than_the_whole_prelude() {
     let work = |prune: bool| {
         let mut stats = Stats::classing_calls();
-        check_pruning(PRELUDE, &turtle::vocab(), "\"hello\"", prune, &mut stats).unwrap();
+        checked("\"hello\"", prune, &mut stats).unwrap();
         turtle::unify_work_of(&stats)
     };
     let (whole, reached) = (work(false), work(true));

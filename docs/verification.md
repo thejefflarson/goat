@@ -128,7 +128,7 @@ gets that claim program by program.
 3. A Rocq theorem (`vtyping_sound`, layer 1) turns a `vtyping` derivation into a `typing`
    derivation, and `typing` is sound.
 
-**Status: shadow mode.** With `GOAT_CERT_SHADOW` set, `check_with_vocab` certifies every accepted
+**Status: shadow mode.** With `GOAT_CERT_SHADOW` set, `goat_checker::check` certifies every accepted
 program, counts the outcome (`export::shadow_counts`), and changes nothing a user sees. Nothing in
 CI sets that variable. A disagreement shows through the per-PR tests that call the certifier
 directly (`checker/tests/certify.rs`, `certify_scale.rs`); the corpus tool's `--certify` mode
