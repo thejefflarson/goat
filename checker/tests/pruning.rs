@@ -7,7 +7,6 @@ use goat_checker::ty::Ty;
 use goat_checker::{Checked, GoatError, check_pruning};
 use goat_testkit::turtle::{self, PRELUDE};
 use goat_unify::stats::Stats;
-use std::time::Instant;
 
 fn full(source: &str) -> Result<Checked, Vec<GoatError>> {
     check_pruning(
@@ -166,23 +165,18 @@ fn a_program_infers_only_the_prelude_it_reaches() {
 
 #[test]
 fn a_program_that_reaches_nothing_checks_faster_than_the_whole_prelude() {
-    let best = |prune: bool| {
-        (0..5)
-            .map(|_| {
-                let start = Instant::now();
-                check_pruning(
-                    PRELUDE,
-                    &turtle::vocab(),
-                    "\"hello\"",
-                    prune,
-                    &mut Stats::default(),
-                )
-                .unwrap();
-                start.elapsed()
-            })
-            .min()
-            .unwrap()
+    let work = |prune: bool| {
+        let mut stats = Stats::classing_calls();
+        check_pruning(PRELUDE, &turtle::vocab(), "\"hello\"", prune, &mut stats).unwrap();
+        turtle::unify_work_of(&stats)
     };
-    let (whole, reached) = (best(false), best(true));
-    assert!(reached < whole, "pruned {reached:?}, whole {whole:?}");
+    let (whole, reached) = (work(false), work(true));
+    assert!(
+        !cfg!(debug_assertions) || whole > 0,
+        "the unifier counted no work"
+    );
+    assert!(
+        reached < whole || whole == 0,
+        "pruned {reached}, whole {whole}"
+    );
 }

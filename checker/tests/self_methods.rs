@@ -1,9 +1,8 @@
 //! `self` marks a method; a record literal's methods share one receiver type,
 //! and `.` calls methods only (ADR 0034).
 
-use goat_testkit::turtle::check_with_prelude;
+use goat_testkit::turtle::{check_with_prelude, unify_work};
 use goat_testkit::{NO_PRELUDE, type_of};
-use std::time::{Duration, Instant};
 
 /// The first error's message and the source it covers.
 fn first_diagnostic(source: &str) -> (String, String) {
@@ -44,13 +43,9 @@ fn a_method_result_is_the_receivers_own_type() {
 #[test]
 fn checking_the_three_method_model_stays_within_a_small_budget() {
     let source = format!("{THREE_METHOD_MODEL}\nm = run(init(), 4)\nm.nudge().update().draw()");
-    let start = Instant::now();
-    check_with_prelude("", &source).expect("checks");
-    assert!(
-        start.elapsed() < Duration::from_secs(2),
-        "{:?}",
-        start.elapsed()
-    );
+    let (checked, work) = unify_work("", &source);
+    checked.expect("checks");
+    assert!(work <= 100, "{work} unifications");
 }
 
 #[test]
@@ -199,9 +194,9 @@ fn methods_calling_siblings_share_the_receiver() {
         "r = {{x: 0, {}, m5: program(self) do {{...self, x: self.x + 1}} done}}\nr.m0().x",
         methods.join(", ")
     );
-    let start = Instant::now();
     assert_eq!(type_of(NO_PRELUDE, &source), "Number");
-    assert!(start.elapsed() < Duration::from_secs(5));
+    let work = unify_work("", &source).1;
+    assert!(work <= 100, "{work} unifications");
 }
 
 #[test]
@@ -359,13 +354,9 @@ fn twenty_methods_some_of_them_chaining_check_in_a_small_budget() {
         fields.push(format!("m{i}: program(self) do {body} done"));
     }
     let source = format!("r = {{{}}}\nr.m18().n", fields.join(", "));
-    let start = Instant::now();
     assert_eq!(type_of(NO_PRELUDE, &source), "Number");
-    assert!(
-        start.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        start.elapsed()
-    );
+    let work = unify_work("", &source).1;
+    assert!(work <= 300, "{work} unifications");
 }
 
 #[test]

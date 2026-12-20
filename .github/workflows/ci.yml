@@ -150,9 +150,10 @@ jobs:
 
   # The native backend (ADR 0042) against the clang floor and a current clang.
   # The runner image ships both as versioned names; bare `clang` is a different
-  # version. The workspace run under GOAT_RUNTIME=native covers the llvm/ and
-  # native/ tests and the `goat build --native` CLI tests along with the
-  # conformance suites. CLANG feeds the in-process driver, GOAT_CLANG the CLI.
+  # version. Only the packages that read GOAT_RUNTIME or use the native backend
+  # run under GOAT_RUNTIME=native: the llvm/ and native/ tests, the `goat build
+  # --native` CLI tests and the conformance suites. The `check` job runs every
+  # other test. CLANG feeds the in-process driver, GOAT_CLANG the CLI.
   native:
     runs-on: goat-runners
     needs: changes
@@ -188,7 +189,7 @@ jobs:
         run: cargo build -p goat_native
 
       - name: Test with the native backend
-        run: cargo nextest run --profile ci --test-threads 2
+        run: cargo nextest run --profile ci --test-threads 2 -p goat -p goat_cli -p goat_conformance -p goat_llvm -p goat_native
 
       - name: sccache stats
         if: always()
@@ -217,6 +218,18 @@ jobs:
       - name: Apple clang
         run: clang --version
 
+      # Hosted macOS runners start empty, so without this every run downloads
+      # and compiles all dependencies.
+      - name: Cache cargo registry and build output
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: native-macos-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: native-macos-${{ runner.os }}-
+
       - name: Build the standalone runtime library
         run: cargo build -p goat_native
 
@@ -227,10 +240,10 @@ jobs:
         run: cargo test -p goat_cli --test native_build -- --test-threads 2
 
       # The AppKit host links with swiftc; --headless runs the linked binary
-      # without a window, so the runner needs no display.
+      # without a window, so the runner needs no display. The native_build
+      # tests above already built target/debug/goat.
       - name: Build and run an interactive example
         run: |
-          cargo build -p goat_cli
           target/debug/goat build --native examples/canvas/bounce.goat -o "$RUNNER_TEMP/bounce"
           "$RUNNER_TEMP/bounce" --headless 10
 
