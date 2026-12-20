@@ -16,15 +16,15 @@ pub fn default_profile() -> Profile {
 /// `src` checked under the turtle's prelude and vocabulary.
 pub fn check_turtle(src: &str) -> Result<goat_checker::Checked, Vec<goat_checker::GoatError>> {
     goat_checker::check_with_vocab(
-        goat::host::turtle::PRELUDE,
-        &goat::host::turtle::vocab(),
+        goat::hosts::turtle::PRELUDE,
+        &goat::hosts::turtle::vocab(),
         src,
     )
 }
 
 /// What the interpreter says the program prints, and its live allocations.
 pub fn interpret(src: &str) -> (Vec<String>, usize) {
-    interpret_with_prelude(goat::host::turtle::PRELUDE, src)
+    interpret_with_prelude(goat::hosts::turtle::PRELUDE, src)
 }
 
 pub fn interpret_with_prelude(prelude: &str, src: &str) -> (Vec<String>, usize) {
@@ -43,7 +43,7 @@ pub fn interpret_on(
     src: &str,
     host: &mut dyn Host,
 ) -> (Vec<String>, usize) {
-    let checked = goat_checker::check_with_vocab(prelude, &goat::host::turtle::vocab(), src)
+    let checked = goat_checker::check_with_vocab(prelude, &goat::hosts::turtle::vocab(), src)
         .unwrap_or_else(|e| panic!("unexpected type-check failure for {src:?}: {e:?}"));
     let program = goat_mir::mono_for(&checked, profile)
         .unwrap_or_else(|e| panic!("unexpected mono failure for {src:?}: {e:?}"));

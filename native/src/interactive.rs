@@ -1,6 +1,6 @@
 //! The host side of ADR 0015 for a natively compiled program: load it, feed it
 //! events, and stream each frame it draws to a [`SceneSink`], as
-//! `goat::runtime::Interactive` does for wasm. A [`Guest`] is the raw program,
+//! `goat_wasmtime::Interactive` does for wasm. A [`Guest`] is the raw program,
 //! an [`Interactive`] the loop built on it, and [`Interactive::reload`] swaps in
 //! a recompiled program over the same heap (ADR 0035).
 //!

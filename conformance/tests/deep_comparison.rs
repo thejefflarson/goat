@@ -24,12 +24,12 @@ fn wasm_of(src: &str) -> Vec<u8> {
     .expect("compiles")
 }
 
-fn stopped(runtime: Runtime, src: &str) -> goat::runtime::Stopped {
+fn stopped(runtime: Runtime, src: &str) -> goat_wasmtime::Stopped {
     let wasm = wasm_of(src);
     let finished = if runtime == Runtime::Wamr {
         goat_wamr::run_to_end(&wasm, goat::NoHost).expect("loads")
     } else {
-        goat::runtime::run_to_end(&wasm, goat::NoHost).expect("loads")
+        goat_wasmtime::run_to_end(&wasm, goat::NoHost).expect("loads")
     };
     finished.result.expect_err("traps")
 }

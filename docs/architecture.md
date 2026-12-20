@@ -56,14 +56,15 @@ dependency; the second group is native-only or hosts a runtime.
 | `goat_abi` | [`abi/`](../abi/) | The contract between a compiled module and whatever runs it: object layout and the allocator's size classes, the runtime imports, the `goat.sites` section, number text, and (behind the `alloc` feature) the frame wire format, `HostValue`, and what a run leaves behind (`Run`, `Stopped`, `Finished`). Every backend and runtime reads it from here. No workspace dependencies. |
 | `goat_wasm` | [`wasm/`](../wasm/) | MIR to a WebAssembly module. Depends on `goat_abi` and `goat_mir`. |
 | `goat_llvm` | [`llvm/`](../llvm/) | MIR to textual LLVM IR ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md)). Depends on `goat_abi` and `goat_mir`. |
-| `goat` | [`goat/`](../goat/) | The compile pipeline end to end, re-exporting `goat_interface` as `goat::host`, and, behind the `native` feature, the formatter and the wasmtime runtime in `goat::runtime`. |
-| `goat_interface` | [`interface/`](../interface/) | The hosts goat ships (turtle, canvas, editor, theme): each one's `foreign` declarations and vocabulary, the `HostInterface` a host describes itself with, and which host a program is written for. Depends only on `goat_checker` and `goat_parser`, so tests can name a host without linking a runtime. |
+| `goat` | [`goat/`](../goat/) | The compile driver, source to wasm or LLVM IR, re-exporting `goat_interface` as `goat::hosts`. It links no wasm runtime, so any crate may depend on it. |
+| `goat_interface` | [`interface/`](../interface/) | The hosts goat ships (turtle, canvas, editor, theme): each one's `foreign` declarations and vocabulary, the `HostInterface` a host describes itself with, and which host a program is written for. Depends only on `goat_checker` and `goat_parser`. |
 | `goat_web` | [`web/`](../web/) | A C ABI over `goat::compile_turtle`, built as a wasm module so a browser compiles goat source. |
 
 ### Hosts, drivers and tools (native)
 
 | Crate | Directory | What it does |
 | --- | --- | --- |
+| `goat_wasmtime` | [`wasmtime/`](../wasmtime/) | The wasmtime runtime: `run_to_end`, the `Interactive` frame driver, the canvas runner and the formatter's host. Only crates that run wasm under wasmtime depend on it ([ADR 0046](adr/0046-clean-architecture-and-file-size-policy.md)). |
 | `goat_cli` | [`cli/`](../cli/) | The `goat` binary: `run`, `check`, `build`, the turtle host, and the native build driver. |
 | `goat_native` | [`native/`](../native/) | The host library for the LLVM backend: runs clang, `dlopen`s the result, and drives it against a Rust `Host` ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md)). |
 | `goat_wamr` | [`wamr/`](../wamr/) | Runs compiled modules under WAMR's fast interpreter, the runtime the boards use ([ADR 0019](adr/0019-on-device-wasm-runtime.md)). A conformance driver ([ADR 0018](adr/0018-native-first-test-drivers.md)): same `Host` and `Finished` as the wasmtime driver. |
@@ -102,9 +103,9 @@ goat_parser   goat_unify   goat_cert   goat_abi        (leaves: no workspace dep
   `goat_checker` is a dev-dependency there, for tests.
 - A host depends on `goat`, never the reverse. `goat`'s only dev-dependency is `goat_testkit`.
 - `goat_interface` (the shipped hosts' vocabularies) depends only on `goat_checker` and
-  `goat_parser`, and `goat_testkit` depends on it rather than on `goat`. A workspace build turns on
-  `goat`'s `native` feature for every crate that links `goat`, so a test helper depending on `goat`
-  would link wasmtime into every test binary that uses it.
+  `goat_parser`.
+- Only crates that run wasm under wasmtime depend on `goat_wasmtime`; `goat` and `goat_testkit` do
+  not, so a test binary links wasmtime only when it runs wasm.
 - `goat_board` and `goat_abi` are the only crates the firmware reaches.
 
 The functional-core guidance ([ADR 0046](adr/0046-clean-architecture-and-file-size-policy.md)) follows

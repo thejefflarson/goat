@@ -2,8 +2,8 @@
 //! events, and stream each frame it draws to a [`SceneSink`].
 
 use super::Guest;
-pub use crate::events::{Event, EventValue, Payload, Reloaded, ResetReason};
-use crate::{Host, Scene, SceneSink};
+pub use goat::{Event, EventValue, Payload, Reloaded, ResetReason};
+use goat::{Host, Scene, SceneSink};
 use std::time::{Duration, Instant};
 use wasmtime::Engine;
 

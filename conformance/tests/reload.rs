@@ -5,9 +5,9 @@
 //! for every reset, and leave nothing allocated.
 
 use conformance::Runtime;
-use goat::runtime::Interactive as WasmInteractive;
 use goat::{Event, HostInterface, Reloaded, SceneCommand, SceneHost};
 use goat_mir::{Session, Value};
+use goat_wasmtime::Interactive as WasmInteractive;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]

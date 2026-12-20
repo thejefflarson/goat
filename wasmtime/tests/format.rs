@@ -3,13 +3,12 @@
 //! every string the Rust tests quote, the output lexes to the same tokens
 //! (comments included), parses to the same tree, formats to itself again and
 //! type-checks the same.
-#![cfg(feature = "native")]
 
-use goat::format::{Edit, Formatter, apply};
 use goat::{GoatError, HostInterface};
 use goat_parser::cst::{Child, Node};
 use goat_parser::interp::parse;
 use goat_parser::lexer::{self, TokenKind};
+use goat_wasmtime::format::{Edit, Formatter, apply};
 use std::fs;
 
 #[allow(dead_code)]

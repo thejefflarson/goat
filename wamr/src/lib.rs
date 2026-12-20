@@ -2,7 +2,7 @@
 //! (ADR 0019), on its fast interpreter, the one the boards run. This is a
 //! conformance driver (ADR 0018): it
 //! takes the same [`Host`] and returns the same [`Finished`] as the wasmtime
-//! driver in `goat::runtime`, so one suite checks both. Native only; the C
+//! driver in `goat_wasmtime`, so one suite checks both. Native only; the C
 //! build keeps it out of the compiler's wasm32 crates.
 
 use std::ffi::{CStr, CString, c_char, c_void};

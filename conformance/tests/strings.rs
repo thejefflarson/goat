@@ -13,10 +13,14 @@ use conformance::{compiled_on, interpret_on};
 const OUT_OF_RANGE: &str = "this position is outside the string";
 
 fn run_on(runtime: Runtime, profile: Profile, src: &str) -> String {
-    let (expected, live) =
-        interpret_on(profile, goat::host::turtle::PRELUDE, src, &mut goat::NoHost);
+    let (expected, live) = interpret_on(
+        profile,
+        goat::hosts::turtle::PRELUDE,
+        src,
+        &mut goat::NoHost,
+    );
     assert_eq!(live, 0, "interpreter leaked on {profile:?}: {src}");
-    let (printed, wasm_live) = compiled_on(runtime, profile, goat::host::turtle::PRELUDE, src);
+    let (printed, wasm_live) = compiled_on(runtime, profile, goat::hosts::turtle::PRELUDE, src);
     assert_eq!(wasm_live, 0, "wasm leaked on {profile:?}: {src}");
     assert_eq!(
         printed, expected,

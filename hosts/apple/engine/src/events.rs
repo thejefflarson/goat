@@ -2,7 +2,7 @@
 //! their events differently but build them the same way, so one event type
 //! carries the vocabulary's tag.
 
-use goat::host::detect::DetectedHost;
+use goat::hosts::detect::DetectedHost;
 use goat::{EventValue, Payload};
 
 /// The names of the events the host can send, in one vocabulary.

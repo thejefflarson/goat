@@ -64,14 +64,6 @@ violations today; a lint joins it once the code passes it.
   the same name (ADR 0037, 2026-12-16 amendment).
 - Nothing mechanical stops a needless trait or a long argument list; reviewers do.
 
-## Amendment (2026-12-17): host vocabularies live outside the runtime crate
+## Amendment (2026-12-19): the wasmtime runtime is its own crate
 
-The shipped hosts' declarations and vocabularies (`goat::host`) are their own crate,
-`goat_interface` (`interface/`), which depends only on `goat_checker` and `goat_parser`; `goat`
-re-exports it as `goat::host`. Cargo unifies features across a workspace build, and `cli`, `wamr`
-and `conformance` turn on `goat`'s `native` feature, so any crate that depends on `goat` links
-wasmtime and cranelift into its test binaries. When `goat_testkit` depended on `goat` to reach the
-turtle vocabulary (#1180), the share of test executables that linked wasmtime rose from 63 of 166
-to 146 of 170. On the Linux CI runners, where each debug binary carries its own debug info, that
-exhausted the runner and killed the `check` and `native` jobs. A crate that tests or the compiler
-crates depend on therefore does not depend on `goat`.
+The wasmtime runtime is its own crate, `goat_wasmtime`; only crates that run wasm under wasmtime depend on it.

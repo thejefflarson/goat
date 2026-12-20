@@ -12,6 +12,7 @@
 !llvm
 !native
 !goat
+!wasmtime
 !interface
 !cli
 !hosts

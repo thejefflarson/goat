@@ -5,10 +5,9 @@
 //! as a quadratic pass, trips it on a loaded CI runner. Every timing is the
 //! minimum of a few runs, since load only ever adds time, and growth is checked
 //! as a ratio between two sizes, which a uniformly slow machine does not move.
-#![cfg(feature = "native")]
 
-use goat::runtime::{Event, Interactive};
 use goat::{HostInterface, SceneSink};
+use goat_wasmtime::{Event, Interactive};
 use std::time::{Duration, Instant};
 
 struct Quiet;

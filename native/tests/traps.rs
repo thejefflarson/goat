@@ -28,11 +28,11 @@ fn native_stop(source: &str) -> Stopped {
         .expect_err("the program traps")
 }
 
-fn wasm_stop(source: &str) -> goat::runtime::Stopped {
+fn wasm_stop(source: &str) -> goat_wasmtime::Stopped {
     let wasm = goat::compile(source, goat::Target::Wasm(goat::Profile::Desktop), &host())
         .map(|c| c.code)
         .expect("compiles");
-    goat::runtime::run_to_end(&wasm, NoHost)
+    goat_wasmtime::run_to_end(&wasm, NoHost)
         .expect("it runs")
         .result
         .expect_err("the program traps")

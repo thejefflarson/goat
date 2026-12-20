@@ -9,15 +9,11 @@ pub use goat_mir::{
     Host, HostValue, NoHost, Profile, Scene, SceneCommand, SceneHost, SceneSink, check_color,
 };
 pub use goat_wasm::{EmbeddedLimits, STACK_OVERFLOW};
-pub use host::{HostInterface, HostKind};
+pub use hosts::{HostInterface, HostKind};
 
 mod events;
-#[cfg(feature = "native")]
-pub mod format;
 mod frame;
-pub use goat_interface as host;
-#[cfg(feature = "native")]
-pub mod runtime;
+pub use goat_interface as hosts;
 
 /// What [`compile`] emits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,7 +26,7 @@ pub enum Target {
     Embedded(EmbeddedLimits),
     /// A desktop module for an interactive program that imports its memory and
     /// allocator state from the host, so a recompiled module can be swapped in
-    /// over the same heap (see `runtime::Interactive::reload`). A run-once
+    /// over the same heap (see `goat_wasmtime::Interactive::reload`). A run-once
     /// program is an error.
     Reloadable,
     /// For a live editor: [`Target::Reloadable`] for an interactive program,
@@ -255,7 +251,7 @@ mod tests {
     fn the_turtle_host_is_the_built_in_prelude() {
         assert_eq!(
             HostInterface::of(HostKind::Turtle).prelude(),
-            crate::host::turtle::PRELUDE
+            crate::hosts::turtle::PRELUDE
         );
     }
 

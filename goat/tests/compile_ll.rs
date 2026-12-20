@@ -68,7 +68,7 @@ fn an_unsupported_construct_is_a_compiler_error() {
     let errors = goat::compile(
         include_str!("../../examples/interactive.goat"),
         goat::Target::Llvm(Profile::Embedded),
-        &HostInterface::new(goat::host::turtle::PRELUDE),
+        &HostInterface::new(goat::hosts::turtle::PRELUDE),
     )
     .map(goat::Compiled::into_text)
     .unwrap_err();

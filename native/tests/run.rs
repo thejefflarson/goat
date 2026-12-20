@@ -176,7 +176,7 @@ fn a_trap_names_the_site_stored_in_the_instance() {
 #[test]
 fn an_unsupported_program_says_why() {
     let interactive = include_str!("../../examples/interactive.goat");
-    let host = HostInterface::new(goat::host::turtle::PRELUDE);
+    let host = HostInterface::new(goat::hosts::turtle::PRELUDE);
     let Err(error) = build(Profile::Embedded, interactive, &host) else {
         panic!("an embedded interactive program built");
     };

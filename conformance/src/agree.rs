@@ -12,7 +12,7 @@ use goat_mir::interp::{self, InterpError};
 /// and the host's log.
 pub fn run_foreign(runtime: Runtime, src: &str) -> (String, Vec<String>) {
     let mut oracle = TestHost::default();
-    let (expected, live) = interpret_hosted(goat::host::turtle::PRELUDE, src, &mut oracle);
+    let (expected, live) = interpret_hosted(goat::hosts::turtle::PRELUDE, src, &mut oracle);
     assert_eq!(live, 0, "interpreter leaked allocations for: {src}");
     let wasm = goat::compile(
         src,

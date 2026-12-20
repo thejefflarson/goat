@@ -2,11 +2,10 @@
 //! must draw exactly the spans `parser::lexer` finds, byte for byte, on every
 //! goat file in the repo: the lexer is the oracle (ADR 0018), and the program
 //! only has to agree with it.
-#![cfg(feature = "native")]
 
-use goat::runtime::Interactive;
 use goat::{EventValue, HostInterface, Payload, SceneCommand, SceneHost};
 use goat_parser::lexer::{self, TokenKind};
+use goat_wasmtime::Interactive;
 use std::collections::HashSet;
 use std::fs;
 use std::time::Duration;

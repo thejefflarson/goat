@@ -561,8 +561,6 @@ dependencies = [
  "goat_parser",
  "goat_testkit",
  "goat_wasm",
- "wasmtime",
- "wat",
 ]
 
 [[package]]
@@ -575,6 +573,7 @@ version = "0.1.0"
 dependencies = [
  "goat",
  "goat_mir",
+ "goat_wasmtime",
  "serde_json",
  "wasmtime",
 ]
@@ -616,6 +615,7 @@ dependencies = [
  "goat_parser",
  "goat_testkit",
  "goat_wasm",
+ "goat_wasmtime",
  "tempfile",
  "wasmtime",
  "wit-parser",
@@ -634,6 +634,7 @@ dependencies = [
  "goat_testkit",
  "goat_wamr",
  "goat_wasm",
+ "goat_wasmtime",
  "wasm-encoder",
  "wasmtime",
 ]
@@ -675,6 +676,7 @@ dependencies = [
  "goat_llvm",
  "goat_mir",
  "goat_testkit",
+ "goat_wasmtime",
  "libc",
  "libloading",
  "tempfile",
@@ -716,6 +718,7 @@ dependencies = [
  "goat_abi",
  "goat_board",
  "goat_wasm",
+ "goat_wasmtime",
  "wasm-encoder",
  "wasmparser",
 ]
@@ -731,6 +734,21 @@ dependencies = [
  "wasm-encoder",
  "wasmparser",
  "wasmprinter",
+]
+
+[[package]]
+name = "goat_wasmtime"
+version = "0.1.0"
+dependencies = [
+ "goat",
+ "goat_abi",
+ "goat_checker",
+ "goat_mir",
+ "goat_parser",
+ "goat_testkit",
+ "goat_wasm",
+ "wasmtime",
+ "wat",
 ]
 
 [[package]]

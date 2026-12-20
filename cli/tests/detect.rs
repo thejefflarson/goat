@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn detect(source: &str) -> Result<HostKind, GoatError> {
-    goat::host::detect::detect(source)
+    goat::hosts::detect::detect(source)
         .host()
         .map(HostKind::from)
 }

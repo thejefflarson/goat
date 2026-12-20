@@ -3,8 +3,8 @@
 //! which this applies. The program is the whole style; nothing here decides how
 //! goat is laid out.
 
-use crate::runtime::{EventValue, Interactive, Payload};
-use crate::{HostInterface, HostKind, Profile, SceneCommand, SceneHost, Target, compile};
+use crate::{EventValue, Interactive, Payload};
+use goat::{HostInterface, HostKind, Profile, SceneCommand, SceneHost, Target, compile};
 use goat_parser::lexer::{Token, TokenKind, lex};
 use std::time::Duration;
 
