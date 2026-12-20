@@ -84,8 +84,7 @@ jobs:
         run: |
           .github/scripts/file-size.sh
           .github/scripts/gate-paths.sh
-          .github/scripts/path-includes.sh
-          .github/scripts/dyn-trait.sh
+          .github/scripts/workspace-docs.sh
 
       - name: Test the CI scripts
         run: |

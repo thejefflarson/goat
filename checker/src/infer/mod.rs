@@ -1,30 +1,24 @@
 //! Hindley-Milner type inference over the [`hir`].
 //!
-//! The inferer walks the tree, generating and immediately solving equality
-//! constraints through [`Inferer::unify`] (which maintains a substitution from
-//! type and row variables to types and rows). Declarations are generalized so
-//! let-bound names are polymorphic; function parameters stay monomorphic within
-//! the body.
+//! The inferer walks the tree, generating equality constraints and solving each at once through
+//! `goat_unify`'s `Unifier::unify`, which maintains a substitution from type and row variables to
+//! types and rows. Declarations are generalized so let-bound names are polymorphic; function
+//! parameters stay monomorphic within the body.
 //!
-//! Records use row types with scoped-label unification (Leijen): to unify a
-//! record carrying field `l` against another record, [`Inferer::rewrite_row`]
-//! surfaces `l` in the other row — extending an open row (one ending in a row
-//! variable) with `l` when needed — then the field types and the remaining rows
-//! unify. Field access unifies the record against an open row `{l: t | rest}`,
-//! so it accepts any record that has at least field `l`.
+//! Records use row types with scoped-label unification (Leijen): unifying a record carrying field
+//! `l` against another surfaces `l` in the other row, extending an open row (one ending in a row
+//! variable) when needed, then unifies the field types and the remaining rows. Field access
+//! unifies the record against an open row `{l: t | rest}`, so it accepts any record that has at
+//! least field `l`.
 //!
-//! Variants are the dual, on the same rows: a label is a tag and its field type
-//! is the payload. Constructing a tag yields an open row `[Circle: Number | ρ]`;
-//! each `match` arm extends the scrutinee's row with its tag, and a `match`
-//! without `else` then closes it.
+//! Variants are the dual, on the same rows: a label is a tag and its field type is the payload.
+//! Constructing a tag yields an open row `[Circle: Number | ρ]`; each `match` arm extends the
+//! scrutinee's row with its tag, and a `match` without `else` then closes it.
 //!
-//! A cycle in a type is allowed only when it passes through a variant payload
-//! (`Link(1, rest)` where `rest` is the same list type). Binding a variable to
-//! a type that mentions it then records a [`Ty::Rec`] instead of failing the
-//! occurs check; any other cycle (`f(f)`) stays an error. The substitution
-//! itself stays acyclic, so `Unifier::resolve` terminates structurally;
-//! unification of two recursive types terminates through the assumed-equal set
-//! on `Unifier::unify_ty`.
+//! A cycle in a type is allowed only when it passes through a variant payload (`Link(1, rest)`
+//! where `rest` is the same list type). Binding a variable to a type that mentions it then
+//! records a [`Ty::Rec`] instead of failing the occurs check; any other cycle (`f(f)`) stays an
+//! error. The substitution itself stays acyclic, so `Unifier::resolve` terminates structurally.
 
 mod bindings;
 mod calls;
