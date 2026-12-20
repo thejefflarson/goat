@@ -259,5 +259,5 @@ fn method_flag_errors_carry_their_kind_and_type_errors_do_not() {
     assert_eq!(kind(plain_dot), Some(ErrorKind::MethodFlag));
     assert_eq!(kind(method_take), Some(ErrorKind::MethodFlag));
     assert_eq!(kind(data_take), Some(ErrorKind::MethodFlag));
-    assert_eq!(kind(mismatch), Some(ErrorKind::MissingField));
+    assert_eq!(kind(mismatch), Some(ErrorKind::Other));
 }

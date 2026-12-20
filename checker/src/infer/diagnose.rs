@@ -379,17 +379,18 @@ impl Solver {
             self.error_with_row_origin(span, message, rows)
         }
         UnifyFailure::Missing { kind, label, rows } => {
-            let (message, kind) = match kind {
-                RowKind::Record => (
-                    format!("record is missing field `{label}`"),
-                    ErrorKind::MissingField,
-                ),
+            let (message, field) = match kind {
+                RowKind::Record => (format!("record is missing field `{label}`"), Some(label)),
                 RowKind::Variant => (
                     format!("the tag `{label}` is expected here, but this value is never `{label}`"),
-                    ErrorKind::Other,
+                    None,
                 ),
             };
-            self.error_with_row_origin(span, message, rows).of_kind(kind)
+            let error = self.error_with_row_origin(span, message, rows);
+            match field {
+                Some(label) => error.missing_field(label),
+                None => error,
+            }
         }
         UnifyFailure::Presence => {
             GoatError::new(span, "a field is here on one side and missing on the other")

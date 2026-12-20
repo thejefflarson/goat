@@ -20,8 +20,6 @@ pub enum ErrorKind {
     Mismatch,
     /// A type or record that would have to contain itself.
     Cycle,
-    /// A record that lacks a field the other side needs.
-    MissingField,
     /// A list or group literal whose items are not all of one kind.
     ItemClash,
 }
@@ -36,6 +34,8 @@ pub struct GoatError {
     pub span: Span,
     pub message: String,
     pub kind: ErrorKind,
+    /// The field a record lacks, when that is what the error says.
+    pub missing_field: Option<String>,
     /// Other places that explain the error, each with what it says there.
     pub labels: Vec<Label>,
 }
@@ -52,12 +52,20 @@ impl GoatError {
             span,
             message: message.into(),
             kind: ErrorKind::Other,
+            missing_field: None,
             labels: Vec::new(),
         }
     }
 
     pub fn of_kind(self, kind: ErrorKind) -> GoatError {
         GoatError { kind, ..self }
+    }
+
+    pub fn missing_field(self, label: &str) -> GoatError {
+        GoatError {
+            missing_field: Some(label.to_string()),
+            ..self
+        }
     }
 
     /// A resource-limit diagnostic.

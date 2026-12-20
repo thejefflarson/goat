@@ -118,16 +118,10 @@ fn an_error_reads_the_types_as_they_were_when_it_failed() {
 
 #[test]
 fn a_reworded_message_keeps_the_kind_the_rewrites_branch_on() {
-    let record = |label: &str| Ty::Record(extend(label, Ty::Int, Row::Empty));
     let cyclic = Ty::func(vec![Ty::Var(1)], Ty::Int);
     for (found, expected, kind) in [
         (Ty::Int, Ty::Str, ErrorKind::Mismatch),
         (Ty::Var(1), cyclic, ErrorKind::Cycle),
-        (
-            record("b"),
-            Ty::Record(extend("a", Ty::Int, Row::Var(5))),
-            ErrorKind::MissingField,
-        ),
     ] {
         let mut inf = inferer();
         inf.solver.unify(&found, &expected, SPAN);
@@ -141,6 +135,28 @@ fn a_reworded_message_keeps_the_kind_the_rewrites_branch_on() {
             "{found} against {expected}: {errors:?}"
         );
     }
+}
+
+#[test]
+fn a_missing_field_error_names_the_field_whatever_its_wording() {
+    let found = Ty::Record(extend("b", Ty::Int, Row::Empty));
+    let expected = Ty::Record(extend("a", Ty::Int, Row::Var(5)));
+    let mut inf = inferer();
+    inf.solver.unify(&found, &expected, SPAN);
+    let errors = &mut inf.solver.diag.errors;
+    for error in errors.iter_mut() {
+        error.message = "reworded".into();
+    }
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.missing_field.as_deref() == Some("a"))
+    );
+    assert!(
+        errors
+            .iter()
+            .all(|e| e.missing_field.as_deref() != Some("b"))
+    );
 }
 
 fn appendable(inf: &mut Inferer, ty: &Ty) -> Result<(), String> {

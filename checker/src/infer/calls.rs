@@ -139,7 +139,7 @@ impl Inferer {
         let dot = self.dots.calls.get(&id)?;
         self.solver.diag.errors[before..]
             .iter()
-            .any(|e| e.kind == ErrorKind::MissingField)
+            .any(|e| e.missing_field.as_deref() == Some(dot.label.as_str()))
             .then_some(())?;
         let inner = self.dots.calls.values().find(|c| c.span == dot.receiver)?;
         let call = self.dots.source.get(dot.receiver.start..dot.receiver.end)?;
