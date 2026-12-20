@@ -1,5 +1,4 @@
 use crate::known::{EXPECT_ACCEPT, R1_DIFFERS, R1_FALLBACK_LOOPS};
-use goat_checker::check_with_stats;
 use goat_checker::export::{Reader, read_params};
 use goat_checker::hir::walk::for_each_node;
 use goat_checker::hir::{BinOp, Expr, ExprKind};
@@ -266,7 +265,7 @@ fn cycle_line(source: &str, stats: &mut Stats) -> Result<(String, String), Skip>
     if !lowered.errors.is_empty() {
         return Err(Skip::Rejected);
     }
-    let checked = check_with_stats(prelude, &turtle::vocab(), source, stats);
+    let checked = turtle::check_with_stats(prelude, source, stats);
     let errors = checked.as_ref().err();
     let flagged = |kind| errors.is_some_and(|es| es.iter().any(|e| e.kind == kind));
     let (method_flag, resource_limit) = (

@@ -80,9 +80,37 @@ pub fn check_with_stats(
     source: &str,
     stats: &mut Stats,
 ) -> Result<Checked, Vec<GoatError>> {
-    let checked = check_pruning(prelude, vocab, source, true, stats)?;
+    check_lowered(&lower_prelude(prelude, vocab)?, source, stats)
+}
+
+/// [`check_with_stats`] with the prelude already lowered, which a host that
+/// checks many programs does once.
+pub fn check_lowered(
+    prelude: &lower::PreludeLowered,
+    source: &str,
+    stats: &mut Stats,
+) -> Result<Checked, Vec<GoatError>> {
+    let checked = check_pruning_lowered(prelude, source, true, stats)?;
     export::shadow(&checked);
     Ok(checked)
+}
+
+/// Validate `vocab` and lower `prelude` against it, once, for [`check_lowered`].
+pub fn lower_prelude(
+    prelude: &str,
+    vocab: &Vocab,
+) -> Result<lower::PreludeLowered, Vec<GoatError>> {
+    validate(vocab)?;
+    lower::lower_prelude(prelude, vocab)
+}
+
+fn validate(vocab: &Vocab) -> Result<(), Vec<GoatError>> {
+    vocab.validate().map_err(|message| {
+        vec![GoatError::new(
+            hir::Span::new(0, 0),
+            format!("the host's vocabulary is invalid: {message}"),
+        )]
+    })
 }
 
 /// [`check_with_vocab`], inferring the whole prelude unless `prune`. A
@@ -96,33 +124,38 @@ pub fn check_pruning(
     prune: bool,
     stats: &mut Stats,
 ) -> Result<Checked, Vec<GoatError>> {
-    let checked = check_keeping(prelude, vocab, source, prune, &[], stats)?;
+    check_pruning_lowered(&lower_prelude(prelude, vocab)?, source, prune, stats)
+}
+
+/// [`check_pruning`] with the prelude already lowered.
+pub fn check_pruning_lowered(
+    prelude: &lower::PreludeLowered,
+    source: &str,
+    prune: bool,
+    stats: &mut Stats,
+) -> Result<Checked, Vec<GoatError>> {
+    validate(prelude.vocab())?;
+    let checked = check_keeping(prelude, source, prune, &[], stats)?;
     let shown = checked.interactive.is_none()
         && matches!(
             checked.typed.root_ty,
             Ty::Record(_) | Ty::Variant(_) | Ty::Func(..) | Ty::Rec(..)
         );
     if prune && shown {
-        return check_keeping(prelude, vocab, source, prune, &["print"], stats);
+        return check_keeping(prelude, source, prune, &["print"], stats);
     }
     Ok(checked)
 }
 
 fn check_keeping(
-    prelude: &str,
-    vocab: &Vocab,
+    prelude: &lower::PreludeLowered,
     source: &str,
     prune: bool,
     keep: &[&str],
     stats: &mut Stats,
 ) -> Result<Checked, Vec<GoatError>> {
-    vocab.validate().map_err(|message| {
-        vec![GoatError::new(
-            hir::Span::new(0, 0),
-            format!("the host's vocabulary is invalid: {message}"),
-        )]
-    })?;
-    let lowered = lower::lower_with_vocab(prelude, vocab, source)?;
+    let vocab = prelude.vocab();
+    let lowered = prelude.lower_user(source)?;
     if !lowered.errors.is_empty() {
         return Err(lowered.errors);
     }
