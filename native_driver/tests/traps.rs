@@ -4,7 +4,7 @@
 //! (ADR 0042).
 
 use goat::{HostInterface, NoHost, Profile, STACK_OVERFLOW};
-use goat_native::{Library, Stopped, build, clang_available};
+use goat_native_driver::{Library, Stopped, build, clang_available};
 
 macro_rules! need_clang {
     () => {

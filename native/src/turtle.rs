@@ -2,7 +2,7 @@
 //! shared [`TurtleHost`]. The SVG is a pure function of the log, so two runs
 //! that make the same calls draw byte-identical pictures.
 
-pub use goat::hosts::turtle::{Command, Stroke, TurtleHost};
+pub use goat_turtle::{Command, Stroke, TurtleHost};
 use std::fmt::Write;
 use std::path::Path;
 
@@ -92,7 +92,7 @@ fn number(x: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use goat::{Host, HostValue};
+    use goat_abi::{Host, HostValue};
 
     fn call(host: &mut TurtleHost, name: &str, args: &[HostValue]) -> Result<HostValue, String> {
         host.call("turtle", name, args)

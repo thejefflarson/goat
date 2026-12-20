@@ -123,16 +123,10 @@ fn snippet(source: &str, prelude: &str, span: Span, message: &str) -> String {
     } else {
         (source, "")
     };
-    let (start, end) = clamp_range(source, span.start, span.end);
-    let (line, col, line_text) = locate(source, start);
-    let caret_pad = " ".repeat(col.saturating_sub(1));
-    let to_line_end = line_text
-        .chars()
-        .skip(col - 1)
-        .map(char::len_utf8)
-        .sum::<usize>();
-    let caret = "^".repeat((end - start).min(to_line_end).max(1));
-    format!("{origin}{line}:{col}: {message}\n  {line_text}\n  {caret_pad}{caret}")
+    format!(
+        "{origin}{}",
+        goat_abi::render::snippet(source, span.start, span.end, message)
+    )
 }
 
 /// The error for a program that names the turtle's vocabulary and the
@@ -170,43 +164,6 @@ impl fmt::Display for GoatError {
     }
 }
 
-/// `start..end` made safe to slice `source` with: both ends inside it and on
-/// character boundaries, and `end` no earlier than `start`. A span from the
-/// compiler is already so; one read from a module's `goat.sites` section need
-/// not be.
-fn clamp_range(source: &str, start: usize, end: usize) -> (usize, usize) {
-    let boundary = |at: usize| {
-        (0..=at.min(source.len()))
-            .rev()
-            .find(|&i| source.is_char_boundary(i))
-            .unwrap_or(0)
-    };
-    let start = boundary(start);
-    (start, boundary(end).max(start))
-}
-
-/// Map a byte offset, already clamped into `source`, to a 1-based line and
-/// column and the text of that line.
-fn locate(source: &str, offset: usize) -> (usize, usize, &str) {
-    let mut line_start = 0;
-    let mut line_no = 1;
-    for (i, b) in source.bytes().enumerate() {
-        if i >= offset {
-            break;
-        }
-        if b == b'\n' {
-            line_no += 1;
-            line_start = i + 1;
-        }
-    }
-    let line_end = source[line_start..]
-        .find('\n')
-        .map(|n| line_start + n)
-        .unwrap_or(source.len());
-    let col = source[line_start..offset].chars().count() + 1;
-    (line_no, col, &source[line_start..line_end])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,17 +198,5 @@ mod tests {
     #[test]
     fn the_caret_stops_at_the_end_of_the_line() {
         assert_eq!(render(4, usize::MAX), "1:5: boom\n  let x = 1\n      ^^^^^");
-    }
-
-    #[test]
-    fn clamping_lands_on_character_boundaries() {
-        let mid_e_acute = SOURCE.find('é').unwrap() + 1;
-        let (start, end) = clamp_range(SOURCE, mid_e_acute, mid_e_acute + 5);
-        assert!(SOURCE.is_char_boundary(start) && SOURCE.is_char_boundary(end));
-        assert_eq!(clamp_range(SOURCE, 7, 2), (7, 7));
-        assert_eq!(
-            clamp_range(SOURCE, usize::MAX, 0),
-            (SOURCE.len(), SOURCE.len())
-        );
     }
 }

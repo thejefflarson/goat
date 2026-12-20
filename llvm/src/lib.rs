@@ -36,7 +36,7 @@ mod tail;
 
 use heap::{Heap, Runtime};
 
-pub use heap::FREE_LISTS;
+pub use goat_abi::layout::{FREE_LISTS, HOST_VERSION, INSTANCE_VERSION};
 pub use tail::{Abi, SPILL_WORDS};
 
 /// The function the program's entry is emitted as.
@@ -50,10 +50,6 @@ pub const MAIN: &str = "goat_main";
 pub const STATUS_OK: i32 = 0;
 pub const STATUS_HOST_VERSION: i32 = 1;
 pub const STATUS_INSTANCE_VERSION: i32 = 2;
-
-/// The oldest `goat_host` and `goat_instance` this emitter's code runs against.
-pub const HOST_VERSION: u32 = 1;
-pub const INSTANCE_VERSION: u32 = 3;
 
 /// The call depth the embedded profile allows by default, as the wasm
 /// backend's `EmbeddedLimits::default()` does.

@@ -42,7 +42,7 @@ fn reloadable(source: &str) -> Module {
 }
 
 fn native(runtime: Runtime) -> bool {
-    runtime == Runtime::Native && goat_native::clang_available()
+    runtime == Runtime::Native && goat_native_driver::clang_available()
 }
 
 impl Module {
@@ -56,8 +56,8 @@ impl Module {
         .unwrap_or_else(|e| panic!("{}\n{e:?}", self.0))
     }
 
-    fn library(&self) -> goat_native::Library {
-        goat_native::build(
+    fn library(&self) -> goat_native_driver::Library {
+        goat_native_driver::build(
             goat::Profile::Desktop,
             &self.0,
             &HostInterface::of(goat::HostKind::Turtle),
@@ -70,13 +70,13 @@ impl Module {
 /// `GOAT_RUNTIME=native`.
 enum Running {
     Wasm(WasmInteractive<SceneHost>),
-    Native(goat_native::Interactive<SceneHost>),
+    Native(goat_native_driver::Interactive<SceneHost>),
 }
 
 impl Running {
     fn new(runtime: Runtime, module: &Module) -> Result<Running, String> {
         Ok(if native(runtime) {
-            Running::Native(goat_native::Interactive::new(
+            Running::Native(goat_native_driver::Interactive::new(
                 module.library(),
                 SceneHost::default(),
             )?)

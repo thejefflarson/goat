@@ -4,9 +4,8 @@
 //! Printing goes to stdout, a trap prints what `goat run` prints and exits
 //! non-zero, and the turtle's drawing is saved as an SVG with `-o`.
 
-use crate::abi::{Ctx, GoatHost, GoatInstance, Instance};
+use crate::abi::{Ctx, DEFAULT_HEAP_BYTES, GoatHost, GoatInstance, Instance};
 use crate::adapter::Adapter;
-use crate::driver::DEFAULT_HEAP_BYTES;
 use crate::turtle::TurtleHost;
 use std::ffi::{CStr, c_char, c_int};
 use std::path::PathBuf;
@@ -104,7 +103,10 @@ unsafe extern "C" fn trap(_: Ctx, message: *const u8, len: u64) -> ! {
     // SAFETY: the instance `run` stored lives until the process exits.
     let site = unsafe { INSTANCE.load(Ordering::Acquire).as_ref() }.and_then(GoatInstance::site);
     let source = SOURCE.get().map_or("", String::as_str);
-    eprintln!("goat: {}", goat::render_trap(source, &message, site));
+    eprintln!(
+        "goat: {}",
+        goat_abi::render::render_trap(source, &message, site)
+    );
     std::process::exit(1)
 }
 

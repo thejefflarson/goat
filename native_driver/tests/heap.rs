@@ -8,7 +8,7 @@ use goat::{HostInterface, NoHost, Profile};
 use goat_llvm::{EmitOptions, emit, emit_with_options};
 use goat_mir::*;
 use goat_native::abi::{HOST_VERSION, Instance};
-use goat_native::{Library, Run, Stopped, build, clang_available};
+use goat_native_driver::{Library, Run, Stopped, build, clang_available};
 use goat_testkit::host::Recorder;
 use goat_testkit::mir_build::*;
 use std::collections::BTreeMap;

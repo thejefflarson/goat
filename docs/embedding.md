@@ -182,10 +182,11 @@ A turtle call is defined in three places, and only three:
 1. **The prelude.** Add `name = foreign "turtle" "wire-name" (Number) -> Unit` to
    [`prelude/turtle.goat`](../prelude/turtle.goat). Parameters and the result are
    `Number`, `Int`, `Bool`, `Unit` or `String`.
-2. **The one Rust turtle.** In [`interface/src/turtle.rs`](../interface/src/turtle.rs), add a
-   `Command` variant, the arm in `TurtleHost::call` (argument check, `finite`, `check_color`) and
-   its effect in `TurtleHost::strokes`. `Host::signature` needs no edit: it is read from the
-   declarations in step 1. The CLI, the native binaries, the Apple engine and the wasmtime and
+2. **The one Rust turtle.** In [`turtle/src/lib.rs`](../turtle/src/lib.rs), add a
+   `Command` variant, the arm in `TurtleHost::call` (argument check, `finite`, `check_color`), its
+   effect in `TurtleHost::strokes`, and the name in `FUNCTIONS` and `signature_of`. The turtle
+   cannot parse the prelude (a native binary links it without a compiler), so a test in
+   `goat_interface` fails until `FUNCTIONS` and `signature_of` match the declarations in step 1. The CLI, the native binaries, the Apple engine and the wasmtime and
    WAMR hosts all use this type, so none of them changes. A host that draws a picture differently
    (the SVG in `native/src/turtle.rs`, the Apple renderer in `hosts/apple/engine/src/turtle.rs`)
    adds a case to its own replay of `Command`; the compiler's exhaustive `match` finds each one.
@@ -195,7 +196,7 @@ A turtle call is defined in three places, and only three:
 No host table changes. The `turtle_*` slots in `goat_llvm::HOST_FUNCTIONS`, `native/src/abi.rs`
 and `native/src/adapter.rs` are a fast path for the seven calls the turtle has had since the
 native ABI began; any other `foreign` call, including a new turtle one, reaches `Host::call`
-through the table's generic `foreign` entry. `native/tests/layout.rs` keeps those three lists in
+through the table's generic `foreign` entry. `native_driver/tests/layout.rs` keeps those three lists in
 step. The firmware's board crate has its own natives and shares no turtle.
 
 ## The reference clients

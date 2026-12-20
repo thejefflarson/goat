@@ -7,7 +7,7 @@ mod support;
 
 use goat::{NoHost, Profile};
 use goat_llvm::{Abi, EmitOptions, emit_with_options};
-use goat_native::{Library, Run, clang_available};
+use goat_native_driver::{Library, Run, clang_available};
 use std::process::Command;
 use support::interpreted;
 
@@ -175,7 +175,7 @@ fn the_register_only_loop_is_right_and_the_stack_loop_is_reported() {
     );
     for level in ["-O0", "-O1", "-O2"] {
         let exe = dir.join(format!("loop{level}"));
-        let built = Command::new(goat_native::driver::clang())
+        let built = Command::new(goat_native_driver::driver::clang())
             .args([level, "-x", "ir", ll, "-o"])
             .arg(&exe)
             .output()

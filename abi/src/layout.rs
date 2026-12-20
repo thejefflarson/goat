@@ -23,6 +23,13 @@ pub const LARGE_BASE: u32 = 24;
 pub const MAX_REQUEST: u32 = 1 << 30;
 /// One free list per size class.
 pub const CLASSES: u32 = LARGE_BASE + 30 + 1;
+/// The free lists in a native instance's heap: one per size class.
+pub const FREE_LISTS: usize = CLASSES as usize;
+
+/// The oldest `goat_host` and `goat_instance` the native backend's code runs
+/// against; the runtime that serves the code stamps its tables with these.
+pub const HOST_VERSION: u32 = 1;
+pub const INSTANCE_VERSION: u32 = 3;
 
 #[cfg(test)]
 mod tests {

@@ -7,7 +7,7 @@ mod support;
 use goat::{EmbeddedLimits, HostInterface, NoHost, Profile, STACK_OVERFLOW};
 use goat_llvm::{Abi, EmitOptions, emit, emit_with_options};
 use goat_mir::*;
-use goat_native::{Library, Run, build, clang_available};
+use goat_native_driver::{Library, Run, build, clang_available};
 use goat_testkit::mir_build::*;
 use support::interpreted;
 

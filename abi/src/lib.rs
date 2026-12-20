@@ -21,6 +21,9 @@ pub mod layout;
 pub mod number;
 #[cfg(feature = "alloc")]
 mod outcome;
+pub mod pacing;
+#[cfg(feature = "alloc")]
+pub mod render;
 pub mod sites;
 
 #[cfg(feature = "alloc")]

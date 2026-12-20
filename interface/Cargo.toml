@@ -9,6 +9,7 @@ description = "The hosts goat ships: each one's foreign declarations and vocabul
 goat_abi = { version = "0.1.0", path = "../abi", features = ["alloc"] }
 goat_checker = { path = "../checker" }
 goat_parser = { version = "0.1.0", path = "../parser" }
+goat_turtle = { version = "0.1.0", path = "../turtle" }
 
 [lints]
 workspace = true

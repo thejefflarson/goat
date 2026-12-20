@@ -10,17 +10,15 @@
 //! around that module's calls ([`ModuleState`]). A trap kills the instance
 //! (ADR 0042): every call after one fails.
 
-use crate::abi::{Ctx, Instance};
-use crate::abi::{GoatHost, GoatInstance, ModuleState};
-use crate::adapter::Adapter;
-use crate::driver::{DEFAULT_HEAP_BYTES, Library, Trap};
+use crate::driver::{Library, Trap};
 use goat::{EventValue, Host, Payload, Reloaded, ResetReason, Scene, SceneSink};
+use goat_native::abi::{
+    Ctx, DEFAULT_HEAP_BYTES, GoatHost, GoatInstance, Instance, ModuleState, STR_BYTES, STR_LEN,
+};
+use goat_native::adapter::Adapter;
 use std::time::{Duration, Instant};
 
 const SUBSCRIPTIONS: &str = "goat_subscriptions";
-
-pub(crate) const STR_LEN: usize = goat_abi::layout::STR_LEN as usize;
-pub(crate) const STR_BYTES: usize = goat_abi::layout::STR_BYTES as usize;
 
 const STOPPED: &str = "the program has stopped";
 
@@ -70,14 +68,13 @@ impl Module {
         if core.instance.is_dead() {
             return Err(format!("{name}: {STOPPED}"));
         }
-        let trap: Trap = self
-            .library
-            .symbol("goat_shim_trap")
-            .map_err(|e| e.to_string())?;
+        // SAFETY: the shim defines `goat_shim_trap` as a `Trap`.
+        let trap: Trap =
+            unsafe { self.library.symbol("goat_shim_trap") }.map_err(|e| e.to_string())?;
         core.adapter.set_trap(trap);
         *core.table = core.adapter.table();
         core.instance.set_module_state(self.state);
-        core.instance.set_stack_limit(crate::stack::limit());
+        core.instance.set_stack_limit(goat_native::stack::limit());
         let table: *const GoatHost = &*core.table;
         let (ctx, raw) = (core.adapter.ctx(), core.instance.as_ptr());
         let outcome = self
@@ -100,9 +97,9 @@ impl Module {
     }
 
     fn call0<H: Host, R>(&mut self, core: &mut Core<H>, name: &str) -> Result<R, String> {
-        let export: Export0<R> = self.library.symbol(name).map_err(|e| e.to_string())?;
         // SAFETY: the emitter defines `name` with this signature, and the
         // table, context and instance outlive the call.
+        let export: Export0<R> = unsafe { self.library.symbol(name) }.map_err(|e| e.to_string())?;
         self.invoke(core, name, |t, c, i| unsafe { export(t, c, i) })
     }
 
@@ -112,8 +109,9 @@ impl Module {
         name: &str,
         a: A,
     ) -> Result<R, String> {
-        let export: Export1<A, R> = self.library.symbol(name).map_err(|e| e.to_string())?;
         // SAFETY: as `call0`.
+        let export: Export1<A, R> =
+            unsafe { self.library.symbol(name) }.map_err(|e| e.to_string())?;
         self.invoke(core, name, |t, c, i| unsafe { export(t, c, i, a) })
     }
 
@@ -124,8 +122,9 @@ impl Module {
         a: A,
         b: B,
     ) -> Result<R, String> {
-        let export: Export2<A, B, R> = self.library.symbol(name).map_err(|e| e.to_string())?;
         // SAFETY: as `call0`.
+        let export: Export2<A, B, R> =
+            unsafe { self.library.symbol(name) }.map_err(|e| e.to_string())?;
         self.invoke(core, name, |t, c, i| unsafe { export(t, c, i, a, b) })
     }
 
@@ -155,9 +154,8 @@ impl<H: Host> Guest<H> {
     /// Loads `library` over a fresh heap, answering the program's host calls
     /// from `host`.
     pub fn new(library: Library, host: H) -> Result<Guest<H>, String> {
-        let trap: Trap = library
-            .symbol("goat_shim_trap")
-            .map_err(|e| e.to_string())?;
+        // SAFETY: the shim defines `goat_shim_trap` as a `Trap`.
+        let trap: Trap = unsafe { library.symbol("goat_shim_trap") }.map_err(|e| e.to_string())?;
         let adapter = Box::new(Adapter::new(host, trap));
         let table = Box::new(adapter.table());
         let mut guest = Guest {
@@ -268,8 +266,10 @@ fn check_versions<H: Host>(module: &mut Module, core: &mut Core<H>) -> Result<()
     }
 }
 
-pub(crate) fn subscriptions(library: &Library) -> Vec<String> {
-    let Ok(start) = library.symbol::<*const u8>(SUBSCRIPTIONS) else {
+pub fn subscriptions(library: &Library) -> Vec<String> {
+    // SAFETY: the emitter exports the subscription table as bytes, and `start`
+    // dies before `library` does.
+    let Ok(start) = (unsafe { library.symbol::<*const u8>(SUBSCRIPTIONS) }) else {
         return Vec::new();
     };
     let mut labels = Vec::new();

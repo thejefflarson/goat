@@ -2,27 +2,18 @@
 name = "goat_native"
 version = "0.1.0"
 edition = "2024"
+description = "The native runtime a goat binary links: host table, instance, traps, watchdog and the window and headless adapters. No compiler."
 
 [lib]
 crate-type = ["rlib", "staticlib"]
 
-[dependencies]
-goat_abi = { path = "../abi" }
-goat = { version = "0.1.0", path = "../goat" }
-goat_llvm = { version = "0.1.0", path = "../llvm" }
-goat_mir = { version = "0.1.0", path = "../mir" }
-libc = "0.2.191"
-libloading = "0.9.1"
-tempfile = "3.27.0"
-
-[dev-dependencies]
-goat_checker = { path = "../checker" }
-goat_testkit = { path = "../testkit" }
-goat_wasmtime = { path = "../wasmtime" }
-wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "pulley", "runtime", "std"] }
-
 [lints]
 workspace = true
 
-[[example]]
-name = "record_arith_bench"
+[dependencies]
+goat_abi = { version = "0.1.0", path = "../abi", features = ["alloc"] }
+goat_turtle = { version = "0.1.0", path = "../turtle" }
+libc = "0.2.191"
+
+[dev-dependencies]
+tempfile = "3.27.0"

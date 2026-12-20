@@ -14,11 +14,11 @@ fn run_native(
     src: &str,
     host: &goat::HostInterface,
 ) -> Option<(Vec<String>, u32)> {
-    if !goat_native::clang_available() {
+    if !goat_native_driver::clang_available() {
         eprintln!("native: skipped, clang is not available: {src:?}");
         return None;
     }
-    let library = match goat_native::build(profile, src, host) {
+    let library = match goat_native_driver::build(profile, src, host) {
         Ok(library) => library,
         Err(error) => match error.unsupported() {
             Some(reason) => {
@@ -50,8 +50,8 @@ fn run_native(
 pub fn trap_text(runtime: Runtime, src: &str) -> String {
     let host = goat::HostInterface::of(goat::HostKind::Turtle);
     match runtime {
-        Runtime::Native if goat_native::clang_available() => {
-            let library = goat_native::build(Profile::Desktop, src, &host)
+        Runtime::Native if goat_native_driver::clang_available() => {
+            let library = goat_native_driver::build(Profile::Desktop, src, &host)
                 .unwrap_or_else(|e| panic!("native build failed for {src:?}: {e}"));
             let run = library.run(NoHost).expect("native program runs");
             match run.result {

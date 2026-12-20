@@ -307,3 +307,41 @@ Everywhere else the build still refuses, saying the window host is macOS only.
   and a default `AppIcon.icns` that `goat_native::appkit::ICON` carries, then signs
   the bundle ad hoc with `/usr/bin/codesign --force --sign -`. A run-once program
   refuses `.app`, as does a non-macOS host.
+
+### Amendment 2026-12-19: the runtime is a library, the driver is separate
+
+Decision 2 put everything native in one `goat_native` crate. That crate's
+staticlib (`libgoat_native.a`, which `goat build --native` links and the CLI
+embeds) therefore depended on the compiler, because the crate held the clang
+driver and the `dlopen` loader beside the runtime. The CLI's build script built
+the compiler stack a second time to produce it: a 120 MB archive in a debug
+build, and the longest unit of a clean build.
+
+The owner's direction is that a release is machine code everywhere: the CLI,
+macOS, an iOS app exported ahead of time, boards. The runtime must be a small
+library any of them can link. The crate splits along that line.
+
+- **`goat_native` is the runtime.** The `goat_host` table and `goat_instance`
+  mirrors, the host adapter, traps, the watchdog session, the stack probe, the
+  standalone `main`, the AppKit sources and the turtle's SVG replay. It depends
+  on `goat_abi` and `goat_turtle`, not on the parser, checker, MIR or emitter.
+  The CLI's nested build compiles only this crate.
+- **`goat_native_driver` is the driver.** Running clang, `dlopen`ing the result,
+  the interactive loader with its reload, and every test that compiles a program
+  and runs it natively. It depends on the compiler and on `goat_native`.
+- **What moved down to `goat_abi`** so the runtime needs no compiler: the host
+  and instance versions and the free-list count (`layout`; `goat_llvm`
+  re-exports them), the frame-pacing policy (`pacing`, which `goat` re-exports),
+  and the source-pointing renderer behind `render_trap` (`render`, which the
+  checker's `GoatError::render` also calls).
+- **The turtle host is its own crate.** `goat_turtle` holds `TurtleHost` and
+  depends only on `goat_abi`; `goat_interface` re-exports it. A native binary
+  needs the turtle's `Host` impl but not the vocabulary, which needs the checker
+  and parser. The `foreign` declarations in `prelude/turtle.goat` stay the
+  definition: `goat_turtle` carries the function list and signatures as plain
+  Rust, and a `goat_interface` test parses the declarations and fails when the
+  two differ.
+
+The `libgoat_native.a` name, the `GOAT_NATIVE_LIB` override and the link line do
+not change. The CLI's watch list for the nested build shrinks to the crates the
+runtime reads.

@@ -98,7 +98,7 @@ fn program(source: &str) -> Program {
 }
 
 fn native(runtime: Runtime) -> bool {
-    runtime == Runtime::Native && goat_native::clang_available()
+    runtime == Runtime::Native && goat_native_driver::clang_available()
 }
 
 /// The raw exports of a compiled program, on the backend this run checks:
@@ -106,14 +106,15 @@ fn native(runtime: Runtime) -> bool {
 /// address (native) or offset (wasm) the program gave.
 enum Driver<H: goat::Host + 'static> {
     Wasm(WasmGuest<H>),
-    Native(goat_native::Guest<H>),
+    Native(goat_native_driver::Guest<H>),
 }
 
 impl<H: goat::Host + 'static> Driver<H> {
     fn new(runtime: Runtime, program: &Program, host: H) -> Driver<H> {
         if native(runtime) {
-            let library = goat_native::build_program(program).expect("program builds natively");
-            Driver::Native(goat_native::Guest::new(library, host).expect("library loads"))
+            let library =
+                goat_native_driver::build_program(program).expect("program builds natively");
+            Driver::Native(goat_native_driver::Guest::new(library, host).expect("library loads"))
         } else {
             let wasm = goat_wasm::emit(program).expect("program emits");
             Driver::Wasm(WasmGuest::new(&wasm, host).expect("module instantiates"))
@@ -150,7 +151,7 @@ impl<H: goat::Host + 'static> Driver<H> {
                 .map(|e| e as usize)
             }
             Driver::Native(g) => {
-                use goat_native::interactive::Arg;
+                use goat_native_driver::interactive::Arg;
                 match event {
                     Event::Tick(dt) => g.event(&label, &[Arg::Float(*dt)]),
                     Event::KeyDown(key) | Event::KeyUp(key) => {

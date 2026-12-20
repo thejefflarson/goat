@@ -48,11 +48,11 @@ fn both(p: &Program) -> (Vec<String>, Vec<String>) {
 /// native backend with `GOAT_RUNTIME=native`, built on this test's own thread.
 fn compiled(p: &Program) -> Vec<String> {
     if std::env::var("GOAT_RUNTIME").as_deref() == Ok("native") {
-        if !goat_native::clang_available() {
+        if !goat_native_driver::clang_available() {
             eprintln!("native: skipped, clang is not available");
             return vec![];
         }
-        let library = goat_native::build_program(p).expect("program builds");
+        let library = goat_native_driver::build_program(p).expect("program builds");
         let run = library.run(goat::NoHost).expect("native program runs");
         return match run.result {
             Ok(()) => run.printed,
@@ -253,8 +253,8 @@ fn nested_ifs(levels: usize) -> Program {
 
 #[test]
 fn nesting_past_the_native_limit_is_a_spanned_diagnostic_not_a_crash() {
-    let errors = match goat_native::build_program(&nested_ifs(5_000)) {
-        Err(goat_native::BuildError::Compile(errors)) => errors,
+    let errors = match goat_native_driver::build_program(&nested_ifs(5_000)) {
+        Err(goat_native_driver::BuildError::Compile(errors)) => errors,
         _ => panic!("the build should stop at the emitter"),
     };
     assert_eq!(errors.len(), 1);
