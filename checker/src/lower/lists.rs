@@ -114,7 +114,20 @@ pub(super) struct ListMatch<'i> {
     leftover: Option<Leftover>,
 }
 
-impl ListMatch<'_> {
+impl<'i> ListMatch<'i> {
+    pub(super) fn new(
+        rows: Vec<(ListPattern, Then<'i>, bool)>,
+        otherwise: Option<Node<'i>>,
+        leftover: Option<Leftover>,
+    ) -> Self {
+        ListMatch {
+            rows,
+            otherwise,
+            otherwise_lowered: false,
+            leftover,
+        }
+    }
+
     pub(super) fn is_done(&self, at: &Progress) -> bool {
         at.bound.len() == self.rows[at.row].0.items.len()
     }
@@ -239,14 +252,25 @@ impl Lower {
             .iter()
             .any(|(p, ..)| p.items.is_empty() && p.rest.is_some());
         if let ExprKind::Var { symbol, .. } = scrutinee.kind {
-            return self.compile_list_match(span, scrutinee, symbol, rows, otherwise, None);
+            return self.compile_list_match(
+                span,
+                scrutinee,
+                symbol,
+                ListMatch::new(rows, otherwise, None),
+            );
         }
         let source = self.fresh_symbol();
         if !needs_name {
-            return self.compile_list_match(span, scrutinee, source, rows, otherwise, None);
+            return self.compile_list_match(
+                span,
+                scrutinee,
+                source,
+                ListMatch::new(rows, otherwise, None),
+            );
         }
         let var = self.list_var(scrutinee.span, source);
-        let rest = self.compile_list_match(span, var, source, rows, otherwise, None);
+        let rest =
+            self.compile_list_match(span, var, source, ListMatch::new(rows, otherwise, None));
         self.node(
             span,
             ExprKind::Let {
@@ -271,12 +295,11 @@ impl Lower {
         span: Span,
         scrutinee: Expr,
         source: Symbol,
-        rows: Vec<(ListPattern, Then<'i>, bool)>,
-        otherwise: Option<Node<'i>>,
-        leftover: Option<Leftover>,
+        mut m: ListMatch<'i>,
     ) -> Expr {
         // Each item adds a nested match, and each name a binding around the body.
-        let extra = rows
+        let extra = m
+            .rows
             .iter()
             .map(|(p, ..)| 2 * p.items.len() + 2)
             .max()
@@ -288,19 +311,13 @@ impl Lower {
             return self.node(span, ExprKind::Unit);
         }
         self.budget.depth += extra;
-        let live = (0..rows.len())
+        let live = (0..m.rows.len())
             .map(|row| Progress {
                 row,
                 bound: Vec::new(),
                 rest_from: source,
             })
             .collect();
-        let mut m = ListMatch {
-            rows,
-            otherwise,
-            otherwise_lowered: false,
-            leftover,
-        };
         let tree = self.build_list_tree(&mut m, scrutinee, live);
         self.lower_unreached_arms(&mut m);
         self.budget.depth -= extra;
@@ -530,7 +547,12 @@ impl Lower {
             at_least: pattern.rest.is_some(),
         };
         let rows = vec![(pattern, then, false)];
-        self.compile_list_match(span, scrutinee, source, rows, None, Some(leftover))
+        self.compile_list_match(
+            span,
+            scrutinee,
+            source,
+            ListMatch::new(rows, None, Some(leftover)),
+        )
     }
 
     /// `[a, b] = [x, y]`: a list literal's length is known, so each name takes

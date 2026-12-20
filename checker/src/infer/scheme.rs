@@ -1,5 +1,22 @@
-use super::*;
+use super::numbers::default_numbers;
+use super::{
+    Carried, Diagnostics, DotCalls, Inferer, Outputs, RESOLVE_DEPTHS, Scope, Solver, Typed, expr,
+};
+use crate::error::GoatError;
+use crate::hir::{Expr, ExprKind, Interactive, Span, Symbol};
 use crate::invariant::required;
+use crate::ty;
+use crate::ty::{Row, Scheme, Ty, TypeVar, subst_row, subst_vars};
+use crate::vocab::Vocab;
+use goat_unify::env::index::Env;
+use goat_unify::env::track;
+use goat_unify::env::track::Schemes;
+use goat_unify::scheme::quantify::Withheld;
+use goat_unify::scheme::{inst, quantify};
+use goat_unify::stats::Stats;
+use goat_unify::subst::table::Table;
+use goat_unify::unifier::{Copied, Forced, Held, Unifier};
+use std::collections::{BTreeSet, HashMap};
 
 /// The environment as the index sees it: a symbol counts for a variable when it is bound and
 /// does not quantify the variable itself.
@@ -50,10 +67,10 @@ impl<'a> Unquantifiable<'a> {
             return true;
         }
         if self.selves.is_none() {
-            sync_env_vars(&mut self.inferer.scope, &mut self.inferer.u);
+            self.inferer.scope.sync(&mut self.inferer.solver.u);
             self.selves = Some(self.inferer.self_def_vars());
         }
-        env_mentions(&self.inferer.scope, &self.inferer.u, v)
+        self.inferer.scope.mentions(&self.inferer.solver.u, v)
             || self
                 .selves
                 .as_ref()
@@ -84,26 +101,29 @@ pub(super) fn infer_with_variable_markers(
             matched: dots.pruned_matches.clone(),
             ..Outputs::default()
         },
-        diag: Diagnostics {
-            names: ty::Names::for_messages(&dots.groups),
-            ..Diagnostics::default()
+        solver: Solver {
+            diag: Diagnostics {
+                names: ty::Names::for_messages(&dots.groups),
+                ..Diagnostics::default()
+            },
+            ..Solver::default()
         },
         dots,
         ..Inferer::default()
     };
-    inf.u.stats = std::mem::take(stats);
+    inf.solver.u.stats = std::mem::take(stats);
     let ty = inf.infer(root);
-    decide_held(&mut inf.u, &mut inf.diag, &mut inf.scope);
-    solve_all_flows(&mut inf.u, &mut inf.diag, &mut inf.flows);
-    sweep_held(&mut inf.u, &mut inf.diag);
-    if let (true, Some(contract)) = (inf.diag.errors.is_empty(), interactive) {
+    inf.solver.decide_held(&mut inf.scope);
+    inf.solver.solve_all_flows(&mut inf.flows);
+    inf.solver.sweep_held();
+    if let (true, Some(contract)) = (inf.solver.diag.errors.is_empty(), interactive) {
         inf.check_contract(contract, vocab);
     }
     inf.report_spent_ids(root.span);
-    default_numbers(&mut inf.u, &inf.out);
+    default_numbers(&mut inf.solver.u, &inf.out);
     inf.check_takes();
     inf.report_outgrown_types();
-    let warnings = if inf.diag.errors.is_empty() {
+    let warnings = if inf.solver.diag.errors.is_empty() {
         expr::unused_tag_warnings(&inf.out)
     } else {
         Vec::new()
@@ -134,6 +154,7 @@ pub(super) fn infer_with_variable_markers(
         .filter_map(|(symbol, t)| Some((*symbol, inf.finish_within_budget(t)?)))
         .collect();
     let number_vars = inf
+        .solver
         .u
         .store
         .kinds
@@ -141,9 +162,24 @@ pub(super) fn infer_with_variable_markers(
         .filter(|(_, kinds)| kinds.is_scalar())
         .map(|(var, _)| var)
         .collect();
-    let var_kinds = inf.u.store.kinds.iter().map(|(v, k)| (v, *k)).collect();
-    let row_var_kinds = inf.u.store.row_kinds.iter().map(|(v, k)| (v, *k)).collect();
+    let var_kinds = inf
+        .solver
+        .u
+        .store
+        .kinds
+        .iter()
+        .map(|(v, k)| (v, *k))
+        .collect();
+    let row_var_kinds = inf
+        .solver
+        .u
+        .store
+        .row_kinds
+        .iter()
+        .map(|(v, k)| (v, *k))
+        .collect();
     let row_lacks = inf
+        .solver
         .u
         .store
         .lacks
@@ -151,13 +187,14 @@ pub(super) fn infer_with_variable_markers(
         .map(|(v, labels)| (v, labels.clone()))
         .collect();
     let cycle_cuts = inf
+        .solver
         .u
         .report
         .forced_absent
         .iter()
         .filter(|f| matches!(f.why, Forced::Cycle))
         .count();
-    *stats = std::mem::take(&mut inf.u.stats);
+    *stats = std::mem::take(&mut inf.solver.u.stats);
     let typed = Typed {
         root_ty,
         node_types,
@@ -171,44 +208,45 @@ pub(super) fn infer_with_variable_markers(
         groups: Vec::new(),
         cycle_cuts,
     };
-    (typed, inf.diag.errors)
+    (typed, inf.solver.diag.errors)
 }
 
-pub(super) fn bind_env(scope: &mut Scope, u: &mut Unifier, symbol: Symbol, scheme: Scheme) {
-    unbind_env(scope, u, &symbol);
-    scope.tracker.open.push(symbol);
-    u.quantify(&scheme.vars);
-    scope.env.insert(symbol, scheme);
-}
+impl Scope {
+    pub(super) fn bind(&mut self, u: &mut Unifier, symbol: Symbol, scheme: Scheme) {
+        self.unbind(u, &symbol);
+        self.tracker.open.push(symbol);
+        u.quantify(&scheme.vars);
+        self.env.insert(symbol, scheme);
+    }
 
-pub(super) fn unbind_env(scope: &mut Scope, u: &mut Unifier, symbol: &Symbol) -> Option<Scheme> {
-    let scheme = scope.env.remove(symbol)?;
-    u.unquantify(&scheme.vars);
-    scope.tracker.index.unindex(*symbol);
-    Some(scheme)
-}
+    pub(super) fn unbind(&mut self, u: &mut Unifier, symbol: &Symbol) -> Option<Scheme> {
+        let scheme = self.env.remove(symbol)?;
+        u.unquantify(&scheme.vars);
+        self.tracker.index.unindex(*symbol);
+        Some(scheme)
+    }
 
-/// Whether an open environment symbol, other than as a quantified
-/// variable of its own, mentions `var`. Exact after [`Self::sync_env_vars`].
-pub(super) fn env_mentions(scope: &Scope, u: &Unifier, var: TypeVar) -> bool {
-    scope
-        .tracker
-        .mentioned(&u.store, &Environment(&scope.env), var)
-}
+    /// Whether an open environment symbol, other than as a quantified
+    /// variable of its own, mentions `var`. Exact after [`Self::sync`].
+    pub(super) fn mentions(&self, u: &Unifier, var: TypeVar) -> bool {
+        self.tracker
+            .mentioned(&u.store, &Environment(&self.env), var)
+    }
 
-/// Bring the index up to date: read again the symbols that became open and those mentioning
-/// a variable bound since the last sync. A symbol's free variables change only when one of
-/// them is bound, so the work follows the bindings made, not the size of the environment.
-/// Panics on a type bound more than a million levels deep, or on a presence variable bound
-/// to anything but a presence, as resolving did.
-pub(super) fn sync_env_vars(scope: &mut Scope, u: &mut Unifier) {
-    let done = scope
-        .tracker
-        .sync(&mut u.store, &Environment(&scope.env), &RESOLVE_DEPTHS);
-    assert!(
-        done,
-        "a type is bound more than a million levels deep, or a presence is not a presence"
-    );
+    /// Bring the index up to date: read again the symbols that became open and those mentioning
+    /// a variable bound since the last sync. A symbol's free variables change only when one of
+    /// them is bound, so the work follows the bindings made, not the size of the environment.
+    /// Panics on a type bound more than a million levels deep, or on a presence variable bound
+    /// to anything but a presence, as resolving did.
+    pub(super) fn sync(&mut self, u: &mut Unifier) {
+        let done = self
+            .tracker
+            .sync(&mut u.store, &Environment(&self.env), &RESOLVE_DEPTHS);
+        assert!(
+            done,
+            "a type is bound more than a million levels deep, or a presence is not a presence"
+        );
+    }
 }
 
 impl Inferer {
@@ -216,7 +254,7 @@ impl Inferer {
         let mut binders = Vec::new();
         scheme.ty.rec_binders(&mut binders);
         let carried = symbol.is_some_and(|symbol| self.scope.carried.contains_key(&symbol));
-        let fresh = inst::instantiate(&mut self.u.store, &scheme.vars, &binders, carried);
+        let fresh = inst::instantiate(&mut self.solver.u.store, &scheme.vars, &binders, carried);
         let mapping: HashMap<TypeVar, TypeVar> = fresh
             .quantified
             .iter()
@@ -224,12 +262,12 @@ impl Inferer {
             .zip(fresh.minted.fresh.iter().copied())
             .collect();
         for new in &fresh.minted.fresh {
-            self.u.note_origin(*new);
+            self.solver.u.note_origin(*new);
         }
         for (old, new) in &mapping {
-            match self.u.origins.get(old).copied() {
-                Some(origin) => self.u.origins.insert(*new, origin),
-                None => self.u.origins.remove(new),
+            match self.solver.u.origins.get(old).copied() {
+                Some(origin) => self.solver.u.origins.insert(*new, origin),
+                None => self.solver.u.origins.remove(new),
             };
         }
         let Some(carried) = symbol.and_then(|symbol| self.scope.carried.get(&symbol)) else {
@@ -237,7 +275,7 @@ impl Inferer {
         };
         let reheld = carried.reheld;
         for h in carried.held.clone() {
-            self.u.held.push(Held {
+            self.solver.u.held.push(Held {
                 field: subst_vars(&h.field, &mapping),
                 value: subst_vars(&h.value, &mapping),
                 rest: subst_row(&h.rest, &mapping),
@@ -256,11 +294,11 @@ impl Inferer {
     /// field: a use of the scheme is as open as the entry was (ADR 0033).
     pub(super) fn reheld_ty(&mut self, ty: &Ty, renaming: &Table<TypeVar>) -> Ty {
         let mut made = Vec::new();
-        let reheld = inst::reheld_ty(ty, renaming, &mut self.u.store, &mut made);
-        let span = self.u.cursor.unwrap_or(Span::new(0, 0));
+        let reheld = inst::reheld_ty(ty, renaming, &mut self.solver.u.store, &mut made);
+        let span = self.solver.u.cursor.unwrap_or(Span::new(0, 0));
         for eq in made {
-            self.u.note_origin(eq.own);
-            self.u.held.push(Held {
+            self.solver.u.note_origin(eq.own);
+            self.solver.u.held.push(Held {
                 label: eq.label,
                 pres: eq.pres,
                 field: Ty::Var(eq.own),
@@ -283,18 +321,19 @@ impl Inferer {
         let quantified: BTreeSet<TypeVar> = scheme.vars.iter().copied().collect();
         let mentions = |inf: &Inferer, ty: &Ty| {
             let mut vars = BTreeSet::new();
-            inf.u.resolve(ty).free_vars(&mut vars);
+            inf.solver.u.resolve(ty).free_vars(&mut vars);
             vars.iter().any(|v| quantified.contains(v))
         };
         let held: Vec<Held> = self
+            .solver
             .u
             .held
             .iter()
             .filter(|h| mentions(self, &h.field) || mentions(self, &h.value))
             .map(|h| Held {
-                field: self.u.resolve(&h.field),
-                value: self.u.resolve(&h.value),
-                rest: self.u.resolve_row(&h.rest),
+                field: self.solver.u.resolve(&h.field),
+                value: self.solver.u.resolve(&h.value),
+                rest: self.solver.u.resolve_row(&h.rest),
                 ..h.clone()
             })
             .collect();
@@ -325,13 +364,13 @@ impl Inferer {
             // A value that is the receiver of the literal being inferred (a method
             // call's result bound to a temporary) stays that variable: opening it
             // would copy the whole record type into every use.
-            if let Ty::Var(var) = self.u.resolve(ty)
-                && self.u.store.self_defs.contains_key(&var)
+            if let Ty::Var(var) = self.solver.u.resolve(ty)
+                && self.solver.u.store.self_defs.contains_key(&var)
             {
                 slots.push(Err(Scheme::mono(Ty::Var(var))));
             } else {
                 slots.push(Ok(finished.len()));
-                finished.push(self.u.finish(ty));
+                finished.push(self.solver.u.finish(ty));
             }
         }
         let quantified =
@@ -353,7 +392,7 @@ impl Inferer {
     /// variable, so generalizing must leave them alone too.
     pub(super) fn self_def_vars(&self) -> BTreeSet<TypeVar> {
         required(
-            track::receiver_vars(&self.u.store, &RESOLVE_DEPTHS),
+            track::receiver_vars(&self.solver.u.store, &RESOLVE_DEPTHS),
             "a type is bound more than a million levels deep, or a presence is not a presence",
         )
     }
@@ -378,8 +417,9 @@ impl Inferer {
         }) = cursor
         {
             if matches!(value.kind, ExprKind::Func { .. }) && !self.scope.env.contains_key(symbol) {
-                let ty = self.u.fresh();
-                bind_env(&mut self.scope, &mut self.u, *symbol, Scheme::mono(ty));
+                let ty = self.solver.u.fresh();
+                self.scope
+                    .bind(&mut self.solver.u, *symbol, Scheme::mono(ty));
                 self.blocks.pending.insert(*symbol, block);
             }
             cursor = rest.as_deref();
