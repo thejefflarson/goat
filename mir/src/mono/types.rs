@@ -1,4 +1,11 @@
-use super::*;
+use super::{Assumed, Family, FnCx, Imports, Layouts, Source, Subst, intern_index};
+use crate::canon::{canonical, ground_fields, has_structural_rec};
+use crate::mir::{DataId, HeapKind, Layout, LayoutId, MTy, Sig, SigId};
+use goat_checker::hir::ExprId;
+use goat_checker::lower::payload;
+use goat_checker::ty::{ABSENT, PLAIN, PRESENT, Row, Scheme, Ty, TypeVar};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 impl Source<'_> {
     pub(super) fn node_ty(&self, cx: &FnCx, id: ExprId) -> Ty {

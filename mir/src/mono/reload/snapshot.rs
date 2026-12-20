@@ -1,10 +1,17 @@
-use super::*;
+use super::super::{FnCx, Subst, payload_fields};
+use super::{
+    BOOL, DEF, ENTRY, FIELD, FLOAT, Gen, INT, Kind, LIST, METHOD, PAIR, REC, REF, STR, UNIT, VAR,
+    boxed, int, kind, local,
+};
+use crate::canon::canonical;
+use crate::mir::{Callee, CmpOp, Expr, FuncId, HeapKind, Local, MTy};
+use goat_checker::ty::Ty;
 
 impl<'g, 'a> Gen<'g, 'a> {
     pub(super) fn snapshot(&mut self, model: &Ty) -> FuncId {
         let n = self.node_ty;
         let body = self.snap_body(model);
-        let model_ty = self.m.layouts.lower_ty(&self.m.imports, model);
+        let model_ty = self.m.lower_ty(model);
         let id = self.reserve();
         let mut cx = FnCx::new(Subst::new());
         let (value, pair, image) = (cx.fresh(model_ty), cx.fresh(n), cx.fresh(n));
@@ -25,7 +32,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             return id;
         }
         let n = self.node_ty;
-        let mty = self.m.layouts.lower_ty(&self.m.imports, ty);
+        let mty = self.m.lower_ty(ty);
         let id = self.reserve();
         self.snaps.insert(ty.clone(), id);
         let body = self.snap_body(ty);
@@ -88,7 +95,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             return id;
         }
         let n = self.node_ty;
-        let mty = self.m.layouts.lower_ty(&self.m.imports, ty);
+        let mty = self.m.lower_ty(ty);
         let id = self.reserve();
         self.snap_bodies.insert(ty.clone(), id);
         let mut cx = FnCx::new(Subst::new());
@@ -150,7 +157,7 @@ impl<'g, 'a> Gen<'g, 'a> {
             .iter()
             .enumerate()
             .map(|(slot, (_, ty))| {
-                let mty = self.m.layouts.lower_ty(&self.m.imports, ty);
+                let mty = self.m.lower_ty(ty);
                 let held = cx.fresh(mty);
                 steps.push((held, Expr::Field(value, slot)));
                 held
@@ -195,7 +202,7 @@ impl<'g, 'a> Gen<'g, 'a> {
                 .iter()
                 .enumerate()
                 .map(|(slot, ty)| {
-                    let held = cx.fresh(self.m.layouts.lower_ty(&self.m.imports, ty));
+                    let held = cx.fresh(self.m.lower_ty(ty));
                     steps.push((held, Expr::Payload(value, tag, slot)));
                     held
                 })
@@ -229,12 +236,12 @@ impl<'g, 'a> Gen<'g, 'a> {
         table: Local,
     ) -> Expr {
         let n = self.node_ty;
-        let list = self.m.layouts.lower_ty(&self.m.imports, list_ty);
+        let list = self.m.lower_ty(list_ty);
         let link = self.m.layouts.tags["Link"];
         let walk = self.reserve();
         let mut wcx = FnCx::new(Subst::new());
         let (l, acc, wtable) = (wcx.fresh(list), wcx.fresh(n), wcx.fresh(n));
-        let item_mty = self.m.layouts.lower_ty(&self.m.imports, item);
+        let item_mty = self.m.lower_ty(item);
         let (head, rest) = (wcx.fresh(item_mty), wcx.fresh(list));
         let mut steps = vec![
             (head, Expr::Payload(l, link, 0)),
