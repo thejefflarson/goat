@@ -1,14 +1,15 @@
-use super::*;
-use crate::driver::{Library, clang_available};
-use crate::interactive::subscriptions;
-use goat::Profile;
+use goat::{HostValue, Profile, STUCK_MESSAGE};
 use goat_mir::frame;
-use std::ffi::CString;
-use std::sync::Mutex;
+use goat_native::session::{GoatEvent, GoatProgram, Limits, Output, Session, Stop};
+use goat_native_driver::interactive::subscriptions;
+use goat_native_driver::{Library, clang_available};
+use std::ffi::{CString, c_void};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-const BOUNCE: &str = include_str!("../../../examples/canvas/bounce.goat");
-const CATCH: &str = include_str!("../../../examples/canvas/catch.goat");
+const BOUNCE: &str = include_str!("../../examples/canvas/bounce.goat");
+const CATCH: &str = include_str!("../../examples/canvas/catch.goat");
 
 /// A program that traps on the first frame event.
 const TRAPS: &str = r#"
@@ -71,19 +72,22 @@ fn program_of(source: &str) -> GoatProgram {
     let events: Vec<GoatEvent> = subscriptions(library)
         .into_iter()
         .map(|label| GoatEvent {
-            constructor: library
-                .symbol::<*const c_void>(&format!("goat_event_{label}"))
+            // SAFETY: the emitter exports each event constructor as a function
+            // pointer, and the library is leaked so it outlives the program.
+            constructor: unsafe { library.symbol::<*const c_void>(&format!("goat_event_{label}")) }
                 .unwrap(),
             label: CString::new(label).unwrap().into_raw(),
         })
         .collect();
     let events = Box::leak(events.into_boxed_slice());
+    // SAFETY: the emitter defines these exports with the field types of
+    // `GoatProgram`, and the library is leaked so it outlives the program.
     GoatProgram {
-        attach: library.symbol("goat_attach").unwrap(),
-        setup: library.symbol("goat_setup").unwrap(),
-        update: library.symbol("goat_update").unwrap(),
-        draw: library.symbol("goat_draw").unwrap(),
-        alloc: library.symbol("goat_alloc").unwrap(),
+        attach: unsafe { library.symbol("goat_attach") }.unwrap(),
+        setup: unsafe { library.symbol("goat_setup") }.unwrap(),
+        update: unsafe { library.symbol("goat_update") }.unwrap(),
+        draw: unsafe { library.symbol("goat_draw") }.unwrap(),
+        alloc: unsafe { library.symbol("goat_alloc") }.unwrap(),
         events: events.as_ptr(),
         event_count: events.len() as u64,
     }

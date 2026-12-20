@@ -1,10 +1,10 @@
 //! Serves a `goat_host` table from a Rust [`Host`]: `scene_*`, `turtle_*` and
 //! `foreign` reach `Host::call` under the module they are named for, and
-//! printing follows `goat::format_number`, so the output reads as the wasm
+//! printing follows `goat_abi::number::format_number`, so the output reads as the wasm
 //! runtime's does.
 
 use crate::abi::*;
-use goat::{Host, HostValue};
+use goat_abi::{Host, HostValue};
 use std::ffi::c_void;
 use std::io::Write;
 
@@ -134,18 +134,18 @@ macro_rules! printing {
 
 printing! {
     print_number(x: f64) => |a| {
-        a.line.push_str(&goat::format_number(x));
+        a.line.push_str(&goat_abi::number::format_number(x));
         a.finish_line();
     };
     print_bool(b: i32) => |a| {
-        a.line.push_str(goat::format_bool(b != 0));
+        a.line.push_str(goat_abi::number::format_bool(b != 0));
         a.finish_line();
     };
     print_int(n: i64) => |a| {
         a.line.push_str(&n.to_string());
         a.finish_line();
     };
-    write_number(x: f64) => |a| a.line.push_str(&goat::format_number(x));
+    write_number(x: f64) => |a| a.line.push_str(&goat_abi::number::format_number(x));
     write_int(n: i64) => |a| a.line.push_str(&n.to_string());
     write_end() => |a| a.finish_line();
 }
@@ -273,7 +273,7 @@ unsafe extern "C" fn foreign<H: Host>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use goat::Boundary;
+    use goat_abi::Boundary;
 
     #[derive(Default)]
     struct Recorder(Vec<String>);

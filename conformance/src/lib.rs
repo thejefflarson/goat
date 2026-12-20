@@ -36,7 +36,7 @@ pub fn enabled(runtime: Runtime) -> bool {
         Runtime::Interp | Runtime::Wasmtime | Runtime::Wamr => true,
         Runtime::Native => {
             let on = std::env::var("GOAT_RUNTIME").as_deref() == Ok("native");
-            let available = goat_native::clang_available();
+            let available = goat_native_driver::clang_available();
             if on && !available {
                 eprintln!("native: skipped, clang is not available");
             }

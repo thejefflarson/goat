@@ -612,6 +612,7 @@ dependencies = [
  "goat_checker",
  "goat_mir",
  "goat_native",
+ "goat_native_driver",
  "goat_parser",
  "goat_testkit",
  "goat_wasm",
@@ -630,7 +631,7 @@ dependencies = [
  "goat_checker",
  "goat_cli",
  "goat_mir",
- "goat_native",
+ "goat_native_driver",
  "goat_testkit",
  "goat_wamr",
  "goat_wasm",
@@ -646,6 +647,7 @@ dependencies = [
  "goat_abi",
  "goat_checker",
  "goat_parser",
+ "goat_turtle",
 ]
 
 [[package]]
@@ -671,14 +673,23 @@ dependencies = [
 name = "goat_native"
 version = "0.1.0"
 dependencies = [
- "goat",
  "goat_abi",
+ "goat_turtle",
+ "libc",
+ "tempfile",
+]
+
+[[package]]
+name = "goat_native_driver"
+version = "0.1.0"
+dependencies = [
+ "goat",
  "goat_checker",
  "goat_llvm",
  "goat_mir",
+ "goat_native",
  "goat_testkit",
  "goat_wasmtime",
- "libc",
  "libloading",
  "tempfile",
  "wasmtime",
@@ -701,6 +712,13 @@ dependencies = [
  "goat_interface",
  "goat_mir",
  "goat_unify",
+]
+
+[[package]]
+name = "goat_turtle"
+version = "0.1.0"
+dependencies = [
+ "goat_abi",
 ]
 
 [[package]]

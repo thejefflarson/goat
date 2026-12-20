@@ -11,6 +11,8 @@
 !wasm
 !llvm
 !native
+!native_driver
+!turtle
 !goat
 !wasmtime
 !interface

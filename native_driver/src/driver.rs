@@ -8,9 +8,11 @@
 //! `longjmp`s back to `goat_shim_guard`, which reports the message. Every call
 //! into generated code runs under that guard.
 
-use crate::abi::{Ctx, GoatHost, GoatInstance, HOST_VERSION, INSTANCE_VERSION, Instance};
-use crate::adapter::Adapter;
 use goat::Host;
+use goat_native::abi::{
+    Ctx, DEFAULT_HEAP_BYTES, GoatHost, GoatInstance, HOST_VERSION, INSTANCE_VERSION, Instance,
+};
+use goat_native::adapter::Adapter;
 use libloading::Library as Dylib;
 use std::ffi::c_void;
 use std::fmt;
@@ -54,10 +56,6 @@ int32_t goat_shim_guard(body run, void *arg, const uint8_t **message, uint64_t *
     return trapped;
 }
 "#;
-
-/// The heap a run gets when its caller does not bring an instance: address
-/// space, not memory, since its pages are zeroed on demand.
-pub const DEFAULT_HEAP_BYTES: usize = 1 << 28;
 
 #[derive(Debug)]
 pub enum NativeError {
@@ -258,12 +256,15 @@ impl Library {
             host: host_version,
             instance: instance.version(),
         };
-        let main: Main = self.symbol("goat_main")?;
-        let mut adapter = Adapter::new(host, self.symbol("goat_shim_trap")?);
+        // SAFETY: the shim and the emitter define these symbols with these
+        // types, and the copies die before `self` does.
+        let (main, trap): (Main, Trap) =
+            unsafe { (self.symbol("goat_main")?, self.symbol("goat_shim_trap")?) };
+        let mut adapter = Adapter::new(host, trap);
         let mut table = adapter.table();
         table.version = versions.host;
         let ctx = adapter.ctx();
-        instance.set_stack_limit(crate::stack::limit());
+        instance.set_stack_limit(goat_native::stack::limit());
         let raw = instance.as_ptr();
         // SAFETY: the table, the context and the instance outlive the call, and
         // the guard returns here whether the program finishes or traps.
@@ -303,9 +304,13 @@ impl Library {
     }
 
     /// The function exported (or the table of the shim) as `name`.
-    pub(crate) fn symbol<T: Copy>(&self, name: &str) -> Result<T, NativeError> {
-        // SAFETY: the caller names the type the symbol has, and the library
-        // outlives the copy.
+    ///
+    /// # Safety
+    ///
+    /// `T` must be the type the symbol really has, and the copy must not
+    /// outlive this library.
+    pub unsafe fn symbol<T: Copy>(&self, name: &str) -> Result<T, NativeError> {
+        // SAFETY: the caller upholds this function's contract.
         unsafe { self.dylib.get::<T>(name.as_bytes()) }
             .map(|symbol| *symbol)
             .map_err(|e| NativeError::Load(e.to_string()))
@@ -317,7 +322,8 @@ impl Library {
         &self,
         run: F,
     ) -> Result<Result<R, Vec<u8>>, NativeError> {
-        let guard: Guard = self.symbol("goat_shim_guard")?;
+        // SAFETY: the shim defines `goat_shim_guard` as a `Guard`.
+        let guard: Guard = unsafe { self.symbol("goat_shim_guard")? };
         let mut call = Call {
             run: Some(run),
             result: None,
@@ -340,9 +346,9 @@ impl Library {
     }
 
     /// The layout of the emitter's structs as clang computes it: see
-    /// [`crate::abi::expected_layout`].
+    /// [`goat_native::abi::expected_layout`].
     pub fn probe_layout(&self) -> Result<Vec<u64>, NativeError> {
-        let count = crate::abi::expected_layout().len();
+        let count = goat_native::abi::expected_layout().len();
         let mut out = vec![0u64; count];
         // SAFETY: the probe writes `count` words, as `goat_llvm` documents.
         unsafe {

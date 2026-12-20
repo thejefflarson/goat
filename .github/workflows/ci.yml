@@ -189,7 +189,7 @@ jobs:
         run: cargo build -p goat_native
 
       - name: Test with the native backend
-        run: cargo nextest run --profile ci --test-threads 2 -p goat -p goat_wasmtime -p goat_cli -p goat_conformance -p goat_llvm -p goat_native
+        run: cargo nextest run --profile ci --test-threads 2 -p goat -p goat_wasmtime -p goat_cli -p goat_conformance -p goat_llvm -p goat_native -p goat_native_driver
 
       - name: sccache stats
         if: always()
@@ -234,7 +234,7 @@ jobs:
         run: cargo build -p goat_native
 
       - name: Test the llvm and native crates
-        run: cargo test -p goat_llvm -p goat_native -- --test-threads 2
+        run: cargo test -p goat_llvm -p goat_native -p goat_native_driver -- --test-threads 2
 
       - name: Test goat build --native
         run: cargo test -p goat_cli --test native_build -- --test-threads 2

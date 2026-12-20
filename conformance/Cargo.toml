@@ -17,7 +17,7 @@ goat = { version = "0.1.0", path = "../goat" }
 goat_checker = { version = "0.1.0", path = "../checker" }
 goat_cli = { version = "0.1.0", path = "../cli" }
 goat_mir = { version = "0.1.0", path = "../mir" }
-goat_native = { version = "0.1.0", path = "../native" }
+goat_native_driver = { version = "0.1.0", path = "../native_driver" }
 goat_wamr = { version = "0.1.0", path = "../wamr" }
 goat_wasmtime = { version = "0.1.0", path = "../wasmtime" }
 

@@ -6,7 +6,15 @@
 use std::ffi::c_void;
 use std::mem::{offset_of, size_of};
 
-pub use goat_llvm::{FREE_LISTS, HOST_VERSION, INSTANCE_VERSION};
+pub use goat_abi::layout::{FREE_LISTS, HOST_VERSION, INSTANCE_VERSION};
+
+/// The heap a run gets when its caller does not bring an instance: address
+/// space, not memory, since its pages are zeroed on demand.
+pub const DEFAULT_HEAP_BYTES: usize = 1 << 28;
+
+/// A string object's length field, and where its bytes start.
+pub const STR_LEN: usize = goat_abi::layout::STR_LEN as usize;
+pub const STR_BYTES: usize = goat_abi::layout::STR_BYTES as usize;
 
 /// The host's own pointer, passed back as the first argument of every table
 /// function. A string argument is a pointer and a byte length.
@@ -194,7 +202,7 @@ impl Instance {
         self.dead
     }
 
-    pub(crate) fn mark_dead(&mut self) {
+    pub fn mark_dead(&mut self) {
         self.dead = true;
     }
 

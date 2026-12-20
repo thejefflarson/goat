@@ -1,7 +1,8 @@
 //! The goat compiler pipeline: source text to a WebAssembly module or LLVM IR.
 
 pub use events::{Event, EventValue, Payload, Reloaded, ResetReason};
-pub use frame::{MAX_STEP_MS, STUCK_MESSAGE, clamp_step};
+pub use goat_abi::pacing::{MAX_STEP_MS, STUCK_MESSAGE, clamp_step};
+pub use goat_abi::render::render_trap;
 pub use goat_checker::hir::{Boundary, Span};
 pub use goat_checker::ty::{Group, Row, Ty};
 pub use goat_checker::{ErrorKind, GoatError, Label, Vocab};
@@ -12,7 +13,6 @@ pub use goat_wasm::{EmbeddedLimits, STACK_OVERFLOW};
 pub use hosts::{HostInterface, HostKind};
 
 mod events;
-mod frame;
 pub use goat_interface as hosts;
 
 /// What [`compile`] emits.
@@ -131,18 +131,6 @@ fn verify_mir(program: &goat_mir::Program) -> Result<(), Vec<GoatError>> {
             ),
         )]
     })
-}
-
-/// How a halted program is reported: `trap: ` and the message, blamed on the
-/// user's source range (byte offsets) when the trap came from code they wrote.
-pub fn render_trap(source: &str, message: &str, site: Option<(usize, usize)>) -> String {
-    match site {
-        Some((start, end)) => {
-            let blame = GoatError::new(Span::new(start, end), message.to_string());
-            format!("trap: {}", blame.render(source, ""))
-        }
-        None => format!("trap: {message}"),
-    }
 }
 
 pub use goat_abi::number::{format_bool, format_number};

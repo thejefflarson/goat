@@ -3,22 +3,7 @@
 /// Everything the nested `goat_native` build reads that the first run, with no
 /// dep-info yet, cannot discover: every path dependency and the directories of
 /// the files it embeds.
-pub const WATCHED: [&str; 14] = [
-    "native",
-    "llvm",
-    "mir",
-    "goat",
-    "checker",
-    "parser",
-    "abi",
-    "cert",
-    "interface",
-    "unify",
-    "wasm",
-    "prelude",
-    "grammar",
-    "hosts/apple/GoatKit",
-];
+pub const WATCHED: [&str; 4] = ["native", "abi", "turtle", "hosts/apple/GoatKit"];
 
 /// The files a rustc dep-info (Makefile syntax) names that live under `root`
 /// and outside `skip`.

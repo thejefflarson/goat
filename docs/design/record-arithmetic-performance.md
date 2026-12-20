@@ -453,7 +453,7 @@ To reproduce, run the three commands under "Reproducing" against each tree.
 ## The native backend, same benchmark (issue 589)
 
 The same two programs, built by the LLVM backend (ADR 0042): goat to `.ll`, then
-`clang -O2 -shared`, loaded with `dlopen` and driven by `goat_native::Interactive`
+`clang -O2 -shared`, loaded with `dlopen` and driven by `goat_native_driver::Interactive`
 with the same counting sink and the same method as above (30 warm-up frames, then
 the median of 300 `Frame` + `update`, then `draw`). Wasmtime, V8 and native all
 run the same tree (`a44fc28` plus this change; the wasmtime and native numbers

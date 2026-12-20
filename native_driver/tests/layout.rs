@@ -1,5 +1,5 @@
 use goat_native::abi::{expected_layout, host_offsets, instance_offsets};
-use goat_native::{Library, clang_available};
+use goat_native_driver::{Library, clang_available};
 
 #[test]
 fn the_mirrors_name_the_emitters_fields_in_order() {

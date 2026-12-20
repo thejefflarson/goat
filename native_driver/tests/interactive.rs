@@ -4,7 +4,7 @@
 //! scene (and the bytes of every frame) must be the same.
 
 use goat::{Boundary, Event, Host, HostInterface, HostValue, Reloaded, SceneCommand, SceneHost};
-use goat_native::{Interactive, Library, build, clang_available};
+use goat_native_driver::{Interactive, Library, build, clang_available};
 use goat_wasmtime::Interactive as Wasm;
 
 macro_rules! need_clang {
@@ -112,7 +112,7 @@ fn each_draw_hands_the_host_one_frame_with_the_bytes_wasm_makes() {
             frames: Vec::new(),
         };
         if native {
-            let mut guest = goat_native::Guest::new(library(SHAPES), host).unwrap();
+            let mut guest = goat_native_driver::Guest::new(library(SHAPES), host).unwrap();
             let model = guest.setup().unwrap();
             guest.draw(model).unwrap();
             guest.draw(model).unwrap();

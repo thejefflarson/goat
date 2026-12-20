@@ -14,11 +14,11 @@
 //! The C entry points at the bottom are the whole interface the Swift host
 //! sees; `native/appkit/goat_host.h` declares them.
 
-use crate::abi::{Ctx, GoatHost, GoatInstance, Instance};
+use crate::abi::{Ctx, DEFAULT_HEAP_BYTES, GoatHost, GoatInstance, Instance, STR_BYTES, STR_LEN};
 use crate::adapter::Adapter;
-use crate::driver::DEFAULT_HEAP_BYTES;
-use crate::interactive::{STR_BYTES, STR_LEN};
-use goat::{Boundary, Host, HostValue, STUCK_MESSAGE, clamp_step};
+use goat_abi::pacing::{STUCK_MESSAGE, clamp_step};
+use goat_abi::render::render_trap;
+use goat_abi::{Boundary, Host, HostValue};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -304,7 +304,7 @@ unsafe extern "C" fn trap(ctx: Ctx, message: *const u8, len: u64) -> ! {
     // SAFETY: the worker's instance outlives every call into the program.
     let site = unsafe { pictures.instance.as_ref() }.and_then(GoatInstance::site);
     if pictures.shared.stop() {
-        let report = goat::render_trap(&pictures.source, &message, site);
+        let report = render_trap(&pictures.source, &message, site);
         pictures.output.stopped(Stop::Trap, &report);
     }
     pictures.shared.leave();
@@ -667,6 +667,3 @@ pub unsafe extern "C" fn goat_session_free(session: *mut Session) {
     // SAFETY: the caller's contract.
     drop(unsafe { Box::from_raw(session) });
 }
-
-#[cfg(test)]
-mod tests;

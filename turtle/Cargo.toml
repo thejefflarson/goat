@@ -1,0 +1,10 @@
+[package]
+name = "goat_turtle"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+goat_abi = { version = "0.1.0", path = "../abi", features = ["alloc"] }
+
+[lints]
+workspace = true
