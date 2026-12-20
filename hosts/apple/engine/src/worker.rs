@@ -6,9 +6,10 @@
 use crate::engine::{Budgets, Command, Outbox};
 use crate::events::Tags;
 use crate::protocol::{self, State};
-use crate::turtle::{Drawing, TurtleHost};
+use crate::turtle::Drawing;
 use goat::EventValue;
 use goat::hosts::detect::detect;
+use goat::hosts::turtle::TurtleHost;
 use goat::{
     Compiled, GoatError, HostInterface, HostKind, STUCK_MESSAGE, SceneSink, Target, clamp_step,
 };
@@ -223,9 +224,10 @@ impl Worker {
                 }
                 match finished.result {
                     Err(stopped) => self.fail(&stopped.message),
-                    Ok(_) => {
-                        self.active = Active::Paced(finished.host.into_drawing(), Instant::now())
-                    }
+                    Ok(_) => match Drawing::of(&finished.host) {
+                        Ok(drawing) => self.active = Active::Paced(drawing, Instant::now()),
+                        Err(message) => self.fail(&message),
+                    },
                 }
             }
         }

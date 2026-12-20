@@ -643,6 +643,7 @@ dependencies = [
 name = "goat_interface"
 version = "0.1.0"
 dependencies = [
+ "goat_abi",
  "goat_checker",
  "goat_parser",
 ]

@@ -248,7 +248,7 @@ fn run_program(
     if let Err(stopped) = finished.result {
         return Err(goat::render_trap(source, &stopped.message, stopped.site));
     }
-    Ok(if turtle.finish(out.as_deref()) {
+    Ok(if goat_cli::turtle::finish(&turtle, out.as_deref()) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

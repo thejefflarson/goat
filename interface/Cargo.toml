@@ -6,6 +6,7 @@ edition = "2024"
 description = "The hosts goat ships: each one's foreign declarations and vocabulary."
 
 [dependencies]
+goat_abi = { version = "0.1.0", path = "../abi", features = ["alloc"] }
 goat_checker = { path = "../checker" }
 goat_parser = { version = "0.1.0", path = "../parser" }
 

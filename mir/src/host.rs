@@ -3,7 +3,7 @@
 //! `foreign` boundary itself (`Host`, `Boundary`) lives in `goat_abi`.
 
 use crate::frame;
-pub use goat_abi::{Boundary, Host, HostValue, NoHost};
+pub use goat_abi::{Boundary, Host, HostValue, NoHost, check_color};
 
 /// One call an interactive program's `draw` makes to the `scene.*` imports, in
 /// the order it made them.
@@ -275,20 +275,5 @@ impl Host for SceneHost {
 
     fn frame(&mut self, bytes: &[u8]) -> Result<(), String> {
         scene_frame(self, bytes)
-    }
-}
-
-/// A color name or `#hex` code of at most 32 characters, the only text safe to
-/// write into an SVG or HTML attribute (ADR 0014's allowlist). Every Rust host
-/// validates colors through this one rule.
-pub fn check_color(text: &str) -> Result<(), String> {
-    let ok = (1..=32).contains(&text.len())
-        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '#');
-    if ok {
-        Ok(())
-    } else {
-        Err(format!(
-            "color wants a name like \"red\" or a code like \"#ff8800\", not {text:?}"
-        ))
     }
 }
