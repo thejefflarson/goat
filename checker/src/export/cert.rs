@@ -786,7 +786,7 @@ impl<'a> Exporter<'a> {
             }
             Core::Con(decl, tag, slots) => self.con(d, decl, *tag, slots, want),
             Core::Match(decl, scrutinee, arms, otherwise) => {
-                self.match_(d, decl, scrutinee, arms, otherwise.as_deref(), want)
+                self.match_(d, (decl, scrutinee, arms, otherwise.as_deref()), want)
             }
         }
     }
@@ -1124,10 +1124,7 @@ impl<'a> Exporter<'a> {
     fn match_(
         &mut self,
         d: &Denv,
-        decl: &GroupDecl,
-        scrutinee: &Core,
-        arms: &[(usize, Core)],
-        otherwise: Option<&Core>,
+        (decl, scrutinee, arms, otherwise): (&GroupDecl, &Core, &[(usize, Core)], Option<&Core>),
         want: Option<&CTyp>,
     ) -> R<Out> {
         let w = self.group_of(decl);

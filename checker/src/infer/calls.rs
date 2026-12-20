@@ -1,5 +1,12 @@
-use super::*;
-
+use super::bindings::is_path;
+use super::diagnose::count;
+use super::numbers::{is_certainly_number, may_be_number, require_number};
+use super::{DotCalls, FLOAT_FOR_INT, Flow, Inferer};
+use crate::error::{ErrorKind, GoatError};
+use crate::hir::{Expr, ExprId, ExprKind, Span};
+use crate::lower::Take;
+use crate::ty::{METHOD, PLAIN, Row, Ty};
+use std::sync::Arc;
 /// The source text of `args`, after the first `skip`, joined by commas.
 pub(super) fn args_text(dots: &DotCalls, args: &[Expr], skip: usize) -> Option<String> {
     let parts: Option<Vec<&str>> = args
@@ -16,67 +23,61 @@ impl Inferer {
     #[inline(never)]
     pub(super) fn infer_app(&mut self, id: ExprId, span: Span, callee: &Expr, args: &[Expr]) -> Ty {
         self.note_literal_args(callee, args);
-        let before_callee = self.diag.errors.len();
+        let before_callee = self.solver.diag.errors.len();
         if self.dots.takes.contains_key(&callee.id) {
             self.methods.take_args = Some((callee.id, args.iter().map(|a| a.span).collect()));
         }
         let callee_ty = self.infer(callee);
         let mut arg_tys: Vec<Ty> = args.iter().map(|a| self.infer(a)).collect();
-        self.u.cursor = Some(span);
-        let ret = self.u.fresh();
+        self.solver.u.cursor = Some(span);
+        let ret = self.solver.u.fresh();
         if self.methods.reported_takes.contains(&callee.id) {
             return ret;
         }
-        if self.diag.errors.len() > before_callee
+        if self.solver.diag.errors.len() > before_callee
             && let Some(message) = self.dropped_method_message(id, before_callee)
         {
-            self.diag.errors.truncate(before_callee);
-            self.diag.errors.push(GoatError::new(span, message));
+            self.solver.diag.errors.truncate(before_callee);
+            self.solver.diag.errors.push(GoatError::new(span, message));
             return ret;
         }
         if let Some(message) = self.misused_field_message(id, span, callee, args) {
-            self.diag
+            self.solver
+                .diag
                 .errors
                 .push(GoatError::new(span, message).of_kind(ErrorKind::MethodFlag));
             return ret;
         }
-        let head = self.resolve_head(&callee_ty);
+        let head = self.solver.resolve_head(&callee_ty);
         if let Ty::Func(params, _) = &head {
             self.widen_arguments(params, &mut arg_tys, args);
         }
         match head {
             Ty::Func(..) | Ty::Var(_) => {
                 let receiver = (self.dots.calls.contains_key(&id) && !arg_tys.is_empty())
-                    .then(|| std::mem::replace(&mut arg_tys[0], self.u.fresh()));
+                    .then(|| std::mem::replace(&mut arg_tys[0], self.solver.u.fresh()));
                 let hole = receiver.as_ref().map(|_| arg_tys[0].clone());
                 let expected = Ty::func(arg_tys, ret.clone());
-                let before = self.diag.errors.len();
-                self.diag.call = Some(span);
-                unify_use(
-                    &mut self.u,
-                    &mut self.diag,
-                    callee,
-                    &callee_ty,
-                    &expected,
-                    span,
-                );
-                self.diag.call = None;
+                let before = self.solver.diag.errors.len();
+                self.solver.diag.call = Some(span);
+                self.solver.unify_use(callee, &callee_ty, &expected, span);
+                self.solver.diag.call = None;
                 if let (Some(receiver), Some(hole)) = (receiver, hole)
-                    && self.diag.errors.len() == before
+                    && self.solver.diag.errors.len() == before
                 {
-                    unify(&mut self.u, &mut self.diag, &hole, &receiver, args[0].span);
+                    self.solver.unify(&hole, &receiver, args[0].span);
                 }
-                if self.diag.errors.len() > before
+                if self.solver.diag.errors.len() > before
                     && let Some(message) = self.dot_call_message(id, &head, args, before)
                 {
-                    self.diag.errors.truncate(before);
-                    self.diag.errors.push(GoatError::new(span, message));
-                } else if self.diag.errors.len() > before
+                    self.solver.diag.errors.truncate(before);
+                    self.solver.diag.errors.push(GoatError::new(span, message));
+                } else if self.solver.diag.errors.len() > before
                     && let ExprKind::Var { symbol, name } = &callee.kind
                     && self.scope.restricted.contains_key(symbol)
                 {
-                    self.diag.errors.truncate(before);
-                    self.diag.errors.push(GoatError::new(
+                    self.solver.diag.errors.truncate(before);
+                    self.solver.diag.errors.push(GoatError::new(
                         span,
                         format!(
                             "`{name}` is a computed value, so it has one type, and this call needs a different one than an earlier use; \
@@ -88,7 +89,7 @@ impl Inferer {
             // A `(…)` immediately after an expression is read as a call, so
             // calling a non-function is often a sequencing mistake. Reporting
             // lives in a cold helper to keep this frame small.
-            other => expr::report_not_callable(&mut self.diag, callee.span, &other),
+            other => self.solver.diag.report_not_callable(callee.span, &other),
         }
         ret
     }
@@ -103,20 +104,13 @@ impl Inferer {
         args: &[Expr],
     ) -> Option<String> {
         let flag = self.methods.field_flags.get(&callee.id).cloned()?;
-        let flag = self.u.resolve(&flag);
+        let flag = self.solver.u.resolve(&flag);
         if let Some(dot) = self.dots.calls.get(&id).cloned() {
             if flag == METHOD {
                 return None;
             }
             if flag != PLAIN {
-                unify_method(
-                    &mut self.u,
-                    &mut self.diag,
-                    &dot.label,
-                    &flag,
-                    &METHOD,
-                    span,
-                );
+                self.solver.unify_method(&dot.label, &flag, &METHOD, span);
                 return None;
             }
             let source = &self.dots.source;
@@ -124,7 +118,7 @@ impl Inferer {
             let call = source.get(dot.span.start..dot.span.end)?;
             let method = &dot.label;
             let rest = args_text(&self.dots, args, 1)?;
-            let hint = match self.diag.plain_fns.get(method) {
+            let hint = match self.solver.diag.plain_fns.get(method) {
                 Some(names) => names.iter().fold("program(self".to_string(), |text, name| {
                     format!("{text}, {name}")
                 }),
@@ -144,7 +138,7 @@ impl Inferer {
     pub(super) fn dropped_method_message(&self, id: ExprId, before: usize) -> Option<String> {
         let dot = self.dots.calls.get(&id)?;
         let missing = format!("record is missing field `{}`", dot.label);
-        self.diag.errors[before..]
+        self.solver.diag.errors[before..]
             .iter()
             .any(|e| e.message == missing)
             .then_some(())?;
@@ -191,7 +185,7 @@ impl Inferer {
                 )
             });
         }
-        self.diag.errors[before..]
+        self.solver.diag.errors[before..]
             .iter()
             .any(|e| e.message.contains("contain itself"))
             .then(|| {
@@ -207,22 +201,26 @@ impl Inferer {
     /// decided yet is solved with the binding (ADR 0040).
     pub(super) fn widen_arguments(&mut self, params: &[Ty], arg_tys: &mut [Ty], args: &[Expr]) {
         for ((param, arg), expr) in params.iter().zip(arg_tys).zip(args) {
-            let (resolved_param, resolved_arg) = (self.u.resolve(param), self.u.resolve(arg));
+            let (resolved_param, resolved_arg) =
+                (self.solver.u.resolve(param), self.solver.u.resolve(arg));
             if resolved_param == Ty::Int && resolved_arg == Ty::Float {
-                self.diag
+                self.solver
+                    .diag
                     .errors
                     .push(GoatError::new(expr.span, FLOAT_FOR_INT));
                 *arg = param.clone();
                 continue;
             }
             let takes_any_number =
-                matches!(resolved_param, Ty::Var(_)) && may_be_number(&self.u, param);
-            if !(resolved_param == Ty::Float || takes_any_number) || !may_be_number(&self.u, arg) {
+                matches!(resolved_param, Ty::Var(_)) && may_be_number(&self.solver.u, param);
+            if !(resolved_param == Ty::Float || takes_any_number)
+                || !may_be_number(&self.solver.u, arg)
+            {
                 continue;
             }
-            if resolved_param == Ty::Float || is_certainly_number(&self.u, arg) {
-                require_number(&mut self.u, &resolved_arg);
-                require_number(&mut self.u, &resolved_param);
+            if resolved_param == Ty::Float || is_certainly_number(&self.solver.u, arg) {
+                require_number(&mut self.solver.u, &resolved_arg);
+                require_number(&mut self.solver.u, &resolved_param);
             }
             if resolved_arg != Ty::Int && resolved_arg != Ty::Float || takes_any_number {
                 self.flows.pending.push(Flow {
@@ -246,7 +244,10 @@ impl Inferer {
             let Some(ty) = self.out.node_types.get(id) else {
                 continue;
             };
-            match self.undecided_as_int(self.u.resolve(ty).unfold_head()) {
+            match self
+                .solver
+                .undecided_as_int(self.solver.u.resolve(ty).unfold_head())
+            {
                 Ty::Func(..) | Ty::Var(_) => continue,
                 _ => {}
             }
@@ -260,7 +261,7 @@ impl Inferer {
             offenders.push((take.span, message));
         }
         offenders.sort_by_key(|(span, _)| (span.start, span.end));
-        self.diag.errors.splice(
+        self.solver.diag.errors.splice(
             0..0,
             offenders.into_iter().map(|(span, message)| {
                 GoatError::new(span, message).of_kind(ErrorKind::MethodFlag)
@@ -276,9 +277,9 @@ impl Inferer {
             Some((callee, spans)) if callee == id => spans,
             _ => Vec::new(),
         };
-        match self.u.resolve(flag) {
+        match self.solver.u.resolve(flag) {
             Ty::Var(v) => {
-                self.u.bind_var(v, PLAIN);
+                self.solver.u.bind_var(v, PLAIN);
                 return;
             }
             flag if flag != METHOD => return,
@@ -308,7 +309,7 @@ impl Inferer {
             }
             _ => format!("{receiver}.{label}({})", args.join(", ")),
         };
-        self.diag.errors.push(
+        self.solver.diag.errors.push(
             GoatError::new(
                 take.span,
                 format!(
@@ -323,7 +324,7 @@ impl Inferer {
     /// A field of `record` that is a function without `self`, by label and
     /// arity, for an example of what `::` is for.
     pub(super) fn plain_function_of(&self, record: &Ty) -> Option<(String, usize)> {
-        let Ty::Record(row) = self.resolve_head(record) else {
+        let Ty::Record(row) = self.solver.resolve_head(record) else {
             return None;
         };
         let mut next = row;
@@ -336,8 +337,8 @@ impl Inferer {
                     rest,
                     ..
                 } => {
-                    if self.u.resolve(&method) == PLAIN
-                        && let Ty::Func(params, _) = self.resolve_head(&field)
+                    if self.solver.u.resolve(&method) == PLAIN
+                        && let Ty::Func(params, _) = self.solver.resolve_head(&field)
                     {
                         return Some((label, params.len()));
                     }

@@ -1,12 +1,22 @@
-use super::*;
-
+use super::diagnose::tag_list;
+use super::{Inferer, Outputs};
+use crate::error::GoatError;
+use crate::hir::{ContractBinding, Interactive};
+use crate::kinds::is_list_tag;
+use crate::ty::{Row, Ty, field_of};
+use crate::vocab::{Vocab, list};
+use goat_unify::unifier::row_shape;
+use std::rc::Rc;
 pub(super) fn contract_ty(out: &Outputs, binding: &ContractBinding) -> Ty {
     out.node_types[&binding.use_id].clone()
 }
 
 impl Inferer {
     pub(super) fn contract_error(&mut self, binding: &ContractBinding, message: String) {
-        self.diag.errors.push(GoatError::new(binding.span, message));
+        self.solver
+            .diag
+            .errors
+            .push(GoatError::new(binding.span, message));
     }
 
     /// `init : M`, `update : (M, E) -> M`, `draw : (M) -> List(S)`, with `M` a
@@ -24,19 +34,19 @@ impl Inferer {
             }
         }
         let model = contract_ty(&self.out, &contract.init);
-        if !matches!(self.resolve_head(&model), Ty::Record(_)) {
+        if !matches!(self.solver.resolve_head(&model), Ty::Record(_)) {
             self.contract_error(
                 &contract.init,
                 format!(
                     "init must be a record, like {{x: 0, y: 0}}, not `{}`",
-                    self.shown_ty(&model)
+                    self.solver.shown_ty(&model)
                 ),
             );
             return;
         }
 
         let update = contract_ty(&self.out, &contract.update);
-        match self.resolve_head(&update) {
+        match self.solver.resolve_head(&update) {
             Ty::Func(args, ret) if args.len() == 2 => {
                 self.unify_contract(&contract.update, &args[0], &model, "update's model");
                 self.unify_contract(&contract.update, &ret, &model, "update's result");
@@ -45,13 +55,13 @@ impl Inferer {
             other => self.contract_error(&contract.update,
                 format!(
                     "update must be a function of a model and an event, like program(model, event); this is `{}`",
-                    self.shown_ty(&other)
+                    self.solver.shown_ty(&other)
                 ),
             ),
         }
 
         let draw = contract_ty(&self.out, &contract.draw);
-        match self.resolve_head(&draw) {
+        match self.solver.resolve_head(&draw) {
             Ty::Func(args, ret) if args.len() == 1 => {
                 self.unify_contract(&contract.draw, &args[0], &model, "draw's model");
                 if self.is_list_of_variants(&ret) {
@@ -60,7 +70,7 @@ impl Inferer {
                     self.contract_error(&contract.draw,
                         format!(
                             "draw must return a list of shapes, like [Line({{x1: 0, y1: 0, x2: 5, y2: 5, color: \"black\"}})], not `{}`",
-                            self.shown_ty(&ret)
+                            self.solver.shown_ty(&ret)
                         ),
                     );
                 }
@@ -69,12 +79,12 @@ impl Inferer {
                 &contract.draw,
                 format!(
                     "draw must be a function of the model, like program(model); this is `{}`",
-                    self.shown_ty(&other)
+                    self.solver.shown_ty(&other)
                 ),
             ),
         }
 
-        if let Some(handle) = foreign_inside(&self.u.finish(&model)) {
+        if let Some(handle) = foreign_inside(&self.solver.u.finish(&model)) {
             self.contract_error(&contract.init,
                 format!(
                     "the model can't hold `{handle}`: it belongs to the host, and a program that reloads can't keep it. \
@@ -83,8 +93,8 @@ impl Inferer {
             );
         }
 
-        if let Some(function) = self.u.finish(&model).find_plain_func() {
-            let function = self.shown_ty(function);
+        if let Some(function) = self.solver.u.finish(&model).find_plain_func() {
+            let function = self.solver.shown_ty(function);
             self.contract_error(&contract.init,
                 format!(
                     "the model can hold methods but not plain functions, and `{function}` has no `self`. \
@@ -98,11 +108,11 @@ impl Inferer {
     /// the host sends. Closing the row is what lets the backend build one
     /// constructor per handled tag (ADR 0015).
     pub(super) fn check_events(&mut self, binding: &ContractBinding, event: &Ty, vocab: &Vocab) {
-        let Ty::Variant(row) = self.resolve_head(event) else {
+        let Ty::Variant(row) = self.solver.resolve_head(event) else {
             self.contract_error(binding,
                 format!(
                     "update's second argument must be an event, a tag like Tick(dt) or KeyDown(key), not `{}`",
-                    self.shown_ty(event)
+                    self.solver.shown_ty(event)
                 ),
             );
             return;
@@ -119,7 +129,7 @@ impl Inferer {
             }
         }
         if let Some(var) = tail {
-            self.u.store.bind_row(var, Rc::new(Row::Empty));
+            self.solver.u.store.bind_row(var, Rc::new(Row::Empty));
         }
     }
 
@@ -128,15 +138,10 @@ impl Inferer {
     pub(super) fn check_shapes(&mut self, binding: &ContractBinding, shapes: &Ty, vocab: &Vocab) {
         // A list literal types each element on its own; unifying with one list
         // type makes every element the same `Shape`.
-        let (item, binder) = (self.u.fresh(), self.u.fresh_id());
-        unify(
-            &mut self.u,
-            &mut self.diag,
-            shapes,
-            &list(binder, item.clone()),
-            binding.span,
-        );
-        let Ty::Variant(row) = self.resolve_head(&item) else {
+        let (item, binder) = (self.solver.u.fresh(), self.solver.u.fresh_id());
+        self.solver
+            .unify(shapes, &list(binder, item.clone()), binding.span);
+        let Ty::Variant(row) = self.solver.resolve_head(&item) else {
             return;
         };
         let (tags, tail) = row_shape(&row);
@@ -145,7 +150,7 @@ impl Inferer {
             return;
         }
         for tag in &tags {
-            let binder = self.u.fresh_id();
+            let binder = self.solver.u.fresh_id();
             if let (Some(payload), Some(expected)) =
                 (field_of(&row, tag), vocab.shape_payload(tag, binder))
             {
@@ -154,7 +159,7 @@ impl Inferer {
             }
         }
         if let Some(var) = tail {
-            self.u.store.bind_row(var, Rc::new(Row::Empty));
+            self.solver.u.store.bind_row(var, Rc::new(Row::Empty));
         }
     }
 
@@ -194,10 +199,10 @@ impl Inferer {
         expected: &Ty,
         what: &str,
     ) {
-        let before = self.diag.errors.len();
-        unify(&mut self.u, &mut self.diag, actual, expected, binding.span);
-        let expected = self.shown_ty(expected);
-        for error in &mut self.diag.errors[before..] {
+        let before = self.solver.diag.errors.len();
+        self.solver.unify(actual, expected, binding.span);
+        let expected = self.solver.shown_ty(expected);
+        for error in &mut self.solver.diag.errors[before..] {
             error.message = format!("{what} `{expected}`: {}", error.message);
         }
     }
@@ -209,9 +214,9 @@ impl Inferer {
         model: &Ty,
         what: &str,
     ) {
-        let before = self.diag.errors.len();
-        unify(&mut self.u, &mut self.diag, actual, model, binding.span);
-        for error in &mut self.diag.errors[before..] {
+        let before = self.solver.diag.errors.len();
+        self.solver.unify(actual, model, binding.span);
+        for error in &mut self.solver.diag.errors[before..] {
             error.message = format!(
                 "{what} must have the type of init's value: {}",
                 error.message
@@ -221,7 +226,7 @@ impl Inferer {
 
     /// Whether `ty` is a list whose items are variants, or not yet known.
     pub(super) fn is_list_of_variants(&self, ty: &Ty) -> bool {
-        let Ty::Variant(row) = self.resolve_head(ty).unfold_head() else {
+        let Ty::Variant(row) = self.solver.resolve_head(ty).unfold_head() else {
             return false;
         };
         let (labels, _) = row_shape(&row);
@@ -231,11 +236,12 @@ impl Inferer {
         let Some(link) = field_of(&row, "Link") else {
             return true;
         };
-        let Ty::Record(link) = self.resolve_head(link) else {
+        let Ty::Record(link) = self.solver.resolve_head(link) else {
             return false;
         };
-        field_of(&link, "0")
-            .is_some_and(|item| matches!(self.resolve_head(item), Ty::Variant(_) | Ty::Var(_)))
+        field_of(&link, "0").is_some_and(|item| {
+            matches!(self.solver.resolve_head(item), Ty::Variant(_) | Ty::Var(_))
+        })
     }
 }
 

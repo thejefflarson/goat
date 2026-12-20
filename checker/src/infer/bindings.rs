@@ -1,6 +1,15 @@
-use super::*;
+use super::{Blocks, Deferred, Inferer, MemberFrame};
+use crate::error::GoatError;
+use crate::hir::walk::for_each_node;
+use crate::hir::{Expr, ExprKind, Span, Symbol};
 use crate::invariant::required;
+use crate::lower::SELF_NAME;
 use crate::lower::payload;
+use crate::partition::Partition;
+use crate::ty;
+use crate::ty::{Row, Scheme, Ty};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 /// Record `span` as where the item in field `index` of a payload was written.
 pub(super) fn mark_element(payload: &mut Ty, index: usize, span: Span) {
@@ -291,15 +300,15 @@ pub(super) fn note_member_use(blocks: &mut Blocks, used: Symbol) {
 
 impl Inferer {
     pub(super) fn infer(&mut self, expr: &Expr) -> Ty {
-        self.u.cursor = Some(expr.span);
+        self.solver.u.cursor = Some(expr.span);
         let mut ty = self.infer_kind(expr);
         self.report_spent_ids(expr.span);
-        if !self.u.within_term_budget(&ty) {
-            self.diag.errors.push(GoatError::too_complex(
+        if !self.solver.u.within_term_budget(&ty) {
+            self.solver.diag.errors.push(GoatError::too_complex(
                 expr.span,
                 "program too complex: the type of this expression is larger than the checker handles",
             ));
-            ty = self.u.fresh();
+            ty = self.solver.u.fresh();
         }
         self.out.node_types.insert(expr.id, ty.clone());
         self.out.node_spans.insert(expr.id, expr.span);
@@ -312,18 +321,18 @@ impl Inferer {
     /// [`MAX_TYPE_TERMS`] when inferred, but later bindings of the variables
     /// inside it can multiply it, and [`Self::finish`] walks the whole thing.
     pub(super) fn report_outgrown_types(&mut self) {
-        if !self.diag.errors.is_empty() {
+        if !self.solver.diag.errors.is_empty() {
             return;
         }
         let outgrown = self
             .out
             .node_types
             .iter()
-            .filter(|(_, ty)| !self.u.within_unfold_budget(ty))
+            .filter(|(_, ty)| !self.solver.u.within_unfold_budget(ty))
             .filter_map(|(id, _)| self.out.node_spans.get(id).copied())
             .min_by_key(|span| (span.start, span.end));
         if let Some(span) = outgrown {
-            self.diag.errors.push(GoatError::too_complex(
+            self.solver.diag.errors.push(GoatError::too_complex(
                 span,
                 "program too complex: the type of this expression is larger than the checker handles",
             ));
@@ -333,7 +342,12 @@ impl Inferer {
     /// [`Self::finish`], or `None` for a type over [`MAX_UNFOLDED_TERMS`],
     /// which [`Self::report_outgrown_types`] has reported.
     pub(super) fn finish_within_budget(&self, ty: &Ty) -> Option<Ty> {
-        let finish = || self.u.within_finished_budget(ty).then(|| self.u.finish(ty));
+        let finish = || {
+            self.solver
+                .u
+                .within_finished_budget(ty)
+                .then(|| self.solver.u.finish(ty))
+        };
         let Ty::Var(var) = ty else {
             return finish();
         };
@@ -374,7 +388,7 @@ impl Inferer {
             }
         };
         for binding in chain.into_iter().rev() {
-            unbind_env(&mut self.scope, &mut self.u, &let_parts(binding).0);
+            self.scope.unbind(&mut self.solver.u, &let_parts(binding).0);
             self.out.node_types.insert(binding.id, ty.clone());
         }
         ty
@@ -396,7 +410,7 @@ impl Inferer {
                 let value_ty = self.infer(value);
                 let frame = required(self.blocks.frames.pop(), "the frame pushed above");
                 let seed = self.scope.env[symbol].ty.clone();
-                unify(&mut self.u, &mut self.diag, &value_ty, &seed, value.span);
+                self.solver.unify(&value_ty, &seed, value.span);
                 let flows = self.flows.pending.split_off(flows_from);
                 self.flows.members.insert(*symbol, flows);
                 self.settle(deferred, *symbol, &frame.uses);
@@ -404,22 +418,22 @@ impl Inferer {
             _ => {
                 let flows_from = self.flows.pending.len();
                 let value_ty = self.infer(value);
-                let rec = match unbind_env(&mut self.scope, &mut self.u, symbol) {
+                let rec = match self.scope.unbind(&mut self.solver.u, symbol) {
                     Some(seed) => {
-                        unify(&mut self.u, &mut self.diag, &value_ty, &seed.ty, value.span);
+                        self.solver.unify(&value_ty, &seed.ty, value.span);
                         seed.ty
                     }
                     None => value_ty,
                 };
                 if is_function || is_syntactic_value(value) {
                     let flows = self.flows.pending.split_off(flows_from);
-                    solve_flows(&mut self.u, &mut self.diag, flows);
+                    self.solver.solve_flows(flows);
                 }
                 let bare_numeral = is_bare_numeral(value);
                 if is_function || bare_numeral || is_syntactic_value(value) {
-                    decide_held(&mut self.u, &mut self.diag, &mut self.scope);
+                    self.solver.decide_held(&mut self.scope);
                 } else {
-                    sweep_held(&mut self.u, &mut self.diag);
+                    self.solver.sweep_held();
                 }
                 let mut scheme = self.generalize(&rec, is_function || bare_numeral);
                 if !scheme.vars.is_empty() && !bare_numeral && !is_syntactic_value(value) {
@@ -427,11 +441,11 @@ impl Inferer {
                     scheme = Scheme::mono(scheme.ty);
                 }
                 self.carry(*symbol, &scheme);
-                bind_env(&mut self.scope, &mut self.u, *symbol, scheme.clone());
+                self.scope.bind(&mut self.solver.u, *symbol, scheme.clone());
                 self.out.schemes.insert(*symbol, scheme);
             }
         }
-        sweep_held(&mut self.u, &mut self.diag);
+        self.solver.sweep_held();
     }
 
     /// Record that the member `start`, whose body mentions `uses`, is inferred,
@@ -478,24 +492,24 @@ impl Inferer {
             .filter_map(|m| self.flows.members.remove(m))
             .flatten()
             .collect();
-        solve_flows(&mut self.u, &mut self.diag, flows);
+        self.solver.solve_flows(flows);
         let seeds: Vec<(Symbol, Ty)> = members
             .iter()
-            .filter_map(|m| Some((*m, unbind_env(&mut self.scope, &mut self.u, m)?.ty)))
+            .filter_map(|m| Some((*m, self.scope.unbind(&mut self.solver.u, m)?.ty)))
             .collect();
-        decide_held(&mut self.u, &mut self.diag, &mut self.scope);
+        self.solver.decide_held(&mut self.scope);
         let (symbols, tys): (Vec<Symbol>, Vec<Ty>) = seeds.into_iter().unzip();
         assert!(
             tys.iter().all(|ty| !matches!(
-                self.u.resolve(ty),
-                Ty::Var(var) if self.u.store.self_defs.contains_key(&var)
+                self.solver.u.resolve(ty),
+                Ty::Var(var) if self.solver.u.store.self_defs.contains_key(&var)
             )),
             "a recursive group's member is a literal's receiver"
         );
         let schemes = self.generalize_group(&tys, true);
         for (symbol, scheme) in symbols.into_iter().zip(schemes) {
             self.carry(symbol, &scheme);
-            bind_env(&mut self.scope, &mut self.u, symbol, scheme.clone());
+            self.scope.bind(&mut self.solver.u, symbol, scheme.clone());
             self.out.schemes.insert(symbol, scheme);
             self.blocks.pending.remove(&symbol);
         }

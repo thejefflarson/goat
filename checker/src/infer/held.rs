@@ -1,43 +1,12 @@
-use super::*;
+use super::{Scope, Solver};
 use crate::invariant::required;
-
-/// Apply the held equations whose presence has settled present, drop the
-/// ones that settled absent, and decide absent each presence whose
-/// equations can never hold together. Repeats while that settles more.
-pub(super) fn sweep_held(u: &mut Unifier, diag: &mut Diagnostics) {
-    while !u.held.is_empty() {
-        let mut open = Vec::new();
-        let mut progressed = false;
-        for mut h in std::mem::take(&mut u.held) {
-            match u.resolve(&Ty::Var(h.pres)) {
-                present if present == PRESENT => {
-                    progressed = true;
-                    keep_field_type(u, diag, &h.label, &h.field, &h.value, h.span, &h.copied);
-                }
-                absent if absent == ABSENT => progressed = true,
-                Ty::Var(q) => {
-                    h.pres = q;
-                    open.push(h);
-                }
-                _ => {}
-            }
-        }
-        // Applying an equation can settle a presence already set aside in `open`; deciding
-        // it absent then would bind it twice, so the next pass sorts it again first.
-        if open
-            .iter()
-            .any(|h| u.resolve(&Ty::Var(h.pres)) != Ty::Var(h.pres))
-        {
-            u.held = open;
-            continue;
-        }
-        progressed |= decide_clashing(u, &mut open);
-        u.held = open;
-        if !progressed {
-            break;
-        }
-    }
-}
+use crate::partition::Partition;
+use crate::ty::{ABSENT, PRESENT, Row, Ty, TypeVar};
+use goat_unify::cut;
+use goat_unify::env::track;
+use goat_unify::types::kinds::Leaf;
+use goat_unify::unifier::{Forced, ForcedAbsent, Held, Unifier};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Decide absent each presence in `open` whose equations clash: two of the
 /// types they equate can never be the same, so the entries can only be
@@ -97,45 +66,6 @@ pub(super) fn clashing_pair(u: &Unifier, items: &[&Ty]) -> Option<(Ty, Ty)> {
     None
 }
 
-/// Decide what the held equations of presences still open mean at a
-/// binding that generalizes (ADR 0033, 2026-12-11 amendment). A presence
-/// the environment does not mention is first treated as possibly present:
-/// its equations are unified together, and the run fails if one cannot
-/// hold or applying them decides a presence absent, which would depend on
-/// the order they were applied in. When it fails, none of it is kept and
-/// every such presence is decided absent instead. The
-/// environment's own presences keep their equations for a later statement.
-pub(super) fn decide_held(u: &mut Unifier, diag: &mut Diagnostics, scope: &mut Scope) {
-    sweep_held(u, diag);
-    if u.held.is_empty() {
-        return;
-    }
-    sync_env_vars(scope, u);
-    let held = std::mem::take(&mut u.held);
-    let (kept, free): (Vec<Held>, Vec<Held>) = held
-        .into_iter()
-        .partition(|h| env_mentions(scope, u, h.pres));
-    u.held = kept;
-    if !free.is_empty() {
-        decide_free(u, diag, &free);
-    }
-    sweep_held(u, diag);
-}
-
-/// Decide the held equations of presences this `let` frees: all present
-/// when the run that unifies them holds, else all absent. A failed run
-/// would leave its bindings behind, so the run is tried first on a copy of
-/// the part of the state it can reach ([`reachable_unifier`]) and
-/// made for real only once it is known to hold. When the presences cannot
-/// all be absent the run is made for real at once, and its errors stand.
-pub(super) fn decide_free(u: &mut Unifier, diag: &mut Diagnostics, free: &[Held]) {
-    if cannot_fail(u, free) || !all_may_be_absent(u, free) || run_holds(u, diag, free) {
-        present_run(u, diag, free);
-    } else {
-        decide_all_absent(u, free);
-    }
-}
-
 /// Whether the present run of `free` cannot fail: each equation's field is
 /// an unconstrained variable that no value mentions and no other equation
 /// shares, so applying it only binds that variable. Checking more than a
@@ -183,18 +113,6 @@ pub(super) fn all_may_be_absent(u: &Unifier, free: &[Held]) -> bool {
             .is_none_or(|kinds| kinds.allows(Leaf::Bool))
             && members.iter().all(|h| u.row_lacks(&h.rest, &h.label))
     })
-}
-
-/// Whether the present run of `free` holds, found on a copy of the state
-/// the run reaches: the real state is left as it was.
-pub(super) fn run_holds(u: &mut Unifier, diag: &mut Diagnostics, free: &[Held]) -> bool {
-    let before = diag.errors.len();
-    let mut trial = reachable_unifier(u, free);
-    std::mem::swap(u, &mut trial);
-    let holds = present_run(u, diag, free);
-    std::mem::swap(u, &mut trial);
-    diag.errors.truncate(before);
-    holds
 }
 
 /// A unifier holding what the equations of `free` can read or change: the
@@ -270,22 +188,6 @@ pub(super) fn reachable_unifier(real: &Unifier, free: &[Held]) -> Unifier {
         }
     }
     copy
-}
-
-/// Unify the equations of the `free` presences together. It holds when no
-/// unification fails and no presence still open after the loop cuts
-/// (decided before any equation is applied) ends absent.
-pub(super) fn present_run(u: &mut Unifier, diag: &mut Diagnostics, free: &[Held]) -> bool {
-    let before = diag.errors.len();
-    cut_self_holding(u, free);
-    cut_cycles(u, free);
-    let open: BTreeSet<TypeVar> = free.iter().filter_map(|h| root_pres(u, h.pres)).collect();
-    for h in free {
-        if u.resolve(&Ty::Var(h.pres)) != ABSENT {
-            keep_field_type(u, diag, &h.label, &h.field, &h.value, h.span, &h.copied);
-        }
-    }
-    diag.errors.len() == before && open.iter().all(|&pres| u.resolve(&Ty::Var(pres)) != ABSENT)
 }
 
 /// Decide every presence of `free` absent, naming two values of its
@@ -533,5 +435,118 @@ impl LoopGraph {
             .filter(|&((from, to), _)| from == to || cut::reaches(&graph, to, from))
             .flat_map(|(_, via)| via)
             .collect()
+    }
+}
+
+impl Solver {
+    /// Apply the held equations whose presence has settled present, drop the
+    /// ones that settled absent, and decide absent each presence whose
+    /// equations can never hold together. Repeats while that settles more.
+    pub(super) fn sweep_held(&mut self) {
+        while !self.u.held.is_empty() {
+            let mut open = Vec::new();
+            let mut progressed = false;
+            for mut h in std::mem::take(&mut self.u.held) {
+                match self.u.resolve(&Ty::Var(h.pres)) {
+                    present if present == PRESENT => {
+                        progressed = true;
+                        self.keep_held(&h);
+                    }
+                    absent if absent == ABSENT => progressed = true,
+                    Ty::Var(q) => {
+                        h.pres = q;
+                        open.push(h);
+                    }
+                    _ => {}
+                }
+            }
+            // Applying an equation can settle a presence already set aside in `open`; deciding
+            // it absent then would bind it twice, so the next pass sorts it again first.
+            if open
+                .iter()
+                .any(|h| self.u.resolve(&Ty::Var(h.pres)) != Ty::Var(h.pres))
+            {
+                self.u.held = open;
+                continue;
+            }
+            progressed |= decide_clashing(&mut self.u, &mut open);
+            self.u.held = open;
+            if !progressed {
+                break;
+            }
+        }
+    }
+
+    /// Decide what the held equations of presences still open mean at a
+    /// binding that generalizes (ADR 0033, 2026-12-11 amendment). A presence
+    /// the environment does not mention is first treated as possibly present:
+    /// its equations are unified together, and the run fails if one cannot
+    /// hold or applying them decides a presence absent, which would depend on
+    /// the order they were applied in. When it fails, none of it is kept and
+    /// every such presence is decided absent instead. The
+    /// environment's own presences keep their equations for a later statement.
+    pub(super) fn decide_held(&mut self, scope: &mut Scope) {
+        self.sweep_held();
+        if self.u.held.is_empty() {
+            return;
+        }
+        scope.sync(&mut self.u);
+        let held = std::mem::take(&mut self.u.held);
+        let (kept, free): (Vec<Held>, Vec<Held>) = held
+            .into_iter()
+            .partition(|h| scope.mentions(&self.u, h.pres));
+        self.u.held = kept;
+        if !free.is_empty() {
+            self.decide_free(&free);
+        }
+        self.sweep_held();
+    }
+
+    /// Decide the held equations of presences this `let` frees: all present
+    /// when the run that unifies them holds, else all absent. A failed run
+    /// would leave its bindings behind, so the run is tried first on a copy of
+    /// the part of the state it can reach ([`reachable_unifier`]) and
+    /// made for real only once it is known to hold. When the presences cannot
+    /// all be absent the run is made for real at once, and its errors stand.
+    pub(super) fn decide_free(&mut self, free: &[Held]) {
+        if cannot_fail(&self.u, free) || !all_may_be_absent(&self.u, free) || self.run_holds(free) {
+            self.present_run(free);
+        } else {
+            decide_all_absent(&mut self.u, free);
+        }
+    }
+
+    /// Whether the present run of `free` holds, found on a copy of the state
+    /// the run reaches: the real state is left as it was.
+    pub(super) fn run_holds(&mut self, free: &[Held]) -> bool {
+        let before = self.diag.errors.len();
+        let mut trial = reachable_unifier(&self.u, free);
+        std::mem::swap(&mut self.u, &mut trial);
+        let holds = self.present_run(free);
+        std::mem::swap(&mut self.u, &mut trial);
+        self.diag.errors.truncate(before);
+        holds
+    }
+
+    /// Unify the equations of the `free` presences together. It holds when no
+    /// unification fails and no presence still open after the loop cuts
+    /// (decided before any equation is applied) ends absent.
+    pub(super) fn present_run(&mut self, free: &[Held]) -> bool {
+        let before = self.diag.errors.len();
+        cut_self_holding(&mut self.u, free);
+        cut_cycles(&mut self.u, free);
+        let open: BTreeSet<TypeVar> = free
+            .iter()
+            .filter_map(|h| root_pres(&self.u, h.pres))
+            .collect();
+        for h in free {
+            if self.u.resolve(&Ty::Var(h.pres)) != ABSENT {
+                self.keep_held(h);
+            }
+        }
+        self.diag.errors.len() == before
+            && open
+                .iter()
+                .all(|&pres| self.u.resolve(&Ty::Var(pres)) != ABSENT)
     }
 }

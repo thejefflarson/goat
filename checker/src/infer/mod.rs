@@ -30,45 +30,20 @@ mod numbers;
 mod records;
 mod scheme;
 
-use crate::error::{ErrorKind, GoatError, Label};
-use crate::flow::{self, Edge, End, Scalar};
-use crate::hir::walk::for_each_node;
-use crate::hir::{
-    BinOp, Builtin, ContractBinding, Expr, ExprId, ExprKind, Interactive, MatchArm, PatternPayload,
-    Span, Symbol,
-};
-use crate::kinds::{Kind, Kinds, Violation, is_list_tag, violation_message};
-use crate::lower::{DotCall, SELF_NAME, Take};
+use crate::error::GoatError;
+use crate::hir::{Expr, ExprId, Interactive, Span, Symbol};
+use crate::kinds::Kinds;
+use crate::lower::{DotCall, Take};
 use crate::partition::Partition;
-use crate::ty::{
-    self, ABSENT, Group, METHOD, PLAIN, PRESENT, Row, Scheme, Ty, TypeVar, field_of, subst_row,
-    subst_vars,
-};
-use crate::vocab::{Vocab, list};
-use goat_unify::budget::MAX_UNFOLDED_DEPTH;
-use goat_unify::cut;
-use goat_unify::env::index::Env;
-use goat_unify::env::track::{self, EnvTracker, Schemes};
-use goat_unify::rec;
-use goat_unify::scheme::inst;
-use goat_unify::scheme::quantify::{self, Withheld};
+use crate::ty::{self, Group, Scheme, Ty, TypeVar};
+use crate::vocab::Vocab;
+use goat_unify::env::track::EnvTracker;
 use goat_unify::stats::Stats;
-use goat_unify::subst::table::Table;
-use goat_unify::types::kinds::Leaf;
-use goat_unify::unifier::{
-    Copied, Forced, ForcedAbsent, Held, IdMap, Raised, RowKind, Unifier, UnifyFailure, row_shape,
-};
+use goat_unify::unifier::{Held, IdMap, Unifier};
+use scheme::infer_with_variable_markers;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
-
-use bindings::*;
-use diagnose::*;
-use held::*;
-use numbers::*;
-use records::*;
-use scheme::*;
 
 /// How many bindings deep the environment index follows a variable, tried in turn.
 const RESOLVE_DEPTHS: [u32; 3] = [2_048, 65_536, 1_048_576];
@@ -263,11 +238,20 @@ struct Carried {
     reheld: bool,
 }
 
+/// The unifier and the diagnostics its failures become: the pair every unification writes to,
+/// so they travel together. A method on [`Solver`] borrows only this field, leaving `scope` and
+/// `flows` free beside it.
+#[derive(Default)]
+struct Solver {
+    u: Unifier,
+    diag: Diagnostics,
+}
+
 /// The inferer's state, one part per responsibility. A function takes the parts it reads or
 /// writes, so its signature shows what it touches.
 #[derive(Default)]
 struct Inferer {
-    u: Unifier,
+    solver: Solver,
     /// The final shape of each variable's type, once inference is over and
     /// the substitution no longer changes: a receiver mentioned at every
     /// method is finished once and shared.
@@ -277,7 +261,6 @@ struct Inferer {
     flows: Flows,
     dots: DotCalls,
     methods: Methods,
-    diag: Diagnostics,
     out: Outputs,
 }
 
