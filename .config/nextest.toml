@@ -14,3 +14,12 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 
 [profile.ci]
 fail-fast = false
+
+# The tests that keep a wall-clock ceiling run one at a time, so another of them is not what
+# makes one slow.
+[test-groups.wall-clock]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = 'binary(certify_scale) | binary(method_scale) | binary(scale)'
+test-group = 'wall-clock'
