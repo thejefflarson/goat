@@ -1,10 +1,10 @@
 //! Embed an interactive goat program: the host sends events, draws the frames
 //! the program returns, and hot-reloads edited source without losing state.
 //!
-//!     cargo run -p goat --features native --example embed_live
+//!     cargo run -p goat_wasmtime --example embed_live
 
-use goat::runtime::{Event, Interactive, Reloaded};
 use goat::{HostInterface, SceneSink};
+use goat_wasmtime::{Event, Interactive, Reloaded};
 
 /// Records each circle the program draws as `(x, radius)`.
 #[derive(Default)]

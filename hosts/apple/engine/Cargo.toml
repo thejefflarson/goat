@@ -9,8 +9,9 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-goat = { version = "0.1.0", path = "../../../goat", features = ["native"] }
+goat = { version = "0.1.0", path = "../../../goat" }
 goat_mir = { version = "0.1.0", path = "../../../mir" }
+goat_wasmtime = { version = "0.1.0", path = "../../../wasmtime" }
 serde_json = "1.0.154"
 wasmtime = { version = "51.0.0", default-features = false, features = ["runtime", "cranelift", "pulley", "std"] }
 

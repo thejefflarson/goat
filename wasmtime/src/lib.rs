@@ -1,5 +1,5 @@
-//! Run compiled goat modules under wasmtime. Native only: the `native` cargo
-//! feature keeps wasmtime out of the compiler's wasm32 build.
+//! Run compiled goat modules under wasmtime. This crate is native only; the
+//! `goat` driver stays free of wasmtime so the compiler crates build for wasm32.
 //!
 //! - [`run_to_end`] runs a run-once program (`goat_entry`) against a [`Host`].
 //! - [`Interactive`] drives the ADR 0015 export contract, streaming each frame
@@ -8,7 +8,7 @@
 //!   [`Interactive::reload`] swaps in a recompiled program over the same heap.
 //! - [`Guest`] is the raw instance both are built on.
 
-use crate::{Boundary, Host, HostValue, NoHost};
+use goat::{Boundary, Host, HostValue, NoHost};
 use goat_abi as abi;
 use goat_abi::imports::{RuntimeImport, scene_frame};
 use std::sync::Arc;
@@ -20,6 +20,7 @@ use wasmtime::{
 };
 
 pub mod canvas;
+pub mod format;
 mod interactive;
 
 pub use goat_abi::{Finished, Run, Stopped};
@@ -391,10 +392,7 @@ fn link<H: Host + 'static>(
             abi::imports::MODULE,
             RuntimeImport::PrintNumber.name(),
             |mut caller: Caller<'_, State<H>>, x: f64| {
-                caller
-                    .data_mut()
-                    .output
-                    .write_line(&crate::format_number(x));
+                caller.data_mut().output.write_line(&goat::format_number(x));
             },
         )
         .map_err(|e| e.to_string())?;
@@ -406,7 +404,7 @@ fn link<H: Host + 'static>(
                 caller
                     .data_mut()
                     .output
-                    .write_line(crate::format_bool(b != 0));
+                    .write_line(goat::format_bool(b != 0));
             },
         )
         .map_err(|e| e.to_string())?;
@@ -439,7 +437,7 @@ fn link<H: Host + 'static>(
                     .data_mut()
                     .output
                     .line
-                    .push_str(&crate::format_number(x));
+                    .push_str(&goat::format_number(x));
             },
         )
         .map_err(|e| e.to_string())?;

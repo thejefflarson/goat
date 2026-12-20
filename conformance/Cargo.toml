@@ -13,12 +13,13 @@ name = "conformance"
 workspace = true
 
 [dependencies]
-goat = { version = "0.1.0", path = "../goat", features = ["native"] }
+goat = { version = "0.1.0", path = "../goat" }
 goat_checker = { version = "0.1.0", path = "../checker" }
 goat_cli = { version = "0.1.0", path = "../cli" }
 goat_mir = { version = "0.1.0", path = "../mir" }
 goat_native = { version = "0.1.0", path = "../native" }
 goat_wamr = { version = "0.1.0", path = "../wamr" }
+goat_wasmtime = { version = "0.1.0", path = "../wasmtime" }
 
 [dev-dependencies]
 bolero = { version = "=0.13.4", default-features = false, features = ["std"] }

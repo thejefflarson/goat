@@ -1,7 +1,7 @@
 // Per-frame time of the record-arithmetic benchmark under V8, the engine a
 // browser runs the same modules on:
 //
-//   cargo run --release -p goat --features native --example record_arith_bench -- --emit DIR
+//   cargo run --release -p goat_native --example record_arith_bench -- --emit DIR
 //   node web/record-arith.bench.ts DIR
 //
 // DIR holds the `.wasm` files the emit step wrote. Each module is driven the

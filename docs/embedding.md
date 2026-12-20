@@ -27,13 +27,13 @@ release; stable means a change needs an ADR.
   carries none; the checker infers everything else from your `foreign`
   signatures.
 - Compilation needs no wasm runtime, so the compiler crates build for
-  `wasm32-unknown-unknown`. Running does, and lives behind the `native` feature
-  (wasmtime) so it stays out of that build.
+  `wasm32-unknown-unknown`. Running does, and lives in the `goat_wasmtime`
+  crate so it stays out of that build.
 
 ## Public surface
 
-Everything is imported from the `goat` crate root, except the runner in
-`goat::runtime`.
+Everything is imported from the `goat` crate root, except the runner, which is in the `goat_wasmtime` crate
+(`goat_wasmtime::` below).
 
 | Item | Status | What it is |
 |---|---|---|
@@ -46,15 +46,15 @@ Everything is imported from the `goat` crate root, except the runner in
 | `HostInterface::prelude()`, `vocab()` | experimental | Read back what the interface carries. |
 | `compile(source, target, &host)` | stable | Source to `Compiled` (its `code`, whether it is `interactive`, and the checker's `warnings`), or the checker's errors. |
 | `Target`, `Profile` | experimental | What `compile` emits: `Wasm(profile)`, with `Profile::Desktop` (`Int` is `i64`, `Float` is `f64`) or `Profile::Embedded` (`i32`, `f32`); `Embedded(limits)`; `Reloadable`, an interactive program whose memory the host owns, so `Interactive::reload` can swap it in; `Live`, reloadable only when interactive; `Llvm(profile)`, LLVM IR for the native backend. |
-| `host::detect::detect(source)`, `Detected` | experimental | Whether a program is written for the turtle or the canvas, read from the names it uses. |
+| `hosts::detect::detect(source)`, `Detected` | experimental | Whether a program is written for the turtle or the canvas, read from the names it uses. |
 | `Host`, `HostValue`, `Boundary`, `NoHost` | stable | The `foreign` boundary: implement `Host` to answer calls. Values crossing are `Number`, `Int`, `Bool`, `Unit` and `Str`; a string is copied. |
 | `SceneSink`, `Scene`, `SceneCommand`, `SceneHost`, `check_color` | experimental | Where an interactive program's frames go. |
 | `format_number`, `format_bool` | experimental | Format values the way `print` does. |
-| `runtime::run_to_end`, `run_to_end_within` | experimental | Run a run-once program against a `Host`; a trap becomes `Finished.result`'s `Err(Stopped)`, with the source range to blame. |
-| `runtime::Interactive` | experimental | Drive `init`/`update`/`draw`: `new`, `with_timeout`, `send`, `draw`, `reload`, `subscriptions`, `finish`. |
-| `runtime::Event` | experimental | The turtle vocabulary's events: `Tick`, `KeyDown`, `KeyUp`, `PointerMove`, `PointerDown`, `PointerUp`. |
-| `runtime::EventValue`, `Payload` | experimental | An event as data: the `goat_event_<Tag>` tag and its constructor's arguments (`Float`, `Text`, `Point`, `TextInt`, `IntPair`). `Interactive::send` takes one; `Event::value` builds the turtle's. |
-| `runtime::Guest` | experimental | The raw wasmtime instance the runners are built on. |
+| `goat_wasmtime::run_to_end`, `run_to_end_within` | experimental | Run a run-once program against a `Host`; a trap becomes `Finished.result`'s `Err(Stopped)`, with the source range to blame. |
+| `goat_wasmtime::Interactive` | experimental | Drive `init`/`update`/`draw`: `new`, `with_timeout`, `send`, `draw`, `reload`, `subscriptions`, `finish`. |
+| `goat_wasmtime::Event` | experimental | The turtle vocabulary's events: `Tick`, `KeyDown`, `KeyUp`, `PointerMove`, `PointerDown`, `PointerUp`. |
+| `goat_wasmtime::EventValue`, `Payload` | experimental | An event as data: the `goat_event_<Tag>` tag and its constructor's arguments (`Float`, `Text`, `Point`, `TextInt`, `IntPair`). `Interactive::send` takes one; `Event::value` builds the turtle's. |
+| `goat_wasmtime::Guest` | experimental | The raw wasmtime instance the runners are built on. |
 
 Known gaps in the facade, each a reason not to mark more as stable:
 
@@ -68,12 +68,12 @@ Known gaps in the facade, each a reason not to mark more as stable:
 
 ## Tutorial: embed goat in a Rust app
 
-The code below is `goat/examples/embed.rs`. It is a complete program, compiled
+The code below is `wasmtime/examples/embed.rs`. It is a complete program, compiled
 and run by `cargo test`, and it uses a host with no turtle in it: one logging
 function.
 
 ```console
-cargo run -p goat --features native --example embed
+cargo run -p goat_wasmtime --example embed
 ```
 
 ### 1. Declare what the host offers
@@ -146,11 +146,11 @@ either way. Use `run_to_end_within` to stop a script that runs too long.
 ### 5. Interactive programs and hot reload
 
 A script that defines `init`, `update` and `draw` is not run once; the host
-drives it (ADR 0015). `goat/examples/embed_live.rs` sends three `Tick`
+drives it (ADR 0015). `wasmtime/examples/embed_live.rs` sends three `Tick`
 events, draws, recompiles an edited script, and reloads it:
 
 ```console
-cargo run -p goat --features native --example embed_live
+cargo run -p goat_wasmtime --example embed_live
 ```
 
 ```

@@ -4,7 +4,7 @@
 //! which `web/scene-signatures.test.ts` holds `scene.ts` to. A change to one
 //! copy that skips the others fails here or there.
 
-use goat::host::{editor, turtle};
+use goat::hosts::{editor, turtle};
 use goat_checker::hir::Boundary;
 use goat_checker::ty::Ty;
 use goat_checker::vocab::{Leaf, SceneCalls, shape_leaves};

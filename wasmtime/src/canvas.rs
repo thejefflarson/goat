@@ -2,8 +2,8 @@
 //! (ADR 0015); the host feeds `update` canvas events and renders the picture
 //! `draw` returns. Goat issues no drawing calls: the picture is data.
 
-use super::{EventValue, Interactive, Payload};
-use crate::{HostInterface, HostKind, SceneCommand, SceneHost, Target, compile};
+use crate::{EventValue, Interactive, Payload};
+use goat::{HostInterface, HostKind, SceneCommand, SceneHost, Target, compile};
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -107,7 +107,7 @@ impl Canvas {
 pub fn render(source: &str, events: &[Event]) -> Result<String, String> {
     let host = HostInterface::of(HostKind::Canvas);
     let compiled =
-        compile(source, Target::Wasm(crate::Profile::Desktop), &host).map_err(|errors| {
+        compile(source, Target::Wasm(goat::Profile::Desktop), &host).map_err(|errors| {
             let rendered: Vec<String> = errors
                 .iter()
                 .map(|e| e.render(source, host.prelude()))

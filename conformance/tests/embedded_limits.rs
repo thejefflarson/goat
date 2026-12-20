@@ -133,17 +133,17 @@ fn a_tail_call_does_not_count_against_the_bound(runtime: Runtime) {
     assert_eq!(run.printed, ["7"]);
 }
 
-fn trapped(runtime: Runtime, limits: EmbeddedLimits, src: &str) -> goat::runtime::Stopped {
+fn trapped(runtime: Runtime, limits: EmbeddedLimits, src: &str) -> goat_wasmtime::Stopped {
     let wasm = wasm_with(Profile::Embedded, limits, src);
     let finished = if runtime == Runtime::Wamr {
         goat_wamr::run_to_end(&wasm, goat::NoHost).expect("loads")
     } else {
-        goat::runtime::run_to_end(&wasm, goat::NoHost).expect("loads")
+        goat_wasmtime::run_to_end(&wasm, goat::NoHost).expect("loads")
     };
     finished.result.expect_err("traps")
 }
 
-fn assert_names_source(stopped: &goat::runtime::Stopped, src: &str) {
+fn assert_names_source(stopped: &goat_wasmtime::Stopped, src: &str) {
     let (start, end) = stopped.site.expect("the trap names a range of the source");
     assert!(start < end && end <= src.len(), "{start}..{end}");
 }

@@ -3,12 +3,12 @@
 //! pictures render to committed golden SVGs. Run with `GOAT_BLESS=1` to
 //! rewrite the goldens.
 
-use goat::host::canvas::vocab;
-use goat::runtime::Interactive;
-use goat::runtime::canvas::{Canvas, Event, render, to_svg};
+use goat::hosts::canvas::vocab;
 use goat::{HostInterface, HostKind, Profile, Target};
 use goat::{SceneCommand, SceneHost};
 use goat_mir::{Session, Value};
+use goat_wasmtime::Interactive;
+use goat_wasmtime::canvas::{Canvas, Event, render, to_svg};
 use std::{env, fs};
 
 fn interface() -> HostInterface {

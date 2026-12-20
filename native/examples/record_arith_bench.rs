@@ -1,12 +1,12 @@
 //! Times the per-frame record-arithmetic benchmark (`examples/bench/particles.goat`)
 //! under wasmtime, with variants that isolate where a frame's time goes.
 //!
-//!     cargo run --release -p goat --features native --example record_arith_bench
-//!     cargo run --release -p goat --features native --example record_arith_bench -- --emit DIR
+//!     cargo run --release -p goat_native --example record_arith_bench
+//!     cargo run --release -p goat_native --example record_arith_bench -- --emit DIR
 //!
-//!     cargo run --release -p goat --features native --example record_arith_bench -- --wasm A.wasm B.wasm
+//!     cargo run --release -p goat_native --example record_arith_bench -- --wasm A.wasm B.wasm
 //!
-//!     cargo run --release -p goat --features native --example record_arith_bench -- --native [--only a,b]
+//!     cargo run --release -p goat_native --example record_arith_bench -- --native [--only a,b]
 //!
 //! `--native` also builds each variant with clang -O2 and times it beside
 //! wasmtime in the same run: update and draw medians, allocations per frame,
@@ -17,9 +17,9 @@
 //! engine can run the same module. `--wasm` times modules already built, such
 //! as hand-edited ones.
 
-use goat::runtime::Interactive;
 use goat::{EventValue, Payload, SceneSink};
 use goat_native::{Interactive as NativeInteractive, Library};
+use goat_wasmtime::Interactive;
 use std::time::{Duration, Instant};
 use std::{env, fs};
 

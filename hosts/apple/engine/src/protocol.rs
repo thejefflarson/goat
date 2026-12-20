@@ -2,8 +2,8 @@
 //! (`hosts/apple/GoatKit/Sources/GoatKit/EngineMessage.swift`), plus
 //! `reloaded`.
 
-use goat::runtime::{Reloaded, ResetReason};
 use goat::{GoatError, Span};
+use goat_wasmtime::{Reloaded, ResetReason};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

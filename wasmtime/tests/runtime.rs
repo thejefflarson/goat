@@ -1,9 +1,8 @@
 //! A Rust embedder's view: compile against a `HostInterface`, then run the
 //! module through the native drivers.
-#![cfg(feature = "native")]
 
-use goat::runtime::{Event, Interactive, Reloaded, ResetReason, run_to_end, run_to_end_within};
 use goat::{Boundary, Host, HostInterface, HostValue, SceneSink};
+use goat_wasmtime::{Event, Interactive, Reloaded, ResetReason, run_to_end, run_to_end_within};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -560,11 +559,11 @@ fn the_host_owns_how_a_key_string_becomes_a_key() {
         format!(
             "{}\n{}",
             goat_checker::STDLIB,
-            goat::host::turtle::DECLARATIONS
+            goat::hosts::turtle::DECLARATIONS
         ),
         goat_checker::Vocab {
             prelude: WASD.to_string(),
-            ..goat::host::turtle::vocab()
+            ..goat::hosts::turtle::vocab()
         },
     );
     let keys = ["w", "w", "s", "ArrowUp", "ArrowUp"];
@@ -583,7 +582,7 @@ const FRAME_IMPORTER: &str = r#"(module
 #[test]
 fn a_frame_outside_the_guests_memory_or_malformed_traps_the_guest_without_a_panic() {
     use goat::SceneHost;
-    use goat::runtime::Guest;
+    use goat_wasmtime::Guest;
     let mut guest = Guest::new(
         &wat::parse_str(FRAME_IMPORTER).expect("valid wat"),
         SceneHost::default(),

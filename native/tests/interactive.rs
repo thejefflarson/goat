@@ -3,9 +3,9 @@
 //! method sites and reload. Each program runs under wasmtime too, and the
 //! scene (and the bytes of every frame) must be the same.
 
-use goat::runtime::Interactive as Wasm;
 use goat::{Boundary, Event, Host, HostInterface, HostValue, Reloaded, SceneCommand, SceneHost};
 use goat_native::{Interactive, Library, build, clang_available};
+use goat_wasmtime::Interactive as Wasm;
 
 macro_rules! need_clang {
     () => {
@@ -128,7 +128,7 @@ fn each_draw_hands_the_host_one_frame_with_the_bytes_wasm_makes() {
             )
             .map(|c| c.code)
             .unwrap();
-            let mut guest = goat::runtime::Guest::new(&wasm, host).unwrap();
+            let mut guest = goat_wasmtime::Guest::new(&wasm, host).unwrap();
             let model: i32 = guest.call("goat_setup", ()).unwrap();
             guest.call::<_, ()>("goat_draw", model).unwrap();
             guest.call::<_, ()>("goat_draw", model).unwrap();

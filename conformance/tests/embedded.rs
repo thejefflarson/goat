@@ -52,10 +52,14 @@ const OVERFLOW: &str = "this number got too big";
 /// The printed lines of `src` on `profile`, which the interpreter and wasm
 /// must agree on, with nothing left allocated by either.
 fn run_on(runtime: Runtime, profile: Profile, src: &str) -> String {
-    let (expected, live) =
-        interpret_on(profile, goat::host::turtle::PRELUDE, src, &mut goat::NoHost);
+    let (expected, live) = interpret_on(
+        profile,
+        goat::hosts::turtle::PRELUDE,
+        src,
+        &mut goat::NoHost,
+    );
     assert_eq!(live, 0, "interpreter leaked on {profile:?}: {src}");
-    let (printed, wasm_live) = compiled_on(runtime, profile, goat::host::turtle::PRELUDE, src);
+    let (printed, wasm_live) = compiled_on(runtime, profile, goat::hosts::turtle::PRELUDE, src);
     assert_eq!(wasm_live, 0, "wasm leaked on {profile:?}: {src}");
     assert_eq!(
         printed, expected,
@@ -471,7 +475,7 @@ fn host_functions_cross_the_boundary_at_f64_and_i64() {
 }
 
 fn interpret_hosted_on(profile: Profile, src: &str, host: &mut TestHost) -> (Vec<String>, usize) {
-    interpret_on(profile, goat::host::turtle::PRELUDE, src, host)
+    interpret_on(profile, goat::hosts::turtle::PRELUDE, src, host)
 }
 
 #[test]

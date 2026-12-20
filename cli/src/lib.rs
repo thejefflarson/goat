@@ -1,7 +1,7 @@
 //! The `goat` binary's library half: the turtle host, the WIT reader, plus the
-//! wasmtime driver (`goat::runtime`) re-exported for the differential tests.
+//! wasmtime driver (`goat_wasmtime`) re-exported for the differential tests.
 
-pub use goat::runtime::{Finished, Guest, Run, Stopped, execute, run, run_to_end, run_with_host};
+pub use goat_wasmtime::{Finished, Guest, Run, Stopped, execute, run, run_to_end, run_with_host};
 
 pub use goat_native::turtle;
 

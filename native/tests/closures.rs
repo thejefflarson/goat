@@ -49,13 +49,13 @@ fn the_interpreter_wasm_and_native_agree_on_closures() {
     need_clang!();
     for profile in [Profile::Desktop, Profile::Embedded] {
         for source in CORPUS {
-            let host = HostInterface::new(goat::host::turtle::PRELUDE);
+            let host = HostInterface::new(goat::hosts::turtle::PRELUDE);
             let (expected, live) = interpreted(profile, source);
             assert_eq!(live, 0, "the interpreter leaked: {source}");
             let (wasm, _) = goat::compile(source, goat::Target::Wasm(profile), &host)
                 .map(|c| (c.code, c.warnings))
                 .expect("compiles");
-            let wasm = goat::runtime::run(&wasm).expect("wasm runs");
+            let wasm = goat_wasmtime::run(&wasm).expect("wasm runs");
             let run = build(profile, source, &host)
                 .unwrap_or_else(|e| panic!("{source}: {e}"))
                 .run(NoHost)
@@ -73,7 +73,7 @@ fn closures_are_built_called_and_freed() {
     need_clang!();
     let source = "add = program(a) do program(b) do a + b done done\n\
                   f = add(10)\nr = f(5)\nr + 0";
-    let host = HostInterface::new(goat::host::turtle::PRELUDE);
+    let host = HostInterface::new(goat::hosts::turtle::PRELUDE);
     let run = build(Profile::Desktop, source, &host)
         .unwrap()
         .run(NoHost)
@@ -253,16 +253,16 @@ fn embedded_native(source: &str, call_depth: u32) -> Run<NoHost> {
         .expect("it runs")
 }
 
-fn embedded_wasm(source: &str, call_depth: u32) -> goat::runtime::Finished<NoHost> {
+fn embedded_wasm(source: &str, call_depth: u32) -> goat_wasmtime::Finished<NoHost> {
     let limits = EmbeddedLimits {
         call_depth,
         ..EmbeddedLimits::default()
     };
-    let host = HostInterface::new(goat::host::turtle::PRELUDE);
+    let host = HostInterface::new(goat::hosts::turtle::PRELUDE);
     let (wasm, _) = goat::compile(source, goat::Target::Embedded(limits), &host)
         .map(|c| (c.code, c.warnings))
         .expect("compiles");
-    goat::runtime::run_to_end(&wasm, NoHost).expect("loads")
+    goat_wasmtime::run_to_end(&wasm, NoHost).expect("loads")
 }
 
 /// The depth trap fires at the same call as in the embedded wasm build, with
@@ -297,7 +297,7 @@ fn the_depth_trap_fires_where_embedded_wasm_fires() {
 #[test]
 fn a_desktop_program_has_no_depth_bound() {
     need_clang!();
-    let host = HostInterface::new(goat::host::turtle::PRELUDE);
+    let host = HostInterface::new(goat::hosts::turtle::PRELUDE);
     let run = build(Profile::Desktop, DEEP, &host)
         .unwrap()
         .run(NoHost)

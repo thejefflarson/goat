@@ -2,7 +2,7 @@
 //! headlessly through a file of events (see `Event::parse_script`) and writes
 //! the final picture as an SVG, to stdout unless `-o` names a file.
 
-use goat::runtime::canvas::{Event, render};
+use goat_wasmtime::canvas::{Event, render};
 use std::process::ExitCode;
 use std::{env, fs};
 

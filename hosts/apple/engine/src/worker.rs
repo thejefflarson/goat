@@ -8,12 +8,12 @@ use crate::events::Tags;
 use crate::protocol::{self, State};
 use crate::turtle::{Drawing, TurtleHost};
 use goat::EventValue;
-use goat::host::detect::detect;
-use goat::runtime::{
-    Interactive, build_engine, engine_config, is_stuck_stop, pulley, run_to_end_in,
-};
+use goat::hosts::detect::detect;
 use goat::{
     Compiled, GoatError, HostInterface, HostKind, STUCK_MESSAGE, SceneSink, Target, clamp_step,
+};
+use goat_wasmtime::{
+    Interactive, build_engine, engine_config, is_stuck_stop, pulley, run_to_end_in,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;

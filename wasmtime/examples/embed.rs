@@ -1,10 +1,10 @@
 //! Embed goat in a Rust program: describe what the host offers, compile a
 //! script against it, and run it with a host that answers the script's calls.
 //!
-//!     cargo run -p goat --features native --example embed
+//!     cargo run -p goat_wasmtime --example embed
 
-use goat::runtime::run_to_end;
 use goat::{Boundary, GoatError, Host, HostInterface, HostValue};
+use goat_wasmtime::run_to_end;
 
 struct Logger(Vec<String>);
 
@@ -48,7 +48,7 @@ mod tests {
 
     #[test]
     fn the_facade_names_the_types_a_host_needs() {
-        let vocab: Vocab = goat::host::turtle::vocab();
+        let vocab: Vocab = goat::hosts::turtle::vocab();
         let interface = HostInterface::with_vocab("", vocab);
         let (ty, _): (Ty, Vec<GoatError>) = goat::check("1", &interface).expect("checks");
         assert_eq!(ty.to_string(), "Number");

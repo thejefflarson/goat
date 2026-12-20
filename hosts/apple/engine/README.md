@@ -20,7 +20,7 @@ depend on it.
   that it never takes more than about 15 seconds), each frame fitted to the
   400 by 300 canvas.
 - The vocabulary (turtle or canvas) is read from the names the program uses, by
-  `goat::host::detect`, as `goat run` does.
+  `goat::hosts::detect`, as `goat run` does.
 
 In a workspace build, cargo unifies wasmtime's features across every crate, so
 the trimmed set (`runtime`, `cranelift`, `pulley`, `std`) shows only when

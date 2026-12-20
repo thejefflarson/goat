@@ -31,10 +31,10 @@
 //! `--board c6|c3|rp2040` sizes the heap arena and call depth for that board
 //! (ADR 0029).
 
-use goat::host::detect::detect;
-use goat::runtime::canvas::{Canvas, Event, to_svg};
+use goat::hosts::detect::detect;
 use goat::{EmbeddedLimits, HostInterface, HostKind, Profile, Target};
 use goat_cli::turtle::TurtleHost;
+use goat_wasmtime::canvas::{Canvas, Event, to_svg};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -207,7 +207,7 @@ fn format_files(args: &[String]) -> Result<ExitCode, String> {
     if files.is_empty() {
         return Err("usage: goat fmt [--check] FILE...".to_string());
     }
-    let mut formatter = goat::format::Formatter::new()?;
+    let mut formatter = goat_wasmtime::format::Formatter::new()?;
     let mut unformatted = 0;
     for file in files {
         let source = read(file)?;
@@ -240,7 +240,7 @@ fn run_program(
     out: Option<PathBuf>,
     timeout: Option<Duration>,
 ) -> Result<ExitCode, String> {
-    let finished = goat::runtime::run_to_end_within(wasm, TurtleHost::default(), timeout)?;
+    let finished = goat_wasmtime::run_to_end_within(wasm, TurtleHost::default(), timeout)?;
     for line in &finished.printed {
         println!("{line}");
     }
