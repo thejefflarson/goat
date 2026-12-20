@@ -29,7 +29,7 @@ Require Import Goat.Calculus.Defs.
 Require Import Goat.Calculus.TagGroups.
 Require Import Goat.Soundness.Meta.
 Require Import Goat.Calculus.Subst.
-Require Import Goat.Inference.Renaming.
+Require Import Goat.Calculus.Renaming.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 

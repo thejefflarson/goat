@@ -9,7 +9,7 @@
    A method's receiver has the record's own recursive type
    P = mu t. {moved: (t) -> t; x: Int}.  Every [self.f] is [(unfold self).f]
    and a record returned as the receiver is [fold]ed.  [erase] gives back the
-   source program, which is the claim of Inference/Elaboration/Elab.v: the folds and unfolds are
+   source program, which is the claim of Calculus/Elab.v: the folds and unfolds are
    the only difference.  Nothing here needs a rule the calculus lacks.
 
    The second half of the file marks the methods of the literal (a method
@@ -32,7 +32,7 @@ Require Import Goat.Soundness.Meta.
 Require Import Goat.Calculus.Subst.
 Require Import Goat.Soundness.Sound.
 Require Import Goat.Examples.RecursiveTypes.
-Require Import Goat.Inference.Elaboration.Elab.
+Require Import Goat.Calculus.Elab.
 Require Import Goat.Calculus.Conversion.
 Require Import Goat.Calculus.SpreadRestrict.
 Require Import Goat.Calculus.UnrollInv.

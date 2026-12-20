@@ -6,10 +6,10 @@ where the detail lives. It links to those places and does not repeat them.
 
 | Layer | Artifact it is about | Tool | Gate |
 | --- | --- | --- | --- |
-| 1. The calculus and Algorithm W | A Rocq model: the typing rules, the semantics, and W | Rocq | `coq` |
+| 1. The calculus | A Rocq model: the typing rules, the semantics, soundness, and `vtyping_sound` | Rocq | `coq` |
 | 2. The real unifier and the certificate checker | The shipped Rust in `unify/` and `cert/` | Verus | `verus` |
 | 3. Certified acceptance | Every program the shipped checker accepts | `goat_cert` (layer 2) over `vtyping` (layer 1) | shadow mode, in tests |
-| 4. Differential testing | The shipped checker, lexer and parser against the extracted Rocq ones | OCaml drivers | `coq` |
+| 4. Differential testing | The shipped lexer and parser against the extracted Rocq ones | OCaml drivers | `coq` |
 | 5. The proof gate | The pairing of language changes with proof changes | a shell script | `proof-gate` |
 
 [ADR 0037](adr/0037-the-proofs-cover-the-whole-language.md) sets the goal of the proofs,
@@ -24,10 +24,8 @@ gates. The directories name subjects:
 
 | Directory | What it establishes |
 | --- | --- |
-| `Calculus/` | The calculus: the declarative `typing` relation (`Typing.v`) and small-step semantics (`Step.v`), both re-exported by `Defs.v`, rows, presence, conversion, tag groups, iso- and equi-recursive types, `typing_eq`. |
+| `Calculus/` | The calculus: the declarative `typing` relation (`Typing.v`) and small-step semantics (`Step.v`), both re-exported by `Defs.v`, rows, presence, conversion, tag groups, iso- and equi-recursive types, `typing_eq`, elaboration (`Elab.v`). |
 | `Soundness/` | Progress and preservation for `typing` and for `typing_eq`. |
-| `Inference/` | Algorithm W (`Infer.v`, `ElaboratingW.v`), its unifiers, elaboration, held equations, and W's soundness. |
-| `Completeness/` | Completeness of W: `StatementA.v` and the stages of its proof. |
 | `Syntax/` | The grammar, the PEG semantics, the lexer, precedence, denotation of a parse tree as a term, the printer and the round trip. |
 | `Certificate/` | `vtyping`, the checkable reading of `typing`, and what the certificate checker relies on. |
 | `Examples/`, `Extract/` | Worked programs; the files extracted to OCaml for the differential tests. |
@@ -36,9 +34,8 @@ What is proved, by theorem (the list is `proofs/assumptions.expected`):
 
 - **Soundness of `typing`.** `progress`, `preservation` and `soundness` (and the `_host` forms):
   a well-typed program does not get stuck.
-- **Soundness of W.** `infer_closed_sound`: every type W returns is derivable in `typing`, in the
-  kinding environment it returns. Also the elaboration results (`infer_elab_sound`,
-  `erase_step`, `unify_co_sound`) and that W's recursive types are guarded (`infer_guarded`).
+- **Elaboration.** `erase_step`, `erase_traps`, `coerce_typing`: a program with explicit folds and
+  unfolds behaves as its erasure.
 - **Equi-recursive soundness.** `typing_typing_eq`, `soundness_q`, `soundness_fold_free`: the
   fold-free calculus `typing_eq`, in which a recursive type equals its unrolling, is also sound
   ([design](design/equi-recursive-conversion.md)).
@@ -46,16 +43,16 @@ What is proved, by theorem (the list is `proofs/assumptions.expected`):
   (a parse tree denotes a locally closed term), `print_parse_roundtrip`, and the lexer results
   (`lex_concat`, `step_longest`, `word_boundary`, `edits_preserve_parse`).
 - **Certificates.** `vtyping_sound`: a `vtyping` derivation gives a `typing` derivation.
-- **Completeness of W (statement A) is stated, not proved.** `StatementA` is a `Definition`
-  (`Completeness/StatementA.v`): for programs in the fragment `plain e`, if `typing` types a
-  program then W does, given the named hypotheses below. The corollaries `statementA_loopfree` and
-  `statementA_joinfree` take `StatementA` itself as a premise. The evidence for completeness is
-  the differential test plus the partial results `infer_complete_*` (W is complete on record-free
-  programs and on the records fragment with present entries).
+- **No completeness theorem and no model of inference.** The minimum proof structure is the
+  calculus with its soundness (the specification), `vtyping_sound`, and the enforced Verus
+  certificate checker ([ADR 0037](adr/0037-the-proofs-cover-the-whole-language.md), 2026-12-19
+  amendment). A Rocq model of the checker's inference (Algorithm W) and its completeness proof were
+  retired; wrong rejections and order-independence rest on the differential tests, the fuzzers and
+  the Verus unifier proof (layer 2).
 
 ### Assumptions
 
-Four mechanisms keep the list of assumptions short and visible.
+Three mechanisms keep the list of assumptions short and visible.
 
 1. **`make check-axioms`** (`proofs/check-axioms.py`) reads the `.glob` files the build writes
    and fails on any axiom or parameter except the lexer's two Unicode parameters (`xid_start_hi`,
@@ -71,19 +68,6 @@ Four mechanisms keep the list of assumptions short and visible.
    name, so a pinned name cannot point at a decoy; `proofs/names.allow` lists the intentional
    duplicates. `make check-gates` (`proofs/gates-test.sh`) feeds all three gates injected cheats
    and fails unless each is rejected.
-4. **Named hypotheses** are premises of a theorem, not axioms. Statement A has three, stated in
-   [`proofs/README.md`](../proofs/README.md#statement-a-and-its-hypotheses):
-   - `CutLoops`: a derivation makes absent every optional field on a loop the program builds
-     (the rule "both absent");
-   - `JoinAgree`: two optional fields the program's equations join have `teqD`-equal types;
-   - `UnifierMostGeneral`, split into `UnifierMostGeneralCertain` and
-     `UnifierMostGeneralUncertain`. Verus proves a restatement of the certain part for the Rust
-     unifier (`most_general`), but the Rocq premise stays open: nothing in Rocq discharges it.
-     The uncertain part (rows with entries of uncertain presence) is proved nowhere;
-     `differential/rowfuzz` tests it.
-
-   The two corollaries take `StatementA` and the two parts as separate premises, so the gap shows
-   in their statements.
 
 ## Layer 2: Verus, on the real Rust
 
@@ -154,25 +138,21 @@ a bug, is not on. The inventory of which HIR node maps to which rule is
 [`docs/design/certified-acceptance-inventory.md`](design/certified-acceptance-inventory.md).
 
 What it does not cover: a program the checker rejects but `typing` accepts. Completeness of the
-checker is not scheduled; statement A for the Rocq W and the differential are the evidence.
+checker is not scheduled; the differential tests, the fuzzers and the Verus unifier proof are the
+evidence.
 
 ## Layer 4: differential testing
 
-Differential tests run the shipped Rust and the extracted Rocq artifacts on the same inputs (the
-row fuzzer, below, tests the extracted algorithm alone).
-`make -C proofs differential` (part of `make ci`) does three comparisons:
+Differential tests run the shipped Rust and the extracted Rocq artifacts on the same inputs.
+`make -C proofs differential` (part of `make ci`) does two comparisons:
 
-- **Inference.** The extracted Algorithm W (`proofs/Extract/Inference.v`, run by
-  `differential/driver.ml`) against `goat_checker` on the corpus `testkit/src/bin/corpus/`
-  writes: the same acceptance verdict, and the same type up to renaming. The `--loops` run also
-  compares how many optional entries the checker decides absent for a loop with `loops_count`
-  (`Completeness/Loops/Decide.v`).
-- **Lexer and parser.** The extracted lexer and PEG parser against `goat_parser`
-  (`differential/lex_driver.ml`, `parse_driver.ml`).
-- **Row fuzzer.** `differential/rowfuzz` tests only the extracted W's row unifier, against a
-  brute-force oracle, with three mutants that must each fail on a pinned example so the oracle
-  cannot go blind. The Rust checker is not involved. It is the test for
-  `UnifierMostGeneralUncertain`.
+- **Lexer.** The extracted lexer against `goat_parser`'s lexer (`differential/lex_driver.ml`), on
+  every source the corpus `testkit/src/bin/corpus/` writes.
+- **Parser.** The extracted PEG parser against `goat_parser`
+  (`differential/parse_driver.ml`).
+
+The extracted Algorithm W and its row fuzzer are retired with Rocq W (ADR 0037, 2026-12-19
+amendment).
 
 [`differential/README.md`](../differential/README.md) describes the corpus format and what each
 driver skips. Beside these, per-PR property tests run in `parser`, `checker` and `cli`
@@ -183,8 +163,10 @@ driver skips. Beside these, per-PR property tests run in `parser`, `checker` and
 
 [ADR 0037](adr/0037-the-proofs-cover-the-whole-language.md), decision 4: a PR that changes
 `grammar/goat.peg`, anything at or under `checker/src/infer`, `checker/src/lower` or
-`checker/src/ty`, or `prelude/prelude.goat` MUST also change `proofs/`. The `proof-gate` check
-([`.github/scripts/proof-gate.sh`](../.github/scripts/proof-gate.sh)) enforces it.
+`checker/src/ty`, or `prelude/prelude.goat` MUST also change the calculus's rule or its soundness case or the certificate clause, all under
+`proofs/` (ADR 0037, 2026-12-19 amendment). The `proof-gate` check
+([`.github/scripts/proof-gate.sh`](../.github/scripts/proof-gate.sh)) enforces it today as a change
+under `proofs/`; narrowing it to the calculus and `vtyping` lands with certificate enforcement.
 
 - **Waiver.** A PR that touches a gated file but changes no typing rule, grammar or evaluation
   semantics (a diagnostic's wording, a performance change, a host-reason rejection outside the

@@ -9,7 +9,7 @@
 # `make check-assumptions` fail unless every theorem in assumptions.expected is closed (T1 over text rests on the two Unicode parameters alone).
 # `make check-names` fail when a top-level name is defined in two files (names.allow lists the intentional ones).
 # `make check-axioms` fail on any axiom, parameter or admit outside the lexer's two Unicode parameters.
-# `make differential` extract the proven inference algorithm, the lexer and the parser, and compare them with the Rust checker, lexer and parser.
+# `make differential` extract the lexer and the parser, and compare them with the Rust lexer and parser.
 # `make check-gates` self-check check-names, check-axioms and check-assumptions on injected cheats.
 # `make check-cache` self-check cache.sh on a two-file project.
 # `make ci`           check Ott and grammar sync + admit count, compile, check assumptions, differential.
@@ -104,23 +104,11 @@ check-admits:
 check-names: coq
 	@python3 -I check-names.py
 
-# The proven algorithm is tied to the Rust checker by running both on the same
-# programs (ADR 0037, decision 6; differential/README.md).
+# The proven lexer and parser are tied to the Rust ones by running both on the
+# same programs (ADR 0037, decision 6; differential/README.md).
 differential: coq
-	@$(call phase,differential: extract inference)
 	rm -rf $(DIFF_DIR)
 	mkdir $(DIFF_DIR)
-	cd $(DIFF_DIR) && rocq compile -R .. Goat ../Extract/Inference.v
-	cp ../differential/driver.ml $(DIFF_DIR)/
-	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a goat_infer.mli goat_infer.ml driver.ml -o driver
-	$(CORPUS) > $(DIFF_DIR)/corpus.tsv
-	@$(call phase,differential: run inference)
-	$(DIFF_DIR)/driver $(DIFF_DIR)/corpus.tsv
-	@$(call phase,differential: loops)
-	$(CORPUS) -- --cycles > $(DIFF_DIR)/cycles.tsv
-	$(DIFF_DIR)/driver --loops $(DIFF_DIR)/cycles.tsv
-	@$(call phase,differential: row fuzzer)
-	../differential/rowfuzz/run.sh $(DIFF_DIR)/goat_infer.ml $(DIFF_DIR)/rowfuzz
 	@$(call phase,differential: extract lexer)
 	cd $(DIFF_DIR) && rocq compile -R .. Goat ../Extract/Lexer.v
 	cp ../differential/lex_driver.ml $(DIFF_DIR)/
@@ -140,8 +128,6 @@ differential: coq
 # A wall-clock marker, so a log shows how long each phase took.
 phase = printf '==> %s %s\n' "$$(date +%H:%M:%S)" '$(1)'
 
-# Phases run in order, each after a marker, so the log splits the compile from
-# the extraction and the three comparisons.
 check-cache:
 	./cache-test.sh
 

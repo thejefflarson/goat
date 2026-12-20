@@ -29,7 +29,8 @@ are well typed.
    the calculus, with its typing rules and a small-step semantics. Out of scope:
    reference counting and memory layout (Perceus), mono and codegen
    correctness. Those are compiler-correctness claims, not type-system claims.
-2. **Two theorems per feature.**
+2. **Two theorems per feature.** (Amended 2026-12-19, below: soundness plus an
+   enforced certificate; the second theorem is retired.)
    - **Soundness of the rules.** A program the typing rules accept can't get
      stuck (progress and preservation), as `proofs/Soundness/Sound.v` proves for the core.
    - **The checker matches the rules.** A formal model of the checker's
@@ -77,6 +78,7 @@ are well typed.
       extended phase by phase; and the parser over the full grammar.
 
 6. **The proven algorithm is tied to the Rust checker by differential testing.**
+   (Retired 2026-12-19, below, for inference; the lexer and parser differentials stay.)
    The algorithm proof of decision 2 covers a model of inference written in
    Coq. That model is extracted to an executable and run against
    `checker/src/infer.rs` on the whole test corpus in CI (the nightly fuzz that
@@ -536,3 +538,36 @@ gated. `checker/src/inferx.rs` is not gated. The patterns and the verdict live i
 `.github/scripts/proof-gate.sh`; `proof-gate-test.sh` checks the verdicts on every PR, and CI's
 `gate-paths.sh` fails when a pattern matches no tracked file. `cert/**` is gated by `verus` as
 `unify/**` is (ADR 0045, decision 8), and the gate's notice says so.
+
+## Amendment (2026-12-19): soundness plus an enforced certificate; Rocq W and completeness are retired
+
+Decision 2 now asks of each feature:
+
+1. **Its typing rule and soundness case** in the Rocq calculus (`proofs/Calculus/`,
+   `proofs/Soundness/`): progress and preservation, the specification.
+2. **The matching certificate-checker clause.** `vtyping_sound` (`proofs/Certificate/VTyping.v`)
+   says a valid certificate implies a typing, and the Verus-verified checker in `cert/` is
+   enforced on every program the checker accepts (ADR 0045; the enforcement lands with S5 and S6).
+
+The second theorem of the original decision, a Rocq model of inference (Algorithm W) proved sound
+and complete, is retired, not frozen: `proofs/Inference/` (13,735 lines) and `proofs/Completeness/`
+(29,251 lines) are deleted, and git holds their history. They proved a model, not the shipped Rust,
+and cost about 43,000 lines to keep current. Wrong rejections and order-independence (the question
+completeness answered) are carried by the differential tests, the fuzzers and the finished Verus
+unifier proof (ADR 0044), which stays and takes no new work.
+
+Consequences for the rest of the ADR:
+
+- Decision 6's differential against the extracted algorithm is gone, with `Extract/Inference.v`,
+  `differential/driver.ml`, the row fuzzer and the loop comparison. The lexer and parser
+  differentials stay.
+- Decision 3's elaboration lemmas that read an iso program as its source (`erase_step`,
+  `erase_traps`, `coerce_typing`) stay as `proofs/Calculus/Elab.v`; the converse and the
+  checker-side elaboration went with W.
+- Decision 4's gate now means the calculus and the certificate: a PR that changes the grammar, the
+  checker's typing or the prelude's language surface must change the typing rule, its soundness case
+  or the certificate clause (all under `proofs/`, or `cert/`, which `verus` gates). The script
+  (`.github/scripts/proof-gate.sh`) still tests for any change under `proofs/`; narrowing it to the
+  calculus and `vtyping` lands with S6.
+- The completeness amendments above (2026-11-25 and the stage amendments after it) describe a
+  development that no longer exists. They stay as the record of what was proved.

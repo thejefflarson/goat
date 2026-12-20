@@ -57,7 +57,9 @@ concept.
   `No semantics change:` line saying why.
 - **Proof gate (ADR 0037).** A PR that changes `grammar/goat.peg`,
   `checker/src/{infer,lower,ty}` (the `.rs` file or a directory of that name)
-  or `prelude/prelude.goat` must also change `proofs/`. The `proof-gate` check
+  or `prelude/prelude.goat` must also change `proofs/` (the calculus's rule and
+  its soundness case, or the certificate clause; ADR 0037, 2026-12-19
+  amendment). The `proof-gate` check
   (`.github/scripts/proof-gate.sh`) waives this only for a PR with the
   `no-semantics-change` label and a body line starting `No semantics change:`
   followed by the reason. `unify/**` and `cert/**` are gated by `verus`

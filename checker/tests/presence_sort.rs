@@ -1,9 +1,8 @@
 //! A numeric sort reaching a record constrains the types of its fields and never
 //! its presences: whether a field is there is decided by the program, so a
 //! function that does arithmetic on a record and also reads a field keeps the
-//! field's presence open. The model of the checker (`bind_prop0` and
-//! `bind_row_fin` in `proofs/Inference/Infer.v`) pushes a sort onto the fields' type
-//! variables alone, as the checker does.
+//! field's presence open. The checker pushes a sort onto the fields' type
+//! variables alone.
 
 use goat_testkit::exact_type_or_error;
 use goat_testkit::turtle::PRELUDE;

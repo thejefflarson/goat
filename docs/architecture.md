@@ -74,7 +74,7 @@ dependency; the second group is native-only or hosts a runtime.
 
 Directories outside the workspace: [`firmware/`](../firmware/) (board firmware, built by its own
 scripts and lockfiles), [`proofs/`](../proofs/) (Rocq and Verus, below), [`differential/`](../differential/)
-(the OCaml drivers that compare the extracted algorithm with the checker), [`prelude/`](../prelude/)
+(the OCaml drivers that compare the extracted lexer and parser with the Rust ones), [`prelude/`](../prelude/)
 and [`editor/`](../editor/) (goat source the compiler embeds), [`examples/`](../examples/), and
 [`web/`](../web/) beside its Rust crate (the editor's TypeScript).
 

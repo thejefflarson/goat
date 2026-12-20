@@ -18,13 +18,11 @@ One `-R . Goat` mapping in `_CoqProject` gives every file a logical name from it
 | Directory | Holds |
 | --- | --- |
 | `Syntax/` | The grammar (`Grammar.v`, generated from `grammar/goat.peg`), the PEG semantics (`Peg/`), the lexer (`Lexer/`), operator precedence (`Precedence/`), the shape of parse trees (`Shape.v`), the denotation of a parse tree as a term (`Denotation/`, `Groups/`), the printer (`Printer/`) and the round trip (`Roundtrip/`). |
-| `Calculus/` | The calculus. The declarative type system and small-step semantics are in `Defs.v`, which re-exports `Types`, `Values`, `Operators`, `Step` and `Typing`. Around it: rows (`Rows`, `RowKinds`, `RowNormalForm`, `Presence`), conversion (`Conversion`, `ConvEq`), substitution (`Subst`, `SubstHM`), tag groups, iso-recursive types (`IsoRecursive`, `UnrollEqb`, `UnrollInv`), equi-recursive types (`Equi`, `TypingEq*`), spread, restrict and record arithmetic. |
+| `Calculus/` | The calculus. The declarative type system and small-step semantics are in `Defs.v`, which re-exports `Types`, `Values`, `Operators`, `Step` and `Typing`. Around it: rows (`Rows`, `RowKinds`, `RowNormalForm`, `Presence`), conversion (`Conversion`, `ConvEq`), substitution (`Subst`, `SubstHM`), tag groups, iso-recursive types (`IsoRecursive`, `UnrollEqb`, `UnrollInv`) and their elaboration (`Elab`), renaming of a binder's variable (`Renaming`), equi-recursive types (`Equi`, `TypingEq*`), spread, restrict and record arithmetic. |
 | `Soundness/` | Progress and preservation for `typing` (`Meta.v`, `Sound.v`, each re-exporting the files that hold its parts) and for `typing_eq` (`TypingEqMeta.v`, `TypingEqSound.v`). |
-| `Inference/` | Algorithm W (`Infer.v`, `ElaboratingW.v`), its unifiers (including the knot-tying `KnotUnifier.v`), elaboration (`Elaboration/`), held equations (`Held/`), guarded recursive types, and their soundness (`Sound.v`, `HeldSound.v`, `HostSound.v`). |
-| `Completeness/` | Completeness of W. `StatementA.v` states the theorem and its named hypotheses; `UnifierSpec.v` states what it assumes of the unifier. `Core/`, `Unifier/`, `Conversion/`, `Fragment/`, `Groups/` and `Loops/` are the stages of the proof. |
 | `Certificate/` | `VTyping.v`, the checkable reading of `typing`, with its soundness (`vtyping_sound`); `CanonicalForms.v` and `ReceiverUnroll.v`, which justify the certificate checker's decision procedures. |
 | `Examples/` | Worked programs, one file per feature; each states what has a derivation and what has none. |
-| `Extract/` | The files `make differential` extracts to OCaml: the algorithm (`Inference.v`), the lexer, the parser. |
+| `Extract/` | The files `make differential` extracts to OCaml: the lexer and the parser. |
 
 Files at the top level:
 
@@ -80,15 +78,8 @@ The headline theorems are the list in `assumptions.expected`. By subject:
   bisimulations). `typing_typing_eq` carries a fold-free `typing` derivation to `typing_eq`, and
   `soundness_fold_free` states type safety for it
   ([design](../docs/design/equi-recursive-conversion.md)).
-- **Algorithm W.** `infer_closed_sound`: every type W infers is derivable in `typing`, in the
-  kinding environment W returns. `infer_elab_sound` and `erase_step`: W returns an elaborated
-  term, with the `fold`s and `unfold`s of recursive types written in, whose erasure is the source
-  term. `infer_guarded`: every recursive type W builds is guarded. `unify_k_sound` and
-  `unify_co_sound` state what the knot-tying and coercing unifiers return.
-- **Held equations.** An absent entry's field type is no information, and the equations that hold
-  a spread's fields (`p => field = value`) are discharged when their presence settles.
-  `Inference/Held/` proves W discharges them soundly, and `Completeness/Conversion/Discharge.v`
-  proves the discharge complete where the program's own equations decide.
+- **Elaboration.** `erase_step`, `erase_traps`, `coerce_typing`: a term with the `fold`s and
+  `unfold`s of recursive types written in behaves as its erasure.
 - **The syntax.** `peg_deterministic` (T2): a token stream has at most one parse.
   `parse_denotes_lc` (T1): every parse of the top rule either is a tree that lowering reports as
   a `Reject` (a spread that is not first or a second one, a `match` that mixes pattern kinds) or
@@ -98,41 +89,13 @@ The headline theorems are the list in `assumptions.expected`. By subject:
 - **Certificates.** `vtyping_sound`: a `vtyping` derivation, the form the certificate checker
   verifies, gives a `typing` derivation.
 
-### Statement A and its hypotheses
+### What is not proved
 
-Statement A is the completeness of W: for a program in the fragment `plain e` (no `fold`, `unfold`
-or method field), if `typing` types the program then W infers a type for it. It is conditional.
-
-- **`CutLoops`** (`Completeness/Loops/Free.v`). Some programs build a record that would have to
-  contain itself unless an optional field is absent, for example `t = {...s, next: x}` followed by
-  using `x` as something that holds `s`. A `typing` derivation may settle such a loop by making only
-  some of the optional fields on it absent, but the language's rule (owner, 2026-12-05) says every
-  optional field on the loop is absent, and both the checker and W do that. `CutLoops` says the
-  derivation does the same. A loop that only an open, parameter-bound row could cut is outside the
-  rule ([ADR 0044](../docs/adr/0044-verify-the-real-unifier-with-verus.md), 2026-12-14, sixth part).
-- **`JoinAgree`** (`Completeness/Loops/Free.v`). When a typing makes an optional field absent and
-  the program's own equations make it the same field as another optional field of the same label,
-  the values the two spreads would put there must have `teqD`-equal types. A program with a dead
-  field holding `Int` against `String` has no principal type, so the theorem is false without it.
-  `JoinFree` implies it (`joinagree_of_joinfree`).
-- **`UnifierMostGeneral`** (`Completeness/UnifierSpec.v`). W's unifier is most general on rows
-  with entries of uncertain presence (a field `l^p: T` that exists only if its presence `p` is
-  `Unit`). Rocq does not prove this; the Verus proofs of the real unifier carry part of it
-  ([ADR 0044](../docs/adr/0044-verify-the-real-unifier-with-verus.md), 2026-12-11). It is a premise
-  of `StatementA`, and it asks `nodupT` of both inputs (no label repeats on a record spine). It
-  splits into two parts:
-  - `UnifierMostGeneralCertain` restricts the inputs to `verusClass`: a variable against a type
-    that is neither it nor a record, or two types with no entry of uncertain presence, no tag group
-    and no recursive type. The Verus theorem `most_general` restates it (`mg_arm`,
-    `unify/src/plain/`).
-  - `UnifierMostGeneralUncertain` is the rest. Nothing proves it; `differential/rowfuzz` tests it.
-
-`statementA_loopfree` and `statementA_joinfree` take the two parts as separate premises, so they
-print as closed under `make check-assumptions` and the gap is visible in their statements. A
-program whose run reaches an uncertain-entry call is not covered unconditionally: 4,801 of the
-51,862 programs of the differential corpus make such a call, 1,199 of them accepted, and 6,533 more
-make a call that only a recursive type keeps out of the class (the checker types a list as a
-recursive type).
+There is no model of the checker's inference and no completeness theorem. The structure is the
+calculus with its soundness (the specification), `vtyping_sound`, and the Verus-verified
+certificate checker in `cert/` (ADR 0037, 2026-12-19 amendment). A Rocq Algorithm W with its
+soundness and completeness proofs lived in `Inference/` and `Completeness/` until that amendment;
+git holds them.
 
 ## Build
 
@@ -167,7 +130,7 @@ versions when the switch is missing.
 | `make check-names` | Fail when a global name is defined in two files, read from the `.glob` files; `names.allow` lists the intentional duplicates as `name FileA.v FileB.v  # reason` (`check-names.py`). |
 | `make check-links` | Fail when a `docs/…md` path cited in a `.v` or `.ott` comment does not exist (`check-links.py`). |
 | `make check-gates` | Run `check-names.py`, `check-axioms.py` and `check-assumptions.py` on a scratch project with injected cheats and fail unless each is rejected (`gates-test.sh`). |
-| `make differential` | Extract W, the lexer and the parser to OCaml and compare them with the Rust ones (`differential/README.md`). |
+| `make differential` | Extract the lexer and the parser to OCaml and compare them with the Rust ones (`differential/README.md`). |
 | `make check-cache` | Self-test `cache.sh` on a two-file project. |
 | `make ci` | `check-gen`, `check-grammar`, `check-admits`, `check-links`, `check-cache`, `check-gates`, `coq`, `check-names`, `check-axioms`, `check-assumptions`, `differential`. |
 

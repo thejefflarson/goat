@@ -877,33 +877,22 @@ makes §7 and §8 stateable (ADR 0008), with its justification and any gap from
   signature `Δ` keeps closed payload types in the sense of `lc` (a payload
   under a `μ` mentions an index), not "no free variables".
 - **The elaboration theorem and methods (phase 5, ADR 0037 decision 3 and its
-  2026-11-22 amendment).** The theorem is the soundness of Algorithm W with W
-  returning the elaborated term (`proofs/Inference/Elaboration/Elab.v`, `proofs/Inference/ElaboratingW.v`):
-  if W accepts `e` it returns `e'` and `τ` with `e' : τ` in the iso-recursive
-  rules and `erase e' = e`, where `erase` drops `fold` and `unfold`. A step or
-  trap of `e'` is a step or trap of `e`, or an `unfold(fold v) ⟶ v` that
-  erasure cannot see, and a step of `e` is reached by `e'` (`erase_step`,
-  `erase_traps`, `erase_converse`). W ties a knot where a variable meets a type
-  that mentions it and every mention is guarded, decides type equality up to a
-  bounded number of unrollings (`τ ~~[n] τ'`), and repairs a mismatch between a
-  recursive type and its unrolling with one `fold` or `unfold` at the node (a
-  head coercion); every recursive type it returns is guarded
-  (`infer_guarded`). A record literal with methods is typed by one rule
+  2026-11-22 amendment).** An elaborated term writes the `fold` and `unfold`
+  the checker leaves implicit (`proofs/Calculus/Elab.v`): a step or trap of an
+  elaborated `e'` is a step or trap of its erasure `erase e'`, where `erase`
+  drops `fold` and `unfold`, or an `unfold(fold v) ⟶ v` that erasure cannot
+  see (`erase_step`, `erase_traps`), and head coercions repair a mismatch
+  between a recursive type and its unrolling (`coerce_typing`). The Rocq model
+  of the checker's inference that returned the elaborated term, and its
+  guardedness and completeness results, were retired (ADR 0037, 2026-12-19
+  amendment). A record literal with methods is typed by one rule
   (`T-Obj`) that gives all its methods the literal's one receiver (ADR 0034
   decision 2), the type of the open-extensible recursive receiver; and a dot
   call on any receiver is in the parser fragment (ADR 0030, ADR 0031).
-  **Not proved: completeness.** W refuses a recursive program whose knot needs
-  a row variable to tie into itself, whose mismatch lies below a function type
-  or a record field (a deep coercion, which would need an eta-expansion), or
-  whose group member needs a `fold` around its whole lambda: 11 of the 42
-  recursive-type programs in the differential corpus (#606), each sound and
-  refused. The calculus has no `lacks` sort on a row variable, so a spread over
+  **Not proved: completeness.** The calculus has no `lacks` sort on a row variable, so a spread over
   a row-variable tail has no derivation (#564). A literal whose methods need
-  different receivers (`{...lit, x: 1}.a()`) is rejected by the checker and by
-  W, but the calculus has no theorem that it has no derivation. A recursive
-  group that a value binding uses before its last member is outside the
-  comparison, because the checker types the use at the member's monomorphic
-  type (65 programs). `differential/README.md` has the current counts.
+  different receivers (`{...lit, x: 1}.a()`) is rejected by the checker,
+  but the calculus has no theorem that it has no derivation.
 - **Spread and restrict (phase 4, ADR 0033, ADR 0037).** A row entry
   `l ^ P : T ; R` holds the field `l` at `T` when its presence `P` is `Unit`,
   holds none when `P` is `Bool` and `R` has no `l`, and is stuck when `P` is a
@@ -983,17 +972,15 @@ makes §7 and §8 stateable (ADR 0008), with its justification and any gap from
     generalized `Literal` variable is at a concrete `Int` or `Float`, so the
     default is a choice of instance, made by the elaborator at the top-level
     program judgment, and a theorem here holds for every choice.
-  - *Algorithm W.* The proofs' inference algorithm threads a kinding environment
-    (`proofs/Inference/Infer.v`): a numeral is a fresh `Literal` variable, `float(e)`
-    and `+ - *` unify their operands with a fresh `Numeric` variable,
-    unification checks a sorted variable against a type and binds the coarser of
-    two variables to the finer, `generalize` records the sorts of the variables
-    it quantifies and `instantiate` gives each fresh variable its scheme's sort.
-    So it infers `1 + 1.5 : Float` and `program(x) do x * 2 done : a -> a` with
-    `a` `Literal`. Every type it infers is derivable (`infer_closed_sound`, in the
-    environment it returns). It is not complete: a comparison has no signature at
-    a variable, so one on a numeral's variable settles at `Int`, and a comparison
-    of two other variables is rejected.
+  - *Inference.* The checker threads a kinding environment: a numeral is a fresh
+    `Literal` variable, `float(e)` and `+ - *` unify their operands with a fresh
+    `Numeric` variable, unification checks a sorted variable against a type and
+    binds the coarser of two variables to the finer, `generalize` records the
+    sorts of the variables it quantifies and `instantiate` gives each fresh
+    variable its scheme's sort. So it infers `1 + 1.5 : Float` and
+    `program(x) do x * 2 done : a -> a` with `a` `Literal`. A comparison has no
+    signature at a variable, so one on a numeral's variable settles at `Int`,
+    and a comparison of two other variables is rejected.
   - *A string token has no payload.* The lexer is trusted, so the parse tree
     carries no bytes, and a string denotes `q` for every `q`.
   - *`if` has an `else`.* `if c then a done` lowers to `if c then a else ()`;
