@@ -229,9 +229,9 @@ scalar fallback that stays regardless. In order of return per effort:
 ## Reproducing
 
 ```
-cargo run --release -p goat --features native --example record_arith_bench
-cargo run --release -p goat --features native --example record_arith_bench -- --inner
-cargo run --release -p goat --features native --example record_arith_bench -- --emit DIR
+cargo run --release -p goat_native_driver --example record_arith_bench
+cargo run --release -p goat_native_driver --example record_arith_bench -- --inner
+cargo run --release -p goat_native_driver --example record_arith_bench -- --emit DIR
 node web/record-arith.bench.ts DIR
 wasm-as --enable-simd examples/bench/inner_loop.wat -o inner_loop.wasm
 node web/record-arith.bench.ts --inner inner_loop.wasm
@@ -533,7 +533,7 @@ Reading the table:
 Reproduce (the native column needs clang on `PATH`):
 
 ```
-cargo run --release -p goat --features native --example record_arith_bench -- --native --only full,full-10k,full-100k,flat,flat-10k,flat-100k
-cargo run --release -p goat --features native --example record_arith_bench -- --emit DIR
+cargo run --release -p goat_native_driver --example record_arith_bench -- --native --only full,full-10k,full-100k,flat,flat-10k,flat-100k
+cargo run --release -p goat_native_driver --example record_arith_bench -- --emit DIR
 node web/record-arith.bench.ts DIR
 ```
