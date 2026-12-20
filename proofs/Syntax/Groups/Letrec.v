@@ -18,7 +18,7 @@ Require Import Goat.Calculus.Defs.
 Require Import Goat.Soundness.Meta.
 Require Import Goat.Calculus.Subst.
 Require Import Goat.Soundness.Sound.
-Require Import Goat.Completeness.Core.InstanceOrder.
+Require Import Goat.Syntax.Groups.InstanceOrder.
 Require Import Goat.Syntax.Groups.Split.
 Require Import Goat.Syntax.Groups.Restrict.
 Require Import Goat.Syntax.Groups.Body.

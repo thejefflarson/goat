@@ -1,6 +1,5 @@
-//! Programs that reach the four absent-entry pairs of the completeness proof
-//! (`proofs/Completeness/Unifier/SideCondition.v`: `side_blocks_absent`, `bind_row_blocks_absent_tail`,
-//! `bind_prop_blocks_absent`, `field_blocks_absent`). In each, a presence
+//! Programs that reach the four absent-entry pairs: a side condition, a row tail,
+//! a presence binding and a field each block an entry that is absent. In each, a presence
 //! variable ends up absent and the entry drops out of its row.
 //!
 //! The programs the typing rules derive (the presence is `Bool`, the entry
@@ -342,7 +341,7 @@ fn cycle_cuts(source: &str) -> usize {
         .cycle_cuts
 }
 
-/// The proofs' loop differential reads these counts (`corpus --cycles`).
+/// The corpus writes these counts with `--cycles`.
 #[test]
 fn cycle_cuts_count_the_entries_a_self_containing_record_loses() {
     assert_eq!(

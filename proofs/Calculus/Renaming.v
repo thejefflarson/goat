@@ -1,6 +1,6 @@
 (* Renaming the variable a binder opens with.  The cofinite binder rules of
-   [typing] ask for a derivation at every fresh name; the algorithm derives it
-   at the one name it chose, and this lemma carries it to all the others. *)
+   [typing] ask for a derivation at every fresh name; a derivation at one
+   name is enough, and this lemma carries it to all the others. *)
 
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
@@ -254,7 +254,7 @@ Proof.
     eapply FT_meth; [ eapply IH1 | eapply IH2 ]; eauto.
 Qed.
 
-(* The form the algorithm uses: a derivation for the body opened at [x]
+(* The form a single-name derivation uses: a derivation for the body opened at [x]
    carries over to the body opened at any other name fresh for the context. *)
 Lemma typing_rename_var : forall D G x y sc e T,
   typing D ((x ~ sc) ++ G) (open_exp_wrt_exp e (e_fvar_f x)) T ->

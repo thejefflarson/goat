@@ -345,7 +345,7 @@ impl Kinds {
 
     /// Whether one set reads as `Literal` and the other as `Quot`, neither with `Appendable`.
     /// No sort is finer than both, and `Float` is the one type that satisfies both, so the two
-    /// variables meet at `Float` (`meet_float` in `proofs/Inference/Infer.v`).
+    /// variables meet at `Float`.
     pub closed spec fn meet_at_float_spec(self, other: Option<Kinds>) -> bool {
         match other {
             Some(o) => !self.appendable && !o.appendable && ((self.literal && !self.quot && o.quot)

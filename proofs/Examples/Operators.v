@@ -13,7 +13,6 @@ Require Import Goat.Soundness.Meta.
 Require Import Goat.Calculus.Conversion.
 Require Import Goat.Calculus.Subst.
 Require Import Goat.Soundness.Sound.
-Require Import Goat.Inference.ElaboratingW.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
@@ -710,14 +709,3 @@ Proof. intros d. apply bs_float; [ left; reflexivity | constructor ]. Qed.
 Example generic_call_on_numerals_runs :
   bin_step bop_mul (e_num 3) (e_num 2) (e_num 6).
 Proof. pose proof (bs_ring_int bop_mul 3 2 eq_refl eq_refl) as H. exact H. Qed.
-
-(* ---- the inference algorithm accepts and rejects them ---- *)
-
-(* A numeral gets a fresh sorted variable, and Metalib's atoms are opaque to
-   computation, so the examples with numerals are not run here; the
-   differential test runs the extracted algorithm on them (differential/README.md). *)
-
-Example infer_if_branches :
-  infer_closed 20 (e_ite e_true e_unit e_unit)
-  = Some typ_Unit.
-Proof. vm_compute. reflexivity. Qed.

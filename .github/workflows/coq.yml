@@ -13,8 +13,8 @@ name: Coq
 # Trigger: every PR and push to main, so the `coq` check always reports and
 # can be required in branch protection (ADR 0037). The job skips the build,
 # still succeeding, when nothing in the `coq` group of .github/path-groups
-# changed: the proofs, the grammar, and the crates and corpus the differential
-# test against the extracted algorithm runs. A push without a usable base and
+# changed: the proofs, the grammar, and the crates and corpus the lexer and
+# parser differential tests run. A push without a usable base and
 # manual dispatch always build.
 
 on:

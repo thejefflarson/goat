@@ -3,9 +3,8 @@
 //!
 //!     MODE <TAB> SEXP <TAB> VERDICT <TAB> SOURCE
 //!
-//! `proofs/Extract/Inference.v` extracts the proven inference algorithm, and
-//! `differential/driver.ml` runs it on these lines and fails on any
-//! disagreement. See `differential/README.md`.
+//! The lexer and parser differentials (`differential/README.md`) read the
+//! sources these lines carry.
 //!
 //! The programs are every goat source the repository holds (`examples/`, the
 //! code blocks of `docs/llm.md`, every string literal in the checker's Rust
@@ -56,9 +55,7 @@
 //!
 //! With `--cycles` each line starts with one more column, how many entries the
 //! checker decided absent because a record would have to contain itself (`E`
-//! when it rejects the program), which `differential/driver.ml --loops`
-//! compares with the loops of the program's own equations
-//! (`proofs/Completeness/Loops/Decide.v`).
+//! when it rejects the program).
 //!
 //! With `--maybe-calls` it also counts, on stderr, the programs whose check makes a `unify` call
 //! outside the class `unify_plain`'s most-general claim covers because a reading holds an entry

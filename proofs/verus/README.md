@@ -174,7 +174,7 @@ follows a grown row the lack of that label, would not be more general than such 
 - Anything about a call where a pair escaped. The rest of the unifier is trusted only to keep the
   store well formed.
 - Anything about substitutions (most general, refuted) for a run that unified an entry of uncertain
-  presence, except on the `mg_arm` class. This is the gap `UnifierMostGeneralUncertain` names
+  presence, except on the `mg_arm` class. This is the gap ADR 0044 names `UnifierMostGeneralUncertain`
   ([ADR 0044](../../docs/adr/0044-verify-the-real-unifier-with-verus.md), 2026-12-14, fourth part).
   Entries of uncertain presence that escape: one whose presence is already decided absent, a pair of
   entries with different labels, an entry whose presence has kinds, a row variable against a row
@@ -262,21 +262,17 @@ narrow is reported.
 
 ## The checker above the unifier
 
-These parts of `checker/src/infer/` are not verified, and are tied to Rocq W only by the differential
-test (`differential/README.md`). The Verus theorems say what each verified step does once the checker
-has chosen it.
+These parts of `checker/src/infer/` are not verified, and are covered only by the checker's tests
+and fuzzers. The Verus theorems say what each verified step does once the checker has chosen it.
 
 - **`decide_held`** and its helpers (`sweep_held`, `decide_clashing`, `decide_free`, the trial run on
   `reachable_unifier`, `cut_self_holding`, `cut_cycles`): which equations are applied, dropped, unified
-  or decided absent. Rocq W's twin is `dis` (`Inference/Held/Held.v`).
-- **`settle`** (which members form a recursive group) and `generalize_members`; Rocq W infers the
-  `letrec` the program writes.
-- **`solve_flows`'s collection**, `flow_end` and the order; Rocq W has no flows and inserts coercions
-  (`unify_coD`).
-- **`carry`'s selection** of which held equations a scheme keeps; Rocq W has no carrying.
+  or decided absent.
+- **`settle`** (which members form a recursive group) and `generalize_members`.
+- **`solve_flows`'s collection**, `flow_end` and the order.
+- **`carry`'s selection** of which held equations a scheme keeps.
 - **The order of `unify` calls.** Each call is verified alone when it stays plain; nothing relates two
-  calls, and the checker's result can depend on statement order in ways the differential does not
-  see. `checker/tests/order_fuzz.rs` permutes statements.
+  calls, and the checker's result can depend on statement order in ways the tests do not see. `checker/tests/order_fuzz.rs` permutes statements.
 - **Every `Inferer::unify` and `unify_method` call** from `checker/src/infer/` (`unify_use`,
   `infer_binding`, `infer_kind`, `infer_record`, `infer_spread`, `override_field`, `keep_field_type`,
   `infer_match`, the host-contract checks, and others) is verified only when `unify_plain` keeps the
@@ -286,7 +282,7 @@ has chosen it.
   `Unifier::bind_var` (a presence constant reaches the verified `envtrack` step; any other binding goes
   to `Store::bind_ty`).
 
-The Rocq side of this gap, and the differential that checks it, are in
+How the Verus proofs fit with Rocq and the tests is in
 [`docs/verification.md`](../../docs/verification.md).
 
 ## Trusted items
@@ -416,7 +412,7 @@ for `respects`.
 | `rfind_m`, `lemma_swap_head_l`, `_r` (`plain/`) | `req_swap` (`goat.ott`) | `rfind_k` that also passes an entry of uncertain presence with another label; `eqv_swap` finds through it, so `eqv_rw` of an extension against an open entry of uncertain presence is the swap of the extension into the other row. `rfind_k` itself stays Ext-only |
 | `reads_rw` (`plain/most_general/reading.rs`) | `tsub`, `rsub` (`Calculus/Defs.v`) | a row read through the row substitution, entry by entry, an entry of uncertain presence as an extension with its presence read too; a row that is neither reads as itself, so an unbound row variable is rigid. `lemma_factors` now needs `rec_free` of the reading, which excludes a `Maybe`: `equiv/req.rs` still reads one as the end of its row |
 | `leaf_free`, `leaf_free_rw`, `Tgt` (`plain/`) | `Ftv_typ`, `Frv_typ` (`Calculus/Defs.v`) | the target, a type variable or a row variable, shows in no leaf of the type or row |
-| `unifies`, `respects`, `agree` | `tsub`, `teq`, `req`, `kres`, `rkres` | the substitution makes the two types `teq_req` (`kall`), rows up to `req` wherever they sit; it extends the store's bindings up to `req`, and each variable's image is `req`-equal to a type that satisfies its sort (`sorted_by`, which makes the sort clause independent of the order of entries without a proof that `sat` respects `req`), as `kres` and `rkres` say of a substitution. `agree(sg, sg2, lim)` says `sg2` gives every variable below `lim` the image `sg` does and has the same sorts: the extension of a unifier to the ids a call took. No Rocq statement of most-generality for the plain fragment exists to compare with (`Completeness/Unifier/Unify.v` has the Rocq W's) |
+| `unifies`, `respects`, `agree` | `tsub`, `teq`, `req`, `kres`, `rkres` | the substitution makes the two types `teq_req` (`kall`), rows up to `req` wherever they sit; it extends the store's bindings up to `req`, and each variable's image is `req`-equal to a type that satisfies its sort (`sorted_by`, which makes the sort clause independent of the order of entries without a proof that `sat` respects `req`), as `kres` and `rkres` say of a substitution. `agree(sg, sg2, lim)` says `sg2` gives every variable below `lim` the image `sg` does and has the same sorts: the extension of a unifier to the ids a call took. No Rocq statement of most-generality for the plain fragment exists to compare with |
 | `rwf` (`plain/`) | the kinding of rows (`rlacks` on the rest of each entry, `Calculus/Defs.v`) | a row has no entry that shares a label with a later entry, and none is followed by a row variable that does not lack its label. A substitution that `respects` a store gives every row variable such a row. Without it the most-general claim fails for a call that grows a row (`surface`) with a substitution that gives the grown variable an image with two entries of the label |
 | `fin`, `has_reading`, `occ_free`, `occ_free_rw`, `grows`, `bnd_ok`, `rebinds`, `rrebinds` | `Ftv_typ`, `Frv_typ` and `tsub`, `rsub` terminating | every type reads as a finite type; no finite reading of a type or row ends in the target; the store differs in one bound variable, of either kind |
 | `occurs_plain`, `occurs_row_plain` (code) | `Ftv_typ`, `Frv_typ` (occurs check) | the verified plain occurs check, through functions, the fields (and presence variables) and tail of records, and both substitutions; `false` implies `occ_free` or `occ_free_rw` |
@@ -440,35 +436,29 @@ for `respects`.
 
 ### The audit of `UnifierMostGeneral`
 
-Statement A takes `UnifierMostGeneral` (`Completeness/UnifierSpec.v`) as a hypothesis, and the Verus
-theorem for `Unifier::unify` is meant to restate it (ADR 0044, amendment 2026-12-11). One row per premise and conclusion names the Verus spec function that states it today.
-"none" means no spec function exists yet; the last column says what is open. As
-with every row of the table above, nothing machine-checks the correspondence, and the reviewer
-reads both sides.
+`UnifierMostGeneral` was a named hypothesis of the Rocq completeness theorem for W. That Rocq
+development was retired (ADR 0037, 2026-12-19 amendment), so the Verus theorem for `Unifier::unify`
+is now the statement itself (ADR 0044, amendment 2026-12-11), not a restatement. One row per premise
+and conclusion names the Verus spec function that states it. "none" means no spec function exists;
+the last column says what is open.
 
-| `UnifierMostGeneral` part | Coq text (`Completeness/UnifierSpec.v`) | Verus spec fn today | Until |
-| --- | --- | --- | --- |
-| input shape: `pf`, `atT n`, `DOk D n` | `pf`, `atT` (`Completeness/Unifier/RecordRows.v`), `DOk` (`Inference/Sorts.v`) | `typ_below`, `rw_below`, `Store::wf` | nothing |
-| the class of the inputs (amendment 2026-12-14, fourth part) | `UnifierMostGeneralOn C`; `UnifierMostGeneralCertain` at `verusClass` (`certainT`, `bindsTo`), `UnifierMostGeneralUncertain` at its complement | `mg_arm` (`xf_in`: `xf_t`, `xf_rw` of the two `full`s; or `res` of one side a variable and of the other neither it nor a record). `certainT` also excludes `typ_Grp` and `typ_Mu`; `xf_t` excludes `Rec` and admits `Variant` | done; `UnifierMostGeneralUncertain` is not covered |
-| premise 1, `KR D d_any Sg` | `KR` (`Inference/Sorts.v`): `kres`, `rkres` | `respects`: sorts (`sat_b`, `rsat_b`) and lacks (`rl`: syntactic, a row variable lacks nothing, as `rkok d_any` reads it) | nothing |
-| `DsrtA D Sg` (row sorts `Any` or `Eq`, no `Numeric` or `Quot` atom sent to a record) | `DsrtA`, `DrowA`, `NNA` | none. As a premise it is not needed: `most_general` holds without it. As a conclusion (`PkgF`'s `DsrtA D' S2`) it is not restated: `carries` does not say it of `sg2` | open (conclusion half) |
-| premise 2, `psA Sg Ti` | `psA`, `psAr` | `ps_a`, `psr_a`, `ps_args` (an index recursion over a function's arguments, `lemma_ps_func`); `prem_one` asks it of `full(s, t)`, `lemma_prem_one_func` hands it to the parts (second part), asked by `mg_pre`, so by `most_general`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable) | done on `mg_arm`; the rest is the gap |
-| premise 3, `ldT D Sg Ti` | `ldT`, `ldR` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), `prem_one` asks it of `full(s, t)`, asked by `mg_pre`, so by `most_general`; `rwf` on row-variable images, with `rl` read as `rlacks` | done on `mg_arm`; the rest is the gap |
-| premise 4, `af d_any Sg Ti` | `af`, `afr` | `af_t`, `afr_t` (`sat_b` at `Eq`), in `prem_one`, carried across a call by `lemma_prem_carry` (`lemma_sat_kall`: `sat_b` is invariant under `kall`), asked by `mg_pre` | done on `mg_arm`; the rest is the gap |
-| premise 5, `RowsAgree Sg T1 T2` | `RowsAgree`, `AgT`, `AgL`, `rents` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), `prem_pair` asks it of the two `full`s, asked by `mg_pre`. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding. `ag_l` also asks a dead pair's flags to agree, which has no Coq twin: the calculus has no flags | done on `mg_arm`; the rest is the gap |
-| premise 5b, `MeetsAgree D Sg T1 T2` (amendment 2026-12-14, second part) | `MeetsAgree`, `Meets`, `junction`, `covered`, `rtail`, `rless`, `rdrop`, `rkeep` | `meets_agree`, `meets_ag`, `meets`, `meets_eq`, `meets_from`, `meet_part`, `row_part`, `junction`, `covered`, `row_tail`, `rw_less`, `rw_drop`, `rw_keep`; `mg_pre` asks it of the two `full`s with the store's lacks. `meet_part` also pairs flags and enters variants, which the calculus does not have | done on `mg_arm`; the rest is the gap |
-| premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `nodupT`, `nodupR`, `spine` | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), asked by `mg_pre` | done on `mg_arm`; the rest is the gap |
-| (no Coq premise) the flag discipline `fd`: flag variables and type variables are disjoint | none: the calculus has no method flags | `flag_disc` (`fd_t`, `fd_rw`, `fd_flag` of `full(s, a)` and `full(s, b)`, over a set `fs` of flag variables), carried by `fd_carries` inside `carries`; the checker meets it; asked by `mg_pre` | done on `mg_arm`; the rest is the gap |
-| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `teqD` (`Calculus/Defs.v`) | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | done on `mg_arm`; the rest is the gap |
-| success: `Stable (unify_tD f ... = Some (s, D', n'))` | `Stable` (`Completeness/Core/Fuel.v`) | `r.plain && !r.refuted`, no escape; `plain_on_fragment`: under `respects`, `unifies` and `in_fragment`, a run with no `Gap` among `Limit`, `Cycle`, `Ordered`, `Maybe`, `Mirror`, `Open` is plain | `Maybe`, `Mirror`, `Open` emptied; `Open` lost `bind_var` |
-| (no Coq premise) the fragment of statement A's inputs | the paper's restriction to non-recursive types, no receivers, no `Appendable`; kinds read as sorts, so `Ordered` is `Any` and `Quot` beats `Literal` | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits`. The checker types a list as a recursive type, so `no_rec` leaves out list programs, which `plain e` keeps | the final lemma assumes it of the first store and pair; every plain step keeps it, so no later step leaves it |
-| conclusion 1, the re-choice `Sg'` at atoms dead-only in both inputs (amendment 2026-12-14), with `teqD` images | `ReChoice`, `occT`, `deadT`, `deadOnly` | `re_at`, `same_at`, `occ_t`, `occ_args`, `occ_rw`, `dead_t`, `dead_rw`, `dead_only`, `re_free`, `re_bound`, `re_at_s`, `re_choice` (of the two `full`s), in `mg_step` as `exists sg1`: at every atom `sg1` gives `sg`'s type and row images, or the atom stands in `full(s, a)` or `full(s, b)` and every occurrence, as a type or a row variable, is inside a field `sg` reads absent, or (Verus only, amendment 2026-12-14, third part) the atom is bound in the store and `sg1` reads it as its binding's reading, which has such an atom; and `kall` of the images under `sg1` and `sg`. Same atoms as Coq, except that `occ_t` and `dead_t` also walk a method flag (the calculus has none) and neither enters a recursive type (outside the fragment). Every arm closes with `sg1 = sg`. `lemma_dead_frame`, `lemma_re_keeps_parts_dead` and `lemma_re_keeps_seq` give the frame and the composition of re-choices for any images | done on `mg_arm`; the rest is the gap |
-| conclusion 2, `kres D D'`, `rkres D D'` | `PkgE` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
-| conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `PkgD` (of `Sg'`) | `agree(sg1, sg2, ..)` and `respects(sg2, s)` in `mg_step`, `lemma_factors`, per variable; `lemma_apply_full` (a respecting `sg` makes `t` and `full(s, t)` equal up to `req`, under `ps_a` and `flags_leaf` of the reading) and `lemma_carries_bind` (step 2's bind case) | done on `mg_arm`; the rest is the gap |
-| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `PkgE` (`ldT`, `ldR`), `PkgF` (`af`, `afr`, `DsrtA`), `PkgD` (`psA`, `psAr`) | `carries` (`psA`, `ldT`, `af` and the lacks, of the old variables `s` leaves free), used by `lemma_prem_carry` to move premises 2 to 4 to the next sub-call, and composed by `lemma_carries_trans`; a conclusion of `unify_plain` through `mg_step` (`most_general`), except `DsrtA` (row above). `flags_leaf` of what an old variable reads as is not carried by a call without the flag discipline (`example_flag_bound_off_leaf`); `carries` carries the discipline (`fd_carries`), which gives it (`lemma_fd_carries_flags_leaf`) | done on `mg_arm`; the rest is the gap |
-
-The premises `DOk D n` and `DsrtA D Sg` are not in the amendment's list of six; they are the
-environment conditions `unify_tD_complete_full` has (`DOk`, `DrowW`) and `PkgF` carries
-(`DsrtA`). Premise 5 is the Coq text that `differential/rowfuzz -agree` tests: `hco` without its
-scalar-clash disjunct.
-
+| `UnifierMostGeneral` part | Verus spec fn today | Until |
+| --- | --- | --- |
+| input shape: `pf`, `atT n`, `DOk D n` | `typ_below`, `rw_below`, `Store::wf` | nothing |
+| the class of the inputs (amendment 2026-12-14, fourth part) | `mg_arm` (`xf_in`: `xf_t`, `xf_rw` of the two `full`s; or `res` of one side a variable and of the other neither it nor a record). `certainT` also excludes `typ_Grp` and `typ_Mu`; `xf_t` excludes `Rec` and admits `Variant` | done; `UnifierMostGeneralUncertain` is not covered |
+| premise 1, `KR D d_any Sg` | `respects`: sorts (`sat_b`, `rsat_b`) and lacks (`rl`: syntactic, a row variable lacks nothing, as `rkok d_any` reads it) | nothing |
+| `DsrtA D Sg` (row sorts `Any` or `Eq`, no `Numeric` or `Quot` atom sent to a record) | none. As a premise it is not needed: `most_general` holds without it. As a conclusion (`PkgF`'s `DsrtA D' S2`) it is not restated: `carries` does not say it of `sg2` | open (conclusion half) |
+| premise 2, `psA Sg Ti` | `ps_a`, `psr_a`, `ps_args` (an index recursion over a function's arguments, `lemma_ps_func`); `prem_one` asks it of `full(s, t)`, `lemma_prem_one_func` hands it to the parts (second part), asked by `mg_pre`, so by `most_general`; presences compared with `==`, not `teq` (the same on `Unit`, `Bool` and a variable) | done on `mg_arm`; the rest is the gap |
+| premise 3, `ldT D Sg Ti` | `ld_t`, `ldr_d`, `rl_d` (`rlacksD`, the lack read from the store), `prem_one` asks it of `full(s, t)`, asked by `mg_pre`, so by `most_general`; `rwf` on row-variable images, with `rl` read as `rlacks` | done on `mg_arm`; the rest is the gap |
+| premise 4, `af d_any Sg Ti` | `af_t`, `afr_t` (`sat_b` at `Eq`), in `prem_one`, carried across a call by `lemma_prem_carry` (`lemma_sat_kall`: `sat_b` is invariant under `kall`), asked by `mg_pre` | done on `mg_arm`; the rest is the gap |
+| premise 5, `RowsAgree Sg T1 T2` | `rows_agree`, `ag_n`, `ag_args`, `ag_l`, `ag_rows`, `rents` (depth-indexed `AgT`; the three Coq examples are `example_rows_agree_*`), `prem_pair` asks it of the two `full`s, asked by `mg_pre`. `example_rows_agree_not_through_binding` shows it does not pass from a variable to its binding. `ag_l` also asks a dead pair's flags to agree, which has no Coq twin: the calculus has no flags | done on `mg_arm`; the rest is the gap |
+| premise 5b, `MeetsAgree D Sg T1 T2` (amendment 2026-12-14, second part) | `meets_agree`, `meets_ag`, `meets`, `meets_eq`, `meets_from`, `meet_part`, `row_part`, `junction`, `covered`, `row_tail`, `rw_less`, `rw_drop`, `rw_keep`; `mg_pre` asks it of the two `full`s with the store's lacks. `meet_part` also pairs flags and enters variants, which the calculus does not have | done on `mg_arm`; the rest is the gap |
+| premise `nodupT T1`, `nodupT T2` (added 2026-12-12) | `rows_nodup`, `nodup_fields`, `spine` (`no_duplicates` at each record), asked by `mg_pre` | done on `mg_arm`; the rest is the gap |
+| (no Coq premise) the flag discipline `fd`: flag variables and type variables are disjoint | `flag_disc` (`fd_t`, `fd_rw`, `fd_flag` of `full(s, a)` and `full(s, b)`, over a set `fs` of flag variables), carried by `fd_carries` inside `carries`; the checker meets it; asked by `mg_pre` | done on `mg_arm`; the rest is the gap |
+| premise 6, `teqD d_any (apT Sg T1) (apT Sg T2)` | `unifies` (`kall`), which reads a `Maybe` as `req_pre`, `req_abs`, `req_absf`, `req_swap_em` and `req_swap_mm` do (`lemma_kr_all_pre`, `_abs`, `_absf`, `_swap_em`, `_swap_mm`), with `d_any`'s lacks (a row variable lacks nothing) and presences compared with `==` | done on `mg_arm`; the rest is the gap |
+| success: `Stable (unify_tD f ... = Some (s, D', n'))` | `r.plain && !r.refuted`, no escape; `plain_on_fragment`: under `respects`, `unifies` and `in_fragment`, a run with no `Gap` among `Limit`, `Cycle`, `Ordered`, `Maybe`, `Mirror`, `Open` is plain | `Maybe`, `Mirror`, `Open` emptied; `Open` lost `bind_var` |
+| (no Coq premise) the fragment of statement A's inputs | `in_fragment`, `frag_store`, `no_rec`, `Kinds::fragment`, `Kinds::fits`. The checker types a list as a recursive type, so `no_rec` leaves out list programs, which `plain e` keeps | the final lemma assumes it of the first store and pair; every plain step keeps it, so no later step leaves it |
+| conclusion 1, the re-choice `Sg'` at atoms dead-only in both inputs (amendment 2026-12-14), with `teqD` images | `re_at`, `same_at`, `occ_t`, `occ_args`, `occ_rw`, `dead_t`, `dead_rw`, `dead_only`, `re_free`, `re_bound`, `re_at_s`, `re_choice` (of the two `full`s), in `mg_step` as `exists sg1`: at every atom `sg1` gives `sg`'s type and row images, or the atom stands in `full(s, a)` or `full(s, b)` and every occurrence, as a type or a row variable, is inside a field `sg` reads absent, or (Verus only, amendment 2026-12-14, third part) the atom is bound in the store and `sg1` reads it as its binding's reading, which has such an atom; and `kall` of the images under `sg1` and `sg`. Same atoms as Coq, except that `occ_t` and `dead_t` also walk a method flag (the calculus has none) and neither enters a recursive type (outside the fragment). Every arm closes with `sg1 = sg`. `lemma_dead_frame`, `lemma_re_keeps_parts_dead` and `lemma_re_keeps_seq` give the frame and the composition of re-choices for any images | done on `mg_arm`; the rest is the gap |
+| conclusion 2, `kres D D'`, `rkres D D'` | `good` (`sorts_ok`, `binds_sorted`) | nothing |
+| conclusion 3, `KR D' d_any S2`, `Sg'` factors through `s` | `agree(sg1, sg2, ..)` and `respects(sg2, s)` in `mg_step`, `lemma_factors`, per variable; `lemma_apply_full` (a respecting `sg` makes `t` and `full(s, t)` equal up to `req`, under `ps_a` and `flags_leaf` of the reading) and `lemma_carries_bind` (step 2's bind case) | done on `mg_arm`; the rest is the gap |
+| conclusion 4, the images of the old atoms meet premises 2 to 4 at `S2` and `D'` | `carries` (`psA`, `ldT`, `af` and the lacks, of the old variables `s` leaves free), used by `lemma_prem_carry` to move premises 2 to 4 to the next sub-call, and composed by `lemma_carries_trans`; a conclusion of `unify_plain` through `mg_step` (`most_general`), except `DsrtA` (row above). `flags_leaf` of what an old variable reads as is not carried by a call without the flag discipline (`example_flag_bound_off_leaf`); `carries` carries the discipline (`fd_carries`), which gives it (`lemma_fd_carries_flags_leaf`) | done on `mg_arm`; the rest is the gap |

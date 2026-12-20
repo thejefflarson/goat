@@ -28,7 +28,7 @@ Require Import Goat.Soundness.Meta.
 Require Import Goat.Calculus.Subst.
 Require Import Goat.Soundness.Sound.
 Require Import Goat.Calculus.SubstHM.
-Require Import Goat.Completeness.Core.InstanceOrder.
+Require Import Goat.Syntax.Groups.InstanceOrder.
 Require Import Goat.Syntax.Groups.Split.
 
 (* ---- a name read only through the projections of its other labels ---- *)

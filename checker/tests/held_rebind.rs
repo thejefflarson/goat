@@ -31,7 +31,7 @@ fn an_entry_taken_absent_through_a_joined_presence_is_an_error() {
 
 #[test]
 fn a_cycle_through_a_presence_settled_present_gets_a_verdict() {
-    // The extracted W accepts this with `q`'s `k` absent; the checker rejecting it is #958.
+    // The retired Rocq model of the checker accepted this with `q`'s `k` absent; the checker rejecting it is #958.
     let source = "f = program(u, w, q) do v0 = {...q, k: u}\n v1 = {...w, l: u}\n {l, ...v2} = u\n v3 = {...q, k: v1}\n {k, ...v4} = u\n {k, ...v5} = v0\n v6 = {...w, k: v0}\n {f0: u, f1: w, f2: q, f3: v0, f4: v1, f5: v2, f6: v3, f7: v4, f8: v5, f9: v6} done\nf";
     errors(source);
 }

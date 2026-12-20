@@ -2,8 +2,7 @@
 //! known absent is no field, so it is never compared. A field whose presence is
 //! still open and whose type can never meet the sort (a function) can only be
 //! absent, so the sort decides it so: the verdict does not depend on whether the
-//! presence settles before or after the comparison (ADR 0033, `forced` in
-//! `proofs/Inference/Infer.v`). A field whose type is a variable keeps the sort on the
+//! presence settles before or after the comparison (ADR 0033). A field whose type is a variable keeps the sort on the
 //! entry's own field, held against the spread's value until the presence settles.
 
 use goat_testkit::{NO_PRELUDE, checks, first_error};

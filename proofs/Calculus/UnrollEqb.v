@@ -20,7 +20,7 @@ Require Import Goat.Calculus.OttLemmas.
 Require Import Goat.Calculus.Defs.
 Require Import Goat.Calculus.Rows.
 Require Import Goat.Calculus.IsoRecursive.
-Require Import Goat.Inference.Elaboration.Elab.
+Require Import Goat.Calculus.Elab.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 From Stdlib Require Import Lia.

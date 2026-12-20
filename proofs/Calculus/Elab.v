@@ -328,9 +328,6 @@ Qed.
 Theorem erase_traps : forall e k, traps e k -> traps (erase e) k.
 Proof. apply erase_traps_mut. Qed.
 
-(* A step erasure sees steps the erased term; the converse needs types and is
-   [erase_converse] in Inference/Elaboration/Converse.v. *)
-
 (* ---- the bounded-unrolling equality, T ~~[n] T' ---- *)
 
 (* [unroll_eq] is defined in Calculus/Defs.v, where T_Obj states the shared receiver with it. *)

@@ -104,7 +104,7 @@ pub open spec fn respects(sg: Subst, s: &Store) -> bool {
     &&& sorted_by(sg, s)
 }
 
-/// `psA` of `proofs/Completeness/UnifierSpec.v`: the presence of every entry of `t`, under `sg`, is `Unit` or
+/// The presence of every entry of `t`, under `sg`, is `Unit` or
 /// `Bool`. Presences are compared with `==`, which is `teq` on `Unit` and `Bool`. The calculus's
 /// arrows take one argument and its entries carry no method flag, so a flag is not asked about,
 /// and a variant's row is read as a record's.
@@ -151,7 +151,7 @@ pub open spec fn rl_d(s: &Store, r: Rw, l: Seq<char>) -> bool
     }
 }
 
-/// `ldT D Sg t` of `proofs/Completeness/UnifierSpec.v`: every entry `sg` makes absent has a rest that lacks its
+/// Every entry `sg` makes absent has a rest that lacks its
 /// label (the side condition of `req_abs`), the lack read from the store as `D` gives it.
 pub open spec fn ld_t(s: &Store, sg: Subst, t: Typ) -> bool
     decreases t, 2nat, 0nat,
@@ -178,7 +178,7 @@ pub open spec fn ldr_d(s: &Store, sg: Subst, r: Rw) -> bool
     }
 }
 
-/// `af d_any Sg t` of `proofs/Completeness/UnifierSpec.v`: the field of an entry `sg` makes absent satisfies `Eq`,
+/// The field of an entry `sg` makes absent satisfies `Eq`,
 /// the most a row's kind asks in the fragment, at the sorts `sg` gives its variables.
 pub open spec fn af_t(sg: Subst, t: Typ) -> bool
     decreases t, 2nat, 0nat,
@@ -206,7 +206,7 @@ pub open spec fn afr_t(sg: Subst, r: Rw) -> bool
 }
 
 /// The entries of `r` labeled `l`, in order, each with whether its presence is `Bool`, its field
-/// and its flag (`rents` of `proofs/Completeness/UnifierSpec.v`, which has no flags).
+/// and its flag.
 pub open spec fn rents(r: Rw, l: Seq<char>) -> Seq<(bool, Typ, Typ)>
     decreases r,
 {
@@ -225,7 +225,7 @@ pub open spec fn rents(r: Rw, l: Seq<char>) -> Seq<(bool, Typ, Typ)>
     }
 }
 
-/// `AgT` of `proofs/Completeness/UnifierSpec.v` by a derivation of depth `n`: the entries of one label that the
+/// By a derivation of depth `n`: the entries of one label that the
 /// rows' alignment pairs (the k-th entry of the label on each side), at any depth, have equal
 /// fields and equal flags (`kall`) whenever one of the pair reads absent. The calculus has no
 /// flags; a dead entry's flag, like its field, carries no meaning, and the unifier unifies both.
@@ -402,7 +402,7 @@ pub open spec fn meet_part(s: &Store, c: Typ, d: Typ, a: Typ, b: Typ) -> bool {
     ||| c is Variant && d is Variant && row_part(s, c, c->Variant_0, d->Variant_0, a, b)
 }
 
-/// `Meets D T1 T2 a b` of `proofs/Completeness/UnifierSpec.v` by a derivation of depth `n`: unifying `t1` with `t2`
+/// By a derivation of depth `n`: unifying `t1` with `t2`
 /// unifies `a` with `b`, read over the inputs and the lacks of `s` alone. The pairs are
 /// `(t1, t2)`, closed under symmetry, `meet_part`, and meeting through a `junction`.
 pub open spec fn meets(s: &Store, n: nat, t1: Typ, t2: Typ, a: Typ, b: Typ) -> bool
@@ -485,8 +485,7 @@ pub(super) proof fn lemma_meets_junction(s: &Store, n: nat, t1: Typ, t2: Typ, a:
     lemma_meets_step(s, n, t1, t2, a, b);
 }
 
-/// The labels along a row's spine, an entry of uncertain presence included (`spine` of
-/// `proofs/Completeness/UnifierSpec.v`).
+/// The labels along a row's spine, an entry of uncertain presence included.
 pub open spec fn spine(r: Rw) -> Seq<Seq<char>>
     decreases r,
 {
@@ -497,7 +496,7 @@ pub open spec fn spine(r: Rw) -> Seq<Seq<char>>
     }
 }
 
-/// `nodupT` of `proofs/Completeness/UnifierSpec.v`, the premise on the run's inputs: no label repeats on any record
+/// The premise on the run's inputs: no label repeats on any record
 /// spine of `t`, a row's rest may be any variable, and a field's type is checked with a fresh
 /// spine. It is read syntactically, with no store and no lacks. A variant's row is read as a
 /// record's.

@@ -18,7 +18,7 @@ Require Import Goat.Calculus.Defs.
 Require Import Goat.Soundness.Meta.
 Require Import Goat.Calculus.Subst.
 Require Import Goat.Soundness.Sound.
-Require Import Goat.Completeness.Core.InstanceOrder.
+Require Import Goat.Syntax.Groups.InstanceOrder.
 
 (* ---- opening adds at most the opened name ---- *)
 

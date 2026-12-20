@@ -24,7 +24,7 @@ Require Import Goat.Calculus.Subst.
 Require Import Goat.Calculus.Conversion.
 Require Import Goat.Soundness.Sound.
 Require Import Goat.Calculus.SubstHM.
-Require Import Goat.Completeness.Core.InstanceOrder.
+Require Import Goat.Syntax.Groups.InstanceOrder.
 Require Import Goat.Syntax.Groups.Split.
 Require Import Goat.Syntax.Groups.Restrict.
 Require Import Goat.Syntax.Groups.Body.
@@ -35,7 +35,7 @@ Require Import Goat.Syntax.Groups.Sorts.
 Require Import Goat.Syntax.Groups.Unrename.
 Require Import Goat.Syntax.Denotation.Denotation.
 Require Import Goat.Syntax.Groups.Denotation.
-Require Import Goat.Inference.Renaming.
+Require Import Goat.Calculus.Renaming.
 
 (* ---- the free variables of a joined row ---- *)
 
