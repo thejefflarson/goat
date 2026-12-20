@@ -137,10 +137,12 @@ impl Inferer {
     /// built a new record instead of starting from `...self`.
     pub(super) fn dropped_method_message(&self, id: ExprId, before: usize) -> Option<String> {
         let dot = self.dots.calls.get(&id)?;
-        let missing = format!("record is missing field `{}`", dot.label);
         self.solver.diag.errors[before..]
             .iter()
-            .any(|e| e.message == missing)
+            .any(|e| {
+                e.kind == ErrorKind::MissingField
+                    && e.subject.as_deref() == Some(dot.label.as_str())
+            })
             .then_some(())?;
         let inner = self.dots.calls.values().find(|c| c.span == dot.receiver)?;
         let call = self.dots.source.get(dot.receiver.start..dot.receiver.end)?;
@@ -187,7 +189,7 @@ impl Inferer {
         }
         self.solver.diag.errors[before..]
             .iter()
-            .any(|e| e.message.contains("contain itself"))
+            .any(|e| e.kind == ErrorKind::Cycle)
             .then(|| {
                 format!(
                     "`{receiver}.{method}(…)` hands `{receiver}` to `{method}`, but then the type of `{method}` would have to contain itself."

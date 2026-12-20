@@ -1,6 +1,6 @@
 use super::bindings::{inference_order, is_method};
 use super::{Inferer, Solver};
-use crate::error::GoatError;
+use crate::error::{ErrorKind, GoatError};
 use crate::hir::{Expr, ExprKind, Span};
 use crate::invariant::required;
 use crate::lower::payload;
@@ -303,9 +303,10 @@ impl Solver {
                 .collect();
             let before = self.diag.errors.len();
             self.unify(have, whole, spans[i]);
-            let Some(clash) = self.diag.errors[before..].iter().position(|error| {
-                error.span == spans[i] && error.message.starts_with("type mismatch")
-            }) else {
+            let Some(clash) = self.diag.errors[before..]
+                .iter()
+                .position(|error| error.span == spans[i] && error.kind == ErrorKind::Mismatch)
+            else {
                 continue;
             };
             let prefix = group.clash();
@@ -313,12 +314,18 @@ impl Solver {
                 .iter()
                 .find_map(|(earlier, later)| self.clash_message(&prefix, earlier, later))
             {
-                self.diag.errors[before + clash].message = message;
+                let clashed = &mut self.diag.errors[before + clash];
+                clashed.message = message;
+                clashed.kind = ErrorKind::ItemClash;
+                clashed.subject = Some(group.name.as_str().into());
             }
             let mut index = 0;
             self.diag.errors.retain(|error| {
                 index += 1;
-                !(since < index && index <= before && error.message.starts_with(&prefix))
+                !(since < index
+                    && index <= before
+                    && error.kind == ErrorKind::ItemClash
+                    && error.subject.as_deref() == Some(group.name.as_str()))
             });
         }
     }

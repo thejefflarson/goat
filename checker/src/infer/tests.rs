@@ -4,6 +4,7 @@
 
 use super::Inferer;
 use super::diagnose::cycle_route;
+use crate::error::ErrorKind;
 use crate::hir::Span;
 use crate::kinds::{Kind, Kinds, violation_message};
 use crate::ty;
@@ -113,6 +114,41 @@ fn an_error_reads_the_types_as_they_were_when_it_failed() {
         "{}",
         inf.solver.diag.errors[0].message
     );
+}
+
+#[test]
+fn a_reworded_message_keeps_the_kind_the_rewrites_branch_on() {
+    let cyclic = Ty::func(vec![Ty::Var(1)], Ty::Int);
+    for (found, expected, kind) in [
+        (Ty::Int, Ty::Str, ErrorKind::Mismatch),
+        (Ty::Var(1), cyclic, ErrorKind::Cycle),
+    ] {
+        let mut inf = inferer();
+        inf.solver.unify(&found, &expected, SPAN);
+        let errors = &mut inf.solver.diag.errors;
+        assert!(!errors.is_empty(), "{found} against {expected}");
+        for error in errors.iter_mut() {
+            error.message = "reworded".into();
+        }
+        assert!(
+            errors.iter().any(|e| e.kind == kind),
+            "{found} against {expected}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_field_error_names_the_field_whatever_its_wording() {
+    let found = Ty::Record(extend("b", Ty::Int, Row::Empty));
+    let expected = Ty::Record(extend("a", Ty::Int, Row::Var(5)));
+    let mut inf = inferer();
+    inf.solver.unify(&found, &expected, SPAN);
+    let errors = &mut inf.solver.diag.errors;
+    for error in errors.iter_mut() {
+        error.message = "reworded".into();
+    }
+    assert!(errors.iter().any(|e| e.subject.as_deref() == Some("a")));
+    assert!(errors.iter().all(|e| e.subject.as_deref() != Some("b")));
 }
 
 fn appendable(inf: &mut Inferer, ty: &Ty) -> Result<(), String> {

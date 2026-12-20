@@ -404,16 +404,17 @@ impl Lower {
         let recovered = interp::parse_recovering(source);
         let mut diagnostics = recovered.diagnostics;
         // Past the nesting limit every other diagnostic is a cascade of it.
-        if diagnostics.iter().any(|d| d.message == interp::TOO_DEEP) {
-            diagnostics.retain(|d| d.message == interp::TOO_DEEP);
+        if diagnostics.iter().any(|d| d.too_deep) {
+            diagnostics.retain(|d| d.too_deep);
         }
         if !diagnostics.is_empty() {
             return Err(diagnostics
                 .into_iter()
                 .map(|d| {
-                    let message = match d.message.as_str() {
-                        interp::TOO_DEEP => d.message,
-                        other => format!("parse error: {other}"),
+                    let message = if d.too_deep {
+                        d.message
+                    } else {
+                        format!("parse error: {}", d.message)
                     };
                     GoatError::new(Span::in_file(d.span.start, d.span.end, file), message)
                 })

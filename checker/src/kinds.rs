@@ -1,6 +1,8 @@
 //! The constraints a type variable can carry live in `goat_unify`; this module adds the
 //! plain-language message for a violation.
 
+use crate::error::{ErrorKind, GoatError, mismatch_message};
+use crate::hir::Span;
 use crate::ty::{Names, Ty, show};
 pub use goat_unify::types::kinds::*;
 
@@ -13,31 +15,59 @@ pub fn violation_message(
     names: &Names,
     op: Option<&str>,
 ) -> String {
+    describe_violation(violation, whole, names, op).1
+}
+
+/// The error for a type that failed its kind, tagged [`ErrorKind::Mismatch`]
+/// when the message reports a plain type mismatch.
+pub fn violation_error(
+    span: Span,
+    violation: &Violation,
+    whole: &Ty,
+    names: &Names,
+    op: Option<&str>,
+) -> GoatError {
+    let (kind, message) = describe_violation(violation, whole, names, op);
+    GoatError::new(span, message).of_kind(kind)
+}
+
+/// The error kind and message for a type that failed its kind.
+pub fn describe_violation(
+    violation: &Violation,
+    whole: &Ty,
+    names: &Names,
+    op: Option<&str>,
+) -> (ErrorKind, String) {
+    let other = |message: String| (ErrorKind::Other, message);
     if violation.offender == Offender::Both {
-        return "this would have to be both a number and a string or list".into();
+        return other("this would have to be both a number and a string or list".into());
     }
     let whole_text = show(whole, names);
     match violation.kind {
         Kind::Eq => {
             let with = op.map_or_else(String::new, |op| format!(" with `{op}`"));
             if matches!(whole, Ty::Func(..)) {
-                format!("can't compare functions{with}")
+                other(format!("can't compare functions{with}"))
             } else {
-                format!("can't compare `{whole_text}`{with}: it has a function inside")
+                other(format!(
+                    "can't compare `{whole_text}`{with}: it has a function inside"
+                ))
             }
         }
         Kind::Numeric | Kind::Quot => {
             let op = op.map_or_else(|| "arithmetic".to_string(), |op| format!("`{op}`"));
-            format!("{op} needs numbers or records of numbers, but this is `{whole_text}`")
+            other(format!(
+                "{op} needs numbers or records of numbers, but this is `{whole_text}`"
+            ))
         }
         Kind::Ordered | Kind::Literal => match op {
-            Some("/") => {
-                format!("`/` needs numbers or records of numbers, but this is `{whole_text}`")
-            }
-            _ => format!("type mismatch: expected `Number`, found `{whole_text}`"),
+            Some("/") => other(format!(
+                "`/` needs numbers or records of numbers, but this is `{whole_text}`"
+            )),
+            _ => (ErrorKind::Mismatch, mismatch_message("Number", &whole_text)),
         },
-        Kind::Appendable => {
-            format!("`join` needs strings or lists, but this is `{whole_text}`")
-        }
+        Kind::Appendable => other(format!(
+            "`join` needs strings or lists, but this is `{whole_text}`"
+        )),
     }
 }

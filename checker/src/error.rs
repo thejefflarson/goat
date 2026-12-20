@@ -15,6 +15,22 @@ pub enum ErrorKind {
     MethodFlag,
     /// A "program too complex" diagnostic: a resource bound, not a type error.
     ResourceLimit,
+    /// Two types that do not agree, or a type that is not the kind a position
+    /// needs.
+    Mismatch,
+    /// A type or record that would have to contain itself.
+    Cycle,
+    /// A record that lacks a field the other side needs; the error's subject
+    /// is the field.
+    MissingField,
+    /// A list or group literal whose items are not all of one kind; the
+    /// error's subject is the group.
+    ItemClash,
+}
+
+/// The message for a type that is not the one a position needs.
+pub fn mismatch_message(expected: &str, found: &str) -> String {
+    format!("type mismatch: expected `{expected}`, found `{found}`")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +38,9 @@ pub struct GoatError {
     pub span: Span,
     pub message: String,
     pub kind: ErrorKind,
+    /// What a [`ErrorKind::MissingField`] or [`ErrorKind::ItemClash`] error is
+    /// about.
+    pub subject: Option<Box<str>>,
     /// Other places that explain the error, each with what it says there.
     pub labels: Vec<Label>,
 }
@@ -38,12 +57,21 @@ impl GoatError {
             span,
             message: message.into(),
             kind: ErrorKind::Other,
+            subject: None,
             labels: Vec::new(),
         }
     }
 
     pub fn of_kind(self, kind: ErrorKind) -> GoatError {
         GoatError { kind, ..self }
+    }
+
+    pub fn about(self, kind: ErrorKind, subject: &str) -> GoatError {
+        GoatError {
+            kind,
+            subject: Some(subject.into()),
+            ..self
+        }
     }
 
     /// A resource-limit diagnostic.

@@ -39,6 +39,8 @@ impl std::error::Error for ParseError {}
 pub struct Diagnostic {
     pub span: Range<usize>,
     pub message: String,
+    /// The nesting limit was passed here; every other diagnostic is a cascade of it.
+    pub too_deep: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +92,7 @@ pub fn parse_recovering(source: &str) -> Recovered {
         diagnostics.push(Diagnostic {
             span: placed[at].start..placed[at].end,
             message: TOO_DEEP.into(),
+            too_deep: true,
         });
     }
     diagnostics.sort_by_key(|d| d.span.start);
@@ -344,6 +347,7 @@ impl<'a> Run<'a> {
         self.diagnostics.push(Diagnostic {
             span: 0..0,
             message,
+            too_deep: false,
         });
         self.events.push(Event::Missing(label));
         true
@@ -382,6 +386,7 @@ impl<'a> Run<'a> {
         self.diagnostics.push(Diagnostic {
             span: self.tokens[self.position].start..self.tokens[end - 1].end,
             message: message.into(),
+            too_deep: false,
         });
         self.skip_tokens(end);
     }
@@ -406,6 +411,7 @@ impl<'a> Run<'a> {
         self.diagnostics.push(Diagnostic {
             span: 0..0,
             message,
+            too_deep: false,
         });
         self.events.push(Event::Missing(";"));
         self.skip_tokens(end);
