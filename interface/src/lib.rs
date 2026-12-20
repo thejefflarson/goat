@@ -7,7 +7,9 @@ pub mod detect;
 pub mod editor;
 pub mod turtle;
 
-use goat_checker::Vocab;
+use goat_checker::lower::PreludeLowered;
+use goat_checker::{Checked, GoatError, Vocab};
+use std::sync::{Arc, OnceLock};
 
 /// A host goat ships.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,11 +26,30 @@ pub enum HostKind {
 
 /// What a host provides: the `foreign` functions a program may call, declared
 /// in goat source ahead of the program, and its vocabulary.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct HostInterface {
     prelude: String,
     vocab: Vocab,
+    /// The prelude lowered on first use and shared by every clone.
+    lowered: Arc<OnceLock<Result<PreludeLowered, Vec<GoatError>>>>,
 }
+
+impl std::fmt::Debug for HostInterface {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostInterface")
+            .field("prelude", &self.prelude)
+            .field("vocab", &self.vocab)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for HostInterface {
+    fn eq(&self, other: &Self) -> bool {
+        self.prelude == other.prelude && self.vocab == other.vocab
+    }
+}
+
+impl Eq for HostInterface {}
 
 impl HostInterface {
     /// The interface of the host goat ships as `kind`.
@@ -53,6 +74,7 @@ impl HostInterface {
         HostInterface {
             prelude: format!("{}\n{}", prelude.into(), vocab.prelude),
             vocab,
+            lowered: Arc::default(),
         }
     }
 
@@ -75,6 +97,17 @@ impl HostInterface {
 
     pub fn vocab(&self) -> &Vocab {
         &self.vocab
+    }
+
+    /// Check `source` under this host's prelude and vocabulary, lowering the
+    /// prelude on the first call only.
+    pub fn check(&self, source: &str) -> Result<Checked, Vec<GoatError>> {
+        let lowered = self
+            .lowered
+            .get_or_init(|| goat_checker::lower_prelude(&self.prelude, &self.vocab))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        goat_checker::check_lowered(lowered, source, &mut Default::default())
     }
 }
 

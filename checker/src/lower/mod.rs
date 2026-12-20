@@ -152,6 +152,22 @@ pub fn lower_with_vocab(
     vocab: &Vocab,
     source: &str,
 ) -> Result<Lowered, Vec<GoatError>> {
+    lower_prelude(prelude, vocab)?.lower_user(source)
+}
+
+/// A prelude parsed and lowered against a vocabulary, ready to have any number
+/// of programs lowered after it. Lowering the prelude dominates the cost of
+/// checking a small program, so a host holds this and reuses it.
+#[derive(Clone)]
+pub struct PreludeLowered {
+    ctx: Lower,
+    root: Expr,
+    vocab: Vocab,
+}
+
+/// Parse and lower `prelude` with the tags and decoders of `vocab` in scope.
+/// Parse errors abort; every one the recovering parse found is returned.
+pub fn lower_prelude(prelude: &str, vocab: &Vocab) -> Result<PreludeLowered, Vec<GoatError>> {
     let mut ctx = Lower::default();
     for tag in vocab.tag_names() {
         ctx.tags.by_name.insert(tag.to_string(), None);
@@ -167,43 +183,62 @@ pub fn lower_with_vocab(
     ctx.tags
         .groups
         .push(key.tags.iter().map(|(tag, _)| tag.clone()).collect());
-    let mut prelude_root = ctx.lower_source(prelude, FileId::Prelude)?;
-
-    ctx.names.prelude_scope = defined_names(&prelude_root);
-    let user_root = ctx.lower_source(source, FileId::User)?;
-
-    let root = if matches!(prelude_root.kind, ExprKind::Unit) {
-        user_root
-    } else {
-        if let Err(e) = graft(&mut prelude_root, user_root) {
-            ctx.diag.errors.push(e);
-        }
-        prelude_root
-    };
-    let mut root = root;
-    let interactive = ctx.make_interactive(&mut root, vocab);
-    let mut groups: Vec<Arc<Group>> = Vec::new();
-    for group in ctx.tags.by_name.values().flatten() {
-        if !group.name.is_empty() && !groups.iter().any(|g| Arc::ptr_eq(g, group)) {
-            groups.push(group.clone());
-        }
-    }
-    Ok(Lowered {
+    let root = ctx.lower_source(prelude, FileId::Prelude)?;
+    ctx.names.prelude_scope = defined_names(&root);
+    Ok(PreludeLowered {
+        ctx,
         root,
-        dot_calls: ctx.rewrites.dot_calls,
-        takes: ctx.rewrites.takes,
-        errors: ctx.diag.errors,
-        warnings: ctx.diag.warnings,
-        interactive,
-        tag_ranks: ctx.tags.ranks,
-        tag_groups: ctx.tags.groups,
-        groups,
+        vocab: vocab.clone(),
     })
+}
+
+impl PreludeLowered {
+    pub fn vocab(&self) -> &Vocab {
+        &self.vocab
+    }
+
+    /// Lower `source` after the prelude, making it the `rest` of the prelude's
+    /// chain of `Let`s, so every prelude name is in scope for it. Spans keep
+    /// the file they came from. Parse errors abort; name-resolution errors
+    /// are collected so the inferer can still run and report type errors in
+    /// the same pass.
+    pub fn lower_user(&self, source: &str) -> Result<Lowered, Vec<GoatError>> {
+        let mut ctx = self.ctx.clone();
+        let mut prelude_root = self.root.clone();
+        let user_root = ctx.lower_source(source, FileId::User)?;
+
+        let mut root = if matches!(prelude_root.kind, ExprKind::Unit) {
+            user_root
+        } else {
+            if let Err(e) = graft(&mut prelude_root, user_root) {
+                ctx.diag.errors.push(e);
+            }
+            prelude_root
+        };
+        let interactive = ctx.make_interactive(&mut root, &self.vocab);
+        let mut groups: Vec<Arc<Group>> = Vec::new();
+        for group in ctx.tags.by_name.values().flatten() {
+            if !group.name.is_empty() && !groups.iter().any(|g| Arc::ptr_eq(g, group)) {
+                groups.push(group.clone());
+            }
+        }
+        Ok(Lowered {
+            root,
+            dot_calls: ctx.rewrites.dot_calls,
+            takes: ctx.rewrites.takes,
+            errors: ctx.diag.errors,
+            warnings: ctx.diag.warnings,
+            interactive,
+            tag_ranks: ctx.tags.ranks,
+            tag_groups: ctx.tags.groups,
+            groups,
+        })
+    }
 }
 
 /// The names in scope, innermost binding first. A name's bindings are stacked
 /// under it, so resolving one costs the same however many scopes are open.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Scopes {
     visible: HashMap<String, Vec<(Symbol, usize)>>,
     /// Each frame's start in `trail`.
@@ -268,7 +303,7 @@ fn span_in(file: FileId, pair: &Node) -> Span {
 }
 
 /// The counters that number every symbol and expression lowering creates.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Ids {
     symbol: Symbol,
     expr: ExprId,
@@ -289,14 +324,14 @@ impl Ids {
 }
 
 /// What lowering reports: the errors that stop a program and the warnings that don't.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Diagnostics {
     errors: Vec<GoatError>,
     warnings: Vec<GoatError>,
 }
 
 /// Name resolution: what is bound where, and which names are types.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Names {
     scopes: Scopes,
     /// Function bindings seen by a group pre-pass, keyed by the start of the
@@ -312,7 +347,7 @@ struct Names {
 }
 
 /// The tag namespace.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Tags {
     /// Every declared tag, built-in and written: one flat namespace for the
     /// whole program, each tag with the closed group it belongs to, if any.
@@ -333,7 +368,7 @@ impl Tags {
 
 /// The dot calls and takes lowering rewrites, which the checker later reads
 /// back by id, and the methods still waiting for a record to claim them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Rewrites {
     dot_calls: HashMap<ExprId, DotCall>,
     takes: HashMap<ExprId, Take>,
@@ -344,13 +379,13 @@ struct Rewrites {
 }
 
 /// How much of the nesting and expansion limits the program has used.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Budget {
     depth: usize,
     list_leaves: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Lower {
     ids: Ids,
     diag: Diagnostics,

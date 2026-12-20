@@ -69,7 +69,7 @@ pub fn compile(
     target: Target,
     host: &HostInterface,
 ) -> Result<Compiled, Vec<GoatError>> {
-    let mut checked = goat_checker::check_with_vocab(host.prelude(), host.vocab(), source)?;
+    let mut checked = host.check(source)?;
     let warnings = std::mem::take(&mut checked.typed.warnings);
     let profile = match target {
         Target::Wasm(profile) | Target::Llvm(profile) => profile,
@@ -102,7 +102,7 @@ pub fn compile(
 /// Parse and type-check `source` against the vocabulary of `host`, returning the
 /// program's type and the checker's non-fatal warnings.
 pub fn check(source: &str, host: &HostInterface) -> Result<(Ty, Vec<GoatError>), Vec<GoatError>> {
-    let checked = goat_checker::check_with_vocab(host.prelude(), host.vocab(), source)?;
+    let checked = host.check(source)?;
     Ok((checked.typed.root_ty, checked.typed.warnings))
 }
 
@@ -191,8 +191,7 @@ mod tests {
     #[test]
     fn a_malformed_program_is_a_compiler_error_not_a_module() {
         let host = HostInterface::of(HostKind::Turtle);
-        let checked =
-            goat_checker::check_with_vocab(host.prelude(), host.vocab(), "1").expect("checks");
+        let checked = host.check("1").expect("checks");
         let mut program = goat_mir::mono_for(&checked, Profile::Desktop).expect("lowers");
         assert!(verify_mir(&program).is_ok());
         program.funcs.clear();
