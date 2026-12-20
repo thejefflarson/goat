@@ -63,18 +63,25 @@ $ goat build FILE -o OUT # compile to a WebAssembly module
 $ goat run FILE          # compile and run
 ```
 
-The one backend emits WebAssembly. `goat build` writes the module; `goat run`
+`goat build` writes a WebAssembly module (or, with the LLVM backend, a native binary); `goat run`
 executes it under wasmtime with the turtle as its host.
 
 ## Layout
 
 | Crate | Role |
 |---|---|
-| `parser` | the grammar (pest) |
+| `parser` | the grammar (a PEG interpreter) and the concrete syntax tree |
+| `unify` | the type language and the unifier, verified with Verus |
+| `cert` | the certificate checker for certified acceptance |
 | `checker` | lowering, name resolution, and type inference |
 | `mir` | monomorphization and the mid-level IR |
-| `wasm` | the WebAssembly backend, emitted from MIR |
+| `abi` | the contract between a compiled module and whatever runs it |
+| `wasm`, `llvm` | the WebAssembly and LLVM IR backends, emitted from MIR |
 | `goat` | the facade: compile, check and run for embedders |
+| `interface` | the hosts goat ships: their declarations and vocabularies |
 | `cli` | the `goat` command |
+| `native`, `wamr`, `board`, `web`, `hosts/apple/engine` | hosts and runtimes: native LLVM, WAMR, boards, the browser, Apple |
+| `testkit`, `conformance` | shared test helpers and the conformance suite |
 
-See [`docs/plan.md`](docs/plan.md) for the roadmap.
+[`docs/architecture.md`](docs/architecture.md) maps every crate and the pipeline; see
+[`docs/plan.md`](docs/plan.md) for the roadmap.

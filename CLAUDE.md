@@ -21,17 +21,16 @@ wrong state unrepresentable *before* you reach for a comment.
 
 ## Code structure
 
-[ADR 0046](docs/adr/0046-clean-architecture-and-file-size-policy.md) is the
-design the code follows: plain data and free functions with exhaustive `match`,
-traits and `dyn` only at real boundaries, a functional core in an imperative
-shell, errors as values, deep single-responsibility modules, the rule of three,
-and one canonical definition per concept.
+[ADR 0046](docs/adr/0046-clean-architecture-and-file-size-policy.md) is guidance, judged
+in review, not a rulebook: plain data and exhaustive `match` first; a function
+that reads as `x.verb()` is a method; a long argument list becomes a struct or a
+method on the part that owns the state; traits and `dyn` at real boundaries; a
+functional core in an imperative shell; errors as values; deep
+single-responsibility modules; the rule of three; one canonical definition per
+concept.
 
-- A file MUST NOT pass 6,000 lines and SHOULD stay near 1,000. Split only along
-  a responsibility, and name the module for it.
-- A new `trait` or `dyn` MUST be a real boundary and go in
-  `.github/structure/dyn-trait-allowlist`; the CI structure lints
-  (`.github/scripts/`) enforce both rules.
+- A file MUST NOT pass 6,000 lines and SHOULD stay near 1,000 (CI enforces the
+  6,000). Split only along a responsibility, and name the module for it.
 
 ## Working norms
 
@@ -75,8 +74,8 @@ and one canonical definition per concept.
   carries a source span.
 - **Tests.** Every feature gets a checker test and, where it runs, an
   end-to-end run test. Examples go in `examples/`.
-- **Portability.** The compiler crates (`parser`, `checker`, `unify`, and the
-  future `mir`/`wasm`) must build for `wasm32-unknown-unknown` — keep native-only deps
+- **Portability.** The compiler crates (`parser`, `checker`, `unify`, `cert`, `abi`,
+  `mir`, `wasm` and `llvm`) must build for `wasm32-unknown-unknown` — keep native-only deps
   (wasmtime, filesystem, `cc`) out of them.
 - **Worktrees.** All work MUST live inside this repo. Create every git worktree
   under `.claude/worktrees/` (gitignored, so it never shows in `git status`) —
