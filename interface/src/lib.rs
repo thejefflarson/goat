@@ -107,7 +107,11 @@ impl HostInterface {
             .get_or_init(|| goat_checker::lower_prelude(&self.prelude, &self.vocab))
             .as_ref()
             .map_err(Clone::clone)?;
-        goat_checker::check_lowered(lowered, source, &mut Default::default())
+        goat_checker::check(
+            source,
+            &goat_checker::CheckOptions::new(lowered),
+            &mut Default::default(),
+        )
     }
 }
 

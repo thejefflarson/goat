@@ -1,7 +1,7 @@
 //! The turtle host, which every test that names no host of its own runs under.
 
 use goat_checker::lower::{Lowered, PreludeLowered, lower_with_vocab};
-use goat_checker::{Checked, GoatError, Vocab, check_lowered, check_with_stats as check_stats};
+use goat_checker::{CheckOptions, Checked, GoatError, Vocab};
 use goat_interface::turtle;
 use goat_interface::{HostInterface, HostKind};
 use goat_unify::stats::{CallClass, Stats};
@@ -35,10 +35,33 @@ pub fn check_with_stats(
     stats: &mut Stats,
 ) -> Result<Checked, Vec<GoatError>> {
     if prelude == PRELUDE {
-        check_lowered(LOWERED.as_ref().map_err(Clone::clone)?, source, stats)
+        goat_checker::check(
+            source,
+            &CheckOptions::new(LOWERED.as_ref().map_err(Clone::clone)?),
+            stats,
+        )
     } else {
-        check_stats(prelude, &vocab(), source, stats)
+        check_with_vocab_stats(prelude, &vocab(), source, stats)
     }
+}
+
+/// Check `source` under `prelude` and `vocab`, lowering the prelude for this check alone.
+pub fn check_with_vocab(
+    prelude: &str,
+    vocab: &Vocab,
+    source: &str,
+) -> Result<Checked, Vec<GoatError>> {
+    check_with_vocab_stats(prelude, vocab, source, &mut Stats::default())
+}
+
+fn check_with_vocab_stats(
+    prelude: &str,
+    vocab: &Vocab,
+    source: &str,
+    stats: &mut Stats,
+) -> Result<Checked, Vec<GoatError>> {
+    let lowered = goat_checker::lower_prelude(prelude, vocab)?;
+    goat_checker::check(source, &CheckOptions::new(&lowered), stats)
 }
 
 /// The unifier work `stats` counted, which does not depend on the machine: the top-level

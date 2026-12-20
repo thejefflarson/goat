@@ -699,7 +699,7 @@ fn intern_index<T: PartialEq>(items: &mut Vec<T>, item: T) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use goat_checker::check_with_prelude;
+    use goat_testkit::turtle::check_with_prelude;
 
     #[test]
     fn the_step_limit_blames_the_use_site_that_asked_for_the_specialization() {

@@ -1,6 +1,7 @@
 use super::numbers::default_numbers;
 use super::{
-    Carried, Diagnostics, DotCalls, Inferer, Outputs, RESOLVE_DEPTHS, Scope, Solver, Typed, expr,
+    Carried, Diagnostics, Inferer, Outputs, ProgramFacts, RESOLVE_DEPTHS, Scope, Solver, Typed,
+    expr,
 };
 use crate::error::GoatError;
 use crate::hir::{Expr, ExprKind, Interactive, Span, Symbol};
@@ -93,7 +94,7 @@ pub(super) fn infer_with_variable_markers(
     root: &Expr,
     interactive: Option<&Interactive>,
     vocab: &Vocab,
-    dots: DotCalls,
+    dots: ProgramFacts,
     stats: &mut Stats,
 ) -> (Typed, Vec<GoatError>) {
     let mut inf = Inferer {

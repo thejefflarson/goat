@@ -222,7 +222,8 @@ fn the_pictures_render_to_their_goldens() {
 
 /// The picture the MIR interpreter draws for `events`.
 fn interpreted(source: &str, events: &[Event]) -> Vec<SceneCommand> {
-    let checked = goat_checker::check_with_vocab(interface().prelude(), &vocab(), source).unwrap();
+    let checked =
+        goat_testkit::turtle::check_with_vocab(interface().prelude(), &vocab(), source).unwrap();
     let program = goat_mir::mono(&checked).unwrap();
     let mut host = SceneHost::default();
     let (mut session, mut model) = Session::setup(&program, &mut host).unwrap();

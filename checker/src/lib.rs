@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 //! The goat type checker: parse → lower (name resolution) → Hindley-Milner
-//! inference. The entry point is [`check_with_vocab`].
+//! inference. The entry point is [`check`].
 
 pub mod captures;
 pub mod error;
@@ -51,51 +51,57 @@ pub struct Checked {
 /// The standard library: the definitions every program starts with, whatever its host.
 pub const STDLIB: &str = include_str!("../../prelude/prelude.goat");
 
-/// Parse, name-resolve, and type-check `source` with `prelude` in scope, against
-/// a host that sends and draws nothing (see [`check_with_vocab`] for one that
-/// does).
+/// How [`check`] runs: against which lowered prelude, and whether to infer
+/// only the part of it a program reaches.
+pub struct CheckOptions<'a> {
+    pub prelude: &'a lower::PreludeLowered,
+    /// Infer only the prelude a program reaches. A run-once program whose final
+    /// value is not a number, boolean, string or unit is shown by the prelude's
+    /// `print`, which pruning would otherwise drop, so such a program is checked
+    /// again with `print` kept.
+    pub prune: bool,
+}
+
+impl<'a> CheckOptions<'a> {
+    /// Pruning options over `prelude`.
+    pub fn new(prelude: &'a lower::PreludeLowered) -> Self {
+        CheckOptions {
+            prelude,
+            prune: true,
+        }
+    }
+}
+
+/// Parse, name-resolve, and type-check `source` against the prelude and host
+/// vocabulary of `options`, adding what the unifier counted to `stats`, accepted
+/// or not. Every accepted program is also shown to certification shadowing
+/// ([`export::shadow`]).
 ///
 /// Returns every diagnostic found. Lowering (name resolution) and inference
 /// errors are reported together; parse errors are returned without the rest. The
 /// binding-order check runs only on a program that type-checks.
-pub fn check_with_prelude(prelude: &str, source: &str) -> Result<Checked, Vec<GoatError>> {
-    check_with_vocab(prelude, &Vocab::empty(), source)
-}
-
-/// Like [`check_with_prelude`], against the vocabulary of a host: the events
-/// `update` may handle, the shapes `draw` may return and the keys they carry.
-/// `prelude` must already hold the goat source of `vocab`'s decoders.
-pub fn check_with_vocab(
-    prelude: &str,
-    vocab: &Vocab,
+pub fn check(
     source: &str,
-) -> Result<Checked, Vec<GoatError>> {
-    check_with_stats(prelude, vocab, source, &mut Stats::default())
-}
-
-/// [`check_with_vocab`] that adds what the unifier counted to `stats`, accepted or not.
-pub fn check_with_stats(
-    prelude: &str,
-    vocab: &Vocab,
-    source: &str,
+    options: &CheckOptions,
     stats: &mut Stats,
 ) -> Result<Checked, Vec<GoatError>> {
-    check_lowered(&lower_prelude(prelude, vocab)?, source, stats)
-}
-
-/// [`check_with_stats`] with the prelude already lowered, which a host that
-/// checks many programs does once.
-pub fn check_lowered(
-    prelude: &lower::PreludeLowered,
-    source: &str,
-    stats: &mut Stats,
-) -> Result<Checked, Vec<GoatError>> {
-    let checked = check_pruning_lowered(prelude, source, true, stats)?;
+    let prelude = options.prelude;
+    validate(prelude.vocab())?;
+    let mut checked = check_keeping(prelude, source, options.prune, &[], stats)?;
+    let shown = checked.interactive.is_none()
+        && matches!(
+            checked.typed.root_ty,
+            Ty::Record(_) | Ty::Variant(_) | Ty::Func(..) | Ty::Rec(..)
+        );
+    if options.prune && shown {
+        checked = check_keeping(prelude, source, options.prune, &["print"], stats)?;
+    }
     export::shadow(&checked);
     Ok(checked)
 }
 
-/// Validate `vocab` and lower `prelude` against it, once, for [`check_lowered`].
+/// Validate `vocab` and lower `prelude` against it, once, for [`check`]. `prelude`
+/// must already hold the goat source of `vocab`'s decoders.
 pub fn lower_prelude(
     prelude: &str,
     vocab: &Vocab,
@@ -111,40 +117,6 @@ fn validate(vocab: &Vocab) -> Result<(), Vec<GoatError>> {
             format!("the host's vocabulary is invalid: {message}"),
         )]
     })
-}
-
-/// [`check_with_vocab`], inferring the whole prelude unless `prune`. A
-/// run-once program whose final value is not a number, boolean, string or unit
-/// is shown by the prelude's `print`, which pruning would otherwise drop, so
-/// such a program is checked again with `print` kept.
-pub fn check_pruning(
-    prelude: &str,
-    vocab: &Vocab,
-    source: &str,
-    prune: bool,
-    stats: &mut Stats,
-) -> Result<Checked, Vec<GoatError>> {
-    check_pruning_lowered(&lower_prelude(prelude, vocab)?, source, prune, stats)
-}
-
-/// [`check_pruning`] with the prelude already lowered.
-pub fn check_pruning_lowered(
-    prelude: &lower::PreludeLowered,
-    source: &str,
-    prune: bool,
-    stats: &mut Stats,
-) -> Result<Checked, Vec<GoatError>> {
-    validate(prelude.vocab())?;
-    let checked = check_keeping(prelude, source, prune, &[], stats)?;
-    let shown = checked.interactive.is_none()
-        && matches!(
-            checked.typed.root_ty,
-            Ty::Record(_) | Ty::Variant(_) | Ty::Func(..) | Ty::Rec(..)
-        );
-    if prune && shown {
-        return check_keeping(prelude, source, prune, &["print"], stats);
-    }
-    Ok(checked)
 }
 
 fn check_keeping(
@@ -177,10 +149,10 @@ fn check_keeping(
             tags: BTreeSet::new(),
         }
     };
-    let mut dots = infer::DotCalls::new(lowered.dot_calls, lowered.takes, source.to_string());
-    dots.pruned_matches = matched;
-    dots.groups = lowered.groups;
-    let mut typed = infer::infer_program(&root, lowered.interactive.as_ref(), vocab, dots, stats)?;
+    let mut facts = infer::ProgramFacts::new(lowered.dot_calls, lowered.takes, source.to_string());
+    facts.pruned_matches = matched;
+    facts.groups = lowered.groups;
+    let mut typed = infer::infer_program(&root, lowered.interactive.as_ref(), vocab, facts, stats)?;
     typed.warnings.splice(0..0, lowered.warnings);
     let generalized = typed
         .schemes

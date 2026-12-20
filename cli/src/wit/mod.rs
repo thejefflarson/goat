@@ -230,7 +230,7 @@ fn snake(kebab: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use goat_checker::check_with_prelude;
+    use goat_testkit::turtle::check_with_prelude;
 
     const TURTLE: &str = r#"
 package goat:turtle;

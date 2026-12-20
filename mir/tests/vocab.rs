@@ -2,11 +2,12 @@
 //! types (ADR 0020): a second host's constructors and scene calls come out of
 //! its `Vocab`, with no backend code written for its tags.
 
+use goat_checker::Vocab;
 use goat_checker::ty::{Group, Row, Ty};
 use goat_checker::vocab::{Decode, EventTag, SceneCalls, ShapeTag, payload_list};
-use goat_checker::{Vocab, check_with_vocab};
 use goat_mir::frame::Wire;
 use goat_mir::*;
+use goat_testkit::turtle::check_with_vocab;
 
 fn record<const N: usize>(fields: [(&str, Ty); N]) -> Ty {
     Ty::Record(Row::of(

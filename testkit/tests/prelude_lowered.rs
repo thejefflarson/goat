@@ -2,8 +2,8 @@
 //! afresh for every program.
 
 use goat_checker::lower::lower_with_vocab;
-use goat_checker::{check_lowered, check_with_vocab, lower_prelude};
-use goat_testkit::turtle::{PRELUDE, vocab};
+use goat_checker::{CheckOptions, check, lower_prelude};
+use goat_testkit::turtle::{PRELUDE, check_with_vocab, vocab};
 use goat_unify::stats::Stats;
 
 const PROGRAMS: &[&str] = &[
@@ -20,7 +20,7 @@ const PROGRAMS: &[&str] = &[
 fn checking_against_a_reused_prelude_matches_checking_afresh() {
     let lowered = lower_prelude(PRELUDE, &vocab()).expect("the prelude lowers");
     for source in PROGRAMS.iter().chain(PROGRAMS) {
-        let reused = check_lowered(&lowered, source, &mut Stats::default());
+        let reused = check(source, &CheckOptions::new(&lowered), &mut Stats::default());
         let fresh = check_with_vocab(PRELUDE, &vocab(), source);
         match (reused, fresh) {
             (Ok(a), Ok(b)) => {
