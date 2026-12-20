@@ -27,7 +27,9 @@ pub mod render;
 pub mod sites;
 
 #[cfg(feature = "alloc")]
-pub use host::{Boundary, Host, NoHost, check_color};
+pub use host::{
+    Boundary, Host, INTRINSICS, NoHost, check_color, is_intrinsic, is_intrinsic_module,
+};
 #[cfg(feature = "alloc")]
 pub use host_value::HostValue;
 #[cfg(feature = "alloc")]

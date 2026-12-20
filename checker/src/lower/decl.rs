@@ -111,8 +111,18 @@ impl Lower {
         let signature = required(inner.next(), "foreign has a signature");
         let mut types = signature.children();
         let ret = required(types.next_back(), "a signature ends in a return type");
-        let params = types.map(|t| self.boundary(&t, "take")).collect();
+        let params: Vec<Boundary> = types.map(|t| self.boundary(&t, "take")).collect();
         let ret = self.boundary(&ret, "return");
+        if goat_abi::is_intrinsic_module(&module)
+            && !goat_abi::is_intrinsic(&module, &name, &params, &ret)
+        {
+            self.diag.errors.push(GoatError::new(
+                span,
+                format!(
+                    "the compiler provides `{module}` itself and has no function `{name}` of this type"
+                ),
+            ));
+        }
         self.node(
             span,
             ExprKind::Foreign {
