@@ -19,7 +19,7 @@ tempfile = "3.27.0"
 goat = { path = "../goat", features = ["native"] }
 goat_checker = { path = "../checker" }
 goat_testkit = { path = "../testkit" }
-wasmtime = "51.0.0"
+wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "pulley", "runtime", "std"] }
 
 [lints]
 workspace = true

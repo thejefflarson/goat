@@ -584,7 +584,11 @@ const FRAME_IMPORTER: &str = r#"(module
 fn a_frame_outside_the_guests_memory_or_malformed_traps_the_guest_without_a_panic() {
     use goat::SceneHost;
     use goat::runtime::Guest;
-    let mut guest = Guest::new(FRAME_IMPORTER.as_bytes(), SceneHost::default()).expect("links");
+    let mut guest = Guest::new(
+        &wat::parse_str(FRAME_IMPORTER).expect("valid wat"),
+        SceneHost::default(),
+    )
+    .expect("links");
     for (ptr, len) in [
         (65_536, 1),
         (65_535, 2),

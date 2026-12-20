@@ -29,6 +29,7 @@ test = true
 
 [dev-dependencies]
 goat_testkit = { path = "../testkit" }
+wat = "1.263.0"
 
 [[test]]
 name = "canvas"
