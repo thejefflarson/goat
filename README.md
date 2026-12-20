@@ -59,12 +59,14 @@ To embed goat in your own application, see [`docs/embedding.md`](docs/embedding.
 
 ```console
 $ goat check FILE        # parse and type-check; prints the program's type
-$ goat build FILE -o OUT # compile to a WebAssembly module
-$ goat run FILE          # compile and run
+$ goat build FILE -o OUT # compile to a native executable (needs clang)
+$ goat build --wasm FILE -o OUT # compile to a WebAssembly module instead
+$ goat run FILE          # compile to wasm and run
 ```
 
-`goat build` writes a WebAssembly module (or, with the LLVM backend, a native binary); `goat run`
-executes it under wasmtime with the turtle as its host.
+Wasm is for development and machine code is for release: `goat build` writes a native
+executable (LLVM IR linked by clang), and `--wasm` writes a WebAssembly module instead. `goat run`
+executes wasm under wasmtime with the turtle as its host.
 
 ## Layout
 

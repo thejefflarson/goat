@@ -1,4 +1,4 @@
-//! `goat build --native`: compile a program to LLVM IR, then have clang link it
+//! `goat build`: compile a program to LLVM IR, then have clang link it
 //! with the standalone runtime in `libgoat_native.a` (ADR 0042).
 
 use goat::{HostInterface, HostKind, Profile, Target};
@@ -65,7 +65,7 @@ pub fn find_clang() -> Result<String, String> {
         .find(|name| runs(name))
         .map(|name| name.to_string())
         .ok_or_else(|| {
-            format!("goat build --native needs clang, which is not installed: {MISSING_CLANG}")
+            format!("goat build needs clang, which is not installed: {MISSING_CLANG}; to build WebAssembly instead, run `goat build --wasm`")
         })
 }
 
@@ -200,7 +200,7 @@ pub fn is_app_path(out: &Path) -> bool {
 
 #[cfg(not(target_os = "macos"))]
 pub fn bundle(_: &str, _: &str, _: &Path) -> Result<(), String> {
-    Err("goat build --native writes .app bundles on macOS only".to_string())
+    Err("goat build writes .app bundles on macOS only".to_string())
 }
 
 /// Removes the bundle at `app` if goat made it, and refuses anything else there
@@ -247,7 +247,7 @@ pub fn bundle(ll: &str, source: &str, app: &Path) -> Result<(), String> {
     const CODESIGN: &str = "/usr/bin/codesign";
     if !Path::new(CODESIGN).is_file() {
         return Err(format!(
-            "goat build --native needs {CODESIGN} to sign a .app, which is missing"
+            "goat build needs {CODESIGN} to sign a .app, which is missing"
         ));
     }
     clear_previous_bundle(app)?;
@@ -311,7 +311,7 @@ pub fn link(ll: &str, source: &str, out: &Path) -> Result<(), String> {
 #[cfg(not(target_os = "macos"))]
 fn link_interactive(_: &str, _: &str, _: &Path) -> Result<(), String> {
     Err(
-        "goat build --native does not support interactive programs on this platform yet: \
+        "goat build does not support interactive programs on this platform yet: \
          their window host is AppKit, so they build on macOS only"
             .to_string(),
     )

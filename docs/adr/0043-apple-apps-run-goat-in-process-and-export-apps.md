@@ -249,3 +249,17 @@ The `pulley_spike/` crate is deleted. Its results and the decision they support 
 amendment above, and the crate itself is recorded at its last commit, `824e5ca5`
 (`git show 824e5ca5:pulley_spike/README.md`). The iPhone p95 frame-time gate is measured on the
 shipped `hosts/apple` app, not on a standalone spike.
+
+## Amendment (2026-12-19): Export App defaults to native; iOS runs wasm live and native exported
+
+The owner decided: "wasm is dev, and release is machine code" (see the 2026-12-19 amendment to
+[ADR 0042](0042-a-second-backend-emits-llvm-ir-for-native-binaries.md)).
+
+- **Decision 4 is superseded.** The Pulley Player no longer is the default Export App. Export App
+  defaults to a native build through ADR 0042's LLVM path, in the same bundle layout, and the
+  Player export becomes the option for a Mac without the Command Line Tools. The implementation
+  is a follow-up; until it lands, the shipped export is still the Player.
+- **Decision 5 follows the CLI:** `goat build -o Name.app` is now the native path with no flag.
+- **iOS.** Pulley, in process, remains the only wasm interpreter on iOS, so live programs run on
+  it. An iOS app exported ahead of time through the native backend is a supported path; the
+  export itself is a follow-up. Distribution (decision 7) stays deferred.

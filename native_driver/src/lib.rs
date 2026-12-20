@@ -4,14 +4,13 @@
 //! build. The runtime a built binary links is `goat_native`.
 //!
 //! - [`driver`] builds emitted IR into a shared library and runs it.
-//! - [`interactive`] drives an interactive program's exports (ADR 0015),
-//!   including a reload over the same heap.
+//! - [`interactive`] drives an interactive program's exports (ADR 0015).
 
 pub mod driver;
 pub mod interactive;
 
 pub use driver::{Library, NativeError, Run, Stopped, Versions, clang_available};
-pub use interactive::{Guest, Interactive, Object};
+pub use interactive::{Guest, Object};
 
 use goat::{GoatError, HostInterface, Profile};
 use std::fmt;

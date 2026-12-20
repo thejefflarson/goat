@@ -1,4 +1,4 @@
-//! The `main` of a standalone binary (ADR 0042). `goat build --native` links
+//! The `main` of a standalone binary (ADR 0042). `goat build` links
 //! the program's IR with a C `main` that calls [`goat_standalone_main`] from
 //! this crate's staticlib, handing it `goat_main` and the program's source.
 //! Printing goes to stdout, a trap prints what `goat run` prints and exits

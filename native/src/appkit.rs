@@ -1,4 +1,4 @@
-//! The macOS window host of `goat build --native` (ADR 0042): Swift and AppKit
+//! The macOS window host of `goat build` (ADR 0042): Swift and AppKit
 //! sources that `goat build` compiles with `swiftc` and links with the
 //! program and this crate's staticlib. Swift draws and handles input; the
 //! [`session`](crate::session) runs the program, and the header below is all

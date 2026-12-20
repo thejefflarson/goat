@@ -24,11 +24,13 @@ HIR + types   ── every user-facing error comes from here, with a source span
   ▼
 MIR (first-order, typed, backend-neutral)
   ├─ goat_wasm          WebAssembly module  (hosts: wasmtime, WAMR, the browser)
-  └─ goat_llvm          textual LLVM IR     (driver: goat_native_driver, which runs clang and dlopen; runtime: goat_native)
+  └─ goat_llvm          textual LLVM IR     (driver: goat_native_driver, which runs clang and dlopen for tests; runtime: goat_native)
 ```
 
 `goat` (the crate) wires the stages together: `goat::compile` takes source and a `HostInterface`
 and returns a wasm module; `goat::compile_ll` returns LLVM IR. The hosts run the result.
+
+**Wasm is for development, machine code is for release**, the same on every platform ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md), 2026-12-19 amendment). `goat build` writes a native executable and `goat build --wasm` a module; `goat run`, the editor and the hosts run wasm, which hot-reloads. The native backend has no hot reload.
 
 **Errors come only from the checker.** A user sees a diagnostic only from `parser` (a syntax
 error) or `checker` (lowering and inference), and every one carries a source span. A failure in
@@ -66,7 +68,7 @@ dependency; the second group is native-only or hosts a runtime.
 | Crate | Directory | What it does |
 | --- | --- | --- |
 | `goat_wasmtime` | [`wasmtime/`](../wasmtime/) | The wasmtime runtime: `run_to_end`, the `Interactive` frame driver, the canvas runner and the formatter's host. Only crates that run wasm under wasmtime depend on it ([ADR 0046](adr/0046-clean-architecture-and-file-size-policy.md)). |
-| `goat_cli` | [`cli/`](../cli/) | The `goat` binary: `run`, `check`, `build`, the turtle host, and the native build driver. |
+| `goat_cli` | [`cli/`](../cli/) | The `goat` binary: `run`, `check`, `build` (native by default, `--wasm` for a module), the turtle host, and the native build driver. |
 | `goat_native` | [`native/`](../native/) | The native runtime a built binary links, as an rlib and as `libgoat_native.a`: the host table and instance, traps, the watchdog and the window and headless adapters. Depends only on `goat_abi` and `goat_turtle`, never the compiler, so the CLI, macOS, an iOS app and a board link the same small archive ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md), 2026-12-19 amendment). |
 | `goat_native_driver` | [`native_driver/`](../native_driver/) | The driver for the LLVM backend: runs clang, `dlopen`s the result, and drives it against a Rust `Host`. Holds the tests that compile programs and run them natively. Depends on the compiler and on `goat_native`. |
 | `goat_wamr` | [`wamr/`](../wamr/) | Runs compiled modules under WAMR's fast interpreter, the runtime the boards use ([ADR 0019](adr/0019-on-device-wasm-runtime.md)). A conformance driver ([ADR 0018](adr/0018-native-first-test-drivers.md)): same `Host` and `Finished` as the wasmtime driver. |
@@ -181,7 +183,7 @@ Each large module is split along a responsibility it holds, not a size
 - `native/src/` (the runtime): `abi` (the `goat_host` table and `goat_instance` the generated code
   sees), `session` (the windowed binary's loop and watchdog), `standalone`, `appkit`, `turtle` (the
   SVG replay of the shared turtle's log), `adapter`, `stack`.
-- `native_driver/src/`: `driver` (clang and `dlopen`) and `interactive` (a loaded program and its reload).
+- `native_driver/src/`: `driver` (clang and `dlopen`) and `interactive` (a loaded program's raw exports, for tests).
 
 ## Where tests live
 

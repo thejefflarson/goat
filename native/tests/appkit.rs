@@ -1,6 +1,6 @@
 //! The AppKit host's Swift (ADR 0042): its frame decoder, colors and painter
 //! compile and pass their own checks (`native/appkit/tests/main.swift`). macOS
-//! only; the window itself is covered by `goat build --native`'s tests, which
+//! only; the window itself is covered by `goat build`'s tests, which
 //! run the linked binary headless.
 
 #![cfg(target_os = "macos")]

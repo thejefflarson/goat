@@ -1,8 +1,7 @@
 //! `goat` — the command-line driver.
 //!
 //! - `goat check FILE`   parse and type-check, printing the program's type.
-//! - `goat build FILE [-o OUT]`  compile to a WebAssembly module.
-//! - `goat build --native [--turtle|--canvas] FILE [-o OUT]`  compile to a native
+//! - `goat build [--turtle|--canvas] FILE [-o OUT]`  compile to a native
 //!   executable: LLVM IR linked by clang with `libgoat_native.a`, which this
 //!   executable carries; `$GOAT_NATIVE_LIB` or a copy beside it takes
 //!   precedence. `$GOAT_CLANG` names the clang to use. The
@@ -12,7 +11,10 @@
 //!   its AppKit host. The vocabulary is the canvas's (`Frame`, `Dot`, ...) or
 //!   the turtle's, read from the names the program uses; a program that names
 //!   neither is the turtle's, and one that names both is an error. `--turtle`
-//!   and `--canvas` choose instead, for `run` as well.
+//!   and `--canvas` choose instead, for `run` as well. Release builds are
+//!   machine code; wasm is for development (ADR 0042).
+//! - `goat build --wasm FILE [-o OUT]`  compile to a WebAssembly module, which
+//!   needs no clang. `--native` is accepted and changes nothing.
 //! - `goat run FILE [-o OUT.svg] [--timeout MS]`  compile and run under
 //!   wasmtime; `-o` saves the turtle's drawing as an SVG. A program runs as
 //!   long as it likes unless `--timeout` bounds it; `Ctrl-C` stops it either way.
@@ -26,7 +28,7 @@
 //!   a host's WIT world imports; what cannot cross the boundary yet is listed on
 //!   stderr.
 //!
-//! `build` and `run` take `--target desktop|embedded` (default `desktop`):
+//! `build --wasm` and `run` take `--target desktop|embedded` (default `desktop`):
 //! `embedded` makes an `Int` an `i32` and a `Float` an `f32`; with it,
 //! `--board c6|c3|rp2040` sizes the heap arena and call depth for that board
 //! (ADR 0029).
@@ -55,6 +57,8 @@ fn main() -> ExitCode {
     }
 }
 
+const BUILD_USAGE: &str = "usage: goat build FILE [-o OUT] [--turtle|--canvas] | goat build --wasm FILE [-o OUT] [--target desktop|embedded] [--board c6|c3|rp2040]";
+
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let command = args.get(1).map(String::as_str);
     match command {
@@ -68,30 +72,16 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             println!("{ty}");
             Ok(ExitCode::SUCCESS)
         }
-        Some("build") if args.get(2).map(String::as_str) == Some("--native") => {
-            let rest: Vec<String> = args[3..]
-                .iter()
-                .filter(|a| *a != "--canvas" && *a != "--turtle")
-                .cloned()
-                .collect();
-            let file = rest
-                .first()
-                .ok_or("usage: goat build --native [--turtle|--canvas] FILE [-o OUT]")?;
-            let source = read(file)?;
-            let host = choose_host(file, &source, &args[3..])?;
-            build_native(file, &source, parse_out_flag(&rest[1..]), host)
-        }
         Some("build") => {
-            let file = args.get(2).ok_or("usage: goat build FILE [-o OUT]")?;
-            let out = parse_out_flag(&args[3..]).unwrap_or_else(|| default_output(file));
-            let wasm = build(
-                file,
-                parse_target_flag(&args[3..])?,
-                parse_board_flag(&args[3..])?,
-            )?;
-            fs::write(&out, wasm).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
-            eprintln!("goat: wrote {}", out.display());
-            Ok(ExitCode::SUCCESS)
+            let flags = &args[2..];
+            let file = positional(flags).ok_or(BUILD_USAGE)?;
+            if flags.iter().any(|a| a == "--wasm") {
+                build_wasm(file, flags)
+            } else {
+                let source = read(file)?;
+                let host = choose_host(file, &source, flags)?;
+                build_native(file, &source, flags, host)
+            }
         }
         Some("run") => {
             let file = args
@@ -128,27 +118,33 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         _ => {
             eprintln!(
-                "usage: goat <check|build|run|fmt|wit> [--native] FILE [-o OUT] [--target desktop|embedded] [--board c6|c3|rp2040] [--timeout MS]"
+                "usage: goat <check|build|run|fmt|wit> FILE [-o OUT] [--wasm] [--target desktop|embedded] [--board c6|c3|rp2040] [--timeout MS]"
             );
             Ok(ExitCode::FAILURE)
         }
     }
 }
 
-/// `goat build --native`: link the program into an executable that prints to
-/// stdout, reports a trap as `goat run` does, and takes `-o FILE.svg` for the
-/// turtle's drawing. The executable is `OUT`, or the file's name without its
-/// extension.
+/// `goat build`: link the program into an executable that prints to stdout,
+/// reports a trap as `goat run` does, and takes `-o FILE.svg` for the turtle's
+/// drawing. The executable is `OUT`, or the file's name without its extension.
 fn build_native(
     file: &str,
     source: &str,
-    out: Option<PathBuf>,
+    flags: &[String],
     host: HostKind,
 ) -> Result<ExitCode, String> {
+    for flag in ["--target", "--board"] {
+        if flags.iter().any(|a| a == flag) {
+            return Err(format!(
+                "{flag} sizes a WebAssembly module: add --wasm to build one"
+            ));
+        }
+    }
     let ll = goat_cli::native_build::emit_ir(source, host).map_err(|errors| {
         render_errors(file, source, HostInterface::of(host).prelude(), &errors)
     })?;
-    let out = out.unwrap_or_else(|| Path::new(file).with_extension(""));
+    let out = parse_out_flag(flags).unwrap_or_else(|| Path::new(file).with_extension(""));
     if goat_cli::native_build::is_app_path(&out) {
         goat_cli::native_build::bundle(&ll, source, &out)?;
     } else {
@@ -156,6 +152,30 @@ fn build_native(
     }
     eprintln!("goat: wrote {}", out.display());
     Ok(ExitCode::SUCCESS)
+}
+
+/// `goat build --wasm`: write the program as a WebAssembly module.
+fn build_wasm(file: &str, flags: &[String]) -> Result<ExitCode, String> {
+    let out = parse_out_flag(flags).unwrap_or_else(|| default_output(file));
+    let wasm = build(file, parse_target_flag(flags)?, parse_board_flag(flags)?)?;
+    fs::write(&out, wasm).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+    eprintln!("goat: wrote {}", out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The first argument that is neither a flag nor a flag's value.
+fn positional(args: &[String]) -> Option<&String> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" | "--target" | "--board" | "--timeout" | "--world" => {
+                it.next();
+            }
+            flag if flag.starts_with('-') => {}
+            _ => return Some(a),
+        }
+    }
+    None
 }
 
 /// The host `source` is written for: `--turtle` or `--canvas` in `flags` if
