@@ -1,7 +1,7 @@
 //! Embed goat in a Rust program: describe what the host offers, compile a
 //! script against it, and run it with a host that answers the script's calls.
 //!
-//!     cargo run -p goat --features native --example embed
+//!     cargo run -p goat_wasmtime --example embed
 
 use goat::{Boundary, GoatError, Host, HostInterface, HostValue};
 use goat_wasmtime::run_to_end;
