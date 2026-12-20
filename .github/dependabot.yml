@@ -7,6 +7,18 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      # wasmtime pins one wasm-tools release; bumping any of these alone
+      # splits the lockfile into duplicate builds.
+      wasm-tools:
+        patterns:
+          - "wasmtime*"
+          - "wasm-encoder"
+          - "wasmparser"
+          - "wasmprinter"
+          - "wit-parser"
+          - "wat"
+          - "wast"
   - package-ecosystem: "npm"
     directory: "/web"
     schedule:

@@ -925,7 +925,7 @@ mod tests {
         pulley(&mut config).unwrap();
         let engine = Engine::new(&config).unwrap();
         assert!(engine.is_pulley());
-        let module = Module::new(&engine, TAIL_LOOP).unwrap();
+        let module = Module::new(&engine, wat::parse_str(TAIL_LOOP).unwrap()).unwrap();
         let mut store = Store::new(&engine, ());
         store.set_epoch_deadline(1);
         let instance = Instance::new(&mut store, &module, &[]).unwrap();
