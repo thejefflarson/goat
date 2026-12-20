@@ -181,28 +181,20 @@ pub struct ForeignFn {
 
 impl ForeignFn {
     /// The `math` and `text` functions the compiler implements itself rather
-    /// than importing from the host.
+    /// than importing from the host. The checker has already rejected any
+    /// declaration in those modules that is not in `goat_abi::INTRINSICS`.
     pub fn intrinsic(&self) -> Option<Intrinsic> {
-        match (
-            self.module.as_str(),
-            self.name.as_str(),
-            &self.params[..],
-            self.ret,
-        ) {
-            ("math", "sqrt", [MTy::Float], MTy::Float) => Some(Intrinsic::Float(FloatFn::Sqrt)),
-            ("math", "truncate", [MTy::Float], MTy::Int) => {
-                Some(Intrinsic::Float(FloatFn::Truncate))
-            }
-            ("text", "byte_length", [STR], MTy::Int) => Some(Intrinsic::ByteLength),
-            ("text", "byte_at", [STR, MTy::Int], MTy::Int) => Some(Intrinsic::ByteAt),
-            ("text", "char_count", [STR], MTy::Int) => Some(Intrinsic::CharCount),
-            ("text", "char_at", [STR, MTy::Int], STR) => Some(Intrinsic::CharAt),
+        match (self.module.as_str(), self.name.as_str()) {
+            ("math", "sqrt") => Some(Intrinsic::Float(FloatFn::Sqrt)),
+            ("math", "truncate") => Some(Intrinsic::Float(FloatFn::Truncate)),
+            ("text", "byte_length") => Some(Intrinsic::ByteLength),
+            ("text", "byte_at") => Some(Intrinsic::ByteAt),
+            ("text", "char_count") => Some(Intrinsic::CharCount),
+            ("text", "char_at") => Some(Intrinsic::CharAt),
             _ => None,
         }
     }
 }
-
-const STR: MTy = MTy::Ptr(HeapKind::Str);
 
 /// A foreign binding the compiler lowers to a MIR node of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -711,4 +703,22 @@ pub fn effects(e: &Expr) -> Vec<Effect> {
         _ => {}
     });
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_listed_intrinsic_lowers_without_an_import() {
+        for (module, name, ..) in goat_abi::INTRINSICS {
+            let foreign = ForeignFn {
+                module: module.to_string(),
+                name: name.to_string(),
+                params: Vec::new(),
+                ret: MTy::Float,
+            };
+            assert!(foreign.intrinsic().is_some(), "{module}.{name}");
+        }
+    }
 }

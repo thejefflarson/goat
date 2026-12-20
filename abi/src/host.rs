@@ -42,6 +42,39 @@ impl Boundary {
     }
 }
 
+/// Every `math` and `text` function the compiler implements itself, as
+/// `(module, name, parameter types, result type)` in the names a `foreign`
+/// signature writes. The checker rejects any other declaration in those
+/// modules; `goat_mir` lowers these without a host import.
+pub const INTRINSICS: &[(&str, &str, &[&str], &str)] = &[
+    ("math", "sqrt", &["Number"], "Number"),
+    ("math", "truncate", &["Number"], "Int"),
+    ("text", "byte_length", &["String"], "Int"),
+    ("text", "byte_at", &["String", "Int"], "Int"),
+    ("text", "char_count", &["String"], "Int"),
+    ("text", "char_at", &["String", "Int"], "String"),
+];
+
+/// Whether `module` is one the compiler owns, so a declaration in it must be
+/// in [`INTRINSICS`].
+pub fn is_intrinsic_module(module: &str) -> bool {
+    INTRINSICS.iter().any(|(m, ..)| *m == module)
+}
+
+/// Whether `module.name` with this signature is in [`INTRINSICS`].
+pub fn is_intrinsic(module: &str, name: &str, params: &[Boundary], ret: &Boundary) -> bool {
+    let is = |names: &[&str], types: &[Boundary]| {
+        names.len() == types.len()
+            && names
+                .iter()
+                .zip(types)
+                .all(|(n, t)| Boundary::named(n).as_ref() == Some(t))
+    };
+    INTRINSICS.iter().any(|(m, n, p, r)| {
+        *m == module && *n == name && is(p, params) && is(&[r], core::slice::from_ref(ret))
+    })
+}
+
 pub trait Host {
     /// The type of the function `name` in `module`, or `None` if the host
     /// does not provide it. Compiled code only carries wasm value types, so a

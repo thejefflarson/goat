@@ -443,3 +443,22 @@ fn the_same_name_in_another_module_is_another_type() {
                   show(make())";
     assert!(!checks(NO_PRELUDE, source), "{source} should not check");
 }
+
+#[test]
+fn an_unknown_compiler_function_is_an_error_at_the_declaration() {
+    let source = "f = foreign \"math\" \"sqrt\" (Int) -> Int\nf(4)";
+    let error = first_error(NO_PRELUDE, source);
+    assert_eq!(
+        goat_testkit::covered(source, &error),
+        "foreign \"math\" \"sqrt\" (Int) -> Int"
+    );
+    assert!(error.message.contains("`math`"), "{}", error.message);
+    accepted(
+        NO_PRELUDE,
+        "f = foreign \"math\" \"sqrt\" (Number) -> Number\nf(4)",
+    );
+    accepted(
+        NO_PRELUDE,
+        "f = foreign \"host\" \"sqrt\" (Int) -> Int\nf(4)",
+    );
+}
