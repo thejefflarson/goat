@@ -141,7 +141,12 @@ impl Lower {
         let mut inner = pair.children().filter(|p| !p.is_rule(Rule::ForeignKw));
         let module = self.foreign_name(required(inner.next(), "foreign names a module"), "module");
         let host_name = self.foreign_name(required(inner.next(), "foreign names a type"), "name");
-        if Boundary::named(name).is_some() {
+        if goat_abi::is_intrinsic_module(&module) {
+            self.diag.errors.push(GoatError::new(
+                span,
+                format!("the compiler provides `{module}` itself and has no type `{host_name}`"),
+            ));
+        } else if Boundary::named(name).is_some() {
             self.diag.errors.push(GoatError::new(
                 span,
                 format!("`{name}` is already a type; give the foreign type another name"),

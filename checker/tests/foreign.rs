@@ -462,3 +462,21 @@ fn an_unknown_compiler_function_is_an_error_at_the_declaration() {
         "f = foreign \"host\" \"sqrt\" (Int) -> Int\nf(4)",
     );
 }
+
+#[test]
+fn a_foreign_type_in_a_compiler_module_is_an_error_at_the_declaration() {
+    for module in ["math", "text"] {
+        let source = format!("t = foreign type \"{module}\" \"thing\"\n1");
+        let error = first_error(NO_PRELUDE, &source);
+        assert_eq!(
+            goat_testkit::covered(&source, &error),
+            format!("foreign type \"{module}\" \"thing\"")
+        );
+        assert!(
+            error.message.contains(&format!("`{module}`")),
+            "{}",
+            error.message
+        );
+    }
+    accepted(NO_PRELUDE, "t = foreign type \"host\" \"thing\"\n1");
+}
