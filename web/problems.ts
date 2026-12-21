@@ -1,5 +1,14 @@
 import type { LintDiagnostic } from "./lint.ts";
 
+// The page's elements the editor fills in. `summary` and `announce` are polite
+// live regions; nothing else on the page speaks.
+export interface ProblemsUi {
+  summary: HTMLElement;
+  announce: HTMLElement;
+  list: HTMLElement;
+  bar: HTMLElement;
+}
+
 // An error with the notes that point at its other places.
 export interface Problem {
   error: LintDiagnostic;

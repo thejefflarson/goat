@@ -33,16 +33,16 @@
     header, #problems, #output { grid-column: 1 / -1; }
   }
   h1 { margin: 0; font-size: 1.25rem; }
-  pre, canvas {
+  pre:not(.code-metrics), canvas {
     width: 100%; margin: 0; border: 1px solid var(--line); border-radius: 6px;
     background: var(--panel); color: var(--fg);
   }
-  pre { font: 14px/1.4 ui-monospace, Menlo, Consolas, monospace; padding: 8px; }
+  pre:not(.code-metrics) { font: 14px/1.4 ui-monospace, Menlo, Consolas, monospace; padding: 8px; }
   #source { height: 20rem; resize: vertical; overflow: auto; }
   canvas:focus-visible { outline: 2px solid var(--accent); }
   select { font: inherit; padding: 8px; margin-left: 8px; }
   canvas { aspect-ratio: 1; height: auto; display: block; background: #fff; }
-  pre { overflow-x: auto; white-space: pre; }
+  pre:not(.code-metrics) { overflow-x: auto; white-space: pre; }
   #problems { border: 1px solid var(--error); border-radius: 6px; padding: 8px; background: var(--panel); }
   #problems:has(#problem-list:empty):has(#problem-text[hidden]) { display: none; }
   #problems h2 { margin: 0 0 4px; font-size: 1rem; color: var(--error); }
@@ -396,8 +396,12 @@ print("done")
     }
   }
 
+  // ?editor=native swaps CodeMirror for the textarea surface (docs/ideas/goat-owned-editor.md).
+  const native = new URLSearchParams(location.search).get("editor") === "native";
+  const mount = native ? (await import("./v/__BUILD__/dist/surface.js")).mountSurface : mountEditor;
+
   // Without the compiler the editor still edits; it just neither colors nor checks.
-  const editor = mountEditor(sourceHost, EXAMPLES.arrow_draw, compiler, () => host, highlighter, formatter, {
+  const editor = mount(sourceHost, EXAMPLES.arrow_draw, compiler, () => host, highlighter, formatter, {
     summary: $("problem-summary"),
     announce: $("problem-announce"),
     list: $("problem-list"),
@@ -405,7 +409,7 @@ print("done")
   });
   formatButton.addEventListener("click", async () => {
     await editor.format();
-    sourceHost.querySelector(".cm-content")?.focus();
+    sourceHost.querySelector(".cm-content, textarea")?.focus();
   });
   example.addEventListener("change", () => {
     if (editingTheme) setThemeMode(false);
