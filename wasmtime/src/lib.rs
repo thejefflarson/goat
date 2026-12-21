@@ -25,7 +25,7 @@ mod interactive;
 
 pub use goat_abi::{Finished, Run, Stopped};
 
-pub use interactive::{Event, EventValue, Interactive, Payload, Reloaded, ResetReason};
+pub use interactive::{Event, EventValue, Interactive, Leaf, Payload, Reloaded, ResetReason};
 
 /// The lines the program has printed, and the one it is still writing: `write_*`
 /// extends `line`, `write_end` (and every `print_*`) finishes it.
@@ -814,19 +814,40 @@ impl<H: Host + 'static> Guest<H> {
             .map_err(|e| format!("{name}: {e}"))?;
         arm(&mut self.store, self.deadline.as_ref());
         func.call(&mut self.store, args)
-            .map_err(|error| match &self.deadline {
-                Some(deadline) if interrupted(&error) => {
-                    format!("{name} stopped: {}", deadline.stuck())
-                }
-                _ if self.store.data().heap.exhausted => format!("{name} trapped: {OUT_OF_MEMORY}"),
-                _ if out_of_stack(&error) => {
-                    format!("{name} trapped: {}", goat_wasm::STACK_OVERFLOW)
-                }
-                _ => match self.store.data_mut().stopped.take() {
-                    Some(stopped) => format!("{name} trapped: {}", stopped.message),
-                    None => format!("{name} trapped: {error:#}"),
-                },
-            })
+            .map_err(|error| self.trapped(name, &error))
+    }
+
+    /// Call the export `name`, whose one result is an `i32`, with arguments
+    /// whose types are only known at run time, as an event constructor's are.
+    pub fn call_values(&mut self, name: &str, args: &[Val]) -> Result<i32, String> {
+        let func = self
+            .instance
+            .get_func(&mut self.store, name)
+            .ok_or_else(|| format!("{name}: no such export"))?;
+        let mut results = [Val::I32(0)];
+        arm(&mut self.store, self.deadline.as_ref());
+        func.call(&mut self.store, args, &mut results)
+            .map_err(|error| self.trapped(name, &error))?;
+        results[0]
+            .i32()
+            .ok_or_else(|| format!("{name} does not return an i32"))
+    }
+
+    /// Why a call to `name` failed.
+    fn trapped(&mut self, name: &str, error: &wasmtime::Error) -> String {
+        match &self.deadline {
+            Some(deadline) if interrupted(error) => {
+                format!("{name} stopped: {}", deadline.stuck())
+            }
+            _ if self.store.data().heap.exhausted => format!("{name} trapped: {OUT_OF_MEMORY}"),
+            _ if out_of_stack(error) => {
+                format!("{name} trapped: {}", goat_wasm::STACK_OVERFLOW)
+            }
+            _ => match self.store.data_mut().stopped.take() {
+                Some(stopped) => format!("{name} trapped: {}", stopped.message),
+                None => format!("{name} trapped: {error:#}"),
+            },
+        }
     }
 
     pub fn exports(&mut self) -> Vec<String> {

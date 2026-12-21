@@ -54,6 +54,16 @@ pub enum Payload {
     Point(f64, f64),
     TextInt(String, i64),
     IntPair(i64, i64),
+    /// A record's leaves in field order, for a payload none of the above fits.
+    Leaves(Vec<Leaf>),
+}
+
+/// One scalar or string of an event's payload.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Leaf {
+    Int(i64),
+    Float(f64),
+    Text(String),
 }
 
 impl EventValue {
