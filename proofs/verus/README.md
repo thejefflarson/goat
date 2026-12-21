@@ -294,7 +294,7 @@ every trait whose contract the proofs assume. The counts below are exact:
 
 | Attribute | `unify/src` | `cert/src` | Where listed |
 | --- | --- | --- | --- |
-| `#[verifier::external_body]` | 45 functions | 14 items: the structs `AtomMap` and `ExCertError`, 4 `AtomMap` methods, `replace`, 5 `set_*` functions, `fail`, `host_ty_ok` | the `external_body` tables below, and "`cert/src/`" |
+| `#[verifier::external_body]` | 45 functions | 14 items: the structs `AtomMap` and `ExCertError`, 4 `AtomMap` methods, `replace`, 5 `set_*` functions, `fail`, `host_scheme_ok` | the `external_body` tables below, and "`cert/src/`" |
 | `#[verifier::external_type_specification]` | 0 | 1 (`ExCertError`) | "`cert/src/`" |
 | `#[verifier::external_derive]` | 8 types | 0 | "Libraries" |
 | `#[verifier::external_fn_specification]`, `assume_specification`, `assume(...)`, `admit` | 0 | 0 | none appear |
@@ -354,7 +354,7 @@ one constructor.
 | `trusted::AtomMap` itself (`trusted.rs`, a struct, `external_body`) | Its field, a `BTreeMap<u32, usize>`, is hidden from Verus; the proofs see only the uninterpreted `map()` view and the four methods above. |
 | `check::fail` (`check/mod.rs`) | Builds a `CertError` and returns `Err`; the postcondition is `r is Err`. |
 | `ExCertError` (`check/mod.rs`, `external_type_specification` and `external_body`) | The struct wrapping `CertError` is opaque to Verus: its fields and constructors are unspecified. |
-| `check::host_ty_ok` (`check/mod.rs`) | No postcondition. It only rejects a host entry whose type is not a curried arrow over boundary types, so it narrows what `check` accepts, and no proof relies on it. |
+| `check::host_scheme_ok` (`check/mod.rs`) | No postcondition. It only rejects a host entry that is neither a curried arrow over boundary types nor one of the three built-in `forall a h.` schemes of `host_poly`, so it narrows what `check` accepts, and no proof relies on it. |
 
 No `assume`, `admit` or axiom appears in `cert/`.
 

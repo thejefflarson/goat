@@ -1262,7 +1262,7 @@ fn run(
         }
         let atom = ex.fresh();
         ex.hosts.push((atom, t.clone()));
-        host.push((atom, t));
+        host.push((atom, CScheme::mono(t)));
     }
     let built = ex
         .typ(&typed.root_ty)

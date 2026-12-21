@@ -3,7 +3,7 @@
 //! rules leave to the proof. The derivation's shape follows the term's; `Conv` is the one node
 //! with no term of its own.
 
-use crate::env::{CRKind, CSort};
+use crate::env::{CRKind, CSort, Scheme};
 use crate::syntax::*;
 use vstd::prelude::*;
 
@@ -150,11 +150,11 @@ pub enum Rule {
     Vtyping,
 }
 
-/// A program and the evidence that it is well typed: the host names it may call (each at a type
+/// A program and the evidence that it is well typed: the host names it may call (each at a scheme
 /// the host can implement), the term, its type, and the derivation.
 #[cfg_attr(not(verus_keep_ghost), derive(Clone, Debug))]
 pub struct Cert {
-    pub host: Vec<(Atom, Typ)>,
+    pub host: Vec<(Atom, Scheme)>,
     pub exp: Exp,
     pub ty: Typ,
     pub deriv: Deriv,

@@ -165,7 +165,7 @@ in `cert/`; the only unverified bodies are these `external_body` items.
 | `trusted::AtomMap` (`new`, `get`, `insert`, `remove`) and `trusted::replace` | `BTreeMap<u32, usize>` and `std::mem::replace` do what their documentation says, stated against a `Map<u32, usize>` view (`map`, left uninterpreted) and a plain value swap. `Ctx` keeps its name index in the map, and its type invariant ties the index and the cached free-variable sets to the entries, so lookups and generalization do not scan the context. |
 | `check::fail` | Builds a `CertError` and returns `Err`; the postcondition is `r is Err`. |
 | `ExCertError` | The error type is opaque to Verus; nothing is proved about its fields. |
-| `check::host_ty_ok` | Has no postcondition, and the theorem does not need one. `check`'s conclusion speaks of `host_ctx`, which reads the names and types as given; `host_ty_ok` only rejects a host entry whose type is not a curried arrow over boundary types, so it narrows what `check` accepts and no proof relies on it. |
+| `check::host_scheme_ok` | Has no postcondition, and the theorem does not need one. `check`'s conclusion speaks of `host_ctx`, which reads the names and schemes as given; `host_scheme_ok` only rejects a host entry that is neither a curried arrow over boundary types nor one of the three built-in `forall a h.` schemes of `host_poly` (`proofs/Calculus/Values.v`), so it narrows what `check` accepts and no proof relies on it. |
 
 There is no `teq` or `unroll_eq` link in the base: both bridge lemmas are proved in Rocq
 (`canon_teq`, `unroll_receiver_unroll_eq`), and neither adds a premise or an axiom. The Rocq files

@@ -352,7 +352,7 @@ pub open spec fn rinst_view(v: Seq<(u32, Row)>) -> Seq<(nat, spec::SRow)> {
     Seq::new(v.len(), |i: int| (v[i].0 as nat, v[i].1@))
 }
 
-pub open spec fn host_view(h: Seq<(u32, Typ)>) -> Seq<(u32, spec::STyp)> {
+pub open spec fn host_view(h: Seq<(u32, Scheme)>) -> Seq<(u32, spec::SScheme)> {
     Seq::new(h.len(), |j: int| (h[j].0, h[j].1@))
 }
 
