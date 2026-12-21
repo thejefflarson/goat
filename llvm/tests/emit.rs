@@ -956,12 +956,12 @@ fn the_desktop_abi_keeps_musttail_and_has_no_trampoline() {
 }
 
 #[test]
-fn a_tail_call_with_more_arguments_than_the_pending_words_hold_is_unsupported() {
+fn a_tail_call_too_wide_to_bounce_is_a_counted_call() {
     let program = compiled(Profile::Embedded, BOUNCE);
-    assert!(matches!(
-        emit_with_options(&program, riscv32()),
-        Err(EmitError::Unsupported(..))
-    ));
+    let ir = emit_with_options(&program, riscv32()).unwrap();
+    assert!(!ir.contains("goat.tail.c"), "{ir}");
+    assert!(ir.contains("call fastcc i32 %"), "{ir}");
+    assert!(ir.contains("icmp ugt i32 %"), "{ir}");
 }
 
 #[test]

@@ -72,7 +72,9 @@ console to see it.
 
 LLVM's RISC-V backend has no `tailcc`, so a tail call that is not a loop (through a closure, say)
 runs through the trampoline of ADR 0042: it leaves its target and arguments in the instance and
-returns to the call site that is waiting, so a chain of them runs in constant stack.
+returns to the call site that is waiting, so a chain of them runs in constant stack. A tail call
+carrying more than 7 words (the closure counts as one) is an ordinary call instead, and a chain
+of those traps at the call-depth bound.
 `tests/tail_deep.goat` makes one 100000 deep and prints `blinking deep ok`; `qemu.sh` shows
 `goat:` lines only, and the program's lines carry that prefix here:
 

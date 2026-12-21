@@ -423,9 +423,12 @@ tail calls is no longer bounded by the call-depth bound.
   gets neither thunks nor runners, and the 64-bit and wasm builds are unchanged.
 - **Cost and limit.** One load and one compare per non-tail call. The last spill word is
   reserved, so an argument that spills past the registers has 7 words, not 8, on such a target,
-  and a trampolined tail call carries at most 7 words (the environment counts); more is
-  `Unsupported`, not a silent bound. Widening it means a larger `goat_instance` and a new
-  `INSTANCE_VERSION`.
+  and a tail call bounces only when it carries at most 7 words (the environment counts). A wider
+  one falls back to an ordinary call that the call-depth bound counts, so a chain of such calls
+  traps at 1024 with the usual message where wasm runs in constant stack. The depth counter
+  exists on boards for non-tail recursion and this fallback only. Release notes MUST state the
+  limit: tail calls carrying more than 7 words. Widening it means a larger `goat_instance` and a
+  new `INSTANCE_VERSION`.
 - **For anything that calls goat code.** A host entry that calls a goat function or closure
   directly, as `goat_main` does, must pass the result through the runner too. Interactive
   programs are not built for boards, so the interactive exports are unaffected.

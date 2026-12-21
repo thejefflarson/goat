@@ -366,3 +366,24 @@ fn a_tail_call_that_is_not_a_loop_runs_in_constant_stack_on_the_trampoline() {
         assert_eq!(run.result, Ok(()), "{source}");
     }
 }
+
+#[test]
+fn a_tail_call_too_wide_to_bounce_still_runs_on_the_trampoline_abi() {
+    need_clang!();
+    let source = "bounce = program(f, n, a, b, c, d, g, h) do if n < 1 then a else f(n - 1, a + 1, b, c, d, g, h) done done\n\
+                  go = program(n, a, b, c, d, g, h) do bounce(program(m, a, b, c, d, g, h) do go(m, a, b, c, d, g, h) done, n, a, b, c, d, g, h) done\n\
+                  r = go(10, 0, 0, 0, 0, 0, 0)\nprint(r);\nr + 0";
+    let checked = goat_testkit::turtle::check(source).expect("type-checks");
+    let program = goat_mir::mono_for(&checked, Profile::Embedded).expect("monomorphizes");
+    let options = EmitOptions {
+        abi: TRAMPOLINE,
+        ..EmitOptions::default()
+    };
+    let ll = emit_with_options(&program, options).expect("emits");
+    let run = Library::build(&ll)
+        .expect("clang builds it")
+        .run(NoHost)
+        .expect("it runs");
+    assert_eq!(run.printed, ["10", "10"]);
+    assert_eq!(run.result, Ok(()));
+}

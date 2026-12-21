@@ -20,6 +20,8 @@
 //! helper that runs the pending thunk, over and over, until none is pending, so
 //! a chain of tail calls runs in constant stack. The last spill word is
 //! reserved for the pending thunk, which leaves `SPILL_WORDS - 1` for arguments.
+//! A tail call carrying more words than that is an ordinary call that the
+//! call-depth bound counts.
 
 use super::heap::CLOSURE_CODE_AT;
 use super::*;
@@ -306,6 +308,12 @@ impl Module<'_> {
         self.options.abi.trampoline && self.plan.bounces
     }
 
+    /// Whether a tail call carrying `words` words bounces through the trampoline;
+    /// a wider one is a counted call instead.
+    pub(crate) fn bounces_at_all(&self, words: usize) -> bool {
+        self.options.abi.trampoline && words <= PENDING_WORD
+    }
+
     /// Spill words an argument may use.
     fn spill_room(&self) -> usize {
         if self.options.abi.trampoline {
@@ -562,8 +570,8 @@ impl<'a> FuncLower<'_, 'a> {
         if tail && let Some(edge) = self.loop_edge(callee, &values) {
             return Ok(self.branch_back(edge));
         }
-        if tail && self.module.options.abi.trampoline {
-            let operands = self.typed_operands(&values);
+        let operands = self.typed_operands(&values);
+        if tail && self.module.bounces_at_all(operands.len()) {
             return self.bounce(Bounce::Direct(callee), None, &operands, target.ret);
         }
         let (name, prefix, operands) = self.direct_target(callee, &values);
@@ -616,7 +624,7 @@ impl<'a> FuncLower<'_, 'a> {
             return Ok(self.branch_back(edge));
         }
         let operands = self.typed_operands(&values);
-        if tail && self.module.options.abi.trampoline {
+        if tail && self.module.bounces_at_all(operands.len() + 1) {
             return self.bounce(Bounce::Closure(sig_id), Some(&env), &operands, sig.ret);
         }
         let word = self.load_i64_at(&env, CLOSURE_CODE_AT);
@@ -641,11 +649,23 @@ impl<'a> FuncLower<'_, 'a> {
         if !tail {
             return Ok(Some(self.bound_call(call, ret)?));
         }
-        if !self.module.options.abi.musttail {
-            return Err(EmitError::Unsupported(
-                Backend::Native,
-                "a tail call on a target without guaranteed tail calls",
-            ));
+        let abi = self.module.options.abi;
+        if !abi.musttail {
+            if !abi.trampoline {
+                return Err(EmitError::Unsupported(
+                    Backend::Native,
+                    "a tail call on a target without guaranteed tail calls",
+                ));
+            }
+            // Too wide to bounce: an ordinary call the depth bound counts.
+            match self.bound_call(call, ret)? {
+                Val::Op(ty, operand) => {
+                    let ty = self.module.ret_ty(ty)?;
+                    self.line(format!("ret {ty} {operand}"));
+                }
+                Val::Unit => self.line("ret void".to_string()),
+            }
+            return Ok(None);
         }
         if ret == MTy::Unit {
             self.line(format!("musttail {call}"));
@@ -673,12 +693,6 @@ impl<'a> FuncLower<'_, 'a> {
             .into_iter()
             .chain(operands.iter().cloned())
             .collect();
-        if words.len() > PENDING_WORD {
-            return Err(EmitError::Unsupported(
-                Backend::Native,
-                "a tail call with more arguments than the spill area holds",
-            ));
-        }
         for (word, (ty, operand)) in words.iter().enumerate() {
             let value = self.spill_word(ty, operand);
             let at = self.spill_address(word);
