@@ -7,14 +7,14 @@ build = "build.rs"
 
 [dependencies]
 goat_abi = { version = "0.1.0", path = "../abi", features = ["alloc"] }
-wasmparser = "0.263.0"
+wasmparser = "0.264.0"
 
 [dev-dependencies]
 goat = { path = "../goat" }
 goat_board = { path = "../board" }
 goat_wasm = { path = "../wasm" }
 goat_wasmtime = { path = "../wasmtime" }
-wasm-encoder = "0.263.0"
+wasm-encoder = "0.264.0"
 
 [build-dependencies]
 cc = "1.10.0"

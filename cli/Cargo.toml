@@ -20,7 +20,7 @@ goat_native = { version = "0.1.0", path = "../native" }
 goat_parser = { version = "0.1.0", path = "../parser" }
 goat_wasmtime = { version = "0.1.0", path = "../wasmtime" }
 tempfile = "3.27.0"
-wit-parser = { version = "0.263.0", default-features = false }
+wit-parser = { version = "0.264.0", default-features = false }
 
 [dev-dependencies]
 goat_checker = { path = "../checker" }
