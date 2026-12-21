@@ -126,3 +126,26 @@ it goes through the change log like undo does. A command that would change nothi
   on a real thread. It fails if either 95th percentile passes 16 ms. The host finds the changed stretch
   and its byte offsets without a scan of the whole text, since that scan, not the worker, cost most of
   a keystroke at 1 MiB.
+
+### Note (2026-12-21): the Apple editor engine (M7a)
+
+`hosts/apple/engine` runs `editor/document.goat` on an editor engine thread of its own, apart from the
+thread that runs the user's program (`goat_editor_*` in `goat_engine.h`). The program is embedded at
+build time, runs on Pulley under the same one-second epoch budget and 128 MiB heap a user program has,
+and answers each event with a `doc` message carrying the event's ticket and the chords it drew. A trap,
+an overrun or a malformed answer is reported once as `failed`, which ends that engine.
+
+`GoatKit/DocumentLink.swift` is the Swift counterpart of `web/document.ts` and keeps its rules: the
+ticket and answers-the-last-event rule, the prefix and suffix replace, nothing sent or applied while
+`hasMarkedText()` (UIKit: `markedTextRange`), restart after a failure and give-up after three in 60
+seconds, the 1 MiB cap, and the same three messages, which the problems panel shows. Offsets convert
+between UTF-16 units (`NSRange`) and the program's UTF-8 bytes. A Doc is applied with
+`textStorage.replaceCharacters` while undo registration is off, so the text view hears of no change.
+
+While goat answers, each text view hands the system a goat-backed `UndoManager` that records nothing:
+`undo()` and `redo()` press `Mod-z` and `Mod-Shift-z`, and `canUndo` and `canRedo` report the last
+Doc's flags. The Edit menu, shake, the three-finger gestures and the iPad shortcut bar all ask the
+view's `undoManager`, so all of them reach goat; when the program is down the view returns its native
+manager. A selection is an `NSRange`, so a reversed goat selection is shown, and sent back, as its
+range. macOS does not wrap lines and iOS does. Syntax spans, the theme, the key commands for goat's
+other chords and completion are later Apple milestones.

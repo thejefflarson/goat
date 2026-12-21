@@ -61,6 +61,7 @@ public struct EditorScreen: View {
     @Binding var document: GoatDocument
     private let name: String
     @StateObject private var engine = Engine()
+    @StateObject private var link = DocumentLink(runner: EditorEngineRunner())
     @State private var ranSource: String?
     #if os(iOS)
     @State private var playing = false
@@ -96,7 +97,7 @@ public struct EditorScreen: View {
                 let layout = geometry.size.width > geometry.size.height
                     ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
                 layout {
-                    CodeEditor(text: sourceBinding, highlights: highlights)
+                    CodeEditor(text: sourceBinding, highlights: highlights, link: link)
                     Divider()
                     CanvasView(engine: engine)
                         .accessibilityLabel("drawing")
@@ -107,8 +108,10 @@ public struct EditorScreen: View {
             }
             Divider()
             ProblemsPanel(
-                phase: engine.phase, diagnostics: engine.diagnostics, output: engine.output, reload: engine.reload)
+                phase: engine.phase, diagnostics: engine.diagnostics, output: engine.output, reload: engine.reload,
+                editorStatus: link.status, history: link.history)
         }
+        .onAppear { link.start() }
         #if os(macOS)
         .focusedSceneValue(\.exportMenu, exportMenu)
         #endif
@@ -130,6 +133,10 @@ public struct EditorScreen: View {
                 .keyboardShortcut(".", modifiers: .command)
                 .disabled(engine.phase != .running)
                 #if os(iOS)
+                if DocumentLink.forUITests {
+                    Button("Undo", action: link.undoLikeTheSystem).accessibilityIdentifier("undoLikeShake")
+                    Button("Redo", action: link.redoLikeTheSystem).accessibilityIdentifier("redoLikeShake")
+                }
                 Button {
                     engine.run(source: document.text)
                     playing = true
@@ -213,6 +220,8 @@ private struct ProblemsPanel: View {
     let diagnostics: [Diagnostic]
     let output: [String]
     let reload: Reload?
+    let editorStatus: String?
+    let history: String?
 
     var body: some View {
         ScrollView {
@@ -224,6 +233,17 @@ private struct ProblemsPanel: View {
                 }
                 if diagnostics.isEmpty, case .failed(let message) = phase {
                     Text(message).foregroundStyle(.red)
+                }
+                if let editorStatus {
+                    Text(editorStatus)
+                        .accessibilityLabel("editor: \(editorStatus)")
+                        .accessibilityIdentifier("editorStatus")
+                }
+                if let history {
+                    Text(history)
+                        .accessibilityLabel("editor history")
+                        .accessibilityValue(history)
+                        .accessibilityIdentifier("history")
                 }
                 if let reload {
                     Text(reload.summary)
