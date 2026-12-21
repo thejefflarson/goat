@@ -1,6 +1,6 @@
 //! The goat compiler pipeline: source text to a WebAssembly module or LLVM IR.
 
-pub use events::{Event, EventValue, Payload, Reloaded, ResetReason};
+pub use events::{Event, EventValue, Leaf, Payload, Reloaded, ResetReason};
 pub use goat_abi::pacing::{MAX_STEP_MS, STUCK_MESSAGE, clamp_step};
 pub use goat_abi::render::render_trap;
 pub use goat_checker::hir::{Boundary, Span};

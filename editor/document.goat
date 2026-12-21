@@ -1,0 +1,308 @@
+# The editor's document (ADR 0047), written in goat: the text and the
+# selection, as byte offsets counted from 0. The widget types natively and
+# reports each change against `base`, the revision of the Doc it last showed;
+# goat applies the change to its own text, so the widget and the Doc agree
+# once nothing is in flight.
+#
+# A change that names an older `base` is made over a text that lacks what goat
+# has done since. goat keeps a log of its changes, rebuilds from it how its text
+# differs from the widget's at that `base`, and moves the change across the
+# difference. Where goat and the widget insert at the same point, goat's text
+# goes first. A change that lands inside text goat replaced moves to the end of
+# that text.
+#
+# The log keeps only what a later change can still ask for, exactly:
+#
+# - The host's `base` never goes back, so an entry at or below the latest
+#   `base` is dropped.
+# - Entries that are all the widget's own change nothing in how the texts
+#   differ, so a log with no goat entry is empty.
+#
+# `log_limit` is a memory backstop and the one lossy step: past it the two
+# oldest entries merge into one that covers both, so a `base` older than that
+# rebases with less precision and no change is dropped. `prune` turns the exact
+# drops off, which a test uses to get the unbounded log to compare against.
+#
+# A "span" below says how goat's text differs from the widget's: the `cut`
+# bytes at `at` in the widget's text are `put` bytes in goat's. Spans are in
+# order of `at` and do not overlap.
+
+cap = 1048576
+log_limit = 4096
+prune = true
+
+smaller = program(a, b) do if a < b then a else b done done
+
+larger = program(a, b) do if a > b then a else b done done
+
+clamp = program(p, low, high) do larger(low, smaller(p, high)) done
+
+end_of = program(s) do s.at + s.cut done
+
+growth = program(s) do s.put - s.cut done
+
+total_growth = program(spans) do
+  match spans do
+    [s, ...more] then growth(s) + total_growth(more)
+    [] then 0
+  done
+done
+
+last_span = program(spans) do
+  match spans do
+    [s, ...more] then
+      match more do
+        [] then s
+        else last_span(more)
+      done
+    [] then {at: 0, cut: 0, put: 0}
+  done
+done
+
+# Where the widget's position p is in goat's text.
+point = program(spans, p, delta) do
+  match spans do
+    [s, ...more] then
+      if p >= end_of(s) then point(more, p, delta + growth(s))
+      else if p <= s.at then p + delta
+      else s.at + delta + s.put done done
+    [] then p + delta
+  done
+done
+
+# The spans after the widget makes the change c, {from, to, len}, and the
+# change as goat's text needs it.
+widen = program(spans, c) do
+  before = keep(spans, program(s) do end_of(s) <= c.from done)
+  after = keep(spans, program(s) do end_of(s) > c.from and s.at >= c.to done)
+  inside = keep(spans, program(s) do end_of(s) > c.from and s.at < c.to done)
+  shift = total_growth(before)
+  grown = c.len - (c.to - c.from)
+  moved = change_each(after, program(s) do {
+    at: s.at + grown,
+    cut: s.cut,
+    put: s.put
+  } done)
+  match inside do
+    [first_span, ...more] then
+      last_one = last_span(inside)
+      before_last = shift + total_growth(inside) - growth(last_one)
+      starts_inside = c.from > first_span.at
+      ends_inside = c.to < end_of(last_one)
+      from = if starts_inside then first_span.at + shift + first_span.put else c.from + shift done
+      to = if ends_inside
+        then last_one.at + before_last + last_one.put
+        else c.to + shift + total_growth(inside) done
+      left = if starts_inside
+        then [
+          {at: first_span.at, cut: c.from - first_span.at, put: first_span.put}
+        ]
+        else [] done
+      right = if ends_inside
+        then [{at: c.from + c.len, cut: end_of(last_one) - c.to, put: 0}]
+        else [] done
+      {
+        from: from,
+        to: larger(from, to),
+        len: c.len,
+        spans: join(join(before, left), join(right, moved))
+      }
+    [] then
+      {
+        from: c.from + shift,
+        to: c.to + shift,
+        len: c.len,
+        spans: join(before, moved)
+      }
+  done
+done
+
+placed = program(spans, delta) do
+  match spans do
+    [s, ...more] then
+      Link({span: s, from: s.at + delta, to: s.at + delta + s.put}, placed(more, delta + growth(s)))
+    [] then []
+  done
+done
+
+# The spans after goat makes the change g, {from, to, len}, in its own text.
+fold_in = program(spans, g) do
+  all = placed(spans, 0)
+  before = keep(all, program(p) do p.to < g.from done)
+  after = keep(all, program(p) do p.from > g.to done)
+  inside = keep(all, program(p) do p.to >= g.from and p.from <= g.to done)
+  spans_of = program(ps) do change_each(ps, program(p) do p.span done) done
+  shift = total_growth(spans_of(before))
+  match inside do
+    [first_place, ...more] then
+      last_one = item(inside, length(inside) - 1)
+      shift_all = shift + total_growth(spans_of(inside))
+      start = smaller(g.from, first_place.from)
+      stop = larger(g.to, last_one.to)
+      at = if g.from < first_place.from then g.from - shift else first_place.span.at done
+      wide = if g.to > last_one.to then g.to - shift_all else end_of(last_one.span) done
+      join(
+        join(spans_of(before), [
+          {at: at, cut: wide - at, put: stop - start - (g.to - g.from) + g.len}
+        ]),
+        spans_of(after)
+      )
+    [] then
+      join(
+        join(spans_of(before), [
+          {at: g.from - shift, cut: g.to - g.from, put: g.len}
+        ]),
+        spans_of(after)
+      )
+  done
+done
+
+# The spans the log's entries since `base` leave, from the oldest entry on: a
+# goat entry changes goat's text only, a widget entry changes both.
+replay = program(entries, spans) do
+  match entries do
+    [e, ...more] then
+      if e.goat
+        then replay(more, fold_in(spans, e))
+        else replay(more, widen(spans, e).spans) done
+    [] then spans
+  done
+done
+
+since = program(log, base, found) do
+  match log do
+    [e, ...older] then
+      if e.rev > base then since(older, base, Link(e, found)) else found done
+    [] then found
+  done
+done
+
+is_continuation = program(b) do b >= 128 and b < 192 done
+
+# The nearest position at or after p that does not cut a character.
+snap = program(text, p) do
+  if p < byte_length(text) and is_continuation(byte_at(text, p)) then snap(text, p + 1) else p done
+done
+
+slice = program(text, from, to) do
+  if to <= from then "" else byte_slice(text, from, to - from) done
+done
+
+# The position p after the change {from, to, len} replaced its range.
+shifted = program(p, c) do
+  if p >= c.to then p + c.len - (c.to - c.from)
+  else if p <= c.from then p
+  else c.from + c.len done done
+done
+
+# One entry that does what the older entry a and then the newer entry b did.
+merge_entries = program(a, b) do
+  grown = a.len - (a.to - a.from)
+  reach = larger(a.from + a.len, b.to)
+  {
+    rev: b.rev,
+    goat: true,
+    from: smaller(a.from, b.from),
+    to: larger(a.to, b.to - grown),
+    len: reach + b.len - (b.to - b.from) - smaller(a.from, b.from)
+  }
+done
+
+compact = program(log) do
+  match reverse(log) do
+    [a, b, ...newer] then reverse(Link(merge_entries(a, b), newer))
+    else log
+  done
+done
+
+has_goat = program(log) do count(log, program(e) do e.goat done) > 0 done
+
+# The model once no entry at or below `base` can be asked for again.
+trimmed = program(model, base) do
+  if prune then {
+    ...model,
+    log: keep(model.log, program(e) do e.rev > base done)
+  } else model done
+done
+
+push = program(model, entry, text, anchor, head) do
+  longer = Link(entry, model.log)
+  bounded = if length(longer) > log_limit then compact(longer) else longer done
+  {
+    rev: entry.rev,
+    text: text,
+    anchor: anchor,
+    head: head,
+    log: if prune and not has_goat(bounded) then [] else bounded done
+  }
+done
+
+changed = program(held, e) do
+  model = trimmed(held, e.base)
+  spans = replay(since(model.log, e.base, []), [])
+  text = model.text
+  size = byte_length(text)
+  seen = size - total_growth(spans)
+  from = clamp(e.from, 0, seen)
+  to = clamp(e.to, from, seen)
+  c = widen(spans, {from: from, to: to, len: byte_length(e.text)})
+  start = snap(text, clamp(c.from, 0, size))
+  stop = snap(text, clamp(c.to, start, size))
+  edit = {from: start, to: stop, len: c.len}
+  if size - (stop - start) + c.len > cap then model else
+    push(
+      model,
+      {rev: model.rev + 1, goat: false, from: from, to: to, len: c.len},
+      join_text(join_text(slice(text, 0, start), e.text), slice(text, stop, size)),
+      shifted(model.anchor, edit),
+      shifted(model.head, edit)
+    )
+  done
+done
+
+selected = program(held, s) do
+  model = trimmed(held, s.base)
+  spans = replay(since(model.log, s.base, []), [])
+  text = model.text
+  size = byte_length(text)
+  seen = size - total_growth(spans)
+  at = program(p) do snap(text, clamp(point(spans, clamp(p, 0, seen), 0), 0, size)) done
+  {...model, anchor: at(s.anchor), head: at(s.head)}
+done
+
+loaded = program(model, l) do
+  size = byte_length(model.text)
+  if byte_length(l.text) > cap then model else
+    push(model, {
+      rev: model.rev + 1,
+      goat: true,
+      from: 0,
+      to: size,
+      len: byte_length(l.text)
+    }, l.text, 0, 0)
+  done
+done
+
+init = {rev: 0, text: "", anchor: 0, head: 0, log: []}
+
+update = program(model, event) do
+  match event do
+    Loaded(l) then loaded(model, l)
+    Changed(e) then changed(model, e)
+    Selected(s) then selected(model, s)
+    else model
+  done
+done
+
+draw = program(model) do
+  [
+    Doc({
+      rev: model.rev,
+      text: model.text,
+      anchor: model.anchor,
+      head: model.head,
+      can_undo: false,
+      can_redo: false
+    })
+  ]
+done
