@@ -43,7 +43,7 @@ pub(crate) fn emit_module(
     let alloc_ty = types.intern(vec![ValType::I32], vec![ValType::I32]);
     let live_ty = types.intern(vec![], vec![ValType::I32]);
     let free_ty = types.intern(vec![ValType::I32], vec![]);
-    func_types.extend([alloc_ty, free_ty, live_ty]);
+    func_types.extend([alloc_ty, free_ty, live_ty, alloc_ty]);
     if needs_drop {
         func_types.push(types.intern(vec![ValType::I32, ValType::I32], vec![]));
     }
@@ -190,6 +190,7 @@ pub(crate) fn emit_module(
     let heap_end = heap_start.saturating_add(limits.heap_bytes);
     let free_lists = FreeList {
         table,
+        alloc_fn: shared.alloc_fn,
         poison_freed: options.poison_freed,
         budget: bounded.then(|| allocator::Budget {
             end: heap_end,
@@ -201,6 +202,7 @@ pub(crate) fn emit_module(
         free_lists.alloc(),
         free_lists.free(),
         free_lists.live_allocs(),
+        free_lists.refill(),
     ];
     if needs_drop {
         runtime.push(drop_loop(&mut shared));
