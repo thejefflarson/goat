@@ -27,6 +27,9 @@ native ^(llvm|native|native_driver|turtle|mir|abi)/
 native ^cli/src/native_build\.rs$
 native ^cli/src/ios_project\.rs$
 native ^cli/tests/native_build\.rs$
+native ^conformance/tests/threads\.rs$
+native ^\.config/nextest\.toml$
+native ^\.github/scripts/hang-guard-test\.sh$
 native ^hosts/apple/GoatKit/Sources/GoatCanvas/
 native ^\.github/workflows/ci\.yml$
 

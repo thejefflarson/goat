@@ -194,6 +194,11 @@ jobs:
       - name: Test with the native backend
         run: cargo nextest run --profile ci -p goat -p goat_wasmtime -p goat_cli -p goat_conformance -p goat_llvm -p goat_native -p goat_native_driver
 
+      # A program whose tasks poll each other in a cycle is not "stuck" to the runtime, so only
+      # nextest's timeout ends it. This runs the deadlock fixture under a short timeout.
+      - name: Hang guard for the thread tests
+        run: .github/scripts/hang-guard-test.sh
+
       - name: sccache stats
         if: always()
         run: sccache --show-stats || true
@@ -253,6 +258,12 @@ jobs:
 
       - name: Test the llvm and native crates
         run: cargo nextest run --profile ci -p goat_llvm -p goat_native -p goat_native_driver
+
+      # Native tasks are pthreads, which differ most between Linux and macOS.
+      - name: Test the thread differential suite and its hang guard
+        run: |
+          cargo nextest run --profile ci -p goat_conformance --test threads
+          .github/scripts/hang-guard-test.sh
 
       # nextest skips doctests.
       - name: Doctests of the llvm and native crates

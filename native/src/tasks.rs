@@ -19,6 +19,11 @@
 //! order (the root first) only when the holder waits, polls with `try_receive`, or ends, so a
 //! program's output and traps repeat run for run. A new task starts when the baton first reaches
 //! it, and `spawn` itself never hands the baton over.
+//!
+//! A thread budget ([`Tasks::thread_limit`], `GOAT_THREADS=n`) lets at most `n` threads compute at
+//! once. A thread holds one of `n` permits while it runs and gives it up while it waits, so a
+//! program whose tasks wait on each other never needs more threads than it has permits for. A
+//! thread that polls hands its permit to the longest waiter, so a poller cannot starve a task.
 
 use crate::abi::{Ctx, GoatValue, Heap, Instance, VALUE_BOOL, VALUE_FOREIGN};
 use crate::adapter::Adapter;
@@ -26,6 +31,7 @@ use crate::thread::{Finished, Handoff, Thunk, spawn_with};
 use goat_abi::layout::{IMMORTAL, RC};
 use goat_abi::tasks::{MAX_TASKS, TOO_MANY_TASKS, WAITING_FOR_A_MESSAGE};
 use goat_abi::{Boundary, Host, HostValue};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -167,9 +173,19 @@ impl Turns {
     }
 }
 
+/// Who may compute, under a thread budget.
+struct Permits {
+    limit: usize,
+    holders: Vec<Role>,
+    /// The threads waiting for a permit, longest first.
+    queue: VecDeque<Role>,
+}
+
 struct World {
     /// The baton, when the program runs deterministically.
     turns: Option<Turns>,
+    /// The thread budget, when the program runs with one.
+    permits: Option<Permits>,
     /// The threads that can still make progress or are waiting: the root, until it ends, and
     /// every task that has started and not ended.
     live: usize,
@@ -217,6 +233,7 @@ impl Tasks {
         Tasks {
             world: Mutex::new(World {
                 turns: None,
+                permits: None,
                 live: 0,
                 waiting: 0,
                 version: 0,
@@ -260,6 +277,26 @@ impl Tasks {
         self
     }
 
+    /// Lets at most `limit` threads (at least one) compute at once; the rest wait for a permit.
+    pub fn thread_limit(self, limit: usize) -> Tasks {
+        self.lock().permits = Some(Permits {
+            limit: limit.max(1),
+            holders: Vec::new(),
+            queue: VecDeque::new(),
+        });
+        self
+    }
+
+    /// The budget `GOAT_THREADS` asks for: a whole number above zero. Anything else leaves the
+    /// threads unlimited.
+    pub fn threads_requested() -> Option<usize> {
+        std::env::var("GOAT_THREADS")
+            .ok()?
+            .parse()
+            .ok()
+            .filter(|&limit| limit > 0)
+    }
+
     /// Whether `GOAT_DETERMINISTIC` asks for the deterministic scheduler: set to anything but
     /// empty or `0`.
     pub fn deterministic_requested() -> bool {
@@ -290,6 +327,44 @@ impl Tasks {
         std::mem::take(&mut *self.lines.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// Takes a permit for `role`, waiting its turn in the queue, when there is a thread budget.
+    fn acquire<'a>(
+        &'a self,
+        mut world: MutexGuard<'a, World>,
+        role: Role,
+    ) -> MutexGuard<'a, World> {
+        match &mut world.permits {
+            Some(permits) if !permits.holders.contains(&role) => permits.queue.push_back(role),
+            _ => return world,
+        }
+        loop {
+            if let Some(permits) = &mut world.permits
+                && permits.queue.front() == Some(&role)
+                && permits.holders.len() < permits.limit
+            {
+                permits.queue.pop_front();
+                permits.holders.push(role);
+                // The next in line may fit as well.
+                self.wake.notify_all();
+                return world;
+            }
+            world = self
+                .wake
+                .wait(world)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Gives up `role`'s permit, if it holds one.
+    fn release_permit(&self, world: &mut World, role: Role) {
+        if let Some(permits) = &mut world.permits
+            && let Some(at) = permits.holders.iter().position(|&held| held == role)
+        {
+            permits.holders.swap_remove(at);
+            self.wake.notify_all();
+        }
+    }
+
     /// Something a waiter might be waiting for happened.
     fn changed(&self, world: &mut World) {
         world.version += 1;
@@ -305,6 +380,9 @@ impl Tasks {
             turns.order.push(Role::Root);
             turns.holder = Some(Role::Root);
         }
+        if let Some(permits) = &mut world.permits {
+            permits.holders.push(Role::Root);
+        }
     }
 
     /// The root has finished: what is left is tasks, which may be waiting on each other.
@@ -314,6 +392,7 @@ impl Tasks {
         if let Some(turns) = &mut world.turns {
             turns.leave(Role::Root);
         }
+        self.release_permit(&mut world, Role::Root);
         self.changed(&mut world);
     }
 
@@ -321,6 +400,7 @@ impl Tasks {
     pub fn abandon(&self, message: &str) {
         let mut world = self.lock();
         world.stopped.get_or_insert_with(|| message.to_string());
+        self.release_permit(&mut world, Role::Root);
         self.changed(&mut world);
     }
 
@@ -372,6 +452,7 @@ impl Tasks {
     ) -> Result<T, Halt> {
         let mut world = self.lock();
         let mut registered = None;
+        let mut released = false;
         let unregister = |world: &mut World, at: Option<u64>| {
             if at == Some(world.version) {
                 world.waiting -= 1;
@@ -394,6 +475,9 @@ impl Tasks {
                 match poll(&mut world)? {
                     Poll::Ready(value) => {
                         unregister(&mut world, registered);
+                        if released {
+                            drop(self.acquire(world, role));
+                        }
                         return Ok(value);
                     }
                     Poll::Busy => {}
@@ -413,11 +497,21 @@ impl Tasks {
                     self.wake.notify_all();
                 }
             }
+            if !released {
+                self.release_permit(&mut world, role);
+                released = true;
+            }
             world = self
                 .wake
                 .wait(world)
                 .unwrap_or_else(PoisonError::into_inner);
         }
+    }
+
+    /// A new task's thread starts: it waits for a permit, then for the baton.
+    fn begin(&self, role: Role) -> Result<(), Halt> {
+        drop(self.acquire(self.lock(), role));
+        self.await_turn(role)
     }
 
     /// Waits until the baton is `role`'s, or the program is over. Without the deterministic
@@ -447,6 +541,9 @@ impl Tasks {
         {
             let mut world = self.lock();
             let Some(turns) = &mut world.turns else {
+                // Giving the permit up and queueing for it again lets whoever waited longest run.
+                self.release_permit(&mut world, role);
+                drop(self.acquire(world, role));
                 return Ok(());
             };
             turns.pass(role);
@@ -632,7 +729,7 @@ impl Tasks {
             thunk,
             Handoff(job as *mut u8),
             move || {
-                if before.await_turn(Role::Task(id)).is_err() {
+                if before.begin(Role::Task(id)).is_err() {
                     Tasks::park_forever();
                 }
             },
@@ -671,6 +768,7 @@ impl Tasks {
         if let Some(turns) = &mut world.turns {
             turns.leave(Role::Task(id));
         }
+        self.release_permit(&mut world, Role::Task(id));
         match world.tasks.get(id) {
             Some(task) if task.dropped => world.tasks.remove(id),
             Some(task) => task.done = true,
@@ -693,6 +791,7 @@ impl Tasks {
             if let Some(turns) = &mut world.turns {
                 turns.leave(Role::Task(id));
             }
+            self.release_permit(&mut world, Role::Task(id));
             let held = world
                 .tasks
                 .get(id)
@@ -900,6 +999,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_thread_budget_holds_a_waiter_back_until_a_permit_is_given_up() {
+        let root = Instance::new(1 << 12);
+        let tasks = Arc::new(Tasks::new(&root, None).thread_limit(1));
+        tasks.enter_root();
+        let (started, running) = std::sync::mpsc::channel();
+        let waiter = {
+            let tasks = tasks.clone();
+            std::thread::spawn(move || {
+                drop(tasks.acquire(tasks.lock(), Role::Task(1)));
+                started.send(()).unwrap();
+            })
+        };
+        assert!(running.try_recv().is_err());
+        tasks.release_permit(&mut tasks.lock(), Role::Root);
+        running.recv().unwrap();
+        waiter.join().unwrap();
+        let world = tasks.lock();
+        let permits = world.permits.as_ref().unwrap();
+        assert_eq!(permits.holders, [Role::Task(1)]);
+        assert!(permits.queue.is_empty());
+    }
+
+    #[test]
+    fn a_waiting_thread_gives_up_its_permit_and_takes_one_back_when_it_is_answered() {
+        let root = Instance::new(1 << 12);
+        let tasks = Arc::new(Tasks::new(&root, None).thread_limit(1));
+        tasks.enter_root();
+        tasks.lock().live += 1;
+        let channel = new_channel(&tasks, -1);
+        let sender = {
+            let tasks = tasks.clone();
+            std::thread::spawn(move || {
+                drop(tasks.acquire(tasks.lock(), Role::Task(1)));
+                call(&tasks, "channel-send", &[channel]).ok().unwrap();
+                call(&tasks, "channel-done", &[channel, 1]).ok().unwrap();
+                tasks.release_permit(&mut tasks.lock(), Role::Task(1));
+            })
+        };
+        assert!(call(&tasks, "channel-receive", &[channel]).is_ok());
+        sender.join().unwrap();
+        let world = tasks.lock();
+        let permits = world.permits.as_ref().unwrap();
+        assert_eq!(permits.holders, [Role::Root]);
     }
 
     unsafe extern "C" fn never_runs(

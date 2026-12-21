@@ -454,3 +454,71 @@ fn the_deterministic_scheduler_still_finds_a_stuck_program_and_a_trap() {
         Ok(()) => panic!("the task's trap is raised again in the receiver"),
     }
 }
+
+/// Like `run`, with at most `limit` threads computing at once.
+fn run_with_threads(source: &str, limit: usize) -> Run<NoHost> {
+    let host = HostInterface::new(goat::hosts::turtle::PRELUDE);
+    let library = build(Profile::Desktop, source, &host)
+        .unwrap_or_else(|e| panic!("{source}: {e}"))
+        .threads(limit);
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(1 << 28)
+            .spawn_scoped(scope, || library.run(NoHost).unwrap())
+            .unwrap()
+            .join()
+            .unwrap()
+    })
+}
+
+#[test]
+fn a_thread_budget_of_one_still_runs_tasks_that_wait_on_each_other() {
+    need_clang!();
+    let run = run_with_threads(
+        "stage = program(inbox, outbox) do outbox.send(inbox.receive() + 1) done;
+a = channel();
+b = channel();
+c = channel();
+d = channel();
+spawn(program() do stage(c, d) done);
+spawn(program() do stage(b, c) done);
+spawn(program() do stage(a, b) done);
+a.send(1);
+print(d.receive())",
+        1,
+    );
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.printed, ["4"]);
+    assert_eq!(run.live_allocs, 0);
+}
+
+#[test]
+fn a_thread_budget_of_one_lets_a_polling_root_see_a_task_finish() {
+    need_clang!();
+    let run = run_with_threads(
+        "job = spawn(program() do 6 * 7 done);
+wait = program(job) do
+  match job.try_receive() do
+    Found(answer) then answer
+    Missing then wait(job)
+  done
+done
+print(wait(job))",
+        1,
+    );
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.printed, ["42"]);
+}
+
+#[test]
+fn a_thread_budget_still_finds_a_stuck_program() {
+    need_clang!();
+    let run = run_with_threads(
+        "talk = channel();\nspawn(program() do talk.receive() done);\ntalk.receive()",
+        1,
+    );
+    match run.result {
+        Err(stopped) => assert_eq!(stopped.message, STUCK),
+        Ok(()) => panic!("a receive nobody can answer stops the program"),
+    }
+}
