@@ -582,6 +582,17 @@ use std::time::Instant;
 
 const CASES: u64 = 2000;
 const SECONDS: u64 = 30;
+
+/// The Pulley interpreter runs the document program several times slower than
+/// native code, so its lane checks fewer cases inside the same ceiling; the
+/// native lane carries the property's full coverage.
+fn lane_cases(cases: u64) -> u64 {
+    if std::env::var("GOAT_RUNTIME").as_deref() == Ok("pulley") {
+        cases / 4
+    } else {
+        cases
+    }
+}
 const PIECES: [&str; 8] = ["a", "b", "cd", " ", "\n", "é", "日本", "😀"];
 
 /// Bytes from a seed, read like `conformance/src/generate.rs` reads its input:
@@ -1047,7 +1058,7 @@ fn write_trace(seed: u64, mode: Mode, outcome: &Outcome) -> String {
 fn converges(mode: Mode, cases: u64, batch: u64) {
     let seeds: Vec<u64> = match std::env::var("DOCUMENT_SEED") {
         Ok(seed) => vec![seed.parse().expect("DOCUMENT_SEED is a number")],
-        Err(_) => (0..cases).collect(),
+        Err(_) => (0..lane_cases(cases)).collect(),
     };
     let started = Instant::now();
     let mut editor = document();
