@@ -36,6 +36,11 @@ jobs:
           # no persisted git credential is needed on disk.
           persist-credentials: false
           fetch-depth: 0
+      # A release tag must point at a commit already merged to main; fetch-depth 0
+      # fetches origin/main, and the script fails if it is absent.
+      - name: Require tagged commit on main
+        if: startsWith(github.ref, 'refs/tags/')
+        run: .github/scripts/require-on-main.sh "$GITHUB_SHA"
       - name: Detect image-relevant changes
         id: changes
         env:
