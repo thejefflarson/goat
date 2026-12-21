@@ -86,3 +86,13 @@ rebase against themselves. The folded mapping above remains only as a memory bac
 past 4,096 entries the host has not yet acknowledged, and there it clamps positions rather than
 dropping a change. A change that would push the text past the 1 MiB cap is refused, and the next
 `Doc` takes it back. `Selected` does not bump `rev`.
+
+### Note (2026-12-21): editing commands
+
+The document program handles the editing chords too (`Enter`, `Mod-Enter`, `Mod-/`, `Mod-]`,
+`Mod-[`, `Alt-Up`, `Alt-Down`, `Alt-Shift-Up`, `Alt-Shift-Down`, `Mod-Shift-k`, `Mod-l`), and
+`draw` returns one labelled `Bind` for each, undo and redo included. A command is one edit of
+goat's own text, so it is one undo step in the `command` group, which no typing merges into, and
+it goes through the change log like undo does. A command that would change nothing starts no step.
+`Mod-l` only moves the selection, so it keeps the revision. The chord name format is documented on
+`Vocab::document`.

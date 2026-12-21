@@ -573,6 +573,444 @@ fn undo_inverts_each_step_and_redo_applies_it_again() {
 }
 
 // ---------------------------------------------------------------------------
+// Commands: a bound chord edits goat's own text. Texts below mark the
+// selection in the text: `|` is the head (the caret when alone) and `^` the
+// anchor.
+
+fn marked(text: &str) -> (String, i64, i64) {
+    let mut plain = String::new();
+    let (mut anchor, mut head) = (None, None);
+    for c in text.chars() {
+        match c {
+            '^' => anchor = Some(plain.len() as i64),
+            '|' => head = Some(plain.len() as i64),
+            c => plain.push(c),
+        }
+    }
+    let head = head.expect("a marked text has a `|`");
+    (plain, anchor.unwrap_or(head), head)
+}
+
+fn show(doc: &Doc) -> String {
+    let mut marks = vec![(doc.head as usize, '|')];
+    if doc.anchor != doc.head {
+        marks.push((doc.anchor as usize, '^'));
+    }
+    marks.sort_by_key(|(at, mark)| (std::cmp::Reverse(*at), *mark == '|'));
+    let mut out = doc.text.clone();
+    for (at, mark) in marks {
+        out.insert(at, mark);
+    }
+    out
+}
+
+fn open(text: &str) -> (Interactive<SceneHost>, Doc) {
+    let (plain, anchor, head) = marked(text);
+    let (mut editor, doc) = with(&plain);
+    let doc = send(&mut editor, &selected(doc.rev, anchor, head));
+    (editor, doc)
+}
+
+/// The text, marked, after the chord is pressed over `text`.
+fn press(text: &str, chord: &str) -> String {
+    let (mut editor, doc) = open(text);
+    show(&send(&mut editor, &pressed(doc.rev, chord)))
+}
+
+fn binds(editor: &mut Interactive<SceneHost>) -> Vec<(String, String)> {
+    editor.draw().unwrap();
+    let commands = std::mem::take(&mut editor.sink_mut().commands);
+    let frame = commands.iter().rposition(|c| *c == SceneCommand::Begin);
+    commands[frame.unwrap()..]
+        .iter()
+        .filter_map(|command| match command {
+            SceneCommand::Bind { chord, label } => Some((chord.clone(), label.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn every_handled_chord_is_drawn_with_its_label() {
+    let mut editor = document();
+    let drawn = binds(&mut editor);
+    let expected = [
+        ("Enter", "New line"),
+        ("Mod-Enter", "New line below"),
+        ("Mod-/", "Comment or uncomment"),
+        ("Mod-]", "Indent"),
+        ("Mod-[", "Outdent"),
+        ("Mod-z", "Undo"),
+        ("Mod-Shift-z", "Redo"),
+        ("Ctrl-y", "Redo"),
+        ("Alt-Up", "Move line up"),
+        ("Alt-Down", "Move line down"),
+        ("Alt-Shift-Up", "Copy line up"),
+        ("Alt-Shift-Down", "Copy line down"),
+        ("Mod-Shift-k", "Delete line"),
+        ("Mod-l", "Select line"),
+    ];
+    let expected: Vec<(String, String)> = expected
+        .iter()
+        .map(|(chord, label)| (chord.to_string(), label.to_string()))
+        .collect();
+    assert_eq!(drawn, expected);
+    for (chord, _) in &drawn {
+        assert!(
+            !drawn
+                .iter()
+                .any(|(c, _)| c.eq_ignore_ascii_case(chord) && c != chord),
+            "{chord} is spelled one way"
+        );
+    }
+}
+
+const HISTORY: [&str; 3] = [UNDO, REDO, "Ctrl-y"];
+
+#[test]
+fn every_drawn_chord_is_handled_and_a_chord_not_drawn_is_not() {
+    // A handled chord on "x\ny" with the caret at 0 changes the document;
+    // the program keeps no chord it does not draw.
+    let (mut editor, doc) = open("|x\ny");
+    let drawn = binds(&mut editor);
+    for (chord, _) in drawn
+        .iter()
+        .filter(|(chord, _)| !HISTORY.contains(&chord.as_str()))
+    {
+        let (mut editor, doc) = open("w\n  x|\ny");
+        let after = send(&mut editor, &pressed(doc.rev, chord));
+        assert!(
+            after != doc,
+            "{chord} did nothing over a document with two lines"
+        );
+    }
+    for chord in ["Mod-j", "Alt-Left", "Shift-Enter", "Alt-é", "Tab"] {
+        assert_eq!(send(&mut editor, &pressed(doc.rev, chord)), doc, "{chord}");
+    }
+}
+
+#[test]
+fn enter_starts_a_line_with_the_indent_of_the_one_it_leaves() {
+    assert_eq!(press("a|b", "Enter"), "a\n|b");
+    assert_eq!(press("  ab|", "Enter"), "  ab\n  |");
+    assert_eq!(press("    a|b", "Enter"), "    a\n    |b");
+    assert_eq!(press("|", "Enter"), "\n|");
+    assert_eq!(press("|a", "Enter"), "\n|a");
+    assert_eq!(press("x\n  y|\nz", "Enter"), "x\n  y\n  |\nz");
+}
+
+#[test]
+fn enter_goes_two_deeper_after_a_word_or_bracket_that_opens_a_block() {
+    for opener in ["do", "then", "else", "{", "[", "("] {
+        assert_eq!(
+            press(&format!("  f {opener}|"), "Enter"),
+            format!("  f {opener}\n    |"),
+            "{opener}"
+        );
+    }
+    assert_eq!(
+        press("x = program(a) do   |", "Enter"),
+        "x = program(a) do   \n  |"
+    );
+    assert_eq!(press("do|", "Enter"), "do\n  |");
+}
+
+#[test]
+fn enter_goes_no_deeper_when_the_opener_is_part_of_a_longer_word_or_is_not_before_the_caret() {
+    for line in [
+        "redo",
+        "undo",
+        "undone",
+        "x_do",
+        "elsewhere",
+        "bathen",
+        "do x",
+        "}",
+    ] {
+        assert_eq!(
+            press(&format!("{line}|"), "Enter"),
+            format!("{line}\n|"),
+            "{line}"
+        );
+    }
+    assert_eq!(press("a do|\nb", "Enter"), "a do\n  |\nb");
+    assert_eq!(press("a |do", "Enter"), "a \n|do");
+    assert_eq!(press("é do|", "Enter"), "é do\n  |");
+}
+
+#[test]
+fn enter_replaces_the_selection_and_copies_at_most_the_indent_before_the_caret() {
+    assert_eq!(press("a^bc|d", "Enter"), "a\n|d");
+    assert_eq!(press("  ^a\n  b|c", "Enter"), "  \n  |c");
+    assert_eq!(press("  |  x", "Enter"), "  \n  |  x");
+    assert_eq!(press("|bc^ a do", "Enter"), "\n| a do");
+}
+
+#[test]
+fn mod_enter_opens_a_line_below_with_the_indent_of_the_current_one() {
+    assert_eq!(press("a|b\nc", "Mod-Enter"), "ab\n|\nc");
+    assert_eq!(press("  a|b\nc", "Mod-Enter"), "  ab\n  |\nc");
+    assert_eq!(press("ab|", "Mod-Enter"), "ab\n|");
+    assert_eq!(press("|", "Mod-Enter"), "\n|");
+    assert_eq!(press("f do|\nx", "Mod-Enter"), "f do\n  |\nx");
+    assert_eq!(press("|f then  \nx", "Mod-Enter"), "f then  \n  |\nx");
+}
+
+#[test]
+fn mod_enter_opens_below_the_last_line_a_selection_touches() {
+    assert_eq!(press("  ^a\n  b|\nc", "Mod-Enter"), "  a\n  b\n  |\nc");
+    assert_eq!(press("^a\nb\n|c", "Mod-Enter"), "a\nb\n|\nc");
+    assert_eq!(press("a\nb^c\nd|e", "Mod-Enter"), "a\nbc\nde\n|");
+}
+
+#[test]
+fn comment_marks_each_line_and_a_second_press_takes_the_marks_off() {
+    assert_eq!(press("a|b", "Mod-/"), "# a|b");
+    assert_eq!(press("# a|b", "Mod-/"), "a|b");
+    assert_eq!(press("#a|b", "Mod-/"), "a|b");
+    assert_eq!(press("  # a|b", "Mod-/"), "  a|b");
+    assert_eq!(press("^a\nb\nc|", "Mod-/"), "^# a\n# b\n# c|");
+    assert_eq!(press("^# a\n# b\n# c|", "Mod-/"), "^a\nb\nc|");
+}
+
+#[test]
+fn a_selection_with_any_line_unmarked_is_marked_throughout_and_blank_lines_are_left_out() {
+    assert_eq!(press("^# a\nb\n# c|", "Mod-/"), "^# # a\n# b\n# # c|");
+    assert_eq!(press("^a\n\n  \nb|", "Mod-/"), "^# a\n\n  \n# b|");
+    assert_eq!(press("^# a\n\n# b|", "Mod-/"), "^a\n\nb|");
+}
+
+#[test]
+fn comment_marks_line_up_at_the_least_indented_line() {
+    assert_eq!(
+        press("^  a\n    b\n  c|", "Mod-/"),
+        "^  # a\n  #   b\n  # c|"
+    );
+    assert_eq!(press("^  # a\n  #   b|", "Mod-/"), "^  a\n    b|");
+}
+
+#[test]
+fn comment_on_blank_lines_alone_marks_them_and_stops_at_the_documents_edges() {
+    assert_eq!(press("|", "Mod-/"), "# |");
+    assert_eq!(press("^\n|", "Mod-/"), "^# \n|");
+    assert_eq!(press("a\n|", "Mod-/"), "a\n# |");
+    assert_eq!(press("^a\nb|\n", "Mod-/"), "^# a\n# b|\n");
+    assert_eq!(press("#|", "Mod-/"), "|");
+}
+
+#[test]
+fn a_selection_ending_at_the_start_of_a_line_leaves_that_line_alone() {
+    assert_eq!(press("^a\nb\n|c", "Mod-/"), "^# a\n# b\n|c");
+    assert_eq!(press("^a\nb\n|c", "Mod-]"), "^  a\n  b\n|c");
+    assert_eq!(press("^  a\n  b\n|  c", "Mod-["), "^a\nb\n|  c");
+}
+
+#[test]
+fn indent_adds_two_spaces_to_each_line_with_text() {
+    assert_eq!(press("a|b", "Mod-]"), "  a|b");
+    assert_eq!(press("|ab", "Mod-]"), "  |ab");
+    assert_eq!(press("^a\n\n  b|", "Mod-]"), "^  a\n\n    b|");
+    assert_eq!(press("|", "Mod-]"), "  |");
+    assert_eq!(press("^\n  \n|", "Mod-]"), "^  \n    \n|");
+    assert_eq!(press("a\n^b|", "Mod-]"), "a\n^  b|");
+}
+
+#[test]
+fn outdent_takes_up_to_two_spaces_off_each_line() {
+    assert_eq!(press("  a|b", "Mod-["), "a|b");
+    assert_eq!(press("    a|b", "Mod-["), "  a|b");
+    assert_eq!(press(" a|b", "Mod-["), "a|b");
+    assert_eq!(press("a|b", "Mod-["), "a|b");
+    assert_eq!(press("^    a\n b\nc\n  d|", "Mod-["), "^  a\nb\nc\nd|");
+    assert_eq!(press("  |", "Mod-["), "|");
+    assert_eq!(press("   |  a", "Mod-["), " |  a");
+}
+
+#[test]
+fn commands_that_change_nothing_start_no_step_and_leave_the_revision() {
+    for (text, chord) in [
+        ("a|b", "Mod-["),
+        ("|", "Mod-["),
+        ("|", "Mod-Shift-k"),
+        ("|a", "Alt-Up"),
+        ("a\n|b", "Alt-Down"),
+        ("^a\nb|", "Alt-Down"),
+        ("^a\nb|", "Alt-Up"),
+    ] {
+        let (mut editor, doc) = open(text);
+        let after = send(&mut editor, &pressed(doc.rev, chord));
+        assert_eq!(after, doc, "{chord} over {text:?}");
+    }
+}
+
+#[test]
+fn alt_up_and_down_move_the_lines_the_selection_touches() {
+    assert_eq!(press("a\nb|\nc", "Alt-Up"), "b|\na\nc");
+    assert_eq!(press("a\nb|\nc", "Alt-Down"), "a\nc\nb|");
+    assert_eq!(press("a\nb\n|c", "Alt-Up"), "a\n|c\nb");
+    assert_eq!(press("|a\nb\nc", "Alt-Down"), "b\n|a\nc");
+    assert_eq!(press("a\n^b\nc|\nd", "Alt-Up"), "^b\nc|\na\nd");
+    assert_eq!(press("a\n^b\nc|\nd", "Alt-Down"), "a\nd\n^b\nc|");
+    assert_eq!(press("a\n^b\nc\n|d", "Alt-Down"), "a\nd\n^b\nc|");
+}
+
+#[test]
+fn moving_lines_across_the_end_of_the_document_keeps_it_without_a_final_break() {
+    assert_eq!(press("a\nb|", "Alt-Up"), "b|\na");
+    assert_eq!(press("a|\nb", "Alt-Down"), "b\na|");
+    assert_eq!(press("a\n|\n", "Alt-Up"), "|\na\n");
+    assert_eq!(press("é|\nñ", "Alt-Down"), "ñ\né|");
+}
+
+#[test]
+fn alt_shift_up_and_down_copy_the_lines() {
+    assert_eq!(press("a\nb|\nc", "Alt-Shift-Up"), "a\nb|\nb\nc");
+    assert_eq!(press("a\nb|\nc", "Alt-Shift-Down"), "a\nb\nb|\nc");
+    assert_eq!(press("a\n^b\nc|", "Alt-Shift-Up"), "a\n^b\nc|\nb\nc");
+    assert_eq!(press("a\n^b\nc|", "Alt-Shift-Down"), "a\nb\nc\n^b\nc|");
+    assert_eq!(press("a|", "Alt-Shift-Down"), "a\na|");
+    assert_eq!(press("|", "Alt-Shift-Up"), "|\n");
+    assert_eq!(press("|", "Alt-Shift-Down"), "\n|");
+}
+
+#[test]
+fn mod_shift_k_deletes_the_lines_the_selection_touches() {
+    assert_eq!(press("a\nb|\nc", "Mod-Shift-k"), "a\n|c");
+    assert_eq!(press("a\n^b\nc|\nd", "Mod-Shift-k"), "a\n|d");
+    assert_eq!(press("|a\nb", "Mod-Shift-k"), "|b");
+    assert_eq!(press("a\nb|", "Mod-Shift-k"), "a|");
+    assert_eq!(press("a\n^b\nc|", "Mod-Shift-k"), "a|");
+    assert_eq!(press("a|", "Mod-Shift-k"), "|");
+    assert_eq!(press("^a\nb|", "Mod-Shift-k"), "|");
+    assert_eq!(press("a\n|", "Mod-Shift-k"), "a|");
+    assert_eq!(press("^a\nb\n|c", "Mod-Shift-k"), "|c");
+}
+
+#[test]
+fn mod_l_selects_the_line_and_again_extends_by_a_line() {
+    let (mut editor, doc) = open("a\nb|c\nd\ne");
+    let doc = send(&mut editor, &pressed(doc.rev, "Mod-l"));
+    assert_eq!(show(&doc), "a\n^bc\n|d\ne");
+    let rev = doc.rev;
+    let doc = send(&mut editor, &pressed(doc.rev, "Mod-l"));
+    assert_eq!(show(&doc), "a\n^bc\nd\n|e");
+    let doc = send(&mut editor, &pressed(doc.rev, "Mod-l"));
+    assert_eq!(show(&doc), "a\n^bc\nd\ne|");
+    let doc = send(&mut editor, &pressed(doc.rev, "Mod-l"));
+    assert_eq!(show(&doc), "a\n^bc\nd\ne|");
+    assert_eq!(doc.rev, rev, "selecting is not an edit");
+    assert!(!doc.can_undo);
+}
+
+#[test]
+fn mod_l_selects_whole_lines_under_a_multi_line_selection_and_at_the_edges() {
+    assert_eq!(press("a\n^b\nc|d\ne", "Mod-l"), "a\n^b\ncd\n|e");
+    assert_eq!(press("a|", "Mod-l"), "^a|");
+    assert_eq!(press("^a|", "Mod-l"), "^a|");
+    assert_eq!(press("|", "Mod-l"), "|");
+    assert_eq!(press("a\n|", "Mod-l"), "a\n|");
+    assert_eq!(press("|a\n", "Mod-l"), "^a\n|");
+    assert_eq!(press("é|\nb", "Mod-l"), "^é\n|b");
+}
+
+#[test]
+fn each_command_is_one_undo_step_that_restores_the_text_and_the_selection() {
+    let cases = [
+        ("a\nb|", "Enter"),
+        ("a\nb|", "Mod-Enter"),
+        ("^a\nb\nc|", "Mod-/"),
+        ("^a\nb\nc|", "Mod-]"),
+        ("^  a\n  b\n  c|", "Mod-["),
+        ("a\n^b|\nc", "Alt-Up"),
+        ("a\n^b\nc|\nd", "Alt-Down"),
+        ("^a\nb|\nc", "Alt-Shift-Up"),
+        ("^a\nb|\nc", "Alt-Shift-Down"),
+        ("a\n^b\nc|\nd", "Mod-Shift-k"),
+    ];
+    for (text, chord) in cases {
+        let (mut editor, start) = open(text);
+        let done = send(&mut editor, &pressed(start.rev, chord));
+        assert_ne!(done.text, start.text, "{chord}");
+        assert!(done.can_undo && !done.can_redo, "{chord}");
+        let back = send(&mut editor, &pressed(done.rev, UNDO));
+        assert_eq!(show(&back), text, "undo of {chord}");
+        assert!(!back.can_undo && back.can_redo, "{chord}");
+        let again = send(&mut editor, &pressed(back.rev, REDO));
+        assert_eq!(show(&again), show(&done), "redo of {chord}");
+    }
+}
+
+#[test]
+fn commands_do_not_merge_with_typing_or_with_each_other() {
+    let (mut editor, doc) = open("a|");
+    let doc = type_at(&mut editor, &doc, 1, "b", 0);
+    let doc = send(&mut editor, &pressed(doc.rev, "Mod-]"));
+    let doc = type_at(&mut editor, &doc, 4, "c", 1);
+    let doc = send(&mut editor, &pressed(doc.rev, "Mod-]"));
+    assert_eq!(doc.text, "    abc");
+    let mut steps = vec![];
+    let mut doc = doc;
+    while doc.can_undo {
+        doc = send(&mut editor, &pressed(doc.rev, UNDO));
+        steps.push(doc.text.clone());
+    }
+    assert_eq!(steps, ["  abc", "  ab", "ab", "a"]);
+}
+
+#[test]
+fn a_command_clears_what_could_be_redone() {
+    let (mut editor, doc) = open("a|");
+    let doc = send(&mut editor, &pressed(doc.rev, "Mod-]"));
+    let doc = send(&mut editor, &pressed(doc.rev, UNDO));
+    assert!(doc.can_redo);
+    let doc = send(&mut editor, &pressed(doc.rev, "Mod-/"));
+    assert!(!doc.can_redo);
+}
+
+#[test]
+fn a_widget_change_in_flight_over_a_command_rebases_around_it() {
+    let (mut editor, doc) = open("a\nb|");
+    let base = doc.rev;
+    let commented = send(&mut editor, &pressed(base, "Mod-/"));
+    assert_eq!(commented.text, "a\n# b");
+    let doc = send(&mut editor, &changed(base, 3, 3, "X"));
+    assert_eq!(doc.text, "a\n# bX");
+    let doc = send(&mut editor, &changed(base, 0, 0, "Y"));
+    assert_eq!(doc.text, "Ya\n# bX");
+    let moved = send(&mut editor, &pressed(base, "Alt-Up"));
+    assert_eq!(moved.text, "# bX\nYa");
+}
+
+#[test]
+fn a_command_that_would_pass_the_size_limit_is_refused() {
+    let big = "a".repeat(1_048_576);
+    let (mut editor, doc) = with(&big);
+    let after = send(&mut editor, &pressed(doc.rev, "Mod-]"));
+    assert_eq!(after, doc);
+    let after = send(&mut editor, &pressed(doc.rev, "Mod-/"));
+    assert_eq!(after, doc);
+}
+
+#[test]
+fn commands_over_thousands_of_lines_finish() {
+    let lines: Vec<String> = (0..20_000).map(|n| format!("  line {n}")).collect();
+    let text = lines.join("\n");
+    let (mut editor, doc) = with(&text);
+    let doc = send(&mut editor, &selected(doc.rev, 0, text.len() as i64));
+    let commented = send(&mut editor, &pressed(doc.rev, "Mod-/"));
+    assert!(commented.text.starts_with("  # line 0\n  # line 1\n"));
+    let outdented = send(&mut editor, &pressed(commented.rev, "Mod-["));
+    assert!(outdented.text.starts_with("# line 0\n# line 1\n"));
+    let undone = send(&mut editor, &pressed(outdented.rev, UNDO));
+    assert_eq!(undone.text, commented.text);
+    let long_line = "x".repeat(200_000);
+    let (mut editor, doc) = with(&long_line);
+    let doc = send(&mut editor, &selected(doc.rev, 100, 100));
+    let doc = send(&mut editor, &pressed(doc.rev, "Enter"));
+    assert_eq!(doc.text.len(), long_line.len() + 1);
+}
+
+// ---------------------------------------------------------------------------
 // The convergence property: a widget that types natively and a document
 // program that rebases agree once nothing is in flight.
 
@@ -869,12 +1307,31 @@ fn deliver(widget: &mut Widget, steps: &mut Vec<Step>) {
 /// runs hundreds of events and rarely applies a Doc, so changes keep arriving
 /// at bases that are hundreds of entries old. `undo` has the widget press the
 /// undo and redo chords, which rewrite the text under its in-flight edits.
+/// `commands` has it press the editing commands as well.
 #[derive(Clone, Copy)]
 struct Mode {
     loads: bool,
     long: bool,
     undo: bool,
+    commands: bool,
 }
+
+const COMMANDS: [&str; 14] = [
+    UNDO,
+    REDO,
+    "Ctrl-y",
+    "Enter",
+    "Mod-Enter",
+    "Mod-/",
+    "Mod-]",
+    "Mod-[",
+    "Alt-Up",
+    "Alt-Down",
+    "Alt-Shift-Up",
+    "Alt-Shift-Down",
+    "Mod-Shift-k",
+    "Mod-l",
+];
 
 /// One random session, checked against the same events sent to `reference`,
 /// whose log is never pruned or folded.
@@ -884,7 +1341,13 @@ fn run_case(
     seed: u64,
     mode: Mode,
 ) -> Outcome {
-    let Mode { loads, long, undo } = mode;
+    let Mode {
+        loads,
+        long,
+        undo,
+        commands,
+    } = mode;
+    let presses = undo || commands;
     let mut bytes = Gen::from_seed(seed);
     let initial = bytes.text(6);
     let start = send(editor, &loaded(&initial));
@@ -907,7 +1370,7 @@ fn run_case(
         8 + bytes.below(40)
     };
     for _ in 0..length {
-        let choice = bytes.below(if undo {
+        let choice = bytes.below(if presses {
             16
         } else if loads {
             14
@@ -923,8 +1386,8 @@ fn run_case(
                 11..=17 => 6,
                 18 if loads => 12,
                 19 => 9,
-                20 if undo => 14,
-                21 if undo => 15,
+                20 if presses => 14,
+                21 if presses => 15,
                 _ => 0,
             }
         } else {
@@ -967,7 +1430,12 @@ fn run_case(
                 widget.send(loaded(&text));
             }
             14 | 15 if widget.composing.is_none() => {
-                let chord = [UNDO, REDO, "Ctrl-y"][bytes.below(3)];
+                let pool = if commands {
+                    &COMMANDS[..]
+                } else {
+                    &COMMANDS[..3]
+                };
+                let chord = pool[bytes.below(pool.len())];
                 steps.push(Step::Press { chord });
                 widget.send(pressed(widget.base, chord));
             }
@@ -998,7 +1466,12 @@ fn quiescent_failure(
     editor: &mut Interactive<SceneHost>,
     mode: Mode,
 ) -> Option<String> {
-    let Mode { loads, undo, .. } = mode;
+    let Mode {
+        loads,
+        undo,
+        commands: pressing,
+        ..
+    } = mode;
     editor.draw().unwrap();
     let commands = std::mem::take(&mut editor.sink_mut().commands);
     let Some(SceneCommand::Doc {
@@ -1019,7 +1492,7 @@ fn quiescent_failure(
             widget.selection
         ));
     }
-    if !(loads || undo) && widget.rewrites != 0 {
+    if !(loads || undo || pressing) && widget.rewrites != 0 {
         return Some(format!(
             "the host had to overwrite the widget {} times",
             widget.rewrites
@@ -1032,10 +1505,11 @@ fn write_trace(seed: u64, mode: Mode, outcome: &Outcome) -> String {
     let path = format!("{}/document-trace-{seed}.json", env!("CARGO_TARGET_TMPDIR"));
     let steps: Vec<String> = outcome.steps.iter().map(Step::json).collect();
     let json = format!(
-        r#"{{"seed":{seed},"loads":{},"long":{},"undo":{},"initial":{},"failure":{},"steps":[{}]}}"#,
+        r#"{{"seed":{seed},"loads":{},"long":{},"undo":{},"commands":{},"initial":{},"failure":{},"steps":[{}]}}"#,
         mode.loads,
         mode.long,
         mode.undo,
+        mode.commands,
         json_text(&outcome.initial),
         json_text(outcome.failure.as_deref().unwrap_or("")),
         steps.join(",")
@@ -1062,10 +1536,10 @@ fn converges(mode: Mode, cases: u64, batch: u64) {
         if let Some(failure) = &outcome.failure {
             let path = write_trace(seed, mode, &outcome);
             panic!(
-                "seed {seed} (loads: {}, long: {}, undo: {}) did not converge: {failure}\n\
+                "seed {seed} (loads: {}, long: {}, undo: {}, commands: {}) did not converge: {failure}\n\
                  replay: DOCUMENT_SEED={seed} cargo nextest run -p goat_wasmtime --test document\n\
                  trace: {path}",
-                mode.loads, mode.long, mode.undo
+                mode.loads, mode.long, mode.undo, mode.commands
             );
         }
     }
@@ -1085,6 +1559,7 @@ fn the_widget_equals_the_doc_once_nothing_is_in_flight() {
             loads: false,
             long: false,
             undo: false,
+            commands: false,
         },
         CASES,
         100,
@@ -1098,6 +1573,7 @@ fn the_widget_equals_the_doc_when_the_document_is_also_reloaded_under_it() {
             loads: true,
             long: false,
             undo: false,
+            commands: false,
         },
         CASES,
         100,
@@ -1111,6 +1587,7 @@ fn hundreds_of_entries_at_old_bases_rebase_as_an_unbounded_log_would() {
             loads: true,
             long: true,
             undo: false,
+            commands: false,
         },
         60,
         6,
@@ -1124,6 +1601,7 @@ fn hundreds_of_widget_edits_at_one_old_base_rebase_as_an_unbounded_log_would() {
             loads: false,
             long: true,
             undo: false,
+            commands: false,
         },
         60,
         6,
@@ -1137,6 +1615,7 @@ fn the_widget_equals_the_doc_when_undo_and_redo_are_mixed_in() {
             loads: true,
             long: false,
             undo: true,
+            commands: false,
         },
         CASES,
         100,
@@ -1150,6 +1629,35 @@ fn hundreds_of_entries_with_undo_and_redo_rebase_as_an_unbounded_log_would() {
             loads: true,
             long: true,
             undo: true,
+            commands: false,
+        },
+        60,
+        6,
+    );
+}
+
+#[test]
+fn the_widget_equals_the_doc_when_editing_commands_are_mixed_in() {
+    converges(
+        Mode {
+            loads: true,
+            long: false,
+            undo: true,
+            commands: true,
+        },
+        CASES / 2,
+        100,
+    );
+}
+
+#[test]
+fn hundreds_of_entries_with_commands_rebase_as_an_unbounded_log_would() {
+    converges(
+        Mode {
+            loads: true,
+            long: true,
+            undo: true,
+            commands: true,
         },
         60,
         6,

@@ -32,6 +32,14 @@
 # and under `merge_gap` milliseconds after it. The history keeps at most
 # `step_limit` steps and `history_bytes` bytes of text; the oldest drop first.
 #
+# Commands: a chord in `binds` arrives as `Pressed`. A command edits goat's own
+# text, as undo does, so it is one undo step in the `command` group that no
+# typing merges into, and a widget change in flight rebases around it. A
+# command that has nothing to do (a line move at the top of the document, say)
+# changes nothing and starts no step. Selecting lines is no edit and keeps the
+# revision. A command that spans several lines is one edit from the start of its
+# first changed line to the end of its last.
+#
 # A "span" below says how goat's text differs from the widget's: the `cut`
 # bytes at `at` in the widget's text are `put` bytes in goat's. Spans are in
 # order of `at` and do not overlap.
@@ -451,10 +459,378 @@ redone = program(held, base) do
   done
 done
 
-pressed = program(model, p) do
-  if p.chord == "Mod-z" then undone(model, p.base)
-  else if p.chord == "Mod-Shift-z" or p.chord == "Ctrl-y" then redone(model, p.base)
+newline = 10
+space = 32
+hash = 35
+indent_step = 2
+
+is_word_byte = program(b) do
+  (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+done
+
+# The start of the line that holds position p.
+line_start = program(text, p) do
+  if p <= 0 then 0
+  else if byte_at(text, p - 1) == newline then p
+  else line_start(text, p - 1) done done
+done
+
+# The end of the line that holds position p, before its line break.
+line_end = program(text, p) do
+  if p >= byte_length(text) then p
+  else if byte_at(text, p) == newline then p
+  else line_end(text, p + 1) done done
+done
+
+# How many spaces the line starting at s begins with.
+indent_width = program(text, s) do
+  if s < byte_length(text) and byte_at(text, s) == space then 1 + indent_width(text, s + 1) else 0 done
+done
+
+# The position before the spaces that end the text from s to q.
+trim_back = program(text, s, q) do
+  if q > s and byte_at(text, q - 1) == space then trim_back(text, s, q - 1) else q done
+done
+
+spaces = program(n) do if n <= 0 then "" else join_text(" ", spaces(n - 1)) done done
+
+is_at = program(text, at, word, i) do
+  if i >= byte_length(word) then true
+  else if at + i >= byte_length(text) then false
+  else if byte_at(text, at + i) != byte_at(word, i) then false
+  else is_at(text, at, word, i + 1) done done done
+done
+
+# Whether the text from s to q ends with the whole word.
+ends_word = program(text, s, q, word) do
+  at = q - byte_length(word)
+  at >= s and is_at(text, at, word, 0) and (at == s or not is_word_byte(byte_at(text, at - 1)))
+done
+
+# Whether the line from s, up to q, opens a block: a new line after it goes
+# in two more spaces.
+opens = program(text, s, q) do
+  if q <= s then false
+  else
+    last = byte_at(text, q - 1)
+    last == 123 or last == 91 or last == 40
+      or ends_word(text, s, q, "do") or ends_word(text, s, q, "then") or ends_word(text, s, q, "else")
+  done
+done
+
+# The first and last line the selection from lo to hi touches, as the start of
+# the first and the end of the last. A selection that ends at the start of a
+# line does not touch that line.
+lines_of = program(text, lo, hi) do
+  stop = if hi > lo and byte_at(text, hi - 1) == newline then hi - 1 else hi done
+  {first: line_start(text, lo), last: line_end(text, stop)}
+done
+
+line_starts_onto = program(text, s, last, found) do
+  e = line_end(text, s)
+  if e < last then line_starts_onto(text, e + 1, last, Link(s, found)) else Link(s, found) done
+done
+
+# The start of each line from the one at s through the one that ends at last.
+line_starts = program(text, s, last) do reverse(line_starts_onto(text, s, last, [])) done
+
+is_blank = program(text, s) do s + indent_width(text, s) == line_end(text, s) done
+
+# The lines a command acts on: the ones with text, or all of them when none has.
+targets = program(text, starts) do
+  texty = keep(starts, program(s) do not is_blank(text, s) done)
+  if length(texty) > 0 then texty else starts done
+done
+
+pair_up_onto = program(parts, done_pairs) do
+  match parts do
+    [a, b, ...rest] then pair_up_onto(rest, Link(join_text(a, b), done_pairs))
+    [a] then Link(a, done_pairs)
+    [] then done_pairs
+  done
+done
+
+pair_up = program(parts) do reverse(pair_up_onto(parts, [])) done
+
+# The parts joined into one string, in pairs so that no byte is copied more
+# than log(n) times.
+concat = program(parts) do
+  match parts do
+    [] then ""
+    [one] then one
+    else concat(pair_up(parts))
+  done
+done
+
+# The parts of the text from `at` through the edits, {at, cut, text}, which are
+# in order and do not overlap.
+pieces_onto = program(text, edits, at, found) do
+  match edits do
+    [e, ...more] then
+      pieces_onto(text, more, e.at + e.cut, Link(e.text, Link(slice(text, at, e.at), found)))
+    [] then found
+  done
+done
+
+pieces = program(text, edits, at) do reverse(pieces_onto(text, edits, at, [])) done
+
+edit_end = program(e) do e.at + e.cut done
+
+# The model once the edits are one undo step of its own, with the selection
+# the edits leave. `place` maps a position from before the edits to after.
+edited = program(model, time, edits, place) do
+  match edits do
+    [first_edit, ...more] then
+      text = model.text
+      from = first_edit.at
+      cut = edit_end(item(edits, -1)) - from
+      put = concat(pieces(text, edits, from))
+      selection = place(model.anchor, model.head, change_each(edits, program(e) do
+        {at: e.at, cut: e.cut, put: byte_length(e.text)}
+      done))
+      removed = slice(text, from, from + cut)
+      if removed == put or byte_length(text) - cut + byte_length(put) > cap then model else
+        s = {
+          from: from,
+          removed: removed,
+          inserted: put,
+          before: {anchor: model.anchor, head: model.head},
+          after: selection,
+          time: time,
+          group: "command"
+        }
+        remember(swapped(model, s, cut, put, selection), s)
+      done
+    [] then model
+  done
+done
+
+# The selection once each of its ends moves with the edits' spans. The lower end
+# of a selection stays before text inserted at it, so lines selected from their
+# start stay selected from their start; a caret moves after what is inserted.
+carried = program(anchor, head, spans) do
+  stays = program(p) do
+    inserted = keep(spans, program(s) do s.at == p and s.cut == 0 done)
+    point(spans, p, 0) - sum(change_each(inserted, program(s) do s.put done))
+  done
+  if anchor == head then {
+    anchor: point(spans, anchor, 0),
+    head: point(spans, head, 0)
+  }
+  else if anchor < head then {
+    anchor: stays(anchor),
+    head: point(spans, head, 0)
+  }
+  else {anchor: point(spans, anchor, 0), head: stays(head)} done done
+done
+
+# The selection at the caret p, whatever the edits were.
+caret_at = program(p) do
+  program(anchor, head, spans) do {anchor: p, head: p} done
+done
+
+shifted_by = program(n) do
+  program(anchor, head, spans) do {anchor: anchor + n, head: head + n} done
+done
+
+kept_selection = program(anchor, head, spans) do {anchor: anchor, head: head} done
+
+low = program(model) do smaller(model.anchor, model.head) done
+
+high = program(model) do larger(model.anchor, model.head) done
+
+touched = program(model) do lines_of(model.text, low(model), high(model)) done
+
+# The spaces a new line after position q of the line from s starts with.
+new_indent = program(text, s, q) do
+  indent_width(text, s) + if opens(text, s, trim_back(text, s, q)) then indent_step else 0 done
+done
+
+new_line = program(model, time) do
+  text = model.text
+  lo = low(model)
+  s = line_start(text, lo)
+  pad = smaller(indent_width(text, s), lo - s)
+    + if opens(text, s, trim_back(text, s, lo)) then indent_step else 0 done
+  edited(
+    model,
+    time,
+    [{at: lo, cut: high(model) - lo, text: join_text("\n", spaces(pad))}],
+    caret_at(lo + 1 + pad)
+  )
+done
+
+new_line_below = program(model, time) do
+  text = model.text
+  last = touched(model).last
+  pad = new_indent(text, line_start(text, last), last)
+  edited(model, time, [{at: last, cut: 0, text: join_text("\n", spaces(pad))}], caret_at(last + 1 + pad))
+done
+
+indent = program(model, time) do
+  text = model.text
+  block = touched(model)
+  lines = targets(text, line_starts(text, block.first, block.last))
+  edited(
+    model,
+    time,
+    change_each(lines, program(s) do {at: s, cut: 0, text: spaces(indent_step)} done),
+    carried
+  )
+done
+
+outdent = program(model, time) do
+  text = model.text
+  block = touched(model)
+  lines = line_starts(text, block.first, block.last)
+  removals = change_each(lines, program(s) do
+    {at: s, cut: smaller(indent_step, indent_width(text, s)), text: ""}
+  done)
+  edited(model, time, keep(removals, program(e) do e.cut > 0 done), carried)
+done
+
+is_comment = program(text, s) do
+  at = s + indent_width(text, s)
+  at < byte_length(text) and byte_at(text, at) == hash
+done
+
+# Takes the comment marker off every line if all the lines with text have one,
+# and otherwise puts one on each, aligned at the least indented.
+comment = program(model, time) do
+  text = model.text
+  block = touched(model)
+  lines = targets(text, line_starts(text, block.first, block.last))
+  if count(lines, program(s) do is_comment(text, s) done) == length(lines) then
+    edited(
+      model,
+      time,
+      change_each(lines, program(s) do
+        at = s + indent_width(text, s)
+        gap = at + 1 < byte_length(text) and byte_at(text, at + 1) == space
+        {at: at, cut: if gap then 2 else 1 done, text: ""}
+      done),
+      carried
+    )
+  else
+    column = smallest(change_each(lines, program(s) do indent_width(text, s) done))
+    edited(
+      model,
+      time,
+      change_each(lines, program(s) do {at: s + column, cut: 0, text: "# "} done),
+      carried
+    )
+  done
+done
+
+move_line = program(model, time, up) do
+  text = model.text
+  block = touched(model)
+  size = byte_length(text)
+  lines = slice(text, block.first, block.last)
+  if up and block.first > 0 then
+    above = line_start(text, block.first - 1)
+    other = slice(text, above, block.first - 1)
+    edited(
+      model,
+      time,
+      [
+        {
+          at: above,
+          cut: block.last - above,
+          text: join_text(join_text(lines, "\n"), other)
+        }
+      ],
+      shifted_by(above - block.first)
+    )
+  else if not up and block.last < size then
+    below = line_end(text, block.last + 1)
+    other = slice(text, block.last + 1, below)
+    edited(
+      model,
+      time,
+      [
+        {
+          at: block.first,
+          cut: below - block.first,
+          text: join_text(join_text(other, "\n"), lines)
+        }
+      ],
+      shifted_by(below - block.last)
+    )
   else model done done
+done
+
+copy_line = program(model, time, up) do
+  text = model.text
+  block = touched(model)
+  lines = slice(text, block.first, block.last)
+  if up then
+    edited(model, time, [
+      {at: block.first, cut: 0, text: join_text(lines, "\n")}
+    ], kept_selection)
+  else
+    edited(
+      model,
+      time,
+      [{at: block.last, cut: 0, text: join_text("\n", lines)}],
+      shifted_by(block.last - block.first + 1)
+    )
+  done
+done
+
+delete_line = program(model, time) do
+  text = model.text
+  block = touched(model)
+  size = byte_length(text)
+  if block.last < size then
+    edited(
+      model,
+      time,
+      [{at: block.first, cut: block.last + 1 - block.first, text: ""}],
+      caret_at(block.first)
+    )
+  else if block.first > 0 then
+    edited(
+      model,
+      time,
+      [{at: block.first - 1, cut: block.last - block.first + 1, text: ""}],
+      caret_at(block.first - 1)
+    )
+  else
+    edited(model, time, [{at: 0, cut: size, text: ""}], caret_at(0))
+  done done
+done
+
+# The selection grows to whole lines, and again by one line each time. It is
+# not an edit, so the revision stays.
+select_line = program(model) do
+  text = model.text
+  size = byte_length(text)
+  block = touched(model)
+  whole = if block.last < size then block.last + 1 else block.last done
+  grown = if whole < size then line_end(text, whole) else whole done
+  stop = if grown < size then grown + 1 else grown done
+  again = low(model) == block.first and high(model) == whole
+  {...model, anchor: block.first, head: if again then stop else whole done}
+done
+
+pressed = program(held, p) do
+  model = trimmed(held, p.base)
+  chord = p.chord
+  if chord == "Mod-z" then undone(model, p.base)
+  else if chord == "Mod-Shift-z" or chord == "Ctrl-y" then redone(model, p.base)
+  else if chord == "Enter" then new_line(model, p.time)
+  else if chord == "Mod-Enter" then new_line_below(model, p.time)
+  else if chord == "Mod-/" then comment(model, p.time)
+  else if chord == "Mod-]" then indent(model, p.time)
+  else if chord == "Mod-[" then outdent(model, p.time)
+  else if chord == "Alt-Up" then move_line(model, p.time, true)
+  else if chord == "Alt-Down" then move_line(model, p.time, false)
+  else if chord == "Alt-Shift-Up" then copy_line(model, p.time, true)
+  else if chord == "Alt-Shift-Down" then copy_line(model, p.time, false)
+  else if chord == "Mod-Shift-k" then delete_line(model, p.time)
+  else if chord == "Mod-l" then select_line(model)
+  else model done done done done done done done done done done done done done
 done
 
 init = {
@@ -480,8 +856,25 @@ update = program(model, event) do
   done
 done
 
+binds = [
+  Bind({chord: "Enter", label: "New line"}),
+  Bind({chord: "Mod-Enter", label: "New line below"}),
+  Bind({chord: "Mod-/", label: "Comment or uncomment"}),
+  Bind({chord: "Mod-]", label: "Indent"}),
+  Bind({chord: "Mod-[", label: "Outdent"}),
+  Bind({chord: "Mod-z", label: "Undo"}),
+  Bind({chord: "Mod-Shift-z", label: "Redo"}),
+  Bind({chord: "Ctrl-y", label: "Redo"}),
+  Bind({chord: "Alt-Up", label: "Move line up"}),
+  Bind({chord: "Alt-Down", label: "Move line down"}),
+  Bind({chord: "Alt-Shift-Up", label: "Copy line up"}),
+  Bind({chord: "Alt-Shift-Down", label: "Copy line down"}),
+  Bind({chord: "Mod-Shift-k", label: "Delete line"}),
+  Bind({chord: "Mod-l", label: "Select line"})
+]
+
 draw = program(model) do
-  [
+  Link(
     Doc({
       rev: model.rev,
       text: model.text,
@@ -489,6 +882,7 @@ draw = program(model) do
       head: model.head,
       can_undo: model.count > 0,
       can_redo: length(model.redo) > 0
-    })
-  ]
+    }),
+    binds
+  )
 done
