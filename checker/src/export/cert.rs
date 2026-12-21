@@ -1085,7 +1085,7 @@ impl<'a> Exporter<'a> {
             };
             let (e, dv, _) = self.con(d, decl, tag, slots, Some(&unrolled))?;
             let deriv = Deriv::Fold {
-                body: (**body).clone(),
+                mu_body: (**body).clone(),
                 inner: bx(dv),
             };
             return Ok((Exp::Fold(bx(e)), deriv, mu.clone()));
@@ -1134,7 +1134,7 @@ impl<'a> Exporter<'a> {
                 return internal("a recursive type is nested too deeply");
             };
             sd = Deriv::Unfold {
-                body: (**body).clone(),
+                mu_body: (**body).clone(),
                 inner: bx(sd),
             };
             se = Exp::Unfold(bx(se));

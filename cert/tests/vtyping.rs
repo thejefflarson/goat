@@ -353,7 +353,7 @@ fn obj_cert(fuel: u32) -> Cert {
         rt: Row::Empty,
         fuel: vec![fuel],
         fields: vec![Deriv::Fold {
-            body,
+            mu_body: body,
             inner: bx(Deriv::Abs {
                 x: XA,
                 t1: receiver,
@@ -401,7 +401,7 @@ fn receiver_under_lacks_cert() -> Cert {
         rt: Row::Var(7),
         fuel: vec![1],
         fields: vec![Deriv::Fold {
-            body,
+            mu_body: body,
             inner: bx(Deriv::Abs {
                 x: XA,
                 t1: receiver_in(mu.clone()),
@@ -439,7 +439,7 @@ fn an_unguarded_recursive_type_does_not_fold() {
         Exp::Fold(bx(Exp::Unit)),
         Typ::mu(body.clone()),
         Deriv::Fold {
-            body,
+            mu_body: body,
             inner: bx(Deriv::Unit),
         },
     );
@@ -456,14 +456,14 @@ fn a_fold_unfolds_back() {
     let body = Typ::record(Row::ext(L0, Typ::Unit, Row::Empty));
     let rec = Exp::Rec(vec![field(L0, Exp::Unit)]);
     let folded = Deriv::Fold {
-        body: body.clone(),
+        mu_body: body.clone(),
         inner: bx(Deriv::Record(vec![Deriv::Unit])),
     };
     let cert = no_host(
         Exp::Unfold(bx(Exp::Fold(bx(rec)))),
         body.clone(),
         Deriv::Unfold {
-            body,
+            mu_body: body,
             inner: bx(folded),
         },
     );
@@ -962,7 +962,7 @@ fn a_fold_of_something_that_is_not_the_unrolling_is_rejected() {
         Exp::Fold(bx(Exp::Unit)),
         Typ::mu(body.clone()),
         Deriv::Fold {
-            body,
+            mu_body: body,
             inner: bx(Deriv::Unit),
         },
     );
@@ -976,7 +976,7 @@ fn an_unfold_of_something_that_is_not_the_recursive_type_is_rejected() {
         Exp::Unfold(bx(Exp::Unit)),
         body.clone(),
         Deriv::Unfold {
-            body,
+            mu_body: body,
             inner: bx(Deriv::Unit),
         },
     );
@@ -991,9 +991,9 @@ fn an_unfold_of_an_unguarded_recursive_type_is_rejected() {
         Exp::Unfold(bx(Exp::Fold(bx(Exp::Unit)))),
         mu.clone(),
         Deriv::Unfold {
-            body: body.clone(),
+            mu_body: body.clone(),
             inner: bx(Deriv::Fold {
-                body,
+                mu_body: body,
                 inner: bx(Deriv::Unit),
             }),
         },
