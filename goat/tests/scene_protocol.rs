@@ -7,7 +7,7 @@
 use goat::hosts::{editor, turtle};
 use goat_checker::hir::Boundary;
 use goat_checker::ty::Ty;
-use goat_checker::vocab::{Leaf, SceneCalls, shape_leaves};
+use goat_checker::vocab::{Leaf, SceneCalls, Vocab, shape_leaves};
 use goat_mir::frame::{Calls, Wire};
 use goat_mir::{Host, SceneCommand, SceneHost};
 use std::collections::BTreeMap;
@@ -19,6 +19,7 @@ fn wire(ty: &Ty) -> String {
         Ty::Float => "number",
         Ty::Int => "int",
         Ty::Str => "string",
+        Ty::Bool => "bool",
         other => panic!("{other:?} has no scene wire type"),
     }
     .to_string()
@@ -31,11 +32,14 @@ fn wires(leaves: &[Leaf]) -> Vec<String> {
 /// The scene calls the vocabularies imply, plus the
 /// frame brackets every interactive program streams inside.
 fn from_vocab() -> Table {
+    calls_of(&[turtle::vocab(), editor::vocab(), editor::theme()])
+}
+
+fn calls_of(vocabs: &[Vocab]) -> Table {
     let mut table = Table::new();
     table.insert("begin".into(), vec![]);
     table.insert("end".into(), vec![]);
-    let shapes = [turtle::vocab(), editor::vocab(), editor::theme()].map(|vocab| vocab.shapes);
-    for shape in shapes.iter().flatten() {
+    for shape in vocabs.iter().flat_map(|vocab| &vocab.shapes) {
         let leaves = shape_leaves(&shape.payload).expect("a flat payload");
         match &shape.scene {
             SceneCalls::Call(call) => {
@@ -71,6 +75,7 @@ fn from_host(names: impl Iterator<Item = String>) -> Table {
                     Boundary::Number => "number".to_string(),
                     Boundary::Int => "int".to_string(),
                     Boundary::Str => "string".to_string(),
+                    Boundary::Bool => "bool".to_string(),
                     other => panic!("{other:?} is not a scene wire type"),
                 })
                 .collect();
@@ -92,6 +97,19 @@ fn golden() -> Table {
 #[test]
 fn the_scene_host_agrees_with_the_vocabularies() {
     let vocab = from_vocab();
+    assert_eq!(from_host(vocab.keys().cloned()), vocab);
+}
+
+/// The document vocabulary is not in the web golden yet: the page does not draw
+/// it until the surface is connected to the document program.
+#[test]
+fn the_scene_host_agrees_with_the_document_vocabulary() {
+    let vocab = calls_of(&[editor::document()]);
+    assert_eq!(
+        vocab["doc"],
+        ["int", "string", "int", "int", "bool", "bool"]
+    );
+    assert_eq!(vocab["bind"], ["string", "string"]);
     assert_eq!(from_host(vocab.keys().cloned()), vocab);
 }
 

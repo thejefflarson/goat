@@ -50,6 +50,18 @@ pub enum SceneCommand {
         light: String,
         dark: String,
     },
+    Doc {
+        rev: i64,
+        text: String,
+        anchor: i64,
+        head: i64,
+        can_undo: bool,
+        can_redo: bool,
+    },
+    Bind {
+        chord: String,
+        label: String,
+    },
 }
 
 /// Where an interactive program's picture goes: `draw` streams each frame as
@@ -78,6 +90,24 @@ pub trait SceneSink {
     /// They are the program's words, not checked here: the host that reads a
     /// theme validates them. Hosts that read no theme ignore it.
     fn swatch(&mut self, _role: &str, _light: &str, _dark: &str) {}
+
+    /// The document a text editor's program owns: its revision, its text and
+    /// selection (byte offsets), and whether undo and redo have steps. Hosts
+    /// with no document ignore it.
+    fn doc(
+        &mut self,
+        _rev: i64,
+        _text: &str,
+        _anchor: i64,
+        _head: i64,
+        _can_undo: bool,
+        _can_redo: bool,
+    ) {
+    }
+
+    /// A chord the document program handles and the label that names it.
+    /// Hosts with no document ignore it.
+    fn bind(&mut self, _chord: &str, _label: &str) {}
 
     /// A whole frame, as the bytes a compiled `draw` encoded (see
     /// [`frame`]). The default replays them as the per-shape calls above; a
@@ -114,7 +144,7 @@ fn scene_frame(sink: &mut impl SceneSink, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn scene_signature(module: &str, name: &str) -> Option<(Vec<Boundary>, Boundary)> {
-    use Boundary::{Int, Number, Str, Unit};
+    use Boundary::{Bool, Int, Number, Str, Unit};
     if module != "scene" {
         return None;
     }
@@ -131,6 +161,8 @@ fn scene_signature(module: &str, name: &str) -> Option<(Vec<Boundary>, Boundary)
         "span" => (vec![Int, Int, Str], Unit),
         "edit" => (vec![Int, Int, Int, Int], Unit),
         "swatch" => (vec![Str, Str, Str], Unit),
+        "doc" => (vec![Int, Str, Int, Int, Bool, Bool], Unit),
+        "bind" => (vec![Str, Str], Unit),
         _ => return None,
     })
 }
@@ -140,7 +172,7 @@ fn scene_call(
     name: &str,
     args: &[HostValue],
 ) -> Result<HostValue, String> {
-    use HostValue::{Int, Number, Str};
+    use HostValue::{Bool, Int, Number, Str};
     match (name, args) {
         ("begin", []) => sink.begin(),
         ("end", []) => sink.end(),
@@ -171,6 +203,18 @@ fn scene_call(
             sink.edit(*from, *to, *newlines, *indent)
         }
         ("swatch", [Str(role), Str(light), Str(dark)]) => sink.swatch(role, light, dark),
+        (
+            "doc",
+            [
+                Int(rev),
+                Str(text),
+                Int(anchor),
+                Int(head),
+                Bool(can_undo),
+                Bool(can_redo),
+            ],
+        ) => sink.doc(*rev, text, *anchor, *head, *can_undo, *can_redo),
+        ("bind", [Str(chord), Str(label)]) => sink.bind(chord, label),
         _ => return Err(format!("bad call to scene.{name}")),
     }
     Ok(HostValue::Unit)
@@ -260,6 +304,32 @@ impl SceneSink for SceneHost {
             role: role.to_string(),
             light: light.to_string(),
             dark: dark.to_string(),
+        });
+    }
+
+    fn doc(
+        &mut self,
+        rev: i64,
+        text: &str,
+        anchor: i64,
+        head: i64,
+        can_undo: bool,
+        can_redo: bool,
+    ) {
+        self.commands.push(SceneCommand::Doc {
+            rev,
+            text: text.to_string(),
+            anchor,
+            head,
+            can_undo,
+            can_redo,
+        });
+    }
+
+    fn bind(&mut self, chord: &str, label: &str) {
+        self.commands.push(SceneCommand::Bind {
+            chord: chord.to_string(),
+            label: label.to_string(),
         });
     }
 }

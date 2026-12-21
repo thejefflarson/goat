@@ -187,7 +187,9 @@ pub fn to_svg(picture: &[SceneCommand]) -> String {
             | SceneCommand::PolylineEnd
             | SceneCommand::Span { .. }
             | SceneCommand::Edit { .. }
-            | SceneCommand::Swatch { .. } => Ok(()),
+            | SceneCommand::Swatch { .. }
+            | SceneCommand::Doc { .. }
+            | SceneCommand::Bind { .. } => Ok(()),
         }
         .expect("writing to a String");
     }

@@ -867,6 +867,7 @@ fn abi(int_registers: usize, float_registers: usize, musttail: bool) -> EmitOpti
             int_registers,
             float_registers,
             musttail,
+            ..goat_llvm::Abi::DEFAULT
         },
         ..CHECKED
     }
@@ -899,6 +900,35 @@ fn functions_joined_by_tail_calls_are_one_function_with_a_switch() {
 fn a_tail_call_through_a_closure_is_musttail() {
     let ir = emit_with_options(&compiled(Profile::Desktop, BOUNCE), CHECKED).unwrap();
     assert!(ir.contains("musttail call tailcc i64 %"), "{ir}");
+}
+
+#[test]
+fn riscv32_has_no_tailcc_so_a_closure_tail_call_is_a_counted_call() {
+    let options = EmitOptions {
+        abi: goat_llvm::Abi::RISCV32,
+        ..CHECKED
+    };
+    let ir = emit_with_options(&compiled(Profile::Embedded, BOUNCE), options).unwrap();
+    assert!(!ir.contains("tailcc") && !ir.contains("musttail"), "{ir}");
+    assert!(ir.contains("call fastcc i32 %"), "{ir}");
+    assert!(ir.contains("icmp ugt i32 %"), "{ir}");
+}
+
+#[test]
+fn a_32_bit_target_stores_a_static_closures_code_as_a_relocatable_word() {
+    const HIGHER: &str = "double = program(n) do n * 2 done\n\
+                          apply = program(f, n) do f(n) done\n\
+                          apply(double, 4)";
+    let program = compiled(Profile::Embedded, HIGHER);
+    let narrow = EmitOptions {
+        abi: goat_llvm::Abi::RISCV32,
+        ..CHECKED
+    };
+    let ir = emit_with_options(&program, narrow).unwrap();
+    assert!(ir.contains("i32 ptrtoint (ptr @goat_f"), "{ir}");
+    assert!(!ir.contains("constant { i32, i32, i32, i32, i64 }"), "{ir}");
+    let wide = emit_with_options(&program, CHECKED).unwrap();
+    assert!(wide.contains("i64 ptrtoint (ptr @goat_f"), "{wide}");
 }
 
 #[test]

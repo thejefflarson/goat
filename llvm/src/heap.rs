@@ -261,7 +261,16 @@ impl<'a> Module<'a> {
     /// The immortal closure of `f`, which captures nothing.
     pub(crate) fn static_closure(&mut self, f: FuncId) -> String {
         let code = self.func_name(f);
+        let narrow_pointers = self.options.abi.pointer_bits == 32;
         self.intern_static(format!("closure {}", f.0), |name| {
+            if narrow_pointers {
+                // A 32-bit target relocates a 4-byte address, not an 8-byte
+                // one, so the code word is the address and a zero word.
+                return format!(
+                    "{name} = private unnamed_addr constant {{ i32, i32, i32, i32, i32, i32 }} \
+                     {{ i32 {IMMORTAL}, i32 0, i32 0, i32 0, i32 ptrtoint (ptr {code} to i32), i32 0 }}, align 8"
+                );
+            }
             format!(
                 "{name} = private unnamed_addr constant {{ i32, i32, i32, i32, i64 }} \
                  {{ i32 {IMMORTAL}, i32 0, i32 0, i32 0, i64 ptrtoint (ptr {code} to i64) }}"

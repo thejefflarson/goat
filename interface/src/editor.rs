@@ -1,4 +1,5 @@
-//! The editor's hosts: one that edits text and one that reads a color theme.
+//! The editor's hosts: one that edits text, one that reads a color theme and
+//! one whose program owns the document.
 
 use goat_checker::Vocab;
 use goat_checker::ty::{Row, Ty};
@@ -68,10 +69,74 @@ pub fn theme() -> Vocab {
     }
 }
 
+/// The vocabulary of a host whose program owns the document (ADR 0047). Every
+/// event carries `base`, the revision of the `Doc` the widget last showed, and
+/// positions are 0-based UTF-8 byte offsets into the widget's text.
+///
+/// - `Loaded` replaces the whole document.
+/// - `Changed` replaces the bytes `from..to` with `text`; `group` names where it
+///   came from (`type`, `paste`, `drop`, `ime`, `format` or `complete`) and
+///   `time` is milliseconds.
+/// - `Selected` moves the selection; `Pressed` reports a bound chord.
+///
+/// `draw` answers with the whole `Doc` and one `Bind` per chord the program
+/// handles, each with a `label` for menus and screen readers.
+pub fn document() -> Vocab {
+    let event = |name: &str, payload: Ty| EventTag {
+        name: name.to_string(),
+        payload,
+        decode: None,
+    };
+    Vocab {
+        events: vec![
+            event("Loaded", record([("text", Ty::Str)])),
+            event(
+                "Changed",
+                record([
+                    ("base", Ty::Int),
+                    ("from", Ty::Int),
+                    ("to", Ty::Int),
+                    ("text", Ty::Str),
+                    ("group", Ty::Str),
+                    ("time", Ty::Int),
+                ]),
+            ),
+            event(
+                "Selected",
+                record([("base", Ty::Int), ("anchor", Ty::Int), ("head", Ty::Int)]),
+            ),
+            event(
+                "Pressed",
+                record([("base", Ty::Int), ("chord", Ty::Str), ("time", Ty::Int)]),
+            ),
+        ],
+        shapes: vec![
+            ShapeTag {
+                name: "Doc".to_string(),
+                payload: record([
+                    ("rev", Ty::Int),
+                    ("text", Ty::Str),
+                    ("anchor", Ty::Int),
+                    ("head", Ty::Int),
+                    ("can_undo", Ty::Bool),
+                    ("can_redo", Ty::Bool),
+                ]),
+                scene: SceneCalls::Call("doc".to_string()),
+            },
+            ShapeTag {
+                name: "Bind".to_string(),
+                payload: record([("chord", Ty::Str), ("label", Ty::Str)]),
+                scene: SceneCalls::Call("bind".to_string()),
+            },
+        ],
+        ..Vocab::empty()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use goat_checker::vocab::{Leaf, shape_leaves};
+    use goat_checker::vocab::{Leaf, leaves, shape_leaves};
 
     fn paths(leaves: &[Leaf]) -> Vec<String> {
         leaves.iter().map(|leaf| leaf.path.join(".")).collect()
@@ -88,6 +153,31 @@ mod tests {
         assert_eq!(paths(&edit.head), ["from", "to", "newlines", "indent"]);
         assert!(edit.list.is_none());
         assert!(editor.decoders().is_empty());
+    }
+
+    #[test]
+    fn the_document_vocabulary_is_well_formed_and_its_events_arrive_in_field_order() {
+        let document = document();
+        assert_eq!(document.validate(), Ok(()));
+        let event = |name: &str| {
+            let tag = document.events.iter().find(|e| e.name == name).unwrap();
+            paths(&leaves(&tag.payload).unwrap())
+        };
+        assert_eq!(event("Loaded"), ["text"]);
+        assert_eq!(
+            event("Changed"),
+            ["base", "from", "to", "text", "group", "time"]
+        );
+        assert_eq!(event("Selected"), ["base", "anchor", "head"]);
+        assert_eq!(event("Pressed"), ["base", "chord", "time"]);
+        let doc = shape_leaves(&document.shape("Doc").unwrap().payload).unwrap();
+        assert_eq!(
+            paths(&doc.head),
+            ["rev", "text", "anchor", "head", "can_undo", "can_redo"]
+        );
+        let bind = shape_leaves(&document.shape("Bind").unwrap().payload).unwrap();
+        assert_eq!(paths(&bind.head), ["chord", "label"]);
+        assert!(document.decoders().is_empty());
     }
 
     #[test]

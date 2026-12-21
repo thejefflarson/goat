@@ -135,6 +135,12 @@ error user:18..22 Cycle: this value would have to contain itself (through its ar
 let go: ({stop: Bool, …}) -> a
 type Number
 
+== editor/document.goat
+error user:9239..9245 Other: unknown tag `Loaded`
+error user:9275..9282 Other: unknown tag `Changed`
+error user:9313..9321 Other: unknown tag `Selected`
+error user:9410..9413 Other: unknown name `Doc`
+
 == editor/format.goat
 error user:9115..9119 Other: unknown name `Edit`
 error user:23365..23369 Other: unknown name `Edit`

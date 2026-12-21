@@ -1,5 +1,6 @@
 .DS_Store
 /target/
+/firmware/*/target/
 **/*.rs.bk
 .claude/
 /coq-toolchain/

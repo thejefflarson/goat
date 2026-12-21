@@ -2,10 +2,10 @@
 //! events, and stream each frame it draws to a [`SceneSink`].
 
 use super::Guest;
-pub use goat::{Event, EventValue, Payload, Reloaded, ResetReason};
+pub use goat::{Event, EventValue, Leaf, Payload, Reloaded, ResetReason};
 use goat::{Host, Scene, SceneSink};
 use std::time::{Duration, Instant};
-use wasmtime::Engine;
+use wasmtime::{Engine, Val};
 
 const EVENT_PREFIX: &str = "goat_event_";
 
@@ -28,6 +28,17 @@ fn construct<H: Host + 'static>(
             guest.call(constructor, (text, *n))
         }
         Payload::IntPair(a, b) => guest.call(constructor, (*a, *b)),
+        Payload::Leaves(leaves) => {
+            let args = leaves
+                .iter()
+                .map(|leaf| match leaf {
+                    Leaf::Int(n) => Ok(Val::I64(*n)),
+                    Leaf::Float(x) => Ok(Val::F64(x.to_bits())),
+                    Leaf::Text(text) => guest.string(text).map(Val::I32),
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            guest.call_values(constructor, &args)
+        }
     }
 }
 

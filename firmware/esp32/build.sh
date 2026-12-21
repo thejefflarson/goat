@@ -2,9 +2,16 @@
 # Builds the ESP32-C3 or ESP32-C6 firmware with a goat program compiled for that
 # board, and merges it into a flashable image.
 #
-#   firmware/esp32/build.sh c3|c6 [LED_PIN] [jtag|uart] [probe-a|probe-b]
+#   firmware/esp32/build.sh [--release] c3|c6 [LED_PIN] [jtag|uart] [probe-a|probe-b]
 #
-# The program is examples/blink.goat with its pin 2 replaced by LED_PIN. The
+# Without --release the program is a wasm module that WAMR interprets, the
+# development build that takes new modules over serial. With --release it is
+# machine code: `goat build --target embedded --board` writes a RISC-V object
+# and the firmware links it in, with no interpreter (goat_esp32_release.bin).
+# That needs llc with the RISC-V target (`rustup component add llvm-tools`).
+#
+# $PROGRAM_LL (with --release) is LLVM IR assembled in place of a goat program, for
+# tests/atomics.ll. The program is examples/blink.goat (or $PROGRAM) with its pin 2 replaced by LED_PIN. The
 # console is USB-Serial-JTAG (the board's USB port) unless `uart` is given, which
 # is what qemu.sh uses. A probe (src/probe.rs) builds a bring-up image that runs
 # no WAMR, as goat_esp32_<probe>.bin. Needs the riscv32imc and riscv32imac Rust targets, the
@@ -12,12 +19,19 @@
 # install.sh or idf_tools.py), espflash, and a built goat CLI.
 set -euo pipefail
 
-chip="${1:?usage: build.sh c3|c6 [LED_PIN] [jtag|uart]}"
+release=0
+if [ "${1:-}" = "--release" ]; then release=1; shift; fi
+chip="${1:?usage: build.sh [--release] c3|c6 [LED_PIN] [jtag|uart]}"
 led="${2:-2}"
 console="${3:-jtag}"
 probe="${4:-}"
 features="$chip,$console${probe:+,$probe}"
 image="goat_esp32${probe:+_${probe//-/_}}.bin"
+if [ "$release" = 1 ]; then
+  [ -z "$probe" ] || { echo "a probe image runs no program: drop --release" >&2; exit 2; }
+  features="$chip,$console,native"
+  image="goat_esp32_release.bin"
+fi
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$(dirname "$here")")"
 
@@ -35,11 +49,23 @@ fi
 out="$root/target/firmware/esp32$chip"
 goat="${GOAT:-$root/target/debug/goat}"
 mkdir -p "$out"
-sed "s/(2, /($led, /" "$root/examples/blink.goat" > "$out/blink.goat"
-"$goat" build --wasm "$out/blink.goat" -o "$out/program.wasm" --target embedded --board "$chip"
-
-(cd "$here" && GOAT_WASM="$out/program.wasm" \
-  cargo build --release --target "$rust_target" --features "$features")
+sed "s/(2, /($led, /" "${PROGRAM:-$root/examples/blink.goat}" > "$out/blink.goat"
+if [ "$release" = 1 ]; then
+  if [ -n "${PROGRAM_LL:-}" ]; then
+    llc="${GOAT_LLC:-$(ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llc | head -1)}"
+    case "$chip" in c3) attrs=+m,+c,+zicsr,+zifencei ;; c6) attrs=+m,+a,+c,+zicsr,+zifencei ;; esac
+    "$llc" -mtriple=riscv32-unknown-none-elf -mattr="$attrs" -target-abi=ilp32 -O2 \
+      -filetype=obj "$PROGRAM_LL" -o "$out/program.o"
+  else
+    "$goat" build "$out/blink.goat" -o "$out/program.o" --target embedded --board "$chip"
+  fi
+  (cd "$here" && GOAT_OBJECT="$out/program.o" \
+    cargo build --release --no-default-features --target "$rust_target" --features "$features")
+else
+  "$goat" build --wasm "$out/blink.goat" -o "$out/program.wasm" --target embedded --board "$chip"
+  (cd "$here" && GOAT_WASM="$out/program.wasm" \
+    cargo build --release --target "$rust_target" --features "$features")
+fi
 elf="$here/target/$rust_target/release/goat_esp32"
 espflash save-image --chip "$espflash_chip" --merge --flash-size 4mb "$elf" "$out/$image"
 echo "built $out/$image"

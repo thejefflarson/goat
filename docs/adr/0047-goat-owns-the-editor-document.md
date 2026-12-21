@@ -76,3 +76,13 @@ The owner approved these refinements from the sprint panel:
 - The host intercepts only chords goat has bound, and each `Bind` carries a `label`.
 - The completion popup uses `aria-autocomplete="list"`, `aria-controls` and
   `aria-activedescendant` on the textarea. ARIA does not allow `role="combobox"` on a `<textarea>`.
+
+### Note (2026-12-21): how the log stays bounded (#1302)
+
+The document program drops every log entry at or below the latest `base` the host has sent.
+That pruning is exact, because a host's `base` only moves forward, so no later change can rebase
+against a pruned entry. A log with no change from goat is emptied, since host changes need no
+rebase against themselves. The folded mapping above remains only as a memory backstop: it applies
+past 4,096 entries the host has not yet acknowledged, and there it clamps positions rather than
+dropping a change. A change that would push the text past the 1 MiB cap is refused, and the next
+`Doc` takes it back. `Selected` does not bump `rev`.
