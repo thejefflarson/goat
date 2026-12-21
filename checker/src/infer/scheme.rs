@@ -232,8 +232,11 @@ impl Scope {
     /// Whether an open environment symbol, other than as a quantified
     /// variable of its own, mentions `var`. Exact after [`Self::sync`].
     pub(super) fn mentions(&self, u: &Unifier, var: TypeVar) -> bool {
-        self.tracker
-            .mentioned(&u.store, &Environment(&self.env, &u.stats), var)
+        let mentioned = self
+            .tracker
+            .mentioned(&u.store, &Environment(&self.env, &u.stats), var);
+        u.stats.step_walked();
+        mentioned
     }
 
     /// Bring the index up to date: read again the symbols that became open and those mentioning
@@ -247,6 +250,7 @@ impl Scope {
             &Environment(&self.env, &u.stats),
             &RESOLVE_DEPTHS,
         );
+        u.stats.step_walked();
         assert!(
             done,
             "a type is bound more than a million levels deep, or a presence is not a presence"

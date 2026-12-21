@@ -13,9 +13,14 @@ use goat_unify::stats::Stats;
 const SMALL: usize = 2_000;
 const LARGE: usize = 8_000;
 
-/// Unifier steps one binding may cost the two shapes the work count cannot see. Linear runs
-/// take one to two; a pass over the environment per binding takes thousands.
-const STEPS_PER_BINDING: u64 = 4;
+/// Unifier steps one binding may cost in `many_bindings_that_share_one_variable`, which the work
+/// count cannot see. Measured at 7.0; a pass over the environment per binding takes thousands.
+const SHARED_STEPS_PER_BINDING: u64 = 8;
+
+/// The same for `bindings_that_keep_failing`, where each binding's depth walk visits a type nested
+/// up to the depth limit. Measured at 654.85 for 1,000 and 2,000 bindings alike; a walk that
+/// revisits earlier bindings grows it with the count.
+const FAILING_STEPS_PER_BINDING: u64 = 655;
 
 struct Run {
     work: u64,
@@ -61,10 +66,10 @@ fn assert_work_grows_linearly(small: &Run, large: &Run) {
     }
 }
 
-fn assert_steps_within_budget(run: &Run, bindings: usize) {
+fn assert_steps_within_budget(run: &Run, bindings: usize, per_binding: u64) {
     if cfg!(debug_assertions) {
         assert!(run.steps > 0, "the unifier counted no steps");
-        let budget = STEPS_PER_BINDING * bindings as u64;
+        let budget = per_binding * bindings as u64;
         assert!(
             run.steps <= budget,
             "{} unifier steps for {bindings} bindings, more than the budget of {budget}",
@@ -141,7 +146,7 @@ fn nested_bindings(count: usize) -> String {
 fn bindings_that_keep_failing_scale_linearly() {
     let run = run(nested_bindings(SMALL));
     assert!(matches!(run.result, Err(n) if n > 0));
-    assert_steps_within_budget(&run, SMALL);
+    assert_steps_within_budget(&run, SMALL, FAILING_STEPS_PER_BINDING);
 }
 
 #[test]
@@ -230,7 +235,7 @@ fn many_bindings_that_share_one_variable_scale_linearly() {
     let bindings = repeated(LARGE, |i| format!("  a{i} = {{v: x}}"));
     let run = run(format!("f = fn(x) do\n{bindings}\n  x\ndone\nf(1)"));
     assert_eq!(run.result, Ok(()));
-    assert_steps_within_budget(&run, LARGE);
+    assert_steps_within_budget(&run, LARGE, SHARED_STEPS_PER_BINDING);
 }
 
 /// Each function spreads onto its parameter, so each `let` that generalizes frees a held

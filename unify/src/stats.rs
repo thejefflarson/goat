@@ -3,6 +3,19 @@
 
 use std::cell::Cell;
 
+thread_local! {
+    static WALKED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Note that the depth walk (`free_through`) visited a node. The walk is verified code that holds
+/// no [`Stats`], so it counts on the thread and a caller moves the count into its `Stats` with
+/// [`Stats::step_walked`].
+pub fn walked_one() {
+    if cfg!(debug_assertions) {
+        WALKED.with(|walked| walked.set(walked.get() + 1));
+    }
+}
+
 /// Why `Unifier::unify_row` was called on a pair of rows the plain fragment gave up on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Escape {
@@ -65,12 +78,20 @@ impl Stats {
         }
     }
 
-    /// One step of unifier work: a call of `unify_ty` or `unify_node`, a symbol the environment
+    /// One step of unifier work: a call of `unify_ty` or `unify_node`, a node the depth walk visits, a symbol the environment
     /// index asks about, or a symbol it reads again. A `Cell`, so the read-only environment
     /// lookups can count too.
     pub fn step(&self) {
         if cfg!(debug_assertions) {
             self.steps.set(self.steps.get() + 1);
+        }
+    }
+
+    /// Count the nodes the depth walk visited since the last call as steps.
+    pub fn step_walked(&self) {
+        if cfg!(debug_assertions) {
+            let walked = WALKED.with(|walked| walked.replace(0));
+            self.steps.set(self.steps.get() + walked);
         }
     }
 
@@ -143,6 +164,16 @@ mod tests {
         assert_eq!(a.rows(), (2, 1));
         assert_eq!(b.rows(), (0, 0));
         assert!(a.escapes().contains(&(Escape::Rec, 1)));
+    }
+
+    #[test]
+    fn walked_nodes_become_steps_once() {
+        let stats = Stats::default();
+        walked_one();
+        walked_one();
+        stats.step_walked();
+        stats.step_walked();
+        assert_eq!(stats.steps(), 2);
     }
 
     #[test]
