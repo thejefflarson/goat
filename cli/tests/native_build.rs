@@ -605,6 +605,7 @@ mod ios_simulator {
     use super::*;
 
     const TARGET: &str = "aarch64-apple-ios-sim";
+    const DEVICE_TARGET: &str = "aarch64-apple-ios";
     const CATCH: &str = "../examples/canvas/catch.goat";
 
     fn tool(args: &[&str]) -> Option<String> {
@@ -617,14 +618,19 @@ mod ios_simulator {
     /// The runtime library for the simulator, built into the workspace's
     /// target directory, or why this machine cannot build one.
     fn runtime() -> Result<PathBuf, String> {
-        tool(&["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"])
-            .ok_or("the iOS simulator SDK is not installed")?;
-        tool(&["rustc", "--print", "target-libdir", "--target", TARGET])
+        runtime_for("iphonesimulator", TARGET)
+    }
+
+    /// The runtime library for `target`, built against `sdk`'s Xcode SDK.
+    fn runtime_for(sdk: &str, target: &str) -> Result<PathBuf, String> {
+        tool(&["xcrun", "--sdk", sdk, "--show-sdk-path"])
+            .ok_or(format!("the {sdk} SDK is not installed"))?;
+        tool(&["rustc", "--print", "target-libdir", "--target", target])
             .filter(|dir| Path::new(dir).is_dir())
-            .ok_or(format!("rustup target {TARGET} is not installed"))?;
+            .ok_or(format!("rustup target {target} is not installed"))?;
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
         let built = Command::new(cargo)
-            .args(["build", "-p", "goat_native", "--target", TARGET])
+            .args(["build", "-p", "goat_native", "--target", target])
             .output()
             .map_err(|e| e.to_string())?;
         assert!(
@@ -638,7 +644,7 @@ mod ios_simulator {
             .nth(2)
             .expect("goat is built under the target directory");
         Ok(target_dir
-            .join(TARGET)
+            .join(target)
             .join("debug")
             .join("libgoat_native.a"))
     }
@@ -690,6 +696,191 @@ mod ios_simulator {
             "{}",
             String::from_utf8_lossy(&verified.stderr)
         );
+    }
+
+    #[test]
+    fn a_device_app_is_an_ios_bundle_with_an_icon_and_a_signature() {
+        needs_clang!();
+        let lib = match runtime_for("iphoneos", DEVICE_TARGET) {
+            Ok(lib) => lib,
+            Err(why) => return eprintln!("skipped: {why}"),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Catch.app");
+        let out = Command::new(GOAT)
+            .args(["build", "--target", "ios", CATCH, "-o"])
+            .arg(&app)
+            .env("GOAT_TARGET_NATIVE_LIB", &lib)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let plist = std::fs::read_to_string(app.join("Info.plist")).unwrap();
+        assert!(plist.contains("<string>iPhoneOS</string>"), "{plist}");
+        assert!(plist.contains("<string>AppIcon</string>"), "{plist}");
+        assert!(app.join("Assets.car").is_file(), "the icon is compiled");
+        let platform = tool(&["vtool", "-show-build", app.join("Catch").to_str().unwrap()])
+            .expect("vtool reads the executable");
+        assert!(platform.contains("platform IOS\n"), "{platform}");
+        let verified = Command::new("/usr/bin/codesign")
+            .args(["--verify", "--strict"])
+            .arg(&app)
+            .output()
+            .unwrap();
+        assert!(
+            verified.status.success(),
+            "{}",
+            String::from_utf8_lossy(&verified.stderr)
+        );
+    }
+
+    fn export_project(dir: &Path, lib: &Path, flags: &[&str]) -> (Output, PathBuf) {
+        let project = dir.join("Catch");
+        let out = Command::new(GOAT)
+            .args(["build", CATCH, "-o"])
+            .arg(&project)
+            .args(flags)
+            .env("GOAT_TARGET_NATIVE_LIB", lib)
+            .output()
+            .unwrap();
+        (out, project)
+    }
+
+    #[test]
+    fn an_exported_project_holds_the_program_the_host_the_icon_and_no_team() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("libgoat_native.a");
+        std::fs::write(&lib, "not a real archive").unwrap();
+        let (out, project) = export_project(dir.path(), &lib, &["--target", "ios", "--xcode"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for file in [
+            "Catch.xcodeproj/project.pbxproj",
+            "Sources/program.ll",
+            "Sources/entry.c",
+            "Sources/goat_host.h",
+            "Sources/Window.swift",
+            "Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+            "Runtime/ios/libgoat_native.a",
+        ] {
+            assert!(project.join(file).is_file(), "{file}");
+        }
+        assert!(
+            !project.join("Runtime/ios-sim").exists(),
+            "a named runtime is the device's alone"
+        );
+        let pbx = std::fs::read_to_string(project.join("Catch.xcodeproj/project.pbxproj")).unwrap();
+        assert!(pbx.contains("PRODUCT_BUNDLE_IDENTIFIER = \"local.goat.catch\""));
+        assert!(
+            !pbx.contains("DEVELOPMENT_TEAM"),
+            "the owner picks the team"
+        );
+
+        let again = export_project(dir.path(), &lib, &["--target", "ios", "--xcode"]).0;
+        assert!(
+            again.status.success(),
+            "{}",
+            String::from_utf8_lossy(&again.stderr)
+        );
+    }
+
+    #[test]
+    fn a_folder_goat_did_not_make_is_not_replaced_by_an_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("libgoat_native.a");
+        std::fs::write(&lib, "").unwrap();
+        let mine = dir.path().join("Catch");
+        std::fs::create_dir(&mine).unwrap();
+        std::fs::write(mine.join("keep"), "mine").unwrap();
+        let (out, _) = export_project(dir.path(), &lib, &["--target", "ios", "--xcode"]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("wasn't made by goat"));
+        assert_eq!(std::fs::read_to_string(mine.join("keep")).unwrap(), "mine");
+    }
+
+    #[test]
+    fn xcode_wants_an_ios_device_target_and_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("libgoat_native.a");
+        std::fs::write(&lib, "").unwrap();
+        for (flags, wanted) in [
+            (&["--xcode"][..], "add --target ios"),
+            (&["--target", "ios-sim", "--xcode"][..], "add --target ios"),
+        ] {
+            let (out, _) = export_project(dir.path(), &lib, flags);
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains(wanted));
+        }
+        let out = Command::new(GOAT)
+            .args(["build", CATCH, "--target", "ios", "--xcode", "-o"])
+            .arg(dir.path().join("Catch.app"))
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("project folder"));
+    }
+
+    /// Xcode builds the exported project for the simulator SDK and the device
+    /// SDK, unsigned: the compile rule for the IR, the bridging header, the
+    /// icon and the runtime for each SDK all have to be right.
+    #[test]
+    fn xcode_builds_the_exported_project_for_the_simulator_and_for_devices() {
+        needs_clang!();
+        if tool(&["xcodebuild", "-version"]).is_none() {
+            return eprintln!("skipped: Xcode is not installed");
+        }
+        for (sdk, target) in [("iphonesimulator", TARGET), ("iphoneos", DEVICE_TARGET)] {
+            if let Err(why) = runtime_for(sdk, target) {
+                return eprintln!("skipped: {why}");
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("Catch");
+        let out = Command::new(GOAT)
+            .args(["build", "--target", "ios", "--xcode", CATCH, "-o"])
+            .arg(&project)
+            .env_remove("GOAT_TARGET_NATIVE_LIB")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for (sdk, platform) in [("iphonesimulator", "IOSSIMULATOR"), ("iphoneos", "IOS")] {
+            let built = Command::new("xcodebuild")
+                .args(["-project", "Catch.xcodeproj", "-scheme", "Catch"])
+                .args(["-sdk", sdk, "-configuration", "Release"])
+                .arg("-derivedDataPath")
+                .arg(dir.path().join(format!("dd-{sdk}")))
+                .arg("CODE_SIGNING_ALLOWED=NO")
+                .arg("build")
+                .current_dir(&project)
+                .output()
+                .unwrap();
+            assert!(
+                built.status.success(),
+                "{sdk}: {}",
+                String::from_utf8_lossy(&built.stdout)
+                    .lines()
+                    .filter(|line| line.contains("error:"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            let app = dir
+                .path()
+                .join(format!("dd-{sdk}/Build/Products/Release-{sdk}/Catch.app"));
+            let shown = tool(&["vtool", "-show-build", app.join("Catch").to_str().unwrap()])
+                .expect("vtool reads the executable");
+            assert!(shown.contains(&format!("platform {platform}\n")), "{shown}");
+            assert!(app.join("Assets.car").is_file(), "{sdk} has the icon");
+        }
     }
 
     /// The picture as `--headless` prints it, with the numbers that depend on

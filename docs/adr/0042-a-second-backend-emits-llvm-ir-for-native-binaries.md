@@ -395,6 +395,12 @@ preset's 1024 for the C3 and C6), and the heap is the region the host gives, so
   call whose result is returned, counted by the depth bound. Such a chain traps at the bound where
   the wasm build runs in constant stack. The trampoline above remains the cure, and Thumb-1 needs
   it too.
+- **Interim, until #1343.** A board build therefore breaks the guarantee that every tail call
+  runs in constant stack: a chain of more than 1024 closure tail calls (or calls to functions with
+  captures) traps at the call-depth bound on a board, where the same program runs on wasm. This
+  is accepted for now because the trap is spanned and loud, never a silent overflow, and because
+  loops, the common case, are unaffected. #1343 lifts it by giving riscv32 and thumbv6m the
+  trampoline. Release notes MUST state the limit until then.
 - **Static closures.** A 32-bit target cannot relocate an `i64 ptrtoint` in a static initializer,
   so an immortal closure holds its code word as an address and a zero word.
 - **Argument registers.** ilp32 passes a `float` in an integer register, so `Abi::RISCV32` budgets

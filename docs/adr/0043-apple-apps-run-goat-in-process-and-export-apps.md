@@ -263,8 +263,8 @@ The owner decided: "wasm is dev, and release is machine code" (see the 2026-12-1
 - **Decision 5 follows the CLI:** `goat build -o Name.app` is now the native path with no flag.
 - **iOS.** Pulley, in process, remains the only wasm interpreter on iOS, so live programs run on
   it. An iOS app exported ahead of time through the native backend is a supported path; the
-  simulator build is implemented (see the iOS note below), the device build and an exported Xcode
-  project are a follow-up (#1329). Distribution (decision 7) stays deferred.
+  simulator build, the device build and an exported Xcode project are implemented (see the iOS
+  notes below). Distribution (decision 7) stays deferred.
 
 ### Implementation note: the sandbox allows the native build
 
@@ -300,3 +300,27 @@ time), and launched normally it draws the canvas full width. The test is opt-in
 (`GOAT_IOS_SIMULATOR_TEST=1`) because it boots a simulator; the default suite builds, links and
 checks the bundle's platform and signature. The comparison is
 against the Mac native binary, not a wasm run directly.
+
+### Implementation note: the iOS device build and the exported Xcode project
+
+`goat build --target ios FILE -o Name.app` adds `Platform::IosDevice`: `aarch64-apple-ios`, the
+`iphoneos` SDK and `arm64-apple-ios17.0`, with the same UIKit host. Its bundle is signed ad hoc, so
+the build proves the program links for a device but a phone will not run it. Signing needs the
+owner's team, and goat does not touch keychains, certificates or provisioning profiles.
+
+`goat build --target ios --xcode FILE -o Name` is the route to a device. It writes a folder with
+an Xcode project (`Name.xcodeproj`, `Sources/`, `Assets.xcassets`, `Runtime/`) in which Xcode
+builds the program itself: the IR goes through a build rule that runs clang for the SDK and
+architecture being built, the Swift host and the C entry code compile as ordinary sources, and
+`OTHER_LDFLAGS[sdk=...]` picks `libgoat_native.a` for the iphoneos or the simulator SDK. The
+project sets automatic signing and no team, so the owner picks theirs in Xcode. Alternatives
+rejected: shipping precompiled objects (one per SDK, so the project could not be re-targeted and
+`program.o` is opaque), and an external-build-system target (it cannot sign an app). The
+`project.pbxproj` is written by `goat` (`cli/src/ios_project.rs`) rather than by XcodeGen, which
+a user of the CLI does not have; the test suite builds an exported project with `xcodebuild` for
+both SDKs.
+
+The app icon is `native/uikit/Assets.xcassets`, one 1024-point opaque image. The flat bundles
+compile it with `actool` into `Assets.car`; the project lets Xcode do it. CI still has no
+simulator or device job; the opt-in simulator test and a job that builds both runtimes remain a
+follow-up.

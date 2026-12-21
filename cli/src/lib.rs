@@ -6,5 +6,7 @@ pub use goat_wasmtime::{Finished, Guest, Run, Stopped, execute, run, run_to_end,
 pub use goat_native::turtle;
 
 pub mod board_build;
+#[cfg(target_os = "macos")]
+pub mod ios_project;
 pub mod native_build;
 pub mod wit;

@@ -23,6 +23,7 @@ rust ^\.github/scripts/
 # rest of the crates it builds are covered by `rust` on Linux.
 native ^(llvm|native|native_driver|turtle|mir|abi)/
 native ^cli/src/native_build\.rs$
+native ^cli/src/ios_project\.rs$
 native ^cli/tests/native_build\.rs$
 native ^hosts/apple/GoatKit/Sources/GoatCanvas/
 native ^\.github/workflows/ci\.yml$
