@@ -45,10 +45,10 @@ fn goat_files(folder: &Path) -> Vec<String> {
         .collect()
 }
 
-fn corpus(root: &Path) -> String {
-    let pieces: Vec<String> = goat_files(&root.join("examples"))
+fn corpus(examples: &Path) -> String {
+    let pieces: Vec<String> = goat_files(examples)
         .into_iter()
-        .chain(goat_files(&root.join("examples/canvas")))
+        .chain(goat_files(&examples.join("canvas")))
         .collect();
     let mut file = String::new();
     let mut i = 0;
@@ -105,8 +105,8 @@ fn round_trips(file: &str, highlighter: Highlighter) -> Vec<f64> {
 }
 
 fn main() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let file = corpus(&root);
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples");
+    let file = corpus(&examples);
     println!("file: {} bytes, {} lines", file.len(), file.lines().count());
     summary(
         "goat highlighter on Pulley",
