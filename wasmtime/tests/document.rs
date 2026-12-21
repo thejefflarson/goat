@@ -15,6 +15,8 @@ struct Doc {
     text: String,
     anchor: i64,
     head: i64,
+    can_undo: bool,
+    can_redo: bool,
 }
 
 fn interface() -> HostInterface {
@@ -61,6 +63,10 @@ fn loaded(text: &str) -> EventValue {
 }
 
 fn changed(base: i64, from: i64, to: i64, text: &str) -> EventValue {
+    changed_in(base, from, to, text, "type", 0)
+}
+
+fn changed_in(base: i64, from: i64, to: i64, text: &str, group: &str, time: i64) -> EventValue {
     EventValue::new(
         "Changed",
         Payload::Leaves(vec![
@@ -68,8 +74,8 @@ fn changed(base: i64, from: i64, to: i64, text: &str) -> EventValue {
             Leaf::Int(from),
             Leaf::Int(to),
             Leaf::Text(text.to_string()),
-            Leaf::Text("type".to_string()),
-            Leaf::Int(0),
+            Leaf::Text(group.to_string()),
+            Leaf::Int(time),
         ]),
     )
 }
@@ -106,12 +112,15 @@ fn send(editor: &mut Interactive<SceneHost>, event: &EventValue) -> Doc {
                 text,
                 anchor,
                 head,
-                ..
+                can_undo,
+                can_redo,
             } => Some(Doc {
                 rev: *rev,
                 text: text.clone(),
                 anchor: *anchor,
                 head: *head,
+                can_undo: *can_undo,
+                can_redo: *can_redo,
             }),
             _ => None,
         })
@@ -150,7 +159,9 @@ fn loading_replaces_the_text_and_moves_the_revision_on() {
             rev: 1,
             text: "hello".into(),
             anchor: 0,
-            head: 0
+            head: 0,
+            can_undo: false,
+            can_redo: false
         }
     );
 }
@@ -252,9 +263,10 @@ fn positions_are_bytes_and_a_cut_inside_a_character_moves_past_it() {
 }
 
 #[test]
-fn a_press_is_not_yet_handled() {
+fn a_press_that_is_not_undo_or_redo_changes_nothing() {
     let (mut editor, doc) = with("abc");
-    assert!(!editor.send(&pressed(doc.rev, "Mod-z")).unwrap());
+    assert_eq!(send(&mut editor, &pressed(doc.rev, "Mod-b")), doc);
+    assert_eq!(send(&mut editor, &pressed(doc.rev, "Mod-z")), doc);
 }
 
 #[test]
@@ -303,6 +315,261 @@ fn a_long_run_of_typing_loses_nothing_to_the_fold() {
         want.push_str(&piece);
     }
     assert_eq!(last.text, want);
+}
+
+// ---------------------------------------------------------------------------
+// Undo and redo.
+
+const UNDO: &str = "Mod-z";
+const REDO: &str = "Mod-Shift-z";
+
+fn type_at(editor: &mut Interactive<SceneHost>, doc: &Doc, at: i64, text: &str, time: i64) -> Doc {
+    send(editor, &changed_in(doc.rev, at, at, text, "type", time))
+}
+
+#[test]
+fn undo_takes_back_an_edit_and_redo_puts_it_back() {
+    let (mut editor, doc) = with("hello");
+    let doc = send(
+        &mut editor,
+        &changed_in(doc.rev, 5, 5, " world", "paste", 0),
+    );
+    assert!(doc.can_undo && !doc.can_redo);
+    let undone = send(&mut editor, &pressed(doc.rev, UNDO));
+    assert_eq!(undone.text, "hello");
+    assert!(!undone.can_undo && undone.can_redo);
+    let redone = send(&mut editor, &pressed(undone.rev, REDO));
+    assert_eq!(redone.text, "hello world");
+    assert!(redone.can_undo && !redone.can_redo);
+}
+
+#[test]
+fn ctrl_y_also_redoes() {
+    let (mut editor, doc) = with("a");
+    let doc = send(&mut editor, &changed_in(doc.rev, 1, 1, "b", "paste", 0));
+    let doc = send(&mut editor, &pressed(doc.rev, UNDO));
+    assert_eq!(send(&mut editor, &pressed(doc.rev, "Ctrl-y")).text, "ab");
+}
+
+#[test]
+fn undo_and_redo_with_nothing_to_do_leave_the_document_alone() {
+    let (mut editor, doc) = with("abc");
+    assert_eq!(send(&mut editor, &pressed(doc.rev, UNDO)), doc);
+    assert_eq!(send(&mut editor, &pressed(doc.rev, REDO)), doc);
+}
+
+#[test]
+fn loading_a_document_starts_a_fresh_history() {
+    let (mut editor, doc) = with("a");
+    let doc = send(&mut editor, &changed_in(doc.rev, 1, 1, "b", "paste", 0));
+    let doc = send(&mut editor, &pressed(doc.rev, UNDO));
+    assert!(doc.can_redo);
+    let doc = send(&mut editor, &loaded("fresh"));
+    assert!(!doc.can_undo && !doc.can_redo);
+}
+
+#[test]
+fn a_new_edit_clears_what_could_be_redone() {
+    let (mut editor, doc) = with("a");
+    let doc = send(&mut editor, &changed_in(doc.rev, 1, 1, "b", "paste", 0));
+    let doc = send(&mut editor, &pressed(doc.rev, UNDO));
+    assert!(doc.can_redo);
+    let doc = send(&mut editor, &changed_in(doc.rev, 1, 1, "c", "paste", 0));
+    assert!(!doc.can_redo);
+    assert_eq!(send(&mut editor, &pressed(doc.rev, REDO)), doc);
+}
+
+#[test]
+fn undo_restores_the_selection_from_before_the_edit_and_redo_the_one_after() {
+    let (mut editor, doc) = with("hello world");
+    let doc = send(&mut editor, &selected(doc.rev, 0, 5));
+    let doc = send(&mut editor, &changed_in(doc.rev, 0, 5, "bye", "paste", 0));
+    let doc = send(&mut editor, &pressed(doc.rev, UNDO));
+    assert_eq!(
+        (doc.text.as_str(), doc.anchor, doc.head),
+        ("hello world", 0, 5)
+    );
+    let doc = send(&mut editor, &pressed(doc.rev, REDO));
+    assert_eq!(
+        (doc.text.as_str(), doc.anchor, doc.head),
+        ("bye world", 3, 3)
+    );
+}
+
+#[test]
+fn typing_in_a_row_is_one_step() {
+    let (mut editor, mut doc) = with("");
+    for (n, letter) in ["a", "b", "c"].into_iter().enumerate() {
+        doc = type_at(&mut editor, &doc, n as i64, letter, 100 * n as i64);
+    }
+    assert_eq!(doc.text, "abc");
+    let doc = send(&mut editor, &pressed(doc.rev, UNDO));
+    assert_eq!(doc.text, "");
+    assert!(!doc.can_undo);
+}
+
+#[test]
+fn typing_a_second_apart_is_two_steps() {
+    let (mut editor, doc) = with("");
+    let doc = type_at(&mut editor, &doc, 0, "a", 0);
+    let doc = type_at(&mut editor, &doc, 1, "b", 999);
+    let doc = type_at(&mut editor, &doc, 2, "c", 1999);
+    let doc = send(&mut editor, &pressed(doc.rev, UNDO));
+    assert_eq!(doc.text, "ab", "999 ms merges and 1000 ms does not");
+    let doc = send(&mut editor, &pressed(doc.rev, UNDO));
+    assert_eq!(doc.text, "");
+    assert!(!doc.can_undo);
+}
+
+#[test]
+fn typing_that_is_not_adjacent_or_not_typing_is_its_own_step() {
+    let (mut editor, doc) = with("");
+    let doc = type_at(&mut editor, &doc, 0, "ab", 0);
+    let doc = type_at(&mut editor, &doc, 0, "c", 10);
+    let doc = send(&mut editor, &changed_in(doc.rev, 3, 3, "d", "paste", 20));
+    let doc = send(&mut editor, &changed_in(doc.rev, 4, 4, "e", "paste", 30));
+    assert_eq!(doc.text, "cabde");
+    let mut texts = vec![];
+    let mut doc = doc;
+    while doc.can_undo {
+        doc = send(&mut editor, &pressed(doc.rev, UNDO));
+        texts.push(doc.text.clone());
+    }
+    assert_eq!(texts, ["cabd", "cab", "ab", ""]);
+}
+
+#[test]
+fn deleting_backwards_or_forwards_in_a_row_is_one_step() {
+    let (mut editor, doc) = with("abcdef");
+    let doc = send(&mut editor, &changed_in(doc.rev, 5, 6, "", "type", 0));
+    let doc = send(&mut editor, &changed_in(doc.rev, 4, 5, "", "type", 10));
+    let doc = send(&mut editor, &changed_in(doc.rev, 3, 4, "", "type", 20));
+    assert_eq!(doc.text, "abc");
+    let doc = send(&mut editor, &pressed(doc.rev, UNDO));
+    assert_eq!(doc.text, "abcdef");
+    assert!(!doc.can_undo);
+    let doc = send(&mut editor, &changed_in(doc.rev, 0, 1, "", "type", 5000));
+    let doc = send(&mut editor, &changed_in(doc.rev, 0, 1, "", "type", 5010));
+    assert_eq!(doc.text, "cdef");
+    let doc = send(&mut editor, &pressed(doc.rev, UNDO));
+    assert_eq!(doc.text, "abcdef");
+}
+
+#[test]
+fn typing_after_an_undo_does_not_merge_into_the_step_it_followed() {
+    let (mut editor, doc) = with("");
+    let doc = type_at(&mut editor, &doc, 0, "a", 0);
+    let doc = type_at(&mut editor, &doc, 1, "b", 10);
+    let doc = send(&mut editor, &pressed(doc.rev, UNDO));
+    let doc = send(&mut editor, &pressed(doc.rev, REDO));
+    assert_eq!(doc.text, "ab");
+    let doc = type_at(&mut editor, &doc, 2, "c", 20);
+    let doc = send(&mut editor, &pressed(doc.rev, UNDO));
+    assert_eq!(doc.text, "ab", "the typed c is a step of its own");
+}
+
+#[test]
+fn a_widget_change_racing_an_undo_rebases_around_it() {
+    let (mut editor, doc) = with("ab");
+    let typed = send(&mut editor, &changed_in(doc.rev, 1, 1, "X", "paste", 0));
+    assert_eq!(typed.text, "aXb");
+    send(&mut editor, &pressed(typed.rev, UNDO));
+    let after = send(&mut editor, &changed(typed.rev, 3, 3, "Y"));
+    assert_eq!(after.text, "abY", "after the undone text");
+    let (mut editor, doc) = with("ab");
+    let typed = send(&mut editor, &changed_in(doc.rev, 1, 1, "X", "paste", 0));
+    send(&mut editor, &pressed(typed.rev, UNDO));
+    let after = send(&mut editor, &changed(typed.rev, 2, 2, "Z"));
+    assert_eq!(after.text, "aZb", "at the point the undone text left");
+    assert!(!after.can_redo, "the widget's own edit ends the redo line");
+}
+
+#[test]
+fn history_keeps_five_hundred_steps_and_drops_the_oldest() {
+    let (mut editor, mut doc) = with("");
+    for n in 0..600 {
+        doc = send(&mut editor, &changed_in(doc.rev, n, n, "x", "paste", 0));
+    }
+    let mut undone = 0;
+    while doc.can_undo {
+        doc = send(&mut editor, &pressed(doc.rev, UNDO));
+        undone += 1;
+    }
+    assert_eq!(undone, 500);
+    assert_eq!(doc.text.len(), 100, "the 100 oldest steps are gone");
+    for _ in 0..500 {
+        doc = send(&mut editor, &pressed(doc.rev, REDO));
+    }
+    assert_eq!(doc.text.len(), 600);
+    assert!(!doc.can_redo);
+}
+
+#[test]
+fn history_keeps_four_mebibytes_of_text_and_drops_the_oldest() {
+    let half = 512 * 1024;
+    let block = "x".repeat(half);
+    let (mut editor, mut doc) = with("");
+    for n in 0..10 {
+        doc = if n % 2 == 0 {
+            send(&mut editor, &changed_in(doc.rev, 0, 0, &block, "paste", 0))
+        } else {
+            send(
+                &mut editor,
+                &changed_in(doc.rev, 0, half as i64, "", "paste", 0),
+            )
+        };
+    }
+    assert!(doc.text.is_empty());
+    let mut undone = 0;
+    while doc.can_undo {
+        doc = send(&mut editor, &pressed(doc.rev, UNDO));
+        undone += 1;
+    }
+    assert_eq!(undone, 8, "eight steps of half a mebibyte are four");
+}
+
+fn selection_before(editor: &mut Interactive<SceneHost>, doc: &Doc, bytes: &mut Gen) -> Doc {
+    let (a, b) = (boundary(bytes, &doc.text), boundary(bytes, &doc.text));
+    send(editor, &selected(doc.rev, a as i64, b as i64))
+}
+
+#[test]
+fn undo_inverts_each_step_and_redo_applies_it_again() {
+    let mut editor = document();
+    for seed in 0..300 {
+        let mut bytes = Gen::from_seed(seed);
+        let mut doc = send(&mut editor, &loaded(&bytes.text(6)));
+        let mut states = vec![(doc.text.clone(), (doc.anchor, doc.head))];
+        let mut edits = vec![];
+        for _ in 0..1 + bytes.below(12) {
+            doc = selection_before(&mut editor, &doc, &mut bytes);
+            let before = (doc.anchor, doc.head);
+            let (from, to) = range(&mut bytes, &doc.text);
+            let text = bytes.text(3);
+            let group = ["paste", "drop", "format", "complete"][bytes.below(4)];
+            doc = send(
+                &mut editor,
+                &changed_in(doc.rev, from as i64, to as i64, &text, group, 0),
+            );
+            let caret = (from + text.len()) as i64;
+            edits.push((before, (caret, caret)));
+            states.push((doc.text.clone(), (doc.anchor, doc.head)));
+        }
+        let steps = edits.len();
+        for k in (0..steps).rev() {
+            doc = send(&mut editor, &pressed(doc.rev, UNDO));
+            assert_eq!(doc.text, states[k].0, "seed {seed}: undo of step {k}");
+            assert_eq!((doc.anchor, doc.head), edits[k].0, "seed {seed}: selection");
+            assert_eq!(doc.can_undo, k > 0, "seed {seed}");
+            assert!(doc.can_redo, "seed {seed}");
+        }
+        for k in 0..steps {
+            doc = send(&mut editor, &pressed(doc.rev, REDO));
+            assert_eq!(doc.text, states[k + 1].0, "seed {seed}: redo of step {k}");
+            assert_eq!((doc.anchor, doc.head), edits[k].1, "seed {seed}: selection");
+            assert_eq!(doc.can_redo, k + 1 < steps, "seed {seed}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -398,6 +665,9 @@ enum Step {
         answers: usize,
         applied: bool,
     },
+    Press {
+        chord: &'static str,
+    },
 }
 
 impl Step {
@@ -420,6 +690,7 @@ impl Step {
             Step::Deliver { answers, applied } => {
                 format!(r#"{{"step":"deliver","answers":{answers},"applied":{applied}}}"#)
             }
+            Step::Press { chord } => format!(r#"{{"step":"press","chord":"{chord}"}}"#),
         }
     }
 }
@@ -596,11 +867,13 @@ fn deliver(widget: &mut Widget, steps: &mut Vec<Step>) {
 /// What a session may do. `loads` lets the host replace the document under
 /// the widget's in-flight edits, which goat then has to rebase around. `long`
 /// runs hundreds of events and rarely applies a Doc, so changes keep arriving
-/// at bases that are hundreds of entries old.
+/// at bases that are hundreds of entries old. `undo` has the widget press the
+/// undo and redo chords, which rewrite the text under its in-flight edits.
 #[derive(Clone, Copy)]
 struct Mode {
     loads: bool,
     long: bool,
+    undo: bool,
 }
 
 /// One random session, checked against the same events sent to `reference`,
@@ -611,7 +884,7 @@ fn run_case(
     seed: u64,
     mode: Mode,
 ) -> Outcome {
-    let Mode { loads, long } = mode;
+    let Mode { loads, long, undo } = mode;
     let mut bytes = Gen::from_seed(seed);
     let initial = bytes.text(6);
     let start = send(editor, &loaded(&initial));
@@ -634,7 +907,13 @@ fn run_case(
         8 + bytes.below(40)
     };
     for _ in 0..length {
-        let choice = bytes.below(if loads { 14 } else { 12 });
+        let choice = bytes.below(if undo {
+            16
+        } else if loads {
+            14
+        } else {
+            12
+        });
         let choice = if long {
             // Mostly typing and processing; a Doc is rarely applied.
             match bytes.below(24) {
@@ -644,6 +923,8 @@ fn run_case(
                 11..=17 => 6,
                 18 if loads => 12,
                 19 => 9,
+                20 if undo => 14,
+                21 if undo => 15,
                 _ => 0,
             }
         } else {
@@ -678,12 +959,17 @@ fn run_case(
             }
             6..=8 => process(editor, reference, &mut widget, &mut steps),
             9..=11 => deliver(&mut widget, &mut steps),
-            12 | 13 => {
+            12 | 13 if loads => {
                 let text = bytes.text(6);
                 steps.push(Step::Load { text: text.clone() });
                 widget.text = text.clone();
                 widget.selection = (0, 0);
                 widget.send(loaded(&text));
+            }
+            14 | 15 if widget.composing.is_none() => {
+                let chord = [UNDO, REDO, "Ctrl-y"][bytes.below(3)];
+                steps.push(Step::Press { chord });
+                widget.send(pressed(widget.base, chord));
             }
             _ => {}
         }
@@ -699,7 +985,7 @@ fn run_case(
     let failure = widget
         .divergence
         .clone()
-        .or_else(|| quiescent_failure(&widget, editor, loads));
+        .or_else(|| quiescent_failure(&widget, editor, mode));
     Outcome {
         steps,
         initial,
@@ -710,8 +996,9 @@ fn run_case(
 fn quiescent_failure(
     widget: &Widget,
     editor: &mut Interactive<SceneHost>,
-    loads: bool,
+    mode: Mode,
 ) -> Option<String> {
+    let Mode { loads, undo, .. } = mode;
     editor.draw().unwrap();
     let commands = std::mem::take(&mut editor.sink_mut().commands);
     let Some(SceneCommand::Doc {
@@ -732,7 +1019,7 @@ fn quiescent_failure(
             widget.selection
         ));
     }
-    if !loads && widget.rewrites != 0 {
+    if !(loads || undo) && widget.rewrites != 0 {
         return Some(format!(
             "the host had to overwrite the widget {} times",
             widget.rewrites
@@ -745,9 +1032,10 @@ fn write_trace(seed: u64, mode: Mode, outcome: &Outcome) -> String {
     let path = format!("{}/document-trace-{seed}.json", env!("CARGO_TARGET_TMPDIR"));
     let steps: Vec<String> = outcome.steps.iter().map(Step::json).collect();
     let json = format!(
-        r#"{{"seed":{seed},"loads":{},"long":{},"initial":{},"failure":{},"steps":[{}]}}"#,
+        r#"{{"seed":{seed},"loads":{},"long":{},"undo":{},"initial":{},"failure":{},"steps":[{}]}}"#,
         mode.loads,
         mode.long,
+        mode.undo,
         json_text(&outcome.initial),
         json_text(outcome.failure.as_deref().unwrap_or("")),
         steps.join(",")
@@ -774,10 +1062,10 @@ fn converges(mode: Mode, cases: u64, batch: u64) {
         if let Some(failure) = &outcome.failure {
             let path = write_trace(seed, mode, &outcome);
             panic!(
-                "seed {seed} (loads: {}, long: {}) did not converge: {failure}\n\
+                "seed {seed} (loads: {}, long: {}, undo: {}) did not converge: {failure}\n\
                  replay: DOCUMENT_SEED={seed} cargo nextest run -p goat_wasmtime --test document\n\
                  trace: {path}",
-                mode.loads, mode.long
+                mode.loads, mode.long, mode.undo
             );
         }
     }
@@ -796,6 +1084,7 @@ fn the_widget_equals_the_doc_once_nothing_is_in_flight() {
         Mode {
             loads: false,
             long: false,
+            undo: false,
         },
         CASES,
         100,
@@ -808,6 +1097,7 @@ fn the_widget_equals_the_doc_when_the_document_is_also_reloaded_under_it() {
         Mode {
             loads: true,
             long: false,
+            undo: false,
         },
         CASES,
         100,
@@ -820,6 +1110,7 @@ fn hundreds_of_entries_at_old_bases_rebase_as_an_unbounded_log_would() {
         Mode {
             loads: true,
             long: true,
+            undo: false,
         },
         60,
         6,
@@ -832,6 +1123,33 @@ fn hundreds_of_widget_edits_at_one_old_base_rebase_as_an_unbounded_log_would() {
         Mode {
             loads: false,
             long: true,
+            undo: false,
+        },
+        60,
+        6,
+    );
+}
+
+#[test]
+fn the_widget_equals_the_doc_when_undo_and_redo_are_mixed_in() {
+    converges(
+        Mode {
+            loads: true,
+            long: false,
+            undo: true,
+        },
+        CASES,
+        100,
+    );
+}
+
+#[test]
+fn hundreds_of_entries_with_undo_and_redo_rebase_as_an_unbounded_log_would() {
+    converges(
+        Mode {
+            loads: true,
+            long: true,
+            undo: true,
         },
         60,
         6,
