@@ -10,6 +10,7 @@ Require Import Goat.Calculus.Rows.
 Require Import Goat.Calculus.Types.
 Require Import Goat.Calculus.Values.
 Require Import Goat.Calculus.Operators.
+Require Import Goat.Calculus.Typing.
 
 (* ================================================================== *)
 (* Small-step, call-by-value, left-to-right (section 6).                 *)
@@ -34,6 +35,11 @@ Inductive rec_zip (o : bop) : fields -> fields -> fields -> Prop :=
 
 #[export] Hint Constructors rec_zip : core.
 
+(* A polymorphic host name (a built-in with no goat body, [host_poly]) steps to
+   a closed value the runtime makes.  The rule asks that the value have every
+   instance of the name's scheme, in every context: the runtime is trusted to
+   deliver only what the types promise, and the checker guarantees the types.
+   There is no store typing, so nothing relates one call's value to another's. *)
 Inductive hstep {G : ctx} : exp -> exp -> Prop :=
  | st_beta : forall e v,
      value v ->
@@ -102,6 +108,11 @@ Inductive hstep {G : ctx} : exp -> exp -> Prop :=
  | st_host : forall x T v,
      binds x (sch_mono T) G -> host_ty T -> host_val T v ->
      @hstep G (e_fvar_f x) v
+ | st_host_poly : forall x s v,
+     binds x s G -> host_poly s ->
+     value v -> fold_free v ->
+     (forall D G' T, uniq G' -> inst D T s -> typing D G' v T) ->
+     @hstep G (e_fvar_f x) v
 with hstep_fields {G : ctx} : fields -> fields -> Prop :=
  | stf_here : forall l e e' fs,
      @hstep G e e' -> @hstep_fields G (fs_cons l e fs) (fs_cons l e' fs)
@@ -144,6 +155,9 @@ Inductive htraps {G : ctx} : exp -> trap_kind -> Prop :=
  | tr_host : forall x T,
      binds x (sch_mono T) G -> host_ty T ->
      @htraps G (e_fvar_f x) trap_host
+ | tr_host_poly : forall x s,
+     binds x s G -> host_poly s ->
+     @htraps G (e_fvar_f x) trap_host
 with htraps_fields {G : ctx} : fields -> trap_kind -> Prop :=
  | trf_here : forall l e fs k, @htraps G e k -> @htraps_fields G (fs_cons l e fs) k
  | trf_cons : forall l v fs k,
@@ -157,59 +171,3 @@ Notation traps := (@htraps nil).
 Notation traps_fields := (@htraps_fields nil).
 
 #[export] Hint Constructors htraps htraps_fields : core.
-
-(* [unroll_eq n T T'] holds when T and T' are equal after at most [n]
-   unrollings of a mu on either side, at any depth of the types.  Equality
-   up to [teq] is free, and budgets add along a chain of equalities.  A
-   reordering or a presence rewrite of rows is [req], which is free too.  There
-   is no mu/mu congruence rule: two unequal mus are compared by unrolling. *)
-Inductive unroll_eq : nat -> typ -> typ -> Prop :=
- | UE_teq : forall n T T', teq T T' -> unroll_eq n T T'
- | UE_trans : forall m n T1 T2 T3,
-     unroll_eq m T1 T2 -> unroll_eq n T2 T3 -> unroll_eq (m + n) T1 T3
- | UE_unfold : forall n B, unroll_eq (S n) (typ_Mu B) (open_typ 0 (typ_Mu B) B)
- | UE_fold : forall n B, unroll_eq (S n) (open_typ 0 (typ_Mu B) B) (typ_Mu B)
- | UE_arrow : forall n T1 T1' T2 T2',
-     unroll_eq n T1 T1' -> unroll_eq n T2 T2' ->
-     unroll_eq n (typ_Arrow T1 T2) (typ_Arrow T1' T2')
- | UE_record : forall n R R', unroll_row n R R' -> unroll_eq n (typ_Record R) (typ_Record R')
- | UE_grp : forall n w T T', unroll_eq n T T' -> unroll_eq n (typ_Grp w T) (typ_Grp w T')
-with unroll_row : nat -> row -> row -> Prop :=
- | UR_req : forall n R R', req R R' -> unroll_row n R R'
- | UR_trans : forall m n R1 R2 R3,
-     unroll_row m R1 R2 -> unroll_row n R2 R3 -> unroll_row (m + n) R1 R3
- | UR_ext : forall n l T T' R R',
-     unroll_eq n T T' -> unroll_row n R R' ->
-     unroll_row n (row_Ext l T R) (row_Ext l T' R')
- | UR_maybe : forall n l P P' T T' R R',
-     unroll_eq n P P' -> unroll_eq n T T' -> unroll_row n R R' ->
-     unroll_row n (row_Maybe l P T R) (row_Maybe l P' T' R').
-
-#[export] Hint Constructors unroll_eq unroll_row : core.
-
-Scheme unroll_eq_ind' := Induction for unroll_eq Sort Prop
-  with unroll_row_ind' := Induction for unroll_row Sort Prop.
-Combined Scheme unroll_mutind from unroll_eq_ind', unroll_row_ind'.
-
-(* The methods of a record literal share one receiver (ADR 0034 decision 2):
-   the literal's own fields at their types, and a row [Rt] for what a use
-   adds.  [row_tail_with R Rt] is [R] with [Rt] for its empty tail, and
-   [meths_shared Rs fs R] says each method field of [fs], whose type in the
-   row [R] is [T], is a function of that receiver [Rs], up to unrolling. *)
-Fixpoint row_tail_with (R Rt : row) {struct R} : row :=
-  match R with
-  | row_Empty => Rt
-  | row_Var a => row_Var a
-  | row_Ext l T R' => row_Ext l T (row_tail_with R' Rt)
-  | row_Maybe l P T R' => row_Maybe l P T (row_tail_with R' Rt)
-  end.
-
-Inductive meths_shared (Rs : row) : fields -> row -> Prop :=
- | MS_nil : meths_shared Rs fs_nil row_Empty
- | MS_cons : forall l e fs T R,
-     meths_shared Rs fs R -> meths_shared Rs (fs_cons l e fs) (row_Ext l T R)
- | MS_meth : forall l e fs T R n Rr,
-     unroll_eq n T (typ_Arrow (typ_Record Rs) Rr) ->
-     meths_shared Rs fs R -> meths_shared Rs (fs_meth l e fs) (row_Ext l T R).
-
-#[export] Hint Constructors meths_shared : core.

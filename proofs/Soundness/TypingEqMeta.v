@@ -644,12 +644,11 @@ Lemma progress_mut_q :
 Proof.
   (* Induction over typing_eq derivations: one case per typing_eq rule. *)
   apply typing_eq_field_mutind.
-  - (* Case: a variable.  The context lists foreign names only, so [x] is one:
-       the host may trap when the name is used (tr_host), and that is all
-       progress_q needs of it. *)
+  - (* Case: a variable.  The context lists host names only, so [x] is one:
+       the host may trap when the name is used ([host_name_traps]), and that is
+       all progress_q needs of it. *)
     intros D G x s T Hu Hb Hi HG.
-    destruct (HG _ _ Hb) as [T0 [Hs Hh]]; subst s.
-    right; right. exists trap_host. exact (tr_host x T0 Hb Hh).
+    right; right. exact (host_name_traps G x s HG Hb).
   - (* TQ_Num: numbers are values (the left side of the "value or can step"
        claim). *)
     intros; left; auto.

@@ -290,6 +290,8 @@ Proof.
     + rewrite erase_arms_default; match goal with Hf : arms_default _ = _ |- _ => rewrite Hf end; reflexivity.
   - (* st_host: the context of foreign names is empty here, so no rule applies *)
     match goal with Hb : binds _ _ nil |- _ => inversion Hb end.
+  - (* st_host_poly: likewise *)
+    match goal with Hb : binds _ _ nil |- _ => inversion Hb end.
   - (* stf_here *) destruct H as [E | S]; [ left; rewrite E; reflexivity | right; apply stf_here; exact S ].
   - (* stf_cons *) destruct H as [E | S];
       [ left; rewrite E; reflexivity | right; apply stf_cons; [ auto | exact S ] ].
@@ -322,6 +324,7 @@ Proof.
   apply traps_mutind; intros; cbn [erase erase_fields]; try (assumption; fail); try (constructor; auto; fail).
   - destruct (erase_bin_trap _ _ _ _ b) as [E1 E2]. rewrite E1, E2.
     apply tr_bin; auto.
+  - match goal with Hb : binds _ _ nil |- _ => inversion Hb end.
   - match goal with Hb : binds _ _ nil |- _ => inversion Hb end.
 Qed.
 

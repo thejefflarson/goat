@@ -18,7 +18,7 @@ One `-R . Goat` mapping in `_CoqProject` gives every file a logical name from it
 | Directory | Holds |
 | --- | --- |
 | `Syntax/` | The grammar (`Grammar.v`, generated from `grammar/goat.peg`), the PEG semantics (`Peg/`), the lexer (`Lexer/`), operator precedence (`Precedence/`), the shape of parse trees (`Shape.v`), the denotation of a parse tree as a term (`Denotation/`, `Groups/`), the printer (`Printer/`) and the round trip (`Roundtrip/`). |
-| `Calculus/` | The calculus. The declarative type system and small-step semantics are in `Defs.v`, which re-exports `Types`, `Values`, `Operators`, `Step` and `Typing`. Around it: rows (`Rows`, `RowKinds`, `RowNormalForm`, `Presence`), conversion (`Conversion`, `ConvEq`), substitution (`Subst`, `SubstHM`), tag groups, iso-recursive types (`IsoRecursive`, `UnrollEqb`, `UnrollInv`) and their elaboration (`Elab`), renaming of a binder's variable (`Renaming`), equi-recursive types (`Equi`, `TypingEq*`), spread, restrict and record arithmetic. |
+| `Calculus/` | The calculus. The declarative type system and small-step semantics are in `Defs.v`, which re-exports `Types`, `Values`, `Operators`, `Unroll`, `Typing`, `Step` and `Multistep`. Around it: rows (`Rows`, `RowKinds`, `RowNormalForm`, `Presence`), conversion (`Conversion`, `ConvEq`), substitution (`Subst`, `SubstHM`), tag groups, iso-recursive types (`IsoRecursive`, `UnrollEqb`, `UnrollInv`) and their elaboration (`Elab`), renaming of a binder's variable (`Renaming`), equi-recursive types (`Equi`, `TypingEq*`), spread, restrict and record arithmetic. |
 | `Soundness/` | Progress and preservation for `typing` (`Meta.v`, `Sound.v`, each re-exporting the files that hold its parts) and for `typing_eq` (`TypingEqMeta.v`, `TypingEqSound.v`). |
 | `Certificate/` | `VTyping.v`, the checkable reading of `typing`, with its soundness (`vtyping_sound`); `CanonicalForms.v` and `ReceiverUnroll.v`, which justify the certificate checker's decision procedures. |
 | `Examples/` | Worked programs, one file per feature; each states what has a derivation and what has none. |
@@ -73,6 +73,19 @@ The headline theorems are the list in `assumptions.expected`. By subject:
   and term substitution for monomorphic and polymorphic bindings. The rows' per-label
   characterization is proved in the soundness direction only, which is all the record cases of
   canonical forms, row surfacing and projection need.
+- **What the host is trusted for.** A host name is a context entry the program never defines. A
+  foreign function is a monomorphic arrow over the boundary types (`host_ty`); it steps to a
+  literal, a foreign tag or a constant function (`host_val`), or traps. The built-ins of ADR 0048
+  (`channel`, `bounded_channel`, `spawn`, the schemes `host_poly`) are polymorphic in the message
+  type. Their rule `st_host_poly` steps the name to any closed value that is typed at every
+  instance of its scheme, in every context, and has no `fold`. The calculus has no store typing,
+  so nothing ties one call's value to another's: delivery on a channel is trusted to the runtime,
+  and the types are guaranteed by the checker and the value restriction, which fixes each channel
+  to one message type. Progress never needs the value, because a host name may always trap
+  (`tr_host_poly`). The scheme gives a handle's own type as a second quantified variable, since
+  each function of a handle takes the handle and ignores it; the checker's recursive handle type
+  is an instance, equal to its unrolling in `typing_eq`. `send`, `receive` and `try_receive` are
+  fields of the records the built-ins return, not names.
 - **Recursive types.** `typing` has iso-recursive `fold` and `unfold`; `typing_eq` has none and
   treats a recursive type as equal to its unrolling (`Calculus/Equi.v`, `ceq`: the union of all
   bisimulations). `typing_typing_eq` carries a fold-free `typing` derivation to `typing_eq`, and

@@ -22,7 +22,7 @@ Definition forward_ctx (x : atom) : ctx :=
 Lemma forward_host_ctx : forall x, host_ctx (forward_ctx x).
 Proof.
   intros x y s Hb. destruct Hb as [E | []]. inversion E; subst.
-  eexists; split; [ reflexivity | apply ht_last; exact I ].
+  left. eexists; split; [ reflexivity | apply ht_last; exact I ].
 Qed.
 
 (* `forward(10)` has type `Unit`. *)
@@ -95,7 +95,7 @@ Proof. reflexivity. Qed.
 Lemma load_host_ctx : forall x, host_ctx (load_ctx x).
 Proof.
   intros x y s Hb. destruct Hb as [E | []]. inversion E; subst.
-  eexists; split; [ reflexivity | apply ht_last; [ exact I | exact image_is_foreign ] ].
+  left. eexists; split; [ reflexivity | apply ht_last; [ exact I | exact image_is_foreign ] ].
 Qed.
 
 Example load_call_typed : forall x q,
@@ -194,7 +194,7 @@ Lemma builtin_host_ctx : forall a b c d, host_ctx (builtin_ctx a b c d).
 Proof.
   intros a b c d y s Hb. cbn in Hb.
   destruct Hb as [E | [E | [E | [E | []]]]]; inversion E; subst;
-    (eexists; split; [ reflexivity | apply ht_last; exact I ]).
+    (left; eexists; split; [ reflexivity | apply ht_last; exact I ]).
 Qed.
 
 Example write_then_end_line_typed : forall a b c d q,
@@ -222,4 +222,81 @@ Proof.
   - apply T_True. exact HG.
   - apply typing_diverge. exact HG.
   - apply T_Num; [ exact HG | exact I ].
+Qed.
+
+(* The built-in channels (ADR 0048).  [channel] is a polymorphic host name:
+   its scheme quantifies the message type [a] and the handle's own type [h],
+   because each function of the handle takes the handle first and ignores it.
+   The host's answer is a closed value typed at every instance of the scheme,
+   in every context.  Here is one, whose [send] drops its arguments and whose
+   [receive] and [try_receive] never return. *)
+Definition lookup_group_host_calls : gdecl := ([7; 8], [nil; [6]]).
+
+Definition channel_scheme (a h : atom) : scheme :=
+  poly_scheme a h
+    (typ_Arrow typ_Unit (channel_handle 0 1 2 lookup_group_host_calls a h)).
+
+Definition channel_ctx (x a h : atom) : ctx := [(x, channel_scheme a h)].
+
+Lemma channel_scheme_is_host_poly : forall a h,
+  a <> h -> host_poly (channel_scheme a h).
+Proof.
+  intros a h Hne. apply hp_channel; [ exact Hne | | reflexivity ].
+  repeat constructor; simpl; intuition discriminate.
+Qed.
+
+Lemma channel_host_ctx : forall x a h, a <> h -> host_ctx (channel_ctx x a h).
+Proof.
+  intros x a h Hne y s Hb. destruct Hb as [E | []]. inversion E; subst.
+  right. apply channel_scheme_is_host_poly. exact Hne.
+Qed.
+
+Definition channel_value : exp :=
+  e_abs (e_rec (fs_cons 0 (e_abs (e_abs e_unit))
+               (fs_cons 1 (e_abs diverge)
+               (fs_cons 2 (e_abs diverge) fs_nil)))).
+
+Lemma channel_value_typed : forall D G T a h,
+  uniq G -> inst D T (channel_scheme a h) -> typing D G channel_value T.
+Proof.
+  intros D G T a h Hu [st [sr [_ [_ [-> _]]]]].
+  unfold channel_scheme, poly_scheme, channel_handle, send_ty, receive_ty,
+    try_receive_ty. simpl.
+  apply T_Abs with (L := dom G). intros x Hx.
+  unfold open_exp_wrt_exp. simpl.
+  assert (Hux : uniq ((x ~ sch_mono typ_Unit) ++ G)) by solve_uniq.
+  apply T_Record; [ | reflexivity | repeat constructor; simpl; intuition discriminate ].
+  eapply FT_cons.
+  - apply T_Abs with (L := dom G `union` {{x}}). intros y Hy.
+    unfold open_exp_wrt_exp. simpl.
+    apply T_Abs with (L := dom G `union` {{x}} `union` {{y}}). intros z Hz.
+    unfold open_exp_wrt_exp. simpl. apply T_Unit. solve_uniq.
+  - eapply FT_cons.
+    + apply T_Abs with (L := dom G `union` {{x}}). intros y Hy.
+      apply typing_diverge. solve_uniq.
+    + eapply FT_cons.
+      * apply T_Abs with (L := dom G `union` {{x}}). intros y Hy.
+        apply typing_diverge. solve_uniq.
+      * apply FT_nil. exact Hux.
+Qed.
+
+(* [channel] steps to that value. *)
+Example channel_call_runs : forall x a h, a <> h ->
+  @hstep (channel_ctx x a h) (e_fvar_f x) channel_value.
+Proof.
+  intros x a h Hne.
+  eapply st_host_poly with (s := channel_scheme a h).
+  - left. reflexivity.
+  - apply channel_scheme_is_host_poly. exact Hne.
+  - apply v_abs.
+  - simpl. repeat split.
+  - intros D G' T Hu Hi. eapply channel_value_typed; eassumption.
+Qed.
+
+(* The host may instead trap, at any use of the name. *)
+Example channel_call_may_trap : forall x a h, a <> h ->
+  @htraps (channel_ctx x a h) (e_fvar_f x) trap_host.
+Proof.
+  intros x a h Hne. eapply tr_host_poly; [ left; reflexivity | ].
+  apply channel_scheme_is_host_poly. exact Hne.
 Qed.

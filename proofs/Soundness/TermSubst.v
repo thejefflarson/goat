@@ -430,6 +430,8 @@ Proof.
   - (* st_con1 *) intros w tg e e' Hstep IH Hgen. simpl in Hgen |- *. exact (IH Hgen).
   - (* st_host: the host's value is a syntactic value *)
     intros x T v Hb Hh Hv Hgen. exact (host_val_gen _ _ Hv).
+  - (* st_host_poly: the runtime's value is a value, so a syntactic one *)
+    intros x s v Hb Hp Hv Hff Hvt Hgen. exact (value_gen _ Hv).
   - (* stf_here *) intros l e e' fs Hstep IH Hgen. simpl in Hgen |- *.
     apply andb_prop in Hgen. destruct Hgen as [He Hfs].
     rewrite (IH He), Hfs. reflexivity.
@@ -810,6 +812,13 @@ Proof.
     assert (Hs : s = sch_mono T0) by (eapply binds_unique; [ exact Hbs | apply HX; exact Hb | exact Hu ]).
     subst s. rewrite (inst_mono_eq _ _ _ Hinst) in Hteq.
     eapply T_ConvD; [ exact (host_val_typing _ _ Hv D G Hu) | exact Hteq ].
+  - (* st_host_poly: the same lookup, and the rule's own premise types the
+       runtime's value at every instance of the name's scheme. *)
+    intros x s v Hb Hp Hv Hff Hvt D S G T HS HX Hty.
+    destruct (fvar_inv _ _ _ _ Hty) as [s' [Tx [Hbs [Hinst [Hteq Hu]]]]].
+    assert (Hs : s' = s) by (eapply binds_unique; [ exact Hbs | apply HX; exact Hb | exact Hu ]).
+    subst s'.
+    eapply T_ConvD; [ exact (Hvt D G Tx Hu Hinst) | exact Hteq ].
   - (* stf_here: the FIRST field of a record stepped.  Congruence. *)
     intros l e e' fs Hstep IH D S G R HS HX Hft.
     inversion Hft; subst.

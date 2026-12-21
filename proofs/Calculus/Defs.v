@@ -30,5 +30,7 @@ Require Import Goat.Calculus.Rows.
 Require Export Goat.Calculus.Types.
 Require Export Goat.Calculus.Values.
 Require Export Goat.Calculus.Operators.
-Require Export Goat.Calculus.Step.
+Require Export Goat.Calculus.Unroll.
 Require Export Goat.Calculus.Typing.
+Require Export Goat.Calculus.Step.
+Require Export Goat.Calculus.Multistep.

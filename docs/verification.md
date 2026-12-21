@@ -24,7 +24,7 @@ gates. The directories name subjects:
 
 | Directory | What it establishes |
 | --- | --- |
-| `Calculus/` | The calculus: the declarative `typing` relation (`Typing.v`) and small-step semantics (`Step.v`), both re-exported by `Defs.v`, rows, presence, conversion, tag groups, iso- and equi-recursive types, `typing_eq`, elaboration (`Elab.v`). |
+| `Calculus/` | The calculus: the declarative `typing` relation (`Typing.v`) and small-step semantics (`Step.v`, which imports `Typing.v` because the rule for a polymorphic host name carries a typing premise), both re-exported by `Defs.v`, rows, presence, conversion, tag groups, iso- and equi-recursive types, `typing_eq`, elaboration (`Elab.v`). |
 | `Soundness/` | Progress and preservation for `typing` and for `typing_eq`. |
 | `Syntax/` | The grammar, the PEG semantics, the lexer, precedence, denotation of a parse tree as a term, the printer and the round trip. |
 | `Certificate/` | `vtyping`, the checkable reading of `typing`, and what the certificate checker relies on. |

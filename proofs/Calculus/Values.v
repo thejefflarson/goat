@@ -74,6 +74,83 @@ Inductive host_val : typ -> exp -> Prop :=
 
 #[export] Hint Constructors host_val : core.
 
+(* The built-in names with no goat body (ADR 0048): [channel] and
+   [bounded_channel], which make a channel, and [spawn], which runs a function
+   on a new thread.  Each is let-polymorphic in the message type [a].  [send],
+   [receive] and [try_receive] are not names: they are fields of the records
+   these return, and each takes that record first (the dot rule, ADR 0031),
+   though the runtime's functions need nothing from it.  The calculus types the
+   record's type as a second quantified variable [h], so a handle's type, which
+   the checker infers recursive, is the instance [h := the handle type]; the
+   unrolling is an equality of [typing_eq].  The labels are free but distinct,
+   and [lookup_group] is the prelude's [tag Lookup = Missing | Found(_)]. *)
+Definition lookup_group (w : gdecl) : Prop := gtags w = nil :: (6 :: nil) :: nil.
+
+Definition poly_scheme (a h : atom) (T : typ) : scheme :=
+  Sch ({{a}} `union` {{h}}) {} T (fun _ => k_Any) (fun _ => rk_any).
+
+Definition send_ty (a h : atom) : typ :=
+  typ_Arrow (typ_Var h) (typ_Arrow (typ_Var a) typ_Unit).
+Definition receive_ty (a h : atom) : typ := typ_Arrow (typ_Var h) (typ_Var a).
+Definition try_receive_ty (w : gdecl) (a h : atom) : typ :=
+  typ_Arrow (typ_Var h) (typ_Grp w (typ_Arrow (typ_Var a) typ_Unit)).
+
+Definition channel_handle (ls lr lt : label) (w : gdecl) (a h : atom) : typ :=
+  typ_Record (row_Ext ls (send_ty a h)
+    (row_Ext lr (receive_ty a h)
+      (row_Ext lt (try_receive_ty w a h) row_Empty))).
+
+Definition task_handle (lr lt : label) (w : gdecl) (a h : atom) : typ :=
+  typ_Record (row_Ext lr (receive_ty a h)
+    (row_Ext lt (try_receive_ty w a h) row_Empty)).
+
+Inductive host_poly : scheme -> Prop :=
+ | hp_channel : forall a h ls lr lt w,
+     a <> h -> NoDup (ls :: lr :: lt :: nil) -> lookup_group w ->
+     host_poly (poly_scheme a h (typ_Arrow typ_Unit (channel_handle ls lr lt w a h)))
+ | hp_bounded_channel : forall a h ls lr lt w,
+     a <> h -> NoDup (ls :: lr :: lt :: nil) -> lookup_group w ->
+     host_poly (poly_scheme a h (typ_Arrow typ_Int (channel_handle ls lr lt w a h)))
+ | hp_spawn : forall a h lr lt w,
+     a <> h -> lr <> lt -> lookup_group w ->
+     host_poly (poly_scheme a h
+       (typ_Arrow (typ_Arrow typ_Unit (typ_Var a)) (task_handle lr lt w a h))).
+
+#[export] Hint Constructors host_poly : core.
+
+(* A term with no [fold] and no [unfold]: the terms [typing_eq] types. *)
+Fixpoint fold_free (e : exp) {struct e} : Prop :=
+  match e with
+  | e_fvar_b _ | e_fvar_f _ | e_num _ | e_dec _ | e_true | e_false | e_unit | e_str _ => True
+  | e_abs e => fold_free e
+  | e_app a b => fold_free a /\ fold_free b
+  | e_let a b => fold_free a /\ fold_free b
+  | e_letrec fs e2 => fold_free_f fs /\ fold_free e2
+  | e_rec fs => fold_free_f fs
+  | e_proj e _ => fold_free e
+  | e_ite a b c => fold_free a /\ fold_free b /\ fold_free c
+  | e_bin a _ b => fold_free a /\ fold_free b
+  | e_tofloat a => fold_free a
+  | e_con _ _ a => fold_free a
+  | e_match _ a ars => fold_free a /\ fold_free_a ars
+  | e_spread a _ b => fold_free a /\ fold_free b
+  | e_restrict a _ => fold_free a
+  | e_fold _ => False
+  | e_unfold _ => False
+  end
+with fold_free_f (fs : fields) {struct fs} : Prop :=
+  match fs with
+  | fs_nil => True
+  | fs_cons _ e fs' => fold_free e /\ fold_free_f fs'
+  | fs_meth _ e fs' => fold_free e /\ fold_free_f fs'
+  end
+with fold_free_a (ars : arms) {struct ars} : Prop :=
+  match ars with
+  | arms_nil => True
+  | arms_else e => fold_free e
+  | arms_cons _ e ars' => fold_free e /\ fold_free_a ars'
+  end.
+
 Inductive value : exp -> Prop :=
  | v_num : forall n, value (e_num n)
  | v_dec : forall d, value (e_dec d)

@@ -909,6 +909,14 @@ Proof.
     assert (Hs : s = sch_mono T0) by (eapply binds_unique; [ exact Hbs | apply HX; exact Hb | exact Hu ]).
     subst s. rewrite (inst_mono_eq _ _ _ Hinst) in Hteq.
     eapply TQ_Conv; [ exact (host_val_typing_q _ _ Hv D G Hu) | exact Hteq ].
+  - (* st_host_poly: the same lookup; the rule's premise types the runtime's
+       value in [typing], and it has no fold, so [typing_eq] types it too. *)
+    intros x s v Hb Hp Hv Hff Hvt D S G T HS HX Hty.
+    destruct (fvar_inv_q _ _ _ _ Hty) as [s' [Tx [Hbs [Hinst [Hteq Hu]]]]].
+    assert (Hs : s' = s) by (eapply binds_unique; [ exact Hbs | apply HX; exact Hb | exact Hu ]).
+    subst s'.
+    eapply TQ_Conv; [ | exact Hteq ].
+    exact (typing_typing_eq _ _ _ _ (Hvt D G Tx Hu Hinst) Hff).
   - (* stf_here: the FIRST field of a record stepped.  Congruence. *)
     intros l e e' fs Hstep IH D S G R HS HX Hft.
     inversion Hft; subst.

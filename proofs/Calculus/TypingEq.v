@@ -147,38 +147,6 @@ Proof. intros. eapply TQ_Conv; [ eassumption | apply geq_fold ]. Qed.
 (* Fold-free terms                                                       *)
 (* ================================================================== *)
 
-Fixpoint fold_free (e : exp) {struct e} : Prop :=
-  match e with
-  | e_fvar_b _ | e_fvar_f _ | e_num _ | e_dec _ | e_true | e_false | e_unit | e_str _ => True
-  | e_abs e => fold_free e
-  | e_app a b => fold_free a /\ fold_free b
-  | e_let a b => fold_free a /\ fold_free b
-  | e_letrec fs e2 => fold_free_f fs /\ fold_free e2
-  | e_rec fs => fold_free_f fs
-  | e_proj e _ => fold_free e
-  | e_ite a b c => fold_free a /\ fold_free b /\ fold_free c
-  | e_bin a _ b => fold_free a /\ fold_free b
-  | e_tofloat a => fold_free a
-  | e_con _ _ a => fold_free a
-  | e_match _ a ars => fold_free a /\ fold_free_a ars
-  | e_spread a _ b => fold_free a /\ fold_free b
-  | e_restrict a _ => fold_free a
-  | e_fold _ => False
-  | e_unfold _ => False
-  end
-with fold_free_f (fs : fields) {struct fs} : Prop :=
-  match fs with
-  | fs_nil => True
-  | fs_cons _ e fs' => fold_free e /\ fold_free_f fs'
-  | fs_meth _ e fs' => fold_free e /\ fold_free_f fs'
-  end
-with fold_free_a (ars : arms) {struct ars} : Prop :=
-  match ars with
-  | arms_nil => True
-  | arms_else e => fold_free e
-  | arms_cons _ e ars' => fold_free e /\ fold_free_a ars'
-  end.
-
 Lemma fold_free_open_mut :
   (forall e k u, fold_free u -> fold_free e -> fold_free (open_exp_wrt_exp_rec k u e)) /\
   (forall fs k u, fold_free u -> fold_free_f fs -> fold_free_f (open_fields_wrt_exp_rec k u fs)) /\

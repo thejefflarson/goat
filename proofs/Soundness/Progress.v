@@ -52,13 +52,27 @@ Require Import Goat.Soundness.CanonicalForms.
 (* derivations whose context is a variable; at the end we supply nil.     *)
 (* ================================================================== *)
 
-(* A context of foreign names only: each is bound at a curried arrow over the
-   boundary types (ADR 0024), with no quantifier. *)
+(* A context of host names only.  A foreign name is bound at a curried arrow
+   over the boundary types (ADR 0024), with no quantifier; the other host names
+   are the built-in polymorphic schemes of ADR 0048. *)
+Definition host_entry (s : scheme) : Prop :=
+  (exists T, s = sch_mono T /\ host_ty T) \/ host_poly s.
+
 Definition host_ctx (G : ctx) : Prop :=
-  forall x s, binds x s G -> exists T, s = sch_mono T /\ host_ty T.
+  forall x s, binds x s G -> host_entry s.
 
 Lemma host_ctx_nil : host_ctx nil.
 Proof. intros x s H. inversion H. Qed.
+
+(* Whatever the host does, a host name may trap when it is used. *)
+Lemma host_name_traps : forall G x s,
+  host_ctx G -> binds x s G -> exists k, @htraps G (e_fvar_f x) k.
+Proof.
+  intros G x s HG Hb. exists trap_host.
+  destruct (HG _ _ Hb) as [[T [-> Hh]] | Hp].
+  - exact (tr_host x T Hb Hh).
+  - exact (tr_host_poly x s Hb Hp).
+Qed.
 
 Lemma progress_mut :
   (forall D G e T, typing D G e T -> host_ctx G ->
@@ -68,12 +82,11 @@ Lemma progress_mut :
 Proof.
   (* Induction over typing derivations: one case per typing rule. *)
   apply typing_field_mutind.
-  - (* Case: a variable.  The context lists foreign names only, so [x] is one:
-       the host may trap when the name is used (tr_host), and that is all
-       progress needs of it. *)
+  - (* Case: a variable.  The context lists host names only, so [x] is one:
+       the host may trap when the name is used ([host_name_traps]), and that is
+       all progress needs of it. *)
     intros D G x s T Hu Hb Hi HG.
-    destruct (HG _ _ Hb) as [T0 [Hs Hh]]; subst s.
-    right; right. exists trap_host. exact (tr_host x T0 Hb Hh).
+    right; right. exact (host_name_traps G x s HG Hb).
   - (* T_Num: numbers are values (the left side of the "value or can step"
        claim). *)
     intros; left; auto.
