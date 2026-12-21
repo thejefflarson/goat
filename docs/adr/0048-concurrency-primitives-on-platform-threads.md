@@ -265,6 +265,39 @@ Ok(0)`.
    the handle's result is the final state. Both are ordinary goat definitions over the five
    primitives: no typing rule, grammar or evaluation changes.
 
+**Amendment (2026-12-21, #1318): Kahn differential tests, a thread budget and a hang guard.**
+
+1. **A thread budget.** The native runtime had no way to run a program on fewer threads than it
+   has tasks, so "1, 2 and 8 threads" had nothing to vary. `GOAT_THREADS=n` in the environment of
+   a program built with `goat build`, or `Library::threads(n)` in `goat_native_driver`, lets at
+   most `n` threads compute at once. Unset, empty, `0` or anything that is not a whole number
+   leaves the threads unlimited, which stays the default. The deterministic scheduler, which runs
+   one thread at a time, takes precedence over a budget.
+2. **How.** `goat_native::tasks` hands out `n` permits. A thread holds one while it runs goat code
+   and gives it up when it blocks in `receive`, `send` or `task-wait`; it takes one back, waiting
+   in a first-come queue, before it goes on. A new task takes one before it starts, and a task's
+   end or trap, and the root's end, give theirs back. Because a waiting thread holds no permit, a
+   program whose tasks wait on each other never needs more permits than it has, whatever `n` is.
+   A thread that polls (`try_receive`, `task-ready`) gives its permit to the longest waiter and
+   queues behind it, so a polling root cannot starve the task it polls. Stuck detection counts
+   threads that wait for a permit as runnable, which they are.
+3. **The differential tests.** `conformance/tests/threads.rs` runs Mandelbrot, creatures, the
+   background job and three pipelines (stages that add one, a sieve of filters, and workers
+   dealt numbers in lanes) on the interpreter, which runs each task to the end at `spawn`, and on
+   the native backend under a budget of 1, 2 and 8 threads (20 runs each) and under the
+   deterministic scheduler. Every run must print the same lines, make the same host calls in the
+   same order and leave 0 live allocations. The other runtimes run each program once against the
+   interpreter (`check` covers run-at-spawn). The examples run once: Mandelbrot's canvas boxes
+   become records, and the background job's `update` polling becomes a loop in the root.
+4. **The hang guard.** A task that polls with `try_receive` never counts as blocked, so two tasks
+   that each poll for a message only the other sends, with the root waiting on one of them, is a
+   deadlock stuck detection does not see. The fixture in `threads.rs` is that program. It is
+   `#[ignore]`d, so the normal suite skips it. `.config/nextest.toml` kills it after 3 minutes
+   with `retries = 0` under the default profile, and under a `hang-guard` profile after 10
+   seconds; `.github/scripts/hang-guard-test.sh` runs it there in the `native` and `native-macos`
+   jobs and requires nextest to report a timeout. Tests assert no wall-clock bounds; this timeout
+   is the only guard against a hang.
+
 **Amendment (2026-12-21, #1320): wasm threads on wasmtime (M5a).** `goat run` runs each `spawn` on an
 OS thread under wasmtime's Cranelift engine; Pulley, WAMR, the boards and the browser keep running a
 task to the end at `spawn`.
@@ -273,6 +306,8 @@ task to the end at `spawn`.
    `goat_wasm::emit_threaded` (`EmitOptions::threads`). An interactive program, whose window host has
    no thread to give a task, gets the plain module. `goat run` picks it unless `GOAT_RUNTIME=pulley`;
    `goat build --wasm` always writes the plain module, which every runtime loads.
+   `goat_wasmtime::run_to_end_scheduled` and `run_to_end_deterministic` always build the threaded
+   Cranelift engine, whatever `GOAT_RUNTIME` says, since Pulley cannot load a threaded module.
 2. **Atomic counts.** A threaded module retains with `i32.atomic.rmw.add`, releases with
    `i32.atomic.rmw.sub` and tests uniqueness (`reuse`, `hollow`, `unpack`, `shared`) and immortality with
    `i32.atomic.load`. Wasm offers only sequentially consistent atomics, which are stronger than the LLVM
@@ -292,7 +327,8 @@ task to the end at `spawn`.
    store limiter does not apply to a shared memory, is checked there.
 5. **Scheduler.** `goat_tasks` holds what a channel and a task mean (the state machine that `goat_native`
    had), so both hosts share waiting, stuck detection, the trap-holder rule, the 256-task limit and the
-   deterministic baton (`GOAT_DETERMINISTIC=1`). Each host starts its own threads. Every task thread holds
+   deterministic baton (`GOAT_DETERMINISTIC=1`), and the thread budget (`GOAT_THREADS`, #1318) and
+   `quiesce` (#1369), so `goat run` honours `GOAT_THREADS` too. Each host starts its own threads. Every task thread holds
    an `Arc` of the memory, module and scheduler, and a stopped, stuck or abandoned task unwinds out of its
    wait with a wasm trap and returns, so a root that traps leaves no thread that touches freed state. A
    task has no turtle or window; a host call from one traps ("a task can compute and print, but it can't
@@ -300,3 +336,5 @@ task to the end at `spawn`.
 6. **Locks.** The scheduler's one mutex is held only around counters and never across a call into wasm;
    the condition variable's wait is the only blocking call under it, always in a loop. The heap mutex is
    a leaf, so there is no lock order to get wrong.
+7. **Differential tests.** `conformance/tests/threads.rs` (#1318) runs its programs as threaded modules
+   under wasmtime too, under the same budgets of 1, 2 and 8 threads and the deterministic scheduler.

@@ -23,3 +23,21 @@ max-threads = 1
 [[profile.default.overrides]]
 filter = 'binary(certify_scale) | binary(method_scale) | binary(scale) | binary(reload_budget) | (package(goat_wasmtime) & binary(document)) | (package(goat_native_driver) & binary(session))'
 test-group = 'wall-clock'
+
+# The deadlock fixture in conformance/tests/threads.rs spins forever by design; the normal suite
+# skips it (it is #[ignore]) and `.github/scripts/hang-guard-test.sh` runs it. This is the guard a
+# real hang meets: killed after 3 minutes, with no retry that would triple the wait.
+[[profile.default.overrides]]
+filter = 'binary(threads) & test(/deadlock_fixture/)'
+retries = 0
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+# The script runs the fixture under this profile, whose override (checked before the default
+# profile's) shortens the wait so CI proves the kill happens without spending the 3 minutes.
+[profile.hang-guard]
+fail-fast = false
+
+[[profile.hang-guard.overrides]]
+filter = 'binary(threads) & test(/deadlock_fixture/)'
+retries = 0
+slow-timeout = { period = "5s", terminate-after = 2 }

@@ -97,7 +97,43 @@ final class GoatNSTextView: NSTextView, DocumentView {
     private var binding: DocumentBinding?
     private weak var link: DocumentLink?
     private var pasted = false
+    private var painter = StylePainter()
+    private var rotors: [ProblemsRotor] = []
     var didApply: (() -> Void)?
+
+    /// The problems the "Problems" rotor lists.
+    var problems: [Problem] = []
+
+    /// Colours the text from `style`, if its spans describe the text now shown.
+    func show(_ style: StyleLink) {
+        guard let layout = layoutManager, style.styledText == string else { return }
+        painter.paint(style.ranges, theme: style.theme, in: layout, length: (string as NSString).length)
+    }
+
+    /// Lists the problems in a VoiceOver rotor called "Problems".
+    func offerProblemsRotor() {
+        let rotor = ProblemsRotor(view: self)
+        rotors = [rotor]
+        setAccessibilityCustomRotors([NSAccessibilityCustomRotor(label: "Problems", itemSearchDelegate: rotor)])
+    }
+
+    func reveal(_ range: NSRange) {
+        setSelectedRange(range)
+        scrollRangeToVisible(range)
+        window?.makeFirstResponder(self)
+    }
+
+    private static let returnKeyCode: UInt16 = 36
+
+    /// Enter is the one chord the Edit menu cannot carry: a menu key equivalent would take
+    /// Return from an input method that is composing.
+    override func keyDown(with event: NSEvent) {
+        let plain = event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+        if plain, event.keyCode == Self.returnKeyCode, !hasMarkedText(), link?.pressed("Enter") == true {
+            return
+        }
+        super.keyDown(with: event)
+    }
 
     /// Where the change just made came from.
     func takeGroup() -> ChangeGroup {
@@ -161,13 +197,37 @@ final class GoatNSTextView: NSTextView, DocumentView {
     }
 }
 
+/// Feeds VoiceOver the problems in reading order, one at a time.
+@MainActor
+final class ProblemsRotor: NSObject, @preconcurrency NSAccessibilityCustomRotorItemSearchDelegate {
+    private weak var view: GoatNSTextView?
+
+    init(view: GoatNSTextView) { self.view = view }
+
+    /// AppKit asks on the main thread.
+    func rotor(
+        _ rotor: NSAccessibilityCustomRotor, resultFor parameters: NSAccessibilityCustomRotor.SearchParameters
+    ) -> NSAccessibilityCustomRotor.ItemResult? {
+        guard let view else { return nil }
+        let last = parameters.currentItem?.targetRange
+        let current = last.flatMap { $0.location == NSNotFound ? nil : $0 }
+        guard let problem = view.problems.rotorStep(from: current, forward: parameters.searchDirection == .next)
+        else { return nil }
+        let result = NSAccessibilityCustomRotor.ItemResult(targetElement: view)
+        result.targetRange = problem.range
+        result.customLabel = problem.label
+        return result
+    }
+}
+
 /// A plain-text editor for goat source. SwiftUI's `TextEditor` leaves the
 /// system's smart quotes and dash substitution on, which would turn `"red"` into
 /// curly quotes the parser rejects, so this wraps the platform text view.
 struct CodeEditor: NSViewRepresentable {
     @Binding var text: String
-    var highlights: [NSRange]
+    var problems: [Problem]
     var link: DocumentLink?
+    var style: StyleLink?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -176,7 +236,9 @@ struct CodeEditor: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = !EditorWrap.wraps
         scroll.drawsBackground = true
-        let view = GoatNSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
+        // TextKit 1, whose layout manager carries the colours as temporary attributes.
+        let view = GoatNSTextView(usingTextLayoutManager: false)
+        view.frame = NSRect(origin: .zero, size: scroll.contentSize)
         view.isVerticallyResizable = true
         view.isHorizontallyResizable = !EditorWrap.wraps
         view.minSize = NSSize(width: 0, height: scroll.contentSize.height)
@@ -205,6 +267,7 @@ struct CodeEditor: NSViewRepresentable {
         view.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
         view.textContainerInset = NSSize(width: 6, height: 8)
         view.setAccessibilityLabel("goat code")
+        view.offerProblemsRotor()
         view.string = text
         view.delegate = context.coordinator
         context.coordinator.attach(view)
@@ -213,9 +276,14 @@ struct CodeEditor: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
-        let view = scroll.documentView as! NSTextView
+        let view = scroll.documentView as! GoatNSTextView
         context.coordinator.adopt(text, into: view)
-        if let storage = view.textStorage { paint(storage, ranges: highlights) }
+        view.problems = problems
+        if let storage = view.textStorage { paint(storage, ranges: problems.map(\.range)) }
+        if let style {
+            style.request(view.string)
+            view.show(style)
+        }
     }
 
     @MainActor
@@ -265,7 +333,78 @@ final class GoatUITextView: UITextView, DocumentView {
     private var binding: DocumentBinding?
     private weak var link: DocumentLink?
     private var pasted = false
+    private var painter = StylePainter()
     var didApply: (() -> Void)?
+
+    /// The problems the "Problems" rotor lists.
+    var problems: [Problem] = []
+
+    /// Colours the text from `style`, if its spans describe the text now shown.
+    func show(_ style: StyleLink) {
+        guard let layout = textLayoutManager, style.styledText == text else { return }
+        painter.paint(style.ranges, theme: style.theme, in: layout, length: (text as NSString).length)
+    }
+
+    /// Lists the problems in a VoiceOver rotor called "Problems".
+    func offerProblemsRotor() {
+        accessibilityCustomRotors = [
+            UIAccessibilityCustomRotor(name: "Problems") { [weak self] predicate in
+                MainActor.assumeIsolated { self?.problemResult(for: predicate) }
+            }
+        ]
+    }
+
+    private func problemResult(for predicate: UIAccessibilityCustomRotorSearchPredicate)
+        -> UIAccessibilityCustomRotorItemResult?
+    {
+        let current = predicate.currentItem.targetRange.map { range in
+            NSRange(
+                location: offset(from: beginningOfDocument, to: range.start),
+                length: offset(from: range.start, to: range.end))
+        }
+        guard let problem = problems.rotorStep(from: current, forward: predicate.searchDirection == .next),
+            let start = position(from: beginningOfDocument, offset: problem.range.location),
+            let end = position(from: start, offset: problem.range.length),
+            let range = textRange(from: start, to: end)
+        else { return nil }
+        return UIAccessibilityCustomRotorItemResult(targetElement: self, targetRange: range)
+    }
+
+    func reveal(_ range: NSRange) {
+        becomeFirstResponder()
+        selectedRange = range
+        scrollRangeToVisible(range)
+    }
+
+    /// The chords the program binds, as keys on a hardware keyboard, each with the label that
+    /// the shortcut list (hold Command) shows. Undo and redo are the system's own.
+    override var keyCommands: [UIKeyCommand]? {
+        let commands = (link?.commands ?? []).filter { !$0.isSystem }.map { command in
+            let key = command.key
+            let flags: [(Bool, UIKeyModifierFlags)] = [
+                (key.command, .command), (key.control, .control), (key.option, .alternate), (key.shift, .shift),
+            ]
+            let modifiers = flags.reduce(into: UIKeyModifierFlags()) { if $1.0 { $0.insert($1.1) } }
+            let input: String
+            switch key.key {
+            case .enter: input = "\r"
+            case .up: input = UIKeyCommand.inputUpArrow
+            case .down: input = UIKeyCommand.inputDownArrow
+            case .character(let character): input = String(character)
+            }
+            let keyCommand = UIKeyCommand(
+                title: "", action: #selector(commandPressed(_:)), input: input, modifierFlags: modifiers,
+                propertyList: command.chord)
+            keyCommand.discoverabilityTitle = command.label
+            keyCommand.wantsPriorityOverSystemBehavior = true
+            return keyCommand
+        }
+        return commands + (super.keyCommands ?? [])
+    }
+
+    @objc private func commandPressed(_ sender: UIKeyCommand) {
+        if let chord = sender.propertyList as? String { link?.pressed(chord) }
+    }
 
     /// Where the change just made came from.
     func takeGroup() -> ChangeGroup {
@@ -317,8 +456,9 @@ final class GoatUITextView: UITextView, DocumentView {
 /// `"red"` into curly quotes the parser rejects.
 struct CodeEditor: UIViewRepresentable {
     @Binding var text: String
-    var highlights: [NSRange]
+    var problems: [Problem]
     var link: DocumentLink?
+    var style: StyleLink?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -338,6 +478,7 @@ struct CodeEditor: UIViewRepresentable {
             .scaledFont(for: .monospacedSystemFont(ofSize: 15, weight: .regular))
         view.textContainerInset = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 6)
         view.accessibilityLabel = "goat code"
+        view.offerProblemsRotor()
         view.text = text
         view.delegate = context.coordinator
         context.coordinator.attach(view)
@@ -347,7 +488,14 @@ struct CodeEditor: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.adopt(text, into: view)
-        paint(view.textStorage, ranges: highlights)
+        paint(view.textStorage, ranges: problems.map(\.range))
+        if let view = view as? GoatUITextView {
+            view.problems = problems
+            if let style {
+                style.request(view.text)
+                view.show(style)
+            }
+        }
     }
 
     @MainActor

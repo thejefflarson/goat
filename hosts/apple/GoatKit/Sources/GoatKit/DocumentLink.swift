@@ -45,6 +45,8 @@ protocol DocumentView: AnyObject {
     func apply(range: NSRange, with insert: String, selecting: NSRange)
     /// A command's label, spoken politely.
     func announce(_ label: String)
+    /// Puts the caret on `range` and brings it into view.
+    func reveal(_ range: NSRange)
 }
 
 /// The text widget's link to the document program. The program owns the editor's
@@ -70,6 +72,8 @@ final class DocumentLink: ObservableObject {
     @Published private(set) var status: String?
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
+    /// The chords the program binds, each with its label, in the order it drew them.
+    @Published private(set) var commands: [EditorCommand] = []
 
     weak var view: DocumentView?
 
@@ -206,6 +210,9 @@ final class DocumentLink: ObservableObject {
         if caret != shown { sendSelection(caret) }
     }
 
+    /// Moves the caret to `range`, as a row of the problems panel asks.
+    func reveal(_ range: NSRange) { view?.reveal(range) }
+
     /// Sends `chord` to the program and returns true if the program binds it, so the
     /// caller should cancel the key's own effect.
     @discardableResult
@@ -291,9 +298,23 @@ final class DocumentLink: ObservableObject {
         return accepted
     }
 
+    /// The commands the menu and the shortcut list show: the accepted binds, a chord this host
+    /// cannot map to a key left out. Published only when they change.
+    private func bind(_ raw: [RawBind]) {
+        var seen: Set<String> = []
+        let next = raw.prefix(Self.maxBinds).compactMap { bind -> EditorCommand? in
+            guard binds[bind.chord] == bind.label, seen.insert(bind.chord).inserted,
+                let key = ChordKey(bind.chord), key.isInterceptable
+            else { return nil }
+            return EditorCommand(chord: bind.chord, label: bind.label, key: key)
+        }
+        if next != commands { commands = next }
+    }
+
     private func answer(_ ticket: UInt64, _ raw: RawDoc, _ rawBinds: [RawBind]) {
         guard Self.accept(raw) else { return failed() }
         binds = Self.accept(rawBinds)
+        bind(rawBinds)
         if let label = labels.removeValue(forKey: ticket) { view?.announce(label) }
         if ticket == loadTicket { return settle(ticket, raw) }
         guard settled, ticket == sent, view?.isComposing == false else { return }
@@ -354,6 +375,8 @@ final class DocumentLink: ObservableObject {
         alive = false
         settled = false
         labels.removeAll()
+        binds = [:]
+        commands = []
         runner.stop()
         let at = now()
         failures = failures.filter { at - $0 < Self.failureWindowMs } + [at]

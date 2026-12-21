@@ -581,6 +581,7 @@ dependencies = [
  "goat",
  "goat_cli",
  "goat_mir",
+ "goat_parser",
  "goat_wasmtime",
  "serde_json",
  "tempfile",

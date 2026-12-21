@@ -28,6 +28,10 @@ expect unify/src/lib.rs docker=true coq=true verus=true
 expect llvm/src/lib.rs docker=true native=true rust=true coq=false
 expect native/src/lib.rs rust=true native=true
 expect tasks/src/lib.rs rust=true native=true docker=true
+expect conformance/tests/threads.rs rust=true native=true
+expect conformance/tests/tasks.rs rust=true native=false
+expect .config/nextest.toml rust=true native=true
+expect .github/scripts/hang-guard-test.sh rust=true native=true
 expect cli/src/wit/mod.rs rust=true
 expect board/src/lib.rs rust=true firmware=true
 expect firmware/rp2040/src/main.rs firmware=true rust=false
