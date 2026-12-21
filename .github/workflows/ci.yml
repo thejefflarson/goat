@@ -206,6 +206,9 @@ jobs:
     env:
       GOAT_RUNTIME: native
       CARGO_INCREMENTAL: "0"
+      NEXTEST_VERSION: 0.9.154
+      NEXTEST: cargo-nextest-0.9.154-universal-apple-darwin
+      NEXTEST_SHA256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
     steps:
       - name: Refuse fork PR
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
@@ -235,9 +238,13 @@ jobs:
 
       # Hosted macOS images do not bake nextest, unlike the self-hosted runners.
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
-        with:
-          tool: nextest
+        run: |
+          archive="$RUNNER_TEMP/$NEXTEST.tar.gz"
+          curl -fsSL --retry 5 -o "$archive" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST_VERSION/$NEXTEST.tar.gz"
+          echo "$NEXTEST_SHA256  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C ~/.cargo/bin
+          cargo nextest --version
 
       - name: Test the llvm and native crates
         run: cargo nextest run --profile ci -p goat_llvm -p goat_native -p goat_native_driver
