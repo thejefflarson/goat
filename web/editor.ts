@@ -18,6 +18,7 @@ import {
 import { autocompletion } from "@codemirror/autocomplete";
 import { check, createCompleter, createTokenizer, type Host, type Token } from "./compile.ts";
 import { goatCompletions } from "./completion.ts";
+import type { GoatEditor } from "./surface.ts";
 import type { Formatter, TextEdit } from "./formatter.ts";
 import type { TokenSource } from "./highlighter.ts";
 import { lintDiagnostics } from "./lint.ts";
@@ -161,14 +162,7 @@ const theme = EditorView.theme({
   ".tok-tag": { color: "var(--tok-tag, #80400a)" },
 });
 
-export interface GoatEditor {
-  text(): string;
-  setText(text: string): void;
-  onChange(listener: () => void): void;
-  // Lays the text out in the house style, as one undoable change. False if
-  // there was nothing to change or no formatter could answer.
-  format(): Promise<boolean>;
-}
+export type { GoatEditor };
 
 // Without a `compiler` the editor still edits; it just neither colors, checks nor completes.
 // `host` names the vocabulary the buffer is colored, checked and completed against, asked each time.

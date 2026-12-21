@@ -27,6 +27,7 @@
     "input.ts",
     "highlighter.ts",
     "formatter.ts",
+    "surface.ts",
     "theme.ts",
     "stage.ts",
     "browser.ts",

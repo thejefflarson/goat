@@ -5,19 +5,12 @@
 import { type Extension, RangeSet, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, ViewPlugin, type ViewUpdate, keymap, lineNumberMarkers } from "@codemirror/view";
 import type { LintDiagnostic } from "./lint.ts";
-import { type Problem, cleared, diagnosticAt, groupProblems, place, stepProblem, summary } from "./problems.ts";
+import { type Problem, type ProblemsUi, cleared, diagnosticAt, groupProblems, place, stepProblem, summary } from "./problems.ts";
 
 const CHECK_DELAY_MS = 200;
 const ANNOUNCE_GAP_MS = 50;
 
-// The page's elements the editor fills in. `summary` and `announce` are polite
-// live regions; nothing else on the page speaks.
-export interface ProblemsUi {
-  summary: HTMLElement;
-  announce: HTMLElement;
-  list: HTMLElement;
-  bar: HTMLElement;
-}
+export type { ProblemsUi };
 
 const setDiagnostics = StateEffect.define<LintDiagnostic[]>();
 
