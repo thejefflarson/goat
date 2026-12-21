@@ -25,6 +25,7 @@ mod interactive;
 mod threads;
 
 pub use goat_abi::{Finished, Run, Stopped};
+pub use goat_tasks::Schedule;
 
 pub use interactive::{Event, EventValue, Interactive, Leaf, Payload, Reloaded, ResetReason};
 
@@ -762,7 +763,7 @@ pub fn run_to_end_in<H: Host + 'static>(
         wasm,
         host,
         (timeout, heap_limit),
-        threads::deterministic_requested(),
+        Schedule::requested(),
     )
 }
 
@@ -773,7 +774,17 @@ pub fn run_to_end_deterministic<H: Host + 'static>(
     wasm: &[u8],
     host: H,
 ) -> Result<Finished<H>, String> {
-    run_in(&engine()?, wasm, host, (None, None), true)
+    run_to_end_scheduled(wasm, host, Schedule::Deterministic)
+}
+
+/// Like [`run_to_end`], with a threaded module's tasks taking turns as `schedule` says rather
+/// than as `GOAT_DETERMINISTIC` and `GOAT_THREADS` ask.
+pub fn run_to_end_scheduled<H: Host + 'static>(
+    wasm: &[u8],
+    host: H,
+    schedule: Schedule,
+) -> Result<Finished<H>, String> {
+    run_in(&engine()?, wasm, host, (None, None), schedule)
 }
 
 fn run_in<H: Host + 'static>(
@@ -781,12 +792,12 @@ fn run_in<H: Host + 'static>(
     wasm: &[u8],
     host: H,
     (timeout, heap_limit): (Option<Duration>, Option<usize>),
-    deterministic: bool,
+    schedule: Schedule,
 ) -> Result<Finished<H>, String> {
     let module = load(engine, wasm)?;
     if threads::is_threaded(&module) {
         let limits = (timeout, heap_limit);
-        return threads::run(engine, &module, wasm, host, limits, deterministic);
+        return threads::run(engine, &module, wasm, host, limits, schedule);
     }
     let Guest {
         mut store,

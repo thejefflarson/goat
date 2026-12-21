@@ -13,7 +13,7 @@ use crate::{Deadline, Output, State, arm, link, link_runtime, stop, stopped_by};
 use goat::Host;
 use goat_abi as abi;
 use goat_abi::imports::threads as exports;
-use goat_tasks::{Halt, Reply, Role, Tasks, Word};
+use goat_tasks::{Halt, Reply, Role, Schedule, Tasks, Word};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use wasmtime::{
@@ -85,11 +85,6 @@ pub(crate) fn is_threaded(module: &Module) -> bool {
         matches!(import.ty(), ExternType::Memory(memory) if memory.is_shared())
             && import.module() == "goat"
     })
-}
-
-/// Whether `GOAT_DETERMINISTIC` asks for tasks that run one at a time.
-pub(crate) fn deterministic_requested() -> bool {
-    Tasks::<Seat, ()>::deterministic_requested()
 }
 
 fn is_task_call(name: &str) -> bool {
@@ -165,7 +160,7 @@ impl Shared {
     /// returns.
     fn run_task(self: Arc<Self>, id: u32, job: i32, seat: Option<Seat>) {
         let role = Role::Task(id);
-        if self.tasks.await_turn(role).is_err() {
+        if self.tasks.enter_task(id).is_err() {
             return;
         }
         let mut store = Store::new(
@@ -370,7 +365,7 @@ pub(crate) fn run<H: Host + 'static>(
     wasm: &[u8],
     host: H,
     (timeout, heap_limit): (Option<Duration>, Option<usize>),
-    deterministic: bool,
+    schedule: Schedule,
 ) -> Result<Finished<H>, String> {
     let memory_ty = module
         .imports()
@@ -388,10 +383,7 @@ pub(crate) fn run<H: Host + 'static>(
     )
     .map_err(|e| e.to_string())?;
     let memory = SharedMemory::new(engine, shared_ty).map_err(|e| e.to_string())?;
-    let mut tasks = Tasks::new();
-    if deterministic {
-        tasks = tasks.deterministic();
-    }
+    let tasks = Tasks::new().scheduled(schedule);
     let deadline = timeout.map(|timeout| Deadline::start(engine, timeout));
     let shared = Arc::new(Shared {
         module: module.clone(),

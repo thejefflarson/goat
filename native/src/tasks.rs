@@ -89,6 +89,16 @@ impl Tasks {
         Core::deterministic_requested()
     }
 
+    /// Lets at most `limit` threads (at least one) compute at once; the rest wait for a permit.
+    pub fn thread_limit(mut self, limit: usize) -> Tasks {
+        self.core = self.core.thread_limit(limit);
+        self
+    }
+
+    pub fn threads_requested() -> Option<usize> {
+        Core::threads_requested()
+    }
+
     /// The heap blocks still allocated across the root's instance and every idle task's, once the
     /// program has settled.
     pub fn live_blocks(&self, root: &Instance) -> u32 {
@@ -131,7 +141,8 @@ impl Tasks {
     }
 
     /// Starts task `id` on a thread of its own, running `job`, a closure the caller still holds.
-    /// Under the deterministic scheduler the thread waits for the baton before it runs.
+    /// The thread waits for a permit under a thread budget, and for the baton under the
+    /// deterministic scheduler, before it runs.
     fn start(self: &Arc<Self>, id: u32, job: usize, cell: usize) -> Result<(), Halt> {
         let (job, cell) = (self.heap.address(job), self.heap.address(cell));
         let Some(thunk) = self.thunk else {
@@ -159,8 +170,8 @@ impl Tasks {
             thunk,
             Handoff(job as *mut u8),
             move || {
-                if before.await_turn(Role::Task(id)).is_err() {
-                    park_forever();
+                if before.enter_task(id).is_err() {
+                    before.park_counted();
                 }
             },
             move |finished: Finished<TaskHost>| after.finish(id, finished.instance),
@@ -183,11 +194,12 @@ impl Tasks {
     /// What a call that halted does to the thread that made it. The root traps; a task ends.
     /// Never returns for a task.
     pub fn halted(&self, role: Role, halt: Halt) -> String {
-        Core::halted(role, halt).unwrap_or_else(|| park_forever())
+        Core::halted(role, halt).unwrap_or_else(|| self.park_counted())
     }
 }
 
-/// A task found itself stuck or the program over: it ends here, for good.
+/// A task trapped: it ends here, for good. It has already left the running count, so
+/// [`goat_tasks::Tasks::quiesce`] does not wait for it.
 fn park_forever() -> ! {
     loop {
         std::thread::park();
