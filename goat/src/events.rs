@@ -120,6 +120,7 @@ impl ResetReason {
             ("method_captures", [method, name, ..]) => format!(
                 "`{method}` uses `{name}` from where the ball was made, and that can't carry over"
             ),
+            ("tasks_running", _) => "it had tasks running, and they can't carry over".into(),
             _ => "your change reshaped what it remembers".into(),
         };
         format!("Your sketch started over because {because}.")
@@ -194,6 +195,14 @@ mod tests {
         assert_eq!(
             says(&["method_captures", "update", "speed"]),
             "Your sketch started over because `update` uses `speed` from where the ball was made, and that can't carry over."
+        );
+    }
+
+    #[test]
+    fn a_reload_with_tasks_running_says_they_cannot_carry_over() {
+        assert_eq!(
+            says(&["tasks_running"]),
+            "Your sketch started over because it had tasks running, and they can't carry over."
         );
     }
 

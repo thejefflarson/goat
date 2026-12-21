@@ -322,21 +322,35 @@ pub fn embed_static_lib(bytes: &'static [u8]) {
     let _ = EMBEDDED_LIB.set(bytes);
 }
 
+/// Whether `ll` starts tasks on threads, so its code exports the entry a thread runs a task at.
+fn spawns_tasks(ll: &str) -> bool {
+    ll.contains("@goat_task_main(")
+}
+
 /// The C file that holds the program's source for trap reports and starts the
-/// runtime.
-fn entry_c(source: &str) -> String {
+/// runtime, handing it the program's task entry when it has one.
+fn entry_c(source: &str, ll: &str) -> String {
     let bytes: Vec<String> = source
         .bytes()
         .chain([0])
         .map(|byte| byte.to_string())
         .collect();
+    let (declare, pass) = if spawns_tasks(ll) {
+        (
+            "void *goat_task_main(const void *, void *, void *, void *);\n",
+            "goat_task_main",
+        )
+    } else {
+        ("", "0")
+    };
     format!(
         "#include <stdint.h>\n\
          int32_t goat_main(const void *, void *, void *);\n\
-         int goat_standalone_main(int, char **, int32_t (*)(const void *, void *, void *), const uint8_t *, uint64_t);\n\
+         {declare}\
+         int goat_standalone_main(int, char **, int32_t (*)(const void *, void *, void *), void *(*)(const void *, void *, void *, void *), const uint8_t *, uint64_t);\n\
          static const uint8_t source[] = {{{}}};\n\
          int main(int argc, char **argv) {{\n    \
-         return goat_standalone_main(argc, argv, goat_main, source, sizeof source - 1);\n}}\n",
+         return goat_standalone_main(argc, argv, goat_main, {pass}, source, sizeof source - 1);\n}}\n",
         bytes.join(",")
     )
 }
@@ -647,7 +661,7 @@ pub fn link(ll: &str, source: &str, out: &Path, toolchain: &Toolchain) -> Result
     let dir = tempfile::tempdir().map_err(|e| format!("cannot make a temporary directory: {e}"))?;
     let lib = toolchain.find_static_lib(dir.path())?;
     let (ll_path, c_path) = (dir.path().join("program.ll"), dir.path().join("entry.c"));
-    for (path, text) in [(&ll_path, ll), (&c_path, &entry_c(source))] {
+    for (path, text) in [(&ll_path, ll), (&c_path, &entry_c(source, ll))] {
         std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
     let output = toolchain

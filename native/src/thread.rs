@@ -32,13 +32,31 @@ pub struct Finished<H> {
 /// from [`Instance::sibling`] so it shares the program's heap. The trampoline
 /// finds the new thread's stack limit and builds its table.
 pub fn spawn<H: Host + Send + 'static>(
-    mut instance: Instance,
+    instance: Instance,
     adapter: Adapter<H>,
     thunk: Thunk,
     closure: Handoff,
 ) -> io::Result<JoinHandle<Finished<H>>> {
+    spawn_with(
+        STACK_BYTES,
+        (instance, adapter),
+        thunk,
+        closure,
+        |finished| finished,
+    )
+}
+
+/// Like [`spawn`] on a stack of `stack_bytes`, handing what the thread leaves behind to
+/// `after`, which runs on the thread itself.
+pub fn spawn_with<H: Host + Send + 'static, R: Send + 'static>(
+    stack_bytes: usize,
+    (mut instance, adapter): (Instance, Adapter<H>),
+    thunk: Thunk,
+    closure: Handoff,
+    after: impl FnOnce(Finished<H>) -> R + Send + 'static,
+) -> io::Result<JoinHandle<R>> {
     std::thread::Builder::new()
-        .stack_size(STACK_BYTES)
+        .stack_size(stack_bytes)
         .spawn(move || {
             let closure = closure;
             // The context's address must stay put while the program runs.
@@ -49,11 +67,11 @@ pub fn spawn<H: Host + Send + 'static>(
             // SAFETY: the table, the context and the instance outlive the call;
             // the thunk is the program's export, which takes them and a closure.
             let result = Handoff(unsafe { thunk(&table, ctx, raw, closure.0) });
-            Finished {
+            after(Finished {
                 instance,
                 adapter: *adapter,
                 result,
-            }
+            })
         })
 }
 

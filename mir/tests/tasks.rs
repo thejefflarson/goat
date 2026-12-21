@@ -373,3 +373,65 @@ fn the_built_ins_work_as_values() {
     );
     assert_eq!(lines, ["5", "9"]);
 }
+
+fn threaded(src: &str, tasks: Tasks, profile: Profile) -> Program {
+    let checked = check_with_prelude(PRELUDE, src).expect("checks");
+    let p = mono_with(&checked, profile, tasks).expect("monomorphizes");
+    assert_eq!(verify(&p), Ok(()), "{src}");
+    p
+}
+
+fn host_calls(p: &Program) -> Vec<&str> {
+    p.foreign
+        .iter()
+        .filter(|f| f.module == "goat")
+        .map(|f| f.name.as_str())
+        .collect()
+}
+
+#[test]
+fn spawn_on_threads_calls_the_host_and_names_the_entry_a_thread_starts_at() {
+    let src = "job = spawn(program() do 6 * 7 done);\njob.receive()";
+    let p = threaded(src, Tasks::Threads, Profile::Desktop);
+    assert!(p.task_main.is_some());
+    let calls = host_calls(&p);
+    for name in [
+        "task-new",
+        "task-start",
+        "task-wait",
+        "task-ready",
+        "task-drop",
+    ] {
+        assert!(calls.contains(&name), "{name} in {calls:?}");
+    }
+    let at_spawn = threaded(src, Tasks::AtSpawn, Profile::Desktop);
+    assert!(at_spawn.task_main.is_none() && host_calls(&at_spawn).is_empty());
+}
+
+#[test]
+fn channels_on_threads_lock_around_every_queue_change() {
+    let src = "talk = channel();\ntalk.send(1);\ntalk.receive() + 1";
+    let p = threaded(src, Tasks::Threads, Profile::Desktop);
+    let calls = host_calls(&p);
+    for name in [
+        "channel-new",
+        "channel-send",
+        "channel-receive",
+        "channel-poll",
+        "channel-done",
+        "channel-drop",
+    ] {
+        assert!(calls.contains(&name), "{name} in {calls:?}");
+    }
+    assert!(p.task_main.is_none(), "a channel alone starts no thread");
+}
+
+#[test]
+fn the_embedded_profile_keeps_running_tasks_at_spawn() {
+    let p = threaded(
+        "spawn(program() do 1 done).receive()",
+        Tasks::Threads,
+        Profile::Embedded,
+    );
+    assert!(p.task_main.is_none() && host_calls(&p).is_empty());
+}

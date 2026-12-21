@@ -112,6 +112,10 @@ pub struct Program {
     /// Each function a method literal compiles to, with the key of its site
     /// (ADR 0035): the closures a model holds in method fields run these.
     pub method_sites: Vec<MethodSite>,
+    /// Set when `spawn` starts a task on a thread of the host's (ADR 0048): the function
+    /// `(job) -> Unit` that calls a task's `() -> Unit` closure, which the host runs on the
+    /// new thread through the program's `goat_task_main` export.
+    pub task_main: Option<FuncId>,
 }
 
 /// A function made from a method literal, and the site key it answers to.
@@ -274,7 +278,7 @@ pub const NOT_A_WHOLE_NUMBER: &str = "this number can't be made a whole number";
 
 /// What a `receive` that would have to wait, and a `send` that would, stop the program with on a
 /// host that runs a task to the end when it is spawned (ADR 0048).
-pub const WAITING_FOR_A_MESSAGE: &str = "waiting for a message nobody can send";
+pub use goat_abi::tasks::WAITING_FOR_A_MESSAGE;
 
 /// What the same stop says on the embedded profile, where the wait is a limit of the device (no
 /// second task can run) rather than a program nobody answers.

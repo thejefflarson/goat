@@ -19,7 +19,7 @@ pub const SUBSCRIPTIONS: &str = "goat_subscriptions";
 
 /// A parameter of an export after the instance: its LLVM type, its name and
 /// its MIR type.
-type Param = (&'static str, String, MTy);
+pub(crate) type Param = (&'static str, String, MTy);
 
 impl<'a> Module<'a> {
     pub(crate) fn interactive_exports(
@@ -212,7 +212,7 @@ impl<'a> Module<'a> {
     /// An export named `name`: `(host, ctx, inst, params...)`, whose body
     /// `body` lowers after the version checks. `body` returns the operand to
     /// return, or `None` for `void`.
-    fn export(
+    pub(crate) fn export(
         &mut self,
         name: &str,
         params: &[Param],
@@ -270,7 +270,7 @@ impl<'a> Module<'a> {
 
 impl FuncLower<'_, '_> {
     /// A non-tail call of `f` on `values`, as a goat function makes one.
-    fn call_function(&mut self, f: FuncId, values: Vec<Val>) -> Result<Val, EmitError> {
+    pub(crate) fn call_function(&mut self, f: FuncId, values: Vec<Val>) -> Result<Val, EmitError> {
         let target = self
             .module
             .program

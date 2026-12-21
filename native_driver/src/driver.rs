@@ -13,11 +13,14 @@ use goat_native::abi::{
     Ctx, DEFAULT_HEAP_BYTES, GoatHost, GoatInstance, HOST_VERSION, INSTANCE_VERSION, Instance,
 };
 use goat_native::adapter::Adapter;
+use goat_native::tasks::{Role, TaskLink, Tasks};
+use goat_native::thread::Thunk;
 use libloading::Library as Dylib;
 use std::ffi::c_void;
 use std::fmt;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const SHIM: &str = r#"
@@ -260,12 +263,20 @@ impl Library {
         // types, and the copies die before `self` does.
         let (main, trap): (Main, Trap) =
             unsafe { (self.symbol("goat_main")?, self.symbol("goat_shim_trap")?) };
-        let mut adapter = Adapter::new(host, trap);
+        // A program that spawns exports the entry a thread starts a task at.
+        // SAFETY: the emitter defines `goat_task_main` as a `Thunk`.
+        let thunk = unsafe { self.symbol::<Thunk>("goat_task_main") }.ok();
+        let tasks = Arc::new(Tasks::new(instance, thunk));
+        let mut adapter = Adapter::new(host, trap).with_tasks(TaskLink {
+            shared: tasks.clone(),
+            role: Role::Root,
+        });
         let mut table = adapter.table();
         table.version = versions.host;
         let ctx = adapter.ctx();
         instance.set_stack_limit(goat_native::stack::limit());
         let raw = instance.as_ptr();
+        tasks.enter_root();
         // SAFETY: the table, the context and the instance outlive the call, and
         // the guard returns here whether the program finishes or traps.
         let outcome = self.guarded(|| unsafe { main(&table, ctx, raw) })?;
@@ -288,15 +299,31 @@ impl Library {
             Ok(_) => Ok(()),
             Err(message) => {
                 instance.mark_dead();
+                let message = String::from_utf8_lossy(&message).into_owned();
+                tasks.abandon(&message);
                 Err(Stopped {
-                    message: String::from_utf8_lossy(&message).into_owned(),
+                    message,
                     site: instance.site(),
                 })
             }
         };
+        // Tasks the root left running finish, or end stuck on each other, before the run's
+        // leftovers are counted; a task nobody held that trapped stops a run that finished.
+        let result = if result.is_ok() {
+            tasks.leave_root();
+            match tasks.settle() {
+                Some(message) => Err(Stopped {
+                    message,
+                    site: None,
+                }),
+                None => Ok(()),
+            }
+        } else {
+            result
+        };
         Ok(Run {
-            printed: std::mem::take(&mut adapter.lines),
-            live_allocs: instance.live(),
+            printed: adapter.take_lines(),
+            live_allocs: tasks.live_blocks(instance),
             allocations: instance.allocations(),
             host: adapter.host,
             result,

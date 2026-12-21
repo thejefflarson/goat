@@ -180,6 +180,49 @@ joins that instance's free list, so one instance's `live` can wrap below zero; t
 runs a program export that calls a closure on a new thread with a sibling instance, setting that
 thread's stack limit; `spawn` in goat still runs at the call until #1316.
 
+**Amendment (2026-12-21, #1316): native tasks are threads (M4a).** A run-once desktop program
+built for the native backend (`Target::Llvm(Desktop)`, `Tasks::Threads` in `goat_mir`) runs each
+`spawn` on an OS thread; every other target and any interactive program keeps run-at-spawn.
+
+1. **Lowering.** Mono reaches the host through `goat.*` foreign calls, so the host table did not
+   change. A channel is still a cell holding the prelude's queue, beside a host handle
+   (`goat.channel`, whose `-drop` frees the host's state). A method takes the channel's lock
+   (`channel-send` waits for room, `channel-receive` for a message, `channel-poll` never waits),
+   changes the queue with `SetField`, and gives the lock back with `channel-done`, which says how
+   many messages the queue gained. `SetField` is therefore always under the lock. A task is a
+   cell holding `Missing` until the task's thread stores `Found(result)`, beside a handle
+   (`goat.task`); `receive` waits on `task-wait` and reads the cell, `try_receive` asks
+   `task-ready`. The job the thread runs is a `() -> Unit` closure, and the program exports
+   `goat_task_main(host, ctx, inst, job)`, which `goat_native::tasks` calls on the new thread over a
+   sibling instance. Neither cell is a record of constants, so the immortal-record invariant holds.
+2. **Locks.** One mutex and one condition variable guard all channel and task state. Nothing
+   blocks under it except the condition variable's wait (always in a loop), no generated code runs
+   under it, and the heap's refill mutex is a leaf, so there is no lock order to violate. The
+   queue lock is a `held` flag rather than a guard, so no guard lives across a call into the
+   program.
+3. **Stuck programs.** A waiter registers as blocked only after checking its condition; every
+   change that could free a waiter bumps a version and zeroes the registrations. When the last
+   live thread registers, nothing can wake any of them: the root traps with "waiting for a
+   message nobody can send", and a task ends (its thread parks). A waiting `task-wait` counts the
+   same as a waiting `receive`.
+4. **Traps.** A task's trap releases its job's reference to the task's cell. If that was the last
+   reference nobody holds the handle and the trap stops the program (the standalone binary exits
+   at once; the driver reports it when the root next waits or finishes). Otherwise the trap waits
+   in the task: `receive` and `try_receive` raise it again in the receiver, and if the last
+   holder lets go of the handle without receiving, the program stops then. This makes the
+   decision exact and not a race with the spawner dropping its handle.
+5. **Limits.** At most 256 tasks run at once; a `spawn` past it traps with "too many tasks are
+   running at once (the most is 256)". A task's thread has a 64 MiB stack. Finished tasks'
+   instances are reused, so blocks other threads freed into them are not lost.
+6. **Watchdog and reload.** `Tasks::park_all` parks every running task's thread with the same
+   signal the session parks its worker with, and the session's watchdog calls it. A window host
+   has no thread to give a task yet, so an interactive program still runs its tasks at spawn, and
+   no native host reloads yet; the reload sentence for a program with tasks running ("Your sketch
+   started over because it had tasks running, and they can't carry over.") is in
+   `goat::events::ResetReason` (kind `tasks_running`) for the hosts that do.
+7. **Printing.** Every thread's finished lines go to one shared sink in the order they finish. A
+   task has no turtle or window: a host call from a task traps with a message that says so.
+
 **Amendment (2026-12-21, #1324): board locks are critical sections, and a board's task cannot wait.**
 `os_mutex_lock` and `os_mutex_unlock` in `firmware/platform/platform.c` enter and leave a critical
 section through `goat_board`'s `lock.rs` (`critical_section::acquire` and `release`; the restore
