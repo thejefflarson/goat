@@ -10,7 +10,9 @@
 //!   `draw`) opens a window on macOS, where `swiftc` (`$GOAT_SWIFTC`) builds
 //!   its AppKit host. `--target ios-sim -o NAME.app` builds the same program
 //!   as an iOS simulator app with a UIKit host, linked with a runtime built for
-//!   `aarch64-apple-ios-sim` (`$GOAT_TARGET_NATIVE_LIB`). The vocabulary is the canvas's (`Frame`, `Dot`, ...) or
+//!   `aarch64-apple-ios-sim` (`$GOAT_TARGET_NATIVE_LIB`); `--target ios` does
+//!   so for devices (`aarch64-apple-ios`), and `--target ios --xcode -o NAME`
+//!   writes an Xcode project to sign and run on a device. The vocabulary is the canvas's (`Frame`, `Dot`, ...) or
 //!   the turtle's, read from the names the program uses; a program that names
 //!   neither is the turtle's, and one that names both is an error. `--turtle`
 //!   and `--canvas` choose instead, for `run` as well. Release builds are
@@ -60,7 +62,7 @@ fn main() -> ExitCode {
     }
 }
 
-const BUILD_USAGE: &str = "usage: goat build FILE [-o OUT] [--turtle|--canvas] [--target ios-sim] | goat build --wasm FILE [-o OUT] [--target desktop|embedded] [--board c6|c3|rp2040]";
+const BUILD_USAGE: &str = "usage: goat build FILE [-o OUT] [--turtle|--canvas] [--target ios-sim|ios [--xcode]] | goat build --wasm FILE [-o OUT] [--target desktop|embedded] [--board c6|c3|rp2040]";
 
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let command = args.get(1).map(String::as_str);
@@ -145,11 +147,28 @@ fn build_native(
         render_errors(file, source, HostInterface::of(host).prelude(), &errors)
     })?;
     let toolchain = goat_cli::native_build::Toolchain::from_env();
+    let xcode = flags.iter().any(|a| a == "--xcode");
+    if xcode && platform != Platform::IosDevice {
+        return Err("--xcode exports an Xcode project of an iOS app: add --target ios".to_string());
+    }
+    if xcode {
+        let out = parse_out_flag(flags).unwrap_or_else(|| Path::new(file).with_extension(""));
+        if goat_cli::native_build::is_app_path(&out) {
+            return Err(format!(
+                "--xcode writes a project folder: name the output Name, not {}",
+                out.display()
+            ));
+        }
+        export_xcode_project(&ll, source, &out, &toolchain)?;
+        eprintln!("goat: wrote {}", out.display());
+        return Ok(ExitCode::SUCCESS);
+    }
     if platform != Platform::Macos {
         let out = parse_out_flag(flags).unwrap_or_else(|| Path::new(file).with_extension("app"));
         if !goat_cli::native_build::is_app_path(&out) {
             return Err(format!(
-                "--target ios-sim builds an app: name the output Name.app, not {}",
+                "--target {} builds an app: name the output Name.app, not {}",
+                parse_target_name(flags),
                 out.display()
             ));
         }
@@ -167,8 +186,36 @@ fn build_native(
     Ok(ExitCode::SUCCESS)
 }
 
+#[cfg(target_os = "macos")]
+fn export_xcode_project(
+    ll: &str,
+    source: &str,
+    out: &Path,
+    toolchain: &goat_cli::native_build::Toolchain,
+) -> Result<(), String> {
+    goat_cli::ios_project::export(ll, source, out, toolchain)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn export_xcode_project(
+    _: &str,
+    _: &str,
+    _: &Path,
+    _: &goat_cli::native_build::Toolchain,
+) -> Result<(), String> {
+    Err("goat build writes Xcode projects on macOS only".to_string())
+}
+
+fn parse_target_name(flags: &[String]) -> &str {
+    flags
+        .iter()
+        .position(|a| a == "--target")
+        .and_then(|at| flags.get(at + 1))
+        .map_or("", String::as_str)
+}
+
 /// The platform `--target` names for a native build: the host's when it is
-/// absent, the iOS simulator for `ios-sim`.
+/// absent, the iOS simulator for `ios-sim`, iOS devices for `ios`.
 fn parse_native_platform(flags: &[String]) -> Result<Platform, String> {
     let Some(at) = flags.iter().position(|a| a == "--target") else {
         return Ok(Platform::Macos);
@@ -178,7 +225,7 @@ fn parse_native_platform(flags: &[String]) -> Result<Platform, String> {
         .and_then(|name| Platform::parse(name))
         .ok_or_else(|| {
             "--target sizes a WebAssembly module (add --wasm to build one); \
-             a native build takes --target ios-sim"
+             a native build takes --target ios-sim or ios"
                 .to_string()
         })
 }
