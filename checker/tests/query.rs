@@ -1,10 +1,19 @@
 //! `scope_at`, `type_of` and `complete` on buffers that do not parse: every
 //! source here is incomplete, and `|` marks the cursor.
 
+use goat_checker::lower::PreludeLowered;
+use goat_checker::lower_prelude;
 use goat_checker::query::{Analysis, Binding, Completions, Item, ItemKind, Origin, complete};
 use goat_parser::interp::parse_recovering;
 use goat_parser::rule::Rule;
 use goat_testkit::turtle::PRELUDE;
+use std::sync::LazyLock;
+
+fn lowered() -> &'static PreludeLowered {
+    static LOWERED: LazyLock<PreludeLowered> =
+        LazyLock::new(|| lower_prelude(PRELUDE, &goat_testkit::turtle::vocab()).unwrap());
+    &LOWERED
+}
 
 /// The source and the cursor: the last `|`, since a tag declaration has its own.
 fn split(marked: &str) -> (String, usize) {
@@ -16,7 +25,7 @@ fn analyze(marked: &str) -> (Analysis, String, usize) {
     let (source, cursor) = split(marked);
     let cst = parse_recovering(&source).cst;
     (
-        Analysis::new(PRELUDE, &goat_testkit::turtle::vocab(), cst, cursor),
+        Analysis::new(PRELUDE, lowered(), cst, cursor),
         source,
         cursor,
     )
@@ -46,7 +55,7 @@ fn pair(name: &str, ty: &str) -> (String, String) {
 
 fn complete_at(marked: &str) -> Option<Completions> {
     let (source, cursor) = split(marked);
-    complete(PRELUDE, &goat_testkit::turtle::vocab(), &source, cursor)
+    complete(PRELUDE, lowered(), &source, cursor)
 }
 
 fn labels(marked: &str) -> Vec<String> {
@@ -463,12 +472,11 @@ fn completing_never_panics_on_any_prefix_of_a_program() {
     let source = "tag Shape = Circle(Number) | Dot\n\
         area = program(s) do\n  match s do\n    Circle(r) then r * r\n    Dot then 0\n  done\ndone\n\
         p = {x: 1, y: [1, 2]}\nfor i from 1 to 3 do\n  area(Circle(i)) + p.x\ndone\n";
-    let vocab = goat_testkit::turtle::vocab();
     for end in (0..=source.len())
         .filter(|&i| source.is_char_boundary(i))
         .step_by(3)
     {
-        let _ = complete(PRELUDE, &vocab, &source[..end], end);
+        let _ = complete(PRELUDE, lowered(), &source[..end], end);
     }
-    let _ = complete(PRELUDE, &vocab, "é = 1\né.", 7);
+    let _ = complete(PRELUDE, lowered(), "é = 1\né.", 7);
 }

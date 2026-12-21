@@ -14,7 +14,7 @@
 use crate::hir::walk::for_each_node;
 use crate::hir::{Builtin, Expr, ExprKind, FileId};
 use crate::infer::{ProgramFacts, Typed, infer_partial};
-use crate::lower::{RECEIVER_NAME, lower_with_vocab};
+use crate::lower::{PreludeLowered, RECEIVER_NAME};
 use crate::ty::{Row, Scheme, Ty};
 use crate::vocab::Vocab;
 use goat_parser::cst::{Child, Cst, Goat, Match, Node, TagCase};
@@ -96,12 +96,14 @@ pub struct Analysis {
 
 impl Analysis {
     /// Analyze `cst`, the recovered tree of a buffer, against a host's
-    /// `prelude` and `vocab`. `cursor` picks the half-typed word to set aside.
-    pub fn new(prelude: &str, vocab: &Vocab, cst: Cst, cursor: usize) -> Analysis {
+    /// `prelude` source and its `lowered` form. `cursor` picks the half-typed
+    /// word to set aside.
+    pub fn new(prelude: &str, lowered: &PreludeLowered, cst: Cst, cursor: usize) -> Analysis {
+        let vocab = lowered.vocab();
         let mut healed = heal(&cst, cursor);
-        let lowered = lower_with_vocab(prelude, vocab, &healed.source).or_else(|_| {
+        let lowered = lowered.lower_user(&healed.source).or_else(|_| {
             healed = Healed::default();
-            lower_with_vocab(prelude, vocab, "")
+            lowered.lower_user("")
         });
         let program = lowered.ok().map(|lowered| {
             let mut facts =
@@ -655,10 +657,15 @@ fn payload_detail(analysis: &Analysis, payload: &Ty) -> String {
     }
 }
 
-/// Complete `source` at the byte `offset`, with a host's `prelude` and
-/// `vocab`. `None` where nothing completes: a comment, a string, a number, a
-/// name being introduced.
-pub fn complete(prelude: &str, vocab: &Vocab, source: &str, offset: usize) -> Option<Completions> {
+/// Complete `source` at the byte `offset`, with a host's `prelude` source and
+/// its `lowered` form. `None` where nothing completes: a comment, a string, a
+/// number, a name being introduced.
+pub fn complete(
+    prelude: &str,
+    lowered: &PreludeLowered,
+    source: &str,
+    offset: usize,
+) -> Option<Completions> {
     let mut offset = offset.min(source.len());
     while !source.is_char_boundary(offset) {
         offset -= 1;
@@ -668,7 +675,7 @@ pub fn complete(prelude: &str, vocab: &Vocab, source: &str, offset: usize) -> Op
     if context.role == Role::Nothing && context.expected.is_empty() {
         return None;
     }
-    let analysis = Analysis::new(prelude, vocab, cst, offset);
+    let analysis = Analysis::new(prelude, lowered, cst, offset);
     let prefix = &source[context.prefix.clone()];
     let lowered = prefix.to_lowercase();
 
