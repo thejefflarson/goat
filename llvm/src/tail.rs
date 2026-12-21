@@ -1,7 +1,9 @@
 //! Tail calls on the native backend (ADR 0042, D4). A function that tail-calls
 //! itself becomes a loop. A group of functions joined by direct tail calls
 //! becomes one function with a `which` argument and a `switch`, so mutual
-//! recursion is a loop too. Every other tail call is `musttail call tailcc`.
+//! recursion is a loop too. Every other tail call is `musttail call tailcc`, or,
+//! on a target whose backend cannot guarantee one, a bounce through the
+//! trampoline below.
 //!
 //! A `tailcc` signature keeps its arguments in registers. Apple clang's
 //! aarch64 backend, at -O1 and above, returns from a `tailcc` function with
@@ -10,6 +12,16 @@
 //! one set of words per instance: a caller stores them after it has evaluated
 //! every argument and the callee loads them before it does anything else, and
 //! a goat instance is single-threaded, so nothing runs between the two.
+//!
+//! The trampoline: a tail call that is not a loop stores its arguments in the
+//! spill words, stores the address of a thunk for its target in the last spill
+//! word, and returns. The thunk loads the arguments and calls the target. Every
+//! non-tail call site, and `goat_main`, passes the result of its call through a
+//! helper that runs the pending thunk, over and over, until none is pending, so
+//! a chain of tail calls runs in constant stack. The last spill word is
+//! reserved for the pending thunk, which leaves `SPILL_WORDS - 1` for arguments.
+//! A tail call carrying more words than that is an ordinary call that the
+//! call-depth bound counts.
 
 use super::heap::CLOSURE_CODE_AT;
 use super::*;
@@ -25,11 +37,10 @@ pub struct Abi {
     /// `false` for a target whose LLVM backend cannot tail call (thumbv6m): a
     /// tail call that is not a loop is then an error instead of `musttail`.
     pub musttail: bool,
-    /// On a target without `musttail`, a tail call that is not a loop becomes
-    /// an ordinary call whose result is returned, which the call-depth bound
-    /// counts (ADR 0026), instead of an error. A chain of such calls traps at
-    /// the bound where a real tail call would run in constant stack.
-    pub bounded_tails: bool,
+    /// On a target without `musttail`, a tail call that is not a loop returns to
+    /// the nearest non-tail call site, which makes it (ADR 0042, decision 4),
+    /// instead of being an error.
+    pub trampoline: bool,
     /// The width of a pointer in the target, 32 or 64 (little-endian either way).
     pub pointer_bits: u32,
     /// The calling convention of every goat function: `tailcc` where the
@@ -43,7 +54,7 @@ impl Abi {
         int_registers: 6,
         float_registers: 8,
         musttail: true,
-        bounded_tails: false,
+        trampoline: false,
         pointer_bits: 64,
         convention: "tailcc",
     };
@@ -56,7 +67,7 @@ impl Abi {
         int_registers: 6,
         float_registers: 2,
         musttail: false,
-        bounded_tails: true,
+        trampoline: true,
         pointer_bits: 32,
         convention: "fastcc",
     };
@@ -64,6 +75,17 @@ impl Abi {
 
 /// Words in the instance's spill area, as `INSTANCE_FIELDS` declares it.
 pub const SPILL_WORDS: usize = 8;
+
+/// The spill word that holds the thunk a tail call left pending, or zero. A
+/// target with a trampoline never spills an ordinary argument into it.
+const PENDING_WORD: usize = SPILL_WORDS - 1;
+
+/// What a tail call that bounces through the trampoline calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Bounce {
+    Direct(FuncId),
+    Closure(SigId),
+}
 
 /// Functions emitted as one: `members[i]` runs when `which` is `i`. Each
 /// member's parameters sit in `slots`, a parameter taking the first slot of
@@ -82,6 +104,8 @@ pub(crate) struct Plan {
     pub(crate) groups: Vec<Group>,
     member: BTreeMap<FuncId, (usize, usize)>,
     loops: BTreeSet<FuncId>,
+    /// Some tail call is neither a loop nor a branch within a group.
+    bounces: bool,
 }
 
 impl Plan {
@@ -120,7 +144,32 @@ impl Plan {
             }
             plan.groups.push(group(program, narrow, index, &members));
         }
+        plan.bounces = program
+            .funcs
+            .iter()
+            .enumerate()
+            .any(|(index, func)| plan.bounces_in(index, func));
         plan
+    }
+
+    fn bounces_in(&self, index: usize, func: &Func) -> bool {
+        let mut found = false;
+        func.body.for_each_node(&mut |e| {
+            let Expr::TailCall(callee, _) = e else { return };
+            let loops = match callee {
+                Callee::Direct(g) => match (self.group_of(FuncId(index as u32)), self.group_of(*g))
+                {
+                    (Some((a, _)), Some((b, _))) => a == b,
+                    (None, None) => g.0 as usize == index,
+                    _ => false,
+                },
+                Callee::Closure(c) => {
+                    matches!((&**c, &func.env), (Expr::Local(l), Some(env)) if *l == env.local)
+                }
+            };
+            found |= !loops;
+        });
+        found
     }
 
     pub(crate) fn group_of(&self, f: FuncId) -> Option<(usize, usize)> {
@@ -254,6 +303,26 @@ pub(crate) struct Loop {
 }
 
 impl Module<'_> {
+    /// Whether tail calls that are not loops bounce through the trampoline.
+    pub(crate) fn trampolined(&self) -> bool {
+        self.options.abi.trampoline && self.plan.bounces
+    }
+
+    /// Whether a tail call carrying `words` words bounces through the trampoline;
+    /// a wider one is a counted call instead.
+    pub(crate) fn bounces_at_all(&self, words: usize) -> bool {
+        self.options.abi.trampoline && words <= PENDING_WORD
+    }
+
+    /// Spill words an argument may use.
+    fn spill_room(&self) -> usize {
+        if self.options.abi.trampoline {
+            PENDING_WORD
+        } else {
+            SPILL_WORDS
+        }
+    }
+
     /// For each of `tys`, the arguments after a signature's `fixed`
     /// integer-class ones (the instance, the environment, `which`): `None` when
     /// it travels in a register, or the spill word it uses.
@@ -263,6 +332,7 @@ impl Module<'_> {
         tys: &[&str],
     ) -> Result<Vec<Option<usize>>, EmitError> {
         let abi = self.options.abi;
+        let room = self.spill_room();
         let (mut ints, mut floats, mut spilled) = (fixed, 0, 0);
         tys.iter()
             .map(|ty| {
@@ -276,7 +346,7 @@ impl Module<'_> {
                     return Ok(None);
                 }
                 spilled += 1;
-                if spilled > SPILL_WORDS {
+                if spilled > room {
                     return Err(EmitError::Unsupported(
                         Backend::Native,
                         "a call with more arguments than registers and the spill area hold",
@@ -285,6 +355,150 @@ impl Module<'_> {
                 Ok(Some(spilled - 1))
             })
             .collect()
+    }
+}
+
+impl<'a> Module<'a> {
+    fn thunk_name(which: Bounce) -> String {
+        match which {
+            Bounce::Direct(f) => format!("@goat.tail.f{}", f.0),
+            Bounce::Closure(sig) => format!("@goat.tail.c{}", sig.0),
+        }
+    }
+
+    /// The call that runs the tail calls pending after a call that returned
+    /// `result`, or `None` when the program has none.
+    pub(crate) fn run_pending(
+        &mut self,
+        ret: MTy,
+        result: Option<&str>,
+    ) -> Result<Option<String>, EmitError> {
+        if !self.trampolined() {
+            return Ok(None);
+        }
+        let ty = self.ret_ty(ret)?;
+        self.runners.insert(ty);
+        let cc = self.options.abi.convention;
+        Ok(Some(match result {
+            Some(result) if ret != MTy::Unit => {
+                format!("call {cc} {ty} @goat.run_tail.{ty}(ptr %inst, {ty} {result})")
+            }
+            _ => format!("call {cc} void @goat.run_tail.void(ptr %inst)"),
+        }))
+    }
+
+    /// The thunks that tail calls name and the loops that run them.
+    pub(crate) fn trampoline_text(&mut self) -> Result<String, EmitError> {
+        let mut out = String::new();
+        for which in std::mem::take(&mut self.bounces) {
+            out.push_str(&self.thunk(which)?);
+            out.push('\n');
+        }
+        let slot = instance_slot("spill");
+        let cc = self.options.abi.convention;
+        for ty in std::mem::take(&mut self.runners) {
+            let (params, joined, call, ret) = if ty == "void" {
+                (
+                    "ptr %inst".to_string(),
+                    String::new(),
+                    format!("call {cc} void %fn(ptr %inst)"),
+                    "ret void".to_string(),
+                )
+            } else {
+                (
+                    format!("ptr %inst, {ty} %first"),
+                    format!("  %r = phi {ty} [ %first, %entry ], [ %next, %run ]\n"),
+                    format!("%next = call {cc} {ty} %fn(ptr %inst)"),
+                    format!("ret {ty} %r"),
+                )
+            };
+            let _ = write!(
+                out,
+                "define internal {cc} {ty} @goat.run_tail.{ty}({params}) nounwind {{\n\
+                 entry:\n  br label %check\n\
+                 check:\n{joined}  \
+                 %at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 {slot}, i32 {PENDING_WORD}\n  \
+                 %p = load i64, ptr %at\n  \
+                 %pending = icmp ne i64 %p, 0\n  \
+                 br i1 %pending, label %run, label %done\n\
+                 run:\n  \
+                 store i64 0, ptr %at\n  \
+                 %fn = inttoptr i64 %p to ptr\n  \
+                 {call}\n  br label %check\n\
+                 done:\n  {ret}\n}}\n\n"
+            );
+        }
+        Ok(out)
+    }
+
+    /// The function a tail call leaves pending: loads the arguments it stored
+    /// and calls its target.
+    fn thunk(&mut self, which: Bounce) -> Result<String, EmitError> {
+        let program = self.program;
+        let entry = program.entry;
+        let (name, tys, ret) = match which {
+            Bounce::Direct(f) => {
+                let func = program
+                    .funcs
+                    .get(f.0 as usize)
+                    .ok_or(EmitError::UnknownFunc(f))?;
+                let tys: Vec<_> = func.params.iter().map(|(_, ty)| *ty).collect();
+                (Self::thunk_name(which), tys, func.ret)
+            }
+            Bounce::Closure(sig) => {
+                let sig = program
+                    .sigs
+                    .get(sig.0 as usize)
+                    .ok_or(EmitError::Malformed("unknown signature"))?;
+                (Self::thunk_name(which), sig.params.clone(), sig.ret)
+            }
+        };
+        let narrow = self.narrow();
+        let cc = self.options.abi.convention;
+        let ret_ty = self.ret_ty(ret)?;
+        let mut l = FuncLower::new(self, entry, &program.funcs[entry.0 as usize]);
+        let mut word = 0;
+        let mut load = |l: &mut FuncLower, ty: &'static str| {
+            let at = l.spill_address(word);
+            word += 1;
+            let loaded = l.emit(format!("load i64, ptr {at}"));
+            l.unspill_word(ty, &loaded)
+        };
+        let env = matches!(which, Bounce::Closure(_)).then(|| load(&mut l, "ptr"));
+        let values: Vec<_> = tys
+            .iter()
+            .map(|ty| match llvm_type(narrow, *ty) {
+                Some(llty) => Val::Op(*ty, load(&mut l, llty)),
+                None => Val::Unit,
+            })
+            .collect();
+        let call = match (which, env) {
+            (Bounce::Direct(f), _) => {
+                let (target, prefix, operands) = l.direct_target(f, &values);
+                let arguments = l.call_arguments(prefix, &operands)?;
+                format!("call {cc} {ret_ty} {target}({arguments})")
+            }
+            (Bounce::Closure(_), Some(env)) => {
+                let word = l.load_i64_at(&env, CLOSURE_CODE_AT);
+                let code = l.emit(format!("inttoptr i64 {word} to ptr"));
+                let prefix = vec!["ptr %inst".to_string(), format!("ptr {env}")];
+                let operands = l.typed_operands(&values);
+                let arguments = l.call_arguments(prefix, &operands)?;
+                format!("call {cc} {ret_ty} {code}({arguments})")
+            }
+            (Bounce::Closure(_), None) => return Err(EmitError::Malformed("a closure thunk")),
+        };
+        if ret == MTy::Unit {
+            l.line(call);
+            l.line("ret void".to_string());
+        } else {
+            let result = l.emit(call);
+            l.line(format!("ret {ret_ty} {result}"));
+        }
+        Ok(format!(
+            "define internal {cc} {ret_ty} {name}(ptr %inst) nounwind {{\nentry:\n{}{}{}}}\n",
+            l.allocas, l.prologue, l.body
+        ))
     }
 }
 
@@ -356,6 +570,10 @@ impl<'a> FuncLower<'_, 'a> {
         if tail && let Some(edge) = self.loop_edge(callee, &values) {
             return Ok(self.branch_back(edge));
         }
+        let operands = self.typed_operands(&values);
+        if tail && self.module.bounces_at_all(operands.len()) {
+            return self.bounce(Bounce::Direct(callee), None, &operands, target.ret);
+        }
         let (name, prefix, operands) = self.direct_target(callee, &values);
         let arguments = self.call_arguments(prefix, &operands)?;
         let ret = self.module.ret_ty(target.ret)?;
@@ -375,14 +593,14 @@ impl<'a> FuncLower<'_, 'a> {
         let Some(callee) = self.expr(closure)? else {
             return Ok(None);
         };
-        let Val::Op(MTy::Ptr(HeapKind::Closure(sig)), env) = callee else {
+        let Val::Op(MTy::Ptr(HeapKind::Closure(sig_id)), env) = callee else {
             return Err(EmitError::Malformed("callee is not a closure"));
         };
         let sig = self
             .module
             .program
             .sigs
-            .get(sig.0 as usize)
+            .get(sig_id.0 as usize)
             .ok_or(EmitError::Malformed("unknown signature"))?;
         if sig.params.len() != args.len() {
             return Err(EmitError::Malformed("closure call arity"));
@@ -405,10 +623,13 @@ impl<'a> FuncLower<'_, 'a> {
             };
             return Ok(self.branch_back(edge));
         }
+        let operands = self.typed_operands(&values);
+        if tail && self.module.bounces_at_all(operands.len() + 1) {
+            return self.bounce(Bounce::Closure(sig_id), Some(&env), &operands, sig.ret);
+        }
         let word = self.load_i64_at(&env, CLOSURE_CODE_AT);
         let code = self.emit(format!("inttoptr i64 {word} to ptr"));
         let prefix = vec!["ptr %inst".to_string(), format!("ptr {env}")];
-        let operands = self.typed_operands(&values);
         let arguments = self.call_arguments(prefix, &operands)?;
         let ret = self.module.ret_ty(sig.ret)?;
         self.finish_call(
@@ -426,17 +647,18 @@ impl<'a> FuncLower<'_, 'a> {
         tail: bool,
     ) -> Result<Lowered, EmitError> {
         if !tail {
-            return Ok(Some(self.bound_call(call, ret)));
+            return Ok(Some(self.bound_call(call, ret)?));
         }
         let abi = self.module.options.abi;
         if !abi.musttail {
-            if !abi.bounded_tails {
+            if !abi.trampoline {
                 return Err(EmitError::Unsupported(
                     Backend::Native,
                     "a tail call on a target without guaranteed tail calls",
                 ));
             }
-            match self.bound_call(call, ret) {
+            // Too wide to bounce: an ordinary call the depth bound counts.
+            match self.bound_call(call, ret)? {
                 Val::Op(ty, operand) => {
                     let ty = self.module.ret_ty(ty)?;
                     self.line(format!("ret {ty} {operand}"));
@@ -454,6 +676,54 @@ impl<'a> FuncLower<'_, 'a> {
             self.line(format!("ret {ret} {result}"));
         }
         Ok(None)
+    }
+
+    /// A tail call that is not a loop, on a target that cannot guarantee one:
+    /// leaves the target's arguments and its thunk pending and returns, so the
+    /// non-tail call site that is waiting runs it.
+    fn bounce(
+        &mut self,
+        which: Bounce,
+        env: Option<&str>,
+        operands: &[(&'static str, String)],
+        ret: MTy,
+    ) -> Result<Lowered, EmitError> {
+        let words: Vec<_> = env
+            .map(|env| ("ptr", env.to_string()))
+            .into_iter()
+            .chain(operands.iter().cloned())
+            .collect();
+        for (word, (ty, operand)) in words.iter().enumerate() {
+            let value = self.spill_word(ty, operand);
+            let at = self.spill_address(word);
+            self.line(format!("store i64 {value}, ptr {at}"));
+        }
+        self.module.bounces.insert(which);
+        let thunk = Module::thunk_name(which);
+        let at = self.spill_address(PENDING_WORD);
+        self.line(format!("store i64 ptrtoint (ptr {thunk} to i64), ptr {at}"));
+        let ret_ty = self.module.ret_ty(ret)?;
+        match self.module.llty(ret)? {
+            None => self.line("ret void".to_string()),
+            Some("float") => self.line(format!("ret {ret_ty} 0.0")),
+            Some("ptr") => self.line(format!("ret {ret_ty} null")),
+            Some(_) => self.line(format!("ret {ret_ty} 0")),
+        }
+        Ok(None)
+    }
+
+    /// The call, after `result`, that runs whatever tail calls are pending.
+    pub(crate) fn run_pending(&mut self, ret: MTy, result: Val) -> Result<Val, EmitError> {
+        let Some(call) = self.module.run_pending(ret, result.operand().ok())? else {
+            return Ok(result);
+        };
+        Ok(match result {
+            Val::Unit => {
+                self.line(call);
+                Val::Unit
+            }
+            Val::Op(ty, _) => Val::Op(ty, self.emit(call)),
+        })
     }
 
     /// The branch back that a tail call to `callee` is, when the function being
