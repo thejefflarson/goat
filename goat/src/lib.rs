@@ -28,6 +28,13 @@ pub enum Target {
     /// since its window host has no thread to give a task yet. Pulley, WAMR and the browser take
     /// [`Target::Wasm`].
     WasmThreads,
+    /// A desktop wasm module for wasmtime's Pulley interpreter, which has no wasm atomics: each
+    /// reference-count operation calls a host routine that takes a mutex, and a task runs to the
+    /// end at `spawn` (ADR 0048). The host links `goat.rc-*`, as `goat_wasmtime` does.
+    Pulley,
+    /// For a live editor on Pulley: [`Target::Reloadable`] with locked counts for an interactive
+    /// program, [`Target::Pulley`] for a run-once one.
+    PulleyLive,
     /// An embedded wasm module with its heap and call-depth budgets spelled
     /// out (ADR 0026).
     Embedded(EmbeddedLimits),
@@ -84,7 +91,7 @@ pub fn compile(
         Target::Wasm(profile) | Target::Llvm(profile) => profile,
         Target::WasmThreads => Profile::Desktop,
         Target::Embedded(_) | Target::LlvmEmbedded(..) => Profile::Embedded,
-        Target::Reloadable | Target::Live => Profile::Desktop,
+        Target::Reloadable | Target::Live | Target::Pulley | Target::PulleyLive => Profile::Desktop,
     };
     let tasks = match target {
         Target::Llvm(_) | Target::WasmThreads => goat_mir::Tasks::Threads,
@@ -104,6 +111,11 @@ pub fn compile(
         Target::Reloadable => goat_wasm::emit_reloadable(&program).map_err(wasm_error)?,
         Target::Live if interactive => goat_wasm::emit_reloadable(&program).map_err(wasm_error)?,
         Target::Live => goat_wasm::emit(&program).map_err(wasm_error)?,
+        Target::Pulley => goat_wasm::emit_locked(&program).map_err(wasm_error)?,
+        Target::PulleyLive if interactive => {
+            goat_wasm::emit_reloadable_locked(&program).map_err(wasm_error)?
+        }
+        Target::PulleyLive => goat_wasm::emit_locked(&program).map_err(wasm_error)?,
         Target::Llvm(_) => goat_llvm::emit(&program)
             .map_err(|e| vec![emit_diagnostic(&e, Span::new(0, source.len()))])?
             .into_bytes(),

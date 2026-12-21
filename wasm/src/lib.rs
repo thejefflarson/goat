@@ -204,6 +204,10 @@ pub struct EmitOptions {
     /// can run over the memory (ADR 0048). A desktop run-once program only. The host needs
     /// wasm threads, which the Pulley runtime lacks.
     pub threads: bool,
+    /// Counts references through the `goat.rc-*` imports, which the host serves under a mutex,
+    /// for the Pulley interpreter, which has no wasm atomics. Tasks run at `spawn`, so it cannot
+    /// combine with `threads`.
+    pub locked_counts: bool,
 }
 
 impl Default for EmitOptions {
@@ -212,6 +216,7 @@ impl Default for EmitOptions {
             limits: EmbeddedLimits::default(),
             poison_freed: cfg!(debug_assertions),
             threads: false,
+            locked_counts: false,
         }
     }
 }
@@ -243,6 +248,37 @@ pub fn emit_threaded(program: &Program) -> Result<Vec<u8>, EmitError> {
         program,
         EmitOptions {
             threads: true,
+            ..EmitOptions::default()
+        },
+    )
+}
+
+/// Like [`emit`] for the Pulley interpreter: every reference-count operation calls a host routine
+/// that takes a mutex (ADR 0048), so counts stay correct if a host runs the module's code from
+/// more than one thread.
+pub fn emit_locked(program: &Program) -> Result<Vec<u8>, EmitError> {
+    emit_with_options(
+        program,
+        EmitOptions {
+            locked_counts: true,
+            ..EmitOptions::default()
+        },
+    )
+}
+
+/// Like [`emit_reloadable`] with locked counts, for a live editor on Pulley.
+pub fn emit_reloadable_locked(program: &Program) -> Result<Vec<u8>, EmitError> {
+    if program.interactive.is_none() {
+        return Err(EmitError::Unsupported(
+            Backend::Wasm,
+            "a reloadable run-once program",
+        ));
+    }
+    emit_module(
+        program,
+        true,
+        EmitOptions {
+            locked_counts: true,
             ..EmitOptions::default()
         },
     )

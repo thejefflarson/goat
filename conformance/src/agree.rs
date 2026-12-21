@@ -3,7 +3,7 @@
 use crate::Runtime;
 use crate::host::TestHost;
 use crate::interp::{default_profile, interpret, interpret_hosted, interpret_with_prelude};
-use crate::run::{compiled, compiled_with_prelude, execute_with_host, trap_text};
+use crate::run::{compiled, compiled_with_prelude, execute_with_host, trap_text, wasm_target};
 use goat_mir::interp::{self, InterpError};
 
 /// Run `src` against the test host on `runtime` and on the interpreter and assert that the two agree on
@@ -16,7 +16,7 @@ pub fn run_foreign(runtime: Runtime, src: &str) -> (String, Vec<String>) {
     assert_eq!(live, 0, "interpreter leaked allocations for: {src}");
     let wasm = goat::compile(
         src,
-        goat::Target::Wasm(default_profile()),
+        wasm_target(runtime, default_profile()),
         &goat::HostInterface::of(goat::HostKind::Turtle),
     )
     .map(|c| c.code)

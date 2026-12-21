@@ -121,6 +121,7 @@ pub fn execute(wasm: &[u8]) -> Result<Vec<String>, String> {
 }
 
 const STR_LEN: usize = abi::layout::STR_LEN as usize;
+const STR_RC: usize = abi::layout::RC as usize;
 const STR_BYTES: usize = abi::layout::STR_BYTES as usize;
 
 fn memory<T>(caller: &mut Caller<'_, T>) -> wasmtime::Result<wasmtime::Memory> {
@@ -435,6 +436,11 @@ fn pulley_requested() -> bool {
     std::env::var("GOAT_RUNTIME").as_deref() == Ok("pulley")
 }
 
+/// Whether `GOAT_RUNTIME` picks Pulley: a driver compiles for it with `goat::Target::Pulley`.
+pub fn pulley_selected() -> bool {
+    pulley_requested()
+}
+
 /// Whether the engine a default run uses has wasm threads, so a driver can compile a program
 /// for it with `goat::Target::WasmThreads` and run it with [`run_to_end_within`].
 pub fn threads_available() -> bool {
@@ -564,7 +570,67 @@ fn link_runtime<H: 'static>(engine: &Engine) -> Result<Linker<State<H>>, String>
             },
         )
         .map_err(|e| e.to_string())?;
+    link_rc(&mut linker)?;
     Ok(linker)
+}
+
+/// The one lock every locked count takes. It guards nothing but a single read or read-modify-write
+/// of a count word and is never held across another lock or a call into wasm, so it is the leaf of
+/// the lock order. A process-wide lock also covers hosts that share a memory between stores.
+static RC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Runs `f` on the count word of `object` in the module's memory, under [`RC_LOCK`].
+fn with_count<T, R>(
+    caller: &mut Caller<'_, T>,
+    object: i32,
+    f: impl FnOnce(u32) -> (u32, R),
+) -> wasmtime::Result<R> {
+    let at = usize::try_from(object)
+        .ok()
+        .and_then(|o| o.checked_add(STR_RC))
+        .ok_or_else(|| wasmtime::Error::msg("reference count out of range"))?;
+    let memory = memory(caller)?;
+    let _held = RC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let word: &mut [u8; 4] = memory
+        .data_mut(&mut *caller)
+        .get_mut(at..at + 4)
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| wasmtime::Error::msg("reference count out of range"))?;
+    let (new, result) = f(u32::from_le_bytes(*word));
+    *word = new.to_le_bytes();
+    Ok(result)
+}
+
+/// The mutex-taking count routines a Pulley-profile module imports ([`abi::imports::rc`]).
+fn link_rc<H: 'static>(linker: &mut Linker<State<H>>) -> Result<(), String> {
+    let rmw = |sub: bool| {
+        move |mut caller: Caller<'_, State<H>>, object: i32, by: i32| {
+            with_count(&mut caller, object, |old| {
+                let new = if sub {
+                    old.wrapping_sub(by as u32)
+                } else {
+                    old.wrapping_add(by as u32)
+                };
+                (new, old as i32)
+            })
+        }
+    };
+    linker
+        .func_wrap(abi::imports::rc::MODULE, abi::imports::rc::ADD, rmw(false))
+        .map_err(|e| e.to_string())?;
+    linker
+        .func_wrap(abi::imports::rc::MODULE, abi::imports::rc::SUB, rmw(true))
+        .map_err(|e| e.to_string())?;
+    linker
+        .func_wrap(
+            abi::imports::rc::MODULE,
+            abi::imports::rc::LOAD,
+            |mut caller: Caller<'_, State<H>>, object: i32| {
+                with_count(&mut caller, object, |count| (count, count as i32))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Records that the program stopped with `message`, blaming the user's call the module last

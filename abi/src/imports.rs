@@ -22,6 +22,19 @@ pub mod refill {
     pub const NAME: &str = "refill";
 }
 
+/// The host imports a module for the Pulley interpreter counts references through, each under a
+/// mutex the host takes (ADR 0048): Pulley has no wasm atomics, so a host that ever ran its code
+/// from more than one thread would otherwise race on a count. `ADD` and `SUB` are
+/// `(object: i32, by: i32) -> i32` and return the count they replaced; `LOAD` is
+/// `(object: i32) -> i32`. All three read and write the count word of `object` in the module's
+/// exported `memory`.
+pub mod rc {
+    pub const MODULE: &str = "goat";
+    pub const ADD: &str = "rc-add";
+    pub const SUB: &str = "rc-sub";
+    pub const LOAD: &str = "rc-load";
+}
+
 /// What a threaded module exports for its host.
 pub mod threads {
     /// Copies the module's static data into its shared memory; the host calls it once, on the

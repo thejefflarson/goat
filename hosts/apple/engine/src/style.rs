@@ -12,7 +12,7 @@ use crate::editor::EditorBudgets;
 use crate::engine::{Outbox, SharedSink, Sink, deliver, locked};
 use crate::worker::wasm_engine;
 use goat::hosts::detect::{DetectedHost, detect};
-use goat::{EventValue, HostInterface, HostKind, Leaf, Payload, Profile, SceneSink, Target};
+use goat::{EventValue, HostInterface, HostKind, Leaf, Payload, SceneSink, Target};
 use goat_parser::lexer::{TokenKind, declared_tags, highlight as lex, tokenize};
 use goat_wasmtime::Interactive;
 use serde_json::{Value, json};
@@ -78,7 +78,7 @@ fn start(
     budgets: EditorBudgets,
 ) -> Result<Interactive<StyleSink>, String> {
     let interface = HostInterface::of(kind);
-    let compiled = goat::compile(source, Target::Wasm(Profile::Desktop), &interface)
+    let compiled = goat::compile(source, Target::Pulley, &interface)
         .map_err(|errors| format!("the {kind:?} program does not compile: {errors:?}"))?;
     let wasm = wasm_engine()?;
     Interactive::in_engine(

@@ -108,3 +108,63 @@ fn an_interactive_program_gets_the_plain_module() {
         0
     );
 }
+
+/// Every operator in the module's code whose name says it is atomic, and the memories it declares.
+fn atomic_operators(wasm: &[u8]) -> Vec<String> {
+    let mut found = Vec::new();
+    for payload in Parser::new(0).parse_all(wasm) {
+        if let Payload::CodeSectionEntry(body) = payload.expect("parses") {
+            let mut reader = body.get_operators_reader().expect("operators");
+            while !reader.eof() {
+                let name = format!("{:?}", reader.read().expect("operator"));
+                if name.contains("Atomic") {
+                    found.push(name);
+                }
+            }
+        }
+    }
+    found
+}
+
+fn rc_imports(wasm: &[u8]) -> Vec<String> {
+    let mut names = Vec::new();
+    for payload in Parser::new(0).parse_all(wasm) {
+        if let Payload::ImportSection(imports) = payload.expect("parses") {
+            for import in imports.into_imports() {
+                let import = import.expect("import");
+                if import.name.starts_with("rc-") {
+                    names.push(import.name.to_string());
+                }
+            }
+        }
+    }
+    names
+}
+
+#[test]
+fn the_pulley_module_counts_through_imports_with_no_atomics_and_no_shared_memory() {
+    for target in [Target::Pulley, Target::PulleyLive] {
+        let wasm = module(target, SPAWNING);
+        assert_eq!(atomic_operators(&wasm), Vec::<String>::new(), "{target:?}");
+        assert_eq!(facts(&wasm).shared_memory, Some(false), "{target:?}");
+        assert_eq!(
+            rc_imports(&wasm),
+            ["rc-add", "rc-sub", "rc-load"],
+            "{target:?}"
+        );
+        wasmparser::Validator::new_with_features(
+            wasmparser::WasmFeatures::default() & !wasmparser::WasmFeatures::THREADS
+                | wasmparser::WasmFeatures::TAIL_CALL,
+        )
+        .validate_all(&wasm)
+        .expect("module validates without wasm threads");
+    }
+}
+
+#[test]
+fn an_interactive_program_on_pulley_live_is_reloadable_with_locked_counts() {
+    let source = include_str!("../../examples/interactive.goat");
+    let wasm = module(Target::PulleyLive, source);
+    assert!(atomic_operators(&wasm).is_empty());
+    assert_eq!(rc_imports(&wasm), ["rc-add", "rc-sub", "rc-load"]);
+}

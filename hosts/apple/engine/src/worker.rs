@@ -157,7 +157,7 @@ impl Worker {
         };
         let tags = Tags::of(host);
         let interface = HostInterface::of(host.into());
-        let live = match goat::compile(source, Target::Live, &interface) {
+        let live = match goat::compile(source, Target::PulleyLive, &interface) {
             Ok(live) => live,
             Err(errors) => return self.reject(&errors, source, interface.prelude()),
         };
