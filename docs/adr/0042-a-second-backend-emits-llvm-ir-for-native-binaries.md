@@ -367,3 +367,42 @@ The owner decided: "wasm is dev, and release is machine code", the same on every
   `goat_snapshot`, `goat_refresh` and `goat_reason_part` exports, and the instance drops its
   `reason` field, so `INSTANCE_VERSION` is 4.
 - Distribution is deferred.
+
+### Amendment 2026-12-21: native code for the ESP32 boards
+
+`goat build --target embedded --board c3|c6 FILE [-o OUT.o]` writes a RISC-V (RV32IMC for the C3,
+RV32IMAC for the C6) relocatable object that defines `goat_main`. The CLI emits IR for the
+embedded profile and runs `llc` (the `llvm-tools` rustup component, or `$GOAT_LLC`); it links
+nothing. `firmware/esp32/build.sh --release` passes the object to the firmware crate's `native`
+feature, which links it with `goat_board::native`: the `goat_host` table backed by the board's
+`Board` (gpio, timer, serial) and a `goat_instance` over a static heap. The default build is
+unchanged: WAMR over the wasm module, for hot-swap development. The C3 runs under Espressif's
+QEMU (`firmware/esp32/qemu.sh --release`); the C6 builds and links but has no machine to run on.
+`--board rp2040` without `--wasm` is refused until Thumb-1 builds.
+
+What the embedded profile does in the backend, which this change reuses: `Int` is `i32` and `Float`
+is `f32` in every function, field and instance counter; the host boundary widens them to `i64` and
+`double` (`print_int`, `write_int`, `foreign` values), and a `foreign` result that does not fit
+`i32` traps. The call depth is counted in the instance against `EmitOptions::call_depth` (the board
+preset's 1024 for the C3 and C6), and the heap is the region the host gives, so
+`EmbeddedLimits::heap_bytes` does not apply. Heap slots stay 8 bytes whatever the pointer width
+(layout identity, ADR 0010). What changed for a 32-bit target:
+
+- **No `tailcc`.** LLVM's RISC-V backend rejects it ("Unsupported calling convention"), and
+  `musttail` under any other convention requires identical prototypes. `Abi` gains `convention`
+  (`fastcc` here), `pointer_bits` and `bounded_tails`. Self and mutual direct tail calls are still
+  loops. Any other tail call (a closure, a call to a function with captures) becomes an ordinary
+  call whose result is returned, counted by the depth bound. Such a chain traps at the bound where
+  the wasm build runs in constant stack. The trampoline above remains the cure, and Thumb-1 needs
+  it too.
+- **Static closures.** A 32-bit target cannot relocate an `i64 ptrtoint` in a static initializer,
+  so an immortal closure holds its code word as an address and a zero word.
+- **Argument registers.** ilp32 passes a `float` in an integer register, so `Abi::RISCV32` budgets
+  six integer plus two float arguments, the eight a-registers; the rest go through the spill area.
+- **The host mirror.** `goat_board::native` mirrors `native/src/abi.rs` for riscv32, where pointers
+  are 4 bytes (`goat_host` 84 bytes, `goat_instance` 368), pinned by `const` assertions against what
+  `goat_llvm::layout_probe` gives under `llc`.
+
+The object calls only `memset` from outside itself, which `compiler_builtins` supplies. Decision 6 of
+ADR 0048 still holds: once threads land, a native board build needs `__atomic_*` shims over
+`critical-section`; nothing here forecloses them.

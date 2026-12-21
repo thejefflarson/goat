@@ -392,7 +392,10 @@ impl<'a> Module<'a> {
              %ctx_slot = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 {ctx_field}\n  \
              store ptr %ctx, ptr %ctx_slot\n"
         );
-        let call = format!("call tailcc {ret} @{ENTRY}(ptr %inst)");
+        let call = format!(
+            "call {} {ret} @{ENTRY}(ptr %inst)",
+            self.options.abi.convention
+        );
         let (printer, arg) = match root.ret {
             MTy::Ptr(HeapKind::Str) => {
                 let (len_at, bytes_at) = (heap::STR_LEN_AT, heap::STR_BYTES_AT);

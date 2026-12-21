@@ -1,0 +1,143 @@
+//! `goat build --target embedded --board c3|c6`: compile a program to a
+//! relocatable RISC-V object that a board's firmware links with its natives
+//! (ADR 0042). The LLVM backend emits IR for the embedded profile, and `llc`
+//! turns it into machine code; no C compiler or linker is involved, because the
+//! firmware crate links the object.
+
+use goat::{Abi, EmbeddedLimits, HostInterface, HostKind, Target};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+/// What `llc` needs to emit code for a board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardTarget {
+    pub name: &'static str,
+    pub limits: EmbeddedLimits,
+    pub abi: Abi,
+    triple: &'static str,
+    features: &'static str,
+    llvm_abi: &'static str,
+}
+
+/// RV32IMC, the ESP32-C3.
+const C3: BoardTarget = BoardTarget {
+    name: "c3",
+    limits: EmbeddedLimits::C3,
+    abi: Abi::RISCV32,
+    triple: "riscv32-unknown-none-elf",
+    features: "+m,+c,+zicsr,+zifencei",
+    llvm_abi: "ilp32",
+};
+
+/// RV32IMAC, the ESP32-C6.
+const C6: BoardTarget = BoardTarget {
+    name: "c6",
+    limits: EmbeddedLimits::C6,
+    features: "+m,+a,+c,+zicsr,+zifencei",
+    ..C3
+};
+
+impl BoardTarget {
+    /// The board `--board` names, if native builds cover it.
+    pub fn named(name: &str) -> Result<BoardTarget, String> {
+        match name {
+            "c3" => Ok(C3),
+            "c6" => Ok(C6),
+            "rp2040" => Err(
+                "a native RP2040 build is not available yet (Thumb-1 has no tail calls): \
+                 build WebAssembly with `goat build --wasm --target embedded --board rp2040`"
+                    .to_string(),
+            ),
+            _ => Err("--board takes c6, c3 or rp2040".to_string()),
+        }
+    }
+
+    fn llc_args(&self) -> Vec<String> {
+        vec![
+            format!("-mtriple={}", self.triple),
+            format!("-mattr={}", self.features),
+            format!("-target-abi={}", self.llvm_abi),
+            "-O2".to_string(),
+            "-filetype=obj".to_string(),
+        ]
+    }
+}
+
+/// The program's LLVM IR for `board`, or why the backend has none.
+pub fn emit_ir(source: &str, board: &BoardTarget) -> Result<String, Vec<goat::GoatError>> {
+    let target = Target::LlvmEmbedded(board.limits, board.abi);
+    let compiled = goat::compile(source, target, &HostInterface::of(HostKind::Turtle))?;
+    Ok(compiled.into_text())
+}
+
+/// The object code for `ll`, compiled by `llc`.
+pub fn compile_object(ll: &str, board: &BoardTarget) -> Result<Vec<u8>, String> {
+    let llc = find_llc()?;
+    let mut child = Command::new(&llc)
+        .args(board.llc_args())
+        .args(["-", "-o", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run {}: {e}", llc.display()))?;
+    let mut stdin = child.stdin.take().ok_or("llc has no stdin")?;
+    let ll = ll.to_string();
+    let feeder = std::thread::spawn(move || stdin.write_all(ll.as_bytes()));
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("{} did not finish: {e}", llc.display()))?;
+    let _ = feeder.join();
+    if !output.status.success() {
+        return Err(format!(
+            "llc failed for the {} board: {}",
+            board.name,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output.stdout)
+}
+
+const MISSING_LLC: &str = "a native board build needs llc with the RISC-V target: run \
+    `rustup component add llvm-tools` or point GOAT_LLC at one";
+
+/// `$GOAT_LLC`, else the `llc` of the active Rust toolchain's `llvm-tools`
+/// component, else `llc` on `PATH`.
+pub fn find_llc() -> Result<PathBuf, String> {
+    if let Some(named) = std::env::var_os("GOAT_LLC") {
+        let named = PathBuf::from(named);
+        return if runs(&named) {
+            Ok(named)
+        } else {
+            Err(format!(
+                "GOAT_LLC is {}, which does not run",
+                named.display()
+            ))
+        };
+    }
+    rustup_llc()
+        .or_else(|| runs("llc").then(|| PathBuf::from("llc")))
+        .ok_or_else(|| MISSING_LLC.to_string())
+}
+
+/// The `llc` that `rustup component add llvm-tools` puts under the sysroot.
+fn rustup_llc() -> Option<PathBuf> {
+    let output = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .ok()?;
+    let sysroot = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
+    std::fs::read_dir(sysroot.join("lib/rustlib"))
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("bin/llc"))
+        .find(|path| path.is_file())
+}
+
+fn runs(program: impl AsRef<std::ffi::OsStr>) -> bool {
+    Command::new(program)
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success())
+}

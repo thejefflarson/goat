@@ -18,13 +18,24 @@ use super::*;
 /// target guarantees `musttail`. The defaults are the smallest register files
 /// of the 64-bit targets goat builds for (x86-64's six integer registers,
 /// aarch64's eight vector ones), so one body is right on both.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Abi {
     pub int_registers: usize,
     pub float_registers: usize,
     /// `false` for a target whose LLVM backend cannot tail call (thumbv6m): a
     /// tail call that is not a loop is then an error instead of `musttail`.
     pub musttail: bool,
+    /// On a target without `musttail`, a tail call that is not a loop becomes
+    /// an ordinary call whose result is returned, which the call-depth bound
+    /// counts (ADR 0026), instead of an error. A chain of such calls traps at
+    /// the bound where a real tail call would run in constant stack.
+    pub bounded_tails: bool,
+    /// The width of a pointer in the target, 32 or 64 (little-endian either way).
+    pub pointer_bits: u32,
+    /// The calling convention of every goat function: `tailcc` where the
+    /// target's backend has it, else `fastcc`, which keeps register arguments
+    /// and honors `musttail` when nothing spills to the stack.
+    pub convention: &'static str,
 }
 
 impl Abi {
@@ -32,6 +43,22 @@ impl Abi {
         int_registers: 6,
         float_registers: 8,
         musttail: true,
+        bounded_tails: false,
+        pointer_bits: 64,
+        convention: "tailcc",
+    };
+
+    /// RV32 with no floating-point registers (ilp32): a `float` argument travels
+    /// in an integer register, so the two budgets share the eight a-registers.
+    /// LLVM's RISC-V backend has no `tailcc`, and `musttail` under another
+    /// convention needs identical prototypes, so only loops are tail calls.
+    pub const RISCV32: Abi = Abi {
+        int_registers: 6,
+        float_registers: 2,
+        musttail: false,
+        bounded_tails: true,
+        pointer_bits: 32,
+        convention: "fastcc",
     };
 }
 
@@ -262,6 +289,11 @@ impl Module<'_> {
 }
 
 impl<'a> FuncLower<'_, 'a> {
+    /// The calling convention the target's functions use.
+    pub(crate) fn cc(&self) -> &'static str {
+        self.module.options.abi.convention
+    }
+
     /// The LLVM type and operand of each value that is not a `Unit`.
     fn typed_operands(&self, values: &[Val]) -> Vec<(&'static str, String)> {
         let narrow = self.module.narrow();
@@ -328,7 +360,7 @@ impl<'a> FuncLower<'_, 'a> {
         let arguments = self.call_arguments(prefix, &operands)?;
         let ret = self.module.ret_ty(target.ret)?;
         self.finish_call(
-            format!("call tailcc {ret} {name}({arguments})"),
+            format!("call {} {ret} {name}({arguments})", self.cc()),
             target.ret,
             tail,
         )
@@ -380,7 +412,7 @@ impl<'a> FuncLower<'_, 'a> {
         let arguments = self.call_arguments(prefix, &operands)?;
         let ret = self.module.ret_ty(sig.ret)?;
         self.finish_call(
-            format!("call tailcc {ret} {code}({arguments})"),
+            format!("call {} {ret} {code}({arguments})", self.cc()),
             sig.ret,
             tail,
         )
@@ -396,11 +428,22 @@ impl<'a> FuncLower<'_, 'a> {
         if !tail {
             return Ok(Some(self.bound_call(call, ret)));
         }
-        if !self.module.options.abi.musttail {
-            return Err(EmitError::Unsupported(
-                Backend::Native,
-                "a tail call on a target without guaranteed tail calls",
-            ));
+        let abi = self.module.options.abi;
+        if !abi.musttail {
+            if !abi.bounded_tails {
+                return Err(EmitError::Unsupported(
+                    Backend::Native,
+                    "a tail call on a target without guaranteed tail calls",
+                ));
+            }
+            match self.bound_call(call, ret) {
+                Val::Op(ty, operand) => {
+                    let ty = self.module.ret_ty(ty)?;
+                    self.line(format!("ret {ty} {operand}"));
+                }
+                Val::Unit => self.line("ret void".to_string()),
+            }
+            return Ok(None);
         }
         if ret == MTy::Unit {
             self.line(format!("musttail {call}"));
@@ -602,7 +645,11 @@ impl<'a> FuncLower<'_, 'a> {
         };
         let ret = self.module.ret_ty(func.ret)?;
         let name = self.module.func_name(id);
-        self.assemble(&format!("{linkage}tailcc {ret} {name}"), &signature, "")
+        self.assemble(
+            &format!("{linkage}{} {ret} {name}", self.cc()),
+            &signature,
+            "",
+        )
     }
 
     pub(crate) fn lower_group(mut self, index: usize) -> Result<String, EmitError> {
@@ -656,7 +703,7 @@ impl<'a> FuncLower<'_, 'a> {
         }
         let ret = self.module.ret_ty(ret)?;
         self.assemble(
-            &format!("internal tailcc {ret} {name}"),
+            &format!("internal {} {ret} {name}", self.cc()),
             &signature,
             &dispatch,
         )

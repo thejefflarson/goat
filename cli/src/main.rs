@@ -15,6 +15,10 @@
 //!   neither is the turtle's, and one that names both is an error. `--turtle`
 //!   and `--canvas` choose instead, for `run` as well. Release builds are
 //!   machine code; wasm is for development (ADR 0042).
+//! - `goat build --target embedded --board c3|c6 FILE [-o OUT.o]`  compile to a
+//!   RISC-V object for that board, which its firmware links with the board's
+//!   natives (`firmware/esp32/build.sh native`). It needs `llc` with the RISC-V
+//!   target: `rustup component add llvm-tools`, or `$GOAT_LLC`.
 //! - `goat build --wasm FILE [-o OUT]`  compile to a WebAssembly module, which
 //!   needs no clang. `--native` is accepted and changes nothing.
 //! - `goat run FILE [-o OUT.svg] [--timeout MS]`  compile and run under
@@ -37,6 +41,7 @@
 
 use goat::hosts::detect::detect;
 use goat::{EmbeddedLimits, HostInterface, HostKind, Profile, Target};
+use goat_cli::board_build::BoardTarget;
 use goat_cli::native_build::Platform;
 use goat_cli::turtle::TurtleHost;
 use goat_wasmtime::canvas::{Canvas, Event, to_svg};
@@ -60,7 +65,7 @@ fn main() -> ExitCode {
     }
 }
 
-const BUILD_USAGE: &str = "usage: goat build FILE [-o OUT] [--turtle|--canvas] [--target ios-sim] | goat build --wasm FILE [-o OUT] [--target desktop|embedded] [--board c6|c3|rp2040]";
+const BUILD_USAGE: &str = "usage: goat build FILE [-o OUT] [--turtle|--canvas] [--target ios-sim] | goat build --target embedded --board c3|c6 FILE [-o OUT.o] | goat build --wasm FILE [-o OUT] [--target desktop|embedded] [--board c6|c3|rp2040]";
 
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let command = args.get(1).map(String::as_str);
@@ -80,6 +85,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let file = positional(flags).ok_or(BUILD_USAGE)?;
             if flags.iter().any(|a| a == "--wasm") {
                 build_wasm(file, flags)
+            } else if parse_target_flag(flags).ok() == Some(Profile::Embedded) {
+                build_board(file, flags)
             } else {
                 let source = read(file)?;
                 let host = choose_host(file, &source, flags)?;
@@ -165,6 +172,28 @@ fn build_native(
     }
     eprintln!("goat: wrote {}", out.display());
     Ok(ExitCode::SUCCESS)
+}
+
+/// `goat build --target embedded --board B`: write the program as a relocatable
+/// object for board `B`, which the board's firmware links (see `firmware/`).
+fn build_board(file: &str, flags: &[String]) -> Result<ExitCode, String> {
+    let name = board_name(flags)
+        .ok_or("--target embedded needs --board c3|c6 for machine code (or add --wasm for a WebAssembly module)")?;
+    let board = BoardTarget::named(name)?;
+    let source = read(file)?;
+    let host = HostInterface::of(HostKind::Turtle);
+    let ll = goat_cli::board_build::emit_ir(&source, &board)
+        .map_err(|errors| render_errors(file, &source, host.prelude(), &errors))?;
+    let object = goat_cli::board_build::compile_object(&ll, &board)?;
+    let out = parse_out_flag(flags).unwrap_or_else(|| Path::new(file).with_extension("o"));
+    fs::write(&out, object).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+    eprintln!("goat: wrote {}", out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn board_name(args: &[String]) -> Option<&str> {
+    let at = args.iter().position(|a| a == "--board")?;
+    args.get(at + 1).map(String::as_str)
 }
 
 /// The platform `--target` names for a native build: the host's when it is

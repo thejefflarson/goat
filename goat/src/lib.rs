@@ -6,6 +6,7 @@ pub use goat_abi::render::render_trap;
 pub use goat_checker::hir::{Boundary, Span};
 pub use goat_checker::ty::{Group, Row, Ty};
 pub use goat_checker::{ErrorKind, GoatError, Label, Vocab};
+pub use goat_llvm::Abi;
 pub use goat_mir::{
     Host, HostValue, NoHost, Profile, Scene, SceneCommand, SceneHost, SceneSink, check_color,
 };
@@ -36,6 +37,11 @@ pub enum Target {
     /// backend does not cover yet is a compiler error, never a diagnostic about
     /// the program.
     Llvm(Profile),
+    /// LLVM IR for a board's native build: the embedded profile with a call
+    /// depth from `limits` and the argument-passing budget of the board's
+    /// architecture (ADR 0042). The heap is the region the board's firmware
+    /// hands the program, so `limits.heap_bytes` does not apply.
+    LlvmEmbedded(EmbeddedLimits, goat_llvm::Abi),
 }
 
 /// A compiled program.
@@ -69,7 +75,7 @@ pub fn compile(
     let warnings = std::mem::take(&mut checked.typed.warnings);
     let profile = match target {
         Target::Wasm(profile) | Target::Llvm(profile) => profile,
-        Target::Embedded(_) => Profile::Embedded,
+        Target::Embedded(_) | Target::LlvmEmbedded(..) => Profile::Embedded,
         Target::Reloadable | Target::Live => Profile::Desktop,
     };
     let program = goat_mir::mono_for(&checked, profile)?;
@@ -87,6 +93,16 @@ pub fn compile(
         Target::Llvm(_) => goat_llvm::emit(&program)
             .map_err(|e| vec![emit_diagnostic(&e, Span::new(0, source.len()))])?
             .into_bytes(),
+        Target::LlvmEmbedded(limits, abi) => {
+            let options = goat_llvm::EmitOptions {
+                call_depth: limits.call_depth,
+                abi,
+                ..goat_llvm::EmitOptions::default()
+            };
+            goat_llvm::emit_with_options(&program, options)
+                .map_err(|e| vec![emit_diagnostic(&e, Span::new(0, source.len()))])?
+                .into_bytes()
+        }
     };
     Ok(Compiled {
         code,

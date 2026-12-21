@@ -1,17 +1,27 @@
-//! Runs a compiled goat module under WAMR's fast interpreter on an ESP32-C3 or
-//! ESP32-C6 with esp-hal, no ESP-IDF. The chip's gpio, timer and serial are
-//! `goat_board` natives; the shared driver reports the measured memory budget
-//! over the console.
+//! Runs a goat program on an ESP32-C3 or ESP32-C6 with esp-hal, no ESP-IDF:
+//! with the `wamr` feature a compiled module under WAMR's fast interpreter,
+//! with `native` the program's own machine code. The chip's gpio, timer and
+//! serial are `goat_board` natives; the shared driver reports the measured
+//! memory budget over the console.
 
 use esp_hal::delay::Delay;
 use esp_hal::gpio::{AnyPin, Level, Output, OutputConfig};
 use esp_hal::main;
 use esp_hal::time::Instant;
 use goat_board::Board;
+#[cfg(feature = "wamr")]
 use goat_board::driver::{self, Layout};
+#[cfg(feature = "native")]
+use goat_board::native::{self, GoatHost, GoatInstance, Layout};
 
+#[cfg(feature = "wamr")]
 const POOL_BYTES: usize = 280 * 1024;
+#[cfg(feature = "wamr")]
 const OPERAND_STACK_BYTES: u32 = 4096;
+/// The 4-page ESP32-C3 preset's heap (`EmbeddedLimits::C3`) less 24 KiB, which
+/// leaves the stack the call-depth bound needs: the link asserts 64 KiB.
+#[cfg(feature = "native")]
+const HEAP_BYTES: usize = 224 * 1024;
 const STACK_PAINT: u8 = 0x5a;
 const PINS: usize = 32;
 
@@ -25,13 +35,35 @@ const RESERVED_PINS: &[u32] = &[11, 12, 13, 14, 15, 16, 17, 18, 19];
 #[cfg(feature = "c6")]
 const RESERVED_PINS: &[u32] = &[12, 13, 24, 25, 26, 27, 28, 29, 30];
 
+#[cfg(feature = "wamr")]
 static MODULE: &[u8] = include_bytes!(env!("GOAT_WASM_PATH"));
 
+#[cfg(feature = "wamr")]
 #[repr(align(8))]
 struct Pool([u8; POOL_BYTES]);
 
+#[cfg(feature = "wamr")]
 static mut POOL: Pool = Pool([0; POOL_BYTES]);
+#[cfg(feature = "wamr")]
 static mut MODULE_RAM: [u8; MODULE.len()] = [0; MODULE.len()];
+
+#[cfg(feature = "native")]
+#[repr(align(8))]
+struct Heap([u8; HEAP_BYTES]);
+
+#[cfg(feature = "native")]
+static mut HEAP: Heap = Heap([0; HEAP_BYTES]);
+
+#[cfg(feature = "native")]
+unsafe extern "C" {
+    /// The program's export, from the object `goat build` wrote.
+    fn goat_main(
+        host: *const GoatHost,
+        ctx: *mut core::ffi::c_void,
+        instance: *mut GoatInstance,
+    ) -> i32;
+}
+
 static mut CHIP: Option<Chip> = None;
 
 unsafe extern "C" {
@@ -124,25 +156,38 @@ fn main() -> ! {
         (&raw const _stack_start) as usize,
     );
     // SAFETY: the only references to these statics, taken once before use.
-    let (chip, pool, module_ram) = unsafe {
-        (
-            (*core::ptr::addr_of_mut!(CHIP)).insert(Chip {
-                delay: Delay::new(),
-                pins: [const { None }; PINS],
-            }),
-            core::slice::from_raw_parts_mut((&raw mut POOL).cast::<u8>(), POOL_BYTES),
-            core::slice::from_raw_parts_mut((&raw mut MODULE_RAM).cast::<u8>(), MODULE.len()),
-        )
+    let chip = unsafe {
+        (*core::ptr::addr_of_mut!(CHIP)).insert(Chip {
+            delay: Delay::new(),
+            pins: [const { None }; PINS],
+        })
     };
     paint_stack();
-    driver::run(
-        chip,
-        Layout {
-            module: MODULE,
-            module_ram,
-            pool,
-            stack_peak,
-            operand_stack: OPERAND_STACK_BYTES,
-        },
-    )
+    #[cfg(feature = "wamr")]
+    {
+        // SAFETY: as above.
+        let (pool, module_ram) = unsafe {
+            (
+                core::slice::from_raw_parts_mut((&raw mut POOL).cast::<u8>(), POOL_BYTES),
+                core::slice::from_raw_parts_mut((&raw mut MODULE_RAM).cast::<u8>(), MODULE.len()),
+            )
+        };
+        driver::run(
+            chip,
+            Layout {
+                module: MODULE,
+                module_ram,
+                pool,
+                stack_peak,
+                operand_stack: OPERAND_STACK_BYTES,
+            },
+        )
+    }
+    #[cfg(feature = "native")]
+    {
+        // SAFETY: as above.
+        let heap =
+            unsafe { core::slice::from_raw_parts_mut((&raw mut HEAP.0).cast::<u8>(), HEAP_BYTES) };
+        native::run(chip, Layout { heap, stack_peak }, goat_main)
+    }
 }

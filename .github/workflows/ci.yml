@@ -98,10 +98,11 @@ jobs:
         run: bash .github/scripts/start-sccache.sh
 
       # The runner ships a stable Rust toolchain; just add the components we
-      # lint with.
-      - name: Add clippy and rustfmt
+      # lint with, and llvm-tools, whose llc the native board builds run
+      # (cli/tests/board_build.rs).
+      - name: Add clippy, rustfmt and llvm-tools
         if: env.RUST == 'true'
-        run: rustup component add clippy rustfmt
+        run: rustup component add clippy rustfmt llvm-tools
 
       - name: Editor image build context covers the workspace
         run: bash .github/scripts/check-dockerignore.sh
@@ -427,6 +428,22 @@ jobs:
           printf '\0asm\1\0\0\0' > "$GOAT_WASM"
           cargo build --release --locked --target riscv32imc-unknown-none-elf --features c3,jtag
           cargo build --release --locked --target riscv32imac-unknown-none-elf --features c6,jtag
+
+      # The release firmware links the machine code `goat build --target embedded
+      # --board` writes. A stub that defines `goat_main` stands in for the
+      # program, as the empty module does above, so this builds without the CLI.
+      - name: Link the ESP32 native (release) firmware
+        working-directory: firmware/esp32
+        env:
+          GOAT_OBJECT: ${{ runner.temp }}/stub.o
+        run: |
+          rustup component add llvm-tools
+          llc=$(ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llc | head -1)
+          printf 'define i32 @goat_main(ptr %%h, ptr %%c, ptr %%i) {\n  ret i32 0\n}\n' |
+            "$llc" -mtriple=riscv32-unknown-none-elf -mattr=+m,+c -target-abi=ilp32 \
+              -filetype=obj -o "$GOAT_OBJECT"
+          cargo build --release --locked --no-default-features --target riscv32imc-unknown-none-elf \
+            --features c3,jtag,native
 
   # Type-checks and builds the TypeScript web runtime, then runs it against
   # modules compiled by goat_web itself. The runner image's Node 24 executes .ts tests natively.
