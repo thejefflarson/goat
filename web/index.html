@@ -91,6 +91,7 @@
   </section>
   <div id="stage"><canvas id="canvas" width="600" height="600" aria-label="drawing" tabindex="0"></canvas></div>
   <p id="problem-announce" class="visually-hidden" role="status"></p>
+  <p id="editor-status" role="status" hidden></p>
   <section id="problems" aria-labelledby="problems-heading">
     <h2 id="problems-heading">Problems</h2>
     <p id="problem-summary" role="status"></p>
@@ -400,13 +401,35 @@ print("done")
   const native = new URLSearchParams(location.search).get("editor") === "native";
   const mount = native ? (await import("./v/__BUILD__/dist/surface.js")).mountSurface : mountEditor;
 
+  // On the native surface the document is editor/document.goat in a worker of its own.
+  // Without it the textarea edits and undoes by itself.
+  let documents;
+  if (native && compiler && canSupervise()) {
+    try {
+      const { DOCUMENT_BUDGET_MS, DocumentLink } = await import("./v/__BUILD__/dist/document.js");
+      const source = await (await fetch("./v/__BUILD__/document.goat")).text();
+      documents = (view) =>
+        new DocumentLink({
+          compiler,
+          source,
+          view,
+          runner: superviseHighlighter(DOCUMENT_BUDGET_MS),
+          say: (message) => show($("editor-status"), message),
+          now: () => Math.round(performance.now()),
+          after: (ms, run) => setTimeout(run, ms),
+        });
+    } catch {
+      documents = undefined;
+    }
+  }
+
   // Without the compiler the editor still edits; it just neither colors nor checks.
   const editor = mount(sourceHost, EXAMPLES.arrow_draw, compiler, () => host, highlighter, formatter, {
     summary: $("problem-summary"),
     announce: $("problem-announce"),
     list: $("problem-list"),
     bar: $("problem-bar"),
-  });
+  }, documents);
   formatButton.addEventListener("click", async () => {
     await editor.format();
     sourceHost.querySelector(".cm-content, textarea")?.focus();

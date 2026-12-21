@@ -4,14 +4,16 @@
 // polls, because a worker spinning inside wasm can send nothing.
 
 import type { Reloaded } from "./loop.ts";
-import type { EventKind, HostEvent, RawEdit, RawSpan, RawSwatch } from "./scene.ts";
+import type { EventKind, HostEvent, RawBind, RawDoc, RawEdit, RawSpan, RawSwatch } from "./scene.ts";
 
 // `highlight` runs a program over the editor vocabulary (the highlighter, which
 // draws spans, or the formatter, which draws edits): it draws once per `Edited`
 // input, not once per animation frame, and has no canvas.
+// `document` runs a program over the document vocabulary: it draws once per input
+// event, and the page applies the `Doc` it drew when it answers the last event sent.
 // `theme` runs a program over the theme vocabulary: it draws once, on start,
 // and takes no input.
-export type Mode = "interactive" | "once" | "highlight" | "theme";
+export type Mode = "interactive" | "once" | "highlight" | "theme" | "document";
 
 export type ToWorker =
   | {
@@ -32,6 +34,7 @@ export type FromWorker =
   | { type: "output"; lines: string[] }
   | { type: "spans"; ticket: number; spans: RawSpan[]; edits: RawEdit[] }
   | { type: "swatches"; swatches: RawSwatch[] }
+  | { type: "doc"; ticket: number; doc: RawDoc; binds: RawBind[] }
   | { type: "finished" }
   | { type: "failed"; message: string };
 

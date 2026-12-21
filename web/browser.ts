@@ -35,9 +35,9 @@ export function superviseCanvas(canvas: HTMLCanvasElement): SupervisedPage {
 
 // A supervisor for a highlighter (ADR 0021): the same worker and the same
 // preemption, with no stage, over a 1x1 surface the worker never draws on.
-// A call stuck past `HIGHLIGHT_BUDGET_MS` is terminated; the editor falls back
-// to the built-in tokenizer.
-export function superviseHighlighter(): Supervisor {
+// A call stuck past `HIGHLIGHT_BUDGET_MS`, or `budgetMs` where given, is terminated;
+// the editor falls back to the built-in tokenizer.
+export function superviseHighlighter(budgetMs = HIGHLIGHT_BUDGET_MS): Supervisor {
   return new Supervisor(
     {
       spawn: () => new Worker(new URL("./worker.js", import.meta.url), { type: "module" }) as unknown as WorkerLike,
@@ -49,7 +49,7 @@ export function superviseHighlighter(): Supervisor {
       },
     },
     globalThis,
-    { frameMs: HIGHLIGHT_BUDGET_MS },
+    { frameMs: budgetMs },
   );
 }
 

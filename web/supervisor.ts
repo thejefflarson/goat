@@ -15,7 +15,7 @@ import {
   type ToWorker,
   missingCapability,
 } from "./protocol.ts";
-import type { EventKind, HostEvent, RawEdit, RawSpan, RawSwatch } from "./scene.ts";
+import type { EventKind, HostEvent, RawBind, RawDoc, RawEdit, RawSpan, RawSwatch } from "./scene.ts";
 
 export const RUN_ONCE_BUDGET_MS = 10_000;
 export const POLL_MS = 100;
@@ -61,6 +61,9 @@ export interface RunSink {
   // A `theme` program drew its swatches: the program's own words, to be
   // validated before use.
   onSwatches?(swatches: RawSwatch[]): void;
+  // A `document` program drew its document and chords for the input sent with
+  // `ticket`: the program's own words, to be validated before use.
+  onDoc?(ticket: number, doc: RawDoc, binds: RawBind[]): void;
   onFinished?(): void;
   // A trap, a worker error, or a stuck program the supervisor stopped.
   onFailed(message: string): void;
@@ -135,7 +138,8 @@ export class Supervisor implements Runner {
   }
 
   // Delivers a host event to the running program; a `highlight` program's
-  // answer comes back through `onSpans` with the same `ticket`.
+  // answer comes back through `onSpans`, and a `document` program's through
+  // `onDoc`, with the same `ticket`.
   input(event: HostEvent, ticket?: number): void {
     const session = this.#session;
     if (session?.ready && session.subscriptions.has(event.kind)) {
@@ -196,6 +200,9 @@ export class Supervisor implements Runner {
         break;
       case "swatches":
         session.sink.onSwatches?.(message.swatches);
+        break;
+      case "doc":
+        session.sink.onDoc?.(message.ticket, message.doc, message.binds);
         break;
       case "finished":
         session.sink.onFinished?.();

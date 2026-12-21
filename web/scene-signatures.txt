@@ -10,3 +10,5 @@ text number number string string
 span int int string
 edit int int int int
 swatch string string string
+doc int string int int bool bool
+bind string string

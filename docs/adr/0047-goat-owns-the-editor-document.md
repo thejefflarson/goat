@@ -96,3 +96,33 @@ goat's own text, so it is one undo step in the `command` group, which no typing 
 it goes through the change log like undo does. A command that would change nothing starts no step.
 `Mod-l` only moves the selection, so it keeps the revision. The chord name format is documented on
 `Vocab::document`.
+
+### Note (2026-12-21): connecting the surface (M5)
+
+`web/document.ts` links the textarea to the program, which runs in a supervised Worker of its own
+(`web/browser.ts`, ADR 0021) behind `?editor=native`.
+
+- **Applying a Doc.** Every event the host sends has a ticket, and the worker answers with a `Doc`
+  carrying the ticket of the event it answers. The host applies a `Doc` only when its ticket is the last
+  one sent and no composition is running, replacing the stretch between the common prefix and suffix
+  with `setRangeText`. A `Doc` made before the program heard of the caret the widget has since moved
+  never takes the caret back: the host sends `Selected` instead.
+- **IME.** `compositionstart` stops all reporting. `compositionend` sends one `ime` change, or a
+  `Selected` if the composition changed nothing, so a `Doc` dropped during composition is replaced.
+- **History.** `historyUndo` and `historyRedo` input events are cancelled and sent as `Pressed` `Mod-z`
+  and `Mod-Shift-z`, only while the program answers. Key presses are intercepted only when the chord
+  is in the latest `Bind` list, and is Enter or holds `Mod` or `Alt`.
+- **Announcement.** The label of a command is spoken in the polite live region when the program answers it.
+- **Failure.** When the program traps or is stopped, the widget keeps its text and its native undo,
+  `#editor-status` reads "Undo history reset: the editor had to restart, and your code is safe.", and
+  the host starts a fresh program from the widget's text, so no character is lost. Three failures
+  within 60 seconds end the restarts, and the status reads "Editor shortcuts are off: the editor
+  couldn't restart. Typing and undo still work."
+- **Cap.** A `Doc` that removes text from a widget over 1 MiB says "Too much text: the editor holds up
+  to 1 MB of code, so that change was taken back." A text over the cap is never loaded into the program,
+  which would refuse it and then show an older text: the widget keeps its own behaviour.
+- **Gate.** `web/document.bench.ts --gate 16` runs in the `web-runtime` CI job: 50 warm-up and 500
+  timed keystrokes (each a change and a caret move, both answered) into a 5 KB file and a 1 MiB file,
+  on a real thread. It fails if either 95th percentile passes 16 ms. The host finds the changed stretch
+  and its byte offsets without a scan of the whole text, since that scan, not the worker, cost most of
+  a keystroke at 1 MiB.

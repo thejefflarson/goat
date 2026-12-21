@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { compile, compileLive } from "./compile.ts";
+import { compile, compileDocument, compileLive } from "./compile.ts";
 import { type FromWorker, Heartbeat, type ToWorker } from "./protocol.ts";
 import { compiler } from "./test-compiler.ts";
 import { createWorkerCore } from "./worker-core.ts";
@@ -202,4 +202,46 @@ test("a reload with nothing running, or into a program started the plain way, is
   await run("interactive", KEYS);
   await core.handle({ type: "reload", module: await moduleOf(KEYS, compileLive) });
   assert.deepEqual(posted.map((m) => m.type), ["reload_failed", "ready", "reload_failed"]);
+});
+
+const DOCUMENT = readFileSync(new URL("../editor/document.goat", import.meta.url), "utf8");
+
+test("a document program answers each event with its whole Doc and chords, under the heartbeat", async () => {
+  const { core, posted } = worker();
+  const compiled = await compileDocument(compiler, DOCUMENT);
+  if (!compiled.ok) assert.fail(compiled.diagnostics);
+  const heartbeat = new Heartbeat();
+  await core.handle({ type: "run", mode: "document", module: compiled.module, compiler, canvas: fakeSurface().canvas, heartbeat: heartbeat.buffer });
+  assert.deepEqual(posted.map((m) => m.type), ["ready"]);
+  assert.deepEqual((posted[0] as Extract<FromWorker, { type: "ready" }>).subscriptions, ["Loaded", "Changed", "Selected", "Pressed"]);
+  const afterSetup = heartbeat.read();
+  await core.handle({ type: "input", event: { kind: "Loaded", text: "  héllo" }, ticket: 4 });
+  assert.equal(heartbeat.read(), afterSetup + 4, "update and draw are each inside the heartbeat");
+  await core.handle({ type: "input", event: { kind: "Changed", base: 1, from: 8, to: 8, text: "!", group: "type", time: 1 }, ticket: 5 });
+  await core.handle({ type: "input", event: { kind: "Pressed", base: 1, chord: "Enter", time: 2 }, ticket: 6 });
+  const docs = posted.slice(1) as Array<Extract<FromWorker, { type: "doc" }>>;
+  assert.deepEqual(docs.map((m) => [m.type, m.ticket, m.doc.text]), [
+    ["doc", 4, "  héllo"],
+    ["doc", 5, "  héllo!"],
+    ["doc", 6, "\n  héllo!"],
+  ]);
+  assert.equal(docs[0]!.doc.rev, 1);
+  assert.equal(docs[1]!.doc.rev, 2);
+  assert.ok(docs[0]!.binds.some((bind) => bind.chord === "Mod-z" && bind.label !== ""));
+  assert.equal(Heartbeat.busy(heartbeat.read()), false);
+});
+
+test("a document program that draws no document fails the run instead of answering with nothing", async () => {
+  const { core, posted } = worker();
+  const silent = `init = {n: 0}
+update = program(model, event) do
+  match event do Loaded(load) then model else model done
+done
+draw = program(model) do [] done
+`;
+  const compiled = await compileDocument(compiler, silent);
+  if (!compiled.ok) assert.fail(compiled.diagnostics);
+  await core.handle({ type: "run", mode: "document", module: compiled.module, compiler, canvas: fakeSurface().canvas, heartbeat: new Heartbeat().buffer });
+  await core.handle({ type: "input", event: { kind: "Loaded", text: "x" }, ticket: 1 });
+  assert.deepEqual(posted.map((m) => m.type), ["ready", "failed"]);
 });

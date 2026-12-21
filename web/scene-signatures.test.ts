@@ -39,12 +39,14 @@ test("each scene import takes the golden arity and records the golden field type
     const call = scene[name]!;
     assert.equal(call.length, params.length, `scene.${name} arity`);
     recording.commands.length = 0;
-    // An Int crosses the wasm boundary as a BigInt and is recorded as a number.
-    call(...params.map((type) => (type === "string" ? newString(exports, "red") : type === "int" ? 1n : 1.5)));
+    // An Int crosses the wasm boundary as a BigInt and is recorded as a number; a Bool
+    // crosses as an i32 and is recorded as a boolean.
+    const sample = { string: newString(exports, "red"), int: 1n, bool: 1 } as Record<string, number | bigint>;
+    call(...params.map((type) => sample[type] ?? 1.5));
     assert.equal(recording.commands.length, 1, `scene.${name} records one command`);
     const [{ kind, ...fields }] = recording.commands as [{ kind: string }];
     assert.equal(kind, name);
-    const recorded = params.map((type) => (type === "int" ? "number" : type));
+    const recorded = params.map((type) => (type === "int" ? "number" : type === "bool" ? "boolean" : type));
     assert.deepEqual(Object.values(fields).map((value) => typeof value), recorded, `scene.${name} fields`);
   }
 });
