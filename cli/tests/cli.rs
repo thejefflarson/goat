@@ -674,14 +674,23 @@ fn stderr(out: &Output) -> String {
 }
 
 fn run_with_env(source: &str, key: &str, value: &str) -> Output {
+    run_in_env(source, &[(key, Some(value))])
+}
+
+/// `goat run` on `source` with each variable set to its value, or unset for `None`.
+fn run_in_env(source: &str, vars: &[(&str, Option<&str>)]) -> Output {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("p.goat");
     fs::write(&path, source).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_goat"))
-        .args(["run", path.to_str().unwrap()])
-        .env(key, value)
-        .output()
-        .expect("run goat")
+    let mut command = Command::new(env!("CARGO_BIN_EXE_goat"));
+    command.args(["run", path.to_str().unwrap()]);
+    for &(key, value) in vars {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
+    command.output().expect("run goat")
 }
 
 const TASKS_THAT_PRINT: &str = "a = spawn(program() do print(\"task a\") done);
@@ -735,7 +744,11 @@ job.receive()";
 #[test]
 fn goat_deterministic_prints_the_tasks_in_a_fixed_order() {
     for _ in 0..5 {
-        let out = run_with_env(TASKS_THAT_PRINT, "GOAT_DETERMINISTIC", "1");
+        // Pulley, which CI's Pulley lane selects, runs each task at spawn and has no scheduler.
+        let out = run_in_env(
+            TASKS_THAT_PRINT,
+            &[("GOAT_DETERMINISTIC", Some("1")), ("GOAT_RUNTIME", None)],
+        );
         assert!(out.status.success(), "{}", stderr(&out));
         assert_eq!(stdout(&out), "root\ntask a\ntask b\nroot again\n");
     }

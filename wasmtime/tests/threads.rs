@@ -13,7 +13,11 @@ fn compile(source: &str) -> Vec<u8> {
 }
 
 fn run(source: &str) -> Result<(Vec<String>, u32), String> {
-    let finished = goat_wasmtime::run_to_end(&compile(source), goat::NoHost)?;
+    let finished = goat_wasmtime::run_to_end_scheduled(
+        &compile(source),
+        goat::NoHost,
+        goat_wasmtime::Schedule::Free,
+    )?;
     match finished.result {
         Ok(live) => Ok((finished.printed, live)),
         Err(stopped) => Err(stopped.message),

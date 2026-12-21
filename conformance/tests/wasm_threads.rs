@@ -5,6 +5,7 @@
 
 use conformance::interpret_on;
 use goat::{HostInterface, HostKind, NoHost, Profile, Target};
+use goat_wasmtime::Schedule;
 use std::fs;
 
 /// Runs per program: enough for the scheduler to interleave differently.
@@ -15,7 +16,7 @@ fn threaded(src: &str) -> goat_wasmtime::Finished<NoHost> {
     let module = goat::compile(src, Target::WasmThreads, &host)
         .unwrap_or_else(|e| panic!("compiles {src:?}: {e:?}"))
         .code;
-    goat_wasmtime::run_to_end(&module, NoHost).expect("module runs")
+    goat_wasmtime::run_to_end_scheduled(&module, NoHost, Schedule::Free).expect("module runs")
 }
 
 /// What the program prints under the interpreter, which must also leave nothing allocated.
@@ -341,7 +342,12 @@ fn a_task_cannot_use_the_hosts_functions_but_the_root_can() {
         let module = goat::compile(&format!("{declare}{body}"), Target::WasmThreads, &host)
             .unwrap()
             .code;
-        goat_wasmtime::run_to_end(&module, conformance::TestHost::default()).unwrap()
+        goat_wasmtime::run_to_end_scheduled(
+            &module,
+            conformance::TestHost::default(),
+            Schedule::Free,
+        )
+        .unwrap()
     };
     let root = run("note(1);\nprint(\"root noted\")");
     assert_eq!(root.host.log, ["note(1)"]);

@@ -778,13 +778,15 @@ pub fn run_to_end_deterministic<H: Host + 'static>(
 }
 
 /// Like [`run_to_end`], with a threaded module's tasks taking turns as `schedule` says rather
-/// than as `GOAT_DETERMINISTIC` and `GOAT_THREADS` ask.
+/// than as `GOAT_DETERMINISTIC` and `GOAT_THREADS` ask. It runs on the threaded Cranelift engine
+/// whatever `GOAT_RUNTIME` says, since Pulley cannot load a threaded module.
 pub fn run_to_end_scheduled<H: Host + 'static>(
     wasm: &[u8],
     host: H,
     schedule: Schedule,
 ) -> Result<Finished<H>, String> {
-    run_in(&engine()?, wasm, host, (None, None), schedule)
+    let engine = build_engine(&threaded_config())?;
+    run_in(&engine, wasm, host, (None, None), schedule)
 }
 
 fn run_in<H: Host + 'static>(
