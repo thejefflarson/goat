@@ -116,7 +116,8 @@ export function readString(memory: WebAssembly.Memory, ptr: number): string {
   if (start + STR_BYTES > data.byteLength) throw new Error("string out of bounds");
   const len = new DataView(data).getUint32(start + STR_LEN, true);
   if (start + STR_BYTES + len > data.byteLength) throw new Error("string out of bounds");
-  return new TextDecoder().decode(new Uint8Array(data, start + STR_BYTES, len));
+  // A decoder refuses a view of shared memory, which a threaded program's is.
+  return new TextDecoder().decode(new Uint8Array(data, start + STR_BYTES, len).slice());
 }
 
 function finite(name: string, x: number): number {

@@ -18,8 +18,9 @@ import {
   startLoop,
 } from "./loop.ts";
 import { createPolicy } from "./policy.ts";
-import { type FromWorker, Heartbeat, type ToWorker } from "./protocol.ts";
+import { type FromWorker, type GroupLink, Heartbeat, type ToWorker } from "./protocol.ts";
 import { animate, run, stopMessage } from "./runtime.ts";
+import { runRoot, runTask } from "./threaded.ts";
 import { CanvasScene, DocScene, type DrawingContext, type HostEvent, SpanScene, SwatchScene, constructEvent, subscriptions } from "./scene.ts";
 
 export interface WorkerCoreEnv {
@@ -175,9 +176,22 @@ export function createWorkerCore(env: WorkerCoreEnv) {
     env.post({ type: "finished" });
   };
 
+  // The root of a threaded program: its tasks' lines reach the page as they print, and the
+  // page answers `settle` once the tasks have ended.
+  const runThreadedRoot = async (message: Extract<ToWorker, { type: "run" }> & { group: GroupLink }) => {
+    const heartbeat = new Heartbeat(message.heartbeat);
+    const { commands, liveAllocs } = await runRoot(message.module, { post: env.post, heartbeat, link: message.group });
+    await animate(message.canvas, commands, { raf: (frame) => void env.raf(frame) });
+    env.post({ type: "finished", liveAllocs });
+  };
+
   return {
     async handle(message: ToWorker): Promise<void> {
       try {
+        if (message.type === "task") {
+          const heartbeat = new Heartbeat(message.heartbeat);
+          return await runTask(message.module, { post: env.post, heartbeat, link: message.group }, message);
+        }
         if (message.type === "input") {
           if (highlighter) return highlight(highlighter, message.event, message.ticket);
           if (document) return answer(document, message.event, message.ticket);
@@ -187,6 +201,7 @@ export function createWorkerCore(env: WorkerCoreEnv) {
         if (message.mode === "highlight") return await runHighlighter(message);
         if (message.mode === "document") return await runDocument(message);
         if (message.mode === "theme") return await runTheme(message);
+        if (message.mode === "once" && message.group) return await runThreadedRoot({ ...message, group: message.group });
         await (message.mode === "interactive" ? runInteractiveProgram(message) : runOnceProgram(message));
       } catch (e) {
         env.post({ type: "failed", message: `your program stopped: ${stopMessage(e)}` });

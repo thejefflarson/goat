@@ -159,7 +159,7 @@ impl Mono<'_> {
             ExprKind::Builtin(builtin) => self.builtin_value(cx, *builtin, e),
             ExprKind::Trap(message) => {
                 let message = if message == WAITING_FOR_A_MESSAGE {
-                    self.src.profile.waiting_message()
+                    self.src.waiting
                 } else {
                     message
                 };

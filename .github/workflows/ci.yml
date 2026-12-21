@@ -41,6 +41,7 @@ jobs:
       native: ${{ steps.paths.outputs.native }}
       firmware: ${{ steps.paths.outputs.firmware }}
       qemu: ${{ steps.paths.outputs.qemu }}
+      headers: ${{ steps.paths.outputs.headers }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,7 +53,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          .github/scripts/changed.sh rust native firmware qemu >> "$GITHUB_OUTPUT"
+          .github/scripts/changed.sh rust native firmware qemu headers >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
   # Runs on every PR so the structure lints, which cover every tracked file,
@@ -93,6 +94,14 @@ jobs:
           .github/scripts/structure-test.sh
           .github/scripts/fork-gate-test.sh
           .github/scripts/require-on-main-test.sh
+
+      # nginx drops the server-level add_header lines from any block that declares its own, so
+      # one location-level add_header would silently end cross-origin isolation on the live site.
+      - name: Isolation headers reach every response
+        if: needs.changes.outputs.headers == 'true'
+        run: |
+          .github/scripts/headers-test.sh
+          .github/scripts/headers-check.sh
 
       - name: Start sccache
         if: env.RUST == 'true'
