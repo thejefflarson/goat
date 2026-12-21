@@ -18,42 +18,41 @@ entry:
   %v1 = getelementptr inbounds i8, ptr @goat.static.0, i64 8
   %v2 = load i32, ptr %v1
   %v3 = zext i32 %v2 to i64
-  %v4 = sub i64 2, 1
-  %v5 = getelementptr inbounds i8, ptr @goat.static.0, i64 8
-  %v6 = load i32, ptr %v5
-  %v7 = zext i32 %v6 to i64
-  %v8 = icmp uge i64 %v4, %v7
-  br i1 %v8, label %trap9, label %go10
-trap9:
-  %v11 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
-  %v12 = load ptr, ptr %v11
-  %v13 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
-  %v14 = load ptr, ptr %v13
-  %v15 = getelementptr inbounds %goat_host, ptr %v12, i32 0, i32 9
-  %v16 = load ptr, ptr %v15
-  call void %v16(ptr %v14, ptr @goat.text.0, i64 35) noreturn nounwind
+  %v4 = getelementptr inbounds i8, ptr @goat.static.0, i64 8
+  %v5 = load i32, ptr %v4
+  %v6 = zext i32 %v5 to i64
+  %v7 = icmp uge i64 1, %v6
+  br i1 %v7, label %trap8, label %go9
+trap8:
+  %v10 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
+  %v11 = load ptr, ptr %v10
+  %v12 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
+  %v13 = load ptr, ptr %v12
+  %v14 = getelementptr inbounds %goat_host, ptr %v11, i32 0, i32 9
+  %v15 = load ptr, ptr %v14
+  call void %v15(ptr %v13, ptr @goat.text.0, i64 35) noreturn nounwind
   unreachable
-go10:
-  %v17 = add i64 %v4, 12
-  %v18 = getelementptr inbounds i8, ptr @goat.static.0, i64 %v17
-  %v19 = load i8, ptr %v18
-  %v20 = zext i8 %v19 to i64
-  %v21 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %v3, i64 %v20)
-  %v22 = extractvalue { i64, i1 } %v21, 1
-  br i1 %v22, label %trap23, label %go24
-trap23:
-  %v25 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
-  %v26 = load ptr, ptr %v25
-  %v27 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
-  %v28 = load ptr, ptr %v27
-  %v29 = getelementptr inbounds %goat_host, ptr %v26, i32 0, i32 9
-  %v30 = load ptr, ptr %v29
-  call void %v30(ptr %v28, ptr @goat.text.1, i64 23) noreturn nounwind
+go9:
+  %v16 = add i64 1, 12
+  %v17 = getelementptr inbounds i8, ptr @goat.static.0, i64 %v16
+  %v18 = load i8, ptr %v17
+  %v19 = zext i8 %v18 to i64
+  %v20 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %v3, i64 %v19)
+  %v21 = extractvalue { i64, i1 } %v20, 1
+  br i1 %v21, label %trap22, label %go23
+trap22:
+  %v24 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
+  %v25 = load ptr, ptr %v24
+  %v26 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
+  %v27 = load ptr, ptr %v26
+  %v28 = getelementptr inbounds %goat_host, ptr %v25, i32 0, i32 9
+  %v29 = load ptr, ptr %v28
+  call void %v29(ptr %v27, ptr @goat.text.1, i64 23) noreturn nounwind
   unreachable
-go24:
-  %v31 = extractvalue { i64, i1 } %v21, 0
+go23:
+  %v30 = extractvalue { i64, i1 } %v20, 0
   call void @goat.release(ptr %inst, ptr @goat.static.0, i32 0)
-  ret i64 %v31
+  ret i64 %v30
 }
 
 define i32 @goat_main(ptr %host, ptr %ctx, ptr %inst) nounwind {

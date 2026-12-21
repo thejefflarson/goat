@@ -204,7 +204,7 @@ fn a_reload_keeps_what_it_can_when_a_method_body_changes() {
 const MIXED: &str = r##"
 tag Mode = Run(_) | Idle
 init = {
-  built: char_at("hello", 2),
+  built: char_at("hello", 1),
   literal: "lit",
   mode: Run(3),
   idle: Idle,

@@ -120,7 +120,9 @@ turtle.**
   `tag List = Empty | Link(_, List)`.
 - **Kid-facing names are plain words** (Pyret/Logo/Scratch heritage), not CS
   jargon. See the prelude table in Phase 8.
-- **List indexing is 1-based** (`item(xs, 1)` is the first item).
+- **Positions count from 0** (`item(xs, 0)` is the first item), and a negative
+  position counts from the end (`item(xs, -1)` is the last), Python-style
+  (owner, 2026-12-20). `byte_at` and `char_at` follow.
 - **No named types.** Kids never write type declarations, and there is no
   advanced tier of them either (owner, 2026-12-05). Tag declarations are the
   only data declarations.
@@ -544,7 +546,7 @@ done
 | append to end | `add(xs, x)` |
 | `concat` | `join(a, b)` (also strings; `appendable` constraint) |
 | `length` | `length(xs)` |
-| `nth` (1-based) | `item(xs, 1)` |
+| `nth` | `item(xs, 0)` |
 | `head` / `tail` | `first(xs)` / `rest(xs)` |
 | `map` | name TBD (`change_each`?) |
 | `iter` (for effects) | `each(xs, f)` |
@@ -561,13 +563,13 @@ the table:
 - `count(xs, test)` is how many items pass `test`; `length` counts them all.
 - `sum`, `biggest`, `smallest` and `sort` work on numbers.
 - `byte_length(s)` and `byte_at(s, i)` read a string's UTF-8 bytes (bytes, not
-  characters, per ADR 0009). `byte_at` counts from 1 like `item`, gives an
-  `Int`, and traps outside the string. Both are `foreign "text"` bindings that
+  characters, per ADR 0009). `byte_at` counts from 0 like `item` (negative
+  positions count from the end), gives an `Int`, and traps outside the string. Both are `foreign "text"` bindings that
   mono lowers to MIR's `StrLen` and `StrByte`, the way `sqrt` and `truncate`
   lower to `FloatFn` (ADR 0017); neither allocates.
 - `char_count(s)` and `char_at(s, i)` count Unicode code points, not graphemes
-  (UAX #29 tables cost space on wasm and the RP2040). `char_at` counts from 1,
-  traps outside the string, and returns a new one-code-point `String` allocated
+  (UAX #29 tables cost space on wasm and the RP2040). `char_at` counts from 0
+  (negative positions count from the end), traps outside the string, and returns a new one-code-point `String` allocated
   through the runtime allocator (`rc = 1`, freed by the normal drop path; on the
   embedded profile it draws on the fixed arena and traps when it is full, ADR
   0026). They lower to MIR's `StrChars` and `StrChar`. Each is O(n).

@@ -430,18 +430,18 @@ pub enum Expr {
     HandleEq(Local, Local),
     /// The number of UTF-8 bytes in a string; borrows it.
     StrLen(Local),
-    /// The byte (`0..=255`) of a string at a 1-based position held in an `Int`
-    /// local; borrows the string. A position outside `1..=StrLen` traps with
-    /// `BYTE_OUT_OF_RANGE`.
+    /// The byte (`0..=255`) of a string at a 0-based position held in an `Int`
+    /// local; borrows the string. A position outside `0..StrLen`, a negative
+    /// one included, traps with `BYTE_OUT_OF_RANGE`.
     StrByte(Local, Local),
     /// The number of code points in a string, counted as the bytes that are
     /// not UTF-8 continuation bytes; borrows it.
     StrChars(Local),
-    /// A new one-code-point string (`rc = 1`) from the code point at a 1-based
+    /// A new one-code-point string (`rc = 1`) from the code point at a 0-based
     /// position held in an `Int` local; borrows the string. A position outside
-    /// `1..=StrChars` traps with `BYTE_OUT_OF_RANGE`. A code point is a lead
-    /// byte and the continuation bytes after it, so the copy never leaves the
-    /// string even when it is not valid UTF-8.
+    /// `0..StrChars`, a negative one included, traps with `BYTE_OUT_OF_RANGE`.
+    /// A code point is a lead byte and the continuation bytes after it, so the
+    /// copy never leaves the string even when it is not valid UTF-8.
     StrChar(Local, Local),
     /// The address of the heap object a pointer refers to, as an `Int` that
     /// identifies it for as long as it lives; borrows the pointer.

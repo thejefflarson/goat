@@ -62,13 +62,21 @@ done
 # Drops the fraction: `truncate(-2.5)` is `-2`.
 truncate = foreign "math" "truncate" (Number) -> Int
 
-# `item(xs, 1)` is the first item. Counting down by an `Int` makes the position
-# an `Int`, so `item(xs, 7.5)` is rejected where it is called.
-item = program(xs, n) do
+# Walks `n` items in; `n` counts down by an `Int`, which makes it an `Int`.
+item_from = program(xs, n) do
   match xs do
-    [head, ...tail] then if n == 1 then head else item(tail, n - truncate(1)) done
+    [head, ...tail] then if n == 0 then head else item_from(tail, n - truncate(1)) done
     [] then trap("item past the end of the list")
   done
+done
+
+# `item(xs, 0)` is the first item and `item(xs, -1)` the last: a negative
+# position counts from the end. `item(xs, 7.5)` is rejected where it is called.
+item = program(xs, n) do
+  if n < 0 then
+    from_start = length(xs) + n
+    if from_start < 0 then trap("item before the start of the list") else item_from(xs, from_start) done
+  else item_from(xs, n) done
 done
 
 each = program(xs, f) do
@@ -172,16 +180,18 @@ sqrt = foreign "math" "sqrt" (Number) -> Number
 # How many bytes of UTF-8 a string holds, not how many characters: `"é"` is 2.
 byte_length = foreign "text" "byte_length" (String) -> Int
 
-# The byte (0 to 255) at a position of a string, counting from 1 like `item`.
-# A position outside the string stops the program.
+# The byte (0 to 255) at a position of a string, counting from 0 like `item`; a
+# negative position counts from the end. A position outside the string stops the
+# program.
 byte_at = foreign "text" "byte_at" (String, Int) -> Int
 
 # How many Unicode code points a string holds: `"é"` is 1. Some things that look
 # like one character are several code points: a thumbs-up with a skin tone is 2.
 char_count = foreign "text" "char_count" (String) -> Int
 
-# The code point at a position of a string, counting from 1 like `item`, as a new
-# one-character string. A position outside the string stops the program.
+# The code point at a position of a string, counting from 0 like `item`, as a new
+# one-character string; a negative position counts from the end. A position
+# outside the string stops the program.
 char_at = foreign "text" "char_at" (String, Int) -> String
 
 # The nearest whole number below: `floor(-2.5)` is `-3`.

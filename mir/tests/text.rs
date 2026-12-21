@@ -168,7 +168,7 @@ fn str_eq_wants_strings() {
     );
 }
 
-/// `StrByte` at the 1-based `position` of the string `text`, string dropped.
+/// `StrByte` at the 0-based `position` of the string `text`, string dropped.
 fn byte_at(text: &str, position: i64) -> Program {
     let body = let_(
         0,
@@ -204,8 +204,8 @@ fn str_len_counts_bytes() {
 }
 
 #[test]
-fn str_byte_counts_from_one() {
-    for (position, byte) in [(1, 195), (2, 169), (3, 97)] {
+fn str_byte_counts_from_zero() {
+    for (position, byte) in [(0, 195), (1, 169), (2, 97)] {
         let out = run_verified(&byte_at("éa", position));
         assert_eq!(out.value, Value::Int(byte), "position {position}");
     }
@@ -213,7 +213,7 @@ fn str_byte_counts_from_one() {
 
 #[test]
 fn str_byte_outside_the_string_traps() {
-    for position in [0, 4, -1, i64::MIN, i64::MAX] {
+    for position in [3, 4, -1, i64::MIN, i64::MAX] {
         let p = byte_at("éa", position);
         assert_eq!(verify(&p), Ok(()));
         assert_eq!(
@@ -223,7 +223,7 @@ fn str_byte_outside_the_string_traps() {
         );
     }
     assert_eq!(
-        run(&byte_at("", 1)),
+        run(&byte_at("", 0)),
         Err(InterpError::Trap(BYTE_OUT_OF_RANGE.into()))
     );
 }
@@ -268,7 +268,7 @@ fn the_string_functions_want_a_string_and_an_int_position() {
     );
 }
 
-/// `StrChar` at the 1-based `position` of `text`, giving the new string's byte
+/// `StrChar` at the 0-based `position` of `text`, giving the new string's byte
 /// length; both strings dropped.
 fn char_at_length(text: &str, position: i64) -> Program {
     let body = let_(
@@ -314,7 +314,7 @@ fn str_chars_counts_code_points() {
 
 #[test]
 fn str_char_copies_one_code_point_into_a_counted_string() {
-    for (position, bytes) in [(1, 1), (2, 2), (3, 3), (4, 4), (5, 1)] {
+    for (position, bytes) in [(0, 1), (1, 2), (2, 3), (3, 4), (4, 1)] {
         let out = run_verified(&char_at_length("aé日🐐b", position));
         assert_eq!(out.value, Value::Int(bytes), "position {position}");
         assert_eq!(out.live_allocations, 0, "position {position}");
@@ -323,7 +323,7 @@ fn str_char_copies_one_code_point_into_a_counted_string() {
 
 #[test]
 fn str_char_outside_the_string_traps() {
-    for position in [0, 6, -1, i64::MIN, i64::MAX] {
+    for position in [5, 6, -1, i64::MIN, i64::MAX] {
         let p = char_at_length("aé日🐐b", position);
         assert_eq!(verify(&p), Ok(()));
         assert_eq!(
@@ -333,7 +333,7 @@ fn str_char_outside_the_string_traps() {
         );
     }
     assert_eq!(
-        run(&char_at_length("", 1)),
+        run(&char_at_length("", 0)),
         Err(InterpError::Trap(BYTE_OUT_OF_RANGE.into()))
     );
 }

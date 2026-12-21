@@ -191,10 +191,10 @@ fn strings_are_read_copied_and_compared() {
         "s = \"h\u{e9}llo\"\n\
          print(byte_length(s));\n\
          print(char_count(s));\n\
-         print(byte_at(s, 2));\n\
-         print(char_at(s, 2));\n\
-         print(char_at(s, 2) == \"\u{e9}\");\n\
-         char_at(s, 1)",
+         print(byte_at(s, 1));\n\
+         print(char_at(s, 1));\n\
+         print(char_at(s, 1) == \"\u{e9}\");\n\
+         char_at(s, 0)",
     )
     .run(NoHost)
     .unwrap();
@@ -206,10 +206,10 @@ fn strings_are_read_copied_and_compared() {
 fn a_position_outside_a_string_traps() {
     need_clang!();
     for source in [
-        "byte_at(\"hi\", 3)",
-        "byte_at(\"hi\", 0)",
-        "char_at(\"hi\", 3)",
-        "char_at(\"hi\", 0)",
+        "byte_at(\"hi\", 2)",
+        "byte_at(\"hi\", -3)",
+        "char_at(\"hi\", 2)",
+        "char_at(\"hi\", -3)",
         "char_at(\"hi\", -9223372036854775807)",
     ] {
         let run = library(source).run(NoHost).unwrap();
@@ -466,13 +466,13 @@ fn sharing_is_visible_and_an_address_names_a_live_object() {
 }
 
 fn strings_program() -> Program {
-    // s = "héllo" (6 bytes, 5 code points); c = s[2] ("é"); k = a kept copy of s.
+    // s = "héllo" (6 bytes, 5 code points); c = s[1] ("é"); k = a kept copy of s.
     let body = let_(
         0,
         Expr::StrLit(DataId(0)),
         let_(
             1,
-            int(2),
+            int(1),
             let_(
                 2,
                 Expr::StrChar(Local(0), Local(1)),

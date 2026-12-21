@@ -307,14 +307,13 @@ impl<'a> FuncLower<'_, 'a> {
             Expr::StrByte(s, position) => {
                 let (s, position) = (self.string(*s)?, self.int_operand(*position)?);
                 let t = self.module.int_ty();
-                let index = self.emit(format!("sub {t} {position}, 1"));
                 let len = self.load_i32_at(&s, STR_LEN_AT);
                 let len = self.widen_unsigned(len);
-                // One unsigned comparison covers both ends: `Int::MIN` wraps to
-                // a huge index.
-                let outside = self.emit(format!("icmp uge {t} {index}, {len}"));
+                // One unsigned comparison covers both ends: a negative position
+                // wraps to a huge index.
+                let outside = self.emit(format!("icmp uge {t} {position}, {len}"));
                 self.trap_if(&outside, BYTE_OUT_OF_RANGE);
-                let at = self.string_byte_address(&s, &index);
+                let at = self.string_byte_address(&s, &position);
                 let byte = self.emit(format!("load i8, ptr {at}"));
                 let byte = self.emit(format!("zext i8 {byte} to {t}"));
                 Ok(Some(Val::Op(MTy::Int, byte)))

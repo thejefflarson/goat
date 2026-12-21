@@ -125,7 +125,7 @@ fn reading_a_character_scans_within_the_length_and_allocates() {
         Expr::StrLit(DataId(0)),
         let_(
             1,
-            int(2),
+            int(1),
             let_(
                 2,
                 Expr::StrChar(Local(0), Local(1)),
@@ -155,7 +155,7 @@ fn reading_a_byte_checks_the_position_against_the_length() {
         Expr::StrLit(DataId(0)),
         let_(
             1,
-            int(2),
+            int(1),
             let_(
                 2,
                 Expr::StrByte(Local(0), Local(1)),

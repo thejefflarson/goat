@@ -511,7 +511,7 @@ fn a_number_bound_with_equals_runs_at_int_and_at_float(runtime: Runtime) {
     assert_eq!(run(runtime, both), "{a: 4.5, b: 1}");
     assert_eq!(run(runtime, swapped), "{a: 4.5, b: 1}");
     let indexed = "n = 3  xs = [10, 20, 30, 40]  print(n + 0.5);  print(item(xs, n))";
-    assert_eq!(run(runtime, indexed), "3.5\n30");
+    assert_eq!(run(runtime, indexed), "3.5\n40");
 }
 
 fn a_bound_number_is_an_int_where_a_float_is_not_needed(runtime: Runtime) {

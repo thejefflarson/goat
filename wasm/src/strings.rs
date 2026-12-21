@@ -38,10 +38,10 @@ impl<'p> FuncCx<'_, 'p> {
         }
     }
 
-    /// Leaves the byte of the string in local `s` at the 1-based position in
+    /// Leaves the byte of the string in local `s` at the 0-based position in
     /// the `Int` local `position` as an `Int`, trapping outside the string. One
-    /// unsigned comparison of `position - 1` against the length covers both
-    /// ends, and `Int::MIN` wraps to a huge index.
+    /// unsigned comparison of `position` against the length covers both ends: a
+    /// negative position wraps to a huge index.
     pub(crate) fn string_byte(
         &mut self,
         s: u32,
@@ -58,13 +58,8 @@ impl<'p> FuncCx<'_, 'p> {
         };
         let wide = self.program.profile == Profile::Desktop;
         let index = self.scratch(if wide { ValType::I64 } else { ValType::I32 });
-        out.push(LocalGet(position));
-        out.extend(if wide {
-            [I64Const(1), I64Sub]
-        } else {
-            [I32Const(1), I32Sub]
-        });
         out.extend([
+            LocalGet(position),
             LocalTee(index),
             LocalGet(s),
             I32Load(memarg(layout::STR_LEN, 2)),
@@ -139,11 +134,11 @@ impl<'p> FuncCx<'_, 'p> {
         ]);
     }
 
-    /// Leaves a new string (`rc = 1`) holding the code point at the 1-based
+    /// Leaves a new string (`rc = 1`) holding the code point at the 0-based
     /// position in the `Int` local `position` of the string in local `s`,
-    /// trapping outside the string. The scan counts `position - 1` down to zero
-    /// as an unsigned number, so a position below 1 is a huge count that runs
-    /// off the end. Every read is checked against the header's length, so the
+    /// trapping outside the string. The scan counts `position` down to zero as
+    /// an unsigned number, so a negative position is a huge count that runs off
+    /// the end. Every read is checked against the header's length, so the
     /// copy stays inside the string even when it is not valid UTF-8.
     pub(crate) fn string_char(
         &mut self,
@@ -176,8 +171,6 @@ impl<'p> FuncCx<'_, 'p> {
         );
         out.extend([
             LocalGet(position),
-            one.clone(),
-            sub.clone(),
             LocalSet(skip),
             LocalGet(s),
             I32Load(memarg(layout::STR_LEN, 2)),

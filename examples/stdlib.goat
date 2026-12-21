@@ -1,4 +1,5 @@
-# Lists come with a toolbox, no setup needed. `item` counts from 1.
+# Lists come with a toolbox, no setup needed. `item` counts from 0, and a negative
+# position counts from the end.
 scores = [7, 1, 9, 4]
 ordered = sort(scores)
 shown = print(ordered)
@@ -8,7 +9,7 @@ double = program(n) do n * 2 done
 doubled_big = print(change_each(keep(ordered, big), double))
 
 best = print(biggest(scores))
-second = print(item(ordered, 2))
+second = print(item(ordered, 1))
 longer = print(add(join(scores, [5, 6]), 0))
 backwards = print(reverse(ordered))
 walked = each(ordered, print)
