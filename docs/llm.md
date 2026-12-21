@@ -725,6 +725,33 @@ That is fine for a line or a label and slow for a large document.
 turn a number into text; `examples/building_text.goat` writes a whole number out
 digit by digit with `byte_slice("0123456789", d, 1)`.
 
+### Tasks and channels: `spawn`, `channel` and `bounded_channel`
+
+```goat
+job = spawn(program() do 6 * 7 done);
+print(job.receive());                  # 42
+
+talk = channel();
+talk.send("hello");
+talk.send("goat");
+print(talk.receive());                 # hello: the oldest message comes out first
+print(talk.try_receive())              # Found("goat"); Missing when nothing is waiting
+```
+
+`spawn(task)` runs `task`, a program with no parameters, and gives back a handle whose
+`receive()` is the task's result. `channel()` makes a channel: `send(x)` puts a message on it,
+`receive()` takes the oldest one off, and `try_receive()` is `Found(message)` when one is waiting
+and `Missing` when none is. `bounded_channel(n)` is a channel that holds at most `n` messages.
+A handle is a record of functions that each take the handle first, so these are dot calls
+(`talk.send(3)`), and a function can take a handle as a parameter. One channel carries one type of
+message, and `c = channel()` fixes it at the first `send`. `spawn(work())` is rejected: `spawn`
+takes the program to run, `spawn(program() do work() done)`.
+
+On the hosts that exist today a task runs to the end when it is spawned. A `receive` that finds
+nothing waiting, or a `send` on a full bounded channel, would wait for a task that cannot run, so
+the program stops with "waiting for a message nobody can send", pointing at the call. See
+`examples/channels.goat` and [ADR 0048](adr/0048-concurrency-primitives-on-platform-threads.md).
+
 ### Comments
 
 ```goat

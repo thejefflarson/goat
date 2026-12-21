@@ -165,6 +165,10 @@ impl Infer<'_> {
                 }
                 self.ty(body)
             }
+            Expr::SetField(_, _, value) => {
+                self.ty(value);
+                Some(MTy::Unit)
+            }
             Expr::Free(_) | Expr::Dup(_) | Expr::Drop(_) => Some(MTy::Unit),
             Expr::StrLit(_) => Some(MTy::Ptr(HeapKind::Str)),
             Expr::StrEq(..) | Expr::HandleEq(..) => Some(MTy::Bool),

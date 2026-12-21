@@ -110,16 +110,16 @@ fn spilled_and_registered_arguments_agree_with_the_interpreter() {
     }
 }
 
-/// The particle benchmark's `spawn` and `change_each` loop by tail call. The
+/// The particle benchmark's `spawn_particle` and `change_each` loop by tail call. The
 /// interpreter counts every closure object it makes, and native shares a closure
 /// that captures nothing, so the totals differ by those objects; they scale with
 /// the frames and not with the particles, so a particle's records are counted
 /// the same.
 fn particle_allocations(particles: u32, frames: u32) -> (u64, u64) {
     let source = format!(
-        "spawn = program(i, acc) do
+        "spawn_particle = program(i, acc) do
   if i == 0 then acc else
-    spawn(i - 1, link({{p: {{x: i * 0.4, y: i * 0.3}}, v: {{x: 1.5 - i * 0.003, y: 0.7 + i * 0.002}}}}, acc))
+    spawn_particle(i - 1, link({{p: {{x: i * 0.4, y: i * 0.3}}, v: {{x: 1.5 - i * 0.003, y: 0.7 + i * 0.002}}}}, acc))
   done
 done
 step = program(q) do
@@ -137,7 +137,7 @@ step = program(q) do
 done
 frames = program(ps, n) do if n == 0 then ps else frames(change_each(ps, step), n - 1) done done
 sum = program(xs, acc) do match xs do [] then acc [q, ...rest] then sum(rest, acc + q.p.x + q.p.y) done done
-r = sum(frames(spawn({particles}, []), {frames}), 0.0)
+r = sum(frames(spawn_particle({particles}, []), {frames}), 0.0)
 r + 0.0"
     );
     let checked = goat_testkit::turtle::check(&source).expect("type-checks");
