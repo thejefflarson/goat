@@ -341,7 +341,6 @@ fn cycle_cuts(source: &str) -> usize {
         .cycle_cuts
 }
 
-/// The corpus writes these counts with `--cycles`.
 #[test]
 fn cycle_cuts_count_the_entries_a_self_containing_record_loses() {
     assert_eq!(

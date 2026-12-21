@@ -53,10 +53,6 @@
 //!
 //!     cargo run -q -p goat_testkit --bin corpus > corpus.tsv
 //!
-//! With `--cycles` each line starts with one more column, how many entries the
-//! checker decided absent because a record would have to contain itself (`E`
-//! when it rejects the program).
-//!
 //! With `--maybe-calls` it also counts, on stderr, the programs whose check makes a `unify` call
 //! outside the class `unify_plain`'s most-general claim covers because a reading holds an entry
 //! of uncertain presence (`goat_unify::stats::CallClass`).
@@ -93,6 +89,6 @@ fn main() {
             println!("{}", code_points.join(" "));
         }
     } else {
-        emit::write(&sources, flag("--cycles"), flag("--maybe-calls"));
+        emit::write(&sources, flag("--maybe-calls"));
     }
 }
