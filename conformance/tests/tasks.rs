@@ -208,6 +208,21 @@ change_together([1, 2, 3, 4], check)";
     assert_eq!(trap_text(runtime, src), "trap: three is unlucky");
 }
 
+fn a_task_handle_with_an_unresolved_type_variable_lowers(runtime: Runtime) {
+    let src =
+        "go = program(xs) do change_each(xs, program(p) do spawn(program() do p done) done) done
+x = go([])
+print(length(go([1])))";
+    assert_eq!(run(runtime, src), "1");
+}
+
+fn change_together_on_an_empty_list_then_a_full_one(runtime: Runtime) {
+    let src = "square = program(n) do n * n done
+print(change_together([], square));
+print(change_together([3, 4], square))";
+    assert_eq!(run(runtime, src), "[]\n[9, 16]");
+}
+
 fn an_agent_ends_with_the_state_it_stopped_at(runtime: Runtime) {
     let src = "inbox = channel();
 inbox.send(1);
@@ -230,4 +245,4 @@ fn the_creatures_example_prints_what_it_says(runtime: Runtime) {
     );
 }
 
-conformance::suite!(Wasmtime Wamr Native; messages_come_out_oldest_first try_receive_never_waits a_task_runs_at_spawn_and_its_handle_holds_the_result a_task_sends_on_a_channel_it_is_handed tasks_pass_messages_along_a_pipeline a_bounded_channel_takes_its_capacity_and_no_more a_receive_that_would_wait_stops_the_program channels_of_every_kind_of_message_leave_nothing_allocated a_channel_may_carry_a_channel the_built_ins_work_as_values many_channels_and_tasks_are_freed the_channels_example_prints_what_it_says the_tasks_stress_example_prints_its_total change_together_gives_the_results_of_change_each_in_order change_together_reports_the_trap_change_each_would an_agent_ends_with_the_state_it_stopped_at the_creatures_example_prints_what_it_says);
+conformance::suite!(Wasmtime Wamr Native; messages_come_out_oldest_first try_receive_never_waits a_task_runs_at_spawn_and_its_handle_holds_the_result a_task_sends_on_a_channel_it_is_handed tasks_pass_messages_along_a_pipeline a_bounded_channel_takes_its_capacity_and_no_more a_receive_that_would_wait_stops_the_program channels_of_every_kind_of_message_leave_nothing_allocated a_channel_may_carry_a_channel the_built_ins_work_as_values many_channels_and_tasks_are_freed the_channels_example_prints_what_it_says the_tasks_stress_example_prints_its_total change_together_gives_the_results_of_change_each_in_order change_together_reports_the_trap_change_each_would a_task_handle_with_an_unresolved_type_variable_lowers change_together_on_an_empty_list_then_a_full_one an_agent_ends_with_the_state_it_stopped_at the_creatures_example_prints_what_it_says);

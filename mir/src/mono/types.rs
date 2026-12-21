@@ -267,7 +267,26 @@ impl Layouts {
     /// inside them are compared by family instead of by width. A variant not
     /// yet lowered is assumed to join the family of the one it is compared to.
     fn compatible(&self, a: &Ty, b: &Ty, assumed: &mut Assumed) -> bool {
+        self.compatible_in(a, b, assumed, &mut HashSet::new())
+    }
+
+    /// `seen` holds the pairs of `μ` types already being compared: a function or
+    /// record cycle (a task handle's methods take the handle) unfolds back to
+    /// the same pair, which is compatible coinductively. A cycle through a
+    /// variant ends in `assumed` instead.
+    fn compatible_in(
+        &self,
+        a: &Ty,
+        b: &Ty,
+        assumed: &mut Assumed,
+        seen: &mut HashSet<(Ty, Ty)>,
+    ) -> bool {
         if a == b {
+            return true;
+        }
+        if matches!((a, b), (Ty::Rec(..), _) | (_, Ty::Rec(..)))
+            && !seen.insert((a.clone(), b.clone()))
+        {
             return true;
         }
         match (a.unfold_head(), b.unfold_head()) {
@@ -296,17 +315,17 @@ impl Layouts {
                 let a: Vec<_> = ground_fields(&a).collect();
                 let b: Vec<_> = ground_fields(&b).collect();
                 a.len() == b.len()
-                    && a.iter()
-                        .zip(&b)
-                        .all(|((la, ta), (lb, tb))| la == lb && self.compatible(ta, tb, assumed))
+                    && a.iter().zip(&b).all(|((la, ta), (lb, tb))| {
+                        la == lb && self.compatible_in(ta, tb, assumed, seen)
+                    })
             }
             (Ty::Func(pa, ra), Ty::Func(pb, rb)) => {
                 pa.len() == pb.len()
                     && pa
                         .iter()
                         .zip(&pb)
-                        .all(|(a, b)| self.compatible(a, b, assumed))
-                    && self.compatible(&ra, &rb, assumed)
+                        .all(|(a, b)| self.compatible_in(a, b, assumed, seen))
+                    && self.compatible_in(&ra, &rb, assumed, seen)
             }
             (a, b) => a == b,
         }
