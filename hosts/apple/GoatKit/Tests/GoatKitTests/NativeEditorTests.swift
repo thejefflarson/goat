@@ -65,4 +65,28 @@ final class NativeEditorTests: XCTestCase {
         XCTAssertEqual(view.string, "xabcd")
     }
 }
+
+@MainActor
+final class NativeStyleTests: XCTestCase {
+    func testTheRealEngineColoursTextAndReadsTheTheme() async throws {
+        let style = StyleLink(runner: StyleEngineRunner())
+        let (_, view) = CodeEditor.makeTextView()
+        let text = "# é\nstart at 1\n"
+        view.string = text
+        style.start()
+        style.request(text)
+        let deadline = Date().addingTimeInterval(30)
+        while style.styledText != text, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(style.styledText, text, "the engine never answered")
+        XCTAssertEqual(style.ranges.map(\.role), [.comment, .keyword, .number])
+        XCTAssertEqual(style.ranges.first?.range, NSRange(location: 0, length: 3))
+        XCTAssertNil(style.status)
+        XCTAssertEqual(style.theme, Theme.standard, "editor/theme.goat draws the standard colours")
+        view.show(style)
+        let painted = view.layoutManager?.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil)
+        XCTAssertNotNil(painted)
+    }
+}
 #endif

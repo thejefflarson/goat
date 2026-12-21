@@ -48,6 +48,9 @@ final class FakeView: DocumentView {
 
     func announce(_ label: String) { announced.append(label) }
 
+    var revealed: [NSRange] = []
+    func reveal(_ range: NSRange) { revealed.append(range) }
+
     /// The widget's own typing: `insert` replaces `range`, the caret lands after it.
     func type(_ insert: String, at range: NSRange) {
         text = (text as NSString).replacingCharacters(in: range, with: insert)
@@ -312,5 +315,57 @@ final class DocumentLinkTests: XCTestCase {
         XCTAssertTrue(runner.sent.isEmpty)
         link.attach(FakeView("hi"))
         XCTAssertEqual(runner.last.event, .loaded("hi"))
+    }
+}
+
+@MainActor
+final class DocumentCommandsTests: XCTestCase {
+    private func settled(_ binds: [RawBind]) -> (DocumentLink, FakeRunner, FakeView) {
+        let runner = FakeRunner()
+        let view = FakeView("ab")
+        let link = DocumentLink(runner: runner, now: { 0 }, after: { _, _ in })
+        link.attach(view)
+        link.start()
+        runner.events?.ready()
+        runner.answer(runner.last.ticket, rev: 1, "ab", binds: binds)
+        return (link, runner, view)
+    }
+
+    func testTheCommandsAreTheChordsTheProgramBindsWithTheirLabels() {
+        let (link, _, _) = settled([
+            RawBind(chord: "Mod-/", label: "Toggle comment"), RawBind(chord: "Enter", label: "New line"),
+            RawBind(chord: "Mod-z", label: "Undo"),
+        ])
+        XCTAssertEqual(link.commands.map(\.label), ["Toggle comment", "New line", "Undo"])
+        XCTAssertEqual(link.commands.map(\.isSystem), [false, false, true])
+    }
+
+    func testAChordTheHostWillNotInterceptIsNotACommand() {
+        let (link, _, _) = settled([
+            RawBind(chord: "a", label: "Typing"), RawBind(chord: "Mod-Escape", label: "Unknown key"),
+            RawBind(chord: "Alt-Up", label: "Move line up"),
+        ])
+        XCTAssertEqual(link.commands.map(\.chord), ["Alt-Up"])
+    }
+
+    func testPressingACommandSendsItsChordAndSpeaksItsLabel() {
+        let (link, runner, view) = settled([RawBind(chord: "Mod-/", label: "Toggle comment")])
+        XCTAssertTrue(link.pressed("Mod-/"))
+        XCTAssertEqual(runner.last.event, .pressed(base: 1, chord: "Mod-/", time: 0))
+        runner.answer(runner.last.ticket, rev: 2, "ab", binds: [RawBind(chord: "Mod-/", label: "Toggle comment")])
+        XCTAssertEqual(view.announced, ["Toggle comment"])
+    }
+
+    func testTheCommandsGoWhenTheProgramDies() {
+        let (link, runner, _) = settled([RawBind(chord: "Mod-/", label: "Toggle comment")])
+        runner.events?.failed()
+        XCTAssertTrue(link.commands.isEmpty)
+        XCTAssertFalse(link.pressed("Mod-/"))
+    }
+
+    func testARowOfTheProblemsPanelMovesTheCaret() {
+        let (link, _, view) = settled([])
+        link.reveal(NSRange(location: 1, length: 1))
+        XCTAssertEqual(view.revealed, [NSRange(location: 1, length: 1)])
     }
 }

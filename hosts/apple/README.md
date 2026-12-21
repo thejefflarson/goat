@@ -24,6 +24,10 @@ hosts/apple/
     DocumentMessage.swift  the editor engine -> app messages (JSON): ready, doc, failed
     EditorEngine.swift     owns the C editor engine; the link's runner
     GoatUndoManager.swift  the UndoManager a text view hands the system while goat owns the document
+    EditorCommand.swift    a Bind chord as a key; EditorCommands.swift: the macOS Edit menu section
+    StyleLink.swift        the theme and the syntax spans (rendering attributes only); StyleEngine.swift: the C style engine's runner
+    StyleAttributes.swift  paints spans as temporary attributes of the layout manager
+    Theme.swift            the six style roles' colours, checked for contrast; ProblemRotor.swift: the "Problems" rotor
     EditorScreen.swift     editor + canvas + problems panel + toolbar
   Player/PlayerApp.swift  GoatPlayer-macOS: the engine and canvas without the editor, for exported apps
                          (also carries AppIcon.icns from native/appkit, the goat head)
@@ -150,7 +154,34 @@ shortcut bar undo and redo goat's history. If the program dies the view keeps it
 undo, the program restarts from the view's text, and the problems panel says "Undo history reset"
 (three deaths in a minute: "Editor shortcuts are off"). macOS does not wrap lines; iOS does.
 
-`DocumentLinkTests`, `EditorViewTests` and `DocumentOffsetsTests` run under `swift test` against a
+### Key commands, colours and problems
+
+The commands come from the latest `Bind` list, so the keys are whatever `editor/document.goat` binds.
+On macOS they are a section of the Edit menu (`EditorCommands`, through a focused scene value), each
+titled with its `Bind.label` and showing its key; plain Enter cannot be a menu key equivalent without
+taking Return from an input method, so the text view's `keyDown` sends it. On iPad they are
+`UIKeyCommand`s with the label as `discoverabilityTitle` (hold Command for the list). Undo and redo are
+left out of both, since the view's `undoManager` already carries them. Pressing a command sends
+`Pressed` and the program's answer speaks the label (`announce`: an accessibility announcement).
+
+Syntax colours come from `StyleLink`, which asks the style engine (`goat_style_*`, a thread of its own)
+for spans and for the theme (`editor/theme.goat`, run once). They are temporary attributes of the
+text layout, never of the text storage, so they edit nothing and never reach an undo manager: on macOS
+TextKit 1's temporary attributes (the view is made with `usingTextLayoutManager: false`), on iOS TextKit
+2's rendering attributes, which UIKit has instead. A span that is malformed, out of order or
+cuts a character is dropped, a colour that is hard to read refuses the whole theme and the problems
+panel says which, and an answer to anything but the newest text is ignored.
+
+The highlighter is the Rust lexer, not `editor/highlight.goat`: on Pulley the goat program takes 4 to
+8 times the 16 ms a keystroke can wait (`cargo run --release -p goat_apple --example highlight_bench`;
+numbers in ADR 0047). `Highlighter::Goat` keeps the program selectable, and a test holds the two to
+the same spans.
+
+The "Problems" rotor (`ProblemsRotor` on macOS, `UIAccessibilityCustomRotor` on iOS) steps through the
+checker's problems in reading order, and each row of the problems panel is a button that moves the
+caret there.
+
+`DocumentLinkTests`, `StyleTests`, `EditorViewTests` and `DocumentOffsetsTests` run under `swift test` against a
 fake runner and view. `NativeEditorTests` runs the real engine under `xcodebuild test`.
 `EditorUndoTests` (UI tests, iOS simulator) types, shakes and undoes; launched with
 `-goat-ui-smoke` the problems panel shows an element `history` that reads `none`, `undo`, `redo` or
