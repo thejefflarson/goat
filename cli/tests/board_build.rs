@@ -1,6 +1,6 @@
-//! `goat build --target embedded --board c3|c6`: a program becomes a RISC-V
-//! object a board's firmware links (ADR 0042). The build needs `llc` with the
-//! RISC-V target (`rustup component add llvm-tools`); the tests that run it skip
+//! `goat build --target embedded --board c3|c6|rp2040`: a program becomes a
+//! RISC-V or Thumb-1 object a board's firmware links (ADR 0042). The build needs
+//! `llc` with the RISC-V and ARM targets (`rustup component add llvm-tools`); the tests that run it skip
 //! when none is installed.
 
 use std::path::{Path, PathBuf};
@@ -8,6 +8,7 @@ use std::process::{Command, Output};
 
 const GOAT: &str = env!("CARGO_BIN_EXE_goat");
 const EM_RISCV: u16 = 243;
+const EM_ARM: u16 = 40;
 const ELFCLASS32: u8 = 1;
 
 fn goat(args: &[&str]) -> Output {
@@ -113,17 +114,28 @@ fn a_tail_call_that_is_not_a_loop_still_builds() {
 }
 
 #[test]
-fn the_rp2040_has_no_native_build_yet_and_says_so() {
-    let out = goat(&[
-        "build",
-        "--target",
-        "embedded",
-        "--board",
-        "rp2040",
-        "/dev/null",
-    ]);
-    assert!(!out.status.success());
-    assert!(stderr(&out).contains("--wasm"), "{}", stderr(&out));
+fn blink_builds_to_a_thumb_object_for_the_rp2040() {
+    if !llc_present() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let object = build(dir.path(), "rp2040", BLINK).unwrap();
+    assert_eq!(&object[..4], b"\x7fELF");
+    assert_eq!(object[4], ELFCLASS32);
+    assert_eq!(u16::from_le_bytes([object[18], object[19]]), EM_ARM);
+    assert!(object.windows(9).any(|w| w == b"goat_main"));
+}
+
+#[test]
+fn a_closure_tail_call_builds_for_the_rp2040() {
+    if !llc_present() {
+        return;
+    }
+    let source = "bounce = program(f, n) do if n < 1 then 0 else f(n - 1) done done\n\
+                  go = program(n) do bounce(program(m) do go(m) done, n) done\n\
+                  go(10)";
+    let dir = tempfile::tempdir().unwrap();
+    build(dir.path(), "rp2040", source).unwrap();
 }
 
 #[test]

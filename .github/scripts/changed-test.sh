@@ -36,6 +36,7 @@ expect examples/tasks_stress.goat qemu=true rust=true firmware=false
 expect mir/src/mono/tasks.rs qemu=true
 expect docs/adr/0001-x.md qemu=false
 expect firmware/esp32/tests/atomics.wat firmware=true rust=true
+expect firmware/esp32/tests/atomics.ll firmware=true rust=false
 expect hosts/apple/GoatKit/Sources/GoatCanvas/Frame.swift rust=true native=true apple=true
 expect hosts/apple/App/GoatApp.swift apple=true rust=false native=false
 expect differential/lex_driver.ml coq=true rust=false

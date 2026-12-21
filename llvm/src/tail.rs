@@ -71,6 +71,19 @@ impl Abi {
         pointer_bits: 32,
         convention: "fastcc",
     };
+
+    /// Thumb-1 (the RP2040's Cortex-M0+), whose AAPCS passes the first four
+    /// words in r0-r3 whatever their type, since there is no FPU. Three integer
+    /// plus one float argument fill them. LLVM's Thumb-1 backend cannot tail
+    /// call, so a tail call that is not a loop bounces like it does on RISC-V.
+    pub const THUMBV6M: Abi = Abi {
+        int_registers: 3,
+        float_registers: 1,
+        musttail: false,
+        trampoline: true,
+        pointer_bits: 32,
+        convention: "fastcc",
+    };
 }
 
 /// Words in the instance's spill area, as `INSTANCE_FIELDS` declares it.

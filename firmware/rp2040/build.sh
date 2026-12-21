@@ -1,15 +1,25 @@
 #!/usr/bin/env bash
-# Builds the Adafruit Feather RP2040 firmware: the goat blink compiled for the
-# rp2040 board plus WAMR's fast interpreter and the goat_board natives, as a UF2.
+# Builds the Adafruit Feather RP2040 firmware with a goat program, as a UF2.
 #
-#   firmware/rp2040/build.sh [FILE.goat]
+#   firmware/rp2040/build.sh [--release] [FILE.goat]
 #
-# Needs the thumbv6m-none-eabi Rust target, arm-none-eabi-gcc (it compiles WAMR
-# and supplies newlib), picotool (uf2 convert only, no USB), and a built goat
-# CLI (target/debug/goat). The toolchain lives once, in the primary checkout's
-# gitignored pico-toolchain/; see the README.
+# Without --release the program is a wasm module that WAMR's fast interpreter
+# runs (with the goat_board natives), the development build. With --release it is
+# machine code: `goat build --target embedded --board rp2040` writes a Thumb-1
+# object and the firmware links it in, with no interpreter (goat_rp2040_release.uf2).
+# That needs llc with the ARM target (`rustup component add llvm-tools`).
+#
+# $PROGRAM_LL (with --release) is LLVM IR assembled in place of a goat program, for
+# firmware/esp32/tests/atomics.ll.
+#
+# Needs the thumbv6m-none-eabi Rust target, picotool (uf2 convert only, no USB),
+# and a built goat CLI (target/debug/goat). Without --release it also needs
+# arm-none-eabi-gcc (it compiles WAMR and supplies newlib). The toolchain lives
+# once, in the primary checkout's gitignored pico-toolchain/; see the README.
 set -euo pipefail
 
+release=0
+if [ "${1:-}" = "--release" ]; then release=1; shift; fi
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$(dirname "$here")")"
 program="${1:-$root/examples/blink_feather.goat}"
@@ -23,9 +33,23 @@ picotool="${PICOTOOL:-$toolchain/picotool/picotool/picotool}"
 command -v picotool >/dev/null && picotool="$(command -v picotool)"
 
 mkdir -p "$out"
-"$goat" build --wasm "$program" --target embedded --board rp2040 -o "$out/program.wasm"
-(cd "$here" && GOAT_WASM="$out/program.wasm" cargo build --release)
-cp "$here/target/thumbv6m-none-eabi/release/goat_rp2040" "$out/goat_rp2040.elf"
-"$picotool" uf2 convert "$out/goat_rp2040.elf" "$out/goat_rp2040.uf2" --family rp2040
-arm-none-eabi-size -A "$out/goat_rp2040.elf" | grep -E "^\.(text|rodata|data|bss)"
-echo "built $out/goat_rp2040.uf2"
+name=goat_rp2040
+if [ "$release" = 1 ]; then
+  name=goat_rp2040_release
+  if [ -n "${PROGRAM_LL:-}" ]; then
+    llc="${GOAT_LLC:-$(ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llc | head -1)}"
+    "$llc" -mtriple=thumbv6m-none-eabi -mcpu=cortex-m0plus -float-abi=soft -O2 \
+      -filetype=obj "$PROGRAM_LL" -o "$out/program.o"
+  else
+    "$goat" build --target embedded --board rp2040 "$program" -o "$out/program.o"
+  fi
+  (cd "$here" && GOAT_OBJECT="$out/program.o" \
+    cargo build --release --no-default-features --features native)
+else
+  "$goat" build --wasm "$program" --target embedded --board rp2040 -o "$out/program.wasm"
+  (cd "$here" && GOAT_WASM="$out/program.wasm" cargo build --release)
+fi
+cp "$here/target/thumbv6m-none-eabi/release/goat_rp2040" "$out/$name.elf"
+"$picotool" uf2 convert "$out/$name.elf" "$out/$name.uf2" --family rp2040
+arm-none-eabi-size -A "$out/$name.elf" | grep -E "^\.(text|rodata|data|bss)"
+echo "built $out/$name.uf2"

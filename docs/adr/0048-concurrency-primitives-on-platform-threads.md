@@ -108,8 +108,8 @@ these same `forall a h` schemes.
 atomic load or store to one of these calls and `fence` to an instruction; on RV32IMAC it emits
 `amo*` and `lr`/`sc` and calls none. `firmware/esp32/tests/atomics.ll` exercises each operation, and
 `PROGRAM_LL=firmware/esp32/tests/atomics.ll firmware/esp32/qemu.sh --release` runs it on the C3 under
-QEMU. The RP2040 (thumbv6m) needs the same functions plus `__sync_synchronize` from
-`compiler_builtins`; its firmware enables the feature when it gets a native build. Only 4-byte
+QEMU. The RP2040 (thumbv6m) takes the same functions, and its firmware enables the feature in its
+native build; `__sync_synchronize`, if `llc` calls it, comes from `compiler_builtins`. Only 4-byte
 operations exist, because goat counts references in an `i32`.
 
 **Amendment (2026-12-21, #1310): the LLVM backend counts references atomically on every profile.**
@@ -120,7 +120,7 @@ load of the count. The embedded profile, which the board builds use, is atomic t
 plain counts on boards out. On the ESP32-C3 (RV32IMC, no A extension) `llc` lowers each of these
 to an `__atomic_*_4` call, which `goat_board`'s `atomic-libcalls` feature provides over a critical
 section (#1345, the amendment above); on the ESP32-C6 (RV32IMAC) it emits `amo*` instructions and
-calls none. The RP2040 (thumbv6m) takes the same libcalls when it gets a native build.
+calls none. The RP2040 (thumbv6m) takes the same libcalls in its native build (ADR 0042, 2026-12-21 amendment).
 
 ## Amendment (2026-12-21): the types and run-at-spawn (M3c)
 
