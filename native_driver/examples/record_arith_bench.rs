@@ -365,9 +365,9 @@ fn inner_loop() -> Result<(), String> {
     const PARTICLES: i32 = 1000;
     const REPS: i32 = 20_000;
     let engine = wasmtime::Engine::default();
-    let module =
-        wasmtime::Module::new(&engine, include_str!("../../examples/bench/inner_loop.wat"))
-            .map_err(|e| e.to_string())?;
+    let wasm = wat::parse_str(include_str!("../../examples/bench/inner_loop.wat"))
+        .map_err(|e| e.to_string())?;
+    let module = wasmtime::Module::new(&engine, wasm).map_err(|e| e.to_string())?;
     let mut store = wasmtime::Store::new(&engine, ());
     let instance = wasmtime::Instance::new(&mut store, &module, &[]).map_err(|e| e.to_string())?;
     let err = |e: wasmtime::Error| e.to_string();

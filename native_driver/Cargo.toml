@@ -23,3 +23,4 @@ goat_checker = { path = "../checker" }
 goat_testkit = { path = "../testkit" }
 goat_wasmtime = { path = "../wasmtime" }
 wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "pulley", "runtime", "std"] }
+wat = "1.263.0"
