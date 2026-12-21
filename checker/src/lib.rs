@@ -25,7 +25,7 @@ pub use ty::Ty;
 pub use vocab::Vocab;
 
 use goat_unify::stats::Stats;
-use hir::Symbol;
+use hir::{ExprKind, Symbol};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A successfully checked program: its name-resolved tree and inferred types.
@@ -57,8 +57,8 @@ pub struct CheckOptions<'a> {
     pub prelude: &'a lower::PreludeLowered,
     /// Infer only the prelude a program reaches. A run-once program whose final
     /// value is not a number, boolean, string or unit is shown by the prelude's
-    /// `print`, which pruning would otherwise drop, so such a program is checked
-    /// again with `print` kept.
+    /// `print`, which pruning would otherwise drop, so `print` is kept when the
+    /// program's shape or, failing that, a second check shows it is needed.
     pub prune: bool,
 }
 
@@ -87,14 +87,14 @@ pub fn check(
 ) -> Result<Checked, Vec<GoatError>> {
     let prelude = options.prelude;
     validate(prelude.vocab())?;
-    let mut checked = check_keeping(prelude, source, options.prune, &[], stats)?;
+    let (mut checked, kept_print) = check_keeping(prelude, source, options.prune, false, stats)?;
     let shown = checked.interactive.is_none()
         && matches!(
             checked.typed.root_ty,
             Ty::Record(_) | Ty::Variant(_) | Ty::Func(..) | Ty::Rec(..)
         );
-    if options.prune && shown {
-        checked = check_keeping(prelude, source, options.prune, &["print"], stats)?;
+    if options.prune && shown && !kept_print {
+        (checked, _) = check_keeping(prelude, source, options.prune, true, stats)?;
     }
     export::shadow(&checked);
     Ok(checked)
@@ -123,14 +123,19 @@ fn check_keeping(
     prelude: &lower::PreludeLowered,
     source: &str,
     prune: bool,
-    keep: &[&str],
+    keep_print: bool,
     stats: &mut Stats,
-) -> Result<Checked, Vec<GoatError>> {
+) -> Result<(Checked, bool), Vec<GoatError>> {
     let vocab = prelude.vocab();
     let lowered = prelude.lower_user(source)?;
     if !lowered.errors.is_empty() {
         return Err(lowered.errors);
     }
+    // A root whose shape fixes its type as shown needs `print` before inference,
+    // which saves checking the program a second time to learn that.
+    let keep_print = prune
+        && lowered.interactive.is_none()
+        && (keep_print || root_is_certainly_shown(&lowered.root));
     let lower::Pruned {
         root,
         matched,
@@ -140,7 +145,7 @@ fn check_keeping(
             lowered.root,
             lowered.interactive.as_ref().map_or(&[], |i| &i.decoders),
             &vocab.decoders(),
-            keep,
+            if keep_print { &["print"] } else { &[] },
         )
     } else {
         lower::Pruned {
@@ -168,7 +173,7 @@ fn check_keeping(
     if !errors.is_empty() {
         return Err(errors);
     }
-    Ok(Checked {
+    let checked = Checked {
         root,
         typed,
         captures,
@@ -177,5 +182,59 @@ fn check_keeping(
         tag_ranks: lowered.tag_ranks,
         tag_groups: lowered.tag_groups,
         pruned_tags,
-    })
+    };
+    Ok((checked, keep_print))
+}
+
+/// Whether the program's final value is a record, variant or function whatever
+/// the rest says: a literal of one, a name bound to one, or a call of a function
+/// that returns one.
+fn root_is_certainly_shown(root: &Expr) -> bool {
+    /// How many names and calls to look through, which keeps a recursive
+    /// function from sending the search around forever.
+    const DEPTH: u32 = 8;
+
+    fn shown<'a>(expr: &'a Expr, bound: &mut HashMap<Symbol, &'a Expr>, depth: u32) -> bool {
+        let Some(depth) = depth.checked_sub(1) else {
+            return false;
+        };
+        match &expr.kind {
+            ExprKind::Let {
+                symbol,
+                value,
+                rest,
+                ..
+            } => {
+                bound.insert(*symbol, value);
+                shown(rest.as_deref().unwrap_or(value), bound, depth + 1)
+            }
+            ExprKind::Var { symbol, .. } => bound
+                .get(symbol)
+                .copied()
+                .is_some_and(|value| shown(value, bound, depth)),
+            ExprKind::App { callee, .. } => {
+                let mut callee = &**callee;
+                while let ExprKind::Var { symbol, .. } = &callee.kind {
+                    let Some(&value) = bound.get(symbol) else {
+                        return false;
+                    };
+                    callee = value;
+                }
+                matches!(&callee.kind, ExprKind::Func { body, .. } if shown(body, bound, depth))
+            }
+            ExprKind::If {
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            } => shown(then_branch, bound, depth) && shown(else_branch, bound, depth),
+            kind => matches!(
+                kind,
+                ExprKind::Record { .. }
+                    | ExprKind::Spread { .. }
+                    | ExprKind::Tag { .. }
+                    | ExprKind::Func { .. }
+            ),
+        }
+    }
+    shown(root, &mut HashMap::new(), DEPTH)
 }

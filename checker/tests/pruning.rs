@@ -180,3 +180,44 @@ fn a_program_that_reaches_nothing_checks_faster_than_the_whole_prelude() {
         "pruned {reached}, whole {whole}"
     );
 }
+
+fn kept_print(checked: &Checked) -> bool {
+    bound_names(checked).iter().any(|n| n == "print")
+}
+
+#[test]
+fn a_program_whose_shape_shows_its_root_is_checked_once() {
+    let work = |source: &str| {
+        let mut stats = Stats::classing_calls();
+        let checked = checked(source, true, &mut stats).unwrap();
+        assert!(kept_print(&checked), "{source}");
+        turtle::unify_work_of(&stats)
+    };
+    // Each reads as a record, variant or function before inference. `id` hides
+    // the shape, so that program is checked once without `print` and again with it.
+    let once = [
+        "{a: 1}",
+        "tag Box = Wrap(_)\nWrap(1)",
+        "program(x) do x done",
+        "r = {a: 1}\nr",
+        "make = program(n) do {a: n} done\nmake(1)",
+        "if true then {a: 1} else {a: 2} done",
+    ];
+    let twice = work("id = program(x) do x done\nid({a: 1})");
+    if cfg!(debug_assertions) {
+        for source in once {
+            let one = work(source);
+            assert!(one < twice, "{source}: {one} not under {twice}");
+        }
+    }
+    for source in once {
+        assert_same_result(source, source);
+    }
+}
+
+#[test]
+fn a_scalar_root_checks_without_print() {
+    for source in ["1", "\"s\"", "1 + 2", "f = program(x) do x done\nf(1)"] {
+        assert!(!kept_print(&pruned(source).unwrap()), "{source}");
+    }
+}
