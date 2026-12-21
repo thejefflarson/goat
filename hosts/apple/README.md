@@ -195,6 +195,38 @@ reasons under `swift test`, and the real native build (inside the sandbox, with 
 copy of the runtime) under `xcodebuild test -scheme GoatKitTests-macOS`;
 `engine/tests/native_export.rs` covers the engine call.
 
+## iOS app, exported ahead of time (simulator)
+
+`goat build --target ios-sim FILE -o Name.app` writes an iOS simulator app of an interactive
+program: the same machine-code build as the Mac app (ADR 0043's 2026-12-19 amendment), linked with
+the UIKit host (`native/uikit`) in place of the AppKit one. Live programs in the editor still run
+on Pulley; this is the ahead-of-time path. The app is a flat bundle (`Name`, `Info.plist`) signed ad
+hoc, and needs iOS 17 or later.
+
+```
+rustup target add aarch64-apple-ios-sim
+cargo build -p goat_native --target aarch64-apple-ios-sim
+cargo run -p goat_cli -- build --target ios-sim examples/canvas/catch.goat -o Catch.app
+xcrun simctl boot "iPhone 17"          # once
+xcrun simctl install booted Catch.app
+xcrun simctl launch booted local.goat.catch
+```
+
+The runtime is found at `target/aarch64-apple-ios-sim/<profile>/libgoat_native.a` (the profile of
+the `goat` you run), or at `$GOAT_TARGET_NATIVE_LIB`. The iOS SDK comes from
+`xcrun --sdk iphonesimulator`, so Xcode (not only the Command Line Tools) is needed. Touches
+become pointer events and a hardware keyboard sends keys, with the same names as on the Mac.
+
+Check: `--headless N [--key NAME]...` also works, and prints the picture to the launching
+terminal with `xcrun simctl launch --console booted local.goat.catch --headless 2`.
+`GOAT_IOS_SIMULATOR_TEST=1 cargo nextest run -p goat_cli the_app_draws_what_the_mac_binary_draws`
+does this and compares the output with the Mac binary's (the falling shape's height depends on
+wall time and is not compared). Without the variable, the tests only build, link and verify the
+bundle; `native/tests/uikit.rs` type-checks the host with warnings as errors.
+
+Not done yet: a device build (`aarch64-apple-ios`, which needs a signing identity and
+provisioning), an exported Xcode project, and an app icon (follow-up #1329).
+
 ## Play mode on iOS
 
 The toolbar's Play button runs the program and replaces the editor with the canvas alone, edge to
@@ -209,7 +241,7 @@ Guideline 2.5.2 forbids an app from downloading or executing code that changes t
 features. Goat runs only the program the user typed: source is always visible and editable in the
 native editor, including while a program runs, and the engine never fetches anything (the apps
 have no network entitlement). Programs are interpreted in this process (Pulley), so the apps need
-no JIT entitlement. iOS has no export. On macOS, Export App… writes an app that runs the same
+no JIT entitlement. iOS has no export in the editor; `goat build --target ios-sim` is the command-line path. On macOS, Export App… writes an app that runs the same
 program the user wrote, to a file the user chose.
 
 Game-style programs read keys from the canvas, so click the picture before using

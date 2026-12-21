@@ -9,6 +9,7 @@
 //! - [`adapter`] serves a table from any Rust [`goat_abi::Host`].
 //! - [`appkit`] holds the Swift and AppKit window host of an interactive
 //!   binary on macOS.
+//! - [`uikit`] holds the Swift and UIKit window host of an interactive iOS app.
 //! - [`session`] runs an interactive program for a window host: a worker
 //!   thread, a frame clock and the stuck-update watchdog.
 //! - [`stack`] finds the calling thread's stack, so a runaway recursion ends in
@@ -24,3 +25,4 @@ pub mod session;
 pub mod stack;
 pub mod standalone;
 pub mod turtle;
+pub mod uikit;

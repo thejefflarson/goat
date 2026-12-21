@@ -50,6 +50,95 @@ fn event_labels(ll: &str) -> Vec<&str> {
         .collect()
 }
 
+/// What a native app runs on. `Macos` is the machine `goat` runs on; the iOS
+/// simulator is cross-compiled for (ADR 0043).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Macos,
+    IosSimulator,
+}
+
+impl Platform {
+    /// The `--target` value that names a cross-compiled platform.
+    pub fn parse(name: &str) -> Option<Self> {
+        (name == "ios-sim").then_some(Platform::IosSimulator)
+    }
+
+    /// The Rust target the runtime library is built for.
+    #[cfg(target_os = "macos")]
+    fn rust_target(self) -> Option<&'static str> {
+        match self {
+            Platform::Macos => None,
+            Platform::IosSimulator => Some("aarch64-apple-ios-sim"),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn framework(self) -> &'static str {
+        match self {
+            Platform::Macos => "AppKit",
+            Platform::IosSimulator => "UIKit",
+        }
+    }
+
+    /// What names the host and its cached object.
+    #[cfg(target_os = "macos")]
+    fn host_name(self) -> &'static str {
+        match self {
+            Platform::Macos => "appkit",
+            Platform::IosSimulator => "uikit",
+        }
+    }
+
+    /// The window host's header and Swift sources.
+    #[cfg(target_os = "macos")]
+    fn host_sources(
+        self,
+    ) -> (
+        (&'static str, &'static str),
+        &'static [(&'static str, &'static str)],
+    ) {
+        use goat_native::{appkit, uikit};
+        match self {
+            Platform::Macos => (appkit::HEADER, &appkit::SWIFT),
+            Platform::IosSimulator => (uikit::HEADER, &uikit::SWIFT),
+        }
+    }
+
+    /// The flags that aim clang and swiftc at this platform: `-target` and the
+    /// SDK. The host's own tools already target macOS.
+    #[cfg(target_os = "macos")]
+    fn target_flags(self, clang: bool) -> Result<Vec<String>, String> {
+        if self == Platform::Macos {
+            return Ok(Vec::new());
+        }
+        let output = Command::new("xcrun")
+            .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
+            .output()
+            .map_err(|e| format!("cannot run xcrun to find the iOS simulator SDK: {e}"))?;
+        let sdk = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !output.status.success() || sdk.is_empty() {
+            return Err(format!(
+                "the iOS simulator SDK is not installed: install Xcode and its iOS platform ({})",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let sysroot = if clang { "-isysroot" } else { "-sdk" };
+        Ok(vec![
+            "-target".to_string(),
+            IOS_SIMULATOR_TRIPLE.to_string(),
+            sysroot.to_string(),
+            sdk,
+        ])
+    }
+}
+
+/// The oldest iOS a native app runs on, matching `hosts/apple/project.yml`.
+#[cfg(target_os = "macos")]
+const IOS_MINIMUM: &str = "17.0";
+#[cfg(target_os = "macos")]
+const IOS_SIMULATOR_TRIPLE: &str = "arm64-apple-ios17.0-simulator";
+
 /// The tools and runtime a native build uses. Each field names one explicitly;
 /// `None` leaves it to the default search. The CLI fills it from the
 /// environment, and a host that has no usable `PATH` passes it as arguments.
@@ -61,16 +150,20 @@ pub struct Toolchain {
     pub swiftc: Option<String>,
     pub sdk: Option<PathBuf>,
     pub native_lib: Option<PathBuf>,
+    /// The runtime built for the cross-compiled platform being targeted.
+    pub target_lib: Option<PathBuf>,
 }
 
 impl Toolchain {
-    /// `$GOAT_CLANG`, `$GOAT_SWIFTC`, `$SDKROOT` and `$GOAT_NATIVE_LIB`.
+    /// `$GOAT_CLANG`, `$GOAT_SWIFTC`, `$SDKROOT`, `$GOAT_NATIVE_LIB` and
+    /// `$GOAT_TARGET_NATIVE_LIB`.
     pub fn from_env() -> Self {
         Toolchain {
             clang: std::env::var("GOAT_CLANG").ok(),
             swiftc: std::env::var("GOAT_SWIFTC").ok(),
             sdk: std::env::var_os("SDKROOT").map(PathBuf::from),
             native_lib: std::env::var_os("GOAT_NATIVE_LIB").map(PathBuf::from),
+            target_lib: std::env::var_os("GOAT_TARGET_NATIVE_LIB").map(PathBuf::from),
         }
     }
 
@@ -100,6 +193,38 @@ impl Toolchain {
             .ok_or_else(|| {
                 format!("goat build needs clang, which is not installed: {MISSING_CLANG}; to build WebAssembly instead, run `goat build --wasm`")
             })
+    }
+
+    /// The runtime library for `platform`. A cross-compiled platform has the
+    /// named one, else the one `cargo build -p goat_native --target ...` wrote
+    /// beside this executable's profile directory; the host's has
+    /// [`find_static_lib`](Self::find_static_lib)'s search.
+    #[cfg(target_os = "macos")]
+    fn find_platform_lib(&self, platform: Platform, scratch: &Path) -> Result<PathBuf, String> {
+        let Some(target) = platform.rust_target() else {
+            return self.find_static_lib(scratch);
+        };
+        if let Some(path) = &self.target_lib {
+            return if path.is_file() {
+                Ok(path.clone())
+            } else {
+                Err(format!(
+                    "GOAT_TARGET_NATIVE_LIB is {}, which is not a file",
+                    path.display()
+                ))
+            };
+        }
+        let exe =
+            std::env::current_exe().map_err(|e| format!("cannot find the goat executable: {e}"))?;
+        let built = exe
+            .parent()
+            .and_then(|profile| Some(profile.parent()?.join(target).join(profile.file_name()?)))
+            .map(|dir| dir.join(STATIC_LIB));
+        built.filter(|path| path.is_file()).ok_or_else(|| {
+            format!(
+                "no {STATIC_LIB} for {target}: build it with `cargo build -p goat_native --target {target}` (after `rustup target add {target}`), or point GOAT_TARGET_NATIVE_LIB at it"
+            )
+        })
     }
 
     /// The runtime library: the named one, else one beside this executable,
@@ -239,13 +364,70 @@ fn info_plist(name: &str) -> String {
     )
 }
 
+/// The `Info.plist` of the iOS simulator app `name`. A launch screen with no
+/// content gives the app the whole screen, and a scene manifest opts in to the
+/// scene lifecycle that current iOS requires.
+#[cfg(target_os = "macos")]
+fn ios_info_plist(name: &str) -> String {
+    let (id, name) = (bundle_identifier(name), xml_escape(name));
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>{name}</string>
+	<key>CFBundleIdentifier</key>
+	<string>{id}</string>
+	<key>CFBundleName</key>
+	<string>{name}</string>
+	<key>CFBundleDisplayName</key>
+	<string>{name}</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>iPhoneSimulator</string>
+	</array>
+	<key>MinimumOSVersion</key>
+	<string>{IOS_MINIMUM}</string>
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>1</integer>
+		<integer>2</integer>
+	</array>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict/>
+	</dict>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>
+"#
+    )
+}
+
 /// Whether `out` names an app bundle.
 pub fn is_app_path(out: &Path) -> bool {
     out.extension().is_some_and(|ext| ext == "app")
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn bundle(_: &str, _: &str, _: &Path, _: &Toolchain) -> Result<(), String> {
+pub fn bundle_for(_: Platform, _: &str, _: &str, _: &Path, _: &Toolchain) -> Result<(), String> {
     Err("goat build writes .app bundles on macOS only".to_string())
 }
 
@@ -258,11 +440,13 @@ fn clear_previous_bundle(app: &Path) -> Result<(), String> {
         return Ok(());
     };
     let made_by_goat = meta.is_dir()
-        && std::fs::read_to_string(app.join("Contents/Info.plist")).is_ok_and(|plist| {
-            plist
-                .split_once("<key>CFBundleIdentifier</key>")
-                .and_then(|(_, rest)| rest.split_once("<string>"))
-                .is_some_and(|(_, id)| id.starts_with("local.goat."))
+        && ["Contents/Info.plist", "Info.plist"].iter().any(|plist| {
+            std::fs::read_to_string(app.join(plist)).is_ok_and(|plist| {
+                plist
+                    .split_once("<key>CFBundleIdentifier</key>")
+                    .and_then(|(_, rest)| rest.split_once("<string>"))
+                    .is_some_and(|(_, id)| id.starts_with("local.goat."))
+            })
         });
     if !made_by_goat {
         return Err(format!(
@@ -273,10 +457,22 @@ fn clear_previous_bundle(app: &Path) -> Result<(), String> {
     std::fs::remove_dir_all(app).map_err(|e| format!("cannot replace {}: {e}", app.display()))
 }
 
-/// Writes the interactive program `ll` as the app bundle `app`: the executable,
-/// an `Info.plist`, the default icon, all signed ad hoc so macOS will run it.
-#[cfg(target_os = "macos")]
+/// Writes the interactive program `ll` as a macOS app bundle `app`.
 pub fn bundle(ll: &str, source: &str, app: &Path, toolchain: &Toolchain) -> Result<(), String> {
+    bundle_for(Platform::Macos, ll, source, app, toolchain)
+}
+
+/// Writes the interactive program `ll` as the app bundle `app` for `platform`:
+/// the executable and an `Info.plist` (and on macOS the default icon), all
+/// signed ad hoc so the system will run it.
+#[cfg(target_os = "macos")]
+pub fn bundle_for(
+    platform: Platform,
+    ll: &str,
+    source: &str,
+    app: &Path,
+    toolchain: &Toolchain,
+) -> Result<(), String> {
     use goat_native::appkit;
     if !is_interactive(ll) {
         return Err(
@@ -297,18 +493,30 @@ pub fn bundle(ll: &str, source: &str, app: &Path, toolchain: &Toolchain) -> Resu
         ));
     }
     clear_previous_bundle(app)?;
-    let (macos, resources) = (app.join("Contents/MacOS"), app.join("Contents/Resources"));
-    for dir in [&macos, &resources] {
+    let (executable_dir, resources) = match platform {
+        Platform::Macos => (app.join("Contents/MacOS"), app.join("Contents/Resources")),
+        Platform::IosSimulator => (app.to_path_buf(), app.to_path_buf()),
+    };
+    for dir in [&executable_dir, &resources] {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     }
-    link_interactive(ll, source, &macos.join(name), toolchain)?;
-    for (path, bytes) in [
-        (
-            app.join("Contents/Info.plist"),
-            info_plist(name).into_bytes(),
-        ),
-        (resources.join("AppIcon.icns"), appkit::ICON.to_vec()),
-    ] {
+    if let Err(failure) =
+        link_interactive_for(platform, ll, source, &executable_dir.join(name), toolchain)
+    {
+        let _ = std::fs::remove_dir_all(app);
+        return Err(failure);
+    }
+    let files = match platform {
+        Platform::Macos => vec![
+            (
+                app.join("Contents/Info.plist"),
+                info_plist(name).into_bytes(),
+            ),
+            (resources.join("AppIcon.icns"), appkit::ICON.to_vec()),
+        ],
+        Platform::IosSimulator => vec![(app.join("Info.plist"), ios_info_plist(name).into_bytes())],
+    };
+    for (path, bytes) in files {
         std::fs::write(&path, bytes)
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
@@ -355,8 +563,23 @@ pub fn link(ll: &str, source: &str, out: &Path, toolchain: &Toolchain) -> Result
     }
 }
 
+fn link_interactive(
+    ll: &str,
+    source: &str,
+    out: &Path,
+    toolchain: &Toolchain,
+) -> Result<(), String> {
+    link_interactive_for(Platform::Macos, ll, source, out, toolchain)
+}
+
 #[cfg(not(target_os = "macos"))]
-fn link_interactive(_: &str, _: &str, _: &Path, _: &Toolchain) -> Result<(), String> {
+fn link_interactive_for(
+    _: Platform,
+    _: &str,
+    _: &str,
+    _: &Path,
+    _: &Toolchain,
+) -> Result<(), String> {
     Err(
         "goat build does not support interactive programs on this platform yet: \
          their window host is AppKit, so they build on macOS only"
@@ -438,55 +661,47 @@ const SWIFT_HOST_FLAGS: [&str; 6] = [
 /// What a compiled host object depends on: the swiftc that built it, its
 /// flags and every source it reads.
 #[cfg(target_os = "macos")]
-fn host_object_key(swiftc: &str) -> Result<String, String> {
-    use goat_native::appkit;
+fn host_object_key(swiftc: &str, platform: Platform, target: &[String]) -> Result<String, String> {
     use std::hash::{Hash, Hasher};
+    let (header, swift) = platform.host_sources();
     let version = Command::new(swiftc)
         .arg("--version")
         .output()
         .map_err(|e| format!("cannot run {swiftc}: {e}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (
-        &version.stdout,
-        SWIFT_HOST_FLAGS,
-        appkit::HEADER,
-        appkit::SWIFT,
-    )
-        .hash(&mut hasher);
+    (&version.stdout, SWIFT_HOST_FLAGS, target, header, swift).hash(&mut hasher);
     Ok(format!("{:016x}", hasher.finish()))
 }
 
-/// The compiled AppKit host, and whether the cache already had it. The host
-/// is the same for every program, so `swiftc` compiles it once per source and
-/// compiler version; a cache that cannot be written falls back to the object
-/// in `scratch`.
+/// The compiled window host of `platform`, and whether the cache already had
+/// it. The host is the same for every program, so `swiftc` compiles it once per
+/// source and compiler version; a cache that cannot be written falls back to
+/// the object in `scratch`.
 #[cfg(target_os = "macos")]
 fn host_object(
     toolchain: &Toolchain,
     swiftc: &str,
+    platform: Platform,
     cache: Option<PathBuf>,
     scratch: &Path,
 ) -> Result<(PathBuf, bool), String> {
-    use goat_native::appkit;
+    let target = platform.target_flags(false)?;
     let cached = cache.map(|dir| {
         dir.join(format!(
-            "appkit-host-{}.o",
-            host_object_key(swiftc).unwrap_or_default()
+            "{}-host-{}.o",
+            platform.host_name(),
+            host_object_key(swiftc, platform, &target).unwrap_or_default()
         ))
     });
     if let Some(path) = cached.as_ref().filter(|path| path.exists()) {
         return Ok((path.clone(), true));
     }
-    let (header, header_text) = appkit::HEADER;
+    let ((header, header_text), swift) = platform.host_sources();
     let sources = scratch.join("host");
     std::fs::create_dir_all(&sources)
         .map_err(|e| format!("cannot make {}: {e}", sources.display()))?;
     let mut files = vec![(sources.join(header), header_text)];
-    files.extend(
-        appkit::SWIFT
-            .iter()
-            .map(|(name, text)| (sources.join(name), *text)),
-    );
+    files.extend(swift.iter().map(|(name, text)| (sources.join(name), *text)));
     for (path, text) in &files {
         std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
@@ -495,10 +710,11 @@ fn host_object(
         toolchain
             .command(swiftc)
             .args(SWIFT_HOST_FLAGS)
+            .args(&target)
             .arg("-c")
             .arg("-import-objc-header")
             .arg(sources.join(header))
-            .args(appkit::SWIFT.iter().map(|(name, _)| sources.join(name)))
+            .args(swift.iter().map(|(name, _)| sources.join(name)))
             .arg("-o")
             .arg(&object),
         swiftc,
@@ -519,22 +735,22 @@ fn store_host_object(path: Option<PathBuf>, object: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Links an interactive program with the AppKit host (`goat_native::appkit`):
-/// clang compiles the program and its entry code, and `swiftc` links them
-/// with the host and the runtime library.
+/// Links an interactive program with the window host of `platform`
+/// (`goat_native::appkit` or `uikit`): clang compiles the program and its entry
+/// code, and `swiftc` links them with the host and the runtime library.
 #[cfg(target_os = "macos")]
-fn link_interactive(
+fn link_interactive_for(
+    platform: Platform,
     ll: &str,
     source: &str,
     out: &Path,
     toolchain: &Toolchain,
 ) -> Result<(), String> {
-    use goat_native::appkit;
     let (clang, swiftc) = (toolchain.find_clang()?, toolchain.find_swiftc()?);
     let dir = tempfile::tempdir().map_err(|e| format!("cannot make a temporary directory: {e}"))?;
-    let lib = toolchain.find_static_lib(dir.path())?;
+    let lib = toolchain.find_platform_lib(platform, dir.path())?;
     let at = |name: &str| dir.path().join(name);
-    let (header, header_text) = appkit::HEADER;
+    let ((header, header_text), _) = platform.host_sources();
     let files = [
         (at("program.ll"), ll.to_string()),
         (
@@ -546,10 +762,13 @@ fn link_interactive(
     for (path, text) in &files {
         std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
-    let (host, _) = host_object(toolchain, &swiftc, host_cache_dir(), dir.path())?;
+    let (host, _) = host_object(toolchain, &swiftc, platform, host_cache_dir(), dir.path())?;
+    let (clang_target, swift_target) =
+        (platform.target_flags(true)?, platform.target_flags(false)?);
     run(
         toolchain
             .command(&clang)
+            .args(&clang_target)
             .args(["-O2", "-c", "-x", "ir"])
             .arg(at("program.ll"))
             .arg("-o")
@@ -559,6 +778,7 @@ fn link_interactive(
     run(
         toolchain
             .command(&clang)
+            .args(&clang_target)
             .args(["-O2", "-c", "-I"])
             .arg(dir.path())
             .arg(at("entry.c"))
@@ -569,12 +789,13 @@ fn link_interactive(
     run(
         toolchain
             .command(&swiftc)
+            .args(&swift_target)
             .arg(&host)
             .args([at("program.o"), at("entry.o")])
             .arg(&lib)
             .args([
                 "-framework",
-                "AppKit",
+                platform.framework(),
                 "-liconv",
                 "-Xlinker",
                 "-dead_strip",
@@ -601,6 +822,7 @@ mod tests {
             host_object(
                 &toolchain,
                 &swiftc,
+                Platform::Macos,
                 Some(cache.path().to_path_buf()),
                 scratch,
             )
@@ -634,6 +856,7 @@ mod tests {
         let (object, hit) = host_object(
             &toolchain,
             &swiftc,
+            Platform::Macos,
             Some(blocked.join("cache")),
             scratch.path(),
         )
@@ -675,6 +898,47 @@ mod toolchain_tests {
                 .find_clang()
                 .unwrap_err()
                 .contains("no-such-clang")
+        );
+    }
+}
+
+#[cfg(test)]
+mod platform_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_simulator_is_named_by_target() {
+        assert_eq!(Platform::parse("ios-sim"), Some(Platform::IosSimulator));
+        assert_eq!(Platform::parse("desktop"), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_ios_plist_opts_in_to_scenes_and_names_the_simulator() {
+        let plist = ios_info_plist("Catch & Gold");
+        for wanted in [
+            "<string>local.goat.catch-gold</string>",
+            "<string>Catch &amp; Gold</string>",
+            "UIApplicationSceneManifest",
+            "<string>iPhoneSimulator</string>",
+        ] {
+            assert!(plist.contains(wanted), "{wanted} in {plist}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_named_target_runtime_that_is_missing_is_named() {
+        let toolchain = Toolchain {
+            target_lib: Some("/no/such/lib.a".into()),
+            ..Toolchain::default()
+        };
+        let err = toolchain
+            .find_platform_lib(Platform::IosSimulator, Path::new("."))
+            .unwrap_err();
+        assert!(
+            err.contains("GOAT_TARGET_NATIVE_LIB is /no/such/lib.a"),
+            "{err}"
         );
     }
 }

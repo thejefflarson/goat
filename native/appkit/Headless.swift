@@ -80,7 +80,7 @@ enum Headless {
         else { return false }
         context.translateBy(x: 0, y: Painter.size.height)
         context.scaleBy(x: 1, y: -1)
-        context.setFillColor(.white)
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(origin: .zero, size: Painter.size))
         Painter.paint(shapes, in: context)
         guard let image = context.makeImage(),

@@ -8,7 +8,9 @@
 //!   executable takes `-o OUT.svg`. With `-o NAME.app` an interactive program
 //!   becomes a signed macOS app bundle (ADR 0043). An interactive program (`init`, `update`,
 //!   `draw`) opens a window on macOS, where `swiftc` (`$GOAT_SWIFTC`) builds
-//!   its AppKit host. The vocabulary is the canvas's (`Frame`, `Dot`, ...) or
+//!   its AppKit host. `--target ios-sim -o NAME.app` builds the same program
+//!   as an iOS simulator app with a UIKit host, linked with a runtime built for
+//!   `aarch64-apple-ios-sim` (`$GOAT_TARGET_NATIVE_LIB`). The vocabulary is the canvas's (`Frame`, `Dot`, ...) or
 //!   the turtle's, read from the names the program uses; a program that names
 //!   neither is the turtle's, and one that names both is an error. `--turtle`
 //!   and `--canvas` choose instead, for `run` as well. Release builds are
@@ -35,6 +37,7 @@
 
 use goat::hosts::detect::detect;
 use goat::{EmbeddedLimits, HostInterface, HostKind, Profile, Target};
+use goat_cli::native_build::Platform;
 use goat_cli::turtle::TurtleHost;
 use goat_wasmtime::canvas::{Canvas, Event, to_svg};
 use std::path::{Path, PathBuf};
@@ -57,7 +60,7 @@ fn main() -> ExitCode {
     }
 }
 
-const BUILD_USAGE: &str = "usage: goat build FILE [-o OUT] [--turtle|--canvas] | goat build --wasm FILE [-o OUT] [--target desktop|embedded] [--board c6|c3|rp2040]";
+const BUILD_USAGE: &str = "usage: goat build FILE [-o OUT] [--turtle|--canvas] [--target ios-sim] | goat build --wasm FILE [-o OUT] [--target desktop|embedded] [--board c6|c3|rp2040]";
 
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let command = args.get(1).map(String::as_str);
@@ -134,18 +137,27 @@ fn build_native(
     flags: &[String],
     host: HostKind,
 ) -> Result<ExitCode, String> {
-    for flag in ["--target", "--board"] {
-        if flags.iter().any(|a| a == flag) {
-            return Err(format!(
-                "{flag} sizes a WebAssembly module: add --wasm to build one"
-            ));
-        }
+    let platform = parse_native_platform(flags)?;
+    if flags.iter().any(|a| a == "--board") {
+        return Err("--board sizes a WebAssembly module: add --wasm to build one".to_string());
     }
     let ll = goat_cli::native_build::emit_ir(source, host).map_err(|errors| {
         render_errors(file, source, HostInterface::of(host).prelude(), &errors)
     })?;
-    let out = parse_out_flag(flags).unwrap_or_else(|| Path::new(file).with_extension(""));
     let toolchain = goat_cli::native_build::Toolchain::from_env();
+    if platform != Platform::Macos {
+        let out = parse_out_flag(flags).unwrap_or_else(|| Path::new(file).with_extension("app"));
+        if !goat_cli::native_build::is_app_path(&out) {
+            return Err(format!(
+                "--target ios-sim builds an app: name the output Name.app, not {}",
+                out.display()
+            ));
+        }
+        goat_cli::native_build::bundle_for(platform, &ll, source, &out, &toolchain)?;
+        eprintln!("goat: wrote {}", out.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    let out = parse_out_flag(flags).unwrap_or_else(|| Path::new(file).with_extension(""));
     if goat_cli::native_build::is_app_path(&out) {
         goat_cli::native_build::bundle(&ll, source, &out, &toolchain)?;
     } else {
@@ -153,6 +165,22 @@ fn build_native(
     }
     eprintln!("goat: wrote {}", out.display());
     Ok(ExitCode::SUCCESS)
+}
+
+/// The platform `--target` names for a native build: the host's when it is
+/// absent, the iOS simulator for `ios-sim`.
+fn parse_native_platform(flags: &[String]) -> Result<Platform, String> {
+    let Some(at) = flags.iter().position(|a| a == "--target") else {
+        return Ok(Platform::Macos);
+    };
+    flags
+        .get(at + 1)
+        .and_then(|name| Platform::parse(name))
+        .ok_or_else(|| {
+            "--target sizes a WebAssembly module (add --wasm to build one); \
+             a native build takes --target ios-sim"
+                .to_string()
+        })
 }
 
 /// `goat build --wasm`: write the program as a WebAssembly module.

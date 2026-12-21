@@ -263,7 +263,8 @@ The owner decided: "wasm is dev, and release is machine code" (see the 2026-12-1
 - **Decision 5 follows the CLI:** `goat build -o Name.app` is now the native path with no flag.
 - **iOS.** Pulley, in process, remains the only wasm interpreter on iOS, so live programs run on
   it. An iOS app exported ahead of time through the native backend is a supported path; the
-  export itself is a follow-up. Distribution (decision 7) stays deferred.
+  simulator build is implemented (see the iOS note below), the device build and an exported Xcode
+  project are a follow-up (#1329). Distribution (decision 7) stays deferred.
 
 ### Implementation note: the sandbox allows the native build
 
@@ -279,3 +280,23 @@ container's temporary folder, then copies and signs the bundle at the user's cho
 Player is the fallback: no Command Line Tools, no bundled `libgoat_native.a`, a run-once program
 (no window for a native app), or a failed native build. Only a Mac with the Command Line Tools
 (not Xcode alone) builds natively; Xcode-only Macs get the Player.
+
+### Implementation note: the iOS simulator app
+
+`goat build --target ios-sim FILE -o Name.app` reuses `goat_cli::native_build` with a `Platform`:
+clang compiles the program IR and entry code with `-target arm64-apple-ios17.0-simulator` and the
+simulator SDK (from `xcrun`), and `swiftc` links them with `libgoat_native.a` built for
+`aarch64-apple-ios-sim` and the UIKit host (`native/uikit`, exposed as `goat_native::uikit`). The
+UIKit host shares the C header, the session `Link`, the headless driver and the `GoatCanvas`
+renderer with the AppKit host; only the window, the touch and key handling differ. The bundle is
+flat (`Name`, `Info.plist`) and signed ad hoc. The Info.plist declares a scene manifest because
+current iOS traps an app that uses the old application-delegate window lifecycle. The runtime is
+not embedded in `goat` (the embedded copy is the host's); it is found at
+`target/aarch64-apple-ios-sim/<profile>/` or `$GOAT_TARGET_NATIVE_LIB`.
+
+Verified on the iOS 27 simulator: the app launched with `--headless 2 --key ArrowLeft --key
+ArrowLeft` prints the same picture as the Mac binary (the falling shape's height depends on wall
+time), and launched normally it draws the canvas full width. The test is opt-in
+(`GOAT_IOS_SIMULATOR_TEST=1`) because it boots a simulator; the default suite builds, links and
+checks the bundle's platform and signature. The comparison is
+against the Mac native binary, not a wasm run directly.
