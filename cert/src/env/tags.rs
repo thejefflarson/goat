@@ -115,3 +115,94 @@ pub fn host_ty(t: &Typ) -> bool {
         _ => false,
     }
 }
+
+/// The prelude's `tag Lookup = Missing | Found(_)`: a bare tag, then a tag with one slot of code 6.
+fn lookup_group(w: &Gdecl) -> bool {
+    w.tags == [vec![], vec![6]]
+}
+
+/// `var a` as the body's quantified variable.
+fn is_var(t: &Typ, a: Atom) -> bool {
+    matches!(t, Typ::Var(b) if *b == a)
+}
+
+/// `a -> Unit`.
+fn consumer(t: &Typ, a: Atom) -> bool {
+    matches!(t, Typ::Arrow(p, r) if is_var(p, a) && **r == Typ::Unit)
+}
+
+/// `h -> a`.
+fn receive_ty(t: &Typ, a: Atom, h: Atom) -> bool {
+    matches!(t, Typ::Arrow(p, r) if is_var(p, h) && is_var(r, a))
+}
+
+/// `h -> a -> Unit`.
+fn send_ty(t: &Typ, a: Atom, h: Atom) -> bool {
+    matches!(t, Typ::Arrow(p, r) if is_var(p, h) && consumer(r, a))
+}
+
+/// `h -> Lookup(a -> Unit)`.
+fn try_receive_ty(t: &Typ, a: Atom, h: Atom) -> bool {
+    matches!(t, Typ::Arrow(p, r) if is_var(p, h)
+        && matches!(&**r, Typ::Grp(w, arg) if lookup_group(w) && consumer(arg, a)))
+}
+
+/// `{ receive: h -> a, try_receive: h -> Lookup(a -> Unit) }`, the labels distinct.
+fn task_handle(r: &Row, a: Atom, h: Atom) -> bool {
+    matches!(r, Row::Ext(lr, receive, rest) if receive_ty(receive, a, h)
+        && matches!(&**rest, Row::Ext(lt, try_receive, end)
+            if lr != lt && try_receive_ty(try_receive, a, h) && **end == Row::Empty))
+}
+
+/// Whether the row labels a field `l`.
+fn row_labels(r: &Row, l: Label) -> bool {
+    matches!(r, Row::Ext(m, _, rest) if *m == l || row_labels(rest, l))
+}
+
+/// The task handle with `send: h -> a -> Unit` in front, the three labels distinct.
+fn channel_handle(r: &Row, a: Atom, h: Atom) -> bool {
+    matches!(r, Row::Ext(ls, send, rest)
+        if send_ty(send, a, h) && task_handle(rest, a, h) && !row_labels(rest, *ls))
+}
+
+/// `Unit -> channel`, `Int -> channel`, or `(Unit -> a) -> task`, over the variables `a` and `h`.
+fn builtin_body(t: &Typ, a: Atom, h: Atom) -> bool {
+    let Typ::Arrow(param, ret) = t else {
+        return false;
+    };
+    let Typ::Record(handle) = &**ret else {
+        return false;
+    };
+    match &**param {
+        Typ::Unit | Typ::Int => channel_handle(handle, a, h),
+        Typ::Arrow(unit, result) => {
+            **unit == Typ::Unit && is_var(result, a) && task_handle(handle, a, h)
+        }
+        _ => false,
+    }
+}
+
+/// `host_poly`: exactly the three built-in schemes `forall a h.` over `channel`, `bounded_channel`
+/// and `spawn`, with every quantified variable unconstrained.
+fn builtin_scheme(s: &Scheme) -> bool {
+    let mut quantified = s.tq.iter();
+    let (Some(&p), Some(&q), None) = (quantified.next(), quantified.next(), quantified.next())
+    else {
+        return false;
+    };
+    s.rq.is_empty()
+        && s.sk.iter().all(|(_, k)| *k == Sort::Any)
+        && s.rk
+            .iter()
+            .all(|(_, k)| k.sort == Sort::Any && k.lacks.is_empty())
+        && (builtin_body(&s.body, p, q) || builtin_body(&s.body, q, p))
+}
+
+/// A host entry is a monomorphic `host_ty`, or one of the built-in schemes.
+pub fn host_scheme(s: &Scheme) -> bool {
+    if s.tq.is_empty() && s.rq.is_empty() && s.sk.is_empty() && s.rk.is_empty() {
+        host_ty(&s.body)
+    } else {
+        builtin_scheme(s)
+    }
+}

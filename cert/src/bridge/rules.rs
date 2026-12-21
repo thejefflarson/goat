@@ -644,13 +644,13 @@ pub proof fn lemma_match(
 }
 
 /// The context of the first `n` host names, in the order the checker pushes them.
-pub open spec fn host_ctx(h: Seq<(u32, STyp)>, n: nat) -> Ctx
+pub open spec fn host_ctx(h: Seq<(u32, SScheme)>, n: nat) -> Ctx
     decreases n,
 {
     if n == 0 || n > h.len() {
         Seq::empty()
     } else {
-        cons_ctx(h[n - 1].0 as nat, sch_mono(h[n - 1].1), host_ctx(h, (n - 1) as nat))
+        cons_ctx(h[n - 1].0 as nat, h[n - 1].1, host_ctx(h, (n - 1) as nat))
     }
 }
 

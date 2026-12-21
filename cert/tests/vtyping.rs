@@ -6,7 +6,7 @@
 mod common;
 
 use common::{L0, L1, TA, XA, app, bx, field, no_host, rejected, var};
-use goat_cert::env::{RKind, Sort};
+use goat_cert::env::{RKind, Scheme, Sort};
 use goat_cert::syntax::*;
 use goat_cert::{ArmDeriv, Cert, Deriv, check};
 use std::sync::Arc;
@@ -248,7 +248,7 @@ fn a_trap_at_the_wrong_type_is_rejected() {
 
 fn host_cert(host_ty: Typ) -> Cert {
     Cert {
-        host: vec![(10, host_ty)],
+        host: vec![(10, Scheme::mono(host_ty))],
         exp: Exp::App(bx(Exp::Fvar(10)), bx(Exp::Str(b"hi".to_vec()))),
         ty: Typ::Unit,
         deriv: app(var(), Deriv::Str),

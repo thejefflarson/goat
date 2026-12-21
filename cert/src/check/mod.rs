@@ -565,20 +565,23 @@ pub fn check(cert: &Cert) -> (r: Result<(), CertError>)
             checker.scope@.len() == 0,
         decreases cert.host.len() - i,
     {
-        let (x, t) = &cert.host[i];
-        ensure(host_ty_ok(t), Rule::Host, "a host name is not at a host type")?;
+        let (x, s) = &cert.host[i];
+        ensure(host_scheme_ok(s), Rule::Host, "a host name is not at a host type")?;
         let ghost g = checker.ctx@;
         let ghost names0 = names@;
         ensure(
-            checker.ctx.push(*x, Scheme::mono(t.clone())),
+            checker.ctx.push(
+                *x,
+                generalize(set_clone(&s.tq), set_clone(&s.rq), s.body.clone(), &s.sk, &s.rk),
+            ),
             Rule::Host,
             "a host name repeats",
         )?;
         names.push(*x);
         proof {
-            lemma_dom_cons(*x as nat, spec::sch_mono(t@), g);
-            lemma_uniq_cons(*x as nat, spec::sch_mono(t@), g);
-            assert(hv[i as int] == (*x, t@));
+            lemma_dom_cons(*x as nat, s@, g);
+            lemma_uniq_cons(*x as nat, s@, g);
+            assert(hv[i as int] == (*x, s@));
             assert(names@ == names0.push(*x));
             assert forall|j: int| 0 <= j < i + 1 implies spec::dom(checker.ctx@).contains(
                 #[trigger] names@[j] as nat,
@@ -661,8 +664,8 @@ pub(super) fn lit_pinned(e: &Exp, vt: &BTreeSet<Atom>, ks: &CSort) -> (r: bool)
 }
 
 #[verifier::external_body]
-pub(super) fn host_ty_ok(t: &Typ) -> bool {
-    host_ty(t)
+pub(super) fn host_scheme_ok(s: &Scheme) -> bool {
+    host_scheme(s)
 }
 
 } // verus!
