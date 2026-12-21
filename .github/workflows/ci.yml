@@ -243,8 +243,10 @@ jobs:
           curl -fsSL --retry 5 -o "$archive" \
             "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST_VERSION/$NEXTEST.tar.gz"
           echo "$NEXTEST_SHA256  $archive" | shasum -a 256 -c -
-          tar -xzf "$archive" -C ~/.cargo/bin
-          cargo nextest --version
+          mkdir -p "$RUNNER_TEMP/nextest"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/nextest"
+          echo "$RUNNER_TEMP/nextest" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/nextest/cargo-nextest" nextest --version
 
       - name: Test the llvm and native crates
         run: cargo nextest run --profile ci -p goat_llvm -p goat_native -p goat_native_driver
