@@ -316,6 +316,25 @@ impl<'a> Module<'a> {
         self.program.profile == Profile::Embedded
     }
 
+    /// The load of the count at `p`: monotonic, which only reads a value that
+    /// is rechecked or immortal, or `acquire`, which orders a uniqueness test
+    /// after the releases of the other holders.
+    pub(crate) fn count_load(&self, p: &str, acquire: bool) -> String {
+        let order = if acquire { "acquire" } else { "monotonic" };
+        format!("load atomic i32, ptr {p} {order}, align 4")
+    }
+
+    /// The lines that drop one reference to the object at `p`, whose count
+    /// was just read as neither immortal nor zero, and set `dead` when it was
+    /// the last. The atomic release is followed, in the block that
+    /// drops, by `fence acquire`.
+    pub(crate) fn decrement(&self, p: &str, n: &str, dead: &str) -> Vec<String> {
+        vec![
+            format!("%{n} = atomicrmw sub ptr {p}, i32 1 release"),
+            format!("%{dead} = icmp eq i32 %{n}, 1"),
+        ]
+    }
+
     fn int_ty(&self) -> &'static str {
         if self.narrow() { "i32" } else { "i64" }
     }

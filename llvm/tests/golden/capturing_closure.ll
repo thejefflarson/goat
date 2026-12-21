@@ -165,7 +165,7 @@ entry:
   %word1.at = getelementptr inbounds %goat.c1, ptr %object, i32 0, i32 5
   %word1 = load i64, ptr %word1.at
   %child1 = inttoptr i64 %word1 to ptr
-  %rc1 = load i32, ptr %child1
+  %rc1 = load atomic i32, ptr %child1 monotonic, align 4
   %immortal1 = icmp eq i32 %rc1, -1
   br i1 %immortal1, label %join1, label %live1
 live1:
@@ -181,11 +181,11 @@ twice1:
   call void %trap.twice1(ptr %ctx.twice1, ptr @goat.text.2, i64 31) noreturn nounwind
   unreachable
 dec1:
-  %n1 = sub i32 %rc1, 1
-  store i32 %n1, ptr %child1
-  %dead1 = icmp eq i32 %n1, 0
+  %n1 = atomicrmw sub ptr %child1, i32 1 release
+  %dead1 = icmp eq i32 %n1, 1
   br i1 %dead1, label %push1, label %join1
 push1:
+  fence acquire
   store i32 %pending, ptr %child1
   %pad1.at = getelementptr inbounds i8, ptr %child1, i64 4
   %pad1 = load i32, ptr %pad1.at
@@ -371,12 +371,11 @@ done:
 }
 
 define internal void @goat.retain(ptr %p) nounwind alwaysinline {
-  %rc = load i32, ptr %p
+  %rc = load atomic i32, ptr %p monotonic, align 4
   %immortal = icmp eq i32 %rc, -1
   br i1 %immortal, label %done, label %inc
 inc:
-  %n = add i32 %rc, 1
-  store i32 %n, ptr %p
+  %old = atomicrmw add ptr %p, i32 1 monotonic
   br label %done
 done:
   ret void
@@ -384,7 +383,7 @@ done:
 
 define internal void @goat.release(ptr %inst, ptr %p, i32 %id) nounwind alwaysinline {
 entry:
-  %rc = load i32, ptr %p
+  %rc = load atomic i32, ptr %p monotonic, align 4
   %immortal = icmp eq i32 %rc, -1
   br i1 %immortal, label %done, label %live
 live:
@@ -400,11 +399,11 @@ twice:
   call void %trap.twice(ptr %ctx.twice, ptr @goat.text.2, i64 31) noreturn nounwind
   unreachable
 dec:
-  %n = sub i32 %rc, 1
-  store i32 %n, ptr %p
-  %dead = icmp eq i32 %n, 0
+  %n = atomicrmw sub ptr %p, i32 1 release
+  %dead = icmp eq i32 %n, 1
   br i1 %dead, label %drop, label %done
 drop:
+  fence acquire
   call void @goat.drop_loop(ptr %inst, ptr %p, i32 %id)
   br label %done
 done:
