@@ -39,7 +39,7 @@ pub fn is_interactive(ll: &str) -> bool {
 /// The labels of the `goat_event_<Label>` exports `ll` defines, which an
 /// interactive program's host calls to build the events it sends.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn event_labels(ll: &str) -> Vec<&str> {
+pub(crate) fn event_labels(ll: &str) -> Vec<&str> {
     const EXPORT: &str = "@goat_event_";
     ll.lines()
         .filter(|line| line.starts_with("define "))
@@ -51,17 +51,26 @@ fn event_labels(ll: &str) -> Vec<&str> {
 }
 
 /// What a native app runs on. `Macos` is the machine `goat` runs on; the iOS
-/// simulator is cross-compiled for (ADR 0043).
+/// simulator and iOS devices are cross-compiled for (ADR 0043).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
     Macos,
     IosSimulator,
+    IosDevice,
 }
 
 impl Platform {
     /// The `--target` value that names a cross-compiled platform.
     pub fn parse(name: &str) -> Option<Self> {
-        (name == "ios-sim").then_some(Platform::IosSimulator)
+        match name {
+            "ios-sim" => Some(Platform::IosSimulator),
+            "ios" => Some(Platform::IosDevice),
+            _ => None,
+        }
+    }
+
+    pub fn is_ios(self) -> bool {
+        self != Platform::Macos
     }
 
     /// The Rust target the runtime library is built for.
@@ -70,6 +79,16 @@ impl Platform {
         match self {
             Platform::Macos => None,
             Platform::IosSimulator => Some("aarch64-apple-ios-sim"),
+            Platform::IosDevice => Some("aarch64-apple-ios"),
+        }
+    }
+
+    /// The Xcode SDK this platform links against.
+    #[cfg(target_os = "macos")]
+    fn sdk_name(self) -> &'static str {
+        match self {
+            Platform::IosDevice => "iphoneos",
+            _ => "iphonesimulator",
         }
     }
 
@@ -77,7 +96,15 @@ impl Platform {
     fn framework(self) -> &'static str {
         match self {
             Platform::Macos => "AppKit",
-            Platform::IosSimulator => "UIKit",
+            Platform::IosSimulator | Platform::IosDevice => "UIKit",
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn triple(self) -> &'static str {
+        match self {
+            Platform::IosDevice => "arm64-apple-ios17.0",
+            _ => "arm64-apple-ios17.0-simulator",
         }
     }
 
@@ -86,7 +113,7 @@ impl Platform {
     fn host_name(self) -> &'static str {
         match self {
             Platform::Macos => "appkit",
-            Platform::IosSimulator => "uikit",
+            Platform::IosSimulator | Platform::IosDevice => "uikit",
         }
     }
 
@@ -101,7 +128,7 @@ impl Platform {
         use goat_native::{appkit, uikit};
         match self {
             Platform::Macos => (appkit::HEADER, &appkit::SWIFT),
-            Platform::IosSimulator => (uikit::HEADER, &uikit::SWIFT),
+            Platform::IosSimulator | Platform::IosDevice => (uikit::HEADER, &uikit::SWIFT),
         }
     }
 
@@ -112,21 +139,25 @@ impl Platform {
         if self == Platform::Macos {
             return Ok(Vec::new());
         }
+        let kind = match self {
+            Platform::IosDevice => "device",
+            _ => "simulator",
+        };
         let output = Command::new("xcrun")
-            .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
+            .args(["--sdk", self.sdk_name(), "--show-sdk-path"])
             .output()
-            .map_err(|e| format!("cannot run xcrun to find the iOS simulator SDK: {e}"))?;
+            .map_err(|e| format!("cannot run xcrun to find the iOS {kind} SDK: {e}"))?;
         let sdk = String::from_utf8_lossy(&output.stdout).trim().to_string();
         if !output.status.success() || sdk.is_empty() {
             return Err(format!(
-                "the iOS simulator SDK is not installed: install Xcode and its iOS platform ({})",
+                "the iOS {kind} SDK is not installed: install Xcode and its iOS platform ({})",
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
         let sysroot = if clang { "-isysroot" } else { "-sdk" };
         Ok(vec![
             "-target".to_string(),
-            IOS_SIMULATOR_TRIPLE.to_string(),
+            self.triple().to_string(),
             sysroot.to_string(),
             sdk,
         ])
@@ -135,9 +166,7 @@ impl Platform {
 
 /// The oldest iOS a native app runs on, matching `hosts/apple/project.yml`.
 #[cfg(target_os = "macos")]
-const IOS_MINIMUM: &str = "17.0";
-#[cfg(target_os = "macos")]
-const IOS_SIMULATOR_TRIPLE: &str = "arm64-apple-ios17.0-simulator";
+pub(crate) const IOS_MINIMUM: &str = "17.0";
 
 /// The tools and runtime a native build uses. Each field names one explicitly;
 /// `None` leaves it to the default search. The CLI fills it from the
@@ -200,7 +229,11 @@ impl Toolchain {
     /// beside this executable's profile directory; the host's has
     /// [`find_static_lib`](Self::find_static_lib)'s search.
     #[cfg(target_os = "macos")]
-    fn find_platform_lib(&self, platform: Platform, scratch: &Path) -> Result<PathBuf, String> {
+    pub(crate) fn find_platform_lib(
+        &self,
+        platform: Platform,
+        scratch: &Path,
+    ) -> Result<PathBuf, String> {
         let Some(target) = platform.rust_target() else {
             return self.find_static_lib(scratch);
         };
@@ -311,7 +344,7 @@ fn entry_c(source: &str) -> String {
 /// The bundle identifier of the app named `name`: `local.goat.` and the name
 /// in lowercase ASCII letters, digits and hyphens.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn bundle_identifier(name: &str) -> String {
+pub(crate) fn bundle_identifier(name: &str) -> String {
     let slug: Vec<String> = name
         .to_ascii_lowercase()
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -364,12 +397,17 @@ fn info_plist(name: &str) -> String {
     )
 }
 
-/// The `Info.plist` of the iOS simulator app `name`. A launch screen with no
-/// content gives the app the whole screen, and a scene manifest opts in to the
-/// scene lifecycle that current iOS requires.
+/// The `Info.plist` of the iOS app `name` for `platform`. A launch screen with
+/// no content gives the app the whole screen, and a scene manifest opts in to
+/// the scene lifecycle that current iOS requires. The icon keys name the set
+/// `actool` compiles into `Assets.car`.
 #[cfg(target_os = "macos")]
-fn ios_info_plist(name: &str) -> String {
+fn ios_info_plist(name: &str, platform: Platform) -> String {
     let (id, name) = (bundle_identifier(name), xml_escape(name));
+    let supported = match platform {
+        Platform::IosDevice => "iPhoneOS",
+        _ => "iPhoneSimulator",
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -391,8 +429,37 @@ fn ios_info_plist(name: &str) -> String {
 	<string>1</string>
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
-		<string>iPhoneSimulator</string>
+		<string>{supported}</string>
 	</array>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon60x60</string>
+			</array>
+			<key>CFBundleIconName</key>
+			<string>AppIcon</string>
+		</dict>
+	</dict>
+	<key>CFBundleIcons~ipad</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon60x60</string>
+				<string>AppIcon76x76</string>
+			</array>
+			<key>CFBundleIconName</key>
+			<string>AppIcon</string>
+		</dict>
+	</dict>
 	<key>MinimumOSVersion</key>
 	<string>{IOS_MINIMUM}</string>
 	<key>UIDeviceFamily</key>
@@ -495,7 +562,7 @@ pub fn bundle_for(
     clear_previous_bundle(app)?;
     let (executable_dir, resources) = match platform {
         Platform::Macos => (app.join("Contents/MacOS"), app.join("Contents/Resources")),
-        Platform::IosSimulator => (app.to_path_buf(), app.to_path_buf()),
+        Platform::IosSimulator | Platform::IosDevice => (app.to_path_buf(), app.to_path_buf()),
     };
     for dir in [&executable_dir, &resources] {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
@@ -514,17 +581,60 @@ pub fn bundle_for(
             ),
             (resources.join("AppIcon.icns"), appkit::ICON.to_vec()),
         ],
-        Platform::IosSimulator => vec![(app.join("Info.plist"), ios_info_plist(name).into_bytes())],
+        Platform::IosSimulator | Platform::IosDevice => vec![(
+            app.join("Info.plist"),
+            ios_info_plist(name, platform).into_bytes(),
+        )],
     };
     for (path, bytes) in files {
         std::fs::write(&path, bytes)
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    if platform.is_ios()
+        && let Err(failure) = compile_icon(platform, app)
+    {
+        let _ = std::fs::remove_dir_all(app);
+        return Err(failure);
     }
     run(
         Command::new(CODESIGN)
             .args(["--force", "--sign", "-"])
             .arg(app),
         "codesign",
+    )
+}
+
+/// Writes the host's asset catalog into `dir`, as `dir/Assets.xcassets`.
+#[cfg(target_os = "macos")]
+pub(crate) fn write_assets(dir: &Path) -> Result<PathBuf, String> {
+    let catalog = dir.join("Assets.xcassets");
+    for (path, bytes) in goat_native::uikit::ASSETS {
+        let path = catalog.join(path);
+        std::fs::create_dir_all(path.parent().expect("an asset has a directory"))
+            .and_then(|()| std::fs::write(&path, bytes))
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    Ok(catalog)
+}
+
+/// Compiles the app icon into the iOS bundle `app` with `actool`, which ships
+/// with Xcode.
+#[cfg(target_os = "macos")]
+fn compile_icon(platform: Platform, app: &Path) -> Result<(), String> {
+    let scratch =
+        tempfile::tempdir().map_err(|e| format!("cannot make a temporary directory: {e}"))?;
+    let catalog = write_assets(scratch.path())?;
+    run(
+        Command::new("xcrun")
+            .args(["actool", "--compile"])
+            .arg(app)
+            .args(["--platform", platform.sdk_name()])
+            .args(["--minimum-deployment-target", IOS_MINIMUM])
+            .args(["--app-icon", "AppIcon", "--target-device", "iphone"])
+            .args(["--target-device", "ipad", "--output-partial-info-plist"])
+            .arg(scratch.path().join("partial.plist"))
+            .arg(catalog),
+        "actool",
     )
 }
 
@@ -590,7 +700,7 @@ fn link_interactive_for(
 /// The C file that defines the program's exports and source for the window
 /// host to start.
 #[cfg(target_os = "macos")]
-fn interactive_entry_c(source: &str, events: &[&str]) -> String {
+pub(crate) fn interactive_entry_c(source: &str, events: &[&str]) -> String {
     let mut bytes: Vec<String> = source.bytes().map(|byte| byte.to_string()).collect();
     bytes.push("0".to_string());
     let mut c = String::from(
@@ -907,23 +1017,27 @@ mod platform_tests {
     use super::*;
 
     #[test]
-    fn only_the_simulator_is_named_by_target() {
+    fn the_simulator_and_devices_are_named_by_target() {
         assert_eq!(Platform::parse("ios-sim"), Some(Platform::IosSimulator));
+        assert_eq!(Platform::parse("ios"), Some(Platform::IosDevice));
         assert_eq!(Platform::parse("desktop"), None);
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn the_ios_plist_opts_in_to_scenes_and_names_the_simulator() {
-        let plist = ios_info_plist("Catch & Gold");
+        let plist = ios_info_plist("Catch & Gold", Platform::IosSimulator);
         for wanted in [
             "<string>local.goat.catch-gold</string>",
             "<string>Catch &amp; Gold</string>",
             "UIApplicationSceneManifest",
             "<string>iPhoneSimulator</string>",
+            "<string>AppIcon</string>",
         ] {
             assert!(plist.contains(wanted), "{wanted} in {plist}");
         }
+        let device = ios_info_plist("Catch", Platform::IosDevice);
+        assert!(device.contains("<string>iPhoneOS</string>"), "{device}");
     }
 
     #[cfg(target_os = "macos")]

@@ -195,7 +195,7 @@ reasons under `swift test`, and the real native build (inside the sandbox, with 
 copy of the runtime) under `xcodebuild test -scheme GoatKitTests-macOS`;
 `engine/tests/native_export.rs` covers the engine call.
 
-## iOS app, exported ahead of time (simulator)
+## iOS app, exported ahead of time (simulator and device)
 
 `goat build --target ios-sim FILE -o Name.app` writes an iOS simulator app of an interactive
 program: the same machine-code build as the Mac app (ADR 0043's 2026-12-19 amendment), linked with
@@ -224,8 +224,45 @@ does this and compares the output with the Mac binary's (the falling shape's hei
 wall time and is not compared). Without the variable, the tests only build, link and verify the
 bundle; `native/tests/uikit.rs` type-checks the host with warnings as errors.
 
-Not done yet: a device build (`aarch64-apple-ios`, which needs a signing identity and
-provisioning), an exported Xcode project, and an app icon (follow-up #1329).
+### Device build and an Xcode project
+
+`goat build --target ios FILE -o Name.app` is the same build for `aarch64-apple-ios` and the
+iphoneos SDK (`rustup target add aarch64-apple-ios`, `cargo build -p goat_native --target
+aarch64-apple-ios`; `$GOAT_TARGET_NATIVE_LIB` names the library as before). The bundle is signed
+ad hoc, which a phone refuses: goat never touches your keychain, certificates or provisioning
+profiles. It checks that the program links for a device. To run on one, export a project and let
+Xcode sign it:
+
+```
+cargo build -p goat_native --target aarch64-apple-ios --target aarch64-apple-ios-sim
+cargo run -p goat_cli -- build --target ios --xcode examples/canvas/catch.goat -o Catch
+open Catch/Catch.xcodeproj
+```
+
+`Catch/` holds `Sources/` (the program's LLVM IR, its entry code, and the UIKit host), the app
+icon (`Assets.xcassets`), and `Runtime/ios/libgoat_native.a` (plus `Runtime/ios-sim/` when that
+library is built, so the same project also runs in the simulator). It is a plain Xcode project:
+Xcode compiles the IR with a build rule, links the runtime for the SDK it builds, and signs.
+Re-running the command replaces a folder goat made and refuses any other.
+
+Your steps, once:
+
+1. In Xcode, select the `Catch` target, then Signing & Capabilities: choose your Team.
+2. Change the bundle identifier from `local.goat.catch` to one your team owns (for example
+   `com.you.catch`).
+3. Connect the phone (Developer Mode on, iOS 17 or later), choose it as the destination, Run.
+
+`xcodebuild -project Catch.xcodeproj -scheme Catch -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO
+build` builds it unsigned for the simulator; the same with `-sdk iphoneos` builds for a device.
+The default test suite does both on an exported project (it skips when Xcode, the SDKs or the
+rustup targets are missing). The project's source is a snapshot: re-export after changing the
+program or updating goat.
+
+The icon is `native/uikit/Assets.xcassets`, one 1024-point image that `actool` scales; `goat
+build --target ios` and `--target ios-sim` compile it into the bundle's `Assets.car`.
+
+The iOS simulator test is still opt-in and CI has no simulator or device job yet (the architect's
+decision on #1329: a job needs a runner image with an iOS runtime).
 
 ## Play mode on iOS
 
@@ -241,7 +278,7 @@ Guideline 2.5.2 forbids an app from downloading or executing code that changes t
 features. Goat runs only the program the user typed: source is always visible and editable in the
 native editor, including while a program runs, and the engine never fetches anything (the apps
 have no network entitlement). Programs are interpreted in this process (Pulley), so the apps need
-no JIT entitlement. iOS has no export in the editor; `goat build --target ios-sim` is the command-line path. On macOS, Export App… writes an app that runs the same
+no JIT entitlement. iOS has no export in the editor; `goat build --target ios-sim`, `--target ios` and `--target ios --xcode` are the command-line paths. On macOS, Export App… writes an app that runs the same
 program the user wrote, to a file the user chose.
 
 Game-style programs read keys from the canvas, so click the picture before using
