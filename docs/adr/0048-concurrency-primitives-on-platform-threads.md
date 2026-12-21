@@ -89,3 +89,13 @@ The owner approved these decisions from the sprint panel:
 8. **ThreadSanitizer** guards the generated code and the runtime's `unsafe` boundary in CI, on
    stable Rust's `x86_64-unknown-linux-gnutsan` target.
 9. **Positions count from 0** across goat. This is a separate owner decision of the same day.
+
+**Proof note (2026-12-20, #1313).** The Rocq calculus types `channel`, `bounded_channel` and
+`spawn` as host constants (`host_poly` in `proofs/Calculus/Values.v`) whose schemes quantify a
+second variable for the handle: `forall a h. Unit -> {send: h -> a -> Unit, receive: h -> a, ...}`,
+not a `mu` over the handle record. Two facts make this sound and the right form. The runtime's
+functions ignore the handle they are passed (decision 1), so they are parametric in `h`. And
+`typing_eq` has no fold rule, so a `mu`-typed handle could not be satisfied in both developments,
+while the `forall a h` form is satisfied in both (`proofs/Examples/HostCalls.v`). The checker's
+recursive handle type is the instance `h :=` that type. The certificate clause (#1314) MUST check
+these same `forall a h` schemes.
