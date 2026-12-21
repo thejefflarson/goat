@@ -67,6 +67,28 @@ test("the build id is deterministic for the same inputs", () => {
   }
 });
 
+test("a given build id names the version directory, so every architecture's image agrees", () => {
+  const other = mkdtempSync(`${tmpdir()}/goat-site-`);
+  try {
+    assert.equal(assemble(other, undefined, undefined, "0123456789ab"), "0123456789ab");
+    assert.deepEqual(readdirSync(`${other}/v`), ["0123456789ab"]);
+    assert.match(readFileSync(`${other}/index.html`, "utf8"), /\.\/v\/0123456789ab\//);
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test("a build id that is not 12 hex digits is refused", () => {
+  const other = mkdtempSync(`${tmpdir()}/goat-site-`);
+  try {
+    for (const bad of ["../escape", "0123456789AB", "abc", "0123456789abc"]) {
+      assert.throws(() => assemble(other, undefined, undefined, bad), /12 lowercase hex/);
+    }
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
 test("the page references only relative paths", () => {
   assert.equal(compilerUrl, `${versionDir}goat_web.wasm`);
   for (const spec of [...relativeSpecifiers(html), compilerUrl]) {

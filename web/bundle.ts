@@ -22,7 +22,20 @@ function contentHash(dir: string): string {
 // page keeps its modules, wasm and goat sources in `v/<content hash>/`, so the
 // files of one build can never be mixed with another's by a cache. The embed
 // page is staged into a host's bundle, never cached by a CDN, and stays flat.
-export function assemble(outDir: string, pages: string[] = ["index.html"], versioned = pages.includes("index.html")): string {
+// `buildId` names the version directory when given. The image build passes the
+// commit, because each architecture compiles its own wasm and rustc's output is
+// not byte-identical across them: a content hash would name the directory
+// differently on an arm64 and an amd64 replica, and a page served by one would
+// 404 fetching its assets from the other.
+export function assemble(
+  outDir: string,
+  pages: string[] = ["index.html"],
+  versioned = pages.includes("index.html"),
+  buildId?: string,
+): string {
+  if (buildId !== undefined && !/^[0-9a-f]{12}$/.test(buildId)) {
+    throw new Error(`build id must be 12 lowercase hex digits, got ${JSON.stringify(buildId)}`);
+  }
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   const assetDir = versioned ? `${outDir}/v/staging` : outDir;
@@ -34,7 +47,7 @@ export function assemble(outDir: string, pages: string[] = ["index.html"], versi
   copyFileSync(themeSource, `${assetDir}/theme.goat`);
   let build = "";
   if (versioned) {
-    build = contentHash(assetDir);
+    build = buildId ?? contentHash(assetDir);
     renameSync(assetDir, `${outDir}/v/${build}`);
   }
   for (const page of pages) {
@@ -48,5 +61,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const embed = args[0] === "--embed";
   if (embed) args.shift();
-  assemble(args[0] ?? fileURLToPath(new URL("site", here)), embed ? ["embed.html"] : undefined);
+  const commit = process.env.GOAT_BUILD_COMMIT;
+  assemble(
+    args[0] ?? fileURLToPath(new URL("site", here)),
+    embed ? ["embed.html"] : undefined,
+    undefined,
+    commit ? commit.slice(0, 12) : undefined,
+  );
 }
