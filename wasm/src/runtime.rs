@@ -17,6 +17,9 @@ pub(crate) enum Helper {
     FrameReserve,
     FrameReset,
     FramePresent,
+    /// `join_text` and `byte_slice`; see `slices`.
+    StrJoin,
+    StrSlice,
 }
 
 pub(crate) struct Shared<'a> {
@@ -150,6 +153,14 @@ impl Shared<'_> {
     }
 }
 
+/// The messages `Expr::StrSlice` traps with, in the order `slices::Runtime` takes them.
+const SLICE_TRAPS: [&str; 4] = [
+    SLICE_NEGATIVE_COUNT,
+    SLICE_BEFORE_START,
+    SLICE_PAST_END,
+    SLICE_CUTS_CHARACTER,
+];
+
 /// What the program's code needs the module to carry, found before lowering
 /// because it fixes the function and data layout.
 #[derive(Default)]
@@ -189,6 +200,11 @@ impl Uses {
             }
             Expr::FloatFn(FloatFn::Truncate, _) => self.note_trap(NOT_A_WHOLE_NUMBER),
             Expr::StrByte(..) | Expr::StrChar(..) => self.note_trap(BYTE_OUT_OF_RANGE),
+            Expr::StrSlice(..) => {
+                for message in SLICE_TRAPS {
+                    self.note_trap(message);
+                }
+            }
             Expr::Site(start, end) => self.note_site(*start, *end),
             Expr::AllocVariant(_, tag, fields) if fields.is_empty() => {
                 if let Err(at) = self.nullary.binary_search(tag) {
@@ -244,6 +260,27 @@ pub(crate) fn helper_body(shared: &mut Shared, helper: Helper) -> Result<Functio
                 _ => frame::present(&rt),
             });
         }
+        Helper::StrJoin | Helper::StrSlice => {
+            let trap = |message: &str| {
+                let mut code = Code::new();
+                if let Some(&address) = shared.trap_messages.get(message) {
+                    shared.push_data_address(address, &mut code);
+                    code.extend([
+                        Instruction::Call(shared.trap_import),
+                        Instruction::Unreachable,
+                    ]);
+                }
+                code
+            };
+            let rt = slices::Runtime {
+                alloc: shared.alloc_fn,
+                slice_traps: SLICE_TRAPS.map(trap),
+            };
+            return Ok(match helper {
+                Helper::StrJoin => slices::join(&rt),
+                _ => slices::slice(&rt, shared.program.profile == Profile::Desktop),
+            });
+        }
         _ => {}
     }
     let (object, pending) = (0, 1);
@@ -261,7 +298,9 @@ pub(crate) fn helper_body(shared: &mut Shared, helper: Helper) -> Result<Functio
         | Helper::FloorMod
         | Helper::FrameReserve
         | Helper::FrameReset
-        | Helper::FramePresent => unreachable!("built above"),
+        | Helper::FramePresent
+        | Helper::StrJoin
+        | Helper::StrSlice => unreachable!("built above"),
         Helper::ClosureDrop(f) => {
             let env = shared.program.funcs[f.0 as usize].env.as_ref();
             let captures = env.map_or(&[][..], |e| &e.captures[..]);

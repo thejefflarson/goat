@@ -172,3 +172,49 @@ fn reading_a_byte_checks_the_position_against_the_length() {
     assert!(text.contains("i64.ge_u"), "{text}");
     assert!(text.contains(BYTE_OUT_OF_RANGE), "{text}");
 }
+
+#[test]
+fn building_text_calls_the_join_and_slice_functions() {
+    let text = wat(&text_building());
+    assert!(text.contains("memory.copy"), "{text}");
+    for message in [
+        SLICE_NEGATIVE_COUNT,
+        SLICE_BEFORE_START,
+        SLICE_PAST_END,
+        SLICE_CUTS_CHARACTER,
+    ] {
+        assert!(text.contains(message), "{message}: {text}");
+    }
+}
+
+#[test]
+fn a_program_that_only_joins_carries_no_slice_messages() {
+    let body = let_(
+        0,
+        Expr::StrLit(DataId(0)),
+        let_(
+            1,
+            Expr::StrLit(DataId(1)),
+            let_(
+                2,
+                Expr::StrJoin(Local(0), Local(1)),
+                let_(
+                    3,
+                    Expr::StrLen(Local(2)),
+                    let_(
+                        4,
+                        Expr::Drop(Local(2)),
+                        let_(
+                            5,
+                            Expr::Drop(Local(1)),
+                            let_(6, Expr::Drop(Local(0)), local(3)),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    );
+    let text = wat(&string_program(body, MTy::Int));
+    assert!(text.contains("memory.copy"), "{text}");
+    assert!(!text.contains(SLICE_PAST_END), "{text}");
+}

@@ -140,6 +140,14 @@ pub(crate) fn emit_module(
                 .intern(vec![ValType::F64; 2], vec![ValType::F64]),
             Helper::FrameReserve => shared.types.intern(vec![ValType::I64], vec![ValType::I32]),
             Helper::FrameReset | Helper::FramePresent => shared.types.intern(vec![], vec![]),
+            Helper::StrJoin => shared
+                .types
+                .intern(vec![ValType::I32; 2], vec![ValType::I32]),
+            Helper::StrSlice => {
+                let int = val_types(program.profile, [MTy::Int]);
+                let params = [vec![ValType::I32], int.clone(), int].concat();
+                shared.types.intern(params, vec![ValType::I32])
+            }
             _ => shared.drop_type(),
         });
         next_helper += 1;

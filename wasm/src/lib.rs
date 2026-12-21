@@ -17,6 +17,7 @@ mod func;
 mod module;
 mod numeric;
 mod runtime;
+mod slices;
 mod strings;
 
 use allocator::FreeList;

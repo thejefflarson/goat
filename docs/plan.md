@@ -558,8 +558,7 @@ done
 Implemented (P8d) in `prelude/prelude.goat`, in pure goat. Differences from
 the table:
 - `change_each(xs, f)` is the `map` name (a one-line rename if `map` wins).
-- `join` appends lists only; string `join` waits for runtime string
-  construction (strings are immortal literals today).
+- `join` appends lists only; strings are joined with `join_text`.
 - `count(xs, test)` is how many items pass `test`; `length` counts them all.
 - `sum`, `biggest`, `smallest` and `sort` work on numbers.
 - `byte_length(s)` and `byte_at(s, i)` read a string's UTF-8 bytes (bytes, not
@@ -573,6 +572,14 @@ the table:
   through the runtime allocator (`rc = 1`, freed by the normal drop path; on the
   embedded profile it draws on the fixed arena and traps when it is full, ADR
   0026). They lower to MIR's `StrChars` and `StrChar`. Each is O(n).
+- `join_text(a, b)` and `byte_slice(s, start, count)` build strings (ADR 0009,
+  2026-12-20 amendment). Each makes a fresh `rc = 1` string with one allocation,
+  so its cost is the result's length and appending in a loop is quadratic;
+  `join_text` of an empty string returns the other, retained. `byte_slice`
+  counts from 0 like `byte_at`, a negative `start` counts from the end, and it
+  traps on a negative `count`, a range outside the text, or a cut inside a
+  code point. They lower to MIR's `StrJoin` and `StrSlice`. `+` on strings stays
+  a type error whose message points at `join_text`.
 - Every function that walks a whole list is tail-recursive, so long lists use
   constant stack.
 - `first`, `rest`, `item` (out of range, or not a whole position inside the

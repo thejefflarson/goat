@@ -55,6 +55,8 @@ pub(crate) enum Runtime {
     StrChars,
     StrCopy,
     StrChar,
+    StrJoin,
+    StrSlice,
     FrameReserve,
     FrameReset,
     FramePresent,
@@ -92,6 +94,8 @@ impl Runtime {
             Runtime::StrChars => "@goat.str_chars",
             Runtime::StrCopy => "@goat.str_copy",
             Runtime::StrChar => "@goat.str_char",
+            Runtime::StrJoin => "@goat.str_join",
+            Runtime::StrSlice => "@goat.str_slice",
             Runtime::FrameReserve => "@goat.frame_reserve",
             Runtime::FrameReset => "@goat.frame_reset",
             Runtime::FramePresent => "@goat.frame_present",
@@ -105,7 +109,8 @@ impl Runtime {
             Runtime::DropLoop => &[Runtime::Free],
             Runtime::Release => &[Runtime::DropLoop],
             Runtime::StrCopy => &[Runtime::Alloc],
-            Runtime::StrChar => &[Runtime::StrCopy],
+            Runtime::StrChar | Runtime::StrSlice => &[Runtime::StrCopy],
+            Runtime::StrJoin => &[Runtime::Alloc, Runtime::Retain],
             Runtime::FrameReserve => &[Runtime::Alloc, Runtime::Free],
             Runtime::FrameReset => &[Runtime::Free],
             Runtime::FramePresent => &[Runtime::FrameReset],
@@ -385,6 +390,8 @@ impl<'a> Module<'a> {
                 Runtime::StrChars => self.str_chars_function(),
                 Runtime::StrCopy => self.str_copy_function(),
                 Runtime::StrChar => self.str_char_function(),
+                Runtime::StrJoin => self.str_join_function(),
+                Runtime::StrSlice => self.str_slice_function(),
                 Runtime::FrameReserve => self.frame_reserve_function(),
                 Runtime::FrameReset => self.frame_reset_function(),
                 Runtime::FramePresent => self.frame_present_function(),
@@ -937,17 +944,7 @@ impl<'a> Module<'a> {
     fn str_char_function(&mut self) -> String {
         let t = self.int_ty();
         let outside = self.trap_lines(BYTE_OUT_OF_RANGE, "outside");
-        let lead = |name: &str, at: &str| {
-            format!(
-                "  %{name}.i = zext i32 {at} to i64\n  \
-                 %{name}.off = add i64 %{name}.i, {STR_BYTES_AT}\n  \
-                 %{name}.at = getelementptr inbounds i8, ptr %s, i64 %{name}.off\n  \
-                 %{name}.byte = load i8, ptr %{name}.at\n  \
-                 %{name}.high = and i8 %{name}.byte, -64\n  \
-                 %{name} = icmp ne i8 %{name}.high, -128\n"
-            )
-        };
-        let (start_lead, end_lead) = (lead("sl", "%start"), lead("el", "%end"));
+        let (start_lead, end_lead) = (lead_byte("sl", "%start"), lead_byte("el", "%end"));
         format!(
             "define internal ptr @goat.str_char(ptr %inst, ptr %s, {t} %position) nounwind {{\n\
              entry:\n  \
@@ -993,6 +990,133 @@ impl<'a> Module<'a> {
              ret ptr %made\n}}\n"
         )
     }
+
+    /// `str_join(inst, a, b) -> ptr`: a new string of `a`'s bytes then `b`'s
+    /// from one allocation, or the other operand, retained, when one is empty.
+    /// A total past `MAX_REQUEST` reaches `alloc` as a request it refuses.
+    fn str_join_function(&mut self) -> String {
+        let memcpy = self.intrinsic("memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1");
+        format!(
+            "define internal ptr @goat.str_join(ptr %inst, ptr %a, ptr %b) nounwind {{\n\
+             entry:\n  \
+             %la.at = getelementptr inbounds i8, ptr %a, i64 {STR_LEN_AT}\n  \
+             %la = load i32, ptr %la.at\n  \
+             %lb.at = getelementptr inbounds i8, ptr %b, i64 {STR_LEN_AT}\n  \
+             %lb = load i32, ptr %lb.at\n  \
+             %a_empty = icmp eq i32 %la, 0\n  \
+             br i1 %a_empty, label %keep_b, label %check_b\n\
+             keep_b:\n  \
+             call void @goat.retain(ptr %b)\n  \
+             ret ptr %b\n\
+             check_b:\n  \
+             %b_empty = icmp eq i32 %lb, 0\n  \
+             br i1 %b_empty, label %keep_a, label %build\n\
+             keep_a:\n  \
+             call void @goat.retain(ptr %a)\n  \
+             ret ptr %a\n\
+             build:\n  \
+             %wa = zext i32 %la to i64\n  \
+             %wb = zext i32 %lb to i64\n  \
+             %sum = add i64 %wa, %wb\n  \
+             %huge = icmp ugt i64 %sum, {MAX_REQUEST}\n  \
+             %len = trunc i64 %sum to i32\n  \
+             %with_header = add i32 %len, {STR_BYTES_AT}\n  \
+             %total = select i1 %huge, i32 -1, i32 %with_header\n  \
+             %s = call ptr @goat.alloc(ptr %inst, i32 %total)\n  \
+             %len.at = getelementptr inbounds i8, ptr %s, i64 {STR_LEN_AT}\n  \
+             store i32 %len, ptr %len.at\n  \
+             %head = getelementptr inbounds i8, ptr %s, i64 {STR_BYTES_AT}\n  \
+             %from_a = getelementptr inbounds i8, ptr %a, i64 {STR_BYTES_AT}\n  \
+             call void {memcpy}(ptr %head, ptr %from_a, i64 %wa, i1 false)\n  \
+             %tail = getelementptr inbounds i8, ptr %head, i64 %wa\n  \
+             %from_b = getelementptr inbounds i8, ptr %b, i64 {STR_BYTES_AT}\n  \
+             call void {memcpy}(ptr %tail, ptr %from_b, i64 %wb, i1 false)\n  \
+             ret ptr %s\n}}\n"
+        )
+    }
+
+    /// `str_slice(inst, s, start, count) -> ptr`: a new string of `count`
+    /// bytes from `start`, trapping as `Expr::StrSlice` documents. The range
+    /// is checked as `count > len - start` so no sum can wrap, and the cut
+    /// checks read a byte only inside the string.
+    fn str_slice_function(&mut self) -> String {
+        let t = self.int_ty();
+        let widen = |from: &str, to: &str| {
+            if t == "i64" {
+                format!("  {to} = zext i32 {from} to i64\n")
+            } else {
+                format!("  {to} = add i32 {from}, 0\n")
+            }
+        };
+        let narrow = |from: &str, to: &str| {
+            if t == "i64" {
+                format!("  {to} = trunc i64 {from} to i32\n")
+            } else {
+                format!("  {to} = add i32 {from}, 0\n")
+            }
+        };
+        let (len_int, start32, count32) = (
+            widen("%len", "%len.int"),
+            narrow("%start", "%start32"),
+            narrow("%count", "%count32"),
+        );
+        let negative = self.trap_lines(SLICE_NEGATIVE_COUNT, "negative");
+        let before = self.trap_lines(SLICE_BEFORE_START, "before");
+        let past = self.trap_lines(SLICE_PAST_END, "past");
+        let cuts = self.trap_lines(SLICE_CUTS_CHARACTER, "cuts");
+        let (start_lead, end_lead) = (lead_byte("sl", "%start32"), lead_byte("el", "%end"));
+        format!(
+            "define internal ptr @goat.str_slice(ptr %inst, ptr %s, {t} %start, {t} %count) nounwind {{\n\
+             entry:\n  \
+             %len.at = getelementptr inbounds i8, ptr %s, i64 {STR_LEN_AT}\n  \
+             %len = load i32, ptr %len.at\n{len_int}  \
+             %below = icmp slt {t} %count, 0\n  \
+             br i1 %below, label %negative, label %check_start\n\
+             negative:\n{negative}\
+             check_start:\n  \
+             %early = icmp slt {t} %start, 0\n  \
+             br i1 %early, label %before, label %check_end\n\
+             before:\n{before}\
+             check_end:\n  \
+             %room = sub {t} %len.int, %start\n  \
+             %start_past = icmp ugt {t} %start, %len.int\n  \
+             %count_past = icmp ugt {t} %count, %room\n  \
+             %outside = or i1 %start_past, %count_past\n  \
+             br i1 %outside, label %past, label %cut\n\
+             past:\n{past}\
+             cut:\n{start32}{count32}  \
+             %end = add i32 %start32, %count32\n  \
+             %start_in = icmp ult i32 %start32, %len\n  \
+             br i1 %start_in, label %peek_start, label %check_tail\n\
+             peek_start:\n{start_lead}  \
+             br i1 %sl, label %check_tail, label %cuts\n\
+             check_tail:\n  \
+             %end_in = icmp ult i32 %end, %len\n  \
+             br i1 %end_in, label %peek_end, label %copy\n\
+             peek_end:\n{end_lead}  \
+             br i1 %el, label %copy, label %cuts\n\
+             cuts:\n{cuts}\
+             copy:\n  \
+             %from.i = zext i32 %start32 to i64\n  \
+             %from.off = add i64 %from.i, {STR_BYTES_AT}\n  \
+             %from = getelementptr inbounds i8, ptr %s, i64 %from.off\n  \
+             %made = call ptr @goat.str_copy(ptr %inst, ptr %from, i32 %count32)\n  \
+             ret ptr %made\n}}\n"
+        )
+    }
+}
+
+/// Lines that leave `%{name}` true when the byte at offset `at` of `%s` is not
+/// a UTF-8 continuation byte. The caller keeps `at` inside the string.
+fn lead_byte(name: &str, at: &str) -> String {
+    format!(
+        "  %{name}.i = zext i32 {at} to i64\n  \
+         %{name}.off = add i64 %{name}.i, {STR_BYTES_AT}\n  \
+         %{name}.at = getelementptr inbounds i8, ptr %s, i64 %{name}.off\n  \
+         %{name}.byte = load i8, ptr %{name}.at\n  \
+         %{name}.high = and i8 %{name}.byte, -64\n  \
+         %{name} = icmp ne i8 %{name}.high, -128\n"
+    )
 }
 
 /// A drop function being written: the text after its entry block's first

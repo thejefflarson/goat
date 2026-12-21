@@ -11,6 +11,8 @@ use goat_unify::unifier::Unifier;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+const JOIN_WITH_JOIN_TEXT: &str = "`+` adds numbers. To join two texts, write `join_text(a, b)`.";
+
 /// The end of a flow `ty`, or `None` when it is neither a number nor a
 /// variable, so the flow is plain unification.
 pub(super) fn flow_end(u: &Unifier, ty: &Ty) -> Option<End> {
@@ -280,6 +282,16 @@ impl Solver {
             self.type_division(flows, op, operands)
         } else if op.is_arithmetic() {
             let (lhs, lhs_ty) = &operands.0;
+            if op == BinOp::Add
+                && [lhs_ty, &operands.1.1]
+                    .into_iter()
+                    .any(|ty| self.u.resolve(ty) == Ty::Str)
+            {
+                self.diag
+                    .errors
+                    .push(GoatError::new(expr.span, JOIN_WITH_JOIN_TEXT));
+                return lhs_ty.clone();
+            }
             if self.require(lhs_ty, Kind::Numeric, op, lhs.span) {
                 return self.join_operands(flows, operands, Some(Kinds::of(Kind::Numeric)));
             }

@@ -24,6 +24,15 @@ impl<'p> FuncCx<'_, 'p> {
         }
     }
 
+    /// The wasm local holding the `Int` `x`.
+    pub(crate) fn int_local(&self, x: Local) -> Result<u32, EmitError> {
+        match self.scope.get(&x) {
+            Some(&(Some(index), MTy::Int)) => Ok(index),
+            Some(_) => Err(EmitError::Malformed("expected an Int")),
+            None => Err(EmitError::UnboundLocal(x)),
+        }
+    }
+
     pub(crate) fn handle(&self, x: Local) -> Result<u32, EmitError> {
         match self.pointer(x)? {
             (index, HeapKind::Handle(_)) => Ok(index),

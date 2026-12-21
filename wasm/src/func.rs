@@ -727,6 +727,28 @@ impl<'p> FuncCx<'_, 'p> {
                 self.string_char(s, *i, out)?;
                 Ok(Some(MTy::Ptr(HeapKind::Str)))
             }
+            Expr::StrJoin(a, b) => {
+                let (a, b) = (self.string(*a)?, self.string(*b)?);
+                let join = self.shared.helper(Helper::StrJoin);
+                out.extend([
+                    Instruction::LocalGet(a),
+                    Instruction::LocalGet(b),
+                    Instruction::Call(join),
+                ]);
+                Ok(Some(MTy::Ptr(HeapKind::Str)))
+            }
+            Expr::StrSlice(s, start, count) => {
+                let s = self.string(*s)?;
+                let (start, count) = (self.int_local(*start)?, self.int_local(*count)?);
+                let slice = self.shared.helper(Helper::StrSlice);
+                out.extend([
+                    Instruction::LocalGet(s),
+                    Instruction::LocalGet(start),
+                    Instruction::LocalGet(count),
+                    Instruction::Call(slice),
+                ]);
+                Ok(Some(MTy::Ptr(HeapKind::Str)))
+            }
             Expr::Addr(x) => {
                 let (ptr, _) = self.pointer(*x)?;
                 out.push(Instruction::LocalGet(ptr));

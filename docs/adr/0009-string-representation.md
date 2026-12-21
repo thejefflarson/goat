@@ -64,6 +64,10 @@ The owner approved string building on 2026-12-20, for the goat-owned editor (#26
   - It requires `count ≥ 0` and the range `start .. start + count` to lie within the string.
   - It traps outside that range, and when a cut falls inside a code point, so slicing valid UTF-8
     always gives valid UTF-8.
+  - When several faults hold, every backend reports the first of: a negative `count`, a `start`
+    still below 0 after the length is added, a range past the end (computed without overflow), a
+    cut inside a code point. Both ends are cut points, so a `count` of 0 at a continuation byte
+    traps too: a position inside a character is never a valid place to cut, empty or not.
 
 Both results are fresh heap strings with a reference count of 1, built with one allocation each.
 Their cost is linear in the output length, so appending in a loop is quadratic; appending in place

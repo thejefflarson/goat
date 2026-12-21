@@ -1,0 +1,21 @@
+# join_text(a, b) makes a new string from two, and byte_slice(s, start, count)
+# cuts one out, counting bytes from 0 like byte_at. A negative start counts from
+# the end, so byte_slice(s, -1, 1) is the last byte. Together they build any text;
+# here, a whole number written out digit by digit.
+digit = program(d) do byte_slice("0123456789", d, 1) done
+
+text_of = program(n) do
+  if n < 0
+    then join_text("-", text_of(0 - n))
+    else if n < 10
+    then digit(n)
+    else join_text(text_of(n // 10), digit(n % 10))
+    done
+  done
+done
+
+greeting = join_text("hello, ", "goat");
+print(greeting);
+print(byte_slice(greeting, 7, 4));
+print(join_text("score: ", text_of(2026)));
+print(join_text("temperature: ", text_of(-40)))

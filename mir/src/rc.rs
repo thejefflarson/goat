@@ -218,7 +218,8 @@ impl<'p> Cx<'p> {
             Expr::StrEq(a, b)
             | Expr::HandleEq(a, b)
             | Expr::StrByte(a, b)
-            | Expr::StrChar(a, b) => {
+            | Expr::StrChar(a, b)
+            | Expr::StrJoin(a, b) => {
                 let b = self.borrow(Expr::Const(Const::Unit), *b, after);
                 let live: Set = after | &b.uses;
                 let a = self.borrow(Expr::Const(Const::Unit), *a, &live);
@@ -226,6 +227,18 @@ impl<'p> Cx<'p> {
                     expr: e.clone(),
                     uses: &a.uses | &b.uses,
                     pending: &a.pending | &b.pending,
+                }
+            }
+            Expr::StrSlice(s, start, count) => {
+                let count = self.borrow(Expr::Const(Const::Unit), *count, after);
+                let live: Set = after | &count.uses;
+                let start = self.borrow(Expr::Const(Const::Unit), *start, &live);
+                let live: Set = &live | &start.uses;
+                let s = self.borrow(Expr::Const(Const::Unit), *s, &live);
+                Out {
+                    expr: e.clone(),
+                    uses: &(&s.uses | &start.uses) | &count.uses,
+                    pending: &(&s.pending | &start.pending) | &count.pending,
                 }
             }
             Expr::Write(Write::Number(value)) => {

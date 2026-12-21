@@ -332,6 +332,22 @@ impl<'a> FuncLower<'_, 'a> {
                     self.runtime_call(Runtime::StrChar, "ptr", &format!("ptr {s}, {t} {position}"));
                 Ok(Some(Val::Op(MTy::Ptr(HeapKind::Str), made)))
             }
+            Expr::StrJoin(a, b) => {
+                let (a, b) = (self.string(*a)?, self.string(*b)?);
+                let made = self.runtime_call(Runtime::StrJoin, "ptr", &format!("ptr {a}, ptr {b}"));
+                Ok(Some(Val::Op(MTy::Ptr(HeapKind::Str), made)))
+            }
+            Expr::StrSlice(s, start, count) => {
+                let s = self.string(*s)?;
+                let (start, count) = (self.int_operand(*start)?, self.int_operand(*count)?);
+                let t = self.module.int_ty();
+                let made = self.runtime_call(
+                    Runtime::StrSlice,
+                    "ptr",
+                    &format!("ptr {s}, {t} {start}, {t} {count}"),
+                );
+                Ok(Some(Val::Op(MTy::Ptr(HeapKind::Str), made)))
+            }
             Expr::Addr(x) => {
                 let (object, _) = self.pointer(*x)?;
                 let address = self.emit(format!("ptrtoint ptr {object} to i64"));

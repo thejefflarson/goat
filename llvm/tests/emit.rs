@@ -180,6 +180,7 @@ fn emitted_ir_has_no_undefined_behavior_flags_or_triple() {
         calls(),
         heap(),
         strings(),
+        text_building(),
         apply_double(),
         record_of_functions(),
         capturing_a_record(),
@@ -431,6 +432,7 @@ fn the_call_depth_counter_is_emitted_only_on_the_embedded_profile() {
 fn heap_programs_match_golden() {
     golden("heap", &heap());
     golden("strings", &strings());
+    golden("text_building", &text_building());
 }
 
 #[test]
