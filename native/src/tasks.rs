@@ -171,7 +171,7 @@ impl Tasks {
             Handoff(job as *mut u8),
             move || {
                 if before.enter_task(id).is_err() {
-                    before.park_counted();
+                    before.park_counted(Role::Task(id));
                 }
             },
             move |finished: Finished<TaskHost>| after.finish(id, finished.instance),
@@ -194,7 +194,7 @@ impl Tasks {
     /// What a call that halted does to the thread that made it. The root traps; a task ends.
     /// Never returns for a task.
     pub fn halted(&self, role: Role, halt: Halt) -> String {
-        Core::halted(role, halt).unwrap_or_else(|| self.park_counted())
+        Core::halted(role, halt).unwrap_or_else(|| self.park_counted(role))
     }
 }
 
