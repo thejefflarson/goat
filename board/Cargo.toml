@@ -8,9 +8,16 @@ edition = "2024"
 # The native implementations, which call into a linked WAMR runtime. A host
 # test that only reads the table leaves this off.
 wamr = []
+# The `__atomic_*` libcalls LLVM emits for atomic operations on a target without
+# atomic instructions (RV32IMC, thumbv6m), over the firmware's critical section.
+atomic-libcalls = ["dep:critical-section"]
 
 [dependencies]
+critical-section = { version = "1.2.0", optional = true }
 goat_abi = { path = "../abi" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+critical-section = { version = "1.2.0", features = ["std"] }

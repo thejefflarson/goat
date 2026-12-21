@@ -100,6 +100,18 @@ while the `forall a h` form is satisfied in both (`proofs/Examples/HostCalls.v`)
 recursive handle type is the instance `h :=` that type. The certificate clause (#1314) MUST check
 these same `forall a h` schemes.
 
+**Amendment (2026-12-21, #1345): the native board build provides the `__atomic_*` functions.**
+`goat_board`'s `atomic-libcalls` feature (on in the ESP32 firmware's `native` feature) defines the
+4-byte `__atomic_load`, `store`, `exchange`, `compare_exchange` and `fetch_add`, `sub`, `and`,
+`or`, `xor` and `nand` that LLVM calls on a target without atomic instructions, each inside a
+`critical-section` critical section. On RV32IMC `llc` lowers every `atomicrmw`, `cmpxchg` and
+atomic load or store to one of these calls and `fence` to an instruction; on RV32IMAC it emits
+`amo*` and `lr`/`sc` and calls none. `firmware/esp32/tests/atomics.ll` exercises each operation, and
+`PROGRAM_LL=firmware/esp32/tests/atomics.ll firmware/esp32/qemu.sh --release` runs it on the C3 under
+QEMU. The RP2040 (thumbv6m) needs the same functions plus `__sync_synchronize` from
+`compiler_builtins`; its firmware enables the feature when it gets a native build. Only 4-byte
+operations exist, because goat counts references in an `i32`.
+
 ## Amendment (2026-12-21): the types and run-at-spawn (M3c)
 
 The checker and MIR give `channel`, `bounded_channel` and `spawn` their types and meaning on the

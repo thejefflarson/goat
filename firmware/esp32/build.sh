@@ -10,7 +10,8 @@
 # and the firmware links it in, with no interpreter (goat_esp32_release.bin).
 # That needs llc with the RISC-V target (`rustup component add llvm-tools`).
 #
-# The program is examples/blink.goat (or $PROGRAM) with its pin 2 replaced by LED_PIN. The
+# $PROGRAM_LL (with --release) is LLVM IR assembled in place of a goat program, for
+# tests/atomics.ll. The program is examples/blink.goat (or $PROGRAM) with its pin 2 replaced by LED_PIN. The
 # console is USB-Serial-JTAG (the board's USB port) unless `uart` is given, which
 # is what qemu.sh uses. A probe (src/probe.rs) builds a bring-up image that runs
 # no WAMR, as goat_esp32_<probe>.bin. Needs the riscv32imc and riscv32imac Rust targets, the
@@ -50,7 +51,14 @@ goat="${GOAT:-$root/target/debug/goat}"
 mkdir -p "$out"
 sed "s/(2, /($led, /" "${PROGRAM:-$root/examples/blink.goat}" > "$out/blink.goat"
 if [ "$release" = 1 ]; then
-  "$goat" build "$out/blink.goat" -o "$out/program.o" --target embedded --board "$chip"
+  if [ -n "${PROGRAM_LL:-}" ]; then
+    llc="${GOAT_LLC:-$(ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llc | head -1)}"
+    case "$chip" in c3) attrs=+m,+c,+zicsr,+zifencei ;; c6) attrs=+m,+a,+c,+zicsr,+zifencei ;; esac
+    "$llc" -mtriple=riscv32-unknown-none-elf -mattr="$attrs" -target-abi=ilp32 -O2 \
+      -filetype=obj "$PROGRAM_LL" -o "$out/program.o"
+  else
+    "$goat" build "$out/blink.goat" -o "$out/program.o" --target embedded --board "$chip"
+  fi
   (cd "$here" && GOAT_OBJECT="$out/program.o" \
     cargo build --release --no-default-features --target "$rust_target" --features "$features")
 else
