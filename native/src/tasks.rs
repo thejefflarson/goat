@@ -196,6 +196,9 @@ struct World {
     channels: Slab<Channel>,
     tasks: Slab<Task>,
     running: usize,
+    /// How many of the running tasks have parked for good, because the program stopped or got
+    /// stuck. A parked thread never runs the program's code again.
+    parked: usize,
     /// The instances of finished tasks, ready for the next one: their free lists keep the blocks
     /// other threads released into them.
     idle: Vec<Instance>,
@@ -242,6 +245,7 @@ impl Tasks {
                 channels: Slab::new(),
                 tasks: Slab::new(),
                 running: 0,
+                parked: 0,
                 idle: Vec::new(),
                 threads: Vec::new(),
             }),
@@ -328,16 +332,29 @@ impl Tasks {
     }
 
     /// Takes a permit for `role`, waiting its turn in the queue, when there is a thread budget.
+    /// Once the program is over no permit is handed out: the waiter leaves the queue and parks.
     fn acquire<'a>(
         &'a self,
         mut world: MutexGuard<'a, World>,
         role: Role,
-    ) -> MutexGuard<'a, World> {
+    ) -> Result<MutexGuard<'a, World>, Halt> {
         match &mut world.permits {
             Some(permits) if !permits.holders.contains(&role) => permits.queue.push_back(role),
-            _ => return world,
+            _ => return Ok(world),
         }
         loop {
+            let over = match &world.stopped {
+                Some(message) => Some(Halt::Stopped(message.clone())),
+                None if world.stuck => Some(Halt::Stuck),
+                None => None,
+            };
+            if let Some(halt) = over {
+                if let Some(permits) = &mut world.permits {
+                    permits.queue.retain(|&queued| queued != role);
+                }
+                self.wake.notify_all();
+                return Err(halt);
+            }
             if let Some(permits) = &mut world.permits
                 && permits.queue.front() == Some(&role)
                 && permits.holders.len() < permits.limit
@@ -346,7 +363,7 @@ impl Tasks {
                 permits.holders.push(role);
                 // The next in line may fit as well.
                 self.wake.notify_all();
-                return world;
+                return Ok(world);
             }
             world = self
                 .wake
@@ -427,6 +444,21 @@ impl Tasks {
         self.lock().running
     }
 
+    /// Waits until every task still running has parked, so none is executing the program's code.
+    /// A host that unloads the program's library must call this first once the program has
+    /// stopped (the root trapped, or the tasks got stuck): a thread still between two waits
+    /// would otherwise run on into unmapped code. It waits only for the running threads to
+    /// reach their next wait or host call, where they park.
+    pub fn quiesce(&self) {
+        let mut world = self.lock();
+        while world.parked < world.running {
+            world = self
+                .wake
+                .wait(world)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
     /// The heap blocks still allocated across the root's instance and every idle task's, once the
     /// program has settled.
     pub fn live_blocks(&self, root: &Instance) -> u32 {
@@ -476,7 +508,7 @@ impl Tasks {
                     Poll::Ready(value) => {
                         unregister(&mut world, registered);
                         if released {
-                            drop(self.acquire(world, role));
+                            drop(self.acquire(world, role)?);
                         }
                         return Ok(value);
                     }
@@ -510,7 +542,7 @@ impl Tasks {
 
     /// A new task's thread starts: it waits for a permit, then for the baton.
     fn begin(&self, role: Role) -> Result<(), Halt> {
-        drop(self.acquire(self.lock(), role));
+        drop(self.acquire(self.lock(), role)?);
         self.await_turn(role)
     }
 
@@ -543,7 +575,7 @@ impl Tasks {
             let Some(turns) = &mut world.turns else {
                 // Giving the permit up and queueing for it again lets whoever waited longest run.
                 self.release_permit(&mut world, role);
-                drop(self.acquire(world, role));
+                drop(self.acquire(world, role)?);
                 return Ok(());
             };
             turns.pass(role);
@@ -730,7 +762,7 @@ impl Tasks {
             Handoff(job as *mut u8),
             move || {
                 if before.begin(Role::Task(id)).is_err() {
-                    Tasks::park_forever();
+                    before.park_counted(Role::Task(id));
                 }
             },
             move |finished| after.finish(id, finished),
@@ -814,7 +846,18 @@ impl Tasks {
         }
     }
 
-    /// A task found itself stuck or the program over: it ends here, for good.
+    /// A running task found itself stuck or the program over: it gives up any permit, counts
+    /// itself parked, which [`Tasks::quiesce`] waits for, and ends here for good.
+    fn park_counted(&self, role: Role) -> ! {
+        let mut world = self.lock();
+        world.parked += 1;
+        self.release_permit(&mut world, role);
+        self.wake.notify_all();
+        drop(world);
+        Tasks::park_forever()
+    }
+
+    /// Ends this thread for good.
     fn park_forever() -> ! {
         loop {
             std::thread::park();
@@ -828,7 +871,7 @@ impl Tasks {
             (_, Halt::Trap(message)) => message,
             (Role::Root, Halt::Stuck) => WAITING_FOR_A_MESSAGE.to_string(),
             (Role::Root, Halt::Stopped(message)) => message,
-            (Role::Task(_), Halt::Stuck | Halt::Stopped(_)) => Tasks::park_forever(),
+            (role @ Role::Task(_), Halt::Stuck | Halt::Stopped(_)) => self.park_counted(role),
         }
     }
 }
@@ -1010,7 +1053,7 @@ mod tests {
         let waiter = {
             let tasks = tasks.clone();
             std::thread::spawn(move || {
-                drop(tasks.acquire(tasks.lock(), Role::Task(1)));
+                drop(tasks.acquire(tasks.lock(), Role::Task(1)).ok().unwrap());
                 started.send(()).unwrap();
             })
         };
@@ -1034,7 +1077,7 @@ mod tests {
         let sender = {
             let tasks = tasks.clone();
             std::thread::spawn(move || {
-                drop(tasks.acquire(tasks.lock(), Role::Task(1)));
+                drop(tasks.acquire(tasks.lock(), Role::Task(1)).ok().unwrap());
                 call(&tasks, "channel-send", &[channel]).ok().unwrap();
                 call(&tasks, "channel-done", &[channel, 1]).ok().unwrap();
                 tasks.release_permit(&mut tasks.lock(), Role::Task(1));
@@ -1145,5 +1188,70 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         panic!("the thread kept running after the watchdog parked it");
+    }
+
+    #[test]
+    fn a_stopped_program_hands_out_no_permits_and_its_waiters_park() {
+        let root = Instance::new(1 << 12);
+        let tasks = Arc::new(Tasks::new(&root, None).thread_limit(1));
+        tasks.enter_root();
+        tasks.lock().running = 2;
+        let waiters: Vec<_> = [1, 2]
+            .map(|id| {
+                let tasks = tasks.clone();
+                // Never joined: a parked thread ends here for good.
+                std::thread::spawn(move || {
+                    if tasks.begin(Role::Task(id)).is_err() {
+                        tasks.park_counted(Role::Task(id));
+                    }
+                })
+            })
+            .into();
+        while tasks.lock().permits.as_ref().unwrap().queue.len() < 2 {
+            std::thread::yield_now();
+        }
+        tasks.abandon("the root trapped");
+        tasks.quiesce();
+        let world = tasks.lock();
+        let permits = world.permits.as_ref().unwrap();
+        assert!(permits.holders.is_empty() && permits.queue.is_empty());
+        drop(waiters);
+    }
+
+    #[test]
+    fn a_task_that_parks_gives_up_its_permit() {
+        let root = Instance::new(1 << 12);
+        let tasks = Arc::new(Tasks::new(&root, None).thread_limit(2));
+        tasks.enter_root();
+        tasks.lock().running = 1;
+        drop(tasks.acquire(tasks.lock(), Role::Task(1)).ok().unwrap());
+        tasks.abandon("the root trapped");
+        let parker = {
+            let tasks = tasks.clone();
+            std::thread::spawn(move || {
+                let _ = tasks.halted(Role::Task(1), Halt::Stopped(String::new()));
+            })
+        };
+        tasks.quiesce();
+        assert!(tasks.lock().permits.as_ref().unwrap().holders.is_empty());
+        drop(parker);
+    }
+
+    #[test]
+    fn quiesce_waits_for_every_running_task_to_park() {
+        let tasks = tasks();
+        tasks.lock().running = 2;
+        let threads: Vec<_> = (0..2)
+            .map(|_| {
+                let tasks = tasks.clone();
+                // Never joined: a parked thread ends here for good.
+                std::thread::spawn(move || {
+                    let _ = tasks.halted(Role::Task(0), Halt::Stopped(String::new()));
+                })
+            })
+            .collect();
+        tasks.quiesce();
+        assert_eq!(tasks.lock().parked, 2);
+        drop(threads);
     }
 }
