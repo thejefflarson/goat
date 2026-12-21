@@ -91,6 +91,7 @@ jobs:
           .github/scripts/changed-test.sh
           .github/scripts/structure-test.sh
           .github/scripts/fork-gate-test.sh
+          .github/scripts/require-on-main-test.sh
 
       - name: Start sccache
         if: env.RUST == 'true'
