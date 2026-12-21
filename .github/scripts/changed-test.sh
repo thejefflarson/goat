@@ -34,7 +34,7 @@ expect .github/scripts/hang-guard-test.sh rust=true native=true
 expect cli/src/wit/mod.rs rust=true
 expect native/src/tasks.rs threads=true native=true
 expect native/tsan/tsan.supp threads=true rust=true
-expect native/tsan/kahn/sieve.goat threads=true
+expect native/tsan/kahn/sieve.goat threads=true rust=true native=true
 expect conformance/tests/threads.rs threads=true
 expect .github/scripts/tsan-test.sh threads=true rust=true native=false
 expect cli/src/native_build.rs threads=true

@@ -1,3 +1,5 @@
+# conformance/tests/threads.rs swaps this no-op for a host call that logs each answer.
+note = program(n) do done
 filter = program(prime, inbox, outbox) do
   n = inbox.receive();
   if n == 0 then outbox.send(0) else
@@ -16,6 +18,7 @@ done
 drain = program(inbox, kept) do
   n = inbox.receive();
   if n == 0 then kept else
+    note(n);
     drain(inbox, kept + 1)
   done
 done

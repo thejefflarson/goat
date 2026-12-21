@@ -1,11 +1,5 @@
-# Background work. `init` starts a job with `spawn`; `update` asks it with
-# `try_receive` on every Frame, which answers `Missing` until the job is done
-# and `Found(answer)` after, and never waits, so the picture keeps moving. A
-# spinner circles while the job runs, then a bar shows its answer. On a host
-# that runs a task to the end when it is spawned (every window host today) the
-# answer is there on the first frame; where tasks run on threads it arrives a
-# few frames in. The canvas is 400 wide and 300 tall.
-
+# conformance/tests/threads.rs swaps this no-op for a host call that logs each answer.
+note = program(n) do done
 # Whether `n` has no divisor from `d` up to its square root.
 prime_from = program(n, d) do
   if d * d > n then true
@@ -49,6 +43,7 @@ done
 collect = program(outbox, total) do
   n = outbox.receive();
   if n == 0 then total else
+    note(n);
     collect(outbox, total + n)
   done
 done
