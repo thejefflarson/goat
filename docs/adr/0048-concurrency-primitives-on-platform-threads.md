@@ -58,3 +58,34 @@ built from small primitives, on the platform's own threads, shipped first and op
   milestone measures the cost and the optimization milestone reduces it.
 - A board milestone opens with a spike. Its job is to confirm that WAMR can run wasm atomics behind
   a critical section.
+
+## Amendment (2026-12-20): planning review
+
+The owner approved these decisions from the sprint panel:
+
+1. **Calls use `.`.** A kid writes `job.receive()` and `talk.send(3)`. The dot rule (ADR 0031)
+   passes the handle as the first argument. The runtime's functions take it and need nothing from
+   it, because each already holds its channel. The checker prints these self-referential record
+   types compactly; that is display only.
+2. **Handles may live in an interactive program's model.** A program with running tasks starts
+   over on a live reload, with a message saying why ("it had tasks running, and they can't carry
+   over"). This narrows the ADR 0015 rule against functions in the model for handles alone.
+3. **Channel capacity.** `channel()` is unbounded, limited only by memory. `bounded_channel(n)`
+   holds at most `n`, and `send` on a full bounded channel waits. On hosts that run tasks at
+   `spawn`, a send that would wait is the same error as a `receive` that would wait.
+4. **Proof scope.** The proofs show that well-typed concurrent programs never get stuck, given a
+   runtime that delivers on a channel only values sent on it. The checker and the value
+   restriction guarantee the types. A store-typed channel model is not planned.
+5. **Stuck programs.** When every live task, the root included, waits in `receive` or in a full
+   `send`, the runtime reports "waiting for a message nobody can send" at the root's call.
+   Reference counts alone miss this when a sender has trapped, because a native trap never
+   releases its references.
+6. **Boards count references under WAMR's lock, as a critical section.** WAMR runs every atomic
+   read-modify-write under one lock, `os_mutex`, which is a no-op on the boards today and must
+   become a critical section. Finer-grained locking can later stripe objects across the RP2040's
+   32 hardware spinlocks. The per-chip table in decision 5 applies to native board builds.
+7. **A page that is not cross-origin isolated**, such as a third-party embed, runs each task at
+   `spawn`.
+8. **ThreadSanitizer** guards the generated code and the runtime's `unsafe` boundary in CI, on
+   stable Rust's `x86_64-unknown-linux-gnutsan` target.
+9. **Positions count from 0** across goat. This is a separate owner decision of the same day.
