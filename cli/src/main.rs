@@ -145,10 +145,11 @@ fn build_native(
         render_errors(file, source, HostInterface::of(host).prelude(), &errors)
     })?;
     let out = parse_out_flag(flags).unwrap_or_else(|| Path::new(file).with_extension(""));
+    let toolchain = goat_cli::native_build::Toolchain::from_env();
     if goat_cli::native_build::is_app_path(&out) {
-        goat_cli::native_build::bundle(&ll, source, &out)?;
+        goat_cli::native_build::bundle(&ll, source, &out, &toolchain)?;
     } else {
-        goat_cli::native_build::link(&ll, source, &out)?;
+        goat_cli::native_build::link(&ll, source, &out, &toolchain)?;
     }
     eprintln!("goat: wrote {}", out.display());
     Ok(ExitCode::SUCCESS)

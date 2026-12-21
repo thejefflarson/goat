@@ -50,23 +50,103 @@ fn event_labels(ll: &str) -> Vec<&str> {
         .collect()
 }
 
-/// The clang to run: `$GOAT_CLANG`, else the first of `clang-23`, `clang-17`
-/// and `clang` that runs.
-pub fn find_clang() -> Result<String, String> {
-    if let Ok(named) = std::env::var("GOAT_CLANG") {
-        return if runs(&named) {
-            Ok(named)
-        } else {
-            Err(format!("GOAT_CLANG is {named}, which does not run"))
-        };
+/// The tools and runtime a native build uses. Each field names one explicitly;
+/// `None` leaves it to the default search. The CLI fills it from the
+/// environment, and a host that has no usable `PATH` passes it as arguments.
+/// It reaches spawned commands through `Command::env`, never the process
+/// environment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Toolchain {
+    pub clang: Option<String>,
+    pub swiftc: Option<String>,
+    pub sdk: Option<PathBuf>,
+    pub native_lib: Option<PathBuf>,
+}
+
+impl Toolchain {
+    /// `$GOAT_CLANG`, `$GOAT_SWIFTC`, `$SDKROOT` and `$GOAT_NATIVE_LIB`.
+    pub fn from_env() -> Self {
+        Toolchain {
+            clang: std::env::var("GOAT_CLANG").ok(),
+            swiftc: std::env::var("GOAT_SWIFTC").ok(),
+            sdk: std::env::var_os("SDKROOT").map(PathBuf::from),
+            native_lib: std::env::var_os("GOAT_NATIVE_LIB").map(PathBuf::from),
+        }
     }
-    CLANG_CANDIDATES
-        .iter()
-        .find(|name| runs(name))
-        .map(|name| name.to_string())
-        .ok_or_else(|| {
-            format!("goat build needs clang, which is not installed: {MISSING_CLANG}; to build WebAssembly instead, run `goat build --wasm`")
-        })
+
+    /// A command for `program` that sees this toolchain's SDK.
+    fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        let mut command = Command::new(program);
+        if let Some(sdk) = &self.sdk {
+            command.env("SDKROOT", sdk);
+        }
+        command
+    }
+
+    /// The clang to run: the named one, else the first of `clang-23`,
+    /// `clang-17` and `clang` that runs.
+    pub fn find_clang(&self) -> Result<String, String> {
+        if let Some(named) = &self.clang {
+            return if runs(named) {
+                Ok(named.clone())
+            } else {
+                Err(format!("GOAT_CLANG is {named}, which does not run"))
+            };
+        }
+        CLANG_CANDIDATES
+            .iter()
+            .find(|name| runs(name))
+            .map(|name| name.to_string())
+            .ok_or_else(|| {
+                format!("goat build needs clang, which is not installed: {MISSING_CLANG}; to build WebAssembly instead, run `goat build --wasm`")
+            })
+    }
+
+    /// The runtime library: the named one, else one beside this executable,
+    /// else the copy the binary carries, written into `scratch`.
+    pub fn find_static_lib(&self, scratch: &Path) -> Result<PathBuf, String> {
+        if let Some(path) = &self.native_lib {
+            return if path.is_file() {
+                Ok(path.clone())
+            } else {
+                Err(format!(
+                    "GOAT_NATIVE_LIB is {}, which is not a file",
+                    path.display()
+                ))
+            };
+        }
+        let beside = std::env::current_exe()
+            .map_err(|e| format!("cannot find the goat executable: {e}"))?
+            .with_file_name(STATIC_LIB);
+        if beside.is_file() {
+            return Ok(beside);
+        }
+        match EMBEDDED_LIB.get() {
+            Some(bytes) if !bytes.is_empty() => {
+                let path = scratch.join(STATIC_LIB);
+                std::fs::write(&path, bytes)
+                    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+                Ok(path)
+            }
+            _ => Err(format!(
+                "{} not found and this goat carries no copy; build it with `cargo build -p goat_native`, or point GOAT_NATIVE_LIB at it",
+                beside.display()
+            )),
+        }
+    }
+
+    /// The Swift compiler: the named one, else `swiftc`.
+    #[cfg(target_os = "macos")]
+    fn find_swiftc(&self) -> Result<String, String> {
+        let swiftc = self.swiftc.as_deref().unwrap_or("swiftc");
+        if runs(swiftc) {
+            Ok(swiftc.to_string())
+        } else {
+            Err(format!(
+                "an interactive goat build needs {swiftc} for its AppKit host, which does not run: {MISSING_CLANG}"
+            ))
+        }
+    }
 }
 
 fn runs(clang: &str) -> bool {
@@ -82,40 +162,6 @@ static EMBEDDED_LIB: OnceLock<&'static [u8]> = OnceLock::new();
 
 pub fn embed_static_lib(bytes: &'static [u8]) {
     let _ = EMBEDDED_LIB.set(bytes);
-}
-
-/// The runtime library: `$GOAT_NATIVE_LIB`, else one beside this executable,
-/// else the copy the binary carries, written into `scratch`.
-pub fn find_static_lib(scratch: &Path) -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("GOAT_NATIVE_LIB") {
-        let path = PathBuf::from(path);
-        return if path.is_file() {
-            Ok(path)
-        } else {
-            Err(format!(
-                "GOAT_NATIVE_LIB is {}, which is not a file",
-                path.display()
-            ))
-        };
-    }
-    let beside = std::env::current_exe()
-        .map_err(|e| format!("cannot find the goat executable: {e}"))?
-        .with_file_name(STATIC_LIB);
-    if beside.is_file() {
-        return Ok(beside);
-    }
-    match EMBEDDED_LIB.get() {
-        Some(bytes) if !bytes.is_empty() => {
-            let path = scratch.join(STATIC_LIB);
-            std::fs::write(&path, bytes)
-                .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-            Ok(path)
-        }
-        _ => Err(format!(
-            "{} not found and this goat carries no copy; build it with `cargo build -p goat_native`, or point GOAT_NATIVE_LIB at it",
-            beside.display()
-        )),
-    }
 }
 
 /// The C file that holds the program's source for trap reports and starts the
@@ -199,7 +245,7 @@ pub fn is_app_path(out: &Path) -> bool {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn bundle(_: &str, _: &str, _: &Path) -> Result<(), String> {
+pub fn bundle(_: &str, _: &str, _: &Path, _: &Toolchain) -> Result<(), String> {
     Err("goat build writes .app bundles on macOS only".to_string())
 }
 
@@ -230,7 +276,7 @@ fn clear_previous_bundle(app: &Path) -> Result<(), String> {
 /// Writes the interactive program `ll` as the app bundle `app`: the executable,
 /// an `Info.plist`, the default icon, all signed ad hoc so macOS will run it.
 #[cfg(target_os = "macos")]
-pub fn bundle(ll: &str, source: &str, app: &Path) -> Result<(), String> {
+pub fn bundle(ll: &str, source: &str, app: &Path, toolchain: &Toolchain) -> Result<(), String> {
     use goat_native::appkit;
     if !is_interactive(ll) {
         return Err(
@@ -255,7 +301,7 @@ pub fn bundle(ll: &str, source: &str, app: &Path) -> Result<(), String> {
     for dir in [&macos, &resources] {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     }
-    link_interactive(ll, source, &macos.join(name))?;
+    link_interactive(ll, source, &macos.join(name), toolchain)?;
     for (path, bytes) in [
         (
             app.join("Contents/Info.plist"),
@@ -275,18 +321,19 @@ pub fn bundle(ll: &str, source: &str, app: &Path) -> Result<(), String> {
 }
 
 /// Links `ll`, the IR of `source`, into the executable `out`.
-pub fn link(ll: &str, source: &str, out: &Path) -> Result<(), String> {
+pub fn link(ll: &str, source: &str, out: &Path, toolchain: &Toolchain) -> Result<(), String> {
     if is_interactive(ll) {
-        return link_interactive(ll, source, out);
+        return link_interactive(ll, source, out, toolchain);
     }
-    let clang = find_clang()?;
+    let clang = toolchain.find_clang()?;
     let dir = tempfile::tempdir().map_err(|e| format!("cannot make a temporary directory: {e}"))?;
-    let lib = find_static_lib(dir.path())?;
+    let lib = toolchain.find_static_lib(dir.path())?;
     let (ll_path, c_path) = (dir.path().join("program.ll"), dir.path().join("entry.c"));
     for (path, text) in [(&ll_path, ll), (&c_path, &entry_c(source))] {
         std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
-    let output = Command::new(&clang)
+    let output = toolchain
+        .command(&clang)
         .args(["-O2", "-x", "ir"])
         .arg(&ll_path)
         .args(["-x", "c"])
@@ -309,7 +356,7 @@ pub fn link(ll: &str, source: &str, out: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn link_interactive(_: &str, _: &str, _: &Path) -> Result<(), String> {
+fn link_interactive(_: &str, _: &str, _: &Path, _: &Toolchain) -> Result<(), String> {
     Err(
         "goat build does not support interactive programs on this platform yet: \
          their window host is AppKit, so they build on macOS only"
@@ -348,19 +395,6 @@ fn interactive_entry_c(source: &str, events: &[&str]) -> String {
         bytes.join(",")
     );
     c
-}
-
-/// The Swift compiler: `$GOAT_SWIFTC`, else `swiftc`.
-#[cfg(target_os = "macos")]
-fn find_swiftc() -> Result<String, String> {
-    let swiftc = std::env::var("GOAT_SWIFTC").unwrap_or_else(|_| "swiftc".to_string());
-    if runs(&swiftc) {
-        Ok(swiftc)
-    } else {
-        Err(format!(
-            "an interactive goat build needs {swiftc} for its AppKit host, which does not run: {MISSING_CLANG}"
-        ))
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -428,6 +462,7 @@ fn host_object_key(swiftc: &str) -> Result<String, String> {
 /// in `scratch`.
 #[cfg(target_os = "macos")]
 fn host_object(
+    toolchain: &Toolchain,
     swiftc: &str,
     cache: Option<PathBuf>,
     scratch: &Path,
@@ -457,7 +492,8 @@ fn host_object(
     }
     let object = scratch.join("host.o");
     run(
-        Command::new(swiftc)
+        toolchain
+            .command(swiftc)
             .args(SWIFT_HOST_FLAGS)
             .arg("-c")
             .arg("-import-objc-header")
@@ -487,11 +523,16 @@ fn store_host_object(path: Option<PathBuf>, object: &Path) -> Option<PathBuf> {
 /// clang compiles the program and its entry code, and `swiftc` links them
 /// with the host and the runtime library.
 #[cfg(target_os = "macos")]
-fn link_interactive(ll: &str, source: &str, out: &Path) -> Result<(), String> {
+fn link_interactive(
+    ll: &str,
+    source: &str,
+    out: &Path,
+    toolchain: &Toolchain,
+) -> Result<(), String> {
     use goat_native::appkit;
-    let (clang, swiftc) = (find_clang()?, find_swiftc()?);
+    let (clang, swiftc) = (toolchain.find_clang()?, toolchain.find_swiftc()?);
     let dir = tempfile::tempdir().map_err(|e| format!("cannot make a temporary directory: {e}"))?;
-    let lib = find_static_lib(dir.path())?;
+    let lib = toolchain.find_static_lib(dir.path())?;
     let at = |name: &str| dir.path().join(name);
     let (header, header_text) = appkit::HEADER;
     let files = [
@@ -505,9 +546,10 @@ fn link_interactive(ll: &str, source: &str, out: &Path) -> Result<(), String> {
     for (path, text) in &files {
         std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
-    let (host, _) = host_object(&swiftc, host_cache_dir(), dir.path())?;
+    let (host, _) = host_object(toolchain, &swiftc, host_cache_dir(), dir.path())?;
     run(
-        Command::new(&clang)
+        toolchain
+            .command(&clang)
             .args(["-O2", "-c", "-x", "ir"])
             .arg(at("program.ll"))
             .arg("-o")
@@ -515,7 +557,8 @@ fn link_interactive(ll: &str, source: &str, out: &Path) -> Result<(), String> {
         &clang,
     )?;
     run(
-        Command::new(&clang)
+        toolchain
+            .command(&clang)
             .args(["-O2", "-c", "-I"])
             .arg(dir.path())
             .arg(at("entry.c"))
@@ -524,7 +567,8 @@ fn link_interactive(ll: &str, source: &str, out: &Path) -> Result<(), String> {
         &clang,
     )?;
     run(
-        Command::new(&swiftc)
+        toolchain
+            .command(&swiftc)
             .arg(&host)
             .args([at("program.o"), at("entry.o")])
             .arg(&lib)
@@ -547,13 +591,20 @@ mod tests {
 
     #[test]
     fn the_second_host_build_reuses_the_cached_object() {
-        let Ok(swiftc) = find_swiftc() else {
+        let toolchain = Toolchain::from_env();
+        let Ok(swiftc) = toolchain.find_swiftc() else {
             eprintln!("skipped: swiftc is not installed");
             return;
         };
         let cache = tempfile::tempdir().unwrap();
-        let build =
-            |scratch: &Path| host_object(&swiftc, Some(cache.path().to_path_buf()), scratch);
+        let build = |scratch: &Path| {
+            host_object(
+                &toolchain,
+                &swiftc,
+                Some(cache.path().to_path_buf()),
+                scratch,
+            )
+        };
         let (first_scratch, second_scratch) =
             (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (first, hit) = build(first_scratch.path()).unwrap();
@@ -573,14 +624,57 @@ mod tests {
 
     #[test]
     fn a_cache_that_cannot_be_written_still_yields_an_object() {
-        let Ok(swiftc) = find_swiftc() else {
+        let toolchain = Toolchain::from_env();
+        let Ok(swiftc) = toolchain.find_swiftc() else {
             return;
         };
         let scratch = tempfile::tempdir().unwrap();
         let blocked = scratch.path().join("file");
         std::fs::write(&blocked, "").unwrap();
-        let (object, hit) =
-            host_object(&swiftc, Some(blocked.join("cache")), scratch.path()).unwrap();
+        let (object, hit) = host_object(
+            &toolchain,
+            &swiftc,
+            Some(blocked.join("cache")),
+            scratch.path(),
+        )
+        .unwrap();
         assert!(!hit && object.exists());
+    }
+}
+
+#[cfg(test)]
+mod toolchain_tests {
+    use super::*;
+
+    #[test]
+    fn a_named_sdk_reaches_the_command_and_not_this_process() {
+        let toolchain = Toolchain {
+            sdk: Some(PathBuf::from("/some/sdk")),
+            ..Toolchain::default()
+        };
+        let command = toolchain.command("clang");
+        let sdk = command
+            .get_envs()
+            .find(|(name, _)| *name == "SDKROOT")
+            .and_then(|(_, value)| value);
+        assert_eq!(sdk, Some(std::ffi::OsStr::new("/some/sdk")));
+        assert_ne!(
+            std::env::var_os("SDKROOT"),
+            Some(std::ffi::OsString::from("/some/sdk"))
+        );
+    }
+
+    #[test]
+    fn a_named_clang_that_does_not_run_is_an_error_not_a_search() {
+        let toolchain = Toolchain {
+            clang: Some("no-such-clang".into()),
+            ..Toolchain::default()
+        };
+        assert!(
+            toolchain
+                .find_clang()
+                .unwrap_err()
+                .contains("no-such-clang")
+        );
     }
 }

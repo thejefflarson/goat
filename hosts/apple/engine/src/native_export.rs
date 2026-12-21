@@ -1,11 +1,11 @@
 //! Export App as machine code: `goat build -o Name.app`'s own code
-//! (`goat_cli::native_build`), called in process. The caller points
-//! `GOAT_CLANG`, `GOAT_SWIFTC`, `GOAT_NATIVE_LIB` and `SDKROOT` at the toolchain
+//! (`goat_cli::native_build`), called in process. The caller names the toolchain
 //! and runtime, because the sandboxed editor has no `PATH` that finds them.
 
 use goat::hosts::detect::detect;
 use goat::{HostInterface, HostKind};
 use goat_cli::native_build;
+pub use goat_cli::native_build::Toolchain;
 use std::path::Path;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -16,7 +16,11 @@ pub enum NativeExportError {
 }
 
 /// Writes `source` as the signed app bundle `app`.
-pub fn export_native(source: &str, app: &Path) -> Result<(), NativeExportError> {
+pub fn export_native(
+    source: &str,
+    app: &Path,
+    toolchain: &Toolchain,
+) -> Result<(), NativeExportError> {
     let host = detect(source)
         .host()
         .map(HostKind::from)
@@ -34,5 +38,5 @@ pub fn export_native(source: &str, app: &Path) -> Result<(), NativeExportError> 
     if !native_build::is_interactive(&ll) {
         return Err(NativeExportError::NotInteractive);
     }
-    native_build::bundle(&ll, source, app).map_err(NativeExportError::Failed)
+    native_build::bundle(&ll, source, app, toolchain).map_err(NativeExportError::Failed)
 }

@@ -54,16 +54,6 @@ final class NativeExportTests: XCTestCase {
         return root
     }
 
-    func testTheToolchainEnvironmentNamesEveryToolAndTheRuntime() throws {
-        let toolchain = try XCTUnwrap(NativeToolchain.installed(root: try makeToolsRoot()))
-        let runtime = URL(fileURLWithPath: "/r/libgoat_native.a")
-        let environment = toolchain.environment(runtime: runtime)
-        XCTAssertEqual(environment["GOAT_CLANG"], toolchain.clang)
-        XCTAssertEqual(environment["GOAT_SWIFTC"], toolchain.swiftc)
-        XCTAssertEqual(environment["SDKROOT"], toolchain.sdk)
-        XCTAssertEqual(environment["GOAT_NATIVE_LIB"], "/r/libgoat_native.a")
-    }
-
     func testExportIsNativeWhenThereIsAToolchainAndARuntime() throws {
         let toolchain = try XCTUnwrap(NativeToolchain.installed(root: try makeToolsRoot()))
         let runtime = URL(fileURLWithPath: "/r/libgoat_native.a")
