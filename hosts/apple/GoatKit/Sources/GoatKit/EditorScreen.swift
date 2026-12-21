@@ -148,8 +148,7 @@ public struct EditorScreen: View {
             canExport: ExportGate.canExport(
                 ranSource: ranSource, current: document.text, phase: engine.phase,
                 diagnostics: engine.diagnostics),
-            exportApp: { [name, text = document.text] in ExportFlow.exportPlayer(name: name, program: text) },
-            exportNativeApp: { [name] in ExportFlow.exportNative(name: name) })
+            exportApp: { [name, text = document.text] in ExportFlow.export(name: name, program: text) })
     }
     #endif
 

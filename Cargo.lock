@@ -572,9 +572,11 @@ name = "goat_apple"
 version = "0.1.0"
 dependencies = [
  "goat",
+ "goat_cli",
  "goat_mir",
  "goat_wasmtime",
  "serde_json",
+ "tempfile",
  "wasmtime",
 ]
 

@@ -760,14 +760,13 @@ bundle and a Tauri desktop shell.
 - [x] **Native editor** on both platforms: editor, problems, Run, file open
       and save.
 - [x] **iOS Play mode:** a full-screen canvas, with the editor one tap away.
-- [x] **Export App… (macOS):** File → Export App… copies a prebuilt, signed
-      `GoatPlayer.app`, writes the program into it and signs the copy ad hoc.
-      It works with no toolchain and refuses a program that has diagnostics.
+- [x] **Export App… (macOS):** File → Export App… compiles the program to a
+      native `.app` through the LLVM path (ADR 0042) when the Command Line
+      Tools are present, and otherwise copies a prebuilt, signed
+      `GoatPlayer.app`, writes the program into it and signs the copy ad hoc,
+      saying why. It refuses a program that has diagnostics.
 - [x] **`goat build --native -o Name.app`:** writes a signed bundle from the
       CLI.
-- [ ] **One-click native export.** Compile the program through the LLVM path
-      (ADR 0042) from the editor when the Command Line Tools are present.
-      Waits on the distribution decision.
 - [ ] **iOS: export an Xcode project** from the Mac. No app on an iPhone can
       build another app.
 - [ ] **Notarization.** Removes the one-time Open Anyway step for a copied

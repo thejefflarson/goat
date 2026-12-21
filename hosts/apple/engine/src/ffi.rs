@@ -130,3 +130,47 @@ pub unsafe extern "C" fn goat_engine_free(engine: *mut Engine) {
         drop(unsafe { Box::from_raw(engine) });
     }
 }
+
+/// Export `source` as the native app bundle at `app` (a NUL-terminated path).
+/// Returns 0 on success, 1 when the program is run-once and so has no window to
+/// put in an app, and 2 for any other failure. On a nonzero return `*error` is
+/// a NUL-terminated message the caller frees with `goat_string_free`.
+///
+/// # Safety
+/// `source` is valid for `len` bytes, `app` is a NUL-terminated string, and
+/// `error` is valid for a pointer write.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_native_export(
+    source: *const u8,
+    len: usize,
+    app: *const std::ffi::c_char,
+    error: *mut *mut std::ffi::c_char,
+) -> i32 {
+    use crate::native_export::{NativeExportError, export_native};
+    // SAFETY: the caller guarantees the pointers.
+    let (source, app) = unsafe { (text(source, len), std::ffi::CStr::from_ptr(app)) };
+    let app = std::path::Path::new(&*app.to_string_lossy()).to_path_buf();
+    let (code, message) = match export_native(&source, &app) {
+        Ok(()) => return 0,
+        Err(NativeExportError::NotInteractive) => (1, "this program has no window".to_string()),
+        Err(NativeExportError::Failed(message)) => (2, message),
+    };
+    let message = std::ffi::CString::new(message.replace('\0', " ")).unwrap_or_default();
+    // SAFETY: the caller guarantees `error` is writable.
+    unsafe { *error = message.into_raw() };
+    code
+}
+
+/// Free a message `goat_native_export` returned.
+///
+/// # Safety
+/// `message` came from `goat_native_export` and is freed once, or is null.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_string_free(message: *mut std::ffi::c_char) {
+    if !message.is_null() {
+        // SAFETY: the caller guarantees the pointer came from `CString::into_raw`.
+        drop(unsafe { std::ffi::CString::from_raw(message) });
+    }
+}

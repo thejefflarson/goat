@@ -6,6 +6,8 @@
 mod engine;
 mod events;
 mod ffi;
+#[cfg(target_os = "macos")]
+mod native_export;
 mod protocol;
 mod turtle;
 mod worker;
@@ -13,3 +15,5 @@ mod worker;
 pub use engine::{Budgets, Engine, Sink};
 pub use events::Pointer;
 pub use ffi::*;
+#[cfg(target_os = "macos")]
+pub use native_export::{NativeExportError, export_native};

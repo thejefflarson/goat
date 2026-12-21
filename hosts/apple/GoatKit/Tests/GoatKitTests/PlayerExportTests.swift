@@ -142,12 +142,6 @@ final class PlayerExportTests: XCTestCase {
         XCTAssertEqual(PlayerExport.bundleIdentifier(name: "ÄÖ"), "local.goat.app")
         XCTAssertEqual(PlayerExport.bundleIdentifier(name: "…"), "local.goat.app")
     }
-
-    func testTheCommandLineToolsAreDetectedByTheirCompiler() {
-        XCTAssertTrue(NativeExport.toolsInstalled(clang: "/usr/bin/true"))
-        XCTAssertFalse(NativeExport.toolsInstalled(clang: scratch.appendingPathComponent("clang").path))
-        XCTAssertTrue(NativeExport.explanation(name: "Bounce").contains("goat build --native Bounce.goat -o Bounce.app"))
-    }
 }
 
 final class PlayerProgramTests: XCTestCase {
