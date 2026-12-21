@@ -316,6 +316,43 @@ impl<'a> Module<'a> {
         self.program.profile == Profile::Embedded
     }
 
+    /// Reference counts are atomic everywhere but the embedded profile, whose
+    /// RV32IMC and thumbv6m targets have no atomic instructions and so would
+    /// need `__atomic_*` libcalls (ADR 0048, 2026-12-21 amendment).
+    pub(crate) fn atomic_counts(&self) -> bool {
+        !self.narrow()
+    }
+
+    /// The load of the count at `p`: monotonic, which only reads a value that
+    /// is rechecked or immortal, or `acquire`, which orders a uniqueness test
+    /// after the releases of the other holders.
+    pub(crate) fn count_load(&self, p: &str, acquire: bool) -> String {
+        match (self.atomic_counts(), acquire) {
+            (false, _) => format!("load i32, ptr {p}"),
+            (true, false) => format!("load atomic i32, ptr {p} monotonic, align 4"),
+            (true, true) => format!("load atomic i32, ptr {p} acquire, align 4"),
+        }
+    }
+
+    /// The lines that drop one reference to the object at `p`, whose count
+    /// `rc` was just read as neither immortal nor zero, and set `dead` when
+    /// it was the last. The atomic release is followed, in the block that
+    /// drops, by `fence acquire`.
+    pub(crate) fn decrement(&self, p: &str, rc: &str, n: &str, dead: &str) -> Vec<String> {
+        if self.atomic_counts() {
+            vec![
+                format!("%{n} = atomicrmw sub ptr {p}, i32 1 release"),
+                format!("%{dead} = icmp eq i32 %{n}, 1"),
+            ]
+        } else {
+            vec![
+                format!("%{n} = sub i32 {rc}, 1"),
+                format!("store i32 %{n}, ptr {p}"),
+                format!("%{dead} = icmp eq i32 %{n}, 0"),
+            ]
+        }
+    }
+
     fn int_ty(&self) -> &'static str {
         if self.narrow() { "i32" } else { "i64" }
     }

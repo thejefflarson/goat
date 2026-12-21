@@ -568,27 +568,40 @@ impl<'a> Module<'a> {
     }
 
     fn retain_function(&mut self) -> String {
-        "define internal void @goat.retain(ptr %p) nounwind alwaysinline {\n  \
-         %rc = load i32, ptr %p\n  \
-         %immortal = icmp eq i32 %rc, -1\n  \
-         br i1 %immortal, label %done, label %inc\n\
-         inc:\n  \
-         %n = add i32 %rc, 1\n  \
-         store i32 %n, ptr %p\n  \
-         br label %done\n\
-         done:\n  \
-         ret void\n}\n"
-            .to_string()
+        let load = self.count_load("%p", false);
+        let inc = if self.atomic_counts() {
+            "%old = atomicrmw add ptr %p, i32 1 monotonic"
+        } else {
+            "%n = add i32 %rc, 1\n  store i32 %n, ptr %p"
+        };
+        format!(
+            "define internal void @goat.retain(ptr %p) nounwind alwaysinline {{\n  \
+             %rc = {load}\n  \
+             %immortal = icmp eq i32 %rc, -1\n  \
+             br i1 %immortal, label %done, label %inc\n\
+             inc:\n  \
+             {inc}\n  \
+             br label %done\n\
+             done:\n  \
+             ret void\n}}\n"
+        )
     }
 
     /// `release(inst, ptr, id)`: a count that reaches zero hands the object to
     /// `drop_loop`; a count already at zero is a double release.
     fn release_function(&mut self) -> String {
         let twice = self.trap_lines(DOUBLE_RELEASE, "twice");
+        let load = self.count_load("%p", false);
+        let dec = self.decrement("%p", "%rc", "n", "dead").join("\n  ");
+        let acquire = if self.atomic_counts() {
+            "  fence acquire\n"
+        } else {
+            ""
+        };
         format!(
             "define internal void @goat.release(ptr %inst, ptr %p, i32 %id) nounwind alwaysinline {{\n\
              entry:\n  \
-             %rc = load i32, ptr %p\n  \
+             %rc = {load}\n  \
              %immortal = icmp eq i32 %rc, -1\n  \
              br i1 %immortal, label %done, label %live\n\
              live:\n  \
@@ -596,11 +609,9 @@ impl<'a> Module<'a> {
              br i1 %freed, label %twice, label %dec\n\
              twice:\n{twice}\
              dec:\n  \
-             %n = sub i32 %rc, 1\n  \
-             store i32 %n, ptr %p\n  \
-             %dead = icmp eq i32 %n, 0\n  \
+             {dec}\n  \
              br i1 %dead, label %drop, label %done\n\
-             drop:\n  \
+             drop:\n{acquire}  \
              call void @goat.drop_loop(ptr %inst, ptr %p, i32 %id)\n  \
              br label %done\n\
              done:\n  \
@@ -805,7 +816,8 @@ impl<'a> Module<'a> {
             body.line(format!("{child} = inttoptr i64 %word{n} to ptr"));
             let from = body.block.clone();
             let before = body.pending.clone();
-            body.line(format!("%rc{n} = load i32, ptr {child}"));
+            let load = self.count_load(&child, false);
+            body.line(format!("%rc{n} = {load}"));
             body.line(format!("%immortal{n} = icmp eq i32 %rc{n}, {IMMORTAL}"));
             body.line(format!(
                 "br i1 %immortal{n}, label %join{n}, label %live{n}"
@@ -816,12 +828,20 @@ impl<'a> Module<'a> {
             body.start(&format!("twice{n}"));
             body.out.push_str(&message);
             body.start(&format!("dec{n}"));
-            body.line(format!("%n{n} = sub i32 %rc{n}, 1"));
-            body.line(format!("store i32 %n{n}, ptr {child}"));
-            body.line(format!("%dead{n} = icmp eq i32 %n{n}, 0"));
+            for line in self.decrement(
+                &child,
+                &format!("%rc{n}"),
+                &format!("n{n}"),
+                &format!("dead{n}"),
+            ) {
+                body.line(line);
+            }
             body.line(format!("br i1 %dead{n}, label %push{n}, label %join{n}"));
             let skipped = body.block.clone();
             body.start(&format!("push{n}"));
+            if self.atomic_counts() {
+                body.line("fence acquire".to_string());
+            }
             body.line(format!("store i32 {before}, ptr {child}"));
             let tag = match id {
                 Some(id) => (id << DROP_ID_SHIFT).to_string(),
