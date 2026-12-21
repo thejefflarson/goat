@@ -109,7 +109,6 @@ fn configure() -> cc::Build {
         .define("WASM_ENABLE_BULK_MEMORY", "1")
         .define("WASM_ENABLE_REF_TYPES", "1")
         .define("WASM_ENABLE_SIMD", "0")
-        .define("WASM_ENABLE_SHARED_MEMORY", "0")
         .define("WASM_ENABLE_MULTI_MODULE", "0")
         .define("WASM_ENABLE_LIBC_BUILTIN", "0")
         .define("WASM_ENABLE_LIBC_WASI", "0")
@@ -119,6 +118,14 @@ fn configure() -> cc::Build {
         .define("WASM_DISABLE_STACK_HW_BOUND_CHECK", "1")
         // Used on every platform, so one build covers macOS and Linux alike.
         .define("WASM_HAVE_MREMAP", "0");
+
+    // The defines every WAMR build shares, with the boards' firmware.
+    let shared = std::fs::read_to_string("../firmware/wamr-defines.txt").unwrap();
+    for line in shared.lines().filter(|l| !l.is_empty()) {
+        let (name, value) = line.split_once('=').unwrap();
+        build.define(name, value);
+    }
+    println!("cargo:rerun-if-changed=../firmware/wamr-defines.txt");
 
     for include in INCLUDES {
         build.include(Path::new(WAMR).join(include));

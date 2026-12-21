@@ -121,3 +121,17 @@ plain counts on boards out. On the ESP32-C3 (RV32IMC, no A extension) `llc` lowe
 to an `__atomic_*_4` call, which `goat_board`'s `atomic-libcalls` feature provides over a critical
 section (#1345, the amendment above); on the ESP32-C6 (RV32IMAC) it emits `amo*` instructions and
 calls none. The RP2040 (thumbv6m) takes the same libcalls when it gets a native build.
+
+**Amendment (2026-12-21, #1323): WAMR runs atomics on boards with shared memory on.** WAMR runs an
+atomic operation only when it is built with `WASM_ENABLE_SHARED_MEMORY`, so every WAMR build (boards
+and host) now sets it, from one line in `firmware/wamr-defines.txt` that `firmware/build.sh`,
+`firmware/wamr-build` and `wamr/build.rs` all read; `wamr/csrc/floor.c` rejects a build with it off,
+and `firmware/check.sh` checks that. WAMR takes its lock (`g_shared_memory_lock`, an `os_mutex`) on
+an atomic read-modify-write only when the module declares a *shared* memory; goat's wasm backend
+declares an unshared one (`hosted_memory`, `shared: false`), so until it emits a shared memory
+(#1320) the lock is never taken. The board platform's `os_mutex_*` stay no-ops, which is correct for
+one core running the interpreter. Condition variables serve only `atomic.wait` and `atomic.notify`;
+`os_cond_init` fails on a board, so a wait traps ("failed to init wait cond") instead of hanging.
+Cost: about 10 KB of flash and 8 bytes of static RAM on RV32IMC and thumbv6m, plus 160 bytes of
+WAMR heap at init (#1323). thumbv6m also needs `WASM_UINT16_IS_ATOMIC=0`, so WAMR counts a shared
+memory's users under its lock rather than calling `__atomic_fetch_add_2`.

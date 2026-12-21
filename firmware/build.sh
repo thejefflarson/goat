@@ -24,7 +24,7 @@ case "$arch" in
     ;;
   thumbv6m)
     cc="${CC:-arm-none-eabi-gcc}"
-    cflags=(-mcpu=cortex-m0plus -mthumb -DBUILD_TARGET_THUMB '-DBUILD_TARGET="THUMB"')
+    cflags=(-mcpu=cortex-m0plus -mthumb -DBUILD_TARGET_THUMB '-DBUILD_TARGET="THUMB"' -DWASM_UINT16_IS_ATOMIC=0)
     ldflags=(-mcpu=cortex-m0plus -mthumb)
     specs=(--specs=nosys.specs)
     ;;
@@ -37,18 +37,27 @@ esac
 sources=()
 while read -r source; do sources+=("$source"); done < "$here/wamr-sources.txt"
 
-# WAMR_BUILD_TAIL_CALL and WAMR_BUILD_BULK_MEMORY default to the floor; the CI
-# negative check sets one to 0 and expects floor.c to reject the build.
+# WAMR_BUILD_TAIL_CALL, WAMR_BUILD_BULK_MEMORY and WAMR_BUILD_SHARED_MEMORY
+# default to the floor; the CI negative check sets one to 0 and expects floor.c to
+# reject the build.
 defines=(
   -DBH_MALLOC=wasm_runtime_malloc -DBH_FREE=wasm_runtime_free
   -DWASM_ENABLE_INTERP=1 -DWASM_ENABLE_FAST_INTERP=1 -DWASM_ENABLE_MINI_LOADER=0
   -DWASM_ENABLE_AOT=0 -DWASM_ENABLE_JIT=0 -DWASM_ENABLE_FAST_JIT=0
   "-DWASM_ENABLE_TAIL_CALL=${WAMR_BUILD_TAIL_CALL:-1}"
   "-DWASM_ENABLE_BULK_MEMORY=${WAMR_BUILD_BULK_MEMORY:-1}"
-  -DWASM_ENABLE_REF_TYPES=1 -DWASM_ENABLE_SIMD=0 -DWASM_ENABLE_SHARED_MEMORY=0
+  -DWASM_ENABLE_REF_TYPES=1 -DWASM_ENABLE_SIMD=0
   -DWASM_ENABLE_MULTI_MODULE=0 -DWASM_ENABLE_LIBC_BUILTIN=0 -DWASM_ENABLE_LIBC_WASI=0
   -DWASM_DISABLE_HW_BOUND_CHECK=1 -DWASM_DISABLE_STACK_HW_BOUND_CHECK=1
 )
+
+# The defines every WAMR build shares, from wamr-defines.txt (also read by
+# wamr/build.rs and firmware/wamr-build).
+while read -r define; do
+  [ -n "$define" ] || continue
+  [ "${define%%=*}" = WASM_ENABLE_SHARED_MEMORY ] && define="WASM_ENABLE_SHARED_MEMORY=${WAMR_BUILD_SHARED_MEMORY:-1}"
+  defines+=("-D$define")
+done < "$here/wamr-defines.txt"
 
 includes=(
   -I"$here/platform"

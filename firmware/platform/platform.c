@@ -105,6 +105,55 @@ os_mutex_unlock(korp_mutex *mutex)
     return 0;
 }
 
+/* Condition variables serve only atomic.wait and atomic.notify, which need a
+   second thread to wake the waiter. A board runs one, so creating a wait node
+   fails and a wait traps with "failed to init wait cond" rather than hanging;
+   a notify finds no waiters and never touches the condition. */
+int
+os_cond_init(korp_cond *cond)
+{
+    (void)cond;
+    return -1;
+}
+
+int
+os_cond_destroy(korp_cond *cond)
+{
+    (void)cond;
+    return 0;
+}
+
+int
+os_cond_wait(korp_cond *cond, korp_mutex *mutex)
+{
+    (void)cond;
+    (void)mutex;
+    return -1;
+}
+
+int
+os_cond_reltimedwait(korp_cond *cond, korp_mutex *mutex, uint64 useconds)
+{
+    (void)cond;
+    (void)mutex;
+    (void)useconds;
+    return -1;
+}
+
+int
+os_cond_signal(korp_cond *cond)
+{
+    (void)cond;
+    return 0;
+}
+
+int
+os_cond_broadcast(korp_cond *cond)
+{
+    (void)cond;
+    return 0;
+}
+
 /* The module's linear memory comes from WAMR's own heap, not the C library's,
    so the pool is the whole memory budget and no board needs a C heap (_sbrk). */
 extern void *wasm_runtime_malloc(unsigned int size);

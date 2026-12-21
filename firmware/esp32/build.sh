@@ -10,6 +10,9 @@
 # and the firmware links it in, with no interpreter (goat_esp32_release.bin).
 # That needs llc with the RISC-V target (`rustup component add llvm-tools`).
 #
+# $PROGRAM_WASM (without --release) is a module WAMR runs in place of the compiled
+# program, for tests/atomics.wasm.
+#
 # $PROGRAM_LL (with --release) is LLVM IR assembled in place of a goat program, for
 # tests/atomics.ll. The program is examples/blink.goat (or $PROGRAM) with its pin 2 replaced by LED_PIN. The
 # console is USB-Serial-JTAG (the board's USB port) unless `uart` is given, which
@@ -62,7 +65,11 @@ if [ "$release" = 1 ]; then
   (cd "$here" && GOAT_OBJECT="$out/program.o" \
     cargo build --release --no-default-features --target "$rust_target" --features "$features")
 else
-  "$goat" build --wasm "$out/blink.goat" -o "$out/program.wasm" --target embedded --board "$chip"
+  if [ -n "${PROGRAM_WASM:-}" ]; then
+    cp "$PROGRAM_WASM" "$out/program.wasm"
+  else
+    "$goat" build --wasm "$out/blink.goat" -o "$out/program.wasm" --target embedded --board "$chip"
+  fi
   (cd "$here" && GOAT_WASM="$out/program.wasm" \
     cargo build --release --target "$rust_target" --features "$features")
 fi

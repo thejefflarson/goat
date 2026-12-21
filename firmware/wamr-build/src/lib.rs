@@ -55,13 +55,17 @@ pub fn build(target: &Target) {
         ("WASM_ENABLE_BULK_MEMORY", "1"),
         ("WASM_ENABLE_REF_TYPES", "1"),
         ("WASM_ENABLE_SIMD", "0"),
-        ("WASM_ENABLE_SHARED_MEMORY", "0"),
         ("WASM_ENABLE_MULTI_MODULE", "0"),
         ("WASM_ENABLE_LIBC_BUILTIN", "0"),
         ("WASM_ENABLE_LIBC_WASI", "0"),
         ("WASM_DISABLE_HW_BOUND_CHECK", "1"),
         ("WASM_DISABLE_STACK_HW_BOUND_CHECK", "1"),
     ] {
+        build.define(name, value);
+    }
+    let shared = fs::read_to_string(firmware.join("wamr-defines.txt")).unwrap();
+    for line in shared.lines().filter(|l| !l.is_empty()) {
+        let (name, value) = line.split_once('=').unwrap();
         build.define(name, value);
     }
     for dir in [

@@ -750,6 +750,7 @@ dependencies = [
  "goat_wasmtime",
  "wasm-encoder 0.264.0",
  "wasmparser 0.264.0",
+ "wat",
 ]
 
 [[package]]
