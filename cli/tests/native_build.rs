@@ -632,17 +632,14 @@ mod ios_simulator {
             "{}",
             String::from_utf8_lossy(&built.stderr)
         );
-        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"));
-        let profile = if cfg!(debug_assertions) {
-            "debug"
-        } else {
-            "release"
-        };
+        // `goat` sits in `<target>/<profile>/`, and the plain `cargo build` above writes `debug`.
+        let target_dir = Path::new(GOAT)
+            .ancestors()
+            .nth(2)
+            .expect("goat is built under the target directory");
         Ok(target_dir
             .join(TARGET)
-            .join(profile)
+            .join("debug")
             .join("libgoat_native.a"))
     }
 
