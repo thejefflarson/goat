@@ -206,6 +206,9 @@ jobs:
     env:
       GOAT_RUNTIME: native
       CARGO_INCREMENTAL: "0"
+      NEXTEST_VERSION: 0.9.154
+      NEXTEST: cargo-nextest-0.9.154-universal-apple-darwin
+      NEXTEST_SHA256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
     steps:
       - name: Refuse fork PR
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
@@ -233,11 +236,27 @@ jobs:
       - name: Build the standalone runtime library
         run: cargo build -p goat_native
 
+      # Hosted macOS images do not bake nextest, unlike the self-hosted runners.
+      - name: Install cargo-nextest
+        run: |
+          archive="$RUNNER_TEMP/$NEXTEST.tar.gz"
+          curl -fsSL --retry 5 -o "$archive" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST_VERSION/$NEXTEST.tar.gz"
+          echo "$NEXTEST_SHA256  $archive" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/nextest"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/nextest"
+          echo "$RUNNER_TEMP/nextest" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/nextest/cargo-nextest" nextest --version
+
       - name: Test the llvm and native crates
-        run: cargo test -p goat_llvm -p goat_native -p goat_native_driver -- --test-threads 2
+        run: cargo nextest run --profile ci -p goat_llvm -p goat_native -p goat_native_driver
+
+      # nextest skips doctests.
+      - name: Doctests of the llvm and native crates
+        run: cargo test --doc -p goat_llvm -p goat_native -p goat_native_driver
 
       - name: Test goat build
-        run: cargo test -p goat_cli --test native_build -- --test-threads 2
+        run: cargo nextest run --profile ci -p goat_cli --test native_build
 
       # The AppKit host links with swiftc; --headless runs the linked binary
       # without a window, so the runner needs no display. The native_build
